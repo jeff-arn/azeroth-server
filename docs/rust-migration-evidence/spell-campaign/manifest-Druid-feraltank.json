@@ -1,0 +1,104 @@
+{
+ "mode": "run-class",
+ "class": "Druid",
+ "matrix_file": "vmangos-rs/scripts/spell_campaign_matrix-Druid-feraltank.json",
+ "matrix_mode": "full",
+ "matrix_counts": {
+  "Druid": 98
+ },
+ "talent_build": {
+  "name": "feraltank",
+  "role": "Tank",
+  "total_points": 51,
+  "known_spell_ids": [
+   16857,
+   16862,
+   16933,
+   16938,
+   16944,
+   16951,
+   16954,
+   16961,
+   16975,
+   16979,
+   17007,
+   17055,
+   17061,
+   17108,
+   24894
+  ],
+  "required_spell_ids": []
+ },
+ "fixture_note": "union-seeded single-race fixture; not a legal single-race spellbook claim where union exceeds any one race (Paladin Human==Dwarf==160, numerically equal)",
+ "seed_count": 202,
+ "talent_seed_checks": [
+  {
+   "spell_id": 16857,
+   "learned": true
+  },
+  {
+   "spell_id": 16862,
+   "learned": true
+  },
+  {
+   "spell_id": 16933,
+   "learned": true
+  },
+  {
+   "spell_id": 16938,
+   "learned": true
+  },
+  {
+   "spell_id": 16944,
+   "learned": true
+  },
+  {
+   "spell_id": 16951,
+   "learned": true
+  },
+  {
+   "spell_id": 16954,
+   "learned": true
+  },
+  {
+   "spell_id": 16961,
+   "learned": true
+  },
+  {
+   "spell_id": 16975,
+   "learned": true
+  },
+  {
+   "spell_id": 16979,
+   "learned": true
+  },
+  {
+   "spell_id": 17007,
+   "learned": true
+  },
+  {
+   "spell_id": 17055,
+   "learned": true
+  },
+  {
+   "spell_id": 17061,
+   "learned": true
+  },
+  {
+   "spell_id": 17108,
+   "learned": true
+  },
+  {
+   "spell_id": 24894,
+   "learned": true
+  }
+ ],
+ "failure_clusters": [],
+ "verdict_counts": {
+  "BLOCKED": 1,
+  "PASS": 1,
+  "PASSIVE-VERIFIED": 12
+ },
+ "git_head": "663076a2",
+ "git_dirty": true
+}

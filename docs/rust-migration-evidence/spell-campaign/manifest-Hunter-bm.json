@@ -1,0 +1,103 @@
+{
+ "mode": "run-class",
+ "class": "Hunter",
+ "matrix_file": "vmangos-rs/scripts/spell_campaign_matrix-Hunter-bm.json",
+ "matrix_mode": "full",
+ "matrix_counts": {
+  "Hunter": 79
+ },
+ "talent_build": {
+  "name": "bm",
+  "role": "RangeDps",
+  "total_points": 51,
+  "known_spell_ids": [
+   19420,
+   19425,
+   19431,
+   19434,
+   19489,
+   19573,
+   19574,
+   19575,
+   19577,
+   19587,
+   19592,
+   19602,
+   19612,
+   19620,
+   19625
+  ],
+  "required_spell_ids": []
+ },
+ "fixture_note": "union-seeded single-race fixture; not a legal single-race spellbook claim where union exceeds any one race (Paladin Human==Dwarf==160, numerically equal)",
+ "seed_count": 139,
+ "talent_seed_checks": [
+  {
+   "spell_id": 19420,
+   "learned": true
+  },
+  {
+   "spell_id": 19425,
+   "learned": true
+  },
+  {
+   "spell_id": 19431,
+   "learned": true
+  },
+  {
+   "spell_id": 19434,
+   "learned": true
+  },
+  {
+   "spell_id": 19489,
+   "learned": true
+  },
+  {
+   "spell_id": 19573,
+   "learned": true
+  },
+  {
+   "spell_id": 19574,
+   "learned": true
+  },
+  {
+   "spell_id": 19575,
+   "learned": true
+  },
+  {
+   "spell_id": 19577,
+   "learned": true
+  },
+  {
+   "spell_id": 19587,
+   "learned": true
+  },
+  {
+   "spell_id": 19592,
+   "learned": true
+  },
+  {
+   "spell_id": 19602,
+   "learned": true
+  },
+  {
+   "spell_id": 19612,
+   "learned": true
+  },
+  {
+   "spell_id": 19620,
+   "learned": true
+  },
+  {
+   "spell_id": 19625,
+   "learned": true
+  }
+ ],
+ "failure_clusters": [],
+ "verdict_counts": {
+  "PASS": 2,
+  "PASSIVE-VERIFIED": 9
+ },
+ "git_head": "663076a2",
+ "git_dirty": true
+}

@@ -521,3 +521,74 @@ counts: BLOCKED=27, PASS=57, PASSIVE-VERIFIED=16
 - 12472 Cold Snap self target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
 - 23028 Arcane Brilliance item_reagent_ammo target=None: BLOCKED fixture-reagent  | reagent 17020 absent from bags and the engine has no reagent gate; scenario-inapplicable
 - 28612 Conjure Food self target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+## Paladin run-class -holy (15 rows)
+
+counts: BLOCKED=1, FAIL=3, PASSIVE-UNVERIFIED=11
+- 20216 Divine Favor self target=900018: FAIL CAST_RESULT(145) prepare | no bound SPELL_GO for spell 20216 (reason=145)
+- 20217 Blessing of Kings friendly target=900015: FAIL CAST_RESULT(145/145) prepare | blessing legs incomplete: self leg go=False reason=145 aura=False; ally leg go=False reason=145 aura=False
+- 20473 Holy Shock self target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+- 26573 Consecration ground_area target=17379390973850682870: FAIL CAST_RESULT(145) prepare | no bound SPELL_GO for spell 26573 (reason=145)
+
+failure clusters:
+- phase=prepare reason=CAST_RESULT(145) bucket=ground_area count=1 spells=[26573]
+- phase=prepare reason=CAST_RESULT(145) bucket=self count=1 spells=[20216]
+- phase=prepare reason=CAST_RESULT(145/145) bucket=friendly count=1 spells=[20217]
+## Paladin run-class -holy (15 rows)
+
+counts: BLOCKED=1, PASS=3, PASSIVE-VERIFIED=11
+- 20473 Holy Shock self target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+## Paladin run-class -prot (11 rows)
+
+counts: BLOCKED=1, PASS=1, PASSIVE-VERIFIED=9
+- 20925 Holy Shield item_reagent_ammo target=None: BLOCKED fixture-gear  | offhand is not armor-class (class 4): None; starter lacks a shield
+## Druid run-class -resto (12 rows)
+
+counts: BLOCKED=1, PASS=2, PASSIVE-VERIFIED=9
+- 18562 Swiftmend friendly target=None: BLOCKED effect-marker-only  | sub-observable heal (raw max 1 < 10, below one regen tick); classify_only
+## Druid run-class -feraltank (14 rows)
+
+counts: BLOCKED=1, PASS=1, PASSIVE-VERIFIED=12
+- 16979 Feral Charge form_totem target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+## Druid run-class -feralcat (14 rows)
+
+counts: BLOCKED=1, PASS=1, PASSIVE-VERIFIED=12
+- 16979 Feral Charge form_totem target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+## Warlock run-class -dsruin (12 rows)
+
+counts: BLOCKED=1, PASS=2, PASSIVE-VERIFIED=9
+- 18788 Demonic Sacrifice pet target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+## Warlock run-class -affliction (4 rows)
+
+counts: BLOCKED=1, PASSIVE-VERIFIED=3
+- 18220 Dark Pact pet target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+## Hunter run-class -bm (11 rows)
+
+counts: PASS=2, PASSIVE-VERIFIED=9
+## Hunter run-class -surv (8 rows)
+
+counts: PASS=3, PASSIVE-VERIFIED=5
+## Shaman run-class -resto (12 rows)
+
+counts: PASS=2, PASSIVE-VERIFIED=10
+## Shaman run-class -elemental (10 rows)
+
+counts: PASS=1, PASSIVE-VERIFIED=9
+## Warrior run-class -prot (14 rows)
+
+counts: BLOCKED=1, PASS=2, PASSIVE-VERIFIED=11
+- 12975 Last Stand self target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+## Warrior run-class -arms (9 rows)
+
+counts: PASS=2, PASSIVE-VERIFIED=7
+## Rogue run-class -assassination (9 rows)
+
+counts: PASS=1, PASSIVE-VERIFIED=8
+## Priest run-class -holy (11 rows)
+
+counts: PASS=2, PASSIVE-VERIFIED=9
+## Mage run-class -fire (14 rows)
+
+counts: PASS=3, PASSIVE-VERIFIED=11
+## Mage run-class -arcfrost (10 rows)
+
+counts: PASS=2, PASSIVE-VERIFIED=8

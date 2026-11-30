@@ -1,0 +1,16 @@
+SEEDED guid=900020 spells=105 pos=(-6295.0,315.0,377.5)
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP04 guid=900020 map=0 pos=(-6295.00,315.00,377.50)
+DRIFT-OK guid=900020 level=60 spells=105 health=2093
+ROW Rogue 13849 passive: PASSIVE-VERIFIED | learned=True
+ROW Rogue 14117 passive: PASSIVE-VERIFIED | learned=True
+ROW Rogue 14156 passive: PASSIVE-VERIFIED | learned=True
+ROW Rogue 14158 passive: PASSIVE-VERIFIED | learned=True
+ROW Rogue 14162 passive: PASSIVE-VERIFIED | learned=True
+ROW Rogue 14167 passive: PASSIVE-VERIFIED | learned=True
+ROW Rogue 14177 self: PASS  | observable outcome: caster_aura=True
+ROW Rogue 14195 passive: PASSIVE-VERIFIED | learned=True
+ROW Rogue 16720 passive: PASSIVE-VERIFIED | learned=True
+LOGOUT-OK Rogue-run
+run-class Rogue-assassination: 9 rows, PASS=1, PASSIVE-VERIFIED=8
+SPELL-CAMPAIGN-RUN-CLASS-ROGUE-PASS

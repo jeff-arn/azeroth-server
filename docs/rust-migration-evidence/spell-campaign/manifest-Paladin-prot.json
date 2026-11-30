@@ -1,0 +1,99 @@
+{
+ "mode": "run-class",
+ "class": "Paladin",
+ "matrix_file": "vmangos-rs/scripts/spell_campaign_matrix-Paladin-prot.json",
+ "matrix_mode": "full",
+ "matrix_counts": {
+  "Paladin": 112
+ },
+ "talent_build": {
+  "name": "prot",
+  "role": "Tank",
+  "total_points": 51,
+  "known_spell_ids": [
+   20137,
+   20147,
+   20150,
+   20175,
+   20182,
+   20193,
+   20200,
+   20208,
+   20261,
+   20266,
+   20470,
+   20489,
+   20911,
+   20925
+  ],
+  "required_spell_ids": []
+ },
+ "fixture_note": "union-seeded single-race fixture; not a legal single-race spellbook claim where union exceeds any one race (Paladin Human==Dwarf==160, numerically equal)",
+ "seed_count": 174,
+ "talent_seed_checks": [
+  {
+   "spell_id": 20137,
+   "learned": true
+  },
+  {
+   "spell_id": 20147,
+   "learned": true
+  },
+  {
+   "spell_id": 20150,
+   "learned": true
+  },
+  {
+   "spell_id": 20175,
+   "learned": true
+  },
+  {
+   "spell_id": 20182,
+   "learned": true
+  },
+  {
+   "spell_id": 20193,
+   "learned": true
+  },
+  {
+   "spell_id": 20200,
+   "learned": true
+  },
+  {
+   "spell_id": 20208,
+   "learned": true
+  },
+  {
+   "spell_id": 20261,
+   "learned": true
+  },
+  {
+   "spell_id": 20266,
+   "learned": true
+  },
+  {
+   "spell_id": 20470,
+   "learned": true
+  },
+  {
+   "spell_id": 20489,
+   "learned": true
+  },
+  {
+   "spell_id": 20911,
+   "learned": true
+  },
+  {
+   "spell_id": 20925,
+   "learned": true
+  }
+ ],
+ "failure_clusters": [],
+ "verdict_counts": {
+  "BLOCKED": 1,
+  "PASS": 1,
+  "PASSIVE-VERIFIED": 9
+ },
+ "git_head": "663076a2",
+ "git_dirty": true
+}
