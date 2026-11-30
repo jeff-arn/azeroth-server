@@ -37,7 +37,7 @@ State lives in this doc, not in memory.
 | Slice | Issue | Model | Child terminal | Status | Diff reviewed | Verified |
 |---|---|---|---|---|---|---|
 | Build rotation (talent actives from unselected trees) | JEF-36 | Ember medium | t8 `jef-36-build-rotation` | DONE | yes | yes |
-| Passive differential (with/without on observable fields) | JEF-37 | Spark high | t9 `jef-37-passive-diff` | IN PROGRESS | no | no |
+| Passive differential (with/without on observable fields) | JEF-37 | Spark high | t9 `jef-37-passive-diff` | DONE | yes | yes |
 | Modifier isolation (Improved-X deltas) | JEF-38 | Spark high | — | QUEUED | no | no |
 | Rank residuals (aura bounce/replacement, downranking, per-rank mana) | JEF-39 | Spark high | — | QUEUED | no | no |
 | DoT depth (Paladin/Druid backfill to Warlock-onward depth) | JEF-40 | Ember medium | — | QUEUED | no | no |
@@ -46,3 +46,5 @@ State lives in this doc, not in memory.
 
 - 2026-11-30: milestone coordination opened; five slices scoped; starting JEF-36.
 - 2026-11-30: JEF-36 child spawned (t8 `jef-36-build-rotation`, Ember medium); awaiting handoff before verification.
+- 2026-11-30: JEF-36 DONE — 17 builds, 190 rows: 30 PASS / 152 PASSIVE-VERIFIED / 8 BLOCKED / 0 FAIL. Central verification: self-tests PASS, ruff clean, rotation-only tally matches handoff, audited artifacts untouched. Committed `bb6f257f` (harness) + `9e66af94` (evidence). Reviewer fix: collapsed duplicated `or` operand in `talent_known_spells`. Named remainders: 8 BLOCKED (Holy Shock JEF-19 dual-leg, Holy Shield fixture-gear, marker-only rows) + phase3_scripted_login.py PONG assert mismatch flagged (login passes; harness unaffected). JEF-37 spawned (t9 `jef-37-passive-diff`, Spark high).
+- 2026-11-30: JEF-37 DONE — 265 rows: 254 PASS / 11 BLOCKED / 0 FAIL (phase-1 talent passives 254/254; phase-2 form legs live-green). Central verification: independent tally matches; 4 scripts ruff clean with self-tests green; cargo fmt clean; clippy `-D warnings` clean on touched crates; targeted unit tests green; full workspace 538 passed / 0 failed; audited artifacts untouched; stash@{0} intact. Engine fix: `HandleShapeshiftBoosts` transcribed in `aura.rs` (+167) with `IsNeedCastSpellAtFormApply`/`IsRemovedOnShapeLostSpell` predicates in `entry.rs` (+56) and failing-first `form_boost_tests.rs`. Named remainders: R1 Reincarnation (engine gap + unleannable, BLOCKED x2), R2 6-7 phantom rows (generator should require a learn path), R3 container rebuild OOM (fix verified on native bench, deploy pending), R4 attack-speed rewrite (prior TIER2-6.3 remainder). Notes: form-boost fix not yet deployed to any bench (container restarted pre-fix); JEF-36 regenerated Druid matrix no longer reproduces audited balance seed — worked around via manifest-driven seeds, audited artifacts intact. JEF-38 next (Spark high).

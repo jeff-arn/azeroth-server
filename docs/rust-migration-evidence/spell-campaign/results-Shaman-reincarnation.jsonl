@@ -1,0 +1,2 @@
+{"label": "with-reincarnation", "verdict": "BLOCKED", "reason": "survived", "evidence": "trogg did not kill the 5hp fixture", "self_res_spell": 0, "class": "Shaman", "spell_id": 20608}
+{"label": "without-reincarnation", "verdict": "BLOCKED", "reason": "survived", "evidence": "trogg did not kill the 5hp fixture", "self_res_spell": 0, "class": "Shaman", "spell_id": 20608}
