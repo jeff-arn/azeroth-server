@@ -1,0 +1,1 @@
+{"class": "Warlock", "spell_id": 11735, "name": "aura-bounce", "bucket": "rankresid", "rank": null, "rank_count": null, "is_last_rank": null, "attempts": 1, "verdict": "PASS", "reason": null, "phase": null, "expected_failure": false, "target_guid": 900023, "evidence": "bounce+replacement green for [(706, 11735)]", "pre": "", "post": "", "packets": []}

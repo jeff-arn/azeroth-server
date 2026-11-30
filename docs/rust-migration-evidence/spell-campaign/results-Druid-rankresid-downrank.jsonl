@@ -1,0 +1,1 @@
+{"class": "Druid", "spell_id": 9885, "name": "downrank", "bucket": "rankresid", "rank": null, "rank_count": null, "is_last_rank": null, "attempts": 1, "verdict": "PASS", "reason": null, "phase": null, "expected_failure": false, "target_guid": 900015, "evidence": "downrank green for 9885->5232, 9910->782", "pre": "", "post": "", "packets": []}
