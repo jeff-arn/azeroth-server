@@ -1830,12 +1830,17 @@ def union_seed_spells(g1_union: set[int], talent_known: set[int]) -> tuple[list[
     return sorted(g1_union | talent_known), overlap
 
 
-def selected_talent_known_spells(class_name: str, talent_doc: dict | None = None) -> tuple[str, list[int]]:
-    """Selected 51-point build name + known spell ids for one class.
+def resolve_talent_build(
+    class_name: str, talent_doc: dict | None = None, talent_build: str | None = None
+) -> tuple[str, list[int], bool]:
+    """(build name, known spell ids, is_rotation) for one class fan-out.
 
     Reads the checked-in talent-builds artifact when present (no DB),
-    else regenerates it (needs DB + DBC). Raises when the class has no
-    legal selected build: fan-out is closed for that class.
+    else regenerates it (needs DB + DBC). `talent_build=None` keeps the
+    role-preference selected build (`is_rotation=False`). An explicit
+    name selects that build from the enumerated 26 when it is legal_51;
+    it is a rotation (`is_rotation=True`) unless it equals the selected
+    name. Illegal or unknown builds raise: fan-out is closed for them.
     """
     if talent_doc is None:
         if TALENT_BUILDS_PATH.exists():
@@ -1845,7 +1850,28 @@ def selected_talent_known_spells(class_name: str, talent_doc: dict | None = None
     selected = talent_doc.get("selected", {}).get(class_name)
     if not selected:
         raise AssertionError(f"{class_name}: no legal selected 51-point talent build; per-class fan-out is closed")
-    return selected["name"], list(selected["known_spell_ids"])
+    if talent_build is None or talent_build == selected["name"]:
+        return selected["name"], list(selected["known_spell_ids"]), False
+    match = next(
+        (b for b in talent_doc.get("builds", []) if b["class"] == class_name and b["name"] == talent_build),
+        None,
+    )
+    if match is None:
+        raise AssertionError(f"{class_name}: unknown talent build {talent_build!r}")
+    if not match.get("legal_51"):
+        raise AssertionError(f"{class_name}: talent build {talent_build} is not a legal 51-point build")
+    return talent_build, list(match["known_spell_ids"]), True
+
+
+def selected_talent_known_spells(class_name: str, talent_doc: dict | None = None) -> tuple[str, list[int]]:
+    """Selected 51-point build name + known spell ids for one class.
+
+    Reads the checked-in talent-builds artifact when present (no DB),
+    else regenerates it (needs DB + DBC). Raises when the class has no
+    legal selected build: fan-out is closed for that class.
+    """
+    name, known, _is_rotation = resolve_talent_build(class_name, talent_doc)
+    return name, known
 
 
 def higher_chain_ranks_in_book(cast: int, seed_set: set[int], pre_g1: dict) -> list[int]:
@@ -1868,7 +1894,12 @@ def higher_chain_ranks_in_book(cast: int, seed_set: set[int], pre_g1: dict) -> l
     return sorted(higher)
 
 
-def derive_full_rows(class_name: str = "Paladin", pre_g1: dict | None = None, talent_doc: dict | None = None) -> dict:
+def derive_full_rows(
+    class_name: str = "Paladin",
+    pre_g1: dict | None = None,
+    talent_doc: dict | None = None,
+    talent_build: str | None = None,
+) -> dict:
     """Per-class fan-out: first + last rank of every merged S7
     component over the G1 union plus the selected talent build's
     known spells (plus interior ranks whose effect/aura/script
@@ -1876,12 +1907,17 @@ def derive_full_rows(class_name: str = "Paladin", pre_g1: dict | None = None, ta
     row's all_rank_ids, so trainer prev-rank and
     SelectAuraRankForLevel behave as on a trained character).
 
+    `talent_build` rotates the fan-out to another legal 51-point
+    build (build rotation, JEF-36): talent known/overlap/exclusion
+    pins describe the selected build only and are skipped for a
+    rotation (the cost-cap and cast-seeded invariants always hold).
+
     Also audits the bucket derivation over the G1 union against the
     pinned distribution; any drift raises instead of emitting.
     """
     pre_g1 = pre_g1 if pre_g1 is not None else _load_pre_g1()
     union = pre_g1_ids_for_class(class_name, pre_g1)
-    build_name, talent_known_ids = selected_talent_known_spells(class_name, talent_doc)
+    build_name, talent_known_ids, is_rotation = resolve_talent_build(class_name, talent_doc, talent_build)
     talent_known = set(talent_known_ids)
     missing = sorted(talent_known - set(pre_g1["effective"]))
     if missing:
@@ -1890,13 +1926,15 @@ def derive_full_rows(class_name: str = "Paladin", pre_g1: dict | None = None, ta
         )
     seed_input, overlap = union_seed_spells(union, talent_known)
     pinned = CLASS_FANOUT_EXPECTATIONS.get(class_name)
-    if pinned is not None:
+    if pinned is not None and not is_rotation:
         if len(union) != pinned["union"]:
             raise AssertionError(f"{class_name} G1 union is {len(union)}, want {pinned['union']}")
         if len(talent_known) != pinned["talent_known"]:
             raise AssertionError(f"{class_name} talent known is {len(talent_known)}, want {pinned['talent_known']}")
         if overlap != pinned["overlap"]:
             raise AssertionError(f"{class_name} talent/G1 overlap drifted: {overlap}")
+    elif pinned is not None and len(union) != pinned["union"]:
+        raise AssertionError(f"{class_name} G1 union is {len(union)}, want {pinned['union']}")
     full_counts: dict[str, int] = {}
     combo_builders: list[tuple[int, dict]] = []
     for spell_id in sorted(union):
@@ -1996,7 +2034,7 @@ def derive_full_rows(class_name: str = "Paladin", pre_g1: dict | None = None, ta
             raise AssertionError(
                 f"{class_name}: cast spell {row['spell_id']} not seeded; the cast would fail CAST_RESULT(145)"
             )
-    if pinned is not None:
+    if pinned is not None and not is_rotation:
         if sorted(excluded) != pinned["excluded"]:
             raise AssertionError(f"{class_name} seed exclusions drifted: {sorted(excluded)}")
     cast_buckets: dict[str, int] = {}
@@ -2017,22 +2055,51 @@ def derive_full_rows(class_name: str = "Paladin", pre_g1: dict | None = None, ta
         "talent_known_count": len(talent_known),
         "talent_known_spell_ids": sorted(talent_known),
         "talent_g1_overlap": overlap,
+        "talent_is_rotation": is_rotation,
         "combo_builder_spell": combo_builder,
     }
 
 
-def generate_full(class_name: str = "Paladin") -> dict:
+def generate_full(class_name: str = "Paladin", talent_build: str | None = None) -> dict:
     """Per-class doc: derived cast rows for one class only, mode=full.
 
     Pilot rows stay in MATRIX_PATH; this doc goes to the per-class
     artifact and carries the same g1/g2/g3/g4/g5 context lines.
+    `talent_build` rotates the fan-out to another legal 51-point
+    build (build rotation, JEF-36); the embedded `talent_builds`
+    carries that build as this class's selected entry so the
+    harness seeds the rotation book.
     """
     pilot_doc = generate_pilot()
-    full = derive_full_rows(class_name)
+    full = derive_full_rows(class_name, talent_build=talent_build)
     rows = full["rows"]
     by_class: dict[str, int] = {}
     for row in rows:
         by_class[row["class"]] = by_class.get(row["class"], 0) + 1
+    talent_builds = pilot_doc["talent_builds"]
+    if full["talent_is_rotation"]:
+        talent_doc = (
+            json.loads(TALENT_BUILDS_PATH.read_text()) if TALENT_BUILDS_PATH.exists() else generate_talent_builds()
+        )
+        match = next(
+            (
+                b
+                for b in talent_doc.get("builds", [])
+                if b["class"] == class_name and b["name"] == full["talent_build_name"]
+            ),
+            None,
+        )
+        assert match is not None, (class_name, full["talent_build_name"])
+        import copy
+
+        talent_builds = copy.deepcopy(talent_builds)
+        talent_builds["selected"][class_name] = {
+            "name": match["name"],
+            "role": match["role"],
+            "total_points": match["total_points"],
+            "known_spell_ids": match["known_spell_ids"],
+            "required_spell_ids": match.get("required_spell_ids", []),
+        }
     return {
         "mode": "full",
         "supported_build": SUPPORTED_BUILD,
@@ -2040,7 +2107,7 @@ def generate_full(class_name: str = "Paladin") -> dict:
         "g1_skillraceclassinfo": pilot_doc["g1_skillraceclassinfo"],
         "g1_audit": pilot_doc["g1_audit"],
         "g2_talent_builds": pilot_doc["g2_talent_builds"],
-        "talent_builds": pilot_doc["talent_builds"],
+        "talent_builds": talent_builds,
         "g3_isspellvalid": pilot_doc["g3_isspellvalid"],
         "g4_script_evidence": pilot_doc["g4_script_evidence"],
         "g5_trainer_equivalence": pilot_doc["g5_trainer_equivalence"],
@@ -2055,6 +2122,7 @@ def generate_full(class_name: str = "Paladin") -> dict:
         "full_cast_bucket_counts": full["cast_bucket_counts"],
         "full_g1_union": full["g1_union_count"],
         "full_talent_build": full["talent_build_name"],
+        "full_talent_is_rotation": full["talent_is_rotation"],
         "full_talent_known": full["talent_known_count"],
         "full_talent_known_spell_ids": full["talent_known_spell_ids"],
         "full_combo_builder_spell": full["combo_builder_spell"],
@@ -2981,6 +3049,50 @@ def run_self_test() -> int:
     assert picked["Paladin"]["name"] == "ret", picked["Paladin"]
     assert picked["Warrior"] is None
     print("SELFTEST seed union + talent selection ok")
+    # Build rotation (JEF-36): an explicit talent build overrides the
+    # selected build for one fan-out run. The override must resolve
+    # to that build's known spells, refuse illegal builds, and flag
+    # rotation so pinned selected-build asserts do not fire.
+    synth_doc = {
+        "selected": {
+            "Paladin": {"name": "ret", "role": "MeleeDps", "known_spell_ids": [2], "required_spell_ids": []},
+        },
+        "builds": [
+            {
+                "class": "Paladin",
+                "role": "MeleeDps",
+                "name": "ret",
+                "legal_51": True,
+                "known_spell_ids": [2],
+            },
+            {
+                "class": "Paladin",
+                "role": "Healer",
+                "name": "holy",
+                "legal_51": True,
+                "known_spell_ids": [7, 9],
+            },
+            {
+                "class": "Paladin",
+                "role": "Tank",
+                "name": "prot",
+                "legal_51": False,
+                "known_spell_ids": [11],
+            },
+        ],
+    }
+    rot_name, rot_known, is_rot = resolve_talent_build("Paladin", synth_doc, "holy")
+    assert (rot_name, rot_known, is_rot) == ("holy", [7, 9], True), (rot_name, rot_known, is_rot)
+    sel_name, sel_known, sel_rot = resolve_talent_build("Paladin", synth_doc, None)
+    assert (sel_name, sel_known, sel_rot) == ("ret", [2], False), (sel_name, sel_known, sel_rot)
+    for bad in ("prot", "missing"):
+        try:
+            resolve_talent_build("Paladin", synth_doc, bad)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError(f"illegal rotation build {bad} accepted")
+    print("SELFTEST talent build rotation ok")
     # Settlable seed: costly ranks outside both audited sets are
     # excluded; the recorded book settles at or under the cap, and a
     # cast spell is never excluded (the live 145 regression).
@@ -3018,6 +3130,12 @@ def main() -> int:
     parser.add_argument(
         "--class", dest="class_name", default="Paladin", help="class fanned out by --full (default Paladin)"
     )
+    parser.add_argument(
+        "--talent-build",
+        default=None,
+        help="rotate --full to this legal 51-point build instead of the selected one "
+        "(writes spell_campaign_matrix-<class>-<build>.json; never overwrites the audited artifact)",
+    )
     parser.add_argument("--g1", action="store_true", help="replay the SkillRaceClassInfo train-mode gate")
     parser.add_argument("--talent-builds", action="store_true", help="enumerate/audit checked-in 51-point builds")
     parser.add_argument("--self-test", action="store_true", help="offline invariant checks, no DB needed")
@@ -3037,8 +3155,11 @@ def main() -> int:
             print(f"SELECTED {class_name}: {selected['name'] if selected else 'NONE'}")
         return 2 if doc["unresolved_classes"] else 0
     if args.full and not args.pilot:
-        doc = generate_full(args.class_name)
-        out_path = class_matrix_path(args.class_name)
+        doc = generate_full(args.class_name, talent_build=args.talent_build)
+        if args.talent_build and doc.get("full_talent_is_rotation"):
+            out_path = SCRIPT_DIR / f"spell_campaign_matrix-{args.class_name}-{args.talent_build}.json"
+        else:
+            out_path = class_matrix_path(args.class_name)
         out_path.write_text(json.dumps(doc, indent=1) + "\n")
         print(
             f"MATRIX-GEN-OK mode=full class={args.class_name} "

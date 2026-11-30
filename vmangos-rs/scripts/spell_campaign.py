@@ -385,9 +385,21 @@ def make_verdict(
     }
 
 
-def write_results(class_name: str, verdicts: list[dict]) -> pathlib.Path:
+def artifact_suffix(suffix: str | None) -> str:
+    """Validate an artifact name suffix (`-prot`); '' when unset.
+
+    Rotation runs (JEF-36) pass e.g. `-prot` so their artifacts sit
+    beside — never over — the audited class files.
+    """
+    if not suffix:
+        return ""
+    assert suffix.startswith("-") and len(suffix) > 1 and "/" not in suffix, suffix
+    return suffix
+
+
+def write_results(class_name: str, verdicts: list[dict], suffix: str = "") -> pathlib.Path:
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-    path = EVIDENCE_DIR / f"results-{class_name}.jsonl"
+    path = EVIDENCE_DIR / f"results-{class_name}{artifact_suffix(suffix)}.jsonl"
     with open(path, "w") as fh:
         for v in verdicts:
             fh.write(json.dumps(v) + "\n")
@@ -966,11 +978,20 @@ def matrix_rows_for(class_name: str) -> list[dict]:
     return [r for r in matrix_doc_for(class_name).get("rows", []) if r["class"] == class_name]
 
 
-def talent_known_spells(class_name: str) -> list[int]:
-    """Selected-build known_spell_ids for one class (G2); [] when the
-    class has no legal selected build."""
+def talent_known_spells(class_name: str, doc: dict | None = None) -> list[int]:
+    """Build known_spell_ids for one class (G2); [] when the
+    class has no legal selected build.
+
+    Prefers the generated doc's `full_talent_known_spell_ids` (the
+    book actually derived, including build rotation) over the
+    embedded `talent_builds.selected` entry. `doc` carries the
+    loaded matrix when the caller already read one (run_class
+    --matrix), so the book comes from that artifact, not the
+    class's default.
+    """
     try:
-        doc = matrix_doc_for(class_name)
+        if doc is None:
+            doc = matrix_doc_for(class_name)
         full_known = doc.get("full_talent_known_spell_ids") or (doc.get("full_seed_spell_ids") or {})
         if isinstance(full_known, list):
             return sorted(full_known)
@@ -981,14 +1002,16 @@ def talent_known_spells(class_name: str) -> list[int]:
         return []
 
 
-def seed_spells_for(class_name: str) -> list[int]:
+def seed_spells_for(class_name: str, doc: dict | None = None) -> list[int]:
     """Full seed list for one class (arch §2.4): the per-class
     artifact's recorded seed list when present (G1 union ranks plus
     the selected talent known spells), else the union of every cast
     row's ranks plus talent known plus setup. Pilot classes keep
     their exact legacy seed through pilot_spells_for; only fan-out
-    classes use this."""
-    doc = matrix_doc_for(class_name)
+    classes use this. `doc` carries the loaded matrix when the
+    caller already read one (run_class --matrix, build rotation)."""
+    if doc is None:
+        doc = matrix_doc_for(class_name)
     seed_lists = doc.get("full_seed_spell_ids") or {}
     if isinstance(seed_lists, dict) and seed_lists.get(class_name):
         spells = set(seed_lists[class_name])
@@ -1002,7 +1025,7 @@ def seed_spells_for(class_name: str) -> list[int]:
                 spells.update(merged)
             else:
                 spells.update(r.get("all_rank_ids") or [r["spell_id"]])
-    spells.update(talent_known_spells(class_name))
+    spells.update(talent_known_spells(class_name, doc))
     spells.update(SETUP_SPELLS.get(class_name, ()))
     return sorted(spells)
 
@@ -2463,8 +2486,12 @@ def release_lock() -> None:
         pass
 
 
-def run_leg_with_log(class_name: str, leg: object) -> str:
-    """Run one class leg capturing its raw stdout (§6 run-<class>.log)."""
+def run_leg_with_log(class_name: str, leg: object, label: str = "") -> str:
+    """Run one class leg capturing its raw stdout (§6 run-<class>.log).
+
+    `label` carries the rotation artifact suffix (`-prot`) so a
+    rotation leg's raw log never over the audited class log.
+    """
     import contextlib
     import io
 
@@ -2474,7 +2501,7 @@ def run_leg_with_log(class_name: str, leg: object) -> str:
     text = buf.getvalue()
     print(text, end="")
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-    with open(EVIDENCE_DIR / f"run-{class_name}.log", "w") as fh:
+    with open(EVIDENCE_DIR / f"run-{class_name}{artifact_suffix(label)}.log", "w") as fh:
         fh.write(text)
     return text
 
@@ -5609,12 +5636,20 @@ UNSCENARIOED_EVIDENCE = {
 }
 
 
-def run_class(class_name: str, only: list[int] | None = None, matrix_path: pathlib.Path | str | None = None) -> int:
+def run_class(
+    class_name: str,
+    only: list[int] | None = None,
+    matrix_path: pathlib.Path | str | None = None,
+    suffix: str = "",
+) -> int:
     """Data-driven full-class run: every generated cast row for the
     class, serially, one harness process under RUNNING.lock. Rows
     sorted by spell_id; classify_only rows ride as BLOCKED without a
     cast. `matrix_path` overrides the class's default artifact (used by
-    `--matrix` and tests). Returns 0 only when the class gate holds."""
+    `--matrix` and tests). `suffix` (e.g. `-prot`) namespaces the
+    results/manifest artifacts beside the audited class files (build
+    rotation, JEF-36). Returns 0 only when the class gate holds."""
+    suffix = artifact_suffix(suffix)
     if matrix_path is not None:
         matrix_file = pathlib.Path(matrix_path)
         if not matrix_file.exists():
@@ -5652,7 +5687,7 @@ def run_class(class_name: str, only: list[int] | None = None, matrix_path: pathl
     except KeyError:
         print(f"run-class {class_name}: no §2 fixture; want one of {sorted(CLASS_ACCOUNT)}", file=sys.stderr)
         return 2
-    seed_all = seed_spells_for(class_name)
+    seed_all = seed_spells_for(class_name, doc)
     combo_builder = doc.get("full_combo_builder_spell")
     # Pet scenario: the class summon row (reagent-free, pet_created)
     # casts first in-session; pet-bucket rows cast on the tracked
@@ -5802,7 +5837,7 @@ def run_class(class_name: str, only: list[int] | None = None, matrix_path: pathl
 
         try:
             # Talent seed check: every selected known spell learned.
-            for known in talent_known_spells(class_name):
+            for known in talent_known_spells(class_name, doc):
                 have = smoke.sql_scalar(
                     "characters", f"SELECT COUNT(*) FROM character_spell WHERE guid={guid} AND spell={known}"
                 )
@@ -6294,15 +6329,15 @@ def run_class(class_name: str, only: list[int] | None = None, matrix_path: pathl
         status: sum(1 for v in verdicts if v["verdict"] == status)
         for status in sorted({v["verdict"] for v in verdicts})
     }
-    write_results(class_name, verdicts)
-    run_leg_line = f"run-class {class_name}: {len(verdicts)} rows, " + ", ".join(
+    write_results(class_name, verdicts, suffix=suffix)
+    run_leg_line = f"run-class {class_name}{suffix}: {len(verdicts)} rows, " + ", ".join(
         f"{k}={v}" for k, v in sorted(manifest_extra["verdict_counts"].items())
     )
     print(run_leg_line)
-    (EVIDENCE_DIR / f"manifest-{class_name}.json").write_text(
+    (EVIDENCE_DIR / f"manifest-{class_name}{suffix}.json").write_text(
         json.dumps({**manifest_extra, "git_head": subprocess_head(), "git_dirty": subprocess_dirty()}, indent=1) + "\n"
     )
-    append_summary(class_name, verdicts, cluster)
+    append_summary(class_name, verdicts, cluster, suffix=suffix)
     gate = class_gate_failures({class_name: verdicts}, {class_name: len(verdicts)})
     if gate:
         print(f"CLASS-GATE-FAILED {gate}")
@@ -6328,9 +6363,10 @@ def cluster_failures(
     ]
 
 
-def append_summary(class_name: str, verdicts: list[dict], cluster: list[dict]) -> pathlib.Path:
+def append_summary(class_name: str, verdicts: list[dict], cluster: list[dict], suffix: str = "") -> pathlib.Path:
     """Append one class section to summary.md (never rewrite pilot
-    sections)."""
+    sections). `suffix` (e.g. `-prot`) titles a rotation section so
+    it reads apart from the audited class section."""
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     path = EVIDENCE_DIR / "summary.md"
     if not path.exists():
@@ -6338,7 +6374,8 @@ def append_summary(class_name: str, verdicts: list[dict], cluster: list[dict]) -
     counts: dict[str, int] = {}
     for v in verdicts:
         counts[v["verdict"]] = counts.get(v["verdict"], 0) + 1
-    lines = [f"## {class_name} run-class ({len(verdicts)} rows)", ""]
+    heading_extra = f" {suffix}" if suffix else ""
+    lines = [f"## {class_name} run-class{heading_extra} ({len(verdicts)} rows)", ""]
     lines.append("counts: " + ", ".join(f"{k}={counts.get(k, 0)}" for k in sorted(counts)))
     for v in verdicts:
         if v["verdict"] in ("FAIL", "BLOCKED"):
@@ -8191,6 +8228,41 @@ def run_self_test() -> int:
         assert text == "ROW line\n"
         assert (EVIDENCE_DIR / "run-Selftest.log").read_text() == text
     EVIDENCE_DIR = real_dir
+    # Build rotation (JEF-36): talent_known_spells must read the
+    # generated doc's full_talent_known_spell_ids (the rotation
+    # build's book), not the stale embedded selected entry; and
+    # suffix'd artifacts must not clobber the audited class files.
+    synthetic_doc = {
+        "full_talent_known_spell_ids": [11, 22],
+        "talent_builds": {"selected": {"Warrior": {"name": "fury", "known_spell_ids": [99]}}},
+    }
+    real_doc_for = matrix_doc_for
+    globals()["matrix_doc_for"] = lambda class_name: synthetic_doc
+    try:
+        assert talent_known_spells("Warrior") == [11, 22], talent_known_spells("Warrior")
+    finally:
+        globals()["matrix_doc_for"] = real_doc_for
+    # run_class with --matrix must seed from the matrix it loaded,
+    # not the class's default artifact: seed_spells_for and the
+    # talent book checks take the loaded doc explicitly.
+    rot_doc = {
+        "full_seed_spell_ids": {"Warrior": [11, 22, 33]},
+        "full_talent_known_spell_ids": [11, 22],
+        "rows": [],
+    }
+    assert seed_spells_for("Warrior", doc=rot_doc) == [11, 22, 33, 71, 2457, 2458, 2687], seed_spells_for(
+        "Warrior", doc=rot_doc
+    )
+    assert talent_known_spells("Warrior", doc=rot_doc) == [11, 22]
+    print("SELFTEST rotation seeding ok")
+    with _tempfile.TemporaryDirectory() as tmpdir:
+        EVIDENCE_DIR = pathlib.Path(tmpdir)
+        path = write_results("Warrior", tmp, suffix="-prot")
+        assert path.name == "results-Warrior-prot.jsonl", path
+        assert not (EVIDENCE_DIR / "results-Warrior.jsonl").exists()
+        text = run_leg_with_log("Warrior", lambda: print("ROW line"), label="-prot")
+        assert (EVIDENCE_DIR / "run-Warrior-prot.log").read_text() == text
+    EVIDENCE_DIR = real_dir
     print("SELFTEST verdicts + packets + guid math ok")
     print("SPELL-CAMPAIGN-SELFTEST-PASS")
     return 0
@@ -8220,6 +8292,12 @@ def main() -> int:
         default=None,
         help="restrict run-class to these spell ids (repeatable; smoke subsets)",
     )
+    parser.add_argument(
+        "--suffix",
+        default="",
+        help="artifact name suffix for run-class (e.g. -prot for build rotation; "
+        "never overwrites the audited class artifacts)",
+    )
     parser.add_argument("--self-test", action="store_true", help="offline invariant checks, no server needed")
     args = parser.parse_args()
     if args.self_test:
@@ -8241,9 +8319,9 @@ def main() -> int:
         which = args.class_arg or args.class_name
 
         def _leg() -> None:
-            holder.append(run_class(which, args.only, matrix_path=args.matrix))
+            holder.append(run_class(which, args.only, matrix_path=args.matrix, suffix=args.suffix))
 
-        run_leg_with_log(which, _leg)
+        run_leg_with_log(which, _leg, label=args.suffix)
         return holder[0] if holder else 2
     guard_loopback()
     return run_pilot()
