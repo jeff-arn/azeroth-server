@@ -952,12 +952,10 @@ def direct_crit_flags(res: dict) -> list[bool]:
 def parse_damage_log_crit(body: bytes) -> bool | None:
     """Crit bit of one SMSG_SPELLNONMELEEDAMAGELOG packet.
 
-    Reads the engine sender's trailing HitInfo u16
-    (`damage.rs::send_damage_log`: blocked u32 then crit u16).
-    NOTE the fork's 1.12 layout differs (u32 HitInfo after a
-    periodicLog byte); the engine is self-consistent here, so the
-    flag is valid for modifier measurement, but the packet-bytes
-    divergence is a separate client-display issue (not this slice).
+    Fork-exact 1.12 layout (`SpellCaster.cpp:807`, JEF-39
+    engine fix): spell u32, damage u32, school u8, absorb
+    u32, resist u32, periodicLog u8, unused u8, blocked u32,
+    HitInfo u32, extend u8. No overkill field.
     """
     try:
         import two_client_smoke as smoke
@@ -966,15 +964,15 @@ def parse_damage_log_crit(body: bytes) -> bool | None:
         _, off = smoke.parse_packed_guid(body, off)
         _spell_id, _damage = struct.unpack_from("<II", body, off)
         off += 8
-        _overkill, _school = struct.unpack_from("<IB", body, off)
-        off += 5
+        _school = struct.unpack_from("<B", body, off)[0]
+        off += 1
         _absorb, _resisted = struct.unpack_from("<II", body, off)
         off += 8
-        _physical = struct.unpack_from("<B", body, off)[0]
-        off += 1
+        _periodic, _unused = struct.unpack_from("<BB", body, off)
+        off += 2
         _blocked = struct.unpack_from("<I", body, off)[0]
         off += 4
-        (hitinfo,) = struct.unpack_from("<H", body, off)
+        (hitinfo,) = struct.unpack_from("<I", body, off)
         return bool(hitinfo & 0x2)
     except Exception:
         return None
