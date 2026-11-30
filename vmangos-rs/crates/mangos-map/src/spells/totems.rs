@@ -82,7 +82,7 @@ impl Map {
             .unit_base(caster)
             .map_or(0, mangos_entities::unit::UnitBase::faction_template);
         let owner_level = self.unit_level(caster);
-        let value = self.effect_value_bp(spell, i, caster_level, bp);
+        let value = self.effect_value_bp(spell, i, caster_level, bp, None, None);
         if let Some(unit) = self.unit_base_mut(totem) {
             unit.set_faction_template(owner_faction);
             let v = unit.world.object.values_mut();

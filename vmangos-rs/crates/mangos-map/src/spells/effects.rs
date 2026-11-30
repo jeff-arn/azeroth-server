@@ -585,7 +585,14 @@ impl Map {
                     };
                     let friendly = !Self::is_hostile_pair(caster, victim);
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let count = self.effect_value_bp(spell, i, caster_level, bp[i]) as usize;
+                    let count = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    ) as usize;
                     let mut remove: Vec<usize> = Vec::new();
                     let holders = self.aura_holders(victim);
                     {
@@ -668,12 +675,26 @@ impl Map {
                 // threat list.
                 effect::THREAT => {
                     if victim.is_creature() {
-                        let value = self.effect_value_bp(spell, i, caster_level, bp[i]);
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        );
                         self.add_threat(victim, caster, value);
                     }
                 }
                 effect::SCHOOL_DAMAGE => {
-                    let value = self.effect_value_bp(spell, i, caster_level, bp[i]);
+                    let value = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    );
                     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
                     let base =
                         mangos_spells::ditheru(value + script_damage, self.spell_rng()) as i32;
@@ -714,7 +735,14 @@ impl Map {
                         let mut bonus = script_damage;
                         let mut pct = 1.0f32;
                         for (j, e) in spell.effects.iter().enumerate() {
-                            let v = self.effect_value_bp(spell, j, caster_level, bp[j]);
+                            let v = self.effect_value_bp(
+                                spell,
+                                j,
+                                caster_level,
+                                bp[j],
+                                Some(caster),
+                                applied_mods.as_deref_mut(),
+                            );
                             match e.effect {
                                 effect::WEAPON_DAMAGE
                                 | effect::WEAPON_DAMAGE_NOSCHOOL
@@ -760,7 +788,14 @@ impl Map {
                     // Script `spell->damage` adjustment
                     // (e.g. Swiftmend) rides the same
                     // additive channel as SCHOOL_DAMAGE.
-                    let value = self.effect_value_bp(spell, i, caster_level, bp[i]) + script_damage;
+                    let value = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    ) + script_damage;
                     // `EffectHeal`: HealingBonusDone
                     // (coefficient on the advertised
                     // benefit, spellmod tail) then
@@ -784,6 +819,27 @@ impl Map {
                         applied_mods.as_deref_mut(),
                     );
                     if value > 0.0 {
+                        // Fork heal crit (`Spell.cpp:1453-1459`
+                        // via per-target `isCrit`
+                        // from `IsSpellCrit`): direct heals
+                        // crit x1.5 after the done/taken
+                        // bonuses; the crit chance carries
+                        // `SPELLMOD_CRITICAL_CHANCE` inside
+                        // `spell_crit_percent`.
+                        let mut value = value;
+                        let mut crit = false;
+                        // SPELL_ATTR_EX2_CANT_CRIT /
+                        // SPELL_ATTR_EX3_IGNORE_CASTER_MODIFIERS.
+                        if spell.attributes_ex2 & 0x2000_0000 == 0
+                            && spell.attributes_ex3 & 0x2000_0000 == 0
+                        {
+                            let chance =
+                                self.spell_crit_percent(caster, spell, applied_mods.as_deref_mut());
+                            if self.spell_rng().frand01() * 100.0 < chance {
+                                crit = true;
+                                value += value / 2.0;
+                            }
+                        }
                         let amount = mangos_spells::ditheru(value, self.spell_rng());
                         self.heal_unit(victim, amount);
                         // Fork `DealHeal` sends the heal log
@@ -792,7 +848,7 @@ impl Map {
                         // log carries the applied amount even
                         // when the health gain clamps at max.
                         if amount > 0 && (caster.is_player() || victim.is_player()) {
-                            self.send_heal_log(caster, victim, spell, amount);
+                            self.send_heal_log(caster, victim, spell, amount, crit);
                         }
                         if let Some(ctx) = proc_ctx {
                             self.raise_damage_procs(
@@ -800,7 +856,11 @@ impl Map {
                                 victim,
                                 Some(spell.id),
                                 ctx,
-                                proc_ex::NORMAL_HIT,
+                                if crit {
+                                    proc_ex::CRITICAL_HIT
+                                } else {
+                                    proc_ex::NORMAL_HIT
+                                },
                                 amount,
                                 amount,
                             );
@@ -839,7 +899,14 @@ impl Map {
                 // gain (the SMSG_SPELL_ENERGIZE_LOG rides
                 // the same deferral as heal's log here).
                 effect::ENERGIZE => {
-                    let value = self.effect_value_bp(spell, i, caster_level, bp[i]);
+                    let value = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    );
                     if value > 0.0
                         && let Ok(power_type) = u32::try_from(eff.misc_value)
                         && power_type < 5
@@ -987,7 +1054,14 @@ impl Map {
                 // horizontal speed and misc vertical.
                 effect::KNOCK_BACK => {
                     #[allow(clippy::cast_precision_loss)]
-                    let damage = self.effect_value_bp(spell, i, caster_level, bp[i]);
+                    let damage = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    );
                     #[allow(clippy::cast_precision_loss)]
                     let horizontal = eff.misc_value as f32 / 10.0;
                     self.remove_auras_due_to_spell(victim, 24778);
@@ -995,7 +1069,14 @@ impl Map {
                 }
                 effect::PLAYER_PULL => {
                     #[allow(clippy::cast_precision_loss)]
-                    let damage = self.effect_value_bp(spell, i, caster_level, bp[i]);
+                    let damage = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    );
                     let dist = match (self.unit_position(victim), self.unit_position(caster)) {
                         (Some(v), Some(c)) => {
                             let d = ((v.x - c.x).powi(2) + (v.y - c.y).powi(2)).sqrt();
@@ -1016,7 +1097,14 @@ impl Map {
                 // value is the fork's per-effect
                 // `CalculateDamage` result.
                 effect::DUMMY => {
-                    let damage = self.effect_value_bp(spell, i, caster_level, bp[i]);
+                    let damage = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    );
                     self.effect_dummy(
                         caster,
                         affective_caster,
@@ -1031,7 +1119,14 @@ impl Map {
                     );
                 }
                 effect::SCRIPT_EFFECT => {
-                    let damage = self.effect_value_bp(spell, i, caster_level, bp[i]);
+                    let damage = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    );
                     self.effect_script_effect(caster, spell, victim, damage, cast_item);
                 }
                 // SPELL_EFFECT_SKINNING (fork
@@ -1081,7 +1176,14 @@ impl Map {
                 // `add_combo_points`.
                 effect::ADD_COMBO_POINTS => {
                     #[allow(clippy::cast_possible_truncation)]
-                    let count = self.effect_value_bp(spell, i, caster_level, bp[i]) as i32;
+                    let count = self.effect_value_bp(
+                        spell,
+                        i,
+                        caster_level,
+                        bp[i],
+                        Some(caster),
+                        applied_mods.as_deref_mut(),
+                    ) as i32;
                     if count > 0 && caster.is_player() {
                         self.add_combo_points(caster, victim, count);
                     }
@@ -1542,7 +1644,7 @@ impl Map {
             self.send_equip_error(victim, 23);
             return;
         };
-        let value = self.effect_value_bp(spell, i, caster_level, bp);
+        let value = self.effect_value_bp(spell, i, caster_level, bp, None, None);
         let rolled = mangos_spells::ditheru(value, self.spell_rng());
         let count = rolled.clamp(1, stackable);
         self.events.push(MapEvent::CreateItem {
@@ -1656,7 +1758,9 @@ impl Map {
         bp: Option<i32>,
     ) {
         let eff = spell.effects[i];
-        let value = self.effect_value_bp(spell, i, caster_level, bp);
+        // No cast-applied list here (summon setup, not
+        // the cast pipeline), so no caster mods apply.
+        let value = self.effect_value_bp(spell, i, caster_level, bp, None, None);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let amount = if value > 0.0 {
             (value as u32).clamp(1, 16)

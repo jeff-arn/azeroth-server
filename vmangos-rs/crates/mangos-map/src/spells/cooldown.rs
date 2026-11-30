@@ -512,24 +512,45 @@ impl Map {
         eff_index: usize,
         caster_level: u32,
     ) -> f32 {
-        self.effect_value_bp(spell, eff_index, caster_level, None)
+        self.effect_value_bp(spell, eff_index, caster_level, None, None, None)
     }
 
     /// [`Self::effect_value`] with a cast-custom
     /// base-points override (`m_currentBasePoints`).
+    /// With a caster this carries the fork
+    /// `CalculateSpellEffectValue` tail
+    /// (`SpellCaster.cpp:921-924`): when the caster has a
+    /// spell-mod owner, `SPELLMOD_ALL_EFFECTS` applies to
+    /// the effect value, so periodic, energize, and
+    /// script-read values carry the talent delta.
+    /// Target-only callers pass `None`, like the fork's
+    /// `pUnit == nullptr` path.
     pub(crate) fn effect_value_bp(
         &mut self,
         spell: &SpellEntry,
         eff_index: usize,
         caster_level: u32,
         bp: Option<i32>,
+        caster: Option<ObjectGuid>,
+        applied: Option<&mut Vec<(u32, u8)>>,
     ) -> f32 {
         let value =
             spell.calculate_effect_value_bp(eff_index, caster_level, 0, self.spell_rng(), bp);
         let cls = &self.stores.cls;
-        spell.creature_level_scaled(eff_index, value, caster_level, &|level| {
+        let value = spell.creature_level_scaled(eff_index, value, caster_level, &|level| {
             cls.get(1, level).melee_damage
-        })
+        });
+        match (caster, applied) {
+            (Some(caster), Some(applied)) => self.apply_spell_mod(
+                caster,
+                spell,
+                spellmod::ALL_EFFECTS,
+                value,
+                true,
+                Some(applied),
+            ),
+            _ => value,
+        }
     }
 
     pub(crate) fn apply_spell_mod(

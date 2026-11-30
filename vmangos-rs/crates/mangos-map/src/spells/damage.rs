@@ -720,13 +720,14 @@ impl Map {
         victim: ObjectGuid,
         spell: &SpellEntry,
         amount: u32,
+        crit: bool,
     ) {
         let mut payload = PacketWriter::new();
         payload.write_bytes(&Self::packed_guid_bytes(victim));
         payload.write_bytes(&Self::packed_guid_bytes(caster));
         payload.write_u32_le(spell.id);
         payload.write_u32_le(amount);
-        payload.write_u8(0); // critical
+        payload.write_u8(u8::from(crit)); // critical
         let packet = WorldPacket::with_body(op::SMSG_SPELLHEALLOG, payload.into_vec());
         self.broadcast_movement(caster, &packet);
     }
@@ -1441,7 +1442,7 @@ impl Map {
     /// `GetSpellCritFromIntellect` (creatures flat
     /// 5%) with `SPELLMOD_CRITICAL_CHANCE` applied.
     #[allow(clippy::cast_precision_loss)]
-    fn spell_crit_percent(
+    pub(crate) fn spell_crit_percent(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,

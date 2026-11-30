@@ -771,8 +771,14 @@ impl Map {
         // zero RNG when the effect has no die sides, as here) and
         // ignores it for this spell — a recorded deviation from the
         // fork's single computation, confined to this arm.
-        let base_damage =
-            self.effect_value_bp(spell, eff_index, caster_level, bp_override[eff_index]);
+        let base_damage = self.effect_value_bp(
+            spell,
+            eff_index,
+            caster_level,
+            bp_override[eff_index],
+            None,
+            None,
+        );
         // The versus-creature-type fold the Rust helper adds rides a
         // zero mask here (the fork adds versus separately in
         // `SpellDamageBonusDone`, not in this arm).

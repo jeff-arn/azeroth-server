@@ -912,7 +912,7 @@ impl Map {
             return;
         }
         let eff = &spell.effects[eff_index];
-        let value = self.effect_value_bp(spell, eff_index, caster_level, bp);
+        let value = self.effect_value_bp(spell, eff_index, caster_level, bp, None, None);
         if victim.is_player() {
             if !self.players.contains_key(&victim) {
                 return;

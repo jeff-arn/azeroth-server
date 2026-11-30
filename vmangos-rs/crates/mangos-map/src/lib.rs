@@ -71,6 +71,9 @@ mod cast_item_tests;
 mod form_boost_tests;
 
 #[cfg(test)]
+mod spellmod_all_effects_tests;
+
+#[cfg(test)]
 mod target_exemption_tests;
 
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};

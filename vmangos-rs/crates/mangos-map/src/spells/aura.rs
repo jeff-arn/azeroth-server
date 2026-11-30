@@ -1855,7 +1855,14 @@ impl Map {
             if eff.apply_aura_name == aura_type::NONE {
                 continue;
             }
-            let mut value = self.effect_value_bp(spell, i, caster_level, bp[i]);
+            let mut value = self.effect_value_bp(
+                spell,
+                i,
+                caster_level,
+                bp[i],
+                Some(caster),
+                applied_mods.as_deref_mut(),
+            );
             // Apply-time Done(DOT) snapshot
             // (`CalculateDotDamage` / periodic-heal
             // 1.11 snapshot rule); melee-class periodic
