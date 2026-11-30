@@ -250,6 +250,40 @@ impl SpellEntry {
         if cast_time > 0 { cast_time as u32 } else { 0 }
     }
 
+    /// `SpellEntry::IsRemovedOnShapeLostSpell`
+    /// (`SpellEntry.h:1033`): stance-carrying spells
+    /// (plus the verbatim 24864 special-case) die with
+    /// the form unless explicitly allowed while
+    /// unshifted or barred while shapeshifted.
+    #[must_use]
+    pub fn is_removed_on_shape_lost_spell(&self) -> bool {
+        const ATTR_NOT_SHAPESHIFT: u32 = 0x0001_0000;
+        const ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED: u32 = 0x0008_0000;
+        (self.stances != 0 || self.id == 24864)
+            && self.attributes_ex2 & ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED == 0
+            && self.attributes & ATTR_NOT_SHAPESHIFT == 0
+    }
+
+    /// `SpellEntry::IsNeedCastSpellAtFormApply`
+    /// (`SpellEntry.h:1001-1009`): passive-like spells
+    /// whose stance mask admits the form are (re)cast
+    /// on form apply, unless they carry
+    /// `SPELL_ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED`.
+    /// The 24864 Cat special-case is transcribed
+    /// verbatim (fork comment: Feline Swiftness
+    /// Passive lacks the expected stance bit).
+    #[must_use]
+    pub fn is_need_cast_spell_at_form_apply(&self, form: u8) -> bool {
+        const ATTR_PASSIVE: u32 = 0x40;
+        const ATTR_DO_NOT_DISPLAY: u32 = 0x80;
+        const ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED: u32 = 0x0008_0000;
+        if self.attributes & (ATTR_PASSIVE | ATTR_DO_NOT_DISPLAY) == 0 || form == 0 {
+            return false;
+        }
+        let stance_hit = self.stances & (1 << (form - 1)) != 0 || (self.id == 24864 && form == 1);
+        stance_hit && self.attributes_ex2 & ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED == 0
+    }
+
     /// `IsAreaEffectTarget` (`SpellEntry.h:374`) target set.
     #[must_use]
     pub fn is_area_effect_target(target: u32) -> bool {
@@ -1082,6 +1116,28 @@ mod tests {
             effects,
             ..SpellEntry::default()
         }
+    }
+
+    #[test]
+    fn form_apply_predicate_matches_fork_gates() {
+        // `SpellEntry.h:1001-1009`: passive-like +
+        // stance-admitting + no EX2-not-shapeshifted
+        // gate; 24864 keeps its verbatim Cat
+        // special-case.
+        let mut e = SpellEntry::default();
+        assert!(!e.is_need_cast_spell_at_form_apply(1));
+        e.attributes = 0x40;
+        e.stances = 1;
+        assert!(e.is_need_cast_spell_at_form_apply(1));
+        assert!(!e.is_need_cast_spell_at_form_apply(5));
+        assert!(!e.is_need_cast_spell_at_form_apply(0));
+        e.attributes_ex2 = 0x0008_0000;
+        assert!(!e.is_need_cast_spell_at_form_apply(1));
+        e.attributes_ex2 = 0;
+        e.stances = 0;
+        e.id = 24864;
+        assert!(e.is_need_cast_spell_at_form_apply(1));
+        assert!(!e.is_need_cast_spell_at_form_apply(5));
     }
 
     #[test]

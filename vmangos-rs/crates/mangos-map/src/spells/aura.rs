@@ -1071,6 +1071,173 @@ impl Map {
                 },
             );
         }
+        self.apply_shapeshift_boosts(guid, old_form, new_form);
+    }
+
+    /// Fork form-passive table for
+    /// `Aura::HandleShapeshiftBoosts`
+    /// (`SpellAuras.cpp:5289-5344`): hard form
+    /// number, (spellId1, spellId2, `HotW` spell).
+    /// Ghostwolf/ambient/ghoul/shadow/stealth and
+    /// the creature forms carry no boost pair.
+    fn boost_table(form: u8) -> (u32, u32, u32) {
+        match form {
+            1 => (3025, 0, 24900),     // FORM_CAT
+            2 => (5420, 0, 0),         // FORM_TREE
+            3 => (5419, 0, 0),         // FORM_TRAVEL
+            4 => (5421, 0, 0),         // FORM_AQUA
+            5 => (1178, 21178, 24899), // FORM_BEAR
+            8 => (9635, 21178, 24899), // FORM_DIREBEAR
+            17 => (21156, 0, 0),       // FORM_BATTLESTANCE
+            18 => (7376, 0, 0),        // FORM_DEFENSIVESTANCE
+            19 => (7381, 0, 0),        // FORM_BERSERKERSTANCE
+            31 => (24905, 0, 0),       // FORM_MOONKIN
+            32 => (27792, 27795, 0),   // FORM_SPIRITOFREDEMPTION
+            _ => (0, 0, 0),
+        }
+    }
+
+    fn triggered_cast(&mut self, guid: ObjectGuid, spell_id: u32, base_points: [Option<i32>; 3]) {
+        self.cast_spell(
+            guid,
+            spell_id,
+            CastTarget::Unit(guid),
+            CastOptions {
+                triggered: true,
+                triggered_by_aura: false,
+                skip_known: true,
+                cast_item: None,
+                custom_base_points: base_points,
+                triggered_by_aura_spell: 0,
+                triggered_by_spell: 0,
+            },
+        );
+    }
+
+    /// `Aura::HandleShapeshiftBoosts` apply/remove
+    /// subset (`SpellAuras.cpp:5346-5430`): the form
+    /// table pair lands unconditionally (fork
+    /// `AddAura` has no spellbook gate), known
+    /// form-gated passives recast through
+    /// `IsNeedCastSpellAtFormApply`, Leader of the
+    /// Pack (17007) fires the 24932 group aura when
+    /// the form admits it, Heart of the Wild fires
+    /// its custom-scaled `HotW` spell, and unshift
+    /// runs the `IsRemovedOnShapeLost` sweep plus
+    /// shape-lost current-spell interrupts.
+    /// Recorded out of scope: the
+    /// attack-speed-overridden weapon-crit rewrite
+    /// (TIER2-PROGRESS Slice 6.3 remainder).
+    fn apply_shapeshift_boosts(&mut self, guid: ObjectGuid, old_form: u8, new_form: u8) {
+        if old_form != 0 && old_form != new_form {
+            let (spell_id1, spell_id2, _) = Self::boost_table(old_form);
+            for spell_id in [spell_id1, spell_id2] {
+                if spell_id != 0 {
+                    self.remove_auras_due_to_spell(guid, spell_id);
+                }
+            }
+            // Fork unapply sweep: stance-carrying
+            // holders die with the form
+            // (`IsRemovedOnShapeLost`), as do
+            // shape-lost current-spell casts.
+            let shape_lost: Vec<u32> = self
+                .aura_holders(guid)
+                .iter()
+                .filter_map(|holder| {
+                    self.stores.spells.get(holder.spell_id).and_then(|spell| {
+                        spell
+                            .is_removed_on_shape_lost_spell()
+                            .then_some(holder.spell_id)
+                    })
+                })
+                .collect();
+            for spell_id in shape_lost {
+                self.remove_auras_due_to_spell(guid, spell_id);
+            }
+            let shape_lost_cast = self
+                .casts
+                .get(&guid)
+                .map(|cast| cast.spell_id)
+                .filter(|id| {
+                    matches!(
+                        self.stores.spells.get(*id),
+                        Some(spell) if spell.is_removed_on_shape_lost_spell()
+                    )
+                });
+            if let Some(spell_id) = shape_lost_cast {
+                self.interrupt_non_melee_spells(guid, false, spell_id);
+            }
+        }
+        if new_form == 0 {
+            return;
+        }
+        let (spell_id1, spell_id2, hotw_spell) = Self::boost_table(new_form);
+        for spell_id in [spell_id1, spell_id2] {
+            if spell_id != 0 {
+                self.triggered_cast(guid, spell_id, [None; 3]);
+            }
+        }
+        if !guid.is_player() {
+            return;
+        }
+        let known: Vec<u32> = self.players.get(&guid).map_or_else(Vec::new, |entry| {
+            entry
+                .player
+                .deferred
+                .spells
+                .iter()
+                .map(|row| row.spell)
+                .collect()
+        });
+        for spell_id in known {
+            let applies = self
+                .stores
+                .spells
+                .get(spell_id)
+                .is_some_and(|spell| spell.is_need_cast_spell_at_form_apply(new_form));
+            if applies {
+                self.triggered_cast(guid, spell_id, [None; 3]);
+            }
+        }
+        // Leader of the Pack (fork: `HasSpell(17007)`
+        // + 24932 stance gate).
+        if self.player_knows_spell(guid, 17007)
+            && self
+                .stores
+                .spells
+                .get(24932)
+                .is_some_and(|spell| spell.stances & (1 << (new_form - 1)) != 0)
+        {
+            self.triggered_cast(guid, 24932, [None; 3]);
+        }
+        // Heart of the Wild (fork: the HotW aura is
+        // the MOD_TOTAL_STAT_PERCENTAGE holder with
+        // icon 240 and misc 3; its amount scales the
+        // HotW spell's first base point).
+        if hotw_spell != 0 {
+            let mut hotw_mod: Option<i32> = None;
+            for holder in self.aura_holders(guid) {
+                let Some(spell) = self.stores.spells.get(holder.spell_id) else {
+                    continue;
+                };
+                if spell.spell_icon_id != 240 {
+                    continue;
+                }
+                for eff in holder.effects.iter().flatten() {
+                    if eff.aura_type == aura_type::MOD_TOTAL_STAT_PERCENTAGE && eff.misc_value == 3
+                    {
+                        hotw_mod = Some(eff.amount);
+                        break;
+                    }
+                }
+                if hotw_mod.is_some() {
+                    break;
+                }
+            }
+            if let Some(amount) = hotw_mod {
+                self.triggered_cast(guid, hotw_spell, [Some(amount), None, None]);
+            }
+        }
     }
 
     /// Display half of a shapeshift transition
