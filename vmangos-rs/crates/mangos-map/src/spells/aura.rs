@@ -1769,6 +1769,71 @@ impl Map {
         }
     }
 
+    /// Buff-shaped aura application for the rank-replacement
+    /// subset: at least one positive, non-periodic aura
+    /// effect. Whole-spell positivity (`is_positive_spell`)
+    /// wrongly excludes buffs carrying a hostile DUMMY leg
+    /// (Slice and Dice effect 0 targets the enemy); the
+    /// replacement rule keys on the aura, not the dummy.
+    fn is_rank_replacement_shaped(spell: &SpellEntry) -> bool {
+        spell.effects.iter().enumerate().any(|(i, eff)| {
+            eff.effect == effect::APPLY_AURA
+                && spell.is_positive_effect(i)
+                && !matches!(
+                    eff.apply_aura_name,
+                    aura_type::PERIODIC_DAMAGE
+                        | aura_type::PERIODIC_DAMAGE_PERCENT
+                        | aura_type::PERIODIC_HEAL
+                        | aura_type::PERIODIC_LEECH
+                        | aura_type::PERIODIC_TRIGGER_SPELL
+                        | aura_type::PERIODIC_ENERGIZE
+                )
+        })
+    }
+
+    /// Same-chain rank compare for one victim (fork
+    /// `RemoveNoStackAurasDueToAuraHolder` buff
+    /// subset): `(higher_held, lower_ids)`. The same
+    /// spell rides the refresh path, and seal/trigger/
+    /// group stacking stays unmodeled.
+    pub(crate) fn chain_rank_compare(
+        &self,
+        victim: ObjectGuid,
+        spell: &SpellEntry,
+    ) -> (bool, Vec<u32>) {
+        let Some(node) = self.stores.spells.chain_node(spell.id) else {
+            return (false, Vec::new());
+        };
+        if !Self::is_rank_replacement_shaped(spell) {
+            return (false, Vec::new());
+        }
+        let mut higher_held = false;
+        let mut lower_ids = Vec::new();
+        for holder in self.aura_holders(victim) {
+            if holder.spell_id == spell.id {
+                continue;
+            }
+            let Some(hnode) = self.stores.spells.chain_node(holder.spell_id) else {
+                continue;
+            };
+            if hnode.first != node.first {
+                continue;
+            }
+            let Some(held) = self.stores.spells.get(holder.spell_id) else {
+                continue;
+            };
+            if !Self::is_rank_replacement_shaped(held) {
+                continue;
+            }
+            if hnode.rank > node.rank {
+                higher_held = true;
+            } else if hnode.rank < node.rank && !lower_ids.contains(&holder.spell_id) {
+                lower_ids.push(holder.spell_id);
+            }
+        }
+        (higher_held, lower_ids)
+    }
+
     /// `Spell::EffectApplyAura` subset: build the holder
     /// from every `APPLY_AURA` effect (amounts snapshot at
     /// apply, 1.12.1 rule) or refresh an existing
@@ -1822,6 +1887,18 @@ impl Map {
         if let Some((slot, dur)) = refreshed {
             self.send_aura_duration(victim, slot, dur);
             return;
+        }
+
+        // Same-chain strongest-aura replacement (fork
+        // `RemoveNoStackAurasDueToAuraHolder` buff
+        // subset): a held higher rank blocks the apply;
+        // held lower ranks are removed first.
+        let (higher_held, lower_ids) = self.chain_rank_compare(victim, spell);
+        if higher_held {
+            return;
+        }
+        for id in lower_ids {
+            self.remove_auras_due_to_spell(victim, id);
         }
 
         let positive = spell.is_positive_spell();

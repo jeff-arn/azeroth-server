@@ -746,6 +746,40 @@ impl Map {
         }
     }
 
+    /// `SpellCaster::SendSpellNonMeleeDamageLog`
+    /// (fork `SpellCaster.cpp:807`): packed target,
+    /// packed caster, spell, damage, school, absorb,
+    /// resist, periodic flag, unused, blocked, u32
+    /// `HitInfo`, extend flag. The periodic branch rides
+    /// `SMSG_PERIODICAURALOG` instead, like the fork's
+    /// periodic caller.
+    #[allow(clippy::too_many_arguments)]
+    fn non_melee_damage_body(
+        victim_packed: &[u8],
+        caster_packed: &[u8],
+        spell_id: u32,
+        damage: u32,
+        school: u8,
+        absorb: u32,
+        resisted: u32,
+        crit: bool,
+    ) -> Vec<u8> {
+        let mut payload = PacketWriter::new();
+        payload.write_bytes(victim_packed);
+        payload.write_bytes(caster_packed);
+        payload.write_u32_le(spell_id);
+        payload.write_u32_le(damage);
+        payload.write_u8(school);
+        payload.write_u32_le(absorb);
+        payload.write_u32_le(resisted);
+        payload.write_u8(0); // periodicLog: direct hit
+        payload.write_u8(0); // unused
+        payload.write_u32_le(0); // blocked
+        payload.write_u32_le(if crit { SPELL_HIT_TYPE_CRIT } else { 0 });
+        payload.write_u8(0); // extend flag
+        payload.into_vec()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn send_damage_log(
         &mut self,
@@ -774,21 +808,18 @@ impl Map {
             let packet = WorldPacket::with_body(op::SMSG_PERIODICAURALOG, payload.into_vec());
             self.broadcast_movement(caster, &packet);
         } else {
-            payload.write_bytes(&Self::packed_guid_bytes(victim));
-            payload.write_bytes(&Self::packed_guid_bytes(caster));
-            payload.write_u32_le(spell.id);
-            payload.write_u32_le(damage);
-            payload.write_u32_le(0); // overkill
             #[allow(clippy::cast_possible_truncation)]
-            payload.write_u8(spell.school as u8);
-            payload.write_u32_le(0); // absorb
-            payload.write_u32_le(resisted);
-            payload.write_u8(0); // physical log?
-            payload.write_u32_le(0); // blocked
-            payload.write_u16_le(if crit { SPELL_HIT_TYPE_CRIT } else { 0 });
-            payload.write_u8(0); // debug output
-            let packet =
-                WorldPacket::with_body(op::SMSG_SPELLNONMELEEDAMAGELOG, payload.into_vec());
+            let body = Self::non_melee_damage_body(
+                &Self::packed_guid_bytes(victim),
+                &Self::packed_guid_bytes(caster),
+                spell.id,
+                damage,
+                spell.school as u8,
+                0,
+                resisted,
+                crit,
+            );
+            let packet = WorldPacket::with_body(op::SMSG_SPELLNONMELEEDAMAGELOG, body);
             self.broadcast_movement(caster, &packet);
         }
     }
@@ -1489,5 +1520,40 @@ impl Map {
     fn unit_stat(&self, guid: ObjectGuid, stat: u16) -> f32 {
         let index = offsets::UNIT_FIELD_STAT0 + stat;
         f32::from_bits(self.unit_value_u32(guid, index))
+    }
+}
+
+#[cfg(test)]
+mod damage_log_tests {
+    use super::Map;
+
+    /// Fork-exact `SMSG_SPELLNONMELEEDAMAGELOG`
+    /// body (`SpellCaster.cpp:807`): packed target,
+    /// packed caster, spell u32, damage u32, school
+    /// u8, absorb u32, resist i32, periodicLog u8,
+    /// unused u8, blocked u32, `HitInfo` u32, extend
+    /// u8. No overkill field; `HitInfo` is u32.
+    #[test]
+    fn non_melee_damage_body_matches_fork_layout() {
+        let body = Map::non_melee_damage_body(&[0x01, 0x02], &[0x03], 133, 46, 2, 0, 0, true);
+        let mut expected = vec![0x01, 0x02, 0x03];
+        expected.extend_from_slice(&133u32.to_le_bytes());
+        expected.extend_from_slice(&46u32.to_le_bytes());
+        expected.push(2);
+        expected.extend_from_slice(&0u32.to_le_bytes());
+        expected.extend_from_slice(&0u32.to_le_bytes());
+        expected.extend_from_slice(&[0, 0]);
+        expected.extend_from_slice(&0u32.to_le_bytes());
+        expected.extend_from_slice(&0x02u32.to_le_bytes());
+        expected.push(0);
+        assert_eq!(body, expected);
+    }
+
+    #[test]
+    fn non_melee_damage_body_non_crit_clears_hit_info() {
+        let body = Map::non_melee_damage_body(&[0x01], &[0x03], 133, 46, 2, 0, 0, false);
+        let hit_info = u32::from_le_bytes(body[body.len() - 5..body.len() - 1].try_into().unwrap());
+        assert_eq!(hit_info, 0);
+        assert_eq!(body[body.len() - 1], 0, "extend flag stays 0");
     }
 }

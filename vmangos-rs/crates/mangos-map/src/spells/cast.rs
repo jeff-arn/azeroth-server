@@ -21,9 +21,14 @@ impl Map {
         // script state, rolled before checks.
         let mut script_effect_pick: Option<u32> = None;
         self.spell_script_on_init(caster, &spell, &mut script_effect_pick);
+        // Failure packets carry the requested spell id
+        // (fork `m_originalSpellInfo`, `Spell.cpp:4533`);
+        // the binding is fixed here, before the
+        // downrank resolution below can shadow it.
+        let requested_id = spell_id;
         let fail = |map: &mut Map, reason: u8| {
             if !options.triggered {
-                map.send_cast_result(caster, spell_id, reason);
+                map.send_cast_result(caster, requested_id, reason);
             }
             CastOutcome::Failed(reason)
         };
@@ -61,6 +66,41 @@ impl Map {
         {
             return fail(self, cast_result::FAILED_UNKNOWN);
         }
+        // Auto-downrank for low-level unit targets
+        // (fork `SpellHandler.cpp:331`
+        // `SelectAuraRankForLevel`): the resolved rank
+        // carries the power cost, GO id, and aura; the
+        // failure packet keeps the requested id (fork
+        // `m_originalSpellInfo`, `Spell.cpp:4533`).
+        // `None` (no rank qualifies) fails LOWLEVEL
+        // after the target gates, like `Spell.cpp:5633`.
+        let mut lowlevel_fail = false;
+        let (spell_id, spell) = if caster.is_player()
+            && !options.triggered
+            && options.cast_item.is_none()
+            && let CastTarget::Unit(victim) = target
+            && {
+                const ATTR_EX2_ALLOW_LOW_LEVEL_BUFF: u32 = 0x0000_0008;
+                spell.attributes_ex2 & ATTR_EX2_ALLOW_LOW_LEVEL_BUFF == 0
+            } {
+            match self
+                .stores
+                .spells
+                .select_aura_rank_for_level(spell.id, self.unit_level(victim))
+            {
+                Some(id) if id != spell.id => {
+                    let resolved = self.stores.spells.get(id).cloned().unwrap_or(spell);
+                    (id, resolved)
+                }
+                None => {
+                    lowlevel_fail = true;
+                    (spell_id, spell)
+                }
+                Some(_) => (spell_id, spell),
+            }
+        } else {
+            (spell_id, spell)
+        };
         // The current-cast slot gate applies only to
         // non-triggered casts (fork prepare:
         // `!m_IsTriggeredSpell && IsNonMeleeSpellCasted`).
@@ -221,6 +261,12 @@ impl Map {
             self.check_target(caster, &spell, target, &mut applied_mods, options.triggered)
         {
             return fail(self, reason);
+        }
+        // Auto-downrank miss (`Spell.cpp:5633`): no chain
+        // rank qualifies for the target's level. The
+        // original (requested) spell fails LOWLEVEL.
+        if lowlevel_fail {
+            return fail(self, cast_result::FAILED_LOWLEVEL);
         }
         // `SpellScript::OnCheckCast` (end of `CheckCast`).
         if let Some(reason) = self.spell_script_on_check_cast(caster, &spell, target) {
@@ -637,6 +683,26 @@ impl Map {
                     && Self::is_hostile_pair(caster, victim)
                 {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                }
+                // `SPELL_FAILED_AURA_BOUNCED` (fork
+                // `Spell.cpp:5582`): a positive non-AoE
+                // aura application never starts when
+                // the target holds a higher rank of the
+                // same chain. Triggered casts skip the
+                // gate (fork `CheckCast` early-OK).
+                if !triggered
+                    && spell.is_positive_spell()
+                    && spell
+                        .effects
+                        .iter()
+                        .any(|e| e.effect == effect::APPLY_AURA)
+                    && !spell.effects.iter().any(|e| {
+                        SpellEntry::is_area_effect_target(e.implicit_target_a)
+                            || SpellEntry::is_area_effect_target(e.implicit_target_b)
+                    })
+                    && self.chain_rank_compare(victim, spell).0
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_AURA_BOUNCED);
                 }
                 let cpos = self.unit_position(caster).unwrap_or_default();
                 // `SPELLMOD_RANGE` (`CheckRange`; range

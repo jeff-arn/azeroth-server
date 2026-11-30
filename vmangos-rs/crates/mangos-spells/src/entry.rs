@@ -678,6 +678,40 @@ pub fn spell_mod_apply(base: f32, flat: f32, pct: f32) -> f32 {
     base + ((base + flat) * pct / 100.0 + flat)
 }
 
+/// `SpellEntry::IsExplicitPositiveTarget`
+/// (`SpellEntry.h:233`): targets that expect an explicit
+/// unit in the cast packet (not auto-selected).
+#[must_use]
+pub fn is_explicit_positive_target(target_a: u32) -> bool {
+    use crate::defines::target as t;
+    matches!(
+        target_a,
+        t::UNIT_FRIEND
+            | t::UNIT_PARTY
+            | t::UNIT_FRIEND_CHAIN_HEAL
+            | t::UNIT_RAID
+            | t::UNIT_RAID_AND_CLASS
+    )
+}
+
+/// `SpellEntry::IsAreaEffectPossitiveTarget`
+/// (`SpellEntry.h:355`): friendly area enumerations.
+#[must_use]
+pub fn is_area_positive_target(target: u32) -> bool {
+    use crate::defines::target as t;
+    matches!(
+        target,
+        t::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE
+            | t::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC
+            | t::ENUM_UNITS_FRIEND_AOE_AT_DEST_LOC
+            | t::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+            | t::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
+            | t::UNIT_FRIEND_AND_PARTY
+            | t::ENUM_UNITS_RAID_WITHIN_CASTER_RANGE
+            | t::UNIT_RAID_AND_CLASS
+    )
+}
+
 /// `Spells::IsPositiveTarget` (`SpellEntry.h:210`).
 #[must_use]
 pub fn is_positive_target(target_a: u32, target_b: u32) -> bool {
@@ -1002,6 +1036,60 @@ impl SpellStore {
         self.spell_chains.get(&spell_id).map_or(0, |node| node.rank)
     }
 
+    /// `SpellMgr::SelectAuraRankForLevel`
+    /// (`SpellMgr.cpp:1302`): the highest chain rank
+    /// whose `spellLevel` the target qualifies for
+    /// (`level + 10`), or `None` when even the first
+    /// rank is too high (the fork then casts the
+    /// original and fails `SPELL_FAILED_LOWLEVEL`).
+    /// Fast case, passives, non-buffs, and unranked
+    /// spells keep the requested id.
+    #[must_use]
+    pub fn select_aura_rank_for_level(&self, spell_id: u32, target_level: u32) -> Option<u32> {
+        const ATTR_PASSIVE: u32 = 0x40;
+        const ATTR_EX2_ALLOW_LOW_LEVEL_BUFF: u32 = 0x0000_0008;
+        use crate::defines::effect;
+        let entry = self.get(spell_id)?;
+        // Fast case (the fork's `level + 10` still
+        // uses the requested spell's own level).
+        if target_level + 10 >= entry.spell_level {
+            return Some(spell_id);
+        }
+        // Ignore selection for passive spells and
+        // for casts the fork never downranks.
+        if entry.attributes & ATTR_PASSIVE != 0
+            || entry.attributes_ex2 & ATTR_EX2_ALLOW_LOW_LEVEL_BUFF != 0
+        {
+            return Some(spell_id);
+        }
+        let mut need_rank_selection = false;
+        for (i, eff) in entry.effects.iter().enumerate() {
+            let rank_shape = (eff.effect == effect::APPLY_AURA
+                && (is_explicit_positive_target(eff.implicit_target_a)
+                    || is_area_positive_target(eff.implicit_target_a)))
+                || eff.effect == effect::APPLY_AREA_AURA_PARTY;
+            if rank_shape && entry.is_positive_effect(i) {
+                need_rank_selection = true;
+                break;
+            }
+        }
+        if !need_rank_selection || self.spell_rank(spell_id) == 0 {
+            return Some(spell_id);
+        }
+        let mut cursor = spell_id;
+        loop {
+            let current = self.get(cursor)?;
+            if target_level + 10 >= current.spell_level {
+                return Some(cursor);
+            }
+            let prev = self.chain_node(cursor)?.prev;
+            if prev == 0 {
+                return None;
+            }
+            cursor = prev;
+        }
+    }
+
     /// Builds `mTalentSpellPosMap` from the talent
     /// table (fork builds it during spell load).
     #[must_use]
@@ -1083,8 +1171,109 @@ impl SpellStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{SpellDbcTables, SpellEffectData, SpellEntry, spell_mod_apply};
-    use crate::defines::{aura as aura_type, effect};
+    use super::{
+        SpellChainNode, SpellDbcTables, SpellEffectData, SpellEntry, SpellStore, spell_mod_apply,
+    };
+    use crate::defines::{aura as aura_type, effect, target as tgt};
+
+    /// Fortitude-like buff chain (ranks 1..3, spell
+    /// levels 1/12/24) with `spell_chains` nodes, for
+    /// the `SelectAuraRankForLevel` tests.
+    fn buff_chain_store() -> SpellStore {
+        fn buff(spell_level: u32) -> SpellEntry {
+            SpellEntry {
+                spell_level,
+                effects: [SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    implicit_target_a: tgt::UNIT_FRIEND,
+                    apply_aura_name: aura_type::MOD_INCREASE_HEALTH,
+                    ..SpellEffectData::default()
+                }; 3],
+                ..SpellEntry::default()
+            }
+        }
+        let mut spells = std::collections::HashMap::new();
+        spells.insert(1243, buff(1));
+        spells.insert(1244, buff(12));
+        spells.insert(1245, buff(24));
+        let mut spell_chains = std::collections::HashMap::new();
+        spell_chains.insert(
+            1243,
+            SpellChainNode {
+                prev: 0,
+                first: 1243,
+                rank: 1,
+                req: 0,
+            },
+        );
+        spell_chains.insert(
+            1244,
+            SpellChainNode {
+                prev: 1243,
+                first: 1243,
+                rank: 2,
+                req: 0,
+            },
+        );
+        spell_chains.insert(
+            1245,
+            SpellChainNode {
+                prev: 1244,
+                first: 1243,
+                rank: 3,
+                req: 0,
+            },
+        );
+        SpellStore {
+            spells,
+            spell_chains,
+            ..SpellStore::default()
+        }
+    }
+
+    #[test]
+    fn aura_rank_selection_walks_chain_by_target_level() {
+        let store = buff_chain_store();
+        // Fast case: level 60 qualifies for rank 3.
+        assert_eq!(store.select_aura_rank_for_level(1245, 60), Some(1245));
+        // Level 5: 5 + 10 = 15 qualifies for rank 2
+        // (spellLevel 12) but not rank 3 (24).
+        assert_eq!(store.select_aura_rank_for_level(1245, 5), Some(1244));
+        // Level 2: 2 + 10 = 12 qualifies for rank 2
+        // (spellLevel 12) but not rank 3 (24).
+        assert_eq!(store.select_aura_rank_for_level(1245, 2), Some(1244));
+        // Level 1: 1 + 10 = 11 falls below rank 2,
+        // rank 1 (spellLevel 1) qualifies.
+        assert_eq!(store.select_aura_rank_for_level(1245, 1), Some(1243));
+        // Boundary: level + 10 == spellLevel qualifies.
+        assert_eq!(store.select_aura_rank_for_level(1245, 14), Some(1245));
+        // Just below the rank 3 boundary: rank 2.
+        assert_eq!(store.select_aura_rank_for_level(1245, 13), Some(1244));
+        // Unknown spell: no selection.
+        assert_eq!(store.select_aura_rank_for_level(999_999, 5), None);
+    }
+
+    #[test]
+    fn aura_rank_selection_skips_non_buffs() {
+        let mut store = buff_chain_store();
+        // Passive rank 3: fast case aside, a low-level
+        // target keeps the requested id.
+        store.spells.get_mut(&1245).unwrap().attributes = 0x40;
+        assert_eq!(store.select_aura_rank_for_level(1245, 1), Some(1245));
+        // Direct damage (no aura shape on any effect):
+        // no selection.
+        store.spells.get_mut(&1245).unwrap().attributes = 0;
+        for eff in &mut store.spells.get_mut(&1245).unwrap().effects {
+            eff.effect = effect::SCHOOL_DAMAGE;
+        }
+        assert_eq!(store.select_aura_rank_for_level(1245, 1), Some(1245));
+        // Unranked buff (no chain node): no selection.
+        store.spell_chains.remove(&1245);
+        for eff in &mut store.spells.get_mut(&1245).unwrap().effects {
+            eff.effect = effect::APPLY_AURA;
+        }
+        assert_eq!(store.select_aura_rank_for_level(1245, 1), Some(1245));
+    }
 
     fn tables_with(cast_ms: i32, duration_ms: i32) -> SpellDbcTables {
         let mut tables = SpellDbcTables::default();

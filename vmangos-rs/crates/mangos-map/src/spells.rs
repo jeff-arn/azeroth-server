@@ -86,8 +86,9 @@ const SPELL_BERSERKER_RAGE: u32 = 18_499;
 /// visible casts... kept minimal: set when cast time > 0
 /// like the ranged-weapon-independent clients expect).
 const CAST_FLAG_NONE: u32 = 0x0;
-/// `SPELL_HIT_TYPE_CRIT` for the damage log.
-const SPELL_HIT_TYPE_CRIT: u16 = 0x02;
+/// `SPELL_HIT_TYPE_CRIT` for the damage log
+/// (fork `SpellDefines.h`, u32 `HitInfo`).
+const SPELL_HIT_TYPE_CRIT: u32 = 0x02;
 /// `SPELL_ATTR_EX3_ALWAYS_HIT`.
 const ATTR_EX3_ALWAYS_HIT: u32 = 0x0004_0000;
 /// `SPELL_ATTR_EX4_IGNORE_RESISTANCES`.

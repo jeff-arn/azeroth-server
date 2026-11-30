@@ -317,6 +317,9 @@ pub mod target {
     pub const UNIT: u32 = 25;
     pub const UNIT_PARTY: u32 = 35;
     pub const UNIT_FRIEND_AND_PARTY: u32 = 37;
+    pub const ENUM_UNITS_PARTY_AOE_AT_SRC_LOC: u32 = 33;
+    pub const ENUM_UNITS_PARTY_AOE_AT_DEST_LOC: u32 = 34;
+    pub const ENUM_UNITS_RAID_WITHIN_CASTER_RANGE: u32 = 56;
     pub const LOCATION_CASTER_DEST: u32 = 18;
     pub const LOCATION_UNIT_MINION_POSITION: u32 = 32;
     pub const LOCATION_CASTER_SRC: u32 = 22;
@@ -436,6 +439,10 @@ pub mod cast_result {
     /// `SPELL_FAILED_LOW_CASTLEVEL` (44, counted over
     /// the `SpellDefines.h:351+` enum at 1.12.1).
     pub const FAILED_LOW_CASTLEVEL: u8 = 44;
+    /// `SPELL_FAILED_LOWLEVEL` (43): target too low
+    /// level, including the auto-downrank miss
+    /// (`Spell.cpp:5633` — no chain rank qualifies).
+    pub const FAILED_LOWLEVEL: u8 = 43;
     /// `SPELL_FAILED_TARGET_NOT_LOOTED` (112).
     pub const FAILED_TARGET_NOT_LOOTED: u8 = 112;
     /// `SPELL_FAILED_TARGET_NO_POCKETS` (114).
