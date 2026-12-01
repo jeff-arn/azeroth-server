@@ -127,6 +127,11 @@ aborts the window.
    slot can take it); repeat roll votes are
    counted per call. Keep for parity, or
    approve a safe-direction deviation first.
+   **EXECUTED 2026-12-01 (JEF-203):** owner
+   verdict IMPLEMENT — autostore re-checks
+   permission, repeat votes deduplicated
+   (regressions in `mangos-map/src/loot_holes_tests.rs`).
+   Real-client group-roll smoke remains owner-side evidence.
 2. **Loot sources absent:** gameobject chests,
    fishing, skinning, pickpocket, item-open,
    corpse insignia. Creature corpse loot only.

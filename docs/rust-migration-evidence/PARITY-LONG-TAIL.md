@@ -124,7 +124,10 @@ none yet. Per-class cost is dominated by real-time bench runs
 - **Fork-parity loot holes** (S, OWNER): autostore does not
   re-check loot permission; repeat roll votes count per call.
   Replicated verbatim for parity — keep, or approve the
-  safe-direction deviation.
+  safe-direction deviation. **EXECUTED 2026-12-01 (JEF-203):**
+  owner verdict IMPLEMENT — autostore now re-checks loot
+  permission (NONE-permission takes refused), repeat roll votes
+  deduplicated; regressions in `mangos-map/src/loot_holes_tests.rs`.
 - **Config-key parity tail** (M): droplet non-defaults in the
   "behavior behind fork-default constants" class (remaining
   `Rate.*`, creature-AI scalars, chat flood/min-levels,
