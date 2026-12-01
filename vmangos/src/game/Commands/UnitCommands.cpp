@@ -1997,7 +1997,7 @@ bool ChatHandler::HandleModifyCastSpeedCommand(char* args)
     if (!ExtractFloat(&args, amount))
         return false;
 
-    // This field is an Int32 before 1.12.
+        // This field is an Int32 before 1.12.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_11_2
     if (amount < 0)
     {

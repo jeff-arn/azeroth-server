@@ -4200,11 +4200,11 @@ void Aura::HandlePeriodicHeal(bool apply, bool /*Real*/)
         if (!caster)
             return;
 
-        // World of Warcraft Client Patch 1.11.0 (2006-06-20)
-        // - Periodic Healing: Spells which do periodic healing will now have
-        //   their strength determined at the moment they are cast.Changing the
-        //   amount of bonus healing you have during the duration of the periodic
-        //   spell will have no impact on how much it heals for.
+            // World of Warcraft Client Patch 1.11.0 (2006-06-20)
+            // - Periodic Healing: Spells which do periodic healing will now have
+            //   their strength determined at the moment they are cast.Changing the
+            //   amount of bonus healing you have during the duration of the periodic
+            //   spell will have no impact on how much it heals for.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_10_2
         m_modifier.m_amount = caster->SpellHealingBonusDone(target, GetSpellProto(), GetEffIndex(), m_modifier.m_amount, DOT, GetStackAmount());
 #endif

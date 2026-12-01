@@ -3284,23 +3284,23 @@ struct RaceMaskName
     uint32 raceMask;
 };
 
-static RaceMaskName const raceMaskNames[] = {// races
-                                             {"human", (1 << (RACE_HUMAN - 1))},
-                                             {"orc", (1 << (RACE_ORC - 1))},
-                                             {"dwarf", (1 << (RACE_DWARF - 1))},
-                                             {"nightelf", (1 << (RACE_NIGHTELF - 1))},
-                                             {"undead", (1 << (RACE_UNDEAD - 1))},
-                                             {"tauren", (1 << (RACE_TAUREN - 1))},
-                                             {"gnome", (1 << (RACE_GNOME - 1))},
-                                             {"troll", (1 << (RACE_TROLL - 1))},
+static RaceMaskName const raceMaskNames[] = { // races
+    {"human", (1 << (RACE_HUMAN - 1))},
+    {"orc", (1 << (RACE_ORC - 1))},
+    {"dwarf", (1 << (RACE_DWARF - 1))},
+    {"nightelf", (1 << (RACE_NIGHTELF - 1))},
+    {"undead", (1 << (RACE_UNDEAD - 1))},
+    {"tauren", (1 << (RACE_TAUREN - 1))},
+    {"gnome", (1 << (RACE_GNOME - 1))},
+    {"troll", (1 << (RACE_TROLL - 1))},
 
-                                             // masks
-                                             {"alliance", RACEMASK_ALLIANCE},
-                                             {"horde", RACEMASK_HORDE},
-                                             {"all", RACEMASK_ALL_PLAYABLE},
+    // masks
+    {"alliance", RACEMASK_ALLIANCE},
+    {"horde", RACEMASK_HORDE},
+    {"all", RACEMASK_ALL_PLAYABLE},
 
-                                             // terminator
-                                             {nullptr, 0}};
+    // terminator
+    {nullptr, 0}};
 
 bool ChatHandler::ExtractRaceMask(char** text, uint32& raceMask, char const** maskName /*=nullptr*/)
 {

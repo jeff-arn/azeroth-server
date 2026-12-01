@@ -2013,9 +2013,9 @@ void Unit::CalculateDamageAbsorbAndResist(SpellCaster* pCaster, SpellSchoolMask 
             if (!reflectTo || reflectTo == this || !reflectTo->IsInWorld())
                 continue;
 
-            // World of Warcraft Client Patch 1.7.0 (2005-09-13)
-            // - Blessing of Sacrifice no longer shares damage with dead Paladins
-            //  (You can no longer kill Paladin Ghosts).
+                // World of Warcraft Client Patch 1.7.0 (2005-09-13)
+                // - Blessing of Sacrifice no longer shares damage with dead Paladins
+                //  (You can no longer kill Paladin Ghosts).
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_6_1
             if (!reflectTo->IsAlive())
                 continue;
@@ -2658,9 +2658,9 @@ float Unit::MeleeMissChanceCalc(Unit const* pVictim, WeaponAttackType attType) c
     if (skillDiff < -10 && hitChance > 0.0f)
         hitChance -= 1.0f;
 
-    // World of Warcraft Client Patch 1.8.0 (2005-10-11)
-    // - Items which provide +hit chance will now be allowed to counteract the
-    //   increased miss chance penalty of dual - wielding.
+        // World of Warcraft Client Patch 1.8.0 (2005-10-11)
+        // - Items which provide +hit chance will now be allowed to counteract the
+        //   increased miss chance penalty of dual - wielding.
 #if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_7_1
     float const missChanceWithoutDualWieldPenalty = (5.0f - skillDiffBonus) * levelDiffMultiplier;
     float const adjustedDualWieldPenalty = missChance - std::max(0.0f, missChanceWithoutDualWieldPenalty);
@@ -8526,9 +8526,9 @@ void CharmInfo::InitCharmCreateSpells()
             if (!pSpellEntry)
                 onlyselfcast = false;
 
-            // World of Warcraft Client Patch 1.10.0 (2006-03-28)
-            // - Charm spells on charmed creatures are no longer available to the
-            //   players that charm them.
+                // World of Warcraft Client Patch 1.10.0 (2006-03-28)
+                // - Charm spells on charmed creatures are no longer available to the
+                //   players that charm them.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_9_4
             else if (pSpellEntry->IsCharmSpell())
                 continue;

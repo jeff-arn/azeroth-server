@@ -119,8 +119,8 @@ void PetAI::MoveInLineOfSight(Unit* pWho)
     if (m_creature->GetDistanceZ(pWho) > CREATURE_Z_ATTACK_RANGE)
         return;
 
-    // World of Warcraft Client Patch 1.8.0 (2005-10-11)
-    // - Guardians and pets in aggressive mode no longer attack civilians.
+        // World of Warcraft Client Patch 1.8.0 (2005-10-11)
+        // - Guardians and pets in aggressive mode no longer attack civilians.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_7_1
     if (pWho->IsCreature() && static_cast<Creature*>(pWho)->IsCivilian())
         return;

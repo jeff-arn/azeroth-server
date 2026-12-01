@@ -35,7 +35,9 @@ std::unique_ptr<IO::IoContext> IO::IoContext::CreateIoContext()
     }
 
     // Add our contextSwitchEventFd to the epoll set
-    struct epoll_event event{};
+    struct epoll_event event
+    {
+    };
     event.events = EPOLLIN | EPOLLET; // We are using edge here, since we are just using it as a "once" signalling process system
     event.data.u32 = static_cast<uint32_t>(IoContextEpollTargetType::ContextSwitchRequest);
     if (::epoll_ctl(epollDescriptor, EPOLL_CTL_ADD, contextSwitchEventFd, &event) == -1)

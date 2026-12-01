@@ -371,7 +371,7 @@ void WorldSession::HandleMovementOpcodes(WorldPacket& recvData)
     if (opcode == CMSG_MOVE_FALL_RESET)
         return;
 
-    // This opcode has no handler in this client build.
+        // This opcode has no handler in this client build.
 #if SUPPORTED_CLIENT_BUILD == CLIENT_BUILD_1_9_4
     if (opcode == MSG_MOVE_FALL_LAND)
     {
@@ -895,7 +895,7 @@ void WorldSession::HandleSetActiveMoverOpcode(WorldPacket& recvData)
             if (pMover->IsRooted())
                 MovementPacketSender::AddMovementFlagChangeToController(pMover, MOVEFLAG_ROOT, true);
 
-            // Older clients do not send spline done opcode for splines that started before they took control.
+                // Older clients do not send spline done opcode for splines that started before they took control.
 #if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_8_4
             pMover->SetSplineDonePending(false);
 #endif

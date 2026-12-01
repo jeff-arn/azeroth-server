@@ -63,7 +63,9 @@ std::vector<std::string> IO::Filesystem::GetAllFilesInFolder(std::string const& 
     while ((entry = readdir(dir)) != nullptr)
     {
         std::string fullFilePath = safeFolderPath + entry->d_name; // we need the fullFilePath to check if it's a file via ::stat(...)
-        struct stat info{};
+        struct stat info
+        {
+        };
         if (::stat(fullFilePath.c_str(), &info) == 0 && S_ISREG(info.st_mode)) // S_ISREG means IsRegularFile
         {
             std::string filePath = filePathOption == OutputFilePath::FullFilePath ? fullFilePath : entry->d_name;

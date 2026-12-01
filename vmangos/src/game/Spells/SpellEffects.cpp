@@ -5156,10 +5156,10 @@ void Spell::EffectAddExtraAttacks(SpellEffectIndex effIdx)
     if (unitTarget->GetExtraAttacks())
         return;
 
-    // World of Warcraft Client Patch 1.3.0 (2005-03-22)
-    // - Fixed a bug where abilities that give extra attacks, like the paladin
-    //   Reckoning talent, could cause the following swing to take longer than
-    //   it should.
+        // World of Warcraft Client Patch 1.3.0 (2005-03-22)
+        // - Fixed a bug where abilities that give extra attacks, like the paladin
+        //   Reckoning talent, could cause the following swing to take longer than
+        //   it should.
 #if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_2_4
     unitTarget->ResetAttackTimer();
 #endif

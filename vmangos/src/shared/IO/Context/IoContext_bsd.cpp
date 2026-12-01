@@ -55,7 +55,9 @@ void IO::IoContext::Shutdown() { m_isRunning = false; }
 
 void IO::IoContext::PostForImmediateInvocation(IO::SystemIoEventReceiver* eventReceiver)
 {
-    struct kevent addedEvent{};
+    struct kevent addedEvent
+    {
+    };
 
     // Create and trigger a one-time event
 #if defined(__APPLE__)
