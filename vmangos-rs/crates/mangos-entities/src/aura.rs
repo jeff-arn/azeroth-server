@@ -59,6 +59,29 @@ impl AuraEffectState {
     }
 }
 
+/// Per-holder `AuraScript` member state.
+///
+/// The fork instantiates one `AuraScript` object per
+/// `SpellAuraHolder` (`SpellAuraHolder::GetAuraScript()`), so
+/// scripts with member variables keep them per application.
+/// Both fields model exactly the two transcribed scripts that
+/// carry member state, and nothing else:
+/// - `gdr_accum`: `GDRPeriodicDamageScript::dmg`
+///   (`spell_item.cpp:245`) — periodic-tick accumulation paid
+///   out on expire.
+/// - `origin`: `FiveFatFingerExplodingHeartTechniqueScript::`
+///   `m_originalPosition` (`blackrock_depths.cpp:2277`) — the
+///   victim's position at apply, read by the trigger/tick-end
+///   hooks.
+///
+/// Runtime-only: never persisted (fork script objects are not
+/// saved; reloaded holders start fresh).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AuraScriptState {
+    pub gdr_accum: i32,
+    pub origin: Option<(f32, f32, f32)>,
+}
+
 /// `class SpellAuraHolder` subset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuraHolder {
@@ -92,6 +115,10 @@ pub struct AuraHolder {
     /// its first tick, matching the fork's null
     /// dynobject behavior.
     pub dynobj: ObjectGuid,
+    /// Per-holder `AuraScript` member state (fork
+    /// per-holder script object); fresh on apply and
+    /// reload, never persisted.
+    pub script_state: AuraScriptState,
 }
 
 impl AuraHolder {
@@ -118,6 +145,7 @@ impl AuraHolder {
             proc_charges: 0,
             apply_time_ms: 0,
             dynobj: ObjectGuid::EMPTY,
+            script_state: AuraScriptState::default(),
         }
     }
 

@@ -10,8 +10,10 @@
 //! `OnSuccessfulDispel`, `OnSuccessfulFinish`, `OnAfterHit`,
 //! `OnSetTargetMap`, `OnCheckTarget`, `AuraScript::OnBeforeApply` and
 //! `OnAfterApply` (holder-level in `add_aura_holder` / `remove_aura_at`,
-//! fork `ApplyModifier` order), `OnPeriodicDummy`, `OnPeriodicTrigger`,
-//! `OnPeriodicTickEnd` and `OnSummon`. Arms whose hook has no dispatcher
+//! fork `ApplyModifier` order, remove path carrying the extracted
+//! holder's script state), `OnPeriodicDummy`, `OnPeriodicTrigger`,
+//! `OnPeriodicTickEnd`, `OnAuraInit`, `OnAuraValueCalculate`,
+//! `OnPeriodicCalculateAmount` and `OnSummon`. Arms whose hook has no dispatcher
 //! yet stay `dead_code` (`NO-DISPATCHER-YET`); their seam notes are
 //! proposals, not lanes.
 

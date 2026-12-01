@@ -1169,6 +1169,346 @@ impl SpellStore {
     }
 }
 
+/// `SpellSpecific` (`SpellDefines.h:1239-1264`): aura-family
+/// exclusivity classes. Only the classes the stacking rules
+/// name are reachable; everything else is `Normal`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpellSpecific {
+    #[default]
+    Normal = 0,
+    Seal = 1,
+    Blessing = 2,
+    Aura = 3,
+    Sting = 4,
+    Curse = 5,
+    Aspect = 6,
+    Tracker = 7,
+    WarlockArmor = 8,
+    MageArmor = 9,
+    ElementalShield = 10,
+    MagePolymorph = 11,
+    PositiveShout = 12,
+    Judgement = 13,
+    BattleElixir = 14,
+    GuardianElixir = 15,
+    FlaskElixir = 16,
+    WellFed = 19,
+    Food = 20,
+    Drink = 21,
+    FoodAndDrink = 22,
+    NegativeHaste = 23,
+    Snare = 24,
+}
+
+impl SpellEntry {
+    /// `Spells::GetSpellSpecific` (`SpellEntry.cpp:13-168`):
+    /// the exclusivity class from family, flags, visuals,
+    /// dispel, and aura shape. Recorded deviations: hunter
+    /// aspects key on `activeIconID == 122`, which the slice
+    /// `SpellEntry` does not parse (only Aspect of the Beast
+    /// by id classifies); potion/elixir specifics need the
+    /// `spell_elixir` table the slice never loads, so they
+    /// (and battle/guardian/flask specifics) stay `Normal`.
+    #[allow(clippy::too_many_lines)] // one GetSpellSpecific port
+    #[must_use]
+    pub fn spell_specific(&self) -> SpellSpecific {
+        use crate::defines::{aura, effect};
+
+        const FAMILY_GENERIC: u32 = 0;
+        const FAMILY_MAGE: u32 = 3;
+        const FAMILY_WARRIOR: u32 = 4;
+        const FAMILY_WARLOCK: u32 = 5;
+        const FAMILY_PRIEST: u32 = 6;
+        const FAMILY_HUNTER: u32 = 9;
+        const FAMILY_PALADIN: u32 = 10;
+        const FAMILY_SHAMAN: u32 = 11;
+        const DISPEL_CURSE: u32 = 2;
+        const DISPEL_POISON: u32 = 4;
+        const AURA_INTERRUPT_STANDING_CANCELS: u32 = 0x0004_0000;
+        const ATTR_EX2_RETAIN_ITEM_CAST: u32 = 0x8000_0000;
+        const ATTR_ALLOW_WHILE_SITTING: u32 = 0x0800_0000;
+        const SPELL_INTERRUPT_FLAG_COMBAT: u32 = 0x08;
+        const ATTR_EX_NO_AUTOCAST_AI: u32 = 0x0002_0000;
+        const ATTR_ALLOW_WHILE_MOUNTED: u32 = 0x0100_0000;
+        const ATTR_EX_PREVENTS_ANIM: u32 = 0x0004_0000;
+        const PREVENTION_SILENCE: u32 = 1;
+        // Fork ids absent from `defines::aura`
+        // (`SpellAuraDefines.h`): obs-mod health/mana are
+        // unofficial 20/21, trackers 44/45/151.
+        const OBS_MOD_HEALTH: u32 = 20;
+        const OBS_MOD_MANA: u32 = 21;
+        const TRACK_CREATURES: u32 = 44;
+        const TRACK_RESOURCES: u32 = 45;
+        const TRACK_STEALTHED: u32 = 151;
+
+        match self.spell_family_name {
+            FAMILY_GENERIC => {
+                // Aspect of the Beast (the activeIconID 122
+                // aspect arm is unmodeled: no such field).
+                if self.id == 13161 {
+                    return SpellSpecific::Aspect;
+                }
+                if self.aura_interrupt_flags & AURA_INTERRUPT_STANDING_CANCELS != 0 {
+                    let mut food = false;
+                    let mut drink = false;
+                    for eff in &self.effects {
+                        match eff.apply_aura_name {
+                            x if x == aura::MOD_REGEN || x == OBS_MOD_HEALTH => food = true,
+                            x if x == aura::MOD_POWER_REGEN || x == OBS_MOD_MANA => {
+                                drink = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if food && drink {
+                        return SpellSpecific::FoodAndDrink;
+                    } else if food {
+                        return SpellSpecific::Food;
+                    } else if drink {
+                        return SpellSpecific::Drink;
+                    }
+                } else if self.attributes_ex2 & ATTR_EX2_RETAIN_ITEM_CAST != 0 {
+                    return SpellSpecific::WellFed;
+                }
+            }
+            FAMILY_MAGE => {
+                if self.spell_family_flags & 0x1200_0000 != 0 {
+                    return SpellSpecific::MageArmor;
+                }
+                if self.effects[0].apply_aura_name == aura::MOD_CONFUSE
+                    && self.prevention_type == PREVENTION_SILENCE
+                {
+                    return SpellSpecific::MagePolymorph;
+                }
+            }
+            FAMILY_WARRIOR => {
+                if self.spell_family_flags & 0x8000_010000 != 0 {
+                    return SpellSpecific::PositiveShout;
+                }
+            }
+            FAMILY_WARLOCK => {
+                if self.dispel == DISPEL_CURSE {
+                    return SpellSpecific::Curse;
+                }
+            }
+            FAMILY_PRIEST => {
+                if self.attributes & ATTR_ALLOW_WHILE_SITTING != 0
+                    && self.interrupt_flags & SPELL_INTERRUPT_FLAG_COMBAT != 0
+                    && (self.spell_icon_id == 52 || self.spell_icon_id == 79)
+                {
+                    return SpellSpecific::WellFed;
+                }
+            }
+            FAMILY_HUNTER => {
+                if self.dispel == DISPEL_POISON {
+                    return SpellSpecific::Sting;
+                }
+            }
+            FAMILY_PALADIN => {
+                if self.is_seal_spell() {
+                    return SpellSpecific::Seal;
+                }
+                if self.spell_family_flags & 0x0000_0000_1000_0100 != 0 {
+                    return SpellSpecific::Blessing;
+                }
+                if self.spell_family_flags & 0x0000_0000_2018_0400 != 0 && self.base_level != 0 {
+                    return SpellSpecific::Judgement;
+                }
+                // Old Judgement of Command.
+                if self.spell_icon_id == 561 && self.spell_visual == 5652 {
+                    return SpellSpecific::Judgement;
+                }
+                if self
+                    .effects
+                    .iter()
+                    .any(|eff| eff.effect == effect::APPLY_AREA_AURA_PARTY)
+                {
+                    return SpellSpecific::Aura;
+                }
+            }
+            FAMILY_SHAMAN if self.is_elemental_shield() => {
+                return SpellSpecific::ElementalShield;
+            }
+            _ => {}
+        }
+
+        if self.spell_visual == 130 && self.spell_icon_id == 89 {
+            return SpellSpecific::WarlockArmor;
+        }
+        if (self.has_aura(TRACK_CREATURES)
+            || self.has_aura(TRACK_RESOURCES)
+            || self.has_aura(TRACK_STEALTHED))
+            && (self.attributes_ex & ATTR_EX_NO_AUTOCAST_AI != 0
+                || self.attributes & ATTR_ALLOW_WHILE_MOUNTED != 0)
+        {
+            return SpellSpecific::Tracker;
+        }
+        if self.has_single_aura(aura::MOD_MELEE_HASTE) {
+            for eff in &self.effects {
+                if eff.apply_aura_name == aura::MOD_MELEE_HASTE && eff.base_points < 0 {
+                    return SpellSpecific::NegativeHaste;
+                }
+            }
+        }
+        if self.has_single_aura(aura::MOD_DECREASE_SPEED)
+            && self.attributes_ex & ATTR_EX_PREVENTS_ANIM == 0
+        {
+            return SpellSpecific::Snare;
+        }
+        SpellSpecific::Normal
+    }
+
+    /// `SpellEntry::IsSealSpell` (`SpellEntry.h:855-859`):
+    /// any seal family flag (Crusader 0x200, Command
+    /// 0x2000000, generic seals 0x8000000).
+    #[must_use]
+    pub fn is_seal_spell(&self) -> bool {
+        const FAMILY_PALADIN: u32 = 10;
+        self.spell_family_name == FAMILY_PALADIN
+            && self.spell_family_flags & (0x200 | 0x0200_0000 | 0x0800_0000) != 0
+    }
+
+    /// `SpellEntry::IsElementalShield`
+    /// (`SpellEntry.h:861-865`): T2 proc shield or
+    /// Lightning Shield family shape.
+    #[must_use]
+    pub fn is_elemental_shield(&self) -> bool {
+        const FAMILY_SHAMAN: u32 = 11;
+        const LIGHTNING_SHIELD_MASK: u64 = 0x142;
+        const T2_PROC_SHIELD: u32 = 23552;
+        self.id == T2_PROC_SHIELD
+            || (self.spell_family_name == FAMILY_SHAMAN
+                && self.spell_family_flags & LIGHTNING_SHIELD_MASK != 0)
+    }
+
+    fn has_aura(&self, aura: u32) -> bool {
+        self.effects.iter().any(|eff| eff.apply_aura_name == aura)
+    }
+
+    /// `SpellEntry::HasSingleAura` (`SpellEntry.h:834-842`):
+    /// exactly one aura effect and it is `aura`.
+    fn has_single_aura(&self, aura: u32) -> bool {
+        use crate::defines::effect;
+        let mut found = false;
+        for eff in &self.effects {
+            if eff.apply_aura_name == aura {
+                found = true;
+            } else if eff.effect == effect::APPLY_AURA {
+                return false;
+            }
+        }
+        found
+    }
+
+    /// `Spells::CompareAuraRanks` (`SpellEntry.cpp:170-192`):
+    /// negative when `self` is the weaker rank, positive
+    /// when stronger, 0 when unrelated or identical.
+    #[must_use]
+    pub fn compare_aura_ranks(&self, other: &SpellEntry) -> i32 {
+        if self.id == other.id {
+            return 0;
+        }
+        for i in 0..3 {
+            let a = &self.effects[i];
+            let b = &other.effects[i];
+            if a.effect != 0 && a.effect == b.effect {
+                let diff = a.base_points - b.base_points;
+                if self.simple_value(i) < 0 && other.simple_value(i) < 0 {
+                    return -diff;
+                }
+                return diff;
+            }
+        }
+        0
+    }
+
+    /// `Spells::CompareSpellSpecificAuras`
+    /// (`SpellEntry.cpp:194-223`): true when `self` is at
+    /// least as strong as `other` on their shared aura
+    /// shape (durations break exact ties).
+    #[must_use]
+    pub fn compare_spell_specific_auras(
+        &self,
+        other: &SpellEntry,
+        self_duration_ms: i32,
+        other_duration_ms: i32,
+    ) -> bool {
+        use crate::defines::effect;
+        if self.id == other.id {
+            return false;
+        }
+        for a in &self.effects {
+            for b in &other.effects {
+                if a.effect == effect::APPLY_AURA
+                    && a.effect == b.effect
+                    && a.apply_aura_name == b.apply_aura_name
+                    && ((a.base_points < b.base_points && b.base_points < 0)
+                        || (a.base_points > b.base_points && b.base_points >= 0)
+                        || (a.base_points == b.base_points
+                            && self_duration_ms >= other_duration_ms))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// `Spells::IsSingleFromSpellSpecificPerTargetPerCaster`
+/// (`SpellEntry.h:109-124`): one aura of this class per
+/// caster per target.
+#[must_use]
+pub fn is_single_from_per_target_per_caster(a: SpellSpecific, b: SpellSpecific) -> bool {
+    use SpellSpecific::{Aspect, Aura, Blessing, Curse, Judgement, PositiveShout, Sting};
+    matches!(
+        a,
+        Blessing | Aura | Sting | Curse | Aspect | PositiveShout | Judgement
+    ) && a == b
+}
+
+/// `Spells::IsSingleFromSpellSpecificSpellRanksPerTarget`
+/// (`SpellEntry.h:127-141`): one rank chain of this class
+/// per target across casters (strongest wins).
+#[must_use]
+pub fn is_single_ranks_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
+    use SpellSpecific::{Aspect, Aura, Blessing, Curse, Judgement};
+    matches!(a, Blessing | Aura | Curse | Aspect | Judgement) && a == b
+}
+
+/// `Spells::IsSingleFromSpellSpecificPerTarget`
+/// (`SpellEntry.h:143-170`): one aura of this class per
+/// target across casters. The arms are fork-exact; only the
+/// classification of elixir specifics needs the
+/// `spell_elixir` table the slice never loads (see
+/// `spell_specific`).
+#[must_use]
+pub fn is_single_from_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
+    use SpellSpecific::{
+        ElementalShield, FlaskElixir, MageArmor, MagePolymorph, NegativeHaste, Seal, Snare,
+        Tracker, WarlockArmor,
+    };
+    match a {
+        Seal | Tracker | WarlockArmor | MageArmor | ElementalShield | MagePolymorph
+        | NegativeHaste | Snare => a == b,
+        SpellSpecific::BattleElixir => b == SpellSpecific::BattleElixir || b == FlaskElixir,
+        SpellSpecific::GuardianElixir => b == SpellSpecific::GuardianElixir || b == FlaskElixir,
+        FlaskElixir => {
+            b == SpellSpecific::BattleElixir
+                || b == SpellSpecific::GuardianElixir
+                || b == FlaskElixir
+        }
+        SpellSpecific::Food => b == SpellSpecific::Food || b == SpellSpecific::FoodAndDrink,
+        SpellSpecific::Drink => b == SpellSpecific::Drink || b == SpellSpecific::FoodAndDrink,
+        SpellSpecific::FoodAndDrink => {
+            b == SpellSpecific::Food
+                || b == SpellSpecific::Drink
+                || b == SpellSpecific::FoodAndDrink
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1491,5 +1831,197 @@ mod tests {
         assert_eq!(spell_mod_apply(1500.0, 0.0, -100.0), 0.0);
         // Identity at no mods.
         assert_eq!(spell_mod_apply(42.0, 0.0, 0.0), 42.0);
+    }
+}
+
+/// `GetSpellSpecific` + exclusivity-predicate regressions
+/// (JEF-22): paladin seal/blessing/judgement/aura shapes,
+/// curse/sting/armor/shout/snare shapes, rank and strength
+/// compares, and the three single-class predicates.
+#[cfg(test)]
+mod spell_specific_tests {
+    use super::{
+        SpellEffectData, SpellEntry, SpellSpecific, is_single_from_per_target,
+        is_single_from_per_target_per_caster, is_single_ranks_per_target,
+    };
+    use crate::defines::{aura, effect};
+
+    fn aura_effect(aura_id: u32, base_points: i32) -> SpellEffectData {
+        SpellEffectData {
+            effect: effect::APPLY_AURA,
+            apply_aura_name: aura_id,
+            implicit_target_a: 1,
+            base_points,
+            ..Default::default()
+        }
+    }
+
+    fn paladin(flags: u64) -> SpellEntry {
+        SpellEntry {
+            id: 9401,
+            spell_family_name: 10,
+            spell_family_flags: flags,
+            base_level: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn seal_blessing_judgement_aura_shapes() {
+        assert_eq!(paladin(0x200).spell_specific(), SpellSpecific::Seal);
+        assert_eq!(paladin(0x0200_0000).spell_specific(), SpellSpecific::Seal);
+        assert_eq!(paladin(0x0800_0000).spell_specific(), SpellSpecific::Seal);
+        assert_eq!(paladin(0x100).spell_specific(), SpellSpecific::Blessing);
+        let mut judgement = paladin(0x400);
+        judgement.effects = [
+            aura_effect(aura::MOD_STAT, -5),
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ];
+        assert_eq!(judgement.spell_specific(), SpellSpecific::Judgement);
+        let mut party_aura = paladin(0);
+        party_aura.effects = [
+            SpellEffectData {
+                effect: effect::APPLY_AREA_AURA_PARTY,
+                implicit_target_a: 1,
+                ..Default::default()
+            },
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ];
+        assert_eq!(party_aura.spell_specific(), SpellSpecific::Aura);
+        // Seal flags win over the judgement mask overlap.
+        assert_eq!(
+            paladin(0x200 | 0x40000).spell_specific(),
+            SpellSpecific::Seal
+        );
+        // Judgement needs a real level.
+        let mut no_level = paladin(0x400);
+        no_level.base_level = 0;
+        assert_eq!(no_level.spell_specific(), SpellSpecific::Normal);
+    }
+
+    #[test]
+    fn curse_sting_armor_shout_snare_shapes() {
+        let mut curse = SpellEntry {
+            id: 980,
+            spell_family_name: 5,
+            dispel: 2,
+            base_level: 1,
+            ..Default::default()
+        };
+        curse.effects = [
+            aura_effect(aura::PERIODIC_DAMAGE, 10),
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ];
+        assert_eq!(curse.spell_specific(), SpellSpecific::Curse);
+        let sting = SpellEntry {
+            id: 1978,
+            spell_family_name: 9,
+            dispel: 4,
+            base_level: 1,
+            ..Default::default()
+        };
+        assert_eq!(sting.spell_specific(), SpellSpecific::Sting);
+        let mage_armor = SpellEntry {
+            id: 168,
+            spell_family_name: 3,
+            spell_family_flags: 0x0200_0000,
+            base_level: 1,
+            ..Default::default()
+        };
+        assert_eq!(mage_armor.spell_specific(), SpellSpecific::MageArmor);
+        let shout = SpellEntry {
+            id: 469,
+            spell_family_name: 4,
+            spell_family_flags: 0x0080_0001_0000,
+            base_level: 1,
+            ..Default::default()
+        };
+        assert_eq!(shout.spell_specific(), SpellSpecific::PositiveShout);
+        let mut snare = SpellEntry {
+            id: 5116,
+            base_level: 1,
+            ..Default::default()
+        };
+        snare.effects = [
+            aura_effect(aura::MOD_DECREASE_SPEED, -10),
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ];
+        assert_eq!(snare.spell_specific(), SpellSpecific::Snare);
+        // Daze-shaped slows (prevents-anim) are not snares.
+        snare.attributes_ex = 0x0004_0000;
+        assert_eq!(snare.spell_specific(), SpellSpecific::Normal);
+    }
+
+    #[test]
+    fn rank_compare_sign_matches_fork() {
+        let mk = |id: u32, points: i32| {
+            let mut e = SpellEntry {
+                id,
+                ..Default::default()
+            };
+            e.effects = [
+                aura_effect(aura::MOD_STAT, points),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ];
+            e
+        };
+        assert!(mk(2, 20).compare_aura_ranks(&mk(1, 10)) > 0);
+        assert!(mk(1, 10).compare_aura_ranks(&mk(2, 20)) < 0);
+        assert_eq!(mk(1, 10).compare_aura_ranks(&mk(1, 10)), 0);
+        // Negative-shape dots invert the diff.
+        let dot = |id: u32, points: i32| {
+            let mut e = SpellEntry {
+                id,
+                ..Default::default()
+            };
+            e.effects = [
+                aura_effect(aura::PERIODIC_DAMAGE, points),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ];
+            e
+        };
+        assert!(dot(2, -20).compare_aura_ranks(&dot(1, -10)) > 0);
+        assert!(dot(1, -10).compare_aura_ranks(&dot(2, -20)) < 0);
+    }
+
+    #[test]
+    fn strength_compare_matches_fork() {
+        let mk = |id: u32, points: i32| {
+            let mut e = SpellEntry {
+                id,
+                ..Default::default()
+            };
+            e.effects = [
+                aura_effect(aura::MOD_DECREASE_SPEED, points),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ];
+            e
+        };
+        assert!(mk(2, -30).compare_spell_specific_auras(&mk(1, -10), -1, -1));
+        assert!(!mk(1, -10).compare_spell_specific_auras(&mk(2, -30), -1, -1));
+        assert!(!mk(1, -10).compare_spell_specific_auras(&mk(1, -10), -1, -1));
+    }
+
+    #[test]
+    fn predicates_match_fork_lists() {
+        use SpellSpecific::{Aura, Blessing, Curse, Judgement, Normal, Seal, Snare};
+        assert!(is_single_from_per_target(Seal, Seal));
+        assert!(!is_single_from_per_target(Seal, Blessing));
+        assert!(is_single_from_per_target(Snare, Snare));
+        assert!(is_single_from_per_target_per_caster(Blessing, Blessing));
+        assert!(is_single_from_per_target_per_caster(Judgement, Judgement));
+        assert!(!is_single_from_per_target_per_caster(Blessing, Curse));
+        assert!(!is_single_from_per_target_per_caster(Seal, Seal));
+        assert!(is_single_ranks_per_target(Curse, Curse));
+        assert!(is_single_ranks_per_target(Aura, Aura));
+        assert!(!is_single_ranks_per_target(Seal, Seal));
+        assert!(!is_single_ranks_per_target(Normal, Normal));
     }
 }

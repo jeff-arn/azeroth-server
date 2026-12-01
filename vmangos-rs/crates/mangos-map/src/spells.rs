@@ -25,7 +25,7 @@
 //! corpses stay until respawn (no decay).
 
 use mangos_entities::aura::{
-    AuraEffectState, AuraHolder, MAX_AURAS, MAX_POSITIVE_AURAS, NULL_AURA_SLOT,
+    AuraEffectState, AuraHolder, AuraScriptState, MAX_AURAS, MAX_POSITIVE_AURAS, NULL_AURA_SLOT,
 };
 use mangos_entities::aura::{CooldownSnapshot, SavableAura};
 use mangos_entities::unit::{

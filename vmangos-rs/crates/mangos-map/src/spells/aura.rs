@@ -563,6 +563,7 @@ impl Map {
     /// Add a holder: slot allocation (positive slots
     /// 0..32, negative 32..48 — `GetAuraSlot` ranges),
     /// field writes, modifier application.
+    #[allow(clippy::too_many_lines)] // one AddSpellAuraHolder port
     fn add_aura_holder(&mut self, victim: ObjectGuid, mut holder: AuraHolder) {
         holder.apply_time_ms = self.now_ms;
         let slot = {
@@ -619,6 +620,9 @@ impl Map {
         // per present effect) runs before the apply
         // handlers, fork ApplyModifier order.
         self.aura_script_on_before_apply(victim, &mut holder, true, AuraRemoveMode::Default);
+        // Snapshot the (possibly arm-adjusted) script state:
+        // the holder moves into the unit below.
+        let applied_state = holder.script_state;
         let landed = if let Some(unit) = self.unit_base_mut(victim) {
             Self::aura_effect_apply(unit, &holder, true);
             Self::write_aura_slot(unit, &holder, false);
@@ -634,6 +638,7 @@ impl Map {
                 holder_caster_guid,
                 true,
                 AuraRemoveMode::Default,
+                applied_state,
             );
             self.aura_dummy_for_spell(victim, holder_spell_id, true);
         }
@@ -1618,7 +1623,11 @@ impl Map {
                 unit.set_health(next.clamp(0, i64::from(u32::MAX)) as u32);
             }
         }
-        let mut removed_holder: Option<(ObjectGuid, u32)> = None;
+        // The extracted holder's script state rides along: the
+        // remove-path `OnAfterApply` arms (GDR payout) read the
+        // accumulated state after the holder is gone from the
+        // unit, matching the fork's per-holder script object.
+        let mut removed_holder: Option<(ObjectGuid, u32, AuraScriptState)> = None;
         let mut has_health_energy = false;
         let extracted = if let Some(unit) = self.unit_base_mut(victim) {
             if index >= unit.auras.len() {
@@ -1629,7 +1638,7 @@ impl Map {
             None
         };
         if let Some(mut holder) = extracted {
-            removed_holder = Some((holder.caster, holder.spell_id));
+            removed_holder = Some((holder.caster, holder.spell_id, holder.script_state));
             has_ap = holder
                 .effects
                 .iter()
@@ -1646,8 +1655,15 @@ impl Map {
                 Self::write_aura_slot(unit, &holder, true);
             }
         }
-        if let Some((removed_caster, removed_spell_id)) = removed_holder {
-            self.aura_script_on_after_apply(victim, removed_spell_id, removed_caster, false, mode);
+        if let Some((removed_caster, removed_spell_id, removed_state)) = removed_holder {
+            self.aura_script_on_after_apply(
+                victim,
+                removed_spell_id,
+                removed_caster,
+                false,
+                mode,
+                removed_state,
+            );
             self.aura_dummy_for_spell(victim, removed_spell_id, false);
         }
         if has_stat || has_health_energy {
@@ -1677,7 +1693,7 @@ impl Map {
         // Cooldown-on-event conversion: the timed
         // cooldown starts when the aura fades
         // (`SpellAuras.cpp` holder cleanup).
-        if let Some((caster, spell_id)) = removed_holder
+        if let Some((caster, spell_id, _)) = removed_holder
             && let Some(spell) = self.stores.spells.get(spell_id).cloned()
             && spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0
         {
@@ -1791,11 +1807,241 @@ impl Map {
         })
     }
 
+    /// Same-family exclusivity gate for one application
+    /// (fork `RemoveNoStackAurasDueToAuraHolder`,
+    /// `Unit.cpp:3568-3789`, modeled subset): removes the
+    /// holders the new spell displaces and returns false
+    /// when a held aura blocks the apply. Covers the
+    /// `SpellSpecific` single-per-target classes (seal
+    /// swapping rides here), the single-per-caster classes
+    /// for the same caster, the cross-caster rank chains
+    /// (strongest wins, periodic shapes included), the
+    /// 1.x HoT-per-target promotion, and the same-spell
+    /// different-caster default rule (buffs replace, dots
+    /// stack). Recorded gaps: spell-group rules and
+    /// `ListLessPowerfulSpells` (no group tables in the
+    /// slice), the area-aura caster exception,
+    /// `IsPassiveSpellStackableWithRanks` (no `Internal`
+    /// flags in the slice), and mid-apply parent-aura
+    /// `IsInUse` (no re-entrant apply in the slice).
+    #[allow(clippy::too_many_lines)] // one RemoveNoStackAurasDueToAuraHolder port
+    fn exclusivity_allows(
+        &mut self,
+        victim: ObjectGuid,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+    ) -> bool {
+        use mangos_spells::defines::{aura as aura_type, effect};
+        use mangos_spells::entry::{
+            SpellSpecific, is_single_from_per_target, is_single_from_per_target_per_caster,
+            is_single_ranks_per_target,
+        };
+
+        const ATTR_PASSIVE: u32 = 0x0000_0040;
+        const ATTR_DO_NOT_DISPLAY: u32 = 0x0000_0080;
+        const ATTR_EX3_DOT_STACKING_RULE: u32 = 0x0000_0080;
+        const CUSTOM_ALLOW_STACK_BETWEEN_CASTER: u32 = 0x001;
+        const CUSTOM_SEPARATE_AURA_PER_CASTER: u32 = 0x1000;
+        // `SpellAuraDefines.h` ids absent from the slice
+        // `defines::aura`.
+        const OBS_MOD_HEALTH: u32 = 20;
+        const OBS_MOD_MANA: u32 = 21;
+        const PERIODIC_MANA_LEECH: u32 = 64;
+        const CHANNEL_DEATH_ITEM: u32 = 86;
+        const POWER_BURN_MANA: u32 = 162;
+
+        let new_spec = spell.spell_specific();
+        let new_triggers: Vec<u32> = spell
+            .effects
+            .iter()
+            .map(|eff| eff.trigger_spell)
+            .filter(|trigger| *trigger != 0)
+            .collect();
+        // 1.x HoTs are per target as well as per caster
+        // (fork `firstInChain` promotion).
+        let new_has_hot = spell.effects.iter().any(|eff| {
+            eff.effect == effect::APPLY_AURA
+                && (eff.apply_aura_name == aura_type::PERIODIC_HEAL
+                    || eff.apply_aura_name == OBS_MOD_HEALTH)
+        });
+        let same_chain = |a: u32, b: u32| -> bool {
+            if a == b {
+                return true;
+            }
+            match (
+                self.stores.spells.chain_node(a),
+                self.stores.spells.chain_node(b),
+            ) {
+                (Some(x), Some(y)) => x.first == y.first,
+                _ => false,
+            }
+        };
+        // Snapshot the victim's holders: the loop below
+        // removes through `&mut self`.
+        let held: Vec<(u32, ObjectGuid, bool)> = self
+            .aura_holders(victim)
+            .iter()
+            .map(|holder| {
+                let passive = self
+                    .stores
+                    .spells
+                    .get(holder.spell_id)
+                    .is_some_and(|proto| {
+                        proto.attributes & (ATTR_PASSIVE | ATTR_DO_NOT_DISPLAY) != 0
+                    });
+                (holder.spell_id, holder.caster, passive)
+            })
+            .collect();
+        // Fork `RemoveAurasByCasterSpell`: conflicting
+        // pairs are (spell, caster), so a same-spell holder
+        // from another caster survives a per-caster
+        // displacement.
+        let mut remove: Vec<(u32, ObjectGuid)> = Vec::new();
+        for (held_id, held_caster, held_passive) in &held {
+            if *held_id == spell.id {
+                // Same spell, other caster (same-caster
+                // applications refreshed above): fork
+                // `AddSpellAuraHolder` head
+                // (`Unit.cpp:3336-3419`).
+                if *held_caster == caster {
+                    continue;
+                }
+                if spell.is_channeled() {
+                    continue;
+                }
+                if spell.custom
+                    & (CUSTOM_ALLOW_STACK_BETWEEN_CASTER | CUSTOM_SEPARATE_AURA_PER_CASTER)
+                    != 0
+                {
+                    continue;
+                }
+                let mut replace = false;
+                for eff in &spell.effects {
+                    if eff.effect != effect::APPLY_AURA {
+                        continue;
+                    }
+                    match eff.apply_aura_name {
+                        aura_type::DUMMY
+                        | aura_type::PERIODIC_DAMAGE
+                        | aura_type::PERIODIC_DAMAGE_PERCENT
+                        | aura_type::PERIODIC_HEAL
+                        | aura_type::PERIODIC_LEECH
+                        | aura_type::PERIODIC_TRIGGER_SPELL
+                        | OBS_MOD_HEALTH
+                        | OBS_MOD_MANA
+                        | PERIODIC_MANA_LEECH
+                        | POWER_BURN_MANA
+                        | CHANNEL_DEATH_ITEM => {}
+                        aura_type::PERIODIC_ENERGIZE => {
+                            if spell.attributes_ex3 & ATTR_EX3_DOT_STACKING_RULE == 0 {
+                                replace = true;
+                            }
+                        }
+                        _ => {
+                            replace = true;
+                        }
+                    }
+                }
+                if replace {
+                    remove.push((spell.id, *held_caster));
+                }
+                continue;
+            }
+            let Some(proto) = self.stores.spells.get(*held_id).cloned() else {
+                continue;
+            };
+            // Trigger-linked pairs never displace each
+            // other (either direction).
+            if new_triggers.contains(held_id) {
+                continue;
+            }
+            if proto
+                .effects
+                .iter()
+                .any(|eff| eff.trigger_spell == spell.id)
+            {
+                continue;
+            }
+            let held_spec = proto.spell_specific();
+            let chained = same_chain(spell.id, *held_id);
+            if *held_passive {
+                if *held_caster != caster {
+                    continue;
+                }
+                if chained {
+                    if spell.compare_aura_ranks(&proto) < 0 {
+                        return false;
+                    }
+                } else {
+                    continue;
+                }
+            }
+            let per_target =
+                is_single_from_per_target(new_spec, held_spec) || (new_has_hot && chained);
+            if per_target
+                || (is_single_from_per_target_per_caster(new_spec, held_spec)
+                    && *held_caster == caster)
+            {
+                // Stronger snare / haste-debuff wins.
+                if matches!(
+                    new_spec,
+                    SpellSpecific::Snare | SpellSpecific::NegativeHaste
+                ) && !spell.compare_spell_specific_auras(
+                    &proto,
+                    spell.duration_ms(&self.stores.spells.tables),
+                    proto.duration_ms(&self.stores.spells.tables),
+                ) {
+                    return false;
+                }
+                // A held higher rank blocks the apply.
+                if chained && spell.compare_aura_ranks(&proto) < 0 {
+                    return false;
+                }
+                remove.push((*held_id, *held_caster));
+            } else if is_single_ranks_per_target(new_spec, held_spec)
+                && *held_caster != caster
+                && chained
+            {
+                if spell.compare_aura_ranks(&proto) < 0 {
+                    return false;
+                }
+                remove.push((*held_id, *held_caster));
+            }
+        }
+        for (id, holder_caster) in remove {
+            self.remove_aura_by_caster_spell(victim, id, holder_caster);
+        }
+        true
+    }
+
+    /// Fork `RemoveAurasByCasterSpell`: strip one
+    /// (spell, caster) holder pair, leaving same-spell
+    /// holders from other casters untouched.
+    fn remove_aura_by_caster_spell(
+        &mut self,
+        victim: ObjectGuid,
+        spell_id: u32,
+        caster: ObjectGuid,
+    ) {
+        loop {
+            let found = self.unit_base_mut(victim).and_then(|unit| {
+                unit.auras
+                    .iter()
+                    .position(|holder| holder.spell_id == spell_id && holder.caster == caster)
+            });
+            match found {
+                Some(i) => self.remove_aura_at(victim, i),
+                None => return,
+            }
+        }
+    }
+
     /// Same-chain rank compare for one victim (fork
-    /// `RemoveNoStackAurasDueToAuraHolder` buff
+    /// `RemoveNoStackAurasDueToAuraHolder` buff-shaped
     /// subset): `(higher_held, lower_ids)`. The same
-    /// spell rides the refresh path, and seal/trigger/
-    /// group stacking stays unmodeled.
+    /// spell rides the refresh path; `exclusivity_allows`
+    /// below carries the spec-driven exclusivity the
+    /// shape gate cannot see.
     pub(crate) fn chain_rank_compare(
         &self,
         victim: ObjectGuid,
@@ -1901,6 +2147,14 @@ impl Map {
             self.remove_auras_due_to_spell(victim, id);
         }
 
+        // Same-family exclusivity (seal swapping, rank and
+        // strength replacement): a held aura blocking the
+        // apply aborts it; displaced holders were removed
+        // above.
+        if !self.exclusivity_allows(victim, caster, spell) {
+            return;
+        }
+
         let positive = spell.is_positive_spell();
         let cancelable = positive && spell.attributes & ATTR_NO_AURA_CANCEL == 0;
         let caster_level = self.unit_level(caster);
@@ -1973,6 +2227,18 @@ impl Map {
                     _ => {}
                 }
             }
+            // `GDRPeriodicDamageScript::OnAuraValueCalculate`
+            // (`spell_item.cpp:247`): the fork discards the
+            // computed value and rolls 100-500. Runs after
+            // the Done snapshot above, matching the fork's
+            // `Aura` constructor order (base calc, then the
+            // script hook).
+            if spell.script_name == "spell_gdr_periodic" {
+                #[allow(clippy::cast_precision_loss)]
+                {
+                    value = self.gdr_periodic_damage_on_aura_value_calculate() as f32;
+                }
+            }
             #[allow(clippy::cast_possible_truncation)]
             let amount = value as i32;
             // spell_haunting_spirits AuraScript
@@ -2032,6 +2298,15 @@ impl Map {
         }
         if holder.effects.iter().all(Option::is_none) {
             return;
+        }
+        // `FiveFatFingerExplodingHeartTechniqueScript::OnAuraInit`
+        // (`blackrock_depths.cpp:2279`): the fork snapshots the
+        // victim's position at aura construction
+        // (`CreateAura`, `SpellAuras.cpp:486-488`). Holder-level
+        // once per application is equivalent (per-effect auras
+        // share the holder).
+        if spell.script_name == "spell_five_fat_finger_exploding_heart_technique" {
+            self.five_fat_finger_exploding_heart_technique_on_aura_init(victim, &mut holder);
         }
         let applied_types: Vec<u32> = holder
             .effects
@@ -2330,6 +2605,41 @@ impl Map {
                         self.send_spell_or_damage_immune(tick.caster, tick.target, tick.spell_id);
                         continue;
                     }
+                    // `GDRPeriodicDamageScript::`
+                    // `OnPeriodicCalculateAmount`
+                    // (`spell_item.cpp:249-256`): the tick amount
+                    // zeroes unless the victim is still
+                    // channeling the GDR channel (13278), and
+                    // accumulates into the holder's script
+                    // state (`dmg += amount`) either way. The
+                    // arm is `Self::`-qualified (no `self`
+                    // borrow) because the holder borrow below
+                    // is live across the call.
+                    let mut amount = tick.amount;
+                    if spell.script_name == "spell_gdr_periodic" {
+                        let channeling_gdr = self
+                            .casts
+                            .get(&tick.target)
+                            .is_some_and(|c| c.channeling && c.spell_id == 13278);
+                        match self.unit_base_mut(tick.target).and_then(|u| {
+                            u.auras
+                                .iter_mut()
+                                .find(|h| h.spell_id == tick.spell_id && h.caster == tick.caster)
+                        }) {
+                            Some(holder) => {
+                                Self::gdr_periodic_damage_on_periodic_calculate_amount(
+                                    &mut holder.script_state,
+                                    channeling_gdr,
+                                    &mut amount,
+                                );
+                            }
+                            None => {
+                                if !channeling_gdr {
+                                    amount = 0;
+                                }
+                            }
+                        }
+                    }
                     let health_before = if is_leech {
                         self.unit_value_u32(tick.target, offsets::UNIT_FIELD_HEALTH)
                     } else {
@@ -2339,7 +2649,7 @@ impl Map {
                         tick.caster,
                         &spell,
                         tick.target,
-                        tick.amount,
+                        amount,
                         tick.effect_index,
                         Some(tick.spell_id),
                         None,
@@ -2508,5 +2818,562 @@ impl Map {
     /// TIER3-PROGRESS Slice 2 step 4.
     fn periodic_dummy_tick(&mut self, tick: &PeriodicTick) {
         self.aura_script_on_periodic_dummy(tick);
+    }
+}
+
+/// Seal/aura exclusivity regressions (JEF-22, fork-exact):
+/// same-`SpellSpecific` strongest-aura replacement and seal
+/// swapping, including Judgement consumption of the active
+/// seal (`Unit::RemoveNoStackAurasDueToAuraHolder`,
+/// `Unit.cpp:3568-3789`; `Spell::EffectScriptEffect`
+/// paladin arm, `SpellEffects.cpp:4398-4424`).
+///
+/// Stand-in ids 9401-9414 (no DB): paladin-family seals
+/// with the fork's effect-2 dummy shape, blessing ranks
+/// with seeded chains, warlock-family curses (periodic
+/// shape), and generic snares.
+#[cfg(test)]
+mod seal_exclusivity_tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use mangos_db::character_load::{CharacterLoad, CharacterRow};
+    use mangos_entities::player::{MaterializeInputs, Player, RestRates};
+    use mangos_guid::ObjectGuid;
+    use mangos_spells::defines::{aura as aura_type, effect};
+    use mangos_spells::entry::{SpellChainNode, SpellEffectData, SpellEntry};
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+
+    use crate::WorldRng;
+    use crate::map::{Map, MapConfig};
+    use crate::stores::WorldStores;
+
+    const SEAL_A: u32 = 9401;
+    const SEAL_B: u32 = 9402;
+    const JUDGE_CAST: u32 = 9404;
+    const MIGHT_R1: u32 = 9405;
+    const MIGHT_R2: u32 = 9406;
+    const WISDOM: u32 = 9407;
+    const AGONY_R1: u32 = 9408;
+    const AGONY_R2: u32 = 9409;
+    const SNARE_WEAK: u32 = 9410;
+    const SNARE_STRONG: u32 = 9411;
+    const JUDGE_AURA_A: u32 = 9413;
+    const JUDGE_AURA_B: u32 = 9414;
+
+    const FAMILY_PALADIN: u32 = 10;
+    const FAMILY_WARLOCK: u32 = 5;
+    const SEAL_FLAG_A: u64 = 0x200;
+    const SEAL_FLAG_B: u64 = 0x0200_0000;
+    const JUDGEMENT_FLAG: u64 = 0x0080_0000;
+    const BLESSING_FLAG: u64 = 0x100;
+    const DISPEL_CURSE: u32 = 2;
+
+    fn test_infos() -> PlayerInfos {
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn test_load(guid: u32) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid,
+                account: 42,
+                name: format!("Seal{guid}"),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 60,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 0,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 0xFFFF_FFFF,
+                create_time: 0,
+                instance: 0,
+                zone: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    fn materialize(guid: u32, infos: &PlayerInfos) -> Player {
+        let inputs = MaterializeInputs {
+            infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: mangos_entities::player::MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        Player::materialize(test_load(guid), &inputs).expect("materialize")
+    }
+
+    fn aura_effect(aura: u32, base_points: i32) -> SpellEffectData {
+        SpellEffectData {
+            effect: effect::APPLY_AURA,
+            apply_aura_name: aura,
+            implicit_target_a: 1,
+            base_points,
+            ..Default::default()
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one stand-in spell per exclusivity shape, kept together
+    fn seal_stores() -> WorldStores {
+        let mut stores = WorldStores::empty();
+        // Seal stand-ins: the fork's seal shape (family 10
+        // + seal flag, dummy at effect 2 whose base points
+        // name the judgement spell).
+        for (id, flag, judgement) in [
+            (SEAL_A, SEAL_FLAG_A, JUDGE_AURA_A),
+            (SEAL_B, SEAL_FLAG_B, JUDGE_AURA_B),
+        ] {
+            // Stand-in judgement ids fit `i32` (fork
+            // `CalculateSimpleValue` is signed).
+            #[allow(clippy::cast_possible_wrap)]
+            let judgement_points = judgement as i32;
+            stores.spells.spells.insert(
+                id,
+                SpellEntry {
+                    id,
+                    spell_family_name: FAMILY_PALADIN,
+                    spell_family_flags: flag,
+                    base_level: 1,
+                    effects: [
+                        aura_effect(aura_type::MOD_STAT, 5),
+                        SpellEffectData::default(),
+                        SpellEffectData {
+                            effect: effect::APPLY_AURA,
+                            apply_aura_name: aura_type::DUMMY,
+                            implicit_target_a: 1,
+                            base_points: judgement_points,
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+            );
+        }
+        // Judgement auras (family 10 + a judgement-mask
+        // bit, so they classify `Judgement`) + the
+        // judgement cast stand-in (family 10 + CM0 bit 23
+        // routes the script arm; the cast spell itself is
+        // script-shaped).
+        for (id, points) in [(JUDGE_AURA_A, -5), (JUDGE_AURA_B, -8)] {
+            stores.spells.spells.insert(
+                id,
+                SpellEntry {
+                    id,
+                    spell_family_name: FAMILY_PALADIN,
+                    spell_family_flags: 0x400,
+                    base_level: 1,
+                    effects: [
+                        SpellEffectData {
+                            effect: effect::APPLY_AURA,
+                            apply_aura_name: aura_type::MOD_STAT,
+                            implicit_target_a: 25,
+                            base_points: points,
+                            ..Default::default()
+                        },
+                        SpellEffectData::default(),
+                        SpellEffectData::default(),
+                    ],
+                    ..Default::default()
+                },
+            );
+        }
+        stores.spells.spells.insert(
+            JUDGE_CAST,
+            SpellEntry {
+                id: JUDGE_CAST,
+                spell_family_name: FAMILY_PALADIN,
+                spell_family_flags: JUDGEMENT_FLAG,
+                base_level: 1,
+                effects: [
+                    SpellEffectData {
+                        effect: effect::SCRIPT_EFFECT,
+                        implicit_target_a: 25,
+                        ..Default::default()
+                    },
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
+        // Blessing ranks share one chain; Wisdom is a
+        // blessing of another chain.
+        for (id, points) in [(MIGHT_R1, 10), (MIGHT_R2, 20)] {
+            stores.spells.spells.insert(
+                id,
+                SpellEntry {
+                    id,
+                    spell_family_name: FAMILY_PALADIN,
+                    spell_family_flags: BLESSING_FLAG,
+                    base_level: 1,
+                    effects: [
+                        aura_effect(aura_type::MOD_STAT, points),
+                        SpellEffectData::default(),
+                        SpellEffectData::default(),
+                    ],
+                    ..Default::default()
+                },
+            );
+        }
+        stores.spells.spell_chains.insert(
+            MIGHT_R1,
+            SpellChainNode {
+                prev: 0,
+                first: MIGHT_R1,
+                rank: 1,
+                req: 0,
+            },
+        );
+        stores.spells.spell_chains.insert(
+            MIGHT_R2,
+            SpellChainNode {
+                prev: MIGHT_R1,
+                first: MIGHT_R1,
+                rank: 2,
+                req: 0,
+            },
+        );
+        stores.spells.spells.insert(
+            WISDOM,
+            SpellEntry {
+                id: WISDOM,
+                spell_family_name: FAMILY_PALADIN,
+                spell_family_flags: BLESSING_FLAG,
+                base_level: 1,
+                effects: [
+                    aura_effect(aura_type::MOD_STAT, 15),
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
+        // Curse ranks share one chain (periodic shape, so
+        // the buff-only rank subset never fires).
+        for (id, points) in [(AGONY_R1, 5), (AGONY_R2, 10)] {
+            stores.spells.spells.insert(
+                id,
+                SpellEntry {
+                    id,
+                    spell_family_name: FAMILY_WARLOCK,
+                    dispel: DISPEL_CURSE,
+                    base_level: 1,
+                    effects: [
+                        SpellEffectData {
+                            effect: effect::APPLY_AURA,
+                            apply_aura_name: aura_type::PERIODIC_DAMAGE,
+                            implicit_target_a: 25,
+                            base_points: points,
+                            amplitude: 2000,
+                            ..Default::default()
+                        },
+                        SpellEffectData::default(),
+                        SpellEffectData::default(),
+                    ],
+                    ..Default::default()
+                },
+            );
+        }
+        stores.spells.spell_chains.insert(
+            AGONY_R1,
+            SpellChainNode {
+                prev: 0,
+                first: AGONY_R1,
+                rank: 1,
+                req: 0,
+            },
+        );
+        stores.spells.spell_chains.insert(
+            AGONY_R2,
+            SpellChainNode {
+                prev: AGONY_R1,
+                first: AGONY_R1,
+                rank: 2,
+                req: 0,
+            },
+        );
+        // Generic snares (single slow aura, no chain).
+        for (id, points) in [(SNARE_WEAK, -10), (SNARE_STRONG, -30)] {
+            stores.spells.spells.insert(
+                id,
+                SpellEntry {
+                    id,
+                    base_level: 1,
+                    effects: [
+                        aura_effect(aura_type::MOD_DECREASE_SPEED, points),
+                        SpellEffectData::default(),
+                        SpellEffectData::default(),
+                    ],
+                    ..Default::default()
+                },
+            );
+        }
+        stores
+    }
+
+    fn three_player_map() -> (Map, ObjectGuid, ObjectGuid, ObjectGuid) {
+        let infos = test_infos();
+        let stores = Arc::new(seal_stores());
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(11),
+        );
+        let paladin_player = materialize(7, &infos);
+        let paladin = paladin_player.unit.guid();
+        let ally_player = materialize(8, &infos);
+        let ally = ally_player.unit.guid();
+        let victim_player = materialize(9, &infos);
+        let victim = victim_player.unit.guid();
+        let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+        map.add_player(paladin_player, &respawns, 1_800_000_000, 0);
+        map.add_player(ally_player, &respawns, 1_800_000_000, 0);
+        map.add_player(victim_player, &respawns, 1_800_000_000, 0);
+        let _ = map.drain_events();
+        (map, paladin, ally, victim)
+    }
+
+    fn holder_ids(map: &Map, guid: ObjectGuid) -> Vec<u32> {
+        map.aura_holders(guid).iter().map(|h| h.spell_id).collect()
+    }
+
+    fn apply(map: &mut Map, caster: ObjectGuid, spell_id: u32, victim: ObjectGuid) {
+        let spell = map
+            .stores
+            .spells
+            .get(spell_id)
+            .cloned()
+            .expect("stand-in spell");
+        map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+        let _ = map.drain_events();
+    }
+
+    #[test]
+    fn seal_swap_replaces_existing_seal() {
+        let (mut map, paladin, _, _) = three_player_map();
+        apply(&mut map, paladin, SEAL_A, paladin);
+        assert_eq!(holder_ids(&map, paladin), vec![SEAL_A]);
+        apply(&mut map, paladin, SEAL_B, paladin);
+        assert_eq!(
+            holder_ids(&map, paladin),
+            vec![SEAL_B],
+            "a second seal must swap the first (SPELL_SEAL is single per target)"
+        );
+    }
+
+    #[test]
+    fn seal_recast_refreshes_single_holder() {
+        let (mut map, paladin, _, _) = three_player_map();
+        apply(&mut map, paladin, SEAL_A, paladin);
+        apply(&mut map, paladin, SEAL_A, paladin);
+        assert_eq!(holder_ids(&map, paladin), vec![SEAL_A]);
+    }
+
+    #[test]
+    fn judgement_consumes_the_active_seal() {
+        let (mut map, paladin, _, victim) = three_player_map();
+        apply(&mut map, paladin, SEAL_A, paladin);
+        apply(&mut map, paladin, SEAL_B, paladin);
+        let cast = map
+            .stores
+            .spells
+            .get(JUDGE_CAST)
+            .cloned()
+            .expect("stand-in spell");
+        map.effect_script_effect(paladin, &cast, victim, 0.0, None);
+        let _ = map.drain_events();
+        assert!(
+            holder_ids(&map, paladin).is_empty(),
+            "judgement must consume the active seal: {:?}",
+            holder_ids(&map, paladin)
+        );
+        assert_eq!(
+            holder_ids(&map, victim),
+            vec![JUDGE_AURA_B],
+            "judgement must release the swapped-in seal's judgement"
+        );
+    }
+
+    #[test]
+    fn stronger_blessing_rank_replaces_weaker_same_caster() {
+        let (mut map, paladin, _, _) = three_player_map();
+        apply(&mut map, paladin, MIGHT_R1, paladin);
+        apply(&mut map, paladin, MIGHT_R2, paladin);
+        assert_eq!(holder_ids(&map, paladin), vec![MIGHT_R2]);
+        apply(&mut map, paladin, MIGHT_R1, paladin);
+        assert_eq!(
+            holder_ids(&map, paladin),
+            vec![MIGHT_R2],
+            "a weaker rank must not displace the held stronger rank"
+        );
+    }
+
+    #[test]
+    fn different_blessing_same_caster_replaces() {
+        let (mut map, paladin, _, _) = three_player_map();
+        apply(&mut map, paladin, MIGHT_R2, paladin);
+        apply(&mut map, paladin, WISDOM, paladin);
+        assert_eq!(
+            holder_ids(&map, paladin),
+            vec![WISDOM],
+            "one blessing per caster per target (SPELL_BLESSING is single per caster)"
+        );
+    }
+
+    #[test]
+    fn stronger_curse_rank_wins_across_casters() {
+        let (mut map, caster_a, caster_b, victim) = three_player_map();
+        apply(&mut map, caster_a, AGONY_R1, victim);
+        apply(&mut map, caster_b, AGONY_R2, victim);
+        assert_eq!(holder_ids(&map, victim), vec![AGONY_R2]);
+        let (mut map, caster_a, caster_b, victim) = three_player_map();
+        apply(&mut map, caster_a, AGONY_R2, victim);
+        apply(&mut map, caster_b, AGONY_R1, victim);
+        assert_eq!(
+            holder_ids(&map, victim),
+            vec![AGONY_R2],
+            "a weaker same-chain rank must not displace the held stronger rank"
+        );
+    }
+
+    #[test]
+    fn same_spell_from_another_caster_replaces_buff() {
+        let (mut map, caster_a, caster_b, _) = three_player_map();
+        apply(&mut map, caster_a, MIGHT_R2, caster_a);
+        apply(&mut map, caster_b, MIGHT_R2, caster_a);
+        let holders = map.aura_holders(caster_a);
+        assert_eq!(
+            holders.len(),
+            1,
+            "same buff from two casters must not stack"
+        );
+        assert_eq!(
+            holders[0].caster, caster_b,
+            "the newer application must win"
+        );
+    }
+
+    #[test]
+    fn stronger_snare_displaces_weaker() {
+        let (mut map, caster_a, caster_b, victim) = three_player_map();
+        apply(&mut map, caster_a, SNARE_WEAK, victim);
+        apply(&mut map, caster_b, SNARE_STRONG, victim);
+        assert_eq!(holder_ids(&map, victim), vec![SNARE_STRONG]);
+        let (mut map, caster_a, caster_b, victim) = three_player_map();
+        apply(&mut map, caster_a, SNARE_STRONG, victim);
+        apply(&mut map, caster_b, SNARE_WEAK, victim);
+        assert_eq!(
+            holder_ids(&map, victim),
+            vec![SNARE_STRONG],
+            "a weaker snare must not displace the held stronger snare"
+        );
     }
 }

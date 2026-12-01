@@ -3,6 +3,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use mangos_entities::aura::AuraScriptState;
 
 impl Map {
     /// `AuraScript::OnProc` dispatch
@@ -39,16 +40,38 @@ impl Map {
     /// `SpellAuras.cpp` — after each periodic
     /// tick's effect).
     pub(crate) fn aura_script_on_periodic_tick_end(&mut self, tick: &PeriodicTick) {
-        let Some(spell) = self.stores.spells.get(tick.spell_id) else {
+        // Clone the script name up front: the arms below take
+        // `&mut self`, which the shared `stores` borrow would
+        // otherwise overlap.
+        let Some(script_name) = self
+            .stores
+            .spells
+            .get(tick.spell_id)
+            .map(|s| s.script_name.clone())
+        else {
             return;
         };
-        if spell.script_name == "spell_nefarian_class_call_mage" {
+        if script_name == "spell_nefarian_class_call_mage" {
             let holder = self
                 .aura_holders(tick.target)
                 .into_iter()
                 .find(|h| h.spell_id == tick.spell_id && h.caster == tick.caster);
             let Some(holder) = holder else { return };
             self.nefarian_class_call_mage_on_periodic_tick_end(tick.target, &holder);
+        }
+        // 27673 Five Fat Finger Exploding Heart Technique:
+        // at 5 stacks + moved the bearer drops its own aura.
+        if script_name == "spell_five_fat_finger_exploding_heart_technique" {
+            let holder = self
+                .aura_holders(tick.target)
+                .into_iter()
+                .find(|h| h.spell_id == tick.spell_id && h.caster == tick.caster);
+            let Some(holder) = holder else { return };
+            self.five_fat_finger_exploding_heart_technique_on_periodic_tick_end(
+                tick.target,
+                tick.spell_id,
+                &holder,
+            );
         }
     }
 
@@ -157,12 +180,23 @@ impl Map {
         holder_caster: ObjectGuid,
         apply: bool,
         remove_mode: AuraRemoveMode,
+        removed_state: AuraScriptState,
     ) {
         // Wyvern Sting ranks: on remove the holder
         // caster (captured pre-removal) casts the
         // rank sting dot on the victim.
         if !apply && matches!(spell_id, 19386 | 24132 | 24133) {
             self.hunter_wyvern_sting_on_after_apply(victim, holder_caster, spell_id);
+        }
+        // GDR periodic damage: on expire the bearer pays
+        // out the accumulated ticks on its current target.
+        if spell_id == 13493 && !apply {
+            self.gdr_periodic_damage_on_after_apply(
+                victim,
+                spell_id,
+                remove_mode == AuraRemoveMode::Expire,
+                removed_state.gdr_accum,
+            );
         }
         // Item aura scripts keyed by spell id
         // (Discombobulator Ray / Ashbringer).
@@ -358,6 +392,22 @@ impl Map {
                 tick.spell_id,
             ) {
                 *trigger = None;
+            }
+        }
+        // 27673 Five Fat Finger Exploding Heart Technique:
+        // at 5 stacks + moved the trigger swaps to 27676.
+        if spell.script_name == "spell_five_fat_finger_exploding_heart_technique" {
+            if let Some(holder) = self.unit_base(tick.target).and_then(|u| {
+                u.auras
+                    .iter()
+                    .find(|h| h.spell_id == tick.spell_id && h.caster == tick.caster)
+                    .cloned()
+            }) {
+                self.five_fat_finger_exploding_heart_technique_on_periodic_trigger(
+                    tick.target,
+                    &holder,
+                    trigger,
+                );
             }
         }
     }
@@ -1004,73 +1054,78 @@ impl Map {
     // (drop into the `match spell.script_name.as_str()` in `spell_script_on_check_cast`)
 
     // ===== spell_gdr_periodic (spell_item.cpp:243) spells: 13493
-    // (AuraScript: OnAuraValueCalculate + OnPeriodicCalculateAmount + OnAfterApply — none wired)
-    // NEEDS-HOST: OnAuraValueCalculate seam: amount calculation during aura modifier
-    // setup (holder `base_points` is written by the map there).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-4 remainder)
-    fn gdr_periodic_damage_on_aura_value_calculate(
-        &mut self,
-        victim: ObjectGuid,
-        holder: &AuraHolder,
-        eff_index: usize,
-    ) -> i32 {
-        let _ = (victim, holder, eff_index);
+    // (AuraScript: OnAuraValueCalculate + OnPeriodicCalculateAmount + OnAfterApply)
+    /// `GDRPeriodicDamageScript::OnAuraValueCalculate`
+    /// (`spell_item.cpp:247`): the fork discards the computed
+    /// value and rolls 100-500. Wired in the apply path
+    /// (`spells/aura.rs`, after the Done snapshot, matching
+    /// the fork `Aura` constructor order).
+    pub(crate) fn gdr_periodic_damage_on_aura_value_calculate(&mut self) -> i32 {
         self.spell_rng().irand(100, 500)
     }
 
     // ===== spell_gdr_periodic (spell_item.cpp:243) spells: 13493
 
-    // NEEDS-HOST: OnPeriodicCalculateAmount seam: periodic amount tick calculation
-    // (fork `Aura::PeriodicTick` amount path; no periodic-amount hook in the lane yet).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-4 remainder)
-    #[allow(clippy::unused_self)] // UNMODELED body
-    fn gdr_periodic_damage_on_periodic_calculate_amount(
-        &mut self,
-        victim: ObjectGuid,
-        holder: &AuraHolder,
-        amount: &mut f32,
+    /// `GDRPeriodicDamageScript::OnPeriodicCalculateAmount`
+    /// (`spell_item.cpp:249-256`): fork zeroes `amount` unless
+    /// the victim's current channeled spell is still the GDR
+    /// channel (13278 — read from the lane's channel table by
+    /// the caller), and accumulates `dmg += amount` into the
+    /// holder's script state either way. `Self::`-qualified
+    /// (no `self` borrow) so the periodic-tick drain can call
+    /// it while holding the holder borrow. Wired in
+    /// `process_periodic_ticks`.
+    pub(crate) fn gdr_periodic_damage_on_periodic_calculate_amount(
+        state: &mut AuraScriptState,
+        channeling_gdr: bool,
+        amount: &mut i32,
     ) {
-        let _ = (victim, holder);
-        // UNMODELED: fork zeroes `amount` unless the victim's current channeled
-        // spell is still the GDR channel (13278) — no current-channel lookup in
-        // the lane — and accumulates `dmg += amount` in script-member state, for
-        // which holders carry no per-script storage.
-        *amount = 0.0;
+        if !channeling_gdr {
+            *amount = 0;
+        }
+        state.gdr_accum += *amount;
     }
 
     // ===== spell_gdr_periodic (spell_item.cpp:243) spells: 13493
 
-    // NEEDS-HOST: OnAfterApply seam: fork `SpellAuras.cpp:907` (holder level in
-    // `add_aura_holder` / `remove_aura_at`); the lane `aura_script_on_after_apply`
-    // passes `(victim, spell_id, apply)` without remove-mode or holder access.
-    #[allow(dead_code, clippy::neg_cmp_op_on_partial_ord)] // NO-DISPATCHER-YET (step-4 remainder)
+    /// `GDRPeriodicDamageScript::OnAfterApply`
+    /// (`spell_item.cpp:258-266`): on expire with accumulated
+    /// damage, the victim re-targets its current target
+    /// (`GetTargetGuid` + map lookup, via the lane's
+    /// `UNIT_FIELD_TARGET` mirror) and casts the GDR damage
+    /// hit 13279 with the accumulated `dmg` as custom bp0.
+    /// Wired in `aura_script_on_after_apply` (remove path
+    /// carries the extracted holder's script state, since the
+    /// holder is already gone from the unit there).
     fn gdr_periodic_damage_on_after_apply(
         &mut self,
         victim: ObjectGuid,
-        holder: &AuraHolder,
-        apply: bool,
+        aura_spell_id: u32,
         expired: bool,
-        accumulated: f32,
+        accumulated: i32,
     ) {
-        if apply || !expired || !(accumulated > 0.0) {
+        if !expired || accumulated <= 0 {
             return;
         }
-        // UNMODELED: fork re-targets the victim's current target
-        // (`GetTargetGuid` + map lookup) and needs `AURA_REMOVE_BY_EXPIRE`.
-        // `custom_base_points` carries the accumulated `dmg` (`CastCustomSpell`
-        // bp0); target mapped to the victim here.
-        self.cast_spell(
+        // `values()` takes `&mut`; the guid read below is
+        // read-only use of that borrow.
+        let Some(target) = self
+            .unit_base_mut(victim)
+            .map(|u| u.values().get_guid(offsets::UNIT_FIELD_TARGET))
+            .filter(|t| !t.is_empty())
+        else {
+            return;
+        };
+        if self.unit_base(target).is_none() {
+            return;
+        }
+        self.cast_custom_spell_aura(
             victim,
+            target,
             13279, // SPELL_GDR_DAMAGE_HIT
-            CastTarget::Unit(victim),
-            CastOptions {
-                triggered: true,
-                skip_known: true,
-                custom_base_points: [Some(accumulated as i32), None, None],
-                ..CastOptions::default()
-            },
+            [Some(accumulated), None, None],
+            aura_spell_id,
         );
-        let _ = holder;
     }
 
     // ===== spell_discombobulate (spell_item.cpp:627) spells: 4060 (Discombobulator Ray)
@@ -1482,61 +1537,80 @@ impl Map {
 
     // ===== spell_five_fat_finger_exploding_heart_technique (blackrock_depths.cpp:2275) spells: 27673 (triggers 27676)
 
-    // NEEDS-HOST: OnAuraInit seam: fork calls it from aura construction
-    // (`Spells/SpellAuras.cpp:487`). Wire a dispatch at holder/aura creation that
-    // stores per-holder state: the fork keeps `m_originalPosition` (the victim's
-    // position at apply), which the periodic hooks below read.
-    #[allow(dead_code, clippy::unused_self)] // NO-DISPATCHER-YET (step-4 remainder)
-    fn five_fat_finger_exploding_heart_technique_on_aura_init(
+    /// `FiveFatFingerExplodingHeartTechniqueScript::OnAuraInit`
+    /// (`blackrock_depths.cpp:2279`): snapshot the victim's
+    /// position (`m_originalPosition`) into the holder's
+    /// script state. Wired at holder creation in the apply
+    /// path (`spells/aura.rs`, fork `CreateAura`,
+    /// `SpellAuras.cpp:486-488`).
+    pub(crate) fn five_fat_finger_exploding_heart_technique_on_aura_init(
         &mut self,
         victim: ObjectGuid,
         holder: &mut AuraHolder,
     ) {
-        let _ = (victim, holder);
-        // NEEDS-HOST state: victim position snapshot (`m_originalPosition`).
+        if let Some(pos) = self.unit_position(victim) {
+            holder.script_state.origin = Some((pos.x, pos.y, pos.z));
+        }
     }
 
     // ===== spell_five_fat_finger_exploding_heart_technique (blackrock_depths.cpp:2275) spells: 27673 (triggers 27676)
 
-    // NEEDS-HOST: OnPeriodicTrigger seam: fork calls it from the periodic-trigger
-    // pass (`Spells/SpellAuras.cpp:1499`) to swap the triggered spell. Wire a
-    // dispatch that can replace the triggered spell id.
-    #[allow(dead_code, clippy::unused_self)] // NO-DISPATCHER-YET (step-4 remainder)
+    /// `FiveFatFingerExplodingHeartTechniqueScript::OnPeriodicTrigger`
+    /// (`blackrock_depths.cpp:2281-2289`): below 5 stacks
+    /// nothing happens; at 5 stacks, if the victim moved >=
+    /// 5.0 yards from the apply position ("5 steps 5 yards?"),
+    /// the periodic trigger becomes 27676 (Exploding Heart).
+    /// Wired in `aura_script_on_periodic_trigger`; the lookup
+    /// there supplies the holder (stack + origin snapshot).
     fn five_fat_finger_exploding_heart_technique_on_periodic_trigger(
         &mut self,
         victim: ObjectGuid,
         holder: &AuraHolder,
-        triggered_spell: &mut u32,
+        trigger: &mut Option<u32>,
     ) {
-        // Fork: below 5 stacks nothing happens; at 5 stacks, if the victim moved
-        // >= 5.0 yards from the apply position ("5 steps 5 yards?"), the periodic
-        // trigger becomes 27676 (Exploding Heart).
         if holder.stack < 5 {
             return;
         }
-        let _ = victim;
-        // NEEDS-HOST state: distance check against `m_originalPosition`.
-        let _ = triggered_spell;
+        if self.five_fat_finger_moved(victim, holder) {
+            *trigger = Some(27676); // Exploding Heart
+        }
     }
 
     // ===== spell_five_fat_finger_exploding_heart_technique (blackrock_depths.cpp:2275) spells: 27673 (triggers 27676)
 
-    // NEEDS-HOST: OnPeriodicTickEnd seam: fork calls it at the end of the periodic
-    // tick (`Spells/SpellAuras.cpp:6257`). Wire a post-tick dispatch.
-    #[allow(dead_code, clippy::unused_self)] // NO-DISPATCHER-YET (step-4 remainder)
+    /// `FiveFatFingerExplodingHeartTechniqueScript::OnPeriodicTickEnd`
+    /// (`blackrock_depths.cpp:2291-2299`): same gate as the
+    /// trigger hook; at 5 stacks and >= 5.0 yards moved the
+    /// victim's own aura (`aura->GetId()`, i.e. 27673) is
+    /// removed. Wired in `aura_script_on_periodic_tick_end`.
     fn five_fat_finger_exploding_heart_technique_on_periodic_tick_end(
         &mut self,
         victim: ObjectGuid,
+        aura_spell_id: u32,
         holder: &AuraHolder,
     ) {
-        // Fork: same gate as the trigger hook; at 5 stacks and >= 5.0 yards moved
-        // the victim's own aura (`aura->GetId()`, i.e. 27673) is removed.
         if holder.stack < 5 {
             return;
         }
-        let _ = victim;
-        // NEEDS-HOST state: distance check against `m_originalPosition`, then a
-        // remove-aura-by-spell-id runtime call.
+        if self.five_fat_finger_moved(victim, holder) {
+            self.remove_auras_due_to_spell(victim, aura_spell_id);
+        }
+    }
+
+    /// Shared five-finger moved gate
+    /// (`blackrock_depths.cpp:2287,2297`): fork
+    /// `GetDistance` is 3D; no origin snapshot (reloaded
+    /// holders start fresh) means not moved.
+    fn five_fat_finger_moved(&self, victim: ObjectGuid, holder: &AuraHolder) -> bool {
+        let (Some((ox, oy, oz)), Some(pos)) =
+            (holder.script_state.origin, self.unit_position(victim))
+        else {
+            return false;
+        };
+        let dx = pos.x - ox;
+        let dy = pos.y - oy;
+        let dz = pos.z - oz;
+        dx * dx + dy * dy + dz * dz >= 5.0 * 5.0
     }
 
     // ===== spell_death_from_below_cannon_fire (arathi_highlands.cpp:438) spells: <id not stated in fork comments>
@@ -1592,5 +1666,575 @@ impl Map {
         // `cast_spell(caster, 20553, Unit(rager), triggered + triggered_by_aura,
         // triggered_by_aura_spell = aura_spell)`.
         let _ = aura_spell;
+    }
+}
+
+/// Holder script-state regressions (JEF-23): the fork keeps one
+/// `AuraScript` object per holder, so GDR accumulates `dmg` and the
+/// five-finger technique snapshots the apply position. These tests
+/// pin the new storage and its seam wiring without touching the
+/// periodic-damage attribution the slices before this one built.
+///
+/// Stand-in ids 13493/13279/27673/27676 with the fork script names;
+/// no DB rows.
+#[cfg(test)]
+mod holder_script_state_tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use mangos_db::character_load::{CharacterLoad, CharacterRow};
+    use mangos_entities::player::{MaterializeInputs, Player, RestRates};
+    use mangos_guid::ObjectGuid;
+    use mangos_spells::defines::{aura as aura_type, effect};
+    use mangos_spells::entry::{SpellEffectData, SpellEntry};
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+    use mangos_world_data::spawn_support::RespawnTimes;
+
+    use crate::WorldRng;
+    use crate::map::{Map, MapConfig};
+    use crate::spells::ActiveCast;
+    use crate::stores::WorldStores;
+
+    use super::*;
+
+    const GDR_PERIODIC: u32 = 13493;
+    const GDR_HIT: u32 = 13279;
+    const GDR_CHANNEL: u32 = 13278;
+    const FIVE_FINGER: u32 = 27673;
+    const EXPLODING_HEART: u32 = 27676;
+    const DEFAULT_TRIGGER: u32 = 999;
+
+    fn test_infos() -> PlayerInfos {
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn test_load(guid: u32) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid,
+                account: 42,
+                name: format!("Holder{guid}"),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 60,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 0,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 0xFFFF_FFFF,
+                create_time: 0,
+                instance: 0,
+                zone: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    fn materialize(guid: u32, infos: &PlayerInfos) -> Player {
+        let inputs = MaterializeInputs {
+            infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: mangos_entities::player::MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        Player::materialize(test_load(guid), &inputs).expect("materialize")
+    }
+
+    fn aura_effect(aura: u32, base_points: i32, amplitude: u32) -> SpellEffectData {
+        SpellEffectData {
+            effect: effect::APPLY_AURA,
+            apply_aura_name: aura,
+            implicit_target_a: 1,
+            base_points,
+            amplitude,
+            ..Default::default()
+        }
+    }
+
+    fn holder_stores() -> WorldStores {
+        let mut stores = WorldStores::empty();
+        // GDR periodic stand-in: the rolled base amount is
+        // overwritten per test, the 1s period drives ticks via
+        // `update_auras`.
+        stores.spells.spells.insert(
+            GDR_PERIODIC,
+            SpellEntry {
+                id: GDR_PERIODIC,
+                script_name: "spell_gdr_periodic".to_string(),
+                base_level: 1,
+                effects: [
+                    aura_effect(aura_type::PERIODIC_DAMAGE, 200, 1000),
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
+        // GDR hit stand-in: an aura whose presence (and amount)
+        // proves the expire payout cast fired on the target.
+        // Implicit target 25 (unit victim, like the judgement
+        // stand-ins): the payout casts cross-unit, and target 1
+        // (self) would fail `check_target`.
+        let mut hit_effect = aura_effect(aura_type::MOD_STAT, 7, 0);
+        hit_effect.implicit_target_a = 25;
+        stores.spells.spells.insert(
+            GDR_HIT,
+            SpellEntry {
+                id: GDR_HIT,
+                base_level: 1,
+                effects: [
+                    hit_effect,
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
+        // Five-finger stand-in: periodic trigger with a default
+        // trigger the arm swaps to Exploding Heart.
+        let mut five_finger_trigger = aura_effect(aura_type::PERIODIC_TRIGGER_SPELL, 0, 5000);
+        five_finger_trigger.trigger_spell = DEFAULT_TRIGGER;
+        stores.spells.spells.insert(
+            FIVE_FINGER,
+            SpellEntry {
+                id: FIVE_FINGER,
+                script_name: "spell_five_fat_finger_exploding_heart_technique".to_string(),
+                base_level: 1,
+                effects: [
+                    five_finger_trigger,
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
+        stores
+    }
+
+    fn two_player_map() -> (Map, ObjectGuid, ObjectGuid) {
+        let infos = test_infos();
+        let stores = Arc::new(holder_stores());
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(11),
+        );
+        let victim_player = materialize(7, &infos);
+        let victim = victim_player.unit.guid();
+        let target_player = materialize(8, &infos);
+        let target = target_player.unit.guid();
+        let respawns = RespawnTimes::default();
+        map.add_player(victim_player, &respawns, 1_800_000_000, 0);
+        map.add_player(target_player, &respawns, 1_800_000_000, 0);
+        let _ = map.drain_events();
+        (map, victim, target)
+    }
+
+    fn apply(map: &mut Map, caster: ObjectGuid, spell_id: u32, victim: ObjectGuid) {
+        let spell = map
+            .stores
+            .spells
+            .get(spell_id)
+            .cloned()
+            .expect("stand-in spell");
+        map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+        let _ = map.drain_events();
+    }
+
+    fn holder_amount(map: &Map, guid: ObjectGuid, spell_id: u32) -> Option<i32> {
+        map.aura_holders(guid)
+            .iter()
+            .find(|h| h.spell_id == spell_id)
+            .and_then(|h| h.effects[0].as_ref().map(|e| e.amount))
+    }
+
+    fn set_holder_amount(map: &mut Map, guid: ObjectGuid, spell_id: u32, amount: i32) {
+        let Some(unit) = map.unit_base_mut(guid) else {
+            panic!("unit gone");
+        };
+        let Some(holder) = unit.auras.iter_mut().find(|h| h.spell_id == spell_id) else {
+            panic!("holder gone");
+        };
+        if let Some(effect) = holder.effects[0].as_mut() {
+            effect.amount = amount;
+            effect.periodic_timer = 0;
+        } else {
+            panic!("effect gone");
+        }
+    }
+
+    fn channeling_cast(victim: ObjectGuid) -> ActiveCast {
+        ActiveCast {
+            spell_id: GDR_CHANNEL,
+            cast_counter: 0,
+            target: CastTarget::Unit(victim),
+            remaining_ms: 5000,
+            total_ms: 5000,
+            triggered: false,
+            triggered_by_aura: false,
+            delay_count: 0,
+            channeled: true,
+            channeling: true,
+            channel_cost_ms: 1000,
+            applied_mods: Vec::new(),
+            proc_attacker_flags: 0,
+            proc_victim_flags: 0,
+            can_trigger_procs: false,
+            from_proc: false,
+            cast_item: None,
+            custom_base_points: [None; 3],
+            triggered_by_aura_spell: 0,
+            triggered_by_spell: 0,
+            script_effect_pick: None,
+            position: Position::new(-8948.0, -130.0, 83.5, 0.0),
+            original_caster: None,
+        }
+    }
+
+    #[test]
+    fn gdr_value_calculate_rolls_within_fork_band() {
+        let (mut map, _, _) = two_player_map();
+        for _ in 0..20 {
+            let rolled = map.gdr_periodic_damage_on_aura_value_calculate();
+            assert!(
+                (100..=500).contains(&rolled),
+                "GDR roll {rolled} outside fork urand(100,500)"
+            );
+        }
+    }
+
+    #[test]
+    fn gdr_tick_accumulates_while_channeling_and_zeroes_otherwise() {
+        let (mut map, victim, _) = two_player_map();
+        apply(&mut map, victim, GDR_PERIODIC, victim);
+        set_holder_amount(&mut map, victim, GDR_PERIODIC, 50);
+        // Channeling the GDR channel: the tick amount survives
+        // and accumulates into holder state.
+        map.casts.insert(victim, channeling_cast(victim));
+        map.update_auras(1000);
+        let _ = map.drain_events();
+        let accum: i32 = map
+            .aura_holders(victim)
+            .iter()
+            .find(|h| h.spell_id == GDR_PERIODIC)
+            .expect("holder kept")
+            .script_state
+            .gdr_accum;
+        assert_eq!(accum, 50, "channeled tick must accumulate its amount");
+
+        // Channel gone: the tick amount zeroes, accumulation stalls.
+        map.casts.remove(&victim);
+        set_holder_amount(&mut map, victim, GDR_PERIODIC, 50);
+        map.update_auras(1000);
+        let _ = map.drain_events();
+        let accum: i32 = map
+            .aura_holders(victim)
+            .iter()
+            .find(|h| h.spell_id == GDR_PERIODIC)
+            .expect("holder kept")
+            .script_state
+            .gdr_accum;
+        assert_eq!(accum, 50, "unchannelled tick must not accumulate");
+    }
+
+    #[test]
+    fn gdr_expire_pays_out_accumulated_damage_on_selected_target() {
+        let (mut map, victim, target) = two_player_map();
+        apply(&mut map, victim, GDR_PERIODIC, victim);
+        map.unit_base_mut(victim)
+            .expect("victim present")
+            .auras
+            .iter_mut()
+            .find(|h| h.spell_id == GDR_PERIODIC)
+            .expect("holder present")
+            .script_state
+            .gdr_accum = 150;
+        map.bot_set_target(victim, target);
+        map.remove_aura_at_mode(victim, 0, AuraRemoveMode::Expire);
+        let _ = map.drain_events();
+        assert!(
+            map.aura_holders(victim)
+                .iter()
+                .all(|h| h.spell_id != GDR_PERIODIC),
+            "expired holder must be gone"
+        );
+        assert_eq!(
+            holder_amount(&map, target, GDR_HIT),
+            Some(150),
+            "expire payout must land the accumulated custom bp on the selected target"
+        );
+    }
+
+    #[test]
+    fn gdr_payout_gated_on_expire_and_accumulation() {
+        // Cancel removal with accumulation: no payout (fork
+        // `AURA_REMOVE_BY_EXPIRE` gate).
+        let (mut map, victim, target) = two_player_map();
+        apply(&mut map, victim, GDR_PERIODIC, victim);
+        map.unit_base_mut(victim)
+            .expect("victim present")
+            .auras
+            .iter_mut()
+            .find(|h| h.spell_id == GDR_PERIODIC)
+            .expect("holder present")
+            .script_state
+            .gdr_accum = 150;
+        map.bot_set_target(victim, target);
+        map.remove_aura_at_mode(victim, 0, AuraRemoveMode::Cancel);
+        let _ = map.drain_events();
+        assert_eq!(
+            holder_amount(&map, target, GDR_HIT),
+            None,
+            "cancel removal must not pay out"
+        );
+
+        // Expire without accumulation: no payout (fork `dmg` gate).
+        let (mut map, victim, target) = two_player_map();
+        apply(&mut map, victim, GDR_PERIODIC, victim);
+        map.bot_set_target(victim, target);
+        map.remove_aura_at_mode(victim, 0, AuraRemoveMode::Expire);
+        let _ = map.drain_events();
+        assert_eq!(
+            holder_amount(&map, target, GDR_HIT),
+            None,
+            "expire without accumulation must not pay out"
+        );
+    }
+
+    #[test]
+    fn five_finger_apply_snapshots_victim_position() {
+        let (mut map, victim, _) = two_player_map();
+        apply(&mut map, victim, FIVE_FINGER, victim);
+        let origin = map
+            .aura_holders(victim)
+            .iter()
+            .find(|h| h.spell_id == FIVE_FINGER)
+            .expect("holder present")
+            .script_state
+            .origin;
+        assert_eq!(
+            origin,
+            Some((-8948.0, -130.0, 83.5)),
+            "OnAuraInit must snapshot the apply position"
+        );
+    }
+
+    fn trigger_tick(victim: ObjectGuid) -> PeriodicTick {
+        PeriodicTick {
+            target: victim,
+            caster: victim,
+            spell_id: FIVE_FINGER,
+            aura_type: aura_type::PERIODIC_TRIGGER_SPELL,
+            amount: 0,
+            effect_index: 0,
+            misc_value: 0,
+        }
+    }
+
+    fn set_stack(map: &mut Map, guid: ObjectGuid, spell_id: u32, stack: u32) {
+        map.unit_base_mut(guid)
+            .expect("unit present")
+            .auras
+            .iter_mut()
+            .find(|h| h.spell_id == spell_id)
+            .expect("holder present")
+            .stack = stack;
+    }
+
+    fn relocate_x(map: &mut Map, guid: ObjectGuid, x: f32) {
+        let Some(unit) = map.unit_base_mut(guid) else {
+            panic!("unit gone");
+        };
+        unit.world.relocate(Position::new(x, -130.0, 83.5, 0.0));
+    }
+
+    #[test]
+    fn five_finger_trigger_swaps_to_exploding_heart_when_moved_at_five_stacks() {
+        let (mut map, victim, _) = two_player_map();
+        apply(&mut map, victim, FIVE_FINGER, victim);
+        let tick = trigger_tick(victim);
+        let spell = map
+            .stores
+            .spells
+            .get(FIVE_FINGER)
+            .cloned()
+            .expect("stand-in spell");
+
+        // Below 5 stacks: the default trigger survives.
+        set_stack(&mut map, victim, FIVE_FINGER, 4);
+        relocate_x(&mut map, victim, -8938.0);
+        let mut trigger = Some(DEFAULT_TRIGGER);
+        map.aura_script_on_periodic_trigger(&tick, &spell, victim, &mut trigger);
+        assert_eq!(
+            trigger,
+            Some(DEFAULT_TRIGGER),
+            "below 5 stacks the trigger must not swap"
+        );
+
+        // 5 stacks, unmoved: the default trigger survives.
+        set_stack(&mut map, victim, FIVE_FINGER, 5);
+        relocate_x(&mut map, victim, -8948.0);
+        let mut trigger = Some(DEFAULT_TRIGGER);
+        map.aura_script_on_periodic_trigger(&tick, &spell, victim, &mut trigger);
+        assert_eq!(
+            trigger,
+            Some(DEFAULT_TRIGGER),
+            "unmoved bearer keeps the default trigger"
+        );
+
+        // 5 stacks, moved 10 yards: Exploding Heart.
+        relocate_x(&mut map, victim, -8938.0);
+        let mut trigger = Some(DEFAULT_TRIGGER);
+        map.aura_script_on_periodic_trigger(&tick, &spell, victim, &mut trigger);
+        assert_eq!(
+            trigger,
+            Some(EXPLODING_HEART),
+            "moved bearer at 5 stacks must trigger Exploding Heart"
+        );
+    }
+
+    #[test]
+    fn five_finger_tick_end_removes_moved_bearer_at_five_stacks() {
+        let (mut map, victim, _) = two_player_map();
+        apply(&mut map, victim, FIVE_FINGER, victim);
+        let tick = trigger_tick(victim);
+
+        // Moved but only 4 stacks: kept.
+        set_stack(&mut map, victim, FIVE_FINGER, 4);
+        relocate_x(&mut map, victim, -8938.0);
+        map.aura_script_on_periodic_tick_end(&tick);
+        assert!(
+            map.aura_holders(victim)
+                .iter()
+                .any(|h| h.spell_id == FIVE_FINGER),
+            "below 5 stacks the bearer keeps its aura"
+        );
+
+        // 5 stacks, unmoved: kept.
+        set_stack(&mut map, victim, FIVE_FINGER, 5);
+        relocate_x(&mut map, victim, -8948.0);
+        map.aura_script_on_periodic_tick_end(&tick);
+        assert!(
+            map.aura_holders(victim)
+                .iter()
+                .any(|h| h.spell_id == FIVE_FINGER),
+            "unmoved bearer keeps its aura"
+        );
+
+        // 5 stacks, moved: removed.
+        relocate_x(&mut map, victim, -8938.0);
+        map.aura_script_on_periodic_tick_end(&tick);
+        assert!(
+            map.aura_holders(victim)
+                .iter()
+                .all(|h| h.spell_id != FIVE_FINGER),
+            "moved bearer at 5 stacks loses its aura"
+        );
     }
 }
