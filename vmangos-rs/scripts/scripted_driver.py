@@ -203,9 +203,7 @@ class WorldState:
             count = reader.u32()
             if count > 100_000:
                 raise ParseError(f"implausible monster-move point count {count}")
-            points = [
-                (reader.f32(), reader.f32(), reader.f32()) for _ in range(count)
-            ]
+            points = [(reader.f32(), reader.f32(), reader.f32()) for _ in range(count)]
             obj.spline_destination = points[-1] if points else start
         else:
             count = reader.u32()
@@ -223,9 +221,7 @@ class WorldState:
             expected = struct.unpack_from("<I", body)[0]
             body = zlib.decompress(body[4:])
             if len(body) != expected:
-                raise ParseError(
-                    f"decompressed {len(body)} bytes, header promised {expected}"
-                )
+                raise ParseError(f"decompressed {len(body)} bytes, header promised {expected}")
         reader = Reader(body)
         block_count = reader.u32()
         reader.u8()  # hasTransport
@@ -263,27 +259,21 @@ class WorldState:
         obj.spline_destination = destination
         obj.values.update(self._parse_values(reader, obj.type_id))
 
-    def _parse_values(
-        self, reader: Reader, type_id: int | None
-    ) -> dict[int, int]:
+    def _parse_values(self, reader: Reader, type_id: int | None) -> dict[int, int]:
         block_count = reader.u8()
         mask = reader.read(block_count * 4)
         field_count = FIELD_COUNT_BY_TYPE.get(type_id) if type_id is not None else None
         if field_count is not None:
             expected = (field_count + 31) // 32
             if block_count != expected:
-                raise ParseError(
-                    f"values mask has {block_count} blocks, expected {expected}"
-                )
+                raise ParseError(f"values mask has {block_count} blocks, expected {expected}")
         values: dict[int, int] = {}
         for index in range(block_count * 32):
             if mask[index // 8] & (1 << (index % 8)):
                 values[index] = reader.u32()
         return values
 
-    def _parse_movement(
-        self, reader: Reader
-    ) -> tuple[Position | None, tuple[float, float, float] | None]:
+    def _parse_movement(self, reader: Reader) -> tuple[Position | None, tuple[float, float, float] | None]:
         update_flags = reader.u8()
         position: Position | None = None
         destination: tuple[float, float, float] | None = None
@@ -320,9 +310,7 @@ class WorldState:
             reader.u32()
         return position, destination
 
-    def _parse_spline(
-        self, reader: Reader
-    ) -> tuple[float, float, float] | None:
+    def _parse_spline(self, reader: Reader) -> tuple[float, float, float] | None:
         spline_flags = reader.u32()
         if spline_flags & SPLINE_FINAL_ANGLE:
             reader.f32()
@@ -357,9 +345,7 @@ class LootResult:
 class ScriptedDriver:
     """High-level commands over one logged-in scripted client."""
 
-    def __init__(
-        self, client: Client, position: Position, own_guid: int | None = None
-    ):
+    def __init__(self, client: Client, position: Position, own_guid: int | None = None):
         self.client = client
         self.position: Position = position
         self.world = WorldState()
@@ -393,27 +379,19 @@ class ScriptedDriver:
                 break
         return seen
 
-    def drain_idle(
-        self, idle_secs: float = 0.5, max_secs: float = 3.0
-    ) -> list[tuple[int, bytes]]:
-        packets = smoke.drain_until_idle(
-            self.client, idle_secs=idle_secs, max_secs=max_secs
-        )
+    def drain_idle(self, idle_secs: float = 0.5, max_secs: float = 3.0) -> list[tuple[int, bytes]]:
+        packets = smoke.drain_until_idle(self.client, idle_secs=idle_secs, max_secs=max_secs)
         for opcode, body in packets:
             self.observe(opcode, body)
         return packets
 
-    def wait_for_any(
-        self, opcodes: set[int], timeout: float, label: str
-    ) -> tuple[int, bytes, list[tuple[int, bytes]]]:
+    def wait_for_any(self, opcodes: set[int], timeout: float, label: str) -> tuple[int, bytes, list[tuple[int, bytes]]]:
         skipped: list[tuple[int, bytes]] = []
         deadline = time.monotonic() + timeout
         sock = getattr(self.client, "sock", None)
         while time.monotonic() < deadline:
             if sock is not None:
-                ready, _, _ = select.select(
-                    [sock], [], [], min(0.25, max(deadline - time.monotonic(), 0.0))
-                )
+                ready, _, _ = select.select([sock], [], [], min(0.25, max(deadline - time.monotonic(), 0.0)))
                 if not ready:
                     continue
             opcode, body = self.client.read_packet()
@@ -421,14 +399,9 @@ class ScriptedDriver:
             if opcode in opcodes:
                 return opcode, body, skipped
             skipped.append((opcode, body))
-        raise AssertionError(
-            f"timeout waiting for {label}; skipped opcodes "
-            f"{[opcode for opcode, _ in skipped]}"
-        )
+        raise AssertionError(f"timeout waiting for {label}; skipped opcodes {[opcode for opcode, _ in skipped]}")
 
-    def wait_for(
-        self, opcode: int, timeout: float, label: str
-    ) -> tuple[bytes, list[tuple[int, bytes]]]:
+    def wait_for(self, opcode: int, timeout: float, label: str) -> tuple[bytes, list[tuple[int, bytes]]]:
         _opcode, body, skipped = self.wait_for_any({opcode}, timeout, label)
         return body, skipped
 
@@ -476,9 +449,7 @@ class ScriptedDriver:
             self.poll(tick)
         return self.position
 
-    def walk_route(
-        self, waypoints: list[tuple[float, float] | tuple[float, float, float]]
-    ) -> Position:
+    def walk_route(self, waypoints: list[tuple[float, float] | tuple[float, float, float]]) -> Position:
         for waypoint in waypoints:
             self.walk_to(*waypoint)
         return self.position
@@ -544,9 +515,7 @@ class ScriptedDriver:
         packets = [*skipped, (opcode, response)]
         if opcode == SMSG_CAST_RESULT:
             reason = response[4] if len(response) > 4 else None
-            self.last_cast_outcome = CastOutcome(
-                ok=False, result_reason=reason, packets=packets
-            )
+            self.last_cast_outcome = CastOutcome(ok=False, result_reason=reason, packets=packets)
             return self.last_cast_outcome
         self.last_cast_outcome = CastOutcome(ok=True, packets=packets)
         return self.last_cast_outcome
@@ -560,9 +529,7 @@ class ScriptedDriver:
             return None
         return self.target_health(self.own_guid)
 
-    def wait_self_health_at_least(
-        self, minimum: int, timeout: float = 45.0
-    ) -> int | None:
+    def wait_self_health_at_least(self, minimum: int, timeout: float = 45.0) -> int | None:
         """Poll while out-of-combat regen restores health."""
         deadline = time.monotonic() + timeout
         health = self.self_health()
@@ -665,9 +632,7 @@ class ScriptedDriver:
             count = body[13]
             for index in range(count):
                 slot = body[14 + index * 22]
-                self.client.send_packet(
-                    CMSG_AUTOSTORE_LOOT_ITEM, struct.pack("<B", slot)
-                )
+                self.client.send_packet(CMSG_AUTOSTORE_LOOT_ITEM, struct.pack("<B", slot))
                 self.poll(0.05)
         self.client.send_packet(CMSG_LOOT_MONEY, b"")
         self.poll(0.05)

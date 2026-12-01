@@ -69,9 +69,7 @@ def main() -> int:
             # target mask (unit), packed target guid.
             body = struct.pack("<IH", FIREBALL, 0x0002) + packed_guid(WOLF_RAW)
             client.send_packet(CMSG_CAST_SPELL, body)
-            _go, skipped = smoke.read_until_opcode(
-                client, SMSG_SPELL_GO, 10, "SPELL-GO"
-            )
+            _go, skipped = smoke.read_until_opcode(client, SMSG_SPELL_GO, 10, "SPELL-GO")
             launch_ops = [op for op, _ in skipped]
             if SMSG_CAST_RESULT in launch_ops:
                 raise AssertionError(f"cast failed at launch: {skipped!r}")
@@ -80,9 +78,7 @@ def main() -> int:
             packets = smoke.drain_until_idle(client, idle_secs=1.5, max_secs=6)
             flight_ops = [op for op, _ in packets]
             if SMSG_SPELLNONMELEEDAMAGELOG not in flight_ops:
-                raise AssertionError(
-                    f"projectile never landed (no damage log): {flight_ops!r}"
-                )
+                raise AssertionError(f"projectile never landed (no damage log): {flight_ops!r}")
             if SMSG_AI_REACTION not in flight_ops:
                 raise AssertionError(f"wolf never reacted: {flight_ops!r}")
             print("SPELL-GO + damage log + AI reaction ok")

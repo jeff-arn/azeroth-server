@@ -146,9 +146,7 @@ def quest_row(quest: int) -> str:
 
 
 def level_xp() -> tuple[int, int]:
-    level, current = sql(
-        f"SELECT CONCAT(level,' ',xp) FROM characters WHERE guid={GUID}"
-    ).split()
+    level, current = sql(f"SELECT CONCAT(level,' ',xp) FROM characters WHERE guid={GUID}").split()
     return int(level), int(current)
 
 
@@ -168,24 +166,15 @@ def reset_fixture() -> None:
         f"WHERE guid={GUID} AND bag=0 AND slot BETWEEN 23 AND 38 "
         "AND item_id NOT IN (159,4536,6948)"
     )
-    sql(
-        "DELETE FROM character_inventory "
-        f"WHERE guid={GUID} AND item_id IN ({MEAT},{MAIL})"
-    )
+    sql(f"DELETE FROM character_inventory WHERE guid={GUID} AND item_id IN ({MEAT},{MAIL})")
     if guids and guids != "NULL":
         sql(f"DELETE FROM item_instance WHERE guid IN ({guids})")
 
 
 def accept_quest(client: smoke.Client, npc_raw: int, quest_id: int) -> None:
-    client.send_packet(
-        CMSG_QUESTGIVER_QUERY_QUEST, struct.pack("<QI", npc_raw, quest_id)
-    )
-    smoke.read_until_opcode(
-        client, SMSG_QUESTGIVER_QUEST_DETAILS, 10, f"DETAILS-{quest_id}"
-    )
-    client.send_packet(
-        CMSG_QUESTGIVER_ACCEPT_QUEST, struct.pack("<QI", npc_raw, quest_id)
-    )
+    client.send_packet(CMSG_QUESTGIVER_QUERY_QUEST, struct.pack("<QI", npc_raw, quest_id))
+    smoke.read_until_opcode(client, SMSG_QUESTGIVER_QUEST_DETAILS, 10, f"DETAILS-{quest_id}")
+    client.send_packet(CMSG_QUESTGIVER_ACCEPT_QUEST, struct.pack("<QI", npc_raw, quest_id))
     smoke.drain_until_idle(client, idle_secs=0.8, max_secs=4)
 
 
@@ -196,9 +185,7 @@ def phase_accept() -> None:
         client.send_packet(CMSG_GOSSIP_HELLO, struct.pack("<Q", STEN_RAW))
         body, _ = smoke.read_until_opcode(client, SMSG_GOSSIP_MESSAGE, 10, "GOSSIP")
         (text_id,) = struct.unpack_from("<I", body, 8)
-        client.send_packet(
-            CMSG_NPC_TEXT_QUERY, struct.pack("<IQ", text_id, STEN_RAW)
-        )
+        client.send_packet(CMSG_NPC_TEXT_QUERY, struct.pack("<IQ", text_id, STEN_RAW))
         smoke.read_until_opcode(client, SMSG_NPC_TEXT_UPDATE, 10, "NPC-TEXT")
         accept_quest(client, STEN_RAW, 179)
         accept_quest(client, STEN_RAW, 233)
@@ -208,13 +195,8 @@ def phase_accept() -> None:
     # the accept-time source-item grant completes it
     # on the spot (status COMPLETE, item_count1=1).
     if quest_row(179) != "3:0:0" or quest_row(233) != "1:0:1":
-        raise AssertionError(
-            f"quest rows after accept: 179={quest_row(179)!r} 233={quest_row(233)!r}"
-        )
-    mail = sql(
-        "SELECT COUNT(*) FROM character_inventory "
-        f"WHERE guid={GUID} AND item_id={MAIL}"
-    )
+        raise AssertionError(f"quest rows after accept: 179={quest_row(179)!r} 233={quest_row(233)!r}")
+    mail = sql(f"SELECT COUNT(*) FROM character_inventory WHERE guid={GUID} AND item_id={MAIL}")
     if mail != "1":
         raise AssertionError(f"mail source item rows after accept+save: {mail!r}")
     print("ACCEPT ok (179 incomplete, 233 objective complete, mail item persisted)")
@@ -223,27 +205,15 @@ def phase_accept() -> None:
 def turn_in(client: smoke.Client, npc_raw: int, quest_id: int) -> None:
     client.send_packet(CMSG_QUESTGIVER_HELLO, struct.pack("<Q", npc_raw))
     try:
-        smoke.read_until_opcode(
-            client, SMSG_QUESTGIVER_QUEST_LIST, 4, "QUEST-LIST"
-        )
+        smoke.read_until_opcode(client, SMSG_QUESTGIVER_QUEST_LIST, 4, "QUEST-LIST")
     except AssertionError:
         pass  # gossip-flag enders answer with a menu instead; both fine
-    client.send_packet(
-        CMSG_QUESTGIVER_COMPLETE_QUEST, struct.pack("<QI", npc_raw, quest_id)
-    )
+    client.send_packet(CMSG_QUESTGIVER_COMPLETE_QUEST, struct.pack("<QI", npc_raw, quest_id))
     smoke.drain_until_idle(client, idle_secs=0.8, max_secs=4)
-    client.send_packet(
-        CMSG_QUESTGIVER_REQUEST_REWARD, struct.pack("<QI", npc_raw, quest_id)
-    )
-    smoke.read_until_opcode(
-        client, SMSG_QUESTGIVER_OFFER_REWARD, 10, f"OFFER-{quest_id}"
-    )
-    client.send_packet(
-        CMSG_QUESTGIVER_CHOOSE_REWARD, struct.pack("<QII", npc_raw, quest_id, 0)
-    )
-    smoke.read_until_opcode(
-        client, SMSG_QUESTGIVER_QUEST_COMPLETE, 10, f"COMPLETE-{quest_id}"
-    )
+    client.send_packet(CMSG_QUESTGIVER_REQUEST_REWARD, struct.pack("<QI", npc_raw, quest_id))
+    smoke.read_until_opcode(client, SMSG_QUESTGIVER_OFFER_REWARD, 10, f"OFFER-{quest_id}")
+    client.send_packet(CMSG_QUESTGIVER_CHOOSE_REWARD, struct.pack("<QII", npc_raw, quest_id, 0))
+    smoke.read_until_opcode(client, SMSG_QUESTGIVER_QUEST_COMPLETE, 10, f"COMPLETE-{quest_id}")
 
 
 def phase_mail_turnin(level_xp_before: tuple[int, int]) -> None:
@@ -260,13 +230,9 @@ def phase_mail_turnin(level_xp_before: tuple[int, int]) -> None:
     level_before, xp_before = level_xp_before
     if (level_after, xp_after) <= (level_before, xp_before):
         raise AssertionError(
-            "no XP/level gain from 233 turn-in "
-            f"({level_before}:{xp_before} -> {level_after}:{xp_after})"
+            f"no XP/level gain from 233 turn-in ({level_before}:{xp_before} -> {level_after}:{xp_after})"
         )
-    print(
-        f"MAIL-TURNIN ok (row {row}, level/xp "
-        f"{level_before}:{xp_before} -> {level_after}:{xp_after})"
-    )
+    print(f"MAIL-TURNIN ok (row {row}, level/xp {level_before}:{xp_before} -> {level_after}:{xp_after})")
 
 
 def phase_wolves() -> int:
@@ -286,10 +252,7 @@ def phase_wolves() -> int:
             driver.drain_idle(idle_secs=0.3, max_secs=2)
             armor = driver.cast_spell(FROST_ARMOR)
             if not armor.ok:
-                raise AssertionError(
-                    f"Frost Armor failed before wolf route {route_no}: "
-                    f"reason={armor.result_reason}"
-                )
+                raise AssertionError(f"Frost Armor failed before wolf route {route_no}: reason={armor.result_reason}")
             for counter, sx, sy, sz in spawns:
                 if total_meat >= 8:
                     break
@@ -320,15 +283,9 @@ def phase_wolves() -> int:
                     continue
                 got = result.items.get(MEAT, 0)
                 total_meat += got
-                print(
-                    f"wolf {counter}: +{got} meat (total {total_meat}, "
-                    f"gold {result.gold}, pos {driver.position})"
-                )
+                print(f"wolf {counter}: +{got} meat (total {total_meat}, gold {result.gold}, pos {driver.position})")
             if driver.world.errors:
-                print(
-                    "world-state parse notes: "
-                    + "; ".join(driver.world.errors[:3])
-                )
+                print("world-state parse notes: " + "; ".join(driver.world.errors[:3]))
         finally:
             smoke.logout(client, f"starter-wolves-{route_no}")
     return total_meat
@@ -358,9 +315,7 @@ def main() -> int:
     if meat < 1:
         raise AssertionError("no Tough Wolf Meat looted in wolf phase")
     if persisted != meat and meat < 8:
-        raise AssertionError(
-            f"persisted item_count1 {persisted} != looted meat {meat}"
-        )
+        raise AssertionError(f"persisted item_count1 {persisted} != looted meat {meat}")
     print(f"WOLVES ok (meat looted {meat}, persisted count {persisted})")
     if meat >= 8:
         phase_meat_turnin()

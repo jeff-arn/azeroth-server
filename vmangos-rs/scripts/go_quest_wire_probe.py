@@ -29,9 +29,7 @@ def main() -> int:
     client, _pos = smoke.login_client("BOT_Zulrath", 101, 3)
     try:
         client.send_packet(CMSG_GAMEOBJ_USE, struct.pack("<Q", GO_RAW))
-        body, _ = smoke.read_until_opcode(
-            client, SMSG_QUESTGIVER_QUEST_LIST, 10, "GO-QUEST-LIST"
-        )
+        body, _ = smoke.read_until_opcode(client, SMSG_QUESTGIVER_QUEST_LIST, 10, "GO-QUEST-LIST")
         (guid,) = struct.unpack_from("<Q", body, 0)
         if guid != GO_RAW:
             raise AssertionError(f"list guid {guid:#x} != {GO_RAW:#x}")

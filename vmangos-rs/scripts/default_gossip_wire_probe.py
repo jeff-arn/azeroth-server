@@ -42,9 +42,20 @@ SMSG_NPC_TEXT_UPDATE = 384
 NPC_RAW = (0xF130 << 48) | (658 << 24) | 351
 GUID = 900014
 QUEST_COLS = [
-    "guid", "quest", "status", "rewarded", "explored", "timer",
-    "mob_count1", "mob_count2", "mob_count3", "mob_count4",
-    "item_count1", "item_count2", "item_count3", "item_count4",
+    "guid",
+    "quest",
+    "status",
+    "rewarded",
+    "explored",
+    "timer",
+    "mob_count1",
+    "mob_count2",
+    "mob_count3",
+    "mob_count4",
+    "item_count1",
+    "item_count2",
+    "item_count3",
+    "item_count4",
     "reward_choice",
 ]
 STARTER_QUESTS = (179, 233, 3114)
@@ -56,8 +67,7 @@ def quest_snapshot() -> dict[int, str]:
     for quest in STARTER_QUESTS:
         value = smoke.sql_scalar(
             "characters",
-            f"SELECT CONCAT_WS(',',{expr}) FROM character_queststatus "
-            f"WHERE guid={GUID} AND quest={quest}",
+            f"SELECT CONCAT_WS(',',{expr}) FROM character_queststatus WHERE guid={GUID} AND quest={quest}",
         )
         if value:
             rows[quest] = value
@@ -81,8 +91,7 @@ def restore_quests(rows: dict[int, str]) -> None:
 def main() -> int:
     old = smoke.sql_scalar(
         "characters",
-        "SELECT CONCAT(map,' ',position_x,' ',position_y,' ',position_z) "
-        f"FROM characters WHERE guid={GUID}",
+        f"SELECT CONCAT(map,' ',position_x,' ',position_y,' ',position_z) FROM characters WHERE guid={GUID}",
     )
     omap, ox, oy, oz = old.split()
     saved_quests = quest_snapshot()
@@ -100,9 +109,7 @@ def main() -> int:
         client, _pos = smoke.login_client("TESTUSER", 142, GUID)
         try:
             client.send_packet(CMSG_GOSSIP_HELLO, struct.pack("<Q", NPC_RAW))
-            body, _ = smoke.read_until_opcode(
-                client, SMSG_GOSSIP_MESSAGE, 10, "GOSSIP-MENU"
-            )
+            body, _ = smoke.read_until_opcode(client, SMSG_GOSSIP_MESSAGE, 10, "GOSSIP-MENU")
             guid, text_id, count = struct.unpack_from("<QII", body, 0)
             if guid != NPC_RAW:
                 raise AssertionError(f"menu guid {guid:#x} != {NPC_RAW:#x}")
@@ -130,12 +137,8 @@ def main() -> int:
             print(f"GOSSIP-MENU text=4937 quests={quests!r}")
 
             # Real-client cache step (HandleNpcTextQueryOpcode).
-            client.send_packet(
-                CMSG_NPC_TEXT_QUERY, struct.pack("<IQ", 4937, NPC_RAW)
-            )
-            body, _ = smoke.read_until_opcode(
-                client, SMSG_NPC_TEXT_UPDATE, 10, "NPC-TEXT-UPDATE"
-            )
+            client.send_packet(CMSG_NPC_TEXT_QUERY, struct.pack("<IQ", 4937, NPC_RAW))
+            body, _ = smoke.read_until_opcode(client, SMSG_NPC_TEXT_UPDATE, 10, "NPC-TEXT-UPDATE")
             (update_id,) = struct.unpack_from("<I", body, 0)
             if update_id != 4937:
                 raise AssertionError(f"npc text update id {update_id} != 4937")
@@ -154,9 +157,7 @@ def main() -> int:
                         raise AssertionError(f"option0 probability {prob} != 1.0")
                     first_male = male
             if off != len(body):
-                raise AssertionError(
-                    f"npc text trailing bytes: consumed {off}/{len(body)}"
-                )
+                raise AssertionError(f"npc text trailing bytes: consumed {off}/{len(body)}")
             if not first_male.startswith("Ah, well aren't you a sturdy-looking"):
                 raise AssertionError(f"option0 text {first_male!r}")
             print(f"NPC-TEXT update ok option0={first_male[:40]!r}...")

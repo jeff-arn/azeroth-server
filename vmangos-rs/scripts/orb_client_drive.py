@@ -16,44 +16,57 @@ Steps are composable shell-outs used interactively by the agent:
   login                  TESTUSER login from the login screen
   status                 client process + window list
 """
-import subprocess, sys, time
+
+import subprocess
+import sys
+import time
 
 MACHINE = "wow-rig-arm"
+
 
 def vm(cmd: str) -> str:
     out = subprocess.run(
         ["orbctl", "run", "-m", MACHINE, "sh", "-lc", cmd],
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     return (out.stdout + out.stderr).strip()
+
 
 def shot(name: str) -> None:
     vm(f"DISPLAY=:99 import -window root /mnt/mac/tmp/{name}.png")
     print(f"/tmp/{name}.png")
 
+
 def click(x: int, y: int, button: int = 1) -> None:
     vm(f"DISPLAY=:99 xdotool mousemove {x} {y} click {button}")
     time.sleep(0.6)
 
+
 def typetext(text: str) -> None:
     vm(f"DISPLAY=:99 xdotool type --delay 60 -- {shellquote(text)}")
     time.sleep(0.3)
+
 
 def key(*keys: str) -> None:
     for k in keys:
         vm(f"DISPLAY=:99 xdotool key {k}")
         time.sleep(0.25)
 
+
 def hold(k: str, secs: float) -> None:
     vm(f"DISPLAY=:99 xdotool keydown {k}")
     time.sleep(secs)
     vm(f"DISPLAY=:99 xdotool keyup {k}")
 
+
 def shellquote(s: str) -> str:
     return "'" + s.replace("'", "'\"'\"'") + "'"
 
+
 def login() -> None:
-    click(512, 413)          # account field
+    click(512, 413)  # account field
     vm("DISPLAY=:99 xdotool key ctrl+a")
     typetext("TESTUSER")
     key("Tab")
@@ -61,6 +74,7 @@ def login() -> None:
     key("Return")
     time.sleep(6)
     shot("gnome-01-charselect")
+
 
 def main() -> int:
     if len(sys.argv) < 2:
@@ -82,11 +96,16 @@ def main() -> int:
     elif step == "login":
         login()
     elif step == "status":
-        print(vm("ps aux | grep -i WoW.exe | grep -v grep | head -3; DISPLAY=:99 xdotool search --onlyvisible --name . getwindowname %@ 2>/dev/null | head"))
+        print(
+            vm(
+                "ps aux | grep -i WoW.exe | grep -v grep | head -3; DISPLAY=:99 xdotool search --onlyvisible --name . getwindowname %@ 2>/dev/null | head"
+            )
+        )
     else:
         print(f"unknown step {step}")
         return 2
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

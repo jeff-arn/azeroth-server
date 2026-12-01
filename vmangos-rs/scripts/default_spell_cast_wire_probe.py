@@ -56,9 +56,7 @@ def main() -> int:
         # Phase-4 wire shape: spell id + cast counter;
         # no explicit targets resolves to self.
         client.send_packet(CMSG_CAST_SPELL, struct.pack("<IH", FROST_ARMOR, 0))
-        _body, skipped = smoke.read_until_opcode(
-            client, SMSG_SPELL_GO, 8, "SPELL-GO"
-        )
+        _body, skipped = smoke.read_until_opcode(client, SMSG_SPELL_GO, 8, "SPELL-GO")
         failures = [op for op, _ in skipped if op == SMSG_CAST_RESULT]
         if failures:
             raise AssertionError(f"cast answered SMSG_CAST_RESULT: {skipped!r}")
@@ -71,8 +69,7 @@ def main() -> int:
     )
     if rows != "0":
         raise AssertionError(
-            "dependent default spell was persisted to character_spell "
-            "(fork _SaveSpells skips dependent spells)"
+            "dependent default spell was persisted to character_spell (fork _SaveSpells skips dependent spells)"
         )
     print("LIVE-DEFAULT-SPELL-CAST-PASS")
     return 0

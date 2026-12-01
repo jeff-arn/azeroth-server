@@ -31,9 +31,7 @@ LEVELS = [1, 19, 60]
 
 
 def db_query(sql):
-    u = urllib.parse.urlparse(
-        os.environ["TEST_MYSQL_URL_WORLD"].replace("mysql://", "http://", 1)
-    )
+    u = urllib.parse.urlparse(os.environ["TEST_MYSQL_URL_WORLD"].replace("mysql://", "http://", 1))
     cmd = ["mysql", "--protocol=TCP", "-h", u.hostname, "-P", str(u.port or 3306), "-u", u.username]
     cmd += ["-N", "-B", "-D", u.path.lstrip("/"), "-e", sql]
     env = dict(os.environ, MYSQL_PWD=u.password or "")
@@ -79,36 +77,78 @@ def s32(v):
 
 
 COLS = [
-    "entry", "school", "category", "dispel", "mechanic",
-    "attributes", "attributesEx", "attributesEx2", "attributesEx3",
-    "attributesEx4", "stances", "stancesNot", "targets",
-    "targetCreatureType", "casterAuraState", "targetAuraState",
-    "castingTimeIndex", "recoveryTime",
-    "categoryRecoveryTime", "interruptFlags", "auraInterruptFlags",
-    "channelInterruptFlags", "maxLevel", "baseLevel", "spellLevel",
-    "durationIndex", "powerType", "manaCost", "manCostPerLevel",
-    "rangeIndex", "speed", "stackAmount",
-    "totem1", "totem2",
+    "entry",
+    "school",
+    "category",
+    "dispel",
+    "mechanic",
+    "attributes",
+    "attributesEx",
+    "attributesEx2",
+    "attributesEx3",
+    "attributesEx4",
+    "stances",
+    "stancesNot",
+    "targets",
+    "targetCreatureType",
+    "casterAuraState",
+    "targetAuraState",
+    "castingTimeIndex",
+    "recoveryTime",
+    "categoryRecoveryTime",
+    "interruptFlags",
+    "auraInterruptFlags",
+    "channelInterruptFlags",
+    "maxLevel",
+    "baseLevel",
+    "spellLevel",
+    "durationIndex",
+    "powerType",
+    "manaCost",
+    "manCostPerLevel",
+    "rangeIndex",
+    "speed",
+    "stackAmount",
+    "totem1",
+    "totem2",
     *[f"reagent{i}" for i in range(1, 9)],
     *[f"reagentCount{i}" for i in range(1, 9)],
 ]
 EFF_COLS = []
 for group in [
-    "effect{0}", "effectDieSides{0}", "effectBaseDice{0}",
-    "effectDicePerLevel{0}", "effectRealPointsPerLevel{0}",
-    "effectBasePoints{0}", "effectBonusCoefficient{0}",
-    "effectMechanic{0}", "effectImplicitTargetA{0}",
-    "effectImplicitTargetB{0}", "effectRadiusIndex{0}",
-    "effectApplyAuraName{0}", "effectAmplitude{0}",
-    "effectMultipleValue{0}", "effectChainTarget{0}",
-    "effectItemType{0}", "effectMiscValue{0}", "effectTriggerSpell{0}",
-    "effectPointsPerComboPoint{0}", "dmgMultiplier{0}",
+    "effect{0}",
+    "effectDieSides{0}",
+    "effectBaseDice{0}",
+    "effectDicePerLevel{0}",
+    "effectRealPointsPerLevel{0}",
+    "effectBasePoints{0}",
+    "effectBonusCoefficient{0}",
+    "effectMechanic{0}",
+    "effectImplicitTargetA{0}",
+    "effectImplicitTargetB{0}",
+    "effectRadiusIndex{0}",
+    "effectApplyAuraName{0}",
+    "effectAmplitude{0}",
+    "effectMultipleValue{0}",
+    "effectChainTarget{0}",
+    "effectItemType{0}",
+    "effectMiscValue{0}",
+    "effectTriggerSpell{0}",
+    "effectPointsPerComboPoint{0}",
+    "dmgMultiplier{0}",
 ]:
     EFF_COLS.append([group.format(i) for i in (1, 2, 3)])
 TAIL = [
-    "spellVisual1", "manaCostPercentage", "startRecoveryCategory",
-    "startRecoveryTime", "spellFamilyName", "spellFamilyFlags",
-    "maxAffectedTargets", "dmgClass", "preventionType", "name",
+    "spellVisual1",
+    "manaCostPercentage",
+    "startRecoveryCategory",
+    "startRecoveryTime",
+    "spellFamilyName",
+    "spellFamilyFlags",
+    "maxAffectedTargets",
+    "dmgClass",
+    "preventionType",
+    "name",
 ]
 ALL_COLS = COLS + [c for g in EFF_COLS for c in g] + TAIL
 
@@ -127,9 +167,7 @@ def effect_value_bounds(row, eff, caster_level):
     base_dice = int(eff["effectBaseDice"])
     value = float(int(eff["effectBasePoints"]))
     value = f32(value + f32(level * f32(float(eff["effectRealPointsPerLevel"]))))
-    random_points = int(
-        f32(float(eff["effectDieSides"]) + level * f32(float(eff["effectDicePerLevel"])))
-    )
+    random_points = int(f32(float(eff["effectDieSides"]) + level * f32(float(eff["effectDicePerLevel"]))))
     if random_points in (0, 1):
         value = f32(value + base_dice)
         return value, value
@@ -232,7 +270,9 @@ def main():
         lines.append("        OracleCase {")
         lines.append("            entry: SpellEntry {")
         lines.append(f"                id: {row['entry']}, school: {row['school']}, category: {row['category']},")
-        lines.append(f"                dispel: {row['dispel']}, mechanic: {row['mechanic']}, attributes: {row['attributes']},")
+        lines.append(
+            f"                dispel: {row['dispel']}, mechanic: {row['mechanic']}, attributes: {row['attributes']},"
+        )
         lines.append(
             f"                attributes_ex: {row['attributesEx']}, attributes_ex2: {row['attributesEx2']}, "
             f"attributes_ex3: {row['attributesEx3']}, attributes_ex4: {row['attributesEx4']},"
@@ -290,10 +330,7 @@ def main():
         lines.append(f"            expected_cast_ms: {cast_ms},")
         lines.append(f"            expected_duration_ms: {dur_ms},")
         lines.append(f"            expected_power_cost: {cost},")
-        b = ", ".join(
-            "[" + ", ".join(f"({lo}_f32, {hi}_f32)" for lo, hi in lvl) + "]"
-            for lvl in bounds
-        )
+        b = ", ".join("[" + ", ".join(f"({lo}_f32, {hi}_f32)" for lo, hi in lvl) + "]" for lvl in bounds)
         lines.append(f"            value_bounds: [{b}],")
         lines.append("        },")
     lines.append("    ]")

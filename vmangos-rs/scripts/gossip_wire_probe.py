@@ -62,9 +62,7 @@ def main() -> int:
             raise AssertionError(f"quest count {quest_count}")
         print(f"GOSSIP-MENU text=6440 item={items[0][3]!r}")
 
-        client.send_packet(
-            CMSG_GOSSIP_SELECT_OPTION, struct.pack("<QI", NPC_RAW, 0)
-        )
+        client.send_packet(CMSG_GOSSIP_SELECT_OPTION, struct.pack("<QI", NPC_RAW, 0))
         smoke.read_until_opcode(client, SMSG_GOSSIP_COMPLETE, 10, "GOSSIP-CLOSE")
         print("GOSSIP-CLOSE")
     finally:
