@@ -62254,8 +62254,8 @@ impl Map {
             if let Some(s) = self.yenniku_state_mut(guid) {
                 s.reset_pending = false;
             }
-            // NEEDS-MAP-HELPER: `SetFactionTemplateId(28)` troll/bloodscalp
-            // (cpp 79).
+            // Fork `SetFactionTemplateId(28)` troll/bloodscalp (cpp 79).
+            let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 28);
             // Fork falls through to the hostile head (no return, cpp 86-87).
         } else {
             return;
@@ -69001,8 +69001,8 @@ impl Map {
             u32::from(offsets::UNIT_NPC_FLAGS),
             flags | DASH_UNIT_NPC_FLAG_QUESTGIVER,
         );
-        // NEEDS-MAP-HELPER: `SetFactionTemplateId(FACTION_IRONFORGE 122)`
-        // (cpp 202); no faction helper.
+        // Fork `SetFactionTemplateId(FACTION_IRONFORGE 122)` (cpp 202).
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 122);
     }
 
     /// `npc_dashel_stonefistAI::AttackedBy` (cpp 164-170). NO-DISPATCHER-YET
@@ -69032,7 +69032,8 @@ impl Map {
         self.do_script_text(DASH_SAY_PROGRESS_2, guid, None, -1);
         // NEEDS-MAP-HELPER: `RemoveAllAuras` (cpp 218); no remove-all-auras
         // helper (`remove_auras_due_to_spell` is single-spell).
-        // NEEDS-MAP-HELPER: `SetFactionTemplateId(35)` (cpp 219).
+        // Fork `SetFactionTemplateId(35)` (cpp 219).
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
         // NEEDS-MAP-HELPER: `DeleteThreatList` + `CombatStop` (cpp 220-221);
         // no threat-clear helper (`modify_threat_percent_of` is per-victim).
         self.attack_stop(guid);
@@ -69049,7 +69050,8 @@ impl Map {
             }
             // NEEDS-MAP-HELPER: per-thug `RemoveAllAuras` (cpp 233).
             // NEEDS-MAP-HELPER: `DeleteThreatList` + `CombatStop` (cpp 234-235).
-            // NEEDS-MAP-HELPER: `SetFactionTemplateId(35)` (cpp 237).
+            // Fork `SetFactionTemplateId(35)` (cpp 237).
+            let _ = self.object_set_field(thug, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
             // Fork `MoveTargetedHome` (cpp 240-241): base handles.
             self.attack_stop(thug);
             any_alive = true;
@@ -75044,8 +75046,8 @@ impl Map {
 
     /// `SilicateFeederAI::Reset` (`ruins_of_ahnqiraj.cpp` 479-483).
     fn silicate_feeder_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetFactionTemplateId(7)` (cpp 481); no faction
-        // writer on `Map`.
+        // Fork `SetFactionTemplateId(7)` (cpp 481).
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 7);
         if let Some(s) = self.silicate_feeder_state_mut(guid) {
             s.attacked = false;
         }
@@ -75068,8 +75070,8 @@ impl Map {
             .silicate_feeder_state_mut(guid)
             .is_none_or(|s| s.attacked);
         if !attacked {
-            // NEEDS-MAP-HELPER: `SetFactionTemplateId(14)` (cpp 494); no
-            // faction writer on `Map`.
+            // Fork `SetFactionTemplateId(14)` (cpp 494).
+            let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 14);
             self.set_in_combat_with_zone(guid);
             if let Some(s) = self.silicate_feeder_state_mut(guid) {
                 s.attacked = true;
@@ -79119,9 +79121,11 @@ impl Map {
                 matches!(&ai.script, Some(CreatureScriptAi::ViscidusTrigger(s)) if !s.spell_cast)
             });
             if cast {
-                // NEEDS-MAP-HELPER: `SetFactionTemplateId(14)` +
-                // `SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_ATTACKABLE_1)`
-                // (cpp 155-156).
+                // Fork `SetFactionTemplateId(14)` (cpp 155).
+                let _ =
+                    self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 14);
+                // NEEDS-MAP-HELPER: `SetFlag(UNIT_FIELD_FLAGS,
+                // UNIT_FLAG_NOT_ATTACKABLE_1)` (cpp 156).
                 if let Some(s) = self.viscidus_trigger_state_mut(guid) {
                     s.spell_cast = true;
                 }
@@ -79574,7 +79578,8 @@ impl Map {
 
     /// `mob_TwinsBug::Reset` (cpp 157-163).
     fn twins_bug_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetFactionTemplateId(7)` (cpp 158).
+        // Fork `SetFactionTemplateId(7)` (cpp 158).
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 7);
         self.remove_all_auras(guid);
         if let Some(s) = self.twins_bug_state_mut(guid) {
             s.pierce_armor_timer_ms = 5000;
@@ -79584,14 +79589,16 @@ impl Map {
 
     /// `mob_TwinsBug::JustDied` (cpp 151-155).
     fn twins_bug_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetFactionTemplateId(7)` (cpp 153).
+        // Fork `SetFactionTemplateId(7)` (cpp 153).
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 7);
         self.remove_all_auras(guid);
     }
 
     /// `mob_TwinsBug::GoBeBadBug` (cpp 140-149).
     fn twins_bug_go_be_bad_bug(&mut self, guid: ObjectGuid, aura: u32) {
         self.apply_aura_by_id(guid, aura, guid);
-        // NEEDS-MAP-HELPER: `SetFactionTemplateId(14)` (cpp 143).
+        // Fork `SetFactionTemplateId(14)` (cpp 143).
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 14);
         self.set_in_combat_with_zone(guid);
         if aura == TWINS_SPELL_MUTATE_BUG {
             // NEEDS-MAP-HELPER: `SetFullHealth` (cpp 147).
@@ -86072,8 +86079,13 @@ impl Map {
     /// `boss_noxxionAI::JustDied` (cpp 48-53).
     fn noxxion_just_died(&mut self, guid: ObjectGuid) {
         // NEEDS-MAP-HELPER: `DeMorph()` (cpp 50): no display helper.
-        // NEEDS-MAP-HELPER: `SetFactionTemplateId(GetCreatureInfo faction)`
-        // (cpp 51): no template-faction read.
+        // Fork `SetFactionTemplateId(GetCreatureInfo faction)` (cpp 51).
+        let faction = self.creatures.get(&guid).map_or(0, |c| c.info.faction);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            faction,
+        );
         let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
         let _ = self.object_set_field(
             guid,
@@ -88675,7 +88687,9 @@ impl Map {
     fn magrami_spetre_turn_green(&mut self, guid: ObjectGuid) {
         self.cancel_aura(guid, MAGRAMI_SPELL_BLUE_AURA);
         self.apply_aura_by_id(guid, MAGRAMI_SPELL_GREEN_AURA, guid);
-        // NEEDS-MAP-HELPER: `SetFactionTemplateId(FACTION_ENNEMY)` (cpp 413).
+        // Fork `SetFactionTemplateId(FACTION_ENNEMY)` (cpp 413; 16,
+        // fork enum, cf. `FACTION_ENNEMY` 16 at the magrami header).
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 16);
         if let Some(s) = self.magrami_spectre_state_mut(guid) {
             s.is_green = true;
         }
@@ -89394,9 +89408,11 @@ impl Map {
             if let Some(s) = self.eranikus_state_mut(guid) {
                 s.event_timer_ms = 5000;
             }
-            // NEEDS-MAP-HELPER: `SetFactionTemplateId(FACTION_FRIENDLY)` (cpp
-            // 1015) + `SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SPAWNING |
-            // UNIT_FLAG_PACIFIED)` (cpp 1016).
+            // Fork `SetFactionTemplateId(FACTION_FRIENDLY)` (cpp 1015,
+            // literal 35).
+            let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
+            // NEEDS-MAP-HELPER: `SetFlag(UNIT_FIELD_FLAGS,
+            // UNIT_FLAG_SPAWNING | UNIT_FLAG_PACIFIED)` (cpp 1016).
         } else {
             self.despawn_creature_now(guid, 0);
             self.eranikus_despawn_summoned(guid);
@@ -90970,7 +90986,12 @@ impl Map {
                 | ANACHRONOS_NPC_DRONE
                 | ANACHRONOS_NPC_TANK,
             ) => {
-                // NEEDS-MAP-HELPER: `SetFactionTemplateId(14)` (cpp 1439).
+                // Fork `SetFactionTemplateId(14)` (cpp 1439).
+                let _ = self.object_set_field(
+                    summoned,
+                    u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+                    14,
+                );
                 if let Some(s) = self.anachronos_state_mut(guid) {
                     s.qiraji_warrior_guids.push(summoned);
                 }
@@ -90991,7 +91012,12 @@ impl Map {
                 // UNIT_FLAG_IMMUNE_TO_NPC)` (cpp 1457).
             }
             Some(ANACHRONOS_NPC_KALDOREI) => {
-                // NEEDS-MAP-HELPER: `SetFactionTemplateId(1608)` (cpp 1461).
+                // Fork `SetFactionTemplateId(1608)` (cpp 1461).
+                let _ = self.object_set_field(
+                    summoned,
+                    u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+                    1608,
+                );
                 if let Some(s) = self.anachronos_state_mut(guid) {
                     s.qiraji_warrior_guids.push(summoned);
                 }
@@ -93526,8 +93552,17 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `SetFactionTemplateId(m_uiNormFaction)` +
-            // `RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SPAWNING)` (cpp 258-259).
+            // Fork `SetFactionTemplateId(m_uiNormFaction)` (cpp 258);
+            // `m_uiNormFaction` is the spawn template faction
+            // (`c.info.faction`; captured at fork `Reset`, cpp 217).
+            let faction = self.creatures.get(&guid).map_or(0, |c| c.info.faction);
+            let _ = self.object_set_field(
+                guid,
+                u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+                faction,
+            );
+            // NEEDS-MAP-HELPER: `RemoveFlag(UNIT_FIELD_FLAGS,
+            // UNIT_FLAG_SPAWNING)` (cpp 259).
             if let Some(s) = self.plucky_state_mut(guid) {
                 s.reset_timer_ms = 120_000;
             }
@@ -97728,8 +97763,9 @@ impl Map {
         if let Some(s) = self.chicken_state_mut(guid) {
             s.reset_flag_timer_ms = 20_000;
         }
-        // NEEDS-MAP-HELPER: fork `SetFactionTemplateId(31)` + `RemoveFlag
-        // (UNIT_NPC_FLAGS, QUESTGIVER)`; no faction/npc-flag helpers found.
+        // Fork `SetFactionTemplateId(31)` (chicken faction, cpp 71-77).
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 31);
+        // NEEDS-MAP-HELPER: `RemoveFlag(UNIT_NPC_FLAGS, QUESTGIVER)`.
     }
 
     /// `npc_chicken_cluckAI::JustRespawned` (59-64) + `OnCombatStop` (65-69).
