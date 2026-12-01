@@ -295,6 +295,8 @@ fn bench_eventai_pillager() {
                     },
                     spell_target_positions:
                         mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+                    spell_script_targets:
+                        mangos_world_data::spell_script_target::SpellScriptTargets::default(),
                     creature_spells,
                     scripts,
                     display_scales: HashMap::new(),

@@ -206,6 +206,8 @@ fn bench_creature_ai_and_melee() {
                     },
                     spell_target_positions:
                         mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+                    spell_script_targets:
+                        mangos_world_data::spell_script_target::SpellScriptTargets::default(),
                     creature_spells,
                     scripts: mangos_scripts_engine::ScriptStores::default(),
                     display_scales: HashMap::new(),

@@ -265,6 +265,8 @@ fn bench_kill_xp_and_level_up() {
                     },
                     spell_target_positions:
                         mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+                    spell_script_targets:
+                        mangos_world_data::spell_script_target::SpellScriptTargets::default(),
                     creature_spells: mangos_world_data::creature_spells::CreatureSpellsMap::new(),
                     scripts: mangos_scripts_engine::ScriptStores::default(),
                     display_scales: HashMap::new(),

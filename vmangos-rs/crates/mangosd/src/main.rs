@@ -2080,6 +2080,7 @@ fn load_world_db_stores(
         mangos_world_data::waypoints::WaypointStore,
         std::collections::HashMap<u32, mangos_spells::SpellEntry>,
         mangos_world_data::spell_target_position::SpellTargetPositions,
+        mangos_world_data::spell_script_target::SpellScriptTargets,
         mangos_world_data::creature_spells::CreatureSpellsMap,
         mangos_scripts_engine::ScriptStores,
         mangos_world_data::quest_template::QuestTemplatesLite,
@@ -2201,6 +2202,25 @@ fn load_world_db_stores(
         )?;
         let mut r12 = LoadReport::default();
         let script_stores = load_script_stores(conn, &template_ids, &mut r12)?;
+        // `spell_script_target` bounds (JEF-25): needs the
+        // spell entries (script-target gate), the script
+        // conditions, and both template tables, so it
+        // loads after all four.
+        let condition_ids: std::collections::HashSet<u32> =
+            script_stores.conditions.keys().copied().collect();
+        let gameobject_template_ids: std::collections::HashSet<u32> =
+            gameobject_templates.iter().map(|(id, _)| *id).collect();
+        let mut r_script_targets = LoadReport::default();
+        let spell_script_targets =
+            mangos_world_data::spell_script_target::load_spell_script_targets(
+                conn,
+                5875,
+                &spell_entries,
+                &condition_ids,
+                &template_ids,
+                &gameobject_template_ids,
+                &mut r_script_targets,
+            )?;
         let mut reports_all: Vec<(&str, LoadReport)> = reports.into_iter().collect();
         reports_all.extend([
             ("gameobject_template", r2),
@@ -2216,6 +2236,7 @@ fn load_world_db_stores(
             ("script engine", r12),
             ("pet stores", r13),
             ("reputation kill stores", r_rep),
+            ("spell_script_target", r_script_targets),
         ]);
         Ok((
             creature_templates,
@@ -2236,6 +2257,7 @@ fn load_world_db_stores(
             waypoints,
             spell_entries,
             spell_target_positions,
+            spell_script_targets,
             creature_spells,
             script_stores,
             quests,
@@ -2450,6 +2472,7 @@ fn load_phase4_stores(
         waypoints,
         spell_entries,
         spell_target_positions,
+        spell_script_targets,
         creature_spells,
         script_stores,
         quests,
@@ -2906,6 +2929,7 @@ fn load_phase4_stores(
         waypoints,
         spells: spell_store,
         spell_target_positions,
+        spell_script_targets,
         creature_spells,
         scripts: script_stores,
         display_scales,

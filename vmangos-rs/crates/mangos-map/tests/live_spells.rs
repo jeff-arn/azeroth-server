@@ -305,6 +305,8 @@ fn bench_spells_and_auras() {
                     },
                     spell_target_positions:
                         mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+                    spell_script_targets:
+                        mangos_world_data::spell_script_target::SpellScriptTargets::default(),
                     creature_spells: mangos_world_data::creature_spells::CreatureSpellsMap::new(),
                     scripts: mangos_scripts_engine::ScriptStores::default(),
                     display_scales: HashMap::new(),
@@ -3073,6 +3075,8 @@ fn bench_creature_respawn() {
                 },
                 spell_target_positions:
                     mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+                spell_script_targets:
+                    mangos_world_data::spell_script_target::SpellScriptTargets::default(),
                 creature_spells: mangos_world_data::creature_spells::CreatureSpellsMap::new(),
                 scripts: mangos_scripts_engine::ScriptStores::default(),
                 display_scales: HashMap::new(),
@@ -3348,6 +3352,8 @@ fn bench_pet_target_modes() {
                 },
                 spell_target_positions:
                     mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+                spell_script_targets:
+                    mangos_world_data::spell_script_target::SpellScriptTargets::default(),
                 creature_spells: mangos_world_data::creature_spells::CreatureSpellsMap::new(),
                 scripts: mangos_scripts_engine::ScriptStores::default(),
                 display_scales: HashMap::new(),
@@ -3606,6 +3612,8 @@ fn bench_chain_heal_target_mode() {
                 },
                 spell_target_positions:
                     mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+                spell_script_targets:
+                    mangos_world_data::spell_script_target::SpellScriptTargets::default(),
                 creature_spells: mangos_world_data::creature_spells::CreatureSpellsMap::new(),
                 scripts: mangos_scripts_engine::ScriptStores::default(),
                 display_scales: HashMap::new(),

@@ -49,6 +49,9 @@ pub struct WorldStores {
     /// `spell_target_position` destinations
     /// (Tier 1 Slice 5).
     pub spell_target_positions: mangos_world_data::spell_target_position::SpellTargetPositions,
+    /// `spell_script_target` bounds by spell id
+    /// (JEF-25; unit script-AoE filter only).
+    pub spell_script_targets: mangos_world_data::spell_script_target::SpellScriptTargets,
     /// `creature_spells` lists by `spell_list_id`
     /// (Slice 6 creature casting).
     pub creature_spells: CreatureSpellsMap,
@@ -167,6 +170,8 @@ impl WorldStores {
             spells: SpellStore::default(),
             spell_target_positions:
                 mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+            spell_script_targets:
+                mangos_world_data::spell_script_target::SpellScriptTargets::default(),
             creature_spells: CreatureSpellsMap::new(),
             scripts: mangos_scripts_engine::ScriptStores::default(),
             display_scales: HashMap::new(),

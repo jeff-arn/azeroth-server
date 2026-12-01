@@ -593,7 +593,13 @@ impl Map {
             | tgt::LOCATION_CASTER_BACK_LEFT
             | tgt::LOCATION_CASTER_BACK_RIGHT
             | tgt::LOCATION_CASTER_FRONT_LEAP
-            | tgt::ENUM_UNITS_ENEMY_IN_CONE => CastOutcome::Started,
+            | tgt::ENUM_UNITS_ENEMY_IN_CONE
+            // Script AoE at the caster (JEF-25): no
+            // explicit target is required (fork
+            // `Spell::CheckCast` imposes none for this
+            // mode); victim selection runs at fill time
+            // under `spell_script_target` bounds.
+            | tgt::ENEMY_AOE_AT_SRC_LOC_SCRIPT => CastOutcome::Started,
             // Ground enumerations: destination comes
             // from the client (or the caster for
             // scripted casts); range gates to the

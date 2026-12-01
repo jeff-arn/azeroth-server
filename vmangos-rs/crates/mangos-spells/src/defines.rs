@@ -325,6 +325,25 @@ pub mod target {
     pub const LOCATION_CASTER_SRC: u32 = 22;
     pub const ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC: u32 = 15;
     pub const ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC: u32 = 16;
+    /// `TARGET_ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC` (`SpellDefines.h:33`).
+    pub const ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC: u32 = 8;
+    /// `TARGET_UNIT_SCRIPT_NEAR_CASTER` (`SpellDefines.h:63`):
+    /// single-select path (`CheckScriptTargeting`) only.
+    pub const UNIT_SCRIPT_NEAR_CASTER: u32 = 38;
+    /// `TARGET_GAMEOBJECT_SCRIPT_NEAR_CASTER` (`SpellDefines.h:65`):
+    /// single-select path (`CheckScriptTargeting`) only.
+    pub const GAMEOBJECT_SCRIPT_NEAR_CASTER: u32 = 40;
+    /// `TARGET_LOCATION_SCRIPT_NEAR_CASTER` (`SpellDefines.h:71`):
+    /// single-select path (`CheckScriptTargeting`) only.
+    pub const LOCATION_SCRIPT_NEAR_CASTER: u32 = 46;
+    /// `TARGET_ENUM_GAMEOBJECTS_SCRIPT_AOE_AT_SRC_LOC`
+    /// (`SpellDefines.h:76`): GO victims are unmodeled.
+    pub const ENUM_GAMEOBJECTS_SCRIPT_AOE_AT_SRC_LOC: u32 = 51;
+    /// `TARGET_ENUM_GAMEOBJECTS_SCRIPT_AOE_AT_DEST_LOC`
+    /// (`SpellDefines.h:77`): GO victims are unmodeled.
+    pub const ENUM_GAMEOBJECTS_SCRIPT_AOE_AT_DEST_LOC: u32 = 52;
+    /// `TARGET_ENUM_UNITS_SCRIPT_IN_CONE_60` (`SpellDefines.h:85`).
+    pub const ENUM_UNITS_SCRIPT_IN_CONE_60: u32 = 60;
     pub const ENUM_UNITS_ENEMY_AOE_AT_DYNOBJ_LOCATION: u32 = 28;
     pub const ENUM_UNITS_FRIEND_AOE_AT_DYNOBJ_LOCATION: u32 = 29;
     pub const ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC: u32 = 30;

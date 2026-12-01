@@ -74,6 +74,55 @@ impl Map {
         out
     }
 
+    /// `SetTargetMap` script-AoE bounds post-filter
+    /// (fork `Spell.cpp:2455-2488` unit loop, shared by
+    /// the src/dest/cone script-AoE arms): when the
+    /// spell has `spell_script_target` rows, an area
+    /// candidate survives only on a row whose effect
+    /// mask leaves `eff_index` open, whose entry
+    /// matches, and whose type/alive rule holds (the
+    /// first match wins; GO-type rows never validate
+    /// a unit since the fork unit switch has no
+    /// `GAMEOBJECT` arm, and the fork never consults
+    /// `conditionId` here). With no rows the area list
+    /// passes through (fork `:2453` fills it direct).
+    fn filter_script_aoe_targets(
+        &self,
+        spell_id: u32,
+        eff_index: usize,
+        candidates: Vec<ObjectGuid>,
+    ) -> Vec<ObjectGuid> {
+        use mangos_world_data::spell_script_target::target_type;
+        let bounds = self.stores.spell_script_targets.get(spell_id);
+        if bounds.is_empty() {
+            return candidates;
+        }
+        candidates
+            .into_iter()
+            .filter(|guid| {
+                // Fork `GetEntry()`: players carry entry 0.
+                let entry = if guid.is_player() {
+                    0
+                } else {
+                    self.creatures.get(guid).map_or(0, |c| c.info.entry)
+                };
+                let alive = self.unit_is_alive(*guid);
+                bounds.iter().any(|row| {
+                    if row.masked_out(eff_index) || entry != row.target_entry {
+                        return false;
+                    }
+                    match row.target_type {
+                        target_type::CREATURE | target_type::PLAYER => alive,
+                        // No shipped row uses DEAD (census:
+                        // 0 of 109 rows) and creature-corpse
+                        // state is unmodeled, so no match.
+                        _ => false,
+                    }
+                })
+            })
+            .collect()
+    }
+
     #[allow(
         clippy::too_many_lines,
         clippy::cast_possible_wrap,
@@ -248,8 +297,10 @@ impl Map {
                 // selects the units there (fork `Spell.cpp`
                 // target map). Script AoE (`7`) fills
                 // `SPELL_TARGETS_ALL` around the source and
-                // drops the caster; `spell_script_target`
-                // bounds filtering is not modeled yet.
+                // drops the caster, then applies the
+                // `spell_script_target` bounds when the
+                // spell has rows (fork `Spell.cpp:2453-2493`;
+                // rowless spells fill unfiltered, `:2453`).
                 let center = self.world_object_position(caster).unwrap_or_default();
                 let radius = radius;
                 let target_b = spell
@@ -263,7 +314,7 @@ impl Map {
                     let mut all = self.units_around(caster, center, radius, true);
                     all.extend(self.units_around(caster, center, radius, false));
                     all.retain(|g| *g != caster);
-                    all
+                    self.filter_script_aoe_targets(spell.id, eff_index, all)
                 } else if target_b == tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC {
                     self.units_around(caster, center, radius, true)
                 } else if target_b == tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC {

@@ -174,6 +174,8 @@ fn bench_creatures_move() {
                     spells: mangos_spells::SpellStore::default(),
                     spell_target_positions:
                         mangos_world_data::spell_target_position::SpellTargetPositions::default(),
+                    spell_script_targets:
+                        mangos_world_data::spell_script_target::SpellScriptTargets::default(),
                     creature_spells: mangos_world_data::creature_spells::CreatureSpellsMap::new(),
                     scripts: mangos_scripts_engine::ScriptStores::default(),
                     display_scales: HashMap::new(),
