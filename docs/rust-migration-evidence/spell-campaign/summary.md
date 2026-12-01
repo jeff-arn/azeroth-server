@@ -592,3 +592,14 @@ counts: PASS=3, PASSIVE-VERIFIED=11
 ## Mage run-class -arcfrost (10 rows)
 
 counts: PASS=2, PASSIVE-VERIFIED=8
+## Warlock run-class -party (2 rows)
+
+counts: FAIL=2
+- 2947 Fire Shield party_duel target=900015: FAIL  apply | party cast incomplete: party invite/accept/list ok; ally leg go=True reason=None aura=False; party disbanded (empty lists both sides)
+- 11771 Fire Shield party_duel target=900015: FAIL  apply | party cast incomplete: party invite/accept/list ok; ally leg go=True reason=None aura=False; party disbanded (empty lists both sides)
+
+failure clusters:
+- phase=apply reason=None bucket=party_duel count=2 spells=[2947, 11771]
+## Paladin run-class -party (3 rows)
+
+counts: PASS=3
