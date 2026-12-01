@@ -106,6 +106,7 @@ use crate::social::{
     SocialWrite, add_to_social_list, build_friend_status, early_add_result, has_flag,
     normalize_player_name, remove_from_social_list,
 };
+use crate::ticket::{TicketService, TicketWrite};
 use crate::who::{WhoCandidate, WhoViewer, build_who_response, filter_who, parse_who_request};
 
 /// C++ world tick (`WORLD_SLEEP_CONST`-class default, 50 ms).
@@ -267,6 +268,12 @@ pub struct WorldDeps {
     /// Boot-loaded petitions (`GuildMgr::LoadPetitions`
     /// output), consumed at spawn.
     pub initial_petitions: mangos_db::petition::LoadedPetitions,
+    /// Ticket service: the `gm_tickets`-family
+    /// statements plus the survey inserts.
+    pub ticket: Arc<dyn TicketStore>,
+    /// Boot-loaded tickets (`TicketMgr::LoadTickets`
+    /// + `LoadSurveys` output), consumed at spawn.
+    pub initial_tickets: mangos_db::ticket::LoadedTickets,
     /// Mail service (Phase 5 Slice B.5).
     pub mail: Arc<dyn MailStore>,
     /// Quest reward item rows (Tier 1 Slice 1b).
@@ -655,6 +662,19 @@ pub trait PetitionStore: Send + Sync {
     ///
     /// Returns [`DbError`] on driver failure.
     fn is_reserved_name(&self, name: &str) -> Result<bool, DbError>;
+}
+
+/// Ticket persistence: the `gm_tickets`-family
+/// statements (`GmTicket::SaveToDB` / `DeleteFromDB`)
+/// plus the `gm_surveys` / `gm_subsurveys` inserts
+/// from the survey submit handler.
+pub trait TicketStore: Send + Sync {
+    /// Applies one ticket write.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn apply_ticket_write(&self, write: TicketWrite) -> Result<(), DbError>;
 }
 
 /// Quest reward service: the DB-row half of
@@ -1426,6 +1446,8 @@ struct World {
     /// Live guild charter petitions (`GuildMgr`
     /// petition map).
     petitions: PetitionService,
+    /// Live GM tickets (`TicketMgr` ticket map).
+    tickets: TicketService,
     /// Account mail-spam ledger
     /// (`AccountPersistentData`).
     mail_spam: MailSpamLedger,
@@ -1884,6 +1906,9 @@ pub fn spawn_world(
     let next_guild_id = initial_guilds.next_guild_id.max(1);
     let initial_petitions = std::mem::take(&mut deps.initial_petitions);
     let petitions = PetitionService::from_loaded(&initial_petitions);
+    let initial_tickets = std::mem::take(&mut deps.initial_tickets);
+    let tickets =
+        TicketService::from_loaded(&initial_tickets, config.gm_tickets_enable, unix_now());
     let (auction_house_map, auction_houses, auction_items, next_auction_id) =
         build_auction_state(&mut deps, &config);
     let (ah_bot_core, ah_bot_house) = ah_bot_core(&config, &mut deps, &auction_house_map, &log);
@@ -1927,6 +1952,7 @@ pub fn spawn_world(
         player_guild_invite: HashMap::new(),
         next_guild_id,
         petitions,
+        tickets,
         mail_spam: MailSpamLedger::default(),
         trades: HashMap::new(),
         auction_house_map,
@@ -10333,6 +10359,283 @@ impl World {
         self.reply_packet(id, turn_in_results_packet(sign_result::OK));
     }
 
+    /// Ticket opcodes (`Handlers/GMTicketHandler.cpp`).
+    /// `CMSG_GMTICKETSYSTEM_TOGGLE` and
+    /// `CMSG_GM_UPDATE_TICKET_STATUS` are fork
+    /// `Handle_NULL` no-ops and stay unrouted.
+    fn on_ticket_packet(&mut self, id: SessionId, packet: &WorldPacket) {
+        let Some(actor_low) = self.actor_low(id) else {
+            return;
+        };
+        match packet.opcode() {
+            opcode_id::CMSG_GMTICKET_CREATE => self.on_ticket_create(id, actor_low, packet),
+            opcode_id::CMSG_GMTICKET_UPDATETEXT => {
+                self.on_ticket_updatetext(id, actor_low, packet);
+            }
+            opcode_id::CMSG_GMTICKET_GETTICKET => self.on_ticket_getticket(id, actor_low),
+            opcode_id::CMSG_GMTICKET_DELETETICKET => self.on_ticket_deleteticket(id, actor_low),
+            opcode_id::CMSG_GMTICKET_SYSTEMSTATUS => self.on_ticket_systemstatus(id),
+            opcode_id::CMSG_GMSURVEY_SUBMIT => self.on_survey_submit(actor_low, packet),
+            _ => {}
+        }
+    }
+
+    /// Applies one ticket persistence intent.
+    fn apply_ticket_write(&mut self, write: TicketWrite) {
+        if let Err(e) = self.deps.ticket.apply_ticket_write(write) {
+            self.log
+                .out(Level::Error, &format!("ticket write failed: {e}"));
+        }
+    }
+
+    /// Online name + level for the actor (`GetName`
+    /// / `GetLevel`).
+    fn actor_name_level(&self, actor_low: u32) -> Option<(String, u32)> {
+        let map = self.maps.get(self.player_map.get(&actor_low)?)?;
+        let player = map.player(player_guid(actor_low))?;
+        Some((player.unit.world.name.clone(), player.unit.level()))
+    }
+
+    /// `World::SendGMTicketText`: system text to every
+    /// in-world session whose account accepts tickets
+    /// (`IsAcceptTickets`: security at least GAMEMASTER
+    /// plus `PLAYER_EXTRA_GM_ACCEPT_TICKETS`).
+    fn send_gm_ticket_lang(&mut self, lang_id: i32, args: &[&str]) {
+        let recipients: Vec<(SessionId, u8)> = self
+            .sessions
+            .iter()
+            .filter_map(|(id, entry)| {
+                if entry.auth.security < crate::security::GAMEMASTER {
+                    return None;
+                }
+                let low = entry.player_guid?;
+                let map = self.maps.get(self.player_map.get(&low)?)?;
+                let player = map.player(player_guid(low))?;
+                if player.extra_flags & 0x0002 == 0 {
+                    return None;
+                }
+                Some((*id, entry.auth.locale))
+            })
+            .collect();
+        for (id, locale) in recipients {
+            let text = self.strings.get(lang_id).map_or(String::new(), |entry| {
+                crate::ticket::format_lang(entry.text(locale), args)
+            });
+            self.send_sys_text(id, &text);
+        }
+    }
+
+    /// `HandleGMTicketGetTicketOpcode`. The fork's
+    /// leading `SendQueryTimeResponse` clock sync has
+    /// no Rust counterpart (the standalone
+    /// `CMSG_QUERY_TIME` path, if any, owns clock
+    /// sync), so the get-ticket reply stands alone.
+    fn on_ticket_getticket(&mut self, id: SessionId, actor_low: u32) {
+        use crate::ticket::{build_getticket_reply, lang};
+        let now = unix_now();
+        let ticket = self.tickets.by_player(actor_low).cloned();
+        let oldest_age = self.tickets.oldest_open().map_or(0.0, |oldest| {
+            crate::ticket::age_days(now, oldest.last_modified_time)
+        });
+        let change_age = crate::ticket::age_days(now, self.tickets.last_change_secs());
+        let body = build_getticket_reply(ticket.as_ref(), oldest_age, change_age, now);
+        let mut reply = WorldPacket::new(opcode_id::SMSG_GMTICKET_GETTICKET);
+        reply.body_mut().extend_from_slice(&body);
+        self.reply_packet(id, reply);
+        if ticket.is_some_and(|ticket| ticket.completed) {
+            self.send_sys_lang(id, lang::YOUR_TICKET_RESPONDED);
+        }
+    }
+
+    /// `HandleGMTicketUpdateTextOpcode`.
+    fn on_ticket_updatetext(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
+        use crate::ticket::{build_create_reply, lang, parse_updatetext_request, response};
+        let Some((ticket_type, text)) = parse_updatetext_request(packet.body()) else {
+            return;
+        };
+        let mut outcome = response::UPDATE_ERROR;
+        if let Some(ticket_id) = self.tickets.by_player(actor_low).map(|ticket| ticket.id) {
+            let completed = self
+                .tickets
+                .by_id(ticket_id)
+                .is_some_and(|ticket| ticket.completed);
+            if completed {
+                self.send_sys_lang(id, lang::GMTICKET_READONLY);
+                let now = unix_now();
+                let ticket = self.tickets.by_id(ticket_id).cloned();
+                let oldest_age = self.tickets.oldest_open().map_or(0.0, |oldest| {
+                    crate::ticket::age_days(now, oldest.last_modified_time)
+                });
+                let change_age = crate::ticket::age_days(now, self.tickets.last_change_secs());
+                let body = crate::ticket::build_getticket_reply(
+                    ticket.as_ref(),
+                    oldest_age,
+                    change_age,
+                    now,
+                );
+                let mut reply = WorldPacket::new(opcode_id::SMSG_GMTICKET_GETTICKET);
+                reply.body_mut().extend_from_slice(&body);
+                self.reply_packet(id, reply);
+            } else {
+                let write = self.tickets.get_mut(ticket_id).map(|ticket| {
+                    ticket.set_message(text, unix_now());
+                    ticket.ticket_type = ticket_type;
+                    TicketWrite::Save(mangos_db::ticket::StoredTicket::from(&*ticket))
+                });
+                if let Some(write) = write {
+                    self.apply_ticket_write(write);
+                    outcome = response::UPDATE_SUCCESS;
+                    if let Some(name) = self.actor_name_level(actor_low).map(|(name, _)| name) {
+                        self.send_gm_ticket_lang(
+                            lang::COMMAND_TICKET_UPDATED,
+                            &[&name, &ticket_id.to_string()],
+                        );
+                    }
+                }
+            }
+        }
+        let mut reply = WorldPacket::new(opcode_id::SMSG_GMTICKET_UPDATETEXT);
+        reply
+            .body_mut()
+            .extend_from_slice(&build_create_reply(outcome));
+        self.reply_packet(id, reply);
+    }
+
+    /// `HandleGMTicketDeleteTicketOpcode`: the player
+    /// abandons their open ticket (close as the
+    /// player, then report no ticket).
+    fn on_ticket_deleteticket(&mut self, id: SessionId, actor_low: u32) {
+        use crate::ticket::{build_deleteticket_reply, lang};
+        let Some(ticket) = self.tickets.by_player(actor_low).cloned() else {
+            return;
+        };
+        let mut reply = WorldPacket::new(opcode_id::SMSG_GMTICKET_DELETETICKET);
+        reply
+            .body_mut()
+            .extend_from_slice(&build_deleteticket_reply());
+        self.reply_packet(id, reply);
+        self.send_gm_ticket_lang(
+            lang::TICKET_PLAYER_ABANDON,
+            &[&ticket.player_name, &ticket.id.to_string()],
+        );
+        #[allow(clippy::cast_possible_wrap)]
+        let closed_by = actor_low as i32;
+        if let Some(write) = self.tickets.close(ticket.id, closed_by) {
+            self.apply_ticket_write(write);
+        }
+        let mut empty = WorldPacket::new(opcode_id::SMSG_GMTICKET_GETTICKET);
+        empty
+            .body_mut()
+            .extend_from_slice(&crate::ticket::build_getticket_reply(None, 0.0, 0.0, 0));
+        self.reply_packet(id, empty);
+    }
+
+    /// `HandleGMTicketCreateOpcode`.
+    fn on_ticket_create(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
+        use crate::ticket::{
+            build_create_reply, lang, parse_create_request, response, ticket_type, ticket_type_name,
+        };
+        if !self.tickets.is_enabled() {
+            return;
+        }
+        let mut outcome = response::CREATE_ERROR;
+        if let Some(open) = self.tickets.by_player(actor_low).cloned() {
+            if open.completed {
+                #[allow(clippy::cast_possible_wrap)]
+                let closed_by = actor_low as i32;
+                if let Some(write) = self.tickets.close(open.id, closed_by) {
+                    self.apply_ticket_write(write);
+                }
+            }
+        }
+        if self.tickets.by_player(actor_low).is_none() {
+            let Some(request) = parse_create_request(packet.body()) else {
+                return;
+            };
+            let Some((name, level)) = self.actor_name_level(actor_low) else {
+                return;
+            };
+            if level < self.config.gm_tickets_min_level {
+                self.send_sys_text(
+                    id,
+                    &format!(
+                        "You can't use the ticket system before level {}",
+                        self.config.gm_tickets_min_level
+                    ),
+                );
+                return;
+            }
+            if request.ticket_type >= ticket_type::MAX {
+                return;
+            }
+            let now = unix_now();
+            let ticket_id = self.tickets.peek_next_id();
+            let ticket = crate::ticket::Ticket::new_player_ticket(
+                ticket_id,
+                actor_low,
+                name.clone(),
+                request.map_id as u16,
+                request.pos_x,
+                request.pos_y,
+                request.pos_z,
+                request.text,
+                request.ticket_type,
+                now,
+            );
+            let write = self.tickets.add(ticket);
+            self.apply_ticket_write(write);
+            self.tickets.update_last_change(now);
+            self.send_gm_ticket_lang(
+                lang::COMMAND_TICKET_NEW,
+                &[
+                    &name,
+                    ticket_type_name(request.ticket_type),
+                    &ticket_id.to_string(),
+                ],
+            );
+            outcome = response::CREATE_SUCCESS;
+        }
+        let mut reply = WorldPacket::new(opcode_id::SMSG_GMTICKET_CREATE);
+        reply
+            .body_mut()
+            .extend_from_slice(&build_create_reply(outcome));
+        self.reply_packet(id, reply);
+    }
+
+    /// `HandleGMTicketSystemStatusOpcode`.
+    fn on_ticket_systemstatus(&mut self, id: SessionId) {
+        let mut reply = WorldPacket::new(opcode_id::SMSG_GMTICKET_SYSTEMSTATUS);
+        reply
+            .body_mut()
+            .extend_from_slice(&crate::ticket::build_systemstatus_reply(
+                self.tickets.is_enabled(),
+            ));
+        self.reply_packet(id, reply);
+    }
+
+    /// `HandleGMSurveySubmitOpcode`: persist the head
+    /// row plus one row per distinct sub-survey.
+    fn on_survey_submit(&mut self, actor_low: u32, packet: &WorldPacket) {
+        let Some(submit) = crate::ticket::parse_survey_submit(packet.body()) else {
+            return;
+        };
+        let survey_id = self.tickets.next_survey_id();
+        for (sub_id, rank, comment) in &submit.subs {
+            self.apply_ticket_write(TicketWrite::InsertSubsurvey {
+                survey_id,
+                subsurvey_id: *sub_id,
+                rank: *rank,
+                comment: comment.clone(),
+            });
+        }
+        self.apply_ticket_write(TicketWrite::InsertSurvey {
+            player_guid: actor_low,
+            survey_id,
+            main_survey: submit.main_survey,
+            comment: submit.comment,
+        });
+    }
+
     /// `HandleGuildQueryOpcode`.
     fn on_guild_query(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
@@ -17338,6 +17641,33 @@ impl World {
                 MapEvent::BgRaidLeave { player, team } => {
                     self.bg_raid_leave(source_key, player.counter(), team);
                 }
+                MapEvent::AnticheatUnreachable { player } => {
+                    if let Some(id) = self.player_session.get(&player.counter()).copied()
+                        && let Some(entry) = self.sessions.get_mut(&id)
+                    {
+                        let security = u32::from(entry.auth.security);
+                        entry
+                            .anticheat
+                            .on_unreachable(&self.config.anticheat, security);
+                    }
+                }
+                MapEvent::AnticheatExplore {
+                    player,
+                    area_level,
+                    player_level,
+                } => {
+                    if let Some(id) = self.player_session.get(&player.counter()).copied()
+                        && let Some(entry) = self.sessions.get_mut(&id)
+                    {
+                        let security = u32::from(entry.auth.security);
+                        entry.anticheat.on_explore(
+                            &self.config.anticheat,
+                            security,
+                            player_level,
+                            area_level,
+                        );
+                    }
+                }
                 MapEvent::QuestGiverHello { player, object } => {
                     if let Some(id) = self.player_session.get(&player.counter()).copied() {
                         self.send_quest_list(id, player.counter(), object);
@@ -19288,6 +19618,19 @@ impl World {
                     None
                 };
                 let (zone, area) = map.zone_area_at(server_pos);
+                // Forbidden-area BG state (`CheckForbiddenArea`
+                // + `GetBattleGround` + `STATUS_WAIT_JOIN`):
+                // the BG arms only apply while the mover is
+                // in a starting battleground.
+                let (bg_wait_join, team_alliance) = map.bg.as_ref().map_or((false, false), |bg| {
+                    let in_wait_join = bg.status == mangos_map::battlegrounds::bg_status::WAIT_JOIN;
+                    match bg.players.get(&guid) {
+                        Some(member) if in_wait_join => {
+                            (true, member.team == mangos_entities::unit::Team::Alliance)
+                        }
+                        _ => (false, false),
+                    }
+                });
                 let facts = MoveFacts {
                     security,
                     server_pos: (server_pos.x, server_pos.y, server_pos.z),
@@ -19312,6 +19655,9 @@ impl World {
                         || (zone == 400 && area == 485),
                     claimed_transport_ok: map.claimed_transport_ok(info.transport_guid, server_pos),
                     extrapolated,
+                    map_id: map_key.map_id,
+                    bg_wait_join,
+                    team_alliance,
                 };
                 let (verdict, remove_flags) = entry
                     .anticheat
@@ -19328,6 +19674,18 @@ impl World {
                         }
                     }
                 };
+                // Botting turn-pattern feed (`CheckBotting`
+                // runs on every position packet in the fork,
+                // before the reject decision).
+                entry.anticheat.check_botting(
+                    cfg,
+                    security,
+                    opcode,
+                    info.flags.has(MovementFlags::BACKWARD),
+                    info.pos.o,
+                    last.pos.o,
+                    last.client_time,
+                );
                 if let Some(mask) = verdict {
                     entry.move_reject_until_ms = server_ms + 100 + latency.min(1000);
                     if let Some(map) = self.maps.get_mut(&map_key) {
@@ -19637,25 +19995,36 @@ impl World {
     /// One `World::UpdateSessions` pass over sessions with work,
     /// plus the character-screen idle kick.
     #[allow(clippy::too_many_lines)] // one dispatch pass, mirrors ProcessPackets
-    /// `WorldSession::ProcessAnticheatAction` subset:
-    /// log the sanction; kick (ban bits degrade to a
-    /// kick — the account-ban write path is not
-    /// ported). Returns true when the session was
-    /// disconnected.
+    /// `WorldSession::ProcessAnticheatAction` subset
+    /// (`WorldSession.cpp:1092`): log the sanction;
+    /// kick/ban bits disconnect `SEC_PLAYER` sessions
+    /// only. Ban bits degrade to a plain disconnect —
+    /// no account/IP ban writer exists on this side, so
+    /// the log line names the intended ban instead of
+    /// applying it (fork `sWorld.BanAccount` with
+    /// `Anticheat.BanDuration`). GM text/global announce
+    /// have no actor surface; the error log carries
+    /// detector, reason, and action. Returns true when
+    /// the session was disconnected.
     fn process_anticheat_action(&mut self, id: SessionId, reason: &str, action: u32) -> bool {
-        use crate::anticheat::{ACTION_BAN_ACCOUNT, ACTION_BAN_IP_ACCOUNT, ACTION_KICK};
+        use crate::anticheat::{Enforcement, enforcement_for};
         if action == 0 {
             return false;
         }
-        let who = self.sessions.get(&id).map_or_else(
-            || "<gone>".to_owned(),
-            |e| format!("account {} guid {:?}", e.account_id, e.player_guid),
+        let (who, security) = self.sessions.get(&id).map_or_else(
+            || ("<gone>".to_owned(), 0),
+            |e| {
+                (
+                    format!("account {} guid {:?}", e.account_id, e.player_guid),
+                    u32::from(e.auth.security),
+                )
+            },
         );
         self.log.out(
             Level::Error,
             &format!("MovementAnticheat: {who} Cheat: {reason} Action: {action}"),
         );
-        if action & (ACTION_KICK | ACTION_BAN_ACCOUNT | ACTION_BAN_IP_ACCOUNT) != 0 {
+        if enforcement_for(action, security) == Enforcement::Disconnect {
             self.disconnect(id);
             return true;
         }
@@ -19735,6 +20104,7 @@ impl World {
         let mut group_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut guild_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut mail_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
+        let mut ticket_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut trade_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut auction_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut account_data_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
@@ -19958,6 +20328,19 @@ impl World {
                         ) =>
                     {
                         mail_packets.push((*id, packet));
+                    }
+                    Dispatch::Execute
+                        if matches!(
+                            opcode,
+                            opcode_id::CMSG_GMTICKET_CREATE
+                                | opcode_id::CMSG_GMTICKET_UPDATETEXT
+                                | opcode_id::CMSG_GMTICKET_GETTICKET
+                                | opcode_id::CMSG_GMTICKET_DELETETICKET
+                                | opcode_id::CMSG_GMTICKET_SYSTEMSTATUS
+                                | opcode_id::CMSG_GMSURVEY_SUBMIT
+                        ) =>
+                    {
+                        ticket_packets.push((*id, packet));
                     }
                     Dispatch::Execute
                         if matches!(
@@ -20210,6 +20593,9 @@ impl World {
         }
         for (id, packet) in mail_packets {
             self.on_mail_packet(id, &packet);
+        }
+        for (id, packet) in ticket_packets {
+            self.on_ticket_packet(id, &packet);
         }
         for (id, packet) in trade_packets {
             self.on_trade_packet(id, &packet);

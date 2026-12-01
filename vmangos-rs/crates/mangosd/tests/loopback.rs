@@ -35,7 +35,7 @@ use mangosd::social::SocialWrite;
 use mangosd::socket::{ConnectionDeps, run_connection};
 use mangosd::world_actor::{
     AuctionStore, GroupStore, GuildStore, MailStore, PetitionStore, PresenceWriter, RealmPublisher,
-    SessionId, SocialStore, TradeStore, WorldDeps, spawn_world,
+    SessionId, SocialStore, TicketStore, TradeStore, WorldDeps, spawn_world,
 };
 
 const SESSIONKEY_HEX: &str = "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
@@ -1089,6 +1089,14 @@ impl PetitionStore for FakePetitionStore {
 
     fn is_reserved_name(&self, name: &str) -> Result<bool, DbError> {
         Ok(name == "Reservedname")
+    }
+}
+
+struct FakeTicketStore;
+
+impl TicketStore for FakeTicketStore {
+    fn apply_ticket_write(&self, _write: mangosd::ticket::TicketWrite) -> Result<(), DbError> {
+        Ok(())
     }
 }
 
@@ -2256,6 +2264,8 @@ async fn start_server_with_queries_cfg_with_saver(
             initial_guilds: loopback_guild_seed(),
             petition: Arc::new(FakePetitionStore),
             initial_petitions: loopback_petition_seed(),
+            ticket: Arc::new(FakeTicketStore),
+            initial_tickets: mangos_db::ticket::LoadedTickets::default(),
             mail: Arc::new(FakeMailStore),
             pets: Arc::new(FakePetStore),
             quest_reward: Arc::new(FakeQuestRewardStore::new()),
@@ -3605,6 +3615,207 @@ async fn auth_then_ping_pong_and_enum() {
     assert_eq!(
         backend.writes(),
         vec![("TESTUSER".to_string(), "127.0.0.1".to_string())]
+    );
+}
+
+/// GM tickets (`Handlers/GMTicketHandler.cpp`):
+/// system status, empty get, create, duplicate
+/// create, get, update, get, delete (plus its
+/// trailing empty get), get, and a survey submit
+/// (no reply) over the real wire. The no-op ticket
+/// store keeps everything in the actor, so the
+/// get-ticket bodies prove the state transitions.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn gm_ticket_crud_and_survey_round_trip() {
+    use mangos_protocol::buffer::PacketReader;
+    use mangos_protocol::opcode_table::opcode_id;
+
+    fn create_body(ticket_type: u8, text: &str) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.push(ticket_type);
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&1.0f32.to_le_bytes());
+        body.extend_from_slice(&2.0f32.to_le_bytes());
+        body.extend_from_slice(&3.0f32.to_le_bytes());
+        body.extend_from_slice(text.as_bytes());
+        body.push(0);
+        body.push(0);
+        body
+    }
+
+    fn parse_getticket(body: &[u8]) -> (u32, String, u8, f32, f32, f32, u8, u8) {
+        let mut reader = PacketReader::new(body);
+        let status = reader.read_u32_le().expect("status");
+        if status != 0x06 {
+            return (status, String::new(), 0, 0.0, 0.0, 0.0, 0, 0);
+        }
+        let text = reader.read_cstring();
+        let kind = reader.read_u8().expect("type");
+        let age = reader.read_f32_le().expect("age");
+        let oldest = reader.read_f32_le().expect("oldest");
+        let change = reader.read_f32_le().expect("change");
+        let esc = reader.read_u8().expect("escalated");
+        let opened = reader.read_u8().expect("opened");
+        assert!(reader.is_empty(), "getticket body fully consumed");
+        (status, text, kind, age, oldest, change, esc, opened)
+    }
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server(backend).await;
+    let (mut client, seed) = Client::connect(port).await;
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+    let _ = flush_packets(&mut client).await;
+
+    // Queue enabled by default.
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_SYSTEMSTATUS, &[])
+        .await;
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_SYSTEMSTATUS)
+            .await,
+        1u32.to_le_bytes().to_vec()
+    );
+
+    // No ticket yet.
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_GETTICKET, &[])
+        .await;
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_GETTICKET)
+            .await,
+        0x0Au32.to_le_bytes().to_vec()
+    );
+
+    // Create.
+    client
+        .send_packet(
+            opcode_id::CMSG_GMTICKET_CREATE,
+            &create_body(7, "stuck at the gate"),
+        )
+        .await;
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_CREATE)
+            .await,
+        2u32.to_le_bytes().to_vec()
+    );
+
+    // A second create with an open ticket answers
+    // CREATE_ERROR (the fork never sends
+    // ALREADY_EXIST).
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_CREATE, &create_body(7, "again"))
+        .await;
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_CREATE)
+            .await,
+        3u32.to_le_bytes().to_vec()
+    );
+
+    // Get shows the first ticket's text and type.
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_GETTICKET, &[])
+        .await;
+    let (status, text, kind, age, oldest, change, esc, opened) = parse_getticket(
+        &client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_GETTICKET)
+            .await,
+    );
+    assert_eq!(status, 0x06);
+    assert_eq!(text, "stuck at the gate");
+    assert_eq!(kind, 7);
+    assert_eq!((esc, opened), (0, 0));
+    for days in [age, oldest, change] {
+        assert!(days < 0.01, "fresh ticket age {days} days");
+    }
+
+    // Update text + type.
+    let mut update = vec![4u8];
+    update.extend_from_slice(b"more info\0");
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_UPDATETEXT, &update)
+        .await;
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_UPDATETEXT)
+            .await,
+        4u32.to_le_bytes().to_vec()
+    );
+
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_GETTICKET, &[])
+        .await;
+    let (status, text, kind, ..) = parse_getticket(
+        &client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_GETTICKET)
+            .await,
+    );
+    assert_eq!((status, text.as_str(), kind), (0x06, "more info", 4));
+
+    // Delete: TICKET_DELETED, then the trailing empty
+    // get-ticket the handler emits.
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_DELETETICKET, &[])
+        .await;
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_DELETETICKET)
+            .await,
+        9u32.to_le_bytes().to_vec()
+    );
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_GETTICKET)
+            .await,
+        0x0Au32.to_le_bytes().to_vec()
+    );
+
+    // And the ticket stays gone.
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_GETTICKET, &[])
+        .await;
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_GETTICKET)
+            .await,
+        0x0Au32.to_le_bytes().to_vec()
+    );
+
+    // Survey submit has no reply; the follow-up get
+    // proves the session survived it.
+    let mut survey = 9u32.to_le_bytes().to_vec();
+    survey.extend_from_slice(&100u32.to_le_bytes());
+    survey.push(3);
+    survey.extend_from_slice(b"good\0");
+    survey.extend_from_slice(&0u32.to_le_bytes());
+    survey.extend_from_slice(b"overall\0");
+    client
+        .send_packet(opcode_id::CMSG_GMSURVEY_SUBMIT, &survey)
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_GMTICKET_GETTICKET, &[])
+        .await;
+    assert_eq!(
+        client
+            .read_until_opcode(opcode_id::SMSG_GMTICKET_GETTICKET)
+            .await,
+        0x0Au32.to_le_bytes().to_vec()
     );
 }
 

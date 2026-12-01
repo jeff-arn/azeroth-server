@@ -1,17 +1,22 @@
 //! Movement anticheat (`MovementAnticheat`) subset:
-//! flag tests, position tests, cheat counting with
-//! the 4 s finalize tick, and reject semantics, ported
-//! from `Anticheat/MovementAnticheat/MovementAnticheat.cpp`
+//! flag tests, position tests, botting turn-pattern
+//! feed, explore/unreachable hooks, forbidden-area
+//! position checks, cheat counting with the 4 s
+//! finalize tick, and reject semantics, ported from
+//! `Anticheat/MovementAnticheat/MovementAnticheat.cpp`
 //! with config defaults from `World.cpp` (movement
-//! anticheat block). Not ported (recorded): botting
-//! heuristics, forbidden-area (battlegrounds are out
-//! of goal scope), explore/unreachable hooks, packet
-//! log/sniff dump, ban/mute action writes (kick and
-//! log are wired; ban bits degrade to kick in
-//! `world_actor`), wall-climb mid-slope vmap arm
-//! (no static-vs-vmap height split in the Rust
-//! terrain layer), spline/transport extrapolation
-//! arms (no player transport runtime yet).
+//! anticheat block). Not ported (recorded):
+//! pending-ack-delay (no pending-change timeout/resend
+//! runtime exists, so the trigger cannot occur — the
+//! config row is still read); packet log/sniff dump;
+//! ban/IP-ban/mute action writes (kick and log are
+//! wired; ban bits degrade to disconnect in
+//! `world_actor::process_anticheat_action`, gated
+//! fork-exactly on `SEC_PLAYER`); wall-climb mid-slope
+//! vmap arm (no static-vs-vmap height split in the Rust
+//! terrain layer); spline/transport extrapolation
+//! arms (no player transport runtime yet); Warden
+//! module loading (owner-held, still waived).
 
 use mangos_config::Config;
 use mangos_movement::movement_info::{JumpInfo, MovementFlags, MovementInfo};
@@ -28,6 +33,8 @@ pub mod cheat {
     pub const JUMP_SPEED_CHANGE: u32 = 1 << 7;
     pub const MULTI_JUMP: u32 = 1 << 8;
     pub const WALL_CLIMB: u32 = 1 << 9;
+    /// `CHEAT_TYPE_PVE_FLYHACK` (unreachable hook from chase AI).
+    pub const PVE_FLYHACK: u32 = 1 << 10;
     pub const FLY_HACK_SWIM: u32 = 1 << 11;
     pub const NO_FALL_TIME: u32 = 1 << 12;
     pub const BAD_FALL_RESET: u32 = 1 << 13;
@@ -43,6 +50,19 @@ pub mod cheat {
     pub const ROOT_MOVE: u32 = 1 << 23;
     pub const SELF_ROOT: u32 = 1 << 24;
     pub const WRONG_ACK_DATA: u32 = 1 << 25;
+    /// `CHEAT_TYPE_PENDING_ACK_DELAY` (config row only:
+    /// no pending-change timeout runtime exists, so the
+    /// trigger cannot occur — see the module header).
+    pub const PENDING_ACK_DELAY: u32 = 1 << 26;
+    /// `CHEAT_TYPE_EXPLORE` (area-discovery hook).
+    pub const EXPLORE: u32 = 1 << 27;
+    /// `CHEAT_TYPE_EXPLORE_HIGH_LEVEL` (area-discovery hook).
+    pub const EXPLORE_HIGH_LEVEL: u32 = 1 << 28;
+    /// `CHEAT_TYPE_FORBIDDEN_AREA` (battleground-gated
+    /// position checks).
+    pub const FORBIDDEN_AREA: u32 = 1 << 29;
+    /// `CHEAT_TYPE_BOTTING` (turn-pattern heuristic).
+    pub const BOTTING: u32 = 1 << 30;
 }
 
 /// `CHEATS_COUNT` (occurrence array size).
@@ -55,6 +75,11 @@ const JUMP_FLAG_THRESHOLD: u32 = 3;
 const MIN_FALLING_TIME: u32 = 1000;
 /// `ALLOWED_TRANSPORT_DISTANCE`.
 const ALLOWED_TRANSPORT_DISTANCE: f32 = 100.0;
+/// Battleground map ids (`SharedDefines.h:1622-1658`)
+/// for `CheckForbiddenArea`.
+const MAP_ALTERAC_VALLEY: u32 = 30;
+const MAP_WARSONG_GULCH: u32 = 489;
+const MAP_ARATHI_BASIN: u32 = 529;
 
 /// `CHEAT_ACTION_*` bits.
 pub const ACTION_LOG: u32 = 0x01;
@@ -66,6 +91,34 @@ pub const ACTION_BAN_IP_ACCOUNT: u32 = 0x20;
 
 const PENALTY_KICK: u32 = ACTION_LOG | ACTION_REPORT_GMS | ACTION_KICK;
 const PENALTY_LOG: u32 = ACTION_LOG | ACTION_REPORT_GMS;
+
+/// Fork-exact enforcement decision
+/// (`WorldSession::ProcessAnticheatAction`,
+/// `WorldSession.cpp:1092`): kick/ban bits disconnect
+/// `SEC_PLAYER` (0) sessions only; anything else only
+/// logs. Ban bits degrade to a plain disconnect here —
+/// no account/IP ban writer exists on this side (auth
+/// only reads `account_banned` at login), so the
+/// caller names the intended ban in its log line
+/// instead of applying it. `CHEAT_ACTION_MUTE_PUB_CHANS`
+/// (0x40) has no Rust counterpart: no movement-detector
+/// penalty default sets it, and the antiflood sanction
+/// that can set it is a separate chat system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enforcement {
+    LogOnly,
+    Disconnect,
+}
+
+/// See [`Enforcement`].
+#[must_use]
+pub fn enforcement_for(action: u32, security: u32) -> Enforcement {
+    if action & (ACTION_KICK | ACTION_BAN_ACCOUNT | ACTION_BAN_IP_ACCOUNT) != 0 && security == 0 {
+        Enforcement::Disconnect
+    } else {
+        Enforcement::LogOnly
+    }
+}
 
 /// One cheat's config row. `threshold_tick`/`total`
 /// of 0 = unused (fork only wires the listed side).
@@ -86,6 +139,11 @@ pub struct AnticheatConfig {
     pub players_only: bool,
     pub notify_cheaters: bool,
     pub ban_duration: u32,
+    pub botting_period_ms: u32,
+    pub botting_min_packets: u32,
+    pub botting_min_turns_mouse: u32,
+    pub botting_min_turns_keyboard: u32,
+    pub botting_min_turns_abnormal: u32,
     pub log_data: bool,
     pub max_allowed_desync: i32,
     pub teleport_distance: f32,
@@ -228,7 +286,16 @@ impl AnticheatConfig {
             Some(("WallClimb.Threshold.Total", 30)),
             PENALTY_KICK,
         );
-        // 10 = PVE_FLYHACK (unreachable hook, unported).
+        // 10 = PVE_FLYHACK (unreachable hook from chase AI).
+        row(
+            10,
+            "Unreachable",
+            true,
+            None,
+            None,
+            Some(("Unreachable.Threshold", 40)),
+            PENALTY_LOG,
+        );
         row(
             11,
             "FlyHack",
@@ -365,12 +432,64 @@ impl AnticheatConfig {
             Some(("WrongAckData.Threshold", 3)),
             PENALTY_KICK,
         );
+        // 26 = pending-ack-delay (config row only; no
+        // trigger runtime — see the module header).
+        row(
+            26,
+            "PendingAckDelay",
+            true,
+            None,
+            None,
+            Some(("PendingAckDelay.Threshold", 3)),
+            PENALTY_KICK,
+        );
+        row(
+            27,
+            "ExploreArea",
+            true,
+            None,
+            None,
+            Some(("ExploreArea.Threshold", 100)),
+            PENALTY_KICK,
+        );
+        row(
+            28,
+            "ExploreHighLevelArea",
+            true,
+            None,
+            None,
+            Some(("ExploreHighLevelArea.Threshold", 50)),
+            PENALTY_KICK,
+        );
+        row(
+            29,
+            "ForbiddenArea",
+            true,
+            None,
+            Some(("ForbiddenArea.Threshold", 1)),
+            None,
+            PENALTY_LOG,
+        );
+        // 30 = botting (period-gated; the per-turn-type
+        // minima below act as the total threshold and
+        // are applied in `finalize`, mirroring
+        // `ComputeCheatAction`).
+        row(30, "Botting", true, None, None, None, PENALTY_LOG);
         let angle = cfg.float_default("Anticheat.WallClimb.Angle", 1.0);
         Self {
             enabled: cfg.bool_default("Anticheat.Enable", false),
             players_only: cfg.bool_default("Anticheat.PlayersOnly", true),
             notify_cheaters: cfg.bool_default("Anticheat.NotifyCheaters", false),
             ban_duration: to_u32(cfg.int_default("Anticheat.BanDuration", 86400)),
+            botting_period_ms: to_u32(cfg.int_default("Anticheat.Botting.Period", 300_000)),
+            botting_min_packets: to_u32(cfg.int_default("Anticheat.Botting.MinPackets", 160)),
+            botting_min_turns_mouse: to_u32(cfg.int_default("Anticheat.Botting.MinTurnsMouse", 20)),
+            botting_min_turns_keyboard: to_u32(
+                cfg.int_default("Anticheat.Botting.MinTurnsKeyboard", 80),
+            ),
+            botting_min_turns_abnormal: to_u32(
+                cfg.int_default("Anticheat.Botting.MinTurnsAbnormal", 5),
+            ),
             log_data: cfg.bool_default("Anticheat.LogData", false),
             max_allowed_desync: cfg.int_default("Anticheat.MaxAllowedDesync", 0),
             teleport_distance: cfg.float_default("Anticheat.Teleport.Distance", 40.0),
@@ -438,6 +557,13 @@ pub struct MoveFacts {
     pub spline_finalized: bool,
     /// Undercity/Deeprun/Thousand Needles lift areas.
     pub in_transport_area: bool,
+    /// Map the mover is on (`SharedDefines.h` map ids;
+    /// only 30/489/529 matter).
+    pub map_id: u32,
+    /// In a battleground whose status is `WAIT_JOIN`.
+    pub bg_wait_join: bool,
+    /// Battleground team is Alliance (fork `GetTeam`).
+    pub team_alliance: bool,
     /// Claimed transport exists, is a transport, and
     /// is within 70 yd (fake-transport check).
     pub claimed_transport_ok: bool,
@@ -446,6 +572,17 @@ pub struct MoveFacts {
     /// `None` mirrors fork `ExtrapolateMovement`
     /// returning false.
     pub extrapolated: Option<(f32, f32, f32)>,
+}
+
+/// `TurnType` (`MovementAnticheat.h:14-20`): how the
+/// botting heuristic classifies recent turns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TurnType {
+    #[default]
+    None,
+    Mouse,
+    Keyboard,
+    Abnormal,
 }
 
 /// Per-session anticheat state (`MovementAnticheat`
@@ -470,6 +607,14 @@ pub struct MovementAnticheat {
     update_timer_ms: u32,
     tick_counts: [u32; CHEATS_COUNT],
     total_counts: [u32; CHEATS_COUNT],
+    /// Botting heuristic (`m_bottingCheckStartTime` as
+    /// elapsed ms accumulated in `update`, since there
+    /// is no wall clock here).
+    botting_elapsed_ms: u32,
+    /// Botting heuristic (`m_movementPacketsCount`).
+    botting_packets: u32,
+    /// Botting heuristic (`m_turnType`).
+    botting_turn: TurnType,
 }
 
 /// Test outcome: fork returns a reject-until
@@ -529,6 +674,169 @@ impl MovementAnticheat {
         }
     }
 
+    /// `OnUnreachable` (`MovementAnticheat.cpp:463`):
+    /// a chasing creature reports a target floating
+    /// above its spline destination. Only the
+    /// target-player + config gates apply here: the
+    /// fork's attacker-knockback, charmer, transport,
+    /// and water-level exemptions have no equivalent at
+    /// the event call site (no water-level query in the
+    /// Rust terrain layer; attacker state is not
+    /// plumbed through the map event). Default penalty
+    /// is log-only.
+    pub fn on_unreachable(&mut self, cfg: &AnticheatConfig, security: u32) {
+        if !cfg.enabled || (cfg.players_only && security != 0) {
+            return;
+        }
+        if cfg.cheat_cfg(cheat::PVE_FLYHACK).enable {
+            self.store(cheat::PVE_FLYHACK);
+        }
+    }
+
+    /// `OnExplore` (`Player.cpp:6266`): every area
+    /// discovery stores Exploration, plus
+    /// `ExploreHighLevelArea` when the area outlevels
+    /// the player by more than 10 (`GetLevel() + 10 <
+    /// AreaLevel`, `MovementAnticheat.cpp:488`).
+    pub fn on_explore(
+        &mut self,
+        cfg: &AnticheatConfig,
+        security: u32,
+        player_level: u32,
+        area_level: i32,
+    ) {
+        if !cfg.enabled || (cfg.players_only && security != 0) {
+            return;
+        }
+        if cfg.cheat_cfg(cheat::EXPLORE).enable {
+            self.store(cheat::EXPLORE);
+        }
+        #[allow(clippy::cast_possible_wrap)]
+        let overleveled = (player_level as i32) + 10 < area_level;
+        if overleveled && cfg.cheat_cfg(cheat::EXPLORE_HIGH_LEVEL).enable {
+            self.store(cheat::EXPLORE_HIGH_LEVEL);
+        }
+    }
+
+    /// `CheckBotting` turn-pattern feed, called on every
+    /// position packet (`HandlePositionTests` tail).
+    /// DEVIATION (recorded): the fork skips the turn
+    /// count while already facing a stationary victim in
+    /// combat, and resets on non-melee casts — neither
+    /// victim combat state nor casting state is visible
+    /// at this feed site, so those exemptions are
+    /// omitted. ACK opcodes never reach this feed (they
+    /// are dispatched to the ACK family), which covers
+    /// the fork's `IsAnyMoveAckOpcode` exemption
+    /// structurally. Default penalty is log-only.
+    #[allow(clippy::too_many_arguments)] // one CheckBotting feed port
+    pub fn check_botting(
+        &mut self,
+        cfg: &AnticheatConfig,
+        security: u32,
+        opcode: u16,
+        backward: bool,
+        facing_o: f32,
+        last_o: f32,
+        last_client_time: u32,
+    ) {
+        use mangos_protocol::opcode_table::opcode_id as op;
+        if !cfg.enabled || (cfg.players_only && security != 0) {
+            return;
+        }
+        if !cfg.cheat_cfg(cheat::BOTTING).enable {
+            return;
+        }
+        // `!GetLastMovementInfo().ctime` (fork skips
+        // packets until the server moved the unit once).
+        if last_client_time == 0 {
+            return;
+        }
+        let botting_idx = cheat::BOTTING.trailing_zeros() as usize;
+        let mut turning = false;
+        match opcode {
+            op::MSG_MOVE_START_STRAFE_LEFT | op::MSG_MOVE_START_STRAFE_RIGHT => {
+                // Bots don't strafe.
+                self.reset_botting_stats();
+                return;
+            }
+            op::MSG_MOVE_JUMP => {
+                // Bots don't jump backwards.
+                if backward {
+                    self.reset_botting_stats();
+                    return;
+                }
+            }
+            op::MSG_MOVE_SET_FACING => {
+                if self.botting_turn != TurnType::Mouse && self.total_counts[botting_idx] != 0 {
+                    self.reset_botting_stats();
+                    self.botting_turn = TurnType::Mouse;
+                }
+                turning = true;
+            }
+            op::MSG_MOVE_START_TURN_LEFT | op::MSG_MOVE_START_TURN_RIGHT => {
+                if self.botting_turn != TurnType::Keyboard && self.total_counts[botting_idx] != 0 {
+                    self.reset_botting_stats();
+                    self.botting_turn = TurnType::Keyboard;
+                }
+                turning = true;
+            }
+            op::MSG_MOVE_START_FORWARD | op::MSG_MOVE_START_BACKWARD => {
+                if (facing_o - last_o).abs() < 0.1 {
+                    // No turn: plain start.
+                } else {
+                    // Consistently turning this way.
+                    if self.botting_turn != TurnType::Abnormal
+                        && self.total_counts[botting_idx] != 0
+                    {
+                        self.reset_botting_stats();
+                        self.botting_turn = TurnType::Abnormal;
+                    }
+                    turning = true;
+                }
+            }
+            _ => {}
+        }
+        if turning {
+            self.total_counts[botting_idx] += 1;
+        }
+        self.botting_packets += 1;
+    }
+
+    /// `HasEnoughBottingData` (`MovementAnticheat.cpp:1254`).
+    fn has_enough_botting_data(&self, cfg: &AnticheatConfig) -> bool {
+        let botting_idx = cheat::BOTTING.trailing_zeros() as usize;
+        // Player is mostly AFK: start over in this case.
+        let active = u64::from(
+            self.botting_packets
+                .saturating_sub(self.total_counts[botting_idx]),
+        ) * 5000;
+        if u64::from(self.botting_elapsed_ms) > active {
+            return false;
+        }
+        if self.botting_packets < cfg.botting_min_packets {
+            return false;
+        }
+        let turns = self.total_counts[botting_idx];
+        // Bots don't move the camera this much.
+        if self.botting_turn == TurnType::Mouse && turns > self.botting_packets / 4 {
+            return false;
+        }
+        if self.botting_turn == TurnType::Keyboard && turns > self.botting_packets / 2 {
+            return false;
+        }
+        true
+    }
+
+    /// `ResetBottingStats` (`MovementAnticheat.cpp:1274`).
+    fn reset_botting_stats(&mut self) {
+        let botting_idx = cheat::BOTTING.trailing_zeros() as usize;
+        self.botting_elapsed_ms = 0;
+        self.botting_packets = 0;
+        self.botting_turn = TurnType::None;
+        self.total_counts[botting_idx] = 0;
+    }
+
     /// Reset jump counters (reject path).
     fn reset_jump_counters(&mut self) {
         self.jump_count = 0;
@@ -563,6 +871,11 @@ impl MovementAnticheat {
         if !cfg.enabled {
             return None;
         }
+        // Botting period clock (fork reads
+        // `m_bottingCheckStartTime` against the wall
+        // clock at finalize; here the tick diffs
+        // accumulate instead).
+        self.botting_elapsed_ms = self.botting_elapsed_ms.saturating_add(diff_ms);
         if self.update_timer_ms >= diff_ms {
             self.update_timer_ms -= diff_ms;
             return None;
@@ -616,6 +929,41 @@ impl MovementAnticheat {
                     }
                 }
             }
+        }
+        // Botting period arm (`ComputeCheatAction`
+        // tail): evaluated on elapsed period, then the
+        // stats reset whether or not enough data was
+        // present. The per-turn-type minimum acts as the
+        // total threshold; no turn type yet means no
+        // fire (`CONFIG_UINT32_VALUE_COUNT` skip).
+        if self.botting_elapsed_ms >= cfg.botting_period_ms {
+            let threshold = match self.botting_turn {
+                TurnType::Mouse => Some(cfg.botting_min_turns_mouse),
+                TurnType::Keyboard => Some(cfg.botting_min_turns_keyboard),
+                TurnType::Abnormal => Some(cfg.botting_min_turns_abnormal),
+                TurnType::None => None,
+            };
+            if let Some(threshold) = threshold {
+                let botting_idx = cheat::BOTTING.trailing_zeros() as usize;
+                let row = cfg.cheats[botting_idx];
+                let count = self.total_counts[botting_idx];
+                if row.enable
+                    && threshold != 0
+                    && count >= threshold
+                    && self.has_enough_botting_data(cfg)
+                {
+                    if !reason.is_empty() {
+                        reason.push('/');
+                    }
+                    {
+                        use std::fmt::Write as _;
+                        let _ = write!(reason, "{}(Total:{count})", cheat_name(botting_idx));
+                    }
+                    action |= row.penalty;
+                    self.total_counts[botting_idx] = 0;
+                }
+            }
+            self.reset_botting_stats();
         }
         let desync = self.client_desync;
         let dist = self.overspeed_distance;
@@ -880,6 +1228,13 @@ impl MovementAnticheat {
                 cheats |= cheat::TELEPORT_TRANSPORT;
             }
         }
+        // Forbidden area (battleground-gated position
+        // checks; fork calls it between teleport and
+        // fake-transport — order is irrelevant here
+        // since flags only OR together).
+        if Self::check_forbidden_area(cfg, facts, info) {
+            cheats |= cheat::FORBIDDEN_AREA;
+        }
         // Wall climb (high-slope arm; mid arm needs a
         // vmap/static height split the Rust terrain
         // layer does not expose).
@@ -1002,6 +1357,61 @@ impl MovementAnticheat {
             }
         }
         false
+    }
+
+    /// `CheckForbiddenArea`
+    /// (`MovementAnticheat.cpp:1101`): battleground
+    /// start-area and Warsong Gulch height checks. Map
+    /// ids from `SharedDefines.h:1622-1658`. The BG
+    /// arms require the mover to be in a `WAIT_JOIN`
+    /// battleground (fork `GetBattleGround` +
+    /// `STATUS_WAIT_JOIN`); the Warsong height arm
+    /// applies to anyone on the map, as in the fork.
+    fn check_forbidden_area(cfg: &AnticheatConfig, facts: &MoveFacts, info: &MovementInfo) -> bool {
+        if !cfg.cheat_cfg(cheat::FORBIDDEN_AREA).enable {
+            return false;
+        }
+        match facts.map_id {
+            MAP_ALTERAC_VALLEY => {
+                // Outside the starting area before the
+                // battleground starts.
+                if !facts.bg_wait_join {
+                    return false;
+                }
+                if facts.team_alliance {
+                    info.pos.x < 770.0
+                } else {
+                    info.pos.y > -540.0
+                }
+            }
+            MAP_WARSONG_GULCH => {
+                // Engineering-malfunction height with no
+                // fall flags.
+                let falling = MovementFlags::FALLING_FAR | MovementFlags::JUMPING;
+                if !info.flags.has(falling) && info.pos.z > 380.0 {
+                    return true;
+                }
+                if !facts.bg_wait_join {
+                    return false;
+                }
+                if facts.team_alliance {
+                    info.pos.x < 1490.0
+                } else {
+                    info.pos.x > 957.0
+                }
+            }
+            MAP_ARATHI_BASIN => {
+                if !facts.bg_wait_join {
+                    return false;
+                }
+                if facts.team_alliance {
+                    info.pos.x < 1270.0
+                } else {
+                    info.pos.x > 730.0
+                }
+            }
+            _ => false,
+        }
     }
 
     fn check_wall_climb(
@@ -1290,4 +1700,332 @@ pub fn extrapolate(
         z = ground_z(x, y, z);
     }
     Some((x, y, z))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mangos_config::Config;
+    use mangos_movement::movement_info::Position;
+    use mangos_protocol::opcode_table::opcode_id as op;
+
+    fn parse_cfg(text: &str) -> Config {
+        Config::parse(text.as_bytes())
+    }
+
+    fn default_cfg() -> AnticheatConfig {
+        AnticheatConfig::from_config(&parse_cfg("RealmID = 1\nAnticheat.Enable = 1\n"))
+    }
+
+    fn total(ac: &MovementAnticheat, bit: u32) -> u32 {
+        ac.total_counts[bit.trailing_zeros() as usize]
+    }
+
+    fn benign_facts() -> MoveFacts {
+        MoveFacts {
+            security: 0,
+            server_pos: (700.0, 0.0, 0.0),
+            speeds: [7.0; 6],
+            speed_rates: [1.0; 6],
+            pending_root: false,
+            pending_water_walk: false,
+            pending_feather_fall: false,
+            pending_hover: false,
+            rooted_or_stunned: false,
+            has_water_walk_aura: false,
+            has_ghost_aura: false,
+            has_feather_fall_aura: false,
+            has_hover_aura: false,
+            on_transport_server: false,
+            being_teleported: false,
+            launched: false,
+            spline_finalized: true,
+            in_transport_area: false,
+            claimed_transport_ok: false,
+            extrapolated: None,
+            map_id: 30,
+            bg_wait_join: true,
+            team_alliance: true,
+        }
+    }
+
+    fn info_at(x: f32, y: f32, z: f32, flags: u32) -> MovementInfo {
+        MovementInfo {
+            flags: MovementFlags(flags),
+            server_time: 2000,
+            client_time: 2000,
+            pos: Position { x, y, z, o: 0.0 },
+            source_session_guid: 7,
+            ..MovementInfo::default()
+        }
+    }
+
+    #[test]
+    fn teleport_penalty_carries_ban_bit() {
+        let cfg = default_cfg();
+        let row = cfg.cheat_cfg(cheat::TELEPORT);
+        assert!(row.enable);
+        assert_eq!(row.threshold_total, 3);
+        assert!(row.penalty & ACTION_BAN_ACCOUNT != 0);
+        // Ban degrades to a disconnect for players.
+        assert_eq!(enforcement_for(row.penalty, 0), Enforcement::Disconnect);
+    }
+
+    #[test]
+    fn log_only_penalties_never_disconnect() {
+        let cfg = default_cfg();
+        for bit in [
+            cheat::PVE_FLYHACK,
+            cheat::FORBIDDEN_AREA,
+            cheat::BOTTING,
+            cheat::SELF_ROOT,
+            cheat::FAKE_TRANSPORT,
+        ] {
+            let row = cfg.cheat_cfg(bit);
+            assert!(row.enable, "bit {bit:#x} enabled");
+            assert_eq!(
+                row.penalty & (ACTION_KICK | ACTION_BAN_ACCOUNT | ACTION_BAN_IP_ACCOUNT),
+                0,
+                "bit {bit:#x} log-only"
+            );
+            assert_eq!(enforcement_for(row.penalty, 0), Enforcement::LogOnly);
+        }
+        // Fork thresholds (`World.cpp:1133-1211`).
+        assert_eq!(cfg.cheat_cfg(cheat::PVE_FLYHACK).threshold_total, 40);
+        assert_eq!(cfg.cheat_cfg(cheat::FORBIDDEN_AREA).threshold_tick, 1);
+    }
+
+    #[test]
+    fn pending_ack_and_explore_penalties_kick() {
+        let cfg = default_cfg();
+        assert_eq!(cfg.cheat_cfg(cheat::PENDING_ACK_DELAY).threshold_total, 3);
+        assert_eq!(cfg.cheat_cfg(cheat::EXPLORE).threshold_total, 100);
+        assert_eq!(cfg.cheat_cfg(cheat::EXPLORE_HIGH_LEVEL).threshold_total, 50);
+        for bit in [
+            cheat::PENDING_ACK_DELAY,
+            cheat::EXPLORE,
+            cheat::EXPLORE_HIGH_LEVEL,
+        ] {
+            let row = cfg.cheat_cfg(bit);
+            assert!(row.penalty & ACTION_KICK != 0, "bit {bit:#x} kicks");
+            assert_eq!(enforcement_for(row.penalty, 0), Enforcement::Disconnect);
+        }
+    }
+
+    #[test]
+    fn enforcement_gates_on_player_security() {
+        // Fork `ProcessAnticheatAction` only kicks/bans
+        // `SEC_PLAYER` (`WorldSession.cpp:1099-1116`).
+        assert_eq!(
+            enforcement_for(ACTION_LOG | ACTION_REPORT_GMS | ACTION_KICK, 0),
+            Enforcement::Disconnect
+        );
+        assert_eq!(
+            enforcement_for(ACTION_LOG | ACTION_REPORT_GMS | ACTION_KICK, 1),
+            Enforcement::LogOnly
+        );
+        assert_eq!(
+            enforcement_for(ACTION_LOG | ACTION_REPORT_GMS | ACTION_BAN_ACCOUNT, 1),
+            Enforcement::LogOnly
+        );
+        assert_eq!(
+            enforcement_for(ACTION_LOG | ACTION_REPORT_GMS, 0),
+            Enforcement::LogOnly
+        );
+        assert_eq!(enforcement_for(0, 0), Enforcement::LogOnly);
+    }
+
+    #[test]
+    fn botting_config_defaults_match_fork() {
+        let cfg = default_cfg();
+        assert_eq!(cfg.botting_period_ms, 300_000);
+        assert_eq!(cfg.botting_min_packets, 160);
+        assert_eq!(cfg.botting_min_turns_mouse, 20);
+        assert_eq!(cfg.botting_min_turns_keyboard, 80);
+        assert_eq!(cfg.botting_min_turns_abnormal, 5);
+    }
+
+    #[test]
+    fn explore_plain_and_high_level() {
+        let cfg = default_cfg();
+        let mut ac = MovementAnticheat::default();
+        // Level 10 in a level-30 area: both arms.
+        ac.on_explore(&cfg, 0, 10, 30);
+        assert_eq!(total(&ac, cheat::EXPLORE), 1);
+        assert_eq!(total(&ac, cheat::EXPLORE_HIGH_LEVEL), 1);
+        // Level 60 in the same area: plain only.
+        ac.on_explore(&cfg, 0, 60, 30);
+        assert_eq!(total(&ac, cheat::EXPLORE), 2);
+        assert_eq!(total(&ac, cheat::EXPLORE_HIGH_LEVEL), 1);
+    }
+
+    #[test]
+    fn explore_gates_on_security_and_enable() {
+        let cfg = default_cfg();
+        let mut ac = MovementAnticheat::default();
+        ac.on_explore(&cfg, 1, 10, 30);
+        assert_eq!(total(&ac, cheat::EXPLORE), 0);
+        assert_eq!(total(&ac, cheat::EXPLORE_HIGH_LEVEL), 0);
+        let off = AnticheatConfig::from_config(&parse_cfg(
+            "RealmID = 1\nAnticheat.Enable = 1\nAnticheat.ExploreArea.Enable = 0\n",
+        ));
+        ac.on_explore(&off, 0, 10, 30);
+        assert_eq!(total(&ac, cheat::EXPLORE), 0);
+        assert_eq!(total(&ac, cheat::EXPLORE_HIGH_LEVEL), 1);
+    }
+
+    #[test]
+    fn unreachable_stores_and_gates_security() {
+        let cfg = default_cfg();
+        let mut ac = MovementAnticheat::default();
+        ac.on_unreachable(&cfg, 0);
+        assert_eq!(total(&ac, cheat::PVE_FLYHACK), 1);
+        ac.on_unreachable(&cfg, 1);
+        assert_eq!(total(&ac, cheat::PVE_FLYHACK), 1);
+    }
+
+    #[test]
+    fn forbidden_area_triggers() {
+        let cfg = default_cfg();
+        let facts = benign_facts();
+        // Alterac Valley alliance inside the start area.
+        assert!(MovementAnticheat::check_forbidden_area(
+            &cfg,
+            &facts,
+            &info_at(700.0, 0.0, 0.0, 0)
+        ));
+        // Horde side of the same map is fine for alliance.
+        assert!(!MovementAnticheat::check_forbidden_area(
+            &cfg,
+            &facts,
+            &info_at(800.0, 0.0, 0.0, 0)
+        ));
+        // Battleground already started: no trigger.
+        let mut started = benign_facts();
+        started.bg_wait_join = false;
+        assert!(!MovementAnticheat::check_forbidden_area(
+            &cfg,
+            &started,
+            &info_at(700.0, 0.0, 0.0, 0)
+        ));
+        // Warsong height arm fires without fall flags.
+        let mut wsg = benign_facts();
+        wsg.map_id = 489;
+        wsg.bg_wait_join = false;
+        assert!(MovementAnticheat::check_forbidden_area(
+            &cfg,
+            &wsg,
+            &info_at(1000.0, 1000.0, 400.0, 0)
+        ));
+        // Falling through the same height is legitimate.
+        assert!(!MovementAnticheat::check_forbidden_area(
+            &cfg,
+            &wsg,
+            &info_at(1000.0, 1000.0, 400.0, MovementFlags::FALLING_FAR)
+        ));
+        // Non-battleground map never triggers.
+        let mut azeroth = benign_facts();
+        azeroth.map_id = 0;
+        assert!(!MovementAnticheat::check_forbidden_area(
+            &cfg,
+            &azeroth,
+            &info_at(700.0, 0.0, 0.0, 0)
+        ));
+        // Disabled flag never triggers.
+        let off = AnticheatConfig::from_config(&parse_cfg("Anticheat.ForbiddenArea.Enable = 0\n"));
+        assert!(!MovementAnticheat::check_forbidden_area(
+            &off,
+            &facts,
+            &info_at(700.0, 0.0, 0.0, 0)
+        ));
+    }
+
+    #[test]
+    fn botting_feed_counts_turns_and_resets() {
+        let cfg = default_cfg();
+        let mut ac = MovementAnticheat::default();
+        // No stored movement yet: skipped.
+        ac.check_botting(&cfg, 0, op::MSG_MOVE_SET_FACING, false, 1.0, 0.0, 0);
+        assert_eq!(ac.botting_packets, 0);
+        // Mouse turns count. The first same-type turn is
+        // consumed establishing the turn latch (fork
+        // `CheckBotting`: `TURN_NONE != TURN_MOUSE` with
+        // a nonzero total resets before latching).
+        for _ in 0..3 {
+            ac.check_botting(&cfg, 0, op::MSG_MOVE_SET_FACING, false, 1.0, 0.0, 1000);
+        }
+        assert_eq!(total(&ac, cheat::BOTTING), 2);
+        assert_eq!(ac.botting_packets, 2);
+        // Strafing resets (bots don't strafe).
+        ac.check_botting(
+            &cfg,
+            0,
+            op::MSG_MOVE_START_STRAFE_LEFT,
+            false,
+            0.0,
+            0.0,
+            1000,
+        );
+        assert_eq!(total(&ac, cheat::BOTTING), 0);
+        assert_eq!(ac.botting_packets, 0);
+        // Backward jumps reset.
+        ac.check_botting(&cfg, 0, op::MSG_MOVE_SET_FACING, false, 1.0, 0.0, 1000);
+        ac.check_botting(&cfg, 0, op::MSG_MOVE_JUMP, true, 0.0, 0.0, 1000);
+        assert_eq!(total(&ac, cheat::BOTTING), 0);
+        // Plain heartbeats are packets, not turns.
+        ac.check_botting(&cfg, 0, op::MSG_MOVE_HEARTBEAT, false, 0.0, 0.0, 1000);
+        assert_eq!(total(&ac, cheat::BOTTING), 0);
+        assert_eq!(ac.botting_packets, 1);
+    }
+
+    #[test]
+    fn botting_finalize_fires_after_period() {
+        let mut cfg = default_cfg();
+        cfg.botting_period_ms = 300_000;
+        cfg.botting_min_packets = 160;
+        let mut ac = MovementAnticheat::default();
+        // 21 feeds net 20 counted turns (first feed is
+        // consumed by the turn latch, see above).
+        for _ in 0..21 {
+            ac.check_botting(&cfg, 0, op::MSG_MOVE_SET_FACING, false, 1.0, 0.0, 1000);
+        }
+        for _ in 0..140 {
+            ac.check_botting(&cfg, 0, op::MSG_MOVE_HEARTBEAT, false, 0.0, 0.0, 1000);
+        }
+        // Period not elapsed: no action, stats kept.
+        let (action, reason, _, _) = ac.finalize(&cfg);
+        assert_eq!(action, 0);
+        assert!(reason.is_empty());
+        // Period elapsed: mouse arm (20 >= 20) with
+        // enough packets (160) and no AFK skew fires.
+        ac.botting_elapsed_ms = 300_000;
+        let (action, reason, _, _) = ac.finalize(&cfg);
+        assert_eq!(action, ACTION_LOG | ACTION_REPORT_GMS);
+        assert!(reason.contains("Botting(Total:20)"), "{reason}");
+        // Stats reset by the period arm.
+        assert_eq!(total(&ac, cheat::BOTTING), 0);
+        assert_eq!(ac.botting_packets, 0);
+    }
+
+    #[test]
+    fn position_tests_forbidden_area_integration() {
+        let cfg = default_cfg();
+        let facts = benign_facts();
+        let mut ac = MovementAnticheat::default();
+        let last = info_at(700.0, 0.0, 0.0, 0);
+        let info = info_at(700.0, 0.0, 0.0, 0);
+        let (verdict, cheats) =
+            ac.position_tests(&cfg, &facts, &last, &info, op::MSG_MOVE_HEARTBEAT, 7);
+        assert!(matches!(verdict, MoveVerdict::Accept));
+        assert_eq!(cheats, cheat::FORBIDDEN_AREA);
+        // Same packet on a non-battleground map is clean.
+        let mut azeroth = benign_facts();
+        azeroth.map_id = 0;
+        azeroth.server_pos = (100.0, 0.0, 0.0);
+        let last = info_at(100.0, 0.0, 0.0, 0);
+        let info = info_at(100.0, 0.0, 0.0, 0);
+        let (_, cheats) =
+            ac.position_tests(&cfg, &azeroth, &last, &info, op::MSG_MOVE_HEARTBEAT, 7);
+        assert_eq!(cheats, 0);
+    }
 }

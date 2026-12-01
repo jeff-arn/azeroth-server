@@ -28,7 +28,8 @@ use mangosd::social::SocialWrite;
 use mangosd::socket::{ConnectionDeps, run_connection};
 use mangosd::world_actor::{
     AuctionStore, GroupStore, GuildStore, MailStore, PetitionStore, PresenceWriter,
-    QuestRewardStore, RealmPublisher, SessionId, SocialStore, TradeStore, WorldDeps, spawn_world,
+    QuestRewardStore, RealmPublisher, SessionId, SocialStore, TicketStore, TradeStore, WorldDeps,
+    spawn_world,
 };
 
 const SESSIONKEY_HEX: &str = "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
@@ -280,6 +281,14 @@ impl PetitionStore for FakePetitionStore {
 
     fn is_reserved_name(&self, _name: &str) -> Result<bool, DbError> {
         Ok(false)
+    }
+}
+
+struct FakeTicketStore;
+
+impl TicketStore for FakeTicketStore {
+    fn apply_ticket_write(&self, _write: mangosd::ticket::TicketWrite) -> Result<(), DbError> {
+        Ok(())
     }
 }
 
@@ -674,6 +683,8 @@ async fn start_server() -> u16 {
             initial_guilds: mangos_db::guild::LoadedGuilds::default(),
             petition: Arc::new(FakePetitionStore),
             initial_petitions: mangos_db::petition::LoadedPetitions::default(),
+            ticket: Arc::new(FakeTicketStore),
+            initial_tickets: mangos_db::ticket::LoadedTickets::default(),
             mail: Arc::new(FakeMailStore),
             pets: Arc::new(FakePetStore),
             quest_reward: Arc::new(FakeQuestRewardStore),

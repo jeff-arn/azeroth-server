@@ -925,6 +925,15 @@ impl Map {
         let Some(area) = self.stores.areas.by_flag_and_map(area_flag, self.map_id) else {
             return;
         };
+        // Anticheat exploration hook (`Player.cpp:6250`
+        // `GetCheatData()->OnExplore(p)`): recorded even
+        // when no XP is granted. The actor stores the
+        // plain + high-level arms session-side.
+        self.events.push(MapEvent::AnticheatExplore {
+            player,
+            area_level: area.area_level,
+            player_level: level,
+        });
         let mut xp = 0;
         if area.area_level > 0 && level < self.stores.player_infos.max_player_level() {
             xp = exploration_xp(

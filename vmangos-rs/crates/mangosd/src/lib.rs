@@ -31,6 +31,7 @@ pub mod session_core;
 pub mod soap;
 pub mod social;
 pub mod socket;
+pub mod ticket;
 pub mod trade;
 pub mod warden;
 pub mod who;
@@ -320,6 +321,12 @@ pub struct ServerConfig {
     pub mail_delivery_delay_secs: u32,
     /// `GM.AllowTrades` (default true, `World.cpp:661`).
     pub gm_allow_trades: bool,
+    /// `GMTickets.Enable` (default true, `World.cpp:666`):
+    /// the client ticket queue switch.
+    pub gm_tickets_enable: bool,
+    /// `GMTickets.MinLevel` (default 0, `World.cpp:667`):
+    /// minimum level that may open a ticket.
+    pub gm_tickets_min_level: u32,
     /// `MailSpam.Level` (default 1, `World.cpp:1049`).
     pub mailspam_level: u32,
     /// `MailSpam.Money` (default 0, `World.cpp:1050`).
@@ -741,6 +748,8 @@ impl ServerConfig {
                 .bool_default("AllowTwoSide.Interaction.Trade", false),
             mail_delivery_delay_secs: to_u32(cfg.int_default("MailDeliveryDelay", 3600)),
             gm_allow_trades: cfg.bool_default("GM.AllowTrades", true),
+            gm_tickets_enable: cfg.bool_default("GMTickets.Enable", true),
+            gm_tickets_min_level: to_u32(cfg.int_default("GMTickets.MinLevel", 0)),
             mailspam_level: to_u32(cfg.int_default("MailSpam.Level", 1)),
             mailspam_money: to_u32(cfg.int_default("MailSpam.Money", 0)),
             mailspam_item: cfg.bool_default("MailSpam.Item", false),

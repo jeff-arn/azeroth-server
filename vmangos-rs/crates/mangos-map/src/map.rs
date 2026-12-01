@@ -412,6 +412,19 @@ pub enum MapEvent {
         player: ObjectGuid,
         team: mangos_entities::unit::Team,
     },
+    /// Chase AI reporting a floating chase target
+    /// (`TargetedMovementGenerator.cpp` fly-hack arm +
+    /// `MovementAnticheat::OnUnreachable`): the actor
+    /// records the PvE-flyhack strike session-side.
+    AnticheatUnreachable { player: ObjectGuid },
+    /// Area discovery (`Player.cpp:6250`): the actor
+    /// records the exploration strikes session-side
+    /// (plain + high-level arms in `OnExplore`).
+    AnticheatExplore {
+        player: ObjectGuid,
+        area_level: i32,
+        player_level: u32,
+    },
     /// Battleground asks the manager to schedule a
     /// queue update (`BattleGroundMgr::ScheduleQueueUpdate`,
     /// Tier 3 Slice 3).

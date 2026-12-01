@@ -46,6 +46,7 @@ pub mod quest_reward;
 #[allow(clippy::cast_precision_loss)]
 pub mod row;
 pub mod social;
+pub mod ticket;
 pub mod trade;
 pub mod world_auth;
 

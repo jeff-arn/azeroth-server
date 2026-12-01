@@ -45,10 +45,12 @@ use mangosd::mail::MailWrite;
 use mangosd::petition::PetitionWrite;
 use mangosd::social::SocialWrite;
 use mangosd::socket::{ConnectionDeps, default_server_addresses, run_connection};
+use mangosd::ticket::TicketWrite;
 use mangosd::world_actor::{
     AhBotStore, AuctionStore, CharacterSaver, GroupStore, GuildBotStore, GuildStore, InitialAhBot,
     InstanceStore, MailStore, PetStore, PetitionStore, PlayerbotStore, PresenceWriter,
-    QuestRewardStore, RealmPublisher, SessionId, SocialStore, TradeStore, WorldDeps, spawn_world,
+    QuestRewardStore, RealmPublisher, SessionId, SocialStore, TicketStore, TradeStore, WorldDeps,
+    spawn_world,
 };
 use mangosd::{ERROR_EXIT_CODE, RESTART_EXIT_CODE, SHUTDOWN_EXIT_CODE, ServerConfig};
 
@@ -534,6 +536,37 @@ impl PetitionStore for MysqlPetitionStore {
         self.world
             .actor
             .call(move |conn| mangos_db::petition::is_reserved_name(conn, &name))
+    }
+}
+
+struct MysqlTicketStore {
+    characters: Arc<CharacterDb>,
+}
+
+impl TicketStore for MysqlTicketStore {
+    fn apply_ticket_write(&self, write: TicketWrite) -> Result<(), DbError> {
+        self.characters.actor().call(move |conn| match write {
+            TicketWrite::Save(ticket) => mangos_db::ticket::save_ticket(conn, &ticket),
+            TicketWrite::Delete(ticket_id) => mangos_db::ticket::delete_ticket(conn, ticket_id),
+            TicketWrite::InsertSurvey {
+                player_guid,
+                survey_id,
+                main_survey,
+                comment,
+            } => mangos_db::ticket::insert_survey(
+                conn,
+                player_guid,
+                survey_id,
+                main_survey,
+                &comment,
+            ),
+            TicketWrite::InsertSubsurvey {
+                survey_id,
+                subsurvey_id,
+                rank,
+                comment,
+            } => mangos_db::ticket::insert_subsurvey(conn, survey_id, subsurvey_id, rank, &comment),
+        })
     }
 }
 
@@ -1463,6 +1496,7 @@ struct InitialWorldSettings {
     initial_guilds: mangos_db::guild::LoadedGuilds,
     /// Boot-loaded petitions (Phase 5 Slice B.4b).
     initial_petitions: mangos_db::petition::LoadedPetitions,
+    initial_tickets: mangos_db::ticket::LoadedTickets,
     /// Boot-loaded auctions (Phase 5 Slice B.7).
     initial_auctions: mangos_db::auction::LoadedAuctions,
     /// Boot-built GM command table (Phase 5 Slice C).
@@ -1615,6 +1649,7 @@ fn load_initial_world_settings(
         initial_groups: load_initial_groups(&databases.characters, log),
         initial_guilds: load_initial_guilds(&databases.characters, config, log),
         initial_petitions: load_initial_petitions(&databases.characters, log),
+        initial_tickets: load_initial_tickets(&databases.characters, log),
         initial_auctions: load_initial_auctions(&databases.characters, &phase4.0, log),
         initial_commands: load_initial_commands(databases, server_config, log),
         initial_playerbots: load_initial_playerbots(&databases.characters, server_config, log),
@@ -3250,6 +3285,30 @@ fn load_initial_petitions(
     }
 }
 
+/// `TicketMgr::LoadTickets` + `LoadSurveys` at boot;
+/// a failure starts with no tickets. Shape problems
+/// come back as a report (the loader never hard-fails
+/// on a missing table or column) and are logged
+/// alongside the count.
+fn load_initial_tickets(characters: &CharacterDb, log: &Log) -> mangos_db::ticket::LoadedTickets {
+    match characters.actor().call(mangos_db::ticket::load_tickets) {
+        Ok((loaded, report)) => {
+            for error in &report.errors {
+                log.out(Level::Error, &format!("ticket boot load: {error}"));
+            }
+            log.out(
+                Level::Minimal,
+                &format!(">> Loaded {} GM tickets", loaded.tickets.len()),
+            );
+            loaded
+        }
+        Err(e) => {
+            log.out(Level::Error, &format!("ticket boot load failed: {e}"));
+            mangos_db::ticket::LoadedTickets::default()
+        }
+    }
+}
+
 /// `AuctionHouseMgr::LoadAuctionItems` +
 /// `LoadAuctions` at boot (with the fork's orphan
 /// cleanup); a failure starts with empty houses.
@@ -3412,6 +3471,10 @@ fn build_world_deps(
             world: Arc::clone(&databases.world),
         }),
         initial_petitions: std::mem::take(&mut initial.initial_petitions),
+        ticket: Arc::new(MysqlTicketStore {
+            characters: Arc::clone(&databases.characters),
+        }),
+        initial_tickets: std::mem::take(&mut initial.initial_tickets),
         mail: Arc::new(MysqlMailStore {
             characters: Arc::clone(&databases.characters),
             login: Arc::clone(&databases.login),

@@ -617,6 +617,47 @@ impl Map {
         self.creatures.get(&guid).map(|c| c.unit.world.position())
     }
 
+    /// `PvE` fly-hack arm (`TargetedMovementGenerator.cpp`
+    /// fly-hack + `MovementAnticheat::OnUnreachable`): a
+    /// stationary player chase target floating above the
+    /// owner's spline destination is unreachable on
+    /// foot. Only the player-target, transport, and
+    /// position gates apply here: the fork's
+    /// water-level, knockback, and charmer exemptions
+    /// have no equivalent at this map-side site (no
+    /// water query in the Rust terrain layer; attacker
+    /// state is not available). Default penalty is
+    /// log-only. No combat-reach split exists here, so
+    /// `reach_between` carries the fork's reach sum
+    /// with its +5 margins kept.
+    pub(crate) fn push_unreachable_if_flying(&mut self, owner: ObjectGuid, target: ObjectGuid) {
+        let Some(entry) = self.players.get(&target) else {
+            return;
+        };
+        if !entry
+            .player
+            .unit
+            .world
+            .movement_info
+            .transport_guid
+            .is_empty()
+        {
+            return;
+        }
+        let target_z = entry.player.unit.world.position().z;
+        let Some(dest_z) = self
+            .unit_base(owner)
+            .map(|unit| unit.spline.final_destination().z)
+        else {
+            return;
+        };
+        let allowed = self.reach_between(owner, target) + 5.0;
+        if target_z - allowed - 5.0 > dest_z {
+            self.events
+                .push(MapEvent::AnticheatUnreachable { player: target });
+        }
+    }
+
     /// `SendMovementMessageToSet(packet, self)`: every
     /// player who sees `guid`, plus `guid` itself when it
     /// is a player (the C++ `self` arm).
@@ -1943,6 +1984,10 @@ impl Generator {
                 }
                 if target_moved {
                     *recalculate = true;
+                } else {
+                    // Stationary chase target: PvE fly-hack
+                    // arm (fork `Update` else-branch).
+                    map.push_unreachable_if_flying(guid, target);
                 }
             }
         }
