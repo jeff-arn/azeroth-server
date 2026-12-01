@@ -66,3 +66,6 @@ dashboard/client_report_uploads/
 vmangos-rs/scripts/spell_campaign_matrix.json
 vmangos-rs/scripts/spell_campaign_talent_builds.json
 vmangos-rs/scripts/spell_campaign_g1.json
+# Per-class and per-build rotation matrices (JEF-36): regenerable outputs,
+# verdict evidence lives in docs/rust-migration-evidence/spell-campaign/.
+vmangos-rs/scripts/spell_campaign_matrix-*.json
