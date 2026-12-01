@@ -2097,7 +2097,7 @@ bool Spell::HasValidUnitPresentInTargetList()
 struct ChainHealingOrder
 {
     Unit const* MainTarget;
-    ChainHealingOrder(Unit const* Target) : MainTarget(Target){};
+    ChainHealingOrder(Unit const* Target) : MainTarget(Target) {};
     // functor for operator ">"
     bool operator()(Unit const* _Left, Unit const* _Right) const { return (ChainHealingHash(_Left) < ChainHealingHash(_Right)); }
     int32 ChainHealingHash(Unit const* Target) const
@@ -2120,7 +2120,7 @@ class ChainHealingFullHealth
 {
 public:
     Unit const* MainTarget;
-    ChainHealingFullHealth(Unit const* Target) : MainTarget(Target){};
+    ChainHealingFullHealth(Unit const* Target) : MainTarget(Target) {};
 
     bool operator()(Unit const* Target) const { return (Target != MainTarget && Target->GetHealth() == Target->GetMaxHealth()); }
 };
@@ -2130,7 +2130,7 @@ public:
 struct TargetDistanceOrderNear
 {
     WorldObject const* MainTarget;
-    TargetDistanceOrderNear(WorldObject const* Target) : MainTarget(Target){};
+    TargetDistanceOrderNear(WorldObject const* Target) : MainTarget(Target) {};
     // functor for operator ">"
     bool operator()(WorldObject const* _Left, WorldObject const* _Right) const { return MainTarget->GetDistanceOrder(_Left, _Right); }
 };
@@ -6869,15 +6869,15 @@ bool Spell::CanAutoCast(Unit* target)
                     if (target->HasAura(m_spellInfo->Id, SpellEffectIndex(j)))
                         return false;
 
-                        // World of Warcraft Client Patch 1.7.0 (2005-09-13)
-                        // - Hunter's pets will be smarter about when to use Dash/Dive.
+                    // World of Warcraft Client Patch 1.7.0 (2005-09-13)
+                    // - Hunter's pets will be smarter about when to use Dash/Dive.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_6_1
                     if (m_spellInfo->EffectApplyAuraName[j] == SPELL_AURA_MOD_INCREASE_SPEED && m_casterUnit->CanReachWithMeleeAutoAttack(m_casterUnit->GetVictim()))
                         return false;
 #endif
 
-                        // World of Warcraft Client Patch 1.7.0 (2005-09-13)
-                        // - Succubus pets will be smarter about when to use Seduction.
+                    // World of Warcraft Client Patch 1.7.0 (2005-09-13)
+                    // - Succubus pets will be smarter about when to use Seduction.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_6_1
                     if (m_spellInfo->EffectApplyAuraName[j] == SPELL_AURA_MOD_STUN && target->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_STUNNED))
                         return false;
@@ -7088,7 +7088,7 @@ uint32 Spell::CalculatePowerCost(SpellEntry const* spellInfo, Unit* caster, Spel
     if (spellInfo->Attributes & SPELL_ATTR_SCALES_WITH_CREATURE_LEVEL)
         powerCost = int32(powerCost / (1.117f * spellInfo->spellLevel / caster->GetLevel() - 0.1327f));
 
-        // PCT mod from user auras by school
+    // PCT mod from user auras by school
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_6_1
     powerCost = int32(powerCost * (1.0f + caster->GetFloatValue(UNIT_FIELD_POWER_COST_MULTIPLIER + school)));
 #endif
@@ -7196,10 +7196,10 @@ SpellCastResult Spell::CheckItems()
                 if (m_CastItem->GetSpellCharges(i) == 0)
                     return SPELL_FAILED_NO_CHARGES_REMAIN;
 
-                    // World of Warcraft Client Patch 1.11.0 (2006-06-20)
-                    // - Rejuvenation Potions: Any type of potion or consumable that grants
-                    //   mana and healing will no longer be consumable unless either your
-                    //   health or your mana are below maximum.
+        // World of Warcraft Client Patch 1.11.0 (2006-06-20)
+        // - Rejuvenation Potions: Any type of potion or consumable that grants
+        //   mana and healing will no longer be consumable unless either your
+        //   health or your mana are below maximum.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_10_2
         // consumable cast item checks
         if (proto->Class == ITEM_CLASS_CONSUMABLE && m_targets.getUnitTarget())

@@ -67,7 +67,6 @@ enum AshbringerEventMisc
     STAGE_MOGRAINE_DIED_ONCE = 2,
     STAGE_MOGRAINE_REVIVED = 3,
     STAGE_MOGRAINE_DONE = 4,
-
 };
 
 enum eEvents

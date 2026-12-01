@@ -223,7 +223,7 @@ int Master::Run()
     if (sConfig.GetBoolDefault("Ra.Enable", false))
         remoteAccessServer = SetupRemoteAccessServer(ioCtx);
 
-        // Handle affinity for multiple processors and process priority on Windows
+    // Handle affinity for multiple processors and process priority on Windows
 #ifdef WIN32
     {
         HANDLE hProcess = ::GetCurrentProcess();

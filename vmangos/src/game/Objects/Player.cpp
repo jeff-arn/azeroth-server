@@ -737,9 +737,9 @@ uint32 Player::EnvironmentalDamage(EnvironmentalDamageType type, uint32 damage)
         if (IsImmuneToDamage(SPELL_SCHOOL_MASK_NORMAL))
             return 0;
 
-            // World of Warcraft Client Patch 1.7.0 (2005-09-13)
-            // - Damage absorption no longer protects against falling, drowning, or
-            //   fatigue damage.
+        // World of Warcraft Client Patch 1.7.0 (2005-09-13)
+        // - Damage absorption no longer protects against falling, drowning, or
+        //   fatigue damage.
 #if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_6_1
         CalculateDamageAbsorbAndResist(this, SPELL_SCHOOL_MASK_NORMAL, DIRECT_DAMAGE, damage, &absorb, &resist, nullptr);
 #endif
@@ -5985,10 +5985,10 @@ void Player::UpdateSpellTrainedSkills(uint32 spellId, bool apply)
                     if ((pSkill->categoryId == SKILL_CATEGORY_SECONDARY || pSkill->categoryId == SKILL_CATEGORY_PROFESSION) && (IsProfessionSkill(pSkill->id) || skillAbility->racemask != 0))
                         continue;
 
-                        // World of Warcraft Client Patch 1.11.0 (2006-06-20)
-                        // - Two-Handed Axes/Maces (Enhancement Talent) - Skill levels gained
-                        //   with these two weapons will now be retained if you decide to unspend
-                        //   this talent point and return to it later.
+                    // World of Warcraft Client Patch 1.11.0 (2006-06-20)
+                    // - Two-Handed Axes/Maces (Enhancement Talent) - Skill levels gained
+                    //   with these two weapons will now be retained if you decide to unspend
+                    //   this talent point and return to it later.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_10_2
                     if (pSkill->categoryId == SKILL_CATEGORY_WEAPON)
                         if (GetSkillValuePure(pSkill->id) > m_forgottenSkills[pSkill->id])
@@ -6741,13 +6741,13 @@ void Player::UpdateZone(uint32 newZone, uint32 newArea)
         // resting and not in tavern (leave city then); tavern leave handled in CheckAreaExploreAndOutdoor
         SetRestType(REST_TYPE_NO);
 
-        // World of Warcraft Client Patch 1.7.0 (2005-09-13)
-        // - Zone bound items, such as the Gordok Courtyard Key, will no longer
-        //   leave your inventory if you are a ghost outside their intended zone.
-        //   Reviving in a zone outside the item's listed zone binding will still
-        //   cause the item to disappear, however.
-        // remove items with area/map limitations (delete only for alive player to allow back in ghost mode)
-        // if player resurrected at teleport this will be applied in resurrect code
+    // World of Warcraft Client Patch 1.7.0 (2005-09-13)
+    // - Zone bound items, such as the Gordok Courtyard Key, will no longer
+    //   leave your inventory if you are a ghost outside their intended zone.
+    //   Reviving in a zone outside the item's listed zone binding will still
+    //   cause the item to disappear, however.
+    // remove items with area/map limitations (delete only for alive player to allow back in ghost mode)
+    // if player resurrected at teleport this will be applied in resurrect code
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_6_1
     if (IsAlive())
 #endif
@@ -9753,7 +9753,7 @@ InventoryResult Player::CanUnequipItem(uint16 pos, bool swap) const
     if (pItem->HasTemporaryLoot())
         return EQUIP_ERR_ALREADY_LOOTED;
 
-        // you cannot unequip main hand weapon while disarmed
+    // you cannot unequip main hand weapon while disarmed
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_6_1
     if (IsMainHandPos(pos) && HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_DISARMED))
         return EQUIP_ERR_NOT_WHILE_DISARMED;
@@ -12970,8 +12970,8 @@ void Player::RemoveQuestAtSlot(uint32 slot)
                 if (pQuest->HasSpecialFlag(QUEST_SPECIAL_FLAG_TIMED))
                     RemoveTimedQuest(quest);
 
-                    // Destroying items on abandoning quest was added in 1.12.1.
-                    // https://www.engadget.com/2006-10-10-quest-items-disappear-when-abandoning-quests.html
+                // Destroying items on abandoning quest was added in 1.12.1.
+                // https://www.engadget.com/2006-10-10-quest-items-disappear-when-abandoning-quests.html
 #if SUPPORTED_CLIENT_BUILD >= CLIENT_BUILD_1_12_1
                 for (int i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; i++)
                 {

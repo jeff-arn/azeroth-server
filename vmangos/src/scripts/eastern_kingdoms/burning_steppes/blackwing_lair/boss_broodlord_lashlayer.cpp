@@ -34,7 +34,6 @@ enum Broodlord : uint32
 #else
     SPELL_MORTAL_STRIKE = 23847, // added to dbc in 1.6.0, removed in 1.8.0
 #endif
-
 };
 
 struct boss_broodlordAI : public ScriptedAI

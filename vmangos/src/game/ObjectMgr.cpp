@@ -2682,7 +2682,7 @@ void ObjectMgr::CorrectItemEffects(uint32 itemId, _ItemSpell& itemSpell)
     if ((itemSpell.SpellId == 21153) && (itemId == 17076) && (sWorld.GetWowPatch() < WOW_PATCH_110))
         itemSpell.SpellId = 15280;
 #endif
-        // Substitute spell power spells that were changed in the 1.4 client.
+    // Substitute spell power spells that were changed in the 1.4 client.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_3_1
     if (sWorld.GetWowPatch() < WOW_PATCH_104)
     {

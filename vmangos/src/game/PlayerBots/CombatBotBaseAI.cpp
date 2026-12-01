@@ -80,17 +80,17 @@ struct BotTalentBuild
 
 // --- Warrior ---
 static BotTalentPoint const s_Warrior_fury[] = {
-    {124, 1}, {130, 3}, {127, 3}, {641, 5}, // Improved Heroic Strike, Deflection, Improved Rend, Tactical Mastery
-    {121, 3}, {136, 4}, {662, 1}, {158, 3}, // Deep Wounds, Two-Handed Weapon Specialization, Impale, Booming Voice
-    {157, 5}, {159, 5}, {160, 1}, {154, 5}, // Cruelty, Unbridled Wrath, Piercing Howl, Improved Battle Shout
+    {124, 1}, {130, 3}, {127, 3},  {641, 5}, // Improved Heroic Strike, Deflection, Improved Rend, Tactical Mastery
+    {121, 3}, {136, 4}, {662, 1},  {158, 3}, // Deep Wounds, Two-Handed Weapon Specialization, Impale, Booming Voice
+    {157, 5}, {159, 5}, {160, 1},  {154, 5}, // Cruelty, Unbridled Wrath, Piercing Howl, Improved Battle Shout
     {155, 5}, {165, 1}, {1541, 1}, {156, 4}, // Enrage, Death Wish, Improved Berserker Rage, Flurry
     {167, 1}, // Bloodthirst
 };
 static BotTalentPoint const s_Warrior_prot[] = {
-    {124, 3}, {157, 5}, {159, 5}, {154, 1}, // Improved Heroic Strike, Cruelty, Unbridled Wrath, Improved Battle Shout
+    {124, 3},  {157, 5}, {159, 5}, {154, 1}, // Improved Heroic Strike, Cruelty, Unbridled Wrath, Improved Battle Shout
     {1601, 5}, {138, 3}, {142, 2}, {140, 5}, // Shield Specialization, Anticipation, Improved Bloodrage, Toughness
-    {153, 1}, {145, 3}, {147, 3}, {144, 5}, // Last Stand, Improved Shield Block, Improved Revenge, Defiance
-    {146, 3}, {152, 1}, {702, 5}, {148, 1}, // Improved Sunder Armor, Concussion Blow, One-Handed Weapon Specialization, Shield Slam
+    {153, 1},  {145, 3}, {147, 3}, {144, 5}, // Last Stand, Improved Shield Block, Improved Revenge, Defiance
+    {146, 3},  {152, 1}, {702, 5}, {148, 1}, // Improved Sunder Armor, Concussion Blow, One-Handed Weapon Specialization, Shield Slam
 };
 static BotTalentPoint const s_Warrior_arms[] = {
     {124, 1}, {130, 4}, {127, 3}, {641, 5}, // Improved Heroic Strike, Deflection, Improved Rend, Tactical Mastery
@@ -144,9 +144,9 @@ static BotTalentPoint const s_Hunter_surv[] = {
 
 // --- Rogue ---
 static BotTalentPoint const s_Rogue_combat[] = {
-    {276, 2}, {270, 5}, {273, 3}, {274, 2}, // Improved Eviscerate, Malice, Ruthlessness, Murder
-    {277, 1}, {281, 1}, {269, 5}, {203, 3}, // Improved Slice and Dice, Relentless Strikes, Lethality, Improved Gouge
-    {201, 2}, {186, 5}, {181, 5}, {221, 5}, // Improved Sinister Strike, Lightning Reflexes, Precision, Dual Wield Specialization
+    {276, 2}, {270, 5}, {273, 3},  {274, 2}, // Improved Eviscerate, Malice, Ruthlessness, Murder
+    {277, 1}, {281, 1}, {269, 5},  {203, 3}, // Improved Slice and Dice, Relentless Strikes, Lethality, Improved Gouge
+    {201, 2}, {186, 5}, {181, 5},  {221, 5}, // Improved Sinister Strike, Lightning Reflexes, Precision, Dual Wield Specialization
     {223, 1}, {242, 5}, {1703, 2}, {1122, 3}, // Blade Flurry, Sword Specialization, Weapon Expertise, Aggression
     {205, 1}, // Adrenaline Rush
 };
@@ -159,9 +159,9 @@ static BotTalentPoint const s_Rogue_assassination[] = {
 
 // --- Priest ---
 static BotTalentPoint const s_Priest_holy[] = {
-    {342, 5}, {345, 5}, {344, 2}, {343, 3}, // Unbreakable Will, Wand Specialization, Improved Power Word: Fortitude, Improved Power Word: Shield
-    {348, 1}, {347, 3}, {341, 5}, {1201, 5}, // Inner Focus, Meditation, Mental Agility, Mental Strength
-    {351, 1}, {322, 1}, {410, 2}, {401, 5}, // Divine Spirit, Power Infusion, Healing Focus, Holy Specialization
+    {342, 5},  {345, 5}, {344, 2},  {343, 3}, // Unbreakable Will, Wand Specialization, Improved Power Word: Fortitude, Improved Power Word: Shield
+    {348, 1},  {347, 3}, {341, 5},  {1201, 5}, // Inner Focus, Meditation, Mental Agility, Mental Strength
+    {351, 1},  {322, 1}, {410, 2},  {401, 5}, // Divine Spirit, Power Infusion, Healing Focus, Holy Specialization
     {1181, 5}, {361, 3}, {1635, 2}, {408, 3}, // Divine Fury, Inspiration, Holy Reach, Improved Healing
 };
 static BotTalentPoint const s_Priest_shadow[] = {
@@ -180,9 +180,9 @@ static BotTalentPoint const s_Shaman_resto[] = {
     {591, 1}, {592, 5}, {590, 1}, // Nature's Swiftness, Purification, Mana Tide Totem
 };
 static BotTalentPoint const s_Shaman_enhance[] = {
-    {564, 2}, {563, 5}, {561, 3}, {574, 1}, // Convection, Concussion, Call of Flame, Elemental Focus
-    {575, 5}, {562, 4}, {614, 5}, {612, 5}, // Reverberation, Call of Thunder, Ancestral Knowledge, Shield Specialization
-    {613, 5}, {605, 2}, {602, 5}, {611, 3}, // Thundering Strikes, Improved Ghost Wolf, Flurry, Elemental Weapons
+    {564, 2}, {563, 5},  {561, 3}, {574, 1}, // Convection, Concussion, Call of Flame, Elemental Focus
+    {575, 5}, {562, 4},  {614, 5}, {612, 5}, // Reverberation, Call of Thunder, Ancestral Knowledge, Shield Specialization
+    {613, 5}, {605, 2},  {602, 5}, {611, 3}, // Thundering Strikes, Improved Ghost Wolf, Flurry, Elemental Weapons
     {616, 1}, {1643, 4}, {901, 1}, // Parry, Weapon Mastery, Stormstrike
 };
 static BotTalentPoint const s_Shaman_elemental[] = {
@@ -194,32 +194,32 @@ static BotTalentPoint const s_Shaman_elemental[] = {
 
 // --- Mage ---
 static BotTalentPoint const s_Mage_frost[] = {
-    {74, 2}, {76, 5}, {80, 3}, {75, 5}, // Arcane Subtlety, Arcane Focus, Improved Arcane Missiles, Arcane Concentration
+    {74, 2},   {76, 5}, {80, 3},   {75, 5}, // Arcane Subtlety, Arcane Focus, Improved Arcane Missiles, Arcane Concentration
     {1142, 1}, {37, 2}, {1649, 3}, {73, 3}, // Arcane Meditation, Improved Frostbolt, Elemental Precision, Ice Shards
-    {62, 2}, {61, 1}, {69, 1}, {63, 3}, // Improved Frost Nova, Piercing Ice, Cold Snap, Improved Blizzard
-    {741, 2}, {66, 3}, {67, 5}, {72, 1}, // Arctic Reach, Frost Channeling, Shatter, Ice Block
-    {64, 3}, {68, 5}, {71, 1}, // Improved Cone of Cold, Winter's Chill, Ice Barrier
+    {62, 2},   {61, 1}, {69, 1},   {63, 3}, // Improved Frost Nova, Piercing Ice, Cold Snap, Improved Blizzard
+    {741, 2},  {66, 3}, {67, 5},   {72, 1}, // Arctic Reach, Frost Channeling, Shatter, Ice Block
+    {64, 3},   {68, 5}, {71, 1}, // Improved Cone of Cold, Winter's Chill, Ice Barrier
 };
 static BotTalentPoint const s_Mage_fire[] = {
-    {74, 2}, {76, 5}, {26, 1}, {30, 5}, // Arcane Subtlety, Arcane Focus, Improved Fireball, Impact
-    {80, 3}, {34, 5}, {28, 2}, {75, 5}, // Improved Arcane Missiles, Ignite, Flame Throwing, Arcane Concentration
-    {31, 3}, {29, 1}, {85, 1}, {23, 2}, // Improved Flamestrike, Pyroblast, Arcane Resilience, Burning Soul
+    {74, 2},   {76, 5},   {26, 1}, {30, 5}, // Arcane Subtlety, Arcane Focus, Improved Fireball, Impact
+    {80, 3},   {34, 5},   {28, 2}, {75, 5}, // Improved Arcane Missiles, Ignite, Flame Throwing, Arcane Concentration
+    {31, 3},   {29, 1},   {85, 1}, {23, 2}, // Improved Flamestrike, Pyroblast, Arcane Resilience, Burning Soul
     {1639, 3}, {1142, 3}, {33, 3}, {32, 1}, // Master of Elements, Arcane Meditation, Critical Mass, Blast Wave
-    {35, 5}, {36, 1}, // Fire Power, Combustion
+    {35, 5},   {36, 1}, // Fire Power, Combustion
 };
 static BotTalentPoint const s_Mage_arcfrost[] = {
-    {74, 2}, {76, 5}, {80, 5}, {75, 5}, // Arcane Subtlety, Arcane Focus, Improved Arcane Missiles, Arcane Concentration
-    {85, 1}, {1142, 3}, {86, 1}, {77, 5}, // Arcane Resilience, Arcane Meditation, Presence of Mind, Arcane Mind
-    {421, 3}, {87, 1}, {37, 5}, {1649, 3}, // Arcane Instability, Arcane Power, Improved Frostbolt, Elemental Precision
-    {73, 5}, {61, 3}, {69, 1}, {66, 3}, // Ice Shards, Piercing Ice, Cold Snap, Frost Channeling
+    {74, 2},  {76, 5},   {80, 5}, {75, 5}, // Arcane Subtlety, Arcane Focus, Improved Arcane Missiles, Arcane Concentration
+    {85, 1},  {1142, 3}, {86, 1}, {77, 5}, // Arcane Resilience, Arcane Meditation, Presence of Mind, Arcane Mind
+    {421, 3}, {87, 1},   {37, 5}, {1649, 3}, // Arcane Instability, Arcane Power, Improved Frostbolt, Elemental Precision
+    {73, 5},  {61, 3},   {69, 1}, {66, 3}, // Ice Shards, Piercing Ice, Cold Snap, Frost Channeling
 };
 
 // --- Warlock ---
 static BotTalentPoint const s_Warlock_smruin[] = {
     {1005, 5}, {1003, 4}, {1007, 2}, {1284, 3}, // Suppression, Improved Corruption, Improved Life Tap, Improved Curse of Agony
     {1001, 5}, {1061, 1}, {1021, 2}, {1002, 2}, // Fel Concentration, Amplify Curse, Grim Reach, Nightfall
-    {1041, 1}, {1042, 5}, {944, 5}, {941, 5}, // Siphon Life, Shadow Mastery, Improved Shadow Bolt, Cataclysm
-    {943, 5}, {981, 5}, {967, 1}, // Bane, Devastation, Ruin
+    {1041, 1}, {1042, 5}, {944, 5},  {941, 5}, // Siphon Life, Shadow Mastery, Improved Shadow Bolt, Cataclysm
+    {943, 5},  {981, 5},  {967, 1}, // Bane, Devastation, Ruin
 };
 static BotTalentPoint const s_Warlock_dsruin[] = {
     {1221, 2}, {1222, 3}, {1223, 5}, {1242, 5}, // Imp Healthstone, Imp Imp, Demonic Embrace, Fel Intellect

@@ -36,7 +36,7 @@ void WorldSession::SendNameQueryOpcode(Player* p)
     if (!p)
         return;
 
-        // guess size
+    // guess size
 #if SUPPORTED_CLIENT_BUILD >= CLIENT_BUILD_1_12_1
     WorldPacket data(SMSG_NAME_QUERY_RESPONSE, (8 + 25 + 1 + 4 + 4 + 4)); // guess size
     data << ObjectGuid(p->GetObjectGuid());

@@ -68,13 +68,12 @@ enum eSpell
     SPELL_SUM_GUARD_SW2 = 29268
 };
 
-static uint32 const ChampionSpells[10] = {
-    // g1
-    SPELL_SUM_CHAMP_SW1, SPELL_SUM_CHAMP_SW2, SPELL_SUM_CHAMP_SW3, SPELL_SUM_CHAMP_SW4,
-    // g2
-    SPELL_SUM_CHAMP_W, SPELL_SUM_CHAMP_NW1, SPELL_SUM_CHAMP_NW2, SPELL_SUM_CHAMP_NW3,
-    // g3
-    SPELL_SUM_CHAMP_NE1, SPELL_SUM_CHAMP_NE2};
+static uint32 const ChampionSpells[10] = {// g1
+                                          SPELL_SUM_CHAMP_SW1, SPELL_SUM_CHAMP_SW2, SPELL_SUM_CHAMP_SW3, SPELL_SUM_CHAMP_SW4,
+                                          // g2
+                                          SPELL_SUM_CHAMP_W, SPELL_SUM_CHAMP_NW1, SPELL_SUM_CHAMP_NW2, SPELL_SUM_CHAMP_NW3,
+                                          // g3
+                                          SPELL_SUM_CHAMP_NE1, SPELL_SUM_CHAMP_NE2};
 
 static uint8 const g1_start = 0, g1_size = 4;
 static uint8 const g2_start = 4, g2_size = 4;

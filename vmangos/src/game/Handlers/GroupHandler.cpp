@@ -629,7 +629,7 @@ void WorldSession::HandleGroupAssistantLeaderOpcode(WorldPacket& recv_data)
     /** error handling **/
     if (!group->IsLeader(GetPlayer()->GetObjectGuid()))
         return;
-        /********************/
+    /********************/
 
 #if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_11_2
     if (Player* player = sObjectMgr.GetPlayer(name.c_str()))

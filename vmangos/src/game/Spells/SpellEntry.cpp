@@ -307,9 +307,9 @@ DiminishingGroup SpellEntry::GetDiminishingReturnsGroup(bool triggered) const
             if (IsFitToFamilyMask<CF_WARLOCK_MISC_DEBUFFS>() && Mechanic == MECHANIC_FEAR)
                 return DIMINISHING_WARLOCK_FEAR;
 
-                // World of Warcraft Client Patch 1.4.0 (2005-04-19)
-                // - Seduction (Succubus) - Is now considered a Fear effect for purposes
-                //   of diminishing returns.
+            // World of Warcraft Client Patch 1.4.0 (2005-04-19)
+            // - Seduction (Succubus) - Is now considered a Fear effect for purposes
+            //   of diminishing returns.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_3_1
             // Seduction
             if (Id == 6358)
@@ -363,9 +363,9 @@ DiminishingGroup SpellEntry::GetDiminishingReturnsGroup(bool triggered) const
             if (Id == 18093)
                 return DIMINISHING_TRIGGER_STUN;
 #endif
-                // World of Warcraft Client Patch 1.8.0 (2005-10-11)
-                // - Gnomish Mind Control Cap - Is now subject to diminishing returns in
-                //   the Charm category.
+            // World of Warcraft Client Patch 1.8.0 (2005-10-11)
+            // - Gnomish Mind Control Cap - Is now subject to diminishing returns in
+            //   the Charm category.
 #if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_7_1
             // Gnomish Mind Control Cap
             if (Id == 13181)

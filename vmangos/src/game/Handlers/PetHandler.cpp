@@ -359,8 +359,8 @@ void WorldSession::HandlePetRename(WorldPacket& recv_data)
     if (!pet || pet->GetPetType() != HUNTER_PET || !pet->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PET_RENAME) || pet->GetOwnerGuid() != _player->GetObjectGuid() || !pet->GetCharmInfo())
         return;
 
-        // World of Warcraft Client Patch 1.7.0 (2005-09-13)
-        // - Hunters are now able to rename their pets while mounted.
+    // World of Warcraft Client Patch 1.7.0 (2005-09-13)
+    // - Hunters are now able to rename their pets while mounted.
 #if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_6_1
     if (_player->IsMounted())
         return;

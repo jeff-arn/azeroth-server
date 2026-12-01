@@ -1845,7 +1845,6 @@ enum
     TEXT_ID_VICTORY_A = 8315,
     TEXT_ID_VICTORY_H = 8316,
     TEXT_ID_TIE = 8320,
-
 };
 
 uint32 const CityZones[6] = {

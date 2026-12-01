@@ -594,9 +594,9 @@ SpellAuraProcResult Unit::HandleDummyAuraProc(Unit* pVictim, uint32 amount, uint
                     if (procSpell && procSpell->Id == 1680)
                         radius = 8.0f;
 
-                        // World of Warcraft Client Patch 1.7.0 (2005-09-13)
-                        // - Sweeping Strikes will now ignore dead targets, and will ignore PvP
-                        //   enabled targets if you are not PvP enabled.
+                    // World of Warcraft Client Patch 1.7.0 (2005-09-13)
+                    // - Sweeping Strikes will now ignore dead targets, and will ignore PvP
+                    //   enabled targets if you are not PvP enabled.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_6_1
                     target = SelectRandomUnfriendlyTarget(pVictim, radius, false, true, true);
 #else
@@ -605,11 +605,11 @@ SpellAuraProcResult Unit::HandleDummyAuraProc(Unit* pVictim, uint32 amount, uint
                     if (!target)
                         return SPELL_AURA_PROC_FAILED;
 
-                        // World of Warcraft Client Patch 1.10.0 (2006-03-28)
-                        // - Execute - This ability will now work with Sweeping Strikes again. If
-                        //   the second victim is below 20 % health, they will be hit with the full
-                        //   Execute amount.If the second victim is not below 20 % health, they
-                        //   will be hit with normal melee swing damage.
+                    // World of Warcraft Client Patch 1.10.0 (2006-03-28)
+                    // - Execute - This ability will now work with Sweeping Strikes again. If
+                    //   the second victim is below 20 % health, they will be hit with the full
+                    //   Execute amount.If the second victim is not below 20 % health, they
+                    //   will be hit with normal melee swing damage.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_9_4
                     // Case for Execute. This will only run when procced by Execute
                     if (procSpell && procSpell->Id == 20647)
@@ -645,10 +645,10 @@ SpellAuraProcResult Unit::HandleDummyAuraProc(Unit* pVictim, uint32 amount, uint
                     if (!HasInArc(pVictim))
                         return SPELL_AURA_PROC_FAILED;
 
-                        // World of Warcraft Client Patch 1.7.0 (2005-09-13)
-                        // - Retaliation - Will now cause a maximum of 30 retaliatory strikes in
-                        //  15 seconds.In addition, retaliatory strikes will not be possible
-                        //  while stunned.
+                    // World of Warcraft Client Patch 1.7.0 (2005-09-13)
+                    // - Retaliation - Will now cause a maximum of 30 retaliatory strikes in
+                    //  15 seconds.In addition, retaliatory strikes will not be possible
+                    //  while stunned.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_6_1
                     if (HasUnitState(UNIT_STATE_CAN_NOT_REACT))
                         return SPELL_AURA_PROC_FAILED;
@@ -1955,24 +1955,24 @@ SpellAuraProcResult Unit::HandleRemoveFearByDamageChanceProc(Unit* pVictim, uint
 #endif
         max_dmg *= 0.333f;
 
-        // World of Warcraft Client Patch 1.11.0 (2006-06-20)
-        // - Fear: The calculations to determine if Fear effects should break due
-        //   to receiving damage have been changed. In addition, the chance for a
-        //   damage over time spell to break Fear is now significantly lower.
+    // World of Warcraft Client Patch 1.11.0 (2006-06-20)
+    // - Fear: The calculations to determine if Fear effects should break due
+    //   to receiving damage have been changed. In addition, the chance for a
+    //   damage over time spell to break Fear is now significantly lower.
 #if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_10_2
     // DOT spells are 3x less likely to break fears after 1.11
     if (procFlag & PROC_FLAG_TAKE_HARMFUL_PERIODIC)
         max_dmg *= 3;
 #endif
 
-        // for players, this means max_dmg = 450 at level 60, or 1350 if the damage source is a dot
-        // for mobs, this means max_dmg = 1350 at level 60, or 4050 if the damage source is a dot
+    // for players, this means max_dmg = 450 at level 60, or 1350 if the damage source is a dot
+    // for mobs, this means max_dmg = 1350 at level 60, or 4050 if the damage source is a dot
 
-        // World of Warcraft Client Patch 1.11.0 (2006-06-20)
-        // - Fear: The calculations to determine if Fear effects should break due
-        //   to receiving damage have been changed.The old calculation used the
-        //   base damage of the ability.The new calculation uses the final amount
-        //   of damage dealt, after all modifiers.
+    // World of Warcraft Client Patch 1.11.0 (2006-06-20)
+    // - Fear: The calculations to determine if Fear effects should break due
+    //   to receiving damage have been changed.The old calculation used the
+    //   base damage of the ability.The new calculation uses the final amount
+    //   of damage dealt, after all modifiers.
 #if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_10_2
     if (procSpell && pVictim)
         originalAmount = pVictim->CalculateSpellEffectValue(this, procSpell, EFFECT_INDEX_0);
