@@ -118,6 +118,72 @@ impl WorldAuthDb {
             }))
         })
     }
+}
+
+/// One RA login row: the `s`/`v` SRP columns plus the
+/// effective security (`AccountMgr::GetSecurity` takes the max
+/// `gmlevel` across the realm and global (`-1`) rows, defaulting
+/// to `SEC_PLAYER` when the join misses).
+#[derive(Clone, Debug)]
+pub struct RaAccountRow {
+    pub id: u32,
+    pub security: u8,
+    pub salt_hex: String,
+    pub verifier_hex: String,
+}
+
+/// RA credential lookup (`RASocket::HandleInput_GotUsername`:
+/// `GetId` then `CheckPassword` then `GetSecurity`). Returns
+/// `None` when no `account` row matches; a driver failure is a
+/// `DbError` (the caller degrades it to a reject, like the
+/// fork's null-`QueryResult` path).
+///
+/// # Errors
+///
+/// Returns [`DbError`] on driver failure.
+pub fn ra_account_query(
+    conn: &mut mysql::Conn,
+    realm_id: u32,
+    username: &str,
+) -> Result<Option<RaAccountRow>, DbError> {
+    type RaRow = (u32, Option<String>, Option<String>, Option<u32>);
+    let rows: Vec<RaRow> = conn.exec(
+        "SELECT a.`id`, a.`s`, a.`v`, aa.`gmlevel` \
+         FROM `account` a \
+         LEFT JOIN `account_access` aa ON a.`id` = aa.`id` AND aa.`RealmID` IN (-1, ?) \
+         WHERE a.`username` = ?",
+        (realm_id, username),
+    )?;
+    let mut account: Option<RaAccountRow> = None;
+    for (id, salt, verifier, gmlevel) in rows {
+        let entry = account.get_or_insert_with(|| RaAccountRow {
+            id,
+            security: 0,
+            salt_hex: salt.clone().unwrap_or_default(),
+            verifier_hex: verifier.clone().unwrap_or_default(),
+        });
+        debug_assert_eq!(entry.id, id);
+        if let Some(level) = gmlevel {
+            entry.security = entry.security.max(level as u8);
+        }
+    }
+    Ok(account)
+}
+
+impl WorldAuthDb {
+    /// RA credential row by username (see [`ra_account_query`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    pub fn ra_account(
+        &self,
+        realm_id: u32,
+        username: String,
+    ) -> Result<Option<RaAccountRow>, DbError> {
+        self.actor
+            .call(move |conn| ra_account_query(conn, realm_id, &username))
+    }
 
     /// `account.email_verif` by id (offline trial-
     /// restriction checks); `None` when the account

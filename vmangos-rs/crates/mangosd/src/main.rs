@@ -537,6 +537,102 @@ impl PetitionStore for MysqlPetitionStore {
     }
 }
 
+/// Login-DB account lookup for RA auth (`RASocket.cpp:152-205`
+/// via `ra_account_query`). Driver failures degrade to a reject
+/// with an error log, like the fork's null-`QueryResult` path.
+/// RA remote console state (JEF-55 slice 1): cloned table/strings
+/// (the originals move into the world below), bound only when
+/// `Ra.Enable` is set — default off, nothing listens otherwise
+/// (`Master.cpp:223`).
+fn build_ra_server(
+    server_config: &ServerConfig,
+    initial: &InitialWorldSettings,
+    databases: &Databases,
+    log: &Arc<Log>,
+) -> Option<mangosd::remote_admin::RaServer> {
+    if !server_config.ra_enable {
+        return None;
+    }
+    Some(mangosd::remote_admin::RaServer {
+        endpoint: mangosd::remote_admin::RaEndpoint {
+            enable: true,
+            bind_ip: server_config.ra_bind_ip,
+            port: server_config.ra_port,
+        },
+        min_level: server_config.ra_min_level,
+        restricted: server_config.ra_restricted,
+        motd: server_config.motd.clone(),
+        user_prompt: mangosd::remote_admin::ra_prompt_text(
+            &initial.strings,
+            mangosd::remote_admin::LANG_RA_USER,
+        ),
+        pass_prompt: mangosd::remote_admin::ra_prompt_text(
+            &initial.strings,
+            mangosd::remote_admin::LANG_RA_PASS,
+        ),
+        table: Arc::new(initial.initial_commands.clone()),
+        strings: Arc::new(initial.strings.clone()),
+        store: Arc::new(MysqlRaStore {
+            db: Arc::clone(&databases.login),
+            realm_id: server_config.realm_id,
+            log: Arc::clone(log),
+        }),
+        log: Arc::clone(log),
+    })
+}
+
+/// SOAP remote admin state (JEF-55 slice 2): cloned table/strings
+/// (the originals move into the world below), bound only when
+/// `SOAP.Enabled` is set — default off, nothing listens otherwise
+/// (`Master.cpp:275`). Reuses the RA login-DB store: the credential
+/// row is the same `RaAccountRow`, only the floor differs (fixed
+/// `SEC_ADMINISTRATOR`, no `Ra.MinLevel`, no console promotion —
+/// execution is always at `SEC_CONSOLE`, like the fork).
+fn build_soap_server(
+    server_config: &ServerConfig,
+    initial: &InitialWorldSettings,
+    databases: &Databases,
+    log: &Arc<Log>,
+) -> Option<mangosd::soap::SoapServer> {
+    if !server_config.soap_enable {
+        return None;
+    }
+    Some(mangosd::soap::SoapServer {
+        endpoint: mangosd::soap::SoapEndpoint {
+            enable: true,
+            bind_ip: server_config.soap_bind_ip,
+            port: server_config.soap_port,
+        },
+        table: Arc::new(initial.initial_commands.clone()),
+        strings: Arc::new(initial.strings.clone()),
+        store: Arc::new(MysqlRaStore {
+            db: Arc::clone(&databases.login),
+            realm_id: server_config.realm_id,
+            log: Arc::clone(log),
+        }),
+        log: Arc::clone(log),
+    })
+}
+
+struct MysqlRaStore {
+    db: Arc<WorldAuthDb>,
+    realm_id: u32,
+    log: Arc<Log>,
+}
+
+impl mangosd::remote_admin::RaAccountLookup for MysqlRaStore {
+    fn lookup(&self, username: &str) -> Option<mangos_db::world_auth::RaAccountRow> {
+        match self.db.ra_account(self.realm_id, username.to_owned()) {
+            Ok(row) => row,
+            Err(err) => {
+                self.log
+                    .out(Level::Error, &format!("RA account lookup failed: {err}"));
+                None
+            }
+        }
+    }
+}
+
 struct MysqlQuestRewardStore {
     characters: Arc<CharacterDb>,
 }
@@ -3661,6 +3757,24 @@ async fn run_server(config: Config, log: Arc<Log>) -> ExitCode {
         login: Arc::clone(&databases.login),
         realm_id: server_config.realm_id,
     });
+    // RA remote console (JEF-55 slice 1): cloned table/strings
+    // (the originals move into the world below) and bound only
+    // when `Ra.Enable` is set — default off, nothing listens
+    // otherwise (`Master.cpp:223`).
+    let ra_server = build_ra_server(&server_config, &initial, &databases, &log);
+    let soap_server = build_soap_server(&server_config, &initial, &databases, &log);
+    // Local stdin console (JEF-55 slice 3): cloned table/strings
+    // (the originals move into the world below), kept only when
+    // `Console.Enable` is set — default off, nothing spawns
+    // otherwise (`Master.cpp:213-220`).
+    let console_state = server_config
+        .console_enable
+        .then(|| mangosd::console::ConsoleServer {
+            table: Arc::new(initial.initial_commands.clone()),
+            strings: Arc::new(initial.strings.clone()),
+            log: Arc::clone(&log),
+            beep: config.bool_default("BeepAtStart", true),
+        });
     let world_deps = build_world_deps(&databases, &mut initial, &char_queries);
     let (world_tx, _world_handle, world_health) = spawn_world(
         server_config.clone(),
@@ -3689,6 +3803,24 @@ async fn run_server(config: Config, log: Arc<Log>) -> ExitCode {
         server_addresses: Arc::new(default_server_addresses()),
     });
     let session_counter = Arc::new(AtomicU64::new(1));
+
+    if let Some(ra) = ra_server {
+        tokio::spawn(async move { mangosd::remote_admin::serve_ra(ra).await });
+    }
+    // SOAP remote admin (JEF-55 slice 2): same default-off gate as
+    // RA — `build_soap_server` returns `None` unless `SOAP.Enabled`
+    // is set, so the droplet (which leaves it unset) binds nothing
+    // new and no deploy change rides along.
+    if let Some(soap) = soap_server {
+        tokio::spawn(async move { mangosd::soap::serve_soap(soap).await });
+    }
+    // Local stdin console (JEF-55 slice 3): same default-off gate —
+    // `console_state` is `None` unless `Console.Enable` is set, so
+    // the droplet (which pins it to 0) starts nothing new and no
+    // deploy change rides along.
+    if let Some(server) = console_state {
+        std::thread::spawn(move || mangosd::console::serve_console_blocking(server));
+    }
 
     let exit_code = accept_loop(listener, deps, session_counter, &log).await;
 

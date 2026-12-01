@@ -18,6 +18,7 @@ pub mod char_queries;
 pub mod character_save;
 pub mod chat;
 pub mod commands;
+pub mod console;
 pub mod group;
 pub mod guild;
 pub mod mail;
@@ -25,10 +26,13 @@ pub mod petition;
 pub mod ping;
 pub mod player_login;
 pub mod queries;
+pub mod remote_admin;
 pub mod session_core;
+pub mod soap;
 pub mod social;
 pub mod socket;
 pub mod trade;
+pub mod warden;
 pub mod who;
 pub mod world_actor;
 
@@ -452,6 +456,34 @@ pub struct ServerConfig {
     /// `Battleground.*` / `BattleGround.*` / `Alterac.*`
     /// (`World.cpp:763-783`, Tier 3 Slice 3).
     pub battleground: BgConfig,
+    /// `Ra.Enable` (default false, `Master.cpp:223`): the RA
+    /// listener only binds when set. Slice 1 of JEF-55.
+    pub ra_enable: bool,
+    /// `Ra.IP` (default `0.0.0.0`, `Master.cpp:104`).
+    pub ra_bind_ip: IpAddr,
+    /// `Ra.Port` (default 3443, `Master.cpp:105`).
+    pub ra_port: u16,
+    /// `Ra.MinLevel` (default `SEC_ADMINISTRATOR`,
+    /// `RASocket.cpp:154`). NOTE: the dist template documents
+    /// `Ra.MinAccountLevel = 3`, but the code reads
+    /// `Ra.MinLevel` — the code wins, so this does too.
+    pub ra_min_level: u8,
+    /// `Ra.Restricted` (default true), with the deprecated
+    /// `Ra.Stricted` alias winning when set
+    /// (`RASocket.cpp:38-44`).
+    pub ra_restricted: bool,
+    /// `SOAP.Enabled` (default false, `Master.cpp:275`): the SOAP
+    /// listener only binds when set. Slice 2 of JEF-55.
+    pub soap_enable: bool,
+    /// `SOAP.IP` (default `127.0.0.1`, `Master.cpp:277`).
+    pub soap_bind_ip: IpAddr,
+    /// `SOAP.Port` (default 7878, `Master.cpp:278`).
+    pub soap_port: u16,
+    /// `Console.Enable` (Rust default false; the fork code defaults
+    /// true, `Master.cpp:213,215`, and the dist sets 1 — the droplet
+    /// pins 0). The stdin console only starts when set. Slice 3 of
+    /// JEF-55.
+    pub console_enable: bool,
 }
 
 /// Battleground tuning (`World.cpp:763-783` defaults;
@@ -835,13 +867,33 @@ impl ServerConfig {
                 .bool_default("PlayerSave.Stats.SaveOnlyOnLogout", true),
             player_bot_allow_saving: cfg.bool_default("PlayerBot.AllowSaving", false),
             battleground: bg_config(cfg, to_u32(cfg.int_default("WowPatch", 0)).min(10)),
+            ra_enable: cfg.bool_default("Ra.Enable", false),
+            ra_bind_ip: cfg
+                .string_default("Ra.IP", "0.0.0.0")
+                .parse()
+                .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+            ra_port: to_u32(cfg.int_default("Ra.Port", 3443)) as u16,
+            ra_min_level: to_u32(cfg.int_default("Ra.MinLevel", i32::from(security::ADMINISTRATOR)))
+                as u8,
+            ra_restricted: if cfg.is_set("Ra.Stricted") {
+                cfg.bool_default("Ra.Stricted", true)
+            } else {
+                cfg.bool_default("Ra.Restricted", true)
+            },
+            soap_enable: cfg.bool_default("SOAP.Enabled", false),
+            soap_bind_ip: cfg
+                .string_default("SOAP.IP", "127.0.0.1")
+                .parse()
+                .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            soap_port: to_u32(cfg.int_default("SOAP.Port", 7878)) as u16,
+            console_enable: cfg.bool_default("Console.Enable", false),
         }
     }
 }
 
 /// C++ int configs are reinterpreted as unsigned at use sites;
 /// negative values wrap. Centralised so the cast is reviewed once.
-const fn to_u32(value: i32) -> u32 {
+pub(crate) const fn to_u32(value: i32) -> u32 {
     value as u32
 }
 

@@ -664,6 +664,7 @@ dependencies = [
  "mysql",
  "num-bigint",
  "rand",
+ "sha1",
  "time",
  "tokio",
 ]

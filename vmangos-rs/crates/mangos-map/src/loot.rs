@@ -4172,6 +4172,26 @@ impl Map {
         self.apply_loot_take_marks(player, guid, slot, &resolved);
     }
 
+    /// Corpse-take permission re-check (JEF-203 slice 5
+    /// safe-direction deviation): the fork creature
+    /// autostore arm never re-checks the `SendLoot`
+    /// permission ladder, so a NONE-permission window
+    /// holder could take a plain unblocked slot. Corpse
+    /// takes require a non-NONE permission; pickpocket
+    /// windows (live + marked) and skinning windows
+    /// (`loot_for_skin`) are always OWNER-viewed, so
+    /// the ladder passes trivially there and they are
+    /// exempt.
+    fn autostore_creature_permitted(&self, player: ObjectGuid, guid: ObjectGuid) -> bool {
+        if self.unit_is_alive(guid) && self.pickpocketed.contains(&guid) {
+            return true;
+        }
+        if self.loots.get(&guid).is_some_and(|s| s.loot_for_skin) {
+            return true;
+        }
+        self.loot_permission(player, guid) != LootPermission::None
+    }
+
     /// `CMSG_AUTOSTORE_LOOT_ITEM` creature arm (GO
     /// chests share the take tail at the use band:
     /// no alive/pickpocket gate, no roll-blocked or
@@ -4246,6 +4266,10 @@ impl Map {
             self.send_loot_error(player, guid, loot_error::TOO_FAR);
             return;
         }
+        if !self.autostore_creature_permitted(player, guid) {
+            self.send_loot_error(player, guid, loot_error::DIDNT_KILL);
+            return;
+        }
         let Some(resolved) = self.loot_item_in_slot(guid, slot, player) else {
             self.send_inventory_error(
                 player,
@@ -4268,13 +4292,7 @@ impl Map {
             return;
         }
         // Master-loot steal guard.
-        if !item.is_underthreshold
-            && matches!(resolved.kind, SlotKind::Plain | SlotKind::Cond(_))
-            && self
-                .players
-                .get(&player)
-                .is_some_and(|e| e.player.group_id.is_some() && e.player.group_loot_method == 2)
-        {
+        if self.autostore_master_blocked(player, &item, resolved.kind) {
             self.send_loot_error(player, guid, loot_error::DIDNT_KILL);
             return;
         }
@@ -4286,6 +4304,24 @@ impl Map {
             return;
         }
         self.apply_loot_take_marks(player, guid, slot, &resolved);
+    }
+
+    /// Master-loot steal guard for the creature
+    /// autostore arm (fork `LootHandler.cpp:173-184`):
+    /// over-threshold plain/conditional takes are
+    /// master-only in master-loot groups.
+    fn autostore_master_blocked(
+        &self,
+        player: ObjectGuid,
+        item: &LootSlotItem,
+        kind: SlotKind,
+    ) -> bool {
+        !item.is_underthreshold
+            && matches!(kind, SlotKind::Plain | SlotKind::Cond(_))
+            && self
+                .players
+                .get(&player)
+                .is_some_and(|e| e.player.group_id.is_some() && e.player.group_loot_method == 2)
     }
 
     /// `CMSG_LOOT_MASTER_GIVE`.
@@ -4722,9 +4758,13 @@ impl Map {
     }
 
     /// `CMSG_LOOT_ROLL` (`HandleLootRoll` +
-    /// `Group::CountRollVote`). Fork counts repeat
-    /// votes from the same player again (totals are
-    /// incremented per call); replicated as read.
+    /// `Group::CountRollVote`). Safe-direction
+    /// deviation (JEF-203 slice 5): the fork counts
+    /// repeat votes from the same player again (totals
+    /// are incremented per call), which double-counts
+    /// and can resolve the roll early. A recorded vote
+    /// is final here: repeats are ignored entirely (no
+    /// total, no echo, no early resolve).
     pub fn handle_loot_roll(
         &mut self,
         player: ObjectGuid,
@@ -4755,6 +4795,12 @@ impl Map {
                 return;
             };
             if !roll.votes.contains_key(&low) || state.items.is_empty() {
+                return;
+            }
+            // `ROLL_NOT_EMITED_YET` (3) means the voter
+            // has not voted yet; any recorded vote is
+            // final and repeats are ignored.
+            if roll.votes.get(&low) != Some(&3) {
                 return;
             }
             roll.votes.insert(low, choice);

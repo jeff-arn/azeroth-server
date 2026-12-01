@@ -344,12 +344,33 @@ impl CommandTable {
         security: u8,
         account_id: u32,
     ) -> Option<String> {
+        Self::subcommand_list_where(nodes, "\n    ", &|node| {
+            self.is_available(node, security, account_id)
+        })
+    }
+
+    /// `ShowHelpForSubCommands` console flavor, for RA: the
+    /// fork's `"\n\r    "` separators with
+    /// `CliHandler::isAvailable` (`AllowConsole` + level, no
+    /// RBAC masks; `Chat.cpp:3374-3381`).
+    #[must_use]
+    pub fn subcommand_list_console(&self, nodes: &[Command], security: u8) -> Option<String> {
+        Self::subcommand_list_where(nodes, "\n\r    ", &|node| {
+            node.allow_console && security >= node.security
+        })
+    }
+
+    fn subcommand_list_where(
+        nodes: &[Command],
+        separator: &str,
+        available: &dyn Fn(&Command) -> bool,
+    ) -> Option<String> {
         let mut list = String::new();
         for node in nodes {
-            if !self.is_available(node, security, account_id) {
+            if !available(node) {
                 continue;
             }
-            list += "\n    ";
+            list += separator;
             list += node.name;
             if !node.children.is_empty() {
                 list += " ...";
@@ -472,7 +493,14 @@ impl CommandTable {
     /// `ShowHelpForCommand` over the root table.
     #[must_use]
     pub fn help_for(&self, text: &str, security: u8, account_id: u32) -> HelpOutput {
-        self.help_for_in(&self.roots, text, true, security, account_id)
+        self.help_for_flavored(&self.roots, text, true, security, account_id, false)
+    }
+
+    /// `ShowHelpForCommand` over the root table, RA console
+    /// flavor (see [`CommandTable::subcommand_list_console`]).
+    #[must_use]
+    pub fn help_for_console(&self, text: &str, security: u8) -> HelpOutput {
+        self.help_for_in_console(&self.roots, text, true, security)
     }
 
     /// `ShowHelpForCommand` over one (sub)table; the
@@ -486,6 +514,31 @@ impl CommandTable {
         is_root: bool,
         security: u8,
         account_id: u32,
+    ) -> HelpOutput {
+        self.help_for_flavored(nodes, text, is_root, security, account_id, false)
+    }
+
+    /// `ShowHelpForCommand` over one (sub)table, RA console
+    /// flavor (see [`CommandTable::subcommand_list_console`]).
+    #[must_use]
+    pub fn help_for_in_console(
+        &self,
+        nodes: &[Command],
+        text: &str,
+        is_root: bool,
+        security: u8,
+    ) -> HelpOutput {
+        self.help_for_flavored(nodes, text, is_root, security, 0, true)
+    }
+
+    fn help_for_flavored(
+        &self,
+        nodes: &[Command],
+        text: &str,
+        is_root: bool,
+        security: u8,
+        account_id: u32,
+        console: bool,
     ) -> HelpOutput {
         fn get_in<'a>(nodes: &'a [Command], path: &[usize]) -> Option<&'a Command> {
             let mut current = None;
@@ -529,7 +582,11 @@ impl CommandTable {
         }
         if let Some(children) = child_list
             && !children.is_empty()
-            && let Some(list) = self.subcommand_list(children, security, account_id)
+            && let Some(list) = if console {
+                self.subcommand_list_console(children, security)
+            } else {
+                self.subcommand_list(children, security, account_id)
+            }
         {
             let list_is_root = is_root && std::ptr::eq(children, self.roots.as_slice());
             if list_is_root {
