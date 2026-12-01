@@ -112,6 +112,14 @@ none yet. Per-class cost is dominated by real-time bench runs
 
 - **GM tickets** (M): surface reduced vs fork; needs table
   validation + handlers. Was migration-gated; no longer blocked.
+  **JEF-49 note (2026-12-01, uncommitted):** player ticket
+  opcodes restored fork-exactly in Rust (create/update/get/delete/
+  systemstatus/survey-submit + `gm_tickets` shape validation at
+  load; no migration — the 20-column table already matches the
+  fork). Named remainders: `.ticket` GM commands, assignment/
+  escalation flows, `CMSG_GMTICKETSYSTEM_TOGGLE` /
+  `CMSG_GM_UPDATE_TICKET_STATUS` (fork no-ops), get-ticket
+  clock sync. Coordinator to record waiver-6 impact at review.
 - **Movement anticheat completeness** (M): movement detectors
   exist; non-movement detectors and the ban-bit policy were left
   at "reassess later."
