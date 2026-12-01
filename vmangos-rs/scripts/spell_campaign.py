@@ -3406,6 +3406,26 @@ def combo_builder_setup(builder_id: int):
 
 #: Seal of Righteousness rank 1: the Judgement row's seal.
 JUDGEMENT_SEAL_SPELL = 21084
+#: Seals the hostile leg watches for Judgement consumption: the
+#: canonical setup seal plus the other Seal of Righteousness rank
+#: a leaked or earlier-row aura may hold. JEF-22 exclusivity keeps
+#: at most one up (a second seal swaps the first), so the consumed
+#: check names whichever one the cast actually released.
+JUDGEMENT_SEAL_IDS = (JUDGEMENT_SEAL_SPELL, 20154)
+
+
+def seal_consumed_note(seals_before: set[int], seals_after: set[int]) -> str:
+    """Honest seal-consumption evidence for the hostile leg.
+
+    Names the lowest seal id present before the cast and gone
+    after it; claims nothing when no seal was held (the JoC ranks
+    verify through their own dummy-damage chain) or when every
+    held seal survived the cast.
+    """
+    gone = sorted(set(seals_before) - set(seals_after))
+    if not gone:
+        return ""
+    return f"; seal {gone[0]} consumed by the cast"
 
 
 def judgement_seal_setup(seal_id: int, caster_guid: int):
@@ -3807,29 +3827,8 @@ def hostile_leg(
     spell_id = row["spell_id"]
     expected = row.get("expected", {})
     kind = expected.get("kind")
-    name = row.get("name") or ""
     pre = snapshot(driver, guid)
     setup_note = ""
-    if name.startswith("Judgement") and kind in ("aura_on_target", "damage_log"):
-        if not aura_present(driver, guid, 20154):
-            mark0 = event_mark(driver)
-            setup_go, setup_reason, _sops, _waited = cast_self_retry_power(driver, 20154)
-            driver.poll(1.5)
-            if not (setup_go and aura_present(driver, guid, 20154)):
-                return make_verdict(
-                    row,
-                    "FAIL",
-                    phase="prepare",
-                    reason=(f"CAST_RESULT({setup_reason})" if not setup_go and setup_reason is not None else None),
-                    evidence="seal setup 20154 did not verify; judgement "
-                    "not cast under invalid conditions (not a pass)",
-                    pre=pre,
-                    post=snapshot(driver, guid),
-                    packets=[op for op, _ in events_since(driver, mark0)],
-                    target_guid=None,
-                )
-            applied_auras.append(20154)
-        setup_note = "; seal 20154 setup verified"
     fallback = None
     if dummy_override is not None:
         dummy, fallback = dummy_override
@@ -3869,6 +3868,18 @@ def hostile_leg(
         # From-behind-only rows: take the behind position after
         # any setup (which may have moved the caster), then cast.
         pre += approach_behind(driver, dummy)
+    # Judgement seal watch (G4 slice 1): snapshot whichever release
+    # seals are up after all setups ran (20271's finisher puts up
+    # JUDGEMENT_SEAL_SPELL; nothing else in this leg needs a seal).
+    # The consumed check below names only a seal that was present
+    # here and is gone after the cast — rows that never held a seal
+    # (notably the JoC ranks, which verify through their own
+    # dummy-damage chain) claim nothing. Newly seen seals join
+    # applied_auras so the inter-row cancel cannot leak them.
+    seals_before = {s for s in JUDGEMENT_SEAL_IDS if aura_present(driver, guid, s)}
+    for tracked in seals_before:
+        if tracked not in applied_auras:
+            applied_auras.append(tracked)
     attempts = 0
     go, reason, ops = False, None, []
     post_hp, target_aura, logs = pre_hp, False, []
@@ -4076,10 +4087,12 @@ def hostile_leg(
             tick_note = f"; tick latch +{latched_s:.0f}s"
     post = f"dummy guid={dummy} health={post_hp}"
     consumed = ""
-    if name.startswith("Judgement") and go and not aura_present(driver, guid, 20154):
-        consumed = "; seal 20154 consumed by the judgement"
-        if 20154 in applied_auras:
-            applied_auras.remove(20154)
+    if go:
+        seals_after = {s for s in seals_before if aura_present(driver, guid, s)}
+        consumed = seal_consumed_note(seals_before, seals_after)
+        for gone in seals_before - seals_after:
+            if gone in applied_auras:
+                applied_auras.remove(gone)
     verdict = single_outcome_verdict(
         row,
         {
@@ -5609,7 +5622,7 @@ def pre_dispatch(row: dict, summon_spell: int | None = None) -> tuple[str, str |
     cast, and can never PASS); "passive" means a learned_spell
     character_spell check without casting; "cast" carries the leg name
     ("friendly", "hostile", "ground", "item", "form", "form_gated",
-    "pet", "totem", or "self"). Every bucket any fan-out matrix contains maps
+    "pet", "totem", "teleport", or "self"). Every bucket any fan-out matrix contains maps
     here; pet rows ride the pet leg only when a summon scenario
     exists for the class (summon_spell from class_summon_spell),
     otherwise they stay honestly BLOCKED no-pet. Actual totems
@@ -5703,6 +5716,14 @@ def pre_dispatch(row: dict, summon_spell: int | None = None) -> tuple[str, str |
         return ("cast", "self_heal")
     if bucket == "hostile_dummy":
         return ("cast", "hostile")
+    if kind == "teleport":
+        # Teleport rows ride the teleport leg whatever bucket
+        # filed them: Druid Moonglade (ground_area) and the Mage
+        # city teleports (item_reagent_ammo). run_class checks
+        # kind == "teleport" before the item/ground legs, and the
+        # leg gates bound GO + an observed transfer, never the
+        # fixture-reagent consumption the item leg gates.
+        return ("cast", "teleport")
     if bucket == "ground_area":
         if 6 in (row.get("target_a") or []):
             # Mixed unit-target + areaselect rows (Warrior
@@ -7033,6 +7054,15 @@ def run_self_test() -> int:
         ),
         (
             {
+                "class": "Mage",
+                "spell_id": 3561,
+                "bucket": "item_reagent_ammo",
+                "expected": {"kind": "teleport"},
+            },
+            ("cast", "teleport"),
+        ),
+        (
+            {
                 "class": "Paladin",
                 "spell_id": 20930,
                 "bucket": "dual",
@@ -7153,7 +7183,7 @@ def run_self_test() -> int:
         ),
         (
             {"class": "Druid", "spell_id": 18960, "bucket": "ground_area", "expected": {"kind": "teleport"}},
-            ("cast", "ground"),
+            ("cast", "teleport"),
         ),
         (
             {
@@ -7766,8 +7796,54 @@ def run_self_test() -> int:
             f"({len(paladin_rows)} rows, legs={sorted(seen_legs)}, "
             f"blocked={sorted(seen_blocked)})"
         )
+        # G4 slice 1 (JEF-19): Judgement + the five JoC ranks ride
+        # the main hostile leg, not classify_only. The six rows
+        # derive health_delta_target with no campaign tag (the
+        # JoC damage attributes to the triggered hurt spell, so
+        # the health fall gates them) and dispatch to hostile.
+        g4_rows = {
+            r["spell_id"]: r for r in paladin_rows if r["spell_id"] in (20271, 20425, 20961, 20962, 20967, 20968)
+        }
+        assert set(g4_rows) == {20271, 20425, 20961, 20962, 20967, 20968}, sorted(g4_rows)
+        for g4_id, g4_row in g4_rows.items():
+            assert "campaign" not in g4_row, (g4_id, g4_row.get("campaign"))
+            assert g4_row["bucket"] == "hostile_dummy", (g4_id, g4_row["bucket"])
+            assert g4_row["expected"]["kind"] == "health_delta_target", (g4_id, g4_row["expected"])
+            assert pre_dispatch(g4_row) == ("cast", "hostile"), (g4_id, pre_dispatch(g4_row))
+        print("SELFTEST G4 slice-1 Judgement/JoC matrix routing ok (6 rows ride the hostile leg)")
+        # G4 slice 2 (JEF-19): Flash of Light R1/R6 ride the main
+        # friendly heal leg, not classify_only. Both rows derive
+        # heal_delta_target with the 19993 heal_spell attribution
+        # (the icon-242 core arm's triggered heal) and dispatch to
+        # friendly, where heal_leg gates the regen-baselined jump
+        # plus the bound GO. Holy Light R9 stays BLOCKED: its
+        # SCRIPT_EFFECT matches no core arm (icon 70, no
+        # judgement/fury flags) and no DB script row, so the
+        # fork cast heals nothing — the named remainder.
+        g4_heal = {r["spell_id"]: r for r in paladin_rows if r["spell_id"] in (19750, 19943)}
+        assert set(g4_heal) == {19750, 19943}, sorted(g4_heal)
+        for g4_id, g4_row in g4_heal.items():
+            assert "campaign" not in g4_row, (g4_id, g4_row.get("campaign"))
+            assert g4_row["bucket"] == "friendly", (g4_id, g4_row["bucket"])
+            assert g4_row["expected"]["kind"] == "heal_delta_target", (g4_id, g4_row["expected"])
+            assert g4_row["expected"].get("heal_spell") == 19993, (g4_id, g4_row["expected"])
+            assert pre_dispatch(g4_row) == ("cast", "friendly"), (g4_id, pre_dispatch(g4_row))
+        print("SELFTEST G4 slice-2 Flash heal matrix routing ok (2 rows ride the friendly leg)")
+        holy_light = next(r for r in paladin_rows if r["spell_id"] == 25292)
+        assert holy_light.get("campaign", "").startswith("classify_only"), holy_light.get("campaign")
+        assert holy_light["expected"]["kind"] == "none_marker", holy_light["expected"]
+        assert pre_dispatch(holy_light) == ("blocked", "effect-marker-only"), pre_dispatch(holy_light)
+        print("SELFTEST G4 slice-2 Holy Light remainder routing ok (25292 stays BLOCKED)")
     else:
         print("SELFTEST Paladin artifact absent; skipping totality")
+    # G4 slice 1 seal-consumption honesty: only a seal present
+    # before the cast and gone after may be claimed; JoC-style
+    # rows (no seal held) and untouched seals claim nothing.
+    assert seal_consumed_note(set(), set()) == ""
+    assert seal_consumed_note({21084}, {21084}) == ""
+    assert seal_consumed_note({21084}, set()) == "; seal 21084 consumed by the cast"
+    assert seal_consumed_note({20154, 21084}, {20154}) == "; seal 21084 consumed by the cast"
+    print("SELFTEST G4 slice-1 seal-consumed honesty ok")
     # Totality over the real Druid fan-out artifact when present:
     # every row dispatches to a cast leg, the passive check, or a
     # closed-enum BLOCKED reason; the form leg is exercised and the
@@ -7788,7 +7864,17 @@ def run_self_test() -> int:
         for real_row in druid_rows:
             act, pay = pre_dispatch(real_row)
             if act == "cast":
-                assert pay in ("self", "friendly", "hostile", "ground", "item", "form", "form_gated", "resurrect"), (
+                assert pay in (
+                    "self",
+                    "friendly",
+                    "hostile",
+                    "ground",
+                    "item",
+                    "form",
+                    "form_gated",
+                    "resurrect",
+                    "teleport",
+                ), (
                     real_row,
                     pay,
                 )
@@ -7798,9 +7884,17 @@ def run_self_test() -> int:
                 seen_blocked.add(pay)
             else:
                 assert act == "passive" and pay is None, real_row
-        assert {"self", "friendly", "hostile", "ground", "item", "form", "form_gated", "resurrect"} <= seen_legs, (
-            seen_legs
-        )
+        assert {
+            "self",
+            "friendly",
+            "hostile",
+            "ground",
+            "item",
+            "form",
+            "form_gated",
+            "resurrect",
+            "teleport",
+        } <= seen_legs, seen_legs
         # Druid has no totems: stance-gated rows ride form_gated, so
         # engine-totem must not appear for this class at all.
         assert "engine-totem" not in seen_blocked, seen_blocked
@@ -7868,6 +7962,94 @@ def run_self_test() -> int:
         )
     else:
         print("SELFTEST Warlock artifact absent; skipping totality")
+    # G4 slice 4 (JEF-19): the two Warlock healthstone create
+    # rows ride the main item leg, not classify_only. Each
+    # derives kind=item_created (script_name
+    # spell_warlock_create_healthstone; the fork
+    # WarlockCreateHealthstoneScript::OnEffectExecute at
+    # spell_warlock.cpp:327 calls GetItemId (the 5x3 rank
+    # table, rows Minor/Lesser/Healthstone/Greater/Major,
+    # index by the Improved Healthstone talent rank)
+    # then Spell::DoCreateItem(effIdx, itemId) at
+    # SpellEffects.cpp:1820 — the explicit-id seam) and
+    # dispatches to item, whose oracle is the bag
+    # item-count delta for the stone ids (0->1), never
+    # SPELL_GO alone. The Unique-creation purge in
+    # seed_reagents resolves the same HEALTHSTONE_ITEMS
+    # table the leg reads, so a prior run's stone cannot
+    # zero the next run's delta. The Mage conjure rows
+    # reference below ride the identical leg via their
+    # CREATE_ITEM effect (effect 24).
+    warlock_g4_path = matrix_path_for("Warlock")
+    try:
+        import spell_matrix_gen as _gen4
+
+        warlock_g4_path = _gen4.class_matrix_path("Warlock")
+    except (ImportError, AttributeError):
+        pass
+    if warlock_g4_path.exists():
+        warlock_g4_doc = json.loads(warlock_g4_path.read_text())
+        warlock_g4_rows = [r for r in warlock_g4_doc.get("rows", []) if r.get("class") == "Warlock"]
+        hs_rows = {r["spell_id"]: r for r in warlock_g4_rows if r["spell_id"] in (6201, 11730)}
+        assert set(hs_rows) == {6201, 11730}, sorted(hs_rows)
+        for hs_id, hs_row in hs_rows.items():
+            assert "campaign" not in hs_row, (hs_id, hs_row.get("campaign"))
+            assert hs_row["bucket"] == "item_reagent_ammo", (hs_id, hs_row["bucket"])
+            assert hs_row["expected"]["kind"] == "item_created", (hs_id, hs_row["expected"])
+            assert hs_row["script_name"] == "spell_warlock_create_healthstone", (hs_id, hs_row["script_name"])
+            assert 77 in hs_row["effect_ids"], (hs_id, hs_row["effect_ids"])
+            assert pre_dispatch(hs_row, 688) == ("cast", "item"), (hs_id, pre_dispatch(hs_row, 688))
+        assert HEALTHSTONE_ITEMS[6201] == (5512, 19004, 19005), HEALTHSTONE_ITEMS[6201]
+        assert HEALTHSTONE_ITEMS[11730] == (9421, 19012, 19013), HEALTHSTONE_ITEMS[11730]
+        mage_g4_path = matrix_path_for("Mage")
+        try:
+            import spell_matrix_gen as _gen4m
+
+            mage_g4_path = _gen4m.class_matrix_path("Mage")
+        except (ImportError, AttributeError):
+            pass
+        if mage_g4_path.exists():
+            mage_g4_doc = json.loads(mage_g4_path.read_text())
+            mage_g4_rows = [r for r in mage_g4_doc.get("rows", []) if r.get("class") == "Mage"]
+            for conjure_id in (587, 5504):
+                conjure_row = next(r for r in mage_g4_rows if r["spell_id"] == conjure_id)
+                assert "campaign" not in conjure_row, (conjure_id, conjure_row.get("campaign"))
+                assert conjure_row["expected"]["kind"] == "item_created", (conjure_id, conjure_row["expected"])
+                assert pre_dispatch(conjure_row) == ("cast", "item"), (conjure_id, pre_dispatch(conjure_row))
+        print("SELFTEST G4 slice-4 Warlock healthstone matrix routing ok (2 rows ride the item leg)")
+    else:
+        print("SELFTEST Warlock artifact absent; skipping G4 slice-4 routing")
+    # G4 slice 3 (JEF-19): the six Mage city teleports ride the
+    # main teleport leg, not classify_only. Each derives
+    # kind=teleport (Effect 5 TELEPORT_UNITS with implicit-B 17
+    # TARGET_LOCATION_DATABASE — the fork SpellEffects.cpp:1536
+    # LOCATION_DATABASE arm — plus an inert Effect 77
+    # SCRIPT_EFFECT with no script_name) and dispatches to
+    # teleport, whose oracle is bound GO + an observed transfer
+    # (far TRANSFER_PENDING/NEW_WORLD, same-map near-teleport
+    # position move after ack_teleports).
+    mage_path = matrix_path_for("Mage")
+    try:
+        import spell_matrix_gen as gen  # noqa: PLC0415
+
+        mage_path = gen.class_matrix_path("Mage")
+    except (ImportError, AttributeError):
+        pass
+    if mage_path.exists():
+        mage_doc = json.loads(mage_path.read_text())
+        mage_rows = [r for r in mage_doc.get("rows", []) if r.get("class") == "Mage"]
+        mage_cities = {r["spell_id"]: r for r in mage_rows if r["spell_id"] in (3561, 3562, 3563, 3565, 3566, 3567)}
+        assert set(mage_cities) == {3561, 3562, 3563, 3565, 3566, 3567}, sorted(mage_cities)
+        for city_id, city_row in mage_cities.items():
+            assert "campaign" not in city_row, (city_id, city_row.get("campaign"))
+            assert city_row["bucket"] == "item_reagent_ammo", (city_id, city_row["bucket"])
+            assert city_row["expected"]["kind"] == "teleport", (city_id, city_row["expected"])
+            assert 5 in city_row["effect_ids"] and 77 in city_row["effect_ids"], (city_id, city_row["effect_ids"])
+            assert city_row["target_b"][0] == 17, (city_id, city_row["target_b"])
+            assert pre_dispatch(city_row) == ("cast", "teleport"), (city_id, pre_dispatch(city_row))
+        print("SELFTEST G4 slice-3 Mage city teleport matrix routing ok (6 rows ride the teleport leg)")
+    else:
+        print("SELFTEST Mage artifact absent; skipping G4 slice-3 routing")
     # Hunter fan-out dispatch: reagent-free weapon rows verify on
     # the dummy (unit targets ride hostile, area-only Volley rides
     # ground); bare trap placements and Revive Pet stay BLOCKED;

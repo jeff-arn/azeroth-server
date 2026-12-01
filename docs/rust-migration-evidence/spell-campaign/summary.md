@@ -603,3 +603,19 @@ failure clusters:
 ## Paladin run-class -party (3 rows)
 
 counts: PASS=3
+## Paladin run-class -g4s1 (6 rows)
+
+counts: PASS=6
+## Paladin run-class -g4s2 (2 rows)
+
+counts: PASS=1 BLOCKED=1
+## Paladin run-class -g4s2 (2 rows)
+
+counts: BLOCKED=1, PASS=1
+- 25292 Holy Light friendly target=None: BLOCKED effect-marker-only  | EffectEmpty/EffectUnused/marker-only: no server-side change; classify_only
+## Mage run-class -g4s3 (6 rows)
+
+counts: PASS=6
+## Warlock run-class -g4s4 (2 rows)
+
+counts: PASS=2
