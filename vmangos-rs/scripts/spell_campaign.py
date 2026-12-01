@@ -4198,6 +4198,130 @@ def blessing_leg(
     )
 
 
+def party_leg(
+    row: dict,
+    driver: ScriptedDriver,
+    guid: int,
+    ally: tuple,
+    applied_auras: list[int],
+    caster_name: str,
+    ally_name: str,
+) -> dict:
+    """Invited-party leg for party_duel rows (PARITY-LONG-TAIL §2).
+
+    A real party forms over the wire with the two-client shapes
+    (`two_client_smoke.assert_group`, lineaged from TWO-CLIENT-
+    SMOKE-PASS): CMSG_GROUP_INVITE names the ally, SMSG_GROUP_INVITE
+    at the ally carries the inviter's name, SMSG_PARTY_COMMAND_RESULT
+    OK at the caster, CMSG_GROUP_ACCEPT from the ally, and
+    SMSG_GROUP_LIST naming each the other on both sockets. The
+    caster then casts on the ally and PASS requires the bound
+    SPELL_GO plus the aura seen on the ally's own socket — never
+    GO alone. The ally leaves and the pair disbands before the leg
+    returns; the caller (`run_class`) owns the final ally logout.
+    """
+    spell_id = row["spell_id"]
+    expected = row.get("expected", {})
+    aura_id = int(expected.get("aura", spell_id))
+    ally_client, ally_driver, ally_guid = ally
+    pre = f"caster {snapshot(driver, guid)}; ally {ally_guid} (party)"
+    mark = event_mark(driver)
+
+    def group_list_with(client: object, needle: bytes, label: str) -> bytes:
+        for _ in range(4):
+            body, _skipped = smoke.read_until_opcode(client, smoke.SMSG_GROUP_LIST, 10, label)
+            if needle in body:
+                return body
+        raise AssertionError(f"{label}: no SMSG_GROUP_LIST containing {needle!r}")
+
+    def try_disband() -> str:
+        try:
+            ally_client.send_packet(smoke.CMSG_GROUP_DISBAND, b"")
+            body, _skipped = smoke.read_until_opcode(
+                ally_client, smoke.SMSG_PARTY_COMMAND_RESULT, 10, "PARTY-LEAVE-RESULT"
+            )
+            expected_leave = struct.pack("<I", 2) + ally_name.encode() + b"\0" + struct.pack("<I", 0)
+            if body != expected_leave:
+                return f"leave result mismatch: {body!r}"
+            for client, label in ((driver.client, "PARTY-DISBAND-A"), (ally_client, "PARTY-DISBAND-B")):
+                body, _skipped = smoke.read_until_opcode(client, smoke.SMSG_GROUP_LIST, 10, label)
+                if body != b"\0" * 24:
+                    return f"{label}: expected empty group list, got {body!r}"
+            return "party disbanded (empty lists both sides)"
+        except Exception as exc:  # best-effort cleanup; verdict already decided
+            return f"party disband failed: {exc}"
+
+    party_note = ""
+    try:
+        driver.client.send_packet(smoke.CMSG_GROUP_INVITE, ally_name.encode() + b"\0")
+        body, _skipped = smoke.read_until_opcode(ally_client, smoke.SMSG_GROUP_INVITE, 10, "PARTY-INVITE")
+        if body != caster_name.encode() + b"\0":
+            raise AssertionError(f"invite at ally: {body!r}")
+        body, _skipped = smoke.read_until_opcode(
+            driver.client, smoke.SMSG_PARTY_COMMAND_RESULT, 10, "PARTY-INVITE-RESULT"
+        )
+        invite_result = struct.pack("<I", 0) + ally_name.encode() + b"\0" + struct.pack("<I", 0)
+        if body != invite_result:
+            raise AssertionError(f"invite result at caster: {body!r}")
+        ally_client.send_packet(smoke.CMSG_GROUP_ACCEPT, b"")
+        group_list_with(driver.client, ally_name.encode(), "PARTY-LIST-A")
+        group_list_with(ally_client, caster_name.encode(), "PARTY-LIST-B")
+    except Exception as exc:
+        party_note = try_disband()
+        return make_verdict(
+            row,
+            "FAIL",
+            phase="prepare",
+            evidence=f"party formation failed: {exc}; {party_note}",
+            pre=pre,
+            post="party never formed",
+            packets=[op for op, _ in events_since(driver, mark)],
+            target_guid=ally_guid,
+        )
+
+    ops: list[int] = []
+    standoff = 10.0
+    go, reason = False, None
+    for _ in range(2):
+        driver.approach_guid(ally_guid, standoff)
+        go, reason, chunk, _waited = cast_unit_retry_power(driver, spell_id, ally_guid, timeout=10.0)
+        ops += chunk
+        if go or reason != SPELL_FAILED_OUT_OF_RANGE:
+            break
+        standoff = 5.0
+        driver.poll(1.0)
+    ally_driver.poll(2.0)
+    driver.poll(1.0)
+    ally_aura = aura_present(ally_driver, ally_guid, aura_id)
+    if ally_aura and aura_id not in applied_auras:
+        applied_auras.append(aura_id)
+    packets = ops + [op for op, _ in events_since(driver, mark)]
+    detail = f"party invite/accept/list ok; ally leg go={go} reason={reason} aura={ally_aura}"
+    party_note = try_disband()
+    if go and ally_aura:
+        return make_verdict(
+            row,
+            "PASS",
+            evidence=f"party cast verifies: {detail}; {party_note}",
+            pre=pre,
+            post=f"ally aura={ally_aura}",
+            packets=packets,
+            target_guid=ally_guid,
+        )
+    phase = "prepare" if not go else "apply"
+    return make_verdict(
+        row,
+        "FAIL",
+        phase=phase,
+        reason=(f"CAST_RESULT({reason})" if not go else None),
+        evidence=f"party cast incomplete: {detail}; {party_note}",
+        pre=pre,
+        post=f"ally aura={ally_aura}",
+        packets=packets,
+        target_guid=ally_guid,
+    )
+
+
 def resurrect_leg(row: dict, driver: ScriptedDriver, guid: int, ally) -> tuple[dict, object]:
     """Corpse-target resurrect scenario (Rebirth and kin).
 
@@ -5522,7 +5646,12 @@ def pre_dispatch(row: dict, summon_spell: int | None = None) -> tuple[str, str |
         # Revive Pet: no dead-pet scenario in a live class run.
         return ("blocked", "target-not-dead")
     if bucket == "party_duel":
-        return ("blocked", "no-party")
+        # Genuinely party-gated targets (e.g. Warlock Fire Shield
+        # 2947/11771 on TARGET_FRIENDLY_PLAYER_AND_PARTYMEMBERS):
+        # the invited-party leg forms a real group over the wire
+        # before casting. Target-57-alone rows never land here
+        # (the generator buckets them friendly).
+        return ("cast", "party")
     if bucket == "corpse":
         # Corpse-target resurrect rows ride the dedicated
         # dead-ally scenario (kill, release, cast on the
@@ -6007,15 +6136,24 @@ def run_class(
                     print(f"ROW {class_name} {spell_id} {bucket}: {verdicts[-1]['verdict']} | learned={learned}")
                     continue
                 if bucket == "party_duel":
+                    ally = need_ally(False)
                     verdicts.append(
-                        make_verdict(
+                        party_leg(
                             row,
-                            "BLOCKED",
-                            reason="no-party",
-                            evidence="solo character with no party; scenario-inapplicable",
+                            driver,
+                            guid,
+                            ally,
+                            applied_auras,
+                            CLASS_CHAR[class_name],
+                            "Campwarrior",
                         )
                     )
-                    print(f"ROW {class_name} {spell_id} {bucket}: BLOCKED no-party | solo repro")
+                    print(
+                        f"ROW {class_name} {spell_id} {bucket}: "
+                        f"{verdicts[-1]['verdict']} "
+                        f"{verdicts[-1].get('reason') or ''} | "
+                        f"{verdicts[-1]['evidence'][:120]}"
+                    )
                     continue
                 action, payload = pre_dispatch(row, summon_spell)
                 if action == "blocked" and payload in UNSCENARIOED_EVIDENCE:
@@ -6832,7 +6970,7 @@ def run_self_test() -> int:
                 "bucket": "party_duel",
                 "expected": {"kind": "aura_on_target", "aura": 1038},
             },
-            ("blocked", "no-party"),
+            ("cast", "party"),
         ),
         (
             {
@@ -7701,7 +7839,7 @@ def run_self_test() -> int:
         for real_row in warlock_rows:
             act, pay = pre_dispatch(real_row, summon)
             if act == "cast":
-                assert pay in ("self", "friendly", "hostile", "ground", "item", "pet", "pet_cast"), (
+                assert pay in ("self", "friendly", "hostile", "ground", "item", "pet", "pet_cast", "party"), (
                     real_row,
                     pay,
                 )
@@ -7714,6 +7852,9 @@ def run_self_test() -> int:
         assert "pet" in seen_legs, seen_legs
         assert "no-pet" not in seen_blocked, seen_blocked
         assert "hostile" in seen_legs and "self" in seen_legs, seen_legs
+        # Fire Shield rows ride the party leg (PARITY-LONG-TAIL §2)
+        assert "party" in seen_legs, seen_legs
+        assert "no-party" not in seen_blocked, seen_blocked
         # Reagent-gated rows ride the item leg (their fixture-reagent
         # BLOCKED is a runtime verdict, not a dispatch reason).
         assert "item" in seen_legs, seen_legs
