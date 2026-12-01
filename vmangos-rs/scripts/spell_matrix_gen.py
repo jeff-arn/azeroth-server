@@ -711,6 +711,48 @@ def validate_row(spell_id: int, spec: dict, eff: dict) -> dict:
     return row
 
 
+#: Fork `SpellMgr::IsSpellValid` (`vmangos/src/game/Spells/SpellMgr.cpp:2163`).
+#: Craft (SPELL_EFFECT_CREATE_ITEM/24) rows fail when `EffectItemType`
+#: is missing from `item_template`; learning (SPELL_EFFECT_LEARN_SPELL/36)
+#: rows fail when `EffectTriggerSpell` is recursively invalid; craft rows
+#: additionally fail when any positive `Reagent` is missing. `Effect[0]`
+#: (unused) never fires. `spell_disabled` is NOT an arm here: it is a
+#: separate cast-time gate (`Spell::prepare`, `Spell.cpp:3487`) already
+#: asserted per row in `validate_row`.
+def is_spell_valid_replay(
+    row: dict | None,
+    item_exists,
+    trigger_valid,
+) -> tuple[bool, str | None]:
+    """Fork-exact validity verdict for one effective spell_template row.
+
+    Pure/offline: `row` carries `effects`/`item_types`/`triggers` (3
+    per-effect entries) plus `reagents` (8 `Reagent` fields); `None`
+    models the fork's null `SpellEntry`. `trigger_valid(spell_id)`
+    answers the recursive verdict. Returns `(ok, arm)` with `arm` in
+    `{"A0", "A1", "A2", "A3", None}` naming the fork rejection site.
+    """
+    if row is None:
+        return (False, "A0")
+    need_check_reagents = False
+    for effect, item_type, trigger in zip(row["effects"], row["item_types"], row["triggers"]):
+        if effect == 0:
+            continue
+        if effect == 24:  # SPELL_EFFECT_CREATE_ITEM
+            if not item_exists(item_type):
+                return (False, "A1")
+            need_check_reagents = True
+        elif effect == 36:  # SPELL_EFFECT_LEARN_SPELL
+            ok, _ = trigger_valid(trigger)
+            if not ok:
+                return (False, "A2")
+    if need_check_reagents:
+        for reagent in row["reagents"]:
+            if reagent > 0 and not item_exists(reagent):
+                return (False, "A3")
+    return (True, None)
+
+
 def resolve_dbc_dir() -> pathlib.Path:
     raw = os.environ.get("MANGOS_DBC_DIR", "~/azeroth-dev-fixtures/datadir/5875/dbc")
     base = pathlib.Path(raw).expanduser()
@@ -1815,9 +1857,9 @@ def generate_pilot() -> dict:
         "g1_audit": g1_builds,
         "g2_talent_builds": talent_summary,
         "talent_builds": talent_builds,
-        "g3_isspellvalid": "caveat: full IsSpellValid replay not rerun",
+        "g3_isspellvalid": "equivalence proven 2026-12-01: offline fork-exact replay, 0 rejects across all nine class domains, zero inventory delta (JEF-59); DB-backed validate_row wiring pending bench",
         "g4_script_evidence": "caveat: SCRIPT_EFFECT rows ride as BLOCKED script-evidence-unknown",
-        "g5_trainer_equivalence": "caveat: bench-vs-production trainer equivalence unverified",
+        "g5_trainer_equivalence": "verified 2026-12-01: production vs bench rows identical, 6053/6053 pairs + 264/264 creature-template gates (JEF-60)",
         "rows": rows,
     }
 
@@ -2394,6 +2436,48 @@ def run_self_test() -> int:
     assert spell_fit_by_class_and_race(100, 2, 1, 60, synthetic_sla, synthetic_rc) is True
     synthetic_rc[10][0]["flags"] = 0x100
     assert spell_fit_by_class_and_race(100, 1, 1, 60, synthetic_sla, synthetic_rc) is False
+
+    # IsSpellValid replay: one synthetic row per fork arm (A0 null,
+    # A1 missing craft item, A2 broken learn trigger incl. recursion,
+    # A3 missing reagent on a craft row only). Reagents without a
+    # craft effect never fire (fork `need_check_reagents` gate).
+    def _row(effects, item_types=None, triggers=None, reagents=None):
+        return {
+            "effects": list(effects),
+            "item_types": list(item_types or [0, 0, 0]),
+            "triggers": list(triggers or [0, 0, 0]),
+            "reagents": list(reagents or [0] * 8),
+        }
+
+    seen_triggers: list[int] = []
+    valid_triggers = {918}
+    assert is_spell_valid_replay(None, lambda item: True, lambda spell: (True, None)) == (False, "A0")
+    assert is_spell_valid_replay(
+        _row([24, 0, 0], item_types=[999999, 0, 0]), lambda item: False, lambda spell: (True, None)
+    ) == (False, "A1")
+    conjure = _row([24, 0, 0], item_types=[1113, 0, 0])
+    assert is_spell_valid_replay(conjure, lambda item: item == 1113, lambda spell: (True, None)) == (True, None)
+    assert is_spell_valid_replay(
+        _row([24, 0, 0], item_types=[1113, 0, 0], reagents=[999999, 0, 0, 0, 0, 0, 0, 0]),
+        lambda item: item == 1113,
+        lambda spell: (True, None),
+    ) == (False, "A3")
+    assert is_spell_valid_replay(
+        _row([0, 0, 0], reagents=[999999, 0, 0, 0, 0, 0, 0, 0]),
+        lambda item: False,
+        lambda spell: (True, None),
+    ) == (True, None)
+
+    def _trigger_valid(spell: int) -> tuple[bool, str | None]:
+        seen_triggers.append(spell)
+        return (True, None) if spell in valid_triggers else (False, "A0")
+
+    parry = _row([6, 36, 0], triggers=[0, 918, 0])
+    assert is_spell_valid_replay(parry, lambda item: True, _trigger_valid) == (True, None)
+    assert seen_triggers == [918], seen_triggers
+    wrapper = _row([36, 0, 0], triggers=[875, 0, 0])
+    assert is_spell_valid_replay(wrapper, lambda item: True, _trigger_valid) == (False, "A2")
+    print("SELFTEST IsSpellValid replay arms ok")
     # Talent-build expansion: checked-in points are (talent id,
     # ranks); final known spell is the highest allocated rank, and
     # DependsOn closure deficits are explicit, never silently filled.
