@@ -184,6 +184,44 @@ impl Map {
         }
     }
 
+    /// `WorldObject::SetOrientation` (`Object.cpp:1467`) and
+    /// `Unit::SetInFront` (`Unit.cpp:3002`): pure orientation write
+    /// (`m_position.o` plus the `movementInfo` mirror; `relocate_unit`
+    /// covers both, same as the `TURN_TO` / chase-arrival precedents).
+    /// Fork `SetFacingTo` (`Unit.cpp:3004`) additionally launches a
+    /// facing spline; no Rust reader consumes spline `FacingInfo`,
+    /// so the writer stays spline-free (S-41B R5 audit). Orientation
+    /// feeds `has_in_arc` and therefore `is_facing_target` /
+    /// `check_cast` callers; every family site faces before a
+    /// say/cast, the fork's direction, so the change is
+    /// parity-positive (R5 audit).
+    pub(crate) fn set_orientation(&mut self, guid: ObjectGuid, o: f32) {
+        let Some(mut pos) = self.object_position(guid) else {
+            return;
+        };
+        pos.o = o;
+        self.relocate_unit(guid, pos);
+    }
+
+    /// `Unit::SetFacingToObject` (`Unit.cpp:3015`): `GetAngle` turn
+    /// through the single orientation writer. The fork no-ops while
+    /// moving (`!IsStopped()` return); the writer keeps that guard
+    /// via `spline.finalized()` (R5 audit). Missing/empty endpoints
+    /// return silently (fork would dereference null).
+    pub(crate) fn set_facing_to_object(&mut self, guid: ObjectGuid, target: ObjectGuid) {
+        if guid.is_empty() || target.is_empty() {
+            return;
+        }
+        if !self.unit_base(guid).is_some_and(|u| u.spline.finalized()) {
+            return;
+        }
+        let (Some(from), Some(to)) = (self.object_position(guid), self.object_position(target))
+        else {
+            return;
+        };
+        self.set_orientation(guid, (to.y - from.y).atan2(to.x - from.x));
+    }
+
     // ------------------------------------------------ conditions
 
     /// `IsConditionSatisfied` (target/source as guids;

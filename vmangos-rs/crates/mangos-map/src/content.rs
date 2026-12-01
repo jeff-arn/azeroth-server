@@ -3787,6 +3787,11 @@ const LUCIFRON_SPELL_SHADOW_SHOCK: u32 = 19_460;
 
 // ---- `boss_majordomo` (boss_majordomo_executus.cpp) ----
 const DOMO_POINT_RESPAWN: u32 = 1;
+/// `POINT_RESPAWN_O` (`boss_majordomo_executus.cpp:12`).
+const DOMO_POINT_RESPAWN_O: f32 = 2.91086;
+/// `SetOrientation(5.231960f)` (`boss_majordomo_executus.cpp:292`,
+/// `DomoEvent` case 15).
+const DOMO_EVENT_15_O: f32 = 5.23196;
 const DOMO_POINT_SUMMON1: u32 = 2;
 const DOMO_POINT_SUMMON2: u32 = 3;
 const DOMO_POINT_SUMMON3: u32 = 4;
@@ -32884,9 +32889,11 @@ impl Map {
         // instance maps the third theft SPECIAL -> IN_PROGRESS, cpp
         // 1698-1700); `WarnThief` / `AttackThief`
         // (boss_plugger_spazzringAI, cpp 1578-1594, called at cpp
-        // 1701-1704) need the unported plugger AI: yell ids 5053/5054/5055
-        // + 5060/5267, `SetFacingToObject`, `SetFactionTemporary(54)` and
-        // `AttackStart` (unresolved, NEEDS-MAP-HELPER for facing/faction).
+        // 1701-1704) keep yell ids 5053/5054/5055 + 5060/5267 and
+        // `SetFactionTemporary(54)` unported — NEEDS-MAP-HELPER for
+        // the yell/faction half. Their turns ported at
+        // `plugger_warn_thief` / `plugger_attack_thief`; the
+        // `AttackStart` below is the unresolved motion half (S-41G).
         self.instance_set_data(BRD_TYPE_PLUGGER, BRD_SPECIAL);
         if self.instance_get_data(BRD_TYPE_PLUGGER) == Some(IN_PROGRESS) {
             // `pPluggerAI->AttackThief(pPlayer)` (cpp 1702).
@@ -39346,8 +39353,10 @@ impl Map {
                     _ => false,
                 };
                 if near {
-                    // NEEDS-MAP-HELPER: `MoveIdle`, `SetFacingToObject`
-                    // both ways (cpp 779-781): no facing helper.
+                    // NEEDS-MAP-HELPER: `MoveIdle` (cpp 779-781, S-41G).
+                    // Fork `SetFacingToObject` both ways (cpp 779-781).
+                    self.set_facing_to_object(guid, rocknot);
+                    self.set_facing_to_object(rocknot, guid);
                     self.do_script_text(NAGMARA_SAY_1, guid, None, -1);
                     if let Some(s) = self.mistress_nagmara_state_mut(guid) {
                         s.phase = 2;
@@ -39377,8 +39386,9 @@ impl Map {
                 }
             }
             4 => {
-                // NEEDS-MAP-HELPER: `SetFacingToObject` both ways
-                // (cpp 803-804): no facing helper.
+                // Fork `SetFacingToObject` both ways (cpp 803-804).
+                self.set_facing_to_object(guid, rocknot);
+                self.set_facing_to_object(rocknot, guid);
                 if let Some(s) = self.mistress_nagmara_state_mut(guid) {
                     s.phase_timer_ms = 4000;
                     s.phase = 5;
@@ -39655,8 +39665,8 @@ impl Map {
     fn plugger_warn_thief(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         let yell = PLUGGER_RANDOM_YELLS[self.rng.urand(0, 2) as usize];
         self.do_script_text(yell, guid, None, -1);
-        // NEEDS-MAP-HELPER: `SetFacingToObject(pPlayer)` (cpp 1581).
-        let _ = player;
+        // Fork `SetFacingToObject(pPlayer)` (cpp 1581).
+        self.set_facing_to_object(guid, player);
     }
 
     /// `AttackThief` (cpp 1585-1594): external entry; transcribed as
@@ -39672,8 +39682,9 @@ impl Map {
             PLUGGER_YELL_AGGRO_2
         };
         self.do_script_text(yell, guid, None, -1);
-        // NEEDS-MAP-HELPER: `SetFacingToObject(pPlayer)` (cpp 1590).
-        // `SetFactionTemporary(FACTION_DARK_IRON,
+        // Fork `SetFacingToObject(pPlayer)` (cpp 1590).
+        self.set_facing_to_object(guid, player);
+        // NEEDS-MAP-HELPER: `SetFactionTemporary(FACTION_DARK_IRON,
         // TEMPFACTION_RESTORE_RESPAWN)` (cpp 1591): no
         // temporary-faction helper; the sticky write is the
         // reachable part (restore semantics unresolved).
@@ -44914,8 +44925,10 @@ impl Map {
                     GEDDON_SPELL_LIVINGBOMB,
                     CastTarget::Unit(target),
                 ) {
-                    // NEEDS-MAP-HELPER: `SetInFront(pTarget)` /
-                    // `SetTargetGuid(pTarget)` facing override (cpp 112-113).
+                    // Fork `SetInFront(pTarget)` (cpp 112-113).
+                    self.set_facing_to_object(guid, target);
+                    // NEEDS-MAP-HELPER: `SetTargetGuid(pTarget)`
+                    // facing override (cpp 112-113).
                     let next = self.rng.urand(12_000, 15_000);
                     if let Some(s) = self.geddon_state_mut(guid) {
                         s.living_bomb_timer_ms = next;
@@ -44941,9 +44954,10 @@ impl Map {
         };
         if restore_due {
             if let Some(target) = self.unit_victim(guid) {
-                // NEEDS-MAP-HELPER: `SetInFront(pTarget)` /
-                // `SetTargetGuid(pTarget)` facing override (cpp 129-130).
-                let _ = target;
+                // Fork `SetInFront(pTarget)` (cpp 129-130).
+                self.set_facing_to_object(guid, target);
+                // NEEDS-MAP-HELPER: `SetTargetGuid(pTarget)` visual
+                // override (cpp 129-130).
                 if let Some(s) = self.geddon_state_mut(guid) {
                     s.restore_target_timer_ms = 0;
                 }
@@ -46125,8 +46139,14 @@ impl Map {
     fn majordomo_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
         match point_id {
             DOMO_POINT_RESPAWN | 15 => {
-                // NEEDS-MAP-HELPER: `SetOrientation(POINT_RESPAWN_O)`
-                // (cpp 253) / `SetOrientation(5.231960f)` (cpp 292).
+                // Fork `SetOrientation` (cpp 253 / cpp 292): the
+                // respawn point faces `POINT_RESPAWN_O`, `DomoEvent`
+                // case 15 faces 5.231960.
+                if point_id == DOMO_POINT_RESPAWN {
+                    self.set_orientation(guid, DOMO_POINT_RESPAWN_O);
+                } else {
+                    self.set_orientation(guid, DOMO_EVENT_15_O);
+                }
             }
             DOMO_POINT_SUMMON1 => {
                 // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear()` (cpp 260).
@@ -46200,9 +46220,8 @@ impl Map {
                     DOMO_TEMPSUMMON_DEAD_DESPAWN,
                     despawn_ms,
                 ) {
-                    // NEEDS-MAP-HELPER: `SetFacingToObject(pRagnaros)`
-                    // (cpp 303).
-                    let _ = ragnaros;
+                    // Fork `SetFacingToObject(pRagnaros)` (cpp 303).
+                    self.set_facing_to_object(guid, ragnaros);
                 }
             }
             36 => {
@@ -47020,9 +47039,9 @@ impl Map {
         if restore != 0 {
             if restore <= diff_ms {
                 if let Some(target) = self.unit_victim(guid) {
-                    // NEEDS-MAP-HELPER: `SetTargetGuid` + `SetFacingToObject`
-                    // (cpp 366-367).
-                    let _ = target;
+                    // Fork `SetFacingToObject` (cpp 366-367).
+                    self.set_facing_to_object(guid, target);
+                    // NEEDS-MAP-HELPER: `SetTargetGuid` (cpp 366-367).
                 }
                 if let Some(s) = self.ragnaros_state_mut(guid) {
                     s.restore_target_timer_ms = 0;
@@ -47160,7 +47179,9 @@ impl Map {
                         RAGNAROS_SPELL_MIGHT_OF_RAGNAROS,
                         CastTarget::Unit(target),
                     ) {
-                        // NEEDS-MAP-HELPER: `SetInFront` + `SetTargetGuid`
+                        // Fork `SetInFront` (cpp 430-431).
+                        self.set_facing_to_object(guid, target);
+                        // NEEDS-MAP-HELPER: `SetTargetGuid`
                         // (cpp 430-431).
                         let next = self.rng.urand(9_000, 14_000);
                         if let Some(s) = self.ragnaros_state_mut(guid) {
@@ -52451,9 +52472,10 @@ impl Map {
             }
         };
         if restore_due {
-            // NEEDS-MAP-HELPER: `SetInFront` + `SetTargetGuid`
-            // restore onto the victim (no facing/target helper
-            // beyond `bot_set_target`).
+            // Fork `SetInFront` restore onto the victim.
+            self.set_facing_to_object(guid, victim);
+            // NEEDS-MAP-HELPER: `SetTargetGuid` restore onto the
+            // victim (no target helper beyond `bot_set_target`).
             self.bot_set_target(guid, victim);
         }
         // Impale (paused while locust swarm aura / non-melee
@@ -52481,8 +52503,11 @@ impl Map {
                     if let Some(s) = self.anubrekhan_state_mut(guid) {
                         s.impale_timer_ms = next;
                         s.restore_target_timer_ms = 1000;
-                        // NEEDS-MAP-HELPER: `SetInFront` +
-                        // `SetTargetGuid` onto the impale target.
+                        // Fork `SetInFront` onto the impale target
+                        // (here the victim).
+                        self.set_facing_to_object(guid, victim);
+                        // NEEDS-MAP-HELPER: `SetTargetGuid` onto the
+                        // impale target.
                     }
                 }
             }
@@ -53834,11 +53859,11 @@ impl Map {
             }
         }
         for z in chow {
-            // NEEDS-MAP-HELPER: fork `SetFacingToObject`s the
-            // zombie, `DealDamage`s it dead (kill credit/loot
-            // path), then heals gluth by `five_percent` (clamped
-            // to max internally).
-            let _ = z;
+            // Fork `SetFacingToObject` (boss_gluth.cpp:273).
+            self.set_facing_to_object(guid, z);
+            // NEEDS-MAP-HELPER: fork `DealDamage`s the zombie
+            // dead (kill credit/loot path), then heals gluth by
+            // `five_percent` (clamped to max internally).
         }
         if five > 0 {
             let cur = self.unit_value_u32(guid, offsets::UNIT_FIELD_HEALTH);
@@ -57915,7 +57940,9 @@ impl Map {
                 })
                 .unwrap_or(ObjectGuid::EMPTY);
             if t != prev {
-                // NEEDS-MAP-HELPER: `SetInFront` + `SetTargetGuid`.
+                // Fork `SetInFront`.
+                self.set_facing_to_object(guid, t);
+                // NEEDS-MAP-HELPER: `SetTargetGuid`.
                 self.bot_set_target(guid, t);
                 if let Some(s) = self.patchwerk_state_mut(guid) {
                     s.previous_target = t;
@@ -58221,13 +58248,13 @@ impl Map {
     }
 
     fn razuvious_update_rp(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: every arm below needs facing/emote
-        // helpers: `SetFacingToObject`,
-        // `HandleEmote(EXCLAMATION/TALK/SALUTE/STAND/READY1H)`
-        // numeric ids, the understudy cross-AI latch
+        // NEEDS-MAP-HELPER (S-41B remainder): every arm below still
+        // needs emote helpers
+        // (`HandleEmote(EXCLAMATION/TALK/SALUTE/STAND/READY1H)`
+        // numeric ids) and the understudy cross-AI latch
         // (`attack_timer_ms`/`run_attack` via the matching
-        // `DkUnderstudy` accessor — readable), and the
-        // 16211-anchor creature search (cpp 244-301).
+        // `DkUnderstudy` accessor — readable). Facing turns ported
+        // (boss_razuvious.cpp:253-294).
         let fire = |pending: bool, timer: u32| pending && timer <= diff_ms;
         let buddy = self.razuvious_rp_buddy(guid);
         // TURN_TO_TRAINEE.
@@ -58246,9 +58273,14 @@ impl Map {
             if let Some(s) = self.razuvious_state_mut(guid) {
                 s.rp_turn_to_trainee_pending = false;
             }
-            let _ = buddy;
+            // Fork `SetFacingToObject(b)` (boss_razuvious.cpp:253-256).
+            if let Some(b) = buddy {
+                self.set_facing_to_object(guid, b);
+            }
         }
-        // Decrement pending RP timers.
+        // Decrement pending RP timers. Facing fires below, outside
+        // the state borrow (`set_facing_to_object` takes `&mut self`).
+        let (mut face_buddy_turn, mut face_buddy_turn_back) = (false, false);
         if let Some(s) = self.razuvious_state_mut(guid) {
             for (p, t) in [
                 (
@@ -58274,9 +58306,11 @@ impl Map {
             }
             // ADD_TURN latches the buddy understudy out of its
             // attack emote (cpp 261-270); ADD_ATTACK restores it
-            // (cpp 289-299).
+            // (cpp 289-299). Facing fires below, outside the
+            // state borrow.
             if s.rp_add_turn_pending && s.rp_add_turn_timer_ms == 0 {
                 s.rp_add_turn_pending = false;
+                face_buddy_turn = true;
             }
             if s.rp_emote_shout_pending && s.rp_emote_shout_timer_ms == 0 {
                 s.rp_emote_shout_pending = false;
@@ -58289,15 +58323,32 @@ impl Map {
             }
             if s.rp_add_turn_back_pending && s.rp_add_turn_back_timer_ms == 0 {
                 s.rp_add_turn_back_pending = false;
+                face_buddy_turn_back = true;
             }
             if s.rp_add_attack_pending && s.rp_add_attack_timer_ms == 0 {
                 s.rp_add_attack_pending = false;
             }
         }
+        // Fork `b->SetFacingToObject(m_creature)`
+        // (boss_razuvious.cpp:260-270).
+        if face_buddy_turn {
+            if let Some(b) = buddy {
+                self.set_facing_to_object(b, guid);
+            }
+        }
+        // Fork `b->SetFacingToObject(16211-anchor)`
+        // (boss_razuvious.cpp:280-288).
+        if face_buddy_turn_back {
+            if let Some(b) = buddy {
+                if let Some(other) = self.nearest_creature_with_entry(b, 16_211, 5.0) {
+                    self.set_facing_to_object(b, other);
+                }
+            }
+        }
         // The buddy latch itself (`attack_timer_ms` /
         // `run_attack` on the buddy's `DkUnderstudy` state via
-        // its AI accessor) is readable; the facing/emote half
-        // of each arm is NEEDS-MAP-HELPER as noted above.
+        // its AI accessor) is readable; the emote half of each
+        // arm stays NEEDS-MAP-HELPER as noted above.
         let _ = buddy;
     }
 
@@ -58557,7 +58608,8 @@ impl Map {
         if let Some(s) = self.sapphiron_state_mut(guid) {
             s.icebolt_targets.push(target);
         }
-        // NEEDS-MAP-HELPER: `SetFacingToObject` on the target.
+        // Fork `SetFacingToObject` on the target.
+        self.set_facing_to_object(guid, target);
         self.do_cast_spell_if_can(guid, SAPP_SPELL_ICEBOLT, CastTarget::Unit(target));
         self.sapphiron_reschedule_icebolt(guid);
     }
@@ -67632,8 +67684,8 @@ impl Map {
         if known.contains(&victim) || me_y < 360.0 {
             return;
         }
-        // NEEDS-MAP-HELPER: `SetFacingToObject(m_creature)` on the guard
-        // (cpp 213); no facing helper on `Map`.
+        // Fork `SetFacingToObject(m_creature)` on the guard (cpp 213).
+        self.set_facing_to_object(victim, guid);
         self.handle_emote_command(victim, WINDSOR_EMOTE_ONESHOT_SALUTE);
         let text = match self.rng.urand(0, 7) {
             0 => 8167,
@@ -67726,8 +67778,8 @@ impl Map {
                 continue;
             }
             if let Some(guard) = self.windsor_guard(guid, i) {
-                // NEEDS-MAP-HELPER: `SetFacingTo(WindsorEventMove[i+7].o)`
-                // (cpp 253); no facing helper on `Map`.
+                // Fork `SetFacingTo(WindsorEventMove[i+7].o)` (cpp 253).
+                self.set_orientation(guard, WINDSOR_EVENT_MOVE[i + 7].3);
                 self.unit_set_byte(guard, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_KNEEL);
                 if let Some(s) = self.windsor_state_mut(guid) {
                     s.guard_need[i] = false;
@@ -67806,8 +67858,8 @@ impl Map {
                     self.nearest_creature_with_entry(guid, WINDSOR_NPC_MERCUTIO, 10.0)
                 {
                     self.set_walk(mercutio, false);
-                    // NEEDS-MAP-HELPER: `SetFacingToObject(pMercutio)`
-                    // (cpp 293); no facing helper.
+                    // Fork `SetFacingToObject(pMercutio)` (cpp 293).
+                    self.set_facing_to_object(guid, mercutio);
                 }
             }
         }
@@ -67867,8 +67919,8 @@ impl Map {
                         .windsor_state_mut(guid)
                         .is_some_and(|s| s.quest_accepted);
                     if let Some(player) = self.windsor_state_mut(guid).and_then(|s| s.player_guid) {
-                        // NEEDS-MAP-HELPER: `SetFacingToObject(pPlayer)`
-                        // (cpp 328); no facing helper.
+                        // Fork `SetFacingToObject(pPlayer)` (cpp 328).
+                        self.set_facing_to_object(guid, player);
                         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
                         let _ = self.object_set_field(
                             guid,
@@ -67919,7 +67971,8 @@ impl Map {
                 self.do_script_text(WINDSOR_SAY_WINDSOR3, guid, None, -1);
             }
             1 => {
-                // NEEDS-MAP-HELPER: `SetFacingTo(0.659f)` (cpp 354).
+                // Fork `SetFacingTo(0.659f)` (cpp 354).
+                self.set_orientation(guid, 0.659);
                 if let Some(s) = self.windsor_state_mut(guid) {
                     s.timer_ms = 5000;
                 }
@@ -68056,9 +68109,10 @@ impl Map {
                 if let Some(general) =
                     self.nearest_creature_with_entry(guid, WINDSOR_NPC_MARCUS_JONATHAN, 150.0)
                 {
-                    // NEEDS-MAP-HELPER: `SetFacingToObject(pGuard[0])`
-                    // (cpp 425).
-                    let _ = general;
+                    // Fork `SetFacingToObject(pGuard[0])` (cpp 425).
+                    if let Some(guard) = self.windsor_guard(guid, 0) {
+                        self.set_facing_to_object(general, guard);
+                    }
                     self.do_script_text(WINDSOR_SAY_MARCUS5, general, None, -1);
                 }
             }
@@ -68074,9 +68128,10 @@ impl Map {
                 if let Some(general) =
                     self.nearest_creature_with_entry(guid, WINDSOR_NPC_MARCUS_JONATHAN, 150.0)
                 {
-                    // NEEDS-MAP-HELPER: `SetFacingToObject(pGuard[3])`
-                    // (cpp 443).
-                    let _ = general;
+                    // Fork `SetFacingToObject(pGuard[3])` (cpp 443).
+                    if let Some(guard) = self.windsor_guard(guid, 3) {
+                        self.set_facing_to_object(general, guard);
+                    }
                     self.do_script_text(WINDSOR_SAY_MARCUS6, general, None, -1);
                 }
             }
@@ -68092,8 +68147,8 @@ impl Map {
                 if let Some(general) =
                     self.nearest_creature_with_entry(guid, WINDSOR_NPC_MARCUS_JONATHAN, 150.0)
                 {
-                    // NEEDS-MAP-HELPER: `SetFacingToObject(m_creature)`
-                    // (cpp 460).
+                    // Fork `SetFacingToObject(m_creature)` (cpp 460).
+                    self.set_facing_to_object(general, guid);
                     self.do_script_text(WINDSOR_SAY_MARCUS7, general, None, -1);
                 }
                 if let Some(s) = self.windsor_state_mut(guid) {
@@ -68146,9 +68201,10 @@ impl Map {
                     self.nearest_creature_with_entry(guid, WINDSOR_NPC_MARCUS_JONATHAN, 150.0)
                 {
                     self.unit_set_byte(general, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_KNEEL);
-                    // NEEDS-MAP-HELPER: `SetFacingTo(WindsorEventMove[13].o)`
-                    // (cpp 490) and `SetFacingToObject(General)` on Windsor
-                    // (cpp 491).
+                    // Fork `SetFacingTo(WindsorEventMove[13].o)` (cpp 490)
+                    // and `SetFacingToObject(General)` on Windsor (cpp 491).
+                    self.set_orientation(general, WINDSOR_EVENT_MOVE[13].3);
+                    self.set_facing_to_object(guid, general);
                     self.do_script_text(WINDSOR_SAY_WINDSOR9, guid, None, -1);
                 }
                 if let Some(s) = self.windsor_state_mut(guid) {
@@ -68157,8 +68213,8 @@ impl Map {
             }
             24 => {
                 if let Some(guard) = self.windsor_guard(guid, 0) {
-                    // NEEDS-MAP-HELPER: `SetFacingToObject(pGuard)` (cpp 498).
-                    let _ = guard;
+                    // Fork `SetFacingToObject(pGuard)` (cpp 498).
+                    self.set_facing_to_object(guid, guard);
                 }
                 self.do_script_text(WINDSOR_SAY_WINDSOR10, guid, None, -1);
                 if let Some(s) = self.windsor_state_mut(guid) {
@@ -68254,10 +68310,11 @@ impl Map {
                 }
             }
             53 => {
-                if let Some(_onyxia) =
+                if let Some(onyxia) =
                     self.nearest_creature_with_entry(guid, WINDSOR_NPC_KATRANA_PRESTOR, 150.0)
                 {
-                    // NEEDS-MAP-HELPER: `SetFacingToObject(Onyxia)` (cpp 542).
+                    // Fork `SetFacingToObject(Onyxia)` (cpp 542).
+                    self.set_facing_to_object(guid, onyxia);
                     self.do_script_text(WINDSOR_SAY_WINDSOR14, guid, None, -1);
                 }
                 if let Some(s) = self.windsor_state_mut(guid) {
@@ -70253,9 +70310,24 @@ impl Map {
         if !self.windsor_state_mut(guid).is_some_and(|s| s.phase_finale) {
             return;
         }
-        // NEEDS-MAP-HELPER: `GetRespawnCoord` + `SetFacingTo` on
-        // Bolvar/Anduin/Onyxia, `SetEntry(1749)` + `UpdateEntry` morph on
-        // Onyxia (cpp 140-159); no respawn-coord / entry-morph helpers.
+        // Fork `GetRespawnCoord` + `SetFacingTo(O)` on
+        // Bolvar/Anduin/Onyxia (cpp 140-159): the respawn O is the
+        // spawn-home O (`home_position` mirrors the spawn row).
+        for entry in [
+            WINDSOR_NPC_BOLVAR_FORDRAGON,
+            WINDSOR_NPC_ANDUIN_WRYNN,
+            WINDSOR_NPC_KATRANA_PRESTOR,
+        ] {
+            if let Some(other) = self.nearest_creature_with_entry(guid, entry, 150.0) {
+                let o = self
+                    .creatures
+                    .get(&other)
+                    .map_or(0.0, |c| c.home_position.o);
+                self.set_orientation(other, o);
+            }
+        }
+        // NEEDS-MAP-HELPER: `SetEntry(1749)` + `UpdateEntry` morph on
+        // Onyxia (cpp 156-159); no entry-morph helpers.
         let expired = match self.windsor_state_mut(guid) {
             Some(s) => {
                 if s.final_timer_ms < diff_ms {
@@ -71585,9 +71657,10 @@ impl Map {
                 if let Some(pamela) =
                     self.nearest_creature_with_entry(guid, JOSEPH_NPC_PAMELA_REDPATH, 20.0)
                 {
-                    // NEEDS-MAP-HELPER: mutual `SetFacingToObject`
+                    // Fork mutual `SetFacingToObject`
                     // (eastern_plaguelands.cpp:1589-1590).
-                    let _ = pamela;
+                    self.set_facing_to_object(guid, pamela);
+                    self.set_facing_to_object(pamela, guid);
                 }
                 if let Some(s) = self.joseph_redpath_state_mut(guid) {
                     s.event_timer_ms = 2000;
@@ -73433,8 +73506,8 @@ impl Map {
                 // threat-wipe helper on `Map`.
                 self.remove_auras_due_to_spell(guid, BURU_SPELL_GAIN_SPEED);
                 self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, 1.0);
-                // NEEDS-MAP-HELPER: `SetFacingToObject(victim)` (cpp 217);
-                // no facing writer on `Map`.
+                // Fork `SetFacingToObject(victim)` (cpp 217).
+                self.set_facing_to_object(guid, victim);
                 if let Some(ai) = self.ai.get_mut(&guid) {
                     ai.melee_enabled = false;
                     ai.combat_movement = false;
@@ -78740,8 +78813,10 @@ impl Map {
             };
             if due {
                 if let Some(target) = self.select_attacking_target(guid, 1, 0, 0) {
-                    // NEEDS-MAP-HELPER: `SetInFront` + `SetTargetGuid`
-                    // (cpp 273-274).
+                    // Fork `SetInFront` (cpp 273).
+                    self.set_facing_to_object(guid, target);
+                    // NEEDS-MAP-HELPER: `SetTargetGuid`
+                    // (cpp 274).
                     if self.do_cast_spell_if_can(
                         guid,
                         OURO_SPELL_SANDBLAST,
@@ -78762,8 +78837,10 @@ impl Map {
                 .map_or(0, |s| s.restore_target_timer_ms);
             if restore != 0 {
                 if restore <= diff_ms {
-                    // NEEDS-MAP-HELPER: `SetInFront` + `SetTargetGuid` back to
-                    // the victim (cpp 292-293).
+                    // Fork `SetInFront` back to the victim (cpp 292).
+                    self.set_facing_to_object(guid, victim);
+                    // NEEDS-MAP-HELPER: `SetTargetGuid` back to the
+                    // victim (cpp 293).
                     if let Some(s) = self.ouro_state_mut(guid) {
                         s.restore_target_timer_ms = 0;
                     }
@@ -79414,7 +79491,7 @@ impl Map {
     /// `boss_viscidusAI::UpdateAI` (cpp 439-542).
     #[allow(clippy::too_many_lines)]
     fn viscidus_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        let Some(_victim) = self.script_combat_drive(guid, true) else {
+        let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
         self.viscidus_hacky_scale_update(guid);
@@ -79465,8 +79542,10 @@ impl Map {
             .map_or(0, |s| s.restore_target_timer_ms);
         if restore != 0 {
             if restore <= diff_ms {
-                // NEEDS-MAP-HELPER: `SetInFront` + `SetTargetGuid` back to the
-                // victim (cpp 484-485).
+                // Fork `SetInFront` back to the victim (cpp 484).
+                self.set_facing_to_object(guid, victim);
+                // NEEDS-MAP-HELPER: `SetTargetGuid` back to the
+                // victim (cpp 485).
                 if let Some(s) = self.viscidus_state_mut(guid) {
                     s.restore_target_timer_ms = 0;
                 }
@@ -80832,7 +80911,11 @@ impl Map {
         // (cpp 364-366); drive approximation:
         let Some(victim) = self.unit_victim(guid) else {
             if reset_orientation {
-                // NEEDS-MAP-HELPER: `SetOrientation(defaultOrientation)`.
+                // Fork `SetOrientation(defaultOrientation)`
+                // (boss_cthun.cpp:305-314,366): the spawn O, i.e.
+                // the spawn-home O.
+                let o = self.creatures.get(&guid).map_or(0.0, |c| c.home_position.o);
+                self.set_orientation(guid, o);
             }
             return false;
         };
@@ -83755,11 +83838,12 @@ impl Map {
     #[allow(clippy::unused_self)]
     fn mizzle_the_crafty_spell_hit_target(
         &mut self,
-        _guid: ObjectGuid,
+        guid: ObjectGuid,
         _target: ObjectGuid,
         _spell_id: u32,
     ) {
-        // NEEDS-MAP-HELPER: `SetOrientation(3.170f)` (cpp 859).
+        // Fork `SetOrientation(3.170f)` (cpp 859).
+        self.set_orientation(guid, 3.170);
     }
 
     /// `npc_knot_thimblejackAI::Reset` (cpp 895): empty in the fork.
@@ -84618,7 +84702,8 @@ impl Map {
         match point_id {
             0 => {
                 self.creature_move_idle(guid);
-                // NEEDS-MAP-HELPER: `SetFacingTo(6.13f)` (cpp 1793).
+                // Fork `SetFacingTo(6.13f)` (cpp 1793).
+                self.set_orientation(guid, 6.13);
                 let _ = self.do_cast_spell_if_can(
                     guid,
                     ALZZIN_SPELL_DARK_CHANNELING,
@@ -86347,7 +86432,8 @@ impl Map {
         }
         match point_id {
             ONY_DEPART_FLIGHT => {
-                // NEEDS-MAP-HELPER: `SetOrientation(0.0f)` (cpp 671).
+                // Fork `SetOrientation(0.0f)` (cpp 671).
+                self.set_orientation(guid, 0.0);
                 if let Some(s) = self.onyxia_state_mut(guid) {
                     s.trans_timer_ms = 1000;
                     s.trans_count = 1;
@@ -86357,7 +86443,8 @@ impl Map {
                 self.handle_emote_command(guid, ONY_EMOTE_LIFTOFF);
             }
             ONY_LANDING_FLIGHT => {
-                // NEEDS-MAP-HELPER: `SetOrientation(0.0f)` (cpp 679).
+                // Fork `SetOrientation(0.0f)` (cpp 679).
+                self.set_orientation(guid, 0.0);
                 if let Some(s) = self.onyxia_state_mut(guid) {
                     s.trans_timer_ms = 1000;
                     s.trans_count = 3;
@@ -86649,8 +86736,15 @@ impl Map {
             self.do_script_text(ONY_EMOTE_BREATH, guid, None, -1);
             // Triggered breath cast on the PRE-update row (cpp 516).
             self.do_cast_spell_if_can(guid, row.2, CastTarget::SelfCast);
-            // NEEDS-MAP-HELPER: `SetFacingTo(GetAngle(new x, y))` +
-            // `SetTargetGuid(ObjectGuid())` (cpp 519-520).
+            // Fork `SetFacingTo(GetAngle(new x, y))` (cpp 519): the
+            // angle to the new (deep-breath) point through the
+            // single orientation writer.
+            let deep_row = ONY_MOVE_DATA[(deep_point % 8) as usize];
+            if let Some(from) = self.object_position(guid) {
+                self.set_orientation(guid, (deep_row.4 - from.y).atan2(deep_row.3 - from.x));
+            }
+            // NEEDS-MAP-HELPER: `SetTargetGuid(ObjectGuid())`
+            // (cpp 520).
             if let Some(s) = self.onyxia_state_mut(guid) {
                 s.move_point = deep_point;
                 s.deep_breath_casting = true;
@@ -88142,12 +88236,13 @@ impl Map {
             .unwrap_or(LAZY_PEON_STATE_SLEEPING);
         // STATE_MOVING_TO_LUMBERPILE = 2 (cpp 45).
         if state == 2 {
-            if self
-                .nearest_gameobject_with_entry(guid, LAZY_PEON_GO_LUMBERPILE, 20.0)
-                .is_some()
+            if let Some(pile) =
+                self.nearest_gameobject_with_entry(guid, LAZY_PEON_GO_LUMBERPILE, 20.0)
             {
-                // NEEDS-MAP-HELPER: `SetFacingToObject` + `HandleEmoteState(
-                // EMOTE_WORKING)` (cpp 159-160).
+                // Fork `SetFacingToObject` (cpp 159).
+                self.set_facing_to_object(guid, pile);
+                // NEEDS-MAP-HELPER: `HandleEmoteState(EMOTE_WORKING)`
+                // (cpp 160).
             }
             if let Some(s) = self.lazy_peon_state_mut(guid) {
                 s.state = LAZY_PEON_STATE_WORKING;
@@ -97484,8 +97579,17 @@ impl Map {
 
     /// `npc_j_eevee_dreadsteedAI::MovementInform` (50-72).
     fn jeevee_dreadsteed_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // NEEDS-MAP-HELPER: fork `SetFacingTo(aJeeveeDreadsteedLocations
-        // [currentPoint].m_fO)` per arm; no facing helper found.
+        // Fork `SetFacingTo(aJeeveeDreadsteedLocations[currentPoint].m_fO)`
+        // per arm (npc_j_eevee.cpp:59-64); the Rust table carries the
+        // same `o` column.
+        if let Some(point) = self
+            .jeevee_dreadsteed_state_mut(guid)
+            .map(|s| s.current_point)
+        {
+            if let Some((_, _, _, o, _)) = Self::jeevee_dreadsteed_point(point) {
+                self.set_orientation(guid, o);
+            }
+        }
         match point_id {
             1..=3 => {
                 if let Some(s) = self.jeevee_dreadsteed_state_mut(guid) {
@@ -97606,7 +97710,22 @@ impl Map {
 
     /// `npc_j_eevee_scholomanceAI::MovementInform` (157-183).
     fn jeevee_scholomance_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // NEEDS-MAP-HELPER: fork `SetFacingTo(o)`; none found.
+        // Fork `SetFacingTo(aJeeveeScholomanceLocations[currentPoint].m_fO)`
+        // (npc_j_eevee.cpp:162): the Rust table is the fork table minus
+        // the spawn row, so fork row `currentPoint` is Rust row
+        // `currentPoint + 1` (row 14 has no Rust row; it repeats row
+        // 13's O, which the fallback covers).
+        if let Some(cp) = self
+            .jeevee_scholomance_state_mut(guid)
+            .map(|s| s.current_point)
+        {
+            let o = Self::jeevee_scholomance_point(cp.saturating_add(1))
+                .or_else(|| Self::jeevee_scholomance_point(cp))
+                .map(|(_, _, _, o, _)| o);
+            if let Some(o) = o {
+                self.set_orientation(guid, o);
+            }
+        }
         if let Some(s) = self.jeevee_scholomance_state_mut(guid) {
             s.waypoint_reached = true;
         }
@@ -100955,7 +101074,8 @@ impl Map {
 
     /// `npc_aqwar_saurfangAI::MovementInform` (1352-1388): gate-path advance.
     fn saurfang_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // NEEDS-MAP-HELPER: fork `SetFacingTo(4.101)`; none found.
+        // Fork `SetFacingTo(4.101)`.
+        self.set_orientation(guid, 4.101);
         let _ = point_id;
         if let Some(s) = self.saurfang_state_mut(guid) {
             s.move_point_reached = true;
@@ -101210,5 +101330,125 @@ impl Map {
             self.cancel_aura(guid, spell_id);
             self.cancel_aura(guid, GLEBE_SPELL_BUFF);
         }
+    }
+}
+
+#[cfg(test)]
+mod facing_windsor_tests {
+    //! S-41B live-gate observation: the Windsor escort turns to face
+    //! its targets (no DB; fixture stores only). Tick 1 faces the
+    //! literal `0.659f` (fork cpp 354); tick 23 faces General to
+    //! `WindsorEventMove[13].o` and Windsor to General (fork cpp
+    //! 490-491).
+
+    use std::sync::Arc;
+
+    use mangos_guid::ObjectGuid;
+    use mangos_movement::movement_info::Position;
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+
+    use crate::WorldRng;
+    use crate::map::{Map, MapConfig};
+    use crate::stores::WorldStores;
+
+    use super::WINDSOR_EVENT_MOVE;
+    use super::WINDSOR_NPC_MARCUS_JONATHAN;
+
+    /// Stand-in Windsor entry (the tick never reads it).
+    const WINDSOR_ENTRY: u32 = 11_001;
+
+    fn windsor_stores() -> WorldStores {
+        let mut stores = WorldStores::empty();
+        for (entry, script) in [
+            (WINDSOR_ENTRY, "npc_reginald_windsor"),
+            (WINDSOR_NPC_MARCUS_JONATHAN, ""),
+        ] {
+            stores.creature_templates = CreatureTemplates::from_entries_for_tests(
+                stores
+                    .creature_templates
+                    .iter()
+                    .map(|(_, info)| info.clone())
+                    .chain(std::iter::once(CreatureInfo {
+                        entry,
+                        display_id: [100, 0, 0, 0],
+                        display_probability: [100, 0, 0, 0],
+                        display_total_probability: 100,
+                        script_name: script.to_string(),
+                        ..Default::default()
+                    }))
+                    .collect(),
+            );
+        }
+        stores.display_addons =
+            DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+                display_id: 100,
+                ..Default::default()
+            }]);
+        stores
+    }
+
+    fn windsor_fixture() -> (Map, ObjectGuid) {
+        let stores = Arc::new(windsor_stores());
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(41),
+        );
+        let windsor = map
+            .summon_creature(
+                WINDSOR_ENTRY,
+                Position::new(0.0, 0.0, 0.0, 3.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("summon windsor");
+        map.ensure_ai(windsor);
+        assert!(map.windsor_state_mut(windsor).is_some());
+        (map, windsor)
+    }
+
+    fn arm_tick(map: &mut Map, guid: ObjectGuid, tick: u32) {
+        if let Some(s) = map.windsor_state_mut(guid) {
+            s.timer_ms = 0;
+            s.tick = tick;
+        }
+        map.windsor_update_tick(guid, 1);
+    }
+
+    #[test]
+    fn windsor_tick_1_faces_literal() {
+        let (mut map, windsor) = windsor_fixture();
+        arm_tick(&mut map, windsor, 1);
+        let o = map.unit_position(windsor).expect("positioned").o;
+        assert!((o - 0.659).abs() < 1e-6, "tick 1 faces 0.659, got {o}");
+    }
+
+    #[test]
+    fn windsor_tick_23_faces_general_and_windsor() {
+        let (mut map, windsor) = windsor_fixture();
+        let general = map
+            .summon_creature(
+                WINDSOR_NPC_MARCUS_JONATHAN,
+                Position::new(10.0, 0.0, 0.0, 0.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("summon general");
+        arm_tick(&mut map, windsor, 23);
+        let general_o = map.unit_position(general).expect("positioned").o;
+        assert!(
+            (general_o - WINDSOR_EVENT_MOVE[13].3).abs() < 1e-6,
+            "general faces EventMove[13].o, got {general_o}"
+        );
+        let windsor_o = map.unit_position(windsor).expect("positioned").o;
+        assert!(
+            windsor_o.abs() < 1e-6,
+            "windsor faces general (due east), got {windsor_o}"
+        );
     }
 }

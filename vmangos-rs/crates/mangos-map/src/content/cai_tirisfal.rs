@@ -382,8 +382,8 @@ impl Map {
                 ..Default::default()
             },
         );
-        // NEEDS-MAP-HELPER: `SetFacingToObject(pCaster)` (cpp 67): no
-        // facing helper on Map.
+        // Fork `SetFacingToObject(pCaster)` (cpp 67).
+        self.set_facing_to_object(guid, caster);
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
             guid,

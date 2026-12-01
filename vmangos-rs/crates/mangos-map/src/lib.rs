@@ -62,6 +62,9 @@ mod fishing_tests;
 mod visibility_tests;
 
 #[cfg(test)]
+mod facing_tests;
+
+#[cfg(test)]
 mod combo_tests;
 
 #[cfg(test)]

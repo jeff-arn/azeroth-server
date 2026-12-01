@@ -1635,8 +1635,8 @@ impl Map {
                 DREADSTEED_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
                 600_000,
             ) {
-                // `SetFacingToObject(me)` (cpp 376): no facing helper
-                // (NEEDS-MAP-HELPER).
+                // Fork `SetFacingToObject(me)` (cpp 376).
+                self.set_facing_to_object(crea, go);
                 self.set_walk(crea, false);
                 if let Some(c) = self.creatures.get_mut(&crea) {
                     c.home_position = Position::new(home.x, home.y, home.z, 0.0);
@@ -1668,8 +1668,8 @@ impl Map {
                 DREADSTEED_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
                 600_000,
             ) {
-                // `SetFacingToObject(me)` (cpp 391): no facing helper
-                // (NEEDS-MAP-HELPER).
+                // Fork `SetFacingToObject(me)` (cpp 391).
+                self.set_facing_to_object(crea, go);
                 self.set_walk(crea, false);
                 if let Some(c) = self.creatures.get_mut(&crea) {
                     c.home_position = Position::new(home.x, home.y, home.z, 0.0);
@@ -1714,8 +1714,8 @@ impl Map {
                                 DREADSTEED_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
                                 600_000,
                             ) {
-                                // `SetFacingToObject(me)` (cpp 423): no
-                                // facing helper (NEEDS-MAP-HELPER).
+                                // Fork `SetFacingToObject(me)` (cpp 423).
+                                self.set_facing_to_object(crea, go);
                                 x = base.x;
                                 y = base.y;
                                 if let Some(c) = self.creatures.get_mut(&crea) {

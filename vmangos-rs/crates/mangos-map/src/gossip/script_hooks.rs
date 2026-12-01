@@ -391,7 +391,9 @@ impl Map {
         if quest_id == QUEST_DEATH_FROM_BELOW {
             // Fork `MonsterYell`; numeric id transcribed via `do_script_text`.
             self.do_script_text(BREEN_YELL_1, npc, None, -1);
-            // UNMODELED: `pCreature->SetOrientation(2.67)` + `npc_escortAI::Start` + `SetEscortPaused(true)` escort (no escort framework on Map).
+            // Fork `pCreature->SetOrientation(2.67)`.
+            self.set_orientation(npc, 2.67);
+            // UNMODELED: `npc_escortAI::Start` + `SetEscortPaused(true)` escort (no escort framework on Map).
         }
     }
 
@@ -972,7 +974,8 @@ impl Map {
         if self.brd_get_data(BRD_TYPE_ROCKNOT) != Some(IN_PROGRESS) {
             self.brd_set_data(BRD_TYPE_ROCKNOT, IN_PROGRESS);
         }
-        // UNMODELED: `SetFacingToObject(pPlayer)` (no facing helper on Map).
+        // Fork `SetFacingToObject(pPlayer)`.
+        self.set_facing_to_object(npc, player);
         self.do_script_text(GQI_SAY_GOT_BEER, npc, None, -1);
         // UNMODELED: `npc_rocknotAI::m_uiEmoteTimer = 1500` (cheer/event AI timing lives outside this lane).
         self.brd_set_data(BRD_TYPE_ROCKNOT, BRD_SPECIAL);
@@ -2387,7 +2390,9 @@ impl Map {
         if quest_id != QUEST_FREEDOM_FOR_ALL_CREATURES {
             return;
         }
-        // UNMODELED: SetStandState(STAND) / SetFacingToObject(player) / RemoveFlag(IMMUNE_TO_NPC).
+        // Fork `SetFacingToObject(player)`.
+        self.set_facing_to_object(npc, player);
+        // UNMODELED: SetStandState(STAND) / RemoveFlag(IMMUNE_TO_NPC).
         self.do_script_text(SAY_KINDAL_BEGIN, npc, Some(player), -1);
         // UNMODELED: npc_kindal_moonweaverAI StartFollow(player, 231 FACTION_ESCORTEE_KINDAL, quest).
         // UNMODELED: npc_kindal_moonweaverAI BeginEvent() (cage GO state + sprite-darter wiring).
