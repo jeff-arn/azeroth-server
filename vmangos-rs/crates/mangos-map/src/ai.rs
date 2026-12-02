@@ -43,7 +43,7 @@ use mangos_entities::creature::SpawnRng;
 use mangos_spells::defines::proc_ex;
 
 use crate::map::Map;
-use crate::motion::CHASE_MOTION_TYPE;
+use crate::motion::{CHASE_MOTION_TYPE, HOME_MOTION_TYPE};
 use crate::spells::{CastOptions, CastOutcome, CastTarget};
 
 /// `CREATURE_FLAG_EXTRA_NO_AGGRO`.
@@ -149,8 +149,16 @@ pub(crate) struct CreatureAi {
     pub flee_until_ms: u32,
     pub flee_from: ObjectGuid,
     pub flee_next_ms: u32,
+    /// `UpdateLeashExtensionTime` write half (S-41G home-range
+    /// model): map-ms until which the leash stays extended.
+    /// The fork's 12 s `IsOutOfThreatArea` consumer is unmodeled
+    /// (named remainder at the extension call sites).
+    pub leash_extended_until_ms: u32,
     /// `SetInvincibilityHpThreshold`.
     pub invincibility_hp: u32,
+    /// `ScriptedAI::m_uiEvadeCheckCooldown` (ctor 2500): throttle
+    /// for `EnterEvadeIfOutOfCombatArea` (S-41G home-range model).
+    pub evade_check_cooldown_ms: u32,
     /// `SCRIPT_COMMAND_SET_REACT_STATE` override.
     pub react_override: Option<u8>,
     /// Hand-ported `CreatureAI` script state
@@ -828,7 +836,9 @@ impl CreatureAi {
             flee_until_ms: 0,
             flee_from: ObjectGuid::EMPTY,
             flee_next_ms: 0,
+            leash_extended_until_ms: 0,
             invincibility_hp: 0,
+            evade_check_cooldown_ms: 2500,
             react_override: None,
             script: None,
         }
@@ -1946,6 +1956,57 @@ impl Map {
         if !self.escort_on_evade(guid) {
             self.creature_move_home(guid);
         }
+    }
+
+    /// `Unit::DeleteThreatList` (`Unit.cpp:7542`,
+    /// `m_threatManager.clearReferences()`).
+    pub(crate) fn delete_threat_list(&mut self, guid: ObjectGuid) {
+        if let Some(ai) = self.ai.get_mut(&guid) {
+            ai.threat.clear_references();
+        }
+    }
+
+    /// `Creature::IsInEvadeMode` (`Creature.cpp:3090`) subset:
+    /// script evade flag + `HOME_MOTION_TYPE`. The pet-owner and
+    /// formation-leader arms have no counterpart here.
+    pub(crate) fn is_in_evade_mode(&self, guid: ObjectGuid) -> bool {
+        if self.ai.get(&guid).is_some_and(|ai| ai.evading) {
+            return true;
+        }
+        self.motion_type_of(guid) == HOME_MOTION_TYPE
+    }
+
+    /// `Creature::SetCombatStartPosition` (`Creature.cpp`): re-seat
+    /// the leash anchor at the current position (fork sets X/Y/Z
+    /// only; the combat-start timestamp is left alone).
+    pub(crate) fn creature_set_combat_start(&mut self, guid: ObjectGuid) {
+        let Some(pos) = self.unit_position(guid) else {
+            return;
+        };
+        if let Some(ai) = self.ai.get_mut(&guid) {
+            ai.combat_start = pos;
+        }
+    }
+
+    /// `Creature::UpdateLeashExtensionTime` (`Creature.cpp:2701`)
+    /// write half: extend the leash by the fork's 12 s window
+    /// (`IsOutOfThreatArea`, `Creature.cpp:2681`). The consumer is
+    /// unmodeled (named remainder at the call sites); the store
+    /// matches the fork write exactly.
+    pub(crate) fn update_leash_extension_time(&mut self, guid: ObjectGuid) {
+        let until = self.now_ms.saturating_add(12_000);
+        if let Some(ai) = self.ai.get_mut(&guid) {
+            ai.leash_extended_until_ms = until;
+        }
+    }
+
+    /// Leash-extension read half for the future `IsOutOfThreatArea`
+    /// consumer. No in-tree reader yet (named remainder).
+    #[allow(dead_code)]
+    pub(crate) fn leash_extension_active(&self, guid: ObjectGuid) -> bool {
+        self.ai.get(&guid).is_some_and(|ai| {
+            ai.leash_extended_until_ms != 0 && self.now_ms < ai.leash_extended_until_ms
+        })
     }
 
     /// Out-of-combat creature regen (`RegenerateAll`:

@@ -2939,10 +2939,13 @@ impl Map {
                             .collect();
                         for farmer in farmers {
                             state.farmers.push(farmer);
-                            // NEEDS-MAP-HELPER: `GetContactPoint` offset
-                            // (cpp 83); keg position used directly.
-                            if let Some((_, keg_pos)) = self.rug_nearest_keg(go) {
-                                self.creature_move_point(farmer, 1, keg_pos, 0, 0.0, keg_pos.o);
+                            // `GetContactPoint(keg, CONTACT_DISTANCE)`
+                            // (cpp 83).
+                            if let Some((keg, _)) = self.rug_nearest_keg(go)
+                                && let Some(dest) =
+                                    self.contact_point(farmer, keg, CONTACT_DISTANCE)
+                            {
+                                self.creature_move_point(farmer, 1, dest, 0, 0.0, dest.o);
                             }
                         }
                     }

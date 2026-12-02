@@ -21,7 +21,7 @@ use mangos_movement::movement_info::{MovementFlags, Position};
 use mangos_protocol::update_field_table::offsets;
 
 use crate::map::Map;
-use crate::pets::{REACT_AGGRESSIVE, REACT_PASSIVE};
+use crate::pets::{PET_FOLLOW_ANGLE, PET_FOLLOW_DIST, REACT_AGGRESSIVE, REACT_PASSIVE};
 use crate::scripts::MonsterSayKind;
 use crate::spells::{CastOptions, CastOutcome, CastTarget};
 
@@ -3098,8 +3098,15 @@ const VAEL_SAY_LINE_1: i32 = 9886;
 pub(crate) const BWL_SPECIAL: u32 = 4;
 // ---- `boss_broodlord` (`boss_broodlord_lashlayer.cpp`) ----
 const BROODLORD_SAY_AGGRO: i32 = 9967;
-// `SAY_LEASH` (9968) intentionally has no const: the leash branch is a
-// NEEDS-MAP-HELPER (see `broodlord_update`), so no method reads it.
+const BROODLORD_SAY_LEASH: i32 = 9968;
+/// `EnterEvadeIfOutOfCombatArea` file-local entries
+/// (`ScriptedAI.cpp:182-189`).
+const COMBAT_AREA_NPC_BROODLORD: u32 = 12_017;
+const COMBAT_AREA_NPC_VISCIDUS: u32 = 15_299;
+const COMBAT_AREA_NPC_SYLVANAS: u32 = 10_181;
+const COMBAT_AREA_NPC_VARIMATHRAS: u32 = 2425;
+/// `CONTACT_DISTANCE` (`ObjectDefines.h:23`).
+const CONTACT_DISTANCE: f32 = 0.5;
 const BROODLORD_SPELL_CLEAVE: u32 = 15_284;
 const BROODLORD_SPELL_KNOCK_AWAY: u32 = 18_670;
 const BROODLORD_SPELL_BLAST_WAVE: u32 = 23_331;
@@ -5354,7 +5361,7 @@ const KT_SAY_SUMMON_MINIONS: i32 = 12_999;
 // `do_cast_spell_if_can` (self-aura upkeep as `apply_aura_by_id`);
 // the integrator threads the triggered flag. Fork
 // `HandleEvadeOutOfHome` failure arms map to
-// `should_leash_evade` + `enter_evade_mode`. `DoResetThreat`
+// `naxx_handle_evade_out_of_home` (S-41G home-range model). `DoResetThreat`
 // maps to `Map::do_reset_threat`. `AttackStart`
 // overrides map to `<snake>_attack_start` helpers
 // (NO-DISPATCHER-YET). `EnterCombat` override maps to
@@ -6540,6 +6547,9 @@ pub(crate) struct SapphironAi {
     icebolt_targets: Vec<ObjectGuid>,
     wing_buffet_creature: ObjectGuid,
     force_target_update_timer_ms: u32,
+    /// `m_TargetNotReachableTimer` (`boss_sapphiron.cpp:301-311`,
+    /// S-41G): ground-phase chase-reachability accumulator.
+    unreachable_timer_ms: u32,
     phase: u8,
 }
 
@@ -6567,6 +6577,7 @@ impl SapphironAi {
             icebolt_targets: Vec::new(),
             wing_buffet_creature: ObjectGuid::EMPTY,
             force_target_update_timer_ms: 0,
+            unreachable_timer_ms: 0,
             phase: 0,
         }
     }
@@ -14000,6 +14011,16 @@ const KORRAK_SAY_SPAWN: i32 = 9038;
 
 // ---- battleground_alterac.cpp WarRider spells (line 3559-3561) + insult say? ----
 
+/// War-rider patrol homes (`battleground_alterac.cpp:3627-3636`).
+const WARRIDER_NPC_GUSE: u32 = 14_943;
+const WARRIDER_NPC_MULVERICK: u32 = 14_945;
+const WARRIDER_NPC_JEZTOR: u32 = 14_944;
+const WARRIDER_NPC_SLIDORE: u32 = 14_946;
+const WARRIDER_NPC_ICHMAN: u32 = 14_947;
+const WARRIDER_NPC_VIPORE: u32 = 14_948;
+const WARRIDER_HOME_HORDE: (f32, f32, f32) = (618.4, -87.97, 85.77);
+const WARRIDER_HOME_ALLIANCE: (f32, f32, f32) = (-1311.53, -355.28, 130.93);
+
 const WARRIDER_SPELL_FIREBALL: u32 = 22_088;
 const WARRIDER_SPELL_FIREBALL_VOLLEY: u32 = 15_285;
 const WARRIDER_SPELL_STUN_BOMB: u32 = 21_188;
@@ -14176,6 +14197,15 @@ const TRIAGE_SAY_DOC3: i32 = 8361;
 // Dropped (bind entry NOTE-4, value kept): TRIAGE_DOCTOR_ALLIANCE 12939.
 const TRIAGE_SPELL_TRIAGE: u32 = 20_804;
 const TRIAGE_TEMPSUMMON_TIMED_OR_CORPSE: u32 = 2;
+/// `UNIT_FLAG_NOT_SELECTABLE` / `UNIT_FLAG_IN_COMBAT`
+/// (`UnitDefines.h:560/566`); `UNIT_STAND_STATE_DEAD`
+/// (`UnitDefines.h:109`).
+const TRIAGE_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
+const TRIAGE_UNIT_FLAG_IN_COMBAT: u32 = 0x0008_0000;
+const TRIAGE_STAND_STATE_DEAD: u8 = 7;
+/// Triage run-to points (`npcs_special.cpp:154-170`).
+const TRIAGE_H_RUNTO: (f32, f32, f32) = (-1016.44, -3508.48, 62.96);
+const TRIAGE_A_RUNTO: (f32, f32, f32) = (-3742.96, -4531.52, 11.91);
 
 // ---- npcs_special.cpp tonk enum (lines 515-516, 566) ----
 
@@ -14350,6 +14380,9 @@ const WE_EVENT_CH_ATTACK: u32 = 59;
 const WE_EVENT_FINALBATTLE: u32 = 61;
 const WE_SPELL_SF_VENGEANCE: u32 = 26_331;
 const WE_NPC_SAURFANG: u32 = 14_720;
+/// Saurfang wave-incoming home
+/// (`world_event_wareffort.cpp:824`).
+const WE_SAURFANG_WAVE_HOME: (f32, f32, f32) = (-6985.67, 956.06, 10.21);
 const WE_BCT_SAURFANG_SPEECH1: i32 = 11_620;
 const WE_BCT_SAURFANG_SPEECH2: i32 = 11_621;
 const WE_BCT_SAURFANG_SPEECH3: i32 = 11_622;
@@ -14758,10 +14791,11 @@ impl AvMinesAi {
 // ===== state structs: custom + dragons + invaders + jeevee =====
 
 /// `npc_training_dummyAI` state (`custom_creatures.cpp` 1079-1090).
-/// `attackers` timestamps need a wall clock (NOTE-6); only membership is kept.
+/// `attackers` carries last-seen map-ms timestamps for the fork's
+/// 10 s prune (S-41G port; the map clock replaces wall time).
 pub(crate) struct TrainingDummyAi {
     combat_timer_ms: u32,
-    attackers: Vec<ObjectGuid>,
+    attackers: Vec<(ObjectGuid, u32)>,
 }
 
 impl TrainingDummyAi {
@@ -18118,6 +18152,211 @@ impl Map {
             .values()
             .find(|c| c.info.entry == entry)
             .map(|c| c.unit.guid())
+    }
+
+    /// `instance_naxxramas::HandleEvadeOutOfHome`
+    /// (`instance_naxxramas.cpp:105-197`, S-41G home-range model):
+    /// entry-keyed leash distances from the home position (2D) with
+    /// the Faerlina-Z, Heigan-room, Razuvious-Z and 4H-door special
+    /// arms. Returns fork-`true` when the boss may continue,
+    /// evading and returning `false` otherwise. Replaces the
+    /// `should_leash_evade` approximation at the Naxx script gates.
+    pub(crate) fn naxx_handle_evade_out_of_home(&mut self, guid: ObjectGuid) -> bool {
+        if self.is_in_evade_mode(guid) {
+            return false;
+        }
+        let entry = self.creatures.get(&guid).map_or(0, |c| c.info.entry);
+        let (Some(pos), Some(home)) = (
+            self.unit_position(guid),
+            self.creatures.get(&guid).map(|c| c.home_position),
+        ) else {
+            return true;
+        };
+        match entry {
+            NAX_NPC_FAERLINA => {
+                if pos.z > 266.0 {
+                    self.enter_evade_mode(guid);
+                    return false;
+                }
+                return true;
+            }
+            NAX_NPC_HEIGAN => {
+                // Evade if brought out of the room towards the
+                // bat/grub/beast gauntlet.
+                if pos.x > 2825.0 || pos.y < -3737.0 {
+                    self.enter_evade_mode(guid);
+                    return false;
+                }
+            }
+            NAX_NPC_RAZUVIOUS => {
+                if pos.z > 285.0 {
+                    self.enter_evade_mode(guid);
+                    return false;
+                }
+                return true;
+            }
+            NAX_NPC_BLAUMEUX | NAX_NPC_MOGRAINE | NAX_NPC_ZELIEK | NAX_NPC_THANE => {
+                // Death-knight door line (`DK_DOOR_A/B`,
+                // `instance_naxxramas.cpp:102-103`): evade all four
+                // alive horsemen when crossed.
+                let cross = (2579.34 - 2600.15) * (pos.y - (-3008.61))
+                    - ((-3029.44) - (-3008.61)) * (pos.x - 2600.15);
+                if cross > 0.0 {
+                    let riders: Vec<ObjectGuid> = self
+                        .creatures
+                        .iter()
+                        .filter(|(_, c)| {
+                            matches!(
+                                c.info.entry,
+                                NAX_NPC_BLAUMEUX
+                                    | NAX_NPC_MOGRAINE
+                                    | NAX_NPC_ZELIEK
+                                    | NAX_NPC_THANE
+                            )
+                        })
+                        .map(|(g, _)| *g)
+                        .collect();
+                    for rider in riders {
+                        if self.unit_is_alive(rider) {
+                            self.enter_evade_mode(rider);
+                        }
+                    }
+                    return false;
+                }
+                return true;
+            }
+            _ => {}
+        }
+        let max = match entry {
+            NAX_NPC_GROBBULUS => 180.0,
+            NAX_NPC_ANUB_REKHAN | NAX_NPC_KELTHUZAD => 130.0,
+            NAX_NPC_NOTH => 120.0,
+            NAX_NPC_HEIGAN => 90.0,
+            NAX_NPC_LOATHEB => 100.0,
+            // Gluth is not in the fork table (default 9999 there);
+            // its own 150 yd home arm (`boss_gluth.cpp:243-245`).
+            NAX_NPC_GOTHIK | NAX_NPC_GLUTH => 150.0,
+            // Fork logs and uses 9999.0 for unsupported entries.
+            _ => 9999.0,
+        };
+        let dx = pos.x - home.x;
+        let dy = pos.y - home.y;
+        if dx * dx + dy * dy > max * max {
+            self.enter_evade_mode(guid);
+            return false;
+        }
+        true
+    }
+
+    /// Flat home-distance evade (`boss_gluth.cpp:243-245` shape):
+    /// evade when farther than `max_2d` (2D) from home.
+    /// Returns fork-`true`-style `true` when it evaded.
+    pub(crate) fn evade_if_far_from_home(&mut self, guid: ObjectGuid, max_2d: f32) -> bool {
+        let (Some(pos), Some(home)) = (
+            self.unit_position(guid),
+            self.creatures.get(&guid).map(|c| c.home_position),
+        ) else {
+            return false;
+        };
+        let dx = pos.x - home.x;
+        let dy = pos.y - home.y;
+        if dx * dx + dy * dy > max_2d * max_2d {
+            self.enter_evade_mode(guid);
+            return true;
+        }
+        false
+    }
+
+    /// `ScriptedAI::EnterEvadeIfOutOfCombatArea`
+    /// (`ScriptedAI.cpp:191-230`) with the file-local entry table
+    /// (broodlord stairs, viscidus pit, sylvanas/varimathras).
+    /// The 2.5 s check cooldown (`m_uiEvadeCheckCooldown`, ctor
+    /// 2500) rides on the generic Ai state. Returns `true` when it
+    /// evaded. The sylvanas/varimathras arm compares the creature
+    /// to its own position (always < 120), so it never evades —
+    /// transcribed exactly as written.
+    pub(crate) fn enter_evade_if_out_of_combat_area(
+        &mut self,
+        guid: ObjectGuid,
+        diff_ms: u32,
+    ) -> bool {
+        let due = match self.ai.get_mut(&guid) {
+            Some(ai) => {
+                if ai.evade_check_cooldown_ms < diff_ms {
+                    ai.evade_check_cooldown_ms = 2500;
+                    true
+                } else {
+                    ai.evade_check_cooldown_ms = ai.evade_check_cooldown_ms.saturating_sub(diff_ms);
+                    false
+                }
+            }
+            None => false,
+        };
+        if !due {
+            return false;
+        }
+        if self.is_in_evade_mode(guid) || self.unit_victim(guid).is_none() {
+            return false;
+        }
+        let entry = self.creatures.get(&guid).map_or(0, |c| c.info.entry);
+        let pos = self.unit_position(guid).unwrap_or_default();
+        let keep = match entry {
+            COMBAT_AREA_NPC_BROODLORD => pos.z > 448.60,
+            COMBAT_AREA_NPC_VISCIDUS => pos.z < -30.0,
+            COMBAT_AREA_NPC_SYLVANAS | COMBAT_AREA_NPC_VARIMATHRAS => true,
+            // Fork logs an error for entries without a definition.
+            _ => return false,
+        };
+        if keep {
+            return false;
+        }
+        self.enter_evade_mode(guid);
+        true
+    }
+
+    /// `ScriptedAI::EnterEvadeIfOutOfHomeArea`
+    /// (`ScriptedAI.cpp:232-238`): evades when the spawn carries
+    /// `SPAWN_FLAG_EVADE_OUT_HOME_AREA` and the current area
+    /// differs from the home area (`m_uiHomeArea` is the spawn
+    /// area in the fork; the home position only moves via
+    /// `SetHomePosition`, which the dragon callers never use, so
+    /// the live home position is equivalent here).
+    pub(crate) fn enter_evade_if_out_of_home_area(&mut self, guid: ObjectGuid) {
+        let flagged = self.creatures.get(&guid).is_some_and(|c| {
+            c.data.as_ref().is_some_and(|d| {
+                d.spawn_flags & mangos_world_data::spawns::SPAWN_FLAG_EVADE_OUT_HOME_AREA != 0
+            })
+        });
+        if !flagged {
+            return;
+        }
+        let (Some(home), Some(pos)) = (
+            self.creatures.get(&guid).map(|c| c.home_position),
+            self.unit_position(guid),
+        ) else {
+            return;
+        };
+        let (_, home_area) = self.zone_and_area_id(home);
+        let (_, area) = self.zone_and_area_id(pos);
+        if area != home_area {
+            self.enter_evade_mode(guid);
+        }
+    }
+
+    /// Kel'Thuzad `EvadeAllGuardians` (`boss_kelthuzad.cpp:342-350`):
+    /// evade every live guardian. The fork iterates its `guardians`
+    /// vector; all members share the summon entry, so an entry scan
+    /// is equivalent (same shape as `kt_guardian_spell_hit`).
+    pub(crate) fn evade_all_guardians(&mut self, entry: u32) {
+        let guardians: Vec<ObjectGuid> = self
+            .creatures
+            .iter()
+            .filter(|(_, c)| c.info.entry == entry)
+            .map(|(g, _)| *g)
+            .collect();
+        for guardian in guardians {
+            self.enter_evade_mode(guardian);
+        }
     }
 
     /// `DoUseDoorOrButton` (open when closed).
@@ -39341,8 +39580,15 @@ impl Map {
             self.brd_set_data(BRD_TYPE_PLUGGER, DONE);
         }
         self.do_script_text(PHALANX_YELL_AGGRO, guid, None, -1);
-        // NEEDS-MAP-HELPER: `SetHomePosition(868.122f, -223.884f,
-        // -43.695f, orientation)` (cpp 628): no home-position helper.
+        // `SetHomePosition(868.122, -223.884, -43.695, orientation)`
+        // (cpp 628).
+        let orientation = self
+            .phalanx_state_mut(guid)
+            .map_or(0.0, |s| s.keep_door_orientation);
+        self.creature_set_home_position(
+            guid,
+            Position::new(868.122, -223.884, -43.695, orientation),
+        );
         self.creature_move_point(
             guid,
             0,
@@ -39497,8 +39743,10 @@ impl Map {
             u32::from(offsets::UNIT_NPC_FLAGS),
             flags & !NAGMARA_UNIT_NPC_FLAG_QUESTGIVER,
         );
-        // NEEDS-MAP-HELPER: `MoveIdle` + `MoveFollow(rocknot, 2.0f, 0)`
-        // (cpp 751-752): no follow/idle motion helper.
+        // `MoveIdle` + `MoveFollow(rocknot, 2.0f, 0)` (cpp 751-752).
+        self.motion_clear(guid);
+        self.creature_move_idle(guid);
+        self.creature_move_follow(guid, rocknot, 2.0, 0.0);
         if let Some(s) = self.mistress_nagmara_state_mut(guid) {
             s.rocknot = rocknot;
             s.phase = 1;
@@ -39546,8 +39794,8 @@ impl Map {
                     _ => false,
                 };
                 if near {
-                    // NEEDS-MAP-HELPER: `MoveIdle` (cpp 779-781, S-41G).
-                    // Fork `SetFacingToObject` both ways (cpp 779-781).
+                    // `MoveIdle` (cpp 779-781) + facing both ways.
+                    self.creature_move_idle(guid);
                     self.set_facing_to_object(guid, rocknot);
                     self.set_facing_to_object(rocknot, guid);
                     self.do_script_text(NAGMARA_SAY_1, guid, None, -1);
@@ -39556,8 +39804,8 @@ impl Map {
                         s.phase_timer_ms = 5000;
                     }
                 } else {
-                    // NEEDS-MAP-HELPER: `MoveFollow(rocknot, 2.0f, 0)`
-                    // (cpp 787): no follow motion helper.
+                    // `MoveFollow(rocknot, 2.0f, 0)` (cpp 787).
+                    self.creature_move_follow(guid, rocknot, 2.0, 0.0);
                 }
             }
             2 => {
@@ -39574,8 +39822,8 @@ impl Map {
                         s.phase = 0;
                     }
                     self.brd_set_data(BRD_TYPE_NAGMARA, BRD_SPECIAL);
-                    // NEEDS-MAP-HELPER: `MoveFollow(rocknot, 2.0f, 0)`
-                    // (cpp 799): no follow motion helper.
+                    // `MoveFollow(rocknot, 2.0f, 0)` (cpp 799).
+                    self.creature_move_follow(guid, rocknot, 2.0, 0.0);
                 }
             }
             4 => {
@@ -40422,9 +40670,8 @@ impl Map {
     /// `boss_general_angerforgeAI::JustSummoned` (cpp 63).
     #[allow(clippy::unused_self)]
     fn general_angerforge_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `MoveFollow(m_creature, 0.0f, 0.0f)`
-        // (cpp 63): no follow motion helper.
-        let _ = (guid, summoned);
+        // `MoveFollow(m_creature, 0.0f, 0.0f)` (cpp 63).
+        self.creature_move_follow(summoned, guid, 0.0, 0.0);
     }
 
     /// `boss_general_angerforgeAI::UpdateAI` (cpp 65-97).
@@ -41253,6 +41500,7 @@ impl Map {
     }
 
     /// `boss_broodlordAI::UpdateAI` (cpp 139-193).
+    #[allow(clippy::too_many_lines)]
     fn broodlord_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -41354,7 +41602,9 @@ impl Map {
             }
         }
         // `EnterEvadeIfOutOfCombatArea(uiDiff)` + `SAY_LEASH` (cpp 191-192).
-        // NEEDS-MAP-HELPER: combat-area evade check (leash).
+        if self.enter_evade_if_out_of_combat_area(guid, diff_ms) {
+            self.do_script_text(BROODLORD_SAY_LEASH, guid, None, -1);
+        }
     }
 
     /// `boss_chromaggusAI::Reset` (cpp 107-140) + the ctor breath-pair roll
@@ -42237,7 +42487,8 @@ impl Map {
                 }
             }
             2 => {
-                // NEEDS-MAP-HELPER: `MoveIdle()` motion stop (cpp 170).
+                // `MoveIdle()` (cpp 170).
+                self.creature_move_idle(guid);
                 if let Some(s) = self.nefarian_state_mut(guid) {
                     s.transition_timer_ms = 100;
                 }
@@ -43221,7 +43472,10 @@ impl Map {
         }
         // Restore Razorgore onto the possessor (cpp 387-399).
         if let Some(razorgore) = self.instance_get_data64(BWL_DATA_RAZORGORE_GUID) {
-            // NEEDS-MAP-HELPER: `SetCombatMovement(true)` (cpp 391).
+            // `SetCombatMovement(true)` (cpp 391).
+            if let Some(ai) = self.ai.get_mut(&razorgore) {
+                ai.combat_movement = true;
+            }
             self.do_reset_threat(razorgore);
             let possesseur = self
                 .ai
@@ -43403,9 +43657,15 @@ impl Map {
                 if let Some(s) = self.trigger_orb_state_mut(guid) {
                     s.possesseur_guid = ObjectGuid::EMPTY;
                 }
-                // NEEDS-MAP-HELPER: `SetCombatMovement(false)` +
-                // `MotionMaster::Initialize()` + `StopMoving()` (cpp 591-593).
-                // NEEDS-MAP-HELPER: `SetMaxHealth(225000)` (cpp 596).
+                // `SetCombatMovement(false)` + `MotionMaster::Initialize()`
+                // + `StopMoving()` (cpp 591-593): re-init the motion stack.
+                // NEEDS-MAP-HELPER: `SetMaxHealth(225000)` (cpp 596, unit-stat
+                // family — not this seam).
+                if let Some(ai) = self.ai.get_mut(&guid) {
+                    ai.combat_movement = false;
+                }
+                self.motion_clear(guid);
+                self.stop_moving(guid);
             }
             // NEEDS-MAP-HELPER: channeler-death unpossess + threat-list
             // retarget onto the channeler (cpp 598-618).
@@ -43635,8 +43895,10 @@ impl Map {
                             VAEL_TEMPSUMMON_TIMED_DESPAWN,
                             25_000,
                         ) {
-                            // NEEDS-MAP-HELPER: summon init `MoveIdle()` +
-                            // `NullCreatureAI` override (cpp 226-230).
+                            // Summon init `MoveIdle()` (cpp 226-230; the
+                            // `NullCreatureAI` override is unmodeled — named
+                            // remainder, owner S-42B BWL lane).
+                            self.creature_move_idle(summoned);
                             let flags = self.object_get_field(summoned, offsets::UNIT_FIELD_FLAGS);
                             let _ = self.object_set_field(
                                 summoned,
@@ -46186,8 +46448,10 @@ impl Map {
 
     /// `boss_majordomoAI::Reset` (cpp 101-135).
     fn majordomo_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetDefaultMovementType(IDLE_MOTION_TYPE)`
-        // (cpp 103); no default-movement setter on `Map`.
+        // `SetDefaultMovementType(IDLE_MOTION_TYPE)` (cpp 103).
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.default_movement_type = crate::motion::IDLE_MOTION_TYPE;
+        }
         let tp = 10_000 + self.rng.urand(0, 19_999);
         if let Some(s) = self.majordomo_state_mut(guid) {
             s.reflection_timer_ms = 30_000;
@@ -46408,7 +46672,8 @@ impl Map {
                 }
             }
             DOMO_POINT_SUMMON1 => {
-                // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear()` (cpp 260).
+                // `Clear()` + `MovePoint(SUMMON2)` (cpp 260).
+                self.motion_clear(guid);
                 self.creature_move_point(
                     guid,
                     DOMO_POINT_SUMMON2,
@@ -46419,8 +46684,9 @@ impl Map {
                 );
             }
             DOMO_POINT_SUMMON2 => {
-                // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear()` (cpp 266).
+                // `Clear()` + `MovePoint(SUMMON3)` (cpp 266).
                 // Fork note: "+1/-1 turns him back to the previous point".
+                self.motion_clear(guid);
                 self.creature_move_point(
                     guid,
                     DOMO_POINT_SUMMON3,
@@ -46431,9 +46697,9 @@ impl Map {
                 );
             }
             DOMO_POINT_SUMMON3 => {
-                // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear()` +
-                // `MoveIdle()` (cpp 274-275).
-                self.stop_moving(guid);
+                // `Clear()` + `MoveIdle()` (cpp 274-275).
+                self.motion_clear(guid);
+                self.creature_move_idle(guid);
             }
             _ => {}
         }
@@ -48245,9 +48511,9 @@ impl Map {
                 ..Default::default()
             },
         );
-        // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear()` + `MoveIdle()`
-        // (cpp 304-305); interim is a motion stop.
-        self.stop_moving(guid);
+        // `GetMotionMaster()->Clear()` + `MoveIdle()` (cpp 304-305).
+        self.motion_clear(guid);
+        self.creature_move_idle(guid);
         self.unit_set_byte(
             guid,
             offsets::UNIT_FIELD_BYTES_1,
@@ -49343,10 +49609,13 @@ impl Map {
             self.urok_set_underling_timer(guid, 11_000);
             return false;
         }
-        // NEEDS-MAP-HELPER: fork `GetContactPoint(me, x, y, z,
-        // CONTACT_DISTANCE)` off the challenge banner + `MovePoint(2,
-        // ..., MOVE_PATHFINDING)` (cpp 200-204); the destination
-        // math has no helper.
+        // Fork `GetContactPoint(challenge banner, CONTACT_DISTANCE)`
+        // + `MovePoint(2, ..., MOVE_PATHFINDING)` (cpp 200-204).
+        if let Some(banner) = self.nearest_gameobject_with_entry(guid, UROK_GO_CHALLENGE, 50.0)
+            && let Some(dest) = self.contact_point(guid, banner, CONTACT_DISTANCE)
+        {
+            self.creature_move_point(guid, 2, dest, crate::motion::MOVE_PATHFINDING, 0.0, 0.0);
+        }
         self.urok_set_underling_timer(guid, 10_000);
         false
     }
@@ -51866,16 +52135,25 @@ impl Map {
     }
 
     /// `mob_restless_soulAI::JustSummoned` (cpp 124-129).
-    fn restless_soul_just_summoned(&mut self, _guid: ObjectGuid, created: ObjectGuid) {
+    fn restless_soul_just_summoned(&mut self, guid: ObjectGuid, created: ObjectGuid) {
         let _ = self.cast_spell(
             created,
             RESTLESS_SOUL_SPELL_SOUL_FREED,
             CastTarget::SelfCast,
             cai_triggered_cast_options(false),
         );
-        // NEEDS-MAP-HELPER: `summoned->GetMotionMaster()->MoveFollow(temp,
-        // PET_FOLLOW_DIST, PET_FOLLOW_ANGLE)` for the live `Tagger` unit
-        // (no follow-motion helper on `Map`).
+        // `summoned->MoveFollow(temp, PET_FOLLOW_DIST, PET_FOLLOW_ANGLE)`
+        // for the live `Tagger` unit (cpp 127-128).
+        let tagger = self
+            .ai
+            .get(&guid)
+            .and_then(|ai| ai.restless_soul())
+            .map_or(ObjectGuid::EMPTY, |s| s.tagger);
+        if !tagger.is_empty()
+            && (self.creatures.contains_key(&tagger) || self.players.contains_key(&tagger))
+        {
+            self.creature_move_follow(created, tagger, PET_FOLLOW_DIST, PET_FOLLOW_ANGLE);
+        }
     }
 
     /// `mob_restless_soulAI::JustDied` (cpp 131-135).
@@ -52203,6 +52481,7 @@ impl Map {
     }
 
     /// `AI_mobs_rat_pestifere::UpdateAI` (cpp 408-589).
+    #[allow(clippy::cast_possible_truncation)]
     fn rat_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let (id_rat, mvt_id, mvt_timer_ms) = self
             .ai
@@ -52215,13 +52494,26 @@ impl Map {
             }
             return;
         }
-        // NEEDS-MAP-HELPER: `Deplacement` (cpp 385-406: `MonsterMove` to the
-        // next `rat_next_waypoint(id, step)` with a `GetSpeed(MOVE_RUN)`
-        // duration, `m_mvt_id += 1`); on no waypoint the fork resets
-        // `m_idRat = 0`.
-        if rat_next_waypoint(id_rat, mvt_id).is_some() {
+        // `Deplacement` (cpp 385-406): journey to the next
+        // `rat_next_waypoint(id, step)` over a `GetSpeed(MOVE_RUN)`
+        // duration, `m_mvt_id += 1`; on no waypoint the fork resets
+        // `m_idRat = 0`. The fork's `MonsterMove` spline burst rides
+        // the motion `MovePoint` instead (spline core untouched), and
+        // the relocate-to-origin teleport is a no-op against synced
+        // motion positions.
+        if let Some((x, y, z)) = rat_next_waypoint(id_rat, mvt_id) {
+            let dest = Position::new(x, y, z, 0.0);
+            self.creature_move_point(guid, 0, dest, 0, 0.0, 0.0);
+            let run = self.move_speed_of(guid, mangos_entities::unit::MOVE_RUN);
+            let leg = match self.unit_position(guid) {
+                Some(p) => ((p.x - x).powi(2) + (p.y - y).powi(2)).sqrt(),
+                None => 0.0,
+            };
+            let timer = if run > 0.0 { leg / (run * 0.001) } else { 0.0 };
+            let timer = timer as u32;
             if let Some(s) = self.rat_state_mut(guid) {
                 s.mvt_id = mvt_id.saturating_add(1);
+                s.mvt_timer_ms = timer;
             }
         } else if let Some(s) = self.rat_state_mut(guid) {
             s.id_rat = 0;
@@ -52745,9 +53037,10 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate (fork
-        // cpp 378-379); approximated with the leash check.
-        if self.should_leash_evade(guid) {
+        // `HandleEvadeOutOfHome` (fork cpp 378-379): 130 yd home
+        // leash via the S-41G home-range model (replaces the
+        // `should_leash_evade` approximation — fork-parity fix).
+        if !self.naxx_handle_evade_out_of_home(guid) {
             return;
         }
         // Restore-target 1s window (cpp 381-391).
@@ -53024,10 +53317,9 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate (fork
-        // cpp 149-153 evades explicitly on failure).
-        if self.should_leash_evade(guid) {
-            self.enter_evade_mode(guid);
+        // `HandleEvadeOutOfHome` (fork cpp 149-153, Z > 266 evade):
+        // the helper evades internally and returns fork-`false`.
+        if !self.naxx_handle_evade_out_of_home(guid) {
             return;
         }
         // Poison Bolt Volley.
@@ -53364,6 +53656,7 @@ impl Map {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn blaumeux_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let is_spirit = self
             .ai
@@ -53448,18 +53741,21 @@ impl Map {
             ) {
                 let pos = self.unit_position(target).unwrap_or_default();
                 let height = (self.ground_z(pos.x, pos.y, pos.z) + 0.2).max(241.35);
-                if self
-                    .summon_creature(
-                        NAX_NPC_VOID_ZONE,
-                        Position::new(pos.x, pos.y, height, 0.0),
-                        guid,
-                        NAX_TEMPSUMMON_TIMED_DESPAWN,
-                        90_000,
-                    )
-                    .is_some()
-                {
-                    // NEEDS-MAP-HELPER: wander distance 0.1 +
-                    // 0.1 run/walk speed + `MoveRandom` (cpp 466-468).
+                if let Some(voidzone) = self.summon_creature(
+                    NAX_NPC_VOID_ZONE,
+                    Position::new(pos.x, pos.y, height, 0.0),
+                    guid,
+                    NAX_TEMPSUMMON_TIMED_DESPAWN,
+                    90_000,
+                ) {
+                    // Wander distance 0.1 + 0.1 run/walk speed +
+                    // `MoveRandom` (cpp 466-468).
+                    if let Some(c) = self.creatures.get_mut(&voidzone) {
+                        c.wander_distance = 0.1;
+                    }
+                    self.set_speed_rate(voidzone, mangos_entities::unit::MOVE_RUN, 0.1);
+                    self.set_speed_rate(voidzone, mangos_entities::unit::MOVE_WALK, 0.1);
+                    self.creature_move_random(voidzone, true, 0.0, 0);
                     self.do_script_text(BLAU_SAY_SPECIAL, guid, None, -1);
                     if let Some(s) = self.blaumeux_state_mut(guid) {
                         s.ability_timer_ms = 12_000;
@@ -54393,8 +54689,10 @@ impl Map {
             if z < 293.0 && z > 300.0 {
                 self.enter_evade_mode(guid);
             }
-            // NEEDS-MAP-HELPER: fork compares against home
-            // position distance (`GetHomePosition`, 150yd).
+            // Fork home-distance arm (`GetDistance2d(GetHomePosition)`
+            // > 150, `boss_gluth.cpp:243-245`; the Z arm above is
+            // transcribed exactly as written, dead condition included).
+            self.evade_if_far_from_home(guid, 150.0);
         }
     }
 
@@ -54509,7 +54807,9 @@ impl Map {
         for a in adds {
             self.despawn_creature_now(a, 0);
         }
-        // NEEDS-MAP-HELPER: `SetCasterChaseDistance(40)` (cpp 127).
+        // NOTE: `SetCasterChaseDistance(40)` (cpp 127) needs a drive
+        // consult (the drive always chases to melee) — named remainder,
+        // owner S-42B Naxx (Gothik) lane.
     }
 
     fn gothik_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
@@ -54517,8 +54817,8 @@ impl Map {
         self.do_script_text(GOTH_SAY_SPEECH_1, guid, None, -1);
         self.instance_set_data(NAX_TYPE_GOTHIK, IN_PROGRESS);
         // NEEDS-MAP-HELPER: instance `SetGothTriggers()`.
-        // NEEDS-MAP-HELPER: `MoveIdle` + `DoStopAttack`
-        // (motion idle + `attack_stop`).
+        // `MoveIdle` + `DoStopAttack` (cpp: motion idle + attack stop).
+        self.creature_move_idle(guid);
         self.attack_stop(guid);
         self.apply_aura_by_id(guid, GOTH_SPELL_IMMUNE_ALL, guid);
     }
@@ -54711,8 +55011,9 @@ impl Map {
             let Some(_victim) = self.script_combat_drive(guid, true) else {
                 return;
             };
-            // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate.
-            if self.should_leash_evade(guid) {
+            // `HandleEvadeOutOfHome` (S-41G home-range model;
+            // fork-parity fix over the leash approximation).
+            if !self.naxx_handle_evade_out_of_home(guid) {
                 return;
             }
         }
@@ -55023,10 +55324,13 @@ impl Map {
     #[allow(clippy::unused_self)]
     #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
     fn gothik_trigger_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetWanderDistance(0.01)` +
-        // `SetDefaultMovementType(RANDOM)` + motion
-        // `Initialize` (cpp 672-677).
-        let _ = guid;
+        // `SetWanderDistance(0.01)` + `SetDefaultMovementType(RANDOM)` +
+        // motion `Initialize` (cpp 672-677).
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.wander_distance = 0.01;
+            c.default_movement_type = crate::motion::RANDOM_MOTION_TYPE;
+        }
+        self.motion_clear(guid);
     }
 
     // ---- boss_grobbulus (`boss_grobbulusAI`, cpp 67-222) ----
@@ -55136,8 +55440,9 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate.
-        if self.should_leash_evade(guid) {
+        // `HandleEvadeOutOfHome` (S-41G home-range model;
+        // fork-parity fix over the leash approximation).
+        if !self.naxx_handle_evade_out_of_home(guid) {
             return;
         }
         self.grobbulus_update_slime_stream(guid, diff_ms);
@@ -55474,8 +55779,9 @@ impl Map {
             // second wave unmodeled — see unresolved).
             self.interrupt_non_melee_spells(guid, false, 0);
         }
-        // NEEDS-MAP-HELPER: fork re-chases the victim
-        // (`MoveChase`) when a hostile target exists.
+        // NOTE: the fork re-chases the victim (`MoveChase`) when a
+        // hostile target exists — subsumed by the combat drive, which
+        // keeps the chase synced every tick.
     }
 
     fn heigan_event_port_player(&mut self, guid: ObjectGuid) {
@@ -55561,8 +55867,9 @@ impl Map {
             let Some(_victim) = self.script_combat_drive(guid, true) else {
                 return;
             };
-            // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate.
-            if self.should_leash_evade(guid) {
+            // `HandleEvadeOutOfHome` (S-41G home-range model;
+            // fork-parity fix over the leash approximation).
+            if !self.naxx_handle_evade_out_of_home(guid) {
                 return;
             }
         } else if self.threat_targets_sorted(guid).is_empty() {
@@ -55821,11 +56128,12 @@ impl Map {
             s.kill_say_timer_ms = 0;
             s.has_put_in_combat = false;
         }
-        // NEEDS-MAP-HELPER: `EvadeAllGuardians` needs the
-        // guardian guids (stored in state once the integrator
-        // wires cross-AI reads); gameobject portal spawn /
-        // scale / map re-add (cpp 261-274) and the intro-add
-        // despawn list likewise need map GO helpers.
+        // `EvadeAllGuardians` (cpp 261): every guardian shares the
+        // summon entry, so an entry scan replaces the guid vector.
+        self.evade_all_guardians(KT_NPC_GUARDIAN);
+        // NOTE: pull-portal `SummonGameObject` + scale 2 + map re-add
+        // (cpp 263-274) needs GO spawn/scale helpers — named remainder,
+        // owner S-42B Naxx (KT) lane.
     }
 
     #[allow(clippy::unused_self)]
@@ -55860,16 +56168,18 @@ impl Map {
     fn kelthuzad_just_died(&mut self, guid: ObjectGuid) {
         self.do_script_text(KT_SAY_DEATH, guid, None, -1);
         self.instance_set_data(NAX_TYPE_KELTHUZAD, DONE);
-        // NEEDS-MAP-HELPER: `EvadeAllGuardians` (guardian
-        // evade; needs cross-AI guid reads).
+        // `EvadeAllGuardians` (cpp 292).
+        self.evade_all_guardians(KT_NPC_GUARDIAN);
     }
 
     fn kelthuzad_just_reached_home(&mut self, guid: ObjectGuid) {
         self.instance_set_data(NAX_TYPE_KELTHUZAD, NAX_NOT_STARTED);
-        // NEEDS-MAP-HELPER: `ToggleKelThuzadWindows(false)` x2
-        // (instance GO machinery) + `DespawnAllIntroCreatures`
-        // + `EvadeAllGuardians`.
-        let _ = guid;
+        // NOTE: `ToggleKelThuzadWindows(false)` x2 is instance GO
+        // machinery — named remainder, owner S-42B Naxx (KT) lane.
+        // `DespawnAllIntroCreatures` (cpp 338) + `EvadeAllGuardians`
+        // (cpp 339).
+        self.kelthuzad_despawn_all_intro_creatures(guid);
+        self.evade_all_guardians(KT_NPC_GUARDIAN);
     }
 
     #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
@@ -56163,9 +56473,10 @@ impl Map {
                 KT_TEMPSUMMON_MANUAL_DESPAWN,
                 0,
             );
-            // NEEDS-MAP-HELPER: record `(guid, portalIndex)`
-            // into `guardians` (integrator: use the summon
-            // return value, as in anubrekhan).
+            // NOTE: the fork records `(guid, portalIndex)` into
+            // `guardians` for `EvadeAllGuardians`; the S-41G port evades
+            // by summon-entry scan (`evade_all_guardians`) instead, so no
+            // guid vector is needed.
             if let Some(add) = summoned {
                 self.set_in_combat_with_zone(add);
                 if let Some(t) = self.select_random_hostile(guid) {
@@ -56461,8 +56772,9 @@ impl Map {
         if immune {
             self.kelthuzad_update_p1(guid, diff_ms);
         } else {
-            // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate.
-            if self.should_leash_evade(guid) {
+            // `HandleEvadeOutOfHome` (S-41G home-range model;
+            // fork-parity fix over the leash approximation).
+            if !self.naxx_handle_evade_out_of_home(guid) {
                 return;
             }
             self.kelthuzad_update_p2p3(guid, diff_ms);
@@ -57014,8 +57326,9 @@ impl Map {
         let Some(_victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate.
-        if self.should_leash_evade(guid) {
+        // `HandleEvadeOutOfHome` (S-41G home-range model;
+        // fork-parity fix over the leash approximation).
+        if !self.naxx_handle_evade_out_of_home(guid) {
             return;
         }
         // Spore summon.
@@ -57920,7 +58233,8 @@ impl Map {
             }
         }
         self.apply_aura_by_id(guid, NOTH_SPELL_IMMUNE_ALL, guid);
-        // NEEDS-MAP-HELPER: motion `MoveIdle` + `DoStopAttack`.
+        // Motion `MoveIdle` + `DoStopAttack`.
+        self.creature_move_idle(guid);
         self.attack_stop(guid);
     }
 
@@ -58051,8 +58365,9 @@ impl Map {
             let Some(_victim) = self.script_combat_drive(guid, true) else {
                 return;
             };
-            // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate.
-            if self.should_leash_evade(guid) {
+            // `HandleEvadeOutOfHome` (S-41G home-range model;
+            // fork-parity fix over the leash approximation).
+            if !self.naxx_handle_evade_out_of_home(guid) {
                 return;
             }
         } else if self.threat_targets_sorted(guid).is_empty() {
@@ -58741,8 +59056,9 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // NEEDS-MAP-HELPER: `HandleEvadeOutOfHome` gate.
-        if self.should_leash_evade(guid) {
+        // `HandleEvadeOutOfHome` (S-41G home-range model;
+        // fork-parity fix over the leash approximation).
+        if !self.naxx_handle_evade_out_of_home(guid) {
             return;
         }
         // Unbalancing Strike.
@@ -59026,9 +59342,29 @@ impl Map {
             let Some(_victim) = self.script_combat_drive(guid, true) else {
                 return;
             };
-            // NEEDS-MAP-HELPER: chase-reachability evade
-            // (`m_TargetNotReachableTimer` 10s, motion-master
-            // introspection, cpp 301-311).
+            // `UpdateReachable` (cpp 301-311): chase-reachability evade
+            // at 10 s. The fork's max-chase-distance + LOS arms are
+            // unmodeled (named remainder); the motion-master
+            // reachability drives the timer.
+            let chasing = self.motion_type_of(guid) == crate::motion::CHASE_MOTION_TYPE;
+            let over = if chasing && !self.chase_reachable_of(guid) {
+                let next = self
+                    .sapphiron_state_mut(guid)
+                    .map_or(diff_ms, |s| s.unreachable_timer_ms.saturating_add(diff_ms));
+                if let Some(s) = self.sapphiron_state_mut(guid) {
+                    s.unreachable_timer_ms = next;
+                }
+                next > 10_000
+            } else {
+                if let Some(s) = self.sapphiron_state_mut(guid) {
+                    s.unreachable_timer_ms = 0;
+                }
+                false
+            };
+            if over {
+                self.enter_evade_mode(guid);
+                return;
+            }
             let force = self
                 .ai
                 .get(&guid)
@@ -59174,7 +59510,9 @@ impl Map {
             if let Some(ai) = self.ai.get_mut(&guid) {
                 ai.combat_movement = true;
             }
-            // NEEDS-MAP-HELPER: motion clear + `SelectHostileTarget`.
+            // `Clear(false)` + `SelectHostileTarget` (cpp 411-413): victim
+            // selection rides the combat drive; the motion reset is explicit.
+            self.motion_clear(guid);
         }
         // ICEBOLT.
         let due = {
@@ -59419,18 +59757,20 @@ impl Map {
         }
     }
 
-    #[allow(clippy::unused_self)]
     fn sapphiron_blizzard_set_random_move(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: motion clear + `MoveRandom` when
-        // the generator is not already random (cpp 525-532).
-        let _ = guid;
+        // Motion clear + `MoveRandom` when the generator is not
+        // already random (cpp 525-532).
+        if self.motion_type_of(guid) == crate::motion::RANDOM_MOTION_TYPE {
+            return;
+        }
+        self.motion_clear(guid);
+        self.creature_move_random(guid, true, 0.0, 0);
     }
 
     fn sapphiron_blizzard_pick_new_target(&mut self, guid: ObjectGuid) {
-        // Semi-far target chase (cpp 534-581).
-        // NEEDS-MAP-HELPER: player-only threat filtering (skip
-        // tank), 15yd minimum distance, `MovePoint(1, x, y, z,
-        // MOVE_PATHFINDING)`; approximated with a chase.
+        // Semi-far target pick (cpp 534-581): player-only threat
+        // filtering (skip tank), 15 yd minimum distance,
+        // `MovePoint(1, x, y, z, MOVE_PATHFINDING)` below.
         let sapp = self.find_creature_by_entry(NAX_NPC_SAPPHIRON);
         if sapp.is_none() {
             self.sapphiron_blizzard_set_random_move(guid);
@@ -59473,7 +59813,7 @@ impl Map {
             s.previous_targets.push(target);
         }
         if let Some(tp) = self.unit_position(target) {
-            self.creature_move_point(guid, 1, tp, 0, 0.0, 0.0);
+            self.creature_move_point(guid, 1, tp, crate::motion::MOVE_PATHFINDING, 0.0, 0.0);
         }
     }
 
@@ -59502,9 +59842,13 @@ impl Map {
 
     // ---- npc_tesla_coilAI (cpp 152-233) ----
     fn tesla_coil_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetWanderDistance(0.01)` +
-        // `SetDefaultMovementType(RANDOM)` + motion
-        // `Initialize` (cpp 166-170).
+        // `SetWanderDistance(0.01)` + `SetDefaultMovementType(RANDOM)` +
+        // motion `Initialize` (cpp 166-170).
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.wander_distance = 0.01;
+            c.default_movement_type = crate::motion::RANDOM_MOTION_TYPE;
+        }
+        self.motion_clear(guid);
         if let Some(s) = self.tesla_coil_state_mut(guid) {
             s.shock_timer_ms = 0;
             s.had_link = true;
@@ -62084,12 +62428,15 @@ impl Map {
             .vectus_state_mut(guid)
             .is_none_or(|s| s.dialogue_started);
         if !started {
-            // NEEDS-MAP-HELPER: `pWho->IsPlayer() && IsWithinDistInMap(pWho, 32.0f)
-            // && IsWithinLOSInMap(pWho)` gate (cpp 72).
+            // NOTE: `IsPlayer && WithinDist(32) && LOS` gate (cpp 72) is
+            // S-41D's LOS family; the player check below is the kept
+            // interim.
             let player_near = who.is_player();
             if player_near {
-                // NEEDS-MAP-HELPER: `SetDefaultMovementType(WAYPOINT_MOTION_TYPE)` +
-                // `GetMotionMaster()->Initialize()` (cpp 74-75).
+                // `SetDefaultMovementType(WAYPOINT)` + `Initialize()`
+                // (cpp 74-75): restart the loaded waypoint path.
+                self.motion_clear(guid);
+                self.creature_move_waypoint(guid, 0, true);
                 if let Some(s) = self.vectus_state_mut(guid) {
                     s.dialogue_started = true;
                 }
@@ -62445,9 +62792,12 @@ impl Map {
     /// (cpp 296-312); the dispatcher calls reset after.
     fn student_enter_evade(&mut self, guid: ObjectGuid) {
         self.remove_all_auras(guid);
-        // NEEDS-MAP-HELPER: `DeleteThreatList()` + `CombatStop(true)` +
-        // `LoadCreatureAddon(true)` + `MoveTargetedHome()` +
-        // `SetLootRecipient(nullptr)` (cpp 298-308).
+        // `DeleteThreatList()` + `CombatStop(true)` (cpp 298-308;
+        // `LoadCreatureAddon(true)` re-application is unmodeled — named
+        // remainder; `MoveTargetedHome()` + `SetLootRecipient` run in the
+        // dispatcher base evade after this pre-base hook).
+        self.delete_threat_list(guid);
+        self.combat_stop(guid, true);
         let transformed = self
             .student_state_mut(guid)
             .is_some_and(|s| s.is_transformed);
@@ -63677,8 +64027,8 @@ impl Map {
                 0.0,
                 0.0,
             );
-            // NEEDS-MAP-HELPER: `SetHomePosition(-11688.95, -1777.21, 12.593,
-            // 5.81)` (cpp 94); no home writer on `Map`.
+            // `SetHomePosition(-11688.95, -1777.21, 12.593, 5.81)` (cpp 94).
+            self.creature_set_home_position(guid, Position::new(-11688.95, -1777.21, 12.593, 5.81));
         } else {
             // `DisappearAndDie` + `SetRespawnTime(259200)`.
             self.despawn_creature_now(guid, 259_200);
@@ -66145,11 +66495,18 @@ impl Map {
                 if let Some(s) = self.chained_spirit_state_mut(guid) {
                     s.target_rez_guid = target;
                 }
-                // NEEDS-MAP-HELPER: `MovePoint(1, target pos,
-                // MOVE_PATHFINDING | MOVE_WALK_MODE)` (cpp 728) — target is a
-                // player guid; `SetHomePosition` also has no helper.
+                // `MovePoint(1, target pos, PATHFINDING | WALK)` +
+                // `SetHomePosition(target pos, 0.0)` (cpp 728).
                 if let Some(pos) = self.object_position(target) {
-                    self.creature_move_point(guid, 1, pos, 0, 0.0, 0.0);
+                    self.creature_move_point(
+                        guid,
+                        1,
+                        pos,
+                        crate::motion::MOVE_PATHFINDING | crate::motion::MOVE_WALK_MODE,
+                        0.0,
+                        0.0,
+                    );
+                    self.creature_set_home_position(guid, Position::new(pos.x, pos.y, pos.z, 0.0));
                 }
             }
             Some(MANDOKIR_SPELL_REVIVE) => {
@@ -67858,8 +68215,9 @@ impl Map {
         let fx = 0.2 * sx + 0.8 * px;
         let fy = 0.2 * sy + 0.8 * py;
         let fz = sz - 2.0;
-        // NEEDS-MAP-HELPER: `UpdateGroundPositionZ(fX, fY, fZ)` (cpp 125).
-        self.creature_move_point(created, 1, Position::new(fx, fy, fz, 0.0), 0, 0.0, 0.0);
+        // `UpdateGroundPositionZ(fX, fY, fZ)` (cpp 125): ground the destination.
+        let gz = self.ground_z(fx, fy, fz);
+        self.creature_move_point(created, 1, Position::new(fx, fy, gz, 0.0), 0, 0.0, 0.0);
     }
 
     /// `boss_thermapluggAI::SummonedMovementInform` (cpp 130-134).
@@ -67903,9 +68261,8 @@ impl Map {
             .unwrap_or_default();
         if !landed.is_empty() {
             for bomb in &landed {
-                // NEEDS-MAP-HELPER: `MoveFollow(m_creature, 0.0, 0.0)`
-                // (cpp 148); no follow helper on `Map`.
-                let _ = bomb;
+                // `MoveFollow(m_creature, 0.0, 0.0)` (cpp 148).
+                self.creature_move_follow(*bomb, guid, 0.0, 0.0);
             }
             if let Some(s) = self.thermaplugg_state_mut(guid) {
                 s.landed_bombs.clear();
@@ -69645,15 +70002,14 @@ impl Map {
         }
         *damage = 0;
         self.do_script_text(DASH_SAY_PROGRESS_2, guid, None, -1);
-        // NEEDS-MAP-HELPER: `RemoveAllAuras` (cpp 218); no remove-all-auras
-        // helper (`remove_auras_due_to_spell` is single-spell).
-        // Fork `SetFactionTemplateId(35)` (cpp 219).
+        // `RemoveAllAuras` (cpp 218) + `SetFactionTemplateId(35)` (cpp 219)
+        // + `DeleteThreatList` + `CombatStop` (cpp 220-221) +
+        // `MoveTargetedHome` (cpp 223-224).
+        self.remove_all_auras(guid);
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
-        // NEEDS-MAP-HELPER: `DeleteThreatList` + `CombatStop` (cpp 220-221);
-        // no threat-clear helper (`modify_threat_percent_of` is per-victim).
-        self.attack_stop(guid);
-        // Fork `MoveTargetedHome` (cpp 223-224): base handles evade/home
-        // internals; nothing to transcribe.
+        self.delete_threat_list(guid);
+        self.combat_stop(guid, false);
+        self.creature_move_home(guid);
         let thugs = self
             .dashel_state_mut(guid)
             .map(|s| s.thugs.clone())
@@ -69663,12 +70019,14 @@ impl Map {
             if !self.creatures.contains_key(&thug) || !self.unit_is_alive(thug) {
                 continue;
             }
-            // NEEDS-MAP-HELPER: per-thug `RemoveAllAuras` (cpp 233).
-            // NEEDS-MAP-HELPER: `DeleteThreatList` + `CombatStop` (cpp 234-235).
-            // Fork `SetFactionTemplateId(35)` (cpp 237).
+            // Per-thug `RemoveAllAuras` (cpp 233) + `DeleteThreatList` +
+            // `CombatStop` (cpp 234-235) + `SetFactionTemplateId(35)`
+            // (cpp 237) + `MoveTargetedHome` (cpp 240-241).
+            self.remove_all_auras(thug);
+            self.delete_threat_list(thug);
+            self.combat_stop(thug, false);
             let _ = self.object_set_field(thug, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
-            // Fork `MoveTargetedHome` (cpp 240-241): base handles.
-            self.attack_stop(thug);
+            self.creature_move_home(thug);
             any_alive = true;
         }
         if let Some(s) = self.dashel_state_mut(guid) {
@@ -71528,8 +71886,8 @@ impl Map {
                         let _ = victim;
                     }
                     self.add_threat(summoned, player, 200.0);
-                    // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear(false)`
-                    // (eastern_plaguelands.cpp:221).
+                    // `Clear(false)` (eastern_plaguelands.cpp:221).
+                    self.motion_clear(summoned);
                     self.creature_move_chase(summoned, player, 0.0, 0.0);
                     if let Some(victim) = self.unit_victim(summoned) {
                         // NEEDS-MAP-HELPER: `SendMeleeAttackStart(victim)`
@@ -71767,7 +72125,8 @@ impl Map {
             // (eastern_plaguelands.cpp:354-355).
             self.despawn_gameobject_now(light);
         }
-        // NEEDS-MAP-HELPER: `CombatStop()` (eastern_plaguelands.cpp:357).
+        // `CombatStop()` (eastern_plaguelands.cpp:357).
+        self.combat_stop(guid, false);
         self.eris_havenfire_despawn_all(guid);
         if npc_despawn {
             // Fork `DisappearAndDie()` (eastern_plaguelands.cpp:362).
@@ -71875,7 +72234,8 @@ impl Map {
         if let Some(light) = self.nearest_gameobject_with_entry(guid, ERIS_GO_LIGHT, 30.0) {
             self.despawn_gameobject_now(light);
         }
-        // NEEDS-MAP-HELPER: `CombatStop()` (eastern_plaguelands.cpp:479).
+        // `CombatStop()` (eastern_plaguelands.cpp:479).
+        self.combat_stop(guid, false);
         self.eris_havenfire_despawn_all(guid);
         self.eris_havenfire_reset(guid);
     }
@@ -72267,9 +72627,12 @@ impl Map {
                 {
                     self.do_script_text(JOSEPH_SAY_PAMELA_2, pamela, None, -1);
                     self.set_walk(guid, false);
-                    // NEEDS-MAP-HELPER: `GetContactPoint(me, 1.0)` +
+                    // `pamela->GetContactPoint(me, 1.0)` +
                     // `MovePoint(3, x, y, z, PATHFINDING, 4.0)`
                     // (eastern_plaguelands.cpp:1576-1578).
+                    if let Some(dest) = self.contact_point(guid, pamela, 1.0) {
+                        self.creature_move_point(guid, 3, dest, JOSEPH_MOVE_PATHFINDING, 4.0, 0.0);
+                    }
                     if let Some(s) = self.joseph_redpath_state_mut(guid) {
                         s.event_timer_ms = 0;
                     }
@@ -72748,8 +73111,10 @@ impl Map {
             if let Some(s) = self.guard_didier_state_mut(guid) {
                 s.mule_died = false;
             }
-            // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear` + `MoveIdle`
+            // `GetMotionMaster()->Clear` + `MoveIdle`
             // (eastern_plaguelands.cpp:1780-1781).
+            self.motion_clear(guid);
+            self.creature_move_idle(guid);
             self.do_script_text(DID_SAY_MULE_DIED, guid, None, -1);
             self.handle_emote_command(guid, DID_EMOTE_ONESHOT_CRY);
             // Fork gossip menu 7168 (eastern_plaguelands.cpp:1784).
@@ -73250,8 +73615,12 @@ impl Map {
             }
         };
         if fade_due && self.do_cast_spell_if_can(guid, SYLV_SPELL_FADE, CastTarget::SelfCast) {
-            // NEEDS-MAP-HELPER: `MoveFollow(victim, 30.0f, angle)`
-            // (undercity.cpp:92).
+            // `MoveFollow(victim, 30.0f, angle)` (undercity.cpp:92).
+            let angle = match (self.object_position(guid), self.object_position(victim)) {
+                (Some(from), Some(to)) => (to.y - from.y).atan2(to.x - from.x),
+                _ => 0.0,
+            };
+            self.creature_move_follow(guid, victim, 30.0, angle);
             if let Some(s) = self.sylvanas_state_mut(guid) {
                 s.fade_ms = 50_000;
                 s.black_arrow_ms = 0;
@@ -73798,8 +74167,7 @@ impl Map {
             s.waypoint = 0;
             s.active_ms = 2000;
         }
-        // NEEDS-MAP-HELPER: `SetCombatMovement(false)` (cpp 315); no AI-flag
-        // writer used here yet (see ayamiss use of `ai.combat_movement`).
+        // `SetCombatMovement(false)` (cpp 315).
         if let Some(ai) = self.ai.get_mut(&guid) {
             ai.combat_movement = false;
         }
@@ -74142,8 +74510,8 @@ impl Map {
                     s.transition_step = 0;
                 }
                 // NEEDS-MAP-HELPER: `SetArmor(0)` (cpp 211); no armor writer.
-                // NEEDS-MAP-HELPER: `DeleteThreatList` (cpp 212); no
-                // threat-wipe helper on `Map`.
+                // `DeleteThreatList` (cpp 212).
+                self.delete_threat_list(guid);
                 self.remove_auras_due_to_spell(guid, BURU_SPELL_GAIN_SPEED);
                 self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, 1.0);
                 // Fork `SetFacingToObject(victim)` (cpp 217).
@@ -75416,9 +75784,13 @@ impl Map {
                 },
             );
         }
-        // NEEDS-MAP-HELPER: `SetDefaultMovementType(RANDOM)` +
-        // `SetWanderDistance(55.0)` + motion `Initialize` (cpp 190-192); no
-        // wander setup on `Map`.
+        // `SetDefaultMovementType(RANDOM)` + `SetWanderDistance(55.0)` +
+        // motion `Initialize` (cpp 190-192).
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.default_movement_type = crate::motion::RANDOM_MOTION_TYPE;
+            c.wander_distance = 55.0;
+        }
+        self.motion_clear(guid);
     }
 
     /// `OssirianTornadoAI::Aggro` (cpp 198).
@@ -75553,9 +75925,9 @@ impl Map {
                         CastTarget::Unit(consume_victim),
                     )
                 {
-                    self.stop_moving(guid);
-                    // NEEDS-MAP-HELPER: `GetMotionMaster()->Initialize()`
-                    // (cpp 312); `StopMoving` above is the interim.
+                    // `GetMotionMaster()->Initialize()` (cpp 312): re-init
+                    // the motion stack (reset bottom generator).
+                    self.motion_clear(guid);
                     self.modify_threat_percent_of(guid, consume_victim, -100);
                     if let Some(s) = self.flesh_hunter_state_mut(guid) {
                         s.consume_dmg_ms = 1000;
@@ -77593,7 +77965,8 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetPositionY` read; 2D position fallback:
+            // `GetPositionY` 2D evade gate (fork: y > 1400 → evade); the
+            // position read is `unit_position` (already ported).
             let y = self.unit_position(guid).map_or(0.0, |p| p.y);
             if y > 1400.0 {
                 self.enter_evade_mode(guid);
@@ -77696,10 +78069,10 @@ impl Map {
     }
 
     /// Shared `boss_bug_trioAI::EnterEvadeMode` pre-base (cpp 65-70).
-    #[allow(clippy::unused_self)]
     fn bug_trio_enter_evade(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `UpdateSpeed(MOVE_RUN, false)` restore (cpp 68).
-        let _ = guid;
+        // `UpdateSpeed(MOVE_RUN, false)` restore (cpp 68): template run speed.
+        let run = self.creatures.get(&guid).map_or(0.0, |c| c.info.speed_run);
+        self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, run);
     }
 
     fn kri_enter_evade(&mut self, guid: ObjectGuid) {
@@ -77796,8 +78169,10 @@ impl Map {
                 _ => {}
             }
         }
-        // NEEDS-MAP-HELPER: `UpdateSpeed(MOVE_RUN, true, 2.7f)` +
-        // `SetTargetGuid(ObjectGuid())` (cpp 133-136); movement itself:
+        // `UpdateSpeed(MOVE_RUN, true, 2.7f)` + `SetTargetGuid()` (cpp 133-136);
+        // movement itself:
+        self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, 2.7);
+        self.bot_set_target(guid, ObjectGuid::EMPTY);
         self.creature_move_point(
             guid,
             1,
@@ -77906,7 +78281,7 @@ impl Map {
                     _ => {}
                 }
             }
-            // NEEDS-MAP-HELPER: `GetPositionX/Y` reads; 2D fallback:
+            // 2D leash-box read via `unit_position` (already ported).
             let (x, y) = self.unit_position(guid).map_or((0.0, 0.0), |p| (p.x, p.y));
             if y < 2060.0 && x > -8600.0 {
                 self.bug_trio_leash_encounter(guid);
@@ -77967,8 +78342,8 @@ impl Map {
     /// Shared `boss_bug_trioAI::MovementInform` (cpp 116-123).
     #[allow(clippy::unused_self)]
     fn bug_trio_movement_inform(&mut self, guid: ObjectGuid, _point_id: u32) {
-        // NEEDS-MAP-HELPER: `MoveIdle` after reaching the corpse (cpp 122).
-        let _ = guid;
+        // `MoveIdle` after reaching the corpse (cpp 122).
+        self.creature_move_idle(guid);
     }
 
     fn kri_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
@@ -78493,7 +78868,7 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetPositionY` read; 2D fallback:
+            // 2D leash-line read via `unit_position` (already ported).
             let y = self.unit_position(guid).map_or(0.0, |p| p.y);
             if y > 1780.0 {
                 self.enter_evade_mode(guid);
@@ -78675,7 +79050,7 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetPositionY` read; 2D fallback:
+            // 2D leash-line read via `unit_position` (already ported).
             let y = self.unit_position(guid).map_or(0.0, |p| p.y);
             if y > 1780.0 {
                 self.sartura_royal_guard_leash_encounter(guid);
@@ -78728,16 +79103,17 @@ impl Map {
     }
 
     /// `mob_vekniss_guardianAI::EnterEvadeMode` pre-base (cpp 475-479).
-    #[allow(clippy::unused_self)]
     fn vekniss_guardian_enter_evade(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `UpdateSpeed(MOVE_RUN, false)` (cpp 477).
-        let _ = guid;
+        // `UpdateSpeed(MOVE_RUN, false)` restore (cpp 477): template run speed.
+        let run = self.creatures.get(&guid).map_or(0.0, |c| c.info.speed_run);
+        self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, run);
     }
 
     /// `mob_vekniss_guardianAI::ImpaleAssist` (cpp 481-486).
     fn vekniss_guardian_impale_assist(&mut self, guid: ObjectGuid, target: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `UpdateSpeed(MOVE_RUN, true, 2.5)` +
-        // `PlayDistanceSound(SOUND_CHARGE)` (cpp 483-485); movement itself:
+        // `UpdateSpeed(MOVE_RUN, true, 2.5)` (cpp 483-484; `PlayDistanceSound`
+        // is unmodeled — named remainder); movement itself:
+        self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, 2.5);
         let pos = self.unit_position(target).unwrap_or_default();
         self.creature_move_point(
             guid,
@@ -78753,8 +79129,10 @@ impl Map {
     fn vekniss_guardian_movement_inform(&mut self, guid: ObjectGuid, _point_id: u32) {
         // Dispatcher filters non-point motion; fork also checks the type.
         self.do_cast_spell_if_can(guid, SARTURA_GUARDIAN_SPELL_IMPALE, CastTarget::SelfCast);
-        // NEEDS-MAP-HELPER: `UpdateSpeed(MOVE_RUN, false)` (cpp 494);
-        // `DoStartMovement(victim)` ≈ chase sync:
+        // `UpdateSpeed(MOVE_RUN, false)` restore (cpp 494) + `DoStartMovement`
+        // chase sync (cpp 495-496).
+        let run = self.creatures.get(&guid).map_or(0.0, |c| c.info.speed_run);
+        self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, run);
         if let Some(victim) = self.unit_victim(guid) {
             self.creature_move_chase(guid, victim, 0.0, 0.0);
         }
@@ -78833,8 +79211,13 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `IsInEvadeMode` + `Relocate` onto the victim
-            // (cpp 533-537).
+            // `IsInEvadeMode` + `Relocate` onto the victim (cpp 533-537).
+            if self.is_in_evade_mode(guid)
+                && let Some(victim) = self.unit_victim(guid)
+                && let Some(dest) = self.unit_position(victim)
+            {
+                self.relocate_unit(guid, dest);
+            }
         }
         // Aggro emote countdown.
         let emote = self
@@ -79237,7 +79620,8 @@ impl Map {
     /// `boss_ouroAI::Aggro` (cpp 138-144).
     fn ouro_aggro(&mut self, _guid: ObjectGuid, _who: ObjectGuid) {
         self.aq40_set_data(AQ40_TYPE_OURO, IN_PROGRESS);
-        // NEEDS-MAP-HELPER: `GetPosition(m_StartingLoc)` (cpp 143).
+        // NOTE: `GetPosition(m_StartingLoc)` (cpp 143) records the aggro
+        // position — covered by the `combat_start` seat in `enter_combat`.
     }
 
     /// `boss_ouroAI::DespawnCreatures` (cpp 146-154).
@@ -79290,10 +79674,10 @@ impl Map {
         if let Some(s) = self.ouro_state_mut(guid) {
             s.trigger_guid = created;
         }
-        // `SelectAttackingTarget(RANDOM, 0)` + `MoveFollow` (cpp 182-183):
-        // follow has no helper (NEEDS-MAP-HELPER), target pick itself:
-        if self.select_random_hostile(guid).is_some() {
-            // NEEDS-MAP-HELPER: `MoveFollow(target, 0, 0)` on the trigger.
+        // `SelectAttackingTarget(RANDOM, 0)` + `MoveFollow` (cpp 182-183).
+        if let Some(target) = self.select_random_hostile(guid) {
+            // `MoveFollow(target, 0, 0)` on the trigger.
+            self.creature_move_follow(created, target, 0.0, 0.0);
         }
     }
 
@@ -79338,8 +79722,9 @@ impl Map {
     /// `boss_ouroAI::UpdateAI` (cpp 227-421).
     #[allow(clippy::too_many_lines)]
     fn ouro_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Rooted-evade juggling (cpp 230-240). `IsInEvadeMode` folds into the
-        // script evade flag; `SetRooted` has no helper (NEEDS-MAP-HELPER).
+        // Rooted-evade juggling (cpp 230-240). `IsInEvadeMode` folds into
+        // the script evade flag; `SetRooted` is the unit-state
+        // add/clear below (no separate helper needed).
         let evading = self.ai.get(&guid).is_some_and(|ai| ai.evading);
         if evading {
             if let Some(u) = self.unit_base_mut(guid) {
@@ -79442,8 +79827,12 @@ impl Map {
                         s.sandblast_timer_ms = sandblast;
                     }
                     self.ouro_despawn_creatures(guid, false);
-                    // NEEDS-MAP-HELPER: `SetHomePosition` to the emerge point
-                    // (cpp 401).
+                    // `SetHomePosition` to the emerge point (cpp 401).
+                    let here = self.unit_position(guid).unwrap_or_default();
+                    self.creature_set_home_position(
+                        guid,
+                        Position::new(here.x, here.y, here.z, here.o),
+                    );
                 }
             } else {
                 // `GetVisibility() == VISIBILITY_ON` gate (cpp 406):
@@ -79763,13 +80152,15 @@ impl Map {
             if !target.is_empty()
                 && (self.creatures.contains_key(&target) || self.players.contains_key(&target))
             {
-                // NEEDS-MAP-HELPER: `MoveFollow(target, 0, 0)` (cpp 513).
+                // `MoveFollow(target, 0, 0)` (cpp 513).
+                self.creature_move_follow(guid, target, 0.0, 0.0);
                 if let Some(s) = self.dirt_mound_state_mut(guid) {
                     s.current_target_guid = target;
                     s.target_guid = ObjectGuid::EMPTY;
                 }
             } else {
-                // NEEDS-MAP-HELPER: `MoveRandom` (cpp 519).
+                // `MoveRandom` (cpp 519).
+                self.creature_move_random(guid, true, 0.0, 0);
             }
             let next = self.rng.urand(0, 10_000);
             if let Some(s) = self.dirt_mound_state_mut(guid) {
@@ -80382,7 +80773,8 @@ impl Map {
                 }
             }
         }
-        // NEEDS-MAP-HELPER: `EnterEvadeIfOutOfCombatArea` (cpp 541).
+        // `EnterEvadeIfOutOfCombatArea` (cpp 541): Z < -30 pit evade.
+        self.enter_evade_if_out_of_combat_area(guid, diff_ms);
     }
 
     fn twins_bug_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut TwinsBugAi> {
@@ -80783,7 +81175,9 @@ impl Map {
     /// `boss_veklorAI::AttackStart` override (cpp 656-672). Presence replaces
     /// the drive chase sync.
     fn veklor_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetCasterChaseDistance` branches (cpp 660-670).
+        // NOTE: `SetCasterChaseDistance` branches (cpp 660-670) need a
+        // drive consult (the drive always chases to melee) — named
+        // remainder, owner S-42B AQ40 (twins) lane.
         self.attack_start(guid, victim);
     }
 
@@ -83705,7 +84099,9 @@ impl Map {
     /// `boss_immol_tharAI::EnterEvadeMode` pre-base (cpp 63-68).
     #[allow(clippy::unused_self)]
     fn immol_thar_enter_evade(&mut self, _guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `RemoveGuardians()` (cpp 65); the base evade
+        // NOTE: `RemoveGuardians()` (cpp 65) removes guardian-type pets;
+        // temp-summon guardian typing is an explicit Tier-1 non-goal
+        // (`pets.rs`), so the fork call is a no-op here. The base evade
         // runs in the dispatcher after this hook.
     }
 
@@ -83742,7 +84138,11 @@ impl Map {
             };
             if overdue {
                 self.enter_evade_mode(guid);
-                // NEEDS-MAP-HELPER: `CombatStop` + full-heal (cpp 85-86).
+                // `CombatStop` + full-heal (cpp 85-86): the stop is
+                // subsumed by the evade above (superset); the heal is
+                // explicit.
+                let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+                let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
             }
             return;
         };
@@ -84931,8 +85331,9 @@ impl Map {
             }
         };
         if bug_due && self.ai_in_combat(guid) && self.unit_has_aura(guid, GUARDS_SPELL_ICE_LOCK) {
-            // NEEDS-MAP-HELPER: `CombatStop(true)` + `DeleteThreatList`
-            // (cpp 1209-1210).
+            // `CombatStop(true)` + `DeleteThreatList` (cpp 1209-1210).
+            self.combat_stop(guid, true);
+            self.delete_threat_list(guid);
         }
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -85581,8 +85982,9 @@ impl Map {
                 }
             }
             1 => {
-                // NEEDS-MAP-HELPER: `GetMotionMaster()->Initialize()` (cpp
-                // 1799) has no motion-reset helper.
+                // `GetMotionMaster()->Initialize()` (cpp 1799): re-init
+                // the motion stack (reset bottom generator).
+                self.motion_clear(guid);
                 let hoist27 = self.rng.urand(30_000, 45_000);
                 if let Some(s) = self.alzzin_the_wildshaper_state_mut(guid) {
                     s.ooc_timer_ms = hoist27;
@@ -85925,10 +86327,21 @@ impl Map {
     /// `npc_alzzins_minionAI::Reset` (cpp 1965-1975): follow the summoner.
     /// STATELESS (no member state).
     #[allow(clippy::unused_self)]
-    fn alzzins_minion_reset(&mut self, _guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `MoveFollow(summoner, PET_FOLLOW_DIST, angle)`
-        // (cpp 1967-1975); the summoner side is resolvable via the summons
-        // table, but no follow-motion helper exists.
+    fn alzzins_minion_reset(&mut self, guid: ObjectGuid) {
+        // `MoveFollow(summoner, PET_FOLLOW_DIST, angle)` (cpp 1967-1975):
+        // the summoner side resolves via the summons table.
+        let summoner = self
+            .summons
+            .get(&guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.summoner);
+        if summoner.is_empty() {
+            return;
+        }
+        let angle = match (self.object_position(guid), self.object_position(summoner)) {
+            (Some(from), Some(to)) => (to.y - from.y).atan2(to.x - from.x),
+            _ => 0.0,
+        };
+        self.creature_move_follow(guid, summoner, PET_FOLLOW_DIST, angle);
     }
 
     /// `npc_alzzins_minionAI::MoveInLineOfSight` (cpp 1977-1984): aggro
@@ -86539,8 +86952,11 @@ impl Map {
     /// evade + reset after this hook.
     fn captured_sprite_darter_enter_evade(&mut self, guid: ObjectGuid) {
         self.remove_all_auras(guid);
-        // NEEDS-MAP-HELPER: `DeleteThreatList` + `CombatStop(true)` (cpp
-        // 672-673) and the chase-only `MotionMaster::Clear` (cpp 678-679).
+        // `DeleteThreatList` + `CombatStop(true)` (cpp 672-673) and the
+        // chase-only `MotionMaster::Clear` (cpp 678-679).
+        self.delete_threat_list(guid);
+        self.combat_stop(guid, true);
+        self.motion_clear(guid);
         if let Some(s) = self.captured_sprite_darter_state_mut(guid) {
             s.move_point = s.move_point.saturating_sub(1);
         }
@@ -88300,7 +88716,8 @@ impl Map {
             0.0,
             0.0,
         );
-        // NEEDS-MAP-HELPER: `SetCombatStartPosition` (cpp 410).
+        // `SetCombatStartPosition` (cpp 410).
+        self.creature_set_combat_start(guid);
         self.do_script_text(WEEGLI_SAY_OK_I_GO, guid, None, -1);
         if let Some(s) = self.weegli_blastfuse_state_mut(guid) {
             s.destroying_door = true;
@@ -88327,7 +88744,8 @@ impl Map {
             0.0,
             0.0,
         );
-        // NEEDS-MAP-HELPER: `SetCombatStartPosition` (cpp 421).
+        // `SetCombatStartPosition` (cpp 421).
+        self.creature_set_combat_start(guid);
         if let Some(s) = self.weegli_blastfuse_state_mut(guid) {
             s.run_away = true;
         }
@@ -88346,7 +88764,8 @@ impl Map {
             0.0,
             0.0,
         );
-        // NEEDS-MAP-HELPER: `SetCombatStartPosition` (cpp 432).
+        // `SetCombatStartPosition` (cpp 432).
+        self.creature_set_combat_start(guid);
         if let Some(s) = self.weegli_blastfuse_state_mut(guid) {
             s.disappear = true;
         }
@@ -88423,7 +88842,8 @@ impl Map {
             if point_id == 1 {
                 self.zf_set_data(ZF_EVENT_PYRAMID, ZF_PYRAMID_ARRIVED_AT_STAIR);
                 self.do_script_text(WEEGLI_SAY_OHNO, guid, None, -1);
-                // NEEDS-MAP-HELPER: `SetCombatStartPosition` (cpp 359).
+                // `SetCombatStartPosition` (cpp 359).
+                self.creature_set_combat_start(guid);
                 self.set_walk(guid, false);
                 self.creature_move_point(
                     guid,
@@ -88443,8 +88863,10 @@ impl Map {
                 0.0,
                 0.0,
             );
-            // NEEDS-MAP-HELPER: `SetCombatStartPosition` + `SetHomePosition`
-            // (cpp 367-368).
+            // `SetCombatStartPosition` + `SetHomePosition`
+            // (cpp 367-368): home follows the arrival point.
+            self.creature_set_combat_start(guid);
+            self.creature_set_home_position(guid, Position::new(1888.55, 1272.19, 41.67, 0.0));
             self.set_walk(guid, true);
         } else {
             let destroying = self.ai.get(&guid).is_some_and(|ai| {
@@ -88499,8 +88921,10 @@ impl Map {
 
     /// `ward_zumrahAI::Reset` (cpp 524-528).
     fn ward_zumrah_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetDefaultMovementType(IDLE_MOTION_TYPE)`
-        // (cpp 527): no default-movement helper (lane precedent).
+        // `SetDefaultMovementType(IDLE_MOTION_TYPE)` (cpp 527).
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.default_movement_type = crate::motion::IDLE_MOTION_TYPE;
+        }
         if let Some(s) = self.ward_zumrah_state_mut(guid) {
             s.skeleton_timer_ms = 5000;
         }
@@ -88509,8 +88933,10 @@ impl Map {
     /// `ward_zumrahAI::UpdateAI` (cpp 530-541): no target check in the
     /// fork, so no drive here.
     fn ward_zumrah_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `SetDefaultMovementType(IDLE_MOTION_TYPE)`
-        // per tick (cpp 532), same as above.
+        // `SetDefaultMovementType(IDLE_MOTION_TYPE)` per tick (cpp 532).
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.default_movement_type = crate::motion::IDLE_MOTION_TYPE;
+        }
         let due = {
             let Some(s) = self.ward_zumrah_state_mut(guid) else {
                 return;
@@ -88698,9 +89124,10 @@ impl Map {
                 let banner =
                     self.nearest_gameobject_with_entry(guid, FOULWEALD_GO_KARANG_BANNER, 30.0);
                 if let Some(banner) = banner {
-                    // NEEDS-MAP-HELPER: `GetContactPoint(banner,
-                    // CONTACT_DISTANCE)` offset (cpp 599).
-                    let dest = self.object_position(banner).unwrap_or_default();
+                    // `GetContactPoint(banner, CONTACT_DISTANCE)` (cpp 599).
+                    let dest = self
+                        .contact_point(guid, banner, CONTACT_DISTANCE)
+                        .unwrap_or_default();
                     self.creature_move_point(guid, 2, dest, 0, 0.0, 0.0);
                     if let Some(s) = self.enraged_foulweald_state_mut(guid) {
                         s.timer_ms = 10_000;
@@ -88963,8 +89390,9 @@ impl Map {
                     }
                 }
             }
-            // NEEDS-MAP-HELPER: `IDLE_MOTION_TYPE` gate for `MoveChase`
-            // (cpp 152-153); the drive below keeps the chase synced.
+            // NOTE: the fork's `IDLE_MOTION_TYPE` gate for `MoveChase`
+            // (cpp 152-153) is subsumed here — the combat drive below
+            // keeps the chase synced every tick.
             if let Some(s) = self.maws_state_mut(guid) {
                 s.leave_combat_timer_ms = s.leave_combat_timer_ms.saturating_sub(diff_ms);
             }
@@ -89017,6 +89445,7 @@ impl Map {
 
     /// `LazyPeonAI::UpdateAI` (`durotar.cpp:85-148`): state machine, no
     /// combat head.
+    #[allow(clippy::too_many_lines)]
     fn lazy_peon_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let state = self
             .ai
@@ -89097,14 +89526,21 @@ impl Map {
                     }
                 };
                 if due {
-                    if self
-                        .nearest_gameobject_with_entry(guid, LAZY_PEON_GO_LUMBERPILE, 20.0)
-                        .is_some()
+                    if let Some(pile) =
+                        self.nearest_gameobject_with_entry(guid, LAZY_PEON_GO_LUMBERPILE, 20.0)
+                        && let Some(dest) = self.contact_point(guid, pile, CONTACT_DISTANCE + 0.2)
                     {
-                        // NEEDS-MAP-HELPER: `GetContactPoint(lumberPile,
-                        // CONTACT_DISTANCE + 0.2)` (cpp 130); walk there with
-                        // `MOVE_PATHFINDING`.
+                        // `GetContactPoint(lumberPile, CONTACT_DISTANCE +
+                        // 0.2)` + `MovePoint(1, ..., PATHFINDING)` (cpp 130).
                         self.set_walk(guid, true);
+                        self.creature_move_point(
+                            guid,
+                            1,
+                            dest,
+                            crate::motion::MOVE_PATHFINDING,
+                            0.0,
+                            0.0,
+                        );
                     }
                     if let Some(s) = self.lazy_peon_state_mut(guid) {
                         s.timer_before_moving_to_lumberpile_ms = 2000;
@@ -89193,8 +89629,13 @@ impl Map {
             0.0,
             0.0,
         );
-        // NEEDS-MAP-HELPER: `SetHomePosition(959.931335, -261.39,
-        // -5.74659, 5.32)` (cpp 60).
+        // `SetHomePosition(959.931335, -261.39, -5.74659, 5.32)` (cpp 60).
+        // Home literal kept fork-digit-exact; it is the same f32 as the
+        // lint-suggested truncation (verified: both round to
+        // 959.9313354492188).
+        #[allow(clippy::excessive_precision)]
+        let home = Position::new(959.931_335, -261.39, -5.746_59, 5.32);
+        self.creature_set_home_position(summoned, home);
         let _ = guid;
     }
 
@@ -89729,9 +90170,10 @@ impl Map {
     /// glue (`DefineMagramiMagnet`, cpp 467-473).
     #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
     fn magrami_spetre_set_magnet(&mut self, guid: ObjectGuid, magnet: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `GetContactPoint` offset + `SetHomePosition`
-        // (cpp 459); `MovePoint(2, ...)` below is transcribed.
-        if let Some(dest) = self.object_position(magnet) {
+        // `GetContactPoint(magnet GO, 1)` + `SetHomePosition` (cpp 459);
+        // `MovePoint(2, ...)` below is transcribed.
+        if let Some(dest) = self.contact_point(guid, magnet, 1.0) {
+            self.creature_set_home_position(guid, Position::new(dest.x, dest.y, dest.z, 0.0));
             self.creature_move_point(guid, 2, dest, MAGRAMI_MOVE_PATHFINDING, 0.0, 0.0);
         }
         let _ = magnet;
@@ -89951,8 +90393,14 @@ impl Map {
                         .filter(|g| self.unit_is_alive(*g))
                         .collect();
                     for guard in guards {
-                        // NEEDS-MAP-HELPER: `IsInCombat` gate + `StopMoving` +
-                        // `SetFacingToObject` (cpp 131-135).
+                        // `!IsInCombat` gate + `StopMoving` +
+                        // `SetFacingToObject(tervosh)` (cpp 131-135):
+                        // movement restores automatically.
+                        if self.ai_in_combat(guard) {
+                            continue;
+                        }
+                        self.stop_moving(guard);
+                        self.set_facing_to_object(guard, guid);
                         self.handle_emote_command(guard, TERVOSH_EMOTE_SALUTE);
                     }
                     if let Some(s) = self.tervosh_state_mut(guid) {
@@ -90335,8 +90783,9 @@ impl Map {
                 0.0,
             ),
             3 => {
-                // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear(false, true)` +
-                // `Initialize()` (cpp 34-35).
+                // `GetMotionMaster()->Clear(false, true)` + `Initialize()`
+                // (cpp 34-35): re-init the motion stack.
+                self.motion_clear(guid);
             }
             _ => {}
         }
@@ -90425,18 +90874,25 @@ impl Map {
     /// pre-base work ONLY (the dispatcher calls reset after).
     fn eranikus_enter_evade(&mut self, guid: ObjectGuid) {
         if self.creature_health_percent(guid) < 20.0 {
-            // NEEDS-MAP-HELPER: `RemoveAllAuras` / `DeleteThreatList` /
-            // `CombatStop(true)` / `LoadCreatureAddon(true)` /
-            // `SetLootRecipient(nullptr)` (cpp 993-998).
+            // `RemoveAllAuras` / `DeleteThreatList` / `CombatStop(true)`
+            // (cpp 993-996; `LoadCreatureAddon(true)` re-application is
+            // unmodeled — named remainder; `SetLootRecipient` runs in the
+            // dispatcher base evade after this pre-base hook).
+            self.remove_all_auras(guid);
+            self.delete_threat_list(guid);
+            self.combat_stop(guid, true);
             if let Some(remulos) =
                 self.nearest_creature_with_entry(guid, ERANIKUS_NPC_REMULOS, 50.0)
             {
                 if let Some(s) = self.eranikus_state_mut(guid) {
                     s.remulos_guid = remulos;
                 }
-                // NEEDS-MAP-HELPER: cross-AI `EnterEvadeMode` on Remulos +
-                // `RemoveAllAuras` / `DeleteThreatList` / `CombatStop(true)`
-                // (cpp 1004-1007).
+                // Cross-AI `EnterEvadeMode` on Remulos + `RemoveAllAuras` /
+                // `DeleteThreatList` / `CombatStop(true)` (cpp 1004-1007).
+                self.enter_evade_mode(remulos);
+                self.remove_all_auras(remulos);
+                self.delete_threat_list(remulos);
+                self.combat_stop(remulos, true);
             }
             self.eranikus_despawn_summoned(guid);
             if let Some(s) = self.eranikus_state_mut(guid) {
@@ -91071,7 +91527,10 @@ impl Map {
     /// work ONLY (the dispatcher calls reset after).
     #[allow(clippy::unused_self)]
     fn solenor_enter_evade(&mut self, _guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `RemoveGuardians` (cpp 315).
+        // NOTE: `RemoveGuardians` (cpp 315) removes guardian-type pets
+        // only; temp-summon guardian typing is an explicit Tier-1 non-goal
+        // (`pets.rs`), so the call is a no-op here. The base evade runs in
+        // the dispatcher after this hook.
     }
 
     /// `npc_solenorAI::JustSummoned` (`silithus.cpp:320-324`).
@@ -91096,8 +91555,8 @@ impl Map {
 
     /// `npc_solenorAI::DemonDespawn` (`silithus.cpp:340-370`).
     fn solenor_demon_despawn(&mut self, guid: ObjectGuid, triggered: bool) {
-        // NEEDS-MAP-HELPER: `RemoveGuardians` (cpp 341; no guardian
-        // helper — same gap as the other five sites).
+        // NOTE: `RemoveGuardians` (cpp 341) is the guardian-pet no-op
+        // (see `solenor_enter_evade`).
         // `SetHomePosition` + `SetRespawnDelay/Time(15 * MINUTE)` +
         // `SaveRespawnTime` (cpp 342-345): staged below, saved-row
         // write rides the helper's store event.
@@ -91340,8 +91799,9 @@ impl Map {
     /// work ONLY (the dispatcher calls reset after).
     fn colossus_enter_evade(&mut self, guid: ObjectGuid) {
         self.remove_all_auras(guid);
-        // NEEDS-MAP-HELPER: `DeleteThreatList` (cpp 557) +
-        // `GetMotionMaster()->MoveIdle()` (cpp 560).
+        // `DeleteThreatList` (cpp 557) + `MoveIdle()` (cpp 560).
+        self.delete_threat_list(guid);
+        self.creature_move_idle(guid);
     }
 
     /// `npc_colossusAI::UpdateAI` (`silithus.cpp:563-591`).
@@ -92118,12 +92578,12 @@ impl Map {
                     self.nearest_creature_with_entry(summoned, ANACHRONOS_NPC_KALDOREI, 40.0)
                 {
                     self.add_threat(summoned, target, 100.0);
-                    // NEEDS-MAP-HELPER: `m_creature->GetMotionMaster()->
-                    // MoveChase(target)` on self (cpp 1449).
+                    // `MoveChase(target)` on self (cpp 1449).
+                    self.creature_move_chase(guid, target, 0.0, 0.0);
                     self.attack_start(summoned, target);
                     self.add_threat(target, summoned, 100.0);
-                    // NEEDS-MAP-HELPER: `MoveChase` on the kaldorei (cpp
-                    // 1453).
+                    // `MoveChase(summoned)` on the kaldorei (cpp 1453).
+                    self.creature_move_chase(target, summoned, 0.0, 0.0);
                     self.attack_start(target, summoned);
                 }
                 // Fork untouchable summon (silithus.cpp:1457).
@@ -92381,9 +92841,12 @@ impl Map {
                         CastTarget::SelfCast,
                     );
                 }
-                // NEEDS-MAP-HELPER: `GetMotionMaster()->Clear()`: the stage
-                // timer re-arms below via `SummonedMovementInform` (cpp
-                // 1672-1677) as well as here.
+                // NOTE: `GetMotionMaster()->Clear()` (cpp 1672-1677,
+                // via `SummonedMovementInform`) has no unambiguous target
+                // in this stage — the fork walk-off case issues its
+                // `MovePoint`s with no preceding clear, so a clear here
+                // would cancel the moves issued above. No port; named
+                // remainder for the Anachronos lane owner (S-42B).
                 *next = 2000;
             }
             8 => {
@@ -92859,8 +93322,9 @@ impl Map {
 
     /// `mob_HiveRegal_HunterKillerAI::Reset` (`silithus.cpp:2329-2340`).
     fn hunter_killer_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `GetOrientation()` + `MovePoint(WAYPOINT_ID + 1,
-        // ...)` initial move (cpp 2331-2337).
+        // NOTE: the fork `Reset` (cpp 2331-2337) carries timers only —
+        // the camp walk runs from `UpdateAI` (transcribed below), so no
+        // initial move belongs here.
         if let Some(s) = self.hunter_killer_state_mut(guid) {
             s.thunderclap_timer_ms = 17_000;
             s.fear_timer_ms = 0;
@@ -92898,25 +93362,40 @@ impl Map {
                     if let Some(krug) = krug {
                         self.attack_start(guid, krug);
                     }
-                    // NEEDS-MAP-HELPER: `SetHomePosition` + `MoveHome`
-                    // (cpp 2350-2351).
+                    // `SetHomePosition` to the camp (cpp 2350; the fork
+                    // plants home but issues no `MoveHome` — it just
+                    // arrived).
+                    let here = self.unit_position(guid).unwrap_or_default();
+                    self.creature_set_home_position(
+                        guid,
+                        Position::new(here.x, here.y, here.z, here.o),
+                    );
                     if let Some(s) = self.hunter_killer_state_mut(guid) {
                         s.reached_camp = true;
                     }
                 } else if waypoint != 0 {
-                    // NEEDS-MAP-HELPER: `GetSpeed(MOVE_WALK)` read for
-                    // `moveTimer = dist / speed * 1000` (cpp 2355-2358).
+                    // `moveTimer = dist / (walk * 0.003)` (cpp 2355-2358,
+                    // transcribed exactly as written).
                     if let Some(next) = HUNTERKILLER_WAYPOINTS.get(waypoint as usize + 1) {
-                        self.creature_move_point(
-                            guid,
-                            0,
-                            Position::new(next.0, next.1, next.2, 0.0),
-                            0,
-                            0.0,
-                            0.0,
-                        );
-                    }
-                    if let Some(s) = self.hunter_killer_state_mut(guid) {
+                        let dest = Position::new(next.0, next.1, next.2, 0.0);
+                        self.creature_move_point(guid, 0, dest, 0, 0.0, 0.0);
+                        let walk = self.move_speed_of(guid, mangos_entities::unit::MOVE_WALK);
+                        let leg = match self.unit_position(guid) {
+                            Some(p) => ((p.x - dest.x).powi(2) + (p.y - dest.y).powi(2)).sqrt(),
+                            None => 0.0,
+                        };
+                        let timer = if walk > 0.0 {
+                            leg / (walk * 0.003)
+                        } else {
+                            0.0
+                        };
+                        #[allow(clippy::cast_possible_truncation)]
+                        let timer = timer as u32;
+                        if let Some(s) = self.hunter_killer_state_mut(guid) {
+                            s.move_timer_ms = timer;
+                            s.waypoint = s.waypoint.wrapping_add(1);
+                        }
+                    } else if let Some(s) = self.hunter_killer_state_mut(guid) {
                         s.waypoint = s.waypoint.wrapping_add(1);
                     }
                 }
@@ -93528,12 +94007,16 @@ impl Map {
                 }
             };
             if due {
-                if self
-                    .nearest_creature_with_entry(guid, OOZE_PRIMAL_NPC_PRIMAL_OOZE, 10.0)
-                    .is_none()
+                if let Some(primal) =
+                    self.nearest_creature_with_entry(guid, OOZE_PRIMAL_NPC_PRIMAL_OOZE, 30.0)
                 {
-                    // NEEDS-MAP-HELPER: `MoveFollow(pPrimal, PET_FOLLOW_DIST,
-                    // PET_FOLLOW_ANGLE)` (cpp 377).
+                    // `MoveFollow(primalOoze, 2.0f, 0)` (cpp 375; the
+                    // marker cited PET consts, but the fork passes the
+                    // literals).
+                    self.creature_move_follow(guid, primal, 2.0, 0.0);
+                } else {
+                    // No primal within 30 yd: instant despawn (cpp 377).
+                    self.despawn_creature_now(guid, 0);
                 }
                 if let Some(s) = self.ooze_primal_state_mut(guid) {
                     s.initial_timer_ms = 0;
@@ -93636,14 +94119,19 @@ impl Map {
         _attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // NEEDS-MAP-HELPER: `UpdateLeashExtensionTime(0)` (cpp 453).
+        // `UpdateLeashExtensionTime` on Simone (cpp 453; fork extends
+        // while Precious is at/below 35%). The fork's 12 s
+        // `IsOutOfThreatArea` consumer is unmodeled — named remainder,
+        // owner S-42B (threat lane).
         if self.creature_health_percent(guid) > 35.0 {
             return;
         }
-        // No visibility/evade arm here: the pinned fork's
-        // `DamageTaken` only extends Simone's leash (no
-        // `SetVisibility`, no `EnterEvadeMode`).
-        let _ = guid;
+        let simone = self
+            .precious_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.simone_guid);
+        if !simone.is_empty() && self.unit_is_alive(simone) {
+            self.update_leash_extension_time(simone);
+        }
     }
 
     /// `npc_precious_the_devourerAI::UpdateAI` (`ungoro_crater.cpp:462-479`).
@@ -93743,14 +94231,19 @@ impl Map {
         _attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // NEEDS-MAP-HELPER: `UpdateLeashExtensionTime(0)` (cpp 566).
+        // `UpdateLeashExtensionTime` on Precious (cpp 566; fork extends
+        // while Simone is at/below 35%). The fork's 12 s
+        // `IsOutOfThreatArea` consumer is unmodeled — named remainder,
+        // owner S-42B (threat lane).
         if self.creature_health_percent(guid) > 35.0 {
             return;
         }
-        // No visibility/evade arm here: the pinned fork's
-        // `DamageTaken` only extends Precious's leash (no
-        // `SetVisibility`, no `EnterEvadeMode`).
-        let _ = guid;
+        let precious = self
+            .seductress_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.precious_guid);
+        if !precious.is_empty() && self.unit_is_alive(precious) {
+            self.update_leash_extension_time(precious);
+        }
     }
 
     /// `npc_simone_seductressAI::SpellHit` (`ungoro_crater.cpp:577-590`).
@@ -94592,23 +95085,27 @@ impl Map {
         match step {
             0 => {
                 self.do_script_text(TWIGGY_SAY_BIG_WILL_READY, guid, None, -1);
-                // NEEDS-MAP-HELPER: BigWill `AttackStart(challenger[0])`:
-                // fork arms BigWill on the first challenger (cpp 333-335).
+                // NOTE: the cited BigWill `AttackStart(challenger[0])`
+                // (cpp 333-335) has no counterpart in the current fork —
+                // the affray event now runs Steps 0-4 via
+                // `SetChallengers`/`ChallengerDeath_Timer`. Named
+                // remainder, owner S-42B barrens lane (reconcile the
+                // transcription against the current fork).
                 next_step = Some(1);
             }
             1 => {
-                // NEEDS-MAP-HELPER: `ResetHomePosition` + `MoveHome` for
-                // challengers 1-5; `AttackStart` on BigWill for any victim of
-                // theirs; dead-challenger `RemoveCorpse` + walk-home (cpp
-                // 340-394); `m_uiChallengerDeath_Timer = 40000` on fresh
-                // BigWill aggro (cpp 393).
+                // NOTE: same drift as step 0 — the cited
+                // `ResetHomePosition`/`MoveHome`/`AttackStart`/
+                // `RemoveCorpse`/`ChallengerDeath_Timer` arms (cpp 340-394)
+                // have no current-fork counterpart. Named remainder,
+                // owner S-42B barrens lane.
                 let _ = guid;
             }
             2 | 3 => {
-                // NEEDS-MAP-HELPER: full dead-challenger scan over
-                // `m_challengerGuid` via `GetMap()->GetUnit` + BigWill/victim
-                // `AttackStart` chains + `RemoveCorpse` + walk-home + step-2
-                // say gates (`SAY_BEGIN/FRAY/DOWN`, cpp 397-437).
+                // NOTE: same drift — the cited dead-challenger scan +
+                // `AttackStart` chains + `RemoveCorpse` + say gates (cpp
+                // 397-437) have no current-fork counterpart. Named
+                // remainder, owner S-42B barrens lane.
                 let challengers = self
                     .twiggy_state_mut(guid)
                     .map_or([ObjectGuid::EMPTY; 6], |s| s.challengers);
@@ -95393,19 +95890,19 @@ impl Map {
     #[allow(clippy::too_many_lines)]
     fn vanndar_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         // Leash runs BEFORE the drive in the fork (153-162).
-        // NEEDS-MAP-HELPER: fork gates this on `GetMapId() == MAP_ALTERAC_VALLEY`
-        // (30); no map-id helper found, distance check kept unconditional.
-        let out = match self.unit_position(guid) {
-            Some(p) => {
-                let dx = p.x - 722.4;
-                let dy = p.y - (-11.0);
-                dx * dx + dy * dy > 35.0 * 35.0
-            }
-            None => false,
-        };
+        // Leash is fork-gated on `GetMapId() == MAP_ALTERAC_VALLEY` (30).
+        let out = self.id() == 30
+            && match self.unit_position(guid) {
+                Some(p) => {
+                    let dx = p.x - 722.4;
+                    let dy = p.y - (-11.0);
+                    dx * dx + dy * dy > 35.0 * 35.0
+                }
+                None => false,
+            };
         if out {
-            // NEEDS-MAP-HELPER: fork `CombatStop()` (threat-list wipe without
-            // evade reset); reviewer to confirm `enter_evade_mode` suffices.
+            // Fork `CombatStop()` is subsumed by `enter_evade_mode` below
+            // (superset: stop + threat wipe + home walk); heal/unroot kept.
             let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
             if let Some(u) = self.unit_base_mut(guid) {
@@ -95628,17 +96125,19 @@ impl Map {
     #[allow(clippy::too_many_lines)]
     fn drekthar_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         // Leash runs BEFORE the timers/drive in the fork (406-417).
-        // NEEDS-MAP-HELPER: fork gates on map 30 (Alterac Valley); kept unconditional.
-        let out = match self.unit_position(guid) {
-            Some(p) => {
-                let dx = p.x - (-1_370.9);
-                let dy = p.y - (-219.8);
-                dx * dx + dy * dy > 33.0 * 33.0
-            }
-            None => false,
-        };
+        // Leash is fork-gated on `GetMapId() == MAP_ALTERAC_VALLEY` (30).
+        let out = self.id() == 30
+            && match self.unit_position(guid) {
+                Some(p) => {
+                    let dx = p.x - (-1_370.9);
+                    let dy = p.y - (-219.8);
+                    dx * dx + dy * dy > 33.0 * 33.0
+                }
+                None => false,
+            };
         if out {
-            // NEEDS-MAP-HELPER: fork `CombatStop()`; reviewer to confirm evade suffices.
+            // Fork `CombatStop()` is subsumed by `enter_evade_mode` below
+            // (superset: stop + threat wipe + home walk); heal/unroot kept.
             let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
             if let Some(u) = self.unit_base_mut(guid) {
@@ -95878,7 +96377,8 @@ impl Map {
                 None => false,
             };
         if out {
-            // NEEDS-MAP-HELPER: fork `CombatStop()`; reviewer to confirm evade suffices.
+            // Fork `CombatStop()` is subsumed by `enter_evade_mode` below
+            // (superset: stop + threat wipe + home walk); heal/unroot kept.
             let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
             if let Some(u) = self.unit_base_mut(guid) {
@@ -96164,17 +96664,19 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // NEEDS-MAP-HELPER: fork gates the leash on map 30; kept unconditional.
-        let out = match self.unit_position(guid) {
-            Some(p) => {
-                let dx = p.x - (-545.2);
-                let dy = p.y - (-165.3);
-                dx * dx + dy * dy > 45.0 * 45.0
-            }
-            None => false,
-        };
+        // Leash is fork-gated on `GetMapId() == MAP_ALTERAC_VALLEY` (30).
+        let out = self.id() == 30
+            && match self.unit_position(guid) {
+                Some(p) => {
+                    let dx = p.x - (-545.2);
+                    let dy = p.y - (-165.3);
+                    dx * dx + dy * dy > 45.0 * 45.0
+                }
+                None => false,
+            };
         if out {
-            // NEEDS-MAP-HELPER: fork `CombatStop()`; reviewer to confirm evade suffices.
+            // Fork `CombatStop()` is subsumed by `enter_evade_mode` below
+            // (superset: stop + threat wipe + home walk); heal/unroot kept.
             let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
             if let Some(u) = self.unit_base_mut(guid) {
@@ -96621,9 +97123,11 @@ impl Map {
 
     /// `npc_AlteracBowmanAI::UpdateAI` (1203-1232).
     fn bowman_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Range-watch evade runs before the drive (1205-1215).
-        // NEEDS-MAP-HELPER: fork `IsInEvadeMode` read; approximated with
-        // victim absence (the same arm also fires when targetless).
+        // Range-watch evade runs before the drive (1205-1215):
+        // `!IsInEvadeMode() && (!victim || !inRange)` (fork-parity fix;
+        // the old victim-absence approximation also fired while
+        // already evading).
+        let evading = self.is_in_evade_mode(guid);
         let victim = self.unit_victim(guid);
         let in_range = match (
             self.unit_position(guid),
@@ -96636,7 +97140,7 @@ impl Map {
             }
             _ => false,
         };
-        if victim.is_none() || !in_range {
+        if !evading && (victim.is_none() || !in_range) {
             let expired = {
                 let Some(s) = self.bowman_state_mut(guid) else {
                     return;
@@ -96810,25 +97314,41 @@ impl Map {
     }
 
     /// `AV_WarRiderAI::JustReachedHome` (3618): random patrol.
-    #[allow(clippy::unused_self)]
     fn av_war_rider_just_reached_home(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: fork `MoveRandom()`; no random-motion helper found.
-        let _ = guid;
+        // `MoveRandom()` (cpp 3618).
+        self.creature_move_random(guid, true, 0.0, 0);
     }
 
     /// `AV_WarRiderAI::UpdateAI` (3620-3690).
+    #[allow(clippy::too_many_lines)]
     fn av_war_rider_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         // First tick parks the rider at its patrol home, then evades (3622-3648).
         let moving = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::AvWarRider(s)) if s.moving_to_point),
         );
         if !moving {
-            // NEEDS-MAP-HELPER: fork reads `GetEntry()` to pick the patrol home
-            // and `SetHomePosition()`; no entry/home helpers found. Horde home
-            // (618.4, -87.97, 85.77) kept as the default below.
-            // NEEDS-MAP-HELPER: fork `SetCasterChaseDistance(25)` /
-            // `SetWanderDistance(55)`; no chase/wander-distance helpers
-            // found (fly/walk ride the reset arm above).
+            // Patrol-home seat by entry + `SetWanderDistance(55)`
+            // (cpp 3622-3648; fork `default:` returns with no home set).
+            // NOTE: `SetCasterChaseDistance(25)` needs a drive consult
+            // (the drive always chases to melee) — named remainder,
+            // owner S-42B AV lane.
+            let entry = self.creatures.get(&guid).map_or(0, |c| c.info.entry);
+            let home = match entry {
+                WARRIDER_NPC_GUSE | WARRIDER_NPC_MULVERICK | WARRIDER_NPC_JEZTOR => {
+                    Some(WARRIDER_HOME_HORDE)
+                }
+                WARRIDER_NPC_SLIDORE | WARRIDER_NPC_ICHMAN | WARRIDER_NPC_VIPORE => {
+                    Some(WARRIDER_HOME_ALLIANCE)
+                }
+                _ => None,
+            };
+            let Some((hx, hy, hz)) = home else {
+                return;
+            };
+            self.creature_set_home_position(guid, Position::new(hx, hy, hz, 0.0));
+            if let Some(c) = self.creatures.get_mut(&guid) {
+                c.wander_distance = 55.0;
+            }
             if let Some(s) = self.av_war_rider_state_mut(guid) {
                 s.moving_to_point = true;
             }
@@ -97356,11 +97876,15 @@ impl Map {
         }
     }
 
-    /// `npc_training_dummyAI::AddAttackerToList` (1096-1107).
+    /// `npc_training_dummyAI::AddAttackerToList` (1096-1107): refresh
+    /// the last-seen timestamp, inserting unknown attackers.
     fn training_dummy_add_attacker(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
+        let now = self.now_ms;
         if let Some(s) = self.training_dummy_state_mut(guid) {
-            if !s.attackers.contains(&attacker) {
-                s.attackers.push(attacker);
+            if let Some(slot) = s.attackers.iter_mut().find(|(g, _)| *g == attacker) {
+                slot.1 = now;
+            } else {
+                s.attackers.push((attacker, now));
             }
         }
     }
@@ -97400,13 +97924,31 @@ impl Map {
         if !due {
             return;
         }
-        // NEEDS-MAP-HELPER: fork prunes attackers older than 10s (`GetUnit` +
-        // wall clock), wipes their threat (`modifyThreatPercent(-101)`) and
-        // evades on an empty threat list; no clock/threat helpers found, so
-        // only the re-arm below is kept.
-        // NEEDS-MAP-HELPER: fork `EnterEvadeMode()` when the threat list is
-        // empty; approximated with victim absence.
-        if self.unit_victim(guid).is_none() {
+        // Fork 10 s attacker prune (cpp 1129-1147): drop attackers
+        // gone from the world, wipe threat (`-101`) for entries older
+        // than 10 s, then evade on an empty threat list.
+        let now = self.now_ms;
+        let attackers = self
+            .training_dummy_state_mut(guid)
+            .map(|s| s.attackers.clone())
+            .unwrap_or_default();
+        let mut kept = Vec::with_capacity(attackers.len());
+        for (attacker, seen) in attackers {
+            let in_world =
+                self.creatures.contains_key(&attacker) || self.players.contains_key(&attacker);
+            if !in_world {
+                continue;
+            }
+            if now.saturating_sub(seen) > 10_000 {
+                self.modify_threat_percent_of(guid, attacker, -101);
+                continue;
+            }
+            kept.push((attacker, seen));
+        }
+        if let Some(s) = self.training_dummy_state_mut(guid) {
+            s.attackers = kept;
+        }
+        if self.threat_targets_sorted(guid).is_empty() {
             self.enter_evade_mode(guid);
         }
         if let Some(s) = self.training_dummy_state_mut(guid) {
@@ -97630,7 +98172,9 @@ impl Map {
                 s.base.aura_nature_timer_ms = next;
             }
         }
-        // NEEDS-MAP-HELPER: fork `EnterEvadeIfOutOfHomeArea()`; no leash helper found.
+        // `EnterEvadeIfOutOfHomeArea` (S-41G home-range model:
+        // spawn-flag + home-area compare).
+        self.enter_evade_if_out_of_home_area(guid);
         // 25% event steps via `DoSpecialAbility`.
         let counter = self
             .emeriss_state_mut(guid)
@@ -97932,7 +98476,9 @@ impl Map {
             let next = self.rng.urand(3000, 5000);
             self.dragon_set_timer(guid, 1, 0, next);
         }
-        // NEEDS-MAP-HELPER: fork `EnterEvadeIfOutOfHomeArea()`; none found.
+        // `EnterEvadeIfOutOfHomeArea` (S-41G home-range model:
+        // spawn-flag + home-area compare).
+        self.enter_evade_if_out_of_home_area(guid);
         let counter = self
             .lethon_state_mut(guid)
             .map_or(4, |s| s.base.event_counter);
@@ -97990,8 +98536,11 @@ impl Map {
     /// `boss_taerarAI::EnterEvadeMode` pre-base (52-57).
     fn taerar_enter_evade(&mut self, guid: ObjectGuid) {
         self.taerar_do_unbanish(guid);
-        // NEEDS-MAP-HELPER: base `RemoveGuardians()` + `RemoveAurasDueToSpell
-        // (MARK_OF_NATURE)`; guardians have no helper (mark handled below).
+        // Base `RemoveGuardians()` + `RemoveAurasDueToSpell
+        // (MARK_OF_NATURE)` (dragon base evade, 52-57). The guardian call
+        // removes guardian-type pets only, and temp-summon guardian typing
+        // is an explicit Tier-1 non-goal (`pets.rs`) — a no-op here, named
+        // remainder. The mark strip below is ported.
         self.cancel_aura(guid, DON_SPELL_MARK_OF_NATURE);
     }
 
@@ -98031,7 +98580,8 @@ impl Map {
         let _ = victim;
         if dead == 3 {
             self.taerar_do_unbanish(guid);
-            // NEEDS-MAP-HELPER: fork `RemoveGuardians()`; none found.
+            // NOTE: `RemoveGuardians()` (cpp 88) is the guardian-pet
+            // no-op (see `taerar_enter_evade`).
         }
     }
 
@@ -98042,7 +98592,11 @@ impl Map {
             .map_or(0, |s| s.shades_timeout_ms)
             != 0;
         if banished {
-            // NEEDS-MAP-HELPER: fork `UpdateLeashExtensionTime()`; none found.
+            // `UpdateLeashExtensionTime` while the shades are out
+            // (`boss_taerarAI`, banish arm). The fork's 12 s
+            // `IsOutOfThreatArea` consumer is unmodeled — named
+            // remainder, owner S-42B (threat lane).
+            self.update_leash_extension_time(guid);
             let expired = {
                 let Some(s) = self.taerar_state_mut(guid) else {
                     return false;
@@ -98118,7 +98672,9 @@ impl Map {
             let next = self.rng.urand(3000, 5000);
             self.dragon_set_timer(guid, 2, 0, next);
         }
-        // NEEDS-MAP-HELPER: fork `EnterEvadeIfOutOfHomeArea()`; none found.
+        // `EnterEvadeIfOutOfHomeArea` (S-41G home-range model:
+        // spawn-flag + home-area compare).
+        self.enter_evade_if_out_of_home_area(guid);
         let counter = self
             .taerar_state_mut(guid)
             .map_or(4, |s| s.base.event_counter);
@@ -98237,7 +98793,9 @@ impl Map {
             let next = self.rng.urand(3000, 5000);
             self.dragon_set_timer(guid, 3, 0, next);
         }
-        // NEEDS-MAP-HELPER: fork `EnterEvadeIfOutOfHomeArea()`; none found.
+        // `EnterEvadeIfOutOfHomeArea` (S-41G home-range model:
+        // spawn-flag + home-area compare).
+        self.enter_evade_if_out_of_home_area(guid);
         let counter = self
             .ysondre_state_mut(guid)
             .map_or(4, |s| s.base.event_counter);
@@ -98392,7 +98950,8 @@ impl Map {
                         CastTarget::Unit(lethon),
                     );
                 } else {
-                    // NEEDS-MAP-HELPER: fork `MoveFollow(lethon, 0, 0)`; none found.
+                    // `MoveFollow(lethon, 0, 0)` (cpp 114).
+                    self.creature_move_follow(guid, lethon, 0.0, 0.0);
                 }
             }
             None => self.despawn_creature_now(guid, 0),
@@ -98907,8 +99466,10 @@ impl Map {
                         }
                         let next = point + 1;
                         if let Some((x, y, z, _o, wait)) = Self::jeevee_dreadsteed_point(next) {
-                            // NEEDS-MAP-HELPER: fork `MovePoint` generates a path
-                            // (`..., true`); the path flag is not modeled.
+                            // NOTE: the fork's `MovePoint` passes
+                            // `generatePath = true` (`npc_j_eevee.cpp`); the
+                            // path-generation flag is unmodeled — the move
+                            // itself is transcribed above.
                             self.creature_move_point(
                                 guid,
                                 u32::from(next),
@@ -99432,14 +99993,41 @@ impl Map {
         }
     }
 
-    /// `npc_injured_patientAI::Reset` (238-265; flag/stand/health NOTE-5).
+    /// `npc_injured_patientAI::Reset` (238-265).
     fn patient_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.patient_state_mut(guid) {
             s.doctor_guid = None;
         }
-        // NEEDS-MAP-HELPER: fork flag/stand/health setup (`NOT_SELECTABLE` clear,
-        // `IN_COMBAT` set, `UNIT_STAND_STATE_DEAD`, 75/50/25% by entry 12923-12925
-        // /12936-12938); no unit-flag/stand-state/set-health helpers found.
+        // Fork flag/stand/health setup (cpp 243-264): `NOT_SELECTABLE`
+        // clear, `IN_COMBAT` set, `UNIT_STAND_STATE_DEAD`, 75/50/25% max
+        // health by entry.
+        let _ = self.object_remove_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            TRIAGE_UNIT_FLAG_NOT_SELECTABLE,
+        );
+        let _ = self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            TRIAGE_UNIT_FLAG_IN_COMBAT,
+        );
+        self.unit_set_byte(
+            guid,
+            offsets::UNIT_FIELD_BYTES_1,
+            0,
+            TRIAGE_STAND_STATE_DEAD,
+        );
+        let entry = self.creatures.get(&guid).map_or(0, |c| c.info.entry);
+        let frac = match entry {
+            12923 | 12938 => 0.75,
+            12924 | 12936 => 0.50,
+            12925 | 12937 => 0.25,
+            _ => return,
+        };
+        let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        let hp = (max as f32 * frac) as u32;
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), hp);
     }
 
     /// `npc_injured_patientAI::SpellHit` (267-317; triage spell 20804).
@@ -99447,23 +100035,44 @@ impl Map {
         if spell_id != TRIAGE_SPELL_TRIAGE || !self.unit_is_alive(guid) {
             return;
         }
-        // NEEDS-MAP-HELPER: fork gates on caster `TYPEID_PLAYER` + triage quest
-        // (6622/6624) `QUEST_STATUS_INCOMPLETE`; no player/quest helpers found.
+        // NOTE: fork gates on caster `TYPEID_PLAYER` + triage quest
+        // (6622/6624) `QUEST_STATUS_INCOMPLETE` — no player/quest-status
+        // helper on `Map` (named remainder); the doctor link below is kept.
         if let Some(doctor) = self.patient_state_mut(guid).and_then(|s| s.doctor_guid) {
             self.doctor_patient_saved(doctor, guid, caster);
         }
-        // NEEDS-MAP-HELPER: fork flag/stand/walk writes + `MovePoint(0, run-to)`
-        // + `DoScriptText(SAY_DOC1/2/3 by urand(0, 2))`; none found. Text roll kept:
+        // Fork flag/stand/walk writes + `MovePoint(0, run-to)` (cpp 283-305)
+        // + `DoScriptText(SAY_DOC1/2/3 by urand(0, 2))`.
+        let _ = self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            TRIAGE_UNIT_FLAG_NOT_SELECTABLE,
+        );
+        let _ = self.object_remove_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            TRIAGE_UNIT_FLAG_IN_COMBAT,
+        );
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
         match self.rng.urand(0, 2) {
             0 => self.do_script_text(TRIAGE_SAY_DOC1, guid, None, -1),
             1 => self.do_script_text(TRIAGE_SAY_DOC2, guid, None, -1),
             _ => self.do_script_text(TRIAGE_SAY_DOC3, guid, None, -1),
         }
+        self.set_walk(guid, false);
         if let Some(s) = self.patient_state_mut(guid) {
             s.is_saved = true;
         }
-        // NEEDS-MAP-HELPER: fork run-to `A_RUNTOX/Y/Z` (-3742.96, -4531.52, 11.91)
-        // or `H_RUNTOX/Y/Z` (-1016.44, -3508.48, 62.96) by entry; no entry helper.
+        // Fork run-to by entry: 12923-12925 H, 12936-12938 A (cpp 296-305).
+        let entry = self.creatures.get(&guid).map_or(0, |c| c.info.entry);
+        let run_to = match entry {
+            12923..=12925 => Some(TRIAGE_H_RUNTO),
+            12936..=12938 => Some(TRIAGE_A_RUNTO),
+            _ => None,
+        };
+        if let Some((x, y, z)) = run_to {
+            self.creature_move_point(guid, 0, Position::new(x, y, z, 0.0), 0, 0.0, 0.0);
+        }
     }
 
     /// `npc_injured_patientAI::UpdateAI` (319-345): bleed-out clock.
@@ -100173,8 +100782,11 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: fork `CombatStop()` + `DoKillUnit(self)` (leaves a
-            // corpse); no damage helpers found.
+            // Fork `CombatStop()` + `DoKillUnit(self)` (cpp 1352-1356,
+            // leaves a corpse). `CombatStop` is ported; the self-kill
+            // needs a damage/death helper — named remainder, owner
+            // S-57B (combat/damage seam).
+            self.combat_stop(guid, false);
             if let Some(s) = self.target_dummy_state_mut(guid) {
                 s.active = false;
             }
@@ -101268,8 +101880,11 @@ impl Map {
                 3_600_000,
             );
             if let Some(minion) = created {
-                // NEEDS-MAP-HELPER: fork `SetWanderDistance(10)` + `SendSpellGo`;
-                // none found.
+                // `SetWanderDistance(10)` (minion spawner); `SendSpellGo`
+                // is unmodeled — named remainder.
+                if let Some(c) = self.creatures.get_mut(&minion) {
+                    c.wander_distance = 10.0;
+                }
                 self.do_cast_spell_if_can(minion, SI_SPELL_MINION_SPAWN_IN, CastTarget::SelfCast);
             }
         }
@@ -102039,8 +102654,8 @@ impl Map {
                 if self.resonating_many_players(guid) {
                     self.resonating_aggro_all_near(guid);
                 } else {
-                    // NEEDS-MAP-HELPER: fork `EnterEvadeMode()`; base evade resets
-                    // via the dispatcher after the pre-base hook (none here).
+                    // Fork `EnterEvadeMode()` (already ported; the base
+                    // evade resets via the dispatcher).
                     self.enter_evade_mode(guid);
                 }
                 if let Some(s) = self.resonating_state_mut(guid) {
@@ -102123,15 +102738,11 @@ impl Map {
             )
         });
         if following {
-            // NEEDS-MAP-HELPER (S-41G remainder): fork `SetRespawnNearSaurfang()`
-            // (home re-math from `saurfang_dist`/`saurfang_angle` +
-            // `saurfang_guid`); belongs to the S-41G home-range model.
-            // Fields read so the wiring stays live.
-            let (_dist, _angle, _saurfang) = self
-                .infantryman_state_mut(guid)
-                .map_or((0.0, 0.0, None), |s| {
-                    (s.saurfang_dist, s.saurfang_angle, s.saurfang_guid)
-                });
+            // Fork `SetRespawnNearSaurfang()`
+            // (`world_event_wareffort.cpp:1012-1051`): re-seat home near
+            // Saurfang from the follow dist/angle (or a random near
+            // point when unset).
+            self.infantryman_set_respawn_near_saurfang(guid);
         }
         // Vengeance: nearest SAURFANG (14720) within 30, in combat, without the
         // spell takes emote + one random say + the buff (texts target the dead).
@@ -102172,9 +102783,14 @@ impl Map {
     /// `npc_infantrymanAI::EnterEvadeMode` (871-897): custom, NOT base (skips
     /// `MoveTargetedHome`), then `Reset`.
     fn infantryman_enter_evade(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: fork `RemoveAurasAtReset()` + `DeleteThreatList()` +
-        // `CombatStop(true)` + `LoadAddon()` + `SetLootRecipient(nullptr)`; none
-        // found. Follower/home re-seat below.
+        // Custom evade, NOT base (cpp 871-897): reset chain without
+        // `MoveTargetedHome` (`RemoveAurasAtReset` /
+        // `DeleteThreatList` / `CombatStop(true)`; `LoadAddon` re-seat
+        // unmodeled — named remainder; `SetLootRecipient` runs in the
+        // dispatcher base evade after this pre-base hook).
+        self.remove_all_auras(guid);
+        self.delete_threat_list(guid);
+        self.combat_stop(guid, true);
         let following = self.ai.get(&guid).is_some_and(|ai| {
             matches!(
                 &ai.script,
@@ -102187,9 +102803,11 @@ impl Map {
             )
         });
         if following {
-            // NEEDS-MAP-HELPER: fork `FollowSaurfang()` re-seat; none found.
+            // Follower re-seat (cpp 884-886).
+            self.infantryman_follow_saurfang(guid);
         } else {
-            // NEEDS-MAP-HELPER: fork `MoveToWaveBattlePosition()` re-seat; none found.
+            // Wave-position re-seat (cpp 888-890).
+            self.infantryman_move_to_wave(guid);
         }
         self.infantryman_reset(guid);
     }
@@ -102212,45 +102830,159 @@ impl Map {
         }
     }
 
-    /// `npc_infantrymanAI::MoveToWaveBattlePosition` (960-1010).
+    /// Resolve the followed Saurfang: stored guid first, else the
+    /// closest live 14720 within 400 yd (fork `FollowSaurfang` /
+    /// `SetRespawnNearSaurfang` head, `world_event_wareffort.cpp`).
+    fn infantryman_resolve_saurfang(&mut self, guid: ObjectGuid) -> Option<ObjectGuid> {
+        let stored = self
+            .infantryman_state_mut(guid)
+            .and_then(|s| s.saurfang_guid)
+            .filter(|g| self.creatures.contains_key(g));
+        if stored.is_some() {
+            return stored;
+        }
+        let me = self.unit_position(guid).unwrap_or_default();
+        let found = self
+            .creatures
+            .values()
+            .filter(|c| c.info.entry == WE_NPC_SAURFANG && c.unit.is_alive())
+            .map(|c| {
+                let p = c.unit.world.position();
+                let dx = p.x - me.x;
+                let dy = p.y - me.y;
+                (c.unit.guid(), dx * dx + dy * dy)
+            })
+            .filter(|(_, d)| *d <= 400.0 * 400.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(g, _)| g);
+        if let Some(saurfang) = found
+            && let Some(s) = self.infantryman_state_mut(guid)
+        {
+            s.saurfang_guid = Some(saurfang);
+        }
+        found
+    }
+
+    /// `npc_infantrymanAI::MoveToWaveBattlePosition` (960-1010) +
+    /// `npc_priestessAI` override (1131-1144): rotation-march home
+    /// math + `SetHomePosition` + `MoveTargetedHome` when alive.
     fn infantryman_move_to_wave(&mut self, guid: ObjectGuid) {
         let kind = self.infantryman_state_mut(guid).map_or(0, |s| s.kind);
-        // NEEDS-MAP-HELPER: fork home-position march math
-        // (`SetHomePosition`/`MoveTargetedHome`/`MovePoint` by wave side); none
-        // found. Origin + clockwise read so the wiring stays live.
-        let _origin = InfantrymanAi::origin(kind);
-        let clockwise = self
-            .infantryman_state_mut(guid)
-            .is_some_and(|s| s.clockwise);
-        let _ = clockwise;
         if kind == 3 {
-            // Priestess line-up: origin + align/10 * index (1111-1136).
+            // Priestess line-up: origin + align/10 * index (1136-1143).
             let index = self
                 .infantryman_state_mut(guid)
                 .map_or(0, |s| s.priest_index);
-            let ax = (WE_PRIESTESS_EX - WE_PRIESTESS_OX) / 10.0 * f32::from(index);
-            let ay = (WE_PRIESTESS_EY - WE_PRIESTESS_OY) / 10.0 * f32::from(index);
-            let az = (WE_PRIESTESS_EZ - WE_PRIESTESS_OZ) / 10.0 * f32::from(index);
-            let _ = (
-                WE_PRIESTESS_OX + ax,
-                WE_PRIESTESS_OY + ay,
-                WE_PRIESTESS_OZ + az,
-            );
+            let px =
+                WE_PRIESTESS_OX + (WE_PRIESTESS_EX - WE_PRIESTESS_OX) / 10.0 * f32::from(index);
+            let py =
+                WE_PRIESTESS_OY + (WE_PRIESTESS_EY - WE_PRIESTESS_OY) / 10.0 * f32::from(index);
+            let pz0 =
+                WE_PRIESTESS_OZ + (WE_PRIESTESS_EZ - WE_PRIESTESS_OZ) / 10.0 * f32::from(index);
+            let pz = self.ground_z(px, py, pz0);
+            self.creature_set_home_position(guid, Position::new(px, py, pz, 2.62));
+            if self.unit_is_alive(guid) {
+                self.creature_move_home(guid);
+            }
+        } else {
+            // Rotation about the wave origin, then ground height,
+            // then home with the -90 deg orientation step.
+            let (home, clockwise) = match self.creatures.get(&guid) {
+                Some(c) => (
+                    c.home_position,
+                    self.infantryman_state_mut(guid)
+                        .is_some_and(|s| s.clockwise),
+                ),
+                None => return,
+            };
+            let origin = InfantrymanAi::origin(kind);
+            let rx = home.x - origin.0;
+            let ry = home.y - origin.1;
+            let (rot_x, rot_y) = if clockwise { (ry, -rx) } else { (-ry, rx) };
+            let nx = origin.0 + rot_x;
+            let ny = origin.1 + rot_y;
+            let nz = self.ground_z(nx, ny, home.z);
+            let orientation = home.o
+                + if clockwise {
+                    -std::f32::consts::FRAC_PI_2
+                } else {
+                    std::f32::consts::FRAC_PI_2
+                };
+            self.creature_set_home_position(guid, Position::new(nx, ny, nz, orientation));
+            if self.unit_is_alive(guid) {
+                self.creature_move_home(guid);
+            }
         }
         if let Some(s) = self.infantryman_state_mut(guid) {
             s.moved_into_position = true;
         }
     }
 
-    /// `npc_infantrymanAI::FollowSaurfang` (1012-1051).
-    fn infantryman_follow_saurfang(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: fork `MoveFollow(saurfang, dist, angle)`; none found.
-        // Fields read so the wiring stays live.
-        let (_saurfang, _dist, _angle) = self
+    /// `npc_infantrymanAI::SetRespawnNearSaurfang`
+    /// (`world_event_wareffort.cpp:1012-1039`): re-seat home from the
+    /// follow dist/angle, or a near point when unset. Transcribed
+    /// exactly as written — including the fork's missing
+    /// saurfang-home offset in the dist/angle arm (absolute
+    /// `dist*sin/dist*cos`, fork quirk preserved).
+    fn infantryman_set_respawn_near_saurfang(&mut self, guid: ObjectGuid) {
+        let Some(saurfang) = self.infantryman_resolve_saurfang(guid) else {
+            return;
+        };
+        let (dist, angle) = self
             .infantryman_state_mut(guid)
-            .map_or((None, 0.0, 0.0), |s| {
-                (s.saurfang_guid, s.saurfang_dist, s.saurfang_angle)
-            });
+            .map_or((0.0, 0.0), |s| (s.saurfang_dist, s.saurfang_angle));
+        let (shome, sorient) = match self.creatures.get(&saurfang) {
+            Some(c) => (c.home_position, c.home_position.o),
+            None => return,
+        };
+        let (hx, hy) = if angle != 0.0 && dist != 0.0 {
+            (dist * angle.sin(), dist * angle.cos())
+        } else {
+            // `saurfang->GetNearPoint2D(x, y, 30, 2pi)`: deterministic
+            // point at bounding + 30 along angle 0.
+            let reach = self.bounding_radius_of(saurfang) + 30.0;
+            (
+                shome.x + reach * (2.0 * std::f32::consts::PI).cos(),
+                shome.y + reach * (2.0 * std::f32::consts::PI).sin(),
+            )
+        };
+        let hz = self.ground_z(hx, hy, shome.z);
+        self.creature_set_home_position(guid, Position::new(hx, hy, hz, sorient));
+    }
+
+    /// `npc_infantrymanAI::FollowSaurfang`
+    /// (`world_event_wareffort.cpp:979-1010`).
+    fn infantryman_follow_saurfang(&mut self, guid: ObjectGuid) {
+        let Some(saurfang) = self.infantryman_resolve_saurfang(guid) else {
+            return;
+        };
+        // Follow dist/angle derive from the home positions on first
+        // follow: offset from the wave-incoming const
+        // (`asin(dx/dist) + pi`: behind Saurfang).
+        let (dist, angle) = match self.infantryman_state_mut(guid) {
+            Some(s) if s.saurfang_dist != 0.0 && s.saurfang_angle != 0.0 => {
+                (s.saurfang_dist, s.saurfang_angle)
+            }
+            _ => {
+                let home = match self.creatures.get(&guid) {
+                    Some(c) => c.home_position,
+                    None => return,
+                };
+                let dx = home.x - WE_SAURFANG_WAVE_HOME.0;
+                let dy = home.y - WE_SAURFANG_WAVE_HOME.1;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist == 0.0 {
+                    return;
+                }
+                let angle = (dx / dist).asin() + std::f32::consts::PI;
+                if let Some(s) = self.infantryman_state_mut(guid) {
+                    s.saurfang_dist = dist;
+                    s.saurfang_angle = angle;
+                }
+                (dist, angle)
+            }
+        };
+        self.creature_move_follow(guid, saurfang, dist, angle);
     }
 
     /// `npc_infantrymanAI::UpdateAI` (905-940): event-gated march + base combat.
@@ -102633,19 +103365,34 @@ impl Map {
             } else {
                 WE_NPC_QIRAJI_DESTROYER
             };
-            // NEEDS-MAP-HELPER: fork `irand(-70, 70)/10` jitter + ground-height
-            // (`GetHeight`) + `MovePoint` home + `MoveTargetedHome`; jitter via
-            // `spell_rng`, height/home dropped.
+            // Jitter via `spell_rng` (kept); summon height + home +
+            // `MovePoint(1, targetPos)` (fork 1473-1482).
             let jx = self.spell_rng().irand(-70, 70) as f32 / 10.0;
             let jy = self.spell_rng().irand(-70, 70) as f32 / 10.0;
+            let hz = self.ground_z(me.x + jx, me.y + jy, me.z);
             let created = self.summon_creature(
                 entry,
-                Position::new(me.x + jx, me.y + jy, me.z, 0.0),
+                Position::new(me.x + jx, me.y + jy, hz, 0.0),
                 guid,
                 WE_TEMPSUMMON_CORPSE_TIMED,
                 240_000,
             );
-            let _ = created;
+            if let Some(summon) = created {
+                // Fork wave target
+                // (`world_event_wareffort.cpp:1444`).
+                self.creature_set_home_position(
+                    summon,
+                    Position::new(-6959.35, 940.41, 14.55, 3.0),
+                );
+                self.creature_move_point(
+                    summon,
+                    1,
+                    Position::new(-6959.35, 940.41, 14.55, 0.0),
+                    0,
+                    0.0,
+                    0.0,
+                );
+            }
         }
         let text = WE_BCT_QIRAJI_SUMMONED[(self.rng.urand(0, 3)) as usize];
         self.do_script_text(text, guid, None, -1);

@@ -2243,6 +2243,16 @@ impl MotionMaster {
             .map_or(IDLE_MOTION_TYPE, Generator::motion_type)
     }
 
+    /// Chase reachability of the current top generator
+    /// (`None` when the top is not a chase).
+    #[must_use]
+    pub fn top_chase_reachable(&self) -> Option<bool> {
+        match self.stack.last() {
+            Some(Generator::Chase(state)) => Some(state.reachable),
+            _ => None,
+        }
+    }
+
     /// `UpdateMotion` (`MotionMaster.cpp:173-209`, without
     /// the deferred-delete list — generators are values).
     fn update_motion(&mut self, map: &mut Map, guid: ObjectGuid, diff: u32) {
@@ -2689,6 +2699,75 @@ impl Map {
     pub fn creature_move_idle(&mut self, guid: ObjectGuid) {
         self.stop_moving_if_moving(guid);
         self.mutate_motion(guid, Generator::Idle);
+    }
+
+    /// `MotionMaster::Clear` (S-41G movement seam): pop to the
+    /// bottom generator and reset it. Fork `Clear(false)` keeps
+    /// the bottom generator alive (no expire); `Clear(false, true)`
+    /// also resets it — both collapse to this reset here.
+    pub(crate) fn motion_clear(&mut self, guid: ObjectGuid) {
+        let Some(mut master) = self.motion.remove(&guid) else {
+            return;
+        };
+        master.clear(self, guid);
+        self.motion.entry(guid).or_insert(master);
+    }
+
+    /// `Creature::SetHomePosition` (S-41G home-range model).
+    pub(crate) fn creature_set_home_position(&mut self, guid: ObjectGuid, home: Position) {
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.home_position = home;
+        }
+    }
+
+    /// `WorldObject::GetContactPoint` (`Object.h:520`) subset
+    /// (`CONTACT_DISTANCE` 0.5, `ObjectDefines.h:23`): point at
+    /// `anchor` bounding radius + `distance2d` from the anchor
+    /// toward the mover; the anchor's own position when already
+    /// within `distance2d`. Z follows the anchor (fork `GetNearPoint`
+    /// ground clamp unmodeled).
+    pub(crate) fn contact_point(
+        &self,
+        mover: ObjectGuid,
+        anchor: ObjectGuid,
+        distance2d: f32,
+    ) -> Option<Position> {
+        let (Some(mpos), Some(apos)) = (self.object_position(mover), self.object_position(anchor))
+        else {
+            return None;
+        };
+        let dx = mpos.x - apos.x;
+        let dy = mpos.y - apos.y;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist < distance2d {
+            return Some(apos);
+        }
+        if dist == 0.0 {
+            return Some(apos);
+        }
+        let reach = self.bounding_radius_of(anchor) + distance2d;
+        Some(Position::new(
+            apos.x + dx / dist * reach,
+            apos.y + dy / dist * reach,
+            apos.z,
+            0.0,
+        ))
+    }
+
+    /// Chase-generator reachability for the sapphiron
+    /// `m_TargetNotReachableTimer` port: false when no chase
+    /// generator runs on the creature.
+    pub(crate) fn chase_reachable_of(&self, guid: ObjectGuid) -> bool {
+        self.motion
+            .get(&guid)
+            .is_some_and(|master| master.top_chase_reachable().unwrap_or(false))
+    }
+
+    /// `Unit::GetSpeed` read half (hunter-killer camp-walk timer,
+    /// `silithus.cpp:2355-2358`; rat `Deplacement` duration, fork
+    /// `stratholme.cpp` `Deplacement`).
+    pub(crate) fn move_speed_of(&self, guid: ObjectGuid, move_type: usize) -> f32 {
+        self.unit_base(guid).map_or(0.0, |u| u.speed(move_type))
     }
 
     /// `MotionMaster::MoveWaypoint` over the spawn's
