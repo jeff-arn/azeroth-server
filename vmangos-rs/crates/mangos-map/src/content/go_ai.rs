@@ -3797,3 +3797,1860 @@ impl Map {
         let _ = go;
     }
 }
+
+// ---- S-42B L21: GO consts + structs ----
+
+const CATFIG_SPELL_SUMMON_GHOST_SABER: u32 = 5_968;
+
+// `go_field_repair_bot_74A` (cpp 56-61): 22704 is the engineering spell
+// taught, 22864 is the cast that teaches it.
+const REPAIRBOT_SPELL_TAUGHT: u32 = 22_704;
+const REPAIRBOT_SPELL_TEACH: u32 = 22_864;
+
+// `go_resonite_cask` (cpp 67-70, 74): `GAMEOBJECT_TYPE_GOOBER`.
+const RESONITE_NPC_GOGGEROC: u32 = 11_920;
+const RESONITE_GOOBER_TYPE: u32 = 10;
+
+// `go_silithyste` (cpp 81-101).
+const SILITHYSTE_SPELL_SILITHYST: u32 = 29_519;
+const SILITHYSTE_GO_TEMP_MOUND: u32 = 181_597;
+
+const DKP_NPC_DARK_KEEPER_VORFALK: u32 = 9_437;
+const DKP_NPC_DARK_KEEPER_BETHEK: u32 = 9_438;
+const DKP_NPC_DARK_KEEPER_UGGEL: u32 = 9_439;
+const DKP_NPC_DARK_KEEPER_ZIMREL: u32 = 9_441;
+const DKP_NPC_DARK_KEEPER_OFGUT: u32 = 9_442;
+const DKP_NPC_DARK_KEEPER_PELVER: u32 = 9_443;
+// Portrait-summon nameplate entries are 164_820-164_825
+// (blackrock_depths.cpp:1133-1138); the `SummonGameObject`
+// calls are unmodeled (see `go_hello_dark_keeper_portrait`).
+// `NPC_HURLEY` / `NPC_HURLEY_CRONY` (blackrock_depths.cpp:1193-1194), read
+// by `go_hello_thunderbrew_laguer_keg`.
+const TB_NPC_HURLEY: u32 = 9_537;
+const TB_NPC_HURLEY_CRONY: u32 = 9_541;
+// `RUINEPOIGNE_ENTRY` (blackrock_depths.cpp:1242), read by
+// `go_hello_relic_coffer_door`.
+const RC_RUINEPOIGNE_ENTRY: u32 = 9_476;
+// `SAY_CREST_KILLER` (blackrock_depths.cpp:1751), read by
+// `go_ai_cell_door_on_use`.
+const CELL_SAY_CREST_KILLER: i32 = 5_258;
+
+const STRAT_SPELL_SUMMON_POSTMASTER: u32 = 24_627;
+// `NPC_UNDEAD_POSTMAN` (stratholme.h:38), read by
+// `go_open_stratholme_postbox`.
+const STRAT_NPC_UNDEAD_POSTMAN: u32 = 11_142;
+
+const BRAZIER_SOUND_SCREECH: u32 = 557;
+
+// `zulfarrak.h` `zfPyramidPhases::PYRAMID_CAGES_OPEN` (= 1; set only by
+// `go_troll_cage`, which is why the ZF instance lane omits it).
+pub(crate) const CAGE_PYRAMID_CAGES_OPEN: u32 = 1;
+
+// `zulfarrak.cpp:30` (`blyAndCrewFactions::FACTION_FREED`).
+pub(crate) const CAGE_FACTION_FREED: u32 = 250;
+
+// `zulfarrak.cpp:477-483` shallow-grave spawns and roll bands.
+const GRAVE_ZOMBIE: u32 = 7_286;
+const GRAVE_DEAD_HERO: u32 = 7_276;
+const GRAVE_ZOMBIE_CHANCE: u32 = 65;
+const GRAVE_DEAD_HERO_CHANCE: u32 = 10;
+
+// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h`); same kind value
+// as `BRD_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN`.
+const GRAVE_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
+
+// `GOBJ_PEDESTAL` (cpp:17), read by `go_hello_ritual_node`.
+pub(crate) const DREADSTEED_GO_PEDESTAL: u32 = 179_701;
+// `GO_FLAG_IN_USE` (`GameObjectDefines.h:75`); set/clear goes through the
+// existing `GAMEOBJECT_FLAGS` field helpers (no flag helper on `Map`).
+const DREADSTEED_GO_FLAG_IN_USE: u32 = 0x01;
+
+/// GO 141812 summons servant 7668 (`blasted_lands.cpp:38-39`).
+const SOB_GO_RAZELIKH: u32 = 141_812;
+/// GO 141857 summons servant 7669 (`blasted_lands.cpp:41-42`).
+const SOB_GO_GROL: u32 = 141_857;
+/// GO 141858 summons servant 7670 (`blasted_lands.cpp:43-44`).
+const SOB_GO_ALLISTARJ: u32 = 141_858;
+/// GO 141859 summons servant 7671 (`blasted_lands.cpp:45-46`).
+const SOB_GO_SEVINE: u32 = 141_859;
+/// Servant of Razelikh (`blasted_lands.cpp:39`).
+const SOB_NPC_RAZELIKH: u32 = 7_668;
+/// Servant of Grol (`blasted_lands.cpp:42`).
+const SOB_NPC_GROL: u32 = 7_669;
+/// Servant of Allistarj (`blasted_lands.cpp:44`).
+const SOB_NPC_ALLISTARJ: u32 = 7_670;
+/// Servant of Sevine (`blasted_lands.cpp:46`).
+const SOB_NPC_SEVINE: u32 = 7_671;
+/// Self-cast by the servant on hello (`blasted_lands.cpp:52`).
+const SOB_SPELL_SERVANT_VISUAL: u32 = 12_938;
+
+// ---- `go_lards_picnic_basket` (`hinterlands.cpp:217-220`) ----
+/// Kidnapper ambush entry (`hinterlands.cpp:219`).
+const LARDS_NPC_KIDNAPPEUR: u32 = 14_748;
+/// `GAMEOBJECT_TYPE_GOOBER` (`gameobject_template.rs:TYPE_GOOBER`).
+const LARDS_GO_TYPE_GOOBER: u32 = 10;
+/// Lockout after triggering the ambush (`hinterlands.cpp:254`).
+const LARDS_LOCKOUT_MS: u32 = 300_000;
+
+// ------------------------------------------------ state structs
+
+// ------------------------------------------------ `impl Map`
+
+const TP_REQUIRED_ITEM: u32 = 9_173;
+
+// `instance_zulgurub.cpp:434-439` (tablet entries) and `:27-30` (boss ids).
+const TM_TABLET_GRILEK: u32 = 180_358;
+const TM_TABLET_HAZZARAH: u32 = 180_364;
+const TM_TABLET_RENATAKI: u32 = 180_365;
+const TM_TABLET_WUSHOOLAY: u32 = 180_393;
+const TM_BOSS_GRILEK: u32 = 15_082;
+const TM_BOSS_HAZZARAH: u32 = 15_083;
+const TM_BOSS_RENATAKI: u32 = 15_084;
+const TM_BOSS_WUSHOOLAY: u32 = 15_085;
+
+// `boss_herod.cpp:25` (local enum; no instance header included).
+pub(crate) const HL_GO_HEROD_DOOR: u32 = 101_854;
+
+// Dropped (creature-side only): `GO_MOUND` 178_206 (`SpellHit`, cpp 616),
+// `SPELL_CORRUPTED_STRENGTH` 6821, `SPELL_DESTROY_KARANG_S_BANNER_1/2`
+// 20786/20783, `SAY_ATTACK_BANNER` 8398 (all `npc_enraged_foulwealdAI`).
+// Dropped: `GO_KARANG_LIGHT` 178_207, only the `SummonGameObject` id
+// (cpp 517, no helper; see unresolved).
+
+// ---- `go_hand_of_iruxos_crystal` (`desolace.cpp:37-40`) ----
+/// Demon spirit ambusher (`desolace.cpp:39`).
+const IRUXOS_NPC_DEMON_SPIRIT: u32 = 11_876;
+/// `GAMEOBJECT_TYPE_GOOBER` (`gameobject_template.rs:TYPE_GOOBER`).
+const IRUXOS_GO_TYPE_GOOBER: u32 = 10;
+
+// Dropped (creature-side only): `GO_GHOST_MAGNET` 177_746 (self),
+// `SPELL_CURSE_OF_THE_FALLEN_MAGRAM` 18159, `SPELL_PLACE_GHOST_MAGNET`
+// 19588, `SPELL_DESTROY_MAGNET` 19571, `SPELL_BLUE_AURA` 17327,
+// `SPELL_GREEN_AURA` 18951, `FACTION_NEUTRAL` 634, `FACTION_ENNEMY` 16
+// (all `npc_magrami_spetreAI`).
+
+// ------------------------------------------------ state structs
+
+/// `go_ghost_magnetAI` (`desolace.cpp:301-330`): `timer`, `bigTimer`,
+/// `nbToSpawn`, `state` (ported as `spawning`: false = a functioning
+/// magnet is already nearby, do not spawn spectres).
+pub(crate) struct GhostMagnetGoAi {
+    timer_ms: u32,
+    big_timer_ms: u32,
+    nb_to_spawn: u16,
+    spawning: bool,
+}
+
+impl GhostMagnetGoAi {
+    fn new() -> Self {
+        Self {
+            timer_ms: 5_000,
+            big_timer_ms: 120_000,
+            nb_to_spawn: 8,
+            spawning: true,
+        }
+    }
+}
+
+/// `go_unforged_sealAI` (`dustwallow_marsh.cpp:673-677`): `m_uiDespawnTimer`
+/// (`3 * MINUTE * IN_MILLISECONDS` = `180_000`).
+pub(crate) struct UnforgedSealGoAi {
+    despawn_timer_ms: u32,
+}
+
+impl UnforgedSealGoAi {
+    fn new() -> Self {
+        Self {
+            despawn_timer_ms: 180_000,
+        }
+    }
+}
+
+/// `go_forged_sealAI` (`dustwallow_marsh.cpp:701-705`): same countdown.
+pub(crate) struct ForgedSealGoAi {
+    despawn_timer_ms: u32,
+}
+
+impl ForgedSealGoAi {
+    fn new() -> Self {
+        Self {
+            despawn_timer_ms: 180_000,
+        }
+    }
+}
+
+// ------------------------------------------------ `impl Map`
+
+// `tanaris.cpp:192-198` (`go_inconspicuous_landmark`).
+const ILM_NPC_PIRATES_1: u32 = 7_899;
+const ILM_NPC_PIRATES_2: u32 = 7_901;
+const ILM_NPC_PIRATES_3: u32 = 7_902;
+// `GAMEOBJECT_TYPE_GOOBER` (`GameObjectDefines.h`).
+const ILM_GAMEOBJECT_TYPE_GOOBER: u32 = 10;
+// `GO_FLAG_IN_USE` (`GameObjectDefines.h:75`); set/clear through
+// `GAMEOBJECT_FLAGS` (no flag helper on `Map`).
+const ILM_GO_FLAG_IN_USE: u32 = 0x01;
+// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`).
+const ILM_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
+// Rearm delay (`SetInUse`, cpp 231) and pirate despawn (cpp 256-281).
+const ILM_REARM_DELAY_MS: u32 = 600_000;
+const ILM_PIRATE_DESPAWN_MS: u32 = 310_000;
+
+// `thousand_needles.cpp:307-310` (`go_panther_cage`).
+const PC_ENRAGED_PANTHER: u32 = 10_992;
+// `UNIT_FLAG_SPAWNING` / `UNIT_FLAG_IMMUNE_TO_PLAYER`
+// (`UnitDefines.h:542/548`); read-modify-write through
+// `UNIT_FIELD_FLAGS` (no flag helper on `Map`).
+const PC_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
+const PC_UNIT_FLAG_IMMUNE_TO_PLAYER: u32 = 0x0000_0100;
+
+// ---- `impl Map` GO bodies ----
+
+impl Map {
+    /// `ScriptMgr::OnGameObjectUse` (`pGOHello`)
+    /// dispatch by template `script_name`. True =
+    /// handled, default use skipped.
+    fn go_hello(&mut self, player: ObjectGuid, go_guid: ObjectGuid) -> bool {
+        let Some(script_name) = self
+            .gameobjects
+            .get(&go_guid)
+            .map(|go| go.info.script_name.clone())
+        else {
+            return false;
+        };
+        match script_name.as_str() {
+            "go_door_lever_dm" => self.go_hello_door_lever_dm(),
+            "go_defias_cannon" => self.go_hello_defias_cannon(),
+            "go_defias_gunpowder" => self.go_hello_defias_gunpowder(go_guid),
+            "go_rune_MC" => self.go_hello_rune_mc(player, go_guid),
+            "go_cat_figurine" => self.go_hello_cat_figurine(player, go_guid),
+            "go_field_repair_bot_74A" => self.go_hello_field_repair_bot_74a(player, go_guid),
+            "go_resonite_cask" => self.go_hello_resonite_cask(player, go_guid),
+            "go_silithyste" => self.go_hello_silithyste(player, go_guid),
+            "go_shadowforge_brazier" => self.go_hello_shadowforge_brazier(player, go_guid),
+            "go_dark_keeper_portrait" => self.go_hello_dark_keeper_portrait(player, go_guid),
+            "go_thunderbrew_laguer_keg" => self.go_hello_thunderbrew_laguer_keg(player, go_guid),
+            "go_relic_coffer_door" => self.go_hello_relic_coffer_door(player, go_guid),
+            "go_bar_ale_mug" => self.go_hello_bar_ale_mug(player, go_guid),
+            "go_gauntlet_gate" => self.go_hello_gauntlet_gate(player, go_guid),
+            "go_scarlet_cannon" => self.go_hello_scarlet_cannon(player, go_guid),
+            "go_troll_cage" => self.go_hello_troll_cage(player, go_guid),
+            "go_table_theka" => self.go_hello_table_theka(player, go_guid),
+            "go_gong" => self.go_hello_gong(player, go_guid),
+            "go_stone_of_binding" => self.go_hello_stone_of_binding(player, go_guid),
+            "go_gong_of_bethekk" => self.go_hello_gong_of_bethekk(player, go_guid),
+            "go_table_madness" => self.go_hello_table_madness(player, go_guid),
+            "go_keystone_chamber" => self.go_hello_keystone_chamber(player, go_guid),
+            "go_hand_of_iruxos_crystal" => self.go_hello_hand_of_iruxos_crystal(player, go_guid),
+            "go_book_celebras" => self.go_hello_book_celebras(player, go_guid),
+            "go_panther_cage" => self.go_hello_panther_cage(player, go_guid),
+            "go_ritual_wheel" | "go_ritual_candle" | "go_ritual_bell" => {
+                self.go_hello_ritual_node(player, go_guid)
+            }
+            "go_lards_picnic_basket" => {
+                let Some(mut state) = self.go_ai.remove(&go_guid) else {
+                    return false;
+                };
+                let handled = if let GoAiState::LardsPicnicBasket(s) = &mut state {
+                    self.go_hello_lards_picnic_basket(player, go_guid, s)
+                } else {
+                    false
+                };
+                if self.gameobjects.contains_key(&go_guid) {
+                    self.go_ai.insert(go_guid, state);
+                }
+                handled
+            }
+            "go_inconspicuous_landmark" => {
+                let Some(mut state) = self.go_ai.remove(&go_guid) else {
+                    return false;
+                };
+                let handled = if let GoAiState::InconspicuousLandmark(s) = &mut state {
+                    self.go_hello_inconspicuous_landmark(player, go_guid, s)
+                } else {
+                    false
+                };
+                if self.gameobjects.contains_key(&go_guid) {
+                    self.go_ai.insert(go_guid, state);
+                }
+                handled
+            }
+            _ => false,
+        }
+    }
+
+    /// `ScriptMgr::OnGameObjectOpen` (`pGOOpen`)
+    /// dispatch. The fork caller is the spell
+    /// open-lock effect (`SpellEffects.cpp:2120`),
+    /// unmodeled in Rust — no call site yet
+    /// (recorded); kept public for that wiring.
+    pub fn go_open(&mut self, player: ObjectGuid, go_guid: ObjectGuid) -> bool {
+        let Some(script_name) = self
+            .gameobjects
+            .get(&go_guid)
+            .map(|go| go.info.script_name.clone())
+        else {
+            return false;
+        };
+        match script_name.as_str() {
+            "go_stratholme_postbox" => self.go_open_stratholme_postbox(player, go_guid),
+            "go_brazier_herald" => self.go_open_brazier_herald(player, go_guid),
+            "go_shallow_grave" => self.go_open_shallow_grave(player, go_guid),
+            _ => false,
+        }
+    }
+
+    /// `GOHello_go_door_lever_dm`: the default button
+    /// use is blocked unless the foundry door is
+    /// already open.
+    fn go_hello_door_lever_dm(&mut self) -> bool {
+        if self.deadmines().is_none() {
+            return false;
+        }
+        let door = self.instance_get_data64(DATA_DEFIAS_DOOR);
+        door.is_none_or(|d| self.go_state(d) != GO_STATE_ACTIVE)
+    }
+
+    /// `GOHello_go_defias_cannon`: starts the end-door
+    /// event once; always falls through to the
+    /// default use.
+    fn go_hello_defias_cannon(&mut self) -> bool {
+        if self.deadmines().is_none() {
+            return false;
+        }
+        let state = self.instance_get_data(TYPE_DEFIAS_ENDDOOR).unwrap_or(0);
+        if state != DONE && state != IN_PROGRESS {
+            self.instance_set_data(TYPE_DEFIAS_ENDDOOR, IN_PROGRESS);
+        }
+        false
+    }
+
+    /// `GOHello_go_defias_gunpowder`: summon the
+    /// overseer on first use (fork also calls
+    /// `SetRespawnDelay(350)`; temp summons never
+    /// take the DB respawn path here).
+    fn go_hello_defias_gunpowder(&mut self, go_guid: ObjectGuid) -> bool {
+        if self.deadmines().is_none() {
+            return false;
+        }
+        if self.instance_get_data(GUN_POWDER_EVENT).unwrap_or(0) == 0 {
+            let spawn = Position::new(-131.290_83, -591.243_1, 18.077_19, 4.792_192);
+            if let Some(pirate) = self.summon_creature(
+                634,
+                spawn,
+                go_guid,
+                TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
+                310_000,
+            ) {
+                let dest = Position::new(-128.925_98, -616.494_6, 13.532_34, 6.269_623);
+                self.creature_move_point(pirate, 0, dest, 0, 0.0, 6.269_623);
+            }
+            self.instance_set_data(GUN_POWDER_EVENT, 1);
+        }
+        true
+    }
+
+    /// `UpdateRune` (MC instance cpp): a dead boss
+    /// douses its rune and deletes the rune visual.
+    fn mc_update_rune(
+        &mut self,
+        go: ObjectGuid,
+        type_boss: u32,
+        type_rune: u32,
+        object_entry: u32,
+    ) -> bool {
+        if self.instance_get_data(type_boss) != Some(DONE) {
+            return false;
+        }
+        if self.instance_get_data(type_rune) != Some(DONE) {
+            self.instance_set_data(type_rune, DONE);
+        }
+        // `FindNearestGameObject(objectEntry, 20.f)` + `Delete`.
+        if let Some(go_pos) = self.object_position(go) {
+            let nearest = self
+                .gameobjects
+                .iter()
+                .filter(|(_, g)| g.info.id == object_entry)
+                .map(|(g, other)| {
+                    (
+                        *g,
+                        crate::visibility::dist3d(other.world.position(), go_pos),
+                    )
+                })
+                .filter(|(_, d)| *d <= 20.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(g, _)| g);
+            if let Some(rune) = nearest {
+                self.despawn_gameobject_now(rune);
+            }
+        }
+        true
+    }
+
+    /// `GOHello_go_rune_MC` (MC instance cpp): douse
+    /// this rune, then summon Majordomo once every
+    /// rune is active.
+    fn go_hello_rune_mc(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        if self.molten_core().is_none() {
+            return false;
+        }
+        let blocked = match self.object_entry(go) {
+            Some(176_951) => {
+                !self.mc_update_rune(go, MC_TYPE_SULFURON, MC_DATA_RUNE_ACTIVE_0, 178_187)
+            }
+            Some(176_952) => {
+                !self.mc_update_rune(go, MC_TYPE_GEDDON, MC_DATA_RUNE_ACTIVE_1, 178_188)
+            }
+            Some(176_953) => {
+                !self.mc_update_rune(go, MC_TYPE_SHAZZRAH, MC_DATA_RUNE_ACTIVE_2, 178_189)
+            }
+            Some(176_954) => {
+                !self.mc_update_rune(go, MC_TYPE_GOLEMAGG, MC_DATA_RUNE_ACTIVE_3, 178_190)
+            }
+            Some(176_955) => !self.mc_update_rune(go, MC_TYPE_GARR, MC_DATA_RUNE_ACTIVE_4, 178_191),
+            Some(176_956) => {
+                !self.mc_update_rune(go, MC_TYPE_MAGMADAR, MC_DATA_RUNE_ACTIVE_5, 178_192)
+            }
+            Some(176_957) => {
+                !self.mc_update_rune(go, MC_TYPE_GEHENNAS, MC_DATA_RUNE_ACTIVE_6, 178_193)
+            }
+            _ => false,
+        };
+        if blocked {
+            return true;
+        }
+        if self.instance_get_data(MC_TYPE_RAGNAROS) == Some(DONE)
+            || self.instance_get_data(MC_DATA_DOMO_SPAWNED) == Some(DONE)
+        {
+            return false;
+        }
+        let runes = [
+            MC_DATA_RUNE_ACTIVE_0,
+            MC_DATA_RUNE_ACTIVE_1,
+            MC_DATA_RUNE_ACTIVE_2,
+            MC_DATA_RUNE_ACTIVE_3,
+            MC_DATA_RUNE_ACTIVE_4,
+            MC_DATA_RUNE_ACTIVE_5,
+            MC_DATA_RUNE_ACTIVE_6,
+        ];
+        if runes
+            .iter()
+            .any(|f| self.instance_get_data(*f) != Some(DONE))
+        {
+            return false;
+        }
+        self.instance_set_data(MC_DATA_DOMO_SPAWNED, DONE);
+        if self.instance_get_data(MC_TYPE_MAJORDOMO) == Some(DONE) {
+            // Server crash/shutdown during Ragnaros:
+            // Majordomo waits in the chamber with the
+            // resummon gossip.
+            let at = Position::new(847.103, -816.153, -229.775, 4.344);
+            if let Some(domo) = self.summon_creature(
+                MC_NPC_MAJORDOMO,
+                at,
+                player,
+                MC_TEMPSUMMON_TIMED_DESPAWN,
+                7_200_000,
+            ) {
+                let _ = self.object_set_field(
+                    domo,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    MC_DOMO_RECOVERY_FLAGS,
+                );
+                let _ = self.object_set_field(
+                    domo,
+                    u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+                    1080,
+                );
+                self.attack_stop(domo);
+                let _ = self.object_set_field(
+                    domo,
+                    u32::from(offsets::UNIT_NPC_FLAGS),
+                    MC_UNIT_NPC_FLAG_GOSSIP,
+                );
+            }
+        } else {
+            let at = Position::new(758.089, -1_176.71, -118.64, 3.124_14);
+            if let Some(domo) = self.summon_creature(
+                MC_NPC_MAJORDOMO,
+                at,
+                player,
+                MC_TEMPSUMMON_MANUAL_DESPAWN,
+                7_200_000,
+            ) {
+                self.do_script_text(MC_SAY_RUNES_DESTROYED, domo, None, -1);
+            }
+        }
+        false
+    }
+
+    // ------------------------------------------------ go scripts: world scripts
+
+    /// `GOHello_go_cat_figurine` (cpp 45-49): summon the ghost saber on
+    /// the player (triggered); always falls through to the default use.
+    fn go_hello_cat_figurine(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = go;
+        let _ = self.cast_spell(
+            player,
+            CATFIG_SPELL_SUMMON_GHOST_SABER,
+            CastTarget::SelfCast,
+            CastOptions {
+                triggered: true,
+                triggered_by_aura: false,
+                skip_known: true,
+                cast_item: None,
+                custom_base_points: [None; 3],
+                triggered_by_aura_spell: 0,
+                triggered_by_spell: 0,
+            },
+        );
+        false
+    }
+
+    /// `GOHello_go_field_repair_bot_74A` (cpp 56-61): teach spell 22704
+    /// via cast 22864. Always consumes the use (`return true`).
+    fn go_hello_field_repair_bot_74a(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = go;
+        // Fork `HasSkill(SKILL_ENGINEERING)/GetSkillValueBase >= 300` gate
+        // (cpp 58): no skill accessor on `Map` -- NEEDS-MAP-HELPER, see
+        // unresolved. The `!HasSpell(22704)` arm is transcribed.
+        if !self.player_knows_spell(player, REPAIRBOT_SPELL_TAUGHT) {
+            let _ = self.cast_spell(
+                player,
+                REPAIRBOT_SPELL_TEACH,
+                CastTarget::SelfCast,
+                CastOptions {
+                    triggered: false,
+                    triggered_by_aura: false,
+                    skip_known: true,
+                    cast_item: None,
+                    custom_base_points: [None; 3],
+                    triggered_by_aura_spell: 0,
+                    triggered_by_spell: 0,
+                },
+            );
+        }
+        true
+    }
+
+    /// `GOHello_go_resonite_cask` (cpp 72-78): goober use summons
+    /// Goggeroc at the fork's literal `(0, 0, 0, 0)`; falls through.
+    fn go_hello_resonite_cask(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = player;
+        if self
+            .gameobjects
+            .get(&go)
+            .is_some_and(|g| g.info.go_type == RESONITE_GOOBER_TYPE)
+        {
+            // Fork passes explicit `0.0f` coords (cpp 75), kept literally.
+            let at = Position::new(0.0, 0.0, 0.0, 0.0);
+            let _ = self.summon_creature(
+                RESONITE_NPC_GOGGEROC,
+                at,
+                go,
+                TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
+                300_000,
+            );
+        }
+        false
+    }
+
+    /// `GOHello_go_silithyste` (cpp 81-101): buff unless present, then
+    /// deactivate (despawn the temporary mound). Always consumes the use.
+    fn go_hello_silithyste(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        // Fork `HasAura(29519, EFFECT_INDEX_0)` (cpp 84): effect-index
+        // nuance dropped, spell-id presence only (uld precedent).
+        if self
+            .aura_holders(player)
+            .iter()
+            .any(|h| h.spell_id == SILITHYSTE_SPELL_SILITHYST)
+        {
+            return true;
+        }
+        let _ = self.cast_spell(
+            player,
+            SILITHYSTE_SPELL_SILITHYST,
+            CastTarget::SelfCast,
+            CastOptions {
+                triggered: true,
+                triggered_by_aura: false,
+                skip_known: true,
+                cast_item: None,
+                custom_base_points: [None; 3],
+                triggered_by_aura_spell: 0,
+                triggered_by_spell: 0,
+            },
+        );
+        // Fork `sLog` player/session log line (cpp 89): NEEDS-MAP-HELPER
+        // (session layer), skipped -- see unresolved.
+        if self.object_entry(go) == Some(SILITHYSTE_GO_TEMP_MOUND) {
+            // `SetLootState(GO_JUST_DEACTIVATED)` (cpp 95): no loot-state
+            // accessor on `Map` (recorded); `AddObjectToRemoveList`
+            // (cpp 96) is immediate here, not end-of-tick.
+            self.despawn_gameobject_now(go);
+        }
+        // Else arm (cpp 98-99) is loot-state-only; nothing transcribable.
+        true
+    }
+
+    // ------------------------------------------------ go scripts: blackrock depths
+
+    /// `GOHello_go_shadowforge_brazier` (blackrock_depths.cpp:47-57):
+    /// toggles `TYPE_LYCEUM`; always falls through to default use.
+    fn go_hello_shadowforge_brazier(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = (player, go);
+        if self.blackrock_depths().is_none() {
+            return false;
+        }
+        if self.instance_get_data(BRD_TYPE_LYCEUM) == Some(IN_PROGRESS) {
+            self.instance_set_data(BRD_TYPE_LYCEUM, DONE);
+        } else {
+            self.instance_set_data(BRD_TYPE_LYCEUM, IN_PROGRESS);
+        }
+        false
+    }
+
+    /// `GOHello_go_dark_keeper_portrait` (blackrock_depths.cpp:1141-1185):
+    /// first use summons one of six keepers and sets `TYPE_VAULT` DONE.
+    fn go_hello_dark_keeper_portrait(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = go;
+        if self.blackrock_depths().is_none() {
+            return true;
+        }
+        if self.instance_get_data(BRD_TYPE_VAULT) != Some(DONE) {
+            // `urand(0, 5)` (cpp 1150).
+            match self.spell_rng().irand(0, 5) {
+                0 => {
+                    self.summon_creature(
+                        DKP_NPC_DARK_KEEPER_VORFALK,
+                        Position::new(815.60, -168.54, -49.75, 5.97),
+                        player,
+                        BRD_TEMPSUMMON_DEAD_DESPAWN,
+                        0,
+                    );
+                    // `SummonGameObject(GO_VORFALK, 831.54, -339.529,
+                    // -46.682, 0.802_851, ...)` (cpp 1154): no temp
+                    // gameobject summon helper (NEEDS-MAP-HELPER, unresolved).
+                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
+                }
+                1 => {
+                    self.summon_creature(
+                        DKP_NPC_DARK_KEEPER_BETHEK,
+                        Position::new(846.66, -317.18, -50.29, 3.90),
+                        player,
+                        BRD_TEMPSUMMON_DEAD_DESPAWN,
+                        0,
+                    );
+                    // `SummonGameObject(GO_BETHEK, ...)` (cpp 1159): no
+                    // temp gameobject summon helper (unresolved).
+                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
+                }
+                2 => {
+                    self.summon_creature(
+                        DKP_NPC_DARK_KEEPER_UGGEL,
+                        Position::new(963.27, -343.73, -71.74, 2.22),
+                        player,
+                        BRD_TEMPSUMMON_DEAD_DESPAWN,
+                        0,
+                    );
+                    // `SummonGameObject(GO_UGGEL, ...)` (cpp 1164): no temp
+                    // gameobject summon helper (unresolved).
+                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
+                }
+                3 => {
+                    self.summon_creature(
+                        DKP_NPC_DARK_KEEPER_ZIMREL,
+                        Position::new(545.49, -162.49, -35.46, 5.86),
+                        player,
+                        BRD_TEMPSUMMON_DEAD_DESPAWN,
+                        0,
+                    );
+                    // `SummonGameObject(GO_ZIMREL, ...)` (cpp 1169): no
+                    // temp gameobject summon helper (unresolved).
+                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
+                }
+                4 | 13 => {
+                    self.summon_creature(
+                        DKP_NPC_DARK_KEEPER_OFGUT,
+                        Position::new(681.52, -11.55, -60.06, 1.98),
+                        player,
+                        BRD_TEMPSUMMON_DEAD_DESPAWN,
+                        0,
+                    );
+                    // `SummonGameObject(GO_OFGUT, ...)` (cpp 1174): no temp
+                    // gameobject summon helper (unresolved).
+                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
+                }
+                _ => {
+                    self.summon_creature(
+                        DKP_NPC_DARK_KEEPER_PELVER,
+                        Position::new(803.64, -248.00, -43.30, 2.60),
+                        player,
+                        BRD_TEMPSUMMON_DEAD_DESPAWN,
+                        0,
+                    );
+                    // `SummonGameObject(GO_PELVER, ...)` (cpp 1179): no
+                    // temp gameobject summon helper (unresolved).
+                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
+                }
+            }
+        }
+        false
+    }
+
+    /// `GOHello_go_thunderbrew_laguer_keg` (blackrock_depths.cpp:1197-1234):
+    /// the third keg use completes `TYPE_THUNDERBREW` (counted in
+    /// `brd_set_data`) and ambushes with Hurley + four cronies.
+    #[allow(clippy::cast_precision_loss)] // fork urand jitter
+    fn go_hello_thunderbrew_laguer_keg(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = go;
+        if self.blackrock_depths().is_none() {
+            return true;
+        }
+        if self.instance_get_data(BRD_TYPE_THUNDERBREW) == Some(DONE) {
+            return false;
+        }
+        if self.instance_get_data(BRD_TYPE_THUNDERBREW) == Some(BRD_NOT_STARTED) {
+            self.instance_set_data(BRD_TYPE_THUNDERBREW, IN_PROGRESS);
+        }
+        if self.instance_get_data(BRD_TYPE_THUNDERBREW) == Some(DONE) {
+            // `SummonCreature(NPC_HURLEY, 856.087, -149.747, -49.672,
+            // 0.059, TEMPSUMMON_TIMED_OR_DEAD_DESPAWN, 300000)` (cpp 1213).
+            let Some(hurley) = self.summon_creature(
+                TB_NPC_HURLEY,
+                Position::new(856.087, -149.747, -49.672, 0.059),
+                player,
+                BRD_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                300_000,
+            ) else {
+                return true;
+            };
+            // `SetWalk(false)` runs; `GetMotionMaster()->Clear(false,
+            // true)` (cpp 1218) has no helper. `MoveWaypoint(0, 0, 1000,
+            // 0, 0, false)` (cpp 1219) has no waypoint-path helper; the
+            // entry waypoint lookup approximates (brs precedent).
+            self.set_walk(hurley, false);
+            self.creature_move_waypoint(hurley, 0, true);
+            // Four cronies around Hurley (cpp 1222-1230).
+            for _ in 0..4 {
+                // `GetRandomPoint(856.087, -149.747, -49.672, 2.0f)`
+                // (cpp 1225): no random-point helper; `irand` jitter
+                // approximates (strat precedent).
+                let jx = self.spell_rng().irand(-20, 20) as f32 / 10.0;
+                let jy = self.spell_rng().irand(-20, 20) as f32 / 10.0;
+                let at = Position::new(856.087 + jx, -149.747 + jy, -49.672, 0.059);
+                if self
+                    .summon_creature(
+                        TB_NPC_HURLEY_CRONY,
+                        at,
+                        player,
+                        BRD_TEMPSUMMON_DEAD_DESPAWN,
+                        0,
+                    )
+                    .is_some()
+                {
+                    // `JoinCreatureGroup(pHurley, 3.0, i * (M_PI_F /
+                    // 2.0f), OPTION_FORMATION_MOVE | OPTION_AGGRO_TOGETHER
+                    // | OPTION_EVADE_TOGETHER)` (cpp 1228): no group helper
+                    // (unresolved).
+                }
+            }
+        }
+        false
+    }
+
+    /// `GOHello_go_relic_coffer_door` (blackrock_depths.cpp:1245-1269):
+    /// counts the coffer door toward `TYPE_RELIC_COFFER` (DONE at 12 in
+    /// `brd_set_data`); when DONE, Ruinepoigne attacks the user.
+    fn go_hello_relic_coffer_door(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = go;
+        if self.blackrock_depths().is_none() {
+            return true;
+        }
+        // `GetData != IN_PROGRESS || GetData != DONE` (cpp 1252) is
+        // always true; transcribed verbatim.
+        if self.instance_get_data(BRD_TYPE_RELIC_COFFER) != Some(IN_PROGRESS)
+            || self.instance_get_data(BRD_TYPE_RELIC_COFFER) != Some(DONE)
+        {
+            self.instance_set_data(BRD_TYPE_RELIC_COFFER, IN_PROGRESS);
+        }
+        self.instance_set_data(BRD_TYPE_RELIC_COFFER, BRD_SPECIAL);
+        if self.instance_get_data(BRD_TYPE_RELIC_COFFER) == Some(DONE) {
+            let at = Position::new(819.45, -348.96, -50.49, 0.35);
+            if let Some(ruinepoigne) = self.summon_creature(
+                RC_RUINEPOIGNE_ENTRY,
+                at,
+                player,
+                BRD_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                300_000,
+            ) {
+                // `MonsterYell("Don't let them take the moutain hearth!",
+                // 0, pPlayer)` (cpp 1262): literal-text yell has no helper
+                // (NEEDS-MAP-HELPER, unresolved).
+                self.attack_start(ruinepoigne, player);
+            }
+        }
+        false
+    }
+
+    /// `GOUse_go_bar_ale_mug` (registered as `pGOHello`,
+    /// blackrock_depths.cpp:1685-1710, 2378-2381): stolen-mug accounting
+    /// via `TYPE_PLUGGER`; Plugger warns or attacks the thief.
+    fn go_hello_bar_ale_mug(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = go;
+        if self.blackrock_depths().is_none() {
+            return false;
+        }
+        // GOs despawn on use, so this gate should never be true (cpp 1689).
+        if matches!(
+            self.instance_get_data(BRD_TYPE_PLUGGER),
+            Some(IN_PROGRESS | DONE)
+        ) {
+            return false;
+        }
+        let plugger = self
+            .instance_get_data64(BRD_DATA_PLUGGER)
+            .unwrap_or(ObjectGuid::EMPTY);
+        if plugger.is_empty() || !self.creatures.contains_key(&plugger) {
+            return false;
+        }
+        // `SetData(TYPE_PLUGGER, SPECIAL)` counts the stolen mug (the
+        // instance maps the third theft SPECIAL -> IN_PROGRESS, cpp
+        // 1698-1700); `WarnThief` / `AttackThief`
+        // (boss_plugger_spazzringAI, cpp 1578-1594, called at cpp
+        // 1701-1704) keep yell ids 5053/5054/5055 + 5060/5267 and
+        // `SetFactionTemporary(54)` unported — NEEDS-MAP-HELPER for
+        // the yell/faction half. Their turns ported at
+        // `plugger_warn_thief` / `plugger_attack_thief`; the
+        // `AttackStart` below is the unresolved motion half (S-41G).
+        self.instance_set_data(BRD_TYPE_PLUGGER, BRD_SPECIAL);
+        if self.instance_get_data(BRD_TYPE_PLUGGER) == Some(IN_PROGRESS) {
+            // `pPluggerAI->AttackThief(pPlayer)` (cpp 1702).
+            self.attack_start(plugger, player);
+        } else {
+            // `pPluggerAI->WarnThief(pPlayer)` (cpp 1704): yell + facing
+            // only, no combat; unmodeled (unresolved).
+        }
+        false
+    }
+
+    // ------------------------------------------------ go scripts: stratholme
+
+    /// `GOHello_go_gauntlet_gate` (stratholme.cpp:21-33): arm the
+    /// 45-minute Baron run once, then fall through to default use.
+    fn go_hello_gauntlet_gate(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = (player, go);
+        if self.stratholme().is_none() {
+            return false;
+        }
+        // C++ `GetData != NOT_STARTED` (missing slot reads 0 there).
+        if self
+            .instance_get_data(STRAT_TYPE_BARON_RUN)
+            .unwrap_or(STRAT_NOT_STARTED)
+            != STRAT_NOT_STARTED
+        {
+            return false;
+        }
+        self.instance_set_data(STRAT_TYPE_BARON_RUN, IN_PROGRESS);
+        false
+    }
+
+    /// `GOOpen_go_stratholme_postbox` (stratholme.cpp:39-67): SPECIAL
+    /// summons the postmaster and closes the set; otherwise the set
+    /// opens, then three postmen spawn at jittered points near the user.
+    #[allow(clippy::cast_precision_loss)] // one fork override port
+    fn go_open_stratholme_postbox(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = go;
+        if self.stratholme().is_none() {
+            return false;
+        }
+        if self.instance_get_data(STRAT_TYPE_POSTMASTER) == Some(DONE) {
+            return false;
+        }
+        if self.instance_get_data(STRAT_TYPE_POSTMASTER) == Some(STRAT_SPECIAL) {
+            // C++ `pPlayer->CastSpell(pPlayer, SPELL, true)`.
+            self.cast_spell(
+                player,
+                STRAT_SPELL_SUMMON_POSTMASTER,
+                CastTarget::Unit(player),
+                CastOptions {
+                    triggered: true,
+                    triggered_by_aura: false,
+                    skip_known: true,
+                    cast_item: None,
+                    custom_base_points: [None; 3],
+                    triggered_by_aura_spell: 0,
+                    triggered_by_spell: 0,
+                },
+            );
+            self.instance_set_data(STRAT_TYPE_POSTMASTER, DONE);
+        } else {
+            self.instance_set_data(STRAT_TYPE_POSTMASTER, IN_PROGRESS);
+        }
+        // C++ `GetRandomPoint(..., 6.0f)` has no `Map` helper; the
+        // reachable part uses `irand(0, 2)` square jitter (strat precedent:
+        // `strat_spawn_plagued_critters`). C++ orientation is 0.0.
+        if let Some(at) = self.object_position(player) {
+            for _ in 0..3u8 {
+                let jx = self.spell_rng().irand(0, 2) as f32;
+                let jy = self.spell_rng().irand(0, 2) as f32;
+                self.summon_creature(
+                    STRAT_NPC_UNDEAD_POSTMAN,
+                    Position::new(at.x + jx, at.y + jy, at.z, 0.0),
+                    player,
+                    STRAT_TEMPSUMMON_DEAD_DESPAWN,
+                    0,
+                );
+            }
+        }
+        false
+    }
+
+    /// `GO_scarlet_cannon` (boss_cannon_master_willey.cpp:276-281):
+    /// summon the cannonball trap GO and use it on
+    /// the player (Tier 4 B0-5 exemplar).
+    fn go_hello_scarlet_cannon(&mut self, player: ObjectGuid, _go: ObjectGuid) -> bool {
+        /// `GO_CANNONBALL`.
+        const GO_CANNONBALL: u32 = 176_211;
+        let pos = Position::new(3534.3, -2966.74, 125.001, 0.279_252);
+        if let Some(ball) = self.summon_gameobject(
+            player,
+            GO_CANNONBALL,
+            pos,
+            [0.0, 0.0, 0.139_173, 0.990_268],
+            1,
+            true,
+        ) {
+            self.go_use_direct(player, ball);
+        }
+        false
+    }
+
+    // ------------------------------------------------ go scripts: scholomance zf
+
+    /// `GOOpen_brazier_herald` (`instance_scholomance.cpp:247-264`): fire
+    /// the Kirtonos event once, then fall through to the default use.
+    fn go_open_brazier_herald(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        if self.scholomance().is_none() {
+            return true;
+        }
+        let kirtonos = self
+            .instance_get_data(SCH_TYPE_KIRTONOS)
+            .unwrap_or(SCH_NOT_STARTED);
+        if kirtonos == IN_PROGRESS || kirtonos == DONE {
+            return false;
+        }
+        self.instance_set_data(SCH_TYPE_KIRTONOS, IN_PROGRESS);
+        // `pGo->PlayDirectSound(SOUND_SCREECH, 0)` (cpp 259).
+        self.play_direct_sound(go, BRAZIER_SOUND_SCREECH, None);
+        // `pUser->SummonCreature(NPC_KIRTONOS, ..., TEMPSUMMON_DEAD_DESPAWN,
+        // 900000)` (cpp 261).
+        let at = Position::new(315.028, 70.538_45, 102.149_6, 0.385_971_5);
+        let _ = self.summon_creature(
+            SCH_NPC_KIRTONOS,
+            at,
+            player,
+            SCH_TEMPSUMMON_DEAD_DESPAWN,
+            900_000,
+        );
+        true
+    }
+
+    /// `OnGossipHello_go_shallow_grave` (registered as `pGOOpen`,
+    /// `zulfarrak.cpp:485`): roll one grave spawn, then the default use.
+    fn go_open_shallow_grave(&mut self, _player: ObjectGuid, go: ObjectGuid) -> bool {
+        // Fork `GetUseCount() == 0` gate + `AddUse()` (cpp
+        // 488/496): the counter rides the GO AI state
+        // (`GoAiState::ShallowGrave`); a missing state
+        // counts as first use.
+        let first_use = match self.go_ai.get_mut(&go) {
+            Some(GoAiState::ShallowGrave { use_count }) => {
+                let first = *use_count == 0;
+                if first {
+                    *use_count += 1;
+                }
+                first
+            }
+            _ => true,
+        };
+        if !first_use {
+            return true;
+        }
+        let roll = self.spell_rng().irand(0, 100) as u32;
+        if roll < GRAVE_ZOMBIE_CHANCE {
+            if let Some(at) = self.object_position(go) {
+                let spawn = Position::new(at.x, at.y, at.z, 0.0);
+                let _ = self.summon_creature(
+                    GRAVE_ZOMBIE,
+                    spawn,
+                    go,
+                    GRAVE_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                    30_000,
+                );
+            }
+        } else if roll.wrapping_sub(GRAVE_ZOMBIE_CHANCE) < GRAVE_DEAD_HERO_CHANCE {
+            if let Some(at) = self.object_position(go) {
+                let spawn = Position::new(at.x, at.y, at.z, 0.0);
+                let _ = self.summon_creature(
+                    GRAVE_DEAD_HERO,
+                    spawn,
+                    go,
+                    GRAVE_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                    30_000,
+                );
+            }
+        }
+        true
+    }
+
+    /// `initBlyCrewMember` (`zulfarrak.cpp:190`): send one freed crew
+    /// member to its stair post. `SetCombatStartPosition` (cpp 198) has no
+    /// helper (unresolved); home + `MovePoint` + faction are transcribed.
+    fn troll_cage_move_crew(&mut self, entry: u32, x: f32, y: f32, z: f32) {
+        let Some(crew) = self.instance_get_data64(entry) else {
+            return;
+        };
+        if !self.creatures.contains_key(&crew) {
+            return;
+        }
+        // `SetHomePosition(x, y, z, 4.7f)` (cpp 199): direct field write,
+        // same as the `home_position` precedent in `content.rs`.
+        let home = Position::new(x, y, z, 4.7);
+        if let Some(c) = self.creatures.get_mut(&crew) {
+            c.home_position = home;
+        }
+        // `MovePoint(1, x, y, z, MOVE_PATHFINDING | MOVE_WALK_MODE)`
+        // (cpp 200).
+        self.creature_move_point(
+            crew,
+            1,
+            home,
+            ZF_MOVE_PATHFINDING | ZF_MOVE_WALK_MODE,
+            0.0,
+            4.7,
+        );
+        // `SetFactionTemplateId(FACTION_FREED)` (cpp 201).
+        let _ = self.object_set_field(
+            crew,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            CAGE_FACTION_FREED,
+        );
+    }
+
+    /// `OnGossipHello_go_troll_cage` (`zulfarrak.cpp:205`): open the
+    /// pyramid event and release Bly's crew; default use continues.
+    fn go_hello_troll_cage(&mut self, _player: ObjectGuid, _go: ObjectGuid) -> bool {
+        if self.zul_farrak().is_none() {
+            return false;
+        }
+        self.instance_set_data(ZF_EVENT_PYRAMID, CAGE_PYRAMID_CAGES_OPEN);
+        self.troll_cage_move_crew(ZF_ENTRY_BLY, 1_887.17, 1_263.72, 41.484);
+        self.troll_cage_move_crew(ZF_ENTRY_RAVEN, 1_890.76, 1_265.82, 41.43);
+        self.troll_cage_move_crew(ZF_ENTRY_ORO, 1_883.3, 1_272.53, 41.87);
+        self.troll_cage_move_crew(ZF_ENTRY_WEEGLI, 1_883.87, 1_263.49, 41.55);
+        self.troll_cage_move_crew(ZF_ENTRY_MURTA, 1_886.48, 1_272.76, 41.76);
+        false
+    }
+
+    /// `OnGossipHello_go_table_theka` (`zulfarrak.cpp:504`): quest credit
+    /// plus gossip menu; always handled.
+    #[allow(clippy::unused_self)]
+    fn go_hello_table_theka(&mut self, _player: ObjectGuid, _go: ObjectGuid) -> bool {
+        // NEEDS-MAP-HELPER (cpp 506-509): `GetQuestStatus(2936) ==
+        // QUEST_STATUS_INCOMPLETE` + `AreaExploredOrEventHappens(2936)`
+        // (session/quest layer) and `SEND_GOSSIP_MENU(1653, ...)`
+        // (PlayerTalkClass; no gossip helper, same gap as the AQ20
+        // `SetDefaultGossipMenuId` precedent in `content.rs`).
+        true
+    }
+
+    /// `GOHello_go_gong` (`razorfen_downs.cpp:293`): count a gong wave;
+    /// always handled.
+    fn go_hello_gong(&mut self, _player: ObjectGuid, _go: ObjectGuid) -> bool {
+        if self.razorfen_downs().is_none() {
+            return false;
+        }
+        let waves = self.instance_get_data(RFD_DATA_GONG_WAVES).unwrap_or(0);
+        self.instance_set_data(RFD_DATA_GONG_WAVES, waves.wrapping_add(1));
+        true
+    }
+
+    // ------------------------------------------------ go scripts: dreadsteed
+
+    /// `GOHello_go_ritual_node` (cpp 717-729): shared by `go_ritual_wheel`,
+    /// `go_ritual_candle` and `go_ritual_bell`. Activates the node, flags it
+    /// in use, and marks it up on the nearest pedestal AI.
+    fn go_hello_ritual_node(&mut self, _player: ObjectGuid, go: ObjectGuid) -> bool {
+        let _ = self.object_set_field(go, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_ACTIVE);
+        let flags = self.object_get_field(go, offsets::GAMEOBJECT_FLAGS);
+        let _ = self.object_set_field(
+            go,
+            u32::from(offsets::GAMEOBJECT_FLAGS),
+            flags | DREADSTEED_GO_FLAG_IN_USE,
+        );
+        // `FindNearestGameObject(GOBJ_PEDESTAL, 30.0)` (cpp 721).
+        if let Some(go_pos) = self.object_position(go) {
+            let pedestal = self
+                .gameobjects
+                .iter()
+                .filter(|(_, g)| g.info.id == DREADSTEED_GO_PEDESTAL)
+                .map(|(guid, other)| {
+                    (
+                        *guid,
+                        crate::visibility::dist3d(other.world.position(), go_pos),
+                    )
+                })
+                .filter(|(_, d)| *d <= 30.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(guid, _)| guid);
+            if let Some(pedestal) = pedestal {
+                self.go_ai_pedestal_node_upped(pedestal, go);
+            }
+            // Fork `sLog` when the pedestal is missing (cpp 727): no log
+            // helper on `Map`.
+        }
+        true
+    }
+
+    /// `GOHello_go_stone_of_binding` (`blasted_lands.cpp:29-54`): by GO entry,
+    /// the nearest live servant of that stone casts 12938 on itself; always
+    /// falls through to default use. Stateless.
+    fn go_hello_stone_of_binding(&mut self, _player: ObjectGuid, go: ObjectGuid) -> bool {
+        let entry = self.object_entry(go);
+        let servant = match entry {
+            Some(e) if e == SOB_GO_RAZELIKH => SOB_NPC_RAZELIKH,
+            Some(e) if e == SOB_GO_GROL => SOB_NPC_GROL,
+            Some(e) if e == SOB_GO_ALLISTARJ => SOB_NPC_ALLISTARJ,
+            Some(e) if e == SOB_GO_SEVINE => SOB_NPC_SEVINE,
+            _ => return false,
+        };
+        // `FindNearestCreature(entry, 30.0f, true)` (cpp 39-46).
+        let go_pos = self.object_position(go);
+        let nearest = go_pos.and_then(|p| {
+            self.creatures
+                .values()
+                .filter(|c| c.info.entry == servant && c.unit.is_alive())
+                .map(|c| {
+                    (
+                        c.unit.guid(),
+                        crate::visibility::dist3d(c.unit.world.position(), p),
+                    )
+                })
+                .filter(|(_, d)| *d <= 30.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(g, _)| g)
+        });
+        if let Some(creature) = nearest {
+            // `pCreature->CastSpell(pCreature, 12938, true)` (cpp 52).
+            let _ = self.cast_spell(
+                creature,
+                SOB_SPELL_SERVANT_VISUAL,
+                CastTarget::SelfCast,
+                CastOptions {
+                    triggered: true,
+                    skip_known: true,
+                    ..Default::default()
+                },
+            );
+        }
+        false
+    }
+
+    /// `GOHello_go_lards_picnic_basket` (`hinterlands.cpp:260-275`):
+    /// `CheckCanStartEvent` / `SetInUse` (cpp 247-255), then three
+    /// kidnappers spawn on the player. Always falls through to
+    /// default use.
+    fn go_hello_lards_picnic_basket(
+        &mut self,
+        player: ObjectGuid,
+        go: ObjectGuid,
+        state: &mut LardsPicnicBasketGoAi,
+    ) -> bool {
+        // `pGO->GetGoType() == GAMEOBJECT_TYPE_GOOBER` (cpp 262).
+        let is_goober = self
+            .gameobjects
+            .get(&go)
+            .is_some_and(|g| g.info.go_type == LARDS_GO_TYPE_GOOBER);
+        if !is_goober {
+            return false;
+        }
+        if state.in_use {
+            return false;
+        }
+        state.in_use = true;
+        state.timer_ms = LARDS_LOCKOUT_MS;
+        // `SetGoState(GO_STATE_ACTIVE)` + `SetFlag(IN_USE)` (cpp 251-252).
+        let _ = self.object_set_field(go, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_ACTIVE);
+        let flags = self.object_get_field(go, offsets::GAMEOBJECT_FLAGS);
+        let _ = self.object_set_field(
+            go,
+            u32::from(offsets::GAMEOBJECT_FLAGS),
+            flags | MC_GO_FLAG_IN_USE,
+        );
+        // `pPlayer->SummonCreature(..., TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+        // 30000)` x3 at the player (cpp 269-270).
+        let Some(player_pos) = self.unit_position(player) else {
+            return false;
+        };
+        for _ in 0..3 {
+            self.summon_creature(
+                LARDS_NPC_KIDNAPPEUR,
+                player_pos,
+                player,
+                BRD_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                30_000,
+            );
+        }
+        false
+    }
+
+    /// `GOHello_go_gong_of_bethekk` (`boss_arlokk.cpp:28-39`).
+    fn go_hello_gong_of_bethekk(&mut self, _player: ObjectGuid, _go: ObjectGuid) -> bool {
+        if self.zul_gurub().is_none() {
+            return false;
+        }
+        let state = self.instance_get_data(ZG_TYPE_ARLOKK).unwrap_or(0);
+        if state == DONE || state == IN_PROGRESS {
+            return true;
+        }
+        self.instance_set_data(ZG_TYPE_ARLOKK, IN_PROGRESS);
+        false
+    }
+
+    /// `OnGossipHello_go_table_madness` (`instance_zulgurub.cpp:442-495`,
+    /// hooked as `pGOHello`, cpp 534-536). Gossip sends need the session
+    /// layer; only the guards and the menu selection are transcribed.
+    fn go_hello_table_madness(&mut self, _player: ObjectGuid, go: ObjectGuid) -> bool {
+        if self.zul_gurub().is_none() {
+            return false;
+        }
+        // `sGameEventMgr.IsActiveEvent(29-32)` override (cpp 450-457) is
+        // unmodeled, so the stored random-boss id stands in.
+        let random_boss = self.instance_get_data(ZG_TYPE_RANDOM_BOSS).unwrap_or(0);
+        // C++ `randomBoss < 0` arm is dead (`uint32`); only the upper bound.
+        if random_boss > 16_000 {
+            return false;
+        }
+        let entry = self.object_entry(go).unwrap_or(0);
+        match entry {
+            TM_TABLET_GRILEK => {
+                let _menu = if random_boss == TM_BOSS_GRILEK {
+                    7_669
+                } else {
+                    7_643
+                };
+                // NEEDS-MAP-HELPER: `pPlayer->SEND_GOSSIP_MENU(_menu, go)`.
+            }
+            TM_TABLET_HAZZARAH => {
+                let _menu = if random_boss == TM_BOSS_HAZZARAH {
+                    7_671
+                } else {
+                    7_670
+                };
+                // NEEDS-MAP-HELPER: `pPlayer->SEND_GOSSIP_MENU(_menu, go)`.
+            }
+            TM_TABLET_RENATAKI => {
+                let _menu = if random_boss == TM_BOSS_RENATAKI {
+                    7_673
+                } else {
+                    7_672
+                };
+                // NEEDS-MAP-HELPER: `pPlayer->SEND_GOSSIP_MENU(_menu, go)`.
+            }
+            TM_TABLET_WUSHOOLAY => {
+                let _menu = if random_boss == TM_BOSS_WUSHOOLAY {
+                    7_675
+                } else {
+                    7_674
+                };
+                // NEEDS-MAP-HELPER: `pPlayer->SEND_GOSSIP_MENU(_menu, go)`.
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// `GOHello_go_keystone_chamber` (`uldaman.cpp:35-52`).
+    fn go_hello_keystone_chamber(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        if self.uldaman().is_none() {
+            return false;
+        }
+        // Field 0 = Ironaya's waker (`uld_set_data64`; no dispatcher yet).
+        self.uld_set_data64(0, player);
+        // C++ `SetUInt32Value` overwrites the flags word (not read-modify).
+        let _ = self.object_set_field(
+            go,
+            u32::from(offsets::GAMEOBJECT_FLAGS),
+            ULD_GO_FLAG_INTERACT_COND,
+        );
+        self.instance_set_data(ULD_ULDAMAN_ENCOUNTER_IRONAYA_DOOR, DONE);
+        false
+    }
+
+    /// `GOHello_go_hand_of_iruxos_crystal` (`desolace.cpp:42-51`): on a
+    /// GOOBER use the player summons the demon spirit, which attacks the
+    /// player. Always handled. Stateless.
+    fn go_hello_hand_of_iruxos_crystal(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        // `pGO->GetGoType() == GAMEOBJECT_TYPE_GOOBER` (cpp 44).
+        let go_type = self
+            .gameobjects
+            .get(&go)
+            .map_or(u32::MAX, |g| g.info.go_type);
+        if go_type == IRUXOS_GO_TYPE_GOOBER {
+            // `pPlayer->SummonCreature(...)` (cpp 46): summoner is the player.
+            let at = Position::new(-346.84, 1_765.13, 138.39, 5.91);
+            if let Some(demon) = self.summon_creature(
+                IRUXOS_NPC_DEMON_SPIRIT,
+                at,
+                player,
+                TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
+                15_000,
+            ) {
+                // `pCreature->AI()->AttackStart(pPlayer)` (cpp 47).
+                self.attack_start(demon, player);
+            }
+        }
+        true
+    }
+
+    /// `GOHello_go_book_celebras`
+    /// (`boss_celebras_the_cursed.cpp:292-309`): read the tome to advance
+    /// the redeemed spirit. Always handled. Stateless.
+    fn go_hello_book_celebras(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        // Quest gate (cpp 294); `pPlayer->Say("Shal myrinan ishnu
+        // daldorah...", 0)` (cpp 296) has no raw-say helper.
+        if !self.player_quest_incomplete(player, 7_046) {
+            return true;
+        }
+        // `pGo->Delete()` (cpp 297): DB-respawn cycling unmodeled.
+        self.despawn_gameobject_now(go);
+        // `GetCreatureListWithEntryInGrid(..., pPlayer, NPC_CELEBRAS_REDEEMED,
+        // 40.0f)` (cpp 300). `MAR_NPC_CELEBRAS_REDEEMED` reused from content.rs.
+        if let Some(player_pos) = self.object_position(player) {
+            let celebras: Vec<ObjectGuid> = self
+                .creatures
+                .values()
+                .filter(|c| c.info.entry == MAR_NPC_CELEBRAS_REDEEMED)
+                .map(|c| {
+                    (
+                        c.unit.guid(),
+                        crate::visibility::dist3d(c.unit.world.position(), player_pos),
+                    )
+                })
+                .filter(|(_, d)| *d <= 40.0)
+                .map(|(g, _)| g)
+                .collect();
+            for _spirit in celebras {
+                // NEEDS-MAP-HELPER: `celebrasSpiritAI::BookRead()` (cpp 302-305);
+                // no escort-phase dispatcher exists yet.
+            }
+        }
+        true
+    }
+
+    /// `GOHello_go_inconspicuous_landmark` (`tanaris.cpp:235-287`).
+    /// `CheckCanStartEvent` (cpp 224) / `SetInUse` (cpp 226-232) are
+    /// folded in. Always true (default use blocked, cpp 286).
+    fn go_hello_inconspicuous_landmark(
+        &mut self,
+        player: ObjectGuid,
+        go: ObjectGuid,
+        state: &mut InconspicuousLandmarkGoAi,
+    ) -> bool {
+        if state.in_use {
+            return true;
+        }
+        // `SetInUse` (cpp 226-232).
+        state.in_use = true;
+        state.rearm_timer_ms = ILM_REARM_DELAY_MS;
+        let _ = self.object_set_field(go, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_ACTIVE);
+        let flags = self.object_get_field(go, offsets::GAMEOBJECT_FLAGS);
+        let _ = self.object_set_field(
+            go,
+            u32::from(offsets::GAMEOBJECT_FLAGS),
+            flags | ILM_GO_FLAG_IN_USE,
+        );
+        let go_type = self
+            .gameobjects
+            .get(&go)
+            .map_or(u32::MAX, |g| g.info.go_type);
+        // Quest gate (cpp 245).
+        if go_type == ILM_GAMEOBJECT_TYPE_GOOBER && self.player_quest_incomplete(player, 2_882) {
+            let pirate_spawns = [
+                (
+                    ILM_NPC_PIRATES_1,
+                    Position::new(-10_119.85, -4_068.36, 4.55, 1.35),
+                ),
+                (
+                    ILM_NPC_PIRATES_2,
+                    Position::new(-10_109.8, -4_054.45, 5.64, 3.17),
+                ),
+                (
+                    ILM_NPC_PIRATES_3,
+                    Position::new(-10_127.8, -4_047.04, 4.50, 5.07),
+                ),
+            ];
+            for (entry, at) in pirate_spawns {
+                if let Some(pirate) = self.summon_creature(
+                    entry,
+                    at,
+                    go,
+                    ILM_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                    ILM_PIRATE_DESPAWN_MS,
+                ) {
+                    self.attack_start(pirate, player);
+                }
+            }
+            // `extraPirateType` rolls (cpp 263-277).
+            let mut extra = [ILM_NPC_PIRATES_1, ILM_NPC_PIRATES_2];
+            for slot in &mut extra {
+                *slot = match self.spell_rng().irand(0, 2) {
+                    0 => ILM_NPC_PIRATES_1,
+                    1 => ILM_NPC_PIRATES_2,
+                    _ => ILM_NPC_PIRATES_3,
+                };
+            }
+            let extra_spawns = [
+                Position::new(-10_113.952, -4_040.484_4, 5.174_251, 4.300_828),
+                Position::new(-10_136.779, -4_063.175, 4.787_039, 0.526_417),
+            ];
+            for (entry, at) in extra.iter().zip(extra_spawns) {
+                if let Some(pirate) = self.summon_creature(
+                    *entry,
+                    at,
+                    go,
+                    ILM_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                    ILM_PIRATE_DESPAWN_MS,
+                ) {
+                    self.attack_start(pirate, player);
+                }
+            }
+        }
+        true
+    }
+
+    /// `go_panther_cage` (`thousand_needles.cpp:312-326`). Stateless
+    /// (no GOAI). False = the cage opens via default use (cpp 324-325).
+    fn go_hello_panther_cage(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
+        // Quest gate (cpp 314).
+        if self.player_quest_incomplete(player, 5_151)
+            && let Some(go_pos) = self.object_position(go)
+        {
+            let panther = self
+                .creatures
+                .iter()
+                .filter(|(_, c)| c.info.entry == PC_ENRAGED_PANTHER && c.unit.is_alive())
+                .map(|(g, c)| {
+                    (
+                        *g,
+                        crate::visibility::dist3d(c.unit.world.position(), go_pos),
+                    )
+                })
+                .filter(|(_, d)| *d <= 5.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(g, _)| g);
+            if let Some(panther) = panther {
+                let flags = self.object_get_field(panther, offsets::UNIT_FIELD_FLAGS);
+                let _ = self.object_set_field(
+                    panther,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    flags & !(PC_UNIT_FLAG_SPAWNING | PC_UNIT_FLAG_IMMUNE_TO_PLAYER),
+                );
+                self.attack_start(panther, player);
+            }
+        }
+        false
+    }
+
+    // ------------------------------------------------ gameobject use
+
+    /// `GameObject::Use` subset: GO AI `OnUse`, then
+    /// `pGOHello` scripts, then the default
+    /// door/button toggle. Called from
+    /// `CMSG_GAMEOBJ_USE`.
+    pub fn gameobject_use(&mut self, player: ObjectGuid, go_guid: ObjectGuid) {
+        let Some(go_pos) = self.object_position(go_guid) else {
+            return;
+        };
+        let Some(player_pos) = self.unit_position(player) else {
+            return;
+        };
+        if crate::visibility::dist2d(player_pos, go_pos) > 10.0 {
+            return;
+        }
+        // BG flag click (`GAMEOBJECT_TYPE_FLAGSTAND` 24 /
+        // `FLAGDROP` 26): the fork dispatches inside the
+        // type switch after `CanUseBattleGroundObject`.
+        // UNMODELED in the gate: mounted/total-immune
+        // arms (no mounted/immunity runtime reads here).
+        let go_type_pre = self
+            .gameobjects
+            .get(&go_guid)
+            .map_or(u32::MAX, |g| g.info.go_type);
+        if (go_type_pre == 24 || go_type_pre == 26) && self.bg.is_some() {
+            let sor = self.player_has_spirit_of_redemption(player);
+            if !sor {
+                self.remove_spells_causing_aura(player, mangos_spells::defines::aura::MOD_STEALTH);
+                self.remove_spells_causing_aura(
+                    player,
+                    mangos_spells::defines::aura::MOD_INVISIBILITY,
+                );
+                self.bg_event_clicked_on_flag(player, go_guid);
+            }
+            return;
+        }
+        if self.go_ai_on_use(player, go_guid) {
+            return;
+        }
+        if self.go_hello(player, go_guid) {
+            return;
+        }
+        // Default door/button toggle subset
+        // (`UseDoorOrButton` without the auto-close
+        // cooldown / linked-trap tail) + the
+        // `sGameObjectScripts` start.
+        let go_type = self
+            .gameobjects
+            .get(&go_guid)
+            .map_or(u32::MAX, |g| g.info.go_type);
+        if go_type == 0 || go_type == 1 {
+            let state = self.go_state(go_guid);
+            let next = if state == GO_STATE_READY {
+                GO_STATE_ACTIVE
+            } else {
+                GO_STATE_READY
+            };
+            let _ = self.object_set_field(go_guid, u32::from(offsets::GAMEOBJECT_STATE), next);
+            self.scripts_start_gameobject(go_guid.counter(), player, go_guid);
+            return;
+        }
+        if go_type == 2 {
+            // `GAMEOBJECT_TYPE_QUESTGIVER` (`GameObject.cpp:1411`):
+            // script hello first; the quest-list send is
+            // actor-side in both fork paths (the scarab
+            // gong script sends PreparedQuest itself).
+            let _handled = self.gossip_script_on_hello_go(player, go_guid);
+            self.events.push(crate::map::MapEvent::QuestGiverHello {
+                player,
+                object: go_guid,
+            });
+            return;
+        }
+        if go_type == 10 {
+            self.go_use_goober(player, go_guid);
+            return;
+        }
+        if go_type == 3 {
+            self.go_use_chest(player, go_guid);
+            return;
+        }
+        if go_type == mangos_world_data::gameobject_template::TYPE_FISHINGNODE {
+            self.go_use_fishing_bobber(player, go_guid);
+            return;
+        }
+        if go_type == mangos_world_data::gameobject_template::TYPE_FISHINGHOLE {
+            self.go_use_fishing_hole(player, go_guid);
+            return;
+        }
+        if go_type == 13 {
+            self.go_use_camera(player, go_guid);
+        }
+    }
+
+    /// `GAMEOBJECT_TYPE_CHEST` use subset (fork
+    /// `HandleGameObjectUseOpcode` gates +
+    /// `GameObject::Use` chest arm,
+    /// `GameObject.cpp:1426-1433`): is-spawned
+    /// exploit guard, `NO_INTERACT` gate (the
+    /// `IsAtInteractDistance` band already gates at
+    /// the top of `gameobject_use`; `PlayerCanUse`
+    /// has no chest arm beyond
+    /// `IsUseRequirementMet`, whose requirement
+    /// table is unmodeled), looting-cancel aura
+    /// strip, DB script start + linked trap, then
+    /// the `GetSpellForLock` `OpenLock` indirection
+    /// into the GO loot window (fork opens chests
+    /// through the `OpenLock` spell's `SendLoot`; the
+    /// cast pipeline has no GO target yet, so direct
+    /// use validates the lock the same way).
+    fn go_use_chest(&mut self, player: ObjectGuid, go_guid: ObjectGuid) {
+        // `GO_FLAG_NO_INTERACT` (`GameObjectDefines.h:79`).
+        const GO_FLAG_NO_INTERACT: u32 = 0x10;
+        const AURA_INTERRUPT_LOOTING_CANCELS: u32 = 0x0000_0800;
+        let Some(info) = self.gameobjects.get(&go_guid).map(|g| g.info.clone()) else {
+            return;
+        };
+        // Additional exploit guard (fork
+        // `SpellHandler.cpp:261`): despawned chests
+        // never open.
+        if !self
+            .gameobjects
+            .get(&go_guid)
+            .is_some_and(mangos_entities::gameobject::GameObject::is_spawned)
+        {
+            return;
+        }
+        // Never expect this opcode for non-intractable
+        // GOs (fork `:270`).
+        if self.object_get_field(go_guid, offsets::GAMEOBJECT_FLAGS) & GO_FLAG_NO_INTERACT != 0 {
+            return;
+        }
+        self.remove_auras_with_interrupt_flags(player, AURA_INTERRUPT_LOOTING_CANCELS, 0);
+        // Fork `Use` chest arm: script start + linked
+        // trap, then return (the window below is the
+        // OpenLock-spell indirection).
+        self.scripts_start_gameobject(go_guid.counter(), player, go_guid);
+        self.go_trigger_linked(player, go_guid);
+        if !self.go_open_lock_known(player, info.data_u32(0)) {
+            return;
+        }
+        self.open_go_loot_window(player, go_guid);
+    }
+
+    /// `GAMEOBJECT_TYPE_FISHINGNODE` use (fork
+    /// `GameObject::Use`, `GameObject.cpp:1589-1686`):
+    /// owner-only; at `GO_READY` the zone-skill roll
+    /// (`skill - zone + 5` vs `irand(1, 100)`, subzone
+    /// row else zone row, fork `:1603-1622`) decides
+    /// the catch. A success near a pool redirects to
+    /// that hole (`:1672-1678`); with the fork
+    /// `SkillFail` defaults (loot/gain false,
+    /// pool-rescue true) a failure escapes with no
+    /// window and no gain (`:1680-1687`). Every arm
+    /// but the owner reject ends the channel
+    /// (`FinishSpell`, fork `:1690`); the bobber
+    /// retires on escape, redirect, and (through the
+    /// window release) on catch.
+    fn go_use_fishing_bobber(&mut self, player: ObjectGuid, go_guid: ObjectGuid) {
+        use crate::gameobjects::{
+            FISHING_HOLE_SEARCH_RANGE, GO_LOOT_JUST_DEACTIVATED, GO_LOOT_NOT_READY, GO_LOOT_READY,
+        };
+        use crate::loot::{LOOT_FISHING, LOOT_FISHING_FAIL, LOOT_FISHINGHOLE, SKILL_FISHING};
+        use mangos_protocol::opcode_table::opcode_id;
+        use mangos_protocol::world::WorldPacket;
+        /// `SkillFail.Loot.Fishing` (`World.cpp:699`):
+        /// fork default false. The junk window only
+        /// opens under a non-default config, so the
+        /// slice keeps the arm fork-shaped but never
+        /// takes it (config plumbing is out of slice).
+        const SKILL_FAIL_LOOT_FISHING: bool = false;
+        // `HandleGameObjectUseOpcode` gates (fork
+        // `SpellHandler.cpp:261-270`): despawned and
+        // `NO_INTERACT` objects never reach `Use`
+        // (`PlayerCanUse` has no fishing arm beyond
+        // the unmodeled requirement table).
+        const GO_FLAG_NO_INTERACT: u32 = 0x10;
+        if !self
+            .gameobjects
+            .get(&go_guid)
+            .is_some_and(mangos_entities::gameobject::GameObject::is_spawned)
+            || self.object_get_field(go_guid, offsets::GAMEOBJECT_FLAGS) & GO_FLAG_NO_INTERACT != 0
+        {
+            return;
+        }
+        // Fork `:1592-1596`: players only (the
+        // dispatcher is player-only) and owner-only.
+        if self.go_owner_guid(go_guid) != player {
+            return;
+        }
+        let loot_state = self
+            .go_runtime
+            .get(&go_guid)
+            .map_or(GO_LOOT_NOT_READY, |r| r.loot_state);
+        // Fork `:1693-1694`: a spent bobber ignores
+        // the use (the tick deletes it).
+        if loot_state == GO_LOOT_JUST_DEACTIVATED {
+            self.finish_channeled_spell(player);
+            return;
+        }
+        if loot_state != GO_LOOT_READY {
+            // Fork `:1696-1704`: pre-splash uses hook
+            // the channel, notify, and retire.
+            if let Some(r) = self.go_runtime.get_mut(&go_guid) {
+                r.loot_state = GO_LOOT_JUST_DEACTIVATED;
+            }
+            self.go_set_just_deactivated(go_guid);
+            self.finish_channeled_spell(player);
+            let packet = WorldPacket::with_body(opcode_id::SMSG_FISH_NOT_HOOKED, Vec::new());
+            self.send_to_player(player, packet);
+            return;
+        }
+        let Some(go_pos) = self.object_position(go_guid) else {
+            self.finish_channeled_spell(player);
+            return;
+        };
+        let (zone, subzone) = self.zone_and_area_id(go_pos);
+        let mut zone_skill = self.stores.fishing_base_skills.get(subzone);
+        if zone_skill == 0 {
+            zone_skill = self.stores.fishing_base_skills.get(zone);
+        }
+        #[allow(clippy::cast_possible_wrap)]
+        let skill = self
+            .players
+            .get(&player)
+            .map_or(0, |e| Self::skill_value(&e.player, SKILL_FISHING)) as i32;
+        let chance = skill - zone_skill + 5;
+        let roll = self.spell_rng().irand(1, 100);
+        // Fork `:1624`: the roll only matters past
+        // the base skill.
+        let success = skill >= zone_skill && chance >= roll;
+        // Fork `:1628-1645`: with the
+        // `SkillFail.Possible.FishingPool` default
+        // (true) a failed roll stands — only a success
+        // looks for a pool to redirect to.
+        let hole = if success {
+            self.lookup_fishing_hole_around(go_guid, FISHING_HOLE_SEARCH_RANGE)
+        } else {
+            None
+        };
+        // Fork `:1647` (`SkillFail.Gain.Fishing`
+        // default false): gains on success only.
+        if success {
+            self.update_fishing_skill(player);
+        }
+        // Fork `:1650-1687`: the junk window only
+        // opens under `SkillFail.Loot.Fishing`
+        // (default false); otherwise a failure
+        // escapes with no window.
+        if success {
+            self.unit_remove_gameobject_ref(player, go_guid);
+            self.go_set_owner_guid(go_guid, player);
+            if let Some(hole) = hole {
+                self.open_fishing_loot_window(player, hole, LOOT_FISHINGHOLE);
+                if let Some(r) = self.go_runtime.get_mut(&go_guid) {
+                    r.loot_state = GO_LOOT_JUST_DEACTIVATED;
+                }
+                self.go_set_just_deactivated(go_guid);
+            } else {
+                self.open_fishing_loot_window(player, go_guid, LOOT_FISHING);
+            }
+        } else if SKILL_FAIL_LOOT_FISHING {
+            self.unit_remove_gameobject_ref(player, go_guid);
+            self.go_set_owner_guid(go_guid, player);
+            self.open_fishing_loot_window(player, go_guid, LOOT_FISHING_FAIL);
+        } else {
+            if let Some(r) = self.go_runtime.get_mut(&go_guid) {
+                r.loot_state = GO_LOOT_JUST_DEACTIVATED;
+            }
+            self.go_set_just_deactivated(go_guid);
+            let packet = WorldPacket::with_body(opcode_id::SMSG_FISH_ESCAPED, Vec::new());
+            self.send_to_player(player, packet);
+        }
+        self.finish_channeled_spell(player);
+    }
+
+    /// `GAMEOBJECT_TYPE_FISHINGHOLE` use (fork
+    /// `GameObject::Use`, `GameObject.cpp:1802-1811`):
+    /// straight into the pool window.
+    fn go_use_fishing_hole(&mut self, player: ObjectGuid, go_guid: ObjectGuid) {
+        use crate::loot::LOOT_FISHINGHOLE;
+        // Same opcode gates as the bobber arm (fork
+        // `SpellHandler.cpp:261-270`).
+        const GO_FLAG_NO_INTERACT: u32 = 0x10;
+        if !self
+            .gameobjects
+            .get(&go_guid)
+            .is_some_and(mangos_entities::gameobject::GameObject::is_spawned)
+            || self.object_get_field(go_guid, offsets::GAMEOBJECT_FLAGS) & GO_FLAG_NO_INTERACT != 0
+        {
+            return;
+        }
+        self.open_fishing_loot_window(player, go_guid, LOOT_FISHINGHOLE);
+    }
+
+    /// `GAMEOBJECT_TYPE_GOOBER` use subset
+    /// (`GameObject::Use`, `GameObject.cpp:1507`):
+    /// page text, quest gate, process-event / DB
+    /// script start, ACTIVE state. UNMODELED tails:
+    /// GO gossip (`goober.gossipID`, no GO gossip
+    /// session plumbing), `RewardPlayerAndGroupAtCast`
+    /// GO-cast quest credit, linked trap, custom
+    /// anim, auto-close/loot-state cooldown.
+    fn go_use_goober(&mut self, player: ObjectGuid, go_guid: ObjectGuid) {
+        let Some(info) = self.gameobjects.get(&go_guid).map(|g| g.info.clone()) else {
+            return;
+        };
+        // `goober.pageId` (data7) -> SMSG_GAMEOBJECT_PAGETEXT.
+        if info.data_u32(7) != 0 {
+            use mangos_protocol::buffer::PacketWriter;
+            let mut writer = PacketWriter::new();
+            writer.write_u64_le(go_guid.raw());
+            let mut packet = mangos_protocol::world::WorldPacket::new(
+                mangos_protocol::opcode_table::opcode_id::SMSG_GAMEOBJECT_PAGETEXT,
+            );
+            packet.take_writer(writer);
+            self.events
+                .push(crate::map::MapEvent::Packet { to: player, packet });
+        }
+        // Quest gate (`goober.questId`, data1): an
+        // existing template with the player not on
+        // INCOMPLETE aborts the whole use.
+        let quest_id = info.data[1];
+        if quest_id > 0 {
+            #[allow(clippy::cast_sign_loss)]
+            let quest_id = quest_id as u32;
+            if self.stores.quest_templates.get(quest_id).is_some()
+                && !self.player_quest_incomplete(player, quest_id)
+            {
+                return;
+            }
+        }
+        // `goober.eventId` (data2): C++ process event,
+        // else the DB `event_scripts` arm; no event id
+        // runs the per-spawn `gameobject_scripts`.
+        let event_id = info.data_u32(2);
+        if event_id != 0 {
+            if !self.process_event(event_id, Some(player), Some(go_guid), true) {
+                self.scripts_start_event(event_id, player, go_guid);
+            }
+        } else {
+            self.scripts_start_gameobject(go_guid.counter(), player, go_guid);
+        }
+        // IN_USE flag + ACTIVE state (loot-state /
+        // auto-close subset as the door arm).
+        let flags = self.object_get_field(go_guid, offsets::GAMEOBJECT_FLAGS);
+        let _ = self.object_set_field(
+            go_guid,
+            u32::from(offsets::GAMEOBJECT_FLAGS),
+            flags | 0x0001,
+        );
+        let _ = self.object_set_field(
+            go_guid,
+            u32::from(offsets::GAMEOBJECT_STATE),
+            GO_STATE_ACTIVE,
+        );
+        // `Use` tail (`GameObject.cpp:1923`): the
+        // GO casts `goober.spellId` (data10) on the
+        // user (Tier 4 B0-5 GO casting).
+        let spell_id = info.data_u32(10);
+        if spell_id != 0 {
+            self.go_cast_spell(go_guid, spell_id, player);
+        }
+    }
+
+    /// `GAMEOBJECT_TYPE_CAMERA` use subset
+    /// (`GameObject.cpp:1569`): cinematic start +
+    /// `camera.eventID` (data1) process event / DB arm.
+    fn go_use_camera(&mut self, player: ObjectGuid, go_guid: ObjectGuid) {
+        let Some(info) = self.gameobjects.get(&go_guid).map(|g| g.info.clone()) else {
+            return;
+        };
+        // `camera.cinematicId` (data0).
+        let cinematic_id = info.data_u32(0);
+        if cinematic_id != 0 {
+            use mangos_protocol::buffer::PacketWriter;
+            let mut writer = PacketWriter::new();
+            writer.write_u32_le(cinematic_id);
+            let mut packet = mangos_protocol::world::WorldPacket::new(
+                mangos_protocol::opcode_table::opcode_id::SMSG_TRIGGER_CINEMATIC,
+            );
+            packet.take_writer(writer);
+            self.events
+                .push(crate::map::MapEvent::Packet { to: player, packet });
+        }
+        let event_id = info.data_u32(1);
+        if event_id != 0 && !self.process_event(event_id, Some(player), Some(go_guid), true) {
+            self.scripts_start_event(event_id, player, go_guid);
+        }
+    }
+}

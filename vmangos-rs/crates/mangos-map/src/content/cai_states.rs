@@ -1,6 +1,6 @@
 //! Lane `cai_states`: shared instance-state structs + independent state fns.
 //! Extracted from `content.rs` under S-42B (behavior-neutral pure move, save
-//! strings verbatim; `instance_*` dispatchers stay in `content` and route here).
+//! strings verbatim; `instance_*` dispatchers moved here with their arms).
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -2086,7 +2086,7 @@ impl Map {
         }
     }
 
-    pub(super) fn go_state(&self, go: ObjectGuid) -> u32 {
+    pub(crate) fn go_state(&self, go: ObjectGuid) -> u32 {
         self.object_get_field(go, offsets::GAMEOBJECT_STATE)
     }
 
@@ -6343,7 +6343,7 @@ impl Map {
     /// player guid), 1 = unfreeze this creature (`boss_archaedas.cpp:304`),
     /// 2 = freeze this creature. No `instance_set_data64` dispatcher exists
     /// yet; the integrator wires this method to one.
-    pub(super) fn uld_set_data64(&mut self, field: u32, data: ObjectGuid) -> bool {
+    pub(crate) fn uld_set_data64(&mut self, field: u32, data: ObjectGuid) -> bool {
         match field {
             0 => {
                 if let Some(s) = self.uldaman_mut() {
@@ -15973,6 +15973,1661 @@ impl Map {
         }
         if let Some(s) = self.naxxramas_mut() {
             s.encounter = loaded;
+        }
+    }
+}
+
+// ---- S-42B L21: leftover instance consts ----
+
+// deadmines.h
+pub(crate) const TYPE_DEFIAS_ENDDOOR: u32 = 1;
+pub(crate) const DATA_DEFIAS_DOOR: u32 = 2;
+pub(crate) const INST_SAY_ALARM1: i32 = 1148;
+pub(crate) const INST_SAY_ALARM2: i32 = 1149;
+const GO_DOOR1: u32 = 13965;
+const GO_DOOR2: u32 = 16400;
+const GO_DOOR3: u32 = 16399;
+pub(crate) const GUN_POWDER_EVENT: u32 = 5000;
+const GO_IRON_CLAD: u32 = 16397;
+pub(crate) const GO_DMF_CHEST: u32 = 180_024;
+const NPC_MR_SMITE: u32 = 646;
+const NPC_SNEED: u32 = 643;
+const NPC_RHAHKZOR: u32 = 644;
+const NPC_GILDNID: u32 = 1763;
+// EncounterState
+pub(crate) const IN_PROGRESS: u32 = 1;
+pub(crate) const DONE: u32 = 3;
+
+// `instance_shadowfang_keep.cpp` enums.
+const SFK_TYPE_FREE_NPC: u32 = 1;
+const SFK_TYPE_RETHILGORE: u32 = 2;
+const SFK_TYPE_FENRUS: u32 = 3;
+const SFK_TYPE_NANDOS: u32 = 4;
+const SFK_TYPE_INTRO: u32 = 5;
+const SFK_TYPE_VOIDWALKER: u32 = 6;
+const SFK_NPC_BARON_SILVERLAINE: u32 = 3887;
+const SFK_NPC_CMD_SPRINGVALE: u32 = 4278;
+const SFK_NPC_ASH: u32 = 3850;
+const SFK_NPC_ADA: u32 = 3849;
+const SFK_NPC_ARUGAL: u32 = 10000;
+const SFK_NPC_FENRUS: u32 = 4274;
+const SFK_NPC_VINCENT: u32 = 4444;
+const SFK_NPC_NANDOS: u32 = 3927;
+const SFK_NPC_WOLF_GUARD: u32 = 3854;
+const SFK_GO_COURTYARD_DOOR: u32 = 18895;
+const SFK_GO_SORCERER_DOOR: u32 = 18972;
+const SFK_GO_ARUGAL_DOOR: u32 = 18971;
+const SFK_SOUND_FENRUS_AGGRO: u32 = 6017;
+
+// def_wailing_caverns.h
+const WC_TYPE_ANACONDRA: u32 = 0;
+const WC_TYPE_COBRAHN: u32 = 1;
+const WC_TYPE_PYTHAS: u32 = 2;
+const WC_TYPE_SERPENTIS: u32 = 3;
+const WC_TYPE_DISCIPLE: u32 = 4;
+const WC_TYPE_MUTANUS: u32 = 5;
+const WC_DATA_NARALEX: u32 = 6;
+const WC_YELL_AFTER_GOSSIP: i32 = 2101;
+const WC_SERPENTIS_YELL: i32 = 2102;
+const WC_GO_DMF_CHEST: u32 = 180_055;
+// `EncounterState` values with no `content.rs` home yet.
+const WC_NOT_STARTED: u32 = 0;
+const WC_SPECIAL: u32 = 4;
+// Creature entries used by `instance_wailing_caverns.cpp`.
+const WC_NPC_DISCIPLE: u32 = 3678;
+const WC_NPC_NARALEX: u32 = 3679;
+const WC_NPC_SERPENTIS: u32 = 3673;
+const WC_NPC_ANACONDRA: u32 = 3671;
+const WC_NPC_DRUID: u32 = 3840;
+const WC_NPC_KRESH: u32 = 3653;
+// `CreatureType::CRITTER` (`CreatureDefines.h`).
+const WC_CREATURE_TYPE_CRITTER: u32 = 8;
+// `INTERACTION_DISTANCE` (`ObjectDefines.h`).
+const WC_INTERACTION_DISTANCE: f32 = 5.0;
+
+// `razorfen_kraul.h` enums.
+const RFK_TYPE_AGATHELOS: u32 = 1;
+const RFK_GO_AGATHELOS_WARD: u32 = 21099;
+const RFK_NPC_WARD_KEEPER: u32 = 4625;
+const RFK_NPC_AGATHELOS: u32 = 4422;
+
+// `razorfen_downs.h` enums.
+
+/// `eData::BOSS_TUTEN_KASH`.
+const RFD_BOSS_TUTEN_KASH: u32 = 0;
+/// `eData::DATA_GONG_WAVES`.
+pub(crate) const RFD_DATA_GONG_WAVES: u32 = 1;
+/// `eData::EXTINGUISH_FIRES`.
+const RFD_EXTINGUISH_FIRES: u32 = 2;
+/// `eData64::DATA_GONG`.
+const RFD_DATA_GONG: u32 = 0;
+/// `eGameObject::GO_GONG`.
+const RFD_GO_GONG: u32 = 148_917;
+/// `eGameObject::GO_IDOL_CUP_FIRE`.
+const RFD_GO_IDOL_CUP_FIRE: u32 = 151_952;
+/// `eCreature::CREATURE_TOMB_FIEND`.
+const RFD_CREATURE_TOMB_FIEND: u32 = 7349;
+/// `eCreature::CREATURE_TOMB_REAVER`.
+const RFD_CREATURE_TOMB_REAVER: u32 = 7351;
+/// `eCreature::CREATURE_TUTEN_KASH`.
+const RFD_CREATURE_TUTEN_KASH: u32 = 7355;
+/// `GO_FLAG_NO_INTERACT` (`GameObjectDefines.h:79`). No flag helper
+/// exists on `Map`, so set/clear goes through the `GAMEOBJECT_FLAGS`
+/// word with the existing field helpers.
+const RFD_GO_FLAG_NO_INTERACT: u32 = 0x10;
+/// `MOVE_PATHFINDING` (`MotionMaster.h:71`); same bit as `motion.rs`.
+pub(crate) const RFD_MOVE_PATHFINDING: u32 = 0x001;
+/// Default `Object::SummonCreature` summon type (`Object.h:750`,
+/// `TEMPSUMMON_DEAD_DESPAWN`); despawn time default there is 25000 ms
+/// (only meaningful for timed kinds; kind 7 ignores it on our side).
+pub(crate) const RFD_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
+
+// `instance_onyxia_lair.h` + `.cpp` enums.
+pub(crate) const ONY_DATA_ONYXIA_EVENT: u32 = 0;
+const ONY_GO_WHELP_SPAWNER: u32 = 176_510;
+const ONY_SPELL_SUMMON_WHELP: u32 = 17_646;
+
+// `maraudon.h` enums.
+const MAR_TYPE_LARVA_SPEWER: u32 = 0;
+pub(crate) const MAR_TYPE_CELEBRAS: u32 = 1;
+const MAR_NPC_SPEWED_LARVA: u32 = 13533;
+pub(crate) const MAR_NPC_CELEBRAS_REDEEMED: u32 = 13716;
+const MAR_GO_HEALED_CELEBRIAN_VINE: u32 = 178_904;
+const MAR_GO_VYLESTEM_VINE: u32 = 178_905;
+const MAR_GO_LARVA_SPEWER: u32 = 178_559;
+/// `GOState::GO_STATE_ACTIVE_ALTERNATIVE` (`GameObjectDefines.h:181`);
+/// content.rs only defines `GO_STATE_ACTIVE`/`GO_STATE_READY`.
+const MAR_GO_STATE_ACTIVE_ALTERNATIVE: u32 = 2;
+/// `INTERACTION_DISTANCE` (`ObjectDefines.h:24`).
+const MAR_INTERACTION_DISTANCE: f32 = 5.0;
+
+// `scholomance.h` GO entries.
+const SCH_GO_GATE_KIRTONOS: u32 = 175_570;
+const SCH_GO_BRAZIER_KIRTONOS: u32 = 175_564;
+const SCH_GO_GATE_GANDLING: u32 = 177_374;
+const SCH_GO_GATE_MALICIA: u32 = 177_375;
+const SCH_GO_GATE_THEOLEN: u32 = 177_377;
+const SCH_GO_GATE_POLKELT: u32 = 177_376;
+const SCH_GO_GATE_RAVENIAN: u32 = 177_372;
+const SCH_GO_GATE_BAROV: u32 = 177_373;
+const SCH_GO_GATE_ILLUCIA: u32 = 177_371;
+const SCH_GO_VIEWING_ROOM_DOOR: u32 = 175_167;
+// `scholomance.h` sound.
+// `scholomance.h` NPC entries.
+pub(crate) const SCH_NPC_KIRTONOS: u32 = 10_506;
+const SCH_NPC_GANDLING: u32 = 1853;
+const SCH_NPC_VECTUS: u32 = 10_432;
+const SCH_NPC_MARDUKE: u32 = 10_433;
+// `scholomance.h` TYPE_/DATA_ fields.
+pub(crate) const SCH_TYPE_GANDLING: u32 = 0;
+pub(crate) const SCH_TYPE_THEOLEN: u32 = 1;
+pub(crate) const SCH_TYPE_MALICIA: u32 = 2;
+pub(crate) const SCH_TYPE_ILLUCIABAROV: u32 = 3;
+pub(crate) const SCH_TYPE_ALEXEIBAROV: u32 = 4;
+pub(crate) const SCH_TYPE_POLKELT: u32 = 5;
+pub(crate) const SCH_TYPE_RAVENIAN: u32 = 6;
+pub(crate) const SCH_TYPE_KIRTONOS: u32 = 7;
+pub(crate) const SCH_TYPE_VIEWING_ROOM_DOOR: u32 = 14;
+const SCH_TYPE_DARKREAVER: u32 = 15;
+const SCH_MAX_ENCOUNTER: usize = 16;
+pub(crate) const SCH_DATA_VECTUS: u32 = 16;
+pub(crate) const SCH_DATA_MARDUKE: u32 = 17;
+// `EncounterState` (`ScriptedInstance.h`) values with no `content.rs`
+// home yet (`IN_PROGRESS`/`DONE` already exist there).
+pub(crate) const SCH_NOT_STARTED: u32 = 0;
+const SCH_FAIL: u32 = 2;
+const SCH_SPECIAL: u32 = 4;
+// `TEMPSUMMON_DEAD_DESPAWN` (`Object.h`); same kind value as
+// `RFD_TEMPSUMMON_DEAD_DESPAWN`.
+pub(crate) const SCH_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
+
+// `gnomeregan.h` enums.
+pub(crate) const GNO_MAX_GNOME_FACES: usize = 6;
+const GNO_MAX_EXPLOSIVES_PER_SIDE: usize = 2;
+pub(crate) const GNO_TYPE_GRUBBIS: u32 = 0;
+pub(crate) const GNO_TYPE_THERMAPLUGG: u32 = 1;
+const GNO_TYPE_EXPLOSIVE_CHARGE: u32 = 2;
+const GNO_DATA_EXPLOSIVE_CHARGE_1: u32 = 1;
+const GNO_DATA_EXPLOSIVE_CHARGE_2: u32 = 2;
+const GNO_DATA_EXPLOSIVE_CHARGE_3: u32 = 3;
+const GNO_DATA_EXPLOSIVE_CHARGE_4: u32 = 4;
+const GNO_DATA_EXPLOSIVE_CHARGE_USE: u32 = 5;
+const GNO_NPC_BLASTMASTER_SHORTFUSE: u32 = 7998;
+const GNO_NPC_ALARM_A_BOMB_2600: u32 = 7897;
+const GNO_GO_RED_ROCKET: u32 = 103_820;
+const GNO_GO_CAVE_IN_NORTH: u32 = 146_085;
+const GNO_GO_CAVE_IN_SOUTH: u32 = 146_086;
+const GNO_GO_EXPLOSIVE_CHARGE: u32 = 144_065;
+const GNO_GO_THE_FINAL_CHAMBER: u32 = 142_207;
+const GNO_GO_GNOME_FACE_1: u32 = 142_211;
+const GNO_GO_GNOME_FACE_2: u32 = 142_210;
+const GNO_GO_GNOME_FACE_3: u32 = 142_209;
+const GNO_GO_GNOME_FACE_4: u32 = 142_208;
+const GNO_GO_GNOME_FACE_5: u32 = 142_213;
+const GNO_GO_GNOME_FACE_6: u32 = 142_212;
+/// `EncounterState::FAIL` (`ScriptedInstance.h:19`); `content.rs` only
+/// defines `IN_PROGRESS`/`DONE`.
+pub(crate) const GNO_FAIL: u32 = 2;
+/// `GO_FLAG_LOCKED` (`GameObjectDefines.h:76`); same set/clear-through-
+/// `GAMEOBJECT_FLAGS` pattern as `RFD_GO_FLAG_NO_INTERACT`.
+const GNO_GO_FLAG_LOCKED: u32 = 0x02;
+
+// `zulfarrak.h` `zfEntries`.
+const ZF_ENTRY_ZUMRAH: u32 = 7271;
+pub(crate) const ZF_ENTRY_BLY: u32 = 7604;
+pub(crate) const ZF_ENTRY_RAVEN: u32 = 7605;
+pub(crate) const ZF_ENTRY_ORO: u32 = 7606;
+pub(crate) const ZF_ENTRY_WEEGLI: u32 = 7607;
+pub(crate) const ZF_ENTRY_MURTA: u32 = 7608;
+pub(crate) const ZF_ENTRY_UKORZ: u32 = 7267;
+pub(crate) const ZF_GO_END_DOOR: u32 = 146_084;
+pub(crate) const ZF_EVENT_PYRAMID: u32 = 1;
+// (Header `EVENT_GAHZRILLA` = 2 has no SetData/GetData arm.)
+pub(crate) const ZF_EVENT_END_DOOR: u32 = 3;
+const ZF_EVENT_ZUMRAH: u32 = 4;
+const ZF_EVENT_ANTUSUL: u32 = 5;
+
+// `zulfarrak.h` `zfPyramidPhases`.
+pub(crate) const ZF_PYRAMID_NOT_STARTED: u32 = 0;
+// (`PYRAMID_CAGES_OPEN` = 1: set externally, no Update arm.)
+pub(crate) const ZF_PYRAMID_ARRIVED_AT_STAIR: u32 = 2;
+pub(crate) const ZF_PYRAMID_WAVE_1: u32 = 3;
+const ZF_PYRAMID_PRE_WAVE_2: u32 = 4;
+const ZF_PYRAMID_WAVE_2: u32 = 5;
+const ZF_PYRAMID_PRE_WAVE_3: u32 = 6;
+const ZF_PYRAMID_WAVE_3: u32 = 7;
+pub(crate) const ZF_PYRAMID_KILLED_ALL_TROLLS: u32 = 8;
+
+// `instance_zulfarrak.cpp:21` (`#define NPC_GAHZRILLA`).
+const ZF_NPC_GAHZRILLA: u32 = 7273;
+
+// `EncounterState::NOT_STARTED` (`ScriptedInstance.h:17`); `content.rs`
+// only defines `IN_PROGRESS`/`DONE` so far.
+pub(crate) const ZF_NOT_STARTED: u32 = 0;
+
+// `TEMPSUMMON_DEAD_DESPAWN` (default `Object::SummonCreature` summon type;
+// same kind value as `RFD_TEMPSUMMON_DEAD_DESPAWN`; kind 7 ignores the
+// despawn delay on our side, matching the fork default of 25000 ms).
+const ZF_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
+
+// `MOVE_PATHFINDING` / `MOVE_WALK_MODE` / `MOVE_RUN_MODE`
+// (`MotionMaster.h`); same bits as `motion.rs`.
+pub(crate) const ZF_MOVE_PATHFINDING: u32 = 0x001;
+pub(crate) const ZF_MOVE_WALK_MODE: u32 = 0x002;
+const ZF_MOVE_RUN_MODE: u32 = 0x004;
+
+// `pyramidSpawns` (`instance_zulfarrak.cpp:27-28`, 54 rows):
+// wave id, creature entry, x, y (z is always 8.87, o always 0.0).
+const ZF_PYRAMID_SPAWNS: [[f32; 4]; 54] = [
+    [1.0, 7789.0, 1894.64, 1206.29],
+    [1.0, 7787.0, 1890.08, 1218.68],
+    [1.0, 8876.0, 1883.76, 1222.3],
+    [1.0, 7789.0, 1874.18, 1221.24],
+    [1.0, 7787.0, 1892.28, 1225.49],
+    [1.0, 7788.0, 1889.94, 1212.21],
+    [1.0, 7787.0, 1879.02, 1223.06],
+    [1.0, 7789.0, 1874.45, 1204.44],
+    [1.0, 8876.0, 1898.23, 1217.97],
+    [1.0, 7787.0, 1882.07, 1225.7],
+    [1.0, 8877.0, 1896.46, 1205.62],
+    [1.0, 7787.0, 1886.97, 1225.86],
+    [1.0, 7787.0, 1894.72, 1221.91],
+    [1.0, 7787.0, 1883.5, 1218.25],
+    [1.0, 7787.0, 1886.93, 1221.4],
+    [1.0, 8876.0, 1889.82, 1222.51],
+    [1.0, 7788.0, 1893.07, 1215.26],
+    [1.0, 7788.0, 1878.57, 1214.16],
+    [1.0, 7788.0, 1883.74, 1212.35],
+    [1.0, 8877.0, 1877.0, 1207.27],
+    [1.0, 8877.0, 1873.63, 1204.65],
+    [1.0, 8876.0, 1877.4, 1216.41],
+    [1.0, 8877.0, 1899.63, 1202.52],
+    [2.0, 7789.0, 1902.83, 1223.41],
+    [2.0, 8876.0, 1889.82, 1222.51],
+    [2.0, 7787.0, 1883.5, 1218.25],
+    [2.0, 7788.0, 1883.74, 1212.35],
+    [2.0, 8877.0, 1877.0, 1207.27],
+    [2.0, 7787.0, 1890.08, 1218.68],
+    [2.0, 7789.0, 1894.64, 1206.29],
+    [2.0, 8876.0, 1877.4, 1216.41],
+    [2.0, 7787.0, 1892.28, 1225.49],
+    [2.0, 7788.0, 1893.07, 1215.26],
+    [2.0, 8877.0, 1896.46, 1205.62],
+    [2.0, 7789.0, 1874.45, 1204.44],
+    [2.0, 7789.0, 1874.18, 1221.24],
+    [2.0, 7787.0, 1879.02, 1223.06],
+    [2.0, 8876.0, 1898.23, 1217.97],
+    [2.0, 7787.0, 1882.07, 1225.7],
+    [2.0, 8877.0, 1873.63, 1204.65],
+    [2.0, 7787.0, 1886.97, 1225.86],
+    [2.0, 7788.0, 1878.57, 1214.16],
+    [2.0, 7787.0, 1894.72, 1221.91],
+    [2.0, 7787.0, 1886.93, 1221.4],
+    [2.0, 8876.0, 1883.76, 1222.3],
+    [2.0, 7788.0, 1889.94, 1212.21],
+    [2.0, 8877.0, 1899.63, 1202.52],
+    [3.0, 7788.0, 1878.57, 1214.16],
+    [3.0, 7787.0, 1894.72, 1221.91],
+    [3.0, 7787.0, 1886.93, 1221.4],
+    [3.0, 8876.0, 1883.76, 1222.3],
+    [3.0, 7788.0, 1889.94, 1212.21],
+    [3.0, 7275.0, 1889.23, 1207.72],
+    [3.0, 7796.0, 1879.77, 1207.96],
+];
+
+// `blackfathom_deeps.h` enums.
+const BFD_DATA_SHRINE1: u32 = 1;
+const BFD_DATA_SHRINE2: u32 = 2;
+const BFD_DATA_SHRINE3: u32 = 3;
+const BFD_DATA_SHRINE4: u32 = 4;
+const BFD_DATA_TWILIGHT_LORD_KELRIS: u32 = 5;
+const BFD_DATA_SHRINE_OF_GELIHAST: u32 = 6;
+const BFD_DATA_MAINDOOR: u32 = 8;
+pub(crate) const BFD_TYPE_KELRIS: u32 = 10;
+// `GO_FLAG_NO_INTERACT` (`GameObjectDefines.h:79`).
+pub(crate) const BFD_GO_FLAG_NO_INTERACT: u32 = 0x10;
+pub(crate) const BFD_TYPE_SHRINE: u32 = 11;
+const BFD_TYPE_AQUANIS: u32 = 12;
+const BFD_NPC_BARON_AQUANIS: u32 = 12_876;
+const BFD_NPC_AKUMAI_SERVANT: u32 = 4978;
+const BFD_NPC_AKUMAI_SNAPJAW: u32 = 4825;
+const BFD_NPC_MURKSHALLOW_SNAPCLAW: u32 = 4815;
+const BFD_NPC_MURKSHALLOW_SOFTSHELL: u32 = 4977;
+const BFD_GO_PORTAL_DOOR: u32 = 21_117;
+const BFD_GO_SHRINE_1: u32 = 21_118;
+const BFD_GO_SHRINE_2: u32 = 21_119;
+const BFD_GO_SHRINE_3: u32 = 21_120;
+const BFD_GO_SHRINE_4: u32 = 21_121;
+const BFD_ENCOUNTER_KELRIS: u32 = 0;
+const BFD_ENCOUNTER_SHRINE: u32 = 1;
+const BFD_ENCOUNTER_AQUANIS: u32 = 2;
+const BFD_MAX_ENCOUNTER: usize = 3;
+/// Hardcoded in the `.cpp`, absent from the header:
+/// Kelris entry (`OnCreatureCreate`, cpp 117).
+const BFD_NPC_TWILIGHT_LORD_KELRIS: u32 = 4832;
+/// Hardcoded in `OnObjectCreate` (cpp 137/140).
+const BFD_GO_SHRINE_OF_GELIHAST: u32 = 103_015;
+const BFD_GO_ALTAR_OF_THE_DEEPS: u32 = 103_016;
+/// `Summoned Demon` visual cast on wave spawns (cpp 293).
+const BFD_SPELL_SUMMONED_DEMON_VISUAL: u32 = 7741;
+/// `TEMPSUMMON_DEAD_DESPAWN` (`Object.h`); same kind value as
+/// `RFD_TEMPSUMMON_DEAD_DESPAWN` / `SCH_TEMPSUMMON_DEAD_DESPAWN`.
+const BFD_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
+/// `INTERACTION_DISTANCE` (`ObjectDefines.h`); same value as
+/// `WC_INTERACTION_DISTANCE` / `MAR_INTERACTION_DISTANCE`.
+const BFD_INTERACTION_DISTANCE: f32 = 5.0;
+
+/// One `Locations` row (cpp 51-54).
+#[derive(Clone, Copy, Debug)]
+struct BfdSpawnLocation {
+    x: f32,
+    y: f32,
+    z: f32,
+    o: f32,
+}
+
+/// `aSpawnLocations` (cpp 56-59).
+const BFD_SPAWN_LOCATIONS: [BfdSpawnLocation; 6] = [
+    BfdSpawnLocation {
+        x: -768.949,
+        y: -174.413,
+        z: -25.87,
+        o: 3.09,
+    },
+    BfdSpawnLocation {
+        x: -768.888,
+        y: -164.238,
+        z: -25.87,
+        o: 3.09,
+    },
+    BfdSpawnLocation {
+        x: -768.951,
+        y: -153.911,
+        z: -25.88,
+        o: 3.09,
+    },
+    BfdSpawnLocation {
+        x: -867.782,
+        y: -174.352,
+        z: -25.87,
+        o: 6.27,
+    },
+    BfdSpawnLocation {
+        x: -867.875,
+        y: -164.089,
+        z: -25.87,
+        o: 6.27,
+    },
+    BfdSpawnLocation {
+        x: -867.859,
+        y: -153.927,
+        z: -25.88,
+        o: 6.27,
+    },
+];
+
+/// One `PosCount` row (cpp 61-64).
+#[derive(Clone, Copy, Debug)]
+struct BfdPosCount {
+    count: u8,
+    summon_position: u8,
+}
+
+/// One `SummonInformation` row (cpp 66-71).
+#[derive(Clone, Copy, Debug)]
+struct BfdSummonInfo {
+    wave_index: u8,
+    npc_entry: u32,
+    slots: [BfdPosCount; 3],
+}
+
+/// `aWaveSummonInformation` (cpp 73).
+const BFD_WAVE_SUMMON_INFORMATION: [BfdSummonInfo; 7] = [
+    BfdSummonInfo {
+        wave_index: 0,
+        npc_entry: BFD_NPC_AKUMAI_SNAPJAW,
+        slots: [
+            BfdPosCount {
+                count: 1,
+                summon_position: 0,
+            },
+            BfdPosCount {
+                count: 1,
+                summon_position: 1,
+            },
+            BfdPosCount {
+                count: 1,
+                summon_position: 5,
+            },
+        ],
+    },
+    BfdSummonInfo {
+        wave_index: 0,
+        npc_entry: BFD_NPC_AKUMAI_SNAPJAW,
+        slots: [
+            BfdPosCount {
+                count: 1,
+                summon_position: 4,
+            },
+            BfdPosCount {
+                count: 0,
+                summon_position: 0,
+            },
+            BfdPosCount {
+                count: 0,
+                summon_position: 0,
+            },
+        ],
+    },
+    BfdSummonInfo {
+        wave_index: 1,
+        npc_entry: BFD_NPC_AKUMAI_SERVANT,
+        slots: [
+            BfdPosCount {
+                count: 1,
+                summon_position: 1,
+            },
+            BfdPosCount {
+                count: 1,
+                summon_position: 4,
+            },
+            BfdPosCount {
+                count: 0,
+                summon_position: 0,
+            },
+        ],
+    },
+    BfdSummonInfo {
+        wave_index: 2,
+        npc_entry: BFD_NPC_MURKSHALLOW_SNAPCLAW,
+        slots: [
+            BfdPosCount {
+                count: 1,
+                summon_position: 0,
+            },
+            BfdPosCount {
+                count: 1,
+                summon_position: 2,
+            },
+            BfdPosCount {
+                count: 0,
+                summon_position: 0,
+            },
+        ],
+    },
+    BfdSummonInfo {
+        wave_index: 2,
+        npc_entry: BFD_NPC_MURKSHALLOW_SNAPCLAW,
+        slots: [
+            BfdPosCount {
+                count: 1,
+                summon_position: 3,
+            },
+            BfdPosCount {
+                count: 1,
+                summon_position: 4,
+            },
+            BfdPosCount {
+                count: 0,
+                summon_position: 0,
+            },
+        ],
+    },
+    BfdSummonInfo {
+        wave_index: 3,
+        npc_entry: BFD_NPC_MURKSHALLOW_SOFTSHELL,
+        slots: [
+            BfdPosCount {
+                count: 2,
+                summon_position: 0,
+            },
+            BfdPosCount {
+                count: 1,
+                summon_position: 1,
+            },
+            BfdPosCount {
+                count: 1,
+                summon_position: 2,
+            },
+        ],
+    },
+    BfdSummonInfo {
+        wave_index: 3,
+        npc_entry: BFD_NPC_MURKSHALLOW_SOFTSHELL,
+        slots: [
+            BfdPosCount {
+                count: 1,
+                summon_position: 3,
+            },
+            BfdPosCount {
+                count: 1,
+                summon_position: 4,
+            },
+            BfdPosCount {
+                count: 2,
+                summon_position: 5,
+            },
+        ],
+    },
+];
+
+// `scarlet_monastery.h` encounter / data fields.
+const SM_MAX_ENCOUNTER: usize = 2;
+const SM_TYPE_MOGRAINE_AND_WHITE_EVENT: u32 = 1;
+const SM_TYPE_ASHBRINGER_EVENT: u32 = 2;
+const SM_DATA_MOGRAINE: u32 = 2;
+const SM_DATA_WHITEMANE: u32 = 3;
+const SM_DATA_DOOR_WHITEMANE: u32 = 4;
+pub(crate) const SM_DATA_VORREL: u32 = 5;
+const SM_DATA_DOOR_CHAPEL: u32 = 6;
+
+// `AshbringerEventMisc` NPC entries referenced by the instance overrides.
+const SM_NPC_SCARLET_SORCERER: u32 = 4294;
+const SM_NPC_SCARLET_MYRIDON: u32 = 4295;
+const SM_NPC_SCARLET_DEFENDER: u32 = 4298;
+const SM_NPC_SCARLET_CHAPLAIN: u32 = 4299;
+const SM_NPC_SCARLET_WIZARD: u32 = 4300;
+const SM_NPC_SCARLET_CENTURION: u32 = 4301;
+const SM_NPC_SCARLET_CHAMPION: u32 = 4302;
+const SM_NPC_SCARLET_ABBOT: u32 = 4303;
+const SM_NPC_SCARLET_MONK: u32 = 4540;
+const SM_NPC_FAIRBANKS: u32 = 4542;
+const SM_NPC_COMMANDER_MOGRAINE: u32 = 3976;
+const SM_NPC_INQUISITOR_WHITEMANE: u32 = 3977;
+const SM_NPC_HIGHLORD_MOGRAINE: u32 = 16062;
+pub(crate) const SM_NPC_VORREL_SENGUTZ: u32 = 3981;
+
+// `AshbringerEventMisc` gameobjects referenced by the instance overrides.
+const SM_GO_CHAPEL_DOOR: u32 = 104_591;
+const SM_GO_HIGH_INQUISITOR_DOOR: u32 = 104_600;
+
+// Broadcast texts referenced by the instance overrides.
+const SM_SAY_COMMANDER1: i32 = 12390;
+const SM_SAY_COMMANDER2: i32 = 12470;
+const SM_SAY_COMMANDER3: i32 = 12472;
+const SM_SAY_ASHBRINGER1: i32 = 12469;
+const SM_SAY_ASHBRINGER2: i32 = 12471;
+const SM_SAY_ASHBRINGER3: i32 = 12473;
+const SM_YELL_WHITEMANE: i32 = 2973;
+
+// Spells cast by the instance script itself.
+const SM_SPELL_FORGIVENESS: u32 = 28697;
+// `SPELL_AB_EFFECT_000` (cpp 58): the Corrupted Ashbringer proc
+// that triggers the apparition event.
+pub(crate) const SM_SPELL_AB_EFFECT: u32 = 28441;
+const SM_SPELL_MOGRAINE_COMETH_DND: u32 = 28688;
+
+// `STAGE_MOGRAINE_*` (`AshbringerEventMisc`); note `DONE` here is 4,
+// not the `EncounterState::DONE` (3) used by the Ashbringer arm.
+const SM_STAGE_MOGRAINE_NOT_STARTED: u32 = 0;
+const SM_STAGE_MOGRAINE_IN_PROGRESS: u32 = 1;
+const SM_STAGE_MOGRAINE_DIED_ONCE: u32 = 2;
+const SM_STAGE_MOGRAINE_REVIVED: u32 = 3;
+const SM_STAGE_MOGRAINE_DONE: u32 = 4;
+
+// `eEvents` (`EventMap` ids for the Ashbringer apparition).
+const SM_EVENT_KNEEL: u32 = 1;
+const SM_EVENT_TALK1: u32 = 2;
+const SM_EVENT_SUMMON: u32 = 3;
+const SM_EVENT_TALK2: u32 = 4;
+const SM_EVENT_STAND: u32 = 5;
+const SM_EVENT_TALK3: u32 = 6;
+const SM_EVENT_TALK4: u32 = 7;
+const SM_EVENT_SECOND_DOUBT: u32 = 8;
+const SM_EVENT_POINT: u32 = 9;
+const SM_EVENT_ROAR: u32 = 10;
+const SM_EVENT_TALK5: u32 = 11;
+const SM_EVENT_SPELL: u32 = 12;
+const SM_EVENT_FORGIVEN: u32 = 13;
+const SM_EVENT_DESPAWN: u32 = 14;
+
+// `MOVE_PATHFINDING` / `MOVE_RUN_MODE` (`MotionMaster.h`); same bits as
+// `motion.rs` (mirrors `ZF_MOVE_*`).
+const SM_MOVE_PATHFINDING: u32 = 0x001;
+const SM_MOVE_RUN_MODE: u32 = 0x004;
+
+// `TEMPSUMMON_TIMED_DESPAWN` (`ObjectDefines.h:63`).
+const SM_TEMPSUMMON_TIMED_DESPAWN: u32 = 3;
+
+// `EMOTE_STATE_STAND` (`SharedDefines.h:495`) for `HandleEmoteCommand`.
+const SM_EMOTE_STATE_STAND: u32 = 26;
+
+// Mechanical transcription of `instance_zulgurub.cpp` / `zulgurub.h`
+// (`eastern_kingdoms/stranglethorn_vale/zulgurub/`) for `content.rs`.
+// Shape mirrors the `ShadowfangKeepState` exemplar: module consts,
+// `ZulGurubState` + `new()` (mirrors `Initialize`, cpp 33-44), one
+// `impl Map` method per C++ override. `DONE`/`IN_PROGRESS` already
+// exist in `content.rs` and are not redefined. Accessors
+// (`zul_gurub` / `zul_gurub_mut`), `InstanceState` / `InstanceKind`
+// variants and `instance_*` dispatchers are left to the integrator.
+
+// `zulgurub.h` enums.
+const ZG_MAX_ENCOUNTER: usize = 13;
+// `EncounterState::SPECIAL` (`ScriptedInstance.h:21`); `content.rs`
+// only defines `DONE`/`IN_PROGRESS`.
+const ZG_SPECIAL: u32 = 4;
+const ZG_TYPE_HAKKAR_POWER: u32 = 0;
+pub(crate) const ZG_TYPE_ARLOKK: u32 = 1;
+pub(crate) const ZG_TYPE_JEKLIK: u32 = 2;
+pub(crate) const ZG_TYPE_VENOXIS: u32 = 3;
+pub(crate) const ZG_TYPE_MARLI: u32 = 4;
+pub(crate) const ZG_TYPE_OHGAN: u32 = 5;
+pub(crate) const ZG_TYPE_THEKAL: u32 = 6;
+const ZG_TYPE_THEKAL_DEATH_TIME: u32 = 7;
+const ZG_TYPE_THEKAL_REZ_TIME: u32 = 8;
+pub(crate) const ZG_TYPE_HAKKAR: u32 = 9;
+pub(crate) const ZG_TYPE_RANDOM_BOSS: u32 = 10;
+pub(crate) const ZG_TYPE_JINDO: u32 = 11;
+pub(crate) const ZG_TYPE_GAHZRANKA: u32 = 12;
+pub(crate) const ZG_DATA_JINDO: u32 = 13;
+const ZG_DATA_LORKHAN: u32 = 14;
+const ZG_DATA_THEKAL: u32 = 15;
+const ZG_DATA_ZATH: u32 = 16;
+const ZG_DATA_HAKKAR: u32 = 17;
+pub(crate) const ZG_DATA_GAHZRANKA: u32 = 18;
+const ZG_DATA_THEKAL_NEED_REZ: u32 = 19;
+const ZG_SPELL_THEKAL_RESURRECTION: u32 = 24_173;
+const ZG_SPELL_HAKKAR_POWER: u32 = 24_692;
+const ZG_NPC_LORKHAN: u32 = 11_347;
+const ZG_NPC_ZATH: u32 = 11_348;
+const ZG_NPC_THEKAL: u32 = 14_509;
+const ZG_NPC_JINDO: u32 = 11_380;
+const ZG_NPC_HAKKAR: u32 = 14_834;
+const ZG_NPC_VENOXIS: u32 = 14_507;
+pub(crate) const ZG_NPC_ARLOKK: u32 = 14_515;
+const ZG_NPC_MARLI: u32 = 14_510;
+const ZG_NPC_RAZZASHI_SKITTERER: u32 = 14_880;
+const ZG_NPC_RAZZASHI_VENOMBROOD: u32 = 14_532;
+const ZG_NPC_HAKARI_SHADOWCASTER: u32 = 11_338;
+const ZG_NPC_RAZZASHI_BROODWIDOW: u32 = 11_370;
+const ZG_NPC_GAHZRANKA: u32 = 15_114;
+pub(crate) const ZG_NPC_JEKLIK: u32 = 14_517;
+const ZG_NPC_NIGHTMARE_ILLUSION: u32 = 15_163;
+
+// `uldaman.h` encounters.
+pub(crate) const ULD_ULDAMAN_ENCOUNTER_IRONAYA_DOOR: u32 = 0;
+pub(crate) const ULD_ULDAMAN_ENCOUNTER_STONE_KEEPERS: u32 = 1;
+pub(crate) const ULD_ULDAMAN_ENCOUNTER_ARCHAEDAS: u32 = 2;
+const ULD_ULDAMAN_MAX_ENCOUNTER: u32 = 3;
+// `uldaman.h` data fields.
+const ULD_DATA_KEEPERS_ALTAR: u32 = 10;
+const ULD_DATA_ANCIENT_DOOR: u32 = 11;
+const ULD_DATA_ARCHAEDAS_ALTAR: u32 = 12;
+// `uldaman.h` gameobjects.
+const ULD_GO_ALTAR_ARCHAEDAS: u32 = 133_234;
+const ULD_GO_ALTAR_KEEPERS: u32 = 130_511;
+const ULD_GO_IRONAYA_SEAL_DOOR: u32 = 124_372;
+const ULD_GO_ARCHAEDAS_TEMPLE_DOOR: u32 = 141_869;
+const ULD_GO_ALTAR_OF_THE_KEEPER_TEMPLE_DOOR: u32 = 124_367;
+const ULD_GO_ANCIENT_VAULT_DOOR: u32 = 124_369;
+const ULD_GO_KEYSTONE: u32 = 124_371;
+// `uldaman.h` creatures.
+const ULD_NPC_ARCHAEDAS: u32 = 2748;
+const ULD_NPC_STONE_KEEPER: u32 = 4857;
+const ULD_NPC_EARTHEN_HALLSHAPER: u32 = 7077;
+const ULD_NPC_EARTHEN_GUARDIAN: u32 = 7076;
+const ULD_NPC_IRONAYA: u32 = 7228;
+pub(crate) const ULD_NPC_EARTHEN_CUSTODIAN: u32 = 7309;
+pub(crate) const ULD_NPC_VAULT_WARDER: u32 = 10_120;
+// `uldaman.h` spells used by the instance script.
+pub(crate) const ULD_SPELL_STONED: u32 = 10_255;
+pub(crate) const ULD_SPELL_AWAKEN_EARTHEN_DWARF: u32 = 10_259;
+pub(crate) const ULD_SPELL_ARCHAEDAS_AWAKEN: u32 = 10_347;
+// `EncounterState` values with no `content.rs` home yet
+// (`IN_PROGRESS`/`DONE` already exist there).
+pub(crate) const ULD_NOT_STARTED: u32 = 0;
+pub(crate) const ULD_FAIL: u32 = 2;
+// `GO_FLAG_NO_INTERACT` / `GO_FLAG_INTERACT_COND`
+// (`GameObjectDefines.h`); same set/clear-through-`GAMEOBJECT_FLAGS`
+// pattern as `RFD_GO_FLAG_NO_INTERACT`.
+const ULD_GO_FLAG_NO_INTERACT: u32 = 0x10;
+pub(crate) const ULD_GO_FLAG_INTERACT_COND: u32 = 0x04;
+// `UNIT_FLAG_IMMUNE_TO_PLAYER` / `UNIT_FLAG_IMMUNE_TO_NPC` /
+// `UNIT_FLAG_NOT_SELECTABLE` (`UnitDefines.h`); read-modify-write
+// through `UNIT_FIELD_FLAGS` (no flag helper on `Map`).
+pub(crate) const ULD_UNIT_FLAG_IMMUNE_TO_PLAYER: u32 = 0x100;
+pub(crate) const ULD_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x200;
+pub(crate) const ULD_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
+/// Frozen-stone bitmask used by `SetFrozenState` / `RespawnMinion` checks.
+pub(crate) const ULD_UNIT_FLAG_FROZEN: u32 =
+    ULD_UNIT_FLAG_IMMUNE_TO_PLAYER | ULD_UNIT_FLAG_IMMUNE_TO_NPC | ULD_UNIT_FLAG_NOT_SELECTABLE;
+
+// `sunken_temple.h` TYPE_ fields. Obsolete ACID-handled types 1-3
+// (`TYPE_ATALARION_OBSOLET`, `TYPE_PROTECTORS_OBS`, `TYPE_JAMMALAN_OBS`)
+// are never referenced by the script and are dropped.
+const ST_TYPE_SECRET_CIRCLE: u32 = 4;
+const ST_TYPE_PROTECTORS: u32 = 5;
+const ST_TYPE_JAMMALAN: u32 = 6;
+const ST_TYPE_MALFURION: u32 = 7;
+const ST_TYPE_AVATAR: u32 = 8;
+const ST_TYPE_ERANIKUS: u32 = 9;
+const ST_TYPE_ETERNAL_FLAME: u32 = 10;
+// `sunken_temple.h` encounter size.
+const ST_MAX_ENCOUNTER: usize = 6;
+// `sunken_temple.h` statue count.
+const ST_MAX_STATUES: u32 = 6;
+// `sunken_temple.h` NPC entries.
+const ST_NPC_ATALARION: u32 = 8580;
+const ST_NPC_DREAMSCYTH: u32 = 5721;
+const ST_NPC_WEAVER: u32 = 5720;
+const ST_NPC_JAMMALAN: u32 = 5710;
+const ST_NPC_AVATAR_OF_HAKKAR: u32 = 8443;
+const ST_NPC_SHADE_OF_ERANIKUS: u32 = 5709;
+const ST_NPC_ZOLO: u32 = 5712;
+const ST_NPC_GASHER: u32 = 5713;
+const ST_NPC_LORO: u32 = 5714;
+const ST_NPC_HUKKU: u32 = 5715;
+const ST_NPC_ZULLOR: u32 = 5716;
+const ST_NPC_MIJAN: u32 = 5717;
+const ST_NPC_SHADE_OF_HAKKAR: u32 = 8440;
+// Jammalain-hall wave mobs (cpp 432-434, inline literals there).
+const ST_NPC_MUMMIFIED_ATALAI: u32 = 5263;
+const ST_NPC_ATALAI_DEATHWALKER: u32 = 5271;
+const ST_NPC_ATALAI_HIGH_PRIEST: u32 = 5273;
+// Eranikus-hall wave mobs (cpp 471-474, inline literals there).
+const ST_NPC_NIGHTMARE_SCALEBANE: u32 = 5277;
+const ST_NPC_NIGHTMARE_WYRMKIN: u32 = 5280;
+const ST_NPC_NIGHTMARE_WHELP: u32 = 8319;
+const ST_NPC_NIGHTMARE_WANDERER: u32 = 5283;
+// `sunken_temple.h` GO entries.
+const ST_GO_IDOL_OF_HAKKAR: u32 = 148_838;
+const ST_GO_ATALAI_STATUE_1: u32 = 148_830;
+const ST_GO_ATALAI_STATUE_2: u32 = 148_831;
+const ST_GO_ATALAI_STATUE_3: u32 = 148_832;
+const ST_GO_ATALAI_STATUE_4: u32 = 148_833;
+const ST_GO_ATALAI_STATUE_5: u32 = 148_834;
+const ST_GO_ATALAI_STATUE_6: u32 = 148_835;
+const ST_GO_ATALAI_LIGHT: u32 = 148_883;
+const ST_GO_ATALAI_LIGHT_BIG: u32 = 148_937;
+const ST_GO_ATALAI_TRAP_1: u32 = 177_484;
+const ST_GO_ATALAI_TRAP_2: u32 = 177_485;
+const ST_GO_ATALAI_TRAP_3: u32 = 148_837;
+const ST_GO_JAMMALAN_BARRIER: u32 = 149_431;
+// `sunken_temple.h` script texts.
+const ST_SAY_JAMMALAN_INTRO: i32 = 4490;
+const ST_SAY_DREAMSCYTHE_INTRO: i32 = 4364;
+const ST_SAY_DREAMSCYTHE_AGGRO: i32 = 6220;
+const ST_SAY_ATALALARION_AGGRO: i32 = 6216;
+const ST_SAY_ATALALARION_SPAWN: i32 = 4485;
+// `EncounterState` (`ScriptedInstance.h`) values with no `content.rs`
+// home yet (`IN_PROGRESS`/`DONE` already exist there).
+const ST_NOT_STARTED: u32 = 0;
+const ST_SPECIAL: u32 = 4;
+/// `GO_FLAG_NO_INTERACT` (`GameObjectDefines.h:79`); same set/clear-
+/// through-`GAMEOBJECT_FLAGS` pattern as `RFD_GO_FLAG_NO_INTERACT`.
+const ST_GO_FLAG_NO_INTERACT: u32 = 0x10;
+/// `UNIT_FLAG_SPAWNING` (`UnitDefines.h:542`).
+const ST_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
+/// `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`).
+const ST_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+/// `UNIT_FLAG_NOT_SELECTABLE` (`UnitDefines.h:566`).
+pub(crate) const ST_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
+/// `UNIT_STAND_STATE_SLEEP` (`UnitDefines.h:105`); `STAND` reuses the
+/// existing `STAND_STATE_STAND` in `content.rs`.
+const ST_STAND_STATE_SLEEP: u8 = 3;
+/// `INTERACTION_DISTANCE` (`ObjectDefines.h`); same value as
+/// `WC_INTERACTION_DISTANCE` / `MAR_INTERACTION_DISTANCE`.
+const ST_INTERACTION_DISTANCE: f32 = 5.0;
+/// Required statue activation order (cpp 31-38, `m_atalaiStatueEntries`).
+const ST_ATALAI_STATUE_ORDER: [u32; 6] = [
+    ST_GO_ATALAI_STATUE_1,
+    ST_GO_ATALAI_STATUE_2,
+    ST_GO_ATALAI_STATUE_3,
+    ST_GO_ATALAI_STATUE_4,
+    ST_GO_ATALAI_STATUE_5,
+    ST_GO_ATALAI_STATUE_6,
+];
+
+// `ruins_of_ahnqiraj.h` (`kalimdor/silithus/ruins_of_ahnqiraj/`) for
+// `RuinsOfAhnqirajState` + `new()` (mirrors `Initialize`, cpp 32-58),
+// one `impl Map` method per C++ override. `DONE`/`IN_PROGRESS` already
+// exist in `content.rs` and are not redefined. Accessors
+// (`ruins_of_ahnqiraj` / `ruins_of_ahnqiraj_mut`), `InstanceState` /
+// `InstanceKind` variants and `instance_*` dispatchers are left to the
+
+// `ruins_of_ahnqiraj.h` enums.
+const AQ20_MAX_ENCOUNTER: usize = 7;
+pub(crate) const AQ20_TYPE_KURINNAXX: u32 = 0;
+const AQ20_TYPE_GENERAL_ANDOROV: u32 = 1;
+const AQ20_TYPE_RAJAXX: u32 = 2;
+pub(crate) const AQ20_TYPE_BURU: u32 = 3;
+pub(crate) const AQ20_TYPE_MOAM: u32 = 4;
+pub(crate) const AQ20_TYPE_AYAMISS: u32 = 5;
+pub(crate) const AQ20_TYPE_OSSIRIAN: u32 = 6;
+pub(crate) const AQ20_TYPE_QIRAJI_GLADIATOR: u32 = 8;
+const AQ20_DATA_KURINNAXX: u32 = 0;
+const AQ20_DATA_RAJAXX: u32 = 1;
+pub(crate) const AQ20_DATA_BURU: u32 = 2;
+const AQ20_DATA_AYAMISS: u32 = 3;
+const AQ20_DATA_MOAM: u32 = 4;
+const AQ20_DATA_OSSIRIAN: u32 = 5;
+const AQ20_DATA_ANDOROV: u32 = 6;
+const AQ20_DATA_QEEZ: u32 = 7;
+const AQ20_DATA_TUUBID: u32 = 8;
+const AQ20_DATA_DRENN: u32 = 9;
+const AQ20_DATA_XURREM: u32 = 10;
+const AQ20_DATA_YEGGETH: u32 = 11;
+const AQ20_DATA_PAKKON: u32 = 12;
+const AQ20_DATA_ZERRAN: u32 = 13;
+const AQ20_DATA_YEGGETH_SHIELD: u32 = 16;
+const AQ20_NPC_MOAM: u32 = 15_340;
+/// `OBJ_LARGE_OBSIDIAN_CHUNK` 181069 / `OBJ_SMALL_OBSIDIAN_CHUNK`
+/// 181068 (header lines 50-51): `JustDied` obsidian summons.
+pub(crate) const AQ20_GO_LARGE_OBSIDIAN_CHUNK: u32 = 181_069;
+pub(crate) const AQ20_GO_SMALL_OBSIDIAN_CHUNK: u32 = 181_068;
+const AQ20_NPC_AYAMISS: u32 = 15_369;
+pub(crate) const AQ20_NPC_OSSIRIAN: u32 = 15_339;
+const AQ20_NPC_BURU: u32 = 15_370;
+const AQ20_NPC_RAJAXX: u32 = 15_341;
+const AQ20_NPC_SWARMGUARD_NEEDLER: u32 = 15_344;
+const AQ20_NPC_KURINNAXX: u32 = 15_348;
+const AQ20_NPC_COLONEL_ZERRAN: u32 = 15_385;
+const AQ20_NPC_MAJOR_YEGGETH: u32 = 15_386;
+const AQ20_NPC_QIRAJI_WARRIOR: u32 = 15_387;
+const AQ20_NPC_MAJOR_PAKKON: u32 = 15_388;
+const AQ20_NPC_CAPTAIN_DRENN: u32 = 15_389;
+const AQ20_NPC_CAPTAIN_XURREM: u32 = 15_390;
+pub(crate) const AQ20_NPC_CAPTAIN_TUUBID: u32 = 15_392;
+const AQ20_NPC_CAPTAIN_QEEZ: u32 = 15_391;
+const AQ20_NPC_KALDOREI_ELITE: u32 = 15_473;
+const AQ20_NPC_GENERAL_ANDOROV: u32 = 15_471;
+// `ANDOROV_START_SCRIPT` (`ruins_of_ahnqiraj.h:84`).
+const AQ20_ANDOROV_START_SCRIPT: u32 = 154_710;
+// `AQ_RESPAWN_FOUR_DAYS` (header line 190, non-`DEBUG_MODE`).
+pub(crate) const AQ20_RESPAWN_FOUR_DAYS: u32 = 345_600;
+// `EncounterState` (`ScriptedInstance.h`) values with no `content.rs`
+// home yet (`IN_PROGRESS`/`DONE` already exist there).
+pub(crate) const AQ20_NOT_STARTED: u32 = 0;
+pub(crate) const AQ20_FAIL: u32 = 2;
+const AQ20_SPECIAL: u32 = 4;
+// `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`); set/clear goes
+// through `UNIT_FIELD_FLAGS` with the existing field helpers (no flag
+// helper on `Map`), same pattern as `ULD_UNIT_FLAG_IMMUNE_TO_NPC`.
+const AQ20_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x200;
+// `UNIT_NPC_FLAG_GOSSIP` / `UNIT_NPC_FLAG_VENDOR`
+// (`UnitDefines.h:653/655`); same read-modify-write pattern through
+// `UNIT_NPC_FLAGS`.
+const AQ20_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
+const AQ20_UNIT_NPC_FLAG_VENDOR: u32 = 0x04;
+
+// `molten_core.h` encounter types.
+pub(crate) const MC_TYPE_SULFURON: u32 = 0;
+pub(crate) const MC_TYPE_GEDDON: u32 = 1;
+pub(crate) const MC_TYPE_SHAZZRAH: u32 = 2;
+pub(crate) const MC_TYPE_GOLEMAGG: u32 = 3;
+pub(crate) const MC_TYPE_GARR: u32 = 4;
+pub(crate) const MC_TYPE_MAGMADAR: u32 = 5;
+pub(crate) const MC_TYPE_GEHENNAS: u32 = 6;
+pub(crate) const MC_TYPE_LUCIFRON: u32 = 7;
+pub(crate) const MC_TYPE_MAJORDOMO: u32 = 8;
+pub(crate) const MC_TYPE_RAGNAROS: u32 = 9;
+// `molten_core.h`: `INSTANCE_MC_MAX_ENCOUNTER`.
+const MC_INSTANCE_MC_MAX_ENCOUNTER: usize = 10;
+// `molten_core.h` data fields (`DATA_BOSSES_DEAD_CHECK` is commented
+// out in the header; no const emitted).
+const MC_DATA_SULFURON: u32 = 11;
+pub(crate) const MC_DATA_GOLEMAGG: u32 = 12;
+pub(crate) const MC_DATA_GARR: u32 = 13;
+const MC_DATA_MAJORDOMO: u32 = 14;
+pub(crate) const MC_DATA_RUNE_ACTIVE_0: u32 = 16;
+pub(crate) const MC_DATA_RUNE_ACTIVE_1: u32 = 17;
+pub(crate) const MC_DATA_RUNE_ACTIVE_2: u32 = 18;
+pub(crate) const MC_DATA_RUNE_ACTIVE_3: u32 = 19;
+pub(crate) const MC_DATA_RUNE_ACTIVE_4: u32 = 20;
+pub(crate) const MC_DATA_RUNE_ACTIVE_5: u32 = 21;
+pub(crate) const MC_DATA_RUNE_ACTIVE_6: u32 = 22;
+pub(crate) const MC_DATA_DOMO_SPAWNED: u32 = 23;
+// `go_rune_MC` (instance cpp): Majordomo text,
+// summon kinds, crash-recovery field writes.
+pub(crate) const MC_SAY_RUNES_DESTROYED: i32 = 7_566;
+pub(crate) const MC_TEMPSUMMON_MANUAL_DESPAWN: u32 = 8;
+pub(crate) const MC_TEMPSUMMON_TIMED_DESPAWN: u32 = 3;
+// `UNIT_FLAG_PET_RENAME | UNIT_FLAG_IMMUNE_TO_PLAYER
+// | UNIT_FLAG_IN_COMBAT` (`UnitDefines.h`).
+pub(crate) const MC_DOMO_RECOVERY_FLAGS: u32 = 0x10 | 0x100 | 0x0008_0000;
+// `UNIT_NPC_FLAG_GOSSIP`.
+pub(crate) const MC_UNIT_NPC_FLAG_GOSSIP: u32 = 0x1;
+// `molten_core.h` creatures referenced by the instance overrides.
+// (Dropped header NPCs, whose create arms only store a never-read
+// GUID: LUCIFRON 12118, MAGMADAR 11982, GEHENNAS 12259, GEDDON
+// 12056, SHAZZRAH 12264, RAGNAROS 11502; see unresolved.)
+const MC_NPC_SULFURON: u32 = 12_098;
+const MC_NPC_GOLEMAGG: u32 = 11_988;
+const MC_NPC_GARR: u32 = 12_057;
+pub(crate) const MC_NPC_MAJORDOMO: u32 = 12_018;
+const MC_NPC_FLAMEWAKER: u32 = 11_661;
+const MC_NPC_FLAMEWAKER_PRIEST: u32 = 11_662;
+const MC_NPC_FLAMEWAKER_PROTECTOR: u32 = 12_119;
+pub(crate) const MC_NPC_FLAMEWAKER_HEALER: u32 = 11_663;
+pub(crate) const MC_NPC_FLAMEWAKER_ELITE: u32 = 11_664;
+pub(crate) const MC_NPC_CORE_HOUND: u32 = 11_671;
+const MC_NPC_ANCIENT_CORE_HOUND: u32 = 11_673;
+pub(crate) const MC_NPC_CORE_RAGER: u32 = 11_672;
+pub(crate) const MC_NPC_FIRESWORN: u32 = 12_099;
+const MC_NPC_LAVA_SURGER: u32 = 12_101;
+const MC_NPC_LAVA_SPAWN: u32 = 12_265;
+// `molten_core.h` gameobjects referenced by the instance overrides.
+const MC_RUNE_SULFURON: u32 = 176_951;
+const MC_RUNE_GEDDON: u32 = 176_952;
+const MC_RUNE_SHAZZRAH: u32 = 176_953;
+const MC_RUNE_GOLEMAGG: u32 = 176_954;
+const MC_RUNE_GARR: u32 = 176_955;
+const MC_RUNE_MAGMADAR: u32 = 176_956;
+const MC_RUNE_GEHENNAS: u32 = 176_957;
+const MC_RUNE_MAJORDOMO: u32 = 179_703;
+const MC_GO_HOT_COALS: u32 = 177_000;
+// Rune fire-anim gameobjects, hardcoded in `Update` (cpp 629-663),
+// indexed by rune slot (SULFURON..GEHENNAS).
+const MC_GO_RUNE_FIRE_ANIM: [u32; 7] = [
+    178_187, 178_188, 178_189, 178_190, 178_191, 178_192, 178_193,
+];
+// `molten_core.h`: `MAX_LAVA_SPAWNS`.
+const MC_MAX_LAVA_SPAWNS: usize = 18;
+// `EncounterState` values with no `content.rs` home yet
+// (`IN_PROGRESS`/`DONE` already exist there).
+pub(crate) const MC_NOT_STARTED: u32 = 0;
+const MC_SPECIAL: u32 = 4;
+// `GO_FLAG_IN_USE` (`GameObjectDefines.h:75`); set through
+// `GAMEOBJECT_FLAGS` (no flag helper on `Map`).
+pub(crate) const MC_GO_FLAG_IN_USE: u32 = 0x01;
+
+// `blackrock_spire.cpp` `instance_blackrock_spire` class only). Shape mirrors
+// the `ShadowfangKeepState` exemplar: module consts, `BlackrockSpireState` +
+// `new()` (mirrors `Initialize`, cpp 130-137), one `impl Map` method per C++
+// override. `DONE`/`IN_PROGRESS`/`GO_STATE_ACTIVE`/`GO_STATE_READY` already
+// exist in `content.rs` and are not redefined. Accessors
+// (`blackrock_spire` / `blackrock_spire_mut`), `InstanceState` /
+// `InstanceKind` variants and `instance_*` dispatchers are left to the
+// `InstanceKind::BlackrockSpire`.
+
+// `blackrock_spire.h` TYPE_ fields.
+pub(crate) const BRS_TYPE_ROOM_EVENT: u32 = 0;
+const BRS_TYPE_EMBERSEER: u32 = 1;
+const BRS_TYPE_FLAMEWREATH: u32 = 2; // Only summon once per instance
+const BRS_TYPE_STADIUM: u32 = 3;
+const BRS_TYPE_VALTHALAK: u32 = 4; // Only summon once per instance
+const BRS_TYPE_EVENT_DOOR_UBRS: u32 = 5; // UBRS door event
+const BRS_TYPE_SOLAKAR: u32 = 6; // Rookery event
+const BRS_TYPE_DRAKKISATH: u32 = 7;
+const BRS_MAX_ENCOUNTER: usize = 8;
+const BRS_MAX_ROOMS: usize = 7;
+const BRS_MAX_STADIUM_WAVES: u32 = 7;
+// `EncounterState` values with no `content.rs` home yet
+// (`IN_PROGRESS`/`DONE` already exist there).
+const BRS_NOT_STARTED: u32 = 0;
+const BRS_FAIL: u32 = 2;
+// `blackrock_spire.h` NPC entries. `NPC_BANNOK_GRIMAXE` (9596) and
+// `NPC_BLACKHAND_INCANCERATOR` (10316) are dropped: the former is only an
+// `UpdateEntry` target (no helper, see unresolved) and the latter only feeds
+// `GetIncanceratorGUIDList`, which has no `Map` dispatcher and no callers.
+const BRS_NPC_SCARSHIELD_INFILTRATOR: u32 = 10_299;
+const BRS_NPC_BLACKHAND_SUMMONER: u32 = 9818;
+const BRS_NPC_BLACKHAND_VETERAN: u32 = 9819;
+const BRS_NPC_BLACKHAND_ELITE: u32 = 10_317;
+const BRS_NPC_LORD_VICTOR_NEFARIUS: u32 = 10_162;
+const BRS_NPC_REND_BLACKHAND: u32 = 10_429;
+const BRS_NPC_GYTH: u32 = 10_339;
+const BRS_NPC_SOLAKAR: u32 = 10_264;
+const BRS_NPC_ROOKERY_GUARDIAN: u32 = 10_258;
+const BRS_NPC_ROOKERY_HATCHER: u32 = 10_683;
+const BRS_NPC_DRAKKISATH: u32 = 10_363;
+const BRS_NPC_THE_BEAST: u32 = 10_430;
+const BRS_NPC_CHROMATIC_WHELP: u32 = 10_442; // Gyth arena event
+const BRS_NPC_CHROMATIC_DRAGON: u32 = 10_447;
+const BRS_NPC_BLACKHAND_HANDLER: u32 = 10_742;
+const BRS_NPC_FIREBRAND_GRUNT: u32 = 9259;
+// `blackrock_spire.h` gameobjects. `GO_DOORS` (175_705) is dropped: the fork
+// only stores it (cpp 152-153) and the header leaves it to a boss script
+// that does not exist in this fork. `GO_FATHER_FLAME` (175_245) is dropped:
+// the fork stores it (cpp 206) but only reads it in commented-out code.
+// `GO_ROOKERY_EGG` (175_124) is dropped with its list (see below).
+const BRS_GO_EMBERSEER_IN: u32 = 175_244;
+const BRS_GO_EMBERSEER_OUT: u32 = 175_153;
+const BRS_GO_GYTH_ENTRY_DOOR: u32 = 164_726;
+const BRS_GO_GYTH_COMBAT_DOOR: u32 = 175_185;
+const BRS_GO_GYTH_EXIT_DOOR: u32 = 175_186;
+const BRS_GO_DRAKKISATH_DOOR1: u32 = 175_946;
+const BRS_GO_DRAKKISATH_DOOR2: u32 = 175_947;
+const BRS_GO_BLACKROCK_ALTAR: u32 = 175_706;
+const BRS_GO_ROOM_7_RUNE: u32 = 175_194;
+const BRS_GO_ROOM_3_RUNE: u32 = 175_195;
+const BRS_GO_ROOM_6_RUNE: u32 = 175_196;
+const BRS_GO_ROOM_1_RUNE: u32 = 175_197;
+const BRS_GO_ROOM_5_RUNE: u32 = 175_198;
+const BRS_GO_ROOM_2_RUNE: u32 = 175_199;
+const BRS_GO_ROOM_4_RUNE: u32 = 175_200;
+const BRS_GO_DOOR_URBS: u32 = 164_725;
+const BRS_GO_BRAZIER01: u32 = 175_528;
+const BRS_GO_BRAZIER02: u32 = 175_529;
+const BRS_GO_BRAZIER03: u32 = 175_530;
+const BRS_GO_BRAZIER04: u32 = 175_531;
+const BRS_GO_BRAZIER05: u32 = 175_532;
+const BRS_GO_BRAZIER06: u32 = 175_533;
+// `TEMPSUMMON_DEAD_DESPAWN` (`Object.h`); same kind value as
+// `RFD_TEMPSUMMON_DEAD_DESPAWN` / `SCH_TEMPSUMMON_DEAD_DESPAWN` /
+// `ZF_TEMPSUMMON_DEAD_DESPAWN`.
+pub(crate) const BRS_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
+// Script texts referenced by transcribed arms (cpp 37-58). Dropped:
+// `SAY_NEFARIUS_INTRO_1` (5635), `SAY_NEFARIUS_INTRO_2` (5640),
+// `SAY_NEFARIUS_LOSE1` (5709), `SAY_REND_ATTACK` (5722) — all are only
+// `StartNextDialogueText` arguments (no dialogue helper on `Map`).
+const BRS_SAY_NEFARIUS_WARCHIEF: i32 = 5720;
+const BRS_SAY_NEFARIUS_PACING: i32 = 5721;
+const BRS_SAY_NEFARIUS_VICTORY: i32 = 5824;
+const BRS_SAY_NEFARIUS_TAUNT1: i32 = 5665;
+const BRS_SAY_NEFARIUS_TAUNT2: i32 = 5671;
+const BRS_SAY_NEFARIUS_TAUNT3: i32 = 5666;
+const BRS_SAY_NEFARIUS_TAUNT4: i32 = 5667;
+const BRS_SAY_NEFARIUS_TAUNT5: i32 = 5668;
+const BRS_SAY_NEFARIUS_TAUNT6: i32 = 5669;
+const BRS_SAY_NEFARIUS_TAUNT7: i32 = 5664;
+const BRS_SAY_NEFARIUS_TAUNT8: i32 = 5719;
+const BRS_SAY_REND_TAUNT1: i32 = 5672;
+const BRS_SAY_REND_TAUNT2: i32 = 5678;
+const BRS_SAY_REND_TAUNT3: i32 = 5673;
+const BRS_SAY_REND_TAUNT4: i32 = 5674;
+// Local cpp enum (cpp 594-597).
+const BRS_SAY_ROOKERY_EVENT_START: i32 = 5538;
+// Stadium spectator entries (cpp 76 `aStadiumSpectators`).
+const BRS_SPECTATOR_ENTRIES: [u32; 12] = [
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_ELITE,
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_ELITE,
+    BRS_NPC_BLACKHAND_VETERAN,
+    BRS_NPC_BLACKHAND_VETERAN,
+];
+// Stadium spectator spawn positions (cpp 78-80, x/y/z/o).
+#[allow(clippy::approx_constant)] // fork spawn-table literals
+const BRS_SPECTATOR_SPAWNS: [[f32; 4]; 12] = [
+    [163.320_9, -340.981_8, 111.021_6, 4.818_223],
+    [164.247_1, -339.031_3, 111.036_8, 1.413_717],
+    [161.124, -339.517_8, 111.038_1, 3.001_966],
+    [162.504_5, -337.810_1, 111.036_7, 4.136_43],
+    [160.989_6, -337.771_5, 111.036_8, 1.117_011],
+    [161.834_7, -335.792_3, 111.035_2, 2.286_381],
+    [113.972_6, -366.080_5, 116.919_5, 6.252_025],
+    [112.724_5, -368.963_5, 116.930_7, 4.677_482],
+    [110.575_7, -368.212_3, 116.927_8, 4.310_963],
+    [109.334_3, -366.478_5, 116.926_1, 2.740_167],
+    [110.133_1, -363.982_4, 116.927_2, 0.523_598_8],
+    [111.997_1, -363.094_8, 116.929, 5.951_573],
+];
+// Stadium spectator target positions (cpp 82-84, x/y/z/o).
+const BRS_SPECTATOR_TARGETS: [[f32; 4]; 12] = [
+    [160.619, -395.826, 121.975_2, -1.502_597],
+    [162.142_8, -395.117_5, 121.975_1, -1.677_53],
+    [158.682_2, -395.709_7, 121.975_3, -1.787_977],
+    [164.384, -395.378_7, 121.975_1, -1.502_597],
+    [156.966_9, -395.218_8, 121.975_2, -1.678_662],
+    [166.251_5, -395.036_6, 121.975, -1.791_467],
+    [143.814, -396.709_2, 121.975_3, -1.401_36],
+    [145.389_3, -396.195_9, 121.975_2, -1.419_479],
+    [142.159_8, -396.028_4, 121.975_2, -1.661_444],
+    [147.727_4, -396.304_2, 121.975_3, -1.401_36],
+    [139.944_6, -396.727_7, 121.975_3, -1.428_414],
+    [149.375_4, -395.749_7, 121.975_3, -1.714_769],
+];
+// Stadium positions (cpp 86-94, x/y/z/o): 0 dragons, 1 Gyth, 2 center,
+// 3 Nefarius summon, 4 Rend summon, 5 Nefarius move, 6 Rend move.
+#[allow(clippy::approx_constant)] // fork spawn-table literals
+const BRS_STADIUM_LOCS: [[f32; 4]; 7] = [
+    [210.00, -420.30, 110.94, 3.14],
+    [211.762, -397.58, 111.18, 4.74],
+    [163.62, -420.33, 110.47, 0.0],
+    [164.63, -444.04, 121.97, 3.22],
+    [161.01, -443.73, 121.97, 6.26],
+    [164.64, -443.30, 121.97, 1.61],
+    [165.74, -466.46, 116.80, 0.0],
+];
+// Stadium wave composition (cpp 97-99 `aStadiumEventNpcs`).
+const BRS_STADIUM_EVENT_NPCS: [[u32; 5]; 7] = [
+    [
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_DRAGON,
+        0,
+    ],
+    [
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_DRAGON,
+        0,
+    ],
+    [
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_DRAGON,
+        BRS_NPC_BLACKHAND_HANDLER,
+        0,
+    ],
+    [
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_DRAGON,
+        BRS_NPC_BLACKHAND_HANDLER,
+        0,
+    ],
+    [
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_DRAGON,
+        BRS_NPC_BLACKHAND_HANDLER,
+    ],
+    [
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_DRAGON,
+        BRS_NPC_CHROMATIC_DRAGON,
+        BRS_NPC_BLACKHAND_HANDLER,
+    ],
+    [
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_WHELP,
+        BRS_NPC_CHROMATIC_DRAGON,
+        BRS_NPC_CHROMATIC_DRAGON,
+        BRS_NPC_BLACKHAND_HANDLER,
+    ],
+];
+
+// (`temple_of_ahnqiraj.h`) for the vmangos-rs migration.
+// `vmangos-rs/crates/mangos-map/src/content.rs`:
+// module consts, `TempleOfAhnqirajState` + `new()`
+// (mirroring `Initialize()`), and ONE `impl Map` block
+// with `aq40_*` methods. NOT included here (integrator
+// variant + `for_script("instance_temple_of_ahnqiraj")`
+// arm, the `temple_of_ahnqiraj()` /
+// `temple_of_ahnqiraj_mut()` accessors, or dispatcher
+// `GO_STATE_READY`, and `STAND_STATE_STAND` already live
+// in `content.rs` and are reused, not redefined.
+
+// `temple_of_ahnqiraj.h` encounter fields.
+pub(crate) const AQ40_TYPE_SKERAM: u32 = 0;
+pub(crate) const AQ40_TYPE_SARTURA: u32 = 1;
+pub(crate) const AQ40_TYPE_FANKRISS: u32 = 2;
+pub(crate) const AQ40_TYPE_HUHURAN: u32 = 3;
+pub(crate) const AQ40_TYPE_TWINS: u32 = 4;
+pub(crate) const AQ40_TYPE_CTHUN: u32 = 5;
+pub(crate) const AQ40_TYPE_BUG_TRIO: u32 = 6;
+pub(crate) const AQ40_TYPE_VISCIDUS: u32 = 7;
+pub(crate) const AQ40_TYPE_OURO: u32 = 8;
+const AQ40_MAX_ENCOUNTER: usize = 10;
+// `EncounterState` values with no `content.rs` home yet
+// (`IN_PROGRESS` / `DONE` already exist there).
+pub(crate) const AQ40_NOT_STARTED: u32 = 0;
+pub(crate) const AQ40_FAIL: u32 = 2;
+pub(crate) const AQ40_SPECIAL: u32 = 4;
+
+// Creature entries referenced by the transcribed methods
+// (`OnCreatureCreate` storage arms for twin/eye/portal/
+// yauj/vem/kri bosses are dropped: bosses re-resolve via
+// `find_creature_by_entry`, Deadmines precedent).
+const AQ40_NPC_ANUBISATH_SENTINEL: u32 = 15_264;
+const AQ40_NPC_OBSIDIAN_ERADICATOR: u32 = 15_262;
+const AQ40_NPC_QIRAJI_BRAINWASHER: u32 = 15_247;
+const AQ40_NPC_VEKNISS_GUARDIAN: u32 = 15_233;
+const AQ40_NPC_VEKNISS_WARRIOR: u32 = 15_230;
+const AQ40_NPC_SARTURA_S_ROYAL_GUARD: u32 = 15_984;
+const AQ40_NPC_VEKNISS_DRONE: u32 = 15_300;
+const AQ40_NPC_VEKNISS_SOLDIER: u32 = 15_229;
+const AQ40_NPC_VEKNISS_HIVE_CRAWLER: u32 = 15_240;
+const AQ40_NPC_VEKNISS_WASP: u32 = 15_236;
+const AQ40_NPC_QIRAJI_LASHER: u32 = 15_249;
+const AQ40_NPC_VEKNISS_STINGER: u32 = 15_235;
+const AQ40_NPC_ANUBISATH_DEFENDER: u32 = 15_277;
+const AQ40_NPC_QIRAJI_SCARAB: u32 = 15_316;
+const AQ40_NPC_QIRAJI_SCORPION: u32 = 15_317;
+pub(crate) const AQ40_NPC_OURO_SCARAB: u32 = 15_718;
+const AQ40_NPC_QIRAJI_MINDSLAYER: u32 = 15_246;
+const AQ40_NPC_QIRAJI_SLAYER: u32 = 15_250;
+const AQ40_NPC_QIRAJI_CHAMPION: u32 = 15_252;
+const AQ40_NPC_ANUBISATH_WARDER: u32 = 15_311;
+const AQ40_NPC_OBSIDIAN_NULLIFIER: u32 = 15_312;
+const AQ40_NPC_MASTERS_EYE: u32 = 15_963;
+const AQ40_NPC_CAELESTRASZ: u32 = 15_379;
+const AQ40_NPC_BATTLEGUARD_SARTURA: u32 = 15_116;
+pub(crate) const AQ40_NPC_OURO_SPAWNER: u32 = 15_957;
+pub(crate) const AQ40_NPC_CTHUN: u32 = 15_727;
+
+// Gameobject entries read by the transcribed methods.
+pub(crate) const AQ40_GO_SKERAM_GATE: u32 = 180_636;
+pub(crate) const AQ40_GO_TWINS_ENTER_DOOR: u32 = 180_634;
+pub(crate) const AQ40_GO_TWINS_EXIT_DOOR: u32 = 180_635;
+const AQ40_GO_GRASP_OF_CTHUN: u32 = 180_745;
+
+// Stomach spells (`eStomachSpells`; `SPELL_PORT_OUT_STOMACH`
+// is defined but never used in the fork: dropped).
+const AQ40_SPELL_PUNT_UPWARD: u32 = 26_224;
+const AQ40_SPELL_EXIT_STOMACH_KNOCKBACK: u32 = 26_230;
+const AQ40_SPELL_DIGESTIVE_ACID: u32 = 26_476;
+const AQ40_EXIT_KNOCKBACK_CREATURE: u32 = 15_800;
+pub(crate) const AQ40_PUNT_CREATURE: u32 = 15_922;
+pub(crate) const AQ40_SPELL_QUAKE: u32 = 26_093;
+
+// C'thun whisper range endpoints (cpp 486; the six texts
+// between them are only named by the range: dropped).
+const AQ40_SAY_CTHUN_WHISPER_1: i32 = -1_531_033;
+const AQ40_SAY_CTHUN_WHISPER_8: i32 = -1_531_040;
+
+// C'thun whisper pacing (cpp 30-33).
+const AQ40_CTHUN_WHISPER_MUTE_DURATION: u32 = 600_000;
+const AQ40_CTHUN_FIRST_WHISPER: u32 = 90_000;
+const AQ40_CTHUN_WHISPER_FREQ_MIN: u32 = 30_000;
+const AQ40_CTHUN_WHISPER_FREQ_MAX: u32 = 60_000;
+
+// `StomachTimers` rates (header `eStomachSpells` block).
+const AQ40_STOMACH_PUNT_CAST_TIME: u32 = 3000;
+const AQ40_STOMACH_ACID_REFRESH_RATE: u32 = 5000;
+
+// Area triggers served by this script.
+const AQ40_AREATRIGGER_TWIN_EMPERORS: u32 = 4047;
+const AQ40_AREATRIGGER_SARTURA: u32 = 4052;
+const AQ40_AREATRIGGER_STOMACH_GROUND: u32 = 4033;
+const AQ40_AREATRIGGER_STOMACH_AIR: u32 = 4034;
+const AQ40_AREATRIGGER_CTHUN_KNOCKBACK: u32 = 4036;
+
+// `TEMPSUMMON_TIMED_DESPAWN` (`ObjectDefines.h:63`).
+const AQ40_TEMPSUMMON_TIMED_DESPAWN: u32 = 3;
+// `UNIT_NPC_FLAG_GOSSIP` (`UnitDefines.h:653`); set through
+// the existing `UNIT_NPC_FLAGS` field helpers (no flag
+// helper exists on `Map`).
+const AQ40_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
+
+// ---- `impl Map` instance dispatchers ----
+
+impl Map {
+    /// `InstanceData::OnCreatureCreate` dispatch.
+    pub(crate) fn instance_on_creature_create(&mut self, guid: ObjectGuid) {
+        match self.instance_kind() {
+            Some(InstanceKind::Deadmines) => self.deadmines_on_creature_create(guid),
+            Some(InstanceKind::ShadowfangKeep) => self.sfk_on_creature_create(guid),
+            Some(InstanceKind::WailingCaverns) => self.wc_on_creature_create(guid),
+            Some(InstanceKind::RazorfenKraul) => self.rfk_on_creature_create(guid),
+            Some(InstanceKind::Maraudon) => self.mar_on_creature_create(guid),
+            Some(InstanceKind::Scholomance) => self.sch_on_creature_create(guid),
+            Some(InstanceKind::Gnomeregan) => self.gno_on_creature_create(guid),
+            Some(InstanceKind::ZulFarrak) => self.zf_on_creature_create(guid),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_on_creature_create(guid),
+            Some(InstanceKind::ScarletMonastery) => self.sm_on_creature_create(guid),
+            Some(InstanceKind::ZulGurub) => self.zg_on_creature_create(guid),
+            Some(InstanceKind::Uldaman) => self.uld_on_creature_create(guid),
+            Some(InstanceKind::SunkenTemple) => self.st_on_creature_create(guid),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_on_creature_create(guid),
+            Some(InstanceKind::MoltenCore) => self.mc_on_creature_create(guid),
+            Some(InstanceKind::BlackrockSpire) => self.brs_on_creature_create(guid),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_on_creature_create(guid),
+            Some(InstanceKind::Stratholme) => self.strat_on_creature_create(guid),
+            Some(InstanceKind::BlackrockDepths) => self.brd_on_creature_create(guid),
+            Some(InstanceKind::DireMaul) => self.dm_on_creature_create(guid),
+            Some(InstanceKind::BlackwingLair) => self.bwl_on_creature_create(guid),
+            Some(InstanceKind::Naxxramas) => self.naxx_on_creature_create(guid),
+            Some(InstanceKind::RazorfenDowns | InstanceKind::OnyxiaLair) | None => {}
+        }
+    }
+
+    /// `InstanceData::OnObjectCreate` dispatch.
+    pub(crate) fn instance_on_object_create(&mut self, guid: ObjectGuid) {
+        match self.instance_kind() {
+            Some(InstanceKind::Deadmines) => self.deadmines_on_object_create(guid),
+            Some(InstanceKind::ShadowfangKeep) => self.sfk_on_object_create(guid),
+            Some(InstanceKind::WailingCaverns) => self.wc_on_object_create(guid),
+            Some(InstanceKind::RazorfenKraul) => self.rfk_on_object_create(guid),
+            Some(InstanceKind::RazorfenDowns) => self.rfd_on_object_create(guid),
+            Some(InstanceKind::OnyxiaLair) => self.ony_on_object_create(guid),
+            Some(InstanceKind::Maraudon) => self.mar_on_object_create(guid),
+            Some(InstanceKind::Scholomance) => self.sch_on_object_create(guid),
+            Some(InstanceKind::Gnomeregan) => self.gno_on_object_create(guid),
+            Some(InstanceKind::ZulFarrak) => self.zf_on_object_create(guid),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_on_object_create(guid),
+            Some(InstanceKind::ScarletMonastery) => self.sm_on_object_create(guid),
+            Some(InstanceKind::Uldaman) => self.uld_on_object_create(guid),
+            Some(InstanceKind::SunkenTemple) => self.st_on_object_create(guid),
+            Some(InstanceKind::MoltenCore) => self.mc_on_object_create(guid),
+            Some(InstanceKind::BlackrockSpire) => self.brs_on_object_create(guid),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_on_object_create(guid),
+            Some(InstanceKind::Stratholme) => self.strat_on_object_create(guid),
+            Some(InstanceKind::BlackrockDepths) => self.brd_on_object_create(guid),
+            Some(InstanceKind::DireMaul) => self.dm_on_object_create(guid),
+            Some(InstanceKind::BlackwingLair) => self.bwl_on_object_create(guid),
+            Some(InstanceKind::Naxxramas) => self.naxx_on_object_create(guid),
+            Some(InstanceKind::ZulGurub | InstanceKind::RuinsOfAhnqiraj) | None => {}
+        }
+    }
+
+    /// `InstanceData::OnCreatureDeath` dispatch.
+    pub(crate) fn instance_on_creature_death(&mut self, victim: ObjectGuid) {
+        match self.instance_kind() {
+            Some(InstanceKind::Deadmines) => self.deadmines_on_creature_death(victim),
+            Some(InstanceKind::ShadowfangKeep) => self.sfk_on_creature_death(victim),
+            Some(InstanceKind::Scholomance) => self.sch_on_creature_death(victim),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_on_creature_death(victim),
+            Some(InstanceKind::ScarletMonastery) => self.sm_on_creature_death(victim),
+            Some(InstanceKind::ZulGurub) => self.zg_on_creature_death(victim),
+            Some(InstanceKind::SunkenTemple) => self.st_on_creature_death(victim),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_on_creature_death(victim),
+            Some(InstanceKind::BlackrockSpire) => self.brs_on_creature_death(victim),
+            Some(InstanceKind::Stratholme) => self.strat_on_creature_death(victim),
+            Some(InstanceKind::BlackrockDepths) => self.brd_on_creature_death(victim),
+            Some(InstanceKind::DireMaul) => self.dm_on_creature_death(victim),
+            Some(InstanceKind::BlackwingLair) => self.bwl_on_creature_death(victim),
+            Some(InstanceKind::Naxxramas) => self.naxx_on_creature_death(victim),
+            _ => {}
+        }
+    }
+
+    /// `InstanceData::OnCreatureEnterCombat`
+    /// dispatch (fork fires from `SetInCombatWith`
+    /// on first combat entry).
+    pub(crate) fn instance_on_creature_enter_combat(&mut self, creature: ObjectGuid) {
+        match self.instance_kind() {
+            Some(InstanceKind::ShadowfangKeep) => {
+                self.sfk_on_creature_enter_combat(creature);
+            }
+            Some(InstanceKind::SunkenTemple) => {
+                self.st_on_creature_enter_combat(creature);
+            }
+            Some(InstanceKind::RuinsOfAhnqiraj) => {
+                self.aq20_on_creature_enter_combat(creature);
+            }
+            Some(InstanceKind::MoltenCore) => {
+                self.mc_on_creature_enter_combat(creature);
+            }
+            Some(InstanceKind::BlackwingLair) => {
+                self.bwl_on_creature_enter_combat(creature);
+            }
+            Some(InstanceKind::Naxxramas) => {
+                self.naxx_on_creature_enter_combat(creature);
+            }
+            _ => {}
+        }
+    }
+
+    /// `InstanceData::SetData` dispatch.
+    /// `InstanceData::OnCreatureEvade` dispatch (fork
+    /// `CreatureAI::EnterEvadeMode`).
+    pub(crate) fn instance_on_creature_evade(&mut self, creature: ObjectGuid) {
+        match self.instance_kind() {
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_on_creature_evade(creature),
+            Some(InstanceKind::BlackrockSpire) => self.brs_on_creature_evade(creature),
+            Some(InstanceKind::BlackwingLair) => self.bwl_on_creature_evade(creature),
+            _ => {}
+        }
+    }
+
+    pub fn instance_set_data(&mut self, field: u32, data: u32) -> bool {
+        match self.instance_kind() {
+            Some(InstanceKind::Deadmines) => self.deadmines_set_data(field, data),
+            Some(InstanceKind::ShadowfangKeep) => self.sfk_set_data(field, data),
+            Some(InstanceKind::WailingCaverns) => self.wc_set_data(field, data),
+            Some(InstanceKind::RazorfenKraul) => self.rfk_set_data(field, data),
+            Some(InstanceKind::RazorfenDowns) => self.rfd_set_data(field, data),
+            Some(InstanceKind::OnyxiaLair) => self.ony_set_data(field, data),
+            Some(InstanceKind::Maraudon) => self.mar_set_data(field, data),
+            Some(InstanceKind::Scholomance) => self.sch_set_data(field, data),
+            Some(InstanceKind::Gnomeregan) => self.gno_set_data(field, data),
+            Some(InstanceKind::ZulFarrak) => self.zf_set_data(field, data),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_set_data(field, data),
+            Some(InstanceKind::ScarletMonastery) => self.sm_set_data(field, data),
+            Some(InstanceKind::ZulGurub) => self.zg_set_data(field, data),
+            Some(InstanceKind::Uldaman) => self.uld_set_data(field, data),
+            Some(InstanceKind::SunkenTemple) => self.st_set_data(field, data),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_set_data(field, data),
+            Some(InstanceKind::MoltenCore) => self.mc_set_data(field, data),
+            Some(InstanceKind::BlackrockSpire) => self.brs_set_data(field, data),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_set_data(field, data),
+            Some(InstanceKind::Stratholme) => self.strat_set_data(field, data),
+            Some(InstanceKind::BlackrockDepths) => self.brd_set_data(field, data),
+            Some(InstanceKind::DireMaul) => self.dm_set_data(field, data),
+            Some(InstanceKind::BlackwingLair) => self.bwl_set_data(field, data),
+            Some(InstanceKind::Naxxramas) => self.naxx_set_data(field, data),
+            None => false,
+        }
+    }
+
+    /// `InstanceData::GetData` dispatch.
+    #[must_use]
+    pub fn instance_get_data(&self, field: u32) -> Option<u32> {
+        match self.instance_kind() {
+            Some(InstanceKind::Deadmines) => self.deadmines_get_data(field),
+            Some(InstanceKind::ShadowfangKeep) => self.sfk_get_data(field),
+            Some(InstanceKind::WailingCaverns) => self.wc_get_data(field),
+            Some(InstanceKind::RazorfenKraul) => self.rfk_get_data(field),
+            Some(InstanceKind::RazorfenDowns) => self.rfd_get_data(field),
+            Some(InstanceKind::OnyxiaLair) => self.ony_get_data(field),
+            Some(InstanceKind::Maraudon) => self.mar_get_data(field),
+            Some(InstanceKind::Scholomance) => self.sch_get_data(field),
+            Some(InstanceKind::Gnomeregan) => self.gno_get_data(field),
+            Some(InstanceKind::ZulFarrak) => self.zf_get_data(field),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_get_data(field),
+            Some(InstanceKind::ScarletMonastery) => self.sm_get_data(field),
+            Some(InstanceKind::ZulGurub) => self.zg_get_data(field),
+            Some(InstanceKind::Uldaman) => self.uld_get_data(field),
+            Some(InstanceKind::SunkenTemple) => self.st_get_data(field),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_get_data(field),
+            Some(InstanceKind::MoltenCore) => self.mc_get_data(field),
+            Some(InstanceKind::BlackrockSpire) => self.brs_get_data(field),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_get_data(field),
+            Some(InstanceKind::Stratholme) => self.strat_get_data(field),
+            Some(InstanceKind::BlackrockDepths) => self.brd_get_data(field),
+            Some(InstanceKind::DireMaul) => self.dm_get_data(field),
+            Some(InstanceKind::BlackwingLair) => self.bwl_get_data(field),
+            Some(InstanceKind::Naxxramas) => self.naxx_get_data(field),
+            None => None,
+        }
+    }
+
+    /// `InstanceData::GetData64` dispatch.
+    #[must_use]
+    pub fn instance_get_data64(&self, field: u32) -> Option<ObjectGuid> {
+        match self.instance_kind() {
+            Some(InstanceKind::Deadmines) => self.deadmines_get_data64(field),
+            Some(InstanceKind::WailingCaverns) => self.wc_get_data64(field),
+            Some(InstanceKind::RazorfenDowns) => self.rfd_get_data64(field),
+            Some(InstanceKind::Maraudon) => self.mar_get_data64(field),
+            Some(InstanceKind::Scholomance) => self.sch_get_data64(field),
+            Some(InstanceKind::Gnomeregan) => self.gno_get_data64(field),
+            Some(InstanceKind::ZulFarrak) => self.zf_get_data64(field),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_get_data64(field),
+            Some(InstanceKind::ScarletMonastery) => self.sm_get_data64(field),
+            Some(InstanceKind::ZulGurub) => self.zg_get_data64(field),
+            Some(InstanceKind::Uldaman) => self.uld_get_data64(field),
+            Some(InstanceKind::SunkenTemple) => self.st_get_data64(field),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_get_data64(field),
+            Some(InstanceKind::MoltenCore) => self.mc_get_data64(field),
+            Some(InstanceKind::BlackrockSpire) => self.brs_get_data64(field),
+            Some(InstanceKind::Stratholme) => self.strat_get_data64(field),
+            Some(InstanceKind::BlackrockDepths) => self.brd_get_data64(field),
+            Some(InstanceKind::DireMaul) => self.dm_get_data64(field),
+            Some(InstanceKind::BlackwingLair) => self.bwl_get_data64(field),
+            Some(InstanceKind::Naxxramas) => self.naxx_get_data64(field),
+            _ => None,
+        }
+    }
+
+    /// `InstanceData::Update` dispatch.
+    pub(crate) fn instance_update(&mut self, diff_ms: u32) {
+        match self.instance_kind() {
+            Some(InstanceKind::Deadmines) => self.deadmines_update(diff_ms),
+            Some(InstanceKind::ShadowfangKeep) => self.sfk_update(diff_ms),
+            Some(InstanceKind::Maraudon) => self.mar_update(diff_ms),
+            Some(InstanceKind::ZulFarrak) => self.zf_update(diff_ms),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_update(diff_ms),
+            Some(InstanceKind::ScarletMonastery) => self.sm_update(diff_ms),
+            Some(InstanceKind::ZulGurub) => self.zg_update(diff_ms),
+            Some(InstanceKind::Uldaman) => self.uld_update(diff_ms),
+            Some(InstanceKind::SunkenTemple) => self.st_update(diff_ms),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_update(diff_ms),
+            Some(InstanceKind::MoltenCore) => self.mc_update(diff_ms),
+            Some(InstanceKind::BlackrockSpire) => self.brs_update(diff_ms),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_update(diff_ms),
+            Some(InstanceKind::Stratholme) => self.strat_update(diff_ms),
+            Some(InstanceKind::BlackrockDepths) => self.brd_update(diff_ms),
+            Some(InstanceKind::Naxxramas) => self.naxx_update(diff_ms),
+            _ => {}
+        }
+    }
+
+    /// `InstanceData::Save` dispatch.
+    #[must_use]
+    pub fn instance_save(&self) -> Option<String> {
+        match self.instance_kind() {
+            Some(InstanceKind::ShadowfangKeep) => self.sfk_save(),
+            Some(InstanceKind::WailingCaverns) => self.wc_save(),
+            Some(InstanceKind::Maraudon) => self.mar_save(),
+            Some(InstanceKind::Scholomance) => self.sch_save(),
+            Some(InstanceKind::Gnomeregan) => self.gno_save(),
+            Some(InstanceKind::ZulFarrak) => self.zf_save(),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_save(),
+            Some(InstanceKind::ScarletMonastery) => self.sm_save(),
+            Some(InstanceKind::ZulGurub) => self.zg_save(),
+            Some(InstanceKind::Uldaman) => self.uld_save(),
+            Some(InstanceKind::SunkenTemple) => self.st_save(),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_save(),
+            Some(InstanceKind::MoltenCore) => self.mc_save(),
+            Some(InstanceKind::BlackrockSpire) => self.brs_save(),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_save(),
+            Some(InstanceKind::Stratholme) => self.strat_save(),
+            Some(InstanceKind::BlackrockDepths) => self.brd_save(),
+            Some(InstanceKind::DireMaul) => self.dm_save(),
+            Some(InstanceKind::BlackwingLair) => self.bwl_save(),
+            Some(InstanceKind::Naxxramas) => self.naxx_save(),
+            _ => None,
+        }
+    }
+
+    /// `InstanceData::Load` dispatch.
+    pub fn instance_load(&mut self, data: &str) {
+        match self.instance_kind() {
+            Some(InstanceKind::ShadowfangKeep) => self.sfk_load(data),
+            Some(InstanceKind::WailingCaverns) => self.wc_load(data),
+            Some(InstanceKind::RazorfenKraul) => self.rfk_load(data),
+            Some(InstanceKind::RazorfenDowns) => self.rfd_load(data),
+            Some(InstanceKind::Maraudon) => self.mar_load(data),
+            Some(InstanceKind::Scholomance) => self.sch_load(data),
+            Some(InstanceKind::Gnomeregan) => self.gno_load(data),
+            Some(InstanceKind::ZulFarrak) => self.zf_load(data),
+            Some(InstanceKind::BlackfathomDeeps) => self.bfd_load(data),
+            Some(InstanceKind::ScarletMonastery) => self.sm_load(data),
+            Some(InstanceKind::ZulGurub) => self.zg_load(data),
+            Some(InstanceKind::Uldaman) => self.uld_load(data),
+            Some(InstanceKind::SunkenTemple) => self.st_load(data),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_load(data),
+            Some(InstanceKind::MoltenCore) => self.mc_load(data),
+            Some(InstanceKind::BlackrockSpire) => self.brs_load(data),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_load(data),
+            Some(InstanceKind::Stratholme) => self.strat_load(data),
+            Some(InstanceKind::BlackrockDepths) => self.brd_load(data),
+            Some(InstanceKind::DireMaul) => self.dm_load(data),
+            Some(InstanceKind::BlackwingLair) => self.bwl_load(data),
+            Some(InstanceKind::Naxxramas) => self.naxx_load(data),
+            _ => {}
+        }
+    }
+
+    /// `InstanceData::SetData64` dispatch.
+    pub fn instance_set_data64(&mut self, field: u32, data: ObjectGuid) -> bool {
+        match self.instance_kind() {
+            Some(InstanceKind::Uldaman) => self.uld_set_data64(field, data),
+            Some(InstanceKind::SunkenTemple) => self.st_set_data64(field, data),
+            Some(InstanceKind::BlackrockSpire) => self.brs_set_data64(field, data),
+            Some(InstanceKind::DireMaul) => self.dm_set_data64(field, data),
+            _ => false,
+        }
+    }
+
+    /// `InstanceData::IsEncounterInProgress` dispatch (fork
+    /// base returns false; only overriding instances answer).
+    #[must_use]
+    pub fn instance_is_encounter_in_progress(&self) -> bool {
+        match self.instance_kind() {
+            Some(InstanceKind::ZulGurub) => self.zg_is_encounter_in_progress(),
+            Some(InstanceKind::Uldaman) => self.uld_is_encounter_in_progress(),
+            Some(InstanceKind::RuinsOfAhnqiraj) => self.aq20_is_encounter_in_progress(),
+            Some(InstanceKind::MoltenCore) => self.mc_is_encounter_in_progress(),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_is_encounter_in_progress(),
+            Some(InstanceKind::Stratholme) => self.strat_is_encounter_in_progress(),
+            Some(InstanceKind::BlackwingLair) => self.bwl_is_encounter_in_progress(),
+            Some(InstanceKind::Naxxramas) => self.naxx_is_encounter_in_progress(),
+            _ => false,
+        }
+    }
+
+    /// `ZoneScript::CheckConditionCriteriaMeet` dispatch
+    /// (player/source are unused by every ported override).
+    #[must_use]
+    pub fn instance_check_condition(&self, map_id: u32, condition_id: u32) -> bool {
+        match self.instance_kind() {
+            Some(InstanceKind::ZulGurub) => self.zg_check_condition(map_id, condition_id),
+            Some(InstanceKind::TempleOfAhnqiraj) => self.aq40_check_condition(map_id, condition_id),
+            Some(InstanceKind::BlackwingLair) => self.bwl_check_condition(map_id, condition_id),
+            _ => false,
+        }
+    }
+
+    /// `ZoneScript::OnCreatureSpellHit` dispatch
+    /// (`Spell.cpp:1672`).
+    pub(crate) fn instance_on_creature_spell_hit(
+        &mut self,
+        caster: ObjectGuid,
+        receiver: ObjectGuid,
+        spell_id: u32,
+    ) {
+        if self.instance_kind() == Some(InstanceKind::ScarletMonastery) {
+            self.sm_on_creature_spell_hit(caster, receiver, spell_id);
+        }
+    }
+
+    /// `ZoneScript::OnPlayerEnter` dispatch (fork fires on
+    /// instance binding in `Map::Add(Player*)`).
+    pub(crate) fn instance_on_player_enter(&mut self, player: ObjectGuid) {
+        if self.instance_kind() == Some(InstanceKind::DireMaul) {
+            self.dm_on_player_enter(player);
+        }
+    }
+
+    /// `ZoneScript::OnPlayerLeave` dispatch (fork fires on
+    /// `Map::Remove(Player*)` before removal).
+    pub(crate) fn instance_on_player_leave(&mut self, player: ObjectGuid) {
+        if self.instance_kind() == Some(InstanceKind::DireMaul) {
+            self.dm_on_player_leave(player);
+        }
+    }
+
+    /// `ZoneScript::OnPlayerDeath` dispatch.
+    pub(crate) fn instance_on_player_death(&mut self, player: ObjectGuid) {
+        if self.instance_kind() == Some(InstanceKind::Naxxramas) {
+            self.naxx_on_player_death(player);
+        }
+    }
+
+    /// `InstanceData::CustomSpellCasted` dispatch; the
+    /// fork's only call site is the hardcoded spell 27517
+    /// dummy arm (`SpellEffects.cpp:567`).
+    pub(crate) fn instance_custom_spell_casted(&mut self, spell_id: u32, caster: ObjectGuid) {
+        if self.instance_kind() != Some(InstanceKind::BlackrockDepths) || spell_id != 27_517 {
+            return;
+        }
+        if !caster.is_player() {
+            return;
+        }
+        let fresh = match self.blackrock_depths_mut() {
+            Some(s) if !s.is_theldren_invocated => {
+                s.is_theldren_invocated = true;
+                true
+            }
+            _ => false,
+        };
+        if fresh {
+            self.brd_begin_theldren_event(caster);
         }
     }
 }
