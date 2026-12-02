@@ -1,10 +1,11 @@
 //! Live Player materialization for the bench fixture
 //! character. `#[ignore]`d; gated on `TEST_MYSQL_URL_WORLD`,
 //! `TEST_MYSQL_URL_CHARACTERS`, `CHARACTER_LOAD_GUID`, and
-//! `MANGOS_DBC_DIR`. Expected values are independent SQL /
-//! raw-DBC oracles (2026-10-19): human warrior level 19,
-//! `player_levelstats` 46/34/42/22/26, base hp 183, saved
-//! health 181 -> naked max health 183 + (20 + 22*10) = 423.
+//! `MANGOS_DBC_DIR`. Expected values are the canonical
+//! reset-bench-gate RESET-PASS baseline (source commit 5014f58f,
+//! 2026-12-02): human warrior level 19, `player_levelstats`
+//! 46/34/42/22/26, base hp 183, saved health 193 -> naked
+//! max health 183 + (20 + 22*10) = 423.
 
 use std::path::PathBuf;
 
@@ -122,8 +123,10 @@ fn bench_warrior_materializes() {
         v.get_u32(offsets::PLAYER_BYTES),
         1 | (9 << 8) | (11 << 16) | (4 << 24)
     );
-    // character_flags = 2 (RESTING) projects to PLAYER_FLAGS.
-    assert!(v.has_flag(offsets::PLAYER_FLAGS, 0x20));
+    // character_flags = 0 (canonical reset baseline) projects no RESTING to PLAYER_FLAGS.
+    // Remainder: positive RESTING write path (player.rs conditional set_flag) now
+    // unfired — dedicated synthetic resting-projection test later, no shared DB.
+    assert!(!v.has_flag(offsets::PLAYER_FLAGS, 0x20));
     // PLAYER_CONTROLLED always.
     assert!(v.has_flag(offsets::UNIT_FIELD_FLAGS, 0x08));
 
@@ -142,16 +145,16 @@ fn bench_warrior_materializes() {
     // Armor = agility * 2, no item bonuses in Slice 3.
     assert_eq!(v.get_i32(offsets::UNIT_FIELD_RESISTANCES), 68);
 
-    // Naked max health 423; saved health 181 restored.
+    // Naked max health 423; saved health 193 restored (canonical reset baseline).
     assert_eq!(player.unit.max_health(), 423);
-    assert_eq!(player.unit.health(), 181);
+    assert_eq!(player.unit.health(), 193);
     // Warrior: mana max 0, rage max 1000 with saved 0,
-    // energy max 100 with saved 100.
+    // energy max 100 with saved 0 (canonical reset baseline).
     assert_eq!(player.unit.max_power(POWER_MANA), 0);
     assert_eq!(player.unit.max_power(POWER_RAGE), 1000);
     assert_eq!(player.unit.power(POWER_RAGE), 0);
     assert_eq!(player.unit.max_power(POWER_ENERGY), 100);
-    assert_eq!(player.unit.power(POWER_ENERGY), 100);
+    assert_eq!(player.unit.power(POWER_ENERGY), 0);
     // Pet loyalty byte for rage classes.
     assert_eq!(v.get_byte(offsets::UNIT_FIELD_BYTES_1, 1), 0xEE);
     // Misc bytes: UNK3|UNK5.

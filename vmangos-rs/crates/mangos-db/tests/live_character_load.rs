@@ -82,7 +82,11 @@ fn dump_row(load: &CharacterLoad, out: &mut Vec<String>) {
         ("played_time_total", r.played_time_total.to_string()),
         ("played_time_level", r.played_time_level.to_string()),
         ("rest_bonus", fbits(r.rest_bonus)),
-        ("logout_time", r.logout_time.to_string()),
+        // logout_time deliberately excluded (S-42B close-out): wall-clock
+        // timestamps are volatile across runs (any clean logout rewrites
+        // the row) and the reset script does not cover the column, so
+        // pinning it recreates the fixture-flake class. Field order of
+        // everything else is unchanged.
         (
             "reset_talents_multiplier",
             r.reset_talents_multiplier.to_string(),
@@ -375,7 +379,7 @@ fn character_load_matches_oracle() {
         .expect("guid");
 
     let expected = std::fs::read_to_string(oracle_path).expect("read oracle");
-    let expected: Vec<&str> = expected.lines().collect();
+    let expected: Vec<&str> = expected.lines().filter(|l| !l.starts_with('#')).collect();
 
     let db = CharacterDb::spawn(&url).expect("spawn");
     let load = db

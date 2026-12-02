@@ -10,6 +10,7 @@ Line format: `section|field=value|...`, floats as `bits:xxxxxxxx`
 Usage: character_load_oracle_gen.py <guid_low> <out.txt>
 """
 
+import datetime
 import pathlib
 import re
 import struct
@@ -59,6 +60,22 @@ def emit(out: list[str], section: str, fields: list[tuple[str, str]]) -> None:
     out.append(section + "".join(f"|{k}={v}" for k, v in fields))
 
 
+def _provenance_header() -> list[str]:
+    commit = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    date = datetime.date.today().isoformat()
+    return [
+        "# provenance: regenerated from reset-bench-gate RESET-PASS baseline;",
+        f"# source commit {commit}; date {date}; logout_time excluded",
+        "# (volatile timestamp, see live_character_load.rs note). Supersedes",
+        "# the 41-day-old character_load_oracle.txt snapshot, kept as",
+        "# archaeology and never deleted.",
+    ]
+
+
 def main() -> None:
     guid = int(sys.argv[1])
     out_path = pathlib.Path(sys.argv[2])
@@ -98,7 +115,15 @@ def main() -> None:
         "ammo_id action_bars world_phase_mask create_time instance"
     ).split()
     float_idx = {16, 17, 18, 20, 24, 29, 30, 31, 32, 37, 41}
-    lines.append("row" + "".join(f"|{n}={fbits(f[i]) if i in float_idx else esc(f[i])}" for i, n in enumerate(names)))
+    # logout_time excluded to match the Rust live test (S-42B close-out):
+    # wall-clock timestamps are volatile across runs; pinning the field
+    # recreates the fixture-flake class. SELECT/index layout untouched.
+    lines.append(
+        "row"
+        + "".join(
+            f"|{n}={fbits(f[i]) if i in float_idx else esc(f[i])}" for i, n in enumerate(names) if n != "logout_time"
+        )
+    )
 
     g = query(f"SELECT group_id FROM group_member WHERE member_guid={guid}")
     lines.append(f"group|{g[0][0] if g else 'NULL'}")
@@ -241,7 +266,8 @@ def main() -> None:
     for r in query(f"SELECT skill, value FROM character_forgotten_skills WHERE guid={guid}"):
         emit(lines, "forgotten", list(zip(["skill", "value"], r)))
 
-    out_path.write_text("\n".join(lines) + "\n")
+    provenance = _provenance_header()
+    out_path.write_text("\n".join(provenance + lines) + "\n")
     print(f"{len(lines)} lines")
 
 
