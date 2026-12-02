@@ -1453,7 +1453,7 @@ impl Map {
         }
     }
 
-    fn react_state_of(&self, guid: ObjectGuid) -> u8 {
+    pub(crate) fn react_state_of(&self, guid: ObjectGuid) -> u8 {
         if let Some(state) = self.ai.get(&guid).and_then(|ai| ai.react_override) {
             return state;
         }
