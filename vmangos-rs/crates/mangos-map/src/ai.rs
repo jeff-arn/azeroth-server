@@ -1450,6 +1450,20 @@ impl Map {
         self.creatures.get(&guid).map_or(0, Self::react_state_for)
     }
 
+    /// `Unit::SetReactState` (`Unit.h:242`, S-41F): the
+    /// `m_reactState` write, mirrored onto the creature's stored
+    /// state and the AI `react_override` (exactly the two writes
+    /// of the generic-script `SET_REACT_STATE` arm; creatures
+    /// without an AI entry keep template reads, same as the arm).
+    pub(crate) fn unit_set_react_state(&mut self, guid: ObjectGuid, state: u8) {
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.react_state = state;
+        }
+        if let Some(ai) = self.ai.get_mut(&guid) {
+            ai.react_override = Some(state);
+        }
+    }
+
     /// `CreatureAI::AttackStart` + `SetInCombatWith`
     /// (proximity/damage entry into combat).
     #[allow(dead_code)] // generated accessor; lane uses direct match

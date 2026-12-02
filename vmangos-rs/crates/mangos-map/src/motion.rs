@@ -2931,6 +2931,46 @@ impl Map {
         self.broadcast_movement_except(guid, &packet, guid);
     }
 
+    /// `Unit::SetFly` (`Unit.cpp:7413`, S-41F): `FLYING | MOVED`
+    /// movement-info flag flip. The fork has no field write here
+    /// (unlike the `object_set_field` family); `MOVED` has no Rust
+    /// reader today (write-only dead state), so the extra bit is
+    /// behavior-neutral. `Player::SetFly` transport removal and
+    /// heartbeat have no creature call sites in this slice
+    /// (recorded deviation).
+    pub fn unit_set_fly(&mut self, guid: ObjectGuid, enable: bool) {
+        let Some(unit) = self.unit_base_mut(guid) else {
+            return;
+        };
+        if enable {
+            unit.world.movement_info.flags.add(MovementFlags::FLYING);
+            unit.world.movement_info.flags.add(MovementFlags::MOVED);
+        } else {
+            unit.world.movement_info.flags.remove(MovementFlags::FLYING);
+            unit.world.movement_info.flags.remove(MovementFlags::MOVED);
+        }
+    }
+
+    /// `Unit::SetLevitate` (`Unit.cpp:7405`, S-41F): `LEVITATING`
+    /// movement-info flag flip (fork has no `MOVED` arm here,
+    /// unlike `SetFly`).
+    pub fn unit_set_levitate(&mut self, guid: ObjectGuid, enable: bool) {
+        let Some(unit) = self.unit_base_mut(guid) else {
+            return;
+        };
+        if enable {
+            unit.world
+                .movement_info
+                .flags
+                .add(MovementFlags::LEVITATING);
+        } else {
+            unit.world
+                .movement_info
+                .flags
+                .remove(MovementFlags::LEVITATING);
+        }
+    }
+
     /// `Unit::SetWalk(enable, as_default=false)` +
     /// `SendToggleRunWalkToAll`: flag flip + spline
     /// run/walk-mode packet to the set.

@@ -55,6 +55,18 @@ const LISTEN_RANGE_SAY: f32 = 25.0;
 const LISTEN_RANGE_YELL: f32 = 300.0;
 /// `CONFIG_FLOAT_LISTEN_RANGE_TEXTEMOTE` default.
 const LISTEN_RANGE_TEXTEMOTE: f32 = 25.0;
+/// `LANG_UNIVERSAL` (`SharedDefines.h:246`).
+const LANG_UNIVERSAL: u32 = 0;
+
+/// String-literal monster chat kind (S-41F): the fork
+/// `char const*` overloads cover say, text-emote, and whisper
+/// (yell/boss literals have no call sites in this slice).
+#[derive(Clone, Copy)]
+pub(crate) enum MonsterSayKind {
+    Say,
+    TextEmote,
+    Whisper,
+}
 /// `POWER_MANA`.
 const POWER_MANA: u32 = 0;
 /// `SELECT_FLAG_NO_TOTEM` (`CreatureDefines.h`): the fork
@@ -184,6 +196,167 @@ impl Map {
             let shift = (byte % 4) * 8;
             let next = (word & !(0xFFu32 << shift)) | (u32::from(value) << shift);
             u.values().set_u32(field, next);
+        }
+    }
+
+    /// OR one flag word through `object_set_field`
+    /// (`Unit::SetFlag`: read-modify-write, `Object.cpp`).
+    /// Returns false when the object or field is out of range.
+    pub(crate) fn object_add_flag(&mut self, guid: ObjectGuid, field: u32, flag: u32) -> bool {
+        let current = self.object_get_field(guid, field as u16);
+        self.object_set_field(guid, field, current | flag)
+    }
+
+    /// Clear one flag word through `object_set_field`
+    /// (`Unit::RemoveFlag`: read-modify-write, `Object.cpp`).
+    /// Returns false when the object or field is out of range.
+    pub(crate) fn object_remove_flag(&mut self, guid: ObjectGuid, field: u32, flag: u32) -> bool {
+        let current = self.object_get_field(guid, field as u16);
+        self.object_set_field(guid, field, current & !flag)
+    }
+
+    /// Write one float values word on any object kind
+    /// (`Unit::SetFloatValue`, `Object.cpp:1138-1147`); same
+    /// range guard as `object_set_field` (`set_f32` panics
+    /// out of range, so check the count first).
+    pub(crate) fn object_set_float_value(
+        &mut self,
+        guid: ObjectGuid,
+        field: u32,
+        value: f32,
+    ) -> bool {
+        let Ok(field_u16) = u16::try_from(field) else {
+            return false;
+        };
+        if field <= u32::from(offsets::OBJECT_FIELD_ENTRY) {
+            return false;
+        }
+        if let Some(u) = self.unit_base_mut(guid) {
+            if field_u16 >= u.values().count() {
+                return false;
+            }
+            u.values().set_f32(field_u16, value);
+            return true;
+        }
+        if let Some(go) = self.gameobjects.get_mut(&guid) {
+            let values = go.world.object.values_mut();
+            if field_u16 >= values.count() {
+                return false;
+            }
+            values.set_f32(field_u16, value);
+            return true;
+        }
+        false
+    }
+
+    /// Read one float values word from any object kind
+    /// (`Unit::GetFloatValue`).
+    pub(crate) fn object_get_float_value(&self, guid: ObjectGuid, field: u16) -> f32 {
+        if let Some(entry) = self.players.get(&guid) {
+            return entry.player.unit.world.object.values().get_f32(field);
+        }
+        if let Some(c) = self.creatures.get(&guid) {
+            return c.unit.world.object.values().get_f32(field);
+        }
+        if let Some(go) = self.gameobjects.get(&guid) {
+            return go.world.object.values().get_f32(field);
+        }
+        0.0
+    }
+
+    /// Write one u64 values pair on any object kind
+    /// (`Unit::SetUInt64Value`, `Object.cpp:1112-1136`); same
+    /// range guard as `object_set_field` (`set_u64` panics
+    /// unless `index + 1 < count`).
+    pub(crate) fn object_set_u64_value(
+        &mut self,
+        guid: ObjectGuid,
+        field: u32,
+        value: u64,
+    ) -> bool {
+        let Ok(field_u16) = u16::try_from(field) else {
+            return false;
+        };
+        if field <= u32::from(offsets::OBJECT_FIELD_ENTRY) {
+            return false;
+        }
+        if let Some(u) = self.unit_base_mut(guid) {
+            if field_u16 + 1 >= u.values().count() {
+                return false;
+            }
+            u.values().set_u64(field_u16, value);
+            return true;
+        }
+        if let Some(go) = self.gameobjects.get_mut(&guid) {
+            let values = go.world.object.values_mut();
+            if field_u16 + 1 >= values.count() {
+                return false;
+            }
+            values.set_u64(field_u16, value);
+            return true;
+        }
+        false
+    }
+
+    /// `Unit::SetDisplayId` (`Unit.cpp:9380`): the display word
+    /// only. `UpdateModelData` and the pet group-update flag have
+    /// no model here (recorded deviation).
+    pub(crate) fn unit_set_display_id(&mut self, guid: ObjectGuid, display: u32) -> bool {
+        self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_DISPLAYID), display)
+    }
+
+    /// `Unit::HandleEmoteState` (`Unit.cpp:1773`): the emote-state
+    /// word only (`UNIT_NPC_EMOTESTATE`).
+    pub(crate) fn unit_set_emote_state(&mut self, guid: ObjectGuid, emote: u32) -> bool {
+        self.object_set_field(guid, u32::from(offsets::UNIT_NPC_EMOTESTATE), emote)
+    }
+
+    /// `Unit::Mount` (`Unit.cpp:5957`): model write plus the
+    /// `mount_id` display state (S-41F: state, not just a field
+    /// write). Interrupt/aura strip mirror the fork; creature
+    /// speed recompute (`UpdateSpeed`) is unmodeled (recorded
+    /// deviation). A zero display no-ops like the fork's
+    /// display-store guard.
+    pub(crate) fn unit_mount(&mut self, guid: ObjectGuid, display: u32) {
+        if display == 0 {
+            return;
+        }
+        self.interrupt_spells_with_channel_flags(
+            guid,
+            mangos_spells::defines::aura_interrupt_flag::MOUNT_CANCELS,
+        );
+        self.remove_auras_with_interrupt_flags(
+            guid,
+            mangos_spells::defines::aura_interrupt_flag::MOUNT_CANCELS,
+            0,
+        );
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_MOUNTDISPLAYID), display);
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.mount_id = display;
+        }
+    }
+
+    /// `Unit::Unmount` (`Unit.cpp:5988`): clears the model write
+    /// and the `mount_id` state. No-ops when not mounted (fork
+    /// `DISMOUNTRESULT_NOT_MOUNTED`). Speed restore unmodeled
+    /// (recorded deviation, same as `unit_mount`).
+    pub(crate) fn unit_unmount(&mut self, guid: ObjectGuid) {
+        let mounted = self.object_get_field(guid, offsets::UNIT_FIELD_MOUNTDISPLAYID) != 0;
+        if !mounted {
+            return;
+        }
+        self.interrupt_spells_with_channel_flags(
+            guid,
+            mangos_spells::defines::aura_interrupt_flag::DISMOUNT_CANCELS,
+        );
+        self.remove_auras_with_interrupt_flags(
+            guid,
+            mangos_spells::defines::aura_interrupt_flag::DISMOUNT_CANCELS,
+            0,
+        );
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_MOUNTDISPLAYID), 0);
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.mount_id = 0;
         }
     }
 
@@ -2623,9 +2796,6 @@ impl Map {
         } else {
             chat_type
         };
-        let Some(sp) = self.object_position(source) else {
-            return;
-        };
         if sound_id != 0 {
             self.play_direct_sound(source, sound_id, None);
         }
@@ -2638,16 +2808,7 @@ impl Map {
             chat_type::TEXT_EMOTE => (CHAT_MSG_MONSTER_EMOTE, LISTEN_RANGE_TEXTEMOTE),
             chat_type::BOSS_EMOTE => (CHAT_MSG_MONSTER_EMOTE, LISTEN_RANGE_YELL),
             chat_type::WHISPER | chat_type::BOSS_WHISPER => {
-                if let Some(t) = target.filter(|g| g.is_player()) {
-                    let packet = self.build_monster_chat(
-                        CHAT_MSG_MONSTER_WHISPER,
-                        &text,
-                        0,
-                        source,
-                        Some(t),
-                    );
-                    self.events.push(MapEvent::Packet { to: t, packet });
-                }
+                self.emit_monster_whisper(source, &text, target);
                 return;
             }
             // Zone variants: zone ids are not computed,
@@ -2657,8 +2818,76 @@ impl Map {
             chat_type::ZONE_EMOTE => (CHAT_MSG_MONSTER_EMOTE, f32::MAX),
             _ => return,
         };
-        let packet = self.build_monster_chat(msg_type, &text, language, source, target);
+        self.emit_monster_chat(source, msg_type, &text, language, range, target);
+    }
+
+    /// String-literal monster chat (S-41F): the fork `char const*`
+    /// overloads of `WorldObject::MonsterSay`, `MonsterTextEmote`,
+    /// and `MonsterWhisper` (`Object.cpp:3254-3283`). Same packet
+    /// and range shape as `do_script_text`; the text comes from
+    /// the call site because no broadcast/script row exists for
+    /// it. Whisper targets players only (fork `GetTypeId` gate).
+    pub(crate) fn monster_say_text(
+        &mut self,
+        source: ObjectGuid,
+        kind: MonsterSayKind,
+        text: &str,
+        target: Option<ObjectGuid>,
+    ) {
+        match kind {
+            MonsterSayKind::Say => {
+                self.emit_monster_chat(
+                    source,
+                    CHAT_MSG_MONSTER_SAY,
+                    text,
+                    LANG_UNIVERSAL,
+                    LISTEN_RANGE_SAY,
+                    target,
+                );
+            }
+            MonsterSayKind::TextEmote => {
+                self.emit_monster_chat(
+                    source,
+                    CHAT_MSG_MONSTER_EMOTE,
+                    text,
+                    LANG_UNIVERSAL,
+                    LISTEN_RANGE_TEXTEMOTE,
+                    target,
+                );
+            }
+            MonsterSayKind::Whisper => {
+                self.emit_monster_whisper(source, text, target);
+            }
+        }
+    }
+
+    /// Shared say/emote emit: range-broadcast one chat packet from
+    /// `source` (missing positions stay silent, same as the fork's
+    /// cell-visit with no listeners).
+    fn emit_monster_chat(
+        &mut self,
+        source: ObjectGuid,
+        msg_type: u8,
+        text: &str,
+        language: u32,
+        range: f32,
+        target: Option<ObjectGuid>,
+    ) {
+        let Some(sp) = self.object_position(source) else {
+            return;
+        };
+        let packet = self.build_monster_chat(msg_type, text, language, source, target);
         self.send_in_range(sp, range, &packet);
+    }
+
+    /// Shared whisper emit: one targeted packet to a player
+    /// target (fork `MonsterWhisper` `TYPEID_PLAYER` gate).
+    fn emit_monster_whisper(&mut self, source: ObjectGuid, text: &str, target: Option<ObjectGuid>) {
+        if let Some(t) = target.filter(|g| g.is_player()) {
+            let packet =
+                self.build_monster_chat(CHAT_MSG_MONSTER_WHISPER, text, 0, source, Some(t));
+            self.events.push(MapEvent::Packet { to: t, packet });
+        }
     }
 
     /// `Unit::HandleEmoteCommand` (`SMSG_EMOTE`).

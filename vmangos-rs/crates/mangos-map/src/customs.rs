@@ -189,6 +189,15 @@ impl Map {
         }
         self.ai.remove(&guid);
     }
+
+    /// Reset `OBJECT_FIELD_SCALE_X` to the spawn value (S-41F):
+    /// fork `SetFloatValue(OBJECT_FIELD_SCALE_X, m_fDefaultSize)`
+    /// and `SetObjectScale(m_initialScale)`; both snapshot the
+    /// spawn scale, kept here as `Creature::spawn_scale`.
+    pub(crate) fn unit_reset_scale(&mut self, guid: ObjectGuid) {
+        let scale = self.creatures.get(&guid).map_or(1.0, |c| c.spawn_scale);
+        let _ = self.object_set_float_value(guid, u32::from(offsets::OBJECT_FIELD_SCALE_X), scale);
+    }
 }
 
 mod effect_dummy;

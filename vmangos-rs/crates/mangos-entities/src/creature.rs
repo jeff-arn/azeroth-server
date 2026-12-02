@@ -229,6 +229,10 @@ pub struct Creature {
     pub default_running: bool,
     /// `m_mountId`.
     pub mount_id: u32,
+    /// Spawn-time `OBJECT_FIELD_SCALE_X` (S-41F): the scale the
+    /// fork scripts snapshot into `m_fDefaultSize`/`m_initialScale`
+    /// for reset-time restore.
+    pub spawn_scale: f32,
     /// `m_spells[CREATURE_MAX_SPELLS]` (template copy).
     pub spells: [u32; 4],
     /// `m_defaultGossipMenuId`.
@@ -667,6 +671,7 @@ impl Creature {
             react_state: REACT_DEFENSIVE,
             default_running: false,
             mount_id: 0,
+            spawn_scale: 1.0,
             spells: [0; 4],
             gossip_menu_id: 0,
             base_weapon_damage: [(0.0, 0.0); 3],
@@ -727,10 +732,8 @@ impl Creature {
         let minfo = random_gender_addon(display_addons, display_id, rng)
             .ok_or(SpawnError::NoDisplayAddon)?;
         display_id = minfo.display_id;
-        self.unit
-            .world
-            .object
-            .set_object_scale(check_valid_scale(scale));
+        self.spawn_scale = check_valid_scale(scale);
+        self.unit.world.object.set_object_scale(self.spawn_scale);
         self.unit.set_native_display_id(display_id);
         self.unit
             .set_display_id(display_id, (display.model_for_display)(display_id));
