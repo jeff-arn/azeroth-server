@@ -57,6 +57,9 @@ const LISTEN_RANGE_YELL: f32 = 300.0;
 const LISTEN_RANGE_TEXTEMOTE: f32 = 25.0;
 /// `POWER_MANA`.
 const POWER_MANA: u32 = 0;
+/// `SELECT_FLAG_NO_TOTEM` (`CreatureDefines.h`): the fork
+/// `GetTargetByType` hostile-arm default (`ScriptMgr.cpp`).
+const SELECT_FLAG_NO_TOTEM: u32 = 0x100;
 /// `QUEST_STATUS_COMPLETE`.
 const QUEST_STATUS_COMPLETE: i32 = 1;
 /// `QUEST_STATUS_INCOMPLETE`.
@@ -669,40 +672,54 @@ impl Map {
         match target_type {
             script_target::PROVIDED_TARGET => target,
             script_target::HOSTILE => src.and_then(|s| self.unit_victim(s)),
+            // Fork `GetTargetByType` hostile arms
+            // (`ScriptMgr.cpp:2760-2790`): each routes through
+            // `SelectAttackingTarget` with its mode/position and
+            // `param1 ? param1 : SELECT_FLAG_NO_TOTEM`, so the
+            // requirement check (totems, dead/mask, friendly,
+            // spell range) applies instead of the raw
+            // threat-sorted pick.
             script_target::HOSTILE_SECOND_AGGRO => {
                 let s = src.filter(|g| g.is_creature())?;
-                self.threat_targets_sorted(s).get(1).copied()
+                let flags = if param1 == 0 {
+                    SELECT_FLAG_NO_TOTEM
+                } else {
+                    param1
+                };
+                self.select_attacking_target_for_spell(s, 1, 1, spell_id, flags)
             }
             script_target::HOSTILE_LAST_AGGRO => {
                 let s = src.filter(|g| g.is_creature())?;
-                self.threat_targets_sorted(s).last().copied()
+                let flags = if param1 == 0 {
+                    SELECT_FLAG_NO_TOTEM
+                } else {
+                    param1
+                };
+                self.select_attacking_target_for_spell(s, 2, 0, spell_id, flags)
             }
             script_target::HOSTILE_RANDOM | script_target::HOSTILE_RANDOM_NOT_TOP => {
                 let s = src.filter(|g| g.is_creature())?;
-                let mut list = self.threat_targets_sorted(s);
-                if target_type == script_target::HOSTILE_RANDOM_NOT_TOP && list.len() > 1 {
-                    list.remove(0);
-                }
-                self.pick_random(&list)
+                let flags = if param1 == 0 {
+                    SELECT_FLAG_NO_TOTEM
+                } else {
+                    param1
+                };
+                let position = usize::from(target_type == script_target::HOSTILE_RANDOM_NOT_TOP);
+                self.select_attacking_target_for_spell(s, 0, position, spell_id, flags)
             }
             script_target::HOSTILE_NEAREST | script_target::HOSTILE_FARTHEST => {
                 let s = src.filter(|g| g.is_creature())?;
-                let list = self.threat_targets_sorted(s);
-                let sp = self.object_position(s)?;
-                let pick = if target_type == script_target::HOSTILE_NEAREST {
-                    list.iter().min_by(|a, b| {
-                        self.dist_from(sp, **a)
-                            .partial_cmp(&self.dist_from(sp, **b))
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    })
+                let flags = if param1 == 0 {
+                    SELECT_FLAG_NO_TOTEM
                 } else {
-                    list.iter().max_by(|a, b| {
-                        self.dist_from(sp, **a)
-                            .partial_cmp(&self.dist_from(sp, **b))
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    })
+                    param1
                 };
-                pick.copied()
+                let mode = if target_type == script_target::HOSTILE_NEAREST {
+                    3
+                } else {
+                    4
+                };
+                self.select_attacking_target_for_spell(s, mode, 0, spell_id, flags)
             }
             script_target::OWNER_OR_SELF => src,
             script_target::NEAREST_CREATURE_WITH_ENTRY => {
@@ -835,11 +852,6 @@ impl Map {
             }
             _ => None,
         }
-    }
-
-    fn dist_from(&self, from: Position, guid: ObjectGuid) -> f32 {
-        self.object_position(guid)
-            .map_or(f32::MAX, |p| crate::visibility::dist2d(from, p))
     }
 
     fn friendly_radius(&self, param1: u32, spell_id: Option<u32>) -> f32 {

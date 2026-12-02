@@ -17302,6 +17302,8 @@ const NAX_NPC_ZELIEK: u32 = 16_063;
 const NAX_NPC_THANE: u32 = 16_064;
 const NAX_NPC_BLAUMEUX: u32 = 16_065;
 const NAX_NPC_SAPPHIRON: u32 = 15_989;
+const NAX_NPC_BLIZZARD: u32 = 16_474;
+const NAX_NPC_VOID_ZONE: u32 = 16_697;
 const NAX_NPC_KELTHUZAD: u32 = 15_990;
 const NAX_NPC_LICH_KING: u32 = 16_980;
 const NAX_NPC_MR_BIGGLESWORTH: u32 = 16_998;
@@ -39785,8 +39787,14 @@ impl Map {
             if tongues_due {
                 // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0,
                 // SPELL_CURSE_OF_TONGUES, SELECT_FLAG_POWER_MANA)`
-                // (cpp 1630): mana-user filter unmodeled.
-                if let Some(target) = self.select_random_hostile(guid) {
+                // (cpp 1630).
+                if let Some(target) = self.select_attacking_target_for_spell(
+                    guid,
+                    0,
+                    0,
+                    Some(PLUGGER_SPELL_CURSE_OF_TONGUES),
+                    0x004,
+                ) {
                     if self.do_cast_spell_if_can(
                         guid,
                         PLUGGER_SPELL_CURSE_OF_TONGUES,
@@ -40066,7 +40074,7 @@ impl Map {
             // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 1,
             // nullptr, SELECT_FLAG_PLAYER)` existence check, then
             // the cast lands on the victim (cpp 93-97).
-            if self.select_random_hostile(guid).is_some()
+            if self.select_attacking_target(guid, 0, 1, 0x002).is_some()
                 && self.do_cast_spell_if_can(
                     guid,
                     EMPEROR_SPELL_HAND_OF_THAURISSAN,
@@ -44813,23 +44821,6 @@ impl Map {
         threats.get(idx).copied()
     }
 
-    /// Uniform random pick over live player threat targets (interim for
-    /// `SelectAttackingTarget(..., SELECT_FLAG_PLAYER)`; GM/LOS nuances
-    /// unmodeled, see call-site notes).
-    #[allow(clippy::cast_possible_wrap)]
-    fn mc_random_player_target(&mut self, guid: ObjectGuid) -> Option<ObjectGuid> {
-        let threats: Vec<ObjectGuid> = self
-            .threat_targets_sorted(guid)
-            .into_iter()
-            .filter(|t| t.is_player() && self.unit_is_alive(*t))
-            .collect();
-        if threats.is_empty() {
-            return None;
-        }
-        let idx = self.spell_rng().irand(0, threats.len() as i32 - 1) as usize;
-        threats.get(idx).copied()
-    }
-
     /// `boss_baron_geddonAI::Reset` (cpp 54-68).
     fn geddon_reset(&mut self, guid: ObjectGuid) {
         let ignite = self.rng.urand(10_000, 15_000);
@@ -44916,10 +44907,9 @@ impl Map {
             }
         };
         if living_bomb_due {
-            // NEEDS-MAP-HELPER: exact fork selector
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr,
-            // SELECT_FLAG_PLAYER)`; interim is the threat-list player pick.
-            if let Some(target) = self.mc_random_player_target(guid) {
+            // Fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr,
+            // SELECT_FLAG_PLAYER)` (cpp 108).
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x002) {
                 if self.do_cast_spell_if_can(
                     guid,
                     GEDDON_SPELL_LIVINGBOMB,
@@ -47239,15 +47229,12 @@ impl Map {
                         s.yelled_magma_blast = true;
                     }
                 }
-                // NEEDS-MAP-HELPER: exact fork selectors
-                // (`SELECT_FLAG_PLAYER_NOT_GM`, then `SELECT_FLAG_PET`,
-                // both with LOS; cpp 465/468); interim is the player pick,
-                // then any live non-player threat target.
-                let target = self.mc_random_player_target(guid).or_else(|| {
-                    self.threat_targets_sorted(guid)
-                        .into_iter()
-                        .find(|t| !t.is_player() && self.unit_is_alive(*t))
-                });
+                // Fork tries a random player first, then a random
+                // pet (`SELECT_FLAG_PLAYER_NOT_GM`, then
+                // `SELECT_FLAG_PET`; cpp 465/468).
+                let target = self
+                    .select_attacking_target(guid, 0, 0, 0x200)
+                    .or_else(|| self.select_attacking_target(guid, 0, 0, 0x400));
                 if let Some(target) = target {
                     if self.do_cast_spell_if_can(
                         guid,
@@ -47269,11 +47256,13 @@ impl Map {
     /// `AttackerStateUpdate`, `ResetAttackTimer`) tick globally and are
     /// not transcribed.
     fn ragnaros_check_for_melee(&mut self, guid: ObjectGuid) {
-        // Current victim reachable (cpp 487-500).
+        // Current victim reachable (cpp 487-500): player,
+        // not a GM, melee-reachable, in LOS.
         let victim_ok = self.unit_victim(guid).is_some_and(|v| {
-            v.is_player() && self.can_reach_melee(guid, v)
-            // NEEDS-MAP-HELPER: `IsWithinLOSInMap` (cpp 489) and the
-            // GM check on `ToPlayer()`; LOS/GM unmodeled.
+            v.is_player()
+                && !self.player_is_game_master(v)
+                && self.can_reach_melee(guid, v)
+                && self.units_in_line_of_sight(guid, v)
         });
         if victim_ok {
             if let Some(s) = self.ragnaros_state_mut(guid) {
@@ -47282,15 +47271,11 @@ impl Map {
             return;
         }
         // Top-aggro reachable player (cpp 503-520): threat switch.
-        // NEEDS-MAP-HELPER: exact fork selector (`TOPAGGRO` + PLAYER_NOT_GM
-        // + LOS + MELEE_RANGE); interim is the first reachable live player
-        // on the threat list.
+        // Fork `SelectAttackingTarget(TOPAGGRO, 0, nullptr,
+        // SELECT_FLAG_PLAYER_NOT_GM | SELECT_FLAG_IN_LOS |
+        // SELECT_FLAG_IN_MELEE_RANGE)`.
         let current = self.unit_victim(guid);
-        let threats = self.threat_targets_sorted(guid);
-        let player_pick = threats
-            .iter()
-            .find(|t| t.is_player() && self.unit_is_alive(**t) && self.can_reach_melee(guid, **t))
-            .copied();
+        let player_pick = self.select_attacking_target(guid, 1, 0, 0x200 | 0x001 | 0x040);
         if let Some(pick) = player_pick {
             if let Some(old) = current {
                 self.modify_threat_percent_of(guid, old, -100);
@@ -47302,12 +47287,10 @@ impl Map {
             return;
         }
         // Any reachable pet (cpp 526-541).
-        // NEEDS-MAP-HELPER: exact fork pet selector; interim is the first
-        // reachable live non-player threat target.
-        let pet_pick = threats
-            .iter()
-            .find(|t| !t.is_player() && self.unit_is_alive(**t) && self.can_reach_melee(guid, **t))
-            .copied();
+        // Fork `SelectAttackingTarget(TOPAGGRO, 0, nullptr,
+        // SELECT_FLAG_PET | SELECT_FLAG_IN_LOS |
+        // SELECT_FLAG_IN_MELEE_RANGE)`.
+        let pet_pick = self.select_attacking_target(guid, 1, 0, 0x400 | 0x001 | 0x040);
         if let Some(pick) = pet_pick {
             if let Some(old) = current {
                 self.modify_threat_percent_of(guid, old, -100);
@@ -47316,9 +47299,10 @@ impl Map {
             return;
         }
         // Anything at all (cpp 544-559): threat switch, still no melee.
-        // NEEDS-MAP-HELPER: exact fork selector (`NOT_PLAYER` + LOS +
-        // MELEE_RANGE).
-        if let Some(pick) = threats.first().copied() {
+        // Fork `SelectAttackingTarget(TOPAGGRO, 0, nullptr,
+        // SELECT_FLAG_NOT_PLAYER | SELECT_FLAG_IN_LOS |
+        // SELECT_FLAG_IN_MELEE_RANGE)`.
+        if let Some(pick) = self.select_attacking_target(guid, 1, 0, 0x800 | 0x001 | 0x040) {
             if let Some(old) = current {
                 self.modify_threat_percent_of(guid, old, -100);
             }
@@ -47482,11 +47466,9 @@ impl Map {
                 },
             ) == CastOutcome::Started
         {
-            // NEEDS-MAP-HELPER: exact fork selector
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr,
-            // SELECT_FLAG_PLAYER)` (cpp 124) + `NearTeleportTo` (cpp 127);
-            // interim is the threat-list player pick.
-            if let Some(target) = self.mc_random_player_target(guid) {
+            // Fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0, nullptr,
+            // SELECT_FLAG_PLAYER)` (cpp 124) + `NearTeleportTo` (cpp 127).
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x002) {
                 self.do_reset_threat(guid);
                 // NEEDS-MAP-HELPER: `NearTeleportTo(pTarget)` (cpp 127).
                 self.attack_start(guid, target);
@@ -48196,9 +48178,9 @@ impl Map {
             }
         };
         if burn_due {
-            // NEEDS-MAP-HELPER: exact fork selector
-            // `SelectAttackingTarget(RANDOM, 0, nullptr, SELECT_FLAG_PLAYER)`.
-            if let Some(target) = self.mc_random_player_target(guid) {
+            // Fork `SelectAttackingTarget(RANDOM, 0, nullptr,
+            // SELECT_FLAG_PLAYER)` (`molten_core.cpp:451`).
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x002) {
                 if self.cast_spell(
                     guid,
                     FIRELORD_SPELL_SOULBURN,
@@ -48262,28 +48244,18 @@ impl Map {
             }
         };
         if surge_due {
-            // NEEDS-MAP-HELPER: exact fork selector
-            // `SelectAttackingTarget(ATTACKING_TARGET_FARTHEST, 0,
-            // SPELL_SURGE, SELECT_FLAG_PLAYER | SELECT_FLAG_IN_LOS)`
-            // (cpp 508); LOS unmodeled. Interim is the farthest live
-            // player on the threat list.
-            let me = self.unit_position(guid).unwrap_or_default();
-            let mut farthest: Option<ObjectGuid> = None;
-            let mut farthest_d2 = 0.0;
-            for t in self.threat_targets_sorted(guid) {
-                if !t.is_player() || !self.unit_is_alive(t) {
-                    continue;
-                }
-                let p = self.unit_position(t).unwrap_or_default();
-                let dx = p.x - me.x;
-                let dy = p.y - me.y;
-                let d2 = dx * dx + dy * dy;
-                if farthest.is_none() || d2 > farthest_d2 {
-                    farthest = Some(t);
-                    farthest_d2 = d2;
-                }
-            }
-            if let Some(target) = farthest {
+            // Fork targets `SelectAttackingTarget(FARTHEST, 0,
+            // SPELL_SURGE, SELECT_FLAG_PLAYER |
+            // SELECT_FLAG_IN_LOS)` (cpp 505-518): only surges
+            // past 7yd.
+            if let Some(target) = self.select_attacking_target_for_spell(
+                guid,
+                4,
+                0,
+                Some(LAVASURGER_SPELL_SURGE),
+                0x002 | 0x001,
+            ) {
+                let me = self.unit_position(guid).unwrap_or_default();
                 let tp = self.unit_position(target).unwrap_or_default();
                 let dx = tp.x - me.x;
                 let dy = tp.y - me.y;
@@ -53138,16 +53110,37 @@ impl Map {
             }
         };
         if ability_due {
-            // NEEDS-MAP-HELPER: fork targets
-            // `SelectAttackingTarget(RANDOM, 0, SPELL_VOIDZONE,
-            // SELECT_FLAG_IN_LOS | SELECT_FLAG_PLAYER)`, floors
-            // the height via map `GetHeight` (min 241.35), and
-            // summons `NPC_VOID_ZONE` (16697) with
-            // wander/random-motion + 0.1 run/walk speed.
-            if self.do_cast_spell_if_can(guid, BLAU_SPELL_VOIDZONE, CastTarget::SelfCast) {
-                self.do_script_text(BLAU_SAY_SPECIAL, guid, None, -1);
-                if let Some(s) = self.blaumeux_state_mut(guid) {
-                    s.ability_timer_ms = 12_000;
+            // Fork targets `SelectAttackingTarget(RANDOM, 0,
+            // SPELL_VOIDZONE, SELECT_FLAG_IN_LOS |
+            // SELECT_FLAG_PLAYER)`, floors the height (min
+            // 241.35), and summons `NPC_VOID_ZONE` (cpp 458-472).
+            if let Some(target) = self.select_attacking_target_for_spell(
+                guid,
+                0,
+                0,
+                Some(BLAU_SPELL_VOIDZONE),
+                0x001 | 0x002,
+            ) {
+                let pos = self.unit_position(target).unwrap_or_default();
+                let height = (self.ground_z(pos.x, pos.y, pos.z) + 0.2).max(241.35);
+                if self
+                    .summon_creature(
+                        NAX_NPC_VOID_ZONE,
+                        Position::new(pos.x, pos.y, height, 0.0),
+                        guid,
+                        NAX_TEMPSUMMON_TIMED_DESPAWN,
+                        90_000,
+                    )
+                    .is_some()
+                {
+                    // NEEDS-MAP-HELPER: wander distance 0.1 +
+                    // 0.1 run/walk speed + `MoveRandom` (cpp 466-468).
+                    self.do_script_text(BLAU_SAY_SPECIAL, guid, None, -1);
+                    if let Some(s) = self.blaumeux_state_mut(guid) {
+                        s.ability_timer_ms = 12_000;
+                    }
+                } else if let Some(s) = self.blaumeux_state_mut(guid) {
+                    s.ability_timer_ms = 100;
                 }
             } else if let Some(s) = self.blaumeux_state_mut(guid) {
                 s.ability_timer_ms = 100;
@@ -53431,6 +53424,7 @@ impl Map {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // fork-mandated per-ability legs (cpp 600-700).
     fn korthazz_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let is_spirit = self
             .ai
@@ -53517,10 +53511,18 @@ impl Map {
             }
         };
         if ability_due {
-            // NEEDS-MAP-HELPER: fork targets
-            // `SelectAttackingTarget(RANDOM, 0, SPELL_METEOR,
-            // SELECT_FLAG_IN_LOS | SELECT_FLAG_PLAYER)`.
-            if self.do_cast_spell_if_can(guid, KORT_SPELL_METEOR, CastTarget::SelfCast) {
+            // Fork targets `SelectAttackingTarget(RANDOM, 0,
+            // SPELL_METEOR, SELECT_FLAG_IN_LOS |
+            // SELECT_FLAG_PLAYER)` and casts at the target
+            // (cpp 657-664).
+            if let Some(target) = self.select_attacking_target_for_spell(
+                guid,
+                0,
+                0,
+                Some(KORT_SPELL_METEOR),
+                0x001 | 0x002,
+            ) && self.do_cast_spell_if_can(guid, KORT_SPELL_METEOR, CastTarget::Unit(target))
+            {
                 self.do_script_text(KORT_SAY_SPECIAL, guid, None, -1);
                 let next = self.rng.urand(12_000, 15_000);
                 if let Some(s) = self.korthazz_state_mut(guid) {
@@ -53702,10 +53704,17 @@ impl Map {
             }
         };
         if ability_due {
-            // NEEDS-MAP-HELPER: fork targets
-            // `SelectAttackingTarget(RANDOM, 0, SPELL_HOLY_WRATH,
-            // SELECT_FLAG_IN_LOS)`.
-            if self.do_cast_spell_if_can(guid, ZELI_SPELL_HOLY_WRATH, CastTarget::SelfCast) {
+            // Fork targets `SelectAttackingTarget(RANDOM, 0,
+            // SPELL_HOLY_WRATH, SELECT_FLAG_IN_LOS)` and casts
+            // at the target (cpp 748-755).
+            if let Some(target) = self.select_attacking_target_for_spell(
+                guid,
+                0,
+                0,
+                Some(ZELI_SPELL_HOLY_WRATH),
+                0x001,
+            ) && self.do_cast_spell_if_can(guid, ZELI_SPELL_HOLY_WRATH, CastTarget::Unit(target))
+            {
                 let next = self.rng.urand(10_000, 14_000);
                 if let Some(s) = self.zeliek_state_mut(guid) {
                     s.ability_timer_ms = next;
@@ -54356,9 +54365,9 @@ impl Map {
 
     fn gothik_reset_threat_and_attack_nearest(&mut self, guid: ObjectGuid) {
         // `DoResetThreat` + nearest in-LOS target `AttackStart` +
-        // 300 threat (cpp 573-581). Random-hostile approximation:
+        // 300 threat (cpp 573-581).
         self.do_reset_threat(guid);
-        let target = self.select_random_hostile(guid);
+        let target = self.select_attacking_target(guid, 3, 0, 0x001);
         if let Some(t) = target {
             self.attack_start(guid, t);
             self.add_threat(guid, t, 300.0);
@@ -54634,13 +54643,19 @@ impl Map {
                         }
                     };
                     if sb_due {
-                        // NEEDS-MAP-HELPER: fork targets
-                        // `SelectAttackingTarget(RANDOM, 0,
-                        // SPELL_SHADOWBOLT, SELECT_FLAG_IN_LOS)`.
-                        if self.do_cast_spell_if_can(
+                        // Fork targets `SelectAttackingTarget(RANDOM, 0,
+                        // SPELL_SHADOWBOLT, SELECT_FLAG_IN_LOS)` and
+                        // casts at the target (cpp 541-545).
+                        if let Some(target) = self.select_attacking_target_for_spell(
+                            guid,
+                            0,
+                            0,
+                            Some(GOTH_SPELL_SHADOWBOLT),
+                            0x001,
+                        ) && self.do_cast_spell_if_can(
                             guid,
                             GOTH_SPELL_SHADOWBOLT,
-                            CastTarget::SelfCast,
+                            CastTarget::Unit(target),
                         ) {
                             let next = self.rng.urand(1600, 2000);
                             if let Some(s) = self.gothik_state_mut(guid) {
@@ -55555,11 +55570,9 @@ impl Map {
 
     #[allow(clippy::approx_constant)]
     fn kelthuzad_spawn_and_send_p1_creature(&mut self, guid: ObjectGuid, entry: u32) -> bool {
-        // NEEDS-MAP-HELPER: fork targets a random player
-        // (`SelectAttackingTarget(RANDOM, 0, nullptr,
-        // SELECT_FLAG_PLAYER)`); approximated with a random
-        // hostile here.
-        let Some(target) = self.select_random_hostile(guid) else {
+        // Fork targets a random player (`SelectAttackingTarget(RANDOM, 0,
+        // nullptr, SELECT_FLAG_PLAYER)`, cpp 434).
+        let Some(target) = self.select_attacking_target(guid, 0, 0, 0x002) else {
             return false;
         };
         let alcove = KT_ALCOVES[usize::try_from(self.rng.urand(0, 6)).unwrap_or(0)];
@@ -56027,10 +56040,16 @@ impl Map {
                 if let Some(s) = self.kelthuzad_state_mut(guid) {
                     s.detonate_mana_timer_ms = roll_12;
                 }
-                // NEEDS-MAP-HELPER: fork targets a random
-                // mana-user player (`SELECT_FLAG_POWER_MANA |
-                // SELECT_FLAG_PLAYER`).
-                if let Some(t) = self.select_random_hostile(guid) {
+                // Fork targets a random mana-user player
+                // (`SELECT_FLAG_POWER_MANA |
+                // SELECT_FLAG_PLAYER`, cpp 722).
+                if let Some(t) = self.select_attacking_target_for_spell(
+                    guid,
+                    0,
+                    0,
+                    Some(KT_SPELL_MANA_DETONATION),
+                    0x004 | 0x002,
+                ) {
                     if self.do_cast_spell_if_can(
                         guid,
                         KT_SPELL_MANA_DETONATION,
@@ -58876,15 +58895,31 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: fork targets a random player
+            // Fork targets a random player
             // (`SELECT_FLAG_PLAYER_NOT_GM`), offsets the summon
             // by a 5yd random angle, and summons `NPC_BLIZZARD`
-            // (16474, `TEMPSUMMON_TIMED_DESPAWN`, 30s) at z=138.0
-            // (cpp 441-452).
-            if self.select_random_hostile(guid).is_some() {
-                // Summon goes here once the target is known.
-                if let Some(s) = self.sapphiron_state_mut(guid) {
-                    s.blizzard_timer_ms = 20_000;
+            // at z=138.0 (cpp 441-452).
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x200) {
+                let pos = self.unit_position(target).unwrap_or_default();
+                let angle = self.rng.frand(0.0, core::f32::consts::PI * 2.0);
+                let summoned = self.summon_creature(
+                    NAX_NPC_BLIZZARD,
+                    Position::new(
+                        pos.x + angle.cos() * 5.0,
+                        pos.y + angle.sin() * 5.0,
+                        138.0,
+                        0.0,
+                    ),
+                    guid,
+                    NAX_TEMPSUMMON_TIMED_DESPAWN,
+                    30_000,
+                );
+                if summoned.is_some() {
+                    if let Some(s) = self.sapphiron_state_mut(guid) {
+                        s.blizzard_timer_ms = 20_000;
+                    }
+                } else if let Some(s) = self.sapphiron_state_mut(guid) {
+                    s.blizzard_timer_ms = 100;
                 }
             } else if let Some(s) = self.sapphiron_state_mut(guid) {
                 s.blizzard_timer_ms = 100;
@@ -59174,9 +59209,9 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: fork targets nearest player
-                // (`SELECTING NEAREST`, `SELECT_FLAG_PLAYER`).
-                if let Some(t) = self.select_random_hostile(guid) {
+                // Fork targets the nearest player (`ATTACKING_TARGET_NEAREST`,
+                // `SELECT_FLAG_PLAYER`, cpp 215).
+                if let Some(t) = self.select_attacking_target(guid, 3, 0, 0x002) {
                     self.do_cast_spell_if_can(guid, THAD_SPELL_SHOCK, CastTarget::Unit(t));
                 }
             }
@@ -64576,10 +64611,9 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(RANDOM, 0,
-            // SELECT_FLAG_PLAYER)` semantics; `select_random_hostile` is the
-            // pending helper (cpp 266).
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork `SelectAttackingTarget(RANDOM, 0, nullptr,
+            // SELECT_FLAG_PLAYER)` (cpp 266).
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x002) {
                 if self.do_cast_spell_if_can(
                     guid,
                     JINDO_SPELL_DELUSIONS_OF_JINDO,
@@ -64639,9 +64673,11 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(RANDOM, 0,
-            // SPELL_BANISH, SELECT_FLAG_PLAYER)` semantics (cpp 292).
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork `SelectAttackingTarget(RANDOM, 0,
+            // SPELL_BANISH, SELECT_FLAG_PLAYER)` (cpp 292).
+            if let Some(target) =
+                self.select_attacking_target_for_spell(guid, 0, 0, Some(JINDO_SPELL_BANISH), 0x002)
+            {
                 if self.do_cast_spell_if_can(guid, JINDO_SPELL_BANISH, CastTarget::Unit(target)) {
                     let next = self.rng.urand(15, 35) * 1000;
                     if let Some(s) = self.jindo_state_mut(guid) {
@@ -65212,10 +65248,10 @@ impl Map {
                     (s.global_cooldown_ms, s.watch_target)
                 });
             if cd == 0 && watch.is_empty() {
-                // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(RANDOM, 1,
-                // SELECT_FLAG_PLAYER)` second-threat-player semantics (cpp 446)
-                // + `GetCharmerOrOwnerPlayerOrPlayerItself` (cpp 448).
-                if let Some(target) = self.select_random_hostile(guid) {
+                // Fork `SelectAttackingTarget(RANDOM, 1, nullptr,
+                // SELECT_FLAG_PLAYER)` (cpp 446); the charmer/owner
+                // resolution (cpp 448) stays on the helper.
+                if let Some(target) = self.select_attacking_target(guid, 0, 1, 0x002) {
                     if self.do_cast_spell_if_can(
                         guid,
                         MANDOKIR_SPELL_WATCH,
@@ -76625,8 +76661,8 @@ impl Map {
                     _ => FANKRISS_SPELL_ENTANGLE_3,
                 };
                 // `SelectAttackingTarget(RANDOM, 0, nullptr, SELECT_FLAG_PLAYER)`
-                // (cpp 355): player filter unmodeled.
-                if let Some(target) = self.select_random_hostile(guid)
+                // (cpp 355).
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x002)
                     && self.do_cast_spell_if_can(guid, spell, CastTarget::Unit(target))
                     && let Some(s) = self.fankriss_state_mut(guid)
                 {
@@ -77467,11 +77503,15 @@ impl Map {
         };
         if due {
             // `SelectAttackingTarget(RANDOM, 0, SPELL_CHARGE,
-            // SELECT_FLAG_NOT_IN_MELEE_RANGE)` (cpp 406): melee filter
-            // unmodeled, random hostile used.
+            // SELECT_FLAG_NOT_IN_MELEE_RANGE)` (cpp 406).
             let hoist77 = self.rng.urand(15_000, 20_000);
-            if let Some(target) = self.select_random_hostile(guid)
-                && self.do_cast_spell_if_can(guid, BUGTRIO_SPELL_CHARGE, CastTarget::Unit(target))
+            if let Some(target) = self.select_attacking_target_for_spell(
+                guid,
+                0,
+                0,
+                Some(BUGTRIO_SPELL_CHARGE),
+                0x080,
+            ) && self.do_cast_spell_if_can(guid, BUGTRIO_SPELL_CHARGE, CastTarget::Unit(target))
                 && let Some(s) = self.vem_state_mut(guid)
             {
                 s.charge_timer_ms = hoist77;
@@ -77515,7 +77555,9 @@ impl Map {
             // SELECT_FLAG_IN_MELEE_RANGE)` (cpp 430): existence check only —
             // fork still casts on the victim.
             let hoist75 = self.rng.urand(15_000, 20_000);
-            if self.select_random_hostile(guid).is_some()
+            if self
+                .select_attacking_target_for_spell(guid, 0, 0, Some(BUGTRIO_SPELL_KNOCKDOWN), 0x040)
+                .is_some()
                 && self.do_cast_spell_if_can(
                     guid,
                     BUGTRIO_SPELL_KNOCKDOWN,
@@ -78774,7 +78816,7 @@ impl Map {
                 s.sweep_timer_ms = OURO_SWEEP_TIMER_MS;
             }
             // Sand Blast at top aggro (fork `<=` targeting: TOPAGGRO +
-            // PLAYER-only filter unmodeled, cpp 270).
+            // SPELL_SANDBLAST + PLAYER, cpp 270).
             let due = {
                 let Some(s) = self.ouro_state_mut(guid) else {
                     return;
@@ -78787,7 +78829,13 @@ impl Map {
                 }
             };
             if due {
-                if let Some(target) = self.select_attacking_target(guid, 1, 0, 0) {
+                if let Some(target) = self.select_attacking_target_for_spell(
+                    guid,
+                    1,
+                    0,
+                    Some(OURO_SPELL_SANDBLAST),
+                    0x002,
+                ) {
                     // Fork `SetInFront` (cpp 273).
                     self.set_facing_to_object(guid, target);
                     // NEEDS-MAP-HELPER: `SetTargetGuid`
@@ -79596,8 +79644,8 @@ impl Map {
         };
         if due {
             // `SelectAttackingTarget(RANDOM, 0, nullptr, SELECT_FLAG_IN_LOS)`
-            // (cpp 514): LOS filter unmodeled.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // (cpp 514).
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x001) {
                 let pos = self.unit_position(target).unwrap_or_default();
                 if let Some(trigger) = self.summon_creature(
                     VISCIDUS_NPC_TRIGGER,
@@ -80881,9 +80929,10 @@ impl Map {
     /// Shared `UpdateMelee` (cpp 360-374): melee-range hostile retarget.
     /// Returns true when a target is held.
     fn cthun_update_melee(&mut self, guid: ObjectGuid, reset_orientation: bool) -> bool {
-        // NEEDS-MAP-HELPER: `SelectHostileTargetMelee` taunt/melee-range
-        // selector (cpp 382-442) + `DoStopAttack` + `SetOrientation` restore
-        // (cpp 364-366); drive approximation:
+        // NEEDS-MAP-HELPER: `SelectHostileTargetMelee` taunt-aura head
+        // (cpp 398-415; no aura-by-type query on Map) + `DoStopAttack`
+        // + `SetOrientation` restore (cpp 364-366); threatlist
+        // fallback (cpp 417-431) below is ported.
         let Some(victim) = self.unit_victim(guid) else {
             if reset_orientation {
                 // Fork `SetOrientation(defaultOrientation)`
@@ -80895,6 +80944,30 @@ impl Map {
             return false;
         };
         if !self.can_reach_melee(guid, victim) {
+            // Threatlist fallback (cpp 417-431): random melee-range
+            // pick; reset the old victim's threat if it left melee;
+            // refresh via the hostile target; face + `AttackStart`
+            // unless CC'd.
+            if self.select_attacking_target(guid, 0, 0, 0x040).is_some() {
+                if !self.can_reach_melee(victim, guid) {
+                    self.modify_threat_percent_of(guid, victim, -100);
+                }
+                if let Some(target) = self.get_hostile_target(guid) {
+                    // NEEDS-MAP-HELPER: fear/confuse-aura half of the
+                    // CC gate (cpp 434-438); unit-state half below.
+                    let cc = self.unit_base(guid).is_some_and(|u| {
+                        u.has_unit_state(mangos_entities::unit::UNIT_STATE_STUNNED)
+                            || u.has_unit_state(mangos_entities::unit::UNIT_STATE_FEIGN_DEATH)
+                            || u.has_unit_state(mangos_entities::unit::UNIT_STATE_CONFUSED)
+                            || u.has_unit_state(mangos_entities::unit::UNIT_STATE_FLEEING)
+                    });
+                    if !cc {
+                        self.set_facing_to_object(guid, target);
+                        self.attack_start(guid, target);
+                    }
+                    return true;
+                }
+            }
             return false;
         }
         true
@@ -82157,7 +82230,7 @@ impl Map {
                 return;
             };
         }
-        // Mind Flay (random, spell 26044 + PLAYER + LOS: filters unmodeled).
+        // Mind Flay (random, spell 26044 + PLAYER + LOS, cpp 862).
         let due = {
             let Some(s) = self.qiraji_mindslayer_state_mut(guid) else {
                 return;
@@ -82170,7 +82243,13 @@ impl Map {
             }
         };
         if due {
-            if let Some(target) = self.select_random_hostile(guid) {
+            if let Some(target) = self.select_attacking_target_for_spell(
+                guid,
+                0,
+                0,
+                Some(MINDSLAYER_SPELL_MIND_FLAY),
+                0x002 | 0x001,
+            ) {
                 if self.do_cast_spell_if_can(
                     guid,
                     MINDSLAYER_SPELL_MIND_FLAY,
@@ -82183,7 +82262,7 @@ impl Map {
                 }
             }
         }
-        // Mind Blast (top aggro, spell 26048 + PLAYER + LOS: filters unmodeled).
+        // Mind Blast (top aggro, spell 26048 + PLAYER + LOS, cpp 877).
         let due = {
             let Some(s) = self.qiraji_mindslayer_state_mut(guid) else {
                 return;
@@ -82196,7 +82275,13 @@ impl Map {
             }
         };
         if due {
-            if let Some(target) = self.select_attacking_target(guid, 1, 0, 0) {
+            if let Some(target) = self.select_attacking_target_for_spell(
+                guid,
+                1,
+                0,
+                Some(MINDSLAYER_SPELL_MIND_BLAST),
+                0x002 | 0x001,
+            ) {
                 if self.do_cast_spell_if_can(
                     guid,
                     MINDSLAYER_SPELL_MIND_BLAST,
@@ -82209,7 +82294,7 @@ impl Map {
                 }
             }
         }
-        // Insanity (random, spell 26079 + PLAYER + LOS: filters unmodeled).
+        // Insanity (random, spell 26079 + PLAYER + LOS, cpp 892).
         let due = {
             let Some(s) = self.qiraji_mindslayer_state_mut(guid) else {
                 return;
@@ -82222,7 +82307,13 @@ impl Map {
             }
         };
         if due {
-            if let Some(target) = self.select_random_hostile(guid) {
+            if let Some(target) = self.select_attacking_target_for_spell(
+                guid,
+                0,
+                0,
+                Some(MINDSLAYER_SPELL_INSANITY),
+                0x002 | 0x001,
+            ) {
                 if self.do_cast_spell_if_can(
                     guid,
                     MINDSLAYER_SPELL_INSANITY,
@@ -84073,9 +84164,16 @@ impl Map {
             }
         };
         if charge_due {
-            // The fork spell filter (cpp 1224) is threat-list-only data to
-            // the selector, so it is dropped here.
-            let target = self.select_attacking_target(guid, 4, 0, GUARDS_SELECT_FLAG_PLAYER_IN_LOS);
+            // Fork targets `SelectAttackingTarget(FARTHEST, 0,
+            // SPELL_SHIELD_CHARGE, SELECT_FLAG_PLAYER |
+            // SELECT_FLAG_IN_LOS)` (cpp 1224).
+            let target = self.select_attacking_target_for_spell(
+                guid,
+                4,
+                0,
+                Some(GUARDS_SPELL_SHIELD_CHARGE),
+                GUARDS_SELECT_FLAG_PLAYER_IN_LOS,
+            );
             if let Some(target) = target {
                 let hoist37 = self.rng.urand(12_000, 16_000);
                 let is_slipkik = self.object_entry(guid) == Some(DM_NPC_GUARD_SLIPKIK);

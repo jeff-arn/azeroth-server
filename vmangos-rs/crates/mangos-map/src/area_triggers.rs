@@ -32,7 +32,7 @@ const TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
 )]
 impl Map {
     /// `Player::IsGameMaster` (`Player.h:804`).
-    fn player_is_game_master(&self, player: ObjectGuid) -> bool {
+    pub(crate) fn player_is_game_master(&self, player: ObjectGuid) -> bool {
         self.player(player)
             .is_some_and(|p| p.extra_flags & PLAYER_EXTRA_GM_ON != 0)
     }

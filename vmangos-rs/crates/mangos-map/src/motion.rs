@@ -814,6 +814,19 @@ impl Map {
         self.heights.ground_z(x, y, z_hint)
     }
 
+    /// `WorldObject::IsWithinLOSInMap` static half
+    /// (`Object.cpp:1617`): unit positions with the +2.0
+    /// height convention the selector uses (fork uses the
+    /// target z + 1.0 and the caster collision height; the
+    /// +2.0 form is the established in-tree approximation).
+    /// Fail-open without tiles, like the query itself.
+    pub(crate) fn units_in_line_of_sight(&mut self, a: ObjectGuid, b: ObjectGuid) -> bool {
+        let (Some(pa), Some(pb)) = (self.unit_position(a), self.unit_position(b)) else {
+            return false;
+        };
+        self.is_in_line_of_sight(pa.x, pa.y, pa.z + 2.0, pb.x, pb.y, pb.z + 2.0, false)
+    }
+
     /// `Map::IsWithinLOS` static half
     /// (`VMapManager2::isInLineOfSight`).
     #[allow(clippy::too_many_arguments)]

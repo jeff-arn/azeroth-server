@@ -17,9 +17,6 @@
 //! the fork's charge-on-`SPELL_CAST_OK` rule.
 //!
 //! Recorded remainders:
-//! - UNMODELED: the buy path's `IsWithinLOSInMap`
-//!   gate (no LOS helper on Map yet; the same
-//!   `NEEDS-MAP-HELPER` recorded across content).
 //! - UNMODELED: greeting locales beyond the default
 //!   content (session locale is always default).
 
@@ -503,6 +500,9 @@ impl Map {
     pub fn trainer_buy_spell(&mut self, guid: ObjectGuid, npc_guid: ObjectGuid, spell_id: u32) {
         if !self.npc_if_can_interact_with(guid, npc_guid, NPC_FLAG_TRAINER)
             || !self.is_trainer_of(guid, npc_guid, true)
+            // Fork `!unit->IsWithinLOSInMap(_player)` buy gate
+            // (`NPCHandler.cpp:280`).
+            || !self.units_in_line_of_sight(npc_guid, guid)
         {
             self.send_training_failure(guid, npc_guid, spell_id, TRAIN_FAIL_UNAVAILABLE);
             return;

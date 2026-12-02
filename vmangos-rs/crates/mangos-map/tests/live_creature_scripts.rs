@@ -14,6 +14,7 @@ use mangos_dbc::{DbcFile, FieldValue, formats};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player};
 use mangos_guid::ObjectGuid;
 use mangos_map::spells::{CastOptions, CastOutcome, CastTarget};
+use mangos_map::visibility::dist2d;
 use mangos_map::{Map, MapConfig, WorldRng, WorldStores};
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
@@ -401,6 +402,101 @@ fn bench_anubrekhan_los_pull() {
         "Aggro set TYPE_ANUB_REKHAN IN_PROGRESS"
     );
     println!("LIVE-ANUBREKHAN-LOS-PULL-PASS");
+}
+
+#[test]
+#[ignore = "requires bench world+characters DBs, CHARACTER_LOAD_GUID, MANGOS_DBC_DIR, MANGOS_MAPS_DIR, MANGOS_MMAPS_DIR, MANGOS_VMAPS_DIR"]
+fn bench_mindslayer_los_flay() {
+    let stores = load_stores();
+    let (mut map, player, respawns) = make_map(&stores, 531);
+    let mut now = 1000u32;
+    heal(&mut map, player);
+    // VMap tile precondition (fail-open guard, `live_motion.rs:260-291`
+    // pattern): tiles MUST be proven loaded BEFORE any LOS-flagged
+    // selection runs — the LOS query returns true with no tiles,
+    // so a tile-less run would pass vacuously (`vmaps.rs:426-431`).
+    let maps_dir: PathBuf = std::env::var_os("MANGOS_MAPS_DIR")
+        .expect("MANGOS_MAPS_DIR")
+        .into();
+    map.set_maps_dir(Some(maps_dir));
+    let navmesh_dir: PathBuf = std::env::var_os("MANGOS_MMAPS_DIR")
+        .expect("MANGOS_MMAPS_DIR")
+        .into();
+    map.set_mmaps_dir(Some(navmesh_dir));
+    let vmaps_dir: PathBuf = std::env::var_os("MANGOS_VMAPS_DIR")
+        .expect("MANGOS_VMAPS_DIR")
+        .into();
+    map.set_vmaps_dir(Some(vmaps_dir), true, true);
+    // Qiraji Mindslayer SQL pos (creature 15246).
+    let (bx, by, bz) = (-9026.29f32, 1855.09f32, -44.2295f32);
+    relocate(&mut map, player, &respawns, bx + 10.0, by, bz);
+    let ppos = map.object_position(player).expect("player pos");
+    assert!(
+        map.navmesh_active_at(ppos),
+        "navmesh tile must cover the mindslayer spot"
+    );
+    // The height must come from the tile, not the hint.
+    let ground = map.ground_z(ppos.x, ppos.y, ppos.z);
+    assert!(
+        (ground - ppos.z).abs() < 2.0,
+        "ground {ground} vs saved z {}",
+        ppos.z
+    );
+    // The LOS query itself runs on the proven tiles (clear
+    // same-room pair).
+    assert!(
+        map.is_in_line_of_sight(bx, by, bz + 2.0, ppos.x, ppos.y, ppos.z + 2.0, false),
+        "mindslayer room LOS is clear"
+    );
+    // Pull into combat; the threat list is the player alone. The
+    // nearest mindslayer is the engagement anchor (several share
+    // the pack).
+    let mut slayer = None;
+    for _ in 0..400 {
+        tick(&mut map, &mut now, 1);
+        let ppos = map.object_position(player).expect("player pos");
+        let near = map
+            .visible_to(player)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .filter(|g| map.creature(*g).is_some_and(|c| c.info.entry == 15_246))
+            .min_by(|a, b| {
+                let da = map
+                    .object_position(*a)
+                    .map_or(f32::MAX, |p| dist2d(ppos, p));
+                let db = map
+                    .object_position(*b)
+                    .map_or(f32::MAX, |p| dist2d(ppos, p));
+                da.total_cmp(&db)
+            });
+        if near.is_some_and(|g| map.ai_in_combat(g)) {
+            slayer = near;
+            break;
+        }
+    }
+    let slayer = slayer.expect("mindslayer engaged");
+    // Mind Flay (RANDOM, 0, 26044, PLAYER | IN_LOS, 12-15s): the
+    // LOS-flagged selector must resolve the player and the cast
+    // must land the periodic aura on the player.
+    let mut flayed = false;
+    for i in 0..400u32 {
+        tick(&mut map, &mut now, 1);
+        if i % 50 == 0 {
+            heal(&mut map, player);
+        }
+        if map
+            .aura_holders(player)
+            .iter()
+            .any(|h| h.spell_id == 26_044 && h.caster == slayer)
+        {
+            flayed = true;
+            break;
+        }
+    }
+    assert!(flayed, "mind flay aura landed on the player");
+    println!("LIVE-MINDSLAYER-LOS-FLAY-PASS");
 }
 
 #[test]

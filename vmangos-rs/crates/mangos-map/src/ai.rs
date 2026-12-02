@@ -1005,14 +1005,28 @@ impl Map {
     /// `target`: fork `AttackingTarget` (RANDOM 0,
     /// TOPAGGRO 1, BOTTOMAGGRO 2, NEAREST 3, FARTHEST 4);
     /// `flags`: fork `SelectFlags` (`CreatureDefines.h:516`).
-    /// The friendly recheck folds into threat-list
-    /// membership; FARTHEST uses center distance (fork
+    /// FARTHEST uses center distance (fork
     /// `GetCombatDistance` unmodeled).
     pub(crate) fn select_attacking_target(
         &mut self,
         guid: ObjectGuid,
         target: u32,
         position: usize,
+        flags: u32,
+    ) -> Option<ObjectGuid> {
+        self.select_attacking_target_for_spell(guid, target, position, None, flags)
+    }
+
+    /// `Creature::SelectAttackingTarget` spell arm
+    /// (`Creature.cpp:2987`; `Creature.h:414-415`): same modes
+    /// as the no-spell arm, plus the fork `pSpellInfo`
+    /// range gate in the requirement check.
+    pub(crate) fn select_attacking_target_for_spell(
+        &mut self,
+        guid: ObjectGuid,
+        target: u32,
+        position: usize,
+        spell_id: Option<u32>,
         flags: u32,
     ) -> Option<ObjectGuid> {
         let list: Vec<ObjectGuid> = self
@@ -1028,7 +1042,7 @@ impl Map {
         }
         let mut suit: Vec<bool> = Vec::with_capacity(list.len());
         for &t in &list {
-            suit.push(self.meets_select_requirement(guid, t, flags));
+            suit.push(self.meets_select_requirement(guid, t, flags, spell_id));
         }
         let suitable = |t: ObjectGuid| list.iter().position(|&x| x == t).is_some_and(|i| suit[i]);
         match target {
@@ -1120,12 +1134,15 @@ impl Map {
     }
 
     /// `Creature::MeetsSelectAttackingRequirement`
-    /// (no-spell arm; `Creature.cpp:2834`).
+    /// (`Creature.cpp:2834`): all flag arms, then the
+    /// always-applied dead/mask/friendly gates, then the
+    /// spell-range gate when `spell_id` is set.
     fn meets_select_requirement(
         &mut self,
         guid: ObjectGuid,
         target: ObjectGuid,
         flags: u32,
+        spell_id: Option<u32>,
     ) -> bool {
         const SELECT_FLAG_IN_LOS: u32 = 0x001;
         const SELECT_FLAG_PLAYER: u32 = 0x002;
@@ -1191,7 +1208,12 @@ impl Map {
                 return false;
             }
         }
-        if flags & SELECT_FLAG_PLAYER_NOT_GM != 0 && !target.is_player() {
+        // Fork rejects non-players AND game masters here
+        // (`Creature.cpp:2868`); the GM bit rides on
+        // `player_is_game_master` (`AbstractPlayer.h`).
+        if flags & SELECT_FLAG_PLAYER_NOT_GM != 0
+            && (!target.is_player() || self.player_is_game_master(target))
+        {
             return false;
         }
         if flags & SELECT_FLAG_PET != 0 && !self.is_pet(target) {
@@ -1204,7 +1226,83 @@ impl Map {
             return false;
         }
         let unit_flags = self.unit_value_u32(target, offsets::UNIT_FIELD_FLAGS);
-        unit_flags & MASK == 0
+        if unit_flags & MASK != 0 {
+            return false;
+        }
+        // Fork `IsFriendlyTo` (`Creature.cpp:2876-2877`): always
+        // applied, outside the `selectFlags` if-block.
+        if self.is_friendly_to(guid, target) {
+            return false;
+        }
+        // Fork `pSpellInfo` range gate (`Creature.cpp:2880-2881`).
+        if let Some(spell) = spell_id
+            && !self.spell_target_in_range(guid, target, spell)
+        {
+            return false;
+        }
+        true
+    }
+
+    /// Which side a unit fights on for the friendly gate below:
+    /// players (and their pets) vs everything else. No
+    /// faction/reaction system exists yet, so pet ownership is
+    /// the only modeled cross-kind hostility: a player-owned
+    /// pet shares its owner's side.
+    fn combat_side(&self, guid: ObjectGuid) -> bool {
+        if guid.is_player() {
+            return true;
+        }
+        if self.is_pet(guid)
+            && self
+                .pet_owner(guid)
+                .is_some_and(mangos_guid::ObjectGuid::is_player)
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Fork `Unit::IsFriendlyTo` (`Unit.cpp:4630`) for the
+    /// selector: same-side pairs are friendly. Creature-vs-
+    /// creature threat members that are genuinely hostile
+    /// (unmodeled without faction templates) read as friendly
+    /// here; totems at unflagged sites are the known case and
+    /// totem selection is never correct behavior.
+    fn is_friendly_to(&self, source: ObjectGuid, target: ObjectGuid) -> bool {
+        self.combat_side(source) == self.combat_side(target)
+    }
+
+    /// Fork `SpellEntry::IsTargetInRange` (`SpellEntry.cpp:1056`)
+    /// selection pre-check: ANYWHERE (idx 13) always passes,
+    /// COMBAT (idx 2) is melee reach, `SELF_ONLY` (idx 1) needs
+    /// the caster itself (radius/trigger recursion unmodeled),
+    /// otherwise 3D center distance must sit in `[min, max)`.
+    /// Missing spell or range rows fail open; the cast-time
+    /// checks own the miss.
+    fn spell_target_in_range(&self, source: ObjectGuid, target: ObjectGuid, spell_id: u32) -> bool {
+        const RANGE_IDX_SELF_ONLY: u32 = 1;
+        const RANGE_IDX_COMBAT: u32 = 2;
+        const RANGE_IDX_ANYWHERE: u32 = 13;
+        let Some(spell) = self.stores.spells.get(spell_id) else {
+            return true;
+        };
+        match spell.range_index {
+            RANGE_IDX_ANYWHERE => return true,
+            RANGE_IDX_COMBAT => return self.can_reach_melee(source, target),
+            RANGE_IDX_SELF_ONLY => return source == target,
+            _ => {}
+        }
+        let Some(range) = self.stores.spells.tables.ranges.get(&spell.range_index) else {
+            return true;
+        };
+        let (Some(a), Some(b)) = (self.unit_position(source), self.unit_position(target)) else {
+            return false;
+        };
+        let dx = a.x - b.x;
+        let dy = a.y - b.y;
+        let dz = a.z - b.z;
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        dist < range.max && dist >= range.min
     }
 
     /// `SelectHostileTarget` over the threat manager
