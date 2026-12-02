@@ -7,7 +7,12 @@
 use super::*;
 
 impl World {
-    #[allow(clippy::too_many_lines)]
+    /// Player chat (`HandleMessagechatOpcode`,
+    /// `ChatHandler.cpp:149-724`) for the types routed so
+    /// far; see `chat.rs` for the contract and deviations.
+    /// Guild/battleground types drop here, the same
+    /// observable result as C++ with no battleground.
+    #[allow(clippy::too_many_lines)] // one handler, mirrors HandleMessagechatOpcode
     pub(super) fn on_message_chat(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let request = match parse_message_chat(&mut reader) {
