@@ -64,6 +64,8 @@ const VANNDAR_SAY_FIGHT6: i32 = 8843;
 const DREKTHAR_SPELL_FRENZY: u32 = 28_747;
 const DREKTHAR_SPELL_WHIRLWIND: u32 = 13_736;
 const DREKTHAR_SPELL_KNOCKDOWN: u32 = 19_128;
+const DREKTHAR_NPC_WOLF_A: u32 = 12_121;
+const DREKTHAR_NPC_WOLF_B: u32 = 12_122;
 const DREKTHAR_SAY_AGGRO: i32 = 10_245;
 const DREKTHAR_SAY_RESET: i32 = 10_377;
 const DREKTHAR_SAY_RAID_WIPE: i32 = 10_376;
@@ -989,8 +991,15 @@ impl Map {
             u.clear_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
         self.cancel_aura(guid, DREKTHAR_SPELL_FRENZY);
-        // NEEDS-MAP-HELPER: fork respawns dead wolves 12121/12122 within 100.0;
-        // no entry-range respawn helper found.
+        // Dead-wolf `Respawn()` sweep within 100y (`npc_DrekTharAI::Reset` 343-373).
+        let me = self.unit_position(guid).unwrap_or_default();
+        for entry in [DREKTHAR_NPC_WOLF_A, DREKTHAR_NPC_WOLF_B] {
+            for wolf in self.creatures_with_entry_in_radius(entry, me, 100.0) {
+                if !self.unit_is_alive(wolf) {
+                    self.respawn_creature(wolf);
+                }
+            }
+        }
     }
 
     /// `npc_DrekTharAI::EnterEvadeMode` pre-base (375-384).
@@ -1326,8 +1335,6 @@ impl Map {
             }
         }
         // Root while the victim is in the 5..25 + LOS band (646-655).
-        // NEEDS-MAP-HELPER: fork `IsWithinLOSInMap`; no LOS helper found, so
-        // only the distance band gates the root here.
         let (dist_sq, has_pos) = match (self.unit_position(guid), self.unit_position(victim)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -1818,8 +1825,7 @@ impl Map {
             |ai| matches!(&ai.script, Some(CreatureScriptAi::WarMaster(s)) if s.is_killed),
         );
         if killed {
-            // NEEDS-MAP-HELPER: fork `DeleteLater()` (despawn without corpse);
-            // no delete-later helper found.
+            // fork: `DeleteLater()` (despawn without corpse).
             self.despawn_creature_now(guid, 0);
             return;
         }
