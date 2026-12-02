@@ -2124,7 +2124,12 @@ impl Map {
 
     /// `CreatureAI::UpdateSpellsList` +
     /// `DoSpellsListCasts` subset.
-    fn update_spells_list(&mut self, guid: ObjectGuid, victim: ObjectGuid, diff_ms: u32) {
+    pub(crate) fn update_spells_list(
+        &mut self,
+        guid: ObjectGuid,
+        victim: ObjectGuid,
+        diff_ms: u32,
+    ) {
         let due = {
             let Some(ai) = self.ai.get_mut(&guid) else {
                 return;
