@@ -12,9 +12,13 @@ with no packet train.
 
 Expects mangosd already running on 127.0.0.1:18099 with the
 bench conf (WowPatch=10). Prints SCRIPTED-LOGIN-PASS on success.
+Override the world endpoint with SPELL_CAMPAIGN_HOST /
+SPELL_CAMPAIGN_PORT (defaults 127.0.0.1 / 18099); spell_campaign.py
+picks them up through this module.
 """
 
 import hashlib
+import os
 import pathlib
 import re
 import socket
@@ -23,8 +27,13 @@ import subprocess
 import sys
 import zlib
 
-HOST = "127.0.0.1"
-PORT = 18099
+
+def _env_int(name: str, default: int) -> int:
+    return int(os.environ.get(name, str(default)))
+
+
+HOST = os.environ.get("SPELL_CAMPAIGN_HOST", "127.0.0.1")
+PORT = _env_int("SPELL_CAMPAIGN_PORT", 18099)
 ACCOUNT = "JEFF"
 ACCOUNT_ID = 5
 GUID = 1
