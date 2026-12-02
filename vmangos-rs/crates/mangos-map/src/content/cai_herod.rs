@@ -5,8 +5,6 @@
 //! `mob_scarlet_trainee`. Shared content-script dispatch
 //! (`CreatureScriptAi` variants, `for_script` arms, `creature_script_*`
 //! arms) stays in the parent `content` module and routes here.
-//! `HEROD_SPELL_FRENZY` is additionally shared with the Theolen lane
-//! (same spell id; S-42B L9 owns that use).
 //!
 //! Fork: `vmangos/src/scripts/eastern_kingdoms/tirisfal_glades/scarlet_monastery/boss_herod.cpp`
 //! (Herod; trainee is the same file).
@@ -24,7 +22,7 @@ const HEROD_SAY_TRAINEE_SPAWN: i32 = 2842;
 const HEROD_SPELL_RUSHING_CHARGE: u32 = 8260;
 const HEROD_SPELL_CLEAVE: u32 = 15_496;
 const HEROD_SPELL_WHIRLWIND: u32 = 8989;
-pub(crate) const HEROD_SPELL_FRENZY: u32 = 8269; // shared with the Theolen lane (S-42B L9)
+const HEROD_SPELL_FRENZY: u32 = 8269;
 const HEROD_NPC_SCARLET_MYRMIDON: u32 = 4295;
 const HEROD_NPC_SCARLET_TRAINEE: u32 = 6575;
 const HEROD_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
