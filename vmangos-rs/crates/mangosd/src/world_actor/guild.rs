@@ -960,3 +960,290 @@ impl World {
         }
     }
 }
+
+impl World {
+    /// Delivers guild writes, packets, and
+    /// `PLAYER_GUILDID`/`PLAYER_GUILDRANK` field updates.
+    pub(super) fn apply_guild_fx(&mut self, fx: GuildFx) {
+        use mangos_protocol::update_field_table::offsets;
+        for write in fx.writes {
+            if let Err(e) = self.deps.guild.apply_guild_write(write) {
+                self.log
+                    .out(Level::Error, &format!("guild write failed: {e}"));
+            }
+        }
+        for (guid_low, packet) in fx.sends {
+            if let Some(session_id) = self.player_session.get(&guid_low).copied() {
+                self.reply_packet(session_id, packet);
+            }
+        }
+        for update in fx.fields {
+            if let Some(player) = self
+                .player_map
+                .get(&update.guid_low)
+                .copied()
+                .and_then(|map_id| self.maps.get_mut(&map_id))
+                .and_then(|map| map.player_mut(player_guid(update.guid_low)))
+            {
+                player.guild_id = update.guild_id;
+                player.guild_rank = u8::try_from(update.rank_id).unwrap_or(0);
+                let values = player.unit.values();
+                values.set_u32(offsets::PLAYER_GUILDID, update.guild_id);
+                values.set_u32(offsets::PLAYER_GUILDRANK, update.rank_id);
+            }
+        }
+    }
+
+    pub(super) fn send_guild_result(
+        &mut self,
+        id: SessionId,
+        type_command: u32,
+        text: &str,
+        result: u32,
+    ) {
+        self.reply_packet(id, command_result_packet(type_command, text, result));
+    }
+    /// Online stats for a joining member (the online arm
+    /// of `AddMember`; the C++ cache read matches these
+    /// for a logged-in character except zone, where the
+    /// live zone is fresher than `characters.zone`).
+    pub(super) fn guild_stats_of(&self, guid_low: u32) -> Option<NewMemberStats> {
+        let account_id = self
+            .player_session
+            .get(&guid_low)
+            .and_then(|session_id| self.sessions.get(session_id))
+            .map(|entry| entry.auth.account_id)?;
+        let map_id = self.player_map.get(&guid_low).copied()?;
+        let map = self.maps.get(&map_id)?;
+        let player = map.player(player_guid(guid_low))?;
+        Some(NewMemberStats {
+            guid_low,
+            account_id,
+            name: player.unit.world.name.clone(),
+            level: u8::try_from(player.unit.level()).unwrap_or(0),
+            class: player.unit.class(),
+            zone_id: map.player_zone_id(player_guid(guid_low)),
+        })
+    }
+
+    /// Live roster stats for every online member.
+    pub(super) fn guild_roster_online(&self, guild: &Guild) -> HashMap<u32, RosterOnline> {
+        let mut online = HashMap::new();
+        for low in guild.members().keys() {
+            let Some(map_id) = self.player_map.get(low).copied() else {
+                continue;
+            };
+            let Some(map) = self.maps.get(&map_id) else {
+                continue;
+            };
+            let Some(player) = map.player(player_guid(*low)) else {
+                continue;
+            };
+            let chat_tag = self
+                .player_session
+                .get(low)
+                .and_then(|session_id| self.sessions.get(session_id))
+                .map_or(0, |entry| entry.chat_tag);
+            online.insert(
+                *low,
+                RosterOnline {
+                    level: u8::try_from(player.unit.level()).unwrap_or(0),
+                    class: player.unit.class(),
+                    zone_id: map.player_zone_id(player_guid(*low)),
+                    afk: chat_tag == 1,
+                    dnd: chat_tag == 2,
+                },
+            );
+        }
+        online
+    }
+
+    /// `Guild::Roster(session)`: one packet honoring the
+    /// viewer's officer-note right.
+    fn guild_roster_to(&mut self, guild_id: u32, viewer: SessionId, viewer_rank: u32) {
+        let Some(guild) = self.guilds.get(&guild_id) else {
+            return;
+        };
+        let can_view = guild.has_rank_right(viewer_rank, rights::VIEWOFFNOTE);
+        let online = self.guild_roster_online(guild);
+        let packet = guild.roster_packet(&online, can_view, unix_now());
+        self.reply_packet(viewer, packet);
+    }
+
+    /// `Guild::Roster()` broadcast form (null session:
+    /// officer notes hidden from everyone, as in C++).
+    pub(super) fn guild_roster_broadcast(&mut self, guild_id: u32) {
+        let Some(guild) = self.guilds.get(&guild_id) else {
+            return;
+        };
+        let online = self.guild_roster_online(guild);
+        let packet = guild.roster_packet(&online, false, unix_now());
+        for (guid_low, packet) in guild.broadcast(&packet) {
+            if let Some(session_id) = self.player_session.get(&guid_low).copied() {
+                self.reply_packet(session_id, packet);
+            }
+        }
+    }
+
+    /// `Guild::Query(session)`.
+    fn guild_query_to(&mut self, guild_id: u32, viewer: SessionId) {
+        if let Some(guild) = self.guilds.get(&guild_id) {
+            let packet = guild.query_packet();
+            self.reply_packet(viewer, packet);
+        }
+    }
+
+    /// Removes a guild and every index pointing at it.
+    fn destroy_guild_entry(&mut self, guild_id: u32) {
+        self.guilds.remove(&guild_id);
+        self.player_guild.retain(|_, id| *id != guild_id);
+        self.player_guild_invite.retain(|_, id| *id != guild_id);
+    }
+
+    /// `Guild::LogGuildEvent` (write-only effects).
+    fn log_guild_event(
+        &mut self,
+        guild_id: u32,
+        event_type: u8,
+        guid1: u32,
+        guid2: u32,
+        new_rank: u8,
+    ) {
+        let count = self.config.guild_event_log_count;
+        if let Some(guild) = self.guilds.get_mut(&guild_id) {
+            let fx = guild.log_event(event_type, guid1, guid2, new_rank, unix_now(), count);
+            self.apply_guild_fx(fx);
+        }
+    }
+
+    /// The actor's guild id + rank, sending the shared
+    /// not-in-guild result when absent (the
+    /// `GUILD_CREATE_S` quirk most handlers use).
+    fn actor_guild_or_result(&mut self, id: SessionId, actor_low: u32) -> Option<(u32, u32)> {
+        let guild_id = self.player_guild.get(&actor_low).copied();
+        let rank = guild_id
+            .and_then(|guild_id| self.guilds.get(&guild_id))
+            .and_then(|guild| guild.rank_of(actor_low));
+        if let (Some(guild_id), Some(rank)) = (guild_id, rank) {
+            Some((guild_id, rank))
+        } else {
+            self.send_guild_result(
+                id,
+                type_command::CREATE,
+                "",
+                command_error::PLAYER_NOT_IN_GUILD,
+            );
+            None
+        }
+    }
+
+    /// Guild opcodes (`GuildHandler.cpp`). Anticheat
+    /// kicks for over-long strings are unported — the
+    /// handlers drop them silently, like the chat length
+    /// family.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn on_guild_packet(&mut self, id: SessionId, packet: &WorldPacket) {
+        let Some(actor_low) = self.actor_low(id) else {
+            return;
+        };
+        match packet.opcode() {
+            opcode_id::CMSG_GUILD_QUERY => self.on_guild_query(id, packet),
+            opcode_id::CMSG_GUILD_CREATE => self.on_guild_create(id, actor_low, packet),
+            opcode_id::CMSG_GUILD_INVITE => self.on_guild_invite(id, actor_low, packet),
+            opcode_id::CMSG_GUILD_ACCEPT => self.on_guild_accept(actor_low),
+            opcode_id::CMSG_GUILD_DECLINE => self.on_guild_decline(actor_low),
+            opcode_id::CMSG_GUILD_INFO => self.on_guild_info(id, actor_low),
+            opcode_id::CMSG_GUILD_ROSTER => self.on_guild_roster(id, actor_low),
+            opcode_id::CMSG_GUILD_PROMOTE => self.on_guild_promote(id, actor_low, packet, true),
+            opcode_id::CMSG_GUILD_DEMOTE => self.on_guild_promote(id, actor_low, packet, false),
+            opcode_id::CMSG_GUILD_LEAVE => self.on_guild_leave(id, actor_low),
+            opcode_id::CMSG_GUILD_REMOVE => self.on_guild_remove(id, actor_low, packet),
+            opcode_id::CMSG_GUILD_DISBAND => self.on_guild_disband(id, actor_low),
+            opcode_id::CMSG_GUILD_LEADER => self.on_guild_leader(id, actor_low, packet),
+            opcode_id::CMSG_GUILD_MOTD => self.on_guild_motd(id, actor_low, packet),
+            opcode_id::CMSG_GUILD_SET_PUBLIC_NOTE => {
+                self.on_guild_note(id, actor_low, packet, true);
+            }
+            opcode_id::CMSG_GUILD_SET_OFFICER_NOTE => {
+                self.on_guild_note(id, actor_low, packet, false);
+            }
+            opcode_id::CMSG_GUILD_RANK => self.on_guild_rank(id, actor_low, packet),
+            opcode_id::CMSG_GUILD_ADD_RANK => self.on_guild_add_rank(id, actor_low, packet),
+            opcode_id::CMSG_GUILD_DEL_RANK => self.on_guild_del_rank(id, actor_low),
+            opcode_id::CMSG_GUILD_INFO_TEXT => self.on_guild_info_text(id, actor_low, packet),
+            opcode_id::MSG_SAVE_GUILD_EMBLEM => self.on_guild_emblem(id, actor_low, packet),
+            opcode_id::CMSG_QUESTGIVER_STATUS_QUERY => {
+                self.on_questgiver_status_query(id, actor_low, packet);
+            }
+            opcode_id::CMSG_GOSSIP_HELLO => self.on_gossip_hello(id, actor_low, packet),
+            opcode_id::CMSG_BATTLEMASTER_HELLO => {
+                self.on_bg_battlemaster_hello(id, actor_low, packet);
+            }
+            opcode_id::CMSG_BATTLEMASTER_JOIN => {
+                self.on_bg_battlemaster_join(id, actor_low, packet);
+            }
+            opcode_id::CMSG_BATTLEFIELD_JOIN => self.on_bg_battlefield_join(id, actor_low, packet),
+            opcode_id::CMSG_BATTLEFIELD_PORT => self.on_bg_port(id, actor_low, packet),
+            opcode_id::CMSG_BATTLEFIELD_LIST => self.on_bg_list(id, actor_low, packet),
+            opcode_id::CMSG_BATTLEFIELD_STATUS => self.on_bg_status(id, actor_low, packet),
+            opcode_id::CMSG_LEAVE_BATTLEFIELD => self.on_bg_leave(id, actor_low, packet),
+            opcode_id::MSG_PVP_LOG_DATA => self.on_bg_pvp_log(id, actor_low, packet),
+            opcode_id::MSG_BATTLEGROUND_PLAYER_POSITIONS => {
+                self.on_bg_positions(id, actor_low, packet);
+            }
+            opcode_id::CMSG_AREA_SPIRIT_HEALER_QUERY => {
+                self.on_bg_spirit_healer_query(id, actor_low, packet);
+            }
+            opcode_id::CMSG_AREA_SPIRIT_HEALER_QUEUE => {
+                self.on_bg_spirit_healer_queue(id, actor_low, packet);
+            }
+            opcode_id::CMSG_GOSSIP_SELECT_OPTION => {
+                self.on_gossip_select_option(id, actor_low, packet);
+            }
+            opcode_id::CMSG_QUESTGIVER_HELLO => self.on_questgiver_hello(id, actor_low, packet),
+            opcode_id::CMSG_QUESTGIVER_QUERY_QUEST => {
+                self.on_questgiver_query_quest(id, actor_low, packet);
+            }
+            opcode_id::CMSG_QUEST_QUERY => self.on_quest_query(id, actor_low, packet),
+            opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST => {
+                self.on_questgiver_accept_quest(id, actor_low, packet);
+            }
+            opcode_id::CMSG_QUESTGIVER_COMPLETE_QUEST => {
+                self.on_questgiver_complete_quest(id, actor_low, packet);
+            }
+            opcode_id::CMSG_QUESTGIVER_REQUEST_REWARD => {
+                self.on_questgiver_request_reward(id, actor_low, packet);
+            }
+            opcode_id::CMSG_QUESTGIVER_CHOOSE_REWARD => {
+                self.on_questgiver_choose_reward(id, actor_low, packet);
+            }
+            opcode_id::CMSG_QUESTLOG_REMOVE_QUEST => {
+                self.on_questlog_remove_quest(id, actor_low, packet);
+            }
+            opcode_id::CMSG_QUESTLOG_SWAP_QUEST => {
+                self.on_questlog_swap_quest(id, actor_low, packet);
+            }
+            opcode_id::CMSG_PET_ACTION => self.on_pet_action(actor_low, packet),
+            opcode_id::CMSG_PET_ABANDON => self.on_pet_abandon(actor_low, packet),
+            opcode_id::CMSG_PET_RENAME => self.on_pet_rename(id, actor_low, packet),
+            opcode_id::CMSG_PET_NAME_QUERY => self.on_pet_name_query(id, actor_low, packet),
+            opcode_id::CMSG_PET_SET_ACTION => self.on_pet_set_action(actor_low, packet),
+            opcode_id::CMSG_PET_CAST_SPELL => self.on_pet_cast_spell(actor_low, packet),
+            opcode_id::CMSG_PET_STOP_ATTACK => self.on_pet_stop_attack(actor_low, packet),
+            opcode_id::CMSG_PET_SPELL_AUTOCAST => self.on_pet_spell_autocast(actor_low, packet),
+            opcode_id::CMSG_PET_CANCEL_AURA => self.on_pet_cancel_aura(actor_low, packet),
+            opcode_id::CMSG_PETITION_SHOWLIST => self.on_petition_showlist(id, actor_low, packet),
+            opcode_id::CMSG_PETITION_BUY => self.on_petition_buy(id, actor_low, packet),
+            opcode_id::CMSG_PETITION_SHOW_SIGNATURES => {
+                self.on_petition_show_signatures(id, actor_low, packet);
+            }
+            opcode_id::CMSG_PETITION_QUERY => self.on_petition_query(id, packet),
+            opcode_id::MSG_PETITION_RENAME => self.on_petition_rename(id, actor_low, packet),
+            opcode_id::CMSG_PETITION_SIGN => self.on_petition_sign(id, actor_low, packet),
+            opcode_id::MSG_PETITION_DECLINE => self.on_petition_decline(actor_low, packet),
+            opcode_id::CMSG_OFFER_PETITION => self.on_offer_petition(id, actor_low, packet),
+            opcode_id::CMSG_TURN_IN_PETITION => self.on_turn_in_petition(id, actor_low, packet),
+            _ => {}
+        }
+    }
+}
