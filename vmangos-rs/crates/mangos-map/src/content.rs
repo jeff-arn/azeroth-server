@@ -41494,8 +41494,8 @@ impl Map {
             while afflicted < self.rng.urand(11, 15) {
                 // Fork `++i` runs even on `continue` (cpp 287-320).
                 afflicted += 1;
-                // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-                let Some(target) = self.select_random_hostile(guid) else {
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_chromaggus.cpp:289.
+                let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) else {
                     continue;
                 };
                 if self.bot_has_aura(target, CHROMAGGUS_SPELL_CHROMATIC_MUT_1) {
@@ -43893,9 +43893,9 @@ impl Map {
             }
         };
         if flames_due {
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_vaelastrasz.cpp:614.
             // Fork leaves the due timer armed when no target casts (cpp 613-621).
-            if let Some(target) = self.select_random_hostile(guid) {
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 if self.do_cast_spell_if_can(
                     guid,
                     CAPTAIN_SPELL_MARK_FLAMES,
@@ -43918,8 +43918,8 @@ impl Map {
             }
         };
         if detonation_due {
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_vaelastrasz.cpp:625.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 if self.unit_is_alive(target) {
                     // Fork has the victim self-cast (triggered, cpp 629).
                     let _ = self.cast_spell(
@@ -44122,8 +44122,8 @@ impl Map {
 
     /// `boss_victor_nefariusAI::JustSummoned` (cpp 251-260).
     fn victor_nefarius_just_summoned(&mut self, guid: ObjectGuid, created: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-        if let Some(target) = self.select_random_hostile(guid) {
+        // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_victor_nefarius.cpp:253.
+        if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
             self.set_in_combat_with_zone(created);
             self.attack_start(created, target);
         }
@@ -44556,8 +44556,8 @@ impl Map {
             }
         };
         if fear_due {
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_victor_nefarius.cpp:434.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 if self.do_cast_spell_if_can(guid, NEFARIUS_SPELL_FEAR, CastTarget::Unit(target)) {
                     let next = self.rng.urand(15_000, 25_000);
                     if let Some(s) = self.victor_nefarius_state_mut(guid) {
@@ -44578,8 +44578,8 @@ impl Map {
             }
         };
         if silence_due {
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_victor_nefarius.cpp:446.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 if self.do_cast_spell_if_can(guid, NEFARIUS_SPELL_SILENCE, CastTarget::Unit(target))
                 {
                     let next = self.rng.urand(25_000, 40_000);
@@ -44611,8 +44611,8 @@ impl Map {
                 })
                 .unwrap_or(false);
             if smoke {
-                // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-                if let Some(target) = self.select_random_hostile(guid) {
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_victor_nefarius.cpp:465.
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                     if let Some(pos) = self.unit_position(target) {
                         let ox = self.rng.urand(0, 8) as f32;
                         let oy = self.rng.urand(0, 8) as f32;
@@ -44710,8 +44710,8 @@ impl Map {
             }
         };
         if mc_due {
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 1)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_victor_nefarius.cpp:503.
+            if let Some(target) = self.select_attacking_target(guid, 0, 1, 0x100) {
                 let threat = self.threat_on(guid, target);
                 if let Some(s) = self.victor_nefarius_state_mut(guid) {
                     s.mind_controlled_guid = target;
@@ -48607,9 +48607,11 @@ impl Map {
             return;
         }
         if let Some(victim) = self.unit_victim(guid) {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(RANDOM, 0)`
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_overlord_wyrmthalak.cpp:70.
             // with victim fallback (cpp 69-73).
-            let target = self.select_random_hostile(created).or(Some(victim));
+            let target = self
+                .select_attacking_target(created, 0, 0, 0x100)
+                .or(Some(victim));
             if let Some(target) = target {
                 self.attack_start(created, target);
             }
@@ -48783,8 +48785,8 @@ impl Map {
             }
         };
         if hex_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(RANDOM, 0)` (cpp 68).
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_shadow_hunter_voshgajin.cpp:68.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(guid, VOSH_SPELL_HEX, CastTarget::Unit(target));
                 if let Some(s) = self.shadow_vosh_state_mut(guid) {
                     s.hex_timer_ms = s.hex_timer_ms.wrapping_add(15_000);
@@ -48919,13 +48921,11 @@ impl Map {
             let first = self
                 .the_beast_state_mut(guid)
                 .is_some_and(|s| s.berserker_charge_timer_ms == 0);
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(RANDOM, 1)`
-            // (cpp 106); falls back to `None` here when the helper
-            // cannot supply a target.
+            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_the_beast.cpp:106.
             let target = if first {
                 Some(victim)
             } else {
-                self.select_random_hostile(guid)
+                self.select_attacking_target(guid, 0, 1, 0x100)
             };
             if let Some(target) = target
                 && self.do_cast_spell_if_can(
@@ -48954,8 +48954,8 @@ impl Map {
             }
         };
         if fireball_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(RANDOM, 1)` (cpp 119).
-            if let Some(target) = self.select_random_hostile(guid)
+            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_the_beast.cpp:119.
+            if let Some(target) = self.select_attacking_target(guid, 0, 1, 0x100)
                 && self.do_cast_spell_if_can(guid, BEAST_SPELL_FIREBALL, CastTarget::Unit(target))
             {
                 let next = self.rng.urand(10_000, 12_000);
@@ -49354,11 +49354,11 @@ impl Map {
             let first = self
                 .blackhand_veteran_state_mut(guid)
                 .is_some_and(|s| !s.first_charge_done);
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(RANDOM, 0)` (cpp 60).
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — ubrs_trash.cpp:60.
             let target = if first {
                 Some(victim)
             } else {
-                self.select_random_hostile(guid)
+                self.select_attacking_target(guid, 0, 0, 0x100)
             };
             if let Some(target) = target {
                 if first {
@@ -49392,9 +49392,9 @@ impl Map {
             }
         };
         if coup_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(RANDOM, 0)` (cpp 74)
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — ubrs_trash.cpp:74
             // plus `IsNonMeleeSpellCasted(false, false, true)` (cpp 76).
-            if let Some(target) = self.select_random_hostile(guid) {
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 let casting = false; // NEEDS-MAP-HELPER, see above.
                 if casting
                     && self.rng.urand(0, 3) == 0
@@ -49422,8 +49422,8 @@ impl Map {
             }
         };
         if frappe_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(RANDOM, 0)` (cpp 88).
-            if let Some(target) = self.select_random_hostile(guid)
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — ubrs_trash.cpp:88.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100)
                 && self.do_cast_spell_if_can(guid, VETERAN_SPELL_FRAPPE, CastTarget::Unit(target))
             {
                 if let Some(s) = self.blackhand_veteran_state_mut(guid) {
@@ -49766,10 +49766,9 @@ impl Map {
             .is_some_and(|s| s.possess_timer_ms < diff_ms);
         if possess_due {
             let has_second = self.threat_targets_sorted(guid).get(1).is_some();
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM,
-            // 0)` (no random-threat helper on `Map`).
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_baroness_anastari.cpp:172.
             let target = if has_second {
-                self.select_random_hostile(guid)
+                self.select_attacking_target(guid, 0, 0, 0x100)
             } else {
                 None
             };
@@ -50485,9 +50484,8 @@ impl Map {
             .and_then(|ai| ai.dathrohan())
             .is_some_and(|s| s.deep_sleep_timer_ms < diff_ms)
         {
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM,
-            // 1)` (no random-threat helper on `Map`).
-            if let Some(target) = self.select_random_hostile(guid)
+            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_dathrohan_balnazzar.cpp:308.
+            if let Some(target) = self.select_attacking_target(guid, 0, 1, 0x100)
                 && !self.bot_has_aura(target, DATHROHAN_SPELL_SLEEP)
             {
                 let aggro = self.threat_on(guid, target);
@@ -51029,9 +51027,8 @@ impl Map {
             .and_then(|ai| ai.nerubenkan())
             .is_some_and(|s| s.raise_undead_scarab_timer_ms < diff_ms)
         {
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(ATTACKING_TARGET_RANDOM,
-            // 0)` (no random-threat helper on `Map`).
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_nerubenkan.cpp:150.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 let crypt = self.rng.urand(0, 1) != 0;
                 self.nerubenkan_raise_undead_scarab(guid, target, crypt);
                 let next = self.rng.urand(6000, 10_000);
@@ -60805,8 +60802,8 @@ impl Map {
             }
         };
         if shock_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_illucia_barov.cpp:73.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(
                     guid,
                     ILLUCIA_SPELL_SHADOWSHOCK,
@@ -60909,8 +60906,8 @@ impl Map {
             }
         };
         if corruption_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_instructor_malicia.cpp:80.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(guid, MALICIA_SPELL_CORRUPTION, CastTarget::Unit(target));
             }
             if let Some(s) = self.malicia_state_mut(guid) {
@@ -61187,8 +61184,8 @@ impl Map {
             }
             // Summon 10 illusions on random gamers.
             for _ in 0..10 {
-                // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-                if let Some(target) = self.select_random_hostile(guid) {
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_jandice_barov.cpp:163.
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                     self.jandice_summon_illusions(guid, target);
                 }
             }
@@ -61266,8 +61263,8 @@ impl Map {
             }
         };
         if immolate_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_lord_alexei_barov.cpp:60.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(guid, ALEXEI_SPELL_IMMOLATE, CastTarget::Unit(target));
             }
             if let Some(s) = self.alexei_state_mut(guid) {
@@ -61464,8 +61461,8 @@ impl Map {
             }
         };
         if bolt_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_ras_frostwhisper.cpp:74.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(guid, RAS_SPELL_FROSTBOLT, CastTarget::Unit(target));
             }
             if let Some(s) = self.ras_state_mut(guid) {
@@ -62742,10 +62739,8 @@ impl Map {
             }
             return;
         }
-        // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-        // ATTACKING_TARGET_RANDOM, 0)` semantics; `select_random_hostile` is
-        // the pending helper (cpp 196).
-        if let Some(target) = self.select_random_hostile(guid) {
+        // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_arlokk.cpp:196.
+        if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
             self.attack_start(created, target);
             if let Some(s) = self.arlokk_state_mut(guid) {
                 s.summon_count = s.summon_count.saturating_add(1);
@@ -62819,10 +62814,8 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-                // ATTACKING_TARGET_RANDOM, 0)` semantics; `select_random_hostile`
-                // is the pending helper (cpp 232).
-                if let Some(target) = self.select_random_hostile(guid) {
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_arlokk.cpp:232.
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                     let old_marked = self
                         .arlokk_state_mut(guid)
                         .map_or(ObjectGuid::EMPTY, |s| s.marked_guid);
@@ -63003,10 +62996,8 @@ impl Map {
                 // NEEDS-MAP-HELPER: `SetFloatValue(OBJECT_FIELD_SCALE_X, 1.7)`
                 // + `GetDefaultDamageRange`/`SetBaseWeaponDamage(+35%)`/
                 // `UpdateDamagePhysical` (cpp 338-345).
-                // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-                // ATTACKING_TARGET_RANDOM, 0)` semantics; `select_random_hostile`
-                // is the pending helper (cpp 348).
-                let vanish_target = self.select_random_hostile(guid);
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_arlokk.cpp:348.
+                let vanish_target = self.select_attacking_target(guid, 0, 0, 0x100);
                 // NEEDS-MAP-HELPER: `LeaveVanish` + `Ambush(target,
                 // SPELL_BACKSTAB)` (cpp 349-350).
                 let _ = vanish_target;
@@ -63277,10 +63268,8 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-            // ATTACKING_TARGET_RANDOM, 0)` semantics; `select_random_hostile`
-            // is the pending helper (cpp 125).
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_gahzranka.cpp:125.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 if self.do_cast_spell_if_can(
                     guid,
                     GAHZRANKA_SPELL_MASSIVEGEYSER,
@@ -63427,10 +63416,8 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-            // ATTACKING_TARGET_RANDOM, 0)` semantics; `select_random_hostile`
-            // is the pending helper (cpp 188).
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_hakkar.cpp:188.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 if self.do_cast_spell_if_can(
                     guid,
                     HAKKAR_SPELL_CORRUPTEDBLOOD,
@@ -63749,11 +63736,9 @@ impl Map {
                         JEKLIK_TEMPSUMMON_TIMED_OOC_DESPAWN,
                         15_000,
                     );
-                    // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-                    // ATTACKING_TARGET_RANDOM, 0)` semantics;
-                    // `select_random_hostile` is the pending helper (cpp 174).
+                    // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_jeklik.cpp:174.
                     if let (Some(summoned), Some(target)) =
-                        (summoned, self.select_random_hostile(guid))
+                        (summoned, self.select_attacking_target(guid, 0, 0, 0x100))
                     {
                         self.attack_start(summoned, target);
                     }
@@ -63776,10 +63761,8 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-                // ATTACKING_TARGET_RANDOM, 0)` semantics; `select_random_hostile`
-                // is the pending helper (cpp 189).
-                if let Some(target) = self.select_random_hostile(guid) {
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_jeklik.cpp:189.
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                     let pos = self.unit_position(target).unwrap_or_default();
                     let summoned = self.summon_creature(
                         JEKLIK_NPC_FLYING_BAT,
@@ -63840,10 +63823,8 @@ impl Map {
             if due {
                 let started = self.jeklik_state_mut(guid).is_some_and(|s| s.skill_started);
                 if !started {
-                    // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-                    // ATTACKING_TARGET_RANDOM, 0)` semantics;
-                    // `select_random_hostile` is the pending helper (cpp 318).
-                    if let Some(target) = self.select_random_hostile(guid) {
+                    // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_jeklik.cpp:318.
+                    if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                         if self.do_cast_spell_if_can(
                             guid,
                             JEKLIK_SPELL_SHADOW_WORD_PAIN,
@@ -64153,10 +64134,8 @@ impl Map {
             // NEEDS-MAP-HELPER: fork `sLog` minimal line (cpp 424).
             return;
         };
-        // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-        // ATTACKING_TARGET_RANDOM, 0)` on Jeklik (cpp 419);
-        // `select_random_hostile` is the pending helper.
-        if let Some(target) = self.select_random_hostile(jeklik) {
+        // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_jeklik.cpp:419.
+        if let Some(target) = self.select_attacking_target(jeklik, 0, 0, 0x100) {
             self.do_cast_spell_if_can(
                 guid,
                 BATRIDER_SPELL_THROW_LIQUID_FIRE,
@@ -64785,9 +64764,13 @@ impl Map {
         if second.is_none() {
             return;
         }
-        // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(RANDOM, 0)` on Jindo
-        // (cpp 398) + `IsPlayer`/`HasAura(HEX|BRAINWASH)` gates (cpp 399).
-        if let Some(target) = self.select_random_hostile(jindo) {
+        // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_jindo.cpp:398;
+        // fork gates IsPlayer + no HEX/BRAINWASH aura (cpp 399).
+        if let Some(target) = self.select_attacking_target(jindo, 0, 0, 0x100)
+            && target.is_player()
+            && !self.bot_has_aura(target, JINDO_SPELL_HEX)
+            && !self.bot_has_aura(target, JINDO_SPELL_BRAINWASH)
+        {
             let aggro = self.threat_on(jindo, target);
             let check = self
                 .jindo_state_mut(jindo)
@@ -65795,10 +65778,8 @@ impl Map {
         if self.creatures.get(&created).map(|c| c.info.entry) != Some(MARLI_NPC_SPAWN_OF_MARLI) {
             return;
         }
-        // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-        // ATTACKING_TARGET_RANDOM, 0)` semantics; `select_random_hostile` is
-        // the pending helper (cpp 175).
-        if let Some(target) = self.select_random_hostile(guid) {
+        // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_marli.cpp:175.
+        if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
             self.attack_start(created, target);
         }
     }
@@ -66143,10 +66124,8 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-                // ATTACKING_TARGET_RANDOM, 0)` semantics; `select_random_hostile`
-                // is the pending helper (cpp 88). Fork `ASSERT`s non-null.
-                let Some(target) = self.select_random_hostile(guid) else {
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_renataki.cpp:88 (`ASSERT` non-null).
+                let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) else {
                     return;
                 };
                 // NEEDS-MAP-HELPER: `LeaveVanish` + `Ambush(target, 24337)`
@@ -66209,9 +66188,8 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `SelectAttackingTarget(RANDOM, 1)`
-            // second-random semantics (cpp 124).
-            let target = self.select_random_hostile(guid);
+            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_renataki.cpp:124.
+            let target = self.select_attacking_target(guid, 0, 1, 0x100);
             if self.threat_on(guid, victim) > 0.0 {
                 self.modify_threat_percent_of(guid, victim, -50);
             }
@@ -66455,10 +66433,8 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-                // ATTACKING_TARGET_RANDOM, 0)` semantics;
-                // `select_random_hostile` is the pending helper (cpp 262).
-                if let Some(target) = self.select_random_hostile(guid) {
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_venoxis.cpp:260.
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                     if self.do_cast_spell_if_can(
                         guid,
                         VENOXIS_SPELL_VENOMSPIT,
@@ -66484,9 +66460,8 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: exact `SelectAttackingTarget(
-                // ATTACKING_TARGET_RANDOM, 0)` semantics (cpp 271).
-                if let Some(target) = self.select_random_hostile(guid) {
+                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_venoxis.cpp:269.
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                     if self.do_cast_spell_if_can(
                         guid,
                         VENOXIS_SPELL_PARASITIC,

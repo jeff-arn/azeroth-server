@@ -283,8 +283,8 @@ impl Map {
             }
         };
         if poly_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 1)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_arcanist_doan.cpp:89.
+            if let Some(target) = self.select_attacking_target(guid, 0, 1, 0x100) {
                 self.do_cast_spell_if_can(guid, DOAN_SPELL_POLYMORPH, CastTarget::Unit(target));
             }
             if let Some(s) = self.arcanist_doan_state_mut(guid) {
@@ -435,8 +435,8 @@ impl Map {
             }
         };
         if fear_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 1)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_high_inquisitor_fairbanks.cpp:90.
+            if let Some(target) = self.select_attacking_target(guid, 0, 1, 0x100) {
                 self.do_cast_spell_if_can(guid, FAIRBANKS_SPELL_FEAR, CastTarget::Unit(target));
             }
             if let Some(s) = self.high_inquisitor_fairbanks_state_mut(guid) {
@@ -456,9 +456,10 @@ impl Map {
             }
         };
         if sleep_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_TOPAGGRO, 0)`;
-            // transcribed as the drive victim (highest threat in practice).
-            self.do_cast_spell_if_can(guid, FAIRBANKS_SPELL_SLEEP, CastTarget::Unit(victim));
+            // Fork: SelectAttackingTarget(TOPAGGRO, 0), default flags (NO_TOTEM) — boss_high_inquisitor_fairbanks.cpp:101.
+            if let Some(target) = self.select_attacking_target(guid, 1, 0, 0x100) {
+                self.do_cast_spell_if_can(guid, FAIRBANKS_SPELL_SLEEP, CastTarget::Unit(target));
+            }
             if let Some(s) = self.high_inquisitor_fairbanks_state_mut(guid) {
                 s.sleep_timer_ms = 30_000;
             }
@@ -499,8 +500,8 @@ impl Map {
             }
         };
         if dispel_due {
-            // NEEDS-MAP-HELPER: fork `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_high_inquisitor_fairbanks.cpp:119.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(
                     guid,
                     FAIRBANKS_SPELL_DISPEL_MAGIC,
