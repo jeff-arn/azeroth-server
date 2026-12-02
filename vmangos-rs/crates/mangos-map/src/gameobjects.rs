@@ -41,6 +41,11 @@ const GO_TYPE_FISHINGNODE: u32 = 17;
 const GO_TYPE_CHEST: u32 = 3;
 /// `GAMEOBJECT_TYPE_SUMMONING_RITUAL`.
 const GO_TYPE_SUMMONING_RITUAL: u32 = 18;
+/// `GAMEOBJECT_TYPE_DOOR` / `GAMEOBJECT_TYPE_BUTTON`
+/// (`GameObjectDefines.h:29`): excluded from the
+/// `ScriptedInstance::DoRespawnGameObject` arm.
+const GO_TYPE_DOOR: u32 = 1;
+const GO_TYPE_BUTTON: u32 = 2;
 /// `SPELL_ATTR_COOLDOWN_ON_EVENT`
 /// (`SpellDefines.h:802`).
 const ATTR_COOLDOWN_ON_EVENT: u32 = 0x0200_0000;
@@ -328,6 +333,43 @@ impl Map {
             go.world.world_mask = mask;
         }
         Some(guid)
+    }
+
+    /// `ScriptedInstance::DoRespawnGameObject`
+    /// (`ScriptedInstance.cpp:31`): fishing nodes, doors,
+    /// buttons and traps are never handled; a GO that is
+    /// not spawned gets the timer (the map `Refresh` re-add
+    /// is implicit — listed GOs stay listed, timers gate
+    /// `is_spawned`). Absent GOs stay absent (fork
+    /// `GetGameObject` miss).
+    pub(crate) fn do_respawn_gameobject(&mut self, guid: ObjectGuid, secs: u32) {
+        let Some(go) = self.gameobjects.get(&guid) else {
+            return;
+        };
+        if matches!(
+            go.info.go_type,
+            GO_TYPE_FISHINGNODE | GO_TYPE_DOOR | GO_TYPE_BUTTON | GO_TYPE_TRAP
+        ) {
+            return;
+        }
+        if go.is_spawned() {
+            return;
+        }
+        let now = self.now_unix;
+        if let Some(go) = self.gameobjects.get_mut(&guid) {
+            go.set_respawn_time(secs, now);
+        }
+    }
+
+    /// `GameObject::SetRespawnTime` + `Refresh` pair (e.g.
+    /// dusty-rug keg, `hillsbrad_foothills.cpp:137-138`):
+    /// arms the timer; present GOs need no re-add (the
+    /// fork `Refresh` early-returns once armed).
+    pub(crate) fn set_gameobject_respawn_time(&mut self, guid: ObjectGuid, secs: u32) {
+        let now = self.now_unix;
+        if let Some(go) = self.gameobjects.get_mut(&guid) {
+            go.set_respawn_time(secs, now);
+        }
     }
 
     /// `GameObject::SummonLinkedTrapIfAny`

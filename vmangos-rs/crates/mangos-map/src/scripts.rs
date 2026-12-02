@@ -2306,6 +2306,198 @@ impl Map {
         self.notify_object_removed(guid);
     }
 
+    /// `Creature::Respawn` immediate arm (S-41E spawn seam):
+    /// drop any scheduled respawn, re-materialize from the
+    /// DB spawn row now, and clear the saved respawn row
+    /// (same steps as `update_respawns` for one guid, minus
+    /// the due filter). Returns false with no DB row (fork
+    /// summons respawn through their summoner instead).
+    /// Alive creatures are already in-world: no-op true.
+    pub(crate) fn respawn_creature(&mut self, guid: ObjectGuid) -> bool {
+        if self.unit_is_alive(guid) {
+            return true;
+        }
+        self.respawns_due.remove(&guid);
+        let spawned = self
+            .spawn_creature(
+                guid.counter(),
+                &mangos_world_data::spawn_support::RespawnTimes::default(),
+            )
+            .is_some();
+        if !spawned {
+            return false;
+        }
+        self.flag_watchers_rescan(guid);
+        self.creature_script_just_respawned(guid);
+        self.events.push(MapEvent::ClearCreatureRespawn {
+            guid_low: guid.counter(),
+            instance_id: self.creature_respawn_key(guid.counter()),
+        });
+        true
+    }
+
+    /// Shared tail of the manual respawn paths: evict the
+    /// corpse viewers may still track (fork `RemoveCorpse`
+    /// destroy) and flag nearby viewers for rescan so the
+    /// respawn creates promptly even when nobody moves.
+    fn flag_watchers_rescan(&mut self, guid: ObjectGuid) {
+        let Some(pos) = self.unit_position(guid) else {
+            return;
+        };
+        let radius =
+            self.config.visibility_distance + self.config.grey_unit.max(self.config.grey_object);
+        let watchers: Vec<ObjectGuid> = self
+            .players
+            .iter()
+            .filter(|(_, e)| {
+                e.visible.contains(&guid)
+                    || crate::visibility::dist2d(e.player.unit.world.position(), pos) <= radius
+            })
+            .map(|(g, _)| *g)
+            .collect();
+        for watcher in watchers {
+            if self
+                .players
+                .get(&watcher)
+                .is_some_and(|e| e.visible.contains(&guid))
+            {
+                if let Some(entry) = self.players.get_mut(&watcher) {
+                    entry.visible.remove(&guid);
+                }
+                let mut data = mangos_protocol::update_data::UpdateData::new();
+                data.add_out_of_range_guid(guid);
+                self.send_update_data(watcher, &mut data);
+            }
+            if let Some(entry) = self.players.get_mut(&watcher) {
+                entry.scan_due = true;
+            }
+        }
+    }
+
+    /// `Creature::SetRespawnDelay` (`Creature.h`): stages the
+    /// delay the next death respawn uses. No scheduling here;
+    /// the kill path reads the field when it fires.
+    pub(crate) fn set_creature_respawn_delay(&mut self, guid: ObjectGuid, secs: u32) {
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.respawn_delay = secs;
+        }
+    }
+
+    /// Current staged respawn delay (`GetRespawnDelay`).
+    pub(crate) fn creature_respawn_delay(&self, guid: ObjectGuid) -> u32 {
+        self.creatures.get(&guid).map_or(0, |c| c.respawn_delay)
+    }
+
+    /// Dynamic respawn scaling (DRSS, `silithus.cpp:328-336` pattern):
+    /// the base delay scaled down while the population exceeds the
+    /// blizzlike 2500 (`SharedDefines.h:1814`). The fork reads world
+    /// sessions; the map sees only its own players (recorded deviation).
+    pub(crate) fn drss_respawn_delay(&self, base_secs: u32) -> u32 {
+        const BLIZZLIKE_REALM_POPULATION: u32 = 2500;
+        let sessions = self.player_count() as u32;
+        if sessions > BLIZZLIKE_REALM_POPULATION {
+            ((u64::from(base_secs) * u64::from(BLIZZLIKE_REALM_POPULATION)) / u64::from(sessions))
+                as u32
+        } else {
+            base_secs
+        }
+    }
+
+    /// `Creature::SetRespawnTime` absolute arm: stage the
+    /// delay and, when the creature is already dead or gone,
+    /// schedule that absolute time plus the saved-row write
+    /// (live creatures keep running; the field applies at
+    /// their next death).
+    pub(crate) fn set_creature_respawn_time(&mut self, guid: ObjectGuid, secs: u32) {
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.respawn_delay = secs;
+        }
+        if self.unit_is_alive(guid) {
+            return;
+        }
+        let when = self.now_unix + u64::from(secs);
+        self.respawns_due.insert(guid, when);
+        self.events.push(MapEvent::StoreCreatureRespawn {
+            guid_low: guid.counter(),
+            respawn_time: when,
+            map_id: self.map_id,
+            instance_id: self.creature_respawn_key(guid.counter()),
+        });
+    }
+
+    /// `DespawnOrUnsummon(ms)` / `ForcedDespawn(ms)` timed arm:
+    /// queue the delayed despawn; on fire the entry despawns
+    /// via `despawn_creature_now` with the stored respawn.
+    pub(crate) fn despawn_creature_after(
+        &mut self,
+        guid: ObjectGuid,
+        delay_ms: u32,
+        respawn_secs: u32,
+    ) {
+        self.despawns_due.insert(
+            guid,
+            (u64::from(self.now_ms) + u64::from(delay_ms), respawn_secs),
+        );
+    }
+
+    /// `Creature::DisappearAndDie` (`Creature.cpp:3401`): vanish
+    /// without loot/XP/hook fan-out (contrast `kill_unit`),
+    /// then respawn on the staged delay like a normal death.
+    pub(crate) fn disappear_and_die(&mut self, guid: ObjectGuid) {
+        let Some(c) = self.creatures.get_mut(&guid) else {
+            return;
+        };
+        let delay = c.respawn_delay;
+        c.unit.set_health(0);
+        c.unit.world.object.values_mut().set_u32(
+            mangos_protocol::update_field_table::offsets::UNIT_FIELD_HEALTH,
+            0,
+        );
+        c.unit.death_state = mangos_entities::unit::DeathState::Dead;
+        self.clear_loot_for_creature(guid);
+        self.notify_object_removed(guid);
+        if delay == u32::MAX {
+            return;
+        }
+        let when = self.now_unix + u64::from(delay);
+        self.respawns_due.insert(guid, when);
+        self.events.push(MapEvent::StoreCreatureRespawn {
+            guid_low: guid.counter(),
+            respawn_time: when,
+            map_id: self.map_id,
+            instance_id: self.creature_respawn_key(guid.counter()),
+        });
+    }
+
+    /// `Creature::NearTeleportTo(home)` for the respawn
+    /// family: snap to the stored home position (cell +
+    /// watchers handled by the relocation path).
+    pub(crate) fn teleport_home(&mut self, guid: ObjectGuid) {
+        let Some(home) = self.creatures.get(&guid).map(|c| c.home_position) else {
+            return;
+        };
+        self.relocate_unit(guid, home);
+    }
+
+    /// `GetCreatureListWithEntryInGrid` closest-to-list form:
+    /// every creature of `entry` within `radius` of `center`
+    /// (dead ones included; callers filter alive).
+    pub(crate) fn creatures_with_entry_in_radius(
+        &self,
+        entry: u32,
+        center: Position,
+        radius: f32,
+    ) -> Vec<ObjectGuid> {
+        self.creatures
+            .values()
+            .filter(|c| {
+                c.info.entry == entry
+                    && crate::visibility::dist2d(center, c.unit.world.position()) <= radius
+            })
+            .map(|c| c.unit.guid())
+            .collect()
+    }
+
     fn notify_object_removed(&mut self, guid: ObjectGuid) {
         let viewers: Vec<ObjectGuid> = self
             .players

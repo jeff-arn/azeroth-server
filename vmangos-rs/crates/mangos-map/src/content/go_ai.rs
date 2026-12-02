@@ -190,6 +190,8 @@ const DAR_SAY_MARDUK_YELL: i32 = 7_471;
 const RUG_NPC_CAPTURED_FARMER: u32 = 2_284;
 /// Keg the farmers walk to (`hillsbrad_foothills.cpp:48`).
 const RUG_GO_TAINTED_KEG: u32 = 1_729;
+/// `GO_TAINTED_KEG_SMOKE` (`hillsbrad_foothills.cpp:49`).
+const DUSTY_RUG_GO_TAINTED_KEG_SMOKE: u32 = 1_730;
 
 /// `go_urok_challengeAI` (`boss_urok.cpp:27-31`): `_actived`, `_step`,
 /// `_timer`, `_spellTimer`, `_runes[6]`, `nbDeadUnderlings`,
@@ -313,6 +315,8 @@ const FTM_NPC_ENRAGED_FOULWEALD: u32 = 12_921;
 const FTM_NPC_CHIEF_MURGUT: u32 = 12_918;
 /// Karang's banner, deleted on `EventEnded` (`ashenvale.cpp:407`).
 const FTM_GO_KARANG_S_BANNER: u32 = 178_205;
+/// `GO_KARANG_LIGHT` (`ashenvale.cpp:408`): banner summon (cpp 517).
+const FTM_GO_KARANG_LIGHT: u32 = 178_207;
 /// `foulwealdSpawnCoords` (`ashenvale.cpp:418`).
 const FTM_SPAWN_COORDS: [[f32; 3]; 4] = [
     [2_237.48, -1_524.45, 89.782_7],
@@ -2091,9 +2095,10 @@ impl Map {
             TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
             400_000,
         ) {
-            // NEEDS-MAP-HELPER: `SetRespawnDelay(7 * DAY)` (cpp 71),
-            // `SendSpellGo` visuals (cpp 74/79), `DefineGoChallenge` link
-            // (cpp 78), attack-all-players loop (cpp 81-86).
+            // `SetRespawnDelay(7 * DAY)` (cpp 71); `SendSpellGo` visuals
+            // (cpp 74/79), `DefineGoChallenge` link (cpp 78) and the
+            // attack-all-players loop (cpp 81-86) stay remainders.
+            self.set_creature_respawn_delay(summoned, 7 * 24 * 3_600);
             if entry != UROK_NPC_DOOMHOWL {
                 state.current_underlings[slot] = Some(summoned);
             }
@@ -2107,8 +2112,7 @@ impl Map {
     }
 
     /// `go_urok_challengeAI::UpdateAI` (`boss_urok.cpp:37-63`). Step 0 spawns
-    /// the six summon circles via `SummonGameObject` (cpp 44-49):
-    /// NEEDS-MAP-HELPER, only the step/timer advance is transcribed.
+    /// the six summon circles via `SummonGameObject` (cpp 44-49).
     fn go_ai_urok_challenge_update(
         &mut self,
         go: ObjectGuid,
@@ -2455,7 +2459,9 @@ impl Map {
                     u32::from(offsets::UNIT_FIELD_FLAGS),
                     flags | ULD_UNIT_FLAG_NOT_SELECTABLE | ULD_UNIT_FLAG_IMMUNE_TO_NPC,
                 );
-                // NEEDS-MAP-HELPER: `ForcedDespawn(12000)` timed arm (cpp 1101).
+                // `ForcedDespawn(12000)` (cpp 1101): the summon bows out
+                // 12s later (summons carry no DB delay, so no respawn).
+                self.despawn_creature_after(summoned, 12_000, u32::MAX);
             }
             _ => {}
         }
@@ -2955,8 +2961,18 @@ impl Map {
                 state.step += 1;
             }
             3 => {
-                // NEEDS-MAP-HELPER: `SummonGameObject(GO_TAINTED_KEG_SMOKE,
-                // ..., 120)` (cpp 102).
+                // `SummonGameObject(GO_TAINTED_KEG_SMOKE, keg pos + 1z,
+                // 120s)` (cpp 98-103).
+                if let Some((_, kpos)) = self.rug_nearest_keg(go) {
+                    self.summon_gameobject(
+                        go,
+                        DUSTY_RUG_GO_TAINTED_KEG_SMOKE,
+                        Position::new(kpos.x, kpos.y, kpos.z + 1.0, 0.0),
+                        [0.0; 4],
+                        120,
+                        false,
+                    );
+                }
                 if let Some(front) = state.farmers.first().copied()
                     && self.creatures.contains_key(&front)
                 {
@@ -2989,8 +3005,11 @@ impl Map {
         }
         state.step = 1;
         state.timer_ms = 2_000;
-        // NEEDS-MAP-HELPER: `SetRespawnTime(120)` + `Refresh` (cpp 137-138).
-        let _ = self.rug_nearest_keg(go);
+        // `SetRespawnTime(120)` + `Refresh` on the nearest keg
+        // (cpp 137-138).
+        if let Some((keg, _)) = self.rug_nearest_keg(go) {
+            self.set_gameobject_respawn_time(keg, 120);
+        }
     }
 
     // ------------------------------------------------ `go_lards_picnic_basket`
@@ -3099,9 +3118,9 @@ impl Map {
             FTM_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
             420_000,
         ) {
-            // NEEDS-MAP-HELPER: `SetRespawnDelay(425)` (cpp 452),
-            // `DefineFoulwealdMound` link into `npc_enraged_foulwealdAI`
-            // (cpp 453, `SetMoundGuid`).
+            // `SetRespawnDelay(425)` (cpp 452); `DefineFoulwealdMound`
+            // link (`SetMoundGuid`, cpp 453) stays a cross-AI remainder.
+            self.set_creature_respawn_delay(summoned, 425);
             state.current_enraged[slot] = Some(summoned);
             if let Some(go_pos) = self.object_position(go) {
                 let dest = Position::new(go_pos.x, go_pos.y, go_pos.z, 0.0);
@@ -3217,7 +3236,8 @@ impl Map {
                         FTM_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
                         120_000,
                     ) {
-                        // NEEDS-MAP-HELPER: `SetRespawnDelay(125)` (cpp 513).
+                        // `SetRespawnDelay(125)` (cpp 513).
+                        self.set_creature_respawn_delay(murgut, 125);
                         if let Some(go_pos) = self.object_position(go) {
                             let dest = Position::new(go_pos.x, go_pos.y, go_pos.z, 0.0);
                             self.creature_move_point(
@@ -3235,19 +3255,27 @@ impl Map {
                         }
                         // `FindNearestGameObject(GO_KARANG_S_BANNER, 10)`
                         // anchor (cpp 514-516) for `SummonGameObject(178_207
-                        // = GO_KARANG_LIGHT, banner pos, 120s)` (cpp 517):
-                        // NEEDS-MAP-HELPER, no GO-summon helper on `Map`.
-                        let _banner_pos: Option<Position> =
-                            self.object_position(go).and_then(|p| {
-                                self.gameobjects
-                                    .iter()
-                                    .filter(|(_, g)| g.info.id == FTM_GO_KARANG_S_BANNER)
-                                    .map(|(_, other)| other.world.position())
-                                    .map(|bp| (bp, crate::visibility::dist3d(bp, p)))
-                                    .filter(|(_, d)| *d <= 10.0)
-                                    .min_by(|a, b| a.1.total_cmp(&b.1))
-                                    .map(|(bp, _)| bp)
-                            });
+                        // = GO_KARANG_LIGHT, banner pos, 120s)` (cpp 517).
+                        let banner_pos: Option<Position> = self.object_position(go).and_then(|p| {
+                            self.gameobjects
+                                .iter()
+                                .filter(|(_, g)| g.info.id == FTM_GO_KARANG_S_BANNER)
+                                .map(|(_, other)| other.world.position())
+                                .map(|bp| (bp, crate::visibility::dist3d(bp, p)))
+                                .filter(|(_, d)| *d <= 10.0)
+                                .min_by(|a, b| a.1.total_cmp(&b.1))
+                                .map(|(bp, _)| bp)
+                        });
+                        if let Some(bp) = banner_pos {
+                            self.summon_gameobject(
+                                go,
+                                FTM_GO_KARANG_LIGHT,
+                                Position::new(bp.x, bp.y, bp.z, 0.0),
+                                [0.0; 4],
+                                120,
+                                false,
+                            );
+                        }
                     }
                     state.phase_timer_ms = 120_000;
                 }
@@ -3287,9 +3315,8 @@ impl Map {
     /// `go_ghost_magnetAI` ctor scan (`desolace.cpp:303-326`): a spawned
     /// aura GO within 30yd disables spectre spawns, else the aura visual is
     /// summoned (120s). GOs present on the map are spawned by definition, so
-    /// the fork `isSpawned()` guard is implicit. Wire into `go_ai_create`
-    /// (firecracker precedent); NEEDS-MAP-HELPER for the `SummonGameObject`
-    /// arm (cpp 324).
+    /// the fork `isSpawned()` guard is implicit. Wired into `go_ai_create`
+    /// (firecracker precedent).
     fn go_ai_ghost_magnet_on_create(&mut self, go: ObjectGuid, state: &mut GhostMagnetGoAi) {
         let aura_nearby = self.object_position(go).is_some_and(|p| {
             self.gameobjects
@@ -3297,10 +3324,19 @@ impl Map {
                 .filter(|g| g.info.id == GM_GO_GHOST_MAGNET_AURA)
                 .any(|g| crate::visibility::dist3d(g.world.position(), p) <= 30.0)
         });
-        // NEEDS-MAP-HELPER: `SummonGameObject(GO_GHOST_MAGNET_AURA, me pos,
-        // 120s)` when no aura is nearby (cpp 321-325).
+        // `SummonGameObject(GO_GHOST_MAGNET_AURA, me pos, 120s)` when no
+        // aura is nearby (cpp 321-325).
         if aura_nearby {
             state.spawning = false;
+        } else if let Some(go_pos) = self.object_position(go) {
+            self.summon_gameobject(
+                go,
+                GM_GO_GHOST_MAGNET_AURA,
+                Position::new(go_pos.x, go_pos.y, go_pos.z, 0.0),
+                [0.0; 4],
+                120,
+                false,
+            );
         }
     }
 
@@ -3692,11 +3728,11 @@ impl Map {
             self.play_direct_sound(go, sound, None);
         }
         if fire_due {
-            // `EVENT_FIRE` (cpp 197-228): the zone-table pick plus
-            // `SummonGameObject(entry, rndpos..., 1)` with instant
-            // `SetRespawnTime(0)/Delete` (cpp 199-222). There is no
-            // gameobject-summon helper on `Map` (NEEDS-MAP-HELPER, see
-            // unresolved); the entry pick below is the transcribable head.
+            // NEEDS-MAP-HELPER: `EVENT_FIRE` (cpp 197-228): the zone-table
+            // pick (`pos`, cpp 108 — ~200 spots across 10 zones, unported
+            // data) plus `SummonGameObject(entry, rndpos..., 1)` with
+            // instant `SetRespawnTime(0)/Delete` (cpp 199-222). The entry
+            // pick below is transcribed; the summon waits on the table.
             let _firework_entry = if state.big {
                 self.go_ai_cheer_speaker_fireworks_big_pick()
             } else {
