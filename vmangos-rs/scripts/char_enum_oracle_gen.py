@@ -11,6 +11,7 @@ Usage: char_enum_oracle_gen.py <account_id> <out.json>
 Creds come from vmangos-rs/.env.test (DEV_MYSQL_PASSWORD).
 """
 
+import datetime
 import json
 import pathlib
 import re
@@ -119,10 +120,30 @@ def build(account_id: int) -> dict:
     return {"account_id": account_id, "count": count, "max_level": max_level, "body_hex": body.hex()}
 
 
+def provenance_note() -> dict:
+    commit = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    date = datetime.date.today().isoformat()
+    return {
+        "regenerated_from": "RESET-PASS baseline (live_character_load green, zero interleaved writers)",
+        "source_commit": commit,
+        "date": date,
+        "note": "character_flags=0 per reset baseline (S-57B group slice; "
+        "behavior-neutral move, regen closes the enum drift finding). "
+        "Supersedes the Oct-17 snapshot (flags=2), kept as "
+        "char_enum_oracle.json.41day-2026-10-17-archaeology and never deleted.",
+    }
+
+
 def main() -> None:
     account_id = int(sys.argv[1])
     out = pathlib.Path(sys.argv[2])
-    out.write_text(json.dumps(build(account_id), indent=1) + "\n")
+    doc = build(account_id)
+    doc["provenance"] = provenance_note()
+    out.write_text(json.dumps(doc, indent=1) + "\n")
     print(f"wrote {out}")
 
 
