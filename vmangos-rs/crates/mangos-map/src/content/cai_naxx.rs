@@ -3498,9 +3498,10 @@ impl Map {
         for z in chow {
             // Fork `SetFacingToObject` (boss_gluth.cpp:273).
             self.set_facing_to_object(guid, z);
-            // NEEDS-MAP-HELPER: fork `DealDamage`s the zombie
-            // dead (kill credit/loot path), then heals gluth by
-            // `five_percent` (clamped to max internally).
+            // Fork `DealDamage`s the zombie dead (kill credit/loot path,
+            // cpp 274; S-41E Majordomo-ragers precedent).
+            let lethal = self.unit_value_u32(z, offsets::UNIT_FIELD_HEALTH);
+            self.deal_damage(guid, z, lethal, false);
         }
         if five > 0 {
             let cur = self.unit_value_u32(guid, offsets::UNIT_FIELD_HEALTH);
