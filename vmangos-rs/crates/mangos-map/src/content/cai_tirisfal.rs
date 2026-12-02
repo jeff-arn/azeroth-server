@@ -20,12 +20,12 @@ use super::*;
 // Per-script census {script_name, suggested variant, state struct, hooks}
 // - boss_arcanist_doan -> ArcanistDoan -> ArcanistDoanAi,
 //   hooks: reset / aggro / update.
-// - boss_herod -> Herod -> HerodAi (ALREADY IN content.rs, cpp 36-241;
-//   not retranscribed): hooks reset / aggro / killed_unit / just_summoned /
-//   enter_evade (pre-base) / just_died / update.
-// - mob_scarlet_trainee -> ScarletTrainee -> ScarletTraineeAi (ALREADY IN
-//   content.rs, cpp 245-351; not retranscribed): hooks reset / update /
-//   movement_inform.
+// - boss_herod -> Herod -> HerodAi (in `cai_herod`, moved from content.rs,
+//   cpp 36-241; not retranscribed): hooks reset / aggro / killed_unit /
+//   just_summoned / enter_evade (pre-base) / just_died / update.
+// - mob_scarlet_trainee -> ScarletTrainee -> ScarletTraineeAi (in
+//   `cai_herod`, moved from content.rs, cpp 245-351; not retranscribed):
+//   hooks reset / update / movement_inform.
 // - boss_high_inquisitor_fairbanks -> HighInquisitorFairbanks ->
 //   HighInquisitorFairbanksAi, hooks: reset / spell_hit (NO-DISPATCHER-YET) /
 //   update.
