@@ -28,6 +28,18 @@
 #   left untouched (the Slice-5 aura load is not what decides ghost state;
 #   character_flags does).
 #
+# S-57C CLOSE-OUT EXTENSION (recorded 2026-12-02, same guid-1 treatment):
+#   characters.guid=3 (BOT_Zulrath) and guid=4 (BOT_Morka): map 1,
+#     pos 3 (-602.52, -4239.67, 38.72), pos 4 (-618.52, -4223.67, 38.72),
+#     online 0. Source: S-57C close-out TWO-CLIENT-SMOKE-PASS LOGIN-OK
+#     lines on the 18101 alt-port bench (22.6 yd apart, inside the 25.0
+#     ListenRange.Say gate, lib.rs:787 / chat.rs:117). Saved positions
+#     walk ~+4/run via the relay + logout save, so later runs red
+#     deterministically once past 25 yd — re-pin restores the recorded
+#     passing state. Orientation untouched (not recorded, not range-gated).
+#   characters.guid=900017 (Campdruid): online 0 only (stale flag left by
+#     the killed S-57C Druid gate; blocks re-login until cleared).
+#
 # GATE USE (run first, quiesced):
 #   ./scripts/reset-bench-gate.sh && <cargo test ...>
 # The script refuses to run while a mangosd/realmd proc exists, so a live
@@ -85,14 +97,26 @@ run_sql "UPDATE characters SET level=19, xp=4263, map=0,
 run_sql "DELETE FROM corpse WHERE player_guid=1;"
 run_sql "DELETE FROM creature_respawn;"
 run_sql "DELETE FROM gameobject_respawn;"
+# --- S-57C smoke substrate (see header): BOT spawn re-pin + druid flag ---
+run_sql "UPDATE characters SET map=1,
+    position_x=-602.52, position_y=-4239.67, position_z=38.72, online=0
+    WHERE guid=3;"
+run_sql "UPDATE characters SET map=1,
+    position_x=-618.52, position_y=-4223.67, position_z=38.72, online=0
+    WHERE guid=4;"
+run_sql "UPDATE characters SET online=0 WHERE guid=900017;"
 
 # --- Verify (fail loudly; never pass a dirty gate) ---
 CHECK="$(run_sql "SELECT CONCAT_WS(',', level, xp, health, character_flags, online) FROM characters WHERE guid=1;")"
 LEFT="$(run_sql "SELECT (SELECT COUNT(*) FROM corpse WHERE player_guid=1) + (SELECT COUNT(*) FROM creature_respawn) + (SELECT COUNT(*) FROM gameobject_respawn);")"
+BOTPOS="$(run_sql "SELECT GROUP_CONCAT(CONCAT(map,':',ROUND(position_x,2),':',ROUND(position_y,2),':',ROUND(position_z,2),':',online) ORDER BY guid SEPARATOR '|') FROM characters WHERE guid IN (3,4);")"
+CAMP="$(run_sql "SELECT online FROM characters WHERE guid=900017;")"
 
 fail=0
 [ "$CHECK" = "19,4263,193,0,0" ] || { echo "RESET-FAIL: fixture row = $CHECK (want 19,4263,193,0,0)"; fail=1; }
 [ "$LEFT" = "0" ] || { echo "RESET-FAIL: leftover rows = $LEFT (want 0)"; fail=1; }
+[ "$BOTPOS" = "1:-602.52:-4239.67:38.72:0|1:-618.52:-4223.67:38.72:0" ] || { echo "RESET-FAIL: bot spawn = $BOTPOS"; fail=1; }
+[ "$CAMP" = "0" ] || { echo "RESET-FAIL: campdruid online = $CAMP (want 0)"; fail=1; }
 
 if [ "$fail" -ne 0 ]; then exit 1; fi
-echo "RESET-PASS: fixture (19,4263,193,0,0), leftovers 0"
+echo "RESET-PASS: fixture (19,4263,193,0,0), leftovers 0; bots co-located, campdruid offline"
