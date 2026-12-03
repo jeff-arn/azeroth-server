@@ -277,6 +277,92 @@ impl Map {
         if out > 0.0 { out } else { 0.0 }
     }
 
+    /// `SpellCaster::MeleeDamageBonusTaken`
+    /// (`SpellCaster.cpp:1017`): victim-side Taken only —
+    /// flat + percent by school mask and weapon attack type.
+    /// Never touches caster Done: melee-class periodic ticks
+    /// derive from the apply-time snapshot, so re-applying
+    /// stance/talent Done per tick double-dips and dithers
+    /// stable bleeds (JEF-206: Rend 7.0 x Defensive Stance
+    /// 0.9 = 6.3, dithered to [7,6,7,7]; the fork's victim-
+    /// only Taken holds 7.0 and logs [7,7,7,7]).
+    #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
+    pub(crate) fn melee_damage_bonus_taken(
+        &mut self,
+        victim: ObjectGuid,
+        spell: &SpellEntry,
+        eff_index: usize,
+        damage: f32,
+        dot: bool,
+        stack: u32,
+        applied_mods: Option<&mut Vec<(u32, u8)>>,
+    ) -> f32 {
+        const EX4_IGNORE_TAKEN: u32 = 0x0000_0100;
+        if spell.attributes_ex4 & EX4_IGNORE_TAKEN != 0 {
+            return damage;
+        }
+        // Seal of Command / Righteousness exception
+        // (already with coeff).
+        if spell.id == 20424
+            || (spell.spell_family_name == 10 && spell.dmg_class == dmg_class::MELEE)
+        {
+            return damage;
+        }
+        // `GetWeaponAttackType` (`SpellEntry.cpp:431`):
+        // melee class is BASE (offhand nuance is Done-side
+        // only), ranged class is RANGED.
+        let ranged = spell.dmg_class == dmg_class::RANGED;
+        let mut taken_flat = if ranged {
+            self.total_aura_modifier(victim, aura_type::MOD_RANGED_DAMAGE_TAKEN, None)
+        } else {
+            self.total_aura_modifier(victim, aura_type::MOD_MELEE_DAMAGE_TAKEN, None)
+        };
+        // `spellProto` is always present on this path, so
+        // the fork's dampen-magic clamp arm is unreachable:
+        // plain school-mask sum.
+        #[allow(clippy::cast_possible_wrap)]
+        let school_mask = 1i32 << spell.school;
+        taken_flat +=
+            self.total_aura_modifier(victim, aura_type::MOD_DAMAGE_TAKEN, Some(school_mask));
+        let taken_total_mod = self.total_aura_multiplier(
+            victim,
+            aura_type::MOD_DAMAGE_PERCENT_TAKEN,
+            Some(school_mask),
+        ) * if ranged {
+            self.total_aura_multiplier(victim, aura_type::MOD_RANGED_DAMAGE_TAKEN_PCT, None)
+        } else {
+            self.total_aura_multiplier(victim, aura_type::MOD_MELEE_DAMAGE_TAKEN_PCT, None)
+        };
+        // Non-weapon-based spells (DOT always qualifies:
+        // `damagetype == DOT`) scale the flat term through
+        // the implicit coeffs, like the magic Taken arm.
+        let weapon_based = !dot
+            && !spell
+                .effects
+                .iter()
+                .any(|e| e.effect == effect::SCHOOL_DAMAGE);
+        #[allow(clippy::cast_possible_wrap)]
+        let taken_flat = if weapon_based {
+            taken_flat as f32
+        } else {
+            self.spell_bonus_with_coeffs(
+                victim,
+                spell,
+                eff_index,
+                0.0,
+                taken_flat as f32,
+                dot,
+                false,
+                applied_mods,
+            )
+        } * stack as i32 as f32;
+        // No dampen-magic clamp here (unlike the magic
+        // Taken arm): the fork melee arm ends with the
+        // plain positivity gate below.
+        let out = (damage + taken_flat) * taken_total_mod;
+        if out > 0.0 { out } else { 0.0 }
+    }
+
     /// `GetMaxPositive/NegativeAuraModifier` over holders.
     pub(crate) fn max_aura_modifier(&self, guid: ObjectGuid, kind: u32, positive: bool) -> i32 {
         let holders = self.aura_holders(guid);
@@ -498,27 +584,56 @@ impl Map {
         #[allow(clippy::cast_precision_loss)]
         let mut damage_f = base_damage as f32;
         if spell_meleedamage(spell.dmg_class) {
-            damage_f = self.apply_spell_mod(
-                caster,
-                spell,
-                if dot { spellmod::DOT } else { spellmod::DAMAGE },
-                damage_f,
-                true,
-                applied_mods.as_deref_mut(),
-            );
-            if spell.attributes_ex3 & 0x2000_0000 == 0 {
-                #[allow(clippy::cast_possible_wrap)]
-                let school_mask = 1i32 << spell.school;
-                let pct = self.total_aura_multiplier(
-                    caster,
-                    aura_type::MOD_DAMAGE_PERCENT_DONE,
-                    Some(school_mask),
-                ) * self.total_aura_multiplier(
+            if dot {
+                // `Aura::PeriodicTick` melee arm
+                // (`SpellAuras.cpp:5746`):
+                // `MeleeDamageBonusTaken`, victim-side
+                // Taken only. Caster Done (stance/talent
+                // percent, spellmods) lives in the
+                // apply-time snapshot and must not run
+                // again per tick (JEF-206).
+                let stack = aura_holder
+                    .and_then(|spell_id| {
+                        self.aura_holders(victim)
+                            .into_iter()
+                            .find(|h| h.spell_id == spell_id && h.caster == caster)
+                            .map(|h| h.stack)
+                    })
+                    .unwrap_or(1);
+                #[allow(clippy::cast_possible_truncation)]
+                let eff_index = eff_index as usize;
+                damage_f = self.melee_damage_bonus_taken(
                     victim,
-                    aura_type::MOD_DAMAGE_PERCENT_TAKEN,
-                    Some(school_mask),
+                    spell,
+                    eff_index,
+                    damage_f,
+                    true,
+                    stack,
+                    applied_mods.as_deref_mut(),
                 );
-                damage_f *= pct;
+            } else {
+                damage_f = self.apply_spell_mod(
+                    caster,
+                    spell,
+                    spellmod::DAMAGE,
+                    damage_f,
+                    true,
+                    applied_mods.as_deref_mut(),
+                );
+                if spell.attributes_ex3 & 0x2000_0000 == 0 {
+                    #[allow(clippy::cast_possible_wrap)]
+                    let school_mask = 1i32 << spell.school;
+                    let pct = self.total_aura_multiplier(
+                        caster,
+                        aura_type::MOD_DAMAGE_PERCENT_DONE,
+                        Some(school_mask),
+                    ) * self.total_aura_multiplier(
+                        victim,
+                        aura_type::MOD_DAMAGE_PERCENT_TAKEN,
+                        Some(school_mask),
+                    );
+                    damage_f *= pct;
+                }
             }
         } else if dot {
             let stack = aura_holder

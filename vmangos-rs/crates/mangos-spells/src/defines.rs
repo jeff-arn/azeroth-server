@@ -105,6 +105,10 @@ pub mod aura {
     pub const SCHOOL_ABSORB: u32 = 69;
     pub const MOD_DAMAGE_PERCENT_DONE: u32 = 79;
     pub const MOD_DAMAGE_PERCENT_TAKEN: u32 = 87;
+    pub const MOD_RANGED_DAMAGE_TAKEN: u32 = 113;
+    pub const MOD_RANGED_DAMAGE_TAKEN_PCT: u32 = 114;
+    pub const MOD_MELEE_DAMAGE_TAKEN: u32 = 125;
+    pub const MOD_MELEE_DAMAGE_TAKEN_PCT: u32 = 126;
     pub const MOD_HEALING_DONE: u32 = 135;
     pub const MOD_HEALING_DONE_PERCENT: u32 = 136;
     pub const MOD_CONFUSE: u32 = 5;
