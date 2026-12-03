@@ -1785,12 +1785,24 @@ impl Map {
         if !self.unit_is_alive(guid) {
             return;
         }
+        // Fork `Creature::Update` (`Creature.cpp:942-959`) ticks
+        // `AI()->UpdateAI(diff)` with no visibility gate — only
+        // perception is visibility-gated (`Unit::isVisibleFor`,
+        // `Unit.cpp:6553`). Attach before the gate so script state
+        // exists from the first tick even while hidden.
+        self.ensure_ai(guid);
         // Hidden patrol spawns (Deadmines) stay inert
-        // (legacy alias folded into `get_visibility`).
+        // (legacy alias folded into `get_visibility`): the generic
+        // path below stays gated, but scripted updates run while
+        // hidden — those bodies carry the fork's own visibility
+        // arms (e.g. `npc_murkdeepAI::UpdateAI`,
+        // `darkshore.cpp:1066`).
         if self.get_visibility(guid) != UnitVisibility::On {
+            if self.ai.get(&guid).is_some_and(|ai| ai.script.is_some()) {
+                self.creature_script_update(guid, diff_ms);
+            }
             return;
         }
-        self.ensure_ai(guid);
         // Controlled pets run the PetAI subset instead
         // of creature AI (Tier 1 Slice 2).
         if self.is_pet(guid) {

@@ -85,6 +85,9 @@ mod script_target_bounds_tests;
 #[cfg(test)]
 mod loot_holes_tests;
 
+#[cfg(test)]
+mod murkdeep_tests;
+
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;
 

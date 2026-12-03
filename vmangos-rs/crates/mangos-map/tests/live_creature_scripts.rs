@@ -912,8 +912,22 @@ fn bench_at_murloc_camp() {
         .set_quest_status(4740, 3);
     let handled = map.area_trigger_script(player, 1966, "at_murloc_camp");
     assert!(!handled, "fork script acts but returns false");
+    // Off-phase (`VISIBILITY_OFF` until ~61s, `darkshore.cpp:1066`):
+    // the event advances while Murkdeep stays hidden — phase-1
+    // adds arrive at ~1s (`darkshore.cpp:1084-1088`).
     tick(&mut map, &mut now, 120);
-    let murkdeep = find_creature(&map, player, 10323).expect("murkdeep summoned");
+    assert!(
+        find_creature(&map, player, 10323).is_none(),
+        "murkdeep hidden during the Off-phase"
+    );
+    assert!(
+        find_creature(&map, player, 2202).is_some(),
+        "phase-1 coat runners summoned while murkdeep hidden"
+    );
+    // Fork reveal at ~61s (1s + 30s + 30s, `darkshore.cpp:1080-1110`):
+    // tick well past it, then Murkdeep is visible and immune-free.
+    tick(&mut map, &mut now, 1200);
+    let murkdeep = find_creature(&map, player, 10323).expect("murkdeep revealed");
     let count = |map: &Map| {
         map.visible_to(player).map_or(0, |v| {
             v.iter()

@@ -774,7 +774,8 @@ pub struct Map {
     pub(crate) heights: crate::motion::Heights,
     /// Detour navmesh host (`.mmap`/`.mmtile` files).
     pub(crate) navhost: crate::motion::NavHost,
-    /// Per-creature AI runtime (Slice 6), created lazily
+    /// Per-creature AI runtime (Slice 6): temp summons attach
+    /// at summon (`TemporarySummon.cpp:237-242`), others lazily
     /// on first AI update or first damage taken.
     pub(crate) ai: HashMap<ObjectGuid, crate::ai::CreatureAi>,
     /// In-progress casts by caster (Slice 5).
@@ -1674,6 +1675,25 @@ impl Map {
             ..Default::default()
         };
         let guid = self.materialize_creature(guid_low, &data, None, 0)?;
+        // Fork `TemporarySummon` (`TemporarySummon.cpp:237-242`):
+        // `AIM_Initialize()` runs at summon, before `Map::Add` and
+        // therefore before any trigger/script glue (e.g. `BeginEvent`)
+        // touches the summon's AI state.
+        self.ensure_ai(guid);
+        // Fork `Map::Add<T>` (`Map.cpp:467-499`): every added object
+        // is immediately offered to nearby viewers
+        // (`UpdateObjectVisibility`, `:499`). A materialize alone is
+        // NOT client-visible (the Rust grid only re-evaluates on
+        // scans), so the per-viewer fan-out is mandatory — same as
+        // `set_visibility`. Hidden summons stay hidden: the gate
+        // lives inside `update_visibility_of`.
+        let viewers: Vec<ObjectGuid> = self.players.keys().copied().collect();
+        for viewer in viewers {
+            let mut data = UpdateData::new();
+            let mut effects = BuildEffects::default();
+            self.update_visibility_of(viewer, guid, &mut data, &mut effects);
+            self.send_update_data(viewer, &mut data);
+        }
         let despawn_at_ms = match kind {
             // Timed types count from summoning.
             1 | 2 | 3 | 9 | 10 | 11 if despawn_delay_ms > 0 => {
