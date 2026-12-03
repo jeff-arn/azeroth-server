@@ -21,10 +21,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install clang-format
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      # Pinned: apt's clang-format drifts with the runner image (main was green
+      # in Oct 2026, red in Dec 2026 with zero source changes). The tree is
+      # verified clean under exactly this version.
+      - name: Install pinned clang-format
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-format
+          python3 -m pip install "clang-format==18.1.8"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Run clang-format --dry-run -Werror on vmangos/src
         run: |
@@ -58,8 +66,10 @@ jobs:
         with:
           python-version: "3.10"
 
+      # Pinned: same image-drift hazard as clang-format above; the tree is
+      # verified clean under this version.
       - name: Install ruff
-        run: pip install ruff
+        run: pip install "ruff==0.17.6"
 
       - name: ruff check
         run: ruff check .

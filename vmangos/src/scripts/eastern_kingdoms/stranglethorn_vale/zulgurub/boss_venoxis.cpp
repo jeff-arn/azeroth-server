@@ -48,8 +48,6 @@ enum
     SPELL_FRENZY = 8269,
     // Cobra spell
     SPELL_PARASITIC = 23865,
-
-
 };
 
 /*

@@ -1,0 +1,1 @@
+{"class": "Priest", "spell_id": 10938, "name": "downrank", "bucket": "rankresid", "rank": null, "rank_count": null, "is_last_rank": null, "attempts": 1, "verdict": "PASS", "reason": null, "phase": null, "expected_failure": false, "target_guid": 900015, "evidence": "downrank green for 10938->1244", "pre": "", "post": "", "packets": []}

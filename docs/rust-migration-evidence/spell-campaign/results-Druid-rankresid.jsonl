@@ -1,0 +1,1 @@
+{"class": "Druid", "spell_id": 9885, "name": "aura-bounce", "bucket": "rankresid", "rank": null, "rank_count": null, "is_last_rank": null, "attempts": 1, "verdict": "PASS", "reason": null, "phase": null, "expected_failure": false, "target_guid": 900015, "evidence": "bounce+replacement green for [(5232, 9885), (467, 9910)]", "pre": "", "post": "", "packets": []}

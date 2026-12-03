@@ -49,7 +49,6 @@ enum
     // Royal Guard
     SPELL_KNOCKBACK = 19813,
     SPELL_GUARD_WHIRLWIND = 26038,
-
 };
 
 // ********************

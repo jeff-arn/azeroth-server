@@ -176,8 +176,7 @@ struct GOWarEffort
     int faction; // = GetTeamId() // Alliance = 0 Horde = 1
 };
 
-static const GOWarEffort GOBars[10] = {
-    // Alliance
+static const GOWarEffort GOBars[10] = { // Alliance
     {1, 180780, 0},
     {2, 180781, 0},
     {3, 180782, 0},
@@ -190,8 +189,7 @@ static const GOWarEffort GOBars[10] = {
     {4, 180842, 1},
     {5, 180843, 1}};
 
-static const GOWarEffort GOCooking[10] = {
-    // Alliance
+static const GOWarEffort GOCooking[10] = { // Alliance
     {1, 180800, 0},
     {2, 180806, 0},
     {3, 180807, 0},
@@ -204,8 +202,7 @@ static const GOWarEffort GOCooking[10] = {
     {4, 180836, 1},
     {5, 180837, 1}};
 
-static const GOWarEffort GOHerbs[10] = {
-    // Alliance
+static const GOWarEffort GOHerbs[10] = { // Alliance
     {1, 180801, 0},
     {2, 180802, 0},
     {3, 180803, 0},
@@ -218,8 +215,7 @@ static const GOWarEffort GOHerbs[10] = {
     {4, 180822, 1},
     {5, 180823, 1}};
 
-static const GOWarEffort GOSkins[10] = {
-    // Alliance
+static const GOWarEffort GOSkins[10] = { // Alliance
     {1, 180692, 0},
     {2, 180693, 0},
     {3, 180694, 0},
@@ -232,8 +228,7 @@ static const GOWarEffort GOSkins[10] = {
     {4, 180816, 1},
     {5, 180817, 1}};
 
-static const GOWarEffort GOBandages[10] = {
-    // Alliance
+static const GOWarEffort GOBandages[10] = { // Alliance
     {1, 180674, 0},
     {2, 180675, 0},
     {3, 180676, 0},

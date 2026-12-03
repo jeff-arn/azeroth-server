@@ -1,0 +1,108 @@
+{
+ "mode": "run-class",
+ "class": "Priest",
+ "matrix_file": "vmangos-rs/scripts/spell_campaign_matrix-Priest-holy.json",
+ "matrix_mode": "full",
+ "matrix_counts": {
+  "Priest": 111
+ },
+ "talent_build": {
+  "name": "holy",
+  "role": "Healer",
+  "total_points": 51,
+  "known_spell_ids": [
+   10060,
+   14528,
+   14751,
+   14752,
+   14767,
+   14769,
+   14777,
+   14783,
+   14791,
+   15011,
+   15012,
+   15014,
+   15363,
+   18535,
+   18555,
+   27790
+  ],
+  "required_spell_ids": []
+ },
+ "fixture_note": "union-seeded single-race fixture; not a legal single-race spellbook claim where union exceeds any one race (Paladin Human==Dwarf==160, numerically equal)",
+ "seed_count": 230,
+ "talent_seed_checks": [
+  {
+   "spell_id": 10060,
+   "learned": true
+  },
+  {
+   "spell_id": 14528,
+   "learned": true
+  },
+  {
+   "spell_id": 14751,
+   "learned": true
+  },
+  {
+   "spell_id": 14752,
+   "learned": true
+  },
+  {
+   "spell_id": 14767,
+   "learned": true
+  },
+  {
+   "spell_id": 14769,
+   "learned": true
+  },
+  {
+   "spell_id": 14777,
+   "learned": true
+  },
+  {
+   "spell_id": 14783,
+   "learned": true
+  },
+  {
+   "spell_id": 14791,
+   "learned": true
+  },
+  {
+   "spell_id": 15011,
+   "learned": true
+  },
+  {
+   "spell_id": 15012,
+   "learned": true
+  },
+  {
+   "spell_id": 15014,
+   "learned": true
+  },
+  {
+   "spell_id": 15363,
+   "learned": true
+  },
+  {
+   "spell_id": 18535,
+   "learned": true
+  },
+  {
+   "spell_id": 18555,
+   "learned": true
+  },
+  {
+   "spell_id": 27790,
+   "learned": true
+  }
+ ],
+ "failure_clusters": [],
+ "verdict_counts": {
+  "PASS": 2,
+  "PASSIVE-VERIFIED": 9
+ },
+ "git_head": "663076a2",
+ "git_dirty": true
+}

@@ -85,9 +85,8 @@ struct sSummonInformation
     float fX, fY, fZ, fO;
 };
 
-static const sSummonInformation asSummonInfo[MAX_SUMMON_POSITIONS] = {
-    // Entries must be sorted by pack
-    // First Cave-In
+static const sSummonInformation asSummonInfo[MAX_SUMMON_POSITIONS] = { // Entries must be sorted by pack
+                                                                       // First Cave-In
     {1, NPC_CAVERNDEEP_AMBUSHER, -566.8114f, -111.7036f, -151.1891f, 5.986479f},
     {1, NPC_CAVERNDEEP_AMBUSHER, -568.5875f, -113.7559f, -151.1869f, 0.06981317f},
     {1, NPC_CAVERNDEEP_AMBUSHER, -570.2333f, -116.8126f, -151.2272f, 0.296706f},

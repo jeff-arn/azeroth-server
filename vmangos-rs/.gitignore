@@ -1,0 +1,3 @@
+/target
+/target-ubuntu2204-amd64
+/.env.test

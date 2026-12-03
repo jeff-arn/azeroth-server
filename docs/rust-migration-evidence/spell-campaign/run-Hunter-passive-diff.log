@@ -1,0 +1,190 @@
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19153
+ROW Hunter 19153 Humanoid Slaying: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=17 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19160
+ROW Hunter 19160 Savage Strikes: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19245
+ROW Hunter 19245 Clever Traps: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19300
+ROW Hunter 19300 Deflection: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=17 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19373
+ROW Hunter 19373 Killer Instinct: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=17 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19377
+ROW Hunter 19377 Trap Mastery: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19389
+ROW Hunter 19389 Entrapment: PASS |  learned_wire=True aura_slots=[]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19407
+ROW Hunter 19407 Improved Concussive Shot: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19420
+ROW Hunter 19420 Efficiency: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=17 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19424
+ROW Hunter 19424 Improved Hunter's Mark: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19425
+ROW Hunter 19425 Improved Hunter's Mark: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19431
+ROW Hunter 19431 Lethal Shots: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19489
+ROW Hunter 19489 Mortal Shots: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19490
+ROW Hunter 19490 Mortal Shots: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19510
+ROW Hunter 19510 Ranged Weapon Specialization: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19573
+ROW Hunter 19573 Improved Mend Pet: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19575
+ROW Hunter 19575 Improved Revive Pet: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19587
+ROW Hunter 19587 Endurance Training: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19592
+ROW Hunter 19592 Bestial Discipline: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19602
+ROW Hunter 19602 Ferocity: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19612
+ROW Hunter 19612 Thick Hide: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19620
+ROW Hunter 19620 Unleashed Fury: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=15 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-19625
+ROW Hunter 19625 Frenzy: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-24283
+ROW Hunter 24283 Surefooted: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-24295
+ROW Hunter 24295 Monster Slaying: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=17 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-24297
+ROW Hunter 24297 Lightning Reflexes: PASS |  learned_wire=True aura_slots=[47]
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=80 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+LOGOUT-OK passive-diff-24691
+ROW Hunter 24691 Barrage: PASS |  learned_wire=True aura_slots=[47]
+passive-diff Hunter: 27 rows, {"PASS": 27}

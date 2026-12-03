@@ -3284,8 +3284,7 @@ struct RaceMaskName
     uint32 raceMask;
 };
 
-static RaceMaskName const raceMaskNames[] = {
-    // races
+static RaceMaskName const raceMaskNames[] = { // races
     {"human", (1 << (RACE_HUMAN - 1))},
     {"orc", (1 << (RACE_ORC - 1))},
     {"dwarf", (1 << (RACE_DWARF - 1))},

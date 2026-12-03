@@ -1,0 +1,109 @@
+{
+ "mode": "run-class",
+ "class": "Warrior",
+ "matrix_file": "vmangos-rs/scripts/spell_campaign_matrix-Warrior-prot.json",
+ "matrix_mode": "full",
+ "matrix_counts": {
+  "Warrior": 84
+ },
+ "talent_build": {
+  "name": "prot",
+  "role": "Tank",
+  "total_points": 51,
+  "known_spell_ids": [
+   12318,
+   12664,
+   12727,
+   12751,
+   12764,
+   12792,
+   12800,
+   12809,
+   12811,
+   12818,
+   12856,
+   12944,
+   12975,
+   13002,
+   16542,
+   23922
+  ],
+  "required_spell_ids": []
+ },
+ "fixture_note": "union-seeded single-race fixture; not a legal single-race spellbook claim where union exceeds any one race (Paladin Human==Dwarf==160, numerically equal)",
+ "seed_count": 137,
+ "talent_seed_checks": [
+  {
+   "spell_id": 12318,
+   "learned": true
+  },
+  {
+   "spell_id": 12664,
+   "learned": true
+  },
+  {
+   "spell_id": 12727,
+   "learned": true
+  },
+  {
+   "spell_id": 12751,
+   "learned": true
+  },
+  {
+   "spell_id": 12764,
+   "learned": true
+  },
+  {
+   "spell_id": 12792,
+   "learned": true
+  },
+  {
+   "spell_id": 12800,
+   "learned": true
+  },
+  {
+   "spell_id": 12809,
+   "learned": true
+  },
+  {
+   "spell_id": 12811,
+   "learned": true
+  },
+  {
+   "spell_id": 12818,
+   "learned": true
+  },
+  {
+   "spell_id": 12856,
+   "learned": true
+  },
+  {
+   "spell_id": 12944,
+   "learned": true
+  },
+  {
+   "spell_id": 12975,
+   "learned": true
+  },
+  {
+   "spell_id": 13002,
+   "learned": true
+  },
+  {
+   "spell_id": 16542,
+   "learned": true
+  },
+  {
+   "spell_id": 23922,
+   "learned": true
+  }
+ ],
+ "failure_clusters": [],
+ "verdict_counts": {
+  "BLOCKED": 1,
+  "PASS": 2,
+  "PASSIVE-VERIFIED": 11
+ },
+ "git_head": "663076a2",
+ "git_dirty": true
+}

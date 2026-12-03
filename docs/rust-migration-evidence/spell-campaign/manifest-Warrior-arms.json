@@ -1,0 +1,108 @@
+{
+ "mode": "run-class",
+ "class": "Warrior",
+ "matrix_file": "vmangos-rs/scripts/spell_campaign_matrix-Warrior-arms.json",
+ "matrix_mode": "full",
+ "matrix_counts": {
+  "Warrior": 84
+ },
+ "talent_build": {
+  "name": "arms",
+  "role": "MeleeDps",
+  "total_points": 51,
+  "known_spell_ids": [
+   12282,
+   12292,
+   12294,
+   12296,
+   12323,
+   12659,
+   12679,
+   12714,
+   12785,
+   12815,
+   12856,
+   12860,
+   12867,
+   13002,
+   16465,
+   16494
+  ],
+  "required_spell_ids": []
+ },
+ "fixture_note": "union-seeded single-race fixture; not a legal single-race spellbook claim where union exceeds any one race (Paladin Human==Dwarf==160, numerically equal)",
+ "seed_count": 137,
+ "talent_seed_checks": [
+  {
+   "spell_id": 12282,
+   "learned": true
+  },
+  {
+   "spell_id": 12292,
+   "learned": true
+  },
+  {
+   "spell_id": 12294,
+   "learned": true
+  },
+  {
+   "spell_id": 12296,
+   "learned": true
+  },
+  {
+   "spell_id": 12323,
+   "learned": true
+  },
+  {
+   "spell_id": 12659,
+   "learned": true
+  },
+  {
+   "spell_id": 12679,
+   "learned": true
+  },
+  {
+   "spell_id": 12714,
+   "learned": true
+  },
+  {
+   "spell_id": 12785,
+   "learned": true
+  },
+  {
+   "spell_id": 12815,
+   "learned": true
+  },
+  {
+   "spell_id": 12856,
+   "learned": true
+  },
+  {
+   "spell_id": 12860,
+   "learned": true
+  },
+  {
+   "spell_id": 12867,
+   "learned": true
+  },
+  {
+   "spell_id": 13002,
+   "learned": true
+  },
+  {
+   "spell_id": 16465,
+   "learned": true
+  },
+  {
+   "spell_id": 16494,
+   "learned": true
+  }
+ ],
+ "failure_clusters": [],
+ "verdict_counts": {
+  "PASS": 2,
+  "PASSIVE-VERIFIED": 7
+ },
+ "git_head": "663076a2",
+ "git_dirty": true
+}

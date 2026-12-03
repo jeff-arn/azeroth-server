@@ -1,0 +1,108 @@
+{
+ "mode": "run-class",
+ "class": "Mage",
+ "matrix_file": "vmangos-rs/scripts/spell_campaign_matrix-Mage-arcfrost.json",
+ "matrix_mode": "full",
+ "matrix_counts": {
+  "Mage": 98
+ },
+ "talent_build": {
+  "name": "arcfrost",
+  "role": "RangeDps",
+  "total_points": 51,
+  "known_spell_ids": [
+   12042,
+   12043,
+   12472,
+   12503,
+   12519,
+   12577,
+   12592,
+   12842,
+   12953,
+   15053,
+   15060,
+   16766,
+   16770,
+   18464,
+   28574,
+   29440
+  ],
+  "required_spell_ids": []
+ },
+ "fixture_note": "union-seeded single-race fixture; not a legal single-race spellbook claim where union exceeds any one race (Paladin Human==Dwarf==160, numerically equal)",
+ "seed_count": 192,
+ "talent_seed_checks": [
+  {
+   "spell_id": 12042,
+   "learned": true
+  },
+  {
+   "spell_id": 12043,
+   "learned": true
+  },
+  {
+   "spell_id": 12472,
+   "learned": true
+  },
+  {
+   "spell_id": 12503,
+   "learned": true
+  },
+  {
+   "spell_id": 12519,
+   "learned": true
+  },
+  {
+   "spell_id": 12577,
+   "learned": true
+  },
+  {
+   "spell_id": 12592,
+   "learned": true
+  },
+  {
+   "spell_id": 12842,
+   "learned": true
+  },
+  {
+   "spell_id": 12953,
+   "learned": true
+  },
+  {
+   "spell_id": 15053,
+   "learned": true
+  },
+  {
+   "spell_id": 15060,
+   "learned": true
+  },
+  {
+   "spell_id": 16766,
+   "learned": true
+  },
+  {
+   "spell_id": 16770,
+   "learned": true
+  },
+  {
+   "spell_id": 18464,
+   "learned": true
+  },
+  {
+   "spell_id": 28574,
+   "learned": true
+  },
+  {
+   "spell_id": 29440,
+   "learned": true
+  }
+ ],
+ "failure_clusters": [],
+ "verdict_counts": {
+  "PASS": 2,
+  "PASSIVE-VERIFIED": 8
+ },
+ "git_head": "663076a2",
+ "git_dirty": true
+}

@@ -1,0 +1,20 @@
+SEEDED hunter pet guid=900019 pet_id=900001 entry=69
+SEEDED guid=900019 spells=139 pos=(-6295.0,315.0,377.5)
+SEEDED hunter gear guid=900019 rows=3
+AUTH-OK + ADDON-INFO
+LOGIN-OK account=SPELLCAMP03 guid=900019 map=0 pos=(-6295.00,315.00,377.50)
+DRIFT-OK guid=900019 level=60 spells=139 health=2217
+ROW Hunter 19489 passive: PASSIVE-VERIFIED | learned=True
+ROW Hunter 19573 passive: PASSIVE-VERIFIED | learned=True
+ROW Hunter 19574 pet: PASS  | observable outcome: target_aura=True
+ROW Hunter 19575 passive: PASSIVE-VERIFIED | learned=True
+ROW Hunter 19577 pet: PASS  | observable outcome: target_aura=True
+ROW Hunter 19587 passive: PASSIVE-VERIFIED | learned=True
+ROW Hunter 19592 passive: PASSIVE-VERIFIED | learned=True
+ROW Hunter 19602 passive: PASSIVE-VERIFIED | learned=True
+ROW Hunter 19612 passive: PASSIVE-VERIFIED | learned=True
+ROW Hunter 19620 passive: PASSIVE-VERIFIED | learned=True
+ROW Hunter 19625 passive: PASSIVE-VERIFIED | learned=True
+LOGOUT-OK Hunter-run
+run-class Hunter-bm: 11 rows, PASS=2, PASSIVE-VERIFIED=9
+SPELL-CAMPAIGN-RUN-CLASS-HUNTER-PASS

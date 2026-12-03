@@ -144,8 +144,7 @@ static constexpr float addPositions[2][4] = {
     {3449.03f, -2934.74f, 312.18f, 5.41f},
     {3508.85f, -2994.08f, 312.18f, 2.33f},
 };
-static constexpr float teslaCoilPositions[2][3] = {
-    //{ 3487.76f, -2911.2f, 319.406f },
+static constexpr float teslaCoilPositions[2][3] = { //{ 3487.76f, -2911.2f, 319.406f },
     {3487.10f, -2911.50f, 319.526f},
     {3527.81f, -2952.38f, 319.526f}};
 
