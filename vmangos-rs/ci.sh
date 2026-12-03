@@ -69,6 +69,7 @@ if [ -n "${TEST_MYSQL_URL_WORLD:-}" ] && [ -n "${TEST_MYSQL_URL_CHARACTERS:-}" ]
   cargo test -p mangos-map --test live_map -- --ignored
   cargo test -p mangos-map --test live_motion -- --ignored
   cargo test -p mangos-map --test live_spells -- --ignored
+  cargo test -p mangos-map --test live_aura_apply -- --ignored
   cargo test -p mangos-map --test live_ai -- --ignored
   cargo test -p mangos-map --test live_eventai -- --ignored
   cargo test -p mangos-map --test live_deadmines -- --ignored

@@ -244,9 +244,34 @@ impl Map {
                 };
                 self.units_around(caster, center, radius, false)
             }
-            tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE
-            | tgt::UNIT_PARTY
-            | tgt::UNIT_FRIEND_AND_PARTY => {
+            // `TARGET_UNIT_PARTY` (fork
+            // `Spell::SetTargetMap`, `Spell.cpp:2658`):
+            // the explicit unit target when it shares
+            // the caster's group — never the caster
+            // (fork comment: party-only, e.g. Fire
+            // Shield). Ungrouped/self casts keep the
+            // legacy caster fallback (the fork fizzles
+            // with an empty list there; no row casts a
+            // 35-targeted spell ungrouped, so the delta
+            // is recorded, not ridden). The pet arms
+            // (own pet, pet-on-owner, member's pet) are
+            // likewise recorded, not ridden.
+            tgt::UNIT_PARTY => {
+                let in_group = match target {
+                    CastTarget::Unit(g) if g != caster => self
+                        .player(g)
+                        .and_then(|ally| ally.group_id)
+                        .is_some_and(|group| {
+                            self.player(caster).and_then(|p| p.group_id) == Some(group)
+                        }),
+                    _ => false,
+                };
+                match target {
+                    CastTarget::Unit(g) if g != caster && in_group => vec![g],
+                    _ => vec![caster],
+                }
+            }
+            tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE | tgt::UNIT_FRIEND_AND_PARTY => {
                 // Party system not built: caster only
                 // (Battle Shout self-buff evidence).
                 vec![caster]
