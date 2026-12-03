@@ -3051,6 +3051,11 @@ def run_self_test() -> int:
     moonkin = _eff(effect1=6, aura1=36, effect3=64, aura3=64, name="Moonkin Form")
     assert derive_bucket(24858, moonkin) == "form"
     assert derive_expected(24858, moonkin, "form") == {"kind": "form_change"}
+    # Omen of Clarity (JEF-210 restore): self-cast aura row with a
+    # caster-aura expectation, like the live refs above.
+    omen = _eff(effect1=6, aura1=42, targ_a1=1, name="Omen of Clarity")
+    assert derive_bucket(16864, omen) == "self"
+    assert derive_expected(16864, omen, "self") == {"kind": "aura_on_caster", "aura": 16864}
     # Moonkin-bit rows *with* the unshifted allowance cast from caster
     # form: hostile/friendly buckets, never form_totem.
     moonfire = _eff(
