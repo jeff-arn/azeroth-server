@@ -110,13 +110,17 @@ mod tests {
 
     #[test]
     fn generated_lists_match_repo_census() {
-        // Census: 1005 world / 18 characters / 6 logon / 7 logs
+        // Census: 1005 world / 20 characters / 6 logon / 7 logs
         // (the dashboard client-report inbox migration
-        // `20261121175904_logs.sql` is counted in logs). A drift
-        // here means migration files were added or removed; update
-        // the census deliberately.
+        // `20261121175904_logs.sql` is counted in logs; S7/JEF-218
+        // adds `20261204162506_characters.sql` with the three
+        // `wnl_achievement_*` tables; S8/JEF-219 adds
+        // `20261204165348_characters.sql` with the two
+        // `wnl_character_spec` / `wnl_character_state` tables).
+        // A drift here means migration files were added or removed;
+        // update the census deliberately.
         assert_eq!(MIGRATIONS_WORLD.len(), 1005);
-        assert_eq!(MIGRATIONS_CHARACTERS.len(), 18);
+        assert_eq!(MIGRATIONS_CHARACTERS.len(), 20);
         assert_eq!(MIGRATIONS_LOGON.len(), 6);
         assert_eq!(MIGRATIONS_LOGS.len(), 7);
         // Names are timestamps without the _db.sql suffix.

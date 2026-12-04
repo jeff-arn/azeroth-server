@@ -40,6 +40,8 @@ pub mod row;
 pub mod social;
 pub mod ticket;
 pub mod trade;
+pub mod wnl_achievements;
+pub mod wnl_specs;
 pub mod world_auth;
 
 pub use actor::DbActor;
