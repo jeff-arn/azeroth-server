@@ -29,6 +29,8 @@
 #include "ObjectGuid.h"
 #include "SharedDefines.h"
 #include "SpellDefines.h"
+#include "SpellEntry.h"
+#include "WorldPacket.h"
 #include "WorldStates.h"
 
 class Creature;
