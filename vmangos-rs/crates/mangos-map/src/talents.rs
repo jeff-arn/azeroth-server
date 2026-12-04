@@ -105,7 +105,7 @@ impl Map {
         // book can hold several ranks ( AddSpell
         // counts each known row the same way before
         // supersede deactivation; the recount matches
-        // the 's settled state because the 
+        // the 's settled state because the
         // removes other ranks when one is added).
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.used_talent_count = used;
@@ -470,5 +470,74 @@ impl Map {
         }
         self.unsummon_owner_pet(guid, 100);
         true
+    }
+
+    /// Snapshot of the live point distribution for WNL dual-spec
+    /// storage: `(talent id, 0-based rank)` of the highest known
+    /// rank per talent, sorted by talent id. Empty = unspent spec.
+    /// Read-only: the existing learn paths stay the writers.
+    #[must_use]
+    pub fn talent_build_points(&self, guid: ObjectGuid) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        for (talent_id, talent) in &self.stores.spells.talents {
+            for (rank_idx, &rank_spell) in talent.rank_spells.iter().enumerate().rev() {
+                if rank_spell != 0 && self.player_knows_spell(guid, rank_spell) {
+                    out.push((*talent_id, u32::try_from(rank_idx).unwrap_or(0)));
+                    break;
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// Replaces live talents with a stored distribution through the
+    /// existing paths: free `reset_talents`, then `learn_spell_full`
+    /// per rank spell in `(tab, row, talent, rank)` order so
+    /// prerequisite rows land first. Duplicate talent entries keep
+    /// the highest recorded rank (learning a lower rank after a
+    /// higher one would downgrade); when that highest rank is
+    /// out-of-range the whole talent is skipped rather than
+    /// guessed down to a valid rank. Unknown talents and empty
+    /// rank slots are skipped. Returns the number of rank
+    /// spells newly learned; callers compare against the intent
+    /// and log a detail line on mismatch (live talents stay as
+    /// applied — the stored build is never rewritten from a
+    /// partial apply).
+    pub fn apply_talent_build(&mut self, guid: ObjectGuid, points: &[(u32, u32)]) -> usize {
+        let mut best: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+        for (talent_id, rank) in points {
+            best.entry(*talent_id)
+                .and_modify(|kept| {
+                    if *rank > *kept {
+                        *kept = *rank;
+                    }
+                })
+                .or_insert(*rank);
+        }
+        let mut ordered: Vec<(u32, u32, u32, u32)> = Vec::new();
+        for (talent_id, rank) in best {
+            let rank_idx = usize::try_from(rank).unwrap_or(usize::MAX);
+            let Some(talent) = self.stores.spells.talents.get(&talent_id).copied() else {
+                continue;
+            };
+            if rank_idx >= MAX_TALENT_RANK {
+                continue;
+            }
+            let spell = talent.rank_spells[rank_idx];
+            if spell == 0 {
+                continue;
+            }
+            ordered.push((talent.tab, talent.row, talent_id, spell));
+        }
+        ordered.sort_unstable();
+        self.reset_talents(guid, true);
+        let mut applied = 0;
+        for (_, _, _, spell) in ordered {
+            if self.learn_spell_full(guid, spell) {
+                applied += 1;
+            }
+        }
+        applied
     }
 }

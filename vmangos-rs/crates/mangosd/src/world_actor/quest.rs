@@ -670,6 +670,8 @@ impl World {
         if completable {
             self.quest_complete_and_notify(id, actor_low, q.entry);
         }
+        // S3 (JEF-214): quest-log change recomputes the zone's CP pins.
+        self.wnl_push_quest_pins(actor_low);
         true
     }
 
@@ -1145,6 +1147,9 @@ impl World {
         }
         // Next-quest chaining lives in the choose handler
         // (`GetNextQuest`).
+        // S3 (JEF-214): turn-in recomputes the zone's CP pins (the
+        // turn-in usually unlocks the chain's next quest in QZ).
+        self.wnl_push_quest_pins(actor_low);
     }
 
     pub(super) fn on_questlog_remove_quest(
@@ -1180,7 +1185,8 @@ impl World {
         }
         // AbandonQuest subset: status cleared, timer
         // dropped, slot cleared (quest source-item
-        // cleanup unmodeled).
+        // cleanup unmodeled; no S3 snapshot is written,
+        // so QU stays silent).
         player.set_quest_status(quest_id, 0);
         player.quest_timers.remove(&quest_id);
         if let Some(row) = player
@@ -1194,6 +1200,9 @@ impl World {
             row.explored = 0;
         }
         player.set_quest_slot(u16::from(slot), 0, 0);
+        // S3 (JEF-214): abandon recomputes the zone's CP pins (the
+        // player borrow above has ended, so the push can run here).
+        self.wnl_push_quest_pins(actor_low);
     }
 
     pub(super) fn on_questlog_swap_quest(

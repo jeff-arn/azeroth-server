@@ -34,7 +34,7 @@ use mangos_map::WorldStores;
 use mangos_world_data::player_info::RaceClassDbc;
 use mangos_world_data::spawn_support::RespawnTimes;
 use mangosd::auth::{AuthBackend, WorldAuthAccount};
-use mangosd::char_queries::CharQueries;
+use mangosd::char_queries::{AcEarnedRows, AcFirstRows, AcProgressRows, CharQueries};
 use mangosd::group::GroupWrite;
 use mangosd::guild::GuildWrite;
 use mangosd::mail::MailWrite;
@@ -290,6 +290,129 @@ impl CharQueries for MysqlCharQueries {
 
     fn max_corpse_guid(&self) -> Result<u32, DbError> {
         self.db.actor().call(mangos_db::corpse::max_corpse_guid)
+    }
+
+    fn ac_load(&self, guid_low: u32) -> Result<(AcEarnedRows, AcProgressRows), DbError> {
+        self.db.actor().call(move |conn| {
+            let earned = mangos_db::wnl_achievements::load_earned(conn, guid_low)?
+                .into_iter()
+                .map(|row| (row.achievement_id, row.earned_at))
+                .collect();
+            let progress = mangos_db::wnl_achievements::load_progress(conn, guid_low)?
+                .into_iter()
+                .map(|row| (row.kind, row.id, row.value, row.goal))
+                .collect();
+            Ok((earned, progress))
+        })
+    }
+
+    fn ac_record_earn(
+        &self,
+        guid_low: u32,
+        achievement_id: u32,
+        earned_at: u32,
+    ) -> Result<(), DbError> {
+        self.db.actor().call(move |conn| {
+            mangos_db::wnl_achievements::record_earn(conn, guid_low, achievement_id, earned_at)
+        })
+    }
+
+    fn ac_save_progress(
+        &self,
+        guid_low: u32,
+        kind: u8,
+        id: u32,
+        value: u32,
+        goal: u32,
+    ) -> Result<(), DbError> {
+        self.db.actor().call(move |conn| {
+            mangos_db::wnl_achievements::save_progress(conn, guid_low, kind, id, value, goal)
+        })
+    }
+
+    fn ac_delete_progress(&self, guid_low: u32, kind: u8, id: u32) -> Result<(), DbError> {
+        self.db.actor().call(move |conn| {
+            mangos_db::wnl_achievements::delete_progress(conn, guid_low, kind, id)
+        })
+    }
+
+    fn ac_load_firsts(&self) -> Result<AcFirstRows, DbError> {
+        self.db.actor().call(|conn| {
+            Ok(mangos_db::wnl_achievements::load_realm_firsts(conn)?
+                .into_iter()
+                .map(|row| (row.achievement_id, row.guid, row.name, row.earned_at))
+                .collect())
+        })
+    }
+
+    fn ac_claim_first(
+        &self,
+        achievement_id: u32,
+        guid_low: u32,
+        name: &str,
+        earned_at: u32,
+    ) -> Result<(u32, String, u32), DbError> {
+        let name = name.to_owned();
+        self.db.actor().call(move |conn| {
+            let winner = mangos_db::wnl_achievements::claim_realm_first(
+                conn,
+                achievement_id,
+                guid_low,
+                &name,
+                earned_at,
+            )?;
+            Ok((winner.guid, winner.name, winner.earned_at))
+        })
+    }
+
+    fn ac_inspect(&self, name: &str) -> Result<Option<(u32, String, u8, AcEarnedRows)>, DbError> {
+        let name = name.to_owned();
+        self.db.actor().call(move |conn| {
+            let Some((guid, canon, class)) =
+                mangos_db::wnl_achievements::inspect_identity(conn, &name)?
+            else {
+                return Ok(None);
+            };
+            let earned = mangos_db::wnl_achievements::load_earned(conn, guid)?
+                .into_iter()
+                .map(|row| (row.achievement_id, row.earned_at))
+                .collect();
+            Ok(Some((guid, canon, class, earned)))
+        })
+    }
+
+    fn spec_load(&self, guid_low: u32) -> Result<Vec<(u8, String, String)>, DbError> {
+        self.db.actor().call(move |conn| {
+            Ok(mangos_db::wnl_specs::load_specs(conn, guid_low)?
+                .into_iter()
+                .map(|row| (row.index, row.name, row.talents))
+                .collect())
+        })
+    }
+
+    fn spec_load_active(&self, guid_low: u32) -> Result<Option<u8>, DbError> {
+        self.db
+            .actor()
+            .call(move |conn| mangos_db::wnl_specs::load_active(conn, guid_low))
+    }
+
+    fn spec_save(
+        &self,
+        guid_low: u32,
+        index: u8,
+        name: &str,
+        talents: &str,
+    ) -> Result<(), DbError> {
+        let (name, talents) = (name.to_owned(), talents.to_owned());
+        self.db.actor().call(move |conn| {
+            mangos_db::wnl_specs::save_spec(conn, guid_low, index, &name, &talents)
+        })
+    }
+
+    fn spec_save_active(&self, guid_low: u32, active: u8) -> Result<(), DbError> {
+        self.db
+            .actor()
+            .call(move |conn| mangos_db::wnl_specs::save_active(conn, guid_low, active))
     }
 
     fn sync_realm_char_count(&self, account_id: u32, count: u32) -> Result<(), DbError> {
@@ -1684,6 +1807,13 @@ struct DbcTables {
     /// `Talent.dbc` / `TalentTab.dbc` products.
     talents: std::collections::HashMap<u32, mangos_spells::entry::TalentEntry>,
     talent_tabs: std::collections::HashMap<u32, u32>,
+    /// `WorldMapArea.dbc` extents (CP quest-pin conversion; empty
+    /// when the file is absent — quest pins degrade to empty).
+    world_map_areas: mangos_world_data::world_map_area::WorldMapAreas,
+    /// `SpellIcon.dbc` texture paths (VS nameplate timers + CL cast
+    /// bars; empty when the file is absent — icon-less records are
+    /// skipped rather than guessed).
+    spell_icons: mangos_world_data::spell_icons::SpellIcons,
 }
 
 #[allow(clippy::too_many_lines)] // flat per-store DBC assembly, one block per table
@@ -1898,11 +2028,62 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
             )
         })
         .collect();
+    // Produced fields of `xinxffff`: 0 = map, 1 = area (index),
+    // 2-5 = locLeft/locRight/locTop/locBottom. An absent file is a
+    // warning, not a boot error: quest pins degrade to empty rather
+    // than guessing, and everything else ignores this table. A
+    // present-but-unparsable file stays a boot error like the rest.
+    // Produced fields of `ns`: 0 = icon id, 1 = texture path. An
+    // absent file is a warning, not a boot error: VS skips icon-less
+    // records rather than guessing, and everything else ignores this
+    // table. A present-but-unparsable file stays a boot error like
+    // the rest.
+    let spell_icons = if dbc_dir.join(formats::SPELL_ICON.file).exists() {
+        mangos_world_data::spell_icons::SpellIcons::from_entries(
+            read_store(formats::SPELL_ICON)?.iter().map(|row| {
+                (
+                    uint(row, 0),
+                    match row.get(1) {
+                        Some(mangos_dbc::FieldValue::Text(s)) => s.clone(),
+                        _ => String::new(),
+                    },
+                )
+            }),
+        )
+    } else {
+        log.out(
+            Level::Basic,
+            "SpellIcon.dbc absent: nameplate debuff timers (VS) will skip icon-less records",
+        );
+        mangos_world_data::spell_icons::SpellIcons::default()
+    };
+    let world_map_areas = if dbc_dir.join(formats::WORLD_MAP_AREA.file).exists() {
+        mangos_world_data::world_map_area::WorldMapAreas::from_entries(
+            read_store(formats::WORLD_MAP_AREA)?.iter().map(|row| {
+                (
+                    uint(row, 1),
+                    uint(row, 0),
+                    float(row, 2),
+                    float(row, 3),
+                    float(row, 4),
+                    float(row, 5),
+                )
+            }),
+        )
+    } else {
+        log.out(
+            Level::Basic,
+            "WorldMapArea.dbc absent: quest pins (CP/QZ/QM) will answer empty",
+        );
+        mangos_world_data::world_map_area::WorldMapAreas::default()
+    };
     Ok(DbcTables {
         race_class,
         skills: skill_dbc,
         chat_channels,
         auction_houses,
+        world_map_areas,
+        spell_icons,
         locks,
         durability,
         bank_bag_slot_prices,
@@ -2427,6 +2608,8 @@ fn load_phase4_stores(
         skills: skill_dbc,
         chat_channels,
         auction_houses,
+        world_map_areas,
+        spell_icons,
         locks,
         durability,
         bank_bag_slot_prices,
@@ -2961,6 +3144,8 @@ fn load_phase4_stores(
         game_events,
         loot: loot_stores,
         fishing_base_skills,
+        world_map_areas,
+        spell_icons,
     });
 
     // Pet-number cache seed: next free `character_pet.id`.

@@ -50,7 +50,7 @@ pub const LOOT_PICKPOCKETING: u8 = 2;
 pub const LOOT_SKINNING: u8 = 6;
 /// `LOOT_INSIGNIA`: the internal
 /// loot type `EffectSkinPlayerCorpse` passes for bones
-/// (remapped to [`LOOT_CORPSE`] on the wire, 
+/// (remapped to [`LOOT_CORPSE`] on the wire,
 /// ).
 pub const LOOT_INSIGNIA: u8 = 22;
 /// `LOOT_FISHING`: the wire byte for
@@ -87,7 +87,7 @@ const CORPSE_MONEY_DISTANCE: f32 = 5.0;
 /// `AURA_INTERRUPT_LOOTING_CANCELS`.
 const AURA_INTERRUPT_LOOTING_CANCELS: u32 = 0x0000_0800;
 /// `UNIT_FLAG_LOOTING`.
-const UNIT_FLAG_LOOTING: u32 = 0x0000_0400;
+pub(crate) const UNIT_FLAG_LOOTING: u32 = 0x0000_0400;
 /// `UNIT_FLAG_SKINNABLE`.
 const UNIT_FLAG_SKINNABLE: u32 = 0x0400_0000;
 /// `CREATURE_TYPE_CRITTER`.
@@ -110,7 +110,7 @@ const SKINNING_CHANCE_STEPS: u32 = 75;
 const SKILL_GAIN_GATHERING: u32 = 1;
 /// `skinning_for_others deadline` duration
 ///.
-const SKINNING_FOR_OTHERS_MS: u64 = 5000;
+pub(crate) const SKINNING_FOR_OTHERS_MS: u64 = 5000;
 
 /// `SkillGainChance`:
 /// grey/green/yellow thresholds pick the x10 table
@@ -160,7 +160,7 @@ const ITEM_DYNFLAG_WRAPPED: u32 = 0x0000_0008;
 /// Absent from [`item_loots`] is
 /// `ITEM_LOOT_NONE`; destruction drops the entry
 /// (the save shape falls back to the persisted
-/// `generated_loot` word, which is exactly the 
+/// `generated_loot` word, which is exactly the
 /// persistence delete gate input).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemLootUpdateState {
@@ -170,7 +170,7 @@ pub enum ItemLootUpdateState {
 }
 
 /// Slot types (`LootSlotType`).
-mod slot_type {
+pub(crate) mod slot_type {
     pub const ALLOW_LOOT: u8 = 0;
     pub const ROLL_ONGOING: u8 = 1;
     pub const MASTER: u8 = 2;
@@ -286,9 +286,9 @@ pub struct LootState {
     /// holds skin loot, never body loot.
     pub loot_for_skin: bool,
     pub rolls: Vec<LootRoll>,
-    player_quest_items: HashMap<u32, Vec<LootQuestMark>>,
-    player_ffa_items: HashMap<u32, Vec<LootQuestMark>>,
-    player_cond_items: HashMap<u32, Vec<LootQuestMark>>,
+    pub(crate) player_quest_items: HashMap<u32, Vec<LootQuestMark>>,
+    pub(crate) player_ffa_items: HashMap<u32, Vec<LootQuestMark>>,
+    pub(crate) player_cond_items: HashMap<u32, Vec<LootQuestMark>>,
 }
 
 impl LootState {
@@ -307,7 +307,7 @@ impl LootState {
     /// `clear`: full
     /// content wipe that keeps the entry alive. The
     /// bones release arm uses it so the emptied window
-    /// re-opens empty (the entry is the 
+    /// re-opens empty (the entry is the
     /// `lootForBody` marker: `loot->clear()` never
     /// drops the `Loot` itself).
     pub fn clear(&mut self) {
@@ -456,6 +456,11 @@ impl Map {
     /// world (despawn / respawn re-materialization).
     pub(crate) fn clear_loot_for_creature(&mut self, creature: ObjectGuid) {
         self.loots.remove(&creature);
+        // S9: merges sourcing from a despawned corpse keep their
+        // mapping (no renumbering); the dead rows clear client-side
+        // and resolve to already-looted at take time. Merges opened
+        // on it die with the window.
+        self.prune_area_loot_for_creature(creature);
         self.loot_taps.remove(&creature);
         self.skinning_for_others.remove(&creature);
         self.pickpocketed.remove(&creature);
@@ -484,7 +489,7 @@ impl Map {
     /// Set/clear the stored lootable dynflag bit
     /// ( sets it at death when the template has a
     /// loot id or gold; release clears it).
-    fn set_dynflag_lootable(&mut self, creature: ObjectGuid, on: bool) {
+    pub(crate) fn set_dynflag_lootable(&mut self, creature: ObjectGuid, on: bool) {
         use mangos_protocol::update_field_table::offsets;
         if let Some(u) = self.unit_base_mut(creature) {
             let cur = u.values().get_u32(offsets::UNIT_DYNAMIC_FLAGS);
@@ -647,7 +652,7 @@ impl Map {
     }
 
     /// `AllowedForPlayer`.
-    fn loot_allowed_for_player(
+    pub(crate) fn loot_allowed_for_player(
         &self,
         item: &LootSlotItem,
         player: ObjectGuid,
@@ -743,7 +748,7 @@ impl Map {
     /// players (money split band): raid maps always,
     /// else 2D distance strictly below
     /// `GROUP_XP_DISTANCE`.
-    fn within_loot_xp_dist_players(&self, a: ObjectGuid, b: ObjectGuid) -> bool {
+    pub(crate) fn within_loot_xp_dist_players(&self, a: ObjectGuid, b: ObjectGuid) -> bool {
         if let Some(entry) = self.stores.maps.get(self.map_id)
             && entry.is_raid()
         {
@@ -822,7 +827,7 @@ impl Map {
         // Temp summons: generation runs through
         // the same path, but summons carry no tap
         // (their own tap rules) — the killer fallback
-        // below would still fire; the observable 
+        // below would still fire; the observable
         // outcome for summoned creatures with a loot
         // template is a generated corpse loot, so no
         // special-casing here.
@@ -1121,7 +1126,7 @@ impl Map {
     /// the target must be a creature with no player
     /// owner, else `BAD_TARGETS`; without a pickpocket
     /// template id and without a humanoid-or-undead
-    /// type mask, `TARGET_NO_POCKETS`. Returns the 
+    /// type mask, `TARGET_NO_POCKETS`. Returns the
     /// fail byte, or `None` when the cast may proceed
     /// (alive/range/hostile gates stay in the generic
     /// unit arm).
@@ -1463,6 +1468,9 @@ impl Map {
         victim: Option<ObjectGuid>,
         insignia: bool,
     ) {
+        // Bones never merge (S9): drop any merge arming so a later
+        // creature open cannot inherit it.
+        self.area_loot_armed.remove(&player);
         // the loot window send: disabled maps release at once.
         if self.stores.loot.disabled_maps.contains(&self.map_id) {
             self.send_loot_release(player, guid);
@@ -1696,7 +1704,7 @@ impl Map {
     // --------------------------------------------------
 
     /// `SendLootError`.
-    fn send_loot_error(&mut self, player: ObjectGuid, guid: ObjectGuid, error: u8) {
+    pub(crate) fn send_loot_error(&mut self, player: ObjectGuid, guid: ObjectGuid, error: u8) {
         let mut writer = PacketWriter::new();
         writer.write_u64_le(guid.raw());
         writer.write_u8(0);
@@ -1706,7 +1714,7 @@ impl Map {
     }
 
     /// `send_loot_release` (packet only).
-    fn send_loot_release(&mut self, player: ObjectGuid, guid: ObjectGuid) {
+    pub(crate) fn send_loot_release(&mut self, player: ObjectGuid, guid: ObjectGuid) {
         let mut writer = PacketWriter::new();
         writer.write_u64_le(guid.raw());
         writer.write_u8(1);
@@ -1716,7 +1724,7 @@ impl Map {
     }
 
     /// `SendNotifyLootItemRemoved`.
-    fn send_loot_removed(&mut self, player: ObjectGuid, slot: u8) {
+    pub(crate) fn send_loot_removed(&mut self, player: ObjectGuid, slot: u8) {
         let mut writer = PacketWriter::new();
         writer.write_u8(slot);
         let packet = WorldPacket::with_body(opcode_id::SMSG_LOOT_REMOVED, writer.into_vec());
@@ -1726,7 +1734,7 @@ impl Map {
     /// Current looters of a corpse, pruning players
     /// who left the map ( notify loops erase
     /// missing players the same way).
-    fn prune_looters(&mut self, creature: ObjectGuid) -> Vec<ObjectGuid> {
+    pub(crate) fn prune_looters(&mut self, creature: ObjectGuid) -> Vec<ObjectGuid> {
         let Some(state) = self.loots.get(&creature) else {
             return Vec::new();
         };
@@ -1773,7 +1781,7 @@ impl Map {
 
     /// `NotifyMoneyRemoved`
     /// (`SMSG_LOOT_CLEAR_MONEY` to all looters).
-    fn notify_money_removed(&mut self, creature: ObjectGuid) {
+    pub(crate) fn notify_money_removed(&mut self, creature: ObjectGuid) {
         for looter in self.prune_looters(creature) {
             let packet = WorldPacket::with_body(opcode_id::SMSG_LOOT_CLEAR_MONEY, Vec::new());
             self.send_to_player(looter, packet);
@@ -1781,7 +1789,7 @@ impl Map {
     }
 
     /// One item block (`operator<<(LootItem)`).
-    fn write_loot_item(&self, writer: &mut PacketWriter, item: &LootSlotItem) {
+    pub(crate) fn write_loot_item(&self, writer: &mut PacketWriter, item: &LootSlotItem) {
         writer.write_u32_le(item.itemid);
         writer.write_u32_le(u32::from(item.count));
         writer.write_u32_le(
@@ -2001,7 +2009,7 @@ impl Map {
     /// `StoreNewItem` + `SendNewItem`). Roll wins
     /// pass `notify = false` ( roll grants send
     /// no push packet).
-    fn grant_loot_item(
+    pub(crate) fn grant_loot_item(
         &mut self,
         target: ObjectGuid,
         proto: &ItemPrototype,
@@ -2109,6 +2117,10 @@ impl Map {
         guid: ObjectGuid,
         kind: CreatureLootKind,
     ) {
+        // S9: only creature-corpse windows consult the merge arming;
+        // every other kind drops it so a later corpse open cannot
+        // inherit it.
+        let area_armed = self.area_loot_armed.remove(&player) && kind == CreatureLootKind::Corpse;
         // the loot window send: disabled maps release at once.
         if self.stores.loot.disabled_maps.contains(&self.map_id) {
             self.send_loot_release(player, guid);
@@ -2200,6 +2212,11 @@ impl Map {
             }
         }
         let permission = self.creature_loot_permission_fill(player, guid, kind);
+        // S9: an armed WNL-session corpse open may merge nearby
+        // corpses (no `AL` line otherwise); see the area-loot probe.
+        if self.try_open_area_loot_window(player, guid, area_armed, permission) {
+            return;
+        }
         self.player_loot_guid.insert(player, guid);
         let view = self.loot_view_bytes(player, guid, permission);
         let wire = match kind {
@@ -2235,7 +2252,7 @@ impl Map {
     /// once then refills quest-only for stale viewers;
     /// skinning fills once. Spell kinds always view as
     /// OWNER and set no `UNIT_FLAG_LOOTING` (the wire
-    /// byte is remapped at the call site, 
+    /// byte is remapped at the call site,
     /// `:8080-8081`).
     fn creature_loot_permission_fill(
         &mut self,
@@ -2292,7 +2309,7 @@ impl Map {
 
     // --------------------------------------------------
     // Gameobject chest loot (the loot window send
-    // HIGHGUID_GAMEOBJECT arm, 
+    // HIGHGUID_GAMEOBJECT arm,
     // + `do_loot_release` GO arm,
     //; mines/herb nodes are
     // the same type-3 arm with `minSuccessOpens > 0`).
@@ -2413,6 +2430,9 @@ impl Map {
     pub(crate) fn open_go_loot_window(&mut self, player: ObjectGuid, guid: ObjectGuid) {
         use crate::gameobjects::{GO_LOOT_ACTIVATED, GO_LOOT_JUST_DEACTIVATED, GO_LOOT_READY};
         use mangos_protocol::update_field_table::offsets;
+        // Chests never merge (S9): drop any merge arming so a later
+        // creature open cannot inherit it.
+        self.area_loot_armed.remove(&player);
 
         if self.stores.loot.disabled_maps.contains(&self.map_id) {
             self.send_loot_release(player, guid);
@@ -2591,7 +2611,7 @@ impl Map {
     /// exception (keeps `GO_READY` + loot), the
     /// full-loot vein branch (event scripts, then
     /// the `minSuccessOpens`/`maxSuccessOpens` use
-    /// roll with `ReqValue` from the lock row, 
+    /// roll with `ReqValue` from the lock row,
     /// `Rate.Mining.*` defaults of 1.0) or
     /// `JUST_DEACTIVATED` + clear, and the partial
     /// arm (`GO_ACTIVATED` + 5-minute chest
@@ -2710,7 +2730,7 @@ impl Map {
         }
     }
 
-    /// Pool depletion ( 
+    /// Pool depletion (
     /// and the `Update`
     /// `GO_JUST_DEACTIVATED` arm): one more use, then
     /// retire once the re-rolled `urand(min, max)`
@@ -2833,7 +2853,7 @@ impl Map {
     // --------------------------------------------------
     // Fishing loot (the loot window send `HIGHGUID_GAMEOBJECT`
     // arm for `LOOT_FISHING` / `LOOT_FISHINGHOLE` /
-    // `LOOT_FISHING_FAIL`, 
+    // `LOOT_FISHING_FAIL`,
     // with the wire remap at `:8063-8068`, and
     // `do_loot_release` hole arm, ).
     // State rides the same GO-keyed [`loots`]
@@ -3126,6 +3146,14 @@ impl Map {
     /// only after its destroy/autostore work, and not
     /// at all when the item no longer exists.
     fn do_loot_release(&mut self, player: ObjectGuid) {
+        // S9: a merged window releases every source corpse, even when
+        // the stored window guid is stale (the origin despawned and
+        // the retain dropped it). The merge records the true origin.
+        if let Some(origin) = self.area_loot_merges.get(&player).map(|merge| merge.origin) {
+            self.player_loot_guid.remove(&player);
+            self.release_area_loot(player, origin);
+            return;
+        }
         let Some(guid) = self.player_loot_guid.remove(&player) else {
             return;
         };
@@ -3288,6 +3316,12 @@ impl Map {
         // a pickpocket window.
         let pickpocket_take = self.unit_is_alive(guid) && self.pickpocketed.contains(&guid);
         if self.unit_is_alive(guid) && !pickpocket_take {
+            return;
+        }
+        // S9: money takes out of a merged window drain every source
+        // corpse's gold through the same per-corpse split below.
+        if !pickpocket_take && self.area_loot_has_merge(player, guid) {
+            self.take_area_loot_money(player, guid);
             return;
         }
         let Some(gold) = self.loots.get(&guid).map(|s| s.gold) else {
@@ -3513,7 +3547,7 @@ impl Map {
     /// Every refusal sends its own equip error.
     /// `gift_lookup` runs the actor-side
     /// `character_gifts` query at the wrapped gate
-    /// (the map layer holds no gift source); the 
+    /// (the map layer holds no gift source); the
     /// order after the lock gate is preserved exactly.
     fn open_item_target(
         &mut self,
@@ -4098,7 +4132,7 @@ impl Map {
         }
     }
 
-    /// Bones take tail ( 
+    /// Bones take tail (
     /// corpse arm): bones existence only — no distance
     /// gate, no alive/pickpocket gate, no roll-blocked
     /// or master-loot guards (the master guard applies to creatures).
@@ -4236,6 +4270,11 @@ impl Map {
             self.send_loot_error(player, guid, loot_error::DIDNT_KILL);
             return;
         }
+        // S9: takes out of a merged window resolve against the true
+        // source corpses through the merge record.
+        if self.maybe_autostore_area_loot(player, guid, slot) {
+            return;
+        }
         let Some(resolved) = self.loot_item_in_slot(guid, slot, player) else {
             self.send_inventory_error(
                 player,
@@ -4276,7 +4315,7 @@ impl Map {
     /// autostore arm:
     /// over-threshold plain/conditional takes are
     /// master-only in master-loot groups.
-    fn autostore_master_blocked(
+    pub(crate) fn autostore_master_blocked(
         &self,
         player: ObjectGuid,
         item: &LootSlotItem,
@@ -4861,7 +4900,7 @@ const LOOT_ROLL_TIMEOUT_MS: u64 = 60_000;
 
 /// Which per-player list a resolved slot belongs to.
 #[derive(Clone, Copy, Debug)]
-enum SlotKind {
+pub(crate) enum SlotKind {
     /// `quest_items[index]` via a quest mark.
     Quest(u8),
     /// `items[index]` via an FFA mark.

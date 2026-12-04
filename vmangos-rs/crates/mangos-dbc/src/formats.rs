@@ -146,6 +146,10 @@ pub const SPELL_FOCUS_OBJECT: StoreDef = StoreDef {
     file: "SpellFocusObject.dbc",
     fmt: "nxxxxxxxxx",
 };
+pub const SPELL_ICON: StoreDef = StoreDef {
+    file: "SpellIcon.dbc",
+    fmt: "ns",
+};
 pub const SPELL_ITEM_ENCHANTMENT: StoreDef = StoreDef {
     file: "SpellItemEnchantment.dbc",
     fmt: "niiiiiixxxiiissssssssxii",
@@ -242,6 +246,7 @@ pub const ALL_STORES: &[StoreDef] = &[
     SPELL_CAST_TIMES,
     SPELL_DURATION,
     SPELL_FOCUS_OBJECT,
+    SPELL_ICON,
     SPELL_ITEM_ENCHANTMENT,
     SPELL_RADIUS,
     SPELL_RANGE,

@@ -83,6 +83,26 @@ impl AreaStore {
             .map_or(0, |entry| entry.explore_flag)
     }
 
+    /// Explore flags for one zone (the zone's own row plus its
+    /// sub-areas), for achievement completion. None-markers and
+    /// flags outside the explored-zones mask are dropped: the mask
+    /// cannot test them, so a zone whose list is empty never
+    /// completes (fail-closed, DESIGN.md §7.5).
+    #[must_use]
+    pub fn explore_flags_in_zone(&self, zone_id: u32) -> Vec<u32> {
+        const MASK_BITS: u32 = 64 * 32;
+        let mut flags: Vec<u32> = self
+            .by_id
+            .values()
+            .filter(|entry| entry.id == zone_id || entry.zone_id == zone_id)
+            .map(|entry| entry.explore_flag)
+            .filter(|flag| *flag != u32::MAX && *flag < MASK_BITS)
+            .collect();
+        flags.sort_unstable();
+        flags.dedup();
+        flags
+    }
+
     /// `TerrainManager::GetZoneAndAreaIdByAreaFlag`.
     #[must_use]
     pub fn zone_and_area_by_flag(&self, area_flag: u16, map_id: u32) -> (u32, u32) {

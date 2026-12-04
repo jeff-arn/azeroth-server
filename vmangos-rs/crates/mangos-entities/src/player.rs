@@ -608,7 +608,8 @@ fn equipped_bonuses_from_rows(
             (6, proto.arcane_res),
         ] {
             if res != 0 {
-                #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
+                #[allow(clippy::cast_precision_loss)]
+                // Precision loss is inherent to the conversion
                 let val = res as f32;
                 out.resist_base[school] += val;
             }
@@ -630,7 +631,8 @@ fn equipped_bonuses_from_rows(
                 out.has_offhand_weapon = true;
             }
             if proto.delay > 0 {
-                #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
+                #[allow(clippy::cast_precision_loss)]
+                // Precision loss is inherent to the conversion
                 let delay = proto.delay as f32;
                 match inv.slot {
                     15 => out.attack_time_ms[0] = delay,
@@ -1380,7 +1382,8 @@ impl Player {
     fn apply_stat_bonuses(&mut self, bonuses: &EquippedBonuses, seed_pos_neg: bool) {
         for i in 0..MAX_STATS {
             let total = self.unit.total_stat_value(i, bonuses.stat_base[i]);
-            #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
+            #[allow(clippy::cast_possible_truncation)]
+            // Precision loss is inherent to the truncation
             self.unit.set_stat(i, total as i32);
         }
         if seed_pos_neg {
@@ -1396,7 +1399,8 @@ impl Player {
         let armor = (bonuses.armor_base + self.unit.stat(STAT_AGILITY) * 2.0) as i32;
         self.unit.set_armor(armor);
         for school in 1..MAX_SPELL_SCHOOL {
-            #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
+            #[allow(clippy::cast_possible_truncation)]
+            // Precision loss is inherent to the truncation
             let value = if school == 1 {
                 0
             } else {
@@ -1435,9 +1439,11 @@ impl Player {
         self.unit.base_attack_power = melee_ap;
         {
             let v = self.unit.world.object.values_mut();
-            #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
+            #[allow(clippy::cast_possible_truncation)]
+            // Precision loss is inherent to the truncation
             v.set_i32(offsets::UNIT_FIELD_ATTACK_POWER, melee_ap as i32);
-            #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
+            #[allow(clippy::cast_possible_truncation)]
+            // Precision loss is inherent to the truncation
             v.set_i32(offsets::UNIT_FIELD_RANGED_ATTACK_POWER, ranged_ap as i32);
         }
         let (min_d, max_d) = self.unit.calculate_min_max_damage(0);

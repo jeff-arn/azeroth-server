@@ -116,9 +116,11 @@ impl World {
                     self.bad_packet(id, packet.opcode());
                     return;
                 };
-                if let Some(map) = self.maps.get_mut(&map_key) {
-                    map.handle_loot(guid, guid_of(raw));
-                }
+                // S9: a creature open on a full WNL session with the
+                // loot family on may merge nearby corpses; the map
+                // reports the merged window and one gated `AL` line
+                // announces it. Every other open takes the stock path.
+                self.on_loot_open_maybe_merged(id, map_key, guid, raw);
             }
             opcode_id::CMSG_LOOT_RELEASE => {
                 if let Some(map) = self.maps.get_mut(&map_key) {

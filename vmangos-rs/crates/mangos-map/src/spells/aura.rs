@@ -3,6 +3,29 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// One live VS timer row (design §7.4): the debuff's icon base name
+/// plus remaining milliseconds at snapshot time, drawn from the real
+/// aura holder. Plain data: the `format_vs` codec owns the wire shape.
+#[derive(Clone, Debug)]
+pub struct VsEntry {
+    /// Icon texture base name (`Spell_Shadow_ShadowWordPain`).
+    pub icon: String,
+    /// Milliseconds until expiry at snapshot time.
+    pub remain_ms: u32,
+}
+
+/// Live VS snapshot for one victim filtered to one caster (design
+/// §7.4). Read-only: the service never touches holders through it.
+#[derive(Clone, Debug)]
+pub struct VsSnapshot {
+    /// The debuffed victim.
+    pub victim: ObjectGuid,
+    /// Victim display name (the client's per-unit timer key).
+    pub unit_name: String,
+    /// The caster's live harmful auras, in holder order.
+    pub entries: Vec<VsEntry>,
+}
+
 impl Map {
     // ------------------------------------------------ auras
 
@@ -15,6 +38,89 @@ impl Map {
         self.creatures
             .get(&guid)
             .map_or_else(Vec::new, |c| c.unit.auras.clone())
+    }
+
+    /// Drains the VS dirty set: victims whose aura holders changed
+    /// since the last drain (apply/refresh/stack-change/removal,
+    /// design §7.4 cadence). The world actor's VS service drains this
+    /// every tick and rebuilds per-caster snapshots for WNL sessions.
+    pub fn take_vs_dirty(&mut self) -> Vec<ObjectGuid> {
+        self.vs_dirty.drain().collect()
+    }
+
+    /// VS snapshot for one victim filtered to one caster's live harmful
+    /// auras (design §7.4 decision: recipient's own debuffs only,
+    /// matching the "your debuffs" option copy). `None` when the
+    /// victim is unknown or carries no such aura — the service then
+    /// sends nothing and drops its heartbeat entry, so plates without
+    /// timers stay unchanged. Permanent holders (`duration_ms <= 0`)
+    /// and icon-less spells are skipped: the client cannot time them.
+    #[must_use]
+    pub fn vs_snapshot_for(&self, victim: ObjectGuid, caster: ObjectGuid) -> Option<VsSnapshot> {
+        let mut entries = Vec::new();
+        for holder in self
+            .aura_holders(victim)
+            .iter()
+            .filter(|holder| !holder.positive && holder.caster == caster && holder.duration_ms > 0)
+        {
+            let Some(spell) = self.stores.spells.get(holder.spell_id) else {
+                continue;
+            };
+            let Some(icon) = self.stores.spell_icons.base_name(spell.spell_icon_id) else {
+                continue;
+            };
+            #[allow(clippy::cast_sign_loss)]
+            entries.push(VsEntry {
+                icon: icon.to_string(),
+                remain_ms: holder.duration_ms as u32,
+            });
+        }
+        if entries.is_empty() {
+            return None;
+        }
+        Some(VsSnapshot {
+            victim,
+            unit_name: self.vs_unit_name(victim),
+            entries,
+        })
+    }
+
+    /// Distinct player-caster lows with live VS timers on one victim
+    /// (design §7.4: one body per recipient). Defined through
+    /// [`Self::vs_snapshot_for`], so candidates whose auras are
+    /// positive, permanent, icon-less, or from unknown spells never
+    /// appear here. Sorted for deterministic service order.
+    #[must_use]
+    pub fn vs_caster_lows(&self, victim: ObjectGuid) -> Vec<u32> {
+        let mut lows: Vec<u32> = self
+            .aura_holders(victim)
+            .iter()
+            .filter(|holder| holder.caster.is_player())
+            .map(|holder| holder.caster.counter())
+            .collect();
+        lows.sort_unstable();
+        lows.dedup();
+        lows.retain(|low| {
+            self.vs_snapshot_for(victim, ObjectGuid::new(mangos_guid::HighGuid::PLAYER, *low))
+                .is_some()
+        });
+        lows
+    }
+
+    /// Display name for a VS snapshot: players and creatures by unit
+    /// name, anything else by guid (never empty, never a separator —
+    /// the codec still sanitizes the first record per §7 hygiene).
+    fn vs_unit_name(&self, target: ObjectGuid) -> String {
+        if let Some(entry) = self.players.get(&target) {
+            return entry.player.unit.world.name.clone();
+        }
+        if let Some(creature) = self.creatures.get(&target) {
+            if !creature.unit.world.name.is_empty() {
+                return creature.unit.world.name.clone();
+            }
+            return creature.info.name.clone();
+        }
+        format!("unit {}", target.counter())
     }
 
     /// Savable aura rows for one player (save filter):
@@ -628,6 +734,12 @@ impl Map {
                 applied_state,
             );
             self.aura_dummy_for_spell(victim, holder_spell_id, true);
+        }
+        if landed {
+            // Fresh holder on the victim: the caster's VS countdown
+            // starts (design §7.4 cadence). Positive auras and other
+            // casters are filtered at snapshot time, not here.
+            self.vs_dirty.insert(victim);
         }
         if has_stat || has_health_energy {
             self.refresh_derived_stats(victim);
@@ -1519,6 +1631,12 @@ impl Map {
         index: usize,
         mode: AuraRemoveMode,
     ) {
+        // The single removal funnel (expiry, dispel, cancel, death
+        // cleanup): the recipient's VS pass drops the dead timer
+        // silently — no packet, per design §7.4 (the icon vanishes
+        // stock-side and the stale client entry stops rendering).
+        // Every removal dirties, regardless of `mode`.
+        self.vs_dirty.insert(victim);
         let mut has_ap = false;
         let mut has_stat = false;
         let mut hp_before = None;
@@ -1695,6 +1813,9 @@ impl Map {
         });
         if landed.is_some() {
             self.refresh_derived_stats(victim);
+            // Dose change on the victim: VS has no stack wire field,
+            // but the pass rebuilds the countdown from the live holder.
+            self.vs_dirty.insert(victim);
         }
     }
 
@@ -2088,6 +2209,9 @@ impl Map {
         });
         if let Some((slot, dur)) = refreshed {
             self.send_aura_duration(victim, slot, dur);
+            // Refresh resets the holder clock: the recipient's VS
+            // countdown restarts from full (design §7.4 cadence).
+            self.vs_dirty.insert(victim);
             return;
         }
 

@@ -30,6 +30,9 @@ impl World {
                     self.update_ah_bot(false);
                     self.update_bots();
                     self.update_maps();
+                    self.update_wnl_threat();
+                    self.update_wnl_vs();
+                    self.update_wnl_casts();
                     self.update_player_saves();
                     self.check_honor_maintenance_day();
                     self.check_game_events();

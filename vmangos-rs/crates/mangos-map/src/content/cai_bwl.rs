@@ -4108,7 +4108,7 @@ impl Map {
             // , the result below is `DONE`, not `FAIL`.
             let _ = (run, BWL_DATA_SCEPTER_CHAMPION);
             self.instance_set_data(BWL_TYPE_SCEPTER_RUN, BWL_FAIL);
-            // `SetRespawnDelay(7 * DAY)` + `ForcedDespawn`: 
+            // `SetRespawnDelay(7 * DAY)` + `ForcedDespawn`:
             // despawn now, back on the staged delay.
             self.set_creature_respawn_delay(guid, 7 * 24 * 3_600);
             self.despawn_creature_now(guid, 7 * 24 * 3_600);

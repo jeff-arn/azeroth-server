@@ -85,7 +85,7 @@ pub(crate) struct PendingProc {
     pub args: ProcArgsOwned,
 }
 
-/// Owned `ProcArgs` for the delay queue (the 
+/// Owned `ProcArgs` for the delay queue (the
 /// stores the argument struct by value).
 #[derive(Clone)]
 pub(crate) struct ProcArgsOwned {
@@ -187,7 +187,7 @@ pub(crate) fn spell_proc_context(
         victim = proc_flag::NONE;
     }
     // `CanTriggerProcs`: aura-triggered casts only
-    // chain when NOT_A_PROC spells say so (the 
+    // chain when NOT_A_PROC spells say so (the
     // family exception list is not implemented).
     let can_trigger = if attacker == proc_flag::NONE && victim == proc_flag::NONE {
         false
@@ -756,7 +756,7 @@ impl Map {
     }
 
     /// `HandleTriggers`: execute matched procs
-    /// in order, burning holder charges per the 
+    /// in order, burning holder charges per the
     /// rules (failure only burns with
     /// `PROC_FAILURE_BURNS_CHARGE`).
     #[allow(clippy::too_many_lines)] // one HandleTriggers port

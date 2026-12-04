@@ -50,7 +50,7 @@ const LISTEN_RANGE_TEXTEMOTE: f32 = 25.0;
 /// `LANG_UNIVERSAL`.
 const LANG_UNIVERSAL: u32 = 0;
 
-/// String-literal monster chat kind (S-41F): the 
+/// String-literal monster chat kind (S-41F): the
 /// `char const*` overloads cover say, text-emote, and whisper
 /// (yell/boss literals have no call sites here).
 #[derive(Clone, Copy)]
@@ -61,7 +61,7 @@ pub(crate) enum MonsterSayKind {
 }
 /// `POWER_MANA`.
 const POWER_MANA: u32 = 0;
-/// `SELECT_FLAG_NO_TOTEM`: the 
+/// `SELECT_FLAG_NO_TOTEM`: the
 /// `GetTargetByType` hostile-arm default.
 const SELECT_FLAG_NO_TOTEM: u32 = 0x100;
 /// `QUEST_STATUS_COMPLETE`.

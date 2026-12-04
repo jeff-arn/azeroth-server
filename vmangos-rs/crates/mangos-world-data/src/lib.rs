@@ -40,6 +40,7 @@ pub mod spawn_support;
 pub mod spawns;
 pub mod spell_chains;
 pub mod spell_cone;
+pub mod spell_icons;
 pub mod spell_script_target;
 pub mod spell_target_position;
 pub mod spell_template;
@@ -49,6 +50,7 @@ pub mod trainer_spells;
 pub mod vendor_items;
 pub mod waypoints;
 pub mod weather;
+pub mod world_map_area;
 
 pub use load_report::LoadReport;
 

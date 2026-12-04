@@ -9,6 +9,7 @@
 //! receiving player's GUID and drained by the caller.
 
 pub mod ai;
+pub mod area_loot;
 pub mod area_triggers;
 pub mod battlegrounds;
 pub mod bg_ab;
@@ -66,6 +67,15 @@ mod facing_tests;
 mod combo_tests;
 
 #[cfg(test)]
+mod vg_tests;
+
+#[cfg(test)]
+mod vs_tests;
+
+#[cfg(test)]
+mod cl_tests;
+
+#[cfg(test)]
 mod cast_item_tests;
 
 #[cfg(test)]
@@ -85,6 +95,9 @@ mod loot_holes_tests;
 
 #[cfg(test)]
 mod murkdeep_tests;
+
+#[cfg(test)]
+mod talent_spec_tests;
 
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;

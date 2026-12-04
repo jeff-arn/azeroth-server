@@ -23,7 +23,7 @@ use mangos_world_data::enum_stores::EnumStores;
 
 use mangosd::ServerConfig;
 use mangosd::auth::{AuthBackend, WorldAuthAccount};
-use mangosd::char_queries::CharQueries;
+use mangosd::char_queries::{AcEarnedRows, AcFirstRows, AcProgressRows, CharQueries};
 use mangosd::social::SocialWrite;
 use mangosd::socket::{ConnectionDeps, run_connection};
 use mangosd::world_actor::{
@@ -173,6 +173,75 @@ impl CharQueries for FakeCharQueries {
 
     fn max_corpse_guid(&self) -> Result<u32, DbError> {
         Ok(0)
+    }
+
+    fn ac_load(&self, _guid_low: u32) -> Result<(AcEarnedRows, AcProgressRows), DbError> {
+        Ok((Vec::new(), Vec::new()))
+    }
+
+    fn ac_record_earn(
+        &self,
+        _guid_low: u32,
+        _achievement_id: u32,
+        _earned_at: u32,
+    ) -> Result<(), DbError> {
+        Ok(())
+    }
+
+    fn ac_save_progress(
+        &self,
+        _guid_low: u32,
+        _kind: u8,
+        _id: u32,
+        _value: u32,
+        _goal: u32,
+    ) -> Result<(), DbError> {
+        Ok(())
+    }
+
+    fn ac_delete_progress(&self, _guid_low: u32, _kind: u8, _id: u32) -> Result<(), DbError> {
+        Ok(())
+    }
+
+    fn ac_load_firsts(&self) -> Result<AcFirstRows, DbError> {
+        Ok(Vec::new())
+    }
+
+    fn ac_claim_first(
+        &self,
+        _achievement_id: u32,
+        guid_low: u32,
+        name: &str,
+        earned_at: u32,
+    ) -> Result<(u32, String, u32), DbError> {
+        // Empty store: the only claimant wins.
+        Ok((guid_low, name.to_string(), earned_at))
+    }
+
+    fn ac_inspect(&self, _name: &str) -> Result<Option<(u32, String, u8, AcEarnedRows)>, DbError> {
+        Ok(None)
+    }
+
+    fn spec_load(&self, _guid_low: u32) -> Result<Vec<(u8, String, String)>, DbError> {
+        Ok(Vec::new())
+    }
+
+    fn spec_load_active(&self, _guid_low: u32) -> Result<Option<u8>, DbError> {
+        Ok(None)
+    }
+
+    fn spec_save(
+        &self,
+        _guid_low: u32,
+        _index: u8,
+        _name: &str,
+        _talents: &str,
+    ) -> Result<(), DbError> {
+        Ok(())
+    }
+
+    fn spec_save_active(&self, _guid_low: u32, _active: u8) -> Result<(), DbError> {
+        Ok(())
     }
 }
 

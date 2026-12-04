@@ -1566,7 +1566,7 @@ impl Map {
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.home_position = Position::new(-8_318.19, -993.662, 176.956, 5.650_24);
         }
-        // `SetRespawnDelay/Time(15min)` + `SaveRespawnTime`: 
+        // `SetRespawnDelay/Time(15min)` + `SaveRespawnTime`:
         // saved-row write rides the helper's store event.
         self.set_creature_respawn_delay(guid, 15 * 60);
         self.set_creature_respawn_time(guid, 15 * 60);

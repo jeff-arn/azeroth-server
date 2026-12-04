@@ -28,7 +28,7 @@ use mangos_world_data::enum_stores::{EnumStores, ItemDisplay};
 
 use mangosd::ServerConfig;
 use mangosd::auth::{AuthBackend, WorldAuthAccount};
-use mangosd::char_queries::CharQueries;
+use mangosd::char_queries::{AcEarnedRows, AcFirstRows, AcProgressRows, CharQueries};
 use mangosd::group::GroupWrite;
 use mangosd::guild::GuildWrite;
 use mangosd::social::SocialWrite;
@@ -111,6 +111,7 @@ impl AuthBackend for FakeBackend {
 /// Stateful in-memory characters table: the seeded
 /// Enumtest row plus whatever the create/delete
 /// lifecycle adds and removes.
+#[allow(clippy::struct_excessive_bools)] // one flag per test probe
 struct FakeCharQueries {
     chars: Mutex<Vec<(u32, CharEnumRow)>>,
     /// Serve the Enumtest load as a hunter with current +
@@ -129,7 +130,39 @@ struct FakeCharQueries {
     /// present) + 9004 (no gift row) wrapped rows to
     /// the hunter inventory.
     gift_mode: bool,
+    /// Quest-pin chain probe: Enumtest load with an empty
+    /// inventory (collect quest starts unprogressed).
+    quest_mode: bool,
+    /// AC achievement probe: Enumtest load at level 59 with
+    /// near-threshold XP, near-goal money, and 49 rewarded history
+    /// quests (19 in Elwynn, 30 zoneless), so one scripted turn-in
+    /// crosses the level-60, fifty-quest, Elwynn-20, and 10-gold
+    /// goals live.
+    ac_mode: bool,
+    /// RS/SP probe: Enumtest load that knows talent rank spell 9101
+    /// (one spent point), so the scripted free reset clears a real
+    /// point through the real recount.
+    spec_mode: bool,
+    /// Server-truth achievement rows, by guid: earned sets
+    /// (`achievement -> earned unix`) shared across sessions in
+    /// this process (the persistence-across-sessions model).
+    ac_earned: Mutex<HashMap<u32, HashMap<u32, u32>>>,
+    /// Progress rows, by guid (`(kind, id) -> (value, goal)`).
+    ac_progress: Mutex<HashMap<u32, AcProgressMap>>,
+    /// Realm-first claims (`achievement -> (guid, name, at)`):
+    /// first writer wins, like `INSERT IGNORE`.
+    ac_firsts: Mutex<HashMap<u32, (u32, String, u32)>>,
+    /// RS/SP stored slots, by guid (`slot -> (name, talents blob)`),
+    /// shared across sessions in this process (the persistence model).
+    spec_slots: Mutex<HashMap<u32, SpecSlotMap>>,
+    /// RS/SP active slot, by guid (absent = never initialized).
+    spec_active: Mutex<HashMap<u32, u8>>,
 }
+
+/// AC progress rows for one fake character.
+type AcProgressMap = HashMap<(u8, u32), (u32, u32)>;
+/// RS/SP stored slots for one fake character (`slot -> (name, talents blob)`).
+type SpecSlotMap = HashMap<u8, (String, String)>;
 
 fn seed_inventory() -> Vec<InventoryRow> {
     let row = |item_guid: u32, item_id: u32, count: u32, durability: u16, slot: u8| InventoryRow {
@@ -220,7 +253,87 @@ impl FakeCharQueries {
             honor_mode: false,
             ghost_corpse_age_secs: None,
             gift_mode: false,
+            quest_mode: false,
+            ac_mode: false,
+            ac_earned: Mutex::new(HashMap::new()),
+            ac_progress: Mutex::new(HashMap::new()),
+            ac_firsts: Mutex::new(HashMap::new()),
+            spec_slots: Mutex::new(HashMap::new()),
+            spec_active: Mutex::new(HashMap::new()),
+            spec_mode: false,
         }
+    }
+
+    fn new_quest() -> Self {
+        let mut q = Self::new();
+        q.quest_mode = true;
+        q
+    }
+
+    fn new_ac() -> Self {
+        let mut q = Self::new();
+        q.ac_mode = true;
+        // Offline compare target: a non-trivial earned set the
+        // scripted session reads through `ac inspect`.
+        q.ac_earned
+            .lock()
+            .expect("mutex")
+            .insert(9, HashMap::from([(1, 111), (2, 222)]));
+        q
+    }
+
+    fn new_spec() -> Self {
+        let mut q = Self::new();
+        q.spec_mode = true;
+        q
+    }
+
+    /// Enumtest load that knows talent rank spell 9101 (one spent
+    /// point through the real recount; the 668 Common row stays).
+    fn spec_load() -> CharacterLoad {
+        use mangos_db::character_load::SpellRow;
+        let mut load = Self::enumtest_load();
+        load.spells.push(SpellRow {
+            spell: 9101,
+            active: 1,
+            disabled: 0,
+        });
+        load
+    }
+
+    /// Enumtest with an empty inventory for the quest-pin chain: the
+    /// collect quest starts at 0/2 so the vendor buy is the
+    /// completion event. Money stays 100c (two linen at 40c each).
+    fn quest_load() -> CharacterLoad {
+        let mut load = Self::enumtest_load();
+        load.inventory = Vec::new();
+        load
+    }
+
+    /// Enumtest at level 59 for the AC scripted deeds: one quest
+    /// turn-in (250 XP over the 400-point bar from 200) dings 60,
+    /// completes the 50th quest and 20th Elwynn quest, and the 200c
+    /// reward (minus the 80c linen buy) crosses 10 gold. The 19 + 30
+    /// history rows are rewarded-with-cleared-slot shapes (never in
+    /// the log, never offered, counted by the evaluator).
+    fn ac_load() -> CharacterLoad {
+        use mangos_db::character_load::QuestStatusRow;
+        let mut load = Self::quest_load();
+        load.row.level = 59;
+        load.row.xp = 200;
+        load.row.money = 99_900;
+        let history = |quest: u32| QuestStatusRow {
+            quest,
+            status: 1,
+            rewarded: 1,
+            explored: 0,
+            timer: 0,
+            mob_count: [0; 4],
+            item_count: [0; 4],
+            reward_choice: 0,
+        };
+        load.quest_status = (2000..2049).map(history).collect();
+        load
     }
 
     fn new_ghost() -> Self {
@@ -391,6 +504,19 @@ impl FakeCharQueries {
             active: 1,
             disabled: 0,
         });
+        // CL fixture (S11/JEF-222): a 12 s timed nuke and a 1 s
+        // timed nuke for the scripted cast-bar session (both
+        // critter-safe chip damage; the trap supplies pushback).
+        load.spells.push(SpellRow {
+            spell: 9220,
+            active: 1,
+            disabled: 0,
+        });
+        load.spells.push(SpellRow {
+            spell: 9221,
+            active: 1,
+            disabled: 0,
+        });
         // Skinning fixture: the skinning cast plus a
         // mid-rank skinning skill (60/75: orange for the
         // level-14 beast, so the gain roll always lands
@@ -536,6 +662,15 @@ impl CharQueries for FakeCharQueries {
     }
 
     fn load_character(&self, guid_low: u32) -> Result<Option<CharacterLoad>, DbError> {
+        if self.spec_mode {
+            return Ok(Some(Self::spec_load()));
+        }
+        if self.ac_mode {
+            return Ok(Some(Self::ac_load()));
+        }
+        if self.quest_mode {
+            return Ok(Some(Self::quest_load()));
+        }
         if guid_low != 7 {
             // A lifecycle-created character: the Enumtest
             // template rebadged as a never-played level-1
@@ -672,6 +807,12 @@ impl CharQueries for FakeCharQueries {
             .lock()
             .expect("mutex")
             .retain(|(_, row)| row.guid != guid_low);
+        // AC per-character rows must not orphan (DESIGN.md §9).
+        self.ac_earned.lock().expect("mutex").remove(&guid_low);
+        self.ac_progress.lock().expect("mutex").remove(&guid_low);
+        // RS/SP per-character rows must not orphan either (§9).
+        self.spec_slots.lock().expect("mutex").remove(&guid_low);
+        self.spec_active.lock().expect("mutex").remove(&guid_low);
         Ok(())
     }
 
@@ -759,6 +900,182 @@ impl CharQueries for FakeCharQueries {
 
     fn max_corpse_guid(&self) -> Result<u32, DbError> {
         Ok(0)
+    }
+
+    fn ac_load(&self, guid_low: u32) -> Result<(AcEarnedRows, AcProgressRows), DbError> {
+        // Sorted like the production `ORDER BY` reads.
+        let mut earned: AcEarnedRows = self
+            .ac_earned
+            .lock()
+            .expect("mutex")
+            .get(&guid_low)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        earned.sort_unstable();
+        let mut progress: AcProgressRows = self
+            .ac_progress
+            .lock()
+            .expect("mutex")
+            .get(&guid_low)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|((kind, id), (value, goal))| (kind, id, value, goal))
+            .collect();
+        progress.sort_unstable();
+        Ok((earned, progress))
+    }
+
+    fn ac_record_earn(
+        &self,
+        guid_low: u32,
+        achievement_id: u32,
+        earned_at: u32,
+    ) -> Result<(), DbError> {
+        self.ac_earned
+            .lock()
+            .expect("mutex")
+            .entry(guid_low)
+            .or_default()
+            .entry(achievement_id)
+            .or_insert(earned_at);
+        Ok(())
+    }
+
+    fn ac_save_progress(
+        &self,
+        guid_low: u32,
+        kind: u8,
+        id: u32,
+        value: u32,
+        goal: u32,
+    ) -> Result<(), DbError> {
+        self.ac_progress
+            .lock()
+            .expect("mutex")
+            .entry(guid_low)
+            .or_default()
+            .insert((kind, id), (value, goal));
+        Ok(())
+    }
+
+    fn ac_delete_progress(&self, guid_low: u32, kind: u8, id: u32) -> Result<(), DbError> {
+        if let Some(rows) = self.ac_progress.lock().expect("mutex").get_mut(&guid_low) {
+            rows.remove(&(kind, id));
+        }
+        Ok(())
+    }
+
+    fn ac_load_firsts(&self) -> Result<AcFirstRows, DbError> {
+        Ok(self
+            .ac_firsts
+            .lock()
+            .expect("mutex")
+            .iter()
+            .map(|(id, (guid, name, at))| (*id, *guid, name.clone(), *at))
+            .collect())
+    }
+
+    fn ac_claim_first(
+        &self,
+        achievement_id: u32,
+        guid_low: u32,
+        name: &str,
+        earned_at: u32,
+    ) -> Result<(u32, String, u32), DbError> {
+        let winner = self
+            .ac_firsts
+            .lock()
+            .expect("mutex")
+            .entry(achievement_id)
+            .or_insert((guid_low, name.to_string(), earned_at))
+            .clone();
+        Ok(winner)
+    }
+
+    fn ac_inspect(&self, name: &str) -> Result<Option<(u32, String, u8, AcEarnedRows)>, DbError> {
+        let chars = self.chars.lock().expect("mutex");
+        let found = chars
+            .iter()
+            .find(|(_, row)| row.name == name)
+            .map(|(_, row)| (row.guid, row.name.clone(), row.class))
+            .or_else(|| {
+                chars
+                    .iter()
+                    .find(|(_, row)| row.name.eq_ignore_ascii_case(name))
+                    .map(|(_, row)| (row.guid, row.name.clone(), row.class))
+            })
+            .or_else(|| {
+                name.eq_ignore_ascii_case("Offlinefriend")
+                    .then(|| (9, "Offlinefriend".to_string(), 5))
+            });
+        let Some((guid, canon, class)) = found else {
+            return Ok(None);
+        };
+        drop(chars);
+        // Sorted like the production `ORDER BY` reads.
+        let mut earned: AcEarnedRows = self
+            .ac_earned
+            .lock()
+            .expect("mutex")
+            .get(&guid)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        earned.sort_unstable();
+        Ok(Some((guid, canon, class, earned)))
+    }
+
+    fn spec_load(&self, guid_low: u32) -> Result<Vec<(u8, String, String)>, DbError> {
+        // Sorted like the production `ORDER BY` read.
+        let mut rows: Vec<(u8, String, String)> = self
+            .spec_slots
+            .lock()
+            .expect("mutex")
+            .get(&guid_low)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(index, (name, talents))| (index, name, talents))
+            .collect();
+        rows.sort();
+        Ok(rows)
+    }
+
+    fn spec_load_active(&self, guid_low: u32) -> Result<Option<u8>, DbError> {
+        Ok(self
+            .spec_active
+            .lock()
+            .expect("mutex")
+            .get(&guid_low)
+            .copied())
+    }
+
+    fn spec_save(
+        &self,
+        guid_low: u32,
+        index: u8,
+        name: &str,
+        talents: &str,
+    ) -> Result<(), DbError> {
+        self.spec_slots
+            .lock()
+            .expect("mutex")
+            .entry(guid_low)
+            .or_default()
+            .insert(index, (name.to_string(), talents.to_string()));
+        Ok(())
+    }
+
+    fn spec_save_active(&self, guid_low: u32, active: u8) -> Result<(), DbError> {
+        self.spec_active
+            .lock()
+            .expect("mutex")
+            .insert(guid_low, active);
+        Ok(())
     }
 }
 
@@ -1575,6 +1892,401 @@ fn fake_vendor_world_stores() -> mangos_map::WorldStores {
         }],
         vec![(4, 1.0)],
     );
+    stores
+}
+
+/// Quest-pin chain fixture (S3/JEF-214): the seed vendor (entry 66,
+/// linen stock 5) plus a two-quest chain — 1001 "Linen Charm"
+/// (collect 2 linen; giver 50, creature ender 51) unlocks 1002
+/// "Boar Patrol" (kill 2x mob 100; giver 51, gameobject ender 200).
+/// All spawns sit in the synthetic zone-12 rect beside the player.
+#[allow(clippy::too_many_lines)] // fixture assembly, one block per store
+fn fake_quest_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::gameobject_template::{GameObjectInfo, GameObjectTemplates};
+    use mangos_world_data::quest_template::{QuestRelations, QuestTemplate, QuestTemplates};
+    use mangos_world_data::reputations::{FactionStore, FactionTemplateEntry};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+    use mangos_world_data::spawns::{CreatureSpawn, GameObjectSpawn, SpawnData, WorldLocation};
+    use mangos_world_data::vendor_items::{VendorItem, VendorItemStores};
+    use mangos_world_data::world_map_area::WorldMapAreas;
+
+    let mut stores = fake_world_stores();
+    let template = |entry: u32, name: &str, faction: u32| CreatureInfo {
+        entry,
+        name: name.into(),
+        faction,
+        npc_flags: 0x1104,
+        civilian: true,
+        unit_class: 1,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    };
+    // Giver/ender faction templates: 1 (player) / 2 (friendly) /
+    // 3 (hostile to 1, for the kill mob only — never a giver here).
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![
+        template(50, "Marshal McBride", 2),
+        template(51, "Deputy Rainer", 2),
+        template(66, "Vendortest", 35),
+        template(100, "Stonetusk Boar", 3),
+    ]);
+    stores.gameobject_templates =
+        GameObjectTemplates::from_entries_for_tests(vec![GameObjectInfo {
+            id: 200,
+            name: "Town Notice Board".into(),
+            ..Default::default()
+        }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 49,
+            bounding_radius: 0.3,
+            combat_reach: 1.5,
+            speed_walk: 2.5,
+            speed_run: 8.0,
+            gender: 0,
+            display_id_other_gender: 0,
+        }]);
+    let at = |x: f32, y: f32| WorldLocation {
+        map_id: 0,
+        x,
+        y,
+        z: 83.5312,
+        o: 0.0,
+    };
+    let mut creatures = Vec::new();
+    for (guid, entry, x, y) in [
+        (7001_u32, 100_u32, -8930.0, -110.0),
+        (7002, 50, -8948.0, -131.0),
+        (7003, 51, -8945.0, -130.0),
+        (4242, 66, -8948.95, -132.493),
+    ] {
+        let mut spawn = CreatureSpawn::default();
+        spawn.creature_id[0] = entry;
+        spawn.position = at(x, y);
+        creatures.push((guid, spawn));
+    }
+    let mut spawns = SpawnData::from_creatures_for_tests(creatures);
+    let board = GameObjectSpawn {
+        id: 200,
+        position: at(-8952.0, -134.0),
+        ..Default::default()
+    };
+    spawns.insert_gameobject_for_tests(8001, board);
+    stores.spawns = spawns;
+    stores.vendor_items = VendorItemStores::from_maps_for_tests(
+        HashMap::from([(
+            66,
+            vec![VendorItem {
+                item_id: 2589,
+                max_count: 5,
+                incr_time: 3600,
+                item_flags: 0,
+                condition_id: 0,
+            }],
+        )]),
+        HashMap::new(),
+    );
+    let mut q1001 = QuestTemplate {
+        entry: 1001,
+        title: "Linen Charm".into(),
+        method: 2,
+        min_level: 1,
+        quest_level: 5,
+        next_quest_in_chain: 1002,
+        rew_xp: 250,
+        ..Default::default()
+    };
+    q1001.req_item_ids = [2589, 0, 0, 0];
+    q1001.req_item_counts = [2, 0, 0, 0];
+    let mut q1002 = QuestTemplate {
+        entry: 1002,
+        title: "Boar Patrol".into(),
+        method: 2,
+        min_level: 1,
+        quest_level: 5,
+        prev_quest_id: 1001,
+        rew_xp: 100,
+        ..Default::default()
+    };
+    q1002.req_creature_or_go_ids = [100, 0, 0, 0];
+    q1002.req_creature_or_go_counts = [2, 0, 0, 0];
+    stores.quest_templates = QuestTemplates::from_entries([q1001, q1002]);
+    stores.quest_relations = QuestRelations::from_maps_for_tests(
+        vec![(50, vec![1001]), (51, vec![1002])],
+        vec![(51, vec![1001])],
+        vec![],
+        vec![(200, vec![1002])],
+    );
+    stores.world_map_areas =
+        WorldMapAreas::from_entries_for_tests([(12, 0, -2000.0, 2000.0, -10000.0, -6000.0)]);
+    let mut factions = FactionStore::default();
+    let tpl = |id: u32, our_mask: u32, hostile_mask: u32| FactionTemplateEntry {
+        id,
+        faction: id,
+        faction_flags: 0,
+        our_mask,
+        friendly_mask: 0,
+        hostile_mask,
+        enemy_factions: [0; 4],
+        friend_factions: [0; 4],
+    };
+    factions.set_templates([tpl(1, 0x1, 0), tpl(2, 0x2, 0), tpl(3, 0x4, 0x1)]);
+    stores.factions = factions;
+    stores
+}
+
+/// NP fixture stores: the quest chain (login position in zone
+/// 12) plus one NPC per service role and the edge cases — a
+/// combined repairer-vendor, a flag-only vendor/trainer with no
+/// rows behind them, a Horde-only vendor (faction-gated), a
+/// spawn-less banker, and a gossip box with no role.
+/// NP service templates: one NPC per role plus the edge cases.
+/// `trainer_id`/`vendor_id` patching lives here so the template
+/// table reads as one list.
+fn np_creature_templates(
+    ally: u32,
+    horde: u32,
+    neutral: u32,
+) -> Vec<mangos_world_data::creature_template::CreatureInfo> {
+    use mangos_protocol::wnl as codec;
+    use mangos_world_data::creature_template::CreatureInfo;
+
+    let npc = |entry: u32, name: &str, sub: &str, faction: u32, flags: u32| CreatureInfo {
+        entry,
+        name: name.into(),
+        subname: sub.into(),
+        faction,
+        npc_flags: flags,
+        ..Default::default()
+    };
+    let mut templates = vec![
+        npc(201, "Repairbot", "", ally, codec::NPC_FLAG_REPAIR),
+        npc(
+            202,
+            "Bread Vendor",
+            "Food & Drink",
+            ally,
+            codec::NPC_FLAG_VENDOR,
+        ),
+        npc(
+            203,
+            "Gryphon Master",
+            "",
+            ally,
+            codec::NPC_FLAG_FLIGHTMASTER,
+        ),
+        npc(
+            204,
+            "Innkeeper Lina",
+            "",
+            neutral,
+            codec::NPC_FLAG_INNKEEPER,
+        ),
+        npc(205, "Class Trainer", "", ally, codec::NPC_FLAG_TRAINER),
+        npc(206, "Banker", "", ally, codec::NPC_FLAG_BANKER),
+        npc(
+            207,
+            "Smith Vendor",
+            "Weaponsmith",
+            ally,
+            codec::NPC_FLAG_REPAIR | codec::NPC_FLAG_VENDOR,
+        ),
+        npc(208, "Empty Shelves", "", ally, codec::NPC_FLAG_VENDOR),
+        npc(209, "Mute Trainer", "", ally, codec::NPC_FLAG_TRAINER),
+        npc(
+            210,
+            "Horde Trader",
+            "Trade Supplies",
+            horde,
+            codec::NPC_FLAG_VENDOR,
+        ),
+        npc(211, "Nowhere Banker", "", ally, codec::NPC_FLAG_BANKER),
+        npc(212, "Talker", "", ally, 0x0001),
+    ];
+    templates
+        .iter_mut()
+        .find(|info| info.entry == 205)
+        .expect("trainer")
+        .trainer_id = 5;
+    templates
+        .iter_mut()
+        .find(|info| info.entry == 207)
+        .expect("smith")
+        .vendor_id = 7;
+    templates
+}
+
+/// NP service spawns: entry 207 twice at one spot (one record) and
+/// once elsewhere (a second record); entry 211 has no spawn.
+fn np_spawns() -> mangos_world_data::spawns::SpawnData {
+    use mangos_world_data::spawns::{CreatureSpawn, SpawnData, WorldLocation};
+
+    let at = |x: f32, y: f32| WorldLocation {
+        map_id: 0,
+        x,
+        y,
+        z: 83.5312,
+        o: 0.0,
+    };
+    let mut spawns = Vec::new();
+    for (guid, entry, x, y) in [
+        (7101_u32, 201_u32, -8940.0, -120.0),
+        (7102, 202, -8948.0, -131.0),
+        (7103, 203, -8945.0, -130.0),
+        (7104, 204, -8955.0, -140.0),
+        (7105, 205, -8942.0, -125.0),
+        (7106, 206, -8944.0, -128.0),
+        (7107, 207, -8950.0, -135.0),
+        (7108, 207, -8950.0, -135.0),
+        (7109, 207, -8960.0, -150.0),
+        (7110, 208, -8941.0, -121.0),
+        (7111, 209, -8943.0, -122.0),
+        (7112, 210, -8946.0, -129.0),
+        (7113, 212, -8947.0, -126.0),
+    ] {
+        let mut spawn = CreatureSpawn::default();
+        spawn.creature_id[0] = entry;
+        spawn.position = at(x, y);
+        spawns.push((guid, spawn));
+    }
+    SpawnData::from_creatures_for_tests(spawns)
+}
+
+fn fake_np_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::creature_template::CreatureTemplates;
+    use mangos_world_data::reputations::{FactionStore, FactionTemplateEntry};
+    use mangos_world_data::trainer_spells::{TrainerSpell, TrainerSpellData, TrainerStores};
+    use mangos_world_data::vendor_items::{VendorItem, VendorItemStores};
+
+    const ALLY: u32 = 10;
+    const HORDE: u32 = 30;
+    const NEUTRAL: u32 = 35;
+
+    let mut stores = fake_quest_world_stores();
+    stores.creature_templates =
+        CreatureTemplates::from_entries_for_tests(np_creature_templates(ALLY, HORDE, NEUTRAL));
+    stores.spawns = np_spawns();
+    stores.vendor_items = VendorItemStores::from_maps_for_tests(
+        HashMap::from([
+            (
+                202,
+                vec![VendorItem {
+                    item_id: 2589,
+                    max_count: 5,
+                    incr_time: 3600,
+                    item_flags: 0,
+                    condition_id: 0,
+                }],
+            ),
+            (
+                210,
+                vec![VendorItem {
+                    item_id: 2590,
+                    max_count: 1,
+                    incr_time: 3600,
+                    item_flags: 0,
+                    condition_id: 0,
+                }],
+            ),
+        ]),
+        HashMap::from([(
+            7,
+            vec![VendorItem {
+                item_id: 1273,
+                max_count: 1,
+                incr_time: 0,
+                item_flags: 0,
+                condition_id: 0,
+            }],
+        )]),
+    );
+    stores.trainer_spells = TrainerStores::from_maps_for_tests(
+        HashMap::new(),
+        HashMap::from([(
+            5,
+            TrainerSpellData {
+                spells: vec![TrainerSpell {
+                    spell: 348,
+                    spell_cost: 10,
+                    req_skill: 0,
+                    req_skill_value: 0,
+                    req_level: 1,
+                }],
+                trainer_type: 0,
+            },
+        )]),
+        HashMap::new(),
+    );
+    let tpl = |id: u32, our_mask: u32, hostile_mask: u32| FactionTemplateEntry {
+        id,
+        faction: id,
+        faction_flags: 0,
+        our_mask,
+        friendly_mask: 0,
+        hostile_mask,
+        enemy_factions: [0; 4],
+        friend_factions: [0; 4],
+    };
+    let mut factions = FactionStore::default();
+    factions.set_templates([
+        tpl(1, 0x1, 0),
+        tpl(ALLY, 0x2, 0),
+        tpl(HORDE, 0x4, 0x1),
+        tpl(NEUTRAL, 0x8, 0),
+    ]);
+    stores.factions = factions;
+    stores
+}
+
+/// AC fixture stores: the quest chain with Elwynn zoning, a
+/// level-59-appropriate quest level, and a 200c reward, plus 49
+/// history templates (19 in Elwynn, 30 zoneless) matching the
+/// `new_ac` rewarded rows.
+fn fake_ac_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::quest_template::{QuestTemplate, QuestTemplates};
+    let mut stores = fake_quest_world_stores();
+    let mut q1001 = QuestTemplate {
+        entry: 1001,
+        title: "Linen Charm".into(),
+        method: 2,
+        min_level: 1,
+        quest_level: 59,
+        zone_or_sort: 12,
+        next_quest_in_chain: 1002,
+        rew_xp: 250,
+        rew_or_req_money: 200,
+        ..Default::default()
+    };
+    q1001.req_item_ids = [2589, 0, 0, 0];
+    q1001.req_item_counts = [2, 0, 0, 0];
+    let mut q1002 = QuestTemplate {
+        entry: 1002,
+        title: "Boar Patrol".into(),
+        method: 2,
+        min_level: 1,
+        quest_level: 5,
+        zone_or_sort: 12,
+        prev_quest_id: 1001,
+        rew_xp: 100,
+        ..Default::default()
+    };
+    q1002.req_creature_or_go_ids = [100, 0, 0, 0];
+    q1002.req_creature_or_go_counts = [2, 0, 0, 0];
+    let mut entries = vec![q1001, q1002];
+    for entry in 2000..2049 {
+        entries.push(QuestTemplate {
+            entry,
+            title: format!("History {entry}"),
+            method: 2,
+            min_level: 1,
+            quest_level: 5,
+            zone_or_sort: if entry < 2019 { 12 } else { 0 },
+            ..Default::default()
+        });
+    }
+    stores.quest_templates = QuestTemplates::from_entries(entries);
     stores
 }
 
@@ -6644,6 +7356,282 @@ async fn loot_round_trip() {
     assert!(released, "loot release response");
 }
 
+/// WNL test config for AL: hook master on, every family default on
+/// (loot follows the master switch).
+fn wnl_al_test_config() -> ServerConfig {
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\n".as_bytes(),
+    ))
+}
+
+/// WNL test config for the AL kill-switch: hook master on, loot off.
+fn wnl_al_off_test_config() -> ServerConfig {
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Loot.Enable = 0\n"
+            .as_bytes(),
+    ))
+}
+
+/// One-shot kill cast (spell 9210) at a creature guid, as in
+/// `loot_round_trip`.
+async fn al_cast_kill(client: &mut Client, target: u64) {
+    use mangos_guid::ObjectGuid;
+    use mangos_protocol::opcode_table::opcode_id;
+    let guid = ObjectGuid::from_raw(target);
+    let mut cast_body = 9210u32.to_le_bytes().to_vec();
+    cast_body.extend_from_slice(&0x0002u16.to_le_bytes());
+    let mut packed = Vec::new();
+    guid.write_packed(&mut packed);
+    cast_body.extend_from_slice(&packed);
+    client
+        .send_packet(opcode_id::CMSG_CAST_SPELL, &cast_body)
+        .await;
+}
+
+/// Reads packets until `pred` matches a body, or panics with the
+/// collected opcodes. Flush-barrier based like the other loot tests.
+async fn al_read_until(
+    client: &mut Client,
+    what: &str,
+    mut pred: impl FnMut(u16, &[u8]) -> bool,
+) -> (u16, Vec<u8>) {
+    for _ in 0..40 {
+        let batch = flush_packets(client).await;
+        if let Some((op, body)) = batch.into_iter().find(|(op, body)| pred(*op, body)) {
+            return (op, body);
+        }
+    }
+    panic!("{what} never arrived");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn al_merged_area_loot_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::update_field_table::offsets::PLAYER_FIELD_COINAGE;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_loot_world_stores(),
+        Arc::new(FakeCharQueries::new_hunter()),
+        wnl_al_test_config(),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Quests,CP,Threat,VG,Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Essentials,NP,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+
+    let critter = ObjectGuid::with_entry(HighGuid::UNIT, 9207, 4247).raw();
+    let beast = ObjectGuid::with_entry(HighGuid::UNIT, 9103, 4248).raw();
+
+    // One-shot both corpses-to-be (the level-14 beast may need a
+    // second cast; casts at a corpse are harmless).
+    for _ in 0..3 {
+        al_cast_kill(&mut client, critter).await;
+        al_cast_kill(&mut client, beast).await;
+        let _ = flush_packets(&mut client).await;
+    }
+
+    // Loot the critter until the MERGED window arrives (137 copper
+    // alone means the beast is not dead yet): two rows, 274 copper.
+    let mut view: Option<Vec<u8>> = None;
+    let mut al_line: Option<String> = None;
+    for _ in 0..12 {
+        let _ = flush_packets(&mut client).await;
+        client
+            .send_packet(opcode_id::CMSG_LOOT, &critter.to_le_bytes())
+            .await;
+        let batch = flush_packets(&mut client).await;
+        for (op, body) in &batch {
+            if *op == opcode_id::SMSG_LOOT_RESPONSE
+                && body.get(8) == Some(&1)
+                && body.len() > 14
+                && u32::from_le_bytes(body[9..13].try_into().expect("gold")) == 274
+            {
+                view = Some(body.clone());
+            }
+            if *op == opcode_id::SMSG_MESSAGECHAT {
+                let text = chat_text(body);
+                if text.contains("AL ") {
+                    al_line = Some(text);
+                }
+            }
+        }
+        if view.is_some() && al_line.is_some() {
+            break;
+        }
+    }
+    let view = view.expect("merged loot window (2 rows, 274 copper)");
+    let al_line = al_line.expect("AL announce line");
+    // One correct merged list: the critter window carries both
+    // corpses' rows plus the summed copper.
+    assert_eq!(
+        u64::from_le_bytes(view[0..8].try_into().expect("guid")),
+        critter,
+        "window stays on the opened corpse"
+    );
+    assert_eq!(view[8], 1, "LOOT_CORPSE");
+    assert_eq!(
+        u32::from_le_bytes(view[9..13].try_into().expect("gold")),
+        274
+    );
+    assert_eq!(view[13], 2, "two merged rows");
+    assert_eq!(view[14], 0, "merged slot 0");
+    assert_eq!(
+        u32::from_le_bytes(view[15..19].try_into().expect("item")),
+        2589,
+        "origin linen"
+    );
+    assert_eq!(view[36], 1, "merged slot 1");
+    assert_eq!(
+        u32::from_le_bytes(view[37..41].try_into().expect("item")),
+        2589,
+        "merged-source linen"
+    );
+    // ... and the AL line maps each slot to its source corpse.
+    assert_eq!(al_line, "WNL\tAL 2,274;1,1;2,2");
+
+    // Take-All: both merged slots resolve against the true sources.
+    for slot in [0u8, 1u8] {
+        client
+            .send_packet(opcode_id::CMSG_AUTOSTORE_LOOT_ITEM, &[slot])
+            .await;
+        let (op, body) = al_read_until(&mut client, "loot removed", |op, body| {
+            op == opcode_id::SMSG_LOOT_REMOVED && body.first() == Some(&slot)
+        })
+        .await;
+        assert_eq!(op, opcode_id::SMSG_LOOT_REMOVED);
+        assert_eq!(body, vec![slot]);
+    }
+    client.send_packet(opcode_id::CMSG_LOOT_MONEY, &[]).await;
+    let mut cleared = false;
+    let mut coinage: Option<u32> = None;
+    for _ in 0..8 {
+        let batch = flush_packets(&mut client).await;
+        cleared |= batch
+            .iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_LOOT_CLEAR_MONEY);
+        if let Some(v) = values_field(&batch, 7, PLAYER_FIELD_COINAGE) {
+            coinage = Some(v);
+        }
+        if cleared && coinage == Some(100_274) {
+            break;
+        }
+    }
+    assert!(cleared, "loot clear money");
+    assert_eq!(coinage, Some(100_274), "merged copper lands exactly");
+
+    // Closing releases all sources.
+    client
+        .send_packet(opcode_id::CMSG_LOOT_RELEASE, &critter.to_le_bytes())
+        .await;
+    let (op, _) = al_read_until(&mut client, "loot release", |op, _| {
+        op == opcode_id::SMSG_LOOT_RELEASE_RESPONSE
+    })
+    .await;
+    assert_eq!(op, opcode_id::SMSG_LOOT_RELEASE_RESPONSE);
+}
+
+/// Silent client (never answers `hi`) and the loot kill-switch both
+/// keep single-window loot: one corpse, its own copper, no `AL` line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn al_silent_client_and_kill_switch_keep_single_window() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    async fn loot_single_window(client: &mut Client, critter: u64, beast: u64) -> Vec<u8> {
+        use mangos_protocol::opcode_table::opcode_id;
+        for _ in 0..3 {
+            al_cast_kill(client, critter).await;
+            al_cast_kill(client, beast).await;
+            let _ = flush_packets(client).await;
+        }
+        for _ in 0..12 {
+            let _ = flush_packets(client).await;
+            client
+                .send_packet(opcode_id::CMSG_LOOT, &critter.to_le_bytes())
+                .await;
+            let batch = flush_packets(client).await;
+            if let Some((_, body)) = batch
+                .iter()
+                .find(|(op, body)| *op == opcode_id::SMSG_LOOT_RESPONSE && body.get(8) == Some(&1))
+            {
+                return body.clone();
+            }
+        }
+        panic!("single loot window never arrived");
+    }
+
+    // Half 1: greeted but never answered (silent client). Both beasts
+    // die, but the critter open stays a single-corpse window.
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_loot_world_stores(),
+        Arc::new(FakeCharQueries::new_hunter()),
+        wnl_al_test_config(),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, _) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    let critter = ObjectGuid::with_entry(HighGuid::UNIT, 9207, 4247).raw();
+    let beast = ObjectGuid::with_entry(HighGuid::UNIT, 9103, 4248).raw();
+    let view = loot_single_window(&mut client, critter, beast).await;
+    assert_eq!(
+        u32::from_le_bytes(view[9..13].try_into().expect("gold")),
+        137
+    );
+    assert_eq!(view[13], 1, "silent client: one row, no merge");
+    let chats = collect_chats_for(&mut client, std::time::Duration::from_millis(500)).await;
+    assert!(
+        !chats.iter().any(|text| text.contains("AL ")),
+        "silent client: no AL line, got {chats:?}"
+    );
+
+    // Half 2: the kill-switch (`OpenVanilla.Loot.Enable = 0`). The
+    // greeting drops the loot caps and a WNL session still loots
+    // single-corpse windows with no `AL` line.
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_loot_world_stores(),
+        Arc::new(FakeCharQueries::new_hunter()),
+        wnl_al_off_test_config(),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Quests,CP,Threat,VG,Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Essentials,NP,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    let view = loot_single_window(&mut client, critter, beast).await;
+    assert_eq!(
+        u32::from_le_bytes(view[9..13].try_into().expect("gold")),
+        137
+    );
+    assert_eq!(view[13], 1, "kill-switch: one row, no merge");
+    let chats = collect_chats_for(&mut client, std::time::Duration::from_millis(500)).await;
+    assert!(
+        !chats.iter().any(|text| text.contains("AL ")),
+        "kill-switch: no AL line, got {chats:?}"
+    );
+}
+
 /// Skinning round trip: the level-14 beast
 /// (entry 9103, spawn 4248) carries body template 9301
 /// and skinning template 9302 (1x hide 2934).
@@ -7811,4 +8799,2039 @@ async fn gift_unwrap_round_trip() {
         mangos_db::character_save::ItemSaveState::Removed
     );
     assert!(removed.wrapped);
+}
+
+// --- WNL transport scripted sessions (JEF-212 / S1) -------------------
+//
+// Proof over the real socket/chat path:
+// * hook disabled: a full login carries zero WNL-tagged lines, and a
+//   pasted `.wnl` line is swallowed without breaking later SAY;
+// * hook enabled: world entry delivers exactly one `HI 1` greeting on
+//   the Addon carrier to self, nothing else arrives pre-`hi`
+//   (ungreeted), and every `.wnl` probe (hi, unknown, future-family,
+//   tm/wf/gm second hellos) stays silent while normal SAY still echoes.
+
+impl Client {
+    /// Short-deadline read for negative assertions (silence).
+    async fn read_short(&mut self, wait: Duration) -> Option<(u16, Vec<u8>)> {
+        let mut header = [0u8; 4];
+        timeout(wait, self.stream.read_exact(&mut header))
+            .await
+            .ok()?
+            .ok()?;
+        self.crypt.decrypt_recv(&mut header);
+        let size = usize::from(u16::from_be_bytes([header[0], header[1]]));
+        let op = u16::from_le_bytes([header[2], header[3]]);
+        assert!(size >= 2, "server size field");
+        let mut body = vec![0u8; size - 2];
+        timeout(wait, self.stream.read_exact(&mut body))
+            .await
+            .ok()?
+            .ok()?;
+        Some((op, body))
+    }
+}
+
+/// WNL test config with the quest family explicitly toggled
+/// (caps + answers follow the toggle).
+fn wnl_quest_test_config(quests: bool) -> ServerConfig {
+    let quests = if quests { "1" } else { "0" };
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        format!(
+            "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = {quests}\n"
+        )
+        .as_bytes(),
+    ))
+}
+
+/// WNL test config for the AC scripted deeds: achievements on (by
+/// the master switch) with the quest chain on for the deed flow.
+fn wnl_ac_test_config() -> ServerConfig {
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = 1\n"
+            .as_bytes(),
+    ))
+}
+
+/// Drives auth + character login and consumes the login train through
+/// the time-speed packet. Returns the client positioned at the first
+/// post-train packet (`HI` when the hook is enabled).
+async fn wnl_login(port: u16) -> Client {
+    use mangos_protocol::opcode_table::opcode_id;
+    let (mut client, seed) = Client::connect(port).await;
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let (op, _) = client.read_packet().await.expect("char enum");
+    assert_eq!(op, opcode::SMSG_CHAR_ENUM);
+    client
+        .send_packet(opcode_id::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    for want in [
+        opcode_id::SMSG_LOGIN_VERIFY_WORLD,
+        opcode_id::SMSG_ACCOUNT_DATA_MD5,
+        opcode_id::SMSG_FRIEND_LIST,
+        opcode_id::SMSG_IGNORE_LIST,
+        opcode_id::SMSG_MESSAGECHAT,
+        opcode_id::SMSG_MESSAGECHAT,
+        542u16,
+        341,
+        253,
+        298,
+        297,
+        297,
+        290,
+        66,
+    ] {
+        let (op, _) = client
+            .read_packet()
+            .await
+            .unwrap_or_else(|| panic!("login train packet {want}"));
+        assert_eq!(op, want);
+    }
+    client
+}
+
+/// True when a `SMSG_MESSAGECHAT` body carries a WNL line.
+fn has_wnl_line(body: &[u8]) -> bool {
+    body.windows(4).any(|w| w == b"WNL\t")
+}
+
+/// Collects WNL-tagged message-chat bodies for `wait`, ignoring every
+/// other opcode (world updates keep trickling after login; silence
+/// means no WNL, not no packets).
+async fn collect_wnl_for(client: &mut Client, wait: Duration) -> Vec<Vec<u8>> {
+    use mangos_protocol::opcode_table::opcode_id;
+    use std::time::Instant;
+    let deadline = Instant::now() + wait;
+    let mut wnl = Vec::new();
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return wnl;
+        }
+        match client.read_short(deadline - now).await {
+            Some((op, body)) if op == opcode_id::SMSG_MESSAGECHAT && has_wnl_line(&body) => {
+                wnl.push(body);
+            }
+            Some(_) => {}
+            None => return wnl,
+        }
+    }
+}
+
+/// Next message-chat body, skipping interleaved world packets.
+async fn read_next_chat(client: &mut Client) -> Vec<u8> {
+    use mangos_protocol::opcode_table::opcode_id;
+    loop {
+        let (op, body) = client.read_packet().await.expect("chat packet");
+        if op == opcode_id::SMSG_MESSAGECHAT {
+            return body;
+        }
+    }
+}
+
+/// Pings and drains to the pong, collecting every message-chat body.
+async fn drain_to_pong(client: &mut Client) -> Vec<Vec<u8>> {
+    let mut ping_body = Vec::new();
+    ping_body.extend_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
+    ping_body.extend_from_slice(&123u32.to_le_bytes());
+    client.send_packet(opcode::CMSG_PING, &ping_body).await;
+    let mut chats = Vec::new();
+    loop {
+        let (op, body) = client.read_packet().await.expect("drain packet");
+        if op == opcode::SMSG_PONG {
+            return chats;
+        }
+        if op == mangos_protocol::opcode_table::opcode_id::SMSG_MESSAGECHAT {
+            chats.push(body);
+        }
+    }
+}
+
+/// Expected server echo of our own SAY (guid 7, tag 0).
+fn say_echo(text: &str) -> Vec<u8> {
+    let mut body = vec![0x00u8];
+    body.extend_from_slice(&7u32.to_le_bytes());
+    body.extend_from_slice(&7u64.to_le_bytes());
+    body.extend_from_slice(&7u64.to_le_bytes());
+    body.extend_from_slice(&(text.len() as u32 + 1).to_le_bytes());
+    body.extend_from_slice(text.as_bytes());
+    body.push(0);
+    body.push(0);
+    body
+}
+
+async fn send_say(client: &mut Client, text: &str) {
+    let mut body = Vec::new();
+    body.extend_from_slice(&0u32.to_le_bytes());
+    body.extend_from_slice(&7u32.to_le_bytes());
+    body.extend_from_slice(text.as_bytes());
+    body.push(0);
+    client
+        .send_packet(
+            mangos_protocol::opcode_table::opcode_id::CMSG_MESSAGECHAT,
+            &body,
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn wnl_disabled_login_emits_no_wnl() {
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    // The shared default config carries no OpenVanilla keys: hook disabled.
+    let mut client = wnl_login(port).await;
+    let chats = drain_to_pong(&mut client).await;
+    assert!(
+        chats.iter().all(|body| !has_wnl_line(body)),
+        "hook disabled: no WNL lines, got {chats:?}"
+    );
+    // A pasted `.wnl` line is swallowed, never shouted ...
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    assert!(
+        collect_wnl_for(&mut client, Duration::from_millis(300))
+            .await
+            .is_empty()
+    );
+    // ... and the session still speaks afterwards.
+    send_say(&mut client, "still here").await;
+    assert_eq!(read_next_chat(&mut client).await, say_echo("still here"));
+}
+
+#[tokio::test]
+async fn wnl_enabled_greeted_handshake_and_silence() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    // Quests and achievements off (threat follows the master
+    // switch, so the greeting carries the S4 Threat,VG + S5
+    // Prices,LG + S6 Plates,VS + S8 Talents,RS,SP caps here).
+    // The `ac` probes below
+    // stay silent because the family is off — S7 proves the
+    // answering path in its own scripted session.
+    let mut silence_cfg = wnl_quest_test_config(false);
+    silence_cfg.openvanilla_achievements_enable = false;
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        silence_cfg,
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    // Exactly one greeting, first post-train packet: addon carrier to
+    // self (`CHAT_MSG_PARTY` + `LANG_ADDON`, own guid twice).
+    let guid = 7u64.to_le_bytes();
+    let mut expected = vec![0x01u8];
+    expected.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    expected.extend_from_slice(&guid);
+    expected.extend_from_slice(&guid);
+    let text = "WNL\tHI 1 Threat,VG,Prices,LG,Plates,VS,Talents,RS,SP,Loot,AL,Casting,CL";
+    expected.extend_from_slice(&(text.len() as u32 + 1).to_le_bytes());
+    expected.extend_from_slice(text.as_bytes());
+    expected.push(0);
+    expected.push(0);
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(body, expected);
+    // Ungreeted (pre-hi): nothing else WNL-tagged arrives — the drain to
+    // the pong carries only world packets, plus exactly the one HI.
+    let mut chats = vec![body];
+    chats.extend(drain_to_pong(&mut client).await);
+    let wnl: Vec<_> = chats.iter().filter(|body| has_wnl_line(body)).collect();
+    assert_eq!(wnl.len(), 1, "one HI, no pushes pre-hi: {chats:?}");
+    // Every `.wnl` probe stays silent: handshake, unknown, future-family
+    // probes (§4), the quest asks (family off here), the three second
+    // hellos (suites dark, gm gated), and the retired S1 selftest verb
+    // (now an unknown command).
+    for probe in [
+        ".wnl hi 1.1.0",
+        ".wnl frobnicate xyz",
+        ".wnl ac list",
+        ".wnl np",
+        ".wnl qz",
+        ".wnl qm",
+        ".wnl qundo Anything",
+        ".wnl tm hi",
+        ".wnl wf hi",
+        ".wnl gm hi",
+        ".wnl gm roster",
+        ".wnl selftest",
+    ] {
+        send_say(&mut client, probe).await;
+        assert!(
+            collect_wnl_for(&mut client, Duration::from_millis(300))
+                .await
+                .is_empty(),
+            "probe silent: {probe}"
+        );
+    }
+    // Normal speech still echoes: `.wnl` consumption broke nothing.
+    send_say(&mut client, "hello after hi").await;
+    assert_eq!(
+        read_next_chat(&mut client).await,
+        say_echo("hello after hi")
+    );
+}
+
+/// Message-chat body text, parsed the way the 1.12.1 client turns the
+/// packet into a Lua event (type, language, sender guids,
+/// length-prefixed message, chat tag).
+fn chat_text(body: &[u8]) -> String {
+    use mangos_protocol::buffer::PacketReader;
+    let mut reader = PacketReader::new(body);
+    let msg_type = reader.read_u8().expect("message type");
+    let _lang = reader.read_u32_le().expect("language");
+    let _sender = reader.read_u64_le().expect("sender guid");
+    if msg_type == 0x00 || msg_type == 0x01 || msg_type == 0x05 {
+        let _sender_again = reader.read_u64_le().expect("second sender guid");
+    }
+    let _len = reader.read_u32_le().expect("message length");
+    reader.read_cstring()
+}
+
+/// Collects message-chat texts for `wait`, ignoring other opcodes.
+async fn collect_chats_for(client: &mut Client, wait: Duration) -> Vec<String> {
+    use mangos_protocol::opcode_table::opcode_id;
+    use std::time::Instant;
+    let deadline = Instant::now() + wait;
+    let mut chats = Vec::new();
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return chats;
+        }
+        match client.read_short(deadline - now).await {
+            Some((op, body)) if op == opcode_id::SMSG_MESSAGECHAT => {
+                chats.push(chat_text(&body));
+            }
+            Some(_) => {}
+            None => return chats,
+        }
+    }
+}
+
+/// Client-side reassembly ported from `WenillaCore.lua` `HandlePayload`:
+/// the oracle for the chunked scripted proof below. Only lines with
+/// the `WNL\t<tag> ` prefix participate.
+fn client_reassemble_tag(texts: &[String], tag: &str) -> Option<String> {
+    use std::collections::HashMap;
+    let mut buffers: HashMap<String, (usize, Vec<Option<String>>)> = HashMap::new();
+    let mut delivered = None;
+    for text in texts {
+        if !text.starts_with(&format!("WNL\t{tag} ")) {
+            continue;
+        }
+        let line = text.strip_prefix("WNL\t").unwrap_or(text);
+        let Some(sp) = line.find(' ') else {
+            continue;
+        };
+        let (line_tag, rest) = (&line[..sp], &line[sp + 1..]);
+        // `^(%d+) (%d+)/(%d+) ?(.*)$` on `rest`.
+        let Some((seq, tail)) = rest.split_once(' ') else {
+            continue;
+        };
+        if seq.is_empty() || !seq.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Some(slash) = tail.find('/') else {
+            continue;
+        };
+        let (idx_str, after) = (&tail[..slash], &tail[slash + 1..]);
+        let (total_str, chunk_body) = match after.find(' ') {
+            Some(idx) => (&after[..idx], &after[idx + 1..]),
+            None => (after, ""),
+        };
+        let (Ok(idx), Ok(total)) = (idx_str.parse::<usize>(), total_str.parse::<usize>()) else {
+            continue;
+        };
+        if idx < 1 || idx > total || total > 64 || total <= 1 {
+            continue;
+        }
+        let key = format!("{}:{seq}", line_tag.to_ascii_uppercase());
+        let entry = buffers.entry(key).or_insert_with(|| {
+            let mut chunks = Vec::new();
+            chunks.resize(total + 1, None);
+            (total, chunks)
+        });
+        if entry.0 != total || entry.1[idx].is_some() {
+            continue;
+        }
+        entry.1[idx] = Some(chunk_body.to_string());
+        if entry.1[1..=entry.0].iter().all(Option::is_some) {
+            let mut full = String::new();
+            for chunk in entry.1.iter().skip(1).take(entry.0) {
+                full.push_str(chunk.as_ref().expect("present"));
+            }
+            delivered = Some(full);
+        }
+    }
+    delivered
+}
+
+/// WNL bodies for one tag out of flushed message-chat packets.
+fn wnl_tagged(chats: &[(u16, Vec<u8>)], tag: &str) -> Vec<String> {
+    use mangos_protocol::opcode_table::opcode_id;
+    let prefix = format!("WNL\t{tag}");
+    chats
+        .iter()
+        .filter(|(op, _)| *op == opcode_id::SMSG_MESSAGECHAT)
+        .map(|(_, body)| chat_text(body))
+        .filter(|text| text == &prefix || text.starts_with(&format!("{prefix} ")))
+        .collect()
+}
+
+/// Scripted two-quest chain (S3/JEF-214 acceptance): 1001 "Linen
+/// Charm" (collect 2 linen; giver 50, creature ender 51) unlocks
+/// 1002 "Boar Patrol" (kill 2x mob 100; giver 51, gameobject ender
+/// 200). Pins appear on accept, complete on objective progress,
+/// clear on turn-in/abandon; nothing arrives before HI; `qundo`
+/// stays silent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn wnl_quest_pins_chain_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_quest_world_stores(),
+        Arc::new(FakeCharQueries::new_quest()),
+        wnl_quest_test_config(true),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    // HI advertises the quest caps (plus S4 Threat,VG, S5 Prices,LG,
+    // S6 Plates,VS, S7 Achievements,AC, S8 Talents,RS,SP, S9
+    // Loot,AL, S10 Essentials,NP by the master switch).
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Quests,CP,Threat,VG,Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Essentials,NP,Casting,CL"
+    );
+
+    // No pins before HI: a client that never identifies gets the
+    // greeting and nothing else. Family asks themselves prove the
+    // suite (design §6 promotion), so silence is asserted on the
+    // silent session, not on the asks.
+    let mut chats = vec![body];
+    chats.extend(drain_to_pong(&mut client).await);
+    let wnl: Vec<String> = chats
+        .iter()
+        .filter(|body| has_wnl_line(body))
+        .map(|body| chat_text(body))
+        .collect();
+    assert_eq!(
+        wnl,
+        vec![
+            "WNL\tHI 1 Quests,CP,Threat,VG,Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Essentials,NP,Casting,CL"
+                .to_string()
+        ],
+        "greeting only, no pins pre-hi"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+
+    let npc = |entry: u32, low: u32| ObjectGuid::with_entry(HighGuid::UNIT, entry, low).raw();
+    let giver50 = npc(50, 7002);
+    let ender51 = npc(51, 7003);
+    let vendor66 = npc(66, 4242);
+    let quest_packet = |npc_raw: u64, quest: u32| {
+        let mut body = npc_raw.to_le_bytes().to_vec();
+        body.extend_from_slice(&quest.to_le_bytes());
+        body
+    };
+
+    // Only 1001 is available: 1002 hides behind its prequest.
+    send_say(&mut client, ".wnl qz").await;
+    let chats = flush_packets(&mut client).await;
+    let qz = wnl_tagged(&chats, "QZ");
+    assert_eq!(qz.len(), 1, "one QZ answer: {chats:?}");
+    let qz_body = qz[0].strip_prefix("WNL\tQZ ").expect("QZ body");
+    assert!(qz_body.starts_with("12;"), "zone-12 head: {qz_body}");
+    assert!(
+        qz_body.contains("1001,") && qz_body.contains("Linen Charm"),
+        "giver pin: {qz_body}"
+    );
+    assert!(qz_body.contains("Marshal McBride"), "giver name: {qz_body}");
+    assert!(!qz_body.contains("1002"), "prequest-gated: {qz_body}");
+
+    // Empty log: QM answers with the empty body (settles, no-op).
+    send_say(&mut client, ".wnl qm").await;
+    let chats = flush_packets(&mut client).await;
+    assert_eq!(wnl_tagged(&chats, "QM"), vec!["WNL\tQM".to_string()]);
+
+    // Accept 1001 (collect, 0/2): no positional pin yet, so the CP
+    // push is the empty body — and QM now carries the chain facts.
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST,
+            &quest_packet(giver50, 1001),
+        )
+        .await;
+    let chats = flush_packets(&mut client).await;
+    assert_eq!(wnl_tagged(&chats, "CP"), vec!["WNL\tCP".to_string()]);
+    send_say(&mut client, ".wnl qm").await;
+    let chats = flush_packets(&mut client).await;
+    let qm = wnl_tagged(&chats, "QM");
+    assert_eq!(qm.len(), 1);
+    assert!(
+        qm[0].contains("1001,1,2,150,") && qm[0].contains("Deputy Rainer"),
+        "chain facts + turn-in: {qm:?}",
+    );
+    assert!(qm[0].ends_with("Linen Charm"), "title rest: {qm:?}");
+
+    // Buy the 2 linen (40c each): objective completes map-side, the
+    // TURNIN pin pushes through the drain hook.
+    client
+        .send_packet(opcode_id::CMSG_LIST_INVENTORY, &vendor66.to_le_bytes())
+        .await;
+    let chats = flush_packets(&mut client).await;
+    assert!(
+        chats
+            .iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_LIST_INVENTORY),
+        "vendor list: {chats:?}",
+    );
+    for _ in 0..2 {
+        let mut buy = vendor66.to_le_bytes().to_vec();
+        buy.extend_from_slice(&2589u32.to_le_bytes());
+        buy.extend_from_slice(&[1, 1]);
+        client.send_packet(opcode_id::CMSG_BUY_ITEM, &buy).await;
+    }
+    let chats = flush_packets(&mut client).await;
+    assert!(
+        chats
+            .iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTUPDATE_COMPLETE),
+        "objective complete: {chats:?}",
+    );
+    let cp = wnl_tagged(&chats, "CP");
+    assert_eq!(cp.len(), 1, "one CP push: {chats:?}");
+    // CP carries pin + title only (the ender name lives in QM);
+    // the quest id and TURNIN kind identify the turn-in pin.
+    assert!(
+        cp[0].contains("1001,") && cp[0].contains("TURNIN") && cp[0].contains("Linen Charm"),
+        "turn-in pin: {cp:?}",
+    );
+
+    // Turn in 1001 to ender 51: reward clears the log, the CP push
+    // empties, and QZ unlocks 1002.
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_COMPLETE_QUEST,
+            &quest_packet(ender51, 1001),
+        )
+        .await;
+    let _ = flush_packets(&mut client).await;
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_REQUEST_REWARD,
+            &quest_packet(ender51, 1001),
+        )
+        .await;
+    let _ = flush_packets(&mut client).await;
+    let mut choose = quest_packet(ender51, 1001);
+    choose.extend_from_slice(&0u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_CHOOSE_REWARD, &choose)
+        .await;
+    let chats = flush_packets(&mut client).await;
+    assert!(
+        chats
+            .iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_COMPLETE),
+        "reward paid: {chats:?}",
+    );
+    assert_eq!(
+        wnl_tagged(&chats, "CP"),
+        vec!["WNL\tCP".to_string()],
+        "pins cleared: {chats:?}",
+    );
+    send_say(&mut client, ".wnl qz").await;
+    let chats = flush_packets(&mut client).await;
+    let qz = wnl_tagged(&chats, "QZ");
+    assert_eq!(qz.len(), 1);
+    assert!(
+        qz[0].contains("1002,") && qz[0].contains("Boar Patrol"),
+        "chain unlocked: {qz:?}",
+    );
+    assert!(!qz[0].contains("1001"), "rewarded quest hidden: {qz:?}");
+
+    // Accept 1002: the OBJ pin appears at the mob centroid with the
+    // creature suffix; QM carries the chain tail + board turn-in.
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST,
+            &quest_packet(ender51, 1002),
+        )
+        .await;
+    let chats = flush_packets(&mut client).await;
+    let cp = wnl_tagged(&chats, "CP");
+    assert_eq!(cp.len(), 1);
+    assert!(
+        cp[0].contains("1002,") && cp[0].contains("OBJ:m100") && cp[0].contains("Boar Patrol"),
+        "objective pin: {cp:?}",
+    );
+    send_say(&mut client, ".wnl qm").await;
+    let chats = flush_packets(&mut client).await;
+    let qm = wnl_tagged(&chats, "QM");
+    assert_eq!(qm.len(), 1);
+    assert!(
+        qm[0].contains("1002,2,2,") && qm[0].contains("Town Notice Board"),
+        "chain tail + board turn-in: {qm:?}",
+    );
+
+    // Abandon 1002 (log slot 0: 1001's slot was cleared on reward):
+    // pins clear. `qundo` stays silent (no snapshots in S3).
+    client
+        .send_packet(opcode_id::CMSG_QUESTLOG_REMOVE_QUEST, &[0])
+        .await;
+    let chats = flush_packets(&mut client).await;
+    assert_eq!(
+        wnl_tagged(&chats, "CP"),
+        vec!["WNL\tCP".to_string()],
+        "abandon clears: {chats:?}",
+    );
+    send_say(&mut client, ".wnl qundo Boar Patrol").await;
+    assert!(
+        collect_wnl_for(&mut client, Duration::from_millis(300))
+            .await
+            .is_empty(),
+        "qundo silent without snapshots"
+    );
+}
+
+/// Chunked-over-socket proof, moved from the retired S1 selftest to a
+/// real family push: 40 available quests make the QZ answer exceed
+/// one carrier line, and the client reassembly oracle recovers the
+/// logical body byte-identically.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_qz_chunked_push_reassembles() {
+    use mangos_world_data::quest_template::{QuestRelations, QuestTemplate, QuestTemplates};
+
+    let backend = FakeBackend::with_test_user();
+    let mut stores = fake_quest_world_stores();
+    let mut bulk = Vec::new();
+    for n in 0..40 {
+        bulk.push(QuestTemplate {
+            entry: 2000 + n,
+            title: format!("Bulk Quest {n}"),
+            method: 2,
+            min_level: 1,
+            quest_level: 5,
+            ..Default::default()
+        });
+    }
+    stores.quest_templates = QuestTemplates::from_entries(bulk);
+    stores.quest_relations = QuestRelations::from_maps_for_tests(
+        vec![(50, (2000..2040).collect())],
+        vec![],
+        vec![],
+        vec![],
+    );
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        stores,
+        Arc::new(FakeCharQueries::new_quest()),
+        wnl_quest_test_config(true),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(
+        op,
+        mangos_protocol::opcode_table::opcode_id::SMSG_MESSAGECHAT
+    );
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Quests,CP,Threat,VG,Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Essentials,NP,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    send_say(&mut client, ".wnl qz").await;
+    let texts = collect_chats_for(&mut client, Duration::from_secs(2)).await;
+    let qz: Vec<String> = texts
+        .iter()
+        .filter(|line| line.starts_with("WNL\tQZ "))
+        .cloned()
+        .collect();
+    assert!(qz.len() > 1, "answer arrived chunked: {texts:?}");
+    for line in &qz {
+        assert!(line.len() <= mangos_protocol::wnl::MAX_CARRIER_TEXT);
+    }
+    let full = client_reassemble_tag(&qz, "QZ").expect("reassembled QZ");
+    let mut records: Vec<&str> = full.split(';').collect();
+    assert_eq!(records.remove(0), "12", "zone head: {full}");
+    assert_eq!(records.len(), 40, "all bulk quests: {full}");
+    for n in 0..40 {
+        assert!(
+            records
+                .iter()
+                .any(|record| record.starts_with(&format!("{},", 2000 + n))),
+            "bulk quest {n}: {full}",
+        );
+    }
+}
+
+// --- WNL VG threat feed scripted sessions (S4 / JEF-215) ---------------
+//
+// Socket half of the acceptance (the real-threat half lives in
+// `mangos-map` `vg_tests`, driven through the damage pipeline):
+// * threat on: the greeting carries `Threat,VG`, and a greeted
+//   session with no combat receives zero VG lines across multiple
+//   500 ms cadences — pushes need combat, silence is the default;
+// * threat off: the greeting carries no threat caps and stays
+//   silent too.
+// Combat-driven VG bodies over the socket need scripted damage in
+// the loopback world; until that harness exists the map-level
+// session is the tracking proof (see `vg_tests`).
+
+/// WNL test config with the threat family explicitly toggled
+/// (quests off so the caps isolate the threat family).
+fn wnl_threat_test_config(threat: bool) -> ServerConfig {
+    let threat = if threat { "1" } else { "0" };
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        format!(
+            "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = 0\nOpenVanilla.Threat.Enable = {threat}\n"
+        )
+        .as_bytes(),
+    ))
+}
+
+/// VG-tagged lines out of flushed message-chat texts.
+fn wnl_vg_tagged(chats: &[Vec<u8>]) -> Vec<String> {
+    chats
+        .iter()
+        .filter(|body| has_wnl_line(body))
+        .map(|body| chat_text(body))
+        .filter(|text| text == "WNL\tVG" || text.starts_with("WNL\tVG "))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_threat_greets_and_stays_silent_without_combat() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        wnl_threat_test_config(true),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    // Threat caps advertised (plus S5 Prices,LG, S6 Plates,VS, S7
+    // Achievements,AC and S8 Talents,RS,SP, which follow the master
+    // switch here like threat does).
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Threat,VG,Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    // No combat on this map: several 500 ms cadences pass with zero
+    // VG lines — silence without combat, and (pre-hi, covered by the
+    // S1 drain above) silence without HI.
+    let texts = collect_chats_for(&mut client, Duration::from_secs(2)).await;
+    let vg: Vec<String> = texts
+        .iter()
+        .filter(|line| *line == "WNL\tVG" || line.starts_with("WNL\tVG "))
+        .cloned()
+        .collect();
+    assert!(vg.is_empty(), "no combat, no VG: {texts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_threat_off_greets_without_caps_and_stays_silent() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        wnl_threat_test_config(false),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    // Threat off: no Threat,VG caps (S5 Prices,LG and S6 Plates,VS
+    // still follow the master switch; the VG-silence assertions below
+    // are the point).
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    let chats = drain_to_pong(&mut client).await;
+    assert!(
+        wnl_vg_tagged(&chats).is_empty(),
+        "family off, no VG ever: {chats:?}"
+    );
+}
+
+// --- WNL LG price tooltip answers (S5 / JEF-216) -------------------
+//
+// Socket half of the acceptance (the grammar half lives in
+// `mangos-protocol` `wnl` unit tests, parsed through the
+// `Prices.lua` handler oracle):
+// * prices on: the greeting carries `Prices,LG`, and `.wnl lg` asks
+//   are answered from the live `item_template.SellPrice` — traded
+//   and vendor-only items alike answer vendor-only in S5
+//   (median 0, samples 0), unknown ids answer all zeros so the
+//   tooltip's `asked` set settles and the local fallback shows;
+// * prices off: the greeting carries no prices caps and every `lg`
+//   ask stays silent;
+// * malformed asks drop silently, normal speech still echoes.
+
+/// WNL test config with the prices family explicitly toggled
+/// (quests/threat off so the caps isolate the prices family).
+fn wnl_prices_test_config(prices: bool) -> ServerConfig {
+    let prices = if prices { "1" } else { "0" };
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        format!(
+            "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = 0\nOpenVanilla.Threat.Enable = 0\nOpenVanilla.Prices.Enable = {prices}\n"
+        )
+        .as_bytes(),
+    ))
+}
+
+/// Scripted tooltip round-trip (S5/JEF-216 acceptance): a traded and
+/// a vendor-only item both show vendor data with sample counts, the
+/// unknown item settles the tooltip, and the fallback is preserved
+/// (no other WNL line is emitted).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_lg_vendor_prices_round_trip() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        wnl_prices_test_config(true),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    // Prices caps advertised (plus S6 Plates,VS, which follows the
+    // master switch here; threat/quests are off).
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    // Vendor-only answers from the live `item_template.SellPrice`
+    // (`fake_world_stores`: linen 2589 -> 10c, sword 25 -> 50c);
+    // median/samples are 0 in S5 (vendor-first, decision 13.1).
+    for (ask, want) in [
+        ("2589", "WNL\tLG 2589,0,10,0"),
+        ("25", "WNL\tLG 25,0,50,0"),
+        // Unknown item: all zeros, still answered so the tooltip's
+        // `asked` set settles and the local fallback shows.
+        ("999999", "WNL\tLG 999999,0,0,0"),
+    ] {
+        send_say(&mut client, &format!(".wnl lg {ask}")).await;
+        let chats = flush_packets(&mut client).await;
+        assert_eq!(
+            wnl_tagged(&chats, "LG"),
+            vec![want.to_string()],
+            "ask {ask}: {chats:?}",
+        );
+    }
+    // Malformed asks drop silently (strict parse, design §10).
+    for probe in [".wnl lg 12abc", ".wnl lg", ".wnl lg 25,89"] {
+        send_say(&mut client, probe).await;
+        assert!(
+            collect_wnl_for(&mut client, Duration::from_millis(300))
+                .await
+                .is_empty(),
+            "probe silent: {probe}"
+        );
+    }
+    // Normal speech still echoes: `.wnl` consumption broke nothing.
+    send_say(&mut client, "hello after lg").await;
+    assert_eq!(
+        read_next_chat(&mut client).await,
+        say_echo("hello after lg")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_lg_off_greets_without_caps_and_stays_silent() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        wnl_prices_test_config(false),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    send_say(&mut client, ".wnl lg 2589").await;
+    assert!(
+        collect_wnl_for(&mut client, Duration::from_millis(300))
+            .await
+            .is_empty(),
+        "family off, no LG ever"
+    );
+}
+
+// --- WNL VS nameplate debuff timers scripted sessions (S6 / JEF-217) ---
+//
+// Socket half of the acceptance (the grammar + countdown halves live
+// in `mangos-protocol` `wnl` unit tests and `mangos-map` `vs_tests`,
+// driven through the real aura store):
+// * plates on: the greeting carries `Plates,VS`, and a greeted
+//   session with no aura changes receives zero VS lines across
+//   multiple 500 ms cadences — pushes need aura events, silence is
+//   the default, and plates without timers stay unchanged;
+// * plates off: the greeting carries no plates caps and stays
+//   silent too.
+// Combat-driven VS bodies over the socket need scripted aura applies
+// in the loopback world; until that harness exists the map-level
+// session is the tracking proof (see `vs_tests`).
+
+/// WNL test config with the plates family explicitly toggled
+/// (quests/threat/prices off so the caps isolate the plates family).
+fn wnl_plates_test_config(plates: bool) -> ServerConfig {
+    let plates = if plates { "1" } else { "0" };
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        format!(
+            "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = 0\nOpenVanilla.Threat.Enable = 0\nOpenVanilla.Prices.Enable = 0\nOpenVanilla.Plates.Enable = {plates}\n"
+        )
+        .as_bytes(),
+    ))
+}
+
+/// VS-tagged lines out of flushed message-chat bodies.
+fn wnl_vs_tagged(chats: &[Vec<u8>]) -> Vec<String> {
+    chats
+        .iter()
+        .filter(|body| has_wnl_line(body))
+        .map(|body| chat_text(body))
+        .filter(|text| *text == "WNL\tVS" || text.starts_with("WNL\tVS "))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_plates_greets_and_stays_silent_without_auras() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        wnl_plates_test_config(true),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    // Plates caps advertised, nothing else.
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    // No aura changes on this map: several 500 ms cadences (dirty
+    // drain + heartbeat) pass with zero VS lines — silence without
+    // aura events, and (pre-hi, covered by the S1 drain above)
+    // silence without HI.
+    let texts = collect_chats_for(&mut client, Duration::from_secs(2)).await;
+    let vs: Vec<String> = texts
+        .iter()
+        .filter(|line| *line == "WNL\tVS" || line.starts_with("WNL\tVS "))
+        .cloned()
+        .collect();
+    assert!(vs.is_empty(), "no aura events, no VS: {texts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_plates_off_greets_without_caps_and_stays_silent() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        wnl_plates_test_config(false),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    // Plates off: only the achievements caps remain (S7 on by the
+    // master switch; every earlier family is off here).
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Achievements,AC,Talents,RS,SP,Loot,AL,Casting,CL"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    let chats = drain_to_pong(&mut client).await;
+    assert!(
+        wnl_vs_tagged(&chats).is_empty(),
+        "family off, no VS ever: {chats:?}"
+    );
+}
+
+/// AC-tagged kind bodies out of flushed packets: `(kind letter, rest)`.
+/// Every server `AC` line carries its kind first (`L…`, `E…`, …), so
+/// one-line bodies parse directly (the scripted sets stay far under
+/// the chunking budget).
+fn ac_bodies(chats: &[(u16, Vec<u8>)]) -> Vec<(char, String)> {
+    use mangos_protocol::opcode_table::opcode_id;
+    chats
+        .iter()
+        .filter(|(op, _)| *op == opcode_id::SMSG_MESSAGECHAT)
+        .map(|(_, body)| chat_text(body))
+        .filter(|text| text.starts_with("WNL\tAC "))
+        .filter_map(|text| {
+            let rest = text.strip_prefix("WNL\tAC ")?;
+            Some((rest.chars().next()?, rest[1..].to_string()))
+        })
+        .collect()
+}
+
+/// Scripted deeds (S7/JEF-218 acceptance): at level 59 with 49
+/// rewarded quests and 99,900c, one quest turn-in dings 60 (`E` 6 +
+/// realm-firsts 1000/1001), completes the 50th quest (`E` 100) and
+/// 20th Elwynn quest (`E` 111), and crosses 10 gold (`E` 12);
+/// progress pushes carry the in-flight bars; a relog shows the same
+/// earned set with the original timestamps (persistence across
+/// sessions); `ac inspect` shows server truth for the online
+/// character, an offline one, and a miss; ungreeted sessions get
+/// nothing (silent clients keep catalogue plus cache only).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn wnl_ac_deeds_earn_persist_and_compare() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let queries = Arc::new(FakeCharQueries::new_ac());
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_ac_world_stores(),
+        Arc::clone(&queries),
+        wnl_ac_test_config(),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Quests,CP,Threat,VG,Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Essentials,NP,Casting,CL"
+    );
+    // Pre-hi: the greeting is the only WNL line (silent client).
+    let mut chats = vec![body];
+    chats.extend(drain_to_pong(&mut client).await);
+    let ac_pre: Vec<String> = chats
+        .iter()
+        .filter(|body| has_wnl_line(body))
+        .map(|body| chat_text(body))
+        .filter(|text| text.starts_with("WNL\tAC"))
+        .collect();
+    assert!(ac_pre.is_empty(), "no AC pushes pre-hi: {chats:?}");
+
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    send_say(&mut client, ".wnl ac list").await;
+    let chats = flush_packets(&mut client).await;
+    let ac = ac_bodies(&chats);
+    // Backfill: levels 10–50 earned dateless; nothing else yet, and
+    // no realm-firsts claimed (backfilled history never claims).
+    let lists: Vec<&str> = ac
+        .iter()
+        .filter(|(kind, _)| *kind == 'L')
+        .map(|(_, rest)| rest.as_str())
+        .collect();
+    assert_eq!(lists, vec!["1,0;2,0;3,0;4,0;5,0"], "backfill L: {ac:?}");
+    let firsts: Vec<&str> = ac
+        .iter()
+        .filter(|(kind, _)| *kind == 'R')
+        .map(|(_, rest)| rest.as_str())
+        .collect();
+    assert_eq!(firsts, vec![""], "empty R snapshot: {ac:?}");
+
+    let npc = |entry: u32, low: u32| ObjectGuid::with_entry(HighGuid::UNIT, entry, low).raw();
+    let giver50 = npc(50, 7002);
+    let ender51 = npc(51, 7003);
+    let vendor66 = npc(66, 4242);
+    let quest_packet = |npc_raw: u64, quest: u32| {
+        let mut body = npc_raw.to_le_bytes().to_vec();
+        body.extend_from_slice(&quest.to_le_bytes());
+        body
+    };
+    // Accept 1001 and buy the 2 linen: the objective completes and
+    // the first progress batch (49/50 quests) pushes.
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST,
+            &quest_packet(giver50, 1001),
+        )
+        .await;
+    let _ = flush_packets(&mut client).await;
+    client
+        .send_packet(opcode_id::CMSG_LIST_INVENTORY, &vendor66.to_le_bytes())
+        .await;
+    let _ = flush_packets(&mut client).await;
+    for _ in 0..2 {
+        let mut buy = vendor66.to_le_bytes().to_vec();
+        buy.extend_from_slice(&2589u32.to_le_bytes());
+        buy.extend_from_slice(&[1, 1]);
+        client.send_packet(opcode_id::CMSG_BUY_ITEM, &buy).await;
+    }
+    // Objective completion moves no achievement counter (the bars
+    // were already persisted at list time): no earn, first, or
+    // progress lines — the server never fakes movement.
+    let chats = flush_packets(&mut client).await;
+    let ac = ac_bodies(&chats);
+    assert!(
+        ac.iter()
+            .all(|(kind, _)| *kind != 'E' && *kind != 'F' && *kind != 'P'),
+        "objective completion is achievement-quiet: {ac:?}"
+    );
+
+    // Turn in 1001: the deeds earn live with real timestamps.
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_COMPLETE_QUEST,
+            &quest_packet(ender51, 1001),
+        )
+        .await;
+    let _ = flush_packets(&mut client).await;
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_REQUEST_REWARD,
+            &quest_packet(ender51, 1001),
+        )
+        .await;
+    let _ = flush_packets(&mut client).await;
+    let mut choose = quest_packet(ender51, 1001);
+    choose.extend_from_slice(&0u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_CHOOSE_REWARD, &choose)
+        .await;
+    let chats = flush_packets(&mut client).await;
+    let ac = ac_bodies(&chats);
+    // Exactly the four deed earns, all stamped (never 0 live).
+    let mut earned: Vec<(u32, u32)> = Vec::new();
+    for (_, rest) in ac.iter().filter(|(kind, _)| *kind == 'E') {
+        for record in rest.split(';') {
+            let mut fields = record.split(',');
+            let (Some(id), Some(at)) = (
+                fields.next().and_then(|f| f.parse::<u32>().ok()),
+                fields.next().and_then(|f| f.parse::<u32>().ok()),
+            ) else {
+                panic!("malformed E record: {record}");
+            };
+            earned.push((id, at));
+        }
+    }
+    earned.sort_unstable();
+    assert_eq!(
+        earned.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        vec![6, 12, 100, 111],
+        "deed earns: {earned:?}"
+    );
+    assert!(
+        earned.iter().all(|(_, at)| *at > 0),
+        "live earns are stamped: {earned:?}"
+    );
+    let earn_at: HashMap<u32, u32> = earned.into_iter().collect();
+    // Realm-firsts: the open and warrior level-60 feats.
+    let mut claimed: Vec<(u32, String, u32)> = Vec::new();
+    for (_, rest) in ac.iter().filter(|(kind, _)| *kind == 'F') {
+        for record in rest.split(';') {
+            let mut fields = record.split(',');
+            let (Some(id), Some(name), Some(at)) = (
+                fields.next().and_then(|f| f.parse::<u32>().ok()),
+                fields.next().map(str::to_string),
+                fields.next().and_then(|f| f.parse::<u32>().ok()),
+            ) else {
+                panic!("malformed F record: {record}");
+            };
+            claimed.push((id, name, at));
+        }
+    }
+    claimed.sort_unstable();
+    assert_eq!(
+        claimed,
+        vec![
+            (1000, "Enumtest".to_string(), earn_at[&6]),
+            (1001, "Enumtest".to_string(), earn_at[&6]),
+        ],
+        "realm-first claims: {claimed:?}"
+    );
+    // Final progress batch: crossed bars gone, in-flight bars moved.
+    let progress: Vec<String> = ac
+        .iter()
+        .filter(|(kind, _)| *kind == 'P')
+        .map(|(_, rest)| rest.clone())
+        .collect();
+    assert!(
+        progress.iter().any(|body| body.contains("101,50,100")),
+        "moved quests bar: {progress:?}"
+    );
+    assert!(
+        progress.iter().any(|body| body.contains("13,10,100")),
+        "moved gold bar: {progress:?}"
+    );
+    assert!(
+        !progress.iter().any(|body| body.contains("100,")),
+        "earned bars are gone: {progress:?}"
+    );
+
+    // Relog: same character, new session. The earned set persists
+    // with its original timestamps, and so does the first snapshot.
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut client = wnl_login(port).await;
+    let (op, _) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    send_say(&mut client, ".wnl ac list").await;
+    let chats = flush_packets(&mut client).await;
+    let ac = ac_bodies(&chats);
+    let lists: Vec<&str> = ac
+        .iter()
+        .filter(|(kind, _)| *kind == 'L')
+        .map(|(_, rest)| rest.as_str())
+        .collect();
+    assert_eq!(lists.len(), 1, "one L: {ac:?}");
+    let mut relog: Vec<(u32, u32)> = Vec::new();
+    for record in lists[0].split(';') {
+        let mut fields = record.split(',');
+        relog.push((
+            fields
+                .next()
+                .and_then(|f| f.parse::<u32>().ok())
+                .expect("id"),
+            fields
+                .next()
+                .and_then(|f| f.parse::<u32>().ok())
+                .expect("at"),
+        ));
+    }
+    relog.sort_unstable();
+    let mut expected: Vec<(u32, u32)> = vec![(1, 0), (2, 0), (3, 0), (4, 0), (5, 0)];
+    for (id, at) in [
+        (6, earn_at[&6]),
+        (12, earn_at[&12]),
+        (100, earn_at[&100]),
+        (111, earn_at[&111]),
+    ] {
+        expected.push((id, at));
+    }
+    expected.sort_unstable();
+    assert_eq!(relog, expected, "persisted earned set");
+    let firsts: Vec<&str> = ac
+        .iter()
+        .filter(|(kind, _)| *kind == 'R')
+        .map(|(_, rest)| rest.as_str())
+        .collect();
+    assert_eq!(firsts.len(), 1, "one R: {ac:?}");
+    let r_at = earn_at[&6].to_string();
+    assert_eq!(
+        firsts[0],
+        format!("1000,Enumtest,{r_at};1001,Enumtest,{r_at}"),
+        "persisted firsts"
+    );
+
+    // Compare views read server truth: the online character
+    // (case-insensitive), an offline one, and a miss.
+    send_say(&mut client, ".wnl ac inspect enumtest").await;
+    let chats = flush_packets(&mut client).await;
+    let insp: Vec<String> = ac_bodies(&chats)
+        .into_iter()
+        .filter(|(kind, _)| *kind == 'I')
+        .map(|(_, rest)| rest)
+        .collect();
+    assert_eq!(insp.len(), 1, "one I: {insp:?}");
+    let (head, records) = insp[0].split_once(';').expect("I records");
+    assert_eq!(head, "Enumtest,WARRIOR,105", "server points: {head}");
+    let mut got: Vec<(u32, u32)> = Vec::new();
+    for record in records.split(';') {
+        let mut fields = record.split(',');
+        got.push((
+            fields
+                .next()
+                .and_then(|f| f.parse::<u32>().ok())
+                .expect("id"),
+            fields
+                .next()
+                .and_then(|f| f.parse::<u32>().ok())
+                .expect("at"),
+        ));
+    }
+    got.sort_unstable();
+    assert_eq!(got, expected, "compare shows server truth");
+    // The per-session inspect throttle (2 s) must expire between asks.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    send_say(&mut client, ".wnl ac inspect Offlinefriend").await;
+    let chats = flush_packets(&mut client).await;
+    let insp: Vec<String> = ac_bodies(&chats)
+        .into_iter()
+        .filter(|(kind, _)| *kind == 'I')
+        .map(|(_, rest)| rest)
+        .collect();
+    assert_eq!(
+        insp,
+        vec!["Offlinefriend,PRIEST,20;1,111;2,222".to_string()],
+        "offline compare: {insp:?}"
+    );
+    // Rate limit: the back-to-back re-ask stays silent.
+    send_say(&mut client, ".wnl ac inspect Offlinefriend").await;
+    let chats = flush_packets(&mut client).await;
+    assert!(
+        ac_bodies(&chats).iter().all(|(kind, _)| *kind != 'I'),
+        "inspect rate-limited"
+    );
+    send_say(&mut client, ".wnl ac inspect Nobody").await;
+    // The throttle (2 s) must expire before the miss ask is answered.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    send_say(&mut client, ".wnl ac inspect Nobody").await;
+    let chats = flush_packets(&mut client).await;
+    let insp: Vec<String> = ac_bodies(&chats)
+        .into_iter()
+        .filter(|(kind, _)| *kind == 'I')
+        .map(|(_, rest)| rest)
+        .collect();
+    assert_eq!(insp, vec!["Nobody,-".to_string()], "miss line: {insp:?}");
+}
+
+/// AC seam round-trip through the fake: earns persist idempotently,
+/// progress upserts and deletes, first-writer-wins claims hold.
+#[test]
+fn wnl_ac_fake_store_round_trip() {
+    let queries = FakeCharQueries::new_ac();
+    // Earns persist with their timestamps; re-records keep the first.
+    queries.ac_record_earn(7, 6, 111).expect("record");
+    queries.ac_record_earn(7, 6, 222).expect("re-record");
+    let (earned, _) = queries.ac_load(7).expect("load");
+    assert_eq!(earned, vec![(6, 111)]);
+    // Progress upserts, then deletes on earn.
+    queries.ac_save_progress(7, 0, 101, 49, 100).expect("save");
+    queries
+        .ac_save_progress(7, 0, 101, 50, 100)
+        .expect("resave");
+    let (_, progress) = queries.ac_load(7).expect("load");
+    assert_eq!(progress, vec![(0, 101, 50, 100)]);
+    queries.ac_delete_progress(7, 0, 101).expect("delete");
+    let (_, progress) = queries.ac_load(7).expect("load");
+    assert!(progress.is_empty());
+    // Claims: the first writer wins, the loser reads back.
+    let winner = queries
+        .ac_claim_first(1000, 7, "Enumtest", 111)
+        .expect("claim");
+    assert_eq!(winner, (7, "Enumtest".to_string(), 111));
+    let winner = queries
+        .ac_claim_first(1000, 9, "Offlinefriend", 222)
+        .expect("re-claim");
+    assert_eq!(winner, (7, "Enumtest".to_string(), 111));
+    let firsts = queries.ac_load_firsts().expect("firsts");
+    assert_eq!(firsts, vec![(1000, 7, "Enumtest".to_string(), 111)]);
+    // Inspect resolves the seeded offline character and misses.
+    let found = queries.ac_inspect("offlinefriend").expect("inspect");
+    assert_eq!(
+        found,
+        Some((9, "Offlinefriend".to_string(), 5, vec![(1, 111), (2, 222)]))
+    );
+    assert_eq!(queries.ac_inspect("Nobody").expect("miss"), None);
+    // Character deletion drops the per-character rows.
+    queries
+        .delete_character(
+            7,
+            &mangos_db::characters::DeletePlan {
+                method: 0,
+                account_id: 42,
+                mail_delivery_delay_secs: 0,
+                now: 0,
+            },
+        )
+        .expect("delete");
+    let (earned, progress) = queries.ac_load(7).expect("load");
+    assert!(earned.is_empty() && progress.is_empty());
+}
+
+// --- WNL RS/SP dual specs scripted session (S8 / JEF-219) ------------------
+//
+// Socket half of the acceptance (the grammar half lives in
+// `mangos-protocol` `wnl` unit tests, the snapshot/apply half in
+// `mangos-map` `talent_spec_tests`, both against the real talent
+// code paths):
+// * talents on: the greeting carries `Talents,RS,SP`, and a greeted
+//   session round-trips free reset plus both specs — `specs`
+//   initializes slot 1 from live talents, `respec` clears for free
+//   (`RS ok`, slot re-saved empty), a repeat within 5 s answers
+//   `RS err,cooldown`, `specname` renames with separator hygiene,
+//   `spec 2` stores the live build and switches, `specs` reads the
+//   persisted state back, and a bad slot re-sends the unchanged
+//   `SP` plus a plain system-chat refusal;
+// * talents off: the greeting carries no talent caps and every
+//   talent ask stays silent (planner-only fallback preserved).
+
+/// WNL test config with only the talents family on (dual-spec
+/// slice in isolation).
+fn wnl_talents_test_config() -> ServerConfig {
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = 0\nOpenVanilla.Threat.Enable = 0\nOpenVanilla.Prices.Enable = 0\nOpenVanilla.Plates.Enable = 0\nOpenVanilla.Achievements.Enable = 0\n"
+            .as_bytes(),
+    ))
+}
+
+/// WNL test config with the talents family off.
+fn wnl_talents_off_test_config() -> ServerConfig {
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = 0\nOpenVanilla.Threat.Enable = 0\nOpenVanilla.Prices.Enable = 0\nOpenVanilla.Plates.Enable = 0\nOpenVanilla.Achievements.Enable = 0\nOpenVanilla.Talents.Enable = 0\n"
+            .as_bytes(),
+    ))
+}
+
+/// The store side of this slice's scripted session is the shared
+/// `fake_talent_world_stores` trainer fixture (warrior tab 1,
+/// talent 500, rank spell 9101); `FakeCharQueries::spec_load`
+/// seeds the matching known spell row.
+fn spec_chat_texts(chats: &[(u16, Vec<u8>)]) -> Vec<String> {
+    use mangos_protocol::opcode_table::opcode_id;
+    chats
+        .iter()
+        .filter(|(op, _)| *op == opcode_id::SMSG_MESSAGECHAT)
+        .map(|(_, body)| chat_text(body))
+        .collect()
+}
+
+fn wnl_bodies(texts: &[String], tag: &str) -> Vec<String> {
+    texts
+        .iter()
+        .filter(|line| {
+            line.as_str() == format!("WNL\t{tag}") || line.starts_with(&format!("WNL\t{tag} "))
+        })
+        .map(|line| {
+            line.strip_prefix("WNL\t")
+                .unwrap_or(line)
+                .strip_prefix(tag)
+                .unwrap_or(line)
+                .trim_start()
+                .to_string()
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_talents_free_reset_and_dual_specs_round_trip() {
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    // Enumtest knows talent rank spell 9101: one spent point, so the
+    // scripted free reset clears a real point through the real
+    // recount (see `FakeCharQueries::spec_load`).
+    let queries = Arc::new(FakeCharQueries::new_spec());
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_talent_world_stores(),
+        Arc::clone(&queries),
+        wnl_talents_test_config(),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    // Talents caps advertised, nothing else.
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Talents,RS,SP,Loot,AL,Casting,CL"
+    );
+    // Pre-hi: the greeting is the only WNL line (silent client).
+    let mut chats = vec![body];
+    chats.extend(drain_to_pong(&mut client).await);
+    let pre: Vec<&Vec<u8>> = chats.iter().filter(|body| has_wnl_line(body)).collect();
+    assert_eq!(pre.len(), 1, "one HI, no pushes pre-hi: {chats:?}");
+
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    send_say(&mut client, ".wnl specs").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    // First ask initializes slot 1 from the live talents (the known
+    // 9101 = one spent point) and slot 2 empty.
+    assert_eq!(wnl_bodies(&texts, "SP"), vec!["1,2,0;;"]);
+    assert!(
+        texts.iter().all(|line| !line.starts_with("WNL\tRS")),
+        "no RS before a reset: {texts:?}"
+    );
+    let slots = queries.spec_load(7).expect("slots");
+    assert_eq!(
+        slots,
+        vec![
+            (1, String::new(), "v1:500:0".to_string()),
+            (2, String::new(), String::new()),
+        ],
+        "slot 1 initialized from live, slot 2 empty"
+    );
+    assert_eq!(queries.spec_load_active(7).expect("active"), Some(1));
+
+    // Free reset: clears the real spent point, costs nothing, and
+    // re-saves the active slot from the emptied live talents.
+    send_say(&mut client, ".wnl respec").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    assert_eq!(wnl_bodies(&texts, "RS"), vec!["ok"]);
+    assert_eq!(
+        queries.spec_load(7).expect("slots"),
+        vec![
+            (1, String::new(), String::new()),
+            (2, String::new(), String::new()),
+        ],
+        "reset re-saved the active slot empty"
+    );
+    // An immediate repeat trips the 5 s anti-spam, not a real
+    // cooldown: the second answer is `err,cooldown`.
+    send_say(&mut client, ".wnl respec").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    assert_eq!(wnl_bodies(&texts, "RS"), vec!["err,cooldown"]);
+
+    // Rename with separator hygiene: `;`, `|`, `,` never survive.
+    send_say(&mut client, ".wnl specname 1 Raid").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    assert_eq!(wnl_bodies(&texts, "SP"), vec!["1,2,0;Raid;"]);
+    send_say(&mut client, ".wnl specname 2 A;B|C,D").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    assert_eq!(wnl_bodies(&texts, "SP"), vec!["1,2,0;Raid;A B C D"]);
+
+    // Switch to slot 2: the live (empty) build stores into slot 1,
+    // slot 2 applies, and the reply ends the client's switching
+    // state with the new active slot.
+    send_say(&mut client, ".wnl spec 2").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    assert_eq!(wnl_bodies(&texts, "SP"), vec!["2,2,0;Raid;A B C D"]);
+    assert_eq!(queries.spec_load_active(7).expect("active"), Some(2));
+    // A second `specs` reads the persisted state back (store →
+    // reply round trip, same path a relog takes).
+    send_say(&mut client, ".wnl specs").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    assert_eq!(wnl_bodies(&texts, "SP"), vec!["2,2,0;Raid;A B C D"]);
+
+    // Bad slot: the unchanged `SP` plus a plain system-chat line
+    // (never an invented `SP` error form), and no live change.
+    send_say(&mut client, ".wnl spec 9").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    assert_eq!(wnl_bodies(&texts, "SP"), vec!["2,2,0;Raid;A B C D"]);
+    assert!(
+        texts
+            .iter()
+            .any(|line| line == "Couldn't switch specs: there are only two specs (1 and 2)."),
+        "plain-chat refusal, no WNL grammar: {texts:?}"
+    );
+    assert_eq!(queries.spec_load_active(7).expect("active"), Some(2));
+    // Switching to the already-active slot is a no-op `SP` with no
+    // refusal line.
+    send_say(&mut client, ".wnl spec 2").await;
+    let texts = spec_chat_texts(&flush_packets(&mut client).await);
+    assert_eq!(wnl_bodies(&texts, "SP"), vec!["2,2,0;Raid;A B C D"]);
+    assert!(
+        texts.iter().all(|line| !line.starts_with("Couldn't")),
+        "noop switch stays quiet: {texts:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_talents_off_greets_without_caps_and_stays_silent() {
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let queries = Arc::new(FakeCharQueries::new_spec());
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_talent_world_stores(),
+        Arc::clone(&queries),
+        wnl_talents_off_test_config(),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    // Talents off: no talent caps (loot stays on under the master
+    // switch, so the greeting carries Loot,AL -- S9).
+    assert_eq!(chat_text(&body), "WNL\tHI 1 Loot,AL,Casting,CL");
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    // Every talent ask stays silent: planner-only fallback preserved.
+    for probe in [
+        ".wnl specs",
+        ".wnl respec",
+        ".wnl spec 1",
+        ".wnl specname 1 Raid",
+    ] {
+        send_say(&mut client, probe).await;
+        assert!(
+            collect_wnl_for(&mut client, Duration::from_millis(300))
+                .await
+                .is_empty(),
+            "family off, probe silent: {probe}"
+        );
+    }
+}
+
+/// Scripted NP ask (S10/JEF-221 acceptance): `.wnl np` answers one
+/// `NP` body for the asking player's zone with every service role
+/// resolving to the right NPCs and coords — repairer, vendor (with
+/// sub), flight master, neutral innkeeper, trainer (via template
+/// spells), banker, and a combined repairer-vendor at two distinct
+/// spots. The Horde-only vendor stays hidden from this Alliance
+/// asker; flag-only vendor/trainer rows, the spawn-less banker, and
+/// the gossip box pin nothing. Pre-hi the greeting is the only WNL
+/// line (silent client); a repeat ask returns the cached body.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_np_services_round_trip() {
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::wnl as codec;
+    use mangos_world_data::world_map_area::WorldMapAreas;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_np_world_stores(),
+        Arc::new(FakeCharQueries::new_quest()),
+        wnl_quest_test_config(true),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(
+        chat_text(&body),
+        "WNL\tHI 1 Quests,CP,Threat,VG,Prices,LG,Plates,VS,Achievements,AC,Talents,RS,SP,Loot,AL,Essentials,NP,Casting,CL"
+    );
+
+    // Pre-hi: the greeting is the only WNL line (silent client).
+    let mut chats = vec![body];
+    chats.extend(drain_to_pong(&mut client).await);
+    assert_eq!(
+        chats.iter().filter(|body| has_wnl_line(body)).count(),
+        1,
+        "greeting only, no NP pre-hi"
+    );
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+
+    // One NP answer for zone 12; coords come from the same DBC
+    // conversion the client inverts, so format them in-test. The
+    // 8-record body exceeds one carrier line, so the transport
+    // chunks it (design §3.3): reassemble the parts client-side.
+    send_say(&mut client, ".wnl np").await;
+    let chats = flush_packets(&mut client).await;
+    let np = wnl_tagged(&chats, "NP");
+    assert!(!np.is_empty(), "NP answer arrived: {chats:?}");
+    let body = reassemble_np(&np);
+    let areas =
+        WorldMapAreas::from_entries_for_tests([(12, 0, -2000.0, 2000.0, -10000.0, -6000.0)]);
+    let coord = |x: f32, y: f32| {
+        let (zx, zy) = areas.world_to_zone(12, x, y).expect("zone");
+        format!("{},{}", codec::fmt_coord(zx), codec::fmt_coord(zy))
+    };
+    for record in [
+        format!("201,{},R,Repairbot", coord(-8940.0, -120.0)),
+        format!("202,{},V,Bread Vendor,Food & Drink", coord(-8948.0, -131.0)),
+        format!("203,{},F,Gryphon Master", coord(-8945.0, -130.0)),
+        format!("204,{},I,Innkeeper Lina", coord(-8955.0, -140.0)),
+        format!("205,{},T,Class Trainer", coord(-8942.0, -125.0)),
+        format!("206,{},B,Banker", coord(-8944.0, -128.0)),
+        format!("207,{},RV,Smith Vendor,Weaponsmith", coord(-8950.0, -135.0)),
+        format!("207,{},RV,Smith Vendor,Weaponsmith", coord(-8960.0, -150.0)),
+    ] {
+        assert!(
+            body.contains(&record),
+            "missing NP record {record}: {body:?}"
+        );
+    }
+    // Faction gate: the Horde-only vendor is hidden from this
+    // Alliance asker.
+    assert!(!body.contains("Horde Trader"), "hostile gated: {body:?}");
+    assert!(!body.contains("210,"), "hostile gated: {body:?}");
+    // Flag-only rows, the spawn-less banker, and the gossip box pin
+    // nothing.
+    for missing in ["Empty Shelves", "Mute Trainer", "Nowhere Banker", "Talker"] {
+        assert!(
+            !body.contains(missing),
+            "role-less gated: {missing:?}: {body:?}"
+        );
+    }
+
+    // A repeat ask returns the cached body byte-identically (the
+    // chunk sequence number advances, so compare reassembled).
+    send_say(&mut client, ".wnl np").await;
+    let chats = flush_packets(&mut client).await;
+    assert_eq!(
+        reassemble_np(&wnl_tagged(&chats, "NP")),
+        body,
+        "cached repeat"
+    );
+}
+
+/// CL fixture (S11/JEF-222): the GO-trap base (environmental
+/// trap 9204 hits the login point every ~4 s — the scripted
+/// pushback source) plus two critter-safe timed nukes the hunter
+/// knows: 9220 (12 s, iconed) and 9221 (1 s, icon-less).
+fn fake_cl_world_stores() -> mangos_map::WorldStores {
+    use mangos_spells::entry::{CastTimeEntry, SpellEffectData, SpellEntry};
+    use mangos_world_data::spell_icons::SpellIcons;
+    let mut stores = fake_go_world_stores();
+    let nuke = |id: u32, name: &str, cast_idx: u32, icon: u32| SpellEntry {
+        id,
+        name: name.to_string(),
+        casting_time_index: cast_idx,
+        range_index: 9001,
+        spell_icon_id: icon,
+        interrupt_flags: 0x02, // DAMAGE_PUSHBACK
+        effects: [
+            SpellEffectData {
+                effect: 10, // HEAL
+                base_points: 1,
+                die_sides: 1,
+                base_dice: 1,
+                implicit_target_a: 1, // UNIT_CASTER
+                ..Default::default()
+            },
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ],
+        ..Default::default()
+    };
+    stores
+        .spells
+        .spells
+        .insert(9220, nuke(9220, "Longcast", 9002, 9301));
+    stores
+        .spells
+        .spells
+        .insert(9221, nuke(9221, "Shortcast", 9003, 0));
+    stores.spells.tables.cast_times.insert(
+        9002,
+        CastTimeEntry {
+            cast_time: 12_000,
+            cast_time_per_level: 0,
+            min_cast_time: 12_000,
+        },
+    );
+    stores.spells.tables.cast_times.insert(
+        9003,
+        CastTimeEntry {
+            cast_time: 1_000,
+            cast_time_per_level: 0,
+            min_cast_time: 1_000,
+        },
+    );
+    stores.spell_icons = SpellIcons::from_entries_for_tests([(
+        9301,
+        "Interface\\Icons\\Spell_Fire_Fireball02".to_string(),
+    )]);
+    stores
+}
+
+fn wnl_cl_test_config(casting: bool) -> ServerConfig {
+    let casting = if casting { "1" } else { "0" };
+    ServerConfig::from_config(&mangos_config::Config::parse(
+        format!(
+            "RealmID = 1\nWorldServerPort = 0\nOpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = 0\nOpenVanilla.Threat.Enable = 0\nOpenVanilla.Prices.Enable = 0\nOpenVanilla.Plates.Enable = 0\nOpenVanilla.Achievements.Enable = 0\nOpenVanilla.Talents.Enable = 0\nOpenVanilla.Loot.Enable = 0\nOpenVanilla.Casting.Enable = {casting}\n"
+        )
+        .as_bytes(),
+    ))
+}
+
+/// CL-tagged lines out of flushed message-chat texts.
+fn wnl_cl_tagged(chats: &[(u16, Vec<u8>)]) -> Vec<String> {
+    wnl_tagged(chats, "CL")
+}
+
+/// Scripted cast-bar session (S11/JEF-222 acceptance): a real
+/// player cast through `CMSG_CAST_SPELL` opens a `target` bar
+/// (self selected) with the full duration; the environmental
+/// trap's periodic damage pushes it back (a `SMSG_SPELL_DELAYED`
+/// beside a re-sent start with a smaller `durMs` — the duration
+/// change); `CMSG_CANCEL_CAST` interrupts it (`stop,…,1`); a
+/// short cast finishes it (`stop,…,0`). Pre-hi the same real
+/// casts stay silent (silent clients keep the swing timer only).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn wnl_cl_cast_bars_track_real_casts() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::wnl as codec;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_cl_world_stores(),
+        Arc::new(FakeCharQueries::new_hunter()),
+        wnl_cl_test_config(true),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(chat_text(&body), "WNL\tHI 1 Casting,CL");
+
+    let self_guid = ObjectGuid::new(HighGuid::PLAYER, 7).raw();
+    // Self casts (mask 0): the heal never touches the trap-side
+    // critter, so the scripted casts cannot fizzle on a corpse.
+    let cast_self = |spell: u32| {
+        let mut cast_body = spell.to_le_bytes().to_vec();
+        cast_body.extend_from_slice(&0u16.to_le_bytes());
+        cast_body
+    };
+
+    // Pre-hi: a real 1 s cast executes (stock `SPELL_START` + `GO`
+    // arrive) with zero CL lines — silent clients keep the swing
+    // timer only.
+    client
+        .send_packet(opcode_id::CMSG_CAST_SPELL, &cast_self(9221))
+        .await;
+    let mut saw_start = false;
+    for _ in 0..10 {
+        for (op, body) in flush_packets(&mut client).await {
+            if op == opcode_id::SMSG_SPELL_START {
+                saw_start = true;
+            }
+            if op == opcode_id::SMSG_MESSAGECHAT {
+                assert!(
+                    !has_wnl_line(&body) || !chat_text(&body).starts_with("WNL\tCL"),
+                    "no CL pre-hi: {}",
+                    chat_text(&body)
+                );
+            }
+        }
+        if saw_start {
+            break;
+        }
+    }
+    assert!(saw_start, "stock cast visual pre-hi");
+    // Free the slot (the gated drop: the cancel records a map
+    // event the ungreeted drain must still swallow silently).
+    client
+        .send_packet(opcode_id::CMSG_CANCEL_CAST, &9221u32.to_le_bytes())
+        .await;
+    for _ in 0..6 {
+        for (op, body) in flush_packets(&mut client).await {
+            if op == opcode_id::SMSG_MESSAGECHAT {
+                assert!(
+                    !has_wnl_line(&body) || !chat_text(&body).starts_with("WNL\tCL"),
+                    "no CL pre-hi: {}",
+                    chat_text(&body)
+                );
+            }
+        }
+    }
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    // Self selected: the recipient's target is the caster, so the
+    // target bar (not just the plate bar) drives.
+    client
+        .send_packet(opcode_id::CMSG_SET_SELECTION, &self_guid.to_le_bytes())
+        .await;
+
+    // The 12 s cast opens with the full duration and the icon.
+    client
+        .send_packet(opcode_id::CMSG_CAST_SPELL, &cast_self(9220))
+        .await;
+    let mut first: Option<String> = None;
+    for _ in 0..20 {
+        for line in wnl_cl_tagged(&flush_packets(&mut client).await) {
+            if line.starts_with("WNL\tCL target,Enumtest,Longcast,") {
+                first = Some(line);
+                break;
+            }
+        }
+        if first.is_some() {
+            break;
+        }
+    }
+    let first = first.expect("CL start for the real cast");
+    assert_eq!(
+        first, "WNL\tCL target,Enumtest,Longcast,12000,1,Spell_Fire_Fireball02",
+        "full-duration iconed start"
+    );
+
+    // Trap damage lands mid-cast: the stock `SPELL_DELAYED`
+    // arrives beside a re-sent start with a smaller `durMs` (at
+    // least two distinct durations prove the bar tracks the real
+    // cast instead of a frozen snapshot).
+    let mut durations: Vec<u32> = vec![12_000];
+    let mut saw_delayed = false;
+    for _ in 0..60 {
+        let batch = flush_packets(&mut client).await;
+        saw_delayed = saw_delayed
+            || batch
+                .iter()
+                .any(|(op, _)| *op == opcode_id::SMSG_SPELL_DELAYED);
+        for line in wnl_cl_tagged(&batch) {
+            let Some(rest) = line.strip_prefix("WNL\tCL ") else {
+                continue;
+            };
+            if let Some(codec::ClBody::Start { dur_ms, .. }) = codec::parse_cl(rest) {
+                if !durations.contains(&dur_ms) {
+                    durations.push(dur_ms);
+                }
+            }
+        }
+        if durations.len() >= 2 {
+            break;
+        }
+    }
+    assert!(
+        saw_delayed,
+        "stock pushback visual beside the CL re-send: {durations:?}"
+    );
+    assert!(
+        durations.len() >= 2,
+        "pushback re-sent a new duration: {durations:?}"
+    );
+    assert!(
+        durations.iter().all(|dur| *dur > 0 && *dur <= 12_000),
+        "re-sent durations stay in range: {durations:?}"
+    );
+
+    // Interrupt: the red flash close.
+    client
+        .send_packet(opcode_id::CMSG_CANCEL_CAST, &9220u32.to_le_bytes())
+        .await;
+    let mut stopped = false;
+    for _ in 0..20 {
+        for line in wnl_cl_tagged(&flush_packets(&mut client).await) {
+            if line == "WNL\tCL stop,target,Enumtest,1" {
+                stopped = true;
+                break;
+            }
+        }
+        if stopped {
+            break;
+        }
+    }
+    assert!(stopped, "interrupt flashes red");
+
+    // Finish: a short cast runs out and closes quietly.
+    client
+        .send_packet(opcode_id::CMSG_CAST_SPELL, &cast_self(9221))
+        .await;
+    let mut finished = false;
+    for _ in 0..20 {
+        for line in wnl_cl_tagged(&flush_packets(&mut client).await) {
+            if line == "WNL\tCL stop,target,Enumtest,0" {
+                finished = true;
+                break;
+            }
+        }
+        if finished {
+            break;
+        }
+    }
+    assert!(finished, "finish closes quietly");
+}
+
+/// Casting off: the caps vanish and real casts stay silent (the
+/// kill-switch), while stock cast visuals still flow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wnl_cl_off_greets_without_caps_and_stays_silent() {
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        Arc::clone(&backend),
+        fake_cl_world_stores(),
+        Arc::new(FakeCharQueries::new_hunter()),
+        wnl_cl_test_config(false),
+        0,
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let (op, body) = client.read_packet().await.expect("HI greeting");
+    assert_eq!(op, opcode_id::SMSG_MESSAGECHAT);
+    assert_eq!(chat_text(&body), "WNL\tHI 1");
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+
+    // A real cast plus cancel: stock visuals only, never a CL line.
+    let mut cast_body = 9220u32.to_le_bytes().to_vec();
+    cast_body.extend_from_slice(&0u16.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_CAST_SPELL, &cast_body)
+        .await;
+    let mut saw_start = false;
+    for _ in 0..10 {
+        let batch = flush_packets(&mut client).await;
+        saw_start = saw_start
+            || batch
+                .iter()
+                .any(|(op, _)| *op == opcode_id::SMSG_SPELL_START);
+        assert!(wnl_cl_tagged(&batch).is_empty(), "family off, no CL ever");
+        if saw_start {
+            break;
+        }
+    }
+    assert!(saw_start, "stock cast visual with the hook off");
+    client
+        .send_packet(opcode_id::CMSG_CANCEL_CAST, &9220u32.to_le_bytes())
+        .await;
+    let chats = drain_to_pong(&mut client).await;
+    assert!(
+        chats
+            .iter()
+            .map(|body| chat_text(body))
+            .all(|text| !text.starts_with("WNL\tCL")),
+        "family off, no CL ever: {chats:?}"
+    );
+}
+
+/// Reassembles one logical NP body from its carrier lines: chunked
+/// parts (`NP <seq> <i>/<n> <part>`) concatenate in index order, an
+/// unchunked line is the body itself.
+fn reassemble_np(lines: &[String]) -> String {
+    let mut chunks: Vec<(u32, String)> = Vec::new();
+    for line in lines {
+        let rest = line.strip_prefix("WNL\tNP ").expect("NP line");
+        let mut words = rest.splitn(3, ' ');
+        let (first, second, third) = (
+            words.next().unwrap_or(""),
+            words.next().unwrap_or(""),
+            words.next().unwrap_or(""),
+        );
+        if first.bytes().all(|b| b.is_ascii_digit()) && second.contains('/') {
+            let index: u32 = second
+                .split('/')
+                .next()
+                .expect("chunk index")
+                .parse()
+                .expect("chunk index");
+            chunks.push((index, third.to_string()));
+        } else {
+            return rest.to_string();
+        }
+    }
+    chunks.sort();
+    chunks.into_iter().map(|(_, part)| part).collect()
 }

@@ -484,23 +484,88 @@ pub fn load_quest_templates(
 /// `creature_involvedrelation`, and the gameobject
 /// pair): which quests an object entry starts
 /// (questrelation) and ends (involvedrelation).
+/// The reverse (`quest_starts`/`quest_ends`) answers the CP
+/// family's "which NPCs start/end quest Q" without scanning
+/// every template, and is built once at load.
 #[derive(Clone, Debug, Default)]
 pub struct QuestRelations {
     creature_starts: HashMap<u32, Vec<u32>>,
     creature_ends: HashMap<u32, Vec<u32>>,
     gameobject_starts: HashMap<u32, Vec<u32>>,
     gameobject_ends: HashMap<u32, Vec<u32>>,
+    quest_starts: HashMap<u32, Vec<(u32, bool)>>,
+    quest_ends: HashMap<u32, Vec<(u32, bool)>>,
+}
+
+/// Builds the quest → `(entry, is_go)` reverse indexes from the
+/// four entry → quests maps. Vectors are sorted by entry for
+/// deterministic consumers.
+fn build_reverse(
+    creature: &HashMap<u32, Vec<u32>>,
+    gameobject: &HashMap<u32, Vec<u32>>,
+) -> HashMap<u32, Vec<(u32, bool)>> {
+    let mut reverse: HashMap<u32, Vec<(u32, bool)>> = HashMap::new();
+    for (entry, quests) in creature {
+        for quest in quests {
+            reverse.entry(*quest).or_default().push((*entry, false));
+        }
+    }
+    for (entry, quests) in gameobject {
+        for quest in quests {
+            reverse.entry(*quest).or_default().push((*entry, true));
+        }
+    }
+    for entries in reverse.values_mut() {
+        entries.sort_unstable();
+    }
+    reverse
 }
 
 impl QuestRelations {
+    fn with_reverse(
+        creature_starts: HashMap<u32, Vec<u32>>,
+        creature_ends: HashMap<u32, Vec<u32>>,
+        gameobject_starts: HashMap<u32, Vec<u32>>,
+        gameobject_ends: HashMap<u32, Vec<u32>>,
+    ) -> Self {
+        Self {
+            quest_starts: build_reverse(&creature_starts, &gameobject_starts),
+            quest_ends: build_reverse(&creature_ends, &gameobject_ends),
+            creature_starts,
+            creature_ends,
+            gameobject_starts,
+            gameobject_ends,
+        }
+    }
+
     /// Test-fixture constructor (creature starts
     /// only).
     #[must_use]
     pub fn from_creature_starts_for_tests(starts: Vec<(u32, Vec<u32>)>) -> Self {
-        Self {
-            creature_starts: starts.into_iter().collect(),
-            ..Self::default()
-        }
+        let creature_starts: HashMap<u32, Vec<u32>> = starts.into_iter().collect();
+        Self::with_reverse(
+            creature_starts,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        )
+    }
+
+    /// Test-fixture constructor (all four maps).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_maps_for_tests(
+        creature_starts: Vec<(u32, Vec<u32>)>,
+        creature_ends: Vec<(u32, Vec<u32>)>,
+        gameobject_starts: Vec<(u32, Vec<u32>)>,
+        gameobject_ends: Vec<(u32, Vec<u32>)>,
+    ) -> Self {
+        Self::with_reverse(
+            creature_starts.into_iter().collect(),
+            creature_ends.into_iter().collect(),
+            gameobject_starts.into_iter().collect(),
+            gameobject_ends.into_iter().collect(),
+        )
     }
 
     /// Quests the creature entry can start
@@ -528,6 +593,18 @@ impl QuestRelations {
     pub fn gameobject_ends(&self, entry: u32) -> &[u32] {
         self.gameobject_ends.get(&entry).map_or(&[], Vec::as_slice)
     }
+
+    /// `(entry, is_go)` starters of a quest, sorted by entry.
+    #[must_use]
+    pub fn starters_of(&self, quest: u32) -> &[(u32, bool)] {
+        self.quest_starts.get(&quest).map_or(&[], Vec::as_slice)
+    }
+
+    /// `(entry, is_go)` enders of a quest, sorted by entry.
+    #[must_use]
+    pub fn enders_of(&self, quest: u32) -> &[(u32, bool)] {
+        self.quest_ends.get(&quest).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Loads the four quest-relation tables (the patch column is not present
@@ -546,21 +623,18 @@ pub fn load_quest_relations(conn: &mut mysql::Conn) -> Result<QuestRelations, Db
         }
         Ok(map)
     }
-    Ok(QuestRelations {
-        creature_starts: load_pairs(conn, "SELECT `id`, `quest` FROM `creature_questrelation`")?,
-        creature_ends: load_pairs(
+    Ok(QuestRelations::with_reverse(
+        load_pairs(conn, "SELECT `id`, `quest` FROM `creature_questrelation`")?,
+        load_pairs(
             conn,
             "SELECT `id`, `quest` FROM `creature_involvedrelation`",
         )?,
-        gameobject_starts: load_pairs(
-            conn,
-            "SELECT `id`, `quest` FROM `gameobject_questrelation`",
-        )?,
-        gameobject_ends: load_pairs(
+        load_pairs(conn, "SELECT `id`, `quest` FROM `gameobject_questrelation`")?,
+        load_pairs(
             conn,
             "SELECT `id`, `quest` FROM `gameobject_involvedrelation`",
         )?,
-    })
+    ))
 }
 
 /// Loads `areatrigger_tavern` ids: client-reported trigger ids that put

@@ -34,6 +34,7 @@ pub mod ticket;
 pub mod trade;
 pub mod warden;
 pub mod who;
+pub mod wnl;
 pub mod world_actor;
 
 use std::net::{IpAddr, Ipv4Addr};
@@ -251,6 +252,51 @@ pub struct ServerConfig {
     /// `AddonChannel` (true): addon-language chat
     /// is dropped when disabled.
     pub addon_channel: bool,
+    /// `OpenVanilla.Enable` (default false): master switch for the
+    /// HI/WNL server hook. No greeting is sent while off, and every
+    /// `.wnl` line is consumed silently.
+    pub openvanilla_enable: bool,
+    /// `OpenVanilla.Carrier` (`addon` default, `system` fallback).
+    /// Whisper is implemented but never selectable here.
+    pub openvanilla_carrier: String,
+    /// `OpenVanilla.HiVersion` (default `1`, cosmetic display text).
+    pub openvanilla_hi_version: String,
+    /// `OpenVanilla.Quests.Enable` (default: the master switch):
+    /// CP quest pins + QZ/QM companions (S3/JEF-214). Off answers
+    /// nothing and advertises no quest caps.
+    pub openvanilla_quests_enable: bool,
+    /// `OpenVanilla.Threat.Enable` (default: the master switch):
+    /// VG threat feed (S4/JEF-215). Off pushes nothing and
+    /// advertises no threat caps.
+    pub openvanilla_threat_enable: bool,
+    /// `OpenVanilla.Prices.Enable` (default: the master switch):
+    /// LG price tooltips (S5/JEF-216). Off answers nothing and
+    /// advertises no prices caps.
+    pub openvanilla_prices_enable: bool,
+    /// `OpenVanilla.Plates.Enable` (default: the master switch):
+    /// VS nameplate debuff timers (S6/JEF-217). Off pushes nothing
+    /// and advertises no plates caps.
+    pub openvanilla_plates_enable: bool,
+    /// `OpenVanilla.Achievements.Enable` (default: the master switch):
+    /// AC achievements, points only (S7/JEF-218). Off answers
+    /// nothing and advertises no achievement caps.
+    pub openvanilla_achievements_enable: bool,
+    /// `OpenVanilla.Talents.Enable` (default: the master switch):
+    /// RS free resets + SP dual specs (S8/JEF-219). Off answers
+    /// nothing and advertises no talent caps. The stock trainer
+    /// respec path is untouched either way.
+    pub openvanilla_talents_enable: bool,
+    /// `OpenVanilla.Loot.Enable` (default: the master switch):
+    /// AL merged area loot (S9/JEF-220). Off keeps single-corpse
+    /// windows with no `AL` line and advertises no loot caps.
+    /// Take-All then resolves through the stock path exactly as
+    /// today — this is the kill-switch (design §7.7).
+    pub openvanilla_loot_enable: bool,
+    /// `OpenVanilla.Casting.Enable` (default: the master switch):
+    /// CL enemy cast data (S11/JEF-222). Off pushes nothing and
+    /// advertises no casting caps. Swing timers stay local either
+    /// way — no wire interaction by design.
+    pub openvanilla_casting_enable: bool,
     /// `Rate.Health` (1.0).
     pub rate_health: f32,
     /// `Rate.Mana` (1.0).
@@ -539,6 +585,8 @@ impl ServerConfig {
         } else {
             security::PLAYER
         };
+        // Per-family WNL toggles default to the master hook switch.
+        let openvanilla_enable = cfg.bool_default("OpenVanilla.Enable", false);
         ServerConfig {
             realm_id: to_u32(cfg.int_default("RealmID", 0)),
             port: to_u32(cfg.int_default("WorldServerPort", 8085)) as u16,
@@ -662,6 +710,26 @@ impl ServerConfig {
             send_loot_roll_upon_reconnect: cfg.bool_default("SendLootRollUponReconnect", false),
             all_flight_paths: cfg.bool_default("AllFlightPaths", false),
             addon_channel: cfg.bool_default("AddonChannel", true),
+            openvanilla_enable,
+            openvanilla_carrier: cfg.string_default("OpenVanilla.Carrier", "addon"),
+            openvanilla_hi_version: cfg
+                .string_default("OpenVanilla.HiVersion", mangos_protocol::wnl::HI_VERSION),
+            openvanilla_quests_enable: cfg
+                .bool_default("OpenVanilla.Quests.Enable", openvanilla_enable),
+            openvanilla_threat_enable: cfg
+                .bool_default("OpenVanilla.Threat.Enable", openvanilla_enable),
+            openvanilla_prices_enable: cfg
+                .bool_default("OpenVanilla.Prices.Enable", openvanilla_enable),
+            openvanilla_plates_enable: cfg
+                .bool_default("OpenVanilla.Plates.Enable", openvanilla_enable),
+            openvanilla_achievements_enable: cfg
+                .bool_default("OpenVanilla.Achievements.Enable", openvanilla_enable),
+            openvanilla_talents_enable: cfg
+                .bool_default("OpenVanilla.Talents.Enable", openvanilla_enable),
+            openvanilla_loot_enable: cfg
+                .bool_default("OpenVanilla.Loot.Enable", openvanilla_enable),
+            openvanilla_casting_enable: cfg
+                .bool_default("OpenVanilla.Casting.Enable", openvanilla_enable),
             rate_health: cfg.float_default("Rate.Health", 1.0),
             rate_mana: cfg.float_default("Rate.Mana", 1.0),
             rate_rage_loss: cfg.float_default("Rate.Rage.Loss", 1.0),
@@ -920,6 +988,66 @@ mod tests {
         assert_eq!(s.rest_rates.in_game, 6.0);
         assert_eq!(s.rest_rates.offline_in_tavern_or_city, 7.0);
         assert_eq!(s.rest_rates.offline_in_wilderness, 8.0);
+    }
+
+    #[test]
+    fn openvanilla_hook_defaults_off_addon_carrier() {
+        let s = ServerConfig::from_config(&cfg("RealmID = 1\n"));
+        assert!(!s.openvanilla_enable);
+        assert_eq!(s.openvanilla_carrier, "addon");
+        assert_eq!(s.openvanilla_hi_version, "1");
+        // Per-family quests toggle defaults to the master switch.
+        assert!(!s.openvanilla_quests_enable);
+        // Per-family threat toggle defaults to the master switch.
+        assert!(!s.openvanilla_threat_enable);
+        // Per-family prices toggle defaults to the master switch.
+        assert!(!s.openvanilla_prices_enable);
+        // Per-family plates toggle defaults to the master switch.
+        assert!(!s.openvanilla_plates_enable);
+        // Per-family achievements toggle defaults to the master switch.
+        assert!(!s.openvanilla_achievements_enable);
+        // Per-family talents toggle defaults to the master switch.
+        assert!(!s.openvanilla_talents_enable);
+        // Per-family loot toggle defaults to the master switch.
+        assert!(!s.openvanilla_loot_enable);
+        // Per-family casting toggle defaults to the master switch.
+        assert!(!s.openvanilla_casting_enable);
+        let s = ServerConfig::from_config(&cfg(
+            "OpenVanilla.Enable = 1\nOpenVanilla.Carrier = system\nOpenVanilla.HiVersion = 1\n",
+        ));
+        assert!(s.openvanilla_enable);
+        assert_eq!(s.openvanilla_carrier, "system");
+        assert_eq!(s.openvanilla_hi_version, "1");
+        assert!(s.openvanilla_quests_enable);
+        assert!(s.openvanilla_threat_enable);
+        assert!(s.openvanilla_prices_enable);
+        assert!(s.openvanilla_plates_enable);
+        assert!(s.openvanilla_achievements_enable);
+        assert!(s.openvanilla_loot_enable);
+        assert!(s.openvanilla_casting_enable);
+        let s = ServerConfig::from_config(&cfg(
+            "OpenVanilla.Enable = 1\nOpenVanilla.Quests.Enable = 0\n",
+        ));
+        assert!(s.openvanilla_enable);
+        assert!(!s.openvanilla_quests_enable);
+        let s = ServerConfig::from_config(&cfg(
+            "OpenVanilla.Enable = 1\nOpenVanilla.Threat.Enable = 0\n",
+        ));
+        assert!(s.openvanilla_enable);
+        assert!(s.openvanilla_quests_enable);
+        assert!(!s.openvanilla_threat_enable);
+        let s = ServerConfig::from_config(&cfg(
+            "OpenVanilla.Enable = 1\nOpenVanilla.Prices.Enable = 0\n",
+        ));
+        assert!(s.openvanilla_enable);
+        assert!(s.openvanilla_threat_enable);
+        assert!(!s.openvanilla_prices_enable);
+        let s = ServerConfig::from_config(&cfg(
+            "OpenVanilla.Enable = 1\nOpenVanilla.Plates.Enable = 0\n",
+        ));
+        assert!(s.openvanilla_enable);
+        assert!(s.openvanilla_prices_enable);
+        assert!(!s.openvanilla_plates_enable);
     }
 
     #[test]

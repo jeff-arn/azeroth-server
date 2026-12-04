@@ -298,6 +298,7 @@ fn next_delay_at_damage_ms(count: &mut u8) -> i32 {
 
 mod aura;
 mod cast;
+pub mod cl;
 mod cooldown;
 mod damage;
 mod effects;

@@ -15,4 +15,6 @@ pub mod update_data;
 pub mod update_field_table;
 pub mod update_fields;
 pub mod update_mask;
+pub mod wnl;
+pub mod wnl_ac_data;
 pub mod world;
