@@ -1,14 +1,9 @@
-//! Runtime vmap collision host (`VMapManager2` +
-//! `StaticMapTree` + `ModelInstance`,
-//! `vmangos/src/game/vmap/`), built on the
-//! `mangos-assets` vmap parser.
+//! Runtime vmap collision host: static map trees plus placed world-model
+//! instances, built on the `mangos-assets` vmap parser.
 //!
-//! Deviations from the fork, recorded in
-//! TIER3-PROGRESS Slice 1: tiles load lazily
-//! around query points (the `NavHost` pattern)
-//! instead of on grid activation, and loaded
-//! tiles are never unloaded. The dynamic
-//! gameobject tree is not modeled.
+//! Tiles load lazily around query points instead of on grid activation,
+//! and loaded tiles are never unloaded. The dynamic gameobject tree is
+//! not modeled.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -32,8 +27,8 @@ fn convert(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(INTERNAL_MID - x, INTERNAL_MID - y, z)
 }
 
-/// Fork tile pair for a world position (same
-/// derivation as `Heights::tile_pair`; vmtile
+/// tile pair for a world position (same
+/// derivation as `tile_pair`; vmtile
 /// filenames print `(map, tx, ty)`).
 #[allow(clippy::cast_possible_truncation)]
 fn tile_pair(x: f32, y: f32) -> (i32, i32) {
@@ -44,7 +39,7 @@ fn tile_pair(x: f32, y: f32) -> (i32, i32) {
 
 /// `ModelInstance`: one placed world model.
 /// `setModelFlags` lands on the instance here
-/// (the fork writes it onto the shared model per
+/// (the writes it onto the shared model per
 /// spawn; per-file type consistency makes the
 /// observable result identical).
 struct ModelInstance {
@@ -77,8 +72,8 @@ impl ModelInstance {
         }
     }
 
-    /// `ModelInstance::intersectRay`. A missing
-    /// bound mirrors the fork's NaN default `AABox`
+    /// `intersectRay`. A missing
+    /// bound match the 's NaN default `AABox`
     /// (intersection time 0), i.e. no early-out.
     fn intersect_ray(
         &self,
@@ -124,7 +119,7 @@ struct StaticMapTree {
 impl StaticMapTree {
     /// `InitMap`: parse the `.vmtree`; non-tiled
     /// global spawns are materialized immediately
-    /// (the fork's fake tile load).
+    /// (the 's fake tile load).
     fn init(
         data: &[u8],
         acquire: &mut impl FnMut(&str) -> Option<Arc<WorldModel>>,
@@ -153,7 +148,7 @@ impl StaticMapTree {
         if slot >= self.values.len() {
             return;
         }
-        // Fork: first writer wins (`getUnloaded`
+        // first writer wins (`getUnloaded`
         // guard); failed acquires still occupy
         // the slot with a null model.
         if self.values[slot].is_none() {
@@ -189,7 +184,7 @@ impl StaticMapTree {
         }
     }
 
-    /// `StaticMapTree::getIntersectionTime` over
+    /// `getIntersectionTime` over
     /// loaded instances; shrinks `max_dist` on hit.
     fn get_intersection_time(
         &self,
@@ -216,7 +211,7 @@ impl StaticMapTree {
         first
     }
 
-    /// `StaticMapTree::isInLineOfSight`.
+    /// `isInLineOfSight`.
     fn is_in_line_of_sight(&self, pos1: Vec3, pos2: Vec3, ignore_m2: bool) -> bool {
         let dir = pos2 - pos1;
         let mut max_dist = dir.length();
@@ -228,7 +223,7 @@ impl StaticMapTree {
         !self.get_intersection_time(&ray, &mut max_dist, true, ignore_m2)
     }
 
-    /// `StaticMapTree::getObjectHitPos`: on hit,
+    /// `getObjectHitPos`: on hit,
     /// the point on src→dest at hit distance plus
     /// `modify_dist`, clamped at the source for a
     /// negative modify overshoot.
@@ -250,7 +245,7 @@ impl StaticMapTree {
         Some(src + unit * at)
     }
 
-    /// `StaticMapTree::getHeight`: vertical ray,
+    /// `getHeight`: vertical ray,
     /// +inf on miss.
     fn get_height(&self, pos: Vec3, max_search_dist: f32) -> f32 {
         let (dir, sign) = if max_search_dist >= 0.0 {
@@ -269,9 +264,9 @@ impl StaticMapTree {
 }
 
 /// Per-map vmap host (`VMapManager2` instance-tree
-/// slice): lazy tree init, lazy 3×3 tile loading
+/// scope): lazy tree init, lazy 3×3 tile loading
 /// around query endpoints, model file cache.
-/// Public API takes world coordinates; the fork's
+/// Public API takes world coordinates; the 's
 /// enable gates apply (`vmap.enableLOS` /
 /// `vmap.enableHeight`).
 pub struct VmapHost {
@@ -350,7 +345,7 @@ impl VmapHost {
     }
 
     /// Load the 3×3 tiles around a world position
-    /// (fork loads on grid activation; queries here
+    /// ( loads on grid activation; queries here
     /// only originate near active objects).
     fn ensure_tiles(&mut self, x: f32, y: f32) {
         let Some(dir) = self.dir.clone() else {
@@ -391,7 +386,7 @@ impl VmapHost {
         self.tree.as_ref()
     }
 
-    /// `VMapManager2::getHeight`: `INVALID_HEIGHT_VALUE`
+    /// `getHeight`: `INVALID_HEIGHT_VALUE`
     /// when height calc is disabled, no tree, or
     /// no hit within search distance.
     #[must_use]
@@ -410,7 +405,7 @@ impl VmapHost {
         }
     }
 
-    /// `VMapManager2::isInLineOfSight`.
+    /// `isInLineOfSight`.
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub fn is_in_line_of_sight(
@@ -437,8 +432,8 @@ impl VmapHost {
         tree.is_in_line_of_sight(p1, p2, ignore_m2)
     }
 
-    /// Static half of `Map::GetLosHitPosition`
-    /// (`VMapManager2::getObjectHitPos`): `None`
+    /// Static half of `GetLosHitPosition`
+    /// (`getObjectHitPos`): `None`
     /// when no hit (destination unchanged).
     #[must_use]
     #[allow(clippy::too_many_arguments)]

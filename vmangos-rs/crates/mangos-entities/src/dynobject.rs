@@ -1,5 +1,4 @@
-//! Dynamic object entity (`DynamicObject.cpp`
-//! Create): a ground spell visual with caster,
+//! Dynamic object entity: a ground spell visual with caster,
 //! spell, radius, and position fields.
 
 use crate::object::ObjectBase;
@@ -10,8 +9,8 @@ use mangos_protocol::update_data::ObjectUpdateFlags;
 use mangos_protocol::update_field_table::{DYNAMICOBJECT_END, offsets};
 use mangos_protocol::update_fields::TypeMask;
 
-/// `DynamicObject` world object plus the map-layer
-/// lifetime state (`m_aliveDuration` et al).
+/// Dynamic-object world object plus the map-layer lifetime
+/// state.
 pub struct DynObject {
     pub world: WorldObjectBase,
     pub caster: ObjectGuid,
@@ -20,17 +19,16 @@ pub struct DynObject {
     pub radius: f32,
     pub alive_ms: i32,
     pub positive: bool,
-    /// `m_channeled` (`IsChanneledSpell` of the
-    /// creating spell).
+    /// Whether the creating spell is channeled
+    /// (`is_channeled`).
     pub channeled: bool,
 }
 
 impl DynObject {
-    /// `DynamicObject::Create` field writes (AREA
-    /// SPELL type; the 1543 flare diameter quirk
-    /// included).
+    /// Create field writes (area-spell type; the 1543 flare
+    /// diameter quirk included).
     #[must_use]
-    #[allow(clippy::too_many_arguments)] // mirrors the C++ Create signature
+    #[allow(clippy::too_many_arguments)] // Create takes its field inputs directly
     pub fn create(
         guid_low: u32,
         map_id: u32,

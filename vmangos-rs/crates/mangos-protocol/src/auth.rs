@@ -1,10 +1,9 @@
-//! Auth/logon packet layouts (`vmangos/src/realmd/AuthPackets.h`,
-//! `AuthCodes.h`) and the server→client builders whose byte order is
-//! fixed by `AuthSocket.cpp`.
+//! Auth/logon packet layouts and the server→client builders: command bytes,
+//! challenge/proof bodies, and fixed-order success/failure responses.
 
 use crate::buffer::{PacketReader, PacketWriter, ReadError};
 
-/// `eAuthCmd` (`AuthCodes.h:29-40`).
+/// Logon command bytes.
 pub mod cmd {
     pub const AUTH_LOGON_CHALLENGE: u8 = 0x00;
     pub const AUTH_LOGON_PROOF: u8 = 0x01;
@@ -18,9 +17,8 @@ pub mod cmd {
     pub const XFER_CANCEL: u8 = 0x34;
 }
 
-/// `eAuthResult` subset realmd sends (`AuthCodes.h`). The full enum
-/// is transcribed when the auth binary's error paths land; values
-/// here are the ones the packet builders below emit.
+/// Result codes the packet builders below emit. The auth binary's error
+/// paths add the remaining codes.
 pub mod result {
     pub const WOW_SUCCESS: u8 = 0x00;
     pub const WOW_FAIL_BANNED: u8 = 0x03;
@@ -34,23 +32,22 @@ pub mod result {
     pub const WOW_FAIL_PARENTCONTROL: u8 = 0x0F;
 }
 
-/// The static version-challenge bytes sent in the logon challenge
-/// response and used as CRC salt in version checks
-/// (`AuthSocket.cpp:61`).
+/// The static version-challenge bytes sent in the logon challenge response
+/// and used as CRC salt in version checks.
 pub const VERSION_CHALLENGE: [u8; 16] = [
     0xBA, 0xA3, 0x1E, 0x99, 0xA0, 0x0B, 0x21, 0x57, 0xFC, 0x37, 0x3F, 0xB3, 0x69, 0xCD, 0xD2, 0xF1,
 ];
 
-/// `sAuthLogonChallengeHeader` — follows the 1-byte command.
+/// Logon challenge header — follows the 1-byte command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LogonChallengeHeader {
     pub error: u8,
     pub size: u16,
 }
 
-/// `sAuthLogonChallengeBody` with the username decoded per
-/// `username_len` (the wire body is variable-length; the fixed
-/// struct's tail is the 17-byte username buffer).
+/// Logon challenge body with the username decoded per `username_len` (the
+/// wire body is variable-length; the fixed struct's tail is the 17-byte
+/// username buffer).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LogonChallengeBody {
     pub gamename: [u8; 4],
@@ -81,8 +78,8 @@ pub fn parse_logon_challenge_header(
 /// the caller sliced it.
 ///
 /// # Errors
-/// [`ReadError`] on truncation (username longer than the body is
-/// clamped to what remains, mirroring the fixed-size struct read).
+/// [`ReadError`] on truncation (a username longer than the body is clamped
+/// to what remains).
 pub fn parse_logon_challenge_body(data: &[u8]) -> Result<LogonChallengeBody, ReadError> {
     let mut reader = PacketReader::new(data);
     let gamename = reader.read_array()?;
@@ -109,9 +106,8 @@ pub fn parse_logon_challenge_body(data: &[u8]) -> Result<LogonChallengeBody, Rea
     })
 }
 
-/// `sAuthLogonProof_C` (+ optional PIN block). `security_flags` and
-/// `pin` are present only for builds ≥ 5428, matching the C++ struct
-/// selection (`AuthSocket.cpp:497`-ish / `m_build < 5428` skip).
+/// Logon proof body (+ optional PIN block). `security_flags` and `pin` are
+/// present only for builds ≥ 5428.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LogonProof {
     pub a: [u8; 32],
@@ -152,7 +148,7 @@ pub fn parse_logon_proof(data: &[u8], build: u16) -> Result<LogonProof, ReadErro
     Ok(proof)
 }
 
-/// `AUTH_RECONNECT_PROOF_C`.
+/// Reconnect proof body.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReconnectProof {
     pub r1: [u8; 16],
@@ -178,7 +174,7 @@ pub fn parse_reconnect_proof(data: &[u8]) -> Result<ReconnectProof, ReadError> {
 /// The optional PIN-grid tail of a challenge response.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PinGrid {
-    /// Wire form is endian-swapped (`EndianConvert`, `AuthSocket.cpp:429`).
+    /// Wire form is endian-swapped relative to host order.
     pub grid_seed_be: u32,
     pub salt: [u8; 16],
 }
@@ -187,9 +183,8 @@ pub struct PinGrid {
 /// cmd, 0x00, `WOW_SUCCESS`, B(32, LE-padded), `g_len`(1), g, `N_len`(32),
 /// N(32, LE-padded), salt (minimal LE), version challenge(16), then
 /// the PIN tail or — for build ≥ 5428 without PIN — a single 0x00.
-/// The leading 0x00 is written unconditionally by the C++ before the
-/// result byte (`AuthSocket.cpp:280-281,405`). g and N are the SRP
-/// constants passed pre-encoded to keep this builder crypto-free.
+/// The leading 0x00 precedes the result byte unconditionally. g and N are
+/// the SRP constants passed pre-encoded to keep this builder crypto-free.
 #[must_use]
 pub fn build_logon_challenge_success(
     b_bytes32: &[u8],
@@ -221,27 +216,23 @@ pub fn build_logon_challenge_success(
 }
 
 /// Builds a bare failure: cmd + error. This 2-byte shape is what the
-/// proof-stage handlers send (`CMD_AUTH_LOGON_PROOF` /
-/// `CMD_AUTH_RECONNECT_PROOF` paths); challenge-stage failures are
-/// 3 bytes — see [`build_challenge_failure`].
+/// proof-stage handlers send; challenge-stage failures are 3 bytes —
+/// see [`build_challenge_failure`].
 #[must_use]
 pub fn build_logon_failure(auth_cmd: u8, error: u8) -> Vec<u8> {
     vec![auth_cmd, error]
 }
 
-/// Builds a challenge-stage failure: `CMD_AUTH_LOGON_CHALLENGE`, 0x00,
-/// error — the shape `_HandleLogonChallenge` assembles incrementally
-/// (`AuthSocket.cpp:280-281` + the per-branch result byte).
+/// Builds a challenge-stage failure: `AUTH_LOGON_CHALLENGE`, 0x00, error.
 #[must_use]
 pub fn build_challenge_failure(error: u8) -> Vec<u8> {
     vec![cmd::AUTH_LOGON_CHALLENGE, 0, error]
 }
 
-/// Builds the logon proof success response for the client's build
-/// (`GenerateLogonProofResponse`): build < 6299 →
-/// `AUTH_LOGON_PROOF_S` (cmd, 0, M2, surveyId); < 8089 adds
-/// loginFlags; ≥ 8089 adds accountFlags = PROPASS. 1.12.1 (5875)
-/// always takes the first form.
+/// Builds the logon proof success response for the client's build:
+/// build < 6299 → (cmd, 0, M2, surveyId); < 8089 adds loginFlags;
+/// ≥ 8089 adds accountFlags = PROPASS. 1.12.1 (5875) always takes the
+/// first form.
 #[must_use]
 pub fn build_logon_proof_success(build: u16, m2: &[u8; 20]) -> Vec<u8> {
     let mut w = PacketWriter::new();
@@ -260,5 +251,6 @@ pub fn build_logon_proof_success(build: u16, m2: &[u8; 20]) -> Vec<u8> {
     w.into_vec()
 }
 
-/// `ACCOUNT_FLAG_PROPASS` (`AuthCodes.h:118`).
+/// Account flag bit sent as `accountFlags` in the logon proof response on
+/// ≥ 8089 builds.
 pub const ACCOUNT_FLAG_PROPASS: u32 = 0x0040_0000;

@@ -1,7 +1,6 @@
 //! The character-DB seam for session handlers. Methods are
-//! blocking (they run inside `spawn_blocking` jobs, mirroring
-//! the C++ async query callbacks); the `mangos-db` adapter
-//! lives in the binary, tests use in-memory fakes.
+//! blocking (they run inside `spawn_blocking` jobs); the `mangos-db`
+//! adapter lives in the binary, tests use in-memory fakes.
 
 use mangos_db::DbError;
 use mangos_db::character_load::CharacterLoad;
@@ -10,7 +9,7 @@ use mangos_db::characters::{
 };
 
 pub trait CharQueries: Send + Sync {
-    /// The `CMSG_CHAR_ENUM` rows for one account.
+    /// The character-enum rows for one account.
     ///
     /// # Errors
     ///
@@ -25,8 +24,7 @@ pub trait CharQueries: Send + Sync {
     /// Returns [`DbError`] on driver failure.
     fn load_character(&self, guid_low: u32) -> Result<Option<CharacterLoad>, DbError>;
 
-    /// The `CMSG_NAME_QUERY` fallback identity row;
-    /// `Ok(None)` = no such character.
+    /// The name-query fallback identity row; `Ok(None)` = no such character.
     ///
     /// # Errors
     ///

@@ -1,10 +1,10 @@
-//! Read-only static stores (architecture section 12:
-//! `ObjectMgr` loaders, `SpellMgr`, `SQLStorage`).
+//! Read-only static stores loaded from the world database at boot:
+//! creature and gameobject templates, spawns, quests, spells, and the
+//! enum/string lookup tables the simulation reads but never mutates.
 //!
-//! Phase 3 landed the boot gates an empty world passes
-//! (`DataDir`, start-area asset checks, `mangos_string`, enum
-//! stores). Phase 4 adds the simulation data loaders slice by
-//! slice (creature templates first); loaders that do not exist
+//! The boot gates an empty world passes (`DataDir`, start-area asset
+//! checks, `mangos_string`, enum stores). Simulation data loaders land
+//! slice by slice (creature templates first); loaders that do not exist
 //! yet are still logged as deferred by the binary, never
 //! silently skipped.
 
@@ -56,10 +56,8 @@ use std::path::{Path, PathBuf};
 
 use mangos_config::Config;
 
-/// `sWorld.GetDataPath()`: the `DataDir` config value with the
-/// C++ normalization (empty → `./`; `World.cpp:905-920`).
-/// Subpaths join from here instead of the C++ string
-/// concatenation, with identical results.
+/// The `DataDir` config value, normalized so an empty value becomes `./`.
+/// Subpaths join from here via path joins.
 #[derive(Clone, Debug)]
 pub struct DataDir(PathBuf);
 
@@ -103,7 +101,7 @@ impl DataDir {
     }
 
     /// `<DataDir>/5875` (the DBC path is suffixed with the
-    /// supported client build, `World.cpp:1376-1382`).
+    /// supported client build).
     #[must_use]
     pub fn dbc_dir(&self) -> PathBuf {
         self.0.join("5875")

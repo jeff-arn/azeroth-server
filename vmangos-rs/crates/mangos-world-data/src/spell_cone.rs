@@ -1,7 +1,5 @@
-//! `spell_cone` loader (`SpellMgr::LoadSpellCones`):
-//! per-spell cone arc in degrees, converted to
-//! radians at load (negative values mean a back
-//! cone, as the fork's notifier interprets them).
+//! `spell_cone` loader: per-spell cone arc in degrees, converted to
+//! radians at load (negative values mean a back cone).
 
 use std::collections::HashMap;
 

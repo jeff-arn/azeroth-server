@@ -1,19 +1,15 @@
-//! Loot templates and generation (fork `LootMgr.h/.cpp`,
-//! Tier 4 B0-10): the nine `*_loot_template` stores,
-//! template/group processing with references, and
-//! money generation. Player-dependent fill (quest /
-//! FFA / conditional per-player lists, allowed
-//! looters) lives in the map loot state; this layer
-//! is pure template data + rolls.
+//! Loot templates and generation: the nine `*_loot_template` stores,
+//! template/group processing with references, and money generation.
+//! Player-dependent fill (quest / FFA / conditional per-player lists,
+//! allowed looters) lives in the map loot state; this layer is pure
+//! template data + rolls.
 //!
-//! Random property ids are 0, matching every other
-//! Rust grant path (`GenerateItemRandomPropertyId`
-//! is a recorded global gap).
+//! Random property ids are 0 (random-property generation is not
+//! implemented yet).
 //!
-//! `AllowedForTeam` condition evaluation needs the
-//! map condition store; generation receives a
-//! `team` (0 = crossfaction) plus a condition-team
-//! probe, mirroring the loader existence probes.
+//! `AllowedForTeam` condition evaluation needs the map condition store;
+//! generation receives a `team` (0 = crossfaction) plus a condition-team
+//! probe.
 
 use std::collections::HashMap;
 
@@ -32,7 +28,7 @@ pub const MAX_NR_QUEST_ITEMS: usize = 32;
 /// `ITEM_FLAG_PARTY_LOOT` (free-for-all).
 pub const ITEM_FLAG_PARTY_LOOT: u32 = 0x0000_0001;
 
-/// One `*_loot_template` row (`LootStoreItem`).
+/// One `*_loot_template` row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LootStoreItem {
     pub itemid: u32,
@@ -47,8 +43,8 @@ pub struct LootStoreItem {
     pub condition_id: u16,
 }
 
-/// A rolled loot item (`LootItem` generation fields;
-/// slot state lives in the map loot state).
+/// A rolled loot item (generation fields; slot state lives in the map
+/// loot state).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeneratedLootItem {
     pub itemid: u32,
@@ -83,7 +79,7 @@ impl LootGroup {
     }
 }
 
-/// One loot id's template (`LootTemplate`).
+/// One loot id's template.
 #[derive(Clone, Debug, Default)]
 pub struct LootTemplate {
     entries: Vec<LootStoreItem>,
@@ -103,7 +99,8 @@ impl LootTemplate {
         }
     }
 
-    /// `HasQuestDrop` (group 0 = whole template).
+    /// Whether the template (or one group) can drop a quest item (group 0
+    /// = whole template).
     #[must_use]
     pub fn has_quest_drop(&self, refs: &LootStore, group_id: u8) -> bool {
         if group_id > 0 {
@@ -127,11 +124,11 @@ impl LootTemplate {
     }
 }
 
-/// One `*_loot_template` table (`LootStore`).
+/// One `*_loot_template` table.
 #[derive(Clone, Debug, Default)]
 pub struct LootStore {
     templates: HashMap<u32, LootTemplate>,
-    /// `IsRatesAllowed` (false for mail/reference).
+    /// Whether drop-rate multipliers apply (false for mail/reference).
     pub rates_allowed: bool,
 }
 
@@ -168,9 +165,8 @@ impl LootStore {
 /// All nine stores.
 #[derive(Clone, Debug, Default)]
 pub struct LootStores {
-    /// `map_loot_disabled` map ids (fork
-    /// `ObjectMgr::LoadMapLootDisabled`): no loot
-    /// generation and loot windows release at once.
+    /// `map_loot_disabled` map ids: no loot generation and loot windows
+    /// release at once.
     pub disabled_maps: std::collections::HashSet<u32>,
     pub creature: LootStore,
     pub disenchant: LootStore,
@@ -183,8 +179,8 @@ pub struct LootStores {
     pub skinning: LootStore,
 }
 
-/// `Rate.Drop.*` multipliers (fork `qualityToRate` +
-/// referenced + money), all default 1.0.
+/// `Rate.Drop.*` multipliers (quality-indexed plus referenced and money),
+/// all default 1.0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LootRates {
     /// Index by item quality 0..=6 (Poor..Artifact).
@@ -203,8 +199,7 @@ impl Default for LootRates {
     }
 }
 
-/// Load one loot table with the fork query (patch
-/// window + forbidden-items exclusion).
+/// Loads one loot table (patch window + forbidden-items exclusion).
 fn load_loot_table(
     conn: &mut mysql::Conn,
     table: &'static str,
@@ -255,7 +250,7 @@ fn load_loot_table(
     Ok(store)
 }
 
-/// Load all nine loot stores (`LoadLootTemplates_*`).
+/// Loads all nine loot stores.
 ///
 /// # Errors
 ///
@@ -265,7 +260,7 @@ pub fn load_loot_stores(
     wow_patch: u32,
     report: &mut LoadReport,
 ) -> Result<LootStores, DbError> {
-    // Fork `LoadMapLootDisabled` query, verbatim.
+    // Map-loot-disabled query.
     let disabled_rows: Vec<mysql::Row> =
         conn.exec("SELECT `map_id` FROM `map_loot_disabled`", ())?;
     let disabled_maps = disabled_rows
@@ -316,9 +311,8 @@ pub struct LootRollCtx<'a> {
     /// Looting group team for `AllowedForTeam`:
     /// 0 crossfaction, 1 alliance, 2 horde.
     pub team: u32,
-    /// `condition_id` -> condition team (same encoding,
-    /// 0 = none/crossfaction); `None` = unknown
-    /// condition (fork: not allowed).
+    /// `condition_id` -> condition team (same encoding, 0 =
+    /// none/crossfaction); `None` = unknown condition (not allowed).
     pub condition_team: &'a dyn Fn(u16) -> Option<u32>,
 }
 
@@ -331,9 +325,8 @@ impl LootRollCtx<'_> {
         if item.condition_id == 0 {
             return true;
         }
-        // Non-player-dependent condition bodies are
-        // evaluated map-side at view time; generation
-        // applies only the fork's team gate.
+        // Non-player-dependent condition bodies are evaluated map-side
+        // at view time; generation applies only the team gate.
         match (self.condition_team)(item.condition_id) {
             None => false,
             Some(0) => true,
@@ -463,8 +456,8 @@ impl LootRollCtx<'_> {
     }
 }
 
-/// `Loot::FillLoot` generation half. Returns false
-/// when the store has no template for `loot_id`.
+/// Loot generation half. Returns false when the store has no template
+/// for `loot_id`.
 pub fn generate_loot(
     ctx: &mut LootRollCtx,
     stores: &LootStores,
@@ -483,8 +476,8 @@ pub fn generate_loot(
     Some(out)
 }
 
-/// `Loot::GenerateMoneyLoot`.
-#[allow(clippy::cast_precision_loss)] // fork money math is float
+/// Money loot generation.
+#[allow(clippy::cast_precision_loss)] // money math is float
 pub fn generate_money_loot(ctx: &mut LootRollCtx, min_amount: u32, max_amount: u32) -> u32 {
     if max_amount == 0 {
         return 0;
@@ -634,9 +627,8 @@ mod tests {
         assert!(generate_loot(&mut c, &stores, &stores.item, 4242).is_none());
     }
 
-    /// Fork caps pin the wire shape: at most
-    /// `MAX_NR_LOOT_ITEMS` plain and
-    /// `MAX_NR_QUEST_ITEMS` quest slots.
+    /// Generation caps pin the wire shape: at most `MAX_NR_LOOT_ITEMS`
+    /// plain and `MAX_NR_QUEST_ITEMS` quest slots.
     #[test]
     fn max_caps() {
         let protos = ItemPrototypes::default();

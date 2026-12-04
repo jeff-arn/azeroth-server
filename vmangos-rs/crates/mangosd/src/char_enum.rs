@@ -1,6 +1,5 @@
-//! `SMSG_CHAR_ENUM` construction:
-//! `WorldSession::HandleCharEnum` (`CharacterHandler.cpp:135-162`)
-//! over `Player::BuildEnumData` (`Player.cpp:1627-1727`).
+//! Character-enum packet construction over the character-enumeration
+//! data.
 
 use mangos_db::characters::CharEnumRow;
 use mangos_guid::{HighGuid, ObjectGuid};
@@ -8,12 +7,11 @@ use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::world::{WorldPacket, opcode};
 use mangos_world_data::enum_stores::EnumStores;
 
-/// `CHARACTER_FLAG_GHOST` (`Player.h:301`).
+/// Ghost flag on the enum row.
 const CHARACTER_FLAG_GHOST: u32 = 0x0000_2000;
 const CLASS_HUNTER: u8 = 3;
 const CLASS_WARLOCK: u8 = 9;
-/// `INVENTORY_SLOT_BAG_START + 1` visual slots are written
-/// (`Player.h:508`, loop at `Player.cpp:1710`).
+/// `INVENTORY_SLOT_BAG_START + 1` visual slots are written.
 const ENUM_VISUAL_SLOTS: usize = 20;
 
 pub struct BuiltCharEnum {
@@ -26,7 +24,7 @@ pub struct BuiltCharEnum {
     pub max_level: u32,
 }
 
-/// Build the enum packet exactly as the C++ does, in row order.
+/// Build the enum packet in row order.
 #[must_use]
 pub fn build_char_enum(rows: &[CharEnumRow], stores: &EnumStores) -> BuiltCharEnum {
     let mut writer = PacketWriter::new();

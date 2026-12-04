@@ -1,22 +1,14 @@
-//! DB script engine interpreter (Slice 6b):
-//! `Map::ScriptCommandStartDirect` + the command
-//! subset, `ScriptMgr` target resolution
-//! (`GetTargetByType`), the Conditions evaluator, and
-//! the delayed generic-script schedule
-//! (`Map::ScriptsStart`/`ScriptsProcess`). `EventAI`
-//! drives the direct path from `ai.rs`.
+//! DB script engine interpreter: the direct command dispatch, target
+//! resolution, the Conditions evaluator, and the delayed generic-script
+//! schedule. `EventAI` drives the direct path from `ai.rs`.
 //!
-//! Recorded subset deviations (full list in
-//! `docs/rust-migration-evidence/PHASE4-PROGRESS.md`):
-//! quest/item/taxi/gossip/game-event/map-event/
-//! creature-group/guardian commands and temp summons
-//! have no backing systems yet and fail with the C++
-//! error-log shape; friendly-target selection uses the
-//! slice hostility approximation (creature<->player);
-//! saved variables and instance data are in-memory
-//! only; `CONDITION_LOCAL_TIME` uses UTC instead of
-//! the host local zone; line-of-sight is always true
-//! (no vmaps, as in Slice 5).
+//! Recorded subset deviations (full list in the migration notes):
+//! quest/item/taxi/gossip/game-event/map-event/creature-group/guardian
+//! commands and temp summons have no backing systems yet and fail with an
+//! error logged; friendly-target selection uses the local hostility check
+//! (creature<->player); saved variables and instance data are in-memory
+//! only; `CONDITION_LOCAL_TIME` uses UTC instead of the host local zone;
+//! line-of-sight is always true (no vmaps at this layer).
 
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
@@ -55,12 +47,12 @@ const LISTEN_RANGE_SAY: f32 = 25.0;
 const LISTEN_RANGE_YELL: f32 = 300.0;
 /// `CONFIG_FLOAT_LISTEN_RANGE_TEXTEMOTE` default.
 const LISTEN_RANGE_TEXTEMOTE: f32 = 25.0;
-/// `LANG_UNIVERSAL` (`SharedDefines.h:246`).
+/// `LANG_UNIVERSAL`.
 const LANG_UNIVERSAL: u32 = 0;
 
-/// String-literal monster chat kind (S-41F): the fork
+/// String-literal monster chat kind (S-41F): the 
 /// `char const*` overloads cover say, text-emote, and whisper
-/// (yell/boss literals have no call sites in this slice).
+/// (yell/boss literals have no call sites here).
 #[derive(Clone, Copy)]
 pub(crate) enum MonsterSayKind {
     Say,
@@ -69,8 +61,8 @@ pub(crate) enum MonsterSayKind {
 }
 /// `POWER_MANA`.
 const POWER_MANA: u32 = 0;
-/// `SELECT_FLAG_NO_TOTEM` (`CreatureDefines.h`): the fork
-/// `GetTargetByType` hostile-arm default (`ScriptMgr.cpp`).
+/// `SELECT_FLAG_NO_TOTEM`: the 
+/// `GetTargetByType` hostile-arm default.
 const SELECT_FLAG_NO_TOTEM: u32 = 0x100;
 /// `QUEST_STATUS_COMPLETE`.
 const QUEST_STATUS_COMPLETE: i32 = 1;
@@ -80,7 +72,7 @@ const QUEST_STATUS_INCOMPLETE: i32 = 3;
 const TEAM_ALLIANCE: u32 = 469;
 /// `HORDE` team faction id.
 const TEAM_HORDE: u32 = 67;
-/// `sWorld.GetWowPatch()` for the 1.12 content patch
+/// the world configuration value` for the 1.12 content patch
 /// (progression index 10).
 const WOW_PATCH: i32 = 10;
 /// `GO_STATE_READY`.
@@ -200,7 +192,7 @@ impl Map {
     }
 
     /// OR one flag word through `object_set_field`
-    /// (`Unit::SetFlag`: read-modify-write, `Object.cpp`).
+    /// (`SetFlag`: read-modify-write, ).
     /// Returns false when the object or field is out of range.
     pub(crate) fn object_add_flag(&mut self, guid: ObjectGuid, field: u32, flag: u32) -> bool {
         let current = self.object_get_field(guid, field as u16);
@@ -208,7 +200,7 @@ impl Map {
     }
 
     /// Clear one flag word through `object_set_field`
-    /// (`Unit::RemoveFlag`: read-modify-write, `Object.cpp`).
+    /// (`RemoveFlag`: read-modify-write, ).
     /// Returns false when the object or field is out of range.
     pub(crate) fn object_remove_flag(&mut self, guid: ObjectGuid, field: u32, flag: u32) -> bool {
         let current = self.object_get_field(guid, field as u16);
@@ -216,7 +208,7 @@ impl Map {
     }
 
     /// Write one float values word on any object kind
-    /// (`Unit::SetFloatValue`, `Object.cpp:1138-1147`); same
+    /// (`SetFloatValue`, ); same
     /// range guard as `object_set_field` (`set_f32` panics
     /// out of range, so check the count first).
     pub(crate) fn object_set_float_value(
@@ -250,7 +242,7 @@ impl Map {
     }
 
     /// Read one float values word from any object kind
-    /// (`Unit::GetFloatValue`).
+    /// (`GetFloatValue`).
     pub(crate) fn object_get_float_value(&self, guid: ObjectGuid, field: u16) -> f32 {
         if let Some(entry) = self.players.get(&guid) {
             return entry.player.unit.world.object.values().get_f32(field);
@@ -265,7 +257,7 @@ impl Map {
     }
 
     /// Write one u64 values pair on any object kind
-    /// (`Unit::SetUInt64Value`, `Object.cpp:1112-1136`); same
+    /// (`SetUInt64Value`, ); same
     /// range guard as `object_set_field` (`set_u64` panics
     /// unless `index + 1 < count`).
     pub(crate) fn object_set_u64_value(
@@ -298,24 +290,24 @@ impl Map {
         false
     }
 
-    /// `Unit::SetDisplayId` (`Unit.cpp:9380`): the display word
+    /// `SetDisplayId`: the display word
     /// only. `UpdateModelData` and the pet group-update flag have
     /// no model here (recorded deviation).
     pub(crate) fn unit_set_display_id(&mut self, guid: ObjectGuid, display: u32) -> bool {
         self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_DISPLAYID), display)
     }
 
-    /// `Unit::HandleEmoteState` (`Unit.cpp:1773`): the emote-state
+    /// `HandleEmoteState`: the emote-state
     /// word only (`UNIT_NPC_EMOTESTATE`).
     pub(crate) fn unit_set_emote_state(&mut self, guid: ObjectGuid, emote: u32) -> bool {
         self.object_set_field(guid, u32::from(offsets::UNIT_NPC_EMOTESTATE), emote)
     }
 
-    /// `Unit::Mount` (`Unit.cpp:5957`): model write plus the
+    /// `Mount`: model write plus the
     /// `mount_id` display state (S-41F: state, not just a field
-    /// write). Interrupt/aura strip mirror the fork; creature
+    /// write). Interrupt/aura strip match the; creature
     /// speed recompute (`UpdateSpeed`) is unmodeled (recorded
-    /// deviation). A zero display no-ops like the fork's
+    /// deviation). A zero display no-ops like the 's
     /// display-store guard.
     pub(crate) fn unit_mount(&mut self, guid: ObjectGuid, display: u32) {
         if display == 0 {
@@ -336,8 +328,8 @@ impl Map {
         }
     }
 
-    /// `Unit::Unmount` (`Unit.cpp:5988`): clears the model write
-    /// and the `mount_id` state. No-ops when not mounted (fork
+    /// `Unmount`: clears the model write
+    /// and the `mount_id` state. No-ops when not mounted (
     /// `DISMOUNTRESULT_NOT_MOUNTED`). Speed restore unmodeled
     /// (recorded deviation, same as `unit_mount`).
     pub(crate) fn unit_unmount(&mut self, guid: ObjectGuid) {
@@ -360,16 +352,16 @@ impl Map {
         }
     }
 
-    /// `WorldObject::SetOrientation` (`Object.cpp:1467`) and
-    /// `Unit::SetInFront` (`Unit.cpp:3002`): pure orientation write
-    /// (`m_position.o` plus the `movementInfo` mirror; `relocate_unit`
+    /// `SetOrientation` and
+    /// `SetInFront`: pure orientation write
+    /// (`m_position.o` plus the `movementInfo` match; `relocate_unit`
     /// covers both, same as the `TURN_TO` / chase-arrival precedents).
-    /// Fork `SetFacingTo` (`Unit.cpp:3004`) additionally launches a
+    /// `SetFacingTo` additionally launches a
     /// facing spline; no Rust reader consumes spline `FacingInfo`,
     /// so the writer stays spline-free (S-41B R5 audit). Orientation
     /// feeds `has_in_arc` and therefore `is_facing_target` /
     /// `check_cast` callers; every family site faces before a
-    /// say/cast, the fork's direction, so the change is
+    /// say/cast, the 's direction, so the change is
     /// parity-positive (R5 audit).
     pub(crate) fn set_orientation(&mut self, guid: ObjectGuid, o: f32) {
         let Some(mut pos) = self.object_position(guid) else {
@@ -379,11 +371,11 @@ impl Map {
         self.relocate_unit(guid, pos);
     }
 
-    /// `Unit::SetFacingToObject` (`Unit.cpp:3015`): `GetAngle` turn
-    /// through the single orientation writer. The fork no-ops while
+    /// `SetFacingToObject`: `GetAngle` turn
+    /// through the single orientation writer. The no-ops while
     /// moving (`!IsStopped()` return); the writer keeps that guard
     /// via `spline.finalized()` (R5 audit). Missing/empty endpoints
-    /// return silently (fork would dereference null).
+    /// return silently ( would dereference null).
     pub(crate) fn set_facing_to_object(&mut self, guid: ObjectGuid, target: ObjectGuid) {
         if guid.is_empty() || target.is_empty() {
             return;
@@ -618,7 +610,7 @@ impl Map {
             }
             condition_type::LOCAL_TIME => {
                 // UTC hour/min from the map unix clock
-                // (C++ uses host localtime; recorded).
+                // (uses host localtime; recorded).
                 let secs = self.now_unix % 86_400;
                 let hour = (secs / 3600) as i32;
                 let min = ((secs % 3600) / 60) as i32;
@@ -641,7 +633,7 @@ impl Map {
         }
     }
 
-    /// `Player::GetTeam()` as the numeric team id.
+    /// `GetTeam`` as the numeric team id.
     pub(crate) fn player_team_id(&self, guid: ObjectGuid) -> u32 {
         let Some(entry) = self.players.get(&guid) else {
             return 0;
@@ -671,7 +663,7 @@ impl Map {
             })
     }
 
-    /// `Player::IsCurrentQuest(quest, completedOrNot)`.
+    /// `IsCurrentQuest`(quest, completedOrNot)`.
     fn player_quest_taken(&self, target: Option<ObjectGuid>, quest: i32, mode: i32) -> bool {
         if quest <= 0 {
             return false;
@@ -734,7 +726,7 @@ impl Map {
 
     // ------------------------------------------------ target resolution
 
-    /// `Unit::GetVictim` (current melee victim).
+    /// `GetVictim` (current melee victim).
     pub(crate) fn unit_victim(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
         if let Some(c) = self.creatures.get(&guid) {
             return c.unit.melee_victim;
@@ -809,7 +801,7 @@ impl Map {
     }
 
     /// Friendly units for the script target family:
-    /// same-kind units (the slice hostility model is
+    /// same-kind units (the local hostility check is
     /// player<->creature, so a creature's friendlies
     /// are creatures — self included).
     fn friendly_candidates(&self, source: ObjectGuid, radius: f32) -> Vec<ObjectGuid> {
@@ -845,8 +837,8 @@ impl Map {
         match target_type {
             script_target::PROVIDED_TARGET => target,
             script_target::HOSTILE => src.and_then(|s| self.unit_victim(s)),
-            // Fork `GetTargetByType` hostile arms
-            // (`ScriptMgr.cpp:2760-2790`): each routes through
+            // `GetTargetByType` hostile arms
+            // each routes through
             // `SelectAttackingTarget` with its mode/position and
             // `param1 ? param1 : SELECT_FLAG_NO_TOTEM`, so the
             // requirement check (totems, dead/mask, friendly,
@@ -999,7 +991,7 @@ impl Map {
                 self.pick_random(&list)
             }
             script_target::FRIENDLY_CC => {
-                // No CC auras are modeled (Slice 5), so
+                // No CC auras are modeled (the current scope), so
                 // nobody qualifies.
                 None
             }
@@ -1106,7 +1098,7 @@ impl Map {
         Some((source, target))
     }
 
-    /// `Map::ScriptCommandStartDirect`. Returns true
+    /// `ScriptCommandStartDirect`. Returns true
     /// when execution of the surrounding script must
     /// abort (command result or abort-on-failure).
     pub(crate) fn script_command_start_direct(
@@ -1163,7 +1155,7 @@ impl Map {
         false
     }
 
-    /// `Map::ScriptsStart` for generic scripts: every
+    /// `ScriptsStart` for generic scripts: every
     /// step schedules at now + delay seconds.
     pub(crate) fn scripts_start_generic(
         &mut self,
@@ -1178,8 +1170,8 @@ impl Map {
     }
 
     /// `ScriptsStart(sAreaTriggerScripts, id, player,
-    /// player)` (`Map::StartAreaTriggerScript`,
-    /// `Map.cpp:2588` DB arm).
+    /// player)` (`StartAreaTriggerScript`,
+    /// DB arm).
     pub fn scripts_start_area_trigger(&mut self, script_id: u32, player: ObjectGuid) {
         let Some(steps) = self
             .stores
@@ -1195,7 +1187,7 @@ impl Map {
 
     /// `ScriptsStart(sEventScripts, eventId, source,
     /// target)` (GO goober/camera arms,
-    /// `GameObject.cpp`).
+    /// ).
     pub fn scripts_start_event(&mut self, event_id: u32, source: ObjectGuid, target: ObjectGuid) {
         let Some(steps) = self.stores.scripts.event_scripts.get(&event_id).cloned() else {
             return;
@@ -1243,7 +1235,7 @@ impl Map {
         }
     }
 
-    /// `Map::ScriptsProcess`.
+    /// `ScriptsProcess`.
     pub(crate) fn scripts_process(&mut self) {
         loop {
             let Some((&key, _)) = self.script_schedule.iter().next() else {
@@ -2050,7 +2042,7 @@ impl Map {
                 }
             }
             command::DEAL_DAMAGE => {
-                // C++ quirk replicated: the target is
+                // quirk replicated: the target is
                 // read from `source` (self-damage).
                 let Some(src) = src_unit else { return abort };
                 if !self.unit_is_alive(src) {
@@ -2364,7 +2356,7 @@ impl Map {
         self.ai.insert(creature, ai);
     }
 
-    /// `Creature::CallAssistance` subset: nearby idle
+    /// `CallAssistance` subset: nearby idle
     /// Basic/EventAI creatures join on the caller's
     /// victim (faction friendship is approximated by
     /// the creature<->player hostility model).
@@ -2419,8 +2411,8 @@ impl Map {
     /// `u32::MAX` means no respawn; otherwise the
     /// creature returns via the normal respawn path.
     pub(crate) fn despawn_creature_now(&mut self, guid: ObjectGuid, respawn_sec: u32) {
-        // `Unit::RemoveFromWorld` ->
-        // `RemoveAllGameObjects` (Tier 4 B0-5).
+        // `RemoveFromWorld` ->
+        // `RemoveAllGameObjects`.
         self.unit_remove_all_gameobjects(guid);
         let Some(creature) = self.creatures.remove(&guid) else {
             return;
@@ -2459,7 +2451,7 @@ impl Map {
     }
 
     pub(crate) fn despawn_gameobject_now(&mut self, guid: ObjectGuid) {
-        // `GameObjectAI::OnRemoveFromWorld` runs while
+        // `OnRemoveFromWorld` runs while
         // the GO is still in the world (state taken out
         // first so a self-despawn inside cannot recurse).
         if let Some(mut state) = self.go_ai.remove(&guid)
@@ -2479,11 +2471,11 @@ impl Map {
         self.notify_object_removed(guid);
     }
 
-    /// `Creature::Respawn` immediate arm (S-41E spawn seam):
+    /// `Respawn` immediate arm (S-41E spawn seam):
     /// drop any scheduled respawn, re-materialize from the
     /// DB spawn row now, and clear the saved respawn row
     /// (same steps as `update_respawns` for one guid, minus
-    /// the due filter). Returns false with no DB row (fork
+    /// the due filter). Returns false with no DB row (
     /// summons respawn through their summoner instead).
     /// Alive creatures are already in-world: no-op true.
     pub(crate) fn respawn_creature(&mut self, guid: ObjectGuid) -> bool {
@@ -2510,7 +2502,7 @@ impl Map {
     }
 
     /// Shared tail of the manual respawn paths: evict the
-    /// corpse viewers may still track (fork `RemoveCorpse`
+    /// corpse viewers may still track ( `RemoveCorpse`
     /// destroy) and flag nearby viewers for rescan so the
     /// respawn creates promptly even when nobody moves.
     fn flag_watchers_rescan(&mut self, guid: ObjectGuid) {
@@ -2547,7 +2539,7 @@ impl Map {
         }
     }
 
-    /// `Creature::SetRespawnDelay` (`Creature.h`): stages the
+    /// `SetRespawnDelay`: stages the
     /// delay the next death respawn uses. No scheduling here;
     /// the kill path reads the field when it fires.
     pub(crate) fn set_creature_respawn_delay(&mut self, guid: ObjectGuid, secs: u32) {
@@ -2561,9 +2553,9 @@ impl Map {
         self.creatures.get(&guid).map_or(0, |c| c.respawn_delay)
     }
 
-    /// Dynamic respawn scaling (DRSS, `silithus.cpp:328-336` pattern):
+    /// Dynamic respawn scaling (DRSS, pattern):
     /// the base delay scaled down while the population exceeds the
-    /// blizzlike 2500 (`SharedDefines.h:1814`). The fork reads world
+    /// blizzlike 2500. The reads world
     /// sessions; the map sees only its own players (recorded deviation).
     pub(crate) fn drss_respawn_delay(&self, base_secs: u32) -> u32 {
         const BLIZZLIKE_REALM_POPULATION: u32 = 2500;
@@ -2576,7 +2568,7 @@ impl Map {
         }
     }
 
-    /// `Creature::SetRespawnTime` absolute arm: stage the
+    /// `SetRespawnTime` absolute arm: stage the
     /// delay and, when the creature is already dead or gone,
     /// schedule that absolute time plus the saved-row write
     /// (live creatures keep running; the field applies at
@@ -2613,7 +2605,7 @@ impl Map {
         );
     }
 
-    /// `Creature::DisappearAndDie` (`Creature.cpp:3401`): vanish
+    /// `DisappearAndDie`: vanish
     /// without loot/XP/hook fan-out (contrast `kill_unit`),
     /// then respawn on the staged delay like a normal death.
     pub(crate) fn disappear_and_die(&mut self, guid: ObjectGuid) {
@@ -2642,7 +2634,7 @@ impl Map {
         });
     }
 
-    /// `Creature::NearTeleportTo(home)` for the respawn
+    /// the near-teleport(home)` for the respawn
     /// family: snap to the stored home position (cell +
     /// watchers handled by the relocation path).
     pub(crate) fn teleport_home(&mut self, guid: ObjectGuid) {
@@ -2709,7 +2701,7 @@ impl Map {
         }
     }
 
-    /// `ChatHandler::BuildChatPacket` for the monster
+    /// `BuildChatPacket` for the monster
     /// message types.
     pub(crate) fn build_monster_chat(
         &self,
@@ -2821,12 +2813,12 @@ impl Map {
         self.emit_monster_chat(source, msg_type, &text, language, range, target);
     }
 
-    /// String-literal monster chat (S-41F): the fork `char const*`
-    /// overloads of `WorldObject::MonsterSay`, `MonsterTextEmote`,
-    /// and `MonsterWhisper` (`Object.cpp:3254-3283`). Same packet
+    /// String-literal monster chat (S-41F): the `char const*`
+    /// overloads of `MonsterSay`, `MonsterTextEmote`,
+    /// and `MonsterWhisper`. Same packet
     /// and range shape as `do_script_text`; the text comes from
     /// the call site because no broadcast/script row exists for
-    /// it. Whisper targets players only (fork `GetTypeId` gate).
+    /// it. Whisper targets players only ( `GetTypeId` gate).
     pub(crate) fn monster_say_text(
         &mut self,
         source: ObjectGuid,
@@ -2862,7 +2854,7 @@ impl Map {
     }
 
     /// Shared say/emote emit: range-broadcast one chat packet from
-    /// `source` (missing positions stay silent, same as the fork's
+    /// `source` (missing positions stay silent, same as the 's
     /// cell-visit with no listeners).
     fn emit_monster_chat(
         &mut self,
@@ -2881,7 +2873,7 @@ impl Map {
     }
 
     /// Shared whisper emit: one targeted packet to a player
-    /// target (fork `MonsterWhisper` `TYPEID_PLAYER` gate).
+    /// target ( `MonsterWhisper` `TYPEID_PLAYER` gate).
     fn emit_monster_whisper(&mut self, source: ObjectGuid, text: &str, target: Option<ObjectGuid>) {
         if let Some(t) = target.filter(|g| g.is_player()) {
             let packet =
@@ -2890,7 +2882,7 @@ impl Map {
         }
     }
 
-    /// `Unit::HandleEmoteCommand` (`SMSG_EMOTE`).
+    /// `HandleEmoteCommand` (`SMSG_EMOTE`).
     pub fn handle_emote_command(&mut self, source: ObjectGuid, emote_id: u32) {
         let mut payload = PacketWriter::new();
         payload.write_u32_le(emote_id);
@@ -2899,7 +2891,7 @@ impl Map {
         self.broadcast_movement(source, &packet);
     }
 
-    /// `HandleTextEmoteOpcode` world half: the
+    /// `packet handler` world half: the
     /// `SMSG_TEXT_EMOTE` broadcast plus the targeted
     /// creature's `ReceiveEmote` hook. The emote
     /// animation itself needs `EmotesText.dbc`
@@ -2937,7 +2929,7 @@ impl Map {
         }
     }
 
-    /// `WorldObject::PlayDirectSound` subset: the
+    /// `PlayDirectSound` subset: the
     /// source's viewers, or one player.
     pub(crate) fn play_direct_sound(
         &mut self,
@@ -3019,7 +3011,7 @@ impl Map {
         outcome == CastOutcome::Started
     }
 
-    /// `Creature::DoFlee` / `DoFleeToGetAssistance`
+    /// `DoFlee` / `DoFleeToGetAssistance`
     /// subset: marks the AI fleeing for
     /// `CreatureFamilyFleeDelay` (7000 ms default);
     /// `ai.rs` drives the away-points (the

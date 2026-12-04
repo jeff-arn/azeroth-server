@@ -1,19 +1,13 @@
-//! `character_pet` rows (Tier 1 Slice 2): load at
-//! character load, and the `Pet::SavePetToDB` /
-//! `Pet::DeleteFromDB` statement sequences. Statement
-//! texts match the fork byte-for-byte, including the
-//! double space after `` `entry`, `` in the INSERT
-//! column list. The fork reads rows through its
-//! character-database cache with the same SELECT
-//! shape (commented query text in
-//! `Pet::LoadPetFromDB`).
+//! `character_pet` rows: load at character load, plus the pet
+//! save/delete statement sequences. Statement texts keep the
+//! on-disk shape, including the double space after `` `entry`, ``
+//! in the INSERT column list, and the same SELECT shape in the
+//! loader.
 //!
 //! Pet spells/cooldowns/auras (`pet_spell`,
-//! `pet_spell_cooldown`, `pet_aura`) ride in the
-//! row's spell list for this slice; the fork's
-//! separate `_SaveSpells` tables are written by
-//! `save_pet_spells` so the C++ server can read a
-//! Rust-saved pet.
+//! `pet_spell_cooldown`, `pet_aura`) ride in the row's spell
+//! list; the separate spell tables are written by
+//! `save_pet_spells` so a saved pet round-trips.
 
 use mysql::prelude::Queryable;
 
@@ -21,8 +15,8 @@ use crate::DbError;
 
 /// `PET_SAVE_AS_CURRENT`.
 pub const PET_SAVE_AS_CURRENT: u32 = 0;
-/// `PET_SAVE_LAST_STABLE_SLOT` (`MAX_PET_STABLES` = 2
-/// in this fork's 1.12 build).
+/// `PET_SAVE_LAST_STABLE_SLOT` (`MAX_PET_STABLES` = 2 in this
+/// 1.12 build).
 pub const PET_SAVE_LAST_STABLE_SLOT: u32 = 2;
 /// `PET_SAVE_NOT_IN_SLOT`.
 pub const PET_SAVE_NOT_IN_SLOT: u32 = 100;
@@ -32,8 +26,7 @@ pub const PET_TYPE_SUMMON: u32 = 0;
 /// `HUNTER_PET`.
 pub const PET_TYPE_HUNTER: u32 = 1;
 
-/// One `character_pet` row (fork `CharacterPetCache`
-/// field set, in `LoadPetFromDB` SELECT order).
+/// One `character_pet` row, in load SELECT order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PetRow {
     pub id: u32,
@@ -52,8 +45,8 @@ pub struct PetRow {
     pub current_health: u32,
     pub current_mana: u32,
     pub current_happiness: u32,
-    /// 10 `(type, action)` pairs, fork string form
-    /// parsed (`"t a t a ... "` with trailing space).
+    /// 10 `(type, action)` pairs (`"t a t a ... "` with trailing
+    /// space).
     pub action_bar: [(u32, u32); 10],
     /// Up to 4 `(ability, teaching spell)` pairs.
     pub teach_spells: Vec<(u32, u32)>,
@@ -68,8 +61,7 @@ pub struct PetRow {
 }
 
 impl PetRow {
-    /// Serialize the action bar exactly as
-    /// `SavePetToDB` does: `"type action "` x10.
+    /// Serialize the action bar as `"type action "` x10.
     #[must_use]
     pub fn action_bar_data(&self) -> String {
         let mut out = String::new();
@@ -98,9 +90,8 @@ impl PetRow {
     }
 }
 
-/// Parse the fork action-bar string; broken data
-/// yields zeroed slots past the break (the fork
-/// refills by defaults later, `LoadPetActionBar`).
+/// Parse the action-bar string; broken data yields zeroed slots
+/// past the break (refilled with defaults later).
 #[must_use]
 pub fn parse_action_bar(data: &str) -> [(u32, u32); 10] {
     let mut out = [(0u32, 0u32); 10];
@@ -117,8 +108,7 @@ pub fn parse_action_bar(data: &str) -> [(u32, u32); 10] {
     out
 }
 
-/// Parse teach-spell pairs (stops at the first zero
-/// ability, fork semantics).
+/// Parse teach-spell pairs (stops at the first zero ability).
 #[must_use]
 pub fn parse_teach_spells(data: &str) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
@@ -146,11 +136,9 @@ const LOAD_PETS_SQL: &str = "SELECT `id`, `entry`, `owner_guid`, `display_id`, `
     `reset_talents_cost`, `reset_talents_time`, `created_by_spell`, `pet_type` \
     FROM `character_pet` WHERE `owner_guid` = ?";
 
-/// Load every pet row for an owner (the fork lazy-
-/// loads single rows through its cache; loading the
-/// ≤3 rows at character load is behavior-identical
-/// for the runtime's selection rules). Also loads
-/// each row's `pet_spell` list.
+/// Load every pet row for an owner (at most 3 rows at character
+/// load, covering the runtime's selection rules). Also loads each
+/// row's `pet_spell` list.
 ///
 /// # Errors
 ///
@@ -195,7 +183,7 @@ pub fn load_pets(conn: &mut mysql::Conn, owner_low: u32) -> Result<Vec<PetRow>, 
     Ok(out)
 }
 
-/// `Pet::_LoadSpells` row set (spell, active).
+/// Pet spell row set (spell, active).
 ///
 /// # Errors
 ///
@@ -213,11 +201,8 @@ pub fn load_pet_spells(conn: &mut mysql::Conn, pet_id: u32) -> Result<Vec<(u32, 
         .collect())
 }
 
-/// `ObjectMgr::LoadPetNumber` seed: fork starts at 1
-/// and `GeneratePetNumber` walks the cache for the
-/// next free id; the Rust counter starts at
-/// `MAX(id) + 1` which yields the same allocations
-/// for a fresh boot.
+/// Pet-number seed: the counter starts at `MAX(id) + 1`, which
+/// yields the same allocations for a fresh boot.
 ///
 /// # Errors
 ///
@@ -230,11 +215,9 @@ pub fn next_pet_number_seed(conn: &mut mysql::Conn) -> Result<u32, DbError> {
     Ok(max_id + 1)
 }
 
-/// `Pet::SavePetToDB(mode >= AS_CURRENT)` statement
-/// sequence. `mode` is the slot value to write
-/// (REAGENTS already collapsed by the caller to
-/// `NOT_IN_SLOT`, fork-side). Caller owns the
-/// transaction boundary (fork wraps the whole body).
+/// Pet-save statement sequence. `mode` is the slot value to write
+/// (REAGENTS already collapsed by the caller to not-in-slot).
+/// Caller owns the transaction boundary.
 ///
 /// # Errors
 ///
@@ -304,9 +287,8 @@ pub fn save_pet(conn: &mut mysql::Conn, row: &PetRow, mode: u32) -> Result<(), D
     save_pet_spells(conn, row)
 }
 
-/// `Pet::_SaveSpells`: rewrite the `pet_spell` rows
-/// for this pet (the fork deletes then re-inserts
-/// non-removed spells).
+/// Rewrite the `pet_spell` rows for this pet (delete then
+/// re-insert the kept spells).
 ///
 /// # Errors
 ///
@@ -324,9 +306,8 @@ pub fn save_pet_spells(conn: &mut mysql::Conn, row: &PetRow) -> Result<(), DbErr
     Ok(())
 }
 
-/// `Pet::DeleteFromDB` (without aura/cooldown
-/// tables, which this runtime does not write yet —
-/// the DELETEs are still issued for C++-saved rows).
+/// Pet delete, including the aura/cooldown tables this runtime
+/// does not write yet (the DELETEs still cover older rows).
 ///
 /// # Errors
 ///
@@ -346,9 +327,7 @@ pub fn delete_pet(conn: &mut mysql::Conn, pet_id: u32) -> Result<(), DbError> {
     Ok(())
 }
 
-/// The `HandlePetRename` immediate UPDATE
-/// (statement shape from the fork; bound instead
-/// of escaped-interpolated).
+/// Pet-rename immediate UPDATE (bound, not interpolated).
 ///
 /// # Errors
 ///
@@ -367,9 +346,8 @@ pub fn rename_pet(
     Ok(())
 }
 
-/// The slot-promotion pair from `LoadPetFromDB`
-/// (loaded pet becomes current): demote whoever
-/// held slot 0, promote this pet.
+/// Slot promotion for a loaded pet becoming current: demote
+/// whoever held slot 0, promote this pet.
 ///
 /// # Errors
 ///

@@ -124,8 +124,7 @@ pub struct ItemSpell {
     pub category_cooldown: i32,
 }
 
-/// Full `ItemPrototype` fields loaded by
-/// `ObjectMgr::LoadItemPrototypes`.
+/// Full `item_template` row.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemPrototype {
     pub item_id: u32,
@@ -228,10 +227,8 @@ impl ItemPrototypes {
         self.by_entry.is_empty()
     }
 
-    /// `pItemProto->Discovered = true` side effects
-    /// applied after the initial load
-    /// (`IsVendorItemValid`): ids not in the store
-    /// are ignored.
+    /// Discovered-flag side effects applied after the initial load: ids
+    /// not in the store are ignored.
     pub fn mark_discovered(&mut self, item_ids: impl IntoIterator<Item = u32>) {
         for item_id in item_ids {
             if let Some(proto) = self.by_entry.get_mut(&item_id) {
@@ -241,8 +238,7 @@ impl ItemPrototypes {
     }
 }
 
-/// Distinct item templates currently instantiated for
-/// characters (`FillObtainedItemsList`, characters half).
+/// Distinct item templates currently instantiated for characters.
 ///
 /// # Errors
 ///
@@ -255,10 +251,9 @@ pub fn load_obtained_item_ids(conn: &mut mysql::Conn) -> Result<HashSet<u32>, Db
         .collect())
 }
 
-/// Loads the full item prototypes at the progressive
-/// max patch, mirroring `ObjectMgr::LoadItemPrototypes`.
-/// `obtained_items` is the C++ `FillObtainedItemsList`
-/// set; discovered state follows the C++ rule exactly.
+/// Loads the full item prototypes at the progressive max patch.
+/// `obtained_items` is the instantiated-items set; discovered state
+/// follows the same rule.
 ///
 /// # Errors
 ///
@@ -411,12 +406,10 @@ pub fn load_item_prototypes<S: BuildHasher>(
     Ok(ItemPrototypes { by_entry })
 }
 
-/// `ItemPrototype::GetAllowedEquipSlots` (`Item.cpp:560`)
-/// equipment-slot candidates in fork order (`None`
-/// pads). Starting-item quivers (type 27) have no fork
-/// arm and stay slotless here, as in the cache pass;
-/// the login grant routes bags/quivers by container
-/// capacity instead.
+/// Equipment-slot candidates in order (`None` pads). Starting-item
+/// quivers (type 27) have no arm and stay slotless here, as in the cache
+/// pass; the login grant routes bags/quivers by container capacity
+/// instead.
 #[must_use]
 pub fn allowed_equip_slots(
     proto: &ItemPrototype,

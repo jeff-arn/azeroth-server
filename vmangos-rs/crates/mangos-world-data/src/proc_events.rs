@@ -1,7 +1,6 @@
-//! `spell_proc_event` loader (`SpellMgr::LoadSpellProcEvents`)
-//! with higher-rank fill from `spell_chain` (the DB-table
-//! arm of the fork's chain sources; Talent/DBC-derived
-//! chains are not modeled).
+//! `spell_proc_event` loader with higher-rank fill from `spell_chain`
+//! (the DB-table arm of the chain sources; Talent/DBC-derived chains are
+//! not modeled).
 
 use std::collections::HashMap;
 
@@ -10,10 +9,9 @@ use mangos_db::row::Fields;
 use mangos_spells::entry::ProcEventEntry;
 use mysql::prelude::Queryable;
 
-/// Loads all `spell_proc_event` rows visible at
-/// `supported_build`, then copies each row to higher
-/// ranks of its `spell_chain` chain that lack their
-/// own row (`SpellRankHelper::FillHigherRanks`).
+/// Loads all `spell_proc_event` rows visible at `supported_build`, then
+/// copies each row to higher ranks of its `spell_chain` chain that lack
+/// their own row.
 ///
 /// # Errors
 ///

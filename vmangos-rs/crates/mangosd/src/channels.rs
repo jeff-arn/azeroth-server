@@ -1,16 +1,15 @@
-//! Chat channels (Slice B.2b): `Channel` + `ChannelMgr`
-//! from `Channel.cpp`/`ChannelMgr.cpp`, as a pure state
+//! Chat channels: `Channel` + `ChannelMgr` as a pure state
 //! machine. Operations take an acting-player view (and
 //! actor-resolved target views) and return outbound
 //! packets as [`ChannelOut`]; the world actor resolves
 //! sessions, applies ignore filtering for `ToAll`, and
 //! owns the two per-faction managers.
 //!
-//! Deviations from the fork: honor rank is a constant 0
+//! Deviations: honor rank is a constant 0
 //! (no honor system yet, so `WorldDefense` speech mutes
-//! like a rank-0 player in C++), the account-flag
+//! like a rank-0 player), the account-flag
 //! public-channel vanish mute and bot chat hooks are not
-//! ported, channel-list visibility uses the security
+//! handled, channel-list visibility uses the security
 //! gate only (no GM invisibility state), and the
 //! channel-owner name resolves from online players only
 //! (no DB name-by-guid lookup).
@@ -25,7 +24,7 @@ use mangos_world_data::chat_channels::{ChatChannelDbc, dbc_flags};
 
 use crate::security;
 
-/// `ChatNotify` values (`Channel.h:35-71`).
+/// Channel-notify values.
 pub mod notify {
     pub const JOINED: u8 = 0x00;
     pub const LEFT: u8 = 0x01;
@@ -58,7 +57,7 @@ pub mod notify {
     pub const PLAYER_INVITE_BANNED: u8 = 0x1E;
 }
 
-/// `Channel::ChannelFlags` (`Channel.h:87-103`).
+/// Channel-flag values.
 pub mod channel_flag {
     pub const CUSTOM: u8 = 0x01;
     pub const TRADE: u8 = 0x04;
@@ -68,7 +67,7 @@ pub mod channel_flag {
     pub const LFG: u8 = 0x40;
 }
 
-/// `Channel::ChannelMemberFlags` (`Channel.h:119-130`).
+/// Channel-member-flag values.
 pub mod member_flag {
     pub const OWNER: u8 = 0x01;
     pub const MODERATOR: u8 = 0x02;
@@ -76,15 +75,13 @@ pub mod member_flag {
     pub const MUTED: u8 = 0x08;
 }
 
-/// `CHANNEL_ID_WORLD_DEFENSE` (`Channel.h:79`).
+/// The WorldDefense channel id.
 pub const CHANNEL_ID_WORLD_DEFENSE: u32 = 23;
-/// `GuildRecruitment`'s exact flag set (`Channel.h:101`,
-/// checked literally in `Channel::Join`).
+/// GuildRecruitment flag set, checked literally on join.
 const GUILD_RECRUITMENT_FLAGS: u8 = 0x38;
 
 /// The world actor's view of one online player for
-/// channel permission checks (`GetSession()->GetSecurity`,
-/// `GetTeam`).
+/// channel permission checks (security level, team).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChannelActor {
     pub guid_low: u32,
@@ -113,8 +110,8 @@ fn player_guid(guid_low: u32) -> ObjectGuid {
     ObjectGuid::with_entry(HighGuid::PLAYER, 0, guid_low)
 }
 
-/// `normalizePlayerName(name, 128)` for custom channel
-/// names (`Channel::Channel`, `ObjectMgr.cpp:62-80`).
+/// Custom channel name normalization (first letter uppercased,
+/// rest lowercased, at most 128 chars).
 #[must_use]
 pub fn normalize_channel_name(name: &str) -> Option<String> {
     let mut chars = name.chars();
@@ -127,7 +124,7 @@ pub fn normalize_channel_name(name: &str) -> Option<String> {
     Some(normalized)
 }
 
-/// `Channel` (`Channel.h:84-312`).
+/// One chat channel.
 #[derive(Clone, Debug)]
 pub struct Channel {
     announce: bool,
@@ -144,9 +141,9 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// `Channel::Channel(name)`: built-in detection via
+    /// Channel constructor: built-in detection via
     /// `ChatChannels.dbc`, else custom-channel rules
-    /// (including the fork's `World`/`China` specials).
+    /// (including the `World`/`China` specials).
     #[must_use]
     pub fn new(name: &str, dbc: &ChatChannelDbc) -> Self {
         let mut channel = Self {
@@ -355,8 +352,8 @@ impl Channel {
         }
         if change_owner {
             let new_owner = self.players.keys().next().copied();
-            // C++ `SetOwner(ObjectGuid())` no-ops on the
-            // missing player, leaving the old owner guid.
+            // With no members left there is no successor, so the
+            // old owner guid stays.
             if let Some(new_owner) = new_owner {
                 out.extend(self.set_owner_internal(new_owner, true, None));
             }
@@ -364,11 +361,10 @@ impl Channel {
         out
     }
 
-    /// `Channel::Leave(guid, false)` for logout cleanup;
-    /// announces still fire in C++ (the announce gate is
-    /// outside the `send` condition) with the departing
-    /// player's security unknown — treated as a plain
-    /// player, matching `GetPlayer` during teardown.
+    /// Leave for logout cleanup; announces still fire
+    /// (the announce gate is outside the `send` condition) with the
+    /// departing player's security unknown — treated as a plain
+    /// player.
     pub fn leave_cleanup(&mut self, guid_low: u32) -> Vec<ChannelOut> {
         self.leave(
             ChannelActor {
@@ -381,13 +377,12 @@ impl Channel {
         )
     }
 
-    /// `Channel::SetOwner(guid, exclaim)`. `new_owner` is
-    /// the actor view of `guid_low` when the caller has
-    /// it; C++ returns early when the player can't be
-    /// found, and refuses non-GM owners on GENERAL-flag
-    /// channels. Ownership transfer triggered internally
-    /// (leave/kick) passes `None` and the owner must be a
-    /// current member to take effect.
+    /// Owner transfer. `new_owner` is the actor view of
+    /// `guid_low` when the caller has it; returns early when the
+    /// player can't be found, and refuses non-GM owners on
+    /// GENERAL-flag channels. Ownership transfer triggered
+    /// internally (leave/kick) passes `None` and the owner must
+    /// be a current member to take effect.
     fn set_owner_internal(
         &mut self,
         guid_low: u32,
@@ -400,11 +395,10 @@ impl Channel {
             if !self.is_on(guid_low) {
                 return Vec::new();
             }
-            // Internal succession: C++ resolves the
-            // member's session security here; members
-            // are online by construction, and the
-            // GENERAL gate below uses plain-player
-            // security unless the actor supplied it.
+            // Internal succession: the member's session
+            // security applies here; members are online by
+            // construction, and the GENERAL gate below uses
+            // plain-player security unless the actor supplied it.
             security::PLAYER
         };
         if self.has_flag(channel_flag::GENERAL) && security < security::GAMEMASTER {
@@ -577,8 +571,8 @@ impl Channel {
         }
     }
 
-    /// `Channel::SetModerator`/`SetMute` (`Channel.h:268`):
-    /// mode-change broadcast only on an actual change.
+    /// Moderator/mute update: mode-change broadcast only on
+    /// an actual change.
     fn set_member_flag(&mut self, guid_low: u32, flag: u8, set: bool) -> Vec<ChannelOut> {
         let old_flags = self.player_flags(guid_low);
         if (old_flags & flag != 0) == set {
@@ -743,8 +737,8 @@ impl Channel {
         vec![self.all_packet(packet, ignore_source)]
     }
 
-    /// `Channel::Invite`. `target_ignores_actor` mirrors
-    /// `GetSocial()->HasIgnore`.
+    /// Channel invite; `target_ignores_actor` is the social
+    /// ignore check for actor→target.
     #[must_use]
     pub fn invite(
         &self,
@@ -873,16 +867,15 @@ pub fn not_on_packet(name: &str) -> WorldPacket {
     packet
 }
 
-/// `ChannelMgr` (`ChannelMgr.cpp:52-129`): per-faction
-/// channel map keyed by lowercased name.
+/// Per-faction channel map keyed by lowercased name.
 #[derive(Clone, Debug, Default)]
 pub struct ChannelMgr {
     channels: HashMap<String, Channel>,
 }
 
 impl ChannelMgr {
-    /// Constructor + `CreateDefaultChannels`: the fork's
-    /// staff monitoring channels, announce off.
+    /// Constructor with the default staff monitoring channels,
+    /// announce off.
     #[must_use]
     pub fn new_with_defaults(dbc: &ChatChannelDbc) -> Self {
         let mut mgr = Self::default();

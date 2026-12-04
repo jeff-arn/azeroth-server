@@ -1,29 +1,24 @@
-//! `Lock.dbc` rows (`LockEntry`, fork
-//! `DBCStructure.h:456-463`, fmt `DBCfmt.h:61`
-//! `"niiiiiiiiiiiiiiiiiiiiiiiixxxxxxxx"`, store
-//! `sLockStore` `DBCStores.cpp:69,229`): id plus
-//! eight `(Type, Index, Skill)` triples; the eight
-//! trailing `Action` words are padding the producer
-//! skips, so produced rows carry 25 fields (0-24).
+//! `Lock.dbc` rows: id plus eight `(Type, Index, Skill)` triples; the
+//! eight trailing `Action` words are padding the producer skips, so
+//! produced rows carry 25 fields (0-24).
 //!
-//! Built by the mangosd binary from generic DBC
-//! rows, like [`crate::chat_channels::ChatChannelDbc`].
-//! DBC-only: no DB or save-shape touch.
+//! Built by the mangosd binary from generic DBC rows, like
+//! [`crate::chat_channels::ChatChannelDbc`]. DBC-only: no DB or
+//! save-shape touch.
 
 use std::collections::HashMap;
 
-/// `MAX_LOCK_CASE` (`DBCStructure.h:450`).
+/// Lock cases per entry.
 pub const MAX_LOCK_CASE: usize = 8;
 
-/// `LockKeyType` (`SharedDefines.h:818-823`).
+/// Lock key types.
 pub mod lock_key {
     pub const NONE: u32 = 0;
     pub const ITEM: u32 = 1;
     pub const SKILL: u32 = 2;
 }
 
-/// One `LockEntry` subset (`DBCStructure.h:456-463`;
-/// `Action[8]` omitted, matching the producer skip).
+/// One `LockEntry` subset (`Action[8]` omitted, matching the producer skip).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LockEntry {
     pub id: u32,
@@ -56,7 +51,7 @@ impl LockEntry {
     }
 }
 
-/// Loaded `Lock.dbc` (`sLockStore`).
+/// Loaded `Lock.dbc`.
 #[derive(Clone, Debug, Default)]
 pub struct LockStore {
     entries: HashMap<u32, LockEntry>,
@@ -70,14 +65,13 @@ impl LockStore {
         Self { entries }
     }
 
-    /// `sLockStore.LookupEntry(lockId)`.
+    /// Looks up a lock by id.
     #[must_use]
     pub fn get(&self, lock_id: u32) -> Option<LockEntry> {
         self.entries.get(&lock_id).copied()
     }
 
-    /// Id set for template validation
-    /// (`CheckGameObjectTemplate` lock arms).
+    /// Id set for template validation (gameobject template lock arms).
     #[must_use]
     pub fn ids(&self) -> std::collections::HashSet<u32> {
         self.entries.keys().copied().collect()

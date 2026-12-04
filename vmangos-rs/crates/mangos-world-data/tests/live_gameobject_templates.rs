@@ -33,8 +33,8 @@ fn bench_gameobject_templates_load() {
     let elevator = templates.get(4170).expect("Mesa Elevator");
     assert_eq!(elevator.go_type, TYPE_TRANSPORT);
     let display_ids = templates.transport_display_ids();
-    // SQL counts 15 distinct displays; C++ then erases 462 and 562
-    // ("no model on which to path", ObjectMgr.cpp:8008-8009).
+    // SQL counts 15 distinct displays; the loader then erases 462 and 562
+    // (no model on which to path).
     assert_eq!(display_ids.len(), 13);
     assert!(!display_ids.contains(&462));
     assert!(!display_ids.contains(&562));

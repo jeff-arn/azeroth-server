@@ -1,32 +1,25 @@
-//! Spawn-row stores + the static spawn grid index, ported from
-//! `ObjectMgr::LoadCreatures` / `LoadGameobjects` /
-//! `AddCreatureToGrid` / `AddGameobjectToGrid`
-//! (`ObjectMgr.cpp:2275-2651`), `CreatureData`
-//! (`CreatureDefines.h:370-412`), `GameObjectData`
-//! (`GameObjectDefines.h:909-929`), spawn flags
-//! (`ObjectDefines.h:127-134`) and grid math
-//! (`Maps/GridDefines.h:38-59,145-167`).
+//! Spawn-row stores + the static spawn grid index.
 //!
-//! Faithful bits that matter:
+//! Loads the `creature` and `gameobject` tables into data maps plus a
+//! map id → cell id → guid grid index: creature spawn rows, gameobject
+//! spawn rows, spawn flags, and the grid cell math.
+//!
+//! Load semantics that matter:
 //!
 //! - Rows are inserted into the data maps **before** the map /
 //!   state / rotation / coordinate validations, so rows that
-//!   fail them stay in the store (never grid-added), exactly as
-//!   in C++.
+//!   fail them stay in the store (never grid-added).
 //! - Creature rows outside the current content patch stay in
 //!   the store with `SPAWN_FLAG_DISABLED` OR-ed in; gameobject
-//!   rows outside the patch are skipped entirely (the C++
-//!   asymmetry at `ObjectMgr.cpp:2418-2419` vs `:2524-2525`).
+//!   rows outside the patch are skipped entirely.
 //! - Grid membership requires not-already-present (reload),
 //!   in-patch, and event/pool ids all zero. Transport-type GOs
 //!   never grid-add; they register as elevator transports.
 //! - `instanciated_continent_instance_id` is stored as 0:
-//!   `GetContinentInstanceId` returns 0 unless
-//!   `ContinentsInstantiate` is on, and the polygon port belongs
-//!   to the Slice 3 map manager (reported at load).
-//! - Map existence comes from a caller-supplied id set
-//!   (`sMapStorage` / `IsValidMAP`); when absent, validation is
-//!   skipped and reported, and rows grid-add unconditionally.
+//!   continent instancing is not implemented yet (reported at load).
+//! - Map existence comes from a caller-supplied id set; when absent,
+//!   validation is skipped and reported, and rows grid-add
+//!   unconditionally.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -43,7 +36,7 @@ use crate::load_report::LoadReport;
 /// `MAX_CREATURE_IDS_PER_SPAWN`.
 pub const MAX_CREATURE_IDS_PER_SPAWN: usize = 5;
 
-/// `SPAWN_FLAG_ACTIVE` (`ObjectDefines.h:127`).
+/// Spawn is active.
 pub const SPAWN_FLAG_ACTIVE: u32 = 0x01;
 /// `SPAWN_FLAG_DISABLED`.
 pub const SPAWN_FLAG_DISABLED: u32 = 0x02;
@@ -60,48 +53,45 @@ pub const SPAWN_FLAG_NOT_VISIBLE: u32 = 0x40;
 /// `SPAWN_FLAG_DEAD` (creature only).
 pub const SPAWN_FLAG_DEAD: u32 = 0x80;
 
-/// `CREATURE_STATIC_FLAG_NO_AUTOMATIC_REGEN`
-/// (`CreatureDefines.h:109`).
+/// Creature static flag bit: no automatic health/mana regeneration.
 const STATIC_FLAG_NO_AUTOMATIC_REGEN: u32 = 0x0000_0400;
-/// `CLASS_WARRIOR` (`SharedDefines.h:82`).
+/// Warrior class id (exempt from the low-mana clamp below).
 const CLASS_WARRIOR: u32 = 1;
 
 /// `MAX_GO_STATE`: `GOState` enum has `READY`=0, `ACTIVE`=1,
 /// `ACTIVE_ALTERNATIVE`=2 (+MAX sentinel 3 at 5875).
 const MAX_GO_STATE: u32 = 3;
 
-/// `MAX_NUMBER_OF_GRIDS` / `SIZE_OF_GRIDS` (`GridDefines.h:38-41`).
+/// Grid cells per map side.
 pub const MAX_NUMBER_OF_GRIDS: u32 = 64;
-/// `TOTAL_NUMBER_OF_CELLS_PER_MAP` (`GridDefines.h:54`): 64 * 16.
+/// Total cells per map: grids per side times cells per grid (64 * 16).
 pub const TOTAL_NUMBER_OF_CELLS_PER_MAP: u32 = 1024;
 
-/// `MaNGOS::ComputeCellPair` (`GridDefines.h:150-167`): computed
-/// in `f64` like the C++ (comment says "for having same result
-/// as MySQL calculations"), then C-style truncation to `int`,
-/// then `CoordPair(y, x)` clamped via the constructor (`val < 0`
-/// keeps the request in debug asserts only; stores as `uint32`
-/// — negative results wrap, as in C++).
+/// Computes the grid cell pair for world coordinates: arithmetic runs in
+/// `f64` (matching the precision the `creature`/`gameobject` position
+/// columns were written with), then C-style truncation to `int`;
+/// out-of-range values wrap when stored as `uint32`.
 ///
 /// Returns `(x_coord, y_coord)`.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // f32->f64 widening is exact; the arithmetic is f64 as in C++
+#[allow(clippy::cast_precision_loss)] // f32->f64 widening is exact; the cell arithmetic stays in f64
 pub fn compute_cell_pair(x: f32, y: f32) -> (u32, u32) {
-    // SIZE_OF_GRIDS/16 and its half, as f32 literals like the macros.
+    // Grid size / 16 and its half, matching the grid-size constants.
     let size_of_grid_cell = f64::from(mangos_movement::movement_info::SIZE_OF_GRIDS / 16.0);
     let center_offset = size_of_grid_cell / 2.0;
     let center = 512.0; // CENTER_GRID_CELL_ID
     let x_val = ((f64::from(x) - center_offset) / size_of_grid_cell + center + 0.5) as i32;
     let y_val = ((f64::from(y) - center_offset) / size_of_grid_cell + center + 0.5) as i32;
-    // CoordPair constructor stores into uint32 members.
+    // Cell coordinates store as uint32 members (negatives wrap).
     (
         u32::from_ne_bytes(x_val.to_ne_bytes()),
         u32::from_ne_bytes(y_val.to_ne_bytes()),
     )
 }
 
-/// Flat cell id used by `AddCreatureToGrid` (`ObjectMgr.cpp:2464`):
+/// Flat cell id for grid registration:
 /// `y * TOTAL_NUMBER_OF_CELLS_PER_MAP + x` with wrapping u32 math
-/// for out-of-range inputs, as in C++.
+/// for out-of-range inputs.
 #[must_use]
 pub fn cell_id(x: f32, y: f32) -> u32 {
     let (cx, cy) = compute_cell_pair(x, y);
@@ -109,7 +99,7 @@ pub fn cell_id(x: f32, y: f32) -> u32 {
         .wrapping_add(cx)
 }
 
-/// `struct WorldLocation` (`SharedDefines.h:1828-1839`).
+/// Map id plus world position and orientation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WorldLocation {
     pub map_id: u16,
@@ -126,7 +116,7 @@ impl WorldLocation {
     }
 }
 
-/// `struct CreatureData` (`CreatureDefines.h:370-412`).
+/// One row of the `creature` spawn table.
 #[derive(Clone, Debug)]
 pub struct CreatureSpawn {
     pub creature_id: [u32; MAX_CREATURE_IDS_PER_SPAWN],
@@ -141,10 +131,9 @@ pub struct CreatureSpawn {
     pub visibility_mod: f32,
     /// `game_event_creature.event` (signed; 0 = not
     /// event-controlled). Materialization gating
-    /// lives in `mangos-map` (B0-8).
+    /// lives in `mangos-map`.
     pub game_event: i16,
-    /// Non-DB field; 0 until the Slice 3 map manager ports
-    /// continent instancing (module docs).
+    /// Non-DB field; stays 0 until continent instancing is implemented.
     pub instanciated_continent_instance_id: u32,
 }
 
@@ -168,26 +157,25 @@ impl Default for CreatureSpawn {
 }
 
 impl CreatureSpawn {
-    /// `GetObjectGuid` (`CreatureDefines.h:387`) — `HIGHGUID_UNIT`.
+    /// Builds the spawn GUID for the low guid: a unit guid keyed on the first creature id.
     #[must_use]
     pub fn object_guid(&self, low_guid: u32) -> ObjectGuid {
         ObjectGuid::with_entry(mangos_guid::HighGuid::UNIT, self.creature_id[0], low_guid)
     }
 
-    /// `GetCreatureIdCount` (`CreatureDefines.h:405-411`).
+    /// Count of set creature ids (length of the nonzero prefix).
     #[must_use]
     pub fn creature_id_count(&self) -> usize {
         self.creature_id.iter().take_while(|&&id| id != 0).count()
     }
 
-    /// `HasCreatureId` (`CreatureDefines.h:404`).
+    /// Whether the given entry id is among this spawn's creature ids.
     #[must_use]
     pub fn has_creature_id(&self, id: u32) -> bool {
         self.creature_id.contains(&id)
     }
 
-    /// `ChooseCreatureId` (`CreatureDefines.h:389-403`): uniform
-    /// pick among the nonzero prefix via caller-supplied
+    /// Uniform pick among the nonzero prefix via caller-supplied
     /// `urand(0, count-1)`; falls back to entry 1 when empty
     /// (unreachable for store-loaded rows, which validate id).
     #[must_use]
@@ -199,14 +187,14 @@ impl CreatureSpawn {
         1
     }
 
-    /// `GetRandomRespawnTime` (`CreatureDefines.h:388`).
+    /// Random respawn delay within the configured min/max range.
     #[must_use]
     pub fn random_respawn_time(&self, urand: impl FnOnce(u32, u32) -> u32) -> u32 {
         urand(self.spawntimesecsmin, self.spawntimesecsmax)
     }
 }
 
-/// `struct GameObjectData` (`GameObjectDefines.h:913-929`).
+/// One row of the `gameobject` spawn table.
 #[derive(Clone, Debug, Default)]
 pub struct GameObjectSpawn {
     /// Entry in `gameobject_template`.
@@ -230,8 +218,7 @@ pub struct GameObjectSpawn {
 }
 
 impl GameObjectSpawn {
-    /// `GetRandomRespawnTime` (`GameObjectDefines.h:928`): the
-    /// signed fields are cast to `uint32` for the roll.
+    /// Random respawn delay; the signed fields are cast to `uint32` for the roll.
     #[must_use]
     pub fn random_respawn_time(&self, urand: impl FnOnce(u32, u32) -> u32) -> u32 {
         urand(
@@ -241,9 +228,8 @@ impl GameObjectSpawn {
     }
 }
 
-/// `CellObjectGuids` (`ObjectMgr.h:149-154`): static spawn GUIDs
-/// per cell. Corpses join at runtime (player-guid → instance),
-/// empty after load.
+/// Static spawn GUIDs per cell. Corpses join at runtime
+/// (player-guid → instance), empty after load.
 #[derive(Clone, Debug, Default)]
 pub struct CellObjectGuids {
     pub creatures: BTreeSet<u32>,
@@ -251,29 +237,29 @@ pub struct CellObjectGuids {
     pub corpses: BTreeMap<u32, u32>,
 }
 
-/// `m_MapObjectGuids` (`ObjectMgr.h:155`): map id → cell id → sets.
+/// Map id → cell id → per-cell spawn guid sets.
 #[derive(Clone, Debug, Default)]
 pub struct SpawnGrid {
     by_map: HashMap<u32, HashMap<u32, CellObjectGuids>>,
 }
 
 impl SpawnGrid {
-    /// `AddCreatureToGrid` (`ObjectMgr.cpp:2461-2469`).
+    /// Registers a creature spawn guid in the grid cell for the position.
     pub fn add_creature(&mut self, guid: u32, position: &WorldLocation) {
         self.cell_mut(position).creatures.insert(guid);
     }
 
-    /// `RemoveCreatureFromGrid` (`ObjectMgr.cpp:2471-2479`).
+    /// Removes a creature spawn guid from its grid cell.
     pub fn remove_creature(&mut self, guid: u32, position: &WorldLocation) {
         self.cell_mut(position).creatures.remove(&guid);
     }
 
-    /// `AddGameobjectToGrid` (`ObjectMgr.cpp:2633-2641`).
+    /// Registers a gameobject spawn guid in the grid cell for the position.
     pub fn add_gameobject(&mut self, guid: u32, position: &WorldLocation) {
         self.cell_mut(position).gameobjects.insert(guid);
     }
 
-    /// `RemoveGameobjectFromGrid` (`ObjectMgr.cpp:2643-2651`).
+    /// Removes a gameobject spawn guid from its grid cell.
     pub fn remove_gameobject(&mut self, guid: u32, position: &WorldLocation) {
         self.cell_mut(position).gameobjects.remove(&guid);
     }
@@ -312,15 +298,14 @@ impl SpawnGrid {
     }
 }
 
-/// The ObjectMgr-owned spawn stores (`m_CreatureDataMap`,
-/// `m_GameObjectDataMap`, `m_MapObjectGuids`, elevator registry).
+/// The spawn stores: creature rows, gameobject rows, the grid index,
+/// and the elevator transport registry.
 #[derive(Clone, Debug, Default)]
 pub struct SpawnData {
     creatures: HashMap<u32, CreatureSpawn>,
     gameobjects: HashMap<u32, GameObjectSpawn>,
     grid: SpawnGrid,
-    /// `sTransportMgr.AddElevatorTransportForMap` registrations:
-    /// map id → transport GO guids, in load order.
+    /// Elevator transport registrations: map id → transport GO guids, in load order.
     elevator_transports: HashMap<u32, Vec<u32>>,
 }
 
@@ -342,8 +327,7 @@ impl SpawnData {
         data
     }
 
-    /// Test-fixture constructor for gameobject spawns
-    /// (Tier 4 B0-5).
+    /// Test-fixture constructor for gameobject spawns.
     #[must_use]
     pub fn from_gameobjects_for_tests(spawns: Vec<(u32, GameObjectSpawn)>) -> Self {
         let mut data = Self::default();
@@ -354,20 +338,19 @@ impl SpawnData {
         data
     }
 
-    /// Test-fixture insertion of one gameobject spawn
-    /// into an existing store (Tier 4 B0-5).
+    /// Test-fixture insertion of one gameobject spawn into an existing store.
     pub fn insert_gameobject_for_tests(&mut self, guid: u32, spawn: GameObjectSpawn) {
         self.grid.add_gameobject(guid, &spawn.position);
         self.gameobjects.insert(guid, spawn);
     }
 
-    /// `GetCreatureData(guid)` (`ObjectMgr.h`, map lookup).
+    /// Looks up a creature spawn row by guid.
     #[must_use]
     pub fn creature(&self, guid: u32) -> Option<&CreatureSpawn> {
         self.creatures.get(&guid)
     }
 
-    /// `GetGameObjectData(guid)`.
+    /// Looks up a gameobject spawn row by guid.
     #[must_use]
     pub fn gameobject(&self, guid: u32) -> Option<&GameObjectSpawn> {
         self.gameobjects.get(&guid)
@@ -437,17 +420,19 @@ fn note_spawn_skips(table: &str, map_ids: Option<&HashSet<u32>>, report: &mut Lo
         ));
     }
     report.error(
-        "spawn load: instanciated continent instance ids stored as 0 (continent instancing lands with the Slice 3 map manager)".to_string(),
+        "spawn load: instanciated continent instance ids stored as 0 (continent instancing is not implemented yet)".to_string(),
     );
 }
 
 impl SpawnData {
-    /// `LoadCreatures(reload)` (`ObjectMgr.cpp:2275-2459`).
+    /// Loads the `creature` spawn table: validates each row, inserts it into
+    /// the store, and grid-registers rows that are in-patch, new on reload,
+    /// and free of event/pool control.
     ///
     /// # Errors
     ///
     /// Returns [`DbError`] on driver failure.
-    #[allow(clippy::too_many_lines)] // one C++ loader body, kept in row order
+    #[allow(clippy::too_many_lines)] // one loader body, kept in row order
     pub fn load_creatures(
         &mut self,
         conn: &mut mysql::Conn,
@@ -562,7 +547,7 @@ impl SpawnData {
             let guid_pool_id = f.i32(18) as i16;
             let entry_pool_id = f.i32(19) as i16;
 
-            // Inserted before the map/existence tail, as in C++:
+            // Inserted before the map/existence tail:
             // rows failing later checks stay in the store.
             let map_exists =
                 map_ids.is_none_or(|set| set.contains(&u32::from(data.position.map_id)));
@@ -621,14 +606,15 @@ impl SpawnData {
         Ok(report)
     }
 
-    /// `LoadGameobjects(reload)` (`ObjectMgr.cpp:2481-2631`).
-    /// `go_display_ids` gates the display-exists check
-    /// (`sGameObjectDisplayInfoStore`); `None` skips it (reported).
+    /// Loads the `gameobject` spawn table: validates each row, inserts it into
+    /// the store, and grid-registers eligible rows (transports register as
+    /// elevators instead). `go_display_ids` gates the display-exists check;
+    /// `None` skips it (reported).
     ///
     /// # Errors
     ///
     /// Returns [`DbError`] on driver failure.
-    #[allow(clippy::too_many_lines)] // one C++ loader body, kept in row order
+    #[allow(clippy::too_many_lines)] // one loader body, kept in row order
     pub fn load_gameobjects(
         &mut self,
         conn: &mut mysql::Conn,
@@ -707,7 +693,7 @@ impl SpawnData {
                 instanciated_continent_instance_id: 0,
             };
 
-            // Inserted before the validation tail, as in C++.
+            // Inserted before the validation tail.
             let store = |this: &mut Self, data: GameObjectSpawn| {
                 this.gameobjects.insert(guid, data);
             };
@@ -797,7 +783,7 @@ impl SpawnData {
 }
 
 /// `SELECT entry FROM map_template` helper for the spawn
-/// loaders' map-existence validation (`sMapStorage` keys).
+/// loaders' map-existence validation.
 ///
 /// # Errors
 ///

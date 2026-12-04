@@ -1,7 +1,6 @@
-//! Faction templates and the initial reputation state
-//! projection (`ObjectMgr::LoadFactions`,
-//! `ReputationMgr::Initialize`, `ReputationMgr::LoadFromDB`,
-//! and `SendInitialReputations`).
+//! Faction templates and the initial reputation state projection:
+//! per-build `faction` and `faction_template` rows, plus the
+//! per-character starting `(flags, standing)` pairs.
 
 use std::collections::HashMap;
 
@@ -29,7 +28,7 @@ pub const FACTION_DB_VISIBLE: i32 = 0x01;
 pub const FACTION_DB_ATWAR: i32 = 0x02;
 pub const FACTION_DB_INACTIVE: i32 = 0x04;
 
-/// `SMSG_INITIALIZE_FACTIONS` always carries 64 slots.
+/// The client initialize-factions packet always carries 64 slots.
 pub const INITIAL_FACTION_SLOTS: usize = 64;
 
 /// The `faction` fields reputation initialization consults.
@@ -41,16 +40,13 @@ pub struct FactionEntry {
     pub class_masks: [u32; 4],
     pub base_values: [i32; 4],
     pub flags: [u32; 4],
-    /// `team` (`DBCStructure.h:318`): the team/parent
-    /// faction id the reputation team-award half
-    /// (`RewardReputation`) resolves through
-    /// (`GetFactionEntry(pFactionEntry->team)`).
+    /// `team`: the team/parent faction id the reputation
+    /// team-award half resolves through.
     pub team: u32,
 }
 
 impl FactionEntry {
-    /// `FactionEntry::GetIndexFitTo`: first slot matching
-    /// race and (empty or matching) class masks.
+    /// First slot matching race and (empty or matching) class masks.
     #[must_use]
     pub fn index_fit_to(&self, race_mask: u32, class_mask: u32) -> Option<usize> {
         (0..4).find(|&index| {
@@ -60,17 +56,14 @@ impl FactionEntry {
     }
 }
 
-/// `FACTION_TEMPLATE_FLAG_ATTACK_PVP_ACTIVE_PLAYERS`
-/// (`DBCEnums.h:81`): contested-guard faction.
+/// Contested-guard faction template flag.
 pub const FACTION_TEMPLATE_FLAG_ATTACK_PVP_ACTIVE_PLAYERS: u32 = 0x0000_1000;
 
-/// One `faction_template` row
-/// (`FactionTemplateEntry`, `DBCStructure.h:342-352`).
+/// One `faction_template` row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FactionTemplateEntry {
     pub id: u32,
-    /// Reputation faction this template maps to
-    /// (`faction_id` column; `GetFactionId`).
+    /// Reputation faction this template maps to (`faction_id` column).
     pub faction: u32,
     pub faction_flags: u32,
     pub our_mask: u32,
@@ -81,7 +74,8 @@ pub struct FactionTemplateEntry {
 }
 
 impl FactionTemplateEntry {
-    /// `IsFriendlyTo` (`DBCStructure.h:358-380`).
+    /// Whether this template is friendly to another: explicit enemies deny,
+    /// explicit friends allow, otherwise mask overlap decides.
     #[must_use]
     pub fn is_friendly_to(&self, entry: &FactionTemplateEntry) -> bool {
         if entry.faction != 0 {
@@ -99,7 +93,8 @@ impl FactionTemplateEntry {
         self.friendly_mask & entry.our_mask != 0 || self.our_mask & entry.our_mask != 0
     }
 
-    /// `IsHostileTo` (`DBCStructure.h:381-390`).
+    /// Whether this template is hostile to another: explicit enemies grant,
+    /// explicit friends deny, otherwise hostile-mask overlap decides.
     #[must_use]
     pub fn is_hostile_to(&self, entry: &FactionTemplateEntry) -> bool {
         if entry.faction != 0 {
@@ -172,13 +167,12 @@ impl FactionStore {
         }
     }
 
-    /// Attaches `faction_template` rows (the DB half
-    /// of `LoadFactions`; also the test-fixture seam).
+    /// Attaches `faction_template` rows (also the test-fixture seam).
     pub fn set_templates(&mut self, templates: impl IntoIterator<Item = FactionTemplateEntry>) {
         self.templates = templates.into_iter().map(|t| (t.id, t)).collect();
     }
 
-    /// `sFactionTemplateStore.LookupEntry(id)`.
+    /// Looks up a faction template by id.
     #[must_use]
     pub fn template(&self, template_id: u32) -> Option<FactionTemplateEntry> {
         self.templates.get(&template_id).copied()
@@ -190,18 +184,17 @@ impl FactionStore {
         self.templates.len()
     }
 
-    /// `WorldObject::GetFactionId` for a unit carrying
-    /// `template_id` in `UNIT_FIELD_FACTIONTEMPLATE`:
-    /// the template's reputation faction, else 0.
+    /// Resolves a unit's reputation faction from its faction-template id
+    /// (`UNIT_FIELD_FACTIONTEMPLATE`): the template's reputation faction,
+    /// else 0.
     #[must_use]
     pub fn faction_id_for_template(&self, template_id: u32) -> u32 {
         self.template(template_id).map_or(0, |t| t.faction)
     }
 
-    /// `ReputationMgr::Initialize` plus `LoadFromDB`, reduced
-    /// to the 64 `(flags, standing)` pairs on the wire.
-    /// Standings are the stored deltas, exactly as
-    /// `SendInitialReputations` sends `FactionState.Standing`.
+    /// Builds the 64 `(flags, standing)` pairs sent at login: template
+    /// defaults overlaid with one saved row per faction. Standings are
+    /// the stored deltas.
     #[must_use]
     pub fn initial_slots(
         &self,
@@ -244,11 +237,10 @@ impl FactionStore {
     }
 }
 
-/// One faction's `(flags, standing)` runtime state
-/// (`ReputationMgr::Initialize` defaults overlaid with
-/// one `LoadFromDB` row): shared by the login projection
-/// (`FactionStore::initial_slots`) and the kill path, so
-/// both compute the same flags from the same inputs.
+/// One faction's `(flags, standing)` runtime state: template defaults
+/// overlaid with one saved row. Shared by the login projection
+/// ([`FactionStore::initial_slots`]) and the kill path, so both compute
+/// the same flags from the same inputs.
 #[must_use]
 pub fn runtime_state(
     entry: &FactionEntry,
@@ -320,7 +312,7 @@ fn set_at_war(flags: &mut u32, on: bool) {
     }
 }
 
-/// Loads `ObjectMgr::LoadFactions` for build 5875.
+/// Loads the `faction` and `faction_template` tables for build 5875.
 ///
 /// # Errors
 ///
@@ -351,8 +343,7 @@ pub fn load_factions(conn: &mut mysql::Conn) -> Result<FactionStore, DbError> {
             team: f.u32(18),
         }
     }));
-    // The `faction_template` half of `LoadFactions`
-    // (progressive on `build`, as above).
+    // The `faction_template` half (progressive on `build`, as above).
     let template_rows: Vec<mysql::Row> = conn.exec(
         "SELECT `id`, `faction_id`, `faction_flags`, `our_mask`, `friendly_mask`,          `hostile_mask`, `enemy_faction1`, `enemy_faction2`, `enemy_faction3`,          `enemy_faction4`, `friend_faction1`, `friend_faction2`, `friend_faction3`,          `friend_faction4` FROM `faction_template` t1          WHERE `build` = (SELECT max(`build`) FROM `faction_template` t2                           WHERE t1.`id` = t2.`id` AND `build` <= ?)",
         (SUPPORTED_CLIENT_BUILD,),
@@ -373,10 +364,10 @@ pub fn load_factions(conn: &mut mysql::Conn) -> Result<FactionStore, DbError> {
     Ok(store)
 }
 
-/// `MAX_SPILLOVER_FACTIONS` (`SharedDefines.h:130`).
+/// Spillover faction slots per template.
 pub const MAX_SPILLOVER_FACTIONS: usize = 4;
 
-/// `ReputationOnKillEntry` (`ObjectMgr.h:290-301`).
+/// One `creature_onkill_reputation` row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReputationOnKillEntry {
     pub repfaction1: u32,
@@ -390,7 +381,7 @@ pub struct ReputationOnKillEntry {
     pub team_dependent: bool,
 }
 
-/// `RepRewardRate` (`ObjectMgr.h:283-288`).
+/// Reputation rate multipliers for one faction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RepRewardRate {
     pub quest_rate: f32,
@@ -398,7 +389,7 @@ pub struct RepRewardRate {
     pub spell_rate: f32,
 }
 
-/// `RepSpilloverTemplate` (`ObjectMgr.h:303-308`).
+/// One `reputation_spillover_template` row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RepSpilloverTemplate {
     pub faction: [u32; MAX_SPILLOVER_FACTIONS],
@@ -406,8 +397,7 @@ pub struct RepSpilloverTemplate {
     pub faction_rank: [u32; MAX_SPILLOVER_FACTIONS],
 }
 
-/// `m_RepOnKillMap` / `m_RepRewardRateMap` /
-/// `m_RepSpilloverTemplateMap` (`ObjectMgr.h:1467-1469`).
+/// All three reputation-gain stores.
 #[derive(Clone, Debug, Default)]
 pub struct ReputationKillStores {
     on_kill: HashMap<u32, ReputationOnKillEntry>,
@@ -416,23 +406,21 @@ pub struct ReputationKillStores {
 }
 
 impl ReputationKillStores {
-    /// `GetReputationOnKillEntry`: `None` on miss, exactly
-    /// like the fork's null return (the kill then grants
-    /// no reputation).
+    /// Looks up an on-kill entry: `None` on miss (the kill then
+    /// grants no reputation).
     #[must_use]
     pub fn get_on_kill(&self, creature_entry: u32) -> Option<ReputationOnKillEntry> {
         self.on_kill.get(&creature_entry).copied()
     }
 
-    /// `GetRepRewardRate`: `None` on miss (no multiplier,
-    /// fork keeps `percent` unchanged).
+    /// Looks up a reward-rate entry: `None` on miss (no multiplier;
+    /// `percent` stays unchanged).
     #[must_use]
     pub fn get_reward_rate(&self, faction_id: u32) -> Option<RepRewardRate> {
         self.reward_rates.get(&faction_id).copied()
     }
 
-    /// `GetRepSpilloverTemplate`: `None` on miss (no
-    /// spillover arms).
+    /// Looks up a spillover template: `None` on miss (no spillover arms).
     #[must_use]
     pub fn get_spillover(&self, faction_id: u32) -> Option<RepSpilloverTemplate> {
         self.spillover.get(&faction_id).copied()
@@ -473,13 +461,12 @@ impl ReputationKillStores {
     }
 }
 
-/// `MAX_REPUTATION_RANK` (`SharedDefines.h:128`).
+/// Reputation rank count.
 pub const MAX_REPUTATION_RANK: u32 = 8;
 
-/// All three reputation-gain stores in fork boot order
-/// (`World.cpp:1486-1492`: reward-rate, on-kill,
-/// spillover). Empty tables yield empty stores and boot
-/// continues, exactly like the fork's log-and-return.
+/// Loads all three reputation-gain stores in boot order (reward-rate,
+/// on-kill, spillover). Empty tables yield empty stores and boot
+/// continues.
 ///
 /// # Errors
 ///
@@ -491,8 +478,7 @@ pub fn load_reputation_kill_stores(
     factions: &FactionStore,
     report: &mut LoadReport,
 ) -> Result<ReputationKillStores, DbError> {
-    // `ObjectMgr::LoadAllIdentifiers`: every
-    // `creature_template` entry, including rows above the
+    // Every `creature_template` entry, including rows above the
     // active patch (those skip silently below).
     let id_rows: Vec<mysql::Row> =
         conn.exec("SELECT DISTINCT `entry` FROM `creature_template`", ())?;
@@ -517,9 +503,8 @@ pub fn load_reputation_kill_stores(
     })
 }
 
-/// `ObjectMgr::LoadReputationRewardRate`
-/// (`ObjectMgr.cpp:8440-8505`): no patch gate; rows with
-/// an unknown faction or any negative rate are skipped.
+/// Loads `reputation_reward_rate`: no patch gate; rows with an unknown
+/// faction or any negative rate are skipped.
 ///
 /// # Errors
 ///
@@ -561,11 +546,9 @@ pub fn load_rep_reward_rates(
     Ok(map)
 }
 
-/// `ObjectMgr::LoadReputationOnKill`
-/// (`ObjectMgr.cpp:8507-8583`): patch-gated per creature;
-/// rows with an unknown creature or faction are skipped
-/// (silently when the creature id exists at another
-/// patch, mirroring `IsExistingCreatureId`).
+/// Loads `creature_onkill_reputation`: patch-gated per creature; rows
+/// with an unknown creature or faction are skipped (silently when the
+/// creature id exists at another patch).
 ///
 /// # Errors
 ///
@@ -633,10 +616,9 @@ pub fn load_reputation_on_kill(
     Ok(map)
 }
 
-/// `ObjectMgr::LoadReputationSpilloverTemplate`
-/// (`ObjectMgr.cpp:8585-8693`): per-slot validation uses
-/// an inner continue (the row still loads); the redundant
-/// whole-row faction checks run after.
+/// Loads `reputation_spillover_template`: per-slot validation uses an
+/// inner continue (the row still loads); the redundant whole-row
+/// faction checks run after.
 ///
 /// # Errors
 ///
@@ -703,9 +685,9 @@ pub fn load_rep_spillover_templates(
                 }
             }
         }
-        // Redundant whole-row checks (`ObjectMgr.cpp:8660-83`):
-        // every surviving slot re-resolves by construction,
-        // so this only re-reports a genuinely missing faction.
+        // Redundant whole-row checks: every surviving slot re-resolves
+        // by construction, so this only re-reports a genuinely
+        // missing faction.
         let mut skip_row = false;
         for slot in 0..MAX_SPILLOVER_FACTIONS {
             if template.faction[slot] != 0 && factions.get(template.faction[slot]).is_none() {

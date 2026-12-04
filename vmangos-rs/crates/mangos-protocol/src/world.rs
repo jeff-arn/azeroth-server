@@ -1,10 +1,9 @@
-//! World-server wire core for build 5875, byte-faithful to
-//! `WorldSocket.{h,cpp}`, `WorldPacket.h`, `AuthCrypt.{h,cpp}`,
-//! `Opcodes.h`, and `PacketProcessing.h`.
+//! World-server wire core for build 5875: packet header framing, the
+//! `AuthCrypt` stream cipher, `WorldPacket`, and session-entry packets.
 //!
 //! This module intentionally owns only transport/session-entry
 //! primitives. Handler dispatch and world simulation belong to the
-//! future `mangosd` runtime; the generated opcode registry supplies
+//! `mangosd` runtime; the generated opcode registry supplies
 //! the metadata those layers share.
 
 use num_bigint::BigUint;
@@ -13,8 +12,7 @@ use sha1::{Digest, Sha1};
 use crate::buffer::{PacketReader, PacketWriter, ReadError};
 use crate::srp::{bn_as_byte_array, bn_from_hex};
 
-/// Number of opcode slots in the 1.12.1 table
-/// (`Opcodes_1_12_1.h::NUM_MSG_TYPES`). There are 826 registered
+/// Number of opcode slots in the 1.12.1 table. There are 826 registered
 /// rows because two slots are deliberately unregistered.
 pub const NUM_MSG_TYPES: usize = 828;
 
@@ -22,17 +20,16 @@ pub const NUM_MSG_TYPES: usize = 828;
 pub const CLIENT_HEADER_SIZE: usize = 6;
 /// Server packet header size on the wire.
 pub const SERVER_HEADER_SIZE: usize = 4;
-/// Largest accepted `ClientPktHeader::size` value
-/// (`WorldSocket.cpp:111`; includes the 4-byte command).
+/// Largest accepted `ClientPktHeader::size` value (includes the 4-byte
+/// command).
 pub const MAX_CLIENT_PACKET_SIZE: u16 = 0x2800;
 /// Largest payload representable by the u16 server size field after
 /// accounting for its 2-byte command.
 pub const MAX_SERVER_PAYLOAD_SIZE: usize = (u16::MAX - 2) as usize;
-/// Outbound queue high-water mark after which C++ disconnects the
-/// socket (`WorldSocket.cpp:523`).
+/// Outbound queue high-water mark: the socket layer disconnects past this.
 pub const SEND_QUEUE_CAPACITY: usize = 1024;
 
-/// First-slice world opcodes. The complete generated registry lives
+/// Session-entry world opcodes. The complete generated registry lives
 /// in [`crate::opcode_table`].
 pub mod opcode {
     pub const CMSG_CHAR_ENUM: u16 = 55;
@@ -48,8 +45,8 @@ pub mod opcode {
     pub const SMSG_LOGOUT_COMPLETE: u16 = 77;
 }
 
-/// `SMSG_AUTH_RESPONSE` result bytes from `SharedDefines.h` (the
-/// shared logon/world response enum; `AUTH_OK == 12`).
+/// `SMSG_AUTH_RESPONSE` result bytes (the shared logon/world response
+/// enum; `AUTH_OK == 12`).
 pub mod auth_response {
     pub const OK: u8 = 12;
     pub const FAILED: u8 = 13;
@@ -75,7 +72,7 @@ pub mod auth_response {
     pub const PARENTAL_CONTROL: u8 = 33;
 }
 
-/// `SessionStatus` (`Opcodes.h:140-148`).
+/// Session states gating opcode dispatch.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[repr(u8)]
 pub enum SessionStatus {
@@ -87,10 +84,8 @@ pub enum SessionStatus {
     Unhandled = 5,
 }
 
-/// Canonical `PacketProcessing` queue classes
-/// (`PacketProcessing.h:25-76`). C++ aliases are associated
-/// constants below because several names intentionally share a
-/// queue class.
+/// Packet-processing queue classes. Aliases are associated constants
+/// below because several names intentionally share a queue class.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[repr(u8)]
 pub enum PacketProcessing {
@@ -110,9 +105,8 @@ impl PacketProcessing {
     pub const GUILD: Self = Self::World;
 }
 
-/// Header-only rolling XOR used by the world socket
-/// (`AuthCrypt.cpp:29-74`). State indices are u8 exactly as in C++;
-/// each byte first reduces its index modulo the key length.
+/// Header-only rolling XOR used by the world socket. State indices are
+/// `u8`; each byte first reduces its index modulo the key length.
 #[derive(Clone, Debug, Default)]
 pub struct AuthCrypt {
     key: Vec<u8>,
@@ -134,9 +128,7 @@ impl AuthCrypt {
         Self::default()
     }
 
-    /// `Init`: reset both directional indices. The key is left as
-    /// previously set, matching the C++ call order (`SetKey` then
-    /// `Init` in `_HandleAuthSession`).
+    /// Resets both directional indices, leaving the key as previously set.
     pub fn init(&mut self) {
         self.send_i = 0;
         self.send_j = 0;
@@ -150,8 +142,8 @@ impl AuthCrypt {
         self.initialized
     }
 
-    /// `SetKey`: C++ replaces an empty key with one zero byte so
-    /// the modulo in the transform is defined.
+    /// Sets the key; an empty key becomes one zero byte so the modulo in
+    /// the transform is defined.
     pub fn set_key(&mut self, key: &[u8]) {
         self.key = if key.is_empty() {
             vec![0]
@@ -160,8 +152,7 @@ impl AuthCrypt {
         };
     }
 
-    /// Set the key from an SRP session key using the same minimal
-    /// little-endian feed as `K.AsByteArray()`.
+    /// Sets the key from an SRP session key (minimal little-endian feed).
     pub fn set_key_biguint(&mut self, key: &BigUint) {
         self.set_key(&bn_as_byte_array(key));
     }
@@ -180,11 +171,9 @@ impl AuthCrypt {
         index
     }
 
-    /// `DecryptRecv`: transforms only the first six bytes and is a
-    /// no-op before `init` (or, defensively, with no key set).
-    /// C++ has undefined modulo-by-zero behaviour in the latter,
-    /// unreachable state; Rust leaves the bytes unchanged instead
-    /// of panicking.
+    /// Transforms only the first six bytes; no-op before `init` (or,
+    /// defensively, with no key set — the bytes are left unchanged
+    /// instead of panicking).
     pub fn decrypt_recv(&mut self, data: &mut [u8]) {
         if !self.initialized || self.key.is_empty() || data.len() < Self::CRYPTED_RECV_LEN {
             return;
@@ -214,10 +203,8 @@ impl AuthCrypt {
     }
 }
 
-/// A rejected client packet header. C++ logs and stops arming the
-/// read loop on these conditions (`WorldSocket.cpp:111-119`);
-/// returning the decoded values lets the Rust socket layer log the
-/// same facts before applying its explicit close policy.
+/// A rejected client packet header. Returning the decoded values lets the
+/// socket layer log the facts before applying its explicit close policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MalformedHeader {
     SizeTooSmall { size: u16, opcode: u32 },
@@ -226,7 +213,7 @@ pub enum MalformedHeader {
 }
 
 impl MalformedHeader {
-    /// Decoded size, for the C++ malformed-packet log line.
+    /// Decoded size, for the malformed-packet log line.
     #[must_use]
     pub const fn size(&self) -> u16 {
         match self {
@@ -236,7 +223,7 @@ impl MalformedHeader {
         }
     }
 
-    /// Decoded opcode, for the C++ malformed-packet log line.
+    /// Decoded opcode, for the malformed-packet log line.
     #[must_use]
     pub const fn opcode(&self) -> u32 {
         match self {
@@ -281,8 +268,8 @@ pub struct ClientHeader {
 }
 
 impl ClientHeader {
-    /// Decrypt and validate one six-byte wire header. As in C++,
-    /// the crypt state advances even when validation then fails.
+    /// Decrypts and validates one six-byte wire header; the crypt state
+    /// advances even when validation then fails.
     ///
     /// # Errors
     ///
@@ -343,11 +330,11 @@ impl std::fmt::Display for PacketTooLarge {
 
 impl std::error::Error for PacketTooLarge {}
 
-/// Encode and encrypt `ServerPktHeader` (`WorldSocket.cpp:574-582`).
+/// Encodes and encrypts a server packet header.
 ///
 /// # Errors
 ///
-/// Returns [`PacketTooLarge`] when C++ would truncate the u16
+/// Returns [`PacketTooLarge`] on payloads that would truncate the u16
 /// size field; rejecting avoids silently emitting a corrupt frame.
 pub fn encode_server_header(
     crypt: &mut AuthCrypt,
@@ -405,9 +392,8 @@ impl WorldPacket {
         }
     }
 
-    /// `Initialize`: clear the payload, set opcode, and reserve at
-    /// least `reserve` bytes. The receive stamp is unchanged, as in
-    /// `WorldPacket::Initialize`.
+    /// Clears the payload, sets the opcode, and reserves at least `reserve`
+    /// bytes. The receive stamp is unchanged.
     pub fn initialize(&mut self, opcode: u16, reserve: usize) {
         self.body.clear();
         if self.body.capacity() < reserve {
@@ -459,8 +445,7 @@ impl WorldPacket {
     ///
     /// # Errors
     ///
-    /// Returns [`PacketTooLarge`] rather than reproducing C++'s
-    /// truncating `static_cast<uint16>` size conversion.
+    /// Returns [`PacketTooLarge`] rather than truncating the size to `u16`.
     pub fn encode(&self, crypt: &mut AuthCrypt) -> Result<Vec<u8>, PacketTooLarge> {
         let header = encode_server_header(crypt, self.opcode, self.body.len())?;
         let mut out = Vec::with_capacity(SERVER_HEADER_SIZE + self.body.len());
@@ -470,7 +455,7 @@ impl WorldPacket {
     }
 }
 
-/// `SMSG_AUTH_CHALLENGE << authSeed` (`WorldSocket.cpp:508-510`).
+/// Builds the auth-challenge packet carrying `auth_seed`.
 #[must_use]
 pub fn build_auth_challenge(auth_seed: u32) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -480,8 +465,7 @@ pub fn build_auth_challenge(auth_seed: u32) -> WorldPacket {
     packet
 }
 
-/// Single-byte `SMSG_AUTH_RESPONSE` used by every world-auth exit
-/// in `WorldSocket::_HandleAuthSession`.
+/// Single-byte `SMSG_AUTH_RESPONSE` used by every world-auth exit path.
 #[must_use]
 pub fn build_auth_response(code: u8) -> WorldPacket {
     WorldPacket::with_body(opcode::SMSG_AUTH_RESPONSE, [code])
@@ -494,13 +478,11 @@ pub struct PingPacket {
     pub latency: u32,
 }
 
-/// Parse `CMSG_PING`: two little-endian u32 values
-/// (`WorldSocket.cpp:444-453` under build > 1.8.4).
+/// Parses `CMSG_PING`: two little-endian u32 values (ping, latency).
 ///
 /// # Errors
 ///
-/// Returns [`ReadError`] on a short body instead of reproducing
-/// C++'s exception path as a panic.
+/// Returns [`ReadError`] on a short body instead of panicking.
 pub fn parse_ping(body: &[u8]) -> Result<PingPacket, ReadError> {
     let mut reader = PacketReader::new(body);
     Ok(PingPacket {
@@ -509,7 +491,7 @@ pub fn parse_ping(body: &[u8]) -> Result<PingPacket, ReadError> {
     })
 }
 
-/// `SMSG_PONG << ping` (`WorldSocket.cpp:498-500`).
+/// Builds the pong reply echoing `ping`.
 #[must_use]
 pub fn build_pong(ping: u32) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -520,8 +502,8 @@ pub fn build_pong(ping: u32) -> WorldPacket {
 }
 
 /// Parsed `CMSG_AUTH_SESSION` body. Bytes after the digest are
-/// retained verbatim for `WorldSession::BuildAddonPacket`, which in
-/// C++ continues reading the same `WorldPacket`.
+/// retained verbatim for addon-packet assembly, which continues reading
+/// the same `WorldPacket`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthSessionPacket {
     pub client_build: u32,
@@ -532,8 +514,8 @@ pub struct AuthSessionPacket {
     pub addon_data: Vec<u8>,
 }
 
-/// Parse `CMSG_AUTH_SESSION` in `_HandleAuthSession` order:
-/// build, server id, account C-string, client seed, SHA1 digest.
+/// Parses `CMSG_AUTH_SESSION`: build, server id, account C-string, client
+/// seed, SHA1 digest.
 /// The account bytes use the existing lossy C-string reader like
 /// the logon protocol; database lookup remains the authority on
 /// whether the resulting account name exists.
@@ -568,10 +550,9 @@ pub fn session_key_from_hex(hex: &str) -> Option<BigUint> {
     bn_from_hex(hex)
 }
 
-/// Expected world-auth digest from `WorldSocket.cpp:353-364`:
-/// SHA1(account || zero-u32 || client-seed || server-seed || K),
-/// with integer words in supported little-endian host order and K
-/// in `BigNumber::AsByteArray()` minimal little-endian form.
+/// Expected world-auth digest: SHA1(account || zero-u32 || client-seed ||
+/// server-seed || K), with integer words in little-endian host order and
+/// K in minimal little-endian form.
 #[must_use]
 pub fn expected_auth_session_digest(
     account: &str,

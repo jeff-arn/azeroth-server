@@ -1,6 +1,6 @@
 // C ABI over the vendored Detour C++ classes (dtNavMesh / dtNavMeshQuery).
 // The ONLY bridge between Rust and Detour; everything here is a thin
-// forwarding wrapper so the Rust side never mirrors C++ class layouts
+// forwarding wrapper so the Rust side never depends on C++ class layouts
 // (dtQueryFilter is constructed inside the shim from flag words).
 #ifndef MANGOS_DETOUR_SHIM_H
 #define MANGOS_DETOUR_SHIM_H

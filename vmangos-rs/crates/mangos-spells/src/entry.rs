@@ -1,26 +1,23 @@
-//! `SpellEntry` subset + the deterministic spell math
-//! (`CalculateSpellEffectValue`, `GetCastTime`,
-//! `GetDuration`/`CalculateDuration`, `CalculatePowerCost`,
-//! `CalcArmorReducedDamage`, `ditheru`) ported from
-//! `SpellCaster.cpp` / `SpellEntry.cpp` / `Spell.cpp`.
+//! `SpellEntry` subset + the deterministic spell math (effect
+//! value, cast time, duration, power cost, armor reduction,
+//! stochastic rounding).
 //! Spell mods, scripts, bonus coefficients and creature
-//! level scaling are out of the Slice 5 subset (the
-//! no-aura/no-spellpower reduction of
-//! `SpellDamageBonusDone/Taken` is the identity, which
+//! level scaling are out of scope (the no-aura/no-spellpower
+//! reduction of damage/healing bonuses is the identity, which
 //! the map layer relies on and records).
 
 use std::collections::HashMap;
 
-/// Dice/rounding source (C++ `irand`/`frand` semantics;
+/// Dice/rounding source (inclusive-int / unit-float semantics;
 /// values compatible, streams not bit-identical).
 pub trait SpellRng {
-    /// Inclusive `irand(min, max)`.
+    /// Inclusive random int in `[min, max]`.
     fn irand(&mut self, min: i32, max: i32) -> i32;
-    /// `frand(0, 1)` for `ditheru`.
+    /// Random float in `[0, 1)` for stochastic rounding.
     fn frand01(&mut self) -> f32;
 }
 
-/// One effect slot of a spell (indices 0..3 in C++).
+/// One effect slot of a spell (indices 0..3).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SpellEffectData {
     /// `Effect[]` (fields[62]).
@@ -55,8 +52,7 @@ pub struct SpellEffectData {
     /// `EffectChainTarget[]` (fields[104]).
     pub chain_target: u32,
     /// `EffectItemType[]` (fields[107]); for modifier
-    /// auras this is the spell-family affect mask
-    /// (`SpellMgr::GetSpellAffectMask`).
+    /// auras this is the spell-family affect mask.
     pub item_type: u64,
     /// `EffectMiscValue[]` (fields[110]).
     pub misc_value: i32,
@@ -68,8 +64,8 @@ pub struct SpellEffectData {
     pub dmg_multiplier: f32,
 }
 
-/// `class SpellEntry` subset (`SpellMgr::LoadSpell`
-/// field indices in doc comments).
+/// `SpellEntry` subset (field indices in doc comments are the
+/// load columns).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpellEntry {
     pub id: u32,
@@ -106,7 +102,7 @@ pub struct SpellEntry {
     pub recovery_time: u32,
     /// fields[21].
     pub category_recovery_time: u32,
-    /// fields[22..25] (`SpellMgr.cpp:3801-3803`).
+    /// fields[22..25].
     pub interrupt_flags: u32,
     pub aura_interrupt_flags: u32,
     pub channel_interrupt_flags: u32,
@@ -130,7 +126,7 @@ pub struct SpellEntry {
     /// fields[37].
     pub range_index: u32,
     /// fields[38] (projectile speed; > 0 makes the spell
-    /// delayed — unsupported in the slice).
+    /// delayed — unsupported).
     pub speed: f32,
     /// fields[40].
     pub stack_amount: u32,
@@ -206,8 +202,7 @@ pub struct SpellDbcTables {
 }
 
 impl SpellEntry {
-    /// `SpellEntry::GetDuration` (abs of column 0, -1
-    /// stays -1).
+    /// Duration in ms (abs of column 0, -1 stays -1).
     #[must_use]
     pub fn duration_ms(&self, tables: &SpellDbcTables) -> i32 {
         match tables.durations.get(&self.duration_index) {
@@ -217,7 +212,7 @@ impl SpellEntry {
         }
     }
 
-    /// `SpellEntry::GetMaxDuration`.
+    /// Max duration in ms (abs of column 0, -1 stays -1).
     #[must_use]
     pub fn max_duration_ms(&self, tables: &SpellDbcTables) -> i32 {
         match tables.durations.get(&self.duration_index) {
@@ -227,34 +222,32 @@ impl SpellEntry {
         }
     }
 
-    /// `CalculateDuration` subset (no combo points, no
-    /// spell mods, no aura script).
+    /// Duration subset (no combo points, no spell mods, no aura
+    /// script).
     #[must_use]
     pub fn calculate_duration_ms(&self, tables: &SpellDbcTables) -> i32 {
         self.duration_ms(tables)
     }
 
-    /// `SpellEntry::GetCastTime` subset: DBC row +
-    /// per-level with `spellRank = 0` (no chain data in
-    /// the slice — instant rows dominate the candidates),
-    /// `MinCastTime` clamp, no cast-speed modifiers.
+    /// Cast time subset: DBC row + per-level with rank 0 (no chain
+    /// data — instant rows dominate the candidates), min-cast-time
+    /// clamp, no cast-speed modifiers.
     #[must_use]
     pub fn cast_time_ms(&self, tables: &SpellDbcTables) -> u32 {
         let Some(row) = tables.cast_times.get(&self.casting_time_index) else {
             return 0;
         };
-        // spellRank/5 == 0 in the subset.
+        // Rank term is 0 without chain data.
         #[allow(clippy::cast_possible_wrap)]
         let mut cast_time = row.cast_time + row.cast_time_per_level * (-(self.base_level as i32));
         cast_time = cast_time.max(row.min_cast_time);
         if cast_time > 0 { cast_time as u32 } else { 0 }
     }
 
-    /// `SpellEntry::IsRemovedOnShapeLostSpell`
-    /// (`SpellEntry.h:1033`): stance-carrying spells
-    /// (plus the verbatim 24864 special-case) die with
-    /// the form unless explicitly allowed while
-    /// unshifted or barred while shapeshifted.
+    /// True when the spell dies with the form: stance-carrying
+    /// spells (plus the verbatim 24864 special-case) unless
+    /// explicitly allowed while unshifted or barred while
+    /// shapeshifted.
     #[must_use]
     pub fn is_removed_on_shape_lost_spell(&self) -> bool {
         const ATTR_NOT_SHAPESHIFT: u32 = 0x0001_0000;
@@ -264,14 +257,10 @@ impl SpellEntry {
             && self.attributes & ATTR_NOT_SHAPESHIFT == 0
     }
 
-    /// `SpellEntry::IsNeedCastSpellAtFormApply`
-    /// (`SpellEntry.h:1001-1009`): passive-like spells
-    /// whose stance mask admits the form are (re)cast
-    /// on form apply, unless they carry
-    /// `SPELL_ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED`.
-    /// The 24864 Cat special-case is transcribed
-    /// verbatim (fork comment: Feline Swiftness
-    /// Passive lacks the expected stance bit).
+    /// True for passive-like spells whose stance mask admits the
+    /// form, (re)cast on form apply unless explicitly allowed while
+    /// unshifted. The 24864 Cat special-case is verbatim (its
+    /// passive lacks the expected stance bit).
     #[must_use]
     pub fn is_need_cast_spell_at_form_apply(&self, form: u8) -> bool {
         const ATTR_PASSIVE: u32 = 0x40;
@@ -284,7 +273,7 @@ impl SpellEntry {
         stance_hit && self.attributes_ex2 & ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED == 0
     }
 
-    /// `IsAreaEffectTarget` (`SpellEntry.h:374`) target set.
+    /// True for area-effect target ids.
     #[must_use]
     pub fn is_area_effect_target(target: u32) -> bool {
         matches!(
@@ -293,7 +282,7 @@ impl SpellEntry {
         )
     }
 
-    /// `GetAuraMaxTicks` (`SpellEntry.cpp:752`).
+    /// Max aura ticks (duration over amplitude, clamped).
     #[must_use]
     pub fn aura_max_ticks(&self, tables: &SpellDbcTables) -> u16 {
         use crate::defines::{aura as aura_type, effect};
@@ -327,8 +316,8 @@ impl SpellEntry {
         6
     }
 
-    /// `GetCastTimeForBonus` (`SpellEntry.cpp:514`); `dot`
-    /// is the fork `DamageEffectType == DOT` test.
+    /// Cast time for bonus scaling; `dot` marks damage-over-time
+    /// spells.
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     pub fn cast_time_for_bonus(&self, tables: &SpellDbcTables, dot: bool) -> u32 {
@@ -404,7 +393,7 @@ impl SpellEntry {
         casting_time
     }
 
-    /// `CalculateDefaultCoefficient` (`SpellEntry.cpp:619`).
+    /// Default bonus coefficient.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn default_coefficient(&self, tables: &SpellDbcTables, dot: bool) -> f32 {
@@ -421,15 +410,12 @@ impl SpellEntry {
         (self.cast_time_for_bonus(tables, dot) as f32 / 3500.0) * dot_factor
     }
 
-    /// `CalculateCustomCoefficient` (`SpellEntry.cpp:638`)
-    /// subset: Seal of Command by id; shaman chain scaling
-    /// needs the cast's target count (`chain_targets` <= 1
-    /// leaves coeff unchanged; the fork also applies
-    /// `SPELLMOD_EFFECT_PAST_FIRST` to the multiplier past
-    /// the first target — caller passes the modded
+    /// Custom coefficient subset: Seal of Command by id; shaman
+    /// chain scaling needs the cast's target count (`chain_targets`
+    /// <= 1 leaves coeff unchanged — the caller passes the modded
     /// multiplier via `chain_multiplier` when known).
     /// Seal of Righteousness needs `SpellIconID`, which
-    /// this entry subset does not carry — recorded.
+    /// this entry subset does not carry — recorded gap.
     #[must_use]
     pub fn custom_coefficient(
         &self,
@@ -460,8 +446,7 @@ impl SpellEntry {
         }
     }
 
-    /// `SpellCaster::CalculateLevelPenalty`
-    /// (`SpellCaster.cpp:1528`, Nostalrius formula).
+    /// Level penalty (Nostalrius formula).
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn level_penalty(&self) -> f32 {
@@ -479,14 +464,10 @@ impl SpellEntry {
         tables.ranges.get(&self.range_index).map_or(0.0, |r| r.max)
     }
 
-    /// `Spell::CalculatePowerCost` subset: flat +
-    /// per-level (rank 0) + percentage arm on the
-    /// fork's bases (`Spell.cpp:7053`): create mana
-    /// for `POWER_MANA`, create health for
-    /// `POWER_HEALTH`, max power for the rest. No
-    /// spell mods or cost auras.
-    /// `SPELL_ATTR_EX_USE_ALL_MANA` handled by
-    /// draining the full pool.
+    /// Power cost subset: flat + per-level (rank 0) + percentage
+    /// arm on create mana for mana, create health for health, max
+    /// power for the rest. No spell mods or cost auras. The
+    /// use-all-mana attribute drains the full pool.
     #[must_use]
     pub fn power_cost(
         &self,
@@ -521,13 +502,10 @@ impl SpellEntry {
         if cost < 0 { 0 } else { cost as u32 }
     }
 
-    /// `SpellCaster::CalculateSpellEffectValue`
-    /// (`SpellCaster.cpp:876`) subset: no spell mods, no
-    /// combo target check beyond the points themselves;
-    /// creature-level scaling lives in
-    /// `creature_level_scaled` (needs the CLS store).
-    /// Returns the float value; C++ callers truncate
-    /// for aura amounts.
+    /// Effect value subset: no spell mods, no combo target check
+    /// beyond the points themselves; creature-level scaling lives
+    /// in `creature_level_scaled` (needs the CLS store). Returns
+    /// the float value; callers truncate for aura amounts.
     #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
     pub fn calculate_effect_value(
         &self,
@@ -539,11 +517,9 @@ impl SpellEntry {
         self.calculate_effect_value_bp(effect_index, caster_level, combo_points, rng, None)
     }
 
-    /// As [`Self::calculate_effect_value`], with a
-    /// custom base-points override (`effBasePoints`
-    /// in `CalculateSpellEffectValue`: the value
-    /// starts at `bp - baseDice`, then the usual
-    /// level/dice/combo math runs).
+    /// As [`Self::calculate_effect_value`], with a custom
+    /// base-points override: the value starts at `bp - baseDice`,
+    /// then the usual level/dice/combo math runs.
     #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
     pub fn calculate_effect_value_bp(
         &self,
@@ -587,10 +563,8 @@ impl SpellEntry {
         value
     }
 
-    /// `SPELL_ATTR_SCALES_WITH_CREATURE_LEVEL` tail of
-    /// `CalculateSpellEffectValue`: rescale by the
-    /// class-1 `CreatureClassLevelStats.melee_damage`
-    /// ratio between caster level and spell level.
+    /// Creature-level scaling tail: rescales by the class-1
+    /// melee-damage ratio between caster level and spell level.
     /// `cls_melee_damage(level)` supplies the store.
     #[must_use]
     pub fn creature_level_scaled(
@@ -619,8 +593,8 @@ impl SpellEntry {
         value * (cls_melee_damage(caster_level) / power_spell)
     }
 
-    /// `CalculateSimpleValue` (`SpellEntry.h:1074`):
-    /// base points + base dice (sign/power comparisons).
+    /// Simple value: base points + base dice (sign/power
+    /// comparisons).
     #[must_use]
     pub fn simple_value(&self, effect_index: usize) -> i32 {
         let eff = &self.effects[effect_index];
@@ -631,8 +605,8 @@ impl SpellEntry {
     }
 }
 
-/// `ditheru` (`Util.cpp:582`): stochastic rounding for
-/// non-negative damage (`copysign(floor(abs(v)+frand), v)`).
+/// Stochastic rounding for non-negative damage (copysign floor
+/// formula).
 pub fn ditheru(v: f32, rng: &mut dyn SpellRng) -> u32 {
     let magnitude = (v.abs() + rng.frand01()).floor();
     if magnitude <= 0.0 {
@@ -645,8 +619,8 @@ pub fn ditheru(v: f32, rng: &mut dyn SpellRng) -> u32 {
     }
 }
 
-/// `dither` (`Util.cpp`): signed stochastic rounding
-/// (`copysign(floor(abs(v)+frand), v)` truncated).
+/// Signed stochastic rounding (truncated copysign floor
+/// formula).
 pub fn dither(v: f32, rng: &mut dyn SpellRng) -> i32 {
     let magnitude = (v.abs() + rng.frand01()).floor();
     #[allow(clippy::cast_possible_truncation)]
@@ -654,10 +628,8 @@ pub fn dither(v: f32, rng: &mut dyn SpellRng) -> i32 {
     if v < 0.0 { -m } else { m }
 }
 
-/// `CalcArmorReducedDamage` (`SpellCaster.cpp:850`)
-/// without target-resistance auras. Note the C++
-/// signature takes `uint32 damage` (already truncated)
-/// and returns float; minimum 1.
+/// Armor-reduced damage without target-resistance auras. `damage`
+/// is the already-truncated value; minimum 1.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn armor_reduced_damage(damage: f32, victim_armor: i32, attacker_level: u32) -> f32 {
@@ -669,18 +641,16 @@ pub fn armor_reduced_damage(damage: f32, victim_armor: i32, attacker_level: u32)
     if new_damage > 1.0 { new_damage } else { 1.0 }
 }
 
-/// The `Player::ApplySpellMod` composition
-/// (`Player.cpp:22196`): flat sums add to the base,
-/// then the percent sum scales the sum —
+/// Spell-mod composition: flat sums add to the base, then the
+/// percent sum scales the sum —
 /// `base + ((base + flat) * pct / 100 + flat)`.
 #[must_use]
 pub fn spell_mod_apply(base: f32, flat: f32, pct: f32) -> f32 {
     base + ((base + flat) * pct / 100.0 + flat)
 }
 
-/// `SpellEntry::IsExplicitPositiveTarget`
-/// (`SpellEntry.h:233`): targets that expect an explicit
-/// unit in the cast packet (not auto-selected).
+/// True for targets that expect an explicit unit in the cast
+/// packet (not auto-selected).
 #[must_use]
 pub fn is_explicit_positive_target(target_a: u32) -> bool {
     use crate::defines::target as t;
@@ -694,8 +664,7 @@ pub fn is_explicit_positive_target(target_a: u32) -> bool {
     )
 }
 
-/// `SpellEntry::IsAreaEffectPossitiveTarget`
-/// (`SpellEntry.h:355`): friendly area enumerations.
+/// True for friendly area enumerations.
 #[must_use]
 pub fn is_area_positive_target(target: u32) -> bool {
     use crate::defines::target as t;
@@ -712,7 +681,7 @@ pub fn is_area_positive_target(target: u32) -> bool {
     )
 }
 
-/// `Spells::IsPositiveTarget` (`SpellEntry.h:210`).
+/// True for positive targets (enemy shapes return false).
 #[must_use]
 pub fn is_positive_target(target_a: u32, target_b: u32) -> bool {
     use crate::defines::target as t;
@@ -732,11 +701,10 @@ pub fn is_positive_target(target_a: u32, target_b: u32) -> bool {
 }
 
 impl SpellEntry {
-    /// `IsPositiveEffect` subset (`SpellEntry.cpp:795`):
-    /// custom bits, the aura-type arms the slice can
-    /// produce, then the target-mode fallback and the
-    /// debuff attribute. Family/dummy/script arms are
-    /// out of scope (recorded).
+    /// Positive-effect subset: custom bits, the producible
+    /// aura-type arms, then the target-mode fallback and the
+    /// debuff attribute. Family/dummy/script arms are out of
+    /// scope (recorded gap).
     #[must_use]
     pub fn is_positive_effect(&self, effect_index: usize) -> bool {
         use crate::defines::{aura, effect};
@@ -786,43 +754,38 @@ impl SpellEntry {
         true
     }
 
-    /// Holder positivity: positive iff every applied
-    /// effect is positive (`SpellAuraHolder::IsPositive`
-    /// over `Aura::IsPositive`).
+    /// Holder positivity: positive iff every applied effect is
+    /// positive.
     #[must_use]
     pub fn is_positive_spell(&self) -> bool {
         (0..3).all(|i| self.effects[i].effect == 0 || self.is_positive_effect(i))
     }
 
-    /// `IsChanneledSpell` (`SpellEntry.h:1071`):
-    /// `SPELL_ATTR_EX_IS_CHANNELED` (0x04) or
-    /// `SPELL_ATTR_EX_IS_SELF_CHANNELED` (0x40).
+    /// True when either channeled attribute bit is set (0x04 or
+    /// 0x40).
     #[must_use]
     pub fn is_channeled(&self) -> bool {
         self.attributes_ex & (0x0000_0004 | 0x0000_0040) != 0
     }
 
-    /// `NeedsComboPoints` (`SpellEntry.h:958`):
-    /// `SPELL_ATTR_EX_FINISHING_MOVE_DAMAGE` (`0x0010_0000`)
-    /// or `SPELL_ATTR_EX_FINISHING_MOVE_DURATION`
-    /// (`0x0040_0000`).
+    /// True when either finishing-move attribute bit is set
+    /// (`0x0010_0000` or `0x0040_0000`).
     #[must_use]
     pub fn needs_combo_points(&self) -> bool {
         self.attributes_ex & (0x0010_0000 | 0x0040_0000) != 0
     }
 
-    /// `IsFromBehindOnlySpell` (`SpellEntry.h:867`)
-    /// template half: `AttributesEx2 == 0x100000` with
-    /// `AttributesEx 0x200`. (The `Custom` flag half is
-    /// never assigned by the fork core.)
+    /// True for the attribute-driven from-behind shape
+    /// (`AttributesEx2 == 0x100000` with `AttributesEx 0x200`).
+    /// The custom-flag half is never assigned.
     #[must_use]
     pub fn is_from_behind_only(&self) -> bool {
         self.attributes_ex2 == 0x0010_0000 && self.attributes_ex & 0x0000_0200 != 0
     }
 }
 
-/// One `SkillLineAbilityEntry` (`DBCStructure.h`,
-/// fields 0..14), as the trainer gates consume it.
+/// One skill-line-ability row (fields 0..14), as the trainer
+/// gates consume it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SkillLineAbilityEntry {
     pub id: u32,
@@ -841,7 +804,7 @@ pub struct SkillLineAbilityEntry {
 /// `MAX_TALENT_RANK`.
 pub const MAX_TALENT_RANK: usize = 5;
 
-/// One `TalentEntry` (`DBCStructure.h:652`).
+/// One talent row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TalentEntry {
     pub id: u32,
@@ -854,16 +817,15 @@ pub struct TalentEntry {
     pub depends_on_spell: u32,
 }
 
-/// `TalentSpellPos` (`SpellMgr.h`): a spell's place
-/// in a talent (talent id + 0-based rank index).
+/// A spell's place in a talent (talent id + 0-based rank
+/// index).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TalentSpellPos {
     pub talent_id: u32,
     pub rank: u32,
 }
 
-/// `SpellChainNode` (`SpellMgr.h`): rank position of a
-/// spell within its chain.
+/// Rank position of a spell within its chain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpellChainNode {
     pub prev: u32,
@@ -877,28 +839,25 @@ pub struct SpellChainNode {
 pub struct SpellStore {
     pub spells: HashMap<u32, SpellEntry>,
     pub tables: SpellDbcTables,
-    /// `SkillLineAbility.dbc` rows in file order
-    /// (`sSkillLineAbilityStore`; chains derive from
-    /// their forward links, trainer fit from masks).
+    /// `SkillLineAbility.dbc` rows in file order (chains derive
+    /// from their forward links, trainer fit from masks).
     pub skill_line_abilities: Vec<SkillLineAbilityEntry>,
-    /// `mSpellChains`: spell id -> chain node.
+    /// Spell id -> chain node.
     pub spell_chains: HashMap<u32, SpellChainNode>,
-    /// `sTalentStore` rows by talent id.
+    /// Talent rows by talent id.
     pub talents: HashMap<u32, TalentEntry>,
-    /// `sTalentTabStore` class masks by tab id.
+    /// Talent-tab class masks by tab id.
     pub talent_tabs: HashMap<u32, u32>,
-    /// `mTalentSpellPosMap`: spell id -> talent place.
+    /// Spell id -> talent place.
     pub talent_spell_pos: HashMap<u32, TalentSpellPos>,
     /// `spell_proc_event` rows by aura spell id
     /// (rank-filled at load).
     pub proc_events: HashMap<u32, ProcEventEntry>,
-    /// `spell_cone` arcs in radians
-    /// (`mSpellCones`; negative = back cone).
+    /// `spell_cone` arcs in radians (negative = back cone).
     pub cones: HashMap<u32, f32>,
 }
 
-/// One `spell_proc_event` row (`SpellProcEventEntry`,
-/// `SpellMgr.h:43`).
+/// One `spell_proc_event` row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ProcEventEntry {
     pub school_mask: u32,
@@ -913,13 +872,11 @@ pub struct ProcEventEntry {
     pub cooldown: u32,
 }
 
-/// `SpellMgr::LoadSpellChains` (`SpellMgr.cpp:1411-1530`):
-/// talent chains are seeded first (multi-rank talents
-/// only), then rank chains derive from the
-/// `SkillLineAbility` forward links (the ability pass
-/// never overwrites an existing node). The binary
-/// composes the `spell_chain` DB overlay over this
-/// result.
+/// Derives spell chains: talent chains are seeded first
+/// (multi-rank talents only), then rank chains derive from the
+/// `SkillLineAbility` forward links (the ability pass never
+/// overwrites an existing node). The `spell_chain` DB overlay
+/// composes over this result.
 #[must_use]
 #[allow(clippy::implicit_hasher)] // store maps use the default hasher throughout
 pub fn derive_spell_chains(
@@ -928,7 +885,7 @@ pub fn derive_spell_chains(
     talents: &HashMap<u32, TalentEntry>,
 ) -> HashMap<u32, SpellChainNode> {
     let mut chains: HashMap<u32, SpellChainNode> = HashMap::new();
-    // Talent seeding (`SpellMgr.cpp:1416-1442`).
+    // Talent seeding.
     for talent in talents.values() {
         if talent.rank_spells[1] == 0 {
             continue;
@@ -950,8 +907,8 @@ pub fn derive_spell_chains(
     }
     let ability_spells: std::collections::HashSet<u32> =
         abilities.iter().map(|ability| ability.spell_id).collect();
-    // forward -> prev, one link per spell (the fork
-    // asserts conflicts; first consistent link wins).
+    // forward -> prev, one link per spell (first consistent link
+    // wins).
     let mut prev_of: HashMap<u32, u32> = HashMap::new();
     for ability in abilities {
         let spell_id = ability.spell_id;
@@ -976,8 +933,7 @@ pub fn derive_spell_chains(
         if chains.contains_key(&spell_id) {
             continue;
         }
-        // Walk to the chain root; the fork's recursion
-        // depth cap is 30 (`deep = 30`).
+        // Walk to the chain root; recursion depth cap is 30.
         let mut path = vec![spell_id];
         let mut cursor = prev_id;
         let mut depth = 0;
@@ -1012,8 +968,7 @@ pub fn derive_spell_chains(
 }
 
 impl SpellStore {
-    /// `GetSkillLineAbilityMapBoundsBySpellId`: every
-    /// ability row naming this spell, file order.
+    /// Every ability row naming this spell, file order.
     pub fn abilities_for_spell(
         &self,
         spell_id: u32,
@@ -1023,40 +978,36 @@ impl SpellStore {
             .filter(move |ability| ability.spell_id == spell_id)
     }
 
-    /// `GetSpellChainNode`: chain membership, `None`
-    /// when the spell is not ranked.
+    /// Chain membership, `None` when the spell is not ranked.
     #[must_use]
     pub fn chain_node(&self, spell_id: u32) -> Option<&SpellChainNode> {
         self.spell_chains.get(&spell_id)
     }
 
-    /// `GetSpellRank`: 0 for unranked spells.
+    /// Rank of a spell, 0 for unranked spells.
     #[must_use]
     pub fn spell_rank(&self, spell_id: u32) -> u32 {
         self.spell_chains.get(&spell_id).map_or(0, |node| node.rank)
     }
 
-    /// `SpellMgr::SelectAuraRankForLevel`
-    /// (`SpellMgr.cpp:1302`): the highest chain rank
-    /// whose `spellLevel` the target qualifies for
-    /// (`level + 10`), or `None` when even the first
-    /// rank is too high (the fork then casts the
-    /// original and fails `SPELL_FAILED_LOWLEVEL`).
-    /// Fast case, passives, non-buffs, and unranked
-    /// spells keep the requested id.
+    /// Selects the highest chain rank whose `spellLevel` the target
+    /// qualifies for (`level + 10`), or `None` when even the first
+    /// rank is too high (the original is cast and fails low-level).
+    /// Fast case, passives, non-buffs, and unranked spells keep the
+    /// requested id.
     #[must_use]
     pub fn select_aura_rank_for_level(&self, spell_id: u32, target_level: u32) -> Option<u32> {
         const ATTR_PASSIVE: u32 = 0x40;
         const ATTR_EX2_ALLOW_LOW_LEVEL_BUFF: u32 = 0x0000_0008;
         use crate::defines::effect;
         let entry = self.get(spell_id)?;
-        // Fast case (the fork's `level + 10` still
-        // uses the requested spell's own level).
+        // Fast case (`level + 10` still uses the requested spell's
+        // own level).
         if target_level + 10 >= entry.spell_level {
             return Some(spell_id);
         }
-        // Ignore selection for passive spells and
-        // for casts the fork never downranks.
+        // Ignore selection for passive spells and for casts never
+        // downranked.
         if entry.attributes & ATTR_PASSIVE != 0
             || entry.attributes_ex2 & ATTR_EX2_ALLOW_LOW_LEVEL_BUFF != 0
         {
@@ -1090,8 +1041,8 @@ impl SpellStore {
         }
     }
 
-    /// Builds `mTalentSpellPosMap` from the talent
-    /// table (fork builds it during spell load).
+    /// Builds the spell-to-talent-place map from the talent
+    /// table.
     #[must_use]
     pub fn build_talent_spell_pos(
         talents: &HashMap<u32, TalentEntry>,
@@ -1113,14 +1064,13 @@ impl SpellStore {
         out
     }
 
-    /// `GetTalentSpellPos`.
+    /// Looks up a spell's talent place.
     #[must_use]
     pub fn talent_spell_pos(&self, spell_id: u32) -> Option<TalentSpellPos> {
         self.talent_spell_pos.get(&spell_id).copied()
     }
 
-    /// `GetTalentSpellCost`: rank+1 for talent spells,
-    /// 0 otherwise.
+    /// Talent-spell cost: rank+1 for talent spells, 0 otherwise.
     #[must_use]
     pub fn talent_spell_cost(&self, spell_id: u32) -> u32 {
         self.talent_spell_pos
@@ -1128,11 +1078,10 @@ impl SpellStore {
             .map_or(0, |pos| pos.rank + 1)
     }
 
-    /// `IsPrimaryProfessionSpell` + first-rank check,
-    /// minus the skill-category lookup (the caller owns
-    /// the `SkillLine` categories): the spell carries
-    /// `SPELL_EFFECT_SKILL` at index 1, and `skill` is
-    /// that effect's misc value.
+    /// Primary-profession check minus the skill-category lookup
+    /// (the caller owns the `SkillLine` categories): the spell
+    /// carries `SKILL` at index 1, and `skill` is that effect's
+    /// misc value.
     #[must_use]
     pub fn profession_skill_of_spell(&self, spell_id: u32) -> Option<u32> {
         let entry = self.get(spell_id)?;
@@ -1143,8 +1092,7 @@ impl SpellStore {
         u32::try_from(effect.misc_value).ok()
     }
 
-    /// `GetSpellCone`: table arc or the 60-degree
-    /// default, in radians.
+    /// Cone arc: table arc or the 60-degree default, in radians.
     #[must_use]
     pub fn cone_angle(&self, id: u32) -> f32 {
         self.cones
@@ -1169,9 +1117,8 @@ impl SpellStore {
     }
 }
 
-/// `SpellSpecific` (`SpellDefines.h:1239-1264`): aura-family
-/// exclusivity classes. Only the classes the stacking rules
-/// name are reachable; everything else is `Normal`.
+/// Aura-family exclusivity classes. Only the classes the
+/// stacking rules name are reachable; everything else is `Normal`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpellSpecific {
     #[default]
@@ -1201,15 +1148,14 @@ pub enum SpellSpecific {
 }
 
 impl SpellEntry {
-    /// `Spells::GetSpellSpecific` (`SpellEntry.cpp:13-168`):
-    /// the exclusivity class from family, flags, visuals,
-    /// dispel, and aura shape. Recorded deviations: hunter
-    /// aspects key on `activeIconID == 122`, which the slice
-    /// `SpellEntry` does not parse (only Aspect of the Beast
-    /// by id classifies); potion/elixir specifics need the
-    /// `spell_elixir` table the slice never loads, so they
-    /// (and battle/guardian/flask specifics) stay `Normal`.
-    #[allow(clippy::too_many_lines)] // one GetSpellSpecific port
+    /// The exclusivity class from family, flags, visuals, dispel,
+    /// and aura shape. Recorded deviations: hunter aspects key on
+    /// `activeIconID == 122`, which this `SpellEntry` does not
+    /// parse (only Aspect of the Beast by id classifies);
+    /// potion/elixir specifics need the `spell_elixir` table, which
+    /// is never loaded, so they (and battle/guardian/flask
+    /// specifics) stay `Normal`.
+    #[allow(clippy::too_many_lines)] // single classification function
     #[must_use]
     pub fn spell_specific(&self) -> SpellSpecific {
         use crate::defines::{aura, effect};
@@ -1232,8 +1178,7 @@ impl SpellEntry {
         const ATTR_ALLOW_WHILE_MOUNTED: u32 = 0x0100_0000;
         const ATTR_EX_PREVENTS_ANIM: u32 = 0x0004_0000;
         const PREVENTION_SILENCE: u32 = 1;
-        // Fork ids absent from `defines::aura`
-        // (`SpellAuraDefines.h`): obs-mod health/mana are
+        // Ids absent from `defines::aura`: obs-mod health/mana are
         // unofficial 20/21, trackers 44/45/151.
         const OBS_MOD_HEALTH: u32 = 20;
         const OBS_MOD_MANA: u32 = 21;
@@ -1358,9 +1303,8 @@ impl SpellEntry {
         SpellSpecific::Normal
     }
 
-    /// `SpellEntry::IsSealSpell` (`SpellEntry.h:855-859`):
-    /// any seal family flag (Crusader 0x200, Command
-    /// 0x2000000, generic seals 0x8000000).
+    /// True for seal spells: any seal family flag (Crusader 0x200,
+    /// Command 0x2000000, generic seals 0x8000000).
     #[must_use]
     pub fn is_seal_spell(&self) -> bool {
         const FAMILY_PALADIN: u32 = 10;
@@ -1368,8 +1312,7 @@ impl SpellEntry {
             && self.spell_family_flags & (0x200 | 0x0200_0000 | 0x0800_0000) != 0
     }
 
-    /// `SpellEntry::IsElementalShield`
-    /// (`SpellEntry.h:861-865`): T2 proc shield or
+    /// True for elemental shields: the T2 proc shield or the
     /// Lightning Shield family shape.
     #[must_use]
     pub fn is_elemental_shield(&self) -> bool {
@@ -1385,8 +1328,7 @@ impl SpellEntry {
         self.effects.iter().any(|eff| eff.apply_aura_name == aura)
     }
 
-    /// `SpellEntry::HasSingleAura` (`SpellEntry.h:834-842`):
-    /// exactly one aura effect and it is `aura`.
+    /// True when exactly one aura effect exists and it is `aura`.
     fn has_single_aura(&self, aura: u32) -> bool {
         use crate::defines::effect;
         let mut found = false;
@@ -1400,9 +1342,9 @@ impl SpellEntry {
         found
     }
 
-    /// `Spells::CompareAuraRanks` (`SpellEntry.cpp:170-192`):
-    /// negative when `self` is the weaker rank, positive
-    /// when stronger, 0 when unrelated or identical.
+    /// Compares aura ranks: negative when `self` is the weaker
+    /// rank, positive when stronger, 0 when unrelated or
+    /// identical.
     #[must_use]
     pub fn compare_aura_ranks(&self, other: &SpellEntry) -> i32 {
         if self.id == other.id {
@@ -1422,10 +1364,8 @@ impl SpellEntry {
         0
     }
 
-    /// `Spells::CompareSpellSpecificAuras`
-    /// (`SpellEntry.cpp:194-223`): true when `self` is at
-    /// least as strong as `other` on their shared aura
-    /// shape (durations break exact ties).
+    /// True when `self` is at least as strong as `other` on their
+    /// shared aura shape (durations break exact ties).
     #[must_use]
     pub fn compare_spell_specific_auras(
         &self,
@@ -1455,9 +1395,7 @@ impl SpellEntry {
     }
 }
 
-/// `Spells::IsSingleFromSpellSpecificPerTargetPerCaster`
-/// (`SpellEntry.h:109-124`): one aura of this class per
-/// caster per target.
+/// True for classes limited to one aura per caster per target.
 #[must_use]
 pub fn is_single_from_per_target_per_caster(a: SpellSpecific, b: SpellSpecific) -> bool {
     use SpellSpecific::{Aspect, Aura, Blessing, Curse, Judgement, PositiveShout, Sting};
@@ -1467,20 +1405,17 @@ pub fn is_single_from_per_target_per_caster(a: SpellSpecific, b: SpellSpecific) 
     ) && a == b
 }
 
-/// `Spells::IsSingleFromSpellSpecificSpellRanksPerTarget`
-/// (`SpellEntry.h:127-141`): one rank chain of this class
-/// per target across casters (strongest wins).
+/// True for classes limited to one rank chain per target across
+/// casters (strongest wins).
 #[must_use]
 pub fn is_single_ranks_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
     use SpellSpecific::{Aspect, Aura, Blessing, Curse, Judgement};
     matches!(a, Blessing | Aura | Curse | Aspect | Judgement) && a == b
 }
 
-/// `Spells::IsSingleFromSpellSpecificPerTarget`
-/// (`SpellEntry.h:143-170`): one aura of this class per
-/// target across casters. The arms are fork-exact; only the
-/// classification of elixir specifics needs the
-/// `spell_elixir` table the slice never loads (see
+/// True for classes limited to one aura per target across
+/// casters. Only the elixir-specific classification needs the
+/// `spell_elixir` table, which is never loaded (see
 /// `spell_specific`).
 #[must_use]
 pub fn is_single_from_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
@@ -1517,8 +1452,8 @@ mod tests {
     use crate::defines::{aura as aura_type, effect, target as tgt};
 
     /// Fortitude-like buff chain (ranks 1..3, spell
-    /// levels 1/12/24) with `spell_chains` nodes, for
-    /// the `SelectAuraRankForLevel` tests.
+    /// levels 1/12/24) with chain nodes, for
+    /// the `select_aura_rank_for_level` tests.
     fn buff_chain_store() -> SpellStore {
         fn buff(spell_level: u32) -> SpellEntry {
             SpellEntry {
@@ -1649,9 +1584,8 @@ mod tests {
 
     #[test]
     fn form_apply_predicate_matches_fork_gates() {
-        // `SpellEntry.h:1001-1009`: passive-like +
-        // stance-admitting + no EX2-not-shapeshifted
-        // gate; 24864 keeps its verbatim Cat
+        // passive-like + stance-admitting + no
+        // EX2-not-shapeshifted gate; 24864 keeps its verbatim Cat
         // special-case.
         let mut e = SpellEntry::default();
         assert!(!e.is_need_cast_spell_at_form_apply(1));
@@ -1671,8 +1605,7 @@ mod tests {
 
     #[test]
     fn percentage_cost_uses_create_pools_not_max() {
-        // Fork `CalculatePowerCost` (`Spell.cpp:7053`):
-        // percentage costs ride the *create* (base)
+        // Percentage costs ride the *create* (base)
         // mana/health pools, never the geared max —
         // 100%-cost pet summons cast from roughly half
         // a geared pool. Rage-class powers keep max.
@@ -1739,10 +1672,10 @@ mod tests {
     fn effect_value_scaling_matches_fork() {
         // Spell 6118 shape (audit exemplar): baseLevel
         // 22, spellLevel 99, maxLevel 27, base 59,
-        // +1/level — fork yields a negative amount at
+        // +1/level — yields a negative amount at
         // caster 19 (level clamps to 22, 22-99 = -77);
-        // downstream fork guards clamp it. The Rust
-        // formula must reproduce that exactly.
+        // downstream guards clamp it. The formula
+        // must reproduce that exactly.
         struct ZeroRng;
         impl crate::entry::SpellRng for ZeroRng {
             fn irand(&mut self, min: i32, _max: i32) -> i32 {
@@ -1783,8 +1716,7 @@ mod tests {
 
     #[test]
     fn custom_base_points_replace_base() {
-        // `CalculateSpellEffectValue` with
-        // effBasePoints: value starts at bp - baseDice,
+        // With effBasePoints: value starts at bp - baseDice,
         // then level/dice math (here dieSides 1 adds
         // baseDice back, so bp + level term).
         struct ZeroRng;
@@ -1813,7 +1745,7 @@ mod tests {
         // bp 100: (100-1) + 20 + 1 = 120.
         let custom = e.calculate_effect_value_bp(0, 20, 0, &mut ZeroRng, Some(100));
         assert!((custom - 120.0).abs() < 1e-6, "custom {custom}");
-        // bp 0 engaged (TriggerProccedSpell quirk):
+        // bp 0 still engages (not the same as no override):
         // (0-1) + 20 + 1 = 20.
         let zero = e.calculate_effect_value_bp(0, 20, 0, &mut ZeroRng, Some(0));
         assert!((zero - 20.0).abs() < 1e-6, "zero {zero}");
@@ -1834,8 +1766,8 @@ mod tests {
     }
 }
 
-/// `GetSpellSpecific` + exclusivity-predicate regressions
-/// (JEF-22): paladin seal/blessing/judgement/aura shapes,
+/// Exclusivity-classification regressions: paladin
+/// seal/blessing/judgement/aura shapes,
 /// curse/sting/armor/shout/snare shapes, rank and strength
 /// compares, and the three single-class predicates.
 #[cfg(test)]

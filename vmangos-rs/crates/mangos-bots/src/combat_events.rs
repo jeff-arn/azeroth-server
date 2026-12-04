@@ -1,7 +1,5 @@
-//! `CombatEventBuffer` (`PlayerBots/BotCombatEventBuffer.h`):
-//! the 256-slot combat-event ring buffer feeding pattern
-//! detection. GUIDs are stored as raw lows, as in the C++
-//! (`GetGUIDLow()` widened to uint64 fields).
+//! The 256-slot combat-event ring buffer feeding pattern detection.
+//! GUIDs are stored as raw lows (widened to uint64 fields).
 
 /// `CombatEventType`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -13,10 +11,10 @@ pub enum CombatEventType {
     Death = 2,
 }
 
-/// One recorded combat event (`CombatEvent`).
+/// One recorded combat event.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CombatEvent {
-    /// `WorldTimer::getMSTime()` at record time (0 = empty slot).
+    /// Millisecond timestamp at record time (0 = empty slot).
     pub timestamp: u32,
     pub event_type: CombatEventType,
     pub source_guid_low: u64,
@@ -27,8 +25,7 @@ pub struct CombatEvent {
     pub creature_entry: u32,
 }
 
-/// Fixed 256-entry ring buffer; the write index is a wrapping
-/// u8 exactly as in C++.
+/// Fixed 256-entry ring buffer with a wrapping `u8` write index.
 #[derive(Clone, Debug)]
 pub struct CombatEventBuffer {
     events: [CombatEvent; 256],
@@ -139,7 +136,7 @@ mod tests {
     #[test]
     fn timestamp_zero_event_terminates_scan() {
         // An event recorded at ms-time 0 makes everything older
-        // invisible, exactly as in C++.
+        // invisible: the zero timestamp terminates the scan.
         let mut b = CombatEventBuffer::new();
         b.push(ev(100, 1));
         b.push(ev(0, 2));

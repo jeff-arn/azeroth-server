@@ -1,13 +1,11 @@
-//! One simulated map: spawn activation, player visibility,
-//! values replication, and movement relay at Slice 3
-//! scope. Tick order follows `Map::Update`
-//! (`Map.cpp:933-1060`) minus the continent barrier (not
-//! reproduced — recorded in `PHASE4-PROGRESS.md`), grid
-//! state machine/unload (cells stay loaded), transports,
-//! scripts, weather, and adaptive visibility.
+//! One simulated map: spawn activation, player visibility, values
+//! replication, and movement relay. Tick order covers grid activation,
+//! visibility, movement, and per-system updates; cells stay loaded,
+//! and transports, scripts, weather, and adaptive visibility run in
+//! their own systems.
 //!
 //! Session packet pumping happens in the binary's world
-//! actor before/around [`Map::tick`]; packets the map
+//! actor before/around [`tick`]; packets the map
 //! produces are drained as [`MapEvent`]s tagged with the
 //! receiving player's GUID.
 
@@ -36,7 +34,7 @@ use crate::outdoor_pvp_si::SiState;
 use crate::stores::WorldStores;
 use crate::visibility;
 
-/// `def_world_states` (`Player.cpp:8102-8115`): default
+/// `def_world_states`: default
 /// initial world-state pairs. Event/battleground-specific
 /// pairs join with their systems.
 pub(crate) const DEFAULT_WORLD_STATES: &[(u32, u32)] = &[
@@ -140,7 +138,7 @@ pub(crate) const DEFAULT_WORLD_STATES: &[(u32, u32)] = &[
     (0x0703, 0x00),
 ];
 
-/// `Player::SendInitWorldStates`: map, zone, count
+/// `SendInitWorldStates`: map, zone, count
 /// (including the terminating zero pair), state/value
 /// pairs, terminator.
 #[must_use]
@@ -160,7 +158,7 @@ pub fn build_init_world_states(map_id: u32, zone_id: u32) -> WorldPacket {
     packet
 }
 /// `Rate.XP.Kill` / `.Kill.Elite` / `.Quest` /
-/// `.Explore` (`World.cpp:506-509`, all default 1.0;
+/// `.Explore` (, all default 1.0;
 /// production runs Kill/Quest/Explore at 1.4).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct XpRates {
@@ -182,7 +180,7 @@ impl Default for XpRates {
 }
 
 /// `Rate.Reputation.Gain` / `.LowLevel.Kill`
-/// (`World.cpp:493-494`, both default 1.0).
+///.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReputationRates {
     /// `Rate.Reputation.Gain` (1.0).
@@ -203,12 +201,12 @@ impl Default for ReputationRates {
 /// Map tuning (`mangosd.conf` values with their tree
 /// defaults).
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // flat conf key mirror
+#[allow(clippy::struct_excessive_bools)] // flat conf key match
 pub struct MapConfig {
     /// `Visibility.Distance.*` for this map kind.
     pub visibility_distance: f32,
     /// Grid activation distance (= visibility on
-    /// continents, `Map.cpp:208-213`).
+    /// continents, ).
     pub grid_activation_distance: f32,
     /// `Visibility.Distance.Grey.Unit` (1).
     pub grey_unit: f32,
@@ -244,7 +242,7 @@ pub struct MapConfig {
     pub xp_rates: XpRates,
     /// `Rate.Reputation.*` kill-gain rates (1.0).
     pub reputation_rates: ReputationRates,
-    /// `Spell.ProcDelay` batching window (ms; fork
+    /// `Spell.ProcDelay` batching window (ms; 
     /// code default 400).
     pub proc_delay_ms: u32,
     /// `IsPvPRealm()` for the `UpdateZone` rest branch.
@@ -252,7 +250,7 @@ pub struct MapConfig {
     /// `ChangeWeatherInterval` in milliseconds (10 min).
     pub change_weather_interval_ms: u32,
     /// `BattleGround.PrematureFinishTimer` in ms
-    /// (default 5 minutes; Tier 3 Slice 3).
+    /// (default 5 minutes; ).
     pub bg_premature_finish_ms: u32,
     /// `Death.SicknessLevel` (default 11): at/above it
     /// spirit resurrection applies sickness.
@@ -265,20 +263,20 @@ pub struct MapConfig {
     pub death_bones_world: bool,
     /// `Death.Bones.Battleground` (default true).
     pub death_bones_bg: bool,
-    /// `OutdoorPvP.SI.Enable` (`World.cpp:787`,
-    /// fork default true): Silithus turn-ins, world
+    /// `OutdoorPvP.SI.Enable` (,
+    /// default true): Silithus turn-ins, world
     /// states, dust bags and Cenarion Favor on map 1.
     pub outdoor_pvp_si_enable: bool,
-    /// `OutdoorPvP.EP.Enable` (`World.cpp:786`,
-    /// fork default true): Eastern Plaguelands tower
+    /// `OutdoorPvP.EP.Enable` (,
+    /// default true): Eastern Plaguelands tower
     /// sliders, world states and Echoes buffs on map 0.
     pub outdoor_pvp_ep_enable: bool,
     /// `Rate.Respec*` + `Progression.NoRespecPriceDecay`
-    /// (Tier 4 step 4g).
+    ///.
     pub respec: RespecConfig,
     /// `WowPatch` content patch (0=1.2 .. 10=1.12);
-    /// honor timeline/reward gates read it (Tier 4
-    /// B0-7).
+    /// honor timeline/reward gates read it 
+    /// ).
     pub wow_patch: u32,
     /// `PvP.AccurateTimeline` (default true).
     pub accurate_pvp_timeline: bool,
@@ -287,14 +285,14 @@ pub struct MapConfig {
     /// `PvP.DishonorableKills` (default true).
     pub enable_dk: bool,
     /// `TimeZoneOffset` in seconds, for
-    /// `GetGameDay` (`World.cpp:588`).
+    /// `GetGameDay`.
     pub time_zone_offset_secs: i64,
     /// Maintenancer `GetWeekBeginDay()` at boot
     /// (last maintenance game day).
     pub honor_week_begin_day: u32,
 }
 
-/// Player regeneration rates (`World.cpp:471-478`).
+/// Player regeneration rates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RegenRates {
     /// `Rate.Health` (1.0).
@@ -321,7 +319,7 @@ impl Default for RegenRates {
     }
 }
 
-/// Talent respec pricing (`World.cpp:528-531`,
+/// Talent respec pricing (,
 /// `1081`); costs are in gold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RespecConfig {
@@ -413,11 +411,11 @@ pub enum MapEvent {
         team: mangos_entities::unit::Team,
     },
     /// Chase AI reporting a floating chase target
-    /// (`TargetedMovementGenerator.cpp` fly-hack arm +
-    /// `MovementAnticheat::OnUnreachable`): the actor
+    /// ( fly-hack arm +
+    /// `OnUnreachable`): the actor
     /// records the PvE-flyhack strike session-side.
     AnticheatUnreachable { player: ObjectGuid },
-    /// Area discovery (`Player.cpp:6250`): the actor
+    /// Area discovery: the actor
     /// records the exploration strikes session-side
     /// (plain + high-level arms in `OnExplore`).
     AnticheatExplore {
@@ -426,8 +424,8 @@ pub enum MapEvent {
         player_level: u32,
     },
     /// Battleground asks the manager to schedule a
-    /// queue update (`BattleGroundMgr::ScheduleQueueUpdate`,
-    /// Tier 3 Slice 3).
+    /// queue update (`ScheduleQueueUpdate`,
+    /// ).
     BgScheduleQueueUpdate {
         queue_type_id: u32,
         bg_type_id: u32,
@@ -439,19 +437,19 @@ pub enum MapEvent {
     BgFreeSlotQueue { present: bool },
     /// `RemovePlayerAtLeave` transport arm: the actor
     /// far-teleports this player to their stored BG
-    /// entry point (`TeleportToBGEntryPoint`). Map-side
+    /// entry point (the battleground entry-point transfer). Map-side
     /// BG bookkeeping already ran.
     BgTransportOut { player: ObjectGuid },
     /// Empty battleground with no invited players:
-    /// fork `delete this` in `BattleGround::Update`;
+    /// `delete this` in `Update`;
     /// the actor drops the map and its manager handle
     /// (releasing the client-visible instance id).
     BgDelete,
     /// `OutdoorPvP` zone/defense text. Non-defense is
-    /// Silithus `World::SendZoneText` (`CHAT_MSG_SYSTEM`
+    /// Silithus `SendZoneText` (`CHAT_MSG_SYSTEM`
     /// to players in the zone, resolved from
     /// `mangos_string`); defense is Eastern
-    /// Plaguelands `Map::SendDefenseMessage`
+    /// Plaguelands `SendDefenseMessage`
     /// (`SMSG_DEFENSE_MESSAGE` to every player on
     /// the map, positive entries resolved as
     /// broadcast texts per recipient gender).
@@ -485,7 +483,7 @@ pub enum MapEvent {
     BgWorldText { text: String },
     /// Questgiver gameobject used (`GAMEOBJECT_TYPE_QUESTGIVER`
     /// `Use` arm): the actor sends the quest list
-    /// (fork `PrepareGossipMenu` + `SendPreparedGossip`).
+    /// ( `PrepareGossipMenu` + `SendPreparedGossip`).
     QuestGiverHello {
         player: ObjectGuid,
         object: ObjectGuid,
@@ -497,27 +495,27 @@ pub enum MapEvent {
     ClearGameObjectRespawn { guid_low: u32, instance_id: u32 },
     /// Persist a future creature respawn time
     /// (`REPLACE INTO creature_respawn`, death in
-    /// Slice 5).
+    /// the current scope).
     StoreCreatureRespawn {
         guid_low: u32,
         respawn_time: u64,
         map_id: u32,
         instance_id: u32,
     },
-    /// A unit died (Slice 5 damage; threat/loot are
-    /// Slice 6 consumers).
+    /// A unit died (the current scope damage; threat/loot are
+    /// the current scope consumers).
     UnitDied {
         guid: ObjectGuid,
         killer: Option<ObjectGuid>,
     },
-    /// Persist a pet row (`Pet::SavePetToDB` snapshot
-    /// taken by the map at the fork's trigger points;
+    /// Persist a pet row (`SavePetToDB` snapshot
+    /// taken by the map at the 's trigger points;
     /// `mode` is the slot value to write).
     SavePet {
         row: Box<mangos_entities::PetRow>,
         mode: u32,
     },
-    /// `Pet::DeleteFromDB` (abandoned hunter pet).
+    /// `DeleteFromDB` (abandoned hunter pet).
     DeletePet { pet_id: u32 },
     /// The `LoadPetFromDB` slot-promotion UPDATE pair.
     PromotePet { owner_low: u32, pet_id: u32 },
@@ -527,7 +525,7 @@ pub enum MapEvent {
         pet_id: u32,
         name: String,
     },
-    /// `Spell::DoCreateItem` grant request: store
+    /// `DoCreateItem` grant request: store
     /// `count` of `item_id` for `player` (count
     /// already clamped to one stack by the effect;
     /// the actor runs the `CanStoreNewItem` subset,
@@ -537,7 +535,7 @@ pub enum MapEvent {
         item_id: u32,
         count: u32,
     },
-    /// `Spell::TakeReagents` consumption: the map
+    /// `TakeReagents` consumption: the map
     /// already mutated the player's live inventory
     /// rows; the actor persists each
     /// (item guid, new count) pair (0 deletes).
@@ -546,16 +544,16 @@ pub enum MapEvent {
         changes: Vec<(u32, u32)>,
     },
     /// Cross-map player transfer request
-    /// (`Player::TeleportTo` far arm of
-    /// `Spell::EffectTeleportUnits`): the actor runs
+    /// (`TeleportTo` far arm of
+    /// the teleport-units effect): the actor runs
     /// its `teleport_player` far-transfer flow.
     TeleportPlayer {
         player: ObjectGuid,
         map_id: u32,
         position: Position,
     },
-    /// Cross-map taxi continuation (fork
-    /// `flight->Reset` in the worldport-ack handler):
+    /// Cross-map taxi continuation (
+    /// the flight reset in the worldport-ack handler):
     /// emitted immediately after the `TeleportPlayer`
     /// of a map-switching flight; the actor applies
     /// it once the player lands in the new map.
@@ -564,8 +562,8 @@ pub enum MapEvent {
         resume_node: u32,
     },
     /// Knockback launched on a player
-    /// (`MovementAnticheat::OnKnockBack` +
-    /// `Player::SetLaunched`): the actor marks the
+    /// (`OnKnockBack` +
+    /// `SetLaunched`): the actor marks the
     /// session anticheat launched and seeds the
     /// jump initial speed.
     KnockBack {
@@ -581,7 +579,7 @@ pub enum MapEvent {
     /// edited by the map.
     SetItemCharges { item_guid: u32, charges: String },
     /// `AI()->MovementInform(type, id)` — consumed by the
-    /// AI slice; emitted by Point/Waypoint generators.
+    /// AI layer; emitted by Point/Waypoint generators.
     MovementInform {
         guid: ObjectGuid,
         motion_type: u32,
@@ -589,25 +587,25 @@ pub enum MapEvent {
     },
     /// `AI()->JustReachedHome()` (Home generator arrival).
     JustReachedHome { guid: ObjectGuid },
-    /// Chase `_reachTarget`: in melee reach — the C++
-    /// `Attack(target, true)` hook (melee is Slice 5/6).
+    /// Chase `_reachTarget`: in melee reach — the 
+    /// `Attack(target, true)` hook (melee is the current scope/6).
     ChaseReached {
         guid: ObjectGuid,
         target: ObjectGuid,
     },
     /// Waypoint node carried a `script_id`
     /// (`ScriptsStart(sCreatureMovementScripts, ...)`) —
-    /// consumed by the script-engine slice.
+    /// consumed by the script engine.
     WaypointScript {
         guid: ObjectGuid,
         script_id: u32,
         point_id: u32,
     },
     /// Persist a resurrectable corpse
-    /// (`Corpse::SaveToDB` REPLACE).
+    /// (persistence REPLACE).
     CorpseSave(Box<mangos_entities::corpse::CorpseSaveRow>),
     /// Delete a player's persisted corpse rows
-    /// (`Corpse::DeleteFromDB`; bones never persist).
+    /// (`DeleteFromDB`; bones never persist).
     CorpseDelete { player_low: u32 },
 }
 
@@ -643,7 +641,7 @@ pub(crate) struct CooldownEntry {
     /// spell-key entries, where the save snapshot
     /// reads it.
     pub category: u32,
-    /// Originating spell id (the fork's per-spell
+    /// Originating spell id (the 's per-spell
     /// cooldown entry identity; on category-key
     /// entries this is the spell that started the
     /// category cooldown, 0 when unknown).
@@ -663,7 +661,7 @@ impl CooldownEntry {
 }
 
 /// One loaded `character_spell_cooldown` row in
-/// remaining-time form (`Player::_LoadSpellCooldowns`
+/// remaining-time form (`_LoadSpellCooldowns`
 /// output), seeded into the map at login.
 pub struct LoadedCooldown {
     pub spell: u32,
@@ -674,7 +672,7 @@ pub struct LoadedCooldown {
 }
 
 pub struct Map {
-    #[allow(clippy::struct_field_names)] // mirrors C++ GetId()
+    #[allow(clippy::struct_field_names)] // matches the Rust id accessor
     pub(crate) map_id: u32,
     pub(crate) instance_id: u32,
     pub(crate) config: MapConfig,
@@ -685,60 +683,60 @@ pub struct Map {
     pub(crate) gameobjects: HashMap<ObjectGuid, GameObject>,
     /// `GameObjectAI` script state by GO guid (only
     /// GOs whose template `script_name` maps to a
-    /// ported `GOGetAI` script get an entry).
+    /// implemented `GOGetAI` script get an entry).
     pub(crate) go_ai: HashMap<ObjectGuid, crate::content::GoAiState>,
-    /// Dynamic-GO runtime state (Tier 4 B0-5):
+    /// Dynamic-GO runtime state:
     /// creating spell, trap cooldown/arming and use
-    /// count for non-DB gameobjects (fork `m_spellId`,
+    /// count for non-DB gameobjects ( `m_spellId`,
     /// `m_cooldownTime`, `m_useTimes`, loot-state
     /// subset). Static trap GOs get an entry lazily on
     /// first trap tick.
     pub(crate) go_runtime: HashMap<ObjectGuid, crate::gameobjects::GoRuntime>,
-    /// Tier 4 B0-6: escort/follower AI state
+    /// escort/follower AI state
     /// (`npc_escortAI` / `FollowerAI` members).
     pub(crate) escorts: HashMap<ObjectGuid, crate::escort::EscortKind>,
-    /// Active game events on this map (B0-8); pushed
-    /// by the world actor's `GameEventMgr`.
+    /// Active game events on this map; pushed
+    /// by the world actor's the event manager.
     pub(crate) active_game_events: std::collections::HashSet<u16>,
-    /// Creature corpse loot by creature guid (B0-10,
-    /// fork `Creature::loot`).
+    /// Creature corpse loot by creature guid (,
+    /// `loot`).
     pub(crate) loots: HashMap<ObjectGuid, crate::loot::LootState>,
     /// Item container loot by item-object guid
-    /// (fork `Item::loot` + `ItemLootUpdateState`;
+    /// ( `loot` + `ItemLootUpdateState`;
     /// absent is `ITEM_LOOT_NONE`).
     pub(crate) item_loots:
         HashMap<ObjectGuid, (crate::loot::LootState, crate::loot::ItemLootUpdateState)>,
-    /// Loot taps by creature guid (fork
+    /// Loot taps by creature guid (
     /// `m_lootRecipientGuid` / group recipient id).
     pub(crate) loot_taps: HashMap<ObjectGuid, crate::loot::LootTap>,
-    /// Open loot window per player (fork
-    /// `Player::m_lootGuid`).
+    /// Open loot window per player (
+    /// `player_loot_guid`).
     pub(crate) player_loot_guid: HashMap<ObjectGuid, ObjectGuid>,
     /// Skinning head-start deadlines by creature guid
-    /// (fork `Creature::skinningForOthersTimer`, set to
+    /// ( `skinning_for_others deadline`, set to
     /// 5000 ms at `AllLootRemovedFromCorpse`, ticked in
     /// the creature update; here an absolute `now_ms`
     /// deadline — absent or expired means everyone may
     /// skin, matching `!skinningForOthersTimer`).
     /// Cleared with the loot/tap state on respawn and
-    /// despawn (fork `Creature.cpp:740-741`).
+    /// despawn.
     pub(crate) skinning_for_others: HashMap<ObjectGuid, u64>,
-    /// Pickpocketed creatures (fork
-    /// `Creature::lootForPickPocketed`): set on first
+    /// Pickpocketed creatures (
+    /// `pickpocketed set`): set on first
     /// pickpocket fill, cleared by body generation
-    /// (fork `GenerateLootForBody`) and with the
+    /// ( `GenerateLootForBody`) and with the
     /// loot/tap state on respawn/despawn — but NOT by
     /// window release, so a reopen after full loot
-    /// refills quest-only (fork `Player.cpp:7923-7933`).
+    /// refills quest-only.
     pub(crate) pickpocketed: HashSet<ObjectGuid>,
     /// `GenerateLocalLowGuid(HIGHGUID_GAMEOBJECT)`
     /// counter (seeded past the DB guid space like
     /// `summon_counter`).
     pub(crate) go_low_counter: u32,
-    /// `Unit::m_ObjectSlotGuid[4]` for
+    /// `m_ObjectSlotGuid`[4]` for
     /// `SPELL_EFFECT_SUMMON_OBJECT_SLOT1..4`.
     pub(crate) unit_object_slots: HashMap<ObjectGuid, [Option<ObjectGuid>; 4]>,
-    /// Live dynamic objects (Slice 4b).
+    /// Live dynamic objects (the current scope).
     pub(crate) dynobjects: HashMap<ObjectGuid, mangos_entities::dynobject::DynObject>,
     /// Player corpses and bones on this map
     /// (`ObjectAccessor` corpse registry, map half).
@@ -747,7 +745,7 @@ pub struct Map {
     /// actor past the persisted `corpse` table max.
     pub(crate) corpse_counter: u32,
     /// Pending spell resurrect offers by dead player
-    /// (`Player::m_resurrectData`, map-local half).
+    /// (`m_resurrectData`, map-local half).
     pub(crate) resurrect_requests: HashMap<ObjectGuid, crate::death::ResurrectRequest>,
     /// Dynobj affected-pass throttle accumulator.
     pub(crate) dynobj_tick_ms: u32,
@@ -760,31 +758,31 @@ pub struct Map {
     /// construction from the transport spawn sets; motion
     /// deferred with the transport system).
     pub(crate) events: Vec<MapEvent>,
-    /// Live per-zone weather (`WeatherSystem::m_weathers`).
+    /// Live per-zone weather (`m_weathers`).
     pub(crate) zone_weather: HashMap<u32, crate::weather::ZoneWeather>,
     pub(crate) players_timer: ShortIntervalTimer,
     /// Server ms clock stamped into creates/movement.
     pub(crate) now_ms: u32,
     pub(crate) now_unix: u64,
-    /// Per-creature movement generators (Slice 4).
+    /// Per-creature movement generators (the current scope).
     pub(crate) motion: HashMap<ObjectGuid, crate::motion::MotionMaster>,
-    /// `splineCounter` (`MoveSplineInit.cpp:63`, starts 1).
+    /// `splineCounter`.
     pub(crate) spline_counter: u32,
     /// Ground-height source (`.map` grid files).
     pub(crate) heights: crate::motion::Heights,
     /// Detour navmesh host (`.mmap`/`.mmtile` files).
     pub(crate) navhost: crate::motion::NavHost,
-    /// Per-creature AI runtime (Slice 6): temp summons attach
-    /// at summon (`TemporarySummon.cpp:237-242`), others lazily
+    /// Per-creature AI runtime (the current scope): temp summons attach
+    /// at summon, others lazily
     /// on first AI update or first damage taken.
     pub(crate) ai: HashMap<ObjectGuid, crate::ai::CreatureAi>,
-    /// In-progress casts by caster (Slice 5).
+    /// In-progress casts by caster (the current scope).
     pub(crate) casts: HashMap<ObjectGuid, crate::spells::ActiveCast>,
     /// One-shot `m_originalCasterGUID` for the next
     /// `cast_spell` begin (consumed into the cast).
     pub(crate) next_original_caster: Option<ObjectGuid>,
     /// Triggered casts with a cast timer, ticking
-    /// outside the current-cast slot (fork event
+    /// outside the current-cast slot ( event
     /// spells; only channeled triggered casts take
     /// the slot).
     pub(crate) pending_triggered: Vec<(ObjectGuid, crate::spells::ActiveCast)>,
@@ -803,37 +801,37 @@ pub struct Map {
     /// proc-chain gating).
     pub(crate) in_proc_cast: bool,
     /// Dead creatures awaiting respawn: guid -> respawn
-    /// unix time (Slice 5 death handling).
+    /// unix time (the current scope death handling).
     pub(crate) respawns_due: HashMap<ObjectGuid, u64>,
     /// Scheduled generic script steps (`m_scriptSchedule`,
-    /// Slice 6b): (due map ms, insertion sequence) ->
-    /// step. C++ keys by game-time seconds; the map ms
+    /// the current scope): (due map ms, insertion sequence) ->
+    /// step. keys by game-time seconds; the map ms
     /// clock gives the same order with finer grain
     /// (recorded deviation).
     pub(crate) script_schedule:
         std::collections::BTreeMap<(u64, u64), crate::scripts::ScheduledScript>,
     pub(crate) script_seq: u64,
     /// Server variables (`SetSavedVariable` store),
-    /// in-memory only — C++ persists them, which would
+    /// in-memory only — persists them, which would
     /// be a new DB write (recorded; not in the write
     /// register).
     pub(crate) saved_variables: HashMap<u32, u32>,
     /// `InstanceData` field stores (present on instanced
-    /// maps only, mirroring `GetInstanceData()` null on
+    /// maps only, match `GetInstanceData` null on
     /// world maps).
     pub(crate) instance_data: HashMap<u32, u32>,
     pub(crate) instance_data64: HashMap<u32, u64>,
-    /// Delayed creature despawns (Slice 6b
+    /// Delayed creature despawns (the current scope
     /// `DespawnOrUnsummon(msTimeToDespawn, respawn)`):
     /// guid -> (despawn-at map ms, respawn delay sec;
     /// `u32::MAX` = never respawn).
     pub(crate) despawns_due: HashMap<ObjectGuid, (u64, u32)>,
-    /// Temporary summons (Slice 7): guid -> lifecycle.
+    /// Temporary summons (the current scope): guid -> lifecycle.
     pub(crate) summons: HashMap<ObjectGuid, SummonState>,
     /// Live totems: totem guid -> lifecycle/AI state
-    /// (fork `Totem` object state).
+    /// ( `Totem` object state).
     pub(crate) totems: HashMap<ObjectGuid, TotemState>,
-    /// Controlled pets (Tier 1 Slice 2): pet guid ->
+    /// Controlled pets: pet guid ->
     /// charm state.
     pub(crate) pets: HashMap<ObjectGuid, crate::pets::PetState>,
     /// Local counter for summon guids (DB spawn guids
@@ -843,15 +841,15 @@ pub struct Map {
     /// (`VISIBILITY_OFF` / `SetVisible(false)`): the
     /// Deadmines patrols and the Darkmoon chest.
     pub(crate) hidden_objects: std::collections::HashSet<ObjectGuid>,
-    /// Hand-ported instance script state
+    /// Hand-implemented instance script state
     /// (`InstanceData`), created from
     /// `map_template.script_name` for maps with a
-    /// real instance id (Tier 3 Slice 2).
+    /// real instance id.
     pub(crate) instance: Option<crate::content::InstanceState>,
     /// Live battleground match (`BattleGround` +
     /// `BattleGroundMap` pair), created by the BG
     /// manager through `init_battleground`
-    /// (Tier 3 Slice 3).
+    ///.
     pub bg: Option<Box<crate::battlegrounds::BgState>>,
     /// Silithus `OutdoorPvP` state (`OutdoorPvPSI`;
     /// map-local, in-memory only).
@@ -861,7 +859,7 @@ pub struct Map {
     pub(crate) outdoor_ep: EpState,
 }
 
-/// Fork `Totem` object state: owner, slot, the
+/// `Totem` object state: owner, slot, the
 /// totem's own spell (creature template
 /// `spells[0]`), passive/active split
 /// (`SetTypeBySummonSpell`: cast time > 0 is
@@ -878,7 +876,7 @@ pub(crate) struct TotemState {
     pub victim: ObjectGuid,
 }
 
-/// `TempSummon` lifecycle (Slice 7 subset).
+/// `TempSummon` lifecycle (the current scope subset).
 pub(crate) struct SummonState {
     pub summoner: ObjectGuid,
     /// `TempSummonType`.
@@ -1012,7 +1010,7 @@ impl Map {
     }
 
     /// Persistent-state instance key for respawn rows
-    /// (`MapPersistentState::m_instanceid`): dungeon
+    /// (`m_instanceid`): dungeon
     /// maps scope rows to this instance; other maps
     /// keep the spawn's instanciated-continent id
     /// (0 when continents are not instanciated).
@@ -1088,10 +1086,10 @@ impl Map {
         cell_id(position.x, position.y)
     }
 
-    /// `Map::Add(Player*)` subset: activates spawn cells in
+    /// `Add`(Player*)` subset: activates spawn cells in
     /// range, registers the player, sends init-self, and
     /// only then runs the first visibility pass
-    /// (`Map.cpp:413-426`). Order matters: the local player
+    ///. Order matters: the local player
     /// create must precede surrounding object creates.
     pub fn add_player(
         &mut self,
@@ -1108,7 +1106,7 @@ impl Map {
         // Grid-load spawns have already had their own
         // Add-to-world pass before this player is inserted;
         // the newcomer therefore receives CREATE_OBJECT,
-        // matching C++ Map::Add(WorldObject*) clearing
+        // matching Add(WorldObject*) clearing
         // m_isNewObject after UpdateObjectVisibility.
         for activated_guid in activated {
             self.clear_is_new(activated_guid);
@@ -1118,7 +1116,7 @@ impl Map {
         player.honor_update(self.game_day(), self.config.honor_week_begin_day);
         player.unit.world.object.add_to_world();
         // The player is not new yet for SendInitSelf:
-        // C++ Map::Add(Player*) sends init-self before the
+        // Add(Player*) sends init-self before the
         // generic WorldObject add sets m_isNewObject, so
         // the local create uses CREATE_OBJECT.
         let cell = Self::cell_of(position);
@@ -1133,19 +1131,19 @@ impl Map {
         };
         self.players.insert(guid, entry);
         // Rebuild persisted container loot before the
-        // first visibility pass (fork
-        // `Player::_LoadItemLoot`, state UNCHANGED).
+        // first visibility pass (
+        // `_LoadItemLoot`, state UNCHANGED).
         self.rebuild_item_loot(guid);
-        // Fork players always carry a MotionMaster
+        // players always carry a MotionMaster
         // (idle bottom); taxi flight (4f) is the first
         // human-player consumer.
         self.motion_initialize_player(guid);
         // `SendInitSelf` precedes `UpdateObjectVisibility`
-        // in C++ `Map::Add(Player*)`.
+        // in `Add`(Player*)`.
         self.build_init_self(guid);
         self.build_init_items(guid);
         // The generic add now marks the newcomer new for
-        // other viewers, matching Map::Add(WorldObject*).
+        // other viewers, matching Add(WorldObject*).
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.unit.world.object.set_is_new_object(true);
         }
@@ -1163,10 +1161,10 @@ impl Map {
         }
         self.clear_is_new(guid);
         self.update_player_zone(guid, true);
-        // `ZoneScript::OnPlayerEnter` (instance binding).
+        // `OnPlayerEnter` (instance binding).
         self.instance_on_player_enter(guid);
         // Pending group-loot roll prompts (`Group::
-        // SendLootStartRollsForPlayer`): fork gates
+        // SendLootStartRollsForPlayer`): gates
         // this on `SendLootRollUponReconnect` for an
         // already-online reconnect; map entry is the
         // closest hook and only runs when opted in.
@@ -1175,19 +1173,19 @@ impl Map {
         }
     }
 
-    /// `Map::Remove(Player*)` subset: out-of-range to
+    /// `Remove`(Player*)` subset: out-of-range to
     /// viewers, returns the aggregate for logout handling.
     pub fn remove_player(&mut self, guid: ObjectGuid) -> Option<Player> {
-        // The fork `Spell` object dies with the session:
+        // The `Spell` object dies with the session:
         // a cast still preparing/channeling at logout
         // must not outlive it (a stale entry would read
         // SPELL_IN_PROGRESS on the next login forever).
         self.casts.remove(&guid);
-        // `ZoneScript::OnPlayerLeave` fires while the
+        // `OnPlayerLeave` fires while the
         // player is still bound to the map.
         self.instance_on_player_leave(guid);
-        // `Unit::RemoveFromWorld` ->
-        // `RemoveAllGameObjects` (Tier 4 B0-5).
+        // `RemoveFromWorld` ->
+        // `RemoveAllGameObjects`.
         self.unit_remove_all_gameobjects(guid);
         let entry = self.players.remove(&guid)?;
         self.motion.remove(&guid);
@@ -1217,11 +1215,11 @@ impl Map {
         Some(player)
     }
 
-    /// `TerrainInfo::GetAreaFlag` over the `GridMap`
+    /// `GetAreaFlag` over the `GridMap`
     /// area flags. `VMap` WMO area overrides are deferred
     /// with the rest of the vmap port; a missing grid tile
     /// falls back to the map's linked-area flag
-    /// (`AreaEntry::GetFlagByMapId`), as C++ does.
+    /// (the map-linked area fallback), as does.
     pub(crate) fn area_flag_at(&mut self, position: Position) -> u16 {
         match self.heights.grid(position.x, position.y) {
             Some(grid) => grid.area(position.x, position.y),
@@ -1229,7 +1227,7 @@ impl Map {
         }
     }
 
-    /// `WorldObject::GetZoneAndAreaId`.
+    /// `GetZoneAndAreaId`.
     pub fn zone_and_area_id(&mut self, position: Position) -> (u32, u32) {
         let area_flag = self.area_flag_at(position);
         self.stores
@@ -1237,7 +1235,7 @@ impl Map {
             .zone_and_area_by_flag(area_flag, self.map_id)
     }
 
-    /// `WorldObject::SendMessageToSetInRange` for player
+    /// `SendMessageToSetInRange` for player
     /// chat: queues `packet` for every player within
     /// `range` (3D) of `origin`, including the origin
     /// player, optionally restricted to the origin's team.
@@ -1280,7 +1278,7 @@ impl Map {
     }
 
     /// A player's current zone id (0 when absent or not yet
-    /// refreshed), for friend-list `FriendInfo::Area`.
+    /// refreshed), for friend-list `Area`.
     #[must_use]
     pub fn player_zone_id(&self, guid: ObjectGuid) -> u32 {
         self.players.get(&guid).map_or(0, |entry| entry.zone_id)
@@ -1289,14 +1287,14 @@ impl Map {
     /// Refreshes one player's zone/area and, on a zone
     /// change (or forced first entry), queues
     /// `SMSG_INIT_WORLD_STATES` and the current
-    /// The packet half of `Player::UpdateZone` plus its
-    /// rest-type branch (`Player.cpp:6792-6806`): a capital
+    /// The packet half of `UpdateZone` plus its
+    /// rest-type branch: a capital
     /// zone that is not PvP-enforced for this player puts
     /// them in `REST_TYPE_IN_CITY`; any other zone change
     /// clears rest unless they are inn-resting (tavern
-    /// exit is the areatrigger box check, still unported —
+    /// exit is the areatrigger box check, still not implemented here —
     /// tavern rest therefore survives zone changes exactly
-    /// as in the fork, but is not cleared on foot within
+    /// as in the, but is not cleared on foot within
     /// the zone). PvP/duel side effects of `UpdateZone`
     /// remain with their own systems.
     pub fn update_player_zone(&mut self, guid: ObjectGuid, force: bool) {
@@ -1353,7 +1351,7 @@ impl Map {
         }
     }
 
-    /// Tavern areatrigger entry (`HandleAreaTriggerOpcode`
+    /// Tavern areatrigger entry (`packet handler`
     /// tavern branch): `SetRestType(REST_TYPE_IN_TAVERN)`.
     pub fn set_player_rest_tavern(&mut self, guid: ObjectGuid, trigger_id: u32) {
         let now_ms = u64::from(self.now_ms);
@@ -1371,7 +1369,7 @@ impl Map {
         use mangos_entities::unit::Team;
         // `AREA_FLAG_CAPITAL` (AreaTable flags).
         const AREA_FLAG_CAPITAL: u32 = 0x100;
-        // `AREATEAM_ALLY` / `AREATEAM_HORDE` (`DBCEnums.h:48-50`).
+        // `AREATEAM_ALLY` / `AREATEAM_HORDE`.
         const AREATEAM_ALLY: u32 = 2;
         const AREATEAM_HORDE: u32 = 4;
         let Some(zone) = self.stores.areas.entry(zone_id).copied() else {
@@ -1394,7 +1392,7 @@ impl Map {
         } else if player.rest_type != RestType::InTavern && player.rest_type != RestType::No {
             player.set_rest_type(RestType::No, 0, now_ms);
         } else if player.rest_type == RestType::No {
-            // Fork: `HasFlag(RESTING) && restType != IN_TAVERN`
+            // `HasFlag(RESTING) && restType != IN_TAVERN`
             // clears a load-restored resting flag whose rest
             // type never engaged (e.g. saved resting
             // outdoors).
@@ -1412,7 +1410,7 @@ impl Map {
         }
     }
 
-    /// `WeatherSystem::UpdateWeathers`: regenerated zones
+    /// `UpdateWeathers`: regenerated zones
     /// broadcast to their players; a changed zone with no
     /// remaining players drops its weather object.
     fn update_weather(&mut self, diff_ms: u32) {
@@ -1454,7 +1452,7 @@ impl Map {
     }
 
     /// Cell ids in the activation square around a position
-    /// (`Cell::CalculateCellArea`): corner pairs from
+    /// (the cell-area computation): corner pairs from
     /// `(x-r, y-r)` to `(x+r, y+r)`, clamped to the
     /// 1024-cell axis.
     #[allow(clippy::unused_self)] // grid constants move here with grid state
@@ -1476,7 +1474,7 @@ impl Map {
     /// Instantiates DB spawns for newly entered cells
     /// (`EnsureGridLoaded` data half). Elevator transports
     /// were registered separately by the spawn loader and
-    /// are created on first activation too (Slice 3 keeps
+    /// are created on first activation too (the current scope keeps
     /// them static). Pooled/event spawns: the loader
     /// already withheld pooled GUIDs from the grid, so
     /// cells only contain directly-spawnable objects.
@@ -1523,7 +1521,7 @@ impl Map {
         respawns: &RespawnTimes,
     ) -> Option<ObjectGuid> {
         let data = self.stores.spawns.creature(guid_low).cloned()?;
-        // Game-event spawn gate (B0-8).
+        // Game-event spawn gate.
         if !self.event_spawn_allowed(data.game_event) {
             return None;
         }
@@ -1536,12 +1534,12 @@ impl Map {
         let addon = self.stores.creature_addons.get(guid_low).cloned();
         let guid = self.materialize_creature(guid_low, &data, addon.as_ref(), respawn_time)?;
         // Respawn re-materialization drops any stale
-        // corpse loot/tap for the guid (fork
+        // corpse loot/tap for the guid (
         // `SetDeathState(JUST_ALIVED)` clears the tap;
         // the corpse object itself is replaced).
         self.clear_loot_for_creature(guid);
         // `game_event_creature_data` for the currently
-        // active event (B0-8; fork LoadFromDB event
+        // active event (; LoadFromDB event
         // data application).
         if let Some(event_data) = self.active_creature_event_data(guid_low) {
             self.game_event_apply_creature_data(guid, &event_data);
@@ -1596,7 +1594,7 @@ impl Map {
             false,
             &mut self.rng,
         );
-        // Failures are logged at the loader level in C++.
+        // Failures are logged at the loader level in.
         let Ok(mut creature) = result else {
             return None;
         };
@@ -1621,12 +1619,12 @@ impl Map {
         let cell = Self::cell_of(creature.unit.world.position());
         self.cells.entry(cell).or_default().creatures.insert(guid);
         self.creatures.insert(guid, creature);
-        // `MotionMaster::Initialize` at AddToWorld: default
+        // `Initialize` at AddToWorld: default
         // generator from the spawn's movement type.
         self.motion_initialize(guid);
         // Spawn/addon auras (`AddAura` in LoadCreatureAddon /
         // template auras), applied now that the spell store
-        // exists (Slice 5/6).
+        // exists (the current scope/6).
         let pending: Vec<u32> = self
             .creatures
             .get(&guid)
@@ -1635,17 +1633,17 @@ impl Map {
         for spell_id in pending {
             self.apply_aura_by_id(guid, spell_id, guid);
         }
-        // EventAI `JustRespawned` (Slice 6b).
+        // EventAI `JustRespawned` (the current scope).
         self.eventai_on_spawn(guid);
-        // Instance-script `OnCreatureCreate` (Slice 7).
+        // Instance-script `OnCreatureCreate` (the current scope).
         self.instance_on_creature_create(guid);
         // BG event registration (`OnObjectDBLoad`,
-        // Tier 3 Slice 3; no-op off BG maps).
+        //; no-op off BG maps).
         self.bg_on_creature_db_load(guid);
         Some(guid)
     }
 
-    /// `WorldObject::SummonCreature` subset (Slice 7):
+    /// `SummonCreature` subset (the current scope):
     /// materialize a temporary creature from a
     /// synthetic spawn row and track its lifecycle.
     pub(crate) fn summon_creature(
@@ -1675,12 +1673,12 @@ impl Map {
             ..Default::default()
         };
         let guid = self.materialize_creature(guid_low, &data, None, 0)?;
-        // Fork `TemporarySummon` (`TemporarySummon.cpp:237-242`):
-        // `AIM_Initialize()` runs at summon, before `Map::Add` and
+        // `TemporarySummon`:
+        // `AIM_Initialize` runs at summon, before `Add` and
         // therefore before any trigger/script glue (e.g. `BeginEvent`)
         // touches the summon's AI state.
         self.ensure_ai(guid);
-        // Fork `Map::Add<T>` (`Map.cpp:467-499`): every added object
+        // `Add`<T>`: every added object
         // is immediately offered to nearby viewers
         // (`UpdateObjectVisibility`, `:499`). A materialize alone is
         // NOT client-visible (the Rust grid only re-evaluates on
@@ -1725,7 +1723,7 @@ impl Map {
         Some(guid)
     }
 
-    /// Temp-summon timers (`TemporarySummon::Update`
+    /// Temp-summon timers (`Update`
     /// subset).
     pub(crate) fn update_summons(&mut self) {
         if self.summons.is_empty() {
@@ -1765,7 +1763,7 @@ impl Map {
         respawns: &RespawnTimes,
     ) -> Option<ObjectGuid> {
         let data = self.stores.spawns.gameobject(guid_low).cloned()?;
-        // Game-event spawn gate (B0-8).
+        // Game-event spawn gate.
         if !self.event_spawn_allowed(data.game_event) {
             return None;
         }
@@ -1813,7 +1811,7 @@ impl Map {
 
     /// Serialized `UpdateData` -> packet events for one
     /// viewer (`SendObjectUpdates` tail: build + compress +
-    /// send, normally via the Broadcaster; Slice 3 builds
+    /// send, normally via the Broadcaster; the current scope builds
     /// per viewer directly).
     pub(crate) fn send_update_data(&mut self, to: ObjectGuid, data: &mut UpdateData) {
         if !data.has_data() {
@@ -1821,8 +1819,8 @@ impl Map {
         }
         // has_transport: transports exist on the map; the
         // byte only tells the client to expect transport
-        // movement blocks. Slice 3 spawns no moving
-        // transports, so false matches C++ output until a
+        // movement blocks. the current scope spawns no moving
+        // transports, so false matches output until a
         // transport block is written.
         for packet in data.build_packets(false, self.config.compression) {
             self.events.push(MapEvent::Packet { to, packet });
@@ -1856,12 +1854,12 @@ impl Map {
     }
 
     /// Viewer context for `viewer_guid` looking at
-    /// `target`: the fork `GetUpdateFieldFlagsForTarget`
-    /// grants plus `Player::CanSeeHealthOf`
-    /// (`Player.cpp:2606-2615`, `Object.cpp:974-1033`).
+    /// `target`: the `GetUpdateFieldFlagsForTarget`
+    /// grants plus `CanSeeHealthOf`
+    ///.
     /// Owner/charmer resolve from the unit's
     /// SUMMONEDBY/CHARMEDBY fields, the same stored
-    /// state the fork reads through `GetOwnerGuid` /
+    /// state the reads through `GetOwnerGuid` /
     /// `GetCharmerGuid`.
     fn viewer_for(&self, viewer_guid: ObjectGuid, target: ObjectGuid) -> Viewer {
         let is_self = viewer_guid == target;
@@ -1931,7 +1929,7 @@ impl Map {
         }
     }
 
-    /// `Unit::SetVisibility` (`Unit.cpp:6654-6660`):
+    /// `SetVisibility`:
     /// writes the flag, then fans out to every player
     /// viewer when the unit is in the world
     /// (`UpdateVisibilityAndView` minus the unmodeled
@@ -1971,7 +1969,7 @@ impl Map {
         }
     }
 
-    /// `Unit::GetVisibility` (`Unit.h:608`) with the
+    /// `GetVisibility` with the
     /// legacy alias folded in: a pre-migration
     /// `hidden_objects` entry still reads back as `Off`.
     pub(crate) fn get_visibility(&self, guid: ObjectGuid) -> UnitVisibility {
@@ -1985,7 +1983,7 @@ impl Map {
     }
 
     /// Camera-side visibility recomputation
-    /// (`Player::UpdateObjectVisibility`): collects the
+    /// (`UpdateObjectVisibility`): collects the
     /// full visible candidate set around the view point,
     /// then applies creates/destroys.
     fn scan_player_visibility(&mut self, viewer_guid: ObjectGuid) {
@@ -2035,11 +2033,11 @@ impl Map {
             entry.scan_due = false;
         }
         // Objects that produced their first create are no
-        // longer new (C++ clears in SendObjectUpdates/AOI
+        // longer new (clears in SendObjectUpdates/AOI
         // after CreateObject2).
     }
 
-    /// `Player::UpdateVisibilityOf<T>` for one target.
+    /// `UpdateVisibilityOf`<T>` for one target.
     fn update_visibility_of(
         &mut self,
         viewer_guid: ObjectGuid,
@@ -2073,7 +2071,7 @@ impl Map {
         }
     }
 
-    /// `Unit::IsInvisibleForAlive` for a player:
+    /// `IsInvisibleForAlive` for a player:
     /// ghost aura 9036 (players are never spirit
     /// services).
     fn player_invisible_for_alive(&self, guid: ObjectGuid) -> bool {
@@ -2103,7 +2101,7 @@ impl Map {
                 return false;
             }
             // `IsVisibleForOrDetect` invisible-for-alive
-            // symmetry (`Unit.cpp:6526`, GM bypass
+            // symmetry (, GM bypass
             // unmodeled): an alive unit only sees an
             // alive target when both share the ghost
             // (9036) state.
@@ -2164,7 +2162,7 @@ impl Map {
         }
         if let Some(target_obj) = self.dynobjects.get(&target) {
             let dist = visibility::dist2d(view_point, target_obj.world.position());
-            // Fork dynobjects use the object visibility
+            // dynobjects use the object visibility
             // band (grey object distance).
             let edge = self.config.visibility_distance
                 + if in_visible_list {
@@ -2175,7 +2173,7 @@ impl Map {
             return dist <= edge;
         }
         if let Some(target_corpse) = self.corpses.get(&target) {
-            // `Corpse::IsVisibleFor` world-object band:
+            // `IsVisibleFor` world-object band:
             // same object distance rule as dynobjects.
             let dist = visibility::dist2d(view_point, target_corpse.world.position());
             let edge = self.config.visibility_distance
@@ -2265,7 +2263,7 @@ impl Map {
         }
     }
 
-    /// `Player::SendInitSelf` create (own object to own
+    /// `SendInitSelf` create (own object to own
     /// session). The login flow sends this before the
     /// first tick; transports/owned summons join later.
     pub fn build_init_self(&mut self, guid: ObjectGuid) {
@@ -2295,7 +2293,7 @@ impl Map {
     }
 
     /// Item creates for the owner at `AddToMap`
-    /// (fork sends them through visibility; items
+    /// ( sends them through visibility; items
     /// have no world position, so one owner batch
     /// right after init-self is the equivalent).
     pub fn build_init_items(&mut self, guid: ObjectGuid) {
@@ -2356,11 +2354,11 @@ impl Map {
         self.send_update_data(guid, &mut data);
     }
 
-    /// Applies a client movement packet (`HandleMovementOpcodes`
+    /// Applies a client movement packet (`packet handlers`
     /// relay half): verify, relocate, broadcast to viewers
     /// of the mover, schedule visibility/activation.
     /// Returns false when the mover is unknown or the info
-    /// is rejected (anticheat is Phase 4-late; position
+    /// is rejected (anticheat is a later anticheat stage; position
     /// validity is the only gate here).
     pub fn apply_movement(
         &mut self,
@@ -2403,14 +2401,14 @@ impl Map {
             let position = entry.player.unit.world.position();
             (Self::cell_of(position), position, info.pos)
         };
-        // Fork `positionChanged`: exact float compares.
+        // `positionChanged`: exact float compares.
         #[allow(clippy::float_cmp)]
         let position_changed = old_position.x != new_position.x
             || old_position.y != new_position.y
             || old_position.z != new_position.z;
         let new_cell = Self::cell_of(new_position);
         // Moving interrupts a timed cast
-        // (`Spell::CheckAllowedToMove` subset — no
+        // (`CheckAllowedToMove` subset — no
         // cast-while-moving attributes in the slice).
         if self.casts.contains_key(&guid)
             && info
@@ -2438,7 +2436,7 @@ impl Map {
         }
         if position_changed {
             // `CheckAreaExploreAndOutdoor` on relocation
-            // (discovery arm; fork delays only under a
+            // (discovery arm; delays only under a
             // nonzero `Movement.RelocationVmapsCheckDelay`).
             self.check_area_explore(guid);
         }
@@ -2446,7 +2444,7 @@ impl Map {
             if let Some(entry) = self.players.get_mut(&guid) {
                 entry.scan_due = true;
             }
-            // Object-centric pass (`Unit::OnRelocated` ->
+            // Object-centric pass (`OnRelocated` ->
             // watchers' `UpdateVisibilityOf`): players who
             // see the mover re-evaluate it immediately.
             let watchers: Vec<ObjectGuid> = self
@@ -2491,7 +2489,7 @@ impl Map {
     }
 
     /// Forced heartbeat after an anticheat reject
-    /// (`Unit::SendHeartBeat(true)` + the flag-test
+    /// (`SendHeartBeat`(true)` + the flag-test
     /// `RemoveUnitMovementFlag`): strip `remove_flags`
     /// from the stored info, restamp, and send
     /// `MSG_MOVE_HEARTBEAT` to the mover and watchers.
@@ -2555,7 +2553,7 @@ impl Map {
         d2 < 70.0 * 70.0
     }
 
-    /// One map tick (`Map::Update` subset). `diff_ms` is
+    /// One map tick (`Update` subset). `diff_ms` is
     /// real elapsed milliseconds.
     pub fn tick(&mut self, diff_ms: u32, now_ms: u32, now_unix: u64) {
         self.now_ms = now_ms;
@@ -2568,7 +2566,7 @@ impl Map {
             }
             let accumulated = self.players_timer.current();
             debug_assert!(accumulated >= diff_ms);
-            // `UpdatePlayers` -> `Player::Update` with
+            // `UpdatePlayers` -> `Update` with
             // the accumulated gate diff (regen arm).
             self.update_players(accumulated);
             self.players_timer.reset();
@@ -2582,42 +2580,42 @@ impl Map {
                 self.scan_player_visibility(guid);
             }
         }
-        // Slice 4: spline integration then creature
-        // movement generators (C++ runs both inside
-        // `Creature::Update` during the grid pass, before
+        // the current scope: spline integration then creature
+        // movement generators (runs both inside
+        // `Update` during the grid pass, before
         // `SendObjectUpdates`; the relative order vs the
         // values pass only matters for same-tick creates,
         // which read post-move positions either way here).
         self.update_spline_movement(diff_ms);
         self.update_creature_motion(diff_ms);
-        // Slice 6: creature AI (aggro/threat/chase/spell
+        // the current scope: creature AI (aggro/threat/chase/spell
         // lists) + melee swings.
         self.update_ai(diff_ms);
-        // Slice 5: casts finish, auras tick/expire, dead
+        // the current scope: casts finish, auras tick/expire, dead
         // creatures respawn.
         self.update_casts(diff_ms);
         self.process_pending_procs();
-        // Slice 6b: due generic script steps
-        // (`ScriptsProcess` inside `Map::Update`).
+        // the current scope: due generic script steps
+        // (`ScriptsProcess` inside `Update`).
         self.scripts_process();
         self.process_despawns_due();
         self.update_summons();
         self.update_totems(diff_ms);
         self.instance_update(diff_ms);
-        // Tier 3 Slice 3: battleground match update.
+        // battleground match update.
         self.bg_update(diff_ms);
-        // Eastern Plaguelands towers (`OutdoorPvPEP::Update`).
+        // Eastern Plaguelands towers (`Update`).
         self.ep_update(diff_ms);
         self.go_ai_update(diff_ms);
         self.update_dynobjects(diff_ms);
-        // Tier 4 B0-5: dynamic GO lifetime + trap
-        // triggers (`GameObject::Update`).
+        // dynamic GO lifetime + trap
+        // triggers (`Update`).
         self.update_gameobjects();
-        // Tier 4 B0-6: escort/follower AI
-        // (`npc_escortAI`/`FollowerAI::UpdateAI`).
+        // escort/follower AI
+        // (`npc_escortAI`/`UpdateAI`).
         self.update_escorts(diff_ms);
         self.update_auras(diff_ms);
-        // Tier 4 B0-10: group loot roll timeouts.
+        // group loot roll timeouts.
         self.update_loot_rolls();
         self.update_corpse_decay(diff_ms);
         self.update_respawns();
@@ -2638,10 +2636,10 @@ impl Map {
 
     /// `SendObjectUpdates`: values blocks for updated
     /// objects to every viewer that sees them; masks clear
-    /// afterwards (`clear_update_mask(false)`). The fork
+    /// afterwards (`clear_update_mask(false)`). The 
     /// queues objects through `MarkForClientUpdate`'s
     /// delayed mark; here writers mostly write the raw
-    /// `Values` store, so a non-empty mirror diff also
+    /// `Values` store, so a non-empty match diff also
     /// queues the object (same outbound set either way).
     fn send_object_updates(&mut self) {
         fn queued(object: &mangos_entities::object::ObjectBase) -> bool {
@@ -2689,7 +2687,7 @@ impl Map {
         }
         // New-object state persists until the first values
         // pass after creation (matches create-then-update
-        // ordering closely enough for Slice 3; the flag
+        // ordering closely enough for the current scope; the flag
         // only changes CREATE_OBJECT vs CREATE_OBJECT2).
         for guid in &updated {
             self.clear_is_new(*guid);

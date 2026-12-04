@@ -1,15 +1,9 @@
-//! Static cache query replies at build 5875:
-//! `WorldSession::HandleNameQueryOpcode`,
-//! `HandleCreatureQueryOpcode`,
-//! `HandleGameObjectQueryOpcode`
-//! (`QueryHandler.cpp:34-296`), and
-//! `HandleItemQuerySingleOpcode`
-//! (`ItemHandler.cpp:287-439`).
+//! Static cache query replies at build 5875: name, creature, gameobject,
+//! and single-item queries.
 //!
-//! Creature and gameobject names currently use the template's
-//! base text. The localized creature/gameobject stores the
-//! C++ consults for a non-default session locale are not wired
-//! into the Rust world actor yet.
+//! Creature and gameobject names currently use the template's base text.
+//! The localized creature/gameobject stores consulted for a non-default
+//! session locale are not wired into the world actor yet.
 
 use mangos_db::characters::NameQueryRow;
 use mangos_guid::{HighGuid, ObjectGuid};
@@ -24,7 +18,7 @@ use mangos_world_data::item_prototype::ItemPrototype;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 
-/// `ITEM_CLASS_CONSUMABLE`.
+/// Consumable item class.
 const ITEM_CLASS_CONSUMABLE: u32 = 0;
 
 /// Entry high bit marking a template cache miss.
@@ -42,9 +36,8 @@ fn entry_not_found(opcode: u16, entry: u32) -> WorldPacket {
     finish(opcode, writer)
 }
 
-/// `SMSG_NAME_QUERY_RESPONSE` at build 5875: player GUID,
-/// name, the empty cross-realm placeholder, then race, gender,
-/// and class (`QueryHandler.cpp:41-54`).
+/// Name-query-response packet at build 5875: player GUID, name, the
+/// empty cross-realm placeholder, then race, gender, and class.
 #[must_use]
 pub fn build_name_query_response(guid_low: u32, row: &NameQueryRow) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -57,9 +50,8 @@ pub fn build_name_query_response(guid_low: u32, row: &NameQueryRow) -> WorldPack
     finish(opcode_id::SMSG_NAME_QUERY_RESPONSE, writer)
 }
 
-/// `SMSG_CREATURE_QUERY_RESPONSE` at build 5875
-/// (`QueryHandler.cpp:202-231`). A missing template sends only
-/// the entry with the not-found high bit.
+/// Creature-query-response packet at build 5875. A missing template
+/// sends only the entry with the not-found high bit.
 #[must_use]
 pub fn build_creature_query_response(entry: u32, info: Option<&CreatureInfo>) -> WorldPacket {
     let Some(info) = info else {
@@ -85,9 +77,8 @@ pub fn build_creature_query_response(entry: u32, info: Option<&CreatureInfo>) ->
     finish(opcode_id::SMSG_CREATURE_QUERY_RESPONSE, writer)
 }
 
-/// `SMSG_GAMEOBJECT_QUERY_RESPONSE` at build 5875
-/// (`QueryHandler.cpp:274-294`). A missing template sends only
-/// the entry with the not-found high bit.
+/// Gameobject-query-response packet at build 5875. A missing template
+/// sends only the entry with the not-found high bit.
 #[must_use]
 pub fn build_gameobject_query_response(entry: u32, info: Option<&GameObjectInfo>) -> WorldPacket {
     let Some(info) = info else {
@@ -109,12 +100,10 @@ pub fn build_gameobject_query_response(entry: u32, info: Option<&GameObjectInfo>
     finish(opcode_id::SMSG_GAMEOBJECT_QUERY_RESPONSE, writer)
 }
 
-/// `SMSG_ITEM_QUERY_SINGLE_RESPONSE` at build 5875
-/// (`ItemHandler.cpp:313-431`). A missing or undiscovered
-/// prototype sends only the entry with the not-found high
-/// bit; `allow_datamined` is the caller's
-/// `GetSecurity() > SEC_PLAYER` test. Item names use the
-/// template's base text until localized item stores are
+/// Item-query-response packet at build 5875. A missing or undiscovered
+/// prototype sends only the entry with the not-found high bit;
+/// `allow_datamined` is the caller's above-player-security test. Item
+/// names use the template's base text until localized item stores are
 /// wired into the world actor.
 #[must_use]
 pub fn build_item_query_response<S: BuildHasher>(
@@ -226,15 +215,12 @@ pub fn build_item_query_response<S: BuildHasher>(
     finish(opcode_id::SMSG_ITEM_QUERY_SINGLE_RESPONSE, writer)
 }
 
-/// `SMSG_NPC_TEXT_UPDATE` at build 5875
-/// (`QueryHandler.cpp:346`, `HandleNpcTextQueryOpcode`).
-/// The client caches npc texts and withholds
-/// `GOSSIP_SHOW` until this reply arrives, so every
-/// query is answered: an unknown text id (or an option
-/// whose broadcast text is missing) sends the fork
-/// default block. Texts use the enUS broadcast store;
-/// the fork session-locale lookup is UNMODELED, as
-/// elsewhere in this module.
+/// NPC-text-update packet at build 5875. The client caches npc texts and
+/// withholds the gossip-show update until this reply arrives, so every
+/// query is answered: an unknown text id (or an option whose broadcast
+/// text is missing) sends the default block. Texts use the enUS
+/// broadcast store; the session-locale lookup is unmodeled, as elsewhere
+/// in this module.
 #[must_use]
 pub fn build_npc_text_update(
     text_id: u32,
@@ -285,15 +271,11 @@ pub fn build_npc_text_update(
     finish(opcode_id::SMSG_NPC_TEXT_UPDATE, writer)
 }
 
-/// `MSG_CORPSE_QUERY` reply at build 5875
-/// (`QueryHandler.cpp:298`, `HandleCorpseQueryOpcode`):
-/// `0` when the player has no resurrectable corpse,
-/// else `1`, the display map (the dungeon
-/// ghost-entrance map for a cross-map corpse), the
-/// display position, and the corpse's own map. The
-/// ghost client polls this to place the corpse
-/// marker and to offer reclaim near the body, so
-/// every query is answered.
+/// Corpse-query reply at build 5875: `0` when the player has no
+/// resurrectable corpse, else `1`, the display map (the dungeon
+/// ghost-entrance map for a cross-map corpse), the display position, and
+/// the corpse's own map. The ghost client polls this to place the corpse
+/// marker and to offer reclaim near the body, so every query is answered.
 #[must_use]
 pub fn build_corpse_query_response(hit: Option<(i32, f32, f32, f32, u32)>) -> WorldPacket {
     let mut writer = PacketWriter::new();

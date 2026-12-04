@@ -1,12 +1,11 @@
-//! `OutdoorPvP` Silithus (`OutdoorPvPSI.h/.cpp`:
-//! map 1, zones 1377/3428/3429, no capture-point
-//! slider — `Update()` is empty in the fork).
+//! Silithus outdoor-PvP: map 1, zones 1377/3428/3429,
+//! no capture-point slider — the update is empty in the original.
 //!
 //! Map-local only (append-only DB lock): gathered
 //! counters, max, last controller and spawned dust-bag
 //! guids live on [`Map`] and reset on map drop. The
-//! fork persists only `m_MaxRessources` (2317, default
-//! 200) across reboots via `SetSavedVariable` and
+//! original persists only max-resources (2317, default
+//! 200) across reboots via saved variables and
 //! resets gathered to 0; here max is a plain field
 //! (in-memory-only deviation, recorded).
 
@@ -22,20 +21,20 @@ use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::world::WorldPacket;
 
-/// Kalimdor (`OutdoorPvP_silithus::GetMapId`).
+/// Kalimdor (map 1).
 pub const SI_MAP_ID: u32 = 1;
 /// Silithus proper (`OutdoorPvPSIBuffZones[0]`,
 /// zone-text target and aura/drop zone).
 pub const SI_ZONE_SILITHUS: u32 = 1377;
 /// Buff zones (`OutdoorPvPSIBuffZones`).
 pub const SI_BUFF_ZONES: [u32; 3] = [1377, 3428, 3429];
-/// `WS_OPVP_SI_GATHERED_A` (`WorldStates.h:112`).
+/// `SI_WS_GATHERED_A`: gathered-A world state.
 pub const SI_WS_GATHERED_A: u32 = 2313;
-/// `WS_OPVP_SI_GATHERED_H` (`WorldStates.h:113`).
+/// `SI_WS_GATHERED_H`: gathered-H world state.
 pub const SI_WS_GATHERED_H: u32 = 2314;
-/// `WS_OPVP_SI_SILITHYST_MAX` (`WorldStates.h:114`).
+/// `SI_WS_SILITHYST_MAX`: silithyst-max world state.
 pub const SI_WS_SILITHYST_MAX: u32 = 2317;
-/// `SI_MAX_RESOURCES_DEFAULT` (cpp:40).
+/// `SI_MAX_RESOURCES_DEFAULT`.
 pub const SI_MAX_DEFAULT: u32 = 200;
 /// Alliance turn-in trigger (`SI_AREATRIGGER_A`).
 pub const SI_AREATRIGGER_A: u32 = 4162;
@@ -43,54 +42,52 @@ pub const SI_AREATRIGGER_A: u32 = 4162;
 pub const SI_AREATRIGGER_H: u32 = 4168;
 /// Carried flag (`SI_SILITHYST_FLAG`).
 pub const SI_SPELL_FLAG: u32 = 29519;
-/// Deposit reward spells (cpp:244-246).
+/// Deposit reward spells.
 pub const SI_SPELL_TRACES: u32 = 29534;
 pub const SI_SPELL_HONOR_199: u32 = 31420;
 pub const SI_SPELL_REP: u32 = 31247;
 /// Winner buff (`SI_CENARION_FAVOR`).
 pub const SI_SPELL_FAVOR: u32 = 30754;
-/// Speed-limit debuffs (`spell_special.cpp:290-293`).
+/// Speed-limit debuffs.
 pub const SI_SPELL_SPEED_A: u32 = 29894;
 pub const SI_SPELL_SPEED_H: u32 = 29895;
 /// Drop spell (`SILLITHUS_FLAG_DROP`).
 pub const SI_SPELL_DROP: u32 = 29533;
-/// Quest credit entries (h:45-46).
+/// Quest credit entries .
 pub const SI_QUEST_CM_A: u32 = 17090;
 pub const SI_QUEST_CM_H: u32 = 18199;
 /// Dust-bag gameobject entry (`SI_DUST_BAG`).
 pub const SI_DUST_BAG_ENTRY: u32 = 181_962;
-/// Yeller creature entries (cpp:132-135).
+/// Yeller creature entries.
 pub const SI_ANNOUNCER_H: u32 = 17079;
 pub const SI_ANNOUNCER_A: u32 = 17080;
-/// Horde milestone broadcast texts (cpp:137-140).
+/// Horde milestone broadcast texts.
 pub const SI_BCT_H: [u32; 4] = [13476, 13477, 13478, 13469];
-/// Alliance milestone broadcast texts (cpp:141-144).
+/// Alliance milestone broadcast texts.
 pub const SI_BCT_A: [u32; 4] = [13479, 13480, 13481, 13470];
-/// Alliance dust-bag DB guids (cpp:87).
+/// Alliance dust-bag DB guids.
 pub const SI_ALLIANCE_BAGS: [u32; 11] = [
     9496, 9497, 9498, 9499, 9500, 9501, 9502, 9503, 9504, 9507, 9508,
 ];
-/// Horde dust-bag DB guids (cpp:88).
+/// Horde dust-bag DB guids.
 pub const SI_HORDE_BAGS: [u32; 12] = [
     13566, 13567, 13568, 13582, 13583, 13584, 13585, 13587, 13588, 13589, 13590, 13591,
 ];
-/// Capture zone-text `mangos_string` ids
-/// (`LANG_OPVP_SI_CAPTURE_H/A`, `Language.h:1151-1152`).
+/// Capture zone-text ids (capture H/A).
 pub const SI_LANG_CAPTURE_H: i32 = 10049;
 pub const SI_LANG_CAPTURE_A: i32 = 10050;
 
-/// Silithus `OutdoorPvP` state on one Kalimdor map
-/// (`OutdoorPvPSI` members, cpp:77-84).
+/// Silithus outdoor-PvP state on one Kalimdor map.
 #[derive(Clone, Debug)]
 pub struct SiState {
-    /// `m_Gathered_A`.
+    /// Gathered-A count.
     pub gathered_a: u32,
-    /// `m_Gathered_H`.
+    /// Gathered-H count.
     pub gathered_h: u32,
-    /// `m_MaxRessources` (default 200, never
+    /// Max resources (default 200, never
     /// reloaded from a saved variable here).
     pub max_resources: u32,
-    /// `m_LastController` (0 fork = none).
+    /// Last controller (0 = none).
     pub last_controller: Team,
     /// Spawned dust-bag live guids by DB guid
     /// (`m_allianceDustBags`).
@@ -113,13 +110,13 @@ impl Default for SiState {
 }
 
 impl SiState {
-    /// `SetupZoneScript` zone registration (cpp:66-67).
+    /// `SetupZoneScript` zone registration.
     #[must_use]
     pub fn is_si_zone(zone_id: u32) -> bool {
         SI_BUFF_ZONES.contains(&zone_id)
     }
 
-    /// `FillInitialWorldStates` pairs (cpp:39-44).
+    /// `FillInitialWorldStates` pairs.
     #[must_use]
     pub fn fill_initial(&self) -> [(u32, u32); 3] {
         [
@@ -131,7 +128,7 @@ impl SiState {
 
     /// Milestone yell for a fresh counter value:
     /// exact `==` on Max/4, Max/2, Max-Max/4, Max
-    /// (cpp:173-180), announcer entry + broadcast-text
+    ///, announcer entry + broadcast-text
     /// id for the depositing faction.
     #[must_use]
     pub fn milestone_yell(gathered: u32, max: u32, alliance: bool) -> Option<(u32, u32)> {
@@ -160,7 +157,7 @@ impl SiState {
         Some((announcer, bcts[idx]))
     }
 
-    /// `SpawnDustBags` need (cpp:92).
+    /// `SpawnDustBags` need.
     #[must_use]
     pub fn needed_bags(resource: u32) -> u32 {
         resource / 15
@@ -168,10 +165,10 @@ impl SiState {
 }
 
 /// Triggered cast options for the SI reward / buff /
-/// drop casts (fork `CastSpell(player, ..., true)`,
+/// drop casts (triggered,
 /// unit-targeted here: the fixtures and the real
-/// spells use `UNIT`-family implicit targets, which
-/// reject `SelfCast`).
+/// spells use unit-family implicit targets, which
+/// reject self-cast).
 fn triggered_self() -> CastOptions {
     CastOptions {
         triggered: true,
@@ -185,11 +182,10 @@ fn triggered_self() -> CastOptions {
 }
 
 impl Map {
-    /// SI gate: Kalimdor map + `OutdoorPvP.SI.Enable`
-    /// (`Register.cpp`, `World.cpp:787`, conf 2747).
+    /// SI gate: Kalimdor map + SI enable config.
     /// No client-patch gate: the tree targets 1.12+
-    /// builds (fork gates `SUPPORTED_CLIENT_BUILD >
-    /// 1.11.2 && wowPatch >= 112`; recorded deviation).
+    /// builds (the original gates build and patch;
+    /// recorded deviation).
     #[must_use]
     pub(crate) fn si_enabled(&self) -> bool {
         self.map_id == SI_MAP_ID && self.config.outdoor_pvp_si_enable
@@ -222,9 +218,8 @@ impl Map {
         Some(packet)
     }
 
-    /// Zone-change hook (`OnPlayerEnter/Leave`,
-    /// cpp:78-85 + `ZoneScript::OnPlayerLeave`): sends
-    /// the three zeroes when leaving SI zones (fork
+    /// Zone-change hook (player enter/leave): sends
+    /// the three zeroes when leaving SI zones (the original
     /// skips them on logout, which this layer cannot
     /// see — harmless extra send, recorded) and casts
     /// Cenarion Favor when entering under the last
@@ -254,8 +249,8 @@ impl Map {
         }
     }
 
-    /// `SendUpdateWorldState` fan-out to every player
-    /// in an SI zone (`ZoneScript.cpp:568`).
+    /// Update-world-state fan-out to every player
+    /// in an SI zone.
     fn si_broadcast_ws(&mut self, field: u32, value: u32) {
         let packet = build_update_world_state_packet(field, value);
         let targets: Vec<ObjectGuid> = self
@@ -273,7 +268,7 @@ impl Map {
     }
 
     /// Current world-state triple broadcast
-    /// (`UpdateWorldState`, cpp:54-58, minus the
+    /// (`UpdateWorldState`-58, minus the
     /// `SetSavedVariable` DB writes per the lock).
     fn si_broadcast_all(&mut self) {
         let states = self.outdoor_si.fill_initial();
@@ -282,7 +277,7 @@ impl Map {
         }
     }
 
-    /// `TeamApplyBuff` (cpp:184, `ZoneScript.cpp:605`):
+    /// `si_team_apply_buff`:
     /// casts the favor on winner-team zone players,
     /// removes it from the losers.
     fn si_team_apply_buff(&mut self, winner: Team, spell_id: u32) {
@@ -301,10 +296,10 @@ impl Map {
         }
     }
 
-    /// `DoSilithystYell` (cpp:148-153): nearest
+    /// `si_do_yell`: nearest
     /// announcer of the faction yells the milestone
-    /// text; missing announcer is a silent skip (fork
-    /// logs `LOG_SCRIPTS`; recorded).
+    /// text; missing announcer is a silent skip (the original
+    /// logs it to the scripts channel; recorded).
     fn si_do_yell(&mut self, player: ObjectGuid, announcer: u32, text_id: u32) {
         let radius = self.config.visibility_distance;
         if let Some(source) = self.nearest_creature_with_entry(player, announcer, radius) {
@@ -312,11 +307,11 @@ impl Map {
         }
     }
 
-    /// `SpawnDustBags` (cpp:90-108): spawns static
+    /// `si_spawn_dust_bags`: spawns static
     /// dust-bag spawns (entry 181962) by DB guid until
     /// `resource / 15` are up, tracking live guids.
-    /// Unknown DB guids are skipped like the fork's
-    /// failed `LoadGameObjectSpawn`.
+    /// Unknown DB guids are skipped like the
+    /// failed spawn load.
     fn si_spawn_dust_bags(&mut self, summoner: ObjectGuid, resource: u32, alliance: bool) {
         let needed = SiState::needed_bags(resource) as usize;
         let db_guids: &[u32] = if alliance {
@@ -368,7 +363,7 @@ impl Map {
         }
     }
 
-    /// `ResetResourceCount` (cpp:110-130).
+    /// `ResetResourceCount`.
     fn si_reset_resources(&mut self) {
         self.outdoor_si.gathered_a = 0;
         self.outdoor_si.gathered_h = 0;
@@ -386,7 +381,7 @@ impl Map {
         self.outdoor_si.horde_bags.clear();
     }
 
-    /// `HandleAreaTrigger` (cpp:156-253). Returns true
+    /// `HandleAreaTrigger`. Returns true
     /// when the trigger was consumed (aura present),
     /// false when other dispatch may continue.
     pub fn si_handle_area_trigger(&mut self, player: ObjectGuid, trigger_id: u32) -> bool {
@@ -406,8 +401,7 @@ impl Map {
         let team = self.player_team_of(player).unwrap_or(Team::None);
         let alliance_side = trigger_id == SI_AREATRIGGER_A;
         if (alliance_side && team != Team::Alliance) || (!alliance_side && team != Team::Horde) {
-            // Wrong-team turn-in: swallowed, no credit
-            // (cpp:200-201, 235-236).
+            // Wrong-team turn-in: swallowed, no credit.
             return true;
         }
         let max = self.outdoor_si.max_resources;
@@ -475,14 +469,13 @@ impl Map {
         true
     }
 
-    /// `SilithystAuraScript::OnAfterApply`
-    /// (`spell_special.cpp:295-333`): team speed buff on
+    /// `si_silithyst_aura`: team speed buff on
     /// apply, removal + drop-flag notify on cancel /
     /// dispel removal. No Death remove-mode, mount or
     /// stealth flag-drop paths exist in this tree
     /// (named follow-up); deposit-time removal rides
-    /// `RemoveAurasDueToSpell` (mode Default) and never
-    /// drops, fork-exact.
+    /// `remove_auras_due_to_spell` (mode Default) and never
+    /// drops, exactly.
     pub(crate) fn si_silithyst_aura(
         &mut self,
         victim: ObjectGuid,
@@ -515,7 +508,7 @@ impl Map {
         }
     }
 
-    /// `HandleDropFlag` (cpp:255-270). Returns true
+    /// `HandleDropFlag`. Returns true
     /// when the flag was dropped.
     pub(crate) fn si_handle_drop_flag(&mut self, player: ObjectGuid, spell_id: u32) -> bool {
         if spell_id != SI_SPELL_FLAG || !self.si_enabled() {
@@ -524,7 +517,7 @@ impl Map {
         if self.player_zone_id(player) != SI_ZONE_SILITHUS {
             return false;
         }
-        // No flag-aura gate here (fork-exact): the
+        // No flag-aura gate here (exactly): the
         // cancel/dispel remove path fires after the
         // holder is gone.
         let team = self.player_team_of(player).unwrap_or(Team::None);
@@ -534,7 +527,7 @@ impl Map {
             Team::None => return false,
         };
         // Within 5m (3D) of the own turn-in: no drop
-        // (cpp:260-262).
+        //.
         if let Some(at) = self.stores.area_triggers.get(own_trigger).cloned()
             && let Some(pos) = self.object_position(player)
         {
@@ -578,7 +571,7 @@ mod tests {
     /// Aura spell fixture: `APPLY_AURA`/`DUMMY` on the
     /// unit target (positive, cancelable, lands a
     /// holder).
-    /// The flag carries the fork script name so the
+    /// The flag carries the script name so the
     /// `spell_silithyst` dispatch arm fires.
     fn aura_spell(id: u32) -> SpellEntry {
         SpellEntry {

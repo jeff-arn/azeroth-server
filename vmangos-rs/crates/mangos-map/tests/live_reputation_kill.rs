@@ -1,7 +1,7 @@
 //! Live kill-reputation evidence on the dev bench
 //! (reputation-on-kill slice): a Fire Blast kill of a
 //! `creature_onkill_reputation` creature grants the
-//! fork `CalculateReputationGain` (KILL arm) amount into
+//! `calculate_reputation_gain` (KILL arm) amount into
 //! the deferred reputation row, emits one batched
 //! `SMSG_SET_FACTION_STANDING` plus `SMSG_SET_FACTION_VISIBLE`
 //! when newly visible, and the save dirty set carries the

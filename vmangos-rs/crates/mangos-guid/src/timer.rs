@@ -1,15 +1,13 @@
-//! The tick timers from `vmangos/src/shared/Timer.h:73-149`,
-//! ported 1:1 per the Phase 4 tick contract: `Update(diff)`
-//! accumulates (or counts down), `Passed()` is a plain
-//! comparison, `Reset()` subtracts **one** interval, remainder
-//! preserved. Interval 0 always passes. `diff` is real elapsed
-//! milliseconds, never an assumed tick length.
+//! Tick timers for the world update loop: `update(diff)` accumulates (or
+//! counts down), `passed()` is a plain comparison, `reset()` subtracts
+//! **one** interval with the remainder preserved. Interval 0 always passes.
+//! `diff` is real elapsed milliseconds, never an assumed tick length.
 //!
-//! Signed (`i64`) forms mirror C++ `time_t` arithmetic; the
-//! `Update` negative-clamp in [`IntervalTimer`] is part of the
-//! original body, kept exactly.
+//! Signed (`i64`) timers clamp at zero on negative updates instead of
+//! wrapping; the [`IntervalTimer`] negative-clamp is load-bearing.
 
-/// `class IntervalTimer` (`Timer.h:73-98`): counts up.
+/// Up-counting interval timer: `update` adds elapsed time, `passed` fires
+/// once the interval is reached.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct IntervalTimer {
     interval: i64,
@@ -61,8 +59,7 @@ impl IntervalTimer {
     }
 }
 
-/// `class ShortIntervalTimer` (`Timer.h:100-123`): `u32` counts
-/// up, wrapping add like C++ unsigned arithmetic.
+/// `u32` up-counting interval timer; `update` wraps on overflow.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ShortIntervalTimer {
     interval: u32,
@@ -109,8 +106,7 @@ impl ShortIntervalTimer {
     }
 }
 
-/// `struct TimeTracker` (`Timer.h:125-136`): counts down to
-/// expiry; `Passed()` at `<= 0`.
+/// Down-counting expiry tracker; `passed` fires at `<= 0`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TimeTracker {
     expiry: i64,
@@ -141,8 +137,7 @@ impl TimeTracker {
     }
 }
 
-/// `struct ShortTimeTracker` (`Timer.h:137-147`): `i32` count
-/// down.
+/// `i32` down-counting expiry tracker.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ShortTimeTracker {
     expiry: i32,

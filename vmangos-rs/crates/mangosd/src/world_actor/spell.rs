@@ -1,22 +1,16 @@
-//! Spell/combat packet handlers (`SpellHandler.cpp`
-//! combat arms; S-57B). Behavior-neutral S-57B move from
-//! `world_actor.rs`: `impl World` blocks, same owner;
-//! dispatch order unchanged.
+//! Spell/combat packet handlers: `impl World` blocks, same
+//! owner; dispatch order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// `HandleCastSpellOpcode` subset: spell id +
-    /// `SpellCastTargets` (u16 mask; SELF=0 or UNIT
-    /// packed guid). Unknown/unsupported target forms
-    /// drop silently like the unknown-spell arm.
-    /// `SpellCastTargets::Read` subset: u16 mask,
-    /// unit packed GUID, then source/destination
-    /// locations in fork field order (GO/corpse/item
-    /// GUIDs are skipped over; string targets are
-    /// unsupported). A destination wins over the
-    /// unit target when both are present.
+    /// Cast-spell target parse: spell id + targets (u16 mask; SELF=0 or
+    /// UNIT packed guid). Unknown/unsupported target forms drop silently
+    /// like the unknown-spell arm: u16 mask, unit packed GUID, then
+    /// source/destination locations in field order (GO/corpse/item GUIDs
+    /// are skipped over; string targets are unsupported). A destination
+    /// wins over the unit target when both are present.
     fn parse_cast_target(body: &[u8], offset: usize) -> Option<mangos_map::spells::CastTarget> {
         use mangos_map::spells::CastTarget;
         let mask = u16::from_le_bytes([*body.get(offset)?, *body.get(offset + 1)?]);
@@ -94,21 +88,16 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `WorldSession::HandleUseItemOpcode`
-    /// (`SpellHandler.cpp:36`) + `Player::CastItemUseSpell`:
-    /// fork gates over the inventory baseline, then
-    /// every `ON_USE` prototype spell cast through
-    /// the map with a cast item (first
-    /// non-triggered). Recorded subsets: trade
-    /// state, shapeshift form gate, honor rank,
-    /// proficiency-skill arm, `item_required_target`
-    /// table (no store loaded), item-use aura
-    /// interrupts, and item/GO/location cast
-    /// targets are unmodeled.
-    #[allow(clippy::too_many_lines)] // one HandleUseItemOpcode port
+    /// Use-item handler: gates over the inventory baseline, then every
+    /// `ON_USE` prototype spell cast through the map with a cast item
+    /// (first non-triggered). Recorded subsets: trade state, shapeshift
+    /// form gate, honor rank, proficiency-skill arm, the
+    /// required-target table (no store loaded), item-use aura interrupts,
+    /// and item/GO/location cast targets are unmodeled.
+    #[allow(clippy::too_many_lines)] // one use-item handler
     pub(super) fn on_use_item(&mut self, id: SessionId, packet: &WorldPacket) {
         use mangos_map::spells::{CastItemCtx, CastOptions};
-        // `InventoryResult` subset (ItemDefines.h).
+        // Inventory-result subset.
         const EQUIP_ERR_CANT_EQUIP_LEVEL: u8 = 1;
         const EQUIP_ERR_CANT_EQUIP_SKILL: u8 = 2;
         const EQUIP_ERR_NO_PROFICIENCY: u8 = 8;
@@ -342,14 +331,10 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandleCancelCastOpcode` subset
-    /// (`SpellHandler.cpp:355-367`): the spell id gates
-    /// the slot (`IsNonMeleeSpellCasted` +
-    /// `InterruptNonMeleeSpells(false, spellId)`), so a
-    /// mismatched id leaves the cast alone and the
-    /// interrupt emits `FAILED_INTERRUPTED`. The fork's
-    /// melee-swing arm (`IsNextSwingSpellCasted`) has no
-    /// Rust slot — recorded.
+    /// Cancel-cast handler: the spell id gates the slot, so a mismatched
+    /// id leaves the cast alone and the interrupt emits
+    /// `FAILED_INTERRUPTED`. The melee-swing arm has no slot —
+    /// recorded.
     pub(super) fn on_cancel_cast(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -367,10 +352,9 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandleCancelChanneling` (`SpellHandler.cpp:491`):
-    /// the spell id is read and unused; the current
-    /// channeled spell (unless triggered) ends. The
-    /// remote-control mover arm has no Rust slot.
+    /// Cancel-channeling: the spell id is read and unused; the
+    /// current channeled spell (unless triggered) ends. The
+    /// remote-control mover arm has no slot.
     pub(super) fn on_cancel_channelling(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -386,7 +370,7 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandleCancelAuraOpcode` subset.
+    /// Cancel-aura handler.
     pub(super) fn on_cancel_aura(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -404,8 +388,8 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandleAttackSwingOpcode`: raw target guid; the
-    /// map starts melee when the target is attackable.
+    /// Attack-swing handler: raw target guid; the map starts melee when
+    /// the target is attackable.
     pub(super) fn on_attack_swing(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -424,7 +408,7 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandleAttackStopOpcode` (empty body).
+    /// Attack-stop handler (empty body).
     pub(super) fn on_attack_stop(&mut self, id: SessionId) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -482,10 +466,8 @@ impl World {
         }
     }
 
-    /// `HandleSetActionButtonOpcode`
-    /// (`MiscHandler.cpp:944`): update the live action
-    /// rows; persistence happens at logout through
-    /// `MasterPlayer::SaveActions`.
+    /// Set-action-button handler: updates the live action rows;
+    /// persistence happens at logout through the action-save path.
     pub(super) fn on_set_action_button(&mut self, id: SessionId, packet: &WorldPacket) {
         match packet.opcode() {
             opcode_id::CMSG_SET_ACTIONBAR_TOGGLES => {
@@ -560,8 +542,7 @@ impl World {
         }
     }
 
-    /// `HandleSetSelectionOpcode`: raw guid into
-    /// `UNIT_FIELD_TARGET`.
+    /// Set-selection handler: raw guid into the target field.
     pub(super) fn on_set_selection(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;

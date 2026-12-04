@@ -1,12 +1,8 @@
-//! `spell_template` loader: `SpellMgr::LoadSpells` +
-//! `LoadSpell` (`SpellMgr.cpp:3530/3625`) subset. Reads
-//! `SELECT *` with the build gate and maps columns by
-//! index exactly like the C++ (which relies on schema
-//! order), filling the Slice 5 `SpellEntry` subset.
-//! Includes the load-time fixups that affect the subset
-//! (periodic amplitude 0 -> 5000). Spell chains, proc
-//! events, groups, threats and the other `Load*` stores
-//! land with their consumers.
+//! `spell_template` loader: reads `SELECT *` with the build gate and maps
+//! columns by index (relying on schema order), filling the `SpellEntry`
+//! subset. Includes the load-time fixups that affect the subset
+//! (periodic amplitude 0 -> 5000). Spell chains, proc events, groups,
+//! threats and the other loader stores land with their consumers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -44,12 +40,11 @@ pub fn load_spell_templates(
     Ok(spells)
 }
 
-/// `SPELL_EFFECT_CREATE_ITEM` (`SpellDefines.h:235`).
+/// Create-item spell effect id.
 const SPELL_EFFECT_CREATE_ITEM: u32 = 24;
 
-/// Item templates referenced by spells as totems,
-/// reagents, or created items — the spell half of
-/// `ObjectMgr::FillObtainedItemsList`.
+/// Item templates referenced by spells as totems, reagents, or created
+/// items.
 ///
 /// # Errors
 ///

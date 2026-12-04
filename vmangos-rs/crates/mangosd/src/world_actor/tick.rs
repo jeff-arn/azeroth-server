@@ -1,9 +1,7 @@
-//! World tick sequencing shell (50 ms fan-out + lane
-//! drivers; S-57C, last slice). Behavior-neutral S-57C move
-//! from `world_actor.rs`: `impl World` blocks, same owner;
-//! order and cadences preserved verbatim. Stays with its
-//! owner: `update_bots` internals (C4 borrow), bot bodies,
-//! `Map::tick`, anticheat verdict/policy, shared core.
+//! World tick sequencing shell (50 ms fan-out + lane drivers).
+//! `impl World` blocks, same owner; order and cadences preserved.
+//! Stays with its owner: `update_bots` internals (C4 borrow),
+//! bot bodies, `Map::tick`, anticheat verdict/policy, shared core.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -152,15 +150,12 @@ impl World {
             }
         }
     }
-    /// `HonorMaintenancer::CheckMaintenanceDay`
-    /// (`HonorMgr.cpp:551`): on reaching the next
-    /// maintenance day, set the marker (the
-    /// recompute itself runs at next boot, as in
-    /// the fork). Gated to a minute cadence.
+    /// Honor-maintenance check: on reaching the next maintenance
+    /// day, set the marker (the recompute itself runs at next
+    /// boot). Gated to a minute cadence.
     ///
-    /// UNMODELED: `AutoHonorRestart` shutdown
-    /// scheduling (`ShutdownServ` has no Rust
-    /// counterpart yet); the marker + log are the
+    /// UNMODELED: `AutoHonorRestart` shutdown scheduling (no
+    /// shutdown service yet); the marker + log are the
     /// operator signal.
     fn check_honor_maintenance_day(&mut self) {
         if self.honor_marker_set {
@@ -201,15 +196,12 @@ impl World {
             ),
         }
     }
-    /// `GameEventMgr::Update` driver (B0-8): first
-    /// call is `Initialize` (the shutdown set was
-    /// read and the table truncated at boot);
-    /// afterwards the fork's own next-check delay
-    /// schedules re-evaluation. Schedule events
-    /// only — hardcoded `WorldEvent` content is
-    /// UNMODELED (see TIER4-PROGRESS B0-8), and
-    /// `SendEventMails` is unmodeled (the
-    /// `game_event_mail` table is empty in the
+    /// Game-event update driver: first call initializes (the
+    /// shutdown set was read and the table truncated at boot);
+    /// afterwards the own next-check delay schedules
+    /// re-evaluation. Schedule events only — hardcoded event
+    /// content is UNMODELED, and event mails are unmodeled
+    /// (the `game_event_mail` table is empty in the
     /// world-content database this server runs).
     fn check_game_events(&mut self) {
         if self.game_events_initialized
@@ -277,9 +269,8 @@ impl World {
                     &format!("game_event_status insert for {id} failed: {e}"),
                 );
             }
-            // `resume` (was active at shutdown) only
-            // suppresses event mails in the fork;
-            // mails are unmodeled (empty table).
+            // `resume` (was active at shutdown) only suppresses
+            // event mails; mails are unmodeled (empty table).
             let _resume = self.game_events_shutdown.contains(id);
             if self.config.event_announce {
                 if let Some(text) = self.bg_format_lang(4, &[description]) {

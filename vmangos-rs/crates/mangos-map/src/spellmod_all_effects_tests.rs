@@ -1,6 +1,5 @@
-//! `SPELLMOD_ALL_EFFECTS` central application (fork
-//! `SpellCaster.cpp:921-924`) and direct-heal crit (fork
-//! `Spell.cpp:1453-1459` via `Unit.cpp:IsSpellCrit`).
+//! `SPELLMOD_ALL_EFFECTS` central application and direct-heal crit
+//! (spell crit check).
 //!
 //! Failing-first for JEF-38: dead Improved-X effect
 //! deltas (Moonfire, Drain Life, Curse of Agony,
@@ -198,8 +197,8 @@ fn insert_heal_spells(stores: &mut WorldStores) {
             ..Default::default()
         },
     );
-    // Cant-crit variant of the direct heal (fork
-    // `SPELL_ATTR_EX2_CANT_CRIT` gate).
+    // Cant-crit variant of the direct heal (cant-crit attribute
+    // gate).
     stores.spells.spells.insert(
         NOCRIT_HEAL_SPELL,
         SpellEntry {
@@ -350,7 +349,7 @@ fn push_all_mod(map: &mut Map, caster: ObjectGuid, charges: i32) {
 
 #[allow(clippy::cast_possible_wrap)] // small spellmod consts fit i32.
 fn push_crit_mod(map: &mut Map, caster: ObjectGuid, amount: i32) {
-    // Flat crit mods (fork `SPELL_AURA_ADD_FLAT_MODIFIER`, e.g. Improved
+    // Flat crit mods (add-flat-modifier aura, e.g. Improved
     // Flamestrike/Regrowth) add percentage points, unlike pct mods
     // which scale the base relatively.
     let mut holder = AuraHolder::new(CRIT_MOD_SPELL, caster, 60, -1, true, false);
@@ -421,7 +420,7 @@ fn all_effects_skipped_without_caster() {
     let (mut map, stores, _) = test_map(12);
     let spell = stores.spells.get(DMG_SPELL).expect("dmg spell").clone();
     let plain = map.effect_value_bp(&spell, 0, 60, None, None, None);
-    // `effect_value` is the target-only path (fork `pUnit == nullptr`).
+    // `effect_value` is the target-only path (null unit).
     let via_target_path = map.effect_value(&spell, 0, 60);
     assert!(
         (via_target_path - plain).abs() < 0.0001,
@@ -448,9 +447,8 @@ fn all_effects_ignores_family_mismatch() {
 fn all_effects_ignores_non_player_caster() {
     let (mut map, stores, caster) = test_map(14);
     push_all_mod(&mut map, caster, 0);
-    // Pet/creature casters have no spell-mod owner (fork
-    // `GetSpellModOwner` returns null for non-players,
-    // and pets are not modeled here).
+    // Pet/creature casters have no spell-mod owner (the owner lookup
+    // returns null for non-players, and pets are not modeled here).
     let outsider = ObjectGuid::from_raw(0x00F0_0000_0000_1234);
     let spell = stores.spells.get(DMG_SPELL).expect("dmg spell").clone();
     let plain = map.effect_value_bp(&spell, 0, 60, None, None, None);

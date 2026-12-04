@@ -1,12 +1,9 @@
-//! Auction house (`AuctionHouseHandler.cpp` /
-//! `AuctionHouseMgr`): entries, house resolution,
+//! Auction house: entries, house resolution,
 //! deposit/cut math, list filtering, and packets.
-//! List queries answer synchronously (the fork's
-//! async task + one-flight flag exist to spread load
-//! the actor does not have); the usable/recipe-known
-//! filters and localized suffix names wait for the
-//! Phase 6 item system, so `usable` is ignored and
-//! name matching uses the base prototype name.
+//! List queries answer synchronously; the usable/recipe-known
+//! filters and localized suffix names are not available yet,
+//! so `usable` is ignored and name matching uses the base
+//! prototype name.
 
 use std::collections::HashMap;
 
@@ -22,7 +19,7 @@ use mangos_world_data::item_prototype::ItemPrototype;
 /// `MIN_AUCTION_TIME` (2 hours).
 pub const MIN_AUCTION_TIME: u32 = 7_200;
 /// How long a fresh auction is IP-locked in lists
-/// (the fork's anti-sniping 5 minutes).
+/// (anti-sniping: 5 minutes).
 pub const IP_LOCK_SECS: i64 = 5 * 60;
 /// `EQUIP_ERR_ITEM_NOT_FOUND` at build 5875.
 pub const EQUIP_ERR_ITEM_NOT_FOUND: u32 = 23;
@@ -264,9 +261,8 @@ impl ListQuery {
     }
 
     /// The per-prototype filter arms (usable/recipe
-    /// arms unported; name is a case-insensitive
-    /// substring test, `Utf8FitTo` reduced to the
-    /// base name).
+    /// arms not yet handled; name is a case-insensitive
+    /// substring test over the base name).
     #[must_use]
     pub fn matches(&self, proto: &ItemPrototype) -> bool {
         if self.main_category != u32::MAX && proto.class != self.main_category {
@@ -319,8 +315,8 @@ pub fn random_property_of(item: &ItemInstanceRow) -> i32 {
     i32::from(item.random_property_id)
 }
 
-/// Writes an i32's wire bit pattern (the C++ writes
-/// `uint32(int32)` for charges/random property).
+/// Writes an i32's wire bit pattern (`uint32(int32)`
+/// for charges/random property).
 #[allow(clippy::cast_sign_loss)]
 fn write_i32_bits(writer: &mut PacketWriter, value: i32) {
     writer.write_u32_le(value as u32);

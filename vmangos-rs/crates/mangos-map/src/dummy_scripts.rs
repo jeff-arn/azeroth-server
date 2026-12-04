@@ -1,15 +1,11 @@
-//! Fork dummy-effect script hosts (Tier 3 Slice 2 step 6):
-//! `Script::pEffectDummyCreature` / `pEffectDummyGameObj`
-//! / `pEffectAuraDummy` (`ScriptMgr::OnEffectDummy` /
-//! `OnAuraDummy`, `ScriptMgr.cpp:2019-2047`). Dispatch is
-//! by the TARGET's script name (creature template / GO
-//! template / aura wearer creature), never the spell's.
+//! Dummy-effect script hosts: the creature, gameobject,
+//! and aura-dummy hooks (`OnEffectDummy` / `OnAuraDummy`).
+//! Dispatch is by the TARGET's script name (creature template /
+//! GO template / aura wearer creature), never the spell's.
 //! Reachability: the creature arm is called at the tail
-//! of `Spell::EffectDummy` (fork `SpellEffects.cpp:1447`)
-//! and from periodic-dummy ticks on creature targets
-//! (`SpellAuras.cpp:1520`); the aura arm at
-//! `Aura::HandleAuraDummy` end for creature wearers
-//! (`SpellAuras.cpp:2148`). The GO arm has no call site
+//! of the dummy effect and from periodic-dummy ticks on
+//! creature targets; the aura arm at aura-dummy-handle
+//! end for creature wearers. The GO arm has no call site
 //! yet — spell casting at gameobjects is unmodeled
 //! wholesale in Rust (recorded remainder).
 
@@ -104,10 +100,10 @@ impl Map {
         }
     }
 
-    /// `Aura::HandleAuraDummy` tail fan-out: for each
-    /// `SPELL_AURA_DUMMY` effect of the holder spell on
-    /// a creature wearer, run `OnAuraDummy` (fork makes
-    /// one `Aura` per effect; Rust holders bundle).
+    /// Aura-dummy-handle tail fan-out: for each
+    /// dummy-aura effect of the holder spell on
+    /// a creature wearer, run `effect_aura_dummy` (the original
+    /// makes one aura per effect; Rust holders bundle).
     pub(crate) fn aura_dummy_for_spell(&mut self, victim: ObjectGuid, spell_id: u32, apply: bool) {
         if !victim.is_creature() {
             return;
@@ -122,7 +118,7 @@ impl Map {
         }
     }
 
-    /// `peon_wake_up` (`durotar.cpp:172`): Awaken
+    /// `peon_wake_up`: Awaken
     /// Peon (19938) on a sleeping Lazy Peon (10556) with
     /// the sleep buff (17743) grants the player monster
     /// credit. The wake itself is the AI `SpellHit`.
@@ -149,8 +145,7 @@ impl Map {
         true
     }
 
-    /// `EffectAuraDummy_spell_aura_dummy_viscidus_freeze`
-    /// (`boss_viscidus.cpp:548`): on removal of Viscidus
+    /// `viscidus_freeze_aura_dummy`: on removal of Viscidus
     /// Freeze (25937) effect index 1, reset the frozen
     /// phase. Always returns `true`.
     fn viscidus_freeze_aura_dummy(
@@ -168,11 +163,10 @@ impl Map {
     }
     // ---- lane dm_dummy.rs ----
 
-    /// `EffectDummyCreature_spell_capture_grark`
-    /// (`burning_steppes.cpp:378`, script `npc_grark_lorkrub`):
+    /// `dm_capture_grark` (script `npc_grark_lorkrub`):
     /// Awaken-grark capture (14250) effect 0 on a Grark below 25% health:
     /// emote, friendly faction, evade. Returns `true` above 25% health too
-    /// (fork always returns `true` once spell+effect match), `false` otherwise.
+    /// (always returns `true` once spell+effect match), `false` otherwise.
     fn dm_capture_grark(
         &mut self,
         caster: ObjectGuid,
@@ -196,16 +190,15 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
             FACTION_GUESS,
         );
-        // UNMODELED: SetFactionTemporary restore-respawn timer (TEMPFACTION_RESTORE_RESPAWN).
+        // UNMODELED: temporary-faction restore-respawn timer.
         self.enter_evade_mode(target);
         true
     }
 
-    /// `EffectDummyCreature_spell_boss_thermaplugg`
-    /// (`boss_thermaplugg.cpp:224`, script `boss_thermaplugg`):
+    /// `dm_thermaplugg_bomb` (script `boss_thermaplugg`):
     /// Bomb-activation spells (11511 / 11795) effect 0 activate one random
-    /// bomb face (0..=5). Returns `false` on spell/effect mismatch (fork
-    /// returns `true` even with no instance).
+    /// bomb face (0..=5). Returns `false` on spell/effect mismatch (returns
+    /// `true` even with no instance).
     fn dm_thermaplugg_bomb(
         &mut self,
         caster: ObjectGuid,
@@ -227,9 +220,8 @@ impl Map {
         true
     }
 
-    /// `EffectDummyCreature_spell_anchor`
-    /// (`boss_gothik.cpp:586`, script `spell_anchor`):
-    /// Gothik anchor relay. Fork returns `true` on EVERY path (entry
+    /// `dm_gothik_anchor` (script `spell_anchor`):
+    /// Gothik anchor relay. Returns `true` on EVERY path (entry
     /// mismatch, missing instance, all spell arms, fallthrough).
     fn dm_gothik_anchor(
         &mut self,
@@ -260,13 +252,13 @@ impl Map {
         }
         match spell_id {
             SPELL_A_TO_ANCHOR_1 | SPELL_B_TO_ANCHOR_1 | SPELL_C_TO_ANCHOR_1 => {
-                // UNMODELED: pInstance->GetClosestAnchorForGoth(target, false) anchor pick
-                // plus triggered CastSpell of 27893 / 27929 / 27936 at that anchor.
+                // UNMODELED: instance anchor pick plus triggered
+                // casts of 27893 / 27929 / 27936 at that anchor.
                 true
             }
             SPELL_A_TO_ANCHOR_2 | SPELL_B_TO_ANCHOR_2 | SPELL_C_TO_ANCHOR_2 => {
-                // UNMODELED: pInstance->GetGothSummonPointCreatures random pick plus
-                // triggered CastSpell of 27915 / 27931 / 27937 at the picked trigger.
+                // UNMODELED: instance summon-point random pick plus
+                // triggered casts of 27915 / 27931 / 27937 at the picked trigger.
                 true
             }
             SPELL_A_TO_SKULL | SPELL_B_TO_SKULL | SPELL_C_TO_SKULL => {
@@ -276,7 +268,7 @@ impl Map {
                 } else if spell_id == SPELL_C_TO_SKULL {
                     npc_entry = NPC_SPECT_RIDER;
                 }
-                // UNMODELED: pInstance->GetSingleCreatureFromStorage(NPC_GOTHIK);
+                // UNMODELED: single-creature-from-storage Gothik lookup;
                 // nearest live Gothik stands in via the entry lookup.
                 if let Some(goth) = self.find_creature_by_entry(NPC_GOTHIK) {
                     if let Some(pos) = self.object_position(target) {
@@ -299,8 +291,7 @@ impl Map {
         }
     }
 
-    /// `EffectDummyCreature_npc_rabid_thistle_bear`
-    /// (`darkshore.cpp:823`, script `npc_rabid_thistle_bear`):
+    /// `dm_rabid_thistle_bear` (script `npc_rabid_thistle_bear`):
     /// Trap-capture spell (9439) effect 0 from a player morphs the bear
     /// (11836), grants kill credit, and starts the follow. Returns `true`
     /// when handled, `false` otherwise.
@@ -314,20 +305,19 @@ impl Map {
         const SPELL_TRAPPED_BEAR: u32 = 9439;
         const NPC_CAPTURED_RABID_THISTLE_BEAR: u32 = 11836;
         if spell_id == SPELL_TRAPPED_BEAR && eff_index == 0 && caster.is_player() {
-            // UNMODELED: pCreatureTarget->UpdateEntry(11836) (no Map equivalent).
+            // UNMODELED: entry swap to 11836 (no Map equivalent).
             self.quest_kill_credit_one(caster, target, NPC_CAPTURED_RABID_THISTLE_BEAR);
             self.enter_evade_mode(target);
-            // UNMODELED: npc_rabid_thistle_bearAI StartFollowing(pPlayer) with
-            // 300s Captured_Timer (FollowerAI unmodeled).
+            // UNMODELED: bear-AI follow-start with
+            // 300s captured timer (follower AI unmodeled).
             return true;
         }
         false
     }
 
-    /// `EffectDummyCreature_npc_shay_leafrunner`
-    /// (`feralas.cpp:226`, script `npc_shay_leafrunner`):
+    /// `dm_shay_leafrunner` (script `npc_shay_leafrunner`):
     /// Shay's Bell (11402) effect 0 resumes Shay's follow. Non-player
-    /// casters return `true` without effect (fork). `false` otherwise.
+    /// casters return `true` without effect. `false` otherwise.
     fn dm_shay_leafrunner(
         &mut self,
         caster: ObjectGuid,
@@ -341,17 +331,16 @@ impl Map {
             if !caster.is_player() {
                 return true;
             }
-            // UNMODELED: npc_shay_leafrunnerAI ResumeFollowing (FollowerAI unmodeled).
+            // UNMODELED: shay follow-resume (follower AI unmodeled).
             return true;
         }
         false
     }
 
-    /// `EffectDummyCreature_conjure_rift`
-    /// (`moonglade.cpp:919`, script `npc_keeper_remulos`):
+    /// `dm_conjure_rift` (script `npc_keeper_remulos`):
     /// Conjure Rift (25813) effect 0 summons Eranikus the Tyrant (15491)
     /// at (7881.72, -2651.23, 493.29, 0.40) for 600s. `true`/`false`
-    /// exactly as fork.
+    /// match the original returns.
     fn dm_conjure_rift(
         &mut self,
         caster: ObjectGuid,
@@ -376,11 +365,10 @@ impl Map {
         false
     }
 
-    /// `EffectDummyCreature_npc_snufflenose_gopher`
-    /// (`razorfen_kraul.cpp:291`, script `npc_snufflenose_gopher`):
+    /// `dm_snufflenose_gopher` (script `npc_snufflenose_gopher`):
     /// Snufflenose Command (8283) effect 0 on the targeted gopher (4781):
     /// emote text plus follow-pause toggle / tuber search. Returns `true`
-    /// when handled, `false` otherwise (fork returns `false` + cast-fail
+    /// when handled, `false` otherwise (returns `false` + cast-fail
     /// when the gopher is not the caster's target).
     fn dm_snufflenose_gopher(
         &mut self,
@@ -397,22 +385,21 @@ impl Map {
         }
         let entry = self.creature(target).map_or(0, |c| c.info.entry);
         if entry == NPC_SNUFFLENOSE_GOPHER {
-            // UNMODELED: pUnit->GetTargetGuid() selected-target check plus
-            // SendPetCastFail(0x0A) + `false` return when the gopher is untargeted.
+            // UNMODELED: selected-target check plus
+            // pet cast-fail (0x0A) + `false` return when the gopher is untargeted.
             self.do_script_text(SAY_GOPHER_COMMAND, target, Some(caster), -1);
-            // UNMODELED: FollowerAI pause toggle (SetFollowPaused(false) clearing
-            // m_bIsMovementActive/m_targetTuberGuid) vs DoFindNewTuber().
+            // UNMODELED: follower-AI pause toggle (unpausing clears
+            // movement-active/tuber state) vs find-new-tuber.
             return true;
         }
         true
     }
 
-    /// `EffectDummyGameObj_go_mark_of_detonation`
-    /// (`eastern_plaguelands.cpp:1692`, script `go_mark_of_detonation`):
+    /// `dm_mark_of_detonation` (script `go_mark_of_detonation`):
     /// Placing Smokey's Explosives (19250) effect 0 from a player: kill
     /// credit + suicide for the nearby scourge-structure trigger (12247,
     /// 8.0 yd), respawn of its fire objects, GO despawn. `true`/`false`
-    /// exactly as fork.
+    /// match the original returns.
     fn dm_mark_of_detonation(
         &mut self,
         caster: ObjectGuid,
@@ -430,10 +417,10 @@ impl Map {
                     .creature(found)
                     .map_or(TRIGGER_SCOURGE_STRUCTURE, |c| c.info.entry);
                 self.quest_kill_credit_one(caster, found, entry);
-                // Fork deals the trigger's exact current health (DIRECT_DAMAGE,
-                // NORMAL school); overkill damage stands in (no health reader).
+                // Deals the trigger's exact current health (direct damage,
+                // normal school); overkill damage stands in (no health reader).
                 self.deal_damage(found, found, u32::MAX, false);
-                // UNMODELED: SCRIPT_COMMAND_RESPAWN_GAMEOBJECT fire-object map
+                // UNMODELED: respawn-gameobject fire-object map
                 // (8 npc-guid keys x 10 go guids, 180s despawn delay).
             }
             self.despawn_gameobject_now(target);

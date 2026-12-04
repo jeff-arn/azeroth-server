@@ -192,7 +192,7 @@ impl World {
         self.reply_packet(id, packet);
     }
 
-    /// `HandleInitiateTradeOpcode`.
+    /// Initiate-trade handler.
     #[allow(clippy::too_many_lines)]
     fn on_initiate_trade(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         use crate::trade::status;
@@ -282,7 +282,7 @@ impl World {
         }
     }
 
-    /// `HandleBeginTradeOpcode`.
+    /// Begin-trade handler.
     fn on_begin_trade(&mut self, id: SessionId, actor_low: u32) {
         let Some(partner_low) = self.trade_partner_low(actor_low) else {
             return;
@@ -302,7 +302,7 @@ impl World {
             .then_some(partner_low)
     }
 
-    /// `HandleSetTradeGoldOpcode`.
+    /// Set-trade-gold handler.
     fn on_set_trade_gold(&mut self, actor_low: u32, packet: &WorldPacket) {
         let Some(partner_low) = self.trade_pair(actor_low) else {
             return;
@@ -334,7 +334,7 @@ impl World {
         self.trade_send_update(actor_low);
     }
 
-    /// `HandleSetTradeItemOpcode`.
+    /// Set-trade-item handler.
     fn on_set_trade_item(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         use crate::trade::status;
         let Some(partner_low) = self.trade_pair(actor_low) else {
@@ -407,7 +407,7 @@ impl World {
         );
     }
 
-    /// `HandleClearTradeItemOpcode`.
+    /// Clear-trade-item handler.
     fn on_clear_trade_item(&mut self, actor_low: u32, packet: &WorldPacket) {
         let Some(partner_low) = self.trade_pair(actor_low) else {
             return;
@@ -424,9 +424,8 @@ impl World {
         self.trade_set_item(actor_low, partner_low, usize::from(trade_slot), None);
     }
 
-    /// `HandleAcceptTradeOpcode` (trade spells and
-    /// the bot-service hook unported; see the module
-    /// docs in `trade.rs`).
+    /// Accept-trade handler (trade spells and the bot-service hook are
+    /// unmodeled; see the module docs in `trade.rs`).
     #[allow(clippy::too_many_lines)]
     fn on_accept_trade(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         use crate::trade::status;

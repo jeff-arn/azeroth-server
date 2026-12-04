@@ -1,13 +1,12 @@
-//! `map_template` rows (`ObjectMgr::LoadMapTemplate` /
-//! `sMapStorage`): map parent/type/linked-zone plus
-//! dungeon reset and ghost-entrance data.
+//! `map_template` rows: map parent/type/linked-zone plus dungeon reset
+//! and ghost-entrance data.
 
 use std::collections::HashMap;
 
 use mangos_db::DbError;
 use mysql::prelude::Queryable;
 
-/// `enum MapTypes` (`DBCEnums.h`).
+/// Map types.
 pub mod map_type {
     pub const COMMON: u32 = 0;
     pub const INSTANCE: u32 = 1;
@@ -15,7 +14,7 @@ pub mod map_type {
     pub const BATTLEGROUND: u32 = 3;
 }
 
-/// One `map_template` row (`MapEntry`).
+/// One `map_template` row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapEntry {
     pub id: u32,
@@ -32,45 +31,44 @@ pub struct MapEntry {
 }
 
 impl MapEntry {
-    /// `MapEntry::IsDungeon`.
+    /// Whether the map is a dungeon.
     #[must_use]
     pub fn is_dungeon(&self) -> bool {
         self.map_type == map_type::INSTANCE || self.map_type == map_type::RAID
     }
 
-    /// `MapEntry::IsNonRaidDungeon`.
+    /// Whether the map is a non-raid dungeon.
     #[must_use]
     pub fn is_non_raid_dungeon(&self) -> bool {
         self.map_type == map_type::INSTANCE
     }
 
-    /// `MapEntry::Instanceable`.
+    /// Whether the map is instanceable.
     #[must_use]
     pub fn instanceable(&self) -> bool {
         self.is_dungeon() || self.map_type == map_type::BATTLEGROUND
     }
 
-    /// `MapEntry::IsRaid`.
+    /// Whether the map is a raid.
     #[must_use]
     pub fn is_raid(&self) -> bool {
         self.map_type == map_type::RAID
     }
 
-    /// `MapEntry::IsBattleGround`.
+    /// Whether the map is a battleground.
     #[must_use]
     pub fn is_battleground(&self) -> bool {
         self.map_type == map_type::BATTLEGROUND
     }
 
-    /// `MapEntry::IsContinent`.
+    /// Whether the map is a continent (id 0 or 1).
     #[must_use]
     pub fn is_continent(&self) -> bool {
         self.id == 0 || self.id == 1
     }
 }
 
-/// All progression-selected `map_template` rows by id
-/// (`sMapStorage`).
+/// All progression-selected `map_template` rows by id.
 #[derive(Clone, Debug, Default)]
 pub struct MapStore {
     entries: HashMap<u32, MapEntry>,
@@ -87,7 +85,7 @@ impl MapStore {
         self.entries.is_empty()
     }
 
-    /// `sMapStorage.LookupEntry<MapEntry>`.
+    /// Looks up a map by id.
     #[must_use]
     pub fn get(&self, map_id: u32) -> Option<&MapEntry> {
         self.entries.get(&map_id)
@@ -107,8 +105,7 @@ impl MapStore {
 
     fn from_entries(entries: impl IntoIterator<Item = MapEntry>, reset_rate: f32) -> Self {
         let mut by_id: HashMap<u32, MapEntry> = entries.into_iter().map(|e| (e.id, e)).collect();
-        // Fork fixups (`LoadMapTemplate`): invalid or
-        // continent parents on dungeons are cleared.
+        // Fixups: invalid or continent parents on dungeons are cleared.
         let parents: Vec<(u32, u32)> = by_id
             .values()
             .filter(|e| e.is_dungeon() && e.parent > 0)
@@ -137,9 +134,8 @@ impl MapStore {
     }
 }
 
-/// Loads the progression-selected `map_template` rows
-/// (`SQLMapLoader::LoadProgressive`) and applies the
-/// fork parent/reset fixups.
+/// Loads the progression-selected `map_template` rows and applies the
+/// parent/reset fixups.
 ///
 /// # Errors
 ///

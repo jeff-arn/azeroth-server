@@ -1,12 +1,11 @@
-//! Friend/ignore handlers (`MiscHandler.cpp` social; S-57A).
-//! Behavior-neutral S-57A move from `world_actor.rs`: `impl World`
-//! blocks, same owner; dispatch order unchanged.
+//! Friend/ignore handlers: `impl World` blocks, same owner;
+//! dispatch order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// Friend/ignore mutation (`MiscHandler.cpp:488-599`).
+    /// Friend/ignore mutation.
     /// The session must have a player in world; the opcode
     /// table's logged-in status gate has already run.
     pub(super) fn on_social_packet(&mut self, id: SessionId, packet: &WorldPacket) {
@@ -22,8 +21,8 @@ impl World {
     fn on_add_social(&mut self, id: SessionId, packet: &WorldPacket, ignore: bool) {
         let mut reader = packet.reader();
         let raw_name = reader.read_cstring();
-        // C++: unnormalizable or unknown names return
-        // silently — no FRIEND_NOT_FOUND packet is sent.
+        // Unnormalizable or unknown names return silently —
+        // no friend-not-found packet is sent.
         let Some(name) = normalize_player_name(&raw_name) else {
             return;
         };
@@ -139,7 +138,7 @@ impl World {
     }
 
     /// Applies one social DB write; a failure only logs
-    /// (C++ `PExecute` is queued and unobservable).
+    /// (the write is queued and unobservable).
     fn apply_social_write(&mut self, guid_low: u32, friend_low: u32, write: SocialWrite) {
         if let Err(e) = self
             .deps
@@ -151,7 +150,7 @@ impl World {
         }
     }
 
-    /// `SocialMgr::GetFriendInfo` online arm, minus the
+    /// Friend-info online arm, minus the
     /// visibility/GM gates that have no Rust session state
     /// yet: online means a live session with a player in a
     /// map; AFK/DND are not modeled.

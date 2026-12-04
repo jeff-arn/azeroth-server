@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Git revision stamping mirroring the C++ revision.h mechanism (vmangos/CMakeLists.txt:143-174)"
+description = "Git revision stamping for the Rust binaries (hash / date / platform)"
 build = "build.rs"
 
 [lints]

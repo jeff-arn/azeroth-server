@@ -1,11 +1,10 @@
-//! Rust `mangosd` world server (migration document section 12:
-//! Tokio runtime + world actor + per-map executors).
+//! Rust `mangosd` world server: Tokio runtime + world actor +
+//! per-map executors.
 //!
-//! Phase 3 scope: the boot/session skeleton — listener, socket-layer
-//! auth and ping, a single world actor at the C++ 50 ms tick, and
-//! class-stubbed opcode dispatch over the generated 828-slot table.
-//! World simulation arrives in later phases; nothing here invents
-//! behaviour the C++ does not have.
+//! Boot/session skeleton — listener, socket-layer auth and ping, a
+//! single world actor on the 50 ms tick, and opcode dispatch over the
+//! generated 828-slot table. Later systems extend this skeleton;
+//! nothing here invents behaviour outside it.
 
 pub mod account_data;
 pub mod addon_info;
@@ -41,103 +40,94 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use mangos_config::Config;
 
-/// `SHUTDOWN_EXIT_CODE` (`World.h:77`): clean shutdown.
+/// `SHUTDOWN_EXIT_CODE`: clean shutdown.
 pub const SHUTDOWN_EXIT_CODE: u8 = 0;
-/// `ERROR_EXIT_CODE` (`World.h:78`).
+/// `ERROR_EXIT_CODE`: error exit.
 pub const ERROR_EXIT_CODE: u8 = 1;
-/// `RESTART_EXIT_CODE` (`World.h:79`): what SIGINT maps to
-/// (`Master.cpp:522-523`). Load-bearing for the supervisor.
+/// `RESTART_EXIT_CODE`: what SIGINT maps to. Load-bearing
+/// for the supervisor.
 pub const RESTART_EXIT_CODE: u8 = 2;
 
-/// `EXPECTED_MANGOSD_CLIENT_BUILD` for the 1.12.1 progression gate
-/// (`cmake/generators/Progression.h.in:40`).
+/// `EXPECTED_MANGOSD_CLIENT_BUILD` for the 1.12.1 progression gate.
 pub const ACCEPTED_CLIENT_BUILDS: [u32; 3] = [5875, 6005, 6141];
 
-/// `IsAcceptableClientBuild` (`DBCStores.cpp:117-125`).
+/// Client-build accept check.
 #[must_use]
 pub fn is_acceptable_client_build(build: u32) -> bool {
     ACCEPTED_CLIENT_BUILDS.contains(&build)
 }
 
-/// Security levels from `enum AccountTypes` (`Common.h:136-145`),
-/// kept as the raw u8 the DB stores.
+/// Account security levels, kept as the raw u8 the DB stores.
 pub mod security {
     pub const PLAYER: u8 = 0;
-    /// `SEC_MODERATOR` (`Common.h:139`).
+    /// Moderator level.
     pub const MODERATOR: u8 = 1;
-    /// `SEC_TICKETMASTER` (`Common.h:140`).
+    /// Ticket-master level.
     pub const TICKETMASTER: u8 = 2;
-    /// `SEC_GAMEMASTER` (`Common.h:141`).
+    /// Game-master level.
     pub const GAMEMASTER: u8 = 3;
-    /// `SEC_BASIC_ADMIN` (`Common.h:142`).
+    /// Basic-admin level.
     pub const BASIC_ADMIN: u8 = 4;
-    /// `SEC_DEVELOPER` (`Common.h:143`).
+    /// Developer level.
     pub const DEVELOPER: u8 = 5;
     pub const ADMINISTRATOR: u8 = 6;
-    /// `SEC_CONSOLE` (`Common.h:145`).
+    /// Console level.
     pub const CONSOLE: u8 = 7;
 }
 
-/// The `mangosd.conf` keys the Phase 3 skeleton consumes. Defaults
-/// mirror the C++ `setConfig` calls and `GetIntDefault` fallbacks,
-/// not the `.dist` file's explicit values, so an absent key behaves
-/// the same as in C++.
+/// The `mangosd.conf` keys the server consumes. Defaults
+/// mirror the config-code calls and integer fallbacks,
+/// not the `.dist` file's explicit values, so an absent key
+/// behaves the same.
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct ServerConfig {
-    /// `RealmID`; 0/missing fails boot (`Master.cpp:461-466`).
+    /// `RealmID`; 0/missing fails boot.
     pub realm_id: u32,
     /// `WorldServerPort` (default 8085).
     pub port: u16,
     /// `BindIP` (default `0.0.0.0`).
     pub bind_ip: IpAddr,
-    /// `MaxOverspeedPings` (default 2; 0 disables; 1 clamps to 2,
-    /// `World.cpp:703-708`).
+    /// `MaxOverspeedPings` (default 2; 0 disables; 1 clamps to 2).
     pub max_overspeed_pings: u32,
-    /// `Network.KickOnBadPacket` (default false, `World.cpp:1055`).
+    /// `Network.KickOnBadPacket` (default false).
     pub kick_on_bad_packet: bool,
-    /// `Network.TimeoutSecsIfNoAuth` (default 10, 0 disables;
-    /// `WorldSocket.cpp:594`).
+    /// `Network.TimeoutSecsIfNoAuth` (default 10, 0 disables).
     pub no_auth_timeout_secs: u32,
-    /// `CharacterScreenMaxIdleTime` seconds (C++ code default 0 =
-    /// disabled, `World.cpp:555`; the `.dist` file sets 900).
+    /// `CharacterScreenMaxIdleTime` seconds (code default 0 =
+    /// disabled; the `.dist` file sets 900).
     pub character_screen_max_idle_secs: u32,
-    /// Security level floor for auth, derived from `PlayerLimit`
-    /// exactly like `World::GetPlayerSecurityLimit` (`World.h:705`):
+    /// Security level floor for auth, derived from `PlayerLimit`:
     /// a non-positive limit `-n` demands security `n`; any positive
     /// limit is a plain player count and imposes no floor.
-    /// `PlayerLimit` defaults to 100 (`SystemConfig.h:92`,
-    /// `World.cpp:467`).
+    /// `PlayerLimit` defaults to 100.
     pub player_security_limit: u8,
     /// `Antiflood.Sanction` raw bitmask (default
-    /// `CHEAT_ACTION_KICK = 0x08`, `World.cpp:804`,
-    /// `Anticheat.h:34-41`). Phase 3 honors the kick bit and logs
-    /// the rest; the full anticheat action lands later.
+    /// `CHEAT_ACTION_KICK = 0x08`). The kick bit is honored and
+    /// the rest logged; the full anticheat action lands later.
     pub antiflood_sanction: u32,
     /// Raw `PlayerLimit` (default 100): positive = admission
     /// cap (login queue beyond it), non-positive encodes the
     /// security floor in `player_security_limit`.
     pub player_limit: i32,
-    /// `LoginQueue.GracePeriodSecs` (default 0, `World.cpp:554`).
+    /// `LoginQueue.GracePeriodSecs` (default 0).
     pub login_queue_grace_secs: u32,
-    /// `RestrictUnverifiedAccounts` (default false,
-    /// `World.cpp:614`); drives the trial billing flags.
+    /// `RestrictUnverifiedAccounts` (default false);
+    /// drives the trial billing flags.
     pub restrict_unverified_accounts: bool,
-    /// `WorldAvailable` (default true, `World.cpp:609`); when
-    /// false, plain players get `SMSG_CHARACTER_LOGIN_FAILED`.
+    /// World available (default true); when false, plain players get the
+    /// character-login-failed packet.
     pub world_available: bool,
     /// `WowPatch` (default 0 = patch 1.2, clamped to 10 at the
-    /// 1.12 gate, `World.cpp:461-465`).
+    /// 1.12 gate).
     pub wow_patch: u32,
-    /// `MaintenanceDay` (default 4, clamped 0-6,
-    /// `World.cpp:634`): weekday of honor maintenance.
+    /// `MaintenanceDay` (default 4, clamped 0-6):
+    /// weekday of honor maintenance.
     pub maintenance_day: u32,
     /// `MinHonorKills` raw value (default 0 = patch
-    /// default resolved in the maintenancer,
-    /// `World.cpp:622-631`).
+    /// default resolved in the maintenancer).
     pub min_honor_kills: u32,
-    /// `RpDecay` (default 0.2, clamped 0-1,
-    /// `World.cpp:633`).
+    /// `RpDecay` (default 0.2, clamped 0-1).
     pub rp_decay: f32,
     /// `PvP.PoolSizePerFaction` (default 0).
     pub pvp_pool_size_per_faction: u32,
@@ -153,94 +143,76 @@ pub struct ServerConfig {
     pub pvp_accurate_timeline: bool,
     /// `PvP.AccurateRewards` (default true).
     pub pvp_accurate_rewards: bool,
-    /// `TimeZoneOffset` in hours (default 0,
-    /// `World.cpp:588`).
+    /// `TimeZoneOffset` in hours (default 0).
     pub time_zone_offset_hours: i32,
-    /// `HonorDir` (default `./`, `World.cpp:883`).
+    /// `HonorDir` (default `./`).
     pub honor_dir: String,
-    /// `UpdateUptimeInterval` in minutes (default 10,
-    /// `World.cpp:679`). Zero disables the periodic refresh
-    /// (the C++ timer would fire every tick at 0; recorded
-    /// deviation, dist default is 10).
+    /// `UpdateUptimeInterval` in minutes (default 10).
+    /// Zero disables the periodic refresh (the timer would
+    /// fire every tick at 0; recorded deviation, dist
+    /// default is 10).
     pub uptime_update_mins: u32,
-    /// `Motd` base text; the patch banner is appended at load
-    /// (`World.cpp:467`).
+    /// `Motd` base text; the patch banner is appended at load.
     pub motd: String,
-    /// `GameType` (`RealmType`, default 0 = NORMAL,
-    /// `World.cpp:582-583`). `FFA_PVP` (16) is published as `PVP` (1).
+    /// `GameType` (default 0 = NORMAL). `FFA_PVP` (16) is
+    /// published as `PVP` (1).
     pub game_type: u32,
-    /// `RealmZone` (default 1 = DEVELOPMENT, `World.cpp:585-586`).
+    /// `RealmZone` (default 1 = DEVELOPMENT).
     pub realm_zone: u32,
-    /// `AllowTwoSide.AddFriend` (default false,
-    /// `World.cpp:599`).
+    /// `AllowTwoSide.AddFriend` (default false).
     pub allow_two_side_add_friend: bool,
-    /// `AllowTwoSide.WhoList` (default false, `World.cpp:598`).
+    /// `AllowTwoSide.WhoList` (default false).
     pub allow_two_side_who_list: bool,
-    /// `AllowTwoSide.Interaction.Chat` (default false,
-    /// `World.cpp:591`).
+    /// `AllowTwoSide.Interaction.Chat` (default false).
     pub allow_two_side_interaction_chat: bool,
-    /// `AllowTwoSide.Interaction.Channel` (default false,
-    /// `World.cpp:592`).
+    /// `AllowTwoSide.Interaction.Channel` (default false).
     pub allow_two_side_interaction_channel: bool,
-    /// `AllowTwoSide.Interaction.Group` (default false,
-    /// `World.cpp:593`).
+    /// `AllowTwoSide.Interaction.Group` (default false).
     pub allow_two_side_interaction_group: bool,
-    /// `AllowTwoSide.Interaction.Guild` (default false,
-    /// `World.cpp:594`).
+    /// `AllowTwoSide.Interaction.Guild` (default false).
     pub allow_two_side_interaction_guild: bool,
-    /// `Guild.EventLogRecordsCount` (default 100, min
-    /// 100, `World.cpp:793`).
+    /// `Guild.EventLogRecordsCount` (default 100, min 100).
     pub guild_event_log_count: u32,
-    /// `MinPetitionSigns` (default 9, clamped 0..=9,
-    /// `World.cpp:647`): signatures that complete a
-    /// guild charter petition.
+    /// `MinPetitionSigns` (default 9, clamped 0..=9):
+    /// signatures that complete a guild charter petition.
     pub min_petition_signs: u32,
-    /// `MinCharterName` (default 2, clamped 2..=24,
-    /// `World.cpp:606`).
+    /// `MinCharterName` (default 2, clamped 2..=24).
     pub min_charter_name: u32,
-    /// `StrictCharterNames` (default 0, `World.cpp:602`).
+    /// `StrictCharterNames` (default 0).
     pub strict_charter_names: u32,
-    /// `CharactersCreatingDisabled` team mask (default
-    /// 0, `World.cpp:610`): bit 0 Alliance, bit 1 Horde.
+    /// `CharactersCreatingDisabled` team mask (default 0):
+    /// bit 0 Alliance, bit 1 Horde.
     pub characters_creating_disabled: u32,
-    /// `CharactersPerRealm` (default 10, clamped
-    /// 1..=10, `World.cpp:611`).
+    /// `CharactersPerRealm` (default 10, clamped 1..=10).
     pub characters_per_realm: u32,
-    /// `AllowTwoSide.Accounts` (default false,
-    /// `World.cpp:590`): both factions on one account
-    /// on a `PvP` realm.
+    /// `AllowTwoSide.Accounts` (default false): both factions
+    /// on one account on a `PvP` realm.
     pub allow_two_side_accounts: bool,
-    /// `StartPlayerLevel` (default 1, `World.cpp:620`;
-    /// clamped to the DBC max level at use).
+    /// `StartPlayerLevel` (default 1; clamped to the DBC max
+    /// level at use).
     pub start_player_level: u32,
-    /// `GM.StartLevel` (default 1, `World.cpp:658`;
-    /// fork floors it at `StartPlayerLevel`).
+    /// `GM.StartLevel` (default 1; floored at `StartPlayerLevel`).
     pub start_gm_level: u32,
-    /// `StartPlayerMoney` (default 0 copper,
-    /// `World.cpp:621`).
+    /// `StartPlayerMoney` (default 0 copper).
     pub start_player_money: u32,
-    /// `MinPlayerName` (default 2, clamped 2..=12,
-    /// `World.cpp:605`).
+    /// `MinPlayerName` (default 2, clamped 2..=12).
     pub min_player_name: u32,
-    /// `StrictPlayerNames` (default 0, `World.cpp:601`).
+    /// `StrictPlayerNames` (default 0).
     pub strict_player_names: u32,
-    /// `CharDelete.Method` (default 0, clamped 0..=1,
-    /// `World.cpp:873`).
+    /// `CharDelete.Method` (default 0, clamped 0..=1).
     pub char_delete_method: u32,
-    /// `CharDelete.MinLevel` (default 0, `World.cpp:874`):
-    /// below it, deletes always fully erase.
+    /// `CharDelete.MinLevel` (default 0): below it, deletes
+    /// always fully erase.
     pub char_delete_min_level: u32,
-    /// `CharDelete.KeepDays` (default 30, `World.cpp:875`):
-    /// soft-deleted retention before the final sweep;
-    /// 0 disables the sweep.
+    /// `CharDelete.KeepDays` (default 30): soft-deleted retention
+    /// before the final sweep; 0 disables the sweep.
     pub char_delete_keep_days: u32,
-    /// `Visibility.Distance.Continents` (fork
-    /// `DEFAULT_VISIBILITY_DISTANCE` 100).
+    /// `Visibility.Distance.Continents` (default 100).
     pub visibility_continents: f32,
     /// `Visibility.Distance.Instances` (170).
     pub visibility_instances: f32,
-    /// `Visibility.Distance.BG` (fork code
-    /// default 533; dist template's 180 is stale).
+    /// `Visibility.Distance.BG` (code default 533;
+    /// dist template's 180 is stale).
     pub visibility_bg: f32,
     /// `Visibility.Distance.Grey.Unit` (1) /
     /// `.Grey.Object` (10).
@@ -251,7 +223,7 @@ pub struct ServerConfig {
     /// `Visibility.ForceActiveObjects` (true).
     pub visibility_force_active_objects: bool,
     /// `Rate.Creature.*` + `Corpse.Decay.*`
-    /// (all 1.0 / fork decay seconds).
+    /// (all 1.0 / decay seconds).
     pub creature_rates: mangos_entities::creature::CreatureRates,
     /// `Rate.Creature.Aggro` (1.0).
     pub rate_creature_aggro: f32,
@@ -260,8 +232,7 @@ pub struct ServerConfig {
     pub loot_rates: mangos_world_data::loot::LootRates,
     /// `Rate.Corpse.Decay.Looted` (0.0).
     pub rate_corpse_decay_looted: f32,
-    /// `MaxGroupXPDistance` (74.0; fork
-    /// `GROUP_XP_DISTANCE` config index).
+    /// `MaxGroupXPDistance` (74.0).
     pub max_group_xp_distance: f32,
     /// `Quests.LowLevelHideDiff` (4; negative
     /// disables the low-level hide icon downgrade).
@@ -292,118 +263,99 @@ pub struct ServerConfig {
     pub rate_energy: f32,
     /// `Rate.Rest.*` multipliers (all 1.0).
     pub rest_rates: mangos_entities::player::RestRates,
-    /// `Death.SicknessLevel` (default 11,
-    /// `World.cpp:753`).
+    /// `Death.SicknessLevel` (default 11).
     pub death_sickness_level: i32,
-    /// `Death.CorpseReclaimDelay.PvP` (default true,
-    /// `World.cpp:754`).
+    /// `Death.CorpseReclaimDelay.PvP` (default true).
     pub corpse_reclaim_delay_pvp: bool,
-    /// `Death.CorpseReclaimDelay.PvE` (default true,
-    /// `World.cpp:755`).
+    /// `Death.CorpseReclaimDelay.PvE` (default true).
     pub corpse_reclaim_delay_pve: bool,
-    /// `Death.Bones.World` (default true,
-    /// `World.cpp:756`).
+    /// `Death.Bones.World` (default true).
     pub death_bones_world: bool,
-    /// `Death.Bones.Battleground` (default true,
-    /// `World.cpp:757`).
+    /// `Death.Bones.Battleground` (default true).
     pub death_bones_bg: bool,
-    /// `Rate.Respec*` + `Progression.NoRespecPriceDecay`
-    /// (`World.cpp:528-531`, `1081`; Tier 4 step 4g).
+    /// `Rate.Respec*` + `Progression.NoRespecPriceDecay`.
     pub respec: mangos_map::map::RespecConfig,
-    /// `AllowTwoSide.Interaction.Mail` (default false,
-    /// `World.cpp:597`).
+    /// `AllowTwoSide.Interaction.Mail` (default false).
     pub allow_two_side_interaction_mail: bool,
-    /// `AllowTwoSide.Interaction.Trade` (default false,
-    /// `World.cpp:595`).
+    /// `AllowTwoSide.Interaction.Trade` (default false).
     pub allow_two_side_interaction_trade: bool,
-    /// `MailDeliveryDelay` seconds (default 3600,
-    /// `World.cpp:672`).
+    /// `MailDeliveryDelay` seconds (default 3600).
     pub mail_delivery_delay_secs: u32,
-    /// `GM.AllowTrades` (default true, `World.cpp:661`).
+    /// `GM.AllowTrades` (default true).
     pub gm_allow_trades: bool,
-    /// `GMTickets.Enable` (default true, `World.cpp:666`):
-    /// the client ticket queue switch.
+    /// `GMTickets.Enable` (default true): the client ticket
+    /// queue switch.
     pub gm_tickets_enable: bool,
-    /// `GMTickets.MinLevel` (default 0, `World.cpp:667`):
-    /// minimum level that may open a ticket.
+    /// `GMTickets.MinLevel` (default 0): minimum level that may
+    /// open a ticket.
     pub gm_tickets_min_level: u32,
-    /// `MailSpam.Level` (default 1, `World.cpp:1049`).
+    /// `MailSpam.Level` (default 1).
     pub mailspam_level: u32,
-    /// `MailSpam.Money` (default 0, `World.cpp:1050`).
+    /// `MailSpam.Money` (default 0).
     pub mailspam_money: u32,
-    /// `MailSpam.Item` (default false, `World.cpp:1051`).
+    /// `MailSpam.Item` (default false).
     pub mailspam_item: bool,
-    /// `MailSpam.ExpireSecs` (default 0, `World.cpp:1047`).
+    /// `MailSpam.ExpireSecs` (default 0).
     pub mailspam_expire_secs: u32,
-    /// `MailSpam.MaxMails` (default 2, `World.cpp:1048`).
+    /// `MailSpam.MaxMails` (default 2).
     pub mailspam_max_mails: u32,
-    /// `Mails.COD.ForceTag.MaxLevel` (default 0,
-    /// `World.cpp:1052`).
+    /// `Mails.COD.ForceTag.MaxLevel` (default 0).
     pub cod_force_tag_max_level: u32,
-    /// `AllowTwoSide.Interaction.Auction` (default
-    /// false, `World.cpp:596`).
+    /// `AllowTwoSide.Interaction.Auction` (default false).
     pub allow_two_side_interaction_auction: bool,
-    /// `Progression.UnlinkedAuctionHouses` (default
-    /// true, `World.cpp:1084`): separate house per
-    /// DBC entry before patch 1.9.
+    /// `Progression.UnlinkedAuctionHouses` (default true):
+    /// separate house per DBC entry before patch 1.9.
     pub unlinked_auction_houses: bool,
-    /// `Rate.Auction.Time` (default 1.0, `World.cpp:516`).
+    /// `Rate.Auction.Time` (default 1.0).
     pub rate_auction_time: f32,
-    /// `Rate.Auction.Deposit` (default 1.0, `World.cpp:517`).
+    /// `Rate.Auction.Deposit` (default 1.0).
     pub rate_auction_deposit: f32,
-    /// `Rate.Auction.Cut` (default 1.0, `World.cpp:518`).
+    /// `Rate.Auction.Cut` (default 1.0).
     pub rate_auction_cut: f32,
     /// `Instance.IgnoreLevel`.
     pub instance_ignore_level: bool,
     /// `Rate.InstanceResetTime`.
     pub rate_instance_reset_time: f32,
-    /// `Rate.XP.Kill` (default 1.0, `World.cpp:506`;
-    /// production conf runs 1.4).
+    /// `Rate.XP.Kill` (default 1.0; production conf runs 1.4).
     pub rate_xp_kill: f32,
-    /// `Rate.XP.Kill.Elite` (default 1.0, `World.cpp:507`).
+    /// `Rate.XP.Kill.Elite` (default 1.0).
     pub rate_xp_kill_elite: f32,
-    /// `Rate.XP.Quest` (default 1.0, `World.cpp:508`).
+    /// `Rate.XP.Quest` (default 1.0).
     pub rate_xp_quest: f32,
     /// `Rate.Drop.Money` (quest money rewards).
     pub rate_drop_money: f32,
-    /// `Rate.XP.Explore` (default 1.0, `World.cpp:509`).
+    /// `Rate.XP.Explore` (default 1.0).
     pub rate_xp_explore: f32,
-    /// `Rate.Reputation.Gain` (default 1.0, `World.cpp:493`).
+    /// `Rate.Reputation.Gain` (default 1.0).
     pub rate_reputation_gain: f32,
-    /// `Rate.Reputation.LowLevel.Kill` (default 1.0,
-    /// `World.cpp:494`).
+    /// `Rate.Reputation.LowLevel.Kill` (default 1.0).
     pub rate_reputation_lowlevel_kill: f32,
-    /// `Spell.ProcDelay` batching window in ms (fork
-    /// code default 400; example conf ships 800).
+    /// `Spell.ProcDelay` batching window in ms (code default
+    /// 400; example conf ships 800).
     pub spell_proc_delay_ms: u32,
     /// `Anticheat.*` movement-anticheat family.
     pub anticheat: crate::anticheat::AnticheatConfig,
-    /// `Auction.Deposit.Min` (default 0, `World.cpp:519`).
+    /// `Auction.Deposit.Min` (default 0).
     pub auction_deposit_min: u32,
-    /// `Auction.AccountConcurrentLimit` (default 0 =
-    /// unlimited, `World.cpp:520`).
+    /// `Auction.AccountConcurrentLimit` (default 0 = unlimited).
     pub auction_account_concurrent_limit: u32,
-    /// `PlayerCommands` (default true,
-    /// `World.cpp:789`): whether player sessions
+    /// `PlayerCommands` (default true): whether player sessions
     /// may use dot commands at all.
     pub player_commands: bool,
     /// `GM.JoinOppositeFactionChannels` (default false,
-    /// forced false when two-side chat is on,
-    /// `World.cpp:663-665`).
+    /// forced false when two-side chat is on).
     pub gm_join_opposite_faction_channels: bool,
-    /// `Channel.SilentlyGMJoin` (default false,
-    /// `World.cpp:734`).
+    /// `Channel.SilentlyGMJoin` (default false).
     pub channel_silently_gm_join: bool,
-    /// `ChannelInvite.MinLevel` (default 10,
-    /// `World.cpp:1016`).
+    /// `ChannelInvite.MinLevel` (default 10).
     pub channel_invite_min_level: u32,
-    /// `WorldChan.MinLevel` (default 0, `World.cpp:1018`).
+    /// `WorldChan.MinLevel` (default 0).
     pub world_chan_min_level: u32,
-    /// `ListenRange.Say` (default 25, `World.cpp:538`).
+    /// `ListenRange.Say` (default 25).
     pub listen_range_say: f32,
-    /// `ListenRange.Yell` (default 300, `World.cpp:539`).
+    /// `ListenRange.Yell` (default 300).
     pub listen_range_yell: f32,
-    /// `ListenRange.TextEmote` (default 25, `World.cpp:540`).
+    /// `ListenRange.TextEmote` (default 25).
     pub listen_range_text_emote: f32,
     /// `YellRange.LinearScale.MaxLevel` (default 0 = off).
     pub yell_range_linear_scale_max_level: u32,
@@ -411,28 +363,28 @@ pub struct ServerConfig {
     pub yell_range_quadratic_scale_max_level: u32,
     /// `YellRange.Min` (default 0).
     pub yell_range_min: u32,
-    /// `GM.InWhoList.Level` (default `SEC_ADMINISTRATOR`,
-    /// `World.cpp:656`): accounts above this security are
-    /// hidden from player who lists.
+    /// `GM.InWhoList.Level` (default `SEC_ADMINISTRATOR`):
+    /// accounts above this security are hidden from player
+    /// who lists.
     pub gm_level_in_who_list: u8,
     /// `Item.PreventDataMining` (default true).
     pub prevent_item_datamining: bool,
     /// `ActivateWeather` (default true).
     pub activate_weather: bool,
-    /// `OutdoorPvP.SI.Enable` (`mangosd.conf.dist.in:2747`,
-    /// fork default true): Silithus turn-ins on map 1.
+    /// `OutdoorPvP.SI.Enable` (default true): Silithus turn-ins
+    /// on map 1.
     pub outdoor_pvp_si_enable: bool,
-    /// `OutdoorPvP.EP.Enable` (fork `World.cpp:786`, default
-    /// true): Eastern Plaguelands tower sliders on map 0.
+    /// `OutdoorPvP.EP.Enable` (default true): Eastern
+    /// Plaguelands tower sliders on map 0.
     pub outdoor_pvp_ep_enable: bool,
-    /// `vmap.enableLOS` (fork default false).
+    /// `vmap.enableLOS` (default false).
     pub vmap_enable_los: bool,
-    /// `vmap.enableHeight` (fork default false).
+    /// `vmap.enableHeight` (default false).
     pub vmap_enable_height: bool,
     /// `ChangeWeatherInterval` in milliseconds (default
     /// 600000 = 10 minutes).
     pub change_weather_interval_ms: u32,
-    /// `BotChat.*` (fork `BotChatManager::Load`).
+    /// `BotChat.*` chat config.
     pub bot_chat: mangos_bots::chat::ChatConfig,
     /// `BotService.Enable` (default true).
     pub bot_service_enable: bool,
@@ -448,56 +400,49 @@ pub struct ServerConfig {
     pub guild_bot: mangos_bots::guild_bots::GuildBotConfig,
     /// `AHBot.*` config.
     pub ah_bot: mangos_bots::ah_bot::AhBotConfig,
-    /// `PlayerSave.Interval` milliseconds (default
-    /// 15 minutes, `World.cpp:565`).
+    /// `PlayerSave.Interval` milliseconds (default 15 minutes).
     pub player_save_interval_ms: u32,
     /// `PlayerSave.Stats.MinLevel` (default 0,
-    /// clamped from the C++ config range).
+    /// clamped from the config range).
     pub player_save_stats_min_level: u32,
-    /// `PlayerSave.Stats.SaveOnlyOnLogout`
-    /// (default true, `World.cpp:567`).
+    /// `PlayerSave.Stats.SaveOnlyOnLogout` (default true).
     pub player_save_stats_only_on_logout: bool,
-    /// `PlayerBot.AllowSaving` (default false,
-    /// `PlayerBotMgr.cpp:56`).
+    /// `PlayerBot.AllowSaving` (default false).
     pub player_bot_allow_saving: bool,
     /// `Battleground.*` / `BattleGround.*` / `Alterac.*`
-    /// (`World.cpp:763-783`, Tier 3 Slice 3).
+    /// battleground tuning.
     pub battleground: BgConfig,
-    /// `Ra.Enable` (default false, `Master.cpp:223`): the RA
-    /// listener only binds when set. Slice 1 of JEF-55.
+    /// `Ra.Enable` (default false): the RA listener only binds
+    /// when set.
     pub ra_enable: bool,
-    /// `Ra.IP` (default `0.0.0.0`, `Master.cpp:104`).
+    /// `Ra.IP` (default `0.0.0.0`).
     pub ra_bind_ip: IpAddr,
-    /// `Ra.Port` (default 3443, `Master.cpp:105`).
+    /// `Ra.Port` (default 3443).
     pub ra_port: u16,
-    /// `Ra.MinLevel` (default `SEC_ADMINISTRATOR`,
-    /// `RASocket.cpp:154`). NOTE: the dist template documents
-    /// `Ra.MinAccountLevel = 3`, but the code reads
-    /// `Ra.MinLevel` — the code wins, so this does too.
+    /// `Ra.MinLevel` (default `SEC_ADMINISTRATOR`). NOTE: the dist
+    /// template documents `Ra.MinAccountLevel = 3`, but the code
+    /// reads `Ra.MinLevel` — the code wins, so this does too.
     pub ra_min_level: u8,
     /// `Ra.Restricted` (default true), with the deprecated
-    /// `Ra.Stricted` alias winning when set
-    /// (`RASocket.cpp:38-44`).
+    /// `Ra.Stricted` alias winning when set.
     pub ra_restricted: bool,
-    /// `SOAP.Enabled` (default false, `Master.cpp:275`): the SOAP
-    /// listener only binds when set. Slice 2 of JEF-55.
+    /// `SOAP.Enabled` (default false): the SOAP listener only
+    /// binds when set.
     pub soap_enable: bool,
-    /// `SOAP.IP` (default `127.0.0.1`, `Master.cpp:277`).
+    /// `SOAP.IP` (default `127.0.0.1`).
     pub soap_bind_ip: IpAddr,
-    /// `SOAP.Port` (default 7878, `Master.cpp:278`).
+    /// `SOAP.Port` (default 7878).
     pub soap_port: u16,
-    /// `Console.Enable` (Rust default false; the fork code defaults
-    /// true, `Master.cpp:213,215`, and the dist sets 1 — the droplet
-    /// pins 0). The stdin console only starts when set. Slice 3 of
-    /// JEF-55.
+    /// `Console.Enable` (default false; the dist sets 1, deploys
+    /// pin 0). The stdin console only starts when set.
     pub console_enable: bool,
 }
 
-/// Battleground tuning (`World.cpp:763-783` defaults;
+/// Battleground tuning (code defaults;
 /// `Battleground.InvitationType` dist file sets 1, code
 /// default is 0 and wins when unset).
 #[derive(Clone, Debug, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // fork config-key mirror
+#[allow(clippy::struct_excessive_bools)] // many config keys
 pub struct BgConfig {
     /// `Alterac.MinPlayersInQueue` (default 0).
     pub av_min_players_in_queue: u32,
@@ -526,8 +471,8 @@ pub struct BgConfig {
     pub group_queue_limit: u32,
     /// `BattleGround.TagInBattleGrounds` (default true).
     pub tag_in_battlegrounds: bool,
-    /// `BattleGround.QueuesCount` after the fork 0-arm:
-    /// `WowPatch == 10 ? 3 : 1` (`World.cpp:778-784`).
+    /// `BattleGround.QueuesCount` with the 0-arm fallback:
+    /// `WowPatch == 10 ? 3 : 1`.
     pub queues_count: u32,
 }
 
@@ -577,7 +522,7 @@ fn bot_chat_config(cfg: &Config) -> mangos_bots::chat::ChatConfig {
 
 impl ServerConfig {
     #[must_use]
-    // Flat key-by-key config mirror; length is data, not logic.
+    // Flat key-by-key config list; length is data, not logic.
     #[allow(clippy::too_many_lines)]
     pub fn from_config(cfg: &Config) -> Self {
         let mut max_overspeed_pings = to_u32(cfg.int_default("MaxOverspeedPings", 2));
@@ -900,7 +845,7 @@ impl ServerConfig {
     }
 }
 
-/// C++ int configs are reinterpreted as unsigned at use sites;
+/// Signed int configs are reinterpreted as unsigned at use sites;
 /// negative values wrap. Centralised so the cast is reviewed once.
 pub(crate) const fn to_u32(value: i32) -> u32 {
     value as u32

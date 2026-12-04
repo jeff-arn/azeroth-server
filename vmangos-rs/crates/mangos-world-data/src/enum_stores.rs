@@ -1,14 +1,11 @@
-//! The three static lookups `Player::BuildEnumData` needs
-//! (`Player.cpp:1627-1727`): valid (race, class) pairs
-//! (`ObjectMgr::LoadPlayerInfo` over `playercreateinfo`),
-//! creature pet families (`creature_template.pet_family`), and
-//! item display/inventory types (`item_template`).
+//! The three static lookups character-enumeration needs: valid (race,
+//! class) pairs (over `playercreateinfo`), creature pet families
+//! (`creature_template.pet_family`), and item display/inventory types
+//! (`item_template`).
 //!
-//! Patch selection follows the C++ loaders: per entry, the row
-//! with the greatest `patch <= WowPatch`. Only the columns the
-//! enum builder reads are loaded — a deliberate Phase 3
-//! narrowing of the full template loads, recorded in
-//! PHASE3-PROGRESS.
+//! Patch selection: per entry, the row with the greatest
+//! `patch <= WowPatch`. Only the columns the enum builder reads are
+//! loaded.
 
 use std::collections::{HashMap, HashSet};
 
@@ -45,21 +42,21 @@ impl EnumStores {
         }
     }
 
-    /// `sObjectMgr.GetPlayerInfo(race, class)` existence.
+    /// Whether the (race, class) pair can be created.
     #[must_use]
     pub fn has_player_info(&self, race: u8, class: u8) -> bool {
         self.player_info_pairs.contains(&(race, class))
     }
 
-    /// `sObjectMgr.GetItemPrototype(id)` display fields.
+    /// Display fields for an item entry.
     #[must_use]
     pub fn item_display(&self, entry: u32) -> Option<ItemDisplay> {
         self.items.get(&entry).copied()
     }
 
-    /// `sObjectMgr.GetCreatureTemplate(entry)->pet_family`;
-    /// `None` when the template does not exist (enum then shows
-    /// no pet), `Some(0)` for a family-less template.
+    /// Pet family for a creature entry: `None` when the template does not
+    /// exist (enum then shows no pet), `Some(0)` for a family-less
+    /// template.
     #[must_use]
     pub fn pet_family(&self, entry: u32) -> Option<u32> {
         self.pet_families.get(&entry).copied()

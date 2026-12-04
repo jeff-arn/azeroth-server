@@ -1,15 +1,11 @@
-//! Combo-points parity slice (`Player::AddComboPoints` /
-//! `ClearComboPoints`, `Spell::EffectAddComboPoints`,
-//! rogue Eviscerate + druid Ferocious Bite finishers,
-//! `Spell::finish` combo tail): failing-first maintained
-//! tests (no DB).
+//! Combo-points parity (`add_combo_points` / `clear_combo_points`,
+//! the add-combo-points effect, rogue Eviscerate + druid Ferocious
+//! Bite finishers, the spell-finish combo tail): failing-first
+//! maintained tests (no DB).
 //!
-//! Fork pins (`vmangos/src`): `Objects/Player.h:1503-1507`,
-//! `Objects/Player.cpp:18829-18891` (points lifecycle +
-//! `SetComboPoints`), `Spells/SpellEffects.cpp:4513-4526`
-//! (`EffectAddComboPoints`), `Spells/Spell.cpp:4462-4482`
-//! (finish tail), `scripts/spells/spell_rogue.cpp:20-44`,
-//! `scripts/spells/spell_druid.cpp:20-71`.
+//! Behavior pins: the points lifecycle + field mirror, the
+//! add-combo-points effect, the finish tail, and the rogue/druid
+//! finisher scripts.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -261,7 +257,7 @@ fn unit_target_effect(effect_id: u32, base_points: i32, multiplier: f32) -> Spel
 #[allow(clippy::too_many_lines)] // one stand-in spell per gate, kept together
 fn insert_gate_spells(stores: &mut WorldStores) {
     // Execute stand-in: unit damage gated on the target
-    // being under 20% health (fork TargetAuraState).
+    // being under 20% health (target-aura-state gate).
     stores.spells.spells.insert(
         EXECUTE_SPELL,
         SpellEntry {
@@ -276,7 +272,7 @@ fn insert_gate_spells(stores: &mut WorldStores) {
         },
     );
     // Backstab stand-in: unit damage usable only from
-    // behind the target (fork IsFromBehindOnlySpell
+    // behind the target (from-behind-only
     // template predicate).
     stores.spells.spells.insert(
         BACKSTAB_SPELL,
@@ -600,8 +596,8 @@ fn insert_gate_spells(stores: &mut WorldStores) {
         },
     );
     // Resurrect stand-in: RESURRECT_NEW, corpse-targeted
-    // like the real rows (implicit target NONE, spell
-    // Targets carries the corpse flag fork-side).
+    // like the real rows (implicit target NONE, the cast
+    // targets carry the corpse flag).
     stores.spells.spells.insert(
         RESURRECT_SPELL,
         SpellEntry {
@@ -892,7 +888,7 @@ fn effect_add_combo_points_builds_on_hit() {
     assert_eq!(outcome, CastOutcome::Started);
     assert_eq!(map.combo_points(caster), 1);
     assert_eq!(map.player(caster).expect("caster").combo_target, victim);
-    // Non-player casters build nothing (fork `ToPlayer` gate).
+    // Non-player casters build nothing (to-player gate).
     let outcome = map.cast_spell(
         victim,
         BUILDER_SPELL,
@@ -1014,8 +1010,8 @@ fn finisher_miss_keeps_combo() {
 
 #[test]
 fn finisher_without_combo_target_rejected() {
-    // Fork `Spell::CheckCast` (`Spell.cpp:7108`): a player
-    // finisher (`NeedsComboPoints`) with an explicitly
+    // Check-cast: a player
+    // finisher (`spell_needs_combo_points`) with an explicitly
     // selected unit target that is not the combo target
     // fails `SPELL_FAILED_NO_COMBO_POINTS` (70) before any
     // effect runs. Found live by the Druid spell campaign:
@@ -1026,7 +1022,7 @@ fn finisher_without_combo_target_rejected() {
         caster,
         victim,
     } = setup(9);
-    // The shared fixture is a Warrior (class 1): the fork
+    // The shared fixture is a Warrior (class 1): the gate
     // reads BAD_TARGETS there (Overpower marking), and
     // NO_COMBO_POINTS for every other class. Assert both
     // by flipping the class byte to Druid (11) after the
@@ -1090,8 +1086,8 @@ fn finisher_without_combo_target_rejected() {
 
 #[test]
 fn unit_caster_effect_lands_on_caster_not_victim() {
-    // Per-effect target map (fork `SetTargetMap` per
-    // effect): inside a mixed spell, the
+    // Per-effect target map (per-effect collection):
+    // inside a mixed spell, the
     // `TARGET_UNIT_CASTER` instakill strikes the caster
     // while the unit-target damage strikes the victim.
     // Found live by the Warlock campaign (Sacrifice
@@ -1123,8 +1119,7 @@ fn unit_caster_effect_lands_on_caster_not_victim() {
 
 #[test]
 fn execute_gate_rejects_above_20_percent_health() {
-    // Fork `CheckCast` TargetAuraState gate
-    // (`Spell.cpp:5868`): Execute on a target at or above
+    // Check-cast target-aura-state gate: Execute on a target at or above
     // 20% health fails `SPELL_FAILED_BAD_TARGETS`; found
     // live by the Warrior campaign, whose Execute rows
     // passed at full dummy health.
@@ -1172,9 +1167,8 @@ fn execute_gate_rejects_above_20_percent_health() {
 
 #[test]
 fn backstab_gate_rejects_from_the_front() {
-    // Fork `CheckCast` behind-target gate
-    // (`Spell.cpp:5772-5777`, `IsFromBehindOnlySpell`
-    // at `SpellEntry.h:867`): a from-behind-only spell
+    // Check-cast behind-target gate
+    // (from-behind-only template predicate): a from-behind-only spell
     // cast while the target faces the caster fails
     // `SPELL_FAILED_NOT_BEHIND` (51); found live by
     // the Rogue campaign, whose Backstab rows passed
@@ -1218,7 +1212,7 @@ fn backstab_gate_rejects_from_the_front() {
 
 #[test]
 fn stealth_category_only_cooldown_on_event_converts_on_fade() {
-    // Fork `Player::AddCooldown` permanent hold: a
+    // Permanent hold: a
     // cooldown-on-event spell whose only recovery is
     // the category recovery (Stealth: recovery 0,
     // category 38 at 10 s) still records a spell-key
@@ -1268,10 +1262,8 @@ fn stealth_category_only_cooldown_on_event_converts_on_fade() {
 
 #[test]
 fn resurrect_new_requests_and_accept_resurrects_at_caster() {
-    // Fork resurrect flow (`EffectResurrectNew`,
-    // `SpellEffects.cpp:202`; `SendResurrectRequest`,
-    // `Spell.cpp:5147`; `HandleResurrectResponseOpcode`,
-    // `MiscHandler.cpp:647`): a corpse-targeted cast
+    // Resurrect flow (`effect::RESURRECT_NEW`, resurrect-request
+    // send, resurrect-response handler): a corpse-targeted cast
     // sends SMSG_RESURRECT_REQUEST to the dead owner;
     // accepting teleports the ghost to the caster and
     // resurrects with the effect's flat health/mana,
@@ -1398,7 +1390,7 @@ fn remove_player_clears_active_cast() {
     // the next login of the same guid would read
     // SPELL_IN_PROGRESS forever (live Priest campaign:
     // a subset Mind Vision channel poisoned the full
-    // run's first row). The fork Spell object dies
+    // run's first row). The cast object dies
     // with the session.
     let Fixture {
         mut map,
@@ -1609,8 +1601,8 @@ fn reagent_gate_fails_without_and_consumes_on_cast() {
         1,
         "totem items are required, never consumed"
     );
-    // Non-player casters skip the gate entirely (fork
-    // `ToPlayer` null -> SPELL_CAST_OK).
+    // Non-player casters skip the gate entirely (null
+    // player -> SPELL_CAST_OK).
     let outcome = map.cast_spell(
         victim,
         REAGENT_SPELL,
@@ -1695,8 +1687,7 @@ fn raid_and_class_expands_to_same_class_group_members() {
 
 #[test]
 fn creature_type_gate_rejects_wrong_type_and_players() {
-    // `CheckTargetCreatureType` (fork `Spell.cpp:7646`,
-    // CheckCast arm :5710): a demon-mask spell fails
+    // `check_target_creature_type` (check-cast arm): a demon-mask spell fails
     // BAD_TARGETS (10) on a beast, TARGET_IS_PLAYER
     // (109) on a player, and lands on a demon. The
     // engine had no gate at all — Enslave Demon cast

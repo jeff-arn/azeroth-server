@@ -1,14 +1,11 @@
-//! `m_CastItem` threading parity slice (fork `Spell::m_CastItem`):
-//! the script-effect lane carries the cast item to the arms
-//! that need it, fork-exactly (`spell_shaman.cpp:20-41`,
-//! `spell_item.cpp:360-397,510-519`).
+//! Cast-item threading parity (`CastItemCtx`): the script-effect lane
+//! carries the cast item to the arms that need it, exactly
+//! (Flametongue and item-script arms below).
 //!
-//! Fork pins (`vmangos/src`): `scripts/spells/spell_shaman.cpp:22-41`
-//! (Flametongue weapon-speed-scaled 10444 proc, missing item
-//! logs and skips), `scripts/spells/spell_item.cpp:362-376`
-//! (Jumper Cables 67% backfire 8338 with the item),
-//! `:383-397` (XL 50% backfire 23055 with the item),
-//! `:510-519` (First Aid 11196 with the item).
+//! Behavior pins: Flametongue weapon-speed-scaled 10444 proc (missing
+//! item logs and skips), Jumper Cables 67% backfire 8338 with the
+//! item, XL 50% backfire 23055 with the item, First Aid 11196 with
+//! the item.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,23 +26,23 @@ use crate::map::{Map, MapConfig};
 use crate::spells::{CastItemCtx, CastOptions, CastOutcome, CastTarget};
 use crate::stores::WorldStores;
 
-/// Flametongue-proc stand-in (fork 8026 family).
+/// Flametongue-proc stand-in (real 8026 family).
 const PROC_SPELL: u32 = 9401;
-/// Fork `10444` proc hit.
+/// Real `10444` proc hit.
 const PROC_HIT_SPELL: u32 = 10_444;
 /// Weapon stand-in: 2000 ms delay.
 const WEAPON_ENTRY: u32 = 9400;
-/// Jumper Cables stand-in (fork 8342).
+/// Jumper Cables stand-in (real 8342).
 const JUMPER_SPELL: u32 = 8342;
-/// Jumper backfire stand-in (fork 8338).
+/// Jumper backfire stand-in (real 8338).
 const BACKFIRE_SPELL: u32 = 8338;
-/// Jumper XL stand-in (fork 22999).
+/// Jumper XL stand-in (real 22999).
 const JUMPER_XL_SPELL: u32 = 22_999;
-/// XL backfire stand-in (fork 23055).
+/// XL backfire stand-in (real 23055).
 const BACKFIRE_XL_SPELL: u32 = 23_055;
-/// First Aid stand-in (fork 746).
+/// First Aid stand-in (real 746).
 const FIRST_AID_SPELL: u32 = 746;
-/// Recently Bandaged stand-in (fork 11196).
+/// Recently Bandaged stand-in (real 11196).
 const BANDAGE_SPELL: u32 = 11_196;
 /// Creature template entry for victims.
 const VICTIM_ENTRY: u32 = 9402;

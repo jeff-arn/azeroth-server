@@ -1,8 +1,6 @@
-//! `MoveSpline` + flags + init args + fall formulas
-//! (`MoveSpline.{h,cpp}`, `MoveSplineFlag.h`, `MoveSplineInitArgs.h`,
-//! `util.cpp`). State machine and timestamp computation mirror the
-//! C++ float/int conversions exactly (including `util.cpp`'s f64
-//! gravity promotions).
+//! Server-side move splines: flags, init args, the movement state machine,
+//! timestamp computation, and the fall formulas. Float/int conversions keep
+//! f64 gravity promotions in the fall path.
 
 use crate::spline::{EvaluationMode, Spline, Vec3};
 
@@ -159,7 +157,7 @@ struct CommonInitializer {
 
 impl CommonInitializer {
     fn next(&mut self, spline: &Spline, i: i32) -> i32 {
-        // C++: int32 += float — float addition, truncation back.
+        // int32 += float: float addition, truncation back.
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
         {
             self.time = (self.time as f32 + spline.seg_length(i) * self.velocity_inv) as i32;
@@ -168,7 +166,7 @@ impl CommonInitializer {
     }
 }
 
-/// Fall physics constants (`util.cpp`; gravity is f64 there).
+/// Fall physics constants; gravity is `f64`.
 pub const GRAVITY: f64 = 19.291_105_270_385_74;
 pub const TERMINAL_VELOCITY: f32 = 60.148_003;
 pub const TERMINAL_SAVEFALL_VELOCITY: f32 = 7.0;
@@ -185,7 +183,8 @@ fn terminal_fall_time() -> f32 {
     (f64::from(TERMINAL_VELOCITY) / GRAVITY) as f32
 }
 
-/// `computeFallTime`.
+/// Fall duration for a path of the given length, capped by terminal velocity
+/// (or the safe-fall cap).
 #[must_use]
 pub fn compute_fall_time(path_length: f32, is_safe_fall: bool) -> f32 {
     if path_length < 0.0 {
@@ -206,7 +205,7 @@ pub fn compute_fall_time(path_length: f32, is_safe_fall: bool) -> f32 {
     }
 }
 
-/// `computeFallElevation(t)` (single-argument overload).
+/// Height fallen after `t_passed` seconds of free fall from rest.
 #[must_use]
 pub fn compute_fall_elevation(t_passed: f32) -> f32 {
     if t_passed > terminal_fall_time() {
@@ -216,7 +215,7 @@ pub fn compute_fall_elevation(t_passed: f32) -> f32 {
     }
 }
 
-/// `computeFallElevation(t, isSafeFall, start_velocity)`.
+/// Height fallen after `t_passed` seconds with an initial downward velocity.
 #[must_use]
 pub fn compute_fall_elevation_with_velocity(
     t_passed: f32,
@@ -242,14 +241,14 @@ pub fn compute_fall_elevation_with_velocity(
     }
 }
 
-/// `MSToSec`.
+/// Milliseconds to seconds.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn ms_to_sec(ms: i32) -> f32 {
     ms as f32 / 1000.0
 }
 
-/// `MoveSpline::UpdateResult`.
+/// Outcome of advancing a spline by one update step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateResult {
     None = 0x01,
@@ -280,7 +279,7 @@ impl Default for MoveSpline {
 }
 
 impl MoveSpline {
-    /// Default-constructed (done flag set, as in C++).
+    /// A new, uninitialized spline: done flag set, no points.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -408,19 +407,19 @@ impl MoveSpline {
         self.spline.length_between(first, last)
     }
 
-    /// `timePassed()`.
+    /// Milliseconds elapsed along the spline.
     #[must_use]
     pub const fn time_passed(&self) -> i32 {
         self.time_passed
     }
 
-    /// `CountSplinePoints()` (returns `spline.last()`, as in C++).
+    /// Number of spline points: `spline.last()`.
     #[must_use]
     pub fn count_spline_points(&self) -> i32 {
         self.spline.last()
     }
 
-    /// `FinalDestination()`.
+    /// The spline's final destination point.
     #[must_use]
     pub fn final_destination(&self) -> Vec3 {
         if self.initialized() {
@@ -440,7 +439,7 @@ impl MoveSpline {
         }
     }
 
-    /// `getLastPointSent` / `setLastPointSent` (packet chunking cursor).
+    /// Packet chunking cursor: index of the last spline point sent.
     #[must_use]
     pub const fn last_point_sent(&self) -> i32 {
         self.last_point_sent_idx
@@ -450,8 +449,8 @@ impl MoveSpline {
         self.last_point_sent_idx = i;
     }
 
-    /// `_Interrupt` (`MoveSpline.h:87`): marks the spline done in
-    /// place (position evaluation stays where it is).
+    /// Marks the spline done in place (position evaluation stays where it
+    /// is).
     pub fn interrupt(&mut self) {
         self.flags.0 |= MoveSplineFlag::DONE;
     }
@@ -470,9 +469,8 @@ impl MoveSpline {
         self.time_passed = self.duration();
     }
 
-    /// `updateState(difftime)` — C++ is a do-while: `_updateState`
-    /// runs at least once even for a zero diff. Returns the last
-    /// result (C++ feeds each to a handler / drops it).
+    /// Advances the spline by `ms_time_diff`, stepping at least once even
+    /// for a zero diff. Returns the last step's result.
     pub fn update_state(&mut self, mut ms_time_diff: i32) -> UpdateResult {
         debug_assert!(self.initialized());
         loop {
@@ -511,8 +509,8 @@ impl MoveSpline {
         result
     }
 
-    /// `computeFallElevation(float&)` — note the C++ ignores the
-    /// incoming elevation entirely.
+    /// Current fall elevation: spline start height minus fallen distance,
+    /// clamped to the final destination.
     fn fall_elevation(&self) -> f32 {
         let z_now = self.spline.point(self.spline.first()).z
             - compute_fall_elevation(ms_to_sec(self.time_passed));
@@ -534,7 +532,7 @@ impl MoveSpline {
         if self.flags.falling() {
             pos.z = self.fall_elevation();
         }
-        // C++: done+facing Target leaves orientation at the
+        // done+facing Target leaves orientation at the
         // Location default (0); only Angle/Point set it.
         let orientation = if self.flags.done() && self.flags.is_facing() {
             match self.facing {

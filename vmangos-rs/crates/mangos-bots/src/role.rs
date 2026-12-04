@@ -1,8 +1,7 @@
-//! Role identifiers (`CombatBotRoles` in
-//! `SharedDefines.h`).
+//! Role identifiers.
 
-/// `enum CombatBotRoles` (wire values preserved:
-/// the `[BotAI]` debug line prints `role=%u`).
+/// Combat roles (wire values preserved: the `[BotAI]` debug line prints
+/// `role=%u`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]
 pub enum BotRole {
@@ -15,7 +14,7 @@ pub enum BotRole {
 }
 
 impl BotRole {
-    /// Numeric value as in C++.
+    /// Numeric role value.
     #[must_use]
     pub fn as_u8(self) -> u8 {
         self as u8
@@ -35,8 +34,7 @@ impl BotRole {
 }
 
 /// Niche sub-roles used by the older island code
-/// (talent/pattern modules); not part of the
-/// fork's `CombatBotRoles`.
+/// (talent/pattern modules); not part of the combat [`crate::Role`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum BotNiche {
     #[default]

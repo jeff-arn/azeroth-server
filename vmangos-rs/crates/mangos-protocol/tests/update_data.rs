@@ -1,5 +1,4 @@
-//! `UpdateData`/`MovementData`/`UpdateMask` behavior, derived from
-//! `UpdateData.cpp:39-57,115-194,203-243` and `UpdateMask.h`.
+//! `UpdateData`/`MovementData`/`UpdateMask` behavior.
 
 use std::io::Read as _;
 
@@ -87,7 +86,7 @@ fn large_payload_compresses_above_threshold() {
 fn split_happens_before_block_when_already_over_cap() {
     let mut ud = UpdateData::new();
     // One oversized block stays whole in the first sub-packet
-    // (the cap is checked before appending, UpdateData.cpp:49).
+    // (the cap is checked before appending).
     ud.add_update_block()
         .write_bytes(&vec![1u8; MAX_UNCOMPRESSED_PACKET_SIZE + 10]);
     assert_eq!(ud.packets().len(), 1);

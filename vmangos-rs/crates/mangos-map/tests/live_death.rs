@@ -1,11 +1,10 @@
-//! Tier 4 Slice 2 step 2 (player death loop) live
-//! evidence on the dev bench: `KillPlayer` corpse
+//! Player death-loop live evidence on the dev bench: `KillPlayer` corpse
 //! state, release-spirit repop (ghost form, corpse
 //! creation + persistence event, graveyard
 //! teleport), corpse reclaim resurrection, and
 //! spirit-healer resurrection with sickness
 //! through the production `death.rs`. Expected
-//! values from fork `Player.cpp`/`Corpse.cpp`
+//! values from /
 //! (marker `LIVE-DEATH-PASS`). Read-only against
 //! the characters DB: events are asserted, not
 //! drained to persistence.

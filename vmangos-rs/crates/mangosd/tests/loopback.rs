@@ -1,4 +1,4 @@
-//! Loopback proof of the Phase 3 socket/world scaffold: a
+//! Loopback proof of the socket/world scaffold: a
 //! scripted 1.12.1-style client performs the challenge/auth
 //! handshake against `run_connection` + the world actor with an
 //! in-memory fake backend. The test client implements the client
@@ -113,11 +113,11 @@ impl AuthBackend for FakeBackend {
 /// lifecycle adds and removes.
 struct FakeCharQueries {
     chars: Mutex<Vec<(u32, CharEnumRow)>>,
-    /// Tier 4 step 4h: serve the Enumtest load as a
-    /// hunter with current + stabled pets.
+    /// Serve the Enumtest load as a hunter with current +
+    /// stabled pets.
     hunter_mode: bool,
-    /// Tier 4 B0-7: serve the Enumtest load with
-    /// seeded honor scalars + CP rows.
+    /// Serve the Enumtest load with seeded honor scalars +
+    /// CP rows.
     honor_mode: bool,
     /// Saved-ghost login probe: Enumtest load with
     /// the ghost character flag + saved ghost aura,
@@ -159,7 +159,7 @@ fn seed_inventory() -> Vec<InventoryRow> {
 /// Wrapped-gift fixture rows (backpack slots 24-25):
 /// linen wrappers with the gift bit set. 9003 has a
 /// fake gift row (restores to a plain sword);
-/// 9004 has none (fork miss arm: destroy).
+/// 9004 has none (miss arm: destroy).
 fn gift_rows() -> Vec<InventoryRow> {
     let row = |item_guid: u32, slot: u8| InventoryRow {
         item: ItemInstanceRow {
@@ -236,9 +236,8 @@ impl FakeCharQueries {
     }
 
     /// Enumtest as a character who logged out dead:
-    /// `CHARACTER_FLAG_GHOST`, 1 hp (fork repop
-    /// health), and the saved Ghost aura (8326)
-    /// the fork's `_SaveAuras` persists.
+    /// `CHARACTER_FLAG_GHOST`, 1 hp (repop health), and
+    /// the saved Ghost aura (8326) the aura save persists.
     fn ghost_load() -> CharacterLoad {
         use mangos_db::character_load::AuraRow;
         let mut load = Self::enumtest_load();
@@ -374,7 +373,7 @@ impl FakeCharQueries {
             spells: Vec::new(),
         };
         load.pets = vec![pet_row(501, 9101, 0, "Fang"), pet_row(502, 9102, 1, "Claw")];
-        // Tier 4 B0-5 summon-object fixture spells.
+        // Summon-object fixture spells.
         load.spells.push(SpellRow {
             spell: 9200,
             active: 1,
@@ -385,24 +384,24 @@ impl FakeCharQueries {
             active: 1,
             disabled: 0,
         });
-        // Tier 4 B0-10 loot fixture: one-shot kill
-        // spell for the lootable critter.
+        // Loot fixture: one-shot kill spell for the
+        // lootable critter.
         load.spells.push(SpellRow {
             spell: 9210,
             active: 1,
             disabled: 0,
         });
-        // Slice 1 skinning fixture: the skinning cast
-        // plus a mid-rank skinning skill (60/75: orange
-        // for the level-14 beast, so the gain roll
-        // always lands when the cast goes through).
+        // Skinning fixture: the skinning cast plus a
+        // mid-rank skinning skill (60/75: orange for the
+        // level-14 beast, so the gain roll always lands
+        // when the cast goes through).
         load.spells.push(SpellRow {
             spell: 9211,
             active: 1,
             disabled: 0,
         });
-        // Slice 2 pickpocket fixture: the pickpocket
-        // cast for the humanoid victims.
+        // Pickpocket fixture: the pickpocket cast for
+        // the humanoid victims.
         load.spells.push(SpellRow {
             spell: 9212,
             active: 1,
@@ -474,7 +473,7 @@ impl FakeCharQueries {
                 explored_zones: String::new(),
                 ammo_id: 0,
                 action_bars: 0,
-                // Fork `WORLD_DEFAULT_CHAR` (0x01);
+                // Default-char flag (0x01);
                 // 0 is WORLD_ALONE (sees nothing).
                 world_phase_mask: 1,
                 create_time: 0,
@@ -886,9 +885,9 @@ impl SocialStore for FakeSocialStore {
     }
 }
 
-/// One boot-loaded guild led by Enumtest (the fork
-/// creates guilds via charter petitions; the seed
-/// stands in for a turned-in charter).
+/// One boot-loaded guild led by Enumtest (guilds form
+/// via charter petitions; the seed stands in for a
+/// turned-in charter).
 fn loopback_guild_seed() -> mangos_db::guild::LoadedGuilds {
     use mangos_db::guild::{
         LoadedGuild, LoadedGuildMember, LoadedGuilds, StoredGuild, StoredGuildRank,
@@ -1008,7 +1007,7 @@ struct FakeQuestRewardStore {
     /// In-memory `character_gifts` stand-in: the
     /// wrapped-gift fixture rows (`item_guid` ->
     /// `(item_id, flags)`). `gift_unwrap` removes on
-    /// hit, mirroring the fork's unwrap-time delete.
+    /// hit, mirroring the asserted unwrap-time delete.
     gifts: Mutex<HashMap<u32, (u32, u32)>>,
 }
 
@@ -1018,7 +1017,7 @@ impl FakeQuestRewardStore {
             next_item_guid: std::sync::atomic::AtomicU32::new(990_001),
             // Wrapped-gift fixture: 9003 restores to a
             // plain sword (25, flags 0); 9004 has no
-            // gift row (fork miss arm: destroy).
+            // gift row (miss arm: destroy).
             gifts: Mutex::new(HashMap::from([(9003, (25, 0))])),
         }
     }
@@ -1698,7 +1697,7 @@ fn fake_trainer_world_stores() -> mangos_map::WorldStores {
     stores
 }
 
-/// Dynamic-GO fixture (Tier 4 B0-5): the stable
+/// Dynamic-GO fixture: the stable
 /// fixture (hunter login) plus a critter beside the
 /// player, a static environmental trap GO one yard
 /// away (spell 9203, ~5 damage), and summon-object
@@ -2135,7 +2134,7 @@ fn fake_race_class_dbc() -> mangos_world_data::player_info::RaceClassDbc {
     );
     dbc.classes.insert(1);
     dbc.class_power.insert(1, 1);
-    // Hunter (Tier 4 step 4h stable fixture): mana.
+    // Hunter (stable fixture): mana.
     dbc.classes.insert(3);
     dbc.class_power.insert(3, 0);
     dbc
@@ -2462,7 +2461,7 @@ fn good_digest(server_seed: u32) -> [u8; 20] {
     expected_auth_session_digest("TESTUSER", CLIENT_SEED, server_seed, &key)
 }
 
-/// Phase 5 Slice B (who): the fake world holds only the
+/// Who query: the fake world holds only the
 /// logged-in Enumtest, so an unrestricted who lists exactly
 /// that row; a non-matching name filter lists nobody.
 async fn assert_who_replies(client: &mut Client) {
@@ -2506,7 +2505,7 @@ async fn assert_who_replies(client: &mut Client) {
     );
 }
 
-/// Phase 5 Slice A: friend/ignore mutation against the
+/// Friend/ignore mutation against the
 /// fake social store. The fake load starts with guid 9
 /// ("Offlinefriend") already a friend.
 async fn assert_social_flow(client: &mut Client) {
@@ -2594,7 +2593,7 @@ async fn assert_social_flow(client: &mut Client) {
     );
 }
 
-/// Phase 5 Slice B.2a (chat core): say self-echo with
+/// Chat core: say self-echo with
 /// the learned-language gate, whisper to self with
 /// inform + AFK auto-reply, and the not-found notice.
 async fn assert_chat_flow(client: &mut Client) {
@@ -2697,7 +2696,7 @@ async fn assert_chat_flow(client: &mut Client) {
     );
 }
 
-/// Phase 5 Slice B.2b (channels): built-in zone channel
+/// Channels: built-in zone channel
 /// join/say/list/leave and a custom channel's owner
 /// assignment, exact `SMSG_CHANNEL_NOTIFY` bytes.
 async fn assert_channel_flow(client: &mut Client) {
@@ -2855,9 +2854,9 @@ async fn assert_custom_channel_flow(client: &mut Client) {
     );
 }
 
-/// Phase 5 Slice B.3 (group/party) single-client edges:
+/// Group/party single-client edges:
 /// the self-invite shell tears itself down silently
-/// (C++ `AddInvite` refuses the already-invited leader),
+/// (self-invite is refused: the leader is already invited),
 /// unknown names get `ERR_BAD_PLAYER_NAME_S`, accept /
 /// disband with no group are silent, solo random roll
 /// echoes to self, and party-stats for a non-member
@@ -2890,7 +2889,7 @@ async fn assert_group_flow(client: &mut Client) {
     );
 
     // Self-invite plus accept/disband without a group are
-    // all silent in C++; the next result packet proves no
+    // all silent; the next result packet proves no
     // invite/group state stuck.
     client
         .send_packet(opcode_id::CMSG_GROUP_INVITE, b"Enumtest\0")
@@ -2950,7 +2949,7 @@ fn guild_command_result_body(op: u32, text: &str, code: u32) -> Vec<u8> {
     body
 }
 
-/// Phase 5 Slice B.4 (guild) single-client flow over
+/// Guild single-client flow over
 /// the boot-seeded guild: exact query/roster bytes,
 /// MOTD event, guild-chat self echo, offline invite
 /// result, and the sole-leader leave disbanding.
@@ -3077,7 +3076,7 @@ async fn assert_petition_flow(client: &mut Client) {
     let item = ObjectGuid::new(HighGuid::ITEM, 777);
     let player = ObjectGuid::new(HighGuid::PLAYER, 7);
 
-    // Query: id, owner, name, the fixed C++ tail.
+    // Query: id, owner, name, the fixed tail.
     let mut body = 5u32.to_le_bytes().to_vec();
     body.extend_from_slice(&packed(item));
     client
@@ -3241,7 +3240,7 @@ async fn assert_trade_flow(client: &mut Client) {
 /// Auction gates reachable without a live
 /// auctioneer (the fake world has no creature
 /// spawns): sell and bid fail at the auctioneer
-/// check with the fork's error codes. The full
+/// check with the asserted error codes. The full
 /// exchange is bench-probe covered.
 async fn assert_auction_flow(client: &mut Client) {
     use mangos_protocol::opcode_table::opcode_id;
@@ -3291,7 +3290,7 @@ async fn assert_auction_flow(client: &mut Client) {
 
 /// Dot-command consumption at player security: the
 /// available-commands list, hidden GM commands, and
-/// the double-dot escape (Slice C contract flow).
+/// the double-dot escape.
 async fn assert_command_flow(client: &mut Client) {
     use mangos_protocol::opcode_table::opcode_id;
 
@@ -3377,7 +3376,7 @@ async fn assert_command_flow(client: &mut Client) {
 async fn assert_query_replies(client: &mut Client) {
     use mangos_protocol::opcode_table::opcode_id;
 
-    // Cache queries answer with the C++ not-found marker for a
+    // Cache queries answer with the not-found marker for a
     // template entry absent from the fake stores.
     let missing_creature = 999_999u32;
     let mut creature_query = Vec::new();
@@ -3470,7 +3469,7 @@ async fn auth_then_ping_pong_and_enum() {
     assert_eq!(body.len(), visual + 20 * 5);
 
     // PLAYER_LOGIN runs the async load and answers with the
-    // empty-world packet train in C++ order.
+    // empty-world packet train in send order.
     client
         .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
         .await;
@@ -3528,7 +3527,7 @@ async fn auth_then_ping_pong_and_enum() {
         "patch banner: {body:?}"
     );
 
-    // SendInitialPacketsBeforeAddToMap subset, in C++ order:
+    // SendInitialPacketsBeforeAddToMap subset, in send order:
     // rest start, bindpoint, tutorial flags, initial spells,
     // action buttons twice, factions, time speed.
     for want in [542u16, 341, 253, 298, 297, 297, 290, 66] {
@@ -3543,7 +3542,7 @@ async fn auth_then_ping_pong_and_enum() {
     }
 
     // Ping proves the session exists and the crypt directions agree.
-    // Phase 4: the map also sends init-self/visibility object
+    // The map also sends init-self/visibility object
     // updates after the login train; they must arrive, and the
     // pong still answers after them.
     let mut ping_body = Vec::new();
@@ -3618,7 +3617,7 @@ async fn auth_then_ping_pong_and_enum() {
     );
 }
 
-/// GM tickets (`Handlers/GMTicketHandler.cpp`):
+/// GM tickets:
 /// system status, empty get, create, duplicate
 /// create, get, update, get, delete (plus its
 /// trailing empty get), get, and a survey submit
@@ -3716,8 +3715,7 @@ async fn gm_ticket_crud_and_survey_round_trip() {
     );
 
     // A second create with an open ticket answers
-    // CREATE_ERROR (the fork never sends
-    // ALREADY_EXIST).
+    // CREATE_ERROR (ALREADY_EXIST is never sent).
     client
         .send_packet(opcode_id::CMSG_GMTICKET_CREATE, &create_body(7, "again"))
         .await;
@@ -3873,9 +3871,9 @@ async fn character_create_and_delete_round_trip() {
     let (op, _) = client.read_packet().await.expect("auth ok");
     assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
 
-    // The real client always enums first; the fork's
-    // session character count starts at the realm limit
-    // until the enum lands.
+    // The real client always enums first; the session
+    // character count starts at the realm limit until the
+    // enum lands.
     client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
     let body = client.read_until_opcode(opcode_id::SMSG_CHAR_ENUM).await;
     assert_eq!(body[0], 1, "seeded character enumerated");
@@ -4035,8 +4033,8 @@ async fn flush_packets(client: &mut Client) -> Vec<(u16, Vec<u8>)> {
     // socket -> actor FIFO as the item packets, so
     // its response proves every earlier packet was
     // processed. (CMSG_PING cannot be the barrier:
-    // it is socket-answered, and the fork kicks
-    // overspeed pingers inside a 27s interval.)
+    // it is socket-answered, with a kick for overspeed
+    // pingers inside a 27s interval.)
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     client
         .send_packet(
@@ -4222,7 +4220,7 @@ async fn inventory_slot_ops_round_trip() {
 
     // Proof the sword is equipped again: the head
     // swap errors (a missing source would silently
-    // no-op in the fork instead).
+    // no-op instead).
     client
         .send_packet(opcode_id::CMSG_SWAP_INV_ITEM, &[15, 0])
         .await;
@@ -4383,7 +4381,7 @@ async fn vendor_round_trip() {
 
     // Sell 2 linen from the seed stack (now 4 after
     // the buy merged): moves a clone to buyback, no
-    // sell-error packet (fork sends none on success).
+    // sell-error packet (none sent on success).
     let mut sell = vendor_raw.to_vec();
     sell.extend_from_slice(&linen_guid.to_le_bytes());
     sell.push(2);
@@ -4459,7 +4457,7 @@ async fn vendor_round_trip() {
     );
 }
 
-/// Trainer round trip (Tier 4 step 4e): list states
+/// Trainer round trip: list states
 /// (GREEN learnable, RED level-gated, GRAY known),
 /// wrong-class gossip rejection, level-gated buy
 /// failure, and a successful buy that learns the
@@ -4607,7 +4605,7 @@ async fn trainer_round_trip() {
     assert_eq!(list[row(0) + 4], 2, "90001 GRAY after learn");
 }
 
-/// Taxi round trip (Tier 4 step 4f): learn both
+/// Taxi round trip: learn both
 /// nodes from their flight masters, open the menu,
 /// activate the flight (reply OK, mount spline,
 /// fare charged), and land (mount display clears).
@@ -4756,7 +4754,7 @@ async fn taxi_round_trip() {
     assert!(landed, "flight lands and dismounts");
 }
 
-/// Talent round trip (Tier 4 step 4g): learn rank 1
+/// Talent round trip: learn rank 1
 /// (point spent), locked row-1 talent refused, rank
 /// up replaces rank 1 (removed packet, used = 2),
 /// and a talent wipe fails on insufficient money
@@ -4886,13 +4884,13 @@ async fn malformed_header_closes() {
 }
 
 #[allow(clippy::too_many_lines)]
-/// Tier 4 step 4h: pet stable master round trip.
+/// Pet stable master round trip.
 /// The hunter logs in with a current pet (501) and a
 /// stabled pet (502): the stable list shows both;
 /// buying the second slot charges 50 copper; swap
 /// exchanges the pets; stable stores the new current
 /// pet in the free slot; unstable brings 501 back;
-/// the revive handler stays silent (fork no-op).
+/// the revive handler stays silent (no-op).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stable_round_trip() {
     use mangos_guid::{HighGuid, ObjectGuid};
@@ -5021,7 +5019,7 @@ async fn stable_round_trip() {
     let got = flush_packets(&mut client).await;
     assert_eq!(stable_result(&got), Some(0x09), "unstable success");
 
-    // Revive is the fork's empty handler: no result.
+    // Revive has no handler: no result.
     client
         .send_packet(opcode_id::CMSG_STABLE_REVIVE_PET, &[])
         .await;
@@ -5092,7 +5090,7 @@ fn created_go_guids(bodies: &[(u16, Vec<u8>)]) -> Vec<u64> {
     out
 }
 
-/// Tier 4 B0-5: dynamic gameobjects round trip. The
+/// Dynamic gameobjects round trip. The
 /// static environmental trap beside the login point
 /// casts its damage spell on the player (GO-cast
 /// path); the slot-1 summon creates a hunter trap
@@ -5219,7 +5217,7 @@ async fn summon_object_round_trip() {
     );
 }
 
-/// Escort fixture (Tier 4 B0-6): Daphne Stilwell
+/// Escort fixture: Daphne Stilwell
 /// script NPC (entry 9208, spawn guid 4248) one
 /// yard from the seed player, quest 1651 starting
 /// at her, and a two-point `script_waypoint` path
@@ -5272,7 +5270,7 @@ fn fake_escort_world_stores() -> mangos_map::WorldStores {
     stores.spawns = SpawnData::from_creatures_for_tests(vec![(4248, spawn)]);
     stores.quest_templates = QuestTemplates::from_entries([QuestTemplate {
         entry: 1651,
-        // Method 0 is the fork's auto-complete shape
+        // Method 0 is the auto-complete shape
         // in `can_complete_quest`; real escort
         // quests use the normal method.
         method: 2,
@@ -5309,7 +5307,7 @@ fn fake_escort_world_stores() -> mangos_map::WorldStores {
     stores
 }
 
-/// B0-8: an always-active event's positive spawn
+/// Game events: an always-active event's positive spawn
 /// is visible at login while its negative mirror
 /// never materializes.
 fn fake_event_world_stores() -> mangos_map::WorldStores {
@@ -5399,12 +5397,11 @@ async fn game_event_spawns_round_trip() {
     );
 }
 
-/// Tier 4 B0-6: escort round trip. Accepting quest
-/// 1651 at Daphne starts the escort (`npc_escortAI`):
-/// she spline-moves along the script waypoints,
-/// and once she is more than 100 yards from the
-/// stationary player the fork range check fails
-/// the quest (`SMSG_QUESTUPDATE_FAILED`).
+/// Escort round trip. Accepting quest 1651 at Daphne
+/// starts the escort: she spline-moves along the script
+/// waypoints, and once she is more than 100 yards from
+/// the stationary player the range check fails the quest
+/// (`SMSG_QUESTUPDATE_FAILED`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn escort_round_trip() {
     use mangos_guid::{HighGuid, ObjectGuid};
@@ -5555,10 +5552,9 @@ fn skip_movement_section(body: &[u8], pos: &mut usize) -> bool {
 }
 
 /// Last value of `field` for `guid` across create
-/// and values blocks in update bodies (Tier 4
-/// B0-7). Movement-section skipping mirrors
-/// `BuildMovementUpdate` for a stationary login
-/// player (no spline/transport blocks expected;
+/// and values blocks in update bodies. Movement-section
+/// skipping mirrors the movement update for a stationary
+/// login player (no spline/transport blocks expected;
 /// bails on those).
 fn created_field(bodies: &[(u16, Vec<u8>)], guid: u64, field: u16) -> Option<u32> {
     fn packed_guid(body: &[u8], pos: &mut usize) -> Option<u64> {
@@ -5630,11 +5626,10 @@ fn created_field(bodies: &[(u16, Vec<u8>)], guid: u64, field: u16) -> Option<u32
     found
 }
 
-/// Tier 4 B0-7: `HonorMgr::Update` at login. The
-/// seeded character's CP rows + stored scalars
-/// must land in the honor client fields of the
-/// init-self create block exactly as the fork
-/// computes them (week window starts today-3).
+/// Honor at login. The seeded character's CP rows +
+/// stored scalars must land in the honor client fields
+/// of the init-self create block (week window starts
+/// today-3).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn honor_login_fields_round_trip() {
     use mangos_protocol::opcode_table::opcode_id;
@@ -5704,7 +5699,7 @@ async fn honor_login_fields_round_trip() {
 }
 
 /// Ghost fixture: base stores plus spell 8326
-/// (Ghost) with its fork effect shape (effect 1 =
+/// (Ghost) with its effect shape (effect 1 =
 /// `APPLY_AURA` / `SPELL_AURA_GHOST` 95).
 fn fake_ghost_world_stores() -> mangos_map::WorldStores {
     use mangos_spells::entry::{SpellEffectData, SpellEntry};
@@ -5993,11 +5988,10 @@ async fn login_ghost_client(port: u16) -> (Client, Vec<(u16, Vec<u8>)>) {
 /// 2026-11-12): a character who logged out dead
 /// must re-enter as a ghost the real client can
 /// play — ghost player flag + ghost vis byte from
-/// the restored 8326 holder (`HandleAuraGhost`),
+/// the restored 8326 holder (aura ghost),
 /// `MSG_CORPSE_QUERY` answered with the persisted
-/// corpse (`HandleCorpseQueryOpcode`), and corpse
-/// reclaim resurrecting with both ghost bits
-/// cleared (`HandleReclaimCorpseOpcode`).
+/// corpse (query), and corpse reclaim resurrecting
+/// with both ghost bits cleared (reclaim).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ghost_login_corpse_query_and_reclaim_round_trip() {
     use mangos_protocol::opcode_table::opcode_id;
@@ -6050,8 +6044,8 @@ async fn ghost_login_corpse_query_and_reclaim_round_trip() {
         0
     );
 
-    // The fork handler reads and ignores the packet
-    // guid (`Player::GetCorpse` resolves instead):
+    // The handler reads and ignores the packet guid
+    // (corpse lookup resolves instead):
     // send a bogus corpse guid to lock that in. The
     // seeded resurrectable corpse is guid low 42.
     let bogus_raw =
@@ -6190,7 +6184,7 @@ async fn ghost_spirit_healer_gossip_round_trip() {
     );
 }
 
-/// Loot fixture (Tier 4 B0-10): the GO fixture's
+/// Loot fixture: the GO fixture's
 /// critter 9207 (spawn 4247) with a fixed loot
 /// template — 137 copper + 2x Linen Cloth (2589,
 /// proto from the base fixture) at 100% — and a
@@ -6241,7 +6235,7 @@ fn fake_loot_world_stores() -> mangos_map::WorldStores {
         display_total_probability: 100,
         ..Default::default()
     };
-    // Skinning fixture (Slice 1): a level-14 beast with
+    // Skinning fixture: a level-14 beast with
     // the shared body template plus a skinning template
     // (1x hide 2934 at 100%). Civilian so it never
     // fights back during the scripted kill.
@@ -6256,7 +6250,7 @@ fn fake_loot_world_stores() -> mangos_map::WorldStores {
     skinbeast.gold_min = 137;
     skinbeast.gold_max = 137;
     skinbeast.skinning_loot_id = 9302;
-    // Pickpocket fixture (Slice 2): a level-14 humanoid
+    // Pickpocket fixture: a level-14 humanoid
     // with the shared body template plus a pickpocket
     // template (1x linen 2589 at 100%), and a
     // template-less humanoid fellow. Civilian so neither
@@ -6416,7 +6410,7 @@ fn fake_loot_world_stores() -> mangos_map::WorldStores {
         )],
         true,
     );
-    // Skinning cast (Slice 1): effect 95 on the unit
+    // Skinning cast: effect 95 on the unit
     // target, spell range 100 like the kill spell,
     // always-hit for a deterministic scripted hit
     // (the orange-attempt roll stays live).
@@ -6439,7 +6433,7 @@ fn fake_loot_world_stores() -> mangos_map::WorldStores {
             ..Default::default()
         },
     );
-    // Pickpocket store (Slice 2): linen 2589 (proto from
+    // Pickpocket store: linen 2589 (proto from
     // the base fixture).
     stores.loot.pickpocketing = LootStore::from_fixtures_for_tests(
         vec![(
@@ -6456,7 +6450,7 @@ fn fake_loot_world_stores() -> mangos_map::WorldStores {
         )],
         true,
     );
-    // Pickpocket cast (Slice 2): effect 71 on the unit
+    // Pickpocket cast: effect 71 on the unit
     // target, spell range 100 like the kill spell,
     // always-hit for a deterministic scripted hit (the
     // miss-path stealth break stays uncovered by this
@@ -6650,14 +6644,12 @@ async fn loot_round_trip() {
     assert!(released, "loot release response");
 }
 
-/// Skinning round trip (Slice 1, fork
-/// `Spell.cpp:6069-6094` + `SpellEffects.cpp:5265-5284`
-/// + `Player.cpp:7985-8068`): the level-14 beast
+/// Skinning round trip: the level-14 beast
 /// (entry 9103, spawn 4248) carries body template 9301
 /// and skinning template 9302 (1x hide 2934).
 /// `UNSKINNABLE` on the live, unskinnable critter;
 /// `NOT_LOOTED` while the body is full; the skinning
-/// window (wire byte 2, fork `:8054-8056`) after full
+/// window (wire byte 2) after full
 /// loot + release; skill in [60, 61] (orange band, so
 /// the gain roll always lands when the cast goes
 /// through; the `TRY_AGAIN` roll itself stays live and
@@ -6783,8 +6775,8 @@ async fn skinning_round_trip() {
 
     // One-shot the beast.
     cast_at(&mut client, 9210, beast).await;
-    // Death proof is the body window (mirror the loot
-    // round trip).
+    // Death proof is the body window (mirror the asserted
+    // loot round trip).
     let mut body: Option<Vec<u8>> = None;
     for _ in 0..10 {
         let _ = flush_packets(&mut client).await;
@@ -6966,9 +6958,7 @@ async fn skinning_round_trip() {
     assert_eq!(reopened[13], 0, "no items on re-open");
 }
 
-/// Pickpocket round trip (Slice 2, fork
-/// `Spell.cpp:6188-6198` + `SpellEffects.cpp:2580-2590`
-/// + `Player.cpp:7872-7939`): the level-14 humanoid
+/// Pickpocket round trip: the level-14 humanoid
 /// (entry 9104, spawn 4249) carries pickpocket template
 /// 9303 (1x linen 2589). `NO_POCKETS` on the critter;
 /// the template-less fellow humanoid (9105) still opens
@@ -7087,7 +7077,7 @@ async fn pickpocket_round_trip() {
     expect_cast_fail(&mut client, 9212, critter, 114, "critter pickpocket").await;
 
     // The template-less fellow humanoid still opens a
-    // money-only window (fork accepts humanoids without
+    // money-only window (humanoids accepted without
     // a template id).
     let fellow_view = open_window(&mut client, 9212, fellow).await;
     assert_eq!(fellow_view[8], 2, "fellow wire byte");
@@ -7182,10 +7172,8 @@ async fn pickpocket_round_trip() {
     expect_cast_fail(&mut client, 9212, pick, 101, "corpse pickpocket").await;
 }
 
-/// GO chest loot (`CMSG_GAMEOBJ_USE` 177 +
-/// `Player::SendLoot` GO arm, fork
-/// `Player.cpp:7726-7793` + `DoLootRelease` GO arm,
-/// `LootHandler.cpp:398-523`): the unlocked static
+/// GO chest loot (`CMSG_GAMEOBJ_USE` 177 + send-loot
+/// GO arm): the unlocked static
 /// chest (entry 9300, spawn 4251) opens through
 /// direct use with wire byte 2, fills 1x linen 2589
 /// + 50 copper from the `gameobject` store, takes +
@@ -7426,8 +7414,7 @@ async fn go_chest_loot_round_trip() {
     release_window(&mut client, vein, "vein second release").await;
 }
 
-/// Item container open (`CMSG_OPEN_ITEM` 172,
-/// fork `HandleOpenItemOpcode` + `Player::SendLoot`
+/// Item container open (`CMSG_OPEN_ITEM` 172, send-loot
 /// item arm): the seeded linen stack
 /// (guid 9002, slot 23) carries an item-loot
 /// template (1x sword 25) plus 137 copper. Open,
@@ -7467,9 +7454,9 @@ async fn item_open_round_trip() {
         .clone();
     linen.min_money_loot = 137;
     linen.max_money_loot = 137;
-    // Open-item always uses the item template in the
-    // fork; a nonzero disenchant id must not reroute
-    // generation to the disenchant template.
+    // Open-item always uses the item template; a nonzero
+    // disenchant id must not reroute generation to the
+    // disenchant template.
     linen.disenchant_id = 9999;
     stores.item_prototypes.insert_for_tests(linen);
     let (port, saver) =
@@ -7633,7 +7620,7 @@ async fn item_open_round_trip() {
     assert_eq!(coinage, Some(100_137), "no extra credit");
 
     // Release the emptied container: a fully looted
-    // non-bag is destroyed (fork `DoLootRelease`).
+    // non-bag is destroyed.
     client
         .send_packet(opcode_id::CMSG_LOOT_RELEASE, &container.to_le_bytes())
         .await;
@@ -7703,13 +7690,11 @@ async fn item_open_round_trip() {
 }
 
 /// Wrapped-gift unwrap (`CMSG_OPEN_ITEM` on an
-/// `ITEM_DYNFLAG_WRAPPED` row, fork
-/// `HandleOpenItemOpcode` wrapped arm,
-/// `SpellHandler.cpp:221-246`): 9003 carries a gift
-/// row and restores to its real entry/flags with the
-/// gift row deleted (no loot window opens for an
-/// unwrap); 9004 has no gift row and is destroyed
-/// (fork miss arm). The logout save observes the
+/// `ITEM_DYNFLAG_WRAPPED` row, wrapped-open arm): 9003
+/// carries a gift row and restores to its real
+/// entry/flags with the gift row deleted (no loot window
+/// opens for an unwrap); 9004 has no gift row and is
+/// destroyed (miss arm). The logout save observes the
 /// restored row as `Changed` and the destroyed
 /// wrapper as `Removed` with its saved wrapped bit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -7763,9 +7748,9 @@ async fn gift_unwrap_round_trip() {
     }
     assert!(!windowed, "unwrap opens no loot window");
 
-    // Open the gift-less wrapper (slot 25): the fork
-    // miss arm destroys it, so no window either, and
-    // a re-open reports it missing.
+    // Open the gift-less wrapper (slot 25): the miss
+    // arm destroys it, so no window either, and a re-open
+    // reports it missing.
     client
         .send_packet(opcode_id::CMSG_OPEN_ITEM, &[255, 25])
         .await;
@@ -7794,8 +7779,7 @@ async fn gift_unwrap_round_trip() {
     // restored row (`Changed` with the real
     // entry/flags and a zeroed creator) and the
     // destroyed wrapper (`Removed` with its saved
-    // wrapped bit, so the save deletes the gift row
-    // exactly as forked).
+    // wrapped bit, so the save deletes the gift row).
     client
         .send_packet(opcode_id::CMSG_LOGOUT_REQUEST, &[])
         .await;

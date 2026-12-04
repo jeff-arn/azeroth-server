@@ -1,14 +1,12 @@
-//! Item/loot/vendor/death packet handlers (`ItemHandler.cpp`,
-//! `LootHandler.cpp`, vendor/trainer/taxi/stable arms, death
-//! flow; S-57B). Behavior-neutral S-57B move from `world_actor.rs`:
-//! `impl World` blocks, same owner; dispatch order unchanged.
+//! Item/loot/vendor/death packet handlers: vendor/trainer/taxi/
+//! stable arms plus death flow; `impl World` blocks, same owner;
+//! dispatch order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// Inventory slot packets (`ItemHandler.cpp`
-    /// arms; all work map-local in
+    /// Inventory slot packets (all work map-local in
     /// `mangos_map::inventory`).
     pub(super) fn on_item_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         use mangos_map::inventory::InvPos;
@@ -94,7 +92,7 @@ impl World {
                     self.bad_packet(id, packet.opcode());
                     return;
                 };
-                // data1..3 ignored (fork discards).
+                // data1..3 ignored.
                 if let Some(map) = self.maps.get_mut(&map_key) {
                     map.destroy_item(guid, InvPos::new(bag, slot), count);
                 }
@@ -104,8 +102,8 @@ impl World {
         self.drain_map_events();
     }
 
-    /// Loot packets (`LootHandler.cpp` creature arms;
-    /// all work map-local in `mangos_map::loot`).
+    /// Loot packets (creature arms; all work map-local in
+    /// `mangos_map::loot`).
     pub(super) fn on_loot_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -179,8 +177,7 @@ impl World {
         }
     }
 
-    /// Vendor packets (`NPCHandler.cpp` /
-    /// `ItemHandler.cpp` arms; all work map-local in
+    /// Vendor packets (all work map-local in
     /// `mangos_map::vendor`).
     #[allow(clippy::too_many_lines)]
     pub(super) fn on_vendor_packet(&mut self, id: SessionId, packet: &WorldPacket) {
@@ -318,7 +315,7 @@ impl World {
                 }
             }
             opcode_id::CMSG_STABLE_REVIVE_PET => {
-                // Fork handler is empty (NPCHandler.cpp:768).
+                // No-op handler: empty.
                 if let Some(map) = self.maps.get_mut(&map_key) {
                     map.stable_revive_pet(guid);
                 }
@@ -346,8 +343,7 @@ impl World {
                     self.bad_packet(id, packet.opcode());
                     return;
                 };
-                // `LANG_NPC_TAINER_HELLO` (51), default
-                // locale (fork `GetMangosString`).
+                // Trainer-hello string (51), default locale.
                 let default_title = self
                     .strings
                     .get(51)
@@ -445,12 +441,9 @@ impl World {
         self.drain_map_events();
     }
 
-    /// Death-flow packets: `HandleRepopRequestOpcode`,
-    /// `HandleReclaimCorpseOpcode`,
-    /// `HandleSpiritHealerActivateOpcode` (map-local
-    /// work in `mangos_map::death`; the spirit
-    /// resurrect's cross-map graveyard compare runs
-    /// here like the fork's session handler).
+    /// Death-flow packets: repop request, reclaim corpse, spirit-healer
+    /// activate (map-local work in `mangos_map::death`; the spirit
+    /// resurrect's cross-map graveyard compare runs here).
     pub(super) fn on_death_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -473,9 +466,7 @@ impl World {
                 }
             }
             opcode_id::CMSG_RESURRECT_RESPONSE => {
-                // Full guid + status byte (fork
-                // `HandleResurrectResponseOpcode`); an
-                // empty resurrector guid is the fork's
+                // Full guid + status byte; an empty resurrector guid is the
                 // anticheat case and is dropped here.
                 let mut reader = packet.reader();
                 let (Ok(raw), Ok(status)) = (reader.read_u64_le(), reader.read_u8()) else {

@@ -1,7 +1,6 @@
-//! Tier 3 Slice 2 batch 6 (Stratholme, Blackrock
-//! Depths, Dire Maul, Blackwing Lair, Naxxramas)
+//! (Stratholme, Blackrock Depths, Dire Maul, Blackwing Lair, Naxxramas)
 //! live evidence on the dev bench. Expected values
-//! from independent SQL + fork cpp. Completes the
+//! from independent SQL. Completes the
 //! instance-script corpus.
 
 use std::collections::HashMap;
@@ -319,7 +318,7 @@ fn bench_blackrock_depths_slice() {
     assert_eq!(map.instance_get_data(0), Some(0), "BRD instance created");
     // Thunderbrew: three IN_PROGRESS writes flip the stored value to
     // DONE internally, but the cached save refreshes only when the
-    // *passed* data is DONE (fork quirk, cpp 1014).
+    // *passed* data is DONE (quirk).
     for _ in 0..3 {
         assert!(map.instance_set_data(6, 1)); // TYPE_THUNDERBREW
     }
@@ -331,8 +330,8 @@ fn bench_blackrock_depths_slice() {
         Some("0 3 0 0 0 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0"),
         "20 streamed values, no trailing space"
     );
-    // Theldren invocation: spell 27517 hits go through the fork's
-    // hardcoded CustomSpellCasted call site (SpellEffects.cpp:567).
+    // Theldren invocation: spell 27517 hits go through the
+    // hardcoded CustomSpellCasted call site.
     let mut now = 1000u32;
     relocate(&mut map, player, &respawns, 590.0, -155.0, -52.0);
     tick(&mut map, &mut now, 120);
@@ -370,7 +369,7 @@ fn bench_dire_maul_slice() {
     assert_eq!(map.instance_get_data(12), None, "bounds-guarded GetData");
     // Cho'Rush equipment: first read rolls urand(1,3) and caches.
     let equip = map.dm_chorush_equipment();
-    assert!((1..=3).contains(&equip), "equipment roll in fork range");
+    assert!((1..=3).contains(&equip), "equipment roll in range 1-3");
     assert_eq!(map.dm_chorush_equipment(), equip, "roll cached");
     // Load streams 10 values into slots [1,2,3,4,6,7,8,9,10,11]:
     // the 5th token lands in slot 6, slot 5 is skipped.
@@ -410,7 +409,7 @@ fn bench_dire_maul_slice() {
     );
     // OnPlayerEnter destroys the inner door key while Moldar lives.
     // Live rows live in `deferred` with `saved` as the save
-    // baseline (Tier 4 step 4a split); grant in lockstep.
+    // baseline; grant in lockstep.
     let key_row = InventoryRow {
         item: ItemInstanceRow {
             creator_guid: 0,
@@ -526,7 +525,7 @@ fn bench_naxxramas_slice() {
     assert_eq!(
         map.instance_save().as_deref(),
         Some("0 0 0 0 0 0 0 0 3 0 0 0 0 0 0 "),
-        "fork trailing-space save shape"
+        "trailing-space save shape"
     );
     // Kel'Thuzad SPECIAL starts only with every player within 15yd
     // of the chamber center. The center is set by the unported

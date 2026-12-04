@@ -1,21 +1,11 @@
-//! RA remote console (`vmangos/src/mangosd/remote/RemoteAccess/`).
+//! RA remote console.
 //!
-//! Slice 1 of the admin-surfaces epic (JEF-55): the config gate,
-//! the TCP listener, the line protocol, and fork-exact
+//! The config gate, the TCP listener, the line protocol, and
 //! authentication. Authenticated command dispatch covers the
-//! fork's `ExecuteCommand` shape for the paths that need no
-//! world state (`Unknown`, `UnknownSubcommand`, unavailable,
-//! `help`/`commands`, and the handler-false help/syntax text);
-//! live handler execution over RA (bot families and future
-//! handlers) is the named slice-2 remainder.
-//!
-//! Fork sources: `RASocket.h` / `RASocket.cpp` (state machine,
-//! prompts, framing), `Master.cpp:102-122,223` (gate + bind),
-//! `Chat.cpp` `CliHandler` (RA availability = `AllowConsole` +
-//! level, no RBAC) and `ChatHandler::ExecuteCommand` /
-//! `ParseCommands` (dispatch shape, `+/-` success symbol =
-//! `!HasSentErrorMessage()`), `AccountMgr.cpp`
-//! (`CheckPassword` verifier check, `GetSecurity` max rule).
+//! paths that need no world state (`Unknown`,
+//! `UnknownSubcommand`, unavailable, `help`/`commands`, and the
+//! handler-false help/syntax text); live handler execution over
+//! RA runs elsewhere.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -34,38 +24,34 @@ use crate::commands::{
 use crate::security;
 use mangos_db::world_auth::RaAccountRow;
 
-/// `PROMPT` (`RASocket.cpp:34`): appended after the login line
+/// Login prompt suffix: appended after the login line
 /// and every command reply.
 pub const RA_PROMPT: &str = "mangos>";
-/// Line terminator (`NEWLINE`, `RASocket.cpp:33`).
+/// Line terminator (`\r\n`).
 pub const RA_NEWLINE: &str = "\r\n";
-/// `MAX_INPUT_BUFFER_SIZE_WHILE_UNAUTHENTICATED`
-/// (`RASocket.h:51`): a longer line-free buffer closes the
-/// connection before auth.
+/// Unauthenticated buffer cap: a longer line-free buffer closes
+/// the connection before auth.
 pub const MAX_UNAUTH_BUFFER: usize = 128;
-/// Exact-length line that trips the terminal-limit warning
-/// (`RASocket.cpp:79`).
+/// Exact-length line that trips the terminal-limit warning.
 pub const LINE_WARN_LEN: usize = 4095;
-/// First-packet telnet negotiation lead byte; the fork answers
-/// `{0xFF, 0xF0}` and consumes no line (`RASocket.cpp:103-114`).
+/// First-packet telnet negotiation lead byte; the server answers
+/// `{0xFF, 0xF0}` and consumes no line.
 pub const TELNET_NEGOTIATE: u8 = 0xFF;
 /// Telnet negotiation reply bytes.
 pub const TELNET_NEGOTIATE_REPLY: [u8; 2] = [0xFF, 0xF0];
-/// `LANG_RA_USER` (`Language.h:90`): username prompt entry.
+/// Username prompt entry.
 pub const LANG_RA_USER: i32 = 61;
-/// `LANG_RA_PASS` (`Language.h:91`): password prompt entry.
+/// Password prompt entry.
 pub const LANG_RA_PASS: i32 = 62;
-/// Success reply (`RASocket.cpp:198`).
+/// Success reply.
 pub const LOGGED_IN_REPLY: &str = "+Logged in.\r\n mangos>";
-/// Failure reply, then disconnect (`RASocket.cpp:202`).
+/// Failure reply, then disconnect.
 pub const AUTH_FAILED_REPLY: &str =
     "-Authentication failed. Verify username, password and required accountLevel.\r\n";
-/// Idle reply to an empty authenticated line
-/// (`RASocket.cpp:211-214`).
+/// Idle reply to an empty authenticated line.
 pub const EMPTY_LINE_REPLY: &str = " mangos>";
 
-/// Listener endpoint (`Master.cpp:102-106,223`): bound only
-/// when `enable` (`Ra.Enable`, default false).
+/// Listener endpoint: bound only when enabled.
 #[derive(Clone, Copy, Debug)]
 pub struct RaEndpoint {
     /// `Ra.Enable` (default false).
@@ -76,10 +62,9 @@ pub struct RaEndpoint {
     pub port: u16,
 }
 
-/// Fork-exact line split (`RASocket.cpp:72-84`): the line ends
-/// at the first `\r` or `\n` (`find_first_of`), and the buffer
-/// advances past the terminator *plus one more byte*
-/// (`erase(0, pos + NEWLINE.size())`, size 2).
+/// RA line split: the line ends at the first `\r` or `\n`,
+/// and the buffer advances past the terminator plus one more
+/// byte (size 2).
 #[must_use]
 pub fn split_fork_line(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
     let pos = buffer
@@ -91,23 +76,21 @@ pub fn split_fork_line(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
     Some(line)
 }
 
-/// Outcome of the fork's `HandleInput_GotUsername` chain
-/// (`RASocket.cpp:152-205`).
+/// Outcome of the username-input step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RaAuthDecision {
-    /// All three checks passed; `security` is the effective
+    /// All three checks pass; `security` is the effective
     /// level (promoted to `SEC_CONSOLE` for unrestricted
-    /// administrators, `RASocket.cpp:187-191`).
+    /// administrators).
     Accept { account_id: u32, security: u8 },
     /// Unknown user, wrong password, or below `Ra.MinLevel`.
     Reject,
 }
 
-/// Fork-exact RA auth: unknown user rejects (`GetId == 0`),
-/// then the SRP verifier check (`CheckPassword`, which hashes
-/// `UPPER(username):UPPER(password)`), then the
-/// `Ra.MinLevel` floor (`GetSecurity`), then the unrestricted
-/// administrator promotion to `SEC_CONSOLE`.
+/// RA auth: unknown user rejects, then the SRP verifier check
+/// (which hashes `UPPER(username):UPPER(password)`), then the
+/// `Ra.MinLevel` floor, then the unrestricted administrator
+/// promotion to `SEC_CONSOLE`.
 #[must_use]
 pub fn decide_ra_auth(
     username: &str,
@@ -140,8 +123,7 @@ pub fn decide_ra_auth(
 }
 
 /// Default-locale text for a `mangos_string` entry (the RA
-/// prompts 61/62); missing entries render as the empty string
-/// like the fork's miss path.
+/// prompts 61/62); missing entries render as the empty string.
 #[must_use]
 pub fn ra_prompt_text(strings: &MangosStrings, entry: i32) -> String {
     strings
@@ -149,25 +131,23 @@ pub fn ra_prompt_text(strings: &MangosStrings, entry: i32) -> String {
         .map_or(String::new(), |text| text.text(0).to_owned())
 }
 
-/// RA availability (`CliHandler::isAvailable`,
-/// `Chat.cpp:3374-3381`): console commands only, level floor.
+/// RA availability: console commands only, level floor.
 /// Unlike the session variant this deliberately ignores RBAC
-/// grant/ban masks, exactly like the fork.
+/// grant/ban masks.
 #[must_use]
 pub fn ra_is_available(cmd: &Command, security: u8) -> bool {
     cmd.allow_console && security >= cmd.security
 }
 
-/// `CliHandler::SendSysMessage` (`Chat.cpp:3384-3388`): one
-/// message plus `"\r\n"`. Missing lang entries render as the
-/// empty string (the fork's `GetMangosString` miss path).
+/// Console message send: one message plus `"\r\n"`. Missing
+/// lang entries render as the empty string.
 fn emit_lang(out: &mut String, resolve: &dyn Fn(i32) -> String, entry: i32) {
     out.push_str(&resolve(entry));
     out.push_str(RA_NEWLINE);
 }
 
-/// `PSendSysMessage(LANG_*, arg)`: single `%s` substitution,
-/// like the world actor's `send_sys_lang_arg`.
+/// Single `%s` substitution, like the world actor's
+/// `send_sys_lang_arg`.
 fn emit_lang_arg(out: &mut String, resolve: &dyn Fn(i32) -> String, entry: i32, arg: &str) {
     out.push_str(&resolve(entry).replacen("%s", arg, 1));
     out.push_str(RA_NEWLINE);
@@ -189,26 +169,21 @@ fn emit_help_output(out: &mut String, resolve: &dyn Fn(i32) -> String, lines: &[
 }
 
 /// Authenticated command reply: the rendered output, the
-/// fork's `+/-` success symbol (`!HasSentErrorMessage()`,
-/// `World.cpp:2842-2843`), and the optional GM audit line
-/// (`sLog.Player(..., "Command: %s [Account: %u from %s]")`
-/// for `SecurityLevel > SEC_PLAYER`, `Chat.cpp:1359-1373` —
-/// RA has no player position, so only the account part
-/// applies).
+/// `+/-` success symbol, and the optional GM audit line (for
+/// levels above `SEC_PLAYER` — RA has no player position, so
+/// only the account part applies).
 pub struct RaCommandOutcome {
     pub text: String,
     pub success: bool,
     pub gm_log: Option<String>,
 }
 
-/// `ParseCommands` console path + `ExecuteCommand`
-/// (`Chat.cpp:1341-1420,1495-1535`) for an authenticated RA
-/// line. The `.`/`!` prefix is optional and `..`/`!!` lines
-/// are silently accepted. `help`/`commands` render through
-/// the shared table; every other available command takes the
-/// fork's handler-false path (help text or `LANG_CMD_SYNTAX`
-/// plus the subcommand list) because live handler execution
-/// over RA is the slice-2 remainder.
+/// Console path for an authenticated RA line. The `.`/`!`
+/// prefix is optional and `..`/`!!` lines are silently
+/// accepted. `help`/`commands` render through the shared table;
+/// every other available command takes the handler-false path
+/// (help text or `LANG_CMD_SYNTAX` plus the subcommand list)
+/// because live handler execution over RA runs elsewhere.
 #[must_use]
 pub fn render_ra_command(
     table: &CommandTable,
@@ -286,10 +261,9 @@ pub fn render_ra_command(
     }
 }
 
-/// Known-and-available command (`CHAT_COMMAND_OK` arm,
-/// `Chat.cpp:1346-1418`): `help`/`commands` render through the
-/// shared table; every other command takes the handler-false
-/// path until live RA dispatch lands (slice 2).
+/// Known-and-available command: `help`/`commands` render
+/// through the shared table; every other command takes the
+/// handler-false path until live RA dispatch lands.
 fn render_available_command(
     table: &CommandTable,
     resolve: &dyn Fn(i32) -> String,
@@ -298,9 +272,9 @@ fn render_available_command(
     path: &[usize],
     security: u8,
 ) -> (String, bool) {
-    // `HandleHelpCommand` / `HandleCommandsCommand` render
-    // purely; everything else takes the handler-false path
-    // until live RA dispatch lands (slice 2).
+    // `help` / `commands` render purely; everything else
+    // takes the handler-false path until live RA dispatch
+    // lands.
     let mut reply = String::new();
     if cmd.full_name == "help" {
         if tail.is_empty() {
@@ -346,13 +320,12 @@ fn render_available_command(
 
 /// Blocking account lookup for the password step. Implemented
 /// in `main.rs` over the login DB; driver failures degrade to
-/// `None` (reject), like the fork's null-`QueryResult` path.
+/// `None` (reject).
 pub trait RaAccountLookup: Send + Sync {
     fn lookup(&self, username: &str) -> Option<RaAccountRow>;
 }
 
-/// Connection states (`RASocket::ConnectionState`,
-/// `RASocket.h:40-46`).
+/// Connection states.
 #[derive(Clone, Debug)]
 enum RaPhase {
     Fresh,
@@ -376,9 +349,8 @@ pub struct RaServer {
 }
 
 impl RaServer {
-    /// Lang text at the default locale (`CliHandler` uses the
-    /// default DBC locale index); missing entries render as
-    /// the empty string like the fork's miss path.
+    /// Lang text at the default locale (the default DBC locale
+    /// index); missing entries render as the empty string.
     #[must_use]
     pub fn resolve(&self, entry: i32) -> String {
         self.strings
@@ -387,10 +359,8 @@ impl RaServer {
     }
 }
 
-/// Bind and serve RA (`SetupRemoteAccessServer`,
-/// `Master.cpp:102-122`): a bind failure is logged and the
-/// server continues without RA, exactly like the fork's
-/// null-`raServer` path.
+/// Bind and serve RA: a bind failure is logged and the
+/// server continues without RA.
 pub async fn serve_ra(server: RaServer) {
     let address = (server.endpoint.bind_ip, server.endpoint.port);
     let listener = match TcpListener::bind(address).await {
@@ -427,10 +397,8 @@ pub async fn serve_ra(server: RaServer) {
     }
 }
 
-/// One RA connection (`RASocket::Start` +
-/// `DoRecvIncomingData` + `HandleInput`): welcome,
-/// telnet-probe answer, three-state line machine, fork-exact
-/// splits and caps.
+/// One RA connection: welcome, telnet-probe answer,
+/// three-state line machine, line splits and caps.
 async fn run_ra_connection(mut stream: TcpStream, server: RaServer) {
     let peer = stream
         .peer_addr()
@@ -484,10 +452,8 @@ async fn run_ra_connection(mut stream: TcpStream, server: RaServer) {
     }
 }
 
-/// One complete line through `HandleInput`
-/// (`RASocket.cpp:121-248`): true keeps the connection,
-/// false closes it (quit/logout, write failure, auth
-/// reject).
+/// One complete input line: true keeps the connection,
+/// false closes it (quit/logout, write failure, auth reject).
 async fn handle_ra_line(
     server: &RaServer,
     stream: &mut TcpStream,

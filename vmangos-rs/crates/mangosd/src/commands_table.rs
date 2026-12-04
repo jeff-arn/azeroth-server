@@ -1,7 +1,6 @@
-// Generated from `vmangos/src/game/Chat/Chat.cpp`
-// `getCommandTable` static tables by
-// the Slice C extractor; regenerate
-// rather than hand-editing.
+// Command permission tables: name, required security level,
+// console availability, and handler presence per command.
+// Generated output; regenerate rather than hand-editing.
 
 use super::CommandDef;
 

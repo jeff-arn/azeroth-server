@@ -1,5 +1,4 @@
-//! Read-only world stores shared by every map (the
-//! `ObjectMgr` products), plus the DBC-derived display
+//! Read-only world stores shared by every map, plus the DBC-derived display
 //! tables the aggregates consume through resolvers.
 
 use std::collections::HashMap;
@@ -46,104 +45,86 @@ pub struct WorldStores {
     pub weather_chances: WeatherChanceStore,
     pub waypoints: WaypointStore,
     pub spells: SpellStore,
-    /// `spell_target_position` destinations
-    /// (Tier 1 Slice 5).
+    /// `spell_target_position` destinations.
     pub spell_target_positions: mangos_world_data::spell_target_position::SpellTargetPositions,
     /// `spell_script_target` bounds by spell id
     /// (JEF-25; unit script-AoE filter only).
     pub spell_script_targets: mangos_world_data::spell_script_target::SpellScriptTargets,
-    /// `creature_spells` lists by `spell_list_id`
-    /// (Slice 6 creature casting).
+    /// `creature_spells` lists by `spell_list_id` (creature casting).
     pub creature_spells: CreatureSpellsMap,
-    /// DB script engine stores (Slice 6b).
+    /// DB script engine stores.
     pub scripts: mangos_scripts_engine::ScriptStores,
     /// `GetScaleForDisplayId` results by display id
     /// (missing -> `DEFAULT_OBJECT_SCALE`).
     pub display_scales: HashMap<u32, f32>,
     /// `UpdateModelData` inputs by display id.
     pub model_data: HashMap<u32, ModelData>,
-    /// `SpellShapeshiftForm.dbc` form → `flags1`
-    /// (`sSpellShapeshiftFormStore` subset).
+    /// `SpellShapeshiftForm.dbc` form → `flags1`.
     pub shapeshift_forms: HashMap<u32, u32>,
-    /// Skill DBC tables (`_LoadSkills` validation/fixups).
+    /// Skill DBC tables with load-time validation/fixups.
     pub skills: SkillDbc,
     /// Built-in chat channel table (`ChatChannels.dbc`).
     pub chat_channels: ChatChannelDbc,
-    /// Auction house table (`AuctionHouse.dbc`, Phase 5 B.7).
+    /// Auction house table (`AuctionHouse.dbc`).
     pub auction_houses: mangos_world_data::auction_house::AuctionHouseDbc,
-    /// `map_template` rows (`sMapStorage`, Phase 6 Slice 0).
+    /// `map_template` rows.
     pub maps: mangos_world_data::map_template::MapStore,
-    /// `WorldSafeLocs.dbc` + DB facings (Tier 3 Slice 3).
+    /// `WorldSafeLocs.dbc` + DB facings.
     pub safe_locs: mangos_world_data::battlegrounds::SafeLocStore,
-    /// `battleground_template` rows (Tier 3 Slice 3).
+    /// `battleground_template` rows.
     pub battlegrounds: mangos_world_data::battlegrounds::BattlegroundTemplates,
-    /// `battlemaster_entry` rows (Tier 3 Slice 3).
+    /// `battlemaster_entry` rows.
     pub battlemasters: mangos_world_data::battlegrounds::BattleMasters,
-    /// `*_battleground` spawn event indexes (Tier 3 Slice 3).
+    /// `*_battleground` spawn event indexes.
     pub battle_event_indexes: mangos_world_data::battlegrounds::BattleEventIndexes,
-    /// `game_graveyard_zone` links (Tier 3 Slice 3).
+    /// `game_graveyard_zone` links.
     pub graveyard_links: mangos_world_data::battlegrounds::GraveyardLinks,
-    /// `areatrigger_bg_entrance` rows (Tier 3 Slice 3).
+    /// `areatrigger_bg_entrance` rows.
     pub bg_entrances: mangos_world_data::battlegrounds::BattlegroundEntrances,
-    /// Area triggers + teleports (Phase 6 Slice 0).
+    /// Area triggers + teleports.
     pub area_triggers: mangos_world_data::area_trigger::AreaTriggerStore,
-    /// Quest template subset for load/save parity
-    /// (Phase 6 Slice 1b).
+    /// Quest template subset for load/save parity.
     pub quests: mangos_world_data::quest_template::QuestTemplatesLite,
-    /// Full `quest_template` rows for the questgiver
-    /// runtime (Tier 1 Slice 1a).
+    /// Full `quest_template` rows for the questgiver runtime.
     pub quest_templates: mangos_world_data::quest_template::QuestTemplates,
-    /// Questgiver start/end relations (Tier 1 Slice 1a).
+    /// Questgiver start/end relations.
     pub quest_relations: mangos_world_data::quest_template::QuestRelations,
-    /// Default gossip menus/options/npc texts
-    /// (`LoadGossipMenu` family, Tier 4 gnome probe).
+    /// Default gossip menus/options/npc texts.
     pub gossip: mangos_world_data::gossip_menus::GossipStores,
-    /// `areatrigger_tavern` ids (Phase 6 Slice 1b rest).
+    /// `areatrigger_tavern` ids.
     pub tavern_triggers: std::collections::HashSet<u32>,
-    /// `exploration_basexp` (depth Slice 1b).
+    /// `exploration_basexp`.
     pub exploration_base_xp: mangos_world_data::exploration::ExplorationBaseXp,
-    /// Pet level stats / create spells / name parts
-    /// (Tier 1 Slice 2a).
+    /// Pet level stats / create spells / name parts.
     pub pets: mangos_world_data::pet_data::PetStores,
-    /// `ObjectMgr::m_NextPetNumber` (Tier 1 Slice 2a):
-    /// seeded past `MAX(character_pet.id)` at boot,
+    /// Next pet number, seeded past `MAX(character_pet.id)` at boot and
     /// bumped past any loaded row id.
     pub next_pet_number: std::sync::atomic::AtomicU32,
-    /// `ObjectMgr::GenerateItemGuid` low counter
-    /// (Tier 4 step 4b2): seeded past
-    /// `MAX(item_instance.guid)` at boot; the
-    /// DB-immediate grant path bumps it past any
-    /// guid it allocates (`observe_item_guid`).
+    /// Item-instance guid counter, seeded past `MAX(item_instance.guid)` at
+    /// boot; the DB-immediate grant path bumps it past any guid it allocates
+    /// (`observe_item_instance.guid`).
     pub next_item_guid: std::sync::atomic::AtomicU32,
-    /// Vendor stock lists (Tier 4 step 4c).
+    /// Vendor stock lists.
     pub vendor_items: mangos_world_data::vendor_items::VendorItemStores,
-    /// Durability repair cost tables (Tier 4 step 4c).
+    /// Durability repair cost tables.
     pub durability: mangos_world_data::durability::DurabilityTables,
-    /// `BankBagSlotPrices.dbc` by slot id (Tier 4
-    /// step 4d); index 0 unused.
+    /// `BankBagSlotPrices.dbc` by slot id; index 0 unused.
     pub bank_bag_slot_prices: Vec<u32>,
-    /// `StableSlotPrices.dbc` indexed by slot number
-    /// (fork `sStableSlotPricesStore`; Tier 4 step
-    /// 4h).
+    /// `StableSlotPrices.dbc` indexed by slot number; index 0 unused.
     pub stable_slot_prices: Vec<u32>,
-    /// Trainer spell lists and greetings (Tier 4
-    /// step 4e).
+    /// Trainer spell lists and greetings.
     pub trainer_spells: mangos_world_data::trainer_spells::TrainerStores,
-    /// Taxi flight graph (Tier 4 step 4f).
+    /// Taxi flight graph.
     pub taxi: mangos_world_data::taxi::TaxiStore,
-    /// Escort script waypoints (Tier 4 B0-6).
+    /// Escort script waypoints.
     pub script_waypoints: mangos_world_data::script_waypoints::ScriptWaypointStore,
-    /// Game-event definitions and spawn lists
-    /// (Tier 4 B0-8).
+    /// Game-event definitions and spawn lists.
     pub game_events: mangos_world_data::game_events::GameEvents,
-    /// Loot templates (Tier 4 B0-10).
+    /// Loot templates.
     pub loot: mangos_world_data::loot::LootStores,
-    /// `Lock.dbc` rows (`sLockStore`, chest/mining
-    /// lock gates; DBC-only, no DB/save change).
+    /// `Lock.dbc` rows (chest/mining lock gates; DBC-only, no DB/save change).
     pub locks: mangos_world_data::locks::LockStore,
-    /// `skill_fishing_base_level` rows
-    /// (`ObjectMgr::m_FishingBaseSkillMap`; DB
-    /// read-only, no save change).
+    /// `skill_fishing_base_level` rows (DB read-only, no save change).
     pub fishing_base_skills: mangos_world_data::fishing::FishingBaseSkills,
 }
 
@@ -211,10 +192,8 @@ impl WorldStores {
         }
     }
 
-    /// `ObjectMgr::GeneratePetNumber` (the fork walks
-    /// its pet cache for the next free id from the
-    /// counter; seeded past the DB max here, so a
-    /// plain fetch-add allocates the same ids).
+    /// Allocates the next pet number. The counter is seeded past the DB max at
+    /// boot, so a plain fetch-add hands out fresh ids.
     pub fn generate_pet_number(&self) -> u32 {
         self.next_pet_number
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -233,8 +212,8 @@ impl WorldStores {
             .fetch_max(item_guid + 1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Keep the counter past a loaded row id (fork
-    /// cache coherence on `GeneratePetNumber`).
+    /// Keep the counter past a loaded row id (cache coherence for
+    /// `generate_pet_number`).
     pub fn observe_pet_number(&self, pet_id: u32) {
         self.next_pet_number
             .fetch_max(pet_id + 1, std::sync::atomic::Ordering::Relaxed);

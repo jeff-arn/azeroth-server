@@ -1,18 +1,13 @@
-//! Chat + channel packet handlers (`ChatHandler.cpp`,
-//! `ChannelHandler.cpp`; S-57B). Behavior-neutral S-57B
-//! move from `world_actor.rs`: `impl World` blocks, same
-//! owner; dispatch order unchanged.
+//! Chat + channel packet handlers: `impl World` blocks, same owner;
+//! dispatch order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// Player chat (`HandleMessagechatOpcode`,
-    /// `ChatHandler.cpp:149-724`) for the types routed so
-    /// far; see `chat.rs` for the contract and deviations.
-    /// Guild/battleground types drop here, the same
-    /// observable result as C++ with no battleground.
-    #[allow(clippy::too_many_lines)] // one handler, mirrors HandleMessagechatOpcode
+    /// Player chat for the types routed so far; see `chat.rs` for the
+    /// contract and deviations. Guild/battleground types drop here.
+    #[allow(clippy::too_many_lines)] // one message-chat handler
     pub(super) fn on_message_chat(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let request = match parse_message_chat(&mut reader) {
@@ -29,8 +24,8 @@ impl World {
         if request.lang == language::ADDON && !self.config.addon_channel {
             return;
         }
-        // Addon-language traffic: channels (B.2b), group
-        // types (B.3), and guild types (B.4) carry it.
+        // Addon-language traffic: channels, group types,
+        // and guild types carry it.
         if request.lang == language::ADDON
             && !matches!(
                 request.msg_type,
@@ -61,7 +56,7 @@ impl World {
             lang = language::UNIVERSAL;
         }
         // Two-side group interaction universalizes the
-        // group chat family (`ChatHandler.cpp:204-205`).
+        // group chat family.
         if self.config.allow_two_side_interaction_group
             && matches!(
                 request.msg_type,
@@ -71,9 +66,8 @@ impl World {
         {
             lang = language::UNIVERSAL;
         }
-        // Dot commands are consumed before chat
-        // delivery for the text types `ParseCommands`
-        // covers (`ChatHandler.cpp` per-type parse).
+        // Dot commands are consumed before chat delivery for
+        // the text types with command parsing.
         if matches!(
             request.msg_type,
             chat_msg::CHANNEL
@@ -155,12 +149,9 @@ impl World {
         }
     }
 
-    /// Party/raid chat delivery (`ChatHandler.cpp`
-    /// `CHAT_MSG_PARTY` / `CHAT_MSG_RAID` /
-    /// `CHAT_MSG_RAID_LEADER` / `CHAT_MSG_RAID_WARNING`
-    /// arms): party goes to the sender's subgroup, raid
-    /// types to the whole raid, leader/warning gated on
-    /// leader resp. leader-or-assistant.
+    /// Party/raid chat delivery: party goes to the sender's
+    /// subgroup, raid types to the whole raid, leader/warning
+    /// gated on leader resp. leader-or-assistant.
     fn on_group_chat(
         &mut self,
         sender_guid: ObjectGuid,
@@ -263,9 +254,7 @@ impl World {
         None
     }
 
-    /// Whisper delivery (`ChatHandler.cpp:467-543` +
-    /// `MasterPlayer::Whisper`, `MasterPlayerChat.cpp:41-73`)
-    /// under the fork's default chat configs.
+    /// Whisper delivery under the default chat configs.
     fn on_whisper(
         &mut self,
         id: SessionId,
@@ -393,10 +382,9 @@ impl World {
         );
     }
 
-    /// AFK/DND toggles (`ChatHandler.cpp:683-722`) over
-    /// the single chat-tag state (`MasterPlayerChat.cpp`
-    /// ToggleAFK/ToggleDND), minus the AFK in-combat
-    /// guard. A message updates the stored reply without
+    /// AFK/DND toggles over the single chat-tag state, minus
+    /// the AFK in-combat guard. A message updates the
+    /// stored reply without
     /// untoggling; an empty message toggles.
     fn on_afk_dnd(&mut self, id: SessionId, afk: bool, text: &str) {
         let Some(entry) = self.sessions.get_mut(&id) else {
@@ -416,7 +404,7 @@ impl World {
         }
     }
 
-    /// `channelMgr(team)` (`ChannelMgr.cpp:31-42`).
+    /// The team's channel manager.
     fn channel_mgr(&self, team: mangos_entities::unit::Team) -> Option<&ChannelMgr> {
         use mangos_entities::unit::Team;
         if self.config.allow_two_side_interaction_channel {
@@ -476,7 +464,7 @@ impl World {
         self.channel_actor_by_guid_low(guid_low)
     }
 
-    /// `GetSocial()->HasIgnore(source)` for a recipient.
+    /// Social ignore check for a recipient.
     pub(super) fn player_ignores(&self, who_low: u32, source_low: u32) -> bool {
         let Some(map) = self
             .player_map
@@ -525,8 +513,7 @@ impl World {
         }
     }
 
-    /// `GetChannel(name, player)` not-found behavior:
-    /// `SMSG_CHANNEL_NOTIFY` not-member with the raw name.
+    /// Channel not-found behavior: not-member notify with the raw name.
     fn channel_not_found(&mut self, id: SessionId, name: &str) {
         self.reply_packet(id, not_on_packet(name));
     }
@@ -550,8 +537,8 @@ impl World {
         self.deliver_channel_outs(outs);
     }
 
-    /// Channel opcodes (`ChannelHandler.cpp`): join,
-    /// leave, list, and the moderation family.
+    /// Channel packets: join, leave, list, and the
+    /// moderation family.
     pub(super) fn on_channel_packet(&mut self, id: SessionId, opcode: u16, packet: &WorldPacket) {
         let Some((actor, level, guild_id, team)) = self.channel_actor_for(id) else {
             return;
@@ -695,8 +682,7 @@ impl World {
         self.deliver_channel_outs(outs);
     }
 
-    /// `HandleJoinChannelOpcode` (+ GM opposite-faction
-    /// mirror join).
+    /// Join-channel handler (+ GM opposite-faction mirror join).
     fn on_join_channel(
         &mut self,
         id: SessionId,
@@ -742,7 +728,7 @@ impl World {
         }
     }
 
-    /// `HandleLeaveChannelOpcode` (+ GM mirror leave).
+    /// Leave-channel handler (+ GM mirror leave).
     fn on_leave_channel(
         &mut self,
         id: SessionId,
@@ -781,11 +767,11 @@ impl World {
         }
     }
 
-    /// `CHAT_MSG_CHANNEL` apply arm (`ChatHandler.cpp:328`):
-    /// level restriction, then `Channel::Say`. The
-    /// antispam/trial/cooldown family is unported (see
-    /// `chat.rs`); account max level is approximated by
-    /// the player level for the vanish-level arm.
+    /// Channel-message apply arm: level restriction, then
+    /// channel say. The antispam/trial/cooldown family is not
+    /// handled yet (see `chat.rs`); account max level is
+    /// approximated by the player level for the vanish-level
+    /// arm.
     fn on_channel_say(
         &mut self,
         id: SessionId,

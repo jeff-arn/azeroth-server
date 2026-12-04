@@ -1,15 +1,14 @@
 //! Battleground match state and base lifecycle
-//! (`BattleGround` base class, `BattleGroundDefines.h`;
-//! per-map rules in `BgKind`). Queue/invite/session flow
-//! lives in `mangosd::battleground`; this module owns
-//! everything that happens on the BG map itself.
+//! (per-map rules in `BgKind`). Queue/invite/session
+//! flow lives in the battleground actor; this module
+//! owns everything that happens on the BG map itself.
 //!
-//! Fork threading note: `BattleGround::Update` runs on
-//! the map updater while the queue runs on world
-//! update; Rust keeps both on the actor, with the map
-//! side emitting `MapEvent::Bg*` notices for manager
-//! bookkeeping (free-slot queue, queue scheduling,
-//! player transport, BG deletion).
+//! Threading note: match updates run on the map
+//! updater while the queue runs on world update; both
+//! are kept on the actor, with the map side emitting
+//! `MapEvent::Bg*` notices for manager bookkeeping
+//! (free-slot queue, queue scheduling, player
+//! transport, BG deletion).
 
 use std::collections::HashMap;
 use std::ops::Not;
@@ -27,7 +26,7 @@ use mangos_entities::creature::SpawnRng as _;
 
 use crate::map::{Map, MapEvent};
 
-/// `enum BattleGroundStatus`.
+/// Match status values.
 pub mod bg_status {
     pub const NONE: u32 = 0;
     pub const WAIT_QUEUE: u32 = 1;
@@ -36,26 +35,26 @@ pub mod bg_status {
     pub const WAIT_LEAVE: u32 = 4;
 }
 
-/// `enum BattleGroundWinner`.
+/// Winner values.
 pub mod bg_winner {
     pub const HORDE: u32 = 0;
     pub const ALLIANCE: u32 = 1;
     pub const NONE: u32 = 2;
 }
 
-/// `enum BattleGroundSounds`.
+/// Win/start sounds.
 pub const SOUND_HORDE_WINS: u32 = 8454;
 pub const SOUND_ALLIANCE_WINS: u32 = 8455;
 pub const SOUND_BG_START: u32 = 3439;
 
-/// `enum BattleGroundTimeIntervals` (subset used here).
+/// Auto-remove timeout.
 pub const TIME_TO_AUTOREMOVE_MS: i32 = 120_000;
-/// `enum BattleGroundStartTimeIntervals`.
+/// Start-delay times.
 pub const BG_START_DELAY_2M: i32 = 120_000;
 pub const BG_START_DELAY_1M: i32 = 60_000;
 pub const BG_START_DELAY_30S: i32 = 30_000;
 
-/// `enum ScoreType`.
+/// Score types.
 pub mod score_type {
     pub const KILLING_BLOWS: u32 = 1;
     pub const DEATHS: u32 = 2;
@@ -72,28 +71,28 @@ pub mod score_type {
     pub const SECONDARY_OBJECTIVES: u32 = 15;
 }
 
-/// `BattleGroundPlayer`.
+/// Battleground player.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BgPlayerInfo {
     pub team: Team,
 }
 
-/// `BattleGroundScore` + subclass counters flattened
-/// (fork subclasses add per-BG fields; one flat struct
-/// keeps the same wire/DB surface).
+/// Battleground score + subclass counters flattened
+/// (per-BG fields; one flat struct keeps the same
+/// wire/DB surface).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BgScore {
     pub killing_blows: u32,
     pub deaths: u32,
     pub honorable_kills: u32,
     pub bonus_honor: u32,
-    // WS (`BattleGroundWGScore`).
+    // WS score fields.
     pub flag_captures: u32,
     pub flag_returns: u32,
-    // AB (`BattleGroundABScore`).
+    // AB score fields.
     pub bases_assaulted: u32,
     pub bases_defended: u32,
-    // AV (`BattleGroundAVScore`).
+    // AV score fields.
     pub graveyards_assaulted: u32,
     pub graveyards_defended: u32,
     pub towers_assaulted: u32,
@@ -103,8 +102,8 @@ pub struct BgScore {
     pub secondary_npc: u32,
 }
 
-/// Inputs of `CreateNewBattleGround` for one fresh match
-/// (template fields already resolved by the manager).
+/// Inputs for one fresh match (template fields
+/// already resolved by the manager).
 #[derive(Clone, Debug)]
 pub struct BgInit {
     pub bg_type_id: u32,
@@ -153,7 +152,7 @@ impl BgInit {
     }
 }
 
-/// Per-map rule state (`BattleGroundWS/AB/AV` members).
+/// Per-map rule state.
 #[derive(Clone, Debug, Default)]
 pub enum BgKind {
     #[default]
@@ -163,7 +162,7 @@ pub enum BgKind {
     Av(Box<crate::bg_av::AvState>),
 }
 
-/// The live match (`BattleGround` instance members).
+/// The live match.
 #[derive(Clone, Debug)]
 pub struct BgState {
     pub bg_type_id: u32,
@@ -188,49 +187,48 @@ pub struct BgState {
     pub scores: HashMap<ObjectGuid, BgScore>,
     pub players_count: [u32; 2],
     pub invited: [u32; 2],
-    /// `m_teamScores`.
+    /// Team scores.
     pub team_scores: [i32; 2],
-    /// `m_events` starting-event bitmask.
+    /// Starting-event bitmask.
     pub events: u8,
     pub start_delay_time_ms: i32,
     pub start_delay_times: [i32; 4],
     pub start_message_ids: [i32; 4],
-    /// `m_buffChange`.
+    /// Whether buffs rotate on pickup.
     pub buff_change: bool,
     pub premature_countdown: bool,
     pub premature_countdown_timer_ms: u32,
-    /// Cached `m_finalScore` packet body (empty until end).
+    /// Cached final-score packet body (empty until end).
     pub final_score: Option<WorldPacket>,
-    /// `m_activeEvents` (event1 -> event2); door event
+    /// Active events (event1 -> event2); door event
     /// (254) is seeded at reset.
     pub active_events: HashMap<u8, u8>,
-    /// `m_eventObjects`: (event1,event2) -> spawned
+    /// Event objects: (event1,event2) -> spawned
     /// object/creature guids collected at DB load.
     pub event_objects: HashMap<(u8, u8), BgEventObjects>,
-    /// `m_bgObjects` indexed by per-BG object type slot.
+    /// BG objects indexed by per-BG object type slot.
     pub bg_objects: Vec<ObjectGuid>,
-    /// Dynamic BG object blueprints (`AddObject`
-    /// creates the object off-grid in the fork; Rust
-    /// records entry/position/rotation and
-    /// materializes on `SpawnBGObject`).
+    /// Dynamic BG object blueprints (records
+    /// entry/position/rotation and materializes on
+    /// spawn).
     pub bg_go_blueprints: HashMap<ObjectGuid, (u32, Position, [f32; 4])>,
     /// Spawn modes per DB creature spawn guid-low
-    /// (`SetSpawnEventMode` targets, checked at spawn).
+    /// (checked at spawn).
     pub creature_spawn_modes: HashMap<u32, u8>,
     pub kind: BgKind,
-    /// Map creation wall-clock (fork `Map::GetCreateTime`,
-    /// seconds) for the empty-BG queue nudge.
+    /// Map creation wall-clock (seconds) for the
+    /// empty-BG queue nudge.
     pub create_unix: u64,
 }
 
-/// `EventObjects`.
+/// Event objects.
 #[derive(Clone, Debug, Default)]
 pub struct BgEventObjects {
     pub gameobjects: Vec<ObjectGuid>,
     pub creatures: Vec<ObjectGuid>,
 }
 
-/// `BattleGroundCreatureSpawnMode`.
+/// Creature spawn modes.
 pub mod spawn_mode {
     pub const DESPAWN_FORCED: u8 = 0;
     pub const RESPAWN_STOP: u8 = 1;
@@ -238,9 +236,8 @@ pub mod spawn_mode {
     pub const RESPAWN_FORCED: u8 = 3;
 }
 
-/// Team index (`GetTeamIndexByTeamId`): 0 alliance,
-/// 1 horde; `Team::None` reads horde in the fork helper
-/// (callers guard).
+/// Team index: 0 alliance, 1 horde; `Team::None`
+/// reads horde (callers guard).
 #[must_use]
 pub fn team_index(team: Team) -> usize {
     match team {
@@ -249,7 +246,7 @@ pub fn team_index(team: Team) -> usize {
     }
 }
 
-/// `GetOtherTeam`.
+/// The other team.
 #[must_use]
 pub fn other_team(team: Team) -> Team {
     match team {
@@ -260,8 +257,8 @@ pub fn other_team(team: Team) -> Team {
 }
 
 impl BgState {
-    /// `CreateNewBattleGround` copy + `Reset` +
-    /// `SetStatus(WAIT_JOIN)` + bracket/client id.
+    /// New-match copy + reset + join-wait status +
+    /// bracket/client id.
     #[must_use]
     pub fn new(init: BgInit, create_unix: u64) -> Self {
         let kind = match init.bg_type_id {
@@ -297,8 +294,7 @@ impl BgState {
             events: 0,
             start_delay_time_ms: 0,
             start_delay_times: [BG_START_DELAY_2M, BG_START_DELAY_1M, BG_START_DELAY_30S, 0],
-            // Subclass ctor `m_startMessageIds`
-            // (`BattleGroundDefines.h` BCT_* texts).
+            // Per-kind start message ids.
             start_message_ids: match init.bg_type_id {
                 1 => [0, 10638, 10639, 10640],
                 3 => [0, 10477, 10478, 10479],
@@ -319,12 +315,11 @@ impl BgState {
         state.reset_common();
         state.status = bg_status::WAIT_JOIN;
         // Per-kind constructor message ids / delays are
-        // applied by `Map::bg_setup_construct` (fork
-        // subclass ctors set `m_startMessageIds`).
+        // applied by the setup-construct path.
         state
     }
 
-    /// `BattleGround::Reset` common part.
+    /// Common reset part.
     pub fn reset_common(&mut self) {
         self.winner = bg_winner::NONE;
         self.status = bg_status::WAIT_QUEUE;
@@ -340,32 +335,32 @@ impl BgState {
         self.final_score = None;
     }
 
-    /// `GetMaxPlayers`.
+    /// Max players.
     #[must_use]
     pub fn max_players(&self) -> u32 {
         self.max_players_per_team * 2
     }
 
-    /// `GetMinPlayers`.
+    /// Min players.
     #[must_use]
     pub fn min_players(&self) -> u32 {
         self.min_players_per_team * 2
     }
 
-    /// `HasFreeSlots`.
+    /// Whether free slots exist.
     #[must_use]
     pub fn has_free_slots(&self) -> bool {
         (self.players.len() as u32) < self.max_players()
     }
 
-    /// `GetInvitedCount`.
+    /// Invited count.
     #[must_use]
     pub fn invited_count(&self, team: Team) -> u32 {
         self.invited[team_index(team)]
     }
 
-    /// `GetFreeSlotsForTeam` (the live fork arm: the
-    /// balancing block above it is commented out).
+    /// Free slots for a team (the balancing block
+    /// above it is commented out).
     #[must_use]
     pub fn free_slots_for_team(&self, team: Team) -> u32 {
         if self.status == bg_status::WAIT_JOIN || self.status == bg_status::IN_PROGRESS {
@@ -377,25 +372,25 @@ impl BgState {
         0
     }
 
-    /// `GetPlayersCountByTeam`.
+    /// Player count by team.
     #[must_use]
     pub fn players_count_by_team(&self, team: Team) -> u32 {
         self.players_count[team_index(team)]
     }
 
-    /// `GetPlayerTeam`.
+    /// Player's team.
     #[must_use]
     pub fn player_team(&self, guid: ObjectGuid) -> Team {
         self.players.get(&guid).map_or(Team::None, |p| p.team)
     }
 
-    /// `IsPlayerInBattleGround`.
+    /// Whether a player is in the BG.
     #[must_use]
     pub fn is_player_in(&self, guid: ObjectGuid) -> bool {
         self.players.contains_key(&guid)
     }
 
-    /// `GetTeamStartLoc`.
+    /// Team start location.
     #[must_use]
     pub fn team_start_pos(&self, team: Team) -> Position {
         let loc = &self.team_start[team_index(team)];
@@ -407,14 +402,14 @@ impl BgState {
         }
     }
 
-    /// `GetBonusHonorFromKill`.
+    /// Bonus honor from kills.
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn bonus_honor_from_kill(&self, kills: u32) -> u32 {
         kills * (honor_gain(self.level_max, self.level_max, 1) as u32)
     }
 
-    /// `GetHonorModifier`.
+    /// Honor modifier.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn honor_modifier(&self) -> f32 {
@@ -426,17 +421,16 @@ impl BgState {
         }
     }
 
-    /// `GetBattlemasterEntry`.
+    /// Battlemaster entry.
     #[must_use]
     pub fn battlemaster_entry(&self) -> u32 {
         battlemaster_entry_for(self.bg_type_id)
     }
 
-    /// `GetWinnerText` (note the fork AV arm reads
-    /// A-wins for `WINNER_NONE` too; callers only use
-    /// it when nonzero... fork: `if (int32 winTextId =
-    /// GetWinnerText(winner))` — all arms return a text
-    /// for any input incl. none, kept verbatim).
+    /// Winner text (note the AV arm reads A-wins for
+    /// `WINNER_NONE` too; callers only use it when
+    /// nonzero — all arms return a text for any input
+    /// incl. none, kept as-is).
     #[must_use]
     pub fn winner_text(&self, winner: Team) -> i32 {
         match self.bg_type_id {
@@ -465,7 +459,7 @@ impl BgState {
         }
     }
 
-    /// `GetHeraldEntry`.
+    /// Herald entry.
     #[must_use]
     pub fn herald_entry(&self) -> u32 {
         match self.bg_type_id {
@@ -476,7 +470,7 @@ impl BgState {
     }
 }
 
-/// `BattleGround::GetBattlemasterEntry` by type.
+/// Battlemaster entry by type.
 #[must_use]
 pub fn battlemaster_entry_for(bg_type_id: u32) -> u32 {
     match bg_type_id {
@@ -487,7 +481,7 @@ pub fn battlemaster_entry_for(bg_type_id: u32) -> u32 {
     }
 }
 
-/// `MaNGOS::Honor::GetHonorGain` 3-arg form at patch >= 1.8
+/// Honor gain, 3-arg form at patch >= 1.8
 /// (expFactor 188.3; totalKills 0, groupSize 1).
 #[must_use]
 pub fn honor_gain(killer_level: u32, victim_level: u32, victim_rank: u32) -> f32 {
@@ -504,8 +498,8 @@ pub fn honor_gain(killer_level: u32, victim_level: u32, victim_rank: u32) -> f32
         as f32
 }
 
-/// `HonorMgr::CalculateRank(rankPoints, totalHK).rank`
-/// (totalHK unused by the fork body).
+/// Honor rank from rank points (total kills
+/// unused).
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn calculate_rank(rank_points: f32) -> u8 {
@@ -527,7 +521,7 @@ pub fn calculate_rank(rank_points: f32) -> u8 {
     rank as u8
 }
 
-/// Fields `BuildBattleGroundStatusPacket` reads from a BG.
+/// Fields the status packet reads from a BG.
 #[derive(Clone, Copy, Debug)]
 pub struct BgStatusInfo {
     pub map_id: u32,
@@ -535,8 +529,8 @@ pub struct BgStatusInfo {
     pub client_instance_id: u32,
 }
 
-/// `BattleGroundMgr::BuildBattleGroundStatusPacket`
-/// (post-1.8.4 layout: queue slot first).
+/// Status packet builder (post-1.8.4 layout: queue
+/// slot first).
 #[must_use]
 pub fn build_battleground_status_packet(
     info: Option<BgStatusInfo>,
@@ -552,7 +546,7 @@ pub fn build_battleground_status_packet(
             writer.write_u32_le(0);
         }
         Some(info) if status_id == 0 => {
-            // fork: `statusId == 0 || !bg` short form.
+            // `statusId == 0` || no-BG short form.
             let _ = info;
             writer.write_u32_le(queue_slot);
             writer.write_u32_le(0);
@@ -580,7 +574,7 @@ pub fn build_battleground_status_packet(
     packet
 }
 
-/// `BattleGroundMgr::BuildGroupJoinedBattlegroundPacket`.
+/// Group-joined packet builder.
 #[must_use]
 pub fn build_group_joined_packet(status: i32) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -590,7 +584,7 @@ pub fn build_group_joined_packet(status: i32) -> WorldPacket {
     packet
 }
 
-/// `BattleGroundMgr::BuildPlaySoundPacket`.
+/// Play-sound packet builder.
 #[must_use]
 pub fn build_play_sound_packet(sound_id: u32) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -600,7 +594,7 @@ pub fn build_play_sound_packet(sound_id: u32) -> WorldPacket {
     packet
 }
 
-/// `BattleGroundMgr::BuildUpdateWorldStatePacket`.
+/// Update-world-state packet builder.
 #[must_use]
 pub fn build_update_world_state_packet(field: u32, value: u32) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -611,8 +605,8 @@ pub fn build_update_world_state_packet(field: u32, value: u32) -> WorldPacket {
     packet
 }
 
-/// `SMSG_CLIENT_CONTROL_UPDATE` (`Player::SetClientControl`,
-/// post-1.9.4 layout: packed guid + allowMove).
+/// Client-control update (post-1.9.4 layout: packed
+/// guid + allowMove).
 #[must_use]
 pub fn build_client_control_packet(target: ObjectGuid, allow_move: bool) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -658,8 +652,8 @@ impl Map {
             .map_or(3, |p| p.battleground.queue_index(queue_type))
     }
 
-    /// `SendPacketToTeam` (sender exclusion when
-    /// `self_send` is false).
+    /// Sends a packet to a team (sender exclusion
+    /// when `self_send` is false).
     pub(crate) fn bg_send_to_team(
         &mut self,
         team: Team,
@@ -685,7 +679,7 @@ impl Map {
         }
     }
 
-    /// `SendPacketToAll`.
+    /// Sends a packet to all.
     pub(crate) fn bg_send_to_all(&mut self, packet: &WorldPacket) {
         let targets: Vec<ObjectGuid> = match self.bg.as_ref() {
             Some(bg) => bg.players.keys().copied().collect(),
@@ -699,27 +693,27 @@ impl Map {
         }
     }
 
-    /// `PlaySoundToAll`.
+    /// Plays a sound to all.
     pub(crate) fn bg_play_sound_to_all(&mut self, sound_id: u32) {
         let packet = build_play_sound_packet(sound_id);
         self.bg_send_to_all(&packet);
     }
 
-    /// `PlaySoundToTeam`.
+    /// Plays a sound to a team.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_play_sound_to_team(&mut self, sound_id: u32, team: Team) {
         let packet = build_play_sound_packet(sound_id);
         self.bg_send_to_team(team, &packet, None, true);
     }
 
-    /// `UpdateWorldState`.
+    /// Updates a world state.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_update_world_state(&mut self, field: u32, value: u32) {
         let packet = build_update_world_state_packet(field, value);
         self.bg_send_to_all(&packet);
     }
 
-    /// `UpdateWorldStateForPlayer`.
+    /// Updates a world state for one player.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_update_world_state_for(&mut self, field: u32, value: u32, player: ObjectGuid) {
         self.events.push(MapEvent::Packet {
@@ -728,7 +722,7 @@ impl Map {
         });
     }
 
-    /// `BlockMovement`.
+    /// Blocks movement.
     pub(crate) fn bg_block_movement(&mut self, player: ObjectGuid) {
         self.events.push(MapEvent::Packet {
             to: player,
@@ -736,9 +730,8 @@ impl Map {
         });
     }
 
-    /// `SendMessageToAll` — broadcast-text chat to every
-    /// BG player (`BattleGroundBroadcastBuilder`:
-    /// `GetBroadcastText` + `BuildChatPacket` default arm).
+    /// Sends a message to all — broadcast-text chat to
+    /// every BG player.
     ///
     /// UNMODELED: per-locale text selection (single
     /// locale store server-wide today).
@@ -762,12 +755,11 @@ impl Map {
         self.bg_send_to_all(&packet);
     }
 
-    /// `SendMessage2ToAll` — broadcast text with up to
-    /// two nested broadcast-text substitutions
-    /// (`BattleGround2ChatBuilder` $N placeholders are
-    /// resolved client-side from the arg ids; fork
-    /// substitutes `GetBroadcastText(arg)` server-side
-    /// into `%s` slots — resolved here the same way).
+    /// Sends a two-arg message to all — broadcast text
+    /// with up to two nested broadcast-text
+    /// substitutions ($N placeholders are resolved
+    /// client-side from the arg ids; resolved here the
+    /// same way).
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_send_message2_to_all(
         &mut self,
@@ -819,8 +811,8 @@ impl Map {
         }
     }
 
-    /// `PSendMessageToAll` (`mangos_string` + one %u arg;
-    /// resolved actor-side).
+    /// Sends a lang message to all (`mangos_string` +
+    /// one %u arg; resolved actor-side).
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_psend_lang_to_all(
         &mut self,
@@ -837,9 +829,8 @@ impl Map {
         });
     }
 
-    /// Subclass `Update` + `BattleGround::Update`:
-    /// every fork subclass runs its own logic first
-    /// and calls the base at the end.
+    /// Kind update + base update: every kind runs its
+    /// own logic first and calls the base at the end.
     pub(crate) fn bg_update(&mut self, diff_ms: u32) {
         if self.bg.is_none() {
             return;
@@ -1044,7 +1035,7 @@ impl Map {
         }
     }
 
-    /// `SetupBattleGround` dispatch (false -> `EndNow`).
+    /// Setup dispatch (false -> end now).
     fn bg_setup(&mut self) -> bool {
         match self.bg.as_ref().map(|b| b.bg_type_id) {
             Some(2) => self.ws_setup(),
@@ -1072,7 +1063,7 @@ impl Map {
         }
     }
 
-    /// `StartingEventDespawnDoors` base.
+    /// Door-despawn base.
     fn bg_starting_despawn_doors(&mut self) {
         let active = self
             .bg
@@ -1094,7 +1085,7 @@ impl Map {
         }
     }
 
-    /// `ReturnPlayersToHomeGY`.
+    /// Returns players to the home graveyard.
     fn bg_return_players_to_home_gy(&mut self) {
         let Some(bg) = self.bg.as_ref() else { return };
         let players: Vec<ObjectGuid> = bg.players.keys().copied().collect();
@@ -1116,9 +1107,9 @@ impl Map {
         }
     }
 
-    /// `Player::RepopAtGraveyard` BG arm: teleport the
-    /// (ghost or misplaced living) player to the
-    /// closest graveyard safe loc on this map.
+    /// Graveyard repop BG arm: teleport the (ghost or
+    /// misplaced living) player to the closest
+    /// graveyard safe loc on this map.
     ///
     /// UNMODELED: corpse creation / ghost aura side
     /// effects of the full repop (player death ghost
@@ -1144,8 +1135,8 @@ impl Map {
         }
     }
 
-    /// `BattleGround::GetClosestGraveYard` (base;
-    /// AV overrides in its step).
+    /// Closest graveyard (base; AV overrides in its
+    /// step).
     pub(crate) fn bg_closest_graveyard(&mut self, player: ObjectGuid) -> Option<WorldSafeLoc> {
         if self.bg.as_ref().is_some_and(|b| b.bg_type_id == 1) {
             return self.av_closest_graveyard(player);
@@ -1170,7 +1161,7 @@ impl Map {
             })
     }
 
-    /// `ObjectMgr::GetClosestGraveYardForArea`.
+    /// Closest graveyard for an area.
     pub(crate) fn closest_graveyard_for_area(
         &self,
         area_or_zone: u32,
@@ -1228,13 +1219,13 @@ impl Map {
     }
 }
 
-/// `CHAT_MSG_SYSTEM` (0x01) / `CHAT_MSG_BG_SYSTEM_NEUTRAL` (0x52).
+/// System / BG-neutral chat types.
 pub const CHAT_MSG_SYSTEM: u32 = 0x01;
 pub const CHAT_MSG_BG_SYSTEM_NEUTRAL: u8 = 0x52;
-/// `LANG_BATTLEGROUND_PREMATURE_FINISH_WARNING` (750/751).
+/// Premature-finish warning lang ids (750/751).
 const LANG_BG_PREMATURE_MIN: i32 = 750;
 const LANG_BG_PREMATURE_SECS: i32 = 751;
-/// `BG_EVENT_DOOR` / starting-event bits.
+/// Door event / starting-event bits.
 pub const BG_EVENT_DOOR: u8 = 254;
 const BG_STARTING_EVENT_1: u8 = 0x01;
 const BG_STARTING_EVENT_2: u8 = 0x02;
@@ -1242,8 +1233,8 @@ pub(crate) const BG_STARTING_EVENT_3: u8 = 0x04;
 const BG_STARTING_EVENT_4: u8 = 0x08;
 const BG_DOORS_DESPAWNED: u8 = 0x10;
 
-/// `ChatHandler::BuildChatPacket` default arm for the
-/// BG system types (sender guid once, `LANG_UNIVERSAL`).
+/// Chat packet default arm for the BG system types
+/// (sender guid once, `LANG_UNIVERSAL`).
 #[must_use]
 pub fn build_bg_chat_packet(msg_type: u8, text: &str, source: Option<ObjectGuid>) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -1281,24 +1272,23 @@ pub fn build_bg_player_left_packet(player: ObjectGuid) -> WorldPacket {
 const POWER_MANA: usize = 0;
 const POWER_RAGE: usize = 1;
 const POWER_ENERGY: usize = 3;
-/// `UNIT_FLAG_SKINNABLE` (0x04000000).
+/// Skinnable flag (0x04000000).
 const UNIT_FLAG_SKINNABLE: u32 = 0x0400_0000;
 /// Spirit of Redemption aura spell.
 const SPELL_SPIRIT_OF_REDEMPTION: u32 = 27827;
-/// `SPELL_AURA_SPIRIT_OF_REDEMPTION` aura type (79)? —
-/// fork checks are by aura *type*; `HasAura(27827)` is
-/// by spell. Both sites here mirror their fork forms.
+/// Spirit-of-redemption aura type (79)? — one site
+/// checks by aura type, the other by spell id.
 const AURA_TYPE_SPIRIT_OF_REDEMPTION: u32 = 79;
 
 impl Map {
-    /// `CreateNewBattleGround` + `StartBattleGround`
-    /// map side: attach a fresh match to this map.
-    /// The actor registers the manager handle and the
-    /// free-slot notice is emitted here.
+    /// New-match + start map side: attach a fresh
+    /// match to this map. The actor registers the
+    /// manager handle and the free-slot notice is
+    /// emitted here.
     pub fn init_battleground(&mut self, init: BgInit) {
         let mut state = BgState::new(init, self.now_unix);
-        // `StartBattleGround`: start time reset (ctor
-        // already 0) + free-slot queue add.
+        // Start: start time reset (already 0) +
+        // free-slot queue add.
         state.start_time_ms = 0;
         self.bg = Some(Box::new(state));
         self.bg_kind_construct();
@@ -1315,7 +1305,7 @@ impl Map {
         }
     }
 
-    /// `IncreaseInvitedCount` (manager-driven).
+    /// Increases the invited count (manager-driven).
     pub fn bg_increase_invited(&mut self, team: Team) {
         if let Some(bg) = self.bg.as_mut()
             && matches!(team, Team::Alliance | Team::Horde)
@@ -1324,9 +1314,8 @@ impl Map {
         }
     }
 
-    /// `DecreaseInvitedCount` (fork asserts > 0; Rust
-    /// saturates to keep a bad counter from panicking
-    /// the map thread).
+    /// Decreases the invited count (saturates to keep
+    /// a bad counter from panicking the map thread).
     pub fn bg_decrease_invited(&mut self, team: Team) {
         if let Some(bg) = self.bg.as_mut()
             && matches!(team, Team::Alliance | Team::Horde)
@@ -1356,12 +1345,11 @@ impl Map {
         })
     }
 
-    /// `Player::ResurrectPlayer(pct, false)` subset +
-    /// `SpawnCorpseBones` (UNMODELED: corpse/bones
-    /// objects and ghost-form removal — the player
-    /// ghost flow is a recorded pre-existing gap;
-    /// interrupt/visibility tails ride the normal
-    /// value-update pass).
+    /// Resurrect subset + spawn-corpse-bones
+    /// (UNMODELED: corpse/bones objects and ghost-form
+    /// removal — the player ghost flow is a recorded
+    /// pre-existing gap; interrupt/visibility tails
+    /// ride the normal value-update pass).
     #[allow(clippy::cast_precision_loss)]
     pub fn bg_resurrect_player(&mut self, guid: ObjectGuid, restore_percent: f32) {
         let Some(p) = self.player_mut(guid) else {
@@ -1384,16 +1372,15 @@ impl Map {
         }
     }
 
-    /// `BattleGround::AddPlayer` base (called from the
-    /// worldport-ack completion, fork
-    /// `HandleMoveWorldportAckOpcode`).
+    /// Add-player base (called from the worldport-ack
+    /// completion).
     pub fn bg_add_player(&mut self, guid: ObjectGuid) {
         if self.bg.is_none() {
             return;
         }
-        // Subclass `AddPlayer` pre-arm (score creation
-        // + per-kind joins) runs before the base body
-        // in the fork subclasses that have one.
+        // Per-kind add-player pre-arm (score creation
+        // + joins) runs before the base body in the
+        // kinds that have one.
         match self.bg.as_ref().map(|b| b.bg_type_id) {
             Some(2) => self.ws_add_player_pre(guid),
             Some(3) => self.ab_add_player_pre(guid),
@@ -1415,7 +1402,7 @@ impl Map {
             .push(MapEvent::BgRaidJoin { player: guid, team });
     }
 
-    /// `PlayerAddedToBGCheckIfBGIsRunning`.
+    /// Adds a player arriving while the BG runs.
     fn bg_player_added_check_running(&mut self, guid: ObjectGuid) {
         let Some(bg) = self.bg.as_ref() else { return };
         if bg.status != bg_status::WAIT_LEAVE {
@@ -1433,7 +1420,7 @@ impl Map {
         self.events.push(MapEvent::Packet { to: guid, packet });
     }
 
-    /// `BuildPvpLogDataPacket`.
+    /// PvP-log-data packet builder.
     #[must_use]
     pub fn bg_build_pvp_log_data(&self) -> WorldPacket {
         let mut writer = PacketWriter::new();
@@ -1450,7 +1437,7 @@ impl Map {
         } else {
             writer.write_u8(0);
         }
-        // Fork iterates the score std::map (guid-ordered);
+        // Iterates the score map (guid-ordered);
         // cap 80 (client hard limit).
         let mut rows: Vec<(ObjectGuid, BgScore)> =
             bg.scores.iter().map(|(g, s)| (*g, *s)).collect();
@@ -1498,7 +1485,7 @@ impl Map {
         packet
     }
 
-    /// `UpdatePlayerScore` base + per-kind extra types.
+    /// Score-update base + per-kind extra types.
     pub fn bg_update_player_score(&mut self, source: ObjectGuid, score_type: u32, value: u32) {
         if self
             .bg
@@ -1507,8 +1494,8 @@ impl Map {
         {
             return;
         }
-        // Per-kind types first (fork subclass switch
-        // falls through to base for the shared types).
+        // Per-kind types first (kind switch falls
+        // through to base for the shared types).
         let handled = match self.bg.as_ref().map(|b| b.bg_type_id) {
             Some(2) => self.ws_update_score(source, score_type, value),
             Some(3) => self.ab_update_score(source, score_type, value),
@@ -1542,14 +1529,13 @@ impl Map {
         }
     }
 
-    /// `HonorMgr::Add(cp, BONUS)` (full form since
-    /// B0-7: CP row + PVP credit with empty victim
-    /// + field refresh, as the fork `Add` tail).
+    /// Honor add, bonus form (CP row + PVP credit
+    /// with empty victim + field refresh).
     pub(crate) fn bg_honor_add(&mut self, player: ObjectGuid, cp: f32) -> bool {
         self.honor_add_player(player, cp, mangos_entities::honor::HONOR_TYPE_BONUS, None)
     }
 
-    /// `RewardHonorToTeam`.
+    /// Rewards honor to a team.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_reward_honor_to_team(&mut self, honor: u32, team: Team) {
         let targets: Vec<ObjectGuid> = self
@@ -1568,10 +1554,10 @@ impl Map {
         }
     }
 
-    /// `RewardReputationToTeam` (row-delta subset —
-    /// fork `ModifyFactionReputation` also refreshes
-    /// client fields/packets; no runtime reputation
-    /// manager exists yet, same as quest rewards).
+    /// Rewards reputation to a team (row-delta
+    /// subset — client field/packet refresh rides the
+    /// quest-reward path; no runtime reputation
+    /// manager exists yet).
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_reward_reputation_to_team(
         &mut self,
@@ -1597,7 +1583,7 @@ impl Map {
         }
     }
 
-    /// `CastSpellOnTeam`.
+    /// Casts a spell on a team.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_cast_spell_on_team(&mut self, spell_id: u32, team: Team) {
         let targets: Vec<ObjectGuid> = self
@@ -1616,11 +1602,10 @@ impl Map {
         }
     }
 
-    /// `RewardSpellCast` (triggered self-cast; bots are
-    /// excluded by `RewardMark`'s `IsBot` gate — Rust
-    /// bot players ride real sessions on this fork, so
-    /// the gate has no distinct runtime population:
-    /// recorded).
+    /// Reward spell cast (triggered self-cast; bots
+    /// are excluded by the reward-mark bot gate — bot
+    /// players ride real sessions here, so the gate
+    /// has no distinct runtime population: recorded).
     pub fn bg_reward_spell_cast(&mut self, player: ObjectGuid, spell_id: u32) {
         if spell_id == 0 || self.stores.spells.get(spell_id).is_none() {
             return;
@@ -1641,7 +1626,7 @@ impl Map {
         );
     }
 
-    /// `RewardMark`.
+    /// Reward mark.
     pub(crate) fn bg_reward_mark(&mut self, player: ObjectGuid, winner: bool) {
         let Some(bg) = self.bg.as_ref() else { return };
         let team = self.player(player).map_or(Team::None, |p| p.team);
@@ -1654,14 +1639,13 @@ impl Map {
         self.bg_reward_spell_cast(player, spell);
     }
 
-    /// `RewardItem` subset: inventory grant via the
-    /// actor item path. Fork-dead code (step-6
-    /// census: zero `RewardItem` callers fork-wide;
-    /// its `SendRewardMarkByMail` overflow is
-    /// likewise unreachable — BG marks arrive via
-    /// the win/lose spells' `CREATE_ITEM` effects
-    /// 24950-24955 → `DoCreateItem`, whose overflow
-    /// drops). Kept as the kind-step grant seam.
+    /// Reward-item subset: inventory grant via the
+    /// actor item path. Dead code (zero callers; its
+    /// reward-mark-by-mail overflow is likewise
+    /// unreachable — BG marks arrive via the win/lose
+    /// spells' create-item effects 24950-24955 →
+    /// `DoCreateItem`, whose overflow drops). Kept as
+    /// the kind-step grant seam.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_reward_item(&mut self, player: ObjectGuid, item_id: u32, count: u32) {
         if count == 0 || self.stores.items.get(item_id).is_none() {
@@ -1674,7 +1658,7 @@ impl Map {
         });
     }
 
-    /// `EndNow`.
+    /// Ends now.
     pub(crate) fn bg_end_now(&mut self) {
         self.events
             .push(MapEvent::BgFreeSlotQueue { present: false });
@@ -1688,7 +1672,7 @@ impl Map {
         }
     }
 
-    /// `EndBattleGround`.
+    /// Ends the battleground.
     ///
     /// # Panics
     ///
@@ -1696,8 +1680,8 @@ impl Map {
     /// packet vanished mid-call (unreachable: both
     /// reads happen on the same map tick).
     pub fn bg_end_battleground(&mut self, winner: Team) {
-        // Fork subclass override reward stage runs
-        // before the base ending.
+        // Kind override reward stage runs before the
+        // base ending.
         match self.bg.as_ref().map(|b| b.bg_type_id) {
             Some(1) => self.av_end_battleground_rewards(winner),
             Some(2) => self.ws_end_battleground_rewards(winner),
@@ -1757,7 +1741,7 @@ impl Map {
             if alive.not() {
                 self.bg_resurrect_player(guid, 1.0);
             } else {
-                // `CombatStop` + hostile-ref cleanup:
+                // Combat stop + hostile-ref cleanup:
                 // attack_stop covers the swing side;
                 // UNMODELED: threat-table purge.
                 self.attack_stop(guid);
@@ -1767,7 +1751,7 @@ impl Map {
             } else if start_time > 10 * 60 * 1000 {
                 self.bg_reward_mark(guid, false);
             }
-            // `CombatStopWithPets(true)`: pet attack stop
+            // Combat stop with pets: pet attack stop
             // rides the pet unsummon on transport;
             // UNMODELED here.
             self.bg_block_movement(guid);
@@ -1783,9 +1767,8 @@ impl Map {
                 start_time,
             );
             self.events.push(MapEvent::Packet { to: guid, packet });
-            // UNMODELED: `logs_battleground` insert
-            // (`LogsDB.Battlegrounds` = 0 on the bench
-            // conf; fork gate).
+            // UNMODELED: battleground-log insert (logging
+            // DB is 0 on the bench conf).
         }
         let win_text = self.bg.as_ref().map_or(0, |b| b.winner_text(winner));
         if win_text != 0 {
@@ -1803,8 +1786,8 @@ impl Map {
         }
     }
 
-    /// `RemovePlayerAtLeave` map-side bookkeeping; the
-    /// transport itself is emitted for the actor.
+    /// Remove-player-at-leave map-side bookkeeping;
+    /// the transport itself is emitted for the actor.
     pub fn bg_remove_player_at_leave(
         &mut self,
         guid: ObjectGuid,
@@ -1828,7 +1811,7 @@ impl Map {
         if self.player(guid).is_some() && !alive {
             self.bg_resurrect_player(guid, 1.0);
         }
-        // BG subclass `RemovePlayer` hook.
+        // Per-kind remove-player hook.
         match self.bg.as_ref().map(|b| b.bg_type_id) {
             Some(2) => self.ws_remove_player(guid),
             Some(3) => self.ab_remove_player(guid),
@@ -1879,8 +1862,8 @@ impl Map {
         }
     }
 
-    /// `HandleKillPlayer` base (AV wraps with its
-    /// reinforcement decrement in its step).
+    /// Kill-player base (AV wraps with its
+    /// reinforcement decrement).
     pub(crate) fn bg_handle_kill_player(&mut self, victim: ObjectGuid, killer: Option<ObjectGuid>) {
         if self.bg.is_none() {
             return;
@@ -1944,7 +1927,7 @@ impl Map {
         }
     }
 
-    /// `HandleKillUnit` dispatch (creature victims).
+    /// Kill-unit dispatch (creature victims).
     pub(crate) fn bg_handle_kill_unit(&mut self, victim: ObjectGuid, killer: Option<ObjectGuid>) {
         match self.bg.as_ref().map(|b| b.bg_type_id) {
             Some(1) => self.av_on_kill_unit(victim, killer),
@@ -1954,9 +1937,9 @@ impl Map {
         }
     }
 
-    /// `HandleAreaTrigger` dispatch; true suppresses
-    /// the generic areatrigger handling (fork: the
-    /// session checks the BG first).
+    /// Area-trigger dispatch; true suppresses the
+    /// generic areatrigger handling (the session
+    /// checks the BG first).
     pub fn bg_handle_area_trigger(&mut self, player: ObjectGuid, trigger_id: u32) -> bool {
         match self.bg.as_ref().map(|b| b.bg_type_id) {
             Some(2) => self.ws_handle_area_trigger(player, trigger_id),
@@ -1966,7 +1949,7 @@ impl Map {
         }
     }
 
-    /// `EventPlayerClickedOnFlag` dispatch (GO use path).
+    /// Flag-click dispatch (GO use path).
     pub(crate) fn bg_event_clicked_on_flag(&mut self, player: ObjectGuid, go: ObjectGuid) {
         match self.bg.as_ref().map(|b| b.bg_type_id) {
             Some(2) => self.ws_event_clicked_on_flag(player, go),
@@ -1976,8 +1959,8 @@ impl Map {
         }
     }
 
-    /// `EventPlayerDroppedFlag` dispatch (flag aura
-    /// removal / death paths call this in kind steps).
+    /// Flag-drop dispatch (flag aura removal / death
+    /// paths call this in kind steps).
     #[allow(dead_code)] // consumed by the kind steps
     pub fn bg_event_dropped_flag(&mut self, player: ObjectGuid) {
         if self.bg.as_ref().is_some_and(|b| b.bg_type_id == 2) {
@@ -1985,7 +1968,7 @@ impl Map {
         }
     }
 
-    /// `OnObjectDBLoad(Creature*)` — register the spawn
+    /// Creature DB-load hook — register the spawn
     /// against its BG events and despawn it when any
     /// event is inactive.
     pub(crate) fn bg_on_creature_db_load(&mut self, guid: ObjectGuid) {
@@ -2013,7 +1996,7 @@ impl Map {
         }
     }
 
-    /// `OnObjectDBLoad(GameObject*)`.
+    /// Gameobject DB-load hook.
     pub(crate) fn bg_on_gameobject_db_load(&mut self, guid: ObjectGuid) {
         if self.bg.is_none() {
             return;
@@ -2046,7 +2029,7 @@ impl Map {
         }
     }
 
-    /// `IsActiveEvent`.
+    /// Whether an event is active.
     pub(crate) fn bg_is_active_event(&self, event1: u8, event2: u8) -> bool {
         self.bg
             .as_ref()
@@ -2054,7 +2037,7 @@ impl Map {
             == Some(event2)
     }
 
-    /// `ActivateEventWithoutSpawn`.
+    /// Activates an event without spawning.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_activate_event(&mut self, event1: u8, event2: u8) {
         if let Some(bg) = self.bg.as_mut() {
@@ -2062,7 +2045,7 @@ impl Map {
         }
     }
 
-    /// `GetSingleCreatureGuid`.
+    /// Single creature guid.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_single_creature(&self, event1: u8, event2: u8) -> Option<ObjectGuid> {
         self.bg
@@ -2071,7 +2054,7 @@ impl Map {
             .and_then(|o| o.creatures.first().copied())
     }
 
-    /// `GetSingleGameObjectGuid`.
+    /// Single gameobject guid.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_single_gameobject(&self, event1: u8, event2: u8) -> Option<ObjectGuid> {
         self.bg
@@ -2080,7 +2063,7 @@ impl Map {
             .and_then(|o| o.gameobjects.first().copied())
     }
 
-    /// `SpawnEvent`.
+    /// Spawns an event.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_spawn_event(
         &mut self,
@@ -2098,8 +2081,8 @@ impl Map {
             .as_ref()
             .and_then(|bg| bg.active_events.get(&event1).copied())
             .unwrap_or(0);
-        // fork indexes `m_activeEvents[event1]` (0 when
-        // absent) for these compares.
+        // Active events read as 0 when absent for
+        // these compares.
         if (spawn && current == event2) || (!spawn && current != event2) {
             return;
         }
@@ -2151,7 +2134,7 @@ impl Map {
         self.bg_on_event_state_changed(event1, event2, spawn);
     }
 
-    /// `SetSpawnEventMode`.
+    /// Sets the spawn event mode.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_set_spawn_event_mode(&mut self, event1: u8, event2: u8, mode: u8) {
         if event2 == BG_EVENT_NONE_VAL {
@@ -2183,19 +2166,19 @@ impl Map {
         }
     }
 
-    /// `OnEventStateChanged` dispatch.
+    /// Event-state-changed dispatch.
     fn bg_on_event_state_changed(&mut self, event1: u8, event2: u8, activated: bool) {
         if self.bg.as_ref().map(|b| b.bg_type_id) == Some(1) {
             self.av_on_event_state_changed(event1, event2, activated);
         }
     }
 
-    /// `SpawnBGCreature`.
+    /// Spawns a BG creature.
     pub(crate) fn bg_spawn_creature(&mut self, guid: ObjectGuid, mode: u8) {
-        // Fork returns when the creature object is not
-        // on the map (corpse-removed spawns still have
-        // objects in C++; in Rust a removed creature is
-        // re-materialized by the respawn pass, so a
+        // Returns when the creature object is not on
+        // the map (corpse-removed spawns still have
+        // objects elsewhere; here a removed creature
+        // is re-materialized by the respawn pass, so a
         // missing object with a pending respawn gets
         // its due time adjusted instead).
         match mode {
@@ -2242,16 +2225,15 @@ impl Map {
         }
     }
 
-    /// `SpawnBGObject` (`BattleGround.cpp:1520`;
-    /// `respawn_time` is the fork's raw seconds value
-    /// despite the constant's name).
+    /// Spawns a BG object (`respawn_time` is the raw
+    /// seconds value despite the constant's name).
     ///
-    /// Rust representation: object materialized =
-    /// in-world; `SetRespawnTime` drives hide/show
-    /// through the fork `isSpawned` formula and the
-    /// tick expiry arm, `RESPAWN_NEVER` removes the
-    /// object (fork keeps a deactivated object for
-    /// dynamic entries; wire-equivalent).
+    /// Representation: object materialized = in-world;
+    /// set-respawn-time drives hide/show through the
+    /// is-spawned formula and the tick expiry arm,
+    /// `RESPAWN_NEVER` removes the object (a
+    /// deactivated object is kept for dynamic entries;
+    /// wire-equivalent).
     pub(crate) fn bg_spawn_object(&mut self, guid: ObjectGuid, respawn_time: u32) {
         use mangos_protocol::update_field_table::offsets;
         if respawn_time == RESPAWN_NEVER_MS {
@@ -2277,14 +2259,14 @@ impl Map {
                 }
             }
         }
-        // GO_JUST_DEACTIVATED -> GO_READY reset, state
-        // (flagstand excepted at 5875), respawn timer.
+        // Just-deactivated -> ready reset, state
+        // (flagstand excepted), respawn timer.
         if let Some(r) = self.go_runtime.get_mut(&guid) {
             r.just_deactivated = false;
         }
         let now = self.now_unix;
         if let Some(go) = self.gameobjects.get_mut(&guid) {
-            // `GAMEOBJECT_TYPE_FLAGSTAND` = 24.
+            // Flagstand type = 24.
             if go.info.go_type != 24 {
                 go.world
                     .object
@@ -2298,13 +2280,11 @@ impl Map {
         }
     }
 
-    /// `AddObject` (`BattleGround.cpp:1271`) —
-    /// dynamic GO creation by entry at a fixed
-    /// position, stored at `m_bgObjects[type]`. The
-    /// fork creates the object off-grid (`AddToWorld`
-    /// only); Rust validates creation, records a
-    /// blueprint under the created guid, and despawns
-    /// the probe object the same tick.
+    /// Adds an object — dynamic GO creation by entry
+    /// at a fixed position, stored at the object-type
+    /// slot. Creation validates, records a blueprint
+    /// under the created guid, and despawns the probe
+    /// object the same tick.
     pub(crate) fn bg_add_object(
         &mut self,
         slot: usize,
@@ -2327,7 +2307,7 @@ impl Map {
         true
     }
 
-    /// `DoorOpen` / `DoorClose` (GO state toggle).
+    /// Door open / close (GO state toggle).
     pub(crate) fn bg_door_open(&mut self, guid: ObjectGuid) {
         self.bg_set_door_state(guid, true);
     }
@@ -2338,11 +2318,10 @@ impl Map {
     }
 
     fn bg_set_door_state(&mut self, guid: ObjectGuid, open: bool) {
-        // `UseDoorOrButton(RESPAWN_NEVER)` toggles
-        // `GO_STATE_ACTIVE`(0, open)/`GO_STATE_READY`(1,
-        // closed). UNMODELED: loot-state precondition of
-        // `DoorClose` (GO_ACTIVATED) — no GO loot-state
-        // runtime yet.
+        // Door/button use toggles active (0, open) /
+        // ready (1, closed). UNMODELED: loot-state
+        // precondition of door-close (activated) — no
+        // GO loot-state runtime yet.
         use mangos_protocol::update_field_table::offsets;
         let want = u32::from(!open);
         if self.object_get_field(guid, offsets::GAMEOBJECT_STATE) != want {
@@ -2350,7 +2329,7 @@ impl Map {
         }
     }
 
-    /// `OpenDoorEvent`.
+    /// Opens a door event.
     #[allow(dead_code)] // consumed by the kind steps
     pub(crate) fn bg_open_door_event(&mut self, event1: u8, event2: u8) {
         if !is_door(event1, event2) || !self.bg_is_active_event(event1, event2) {
@@ -2367,10 +2346,10 @@ impl Map {
         }
     }
 
-    /// `HandleTriggerBuff` (`BattleGround.cpp:1696`):
-    /// trap GO buff pickup (speed/regen/berserk);
-    /// with buff-change enabled a random next buff
-    /// respawns at the slot after `BUFF_RESPAWN_TIME`.
+    /// Trigger-buff handler: trap GO buff pickup
+    /// (speed/regen/berserk); with buff-change enabled
+    /// a random next buff respawns at the slot after
+    /// the buff respawn time.
     pub(crate) fn bg_handle_trigger_buff(&mut self, go_guid: ObjectGuid) {
         let Some(go) = self.gameobjects.get(&go_guid) else {
             return;
@@ -2410,30 +2389,29 @@ impl Map {
     }
 }
 
-/// `BUFF_RESPAWN_TIME` (secs).
+/// Buff respawn time (secs).
 const BUFF_RESPAWN_TIME_SECS: u32 = 180;
 
-/// `g_buffEntries` (`BattleGroundDefines.h:144`).
+/// Buff entries.
 const BUFF_ENTRIES: [u32; 3] = [
     BG_OBJECTID_SPEEDBUFF_ENTRY,
     BG_OBJECTID_REGENBUFF_ENTRY,
     BG_OBJECTID_BERSERKERBUFF_ENTRY,
 ];
 
-/// `BG_OBJECTID_SPEEDBUFF_ENTRY`.
+/// Speed-buff entry.
 pub const BG_OBJECTID_SPEEDBUFF_ENTRY: u32 = 179_871;
-/// `BG_OBJECTID_REGENBUFF_ENTRY`.
+/// Regen-buff entry.
 pub const BG_OBJECTID_REGENBUFF_ENTRY: u32 = 179_904;
-/// `BG_OBJECTID_BERSERKERBUFF_ENTRY`.
+/// Berserker-buff entry.
 pub const BG_OBJECTID_BERSERKERBUFF_ENTRY: u32 = 179_905;
 
-/// `BG_EVENT_NONE`.
+/// No-event value.
 pub const BG_EVENT_NONE_VAL: u8 = 255;
-/// `RESPAWN_NEVER` seconds sentinel as passed through
-/// `SpawnBGObject`.
+/// Respawn-never seconds sentinel.
 pub const RESPAWN_NEVER_MS: u32 = 31_536_000;
 
-/// `BattleGround::IsDoor`.
+/// Whether an event pair is a door.
 #[must_use]
 pub fn is_door(event1: u8, event2: u8) -> bool {
     event1 == BG_EVENT_DOOR && event2 == 0

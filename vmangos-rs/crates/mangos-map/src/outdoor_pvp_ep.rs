@@ -1,29 +1,27 @@
-//! `OutdoorPvP` Eastern Plaguelands towers (`OutdoorPvPEP.h/.cpp`:
-//! map 0 (`OutdoorPvP_eastern_plaguelands::GetMapId`), buff zones
-//! 139/2017/2057, four capture-point sliders in registration order
-//! EWT/PWT/CGT/NPT (`OutdoorPvPEP.cpp:935-938`), tower-state bitmasks
-//! in `Towers`-enum order EWT/NPT/PWT/CGT (`OutdoorPvPEP.h:119-127`).
+//! Eastern Plaguelands tower outdoor-PvP:
+//! map 0, buff zones 139/2017/2057, four capture-point sliders
+//! in registration order EWT/PWT/CGT/NPT, tower-state bitmasks
+//! in tower-enum order EWT/NPT/PWT/CGT.
 //!
 //! Map-local only (append-only DB lock): slider values, controls,
 //! buff counts and spawned-tower guids live on [`EpState`] on one map-0
-//! `Map` and reset on map drop. The fork persists nothing for EP
+//! `Map` and reset on map drop. The original persists nothing for EP
 //! (tower controls/sliders never touch saved variables), so there is
 //! no persistence deviation to record.
 //!
 //! Deviations recorded at the use sites: capture radius/max/min/
 //! neutral read from the banner `GameObjectInfo` capture-point words
-//! (`GameObjectDefines.h:489-511`) with a neutralfallback when the
-//! template row is absent; GO artkit rides the `GAMEOBJECT_ARTKIT`
-//! update field plus the existing custom-anim packet shape (fork
-//! `SetGoArtKit` + `SendGameObjectCustomAnim`); tower sounds reuse the
-//! existing `SMSG_PLAY_SOUND` viewer packet (fork `PlayDirectSound` on
-//! the banner); squad formation (`JoinCreatureGroup`) is spawn-only;
+//! with a neutral fallback when the template row is absent; GO artkit
+//! rides the `GAMEOBJECT_ARTKIT` update field plus the existing
+//! custom-anim packet shape (go-art-kit set + custom-anim send);
+//! tower sounds reuse the existing `SMSG_PLAY_SOUND` viewer packet
+//! (direct sound on the banner); squad formation is spawn-only;
 //! Spirit of Victory waypoints are spawn + aura (no waypoint engine
 //! hook); taxi unlock is spawn-only (normal flight path once the
 //! flightmaster lives); graveyard links ride a map-local overlay (the
 //! DB link store is read-only shared state).
 
-// Fork-sniffed coordinate/rotation literals (same convention as the
+// Copied coordinate/rotation literals (same convention as the
 // coordinate-heavy `area_triggers.rs` impl blocks).
 #![allow(clippy::unreadable_literal, clippy::excessive_precision)]
 
@@ -43,20 +41,20 @@ use crate::map::{Map, MapEvent};
 use crate::motion::UNIT_FLAG_TAXI_FLIGHT;
 use crate::spells::{CastOptions, CastTarget};
 
-/// Eastern Kingdoms (`OutdoorPvP_eastern_plaguelands::GetMapId`).
+/// Eastern Kingdoms (map 0).
 pub const EP_MAP_ID: u32 = 0;
-/// `EP_BuffZones` (`OutdoorPvPEP.h:210`).
+/// EP buff zones.
 pub const EP_BUFF_ZONES: [u32; 3] = [139, 2017, 2057];
-/// `EP_Zone` broadcast zone (`OutdoorPvPEP.h:203`).
+/// EP broadcast zone.
 pub const EP_ZONE: u32 = 139;
-/// `TFV_area` second graveyard-link zone (`OutdoorPvPEP.h:204`).
+/// Second graveyard-link zone (TFV area).
 pub const EP_TFV_AREA: u32 = 2258;
-/// `EP_GraveYardId` (`OutdoorPvPEP.h:206`).
+/// EP graveyard id.
 pub const EP_GRAVEYARD_ID: u32 = 927;
-/// `OUTDOORPVP_OBJECTIVE_UPDATE_INTERVAL` (`ZoneScriptMgr.h:21`).
+/// Objective update interval.
 pub const EP_UPDATE_INTERVAL_MS: u32 = 1000;
 
-/// Towers-enum order (`OutdoorPvPEP.h:119-127`), also the
+/// Tower-enum order, also the
 /// `EP_Controls` index order.
 pub const EP_TOWER_EWT: usize = 0;
 /// Northpass index in `Towers`/`EP_Controls` order.
@@ -66,12 +64,10 @@ pub const EP_TOWER_PWT: usize = 2;
 /// Crown Guard index in `Towers`/`EP_Controls` order.
 pub const EP_TOWER_CGT: usize = 3;
 
-/// Capture-point banner entries in tower order
-/// (`EP_CapturePoints`, `OutdoorPvPEP.h:218`).
+/// Capture-point banner entries in tower order.
 pub const EP_CAPTURE_ENTRIES: [u32; 4] = [182_097, 181_899, 182_098, 182_096];
 
-/// Capture-point banner positions in tower order
-/// (`EP_CapturePoints` x/y/z/o).
+/// Capture-point banner positions in tower order.
 pub const EP_CAPTURE_POS: [Position; 4] = [
     Position::new(2574.51, -4794.89, 144.704, -1.45003),
     Position::new(3181.08, -4379.36, 174.123, -2.03472),
@@ -87,7 +83,7 @@ pub const EP_CAPTURE_ROT: [[f32; 4]; 4] = [
     [0.033967, -0.131914, 0.944741, -0.298177],
 ];
 
-/// Tower-banner (182106) positions (`EP_TowerFlags`, h:220).
+/// Tower-banner (182106) positions (`EP_TowerFlags`).
 pub const EP_TOWER_FLAG_POS: [Position; 8] = [
     Position::new(1838.42, -3703.56, 167.713, 0.890117),
     Position::new(1877.6, -3716.76, 167.188, 1.74533),
@@ -112,9 +108,9 @@ pub const EP_TOWER_FLAG_ROT: [[f32; 4]; 8] = [
 ];
 
 /// Tower-flag pair per tower in tower order (EWT [2,3], NPT [6,7],
-/// PWT [4,5], CGT [0,1]; `GobjectSummons` h:169-185).
+/// PWT [4,5], CGT [0,1]; `GobjectSummons`).
 pub const EP_TOWER_FLAG_SLOTS: [[usize; 2]; 4] = [[2, 3], [6, 7], [4, 5], [0, 1]];
-/// Tower-banner entry (`GOBJECT_TOWER_BANNER`, h:108).
+/// Tower-banner entry (`GOBJECT_TOWER_BANNER`).
 pub const EP_TOWER_BANNER_ENTRY: u32 = 182_106;
 
 /// Flag-flare entries `[Alliance, Horde]` per flare pair.
@@ -138,7 +134,7 @@ pub const EP_SHRINE_ROT: [f32; 4] = [0.0, 0.0, 0.748956, 0.66262];
 /// CGT banner-aura rotation (`EP_CGT_BannerAuraGraveYard`).
 pub const EP_BANNER_AURA_ROT: [f32; 4] = [0.0, 0.0, 0.66913, 0.743145];
 
-/// Flag-flare positions (`EP_TowerFlares`, h:222-231).
+/// Flag-flare positions (`EP_TowerFlares`).
 pub const EP_FLARE_POS: [Position; 8] = [
     Position::new(1855.66, -3725.0, 197.044, 1.53589),
     Position::new(1853.12, -3722.62, 197.406, 0.628317),
@@ -154,12 +150,12 @@ pub const EP_FLARE_POS: [Position; 8] = [
 /// PWT [6,7], CGT [0,1]).
 pub const EP_FLARE_SLOTS: [[usize; 2]; 4] = [[2, 3], [4, 5], [6, 7], [0, 1]];
 
-/// Tower rewards: buffer NPC entries (`NPC_TOWER_BUFFER_*`, h:90-91).
+/// Tower rewards: buffer NPC entries (`NPC_TOWER_BUFFER_*`).
 pub const EP_BUFFER_ENTRY_A: u32 = 17_794;
 /// Horde tower buffer entry.
 pub const EP_BUFFER_ENTRY_H: u32 = 17_795;
 
-/// Buffer spawn rows (`EP_BufferNPCs`, h:216): entry, teamval, pos.
+/// Buffer spawn rows (`EP_BufferNPCs`): entry, teamval, pos.
 pub const EP_BUFFER_ROWS: [(u32, u32, Position); 8] = [
     (
         17_794,
@@ -203,11 +199,11 @@ pub const EP_BUFFER_ROWS: [(u32, u32, Position); 8] = [
     ),
 ];
 
-/// Buffer row per tower `[Alliance, Horde]` (`Buffers` h:142-152:
+/// Buffer row per tower `[Alliance, Horde]` (`Buffers`:
 /// CGT 0/4, EWT 1/5, PWT 2/6, NPT 3/7) in tower order.
 pub const EP_BUFFER_ROWS_PER_TOWER: [[usize; 2]; 4] = [[1, 5], [3, 7], [2, 6], [0, 4]];
 
-/// EWT squad entries (`NPC_LORDAERON_*`, h:92-95).
+/// EWT squad entries (`NPC_LORDAERON_*`).
 pub const EP_COMMANDER_A: u32 = 17_635;
 /// EWT soldier entry (Alliance).
 pub const EP_SOLDIER_A: u32 = 17_647;
@@ -217,7 +213,7 @@ pub const EP_COMMANDER_H: u32 = 17_995;
 pub const EP_SOLDIER_H: u32 = 17_996;
 
 /// EWT squad positions shared by both factions
-/// (`EP_EWT_Summons_A/H`, h:237-239).
+/// (`EP_EWT_Summons_A/H`).
 pub const EP_SQUAD_POS: [Position; 5] = [
     Position::new(2532.85, -4764.92, 103.617, 2.35619),
     Position::new(2533.33, -4769.31, 104.396, 2.37365),
@@ -226,7 +222,7 @@ pub const EP_SQUAD_POS: [Position; 5] = [
     Position::new(2542.57, -4770.22, 106.145, 2.42601),
 ];
 
-/// NPT curing-shrine rows (`EP_NPT_LordaeronShrine`, h:233):
+/// NPT curing-shrine rows (`EP_NPT_LordaeronShrine`):
 /// (entry, pos) for [shrine A, aura A, shrine H, aura H].
 pub const EP_SHRINE_ROWS: [(u32, Position); 4] = [
     (181_682, Position::new(3167.72, -4355.91, 138.785, 1.69297)),
@@ -235,28 +231,27 @@ pub const EP_SHRINE_ROWS: [(u32, Position); 4] = [
     (180_101, Position::new(3167.5, -4356.25, 138.821, 1.69297)),
 ];
 
-/// CGT banner-aura rows (`EP_CGT_BannerAuraGraveYard`, h:235):
+/// CGT banner-aura rows (`EP_CGT_BannerAuraGraveYard`):
 /// index 0 Horde, 1 Alliance.
 pub const EP_BANNER_AURA_ROWS: [(u32, Position); 2] = [
     (180_422, Position::new(1985.47, -3653.88, 120.172, 1.46608)),
     (180_421, Position::new(1985.47, -3653.88, 120.172, 1.46608)),
 ];
 
-/// PWT flightmaster (`EP_PWT_FlightMaster`, h:241).
+/// PWT flightmaster (`EP_PWT_FlightMaster`).
 pub const EP_FLIGHTMASTER_ENTRY: u32 = 17_209;
 /// PWT flightmaster position.
 pub const EP_FLIGHTMASTER_POS: Position = Position::new(2987.5, -3049.11, 120.126, 5.75959);
-/// PWT flightmaster faction templates (cpp:916).
+/// PWT flightmaster faction templates.
 pub const EP_FLIGHTMASTER_FACTION: [u32; 2] = [774, 775];
 
-/// CGT Spirit of Victory (`EP_CGT_SpiritOfVictory`, h:243).
+/// CGT Spirit of Victory (`EP_CGT_SpiritOfVictory`).
 pub const EP_SPIRIT_ENTRY: u32 = 18_039;
 /// Spirit of Victory position.
 pub const EP_SPIRIT_POS: Position = Position::new(1856.58, -3714.72, 194.637, 0.762214);
 
-/// Per-tower world-state ids in `FillInitialWorldStates` order
-/// (A, H, A-prog, H-prog, A-cont, H-cont, neutral) in tower order
-/// (`WorldStates.h:118-148`).
+/// Per-tower world-state ids in fill-initial order
+/// (A, H, A-prog, H-prog, A-cont, H-cont, neutral) in tower order.
 pub const EP_TOWER_WS: [[u32; 7]; 4] = [
     [2354, 2356, 2357, 2358, 2359, 2360, 2361],
     [2372, 2373, 2364, 2365, 2362, 2363, 2352],
@@ -264,21 +259,21 @@ pub const EP_TOWER_WS: [[u32; 7]; 4] = [
     [2378, 2379, 2376, 2377, 2374, 2375, 2355],
 ];
 
-/// Tower-state bitmask per WS column (`TowerStates`, h:188-197).
+/// Tower-state bitmask per WS column.
 pub const EP_TOWER_WS_BITS: [u32; 7] = [32, 64, 8, 16, 2, 4, 1];
 
-/// `WS_UI_TOWER_COUNT_ALLIANCE` (`WorldStates.h:154`).
+/// `EP_WS_COUNT_A`: alliance tower count.
 pub const EP_WS_COUNT_A: u32 = 2327;
-/// `WS_UI_TOWER_COUNT_HORDE` (`WorldStates.h:155`).
+/// `EP_WS_COUNT_H`: horde tower count.
 pub const EP_WS_COUNT_H: u32 = 2328;
-/// `WS_UI_TOWER_SLIDER_DISPLAY` (`WorldStates.h:150`).
+/// `EP_WS_SLIDER_DISPLAY`: slider display.
 pub const EP_WS_SLIDER_DISPLAY: u32 = 2426;
-/// `WS_UI_TOWER_SLIDER_POSITION` (`WorldStates.h:151`).
+/// `EP_WS_SLIDER_POSITION`: slider position.
 pub const EP_WS_SLIDER_POSITION: u32 = 2427;
-/// `WS_UI_TOWER_SLIDER_N` (`WorldStates.h:152`).
+/// `EP_WS_SLIDER_N`: slider N.
 pub const EP_WS_SLIDER_N: u32 = 2428;
 
-/// Objective states (`ZoneScript.h:42-50`).
+/// Objective states.
 pub const EP_STATE_NEUTRAL: u8 = 0;
 /// Alliance-contested objective state.
 pub const EP_STATE_A_CONTESTED: u8 = 1;
@@ -293,7 +288,7 @@ pub const EP_STATE_A: u8 = 5;
 /// Horde-held objective state.
 pub const EP_STATE_H: u8 = 6;
 
-/// Tower-state bitmask (`TowerStates`, h:188-197).
+/// Tower-state bitmask (`TowerStates`).
 pub const EP_TS_NEUTRAL: u32 = 1;
 /// Alliance-contested tower bit.
 pub const EP_TS_A_CONTESTED: u32 = 2;
@@ -308,54 +303,54 @@ pub const EP_TS_A: u32 = 32;
 /// Horde-held tower bit.
 pub const EP_TS_H: u32 = 64;
 
-/// Tower capture test (`SPELL_TOWER_CAPTURE_TEST_DND`, h:69).
+/// Tower capture test (`SPELL_TOWER_CAPTURE_TEST_DND`).
 pub const EP_SPELL_CAPTURE_TEST: u32 = 30_882;
-/// Tower capture (`SPELL_TOWER_CAPTURE_DND`, h:70).
+/// Tower capture (`SPELL_TOWER_CAPTURE_DND`).
 pub const EP_SPELL_CAPTURE: u32 = 31_929;
-/// Tower kill credit (`SPELL_TXT_TOWOW_TOWER_KILL_CREDIT_DND`, h:68).
+/// Tower kill credit (`SPELL_TXT_TOWOW_TOWER_KILL_CREDIT_DND`).
 pub const EP_SPELL_KILL_CREDIT: u32 = 32_061;
-/// Spirit spawn-in aura on the Alliance flightmaster (h:71).
+/// Spirit spawn-in aura on the Alliance flightmaster .
 pub const EP_SPELL_SPIRIT_SPAWN_IN: u32 = 17_321;
-/// Red big particles on the Horde flightmaster (h:73).
+/// Red big particles on the Horde flightmaster .
 pub const EP_SPELL_SPIRIT_PARTICLES_RED: u32 = 31_309;
-/// Super-big particles on the Alliance Spirit of Victory (h:74).
+/// Super-big particles on the Alliance Spirit of Victory .
 pub const EP_SPELL_VICTORY_A: u32 = 31_954;
-/// Red super-big particles on the Horde Spirit of Victory (h:75).
+/// Red super-big particles on the Horde Spirit of Victory .
 pub const EP_SPELL_VICTORY_H: u32 = 31_951;
 
-/// Echoes of Lordaeron ranks, Alliance (`EP_AllianceBuffs`, h:199).
+/// Echoes of Lordaeron ranks, Alliance (`EP_AllianceBuffs`).
 pub const EP_BUFFS_A: [u32; 4] = [11_413, 11_414, 11_415, 1386];
-/// Echoes of Lordaeron ranks, Horde (`EP_HordeBuffs`, h:201).
+/// Echoes of Lordaeron ranks, Horde (`EP_HordeBuffs`).
 pub const EP_BUFFS_H: [u32; 4] = [30_880, 30_683, 30_682, 29_520];
 
 /// Tower-taken broadcast texts `[Alliance, Horde]` per tower
 /// (EWT 13631/13636, NPT 13630/13635, PWT 13629/13634,
-/// CGT 13632/13633; `BroadCastTexts` h:28-35).
+/// CGT 13632/13633; `BroadCastTexts`).
 pub const EP_BCT_TOWER: [[i32; 2]; 4] = [
     [13631, 13636],
     [13630, 13635],
     [13629, 13634],
     [13632, 13633],
 ];
-/// All-four sweep texts `[Alliance, Horde]` (h:36-37).
+/// All-four sweep texts `[Alliance, Horde]` .
 pub const EP_BCT_SWEEP: [i32; 2] = [13638, 13637];
 
-/// Victory sounds `[Alliance, Horde]` (8455/8454, h:46-47).
+/// Victory sounds `[Alliance, Horde]` (8455/8454).
 pub const EP_SOUND_VICTORY: [u32; 2] = [8455, 8454];
-/// Warning sounds `[Alliance, Horde]` (8332/8333, h:48-49).
+/// Warning sounds `[Alliance, Horde]` (8332/8333).
 pub const EP_SOUND_WARNING: [u32; 2] = [8332, 8333];
-/// Flag-captured sounds `[Alliance, Horde]` (8173/8213, h:43-44).
+/// Flag-captured sounds `[Alliance, Horde]` (8173/8213).
 pub const EP_SOUND_CAPTURED: [u32; 2] = [8173, 8213];
 
 /// Banner artkit/animation `[Alliance, Horde, Neutral]`
-/// (`Artkit` h:52-57, `Animation` h:59-64).
+/// (`Artkit``Animation`).
 pub const EP_BANNER_ART: [(u32, u32); 3] = [(2, 1), (1, 0), (21, 2)];
 
 /// Tower quest-doodad entries in tower order
-/// (EWT 17690, NPT 17696, PWT 17698, CGT 17689; `NPCs` h:96-99).
+/// (EWT 17690, NPT 17696, PWT 17698, CGT 17689).
 pub const EP_DOODAD_ENTRIES: [u32; 4] = [17_690, 17_696, 17_698, 17_689];
 
-/// Capture-point DBC words (`GameObjectDefines.h:489-511`):
+/// Capture-point DBC words:
 /// radius (0), worldState1 (2), worldstate2 (3), neutralPercent (12),
 /// worldstate3 (13), minTime (16), maxTime (17).
 pub const EP_CAPTURE_GO_TYPE: u32 = 29;
@@ -386,8 +381,7 @@ pub struct CaptureParams {
     pub neutral_pct: u32,
 }
 
-/// Slider step outcome (`OPvPCapturePoint::Update` return shape,
-/// `ZoneScript.cpp:288-430`).
+/// Slider step outcome (capture-point update return shape).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SliderOutcome {
     /// State changed: run `ChangeState`, flag `objective_changed`.
@@ -440,7 +434,7 @@ pub struct EpState {
     /// Cached Horde tower count.
     pub hordes: u32,
     /// Set by slider transitions, consumed next tick
-    /// (`m_objective_changed`, cpp:942-964).
+    /// (`m_objective_changed`-964).
     pub objective_changed: bool,
     /// Update accumulator (1000ms cadence).
     pub accum_ms: u32,
@@ -494,13 +488,13 @@ impl Default for EpState {
 }
 
 impl EpState {
-    /// `EP_BuffZones` membership (`SetupZoneScript`, cpp:932-933).
+    /// `EP_BuffZones` membership (`SetupZoneScript`-933).
     #[must_use]
     pub fn is_ep_zone(zone_id: u32) -> bool {
         EP_BUFF_ZONES.contains(&zone_id)
     }
 
-    /// `FillInitialWorldStates` 33 pairs (cpp:1025-1036): counts,
+    /// `FillInitialWorldStates` 33 pairs: counts,
     /// slider display/position/n, then 7 per tower from the
     /// `m_TowerState` bitmask.
     #[must_use]
@@ -520,8 +514,8 @@ impl EpState {
         out
     }
 
-    /// `SendRemoveWorldStates` zeroes (cpp:1038-1077): same 33
-    /// fields, all zero (fork skips them on logout; the caller
+    /// `leave_zeroes`: same 33
+    /// fields, all zero (the original skips them on logout; the caller
     /// cannot see logout, recorded same as SI).
     #[must_use]
     pub fn leave_zeroes(&self) -> Vec<(u32, u32)> {
@@ -531,8 +525,8 @@ impl EpState {
             .collect()
     }
 
-    /// Echoes rank from towers held: 1..4, else 0 (cpp:972-979,
-    /// `BuffTeams` then casts `EP_*Buffs[held - 1]`).
+    /// Echoes rank from towers held: 1..4, else 0
+    /// (`ep_buff_teams` then casts `EP_*Buffs[held - 1]`).
     #[must_use]
     pub fn buff_rank(&self, team: Team) -> u32 {
         let held = self
@@ -545,8 +539,8 @@ impl EpState {
 }
 
 impl EpTower {
-    /// Slider step for pruned/scanned counts (`OPvPCapturePoint::Update`
-    /// without the radius scan, `ZoneScript.cpp:288-430`): numeric
+    /// Slider step for pruned/scanned counts (capture-point update
+    /// without the radius scan): numeric
     /// superiority drives `m_value`, clamped to `maxSpeed * diff` per
     /// tick and `[-maxValue, maxValue]` overall; grey-band challenger
     /// names the contested state; `m_valuePct` is the ceiling percent;
@@ -638,16 +632,15 @@ impl EpTower {
     }
 }
 
-/// Tower-local spawn slots (fork per-tower `m_Creatures`/`m_Objects`
-/// keys; `NPCSummons` h:154-167 / `GobjectSummons` h:169-185).
+/// Tower-local spawn slots (per-tower creature/object keys).
 pub const EP_SLOT_SQUAD: [u32; 5] = [0, 1, 2, 3, 4];
-/// EWT buffer slot (`EASTWALL_TOWER_BUFFER`, h:164).
+/// EWT buffer slot.
 pub const EP_SLOT_EWT_BUFFER: u32 = 8;
 /// EWT banner object slots.
 pub const EP_SLOT_EWT_BANNERS: [u32; 2] = [2, 3];
-/// EWT flare object slot (`EASTWALL_TOWER_FLAG_FLARE`, h:181).
+/// EWT flare object slot (`EASTWALL_TOWER_FLAG_FLARE`).
 pub const EP_SLOT_EWT_FLARE: u32 = 10;
-/// NPT buffer slot (`NORTHPASS_TOWER_BUFFER`, h:165).
+/// NPT buffer slot (`NORTHPASS_TOWER_BUFFER`).
 pub const EP_SLOT_NPT_BUFFER: u32 = 9;
 /// NPT banner object slots.
 pub const EP_SLOT_NPT_BANNERS: [u32; 2] = [6, 7];
@@ -657,15 +650,15 @@ pub const EP_SLOT_NPT_FLARE: u32 = 11;
 pub const EP_SLOT_NPT_SHRINE: u32 = 12;
 /// NPT banner-aura object slot.
 pub const EP_SLOT_NPT_AURA: u32 = 13;
-/// PWT flightmaster slot (`PLAGUEWOOD_TOWER_FLIGHTMASTER`, h:161).
+/// PWT flightmaster slot (`PLAGUEWOOD_TOWER_FLIGHTMASTER`).
 pub const EP_SLOT_PWT_FLIGHTMASTER: u32 = 5;
-/// PWT buffer slot (`PLAGUEWOOD_TOWER_BUFFER`, h:162).
+/// PWT buffer slot (`PLAGUEWOOD_TOWER_BUFFER`).
 pub const EP_SLOT_PWT_BUFFER: u32 = 6;
 /// PWT banner object slots.
 pub const EP_SLOT_PWT_BANNERS: [u32; 2] = [4, 5];
 /// PWT flare object slot.
 pub const EP_SLOT_PWT_FLARE: u32 = 8;
-/// CGT buffer slot (`CROWN_GUARD_TOWER_BUFFER`, h:163).
+/// CGT buffer slot (`CROWN_GUARD_TOWER_BUFFER`).
 pub const EP_SLOT_CGT_BUFFER: u32 = 7;
 /// CGT Spirit of Victory slot (`CROWN_GUARD_TOWER_SPIRITOFVICTORY`).
 pub const EP_SLOT_CGT_SPIRIT: u32 = 10;
@@ -675,11 +668,11 @@ pub const EP_SLOT_CGT_BANNERS: [u32; 2] = [0, 1];
 pub const EP_SLOT_CGT_FLARE: u32 = 9;
 /// CGT banner-aura object slot.
 pub const EP_SLOT_CGT_AURA: u32 = 14;
-/// Capture-point banner object slot (local; fork tracks it
-/// separately in `m_capturePointGUID`).
+/// Capture-point banner object slot (local; the original tracks it
+/// separately).
 pub const EP_SLOT_CAPTURE: u32 = 100;
 
-/// Buffer creature slot per tower (`NPCSummons` buffer rows).
+/// Buffer creature slot per tower.
 pub const EP_BUFFER_SLOT: [u32; 4] = [
     EP_SLOT_EWT_BUFFER,
     EP_SLOT_NPT_BUFFER,
@@ -687,13 +680,13 @@ pub const EP_BUFFER_SLOT: [u32; 4] = [
     EP_SLOT_CGT_BUFFER,
 ];
 
-/// `PLAYER_EXTRA_GM_ON` (`AbstractPlayer.h:12`, `area_triggers.rs:21`).
+/// `PLAYER_EXTRA_GM_ON` (extra GM-on flag; see `area_triggers.rs`).
 const EP_GM_FLAG: u32 = 0x0001;
-/// `PLAYER_FLAGS_PVP_DESIRED` (player.rs:93; `IsPvPDesired`).
+/// `PLAYER_FLAGS_PVP_DESIRED` (pvp-desired check).
 const EP_PVP_DESIRED_FLAG: u32 = 0x0000_0200;
 
 /// Pending tower spawn (intent materialized by `ep_sync_spawns`;
-/// fork `AddCreature`/`AddObject` spawn immediately — the intent
+/// the original add-creature/add-object spawn immediately — the intent
 /// queue only defers until a summoner player exists and lets tests
 /// assert the exact spawn set without DB templates).
 #[derive(Clone, Debug)]
@@ -705,12 +698,12 @@ pub(crate) struct SpawnIntent {
     pos: Position,
     rot: [f32; 4],
     /// Nonzero `UNIT_FIELD_FACTIONTEMPLATE` override
-    /// (PWT flightmaster 774/775, cpp:916).
+    /// (PWT flightmaster 774/775).
     faction_template: u32,
     /// Aura applied after summon (flightmaster spawn-in,
     /// Spirit of Victory particles).
     aura: u32,
-    /// `SetSpawnedByDefault` (NPT curing shrine, cpp:473).
+    /// `SetSpawnedByDefault` (NPT curing shrine).
     spawned_by_default: bool,
 }
 
@@ -734,11 +727,10 @@ fn dist3(a: Position, b: Position) -> f32 {
 }
 
 impl Map {
-    /// EP gate: Eastern Kingdoms map + `OutdoorPvP.EP.Enable`
-    /// (`Register.cpp`, `World.cpp:787`, conf 2747). No
+    /// EP gate: Eastern Kingdoms map + EP enable config. No
     /// client-patch gate: the tree targets 1.12+ builds
-    /// (fork gates `SUPPORTED_CLIENT_BUILD > 1.11.2 &&
-    /// wowPatch >= 112`; recorded deviation).
+    /// (the original gates build and patch;
+    /// recorded deviation).
     #[must_use]
     pub(crate) fn ep_enabled(&self) -> bool {
         self.map_id == EP_MAP_ID && self.config.outdoor_pvp_ep_enable
@@ -770,7 +762,7 @@ impl Map {
         Some(packet)
     }
 
-    /// Zone-change hook (`OnPlayerEnter/Leave`, cpp:967-997):
+    /// Zone-change hook (`OnPlayerEnter/Leave`-997):
     /// leaving EP zones sends the 33 zeroes and strips Echoes;
     /// entering under a held count grants the rank buff.
     pub(crate) fn ep_on_zone_change(&mut self, guid: ObjectGuid, old_zone: u32, new_zone: u32) {
@@ -799,8 +791,7 @@ impl Map {
         }
     }
 
-    /// `SendUpdateWorldState` fan-out to EP-zone players
-    /// (`ZoneScript::SendUpdateWorldState`, ZoneScript.cpp:568).
+    /// Update-world-state fan-out to EP-zone players.
     fn ep_broadcast_ws(&mut self, field: u32, value: u32) {
         let packet = build_update_world_state_packet(field, value);
         let targets: Vec<ObjectGuid> = self
@@ -832,9 +823,8 @@ impl Map {
         }
     }
 
-    /// `SendChangePhase`: slider position to the tower's active
-    /// players only (`OPvPCapturePoint::SendUpdateWorldState` over
-    /// `m_activePlayers`, ZoneScript.cpp:432-444).
+    /// `ep_send_phase`: slider position to the tower's active
+    /// players only.
     fn ep_send_phase(&mut self, tower: usize) {
         let value = self.outdoor_ep.towers[tower].value_pct;
         let packet = build_update_world_state_packet(EP_WS_SLIDER_POSITION, value);
@@ -852,7 +842,7 @@ impl Map {
         }
     }
 
-    /// `Player::IsOutdoorPvPActive` (Player.cpp:6821): alive, not
+    /// `ep_player_active`: alive, not
     /// GM, no stealth/invisibility aura, `PvP`-desired or `PvP` realm,
     /// not on a taxi.
     pub(crate) fn ep_player_active(&self, guid: ObjectGuid) -> bool {
@@ -889,8 +879,8 @@ impl Map {
     }
 
     /// Capture pacing for one banner: DBC capture-point words
-    /// (`GameObjectDefines.h:489-511`: radius 0, neutralPercent 12,
-    /// minTime 16, maxTime 17), else the recorded fallback.
+    /// (radius 0, neutralPercent 12, minTime 16, maxTime 17),
+    /// else the recorded fallback.
     fn ep_capture_params(&self, tower: usize) -> CaptureParams {
         let entry = EP_CAPTURE_ENTRIES[tower];
         if let Some(info) = self.stores.gameobject_templates.get(entry)
@@ -937,10 +927,10 @@ impl Map {
         }
     }
 
-    /// Map tick arm (`OutdoorPvPEP::Update`, cpp:942-965): consume
+    /// `ep_update`: consume
     /// the previous tick's `objective_changed` (recount, counts,
-    /// `BuffTeams`, 4-0 sweep), then run each tower on the 1000ms
-    /// cadence (`OutdoorPvP::Update`, ZoneScript.cpp:278-286).
+    /// `ep_buff_teams`, 4-0 sweep), then run each tower on the 1000ms
+    /// cadence.
     pub(crate) fn ep_update(&mut self, diff_ms: u32) {
         if !self.ep_enabled() {
             return;
@@ -971,8 +961,8 @@ impl Map {
         let params = self.ep_capture_params(tower);
         let anchor = EP_CAPTURE_POS[tower];
         // Prune: out of radius or inactive observers leave, with
-        // the display reset (`ZoneScript.cpp:295-310` sends
-        // worldState1 0 — the shared slider display here).
+        // the display reset (worldState1 0 sends —
+        // the shared slider display here).
         let mut pruned = Vec::new();
         for guid in self.outdoor_ep.towers[tower]
             .active_a
@@ -996,8 +986,7 @@ impl Map {
             self.events.push(MapEvent::Packet { to: guid, packet });
         }
         // Scan: EP-zone, active, in-radius players join, with the
-        // per-player state triple and the slider LAST
-        // (`HandlePlayerEnter`, ZoneScript.cpp:36-62).
+        // per-player state triple and the slider LAST.
         let mut joined = Vec::new();
         let zone_players: Vec<(ObjectGuid, Team, Position)> = self
             .players
@@ -1044,8 +1033,8 @@ impl Map {
         }
     }
 
-    /// Recount, counts broadcast, `BuffTeams`, 4-0 sweep
-    /// (cpp:942-963; the fork re-sends inside the control loop —
+    /// Recount, counts broadcast, `ep_buff_teams`, 4-0 sweep
+    /// (the original re-sends inside the control loop —
     /// one send each here, same client state).
     fn ep_recount_and_buff(&mut self) {
         let mut allies = 0;
@@ -1077,7 +1066,7 @@ impl Map {
         }
     }
 
-    /// `BuffTeams` (cpp:999-1023): strip all four tiers, cast the
+    /// `BuffTeams`: strip all four tiers, cast the
     /// held-count rank.
     fn ep_buff_teams(&mut self) {
         let members: Vec<(ObjectGuid, Team)> = self
@@ -1104,7 +1093,7 @@ impl Map {
     /// flare/buffer/shrine/flightmaster/squad/graveyard/banner
     /// lifecycle, 30882 tail cast (all but PWT, which casts inline
     /// in its progressing arms), then the 7-pair tower broadcast.
-    /// Fork `DelCreature`/`DelObject` remove live spawns; here live
+    /// Delete-creature/object remove live spawns; here live
     /// guids despawn and matching intents drop.
     #[allow(clippy::too_many_lines)] // one ChangeState port per tower
     fn ep_change_state(&mut self, tower: usize) {
@@ -1139,8 +1128,8 @@ impl Map {
             }
         }
         let side = usize::from(!alliance_side);
-        // PWT casts 30882 inline in its grey-entry progressing arms
-        // (cpp:772-775, 798-801), i.e. after the buffer exists:
+        // PWT casts 30882 inline in its grey-entry progressing arms,
+        // i.e. after the buffer exists:
         // defer past the sync below like the other towers' tail.
         let mut pwt_inline_cast = false;
         match new {
@@ -1282,9 +1271,9 @@ impl Map {
         }
     }
 
-    /// EWT squad summon (`SummonSquadAtEastWallTower`, cpp:235-268):
-    /// commander + 4 soldiers/fighters (`asActiveObject`; the fork
-    /// `JoinCreatureGroup` formation has no Rust group seam —
+    /// `ep_summon_squad`:
+    /// commander + 4 soldiers/fighters (active objects; the
+    /// join-creature-group formation has no Rust group seam —
     /// spawn-only, recorded deviation).
     fn ep_summon_squad(&mut self, alliance_side: bool) {
         let (commander, soldier) = if alliance_side {
@@ -1307,14 +1296,14 @@ impl Map {
         }
     }
 
-    /// EWT `RemoveSquad` (cpp:227-233).
+    /// EWT `RemoveSquad`.
     fn ep_remove_squad(&mut self) {
         for slot in EP_SLOT_SQUAD {
             self.ep_del_creature(EP_TOWER_EWT, slot);
         }
     }
 
-    /// NPT `SummonCuringShrine` (cpp:467-475): shrine + aura,
+    /// NPT `SummonCuringShrine`: shrine + aura,
     /// shrine `SetSpawnedByDefault(true)`.
     fn ep_summon_shrine(&mut self, alliance_side: bool) {
         let base = usize::from(!alliance_side) * 2;
@@ -1336,7 +1325,7 @@ impl Map {
         );
     }
 
-    /// PWT `SummonFlightMaster` (cpp:910-920): faction template +
+    /// PWT `SummonFlightMaster`: faction template +
     /// spawn-in aura (`RemoveAllAuras` first on live resummon).
     fn ep_summon_flightmaster(&mut self, alliance_side: bool) {
         let side = usize::from(!alliance_side);
@@ -1357,7 +1346,7 @@ impl Map {
         );
     }
 
-    /// CGT `LinkGraveYard` (cpp:681-687): runtime overlay for
+    /// CGT `LinkGraveYard`: runtime overlay for
     /// graveyard 927 on zones 139 + 2258 (the DB link store is
     /// read-only shared state).
     fn ep_link_graveyard(&mut self, alliance_side: bool) {
@@ -1368,12 +1357,12 @@ impl Map {
         });
     }
 
-    /// CGT `UnLinkGraveYard` (cpp:689-695).
+    /// CGT `UnLinkGraveYard`.
     fn ep_unlink_graveyard(&mut self) {
         self.outdoor_ep.graveyard_team = None;
     }
 
-    /// CGT `SummonBannerAura` (cpp:697): row 1 is Alliance,
+    /// CGT `SummonBannerAura`: row 1 is Alliance,
     /// row 0 is Horde (`EP_CGT_BannerAuraGraveYard`).
     fn ep_summon_banner_aura(&mut self, alliance_side: bool) {
         let row = usize::from(alliance_side);
@@ -1387,7 +1376,7 @@ impl Map {
         );
     }
 
-    /// CGT `SummonSpiritOfVictory` (cpp:699-711): spawn-only +
+    /// CGT `SummonSpiritOfVictory`: spawn-only +
     /// victory aura (the waypoint walk has no engine hook —
     /// spawn + aura fallback, recorded deviation).
     fn ep_summon_spirit(&mut self, alliance_side: bool) {
@@ -1408,11 +1397,10 @@ impl Map {
         );
     }
 
-    /// `UpdateBannerArt` (EWT cpp:177-203 et al): record the
+    /// `ep_set_banner_art`: record the
     /// intent, write `GAMEOBJECT_ARTKIT` on the live capture +
-    /// tower banners, broadcast the custom anim (fork
-    /// `SendGameObjectCustomAnim(anim)`; the packet shape matches
-    /// the existing Rust custom-anim sender).
+    /// tower banners, broadcast the custom anim (custom-anim send;
+    /// the packet shape matches the existing Rust custom-anim sender).
     fn ep_set_banner_art(&mut self, tower: usize, art: (u32, u32)) {
         self.outdoor_ep.towers[tower].artkit = art;
         let mut live = Vec::new();
@@ -1450,9 +1438,9 @@ impl Map {
         }
     }
 
-    /// `PlaySound` on the capture banner (cpp:205-214): the
-    /// existing viewer `SMSG_PLAY_SOUND` path (fork
-    /// `PlayDirectSound` on the banner GO).
+    /// `ep_play_sound` on the capture banner: the
+    /// existing viewer `SMSG_PLAY_SOUND` path (via
+    /// `play_direct_sound` on the banner GO).
     fn ep_play_sound(&mut self, tower: usize, sound: u32) {
         if sound == 0 {
             return;
@@ -1526,7 +1514,7 @@ impl Map {
     }
 
     /// `DelCreature` equivalent: despawn the live guid and drop
-    /// the matching intent (cpp:183-206).
+    /// the matching intent.
     fn ep_del_creature(&mut self, tower: usize, slot: u32) {
         if let Some(guid) = self.outdoor_ep.towers[tower].creatures.remove(&slot) {
             self.despawn_creature_now(guid, u32::MAX);
@@ -1536,7 +1524,7 @@ impl Map {
             .retain(|i| !(i.tower == tower && i.creature && i.slot == slot));
     }
 
-    /// `DelObject` equivalent (cpp:208-224).
+    /// `DelObject` equivalent.
     fn ep_del_object(&mut self, tower: usize, slot: u32) {
         if let Some(guid) = self.outdoor_ep.towers[tower].objects.remove(&slot) {
             self.despawn_gameobject_now(guid);
@@ -1546,9 +1534,8 @@ impl Map {
             .retain(|i| !(i.tower == tower && !i.creature && i.slot == slot));
     }
 
-    /// Materialize pending tower spawns (`AddCreature`/`AddObject`
-    /// via `SummonCreature`/`SummonGameObject`, ZoneScript.cpp:79-
-    /// 135). Missing templates or no summoner player keep the
+    /// Materialize pending tower spawns (creature/object
+    /// via summon). Missing templates or no summoner player keep the
     /// intent queued, like the SI dust-bag unknown-guid skip.
     fn ep_sync_spawns(&mut self) {
         if self.outdoor_ep.pending.is_empty() {
@@ -1568,7 +1555,7 @@ impl Map {
         let mut failed = Vec::new();
         for intent in intents {
             if intent.creature {
-                // `TEMPSUMMON_MANUAL_DESPAWN` (ObjectDefines.h:68),
+                // Manual despawn (8),
                 // no despawn timer (`spawntimedelay` 0).
                 let live = self.summon_creature(intent.entry, intent.pos, summoner, 8, 0);
                 match live {
@@ -1617,7 +1604,7 @@ impl Map {
     }
 
     /// First-tick tower setup (`SetupZoneScript` plus ctor
-    /// `ChangeState`, cpp:31-37, 930-940): one capture banner and
+    /// `ChangeState`-37, 930-940): one capture banner and
     /// two tower flags per tower, then the neutral display pass.
     /// Intents that cannot materialize stay queued for the next
     /// tick (no players yet or templates absent).
@@ -1673,7 +1660,7 @@ fn ep_flare_slot(tower: usize) -> u32 {
 }
 
 /// Echoes of Lordaeron tiers for one team (`EP_AllianceBuffs` /
-/// `EP_HordeBuffs`, h:199-201).
+/// `EP_HordeBuffs`).
 fn ep_echoes(team: Team) -> [u32; 4] {
     match team {
         Team::Alliance => EP_BUFFS_A,
@@ -1969,7 +1956,7 @@ mod tests {
 
     /// Script-effect + aura-marker fixture: routes the custom arm
     /// and leaves an observable holder (test-only observability;
-    /// the fork 31929 carries no aura).
+    /// the real 31929 carries no aura).
     fn script_aura_spell(id: u32) -> SpellEntry {
         SpellEntry {
             id,

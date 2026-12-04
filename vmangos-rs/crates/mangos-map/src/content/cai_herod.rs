@@ -6,13 +6,12 @@
 //! (`CreatureScriptAi` variants, `for_script` arms, `creature_script_*`
 //! arms) stays in the parent `content` module and routes here.
 //!
-//! Fork: `vmangos/src/scripts/eastern_kingdoms/tirisfal_glades/scarlet_monastery/boss_herod.cpp`
-//! (Herod; trainee is the same file).
+//! Covers the Scarlet Monastery armory: Herod and the Scarlet Trainee.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-// ---- `boss_herod` (`boss_herod.cpp`, Scarlet Monastery armory) ----
+// ---- `boss_herod` (Scarlet Monastery armory) ----
 const HEROD_SAY_AGGRO: i32 = 6194;
 const HEROD_SAY_WHIRLWIND: i32 = 6534;
 const HEROD_SAY_ENRAGE: i32 = 6195;
@@ -28,8 +27,8 @@ const HEROD_NPC_SCARLET_TRAINEE: u32 = 6575;
 const HEROD_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
 const HEROD_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
 
-/// `boss_herodAI` state (fork member order).
-#[allow(clippy::struct_excessive_bools)] // fork member-for-member
+/// `HerodAi` state.
+#[allow(clippy::struct_excessive_bools)] // member-for-member
 pub(crate) struct HerodAi {
     enrage: bool,
     trainee_say: bool,
@@ -61,7 +60,7 @@ impl HerodAi {
         }
     }
 
-    /// `Reset()` fields (the `urand` roll runs in the caller).
+    /// `Reset` fields (the `urand` roll runs in the caller).
     fn reset_fields(&mut self) {
         self.enrage = false;
         self.trainee_say = false;
@@ -75,10 +74,10 @@ impl HerodAi {
     }
 }
 
-/// `mob_scarlet_traineeAI` state. The ctor `urand(1000, 6000)`
-/// start roll runs in the first `reset` dispatch (fork `Reset`
+/// `ScarletTraineeAi` state. The ctor `urand(1000, 6000)`
+/// start roll runs in the first `reset` dispatch (`Reset`
 /// itself never re-rolls).
-#[allow(clippy::struct_excessive_bools)] // fork member-for-member
+#[allow(clippy::struct_excessive_bools)] // member-for-member
 pub(crate) struct ScarletTraineeAi {
     has_fled: bool,
     start_timer_ms: u32,
@@ -100,8 +99,8 @@ impl ScarletTraineeAi {
 }
 
 impl Map {
-    /// `boss_herodAI::EnterEvadeMode` pre-base (fork override
-    /// order: clear root, despawn myrmidons, then base resets).
+    /// `herod_enter_evade` pre-base (override order: clear root, despawn
+    /// myrmidons, then base resets).
     pub(super) fn herod_enter_evade(&mut self, guid: ObjectGuid) {
         if let Some(u) = self.unit_base_mut(guid) {
             u.clear_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
@@ -109,12 +108,12 @@ impl Map {
         self.herod_despawn_myrmidons(guid);
     }
 
-    /// `boss_herodAI::KilledUnit`.
+    /// `herod_killed_unit`.
     pub(super) fn herod_killed_unit(&mut self, guid: ObjectGuid, _victim: ObjectGuid) {
         self.do_script_text(HEROD_SAY_KILL, guid, None, -1);
     }
 
-    /// `boss_herodAI::Reset`.
+    /// `herod_reset`.
     pub(super) fn herod_reset(&mut self, guid: ObjectGuid) {
         let whirlwind = self.rng.urand(10_000, 20_000);
         if let Some(s) = self.ai.get_mut(&guid).and_then(|ai| ai.herod_mut()) {
@@ -123,14 +122,14 @@ impl Map {
         }
     }
 
-    /// `boss_herodAI::Aggro`.
+    /// `herod_aggro`.
     pub(super) fn herod_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.herod_spawn_myrmidons(guid);
         self.do_script_text(HEROD_SAY_AGGRO, guid, None, -1);
         self.do_cast_spell_if_can(guid, HEROD_SPELL_RUSHING_CHARGE, CastTarget::SelfCast);
     }
 
-    /// `boss_herodAI::SpawnMyrmidons`.
+    /// `herod_spawn_myrmidons`.
     pub(super) fn herod_spawn_myrmidons(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.ai.get_mut(&guid).and_then(|ai| ai.herod_mut()) {
             s.myrmidons_spawned = true;
@@ -148,7 +147,7 @@ impl Map {
         }
     }
 
-    /// `boss_herodAI::DespawnMyrmidons`.
+    /// `herod_despawn_myrmidons`.
     pub(super) fn herod_despawn_myrmidons(&mut self, guid: ObjectGuid) {
         let guids = self
             .ai
@@ -169,7 +168,7 @@ impl Map {
         }
     }
 
-    /// `boss_herodAI::EngageMyrmidons`.
+    /// `herod_engage_myrmidons`.
     pub(super) fn herod_engage_myrmidons(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         let guids = self
             .ai
@@ -189,7 +188,7 @@ impl Map {
         }
     }
 
-    /// `boss_herodAI::JustSummoned`.
+    /// `herod_just_summoned`.
     pub(super) fn herod_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         let entry = self.creatures.get(&summoned).map(|c| c.info.entry);
         if entry == Some(HEROD_NPC_SCARLET_TRAINEE) {
@@ -227,7 +226,7 @@ impl Map {
             }
             return;
         }
-        // `SetNoXP` (fork): no no-XP flag in the Rust creature
+        // `SetNoXP`: no no-XP flag in the Rust creature
         // state — recorded remainder (summons grant XP through
         // the generic kill path today).
         if let Some(s) = self.ai.get_mut(&guid).and_then(|ai| ai.herod_mut()) {
@@ -235,7 +234,7 @@ impl Map {
         }
     }
 
-    /// `boss_herodAI::JustDied`.
+    /// `herod_just_died`.
     pub(super) fn herod_just_died(&mut self, guid: ObjectGuid) {
         self.herod_despawn_myrmidons(guid);
         for _ in 0..20 {
@@ -270,10 +269,10 @@ impl Map {
         }
     }
 
-    /// `boss_herodAI::UpdateAI`.
-    #[allow(clippy::too_many_lines)] // fork UpdateAI transcription
+    /// `herod_update`.
+    #[allow(clippy::too_many_lines)] // long update body
     pub(super) fn herod_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Whirlwind root runs before the drive (fork `UNIT_STATE_ROOT`
+        // Whirlwind root runs before the drive (`UNIT_STATE_ROOT`
         // idles the chase generator; the Rust root flag does not gate
         // motion yet, so the cast also `stop_moving`s and the drive is
         // skipped here).
@@ -283,7 +282,7 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, !whirlwind) else {
             return;
         };
-        // Room check (fork order: before the whirlwind branch).
+        // Room check (order: before the whirlwind branch).
         let mut engage = false;
         if let Some(s) = self.ai.get_mut(&guid).and_then(|ai| ai.herod_mut()) {
             if s.myrmidons_spawned && s.room_check_ms <= diff_ms {
@@ -322,7 +321,7 @@ impl Map {
                 return;
             }
         }
-        // Enrage at <=50% (fork also gates on not casting a
+        // Enrage at <=50% (also gates on not casting a
         // non-melee spell; `bot_casting_spell` is the reduced
         // active-cast check).
         let enraged = self
@@ -340,7 +339,7 @@ impl Map {
                 s.enrage = true;
             }
         }
-        // Rushing Charge: fork timer does not tick down while due.
+        // Rushing Charge: timer does not tick down while due.
         let charge_due = {
             let Some(s) = self.ai.get_mut(&guid).and_then(|ai| ai.herod_mut()) else {
                 return;
@@ -354,7 +353,7 @@ impl Map {
         };
         if charge_due {
             // `!pVictim->IsInRange(m_creature, 0, MELEE_RANGE + 10)`
-            // with `MELEE_RANGE` = 1.0 (center distance; the fork
+            // with `MELEE_RANGE` = 1.0 (center distance; the
             // bounding-radius fold is unmodeled).
             let far = match (self.unit_position(guid), self.unit_position(victim)) {
                 (Some(a), Some(b)) => {
@@ -418,7 +417,7 @@ impl Map {
         }
     }
 
-    /// `mob_scarlet_traineeAI::Reset` (+ ctor start roll).
+    /// `trainee_reset` (+ ctor start roll).
     pub(super) fn trainee_reset(&mut self, guid: ObjectGuid) {
         let roll = self.rng.urand(1000, 6000);
         if let Some(s) = self.ai.get_mut(&guid).and_then(|ai| ai.trainee_mut()) {
@@ -430,7 +429,7 @@ impl Map {
         }
     }
 
-    /// `mob_scarlet_traineeAI::UpdateAI`.
+    /// `trainee_update`.
     pub(super) fn trainee_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let start_due = {
             let Some(s) = self.ai.get_mut(&guid).and_then(|ai| ai.trainee_mut()) else {
@@ -480,7 +479,7 @@ impl Map {
         }
     }
 
-    /// `mob_scarlet_traineeAI::MovementInform`.
+    /// `trainee_movement_inform`.
     pub(super) fn trainee_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
         let next: Option<(u32, f32, f32, f32)> = match point_id {
             0 | 100 => {

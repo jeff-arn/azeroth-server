@@ -1,18 +1,17 @@
-//! Player inventory slot operations (Tier 4 step
-//! 4b2): fork `ItemHandler.cpp` packet arms +
-//! `Player` inventory methods over the row model
-//! (`deferred.inventory` live rows; persistence via
-//! the step-4a save diff). Client sync is
+//! Player inventory slot operations: item-handler
+//! packet arms + inventory methods over the row
+//! model (`deferred.inventory` live rows;
+//! persistence via the save diff). Client sync is
 //! snapshot-diff: creates for new item GUIDs,
 //! destroys for removed, values blocks for changed,
 //! plus the player's inv-slot/visible recompute.
 //!
-//! Recorded unmodeled: `m_weaponChangeTimer` gate,
-//! logout-in-progress equip gate, `IsBindedNotWith`
+//! Recorded unmodeled: weapon-change-timer gate,
+//! logout-in-progress equip gate, bind-check
 //! (rows are always the player's own), temporary
 //! loot = `generated_loot` rows, auto-unequip
 //! mail fallback, ammo-id refresh on stack change,
-//! `SetAmmo`/sheath ride the derived-stat refresh.
+//! set-ammo/sheath ride the derived-stat refresh.
 
 use mangos_entities::item::{ItemProtoFacts, fill_item_values, item_guid, item_object};
 use mangos_entities::player::InventoryRow;
@@ -30,7 +29,7 @@ use mangos_world_data::item_prototype::{ItemPrototype, allowed_equip_slots};
 
 use crate::map::{Map, MapEvent};
 
-// Slot ranges (`Player.h`).
+// Slot ranges.
 pub const EQUIPMENT_SLOT_END: u8 = 19;
 pub const INVENTORY_SLOT_BAG_START: u8 = 19;
 pub const INVENTORY_SLOT_BAG_END: u8 = 23;
@@ -54,7 +53,7 @@ pub const SLOT_OFF_HAND: u8 = 16;
 pub const SLOT_RANGED: u8 = 17;
 pub const SLOT_TABARD: u8 = 18;
 
-// `InventoryResult` (`ItemDefines.h`, 5875 values).
+// Equip-error result codes.
 pub type InvResult = u8;
 pub const ERR_OK: InvResult = 0;
 pub const ERR_CANT_EQUIP_LEVEL_I: InvResult = 1;
@@ -285,7 +284,7 @@ impl Map {
         self.stores.item_prototypes.get(item_id)
     }
 
-    /// `SendEquipError` packet event.
+    /// Equip-error packet event.
     pub(crate) fn send_inventory_error(
         &mut self,
         to: ObjectGuid,
@@ -309,8 +308,8 @@ impl Map {
         self.events.push(MapEvent::Packet { to, packet });
     }
 
-    /// `GetSkillValue` over deferred skill rows
-    /// (base value; bonus words ride the same rows).
+    /// Skill value over deferred skill rows (base
+    /// value; bonus words ride the same rows).
     pub(crate) fn skill_value(player: &Player, skill: u32) -> u32 {
         player
             .deferred
@@ -320,7 +319,7 @@ impl Map {
             .map_or(0, |s| s.value)
     }
 
-    /// `ReputationMgr::GetRank` (same math as the
+    /// Reputation rank (same math as the
     /// actor-side mirror in `mangosd`).
     pub(crate) fn reputation_rank(&self, player: &Player, faction: u32) -> u32 {
         const POINTS_IN_RANK: [i32; 8] = [36000, 3000, 3000, 3000, 6000, 12000, 21000, 1000];
@@ -350,9 +349,9 @@ impl Map {
         0
     }
 
-    /// `Player::CanUseItem(Item)` + proto variant
-    /// (`Player.cpp:9969,10001`), `not_loading` form.
-    /// `IsBindedNotWith` is always false for own rows.
+    /// Item-use check + proto variant,
+    /// `not_loading` form. The bind-check is always
+    /// false for own rows.
     pub(crate) fn can_use_item(&self, player: &Player, proto: &ItemPrototype) -> InvResult {
         if !player.unit.is_alive() {
             return ERR_YOU_ARE_DEAD;
@@ -402,8 +401,8 @@ impl Map {
         ERR_OK
     }
 
-    /// `GetItemCount(entry, bank=true)` minus the
-    /// source item.
+    /// Item count (bank included) minus the source
+    /// item.
     fn item_count_excluding(rows: &[InventoryRow], item_id: u32, except_guid: u32) -> u32 {
         rows.iter()
             .filter(|r| r.item.item_id == item_id && r.item.item_guid != except_guid)
@@ -411,7 +410,7 @@ impl Map {
             .sum()
     }
 
-    /// `_CanTakeMoreSimilarItems`.
+    /// Similar-items capacity check.
     fn can_take_more_similar(
         rows: &[InventoryRow],
         proto: &ItemPrototype,
@@ -427,7 +426,7 @@ impl Map {
         ERR_OK
     }
 
-    /// `CanEquipUniqueItem` (flag + `UniqueEquipped`
+    /// Unique-equip check (flag + unique-equipped
     /// category arm; category limit table via
     /// item-prototype fields — 1.12 items use the
     /// flag arm).
@@ -452,7 +451,7 @@ impl Map {
         ERR_OK
     }
 
-    /// Bank bag slots bought (`PLAYER_BYTES_2` byte 2).
+    /// Bank bag slots bought (player-bytes-2 byte 2).
     fn bank_bag_slot_count(player: &Player) -> u8 {
         let word = player
             .unit
@@ -463,17 +462,15 @@ impl Map {
         u8::try_from((word >> 16) & 0xff).unwrap_or(0)
     }
 
-    /// `CanUseBank` over `m_currentBankerGuid`
-    /// (fork
-    /// `UNIT_NPC_FLAG_BANKER`; interact distance
-    /// via the standard 11.1 yd combined bound
-    /// used by `GetNPCIfCanInteractWith`).
+    /// Bank-use check over the recorded banker
+    /// (banker flag; interact distance via the
+    /// standard 11.1 yd combined bound used by the
+    /// npc-interact check).
     fn can_use_bank(&self, player: &Player) -> bool {
-        // `CanUseBank(m_currentBankerGuid)`
-        // (`Player.cpp:2450-2467`): the bank-command
-        // self form, else the full NPC interaction
-        // gate against the recorded banker (pure
-        // check; planners do not run the preamble).
+        // Bank-use check: the bank-command self form,
+        // else the full NPC interaction gate against
+        // the recorded banker (pure check; planners
+        // do not run the preamble).
         let banker = player.current_banker_guid;
         if banker == player.unit.guid() {
             return true;
@@ -484,7 +481,7 @@ impl Map {
         self.npc_can_interact(player.unit.guid(), banker, crate::vendor::NPC_FLAG_BANKER)
     }
 
-    /// `IsValidPos(bag, slot, true)`.
+    /// Whether a packet position is valid.
     fn is_valid_pos(&self, player: &Player, pos: InvPos) -> bool {
         let rows = &player.deferred.inventory;
         if pos.bag == BAG_MAIN {
@@ -513,7 +510,7 @@ impl Map {
         (proto.container_slots > 0).then_some((proto, bag.item.item_guid))
     }
 
-    /// `_CanStoreItem_InSpecificSlot` — returns the
+    /// Specific-slot store check — returns the
     /// remaining count after this slot on success.
     #[allow(clippy::too_many_arguments)]
     fn can_store_specific(
@@ -574,12 +571,12 @@ impl Map {
         Ok(count - need_space)
     }
 
-    /// Auto-store planner (`CanStoreItem` inventory
-    /// arm): specific slot if given, else merge
-    /// phase then free phase in fork order. On
-    /// error returns the code + leftover count.
+    /// Auto-store planner (inventory arm): specific
+    /// slot if given, else merge phase then free
+    /// phase in slot order. On error returns the
+    /// code + leftover count.
     #[allow(clippy::too_many_lines)]
-    #[allow(clippy::too_many_arguments)] // fork CanStoreItem signature
+    #[allow(clippy::too_many_arguments)] // many-arg store signature
     pub(crate) fn can_store_auto(
         &self,
         player: &Player,
@@ -631,7 +628,7 @@ impl Map {
             return Err(ERR_BAG_FULL);
         }
         // Merge phase: keyring, backpack, specialized
-        // bags, general bags (fork loop order).
+        // bags, general bags (loop order).
         let specials: Vec<u8> = (INVENTORY_SLOT_BAG_START..INVENTORY_SLOT_BAG_END)
             .filter(|&b| {
                 self.bag_at(&player.deferred.inventory, b)
@@ -668,8 +665,7 @@ impl Map {
             if count == 0 {
                 return Ok(dest);
             }
-            // Merge phase skips empty slots (fork
-            // `merge=true` arm).
+            // Merge phase skips empty slots (merge arm).
             if row_index_at(&player.deferred.inventory, *pos).is_none() {
                 continue;
             }
@@ -733,7 +729,7 @@ impl Map {
 
     /// Bank auto-store planner (`CanBankItem`
     /// inventory arm over bank slots).
-    #[allow(clippy::too_many_arguments)] // fork CanBankItem signature
+    #[allow(clippy::too_many_arguments)] // many-arg bank signature
     fn can_bank_auto(
         &self,
         player: &Player,
@@ -794,7 +790,7 @@ impl Map {
         }
     }
 
-    /// `IsTwoHandUsed` over rows.
+    /// Whether two hands are used, over rows.
     fn two_hand_used(&self, rows: &[InventoryRow]) -> bool {
         rows.iter()
             .find(|r| r.bag == 0 && r.slot == SLOT_MAIN_HAND)
@@ -802,12 +798,13 @@ impl Map {
             .is_some_and(|p| p.inventory_type == 17)
     }
 
-    /// `CanDualWield`: dual-wield spell 674.
+    /// Whether the player can dual wield (dual-wield
+    /// spell 674).
     fn can_dual_wield(player: &Player) -> bool {
         player.deferred.spells.iter().any(|s| s.spell == 674)
     }
 
-    /// `FindEquipSlot`.
+    /// Equip-slot search.
     fn find_equip_slot(player: &Player, proto: &ItemPrototype, slot: u8, swap: bool) -> Option<u8> {
         let rows = &player.deferred.inventory;
         let at = |s: u8| rows.iter().any(|r| r.bag == 0 && r.slot == s);
@@ -826,9 +823,9 @@ impl Map {
         if !swap {
             // Preferred empty slot (weapon specials
             // collapse to first-empty in the row
-            // model: fork prefers mainhand for 1H,
-            // empty hand, and trinket slot 2 falls
-            // back to slot 1).
+            // model: prefers mainhand for 1H, empty
+            // hand, and trinket slot 2 falls back
+            // to slot 1).
             for s in &candidates {
                 if !at(*s) {
                     return Some(*s);
@@ -836,7 +833,7 @@ impl Map {
             }
             return None;
         }
-        // Swap: first slot (fork honors expected
+        // Swap: first slot (honors expected
         // unique-equip replacement and the
         // finger/trinket slot-2-last ordering via
         // the allowed-slot order).
@@ -853,9 +850,9 @@ impl Map {
         candidates.first().copied()
     }
 
-    /// `CanEquipItem(slot, dest, proto, src, swap,
-    /// not_loading=true)`. Returns the equipment
-    /// slot on success.
+    /// Equip-item check (slot, proto, src, swap,
+    /// not-loading form). Returns the equipment slot
+    /// on success.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn can_equip_item(
         &self,
@@ -866,13 +863,13 @@ impl Map {
         swap: bool,
     ) -> Result<u8, InvResult> {
         let rows = &player.deferred.inventory;
-        // Fork order (Player.cpp:9631-9678): stunned /
-        // combat gates, FindEquipSlot, CanUseItem,
-        // occupied-slot, then unique-equipped.
-        // UNMODELED: CanTakeMoreSimilarItems precedes
-        // these in the fork.
+        // Check order: stunned / combat gates, slot
+        // search, use check, occupied-slot, then
+        // unique-equipped.
+        // UNMODELED: the similar-items check precedes
+        // these.
         if player.unit.is_in_combat() && proto.class == 2 && proto.subclass == 10 {
-            // Staves cannot swap in combat (fork quirk).
+            // Staves cannot swap in combat (quirk).
             // (Weapon-class arm below covers the rest.)
         }
         if player.unit.is_in_combat() && !can_change_equip_in_combat(proto) {
@@ -885,7 +882,7 @@ impl Map {
             .values()
             .has_flag(offsets::UNIT_FIELD_FLAGS, 0x0004_0000)
         {
-            // UNIT_FLAG_STUNNED
+            // Stunned flag
             return Err(ERR_YOU_ARE_STUNNED);
         }
         let Some(dest) = Self::find_equip_slot(player, proto, slot, swap) else {
@@ -934,7 +931,7 @@ impl Map {
         Ok(dest)
     }
 
-    /// `CanUnequipItem(pos, swap)`.
+    /// Unequip-item check.
     fn can_unequip_item(&self, player: &Player, slot: u8, swap: bool) -> InvResult {
         let rows = &player.deferred.inventory;
         let Some(item) = rows.iter().find(|r| r.bag == 0 && r.slot == slot) else {
@@ -1078,11 +1075,10 @@ impl Map {
         }
     }
 
-    /// `StoreItem(dest, item, update)`: apply a
-    /// store plan for `count` of `proto` sourced
-    /// from `src` (an existing row being moved/
-    /// merged) — new stacks clone the source row
-    /// with a fresh guid (fork `CloneItem`).
+    /// Store-item application: apply a store plan
+    /// for `count` of `proto` sourced from `src`
+    /// (an existing row being moved/merged) — new
+    /// stacks clone the source row with a fresh guid.
     pub(crate) fn store_apply(&mut self, guid: ObjectGuid, dest: &[StoreDest], src: &InventoryRow) {
         let src_guid = src.item.item_guid;
         let mut first_free_used = false;
@@ -1130,8 +1126,8 @@ impl Map {
     }
 
     /// Remove `count` from the row at `pos`
-    /// (`DestroyItemCount` single-pos core); the
-    /// row dies at 0. Returns false if missing.
+    /// (single-pos destroy core); the row dies at 0.
+    /// Returns false if missing.
     fn destroy_at(&mut self, guid: ObjectGuid, pos: InvPos, count: u32) -> bool {
         let Some(entry) = self.players.get_mut(&guid) else {
             return false;
@@ -1148,9 +1144,9 @@ impl Map {
         true
     }
 
-    /// `AutoUnequipOffhandIfNeed` (+ mail fallback
-    /// unmodeled: full inventory leaves the offhand
-    /// equipped and the caller errs).
+    /// Auto-unequip offhand if needed (+ mail
+    /// fallback unmodeled: full inventory leaves the
+    /// offhand equipped and the caller errs).
     pub(crate) fn auto_unequip_offhand(&mut self, guid: ObjectGuid) -> bool {
         let Some(entry) = self.players.get(&guid) else {
             return false;
@@ -1186,7 +1182,7 @@ impl Map {
 }
 
 impl Map {
-    /// `EquipItem` row effect: move + `BoP` binding.
+    /// Equip row effect: move + bind-on-pickup binding.
     pub(crate) fn equip_apply(
         rows: &mut [InventoryRow],
         item_guid_low: u32,
@@ -1216,8 +1212,7 @@ impl Map {
         Some(rows.remove(idx))
     }
 
-    /// `HandleDestroyItemOpcode` + `DestroyItemCount`
-    /// at one position.
+    /// Destroy-item arm at one position.
     pub fn destroy_item(&mut self, guid: ObjectGuid, pos: InvPos, count: u8) {
         let Some(entry) = self.players.get(&guid) else {
             return;
@@ -1268,15 +1263,15 @@ impl Map {
         self.sync_inventory(guid, &pre);
     }
 
-    /// `HandleSplitItemOpcode` + `SplitItem`
-    /// (trade-window arm unmodeled: no trade yet).
+    /// Split-item arm (trade-window arm unmodeled:
+    /// no trade yet).
     /// # Panics
     ///
     /// Panics only if the acting player vanishes between
     /// the entry lookup and application (unreachable on
     /// the single map thread).
     #[allow(clippy::too_many_lines)]
-    #[allow(clippy::similar_names)] // fork src/dst dest locals
+    #[allow(clippy::similar_names)] // src/dst dest locals
     pub fn split_item(&mut self, guid: ObjectGuid, src: InvPos, dst: InvPos, count: u8) {
         if src == dst || count == 0 {
             return;
@@ -1325,11 +1320,11 @@ impl Map {
         };
         let src_item = item_guid(src_row.item.item_guid);
         let count = u32::from(count);
-        // Fork `CanBeMergedPartlyWith` refuses on
-        // `HasGeneratedLoot` (live unlooted window
-        // content), not on the persisted bool: an
-        // emptied container splits again, an
-        // ungenerated one was never blocked.
+        // Partial-merge check refuses on generated
+        // loot (live unlooted window content), not on
+        // the persisted bool: an emptied container
+        // splits again, an ungenerated one was never
+        // blocked.
         if self.item_has_generated_loot(src_row.item.item_guid) {
             self.send_inventory_error(
                 guid,
@@ -1439,7 +1434,7 @@ impl Map {
             }
             Err(e) => {
                 // Restore the source count; the clone
-                // guid is burned (fork deletes it too).
+                // guid is burned.
                 let entry = self.players.get_mut(&guid).expect("player");
                 entry
                     .player
@@ -1466,7 +1461,7 @@ impl Map {
         }
     }
 
-    /// `HandleSwapInvItemOpcode` (bag-0 slots).
+    /// Swap-inventory-item arm (bag-0 slots).
     pub fn swap_inv_item(&mut self, guid: ObjectGuid, src_slot: u8, dst_slot: u8) {
         if src_slot == dst_slot {
             return;
@@ -1510,7 +1505,7 @@ impl Map {
         self.swap_item(guid, src, dst);
     }
 
-    /// `HandleSwapItem` (arbitrary positions).
+    /// Swap-item arm (arbitrary positions).
     pub fn swap_item_packet(&mut self, guid: ObjectGuid, src: InvPos, dst: InvPos) {
         if src == dst {
             return;
@@ -1552,9 +1547,9 @@ impl Map {
         self.swap_item(guid, src, dst);
     }
 
-    /// `Player::SwapItem`.
+    /// Swaps two items.
     #[allow(clippy::too_many_lines)]
-    #[allow(clippy::similar_names)] // fork src/dst dest locals
+    #[allow(clippy::similar_names)] // src/dst dest locals
     fn swap_item(&mut self, guid: ObjectGuid, src: InvPos, dst: InvPos) {
         let Some(entry) = self.players.get(&guid) else {
             return;
@@ -1717,15 +1712,15 @@ impl Map {
             if let Ok(dest) = merge_check {
                 if src_row.item.count + dst_row.item.count <= src_proto.stackable {
                     // Full merge: dst (or equip slot)
-                    // keeps ITS row identity in fork
-                    // StoreItem semantics — the merged
+                    // keeps its row identity in
+                    // store-item semantics — the merged
                     // count lands on the dest plan.
                     let owned = self.detach(guid, src).expect("src");
                     if dst.is_equipment() {
                         let e_dest = dest[0].pos.slot;
                         // Equipped stack absorbs the
-                        // source clone (fork EquipItem
-                        // merges into equipped item).
+                        // source clone (equip merges
+                        // into the equipped item).
                         self.destroy_at(guid, InvPos::new(BAG_MAIN, e_dest), 0);
                         let entry = self.players.get_mut(&guid).expect("player");
                         let mut merged = owned;
@@ -1900,7 +1895,7 @@ impl Map {
         self.sync_inventory(guid, &pre);
     }
 
-    /// `HandleAutoEquipItemOpcode`.
+    /// Auto-equip-item arm.
     /// # Panics
     ///
     /// Panics only if the acting player vanishes between
@@ -2097,8 +2092,8 @@ impl Map {
         }
     }
 
-    /// `HandleAutoEquipItemSlotOpcode`: equip the
-    /// item identified by GUID into `dst_slot`.
+    /// Auto-equip-item-slot arm: equip the item
+    /// identified by GUID into `dst_slot`.
     pub fn auto_equip_item_slot(&mut self, guid: ObjectGuid, item: ObjectGuid, dst_slot: u8) {
         if !(InvPos::new(BAG_MAIN, dst_slot)).is_equipment() {
             return;

@@ -1,14 +1,9 @@
-//! Auction house persistence (`AuctionHouseMgr::
-//! LoadAuctionItems` / `LoadAuctions`,
-//! `AuctionEntry::SaveToDB` / `DeleteFromDB`, bid
-//! updates): the `auction` table plus the boot
-//! cleanup (auctions whose item row is gone are
-//! deleted; auctions whose house id is unknown have
-//! their item mailed back and are deleted). Auction
-//! items are the `item_instance` rows the sell
-//! handler detached from `character_inventory`, the
-//! same DB-backed item pattern as mail/trade until
-//! the runtime Item system lands (Phase 6).
+//! Auction house persistence: the `auction` table plus the boot
+//! cleanup (auctions whose item row is gone are deleted; auctions
+//! whose house id is unknown have their item mailed back and are
+//! deleted). Auction items are the `item_instance` rows the sell
+//! handler detached from `character_inventory`, the same DB-backed
+//! item pattern as mail/trade until the runtime Item system lands.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -36,26 +31,23 @@ pub struct StoredAuction {
     pub deposit: u32,
 }
 
-/// Boot-loaded auction state (`LoadAuctionItems` +
-/// `LoadAuctions` output, after the fork's cleanup).
+/// Boot-loaded auction state: auctions plus their items after the
+/// boot cleanup.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LoadedAuctions {
     pub auctions: Vec<StoredAuction>,
-    /// Auction items by item guid (`mAitems`).
+    /// Auction items by item guid.
     pub items: Vec<ItemInstanceRow>,
-    /// Seller account per auction id
-    /// (`GetPlayerAccountIdByGUID` at load).
+    /// Seller account per auction id, resolved at load.
     pub owner_accounts: Vec<(u32, u32)>,
-    /// `ObjectMgr::GenerateAuctionID` seed: one past
-    /// the greatest auction id seen, at least 1.
+    /// Auction-id seed: one past the greatest auction id seen, at
+    /// least 1.
     pub next_auction_id: u32,
 }
 
-/// Loads auction items and auctions with the fork's
-/// boot cleanup. `valid_house_ids` is the
-/// `AuctionHouse.dbc` id set; `prototype_exists`
-/// mirrors the unknown-prototype skip in
-/// `LoadAuctionItems`. Auctions referencing a missing
+/// Loads auction items and auctions with the boot cleanup.
+/// `valid_house_ids` is the `AuctionHouse.dbc` id set;
+/// `prototype_exists` skips unknown prototypes. Auctions referencing a missing
 /// item are deleted; auctions in an unknown house
 /// have the item mailed back (goblin house 7 as the
 /// mail sender) and are deleted.
@@ -131,8 +123,7 @@ pub fn load_auctions<S: BuildHasher>(
             continue;
         }
         if !valid_house_ids.contains(&auction.house_id) {
-            // Mail the item back from the goblin house,
-            // like the fork's LookupEntry(7) fallback.
+            // Mail the item back from the neutral goblin house (id 7).
             insert_mail(
                 conn,
                 &NewMail {
@@ -163,7 +154,7 @@ pub fn load_auctions<S: BuildHasher>(
     Ok(loaded)
 }
 
-/// Character account lookup (`GetPlayerAccountIdByGUID`).
+/// Character account lookup by owner guid.
 ///
 /// # Errors
 ///
@@ -172,7 +163,7 @@ fn account_of(conn: &mut mysql::Conn, guid_low: u32) -> Result<Option<u32>, DbEr
     crate::mail::account_id_by_guid(conn, guid_low)
 }
 
-/// `AuctionEntry::SaveToDB`.
+/// Insert one `auction` row.
 ///
 /// # Errors
 ///
@@ -199,7 +190,7 @@ pub fn insert_auction(conn: &mut mysql::Conn, auction: &StoredAuction) -> Result
     .map_err(DbError::Driver)
 }
 
-/// `AuctionEntry::DeleteFromDB`.
+/// Delete one `auction` row.
 ///
 /// # Errors
 ///
@@ -228,9 +219,9 @@ pub fn update_bid(
     .map_err(DbError::Driver)
 }
 
-/// Detaches a sold item from the seller's inventory
-/// (`MoveItemFromInventory` + `DeleteFromInventoryDB`;
-/// the instance row stays, still owned by the seller).
+/// Detaches a sold item from the seller's inventory: the inventory
+/// row is deleted while the instance row stays, still owned by the
+/// seller.
 ///
 /// # Errors
 ///
@@ -262,7 +253,7 @@ mod tests {
     }
 }
 
-/// One `auctionhousebot` row (`AuctionHouseBotMgr::Load`).
+/// One `auctionhousebot` row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AhBotItemRow {
     pub item: u32,
@@ -332,8 +323,7 @@ pub fn save_ahbot_refresh_time(conn: &mut mysql::Conn, now: i64) -> Result<(), D
     Ok(())
 }
 
-/// Seller characters for an account in the AH bot guid
-/// window (`LoadSellerIdentities`).
+/// Seller characters for an account in the AH bot guid window.
 ///
 /// # Errors
 ///
@@ -355,8 +345,8 @@ pub fn load_ahbot_sellers(
         .collect())
 }
 
-/// Name/guid collision probe + minimal character row
-/// insert (`CreateSellerIdentities`).
+/// Name/guid collision probe + minimal character row insert for a
+/// seller identity.
 ///
 /// # Errors
 ///
@@ -405,7 +395,7 @@ pub fn create_ahbot_item(conn: &mut mysql::Conn, item_id: u32, count: u32) -> Re
     Ok(item_low)
 }
 
-/// `Item::DeleteFromDB` for one instance.
+/// Delete one `item_instance` row.
 ///
 /// # Errors
 ///

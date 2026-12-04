@@ -1,8 +1,7 @@
-//! Tier 3 Slice 2 step 3 (`CreatureAI` script
-//! framework) live evidence on the dev bench:
+//! (`CreatureAI` script framework) live evidence on the dev bench:
 //! `boss_herod` + `mob_scarlet_trainee` through
 //! the generalized dispatchers. Expected values
-//! from independent SQL + fork `boss_herod.cpp`.
+//! from independent SQL +.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -518,7 +517,7 @@ fn bench_core_rager_damage_taken() {
         .object
         .values()
         .get_u32(offsets::UNIT_FIELD_MAXHEALTH);
-    // Just above 50%: any hit over ~100 would cross the fork
+    // Just above 50%: any hit over ~100 would cross the
     // threshold, so `DamageTaken` zeroes it (and heals).
     let set_hp = max / 2 + 100;
     if let Some(c) = map.creature_mut(rager) {
@@ -563,7 +562,7 @@ fn bench_ossirian_slice() {
     let boss = find_creature(&map, player, 15_339).expect("Ossirian in view");
     assert!(map.ai_in_combat(boss), "Ossirian engaged");
     // Aggro casts Strength of Ossirian (25176) and summons the
-    // two tornados at the fork spawn points.
+    // two tornados at the spawn points.
     let mut aura_ok = false;
     for _ in 0..200 {
         tick(&mut map, &mut now, 1);
@@ -721,7 +720,7 @@ fn bench_holy_shock_spell_script() {
     println!("LIVE-HOLY-SHOCK-SPELL-SCRIPT-PASS");
 }
 
-/// Tier 3 Slice 2 step 4 (aura-script host): Curse of
+/// (aura-script host): Curse of
 /// the Bleakheart (6946, `spell_curse_of_bleakheart`)
 /// `OnBeforeApply` sets the first periodic tick to 5s;
 /// `OnPeriodicDummy` gives 5% per tick for the target
@@ -791,7 +790,7 @@ fn bench_bleakheart_aura_script() {
     println!("LIVE-BLEAKHEART-AURA-SCRIPT-PASS");
 }
 
-/// Tier 3 Slice 2 step 4 (spell lanes): Conflagrate
+/// (spell lanes): Conflagrate
 /// (17962, `spell_warlock_conflagrate`) `OnCheckCast`
 /// requires the caster's own Immolate on the target;
 /// without it the cast fails `TARGET_AURASTATE` (103).
@@ -829,7 +828,7 @@ fn bench_conflagrate_check_cast_gate() {
     println!("LIVE-CONFLAGRATE-CHECKCAST-PASS");
 }
 
-/// Tier 3 Slice 2 step 5 (gossip host): Horde Res
+/// (gossip host): Horde Res
 /// Fixer (13857, `npc_res_fixes`) — hello builds the
 /// 6440 menu with one item (sender 1, action 1001);
 /// select removes resurrection sickness (15007)
@@ -889,10 +888,10 @@ fn bench_res_fixer_gossip() {
     println!("LIVE-RES-FIXER-GOSSIP-PASS");
 }
 
-/// Tier 3 step-6 exemplar: `at_murloc_camp`
-/// (`darkshore.cpp:1134`) — quest 4740 incomplete +
+/// Exemplar: `at_murloc_camp`
+/// — quest 4740 incomplete +
 /// trigger 1966 summons Murkdeep (10323); a second
-/// trigger while he lives is a fork no-op.
+/// trigger while he lives is a no-op.
 #[test]
 #[ignore = "requires vmangos-rs/.env.test + local dev bench DB"]
 fn bench_at_murloc_camp() {
@@ -911,10 +910,10 @@ fn bench_at_murloc_camp() {
         .expect("player")
         .set_quest_status(4740, 3);
     let handled = map.area_trigger_script(player, 1966, "at_murloc_camp");
-    assert!(!handled, "fork script acts but returns false");
-    // Off-phase (`VISIBILITY_OFF` until ~61s, `darkshore.cpp:1066`):
+    assert!(!handled, "script acts but returns false");
+    // Off-phase (`VISIBILITY_OFF` until ~61s):
     // the event advances while Murkdeep stays hidden — phase-1
-    // adds arrive at ~1s (`darkshore.cpp:1084-1088`).
+    // adds arrive at ~1s.
     tick(&mut map, &mut now, 120);
     assert!(
         find_creature(&map, player, 10323).is_none(),
@@ -924,7 +923,7 @@ fn bench_at_murloc_camp() {
         find_creature(&map, player, 2202).is_some(),
         "phase-1 coat runners summoned while murkdeep hidden"
     );
-    // Fork reveal at ~61s (1s + 30s + 30s, `darkshore.cpp:1080-1110`):
+    // Reveal at ~61s (1s + 30s + 30s):
     // tick well past it, then Murkdeep is visible and immune-free.
     tick(&mut map, &mut now, 1200);
     let murkdeep = find_creature(&map, player, 10323).expect("murkdeep revealed");
@@ -945,8 +944,8 @@ fn bench_at_murloc_camp() {
     println!("LIVE-MURKDEEP-AREATRIGGER-PASS");
 }
 
-/// Tier 3 step-6 dummy host exemplar: `peon_wake_up`
-/// (`durotar.cpp`) — Awaken Peon (19938) on a sleeping
+/// Dummy host exemplar: `peon_wake_up`
+/// — Awaken Peon (19938) on a sleeping
 /// Lazy Peon (10556, sleep buff 17743) grants quest
 /// 5441 monster credit via `pEffectDummyCreature`.
 #[test]
@@ -1025,11 +1024,11 @@ fn bench_peon_wake_up_dummy() {
     println!("LIVE-PEON-WAKEUP-DUMMY-PASS");
 }
 
-/// Tier 3 step-6 process-event exemplar:
+/// Process-event exemplar:
 /// `event_test_of_endurance` (747) via the Harpy
 /// Foodstuffs goober (20447, quest gate 1150) summons
 /// Grenka (4490); a second use while she lives is a
-/// fork no-op.
+/// No-op.
 #[test]
 #[ignore = "requires vmangos-rs/.env.test + local dev bench DB"]
 fn bench_test_of_endurance_process_event() {

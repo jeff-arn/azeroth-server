@@ -1,7 +1,6 @@
-//! Tier 3 Slice 2 batch 4 (Scarlet Monastery,
-//! Zul'Gurub, Uldaman, Sunken Temple) live evidence
+//! (Scarlet Monastery, Zul'Gurub, Uldaman, Sunken Temple) live evidence
 //! on the dev bench. Expected values come from
-//! independent SQL and the fork cpp.
+//! independent SQL.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -278,7 +277,7 @@ fn bench_scarlet_monastery_slice() {
     // TYPE_MOGRAINE_AND_WHITE_EVENT=1, TYPE_ASHBRINGER_EVENT=2.
     assert_eq!(map.instance_get_data(1), Some(0), "SM instance created");
     assert_eq!(map.instance_get_data(2), Some(0));
-    // Fork Save() recomputes from the live encounter pair.
+    // Save recomputes from the live encounter pair.
     assert_eq!(map.instance_save().as_deref(), Some("0 0"));
     assert!(map.instance_set_data(1, 4)); // STAGE_MOGRAINE_DONE
     assert_eq!(map.instance_save().as_deref(), Some("4 0"));
@@ -344,7 +343,7 @@ fn bench_zulgurub_slice() {
     let (mut map, player, respawns) = make_map(&stores, 309);
     let mut now = 1000u32;
     tick(&mut map, &mut now, 4);
-    // Lazy Create(): game day for 1_800_000_000 is 20833,
+    // Lazy Create: game day for 1_800_000_000 is 20833,
     // weekmod 0 -> boss 15082.
     assert_eq!(map.instance_get_data(10), Some(15082), "random boss rolled");
     assert_eq!(
@@ -377,7 +376,7 @@ fn bench_zulgurub_slice() {
         .map_or(0, |h| h.stack);
     assert_eq!(stack, 4, "one priest down");
     // Hakkar's script Aggro set TYPE_HAKKAR IN_PROGRESS during
-    // the temple wait (boss_hakkar.cpp:123, CreatureAI slice).
+    // the temple wait (CreatureAI slice).
     assert_eq!(
         map.instance_save().as_deref(),
         Some("3 0 0 0 0 0 0 0 1 15082 0 0")
@@ -412,7 +411,7 @@ fn bench_uldaman_slice() {
     assert!(map.instance_set_data64(0, player));
     assert_eq!(map.instance_get_data64(0), Some(player));
     // Ironaya door DONE: 27s keystone timer unfreezes her
-    // (faction 45 -> 415 via fork SetFactionTemplateId(415)).
+    // (faction 45 -> 415 via SetFactionTemplateId(415)).
     let mut now = 1000u32;
     relocate(&mut map, player, &respawns, -238.0, 310.0, -46.0);
     tick(&mut map, &mut now, 120);

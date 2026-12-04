@@ -1,9 +1,8 @@
-//! Character-database access for the Phase 3 login path:
-//! the char-enum query (`CharacterHandler.cpp:167-178`) and the
-//! synchronous account-data/tutorial loads that run during
-//! world auth (`WorldSession.cpp:872-908,972-995`). Phase 3 is
-//! read-only here: `SetAccountData`/tutorial *saves* are write
-//! paths and stay unported with character save (Phase 6).
+//! Character-database access for the login path: the char-enum
+//! query and the synchronous account-data/tutorial loads that run
+//! during world auth. This layer is read-only here:
+//! account-data/tutorial *saves* are write paths and stay with
+//! character save.
 
 use mysql::prelude::Queryable;
 
@@ -12,8 +11,7 @@ use crate::actor::DbActor;
 
 /// One row of the 23-column char-enum SELECT, in column order.
 /// Join-nullable fields (`guild_member`, `character_pet`) are
-/// `Option`; C++ reads them through NULL-tolerant `Field`
-/// accessors (NULL → 0 / "").
+/// `Option` (NULL → 0 / "").
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharEnumRow {
     pub guid: u32,
@@ -41,8 +39,8 @@ pub struct CharEnumRow {
     pub equipment_cache: Option<String>,
 }
 
-/// Transcribed verbatim from `CharacterHandler.cpp:169-177`
-/// (account becomes a bind; `PET_SAVE_AS_CURRENT` stays literal).
+/// Char-enum SELECT: account arrives as a bind and the current-pet
+/// slot filter stays literal.
 const CHAR_ENUM_SQL: &str = "SELECT `characters`.`guid`, `characters`.`name`, `characters`.`race`, \
     `characters`.`class`, `characters`.`gender`, `characters`.`skin`, `characters`.`face`, \
     `characters`.`hair_style`, `characters`.`hair_color`, `characters`.`facial_hair`, \
@@ -94,8 +92,8 @@ pub struct AccountDataEntry {
     pub data: String,
 }
 
-/// The identity fields a `SMSG_NAME_QUERY_RESPONSE` serves
-/// (`QueryHandler.cpp:57-79` over the `characters` row).
+/// The identity fields a `SMSG_NAME_QUERY_RESPONSE` serves (read
+/// over the `characters` row).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NameQueryRow {
     pub name: String,
@@ -104,13 +102,11 @@ pub struct NameQueryRow {
     pub class: u8,
 }
 
-/// Everything `Player::SaveNewPlayer` (`Player.cpp:16051`)
-/// writes for a fresh character, precomputed by the world
+/// Everything a fresh character needs, precomputed by the world
 /// actor from the create-info stores (position, base
 /// health/power, taxi mask, equipment cache, starter
-/// actions). Starting *items* are not rows yet, exactly
-/// like the fork: they materialize at first login
-/// (`AddStartingItems`, `Player.cpp:14883`).
+/// actions). Starting *items* are not rows yet: they materialize
+/// at first login.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewCharacter {
     pub account_id: u32,
@@ -130,11 +126,11 @@ pub struct NewCharacter {
     pub position_y: f32,
     pub position_z: f32,
     pub orientation: f32,
-    /// `known_taxi_mask` text: 8 words, word 0 the race
-    /// `startingTaxiMask` (`PlayerTaxi::InitTaxiNodes`).
+    /// `known_taxi_mask` text: 8 words, word 0 the race starting
+    /// mask.
     pub taxi_mask: String,
-    /// `PLAYER_EXTRA_*` bits (`SaveNewPlayer`: whispers for
-    /// players, GM tickets above `SEC_PLAYER`).
+    /// Extra-flags bits: whispers for players, GM tickets above
+    /// `SEC_PLAYER`.
     pub extra_flags: u32,
     pub health: u32,
     /// `power1..=power5` (`MAX_POWERS`).
@@ -150,9 +146,8 @@ pub struct NewCharacter {
     pub now: u64,
 }
 
-/// The delete-time identity read (`PlayerCacheData`
-/// fields the delete handler consults: account gate,
-/// `CharDelete.MinLevel` resolution, log line).
+/// The delete-time identity read: account gate,
+/// minimum-level resolution, log line.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CharacterOwner {
     pub account_id: u32,
@@ -160,15 +155,14 @@ pub struct CharacterOwner {
     pub level: u32,
 }
 
-/// A resolved `Player::DeleteFromDB` plan
-/// (`Player.cpp:4361`): the actor already folded
-/// `CharDelete.Method`/`MinLevel` into `method`
-/// (0 = full cascade, 1 = soft unlink).
+/// A resolved delete plan: the actor already folded the
+/// configured method into `method` (0 = full cascade, 1 = soft
+/// unlink).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeletePlan {
     pub method: u8,
-    /// The deleted character's account (COD-return
-    /// delivery-delay comparison, `SendReturnToSender`).
+    /// The deleted character's account (COD-return delivery-delay
+    /// comparison).
     pub account_id: u32,
     /// `MailDeliveryDelay` seconds for returned COD mail
     /// crossing accounts.
@@ -215,8 +209,8 @@ impl CharacterDb {
         })
     }
 
-    /// `SELECT type, time, data FROM account_data WHERE account = ?`
-    /// (`WorldSession.cpp:874`).
+    /// Global account-data rows for one account
+    /// (`SELECT type, time, data FROM account_data WHERE account = ?`).
     ///
     /// # Errors
     ///
@@ -234,8 +228,9 @@ impl CharacterDb {
         })
     }
 
-    /// `SELECT type, time, data FROM character_account_data
-    /// WHERE guid = ?` (`CharacterHandler.cpp:96`).
+    /// Character account-data rows for one character
+    /// (`SELECT type, time, data FROM character_account_data
+    /// WHERE guid = ?`).
     ///
     /// # Errors
     ///
@@ -268,9 +263,8 @@ impl CharacterDb {
             .call(move |conn| crate::character_load::load_character(conn, guid_low))
     }
 
-    /// The `CMSG_NAME_QUERY` fallback identity lookup, serving
-    /// the fields the C++ keeps in `PlayerCacheData`
-    /// (`ObjectMgr.cpp:663-681`); `Ok(None)` = no such character.
+    /// The `CMSG_NAME_QUERY` fallback identity lookup, serving the
+    /// cached identity fields; `Ok(None)` = no such character.
     ///
     /// # Errors
     ///
@@ -293,8 +287,7 @@ impl CharacterDb {
         })
     }
 
-    /// Tutorial flags; `None` when the account has no row
-    /// (`TUTORIALDATA_NEW`, `WorldSession.cpp:972-995`).
+    /// Tutorial flags; `None` when the account has no row.
     ///
     /// # Errors
     ///
@@ -310,9 +303,8 @@ impl CharacterDb {
         })
     }
 
-    /// `ObjectMgr::GetPlayerGuidByName` existence half
-    /// (name-in-use gate at create; soft-deleted rows
-    /// carry `name=''` so they never match).
+    /// Name-in-use gate at create; soft-deleted rows carry
+    /// `name=''` so they never match.
     ///
     /// # Errors
     ///
@@ -329,8 +321,8 @@ impl CharacterDb {
     }
 
     /// `SELECT COUNT(guid) ... WHERE account = ?`
-    /// (`World::_UpdateRealmCharCount` recount and the
-    /// per-account create gate input).
+    /// (realm char-count recount and the per-account create gate
+    /// input).
     ///
     /// # Errors
     ///
@@ -345,7 +337,7 @@ impl CharacterDb {
         })
     }
 
-    /// The `PlayerCacheData` identity subset for delete;
+    /// The cached identity subset for delete;
     /// `Ok(None)` = no such character.
     ///
     /// # Errors
@@ -368,16 +360,13 @@ impl CharacterDb {
         })
     }
 
-    /// `HandleCharRenameOpcode` gate + callback
-    /// (`CharacterHandler.cpp:839,863`): the character
-    /// must belong to the account, carry
-    /// `CHARACTER_FLAG_RENAME` (0x4000), and no
-    /// character may hold the new name; the update
-    /// renames, clears the rename flag, and sets
-    /// `CHARACTER_FLAG_RENAME_NEEDS_GM_REVIEW`
-    /// (0x8000). `Ok(None)` = gate failed (fork replies
-    /// `CHAR_CREATE_ERROR` for every gate miss).
-    /// Returns the old name on success.
+    /// Rename gate + callback: the character must belong to the
+    /// account, carry `CHARACTER_FLAG_RENAME` (0x4000), and no
+    /// character may hold the new name; the update renames, clears
+    /// the rename flag, and sets
+    /// `CHARACTER_FLAG_RENAME_NEEDS_GM_REVIEW` (0x8000).
+    /// `Ok(None)` = gate failed (every gate miss reports
+    /// `CHAR_CREATE_ERROR`). Returns the old name on success.
     ///
     /// # Errors
     ///
@@ -411,15 +400,11 @@ impl CharacterDb {
         })
     }
 
-    /// `Player::SaveNewPlayer` + `MasterPlayer::Create`/
-    /// `SaveActions` (`Player.cpp:16051`,
-    /// `MasterPlayer.cpp`): one transaction with the
-    /// `characters` REPLACE and the starter
-    /// `character_action` inserts. Returns the allocated
-    /// low guid (`GeneratePlayerLowGuid`; the fork seeds
-    /// its generator past `MAX(guid)` at boot and this
-    /// actor is the only writer, so `MAX+1` inside the
-    /// transaction is the same allocation).
+    /// Character creation: one transaction with the `characters`
+    /// REPLACE and the starter `character_action` inserts. Returns
+    /// the allocated low guid (the id generator is seeded past
+    /// `MAX(guid)` at boot and this actor is the only writer, so
+    /// `MAX+1` inside the transaction is the allocation).
     ///
     /// # Errors
     ///
@@ -443,13 +428,12 @@ impl CharacterDb {
         })
     }
 
-    /// `Player::DeleteFromDB` DB half (`Player.cpp:4361`)
-    /// for an already-resolved `method`: method 1 is the
-    /// soft unlink UPDATE; method 0 returns COD mail to
-    /// senders, deletes pets (`Pet::DeleteFromDB`), then
-    /// runs the fork's cascade in one transaction. Live
-    /// side effects (guild/group/petition/corpse/cache)
-    /// are the world actor's, before this call.
+    /// Character-delete DB half for an already-resolved `method`:
+    /// method 1 is the soft unlink UPDATE; method 0 returns COD
+    /// mail to senders, deletes pets, then runs the full cascade
+    /// in one transaction. Live side effects
+    /// (guild/group/petition/corpse/cache) are the world actor's,
+    /// before this call.
     ///
     /// # Errors
     ///
@@ -486,11 +470,9 @@ impl CharacterDb {
         })
     }
 
-    /// `Player::DeleteOldCharacters` sweep candidates
-    /// (`Player.cpp:4563`): soft-deleted rows past
-    /// `CharDelete.KeepDays`, at most two per call like
-    /// the fork. The caller runs the full method-0
-    /// delete (with live side effects) per row.
+    /// Old-character sweep candidates: soft-deleted rows past the
+    /// keep-days setting, at most two per call. The caller runs
+    /// the full method-0 delete (with live side effects) per row.
     ///
     /// # Errors
     ///
@@ -520,7 +502,7 @@ impl CharacterDb {
     }
 }
 
-/// The `SaveNewPlayer` transaction body; see
+/// The create-character transaction body; see
 /// [`CharacterDb::create_character`].
 fn create_character_txn(conn: &mut mysql::Conn, new: &NewCharacter) -> Result<u32, DbError> {
     let max_rows: Vec<mysql::Row> =
@@ -599,15 +581,13 @@ struct CodMail {
     money: u32,
 }
 
-/// The method-0 COD return pass (`Player.cpp:4409-4485`,
-/// `MailDraft::SendReturnToSender`): each COD mail with
-/// items is re-mailed to its sender with items re-owned,
+/// The method-0 COD return pass: each COD mail with items is
+/// re-mailed to its sender with items re-owned,
 /// `MAIL_CHECK_MASK_RETURNED`, a 30-day expiry, and the
-/// cross-account delivery delay. Non-player mail and
-/// mail from a missing sender lose their items, as in
-/// the fork. Item-prototype/`LoadFromDB` validity drops
-/// are not reproduced (this layer has no item store;
-/// mailed items were validated at send).
+/// cross-account delivery delay. Non-player mail and mail from a
+/// missing sender lose their items. Load-time item-prototype
+/// validity drops are not reproduced (this layer has no item
+/// store; mailed items were validated at send).
 fn return_cod_mails(
     conn: &mut mysql::Conn,
     guid_low: u32,
@@ -700,8 +680,7 @@ fn return_cod_mails(
                 item: items.first().copied(),
             },
         )?;
-        // `insert_mail` links one item; link any rest the
-        // same way (`SendMailTo` item loop).
+        // `insert_mail` links one item; link any rest the same way.
         for &(item_guid, item_id) in items.iter().skip(1) {
             conn.exec_drop(
                 "INSERT INTO `mail_items` (`mail_id`, `item_guid`, `item_id`, `receiver_guid`) \
@@ -714,8 +693,8 @@ fn return_cod_mails(
     Ok(())
 }
 
-/// The method-0 cascade (`Player.cpp:4505-4527`, pets
-/// via `Pet::DeleteFromDB`), statements in fork order.
+/// The method-0 delete cascade: pets plus the per-table
+/// statements below, in dependency order.
 fn delete_cascade_txn(
     conn: &mut mysql::Conn,
     guid_low: u32,

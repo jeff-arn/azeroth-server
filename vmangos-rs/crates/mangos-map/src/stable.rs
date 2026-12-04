@@ -1,18 +1,11 @@
-//! Pet stable master (Tier 4 step 4h, server
-//! handlers): `NPCHandler.cpp` stable arms —
-//! `SendStablePet` list encoding, `HandleStablePet`,
-//! `HandleUnstablePet`, `HandleBuyStableSlot`,
-//! `HandleStableRevivePet` (fork no-op),
-//! `HandleStableSwapPet`, over the player's loaded
-//! `character_pet` rows (fork `CharacterDatabaseCache`)
-//! plus the live pet.
+//! Pet stable master: list, stable, unstable, buy-slot, revive, and
+//! swap handling over the player's loaded `character_pet` rows plus the
+//! live pet.
 //!
-//! Remainder (recorded, not modeled): the
-//! `CheckStableMaster` GM/self case (`stable` chat
-//! command lookup — self-guid requests fail here);
-//! `SendStablePet` emits the live pet or the slot-0 row
-//! then stabled rows in loaded-row order (the fork
-//! iterates its cache map).
+//! Remainder (recorded, not modeled): the GM/self stable-master case
+//! (`stable` chat command lookup — self-guid requests fail here); the
+//! list reply emits the live pet or the slot-0 row, then stabled rows in
+//! loaded-row order.
 
 use mangos_guid::ObjectGuid;
 use mangos_protocol::buffer::PacketWriter;
@@ -24,14 +17,14 @@ use crate::map::Map;
 use mangos_entities::{PET_SAVE_LAST_STABLE_SLOT, PET_TYPE_HUNTER};
 
 /// `UNIT_NPC_FLAG_STABLEMASTER`
-/// (`UnitDefines.h:666`).
+///.
 pub const NPC_FLAG_STABLEMASTER: u32 = 0x0000_2000;
-/// `MAX_PET_STABLES` (`Pet.h:37`).
+/// `MAX_PET_STABLES`.
 pub const MAX_PET_STABLES: u32 = 2;
-/// `PET_SAVE_FIRST_STABLE_SLOT` (`Pet.h:44`).
+/// `PET_SAVE_FIRST_STABLE_SLOT`.
 pub const PET_SAVE_FIRST_STABLE_SLOT: u32 = 1;
 
-/// `STABLE_ERR_MONEY` (`NPCHandler.cpp:42`).
+/// `STABLE_ERR_MONEY`.
 const STABLE_ERR_MONEY: u8 = 0x01;
 /// `STABLE_ERR_STABLE`.
 const STABLE_ERR_STABLE: u8 = 0x06;
@@ -42,11 +35,11 @@ const STABLE_SUCCESS_UNSTABLE: u8 = 0x09;
 /// `STABLE_SUCCESS_BUY_SLOT`.
 const STABLE_SUCCESS_BUY_SLOT: u8 = 0x0A;
 
-/// `CLASS_HUNTER` (`SharedDefines.h`).
+/// `CLASS_HUNTER`.
 const CLASS_HUNTER: u8 = 3;
 
 impl Map {
-    /// `WorldSession::SendStableResult`.
+    /// `send_stable_result`.
     fn send_stable_result(&mut self, player: ObjectGuid, result: u8) {
         let mut writer = PacketWriter::new();
         writer.write_u8(result);
@@ -54,13 +47,13 @@ impl Map {
         self.send_to_player(player, packet);
     }
 
-    /// `WorldSession::CheckStableMaster`
-    /// (`NPCHandler.cpp:634`). The fork's hunter-class
-    /// arm lives inside `GetNPCIfCanInteractWith`
-    /// (`Player.cpp:2526`); modeled here.
+    /// `check_stable_master`
+    ///. The 's hunter-class
+    /// arm lives inside `npc_if_can_interact_with`
+    ///; modeled here.
     fn check_stable_master(&mut self, player: ObjectGuid, npc: ObjectGuid) -> bool {
         if npc == player {
-            // Spell/GM case: fork requires the `stable`
+            // Spell/GM case: requires the `stable`
             // chat command; not modeled (see header).
             return false;
         }
@@ -71,14 +64,14 @@ impl Map {
         is_hunter && self.npc_if_can_interact_with(player, npc, NPC_FLAG_STABLEMASTER)
     }
 
-    /// `WorldSession::SendStablePet`
-    /// (`NPCHandler.cpp:550`): the `MSG_LIST_STABLED_PETS`
+    /// `send_stable_pet`
+    /// the `MSG_LIST_STABLED_PETS`
     /// reply.
     pub fn send_stable_pet(&mut self, player: ObjectGuid, npc: ObjectGuid) {
         let mut writer = PacketWriter::new();
         writer.write_u64_le(npc.raw());
         // Placeholder for the shown-pet count, then
-        // the purchased stable slots (fork order).
+        // the purchased stable slots ( order).
         writer.write_u8(0);
         let (stable_slots, rows) = match self.players.get(&player) {
             Some(entry) => (
@@ -139,19 +132,19 @@ impl Map {
             }
         }
         let mut bytes = writer.into_vec();
-        // Fork `data.put<uint8>(wpos, num)`: body
+        // `data.put<uint8>(wpos, num)`: body
         // offset 8 (after the guid).
         bytes[8] = num;
         let packet = WorldPacket::with_body(opcode_id::MSG_LIST_STABLED_PETS, bytes);
         self.send_to_player(player, packet);
     }
 
-    /// `WorldSession::HandleListStabledPetsOpcode`
-    /// (`NPCHandler.cpp:530`).
+    /// `packet` handler`
+    ///.
     pub fn list_stabled_pets(&mut self, player: ObjectGuid, npc: ObjectGuid) {
-        // The fork's `GetNPCIfCanInteractWith` rejects
+        // The 's `npc_if_can_interact_with` rejects
         // non-hunters for the stablemaster mask
-        // (`Player.cpp:2526`); failure is silent here.
+        //; failure is silent here.
         let is_hunter = self
             .players
             .get(&player)
@@ -162,8 +155,8 @@ impl Map {
         self.send_stable_pet(player, npc);
     }
 
-    /// `WorldSession::HandleStablePet`
-    /// (`NPCHandler.cpp:658`).
+    /// `stable_pet`
+    ///.
     pub fn stable_pet(&mut self, player: ObjectGuid, npc: ObjectGuid) {
         if !self.unit_is_alive(player) {
             self.send_stable_result(player, STABLE_ERR_STABLE);
@@ -213,8 +206,8 @@ impl Map {
         }
     }
 
-    /// `WorldSession::HandleUnstablePet`
-    /// (`NPCHandler.cpp:704`).
+    /// `unstable_pet`
+    ///.
     pub fn unstable_pet(&mut self, player: ObjectGuid, npc: ObjectGuid, pet_number: u32) {
         if !self.check_stable_master(player, npc) {
             self.send_stable_result(player, STABLE_ERR_STABLE);
@@ -264,8 +257,8 @@ impl Map {
         }
     }
 
-    /// `WorldSession::HandleBuyStableSlot`
-    /// (`NPCHandler.cpp:748`).
+    /// `buy_stable_slot`
+    ///.
     pub fn buy_stable_slot(&mut self, player: ObjectGuid, npc: ObjectGuid) {
         if !self.check_stable_master(player, npc) {
             self.send_stable_result(player, STABLE_ERR_STABLE);
@@ -296,13 +289,13 @@ impl Map {
         self.send_stable_result(player, STABLE_SUCCESS_BUY_SLOT);
     }
 
-    /// `WorldSession::HandleStableRevivePet`
-    /// (`NPCHandler.cpp:768`): the fork handler is
+    /// `stable_revive_pet`
+    /// the handler is
     /// empty; `CMSG_STABLE_REVIVE_PET` is a no-op.
     pub fn stable_revive_pet(&mut self, _player: ObjectGuid) {}
 
-    /// `WorldSession::HandleStableSwapPet`
-    /// (`NPCHandler.cpp:770`).
+    /// `stable_swap_pet`
+    ///.
     pub fn stable_swap_pet(&mut self, player: ObjectGuid, npc: ObjectGuid, pet_number: u32) {
         if !self.check_stable_master(player, npc) {
             self.send_stable_result(player, STABLE_ERR_STABLE);

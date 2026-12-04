@@ -1,19 +1,18 @@
-//! Per-player battleground runtime state (`Player.h`
-//! `m_bgBattleGroundQueueID` + `BGData`, Tier 3 Slice 3).
+//! Per-player battleground runtime state (queue ids + BG data).
 
 use mangos_db::character_load::BgDataRow;
 
 use crate::unit::Team;
 
-/// `PLAYER_MAX_BATTLEGROUND_QUEUES` (`SharedDefines.h:113`).
+/// Max battleground queues.
 pub const MAX_BATTLEGROUND_QUEUES: u32 = 3;
 
-/// `MAX_BATTLEGROUND_BRACKETS` (`BattleGroundDefines.h`).
+/// Max battleground brackets.
 pub const MAX_BATTLEGROUND_BRACKETS: u32 = 6;
 /// `BG_BRACKET_ID_LAST`.
 pub const BRACKET_ID_LAST: u32 = 5;
 
-/// `enum BattleGroundQueueTypeId`.
+/// Battleground queue type ids.
 pub mod queue_type {
     pub const NONE: u32 = 0;
     pub const AV: u32 = 1;
@@ -21,7 +20,7 @@ pub mod queue_type {
     pub const AB: u32 = 3;
 }
 
-/// `BattleGroundMgr::BgQueueTypeId` (type ids: AV 1,
+/// Queue type for a battleground type id (type ids: AV 1,
 /// WS 2, AB 3 — queue ids numerically match).
 #[must_use]
 pub fn queue_type_of(bg_type_id: u32) -> u32 {
@@ -31,7 +30,7 @@ pub fn queue_type_of(bg_type_id: u32) -> u32 {
     }
 }
 
-/// `BattleGroundMgr::BgTemplateId`.
+/// Battleground type id for a queue type (0 for unknown).
 #[must_use]
 pub fn bg_type_of_queue(bg_queue_type_id: u32) -> u32 {
     match bg_queue_type_id {
@@ -40,8 +39,7 @@ pub fn bg_type_of_queue(bg_queue_type_id: u32) -> u32 {
     }
 }
 
-/// Fork `Team` DB value (`SharedDefines.h:266`: NONE 0,
-/// HORDE 67, ALLIANCE 469).
+/// Team DB value (NONE 0, HORDE 67, ALLIANCE 469).
 #[must_use]
 pub fn team_db_value(team: Team) -> u32 {
     match team {
@@ -61,28 +59,24 @@ pub fn team_from_db(value: u32) -> Team {
     }
 }
 
-/// `Player::GetBattleGroundBracketIdFromLevel(type, level)`
-/// against the template min level; `None` is
-/// `BG_BRACKET_ID_NONE`.
+/// Bracket id for a level against the template min level;
+/// `None` when under the min (the none bracket).
 #[must_use]
 pub fn bracket_id_from_level(min_level: u32, level: u32) -> Option<u32> {
     if level < min_level {
         return None;
     }
     let bracket = (level - min_level) / 10;
-    // Fork compares `> MAX_BATTLEGROUND_BRACKETS` (6), so
-    // bracket 6 itself passes the compare and is returned
-    // as-is only when it equals... it returns
-    // `BattleGroundBracketId(bracket_id)`; bracket 6 is
-    // out of the 0..=5 queue array range in the fork too
-    // (never reached: max level 60, min 10 -> max 5).
+    // The compare is `> 6`, so bracket 6 passes it; bracket 6 is
+    // out of the 0..=5 queue array range (never reached: max
+    // level 60, min 10 -> max 5).
     if bracket > MAX_BATTLEGROUND_BRACKETS {
         return Some(BRACKET_ID_LAST);
     }
     Some(bracket.min(BRACKET_ID_LAST))
 }
 
-/// `Player::GetMinLevelForBattleGroundBracketId`.
+/// Min level for a bracket id.
 #[must_use]
 pub fn min_level_for_bracket(bg_type_id: u32, template_min_level: u32, bracket_id: u32) -> u32 {
     if bg_type_id == 1 {
@@ -102,7 +96,7 @@ pub fn min_level_for_bracket(bg_type_id: u32, template_min_level: u32, bracket_i
     }
 }
 
-/// `Player::GetMaxLevelForBattleGroundBracketId`.
+/// Max level for a bracket id.
 #[must_use]
 pub fn max_level_for_bracket(bg_type_id: u32, template_min_level: u32, bracket_id: u32) -> u32 {
     if bg_type_id == 1 {
@@ -114,34 +108,33 @@ pub fn max_level_for_bracket(bg_type_id: u32, template_min_level: u32, bracket_i
     min_level_for_bracket(bg_type_id, template_min_level, bracket_id) + 10
 }
 
-/// One `BgBattleGroundQueueID_Rec`.
+/// One queue slot (queue type + invited instance).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BgQueueSlot {
     pub queue_type_id: u32,
     pub invited_to_instance: u32,
 }
 
-/// `m_bgBattleGroundQueueID` + `BGData` runtime state.
+/// Battleground queue + data runtime state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BgPlayerState {
     pub queue_slots: [BgQueueSlot; MAX_BATTLEGROUND_QUEUES as usize],
-    /// `BGData::bgInstanceID`.
+    /// Battleground instance id.
     pub bg_instance_id: u32,
-    /// `BGData::bgTypeID`.
+    /// Battleground type id.
     pub bg_type_id: u32,
-    /// `BGData::bgTeam`.
+    /// Battleground team.
     pub bg_team: Team,
-    /// `BGData::joinPos` — (map, x, y, z, o).
+    /// Join position — (map, x, y, z, o).
     pub join_pos: (u32, f32, f32, f32, f32),
-    /// `BGData::m_needSave`.
+    /// Whether the row needs saving.
     pub need_save: bool,
 }
 
 impl BgPlayerState {
-    /// Seeds from the loaded `character_battleground_data`
-    /// row (`_LoadBGData`; queue slots are runtime-only
-    /// in the fork and start empty, re-linked by
-    /// `BattleGroundQueue::PlayerLoggedIn`).
+    /// Seeds from the loaded `character_battleground_data` row;
+    /// queue slots are runtime-only and start empty, re-linked
+    /// at login.
     #[must_use]
     pub fn from_row(row: Option<&BgDataRow>) -> Self {
         let mut state = Self::default();
@@ -153,9 +146,8 @@ impl BgPlayerState {
         state
     }
 
-    /// The `_SaveBGData` row for the save bundle, when
-    /// `m_needSave`; outer `None` = no write (fork
-    /// early-out), inner `None` = delete only.
+    /// The save-bundle row, when saving is flagged; outer `None`
+    /// = no write, inner `None` = delete only.
     #[must_use]
     pub fn save_row(&self) -> Option<Option<BgDataRow>> {
         if !self.need_save {
@@ -317,9 +309,8 @@ impl BgPlayerState {
 }
 
 impl crate::player::Player {
-    /// Row-delta subset of `ModifyFactionReputation`
-    /// (no runtime reputation manager exists yet; same
-    /// treatment as quest rewards actor-side).
+    /// Row-delta reputation change (no runtime reputation manager
+    /// exists yet).
     pub fn modify_reputation_row(&mut self, faction_id: u32, delta: i32) {
         match self
             .deferred

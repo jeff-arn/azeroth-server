@@ -1,33 +1,25 @@
-//! Player chat core: `HandleMessagechatOpcode` parsing and
-//! `ChatHandler::BuildChatPacket` shapes for the types
-//! routed so far (SAY/YELL/EMOTE/WHISPER/AFK/DND plus,
-//! since Slice B.3, party/raid leader/warning types,
-//! channels from B.2b, guild/officer from B.4), from
-//! `ChatHandler.cpp:74-105,149-724` and `Chat.cpp:2003-2055`.
-//! Battleground types still parse but are dropped by
-//! the handler until that service lands.
-//! Deviations from the fork's
-//! handler: the antispam/mute/level-restriction/telemetry
-//! family is not ported, the unlearned-language reply drops
-//! silently instead of sending `SMSG_NOTIFICATION`, and
-//! whisper delivery follows the fork's default-config
-//! observable behavior (`WhisperRestriction` off delivers
-//! every whisper; the client filters its own ignore list).
-//! Also unported: GM-mode universal language/tag (no GM
-//! state yet), the AFK in-combat guard (no player combat
-//! flag yet), chat `LogChat` lines, and message security
-//! checks (link validation et al.).
+//! Player chat core: message-chat parsing and chat packet shapes for the
+//! types routed so far (say/yell/emote/whisper/afk/dnd plus party/raid
+//! leader/warning types, channels, guild/officer). Battleground types
+//! still parse but are dropped by the handler until that service lands.
+//! Deviations from the handler: the antispam/mute/level-
+//! restriction/telemetry family is not modeled, the unlearned-language
+//! reply drops silently instead of sending a notification, and whisper
+//! delivery follows the default-config observable behavior (whisper
+//! restriction off delivers every whisper; the client filters its own
+//! ignore list). Also unmodeled: GM-mode universal language/tag (no GM
+//! state yet), the AFK in-combat guard (no player combat flag yet), chat
+//! log lines, and message security checks (link validation et al.).
 
 use mangos_guid::ObjectGuid;
 use mangos_protocol::buffer::{PacketReader, PacketWriter, ReadError};
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::world::WorldPacket;
 
-/// `MAX_CHAT_MSG_TYPE` (`SharedDefines.h:1316`).
+/// Highest valid message-chat type.
 pub const MAX_CHAT_MSG_TYPE: u32 = 0x5E;
 
-/// `ChatMsg` values this slice routes or builds
-/// (`SharedDefines.h:1207-1223`).
+/// Message-chat types routed or built here.
 pub mod chat_msg {
     pub const SAY: u32 = 0x00;
     pub const PARTY: u32 = 0x01;
@@ -46,7 +38,7 @@ pub mod chat_msg {
     pub const RAID_WARNING: u32 = 0x58;
 }
 
-/// `Language` values (`SharedDefines.h:246-260`).
+/// Language values.
 pub mod language {
     pub const UNIVERSAL: u32 = 0;
     pub const ORCISH: u32 = 1;
@@ -54,9 +46,8 @@ pub mod language {
     pub const ADDON: u32 = 0xFFFF_FFFF;
 }
 
-/// `lang_description` (`ObjectMgr.cpp:82-84`): language id
-/// to the spell that teaches it (`KnowsLanguage` is a mask
-/// built from known language spells).
+/// Language id to the spell that teaches it (the known-language
+/// check builds a mask from known language spells).
 const LANGUAGE_SPELLS: &[(u32, u32)] = &[
     (1, 669),    // Orcish
     (2, 671),    // Darnassian
@@ -82,8 +73,8 @@ pub fn language_spell(lang: u32) -> Option<u32> {
         .map(|(_, spell)| *spell)
 }
 
-/// A parsed `CMSG_MESSAGECHAT` body. `target` carries the
-/// whisper recipient or channel name for those types.
+/// A parsed message-chat body. `target` carries the whisper recipient
+/// or channel name for those types.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatRequest {
     pub msg_type: u32,
@@ -92,9 +83,8 @@ pub struct ChatRequest {
     pub text: String,
 }
 
-/// Parses a `CMSG_MESSAGECHAT` body. `Ok(None)` covers the
-/// C++ silent returns (unknown/oversized type); `Err` is a
-/// truncated fixed-size field.
+/// Parses a message-chat body. `Ok(None)` covers the silent returns
+/// (unknown/oversized type); `Err` is a truncated fixed-size field.
 ///
 /// # Errors
 ///
@@ -128,9 +118,9 @@ pub fn language_allowed(lang: u32, msg_type: u32) -> bool {
     matches!(msg_type, 0x01 | 0x02 | 0x03 | 0x04 | chat_msg::CHANNEL)
 }
 
-/// `Player::GetYellRange` (`Player.cpp:17174-17185`).
-/// The u32→f32 casts mirror the C++ float math; levels
-/// and scale caps are far below f32 precision limits.
+/// Yell range from base, level, and scale caps.
+/// The u32→f32 casts are exact; levels and scale caps sit
+/// far below f32 precision limits.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn yell_range(
@@ -208,7 +198,7 @@ pub fn build_channel_chat_packet(
     packet
 }
 
-/// `SMSG_CHAT_PLAYER_NOT_FOUND` (`SendPlayerNotFoundNotice`).
+/// Player-not-found chat packet.
 #[must_use]
 pub fn build_player_not_found(name: &str) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -218,8 +208,7 @@ pub fn build_player_not_found(name: &str) -> WorldPacket {
     packet
 }
 
-/// `SMSG_CHAT_WRONG_FACTION` (`SendWrongFactionNotice`,
-/// empty body).
+/// Wrong-faction chat packet (empty body).
 #[must_use]
 pub fn build_wrong_faction() -> WorldPacket {
     WorldPacket::new(opcode_id::SMSG_CHAT_WRONG_FACTION)

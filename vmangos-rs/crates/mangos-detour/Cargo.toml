@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Thin unsafe FFI over the vendored (patched) Detour navmesh, with MoveMap/PathFinder load and query policy"
+description = "Thin unsafe FFI over the vendored (patched) Detour navmesh, with tile load and query policy"
 build = "build.rs"
 
 [dependencies]

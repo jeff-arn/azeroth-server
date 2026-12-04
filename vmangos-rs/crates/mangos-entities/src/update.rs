@@ -1,21 +1,19 @@
-//! Object-update block building, ported from `Object.cpp:236-940`
-//! (`BuildCreateUpdateBlockForPlayer`, `BuildValuesUpdateBlockForPlayer`,
-//! `BuildMovementUpdate`, `BuildValuesUpdate`, `DestroyForPlayer`,
-//! `DirectSendPublicValueUpdate`) at the 1.12.1 shape.
+//! Object-update block building at the 1.12.1 shape (create/value
+//! blocks, movement blocks, destroy, direct public-value updates).
 //!
-//! The C++ methods reach through `this` (Unit/Creature/GameObject)
-//! and the target `Player` for dozens of facts. Here those facts
-//! arrive as data: [`Viewer`] (the target side) and
-//! [`ObjectView`] (the source side, incl. precomputed per-viewer
-//! rewrite words for the creature/GO/corpse arms whose logic
-//! belongs to those entity types). Everything decidable from the
-//! values words alone — attack-time/stat float→u32 conversion, GM
-//! field flags, health-as-percent, FFA strip condition, cast-speed
-//! floor — is computed here, in the C++ arm order.
+//! The legacy methods reach through the source object
+//! (Unit/Creature/GameObject) and the target `Player` for dozens
+//! of facts. Here those facts arrive as data: [`Viewer`] (the
+//! target side) and [`ObjectView`] (the source side, incl.
+//! precomputed per-viewer rewrite words for the creature/GO/corpse
+//! arms whose logic belongs to those entity types). Everything
+//! decidable from the values words alone — attack-time/stat
+//! float→u32 conversion, GM field flags, health-as-percent, FFA
+//! strip condition, cast-speed floor — is computed here, in arm
+//! order.
 //!
-//! Session sends (`SendCreateUpdateToPlayer`, the `Send` half of
-//! `DirectSendPublicValueUpdate`, `DestroyForPlayer`'s send) stay
-//! with the caller; builders only produce bytes/packets.
+//! Session sends stay with the caller; builders only produce
+//! bytes/packets.
 
 use mangos_guid::{ObjectGuid, TypeId};
 use mangos_movement::move_spline::MoveSpline;
@@ -32,43 +30,42 @@ use mangos_protocol::world::WorldPacket;
 
 use crate::object::ObjectBase;
 
-/// `UNIT_FLAG_AURAS_VISIBLE` (`UnitDefines.h:568`).
+/// Auras-visible unit flag.
 pub const UNIT_FLAG_AURAS_VISIBLE: u32 = 0x0800_0000;
-/// `UNIT_FLAG_NOT_SELECTABLE` (`UnitDefines.h:566`).
+/// Not-selectable unit flag.
 pub const UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
-/// `UNIT_DYNFLAG_SPECIALINFO` (`SharedDefines.h:1170`).
+/// Special-info dynflag.
 pub const UNIT_DYNFLAG_SPECIALINFO: u32 = 0x0010;
-/// `UNIT_DYNFLAG_LOOTABLE` (`SharedDefines.h:1166`).
+/// Lootable dynflag.
 pub const UNIT_DYNFLAG_LOOTABLE: u32 = 0x0001;
-/// `UNIT_DYNFLAG_TRACK_UNIT` (`SharedDefines.h:1167`).
+/// Track-unit dynflag.
 pub const UNIT_DYNFLAG_TRACK_UNIT: u32 = 0x0002;
-/// `UNIT_DYNFLAG_TAPPED` (`SharedDefines.h:1168`).
+/// Tapped dynflag.
 pub const UNIT_DYNFLAG_TAPPED: u32 = 0x0004;
-/// `UNIT_DYNFLAG_TAPPED_BY_PLAYER` (`SharedDefines.h:1169`).
+/// Tapped-by-player dynflag.
 pub const UNIT_DYNFLAG_TAPPED_BY_PLAYER: u32 = 0x0008;
-/// `CORPSE_DYNFLAG_LOOTABLE` (`SharedDefines.h:1176`).
+/// Lootable corpse dynflag.
 pub const CORPSE_DYNFLAG_LOOTABLE: u32 = 0x0001;
-/// `GO_DYNFLAG_LO_ACTIVATE` (`GameObjectDefines.h:108`).
+/// Low-activate GO dynflag.
 pub const GO_DYNFLAG_LO_ACTIVATE: u16 = 0x01;
-/// `PLAYER_FLAGS_FFA_PVP` (`Player.h:322`).
+/// FFA-PvP player flag.
 pub const PLAYER_FLAGS_FFA_PVP: u32 = 0x0000_0080;
-/// `UNIT_NPC_FLAG_FLIGHTMASTER` (`UnitDefines.h:656`).
+/// Flightmaster NPC flag.
 pub const UNIT_NPC_FLAG_FLIGHTMASTER: u32 = 0x0000_0008;
-/// `UNIT_NPC_FLAG_TRAINER` (`UnitDefines.h:657`).
+/// Trainer NPC flag.
 pub const UNIT_NPC_FLAG_TRAINER: u32 = 0x0000_0010;
-/// `UNIT_NPC_FLAG_STABLEMASTER` (`UnitDefines.h:666`).
+/// Stablemaster NPC flag.
 pub const UNIT_NPC_FLAG_STABLEMASTER: u32 = 0x0000_2000;
 
-/// The facts `GetUpdateFieldFlagsForTarget` + the rewrite arms
-/// need about the **target player** relative to the source object
-/// (`Object.cpp:974-1033,643-837`). Fields default to the
-/// no-privilege stranger.
+/// The facts the flag computation + the rewrite arms need about
+/// the **target player** relative to the source object. Fields
+/// default to the no-privilege stranger.
 #[derive(Clone, Copy, Debug, Default)]
-#[allow(clippy::struct_excessive_bools)] // field-for-field port of the C++ target-side predicates
+#[allow(clippy::struct_excessive_bools)] // One field per target-side predicate
 pub struct Viewer {
-    /// `target == this`.
+    /// Target is the object itself.
     pub is_self: bool,
-    /// `target->IsGameMaster()`.
+    /// Target is a game master.
     pub is_game_master: bool,
     /// `target->HasCheatOption(PLAYER_CHEAT_DEBUG_TARGET_INFO)`.
     pub has_debug_target_cheat: bool,
@@ -76,24 +73,23 @@ pub struct Viewer {
     pub item_owner_is_target: bool,
     /// Unit case: owner or charmer is the target.
     pub owner_or_charmer_is_target: bool,
-    /// Unit case: `target->CanSeeSpecialInfoOf(this)` (only read
-    /// when the stored dynflags carry SPECIALINFO).
+    /// Unit case: target can see special info (only read when the
+    /// stored dynflags carry SPECIALINFO).
     pub can_see_special_info: bool,
     /// Unit case: charmer-or-owner-player-or-self exists and is in
     /// the same raid as the target.
     pub group_only_granted: bool,
-    /// `target->CanSeeHealthOf(this)`.
+    /// Target can see health.
     pub can_see_health: bool,
     /// `ShowHealthValues` world config (default false).
     pub show_health_values: bool,
-    /// `PLAYER_FLAGS` arm: owner exists, is not the target, and is
-    /// in the same raid (`Object.cpp:768-769`).
+    /// FFA-PvP strip arm: owner exists, is not the target, and is
+    /// in the same raid.
     pub strip_ffa_pvp: bool,
 }
 
-/// `GetUpdateFieldFlagsForTarget` flag computation
-/// (`Object.cpp:974-1033`); the per-type flags array comes from
-/// [`update_field_flags`]. `has_special_info_dynflag` is the
+/// Flag computation for a target; the per-type flags array comes
+/// from [`update_field_flags`]. `has_special_info_dynflag` is the
 /// stored `UNIT_DYNAMIC_FLAGS & UNIT_DYNFLAG_SPECIALINFO` test.
 #[must_use]
 pub fn visible_flags_for(type_id: TypeId, viewer: &Viewer, has_special_info_dynflag: bool) -> u16 {
@@ -124,8 +120,8 @@ pub fn visible_flags_for(type_id: TypeId, viewer: &Viewer, has_special_info_dynf
                 }
             }
         }
-        // GameObject/DynamicObject/Corpse owner arms are commented
-        // out in C++ (Object.cpp:1012-1029): no owner-only grants.
+        // GameObject/DynamicObject/Corpse owner arms grant nothing
+        // (no owner-only grants).
         _ => {}
     }
     visible
@@ -137,34 +133,30 @@ pub fn visible_flags_for(type_id: TypeId, viewer: &Viewer, has_special_info_dynf
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RewriteInputs {
     /// Creature `UNIT_NPC_FLAGS` after trainer/stable/flight
-    /// stripping (`Object.cpp:643-691`).
+    /// stripping.
     pub npc_flags: Option<u32>,
-    /// `UNIT_DYNAMIC_FLAGS` after track/tapped/lootable logic
-    /// (`Object.cpp:706-742`); the debug-cheat SPECIALINFO bit is
-    /// OR-ed in by the builder afterwards, as in C++.
+    /// `UNIT_DYNAMIC_FLAGS` after track/tapped/lootable logic; the
+    /// debug-cheat SPECIALINFO bit is OR-ed in by the builder
+    /// afterwards.
     pub dynamic_flags: Option<u32>,
-    /// Cross-faction raid replacement faction template
-    /// (`Object.cpp:744-764`).
+    /// Cross-faction raid replacement faction template.
     pub faction_template: Option<u32>,
-    /// Creature casting-target override for `UNIT_FIELD_TARGET`
-    /// (`m_castingTargetGuid`, `Object.cpp:805-828`); empty = none.
+    /// Creature casting-target override for `UNIT_FIELD_TARGET`;
+    /// empty = none.
     pub casting_target_guid: ObjectGuid,
-    /// Corpse dynflags after looted/friendly logic
-    /// (`Object.cpp:886-898`).
+    /// Corpse dynflags after looted/friendly logic.
     pub corpse_dynamic_flags: Option<u32>,
-    /// `GameObject` `ActivateToQuest(target)` (`Object.cpp:593,616`);
-    /// the builder ORs in the viewer's GM state and records the
-    /// result through the quest-activation sink.
+    /// `GameObject` quest activation; the builder ORs in the
+    /// viewer's GM state and records the result through the
+    /// quest-activation sink.
     pub go_activate_to_quest: bool,
-    /// `GameObject` type id for the dyn-flags switch
-    /// (`enum GameobjectTypes`, `GameObjectDefines.h:25-…`).
+    /// `GameObject` type id for the dyn-flags switch.
     pub go_type: u32,
 }
 
-/// GO types whose dyn-flags word becomes
-/// `GO_DYNFLAG_LO_ACTIVATE` when quest-activated
-/// (`Object.cpp:859-863`): QUESTGIVER 2, CHEST 3, GENERIC 5,
-/// `SPELL_FOCUS` 8, `GOOBER` 10.
+/// GO types whose dyn-flags word becomes `GO_DYNFLAG_LO_ACTIVATE`
+/// when quest-activated: QUESTGIVER 2, CHEST 3, GENERIC 5,
+/// SPELL_FOCUS 8, GOOBER 10.
 const GO_TYPES_LO_ACTIVATE: [u32; 5] = [2, 3, 5, 8, 10];
 
 /// Movement-section inputs for `BuildMovementUpdate`.
@@ -172,21 +164,21 @@ const GO_TYPES_LO_ACTIVATE: [u32; 5] = [2, 3, 5, 8, 10];
 pub enum MovementSection<'a> {
     /// Neither `LIVING` nor `HAS_POSITION` (items).
     None,
-    /// `HAS_POSITION` floats (`Object.cpp:485-504`): stationary
-    /// position for transports, world position otherwise — the
-    /// caller picks, as the C++ branches on the same flag pair.
+    /// `HAS_POSITION` floats: stationary position for transports,
+    /// world position otherwise — the caller picks, branching on
+    /// the same flag pair.
     HasPosition(Position),
-    /// LIVING (`Object.cpp:452-482`).
+    /// Living movement section.
     Living {
-        /// Seeded copy of the unit's movement info (C++ copies
-        /// `m_movementInfo` before adjusting it).
+        /// Seeded copy of the unit's movement info (copied before
+        /// adjusting it).
         info: MovementInfo,
         /// Authoritative current position, used when
         /// `info.client_time == 0` (server-side synthesis).
         position: Position,
         /// `WALK`, `RUN`, `RUN_BACK`, `SWIM`, `SWIM_BACK`, `TURN_RATE`.
         speeds: [f32; 6],
-        /// `MOVEFLAG_ROOT` is stripped for creatures (`:463-464`).
+        /// Root flag stripped for creatures.
         is_creature: bool,
         /// Active spline, written when the info carries
         /// `SPLINE_ENABLED`.
@@ -204,9 +196,9 @@ pub struct ObjectView<'a> {
     /// victim in the movement section; `None` = not attacking.
     pub melee_victim: Option<ObjectGuid>,
     /// Transport path progress for transport GOs; `None` falls
-    /// back to current server mstime (`Object.cpp:534-538`).
+    /// back to current server mstime.
     pub transport_path_progress: Option<u32>,
-    /// `IsTransport()` for the GO forced-bit arms.
+    /// Whether the GO is a transport (forced-bit arms).
     pub is_transport: bool,
 }
 
@@ -222,11 +214,10 @@ impl Default for ObjectView<'_> {
     }
 }
 
-/// `BuildMovementUpdate` (`Object.cpp:447-539`, 1.12.1 path).
-/// `now_ms` replaces `WorldTimer::getMSTime()` / `sWorld` time:
-/// server-side infos are stamped `now + 1000` and repositioned to
-/// the authoritative position, and non-transport objects under
-/// `UPDATEFLAG_TRANSPORT` emit `now`.
+/// Movement update at the 1.12.1 path. `now_ms` replaces the world
+/// timer: server-side infos are stamped `now + 1000` and
+/// repositioned to the authoritative position, and non-transport
+/// objects under `UPDATEFLAG_TRANSPORT` emit `now`.
 fn build_movement_update(
     view: &ObjectView<'_>,
     buf: &mut PacketWriter,
@@ -236,9 +227,9 @@ fn build_movement_update(
     buf.write_u8(flags.raw());
 
     if flags.has(ObjectUpdateFlags::LIVING) {
-        // C++ asserts a Unit here; a non-living view is a caller
-        // bug, treated as the all-1.0f fallback's empty movement
-        // (defensive: writes only the six speeds).
+        // A living view needs a Unit here; a non-living view is a
+        // caller bug, treated as the all-1.0 fallback's empty
+        // movement (defensive: writes only the six speeds).
         if let MovementSection::Living {
             info,
             position,
@@ -302,8 +293,8 @@ fn build_movement_update(
 }
 
 /// Forced mask bits + GO quest-activation resolution shared by the
-/// create/values branches of `BuildValuesUpdate`
-/// (`Object.cpp:583-629`). Returns `IsActivateToQuest`.
+/// create/values branches. Returns whether quest activation
+/// applies.
 fn prepare_values_mask(
     base: &ObjectBase,
     view: &ObjectView<'_>,
@@ -337,9 +328,8 @@ fn prepare_values_mask(
     activate
 }
 
-/// `BuildValuesUpdate` (`Object.cpp:576-940`): mask header, then
-/// per-word serialization with the unit/GO/corpse rewrite arms in
-/// C++ priority order.
+/// Values update: mask header, then per-word serialization with
+/// the unit/GO/corpse rewrite arms in priority order.
 #[allow(clippy::too_many_arguments)]
 fn build_values_update(
     base: &ObjectBase,
@@ -396,8 +386,7 @@ fn build_values_update(
     }
 }
 
-/// The `TYPEMASK_UNIT` serialization loop (`Object.cpp:637-845`),
-/// arms in C++ priority order.
+/// The unit serialization loop, arms in priority order.
 fn build_unit_values(
     words: &[u32],
     view: &ObjectView<'_>,
@@ -415,7 +404,7 @@ fn build_unit_values(
         } else if (offsets::UNIT_FIELD_BASEATTACKTIME..=offsets::UNIT_FIELD_RANGEDATTACKTIME)
             .contains(&index)
         {
-            // Stored float, sent as uint32 (Object.cpp:693-697).
+            // Stored float, sent as uint32.
             let f = f32::from_bits(word);
             if f < 0.0 { 0 } else { f as u32 }
         } else if is_stat_buff_range(index) {
@@ -458,8 +447,7 @@ fn build_unit_values(
     }
 }
 
-/// Stat/resist-buff float ranges sent as `uint32(f)`
-/// (`Object.cpp:700-701`).
+/// Stat/resist-buff float ranges sent as `uint32(f)`.
 fn is_stat_buff_range(index: u16) -> bool {
     (offsets::PLAYER_FIELD_NEGSTAT0..=offsets::PLAYER_FIELD_NEGSTAT0 + 4).contains(&index)
         || (offsets::PLAYER_FIELD_POSSTAT0..=offsets::PLAYER_FIELD_POSSTAT0 + 4).contains(&index)
@@ -471,9 +459,9 @@ fn is_stat_buff_range(index: u16) -> bool {
             .contains(&index)
 }
 
-/// Health hiding (`Object.cpp:775-797`): percent with at-least-1
-/// rounding, f32 arithmetic as in C++.
-#[allow(clippy::cast_precision_loss)] // C++ computes in float; big-HP rounding is the oracle behavior
+/// Health hiding: percent with at-least-1 rounding, f32
+/// arithmetic.
+#[allow(clippy::cast_precision_loss)] // Computed in float; big-HP rounding is the oracle behavior
 fn health_word(words: &[u32], index: u16, can_see: bool, word: u32) -> u32 {
     if can_see {
         return word;
@@ -500,15 +488,14 @@ fn health_word(words: &[u32], index: u16, can_see: bool, word: u32) -> u32 {
 /// player/map layers.
 #[derive(Clone, Debug, Default)]
 pub struct BuildEffects {
-    /// `target->m_visibleGobjQuestActivated[guid] = activate`
-    /// writes (`Object.cpp:625-629`), in build order.
+    /// Quest-activation writes for the target, in build order.
     pub go_quest_activated: Vec<(ObjectGuid, bool)>,
 }
 
 fn flags_and_visible(base: &ObjectBase, viewer: &Viewer) -> (&'static [u16], u16) {
-    // C++ asserts the flags array exists (GetUpdateFieldFlagsArray
-    // returns null only for TYPEID_OBJECT, which never builds
-    // blocks); mirror with an expectation at the same point.
+    // The flags array exists for every block-building type (only
+    // plain objects lack one, and they never build blocks); expect
+    // it at the same point.
     let flags = update_field_flags(base.type_id()).expect("flags array for block-building type");
     let has_special = base.values().count() > offsets::UNIT_DYNAMIC_FLAGS
         && base
@@ -520,7 +507,7 @@ fn flags_and_visible(base: &ObjectBase, viewer: &Viewer) -> (&'static [u16], u16
     )
 }
 
-/// `BuildCreateUpdateBlockForPlayer` (`Object.cpp:260-320`).
+/// Create update block.
 pub fn build_create_block(
     base: &ObjectBase,
     view: &ObjectView<'_>,
@@ -561,8 +548,7 @@ pub fn build_create_block(
     );
 }
 
-/// `BuildValuesUpdateBlockForPlayer(data, target)`
-/// (`Object.cpp:394-402`): emits nothing when the dirty mask is
+/// Values update block: emits nothing when the dirty mask is
 /// empty for this viewer.
 pub fn build_values_block(
     base: &ObjectBase,
@@ -578,7 +564,7 @@ pub fn build_values_block(
     }
 }
 
-/// `BuildValuesUpdateBlockForPlayerWithFlags` (`Object.cpp:404-411`).
+/// Values update block for one flag.
 pub fn build_values_block_with_flags(
     base: &ObjectBase,
     view: &ObjectView<'_>,
@@ -598,8 +584,7 @@ pub fn build_values_block_with_flags(
     }
 }
 
-/// `BuildValuesUpdateBlockForPlayer(data, updateMask, target)`
-/// (`Object.cpp:413-425`).
+/// Values update block for an explicit mask.
 pub fn build_values_block_with_mask(
     base: &ObjectBase,
     view: &ObjectView<'_>,
@@ -622,8 +607,8 @@ pub fn build_values_block_with_mask(
     );
 }
 
-/// `BuildMovementUpdateBlock` (`Object.cpp:250-258`): MOVEMENT
-/// type + **unpacked** GUID + movement section.
+/// Movement update block: MOVEMENT type + **unpacked** GUID +
+/// movement section.
 pub fn build_movement_block(
     base: &ObjectBase,
     view: &ObjectView<'_>,
@@ -637,13 +622,12 @@ pub fn build_movement_block(
     build_movement_update(view, buf, flags, now_ms);
 }
 
-/// `BuildOutOfRangeUpdateBlock` (`Object.cpp:427`).
+/// Out-of-range update block.
 pub fn build_out_of_range(base: &ObjectBase, data: &mut UpdateData) {
     data.add_out_of_range_guid(base.object_guid());
 }
 
-/// `DestroyForPlayer` packet (`Object.cpp:438-445`); the caller
-/// sends it on the target's session.
+/// Destroy packet; the caller sends it on the target's session.
 #[must_use]
 pub fn destroy_packet(base: &ObjectBase) -> WorldPacket {
     WorldPacket::with_body(
@@ -652,13 +636,12 @@ pub fn destroy_packet(base: &ObjectBase) -> WorldPacket {
     )
 }
 
-/// `DirectSendPublicValueUpdate(index, count)`
-/// (`Object.cpp:331-353`): returns the broadcast packet, or `None`
-/// when nothing in the range actually changed. The mirror is
-/// updated inline exactly as in C++ (range primed first, then the
-/// mask build re-mirrors the same words; the priming write is
-/// folded into the final sync here, which reaches the same
-/// mirror state).
+/// Direct public-value update over an index range: returns the
+/// broadcast packet, or `None` when nothing in the range actually
+/// changed. The mirror is updated inline (range primed first, then
+/// the mask build re-mirrors the same words; the priming write is
+/// folded into the final sync here, which reaches the same mirror
+/// state).
 pub fn direct_public_value_update_range(
     base: &mut ObjectBase,
     index: u32,
@@ -683,8 +666,8 @@ pub fn direct_public_value_update_range(
     direct_public_value_update(base, &mask, compression)
 }
 
-/// `DirectSendPublicValueUpdate(indexes)` (`Object.cpp:355-363`):
-/// no mirror priming — the mask build mirrors each sent word.
+/// Direct public-value update over indexes: no mirror priming —
+/// the mask build mirrors each sent word.
 pub fn direct_public_value_update_indexes(
     base: &mut ObjectBase,
     indexes: &[u32],
@@ -698,9 +681,8 @@ pub fn direct_public_value_update_indexes(
     direct_public_value_update(base, &mask, compression)
 }
 
-/// `DirectSendPublicValueUpdate(UpdateMask&)`
-/// (`Object.cpp:365-392`): raw words (no per-viewer rewrites),
-/// mirror synced per sent word.
+/// Direct public-value update over a mask: raw words (no
+/// per-viewer rewrites), mirror synced per sent word.
 fn direct_public_value_update(
     base: &mut ObjectBase,
     mask: &UpdateMask,
@@ -722,7 +704,7 @@ fn direct_public_value_update(
             }
         }
     }
-    // Mirror sync (C++ does it inline per written word).
+    // Mirror sync (inline per written word).
     for index in 0..base.values().count() {
         if mask.get_bit(u32::from(index)) {
             base.values_mut().sync_mirror_word(index);

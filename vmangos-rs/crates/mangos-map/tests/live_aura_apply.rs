@@ -1,4 +1,4 @@
-//! Failing-first live regressions for the EPIC-REM-SWEEP slice-3 pair:
+//! Failing-first live regressions:
 //! JEF-207 (Hammer of Justice rank 4 stun must land on a hostile dummy)
 //! and JEF-209 (Fire Shield must land on the grouped ally, not the
 //! caster). Same shape over the wire (`SPELL_GO` bound, no aura observed),
@@ -369,9 +369,9 @@ fn hoj_r4_stun_lands_on_hostile_dummy() {
 }
 
 /// JEF-209: Fire Shield rank 1 (explicit party target) must leave its
-/// holder on the grouped ally — never on the caster. The fork pushes the
+/// holder on the grouped ally — never on the caster. The pushes the
 /// explicit unit target when it shares the caster's group
-/// (`Spell.cpp` `TARGET_UNIT_PARTY`); the pre-fix arm collects the
+/// (`TARGET_UNIT_PARTY`); the pre-fix arm collects the
 /// caster only, so the aura lands on the wrong unit.
 #[test]
 #[ignore = "requires bench world+characters DBs, MANGOS_DBC_DIR"]

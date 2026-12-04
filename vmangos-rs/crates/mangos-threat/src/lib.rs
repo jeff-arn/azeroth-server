@@ -1,18 +1,17 @@
-//! Threat tables, ported from `vmangos/src/game/Threat/`
-//! (`ThreatManager.{h,cpp}`, `HostileRefManager.{h,cpp}`).
+//! Threat tables: per-creature threat state with online/offline
+//! containers, victim selection, and assist division.
 //!
-//! Units are addressed by [`ObjectGuid`]; every place the C++
-//! reaches into `Unit` (spell threat mods, attackability, chase
-//! geometry, GM/taxi/validity) is a method on [`ThreatHost`],
-//! implemented by the world layer. Everything else — the table
-//! state machine, dirty-flag rules, online/offline container
-//! moves, taunt temp-threat, the 110%/130% victim-selection rule,
-//! threat-assist division — is pure and mirrors the C++ control
-//! flow, including its quirks (documented at each site).
+//! Units are addressed by [`ObjectGuid`]; every world fact the
+//! tables need (spell threat mods, attackability, chase geometry,
+//! GM/taxi/validity) is a method on [`ThreatHost`], implemented by
+//! the world layer. Everything else — the table state machine,
+//! dirty-flag rules, online/offline container moves, taunt
+//! temp-threat, the 110%/130% victim-selection rule,
+//! threat-assist division — is pure control flow, with behavioral
+//! quirks documented at each site.
 //!
-//! The C++ event indirection (`ThreatRefStatusChangeEvent` →
-//! `ThreatManager::processThreatEvent`) is folded into direct
-//! state transitions with identical effects.
+//! Threat-reference status changes apply as direct state
+//! transitions.
 
 use mangos_guid::ObjectGuid;
 
@@ -40,8 +39,8 @@ pub struct ThreatSpell {
     pub no_helpful_threat: bool,
 }
 
-/// One row of a threat table (`HostileReference` state; the
-/// reference graph itself is replaced by GUID addressing).
+/// One row of a threat table (addressed by GUID, not by reference
+/// graph).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HostileRef {
     target: ObjectGuid,
@@ -52,8 +51,7 @@ pub struct HostileRef {
 }
 
 impl HostileRef {
-    /// Fresh reference as the C++ constructor leaves it:
-    /// online and accessible, zero temp modifier.
+    /// Fresh reference: online and accessible, zero temp modifier.
     #[must_use]
     pub const fn new(target: ObjectGuid, threat: f32) -> Self {
         Self {
@@ -96,7 +94,7 @@ impl HostileRef {
     }
 }
 
-/// Decision for the gated `ThreatManager::addThreat` entry points.
+/// Decision for the gated [`ThreatManager::add_threat`] entry points.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AddDecision {
     /// Proceed with the given threat.
@@ -108,66 +106,62 @@ pub enum AddDecision {
 }
 
 /// The world-query surface of the threat subsystem. Each method
-/// corresponds to a specific `Unit` access in the C++ (named at
-/// the method).
+/// documents the world fact it needs.
 pub trait ThreatHost {
-    /// `Player::ApplySpellMod(spellId, SPELLMOD_THREAT, threat)`
-    /// via `Unit::GetSpellModOwner` (identity when no mod owner).
+    /// Spell threat modification for `hated` (identity when no mod
+    /// owner applies).
     fn spellmod_threat(&self, hated: ObjectGuid, spell_id: u32, threat: f32) -> f32;
 
-    /// `Unit::GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_CRITICAL_THREAT, mask)`.
+    /// Critical-threat aura multiplier for `hated` and school mask.
     fn crit_threat_multiplier(&self, hated: ObjectGuid, school_mask: u32) -> f32;
 
-    /// `Unit::ApplyTotalThreatModifier(threat, mask)`.
+    /// Total threat modifier for `hated`, `threat`, and school mask.
     fn apply_total_threat_modifier(&self, hated: ObjectGuid, threat: f32, school_mask: u32) -> f32;
 
-    /// `ThreatManager::addThreat` entry gates (victim not self is
+    /// Add-threat entry gates (victim not self is
     /// checked in-crate): null/GM/dead → [`AddDecision::Reject`];
     /// `is_assist` with owner confused/fleeing/isolated or
     /// breakably stunned → [`AddDecision::ZeroedAssist`].
     fn add_gate(&self, owner: ObjectGuid, victim: ObjectGuid, is_assist: bool) -> AddDecision;
 
-    /// `ThreatManager::addThreatDirectly` entry gate (victim not
-    /// self is checked in-crate): null/alive/in-same-map.
+    /// Direct-add entry gate (victim-not-self is checked in-crate):
+    /// null/alive/in-same-map.
     fn direct_gate(&self, owner: ObjectGuid, victim: ObjectGuid) -> bool;
 
-    /// `pVictim->GetTypeId() == TYPEID_PLAYER && IsGameMaster()`
-    /// (new GM references are forced offline).
+    /// Whether `victim` is a GM player (new GM references are
+    /// forced offline).
     fn is_gamemaster_player(&self, victim: ObjectGuid) -> bool;
 
-    /// `HostileReference::updateOnlineStatus` result: the victim
-    /// unit resolves again, is not a GM player, and is not
-    /// taxi-flying.
+    /// Online-status refresh result: the victim resolves again, is
+    /// not a GM player, and is not taxi-flying.
     fn refresh_online(&self, owner: ObjectGuid, victim: ObjectGuid) -> bool;
 
-    /// The pet-owner registration in `HostileReference::addThreat`:
-    /// `Some(owner)` when the (valid) victim has an owner that is
-    /// targetable by the threat-list owner.
+    /// Pet-owner registration: `Some(owner)` when the (valid)
+    /// victim has an owner targetable by the threat-list owner.
     fn pet_owner_to_register(&self, owner: ObjectGuid, victim: ObjectGuid) -> Option<ObjectGuid>;
 
-    /// `Creature::IsOutOfThreatArea(target)`.
+    /// Whether `target` is outside the attacker's threat area.
     fn out_of_threat_area(&self, attacker: ObjectGuid, target: ObjectGuid) -> bool;
 
-    /// `Creature::IsValidAttackTarget(target)`.
+    /// Whether `target` is a valid attack target for the attacker.
     fn valid_attack_target(&self, attacker: ObjectGuid, target: ObjectGuid) -> bool;
 
-    /// The "second choice target" predicate in `selectNextVictim`:
+    /// Second-choice-target predicate used by victim selection:
     /// immune to the attacker's melee school, secondary threat
     /// target, or unreachable while the attacker is immobilized
     /// (caster chase distance / melee reach as applicable).
     fn low_priority_target(&self, attacker: ObjectGuid, target: ObjectGuid) -> bool;
 
-    /// `Creature::CanReachWithMeleeAutoAttack(target)` (the 110%
-    /// melee-range rule).
+    /// Whether the attacker reaches `target` with a melee swing
+    /// (the 110% melee-range rule).
     fn can_reach_with_melee(&self, attacker: ObjectGuid, target: ObjectGuid) -> bool;
 
-    /// `Unit::GetFactionId()` (for
-    /// `HatedByList::delete_references_for_faction`).
+    /// Faction id of `unit` (for `delete_references_for_faction`).
     fn faction_id(&self, unit: ObjectGuid) -> u32;
 }
 
-/// `ThreatCalcHelper::CalcThreat` — control flow in-crate, the
-/// three unit modifiers via [`ThreatHost`].
+/// Threat calculation: control flow in-crate, the three unit
+/// modifiers via [`ThreatHost`].
 #[must_use]
 pub fn calc_threat(
     host: &dyn ThreatHost,

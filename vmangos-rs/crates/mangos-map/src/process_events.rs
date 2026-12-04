@@ -1,11 +1,9 @@
-//! Fork process-event script host (`Script::pProcessEventId`,
-//! Tier 3 Slice 2 step 6): `ScriptMgr::OnProcessEvent`
-//! (`ScriptMgr.cpp:2008`) dispatch by `scripted_event_id`
-//! name. Callers mirror the fork: GO goober/camera event
+//! Process-event script host: `OnProcessEvent`
+//! dispatch by `scripted_event_id`
+//! name. Callers mirror the original: GO goober/camera event
 //! ids (source = player, target = gameobject). The taxi
-//! waypoint-event caller (`WaypointMovementGenerator.cpp:449`)
-//! is unreached — taxi flight has no node-event runtime in
-//! Rust yet (recorded remainder). `true` suppresses the
+//! waypoint-event caller is unreached — taxi flight has no node-event
+//! runtime here yet (recorded remainder). `true` suppresses the
 //! DB `event_scripts` arm.
 
 use mangos_guid::ObjectGuid;
@@ -19,7 +17,7 @@ use crate::content::{
 use crate::map::Map;
 use crate::spells::{CastOptions, CastTarget};
 
-/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`).
+/// Timed-or-dead despawn summon type.
 const TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
 
 #[allow(
@@ -82,14 +80,13 @@ impl Map {
         }
     }
 
-    /// `ProcessEventId_event_test_of_endurance`
-    /// (`thousand_needles.cpp:437`): from the Harpy
+    /// `process_event_test_of_endurance`: from the Harpy
     /// Foodstuffs goober — if Grenka (4490) is not
     /// already within 100yd of the GO, summon her at
     /// `Harpies[4]` timed-or-dead 1 min and record the
     /// player on her AI. Null source/target, wrong
     /// types, and the already-present case all return
-    /// `true` (fork).
+    /// `true`.
     fn process_event_test_of_endurance(
         &mut self,
         _event_id: u32,
@@ -125,10 +122,9 @@ impl Map {
     }
     // ---- lane pe_events.rs ----
 
-    /// `ProcessEventId_event_awaken_archaedas`
-    /// (`eastern_kingdoms/uldaman/boss_archaedas.cpp:45-58`): altar GO event —
-    /// non-player source or missing altar (target) both return `true` (fork).
-    /// Otherwise flags `ULDAMAN_ENCOUNTER_ARCHAEDAS` (2) `IN_PROGRESS`.
+    /// `process_event_awaken_archaedas`: altar GO event —
+    /// non-player source or missing altar (target) both return `true`.
+    /// Otherwise flags `ULD_ULDAMAN_ENCOUNTER_ARCHAEDAS` (2) `IN_PROGRESS`.
     fn process_event_awaken_archaedas(
         &mut self,
         _event_id: u32,
@@ -142,19 +138,18 @@ impl Map {
         if !player.is_player() {
             return true;
         }
-        // Couldn't get Altar, block event (fork comment, cpp 51).
+        // Couldn't get Altar, block event.
         if target.is_none() {
             return true;
         }
-        // `((Player*)source)->GetInstanceData()` null outside instances;
+        // Instance data null outside instances;
         // `instance_set_data` covers that (returns false, no write).
         self.instance_set_data(ULD_ULDAMAN_ENCOUNTER_ARCHAEDAS, IN_PROGRESS);
         true
     }
 
-    /// `ProcessEventId_event_awaken_stone_keeper`
-    /// (`eastern_kingdoms/uldaman/uldaman.cpp:55-67`): same shape as
-    /// `event_awaken_archaedas`; flags `ULDAMAN_ENCOUNTER_STONE_KEEPERS` (1)
+    /// `process_event_awaken_stone_keeper`: same shape as
+    /// `process_event_awaken_archaedas`; flags `ULD_ULDAMAN_ENCOUNTER_STONE_KEEPERS` (1)
     /// `IN_PROGRESS`. Null/non-player source and null target return `true`.
     fn process_event_awaken_stone_keeper(
         &mut self,
@@ -176,11 +171,10 @@ impl Map {
         true
     }
 
-    /// `ProcessEventId_event_king_of_the_foulweald`
-    /// (`kalimdor/ashenvale/ashenvale.cpp:629-637`): null source/target
-    /// returns `true`; otherwise `go_foulweald_totem_moundAI::EventStart`
-    /// with the source guid. `EventStart`'s own bool is discarded — the fork
-    /// always returns `true` ("otherwise it'll get the event in the DB").
+    /// `process_event_king_of_the_foulweald`: null source/target
+    /// returns `true`; otherwise `go_ai_foulweald_totem_mound_event_start`
+    /// with the source guid. The event-start bool is discarded — always
+    /// returns `true` ("otherwise it'll get the event in the DB").
     fn process_event_king_of_the_foulweald(
         &mut self,
         _event_id: u32,
@@ -191,8 +185,8 @@ impl Map {
         let (Some(player), Some(go)) = (source, target) else {
             return true;
         };
-        // Fork blind-casts target to `GameObject*`; a non-GO target has no
-        // `AI()` to drive, so skip (still `true`).
+        // Blind-cast target to gameobject; a non-GO target has no
+        // AI to drive, so skip (still `true`).
         if !go.is_game_object() {
             return true;
         }
@@ -209,10 +203,9 @@ impl Map {
         true
     }
 
-    /// `ProcessEventId_event_dreadsteed_ritual_start`
-    /// (`kalimdor/feralas/dire_maul/dreadsteed_ritual.cpp:707-715`): null
+    /// `process_event_dreadsteed_ritual_start`: null
     /// source/target returns `true`; otherwise
-    /// `go_pedestal_of_immol_tharAI::EventStart` with the source (player)
+    /// `go_ai_pedestal_event_start` with the source (player)
     /// guid. Return value discarded — always `true` ("to always override
     /// what could be in DB").
     fn process_event_dreadsteed_ritual_start(
@@ -241,10 +234,10 @@ impl Map {
         true
     }
 
-    /// `ProcessEventId_event_dreadsteed_ritual_second_part`
-    /// (`kalimdor/feralas/dire_maul/dreadsteed_ritual.cpp:779-789`): null
-    /// target returns `true`; otherwise the `GOBJ_PEDESTAL` (179701) nearest
-    /// the target GO within 10.0yd gets `EventSecondPartStart`. Always `true`.
+    /// `process_event_dreadsteed_ritual_second_part`: null
+    /// target returns `true`; otherwise the pedestal (179701) nearest
+    /// the target GO within 10.0yd gets `go_ai_pedestal_event_second_part_start`.
+    /// Always `true`.
     fn process_event_dreadsteed_ritual_second_part(
         &mut self,
         _event_id: u32,
@@ -258,7 +251,7 @@ impl Map {
         if !go.is_game_object() {
             return true;
         }
-        // `((GameObject*)target)->FindNearestGameObject(GOBJ_PEDESTAL, 10.0)`.
+        // Nearest pedestal within 10.0.
         let Some(pedestal) = self.nearest_gameobject_with_entry(go, DREADSTEED_GO_PEDESTAL, 10.0)
         else {
             return true;
@@ -276,12 +269,11 @@ impl Map {
         true
     }
 
-    /// `ProcessEventId_event_banner_destroyed`
-    /// (`eastern_kingdoms/burning_steppes/blackrock_spire/boss_urok.cpp:298-318`,
-    /// event 4777): null target goes through the source creature
-    /// (`urokUnderlingAI::BannerDestroyed`, cpp 227-231: nearest
-    /// `GO_CHALLENGE_UROK` (175584) within 40yd gets `EventBannerDestroyed`);
-    /// non-null target that is a gameobject gets `EventBannerDestroyed`
+    /// `process_event_banner_destroyed` (event 4777):
+    /// null target goes through the source creature
+    /// (underling banner-destroyed: nearest `UROK_GO_CHALLENGE`
+    /// (175584) within 40yd gets `go_ai_urok_challenge_banner_destroyed`);
+    /// non-null target that is a gameobject gets the same call
     /// with the source guid directly. Always `true`.
     fn process_event_banner_destroyed(
         &mut self,
@@ -307,7 +299,7 @@ impl Map {
             if !is_underling {
                 return true;
             }
-            // `m_creature->FindNearestGameObject(GO_CHALLENGE_UROK, 40)`.
+            // Nearest challenge banner within 40.
             let Some(banner) =
                 self.nearest_gameobject_with_entry(attacker, UROK_GO_CHALLENGE, 40.0)
             else {
@@ -325,8 +317,8 @@ impl Map {
             }
             return true;
         };
-        // `else if (ObjectGuid targetGuid = ...)` — non-null target that
-        // `IsGameObject()`; the fork passes `source->GetGUID()` unchecked.
+        // Non-null target that is a gameobject; the original
+        // passes the source guid unchecked.
         if !go.is_game_object() {
             return true;
         }
@@ -342,11 +334,10 @@ impl Map {
         true
     }
 
-    /// `ProcessEventId_event_summon_gahzranka`
-    /// (`eastern_kingdoms/stranglethorn_vale/zulgurub/instance_zulgurub.cpp:497-523`):
+    /// `process_event_summon_gahzranka`:
     /// null source returns `true` (block); non-player source returns
-    /// `false`; missing instance, already-started (`GetData(TYPE_GAHZRANKA=12)`
-    /// `!= NOT_STARTED`), and missing Gahzranka creature all return `false`.
+    /// `false`; missing instance, already-started gahzranka data,
+    /// and missing Gahzranka creature all return `false`.
     /// Otherwise the player casts 12816 (triggered) on self, the instance
     /// records `IN_PROGRESS`, Gahzranka respawns, return `true`.
     fn process_event_summon_gahzranka(
@@ -356,21 +347,20 @@ impl Map {
         _target: Option<ObjectGuid>,
         _is_start: bool,
     ) -> bool {
-        // No target or source, block event (fork comment, cpp 499).
+        // No target or source, block event.
         let Some(player) = source else {
             return true;
         };
-        // `pSource->ToPlayer()` null (fork cpp 503-505).
+        // Non-player source.
         if !player.is_player() {
             return false;
         }
-        // `GetData(TYPE_GAHZRANKA) != NOT_STARTED` (cpp 510); a missing
-        // instance reads as `None`, which also fails this gate (fork
-        // `return false`, cpp 521).
+        // Gahzranka data `!= NOT_STARTED`; a missing
+        // instance reads as `None`, which also fails this gate.
         if self.instance_get_data(ZG_TYPE_GAHZRANKA) != Some(ZG_NOT_STARTED) {
             return false;
         }
-        // `pPlayer->CastSpell(pPlayer, 12816, true)` (cpp 513): triggered,
+        // Cast 12816 on self (triggered):
         // origin-unknown spell so `skip_known`.
         let _ = self.cast_spell(
             player,
@@ -386,8 +376,7 @@ impl Map {
                 triggered_by_spell: 0,
             },
         );
-        // `m_pInstance->GetCreature(GetData64(DATA_GAHZRANKA=18))` null
-        // (fork cpp 515).
+        // Gahzranka creature lookup null.
         let Some(gahzranka) = self.instance_get_data64(ZG_DATA_GAHZRANKA) else {
             return false;
         };
@@ -395,15 +384,14 @@ impl Map {
             return false;
         }
         self.instance_set_data(ZG_TYPE_GAHZRANKA, IN_PROGRESS);
-        // `pCreature->Respawn()` (cpp 518): force re-materialization through
+        // Creature respawn: force re-materialization through
         // the normal spawn path (same shape as `uld_respawn_minion`).
         self.despawn_creature_now(gahzranka, 0);
         true
     }
 
-    /// `event_the_conterattack` (`kalimdor/the_barrens/the_barrens.cpp:762-763`):
-    /// fork registration is commented out and no `ProcessEventId` body was
-    /// ever defined.
+    /// `process_event_the_conterattack`: registration
+    /// is commented out and no event body was ever defined.
     fn process_event_the_conterattack(
         &mut self,
         _event_id: u32,
@@ -411,18 +399,16 @@ impl Map {
         _target: Option<ObjectGuid>,
         _is_start: bool,
     ) -> bool {
-        // UNMODELED: no fork handler body (registration commented out;
-        // `ProcessEventId_event_the_conterattack` does not exist). `false`
+        // UNMODELED: no handler body (registration commented out;
+        // the conterattack event has no script). `false`
         // so the DB `event_scripts` arm is not suppressed.
         false
     }
 
-    /// `ProcessEventId_event_the_principle_source`
-    /// (`kalimdor/the_barrens/the_barrens.cpp:705-728`, event 5246): a wrong
+    /// `process_event_the_principle_source` (event 5246): a wrong
     /// `eventId`, null source, or non-player source all return `true`;
-    /// otherwise summon the three `NPC_BURNING_BLADE_TOXICOLOGIST` (12319)
-    /// at their fork coords (`TEMPSUMMON_TIMED_OR_DEAD_DESPAWN`,
-    /// `2 * MINUTE * IN_MILLISECONDS` = 120000) and aggro each on the player.
+    /// otherwise summon the three toxicologists (12319)
+    /// at their coords (timed-or-dead, 120000 ms) and aggro each on the player.
     fn process_event_the_principle_source(
         &mut self,
         event_id: u32,
@@ -430,7 +416,7 @@ impl Map {
         _target: Option<ObjectGuid>,
         _is_start: bool,
     ) -> bool {
-        // `EVENT_THE_PRINCIPLE_SOURCE` (the_barrens.cpp:687).
+        // Principle-source event id (5246).
         if event_id != 5_246 {
             return true;
         }
@@ -440,13 +426,13 @@ impl Map {
         if !player.is_player() {
             return true;
         }
-        // `Toxicologist[]` (cpp 698-702): (entry, x, y, z, o).
+        // `TOXICOLOGIST`: (entry, x, y, z, o).
         const TOXICOLOGIST: [(u32, f32, f32, f32, f32); 3] = [
             (12_319, 331.52, -2_270.94, 242.21, 5.15),
             (12_319, 332.09, -2_291.26, 241.86, 1.05),
             (12_319, 345.97, -2_282.66, 241.77, 3.16),
         ];
-        // `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`), kind 1.
+        // Timed-or-dead despawn, kind 1.
         const TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
         for (entry, x, y, z, o) in TOXICOLOGIST {
             if let Some(toxicologist) = self.summon_creature(
@@ -456,9 +442,9 @@ impl Map {
                 TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
                 120_000,
             ) {
-                // `pToxicologist->AI()->AttackStart(pPlayer)` (cpp 724);
+                // Toxicologist attack-start on the player;
                 // `false` falls through to the drive's chase sync, which is
-                // the correct default for unported AI.
+                // the correct default for AI without a script.
                 let _ = self.creature_script_attack_start(toxicologist, player);
             }
         }

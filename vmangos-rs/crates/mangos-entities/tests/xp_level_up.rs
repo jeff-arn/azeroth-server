@@ -1,10 +1,8 @@
-//! XP gain and level-up runtime (depth-gap Slice 1):
-//! `GiveXP` gates and rest-bonus consumption,
-//! `GiveLevel` stat growth against the create
-//! baseline, talent-point delta, and the multi-level
-//! loop, over synthetic `PlayerInfos` where stat
-//! growth is +1/level and base health/mana grow by
-//! 10/5 per level, so every delta is exact.
+//! XP gain and level-up runtime: XP gates and rest-bonus
+//! consumption, level-up stat growth against the create
+//! baseline, talent-point delta, and the multi-level loop, over
+//! synthetic `PlayerInfos` where stat growth is +1/level and base
+//! health/mana grow by 10/5 per level, so every delta is exact.
 #![allow(clippy::float_cmp)]
 
 use std::collections::HashMap;
@@ -239,8 +237,8 @@ fn max_level_grants_nothing() {
     let infos = infos();
     let mut player = materialize(60);
     assert!(player.give_xp(100, true, &infos, None, None).is_none());
-    // Stored rest bonus is inert at max level: the
-    // fork only zeroes it when SetRestBonus runs
-    // (offline accrual), and GiveXP returns earlier.
+    // Stored rest bonus is inert at max level: it is only zeroed
+    // when the rest-bonus write runs (offline accrual), and XP
+    // gain returns earlier.
     assert_eq!(player.rest_bonus, 100.0);
 }

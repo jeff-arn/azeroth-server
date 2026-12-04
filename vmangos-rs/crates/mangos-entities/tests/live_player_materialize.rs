@@ -142,7 +142,7 @@ fn bench_warrior_materializes() {
         .map(f32::to_bits),
         [46.0f32, 34.0, 42.0, 22.0, 26.0].map(f32::to_bits)
     );
-    // Armor = agility * 2, no item bonuses in Slice 3.
+    // Armor = agility * 2, no item bonuses yet.
     assert_eq!(v.get_i32(offsets::UNIT_FIELD_RESISTANCES), 68);
 
     // Naked max health 423; saved health 193 restored (canonical reset baseline).

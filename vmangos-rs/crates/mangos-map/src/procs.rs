@@ -1,19 +1,13 @@
-//! Proc system (`SpellCaster::ProcDamageAndSpell` +
-//! `Unit::IsTriggeredAtSpellProcEvent` +
-//! `Unit::HandleTriggers` subset): damage/heal events
-//! are matched against aura holders' proc definitions
-//! (`spell_proc_event` rows over DBC proc fields) and
-//! executed through the 42/43 handlers, with holder
-//! proc charges and the fork's `Spell.ProcDelay`
-//! batching (attacker-side instant-target spells run
-//! immediately; the rest lands after the delay).
+//! Proc system: damage/heal events are matched against aura holders'
+//! proc definitions (`spell_proc_event` rows over DBC proc fields) and
+//! executed through the trigger-spell/trigger-damage handlers, with holder
+//! proc charges and `Spell.ProcDelay` batching (attacker-side
+//! instant-target spells run immediately; the rest lands after the delay).
 //!
-//! The fork's non-NULL `AuraProcHandler` table is
-//! ported per aura type (dummy, fear/root damage
-//! break, school/mechanic gates, haste, add-target
-//! trigger, override class scripts); aura types
-//! without a handler return OK like
-//! `HandleNULLProc` (charges still burn).
+//! The aura-type handler table is implemented per aura type (dummy,
+//! fear/root damage break, school/mechanic gates, haste, add-target
+//! trigger, override class scripts); aura types without a handler return
+//! OK like the null handler (charges still burn).
 //! Recorded subset deviations: holder cast-item
 //! identity is not tracked, so proc casts pass no
 //! cast item; equipment-subclass proc gates and the
@@ -76,7 +70,7 @@ pub(crate) struct ProcArgs<'a> {
     /// The causing spell was cast from an aura
     /// (`IsTriggeredByAuraOrItem`).
     pub triggered_by_aura: bool,
-    /// Map-clock time the event happened (fork
+    /// Map-clock time the event happened (
     /// `procTime`, for the apply-time guard).
     pub proc_time_ms: u32,
     /// Charged modifiers already dropped by the
@@ -91,7 +85,7 @@ pub(crate) struct PendingProc {
     pub args: ProcArgsOwned,
 }
 
-/// Owned `ProcArgs` for the delay queue (the fork
+/// Owned `ProcArgs` for the delay queue (the 
 /// stores the argument struct by value).
 #[derive(Clone)]
 pub(crate) struct ProcArgsOwned {
@@ -148,8 +142,8 @@ impl ProcArgs<'_> {
 /// the args struct).
 type AppliedMods<'a> = &'a [(u32, u8)];
 
-/// `Spell::Spell` proc-flag computation (the
-/// dmgclass/positivity switch, `Spell.cpp:910`)
+/// `Spell` proc-flag computation (the
+/// dmgclass/positivity switch, )
 /// plus `CanTriggerProcs` for this cast. Returns
 /// (attacker flags, victim flags, can-trigger).
 pub(crate) fn spell_proc_context(
@@ -193,8 +187,8 @@ pub(crate) fn spell_proc_context(
         victim = proc_flag::NONE;
     }
     // `CanTriggerProcs`: aura-triggered casts only
-    // chain when NOT_A_PROC spells say so (the fork
-    // family exception list is not ported).
+    // chain when NOT_A_PROC spells say so (the 
+    // family exception list is not implemented).
     let can_trigger = if attacker == proc_flag::NONE && victim == proc_flag::NONE {
         false
     } else if !triggered || !from_proc {
@@ -205,8 +199,8 @@ pub(crate) fn spell_proc_context(
     (attacker, victim, can_trigger)
 }
 
-/// `SpellMgr::IsSpellProcEventCanTriggeredBy` (the
-/// fork does not check `spellFamilyMask` here; the
+/// `IsSpellProcEventCanTriggeredBy` (the
+/// does not check `spellFamilyMask` here; the
 /// per-effect mask check lives in `HandleTriggers`).
 fn can_triggered_by(
     spe: Option<&ProcEventEntry>,
@@ -294,7 +288,7 @@ fn applies_periodic_aura(spell: &SpellEntry) -> bool {
     })
 }
 
-/// `Aura::CanProcFrom` per-effect execution filter.
+/// `can_proc_from` per-effect execution filter.
 #[allow(clippy::too_many_arguments)]
 fn can_proc_from(
     aura_spell: &SpellEntry,
@@ -358,7 +352,7 @@ enum ProcResult {
 }
 
 /// One per-effect proc handler invocation (the
-/// `Unit::Handle*Proc` argument set).
+/// `Handle`*Proc` argument set).
 pub(crate) struct ProcHandlerCtx<'a> {
     /// Aura owner (`this`).
     pub(crate) owner: ObjectGuid,
@@ -419,7 +413,7 @@ impl Map {
     }
 
     /// Raise a damage/heal application as a proc
-    /// event (fork does this inside `DealDamage` /
+    /// event ( does this inside `DealDamage` /
     /// `DealHeal` from the spell's proc info).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn raise_damage_procs(
@@ -507,7 +501,7 @@ impl Map {
         self.handle_triggers(args, triggered);
     }
 
-    /// `Unit::ProcDamageAndSpellFor`: match one
+    /// `ProcDamageAndSpellFor`: match one
     /// side's holders against the event.
     #[allow(clippy::too_many_lines)] // one ProcDamageAndSpellFor port
     fn proc_for(
@@ -608,9 +602,9 @@ impl Map {
         }
     }
 
-    /// `Unit::IsTriggeredAtSpellProcEvent` general
-    /// path (the fork's hard-coded per-spell cases
-    /// and equipment-subclass gates are not ported).
+    /// `IsTriggeredAtSpellProcEvent` general
+    /// path (the 's hard-coded per-spell cases
+    /// and equipment-subclass gates are not implemented).
     /// Returns (matched, event entry, chance-roll
     /// failed after all other gates passed).
     #[allow(clippy::too_many_arguments)]
@@ -651,8 +645,8 @@ impl Map {
             return (false, spe, false);
         }
         // Periodic-damage auras do not proc off their
-        // own ticks (fork family exception list not
-        // ported).
+        // own ticks ( family exception list not
+        // implemented).
         if args.triggered_by_aura
             && proc_spell.is_some()
             && aura_spell.attributes_ex3 & ATTR_EX3_CAN_PROC_FROM_PROCS == 0
@@ -761,8 +755,8 @@ impl Map {
         })
     }
 
-    /// `Unit::HandleTriggers`: execute matched procs
-    /// in order, burning holder charges per the fork
+    /// `HandleTriggers`: execute matched procs
+    /// in order, burning holder charges per the 
     /// rules (failure only burns with
     /// `PROC_FAILURE_BURNS_CHARGE`).
     #[allow(clippy::too_many_lines)] // one HandleTriggers port
@@ -849,7 +843,7 @@ impl Map {
                     proc_ex: args.proc_ex,
                     cooldown,
                 };
-                // `AuraScript::OnProc` override
+                // `OnProc` override
                 // (`SpellAuraProcResult` protocol):
                 // Some replaces the type handler.
                 let scripted = self.aura_script_on_proc(&ctx);
@@ -957,7 +951,7 @@ impl Map {
 
     /// `HandleProcTriggerSpellAuraProc` default arm +
     /// `TriggerProccedSpell` (custom per-spell cases
-    /// not ported).
+    /// not implemented).
     fn proc_trigger_spell(
         &mut self,
         owner: ObjectGuid,
@@ -968,9 +962,9 @@ impl Map {
         cooldown: u32,
     ) -> ProcResult {
         let mut trigger_id = aura_spell.effects[eff_index].trigger_spell;
-        // Lightning Shield: the fork overwrites the
+        // Lightning Shield: the overwrites the
         // (dummy) DBC trigger with the per-rank damage
-        // spell (`UnitAuraProcHandler.cpp` shaman arm;
+        // spell ( shaman arm;
         // family 11, class mask 0x400, visual 37).
         if aura_spell.spell_family_name == 11
             && aura_spell.spell_family_flags & 0x400 != 0
@@ -1032,7 +1026,7 @@ impl Map {
                 // Proc-event internal cooldown: forced
                 // `AddCooldown` on the triggered spell
                 // (subject to the already-existing
-                // guard, as after the fork cast's own
+                // guard, as after the cast's own
                 // `SendSpellCooldown`).
                 let mut mods = Vec::new();
                 self.add_cooldowns(owner, &entry, &mut mods, Some(cooldown));
@@ -1083,9 +1077,9 @@ impl Map {
     }
 
     /// `TriggerProccedSpell`
-    /// (`UnitAuraProcHandler.cpp:503-521`): alive and
+    /// alive and
     /// ready gates, custom-spell cast when any base
-    /// point is set (the fork engages zero-valued
+    /// point is set (the engages zero-valued
     /// optionals for the unset slots), then the
     /// forced proc-event cooldown.
     fn trigger_procced_spell(
@@ -1222,7 +1216,7 @@ impl Map {
     }
 
     /// `SelectRandomUnfriendlyTarget`
-    /// (`Unit.cpp:9555`): random alive hostile unit
+    /// random alive hostile unit
     /// within `radius` of the owner, excluding
     /// `except`. `LoS` and valid-attack-target filters
     /// unmodeled.
@@ -1247,7 +1241,7 @@ impl Map {
         Some(targets[idx])
     }
 
-    /// `HasInArc(target, arc = PI)` (`Object.cpp`):
+    /// `HasInArc(target, arc = PI)`:
     /// the target inside the owner's forward arc.
     pub(crate) fn has_in_arc(&self, owner: ObjectGuid, target: ObjectGuid, arc: f32) -> bool {
         let (Some(opos), Some(tpos)) = (self.unit_position(owner), self.unit_position(target))
@@ -1297,7 +1291,7 @@ impl Map {
     }
 
     /// `HandleHasteAuraProc`
-    /// (`UnitAuraProcHandler.cpp:523-530`): Flurry's
+    /// Flurry's
     /// last charge is not consumed on a crit.
     fn haste_aura_proc(ctx: &ProcHandlerCtx<'_>) -> ProcResult {
         if ctx.aura_spell.spell_icon_id == 108
@@ -1311,7 +1305,7 @@ impl Map {
     }
 
     /// `HandleModResistanceAuraProc`
-    /// (`UnitAuraProcHandler.cpp:1833-1846`): Inner
+    /// Inner
     /// Fire burns charges only on real damage.
     fn mod_resistance_aura_proc(ctx: &ProcHandlerCtx<'_>) -> ProcResult {
         // CF_PRIEST_INNER_FIRE: family 6, flag bit 1.
@@ -1325,7 +1319,7 @@ impl Map {
     }
 
     /// `HandleInvisibilityAuraProc`
-    /// (`UnitAuraProcHandler.cpp:1993-2000`).
+    ///.
     fn invisibility_aura_proc(&mut self, ctx: &ProcHandlerCtx<'_>) -> ProcResult {
         const ATTR_PASSIVE: u32 = 0x40;
         if ctx.aura_spell.attributes & ATTR_PASSIVE != 0 || !ctx.aura_spell.is_positive_spell() {
@@ -1336,7 +1330,7 @@ impl Map {
     }
 
     /// `HandleRemoveByDamageChanceProc`
-    /// (`UnitAuraProcHandler.cpp:1909-1923`).
+    ///.
     fn remove_by_damage_chance_proc(&mut self, ctx: &ProcHandlerCtx<'_>) -> ProcResult {
         let level = self.unit_level(ctx.owner);
         #[allow(clippy::cast_precision_loss)]
@@ -1355,7 +1349,7 @@ impl Map {
     }
 
     /// `HandleRemoveFearByDamageChanceProc`
-    /// (`UnitAuraProcHandler.cpp:1925-1991`, 1.12
+    /// (, 1.12
     /// build arms).
     fn remove_fear_by_damage_proc(&mut self, ctx: &ProcHandlerCtx<'_>) -> ProcResult {
         if ctx.original_amount == 0 {
@@ -1388,7 +1382,7 @@ impl Map {
     }
 
     /// `HandleModDamageAuraProc`
-    /// (`UnitAuraProcHandler.cpp:1848-1907`): school
+    /// school
     /// mask gate plus the Zandalarian Hero Charm
     /// stack burn.
     fn mod_damage_aura_proc(&mut self, ctx: &ProcHandlerCtx<'_>, misc_value: i32) -> ProcResult {
@@ -1427,8 +1421,8 @@ impl Map {
         ProcResult::Ok
     }
 
-    /// `SpellInternal::IsDirectDamageSpell`
-    /// (`SpellMgr.cpp:3090` + `SpellEntry.h:474`).
+    /// `IsDirectDamageSpell`
+    ///.
     fn is_direct_damage_spell(spell: &SpellEntry) -> bool {
         spell.effects.iter().any(|e| {
             matches!(
@@ -1446,8 +1440,8 @@ impl Map {
         })
     }
 
-    /// `SpellInternal::IsHealSpell`
-    /// (`SpellMgr.cpp:3055-3088`).
+    /// `IsHealSpell`
+    ///.
     fn is_heal_spell(spell: &SpellEntry) -> bool {
         // CF_PALADIN_FLASH_OF_LIGHT2 bit 30,
         // CF_PALADIN_HOLY_LIGHT2 bit 31.
@@ -1466,7 +1460,7 @@ impl Map {
     }
 
     /// `HandleAddTargetTriggerAuraProc`
-    /// (`UnitAuraProcHandler.cpp:1788-1831`): the
+    /// the
     /// victim casts the trigger spell on itself
     /// (caster-side for the three self spells).
     fn add_target_trigger_proc(&mut self, ctx: &ProcHandlerCtx<'_>) -> ProcResult {
@@ -1502,11 +1496,11 @@ impl Map {
     }
 
     /// `HandleDummyAuraProc`
-    /// (`UnitAuraProcHandler.cpp:532-1127`): family
+    /// family
     /// switch of per-spell dummy-aura customs.
     /// Cast-item identity and the Viscidus text
     /// emotes are unmodeled.
-    #[allow(clippy::too_many_lines)] // one fork switch port
+    #[allow(clippy::too_many_lines)] // one switch port
     fn dummy_aura_proc(&mut self, ctx: &ProcHandlerCtx<'_>) -> ProcResult {
         let owner = ctx.owner;
         let trigger_amount = ctx.trigger_amount();
@@ -1900,7 +1894,7 @@ impl Map {
     }
 
     /// Seal of Righteousness dummy proc
-    /// (`UnitAuraProcHandler.cpp:960-1035`): weapon-
+    /// weapon-
     /// speed-scaled holy damage with manual spell
     /// bonuses. The weapon-enchant combat spell
     /// (`CastItemCombatSpell`) is unmodeled.
@@ -1988,7 +1982,7 @@ impl Map {
     }
 
     /// `HandleOverrideClassScriptAuraProc`
-    /// (`UnitAuraProcHandler.cpp:1667-1758`).
+    ///.
     fn override_class_script_proc(&mut self, ctx: &ProcHandlerCtx<'_>) -> ProcResult {
         let Some(victim) = ctx.victim.filter(|v| self.unit_is_alive(*v)) else {
             return ProcResult::Failed;

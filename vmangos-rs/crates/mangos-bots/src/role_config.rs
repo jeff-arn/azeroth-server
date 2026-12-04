@@ -1,15 +1,12 @@
-//! Behaviour-set assembly (`BotRoleConfig.cpp`
-//! `BuildBehaviorSet`): shared behaviours with
-//! per-role weights, combat vs out-of-combat
-//! sets. Class-unique behaviours join in E.3
-//! (marked below where the fork adds them).
+//! Behaviour-set assembly: shared behaviours with per-role weights,
+//! combat vs out-of-combat sets, plus class-unique behaviours below.
 
 use crate::behavior::BehaviorSet;
 use crate::behaviors_class as class;
 use crate::behaviors_shared as shared;
 use crate::role::BotRole;
 
-/// `GetWeight(role, tank, healer, melee, ranged)`.
+/// Picks the weight for a role from the four class slots.
 fn weight(role: BotRole, tank: f32, healer: f32, melee: f32, ranged: f32) -> f32 {
     match role {
         BotRole::Tank => tank,
@@ -19,8 +16,7 @@ fn weight(role: BotRole, tank: f32, healer: f32, melee: f32, ranged: f32) -> f32
     }
 }
 
-/// Builds one set. `is_party` mirrors `partyAI`
-/// non-null (party behaviours included).
+/// Builds one set. `is_party` includes party behaviours.
 #[must_use]
 pub fn build_behavior_set(
     class_id: u8,
@@ -104,7 +100,7 @@ pub fn build_behavior_set(
     set
 }
 
-/// `AddClassCombatBehaviors` (fork weights).
+/// Class combat behaviours with per-class weights.
 fn add_class_combat(set: &mut BehaviorSet, class_id: u8, _role: BotRole) {
     match class_id {
         1 => {
@@ -144,7 +140,7 @@ fn add_class_combat(set: &mut BehaviorSet, class_id: u8, _role: BotRole) {
     }
 }
 
-/// `AddClassOOCBehaviors` (fork weights).
+/// Class out-of-combat behaviours.
 fn add_class_ooc(set: &mut BehaviorSet, class_id: u8, role: BotRole) {
     match class_id {
         2 => {

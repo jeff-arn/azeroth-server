@@ -1,19 +1,16 @@
 //! Instance binding persistence (`instance`,
-//! `character_instance`, `group_instance`): the
-//! entry-critical subset of `MapPersistentStateMgr` /
-//! `Player::BindToInstance` / `Group::BindToInstance`
-//! with fork-exact statements. Reset scheduling,
-//! per-instance respawn persistence, and instance
-//! data blobs land with the actor wiring.
+//! `character_instance`, `group_instance`): the entry-critical
+//! bind writes with exact statements. Reset scheduling,
+//! per-instance respawn persistence, and instance data blobs land
+//! with the actor wiring.
 
 use mysql::prelude::Queryable;
 
 use crate::DbError;
 use crate::row::Fields;
 
-/// `RESERVED_INSTANCES_LAST` (`Map.h:181`): instance
-/// ids at or below this are reserved; allocation
-/// starts above the persisted maximum.
+/// Instance ids at or below this are reserved; allocation starts
+/// above the persisted maximum.
 pub const RESERVED_INSTANCES_LAST: u32 = 100;
 
 /// One `instance` row.
@@ -49,13 +46,10 @@ pub struct LoadedInstances {
 ///
 /// Returns [`DbError`] on driver failure.
 pub fn load_instances(conn: &mut mysql::Conn) -> Result<LoadedInstances, DbError> {
-    // Fork boot cleanup for respawn rows of instances
-    // that no longer exist (`CleanupInstances` respawn
-    // arm); without it a reused instance id would
-    // inherit a dead instance's respawn times. The
-    // bind/instance cleanup arms and `PackInstances`
-    // renumbering remain unported instance-lifecycle
-    // debt (see PHASE6-PROGRESS).
+    // Boot cleanup for respawn rows of instances that no longer
+    // exist; without it a reused instance id would inherit a dead
+    // instance's respawn times. The bind/instance cleanup arms and
+    // instance renumbering remain lifecycle debt.
     conn.exec_drop(
         "DELETE FROM `creature_respawn` WHERE `instance` >= ? \
          AND `instance` NOT IN (SELECT `id` FROM `instance`)",
@@ -114,10 +108,9 @@ fn load_binds(
         .collect())
 }
 
-/// `DungeonPersistentState::SaveToDB` (data blob is
-/// written by the map layer once instance data exists;
-/// entry slice writes the empty string like a state
-/// whose map has no save data).
+/// Instance-state save (data blob is written by the map layer once
+/// instance data exists; the entry slice writes the empty string
+/// like a state whose map has no save data).
 ///
 /// # Errors
 ///
@@ -136,7 +129,7 @@ pub fn insert_instance(
     Ok(())
 }
 
-/// `Player::BindToInstance` insert arm.
+/// Character-bind insert arm.
 ///
 /// # Errors
 ///
@@ -154,8 +147,8 @@ pub fn insert_character_bind(
     Ok(())
 }
 
-/// `Player::BindToInstance` update arm (rebind to a
-/// new instance / permanence change).
+/// Character-bind update arm (rebind to a new instance /
+/// permanence change).
 ///
 /// # Errors
 ///
@@ -180,7 +173,7 @@ pub fn update_character_bind(
     Ok(())
 }
 
-/// `Group::BindToInstance` insert arm.
+/// Group-bind insert arm.
 ///
 /// # Errors
 ///
@@ -198,7 +191,7 @@ pub fn insert_group_bind(
     Ok(())
 }
 
-/// Deletes one character bind (`Player::UnbindInstance`).
+/// Deletes one character bind.
 ///
 /// # Errors
 ///
@@ -215,9 +208,7 @@ pub fn delete_character_bind(
     Ok(())
 }
 
-/// Deletes every character bind to an instance
-/// (`MapPersistentStateManager::DeleteInstanceFromDB`
-/// bind cleanup).
+/// Deletes every character bind to an instance.
 ///
 /// # Errors
 ///
@@ -233,8 +224,7 @@ pub fn delete_character_binds_for_instance(
     Ok(())
 }
 
-/// Deletes one character's binds (character deletion
-/// path, `Player.cpp:4512`).
+/// Deletes one character's binds (character deletion path).
 ///
 /// # Errors
 ///

@@ -1,7 +1,6 @@
-//! Tier 3 Slice 2 batch 5 (Ruins of Ahn'Qiraj,
-//! Molten Core, Blackrock Spire, Temple of
+//! (Ruins of Ahn'Qiraj, Molten Core, Blackrock Spire, Temple of
 //! Ahn'Qiraj) live evidence on the dev bench.
-//! Expected values from independent SQL + fork cpp.
+//! Expected values from independent SQL.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -268,7 +267,7 @@ fn bench_molten_core_slice() {
     let stores = load_stores();
     let (mut map, player, respawns) = make_map(&stores, 409);
     assert_eq!(map.instance_get_data(4), Some(0), "MC instance created");
-    // Live-recompute Save(): 10 encounters + 7 runes.
+    // Live-recompute Save: 10 encounters + 7 runes.
     assert_eq!(
         map.instance_save().as_deref(),
         Some("0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0")
@@ -311,7 +310,7 @@ fn bench_ruins_of_ahnqiraj_slice() {
     assert!(map.instance_set_data(0, 3));
     assert_eq!(map.instance_save().as_deref(), Some("3 0 0 0 0 0 0"));
     // Kurinnaxx registers for GetData64(DATA_KURINNAXX=0). (Andorov's
-    // spawn row is not-spawned-by-default: the fork loads him via
+    // spawn row is not-spawned-by-default: the loads him via
     // LoadCreatureSpawnWithGroup, unimplemented — see evidence.)
     let mut now = 1000u32;
     relocate(&mut map, player, &respawns, -8843.0, 1624.0, 21.0);
@@ -383,7 +382,7 @@ fn bench_temple_of_ahnqiraj_slice() {
     assert_eq!(
         map.instance_save().as_deref(),
         Some("0 0 0 0 0 0 3 0 0 0 "),
-        "fork trailing-space save shape"
+        "trailing-space save shape"
     );
     assert!(map.instance_check_condition(531, 6));
     assert!(!map.instance_check_condition(531, 99));

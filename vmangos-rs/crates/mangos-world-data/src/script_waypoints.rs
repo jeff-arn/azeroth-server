@@ -1,9 +1,7 @@
-//! Script escort waypoints (`ScriptMgr::LoadScriptWaypoints`,
-//! `ScriptMgr.cpp:2212`): `script_waypoint` rows grouped by
-//! creature entry in `pointid` order. Rows for nonexistent
-//! creature entries are dropped with a loader diagnostic.
-//! `script_escort_data` has no fork consumer outside the
-//! loader and is not loaded.
+//! Script escort waypoints: `script_waypoint` rows grouped by creature
+//! entry in `pointid` order. Rows for nonexistent creature entries are
+//! dropped with a loader diagnostic. `script_escort_data` has no consumer
+//! outside the loader and is not loaded.
 
 use std::collections::HashMap;
 
@@ -14,7 +12,7 @@ use mangos_db::DbError;
 use crate::creature_template::CreatureTemplates;
 use crate::load_report::LoadReport;
 
-/// One `ScriptPointMove` (`ScriptMgr.h`).
+/// One script waypoint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScriptWaypoint {
     pub point_id: u32,
@@ -24,7 +22,7 @@ pub struct ScriptWaypoint {
     pub wait_time_ms: u32,
 }
 
-/// `m_mPointMoveMap`: point lists by creature entry.
+/// Point lists by creature entry.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptWaypointStore {
     by_entry: HashMap<u32, Vec<ScriptWaypoint>>,
@@ -39,7 +37,7 @@ impl ScriptWaypointStore {
         }
     }
 
-    /// `ScriptMgr::GetPointMoveList`.
+    /// Point-move list for a creature entry.
     #[must_use]
     pub fn list(&self, entry: u32) -> Option<&[ScriptWaypoint]> {
         self.by_entry.get(&entry).map(Vec::as_slice)
@@ -51,7 +49,7 @@ impl ScriptWaypointStore {
     }
 }
 
-/// `LoadScriptWaypoints` body.
+/// Loads `script_waypoint` rows grouped by creature entry.
 ///
 /// # Errors
 ///

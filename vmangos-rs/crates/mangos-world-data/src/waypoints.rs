@@ -1,16 +1,12 @@
 //! Waypoint paths: `creature_movement` (per spawn GUID) and
-//! `creature_movement_template` (per entry), ported from
-//! `WaypointManager::Load` (`WaypointManager.cpp:33-376`).
-//! Paths are point-ordered maps like the C++
-//! `WaypointPath = std::map<uint32, WaypointNode>`; the
-//! `creature_movement_special` sub-path table is loaded too
+//! `creature_movement_template` (per entry). Paths are point-ordered
+//! maps; the `creature_movement_special` sub-path table is loaded too
 //! (used via `path_id`).
 //!
-//! Deviations from the C++ loader, recorded: dangling-id
-//! cross-checks against spawn/template stores are not
-//! repeated here (they only log; lookups miss harmlessly),
-//! and the in-DB `path_id` write-back fixups are not
-//! performed (read-only port; C++ fixes bad rows in place).
+//! Recorded deviations: dangling-id cross-checks against spawn/template
+//! stores are not repeated here (they only log; lookups miss
+//! harmlessly), and the in-DB `path_id` write-back fixups are not
+//! performed (this loader is read-only).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -20,13 +16,13 @@ use mangos_db::DbError;
 
 use crate::load_report::LoadReport;
 
-/// `struct WaypointNode` (`WaypointManager.h:38-52`).
+/// One waypoint node.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WaypointNode {
     pub x: f32,
     pub y: f32,
     pub z: f32,
-    /// 100.0 = no facing override (`StartMove` tests `!= 100`).
+    /// 100.0 = no facing override.
     pub orientation: f32,
     /// `waittime` (ms the creature waits at the node).
     pub delay: u32,
@@ -36,7 +32,7 @@ pub struct WaypointNode {
     pub path_id: u32,
 }
 
-/// Point id -> node, ascending (`WaypointPath`).
+/// Point id -> node, ascending.
 pub type WaypointPath = BTreeMap<u32, WaypointNode>;
 
 /// All waypoint paths by origin.
@@ -51,9 +47,7 @@ pub struct WaypointStore {
 }
 
 impl WaypointStore {
-    /// Path for a creature: GUID path wins, else template
-    /// path (`WaypointManager::GetPath` origin order for
-    /// `PATH_FROM_GUID`/`PATH_FROM_ENTRY`).
+    /// Path for a creature: GUID path wins, else template path.
     #[must_use]
     pub fn path_for(&self, guid_low: u32, entry: u32) -> Option<&WaypointPath> {
         self.by_guid
@@ -67,8 +61,7 @@ impl WaypointStore {
         self.special.get(&id).filter(|p| !p.is_empty())
     }
 
-    /// Total node count across all three tables (load log
-    /// parity check).
+    /// Total node count across all three tables.
     #[must_use]
     pub fn total_nodes(&self) -> usize {
         let count = |m: &HashMap<u32, WaypointPath>| m.values().map(BTreeMap::len).sum::<usize>();
@@ -103,8 +96,8 @@ fn load_table(
             path_id,
         };
         let path = out.entry(id).or_default();
-        // C++ inserts into std::map without overwrite checks
-        // (later duplicates silently replace via operator[]).
+        // Map insert without overwrite checks: later duplicates
+        // silently replace.
         if path.insert(point, node).is_some() {
             report.error(format!(
                 "{table}: duplicate point {point} for id {id}; later row wins"

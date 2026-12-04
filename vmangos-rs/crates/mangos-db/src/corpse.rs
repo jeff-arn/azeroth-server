@@ -1,16 +1,13 @@
-//! Persisted player corpses (`Corpse::SaveToDB`/
-//! `DeleteFromDB`, `ObjectMgr::LoadCorpses`): the
-//! `corpse` table rows plus the owner-appearance join
-//! the boot load renders from.
+//! Persisted player corpses: the `corpse` table rows plus the
+//! owner-appearance join the boot load renders from.
 
 use mysql::prelude::Queryable as _;
 
 use crate::DbError;
 use crate::row::Fields;
 
-/// One `corpse` table row (`Corpse::SaveToDB` column
-/// list; `corpse_type` 1 = `PvE`, 2 = `PvP`; bones are
-/// never persisted).
+/// One `corpse` table row (`corpse_type` 1 = `PvE`, 2 = `PvP`;
+/// bones are never persisted).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CorpseRow {
     pub guid: u32,
@@ -26,9 +23,8 @@ pub struct CorpseRow {
     pub instance: u32,
 }
 
-/// A boot-loaded corpse with the owner appearance the
-/// `LoadCorpses` join supplies (`Corpse::LoadFromDB`
-/// field order).
+/// A boot-loaded corpse with the owner appearance the boot join
+/// supplies, in load field order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadedCorpse {
     pub row: CorpseRow,
@@ -45,7 +41,7 @@ pub struct LoadedCorpse {
     pub character_flags: u32,
 }
 
-/// `Corpse::SaveToDB` REPLACE.
+/// Corpse-save full-row REPLACE.
 ///
 /// # Errors
 ///
@@ -71,8 +67,7 @@ pub fn save_corpse(conn: &mut mysql::Conn, row: &CorpseRow) -> Result<(), DbErro
     .map_err(DbError::Driver)
 }
 
-/// `Corpse::DeleteFromDB`: all resurrectable rows of a
-/// player.
+/// Delete all resurrectable rows of a player.
 ///
 /// # Errors
 ///
@@ -85,8 +80,8 @@ pub fn delete_corpse_for_player(conn: &mut mysql::Conn, player_low: u32) -> Resu
     .map_err(DbError::Driver)
 }
 
-/// The `LoadCorpses` boot read (appearance join
-/// included), resurrectable rows only.
+/// The boot corpse read (appearance join included),
+/// resurrectable rows only.
 ///
 /// # Errors
 ///
@@ -134,8 +129,8 @@ pub fn load_corpses(conn: &mut mysql::Conn) -> Result<Vec<LoadedCorpse>, DbError
     Ok(rows)
 }
 
-/// `GenerateCorpseLowGuid` seed: highest persisted
-/// corpse guid (0 when the table is empty).
+/// Corpse-guid seed: highest persisted corpse guid (0 when the
+/// table is empty).
 ///
 /// # Errors
 ///

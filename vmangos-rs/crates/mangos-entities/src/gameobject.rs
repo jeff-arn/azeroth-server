@@ -1,11 +1,10 @@
-//! The `GameObject` aggregate and the Slice 3 spawn subset
-//! of `GameObject::LoadFromDB` + `Create`
-//! (`GameObject.cpp:173-261,918-986,1976-2005`).
+//! The `GameObject` aggregate and the DB-spawn path (load from
+//! DB + create).
 //!
 //! Deferred: use/loot/trap/door logic, transport motion
 //! (transports create static here; their update is a map
 //! system), despawn/respawn ticking (state recorded),
-//! zone-script `OnObjectCreate` notification (Slice 6/7).
+//! zone-script create notification.
 
 use mangos_guid::{HighGuid, TypeId};
 use mangos_movement::movement_info::Position;
@@ -19,7 +18,7 @@ use crate::creature::SpawnRng;
 use crate::object::ObjectBase;
 use crate::unit::WorldObjectBase;
 
-/// `MAX_GAMEOBJECT_TYPE` (`GameObjectDefines.h:71`).
+/// Max gameobject type.
 const MAX_GAMEOBJECT_TYPE: u32 = 31;
 /// `GAMEOBJECT_TYPE_TRANSPORT`.
 const GO_TYPE_TRANSPORT: u32 = 11;
@@ -27,14 +26,12 @@ const GO_TYPE_TRANSPORT: u32 = 11;
 const GO_FLAG_NODESPAWN: u32 = 0x0000_0002;
 /// `GO_FLAG_TRANSPORT`.
 const GO_FLAG_TRANSPORT: u32 = 0x0000_0100;
-/// `VISIBILITY_DISTANCE_LARGE` (`ObjectDefines.h:37`).
+/// Large visibility distance.
 pub const VISIBILITY_DISTANCE_LARGE: f32 = 200.0;
-/// `MAX_VISIBILITY_DISTANCE` = `SIZE_OF_GRIDS`
-/// (`ObjectDefines.h:29`).
+/// Max visibility distance (grid size).
 pub const MAX_VISIBILITY_DISTANCE: f32 = 533.333_3;
 
-/// `enum GOState` (`GameObjectDefines.h:177-182`):
-/// ACTIVE 0, READY 1, `ACTIVE_ALTERNATIVE` 2 (values
+/// Gameobject states: ACTIVE 0, READY 1, ALTERNATIVE 2 (values
 /// ride the spawn row and the update field).
 pub const GO_STATE_READY: u32 = 1;
 pub const GO_STATE_ACTIVE: u32 = 0;
@@ -54,16 +51,15 @@ pub struct GameObject {
     pub world: WorldObjectBase,
     pub info: GameObjectInfo,
     pub data: Option<GameObjectSpawn>,
-    /// `m_stationaryPosition`.
+    /// Stationary spawn position.
     pub stationary_position: Position,
-    /// `m_rotation` packed orientation word
-    /// (`UpdateRotationFields`).
+    /// Packed orientation word.
     pub packed_rotation: i64,
-    /// `m_spawnedByDefault`.
+    /// Whether spawned by default.
     pub spawned_by_default: bool,
-    /// `m_respawnDelayTime` (signed in C++).
+    /// Respawn delay (signed seconds).
     pub respawn_delay_time: i32,
-    /// `m_respawnTime`.
+    /// Respawn time (unix seconds; 0 = ready).
     pub respawn_time: u64,
     /// Expired persisted row consumed (persist 0).
     pub respawn_row_expired: bool,
@@ -72,11 +68,11 @@ pub struct GameObject {
 }
 
 impl GameObject {
-    /// `LoadFromDB(guid, map, force)` subset.
+    /// Spawns a gameobject from a DB row plus templates.
     ///
     /// # Errors
     ///
-    /// [`GoSpawnError`] for the C++ false returns.
+    /// [`GoSpawnError`] for refused spawns.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_from_db(
         guid_low: u32,
@@ -116,7 +112,7 @@ impl GameObject {
             force_active_objects,
         )?;
         go.data = Some(data.clone());
-        // LoadFromDB respawn bookkeeping.
+        // Respawn bookkeeping.
         if !despawn_possibility(&go.info)
             && !despawn_at_action(&go.info)
             && data.spawntimesecsmin >= 0
@@ -151,7 +147,7 @@ impl GameObject {
         Ok(go)
     }
 
-    /// `Create(...)` subset (zone-script notify deferred).
+    /// Builds a gameobject (zone-script notify deferred).
     #[allow(clippy::too_many_arguments)]
     fn create(
         guid_low: u32,
@@ -258,11 +254,9 @@ impl GameObject {
         Ok(go)
     }
 
-    /// `UpdateRotationFields` (`GameObject.cpp:1976-2005`):
-    /// packs the orientation half-angle and defaults
-    /// rotation2/3 from it when both are zero. The math is
-    /// done in `f64` from `f32` inputs exactly as written
-    /// (C++ promotes `float` to `double` here).
+    /// Packs the orientation half-angle and defaults rotation2/3
+    /// from it when both are zero. The math runs in `f64` from
+    /// `f32` inputs.
     fn update_rotation_fields(&mut self, rotation2: f32, rotation3: f32) -> i64 {
         let (rotation, r2, r3) = pack_rotation(self.world.position.o, rotation2, rotation3);
         let v = self.world.object.values_mut();
@@ -271,10 +265,9 @@ impl GameObject {
         rotation
     }
 
-    /// `isSpawned()` (`GameObject.h:118`), fork-exact:
-    /// a dynamic GO with a running despawn timer is
-    /// spawned; a by-default GO with a pending respawn
-    /// time is not.
+    /// True when spawned: a dynamic GO with a running despawn timer
+    /// is spawned; a by-default GO with a pending respawn time is
+    /// not.
     #[must_use]
     pub fn is_spawned(&self) -> bool {
         self.respawn_delay_time == 0
@@ -282,8 +275,7 @@ impl GameObject {
             || (self.respawn_time == 0 && self.spawned_by_default)
     }
 
-    /// `SetRespawnTime` (`GameObject.h:112`): arms the
-    /// despawn/respawn timer `secs` into the future
+    /// Arms the despawn/respawn timer `secs` into the future
     /// (0 clears both fields).
     pub fn set_respawn_time(&mut self, secs: u32, now_unix: u64) {
         if secs > 0 {
@@ -295,17 +287,14 @@ impl GameObject {
         }
     }
 
-    /// Dynamic (non-DB) creation: `CreateGameObject` +
-    /// `Create` (`GameObject.cpp:102,173`) as used by
-    /// `WorldObject::SummonGameObject`, spell summon
-    /// effects and `BattleGround::AddObject`. The
-    /// constructor defaults ride `create`
-    /// (`m_spawnedByDefault = true` until
-    /// `SetOwnerGuid`/`SetSpellId` flips it).
+    /// Dynamic (non-DB) creation for summoned objects and
+    /// battleground objects. The constructor defaults ride
+    /// `create` (spawned-by-default until the owner/spell setters
+    /// flip it).
     ///
     /// # Errors
     ///
-    /// [`GoSpawnError`] for the C++ false returns.
+    /// [`GoSpawnError`] for refused spawns.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_dynamic(
         guid_low: u32,
@@ -333,8 +322,7 @@ impl GameObject {
 /// `GO_ANIMPROGRESS_DEFAULT`.
 pub const GO_ANIMPROGRESS_DEFAULT: u32 = 100;
 
-/// `GameObjectInfo::GetLinkedGameObjectEntry`
-/// (`GameObjectDefines.h:686`).
+/// Linked trap entry for a template.
 #[must_use]
 pub fn linked_trap_entry(info: &GameObjectInfo) -> u32 {
     let at = match info.go_type {
@@ -347,8 +335,8 @@ pub fn linked_trap_entry(info: &GameObjectInfo) -> u32 {
     info.data_u32(at)
 }
 
-/// `GameObjectInfo::IsLargeGameObject` (data indices from
-/// `GameObjectDefines.h` unions).
+/// True for large gameobjects (data indices from the template
+/// unions).
 #[must_use]
 pub fn is_large_gameobject(info: &GameObjectInfo) -> bool {
     let large_at = match info.go_type {
@@ -364,13 +352,13 @@ pub fn is_large_gameobject(info: &GameObjectInfo) -> bool {
     info.data_u32(large_at) != 0
 }
 
-/// `GameObjectInfo::IsInfiniteGameObject` at 5875.
+/// True for infinite gameobjects (door, flagstand, flagdrop).
 #[must_use]
 pub fn is_infinite_gameobject(go_type: u32) -> bool {
     matches!(go_type, 0 | 24 | 26) // door, flagstand, flagdrop
 }
 
-/// `GameObjectInfo::GetDespawnPossibility` at 5875.
+/// True when the template can despawn.
 #[must_use]
 pub fn despawn_possibility(info: &GameObjectInfo) -> bool {
     let no_damage_immune_at = match info.go_type {
@@ -383,7 +371,7 @@ pub fn despawn_possibility(info: &GameObjectInfo) -> bool {
     info.data_u32(no_damage_immune_at) != 0
 }
 
-/// `GameObjectInfo::IsServerOnly` at 5875.
+/// True for server-only gameobjects.
 #[must_use]
 pub fn is_server_only(info: &GameObjectInfo) -> bool {
     let at = match info.go_type {
@@ -396,7 +384,7 @@ pub fn is_server_only(info: &GameObjectInfo) -> bool {
     info.data_u32(at) != 0
 }
 
-/// `GameObjectInfo::IsDespawnAtAction`.
+/// True when the template despawns on action.
 #[must_use]
 pub fn despawn_at_action(info: &GameObjectInfo) -> bool {
     match info.go_type {
@@ -406,13 +394,12 @@ pub fn despawn_at_action(info: &GameObjectInfo) -> bool {
     }
 }
 
-/// `UpdateRotationFields` math, pure half: returns
+/// Rotation-pack math, pure half: returns
 /// `(packed, rotation2, rotation3)`.
 fn pack_rotation(orientation: f32, mut rotation2: f32, mut rotation3: f32) -> (i64, f32, f32) {
-    // `static double const atan_pow = atan(pow(2.0f, -20.0f))`:
-    // pow result is float, the atan is double.
+    // atan(pow(2, -20)): pow result is float, the atan is double.
     let atan_pow = (2.0f32.powf(-20.0) as f64).atan();
-    // C++ `sin(float)` resolves to the double overload.
+    // `sin` on floats resolves to double precision.
     let f_rot1 = f64::from(orientation / 2.0f32).sin();
     let f_rot2 = f64::from(orientation / 2.0f32).cos();
     let sign = if f_rot2 >= 0.0 { 1.0f32 } else { -1.0f32 };

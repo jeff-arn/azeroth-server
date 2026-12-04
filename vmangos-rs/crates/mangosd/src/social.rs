@@ -1,13 +1,9 @@
-//! Friend/ignore social services: `HandleAddFriendOpcode`,
-//! `HandleDelFriendOpcode`, `HandleAddIgnoreOpcode`,
-//! `HandleDelIgnoreOpcode` (`MiscHandler.cpp:488-599`) over
-//! `PlayerSocial` state and `SocialMgr::SendFriendStatus`
-//! (`SocialMgr.cpp:50-107,225-261`). The handlers live in
-//! the world actor; this module is the pure half (results,
-//! list mutation, packet shape) so it is unit-testable
-//! without a session. This is the Phase 5 Slice A exemplar
-//! for the service pattern: parse, in-memory state decision,
-//! one `character_social` write, one status reply.
+//! Friend/ignore social services over player-social state: add/del
+//! friend/ignore plus the friend-status reply shape. The handlers live
+//! in the world actor; this module is the pure half (results, list
+//! mutation, packet shape) so it is unit-testable without a session:
+//! parse, in-memory state decision, one `character_social` write, one
+//! status reply.
 
 use mangos_db::character_load::SocialRow;
 use mangos_guid::{HighGuid, ObjectGuid};
@@ -15,28 +11,25 @@ use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::world::WorldPacket;
 
-/// `SOCIAL_FLAG_FRIEND` (`SocialMgr.h:47`).
+/// Friend flag.
 pub const SOCIAL_FLAG_FRIEND: u8 = 0x01;
-/// `SOCIAL_FLAG_IGNORED` (`SocialMgr.h:48`).
+/// Ignored flag.
 pub const SOCIAL_FLAG_IGNORED: u8 = 0x02;
 
-/// `SOCIALMGR_FRIEND_LIMIT` (`SocialMgr.h:114`).
+/// Friend list limit.
 pub const FRIEND_LIMIT: usize = 50;
-/// `SOCIALMGR_IGNORE_LIMIT` (`SocialMgr.h:115`, checked max
-/// for 1.12.1).
+/// Ignore list limit (checked max for 1.12.1).
 pub const IGNORE_LIMIT: usize = 25;
 
-/// `FRIEND_STATUS_ONLINE` (`SocialMgr.h:39`). AFK/DND
-/// statuses have no Rust session state yet, so an online
-/// friend always reports plain online.
+/// Online friend status. AFK/DND statuses have no Rust session
+/// state yet, so an online friend always reports plain online.
 pub const FRIEND_STATUS_ONLINE: u8 = 1;
 
-/// `MAX_INTERNAL_PLAYER_NAME` (`ObjectMgr.h:396`).
+/// Max internal player name length.
 const MAX_INTERNAL_PLAYER_NAME: usize = 15;
 
-/// `FriendsResult` subset these handlers can produce
-/// (`SocialMgr.h:83-111`). The `NOT_FOUND` results are
-/// unreachable here exactly as in C++: an unknown or
+/// `FriendsResult` subset these handlers can produce. The
+/// not-found results are unreachable here: an unknown or
 /// unnormalizable name returns before any packet is sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -55,11 +48,9 @@ pub enum FriendsResult {
     IgnoreRemoved = 0x10,
 }
 
-/// The add-handler early returns, in C++ check order
-/// (`HandleAddFriendOpcode` / `HandleAddIgnoreOpcode`):
-/// self, then enemy (friend adds only; callers pass
-/// `is_enemy == false` for ignores), then already-listed.
-/// `None` proceeds to the list mutation.
+/// The add-handler early returns, in check order: self, then enemy
+/// (friend adds only; callers pass `is_enemy == false` for ignores),
+/// then already-listed. `None` proceeds to the list mutation.
 #[must_use]
 #[allow(clippy::fn_params_excessive_bools)]
 pub fn early_add_result(
@@ -87,8 +78,7 @@ pub fn early_add_result(
     }
 }
 
-/// The `character_social` write a list mutation implies,
-/// mirroring the statement `PlayerSocial` picks between
+/// The `character_social` write a list mutation implies:
 /// INSERT / flag-UPDATE / DELETE from its in-memory map.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SocialWrite {
@@ -98,8 +88,7 @@ pub enum SocialWrite {
     DeleteRow,
 }
 
-/// Online tail of `SMSG_FRIEND_STATUS` for
-/// `FRIEND_ADDED_ONLINE` (`GetFriendInfo` output).
+/// Online tail of the friend-status packet for added-online.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FriendOnlineInfo {
     pub status: u8,
@@ -108,9 +97,8 @@ pub struct FriendOnlineInfo {
     pub class: u32,
 }
 
-/// `SMSG_FRIEND_STATUS` (`MakeFriendStatusPacket` +
-/// `SendFriendStatus`): result byte, friend guid, and for
-/// the online result a status byte plus area/level/class.
+/// Friend-status packet: result byte, friend guid, and for the online
+/// result a status byte plus area/level/class.
 #[must_use]
 pub fn build_friend_status(
     result: FriendsResult,
@@ -131,10 +119,10 @@ pub fn build_friend_status(
     packet
 }
 
-/// `normalizePlayerName` (`ObjectMgr.cpp:62-80`): nonempty,
-/// at most `MAX_INTERNAL_PLAYER_NAME` wide chars, first
-/// char upper-cased and the rest lower-cased. `None` is the
-/// C++ `false` (handler returns without a packet).
+/// Player-name normalization: nonempty, at most
+/// `MAX_INTERNAL_PLAYER_NAME` wide chars, first char upper-cased
+/// and the rest lower-cased. `None` means the handler returns
+/// without a packet.
 #[must_use]
 pub fn normalize_player_name(name: &str) -> Option<String> {
     let mut chars = name.chars();
@@ -155,13 +143,13 @@ fn flag_for(ignore: bool) -> u8 {
     }
 }
 
-/// Entries carrying `flag` (`GetNumberOfSocialsWithFlag`).
+/// Entries carrying `flag`.
 #[must_use]
 pub fn count_with_flag(social: &[SocialRow], flag: u8) -> usize {
     social.iter().filter(|row| row.flags & flag != 0).count()
 }
 
-/// `PlayerSocial::HasFriend` / `HasIgnore`.
+/// Whether the list carries the flag for this friend.
 #[must_use]
 pub fn has_flag(social: &[SocialRow], friend_low: u32, flag: u8) -> bool {
     social
@@ -169,9 +157,9 @@ pub fn has_flag(social: &[SocialRow], friend_low: u32, flag: u8) -> bool {
         .any(|row| row.friend == friend_low && row.flags & flag != 0)
 }
 
-/// `PlayerSocial::AddToSocialList`: limit check first, then
-/// set the flag in memory and report the DB write. `None`
-/// is the C++ `false` (list full, nothing changed).
+/// Add to the social list: limit check first, then set the
+/// flag in memory and report the DB write. `None` means the
+/// list is full and nothing changed.
 #[must_use]
 pub fn add_to_social_list(
     social: &mut Vec<SocialRow>,
@@ -195,9 +183,9 @@ pub fn add_to_social_list(
     }
 }
 
-/// `PlayerSocial::RemoveFromSocialList`: clears the flag;
-/// the row is deleted when no flags remain. `None` when the
-/// pair is not in the list (no DB write, exactly as C++).
+/// Remove from the social list: clears the flag; the row is
+/// deleted when no flags remain. `None` when the pair is not in
+/// the list (no DB write).
 #[must_use]
 pub fn remove_from_social_list(
     social: &mut Vec<SocialRow>,

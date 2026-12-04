@@ -1,16 +1,13 @@
-//! Spell defines used by the Slice 5 subset
-//! (`SpellDefines.h`, `SpellAuraDefines.h`,
-//! `SharedDefines.h`). Values are wire/DB constants —
-//! keep them exact.
+//! Spell defines: wire/DB constants — keep them exact.
 
-/// `enum SpellEffects` (`SpellDefines.h:211+`), subset.
+/// Spell effect ids, subset.
 pub mod effect {
     pub const NONE: u32 = 0;
     pub const INSTAKILL: u32 = 1;
     pub const THREAT: u32 = 63;
-    /// `SPELL_EFFECT_SKINNING` (`SpellDefines.h:306`).
+    /// Skinning.
     pub const SKINNING: u32 = 95;
-    /// `SPELL_EFFECT_PICKPOCKET` (`SpellDefines.h:282`).
+    /// Pickpocket.
     pub const PICKPOCKET: u32 = 71;
     pub const DISPEL: u32 = 38;
     pub const LEARN_SPELL: u32 = 36;
@@ -31,53 +28,40 @@ pub mod effect {
     pub const POWER_BURN: u32 = 62;
     pub const APPLY_AURA: u32 = 6;
     pub const HEAL: u32 = 10;
-    /// `SPELL_EFFECT_HEAL_MAX_HEALTH` (`SpellDefines.h:329`,
-    /// `Spell.cpp` effect table slot 67): Lay on Hands.
+    /// Heal to max health (Lay on Hands).
     pub const HEAL_MAX_HEALTH: u32 = 67;
     pub const WEAPON_DAMAGE_NOSCHOOL: u32 = 17;
     pub const RESURRECT: u32 = 18;
     pub const ENCHANT_ITEM_TEMPORARY: u32 = 54;
     pub const RESURRECT_NEW: u32 = 113;
     pub const ATTACK_ME: u32 = 114;
-    /// `SPELL_EFFECT_SKILL` (`SpellDefines.h:329`):
-    /// profession-rank spells carry it at index 1.
+    /// Profession-rank spells carry this at index 1.
     pub const SKILL: u32 = 118;
-    /// `SPELL_EFFECT_SKIN_PLAYER_CORPSE`
-    /// (`SpellDefines.h:327`): the Remove-Insignia
-    /// battleground effect.
+    /// The Remove-Insignia battleground effect.
     pub const SKIN_PLAYER_CORPSE: u32 = 116;
-    /// `SPELL_EFFECT_SEND_TAXI` (`SpellDefines.h`):
-    /// misc value is the taxi path id.
+    /// Misc value is the taxi path id.
     pub const SEND_TAXI: u32 = 123;
-    /// `SPELL_EFFECT_SUMMON_OBJECT_WILD`
-    /// (`SpellDefines.h:287`).
+    /// Wild object summon.
     pub const SUMMON_OBJECT_WILD: u32 = 76;
-    /// `SPELL_EFFECT_SUMMON_TOTEM` (slotless) and
-    /// the four slot variants (fire/earth/water/air).
+    /// Slotless totem summon, and the four slot variants
+    /// (fire/earth/water/air).
     pub const SUMMON_TOTEM: u32 = 74;
     pub const SUMMON_TOTEM_SLOT1: u32 = 87;
     pub const SUMMON_TOTEM_SLOT2: u32 = 88;
     pub const SUMMON_TOTEM_SLOT3: u32 = 89;
     pub const SUMMON_TOTEM_SLOT4: u32 = 90;
-    /// `SPELL_EFFECT_OPEN_LOCK` (`SpellDefines.h:244`):
-    /// chest/door opening (misc value is the
-    /// `LockType` skill case).
+    /// Chest/door opening (misc value is the `LockType` skill case).
     pub const OPEN_LOCK: u32 = 33;
-    /// `SPELL_EFFECT_TRANS_DOOR` (`SpellDefines.h:261`):
-    /// bobber/gameobject summon (misc value is the
-    /// summoned entry; the fishing slice models the
-    /// `FISHINGNODE` arm only).
+    /// Bobber/gameobject summon (misc value is the
+    /// summoned entry; only the fishing-node arm is modeled).
     pub const TRANS_DOOR: u32 = 50;
-    /// `SPELL_EFFECT_SUMMON_OBJECT_SLOT1..4`
-    /// (`SpellDefines.h:315-318`).
+    /// Summoned-object slots 1..4.
     pub const SUMMON_OBJECT_SLOT1: u32 = 104;
     pub const SUMMON_OBJECT_SLOT2: u32 = 105;
     pub const SUMMON_OBJECT_SLOT3: u32 = 106;
     pub const SUMMON_OBJECT_SLOT4: u32 = 107;
     pub const PERSISTENT_AREA_AURA: u32 = 27;
-    /// `SPELL_EFFECT_ADD_COMBO_POINTS`
-    /// (`SpellDefines.h:290`): Sinister-Strike-style
-    /// combo builders.
+    /// Sinister-Strike-style combo builders.
     pub const ADD_COMBO_POINTS: u32 = 80;
     pub const ENERGIZE: u32 = 30;
     pub const TRIGGER_SPELL: u32 = 64;
@@ -94,7 +78,7 @@ pub mod effect {
     pub const TOTAL: u32 = 134;
 }
 
-/// `enum AuraType` (`SpellAuraDefines.h:45+`), subset.
+/// Aura type ids, subset.
 pub mod aura {
     pub const NONE: u32 = 0;
     pub const PERIODIC_DAMAGE: u32 = 3;
@@ -163,9 +147,9 @@ pub mod aura {
     pub const MOD_FEAR: u32 = 7;
     pub const MOD_INCREASE_HEALTH: u32 = 34;
     pub const MOD_INCREASE_ENERGY: u32 = 35;
-    /// `SPELL_AURA_MOD_REPUTATION_GAIN` (`SpellAuraDefines.h:294`).
+    /// Reputation gain mod.
     pub const MOD_REPUTATION_GAIN: u32 = 156;
-    /// `SPELL_AURA_MOD_FACTION_REPUTATION_GAIN` (`SpellAuraDefines.h:328`).
+    /// Faction reputation gain mod.
     pub const MOD_FACTION_REPUTATION_GAIN: u32 = 190;
     pub const MOD_SHAPESHIFT: u32 = 36;
     pub const MOD_STEALTH: u32 = 16;
@@ -199,8 +183,7 @@ pub mod aura {
     pub const ADD_TARGET_TRIGGER: u32 = 109;
     pub const MOD_MECHANIC_RESISTANCE: u32 = 117;
     /// True for the periodic family whose zero amplitude
-    /// defaults to 5000 at load (`SpellMgr::LoadSpell`
-    /// tail fixup).
+    /// defaults to 5000 at load.
     #[must_use]
     pub fn amplitude_defaults_5000(aura_type: u32) -> bool {
         // PERIODIC_DAMAGE/HEAL/TRIGGER_SPELL/ENERGIZE/
@@ -210,14 +193,13 @@ pub mod aura {
     }
 }
 
-/// `enum SpellInterruptFlags` (`SpellDefines.h:528+`),
-/// subset.
+/// Spell interrupt flags, subset.
 pub mod spell_interrupt_flag {
     pub const DAMAGE_PUSHBACK: u32 = 0x02;
     pub const DAMAGE_CANCELS: u32 = 0x10;
 }
 
-/// `enum ProcFlags` (`SpellDefines.h:1008+`).
+/// Proc flags.
 pub mod proc_flag {
     pub const NONE: u32 = 0x0000_0000;
     pub const HEARTBEAT: u32 = 0x0000_0001;
@@ -246,7 +228,7 @@ pub mod proc_flag {
     pub const OFF_HAND_WEAPON_SWING: u32 = 0x0080_0000;
 }
 
-/// `enum ProcFlagsEx` (`SpellDefines.h:1063+`).
+/// Extended proc flags.
 pub mod proc_ex {
     pub const NONE: u32 = 0x000_0000;
     pub const NORMAL_HIT: u32 = 0x000_0001;
@@ -266,13 +248,12 @@ pub mod proc_ex {
     pub const NO_PERIODIC: u32 = 0x002_0000;
     pub const PERIODIC_POSITIVE: u32 = 0x004_0000;
     pub const CAST_END: u32 = 0x008_0000;
-    /// `PROX_EX_NO_DAMAGE_MASK`.
+    /// No-damage outcome mask.
     pub const NO_DAMAGE_MASK: u32 =
         MISS | RESIST | DODGE | PARRY | BLOCK | EVADE | IMMUNE | DEFLECT | ABSORB | REFLECT;
 }
 
-/// `enum SpellModOp` (`SpellDefines.h:564+`), subset
-/// wired in the map spell engine.
+/// Spell mod ops, subset (wired in the map spell engine).
 pub mod spellmod {
     pub const DAMAGE: u32 = 0;
     pub const DURATION: u32 = 1;
@@ -294,9 +275,8 @@ pub mod spellmod {
     pub const MAX: u32 = 29;
 }
 
-/// `enum AuraInterruptFlags` (`SpellDefines.h:538+`),
-/// subset (the channel-interrupt column reads the
-/// same enum).
+/// Aura interrupt flags, subset (the channel-interrupt column
+/// reads the same enum).
 pub mod aura_interrupt_flag {
     pub const DAMAGE_CANCELS: u32 = 0x0000_0002;
     pub const TURNING_CANCELS: u32 = 0x0000_0010;
@@ -308,7 +288,7 @@ pub mod aura_interrupt_flag {
     pub const INTERACTING_CANCELS: u32 = 0x0000_0400;
 }
 
-/// `enum SpellTargetType` (`SpellDefines.h:25+`), subset.
+/// Spell target types, subset.
 pub mod target {
     pub const NONE: u32 = 0;
     pub const UNIT_CASTER: u32 = 1;
@@ -329,24 +309,19 @@ pub mod target {
     pub const LOCATION_CASTER_SRC: u32 = 22;
     pub const ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC: u32 = 15;
     pub const ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC: u32 = 16;
-    /// `TARGET_ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC` (`SpellDefines.h:33`).
+    /// Script AOE at dest location.
     pub const ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC: u32 = 8;
-    /// `TARGET_UNIT_SCRIPT_NEAR_CASTER` (`SpellDefines.h:63`):
-    /// single-select path (`CheckScriptTargeting`) only.
+    /// Single-select path only.
     pub const UNIT_SCRIPT_NEAR_CASTER: u32 = 38;
-    /// `TARGET_GAMEOBJECT_SCRIPT_NEAR_CASTER` (`SpellDefines.h:65`):
-    /// single-select path (`CheckScriptTargeting`) only.
+    /// Single-select path only.
     pub const GAMEOBJECT_SCRIPT_NEAR_CASTER: u32 = 40;
-    /// `TARGET_LOCATION_SCRIPT_NEAR_CASTER` (`SpellDefines.h:71`):
-    /// single-select path (`CheckScriptTargeting`) only.
+    /// Single-select path only.
     pub const LOCATION_SCRIPT_NEAR_CASTER: u32 = 46;
-    /// `TARGET_ENUM_GAMEOBJECTS_SCRIPT_AOE_AT_SRC_LOC`
-    /// (`SpellDefines.h:76`): GO victims are unmodeled.
+    /// Gameobject victims are unmodeled.
     pub const ENUM_GAMEOBJECTS_SCRIPT_AOE_AT_SRC_LOC: u32 = 51;
-    /// `TARGET_ENUM_GAMEOBJECTS_SCRIPT_AOE_AT_DEST_LOC`
-    /// (`SpellDefines.h:77`): GO victims are unmodeled.
+    /// Gameobject victims are unmodeled.
     pub const ENUM_GAMEOBJECTS_SCRIPT_AOE_AT_DEST_LOC: u32 = 52;
-    /// `TARGET_ENUM_UNITS_SCRIPT_IN_CONE_60` (`SpellDefines.h:85`).
+    /// Script cone (60 degrees).
     pub const ENUM_UNITS_SCRIPT_IN_CONE_60: u32 = 60;
     pub const ENUM_UNITS_ENEMY_AOE_AT_DYNOBJ_LOCATION: u32 = 28;
     pub const ENUM_UNITS_FRIEND_AOE_AT_DYNOBJ_LOCATION: u32 = 29;
@@ -364,9 +339,7 @@ pub mod target {
     pub const LOCATION_CASTER_LEFT: u32 = 49;
     pub const LOCATION_CASTER_RIGHT: u32 = 50;
     pub const LOCATION_CASTER_FRONT_LEAP: u32 = 55;
-    /// `TARGET_LOCATION_CASTER_FISHING_SPOT`
-    /// (`SpellDefines.h:64`): the fishing cast pushes
-    /// the caster as unit target (fork `Spell.cpp:2945`).
+    /// The fishing cast pushes the caster as unit target.
     pub const LOCATION_CASTER_FISHING_SPOT: u32 = 39;
     pub const UNIT_FRIEND_CHAIN_HEAL: u32 = 45;
     pub const LOCATION_CASTER_TARGET_POSITION: u32 = 53;
@@ -374,7 +347,7 @@ pub mod target {
     pub const UNIT_RAID_AND_CLASS: u32 = 61;
 }
 
-/// `enum Powers` (`SharedDefines.h:152`).
+/// Power types.
 pub mod power {
     pub const MANA: u32 = 0;
     pub const RAGE: u32 = 1;
@@ -384,7 +357,7 @@ pub mod power {
     pub const HEALTH: u32 = 0xFFFF_FFFE;
 }
 
-/// `enum SpellSchools` (`SpellDefines.h:715`).
+/// Spell schools.
 pub mod school {
     pub const NORMAL: u32 = 0;
     pub const HOLY: u32 = 1;
@@ -401,7 +374,7 @@ pub mod school {
     }
 }
 
-/// `enum SpellDamageClass` (`SpellDefines.h:188`).
+/// Spell damage classes.
 pub mod dmg_class {
     pub const NONE: u32 = 0;
     pub const MAGIC: u32 = 1;
@@ -409,16 +382,14 @@ pub mod dmg_class {
     pub const RANGED: u32 = 3;
 }
 
-/// `AuraState` (`SpellDefines.h` health-percent states used
-/// by `TargetAuraState`/`CasterAuraState` gates).
+/// Aura states: the health-percent states used by target/caster
+/// aura-state gates.
 pub mod aura_state {
     pub const HEALTHLESS_20_PERCENT: u32 = 2;
 }
 
-/// `SpellCastResult` subset (`SpellDefines.h:350+`,
-/// counted from the header), the cast-fail reasons the
-/// slice can emit. `SPELL_CAST_OK = 0xFF` is internal
-/// only and never sent.
+/// Cast-fail reasons this crate can emit. `SPELL_CAST_OK = 0xFF`
+/// is internal only and never sent.
 pub mod cast_result {
     pub const FAILED_AURA_BOUNCED: u8 = 7;
     pub const FAILED_BAD_IMPLICIT_TARGETS: u8 = 9;
@@ -426,27 +397,23 @@ pub mod cast_result {
     pub const FAILED_FIZZLE: u8 = 29;
     pub const FAILED_CASTER_DEAD: u8 = 19;
     pub const FAILED_IMMUNE: u8 = 34;
-    /// `SPELL_FAILED_ITEM_GONE` (37): the totem-item
-    /// arm of `CheckItems`.
+    /// `SPELL_FAILED_ITEM_GONE` (37): the totem-item arm.
     pub const FAILED_ITEM_GONE: u8 = 37;
-    /// `SPELL_FAILED_ITEM_NOT_READY` (39): the reagent
-    /// arm of `CheckItems` (the fork never emits
-    /// `SPELL_FAILED_REAGENTS` server-side).
+    /// `SPELL_FAILED_ITEM_NOT_READY` (39): the reagent arm
+    /// (`SPELL_FAILED_REAGENTS` is never emitted server-side).
     pub const FAILED_ITEM_NOT_READY: u8 = 39;
     /// `SPELL_FAILED_TARGET_IS_PLAYER` (109): the
     /// creature-type gate's player arm.
     pub const FAILED_TARGET_IS_PLAYER: u8 = 109;
     pub const FAILED_LINE_OF_SIGHT: u8 = 42;
-    /// `SPELL_FAILED_NOT_BEHIND` (51, counted over
-    /// the `SpellDefines.h:351+` enum at 1.12.1).
+    /// `SPELL_FAILED_NOT_BEHIND` (51).
     pub const FAILED_NOT_BEHIND: u8 = 51;
     pub const FAILED_NOT_READY: u8 = 60;
     pub const FAILED_NOT_SHAPESHIFT: u8 = 61;
     pub const FAILED_NOT_KNOWN: u8 = 56;
     pub const FAILED_NO_MOUNTS_ALLOWED: u8 = 75;
     pub const FAILED_INTERRUPTED: u8 = 35;
-    /// `SPELL_FAILED_NO_COMBO_POINTS` (70, counted over
-    /// the `SpellDefines.h:351+` enum at 1.12.1).
+    /// `SPELL_FAILED_NO_COMBO_POINTS` (70).
     pub const FAILED_NO_COMBO_POINTS: u8 = 70;
     pub const FAILED_NO_POWER: u8 = 77;
     pub const FAILED_ONLY_SHAPESHIFT: u8 = 86;
@@ -459,12 +426,11 @@ pub mod cast_result {
     pub const FAILED_SPELL_IN_PROGRESS: u8 = 97;
     pub const FAILED_TARGETS_DEAD: u8 = 101;
     pub const FAILED_TARGET_AURASTATE: u8 = 103;
-    /// `SPELL_FAILED_LOW_CASTLEVEL` (44, counted over
-    /// the `SpellDefines.h:351+` enum at 1.12.1).
+    /// `SPELL_FAILED_LOW_CASTLEVEL` (44).
     pub const FAILED_LOW_CASTLEVEL: u8 = 44;
     /// `SPELL_FAILED_LOWLEVEL` (43): target too low
     /// level, including the auto-downrank miss
-    /// (`Spell.cpp:5633` — no chain rank qualifies).
+    /// (no chain rank qualifies).
     pub const FAILED_LOWLEVEL: u8 = 43;
     /// `SPELL_FAILED_TARGET_NOT_LOOTED` (112).
     pub const FAILED_TARGET_NOT_LOOTED: u8 = 112;
@@ -474,10 +440,7 @@ pub mod cast_result {
     pub const FAILED_TARGET_UNSKINNABLE: u8 = 116;
     /// `SPELL_FAILED_TRY_AGAIN` (122).
     pub const FAILED_TRY_AGAIN: u8 = 122;
-    /// `SPELL_FAILED_NOT_FISHABLE` (52, counted over
-    /// the `SpellDefines.h:352+` enum at 1.12.1;
-    /// anchored by `INTERRUPTED = 35` and
-    /// `LOW_CASTLEVEL = 44`): the bobber missed
+    /// `SPELL_FAILED_NOT_FISHABLE` (52): the bobber missed
     /// fishable water.
     pub const FAILED_NOT_FISHABLE: u8 = 52;
     pub const FAILED_UNKNOWN: u8 = 145;

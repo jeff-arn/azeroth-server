@@ -1,18 +1,16 @@
-//! DB script engine data types for the Rust `mangosd`
-//! (Phase 4 Slice 6b): the `ScriptInfo` command rows
-//! (`creature_ai_scripts`, `generic_scripts`), the
-//! `EventAI` event definitions (`creature_ai_events`),
-//! the Conditions rows, and the two text sources
-//! (`broadcast_text`, `script_texts`). Pure data — the
+//! DB script engine data types for the Rust `mangosd`: the
+//! `ScriptInfo` command rows (`creature_ai_scripts`,
+//! `generic_scripts`), the `EventAI` event definitions
+//! (`creature_ai_events`), the Conditions rows, and the two text
+//! sources (`broadcast_text`, `script_texts`). Pure data — the
 //! interpreter lives in `mangos-map` (it needs units,
 //! visibility and movement), loaders live in
 //! `mangos-world-data`.
 
 use std::collections::HashMap;
 
-/// `ScriptCommands` ids (ScriptCommands.h). Only the
-/// implemented subset is named; unknown ids are logged
-/// and skipped by the executor.
+/// DB script command ids. Only the implemented subset is named;
+/// unknown ids are logged and skipped by the executor.
 pub mod command {
     pub const TALK: u32 = 0;
     pub const EMOTE: u32 = 1;
@@ -83,7 +81,7 @@ pub mod command {
     pub const SET_COMMAND_STATE: u32 = 88;
     pub const PLAY_CUSTOM_ANIM: u32 = 89;
     pub const LOAD_CREATURE_SPAWN: u32 = 91;
-    /// Loader-disabled action (`SCRIPT_COMMAND_DISABLED`).
+    /// Loader-disabled action id (never executed).
     pub const DISABLED: u32 = 9999;
 }
 
@@ -141,7 +139,7 @@ pub type ScriptSteps = Vec<ScriptInfo>;
 /// Script id -> steps (`ScriptMapMap`).
 pub type ScriptMapMap = HashMap<u32, ScriptSteps>;
 
-/// `EventAI_Type` values (CreatureEventAI.h).
+/// `EventAI` event type values.
 pub mod event_type {
     pub const TIMER_IN_COMBAT: u16 = 0;
     pub const TIMER_OOC: u16 = 1;
@@ -263,11 +261,11 @@ pub struct Condition {
     pub flags: u32,
 }
 
-/// Condition id -> row (`sConditionStorage`).
+/// Condition id -> row.
 pub type ConditionMap = HashMap<u32, Condition>;
 
-/// One `broadcast_text` row (`BroadcastText`, enUS
-/// only — locale joins are out of scope, as in Slice 2).
+/// One `broadcast_text` row (enUS content only — locale joins are
+/// out of scope).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BroadcastText {
     pub entry: u32,
@@ -283,26 +281,25 @@ pub struct BroadcastText {
 /// Broadcast text id -> row.
 pub type BroadcastTextMap = HashMap<u32, BroadcastText>;
 
-/// One `npc_text` option (`NpcTextOption`,
-/// `NPCHandler.h:59`).
+/// One `npc_text` option: selection probability plus the
+/// broadcast text it plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NpcTextOption {
     pub probability: f32,
     pub broadcast_text_id: u32,
 }
 
-/// One `npc_text` row (`NpcText`, `NPCHandler.h:65`):
-/// the 8 weighted text options.
+/// One `npc_text` row: the 8 weighted text options.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NpcText {
     pub options: [NpcTextOption; 8],
 }
 
-/// Npc text id -> row (`ObjectMgr::LoadNPCText`).
+/// Npc text id -> row.
 pub type NpcTextMap = HashMap<u32, NpcText>;
 
-/// One `script_texts` row (`StringTextData` + the
-/// enUS content from `script_texts.content_default`).
+/// One `script_texts` row: id, enUS content, sound, chat type,
+/// language, and emote.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptText {
     /// Negative entry id.
@@ -317,7 +314,7 @@ pub struct ScriptText {
 /// Negative text id -> row.
 pub type ScriptTextMap = HashMap<i32, ScriptText>;
 
-/// `ChatType` (CreatureDefines.h).
+/// Chat message type values.
 pub mod chat_type {
     pub const SAY: u32 = 0;
     pub const YELL: u32 = 1;
@@ -341,23 +338,17 @@ pub struct ScriptStores {
     pub conditions: ConditionMap,
     pub broadcast_texts: BroadcastTextMap,
     pub script_texts: ScriptTextMap,
-    /// `npc_gossip`: spawn guid low → `npc_text` id
-    /// (`ObjectMgr::LoadNpcGossips`).
+    /// `npc_gossip`: spawn guid low → `npc_text` id.
     pub npc_gossips: HashMap<u32, u32>,
-    /// `npc_text`: text id → weighted options
-    /// (`ObjectMgr::LoadNPCText`).
+    /// `npc_text`: text id → weighted options.
     pub npc_texts: NpcTextMap,
-    /// `areatrigger_scripts` DB scripts
-    /// (`sAreaTriggerScripts`, `ScriptMgr.cpp:1388`).
+    /// `areatrigger_scripts` DB scripts.
     pub area_trigger_scripts: ScriptMapMap,
-    /// `event_scripts` DB scripts (`sEventScripts`,
-    /// `ScriptMgr.cpp:1559`), keyed by event id.
+    /// `event_scripts` DB scripts, keyed by event id.
     pub event_scripts: ScriptMapMap,
-    /// `gameobject_scripts` DB scripts
-    /// (`sGameObjectScripts`), keyed by spawn guid low.
+    /// `gameobject_scripts` DB scripts, keyed by spawn guid low.
     pub gameobject_scripts: ScriptMapMap,
-    /// `scripted_event_id`: event id → C++ script name
-    /// (`ScriptMgr::LoadEventIdScripts`).
+    /// `scripted_event_id`: event id → script name.
     pub scripted_event_ids: HashMap<u32, String>,
 }
 
@@ -381,7 +372,7 @@ impl ScriptStores {
     }
 }
 
-/// `ScriptTarget` values (ScriptCommands.h).
+/// Script target selector values.
 pub mod script_target {
     pub const PROVIDED_TARGET: u8 = 0;
     pub const HOSTILE: u8 = 1;

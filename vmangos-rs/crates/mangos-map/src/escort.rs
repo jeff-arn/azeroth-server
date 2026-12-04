@@ -1,35 +1,33 @@
-//! Escort and follower creature AI (Tier 4 B0-6):
-//! `npc_escortAI` (`ScriptedEscortAI.{h,cpp}`) and
-//! `FollowerAI` (`ScriptedFollowerAI.{h,cpp}`), keyed
-//! by creature guid in `Map::escorts` (the fork state
-//! lives on the per-creature AI object; ours lives in
-//! the side map like `go_runtime`).
+//! Escort and follower creature AI: the escort AI and
+//! follower AI, keyed by creature guid in `escorts`
+//! (the original state lives on the per-creature AI object;
+//! ours lives in the side map like `go_runtime`).
 //!
 //! Script hooks ride the content dispatchers
 //! `creature_script_escort_waypoint_reached/_start`,
 //! `creature_script_just_started_escort`,
 //! `creature_script_escort_update` (both classes'
-//! `UpdateEscortAI`/`UpdateFollowerAI` override point)
+//! update-escort/update-follower override point)
 //! and `creature_script_escort_failed`
-//! (`FollowerAI::OnEscortFailed`).
+//! (the follower escort-failed hook).
 //!
-//! UNMODELED: `AssistPlayerInCombat` LOS assist (the
+//! UNMODELED: combat-assist LOS assist (the
 //! engine-wide aggro scan approximates it), the
-//! default `UpdateEscortAI` passive-aggro pull
-//! (`SelectNearestHostileUnitInAggroRange` on the
+//! default update-escort passive-aggro pull
+//! (nearest-hostile-in-aggro-range select on the
 //! escort; normal creature aggro already targets the
-//! escort), `CanAssistPlayers` flag screen, exact
-//! `IsWithinDistInMap` size-adjusted distance (plain
-//! 3D distance here), `DisappearAndDie` corpse delay
+//! escort), can-assist-players flag screen, exact
+//! size-adjusted in-map distance (plain
+//! 3D distance here), disappear-and-die corpse delay
 //! arm (rides `despawn_creature_now`), escort state
-//! surviving creature respawn (fork `JustRespawned`
-//! clears it; our entry is dropped on despawn/death,
-//! same observable), `SetDelayBeforeTheFirstWaypoint`
+//! surviving creature respawn (respawn clears it; our
+//! entry is dropped on despawn/death,
+//! same observable), delay-before-first-waypoint
 //! per-script values (ctor 2500 used; scripts calling
-//! the setter record at their site), the fork
-//! Point-generator resume after combat (our tick
-//! re-issues the waypoint move, so `WaypointStart`
-//! can refire where the fork silently resumes).
+//! the setter record at their site), the
+//! point-generator resume after combat (our tick
+//! re-issues the waypoint move, so waypoint-start
+//! can refire where the original silently resumes).
 
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
@@ -39,14 +37,14 @@ use crate::map::Map;
 use crate::motion::{MOVE_PATHFINDING, MOVE_RUN_MODE, MOVE_WALK_MODE};
 use crate::pets::{PET_FOLLOW_ANGLE, PET_FOLLOW_DIST};
 
-/// `STATE_ESCORT_ESCORTING` (`ScriptedEscortAI.h:34`).
+/// `STATE_ESCORT_ESCORTING`: escorting state.
 pub const STATE_ESCORT_ESCORTING: u32 = 0x001;
 /// `STATE_ESCORT_RETURNING`.
 pub const STATE_ESCORT_RETURNING: u32 = 0x002;
 /// `STATE_ESCORT_PAUSED`.
 pub const STATE_ESCORT_PAUSED: u32 = 0x004;
 
-/// `STATE_FOLLOW_INPROGRESS` (`ScriptedFollowerAI.h`).
+/// `STATE_FOLLOW_INPROGRESS`: follow in progress.
 pub const STATE_FOLLOW_INPROGRESS: u32 = 0x001;
 /// `STATE_FOLLOW_RETURNING`.
 pub const STATE_FOLLOW_RETURNING: u32 = 0x002;
@@ -57,15 +55,14 @@ pub const STATE_FOLLOW_COMPLETE: u32 = 0x008;
 /// `STATE_FOLLOW_POSTEVENT`.
 pub const STATE_FOLLOW_POSTEVENT: u32 = 0x020;
 
-/// `POINT_LAST_POINT` (`ScriptedEscortAI.cpp:25`):
+/// `POINT_LAST_POINT`:
 /// combat-start return point id.
 pub const POINT_LAST_POINT: u32 = 0xFF_FFFF;
 /// `POINT_HOME`: return-to-spawn point id.
 pub const POINT_HOME: u32 = 0xFF_FFFE;
 
-/// `DEFAULT_MAX_PLAYER_DISTANCE`
-/// (`ScriptedEscortAI.cpp:20`; follower
-/// `MAX_PLAYER_DISTANCE` is the same value).
+/// `MAX_PLAYER_DISTANCE`: default max player distance
+/// (the follower max-player distance is the same value).
 const MAX_PLAYER_DISTANCE: f32 = 100.0;
 
 /// `UNIT_NPC_FLAG_QUESTGIVER`.
@@ -111,7 +108,7 @@ pub struct FollowerData {
     pub update_timer: u32,
 }
 
-/// Which of the two fork AI classes a creature runs.
+/// Which of the two AI classes a creature runs.
 #[derive(Clone, Debug)]
 pub enum EscortKind {
     Escort(EscortData),
@@ -119,9 +116,8 @@ pub enum EscortKind {
 }
 
 impl Map {
-    /// Plain 3D distance between two units (fork
-    /// `GetDistance` / `IsWithinDistInMap` reduced;
-    /// see module UNMODELED note).
+    /// Plain 3D distance between two units (reduced
+    /// distance check; see module UNMODELED note).
     fn escort_unit_distance(&self, a: ObjectGuid, b: ObjectGuid) -> Option<f32> {
         let pa = self.unit_position(a)?;
         let pb = self.unit_position(b)?;
@@ -154,8 +150,8 @@ impl Map {
         }
     }
 
-    /// `GetPlayerForEscort`: the escort player when
-    /// present on this map (no alive screen in fork).
+    /// `escort_player`: the escort player when
+    /// present on this map (no alive screen).
     pub(crate) fn escort_player(&self, creature: ObjectGuid) -> Option<ObjectGuid> {
         let Some(EscortKind::Escort(data)) = self.escorts.get(&creature) else {
             return None;
@@ -184,13 +180,12 @@ impl Map {
             .is_some_and(|c| c.unit.is_alive())
     }
 
-    /// `npc_escortAI::Start` (`ScriptedEscortAI.cpp:
-    /// 405`): fill waypoints from `script_waypoint`,
+    /// `escort_start`: fill waypoints from `script_waypoint`,
     /// clear NPC flags, seed the first-waypoint delay
-    /// (ctor `m_uiDelayBeforeTheFirstWaypoint` 2500),
+    /// (ctor delay-before-first-waypoint 2500),
     /// mark the player's escorting guid, then the
-    /// `JustStartedEscort` script hook. `quest_id` 0
-    /// is the fork's null quest.
+    /// `creature_script_just_started_escort` hook. `quest_id` 0
+    /// is the null quest.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn escort_start(
         &mut self,
@@ -226,7 +221,7 @@ impl Map {
             })
             .unwrap_or_default();
         if waypoints.is_empty() {
-            // Fork logs a DB error and does not start.
+            // Logs a DB error and does not start.
             return;
         }
         let start = self.unit_position(creature).unwrap_or_default();
@@ -258,9 +253,9 @@ impl Map {
         self.creature_script_just_started_escort(creature);
     }
 
-    /// `npc_escortAI::Stop`: clear the player's
+    /// `escort_stop`: clear the player's
     /// escorting guid and drop ESCORTING/PAUSED (the
-    /// side-map entry is removed; fork keeps the AI
+    /// side-map entry is removed; the original keeps the AI
     /// object with state NONE).
     #[allow(dead_code)] // escort script ports call these as they land
     pub(crate) fn escort_stop(&mut self, creature: ObjectGuid) {
@@ -320,10 +315,9 @@ impl Map {
         }
     }
 
-    /// `FollowerAI::StartFollow`
-    /// (`ScriptedFollowerAI.cpp:292`). `faction` 0
+    /// `follower_start`: `faction` 0
     /// keeps the template faction; `quest_id` 0 is
-    /// the fork's null quest.
+    /// the null quest.
     #[allow(dead_code)] // escort script ports call these as they land
     pub(crate) fn follower_start(
         &mut self,
@@ -364,8 +358,7 @@ impl Map {
         self.creature_move_follow(creature, leader, dist, PET_FOLLOW_ANGLE);
     }
 
-    /// `SetFollowPaused` (`ScriptedFollowerAI.cpp:
-    /// 378`).
+    /// `follower_set_paused`.
     pub(crate) fn follower_set_paused(&mut self, creature: ObjectGuid, paused: bool) {
         let state = match self.escorts.get(&creature) {
             Some(EscortKind::Follower(d)) => d.state,
@@ -395,8 +388,7 @@ impl Map {
         }
     }
 
-    /// `SetFollowComplete` (`ScriptedFollowerAI.cpp:
-    /// 358`).
+    /// `follower_set_complete`.
     #[allow(dead_code)] // escort script ports call these as they land
     pub(crate) fn follower_set_complete(&mut self, creature: ObjectGuid, with_end_event: bool) {
         if self.follow_target_of(creature).is_some() {
@@ -445,8 +437,7 @@ impl Map {
         None
     }
 
-    /// `IsPlayerOrGroupInRange`
-    /// (`ScriptedEscortAI.cpp:161`).
+    /// `escort_player_or_group_in_range`.
     fn escort_player_or_group_in_range(
         &self,
         creature: ObjectGuid,
@@ -462,10 +453,10 @@ impl Map {
         })
     }
 
-    /// `Creature::DisappearAndDie` reduced to the
-    /// engine despawn: instant fork `Respawn()` is
+    /// Disappear-and-die reduced to the
+    /// engine despawn: instant respawn is
     /// delay 0, otherwise the spawn's respawn delay
-    /// (as on creature death, `spells.rs` Kill arm).
+    /// (as on creature death, `spells.rs` kill arm).
     fn escort_disappear(&mut self, creature: ObjectGuid, instant_respawn: bool) {
         let delay = if instant_respawn {
             0
@@ -507,7 +498,7 @@ impl Map {
         self.escort_disappear(creature, instant);
     }
 
-    /// `npc_escortAI::JustDied` (also the fork's
+    /// `escort_just_died` (also the
     /// synthetic failure call from the range check):
     /// group quest fail + clear escorting guid.
     fn escort_just_died(&mut self, creature: ObjectGuid) {
@@ -527,7 +518,7 @@ impl Map {
         }
     }
 
-    /// `ResetEscort` (`ScriptedEscortAI.cpp:272`).
+    /// `escort_reset_escort`.
     fn escort_reset_escort(&mut self, creature: ObjectGuid) {
         let instant = match self.escorts.get(&creature) {
             Some(EscortKind::Escort(d)) => d.can_instant_respawn,
@@ -797,8 +788,7 @@ impl Map {
     }
 
     fn escort_movement_inform_follower(&mut self, creature: ObjectGuid, point_id: u32) {
-        /// `POINT_COMBAT_START`
-        /// (`ScriptedFollowerAI.cpp:22`).
+        /// `POINT_COMBAT_START`: follower combat-start point.
         const POINT_COMBAT_START: u32 = 0xFF_FFFF;
         let state = match self.escorts.get(&creature) {
             Some(EscortKind::Follower(d)) => d.state,
@@ -814,7 +804,7 @@ impl Map {
                 d.state |= STATE_FOLLOW_RETURNING;
             }
         } else {
-            // Fork: self-damage to death, teleport
+            // Self-damage to death, teleport
             // home, forced despawn ("ugly fix");
             // reduced to death + despawn (the death
             // itself raises the quest-fail hook).
@@ -842,16 +832,15 @@ impl Map {
     pub(crate) fn escort_on_evade(&mut self, creature: ObjectGuid) -> bool {
         match self.escorts.get(&creature) {
             Some(EscortKind::Escort(d)) if d.state & STATE_ESCORT_ESCORTING != 0 => {
-                // `ReturnToCombatStartPosition`
-                // (`ScriptedEscortAI.cpp:494`); the
+                // Return-to-combat-start-position: the
                 // generic evade already cleared motion,
-                // so the fork's generator screen is met.
+                // so the original generator screen is met.
                 let (start, start_o) = (d.combat_start, d.combat_start_o);
                 let pos = self.unit_position(creature).unwrap_or_default();
                 let dx = pos.x - start.x;
                 let dy = pos.y - start.y;
                 if (dx * dx + dy * dy).sqrt() > 1000.0 {
-                    // Fork resets the record and informs
+                    // Resets the record and informs
                     // synthetically (with its fPosY typo
                     // unobservable through our Position).
                     if let Some(EscortKind::Escort(d)) = self.escorts.get_mut(&creature) {

@@ -1,7 +1,6 @@
-//! Player corpse entity (`Corpse.cpp` Create +
-//! `Player::CreateCorpse` field fill): a stationary
-//! world object with owner, appearance bytes, display,
-//! equipment visuals, guild, and corpse flags.
+//! Player corpse entity: a stationary world object with owner,
+//! appearance bytes, display, equipment visuals, guild, and
+//! corpse flags.
 
 use crate::object::ObjectBase;
 use crate::unit::WorldObjectBase;
@@ -11,21 +10,20 @@ use mangos_protocol::update_data::ObjectUpdateFlags;
 use mangos_protocol::update_field_table::{CORPSE_END, offsets};
 use mangos_protocol::update_fields::TypeMask;
 
-/// `CORPSE_FLAG_BONES` (`Corpse.h:45`).
+/// Bones flag.
 pub const CORPSE_FLAG_BONES: u32 = 0x01;
-/// `CORPSE_FLAG_UNK2` (`Corpse.h:47`).
+/// Unknown flag (0x04).
 pub const CORPSE_FLAG_UNK2: u32 = 0x04;
-/// `CORPSE_FLAG_HIDE_HELM` (`Corpse.h:48`).
+/// Hide-helm flag.
 pub const CORPSE_FLAG_HIDE_HELM: u32 = 0x08;
-/// `CORPSE_FLAG_HIDE_CLOAK` (`Corpse.h:49`).
+/// Hide-cloak flag.
 pub const CORPSE_FLAG_HIDE_CLOAK: u32 = 0x10;
-/// `CORPSE_FLAG_LOOTABLE` (`Corpse.h:50`).
+/// Lootable flag.
 pub const CORPSE_FLAG_LOOTABLE: u32 = 0x20;
 
-/// `CorpseType` (`Corpse.h`): bones are a separate
-/// type-0 object spawned at conversion; resurrectable
-/// corpses carry the death's `PvP` flavor (reclaim-delay
-/// config gate).
+/// Corpse types: bones are a separate type-0 object spawned at
+/// conversion; resurrectable corpses carry the death's `PvP`
+/// flavor (reclaim-delay config gate).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CorpseType {
     Bones = 0,
@@ -33,8 +31,7 @@ pub enum CorpseType {
     ResurrectablePvP = 2,
 }
 
-/// Appearance inputs copied from the dead player
-/// (`Player::CreateCorpse` byte reads).
+/// Appearance inputs copied from the dead player.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorpseAppearance {
     pub race: u8,
@@ -54,7 +51,7 @@ pub struct CorpseAppearance {
 
 /// Persistence snapshot for one resurrectable
 /// corpse (map → actor → `corpse` table; the
-/// `SavePet` event pattern).
+/// `save_pet` event pattern).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CorpseSaveRow {
     pub guid: u32,
@@ -74,16 +71,15 @@ pub struct Corpse {
     pub world: WorldObjectBase,
     pub owner: ObjectGuid,
     pub corpse_type: CorpseType,
-    /// `m_time`: creation (ghost) time, unix seconds.
+    /// Creation (ghost) time, unix seconds.
     pub ghost_time: u64,
     pub instance_id: u32,
 }
 
 impl Corpse {
-    /// `Corpse::Create(guidlow, owner)` + the
-    /// `CreateCorpse` field fill.
+    /// Creates a corpse plus the dead-player field fill.
     #[must_use]
-    #[allow(clippy::too_many_arguments)] // mirrors the C++ field fill inputs
+    #[allow(clippy::too_many_arguments)] // Field fill takes its inputs directly
     pub fn create(
         guid_low: u32,
         map_id: u32,
@@ -136,9 +132,8 @@ impl Corpse {
         corpse
     }
 
-    /// The bones successor (`Map::RemoveCorpses`): same
-    /// guid and fields from offset 3, bones flags,
-    /// equipment visuals cleared.
+    /// The bones successor: same guid and fields from offset 3,
+    /// bones flags, equipment visuals cleared.
     #[must_use]
     pub fn to_bones(&self) -> Corpse {
         let mut bones = Corpse::create(
@@ -152,7 +147,7 @@ impl Corpse {
             self.ghost_time,
         );
         // Copy every field past guid/type, then override
-        // flags/owner/items like the fork.
+        // flags/owner/items.
         let src = self.world.object.values();
         let dst = bones.world.object.values_mut();
         for i in 3..CORPSE_END {

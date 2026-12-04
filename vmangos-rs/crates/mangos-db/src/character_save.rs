@@ -1,15 +1,10 @@
-//! Character save: `Player::SaveToDB` and its `_Save*`
-//! bundle (`Player.cpp:16229-16900`), `Item::SaveToDB`
-//! (`Item.cpp:253`), `ReputationMgr::SaveToDB`
-//! (`ReputationMgr.cpp:448`), `HonorMgr::Save`
-//! (`HonorMgr.cpp:633`). Statement shapes and the
-//! bundle order mirror the fork; the caller executes
-//! the whole bundle inside one DB-actor call, which
-//! is the serial lane the fork's thread-local
-//! `BeginTransaction(GUIDLow)` provided (the
-//! characters schema is `MyISAM`: there is no rollback
-//! to lean on, only ordering). The `IsSavingDisabled`
-//! bot gate and the save scheduling live caller-side.
+//! Character save: the full save bundle — character row, gold, position,
+//! auras, spell cooldowns, spells, skills, quest status, reputation,
+//! honor, action bars, battleground data, stats, and inventory — executed
+//! inside one DB-actor call, which provides the serial lane (the
+//! characters schema is `MyISAM`: there is no rollback to lean on, only
+//! ordering). The save-disabled bot gate and the save scheduling live
+//! caller-side.
 
 use mysql::Value;
 use mysql::prelude::Queryable;
@@ -21,12 +16,11 @@ use crate::character_load::{
 };
 
 /// Bind inputs of the 61-parameter
-/// `REPLACE INTO characters` (`Player.cpp:16253`).
+/// `REPLACE INTO characters`.
 /// The four text blobs are precomposed by the caller
-/// in fork `ostringstream` format (space-separated
-/// words with trailing spaces; `''`, never NULL).
-/// `logout_time` is `time(nullptr)` sampled by the
-/// caller at save start, as in C++.
+/// (space-separated words with trailing spaces;
+/// `''`, never NULL).
+/// `logout_time` is sampled by the caller at save start.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterSaveRow {
     pub guid: u32,
@@ -95,7 +89,7 @@ fn finite(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 
-/// The `characters` REPLACE (`Player.cpp:16253`).
+/// Replace the full `characters` row for one character.
 ///
 /// # Errors
 ///
@@ -168,7 +162,7 @@ pub fn replace_character(conn: &mut mysql::Conn, row: &CharacterSaveRow) -> Resu
         .map_err(DbError::Driver)
 }
 
-/// `SaveGoldToDB` (`Player.cpp:16445`).
+/// Update one character's money.
 ///
 /// # Errors
 ///
@@ -181,9 +175,8 @@ pub fn save_gold(conn: &mut mysql::Conn, guid_low: u32, money: u32) -> Result<()
     .map_err(DbError::Driver)
 }
 
-/// `SavePositionInDB` (`Player.cpp:16892`): printf-style
-/// in C++; the bind form writes the same values
-/// (transport zeroed, `current_taxi_path=''`).
+/// Save position: map, coordinates, orientation, and zone,
+/// with transport zeroed and `current_taxi_path` cleared.
 ///
 /// # Errors
 ///
@@ -206,9 +199,9 @@ pub fn save_position(
     .map_err(DbError::Driver)
 }
 
-/// `_SaveAuras` (`Player.cpp:16456`): delete-all then
-/// insert the caller-filtered savable rows
-/// (`Player::SaveAura` runs caller-side).
+/// Save auras: delete-all then insert the
+/// caller-filtered savable rows (aura filtering
+/// runs caller-side).
 ///
 /// # Errors
 ///
@@ -242,9 +235,9 @@ pub fn save_auras(conn: &mut mysql::Conn, guid_low: u32, auras: &[AuraRow]) -> R
     Ok(())
 }
 
-/// `_SaveSpellCooldowns` (`Player.cpp:4042`):
-/// delete-all then insert the live non-permanent
-/// cooldowns (filtering is caller-side).
+/// Save spell cooldowns: delete-all then insert
+/// the live non-permanent cooldowns (filtering is
+/// caller-side).
 ///
 /// # Errors
 ///
@@ -276,8 +269,8 @@ pub fn save_spell_cooldowns(
     Ok(())
 }
 
-/// `_SaveSpells` (`Player.cpp:16812`): per-spell
-/// state machine reduced to caller-computed lists.
+/// Save spells: per-spell delete/insert from
+/// caller-computed lists.
 ///
 /// # Errors
 ///
@@ -305,7 +298,7 @@ pub fn save_spells(
     Ok(())
 }
 
-/// `_SaveSkills` (`Player.cpp:16745`), including the
+/// Save skills, including the
 /// `character_forgotten_skills` replaces.
 ///
 /// # Errors
@@ -350,11 +343,10 @@ pub fn save_skills(
     Ok(())
 }
 
-/// `_SaveQuestStatus` (`Player.cpp:16677`). Row
-/// `timer` values are the *stored* form: the fork
-/// writes `m_timer / IN_MILLISECONDS + GetGameTime()`
-/// (an absolute expiry), so conversion from the live
-/// remaining time is caller-side.
+/// Save quest status. Row `timer` values are the
+/// *stored* form — an absolute expiry (remaining time
+/// plus the current game time) — so conversion from
+/// the live remaining time is caller-side.
 ///
 /// # Errors
 ///
@@ -422,8 +414,8 @@ pub fn save_quest_status(
     Ok(())
 }
 
-/// `ReputationMgr::SaveToDB` (`ReputationMgr.cpp:448`):
-/// delete+insert for each caller-dirtied faction.
+/// Save reputation: delete+insert for each
+/// caller-dirtied faction.
 ///
 /// # Errors
 ///
@@ -448,10 +440,8 @@ pub fn save_reputation(
     Ok(())
 }
 
-/// `HonorMgr::Save` inserts (`HonorMgr.cpp:646`):
-/// printf form in C++ (`%.1f` for cp); the bind form
-/// writes the same f32 value (oracle adjudicates the
-/// column's rounding).
+/// Honor kill-credit inserts: one row per entry,
+/// with cp rounded to one decimal.
 ///
 /// # Errors
 ///
@@ -468,7 +458,7 @@ pub fn save_honor_cp(
                 guid_low,
                 row.victim_type,
                 row.victim_id,
-                // Fork `%.1f` SQL formatting.
+                // Rounded to one decimal for the column.
                 (finite(row.cp) * 10.0).round() / 10.0,
                 row.date,
                 row.kind,
@@ -479,8 +469,8 @@ pub fn save_honor_cp(
     Ok(())
 }
 
-/// `MasterPlayer::SaveActions`
-/// (`MasterPlayer.cpp:382`).
+/// Save action bars: inserts, updates, and
+/// deletes by button.
 ///
 /// # Errors
 ///
@@ -516,10 +506,9 @@ pub fn save_actions(
     Ok(())
 }
 
-/// `_SaveBGData` (`Player.cpp:20696`): the delete
-/// always runs when the caller reports `m_needSave`;
-/// the insert only when a row is provided (fork:
-/// `bgInstanceID || InBattleGroundQueue()`).
+/// Save battleground data: the delete always runs
+/// when the caller reports a pending save; the insert
+/// runs only when a row is provided.
 ///
 /// # Errors
 ///
@@ -553,7 +542,8 @@ pub fn save_bg_data(
     Ok(())
 }
 
-/// `_SaveStats` row (`Player.cpp:16841`).
+/// One `character_stats` row: max health/power, attributes, resistances,
+/// and combat ratings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterStatsRow {
     pub max_health: u32,
@@ -577,9 +567,8 @@ pub struct CharacterStatsRow {
     pub spell_healing: u32,
 }
 
-/// `_SaveStats` (`Player.cpp:16841`): delete +
-/// insert; gating (logout/config/min level) is
-/// caller-side.
+/// Save stats: delete + insert; gating
+/// (logout/config/minimum level) is caller-side.
 ///
 /// # Errors
 ///
@@ -631,7 +620,7 @@ pub fn save_stats(
     .map_err(DbError::Driver)
 }
 
-/// `ItemUpdateState` (`Item.h`).
+/// Per-item save state driving the inventory write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ItemSaveState {
     Unchanged,
@@ -640,9 +629,8 @@ pub enum ItemSaveState {
     Removed,
 }
 
-/// `ItemLootUpdateState` reduced to the write shapes
-/// (`Item.cpp:313-365`): NEW inserts without the
-/// delete, CHANGED deletes then inserts, REMOVED
+/// Item-loot write shapes: `Insert` writes without a
+/// prior delete, `Replace` deletes then writes, `Removed`
 /// deletes only.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LootSave {
@@ -652,13 +640,12 @@ pub enum LootSave {
     Replace { gold: u32, rows: Vec<ItemLootRow> },
 }
 
-/// One queued item of `_SaveInventory`
-/// (`Player.cpp:16561`): placement + instance rows,
-/// the uState, and the `DeleteAllFromDB` inputs
-/// (`Item.cpp:468`). `charges`/`enchantments` are
-/// the composed text forms (fork recomposition from
-/// live fields is caller-side; unmodeled items pass
-/// their loaded strings through).
+/// One queued inventory item: placement + instance rows,
+/// the save state, and the full-delete inputs.
+/// `charges`/`enchantments` are the composed text forms
+/// (recomposition from live fields is caller-side; items
+/// without a live-field model pass their loaded strings
+/// through).
 #[derive(Clone, Debug, PartialEq)]
 pub struct InventorySaveItem {
     pub row: InventoryRow,
@@ -725,9 +712,8 @@ fn save_item_instance(
         )
         .map_err(DbError::Driver)?,
         ItemSaveState::Removed => {
-            // `Item::DeleteAllFromDB` (Item.cpp:468); the
-            // `character_inventory` delete already ran
-            // in the placement switch.
+            // Full item delete; the `character_inventory`
+            // delete already ran in the placement match.
             if inst.text != 0 {
                 conn.exec_drop("DELETE FROM `item_text` WHERE `id` = ?", (inst.text,))
                     .map_err(DbError::Driver)?;
@@ -797,12 +783,12 @@ fn save_item_loot(
     Ok(())
 }
 
-/// `_SaveInventory` (`Player.cpp:16561`): buyback
-/// purge first (those items re-enter as NEW in
-/// `items`), then per queued item the placement
-/// statement followed by `Item::SaveToDB`. The
-/// anti-duplicate slot test and enchantment-duration
-/// refresh are caller-side (they read live bags).
+/// Save inventory: buyback purge first (those items
+/// re-enter as new in `items`), then per queued item
+/// the placement statement followed by the instance
+/// write. The anti-duplicate slot test and
+/// enchantment-duration refresh are caller-side
+/// (they read live bags).
 ///
 /// # Errors
 ///
@@ -850,17 +836,14 @@ pub fn save_inventory(
     Ok(())
 }
 
-/// The full `SaveToDB` bundle minus stats/pet
-/// (post-commit in C++). Field grouping mirrors the
-/// fork's call order at `Player.cpp:16396-16405`;
-/// lists are caller-computed from the live state
-/// machines. Tutorials (`SaveTutorialsData`) write
-/// to the login DB and stay with the session layer,
-/// as in C++.
+/// The full save bundle minus stats/pet.
+/// Lists are caller-computed from the live state
+/// machines. Tutorials write to the login DB and
+/// stay with the session layer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterSaveBundle {
     pub row: CharacterSaveRow,
-    /// Outer `Some` iff fork `m_bgData.m_needSave`.
+    /// Outer `Some` iff the caller reports a pending battleground-data save.
     pub bg: Option<Option<BgDataRow>>,
     pub buyback_purge: Vec<u32>,
     pub inventory: Vec<InventorySaveItem>,
@@ -879,12 +862,10 @@ pub struct CharacterSaveBundle {
     pub honor_cp_inserts: Vec<HonorCpRow>,
 }
 
-/// `Player::SaveToDB` transactional body: REPLACE,
-/// `_SaveBGData`, `_SaveInventory`,
-/// `_SaveQuestStatus`, `_SaveSpells`,
-/// `_SaveSpellCooldowns`, `_SaveAuras`,
-/// `_SaveSkills`, reputations, honor. Execute inside
-/// one DB-actor call (the fork's serial lane).
+/// Character save body: REPLACE, battleground data,
+/// inventory, quest status, spells, spell cooldowns,
+/// auras, skills, reputations, honor. Execute inside
+/// one DB-actor call (the serial lane).
 ///
 /// # Errors
 ///
@@ -919,7 +900,7 @@ pub fn save_to_db(conn: &mut mysql::Conn, bundle: &CharacterSaveBundle) -> Resul
     Ok(())
 }
 
-/// `SaveInventoryAndGoldToDB` (`Player.cpp:16425`).
+/// Save inventory plus money in one call.
 ///
 /// # Errors
 ///
@@ -935,8 +916,7 @@ pub fn save_inventory_and_gold(
     save_gold(conn, guid_low, money)
 }
 
-/// The synthesized-homebind INSERT (`_LoadHomeBind`,
-/// `Player.cpp:16010`).
+/// Insert a synthesized homebind row for a character missing one.
 ///
 /// # Errors
 ///
@@ -960,7 +940,7 @@ pub fn insert_homebind(
     .map_err(DbError::Driver)
 }
 
-/// The `SetHomeBind` UPDATE (`Player.cpp:20781`).
+/// Update a character's homebind.
 ///
 /// # Errors
 ///
@@ -985,15 +965,14 @@ pub fn update_homebind(
 }
 
 // ---------------------------------------------------------------------------
-// Row-diff helpers: the fork's per-entry `uState`
-// machines expressed over loaded-vs-current row sets
-// (the Rust aggregate tracks rows, not C++ state
-// enums; the emitted statement sets are identical).
+// Row-diff helpers: per-entry save-state machines expressed over
+// loaded-vs-current row sets (the aggregate tracks rows, not state
+// enums).
 
-/// `_SaveSpells` diff: removed or changed spells
-/// delete; new or changed non-dependent spells
-/// insert. `dependent` ids never insert (fork skips
-/// dependent spells on the insert arm only).
+/// Spell diff: removed or changed spells delete;
+/// new or changed non-dependent spells insert.
+/// `dependent` ids never insert (dependent spells are
+/// skipped on the insert arm only).
 #[must_use]
 pub fn diff_spells(
     loaded: &[SpellRow],
@@ -1026,7 +1005,7 @@ pub fn diff_spells(
     (inserts, deletes)
 }
 
-/// `_SaveSkills` diff.
+/// Skill diff: new rows insert, changed rows update, missing rows delete.
 #[must_use]
 pub fn diff_skills(
     loaded: &[SkillRow],
@@ -1050,13 +1029,13 @@ pub fn diff_skills(
     (inserts, updates, deletes)
 }
 
-/// The forgotten-skills filter (`itr.second > 1`).
+/// The forgotten-skills filter (only values above 1 persist).
 #[must_use]
 pub fn forgotten_to_save(rows: &[ForgottenSkillRow]) -> Vec<ForgottenSkillRow> {
     rows.iter().filter(|r| r.value > 1).cloned().collect()
 }
 
-/// `_SaveQuestStatus` diff. Caller converts live
+/// Quest-status diff. Caller converts live
 /// remaining timers to the stored absolute form in
 /// *both* sets before diffing (unchanged quests
 /// must not churn on timer arithmetic).
@@ -1083,8 +1062,7 @@ pub fn diff_quests(
     (inserts, updates, deletes)
 }
 
-/// `ReputationMgr::SaveToDB` dirty set (fork
-/// `needSave`): rows new or changed vs load.
+/// Reputation dirty set: rows new or changed vs load.
 #[must_use]
 pub fn diff_reputation(loaded: &[ReputationRow], current: &[ReputationRow]) -> Vec<ReputationRow> {
     current
@@ -1099,7 +1077,7 @@ pub fn diff_reputation(loaded: &[ReputationRow], current: &[ReputationRow]) -> V
         .collect()
 }
 
-/// `MasterPlayer::SaveActions` diff over button ids.
+/// Action-bar diff over button ids.
 #[must_use]
 pub fn diff_actions(
     loaded: &[ActionRow],

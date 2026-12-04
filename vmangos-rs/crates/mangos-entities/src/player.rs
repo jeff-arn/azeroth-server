@@ -1,8 +1,9 @@
-//! The Player aggregate (crate map §12: domain state lives
-//! inside one aggregate, never as independent owners) and
-//! the Slice 3 materialization subset of
-//! `Player::LoadFromDB` (`Player.cpp:14470-14980`) +
-//! `InitStatsForLevel` (`Player.cpp:3292-3446`).
+//! The Player aggregate (domain state lives inside one
+//! aggregate, never as independent owners) and the
+//! materialization path from the character row plus create
+//! info: identity/appearance values, skills,
+//! position/homebind, level stats, combat percentages,
+//! health/power restore, offline rest, and quest timers.
 //!
 //! Materialized here: identity/appearance bytes, level/xp,
 //! explored zones, display ids + scale + model data, money,
@@ -10,18 +11,17 @@
 //! homebind fallback, drunk sobering, played/create times,
 //! taxi mask, stable/death clamps, base stats and
 //! naked-character max health/powers
-//! (`UpdateMaxHealth`/`UpdateMaxPower` with zero aura
-//! modifiers), health/power restore, guild fields, and the
-//! visible-equipment projection of bag-0 equipment rows.
+//! (zero aura modifiers), health/power restore, guild fields,
+//! and the visible-equipment projection of bag-0 equipment rows.
 //!
 //! Deferred, with the raw rows retained in
-//! [`Player::deferred`] (recorded in `PHASE4-PROGRESS.md`):
-//! auras (Slice 5), spells/talents (Slice 5), quests, real
-//! Item objects and their stat bonuses (so max health/mana
-//! are the naked values until Slice 5), reputation
-//! internals, rest-bonus accrual, transport/taxi-flight and
-//! dungeon/BG login relocation (continent logins only;
-//! instance maps fall back to homebind in Slice 3).
+//! [`Player::deferred`]:
+//! auras, spells/talents, quests, real Item objects and
+//! their stat bonuses (so max health/mana are the naked
+//! values until the aura pass), reputation internals,
+//! rest-bonus accrual, transport/taxi-flight and dungeon/BG
+//! login relocation (continent logins only; instance maps
+//! fall back to homebind).
 
 use mangos_db::character_load::{
     ActionRow, AuraRow, BgDataRow, BoundInstanceRow, CharacterLoad, ForgottenSkillRow, HonorCpRow,
@@ -50,21 +50,21 @@ use crate::unit::{
     STAT_STAMINA, STAT_STRENGTH, Team, UnitBase, WorldObjectBase, check_valid_scale,
 };
 
-/// `MAX_MONEY_AMOUNT` (`Player.h:656`).
+/// Max money (copper).
 pub const MAX_MONEY_AMOUNT: u32 = 0x7FFF_FFFF - 1;
-/// `MAX_TRIAL_MONEY_AMOUNT` (`Player.h:657`).
+/// Trial-account max money.
 pub const MAX_TRIAL_MONEY_AMOUNT: u32 = 100_000;
-/// `MAX_PET_STABLES` (`Pet.h:37`).
+/// Max pet stable slots.
 const MAX_PET_STABLES: u32 = 2;
-/// `MAX_DEATH_COUNT * DEATH_EXPIRE_STEP` (`Player.cpp:104-105`).
+/// Death-expire clamp window in seconds.
 const DEATH_EXPIRE_CLAMP: u64 = 3 * 5 * 60;
 /// `PLAYER_EXPLORED_ZONES_SIZE`.
 const EXPLORED_ZONES_SIZE: u32 = 64;
-/// `EQUIPMENT_SLOT_END` (`Player.h:503`).
+/// Equipment slot count (bag-0 slots 0..19).
 const EQUIPMENT_SLOT_END: u8 = 19;
-/// `MAX_VISIBLE_ITEM_OFFSET` at 5875 (`ItemDefines.h:157`).
+/// Visible-item words per equipment slot.
 const MAX_VISIBLE_ITEM_OFFSET: u16 = 12;
-/// `MAX_INSPECTED_ENCHANTMENT_SLOT` (`ItemDefines.h:147`).
+/// Inspected enchantment slots read from the row text.
 const MAX_INSPECTED_ENCHANTMENT_SLOT: usize = 2;
 /// Enchantment string columns per slot (id, duration,
 /// charges) × `MAX_ENCHANTMENT_SLOT` (7).
@@ -80,15 +80,13 @@ const REST_STATE_RESTED: u8 = 0x01;
 
 const PLAYER_FLAGS_GHOST: u32 = 0x0000_0010;
 const PLAYER_FLAGS_RESTING: u32 = 0x0000_0020;
-/// `PLAYER_FLAGS_PARTIAL_PLAY_TIME` (`Player.h:330`).
+/// Partial play-time flag.
 const PLAYER_FLAGS_PARTIAL_PLAY_TIME: u32 = 0x0000_1000;
-/// `PLAYER_FLAGS_NO_PLAY_TIME` (`Player.h:331`).
+/// No play-time flag.
 const PLAYER_FLAGS_NO_PLAY_TIME: u32 = 0x0000_2000;
-/// `SKILL_FLAG_ALWAYS_MAX_VALUE` (`DBCEnums.h:176`,
-/// `SkillRaceClassInfo` flags).
+/// Always-max-value skill flag.
 const SKILL_FLAG_ALWAYS_MAX_VALUE: u32 = 0x10;
-/// `GetConfigMaxSkillValue` tree default
-/// (`MaxSkillValue` config, 300).
+/// Default skill cap.
 const MAX_SKILL_VALUE: u32 = 300;
 const PLAYER_FLAGS_PVP_DESIRED: u32 = 0x0000_0200;
 const PLAYER_FLAGS_HIDE_HELM: u32 = 0x0000_0400;
@@ -111,49 +109,48 @@ pub struct MaterializeInputs<'a> {
     pub race: Option<&'a RaceDbc>,
     /// `ChrClassesEntry.powerType` for the character's class.
     pub power_type: u8,
-    /// `GetScaleForDisplayId` result for the gendered display.
+    /// Display scale for the gendered display.
     pub display_scale: f32,
-    /// `UpdateModelData` inputs for the gendered display.
+    /// Model data for the gendered display.
     pub model: Option<ModelData>,
-    /// Whether the saved map exists (`sMapStorage` lookup).
+    /// Whether the saved map exists.
     pub saved_map_known: bool,
-    /// Whether the saved map is a dungeon/BG (Slice 3 falls
-    /// back to homebind instead of entrance relocation).
+    /// Whether the saved map is a dungeon/BG (falls back to
+    /// homebind instead of entrance relocation).
     pub saved_map_is_instance: bool,
-    /// `GetMaxMoney()` for the session.
+    /// Max money for the session.
     pub max_money: u32,
-    /// `time(nullptr)` at load.
+    /// Unix time at load.
     pub now_unix: u64,
-    /// Skill DBC tables for `_LoadSkills` validation and
-    /// range fixups; `None` in DBC-free tests writes the
-    /// saved rows verbatim.
+    /// Skill DBC tables for skill-row validation and range
+    /// fixups; `None` in DBC-free tests writes the saved rows
+    /// verbatim.
     pub skills: Option<&'a SkillDbc>,
-    /// Full item prototypes for equipped-item stat
-    /// application (`_ApplyItemMods` at load); `None` in
-    /// prototype-free tests keeps the zero-item totals.
+    /// Full item prototypes for equipped-item stat application
+    /// at load; `None` in prototype-free tests keeps the
+    /// zero-item totals.
     pub item_prototypes: Option<&'a ItemPrototypes>,
     /// Quest template subset for the load-time timer
     /// conversion and `AdjustQuestReqItemCount` recount;
     /// `None` in template-free tests keeps quest rows
     /// verbatim (no timer conversion, no recount churn).
     pub quest_templates: Option<&'a QuestTemplates>,
-    /// Taxi graph for the `LoadTaxiDestinationsFromString`
-    /// integrity gate at load; `None` in taxi-free tests
-    /// keeps the pre-taxi homebind fallback for saved
-    /// mid-flight rows.
+    /// Taxi graph for the destination integrity gate at load;
+    /// `None` in taxi-free tests keeps the pre-taxi homebind
+    /// fallback for saved mid-flight rows.
     pub taxi: Option<&'a mangos_world_data::taxi::TaxiStore>,
-    /// `Rate.Rest.*` multipliers for offline accrual.
+    /// Rate multipliers for offline accrual.
     pub rest_rates: RestRates,
 }
 
-/// `Rate.Rest.*` multipliers (`World.cpp:512-514`).
+/// Offline/online rest-rate multipliers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RestRates {
-    /// `Rate.Rest.InGame` (1.0).
+    /// In-game rate (default 1.0).
     pub in_game: f32,
-    /// `Rate.Rest.Offline.InTavernOrCity` (1.0).
+    /// Offline rate in a tavern or city (default 1.0).
     pub offline_in_tavern_or_city: f32,
-    /// `Rate.Rest.Offline.InWilderness` (1.0).
+    /// Offline rate in the wilderness (default 1.0).
     pub offline_in_wilderness: f32,
 }
 
@@ -178,11 +175,9 @@ pub struct DeferredLoad {
     pub quest_status: Vec<QuestStatusRow>,
     pub reputation: Vec<ReputationRow>,
     pub actions: Vec<ActionRow>,
-    /// Live inventory rows (Tier 4 step 4a): every
-    /// runtime reader/mutator works here;
-    /// `saved.inventory` is the as-loaded baseline
-    /// the save diff compares against (fork per-item
-    /// `uState`, aggregate-diff form).
+    /// Live inventory rows: every runtime reader/mutator works
+    /// here; `saved.inventory` is the as-loaded baseline the
+    /// save diff compares against (aggregate-diff form).
     pub inventory: Vec<mangos_db::character_load::InventoryRow>,
     pub item_loot: Vec<ItemLootRow>,
     pub honor_cp: Vec<HonorCpRow>,
@@ -191,38 +186,31 @@ pub struct DeferredLoad {
     pub bound_instances: Vec<BoundInstanceRow>,
     pub bg_data: Option<BgDataRow>,
     pub account_data: Vec<AccountDataEntry>,
-    /// Live friend/ignore list (`PlayerSocial` rows): loaded
-    /// here, mutated by the mangosd social handlers
-    /// (Phase 5 Slice A), written back per change.
+    /// Live friend/ignore list: loaded here, mutated by the
+    /// mangosd social handlers, written back per change.
     pub social: Vec<SocialRow>,
-    /// `character_pet` rows (Tier 1 Slice 2): the
-    /// map runtime selects/mutates these as pets are
-    /// summoned, loaded, and saved; DB writes leave
+    /// Retained pet rows: the map runtime selects/mutates these
+    /// as pets are summoned, loaded, and saved; DB writes leave
     /// through `MapEvent` save snapshots.
     pub pets: Vec<mangos_db::pet::PetRow>,
 }
 
-/// Homebind location (`m_homebind*` + recall position seed).
+/// Homebind location plus the recall position seed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Homebind {
     pub location: WorldLocation,
     pub area_id: u32,
     /// True when synthesized from create info because no
-    /// `character_homebind` row exists. C++ INSERTs the row
-    /// in that case (`_LoadHomeBind`); that write is outside
-    /// the Phase 4 register, so it is only flagged here.
+    /// `character_homebind` row exists. The row INSERT stays
+    /// with the save path; synthesis is only flagged here.
     pub synthesized: bool,
 }
 
-/// As-loaded copies of the save-diffed row sets
-/// (Phase 6 Slice 1): fork tracks per-entry
-/// `uState`; the Rust aggregate diffs live rows
-/// against this baseline at save time and then
-/// re-baselines, mirroring `uState = UNCHANGED`.
-/// Inventory rows are also retained here: items are
-/// DB-backed by the service layer today, so the
-/// save-side item queue derives from this set until
-/// runtime item state lands.
+/// As-loaded copies of the save-diffed row sets: live rows are
+/// diffed against this baseline at save time and then
+/// re-based. Inventory rows are also retained here: items are
+/// DB-backed by the service layer today, so the save-side item
+/// queue derives from this set until runtime item state lands.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SavedBaseline {
     pub spells: Vec<mangos_db::character_load::SpellRow>,
@@ -234,7 +222,7 @@ pub struct SavedBaseline {
     pub actions: Vec<mangos_db::character_load::ActionRow>,
 }
 
-/// `RestType` (`Player.h:575-580`).
+/// Rest states.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RestType {
     #[default]
@@ -243,18 +231,15 @@ pub enum RestType {
     InCity = 2,
 }
 
-/// Per-quest live timer state converted at load
-/// (`_LoadQuestStatus`): `m_timer` remaining
-/// milliseconds for timed quests, 0 for all others.
-/// Save writes `now + remaining/1000`
-/// (`_SaveQuestStatus`), so the baseline keeps the
-/// stored absolute value while this carries the fork's
-/// live remainder.
-/// One `ItemAddedQuestCheck` objective update:
+/// Per-quest live timer state converted at load:
+/// remaining milliseconds for timed quests, 0 for all others.
+/// Save writes `now + remaining/1000`, so the baseline keeps
+/// the stored absolute value while this carries the live
+/// remainder.
+/// One item-added quest-check objective update:
 /// counts are the row counts before/after the
 /// capped increment; `notify` is false for the
-/// quest's own source item (fork suppresses the
-/// `SMSG_QUESTUPDATE_ADD_ITEM` toast there).
+/// quest's own source item (no toast there).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QuestItemAddedUpdate {
     pub quest_id: u32,
@@ -269,16 +254,13 @@ pub struct QuestItemAddedUpdate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QuestTimerState {
     pub remaining_ms_at_load: u32,
-    /// In `m_timedquests` (timed template, not yet
-    /// rewarded, status not NONE): the fork marks
-    /// these `QUEST_CHANGED` on every tick, so every
-    /// save rewrites them.
+    /// Timed, unrewarded, non-NONE quests: marked changed on every
+    /// tick, so every save rewrites them.
     pub timed_active: bool,
 }
 
-/// `ComputeRest` offline/online share (`Player.cpp:8393`):
-/// seconds × next-level XP / 1152000 at the fork
-/// default `Rate.Rest.*` multipliers of 1.0.
+/// Offline/online rest share: seconds × next-level XP / 1152000
+/// at unit rate multipliers.
 #[must_use]
 pub fn compute_rest(seconds: u64, next_level_xp: u32, offline: bool, in_rest_place: bool) -> f32 {
     compute_rest_with_rates(
@@ -290,8 +272,7 @@ pub fn compute_rest(seconds: u64, next_level_xp: u32, offline: bool, in_rest_pla
     )
 }
 
-/// `ComputeRest` with `Rate.Rest.*` multipliers
-/// (`Player.cpp:8207-8225`).
+/// Rest share with explicit rate multipliers.
 #[must_use]
 pub fn compute_rest_with_rates(
     seconds: u64,
@@ -312,9 +293,8 @@ pub fn compute_rest_with_rates(
     bonus
 }
 
-/// `SetRestBonus` value rules (`Player.cpp:17940`):
-/// zero at max level, floored at 0, capped at
-/// next-level XP × 1.5 / 2.
+/// Rest-bonus value rules: zero at max level, floored at 0,
+/// capped at next-level XP × 1.5 / 2.
 #[must_use]
 pub fn capped_rest_bonus(value: f32, next_level_xp: u32, level: u32, max_level: u32) -> f32 {
     if level >= max_level {
@@ -326,29 +306,25 @@ pub fn capped_rest_bonus(value: f32, next_level_xp: u32, level: u32, max_level: 
     if value > max { max } else { value }
 }
 
-/// `CalculateTalentsPoints` (`Player.cpp:20549`) at
-/// the `Rate.Talent` 1.0 default: one point per level
-/// from 10.
+/// Talent points: one point per level from 10 (unit talent rate).
 #[must_use]
 pub fn talent_points_for_level(level: u32) -> u32 {
     if level < 10 { 0 } else { level - 9 }
 }
 
-/// One `SMSG_LEVELUP_INFO` payload (`GiveLevel`,
-/// `Player.cpp:3230`): deltas against the create-stat
-/// baseline of the previous level.
+/// One `SMSG_LEVELUP_INFO` payload: deltas against the
+/// create-stat baseline of the previous level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LevelUpInfo {
     pub level: u32,
     pub health_gain: u32,
-    /// Zero unless the class power is mana (fork
-    /// writes the mana delta only for `POWER_MANA`).
+    /// Zero unless the class power is mana.
     pub mana_gain: u32,
     pub stat_gains: [i32; MAX_STATS],
 }
 
-/// What one [`Player::give_xp`] granted: the
-/// `SendLogXPGain` amounts plus each level gained.
+/// What one [`Player::give_xp`] granted: the log-gain amounts
+/// plus each level gained.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct XpGainOutcome {
     /// XP without the rested bonus.
@@ -365,14 +341,13 @@ pub struct Player {
     pub team: Team,
     pub character_flags: u32,
     pub extra_flags: u32,
-    /// `m_playedTime[PLAYED_TIME_TOTAL]`.
+    /// Total played time (seconds).
     pub played_time_total: u32,
-    /// `m_playedTime[PLAYED_TIME_LEVEL]`.
+    /// Played time at this level (seconds).
     pub played_time_level: u32,
     pub create_time: u64,
-    /// `HonorMgr` stored scalars (manager unmodeled:
-    /// loaded and saved verbatim until honor updates
-    /// land).
+    /// Honor stored scalars (the honor manager lives map-side:
+    /// loaded and saved verbatim until honor updates land).
     pub honor_rank_points: f32,
     pub honor_highest_rank: i32,
     pub honor_standing: i32,
@@ -380,79 +355,67 @@ pub struct Player {
     pub honor_last_week_cp: f32,
     pub honor_stored_hk: i32,
     pub honor_stored_dk: i32,
-    /// Runtime lifetime totals (`m_totalHK/DK`;
-    /// recomputed by `honor_update`, never saved
-    /// directly — the stored scalars are).
+    /// Runtime lifetime totals (recomputed by honor updates, never
+    /// saved directly — the stored scalars are).
     pub honor_total_hk: u32,
     pub honor_total_dk: u32,
-    /// Cached rank info (`m_rank`).
+    /// Cached rank info.
     pub honor_rank_info: crate::honor::HonorRankInfo,
     pub logout_time: u64,
     pub drunk: u16,
-    /// `m_restBonus`, with the offline accrual of
-    /// `LoadFromDB` applied at materialize.
+    /// Rest bonus, with offline accrual applied at materialize.
     pub rest_bonus: f32,
-    /// `m_restType` (starts `REST_TYPE_NO`; the map's
-    /// zone/tavern logic drives it from there).
+    /// Rest type (starts at No; the map's zone/tavern logic drives
+    /// it from there).
     pub rest_type: RestType,
-    /// `m_innTriggerId` while `InTavern`.
+    /// Inn trigger id while in a tavern.
     pub inn_trigger_id: u32,
-    /// Map-time milliseconds when rest (re)started
-    /// (`m_timeInnEnter`, fork `time_t` seconds; the
-    /// online grant consumes whole seconds exactly as
-    /// the fork's second-resolution clock does).
+    /// Map-time milliseconds when rest (re)started (the online
+    /// grant consumes whole seconds).
     pub inn_enter_ms: Option<u64>,
-    /// `time(nullptr)` at materialize: the epoch the
-    /// quest timers' remainders are anchored to.
+    /// Unix time at materialize: the epoch the quest timers'
+    /// remainders are anchored to.
     pub load_now_unix: u64,
     /// Live quest timer remainders by quest id
     /// (see [`QuestTimerState`]).
     pub quest_timers: std::collections::HashMap<u32, QuestTimerState>,
-    /// Quests `AdjustQuestReqItemCount` marked
-    /// `QUEST_CHANGED` at load; cleared when a save
-    /// re-baselines (fork `uState = QUEST_UNCHANGED`).
+    /// Quests whose item counts were recounted at load; cleared
+    /// when a save re-baselines.
     pub quest_load_changed: std::collections::HashSet<u32>,
     pub stable_slots: u8,
-    /// `m_escortingGuid` (Tier 4 B0-6): creature
-    /// this player is currently escorting (runtime
-    /// only, never persisted).
+    /// Creature this player is currently escorting (runtime only,
+    /// never persisted).
     pub escorting_guid: ObjectGuid,
     pub death_expire_time: u64,
-    /// `m_deathTimer`: forced-repop countdown while in
-    /// `CORPSE` death state (6 minutes at `KillPlayer`).
+    /// Forced-repop countdown while in `CORPSE` death state
+    /// (6 minutes).
     pub death_timer_ms: u32,
-    /// `m_currentBankerGuid` (set by banker
-    /// activation; bank slot moves gate on it).
+    /// Current banker guid (set by banker activation; bank slot
+    /// moves gate on it).
     pub current_banker_guid: ObjectGuid,
-    /// Ring cursor for buyback slots
-    /// (`m_currentBuybackSlot`, Tier 4 step 4c);
-    /// reset to the first buyback slot at login,
-    /// exactly as the fork's in-memory cursor.
+    /// Ring cursor for buyback slots; reset to the first buyback
+    /// slot at login.
     pub current_buyback_slot: u8,
     pub reset_talents_multiplier: u32,
-    /// `m_usedTalentCount` (Tier 4 step 4g): sum of
-    /// `GetTalentSpellCost` over known talent spells;
-    /// recounted at map entry, maintained by the
+    /// Used talent points: sum of talent-spell costs over known
+    /// talent spells; recounted at map entry, maintained by the
     /// map-side learn/remove spell paths.
     pub used_talent_count: u32,
     pub reset_talents_time: u64,
-    /// `m_taxi` known-node mask words (`LoadTaxiMask` parse).
+    /// Taxi known-node mask words.
     pub taxi_mask: Vec<u32>,
-    /// `PlayerTaxi::m_TaxiDestinations` (front =
-    /// current source node); persisted as
-    /// `current_taxi_path` (first two entries).
+    /// Taxi destinations (front = current source node); persisted
+    /// as `current_taxi_path` (first two entries).
     pub taxi_destinations: Vec<u32>,
-    /// `PlayerTaxi::m_discount` captured at flight
-    /// activation (per-leg charging).
+    /// Taxi discount captured at flight activation (per-leg
+    /// charging).
     pub taxi_discount: f32,
-    /// `PlayerTaxi::m_taxiPath`: stitched vertices of
-    /// an express (multi-hop) flight; empty for
-    /// single-path flights (the generator then reads
-    /// the store's per-path vertices).
+    /// Stitched vertices of an express (multi-hop) flight; empty
+    /// for single-path flights (the generator then reads the
+    /// store's per-path vertices).
     pub taxi_path_nodes: Vec<mangos_world_data::taxi::TaxiPathNode>,
     pub homebind: Homebind,
-    /// `SaveRecallPosition` snapshot after the final
-    /// relocation of `LoadFromDB`.
+    /// Recall-position snapshot after the final relocation at load.
     pub recall: WorldLocation,
     pub guild_id: u32,
     pub guild_rank: u8,
@@ -465,91 +428,81 @@ pub struct Player {
     pub group_loot_method: u8,
     pub group_loot_threshold: u8,
     pub group_loot_master_low: u32,
-    /// `m_regenTimer` (`Unit.h:354`, int32; only the
-    /// player 2000 ms cadence is driven from it here —
-    /// creature regen keeps its AI-side timer).
+    /// Player regen timer (ms; only the player 2000 ms cadence is
+    /// driven from it here — creature regen keeps its AI-side timer).
     pub regen_timer_ms: i32,
-    /// `m_carryHealthRegen` (`Player.h:1456`).
+    /// Carried health regen.
     pub carry_health_regen: f32,
-    /// Item-fed `m_auraBaseMod[SHIELD_BLOCK_VALUE][FLAT_MOD]`
-    /// sum (equipped prototypes' `Block`); the aura-fed
-    /// part joins the shield-block aura handlers.
+    /// Item-fed shield-block flat sum (equipped prototypes' block);
+    /// the aura-fed part joins the shield-block aura handlers.
     pub shield_block_flat: f32,
     /// Item-fed modifier aggregates retained for
     /// aura-time derived-stat refreshes.
     equipped: EquippedBonuses,
-    /// `HaveOffhandWeapon` at materialize (gates the
-    /// offhand damage-field writes exactly as in
-    /// `UpdateAttackPowerAndDamage`).
+    /// Whether an offhand weapon is equipped at materialize (gates
+    /// the offhand damage-field writes).
     pub has_offhand_weapon: bool,
     pub deferred: DeferredLoad,
-    /// Battleground queue/instance state (`BGData` +
-    /// `m_bgBattleGroundQueueID`, Tier 3 Slice 3); seeded
-    /// from `deferred.bg_data` at materialize.
+    /// Battleground queue/instance state, seeded from
+    /// `deferred.bg_data` at materialize.
     pub battleground: crate::battleground::BgPlayerState,
     /// Save-diff baseline (see [`SavedBaseline`]).
     pub saved: SavedBaseline,
-    /// `m_comboPoints` (`Player.h:1458`): finisher
-    /// resource, 0-5. Runtime-only (never in
-    /// `character_save` — the fork never persists it).
+    /// Finisher resource, 0-5. Runtime-only (never persisted in
+    /// `character_save`).
     pub combo_points: u8,
-    /// `m_comboTargetGuid` (`Player.h:1457`):
-    /// the unit the combo points sit on.
+    /// The unit the combo points sit on.
     pub combo_target: ObjectGuid,
 }
 
-/// Why materialization refused the character (C++ returns
-/// `false` from `LoadFromDB`; the account/locked/name gates
-/// run earlier in the session layer).
+/// Why materialization refused the character (the
+/// account/locked/name gates run earlier in the session layer).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MaterializeError {
-    /// No `playercreateinfo` for the race/class pair
-    /// (`_LoadHomeBind` nullptr).
+    /// No `playercreateinfo` for the race/class pair.
     InvalidRaceClass,
 }
 
-/// `GetHealthBonusFromStamina` (`StatSystem.cpp:148-154`).
+/// Health bonus from stamina.
 #[must_use]
 pub fn health_bonus_from_stamina(stamina: f32) -> f32 {
     let base = if stamina < 20.0 { stamina } else { 20.0 };
     base + (stamina - base) * 10.0
 }
 
-/// `GetManaBonusFromIntellect` (`StatSystem.cpp:156-162`).
+/// Mana bonus from intellect.
 #[must_use]
 pub fn mana_bonus_from_intellect(intellect: f32) -> f32 {
     let base = if intellect < 20.0 { intellect } else { 20.0 };
     base + (intellect - base) * 15.0
 }
 
-/// Item-fed modifier-group `BASE_VALUE` sums plus
-/// weapon state, accumulated exactly as
-/// `_ApplyItemMods`/`_ApplyItemBonuses` do per equipped
-/// item (`Player.cpp:6916-7100`).
+/// Item-fed modifier-group base sums plus weapon state,
+/// accumulated per equipped item.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct EquippedBonuses {
-    /// `UNIT_MOD_STAT_*` `BASE_VALUE` per stat index.
+    /// Stat base sums per stat index.
     stat_base: [f32; MAX_STATS],
-    /// `PLAYER_FIELD_POSSTAT0` accumulations.
+    /// Positive stat display accumulations.
     pos_stat: [f32; MAX_STATS],
-    /// `PLAYER_FIELD_NEGSTAT0` accumulations (negative).
+    /// Negative stat display accumulations (negative).
     neg_stat: [f32; MAX_STATS],
-    /// `UNIT_MOD_HEALTH` `BASE_VALUE`.
+    /// Health base sum.
     health_base: f32,
-    /// `UNIT_MOD_MANA` `BASE_VALUE`.
+    /// Mana base sum.
     mana_base: f32,
-    /// `UNIT_MOD_ARMOR` `BASE_VALUE`.
+    /// Armor base sum.
     armor_base: f32,
-    /// `UNIT_MOD_RESISTANCE_*` `BASE_VALUE` by school.
+    /// Resistance base sums by school.
     resist_base: [f32; MAX_SPELL_SCHOOL],
-    /// `SHIELD_BLOCK_VALUE` flat sum.
+    /// Shield-block flat sum.
     block_flat: f32,
     /// Damage row 0 per attack type (fists default).
     weapon_damage: [(f32, f32); 3],
-    /// Attack times per attack type (`BASE_ATTACK_TIME`
-    /// 2000 until a weapon delay applies).
+    /// Attack times per attack type (2000 until a weapon delay
+    /// applies).
     attack_time_ms: [f32; 3],
-    /// `HaveOffhandWeapon`.
+    /// Whether an offhand weapon is equipped.
     has_offhand_weapon: bool,
 }
 
@@ -572,8 +525,8 @@ impl Default for EquippedBonuses {
 }
 
 impl EquippedBonuses {
-    /// `HandleStatModifier(UNIT_MOD_STAT_*, BASE_VALUE)`
-    /// + `ApplyStatBuffMod` (field picked by sign).
+    /// Adds to the stat base register and the sign-picked display
+    /// half.
     fn add_stat(&mut self, stat: usize, val: f32) {
         self.stat_base[stat] += val;
         if val > 0.0 {
@@ -584,11 +537,9 @@ impl EquippedBonuses {
     }
 }
 
-/// The load-time equipped-item accumulation
-/// (`_LoadInventory` applying `_ApplyItemMods` per
-/// equipped slot). Broken items (`IsBroken`: max
-/// durability > 0 with durability 0) contribute
-/// nothing, as in C++.
+/// The load-time equipped-item accumulation per equipped slot.
+/// Broken items (max durability > 0 with durability 0)
+/// contribute nothing.
 fn equipped_bonuses(load: &CharacterLoad, items: Option<&ItemPrototypes>) -> EquippedBonuses {
     equipped_bonuses_from_rows(&load.inventory, items)
 }
@@ -620,7 +571,7 @@ fn equipped_bonuses_from_rows(
             if stat.value == 0 {
                 continue;
             }
-            #[allow(clippy::cast_precision_loss)] // C++ converts identically
+            #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
             let val = stat.value as f32;
             match stat.stat_type {
                 // ITEM_MOD_MANA / ITEM_MOD_HEALTH
@@ -637,12 +588,12 @@ fn equipped_bonuses_from_rows(
             }
         }
         if proto.armor != 0 {
-            #[allow(clippy::cast_precision_loss)] // C++ converts identically
+            #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
             let armor = proto.armor as f32;
             out.armor_base += armor;
         }
         if proto.block != 0 {
-            #[allow(clippy::cast_precision_loss)] // C++ converts identically
+            #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
             let block = proto.block as f32;
             out.block_flat += block;
         }
@@ -657,17 +608,15 @@ fn equipped_bonuses_from_rows(
             (6, proto.arcane_res),
         ] {
             if res != 0 {
-                #[allow(clippy::cast_precision_loss)] // C++ converts identically
+                #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
                 let val = res as f32;
                 out.resist_base[school] += val;
             }
         }
-        // `proto->IsWeapon()` (`ITEM_CLASS_WEAPON`).
+        // Weapons (`ITEM_CLASS_WEAPON`).
         if proto.class == 2 {
-            // Attack-type selection in `_ApplyItemBonuses`
-            // (ranged slot only counts for ranged weapons;
-            // `IsRangedWeapon` keys on inventory type
-            // 15/25/26).
+            // Attack-type selection (ranged slot only counts for
+            // ranged weapons; inventory types 15/25/26).
             let ranged_weapon = matches!(proto.inventory_type, 15 | 25 | 26);
             let att = match inv.slot {
                 17 if ranged_weapon => 2,
@@ -681,7 +630,7 @@ fn equipped_bonuses_from_rows(
                 out.has_offhand_weapon = true;
             }
             if proto.delay > 0 {
-                #[allow(clippy::cast_precision_loss)] // C++ converts identically
+                #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
                 let delay = proto.delay as f32;
                 match inv.slot {
                     15 => out.attack_time_ms[0] = delay,
@@ -698,7 +647,7 @@ fn equipped_bonuses_from_rows(
 impl Player {
     /// Materializes a player from its read-only load. The
     /// account-match / transfer-lock / name gates belong to
-    /// the session layer (they ran in Phase 3).
+    /// the session layer.
     ///
     /// # Errors
     ///
@@ -834,8 +783,7 @@ impl Player {
         Ok(player)
     }
 
-    /// The value writes before position handling
-    /// (`Player.cpp:14533-14640` subset).
+    /// The value writes before position handling.
     fn init_identity_values(&mut self, load: &CharacterLoad, inputs: &MaterializeInputs<'_>) {
         let row = &load.row;
         let v = self.unit.world.object.values_mut();
@@ -888,7 +836,7 @@ impl Player {
             v.set_u32(offsets::PLAYER_GUILDID, guild.guild_id);
             v.set_u32(offsets::PLAYER_GUILDRANK, u32::from(guild.rank));
         }
-        // Character-flag projections (Player.cpp:14572-14584).
+        // Character-flag projections.
         let flags = row.character_flags;
         if flags & CHARACTER_FLAG_RESTING != 0 {
             v.set_flag(offsets::PLAYER_FLAGS, PLAYER_FLAGS_RESTING);
@@ -897,7 +845,7 @@ impl Player {
             v.set_flag(offsets::UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_ATTACKABLE_1);
         }
         if flags & CHARACTER_FLAG_PVP_ENABLED != 0 {
-            // UpdatePvP(true) -> SetPvP: misc byte flag.
+            // PvP on: misc byte flag.
             let misc = v.get_byte(offsets::UNIT_FIELD_BYTES_2, 1);
             v.set_byte(offsets::UNIT_FIELD_BYTES_2, 1, misc | UNIT_BYTE2_FLAG_PVP);
         }
@@ -939,7 +887,7 @@ impl Player {
             self.unit.set_display_id(display, inputs.model);
         }
         self.team = match inputs.race {
-            None => Team::Alliance, // C++ logs + ALLIANCE
+            None => Team::Alliance, // Unknown races default to Alliance
             Some(r) => match r.team_id {
                 7 => Team::Alliance,
                 1 => Team::Horde,
@@ -951,23 +899,20 @@ impl Player {
     }
 }
 
-/// Space-separated decimal u32 words (`LoadTaxiMask` /
-/// explored-zone storage shape), C `strtoul`-ish prefix
-/// semantics via `atol` in the values store for zones; the
-/// taxi mask retains plain parses.
+/// Space-separated decimal u32 words (taxi-mask / explored-zone
+/// storage shape); unparseable words read 0.
 fn parse_u32_words(data: &str) -> Vec<u32> {
     data.split_whitespace()
         .map(|tok| tok.parse::<u32>().unwrap_or(0))
         .collect()
 }
 
-/// `PLAYER_MAX_SKILLS` (`Player.h:69`).
+/// Max skill slots.
 const PLAYER_MAX_SKILLS: usize = 127;
 
 impl Player {
-    /// `LearnSpell` bookkeeping subset: record the
-    /// spell in the runtime spell set
-    /// (`deferred.spells`, persisted by the save
+    /// Learn-spell bookkeeping: record the spell in the runtime
+    /// spell set (`deferred.spells`, persisted by the save
     /// diff as a `character_spell` insert).
     /// Returns true when newly learned. Dependent
     /// spells (lower ranks, skill abilities) are
@@ -984,18 +929,16 @@ impl Player {
         true
     }
 
-    /// `_LoadSkills` (`Player.cpp:20285-20371`) field
-    /// population: `PLAYER_SKILL_INFO_1_1` triplets
-    /// (id, `MAKE_SKILL_VALUE(value, max)`, bonus 0) for
-    /// the saved `character_skills` rows, with the C++
-    /// existence/race-class validation and range fixups.
-    /// Deviations: invalid/zero rows are skipped without
-    /// the C++ corrective DB writes (character save is
-    /// Phase 6), `UpdateSkillTrainedSpells` is not run
+    /// Skill field population: `PLAYER_SKILL_INFO_1_1` triplets
+    /// (id, packed value/max, bonus 0) for the saved
+    /// `character_skills` rows, with existence/race-class
+    /// validation and range fixups. Differences from the
+    /// DB-writing loader: invalid/zero rows are skipped without
+    /// corrective DB writes, trained-spell updates are not run
     /// (login spells come from `character_spell` plus
-    /// creation defaults), and no skill-status save
-    /// tracking is kept. Without skill DBC inputs the
-    /// rows are written verbatim.
+    /// creation defaults), and no skill-status save tracking is
+    /// kept. Without skill DBC inputs the rows are written
+    /// verbatim.
     fn load_skill_fields(&mut self, inputs: &MaterializeInputs<'_>) {
         self.write_skill_fields(inputs.skills);
     }
@@ -1007,14 +950,14 @@ impl Player {
     fn write_skill_fields(&mut self, skills: Option<&SkillDbc>) {
         let race = u32::from(self.unit.race());
         let class = u32::from(self.unit.class());
-        // `GetSkillMaxForLevel` (`SpellCaster.h:320`).
+        // Max skill for the level (level × 5).
         let max_for_level = u16::try_from(self.unit.level() * 5).unwrap_or(u16::MAX);
         let mut entries: Vec<(u32, u16, u16)> = Vec::new();
         for row in &self.deferred.skills {
             if entries.len() >= PLAYER_MAX_SKILLS {
                 break;
             }
-            // C++ reads `GetUInt16` (truncating).
+            // Truncating read to u16.
             #[allow(clippy::cast_possible_truncation)]
             let (mut value, mut max) = (row.value as u16, row.max as u16);
             if let Some(dbc) = skills {
@@ -1057,15 +1000,12 @@ impl Player {
         }
     }
 
-    /// `LoadTaxiDestinationsFromString` integrity
-    /// (`Player.cpp:14899-14945`): returns
-    /// `(recall_at_source, relocate_to)` — success
-    /// seeds recall at the source node, failure
-    /// relocates (source node or homebind) and has
-    /// already cleared the destination list. The
-    /// fork's mount check is display-id based;
-    /// mount-creature presence is the load-time
-    /// proxy available here.
+    /// Taxi destination integrity gate: returns
+    /// `(recall_at_source, relocate_to)` — success seeds recall
+    /// at the source node, failure relocates (source node or
+    /// homebind) and clears the destination list.
+    /// Mount-creature presence is the load-time proxy for the
+    /// mount check.
     fn taxi_load_gate(
         &mut self,
         inputs: &MaterializeInputs<'_>,
@@ -1103,8 +1043,8 @@ impl Player {
         }
     }
 
-    /// Homebind + saved-position resolution
-    /// (`Player.cpp:14615-14772` continent subset).
+    /// Homebind + saved-position resolution (continent logins;
+    /// instance maps fall back to homebind).
     fn init_position(
         &mut self,
         load: &CharacterLoad,
@@ -1112,8 +1052,8 @@ impl Player {
         inputs: &MaterializeInputs<'_>,
     ) {
         let row = &load.row;
-        // _LoadHomeBind: saved row, else the create position
-        // (C++ also INSERTs it; flagged via `synthesized`).
+        // Saved homebind row, else the create position (the row
+        // INSERT is flagged via `synthesized`).
         self.homebind = match &load.homebind {
             Some(hb) => Homebind {
                 location: WorldLocation {
@@ -1162,8 +1102,8 @@ impl Player {
             .relocate(Position::new(dest.x, dest.y, dest.z, dest.o));
         self.recall = taxi_recall.unwrap_or(dest);
 
-        // Sobering (Player.cpp:14777-14786) + misc clamps.
-        #[allow(clippy::cast_precision_loss)] // C++ float(timeDiff) identically
+        // Sobering + misc clamps.
+        #[allow(clippy::cast_precision_loss)] // Same float conversion of the time difference
         {
             let time_diff = inputs.now_unix.saturating_sub(row.logout_time);
             let sober = if time_diff > 15 * 60 {
@@ -1184,8 +1124,8 @@ impl Player {
         if self.death_expire_time > inputs.now_unix + DEATH_EXPIRE_CLAMP {
             self.death_expire_time = inputs.now_unix + DEATH_EXPIRE_CLAMP - 1;
         }
-        // Ghost flag (post-aura in C++; aura load is Slice 5,
-        // so the saved-flag projection decides here).
+        // Ghost flag (auras load later, so the saved-flag projection
+        // decides here).
         if self
             .unit
             .world
@@ -1197,18 +1137,13 @@ impl Player {
         }
     }
 
-    /// `InitStatsForLevel(false)` + naked
-    /// `UpdateDodgePercentage`/`UpdateParryPercentage`/
-    /// `UpdateCritPercentage` at naked stats and maxed
-    /// skills (Slice 6: the melee outcome table reads
-    /// these fields like C++). Block stays 0 until
-    /// shield detection lands with item stats.
+    /// Naked dodge/parry/crit percentages at naked stats and maxed
+    /// skills (the melee outcome table reads these fields). Block
+    /// stays 0 until shield detection lands with item stats.
     fn init_combat_percentages(&mut self) {
-        // (dodge/crit class base additions, StatSystem)
-        // and the per-class agility divisors
-        // (valLevel1, valLevel60) shared by
-        // `GetDodgeFromAgility`/`GetMeleeCritFromAgility`
-        // except rogue/hunter crit divisors.
+        // (dodge/crit class base additions) and the per-class
+        // agility divisors shared by dodge/melee-crit except
+        // rogue/hunter crit divisors.
         fn class_base(class: u32) -> f32 {
             match class {
                 11 => 0.9, // druid
@@ -1242,8 +1177,8 @@ impl Player {
         let class = u32::from(self.unit.class());
         #[allow(clippy::cast_precision_loss)]
         let level = self.unit.level() as f32;
-        // `GetStat(STAT_AGILITY)` (unsigned word cast to
-        // float, `Unit.h:390`) — not a bit reinterpret.
+        // Agility as an unsigned word cast to float — not a bit
+        // reinterpret.
         let agility = self.unit.stat(STAT_AGILITY);
         let interp = |(lvl1, lvl60): (f32, f32)| {
             if lvl1 == 0.0 && lvl60 == 0.0 {
@@ -1273,15 +1208,12 @@ impl Player {
         v.set_f32(offsets::PLAYER_RANGED_CRIT_PERCENTAGE, crit);
     }
 
-    /// `InitStatsForLevel` + the load-time
-    /// `_ApplyItemMods` accumulation (`_LoadInventory`
-    /// end state at zero aura modifiers: pct groups 1,
-    /// total groups 0). Enchantments, random-property
-    /// stats, item sets, and equip spells join the
-    /// item domain; aura-fed modifier groups join aura
-    /// stat application. `UpdateSkillsForLevel` and
-    /// `InitDataForForm` stay deferred (form data is
-    /// aura-driven).
+    /// Level stats plus the load-time item accumulation (zero aura
+    /// modifiers: pct groups 1, total groups 0). Enchantments,
+    /// random-property stats, item sets, and equip spells join the
+    /// item domain; aura-fed modifier groups join aura stat
+    /// application. Skill-for-level updates and form data stay
+    /// deferred (form data is aura-driven).
     fn init_stats_for_level(&mut self, load: &CharacterLoad, inputs: &MaterializeInputs<'_>) {
         let race = u32::from(self.unit.race());
         let class = u32::from(self.unit.class());
@@ -1314,8 +1246,8 @@ impl Player {
             v.set_flag(offsets::UNIT_FIELD_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED);
             v.set_u32(offsets::PLAYER_FIELD_BYTES2, 0);
         }
-        // Create stats (SetCreateStat); the SetStat
-        // totals land after the item accumulation.
+        // Create stats; the stat totals land after the item
+        // accumulation.
         if let Some(info) = level_info {
             for i in 0..MAX_STATS {
                 #[allow(clippy::cast_precision_loss)]
@@ -1344,14 +1276,12 @@ impl Player {
         }
     }
 
-    /// `UpdateAllStats` + refill at the zero-aura
-    /// modifier defaults: derived stats from the item
-    /// bonuses, max health/powers, weapon state, then
-    /// health/mana/energy to max, rage clamped, focus
-    /// and happiness zeroed (the `InitStatsForLevel`
-    /// and `GiveLevel` tails are the same writes; both
-    /// call sites are alive-player contexts, matching
-    /// `GiveLevel`'s `IsAlive()` health gate).
+    /// Derived stats plus refill at the zero-aura modifier
+    /// defaults: derived stats from the item bonuses, max
+    /// health/powers, weapon state, then health/mana/energy to
+    /// max, rage clamped, focus and happiness zeroed (both call
+    /// sites are alive-player contexts, matching the level-up
+    /// health gate).
     fn recompute_derived_stats(&mut self, bonuses: &EquippedBonuses, seed_pos_neg: bool) {
         self.apply_stat_bonuses(bonuses, seed_pos_neg);
         self.update_max_health(bonuses.health_base);
@@ -1378,10 +1308,8 @@ impl Player {
         self.unit.set_power(POWER_HAPPINESS, 0);
     }
 
-    /// Equip-change stat refresh (`_ApplyItemMods` plus
-    /// `UpdateAllStats`): recompute the equipped
-    /// aggregates from the live rows, then the no-refill
-    /// derived-stat pass.
+    /// Equip-change stat refresh: recompute the equipped aggregates
+    /// from the live rows, then the no-refill derived-stat pass.
     pub fn refresh_equipped_bonuses(
         &mut self,
         items: Option<&mangos_world_data::item_prototype::ItemPrototypes>,
@@ -1390,11 +1318,10 @@ impl Player {
         self.refresh_derived_stats();
     }
 
-    /// The `HandleStatModifier` update dispatch for aura
-    /// stat changes: stat totals, max health/powers, and
-    /// weapon state from the retained item aggregates and
-    /// the live aura registers. No refill; shrunken
-    /// maxima clamp currents in the setters, as in C++.
+    /// Aura stat-change refresh: stat totals, max health/powers,
+    /// and weapon state from the retained item aggregates and the
+    /// live aura registers. No refill; shrunken maxima clamp
+    /// currents in the setters.
     pub fn refresh_derived_stats(&mut self) {
         let bonuses = self.equipped;
         self.apply_stat_bonuses(&bonuses, false);
@@ -1410,11 +1337,9 @@ impl Player {
         self.apply_weapon_state(&bonuses);
     }
 
-    /// `UpdateMaxHealth` (`StatSystem.cpp:164`):
-    /// base-plus-create times `BASE_PCT` (1, no aura
-    /// source), plus `TOTAL_VALUE` and the stamina
-    /// bonus, all times `TOTAL_PCT`; `health_base`
-    /// is the item-fed `UNIT_MOD_HEALTH` base sum.
+    /// Max health: base-plus-create times base pct (1, no aura
+    /// source), plus total value and the stamina bonus, all times
+    /// total pct; `health_base` is the item-fed health base sum.
     fn update_max_health(&mut self, health_base: f32) {
         let (total_value, total_pct) = self.unit.health_modifier_groups();
         #[allow(clippy::cast_precision_loss)]
@@ -1429,9 +1354,9 @@ impl Player {
         self.unit.set_max_health(max);
     }
 
-    /// `UpdateMaxPower` at zero-aura modifier defaults;
-    /// `base_value` is the item-fed group `BASE_VALUE`
-    /// (only mana has an item source in 1.12 stats).
+    /// Max power at zero-aura modifier defaults; `base_value` is
+    /// the item-fed base (only mana has an item source in 1.12
+    /// stats).
     fn update_max_power(&mut self, power: usize, base_value: f32) {
         let create = self.unit.create_power(power);
         let bonus = if power == POWER_MANA && create > 0 {
@@ -1447,18 +1372,15 @@ impl Player {
         self.unit.set_max_power(power, max);
     }
 
-    /// The derived-stat writes from the accumulated
-    /// item bonuses composed with the aura stat
-    /// registers (`UpdateStats` via `GetTotalStatValue`),
-    /// `UpdateArmor`, and `UpdateResistances` (holy is
-    /// written 0 in C++). The `ApplyStatBuffMod` display
-    /// halves are seeded from the item split only at
-    /// load (`seed_pos_neg`); aura handlers adjust them
-    /// incrementally afterwards, as in C++.
+    /// The derived-stat writes from the accumulated item bonuses
+    /// composed with the aura stat registers: stat totals, armor,
+    /// and resistances (holy is written 0). The display halves are
+    /// seeded from the item split only at load (`seed_pos_neg`);
+    /// aura handlers adjust them incrementally afterwards.
     fn apply_stat_bonuses(&mut self, bonuses: &EquippedBonuses, seed_pos_neg: bool) {
         for i in 0..MAX_STATS {
             let total = self.unit.total_stat_value(i, bonuses.stat_base[i]);
-            #[allow(clippy::cast_possible_truncation)] // C++ truncates identically
+            #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
             self.unit.set_stat(i, total as i32);
         }
         if seed_pos_neg {
@@ -1470,11 +1392,11 @@ impl Player {
                 v.set_f32(offsets::PLAYER_FIELD_NEGSTAT0 + idx, bonuses.neg_stat[i]);
             }
         }
-        #[allow(clippy::cast_possible_truncation)] // C++ truncates identically
+        #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
         let armor = (bonuses.armor_base + self.unit.stat(STAT_AGILITY) * 2.0) as i32;
         self.unit.set_armor(armor);
         for school in 1..MAX_SPELL_SCHOOL {
-            #[allow(clippy::cast_possible_truncation)] // C++ truncates identically
+            #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
             let value = if school == 1 {
                 0
             } else {
@@ -1486,16 +1408,13 @@ impl Player {
         self.has_offhand_weapon = bonuses.has_offhand_weapon;
     }
 
-    /// Weapon base ranges + attack times
-    /// (`SetBaseWeaponDamage`/`SetAttackTime`), then
-    /// `UpdateAttackPowerAndDamage` for both arms with
-    /// its `UpdateDamagePhysical` writes (offhand only
-    /// with the dual-wield passive 674 and an offhand
-    /// weapon).
+    /// Weapon base ranges + attack times, then attack-power/damage
+    /// for both arms (offhand only with the dual-wield passive 674
+    /// and an offhand weapon).
     fn apply_weapon_state(&mut self, bonuses: &EquippedBonuses) {
         self.unit.base_weapon_damage = bonuses.weapon_damage;
         {
-            // `SetAttackTime`: raw delay × attack-speed pct.
+            // Attack time: raw delay × attack-speed pct.
             let pct = self.unit.mod_attack_speed_pct;
             let v = self.unit.world.object.values_mut();
             v.set_f32(
@@ -1516,9 +1435,9 @@ impl Player {
         self.unit.base_attack_power = melee_ap;
         {
             let v = self.unit.world.object.values_mut();
-            #[allow(clippy::cast_possible_truncation)] // C++ truncates identically
+            #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
             v.set_i32(offsets::UNIT_FIELD_ATTACK_POWER, melee_ap as i32);
-            #[allow(clippy::cast_possible_truncation)] // C++ truncates identically
+            #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
             v.set_i32(offsets::UNIT_FIELD_RANGED_ATTACK_POWER, ranged_ap as i32);
         }
         let (min_d, max_d) = self.unit.calculate_min_max_damage(0);
@@ -1544,8 +1463,7 @@ impl Player {
         }
     }
 
-    /// Saved health/powers clamped to max
-    /// (`Player.cpp:14965-14972`), plus the visible
+    /// Saved health/powers clamped to max, plus the visible
     /// equipment projection.
     fn restore_health_powers(&mut self, load: &CharacterLoad) {
         let row = &load.row;
@@ -1559,9 +1477,8 @@ impl Player {
         self.project_visible_equipment(load);
     }
 
-    /// `SetRestBonus` (`Player.cpp:17940`): value rules
-    /// plus the rest-state byte side effect (>10 rested,
-    /// <=1 normal, unchanged in between).
+    /// Rest-bonus value rules plus the rest-state byte side effect
+    /// (>10 rested, <=1 normal, unchanged in between).
     pub fn apply_rest_bonus(&mut self, value: f32, max_level: u32) {
         let next_xp = self
             .unit
@@ -1583,8 +1500,7 @@ impl Player {
         );
     }
 
-    /// `GetXPRestBonus` (`Player.cpp:8380`): consume up
-    /// to `xp` rested points (the total gain caps at
+    /// Consumes up to `xp` rested points (the total gain caps at
     /// 200%).
     fn xp_rest_bonus(&mut self, xp: u32, max_level: u32) -> u32 {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -1594,21 +1510,8 @@ impl Player {
         rested
     }
 
-    /// `GiveXP` (`Player.cpp:3062`), returning what the
-    /// session must be told (`SendLogXPGain` amounts,
-    /// then one [`LevelUpInfo`] per level gained, in
-    /// fork send order); `None` when the fork returns
-    /// before `SendLogXPGain`. `is_kill` is the fork's
-    /// `victim != nullptr` (rest bonus applies to kill
-    /// XP only). Fork deltas: the personal XP rate is
-    /// its constructor default −1 (no loader sets it in
-    /// the Rust runtime either, so the multiply is the
-    /// same no-op), and trial restrictions are
-    /// session-side and unmodeled.
-    /// The `PLAYER_EXPLORED_ZONES_1 + flag/32` bit test
-    /// from `CheckAreaExploreAndOutdoor` (out-of-range
-    /// flags read as explored so callers skip them like
-    /// the fork's error return).
+    /// Explored-zone bit test (out-of-range flags read as explored
+    /// so callers skip them).
     #[must_use]
     pub fn has_explored_flag(&self, area_flag: u16) -> bool {
         let offset = u32::from(area_flag) / 32;
@@ -1624,9 +1527,7 @@ impl Player {
         word & (1u32 << (u32::from(area_flag) % 32)) != 0
     }
 
-    /// Sets the explored bit for `area_flag`
-    /// (`SetUInt32Value(PLAYER_EXPLORED_ZONES_1 +
-    /// offset, curr | val)`).
+    /// Sets the explored bit for `area_flag`.
     pub fn set_explored_flag(&mut self, area_flag: u16) {
         let offset = u32::from(area_flag) / 32;
         if offset >= EXPLORED_ZONES_SIZE {
@@ -1638,6 +1539,13 @@ impl Player {
         values.set_u32(index, word | (1u32 << (u32::from(area_flag) % 32)));
     }
 
+    /// Awards XP, returning what the session must be told
+    /// (log-gain amounts, then one [`LevelUpInfo`] per level
+    /// gained, in send order); `None` when awarding is suppressed.
+    /// `is_kill` marks kill XP (rest bonus applies to kill XP
+    /// only). The personal XP rate stays at its −1 default (the
+    /// multiply is a no-op), and trial restrictions are
+    /// session-side and unmodeled.
     pub fn give_xp(
         &mut self,
         mut xp: u32,
@@ -1682,8 +1590,8 @@ impl Player {
             )
         };
         let mut level_ups = Vec::new();
-        // A zero threshold means an empty xp table; the
-        // fork would spin, real data never does this.
+        // A zero threshold means an empty xp table; real data never
+        // does this.
         while next_lvl_xp > 0 && new_xp >= next_lvl_xp && level < max_level {
             new_xp -= next_lvl_xp;
             level_ups.push(self.give_level(level + 1, infos, items, skills));
@@ -1707,16 +1615,12 @@ impl Player {
         })
     }
 
-    /// `GiveLevel` (`Player.cpp:3115`) minus its
-    /// logging/GM-alert and battleground-queue sides
-    /// (BGs are out of this goal's scope) and the pet
-    /// level sync (no pet runtime yet; Slice 3). The
-    /// caller owns `PLAYER_XP`, as in the fork.
-    /// Talent points follow `InitTalentForLevel` /
-    /// `UpdateFreeTalentPoints` (Tier 4 step 4g):
-    /// free = `CalculateTalentsPoints` − used, floored
-    /// at 0. The over-used forced-reset arm needs map
-    /// spell removal; level-up can never trigger it.
+    /// Level-up minus logging/GM-alert and battleground-queue sides
+    /// (handled outside this crate) and the pet level sync (no pet
+    /// runtime yet). The caller owns `PLAYER_XP`. Talent points:
+    /// free = talent points for the level − used, floored at 0.
+    /// The over-used forced-reset arm needs map spell removal;
+    /// level-up can never trigger it.
     fn give_level(
         &mut self,
         level: u32,
@@ -1728,9 +1632,8 @@ impl Player {
         let class = u32::from(self.unit.class());
         let level_info = infos.level_info(race, class, level);
         let class_info = infos.class_level_info(class, level);
-        // Deltas against the create baseline, computed
-        // before it is re-based (fork sends the packet
-        // before applying the new level).
+        // Deltas against the create baseline, computed before it is
+        // re-based (the packet goes out before the new level applies).
         let create_stamina = self.unit.create_stats[STAT_STAMINA];
         let create_intellect = self.unit.create_stats[STAT_INTELLECT];
         #[allow(clippy::cast_possible_wrap)]
@@ -1797,12 +1700,11 @@ impl Player {
         }
     }
 
-    /// `UpdateSkillsForLevel` (`Player.cpp:5613`) over
-    /// the retained skill rows: level-range skills get
-    /// the new `level * 5` max (always-max race/class
-    /// skills also gain the value; `AlwaysMaxSkill`
-    /// config is at its false default), then the
-    /// fields are re-projected.
+    /// Skill-for-level update over the retained skill rows:
+    /// level-range skills get the new `level * 5` max (always-max
+    /// race/class skills also gain the value; the always-max
+    /// config is at its false default), then the fields are
+    /// re-projected.
     fn update_skills_for_level(&mut self, skills: Option<&SkillDbc>) {
         if let Some(dbc) = skills {
             let race = u32::from(self.unit.race());
@@ -1829,13 +1731,10 @@ impl Player {
         self.write_skill_fields(skills);
     }
 
-    /// Offline rest accrual (`LoadFromDB`,
-    /// `Player.cpp:15081-15085`): the stored bonus plus
-    /// `ComputeRest(logout elapsed, offline, was resting)`,
-    /// applied only when time actually passed.
+    /// Offline rest accrual: the stored bonus plus rest for the
+    /// logout elapsed, applied only when time actually passed.
     fn apply_offline_rest(&mut self, inputs: &MaterializeInputs<'_>) {
-        // Fork `time_t` difference; accrual only runs
-        // when time actually passed.
+        // Accrual only runs when time actually passed.
         if inputs.now_unix <= self.logout_time {
             return;
         }
@@ -1853,8 +1752,8 @@ impl Player {
         self.apply_rest_bonus(bonus, inputs.infos.max_player_level());
     }
 
-    /// `SetRestType` (`Player.cpp:21181`): flag + inn
-    /// bookkeeping. `now_ms` is the caller's map clock.
+    /// Rest-type flag + inn bookkeeping. `now_ms` is the caller's
+    /// map clock.
     pub fn set_rest_type(&mut self, rest_type: RestType, area_trigger_id: u32, now_ms: u64) {
         self.rest_type = rest_type;
         let v = self.unit.world.object.values_mut();
@@ -1869,22 +1768,17 @@ impl Player {
         }
     }
 
-    /// Load-time quest timer conversion
-    /// (`_LoadQuestStatus`, `Player.cpp:15864-15876`)
-    /// plus the post-inventory `AdjustQuestReqItemCount`
-    /// pass (`Player.cpp:15125-15131` + `13948`): the
-    /// fork recounts deliver-item objectives from live
-    /// inventory and marks those quests changed
-    /// unconditionally, so the next save rewrites them
-    /// (timer included). Quests with no template are
-    /// skipped exactly as the fork skips them.
+    /// Load-time quest timer conversion plus the post-inventory
+    /// item-recount pass: deliver-item objectives are recounted
+    /// from live inventory and those quests marked changed
+    /// unconditionally, so the next save rewrites them (timer
+    /// included). Quests with no template are skipped.
     fn convert_quest_timers(&mut self, inputs: &MaterializeInputs<'_>) {
         let Some(templates) = inputs.quest_templates else {
             return;
         };
         let now = inputs.now_unix;
-        // `GetItemCount(item, checkInBank=true)`: every
-        // character_inventory row (equipped, bags, bank).
+        // Item counts over every inventory row (equipped, bags, bank).
         let mut counts: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
         for inv in &self.deferred.inventory {
             *counts.entry(inv.item.item_id).or_default() += inv.item.count;
@@ -1898,7 +1792,7 @@ impl Player {
                 if row.timer <= now {
                     1
                 } else {
-                    // Fork truncates through `uint32(diff) * IN_MILLISECONDS`.
+                    // Truncates through u32 seconds × 1000 ms.
                     #[allow(clippy::cast_possible_truncation)]
                     {
                         ((row.timer - now) as u32).wrapping_mul(1000)
@@ -1919,9 +1813,8 @@ impl Player {
                 for idx in 0..4 {
                     let req_id = tmpl.req_item_ids[idx];
                     let mut req_count = tmpl.req_item_counts[idx];
-                    // Quest load zeroes the count when the
-                    // item prototype does not exist
-                    // (`ObjectMgr.cpp:5610`).
+                    // Quest load zeroes the count when the item
+                    // prototype does not exist.
                     if req_id != 0
                         && inputs
                             .item_prototypes
@@ -1943,8 +1836,7 @@ impl Player {
         self.rebuild_quest_log(templates);
     }
 
-    /// `GetQuestStatus` over the runtime rows
-    /// (`QUEST_STATUS_NONE` when absent).
+    /// Quest status over the runtime rows (NONE when absent).
     #[must_use]
     pub fn quest_status(&self, quest_id: u32) -> i32 {
         self.deferred
@@ -1962,8 +1854,8 @@ impl Player {
             .find(|r| r.quest == quest_id)
     }
 
-    /// Mutable row, inserting the fork default
-    /// (status NONE, zeroed counters) when absent.
+    /// Mutable row, inserting the default (status NONE, zeroed
+    /// counters) when absent.
     ///
     /// # Panics
     ///
@@ -1993,12 +1885,12 @@ impl Player {
         &mut self.deferred.quest_status[pos]
     }
 
-    /// `SetQuestStatus` (row created on first touch).
+    /// Sets quest status (row created on first touch).
     pub fn set_quest_status(&mut self, quest_id: u32, status: i32) {
         self.quest_row_or_insert(quest_id).status = status;
     }
 
-    /// `FindQuestSlot`: scan the log fields.
+    /// Scans the log fields for a quest's slot.
     #[must_use]
     pub fn find_quest_slot(&self, quest_id: u32) -> Option<u16> {
         let v = self.unit.world.object.values();
@@ -2007,7 +1899,7 @@ impl Player {
         })
     }
 
-    /// `SetQuestSlot` (id + zeroed count/state + timer).
+    /// Writes a quest log slot (id + zeroed count/state + timer).
     pub fn set_quest_slot(&mut self, slot: u16, quest_id: u32, timer: u32) {
         let base = offsets::PLAYER_QUEST_LOG_1_1 + slot * 3;
         let v = self.unit.world.object.values_mut();
@@ -2016,7 +1908,7 @@ impl Player {
         v.set_u32(base + 2, timer);
     }
 
-    /// `SetQuestSlotCounter`: 6-bit packed counter.
+    /// Writes a 6-bit packed objective counter.
     pub fn set_quest_slot_counter(&mut self, slot: u16, counter: u8, count: u8) {
         let field = offsets::PLAYER_QUEST_LOG_1_1 + slot * 3 + 1;
         let v = self.unit.world.object.values_mut();
@@ -2026,8 +1918,8 @@ impl Player {
         v.set_u32(field, val);
     }
 
-    /// `SetQuestSlotState` / `RemoveQuestSlotState`
-    /// (byte 3 of the count/state word).
+    /// Sets/clears a quest slot state flag (byte 3 of the count/state
+    /// word).
     pub fn set_quest_slot_state(&mut self, slot: u16, state: u8, on: bool) {
         let field = offsets::PLAYER_QUEST_LOG_1_1 + slot * 3 + 1;
         let v = self.unit.world.object.values_mut();
@@ -2040,10 +1932,9 @@ impl Player {
         v.set_u32(field, u32::from_le_bytes(bytes));
     }
 
-    /// `_LoadQuestStatus` log reconstruction: slots
-    /// for INCOMPLETE/COMPLETE/FAILED rows that are
-    /// unrewarded (or repeatable), counters and
-    /// state flags from the rows, tail cleared.
+    /// Quest-log reconstruction: slots for INCOMPLETE/COMPLETE/FAILED
+    /// rows that are unrewarded (or repeatable), counters and state
+    /// flags from the rows, tail cleared.
     pub fn rebuild_quest_log(&mut self, templates: &QuestTemplates) {
         let rows: Vec<QuestStatusRow> = self.deferred.quest_status.clone();
         let mut slot = 0u16;
@@ -2085,10 +1976,9 @@ impl Player {
         }
     }
 
-    /// Container guids of the bags in the four
-    /// inventory bag slots (fork `INVENTORY_SLOT_BAG`
-    /// 19..23). Row `bag` values are container item
-    /// guids; 0 marks a direct character slot.
+    /// Container guids of the bags in the four inventory bag slots
+    /// (slots 19..23). Row `bag` values are container item guids;
+    /// 0 marks a direct character slot.
     fn inventory_bag_guids(&self) -> Vec<u32> {
         self.deferred
             .inventory
@@ -2098,16 +1988,10 @@ impl Player {
             .collect()
     }
 
-    /// Inventory count of an item
-    /// (`GetItemCount(item, inBankAlso=false)` and
-    /// `HasItemCount` share the slot coverage:
-    /// equipment, backpack, and keyring direct rows
-    /// plus inventory-bag contents; bank rows and
-    /// bank-bag contents excluded. Session grants
-    /// and destroys keep `deferred.inventory` in
-    /// lockstep with their DB-row writes. The fork's
-    /// `IsInTrade` exclusion in `HasItemCount` has
-    /// no row flag here.)
+    /// Inventory count of an item (equipment, backpack, and keyring
+    /// direct rows plus inventory-bag contents; bank rows and
+    /// bank-bag contents excluded). Session grants and destroys keep
+    /// `deferred.inventory` in lockstep with their DB-row writes.
     #[must_use]
     pub fn quest_item_count(&self, item_id: u32) -> u32 {
         let bags = self.inventory_bag_guids();
@@ -2126,12 +2010,10 @@ impl Player {
             .sum()
     }
 
-    /// Stacks `DestroyItemCount` walks for an item,
-    /// in fork order (backpack direct rows, keyring
-    /// direct rows, then each inventory bag's
-    /// contents in slot order), as
-    /// (item guid, stack count) pairs. Equipped and
-    /// bank rows are skipped, as in the fork.
+    /// Destroy-candidate stacks for an item, in walk order (backpack
+    /// direct rows, keyring direct rows, then each inventory bag's
+    /// contents in slot order), as (item guid, stack count) pairs.
+    /// Equipped and bank rows are skipped.
     #[must_use]
     pub fn quest_destroy_candidates(&self, item_id: u32) -> Vec<(u32, u32)> {
         let direct = |range: std::ops::Range<u8>| -> Vec<(u32, u32)> {
@@ -2173,13 +2055,10 @@ impl Player {
         out
     }
 
-    /// `DestroyItemCount(item, count, update=true)`:
-    /// consume up to `count` across the candidate
-    /// stacks in fork walk order, mutating both the
-    /// live (`deferred`) and as-saved (`saved`) rows
-    /// in lockstep like the actor's quest destroy.
-    /// Returns the (item guid, new count) pairs the
-    /// caller persists (0 deletes the row).
+    /// Destroys up to `count` across the candidate stacks in walk
+    /// order, mutating both the live (`deferred`) and as-saved
+    /// (`saved`) rows in lockstep. Returns the (item guid, new
+    /// count) pairs the caller persists (0 deletes the row).
     pub fn destroy_item_count(&mut self, item_id: u32, mut count: u32) -> Vec<(u32, u32)> {
         let mut changes = Vec::new();
         for (item_guid, stack) in self.quest_destroy_candidates(item_id) {
@@ -2202,18 +2081,13 @@ impl Player {
         changes
     }
 
-    /// `ItemAddedQuestCheck`: for each incomplete
-    /// DELIVER quest in log-slot order whose item
-    /// objectives include `item_id`, increment the
-    /// first matching objective (capped at the
-    /// required count), then run the completion
-    /// transition. Callers invoke this after the
-    /// gained item is present in the live inventory
-    /// (fork `StoreNewItem` checks before storing,
-    /// but its counts are row increments, not an
-    /// inventory recount; `can_complete_quest` here
-    /// recounts from inventory, so post-store is the
-    /// equivalent point in this architecture).
+    /// For each incomplete DELIVER quest in log-slot order whose
+    /// item objectives include `item_id`, increments the first
+    /// matching objective (capped at the required count), then runs
+    /// the completion transition. Callers invoke this after the
+    /// gained item is present in the live inventory (counts here are
+    /// row increments while completion recounts from inventory, so
+    /// post-store is the equivalent point).
     pub fn item_added_quest_check(
         &mut self,
         item_id: u32,
@@ -2282,8 +2156,7 @@ impl Player {
         updates
     }
 
-    /// `AdjustQuestReqItemCount`: recount the item
-    /// objectives from inventory, capped at the
+    /// Recounts the item objectives from inventory, capped at the
     /// required counts, for DELIVER quests.
     pub fn adjust_quest_item_counts(&mut self, q: &QuestTemplate) {
         if !q.is_deliver() {
@@ -2307,11 +2180,9 @@ impl Player {
         }
     }
 
-    /// `CanCompleteQuest` (auto-complete verdict
-    /// included). Item objectives are recounted
-    /// first. The fork's timed-quest half-elapsed
-    /// branch and reputation-objective stacking are
-    /// read directly; live timer ticking is
+    /// Quest-completion verdict (auto-complete included). Item
+    /// objectives are recounted first. Timed-quest elapsed state and
+    /// reputation objectives read directly; live timer ticking is
     /// unmodeled, so an armed timer never blocks.
     pub fn can_complete_quest(&mut self, q: &QuestTemplate) -> bool {
         let Some(mut row) = self.quest_row(q.entry).cloned() else {
@@ -2363,9 +2234,9 @@ impl Player {
         true
     }
 
-    /// `CompleteQuest`: status → COMPLETE + log-slot
-    /// state flag. Returns true on transition (the
-    /// caller sends `SMSG_QUESTUPDATE_COMPLETE`).
+    /// Marks a quest COMPLETE plus the log-slot state flag. Returns
+    /// true on transition (the caller sends
+    /// `SMSG_QUESTUPDATE_COMPLETE`).
     pub fn complete_quest(&mut self, quest_id: u32) -> bool {
         let Some(row) = self.quest_row(quest_id) else {
             return false;
@@ -2380,21 +2251,19 @@ impl Player {
         true
     }
 
-    /// `_LoadInventory` visible half for bag-0 equipment:
-    /// inv-slot GUIDs + `SetVisibleItemSlot` words. Item
-    /// objects and stat bonuses are deferred; suffix factor
-    /// writes 0 (recomputed from loot tables in C++).
+    /// Visible half for bag-0 equipment: inv-slot GUIDs +
+    /// visible-item words. Item objects and stat bonuses are
+    /// deferred; suffix factor writes 0 (loot-table recompute lives
+    /// outside this crate).
     fn project_visible_equipment(&mut self, _load: &CharacterLoad) {
         self.refresh_visible_equipment();
     }
 
-    /// Full inv-slot + visible-item recompute from the
-    /// live rows (`SetInvSlot`/`SetVisibleItemSlot` on
-    /// every equip change, aggregate form): bag-0 rows
-    /// write their slot GUID (equipment, bags,
-    /// backpack, bank, keyring — fork slot range
-    /// 0..97), empty slots clear; equipment rows also
-    /// write the visible-item words.
+    /// Full inv-slot + visible-item recompute from the live rows
+    /// (aggregate form): bag-0 rows write their slot GUID
+    /// (equipment, bags, backpack, bank, keyring — slots 0..97),
+    /// empty slots clear; equipment rows also write the
+    /// visible-item words.
     pub fn refresh_visible_equipment(&mut self) {
         const PLAYER_SLOT_END: u8 = 97; // KEYRING_SLOT_END
         for slot in 0..PLAYER_SLOT_END {
@@ -2460,7 +2329,7 @@ impl Player {
 
 /// Enchantment ids from the `item_instance.enchantments`
 /// text: 7 slots × (id, duration, charges); missing words
-/// read 0 (`Item::LoadFromDB` tokenization).
+/// read 0.
 fn parse_enchant_ids(data: &str) -> [u32; MAX_INSPECTED_ENCHANTMENT_SLOT] {
     let words: Vec<&str> = data.split_whitespace().collect();
     let mut out = [0u32; MAX_INSPECTED_ENCHANTMENT_SLOT];

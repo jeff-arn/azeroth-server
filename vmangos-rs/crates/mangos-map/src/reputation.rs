@@ -1,20 +1,13 @@
-//! Reputation on creature kill: `Player::RewardReputation`
-//! (`Player.cpp:6454-6520`) with `CalculateReputationGain`
-//! (`Player.cpp:6346-6451`, KILL arm only), the
-//! `ReputationMgr::SetReputation` / `SetOneFactionReputation`
-//! state machine (`ReputationMgr.cpp:228-300`), and the
-//! solo/group recipient sets (`Player.cpp:19712-19737`,
-//! `Group.cpp:2238-2310`).
+//! Reputation on creature kill: the kill-only gain computation with
+//! aura bonuses and rate scaling, the faction standing state machine,
+//! and the solo/group recipient sets.
 //!
-//! Fork deltas, all named: quest/spell sources have no
-//! runtime (this is the kill-only function, no source
-//! enum); AV PvP-kill 729/730 awards are not creature
-//! kills and stay out; `SMSG_SET_FACTION_ATWAR` is never
-//! emitted here (its only fork senders are
-//! `Creature.cpp:3517` and `Player.cpp:22439`); the stored
-//! inactive bit keeps the pre-existing `0x04` projection
-//! (fork `0x20` mismatch is a recorded follow-up, not this
-//! slice).
+//! Recorded gaps, all named: quest/spell sources have no runtime (this is
+//! the kill-only path, no source enum); AV PvP-kill 729/730 awards are not
+//! creature kills and stay out; `SMSG_SET_FACTION_ATWAR` is never emitted
+//! here (its only senders live elsewhere); the stored inactive bit keeps
+//! the pre-existing `0x04` projection (the `0x20` mismatch is a recorded
+//! follow-up, not handled here).
 
 use mangos_entities::unit::Team;
 use mangos_guid::ObjectGuid;
@@ -29,25 +22,25 @@ use mangos_world_data::reputations::{
 
 use crate::map::{Map, MapEvent};
 
-/// `Reputation_Cap` (`ReputationMgr.h:72`).
+/// `Reputation_Cap`.
 pub const REPUTATION_CAP: i32 = 42999;
-/// `Reputation_Bottom` (`ReputationMgr.h:73`).
+/// `Reputation_Bottom`.
 pub const REPUTATION_BOTTOM: i32 = -42000;
-/// `PointsInRank` (`ReputationMgr.cpp:29`).
+/// `PointsInRank`.
 pub const POINTS_IN_RANK: [i32; MAX_REPUTATION_RANK as usize] =
     [36000, 3000, 3000, 3000, 6000, 12000, 21000, 1000];
 
-/// `WOW_PATCH_110` (`Progression.h.in:74`): pets stop
+/// `WOW_PATCH_110`: pets stop
 /// modifying reputation at this patch
-/// (`RewardReputation`, `Player.cpp:6461`).
+/// (`RewardReputation`, ).
 pub const WOW_PATCH_110: u32 = 8;
 
-/// `REP_HOSTILE` (`SharedDefines.h:118`).
+/// `REP_HOSTILE`.
 pub const REP_HOSTILE: u32 = 1;
-/// `REP_HATED` (`SharedDefines.h:117`).
+/// `REP_HATED`.
 pub const REP_HATED: u32 = 0;
 
-/// `ReputationToRank` (`ReputationMgr.cpp:31-41`).
+/// `ReputationToRank`.
 #[must_use]
 pub fn reputation_to_rank(standing: i32) -> u32 {
     let mut limit = REPUTATION_CAP + 1;
@@ -61,15 +54,15 @@ pub fn reputation_to_rank(standing: i32) -> u32 {
 }
 
 /// Faction ids fit `i32` misc values on the bench
-/// (mirrors the fork's `int32` comparison).
+/// (match the 's `int32` comparison).
 #[allow(clippy::cast_possible_wrap)]
 fn faction_as_misc(faction: u32) -> i32 {
     faction as i32
 }
 
-/// Fork `round_float` (`Util.h:129-141`) reduced to a
+/// `round_float` reduced to a
 /// deterministic rule: exact `.5` ties round up here,
-/// while the fork flips a coin on them.
+/// while the flips a coin on them.
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]
 pub fn round_reputation_gain(value: f32) -> i32 {
@@ -77,7 +70,7 @@ pub fn round_reputation_gain(value: f32) -> i32 {
 }
 
 /// The KILL arm of `CalculateReputationGain`
-/// (`Player.cpp:6346-6355`, `:6377-6382`, `:6420-6451`):
+/// 
 /// the quest-only `diffLvl` ladder never applies to
 /// kills, so `victim_level` only feeds the gray arm.
 /// `aura_bonus` is the signed `156` sum plus the exact
@@ -99,8 +92,8 @@ pub fn calculate_kill_reputation_gain(
     let aura = aura_bonus as f32;
     let mut percent = 100.0;
     percent += if repvalue > 0 { aura } else { -aura };
-    // The fork compares the configured rate exactly
-    // (`rate != 1.0f`, `Player.cpp:6420`).
+    // The compares the configured rate exactly
+    // (`rate != 1.0f`, ).
     #[allow(clippy::float_cmp)]
     if lowlevel_rate != 1.0 && victim_level <= crate::xp::gray_level(player_level) {
         percent *= lowlevel_rate;
@@ -119,7 +112,7 @@ pub fn calculate_kill_reputation_gain(
 }
 
 /// `SMSG_SET_FACTION_STANDING` (`SendState`,
-/// `ReputationMgr.cpp:129-157`): count followed by one
+/// ): count followed by one
 /// `(repListID, standing)` pair per changed faction, the
 /// changed (main) faction first.
 #[must_use]
@@ -137,7 +130,7 @@ pub fn build_set_faction_standing(changes: &[(u32, i32)]) -> WorldPacket {
 }
 
 /// `SMSG_SET_FACTION_VISIBLE` (`SendVisible`,
-/// `ReputationMgr.cpp:194-203`): the newly visible
+/// ): the newly visible
 /// `repListID` only.
 #[must_use]
 pub fn build_set_faction_visible(rep_list_id: u32) -> WorldPacket {
@@ -148,7 +141,7 @@ pub fn build_set_faction_visible(rep_list_id: u32) -> WorldPacket {
     packet
 }
 
-/// One faction's applied standing change, in fork
+/// One faction's applied standing change, in 
 /// `SendState` order (main faction first, spillover
 /// factions after in `repListID` order).
 pub struct ReputationChange {
@@ -166,10 +159,10 @@ impl Map {
     /// `GetTotalAuraModifier(SPELL_AURA_MOD_REPUTATION_GAIN)`
     /// plus the kill-only
     /// `GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_FACTION_REPUTATION_GAIN,
-    /// faction)` (`Player.cpp:6348-6354`): the 156 sum
+    /// faction)`: the 156 sum
     /// covers every aura of that type, while 190 matches
     /// by exact `misc_value` equality
-    /// (`Unit.cpp:3292-3302`), not the mask reader.
+    ///, not the mask reader.
     #[must_use]
     pub(crate) fn reputation_aura_bonus(&self, guid: ObjectGuid, faction: u32) -> i32 {
         let faction_misc = faction_as_misc(faction);
@@ -184,10 +177,10 @@ impl Map {
         bonus
     }
 
-    /// The reputation arm of `Unit::Kill` for creature
+    /// The reputation arm of `Kill` for creature
     /// victims: `RewardGroupAtKill` /
     /// `RewardSinglePlayerAtKill` call `RewardReputation`
-    /// only when loot is enabled (`Unit.cpp:996-1068`,
+    /// only when loot is enabled (,
     /// `allowLoot`), so disabled maps return before any
     /// recipient work. XP and quest credit keep their
     /// pre-existing (ungated) behavior.
@@ -199,7 +192,7 @@ impl Map {
         if self.stores.loot.disabled_maps.contains(&self.map_id) {
             return;
         }
-        // `RewardReputation` pet gate (`Player.cpp:6461`).
+        // `RewardReputation` pet gate.
         if self.is_pet(victim) && self.config.wow_patch >= WOW_PATCH_110 {
             return;
         }
@@ -207,7 +200,7 @@ impl Map {
             return;
         };
         // PvP victims (player-owned creatures) grant no
-        // reputation, mirroring the `reward_kill_xp` gate.
+        // reputation, match the `reward_kill_xp` gate.
         if self
             .summons
             .get(&victim)
@@ -258,8 +251,8 @@ impl Map {
             .filter(|g| g.is_player() && self.players.contains_key(g))
     }
 
-    /// Fork `RewardGroupAtKill` recipient set
-    /// (`Group.cpp:2295-2310`): every same-group
+    /// `RewardGroupAtKill` recipient set
+    /// every same-group
     /// same-map member in reward distance, alive or dead,
     /// at full rate, plus the tap player last when in
     /// distance. Nothing runs without at least one alive
@@ -297,7 +290,7 @@ impl Map {
             }
             recipients.push(*guid);
         }
-        // The tap player, last (`Group.cpp:2347-2352`).
+        // The tap player, last.
         let tap_in_distance = self
             .unit_position(tap)
             .is_some_and(|pos| self.at_group_reward_distance(pos, victim_pos, victim_info));
@@ -318,7 +311,7 @@ impl Map {
     }
 
     /// One recipient's `RewardReputation` body
-    /// (`Player.cpp:6454-6520`): both faction arms at the
+    /// both faction arms at the
     /// group rate `1.0f`, then each arm's team-award half.
     /// The team-award arm is a separate `if`, so it fires
     /// even when the main arm is cap-blocked.
@@ -427,10 +420,10 @@ impl Map {
     }
 
     /// `ModifyReputation` = `SetReputation` with
-    /// `incremental` (`ReputationMgr.h:104`): spillover
+    /// `incremental`: spillover
     /// first unless suppressed, then the faction itself,
     /// then one batched `SendState` plus inline
-    /// `SendVisible` packets (`ReputationMgr.cpp:228-260`).
+    /// `SendVisible` packets.
     fn modify_reputation(
         &mut self,
         player: ObjectGuid,
@@ -448,7 +441,7 @@ impl Map {
                 class_mask(record.player.unit.class()),
             )
         });
-        // Spillover arms (`ReputationMgr.cpp:230-247`),
+        // Spillover arms,
         // applied straight through `SetOneFactionReputation`
         // (no recursion), each newly-visible spillover
         // emitting its `SendVisible` inline.
@@ -493,7 +486,7 @@ impl Map {
         }
         // One `SendState`: the changed faction first,
         // then pending spillover factions in `repListID`
-        // order (the fork's `m_factions` map order).
+        // order (the 's `m_factions` map order).
         spill_changes.sort_unstable();
         spill_changes.retain(|(rep_list_id, _)| *rep_list_id != change.rep_list_id);
         let mut pairs = vec![(change.rep_list_id, change.standing)];
@@ -504,10 +497,10 @@ impl Map {
         });
     }
 
-    /// `SetOneFactionReputation` (`ReputationMgr.cpp:262-291`)
+    /// `SetOneFactionReputation` 
     /// over the deferred rows: clamp, visible-once, and
     /// the hostile at-war transition. Returns `None` for
-    /// factions with no client list id (the fork finds no
+    /// factions with no client list id (the finds no
     /// `FactionState` and reports nothing).
     fn set_one_faction_reputation(
         &mut self,
@@ -585,9 +578,9 @@ impl Map {
 }
 
 /// One aura effect's contribution to the kill percent
-/// (`Player.cpp:6348-6354`): every 156 aura applies,
+/// every 156 aura applies,
 /// while 190 applies only on exact `misc_value` equality
-/// with the rewarded faction (`Unit.cpp:3292-3302`),
+/// with the rewarded faction,
 /// unlike the mask reader.
 #[must_use]
 pub fn faction_bonus_matches(aura_type: u32, misc_value: i32, faction_misc: i32) -> bool {
@@ -597,7 +590,7 @@ pub fn faction_bonus_matches(aura_type: u32, misc_value: i32, faction_misc: i32)
 }
 
 /// The 1.9+ `reputation_max_cap` arm
-/// (`Player.cpp:6483`): the kill grants only while the
+/// the kill grants only while the
 /// current rank is at or below the cap.
 #[must_use]
 pub fn cap_passes(current_total: i32, max_cap: u32) -> bool {
@@ -605,8 +598,8 @@ pub fn cap_passes(current_total: i32, max_cap: u32) -> bool {
 }
 
 /// `RepSpilloverTemplate` application
-/// (`ReputationMgr.cpp:242`): `standing * rate`,
-/// truncated toward zero like the fork's float-to-int
+/// `standing * rate`,
+/// truncated toward zero like the 's float-to-int
 /// conversion.
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]
@@ -617,10 +610,10 @@ pub fn spillover_amount(standing_gain: i32, rate: f32) -> i32 {
 }
 
 /// Pure `SetOneFactionReputation` transition
-/// (`ReputationMgr.cpp:262-291`): incremental total
+/// incremental total
 /// clamped to `[Bottom, Cap]`, stored back minus base,
 /// visible-once unless forced-invisible/hidden, and the
-/// at-war transition on hostile totals (with the fork's
+/// at-war transition on hostile totals (with the 's
 /// `PEACE_FORCED` refusal keyed on the stored delta).
 #[must_use]
 pub fn apply_standing_change(current: (u32, i32), base: i32, amount: i32) -> (i32, u32, bool) {
@@ -631,7 +624,7 @@ pub fn apply_standing_change(current: (u32, i32), base: i32, amount: i32) -> (i3
         .clamp(REPUTATION_BOTTOM, REPUTATION_CAP);
     let new_stored = total - base;
     let mut newly_visible = false;
-    // `SetVisible` (`ReputationMgr.cpp:315-327`).
+    // `SetVisible`.
     if flags & (FACTION_FLAG_INVISIBLE_FORCED | FACTION_FLAG_HIDDEN) == 0
         && flags & FACTION_FLAG_VISIBLE == 0
     {
@@ -639,7 +632,7 @@ pub fn apply_standing_change(current: (u32, i32), base: i32, amount: i32) -> (i3
         newly_visible = true;
     }
     // `SetAtWar(&faction, true)` on hostile totals
-    // (`ReputationMgr.cpp:284-285`, `:345-359`).
+    //.
     if reputation_to_rank(total) <= REP_HOSTILE
         && flags & FACTION_FLAG_AT_WAR == 0
         && (flags & FACTION_FLAG_PEACE_FORCED == 0 || reputation_to_rank(new_stored) == REP_HATED)
@@ -698,7 +691,7 @@ mod tests {
     #[test]
     fn kill_gain_ignores_quest_level_ladder() {
         // A kill far below the player keeps 100%: the
-        // `diffLvl` ladder (`Player.cpp:6397-6418`) is
+        // `diffLvl` ladder is
         // quest-only and the kill arm leaves it at 0.
         assert_eq!(
             calculate_kill_reputation_gain(25, 6, 10, 0, 1.0, 1.0, None),

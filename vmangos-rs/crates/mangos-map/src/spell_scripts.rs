@@ -1,16 +1,15 @@
-//! Fork `SpellScript` / `AuraScript` host (`ScriptMgr.h:138-215`,
-//! Tier 3 Slice 2 step 4): dispatch by
+//! `SpellScript` / `AuraScript` host: dispatch by
 //! `spell_template.script_name` at the cast-pipeline seams the
-//! fork calls the virtuals from. Wired hooks are `AuraScript::OnProc`,
+//! script virtuals hook into. Wired hooks are `OnProc`,
 //! `OnCheckCast`, `OnInit` (per-cast roll into `script_effect_pick`),
 //! `OnEffectExecute` (per effect inside `apply_effects`, i.e.
-//! `DoAllEffectOnTarget`; `false` skips the effect, the `spell->damage`
+//! do-all-effect-on-target; `false` skips the effect, the spell-damage
 //! mutation rides the `script_damage` channel into the school and weapon
 //! damage arms), `OnHit`, `OnSuccessfulStart`, `OnCast`,
 //! `OnSuccessfulDispel`, `OnSuccessfulFinish`, `OnAfterHit`,
-//! `OnSetTargetMap`, `OnCheckTarget`, `AuraScript::OnBeforeApply` and
+//! `OnSetTargetMap`, `OnCheckTarget`, `OnBeforeApply` and
 //! `OnAfterApply` (holder-level in `add_aura_holder` / `remove_aura_at`,
-//! fork `ApplyModifier` order, remove path carrying the extracted
+//! apply-modifier order, remove path carrying the extracted
 //! holder's script state), `OnPeriodicDummy`, `OnPeriodicTrigger`,
 //! `OnPeriodicTickEnd`, `OnAuraInit`, `OnAuraValueCalculate`,
 //! `OnPeriodicCalculateAmount` and `OnSummon`. Arms whose hook has no dispatcher
@@ -36,17 +35,16 @@ mod target_map;
 
 impl Map {
     // ---- helpers (impl-Map style, after the arms) ----
-    /// `Unit::IsFriendlyTo` subset (no faction/reaction system:
+    /// Friendly-to subset (no faction/reaction system:
     /// the same player-vs-creature split the spell core uses in
     /// `is_hostile_pair`).
     pub(crate) fn script_is_friendly(a: ObjectGuid, b: ObjectGuid) -> bool {
         !Self::is_hostile_pair(a, b)
     }
 
-    /// `WorldObject::IsFacingTarget` (`Object.cpp:1849`):
-    /// under `NO_FACING_CHECKS_DISTANCE` (1.4 to center;
-    /// positions here are centers) always facing, else the
-    /// PI front arc.
+    /// Facing-target check: under `NO_FACING_CHECKS_DISTANCE`
+    /// (1.4 to center; positions here are centers) always
+    /// facing, else the PI front arc.
     pub(crate) fn is_facing_target(&self, owner: ObjectGuid, target: ObjectGuid) -> bool {
         let (Some(a), Some(b)) = (self.unit_position(owner), self.unit_position(target)) else {
             return false;
@@ -59,8 +57,8 @@ impl Map {
         self.has_in_arc(owner, target, std::f32::consts::PI)
     }
 
-    /// Unit target of a cast (`SpellTargets::getUnitTarget`)
-    /// for script hooks; non-unit cast targets have none.
+    /// Unit target of a cast for script hooks;
+    /// non-unit cast targets have none.
     pub(crate) fn script_unit_target(target: CastTarget) -> Option<ObjectGuid> {
         match target {
             CastTarget::Unit(guid) => Some(guid),
@@ -68,12 +66,10 @@ impl Map {
         }
     }
 
-    /// Shared Immolate-from-caster scan (`spell_warlock.cpp:65-74,87-96`):
-    /// victim holder with a `SPELL_AURA_PERIODIC_DAMAGE` effect whose spell
-    /// `IsFitToFamily<SPELLFAMILY_WARLOCK, CF_WARLOCK_IMMOLATE>()`
-    /// (`SPELLFAMILY_WARLOCK=5`, `DBCEnums.h:199`; `CF_WARLOCK_IMMOLATE` bit 2 =
-    /// mask `0x4`, `SpellClassMask.h:97`) and whose caster is `caster`.
-    /// Returns the holder's spell id (the `RemoveAurasByCasterSpell` key).
+    /// Shared Immolate-from-caster scan: victim holder with a
+    /// periodic-damage effect whose spell is warlock family (id 5,
+    /// immolate flag 0x4) and whose caster is `caster`.
+    /// Returns the holder's spell id (the remove-by-caster-spell key).
     fn warlock_conflagrate_immolate_id(
         &self,
         caster: ObjectGuid,
@@ -101,7 +97,7 @@ impl Map {
     }
 
     /// Holder scan backing the Dire Bear Form check above
-    /// (fork `Unit::HasAura(9634)`; `unit_base` per `motion.rs:591`).
+    /// (has-aura-spell scan over `unit_base`).
     fn unit_has_aura_spell(&self, guid: ObjectGuid, spell_id: u32) -> bool {
         self.unit_base(guid)
             .is_some_and(|u| u.auras.iter().any(|h| h.spell_id == spell_id))

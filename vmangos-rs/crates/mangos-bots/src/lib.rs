@@ -1,10 +1,10 @@
 //! Bot islands that need no Host API (architecture document
-//! §12): formation math (`BotFormation`), the combat-event ring
-//! buffer and pattern learning (`BotCombatEventBuffer`), and the
+//! §12): formation math ([`formation`]), the combat-event ring
+//! buffer and pattern learning ([`CombatEventBuffer`]), and the
 //! premade talent tables. The behaviour runner, chat/services,
-//! director, and guild/AH systems land here in Phase 4 behind the
-//! Bot Host API; nothing in this phase's modules touches the
-//! world except through the small query traits.
+//! director, and guild/AH systems sit behind the Bot Host API;
+//! nothing in these modules touches the world except through the
+//! small query traits.
 
 pub mod ah_bot;
 pub mod behavior;
@@ -61,7 +61,7 @@ impl From<BotRole> for Role {
     }
 }
 
-/// `CombatBotRoles` (`SharedDefines.h:104`).
+/// Bot combat roles.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 #[repr(u8)]
 pub enum Role {
@@ -73,8 +73,7 @@ pub enum Role {
     Healer = 4,
 }
 
-/// Playable classes (`SharedDefines.h` `Classes` values used by
-/// the talent tables).
+/// Playable classes (class ids used by the talent tables).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[repr(u8)]
 pub enum Class {
@@ -90,7 +89,7 @@ pub enum Class {
 }
 
 impl Class {
-    /// `me->GetClass()` value.
+    /// The 1.12 class id.
     #[must_use]
     pub const fn id(self) -> u8 {
         self as u8

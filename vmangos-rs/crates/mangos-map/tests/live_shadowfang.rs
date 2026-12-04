@@ -1,6 +1,5 @@
-//! Live Deadmines vertical-slice evidence (Slice 7
-//! hand-port) on the dev bench: a real instance map
-//! (36, instance 1) walked through the ported chains —
+//! Live Deadmines vertical-slice evidence on the dev bench: a real
+//! instance map (36, instance 1) walked through the chains —
 //! hidden patrols, Rhahk'Zor → door 1 + patrol
 //! activation, gunpowder temp-summon walk, Shredder →
 //! Eject Sneed (spell summon) → door 2, Gilnid →
@@ -604,7 +603,7 @@ fn bench_shadowfang_slice() {
         .into_iter()
         .collect();
     // 7057 is a hostile debuff: a creature casts
-    // it on the player (fork SFK ghosts). Stand
+    // it on the player (SFK ghosts). Stand
     // next to the nearest live creature first.
     let player_pos = map
         .player(player_guid)

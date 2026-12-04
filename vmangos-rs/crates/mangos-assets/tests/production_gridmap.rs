@@ -2,7 +2,7 @@
 //! `MANGOS_MAPS_DIR` (dev bench: `~/azeroth-dev-fixtures/datadir/maps`).
 //! Goldens come from the independent Python oracle
 //! `vmangos-rs/scripts/gridmap_oracle_gen.py`, which reimplements the
-//! C++ sampling arithmetic with per-operation f32 rounding — digest
+//! sampling arithmetic with per-operation f32 rounding — digest
 //! equality here means bit-identical heights/areas/liquid levels
 //! across the probe lattice of every production tile.
 

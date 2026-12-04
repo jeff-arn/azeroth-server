@@ -1,17 +1,16 @@
-//! Group packet handlers (`GroupHandler.cpp`; S-57B).
-//! Behavior-neutral S-57B move from `world_actor.rs`: `impl World`
-//! blocks, same owner; dispatch order unchanged.
+//! Group packet handlers: `impl World` blocks, same owner;
+//! dispatch order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// Group opcodes (`GroupHandler.cpp`). The session
-    /// must have a player in world; the opcode table's
-    /// logged-in status gate has already run. Deviations:
-    /// `IsGameMaster()` reads as account security above
-    /// player (no GM-mode flag yet), and the guild-bot
-    /// presence-conversion invite hook lands in Slice E.
+    /// Group packets. The session must have a player in world;
+    /// the opcode table's logged-in status gate has already run.
+    /// Deviations: `IsGameMaster()` reads as account security
+    /// above player (no GM-mode flag yet), and the guild-bot
+    /// presence-conversion invite hook lands with presence
+    /// conversion.
     pub(super) fn on_group_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some(actor_low) = self.actor_low(id) else {
             return;
@@ -49,7 +48,7 @@ impl World {
         }
     }
 
-    /// `HandleGroupInviteOpcode`.
+    /// Group-invite handler.
     fn on_group_invite(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let membername = reader.read_cstring();
@@ -175,7 +174,7 @@ impl World {
         self.bot_follow_master(target_low, actor_low);
     }
 
-    /// `HandleGroupAcceptOpcode`.
+    /// Group-accept handler.
     pub(super) fn on_group_accept(&mut self, id: SessionId, actor_low: u32) {
         let Some(key) = self.player_group_invite.get(&actor_low).copied() else {
             return;
@@ -237,7 +236,7 @@ impl World {
         }
     }
 
-    /// `HandleGroupDeclineOpcode`.
+    /// Group-decline handler.
     fn on_group_decline(&mut self, actor_low: u32) {
         let Some(key) = self.player_group_invite.get(&actor_low).copied() else {
             return;
@@ -254,7 +253,7 @@ impl World {
         }
     }
 
-    /// `HandleGroupUninviteGuidOpcode`.
+    /// Group-uninvite-guid handler.
     fn on_group_uninvite_guid(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(raw) = reader.read_u64_le() else {
@@ -286,7 +285,7 @@ impl World {
         }
     }
 
-    /// `HandleGroupUninviteOpcode`.
+    /// Group-uninvite handler.
     fn on_group_uninvite(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let membername = reader.read_cstring();
@@ -340,7 +339,7 @@ impl World {
         );
     }
 
-    /// `HandleGroupSetLeaderOpcode` (1.12 guid form).
+    /// Group set-leader handler (1.12 guid form).
     fn on_group_set_leader(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(raw) = reader.read_u64_le() else {
@@ -369,7 +368,7 @@ impl World {
         }
     }
 
-    /// `HandleGroupDisbandOpcode` (leave party).
+    /// Group-disband handler (leave party).
     fn on_group_disband(&mut self, id: SessionId, actor_low: u32) {
         let Some(key) = self.player_group.get(&actor_low).copied() else {
             return;
@@ -381,7 +380,7 @@ impl World {
         self.remove_from_group(key, actor_low, remove_method::LEAVE);
     }
 
-    /// `HandleLootMethodOpcode`.
+    /// Loot-method handler.
     fn on_loot_method(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let parsed = (|| -> Result<(u32, u64, u32), mangos_protocol::buffer::ReadError> {
@@ -415,8 +414,8 @@ impl World {
             let fx = group.set_loot(method as u8, looter_raw, threshold as u8, &view);
             self.apply_group_fx(fx);
         }
-        // Loot settings are mirrored into the map
-        // players for loot view computations.
+        // Loot settings are stored on the map players for
+        // loot view computations.
         let members: Vec<u32> = self
             .player_group
             .iter()
@@ -428,9 +427,8 @@ impl World {
         }
     }
 
-    /// `HandleLootRoll`: parses and validates; no rolls
-    /// exist until group loot lands, so the vote count is
-    /// the C++ no-roll no-op.
+    /// Loot-roll handler: parses and validates; no rolls exist
+    /// until group loot lands, so the vote counts as a no-op.
     fn on_loot_roll(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let parsed = (|| -> Result<u8, mangos_protocol::buffer::ReadError> {
@@ -445,7 +443,7 @@ impl World {
         let _valid = roll_type < 3 && self.player_group.contains_key(&actor_low);
     }
 
-    /// `HandleGroupRaidConvertOpcode`.
+    /// Group raid-convert handler.
     fn on_group_raid_convert(&mut self, id: SessionId, actor_low: u32) {
         let Some(key) = self.player_group.get(&actor_low).copied() else {
             return;
@@ -480,7 +478,7 @@ impl World {
         }
     }
 
-    /// `HandleGroupChangeSubGroupOpcode`.
+    /// Group change-subgroup handler.
     fn on_group_change_sub_group(&mut self, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let name = reader.read_cstring();
@@ -516,7 +514,7 @@ impl World {
         }
     }
 
-    /// `HandleGroupSwapSubGroupOpcode`.
+    /// Group swap-subgroup handler.
     fn on_group_swap_sub_group(&mut self, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let name = reader.read_cstring();
@@ -550,7 +548,7 @@ impl World {
         }
     }
 
-    /// `HandleGroupAssistantLeaderOpcode` (1.12 guid form).
+    /// Group assistant-leader handler (1.12 guid form).
     fn on_group_assistant(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let parsed = (|| -> Result<(u64, u8), mangos_protocol::buffer::ReadError> {
@@ -579,7 +577,7 @@ impl World {
         }
     }
 
-    /// `HandleRaidTargetUpdateOpcode`.
+    /// Raid-target-update handler.
     fn on_raid_target_update(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(icon) = reader.read_u8() else {
@@ -613,10 +611,9 @@ impl World {
         }
     }
 
-    /// `HandleRaidReadyCheckOpcode`: empty body is the
-    /// leader/assistant request broadcast; a state byte is
-    /// a member answer relayed to the leader. The fork's
-    /// `OfflineReadyCheck` is commented out (no-op).
+    /// Raid-ready-check handler: empty body is the leader/assistant
+    /// request broadcast; a state byte is a member answer relayed to the
+    /// leader. The offline ready check is a no-op.
     fn on_raid_ready_check(&mut self, actor_low: u32, packet: &WorldPacket) {
         let Some(key) = self.player_group.get(&actor_low).copied() else {
             return;
@@ -653,7 +650,7 @@ impl World {
         }
     }
 
-    /// `HandleMinimapPingOpcode`.
+    /// Minimap-ping handler.
     fn on_minimap_ping(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let parsed = (|| -> Result<(f32, f32), mangos_protocol::buffer::ReadError> {
@@ -681,8 +678,7 @@ impl World {
         }
     }
 
-    /// `HandleRandomRollOpcode` (patch-1.7 group
-    /// broadcast arm).
+    /// Random-roll handler (group broadcast arm).
     fn on_random_roll(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let parsed = (|| -> Result<(u32, u32), mangos_protocol::buffer::ReadError> {
@@ -720,12 +716,10 @@ impl World {
         }
     }
 
-    /// `HandleRequestPartyMemberStatsOpcode` with
-    /// `BuildPartyMemberStatsPacket(GROUP_UPDATE_FULL)`.
-    /// Pet fields are zero: the Rust player has no pet
-    /// aggregate yet (C++ writes the same zeros when
-    /// `GetPet()` is null).
-    #[allow(clippy::too_many_lines)] // one packet builder, mirrors BuildPartyMemberStatsPacket
+    /// Party-member-stats request handler (full update). Pet fields are
+    /// zero: the player has no pet aggregate yet (the same zeros are
+    /// written when there is no pet).
+    #[allow(clippy::too_many_lines)] // one packet builder
     fn on_request_party_member_stats(
         &mut self,
         id: SessionId,

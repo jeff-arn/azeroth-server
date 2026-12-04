@@ -1,30 +1,25 @@
-//! Login-DB access from the world server's side: the
-//! `CMSG_AUTH_SESSION` account query (`WorldSocket.cpp:263-282`),
-//! the `last_ip` write (`:384`), and the `ip_banned` check behind
-//! `sAccountMgr.IsIPBanned` (same predicate the Rust realmd uses,
-//! `AuthSocket.cpp:286`). mangosd owns its own connections to the
-//! login DB, separate from realmd's (architecture section 3.1:
-//! the contract is the shared schema, not shared connections).
+//! Login-DB access from the world server's side: the auth-session
+//! account query (`CMSG_AUTH_SESSION`), the `last_ip` write, and
+//! the IP-ban check (same predicate realmd uses). mangosd owns
+//! its own connections to the login DB, separate from realmd's:
+//! the contract is the shared schema, not shared connections.
 
 use mysql::prelude::Queryable;
 
 use crate::DbError;
 use crate::actor::DbActor;
 
-/// One row of the world-auth account query. Field order mirrors
-/// the C++ `SELECT` (indices 0-13 there; `v`/`s` are selected by
-/// C++ but never read on this path, so they are omitted here).
-/// Nullable text collapses to `""` like `Field::GetCppString`;
-/// `security` is `None` when the `account_access` join missed
-/// (C++ null → `SEC_PLAYER`, `WorldSocket.cpp:311`).
+/// One row of the world-auth account query (`v`/`s` are selected
+/// but never read on this path, so they are omitted here).
+/// Nullable text collapses to `""`; `security` is `None` when the
+/// `account_access` join missed (null → `SEC_PLAYER`).
 #[derive(Clone, Debug)]
 pub struct WorldAuthAccount {
     pub id: u32,
     pub security: Option<u32>,
     pub sessionkey_hex: String,
     pub last_ip: String,
-    /// `mutetime` is a signed bigint; C++ reads it with
-    /// `GetUInt64`, wrapping — same cast here.
+    /// `mutetime` is a signed bigint read with a wrapping cast.
     pub mutetime: u64,
     pub locale: u8,
     pub os: String,
@@ -33,8 +28,7 @@ pub struct WorldAuthAccount {
     pub email: String,
     pub email_verif: bool,
     /// `ab.unbandate > UNIX_TIMESTAMP() OR ab.unbandate =
-    /// ab.bandate`; NULL (no ban row) reads false like
-    /// `Field::GetBool` on NULL.
+    /// ab.bandate`; NULL (no ban row) reads false.
     pub banned: bool,
 }
 
@@ -75,11 +69,10 @@ impl WorldAuthDb {
         &self.actor
     }
 
-    /// The `_HandleAuthSession` account query with prepared binds
-    /// (C++ interpolates an escaped string; binds are the
-    /// established Rust replacement). `DATEDIFF(NOW(), last_login)
-    /// < 1` means an account that has not logged in through realmd
-    /// today does not exist as far as world auth is concerned.
+    /// The auth-session account query with prepared binds.
+    /// `DATEDIFF(NOW(), last_login) < 1` means an account that has
+    /// not logged in through realmd today does not exist as far as
+    /// world auth is concerned.
     ///
     /// # Errors
     ///
@@ -120,10 +113,9 @@ impl WorldAuthDb {
     }
 }
 
-/// One RA login row: the `s`/`v` SRP columns plus the
-/// effective security (`AccountMgr::GetSecurity` takes the max
-/// `gmlevel` across the realm and global (`-1`) rows, defaulting
-/// to `SEC_PLAYER` when the join misses).
+/// One RA login row: the `s`/`v` SRP columns plus the effective
+/// security (max `gmlevel` across the realm and global (`-1`)
+/// rows, defaulting to `SEC_PLAYER` when the join misses).
 #[derive(Clone, Debug)]
 pub struct RaAccountRow {
     pub id: u32,
@@ -132,11 +124,9 @@ pub struct RaAccountRow {
     pub verifier_hex: String,
 }
 
-/// RA credential lookup (`RASocket::HandleInput_GotUsername`:
-/// `GetId` then `CheckPassword` then `GetSecurity`). Returns
-/// `None` when no `account` row matches; a driver failure is a
-/// `DbError` (the caller degrades it to a reject, like the
-/// fork's null-`QueryResult` path).
+/// RA credential lookup by username. Returns `None` when no
+/// `account` row matches; a driver failure is a `DbError` (the
+/// caller degrades it to a reject).
 ///
 /// # Errors
 ///
@@ -203,8 +193,7 @@ impl WorldAuthDb {
         })
     }
 
-    /// `UPDATE account SET last_ip = ? WHERE username = ?`
-    /// (`WorldSocket.cpp:384`; C++ binds address first).
+    /// `UPDATE account SET last_ip = ? WHERE username = ?`.
     ///
     /// # Errors
     ///
@@ -220,7 +209,7 @@ impl WorldAuthDb {
     }
 
     /// `UPDATE realmlist SET population = ? WHERE id = ?`
-    /// (`World::AddSession_`, `World.cpp:332`).
+    /// (realm population publish on session add).
     ///
     /// # Errors
     ///
@@ -235,9 +224,8 @@ impl WorldAuthDb {
         })
     }
 
-    /// Realm online publish (`Master.cpp:207`): clear the
-    /// OFFLINE realmflag (0x02), zero population, write the
-    /// accepted-builds string.
+    /// Realm online publish: clear the OFFLINE realmflag (0x02),
+    /// zero population, write the accepted-builds string.
     ///
     /// # Errors
     ///
@@ -252,7 +240,7 @@ impl WorldAuthDb {
         })
     }
 
-    /// Realm offline publish at shutdown (`Master.cpp:317`).
+    /// Realm offline publish at shutdown.
     ///
     /// # Errors
     ///
@@ -267,7 +255,7 @@ impl WorldAuthDb {
         })
     }
 
-    /// The boot `uptime` row (`World.cpp:1756`).
+    /// The boot `uptime` row.
     ///
     /// # Errors
     ///
@@ -288,7 +276,7 @@ impl WorldAuthDb {
         })
     }
 
-    /// The periodic `uptime` refresh (`World.cpp:2024`).
+    /// The periodic `uptime` refresh.
     ///
     /// # Errors
     ///

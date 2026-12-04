@@ -1,8 +1,5 @@
-//! Formation-point follow (Slice D exemplar,
-//! expressed over the formation fields of the
-//! situation snapshot like the fork's formation
-//! pre-step; `BehaviorPosition` supersedes it in
-//! the ported sets).
+//! Formation-point follow over the formation fields of the situation
+//! snapshot.
 
 use crate::behavior::BotBehavior;
 use crate::context::SituationContext;

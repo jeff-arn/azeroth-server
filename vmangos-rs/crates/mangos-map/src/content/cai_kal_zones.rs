@@ -1,40 +1,20 @@
 //! Kalimdor zone scripts + world custom NPCs (zone/world lane).
 //!
 //! Lane `cai_kal_zones`: per-script consts + state (31 `*Ai` zone structs
-//! plus the `TrainingDummy` / `SummonDebug` custom NPCs, which ride here per
-//! the Option-B boundary ruling) and the `Map` bodies. Shared content-script
-//! dispatch (`CreatureScriptAi` variants, `for_script` arms,
-//! `creature_script_*` arms) stays in the parent `content` module and routes
-//! here.
+//! plus the `TrainingDummy` / `SummonDebug` custom NPCs, which live here)
+//! and the `Map` bodies. Shared content-script dispatch
+//! (`CreatureScriptAi` variants, `for_script` arms, `creature_script_*`
+//! arms) stays in the parent `content` module and routes here.
 //!
-//! Fork: `vmangos/src/scripts/kalimdor/` (zone files per the moved census
-//! below) + `custom_creatures.cpp` (training dummy / summon debug).
+//! Covers the Kalimdor zones (census below) plus the training-dummy and
+//! summon-debug custom NPCs.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 // ===== lane cai_kal_zones (consts + state) =====
-// Kalimdor-zone CreatureAI transcription (mechanical, VMaNGOS -> vmangos-rs).
-// Sources (fork `vmangos/src/scripts/kalimdor/`):
-// - `ashenvale/ashenvale.cpp` (whole file)
-// - `azshara/azshara.cpp` (whole file)
-// - `darkshore/darkshore.cpp` (whole file)
-// - `desolace/desolace.cpp` (whole file)
-// - `durotar/durotar.cpp` (whole file)
-// - `dustwallow_marsh/dustwallow_marsh.cpp` (whole file)
-// - `felwood/felwood.cpp` (whole file)
-// - `moonglade/boss_omen.cpp` + `moonglade/boss_omen.h`
-// - `moonglade/moonglade.cpp` (`boss_eranikus` only)
-// - `mulgore/mulgore.cpp` (whole file)
-// - `silithus/silithus.cpp` (whole file)
-// - `stonetalon_mountains/stonetalon_mountains.cpp` (whole file)
-// - `tanaris/tanaris.cpp` (whole file)
-// - `teldrassil/teldrassil.cpp` (whole file)
-// - `the_barrens/the_barrens.cpp` (whole file)
-// - `thousand_needles/thousand_needles.cpp` (whole file)
-// - `ungoro_crater/ungoro_crater.cpp` (whole file)
-// - `winterspring/winterspring.cpp` (whole file)
-// Shapes mirror `boss_herod` / `mob_scarlet_trainee` in content.rs:
+// Kalimdor-zone creature AI bodies, one per script.
+// Shapes follow `boss_herod` / `mob_scarlet_trainee` in content.rs:
 // per-script state struct + `new`, `impl Map` hook methods named
 // `<snake>_<hook>`, `script_combat_drive` head, `do_cast_spell_if_can`
 // casts, `do_script_text(id, speaker, Option<target>, -1)`.
@@ -122,15 +102,15 @@ use super::*;
 //   receive_emote(N)/update.
 // - npc_grenka_bloodscreech -> GrenkaBloodscreech, GrenkaBloodscreechAi,
 //   reset/just_summoned/summoned_creature_just_died/update.
-// (N) = transcribed, needs new dispatcher (see unresolved).
+// (N) = implemented, needs new dispatcher (see unresolved).
 // Dropped consts/fields (unused = clippy error at integration) are listed
 // in unresolved NOTE-DROPPED.
 
-// ---- `npc_enraged_foulweald` (`ashenvale.cpp` enum, cpp 36-45) ----
+// ---- `npc_enraged_foulweald` (enum) ----
 // QUEST_FREEDOM_TO_RUUL (6482), NPC_T_* (3921/3922/3926), SAY_RUUL_END
 // (8265), FACTION_ESCORTEE (33): escort-quest glue only; dropped.
 const FOULWEALD_SPELL_CORRUPTED_STRENGTH: u32 = 20_514;
-// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h`); same kind value
+// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` ; same kind value
 // as `RFD_TEMPSUMMON_DEAD_DESPAWN`.
 const FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
 const FOULWEALD_SAY_ATTACK_BANNER: i32 = 8398;
@@ -141,16 +121,16 @@ const FOULWEALD_GO_KARANG_BANNER: u32 = 178_205;
 const FOULWEALD_GO_MOUND: u32 = 178_206;
 // GO_KARANG_S_LIGHT (178207): GO-AI glue only; dropped.
 
-// ---- `mob_maws` (`azshara.cpp` enum, cpp 33-42) ----
+// ---- `mob_maws` (enum) ----
 const MAWS_SPELL_DARK_WATER: u32 = 25_743;
 const MAWS_SPELL_FRENZY: u32 = 19_812;
 const MAWS_SPELL_RAMPAGE: u32 = 25_744;
 const MAWS_GO_BAY_OF_STORMS: u32 = 180_670;
 // EMOTE_THE_BEAST_RETURNS (11160): world broadcast, no helper; dropped
 // (see unresolved).
-/// `FACTION_MONSTER` (14) for the reset walk-mode read (S-41F).
+/// `FACTION_MONSTER`: for the reset walk-mode read.
 const MAWS_FACTION_MONSTER: u32 = 14;
-// `ronde` out-of-combat waypoints (`azshara.cpp:49-57`).
+// `ronde` out-of-combat waypoints.
 const MAWS_RONDE: [(f32, f32, f32); 15] = [
     (3_525.413_3, -6_673.905_3, -20.0),
     (3_561.725, -6_647.203_6, -7.5),
@@ -169,7 +149,7 @@ const MAWS_RONDE: [(f32, f32, f32); 15] = [
     (3_525.413_3, -6_673.905_3, -20.0),
 ];
 
-// ---- `LazyPeons` (`durotar.cpp` enums, cpp 29-49) ----
+// ---- `LazyPeons` (enums) ----
 // QUEST_LAZY_PEONS (5441), GO_LUMBERPILE (175784): quest/GO ids read via
 // helpers below; GO id kept.
 const LAZY_PEON_SPELL_BUFF_SLEEP: u32 = 17_743;
@@ -177,9 +157,9 @@ const LAZY_PEON_SPELL_AWAKEN_PEON: u32 = 19_938;
 const LAZY_PEON_SAY_SPELL_HIT: i32 = 5774;
 const LAZY_PEON_ENTRY: u32 = 10_556;
 const LAZY_PEON_GO_LUMBERPILE: u32 = 175_784;
-// EMOTE_WORKING (234 = EMOTE_STATE_WORK_CHOPWOOD, SharedDefines.h:535):
+// EMOTE_WORKING (234 = EMOTE_STATE_WORK_CHOPWOOD):
 // emote-state write has no helper; dropped (see unresolved).
-// States (`durotar.cpp:41-49`).
+// States.
 const LAZY_PEON_STATE_SLEEPING: u8 = 0;
 // STATE_START_MOVING_TO_LUMBERPILE (1) / STATE_MOVING_TO_LUMBERPILE (2):
 // matched by position below; named consts unused by the port, dropped.
@@ -187,30 +167,30 @@ const LAZY_PEON_STATE_WORKING: u8 = 3;
 const LAZY_PEON_STATE_MOVING_BACK: u8 = 4;
 const LAZY_PEON_STATE_WAKEUP: u8 = 5;
 
-// ---- `npc_piznik` (`stonetalon_mountains.cpp`, cpp 33-47) ----
+// ---- `npc_piznik` ----
 const PIZNIK_NPC_AMBUSHER_A: u32 = 3998;
 const PIZNIK_NPC_AMBUSHER_B: u32 = 4001;
 const PIZNIK_NPC_AMBUSHER_C: u32 = 4003;
-/// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN` (`ObjectDefines.h:62`).
+/// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN`.
 const PIZNIK_TEMPSUMMON_TIMED_OR_CORPSE: u32 = 2;
-/// `MOVE_PATHFINDING` (`MotionMaster.h:71`); same bit as
+/// `MOVE_PATHFINDING` ; same bit as
 /// `RFD_MOVE_PATHFINDING`, restated per-script.
 const PIZNIK_MOVE_PATHFINDING: u32 = 0x001;
 /// `UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_PVP`
-/// (`UnitDefines.h:550,553`) for the event flag flips (S-41F).
+/// for the event flag flips.
 const PIZNIK_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
 const PIZNIK_UNIT_FLAG_PVP: u32 = 0x0000_1000;
-/// `FACTION_ESCORT_N_FRIEND_ACTIVE` (`ScriptMgr.h:103`) for the
-/// sticky start-event faction (S-41F).
+/// `FACTION_ESCORT_N_FRIEND_ACTIVE` for the
+/// sticky start-event faction.
 const PIZNIK_FACTION_ESCORT_FRIEND_ACTIVE: u32 = 495;
-// Event phases (`stonetalon_mountains.cpp:34-39`).
+// Event phases.
 const PIZNIK_PHASE_INIT: u8 = 0;
 const PIZNIK_PHASE_SECOND_WAVE: u8 = 1;
 const PIZNIK_PHASE_THIRD_WAVE: u8 = 2;
 const PIZNIK_PHASE_END: u8 = 3;
 
-// ---- `npc_murkdeep` (`darkshore.cpp` enum, cpp 919-934) ----
-// NPC_MURLOC_COATRUNNER (2202), NPC_MURLOC_WARRIOR (2205),
+// ---- `npc_murkdeep` (enum) ----
+// NPC_MURLOC_COATRUNNER (2202), NPC_MURLOC_WARRIOR,
 // NPC_MURLOC_HUNTER (2206), NPC_MURKDEEP (10323): summon entries, read.
 const MURKDEEP_NPC_COATRUNNER: u32 = 2202;
 const MURKDEEP_NPC_WARRIOR: u32 = 2205;
@@ -222,51 +202,51 @@ const MURKDEEP_GO_BONFIRE: u32 = 61_927;
 // glue only; dropped.
 const MURKDEEP_SPELL_SUNDER_ARMOR: u32 = 11_971;
 const MURKDEEP_SPELL_NET: u32 = 6533;
-// `UNIT_FLAG_IMMUNE_TO_NPC/PLAYER` (`UnitDefines.h:549-550`).
+// `UNIT_FLAG_IMMUNE_TO_NPC/PLAYER`.
 const MURKDEEP_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
 const MURKDEEP_UNIT_FLAG_IMMUNE_TO_PLAYER: u32 = 0x0000_0100;
 // `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` kind 1 reuses
-// `FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD`; summon-coords table (cpp 936).
+// `FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD`; summon-coords table.
 const MURKDEEP_SUMMON_POINTS: [(f32, f32, f32); 3] = [
     (4_984.772, 596.975, -1.172),
     (4_989.618, 599.53, -1.291),
     (4_979.62, 593.845, -0.881),
 ];
 
-// ---- `npc_magrami_spetre` (`desolace.cpp` enum, cpp 285-297) ----
-// NPC_MAGRAMI_SPECTRE (11560), GO_GHOST_MAGNET (177746),
-// GO_GHOST_MAGNET_AURA (177749), SPELL_DESTROY_MAGNET (19571),
+// ---- `npc_magrami_spetre` (enum) ----
+// NPC_MAGRAMI_SPECTRE (11560), GO_GHOST_MAGNET,
+// GO_GHOST_MAGNET_AURA (177749), SPELL_DESTROY_MAGNET,
 // SPELL_PLACE_GHOST_MAGNET (19588): GO-AI glue only; dropped.
 const MAGRAMI_SPELL_CURSE_OF_THE_FALLEN: u32 = 18_159;
 const MAGRAMI_SPELL_BLUE_AURA: u32 = 17_327;
 const MAGRAMI_SPELL_GREEN_AURA: u32 = 18_951;
-/// `MOVE_PATHFINDING` (`MotionMaster.h:71`); same bit as
+/// `MOVE_PATHFINDING` ; same bit as
 /// `RFD_MOVE_PATHFINDING`, restated per-script.
 #[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
 const MAGRAMI_MOVE_PATHFINDING: u32 = 0x001;
 // FACTION_NEUTRAL (634), FACTION_ENNEMY (16): faction helper missing;
 // dropped (see unresolved).
 
-// ---- `npc_archmage_tervosh` (`dustwallow_marsh.cpp` enum, cpp 37-57) ----
-// QUEST_MISSING_DIPLO_PT14 (1265), QUEST_MISSING_DIPLO_PT16 (1324),
-// NPC_TERVOSH (4967), NPC_SENTRY_POINT_GUARD is below, TERVOSH_SAY (1751),
+// ---- `npc_archmage_tervosh` (enum) ----
+// QUEST_MISSING_DIPLO_PT14 (1265), QUEST_MISSING_DIPLO_PT16,
+// NPC_TERVOSH (4967), NPC_SENTRY_POINT_GUARD is below, TERVOSH_SAY,
 // SPELL_PROUDMOORES_DEFENSE (7120): quest-handler glue only; dropped.
 const TERVOSH_SPAWN_DURATION_MS: u32 = 60_000;
 const TERVOSH_SPELL_TELEPORT_VISUAL_1: u32 = 7141;
 const TERVOSH_SPELL_TELEPORT_VISUAL_2: u32 = 7077;
-/// `EMOTE_ONESHOT_SALUTE` (66, `SharedDefines.h:519`).
+/// `EMOTE_ONESHOT_SALUTE`:.
 const TERVOSH_EMOTE_SALUTE: u32 = 66;
 const TERVOSH_NPC_SENTRY_POINT_GUARD: u32 = 5085;
-// Script phases (`dustwallow_marsh.cpp:51-56`).
+// Script phases.
 const TERVOSH_PHASE_PREPARE_TO_ARRIVE: u32 = 0;
 const TERVOSH_PHASE_ARRIVE: u32 = 1;
 const TERVOSH_PHASE_GUARDS_SALUTE: u32 = 2;
 const TERVOSH_PHASE_WAITING: u32 = 4;
 const TERVOSH_PHASE_TELEPORT_BACK: u32 = 5;
-// MDQP_GUARDS_RESTORE_MOVEMENT (3): unused in fork; dropped.
+// MDQP_GUARDS_RESTORE_MOVEMENT (3): unused; dropped.
 
-// ---- `npc_lady_jaina_proudmoore` (`dustwallow_marsh.cpp` enum, cpp 269-280) ----
-// QUEST_JAINAS_AUTOGRAPH (558), QUEST_MISSING_DIPLO_PT17 (1267),
+// ---- `npc_lady_jaina_proudmoore` (enum) ----
+// QUEST_JAINAS_AUTOGRAPH (558), QUEST_MISSING_DIPLO_PT17,
 // NPC_SUMMONED_WATER_ELEMENTAL (10955): gossip/quest glue or NEEDS (guardian
 // count); dropped (see unresolved).
 const JAINA_SPELL_FIREBALL: u32 = 20_678;
@@ -277,20 +257,20 @@ const JAINA_SPELL_TELEPORT: u32 = 20_682;
 // dropped (see unresolved).
 // Enter-combat sound (5882): no sound helper; dropped (see unresolved).
 
-// ---- `npc_emberstrife` (`dustwallow_marsh.cpp` enum, cpp 591-599) ----
+// ---- `npc_emberstrife` (enum) ----
 const EMBERSTRIFE_EMOTE_FRENZY_KILL: i32 = 7797;
 const EMBERSTRIFE_EMOTE_WEAKENED: i32 = 11_476;
 const EMBERSTRIFE_SPELL_FRENZY: u32 = 8269;
 const EMBERSTRIFE_SPELL_CLEAVE: u32 = 19_983;
 const EMBERSTRIFE_SPELL_FLAME_BREATH: u32 = 9573;
 
-// ---- `npc_cursed_ooze` / `npc_tainted_ooze` (`felwood.cpp` enum, cpp 30-36) ----
+// ---- `npc_cursed_ooze` / `npc_tainted_ooze` (enum) ----
 const OOZE_SPELL_CURSED: u32 = 13_483;
 const OOZE_SPELL_TAINTED: u32 = 3335;
 const OOZE_SPELL_QUEST_CURSED_JAR: u32 = 15_698;
 const OOZE_SPELL_QUEST_TAINTED_JAR: u32 = 15_699;
 
-// ---- `boss_omen` (`moonglade/boss_omen.h` enum, h 8-23) ----
+// ---- `boss_omen` (enum, h 8-23) ----
 // NPC_OMEN (15467): entry id, unused by hooks; dropped.
 const OMEN_SPELL_ELUNES_CANDLE: u32 = 26_374;
 const OMEN_SPELL_OMENS_MOONLIGHT: u32 = 26_392;
@@ -300,26 +280,26 @@ const OMEN_SPELL_SELF_DAMAGE: u32 = 26_544;
 // SOUND_CHARACTER_SPLASH (1097), SOUND_HYDRA_SPECIAL_AGGRO (8460):
 // game-event glue only; dropped.
 // GAME_EVENT_MINIONS_OF_OMEN (43): game-event system; dropped.
-// Omen summon/home coords (`boss_omen.h:37-38`): game-event glue only;
+// Omen summon/home coords : game-event glue only;
 // dropped (see unresolved).
-// Movement chain (`boss_omen.cpp:23-37`).
+// Movement chain.
 const OMEN_MOVE_PATHFINDING: u32 = 0x001;
 const OMEN_MOVE_RUN_MODE: u32 = 0x004;
 const OMEN_HOME: (f32, f32, f32) = (7_542.5, -2_870.67, 459.498);
 
-// ---- `boss_eranikus` (`moonglade.cpp` enums, cpp 31-111 + 937-951) ----
+// ---- `boss_eranikus` (enums + 937-951) ----
 const ERANIKUS_SPELL_ACID_BREATH: u32 = 24_839;
 const ERANIKUS_SPELL_NOXIOUS_BREATH: u32 = 24_818;
 const ERANIKUS_SPELL_SHADOWBOLT_VOLLEY: u32 = 25_586;
 const ERANIKUS_SPELL_ARCANE_CHANNELING: u32 = 23_017;
 const ERANIKUS_SPELL_ERANIKUS_REDEEMED: u32 = 25_846;
 // SPELL_CONJURE_RIFT (25813), SPELL_HEALING_TOUCH (23381), SPELL_REGROWTH
-// (20665), SPELL_REJUVENATION (20664), SPELL_STARFIRE (21668),
+// (20665), SPELL_REJUVENATION (20664), SPELL_STARFIRE,
 // SPELL_THROW_NIGHTMARE_OBJECT (25004): escort-spell / quest-dummy glue;
 // dropped.
 const ERANIKUS_NPC_TYRANDE_WHISPERWIND: u32 = 15_633;
 const ERANIKUS_NPC_ELUNE_PRIESTESS: u32 = 15_634;
-// NPC_ERANIKUS_TYRANT (15491), NPC_NIGHTMARE_PHANTASM (15629),
+// NPC_ERANIKUS_TYRANT (15491), NPC_NIGHTMARE_PHANTASM,
 // NPC_REMULOS (11832), NPC_MALFURION (15362): escort glue; dropped.
 const ERANIKUS_SAY_ERANIKUS_KILL: i32 = 11_027;
 const ERANIKUS_SAY_TYRANDE_APPEAR: i32 = 11_309;
@@ -344,7 +324,7 @@ const ERANIKUS_SAY_REDEEMED_4: i32 = 11_327;
 const ERANIKUS_POINT_TYRANDE_HEAL: u32 = 5;
 const ERANIKUS_POINT_TYRANDE_ABSOLUTION: u32 = 6;
 const ERANIKUS_POINT_ERANIKUS_REDEEMED: u32 = 2;
-/// `TEMPSUMMON_CORPSE_DESPAWN` (`ObjectDefines.h:65`); same kind value as
+/// `TEMPSUMMON_CORPSE_DESPAWN` ; same kind value as
 /// `RAZORGORE_TEMPSUMMON_CORPSE_DESPAWN`.
 const ERANIKUS_TEMPSUMMON_CORPSE_DESPAWN: u32 = 5;
 const ERANIKUS_MAX_PRIESTESS: u8 = 7;
@@ -352,13 +332,13 @@ const ERANIKUS_MOVE_PATHFINDING: u32 = 0x001;
 const ERANIKUS_MOVE_RUN_MODE: u32 = 0x004;
 const ERANIKUS_NPC_REMULOS: u32 = 11_832;
 /// `UNIT_FLAG_SPAWNING | UNIT_FLAG_PACIFIED`
-/// (`UnitDefines.h:542,558`) for the sub-20% evade arm (S-41F).
+/// for the sub-20% evade arm.
 const ERANIKUS_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 const ERANIKUS_UNIT_FLAG_PACIFIED: u32 = 0x0002_0000;
-/// `UNIT_STAND_STATE_DEAD` (`UnitDefines.h:109`); `STAND`/`KNEEL` reuse
+/// `UNIT_STAND_STATE_DEAD` ; `STAND`/`KNEEL` reuse
 /// `STAND_STATE_STAND`/`STAND_STATE_KNEEL`.
 const ERANIKUS_STAND_STATE_DEAD: u8 = 7;
-/// `EMOTE_ONESHOT_BOW` (`SharedDefines.h:471`).
+/// `EMOTE_ONESHOT_BOW`.
 const ERANIKUS_EMOTE_ONESHOT_BOW: u32 = 2;
 // FACTION_FRIENDLY (35): faction helper missing; dropped (see unresolved).
 const ERANIKUS_TYRANDE_LOCS: [(f32, f32, f32); 7] = [
@@ -377,7 +357,7 @@ const ERANIKUS_ERANIKUS_LOCS: [(f32, f32, f32); 4] = [
     (7_906.57, -2_565.63, 488.39),
 ];
 
-// ---- `npc_solenor` (`silithus.cpp` enum, cpp 201-220) ----
+// ---- `npc_solenor` (enum) ----
 // SPELL_FOOLS_PLIGHT (23504): quest spell cast by players, no hook
 // reads it; dropped.
 const SOLENOR_SPELL_SOUL_FLAME: u32 = 23_272;
@@ -385,22 +365,22 @@ const SOLENOR_SPELL_DREADFUL_FRIGHT: u32 = 23_275;
 const SOLENOR_SPELL_CREEPING_DOOM: u32 = 23_589;
 const SOLENOR_SPELL_CRIPPLING_CLIP: u32 = 23_279;
 const SOLENOR_EMOTE_IMMOBILIZED: i32 = 9785;
-/// `UNIT_NPC_FLAG_GOSSIP` (`silithus.cpp:260`, Nelson reset).
+/// `UNIT_NPC_FLAG_GOSSIP` (Nelson reset).
 const SOLENOR_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
 const SOLENOR_SPELL_FROST_TRAP: u32 = 13_810;
 const SOLENOR_NPC_NELSON_THE_NICE: u32 = 14_536;
-/// `NPC_SOLENOR_THE_SLAYER` (`silithus.cpp:215`) for the transform
-/// morph (S-41F).
+/// `NPC_SOLENOR_THE_SLAYER` for the transform
+/// morph.
 const SOLENOR_NPC_THE_SLAYER: u32 = 14_530;
 const SOLENOR_NPC_SOLENOR_THE_SLAYER: u32 = 14_530;
 const SOLENOR_NPC_THE_CLEANER: u32 = 14_503;
 // QUEST_STAVE_OF_THE_ANCIENTS (7636): quest-gossip glue; dropped.
 // Wing Clip rank 3 (14268): spell-hit gate id; read.
 const SOLENOR_SPELL_WING_CLIP_R3: u32 = 14_268;
-/// `EMOTE_ONESHOT_LAUGH` (`SharedDefines.h`).
+/// `EMOTE_ONESHOT_LAUGH`.
 const SOLENOR_EMOTE_LAUGH: u32 = 11;
 
-// ---- `npc_colossus` (`silithus.cpp` enum, cpp 503-513) ----
+// ---- `npc_colossus` (enum) ----
 const COLOSSUS_SPELL_COLOSSAL_SMASH: u32 = 26_167;
 const COLOSSUS_NPC_ZORA: u32 = 15_740;
 const COLOSSUS_NPC_REGAL: u32 = 15_741;
@@ -411,15 +391,15 @@ const COLOSSUS_TEXT_ASHI: i32 = 11_426;
 // VAR_WE_HIVE_REWARD / WAR_EFFORT_* / WUPDATE_EVENTS: world-state glue;
 // dropped (see unresolved).
 
-// ---- `npc_Geologist_Larksbane` (`silithus.cpp` enum, cpp ~636-642) ----
+// ---- `npc_Geologist_Larksbane` (enum, cpp ~636-642) ----
 // GO_GLYPHED_CRYSTAL (180514) + crystal poses: `SummonGameObject` has no
 // helper (see unresolved); dropped.
 // Baristolth entry (15180): used by NEEDS-MAP-HELPER-adjacent say; kept
 // because `nearest_creature_with_entry` is available.
 const LARKSBANE_NPC_BARISTOLTH: u32 = 15_180;
-/// `GO_GLYPHED_CRYSTAL` (`silithus.cpp:641`).
+/// `GO_GLYPHED_CRYSTAL`.
 const LARKSBANE_GO_GLYPHED_CRYSTAL: u32 = 180_514;
-/// Crystal poses (`silithus.cpp:665-669`): x, y, z, o, rot2, rot3.
+/// Crystal poses : x, y, z, o, rot2, rot3.
 const LARKSBANE_CRYSTAL_POSES: [(f32, f32, f32, f32, f32, f32); 3] = [
     (
         -6_825.29, 809.125, 51.869_9, 0.349_065, 0.173_648, 0.984_808,
@@ -434,23 +414,23 @@ const LARKSBANE_CRYSTAL_POSES: [(f32, f32, f32, f32, f32, f32); 3] = [
 // via `UNIT_NPC_FLAGS`); restated per-script.
 const LARKSBANE_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
 const LARKSBANE_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02;
-/// `EMOTE_ONESHOT_TALK` (1) / `EMOTE_ONESHOT_EXCLAMATION` (5)
-/// (`SharedDefines.h`).
+/// `EMOTE_ONESHOT_TALK`: / `EMOTE_ONESHOT_EXCLAMATION`:
+///.
 const LARKSBANE_EMOTE_TALK: u32 = 1;
 const LARKSBANE_EMOTE_EXCLAMATION: u32 = 5;
 
-// ---- `npc_Emissary_Romankhan` (`silithus.cpp` enum, cpp 926-931) ----
+// ---- `npc_Emissary_Romankhan` (enum) ----
 const ROMANKHAN_SPELL_WILT: u32 = 23_772;
 const ROMANKHAN_SPELL_SUFFERING_OF_SANITY: u32 = 23_773;
 const ROMANKHAN_SPELL_SYSTEM_SHOCK: u32 = 23_774;
-/// `SELECT_FLAG_NO_TOTEM` (`CreatureDefines.h:525`); fork
+/// `SELECT_FLAG_NO_TOTEM`;
 /// `SelectAttackingTarget` default.
 const ROMANKHAN_SELECT_FLAG_NO_TOTEM: u32 = 0x100;
 
-// ---- `npc_anachronos_the_ancient` (`silithus.cpp` enum, cpp 1072-1179) ----
+// ---- `npc_anachronos_the_ancient` (enum) ----
 const ANACHRONOS_NPC_MERITHRA: u32 = 15_378;
-/// `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`) for the
-/// qiraji-warrior summon arm (S-41F; (`silithus.cpp:1457`)).
+/// `UNIT_FLAG_IMMUNE_TO_NPC` for the
+/// qiraji-warrior summon arm.
 const ANACHRONOS_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
 const ANACHRONOS_NPC_CAELESTRASZ: u32 = 15_379;
 const ANACHRONOS_NPC_ARYGOS: u32 = 15_380;
@@ -461,9 +441,9 @@ const ANACHRONOS_NPC_WASP: u32 = 15_414;
 const ANACHRONOS_NPC_DRONE: u32 = 15_421;
 const ANACHRONOS_NPC_TANK: u32 = 15_422;
 const ANACHRONOS_NPC_CONQUEROR: u32 = 15_424;
-/// `UNIT_FLAG_SPAWNING` (`silithus.cpp:1257`, anachronos reset).
+/// `UNIT_FLAG_SPAWNING` (anachronos reset).
 const ANACHRONOS_UNIT_FLAG_SPAWNING: u32 = 0x02;
-/// `UNIT_FLAG_NOT_SELECTABLE` (trigger flag arm, cpp 1890).
+/// `UNIT_FLAG_NOT_SELECTABLE` (trigger flag arm).
 const ANACHRONOS_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
 const ANACHRONOS_SAY_INTRO_1: i32 = 10_909;
 const ANACHRONOS_SAY_FANDRAL_INTRO_2: i32 = 10_910;
@@ -487,7 +467,7 @@ const ANACHRONOS_EMOTE_FANDRAL_EXHAUSTED: i32 = 10_922;
 const ANACHRONOS_SAY_EPILOGUE_1: i32 = 10_923;
 const ANACHRONOS_SAY_EPILOGUE_2: i32 = 10_924;
 const ANACHRONOS_SAY_EPILOGUE_3: i32 = 10_925;
-// EMOTE_SCEPTER (10926): unused in the fork body; dropped.
+// EMOTE_SCEPTER (10926): unused body; dropped.
 const ANACHRONOS_SAY_FANDRAL_EPILOGUE_4: i32 = 10_927;
 const ANACHRONOS_SAY_FANDRAL_EPILOGUE_5: i32 = 10_928;
 const ANACHRONOS_EMOTE_FANDRAL_SHATTER: i32 = 10_929;
@@ -496,8 +476,8 @@ const ANACHRONOS_SAY_FANDRAL_EPILOGUE_7: i32 = 10_932;
 const ANACHRONOS_EMOTE_DISAPPOINTED: i32 = 10_933;
 const ANACHRONOS_EMOTE_PICKUP: i32 = 10_934;
 const ANACHRONOS_SAY_EPILOGUE_8: i32 = 10_935;
-/// `EMOTE_ONESHOT_LIFTOFF` animation id (`SharedDefines.h:537`)
-/// for the epilogue liftoff (S-41F; (`silithus.cpp:1986`)).
+/// `EMOTE_ONESHOT_LIFTOFF` animation id
+/// for the epilogue liftoff.
 const ANACHRONOS_EMOTE_ONESHOT_LIFTOFF: u32 = 254;
 // ITEM_SCEPTER (20738): `SetVirtualItem` has no helper; dropped (see unresolved).
 const ANACHRONOS_SPELL_MERITHRA_WAKE: u32 = 25_145;
@@ -511,13 +491,13 @@ const ANACHRONOS_SPELL_GLYPH_OF_WARDING: u32 = 25_166;
 const ANACHRONOS_SPELL_PRISMATIC_BARRIER: u32 = 25_159;
 const ANACHRONOS_SPELL_CALL_ANCIENTS: u32 = 25_167;
 const ANACHRONOS_SPELL_SHATTER_HAMMER: u32 = 25_182;
-// Unnamed `CastSpell(pTemp, 25171)` in `DoTimeStopArmy` (cpp 1507).
+// Unnamed `CastSpell(pTemp, 25171)` in `DoTimeStopArmy`.
 const ANACHRONOS_SPELL_TIME_STOP_AURA: u32 = 25_171;
-// Hover aura (17131, cpp 1689/1741/1795).
+// Hover aura (17131/1741/1795).
 const ANACHRONOS_SPELL_HOVER: u32 = 17_131;
 const ANACHRONOS_POINT_DRAGON_ATTACK: u32 = 0;
 const ANACHRONOS_POINT_EXIT: u32 = 1;
-// POINT_ID_GATE (2): unused in transcribed paths; dropped.
+// POINT_ID_GATE (2): unused in implemented paths; dropped.
 // POINT_ID_SCEPTER (3): `SummonGameObject` arm only; dropped.
 const ANACHRONOS_POINT_SCEPTER_1: u32 = 4;
 const ANACHRONOS_POINT_SCEPTER_2: u32 = 5;
@@ -526,7 +506,7 @@ const ANACHRONOS_MAX_QIRAJI: u8 = 6;
 const ANACHRONOS_GO_AQ_BARRIER: u32 = 176_146;
 const ANACHRONOS_GO_AQ_GATE_ROOTS: u32 = 176_147;
 const ANACHRONOS_GO_AQ_GATE_RUNES: u32 = 176_148;
-// Gate phases (`silithus.cpp:1172-1176`).
+// Gate phases.
 const ANACHRONOS_AQ_OPEN_IF_CLOSED: u32 = 0;
 const ANACHRONOS_AQ_PREPARE_CLOSE: u32 = 1;
 const ANACHRONOS_AQ_CLOSE: u32 = 2;
@@ -537,26 +517,26 @@ const ANACHRONOS_AQ_CLOSE_QUIETLY: u32 = 4;
 const ANACHRONOS_MOVE_PATHFINDING: u32 = 0x001;
 const ANACHRONOS_MOVE_RUN_MODE: u32 = 0x004;
 /// `EMOTE_ONESHOT_SHOUT` / `EMOTE_ONESHOT_YES` / `EMOTE_ONESHOT_LIFTOFF`
-/// (`SharedDefines.h`).
+///.
 const ANACHRONOS_EMOTE_SHOUT: u32 = 22;
 const ANACHRONOS_EMOTE_YES: u32 = 273;
 const ANACHRONOS_EMOTE_LIFTOFF: u32 = 254;
 // UNIT_FLAG bits (SPAWNING/IMMUNE_TO_NPC/NOT_SELECTABLE): flag writes
 // have no helper; dropped (see unresolved).
-// Dragon spawn table (`silithus.cpp:1187-1192`).
+// Dragon spawn table.
 const ANACHRONOS_DRAGONS: [(u32, f32, f32, f32, f32); 4] = [
     (15_382, -8_029.301, 1_534.612, 2.609, 3.121),
     (15_380, -8_034.227, 1_536.58, 2.609, 6.161),
     (15_379, -8_031.935, 1_532.658, 2.609, 1.012),
     (15_378, -8_034.106, 1_534.224, 2.609, 0.29),
 ];
-// Conqueror anchors (`silithus.cpp:1194-1199`).
+// Conqueror anchors.
 const ANACHRONOS_CONQUERORS: [(f32, f32, f32); 3] = [
     (-8_092.12, 1_508.32, 2.94),
     (-8_096.54, 1_525.84, 2.83),
     (-8_097.81, 1_541.74, 2.88),
 ];
-// Movement table (`silithus.cpp:1200-1211`).
+// Movement table.
 const ANACHRONOS_MOVEMENT: [(f32, f32, f32); 10] = [
     (-8_250.951, 1_500.241, 110.0),
     (-8_107.867, 1_526.102, 2.645),
@@ -573,7 +553,7 @@ const ANACHRONOS_MOVEMENT: [(f32, f32, f32); 10] = [
 // SCENE_BLOCK_TIME (15 * MINUTE * IN_MILLISECONDS = 900_000): delay arm of
 // `ForcedDespawn` has no helper; cited in NEEDS comment, dropped.
 
-// ---- Hunter-Killer / Krug event (`silithus.cpp`, cpp 2224-2296) ----
+// ---- Hunter-Killer / Krug event ----
 #[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
 const HUNTERKILLER_NPC_HUNTERKILLER: u32 = 15_620;
 const HUNTERKILLER_NPC_KRUG: u32 = 15_612;
@@ -617,27 +597,27 @@ const HUNTERKILLER_WAYPOINTS: [(f32, f32, f32); 16] = [
     (-7_548.27, 697.037, -25.663_2),
     (-7_547.07, 706.949, -17.700_1),
 ];
-// HUNTERKILLER_DEST_POS_* (cpp 2228-2230): unused in the fork body; dropped.
+// HUNTERKILLER_DEST_POS_* : unused body; dropped.
 const KRUG_MEROK_SPAWN: (f32, f32, f32) = (-7_537.15, 731.184, -16.418_1);
 const KRUG_MEROK_DEST: (f32, f32, f32) = (-7_542.45, 720.155, -15.680_1);
 const KRUG_SHAI_SPAWN: (f32, f32, f32) = (-7_556.6, 749.007, -17.578_8);
 const KRUG_SHAI_DEST: (f32, f32, f32) = (-7_553.46, 720.924, -16.715);
 // QUEST_FIELD_DUTY (8731), QUEST_FIELD_DUTY_PAPERS (8732): gossip glue;
-// dropped. Field-duty event states (`silithus.cpp:2428-2434`).
+// dropped. Field-duty event states.
 const KRUG_EVENT_NOT_STARTED: u8 = 0;
 const KRUG_EVENT_STARTED: u8 = 1;
 const KRUG_EVENT_COMPLETE: u8 = 2;
 // `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT` kind 4 reuses the shared const.
 
-// ---- `npc_Merok` / `npc_Shai` (`silithus.cpp`, cpp 2291-2295) ----
+// ---- `npc_Merok` / `npc_Shai` ----
 const MEROK_SPELL_HEALING_WAVE: u32 = 15_982;
 const SHAI_SPELL_FLASH_HEAL: u32 = 17_138;
 
-// ---- `mob_captured_felwood_ooze` (`ungoro_crater.cpp` enum, cpp 351-355) ----
+// ---- `mob_captured_felwood_ooze` (enum) ----
 const OOZE_PRIMAL_SPELL_MERGING: u32 = 16_032;
 const OOZE_PRIMAL_NPC_PRIMAL_OOZE: u32 = 6557;
 
-// ---- Simone quests (`ungoro_crater.cpp` enum, cpp 398-414) ----
+// ---- Simone quests (enum) ----
 // SPELL_FOOLS_PLIGHT (23504): quest spell cast by players, no hook reads
 // it; dropped (see unresolved).
 const SIMONE_SPELL_CHAIN_LIGHTNING: u32 = 23_206;
@@ -647,11 +627,11 @@ const SIMONE_EMOTE_SILENCE: i32 = 9762;
 // NPC_SIMONE_THE_INCONSPICUOUS (14527), NPC_SIMONE_THE_SEDUCTRESS (14533):
 // own-script entries, unused by hooks; dropped.
 const SIMONE_NPC_PRECIOUS: u32 = 14_528;
-/// `NPC_SIMONE_THE_SEDUCTRESS` (14533): transform summon (`ungoro_crater.cpp:781`).
+/// `NPC_SIMONE_THE_SEDUCTRESS`:: transform summon.
 const SIMONE_NPC_SEDUCTRESS: u32 = 14_533;
-/// `NPC_PRECIOUS_THE_DEVOURER` (14538): transform summon (`ungoro_crater.cpp:798`).
+/// `NPC_PRECIOUS_THE_DEVOURER`:: transform summon.
 const SIMONE_NPC_DEVOURER: u32 = 14_538;
-/// `NPC_THE_CLEANER` (14503): demon-despawn summon (`ungoro_crater.cpp:606`).
+/// `NPC_THE_CLEANER`:: demon-despawn summon.
 const SIMONE_NPC_THE_CLEANER: u32 = 14_503;
 // QUEST_STAVE_OF_THE_ANCIENTS (7636): quest-gossip glue; dropped.
 // Viper Sting rank 3 gate (14280): read.
@@ -660,7 +640,7 @@ const SIMONE_SPELL_VIPER_STING_R3: u32 = 14_280;
 // `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` kind 1 reuses
 // `FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD`.
 
-// ---- `npc_artorius` (`winterspring.cpp` enum, cpp 39-54) ----
+// ---- `npc_artorius` (enum) ----
 const ARTORIUS_SPELL_DEMONIC_FRENZY: u32 = 23_257;
 const ARTORIUS_SPELL_DEMONIC_DOOM: u32 = 23_298;
 const ARTORIUS_SPELL_STINGING_TRAUMA: u32 = 23_299;
@@ -669,34 +649,34 @@ const ARTORIUS_NPC_AMIABLE: u32 = 14_531;
 const ARTORIUS_NPC_DOOMBRINGER: u32 = 14_535;
 // NPC_THE_CLEANER (14503): reuses SOLENOR_NPC_THE_CLEANER.
 // QUEST_STAVE_OF_THE_ANCIENTS (7636): dropped (above).
-// Serpent Sting gates (Rank 8/9, cpp 185): read.
+// Serpent Sting gates (Rank 8/9): read.
 const ARTORIUS_SPELL_SERPENT_STING_R8: u32 = 13_555;
 const ARTORIUS_SPELL_SERPENT_STING_R9: u32 = 25_295;
-/// `EMOTE_ONESHOT_ROAR` (`SharedDefines.h`).
+/// `EMOTE_ONESHOT_ROAR`.
 const ARTORIUS_EMOTE_ROAR: u32 = 15;
-/// `EMOTE_ONESHOT_SHOUT` (`SharedDefines.h`).
+/// `EMOTE_ONESHOT_SHOUT`.
 const INCONSPICUOUS_EMOTE_SHOUT: u32 = 22;
 
-// ---- `npc_umi_yeti` (`winterspring.cpp` enum, cpp 270-273) ----
+// ---- `npc_umi_yeti` (enum) ----
 const YETI_SPELL_UNSUMMON: u32 = 17_163;
 
-// ---- `npc_polly` (`the_barrens.cpp` enum, cpp 33-40) ----
+// ---- `npc_polly` (enum) ----
 const POLLY_SAY_CRACKER: i32 = 3167;
 const POLLY_SAY_SQUAWK: i32 = 3165;
 
-// ---- `npc_twiggy_flathead` (`the_barrens.cpp` enum, cpp 180-196) ----
+// ---- `npc_twiggy_flathead` (enum) ----
 const TWIGGY_SAY_BIG_WILL_READY: i32 = 2421;
 // SAY_BEGIN (2301) / SAY_FRAY (2318) / SAY_DOWN (2355) / SAY_OVER (2320):
 // step-2 NEEDS arms only; dropped (see unresolved).
 // NPC_TWIGGY (6248), NPC_BIG_WILL (6238): areatrigger glue only; dropped.
 #[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
 const TWIGGY_NPC_CHALLENGER: u32 = 6240;
-/// `UNIT_FLAG_SPAWNING` (`UnitDefines.h:542`) for the
-/// challenger-ready unflag (S-41F; (`the_barrens.cpp:280`)).
+/// `UNIT_FLAG_SPAWNING` for the
+/// challenger-ready unflag.
 const TWIGGY_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 const TWIGGY_NPC_SPECTATOR: u32 = 6249;
 /// `EMOTE_ONESHOT_ROAR` / `EMOTE_ONESHOT_CHEER` / `EMOTE_ONESHOT_RUDE`
-/// (`SharedDefines.h`).
+///.
 const TWIGGY_EMOTE_ROAR: u32 = 15;
 const TWIGGY_EMOTE_CHEER: u32 = 4;
 const TWIGGY_EMOTE_RUDE: u32 = 14;
@@ -714,7 +694,7 @@ const TWIGGY_CHALLENGER_LOCS: [(f32, f32, f32, f32); 6] = [
     (-1_677.0, -4_334.0, 2.79, 1.66),
 ];
 
-// ---- `npc_mission_possible_but_not_probable` (`the_barrens.cpp`, cpp 572-583) ----
+// ---- `npc_mission_possible_but_not_probable` ----
 const MISSION_NPC_DRONE: u32 = 7310;
 const MISSION_NPC_PATROLLER: u32 = 7308;
 const MISSION_NPC_LOOKOUT: u32 = 7307;
@@ -726,39 +706,39 @@ const MISSION_SPELL_DECIMATE: u32 = 10_268;
 // `SPELLFAMILY_ROGUE` + `CF_ROGUE_*` bits: spell-family match has no helper;
 // cited in NEEDS comments, no consts emitted (see unresolved).
 
-// ---- `npc_sarilus_foulborne` (`the_barrens.cpp` enum, cpp 628-634) ----
+// ---- `npc_sarilus_foulborne` (enum) ----
 const SARILUS_NPC_ELEMENTAL: u32 = 4479;
 // SPELL_ELEMENTALS (6490), SPELL_FEED_PASSIVE (6498): gossip/quest glue;
 // dropped.
 const SARILUS_SPELL_ELEMENTALS_PASSIVE: u32 = 6488;
 const SARILUS_SPELL_FROSTBOLT: u32 = 20_806;
 
-// ---- `npc_plucky_johnson` (`thousand_needles.cpp` enum, cpp 192-198) ----
+// ---- `npc_plucky_johnson` (enum) ----
 // FACTION_FRIENDLY (35): dropped (above).
-/// `UNIT_FLAG_SPAWNING` (`UnitDefines.h:542`) for the reset
-/// unflag (S-41F; (`thousand_needles.cpp:259`)).
+/// `UNIT_FLAG_SPAWNING` for the reset
+/// unflag.
 const PLUCKY_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 // QUEST_SCOOP (1950): gossip glue; dropped.
 #[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
 const PLUCKY_SPELL_HUMAN: u32 = 9192;
 const PLUCKY_SPELL_CHICKEN: u32 = 9220;
-/// `TEXTEMOTE_BECKON` (`SharedDefines.h:301`).
+/// `TEXTEMOTE_BECKON`.
 #[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
 const PLUCKY_TEXTEMOTE_BECKON: u32 = 7;
-/// `TEXTEMOTE_CHICKEN` (`SharedDefines.h:316`).
+/// `TEXTEMOTE_CHICKEN`.
 #[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
 const PLUCKY_TEXTEMOTE_CHICKEN: u32 = 22;
-/// `EMOTE_ONESHOT_WAVE` (`SharedDefines.h:473`).
+/// `EMOTE_ONESHOT_WAVE`.
 #[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
 const PLUCKY_EMOTE_WAVE: u32 = 3;
 // `UNIT_NPC_FLAG_GOSSIP` bit reuses the NAGMARA precedent, restated.
 const PLUCKY_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
 
-// ---- `npc_grenka_bloodscreech` (`thousand_needles.cpp`, cpp 332-336) ----
+// ---- `npc_grenka_bloodscreech` ----
 const GRENKA_NPC_GRENKA: u32 = 4490;
 const GRENKA_NPC_HARPY: u32 = 4100;
 // `UNIT_FLAG_SPAWNING | UNIT_FLAG_PACIFIED | UNIT_FLAG_IMMUNE_TO_NPC`
-// (`UnitDefines.h:542/558/550`).
+// (`/558/550`).
 const GRENKA_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 const GRENKA_UNIT_FLAG_PACIFIED: u32 = 0x0002_0000;
 const GRENKA_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
@@ -770,10 +750,10 @@ const GRENKA_HARPIES: [(u32, f32, f32, f32, f32); 5] = [
     (GRENKA_NPC_GRENKA, -5_589.63, -1_575.89, 11.75, 6.02),
 ];
 
-// ===== state structs (fork member order) =====
+// ===== state structs (member order) =====
 
-/// `npc_enraged_foulwealdAI` state (`ashenvale.cpp:534-546`).
-/// `m_moundGUID` is GO-glue write-only (`SetMoundGuid`, cpp 624);
+/// `EnragedFoulwealdAi` state.
+/// `m_moundGUID` is GO-glue write-only (`SetMoundGuid`);
 /// dropped (see unresolved).
 pub(crate) struct EnragedFoulwealdAi {
     timer_ms: u32,
@@ -785,7 +765,7 @@ impl EnragedFoulwealdAi {
     }
 }
 
-/// `mob_mawsAI` state (`azshara.cpp:59-77`).
+/// `MawsAi` state.
 pub(crate) struct MawsAi {
     last_waypoint: u32,
     rampage_timer_ms: u32,
@@ -814,7 +794,7 @@ impl MawsAi {
     }
 }
 
-/// `LazyPeonAI` state (`durotar.cpp:51-68`).
+/// `LazyPeonAi` state.
 pub(crate) struct LazyPeonAi {
     timer_before_sleep_ms: u32,
     timer_before_working_ms: u32,
@@ -835,7 +815,7 @@ impl LazyPeonAi {
     }
 }
 
-/// `npc_piznikAI` state (`stonetalon_mountains.cpp:130-134`).
+/// `PiznikAi` state.
 /// `m_playerGUID` is gossip-glue write-only (quest reward has no
 /// helper); dropped (see unresolved).
 pub(crate) struct PiznikAi {
@@ -854,7 +834,7 @@ impl PiznikAi {
     }
 }
 
-/// `npc_murkdeepAI` state (`darkshore.cpp:949-957`).
+/// `MurkdeepAi` state.
 pub(crate) struct MurkdeepAi {
     player_guid: ObjectGuid,
     bonfire_guid: ObjectGuid,
@@ -881,7 +861,7 @@ impl MurkdeepAi {
     }
 }
 
-/// `npc_magrami_spetreAI` state (`desolace.cpp:381-395`).
+/// `MagramiSpectreAi` state.
 /// `m_guidMagnet` is GO-glue write-only (`SetMagnetGuid` link has no
 /// contact/home helper); dropped (see unresolved).
 pub(crate) struct MagramiSpectreAi {
@@ -903,7 +883,7 @@ impl MagramiSpectreAi {
     }
 }
 
-/// `npc_archmage_tervoshAI` state (`dustwallow_marsh.cpp:60-69`).
+/// `ArchmageTervoshAi` state.
 pub(crate) struct ArchmageTervoshAi {
     event_started: bool,
     despawn_delay_timer_ms: u32,
@@ -922,7 +902,7 @@ impl ArchmageTervoshAi {
     }
 }
 
-/// `npc_lady_jaina_proudmooreAI` state (`dustwallow_marsh.cpp:288-290`).
+/// `LadyJainaAi` state.
 pub(crate) struct LadyJainaAi {
     spell_timer_ms: u32,
     special_timer_ms: u32,
@@ -937,7 +917,7 @@ impl LadyJainaAi {
     }
 }
 
-/// `npc_emberstrifeAI` state (`dustwallow_marsh.cpp:605-608`).
+/// `EmberstrifeAi` state.
 pub(crate) struct EmberstrifeAi {
     cleave_timer_ms: u32,
     frenzy_timer_ms: u32,
@@ -956,7 +936,7 @@ impl EmberstrifeAi {
     }
 }
 
-/// `npc_cursed_oozeAI` state (`felwood.cpp:45`).
+/// `CursedOozeAi` state.
 pub(crate) struct CursedOozeAi {
     spell_timer_ms: u32,
 }
@@ -969,7 +949,7 @@ impl CursedOozeAi {
     }
 }
 
-/// `npc_tainted_oozeAI` state (`felwood.cpp:75`).
+/// `TaintedOozeAi` state.
 pub(crate) struct TaintedOozeAi {
     spell_timer_ms: u32,
 }
@@ -982,7 +962,7 @@ impl TaintedOozeAi {
     }
 }
 
-/// `boss_eranikusAI` state (`moonglade.cpp:957-969`).
+/// `EranikusAi` state.
 pub(crate) struct EranikusAi {
     acid_breath_timer_ms: u32,
     noxious_breath_timer_ms: u32,
@@ -1013,7 +993,7 @@ impl EranikusAi {
     }
 }
 
-/// `npc_solenorAI` state (`silithus.cpp:235-243`).
+/// `SolenorAi` state.
 pub(crate) struct SolenorAi {
     transform_timer_ms: u32,
     transform_emote_timer_ms: u32,
@@ -1040,7 +1020,7 @@ impl SolenorAi {
     }
 }
 
-/// `npc_colossusAI` state (`silithus.cpp:539-541`, plus ctor-text guard).
+/// `ColossusAi` state (plus ctor-text guard).
 pub(crate) struct ColossusAi {
     colossal_smash_timer_ms: u32,
     colossal_smash_emote_timer_ms: u32,
@@ -1059,12 +1039,12 @@ impl ColossusAi {
     }
 }
 
-/// `npc_Geologist_LarksbaneAI` state (`silithus.cpp:647-649`;
-/// `lCrystalGUIDs` restored with the S-41E summon port).
+/// `GeologistLarksbaneAi` state: crystal guids restored with the
+/// summon-port list.
 pub(crate) struct GeologistLarksbaneAi {
     next_action_timer_ms: u32,
     curr_action: u32,
-    /// `lCrystalGUIDs` (cpp 649): the three summoned crystals.
+    /// `lCrystalGUIDs`: the three summoned crystals.
     crystal_guids: [ObjectGuid; 3],
 }
 
@@ -1078,7 +1058,7 @@ impl GeologistLarksbaneAi {
     }
 }
 
-/// `npc_Emissary_RomankhanAI` state (`silithus.cpp:937-944`).
+/// `EmissaryRomankhanAi` state.
 pub(crate) struct EmissaryRomankhanAi {
     wilt_timer_ms: u32,
     shock_timer_ms: u32,
@@ -1101,7 +1081,7 @@ impl EmissaryRomankhanAi {
     }
 }
 
-/// `npc_anachronos_the_ancientAI` state (`silithus.cpp:1217-1235`; GO
+/// `AnachronosAi` state (; GO
 /// pointers re-resolved per use, no fields).
 pub(crate) struct AnachronosAi {
     event_timer_ms: u32,
@@ -1133,7 +1113,7 @@ impl AnachronosAi {
     }
 }
 
-/// `mob_HiveRegal_HunterKillerAI` state (`silithus.cpp:2309-2316`).
+/// `HiveRegalHunterKillerAi` state.
 pub(crate) struct HiveRegalHunterKillerAi {
     thunderclap_timer_ms: u32,
     charge_timer_ms: u32,
@@ -1158,7 +1138,7 @@ impl HiveRegalHunterKillerAi {
     }
 }
 
-/// `npc_Krug_SkullSplitAI` state (`silithus.cpp:2448-2460`).
+/// `KrugSkullSplitAi` state.
 pub(crate) struct KrugSkullSplitAi {
     event_status: u8,
     event_reset_timer_ms: u32,
@@ -1193,7 +1173,7 @@ impl KrugSkullSplitAi {
     }
 }
 
-/// `npc_MerokAI` state (`silithus.cpp:2737`).
+/// `MerokAi` state.
 pub(crate) struct MerokAi {
     healing_wave_ms: u32,
 }
@@ -1206,7 +1186,7 @@ impl MerokAi {
     }
 }
 
-/// `npc_ShaiAI` state (`silithus.cpp:2774`).
+/// `ShaiAi` state.
 pub(crate) struct ShaiAi {
     flash_heal_ms: u32,
 }
@@ -1219,7 +1199,7 @@ impl ShaiAi {
     }
 }
 
-/// `mob_captured_felwood_oozeAI` state (`ungoro_crater.cpp:360-361`).
+/// `CapturedFelwoodOozeAi` state.
 pub(crate) struct CapturedFelwoodOozeAi {
     initial_timer_ms: u32,
     merge_done: bool,
@@ -1234,7 +1214,7 @@ impl CapturedFelwoodOozeAi {
     }
 }
 
-/// `npc_precious_the_devourerAI` state (`ungoro_crater.cpp:426-427`).
+/// `PreciousDevourerAi` state.
 pub(crate) struct PreciousDevourerAi {
     simone_guid: ObjectGuid,
     split_check_timer_ms: u32,
@@ -1249,7 +1229,7 @@ impl PreciousDevourerAi {
     }
 }
 
-/// `npc_simone_seductressAI` state (`ungoro_crater.cpp:505-514`).
+/// `SimoneSeductressAi` state.
 pub(crate) struct SimoneSeductressAi {
     hunter_guid: ObjectGuid,
     simone_guid: ObjectGuid,
@@ -1276,9 +1256,9 @@ impl SimoneSeductressAi {
     }
 }
 
-/// `npc_simone_the_inconspicuousAI` state (`ungoro_crater.cpp:748-754`;
+/// `SimoneInconspicuousAi` state (;
 /// `pPrecious` raw pointer re-resolved per use, no field).
-/// `m_uiFoolsPlightTimer` / `m_playerGUID` are write-only in the fork
+/// `m_uiFoolsPlightTimer` / `m_playerGUID` are write-only
 /// (never ticked/read outside gossip glue); dropped (see unresolved).
 pub(crate) struct SimoneInconspicuousAi {
     transform_timer_ms: u32,
@@ -1296,7 +1276,7 @@ impl SimoneInconspicuousAi {
     }
 }
 
-/// `npc_artoriusAI` state (`winterspring.cpp:65-72`).
+/// `ArtoriusAi` state.
 pub(crate) struct ArtoriusAi {
     transform_timer_ms: u32,
     transform_emote_timer_ms: u32,
@@ -1321,7 +1301,7 @@ impl ArtoriusAi {
     }
 }
 
-/// `npc_pollyAI` state (`the_barrens.cpp:46`).
+/// `PollyAi` state.
 pub(crate) struct PollyAi {
     said: bool,
 }
@@ -1332,10 +1312,10 @@ impl PollyAi {
     }
 }
 
-/// `npc_twiggy_flatheadAI` state (`the_barrens.cpp:204-214`).
+/// `TwiggyFlatheadAi` state.
 /// `m_uiEventTimer` / `m_uiChallengerCount` / `m_uiChallengerDeath_Timer`
 /// are write-only outside NEEDS arms; `m_bigWillGUID` is areatrigger glue
-/// (cpp 539+); all dropped (see unresolved).
+/// (+); all dropped (see unresolved).
 pub(crate) struct TwiggyFlatheadAi {
     event_in_progress: bool,
     step: u32,
@@ -1356,7 +1336,7 @@ impl TwiggyFlatheadAi {
     }
 }
 
-/// `npc_sarilus_foulborneAI` state (`the_barrens.cpp:636-637`).
+/// `SarilusFoulborneAi` state.
 pub(crate) struct SarilusFoulborneAi {
     elementals_timer_ms: u32,
     frostbolt_timer_ms: u32,
@@ -1371,7 +1351,7 @@ impl SarilusFoulborneAi {
     }
 }
 
-/// `npc_plucky_johnsonAI` state (`thousand_needles.cpp:210-211`;
+/// `PluckyJohnsonAi` state (;
 /// `m_normFaction` needs a faction read/write helper; dropped, see
 /// unresolved).
 pub(crate) struct PluckyJohnsonAi {
@@ -1386,7 +1366,7 @@ impl PluckyJohnsonAi {
     }
 }
 
-/// `npc_grenka_bloodscreechAI` state (`thousand_needles.cpp:365-368`).
+/// `GrenkaBloodscreechAi` state.
 pub(crate) struct GrenkaBloodscreechAi {
     has_fled: bool,
     wave: u8,
@@ -1404,9 +1384,9 @@ impl GrenkaBloodscreechAi {
         }
     }
 }
-/// `npc_training_dummyAI` state (`custom_creatures.cpp` 1079-1090).
-/// `attackers` carries last-seen map-ms timestamps for the fork's
-/// 10 s prune (S-41G port; the map clock replaces wall time).
+/// `TrainingDummyAi` state.
+/// `attackers` carries last-seen map-ms timestamps for the
+/// 10 s prune (the map clock replaces wall time).
 pub(crate) struct TrainingDummyAi {
     combat_timer_ms: u32,
     attackers: Vec<(ObjectGuid, u32)>,
@@ -1421,7 +1401,7 @@ impl TrainingDummyAi {
     }
 }
 
-/// `npc_summon_debugAI` state (`custom_creatures.cpp` 1159-1172).
+/// `SummonDebugAi` state.
 pub(crate) struct SummonDebugAi {
     summon_count: u32,
     summons: Vec<ObjectGuid>,
@@ -1437,8 +1417,8 @@ impl SummonDebugAi {
 }
 
 // customs: TrainingDummy + SummonDebug (world custom NPCs, Option-B).
-// - custom_npc_training_dummy -> TrainingDummy, TrainingDummyAi, reset/aggro/attack_start(empty)/damage_taken/spell_hit/update (custom_creatures.cpp 1079-1155).
-// - custom_npc_summon_debugAI -> SummonDebug, SummonDebugAi, reset/just_died/update (1159-1199).
+// - custom_npc_training_dummy -> TrainingDummy, TrainingDummyAi, reset/aggro/attack_start(empty)/damage_taken/spell_hit/update.
+// - custom_npc_summon_debugAI -> SummonDebug, SummonDebugAi, reset/just_died/update.
 
 // ---- `impl Map` creature-script bodies ----
 
@@ -1450,41 +1430,41 @@ impl Map {
         })
     }
 
-    /// `npc_enraged_foulwealdAI::Reset` (`ashenvale.cpp:538-542`).
+    /// `enraged_foulweald_reset`.
     pub(super) fn enraged_foulweald_reset(&mut self, guid: ObjectGuid) {
-        // `AddAura(SPELL_CORRUPTED_STRENGTH)` (cpp 540): self-aura upkeep.
+        // `AddAura(SPELL_CORRUPTED_STRENGTH)` : self-aura upkeep.
         self.apply_aura_by_id(guid, FOULWEALD_SPELL_CORRUPTED_STRENGTH, guid);
         if let Some(s) = self.enraged_foulweald_state_mut(guid) {
             s.timer_ms = 0;
         }
     }
 
-    /// `npc_enraged_foulwealdAI::JustDied` (`ashenvale.cpp:548-555`).
+    /// `enraged_foulweald_just_died`.
     pub(super) fn enraged_foulweald_just_died(&mut self, guid: ObjectGuid) {
         // NEEDS-MAP-HELPER: `GetGameObject(moundGuid)` cross-AI link
-        // (`go_foulweald_totem_moundAI::EnragedFoulwealdJustDied`, cpp 551)
-        // plus `DespawnOrUnsummon(60000)` timed arm (cpp 554).
+        // (`enraged_foulweald_just_died`)
+        // plus `DespawnOrUnsummon(60000)` timed arm.
         self.despawn_creature_now(guid, 0);
     }
 
-    /// `npc_enraged_foulwealdAI::MovementInform` (`ashenvale.cpp:557-562`).
+    /// `enraged_foulweald_movement_inform`.
     pub(super) fn enraged_foulweald_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Fork gates on `POINT_MOTION_TYPE`; the dispatcher passes only the
-        // point id (cpp 558).
+        // Gates on `POINT_MOTION_TYPE`; the dispatcher passes only the
+        // point id.
         if point_id != 2 {
             return;
         }
         self.enraged_foulweald_hit_banner(guid);
     }
 
-    /// `npc_enraged_foulwealdAI::HitBanner` (`ashenvale.cpp:571-583`).
+    /// `enraged_foulweald_hit_banner`.
     fn enraged_foulweald_hit_banner(&mut self, guid: ObjectGuid) -> bool {
         let banner = self.nearest_gameobject_with_entry(guid, FOULWEALD_GO_KARANG_BANNER, 1.5);
         let Some(banner) = banner else {
             return false;
         };
         // NEEDS-MAP-HELPER: position-target `CastSpell(x, y, z,
-        // SPELL_DESTROY_KARANG_S_BANNER_1, false)` (cpp 577).
+        // SPELL_DESTROY_KARANG_S_BANNER_1, false)`.
         self.do_script_text(FOULWEALD_SAY_ATTACK_BANNER, guid, None, -1);
         if let Some(s) = self.enraged_foulweald_state_mut(guid) {
             s.timer_ms = 10_000;
@@ -1493,21 +1473,21 @@ impl Map {
         true
     }
 
-    /// `npc_enraged_foulwealdAI::AttackStart` (`ashenvale.cpp:564-569`).
+    /// `enraged_foulweald_attack_start`.
     /// Its presence replaces the drive chase sync: channeled casts block
-    /// the fork `ScriptedAI::AttackStart`.
+    /// the `enraged_foulweald_attack_start`.
     pub(super) fn enraged_foulweald_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // Fork gates on `GetCurrentSpell(CURRENT_CHANNELED_SPELL)`; the port
-        // uses the active-cast check (cpp 566).
+        // Gates on `GetCurrentSpell(CURRENT_CHANNELED_SPELL)`; the port
+        // uses the active-cast check.
         if self.bot_casting_spell(guid).is_some() {
             return;
         }
         self.attack_start(guid, victim);
     }
 
-    /// `npc_enraged_foulwealdAI::UpdateAI` (`ashenvale.cpp:585-610`).
+    /// `enraged_foulweald_update`.
     pub(super) fn enraged_foulweald_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // OOC banner work runs before the drive (fork 590-608).
+        // OOC banner work runs before the drive.
         if self.bot_casting_spell(guid).is_some() {
             return;
         }
@@ -1528,7 +1508,7 @@ impl Map {
                 let banner =
                     self.nearest_gameobject_with_entry(guid, FOULWEALD_GO_KARANG_BANNER, 30.0);
                 if let Some(banner) = banner {
-                    // `GetContactPoint(banner, CONTACT_DISTANCE)` (cpp 599).
+                    // `GetContactPoint(banner, CONTACT_DISTANCE)`.
                     let dest = self
                         .contact_point(guid, banner, CONTACT_DISTANCE)
                         .unwrap_or_default();
@@ -1546,8 +1526,8 @@ impl Map {
         let _ = victim;
     }
 
-    /// `npc_enraged_foulwealdAI::SpellHit` (`ashenvale.cpp:612-622`).
-    /// `SetMoundGuid` is GO-glue (cpp 624); the field stays EMPTY here.
+    /// `enraged_foulweald_spell_hit`.
+    /// `SetMoundGuid` is GO-glue ; the field stays EMPTY here.
     pub(super) fn enraged_foulweald_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -1561,8 +1541,7 @@ impl Map {
             .nearest_gameobject_with_entry(guid, FOULWEALD_GO_MOUND, 3.0)
             .is_some()
         {
-            // NEEDS-MAP-HELPER: `go_foulweald_totem_moundAI::EventEnded`
-            // on the mound GO (cpp 619).
+            // NEEDS-MAP-HELPER: mound-GO `EventEnded`.
         }
     }
 
@@ -1573,7 +1552,7 @@ impl Map {
         })
     }
 
-    /// `mob_mawsAI::Reset` (`azshara.cpp:173-190`).
+    /// `maws_reset`.
     pub(super) fn maws_reset(&mut self, guid: ObjectGuid) {
         let rampage = self.rng.urand(20_000, 120_000);
         let frenzy = 25_000;
@@ -1587,10 +1566,9 @@ impl Map {
             s.frenzy_timer_max_ms = 25_000;
             s.dark_water_timer_ms = 15_000;
         }
-        // Fork reset tail (azshara.cpp:177-189): aura/threat/
-        // combat-stop/loot arms stay (their seams), faction-gated
-        // walk mode ported below; the waypoint move below is
-        // already transcribed.
+        // Reset tail: aura/threat/combat-stop/loot arms stay (their
+        // seams), faction-gated walk mode below; the waypoint move below
+        // is already implemented.
         let faction = self.object_get_field(guid, offsets::UNIT_FIELD_FACTIONTEMPLATE);
         self.set_walk(guid, faction == MAWS_FACTION_MONSTER);
         let waypoint = self
@@ -1608,7 +1586,7 @@ impl Map {
         self.creature_move_point(guid, waypoint, Position::new(x, y, z, 0.0), 0, 0.0, 0.0);
     }
 
-    /// `mob_mawsAI::MovementInform` (`azshara.cpp:85-101`).
+    /// `maws_movement_inform`.
     pub(super) fn maws_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
         let in_combat = self
             .ai
@@ -1621,8 +1599,8 @@ impl Map {
                     self.creature_move_point(guid, next, Position::new(x, y, z, 0.0), 0, 0.0, 0.0);
                 }
             } else if point_id == 14 {
-                // NEEDS-MAP-HELPER: `GetFactionTemplateId() == FACTION_MONSTER`
-                // gate + `SetFactionTemporary(FACTION_MONSTER, ...)` (cpp 93).
+                // NEEDS-MAP-HELPER: `GetFactionTemplateId == FACTION_MONSTER`
+                // gate + `SetFactionTemporary(FACTION_MONSTER, ...)`.
                 if let Some(&(x, y, z)) = MAWS_RONDE.get(1) {
                     self.creature_move_point(guid, 1, Position::new(x, y, z, 0.0), 0, 0.0, 0.0);
                 }
@@ -1635,17 +1613,17 @@ impl Map {
         }
     }
 
-    /// `mob_mawsAI::OnRemoveFromWorld` (`azshara.cpp:82`).
+    /// `maws_on_remove_from_world`.
     /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn maws_on_remove_from_world(&mut self, guid: ObjectGuid) {
         self.maws_despawn_bay_of_storms(guid);
     }
 
-    /// `mob_mawsAI::DespawnBayOfStorms` (`azshara.cpp:78-81`).
+    /// `maws_despawn_bay_of_storms`.
     fn maws_despawn_bay_of_storms(&mut self, guid: ObjectGuid) {
         // NEEDS-MAP-HELPER: `FindNearestGameObject(GO_BAY_OF_STORMS,
-        // MAX_VISIBILITY_DISTANCE)` + `DeleteLater` (cpp 79-80); nearest
+        // MAX_VISIBILITY_DISTANCE)` + `DeleteLater` ; nearest
         // lookup exists but delayed deletion does not.
         if let Some(go) = self.nearest_gameobject_with_entry(
             guid,
@@ -1656,7 +1634,7 @@ impl Map {
         }
     }
 
-    /// `mob_mawsAI::DamageTaken` (`azshara.cpp:162-165`).
+    /// `maws_damage_taken`.
     pub(super) fn maws_damage_taken(
         &mut self,
         guid: ObjectGuid,
@@ -1668,14 +1646,14 @@ impl Map {
         }
     }
 
-    /// `mob_mawsAI::JustDied` (`azshara.cpp:167-171`).
+    /// `maws_just_died`.
     pub(super) fn maws_just_died(&mut self, guid: ObjectGuid) {
         self.maws_despawn_bay_of_storms(guid);
-        // NEEDS-MAP-HELPER: `sWorld.SendBroadcastTextToWorld(
-        // EMOTE_THE_BEAST_RETURNS)` (cpp 170).
+        // NEEDS-MAP-HELPER: broadcast-text-to-world
+        // (EMOTE_THE_BEAST_RETURNS).
     }
 
-    /// `mob_mawsAI::UpdateAI` (`azshara.cpp:103-160`).
+    /// `maws_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn maws_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let in_combat = self
@@ -1683,7 +1661,7 @@ impl Map {
             .get(&guid)
             .is_some_and(|ai| matches!(&ai.script, Some(CreatureScriptAi::Maws(s)) if s.in_combat));
         if in_combat {
-            // Fork combat arm (cpp 107-156): leave-combat expiry resets.
+            // Combat arm : leave-combat expiry resets.
             let expired = {
                 let hoist1 = self.get_hostile_target(guid).is_none();
                 let Some(s) = self.maws_state_mut(guid) else {
@@ -1705,7 +1683,7 @@ impl Map {
             let Some(victim) = victim else {
                 return;
             };
-            // Phase-two gate at 20% (cpp 115-123).
+            // Phase-two gate at 20%.
             if !self.ai.get(&guid).is_some_and(
                 |ai| matches!(&ai.script, Some(CreatureScriptAi::Maws(s)) if s.phase_two),
             ) && self.creature_health_percent(guid) < 20.0
@@ -1735,7 +1713,7 @@ impl Map {
                 }
             };
             if rampage_due {
-                // Fork rearms unconditionally (cpp 125-132).
+                // Rearms unconditionally.
                 let cast =
                     self.do_cast_spell_if_can(guid, MAWS_SPELL_RAMPAGE, CastTarget::Unit(victim));
                 let _ = cast;
@@ -1764,7 +1742,7 @@ impl Map {
                 }
             };
             if frenzy_due {
-                // Fork rearms unconditionally (cpp 133-139).
+                // Rearms unconditionally.
                 let cast = self.do_cast_spell_if_can(guid, MAWS_SPELL_FRENZY, CastTarget::SelfCast);
                 let _ = cast;
                 if let Some(s) = self.maws_state_mut(guid) {
@@ -1787,7 +1765,7 @@ impl Map {
                     }
                 };
                 if dark_due {
-                    // Fork rearms unconditionally (cpp 143-149).
+                    // Rearms unconditionally.
                     let cast = self.do_cast_spell_if_can(
                         guid,
                         MAWS_SPELL_DARK_WATER,
@@ -1799,8 +1777,8 @@ impl Map {
                     }
                 }
             }
-            // NOTE: the fork's `IDLE_MOTION_TYPE` gate for `MoveChase`
-            // (cpp 152-153) is subsumed here — the combat drive below
+            // NOTE: the `IDLE_MOTION_TYPE` gate for `MoveChase`
+            // is subsumed here — the combat drive below
             // keeps the chase synced every tick.
             if let Some(s) = self.maws_state_mut(guid) {
                 s.leave_combat_timer_ms = s.leave_combat_timer_ms.saturating_sub(diff_ms);
@@ -1823,18 +1801,18 @@ impl Map {
         })
     }
 
-    // Fork `Reset()` is empty (cpp 71); the ctor literals live in `new`.
+    // `reset` is empty; the ctor literals live in `new`.
 
-    /// `LazyPeonAI::OnScriptEventHappened` (`durotar.cpp:69`).
+    /// `lazy_peon_on_script_event`.
     /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn lazy_peon_on_script_event(&mut self, guid: ObjectGuid, event: u32) {
         if let Some(s) = self.lazy_peon_state_mut(guid) {
             s.state = event as u8;
         }
     }
 
-    /// `LazyPeonAI::SpellHit` (`durotar.cpp:73-83`).
+    /// `lazy_peon_spell_hit`.
     pub(super) fn lazy_peon_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -1857,7 +1835,7 @@ impl Map {
         }
     }
 
-    /// `LazyPeonAI::UpdateAI` (`durotar.cpp:85-148`): state machine, no
+    /// `lazy_peon_update`: state machine, no
     /// combat head.
     #[allow(clippy::too_many_lines)]
     pub(super) fn lazy_peon_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -1892,7 +1870,7 @@ impl Map {
                     }
                 };
                 if due {
-                    // Fork wake-to-home (durotar.cpp:97-99): emote
+                    // Wake-to-home : emote
                     // state clear; home read stays (no home-query
                     // helper; current position is the interim).
                     let _ = self.unit_set_emote_state(guid, 0);
@@ -1918,14 +1896,14 @@ impl Map {
                 if due {
                     self.cancel_aura(guid, LAZY_PEON_SPELL_BUFF_SLEEP);
                     if let Some(s) = self.lazy_peon_state_mut(guid) {
-                        // START_MOVING_TO_LUMBERPILE = 1 (cpp 44).
+                        // START_MOVING_TO_LUMBERPILE = 1.
                         s.state = 1;
                         s.timer_before_moving_to_lumberpile_ms = 2000;
                         s.timer_before_working_ms = 3000;
                     }
                 }
             }
-            // START_MOVING_TO_LUMBERPILE = 1 (cpp 44), distinct from the
+            // START_MOVING_TO_LUMBERPILE = 1 , distinct from the
             // WAKEUP arm above.
             1 => {
                 let due = {
@@ -1945,7 +1923,7 @@ impl Map {
                         && let Some(dest) = self.contact_point(guid, pile, CONTACT_DISTANCE + 0.2)
                     {
                         // `GetContactPoint(lumberPile, CONTACT_DISTANCE +
-                        // 0.2)` + `MovePoint(1, ..., PATHFINDING)` (cpp 130).
+                        // 0.2)` + `MovePoint(1, ..., PATHFINDING)`.
                         self.set_walk(guid, true);
                         self.creature_move_point(
                             guid,
@@ -1966,7 +1944,7 @@ impl Map {
                         self.do_script_text(LAZY_PEON_SAY_SPELL_HIT, guid, Some(player), -1);
                     }
                     if let Some(s) = self.lazy_peon_state_mut(guid) {
-                        // STATE_MOVING_TO_LUMBERPILE = 2 (cpp 45).
+                        // STATE_MOVING_TO_LUMBERPILE = 2.
                         s.state = 2;
                     }
                 }
@@ -1975,9 +1953,9 @@ impl Map {
         }
     }
 
-    /// `LazyPeonAI::MovementInform` (`durotar.cpp:150-169`).
+    /// `lazy_peon_movement_inform`.
     pub(super) fn lazy_peon_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Fork gates on `POINT_MOTION_TYPE` + id 1 (cpp 152).
+        // Gates on `POINT_MOTION_TYPE` + id 1.
         if point_id != 1 {
             return;
         }
@@ -1989,14 +1967,14 @@ impl Map {
                 _ => None,
             })
             .unwrap_or(LAZY_PEON_STATE_SLEEPING);
-        // STATE_MOVING_TO_LUMBERPILE = 2 (cpp 45).
+        // STATE_MOVING_TO_LUMBERPILE = 2.
         if state == 2 {
             if let Some(pile) =
                 self.nearest_gameobject_with_entry(guid, LAZY_PEON_GO_LUMBERPILE, 20.0)
             {
-                // Fork `SetFacingToObject` (cpp 159).
+                // `set_facing_to_object`.
                 self.set_facing_to_object(guid, pile);
-                // Fork work pose (cpp 160; `EMOTE_WORKING` = 234).
+                // Work pose (; `EMOTE_WORKING` = 234).
                 let _ = self.unit_set_emote_state(guid, 234);
             }
             if let Some(s) = self.lazy_peon_state_mut(guid) {
@@ -2004,7 +1982,7 @@ impl Map {
                 s.timer_before_sleep_ms = 120_000;
             }
         } else {
-            // STATE_MOVING_BACK arm (cpp 163-167).
+            // STATE_MOVING_BACK arm.
             if let Some(s) = self.lazy_peon_state_mut(guid) {
                 s.state = LAZY_PEON_STATE_SLEEPING;
             }
@@ -2019,13 +1997,13 @@ impl Map {
         })
     }
 
-    // Fork `Reset()` is empty (cpp 49); the ctor literals live in `new`.
+    // `reset` is empty; the ctor literals live in `new`.
 
-    /// `npc_piznikAI::JustRespawned` (`stonetalon_mountains.cpp:51-55`; base-chain shape,
+    /// `piznik_just_respawned` (; base-chain shape,
     /// routed via `creature_script_just_respawned`).
     #[allow(clippy::unused_self)]
     pub(super) fn piznik_just_respawned(&mut self, guid: ObjectGuid) {
-        // Fork untouchable respawn (stonetalon_mountains.cpp:53).
+        // Untouchable respawn.
         let _ = self.object_add_flag(
             guid,
             u32::from(offsets::UNIT_FIELD_FLAGS),
@@ -2033,7 +2011,7 @@ impl Map {
         );
     }
 
-    /// `npc_piznikAI::JustSummoned` (`stonetalon_mountains.cpp:57-62`).
+    /// `piznik_just_summoned`.
     pub(super) fn piznik_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         self.creature_move_point(
             summoned,
@@ -2043,8 +2021,8 @@ impl Map {
             0.0,
             0.0,
         );
-        // `SetHomePosition(959.931335, -261.39, -5.74659, 5.32)` (cpp 60).
-        // Home literal kept fork-digit-exact; it is the same f32 as the
+        // `SetHomePosition(959.931335, -261.39, -5.74659, 5.32)`.
+        // Home literal kept-digit-exact; it is the same f32 as the
         // lint-suggested truncation (verified: both round to
         // 959.9313354492188).
         #[allow(clippy::excessive_precision)]
@@ -2053,23 +2031,22 @@ impl Map {
         let _ = guid;
     }
 
-    /// `npc_piznikAI::JustDied` (`stonetalon_mountains.cpp:64-69`).
+    /// `piznik_just_died`.
     pub(super) fn piznik_just_died(&mut self, guid: ObjectGuid) {
         let in_event = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Piznik(s)) if s.in_event),
         );
         if in_event {
             // NEEDS-MAP-HELPER: `GetPlayer(pGuid)` + `FailQuest(
-            // QUEST_GERENOS_ORDERS)` (cpp 67).
+            // QUEST_GERENOS_ORDERS)`.
             if let Some(s) = self.piznik_state_mut(guid) {
                 s.in_event = false;
             }
         }
     }
 
-    /// `npc_piznikAI::StartEvent` (`stonetalon_mountains.cpp:72-82`):
-    /// quest-accept glue (cpp 138-146).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `piznik_start_event`: quest-accept glue.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn piznik_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         let in_event = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Piznik(s)) if s.in_event),
@@ -2077,15 +2054,15 @@ impl Map {
         if in_event {
             return;
         }
-        // NOTE: fork stores `player` for `GroupEventHappens` (quest
-        // glue, cpp 120-121); dropped (see unresolved).
+        // NOTE: stores `player` for `GroupEventHappens` (quest
+        // glue); dropped (see unresolved).
         let _ = player;
         if let Some(s) = self.piznik_state_mut(guid) {
             s.in_event = true;
             s.event_phase = PIZNIK_PHASE_INIT;
             s.event_timer_ms = 0;
         }
-        // Fork event start (stonetalon_mountains.cpp:79-81): PvP
+        // Event start : PvP
         // flag on, untouchable off, sticky escort-friend faction
         // (restore-on-respawn unresolved, same interim as the
         // escort sites).
@@ -2106,7 +2083,7 @@ impl Map {
         );
     }
 
-    /// `npc_piznikAI::AttackStart` (`stonetalon_mountains.cpp:84-90`).
+    /// `piznik_attack_start`.
     /// Its presence replaces the drive chase sync while the event runs.
     pub(super) fn piznik_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         let in_event = self.ai.get(&guid).is_some_and(
@@ -2118,11 +2095,11 @@ impl Map {
         self.attack_start(guid, victim);
     }
 
-    /// `npc_piznikAI::UpdateAI` (`stonetalon_mountains.cpp:92-127`).
+    /// `piznik_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn piznik_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Fork head: combat arm is melee-only; the event machine runs OOC
-        // (cpp 94-96). `get_hostile_target` is the read-only check.
+        // Head: combat arm is melee-only; the event machine runs OOC
+        // . `get_hostile_target` is the read-only check.
         if self.get_hostile_target(guid).is_some() {
             return;
         }
@@ -2137,8 +2114,8 @@ impl Map {
         if !in_event {
             return;
         }
-        // NEEDS-MAP-HELPER: `GetOrientation()` for the summon `o` below
-        // (cpp uses fixed orientations; transcribed literally).
+        // NEEDS-MAP-HELPER: orientation for the summon `o` below
+        // (fixed orientations; implemented literally).
         if phase == PIZNIK_PHASE_INIT {
             self.summon_creature(
                 PIZNIK_NPC_AMBUSHER_A,
@@ -2219,7 +2196,7 @@ impl Map {
             }
         }
         if timer > 180_000 && phase == PIZNIK_PHASE_END {
-            // Fork event end (stonetalon_mountains.cpp:120-124): PvP
+            // Event end : PvP
             // flag off plus faction restore (template faction, same
             // interim as the escort sites) below. The quest credit
             // stays: no quest-credit helper on `Map`.
@@ -2250,11 +2227,11 @@ impl Map {
         })
     }
 
-    /// `npc_murkdeepAI::Reset` (`darkshore.cpp:958-966`).
+    /// `murkdeep_reset`.
     pub(super) fn murkdeep_reset(&mut self, guid: ObjectGuid) {
         let sunder = self.rng.urand(0, 5);
         let net = self.rng.urand(0, 20);
-        // Fork ctor (cpp 944): spawn invisible + immune. `Reset`
+        // Ctor : spawn invisible + immune. `Reset`
         // itself does not touch visibility, so this arm only
         // fires pre-event (no evade mid-event re-hide).
         let fresh = self.ai.get(&guid).and_then(|ai| match &ai.script {
@@ -2279,8 +2256,8 @@ impl Map {
         }
     }
 
-    /// `npc_murkdeepAI::BeginEvent` (`darkshore.cpp:968-982`): areatrigger
-    /// glue (`at_murloc_camp`, cpp 1134-1158).
+    /// `murkdeep_begin_event`: areatrigger
+    /// glue (`at_murloc_camp`).
     pub(crate) fn murkdeep_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.murkdeep_state_mut(guid) {
             s.event_phase = 1;
@@ -2300,7 +2277,7 @@ impl Map {
         }
     }
 
-    /// `npc_murkdeepAI::GetPlayer` (`darkshore.cpp:1000-1014`).
+    /// `murkdeep_get_player`.
     fn murkdeep_get_player(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
         let (player, bonfire) = self.ai.get(&guid).and_then(|ai| match &ai.script {
             Some(CreatureScriptAi::Murkdeep(s)) => Some((s.player_guid, s.bonfire_guid)),
@@ -2312,7 +2289,7 @@ impl Map {
         if !self.gameobjects.contains_key(&bonfire) {
             return None;
         }
-        // `player->IsInRange(bonfire, 0.0, 50.0)` (cpp 1010).
+        // `player->IsInRange(bonfire, 0.0, 50.0)`.
         let (Some(pp), Some(bp)) = (self.object_position(player), self.object_position(bonfire))
         else {
             return None;
@@ -2328,20 +2305,20 @@ impl Map {
         Some(player)
     }
 
-    /// `npc_murkdeepAI::JustSummoned` (`darkshore.cpp:984-998`).
+    /// `murkdeep_just_summoned`.
     pub(super) fn murkdeep_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         if let Some(player) = self.murkdeep_get_player(guid) {
             self.enter_combat(summoned, player);
         } else {
             self.despawn_creature_now(summoned, 0);
-            // NEEDS-MAP-HELPER: `RemoveCorpse` (cpp 995).
+            // NEEDS-MAP-HELPER: `RemoveCorpse`.
             if let Some(s) = self.murkdeep_state_mut(guid) {
                 s.event_state = false;
             }
         }
     }
 
-    /// `npc_murkdeepAI::DoSummon` (`darkshore.cpp:1016-1032`).
+    /// `murkdeep_do_summon`.
     #[allow(clippy::needless_range_loop)]
     fn murkdeep_do_summon(&mut self, guid: ObjectGuid) {
         let phase = self
@@ -2352,7 +2329,7 @@ impl Map {
                 _ => None,
             })
             .unwrap_or(0);
-        // Fork summons at the murkdeep's own orientation (cpp 1022-1029).
+        // Summons at the murkdeep's own orientation.
         let o = self.unit_position(guid).map_or(0.0, |p| p.o);
         let kind = FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD;
         // 10 * MINUTE * IN_MILLISECONDS = 600_000.
@@ -2394,7 +2371,7 @@ impl Map {
         }
     }
 
-    /// `npc_murkdeepAI::DoAttack` (`darkshore.cpp:1034-1060`).
+    /// `murkdeep_do_attack`.
     fn murkdeep_do_attack(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let sunder_due = {
             let Some(s) = self.murkdeep_state_mut(guid) else {
@@ -2410,7 +2387,7 @@ impl Map {
         if sunder_due {
             let victim = self.unit_victim(guid);
             // NEEDS-MAP-HELPER: `GetSpellAuraHolder(SPELL_SUNDER_ARMOR)`
-            // stack < 5 gate (cpp 1039); `bot_has_aura` is bool-only.
+            // stack < 5 gate ; `bot_has_aura` is bool-only.
             let has = victim.is_some_and(|v| self.bot_has_aura(v, MURKDEEP_SPELL_SUNDER_ARMOR));
             if has {
                 if let Some(s) = self.murkdeep_state_mut(guid) {
@@ -2453,10 +2430,10 @@ impl Map {
         }
     }
 
-    /// `npc_murkdeepAI::UpdateAI` (`darkshore.cpp:1062-1129`).
+    /// `murkdeep_update`.
     pub(super) fn murkdeep_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if self.get_hostile_target(guid).is_none() {
-            // `GetVisibility() == VISIBILITY_OFF` gate (cpp 1066).
+            // `GetVisibility == VISIBILITY_OFF` gate.
             let (phase, event_state) = self
                 .ai
                 .get(&guid)
@@ -2467,13 +2444,13 @@ impl Map {
                 .unwrap_or((0, false));
             if phase == 0 && event_state && self.get_visibility(guid) == UnitVisibility::Off {
                 self.despawn_creature_now(guid, 0);
-                // NEEDS-MAP-HELPER: `RemoveCorpse` (cpp 1068).
+                // NEEDS-MAP-HELPER: `RemoveCorpse`.
                 return;
             }
             if phase != 0 {
                 if !event_state {
                     self.despawn_creature_now(guid, 0);
-                    // NEEDS-MAP-HELPER: `RemoveCorpse` (cpp 1077).
+                    // NEEDS-MAP-HELPER: `RemoveCorpse`.
                     return;
                 }
                 let due = {
@@ -2501,7 +2478,7 @@ impl Map {
                             // `RemoveFlag(UNIT_FIELD_FLAGS,
                             // UNIT_FLAG_IMMUNE_TO_NPC |
                             // UNIT_FLAG_IMMUNE_TO_PLAYER)` + visibility ON
-                            // (cpp 1096-1098).
+                            //.
                             self.set_visibility(guid, UnitVisibility::On);
                             let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
                             let _ = self.object_set_field(
@@ -2515,7 +2492,7 @@ impl Map {
                                 self.attack_start(guid, player);
                             } else {
                                 self.despawn_creature_now(guid, 0);
-                                // NEEDS-MAP-HELPER: `RemoveCorpse` (cpp 1108).
+                                // NEEDS-MAP-HELPER: `RemoveCorpse`.
                             }
                             if let Some(s) = self.murkdeep_state_mut(guid) {
                                 s.event_phase = 0;
@@ -2551,7 +2528,7 @@ impl Map {
         })
     }
 
-    /// `npc_magrami_spetreAI::Reset` (`desolace.cpp:381-389`).
+    /// `magrami_spetre_reset`.
     pub(super) fn magrami_spetre_reset(&mut self, guid: ObjectGuid) {
         let curse = self.rng.urand(5000, 9000);
         if let Some(s) = self.magrami_spectre_state_mut(guid) {
@@ -2568,24 +2545,24 @@ impl Map {
         }
     }
 
-    /// `npc_magrami_spetreAI::turnGreen` (`desolace.cpp:409-415`).
+    /// `magrami_spetre_turn_green`.
     fn magrami_spetre_turn_green(&mut self, guid: ObjectGuid) {
         self.cancel_aura(guid, MAGRAMI_SPELL_BLUE_AURA);
         self.apply_aura_by_id(guid, MAGRAMI_SPELL_GREEN_AURA, guid);
-        // Fork `SetFactionTemplateId(FACTION_ENNEMY)` (cpp 413; 16,
-        // fork enum, cf. `FACTION_ENNEMY` 16 at the magrami header).
+        // `set_faction_template_id(FACTION_ENNEMY)` (; 16,
+        // Enum, cf. `FACTION_ENNEMY` 16 at the magrami header).
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 16);
         if let Some(s) = self.magrami_spectre_state_mut(guid) {
             s.is_green = true;
         }
     }
 
-    /// `npc_magrami_spetreAI::SetMagnetGuid` (`desolace.cpp:452-463`): GO
-    /// glue (`DefineMagramiMagnet`, cpp 467-473).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `magrami_spetre_set_magnet` : GO
+    /// glue (`DefineMagramiMagnet`).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn magrami_spetre_set_magnet(&mut self, guid: ObjectGuid, magnet: ObjectGuid) {
-        // `GetContactPoint(magnet GO, 1)` + `SetHomePosition` (cpp 459);
-        // `MovePoint(2, ...)` below is transcribed.
+        // `GetContactPoint(magnet GO, 1)` + `SetHomePosition` ;
+        // `MovePoint(2, ...)` below is implemented.
         if let Some(dest) = self.contact_point(guid, magnet, 1.0) {
             self.creature_set_home_position(guid, Position::new(dest.x, dest.y, dest.z, 0.0));
             self.creature_move_point(guid, 2, dest, MAGRAMI_MOVE_PATHFINDING, 0.0, 0.0);
@@ -2593,9 +2570,9 @@ impl Map {
         let _ = magnet;
     }
 
-    /// `npc_magrami_spetreAI::MovementInform` (`desolace.cpp:396-403`).
+    /// `magrami_spetre_movement_inform`.
     pub(super) fn magrami_spetre_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Fork gates on `POINT_MOTION_TYPE` + id 2 (cpp 400).
+        // Gates on `POINT_MOTION_TYPE` + id 2.
         let green = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::MagramiSpectre(s)) if s.is_green),
         );
@@ -2605,7 +2582,7 @@ impl Map {
         self.magrami_spetre_turn_green(guid);
     }
 
-    /// `npc_magrami_spetreAI::JustReachedHome` (`desolace.cpp:404-408`; routed via
+    /// `magrami_spetre_just_reached_home` (; routed via
     /// `creature_script_just_reached_home`).
     pub(super) fn magrami_spetre_just_reached_home(&mut self, guid: ObjectGuid) {
         let green = self.ai.get(&guid).is_some_and(
@@ -2616,7 +2593,7 @@ impl Map {
         }
     }
 
-    /// `npc_magrami_spetreAI::UpdateAI` (`desolace.cpp:417-435`).
+    /// `magrami_spetre_update`.
     pub(super) fn magrami_spetre_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -2650,9 +2627,9 @@ impl Map {
         }
     }
 
-    /// `npc_magrami_spetreAI::UpdateAI_corpse` (`desolace.cpp:436-451`).
+    /// `magrami_spetre_update_corpse`.
     /// NO-DISPATCHER-YET (corpse-tick virtual).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn magrami_spetre_update_corpse(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(s) = self.magrami_spectre_state_mut(guid) else {
@@ -2666,8 +2643,8 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetGameObject(guidMagnet)` +
-            // `go_ghost_magnetAI::MagramiSpectreDied` (cpp 440-445).
+            // NEEDS-MAP-HELPER: `GetGameObject(guidMagnet)` + ghost-magnet
+            // spectre-died hook.
             if let Some(s) = self.magrami_spectre_state_mut(guid) {
                 s.corpse_timer_ms = 150_000;
             }
@@ -2681,7 +2658,7 @@ impl Map {
         })
     }
 
-    /// `npc_archmage_tervoshAI::Reset` (`dustwallow_marsh.cpp:77-83`).
+    /// `tervosh_reset`.
     pub(super) fn tervosh_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.tervosh_state_mut(guid) {
             s.event_started = false;
@@ -2691,18 +2668,18 @@ impl Map {
         }
     }
 
-    /// `npc_archmage_tervoshAI::resetDespawnDelay` (cpp 73): areatrigger
-    /// glue (`AreaTrigger_at_sentry_point`, cpp 234).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `tervosh_reset_despawn_delay`: areatrigger
+    /// glue (`AreaTrigger_at_sentry_point`).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn tervosh_reset_despawn_delay(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.tervosh_state_mut(guid) {
             s.despawn_delay_timer_ms = TERVOSH_SPAWN_DURATION_MS;
         }
     }
 
-    /// `npc_archmage_tervoshAI::getCurrentPhase` (cpp 75): areatrigger
-    /// glue (cpp 236/238).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `tervosh_current_phase`: areatrigger
+    /// glue (/238).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn tervosh_current_phase(&self, guid: ObjectGuid) -> u32 {
         self.ai
             .get(&guid)
@@ -2713,8 +2690,7 @@ impl Map {
             .unwrap_or(TERVOSH_PHASE_ARRIVE)
     }
 
-    /// `npc_archmage_tervoshAI::UpdateAI` (`dustwallow_marsh.cpp:85-179`):
-    /// event machine, else base (no-op here).
+    /// `tervosh_update`: event machine, else base (no-op here).
     #[allow(clippy::too_many_lines)]
     pub(super) fn tervosh_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let (started, phase) = self
@@ -2744,7 +2720,7 @@ impl Map {
                     }
                 };
                 if due {
-                    // `SetVisibility(VISIBILITY_ON)` (cpp 95).
+                    // `SetVisibility(VISIBILITY_ON)`.
                     self.set_visibility(guid, UnitVisibility::On);
                     if let Some(s) = self.tervosh_state_mut(guid) {
                         s.next_phase_delay_timer_ms = 1000;
@@ -2789,7 +2765,7 @@ impl Map {
                     }
                 };
                 if due {
-                    // Guards within 10 yd face Tervosh and salute (cpp 125-139).
+                    // Guards within 10 yd face Tervosh and salute.
                     let me = self.unit_position(guid).unwrap_or_default();
                     let guards: Vec<ObjectGuid> = self
                         .creatures
@@ -2808,8 +2784,7 @@ impl Map {
                         .collect();
                     for guard in guards {
                         // `!IsInCombat` gate + `StopMoving` +
-                        // `SetFacingToObject(tervosh)` (cpp 131-135):
-                        // movement restores automatically.
+                        // `SetFacingToObject(tervosh)`: movement restores automatically.
                         if self.ai_in_combat(guard) {
                             continue;
                         }
@@ -2859,8 +2834,8 @@ impl Map {
                     }
                 };
                 if due {
-                    // `static_cast<TemporarySummon*>(m_creature)->UnSummon()`
-                    // (cpp 170).
+                    // `static_cast<TemporarySummon*>(m_creature)->UnSummon`
+                    //.
                     self.despawn_creature_now(guid, 0);
                 }
             }
@@ -2875,7 +2850,7 @@ impl Map {
         })
     }
 
-    /// `npc_lady_jaina_proudmooreAI::Reset` (`dustwallow_marsh.cpp:291-295`).
+    /// `jaina_reset`.
     pub(super) fn jaina_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.jaina_state_mut(guid) {
             s.spell_timer_ms = 3000;
@@ -2883,17 +2858,17 @@ impl Map {
         }
     }
 
-    /// `npc_lady_jaina_proudmooreAI::EnterCombat` (`dustwallow_marsh.cpp:297`; EnterCombat-via-aggro shape,
+    /// `jaina_enter_combat` (; EnterCombat-via-aggro shape,
     /// routed via `creature_script_aggro`).
     #[allow(clippy::unused_self)]
     pub(super) fn jaina_enter_combat(&mut self, guid: ObjectGuid, _enemy: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `PlayDistanceSound(5882)` (cpp 297).
+        // NEEDS-MAP-HELPER: `PlayDistanceSound(5882)`.
         let _ = guid;
     }
 
-    /// `npc_lady_jaina_proudmooreAI::UpdateAI` (`dustwallow_marsh.cpp:299-364`).
+    /// `jaina_update`.
     pub(super) fn jaina_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Extra `IsNonMeleeSpellCasted` gate (cpp 301).
+        // Extra `IsNonMeleeSpellCasted` gate.
         if self.bot_casting_spell(guid).is_some() {
             return;
         }
@@ -2913,11 +2888,11 @@ impl Map {
         };
         if special_due {
             // Water-elemental arm gated by guardian count (no helper):
-            // teleport arm transcribed, elemental arm NEEDS (cpp 306-309).
+            // teleport arm implemented, elemental arm NEEDS.
             if self.do_cast_spell_if_can(guid, JAINA_SPELL_TELEPORT, CastTarget::Unit(victim)) {
                 // NEEDS-MAP-HELPER: `GetDistance2d(-4018.1, -4524.24) > 40`
                 // gate + `_removeAttacker` / `modifyThreatPercent(-101)`
-                // (cpp 317-323); threat re-percent exists as
+                // ; threat re-percent exists as
                 // `modify_threat_percent_of`.
                 let next = self.rng.urand(10_000, 30_000);
                 if let Some(s) = self.jaina_state_mut(guid) {
@@ -2963,7 +2938,7 @@ impl Map {
                     }
                 }
                 _ => {
-                    // `SelectRandomUnfriendlyTarget(nullptr, 25.0)` (cpp 351).
+                    // `SelectRandomUnfriendlyTarget(nullptr, 25.0)`.
                     if let Some(target) = self.select_random_hostile(guid) {
                         if self.do_cast_spell_if_can(
                             guid,
@@ -2988,7 +2963,7 @@ impl Map {
         })
     }
 
-    /// `npc_emberstrifeAI::Reset` (`dustwallow_marsh.cpp:610-616`).
+    /// `emberstrife_reset`.
     pub(super) fn emberstrife_reset(&mut self, guid: ObjectGuid) {
         let cleave = self.rng.urand(6000, 8000);
         let breath = self.rng.urand(8000, 12_000);
@@ -3000,7 +2975,7 @@ impl Map {
         }
     }
 
-    /// `npc_emberstrifeAI::UpdateAI` (`dustwallow_marsh.cpp:618-664`).
+    /// `emberstrife_update`.
     pub(super) fn emberstrife_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -3056,7 +3031,7 @@ impl Map {
                 s.flame_breath_timer_ms = next;
             }
         }
-        // Frenzy below 60% (cpp 649-661); 2 * MINUTE * IN_MILLISECONDS +
+        // Frenzy below 60% ; 2 * MINUTE * IN_MILLISECONDS +
         // 500 = 120_500.
         if self.creature_health_percent(guid) < 60.0 {
             let frenzy_due = {
@@ -3088,14 +3063,14 @@ impl Map {
         })
     }
 
-    /// `npc_cursed_oozeAI::Reset` (`felwood.cpp:64`).
+    /// `cursed_ooze_reset`.
     pub(super) fn cursed_ooze_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.cursed_ooze_state_mut(guid) {
             s.spell_timer_ms = 3000;
         }
     }
 
-    /// `npc_cursed_oozeAI::SpellHit` (`felwood.cpp:46-50`).
+    /// `cursed_ooze_spell_hit`.
     pub(super) fn cursed_ooze_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -3107,7 +3082,7 @@ impl Map {
         }
     }
 
-    /// `npc_cursed_oozeAI::UpdateAI` (`felwood.cpp:52-63`).
+    /// `cursed_ooze_update`.
     pub(super) fn cursed_ooze_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -3138,14 +3113,14 @@ impl Map {
         })
     }
 
-    /// `npc_tainted_oozeAI::Reset` (`felwood.cpp:95`).
+    /// `tainted_ooze_reset`.
     pub(super) fn tainted_ooze_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.tainted_ooze_state_mut(guid) {
             s.spell_timer_ms = 3000;
         }
     }
 
-    /// `npc_tainted_oozeAI::SpellHit` (`felwood.cpp:76-81`).
+    /// `tainted_ooze_spell_hit`.
     pub(super) fn tainted_ooze_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -3157,7 +3132,7 @@ impl Map {
         }
     }
 
-    /// `npc_tainted_oozeAI::UpdateAI` (`felwood.cpp:83-94`).
+    /// `tainted_ooze_update`.
     pub(super) fn tainted_ooze_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -3181,13 +3156,13 @@ impl Map {
         let _ = victim;
     }
 
-    // `boss_omenAI` is stateless (fork `Reset` is empty, cpp 15): variant
+    // `boss_omenAI` is stateless (`Reset` is empty): variant
     // `Omen` carries no payload, no state accessor.
 
-    /// `boss_omenAI::MovementInform` (`boss_omen.cpp:23-37`).
+    /// `omen_movement_inform`.
     #[allow(clippy::match_same_arms)]
     pub(super) fn omen_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Fork gates on `POINT_MOTION_TYPE` (cpp 25).
+        // Gates on `POINT_MOTION_TYPE`.
         let opts = OMEN_MOVE_PATHFINDING | OMEN_MOVE_RUN_MODE;
         match point_id {
             1 => self.creature_move_point(
@@ -3207,33 +3182,31 @@ impl Map {
                 0.0,
             ),
             3 => {
-                // `GetMotionMaster()->Clear(false, true)` + `Initialize()`
-                // (cpp 34-35): re-init the motion stack.
+                // `GetMotionMaster->Clear(false, true)` + `Initialize`: re-init the motion stack.
                 self.motion_clear(guid);
             }
             _ => {}
         }
     }
 
-    /// `boss_omenAI::UpdateAI` (`boss_omen.cpp:39-48`).
+    /// `omen_update`.
     pub(super) fn omen_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
         let _ = victim;
         let _ = diff_ms;
-        // NEEDS-MAP-HELPER: `UpdateSpellsList(uiDiff)` guarding
-        // `!m_CreatureSpells.empty()` (cpp 44-45); the DB spell list has no
-        // port helper (precedent: NAXX `UpdateSpellsList` NEEDS).
+        // NEEDS-MAP-HELPER: `UpdateSpellsList(uiDiff)` guarding an empty
+        // DB spell list; no creature-spell-list helper (precedent: NAXX
+        // `UpdateSpellsList` NEEDS).
     }
 
-    /// `boss_omenAI::SpellHit` (`boss_omen.cpp:50-59`).
+    /// `omen_spell_hit`.
     pub(super) fn omen_spell_hit(&mut self, guid: ObjectGuid, _caster: ObjectGuid, spell_id: u32) {
         if spell_id != OMEN_SPELL_ELUNES_CANDLE {
             return;
         }
-        // `DoCastSpellIfCan(m_creature, SPELL_SELF_DAMAGE, true)` (cpp 57):
-        // triggered cast (malgen `malgen_triggered_cast` pattern).
+        // `DoCastSpellIfCan(m_creature, SPELL_SELF_DAMAGE, true)`: triggered cast (malgen `malgen_triggered_cast` pattern).
         let _ = self.cast_spell(
             guid,
             OMEN_SPELL_SELF_DAMAGE,
@@ -3246,27 +3219,26 @@ impl Map {
         );
     }
 
-    /// `boss_omenAI::JustDied` (`boss_omen.cpp:62-68`).
+    /// `omen_just_died`.
     pub(super) fn omen_just_died(&mut self, guid: ObjectGuid) {
         self.do_cast_spell_if_can(guid, OMEN_SPELL_OMENS_MOONLIGHT, CastTarget::SelfCast);
-        // NEEDS-MAP-HELPER: `OmenData.m_uiNextRespawn = time(nullptr) + 15 *
-        // MINUTE` + `m_bOmenAlive = false` (cpp 64-65, respawn/game-event
-        // state — S-42B lane state, not the spawn seam).
+        // NEEDS-MAP-HELPER: respawn timer (now + 15 min) + alive flag
+        // (respawn/game-event state — lane state, not the spawn seam).
         // `DespawnOrUnsummon(5 * MINUTE * IN_MILLISECONDS)` timed arm
-        // (cpp 67; 300_000): the corpse shows 5min; the kill-staged
+        // (; 300_000): the corpse shows 5min; the kill-staged
         // respawn yields to the delayed flow.
         let delay = self.creature_respawn_delay(guid);
         self.respawns_due.remove(&guid);
         self.despawn_creature_after(guid, 300_000, delay);
     }
 
-    /// `boss_omenAI::OnRemoveFromWorld` (`boss_omen.cpp:17-21`).
+    /// `omen_on_remove_from_world`.
     /// NO-DISPATCHER-YET.
     #[allow(clippy::unused_self)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn omen_on_remove_from_world(&mut self, _guid: ObjectGuid) {
         // NEEDS-MAP-HELPER: `sGameEventMgr.IsActiveEvent/
-        // StopEvent(GAME_EVENT_MINIONS_OF_OMEN)` (cpp 19-20).
+        // StopEvent(GAME_EVENT_MINIONS_OF_OMEN)`.
     }
 
     fn eranikus_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut EranikusAi> {
@@ -3276,7 +3248,7 @@ impl Map {
         })
     }
 
-    /// `boss_eranikusAI::Reset` (`moonglade.cpp:971-987`).
+    /// `eranikus_reset`.
     pub(super) fn eranikus_reset(&mut self, guid: ObjectGuid) {
         if let Some(ai) = self.ai.get_mut(&guid) {
             ai.combat_movement = false;
@@ -3294,12 +3266,11 @@ impl Map {
         }
     }
 
-    /// `boss_eranikusAI::EnterEvadeMode` (`moonglade.cpp:989-1028`):
-    /// pre-base work ONLY (the dispatcher calls reset after).
+    /// `eranikus_enter_evade`: pre-base work ONLY (the dispatcher calls reset after).
     pub(super) fn eranikus_enter_evade(&mut self, guid: ObjectGuid) {
         if self.creature_health_percent(guid) < 20.0 {
             // `RemoveAllAuras` / `DeleteThreatList` / `CombatStop(true)`
-            // (cpp 993-996; `LoadCreatureAddon(true)` re-application is
+            // (; `LoadCreatureAddon(true)` re-application is
             // unmodeled — named remainder; `SetLootRecipient` runs in the
             // dispatcher base evade after this pre-base hook).
             self.remove_all_auras(guid);
@@ -3312,7 +3283,7 @@ impl Map {
                     s.remulos_guid = remulos;
                 }
                 // Cross-AI `EnterEvadeMode` on Remulos + `RemoveAllAuras` /
-                // `DeleteThreatList` / `CombatStop(true)` (cpp 1004-1007).
+                // `DeleteThreatList` / `CombatStop(true)`.
                 self.enter_evade_mode(remulos);
                 self.remove_all_auras(remulos);
                 self.delete_threat_list(remulos);
@@ -3322,10 +3293,10 @@ impl Map {
             if let Some(s) = self.eranikus_state_mut(guid) {
                 s.event_timer_ms = 5000;
             }
-            // Fork `SetFactionTemplateId(FACTION_FRIENDLY)` (cpp 1015,
+            // `set_faction_template_id(FACTION_FRIENDLY)`
             // literal 35).
             let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
-            // Fork sub-20% evade flags (cpp 1016).
+            // Sub-20% evade flags.
             let _ = self.object_add_flag(
                 guid,
                 u32::from(offsets::UNIT_FIELD_FLAGS),
@@ -3343,7 +3314,7 @@ impl Map {
         }
     }
 
-    /// `boss_eranikusAI::KilledUnit` (`moonglade.cpp:1030-1036`).
+    /// `eranikus_killed_unit`.
     pub(super) fn eranikus_killed_unit(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         if !victim.is_player() {
             return;
@@ -3351,9 +3322,9 @@ impl Map {
         self.do_script_text(ERANIKUS_SAY_ERANIKUS_KILL, guid, None, -1);
     }
 
-    /// `boss_eranikusAI::DoSummonHealers` (`moonglade.cpp:1038-1046`).
+    /// `eranikus_do_summon_healers`.
     fn eranikus_do_summon_healers(&mut self, guid: ObjectGuid) {
-        // Fork `GetRandomPoint(..., 10.0)` per priestess (cpp 1043).
+        // `get_random_point(..., 10.0)` per priestess.
         let base = ERANIKUS_TYRANDE_LOCS[0];
         let base_pos = Position::new(base.0, base.1, base.2, 0.0);
         for _ in 0..ERANIKUS_MAX_PRIESTESS {
@@ -3368,7 +3339,7 @@ impl Map {
         }
     }
 
-    /// `boss_eranikusAI::DoDespawnSummoned` (`moonglade.cpp:1068-1077`).
+    /// `eranikus_despawn_summoned`.
     fn eranikus_despawn_summoned(&mut self, guid: ObjectGuid) {
         let guids = self
             .ai
@@ -3385,7 +3356,7 @@ impl Map {
         }
     }
 
-    /// `boss_eranikusAI::JustSummoned` (`moonglade.cpp:1048-1066`).
+    /// `eranikus_just_summoned`.
     pub(super) fn eranikus_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         let entry = self.object_entry(summoned);
         let opts = ERANIKUS_MOVE_PATHFINDING | ERANIKUS_MOVE_RUN_MODE;
@@ -3406,9 +3377,9 @@ impl Map {
             if let Some(s) = self.eranikus_state_mut(guid) {
                 s.priestess_guids.push(summoned);
             }
-            // NEEDS-MAP-HELPER: `SetFactionTemplateId(495)` (cpp 1063).
+            // NEEDS-MAP-HELPER: `SetFactionTemplateId(495)`.
             let l = ERANIKUS_TYRANDE_LOCS[1];
-            // Fork `GetRandomPoint(tyrandeLoc[1], 10.0)` start (cpp 1060).
+            // `get_random_point(tyrandeLoc[1], 10.0)` start.
             let dest = self
                 .random_point(Position::new(l.0, l.1, l.2, 0.0), 10.0)
                 .unwrap_or(Position::new(l.0, l.1, l.2, 0.0));
@@ -3416,14 +3387,14 @@ impl Map {
         }
     }
 
-    /// `boss_eranikusAI::SummonedMovementInform` (`moonglade.cpp:1079-1131`).
+    /// `eranikus_summoned_movement_inform`.
     pub(super) fn eranikus_summoned_movement_inform(
         &mut self,
         guid: ObjectGuid,
         summoned: ObjectGuid,
         point_id: u32,
     ) {
-        // Fork gates on `POINT_MOTION_TYPE` (cpp 1081).
+        // Gates on `POINT_MOTION_TYPE`.
         let opts = ERANIKUS_MOVE_PATHFINDING | ERANIKUS_MOVE_RUN_MODE;
         let entry = self.object_entry(summoned);
         let is_tyrande = entry == Some(ERANIKUS_NPC_TYRANDE_WHISPERWIND);
@@ -3469,9 +3440,9 @@ impl Map {
                         0.0,
                     );
                 } else if is_priestess {
-                    // Fork priestess scatter (moonglade.cpp:1100-1103):
+                    // Priestess scatter :
                     // dismount, then a random point near the heal
-                    // spot (the second dismount at cpp 1120 is the
+                    // spot (the second dismount at is the
                     // same idempotent call on arrival).
                     self.unit_unmount(summoned);
                     let l = ERANIKUS_TYRANDE_LOCS[5];
@@ -3491,13 +3462,13 @@ impl Map {
             ERANIKUS_POINT_TYRANDE_HEAL => {
                 if is_tyrande {
                     self.do_script_text(ERANIKUS_SAY_TYRANDE_HEAL, summoned, None, -1);
-                    // Fork Tyrande dismount (moonglade.cpp:1111).
+                    // Tyrande dismount.
                     self.unit_unmount(summoned);
                     if let Some(s) = self.eranikus_state_mut(guid) {
                         s.tyrande_move_timer_ms = 5000;
                     }
                 } else if is_priestess {
-                    // Fork priestess dismount (moonglade.cpp:1117/1120).
+                    // Priestess dismount (/1120).
                     self.unit_unmount(summoned);
                     if self.creature_health_percent(guid) > 20.0 {
                         self.attack_start(summoned, guid);
@@ -3516,10 +3487,10 @@ impl Map {
         }
     }
 
-    /// `boss_eranikusAI::MovementInform` (`moonglade.cpp:1133-1141`).
+    /// `eranikus_movement_inform`.
     pub(super) fn eranikus_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Fork gates on `POINT_MOTION_TYPE` + id
-        // `POINT_ID_ERANIKUS_REDEEMED` (cpp 1135).
+        // Gates on `POINT_MOTION_TYPE` + id
+        // `POINT_ID_ERANIKUS_REDEEMED`.
         if point_id != ERANIKUS_POINT_ERANIKUS_REDEEMED {
             return;
         }
@@ -3529,9 +3500,9 @@ impl Map {
         }
     }
 
-    /// `boss_eranikusAI::UpdateAI` redemption event arm (`moonglade.cpp:1144-1210`).
-    /// Fork head is `m_uiEventTimer <= uiDiff` with `++m_uiEventPhase` after
-    /// the switch (cpp 1146/1206).
+    /// `eranikus_event_update` redemption event arm.
+    /// Head is `m_uiEventTimer <= uiDiff` with `++m_uiEventPhase` after
+    /// the switch (/1206).
     #[allow(unused_assignments)]
     fn eranikus_event_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let timer = self
@@ -3554,15 +3525,15 @@ impl Map {
         let mut next = 0;
         match phase {
             0 => {
-                // Make Tyrande kneel and stop casting (cpp 1151-1163).
+                // Make Tyrande kneel and stop casting.
                 if self.creatures.contains_key(&tyrande) {
-                    // `InterruptNonMeleeSpells(false)` (cpp 1154).
+                    // `InterruptNonMeleeSpells(false)`.
                     self.interrupt_non_melee_spells(tyrande, false, 0);
                     self.unit_set_byte(tyrande, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_KNEEL);
                     self.do_script_text(ERANIKUS_EMOTE_TYRANDE_KNEEL, tyrande, None, -1);
                 }
-                // NEEDS-MAP-HELPER: `sWorld.SendBroadcastTextToWorld(
-                // EMOTE_ERANIKUS_REDEEM)` (cpp 1160).
+                // NEEDS-MAP-HELPER: broadcast-text-to-world
+                // (EMOTE_ERANIKUS_REDEEM).
                 self.unit_set_byte(
                     guid,
                     offsets::UNIT_FIELD_BYTES_1,
@@ -3611,21 +3582,20 @@ impl Map {
                 next = 7000;
             }
             _ => {
-                // Complete quest and end event (cpp 1194-1204).
+                // Complete quest and end event.
                 if self.creatures.contains_key(&tyrande) {
                     self.unit_set_byte(tyrande, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
-                    // `ForcedDespawn(9000)` (cpp 1198): bows out, gone 9s
+                    // `ForcedDespawn(9000)` : bows out, gone 9s
                     // later on the staged delay.
                     let delay = self.creature_respawn_delay(tyrande);
                     self.despawn_creature_after(tyrande, 9_000, delay);
                 }
                 if self.creatures.contains_key(&remulos) {
-                    // NEEDS-MAP-HELPER: `((npc_keeper_remulosAI*)pRemulos->
-                    // AI())->DoHandleOutro(m_creature)` cross-AI call (cpp
-                    // 1201).
+                    // NEEDS-MAP-HELPER: remulos outro cross-AI call
+                    // (handle-outro).
                 }
                 self.handle_emote_command(guid, ERANIKUS_EMOTE_ONESHOT_BOW);
-                // `ForcedDespawn(2000)` (cpp 1203): same delayed shape.
+                // `ForcedDespawn(2000)` : same delayed shape.
                 let delay = self.creature_respawn_delay(guid);
                 self.despawn_creature_after(guid, 2_000, delay);
                 next = 0;
@@ -3637,14 +3607,14 @@ impl Map {
         }
     }
 
-    /// `boss_eranikusAI::UpdateAI` (`moonglade.cpp:1212-1315`).
+    /// `eranikus_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn eranikus_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         self.eranikus_event_update(guid, diff_ms);
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Threat-list melee preference (cpp 1218-1227): attackers that can
+        // Threat-list melee preference : attackers that can
         // reach in melee gain +5% threat when the victim cannot be reached.
         if !self.can_reach_melee(guid, victim) {
             for attacker in self.threat_targets_sorted(guid) {
@@ -3653,7 +3623,7 @@ impl Map {
                 }
             }
         }
-        // Tyrande absolution move (cpp 1229-1239).
+        // Tyrande absolution move.
         let tyrande_due = {
             let Some(s) = self.eranikus_state_mut(guid) else {
                 return;
@@ -3684,7 +3654,7 @@ impl Map {
                 );
             }
         }
-        // Health-check stages (cpp 1242-1288).
+        // Health-check stages.
         let health = self.creature_health_percent(guid);
         let check = self.eranikus_state_mut(guid).map_or(0, |s| s.health_check);
         if health < f32::from(check) {
@@ -3705,7 +3675,7 @@ impl Map {
                     if self.creatures.contains_key(&tyrande) {
                         self.do_script_text(ERANIKUS_SAY_TYRANDE_APPEAR, tyrande, None, -1);
                     }
-                    // Priestesses arrive after Tyrande (cpp 1251).
+                    // Priestesses arrive after Tyrande.
                     if let Some(s) = self.eranikus_state_mut(guid) {
                         s.health_check = 83;
                     }
@@ -3827,13 +3797,12 @@ impl Map {
         })
     }
 
-    /// `npc_solenorAI::Reset` (`silithus.cpp:245-281`).
+    /// `solenor_reset`.
     pub(super) fn solenor_reset(&mut self, guid: ObjectGuid) {
         let entry = self.object_entry(guid);
         if entry == Some(SOLENOR_NPC_NELSON_THE_NICE) {
-            // `SetRespawnDelay/Time(35 * MINUTE)` (cpp 252) + home snap +
-            // teleport (cpp 253-254) + gossip flag (cpp 260); the
-            // waypoint-motion setup (cpp 255-258) rides S-41G.
+            // Respawn delay/time (35 min) + home snap + teleport +
+            // gossip flag; the waypoint-motion setup rides the motion seam.
             self.set_creature_respawn_delay(guid, 35 * 60);
             self.set_creature_respawn_time(guid, 35 * 60);
             if let Some(c) = self.creatures.get_mut(&guid) {
@@ -3874,10 +3843,10 @@ impl Map {
         }
     }
 
-    /// `npc_solenorAI::Transform` (`silithus.cpp:284-291`) + `BeginEvent`
-    /// (`silithus.cpp:293-300`, script-event glue, cpp 464-468).
+    /// `solenor_transform` + `BeginEvent`
+    /// (script-event glue).
     fn solenor_transform(&mut self, guid: ObjectGuid) {
-        // Fork `Transform` (silithus.cpp:284-290): entry morph, home
+        // `transform`: entry morph, home
         // to current, idle default movement, motion re-init, `Reset`.
         self.creature_update_entry(guid, SOLENOR_NPC_THE_SLAYER);
         if let Some(pos) = self.object_position(guid) {
@@ -3890,24 +3859,23 @@ impl Map {
         self.solenor_reset(guid);
     }
 
-    /// `npc_solenorAI::BeginEvent` (`silithus.cpp:293-300`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `solenor_begin_event`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn solenor_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.solenor_state_mut(guid) {
             s.hunter_guid = player;
         }
-        // Fork event start (silithus.cpp:296-298): motion stop +
-        // idle plus npc-flags clear (ported below); the motion stop
-        // stays (S-41G motion seam).
+        // Event start: motion stop + idle plus npc-flags clear
+        // (implemented below); the motion stop stays (motion seam).
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_NPC_FLAGS), 0);
         if let Some(s) = self.solenor_state_mut(guid) {
             s.transform = true;
         }
     }
 
-    /// `npc_solenorAI::OnScriptEventHappened` (`silithus.cpp:464-468`).
+    /// `solenor_on_script_event`.
     /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn solenor_on_script_event(
         &mut self,
         guid: ObjectGuid,
@@ -3915,21 +3883,21 @@ impl Map {
         _data: u32,
         invoker: ObjectGuid,
     ) {
-        // Fork gates on `pInvoker->IsPlayer()` (cpp 466).
+        // Gates on `pInvoker->IsPlayer`.
         if invoker.is_player() {
             self.solenor_begin_event(guid, invoker);
         }
     }
 
-    /// `npc_solenorAI::Aggro` (`silithus.cpp:303-311`).
+    /// `solenor_aggro`.
     pub(super) fn solenor_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // Fork gates on hunter class + guid match (cpp 305; quest-status arm
+        // Gates on hunter class + guid match (; quest-status arm
         // commented out).
         if !who.is_player() {
             self.solenor_demon_despawn(guid, true);
             return;
         }
-        // NEEDS-MAP-HELPER: `pWho->GetClass() == CLASS_HUNTER` (cpp 305).
+        // NEEDS-MAP-HELPER: hunter-class check.
         let hunter = self
             .solenor_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_guid);
@@ -3942,27 +3910,27 @@ impl Map {
         }
     }
 
-    /// `npc_solenorAI::EnterEvadeMode` (`silithus.cpp:313-318`): pre-base
+    /// `solenor_enter_evade`: pre-base
     /// work ONLY (the dispatcher calls reset after).
     #[allow(clippy::unused_self)]
     pub(super) fn solenor_enter_evade(&mut self, _guid: ObjectGuid) {
-        // NOTE: `RemoveGuardians` (cpp 315) removes guardian-type pets
+        // NOTE: `RemoveGuardians` removes guardian-type pets
         // only; temp-summon guardian typing is an explicit Tier-1 non-goal
         // (`pets.rs`), so the call is a no-op here. The base evade runs in
         // the dispatcher after this hook.
     }
 
-    /// `npc_solenorAI::JustSummoned` (`silithus.cpp:320-324`).
+    /// `solenor_just_summoned`.
     pub(super) fn solenor_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         if let Some(victim) = self.unit_victim(guid) {
             self.attack_start(summoned, victim);
         }
     }
 
-    /// `npc_solenorAI::JustDied` (`silithus.cpp:326-337`).
+    /// `solenor_just_died`.
     pub(super) fn solenor_just_died(&mut self, guid: ObjectGuid) {
         // `SetHomePosition` + DRSS-scaled `SetRespawnDelay/Time` +
-        // `SaveRespawnTime` (cpp 328-336): the saved-row write rides the
+        // `SaveRespawnTime`: the saved-row write rides the
         // helper's store event.
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.home_position = Position::new(-7_724.21, 1_676.43, 7.057_1, 4.800_44);
@@ -3972,12 +3940,12 @@ impl Map {
         self.set_creature_respawn_time(guid, delay);
     }
 
-    /// `npc_solenorAI::DemonDespawn` (`silithus.cpp:340-370`).
+    /// `solenor_demon_despawn`.
     fn solenor_demon_despawn(&mut self, guid: ObjectGuid, triggered: bool) {
-        // NOTE: `RemoveGuardians` (cpp 341) is the guardian-pet no-op
+        // NOTE: `RemoveGuardians` is the guardian-pet no-op
         // (see `solenor_enter_evade`).
         // `SetHomePosition` + `SetRespawnDelay/Time(15 * MINUTE)` +
-        // `SaveRespawnTime` (cpp 342-345): staged below, saved-row
+        // `SaveRespawnTime`: staged below, saved-row
         // write rides the helper's store event.
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.home_position = Position::new(-7_724.21, 1_676.43, 7.057_1, 4.800_44);
@@ -3992,7 +3960,7 @@ impl Map {
                 FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD,
                 1_200_000,
             ) {
-                // Threat-list transfer (cpp 352-366): alive victims enter
+                // Threat-list transfer : alive victims enter
                 // combat with the cleaner.
                 for victim in self.threat_targets_sorted(guid) {
                     if self.unit_is_alive(victim) {
@@ -4002,11 +3970,11 @@ impl Map {
                 }
             }
         }
-        // `ForcedDespawn()` (cpp 368): out now, back on the staged 15min.
+        // `ForcedDespawn`: out now, back on the staged 15min.
         self.despawn_creature_now(guid, 15 * 60);
     }
 
-    /// `npc_solenorAI::SpellHit` (`silithus.cpp:372-379`).
+    /// `solenor_spell_hit`.
     pub(super) fn solenor_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -4016,7 +3984,7 @@ impl Map {
         if spell_id != SOLENOR_SPELL_WING_CLIP_R3 {
             return;
         }
-        // `DoCastSpellIfCan(me, SPELL_CRIPPLING_CLIP, CF_TRIGGERED)` (cpp 376).
+        // `DoCastSpellIfCan(me, SPELL_CRIPPLING_CLIP, CF_TRIGGERED)`.
         let _ = self.cast_spell(
             guid,
             SOLENOR_SPELL_CRIPPLING_CLIP,
@@ -4030,10 +3998,10 @@ impl Map {
         self.do_script_text(SOLENOR_EMOTE_IMMOBILIZED, guid, None, -1);
     }
 
-    /// `npc_solenorAI::UpdateAI` (`silithus.cpp:381-462`).
+    /// `solenor_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn solenor_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Nelson transform arm (cpp 384-404).
+        // Nelson transform arm.
         let transform = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Solenor(s)) if s.transform),
         );
@@ -4073,7 +4041,7 @@ impl Map {
                 self.solenor_transform(guid);
             }
         }
-        // Slayer despawn / soul-flame arms (cpp 407-428, `<=` heads).
+        // Slayer despawn / soul-flame arms (`<=` heads).
         let despawn = self
             .solenor_state_mut(guid)
             .map_or(0, |s| s.despawn_timer_ms);
@@ -4091,7 +4059,7 @@ impl Map {
             .map_or(0, |s| s.cast_soul_flame_timer_ms);
         if flame != 0 {
             if flame <= diff_ms {
-                // Delayed cast so the animation is visible (cpp 423).
+                // Delayed cast so the animation is visible.
                 self.do_cast_spell_if_can(guid, SOLENOR_SPELL_SOUL_FLAME, CastTarget::SelfCast);
                 if let Some(s) = self.solenor_state_mut(guid) {
                     s.cast_soul_flame_timer_ms = 0;
@@ -4108,7 +4076,7 @@ impl Map {
         {
             self.cancel_aura(guid, SOLENOR_SPELL_SOUL_FLAME);
         }
-        // Multi-threat despawn (cpp 436-437).
+        // Multi-threat despawn.
         if self.threat_targets_sorted(guid).len() > 1 {
             self.solenor_demon_despawn(guid, true);
             return;
@@ -4142,7 +4110,7 @@ impl Map {
             }
         };
         if fright_due {
-            // `GetDistance2d(pUnit) > 5.0` gate (cpp 451).
+            // `GetDistance2d(pUnit) > 5.0` gate.
             let far = match (self.unit_position(guid), self.unit_position(victim)) {
                 (Some(a), Some(b)) => {
                     let dx = a.x - b.x;
@@ -4166,10 +4134,10 @@ impl Map {
         }
     }
 
-    // `npc_creeping_doomAI` is stateless (cpp 477-495): variant
+    // `npc_creeping_doomAI` is stateless : variant
     // `CreepingDoom` carries no payload, no state accessor.
 
-    /// `npc_creeping_doomAI::DamageTaken` (`silithus.cpp:483-494`).
+    /// `creeping_doom_damage_taken`.
     #[allow(clippy::unused_self)]
     pub(super) fn creeping_doom_damage_taken(
         &mut self,
@@ -4177,18 +4145,18 @@ impl Map {
         attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // NEEDS-MAP-HELPER: `GetCharmerOrOwner` (cpp 487).
+        // NEEDS-MAP-HELPER: `GetCharmerOrOwner`.
         let _ = (guid, attacker);
     }
 
-    /// `npc_colossusAI::Reset` (`silithus.cpp:543-548`).
+    /// `colossus_reset`.
     pub(super) fn colossus_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.colossus_state_mut(guid) {
             s.first_smash = true;
             s.colossal_smash_timer_ms = 60_000;
             s.colossal_smash_emote_timer_ms = 0;
         }
-        // Ctor yell-by-entry (cpp 519-537): said once.
+        // Ctor yell-by-entry : said once.
         let said = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Colossus(s)) if s.intro_said),
         );
@@ -4219,16 +4187,16 @@ impl Map {
         })
     }
 
-    /// `npc_colossusAI::EnterEvadeMode` (`silithus.cpp:554-561`): pre-base
+    /// `colossus_enter_evade`: pre-base
     /// work ONLY (the dispatcher calls reset after).
     pub(super) fn colossus_enter_evade(&mut self, guid: ObjectGuid) {
         self.remove_all_auras(guid);
-        // `DeleteThreatList` (cpp 557) + `MoveIdle()` (cpp 560).
+        // `DeleteThreatList` + `MoveIdle`.
         self.delete_threat_list(guid);
         self.creature_move_idle(guid);
     }
 
-    /// `npc_colossusAI::UpdateAI` (`silithus.cpp:563-591`).
+    /// `colossus_update`.
     pub(super) fn colossus_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -4247,7 +4215,7 @@ impl Map {
         if smash_due
             && self.do_cast_spell_if_can(guid, COLOSSUS_SPELL_COLOSSAL_SMASH, CastTarget::SelfCast)
         {
-            // Fork smash call (silithus.cpp:572).
+            // Smash call.
             self.monster_say_text(
                 guid,
                 MonsterSayKind::TextEmote,
@@ -4276,7 +4244,7 @@ impl Map {
             }
         };
         if emote_due {
-            // Fork smash follow-through (silithus.cpp:584).
+            // Smash follow-through.
             self.monster_say_text(
                 guid,
                 MonsterSayKind::TextEmote,
@@ -4294,10 +4262,9 @@ impl Map {
         })
     }
 
-    /// `npc_Geologist_LarksbaneAI::Reset` (`silithus.cpp:651-658`).
+    /// `larksbane_reset`.
     pub(super) fn larksbane_reset(&mut self, guid: ObjectGuid) {
-        // `SetFlag(UNIT_NPC_FLAGS, QUESTGIVER | GOSSIP)` (cpp 653-654):
-        // read-modify-write through `UNIT_NPC_FLAGS` (NAGMARA precedent).
+        // `SetFlag(UNIT_NPC_FLAGS, QUESTGIVER | GOSSIP)`: read-modify-write through `UNIT_NPC_FLAGS` (NAGMARA precedent).
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
             guid,
@@ -4310,9 +4277,8 @@ impl Map {
         }
     }
 
-    /// `npc_Geologist_LarksbaneAI::QuestCompleted` (`silithus.cpp:660-674`):
-    /// quest-reward glue (`QuestComplete_npc_Geologist_Larksbane`, cpp 906).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `larksbane_quest_completed`: quest-reward glue (`QuestComplete_npc_Geologist_Larksbane`).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn larksbane_quest_completed(&mut self, guid: ObjectGuid) {
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
@@ -4320,8 +4286,8 @@ impl Map {
             u32::from(offsets::UNIT_NPC_FLAGS),
             flags & !(LARKSBANE_UNIT_NPC_FLAG_QUESTGIVER | LARKSBANE_UNIT_NPC_FLAG_GOSSIP),
         );
-        // `SummonGameObject(GO_GLYPHED_CRYSTAL, ...)` x3 (cpp 665-669);
-        // crystal `Use` / `Delete` in actions 2/27 (cpp 690-693/866-871)
+        // `SummonGameObject(GO_GLYPHED_CRYSTAL, ...)` x3 ;
+        // crystal `Use` / `Delete` in actions 2/27 (/866-871)
         // stay remainders (no creature-Use GO helper).
         for (i, pose) in LARKSBANE_CRYSTAL_POSES.iter().enumerate() {
             if let Some(crystal) = self.summon_gameobject(
@@ -4345,9 +4311,9 @@ impl Map {
         }
     }
 
-    /// `npc_Geologist_LarksbaneAI::Larksbane_DoAction`
-    /// (`silithus.cpp:676-890`).
-    #[allow(clippy::too_many_lines)] // fork scene transcription
+    /// `larksbane_do_action`
+    ///.
+    #[allow(clippy::too_many_lines)] // Scene transcription
     #[allow(unused_assignments)]
     fn larksbane_do_action(&mut self, guid: ObjectGuid) {
         let action = self.larksbane_state_mut(guid).map_or(0, |s| s.curr_action);
@@ -4359,7 +4325,7 @@ impl Map {
                 next = 4000;
             }
             2 => {
-                // NEEDS-MAP-HELPER: crystal `Use` (cpp 690-693).
+                // NEEDS-MAP-HELPER: crystal `Use`.
                 next = 5000;
             }
             3 => {
@@ -4488,7 +4454,7 @@ impl Map {
                 next = 5000;
             }
             27 => {
-                // NEEDS-MAP-HELPER: crystal `Delete` (cpp 866-871).
+                // NEEDS-MAP-HELPER: crystal `Delete`.
                 next = 5000;
             }
             28 => {
@@ -4514,7 +4480,7 @@ impl Map {
         }
     }
 
-    /// `npc_Geologist_LarksbaneAI::UpdateAI` (`silithus.cpp:892-901`).
+    /// `larksbane_update`.
     pub(super) fn larksbane_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let action = self.larksbane_state_mut(guid).map_or(0, |s| s.curr_action);
         if action == 0 {
@@ -4543,12 +4509,12 @@ impl Map {
         })
     }
 
-    /// `npc_Emissary_RomankhanAI::Reset` (`silithus.cpp:945-958`).
+    /// `romankhan_reset`.
     pub(super) fn romankhan_reset(&mut self, guid: ObjectGuid) {
         let wilt = self.rng.urand(3000, 5000);
         let shock = self.rng.urand(8000, 12_000);
         // NEEDS-MAP-HELPER: `ClearCreatureState(CSTATE_REGEN_MANA)` +
-        // `SetPower(POWER_MANA, 0)` (cpp 952-953).
+        // `SetPower(POWER_MANA, 0)`.
         if let Some(s) = self.romankhan_state_mut(guid) {
             s.wilt_timer_ms = wilt;
             s.shock_timer_ms = shock;
@@ -4559,13 +4525,13 @@ impl Map {
         }
     }
 
-    /// `npc_Emissary_RomankhanAI::Aggro` (`silithus.cpp:959`).
+    /// `romankhan_aggro`.
     #[allow(clippy::unused_self)]
     pub(super) fn romankhan_aggro(&mut self, _guid: ObjectGuid, _who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `AddCreatureState(CSTATE_REGEN_MANA)` (cpp 959).
+        // NEEDS-MAP-HELPER: `AddCreatureState(CSTATE_REGEN_MANA)`.
     }
 
-    /// `npc_Emissary_RomankhanAI::SpellHitTarget` (`silithus.cpp:963-984`).
+    /// `romankhan_spell_hit_target`.
     pub(super) fn romankhan_spell_hit_target(
         &mut self,
         guid: ObjectGuid,
@@ -4592,7 +4558,7 @@ impl Map {
         }
     }
 
-    /// `npc_Emissary_RomankhanAI::UpdateAI` (`silithus.cpp:986-1063`).
+    /// `romankhan_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn romankhan_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
@@ -4611,7 +4577,7 @@ impl Map {
             }
         };
         if shock_due {
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)` (cpp 993).
+            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
             if let Some(target) =
                 self.select_attacking_target(guid, 0, 0, ROMANKHAN_SELECT_FLAG_NO_TOTEM)
             {
@@ -4653,7 +4619,7 @@ impl Map {
                 }
             }
         }
-        // Mana-gated sanity cast (cpp 1017-1030): mana percent and
+        // Mana-gated sanity cast : mana percent and
         // `SetPower` have no helper (see unresolved).
         let sanity_due = {
             let Some(s) = self.romankhan_state_mut(guid) else {
@@ -4667,7 +4633,7 @@ impl Map {
             }
         };
         if sanity_due {
-            // NEEDS-MAP-HELPER: `GetManaPercent() == 100.0` gate (cpp 1017).
+            // NEEDS-MAP-HELPER: `GetManaPercent == 100.0` gate.
             if let Some(s) = self.romankhan_state_mut(guid) {
                 s.player_guids.fill(ObjectGuid::EMPTY);
             }
@@ -4708,7 +4674,7 @@ impl Map {
             if tracked_guid.is_empty() {
                 continue;
             }
-            // Fork `GetMap()->GetUnit(guid)` (cpp 1044): same-map
+            // `get_unit(guid)` : same-map
             // typed lookup (`Map::player`, pre-existing); the tracked
             // guids are players, so the player arm is the live one.
             if self.player(tracked_guid).is_none() {
@@ -4716,7 +4682,7 @@ impl Map {
             }
             self.enter_combat(tracked_guid, guid);
             if !self.unit_is_alive(tracked_guid) {
-                // NEEDS-MAP-HELPER: +2% mana per death (cpp 1052).
+                // NEEDS-MAP-HELPER: +2% mana per death.
                 if let Some(s) = self.romankhan_state_mut(guid) {
                     if let Some(slot) = s.player_guids.iter_mut().find(|g| **g == tracked_guid) {
                         *slot = ObjectGuid::EMPTY;
@@ -4737,7 +4703,7 @@ impl Map {
         })
     }
 
-    /// `npc_anachronos_the_ancientAI::Reset` (`silithus.cpp:1237-1258`).
+    /// `anachronos_reset`.
     pub(super) fn anachronos_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.anachronos_state_mut(guid) {
             s.event_timer_ms = 0;
@@ -4750,8 +4716,8 @@ impl Map {
             s.trigger_guid = ObjectGuid::EMPTY;
             s.aq_open = true;
         }
-        // `SetRespawnDelay(DAY)` (cpp 1256) + `SetFlag(UNIT_FIELD_FLAGS,
-        // UNIT_FLAG_SPAWNING)` (cpp 1257).
+        // `SetRespawnDelay(DAY)` + `SetFlag(UNIT_FIELD_FLAGS,
+        // UNIT_FLAG_SPAWNING)`.
         self.set_creature_respawn_delay(guid, 86_400);
         let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
         let _ = self.object_set_field(
@@ -4761,16 +4727,15 @@ impl Map {
         );
     }
 
-    /// `npc_anachronos_the_ancientAI::BeginScene` (`silithus.cpp:1260`):
-    /// quest glue (`QuestAcceptGO_crystalline_tear`, cpp 2006+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `anachronos_begin_scene`: quest glue (`QuestAcceptGO_crystalline_tear`+).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn anachronos_begin_scene(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.anachronos_state_mut(guid) {
             s.event_timer_ms = 100;
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::AbortScene` (`silithus.cpp:1262-1289`).
+    /// `anachronos_abort_scene`.
     fn anachronos_abort_scene(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.anachronos_state_mut(guid) {
             s.event_stage = 0;
@@ -4798,21 +4763,21 @@ impl Map {
         self.anachronos_animate_gate(guid, barrier, ANACHRONOS_AQ_CLOSE_QUIETLY);
         self.anachronos_animate_gate(guid, runes, ANACHRONOS_AQ_CLOSE_QUIETLY);
         self.anachronos_animate_gate(guid, roots, ANACHRONOS_AQ_CLOSE_QUIETLY);
-        // `SetVisibility(VISIBILITY_OFF)` (cpp 1287) is subsumed by the
+        // `SetVisibility(VISIBILITY_OFF)` is subsumed by the
         // immediate despawn below (both end client-invisible; the
-        // fork's 900s `ForcedDespawn(SCENE_BLOCK_TIME)` delay has no
-        // helper — NEEDS-MAP-HELPER timed arm, cpp 1288).
+        // 900s `ForcedDespawn(SCENE_BLOCK_TIME)` delay has no
+        // helper — NEEDS-MAP-HELPER timed arm).
         self.despawn_creature_now(guid, 0);
     }
 
-    /// `npc_anachronos_the_ancientAI::JustDied` (`silithus.cpp:1291`).
+    /// `anachronos_just_died`.
     pub(super) fn anachronos_just_died(&mut self, guid: ObjectGuid) {
         self.anachronos_abort_scene(guid);
     }
 
-    /// `npc_anachronos_the_ancientAI::SetupAQGate` (`silithus.cpp:1293-1305`).
+    /// `anachronos_setup_gate`.
     fn anachronos_setup_gate(&mut self, guid: ObjectGuid, phase: u32) {
-        // `AQ_OPEN_IF_CLOSED` re-resolves the gate GOs (cpp 1295-1300);
+        // `AQ_OPEN_IF_CLOSED` re-resolves the gate GOs ;
         // other phases reuse the last resolution.
         let barrier = self.nearest_gameobject_with_entry(guid, ANACHRONOS_GO_AQ_BARRIER, 200.0);
         let runes = self.nearest_gameobject_with_entry(guid, ANACHRONOS_GO_AQ_GATE_RUNES, 200.0);
@@ -4823,9 +4788,9 @@ impl Map {
         let _ = phase;
     }
 
-    /// `npc_anachronos_the_ancientAI::AnimateAQGate` (`silithus.cpp:1307-1362`).
+    /// `anachronos_animate_gate`.
     #[allow(clippy::match_same_arms)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     #[allow(clippy::self_only_used_in_recursion)]
     fn anachronos_animate_gate(&mut self, guid: ObjectGuid, go: Option<ObjectGuid>, phase: u32) {
         let Some(go) = go else {
@@ -4833,38 +4798,37 @@ impl Map {
         };
         match phase {
             ANACHRONOS_AQ_OPEN_IF_CLOSED => {
-                // NEEDS-MAP-HELPER: `GetGoState() == GO_STATE_READY` gate
-                // (cpp 1320); on success `SetGoState(GO_STATE_ACTIVE)` +
-                // `SetVisible(false)` and set `aq_open = false` (cpp
-                // 1321-1326).
+                // NEEDS-MAP-HELPER: go-state-ready gate;
+                // on success set active + invisible
+                // and set `aq_open = false`.
                 let _ = (guid, go);
             }
             ANACHRONOS_AQ_PREPARE_CLOSE => {
-                // NEEDS-MAP-HELPER: `SetVisible(true)` (cpp 1334).
+                // NEEDS-MAP-HELPER: `SetVisible(true)`.
             }
             ANACHRONOS_AQ_CLOSE => {
                 // NEEDS-MAP-HELPER: `ResetDoorOrButton` +
-                // `SetGoState(GO_STATE_READY)` (cpp 1340-1341).
+                // `SetGoState(GO_STATE_READY)`.
             }
             ANACHRONOS_AQ_CLOSE_QUIETLY => {
                 // NEEDS-MAP-HELPER: `SetVisible(false)` + CLOSE +
-                // `SetVisible(true)` (cpp 1344-1348).
+                // `SetVisible(true)`.
                 self.anachronos_animate_gate(guid, Some(go), ANACHRONOS_AQ_CLOSE);
             }
             ANACHRONOS_AQ_RESET => {
-                // Fork gate reset (silithus.cpp:1351-1360): GO-state
+                // Version gate reset : GO-state
                 // restore + visibility flicker gated on the aq-open
                 // flag. No GO-state/visibility writer on `Map`
-                // (S-42B AQ lane owns this arm); the cited
-                // entry-gated flag write matches no fork line in
-                // this range, so nothing is transcribed for it.
+                // (the AQ lane owns this arm); the cited
+                // entry-gated flag write matches no line in
+                // this range, so nothing is implemented for it.
             }
             _ => {}
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::DoSummonDragons`
-    /// (`silithus.cpp:1364-1368`).
+    /// `anachronos_do_summon_dragons`
+    ///.
     fn anachronos_do_summon_dragons(&mut self, guid: ObjectGuid) {
         for d in ANACHRONOS_DRAGONS {
             self.summon_creature(
@@ -4877,10 +4841,10 @@ impl Map {
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::DoSummonWarriors`
-    /// (`silithus.cpp:1370-1396`).
+    /// `anachronos_do_summon_warriors`
+    ///.
     fn anachronos_do_summon_warriors(&mut self, guid: ObjectGuid) {
-        // Fork `GetRandomPoint(anchor, 20.0)` (cpp 1376/1383).
+        // `get_random_point(anchor, 20.0)` (/1383).
         let anchor = ANACHRONOS_CONQUERORS[1];
         for _ in 0..ANACHRONOS_MAX_KALDOREI {
             let dest = self
@@ -4937,8 +4901,8 @@ impl Map {
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::DoUnsummonArmy`
-    /// (`silithus.cpp:1398-1405`).
+    /// `anachronos_unsummon_army`
+    ///.
     fn anachronos_unsummon_army(&mut self, guid: ObjectGuid) {
         let guids = self
             .anachronos_state_mut(guid)
@@ -4946,15 +4910,14 @@ impl Map {
             .unwrap_or_default();
         for g in guids {
             if self.creatures.contains_key(&g) {
-                // NEEDS-MAP-HELPER: `DisappearAndDie` corpse removal (cpp
-                // 1404).
+                // NEEDS-MAP-HELPER: `DisappearAndDie` corpse removal.
                 self.despawn_creature_now(g, 0);
             }
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::AddKaldoreiThreat`
-    /// (`silithus.cpp:1407-1413`).
+    /// `anachronos_add_kaldorei_threat`
+    ///.
     fn anachronos_add_kaldorei_threat(&mut self, guid: ObjectGuid, npc: ObjectGuid) {
         let guids = self
             .anachronos_state_mut(guid)
@@ -4967,8 +4930,8 @@ impl Map {
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::JustSummoned`
-    /// (`silithus.cpp:1415-1467`).
+    /// `anachronos_just_summoned`
+    ///.
     pub(super) fn anachronos_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         let entry = self.object_entry(summoned);
         match entry {
@@ -4981,21 +4944,21 @@ impl Map {
                 if let Some(s) = self.anachronos_state_mut(guid) {
                     s.merithra_guid = summoned;
                 }
-                // Fork npc-flags clear (silithus.cpp:1425).
+                // Npc-flags clear.
                 let _ = self.object_set_field(summoned, u32::from(offsets::UNIT_NPC_FLAGS), 0);
             }
             Some(ANACHRONOS_NPC_CAELESTRASZ) => {
                 if let Some(s) = self.anachronos_state_mut(guid) {
                     s.caelestrasz_guid = summoned;
                 }
-                // Fork npc-flags clear (silithus.cpp:1429).
+                // Npc-flags clear.
                 let _ = self.object_set_field(summoned, u32::from(offsets::UNIT_NPC_FLAGS), 0);
             }
             Some(ANACHRONOS_NPC_ARYGOS) => {
                 if let Some(s) = self.anachronos_state_mut(guid) {
                     s.arygos_guid = summoned;
                 }
-                // Fork npc-flags clear (silithus.cpp:1433).
+                // Npc-flags clear.
                 let _ = self.object_set_field(summoned, u32::from(offsets::UNIT_NPC_FLAGS), 0);
             }
             Some(
@@ -5004,7 +4967,7 @@ impl Map {
                 | ANACHRONOS_NPC_DRONE
                 | ANACHRONOS_NPC_TANK,
             ) => {
-                // Fork `SetFactionTemplateId(14)` (cpp 1439).
+                // `set_faction_template_id(14)`.
                 let _ = self.object_set_field(
                     summoned,
                     u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
@@ -5018,15 +4981,15 @@ impl Map {
                     self.nearest_creature_with_entry(summoned, ANACHRONOS_NPC_KALDOREI, 40.0)
                 {
                     self.add_threat(summoned, target, 100.0);
-                    // `MoveChase(target)` on self (cpp 1449).
+                    // `MoveChase(target)` on self.
                     self.creature_move_chase(guid, target, 0.0, 0.0);
                     self.attack_start(summoned, target);
                     self.add_threat(target, summoned, 100.0);
-                    // `MoveChase(summoned)` on the kaldorei (cpp 1453).
+                    // `MoveChase(summoned)` on the kaldorei.
                     self.creature_move_chase(target, summoned, 0.0, 0.0);
                     self.attack_start(target, summoned);
                 }
-                // Fork untouchable summon (silithus.cpp:1457).
+                // Untouchable summon.
                 let _ = self.object_add_flag(
                     summoned,
                     u32::from(offsets::UNIT_FIELD_FLAGS),
@@ -5034,7 +4997,7 @@ impl Map {
                 );
             }
             Some(ANACHRONOS_NPC_KALDOREI) => {
-                // Fork `SetFactionTemplateId(1608)` (cpp 1461).
+                // `set_faction_template_id(1608)`.
                 let _ = self.object_set_field(
                     summoned,
                     u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
@@ -5046,22 +5009,22 @@ impl Map {
             }
             _ => {}
         }
-        // `SetRespawnDelay(DAY)` (cpp 1466).
+        // `SetRespawnDelay(DAY)`.
         self.set_creature_respawn_delay(guid, 86_400);
     }
 
-    /// `npc_anachronos_the_ancientAI::DoTimeStopArmy`
-    /// (`silithus.cpp:1498-1521`).
+    /// `anachronos_do_time_stop_army`
+    ///.
     fn anachronos_do_time_stop_army(&mut self, guid: ObjectGuid) {
         let guids = self
             .anachronos_state_mut(guid)
             .map(|s| s.qiraji_warrior_guids.clone())
             .unwrap_or_default();
-        // NEEDS-MAP-HELPER: `GetMap()->GetUnit(guid)` for the explicit
-        // iterator type (cpp 1502-1504); the tracked list below is the
-        // transcribed source.
+        // NEEDS-MAP-HELPER: map unit lookup for the explicit
+        // iterator type; the tracked list below is the
+        // implemented source.
         for g in guids {
-            // `CastSpell(pTemp, 25171)` until time stop (cpp 1506-1507).
+            // `CastSpell(pTemp, 25171)` until time stop.
             let _ = self.cast_spell(
                 g,
                 ANACHRONOS_SPELL_TIME_STOP_AURA,
@@ -5074,14 +5037,14 @@ impl Map {
             );
         }
         // NEEDS-MAP-HELPER: per-warrior motion stop + master clear
-        // before the time-stop cast (silithus.cpp:1504-1507); the
-        // cast above is transcribed (S-41G motion seam). No flag
-        // write exists in the cited fork range, so none is
-        // transcribed.
+        // before the time-stop cast ; the
+        // cast above is implemented (motion seam). No flag
+        // write exists in the cited range, so none is
+        // implemented.
     }
 
-    /// `npc_anachronos_the_ancientAI::DoCastTriggerSpellOnEnemies`
-    /// (`silithus.cpp:1523-1545`).
+    /// `anachronos_do_cast_trigger_spell_on_enemies`
+    ///.
     fn anachronos_do_cast_trigger_spell_on_enemies(&mut self, guid: ObjectGuid, spell: u32) {
         let guids = self
             .anachronos_state_mut(guid)
@@ -5091,7 +5054,7 @@ impl Map {
             if self.object_entry(g) != Some(ANACHRONOS_NPC_KALDOREI) {
                 continue;
             }
-            // `DoCastSpellIfCan(pTemp, spell, CF_TRIGGERED)` (cpp 1531-1535).
+            // `DoCastSpellIfCan(pTemp, spell, CF_TRIGGERED)`.
             let _ = self.cast_spell(
                 g,
                 spell,
@@ -5102,7 +5065,7 @@ impl Map {
                     ..Default::default()
                 },
             );
-            // NEEDS-MAP-HELPER: `RemoveAllAttackers` (cpp 1539).
+            // NEEDS-MAP-HELPER: `RemoveAllAttackers`.
             for g2 in self
                 .anachronos_state_mut(guid)
                 .map(|s| s.qiraji_warrior_guids.clone())
@@ -5115,9 +5078,9 @@ impl Map {
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::MovementInform` (`silithus.cpp:1547-1568`).
+    /// `anachronos_movement_inform`.
     pub(super) fn anachronos_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Fork gates on `POINT_MOTION_TYPE` (cpp 1549).
+        // Gates on `POINT_MOTION_TYPE`.
         let timer = match point_id {
             ANACHRONOS_POINT_EXIT => 10_000,
             ANACHRONOS_POINT_SCEPTER_2 => 5000,
@@ -5129,19 +5092,19 @@ impl Map {
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::SummonedMovementInform`
-    /// (`silithus.cpp:1570-1596`).
+    /// `anachronos_summoned_movement_inform`
+    ///.
     pub(super) fn anachronos_summoned_movement_inform(
         &mut self,
         guid: ObjectGuid,
         summoned: ObjectGuid,
         point_id: u32,
     ) {
-        // Fork gates on `POINT_MOTION_TYPE` (cpp 1572).
+        // Gates on `POINT_MOTION_TYPE`.
         let opts = ANACHRONOS_MOVE_PATHFINDING | ANACHRONOS_MOVE_RUN_MODE;
         match point_id {
             ANACHRONOS_POINT_DRAGON_ATTACK => {
-                // Fork walk on (silithus.cpp:1576).
+                // Walk on.
                 self.set_walk(summoned, true);
                 let dest = self.object_position(summoned).unwrap_or_default();
                 self.creature_move_point(summoned, 1, dest, opts, 0.0, 0.0);
@@ -5156,9 +5119,9 @@ impl Map {
         }
     }
 
-    /// `npc_anachronos_the_ancientAI::UpdateAI` (`silithus.cpp:1598-2002`).
-    /// Fork head is `m_uiEventTimer <= uiDiff` with `++m_uiEventStage` after
-    /// the switch (cpp 1600/1997-1999).
+    /// `anachronos_update`.
+    /// Head is `m_uiEventTimer <= uiDiff` with `++m_uiEventStage` after
+    /// the switch (/1997-1999).
     pub(super) fn anachronos_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let timer = self
             .anachronos_state_mut(guid)
@@ -5180,8 +5143,8 @@ impl Map {
         }
     }
 
-    /// Event-machine stages 0-19 (`silithus.cpp:1604-1759`).
-    #[allow(clippy::too_many_lines)] // fork scene transcription
+    /// Event-machine stages 0-19.
+    #[allow(clippy::too_many_lines)] // Scene transcription
     fn anachronos_event_stage(&mut self, guid: ObjectGuid, next: &mut u32) {
         let phase = self.anachronos_state_mut(guid).map_or(0, |s| s.event_stage);
         let fandral = self
@@ -5254,7 +5217,7 @@ impl Map {
                 *next = 6000;
             }
             7 => {
-                // Fork walk off on the three dragons (silithus.cpp:1660-1662).
+                // Walk off on the three dragons.
                 for d in [fandral, caelestrasz, arygos] {
                     self.set_walk(d, false);
                 }
@@ -5281,12 +5244,12 @@ impl Map {
                         CastTarget::SelfCast,
                     );
                 }
-                // NOTE: `GetMotionMaster()->Clear()` (cpp 1672-1677,
+                // NOTE: `GetMotionMaster->Clear`
                 // via `SummonedMovementInform`) has no unambiguous target
-                // in this stage — the fork walk-off case issues its
+                // in this stage — the walk-off case issues its
                 // `MovePoint`s with no preceding clear, so a clear here
                 // would cancel the moves issued above. No port; named
-                // remainder for the Anachronos lane owner (S-42B).
+                // remainder for the Anachronos lane owner.
                 *next = 2000;
             }
             8 => {
@@ -5371,8 +5334,8 @@ impl Map {
         let _ = player;
     }
 
-    /// Event-machine stages 20-54 (`silithus.cpp:1760-2002`).
-    #[allow(clippy::too_many_lines)] // fork scene transcription
+    /// Event-machine stages 20-54.
+    #[allow(clippy::too_many_lines)] // Scene transcription
     fn anachronos_event_stage_late(&mut self, guid: ObjectGuid, phase: u32, next: &mut u32) {
         let fandral = self
             .anachronos_state_mut(guid)
@@ -5425,7 +5388,7 @@ impl Map {
                 );
                 // NEEDS-MAP-HELPER: `DoCastTriggerSpellOnEnemies(
                 // SPELL_MOLTEN_RAIN_VISUAL)` was followed by the damage gate:
-                // transcribed trigger below (cpp 1793).
+                // implemented trigger below.
                 self.anachronos_do_cast_trigger_spell_on_enemies(
                     guid,
                     ANACHRONOS_SPELL_MOLTEN_RAIN_VISUAL,
@@ -5541,11 +5504,11 @@ impl Map {
                     ERANIKUS_TEMPSUMMON_CORPSE_DESPAWN,
                     0,
                 ) {
-                    // No `GO_AQ_SCEPTER` summon exists at the cited fork
+                    // No `GO_AQ_SCEPTER` summon exists at the cited
                     // line: the scepter arrives as a virtual item
-                    // (`silithus.cpp:1896`), so this half stays dropped.
+                    // , so this half stays dropped.
                     // `SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE
-                    // | UNIT_FLAG_SPAWNING)` (cpp 1890).
+                    // | UNIT_FLAG_SPAWNING)`.
                     let flags = self.object_get_field(trigger, offsets::UNIT_FIELD_FLAGS);
                     let _ = self.object_set_field(
                         trigger,
@@ -5560,7 +5523,7 @@ impl Map {
             }
             37 => {
                 if self.creatures.contains_key(&trigger) {
-                    // Fork trigger morph (silithus.cpp:1896).
+                    // Trigger morph.
                     self.creature_update_entry(trigger, ANACHRONOS_NPC_FANDRAL);
                 }
                 *next = 9000;
@@ -5568,7 +5531,7 @@ impl Map {
             38 => {
                 self.do_script_text(ANACHRONOS_SAY_FANDRAL_EPILOGUE_4, fandral, None, -1);
                 // NEEDS-MAP-HELPER: `SetVirtualItem(BASE_ATTACK,
-                // ITEM_SCEPTER)` x2 (cpp 1901-1902).
+                // ITEM_SCEPTER)` x2.
                 *next = 5000;
             }
             39 => {
@@ -5593,7 +5556,7 @@ impl Map {
             }
             41 => {
                 // NEEDS-MAP-HELPER: trigger `CastSpell(trigger, scepter)` x2
-                // + `MovePoint(POINT_ID_SCEPTER...)` (cpp 1915-1917).
+                // + `MovePoint(POINT_ID_SCEPTER...)`.
                 if self.creatures.contains_key(&fandral) {
                     self.do_script_text(ANACHRONOS_SAY_FANDRAL_EPILOGUE_5, fandral, None, -1);
                 }
@@ -5639,7 +5602,7 @@ impl Map {
                         ANACHRONOS_SPELL_HOVER,
                         CastTarget::SelfCast,
                     );
-                    // NEEDS-MAP-HELPER: `SUMMON` gameobject despawn (cpp 1958).
+                    // NEEDS-MAP-HELPER: `SUMMON` gameobject despawn.
                 }
                 *next = 5000;
             }
@@ -5728,21 +5691,21 @@ impl Map {
                 *next = 9000;
             }
             53 => {
-                // Fork liftoff (silithus.cpp:1986-1988).
+                // Liftoff.
                 self.handle_emote_command(guid, ANACHRONOS_EMOTE_ONESHOT_LIFTOFF);
                 // NEEDS-MAP-HELPER: player quest credit
-                // (`GroupEventHappens(QUEST_A_PAWN...)` silithus.cpp:1962
+                // (`GroupEventHappens(QUEST_A_PAWN...)`
                 // plus the `HasItemCount(20723 || 20722)` gate, the
                 // `CompleteQuest` per race/class arms (`EVENT_SKERAM`
                 // states), and `AreaExplored` for present players):
-                // no quest-credit helper on `Map` (S-42B AQ lane).
-                // No entry rewrite exists in the cited fork range,
-                // so none is transcribed.
+                // no quest-credit helper on `Map` (AQ lane).
+                // No entry rewrite exists in the cited range,
+                // so none is implemented.
                 let _ = player;
                 *next = 0;
             }
             _ => {
-                // Stage 54: `AbortScene()` (cpp 1981) — runs one step after
+                // Stage 54: `AbortScene` — runs one step after
                 // the stage-53 completion arm.
                 self.anachronos_abort_scene(guid);
                 *next = 0;
@@ -5760,10 +5723,10 @@ impl Map {
         })
     }
 
-    /// `mob_HiveRegal_HunterKillerAI::Reset` (`silithus.cpp:2329-2340`).
+    /// `hunter_killer_reset`.
     pub(super) fn hunter_killer_reset(&mut self, guid: ObjectGuid) {
-        // NOTE: the fork `Reset` (cpp 2331-2337) carries timers only —
-        // the camp walk runs from `UpdateAI` (transcribed below), so no
+        // NOTE: the `reset` carries timers only —
+        // the camp walk runs from `UpdateAI` (implemented below), so no
         // initial move belongs here.
         if let Some(s) = self.hunter_killer_state_mut(guid) {
             s.thunderclap_timer_ms = 17_000;
@@ -5776,13 +5739,13 @@ impl Map {
         }
     }
 
-    /// `mob_HiveRegal_HunterKillerAI::UpdateAI` (`silithus.cpp:2342-2411`).
+    /// `hunter_killer_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn hunter_killer_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let reached = self
             .hunter_killer_state_mut(guid)
             .is_some_and(|s| s.reached_camp);
-        // Camp walk (cpp 2344-2361): distance / walk speed per waypoint.
+        // Camp walk : distance / walk speed per waypoint.
         if !reached {
             let move_due = {
                 let Some(s) = self.hunter_killer_state_mut(guid) else {
@@ -5802,7 +5765,7 @@ impl Map {
                     if let Some(krug) = krug {
                         self.attack_start(guid, krug);
                     }
-                    // `SetHomePosition` to the camp (cpp 2350; the fork
+                    // `SetHomePosition` to the camp (; the
                     // plants home but issues no `MoveHome` — it just
                     // arrived).
                     let here = self.unit_position(guid).unwrap_or_default();
@@ -5814,8 +5777,8 @@ impl Map {
                         s.reached_camp = true;
                     }
                 } else if waypoint != 0 {
-                    // `moveTimer = dist / (walk * 0.003)` (cpp 2355-2358,
-                    // transcribed exactly as written).
+                    // `moveTimer = dist / (walk * 0.003)`
+                    // implemented exactly as written).
                     if let Some(next) = HUNTERKILLER_WAYPOINTS.get(waypoint as usize + 1) {
                         let dest = Position::new(next.0, next.1, next.2, 0.0);
                         self.creature_move_point(guid, 0, dest, 0, 0.0, 0.0);
@@ -5844,7 +5807,7 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Victim-in-range gate for the spell arms (cpp 2363-2366).
+        // Victim-in-range gate for the spell arms.
         let in_range = match (self.unit_position(guid), self.unit_position(victim)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -5887,7 +5850,7 @@ impl Map {
             }
         };
         if charge_due {
-            // `GetVictimInRangePlayerOnly(30, true)` (cpp 2384): iterate
+            // `GetVictimInRangePlayerOnly(30, true)` : iterate
             // threat list for in-range players.
             let target = self
                 .threat_targets_sorted(guid)
@@ -5961,9 +5924,9 @@ impl Map {
         })
     }
 
-    /// `npc_Krug_SkullSplitAI::Reset` (`silithus.cpp:2462-2470`).
+    /// `krug_reset`.
     pub(super) fn krug_reset(&mut self, guid: ObjectGuid) {
-        // Gossip flag re-arm (cpp 2464-2465): read-modify-write through
+        // Gossip flag re-arm : read-modify-write through
         // `UNIT_NPC_FLAGS` (NAGMARA precedent).
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
@@ -5983,15 +5946,14 @@ impl Map {
         }
     }
 
-    /// `npc_Krug_SkullSplitAI::StartEvent` (`silithus.cpp:2472-2503`):
-    /// gossip glue (`GossipSelect_npc_Krug_SkullSplit`, cpp 2689+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `krug_start_event`: gossip glue (`GossipSelect_npc_Krug_SkullSplit`+).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn krug_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         self.krug_init_other_npc_guids(guid);
         self.krug_reset_event(guid);
         let hk = HUNTERKILLER_SPAWN;
-        // NOTE: fork `SummonCreature(..., 450000, true)` (cpp 2482); the
-        // trailing `true` has no port parameter and is dropped.
+        // NOTE: `summon_creature(..., 450000, true)`; the trailing
+        // `true` has no Rust parameter and is dropped.
         let hunter_killer = self.summon_creature(
             HUNTERKILLER_NPC_HUNTERKILLER,
             Position::new(hk.0, hk.1, hk.2, hk.3),
@@ -6005,8 +5967,8 @@ impl Map {
             u32::from(offsets::UNIT_NPC_FLAGS),
             flags & !LARKSBANE_UNIT_NPC_FLAG_GOSSIP,
         );
-        // `SetRespawnDelay(460)` (cpp 2485); player quest state
-        // `QUEST_FIELD_DUTY` -> papers (cpp 2486-2502) stays a quest
+        // `SetRespawnDelay(460)` ; player quest state
+        // `QUEST_FIELD_DUTY` -> papers stays a quest
         // remainder.
         self.set_creature_respawn_delay(guid, 460);
         if let Some(s) = self.krug_state_mut(guid) {
@@ -6018,8 +5980,8 @@ impl Map {
         let _ = player;
     }
 
-    /// `npc_Krug_SkullSplitAI::GetEventStatus` (`silithus.cpp:2505`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `krug_event_status`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn krug_event_status(&self, guid: ObjectGuid) -> u8 {
         self.ai
             .get(&guid)
@@ -6030,13 +5992,13 @@ impl Map {
             .unwrap_or(KRUG_EVENT_NOT_STARTED)
     }
 
-    /// `npc_Krug_SkullSplitAI::InitOtherNPCsGuids` (`silithus.cpp:2507-2517`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `krug_init_other_npc_guids`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn krug_init_other_npc_guids(&mut self, guid: ObjectGuid) {
         let merok = self.nearest_creature_with_entry(guid, HUNTERKILLER_NPC_MEROK, 250.0);
         let shai = self.nearest_creature_with_entry(guid, HUNTERKILLER_NPC_SHAI, 250.0);
         if let Some(s) = self.krug_state_mut(guid) {
-            // Fork entry checks guard the assignment (cpp 2512-2515).
+            // Entry checks guard the assignment.
             if merok.is_some() {
                 s.merok_guid = merok.unwrap_or(ObjectGuid::EMPTY);
             }
@@ -6046,14 +6008,14 @@ impl Map {
         }
     }
 
-    /// `npc_Krug_SkullSplitAI::ResetEvent` (`silithus.cpp:2519-2537`).
+    /// `krug_reset_event`.
     fn krug_reset_event(&mut self, guid: ObjectGuid) {
         let hk = self
             .krug_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_killer_guid);
         if !hk.is_empty() && self.creatures.contains_key(&hk) {
             if self.unit_is_alive(hk) {
-                // NEEDS-MAP-HELPER: `AddObjectToRemoveList` (cpp 2525).
+                // NEEDS-MAP-HELPER: `AddObjectToRemoveList`.
             } else {
                 self.despawn_creature_now(hk, 0);
             }
@@ -6071,12 +6033,12 @@ impl Map {
             s.speech_timer_ms = 0;
             s.speech_num = 0;
         }
-        // `SetRespawnDelay(460)` (cpp 2536).
+        // `SetRespawnDelay(460)`.
         self.set_creature_respawn_delay(guid, 460);
     }
 
-    /// `npc_Krug_SkullSplitAI::ResetOtherNPCsPosition`
-    /// (`silithus.cpp:2539-2561`).
+    /// `krug_reset_other_npc_positions`
+    ///.
     fn krug_reset_other_npc_positions(&mut self, guid: ObjectGuid) {
         let (merok, shai) = self
             .krug_state_mut(guid)
@@ -6093,38 +6055,38 @@ impl Map {
         }
     }
 
-    /// `npc_Krug_SkullSplitAI::CompleteEvent` (`silithus.cpp:2563-2589`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `krug_complete_event`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn krug_complete_event(&mut self, guid: ObjectGuid) {
         // NEEDS-MAP-HELPER: `GroupEventHappens(QUEST_FIELD_DUTY, ...)` /
-        // `QUEST_FIELD_DUTY_PAPERS` (cpp 2566-2569).
+        // `QUEST_FIELD_DUTY_PAPERS`.
         self.krug_reset_other_npc_positions(guid);
         if let Some(s) = self.krug_state_mut(guid) {
             s.event_status = KRUG_EVENT_COMPLETE;
             s.event_reset_timer_ms = 600_000;
         }
-        // `SetRespawnDelay(460)` (cpp 2588).
+        // `SetRespawnDelay(460)`.
         self.set_creature_respawn_delay(guid, 460);
     }
 
-    /// `npc_Krug_SkullSplitAI::SummonedCreatureJustDied`
-    /// (`silithus.cpp:2592-2607`).
+    /// `krug_summoned_creature_just_died`
+    ///.
     pub(super) fn krug_summoned_creature_just_died(
         &mut self,
         guid: ObjectGuid,
         victim: ObjectGuid,
     ) {
-        // `KILLCOUNT` arm (cpp 2595-2599): hunter-killer kill quest credit.
+        // `KILLCOUNT` arm : hunter-killer kill quest credit.
         // NEEDS-MAP-HELPER: `KilledMonsterCredit(QUEST_KILL_CREDIT)` gated on
-        // `victim == m_hunterKillerGUID` (cpp 2596-2598).
-        // NOTE: fork rearms `m_uiInitTimer = 60000` here (cpp 2598);
+        // `victim == m_hunterKillerGUID`.
+        // NOTE: rearms `m_uiInitTimer = 60000` here;
         // the timer has no other reader; dropped (see unresolved).
         if let Some(s) = self.krug_state_mut(guid) {
             if victim == s.hunter_killer_guid {
                 s.hunter_killer_guid = ObjectGuid::EMPTY;
             }
         }
-        // Merok/Shai death resets the event (cpp 2600-2606).
+        // Merok/Shai death resets the event.
         let (merok, shai) = self
             .krug_state_mut(guid)
             .map_or((ObjectGuid::EMPTY, ObjectGuid::EMPTY), |s| {
@@ -6135,8 +6097,8 @@ impl Map {
         }
     }
 
-    /// `npc_Krug_SkullSplitAI::SummonedCreatureDespawn`
-    /// (`silithus.cpp:2608-2614`).
+    /// `krug_summoned_creature_despawn`
+    ///.
     pub(super) fn krug_summoned_creature_despawn(
         &mut self,
         guid: ObjectGuid,
@@ -6150,12 +6112,12 @@ impl Map {
         }
     }
 
-    /// `npc_Krug_SkullSplitAI::JustDied` (`silithus.cpp:2616-2617`).
+    /// `krug_just_died`.
     pub(super) fn krug_just_died(&mut self, guid: ObjectGuid) {
         self.krug_reset_event(guid);
     }
 
-    /// `npc_Krug_SkullSplitAI::UpdateAI` (`silithus.cpp:2619-2678`).
+    /// `krug_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn krug_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let (status, already_moved) = self
@@ -6163,7 +6125,7 @@ impl Map {
             .map_or((KRUG_EVENT_NOT_STARTED, true), |s| {
                 (s.event_status, s.already_moved)
             });
-        // Reset-timer arm (cpp 2622-2633).
+        // Reset-timer arm.
         let reset_due = {
             let Some(s) = self.krug_state_mut(guid) else {
                 return;
@@ -6194,7 +6156,7 @@ impl Map {
             if status == KRUG_EVENT_COMPLETE {
                 self.krug_reset_other_npc_positions(guid);
             } else {
-                // Move Merok/Shai to spawn positions (cpp 2645-2657).
+                // Move Merok/Shai to spawn positions.
                 let (merok, shai) = self
                     .krug_state_mut(guid)
                     .map_or((ObjectGuid::EMPTY, ObjectGuid::EMPTY), |s| {
@@ -6240,7 +6202,7 @@ impl Map {
             }
         };
         if grunt_due {
-            // Grunt scan (cpp 2664-2672): alive grunts within 30 yd say line 7.
+            // Grunt scan : alive grunts within 30 yd say line 7.
             let me = self.unit_position(guid).unwrap_or_default();
             let grunts: Vec<ObjectGuid> = self
                 .creatures
@@ -6295,7 +6257,7 @@ impl Map {
                 self.do_script_text(text, guid, None, -1);
                 if num == 9 {
                     // NEEDS-MAP-HELPER: hunters `CastSpell(HK, THUNDERCLAP)`
-                    // (cpp 2604-2605 bowdlerized): the hunter-killer cast
+                    // (bowdlerized): the hunter-killer cast
                     // below approximates `DoCastSpellIfCan`.
                     let hk = self
                         .krug_state_mut(guid)
@@ -6326,19 +6288,19 @@ impl Map {
         })
     }
 
-    /// `npc_MerokAI::Reset` (`silithus.cpp:2739`).
+    /// `merok_reset`.
     pub(super) fn merok_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.merok_state_mut(guid) {
             s.healing_wave_ms = 12_000;
         }
     }
 
-    /// `npc_MerokAI::UpdateAI` (`silithus.cpp:2741-2764`).
+    /// `merok_update`.
     pub(super) fn merok_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if self.get_hostile_target(guid).is_none() {
             return;
         }
-        // `IsNonMeleeSpellCasted` gate (cpp 2744).
+        // `IsNonMeleeSpellCasted` gate.
         if self.bot_casting_spell(guid).is_some() {
             return;
         }
@@ -6355,7 +6317,7 @@ impl Map {
         };
         if due && self.do_cast_spell_if_can(guid, MEROK_SPELL_HEALING_WAVE, CastTarget::SelfCast) {
             // `FindLowestHpFriendlyUnit(60.0, 1)` retargets onto an ally
-            // (cpp 2749): heal the lowest-HP friendly unit in 60 yd.
+            // heal the lowest-HP friendly unit in 60 yd.
             if let Some(target) = self.lowest_hp_friendly(guid, 60.0, 1, None) {
                 let _ = self.do_cast_spell_if_can(
                     guid,
@@ -6381,19 +6343,19 @@ impl Map {
         })
     }
 
-    /// `npc_ShaiAI::Reset` (`silithus.cpp:2776`).
+    /// `shai_reset`.
     pub(super) fn shai_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.shai_state_mut(guid) {
             s.flash_heal_ms = 12_000;
         }
     }
 
-    /// `npc_ShaiAI::UpdateAI` (`silithus.cpp:2778-2801`).
+    /// `shai_update`.
     pub(super) fn shai_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if self.get_hostile_target(guid).is_none() {
             return;
         }
-        // `IsNonMeleeSpellCasted` gate (cpp 2781).
+        // `IsNonMeleeSpellCasted` gate.
         if self.bot_casting_spell(guid).is_some() {
             return;
         }
@@ -6410,7 +6372,7 @@ impl Map {
         };
         if due && self.do_cast_spell_if_can(guid, SHAI_SPELL_FLASH_HEAL, CastTarget::SelfCast) {
             // `FindLowestHpFriendlyUnit(45.0, 1)` retargets onto an ally
-            // (cpp 2786).
+            //.
             if let Some(target) = self.lowest_hp_friendly(guid, 45.0, 1, None) {
                 let _ = self.do_cast_spell_if_can(
                     guid,
@@ -6436,8 +6398,7 @@ impl Map {
         })
     }
 
-    /// `mob_captured_felwood_oozeAI::UpdateAI` (`ungoro_crater.cpp:365-393`):
-    /// OOC merge machine, no combat head.
+    /// `ooze_primal_update`: OOC merge machine, no combat head.
     pub(super) fn ooze_primal_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let (initial, merged) = self
             .ooze_primal_state_mut(guid)
@@ -6458,12 +6419,12 @@ impl Map {
                 if let Some(primal) =
                     self.nearest_creature_with_entry(guid, OOZE_PRIMAL_NPC_PRIMAL_OOZE, 30.0)
                 {
-                    // `MoveFollow(primalOoze, 2.0f, 0)` (cpp 375; the
-                    // marker cited PET consts, but the fork passes the
+                    // `MoveFollow(primalOoze, 2.0f, 0)` (; the
+                    // marker cited PET consts, but the passes the
                     // literals).
                     self.creature_move_follow(guid, primal, 2.0, 0.0);
                 } else {
-                    // No primal within 30 yd: instant despawn (cpp 377).
+                    // No primal within 30 yd: instant despawn.
                     self.despawn_creature_now(guid, 0);
                 }
                 if let Some(s) = self.ooze_primal_state_mut(guid) {
@@ -6486,7 +6447,7 @@ impl Map {
             if let Some(primal) =
                 self.nearest_creature_with_entry(guid, OOZE_PRIMAL_NPC_PRIMAL_OOZE, 10.0)
             {
-                // `GetDistance2d(pPrimal) <= PET_FOLLOW_DIST` merge (cpp 385).
+                // `GetDistance2d(pPrimal) <= PET_FOLLOW_DIST` merge.
                 let close = match (self.unit_position(guid), self.unit_position(primal)) {
                     (Some(a), Some(b)) => {
                         let dx = a.x - b.x;
@@ -6501,7 +6462,7 @@ impl Map {
                         OOZE_PRIMAL_SPELL_MERGING,
                         CastTarget::SelfCast,
                     );
-                    // `DespawnOrUnsummon(5000)` (cpp 389): merges, gone 5s
+                    // `DespawnOrUnsummon(5000)` : merges, gone 5s
                     // later on the staged delay.
                     let delay = self.creature_respawn_delay(guid);
                     self.despawn_creature_after(guid, 5_000, delay);
@@ -6510,11 +6471,11 @@ impl Map {
         }
     }
 
-    /// `mob_captured_felwood_oozeAI::MovementInform`
-    /// (`ungoro_crater.cpp:362-363`).
+    /// `ooze_primal_movement_inform`
+    ///.
     pub(super) fn ooze_primal_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Fork gates on `FOLLOW_MOTION_TYPE`; the dispatcher passes only the
-        // point id (cpp 362), so the follow branch is unresolved gating-wise.
+        // Gates on `FOLLOW_MOTION_TYPE`; the dispatcher passes only the
+        // point id , so the follow branch is unresolved gating-wise.
         let _ = point_id;
         if let Some(s) = self.ooze_primal_state_mut(guid) {
             s.initial_timer_ms = 1;
@@ -6529,29 +6490,27 @@ impl Map {
         })
     }
 
-    /// `npc_precious_the_devourerAI::Reset` (`ungoro_crater.cpp:429-435`).
+    /// `precious_reset`.
     pub(super) fn precious_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.precious_state_mut(guid) {
             s.split_check_timer_ms = 7500;
         }
-        // `SetVisibility(VISIBILITY_ON)` (cpp 434).
+        // `SetVisibility(VISIBILITY_ON)`.
         self.set_visibility(guid, UnitVisibility::On);
     }
 
-    /// `npc_precious_the_devourerAI::Aggro` (`ungoro_crater.cpp:437-441`).
+    /// `precious_aggro`.
     pub(super) fn precious_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         let simone = self
             .precious_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.simone_guid);
         if self.creatures.contains_key(&simone) && self.unit_is_alive(simone) {
-            // NEEDS-MAP-HELPER: `simone->AI()->AttackStart(who)` cross-AI
-            // attack start (cpp 439).
+            // NEEDS-MAP-HELPER: simone cross-AI attack start.
             let _ = who;
         }
     }
 
-    /// `npc_precious_the_devourerAI::EnterEvadeMode`
-    /// (`ungoro_crater.cpp:443-449`): pre-base work ONLY (the dispatcher
+    /// `precious_enter_evade`: pre-base work ONLY (the dispatcher
     /// calls reset after).
     pub(super) fn precious_enter_evade(&mut self, guid: ObjectGuid) {
         if !self.unit_is_alive(guid) {
@@ -6559,18 +6518,18 @@ impl Map {
         }
     }
 
-    /// `npc_precious_the_devourerAI::DamageTaken`
-    /// (`ungoro_crater.cpp:451-460`).
+    /// `precious_damage_taken`
+    ///.
     pub(super) fn precious_damage_taken(
         &mut self,
         guid: ObjectGuid,
         _attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // `UpdateLeashExtensionTime` on Simone (cpp 453; fork extends
-        // while Precious is at/below 35%). The fork's 12 s
+        // `UpdateLeashExtensionTime` on Simone (; extends
+        // while Precious is at/below 35%). The 12 s
         // `IsOutOfThreatArea` consumer is unmodeled — named remainder,
-        // owner S-42B (threat lane).
+        // owned by the threat lane.
         if self.creature_health_percent(guid) > 35.0 {
             return;
         }
@@ -6582,10 +6541,10 @@ impl Map {
         }
     }
 
-    /// `npc_precious_the_devourerAI::UpdateAI` (`ungoro_crater.cpp:462-479`).
+    /// `precious_update`.
     pub(super) fn precious_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if self.get_hostile_target(guid).is_none() {
-            // OOC summon-cleanup (cpp 465-470).
+            // OOC summon-cleanup.
             let due = {
                 let Some(s) = self.precious_state_mut(guid) else {
                     return;
@@ -6623,7 +6582,7 @@ impl Map {
         })
     }
 
-    /// `npc_simone_seductressAI::Reset` (`ungoro_crater.cpp:515-524`).
+    /// `seductress_reset`.
     pub(super) fn seductress_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.seductress_state_mut(guid) {
             s.temptress_kiss_timer_ms = 0;
@@ -6632,35 +6591,35 @@ impl Map {
             s.split_check_timer_ms = 7500;
             s.despawn_timer_ms = 1_200_000;
         }
-        // `SetVisibility(VISIBILITY_ON)` (fork `Reset`).
+        // `SetVisibility(VISIBILITY_ON)` (`Reset`).
         self.set_visibility(guid, UnitVisibility::On);
     }
 
-    /// `npc_simone_seductressAI::JustReachedHome` (`ungoro_crater.cpp:526-545`).
+    /// `seductress_just_reached_home`.
     #[allow(clippy::unused_self)]
     pub(super) fn seductress_just_reached_home(&mut self, guid: ObjectGuid) {
         // NEEDS-MAP-HELPER: `SummonCreature(NPC_PRECIOUS_THE_DEVOURER, ...)`
         // with cross-script `m_simoneGuid` link + `SetRespawnDelay/Time(0)` /
-        // `SaveRespawnTime` (cpp 531-541).
+        // `SaveRespawnTime`.
         let _ = guid;
     }
 
-    /// `npc_simone_seductressAI::Aggro` (`ungoro_crater.cpp:547-552`).
+    /// `seductress_aggro`.
     pub(super) fn seductress_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         let precious = self
             .seductress_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.precious_guid);
         if self.creatures.contains_key(&precious) && self.unit_is_alive(precious) {
-            // Fork `precious->AI()->AttackStart(who)` (cpp 550).
+            // `attack_start(who)`.
             self.attack_start(precious, who);
         }
     }
 
-    /// `npc_simone_seductressAI::JustDied` (`ungoro_crater.cpp:581-592`).
+    /// `seductress_just_died`.
     pub(super) fn seductress_just_died(&mut self, guid: ObjectGuid) {
         // DRSS `SetRespawnDelay/Time` + `SaveRespawnTime` on the linked
-        // simone (the old marker cited the wrong fork lines and the wrong
-        // target; the fork reads `m_simoneGuid`).
+        // simone (the old marker cited the wrong lines and the wrong
+        // target; the reads `m_simoneGuid`).
         let simone = self
             .seductress_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.simone_guid);
@@ -6671,17 +6630,17 @@ impl Map {
         }
     }
 
-    /// `npc_simone_seductressAI::DamageTaken` (`ungoro_crater.cpp:564-575`).
+    /// `seductress_damage_taken`.
     pub(super) fn seductress_damage_taken(
         &mut self,
         guid: ObjectGuid,
         _attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // `UpdateLeashExtensionTime` on Precious (cpp 566; fork extends
-        // while Simone is at/below 35%). The fork's 12 s
+        // `UpdateLeashExtensionTime` on Precious (; extends
+        // while Simone is at/below 35%). The 12 s
         // `IsOutOfThreatArea` consumer is unmodeled — named remainder,
-        // owner S-42B (threat lane).
+        // owned by the threat lane.
         if self.creature_health_percent(guid) > 35.0 {
             return;
         }
@@ -6693,7 +6652,7 @@ impl Map {
         }
     }
 
-    /// `npc_simone_seductressAI::SpellHit` (`ungoro_crater.cpp:577-590`).
+    /// `seductress_spell_hit`.
     pub(super) fn seductress_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -6703,7 +6662,7 @@ impl Map {
         if spell_id != SIMONE_SPELL_VIPER_STING_R3 {
             return;
         }
-        // `DoCastSpellIfCan(me, SPELL_SILENCE, true)` (cpp 585): triggered.
+        // `DoCastSpellIfCan(me, SPELL_SILENCE, true)` : triggered.
         let _ = self.cast_spell(
             guid,
             SIMONE_SPELL_SILENCE,
@@ -6715,13 +6674,13 @@ impl Map {
             },
         );
         self.do_script_text(SIMONE_EMOTE_SILENCE, guid, None, -1);
-        // Fork `AttackStart` targets the hostile target when present (cpp 588).
+        // `attack_start` targets the hostile target when present.
         if let Some(target) = self.get_hostile_target(guid) {
             self.attack_start(guid, target);
         }
     }
 
-    /// `npc_simone_seductressAI::DemonDespawn` (`ungoro_crater.cpp:592-605`).
+    /// `seductress_demon_despawn`.
     fn seductress_demon_despawn(&mut self, guid: ObjectGuid, triggered: bool) {
         if triggered {
             let hunter = self
@@ -6734,7 +6693,7 @@ impl Map {
             }
         }
         // Linked simone `SetRespawnDelay/Time(15 * MINUTE)` +
-        // `SaveRespawnTime` (cpp 598-602; saved-row write rides the
+        // `SaveRespawnTime` (; saved-row write rides the
         // helper's store event).
         let (simone, precious) = self
             .seductress_state_mut(guid)
@@ -6745,7 +6704,7 @@ impl Map {
             self.set_creature_respawn_delay(simone, 15 * 60);
             self.set_creature_respawn_time(simone, 15 * 60);
         }
-        // Cleaner summon on the triggered arm (cpp 606-643): own plus
+        // Cleaner summon on the triggered arm : own plus
         // precious threat lists pulse it.
         if triggered {
             if let Some(pos) = self.unit_position(guid) {
@@ -6772,7 +6731,7 @@ impl Map {
             }
         }
         // Precious twin OFF + `ForcedDespawn` + `RemoveFromWorld`
-        // (cpp 645-650), then self (cpp 652-654): both leave the
+        // , then self : both leave the
         // world with no respawn (the event chain re-summons them).
         if !precious.is_empty() && self.creatures.contains_key(&precious) {
             self.despawn_creature_now(precious, u32::MAX);
@@ -6780,7 +6739,7 @@ impl Map {
         self.despawn_creature_now(guid, u32::MAX);
     }
 
-    /// `npc_simone_seductressAI::UpdateAI` (`ungoro_crater.cpp:607-671`).
+    /// `seductress_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn seductress_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let hostile = self.get_hostile_target(guid).is_some();
@@ -6801,7 +6760,7 @@ impl Map {
                 return;
             }
         } else {
-            // OOC split-check (cpp 616-621).
+            // OOC split-check.
             let due = {
                 let Some(s) = self.seductress_state_mut(guid) else {
                     return;
@@ -6841,7 +6800,7 @@ impl Map {
             }
         };
         if threat_due {
-            // Multi-threat despawn (cpp 631-636).
+            // Multi-threat despawn.
             if self.threat_targets_sorted(guid).len() > 1 {
                 self.seductress_demon_despawn(guid, true);
                 return;
@@ -6850,8 +6809,8 @@ impl Map {
                 s.threat_check_timer_ms = 1000;
             }
         }
-        // Kiss below 35% (cpp 639-650); hunter only (cp 642: hunter or pet
-        // gate transcribed as hunter-class reuse note).
+        // Kiss below 35% ; hunter only (cp 642: hunter or pet
+        // gate implemented as hunter-class reuse note).
         let kiss_due = {
             let Some(s) = self.seductress_state_mut(guid) else {
                 return;
@@ -6864,14 +6823,14 @@ impl Map {
             }
         };
         if kiss_due {
-            // NEEDS-MAP-HELPER: `pUnit->GetClass() == CLASS_HUNTER` via
-            // `NEFARIAN_CLASS_HUNTER` + pet exclusion (cpp 642).
+            // NEEDS-MAP-HELPER: hunter-class check via
+            // `NEFARIAN_CLASS_HUNTER` + pet exclusion.
             let hunter = self
                 .threat_targets_sorted(guid)
                 .into_iter()
                 .find(|t| t.is_player());
             if let Some(hunter) = hunter {
-                // NEEDS-MAP-HELPER: `m_hunterGuid` re-target (cpp 645).
+                // NEEDS-MAP-HELPER: `m_hunterGuid` re-target.
                 if self.do_cast_spell_if_can(
                     guid,
                     SIMONE_SPELL_TEMPTRESS_KISS,
@@ -6895,7 +6854,7 @@ impl Map {
             }
         };
         if bolt_due && self.unit_victim(guid).is_some() {
-            // NEEDS-MAP-HELPER: `GetDistance(spell) > 30` range gate (cpp 656).
+            // NEEDS-MAP-HELPER: `GetDistance(spell) > 30` range gate.
             if self.do_cast_spell_if_can(
                 guid,
                 SIMONE_SPELL_CHAIN_LIGHTNING,
@@ -6916,10 +6875,9 @@ impl Map {
         })
     }
 
-    /// `npc_simone_the_inconspicuousAI::Reset` (`ungoro_crater.cpp:756-770`).
+    /// `inconspicuous_reset`.
     pub(super) fn inconspicuous_reset(&mut self, guid: ObjectGuid) {
-        // `SetUInt32Value(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_GOSSIP)` (cpp 759):
-        // read-modify-write through `UNIT_NPC_FLAGS`.
+        // `SetUInt32Value(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_GOSSIP)`: read-modify-write through `UNIT_NPC_FLAGS`.
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
             guid,
@@ -6933,15 +6891,15 @@ impl Map {
         }
         // NEEDS-MAP-HELPER: `GetClosestCreatureWithEntry(NPC_PRECIOUS,
         // TEXTBLOB, SIMONE_MAX_RESPAWN_TIME)` for the `m_pPrecious` link
-        // (cpp 764-769); re-resolved per use below.
+        // ; re-resolved per use below.
     }
 
-    /// `npc_simone_the_inconspicuousAI::Transform`
-    /// (`ungoro_crater.cpp:772-792`).
+    /// `inconspicuous_transform`
+    ///.
     fn inconspicuous_transform(&mut self, guid: ObjectGuid) {
-        // `Transform` (cpp 777-812): demon + devourer summons with
+        // `Transform`: demon + devourer summons with
         // cross-script `m_simoneGuid`/`m_preciousGuid` links, the old
-        // precious despawned. The fork despawns self mid-arm; here self
+        // precious despawned. The despawns self mid-arm; here self
         // goes last so the emote/reset below still find it.
         let own_pos = self.unit_position(guid).unwrap_or_default();
         let demon = self.summon_creature(
@@ -6965,7 +6923,7 @@ impl Map {
                     0,
                 )
             }) {
-                // `asActiveObject` (cpp 798, trailing `true`).
+                // `asActiveObject` (trailing `true`).
                 if let Some(c) = self.creatures.get_mut(&devourer) {
                     c.is_active_object = true;
                 }
@@ -6979,7 +6937,7 @@ impl Map {
                     }
                 }
             }
-            // Old precious OFF + `ForcedDespawn` (cpp 810-811).
+            // Old precious OFF + `ForcedDespawn`.
             self.despawn_creature_now(precious, u32::MAX);
         }
         if let Some(demon) = demon {
@@ -6992,15 +6950,13 @@ impl Map {
         self.despawn_creature_now(guid, u32::MAX);
     }
 
-    /// `npc_simone_the_inconspicuousAI::BeginEvent`
-    /// (`ungoro_crater.cpp:794-802`): gossip glue
-    /// (`GossipSelect_npc_simone_the_inconspicuous`, cpp 820+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `inconspicuous_begin_event`: gossip glue
+    /// (`GossipSelect_npc_simone_the_inconspicuous`+).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn inconspicuous_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
-        // NOTE: fork stores `m_playerGUID` (gossip glue, never read); dropped.
+        // NOTE: stores `m_playerGUID` (gossip glue, never read); dropped.
         let _ = player;
-        // `SetUInt32Value(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_NONE)` (cpp 797):
-        // read-modify-write through `UNIT_NPC_FLAGS`.
+        // `SetUInt32Value(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_NONE)`: read-modify-write through `UNIT_NPC_FLAGS`.
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
             guid,
@@ -7012,7 +6968,7 @@ impl Map {
         }
     }
 
-    /// `npc_simone_the_inconspicuousAI::UpdateAI` (`ungoro_crater.cpp:804-815`).
+    /// `inconspicuous_update`.
     pub(super) fn inconspicuous_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let transform = self.ai.get(&guid).is_some_and(|ai| {
             matches!(&ai.script, Some(CreatureScriptAi::SimoneInconspicuous(s)) if s.transform)
@@ -7063,7 +7019,7 @@ impl Map {
         })
     }
 
-    /// `npc_artoriusAI::Reset` (`winterspring.cpp:75-105`).
+    /// `artorius_reset`.
     pub(super) fn artorius_reset(&mut self, guid: ObjectGuid) {
         let entry = self.object_entry(guid);
         if entry == Some(ARTORIUS_NPC_AMIABLE) {
@@ -7085,18 +7041,18 @@ impl Map {
                 }
             }
         }
-        // Fork amiable gossip flag (winterspring.cpp:89).
+        // Amiable gossip flag.
         if entry == Some(ARTORIUS_NPC_AMIABLE) {
             let _ = self.object_set_field(guid, u32::from(offsets::UNIT_NPC_FLAGS), 1);
         }
     }
 
-    /// `npc_artoriusAI::Transform` (`winterspring.cpp:107-115`).
+    /// `artorius_transform`.
     fn artorius_transform(&mut self, guid: ObjectGuid) {
         self.handle_emote_command(guid, ARTORIUS_EMOTE_ROAR);
-        // Fork `Transform` (winterspring.cpp:107-115): entry morph,
+        // `transform`: entry morph,
         // home to current, idle default movement, motion re-init,
-        // then `Reset()`.
+        // then `Reset`.
         self.creature_update_entry(guid, ARTORIUS_NPC_DOOMBRINGER);
         if let Some(pos) = self.object_position(guid) {
             if let Some(c) = self.creatures.get_mut(&guid) {
@@ -7108,24 +7064,23 @@ impl Map {
         self.artorius_reset(guid);
     }
 
-    /// `npc_artoriusAI::BeginEvent` (`winterspring.cpp:117-124`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `artorius_begin_event`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn artorius_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.artorius_state_mut(guid) {
             s.hunter_guid = player;
         }
-        // Fork event start (winterspring.cpp:120-122): motion stop +
-        // idle plus npc-flags clear (ported below); the motion stop
-        // stays (S-41G motion seam).
+        // Event start: motion stop + idle plus npc-flags clear
+        // (implemented below); the motion stop stays (motion seam).
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_NPC_FLAGS), 0);
         if let Some(s) = self.artorius_state_mut(guid) {
             s.transform = true;
         }
     }
 
-    /// `npc_artoriusAI::OnScriptEventHappened` (`winterspring.cpp:257-261`).
+    /// `artorius_on_script_event`.
     /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn artorius_on_script_event(
         &mut self,
         guid: ObjectGuid,
@@ -7133,16 +7088,16 @@ impl Map {
         _data: u32,
         invoker: ObjectGuid,
     ) {
-        // Fork gates on `pInvoker && pInvoker->IsPlayer()` (cpp 259).
+        // Gates on `pInvoker && pInvoker->IsPlayer`.
         if invoker.is_player() {
             self.artorius_begin_event(guid, invoker);
         }
     }
 
-    /// `npc_artoriusAI::Aggro` (`winterspring.cpp:127-135`).
+    /// `artorius_aggro`.
     pub(super) fn artorius_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `pWho->GetClass() == CLASS_HUNTER` via
-        // `NEFARIAN_CLASS_HUNTER` (cpp 129).
+        // NEEDS-MAP-HELPER: hunter-class check via
+        // `NEFARIAN_CLASS_HUNTER`.
         let hunter = self
             .artorius_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_guid);
@@ -7155,9 +7110,9 @@ impl Map {
         }
     }
 
-    /// `npc_artoriusAI::JustDied` (`winterspring.cpp:137-149`).
+    /// `artorius_just_died`.
     pub(super) fn artorius_just_died(&mut self, guid: ObjectGuid) {
-        // Same DRSS shape as solenor (cpp 139-148): home snap +
+        // Same DRSS shape as solenor : home snap +
         // scaled delay staged and scheduled.
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.home_position = Position::new(7_909.71, -4_598.67, 710.008, 0.606_013);
@@ -7167,10 +7122,10 @@ impl Map {
         self.set_creature_respawn_time(guid, delay);
     }
 
-    /// `npc_artoriusAI::DemonDespawn` (`winterspring.cpp:151-181`).
+    /// `artorius_demon_despawn`.
     fn artorius_demon_despawn(&mut self, guid: ObjectGuid, triggered: bool) {
         // `SetHomePosition` + `SetRespawnDelay/Time(15 * MINUTE)` +
-        // `SaveRespawnTime` (cpp 153-156): saved-row write rides the helper.
+        // `SaveRespawnTime`: saved-row write rides the helper.
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.home_position = Position::new(7_909.71, -4_598.67, 710.008, 0.606_013);
         }
@@ -7184,7 +7139,7 @@ impl Map {
                 FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD,
                 1_200_000,
             ) {
-                // Threat-list transfer (cpp 163-177).
+                // Threat-list transfer.
                 for victim in self.threat_targets_sorted(guid) {
                     if self.unit_is_alive(victim) {
                         self.enter_combat(cleaner, victim);
@@ -7194,11 +7149,11 @@ impl Map {
                 }
             }
         }
-        // `ForcedDespawn()` (cpp 179): out now, back on the staged 15min.
+        // `ForcedDespawn`: out now, back on the staged 15min.
         self.despawn_creature_now(guid, 15 * 60);
     }
 
-    /// `npc_artoriusAI::SpellHit` (`winterspring.cpp:183-190`).
+    /// `artorius_spell_hit`.
     pub(super) fn artorius_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -7210,7 +7165,7 @@ impl Map {
         {
             return;
         }
-        // `DoCastSpellIfCan(me, SPELL_STINGING_TRAUMA, CF_TRIGGERED)` (cpp 187).
+        // `DoCastSpellIfCan(me, SPELL_STINGING_TRAUMA, CF_TRIGGERED)`.
         let _ = self.cast_spell(
             guid,
             ARTORIUS_SPELL_STINGING_TRAUMA,
@@ -7224,7 +7179,7 @@ impl Map {
         self.do_script_text(ARTORIUS_EMOTE_POISON, guid, None, -1);
     }
 
-    /// `npc_artoriusAI::UpdateAI` (`winterspring.cpp:192-255`).
+    /// `artorius_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn artorius_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let transform = self.ai.get(&guid).is_some_and(
@@ -7281,7 +7236,7 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Multi-threat despawn (cpp 232-233).
+        // Multi-threat despawn.
         if self.threat_targets_sorted(guid).len() > 1 {
             self.artorius_demon_despawn(guid, true);
             return;
@@ -7317,7 +7272,7 @@ impl Map {
             }
         };
         if doom_due {
-            // Rearmed unconditionally (cpp 245); cast gated on 25 yd (cpp 248).
+            // Rearmed unconditionally ; cast gated on 25 yd.
             if let Some(s) = self.artorius_state_mut(guid) {
                 s.demonic_doom_timer_ms = 7500;
             }
@@ -7339,33 +7294,32 @@ impl Map {
         }
     }
 
-    // `npc_umi_yetiAI` is stateless (cpp 285-286): variant `UmiYeti`
+    // `npc_umi_yetiAI` is stateless : variant `UmiYeti`
     // carries no payload, no state accessor. `Reset`/`UpdateAI` are empty.
 
-    /// `npc_umi_yetiAI::SpellHit` (`winterspring.cpp:287-293`).
+    /// `yeti_spell_hit`.
     pub(super) fn yeti_spell_hit(&mut self, guid: ObjectGuid, _caster: ObjectGuid, spell_id: u32) {
         if spell_id == YETI_SPELL_UNSUMMON {
             self.despawn_creature_now(guid, 0);
         }
     }
 
-    /// `npc_umi_yetiAI::MoveInLineOfSight` (`winterspring.cpp:295-296`):
-    /// empty override suppressing proximity aggro. Transcribed as a no-op in
+    /// `yeti_move_in_line_of_sight`: empty override suppressing proximity aggro. Implemented as a no-op in
     /// the same naming shape; routed via `creature_script_move_in_line_of_sight`.
     #[allow(clippy::unused_self)]
     pub(super) fn yeti_move_in_line_of_sight(&mut self, _guid: ObjectGuid, _who: ObjectGuid) {}
 
-    /// `npc_umi_yetiAI::MovementInform` (`winterspring.cpp:298-302`).
+    /// `yeti_movement_inform`.
     #[allow(clippy::unused_self)]
     pub(super) fn yeti_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Fork gates on `EFFECT_MOTION_TYPE` + id 1 (cpp 300); the dispatcher
+        // Gates on `EFFECT_MOTION_TYPE` + id 1 ; the dispatcher
         // passes only the point id.
         if point_id != 1 {
             return;
         }
-        // NOTE: no crawl emote exists in the fork yeti AI
-        // (winterspring.cpp:267-295 has Reset/MoveInLineOfSight/
-        // SpellHit/UpdateAI only); kept as a no-op (S-42B lane).
+        // NOTE: no crawl emote exists yeti AI
+        // (has Reset/MoveInLineOfSight/
+        // SpellHit/UpdateAI only); kept as a no-op.
         let _ = guid;
     }
 
@@ -7376,14 +7330,14 @@ impl Map {
         })
     }
 
-    /// `npc_pollyAI::Reset` (`the_barrens.cpp:49`).
+    /// `polly_reset`.
     pub(super) fn polly_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.polly_state_mut(guid) {
             s.said = false;
         }
     }
 
-    /// `npc_pollyAI::Aggro` (`the_barrens.cpp:51-58`).
+    /// `polly_aggro`.
     pub(super) fn polly_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let said = self
             .ai
@@ -7393,7 +7347,7 @@ impl Map {
             if let Some(s) = self.polly_state_mut(guid) {
                 s.said = true;
             }
-            // One roll picks squawk or cracker (cpp 54-57).
+            // One roll picks squawk or cracker.
             if self.rng.urand(0, 1) == 0 {
                 self.do_script_text(POLLY_SAY_CRACKER, guid, None, -1);
             } else {
@@ -7409,7 +7363,7 @@ impl Map {
         })
     }
 
-    /// `npc_twiggy_flatheadAI::Reset` (`the_barrens.cpp:216-223`).
+    /// `twiggy_reset`.
     pub(super) fn twiggy_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.twiggy_state_mut(guid) {
             s.event_in_progress = false;
@@ -7419,9 +7373,8 @@ impl Map {
         }
     }
 
-    /// `npc_twiggy_flatheadAI::CanStartEvent` (`the_barrens.cpp:225-232`):
-    /// areatrigger glue (`AreaTrigger_at_twiggy_flathead`, cpp 539+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `twiggy_can_start_event`: areatrigger glue (`AreaTrigger_at_twiggy_flathead`+).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn twiggy_can_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) -> bool {
         let in_progress = self.ai.get(&guid).is_some_and(|ai| {
             matches!(&ai.script, Some(CreatureScriptAi::TwiggyFlathead(s)) if s.event_in_progress)
@@ -7435,9 +7388,8 @@ impl Map {
         true
     }
 
-    /// `npc_twiggy_flatheadAI::SetChallengers` (`the_barrens.cpp:234-275`):
-    /// areatrigger glue (cpp 539+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `twiggy_set_challengers`: areatrigger glue (+).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn twiggy_set_challengers(&mut self, guid: ObjectGuid) {
         let loc = TWIGGY_CHALLENGER_LOCS;
         let mut spawned: [ObjectGuid; 6] = [ObjectGuid::EMPTY; 6];
@@ -7449,7 +7401,7 @@ impl Map {
                 FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD,
                 0,
             ) {
-                // `MovePoint(i + 1, ...)` per challenger (cpp 250-258).
+                // `MovePoint(i + 1, ...)` per challenger.
                 self.creature_move_point(
                     c,
                     (i + 1) as u32,
@@ -7466,17 +7418,17 @@ impl Map {
         }
     }
 
-    /// `npc_twiggy_flatheadAI::SetChallengerReady`
-    /// (`the_barrens.cpp:277-291`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `twiggy_set_challenger_ready`
+    ///.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn twiggy_set_challenger_ready(&mut self, guid: ObjectGuid, challenger: ObjectGuid) {
-        // NOTE: fork counts `++m_uiChallengerCount` (cpp 278); the count is
+        // NOTE: counts `++m_uiChallengerCount`; the count is
         // only consumed by NEEDS arms; dropped.
         let _ = challenger;
         let player = self
             .twiggy_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.player_guid);
-        // Fork challenger-ready (the_barrens.cpp:280-290): spawning
+        // Challenger-ready : spawning
         // flag off below; attacker cleanup plus the stored-player
         // quest credit stay (no attacker-list / quest-credit
         // helpers on `Map`).
@@ -7490,9 +7442,9 @@ impl Map {
         }
     }
 
-    /// `npc_twiggy_flatheadAI::UpdateAI` (`the_barrens.cpp:293-479`).
+    /// `twiggy_update`.
     pub(super) fn twiggy_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Spectator emote arm (cpp 296-320).
+        // Spectator emote arm.
         let emote_due = {
             let Some(s) = self.twiggy_state_mut(guid) else {
                 return;
@@ -7521,7 +7473,7 @@ impl Map {
                 .map(|(g, _)| g)
                 .collect();
             for spectator in spectators {
-                // `urand(1, 3)` emote (cpp 303-317).
+                // `urand(1, 3)` emote.
                 match self.rng.urand(1, 3) {
                     1 => self.handle_emote_command(spectator, TWIGGY_EMOTE_ROAR),
                     2 => self.handle_emote_command(spectator, TWIGGY_EMOTE_CHEER),
@@ -7543,26 +7495,25 @@ impl Map {
             0 => {
                 self.do_script_text(TWIGGY_SAY_BIG_WILL_READY, guid, None, -1);
                 // NOTE: the cited BigWill `AttackStart(challenger[0])`
-                // (cpp 333-335) has no counterpart in the current fork —
+                // has no counterpart in the current —
                 // the affray event now runs Steps 0-4 via
                 // `SetChallengers`/`ChallengerDeath_Timer`. Named
-                // remainder, owner S-42B barrens lane (reconcile the
-                // transcription against the current fork).
+                // remainder, owner barrens lane (reconcile against the
+                // current bodies).
                 next_step = Some(1);
             }
             1 => {
                 // NOTE: same drift as step 0 — the cited
                 // `ResetHomePosition`/`MoveHome`/`AttackStart`/
-                // `RemoveCorpse`/`ChallengerDeath_Timer` arms (cpp 340-394)
-                // have no current-fork counterpart. Named remainder,
-                // owner S-42B barrens lane.
+                // `RemoveCorpse`/`ChallengerDeath_Timer` arms
+                // have no current-counterpart. Named remainder,
+                // owner barrens lane.
                 let _ = guid;
             }
             2 | 3 => {
                 // NOTE: same drift — the cited dead-challenger scan +
-                // `AttackStart` chains + `RemoveCorpse` + say gates (cpp
-                // 397-437) have no current-fork counterpart. Named
-                // remainder, owner S-42B barrens lane.
+                // `AttackStart` chains + `RemoveCorpse` + say gates have no
+                // current-counterpart. Named remainder, owner barrens lane.
                 let challengers = self
                     .twiggy_state_mut(guid)
                     .map_or([ObjectGuid::EMPTY; 6], |s| s.challengers);
@@ -7578,22 +7529,22 @@ impl Map {
         }
     }
 
-    // `mission_possible_but_not_probableAI` is stateless (cpp 592-594):
+    // `mission_possible_but_not_probableAI` is stateless :
     // variant `MissionPossible` carries no payload, no state accessor.
 
-    /// `npc_mission_possible_but_not_probableAI::SpellHit`
-    /// (`the_barrens.cpp:594-623`).
+    /// `mission_spell_hit`
+    ///.
     pub(super) fn mission_spell_hit(
         &mut self,
         guid: ObjectGuid,
         _caster: ObjectGuid,
         spell_id: u32,
     ) {
-        // Spell-family match has no helper (cpp 601-618): matched entries
-        // cast their paired spell; anything else is ignored (cpp 619-622).
+        // Spell-family match has no helper : matched entries
+        // cast their paired spell; anything else is ignored.
         let entry = self.object_entry(guid);
         // NEEDS-MAP-HELPER: `IsFitToFamily(...)` spell-family predicate
-        // (cpp 601/606/611/616).
+        // (/606/611/616).
         let paired = match entry {
             Some(MISSION_NPC_DRONE) if spell_id == MISSION_SPELL_DECIMATE => {
                 Some(MISSION_SPELL_VEIN_RUPTURE)
@@ -7621,7 +7572,7 @@ impl Map {
         })
     }
 
-    /// `npc_sarilus_foulborneAI::Reset` (`the_barrens.cpp:639-643`).
+    /// `sarilus_reset`.
     pub(super) fn sarilus_reset(&mut self, guid: ObjectGuid) {
         let elementals = self.rng.urand(7000, 12_000);
         let frostbolt = self.rng.urand(5000, 8000);
@@ -7631,10 +7582,9 @@ impl Map {
         }
     }
 
-    /// `npc_sarilus_foulborneAI::JustSummoned` (`the_barrens.cpp:645-653`).
+    /// `sarilus_just_summoned`.
     pub(super) fn sarilus_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
-        // `DoCastSpellIfCan(pSummoned, SPELL_ELEMENTALS_PASSIVE, true)` (cpp
-        // 647): triggered self-aura on the elemental + victim redirect.
+        // Triggered self-aura on the elemental + victim redirect.
         let _ = self.cast_spell(
             summoned,
             SARILUS_SPELL_ELEMENTALS_PASSIVE,
@@ -7650,7 +7600,7 @@ impl Map {
         }
     }
 
-    /// `npc_sarilus_foulborneAI::UpdateAI` (`the_barrens.cpp:655-679`).
+    /// `sarilus_update`.
     pub(super) fn sarilus_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -7687,7 +7637,7 @@ impl Map {
         };
         if elem_due {
             // `DoSpawnCreature(NPC_SARILUS_ELEMENTAL, ..., 4 * MINUTE *
-            // IN_MILLISECONDS)` (cpp 672): 240_000 ms.
+            // IN_MILLISECONDS)` : 240_000 ms.
             let pos = self.unit_position(guid).unwrap_or_default();
             self.summon_creature(
                 SARILUS_NPC_ELEMENTAL,
@@ -7709,12 +7659,12 @@ impl Map {
         })
     }
 
-    /// `npc_plucky_johnsonAI::Reset` (`thousand_needles.cpp:213-224`).
+    /// `plucky_reset`.
     pub(super) fn plucky_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.plucky_state_mut(guid) {
             s.reset_timer_ms = 120_000;
         }
-        // Fork reset (thousand_needles.cpp:217-221): norm-faction
+        // Reset : norm-faction
         // restore (spawn template faction, guarded by inequality)
         // plus gossip-flag clear (already idempotent below).
         let norm = self.creatures.get(&guid).map_or(0, |c| c.info.faction);
@@ -7731,17 +7681,17 @@ impl Map {
         self.do_cast_spell_if_can(guid, PLUCKY_SPELL_CHICKEN, CastTarget::SelfCast);
     }
 
-    /// `npc_plucky_johnsonAI::ReceiveEmote` (`thousand_needles.cpp:226-250`).
+    /// `plucky_receive_emote`.
     /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn plucky_receive_emote(&mut self, guid: ObjectGuid, _player: ObjectGuid, emote: u32) {
-        // Gossip flag read (cpp 240).
+        // Gossip flag read.
         let has_gossip =
             self.object_get_field(guid, offsets::UNIT_NPC_FLAGS) & PLUCKY_UNIT_NPC_FLAG_GOSSIP != 0;
-        // Fork beckon/chicken arms (thousand_needles.cpp:228-249):
+        // Beckon/chicken arms :
         // friendly faction + gossip flag ride the existing emote
         // gates; the quest-status gate stays approximate (quest
-        // seam, unported).
+        // seam, not modeled).
         if emote == PLUCKY_TEXTEMOTE_BECKON && !has_gossip {
             let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
             let _ = self.object_add_flag(
@@ -7764,10 +7714,10 @@ impl Map {
         }
     }
 
-    /// `npc_plucky_johnsonAI::UpdateAI` (`thousand_needles.cpp:252-266`).
+    /// `plucky_update`.
     pub(super) fn plucky_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Reset arm (cpp 254-262): `normFaction` / `RemoveFlag` need faction
-        // + flag helpers; the timer below is transcribed.
+        // Reset arm : `normFaction` / `RemoveFlag` need faction
+        // + flag helpers; the timer below is implemented.
         let due = {
             let Some(s) = self.plucky_state_mut(guid) else {
                 return;
@@ -7780,16 +7730,16 @@ impl Map {
             }
         };
         if due {
-            // Fork `SetFactionTemplateId(m_uiNormFaction)` (cpp 258);
+            // `set_faction_template_id(m_uiNormFaction)`;
             // `m_uiNormFaction` is the spawn template faction
-            // (`c.info.faction`; captured at fork `Reset`, cpp 217).
+            // (`c.info.faction`; captured at `reset`).
             let faction = self.creatures.get(&guid).map_or(0, |c| c.info.faction);
             let _ = self.object_set_field(
                 guid,
                 u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
                 faction,
             );
-            // Fork reset tail (thousand_needles.cpp:259).
+            // Reset tail.
             let _ = self.object_remove_flag(
                 guid,
                 u32::from(offsets::UNIT_FIELD_FLAGS),
@@ -7812,9 +7762,9 @@ impl Map {
         })
     }
 
-    /// `npc_grenka_bloodscreechAI::Reset` (`thousand_needles.cpp:370`).
-    /// Fork ctor resets `m_bHasFled` only (cpp 370); wave/timer ctor
-    /// literals live in `new`. Ctor flag/visibility/loot arms (cpp 356-357):
+    /// `grenka_reset`.
+    /// Ctor resets `m_bHasFled` only ; wave/timer ctor
+    /// literals live in `new`. Ctor flag/visibility/loot arms :
     /// NEEDS-MAP-HELPER.
     pub(super) fn grenka_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.grenka_state_mut(guid) {
@@ -7822,7 +7772,7 @@ impl Map {
         }
     }
 
-    /// `npc_grenka_bloodscreechAI::DoSummon` (`thousand_needles.cpp:372`).
+    /// `grenka_do_summon`.
     fn grenka_do_summon(&mut self, guid: ObjectGuid, index: usize) {
         // `DoSpawnCreature(..., MINUTE * IN_MILLISECONDS)` = 60_000.
         if let Some(h) = GRENKA_HARPIES.get(index) {
@@ -7836,32 +7786,31 @@ impl Map {
         }
     }
 
-    /// `npc_grenka_bloodscreechAI::JustSummoned`
-    /// (`thousand_needles.cpp:374-381`): `m_PlayerGuid` is set by the Test
-    /// of Endurance event script (cpp 451-455).
+    /// `grenka_just_summoned`: `m_PlayerGuid` is set by the Test
+    /// of Endurance event script.
     pub(super) fn grenka_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         let player = self
             .grenka_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.player_guid);
-        // `pSummoned->AI()->AttackStart(pPlayer)` gated on player alive
-        // (cpp 376-380).
+        // `pSummoned->AI->AttackStart(pPlayer)` gated on player alive
+        //.
         if !player.is_empty() && self.unit_is_alive(player) {
             self.attack_start(summoned, player);
         }
     }
 
-    /// `npc_grenka_bloodscreechAI::SummonedCreatureJustDied`
-    /// (`thousand_needles.cpp:383`).
+    /// `grenka_summoned_creature_just_died`
+    ///.
     #[allow(clippy::unused_self)]
     pub(super) fn grenka_summoned_creature_just_died(
         &mut self,
         _guid: ObjectGuid,
         _victim: ObjectGuid,
     ) {
-        // NEEDS-MAP-HELPER: `pSummoned->loot.clear()` (cpp 383).
+        // NEEDS-MAP-HELPER: summoned-loot clear.
     }
 
-    /// `npc_grenka_bloodscreechAI::UpdateAI` (`thousand_needles.cpp:385-428`).
+    /// `grenka_update`.
     pub(super) fn grenka_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let (wave, fled) = self
             .grenka_state_mut(guid)
@@ -7881,8 +7830,8 @@ impl Map {
             }
         };
         if due {
-            // Waves 0-2 only; case 2 sets no timer (fork falls through with
-            // the expired timer, cpp 402-414).
+            // Waves 0-2 only; case 2 sets no timer (falls through with
+            // the expired timer).
             match wave {
                 0 => {
                     self.grenka_do_summon(guid, 0);
@@ -7904,7 +7853,7 @@ impl Map {
                     // `RemoveFlag(UNIT_FIELD_FLAGS,
                     // UNIT_FLAG_SPAWNING | UNIT_FLAG_PACIFIED |
                     // UNIT_FLAG_IMMUNE_TO_NPC)` + `SetVisibility(
-                    // VISIBILITY_ON)` (cpp 405-406).
+                    // VISIBILITY_ON)`.
                     self.set_visibility(guid, UnitVisibility::On);
                     let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
                     let _ = self.object_set_field(
@@ -7928,11 +7877,11 @@ impl Map {
                 _ => {}
             }
         }
-        // `ScriptedAI::UpdateAI(uiDiff)` combat arm (cpp 420).
+        // Base update combat arm.
         let Some(_victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Flee at 15% with a victim (cpp 422-427).
+        // Flee at 15% with a victim.
         if !fled && self.creature_health_percent(guid) < 15.0 {
             if let Some(s) = self.grenka_state_mut(guid) {
                 s.has_fled = true;
@@ -7941,11 +7890,11 @@ impl Map {
         }
     }
 
-    /// `npc_colossusAI::JustDied` (`silithus.cpp:593-623`).
+    /// `colossus_just_died`.
     pub(super) fn colossus_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `sObjectMgr.GetSavedVariable/
-        // SetSavedVariable(VAR_WE_HIVE_REWARD, ...)` + `sWorld` event timer
-        // (cpp 599-620); entry match below is transcribed.
+        // NEEDS-MAP-HELPER: saved-variable read/write
+        // (hive-reward var) + world event timer;
+        // entry match below is implemented.
         let _ = match self.object_entry(guid) {
             Some(COLOSSUS_NPC_ZORA) => Some(COLOSSUS_TEXT_ZORA),
             Some(COLOSSUS_NPC_ASHI) => Some(COLOSSUS_TEXT_ASHI),
@@ -7955,44 +7904,44 @@ impl Map {
     }
 
     // ===== unresolved (integrator follow-ups) =====
-    // NO-DISPATCHER-YET (transcribed in the same naming shape, new dispatcher
-    // needed; `script_name`, C++ line refs):
-    // - `lazy_peon_on_script_event` (`durotar.cpp:69`): `OnScriptEventHappened`.
-    // - `magrami_spetre_just_reached_home` (`desolace.cpp:404`).
-    // - `magrami_spetre_update_corpse` (`desolace.cpp:436`): `UpdateAI_corpse`.
-    // - `jaina_enter_combat` (`dustwallow_marsh.cpp:297`): `EnterCombat`.
-    // - `omen_on_remove_from_world` (`boss_omen.cpp:17`): `OnRemoveFromWorld`
+    // NO-DISPATCHER-YET (implemented in the same naming shape, new dispatcher
+    // needed; `script_name`):
+    // - `lazy_peon_on_script_event`: `OnScriptEventHappened`.
+    // - `magrami_spetre_just_reached_home`.
+    // - `magrami_spetre_update_corpse`: `UpdateAI_corpse`.
+    // - `jaina_enter_combat`: `EnterCombat`.
+    // - `omen_on_remove_from_world`: `OnRemoveFromWorld`
     //   (game-event stop).
-    // - `solenor_on_script_event` (`silithus.cpp:464`).
-    // - `plucky_receive_emote` (`thousand_needles.cpp:226`): `ReceiveEmote`.
-    // - `artorius_on_script_event` (`winterspring.cpp:257`).
-    // - `yeti_move_in_line_of_sight` (`winterspring.cpp:295`): empty base
-    //   override suppressing proximity aggro; transcribed as a no-op hook.
-    // - `piznik_just_respawned` (`stonetalon_mountains.cpp:51`): empty fork base
-    //   chain; transcribed as a NEEDS-only hook.
-    // ESCORT-FRAMEWORK (npc_escortAI-derived; NOT transcribed):
-    // - `npc_ruul_snowhoof` (`ashenvale.cpp:52`), `npc_torek`
-    //   (`ashenvale.cpp:153`), `npc_feero_ironhand` (`ashenvale.cpp:358`).
-    // - `npc_plains_vision` (`mulgore.cpp:34`).
+    // - `solenor_on_script_event`.
+    // - `plucky_receive_emote`: `ReceiveEmote`.
+    // - `artorius_on_script_event`.
+    // - `yeti_move_in_line_of_sight`: empty base
+    //   override suppressing proximity aggro; implemented as a no-op hook.
+    // - `piznik_just_respawned`: empty base
+    //   chain; implemented as a NEEDS-only hook.
+    // ESCORT-FRAMEWORK:
+    // - `npc_ruul_snowhoof` , `npc_torek`
+    // , `npc_feero_ironhand`.
+    // - `npc_plains_vision`.
     // - `npc_remtravel` / `npc_therylune` / `npc_volcor`
-    //   (`darkshore.cpp:45/429/842`).
+    // (`/429/842`).
     // - `npc_melizza_brimvil` / `npc_dalinda_malem` / `npc_cork_gizelton`
-    //   (`desolace.cpp:38/156/777`).
-    // - `npc_stinky_ignatz` (`dustwallow_marsh.cpp:438`).
-    // - `npc_arkonarin` / `npc_arei` (`felwood.cpp:361/463`).
-    // - `npc_keeper_remulos` (`moonglade.cpp:159`).
-    // - `npc_yehkinya` (`tanaris.cpp:193`).
-    // - `npc_gilthares_firebough` / `npc_wizzle` (`the_barrens.cpp:66/322`).
+    // (`/156/777`).
+    // - `npc_stinky_ignatz`.
+    // - `npc_arkonarin` / `npc_arei` (`/463`).
+    // - `npc_keeper_remulos`.
+    // - `npc_yehkinya`.
+    // - `npc_gilthares_firebough` / `npc_wizzle` (`/322`).
     // - `npc_lakota_windsong` / `npc_paoka_swiftmountain`
-    //   (`thousand_needles.cpp:34/113`).
-    // - `npc_ame01` (`ungoro_crater.cpp:32`).
-    // FOLLOWER-FRAMEWORK (FollowerAI-derived; same treatment, NOT transcribed):
-    // - `npc_mist` (`teldrassil.cpp:34`).
+    // (`/113`).
+    // - `npc_ame01`.
+    // FOLLOWER-FRAMEWORK (FollowerAI-derived; same treatment, NOT implemented):
+    // - `npc_mist`.
     // - `npc_kerlonian` / `npc_threshwackonator` / `npc_rabid_thistle_bear`
-    //   (`darkshore.cpp:130/521/687`).
-    // - `npc_tooga` (`tanaris.cpp:34`).
-    // - `npc_ringo` (`ungoro_crater.cpp:153`).
-    // NEEDS-MAP-HELPER (call-site comments carry exact fork positions):
+    // (`/521/687`).
+    // - `npc_tooga`.
+    // - `npc_ringo`.
+    // NEEDS-MAP-HELPER (call-site comments carry exact positions):
     // faction (`SetFactionTemplateId`/`RestoreFaction`, incl. fae 14/16/33/35/
     // 495/1608/634); visibility; `GetOrientation`; `GetContactPoint`;
     // `SetHomePosition`/`SetRespawnDelay+Time`/`SaveRespawnTime` (incl. DRSS
@@ -8004,21 +7953,21 @@ impl Map {
     // `SetFacingToObject`; emote states/commands (now
     // `unit_set_emote_state`/`handle_emote_command`);
     // fly mode (now `unit_set_fly`);
-    // `SetStandState` (transcribed where possible via `unit_set_byte`);
+    // `SetStandState` (implemented where possible via `unit_set_byte`);
     // `LoadCreatureAddon`; `SetVirtualItem`;
     // `SetLootRecipient`/loot.clear; `RemoveAllAttackers`/`DeleteThreatList`/
     // `CombatStop`; `AddCreatureState`/`ClearCreatureState`/`SetPower`/mana
     // percent; `RemoveGuardians`; `UpdateLeashExtensionTime`; threat-list size
-    // read (`threat_targets_sorted(guid).len()`) and `modify_threat_percent_of`
-    // ARE available and transcribed; timed `DespawnOrUnsummon`/`RemoveCorpse`/
+    // read (`threat_targets_sorted(guid).len`) and `modify_threat_percent_of`
+    // ARE available and implemented; timed `DespawnOrUnsummon`/`RemoveCorpse`/
     // `AddObjectToRemoveList`/`DisappearAndDie`/`SummonGameObject`;
     // `GetDistance(spell)` range gates; `GetRandomPoint`; `GetSpeed` reads;
     // mana/hp percent for Romankhan sanity; quest credit
     // (`GroupEventHappens`/`GetQuestStatus`/`FailQuest`/`KilledMonsterCredit`/
     // `GetPlayerForEscort`); gossip-guild npc-flag words are
-    // transcribed via `object_get/set_field`; `GetCharmerOrOwner`;
+    // implemented via `object_get/set_field`; `GetCharmerOrOwner`;
     // `GetGuardianCountWithEntry`; spell-family `IsFitToFamily`;
-    // `GetMap()->GetUnit` cross lookups (player lookups approximated via
+    // `GetMap->GetUnit` cross lookups (player lookups approximated via
     // `self.players`); player-summoned `SummonCreature`; cross-AI calls
     // (`AttackStart` on siblings, Remulos outro, `m_simoneGuid` link,
     // crystalline-tear quest glue); world/game-event state (war-effort vars,
@@ -8026,7 +7975,7 @@ impl Map {
     // `AreaExplored`); raw-string say/emote arms (now
     // `monster_say_text`, numeric ids via `do_script_text`);
     // pheromone `IsFitToFamily`;
-    // `EMOTE_CRAWL` (undefined in fork source); Omen firework/respawn timers;
+    // `EMOTE_CRAWL` (undefined source); Omen firework/respawn timers;
     // UpdateSpellsList (DB spell list); timed `ForcedDespawn` arms (delays in
     // comments; immediate arm is `despawn_creature_now(guid, 0)`).
     // NOTE-DROPPED (unused = clippy error at integration; kept here for the
@@ -8052,7 +8001,7 @@ impl Map {
     // `m_uiChallengerCount`/`m_uiChallengerDeath_Timer`/`m_bigWillGUID`;
     // `SAY_*` for escort-only texts; `SPELL_DESTROY_KARANG_S_BANNER_1`;
     // `SPELL_ELEMENTALS`/`SPELL_FEED_PASSIVE` (sarilus gossip).
-    // Other kinds in the assigned files (NOT transcribed; GO/instance kinds are
+    // Other kinds in the assigned files (NOT implemented; GO/instance kinds are
     // already done — listed for census only):
     // - GO: `go_foulweald_totem_mound` + `FoulwealdTotemMoundEvent`
     //   (ashenvale); `go_bay_of_storms` (azshara); `go_ghost_magnet` +
@@ -8090,7 +8039,7 @@ impl Map {
         })
     }
 
-    /// `npc_training_dummyAI::Reset` (1086-1090).
+    /// `training_dummy_reset`.
     pub(super) fn training_dummy_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.training_dummy_state_mut(guid) {
             s.combat_timer_ms = 15_000;
@@ -8098,7 +8047,7 @@ impl Map {
         }
     }
 
-    /// `npc_training_dummyAI::AttackStart` (empty) + `Aggro` (1092-1094).
+    /// `training_dummy_attack_start` (empty) + `Aggro`.
     /// The empty `AttackStart` replaces the drive chase sync; `Aggro` drops
     /// chase via the ai `combat_movement` flag.
     #[allow(clippy::unused_self)]
@@ -8112,7 +8061,7 @@ impl Map {
         }
     }
 
-    /// `npc_training_dummyAI::AddAttackerToList` (1096-1107): refresh
+    /// `training_dummy_add_attacker`: refresh
     /// the last-seen timestamp, inserting unknown attackers.
     fn training_dummy_add_attacker(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
         let now = self.now_ms;
@@ -8125,7 +8074,7 @@ impl Map {
         }
     }
 
-    /// `npc_training_dummyAI::DamageTaken` (1109-1113).
+    /// `training_dummy_damage_taken`.
     pub(super) fn training_dummy_damage_taken(
         &mut self,
         guid: ObjectGuid,
@@ -8135,7 +8084,7 @@ impl Map {
         self.training_dummy_add_attacker(guid, attacker);
     }
 
-    /// `npc_training_dummyAI::SpellHit` (1115-1119; `ToUnit` filter folded:
+    /// `training_dummy_spell_hit` (1115-1119; `ToUnit` filter folded:
     /// the `caster` of a spell hit is recorded directly).
     pub(super) fn training_dummy_spell_hit(
         &mut self,
@@ -8146,7 +8095,7 @@ impl Map {
         self.training_dummy_add_attacker(guid, caster);
     }
 
-    /// `npc_training_dummyAI::UpdateAI` (1121-1154).
+    /// `training_dummy_update`.
     pub(super) fn training_dummy_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if !self.ai_in_combat(guid) {
             return;
@@ -8165,7 +8114,7 @@ impl Map {
         if !due {
             return;
         }
-        // Fork 10 s attacker prune (cpp 1129-1147): drop attackers
+        // 10 s attacker prune : drop attackers
         // gone from the world, wipe threat (`-101`) for entries older
         // than 10 s, then evade on an empty threat list.
         let now = self.now_ms;
@@ -8197,14 +8146,14 @@ impl Map {
         }
     }
 
-    /// `npc_summon_debugAI::Reset` (1174-1184) + `JustDied` (1187).
+    /// `summon_debug_reset` + `JustDied`.
     pub(super) fn summon_debug_reset(&mut self, guid: ObjectGuid) {
         let summons = self
             .summon_debug_state_mut(guid)
             .map(|s| std::mem::take(&mut s.summons))
             .unwrap_or_default();
         for summon in summons {
-            // NEEDS-MAP-HELPER: fork `TemporarySummon::UnSummon()`; approximated
+            // NEEDS-MAP-HELPER: temporary-summon unsummon; approximated
             // with an immediate despawn.
             self.despawn_creature_now(summon, 0);
         }
@@ -8217,7 +8166,7 @@ impl Map {
         self.summon_debug_reset(guid);
     }
 
-    /// `npc_summon_debugAI::UpdateAI` (1189-1198).
+    /// `summon_debug_update`.
     pub(super) fn summon_debug_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
         if self.unit_victim(guid).is_none() {
             return;

@@ -1,25 +1,21 @@
-//! Tactical snapshot for one bot tick
-//! (`BotSituationContext.h` `SituationContext`,
-//! field-for-field; `Unit*` become GUIDs). The
-//! host fills this once per tick
-//! (`EvaluateSituation`) and behaviours score
-//! against it — scoring sees only this snapshot,
-//! exactly like the fork.
+//! Tactical snapshot for one bot tick: `Unit*` references become GUIDs.
+//! The host fills this once per tick and behaviours score against it —
+//! scoring sees only this snapshot.
 
 use mangos_guid::ObjectGuid;
 
 use crate::patterns::LearnedPattern;
 use crate::role::BotRole;
 
-/// `SituationContext` (defaults mirror the C++
-/// in-class initializers).
+/// Defaults match a fresh tick: full health/mana/energy, everything else
+/// clear.
 #[derive(Clone, Debug)]
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "field-for-field mirror of the C++ SituationContext snapshot"
+    reason = "wide snapshot struct: one field per sensed fact"
 )]
 pub struct SituationContext {
-    // Rust-only identity (C++ reaches `me` via the AI).
+    // Identity of the bot this snapshot belongs to.
     pub me: ObjectGuid,
 
     // === Self ===
@@ -27,11 +23,11 @@ pub struct SituationContext {
     pub mana_pct: f32,
     pub rage_pct: f32,
     pub energy_pct: f32,
-    /// `Powers` enum value.
+    /// Power type id.
     pub power_type: u8,
     pub is_being_meleed: bool,
     pub melee_attacker_count: u8,
-    /// `ShapeshiftForm` byte.
+    /// Shapeshift form id.
     pub current_form: u8,
     pub combo_points: u8,
     pub player_class: u8,
@@ -44,8 +40,7 @@ pub struct SituationContext {
     pub should_throttle: bool,
 
     // === Target ===
-    /// `me->GetVictim()` (melee victim, not the
-    /// UI selection).
+    /// Melee victim (not the UI selection).
     pub current_target: Option<ObjectGuid>,
     pub target_health_pct: f32,
     pub distance_to_target: f32,
@@ -92,8 +87,7 @@ pub struct SituationContext {
     pub flee_target_z: f32,
     pub has_flee_target: bool,
 
-    // Rust-only: in-combat for the debug line
-    // (C++ reads `m_debugTarget->IsInCombat()`).
+    // In-combat flag, used by the debug line.
     pub in_combat: bool,
 }
 

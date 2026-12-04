@@ -129,8 +129,7 @@ impl Map {
         }
     }
 
-    /// `pQuestAcceptNPC` dispatch (fork
-    /// `OnQuestAccept` after `AddQuest` succeeds).
+    /// Quest-accept dispatch (after add-quest succeeds).
     pub fn quest_script_on_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         let Some(name) = self.gossip_script_name(npc) else {
             return;
@@ -210,9 +209,7 @@ impl Map {
         let _ = (player, npc, quest_id);
     }
 
-    /// `pQuestRewardedNPC` dispatch (fork
-    /// `OnQuestRewarded` at the end of
-    /// `RewardQuest`).
+    /// Quest-rewarded dispatch (at the end of reward-quest).
     pub fn quest_script_on_rewarded(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         let Some(name) = self.gossip_script_name(npc) else {
             return;
@@ -254,14 +251,12 @@ impl Map {
         let _ = (player, npc, quest_id);
     }
 
-    /// `GossipHello_npc_res_fixer`
-    /// (`npcs_special.cpp:2105-2110`): one chat item
+    /// `GossipHello_npc_res_fixer`: one chat item
     /// (broadcast text 8995), menu text 6440.
-    /// `GossipHello_npc_spirit_guide`
-    /// (`battleground.cpp:103-107`): the player
+    /// `GossipHello_npc_spirit_guide`: the player
     /// self-casts `SPELL_WAITING_TO_RESURRECT` 2584
     /// (opt-in for the 30 s spirit-heal wave). The
-    /// fork sends no menu (returns true); the
+    /// sends no menu (unhandled); the
     /// default-text empty menu is the host's
     /// closest shape (klinfran precedent).
     fn npc_spirit_guide_gossip_hello(
@@ -297,11 +292,10 @@ impl Map {
         }
     }
 
-    /// `GossipSelect_npc_res_fixer`
-    /// (`npcs_special.cpp:2112-2123`): remove the
+    /// `GossipSelect_npc_res_fixer`: remove the
     /// race resurrection sickness aura, repair all
     /// durability free, close. Any other action
-    /// also returns handled (fork returns true).
+    /// also returns handled.
     fn res_fixer_on_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -359,8 +353,8 @@ impl Map {
     #[allow(dead_code)]
     fn _cast_target_use(_: CastTarget) {}
 
-    // ---- lane gq_ek_a.rs ----
-    /// `QuestAccept_npc_professor_phizzlethorpe` (`arathi_highlands.cpp:102-113`):
+    // ---- gq_ek_a ----
+    /// `QuestAccept_npc_professor_phizzlethorpe`:
     /// quest 665 (Sunken Treasure) says text 845, then starts the escort.
     fn npc_professor_phizzlethorpe_quest_accept(
         &mut self,
@@ -377,7 +371,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_shakes_o_breen` (`arathi_highlands.cpp:275-289`): quest
+    /// `QuestAccept_npc_shakes_o_breen`: quest
     /// 667 (Death from Below) monster-yells, then starts the paused escort.
     fn npc_shakes_o_breen_quest_accept(
         &mut self,
@@ -389,15 +383,15 @@ impl Map {
         const BREEN_YELL_1: i32 = 6372;
         let _ = player;
         if quest_id == QUEST_DEATH_FROM_BELOW {
-            // Fork `MonsterYell`; numeric id transcribed via `do_script_text`.
+            // Monster yell; numeric id via `do_script_text`.
             self.do_script_text(BREEN_YELL_1, npc, None, -1);
-            // Fork `pCreature->SetOrientation(2.67)`.
+            // Faces orientation 2.67.
             self.set_orientation(npc, 2.67);
             // UNMODELED: `npc_escortAI::Start` + `SetEscortPaused(true)` escort (no escort framework on Map).
         }
     }
 
-    /// `QuestAccept_npc_kinelory` (`arathi_highlands.cpp:411-423`): quest 660
+    /// `QuestAccept_npc_kinelory`: quest 660
     /// (Hints of a New Plague) says text 816, then starts the escort.
     fn npc_kinelory_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_HINTS_NEW_PLAGUE: u32 = 660;
@@ -410,7 +404,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_grark_lorkrub` (`burning_steppes.cpp:365-376`): quest
+    /// `QuestAccept_npc_grark_lorkrub`: quest
     /// 4121 (Precarious Predicament) starts the escort; nothing else modelable.
     fn npc_grark_lorkrub_quest_accept(
         &mut self,
@@ -423,21 +417,21 @@ impl Map {
         if quest_id == QUEST_PRECARIOUS_PREDICAMENT {
             // UNMODELED: `npc_escortAI::Start` escort (no escort framework on Map).
         }
-        // Fork returns false when the quest does not match (declines the escort);
+        // Unhandled when the quest does not match (declines the escort);
         // the host accept dispatch returns ().
     }
 
-    /// `GossipHello_npc_klinfran` (`burning_steppes.cpp:617-624`): offers the
+    /// `GossipHello_npc_klinfran`: offers the
     /// reveal item while quest 7636 is incomplete, then sends the creature's
-    /// default gossip text; fork always returns true.
+    /// default gossip text; always returns a menu.
     fn npc_klinfran_gossip_hello(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
     ) -> Option<GossipMenuData> {
-        const GOSSIP_ICON_CHAT: u8 = 0; // `GossipDef.h:60`.
-        const GOSSIP_SENDER_MAIN: u32 = 1; // `ScriptedGossip.h:55`.
-        const GOSSIP_ACTION_INFO_DEF: u32 = 1000; // `ScriptedGossip.h:53`.
+        const GOSSIP_ICON_CHAT: u8 = 0;
+        const GOSSIP_SENDER_MAIN: u32 = 1;
+        const GOSSIP_ACTION_INFO_DEF: u32 = 1000;
         const QUEST_STAVE_OF_THE_ANCIENTS: u32 = 7636;
         let mut items = Vec::new();
         if self.player_quest_incomplete(player, QUEST_STAVE_OF_THE_ANCIENTS) {
@@ -448,12 +442,12 @@ impl Map {
                 action: GOSSIP_ACTION_INFO_DEF,
             });
         }
-        // Fork `pPlayer->GetGossipTextId(pCreature)`: the creature's default menu id.
+        // Creature's default menu id.
         let text_id = self.creature(npc).map_or(0, |c| c.gossip_menu_id);
         Some(GossipMenuData { text_id, items })
     }
 
-    /// `GossipSelect_npc_klinfran` (`burning_steppes.cpp:626-631`): closes the
+    /// `GossipSelect_npc_klinfran`: closes the
     /// menu and begins the Franklin->Klinfran transform event.
     fn npc_klinfran_gossip_select(
         &mut self,
@@ -467,7 +461,7 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `QuestAccept_npc_eris_havenfire` (`eastern_plaguelands.cpp:572-582`):
+    /// `QuestAccept_npc_eris_havenfire`:
     /// quest 7622 (Balance of Light and Shadow) begins the chapel event.
     fn npc_eris_havenfire_quest_accept(
         &mut self,
@@ -482,9 +476,9 @@ impl Map {
         }
     }
 
-    /// `GossipHello_npc_joseph_redpath` (`eastern_plaguelands.cpp:1679-1691`):
+    /// `GossipHello_npc_joseph_redpath`:
     /// menu 3861; on incomplete quest 5721 grants the Joseph credit, bows, and
-    /// starts the reunion walk. Fork always returns true.
+    /// starts the reunion walk.
     fn npc_joseph_redpath_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -492,7 +486,7 @@ impl Map {
     ) -> Option<GossipMenuData> {
         const QUEST_BATTLE_DARROWSHIRE: u32 = 5721;
         const NPC_JOSEPH_REDPATH: u32 = 10936;
-        const EMOTE_ONESHOT_BEG: u32 = 20; // `SharedDefines.h:489`.
+        const EMOTE_ONESHOT_BEG: u32 = 20;
         let _ = NPC_JOSEPH_REDPATH;
         if self.player_quest_incomplete(player, QUEST_BATTLE_DARROWSHIRE) {
             // UNMODELED: `KilledMonsterCredit(NPC_JOSEPH_REDPATH 10936, guid)` (no quest-credit helper on Map).
@@ -505,7 +499,7 @@ impl Map {
         })
     }
 
-    /// `QuestAccept_npc_rinji` (`hinterlands.cpp:195-209`): quest 2742 (Rin'ji
+    /// `QuestAccept_npc_rinji`: quest 2742 (Rin'ji
     /// is Trapped) opens the cage and starts the escort.
     fn npc_rinji_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_RINJI_TRAPPED: u32 = 2742;
@@ -519,7 +513,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_miran` (`loch_modan.cpp:99-107`): quest 309
+    /// `QuestAccept_npc_miran`: quest 309
     /// (Protecting the Shipment) starts the escort; nothing else modelable.
     fn npc_miran_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_PROTECTING_THE_SHIPMENT: u32 = 309;
@@ -529,7 +523,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_corporal_keeshan` (`redridge_mountains.cpp:124-136`):
+    /// `QuestAccept_npc_corporal_keeshan`:
     /// quest 219 (Missing in Action) says text 25, then starts the escort.
     fn npc_corporal_keeshan_quest_accept(
         &mut self,
@@ -548,20 +542,20 @@ impl Map {
         }
     }
 
-    /// `GossipHello_npc_dying_archaeologist` (`searing_gorge.cpp:186-194`):
-    /// silent (fork false) while Obsidion is near; otherwise the default message
-    /// plus the quest 3566 menu. Fork returns true in the menu arm.
+    /// `GossipHello_npc_dying_archaeologist`:
+    /// silent (unhandled) while Obsidion is near; otherwise the default message
+    /// plus the quest 3566 menu. Returns a menu in the menu arm.
     fn npc_dying_archaeologist_gossip_hello(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
     ) -> Option<GossipMenuData> {
         const NPC_OBSIDION: u32 = 8400;
-        const VISIBLE_RANGE: f32 = 166.0; // `ScriptMgr.h:70`.
-        const DEFAULT_GOSSIP_MESSAGE: u32 = 0xffffff; // `GossipDef.h:33`.
+        const VISIBLE_RANGE: f32 = 166.0;
+        const DEFAULT_GOSSIP_MESSAGE: u32 = 0xffffff;
         const QUEST_RISE_OBSIDION: u32 = 3566;
         let _ = (player, QUEST_RISE_OBSIDION);
-        // Fork `GetClosestCreatureWithEntry(pCreature, NPC_OBSIDION, VISIBLE_RANGE)`; `None` is fork `false`.
+        // Nearest-creature check; `None` is unhandled.
         if self
             .nearest_creature_with_entry(npc, NPC_OBSIDION, VISIBLE_RANGE)
             .is_some()
@@ -575,7 +569,7 @@ impl Map {
         })
     }
 
-    /// `QuestAccept_npc_dying_archaeologist` (`searing_gorge.cpp:196-219`):
+    /// `QuestAccept_npc_dying_archaeologist`:
     /// quest 3566 (Rise, Obsidion!) wakes Obsidion via its event AI.
     fn npc_dying_archaeologist_quest_accept(
         &mut self,
@@ -589,11 +583,11 @@ impl Map {
         if quest_id == QUEST_RISE_OBSIDION {
             // UNMODELED: `GetClosestCreatureWithEntry(NPC_OBSIDION 8400, VISIBLE_RANGE 166.0)` + `npc_obsidionAI::StartEvent` + escort player-list push (no event-AI framework on Map).
         }
-        // Fork returns false except when Obsidion is absent (quest proceeds without
+        // Unhandled except when Obsidion is absent (quest proceeds without
         // starting); the host accept dispatch returns ().
     }
 
-    /// `QuestAccept_npc_deathstalker_erland` (`silverpine_forest.cpp:164-175`):
+    /// `QuestAccept_npc_deathstalker_erland`:
     /// quest 435 says text 481, then starts the escort.
     fn npc_deathstalker_erland_quest_accept(
         &mut self,
@@ -612,8 +606,8 @@ impl Map {
         }
     }
 
-    // ---- lane gq_ek_b.rs ----
-    /// `GossipHello_npc_squire_rowe` (`quest_stormwind_rendezvous.cpp:937-960`):
+    // ---- gq_ek_b ----
+    /// `GossipHello_npc_squire_rowe`:
     /// ready item (chat icon, literal text, sender 1, action 1000) plus menu
     /// 9065; busy menu 9064; completed menu 9066; default menu 9063.
     fn npc_squire_rowe_gossip_hello(
@@ -628,7 +622,7 @@ impl Map {
             p.quest_status(EKB_QUEST_THE_GREAT_MASQUERADE)
         });
         if rendezvous == EKB_QUEST_STATUS_COMPLETE && masquerade != EKB_QUEST_STATUS_COMPLETE {
-            // UNMODELED: npc_squire_roweAI::m_bWindsorUp (AI state, cpp:946);
+            // UNMODELED: squire-rowe AI windsor-up flag (AI state);
             // assume Windsor not yet up, offer the ready item.
             return Some(GossipMenuData {
                 text_id: EKB_GOSSIP_ROWE_READY,
@@ -652,7 +646,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_squire_rowe` (`quest_stormwind_rendezvous.cpp:962-983`):
+    /// `GossipSelect_npc_squire_rowe`:
     /// action 1000 starts the Windsor event, then closes.
     fn npc_squire_rowe_gossip_select(
         &mut self,
@@ -666,17 +660,16 @@ impl Map {
                 p.quest_status(EKB_QUEST_STORMWIND_RENDEZVOUS)
             }) == EKB_QUEST_STATUS_COMPLETE
             {
-                // UNMODELED: npc_squire_roweAI::m_bEventProcessed /
-                // m_playerGuid, walk-off and gossip-flag clear (cpp:969-974).
+                // UNMODELED: squire-rowe AI event-processed /
+                // player guid, walk-off and gossip-flag clear.
             }
             return Some(GossipSelectOutcome::Close);
         }
-        // Fork returns true with no packet for other actions; nothing to send.
+        // Unhandled with no packet for other actions; nothing to send.
         None
     }
 
-    /// `GossipHello_npc_reginald_windsor`
-    /// (`quest_stormwind_rendezvous.cpp:804-816`): gossip item 8256 plus menu
+    /// `GossipHello_npc_reginald_windsor`: gossip item 8256 plus menu
     /// 5633; quest list comes from `PrepareQuestMenu`.
     fn npc_reginald_windsor_gossip_hello(
         &mut self,
@@ -697,7 +690,7 @@ impl Map {
                 action: GOSSIP_ACTION_INFO_DEF,
             });
         }
-        // UNMODELED: PrepareQuestMenu quest list (cpp:811); the core
+        // UNMODELED: PrepareQuestMenu quest list; the core
         // quest-giver path owns it, not the gossip menu.
         Some(GossipMenuData {
             text_id: EKB_WINDSOR_GOSSIP_TEXT,
@@ -705,8 +698,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_reginald_windsor`
-    /// (`quest_stormwind_rendezvous.cpp:818-833`): action 1000 begins the
+    /// `GossipSelect_npc_reginald_windsor`: action 1000 begins the
     /// escort dialogue, then closes.
     fn npc_reginald_windsor_gossip_select(
         &mut self,
@@ -716,17 +708,15 @@ impl Map {
         action: u32,
     ) -> Option<GossipSelectOutcome> {
         if action == GOSSIP_ACTION_INFO_DEF {
-            // UNMODELED: npc_reginald_windsorAI::BeginQuest = true,
-            // DoScriptText(SAY_WINDSOR12 = 8208), UNIT_NPC_FLAGS := 0
-            // (cpp:823-828).
+            // UNMODELED: windsor AI begin-quest, yell 8208,
+            // npc-flags clear.
             return Some(GossipSelectOutcome::Close);
         }
-        // Fork returns true with no packet for other actions; nothing to send.
+        // Unhandled with no packet for other actions; nothing to send.
         None
     }
 
-    /// `QuestAccept_npc_reginald_windsor`
-    /// (`quest_stormwind_rendezvous.cpp:787-802`): arms the Windsor event on
+    /// `QuestAccept_npc_reginald_windsor`: arms the Windsor event on
     /// quest 6403 accept.
     fn npc_reginald_windsor_quest_accept(
         &mut self,
@@ -735,14 +725,15 @@ impl Map {
         quest_id: u32,
     ) {
         if quest_id == EKB_QUEST_THE_GREAT_MASQUERADE {
-            // UNMODELED: npc_reginald_windsorAI BeginQuest/QuestAccepted/
-            // playerGUID/despawn-timer arming and questgiver-flag clear
-            // (cpp:791-799); all AI/npc-flag state.
+            // UNMODELED: windsor AI begin-quest/accepted,
+            // player guid/despawn-timer arming and
+            // questgiver-flag clear; all AI/npc-flag
+            // state.
         }
         let _ = EKB_SAY_WINDSOR12;
     }
 
-    /// `QuestAccept_npc_bartleby` (`stormwind_city.cpp:83-94`): quest 1640
+    /// `QuestAccept_npc_bartleby`: quest 1640
     /// turns Bartleby hostile and starts the beating.
     fn npc_bartleby_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         if quest_id == EKB_QUEST_BEAT {
@@ -753,7 +744,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_dashel_stonefist` (`stormwind_city.cpp:419-465`):
+    /// `QuestAccept_npc_dashel_stonefist`:
     /// quest 1447 starts the brawl that ends the Missing Diplomat chain.
     fn npc_dashel_stonefist_quest_accept(
         &mut self,
@@ -762,25 +753,24 @@ impl Map {
         quest_id: u32,
     ) {
         if quest_id == EKB_QUEST_MISSING_DIPLO_PT8 {
-            // UNMODELED: DoScriptText(SAY_PROGRESS_1_DAS = 1961) (cpp:431);
+            // UNMODELED: DoScriptText(SAY_PROGRESS_1_DAS = 1961);
             // no creature-speech helper on Map.
             if let Some(c) = self.creature_mut(npc) {
                 c.unit.set_faction_template(EKB_FACTION_NEUTRAL);
             }
-            // UNMODELED: RemoveFlag(UNIT_NPC_FLAG_QUESTGIVER) (cpp:434); no
+            // UNMODELED: RemoveFlag(UNIT_NPC_FLAG_QUESTGIVER); no
             // npc-flag helper on Map.
             // UNMODELED: summon 2x NPC_OLD_TOWN_THUG (4969) at
             // (-8676.075195, 443.744019, 99.632210, 3.981758) and
             // (-8685.416992, 443.130829, 99.526917, 5.759635), thug
-            // AttackStarts, and quest-fight AI arming (cpp:439-459); no
+            // AttackStarts, and quest-fight AI arming; no
             // summon helper on Map.
             let _ = EKB_NPC_OLD_TOWN_THUG;
             self.attack_start(npc, player);
         }
     }
 
-    /// `QuestAccept_npc_galen_goodward`
-    /// (`swamp_of_sorrows.cpp:132-146`): quest 1393 starts Galen's escort.
+    /// `QuestAccept_npc_galen_goodward`: quest 1393 starts Galen's escort.
     fn npc_galen_goodward_quest_accept(
         &mut self,
         _player: ObjectGuid,
@@ -788,17 +778,17 @@ impl Map {
         quest_id: u32,
     ) {
         if quest_id == EKB_QUEST_GALENS_ESCAPE {
-            // UNMODELED: escort Start(false, player, quest) (cpp:139); escort
+            // UNMODELED: escort Start(false, player, quest); escort
             // control lives in AI, not on Map.
-            // UNMODELED: SetFactionTemporary(495, TEMPFACTION_RESTORE_RESPAWN)
-            // (cpp:141); no temporary-faction helper on Map.
-            // UNMODELED: DoScriptText(SAY_QUEST_ACCEPTED = 1854) (cpp:142);
+            // UNMODELED: temporary faction 495; no
+            // temporary-faction helper on Map.
+            // UNMODELED: DoScriptText(SAY_QUEST_ACCEPTED = 1854);
             // no creature-speech helper on Map.
         }
     }
 
-    /// `QuestAccept_npc_daphne_stilwell` (`westfall.cpp:168-179`): quest 1651
-    /// starts Daphne's escort (Tier 4 B0-6).
+    /// `QuestAccept_npc_daphne_stilwell`: quest 1651
+    /// starts Daphne's escort.
     fn npc_daphne_stilwell_quest_accept(
         &mut self,
         player: ObjectGuid,
@@ -812,18 +802,18 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_mikhail` (`wetlands.cpp:417-445`): quest 1249 hands
+    /// `QuestAccept_npc_mikhail`: quest 1249 hands
     /// the escort to Tapoke Slim Jahn.
     fn npc_mikhail_quest_accept(&mut self, _player: ObjectGuid, _npc: ObjectGuid, quest_id: u32) {
         if quest_id == EKB_QUEST_MISSING_DIPLOMAT_PART11 {
             // UNMODELED: Tapoke Slim Jahn lookup (20.0f), friend despawn, and
-            // escort Start(false, player, quest) (cpp:425-440); creature
-            // proximity/escort control lives in AI, not on Map. (Fork returns
-            // false when Slim is missing; unobservable in the () dispatch.)
+            // escort Start(false, player, quest); creature
+            // proximity/escort control lives in AI, not on Map. (Unhandled
+            // when Slim is missing; unobservable in the () dispatch.)
         }
     }
 
-    /// `GossipHello_npc_mikhail` (`wetlands.cpp:447-506`): Missing Diplomat
+    /// `GossipHello_npc_mikhail`: Missing Diplomat
     /// gate; every branch ends in a plain menu or the core quest list.
     fn npc_mikhail_gossip_hello(
         &mut self,
@@ -837,18 +827,18 @@ impl Map {
             p.quest_status(EKB_QUEST_MISSING_DIPLOMAT_PART11)
         });
         if part10 == EKB_QUEST_STATUS_COMPLETE && part11 == EKB_QUEST_STATUS_NONE {
-            // UNMODELED: Tapoke Slim Jahn proximity/alive/escorting check
-            // (cpp:458-489); without it fall through to the core quest path.
-            // Fork shows npc_text 1713 when Slim is missing or busy.
+            // UNMODELED: Tapoke Slim Jahn proximity/alive/escorting check;
+            // without it fall through to the core quest path.
+            // Shows npc_text 1713 when Slim is missing or busy.
             let _ = EKB_MIKHAIL_FALLBACK_TEXT;
             return None;
         }
-        // UNMODELED: PrepareQuestMenu/SendPreparedQuest (cpp:480-481,
-        // 494-495, 501-502) are core quest-giver packets, not gossip menus.
+        // UNMODELED: prepare-quest-menu/send-prepared-quest are core
+        // quest-giver packets, not gossip menus.
         None
     }
 
-    /// `QuestRewarded_npc_sirra_vonindi` (`duskwood.cpp:665-674`): quest 401
+    /// `QuestRewarded_npc_sirra_vonindi`: quest 401
     /// reward launches the Stitches event.
     fn npc_sirra_vonindi_quest_rewarded(
         &mut self,
@@ -857,17 +847,16 @@ impl Map {
         quest_id: u32,
     ) {
         if quest_id == EKB_QUEST_WAIT_FOR_SIRRA_TO_FINISH {
-            // UNMODELED: npc_sirra_vonindiAI::SummonStitches (cpp:627-646):
+            // UNMODELED: npc_sirra_vonindiAI::SummonStitches:
             // SummonCreature NPC_STITCHES (412) at (-10277.63, 54.27, 42.2,
             // 4.22), scale 2.0, launch via town crier (NPC 468, 400.0f); no
-            // summon helper on Map. (Fork returns !SummonStitches();
+            // summon helper on Map. (Returns unhandled when the summon fails;
             // unobservable in the () dispatch.)
             let _ = (EKB_NPC_STITCHES, EKB_NPC_TOWN_CRIER);
         }
     }
 
-    /// `QuestRewarded_npc_witch_doctor_unbagwa`
-    /// (`stranglethorn_vale.cpp:320-329`): quest 349 starts Unbagwa's event.
+    /// `QuestRewarded_npc_witch_doctor_unbagwa`: quest 349 starts Unbagwa's event.
     fn npc_witch_doctor_unbagwa_quest_rewarded(
         &mut self,
         _player: ObjectGuid,
@@ -875,7 +864,7 @@ impl Map {
         quest_id: u32,
     ) {
         if quest_id == EKB_QUEST_STRANHLETHORN_FEVER {
-            // UNMODELED: npc_witch_doctor_unbagwaAI::StartEvent (cpp:325);
+            // UNMODELED: npc_witch_doctor_unbagwaAI::StartEvent;
             // event state lives in AI, not on Map.
         }
     }
@@ -887,11 +876,11 @@ impl Map {
         status == EKB_QUEST_STATUS_INCOMPLETE
     }
 
-    // ---- lane gq_instances.rs ----
+    // ---- gq_instances ----
 
-    /// `GossipHello_npc_mistress_nagmara` (`blackrock_depths.cpp:820-834`): quest
+    /// `GossipHello_npc_mistress_nagmara`: quest
     /// menu plus the love-potion item (broadcast 5040) when quest 4201 is
-    /// rewarded, else the plain menu. Fork always returns true.
+    /// rewarded, else the plain menu.
     fn npc_mistress_nagmara_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -922,7 +911,7 @@ impl Map {
         Some(GossipMenuData { text_id, items })
     }
 
-    /// `GossipSelect_npc_mistress_nagmara` (`blackrock_depths.cpp:836-847`):
+    /// `GossipSelect_npc_mistress_nagmara`:
     /// action 1001 closes the menu and starts Nagmara's Potion of Love walk.
     fn npc_mistress_nagmara_gossip_select(
         &mut self,
@@ -933,16 +922,15 @@ impl Map {
     ) -> Option<GossipSelectOutcome> {
         let _ = (player, npc, sender);
         if action != GOSSIP_ACTION_INFO_DEF + 1 {
-            // Fork returns true with no packet for other actions (unrepresentable outcome).
+            // Unhandled with no packet for other actions (unrepresentable outcome).
             return None;
         }
         // UNMODELED: `npc_mistress_nagmaraAI::DoPotionOfLoveIfCan` (flag clears + follow walk; event AI lives outside this lane).
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `QuestRewarded_npc_mistress_nagmara` (`blackrock_depths.cpp:849-863`):
+    /// `QuestRewarded_npc_mistress_nagmara`:
     /// quest 4201 (Love Potion) starts Nagmara's Potion of Love walk.
-    /// Fork always returns true.
     fn npc_mistress_nagmara_quest_rewarded(
         &mut self,
         player: ObjectGuid,
@@ -956,9 +944,8 @@ impl Map {
         }
     }
 
-    /// `QuestRewarded_npc_rocknot` (`blackrock_depths.cpp:1091-1118`): quest 4295
+    /// `QuestRewarded_npc_rocknot`: quest 4295
     /// (Ale) says text 5172 and moves the Rocknot bar state to SPECIAL.
-    /// Fork always returns true.
     fn npc_rocknot_quest_rewarded(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const GQI_QUEST_ALE: u32 = 4295; // `QUEST_ALE`.
         const GQI_SAY_GOT_BEER: i32 = 5172; // `SAY_GOT_BEER`.
@@ -974,28 +961,28 @@ impl Map {
         if self.brd_get_data(BRD_TYPE_ROCKNOT) != Some(IN_PROGRESS) {
             self.brd_set_data(BRD_TYPE_ROCKNOT, IN_PROGRESS);
         }
-        // Fork `SetFacingToObject(pPlayer)`.
+        // Faces the player.
         self.set_facing_to_object(npc, player);
         self.do_script_text(GQI_SAY_GOT_BEER, npc, None, -1);
         // UNMODELED: `npc_rocknotAI::m_uiEmoteTimer = 1500` (cheer/event AI timing lives outside this lane).
         self.brd_set_data(BRD_TYPE_ROCKNOT, BRD_SPECIAL);
     }
 
-    /// `QuestAccept_npc_marshal_windsor` (`blackrock_depths.cpp:2172-2190`):
-    /// quest 4322 (Jail Break!) starts the Windsor escort. Fork returns true.
+    /// `QuestAccept_npc_marshal_windsor`:
+    /// quest 4322 (Jail Break!) starts the Windsor escort.
     fn npc_marshal_windsor_quest_accept(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
     ) {
-        const GQI_QUEST_JAIL_BREAK: u32 = 4322; // `QUEST_JAIL_BREAK` (blackrock_depths.h:89).
+        const GQI_QUEST_JAIL_BREAK: u32 = 4322; // QUEST_JAIL_BREAK.
         const GQI_FACTION_WINDSOR: u32 = 11; // `SetFactionTemplateId(11)` (cpp 2181, literal).
         let _ = player;
         if quest_id != GQI_QUEST_JAIL_BREAK {
             return;
         }
-        // Fork reads the player's instance data; this Map is that instance.
+        // Reads the player's instance data; this Map is that instance.
         if self.brd_get_data(BRD_TYPE_QUEST_JAIL_BREAK) != Some(BRD_NOT_STARTED) {
             return;
         }
@@ -1008,9 +995,9 @@ impl Map {
         // UNMODELED: `npc_marshal_windsorAI::Start(false, player, quest)` escort (no escort framework on Map).
     }
 
-    /// `GossipHello_boss_vael` (`boss_vaelastrasz.cpp:455-473`): Razorgore must be
+    /// `GossipHello_boss_vael`: Razorgore must be
     /// DONE; offers the first Vaelastrasz item (broadcast 9847), menu 7156.
-    /// Fork returns false without an instance or while Razorgore lives.
+    /// Unhandled without an instance or while Razorgore lives.
     fn boss_vael_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -1019,7 +1006,7 @@ impl Map {
         const GQI_BCT_VAEL_ITEM_1: u32 = 9847; // `GOSSIP_ITEM_VAEL_1` (broadcast text).
         const GQI_TEXT_VAEL_1: u32 = 7156; // `GOSSIP_TEXT_VAEL_1`.
         let _ = npc;
-        // Fork exempts game masters from the Razorgore gate; no GM helper exists on Map.
+        // Game masters exempt from the Razorgore gate elsewhere; no GM helper exists on Map.
         if self.bwl_get_data(BWL_TYPE_RAZORGORE) != Some(DONE) {
             return None;
         }
@@ -1036,7 +1023,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_boss_vael` (`boss_vaelastrasz.cpp:433-453`): action 1001
+    /// `GossipSelect_boss_vael`: action 1001
     /// shows the second menu (7256); action 1002 closes and starts the speech.
     fn boss_vael_gossip_select(
         &mut self,
@@ -1064,15 +1051,15 @@ impl Map {
             // UNMODELED: `boss_vaelAI::BeginSpeech(player)` (speech/aggro scheduling; event AI lives outside this lane).
             return Some(GossipSelectOutcome::Close);
         }
-        // Fork returns true with no packet for other actions (unrepresentable outcome).
+        // Unhandled with no packet for other actions (unrepresentable outcome).
         None
     }
 
-    /// `QuestAccept_vaelastrasz` (`boss_vaelastrasz.cpp:475-501`): quest 8730
+    /// `QuestAccept_vaelastrasz`: quest 8730
     /// (Nefarius Corruption) starts the scepter run for a single champion.
-    /// Fork returns false without an instance or for other quests.
+    /// Unhandled without an instance or for other quests.
     fn vaelastrasz_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
-        const GQI_QUEST_NEFARIUS_CORRUPTION: u32 = 8730; // `QUEST_NEFARIUS_CORRUPTION` (blackwing_lair.h:93).
+        const GQI_QUEST_NEFARIUS_CORRUPTION: u32 = 8730; // QUEST_NEFARIUS_CORRUPTION.
         let _ = npc;
         if quest_id != GQI_QUEST_NEFARIUS_CORRUPTION {
             return;
@@ -1085,15 +1072,14 @@ impl Map {
             return;
         }
         self.bwl_set_data(BWL_TYPE_SCEPTER_RUN, BWL_SPECIAL);
-        // Fork stores the champion's full guid; the data slot is u32 so the low bits ride (counter-only player raws round-trip).
+        // The champion's full guid is stored; the data slot is u32 so the low bits ride (counter-only player raws round-trip).
         self.bwl_set_data(BWL_DATA_SCEPTER_CHAMPION, player.raw() as u32);
         // UNMODELED: `BindToInstanceOrRaid(player, respawn, true)` permanent bind (no binding helper on Map).
     }
 
-    /// `GossipHello_npc_blastmaster_emi_shortfuse` (`gnomeregan.cpp:609-620`):
+    /// `GossipHello_npc_blastmaster_emi_shortfuse`:
     /// offers the start item (broadcast 4084) while Grubbis is `NOT_STARTED` or
     /// FAIL; menu text is the creature's default gossip text.
-    /// Fork always returns true.
     fn npc_blastmaster_emi_shortfuse_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -1111,14 +1097,14 @@ impl Map {
                 action: GOSSIP_ACTION_INFO_DEF + 1,
             });
         }
-        // Fork `pPlayer->GetGossipTextId(pCreature)`: DB gossip_menu_id of the creature.
+        // DB gossip_menu_id of the creature.
         let text_id = self.creature(npc).map_or(0, |c| c.gossip_menu_id);
         Some(GossipMenuData { text_id, items })
     }
 
-    /// `GossipSelect_npc_blastmaster_emi_shortfuse` (`gnomeregan.cpp:622-638`):
+    /// `GossipSelect_npc_blastmaster_emi_shortfuse`:
     /// action 1001 starts the Grubbis event while Grubbis is `NOT_STARTED` or FAIL,
-    /// then always closes. Fork always returns true.
+    /// then always closes.
     fn npc_blastmaster_emi_shortfuse_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -1137,8 +1123,8 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `QuestAccept_npc_kernobee` (`gnomeregan.cpp:866-874`): quest 2904
-    /// (A Fine Mess) starts Kernobee's follow. Fork always returns true.
+    /// `QuestAccept_npc_kernobee`: quest 2904
+    /// (A Fine Mess) starts Kernobee's follow.
     fn npc_kernobee_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const GQI_QUEST_A_FINE_MESS: u32 = 2904; // `QUEST_A_FINE_MESS`.
         let _ = (player, npc);
@@ -1147,18 +1133,17 @@ impl Map {
         }
     }
 
-    /// `GossipHello_npc_MasterCraftsmanOmarion`
-    /// (`instance_naxxramas.cpp:1960-2005`): profession items (tailoring 197 /
+    /// `GossipHello_npc_MasterCraftsmanOmarion`: profession items (tailoring 197 /
     /// blacksmithing 164 / leatherworking 165 at 225+) plus the no-craftsman
-    /// item, menu 8507, then Omarion laughs. Fork always returns true.
+    /// item, menu 8507, then Omarion laughs.
     fn npc_master_craftsman_omarion_gossip_hello(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
     ) -> Option<GossipMenuData> {
-        const GQI_SKILL_TAILORING: u32 = 197; // `SKILL_TAILORING` (SharedDefines.h:1001).
-        const GQI_SKILL_BLACKSMITHING: u32 = 164; // `SKILL_BLACKSMITHING` (SharedDefines.h:988).
-        const GQI_SKILL_LEATHERWORKING: u32 = 165; // `SKILL_LEATHERWORKING` (SharedDefines.h:989).
+        const GQI_SKILL_TAILORING: u32 = 197; // SKILL_TAILORING.
+        const GQI_SKILL_BLACKSMITHING: u32 = 164; // SKILL_BLACKSMITHING.
+        const GQI_SKILL_LEATHERWORKING: u32 = 165; // SKILL_LEATHERWORKING.
         const GQI_PROFESSION_GATE: u32 = 225;
         const GQI_BCT_TAILOR: u32 = 12251; // `BC_TAILOR_TEXT` (broadcast text).
         const GQI_BCT_BLACKSMITH: u32 = 12269; // `BC_BLACKSMITH_TEXT` (broadcast text).
@@ -1169,7 +1154,7 @@ impl Map {
         const GQI_SELECT_BS: u32 = 1002; // `GOSSIP_SELECT_BS`.
         const GQI_SELECT_LW: u32 = 1003; // `GOSSIP_SELECT_LW`.
         const GQI_SELECT_NOCRAFT: u32 = 1004; // `GOSSIP_SELECT_NOCRAFT`.
-        const GQI_EMOTE_ONESHOT_LAUGH: u32 = 11; // `EMOTE_ONESHOT_LAUGH` (SharedDefines.h:480).
+        const GQI_EMOTE_ONESHOT_LAUGH: u32 = 11; // EMOTE_ONESHOT_LAUGH.
         let tailor = self.player(player).map_or(0, |p| {
             p.deferred
                 .skills
@@ -1229,11 +1214,9 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_MasterCraftsmanOmarion`
-    /// (`instance_naxxramas.cpp:1798-1958`): Argent Dawn rank gates (revered 6 /
+    /// `GossipSelect_npc_MasterCraftsmanOmarion`: Argent Dawn rank gates (revered 6 /
     /// exalted 7) pick the craft submenus; craft arms teach the pattern spell
     /// when the trade skill is 300+ and fall through to the crafter menu (8508).
-    /// Fork always returns true.
     fn npc_master_craftsman_omarion_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -1241,12 +1224,12 @@ impl Map {
         sender: u32,
         action: u32,
     ) -> Option<GossipSelectOutcome> {
-        const GQI_SKILL_TAILORING: u32 = 197; // `SKILL_TAILORING` (SharedDefines.h:1001).
-        const GQI_SKILL_BLACKSMITHING: u32 = 164; // `SKILL_BLACKSMITHING` (SharedDefines.h:988).
-        const GQI_SKILL_LEATHERWORKING: u32 = 165; // `SKILL_LEATHERWORKING` (SharedDefines.h:989).
+        const GQI_SKILL_TAILORING: u32 = 197; // SKILL_TAILORING.
+        const GQI_SKILL_BLACKSMITHING: u32 = 164; // SKILL_BLACKSMITHING.
+        const GQI_SKILL_LEATHERWORKING: u32 = 165; // SKILL_LEATHERWORKING.
         const GQI_FACTION_ARGENT_DAWN: u32 = 529;
-        const GQI_REP_REVERED: u32 = 6; // `REP_REVERED` (SharedDefines.h:123).
-        const GQI_REP_EXALTED: u32 = 7; // `REP_EXALTED` (SharedDefines.h:124).
+        const GQI_REP_REVERED: u32 = 6; // REP_REVERED.
+        const GQI_REP_EXALTED: u32 = 7; // REP_EXALTED.
         const GQI_CRAFT_SKILL_GATE: u32 = 300;
         const GQI_BCT_CLOSE_CRAFTER: u32 = 12270; // `BC_CLOSE_CRAFTER` (broadcast text).
         const GQI_BCT_CLOSE_NO_CRAFTER: u32 = 12281; // `BC_CLOSE_NO_CRAFTER` (broadcast text).
@@ -1257,7 +1240,7 @@ impl Map {
         const GQI_SELECT_LW: u32 = 1003;
         const GQI_SELECT_NOCRAFT: u32 = 1004;
         const GQI_CLOSE: u32 = 100; // `GOSSIP_CLOSE`.
-        const GQI_POINTS_IN_RANK: [i32; 8] = [36000, 3000, 3000, 3000, 6000, 12000, 21000, 1000]; // `POINTS_IN_RANK` (world_actor.rs:1923).
+        const GQI_POINTS_IN_RANK: [i32; 8] = [36000, 3000, 3000, 3000, 6000, 12000, 21000, 1000]; // POINTS_IN_RANK.
         const GQI_ITEM_ARCANE_TOME: u32 = 22719; // granted by the no-craftsman arm.
         let _ = npc;
         let skill_value = |skill: u32| {
@@ -1308,7 +1291,7 @@ impl Map {
         if action == GQI_CLOSE {
             return Some(GossipSelectOutcome::Close);
         }
-        // Fork spits on the player below honored/revered, then closes; the emote has no helper.
+        // Spits on the player below honored/revered, then closes; the emote has no helper.
         if argent_dawn_rep < GQI_REP_REVERED {
             return Some(GossipSelectOutcome::Close);
         }
@@ -1460,7 +1443,7 @@ impl Map {
             }));
         }
         // Craft arms (`LearnCraftIfCan`: rank gate, 300 skill gate, skip when
-        // already known, then the fork falls through to the crafter menu).
+        // already known, then falls through to the crafter menu).
         let craft = match action {
             1011 => Some((28212, 28205, GQI_REP_REVERED, tailor_skill)),
             1012 => Some((28215, 28209, GQI_REP_REVERED, tailor_skill)),
@@ -1494,7 +1477,7 @@ impl Map {
                 );
             }
         } else {
-            // Fork returns true with no packet for other actions (unrepresentable outcome).
+            // Unhandled with no packet for other actions (unrepresentable outcome).
             return None;
         }
         let menu = GossipMenuData {
@@ -1509,23 +1492,23 @@ impl Map {
         Some(GossipSelectOutcome::ShowMenu(menu))
     }
 
-    /// `GossipHello_npc_knot_thimblejack` (`instance_dire_maul.cpp:949-967`):
+    /// `GossipHello_npc_knot_thimblejack`:
     /// the "why bother" item (action 1001) plus the suit-teaching items for
     /// leatherworkers/tailors at 275+ who completed quest 5518 but lack the
-    /// pattern, menu 6795. Fork always returns true.
+    /// pattern, menu 6795.
     fn npc_knot_thimblejack_gossip_hello(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
     ) -> Option<GossipMenuData> {
         const GQI_QUEST_GORDOK_OGRE_SUIT: u32 = 5518; // `QUEST_GORDOK_OGRE_SUIT`.
-        const GQI_SKILL_LEATHERWORKING: u32 = 165; // `SKILL_LEATHERWORKING` (SharedDefines.h:989).
-        const GQI_SKILL_TAILORING: u32 = 197; // `SKILL_TAILORING` (SharedDefines.h:1001).
+        const GQI_SKILL_LEATHERWORKING: u32 = 165; // SKILL_LEATHERWORKING.
+        const GQI_SKILL_TAILORING: u32 = 197; // SKILL_TAILORING.
         const GQI_SUIT_SKILL_GATE: u32 = 275;
         const GQI_SPELL_SUIT_KNOWN_L: u32 = 22815; // `SPELL_GORDOK_OGRE_SUIT_L`.
         const GQI_SPELL_SUIT_KNOWN_T: u32 = 22813; // `SPELL_GORDOK_OGRE_SUIT_T`.
         const GQI_MENU_1: u32 = 6795; // `GOSSIP_MENU_1`.
-        const GQI_QUEST_COMPLETE: u32 = 1; // `QUEST_STATUS_COMPLETE` (QuestDef.h:94).
+        const GQI_QUEST_COMPLETE: u32 = 1; // QUEST_STATUS_COMPLETE.
         let _ = npc;
         // UNMODELED: `PrepareQuestMenu` when the creature is a quest giver (quest items have no menu model on Map).
         let mut items = vec![GossipItem {
@@ -1584,9 +1567,8 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_knot_thimblejack` (`instance_dire_maul.cpp:969-987`):
+    /// `GossipSelect_npc_knot_thimblejack`:
     /// action 1001 shows menu 6883; actions 1002/1003 teach the suit pattern.
-    /// Fork always returns true.
     fn npc_knot_thimblejack_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -1605,7 +1587,7 @@ impl Map {
             };
             return Some(GossipSelectOutcome::ShowMenu(menu));
         }
-        // Fork `pPlayer->CastSpell(pPlayer, spell, true)` (triggered player cast).
+        // Triggered player cast.
         if action == GOSSIP_ACTION_INFO_DEF + 2 {
             let _ = self.cast_spell(
                 player,
@@ -1617,7 +1599,7 @@ impl Map {
                     ..Default::default()
                 },
             );
-            // Fork clears the menus with no follow-up packet; Close is the closest outcome.
+            // Clears the menus with no follow-up packet; Close is the closest outcome.
             return Some(GossipSelectOutcome::Close);
         }
         if action == GOSSIP_ACTION_INFO_DEF + 3 {
@@ -1631,16 +1613,16 @@ impl Map {
                     ..Default::default()
                 },
             );
-            // Fork clears the menus with no follow-up packet; Close is the closest outcome.
+            // Clears the menus with no follow-up packet; Close is the closest outcome.
             return Some(GossipSelectOutcome::Close);
         }
-        // Fork returns true with no packet for other actions (unrepresentable outcome).
+        // Unhandled with no packet for other actions (unrepresentable outcome).
         None
     }
 
-    /// `QuestRewarded_npc_knot_thimblejack` (`instance_dire_maul.cpp:989-1008`):
+    /// `QuestRewarded_npc_knot_thimblejack`:
     /// quests 5525 / 7429 free Knot: the ball-and-chain is deleted and Knot
-    /// walks out. Fork returns false when nothing applies.
+    /// walks out. Unhandled when nothing applies.
     fn npc_knot_thimblejack_quest_rewarded(
         &mut self,
         player: ObjectGuid,
@@ -1650,8 +1632,8 @@ impl Map {
         const GQI_QUEST_FREE_KNOT: u32 = 5525; // `QUEST_FREE_KNOT`.
         const GQI_QUEST_FREE_KNOT_REPEATABLE: u32 = 7429; // `QUEST_FREE_KNOT_REPEATABLE`.
         const GQI_GO_KNOTS_BALL_AND_CHAIN: u32 = 179511; // `GO_KNOTS_BALL_AND_CHAIN`.
-        const GQI_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01; // `UNIT_NPC_FLAG_GOSSIP` (UnitDefines.h:653).
-        const GQI_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02; // `UNIT_NPC_FLAG_QUESTGIVER` (UnitDefines.h:654).
+        const GQI_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01; // UNIT_NPC_FLAG_GOSSIP.
+        const GQI_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02; // UNIT_NPC_FLAG_QUESTGIVER.
         let _ = (player, GQI_GO_KNOTS_BALL_AND_CHAIN);
         if self.dire_maul().is_none() {
             return;
@@ -1666,7 +1648,7 @@ impl Map {
             u32::from(offsets::UNIT_NPC_FLAGS),
             flags & !(GQI_UNIT_NPC_FLAG_GOSSIP | GQI_UNIT_NPC_FLAG_QUESTGIVER),
         );
-        // Fork `MovePoint(1, 518.325f, 542.00f, -23.901f)` (no orientation given).
+        // Moves to point 1 (518.325, 542.00, -23.901, no orientation given).
         self.creature_move_point(
             npc,
             1,
@@ -1677,8 +1659,8 @@ impl Map {
         );
     }
 
-    /// `GossipHello_boss_kromcrush` (`instance_dire_maul.cpp:1487-1504`):
-    /// tribute-DONE picks the king row, else the guard row. Fork returns false
+    /// `GossipHello_boss_kromcrush`:
+    /// tribute-DONE picks the king row, else the guard row. Unhandled
     /// without an instance.
     fn boss_kromcrush_gossip_hello(
         &mut self,
@@ -1699,7 +1681,7 @@ impl Map {
                 "So, now that I'm the king... what have you got for me?!",
             ),
             (6920, "This sounds like a task worthy of the new king!"),
-        ]; // `sKromcrushGossips` (dire_maul.h:96).
+        ]; // sKromcrushGossips.
         let _ = player;
         self.dire_maul()?;
         // UNMODELED: `PrepareQuestMenu` when the creature is a quest giver (quest items have no menu model on Map).
@@ -1719,10 +1701,9 @@ impl Map {
         Some(GossipMenuData { text_id, items })
     }
 
-    /// `GossipSelect_boss_kromcrush` (`instance_dire_maul.cpp:1506-1534`):
+    /// `GossipSelect_boss_kromcrush`:
     /// action 1000 shows the follow-up row; action 1001 closes and either flags
     /// the king questgiver (tribute DONE) or sends Kromcrush to Fengus.
-    /// Fork always returns true.
     fn boss_kromcrush_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -1744,8 +1725,8 @@ impl Map {
                 "So, now that I'm the king... what have you got for me?!",
             ),
             (6920, "This sounds like a task worthy of the new king!"),
-        ]; // `sKromcrushGossips` (dire_maul.h:96).
-        const GQI_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02; // `UNIT_NPC_FLAG_QUESTGIVER` (UnitDefines.h:654).
+        ]; // sKromcrushGossips.
+        const GQI_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02; // UNIT_NPC_FLAG_QUESTGIVER.
         let _ = (player, sender);
         let tribute_done = self.dm_get_data(DM_TYPE_GORDOK_TRIBUTE) == Some(DONE);
         let menu_item = if tribute_done { 3 } else { 1 };
@@ -1775,13 +1756,13 @@ impl Map {
             }
             return Some(GossipSelectOutcome::Close);
         }
-        // Fork returns true with no packet for other actions (unrepresentable outcome).
+        // Unhandled with no packet for other actions (unrepresentable outcome).
         None
     }
 
-    /// `OnGossipHello_npc_sergeant_bly` (`zulfarrak.cpp:166-182`): pyramid
+    /// `OnGossipHello_npc_sergeant_bly`: pyramid
     /// `KILLED_ALL_TROLLS` offers the battlefield item (menu 1517); `NOT_STARTED`
-    /// shows 1515; otherwise 1516. Fork returns false without an instance.
+    /// shows 1515; otherwise 1516. Unhandled without an instance.
     fn npc_sergeant_bly_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -1810,8 +1791,8 @@ impl Map {
         Some(GossipMenuData { text_id, items })
     }
 
-    /// `OnGossipSelect_npc_sergeant_bly` (`zulfarrak.cpp:152-164`): action 1001
-    /// closes the menu and starts Bly's crew event. Fork always returns true.
+    /// `OnGossipSelect_npc_sergeant_bly`: action 1001
+    /// closes the menu and starts Bly's crew event.
     fn npc_sergeant_bly_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -1826,9 +1807,9 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `OnGossipHello_npc_weegli_blastfuse` (`zulfarrak.cpp:450-469`): pyramid
+    /// `OnGossipHello_npc_weegli_blastfuse`: pyramid
     /// `KILLED_ALL_TROLLS` offers the blow-the-door item (menu 1514);
-    /// `NOT_STARTED` shows 1511; otherwise 1513. Fork returns false without
+    /// `NOT_STARTED` shows 1511; otherwise 1513. Unhandled without
     /// an instance.
     fn npc_weegli_blastfuse_gossip_hello(
         &mut self,
@@ -1858,9 +1839,8 @@ impl Map {
         Some(GossipMenuData { text_id, items })
     }
 
-    /// `OnGossipSelect_npc_weegli_blastfuse` (`zulfarrak.cpp:439-448`): action
-    /// 1001 closes the menu and sends Weegli to blow the door. Fork always
-    /// returns true.
+    /// `OnGossipSelect_npc_weegli_blastfuse`: action
+    /// 1001 closes the menu and sends Weegli to blow the door.
     fn npc_weegli_blastfuse_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -1875,8 +1855,8 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
-    // ---- lane gq_kal_a.rs ----
-    /// `QuestAccept_npc_ruul_snowhoof` (ashenvale.cpp:81-93):
+    // ---- gq_kal_a ----
+    /// `QuestAccept_npc_ruul_snowhoof`:
     /// quest 6482 sets escort faction/stand and starts the escort.
     fn npc_ruul_snowhoof_quest_accept(
         &mut self,
@@ -1894,7 +1874,7 @@ impl Map {
         let _ = (player, npc);
     }
 
-    /// `QuestAccept_npc_torek` (ashenvale.cpp:207-227):
+    /// `QuestAccept_npc_torek`:
     /// quest 6544 plays `SAY_READY`, flips raider faction, starts escort.
     fn npc_torek_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_TOREK_ASSULT: u32 = 6544;
@@ -1902,13 +1882,13 @@ impl Map {
         if quest_id != QUEST_TOREK_ASSULT {
             return;
         }
-        // TODO comment in fork about companions is informational only.
+        // TODO comment about companions is informational only.
         self.do_script_text(SAY_READY, npc, Some(player), -1);
         // UNMODELED: pCreature->SetFactionTemporary(1174 FACTION_ORGRIMMAR, TEMPFACTION_RESTORE_RESPAWN) + same for nearby NPC_SPLINTERTREE_RAIDER (12859).
         // UNMODELED: npc_torekAI escort Start(true, player, quest).
     }
 
-    /// `QuestAccept_npc_feero_ironhand` (ashenvale.cpp:386-399):
+    /// `QuestAccept_npc_feero_ironhand`:
     /// quest 976 plays `SAY_QUEST_START`, sets escort faction, starts escort.
     fn npc_feero_ironhand_quest_accept(
         &mut self,
@@ -1927,7 +1907,7 @@ impl Map {
         // UNMODELED: npc_feero_ironhandAI escort Start(true, player, quest).
     }
 
-    /// `QuestAccept_npc_kerlonian` (darkshore.cpp:181-194):
+    /// `QuestAccept_npc_kerlonian`:
     /// quest 5321 wakes Kerlonian and starts the follow.
     fn npc_kerlonian_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_SLEEPER_AWAKENED: u32 = 5321;
@@ -1941,7 +1921,7 @@ impl Map {
         // UNMODELED: npc_kerlonianAI StartFollow(player, FACTION_ESCORT_A_NEUTRAL_PASSIVE, quest).
     }
 
-    /// `QuestAccept_npc_prospector_remtravel` (darkshore.cpp:311-326):
+    /// `QuestAccept_npc_prospector_remtravel`:
     /// quest 731 sets escort faction, emotes, starts escort.
     fn npc_prospector_remtravel_quest_accept(
         &mut self,
@@ -1962,7 +1942,7 @@ impl Map {
         // UNMODELED: npc_prospector_remtravelAI escort Start(false, player, quest, true).
     }
 
-    /// `GossipHello_npc_threshwackonator` (darkshore.cpp:377-384):
+    /// `GossipHello_npc_threshwackonator`:
     /// quest 2078-incomplete offers the insert-key item; menu text is the
     /// creature DB gossip id.
     fn npc_threshwackonator_gossip_hello(
@@ -1986,12 +1966,12 @@ impl Map {
                 action: GOSSIP_ACTION_INFO_DEF + 1,
             });
         }
-        // Fork GetGossipTextId(pCreature): DB gossip_menu_id of the creature.
+        // DB gossip_menu_id of the creature.
         let text_id = self.creature(npc).map_or(0, |c| c.gossip_menu_id);
         Some(GossipMenuData { text_id, items })
     }
 
-    /// `GossipSelect_npc_threshwackonator` (darkshore.cpp:386-398):
+    /// `GossipSelect_npc_threshwackonator`:
     /// action 1001 closes the menu, emotes, and starts the follow.
     fn npc_threshwackonator_gossip_select(
         &mut self,
@@ -2008,12 +1988,12 @@ impl Map {
             // UNMODELED: npc_threshwackonatorAI StartFollow(player).
             return Some(GossipSelectOutcome::Close);
         }
-        // Fork returns true for any action (handled); non-1001 selects only
+        // Returns close for any action; non-1001 selects only
         // closed the menu implicitly with no follow-up menu to show.
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `QuestAccept_npc_therylune` (darkshore.cpp:447-461):
+    /// `QuestAccept_npc_therylune`:
     /// quest 945 starts the escort, plays `SAY_THERYLUNE_START`, sets faction.
     fn npc_therylune_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_ID_THERYLUNE_ESCAPE: u32 = 945;
@@ -2027,7 +2007,7 @@ impl Map {
         // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
     }
 
-    /// `QuestAccept_npc_volcor` (darkshore.cpp:751-759):
+    /// `QuestAccept_npc_volcor`:
     /// quests 994/995 start the volcor escort.
     fn npc_volcor_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_ESCAPE_THROUGH_FORCE: u32 = 994;
@@ -2035,8 +2015,7 @@ impl Map {
         if quest_id != QUEST_ESCAPE_THROUGH_FORCE && quest_id != QUEST_ESCAPE_THROUGH_STEALTH {
             return;
         }
-        // `npc_volcorAI::StartEscort`
-        // (darkshore.cpp:587-611) escort Start arm:
+        // Volcor escort-start arm:
         // stealth runs, force walks.
         // UNMODELED (script remainder): stand state,
         // facing, temp faction + start-paused on the
@@ -2053,8 +2032,8 @@ impl Map {
         );
     }
 
-    /// `QuestComplete_npc_terenthis` (darkshore.cpp:855-887, registered as
-    /// pQuestRewardedNPC): fork return value gates the DB quest-end script;
+    /// `QuestComplete_npc_terenthis`: registered as
+    /// pQuestRewardedNPC; return value gates the DB quest-end script;
     /// quest 994/995 summons Sentinel Selarin, quest 985 checks Grimclaw.
     fn npc_terenthis_quest_rewarded(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_ESCAPE_THROUGH_FORCE: u32 = 994;
@@ -2065,9 +2044,9 @@ impl Map {
         const TEMPSUMMON_TIMED_COMBAT_OR_DEAD_DESPAWN: u32 = 9;
         let _ = player;
         if quest_id == QUEST_ESCAPE_THROUGH_FORCE || quest_id == QUEST_ESCAPE_THROUGH_STEALTH {
-            // Fork returns true (run DB script) when the sentinel already
+            // Runs the DB script when the sentinel already
             // stands nearby; that bool gate has no Rust equivalent.
-            // UNMODELED: quest_end_script gating by fork return value.
+            // UNMODELED: quest_end_script gating by return value.
             if self
                 .nearest_creature_with_entry(npc, NPC_SENTINEL_SELARIN, 40.0)
                 .is_some()
@@ -2085,14 +2064,14 @@ impl Map {
                 self.set_walk(summoned, false);
             }
         } else if quest_id == QUEST_HOW_BIG_A_THREAT_2 {
-            // Fork returns true (run DB script) when Grimclaw is nearby,
+            // Runs the DB script when Grimclaw is nearby,
             // else false (let DB script take over); bool gate unmodeled.
-            // UNMODELED: quest_end_script gating by fork return value.
+            // UNMODELED: quest_end_script gating by return value.
             let _ = self.nearest_creature_with_entry(npc, NPC_GRIMCLAW, 40.0);
         }
     }
 
-    /// `QuestAccept_npc_melizza_brimbuzzle` (desolace.cpp:225-235):
+    /// `QuestAccept_npc_melizza_brimbuzzle`:
     /// quest 6132 starts the escort.
     fn npc_melizza_brimbuzzle_quest_accept(
         &mut self,
@@ -2108,7 +2087,7 @@ impl Map {
         let _ = (player, npc);
     }
 
-    /// `QuestAccept_npc_dalinda_malem` (desolace.cpp:271-284):
+    /// `QuestAccept_npc_dalinda_malem`:
     /// quest 1440 sets escort faction and starts the escort.
     fn npc_dalinda_malem_quest_accept(
         &mut self,
@@ -2126,7 +2105,7 @@ impl Map {
         let _ = (player, npc);
     }
 
-    /// `QuestAccept_npc_cork_gizelton` (desolace.cpp:956-965):
+    /// `QuestAccept_npc_cork_gizelton`:
     /// quest 5821 resumes the caravan path.
     fn npc_cork_gizelton_quest_accept(
         &mut self,
@@ -2142,7 +2121,7 @@ impl Map {
         let _ = (player, npc);
     }
 
-    /// `QuestAccept_npc_rigger_gizelton` (desolace.cpp:967-979):
+    /// `QuestAccept_npc_rigger_gizelton`:
     /// quest 5943 resumes Cork's caravan path via the nearby Cork.
     fn npc_rigger_gizelton_quest_accept(
         &mut self,
@@ -2160,8 +2139,7 @@ impl Map {
         let _ = player;
     }
 
-    /// `QuestAccept_celebras_spirit`
-    /// (desolace/maraudon/boss_celebras_the_cursed.cpp:309-317):
+    /// `QuestAccept_celebras_spirit`:
     /// quest 7046 resets the spirit AI, plays `SAY_ACCEPT`, starts escort.
     fn celebras_spirit_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_SCEPTER: u32 = 7046;
@@ -2169,9 +2147,8 @@ impl Map {
         if quest_id != QUEST_SCEPTER {
             return;
         }
-        // `celebrasSpiritAI::QuestAccepted`
-        // (boss_celebras_the_cursed.cpp:203-208):
-        // Reset, text, escort Start(run).
+        // Celebras spirit quest-accepted: reset,
+        // text, escort start (run).
         self.creature_script_reset(npc);
         self.do_script_text(SAY_ACCEPT, npc, None, -1);
         self.escort_start(npc, true, Some(player), quest_id, false, false);
@@ -2180,8 +2157,7 @@ impl Map {
         // timers of the celebras spirit script.
     }
 
-    /// `GossipHello_npc_lady_jaina_proudmoore`
-    /// (dustwallow_marsh.cpp:369-386): autograph item on quest 558;
+    /// `GossipHello_npc_lady_jaina_proudmoore`: autograph item on quest 558;
     /// menu text follows Missing Diplomat chain (1267 -> 3158, else 3157).
     fn npc_lady_jaina_proudmoore_gossip_hello(
         &mut self,
@@ -2229,8 +2205,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_lady_jaina_proudmoore`
-    /// (dustwallow_marsh.cpp:388-396): action 1000 shows menu 7012 and
+    /// `GossipSelect_npc_lady_jaina_proudmoore`: action 1000 shows menu 7012 and
     /// casts Jaina's autograph spell on the player.
     fn npc_lady_jaina_proudmoore_gossip_select(
         &mut self,
@@ -2262,8 +2237,7 @@ impl Map {
         Some(GossipSelectOutcome::ShowMenu(menu))
     }
 
-    /// `QuestRewarded_npc_archmage_tervosh`
-    /// (dustwallow_marsh.cpp:182-201): quest 1265 plays text 1751 and
+    /// `QuestRewarded_npc_archmage_tervosh`: quest 1265 plays text 1751 and
     /// casts Proudmoore's Defense on the player.
     fn npc_archmage_tervosh_quest_rewarded(
         &mut self,
@@ -2291,7 +2265,7 @@ impl Map {
         );
     }
 
-    /// `QuestAccept_npc_stinky_ignatz` (dustwallow_marsh.cpp:573-584):
+    /// `QuestAccept_npc_stinky_ignatz`:
     /// quests 1222/1270 set faction 113/stand and start the escort.
     fn npc_stinky_ignatz_quest_accept(
         &mut self,
@@ -2310,7 +2284,7 @@ impl Map {
         let _ = (player, npc);
     }
 
-    /// `QuestAccept_npc_captured_arkonarin` (felwood.cpp:275-292):
+    /// `QuestAccept_npc_captured_arkonarin`:
     /// quest 5203 stands Arkonarin, opens the cage, starts the escort.
     fn npc_captured_arkonarin_quest_accept(
         &mut self,
@@ -2329,7 +2303,7 @@ impl Map {
         let _ = (player, npc);
     }
 
-    /// `QuestAccept_npc_arei` (felwood.cpp:471-483):
+    /// `QuestAccept_npc_arei`:
     /// quest 4261 starts the escort, sets faction, plays `SAY_AREI_ESCORT_START`.
     fn npc_arei_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_ID_ANCIENT_SPIRIT: u32 = 4261;
@@ -2342,7 +2316,7 @@ impl Map {
         self.do_script_text(SAY_AREI_ESCORT_START, npc, Some(player), -1);
     }
 
-    /// `GossipHello_npc_screecher_spirit` (feralas.cpp:30-38):
+    /// `GossipHello_npc_screecher_spirit`:
     /// fixed menu 2039, kill credit, then unselectable.
     fn npc_screecher_spirit_gossip_hello(
         &mut self,
@@ -2350,7 +2324,7 @@ impl Map {
         npc: ObjectGuid,
     ) -> Option<GossipMenuData> {
         let entry = self.creature(npc).map_or(0, |c| c.info.entry);
-        // Fork TalkedToCreature(entry, guid): kill credit for the spirit.
+        // Kill credit for the spirit on talk.
         self.quest_kill_credit_one(player, npc, entry);
         // UNMODELED: pCreature->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE).
         Some(GossipMenuData {
@@ -2359,7 +2333,7 @@ impl Map {
         })
     }
 
-    /// `QuestAccept_npc_shay_leafrunner` (feralas.cpp:214-224):
+    /// `QuestAccept_npc_shay_leafrunner`:
     /// quest 2845 plays `SAY_ESCORT_START` and starts the follow.
     fn npc_shay_leafrunner_quest_accept(
         &mut self,
@@ -2377,7 +2351,7 @@ impl Map {
         // UNMODELED: npc_shay_leafrunnerAI BeforeStartFollow(player, FACTION_ESCORT_A_NEUTRAL_PASSIVE = 10, quest).
     }
 
-    /// `QuestAccept_npc_kindal_moonweaver` (feralas.cpp:852-884):
+    /// `QuestAccept_npc_kindal_moonweaver`:
     /// quest 2969 plays `SAY_KINDAL_BEGIN`, starts the follow + sprite event.
     fn npc_kindal_moonweaver_quest_accept(
         &mut self,
@@ -2390,7 +2364,7 @@ impl Map {
         if quest_id != QUEST_FREEDOM_FOR_ALL_CREATURES {
             return;
         }
-        // Fork `SetFacingToObject(player)`.
+        // Faces the player.
         self.set_facing_to_object(npc, player);
         // UNMODELED: SetStandState(STAND) / RemoveFlag(IMMUNE_TO_NPC).
         self.do_script_text(SAY_KINDAL_BEGIN, npc, Some(player), -1);
@@ -2399,9 +2373,9 @@ impl Map {
         // UNMODELED: delayed m_Events lambda (SetFollowPaused(false) after 3000ms).
     }
 
-    // ---- lane gq_kal_b.rs ----
+    // ---- gq_kal_b ----
 
-    /// `GossipHello_npc_plucky_johnson` (`thousand_needles.cpp:278-285`).
+    /// `GossipHello_npc_plucky_johnson`.
     fn plucky_johnson_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -2426,7 +2400,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_plucky_johnson` (`thousand_needles.cpp:287-296`).
+    /// `GossipSelect_npc_plucky_johnson`.
     fn plucky_johnson_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -2444,11 +2418,11 @@ impl Map {
                 items: Vec::new(),
             }));
         }
-        // Fork returns true with no menu for other actions; no modeled behavior.
+        // No menu for other actions; no modeled behavior.
         None
     }
 
-    /// `GossipHello_npc_simone_the_inconspicuous` (`ungoro_crater.cpp:864-871`).
+    /// `GossipHello_npc_simone_the_inconspicuous`.
     fn simone_the_inconspicuous_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -2472,7 +2446,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_simone_the_inconspicuous` (`ungoro_crater.cpp:873-879`).
+    /// `GossipSelect_npc_simone_the_inconspicuous`.
     fn simone_the_inconspicuous_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -2487,7 +2461,7 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `GossipHello_npc_Krug_SkullSplit` (`silithus.cpp:2690-2713`).
+    /// `GossipHello_npc_Krug_SkullSplit`.
     fn krug_skullsplit_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -2517,7 +2491,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_Krug_SkullSplit` (`silithus.cpp:2716-2732`).
+    /// `GossipSelect_npc_Krug_SkullSplit`.
     fn krug_skullsplit_gossip_select(
         &mut self,
         _player: ObjectGuid,
@@ -2546,7 +2520,7 @@ impl Map {
         None
     }
 
-    /// `QuestAccept_npc_keeper_remulos` (`moonglade.cpp:895-917`).
+    /// `QuestAccept_npc_keeper_remulos`.
     fn keeper_remulos_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_NIGHTMARE_MANIFESTS: u32 = 8736;
         const QUEST_WAKING_LEGENDS: u32 = 8447;
@@ -2562,7 +2536,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_piznik` (`stonetalon_mountains.cpp:138-146`).
+    /// `QuestAccept_npc_piznik`.
     fn piznik_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_GERENOS_ORDERS: u32 = 1090;
         if quest_id == QUEST_GERENOS_ORDERS {
@@ -2571,7 +2545,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_tooga` (`tanaris.cpp:177-186`).
+    /// `QuestAccept_npc_tooga`.
     fn tooga_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_TOOGA: u32 = 1560;
         if quest_id == QUEST_TOOGA {
@@ -2580,7 +2554,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_mist` (`teldrassil.cpp:95-106`).
+    /// `QuestAccept_npc_mist`.
     fn mist_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_MIST: u32 = 938;
         if quest_id == QUEST_MIST {
@@ -2591,7 +2565,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_gilthares` (`the_barrens.cpp:160-175`).
+    /// `QuestAccept_npc_gilthares`.
     fn gilthares_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_FREE_FROM_HOLD: u32 = 898;
         const SAY_GIL_START: i32 = 1065;
@@ -2604,7 +2578,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_wizzlecranks_shredder` (`the_barrens.cpp:549-559`).
+    /// `QuestAccept_npc_wizzlecranks_shredder`.
     fn wizzlecranks_shredder_quest_accept(
         &mut self,
         player: ObjectGuid,
@@ -2621,7 +2595,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_belnistrasz` (`razorfen_downs.cpp:275-288`).
+    /// `QuestAccept_npc_belnistrasz`.
     fn belnistrasz_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_EXTINGUISHING_THE_IDOL: u32 = 3525;
         const SAY_BELNISTRASZ_READY: i32 = 4493;
@@ -2632,7 +2606,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_willix_the_importer` (`razorfen_kraul.cpp:137-152`).
+    /// `QuestAccept_npc_willix_the_importer`.
     fn willix_the_importer_quest_accept(
         &mut self,
         player: ObjectGuid,
@@ -2650,7 +2624,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_lakota_windsong` (`thousand_needles.cpp:103-116`).
+    /// `QuestAccept_npc_lakota_windsong`.
     fn lakota_windsong_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_FREE_AT_LAST: u32 = 4904;
         const SAY_LAKO_START: i32 = 5926;
@@ -2663,7 +2637,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_paoka_swiftmountain` (`thousand_needles.cpp:173-186`).
+    /// `QuestAccept_npc_paoka_swiftmountain`.
     fn paoka_swiftmountain_quest_accept(
         &mut self,
         player: ObjectGuid,
@@ -2681,7 +2655,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_ame01` (`ungoro_crater.cpp:102-115`).
+    /// `QuestAccept_npc_ame01`.
     fn ame01_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_CHASING_AME: u32 = 4245;
         if quest_id == QUEST_CHASING_AME {
@@ -2693,7 +2667,7 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_ringo` (`ungoro_crater.cpp:308-321`).
+    /// `QuestAccept_npc_ringo`.
     fn ringo_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_A_LITTLE_HELP: u32 = 4491;
         if quest_id == QUEST_A_LITTLE_HELP {
@@ -2704,7 +2678,7 @@ impl Map {
         }
     }
 
-    /// `QuestRewarded_npc_yehkinya` (`tanaris.cpp:361-374`).
+    /// `QuestRewarded_npc_yehkinya`.
     fn yehkinya_quest_rewarded(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_HAKKAR_EVENT: u32 = 8181;
         const SAY_HAKKAR_EVENT_1: i32 = 10456;
@@ -2716,8 +2690,8 @@ impl Map {
         }
     }
 
-    /// `QuestComplete_npc_treshala_fallowbrook` (`teldrassil.cpp:116-124`,
-    /// registered as `pQuestRewardedNPC`).
+    /// `QuestComplete_npc_treshala_fallowbrook`:
+    /// registered as `pQuestRewardedNPC`.
     fn treshala_fallowbrook_quest_rewarded(
         &mut self,
         _player: ObjectGuid,
@@ -2726,31 +2700,31 @@ impl Map {
     ) {
         const QUEST_MORTALITY_WANES: u32 = 1142;
         const EMOTE_ONESHOT_CRY: u32 = 18;
-        // Fork is a `pQuestCompleteNPC`-style handler filed under REWARDED;
-        // fork returns false so DB quest handling takes over.
+        // A quest-complete-style handler filed under REWARDED;
+        // unhandled so DB quest handling takes over.
         if quest_id == QUEST_MORTALITY_WANES {
             self.handle_emote_command(npc, EMOTE_ONESHOT_CRY);
         }
     }
 
-    /// `QuestComplete_npc_Geologist_Larksbane` (`silithus.cpp:906-914`,
-    /// registered as `pQuestRewardedNPC`).
+    /// `QuestComplete_npc_Geologist_Larksbane`:
+    /// registered as `pQuestRewardedNPC`.
     fn geologist_larksbane_quest_rewarded(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
     ) {
-        // Fork is a `pQuestCompleteNPC`-style handler filed under REWARDED;
-        // fork returns false unless quest 8315 (The Calling).
+        // A quest-complete-style handler filed under REWARDED;
+        // unhandled unless quest 8315 (The Calling).
         if quest_id == 8315 {
             // UNMODELED: npc_Geologist_LarksbaneAI::QuestCompleted(player, quest).
             let _ = (player, npc);
         }
     }
 
-    // ---- lane gq_world_custom.rs ----
-    /// `QuestAccept_npc_doctor` (`world/npcs_special.cpp:498-507`): quest
+    // ---- gq_world_custom ----
+    /// `QuestAccept_npc_doctor`: quest
     /// 6622/6624 starts the triage event.
     /// UNMODELED: `npc_doctorAI::BeginEvent` (patient summon/update AI,
     /// `GroupEventHappens`/`FailQuest` credit on `EndEvent`).
@@ -2761,9 +2735,9 @@ impl Map {
         // UNMODELED: npc_doctorAI::BeginEvent(pPlayer) — triage patient summon AI.
     }
 
-    /// `QuestRewarded_npc_riggle_bassbait` (`world/npcs_special.cpp:1257-1268`):
+    /// `QuestRewarded_npc_riggle_bassbait`:
     /// quest 8193 records the fishing winner and yells to zone.
-    /// `VAR_STV_*` (`game/ObjectMgr.h:518-521`); texts 10608/10610/10609.
+    /// `VAR_STV_*`; texts 10608/10610/10609.
     fn npc_riggle_bassbait_quest_rewarded(
         &mut self,
         player: ObjectGuid,
@@ -2785,7 +2759,7 @@ impl Map {
         self.do_script_text(YELL_WINNER, npc, Some(player), -1);
     }
 
-    /// `GossipHello_npc_kwee_peddlefeet` (`world/npcs_special.cpp:1990-2009`):
+    /// `GossipHello_npc_kwee_peddlefeet`:
     /// contest-result menu (texts 8315/8316/8320); `false` (no menu) when the
     /// Love-is-in-the-Air event is running.
     /// `VAR_KWEE_*` 2200-2207, quests 8981/8993, `TEXT_ID_*` (`cpp:1831-1847`).
@@ -2802,9 +2776,9 @@ impl Map {
         // UNMODELED: SendUpdateWorldState(i, GetSavedVariable(i)) for 2200-2207.
         // UNMODELED: sGameEventMgr.IsActiveEvent(EVENT_LOVE_IS_IN_THE_AIR = 8)
         // gate (no game-event helper; arm assumes the contest is over, as the
-        // fork does once the event flag is off).
-        // UNMODELED: npc_kwee_peddlefeetAI::winningFaction (AI state); fork
-        // SetVariables recomputes it from the 2206/2207 totals (cpp:1881-1892),
+        // the contest does once the event flag is off).
+        // UNMODELED: kwee AI winning-faction (AI state); recompute
+        // SetVariables recomputes it from the 2206/2207 totals,
         // reproduced here.
         let horde = self
             .saved_variables
@@ -2828,7 +2802,7 @@ impl Map {
         })
     }
 
-    /// `QuestRewarded_npc_kwee_peddlefeet` (`world/npcs_special.cpp:2011-2040`):
+    /// `QuestRewarded_npc_kwee_peddlefeet`:
     /// quest 8981/8993 adds `ReqItemCount[0]` to the city boss var and the
     /// faction total (`CityZones`, `cpp:1851-1858`).
     fn npc_kwee_peddlefeet_quest_rewarded(
@@ -2855,7 +2829,7 @@ impl Map {
         if count == 0 {
             return;
         }
-        // Fork reads the creature's zone; the player shares the interaction
+        // Reads the creature's zone; the player shares the interaction
         // position, and only the player zone helper exists on Map.
         let zone = self.player_zone_id(player);
         let mut boss_var = 0;
@@ -2880,14 +2854,13 @@ impl Map {
         }
     }
 
-    /// `GossipHello_npc_argent_emissary`
-    /// (`world/scourge_invasion.cpp:1121-1150`): world-state pushes plus the
+    /// `GossipHello_npc_argent_emissary`: world-state pushes plus the
     /// four-question menu (text 8434).
-    /// `VARIABLE_SI_*` = 17000 + subevent (`scourge_invasion.h:360-370` with
-    /// `GAME_EVENT_SCOURGE_INVASION` = 17): attack count 17000, Winterspring
+    /// `VARIABLE_SI_*` = 17000 + subevent (with scourge-invasion event 17):
+    /// attack count 17000, Winterspring
     /// 17090, Tanaris 17091, Azshara 17092, Blasted Lands 17093, Eastern
     /// Plaguelands 17094, Burning Steppes 17095. World-state ids 2219,
-    /// 2279-2284 (`game/WorldStates.h:102-110`).
+    /// 2279-2284.
     fn npc_argent_emissary_gossip_hello(
         &mut self,
         player: ObjectGuid,
@@ -2936,13 +2909,11 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_npc_argent_emissary`
-    /// (`world/scourge_invasion.cpp:1009-1119`): every arm rebuilds a menu
-    /// (fork never closes; falls through to `return true`).
+    /// `GossipSelect_npc_argent_emissary`: every arm rebuilds a menu
+    /// (never closes).
     /// Answer texts: 8471/8486/8573, sub-answers 8480/8482/8483/8484/8593/
     /// 8594, battle-count answers 8551/8554/8555, area-free 8481, back-option
-    /// 12478, sub-options 12198/12201/12203/12205/12476/12477
-    /// (`scourge_invasion.h:459-485`).
+    /// 12478, sub-options 12198/12201/12203/12205/12476/12477.
     fn npc_argent_emissary_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -2984,7 +2955,7 @@ impl Map {
         const VAR_SI_BLASTED_LANDS_REMAINING: u32 = 17093;
         const VAR_SI_EASTERN_PLAGUELANDS_REMAINING: u32 = 17094;
         const VAR_SI_BURNING_STEPPES_REMAINING: u32 = 17095;
-        // Fork `urand(0, 2)` over the three battle-count answers (rolled up
+        // Random pick over the three battle-count answers (rolled up
         // front so the menu closures below can hold `&self`).
         let battle_pick = if self.roll_chance_i(34) {
             BCT_B0
@@ -3135,16 +3106,14 @@ impl Map {
                     area_menu(BCT_FREE)
                 },
             )),
-            // Fork switch has no default arm; unknown actions fall to `return
-            // true` with no menu sent.
+            // Switch has no default arm; unknown actions fall through with no menu sent.
             _ => None,
         }
     }
 
-    /// `GossipHello_npc_AQwar_collector`
-    /// (`world/world_event_wareffort.cpp:559-590`): objective-gated menu with
+    /// `GossipHello_npc_AQwar_collector`: objective-gated menu with
     /// the per-resource gossip text (`GetWarEffortGossipTextId`, cpp:211-243).
-    /// Table (`world_event_wareffort.h:115-146`): shared items map to
+    /// Table: shared items map to
     /// (progress ally, progress horde, complete ally, complete horde).
     fn npc_aqwar_collector_gossip_hello(
         &mut self,
@@ -3198,12 +3167,12 @@ impl Map {
         })
     }
 
-    /// `QuestComplete_npc_AQwar_collector` (`world/world_event_wareffort.cpp:592-628`,
-    /// registered as `pQuestRewardedNPC`: treat as REWARDED): adds
+    /// `QuestComplete_npc_AQwar_collector`:
+    /// registered as `pQuestRewardedNPC` (treat as REWARDED): adds
     /// `ReqItemCount[0]` to the resource stock var and cheers on completion.
     /// Shared items {2840, 8831, 4304, 6887, 14529} map per team via
     /// `GetSharedSavedVar` to 30024/30026/30028/30030/30032 (alliance) and
-    /// 30025/30027/30029/30031/30033 (horde) (`game/ObjectMgr.h:524-533`);
+    /// 30025/30027/30029/30031/30033 (horde);
     /// faction items use the item id itself as the var.
     fn npc_aqwar_collector_quest_rewarded(
         &mut self,
@@ -3243,7 +3212,7 @@ impl Map {
         // UNMODELED: pQuestGiver->HandleEmote(EMOTE_ONESHOT_CHEER = 4).
     }
 
-    /// `GossipHello_TeleportNPC` (`custom/custom_creatures.cpp:24-49`): horde
+    /// `GossipHello_TeleportNPC`: horde
     /// cities action 1 / alliance 2, starting areas 3/4, instances 5, raids
     /// 101, Gurubashi 4015, Kalimdor zones 6010, EK zones 6020; menu text
     /// `DEFAULT_GOSSIP_MESSAGE` (16777215). Icon 5 is `GOSSIP_ICON_INTERACT_2`.
@@ -3255,9 +3224,9 @@ impl Map {
         Some(self.teleport_npc_menu(player, 0))
     }
 
-    /// `SendDefaultMenu_TeleportNPC` (`custom/custom_creatures.cpp:51-549`)
+    /// `SendDefaultMenu_TeleportNPC`
     /// as a menu builder: submenu actions rebuild the menu, `action` 0 is the
-    /// hello main menu (picked by team, as the fork hello does).
+    /// hello main menu (picked by team).
     fn teleport_npc_menu(&self, player: ObjectGuid, action: u32) -> GossipMenuData {
         const INTERACT_2: u8 = 5;
         const TALK: u8 = 7;
@@ -3401,11 +3370,10 @@ impl Map {
         }
     }
 
-    /// `GossipSelect_TeleportNPC` (`custom/custom_creatures.cpp:550-557`):
+    /// `GossipSelect_TeleportNPC`:
     /// `GOSSIP_SENDER_MAIN` re-enters the menu builder; teleport arms
     /// `CLOSE_GOSSIP_MENU` + `TeleportTo` (map ids in the header comment).
-    /// Actions 50-58/70-73 have no menu link in the fork (dead arms, kept
-    /// fork-exact); action 74 is commented out in the fork (no-op).
+    /// Actions 50-58/70-73 have no menu link (dead arms); action 74 is commented out (no-op).
     fn teleport_npc_gossip_select(
         &mut self,
         player: ObjectGuid,
@@ -3426,7 +3394,7 @@ impl Map {
             1 | 2 | 3 | 4 | 5 | 5551 | 101 | 6010 | 6020 | 6021 | 100 => Some(
                 GossipSelectOutcome::ShowMenu(self.teleport_npc_menu(player, action)),
             ),
-            // Fork action 74 (PreTBC Mall) is commented out: no-op arm.
+            // Action 74 (PreTBC Mall) is commented out: no-op arm.
             74 => None,
             _ => {
                 let dest = match action {
@@ -3579,9 +3547,9 @@ impl Map {
         }
     }
 
-    /// `GossipHello_EnchantNPC` (`custom/custom_creatures.cpp:620-632`): slot
+    /// `GossipHello_EnchantNPC`: slot
     /// picker (chest 4, back 14, wrists 8, hands 9, feet 7, mainhand 15,
-    /// offhand 16; `game/Objects/Player.h:481-500`).
+    /// offhand 16).
     /// UNMODELED: menu text `GetGossipTextId(creature)` (no creature
     /// gossip-text lookup on Map; 0 used).
     fn enchant_npc_gossip_hello(
@@ -3647,7 +3615,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_EnchantNPC` (`custom/custom_creatures.cpp:634-873`):
+    /// `GossipSelect_EnchantNPC`:
     /// slot actions (< 20) rebuild the enchant picker; enchant actions apply
     /// the enchant id and close. Enchant-action ids (`cpp:559-599`):
     /// 20-32 weapons, 33-36 offhand, 37-38 chest, 39-43 cloak, 44-48 bracer,
@@ -3786,7 +3754,7 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `GossipHello_ProfessionNPC` (`custom/custom_creatures.cpp:928-949`):
+    /// `GossipHello_ProfessionNPC`:
     /// profession picker, icon 5 (`GOSSIP_ICON_INTERACT_2`).
     /// UNMODELED: menu text `GetGossipTextId(creature)` (0 used).
     fn profession_npc_gossip_hello(
@@ -3821,10 +3789,10 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_ProfessionNPC` (`custom/custom_creatures.cpp:964-1023`,
-    /// via `CompleteLearnProfession` + `LearnAllRecipesInProfession`, cpp
-    /// 909-962): learns the picked profession at 300/300 with all recipes,
-    /// then closes. Skill ids (`game/SharedDefines.h`): alchemy 171,
+    /// `GossipSelect_ProfessionNPC` (via complete-learn-profession +
+    /// learn-all-recipes): learns the picked profession at 300/300 with all
+    /// recipes,
+    /// then closes. Skill ids: alchemy 171,
     /// blacksmithing 164, leatherworking 165, tailoring 197, engineering 202,
     /// enchanting 333, herbalism 182, skinning 393, mining 186, first aid 129,
     /// fishing 356, cooking 185.
@@ -3840,7 +3808,7 @@ impl Map {
         ];
         let action_idx = action as usize;
         if action_idx >= SKILL_BY_ACTION.len() || SKILL_BY_ACTION[action_idx] == 0 {
-            // Fork actions 7/8 are empty arms; all arms then CLOSE_GOSSIP_MENU.
+            // Actions 7/8 are empty arms; all arms then close.
             return Some(GossipSelectOutcome::Close);
         }
         // UNMODELED: HasSkill check + CompleteLearnProfession/LearnAllRecipes-
@@ -3851,10 +3819,10 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `GossipHello_PremadeGearNPC` (`custom/custom_creatures.cpp:1031-1043`):
+    /// `GossipHello_PremadeGearNPC`:
     /// one item per gear template of the player's class.
-    /// UNMODELED: `sObjectMgr.GetPlayerPremadeGearTemplates()` (no premade
-    /// template store on Map); empty menu keeps the fork `return true`.
+    /// UNMODELED: premade gear templates (no premade
+    /// template store on Map); empty menu is always returned.
     /// UNMODELED: menu text `GetGossipTextId(creature)` (0 used).
     fn premade_gear_npc_gossip_hello(
         &mut self,
@@ -3867,7 +3835,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_PremadeGearNPC` (`custom/custom_creatures.cpp:1045-1051`):
+    /// `GossipSelect_PremadeGearNPC`:
     /// lightning visual (spell 24240) + template apply, then close.
     fn premade_gear_npc_gossip_select(
         &mut self,
@@ -3878,16 +3846,16 @@ impl Map {
     ) -> Option<GossipSelectOutcome> {
         const SPELL_LIGHTNING_VISUAL: u32 = 24240;
         self.send_spell_go_simple(npc, SPELL_LIGHTNING_VISUAL, player, 0);
-        // UNMODELED: sObjectMgr.ApplyPremadeGearTemplateToPlayer(action,
+        // UNMODELED: apply-premium-gear-template (no premade template
         // player) (no premade template store on Map).
         let _ = action;
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `GossipHello_PremadeSpecNPC` (`custom/custom_creatures.cpp:1053-1065`):
+    /// `GossipHello_PremadeSpecNPC`:
     /// one item per spec template of the player's class.
-    /// UNMODELED: `sObjectMgr.GetPlayerPremadeSpecTemplates()` (no premade
-    /// template store on Map); empty menu keeps the fork `return true`.
+    /// UNMODELED: premade spec templates (no premade
+    /// template store on Map); empty menu is always returned.
     /// UNMODELED: menu text `GetGossipTextId(creature)` (0 used).
     fn premade_spec_npc_gossip_hello(
         &mut self,
@@ -3900,7 +3868,7 @@ impl Map {
         })
     }
 
-    /// `GossipSelect_PremadeSpecNPC` (`custom/custom_creatures.cpp:1067-1073`):
+    /// `GossipSelect_PremadeSpecNPC`:
     /// lightning visual (spell 24240) + template apply, then close.
     fn premade_spec_npc_gossip_select(
         &mut self,
@@ -3911,14 +3879,14 @@ impl Map {
     ) -> Option<GossipSelectOutcome> {
         const SPELL_LIGHTNING_VISUAL: u32 = 24240;
         self.send_spell_go_simple(npc, SPELL_LIGHTNING_VISUAL, player, 0);
-        // UNMODELED: sObjectMgr.ApplyPremadeSpecTemplateToPlayer(action,
+        // UNMODELED: apply-premium-spec-template (no premade template
         // player) (no premade template store on Map).
         let _ = action;
         Some(GossipSelectOutcome::Close)
     }
-    // ---- lane go_quest.rs ----
-    /// `GOHello_scarab_gong` (silithus.cpp:2184-2193): questgiver-type gate,
-    /// then the fork sends the prepared quest menu. Always true past the gate.
+    // ---- go_quest ----
+    /// `GOHello_scarab_gong`: questgiver-type gate,
+    /// then sends the prepared quest menu. Always true past the gate.
     pub(super) fn go_scarab_gong_hello(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
         const GAMEOBJECT_TYPE_QUESTGIVER: u32 = 2;
         let go_type = self
@@ -3934,7 +3902,7 @@ impl Map {
         true
     }
 
-    /// `QuestAcceptGO_crystalline_tear` (silithus.cpp:2006-2029): quest 8519
+    /// `QuestAcceptGO_crystalline_tear`: quest 8519
     /// summons Anachronos at the tear unless already nearby; the scene start
     /// is creature-AI owned.
     pub(super) fn go_crystalline_tear_accept(
@@ -3973,9 +3941,9 @@ impl Map {
         // (escort/scene sequencing lives in creature AI, done elsewhere).
     }
 
-    /// `QuestAcceptGO_beached_sea` (darkshore.cpp:889-913, script
-    /// "`go_beached_quest")`: quest id selects which beach-found item to grant.
-    /// The fork always returns true (even with no item match).
+    /// `QuestAcceptGO_beached_sea` (go_beached_quest script): quest id
+    /// selects which beach-found item to grant.
+    /// Grants the matching item when one matches; nothing further.
     pub(super) fn go_beached_quest_accept(
         &mut self,
         player: ObjectGuid,
@@ -3995,12 +3963,12 @@ impl Map {
             return;
         }
         // UNMODELED: player->CanStoreNewItem + StoreNewItem(id, 1) +
-        // SendNewItem (no item-grant helpers on Map). Fork grants count 1.
+        // SendNewItem (no item-grant helpers on Map). Grants count 1.
         let _ = (player, go);
     }
 
-    /// `QuestRewarded_go_helcular_s_grave` (hillsbrad_foothills.cpp:31-42):
-    /// summon Helcular (2433) at the grave unless already spawned. The fork
+    /// `QuestRewarded_go_helcular_s_grave`:
+    /// summon Helcular (2433) at the grave unless already spawned. The spawn
     /// tracks the spawn via GO-AI-stored guid; here the map-wide entry lookup
     /// stands in (no GO AI state in this lane).
     pub(super) fn go_helcular_s_grave_rewarded(
@@ -4019,7 +3987,7 @@ impl Map {
         let _ = self.summon_creature(NPC_HELCULAR, at, go, TEMPSUMMON_DEAD_DESPAWN, 0);
     }
 
-    /// `QuestRewarded_go_dusty_rug` (hillsbrad_foothills.cpp:145-150): kicks
+    /// `QuestRewarded_go_dusty_rug`: kicks
     /// the rug step-machine (`go_dusty_rugAI::StartEvent`, cpp 129-141).
     pub(super) fn go_dusty_rug_rewarded(
         &mut self,
@@ -4028,7 +3996,7 @@ impl Map {
         quest_id: u32,
     ) {
         // UNMODELED: go_dusty_rugAI::StartEvent step machine (needs GO AI tick
-        // state; no GO AI in this lane). Fork-exact sequence for the driver:
+        // state; no GO AI in this lane). Exact sequence for the driver:
         // StartEvent sets step=1, timer=2000, keg RespawnTime 120 + Refresh.
         // NPC_CAPTURED_FARMER = 2284, GO_TAINTED_KEG = 1729,
         // GO_TAINTED_KEG_SMOKE = 1730. Step 1 (timer 4500): farmers in 30.0f
@@ -4040,16 +4008,16 @@ impl Map {
         let _ = (player, go, quest_id);
     }
 
-    /// `QuestRewarded_go_corrupted_plant` (felwood.cpp:534-540): cleanse the
+    /// `QuestRewarded_go_corrupted_plant`: cleanse the
     /// plant (`PlantQuestRewarded`, cpp 516-529). Entry pairing is pure and
-    /// ported; the GO summon/despawn half has no Map helper.
+    /// Entry pairing is pure; the GO summon/despawn half has no Map helper.
     pub(super) fn go_corrupted_plant_rewarded(
         &mut self,
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
     ) {
-        /// Corrupted->cleansed entry pairs (felwood.cpp:492).
+        /// Corrupted->cleansed entry pairs.
         const PLANT_PAIRS: [[u32; 2]; 30] = [
             [164885, 164881],
             [173324, 173325],
@@ -4082,10 +4050,10 @@ impl Map {
             [174709, 174711],
             [0, 0],
         ];
-        /// `CLEANSED_PLANT_RESPAWN_TIMER` = 25 * 60 (felwood.cpp:501).
+        /// `CLEANSED_PLANT_RESPAWN_TIMER` = 25 * 60.
         const CLEANSED_PLANT_RESPAWN_SECS: u32 = 1500;
         let _ = (player, quest_id);
-        // Fork returns false; the Rust rewarded host returns ().
+        // Unhandled; the host returns ().
         let Some(entry) = self.object_entry(go) else {
             return;
         };
@@ -4105,7 +4073,7 @@ impl Map {
         let _ = (cleansed_entry, CLEANSED_PLANT_RESPAWN_SECS);
     }
 
-    /// `QuestRewarded_go_broken_trap` (instance_dire_maul.cpp:806-821): quest
+    /// `QuestRewarded_go_broken_trap`: quest
     /// 1193 marks the trap done, locks interaction, swaps in the fixed trap.
     pub(super) fn go_broken_trap_rewarded(
         &mut self,
@@ -4117,7 +4085,7 @@ impl Map {
         const TYPE_BROKEN_TRAP: u32 = 7;
         const ENCOUNTER_DONE: u32 = 3;
         const GO_FLAG_NO_INTERACT: u32 = 0x10;
-        // Fork returns false on quest mismatch; the Rust host returns ().
+        // Unhandled on quest mismatch; the host returns ().
         if quest_id != QUEST_A_BROKEN_TRAP {
             return;
         }
@@ -4134,7 +4102,7 @@ impl Map {
         // (no GO-summon/delete helpers on Map).
     }
 
-    /// `QuestRewarded_scarab_gong` (silithus.cpp:2195-2213): quest 8743 bumps
+    /// `QuestRewarded_scarab_gong`: quest 8743 bumps
     /// the gong counter; the first bang opens the AQ gates.
     pub(super) fn go_scarab_gong_rewarded(
         &mut self,
@@ -4143,14 +4111,14 @@ impl Map {
         quest_id: u32,
     ) {
         const QUEST_BANG_A_GONG: u32 = 8743;
-        // Fork returns false on quest mismatch; the Rust host returns ().
+        // Unhandled on quest mismatch; the host returns ().
         if quest_id != QUEST_BANG_A_GONG {
             return;
         }
-        // UNMODELED: sObjectMgr saved variables VAR_WE_GONG_BANG_TIMES = 30053
+        // UNMODELED: saved variables VAR_WE_GONG_BANG_TIMES = 30053
         // (read/inc/write) + VAR_WE_GONG_TIME = 30052, and on first bang
         // scarab_gongAI::BeginAQOpeningEvent (GO AI event state; no GO AI in
-        // this lane). Fork-exact sequence for the driver: nearest GOs
+        // this lane). Exact sequence for the driver: nearest GOs
         // GO_AQ_BARRIER = 176146, GO_AQ_GATE_RUNES = 176148,
         // GO_AQ_GATE_ROOTS = 176147 (radius 150); abort Anachronos scene if
         // NPC_ANACHRONOS_THE_ANCIENT = 15381 within 180.0f (+8000ms timer);

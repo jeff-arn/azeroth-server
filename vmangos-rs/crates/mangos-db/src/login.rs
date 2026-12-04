@@ -1,16 +1,16 @@
 //! Login-database access for `realmd`.
 //!
-//! Design (migration document sections 5 and 12): one actor thread per database owns a
-//! single synchronous `mysql` connection and runs jobs serially — the same serial shape
-//! as the C++ `Database` worker for the login DB. All statements use prepared binds
-//! (`?` placeholders), replacing the C++ `%s`-format + `escape_string` pattern.
+//! Design: one actor thread per database owns a single synchronous `mysql`
+//! connection and runs jobs serially. All statements use prepared binds
+//! (`?` placeholders) instead of string formatting.
 //!
-//! The query set is transcribed 1:1 from the C++ call sites:
-//! `AuthSocket.cpp:286,297,379,707,730,732,745,754,853,1002,1303`,
-//! `RealmList.cpp:167,251`, `realmd/Main.cpp:216-217`, `AccountMgr.cpp` (`CreateAccount`).
-//! Deliberately excluded (Phase 1 charter): geolock pin updates and the `geoip`
-//! country lookups (`AuthSocket.cpp:655,666,1337,1343`) — the geolock feature itself is
-//! out of scope; the columns are still read where the logon flow needs them.
+//! The query set covers the logon flow (IP/account bans, account lookup,
+//! session stamp, failed-login counting, autobans, reconnect key,
+//! character counts, access levels), the realm list, allowed clients,
+//! startup ban cleanup, account creation, and the migration gate.
+//! Deliberately excluded: geolock pin updates and the `geoip` country
+//! lookups — the geolock feature itself is out of scope; the columns are
+//! still read where the logon flow needs them.
 
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 
@@ -53,8 +53,8 @@ pub struct LoginDb {
     tx: Sender<Job>,
 }
 
-/// `account` row as read by the logon challenge (`AuthSocket.cpp:297`).
-/// Nullable text columns are collapsed to `""` like the C++ `Field::GetCppString`.
+/// One `account` row for the logon challenge.
+/// Nullable text columns are collapsed to `""`.
 #[derive(Debug, Clone)]
 pub struct AccountRow {
     pub id: u32,
@@ -70,7 +70,7 @@ pub struct AccountRow {
     pub joindate_unix: u32,
 }
 
-/// `realmlist` row (`RealmList.cpp:167`).
+/// One `realmlist` row for the realm list.
 #[derive(Debug, Clone)]
 pub struct RealmlistRow {
     pub id: u32,
@@ -87,7 +87,7 @@ pub struct RealmlistRow {
     pub realm_builds: String,
 }
 
-/// `allowed_clients` row (`RealmList.cpp:251`).
+/// One `allowed_clients` row for client build checks.
 #[derive(Debug, Clone)]
 pub struct AllowedClientRow {
     pub major_version: u8,
@@ -102,7 +102,7 @@ pub struct AllowedClientRow {
 
 impl LoginDb {
     /// Connect and spawn the actor thread. Blocks until the initial connection succeeds
-    /// or fails, so a bad DSN is a startup error (C++ `LoginDatabase.Initialize`).
+    /// or fails, so a bad DSN is a startup error.
     ///
     /// # Errors
     ///
@@ -136,7 +136,7 @@ impl LoginDb {
         done_rx.recv().unwrap_or(Err(DbError::NoRow))
     }
 
-    /// Active IP ban expiry for `ip`, if banned (`AuthSocket.cpp:286`).
+    /// Active IP ban expiry for `ip`, if banned.
     ///
     /// # Errors
     ///
@@ -151,7 +151,7 @@ impl LoginDb {
         })
     }
 
-    /// Account lookup by (already normalized) username (`AuthSocket.cpp:297`).
+    /// Account lookup by (already normalized) username.
     ///
     /// # Errors
     ///
@@ -179,7 +179,7 @@ impl LoginDb {
         })
     }
 
-    /// Active account ban `(bandate, unbandate)` (`AuthSocket.cpp:379`).
+    /// Active account ban `(bandate, unbandate)`.
     ///
     /// # Errors
     ///
@@ -195,7 +195,7 @@ impl LoginDb {
         })
     }
 
-    /// The proof-success session stamp (`AuthSocket.cpp:707`, C++ `MustBeSync`).
+    /// The proof-success session stamp.
     ///
     /// # Errors
     ///
@@ -220,7 +220,7 @@ impl LoginDb {
         })
     }
 
-    /// Increment `failed_logins` and read the new count (`AuthSocket.cpp:730,732`).
+    /// Increment `failed_logins` and read the new count.
     ///
     /// # Errors
     ///
@@ -239,7 +239,7 @@ impl LoginDb {
         })
     }
 
-    /// Wrong-password autoban, account variant (`AuthSocket.cpp:745`).
+    /// Wrong-password autoban, account variant.
     ///
     /// # Errors
     ///
@@ -257,7 +257,7 @@ impl LoginDb {
         })
     }
 
-    /// Wrong-password autoban, IP variant (`AuthSocket.cpp:754`).
+    /// Wrong-password autoban, IP variant.
     ///
     /// # Errors
     ///
@@ -274,7 +274,7 @@ impl LoginDb {
         })
     }
 
-    /// Reconnect-challenge session key (`AuthSocket.cpp:853`).
+    /// Reconnect-challenge session key.
     ///
     /// # Errors
     ///
@@ -292,7 +292,7 @@ impl LoginDb {
         })
     }
 
-    /// Per-realm character count (`AuthSocket.cpp:1002`).
+    /// Per-realm character count.
     ///
     /// # Errors
     ///
@@ -307,7 +307,7 @@ impl LoginDb {
         })
     }
 
-    /// `account_access` rows `(gmlevel, realm_id)` (`AuthSocket.cpp:1303`).
+    /// `account_access` rows `(gmlevel, realm_id)`.
     ///
     /// # Errors
     ///
@@ -321,7 +321,7 @@ impl LoginDb {
         })
     }
 
-    /// Visible realms ordered by name (`RealmList.cpp:167`).
+    /// Visible realms ordered by name.
     ///
     /// # Errors
     ///
@@ -353,7 +353,7 @@ impl LoginDb {
         })
     }
 
-    /// Allowed client builds (`RealmList.cpp:251`).
+    /// Allowed client builds.
     ///
     /// # Errors
     ///
@@ -381,7 +381,7 @@ impl LoginDb {
         })
     }
 
-    /// Startup ban cleanup (`realmd/Main.cpp:216-217`).
+    /// Startup ban cleanup: deactivate expired account bans, delete expired IP bans.
     ///
     /// # Errors
     ///
@@ -401,7 +401,7 @@ impl LoginDb {
     }
 
     /// Applied migration names + current schema name, for the boot-time
-    /// migration gate (`Database::CheckRequiredMigrations`, `Database.cpp:570`).
+    /// migration gate.
     ///
     /// # Errors
     ///
@@ -415,8 +415,8 @@ impl LoginDb {
     }
 
     /// Whether the `geoip` table has any row — the startup sanity check
-    /// realmd runs when `GeoLocking` is enabled (`realmd/Main.cpp:185`).
-    /// The geolock lookups themselves stay out of Phase 1 scope.
+    /// run when `GeoLocking` is enabled.
+    /// The geolock lookups themselves are not implemented.
     ///
     /// # Errors
     ///
@@ -428,7 +428,7 @@ impl LoginDb {
         })
     }
 
-    /// Account id by username, if any (`AccountMgr::GetId`).
+    /// Account id by username, if any.
     ///
     /// # Errors
     ///
@@ -442,9 +442,9 @@ impl LoginDb {
         })
     }
 
-    /// Create an account with precomputed SRP `v`/`s` hex (`AccountMgr::CreateAccount`),
+    /// Create an account with precomputed SRP `v`/`s` hex,
     /// including the `realmcharacters` seed REPLACE. Username must already be
-    /// normalized (uppercased) by the caller, as in C++.
+    /// normalized (uppercased) by the caller.
     ///
     /// # Errors
     ///
@@ -472,7 +472,7 @@ impl LoginDb {
         })
     }
 
-    /// Delete an account row (test-fixture cleanup only; not a C++ realmd path).
+    /// Delete an account row (test-fixture cleanup only; no login flow calls this).
     ///
     /// # Errors
     ///

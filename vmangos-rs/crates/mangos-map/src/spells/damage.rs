@@ -4,9 +4,9 @@
 use super::*;
 
 impl Map {
-    /// `Unit::GetCreatureTypeMask`: players read as
-    /// humanoid (fork race-table default; shapeshift
-    /// creature types unmodeled).
+    /// Creature-type mask: players read as humanoid
+    /// (race-table default; shapeshift creature types
+    /// unmodeled).
     pub(crate) fn creature_type_mask(&self, guid: ObjectGuid) -> i32 {
         let creature_type = if self.players.contains_key(&guid) {
             7
@@ -25,7 +25,7 @@ impl Map {
         }
     }
 
-    /// `Aura::IsAffectedOnSpell` non-spellmod arm.
+    /// Affected-on-spell check, non-spellmod arm.
     fn override_affected(&self, holder: &AuraHolder, eff_idx: usize, spell: &SpellEntry) -> bool {
         let Some(source) = self.stores.spells.get(holder.spell_id) else {
             return false;
@@ -34,14 +34,13 @@ impl Map {
             && spell.spell_family_flags & source.effects[eff_idx].item_type != 0
     }
 
-    /// `SpellCaster::SpellBonusWithCoeffs`
-    /// (`SpellCaster.cpp:1465`): template coefficient
-    /// wins over the default formula and skips the
-    /// level penalty; custom coefficients next; the
-    /// `SPELL_BONUS_DAMAGE` spellmod scales the
+    /// Spell bonus with coefficients: template
+    /// coefficient wins over the default formula and
+    /// skips the level penalty; custom coefficients
+    /// next; the bonus-damage spellmod scales the
     /// coefficient through ×100. `mod_subject` is the
-    /// fork `ToUnit()` (caster for Done, victim for
-    /// Taken — fork quirk preserved).
+    /// caster for Done, the victim for Taken (quirk
+    /// preserved).
     #[allow(clippy::too_many_arguments)]
     fn spell_bonus_with_coeffs(
         &mut self,
@@ -81,10 +80,10 @@ impl Map {
         total + benefit * coeff * lvl_penalty
     }
 
-    /// `SpellBaseDamageBonusDone` +
-    /// `MOD_FLAT_SPELL_DAMAGE_VERSUS` (wand equipped-item
-    /// gates unmodeled — no equipped fields on the entry
-    /// subset; pet `GetBonusDamage` unmodeled).
+    /// Base damage-bonus Done + flat-versus term
+    /// (wand equipped-item gates unmodeled — no
+    /// equipped fields on the entry subset; pet bonus
+    /// damage unmodeled).
     pub(crate) fn spell_base_damage_bonus_done(
         &self,
         caster: ObjectGuid,
@@ -117,10 +116,10 @@ impl Map {
             )
     }
 
-    /// `SpellDamageBonusDone` (`SpellCaster.cpp:1286`)
-    /// magic arm. Totem owner delegation and the
-    /// paladin-seal percent arm are recorded
-    /// exclusions (no totem casters / equipped fields).
+    /// Damage-bonus Done, magic arm. Totem owner
+    /// delegation and the paladin-seal percent arm are
+    /// recorded exclusions (no totem casters / equipped
+    /// fields).
     #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
     pub(crate) fn spell_damage_bonus_done(
         &mut self,
@@ -138,7 +137,7 @@ impl Map {
             return damage;
         }
         // Ignite already includes modifiers (mage family
-        // flag bit 27, CM0 0x08000000).
+        // flag bit 27, 0x08000000).
         if spell.spell_family_name == 3 && spell.spell_family_flags & 0x0800_0000 != 0 {
             return damage;
         }
@@ -234,7 +233,7 @@ impl Map {
         if out > 0.0 { out } else { 0.0 }
     }
 
-    /// `SpellDamageBonusTaken` (`Unit.cpp:5344`).
+    /// Damage-bonus Taken.
     #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
     pub(crate) fn spell_damage_bonus_taken(
         &mut self,
@@ -277,15 +276,16 @@ impl Map {
         if out > 0.0 { out } else { 0.0 }
     }
 
-    /// `SpellCaster::MeleeDamageBonusTaken`
-    /// (`SpellCaster.cpp:1017`): victim-side Taken only —
-    /// flat + percent by school mask and weapon attack type.
-    /// Never touches caster Done: melee-class periodic ticks
-    /// derive from the apply-time snapshot, so re-applying
-    /// stance/talent Done per tick double-dips and dithers
-    /// stable bleeds (JEF-206: Rend 7.0 x Defensive Stance
-    /// 0.9 = 6.3, dithered to [7,6,7,7]; the fork's victim-
-    /// only Taken holds 7.0 and logs [7,7,7,7]).
+    /// Melee damage-bonus Taken: victim-side Taken
+    /// only — flat + percent by school mask and weapon
+    /// attack type. Never touches caster Done:
+    /// melee-class periodic ticks derive from the
+    /// apply-time snapshot, so re-applying
+    /// stance/talent Done per tick double-dips and
+    /// dithers stable bleeds (Rend 7.0 x Defensive
+    /// Stance 0.9 = 6.3, dithered to [7,6,7,7];
+    /// victim-only Taken holds 7.0 and logs
+    /// [7,7,7,7]).
     #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
     pub(crate) fn melee_damage_bonus_taken(
         &mut self,
@@ -308,17 +308,17 @@ impl Map {
         {
             return damage;
         }
-        // `GetWeaponAttackType` (`SpellEntry.cpp:431`):
-        // melee class is BASE (offhand nuance is Done-side
-        // only), ranged class is RANGED.
+        // Weapon attack type: melee class is BASE
+        // (offhand nuance is Done-side only), ranged
+        // class is RANGED.
         let ranged = spell.dmg_class == dmg_class::RANGED;
         let mut taken_flat = if ranged {
             self.total_aura_modifier(victim, aura_type::MOD_RANGED_DAMAGE_TAKEN, None)
         } else {
             self.total_aura_modifier(victim, aura_type::MOD_MELEE_DAMAGE_TAKEN, None)
         };
-        // `spellProto` is always present on this path, so
-        // the fork's dampen-magic clamp arm is unreachable:
+        // The spell proto is always present on this path,
+        // so the dampen-magic clamp arm is unreachable:
         // plain school-mask sum.
         #[allow(clippy::cast_possible_wrap)]
         let school_mask = 1i32 << spell.school;
@@ -357,13 +357,13 @@ impl Map {
             )
         } * stack as i32 as f32;
         // No dampen-magic clamp here (unlike the magic
-        // Taken arm): the fork melee arm ends with the
-        // plain positivity gate below.
+        // Taken arm): the melee arm ends with the plain
+        // positivity gate below.
         let out = (damage + taken_flat) * taken_total_mod;
         if out > 0.0 { out } else { 0.0 }
     }
 
-    /// `GetMaxPositive/NegativeAuraModifier` over holders.
+    /// Max positive/negative aura modifier over holders.
     pub(crate) fn max_aura_modifier(&self, guid: ObjectGuid, kind: u32, positive: bool) -> i32 {
         let holders = self.aura_holders(guid);
         let amounts = holders
@@ -378,7 +378,7 @@ impl Map {
         }
     }
 
-    /// `SpellBaseHealingBonusDone` (`SpellCaster.cpp:1255`).
+    /// Base healing-bonus Done.
     fn spell_base_healing_bonus_done(&self, caster: ObjectGuid, school_mask: i32) -> f32 {
         #[allow(clippy::cast_precision_loss)]
         let mut benefit =
@@ -399,8 +399,8 @@ impl Map {
         benefit
     }
 
-    /// `SpellHealingBonusDone` (`SpellCaster.cpp:1184`).
-    /// Totem owner delegation recorded (no totem casters).
+    /// Healing-bonus Done. Totem owner delegation
+    /// recorded (no totem casters).
     #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
     pub(crate) fn spell_healing_bonus_done(
         &mut self,
@@ -465,7 +465,7 @@ impl Map {
         if out < 0.0 { 0.0 } else { out }
     }
 
-    /// `SpellHealingBonusTaken` (`Unit.cpp:5491`).
+    /// Healing-bonus Taken.
     #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
     pub(crate) fn spell_healing_bonus_taken(
         &mut self,
@@ -491,7 +491,7 @@ impl Map {
             return if out < 0.0 { 0.0 } else { out };
         }
         // Healing Way (29203) dummy for Healing Wave
-        // (shaman family 11, CM0 bit 6).
+        // (shaman family 11, flag bit 6).
         if spell.spell_family_name == 11 && spell.spell_family_flags & 0x40 != 0 {
             for e in self
                 .aura_holders(victim)
@@ -549,17 +549,17 @@ impl Map {
         if out < 0.0 { 0.0 } else { out }
     }
 
-    /// `SpellCaster::CalculateDamage` tail +
-    /// `SpellNonMeleeDamageLog` + health application.
-    /// `aura_holder` is Some for periodic ticks
-    /// (PERIODICAURALOG instead of NONMELEE log).
+    /// Damage-calculation tail + non-melee damage log
+    /// + health application. `aura_holder` is Some for
+    /// periodic ticks (periodic log instead of
+    /// non-melee log).
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_possible_wrap,
         clippy::too_many_arguments,
         clippy::needless_option_as_deref // reborrows of the applied-mods list
     )]
-    #[allow(clippy::too_many_lines)] // one CalculateDamage port
+    #[allow(clippy::too_many_lines)] // one damage-calculation path
     pub(crate) fn school_damage(
         &mut self,
         caster: ObjectGuid,
@@ -574,24 +574,22 @@ impl Map {
         if base_damage <= 0 {
             return;
         }
-        // Fork `CalculateDamage` order: bonus Done →
-        // Taken → crit → armor → ditheru. Periodic
-        // amounts carry Done from the apply-time
-        // snapshot, so ticks take Taken(DOT) only.
-        // Melee/ranged-class spells keep the pre-slice
-        // math (`MeleeDamageBonus` audit is separate).
+        // Damage order: bonus Done → Taken → crit →
+        // armor → ditheru. Periodic amounts carry Done
+        // from the apply-time snapshot, so ticks take
+        // Taken(DOT) only. Melee/ranged-class spells
+        // keep the pre-slice math (melee-bonus audit is
+        // separate).
         let dot = aura_holder.is_some();
         #[allow(clippy::cast_precision_loss)]
         let mut damage_f = base_damage as f32;
         if spell_meleedamage(spell.dmg_class) {
             if dot {
-                // `Aura::PeriodicTick` melee arm
-                // (`SpellAuras.cpp:5746`):
-                // `MeleeDamageBonusTaken`, victim-side
-                // Taken only. Caster Done (stance/talent
-                // percent, spellmods) lives in the
-                // apply-time snapshot and must not run
-                // again per tick (JEF-206).
+                // Periodic-tick melee arm: melee Taken,
+                // victim-side Taken only. Caster Done
+                // (stance/talent percent, spellmods) lives
+                // in the apply-time snapshot and must not
+                // run again per tick.
                 let stack = aura_holder
                     .and_then(|spell_id| {
                         self.aura_holders(victim)
@@ -677,9 +675,9 @@ impl Map {
 
         // Crit: direct magic damage only (periodic ticks
         // never crit in 1.12.1); skipped entirely under
-        // EX3 ignore-caster-modifiers (fork gate). Bonus
-        // is +50% for magic (`SpellCriticalDamageBonus`
-        // default arm, spellmod on the bonus).
+        // the ignore-caster-modifiers flag. Bonus is
+        // +50% for magic (crit-damage-bonus default arm,
+        // spellmod on the bonus).
         let mut crit = false;
         if !dot
             && spell.dmg_class == dmg_class::MAGIC
@@ -702,13 +700,12 @@ impl Map {
             }
         }
 
-        // Armor after bonus+crit (fork mitigation
-        // stage), NORMAL school only, direct damage
-        // only: the fork's `Aura::PeriodicTick` never
-        // calls `CalcArmorReducedDamage` (armor runs
-        // only in `CalculateMeleeDamage`), so periodic
-        // ticks (bleeds included) bypass armor here,
-        // then ditheru.
+        // Armor after bonus+crit (mitigation stage),
+        // NORMAL school only, direct damage only:
+        // periodic ticks never call armor reduction
+        // (armor runs only in melee damage), so
+        // periodic ticks (bleeds included) bypass armor
+        // here, then ditheru.
         if damage_f > 0.0 && spell.school == school::NORMAL && !dot {
             let victim_armor = self.unit_resistance(victim, school::NORMAL);
             damage_f = mangos_spells::armor_reduced_damage(
@@ -724,10 +721,10 @@ impl Map {
             0
         };
 
-        // Partial resist (`CalculateDamageAbsorbAndResist`):
-        // skipped for the NORMAL school, binary spells and
-        // IGNORE_RESISTANCES; negative resistance chance
-        // (vulnerability) still amplifies.
+        // Partial resist: skipped for the NORMAL school,
+        // binary spells and ignore-resistances; negative
+        // resistance chance (vulnerability) still
+        // amplifies.
         let mut resisted: i32 = 0;
         if damage > 0 && spell.school != school::NORMAL {
             let can_resist =
@@ -778,8 +775,8 @@ impl Map {
                 spell.school,
             );
         }
-        // Proc raise for the landed hit (fork raises in
-        // `DealDamage` with the spell's proc info).
+        // Proc raise for the landed hit (raised with
+        // the spell's proc info).
         if let Some(ctx) = proc_ctx {
             let ex = if final_damage == 0 {
                 proc_ex::MISS
@@ -800,10 +797,11 @@ impl Map {
         }
     }
 
-    /// Fork `Spell::EffectHealMaxHealth` base (`SpellEffects.cpp:3414`):
-    /// the caster's max health (the victim's when the caster unit is
-    /// unavailable), through the done/taken percent modifiers only —
-    /// no spellpower benefit, unlike `spell_healing_bonus_done`.
+    /// Heal-to-max-health base: the caster's max
+    /// health (the victim's when the caster unit is
+    /// unavailable), through the done/taken percent
+    /// modifiers only — no spellpower benefit, unlike
+    /// `spell_healing_bonus_done`.
     #[allow(clippy::cast_precision_loss)]
     pub(crate) fn heal_max_health_value(&self, caster: ObjectGuid, victim: ObjectGuid) -> f32 {
         let base = if self.unit_is_alive(caster) {
@@ -824,8 +822,7 @@ impl Map {
         value
     }
 
-    /// `SpellCaster::SendHealSpellLog` (fork
-    /// `SpellCaster.cpp:772`): victim, caster, spell,
+    /// Heal-spell log send: victim, caster, spell,
     /// amount, crit. Sent when the caster or the victim
     /// is a player; the campaign binds this log for
     /// heals health deltas cannot resolve.
@@ -847,9 +844,9 @@ impl Map {
         self.broadcast_movement(caster, &packet);
     }
 
-    /// Health increase clamped to max. Callers that model
-    /// `DealHeal` (direct heal effects) emit the heal log
-    /// via `send_heal_log`.
+    /// Health increase clamped to max. Callers that
+    /// model direct heals emit the heal log via
+    /// `send_heal_log`.
     pub(crate) fn heal_unit(&mut self, target: ObjectGuid, amount: u32) {
         if amount == 0 {
             return;
@@ -861,13 +858,11 @@ impl Map {
         }
     }
 
-    /// `SpellCaster::SendSpellNonMeleeDamageLog`
-    /// (fork `SpellCaster.cpp:807`): packed target,
+    /// Non-melee damage log body: packed target,
     /// packed caster, spell, damage, school, absorb,
-    /// resist, periodic flag, unused, blocked, u32
-    /// `HitInfo`, extend flag. The periodic branch rides
-    /// `SMSG_PERIODICAURALOG` instead, like the fork's
-    /// periodic caller.
+    /// resist, periodic flag, unused, blocked, u32 hit
+    /// info, extend flag. The periodic branch rides
+    /// `SMSG_PERIODICAURALOG` instead.
     #[allow(clippy::too_many_arguments)]
     fn non_melee_damage_body(
         victim_packed: &[u8],
@@ -939,10 +934,10 @@ impl Map {
         }
     }
 
-    /// `Player::RewardRage` (`Player.cpp:2249-2272`):
-    /// rage from direct damage dealt, or from damage
-    /// taken while surviving it. Power is stored in
-    /// tenths, hence the final `* 10` conversion.
+    /// Rage reward: rage from direct damage dealt, or
+    /// from damage taken while surviving it. Power is
+    /// stored in tenths, hence the final `* 10`
+    /// conversion.
     pub(crate) fn reward_rage(&mut self, player_guid: ObjectGuid, damage: u32, attacker: bool) {
         if damage == 0 || !player_guid.is_player() {
             return;
@@ -977,10 +972,9 @@ impl Map {
         }
     }
 
-    /// Health application + combat flag + death
-    /// (`Unit::DealDamage` subset). `is_dot` is the
-    /// fork `DamageEffectType::DOT` arm (periodic ticks
-    /// never push back or cancel casts).
+    /// Health application + combat flag + death.
+    /// `is_dot` is the DOT arm (periodic ticks never
+    /// push back or cancel casts).
     pub(crate) fn deal_damage(
         &mut self,
         attacker: ObjectGuid,
@@ -1016,18 +1010,17 @@ impl Map {
             if attacker != victim {
                 self.creature_script_attacked_by(victim, attacker);
             }
-            // `CreatureAI::DamageTaken` may rewrite the amount.
+            // The damage-taken script hook may rewrite the amount.
             let mut scripted = damage;
             self.creature_script_damage_taken(victim, attacker, &mut scripted);
             damage = scripted;
             if damage == 0 {
                 return;
             }
-            // Loot tap (`DealDamage` `SetLootRecipient`
-            // block, before absorb/kill resolution).
+            // Loot tap (before absorb/kill resolution).
             self.tap_creature(victim, attacker);
         }
-        // `SetInvincibilityHpThreshold` floor (Slice 6b).
+        // Invincibility-HP floor.
         let mut damage = damage;
         if victim.is_creature()
             && let Some(threshold) = self
@@ -1045,8 +1038,7 @@ impl Map {
                 return;
             }
         }
-        // `SPELL_AURA_SCHOOL_ABSORB` pools (fork
-        // absorbs inside `DealDamage` before health;
+        // School-absorb pools (absorbed before health;
         // a holder drops when its pool is spent).
         let absorbed_full;
         {
@@ -1130,15 +1122,14 @@ impl Map {
         }
         if absorbed_full {
             // Fully absorbed: combat + pushback above
-            // still apply in the fork; no kill/threat.
+            // still apply; no kill/threat.
             if !is_dot {
                 self.delay_spell_at_damage(attacker, victim);
             }
             return;
         }
-        // Damage taken while casting (`DealDamage`
-        // player arm): DAMAGE_CANCELS interrupts, else
-        // `Spell::Delayed` pushback.
+        // Damage taken while casting: damage-cancels
+        // interrupts, else delayed pushback.
         if !is_dot {
             self.delay_spell_at_damage(attacker, victim);
         }
@@ -1146,13 +1137,13 @@ impl Map {
             self.kill_unit(victim, Some(attacker));
             return;
         }
-        // Rage from damage received, only in the fork's
+        // Rage from damage received, only in the
         // non-lethal branch.
         if victim.is_player() && victim != attacker {
             self.reward_rage(victim, damage, false);
         }
-        // Slice 6: `AttackedBy` — creature victims take
-        // threat and engage (damage threat is 1:1 in the
+        // Attacked-by: creature victims take threat
+        // and engage (damage threat is 1:1 in the
         // no-modifier subset).
         if victim.is_creature() && attacker != victim && self.unit_is_alive(attacker) {
             let kind_basic = self
@@ -1169,10 +1160,9 @@ impl Map {
         }
     }
 
-    /// Death: state, cleanup, respawn scheduling
-    /// (`Kill`/`setDeathState(JUST_DIED)` subset).
+    /// Death: state, cleanup, respawn scheduling.
     /// Public: GM-kill and live death-flow probes
-    /// enter here, like the fork's `Unit::Kill`.
+    /// enter here.
     #[allow(clippy::too_many_lines)]
     pub fn kill_unit(&mut self, victim: ObjectGuid, killer: Option<ObjectGuid>) {
         let is_creature = victim.is_creature();
@@ -1190,10 +1180,9 @@ impl Map {
             u.set_health(0);
         }
         if is_creature {
-            // `Creature::SetDeathState(JUST_DIED)`
-            // arms the corpse decay timer and promotes
-            // to `CORPSE` in the same call (flying
-            // `CORPSE_FALLING` unmodeled); without
+            // Death-state set arms the corpse decay timer
+            // and promotes to `CORPSE` in the same call
+            // (flying falling-state unmodeled); without
             // this the corpse fails the alive-viewer
             // grid rule on the next visibility scan
             // and despawns instantly, unlootable.
@@ -1207,13 +1196,11 @@ impl Map {
             }
         }
         if victim.is_player() {
-            // `RewardHonorOnDeath` (`Unit::Kill`
-            // player-victim arm).
+            // Reward honor on death (player-victim arm).
             self.reward_honor_on_death(victim);
             if self.bg.is_none() {
-                // `Player::KillPlayer` (fork converts
-                // `JUST_DIED` → `CORPSE` one update
-                // later): repop timer, durability,
+                // Player kill (just-died → corpse one
+                // update later): repop timer, durability,
                 // reclaim-delay ladder.
                 self.kill_player(victim, killer);
             } else if let Some(u) = self.unit_base_mut(victim) {
@@ -1222,21 +1209,19 @@ impl Map {
                 u.death_state = DeathState::Dead;
             }
         }
-        // Kill XP (`Unit::Kill` rewards precede the
-        // AI death hooks in the fork as well).
+        // Kill XP (rewards precede the AI death hooks
+        // as well).
         if is_creature {
             self.reward_kill_xp(victim, killer);
-            // Kill reputation (`RewardReputation` runs
-            // between honor and XP in
-            // `RewardSinglePlayerAtKill`; grouped with XP
-            // here, after it).
+            // Kill reputation (runs between honor and XP
+            // in the single-player reward path; grouped
+            // with XP here, after it).
             self.reward_kill_reputation(victim, killer);
             self.quest_kill_credit(victim, killer);
-            // Corpse loot generation (fork `Kill`
-            // generates before `JustDied` hooks).
+            // Corpse loot generation (generated before
+            // just-died hooks).
             self.generate_creature_loot(victim, killer);
-            // `JUST_DIED` skinnable flag (fork
-            // `Creature.cpp:2143-2146`).
+            // Just-died skinnable flag.
             self.set_skinnable_on_kill(victim);
         }
         // EventAI death/kill hooks run while the AI
@@ -1245,8 +1230,7 @@ impl Map {
         if victim.is_player() {
             self.instance_on_player_death(victim);
         }
-        // BG kill scoring (`BattleGround::HandleKillPlayer` /
-        // `HandleKillUnit`, Tier 3 Slice 3; no-op off BG maps).
+        // BG kill scoring (no-op off BG maps).
         if self.bg.is_some() {
             if victim.is_player() {
                 self.bg_handle_kill_player(victim, killer);
@@ -1254,9 +1238,8 @@ impl Map {
                 self.bg_handle_kill_unit(victim, killer);
             }
         }
-        // `CreatureAI::KilledUnit` fires for any victim type
-        // (fork `Unit::Kill`); bodies gate on player victims
-        // themselves.
+        // Killed-unit hook fires for any victim type;
+        // bodies gate on player victims themselves.
         if let Some(k) = killer
             && k != victim
             && k.is_creature()
@@ -1266,8 +1249,7 @@ impl Map {
         if is_creature {
             self.instance_on_creature_death(victim);
             self.go_ai_summoned_creature_just_died(victim);
-            // Tier 4 B0-6: escort/follower `JustDied`
-            // quest-fail arm.
+            // Escort/follower just-died quest-fail arm.
             self.escort_on_just_died(victim);
             self.creature_script_just_died(victim, killer);
             self.creature_script_summoned_creature_just_died(victim);
@@ -1314,7 +1296,7 @@ impl Map {
             } else if self.summons.contains_key(&victim) {
                 // Temp summons never hit the DB respawn
                 // path: the corpse is removed by the
-                // summon lifecycle (Slice 7).
+                // summon lifecycle.
                 let state = self.summons.remove(&victim);
                 let corpse_delay = match state.as_ref().map(|st| st.kind) {
                     Some(5) => 0,
@@ -1341,14 +1323,13 @@ impl Map {
         });
     }
 
-    /// Corpse decay tick (`Creature::Update`
-    /// `CORPSE` arm subset): count the decay timer
-    /// down; on expiry `RemoveCorpse` — state
+    /// Corpse decay tick: count the decay timer
+    /// down; on expiry remove the corpse — state
     /// `DEAD` (invisible to the alive-viewer grid
     /// rule) and any unlooted loot is gone. The
-    /// fork's respawn-time removal arm is covered
-    /// by `update_respawns` re-materializing the
-    /// spawn. Dead-by-default corpses never decay.
+    /// respawn-time removal arm is covered by
+    /// `update_respawns` re-materializing the spawn.
+    /// Dead-by-default corpses never decay.
     pub(crate) fn update_corpse_decay(&mut self, diff_ms: u32) {
         let diff = i64::from(diff_ms);
         let mut expired = Vec::new();
@@ -1373,8 +1354,7 @@ impl Map {
         }
     }
 
-    /// Respawn due creatures (`Creature::Respawn`
-    /// re-materialization subset).
+    /// Respawn due creatures (re-materialization).
     pub(crate) fn update_respawns(&mut self) {
         let now = self.now_unix;
         let due: Vec<ObjectGuid> = self
@@ -1390,15 +1370,13 @@ impl Map {
             // creature map and re-initializes motion.
             self.spawn_creature(guid.counter(), &RespawnTimes::default());
             // Re-materialization replaces the corpse viewers
-            // may still track: evict it (fork `RemoveCorpse`
-            // destroy) so the respawn is not stuck in the
-            // tracked-but-stale state where per-tick values
-            // never reach it and scans no-op. Nearby viewers
-            // are flagged for rescan so the respawn creates
-            // promptly even when nobody moves (fork
-            // `Map::Update` revisits active cells every
-            // tick, while scans here otherwise run on
-            // movement).
+            // may still track: evict it so the respawn is not
+            // stuck in the tracked-but-stale state where
+            // per-tick values never reach it and scans no-op.
+            // Nearby viewers are flagged for rescan so the
+            // respawn creates promptly even when nobody moves
+            // (map updates revisit active cells every tick,
+            // while scans here otherwise run on movement).
             if let Some(pos) = self.unit_position(guid) {
                 let radius = self.config.visibility_distance
                     + self.config.grey_unit.max(self.config.grey_object);
@@ -1440,9 +1418,9 @@ impl Map {
 
     // ------------------------------------------------ hit/resist/crit math
 
-    /// `SpellCaster::GetSpellResistChance` (fraction;
-    /// no target-resistance penetration auras in the
-    /// slice). Build 5875 takes the >1.8.4 clamp.
+    /// Spell-resist chance (fraction; no
+    /// target-resistance penetration auras in the
+    /// subset).
     #[allow(clippy::cast_precision_loss)]
     fn spell_resist_chance(
         &self,
@@ -1484,10 +1462,10 @@ impl Map {
             + self.total_aura_modifier(guid, aura_type::MOD_RESISTANCE, Some(1 << school_id))
     }
 
-    /// `GetTotalAuraModifier(ByMiscMask)`: sum of
-    /// holder effect amounts for one aura type,
-    /// optionally filtered by misc-value bitmask
-    /// (school masks for the damage family).
+    /// Total aura modifier: sum of holder effect
+    /// amounts for one aura type, optionally filtered
+    /// by misc-value bitmask (school masks for the
+    /// damage family).
     pub(crate) fn total_aura_modifier(
         &self,
         guid: ObjectGuid,
@@ -1504,8 +1482,8 @@ impl Map {
             .sum()
     }
 
-    /// `GetTotalAuraMultiplier(ByMiscMask)`: product
-    /// of `(100 + amount) / 100`.
+    /// Total aura multiplier: product of
+    /// `(100 + amount) / 100`.
     #[allow(clippy::cast_precision_loss)]
     pub(crate) fn total_aura_multiplier(
         &self,
@@ -1523,8 +1501,8 @@ impl Map {
             .product()
     }
 
-    /// `MagicSpellHitChance` returned as a percent
-    /// (no spell mods / hit-chance auras in the slice).
+    /// Magic spell hit chance as a percent (no spell
+    /// mods / hit-chance auras in the subset).
     #[allow(clippy::cast_precision_loss)]
     pub(super) fn magic_hit_chance(
         &self,
@@ -1549,15 +1527,16 @@ impl Map {
         if spell_is_binary(spell) {
             hit *= 1.0 - self.spell_resist_chance(caster, victim, spell.school, false);
         }
-        // C++ returns int hundredths clamped [100, 9900].
+        // Returns int hundredths clamped [100, 9900].
         #[allow(clippy::cast_possible_truncation)]
         let hundredths = (hit * 100.0) as i32;
         hundredths.clamp(100, 9900) as f32 / 100.0
     }
 
-    /// `MeleeSpellMissChance` complement (weapon/defense
-    /// skills at their level maxima — no skill system in
-    /// the slice; dodge/parry/block not rolled, recorded).
+    /// Melee-spell miss-chance complement
+    /// (weapon/defense skills at their level maxima —
+    /// no skill system in the subset; dodge/parry/block
+    /// not rolled, recorded).
     #[allow(clippy::cast_precision_loss)]
     pub(super) fn melee_spell_hit_chance(
         &self,
@@ -1585,8 +1564,8 @@ impl Map {
         100.0 - miss.clamp(0.0, 60.0)
     }
 
-    /// `GetSpellCritFromIntellect` (creatures flat
-    /// 5%) with `SPELLMOD_CRITICAL_CHANCE` applied.
+    /// Spell crit from intellect (creatures flat 5%)
+    /// with the crit-chance mod applied.
     #[allow(clippy::cast_precision_loss)]
     pub(crate) fn spell_crit_percent(
         &mut self,
@@ -1594,8 +1573,7 @@ impl Map {
         spell: &SpellEntry,
         applied_mods: Option<&mut Vec<(u32, u8)>>,
     ) -> f32 {
-        // crit_data {base, rate0, rate1} per class
-        // (`Unit.cpp:2833`).
+        // crit data {base, rate0, rate1} per class.
         const CRIT_DATA: [[f32; 3]; 12] = [
             [0.0, 0.0, 10.0],
             [0.0, 0.0, 10.0],
@@ -1642,12 +1620,12 @@ impl Map {
 mod damage_log_tests {
     use super::Map;
 
-    /// Fork-exact `SMSG_SPELLNONMELEEDAMAGELOG`
-    /// body (`SpellCaster.cpp:807`): packed target,
-    /// packed caster, spell u32, damage u32, school
-    /// u8, absorb u32, resist i32, periodicLog u8,
-    /// unused u8, blocked u32, `HitInfo` u32, extend
-    /// u8. No overkill field; `HitInfo` is u32.
+    /// Non-melee damage log body (wire layout):
+    /// packed target, packed caster, spell u32, damage
+    /// u32, school u8, absorb u32, resist i32,
+    /// periodicLog u8, unused u8, blocked u32, hit info
+    /// u32, extend u8. No overkill field; hit info is
+    /// u32.
     #[test]
     fn non_melee_damage_body_matches_fork_layout() {
         let body = Map::non_melee_damage_body(&[0x01, 0x02], &[0x03], 133, 46, 2, 0, 0, true);

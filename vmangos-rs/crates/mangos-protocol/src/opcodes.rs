@@ -1,14 +1,11 @@
 //! Opcode registry types over the generated 1.12.1 table
-//! ([`crate::opcode_table`], from `Opcodes.cpp` via
-//! `vmangos-rs/scripts/opcode_table_gen.py`).
+//! [`crate::opcode_table`].
 
 use crate::opcode_table::OPCODE_TABLE;
 use crate::world::{PacketProcessing, SessionStatus};
 
-/// One `OpcodeHandler` registration (`Opcodes.h:150-166`),
-/// without the C++ member-function pointer: dispatch targets are
-/// resolved by `handler_name` until the session layer maps them
-/// to typed handlers.
+/// One opcode registration: dispatch targets are resolved by
+/// `handler_name` until the session layer maps them to typed handlers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OpcodeMeta {
     pub name: &'static str,
@@ -18,8 +15,8 @@ pub struct OpcodeMeta {
     pub registered: bool,
 }
 
-/// `emptyHandler` used for unregistered slots
-/// (`Opcodes.cpp:912-913`): unhandled class, droppable queue class.
+/// Default metadata for unregistered slots: unhandled class, droppable
+/// queue class.
 pub const EMPTY_OPCODE_META: OpcodeMeta = OpcodeMeta {
     name: "<none>",
     status: SessionStatus::Unhandled,
@@ -34,7 +31,7 @@ pub fn opcode_meta(opcode: u16) -> Option<&'static OpcodeMeta> {
     OPCODE_TABLE.get(usize::from(opcode))
 }
 
-/// `LookupOpcodeHandler`: `Some` only for registered slots.
+/// [`opcode_meta`] filtered to registered slots.
 #[must_use]
 pub fn lookup_opcode(opcode: u16) -> Option<&'static OpcodeMeta> {
     opcode_meta(opcode).filter(|meta| meta.registered)

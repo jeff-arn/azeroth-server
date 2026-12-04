@@ -1,8 +1,6 @@
-//! `PopulateSpellData` resolution: classifies a
-//! bot's spellbook into the `m_spells` union
-//! fields (by generated name-match chains), the
-//! direct/periodic heal sets, taunt list, and
-//! resurrection spell. The host supplies spell
+//! Spellbook resolution: classifies a bot's spellbook into the union
+//! fields (by generated name-match chains), the direct/periodic heal
+//! sets, taunt list, and resurrection spell. The host supplies spell
 //! metadata; this module is pure.
 
 use std::collections::{HashMap, HashSet};
@@ -15,26 +13,25 @@ use crate::class_spells_table::chain_for;
 pub struct KnownSpellInfo {
     pub id: u32,
     pub name: String,
-    /// `SpellEntry::GetRank` (0 = unranked).
+    /// Spell rank (0 = unranked).
     pub rank: u32,
     pub spell_level: u32,
     /// Sum of `SPELL_EFFECT_HEAL` base points, when
     /// the spell has such an effect.
     pub direct_heal_points: Option<i32>,
     /// Sum of periodic-heal aura base points, when
-    /// present (set-order key, as in C++).
+    /// present (set-order key).
     pub periodic_heal_points: Option<i32>,
     /// Periodic-heal total over duration
     /// (`duration/amplitude * base`), the efficiency
-    /// figure `SelectMostEfficientHealingSpell`
-    /// compares.
+    /// figure heal selection compares.
     pub periodic_heal_total: Option<i32>,
     /// Taunt-effect occurrences (`ATTACK_ME` +
-    /// `MOD_TAUNT` auras); C++ pushes once per
+    /// `MOD_TAUNT` auras); pushed once per
     /// matching effect.
     pub taunt_effects: u32,
     pub is_resurrect: bool,
-    /// Skipped like C++ (`SPELL_ATTR_PASSIVE` /
+    /// Skipped passives and hidden spells (`SPELL_ATTR_PASSIVE` /
     /// `DO_NOT_DISPLAY`).
     pub skip: bool,
 }
@@ -50,33 +47,29 @@ pub struct HealSpell {
     pub total_points: i32,
 }
 
-/// Resolved class spellbook (`m_spells` union +
-/// side lists).
+/// Resolved class spellbook (union fields + side lists).
 #[derive(Clone, Debug, Default)]
 pub struct ClassSpells {
     pub class_id: u8,
     fields: HashMap<&'static str, u32>,
     flags: HashSet<&'static str>,
     /// Descending by heal base points; equal-point
-    /// spells collapse (the C++ `std::set` compare
-    /// makes them equivalent keys — fork quirk,
-    /// preserved).
+    /// spells collapse into one entry.
     pub direct_heals: Vec<HealSpell>,
     pub periodic_heals: Vec<HealSpell>,
-    /// Insertion order, duplicates kept (C++
-    /// vector).
+    /// Insertion order, duplicates kept.
     pub taunts: Vec<u32>,
     pub resurrection: Option<u32>,
 }
 
 impl ClassSpells {
-    /// Union field by C++ name (`pShieldSlam`).
+    /// Union field by table key (e.g. `pShieldSlam`).
     #[must_use]
     pub fn get(&self, field: &str) -> Option<u32> {
         self.fields.get(field).copied()
     }
 
-    /// Poison-known style flags (`hasDeadlyPoison`).
+    /// Poison-known style flags (e.g. `hasDeadlyPoison`).
     #[must_use]
     pub fn flag(&self, name: &str) -> bool {
         self.flags.contains(name)
@@ -93,8 +86,7 @@ fn needle_matches(needle: &str, name: &str) -> bool {
     name.contains(needle)
 }
 
-/// Highest-rank rule (`IsHigherRankSpell`): ranked
-/// spells compare rank, unranked compare id.
+/// Highest-rank rule: ranked spells compare rank, unranked compare id.
 fn is_higher(new: &KnownSpellInfo, old: Option<(u32, u32)>) -> bool {
     let Some((old_id, old_rank)) = old else {
         return true;
@@ -114,12 +106,11 @@ fn insert_heal(list: &mut Vec<HealSpell>, spell: HealSpell) {
 }
 
 /// Runs the classifier. `pick` chooses an index
-/// `< len` for the fork's random post-fixups
-/// (`SelectRandomContainerElement`); `poison_lookup`
+/// `< len` for the random post-fixups; `poison_lookup`
 /// resolves the rogue poison temp-enchant by exact
-/// name at or below `level` (global spell scan in
-/// C++); `is_tank`/`is_melee_dps` mirror `m_role`
-/// checks in the fixups.
+/// name at or below `level` (global spell scan);
+/// `is_tank`/`is_melee_dps` carry the role checks
+/// into the fixups.
 pub fn resolve_class_spells(
     class_id: u8,
     level: u32,

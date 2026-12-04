@@ -1,6 +1,5 @@
-//! `ThreatManager` + `ThreatContainer` + the manager-side
-//! behaviour of `HostileReference`
-//! (`vmangos/src/game/Threat/ThreatManager.{h,cpp}`).
+//! One creature's threat table with online/offline containers,
+//! plus the manager-side behaviour of threat references.
 
 use std::cmp::Ordering;
 
@@ -23,9 +22,8 @@ impl Container {
         self.entries.iter().find(|e| e.target() == target)
     }
 
-    /// `ThreatContainer::update`: stable sort, descending threat
-    /// (`std::list::sort` with `lhs > rhs`). The dirty flag is
-    /// cleared even when no sort was needed.
+    /// Sort the container: stable sort, descending threat. The dirty
+    /// flag is cleared even when no sort was needed.
     fn update(&mut self) {
         if self.dirty && self.entries.len() > 1 {
             self.entries.sort_by(|a, b| {
@@ -38,7 +36,7 @@ impl Container {
     }
 }
 
-/// One creature's threat table (`ThreatManager`).
+/// One creature's threat table.
 #[derive(Clone, Debug)]
 pub struct ThreatManager {
     owner: ObjectGuid,
@@ -101,7 +99,7 @@ impl ThreatManager {
         self.online.entries.is_empty()
     }
 
-    /// `ThreatContainer::isDirty` on the online container.
+    /// Whether the online container is dirty.
     #[must_use]
     pub const fn is_dirty(&self) -> bool {
         self.online.dirty
@@ -112,29 +110,27 @@ impl ThreatManager {
         self.online.dirty = dirty;
     }
 
-    /// `ThreatContainer::getMostHated`: front of the online list
-    /// **without** sorting first, as in C++.
+    /// Front of the online list **without** sorting first.
     #[must_use]
     pub fn most_hated(&self) -> Option<&HostileRef> {
         self.online.entries.first()
     }
 
-    /// `ThreatContainer::getReferenceByTarget` (online list).
+    /// Reference lookup by target in the online list.
     #[must_use]
     pub fn reference_by_target(&self, victim: ObjectGuid) -> Option<&HostileRef> {
         self.online.get(victim)
     }
 
-    /// Reference lookup across both containers (the C++ reference
-    /// object is container-agnostic); online list first.
+    /// Reference lookup across both containers (container-agnostic);
+    /// online list first.
     #[must_use]
     pub fn find_reference(&self, victim: ObjectGuid) -> Option<&HostileRef> {
         self.online.get(victim).or_else(|| self.offline.get(victim))
     }
 
-    /// `clearReferences()`: both containers emptied, current
-    /// victim cleared (the dirty flag is left untouched, as in
-    /// C++).
+    /// Empty both containers and clear the current victim (the dirty
+    /// flag is left untouched).
     pub fn clear_references(&mut self) {
         self.online.entries.clear();
         self.offline.entries.clear();
@@ -165,9 +161,8 @@ impl ThreatManager {
         None
     }
 
-    /// `HostileReference::addThreat(pMod)` with its event effects
-    /// (`processThreatEvent` `THREAT_CHANGE` dirty rule, offline
-    /// refresh, pet-owner registration).
+    /// Reference threat update with its event effects: dirty rule on
+    /// change, offline refresh, pet-owner registration.
     fn entry_add_threat(&mut self, host: &dyn ThreatHost, target: ObjectGuid, delta: f32) {
         let Some(entry) = self.locate_mut(target) else {
             return;
@@ -182,7 +177,7 @@ impl ThreatManager {
         }
 
         if delta != 0.0 {
-            // UEV_THREAT_REF_THREAT_CHANGE
+            // threat-change event
             let is_current = self.current_victim == Some(target);
             if (is_current && delta < 0.0) || (!is_current && delta > 0.0) {
                 self.online.dirty = true;
@@ -197,9 +192,8 @@ impl ThreatManager {
         }
     }
 
-    /// `HostileReference::setOnlineOfflineState` with its
-    /// `ONLINE_STATUS` event effects (container move, current
-    /// victim clearing, dirty rules).
+    /// Online/offline state change with its event effects:
+    /// container move, current victim clearing, dirty rules.
     pub fn set_online_offline_state_of(&mut self, target: ObjectGuid, online: bool) {
         let Some(entry) = self.locate_mut(target) else {
             return;
@@ -237,17 +231,15 @@ impl ThreatManager {
         }
     }
 
-    /// `HostileReference::setAccessibleState` (its status event is
-    /// a no-op for the manager in C++).
+    /// Accessibility-state change (a no-op for the manager).
     pub fn set_accessible_state_of(&mut self, target: ObjectGuid, accessible: bool) {
         if let Some(entry) = self.locate_mut(target) {
             entry.accessible = accessible;
         }
     }
 
-    /// `HostileReference::updateOnlineStatus`: accessibility is
-    /// always recomputed to false in this build; online state
-    /// comes from the host.
+    /// Online-status refresh: accessibility is always recomputed to
+    /// false; online state comes from the host.
     pub fn update_online_status_of(&mut self, host: &dyn ThreatHost, target: ObjectGuid) {
         if self.find_reference(target).is_none() {
             return;
@@ -257,14 +249,12 @@ impl ThreatManager {
         self.set_online_offline_state_of(target, online);
     }
 
-    /// `HostileReference::sourceObjectDestroyLink` — the hated
-    /// unit object was destroyed.
+    /// The hated unit object was destroyed.
     pub fn on_target_destroyed(&mut self, target: ObjectGuid) {
         self.set_online_offline_state_of(target, false);
     }
 
-    /// `HostileReference::removeReference` + deletion: the
-    /// `REMOVE_FROM_LIST` event effects, then removal.
+    /// Reference removal with its event effects, then removal.
     pub fn remove_reference(&mut self, target: ObjectGuid) {
         let Some(was_online) = self.find_reference(target).map(HostileRef::online) else {
             return;
@@ -283,8 +273,8 @@ impl ThreatManager {
         }
     }
 
-    /// `ThreatContainer::addThreat` on the chosen container:
-    /// returns whether a reference was found there.
+    /// Threat update on the chosen container: returns whether a
+    /// reference was found there.
     fn container_add_threat(
         &mut self,
         host: &dyn ThreatHost,
@@ -303,8 +293,8 @@ impl ThreatManager {
         found
     }
 
-    /// `addThreatDirectly(pVictim, threat, noNew)`: raw value,
-    /// no calc; creates the reference unless `no_new`.
+    /// Raw threat value, no calc; creates the reference unless
+    /// `no_new`.
     pub fn add_threat_directly(
         &mut self,
         host: &dyn ThreatHost,
@@ -336,7 +326,7 @@ impl ThreatManager {
         }
     }
 
-    /// `addThreat(pVictim, threat, crit, schoolMask, threatSpell, isAssistThreat)`.
+    /// Add threat with entry gates and spell/crit calculation.
     #[allow(clippy::too_many_arguments)]
     pub fn add_threat(
         &mut self,
@@ -367,14 +357,14 @@ impl ThreatManager {
         );
     }
 
-    /// The 2-argument `addThreat(pVictim, threat)` overload.
+    /// Simple threat add (no crit, spell, or assist handling;
+    /// physical school).
     pub fn add_threat_simple(&mut self, host: &dyn ThreatHost, victim: ObjectGuid, threat: f32) {
         self.add_threat(host, victim, threat, false, SCHOOL_MASK_NONE, None, false);
     }
 
-    /// `HostileReference::addThreatPercent`: the delta is
-    /// `-threat` for exactly −100 (avoids rounding), else
-    /// `threat * percent / 100`.
+    /// Percent-delta helper: the delta is `-threat` for exactly
+    /// −100 (avoids rounding), else `threat * percent / 100`.
     fn percent_delta(threat: f32, percent: i32) -> f32 {
         if percent == -100 {
             -threat
@@ -386,9 +376,7 @@ impl ThreatManager {
         }
     }
 
-    /// `HostileReference::addThreatPercent` on a reference in
-    /// either container (the `HostileRefManager::addThreatPercent`
-    /// fan-out path).
+    /// Threat-percent update on a reference in either container.
     pub fn add_threat_percent_to(
         &mut self,
         host: &dyn ThreatHost,
@@ -402,7 +390,7 @@ impl ThreatManager {
         self.entry_add_threat(host, target, delta);
     }
 
-    /// `modifyThreatPercent` (online container only): below −100
+    /// Threat-percent update (online container only): below −100
     /// removes and deletes the reference.
     pub fn modify_threat_percent(
         &mut self,
@@ -420,7 +408,7 @@ impl ThreatManager {
         }
     }
 
-    /// `HostileReference::setThreat`.
+    /// Set threat to the given level.
     pub fn set_threat_of(&mut self, host: &dyn ThreatHost, target: ObjectGuid, threat: f32) {
         let Some(current) = self.find_reference(target).map(HostileRef::threat) else {
             return;
@@ -428,8 +416,8 @@ impl ThreatManager {
         self.entry_add_threat(host, target, threat - current);
     }
 
-    /// `HostileReference::setTempThreat`: move threat to the
-    /// given level, remembering the modification.
+    /// Move threat to the given level, remembering the
+    /// modification.
     pub fn set_temp_threat_of(&mut self, host: &dyn ThreatHost, target: ObjectGuid, threat: f32) {
         let Some(entry) = self.locate_mut(target) else {
             return;
@@ -441,8 +429,7 @@ impl ThreatManager {
         }
     }
 
-    /// `HostileReference::setTempThreatModifier`: apply a raw
-    /// temporary modification.
+    /// Apply a raw temporary modification.
     pub fn set_temp_modifier_of(
         &mut self,
         host: &dyn ThreatHost,
@@ -456,7 +443,7 @@ impl ThreatManager {
         self.entry_add_threat(host, target, modifier);
     }
 
-    /// `HostileReference::resetTempThreat`.
+    /// Remove the temporary modification.
     pub fn reset_temp_threat_of(&mut self, host: &dyn ThreatHost, target: ObjectGuid) {
         let Some(modifier) = self.find_reference(target).map(HostileRef::temp_modifier) else {
             return;
@@ -469,7 +456,7 @@ impl ThreatManager {
         }
     }
 
-    /// `tauntApply`: raise the taunter's (online) threat to the
+    /// Taunt apply: raise the taunter's (online) threat to the
     /// current victim's level via temp threat, if unused.
     pub fn taunt_apply(&mut self, host: &dyn ThreatHost, taunter: ObjectGuid) {
         let Some(r) = self.online.get(taunter) else {
@@ -485,26 +472,26 @@ impl ThreatManager {
         }
     }
 
-    /// `tauntFadeOut` (online list only, as in C++).
+    /// Taunt fade-out (online list only).
     pub fn taunt_fade_out(&mut self, host: &dyn ThreatHost, taunter: ObjectGuid) {
         if self.online.get(taunter).is_some() {
             self.reset_temp_threat_of(host, taunter);
         }
     }
 
-    /// `ThreatContainer::update` on the online list.
+    /// Sort the online list.
     pub fn update(&mut self) {
         self.online.update();
     }
 
-    /// `ThreatContainer::selectNextVictim`, including the
-    /// two-attempt low-priority fallback and the 110%/130% rules.
-    /// Does not sort (call [`ThreatManager::update`] first, as
-    /// `getHostileTarget` does).
+    /// Select the next victim, including the two-attempt
+    /// low-priority fallback and the 110%/130% rules. Does not sort
+    /// (call [`ThreatManager::update`] first, as
+    /// `get_hostile_target` does).
     #[must_use]
     pub fn select_next_victim(&self, host: &dyn ThreatHost) -> Option<ObjectGuid> {
-        // The C++ current-victim pointer always denotes a live
-        // online reference; resolve its threat once.
+        // The current victim always denotes a live online
+        // reference; resolve its threat once.
         let mut current: Option<(ObjectGuid, f32)> = self
             .current_victim
             .and_then(|g| self.online.get(g).map(|r| (g, r.threat())));

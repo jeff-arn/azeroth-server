@@ -1,23 +1,22 @@
-//! Group/party/raid service (Slice B.3): `Group` from
-//! `Group.cpp`/`Group.h` as a pure state machine, with
-//! the `GroupHandler.cpp` packet shapes. Operations take
+//! Group/party/raid service: `Group` as a pure state machine,
+//! with the group packet shapes. Operations take
 //! an online-status view and return [`GroupFx`] — packets
 //! addressed by member guid low, `groups`/`group_member`
 //! writes for the DB store, and the guid lows whose
 //! `PLAYER_FLAGS_GROUP_LEADER` bit must be refreshed —
 //! the world actor owns sessions, indexes, and entities.
 //!
-//! Deviations from the fork: battleground/original-group
+//! Deviations: battleground/original-group
 //! duality does not exist (no battlegrounds yet), so the
-//! `isBGGroup()` arms collapse to the normal-group path;
+//! battleground-group arms collapse to the normal-group path;
 //! LFG/meeting-stone, group loot rolls, instance binds
 //! (`group_instance`, homebind-on-leave, reset-on-join),
-//! the offline-leader promotion timer, `BroadcastGroupUpdate`
-//! value forcing (Rust visibility rebuilds each tick),
-//! and the guild-bot invite/convert hooks (Slice E) are
-//! not ported. Loot method/threshold/looter are stored
-//! and broadcast exactly as C++ (loot itself is Phase 4
-//! creature-loot scope, rolls land with it).
+//! the offline-leader promotion timer, group-update
+//! value forcing (visibility rebuilds each tick),
+//! and the guild-bot invite/convert hooks are
+//! not handled. Loot method/threshold/looter are stored
+//! and broadcast as-is (loot itself is creature-loot
+//! scope, rolls land with it).
 
 use mangos_db::group::{LoadedMember, StoredGroup};
 use mangos_guid::{HighGuid, ObjectGuid};
@@ -25,22 +24,22 @@ use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::world::WorldPacket;
 
-/// `MAX_GROUP_SIZE` (`Group.h:50`).
+/// `MAX_GROUP_SIZE`: max group size.
 pub const MAX_GROUP_SIZE: usize = 5;
-/// `MAX_RAID_SIZE` (`Group.h:51`).
+/// `MAX_RAID_SIZE`: max raid size.
 pub const MAX_RAID_SIZE: usize = 40;
-/// `MAX_RAID_SUBGROUPS` (`Group.h:52`).
+/// `MAX_RAID_SUBGROUPS`: max raid subgroups.
 pub const MAX_RAID_SUBGROUPS: u8 = 8;
-/// `TARGET_ICON_COUNT` (`Group.h:65`).
+/// `TARGET_ICON_COUNT`: target icon count.
 pub const TARGET_ICON_COUNT: usize = 8;
 
-/// `PartyOperation` (`WorldSession.h:65-69`).
+/// Party operation codes.
 pub mod party_op {
     pub const INVITE: u32 = 0;
     pub const LEAVE: u32 = 2;
 }
 
-/// `PartyResult` (`WorldSession.h:71-83`).
+/// Party result codes.
 pub mod party_result {
     pub const OK: u32 = 0;
     pub const BAD_PLAYER_NAME_S: u32 = 1;
@@ -53,7 +52,7 @@ pub mod party_result {
     pub const IGNORING_YOU_S: u32 = 8;
 }
 
-/// `LootMethod` (`Group.h:67-74`).
+/// Loot method codes.
 pub mod loot_method {
     pub const FREE_FOR_ALL: u8 = 0;
     pub const ROUND_ROBIN: u8 = 1;
@@ -62,16 +61,14 @@ pub mod loot_method {
     pub const NEED_BEFORE_GREED: u8 = 4;
 }
 
-/// `RemoveMethod` (`Group.h:76-80`). The uninvite handler
-/// path (`Player::RemoveFromGroup`) always passes
-/// `GROUP_LEAVE`; `GROUP_KICK` only adds the
-/// `SMSG_GROUP_UNINVITE` notice.
+/// Remove method: the uninvite handler path always passes leave; kick
+/// only adds the group-uninvite notice.
 pub mod remove_method {
     pub const LEAVE: u8 = 0;
     pub const KICK: u8 = 1;
 }
 
-/// `GroupMemberStatus` bits (`Group.h:95-105`).
+/// Member-status bits.
 pub mod member_status {
     pub const OFFLINE: u8 = 0x00;
     pub const ONLINE: u8 = 0x01;
@@ -83,8 +80,7 @@ pub mod member_status {
     pub const DND: u8 = 0x80;
 }
 
-/// `GroupType` (`Group.h:109-113`) as written in
-/// `SMSG_GROUP_LIST`.
+/// Group type as written in the group-list packet.
 pub const GROUP_TYPE_NORMAL: u8 = 0;
 pub const GROUP_TYPE_RAID: u8 = 1;
 
@@ -92,8 +88,8 @@ pub const GROUP_TYPE_RAID: u8 = 1;
 /// threshold.
 const LOOT_THRESHOLD_DEFAULT: u8 = 2;
 
-/// A `groups`/`group_member` write for the DB store,
-/// mirroring one C++ `PExecute` statement.
+/// A single-statement `groups`/`group_member` write
+/// for the DB store.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GroupWrite {
     /// `Group::Create` store (id clear + `REPLACE`).
@@ -119,13 +115,13 @@ pub enum GroupWrite {
     SetAssistant { member_low: u32, assistant: bool },
 }
 
-/// Side effects of one group operation, in C++ emit
+/// Side effects of one group operation, in emit
 /// order within each list.
 #[derive(Clone, Debug, Default)]
 pub struct GroupFx {
     /// Packets by recipient guid low (actor drops the
-    /// ones with no live session, as `BroadcastPacket`
-    /// only walks online references).
+    /// ones with no live session; the broadcast only
+    /// walks online references).
     pub sends: Vec<(u32, WorldPacket)>,
     /// DB writes in statement order.
     pub writes: Vec<GroupWrite>,
@@ -154,10 +150,9 @@ pub fn player_guid(guid_low: u32) -> ObjectGuid {
     ObjectGuid::new(HighGuid::PLAYER, guid_low)
 }
 
-/// The group state machine (`Group`). A group exists
-/// first as an uncreated invite shell (`db_id == 0`,
-/// leader + invitees, no members) exactly like the C++
-/// pre-`Create` object.
+/// The group state machine. A group exists first as an
+/// uncreated invite shell (`db_id == 0`: leader + invitees,
+/// no members), before the create step.
 #[derive(Clone, Debug)]
 pub struct Group {
     db_id: u32,
@@ -368,8 +363,7 @@ impl Group {
         self.invitees.contains(&guid_low)
     }
 
-    /// Members in one subgroup (derived counter; C++
-    /// keeps `m_subGroupsCounts`).
+    /// Members in one subgroup (derived counter).
     fn subgroup_count(&self, subgroup: u8) -> usize {
         self.members
             .iter()
@@ -383,9 +377,8 @@ impl Group {
         self.is_raid && self.subgroup_count(subgroup) < MAX_GROUP_SIZE
     }
 
-    /// `AddInvite`: the actor has already proven the
-    /// player has no group and no other invite (the C++
-    /// checks live on `Player`); the guard here keeps the
+    /// Add-invite: the actor has already proven the player has
+    /// no group and no other invite; the guard here keeps the
     /// invitee/member sets disjoint.
     pub fn add_invite(&mut self, guid_low: u32) -> bool {
         if self.is_invited(guid_low) || self.is_member(guid_low) {
@@ -395,7 +388,7 @@ impl Group {
         true
     }
 
-    /// `RemoveInvite`; returns the member count like C++.
+    /// Remove-invite; returns the member count.
     pub fn remove_invite(&mut self, guid_low: u32) -> usize {
         self.invitees.retain(|low| *low != guid_low);
         self.members.len()
@@ -411,8 +404,7 @@ impl Group {
     /// actor-assigned group id: stores the row, then
     /// `AddMember(leader)` (which emits the first
     /// `SendUpdate`). Returns `None` when the leader add
-    /// fails, matching the C++ `false` return (cannot
-    /// happen for an empty shell).
+    /// fails (cannot happen for an empty shell).
     pub fn create(&mut self, db_id: u32, view: &StatusView<'_>) -> Option<GroupFx> {
         self.db_id = db_id;
         self.is_raid = false;
@@ -477,11 +469,10 @@ impl Group {
         Some(fx)
     }
 
-    /// `RemoveMember(guid, method)`. Returns the effects,
-    /// the member count after the removal (C++ return),
-    /// and whether the group disbanded (slots cleared,
-    /// actor must destroy it — `Player::RemoveFromGroup`
-    /// deletes on `<= 1`).
+    /// `RemoveMember(guid, method)`. Returns the effects, the
+    /// member count after the removal, and whether the group
+    /// disbanded (slots cleared, actor must destroy it — the
+    /// group deletes on `<= 1`).
     pub fn remove_member(
         &mut self,
         guid_low: u32,
@@ -562,7 +553,7 @@ impl Group {
         fx
     }
 
-    /// `_setLeader` (instance-bind shuffling is Phase 6).
+    /// Set-leader (instance-bind shuffling is not handled yet).
     fn set_leader(&mut self, guid_low: u32, name: &str) -> GroupFx {
         let mut fx = GroupFx::default();
         if self.db_id != 0 {
@@ -624,7 +615,7 @@ impl Group {
     /// `SetLootMethod` + `SetLooterGuid` +
     /// `SetLootThreshold` + `SendUpdate` (handler-side
     /// validation lives in the actor). Loot settings are
-    /// not persisted by C++ outside `Create`.
+    /// not persisted outside `Create`.
     pub fn set_loot(
         &mut self,
         method: u8,
@@ -727,7 +718,7 @@ impl Group {
 
     /// `SetTargetIcon`: clears the same target from other
     /// icons first (each clear broadcasts its own delta,
-    /// exactly like the recursive C++ calls), then sets
+    /// like the recursive calls), then sets
     /// and broadcasts the delta.
     pub fn set_target_icon(&mut self, icon: usize, target_raw: u64) -> GroupFx {
         if icon >= TARGET_ICON_COUNT {
@@ -773,9 +764,8 @@ impl Group {
         packet
     }
 
-    /// `SendUpdate`: one `SMSG_GROUP_LIST` per online
-    /// member, plus the marked-targets resend for
-    /// non-raid groups.
+    /// Sends one group-list packet per online member, plus the
+    /// marked-targets resend for non-raid groups.
     pub fn send_update(&self, view: &StatusView<'_>) -> GroupFx {
         let marked = if !self.is_raid && self.target_icons.iter().any(|raw| *raw != 0) {
             Some(self.target_icon_list_packet())
@@ -796,8 +786,8 @@ impl Group {
         fx
     }
 
-    /// One recipient's `SMSG_GROUP_LIST` (the recipient
-    /// is excluded from the member rows).
+    /// One recipient's group-list packet (the recipient is excluded from
+    /// the member rows).
     fn group_list_packet(&self, recipient: &MemberSlot, view: &StatusView<'_>) -> WorldPacket {
         let mut writer = PacketWriter::new();
         writer.write_u8(if self.is_raid {
@@ -872,7 +862,7 @@ pub fn party_result_packet(operation: u32, member: &str, result: u32) -> WorldPa
     packet
 }
 
-/// `SMSG_GROUP_INVITE` (inviter name).
+/// Group-invite packet (inviter name).
 #[must_use]
 pub fn group_invite_packet(inviter_name: &str) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -882,7 +872,7 @@ pub fn group_invite_packet(inviter_name: &str) -> WorldPacket {
     packet
 }
 
-/// `SMSG_GROUP_DECLINE` (decliner name).
+/// Group-decline packet (decliner name).
 #[must_use]
 pub fn group_decline_packet(name: &str) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -892,7 +882,7 @@ pub fn group_decline_packet(name: &str) -> WorldPacket {
     packet
 }
 
-/// `SMSG_GROUP_SET_LEADER` (new leader name).
+/// Group set-leader packet (new leader name).
 #[must_use]
 pub fn group_set_leader_packet(name: &str) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -902,8 +892,8 @@ pub fn group_set_leader_packet(name: &str) -> WorldPacket {
     packet
 }
 
-/// The empty `SMSG_GROUP_LIST` (three zero u64s) sent
-/// to a player who just left or whose group disbanded.
+/// The empty group-list packet (three zero u64s) sent to a player who
+/// just left or whose group disbanded.
 #[must_use]
 pub fn empty_group_list_packet() -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -915,13 +905,13 @@ pub fn empty_group_list_packet() -> WorldPacket {
     packet
 }
 
-/// `SMSG_GROUP_DESTROYED` (empty body).
+/// Group-destroyed packet (empty body).
 #[must_use]
 pub fn group_destroyed_packet() -> WorldPacket {
     WorldPacket::new(opcode_id::SMSG_GROUP_DESTROYED)
 }
 
-/// `SMSG_GROUP_UNINVITE` (empty body; kick notice).
+/// Group-uninvite packet (empty body; kick notice).
 #[must_use]
 pub fn group_uninvite_packet() -> WorldPacket {
     WorldPacket::new(opcode_id::SMSG_GROUP_UNINVITE)

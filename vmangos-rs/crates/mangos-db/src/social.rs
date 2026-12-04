@@ -1,10 +1,7 @@
-//! Character social writes (`PlayerSocial::AddToSocialList` /
-//! `RemoveFromSocialList`, `SocialMgr.cpp:50-107`) and the
-//! player-cache name lookup the friend/ignore handlers use
-//! (`ObjectMgr::GetPlayerDataByName`). The C++ statements are
-//! the immediate `CharacterDatabase.PExecute` calls; the Rust
-//! caller chooses insert-vs-update from its in-memory social
-//! list exactly as `PlayerSocial` does (the table primary key
+//! Character social writes (add/remove social flags) and the
+//! player-cache name lookup the friend/ignore handlers use.
+//! Statements run immediately; the caller chooses insert-vs-update
+//! from its in-memory social list (the table primary key
 //! is `(guid, friend, flags)`, so a blind upsert would create
 //! a second row instead of merging flags).
 
@@ -13,17 +10,16 @@ use mysql::prelude::Queryable;
 use crate::DbError;
 use crate::row::Fields;
 
-/// The `PlayerCacheData` fields the friend/ignore handlers
-/// consume: guid low and race (for the two-side check).
+/// The cached player fields the friend/ignore handlers consume:
+/// guid low and race (for the two-side check).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NamedPlayerData {
     pub guid_low: u32,
     pub race: u8,
 }
 
-/// `ObjectMgr::GetPlayerDataByName` over the characters
-/// table (the C++ cache is this table loaded at boot; the
-/// name arriving here is already `normalizePlayerName`-shaped).
+/// Player data by name over the characters table (the name
+/// arriving here is already normalized).
 ///
 /// # Errors
 ///
@@ -46,8 +42,7 @@ pub fn load_player_data_by_name(
 }
 
 /// `INSERT INTO character_social (guid, friend, flags)`.
-/// Caller guarantees no row exists for the pair (C++
-/// `AddToSocialList` else-arm).
+/// Caller guarantees no row exists for the pair (insert arm).
 ///
 /// # Errors
 ///
@@ -67,7 +62,7 @@ pub fn insert_social(
 }
 
 /// `UPDATE character_social SET flags = (flags | ?)` for an
-/// existing pair (`AddToSocialList` if-arm).
+/// existing pair (flag-add arm).
 ///
 /// # Errors
 ///
@@ -88,7 +83,7 @@ pub fn add_social_flag(
 }
 
 /// `UPDATE character_social SET flags = (flags & ~?)` when
-/// other flags remain (`RemoveFromSocialList` else-arm).
+/// other flags remain (flag-clear arm).
 ///
 /// # Errors
 ///
@@ -109,7 +104,7 @@ pub fn clear_social_flag(
 }
 
 /// `DELETE FROM character_social` when the last flag is
-/// removed (`RemoveFromSocialList` if-arm).
+/// removed.
 ///
 /// # Errors
 ///

@@ -1,6 +1,6 @@
-//! The stamp must have the C++ shape: a 20-char short hash (or the
-//! `unknown` fallback), a `%ci` date, and the `hash / date / platform`
-//! composition from `SystemConfig.h:90`.
+//! The stamp shape: a 20-char short hash (or the `unknown`
+//! fallback), a `%ci` date, and the `hash / date / platform`
+//! composition.
 
 use mangos_build_info::{REVISION_DATE, REVISION_HASH, full_version, platform};
 

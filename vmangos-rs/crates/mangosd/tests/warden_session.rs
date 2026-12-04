@@ -1,14 +1,12 @@
-//! Warden session-check regression (JEF-54 slice 4).
+//! Warden session-check regression.
 //!
-//! Fork-exact pins for the session check/response state machine
-//! (`Warden.cpp:472-623`), the creation gate (`Anticheat.cpp`),
-//! the module-set triplet format (`WardenModule.cpp`,
-//! `WardenModuleMgr.cpp`), the `Warden.*` config defaults
-//! (`World.cpp:1215-1223`), and the default-inert gate: with
-//! fork defaults no session is ever created, so enforcement
-//! needs an explicit deploy decision. Fixture modules are
-//! synthetic bytes built here; the session-key fixture is an
-//! obviously-fake counter sequence, never a credential.
+//! Pins for the session check/response state machine, the
+//! creation gate, the module-set triplet format, the `Warden.*`
+//! config defaults, and the default-inert gate: with defaults
+//! no session is ever created, so enforcement needs an explicit
+//! deploy decision. Fixture modules are synthetic bytes built
+//! here; the session-key fixture is an obviously-fake counter
+//! sequence, never a credential.
 
 use std::fs;
 use std::path::PathBuf;
@@ -110,7 +108,7 @@ fn win_cfg() -> WardenConfig {
 
 #[test]
 fn wire_opcodes_match_fork_table() {
-    // `Opcodes.cpp:815-816`: the seam this slice feeds.
+    // Wire opcodes for the seam this test feeds.
     assert_eq!(opcode_id::SMSG_WARDEN_DATA, 742);
     assert_eq!(opcode_id::CMSG_WARDEN_DATA, 743);
     assert_eq!(client_op::MODULE_MISSING, 0);
@@ -127,8 +125,8 @@ fn wire_opcodes_match_fork_table() {
 
 #[test]
 fn gate_defaults_off_inert() {
-    // `World.cpp:1215-1223` fork defaults: both OS gates off, so
-    // no session is ever created (default-inert).
+    // Defaults: both OS gates off, so no session is ever
+    // created (default-inert).
     let config = default_cfg();
     assert!(!config.win_enabled);
     assert!(!config.osx_enabled);
@@ -178,7 +176,7 @@ fn gate_reads_all_keys() {
     assert_eq!(config.default_penalty, WardenPenalty::Ban);
     assert_eq!(config.ban_duration_secs, 60);
     assert_eq!(config.module_dir, "deployments/warden");
-    // `setConfigMinMax(LOG..=BAN)`: out-of-range clamps.
+    // Out-of-range penalties clamp to the log..=ban ends.
     let clamped = WardenConfig::from_config(&cfg("Warden.DefaultPenalty = 9\n"));
     assert_eq!(clamped.default_penalty, WardenPenalty::Ban);
     let clamped_low = WardenConfig::from_config(&cfg("Warden.DefaultPenalty = -3\n"));
@@ -303,7 +301,7 @@ fn module_set_rejects_bad_triplets_fork_exact() {
         WardenModuleData::parse(&binary, &key, &fixture_cr([1; 9], 1, 0, 0)),
         Err(mangosd::warden::ModuleLoadError::MissingPageScanCheck)
     );
-    // A bad triplet on disk is skipped fork-format; good ones load.
+    // A bad triplet on disk is skipped; good ones load.
     let dir = TempModules::new(
         "bad-triplets",
         &[
@@ -397,9 +395,8 @@ fn no_session_drop_log_is_fork_verbatim() {
 
 #[test]
 fn unknown_module_paths_kick_fork_exact() {
-    // Enabled but no modules on disk: the fork still creates the
-    // session (`GetWindowsModule` returns null) and every module
-    // step kicks.
+    // Enabled but no modules on disk: the session is still
+    // created (no Windows module) and every module step kicks.
     let config = win_cfg();
     let empty = mangosd::warden::ModuleSet::default();
     let mut session = create_session(
@@ -423,13 +420,13 @@ fn unknown_module_paths_kick_fork_exact() {
     let ok = session.handle_packet(0, &[client_op::MODULE_OK], 0, &config);
     assert_eq!(kicks(&ok), vec!["Loaded module without server request."]);
     // ... yet plain check results still initialize maiev sessions
-    // (`Warden.cpp:565-567`) instead of kicking.
+    // instead of kicking.
     let checks = session.handle_packet(0, &[client_op::CHEAT_CHECKS_RESULT], 0, &config);
     assert!(kicks(&checks).is_empty());
     assert!(sends(&checks).is_empty());
     assert!(session.is_initialized());
     assert!(checks.contains(&WardenEvent::Ready));
-    // PPC Mac takes no module either (`WardenMac` constructor).
+    // PPC Mac takes no module either.
     let osx = WardenConfig::from_config(&cfg("Warden.OSXEnabled = 1\n"));
     let ppc = create_session(
         9,
@@ -473,7 +470,7 @@ fn module_use_then_cache_transfer_is_fork_framed() {
     assert_eq!(&chunks[0][1..3], &300u16.to_le_bytes());
     assert_eq!(&chunks[0][3..], vec![0xABu8; 300].as_slice());
     // A second MISSING while the transfer is pending kicks and
-    // clears the flag (`Warden.cpp:502-508`).
+    // clears the flag.
     let failed = session.handle_packet(1000, &[client_op::MODULE_MISSING], 0, &config);
     assert_eq!(kicks(&failed), vec!["Failed to load module.  Kicking."]);
 }
@@ -649,7 +646,7 @@ fn cheat_result_checksum_arm_is_windows_only() {
         kicks(&session.handle_packet(10_000, &long, 0, &config)),
         vec!["wrong checksum length"]
     );
-    // Truncated header: short-read kick, fork `ByteBufferException`.
+    // Truncated header: short-read kick.
     assert_eq!(
         kicks(&session.handle_packet(10_000, &[client_op::CHEAT_CHECKS_RESULT, 0, 0], 0, &config)),
         vec![BYTE_BUFFER_KICK]
@@ -714,8 +711,8 @@ fn housekeeping_opcodes_and_timeouts() {
 
 #[test]
 fn pre_18_build_skips_post_challenge_init() {
-    // `Warden.cpp:593`: at or below 1.7.1 the client never ticks
-    // the module, so success initializes nothing further.
+    // At or below 1.7.1 the client never ticks the module,
+    // so success initializes nothing further.
     let dir = win_mac_dir("pre18");
     let config = win_cfg();
     let mut session = win_session(&dir, 4449);
@@ -789,7 +786,7 @@ fn rc4_is_standard_and_inverts() {
     let mut back = data.clone();
     mangosd::warden::Rc4::new(b"Key").apply(&mut back);
     assert_eq!(back, b"Plaintext");
-    // Fork sessions start from the derived input key.
+    // Sessions start from the derived input key.
     let dir = win_mac_dir("rc4keys");
     let session = win_session(&dir, 5875);
     let (input, _) = session.crypto_keys();

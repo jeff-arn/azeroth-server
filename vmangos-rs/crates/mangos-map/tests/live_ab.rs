@@ -1,9 +1,8 @@
-//! Tier 3 Slice 3 step 4 (Arathi Basin) live
-//! evidence on the dev bench: match setup, node
+//! Arathi Basin live evidence on the dev bench: match setup, node
 //! timers, resource ticks, node graveyards, score
 //! counters and win flow through the production
-//! `bg_ab.rs`. Expected values from fork
-//! `BattleGroundAB.cpp` constants (marker
+//! `bg_ab.rs`. Expected values from
+//! constants (marker
 //! `LIVE-AB-PASS`).
 
 use std::collections::HashMap;

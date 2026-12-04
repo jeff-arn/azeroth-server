@@ -1,33 +1,21 @@
-//! Creature corpse loot runtime (fork `Loot`,
-//! `Creature::GenerateLootForBody`, `Player::SendLoot`,
-//! `LootHandler` creature arms, `Group` loot rolls;
-//! Tier 4 B0-10).
+//! Creature corpse loot runtime: generation at kill, per-player
+//! quest/FFA/conditional fills, group roll handling, and the
+//! loot-window wire encoding.
 //!
-//! State: [`Map::loots`] by creature guid,
-//! [`Map::loot_taps`] for the recipient tap
-//! (`Creature::SetLootRecipient` on first player-side
-//! damage), [`Map::player_loot_guid`] for the open loot
-//! window (`Player::m_lootGuid`). Generation runs at
-//! `kill_unit` after XP (fork `Unit::Kill` order);
-//! per-player quest/FFA/conditional fills are eager
-//! for allowed looters (`FillPlayerDependentLoot`)
-//! and lazy for later viewers (`FillNotNormalLootFor`
-//! from `SendLoot` is GO-only in the fork, so creature
-//! fills only happen through the eager path plus the
-//! take/view guards below).
+//! State: [`loots`] by creature guid, [`loot_taps`] for the
+//! recipient tap set on first player-side damage, and
+//! [`player_loot_guid`] for each player's open loot window.
+//! Generation runs at `kill_unit` after XP; per-player quest/FFA/
+//! conditional fills are eager for allowed looters and lazy for later
+//! viewers through the take/view guards below.
 //!
-//! Recorded UNMODELED at this layer: AI `FillLoot`
-//! overrides, `CAN_WIELD_LOOT` spawn pre-generation,
-//! actor-side round-robin looter rotation
-//! (`Group::UpdateLooterGuid` / `SendLooter` /
-//! `SMSG_PARTYKILLLOG` — group-rule chests fill for
-//! the whole group instead; the creature RR player
-//! here is the kill-time tap recipient),
-//! `BindToInstanceOrRaid`, chest lock skill-up
-//! (`m_SkillupSet`), disenchant-on-roll,
-//! damage-origin loot gating (shared gap with XP,
-//! `xp.rs`), `lootForCreator`, BG-group
-//! tap/allowed arms, random property ids (global
+//! Recorded UNMODELED at this layer: AI loot-fill overrides,
+//! spawn pre-generation for wielded loot, actor-side round-robin
+//! looter rotation (group-rule chests fill for the whole group instead;
+//! the creature round-robin player here is the kill-time tap recipient),
+//! instance/raid binding, chest lock skill-up, disenchant-on-roll,
+//! damage-origin loot gating (shared gap with xp.rs), loot-for-creator,
+//! battleground-group tap/allowed arms, random property ids (global
 //! grant-path gap).
 
 use std::collections::{HashMap, HashSet};
@@ -53,80 +41,80 @@ use crate::map::Map;
 pub const LOOT_CORPSE: u8 = 1;
 /// `LOOT_PICKPOCKETING`: the wire byte pickpocket
 /// windows (and remapped skinning windows) send
-/// (`Player.cpp:8054-8056`; `LootMgr.h:50-56`).
+///.
 pub const LOOT_PICKPOCKETING: u8 = 2;
-/// `LOOT_SKINNING` (`LootMgr.h:56`): the internal
+/// `LOOT_SKINNING`: the internal
 /// loot type `EffectOpenLock` passes for GO chests
 /// (remapped to [`LOOT_PICKPOCKETING`] on the wire,
-/// `Player.cpp:8051-8056`).
+/// ).
 pub const LOOT_SKINNING: u8 = 6;
-/// `LOOT_INSIGNIA` (`LootMgr.h:62`): the internal
+/// `LOOT_INSIGNIA`: the internal
 /// loot type `EffectSkinPlayerCorpse` passes for bones
-/// (remapped to [`LOOT_CORPSE`] on the wire, fork
-/// `Player.cpp:8051-8068`).
+/// (remapped to [`LOOT_CORPSE`] on the wire, 
+/// ).
 pub const LOOT_INSIGNIA: u8 = 22;
-/// `LOOT_FISHING` (`LootMgr.h:58`): the wire byte for
-/// bobber windows, and — via the fork remap at
-/// `Player.cpp:8063-8068` — for fishing-hole and
+/// `LOOT_FISHING`: the wire byte for
+/// bobber windows, and — via the remap at
+/// — for fishing-hole and
 /// junk-fail windows too.
 pub const LOOT_FISHING: u8 = 3;
-/// `LOOT_FISHINGHOLE` (`LootMgr.h:59`): the internal
+/// `LOOT_FISHINGHOLE`: the internal
 /// kind the hole Use arm passes (wired as
 /// [`LOOT_FISHING`]).
 pub const LOOT_FISHINGHOLE: u8 = 20;
-/// `LOOT_FISHING_FAIL` (`LootMgr.h:60`): the internal
+/// `LOOT_FISHING_FAIL`: the internal
 /// kind for the junk catch (entry 0 of the fishing
 /// store, wired as [`LOOT_FISHING`]).
 pub const LOOT_FISHING_FAIL: u8 = 21;
-/// `SKILL_MINING` (`SharedDefines.h:998`): vein
+/// `SKILL_MINING`: vein
 /// depletion rolls scale on it.
 const SKILL_MINING: u32 = 186;
-/// Chest open/close anims (`GameObjectDefines.h:180`).
+/// Chest open/close anims.
 const GO_STATE_ACTIVE: u32 = 0;
 const GO_STATE_READY: u32 = 1;
 /// Vein fallback `ReqValue` when the chest lock row
-/// is missing (`LootHandler.cpp:485-487`).
+/// is missing.
 const VEIN_REQ_FALLBACK: i32 = 175;
-/// Partial-loot chest cooldown (`LootHandler.cpp:518`:
+/// Partial-loot chest cooldown (:
 /// `SetCooldownTime(now + 5 * MINUTE)`).
 const CHEST_PARTIAL_LOOT_COOLDOWN_SECS: u64 = 5 * 60;
 /// `MAX_NR_LOOT_ITEMS`.
 const MAX_NR_LOOT_ITEMS: usize = 16;
-/// `INTERACTION_DISTANCE` (`ObjectDefines.h:24`):
-/// the bones money-take band (fork
-/// `LootHandler.cpp:264-272`).
+/// `INTERACTION_DISTANCE`:
+/// the bones money-take band (
+/// ).
 const CORPSE_MONEY_DISTANCE: f32 = 5.0;
 /// `AURA_INTERRUPT_LOOTING_CANCELS`.
 const AURA_INTERRUPT_LOOTING_CANCELS: u32 = 0x0000_0800;
 /// `UNIT_FLAG_LOOTING`.
 const UNIT_FLAG_LOOTING: u32 = 0x0000_0400;
-/// `UNIT_FLAG_SKINNABLE` (`UnitDefines.h:567`).
+/// `UNIT_FLAG_SKINNABLE`.
 const UNIT_FLAG_SKINNABLE: u32 = 0x0400_0000;
-/// `CREATURE_TYPE_CRITTER` (`CreatureDefines.h:50`).
+/// `CREATURE_TYPE_CRITTER`.
 const CREATURE_TYPE_CRITTER: u32 = 8;
-/// `SKILL_SKINNING` (`SharedDefines.h:1041`).
+/// `SKILL_SKINNING`.
 const SKILL_SKINNING: u32 = 393;
-/// `SKILL_FISHING` (`SharedDefines.h:1037`): the
-/// bobber Use roll and `UpdateFishingSkill` scale on it.
+/// `SKILL_FISHING`: the
+/// bobber Use roll and the fishing skill update scale on it.
 pub(crate) const SKILL_FISHING: u32 = 356;
 /// `SkillChance` grey/green/yellow/orange defaults
-/// (`World.cpp:686-689`: 0/25/75/100).
+///.
 const SKILL_CHANCE_GREY: i32 = 0;
 const SKILL_CHANCE_GREEN: i32 = 25;
 const SKILL_CHANCE_YELLOW: i32 = 75;
 const SKILL_CHANCE_ORANGE: i32 = 100;
 /// `SkillChance.SkinningSteps` default
-/// (`World.cpp:692`: 75).
+///.
 const SKINNING_CHANCE_STEPS: u32 = 75;
-/// `SkillGain.Gathering` default (`World.cpp:696`: 1).
+/// `SkillGain.Gathering` default.
 const SKILL_GAIN_GATHERING: u32 = 1;
-/// `Creature::skinningForOthersTimer` duration
-/// (`Creature.cpp:3209`: 5000 ms).
+/// `skinning_for_others deadline` duration
+///.
 const SKINNING_FOR_OTHERS_MS: u64 = 5000;
 
-/// `SkillGainChance` (fork `Player.cpp:5320-5329`):
+/// `SkillGainChance`:
 /// grey/green/yellow thresholds pick the x10 table
-/// value, else orange. Pure fork math, unit-tested.
+/// value, else orange. Pure math, unit-tested.
 fn skill_gain_chance(skill: i32, gray: i32, green: i32, yellow: i32) -> i32 {
     if skill >= gray {
         SKILL_CHANCE_GREY * 10
@@ -139,16 +127,16 @@ fn skill_gain_chance(skill: i32, gray: i32, green: i32, yellow: i32) -> i32 {
     }
 }
 
-/// Orange-attempt fail predicate (fork `Spell.cpp:6091`:
+/// Orange-attempt fail predicate (:
 /// `(ReqValue < 0 ? 0 : ReqValue) > irand(...)`).
-/// Pure fork math, unit-tested.
+/// Pure math, unit-tested.
 fn skinning_try_again_fails(req: i32, roll: i32) -> bool {
     req.max(0) > roll
 }
 /// `ITEM_EXTRA_IGNORE_QUEST_STATUS`.
 const ITEM_EXTRA_IGNORE_QUEST_STATUS: u32 = 0x02;
 
-/// `LootError` bytes (fork `SharedDefines.h`).
+/// `LootError` bytes.
 pub mod loot_error {
     pub const DIDNT_KILL: u8 = 0;
     pub const TOO_FAR: u8 = 4;
@@ -168,12 +156,12 @@ const ITEM_DYNFLAG_UNLOCKED: u32 = 0x0000_0004;
 /// window).
 const ITEM_DYNFLAG_WRAPPED: u32 = 0x0000_0008;
 
-/// `ItemLootUpdateState` (`ItemDefines.h:187-195`).
-/// Absent from [`Map::item_loots`] is
+/// `ItemLootUpdateState`.
+/// Absent from [`item_loots`] is
 /// `ITEM_LOOT_NONE`; destruction drops the entry
 /// (the save shape falls back to the persisted
-/// `generated_loot` word, which is exactly the fork
-/// `DeleteAllFromDB` gate input).
+/// `generated_loot` word, which is exactly the 
+/// persistence delete gate input).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemLootUpdateState {
     Unchanged,
@@ -201,7 +189,7 @@ pub(crate) enum LootPermission {
     None,
 }
 
-/// Creature-loot window kinds (`SendLoot` callers).
+/// Creature-loot window kinds (the loot window send callers).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CreatureLootKind {
     Corpse,
@@ -210,7 +198,7 @@ pub(crate) enum CreatureLootKind {
 }
 
 /// Which template store a creature-window fill
-/// draws items from (fork `FillLoot` store arm).
+/// draws items from (the loot fill store arm).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LootFillStore {
     Creature,
@@ -220,7 +208,7 @@ enum LootFillStore {
 
 /// One generated slot (`LootItem` runtime state).
 #[derive(Clone, Copy, Debug)]
-#[allow(clippy::struct_excessive_bools)] // fork flag record
+#[allow(clippy::struct_excessive_bools)] // flag record
 pub struct LootSlotItem {
     pub itemid: u32,
     pub count: u8,
@@ -260,7 +248,7 @@ pub struct LootQuestMark {
 
 /// One in-flight group loot roll (`Roll` subset;
 /// map-local, see `start_loot_rolls`). Votes keyed
-/// by guid low in fork `std::map` order.
+/// by guid low in `std::map` order.
 #[derive(Clone, Debug)]
 pub struct LootRoll {
     pub item_slot: u8,
@@ -276,7 +264,7 @@ pub struct LootRoll {
 }
 
 /// Corpse loot state (`Loot`).
-#[allow(clippy::struct_excessive_bools)] // fork `Loot` flag cluster
+#[allow(clippy::struct_excessive_bools)] // `Loot` flag cluster
 #[derive(Clone, Debug, Default)]
 pub struct LootState {
     pub personal: bool,
@@ -284,7 +272,7 @@ pub struct LootState {
     pub quest_items: Vec<LootSlotItem>,
     pub gold: u32,
     pub unlooted_count: u32,
-    /// Fork `Team` numeric (469/67/0).
+    /// `Team` numeric (469/67/0).
     pub team: u32,
     pub round_robin_player: u64,
     pub players_looting: HashSet<ObjectGuid>,
@@ -294,7 +282,7 @@ pub struct LootState {
     /// `lootForBody`: group roll pass has run.
     pub body_processed: bool,
     /// `lootForSkin`: skinning generation has run
-    /// (fork `Creature::lootForSkin`); the entry then
+    /// ( `loot_for_skin`); the entry then
     /// holds skin loot, never body loot.
     pub loot_for_skin: bool,
     pub rolls: Vec<LootRoll>,
@@ -304,22 +292,22 @@ pub struct LootState {
 }
 
 impl LootState {
-    /// `Loot::isLooted`.
+    /// `is_looted`.
     #[must_use]
     pub fn is_looted(&self) -> bool {
         self.gold == 0 && self.unlooted_count == 0
     }
 
-    /// `Loot::IsAllowedLooter(guid, false)`.
+    /// `IsAllowedLooter`(guid, false)`.
     #[must_use]
     pub fn is_allowed_looter(&self, guid: ObjectGuid) -> bool {
         self.allowed_looters.contains(&guid)
     }
 
-    /// `Loot::clear` (fork `LootMgr.h:287`): full
+    /// `clear`: full
     /// content wipe that keeps the entry alive. The
     /// bones release arm uses it so the emptied window
-    /// re-opens empty (the entry is the fork
+    /// re-opens empty (the entry is the 
     /// `lootForBody` marker: `loot->clear()` never
     /// drops the `Loot` itself).
     pub fn clear(&mut self) {
@@ -338,8 +326,8 @@ impl LootState {
         self.has_ffa_quest_items = false;
     }
 
-    /// `Loot::leaveOnlyQuestItems` (fork
-    /// `LootMgr.h:320` = `clear(false)`): stale-viewer
+    /// `leave_only_quest_items` (
+    /// = `clear(false)`): stale-viewer
     /// pickpocket refills keep quest items and their
     /// per-player marks; plain items, gold, FFA and
     /// conditional marks, viewers, RR and the FFA flag
@@ -357,7 +345,7 @@ impl LootState {
         self.has_ffa_quest_items = false;
     }
 
-    /// Fork `Loot::empty`: no plain or quest items
+    /// `empty`: no plain or quest items
     /// left and no gold (note: unlike `is_looted`,
     /// per-player marks don't count).
     #[must_use]
@@ -365,14 +353,14 @@ impl LootState {
         self.items.is_empty() && self.quest_items.is_empty() && self.gold == 0
     }
 
-    /// `Loot::hasOverThresholdItem`.
+    /// `hasOverThresholdItem`.
     fn has_over_threshold_item(&self) -> bool {
         self.items
             .iter()
             .any(|i| !i.is_looted && !i.is_underthreshold && !i.freeforall)
     }
 
-    /// `Loot::hasItemFor`: any unlooted quest/FFA/
+    /// `hasItemFor`: any unlooted quest/FFA/
     /// conditional mark for the player.
     fn has_item_for(&self, player: ObjectGuid) -> bool {
         let low = player.counter();
@@ -387,7 +375,7 @@ impl LootState {
 
 /// Tap record (`m_lootRecipientGuid` +
 /// `m_lootGroupRecipientId`). `recipient` may be a
-/// pet guid (fork stores the pet when the tapper is
+/// pet guid ( stores the pet when the tapper is
 /// the owner's own pet).
 #[derive(Clone, Copy, Debug)]
 pub struct LootTap {
@@ -412,8 +400,8 @@ impl Map {
             .filter(|g| g.is_player())
     }
 
-    /// `Creature::SetLootRecipient` from the damage
-    /// path (`Unit::DealDamage`): first tap wins,
+    /// `SetLootRecipient` from the damage
+    /// path (`DealDamage`): first tap wins,
     /// except a pet tap is replaced when its owner (or
     /// a member of the tap group) lands a hit. Pet
     /// victims are never tapped.
@@ -471,7 +459,7 @@ impl Map {
         self.loot_taps.remove(&creature);
         self.skinning_for_others.remove(&creature);
         self.pickpocketed.remove(&creature);
-        // Fork `Creature.cpp:2193` (`JUST_ALIVED`)
+        // (`JUST_ALIVED`)
         // clears the flag on the same path the corpse
         // state drops here.
         if let Some(u) = self.unit_base_mut(creature) {
@@ -494,7 +482,7 @@ impl Map {
     }
 
     /// Set/clear the stored lootable dynflag bit
-    /// (fork sets it at death when the template has a
+    /// ( sets it at death when the template has a
     /// loot id or gold; release clears it).
     fn set_dynflag_lootable(&mut self, creature: ObjectGuid, on: bool) {
         use mangos_protocol::update_field_table::offsets;
@@ -509,8 +497,8 @@ impl Map {
         }
     }
 
-    /// Per-viewer dynamic flags for a creature (fork
-    /// `Object.cpp` `UNIT_DYNAMIC_FLAGS` arm: tapped
+    /// Per-viewer dynamic flags for a creature (
+    /// `UNIT_DYNAMIC_FLAGS` arm: tapped
     /// bits from the tap, lootable cleared when the
     /// viewer may not loot).
     pub(crate) fn creature_dynamic_flags(
@@ -539,7 +527,7 @@ impl Map {
         flags
     }
 
-    /// `Creature::IsTappedBy`.
+    /// `IsTappedBy`.
     fn is_tapped_by(&self, player: ObjectGuid, tap: &LootTap) -> bool {
         if player == tap.recipient {
             return true;
@@ -547,7 +535,7 @@ impl Map {
         if !tap.recipient.is_empty() && self.pet_owner(tap.recipient) == Some(player) {
             return true;
         }
-        // BG-group arm UNMODELED (no BG group mirror).
+        // BG-group arm UNMODELED (no BG group match).
         match tap.group_id {
             None => false,
             Some(g) => self
@@ -557,7 +545,7 @@ impl Map {
         }
     }
 
-    /// `Creature::GetLootRecipient` resolved to a
+    /// `GetLootRecipient` resolved to a
     /// player on this map (original recipient, else
     /// any tap-group member present).
     fn loot_recipient_player(&self, creature: ObjectGuid) -> Option<ObjectGuid> {
@@ -581,9 +569,9 @@ impl Map {
             .map(|(guid, _)| *guid)
     }
 
-    /// `Player::IsAllowedToLoot(creature)` (dynflag
-    /// gate). The AI `CanBeLooted()` arm is UNMODELED
-    /// (no script-hook surface for it yet).
+    /// Whether this player may loot the creature (dynflag gate). The
+    /// script-hook loot-permission arm is UNMODELED (no script-hook
+    /// surface for it yet).
     pub(crate) fn is_allowed_to_loot(&self, player: ObjectGuid, creature: ObjectGuid) -> bool {
         if self.unit_is_alive(creature) {
             return false;
@@ -607,7 +595,7 @@ impl Map {
         let Some(group_id) = entry.player.group_id else {
             // Solo: only the original recipient (a pet
             // tap counts for its owner in `IsTappedBy`
-            // but fork compares the player pointer here;
+            // but compares the player pointer here;
             // pet taps never generate loot, so the arm
             // is unreachable in practice).
             return player == tap.recipient;
@@ -630,9 +618,9 @@ impl Map {
         }
     }
 
-    /// `Player::HasQuestForItem`: an incomplete quest
+    /// `HasQuestForItem`: an incomplete quest
     /// requires the item and the held count is below
-    /// the required count. (Fork also rejects
+    /// the required count. ( also rejects
     /// timer-failed quests; the runtime rows carry no
     /// failed flag distinct from status here.)
     pub(crate) fn has_quest_for_item(&self, player: ObjectGuid, item_id: u32) -> bool {
@@ -658,7 +646,7 @@ impl Map {
         false
     }
 
-    /// `LootItem::AllowedForPlayer`.
+    /// `AllowedForPlayer`.
     fn loot_allowed_for_player(
         &self,
         item: &LootSlotItem,
@@ -695,8 +683,8 @@ impl Map {
         true
     }
 
-    /// `SendLoot` permission ladder (creature arm of
-    /// `Player::SendLoot`).
+    /// the loot window send permission ladder (creature arm of
+    /// the loot window send).
     pub(crate) fn loot_permission(
         &self,
         player: ObjectGuid,
@@ -738,7 +726,7 @@ impl Map {
 
     /// `GetMaxLootDistance` gate: center 3D distance
     /// strictly below the no-leeway combat reach
-    /// (`IsWithinDistInMap(..., SizeFactor::None)`).
+    /// (`IsWithinDistInMap(..., None)`).
     fn within_loot_range(&self, player: ObjectGuid, creature: ObjectGuid) -> bool {
         let (Some(pa), Some(pb)) = (self.unit_position(player), self.unit_position(creature))
         else {
@@ -751,7 +739,7 @@ impl Map {
         dx * dx + dy * dy + dz * dz < reach * reach
     }
 
-    /// `WorldObject::IsWithinLootXPDist` between two
+    /// `IsWithinLootXPDist` between two
     /// players (money split band): raid maps always,
     /// else 2D distance strictly below
     /// `GROUP_XP_DISTANCE`.
@@ -769,12 +757,9 @@ impl Map {
         dx * dx + dy * dy < self.config.max_group_xp_distance * self.config.max_group_xp_distance
     }
 
-    /// Kill-time body looter (`Unit::Kill` `pPlayerTap`
-    /// resolution): the online original recipient,
-    /// else the killer's affecting player; a pet-guid
-    /// tap resolves to nobody (fork sets
-    /// `pPlayerTap = nullptr`). Synthesizes the tap
-    /// for killer-only kills.
+    /// Kill-time body looter resolution: the online original recipient,
+    /// else the killer's affecting player; a pet-guid tap resolves to
+    /// nobody. Synthesizes the tap for killer-only kills.
     fn resolve_body_looter(
         &mut self,
         victim: ObjectGuid,
@@ -801,12 +786,10 @@ impl Map {
         Some(looter)
     }
 
-    /// Kill-time loot generation (`Unit::Kill` loot
-    /// block + `Creature::GenerateLootForBody`).
-    /// Pets never generate; the lootable dynflag bit
-    /// is set from the template alone (fork `Kill`
-    /// order), generation itself needs an online
-    /// player tap (or killer) and an enabled map.
+    /// Kill-time loot generation at the kill shout. Pets never generate;
+    /// the lootable dynflag bit is set from the template alone (kill
+    /// order); generation itself needs an online player tap (or killer)
+    /// and an enabled map.
     pub(crate) fn generate_creature_loot(
         &mut self,
         victim: ObjectGuid,
@@ -815,7 +798,7 @@ impl Map {
         if self.is_pet(victim) {
             return;
         }
-        // Fork `GenerateLootForBody` clears
+        // `GenerateLootForBody` clears
         // `lootForPickPocketed` before refilling the
         // body: a killed mark wipes any pickpocket
         // window.
@@ -836,10 +819,10 @@ impl Map {
         if self.stores.loot.disabled_maps.contains(&self.map_id) {
             return;
         }
-        // Temp summons: fork generation runs through
+        // Temp summons: generation runs through
         // the same path, but summons carry no tap
         // (their own tap rules) — the killer fallback
-        // below would still fire; the observable fork
+        // below would still fire; the observable 
         // outcome for summoned creatures with a loot
         // template is a generated corpse loot, so no
         // special-casing here.
@@ -860,14 +843,14 @@ impl Map {
         }
     }
 
-    /// Shared creature-window fill (`Loot::FillLoot` +
-    /// `FillPlayerDependentLoot` shape): group-aware
+    /// Shared creature-window fill (the loot fill +
+    /// `loot_fill_dependent` shape): group-aware
     /// allowed set around `looter` at reward distance,
     /// items from the body store (with money), the
-    /// pickpocketing store (fork adds its extra money
-    /// separately, `Player.cpp:7917-7919`) or the
-    /// skinning store (fork adds no money on the skin
-    /// arm, `Player.cpp:7904-7939` vs `:7985-8001`).
+    /// pickpocketing store ( adds its extra money
+    /// separately, ) or the
+    /// skinning store ( adds no money on the skin
+    /// arm, vs ).
     fn generate_window_state(
         &mut self,
         victim: ObjectGuid,
@@ -956,12 +939,12 @@ impl Map {
         state
     }
 
-    /// Skinning generation (fork `Player.cpp:7985-8001`):
+    /// Skinning generation:
     /// fresh fill from the skinning store over the shared
-    /// creature slot (fork `loot->clear()` + `FillLoot(
+    /// creature slot (`loot->clear` + `FillLoot(
     /// skinning_loot_id, LootTemplates_Skinning, this,
     /// false)`), no money. Rolls survive the transition
-    /// (fork `clear()` never owned them); the body flag
+    /// ( `clear` never owned them); the body flag
     /// is already set by the window prelude.
     fn fill_skinning_loot(&mut self, caster: ObjectGuid, victim: ObjectGuid) {
         let entry = self.creatures.get(&victim).map_or(0, |c| c.info.entry);
@@ -991,14 +974,14 @@ impl Map {
         }
     }
 
-    /// Pickpocket first fill (fork `Player.cpp:7909-7921`):
+    /// Pickpocket first fill:
     /// fresh fill from the pickpocketing store over the
-    /// shared creature slot (fork `loot->clear()` +
+    /// shared creature slot ( `loot->clear` +
     /// `FillLoot(pickpocket_loot_id,
     /// LootTemplates_Pickpocketing, this, false)`, skipped
     /// when the template id is 0) plus the extra money
     /// `10 * (urand(0, victimLvl / 2) + urand(0,
-    /// casterLvl / 2)) * Rate.Drop.Money` (fork
+    /// casterLvl / 2)) * Rate.Drop.Money` (
     /// `:7917-7919`). Rolls survive like skinning.
     fn fill_pickpocket_loot(&mut self, caster: ObjectGuid, victim: ObjectGuid) {
         let entry = self.creatures.get(&victim).map_or(0, |c| c.info.entry);
@@ -1043,12 +1026,12 @@ impl Map {
         }
     }
 
-    /// Pickpocket stale-viewer refill (fork
-    /// `Player.cpp:7923-7933`): the window is empty or
+    /// Pickpocket stale-viewer refill (
+    /// ): the window is empty or
     /// the viewer is not the original looter, so the
     /// slot is cleared, refilled, and stripped to quest
     /// items only (`leaveOnlyQuestItems`). No extra
-    /// money on this arm (fork adds it on first fill
+    /// money on this arm ( adds it on first fill
     /// only).
     fn refill_pickpocket_quest_only(&mut self, caster: ObjectGuid, victim: ObjectGuid) {
         let entry = self.creatures.get(&victim).map_or(0, |c| c.info.entry);
@@ -1075,10 +1058,10 @@ impl Map {
         self.loots.insert(victim, state);
     }
 
-    /// `Creature::SetDeathState(JUST_DIED)` skinnable
-    /// gate (fork `Creature.cpp:2143-2146`): the flag is
+    /// `SetDeathState`(JUST_DIED)` skinnable
+    /// gate: the flag is
     /// set only for non-pets whose template has skinning
-    /// loot with rows and whose kill was tapped (fork
+    /// loot with rows and whose kill was tapped (
     /// `HasLootRecipient`).
     pub(crate) fn set_skinnable_on_kill(&mut self, victim: ObjectGuid) {
         if self.is_pet(victim) {
@@ -1104,9 +1087,9 @@ impl Map {
         }
     }
 
-    /// `Creature::IsSkinnableBy` (fork `Creature.h:312`):
+    /// `IsSkinnableBy`:
     /// anyone once the head-start deadline passes, else
-    /// only the tapper (fork `!skinningForOthersTimer
+    /// only the tapper ( `!skinningForOthersTimer
     /// || IsTappedBy`).
     fn is_skinnable_by(&self, player: ObjectGuid, creature: ObjectGuid) -> bool {
         if self
@@ -1122,7 +1105,7 @@ impl Map {
         self.is_tapped_by(player, tap)
     }
 
-    /// `GetConfigMaxSkillValue` (fork `World.h:753-758`):
+    /// `GetConfigMaxSkillValue`:
     /// the skill ceiling for the server's max player
     /// level, gating the orange-attempt roll.
     fn max_skill_value(&self) -> u32 {
@@ -1134,11 +1117,11 @@ impl Map {
         }
     }
 
-    /// Pickpocket cast gate (fork `Spell.cpp:6188-6198`):
+    /// Pickpocket cast gate:
     /// the target must be a creature with no player
     /// owner, else `BAD_TARGETS`; without a pickpocket
     /// template id and without a humanoid-or-undead
-    /// type mask, `TARGET_NO_POCKETS`. Returns the fork
+    /// type mask, `TARGET_NO_POCKETS`. Returns the 
     /// fail byte, or `None` when the cast may proceed
     /// (alive/range/hostile gates stay in the generic
     /// unit arm).
@@ -1149,7 +1132,7 @@ impl Map {
     ) -> Option<u8> {
         use mangos_spells::defines::cast_result;
         use mangos_world_data::creature_template::{CREATURE_TYPE_HUMANOID, CREATURE_TYPE_UNDEAD};
-        // Fork `:6191`: creature target with a
+        // creature target with a
         // non-player owner only.
         let Some(creature) = self.creatures.get(&victim) else {
             return Some(cast_result::FAILED_BAD_TARGETS);
@@ -1157,9 +1140,9 @@ impl Map {
         if self.pet_owner(victim).is_some_and(ObjectGuid::is_player) {
             return Some(cast_result::FAILED_BAD_TARGETS);
         }
-        // Fork `:6194`: pockets need a template id or
-        // the humanoid/undead type mask (fork
-        // `CreatureDefines.h:56`).
+        // pockets need a template id or
+        // the humanoid/undead type mask (
+        // ).
         let entry = creature.info.entry;
         let template = self.stores.creature_templates.get(entry);
         let pickpocket_id = template.map_or(0, |t| t.pickpocket_loot_id);
@@ -1171,14 +1154,14 @@ impl Map {
             return Some(cast_result::FAILED_TARGET_NO_POCKETS);
         }
         // The caster-player gate lives with the effect
-        // arm (fork `EffectPickPocket` silent return);
+        // arm ( `EffectPickPocket` silent return);
         // the cast check keys on the victim only.
         None
     }
 
-    /// Skinning cast gate (fork `Spell.cpp:6069-6094`),
+    /// Skinning cast gate,
     /// checked before the alive gate: corpses are dead
-    /// by definition. Returns the fork fail byte, or
+    /// by definition. Returns the fail byte, or
     /// `None` when the cast may proceed.
     pub(crate) fn skinning_cast_error(
         &mut self,
@@ -1187,7 +1170,7 @@ impl Map {
         triggered: bool,
     ) -> Option<u8> {
         use mangos_spells::defines::cast_result;
-        // Player caster, unit target (fork `:6071`).
+        // Player caster, unit target.
         if !caster.is_player()
             || !self.players.contains_key(&caster)
             || !victim.is_creature()
@@ -1195,7 +1178,7 @@ impl Map {
         {
             return Some(cast_result::FAILED_BAD_TARGETS);
         }
-        // `UNIT_FLAG_SKINNABLE` (fork `:6074`).
+        // `UNIT_FLAG_SKINNABLE`.
         if self.unit_value_u32(
             victim,
             mangos_protocol::update_field_table::offsets::UNIT_FIELD_FLAGS,
@@ -1204,7 +1187,7 @@ impl Map {
         {
             return Some(cast_result::FAILED_TARGET_UNSKINNABLE);
         }
-        // `IsSkinnableBy` (fork `:6077`).
+        // `IsSkinnableBy`.
         if !self.is_skinnable_by(caster, victim) {
             return Some(cast_result::FAILED_TARGET_NOT_LOOTED);
         }
@@ -1213,7 +1196,7 @@ impl Map {
             .get(&caster)
             .map_or(0, |e| Self::skill_value(&e.player, SKILL_SKINNING));
         let level = self.unit_level(victim);
-        // Fork `:6083` wraps `int32` math: levels below
+        // wraps `int32` math: levels below
         // 10 go negative and pass this gate.
         #[allow(clippy::cast_possible_wrap)]
         let req = if skill < 100 {
@@ -1226,7 +1209,7 @@ impl Map {
             return Some(cast_result::FAILED_LOW_CASTLEVEL);
         }
         // Non-critters need a fully-looted, unskinned
-        // body (fork `:6087`).
+        // body.
         let creature_type = self
             .creatures
             .get(&victim)
@@ -1236,7 +1219,7 @@ impl Map {
         if creature_type != CREATURE_TYPE_CRITTER && (skinned || !looted) {
             return Some(cast_result::FAILED_TARGET_NOT_LOOTED);
         }
-        // Orange-attempt fail roll (fork `:6091`):
+        // Orange-attempt fail roll:
         // non-triggered casts below the skill ceiling
         // fail when the clamped req beats
         // `irand(skill-25, skill+37)`.
@@ -1251,8 +1234,8 @@ impl Map {
         None
     }
 
-    /// `Spell::EffectPickPocket` (fork
-    /// `SpellEffects.cpp:2580-2590`): the caster must be
+    /// `EffectPickPocket` (
+    /// ): the caster must be
     /// a player and the victim an alive hostile
     /// creature, else silent return; then the
     /// pickpocket window opens.
@@ -1272,8 +1255,8 @@ impl Map {
         self.open_creature_loot_window(caster, victim, CreatureLootKind::Pickpocket);
     }
 
-    /// `Spell::EffectSkinning` (fork
-    /// `SpellEffects.cpp:5265-5284`): opens the skinning
+    /// `EffectSkinning` (
+    /// ): opens the skinning
     /// window, clears `UNIT_FLAG_SKINNABLE`, then rolls
     /// the gather skill gain (elite victims double the
     /// chance).
@@ -1285,7 +1268,7 @@ impl Map {
             return;
         }
         self.open_creature_loot_window(caster, victim, CreatureLootKind::Skinning);
-        // Fork `:5275` clears the flag even when the
+        // clears the flag even when the
         // window holds nothing.
         if let Some(u) = self.unit_base_mut(victim) {
             use mangos_protocol::update_field_table::offsets;
@@ -1294,7 +1277,7 @@ impl Map {
                 .set_u32(offsets::UNIT_FIELD_FLAGS, cur & !UNIT_FLAG_SKINNABLE);
         }
         let level = self.unit_level(victim);
-        // Fork `:5278` (note the negative-req divergence
+        // (note the negative-req divergence
         // from the cast check below level 10).
         let req = if level < 10 {
             0
@@ -1303,7 +1286,7 @@ impl Map {
         } else {
             level * 5
         };
-        // Fork `Creature::IsElite` (`Creature.h:197-204`;
+        // `IsElite` (;
         // pets never count) doubles the gain chance.
         let elite = !self.is_pet(victim)
             && self
@@ -1323,14 +1306,14 @@ impl Map {
         self.update_gather_skinning(caster, skill, req, if elite { 2 } else { 1 });
     }
 
-    /// `Spell::EffectSkinPlayerCorpse` (fork
-    /// `SpellEffects.cpp:5735-5760`): the caster must be
+    /// `EffectSkinPlayerCorpse` (
+    /// ): the caster must be
     /// a player. A corpse-guid victim takes the convert
-    /// arm (fork arm (a): the owner is offline — convert
+    /// arm ( arm (a): the owner is offline — convert
     /// with the caster as looter, then the insignia
     /// window on the bones; no range/LOS gate, no
     /// repop, no skinned notify). A player-guid victim
-    /// takes the `RemovedInsignia` arm (fork arm (b));
+    /// takes the `RemovedInsignia` arm ( arm (b));
     /// the window opens on the converted bones with the
     /// victim as the gold/reference-loot source.
     /// Anything else returns silently.
@@ -1349,7 +1332,7 @@ impl Map {
             if self.corpses.contains_key(&victim) {
                 self.open_corpse_loot_window(caster, victim, Some(owner), true);
             } else {
-                // Fork `SendLoot` on the removed corpse
+                // the loot window send on the removed corpse
                 // releases (the effect's direct send
                 // lands after the convert removed it).
                 self.send_loot_release(caster, victim);
@@ -1369,11 +1352,11 @@ impl Map {
         }
     }
 
-    /// Insignia first-open fill (fork
-    /// `Player.cpp:7837-7871` `lootForBody` gate):
-    /// victim-level gold (fork `:7857`) plus the BG
+    /// Insignia first-open fill (
+    /// `lootForBody` gate):
+    /// victim-level gold  plus the BG
     /// reference fill gated on the map's
-    /// `player_skin_ref_loot_id` (fork `:7861-7863`),
+    /// `player_skin_ref_loot_id`,
     /// personal, the looter as the only allowed viewer.
     fn fill_insignia_loot(
         &mut self,
@@ -1414,7 +1397,7 @@ impl Map {
                     })
                 },
             };
-            // Fork `Player.cpp:7857`: `urand(50, 150)
+            // `urand(50, 150)
             // * 0.016 * (level / 5.76)^2.5 * Rate`.
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let gold = if victim_level > 0 {
@@ -1425,7 +1408,7 @@ impl Map {
             } else {
                 0
             };
-            // Fork `:7859` gates gold AND the reference
+            // gates gold AND the reference
             // fill on `pVictim != nullptr` (a bare
             // `CMSG_LOOT` on bones fills nothing).
             let generated = if victim.is_some()
@@ -1459,20 +1442,20 @@ impl Map {
         }
     }
 
-    /// `Player::SendLoot` `HIGHGUID_CORPSE` arm (fork
-    /// `Player.cpp:7837-7871`): the insignia window.
+    /// the loot window send `HIGHGUID_CORPSE` arm (
+    /// ): the insignia window.
     /// Shared prelude (disabled-map release,
     /// prior-window release, looting-cancel aura strip —
-    /// every non-pickpocket window, fork `:7721`); then,
-    /// unlike every other window, no distance gate (fork
-    /// `SendLoot` corpse arm has none). First open runs
+    /// every non-pickpocket window, ); then,
+    /// unlike every other window, no distance gate (
+    /// the loot window send corpse arm has none). First open runs
     /// the `lootForBody` fill; the bones always gain
-    /// `CORPSE_DYNFLAG_LOOTABLE` (fork `:7868-7869`);
+    /// `CORPSE_DYNFLAG_LOOTABLE`;
     /// permission is `ALL_PERMISSION`. An insignia
     /// open remaps to wire `LOOT_PICKPOCKETING` and
     /// sets no `UNIT_FLAG_LOOTING`; a plain corpse
     /// `CMSG_LOOT` remaps to `LOOT_CORPSE` and does
-    /// (fork `:8051-8081`).
+    ///.
     pub(crate) fn open_corpse_loot_window(
         &mut self,
         player: ObjectGuid,
@@ -1480,7 +1463,7 @@ impl Map {
         victim: Option<ObjectGuid>,
         insignia: bool,
     ) {
-        // `SendLoot`: disabled maps release at once.
+        // the loot window send: disabled maps release at once.
         if self.stores.loot.disabled_maps.contains(&self.map_id) {
             self.send_loot_release(player, guid);
             return;
@@ -1492,7 +1475,7 @@ impl Map {
             self.send_loot_release(player, guid);
             return;
         }
-        // Fork `:7721` strips looting-cancel auras for
+        // strips looting-cancel auras for
         // every window except pickpocket.
         self.remove_auras_with_interrupt_flags(player, AURA_INTERRUPT_LOOTING_CANCELS, 0);
         if !self.loots.contains_key(&guid) {
@@ -1527,7 +1510,7 @@ impl Map {
             state.players_looting.insert(player);
         }
         self.player_loot_guid.insert(player, guid);
-        // Fork `:8080-8081` keys on the post-remap wire
+        // keys on the post-remap wire
         // byte: only the plain corpse window sets it.
         if !insignia && let Some(u) = self.unit_base_mut(player) {
             use mangos_protocol::update_field_table::offsets;
@@ -1537,16 +1520,12 @@ impl Map {
         }
     }
 
-    /// `Player::UpdateGatherSkill` skinning arm (fork
-    /// `Player.cpp:5373-5384`) over `UpdateSkillPro`
-    /// (fork `:5409-5449`): the `SkillGainChance`
-    /// ladder at `req+100/+50/+25` (fork `:5320-5328`,
-    /// x10 tables) times the elite multiplier, shifted
-    /// down as skill passes `SkinningSteps`; the gain
-    /// roll is `irand(1,1000) <= chance`, the row clamps
-    /// at its trained max, and both the deferred row and
-    /// the skill-field triplet move (fork
-    /// `SetUInt32Value(MAKE_SKILL_VALUE)`; the save diff
+    /// Gathering-skill skinning arm over the generic skill-update path:
+    /// the skill-gain chance ladder at `req+100/+50/+25` (x10 tables)
+    /// times the elite multiplier, shifted down as skill passes the
+    /// skinning steps; the gain roll is `irand(1,1000) <= chance`, the row
+    /// clamps at its trained max, and both the deferred row and the
+    /// skill-field triplet move (the save diff
     /// reads the fields back).
     fn update_gather_skinning(
         &mut self,
@@ -1564,7 +1543,7 @@ impl Map {
         );
         #[allow(clippy::cast_possible_wrap)]
         let chance = (base * multiplicator as i32) >> (skill / SKINNING_CHANCE_STEPS);
-        // Fork `UpdateSkillPro` speedup on 0 chance.
+        // `UpdateSkillPro` speedup on 0 chance.
         if chance <= 0 {
             return;
         }
@@ -1603,8 +1582,8 @@ impl Map {
         }
     }
 
-    /// `Loot::AddItem` counting + group threshold
-    /// marking (`FillPlayerDependentLoot` tail).
+    /// `AddItem` counting + group threshold
+    /// marking (`loot_fill_dependent` tail).
     fn loot_add_item(&self, state: &mut LootState, item: GeneratedLootItem, looter: ObjectGuid) {
         let mut slot = LootSlotItem::from(item);
         if !state.personal {
@@ -1632,7 +1611,7 @@ impl Map {
     }
 
     /// `FillNotNormalLootFor` (quest + FFA +
-    /// conditional fills with fork counting rules).
+    /// conditional fills with counting rules).
     fn loot_fill_dependent(&mut self, creature: ObjectGuid, player: ObjectGuid) {
         let Some(state) = self.loots.get(&creature) else {
             return;
@@ -1716,7 +1695,7 @@ impl Map {
     // Wire: errors, release, view, notifies.
     // --------------------------------------------------
 
-    /// `Player::SendLootError`.
+    /// `SendLootError`.
     fn send_loot_error(&mut self, player: ObjectGuid, guid: ObjectGuid, error: u8) {
         let mut writer = PacketWriter::new();
         writer.write_u64_le(guid.raw());
@@ -1726,7 +1705,7 @@ impl Map {
         self.send_to_player(player, packet);
     }
 
-    /// `Player::SendLootRelease` (packet only).
+    /// `send_loot_release` (packet only).
     fn send_loot_release(&mut self, player: ObjectGuid, guid: ObjectGuid) {
         let mut writer = PacketWriter::new();
         writer.write_u64_le(guid.raw());
@@ -1736,7 +1715,7 @@ impl Map {
         self.send_to_player(player, packet);
     }
 
-    /// `Player::SendNotifyLootItemRemoved`.
+    /// `SendNotifyLootItemRemoved`.
     fn send_loot_removed(&mut self, player: ObjectGuid, slot: u8) {
         let mut writer = PacketWriter::new();
         writer.write_u8(slot);
@@ -1745,7 +1724,7 @@ impl Map {
     }
 
     /// Current looters of a corpse, pruning players
-    /// who left the map (fork notify loops erase
+    /// who left the map ( notify loops erase
     /// missing players the same way).
     fn prune_looters(&mut self, creature: ObjectGuid) -> Vec<ObjectGuid> {
         let Some(state) = self.loots.get(&creature) else {
@@ -1764,14 +1743,14 @@ impl Map {
         looters
     }
 
-    /// `Loot::NotifyItemRemoved` (all current looters).
+    /// `NotifyItemRemoved` (all current looters).
     fn notify_item_removed(&mut self, creature: ObjectGuid, slot: u8) {
         for looter in self.prune_looters(creature) {
             self.send_loot_removed(looter, slot);
         }
     }
 
-    /// `Loot::NotifyQuestItemRemoved`: each looter
+    /// `NotifyQuestItemRemoved`: each looter
     /// gets the removal at their own quest-slot
     /// position.
     fn notify_quest_item_removed(&mut self, creature: ObjectGuid, quest_index: u8) {
@@ -1792,7 +1771,7 @@ impl Map {
         }
     }
 
-    /// `Loot::NotifyMoneyRemoved`
+    /// `NotifyMoneyRemoved`
     /// (`SMSG_LOOT_CLEAR_MONEY` to all looters).
     fn notify_money_removed(&mut self, creature: ObjectGuid) {
         for looter in self.prune_looters(creature) {
@@ -1816,7 +1795,7 @@ impl Map {
         writer.write_u32_le(0);
     }
 
-    /// `LootItem::GetSlotTypeForSharedLoot`.
+    /// `GetSlotTypeForSharedLoot`.
     fn shared_slot_type(
         item: &LootSlotItem,
         permission: LootPermission,
@@ -2015,12 +1994,12 @@ impl Map {
     }
 
     // --------------------------------------------------
-    // Handlers (`LootHandler.cpp` creature arms).
+    // Handlers.
     // --------------------------------------------------
 
     /// Shared grant tail (`CanStoreNewItem` +
     /// `StoreNewItem` + `SendNewItem`). Roll wins
-    /// pass `notify = false` (fork roll grants send
+    /// pass `notify = false` ( roll grants send
     /// no push packet).
     fn grant_loot_item(
         &mut self,
@@ -2062,10 +2041,10 @@ impl Map {
         Ok(())
     }
 
-    /// `CMSG_LOOT` (`HandleLootOpcode` +
-    /// `Player::SendLoot` creature arm, `LOOT_CORPSE`).
+    /// `CMSG_LOOT` (`packet handler` +
+    /// the loot window send creature arm, `LOOT_CORPSE`).
     /// GO guids route to the chest window (deviation:
-    /// fork `HandleLootOpcode` rejects non-unit guids
+    /// `packet handler` rejects non-unit guids
     /// with `DIDNT_KILL` + anticheat since chests
     /// only open via the `OpenLock` spell; the
     /// gameobject-use flow shares this window, so
@@ -2110,19 +2089,19 @@ impl Map {
         self.open_creature_loot_window(player, guid, CreatureLootKind::Corpse);
     }
 
-    /// `Player::SendLoot` `HIGHGUID_UNIT` arm (fork
-    /// `Player.cpp:7696-8082`): corpse `CMSG_LOOT`,
+    /// the loot window send `HIGHGUID_UNIT` arm (
+    /// ): corpse `CMSG_LOOT`,
     /// `EffectPickPocket` and `EffectSkinning` share
-    /// this window. Shared prelude (fork `:7698-7722`):
+    /// this window. Shared prelude:
     /// disabled-map release, prior-window release,
     /// looting-cancel aura strip (every non-pickpocket
-    /// window, fork `:7721`). Then the alive-XOR gate
+    /// window, ). Then the alive-XOR gate
     /// (dead creatures, except pickpocket which needs
     /// a live victim), the range gate (skipped for
     /// skinning only), the recipient/body-roll block
     /// (corpse and skinning only — pickpocket has
     /// neither), and the kind fill; the wire byte
-    /// remaps SKINNING to PICKPOCKETING (fork
+    /// remaps SKINNING to PICKPOCKETING (
     /// `:8051-8068`).
     pub(crate) fn open_creature_loot_window(
         &mut self,
@@ -2130,7 +2109,7 @@ impl Map {
         guid: ObjectGuid,
         kind: CreatureLootKind,
     ) {
-        // `SendLoot`: disabled maps release at once.
+        // the loot window send: disabled maps release at once.
         if self.stores.loot.disabled_maps.contains(&self.map_id) {
             self.send_loot_release(player, guid);
             return;
@@ -2140,8 +2119,8 @@ impl Map {
         }
         if !guid.is_creature() {
             // Player/corpse arms UNMODELED (insignia);
-            // spell windows target units only (fork
-            // `Spell.cpp:6071`, `SpellEffects.cpp:2585`).
+            // spell windows target units only (
+            //, ).
             if kind == CreatureLootKind::Corpse {
                 self.send_loot_release(player, guid);
             } else {
@@ -2149,12 +2128,12 @@ impl Map {
             }
             return;
         }
-        // Fork `:7721` strips looting-cancel auras for
+        // strips looting-cancel auras for
         // every window except pickpocket.
         if kind != CreatureLootKind::Pickpocket {
             self.remove_auras_with_interrupt_flags(player, AURA_INTERRUPT_LOOTING_CANCELS, 0);
         }
-        // Fork `:7877`: the creature must be alive for
+        // the creature must be alive for
         // pickpocket and dead for every other window.
         if !self.creatures.contains_key(&guid)
             || self.unit_is_alive(guid) != (kind == CreatureLootKind::Pickpocket)
@@ -2163,19 +2142,19 @@ impl Map {
             return;
         }
         // Skinning skips the range gate: the spell range
-        // was already checked at cast (fork
-        // `Player.cpp:7883-7888`).
+        // was already checked at cast (
+        // ).
         if kind != CreatureLootKind::Skinning && !self.within_loot_range(player, guid) {
             self.send_loot_error(player, guid, loot_error::TOO_FAR);
             return;
         }
-        // Fork `:7890`: pickpocketing a friendly
+        // pickpocketing a friendly
         // creature releases the window.
         if kind == CreatureLootKind::Pickpocket && !Self::is_hostile_pair(player, guid) {
             self.send_loot_release(player, guid);
             return;
         }
-        // The AI `CanBeLooted()` arm (fork `:7896`) is
+        // The AI `CanBeLooted` arm is
         // UNMODELED: no script-hook surface for it yet.
         let recipient = if kind == CreatureLootKind::Pickpocket {
             None
@@ -2186,13 +2165,13 @@ impl Map {
             };
             Some(recipient)
         };
-        // Body block (`lootForBody` gate in `SendLoot`;
-        // fork `Player.cpp:7956-7982`): runs on the
+        // Body block (`lootForBody` gate in the loot window send;
+        // ): runs on the
         // skinning path too when the body was never
         // opened. A fully-looted body leaves no entry
         // behind, so the skinning path materializes an
         // empty one for the flag first. Pickpocket has
-        // no body block (fork `:7904-7939`).
+        // no body block.
         if kind != CreatureLootKind::Pickpocket {
             if !self.loots.contains_key(&guid) && kind == CreatureLootKind::Skinning {
                 self.loots.insert(
@@ -2238,7 +2217,7 @@ impl Map {
         {
             state.players_looting.insert(player);
         }
-        // Fork `:8080-8081` checks the post-remap wire
+        // checks the post-remap wire
         // byte, so spell windows set no LOOTING flag.
         if wire == LOOT_CORPSE
             && let Some(u) = self.unit_base_mut(player)
@@ -2251,12 +2230,12 @@ impl Map {
     }
 
     /// Kind fill + permission for the shared creature
-    /// window (fork `SendLoot` `:7904-8033` arms):
+    /// window ( the loot window send arms):
     /// corpse keeps the group ladder; pickpocket fills
     /// once then refills quest-only for stale viewers;
     /// skinning fills once. Spell kinds always view as
     /// OWNER and set no `UNIT_FLAG_LOOTING` (the wire
-    /// byte is remapped at the call site, fork
+    /// byte is remapped at the call site, 
     /// `:8080-8081`).
     fn creature_loot_permission_fill(
         &mut self,
@@ -2267,13 +2246,13 @@ impl Map {
         match kind {
             CreatureLootKind::Corpse => self.loot_permission(player, guid),
             CreatureLootKind::Pickpocket => {
-                // Fork `Player.cpp:7904-7939`: first
+                // first
                 // open fills; a later open refills
                 // quest-only when the window is empty
                 // or the viewer is not the original
                 // looter. Permission is always OWNER
                 // and instance binding is UNMODELED
-                // (fork `:7937`; no binding state may
+                // (; no binding state may
                 // be added under the append-only lock).
                 if !self.pickpocketed.contains(&guid) {
                     self.fill_pickpocket_loot(player, guid);
@@ -2283,8 +2262,8 @@ impl Map {
                     .is_none_or(|s| s.is_empty_loot() || !s.is_allowed_looter(player))
                 {
                     // Missing entry: a full take + release
-                    // removed it, but the mark (fork
-                    // `Creature::lootForPickPocketed`)
+                    // removed it, but the mark (
+                    // `pickpocketed set`)
                     // survives release — refill quest-only.
                     self.refill_pickpocket_quest_only(player, guid);
                 }
@@ -2292,19 +2271,19 @@ impl Map {
             }
             CreatureLootKind::Skinning => {
                 // Possible only if the body is fully
-                // looted (fork `Player.cpp:7984`); the
+                // looted; the
                 // cast gate already enforced that.
                 if !self.loots.get(&guid).is_some_and(|s| s.loot_for_skin) {
                     self.fill_skinning_loot(player, guid);
                     // `SetUInt32Value(UNIT_DYNAMIC_FLAGS,
                     // UNIT_DYNFLAG_LOOTABLE)` on non-empty
-                    // skin loot (fork `:7993-7995`).
+                    // skin loot.
                     if self.loots.get(&guid).is_some_and(|s| !s.is_looted()) {
                         self.set_dynflag_lootable(guid, true);
                     }
                 }
                 // Group rights are skipped on this arm
-                // (fork `:8002-8033`); skinning is
+                //; skinning is
                 // always owner-viewed.
                 LootPermission::Owner
             }
@@ -2312,41 +2291,36 @@ impl Map {
     }
 
     // --------------------------------------------------
-    // Gameobject chest loot (`Player::SendLoot`
-    // HIGHGUID_GAMEOBJECT arm, `Player.cpp:7726-7793`
-    // + `DoLootRelease` GO arm,
-    // `LootHandler.cpp:398-523`; mines/herb nodes are
+    // Gameobject chest loot (the loot window send
+    // HIGHGUID_GAMEOBJECT arm, 
+    // + `do_loot_release` GO arm,
+    //; mines/herb nodes are
     // the same type-3 arm with `minSuccessOpens > 0`).
-    // State lives in [`Map::loots`] keyed by GO guid
-    // (fork `GameObject::loot`); the loot-state word
+    // State lives in [`loots`] keyed by GO guid
+    // ( `loot`); the loot-state word
     // rides `GoRuntime::loot_state`
-    // (`GameObject.h:280`). Loot windows opened here
+    //. Loot windows opened here
     // carry the internal `LOOT_SKINNING` type, so the
     // wire byte is [`LOOT_PICKPOCKETING`] and no
-    // `UNIT_FLAG_LOOTING` is set (fork `:8051-8081`).
+    // `UNIT_FLAG_LOOTING` is set.
     // UNMODELED: `BindToInstanceOrRaid` (no binding
     // state may be added under the append-only lock),
-    // `Group::UpdateLooterGuid` rotation (group-rule
+    // `UpdateLooterGuid` rotation (group-rule
     // chests fill for the whole group with
     // `ALL_PERMISSION`, RR pointer parked on the
     // opener), lock skill-up (`m_SkillupSet` has no
     // Rust surface yet).
     // --------------------------------------------------
 
-    /// `GameObject::GetSpellForLock` subset
-    /// (`GameObject.cpp:2519-2549`): whether the
+    /// `GetSpellForLock` subset
+    /// whether the
     /// player may open this lock through direct use.
-    /// Lock 0 always opens (fork `CanOpenLock`
-    /// `:7924-7925`); a missing lock row refuses;
-    /// skill cases need a known `OPEN_LOCK` spell
-    /// whose misc matches the case index and whose
-    /// base value covers the case skill (the fork
-    /// `CalculateSpellEffectValue` dice/level tail
-    /// is unmodeled, base points gate alone); item
-    /// cases have no spell, so they refuse here
-    /// (fork `break`s the same way). Key-item
-    /// inventory checks ride the door `PlayerCanUse`
-    /// arm only, matching the fork.
+    /// Lock 0 always opens; a missing lock row refuses; skill cases need
+    /// a known open-lock spell whose misc matches the case index and whose
+    /// base value covers the case skill (the spell-value dice/level tail
+    /// is unmodeled, base points gate alone); item cases have no spell, so
+    /// they refuse here the same way. Key-item inventory checks ride the
+    /// door usable arm only, matching the reference.
     pub(crate) fn go_open_lock_known(&self, player: ObjectGuid, lock_id: u32) -> bool {
         use mangos_world_data::locks::lock_key;
         if lock_id == 0 {
@@ -2381,7 +2355,7 @@ impl Map {
             if case == lock_key::NONE {
                 continue;
             }
-            // Fork `break`s on the first non-skill
+            // `break`s on the first non-skill
             // case (key items open through no spell).
             if case != lock_key::SKILL {
                 break;
@@ -2414,7 +2388,7 @@ impl Map {
     }
 
     /// `IsAtInteractDistance` subset: the display-box
-    /// test (`GameObject.cpp:2497`) is unmodeled (no
+    /// test is unmodeled (no
     /// display-addon store), so the established
     /// 2D use band (`gameobject_use`) gates the
     /// window, money, and take paths alike.
@@ -2425,8 +2399,8 @@ impl Map {
         crate::visibility::dist2d(pp, gp) <= 10.0
     }
 
-    /// `Player::SendLoot` `HIGHGUID_GAMEOBJECT` arm
-    /// (fork `Player.cpp:7726-7793`): disabled-map
+    /// the loot window send `HIGHGUID_GAMEOBJECT` arm
+    /// disabled-map
     /// release, prior-window release, looting-cancel
     /// aura strip, interact-distance gate, chest
     /// level gate (anticheat log has no session hook
@@ -2452,7 +2426,7 @@ impl Map {
             return;
         };
         let (info, spawned) = (go.info.clone(), go.is_spawned());
-        // Fork `:7721` strips for every window except
+        // strips for every window except
         // pickpocket; the GO window's internal type is
         // skinning, so it strips.
         self.remove_auras_with_interrupt_flags(player, AURA_INTERRUPT_LOOTING_CANCELS, 0);
@@ -2460,7 +2434,7 @@ impl Map {
             self.send_loot_release(player, guid);
             return;
         }
-        // Fork `:7737-7745`: over-level chests release
+        // over-level chests release
         // (plus a `CHEAT_ACTION_LOG | REPORT_GMS`
         // anticheat sink with no Rust hook).
         if info.go_type == mangos_world_data::gameobject_template::TYPE_CHEST
@@ -2477,7 +2451,7 @@ impl Map {
                 0
             };
             if loot_id != 0 {
-                // Fork `loot->clear()` + fill.
+                // `loot->clear` + fill.
                 self.loots.remove(&guid);
                 let grouped = self
                     .players
@@ -2506,11 +2480,11 @@ impl Map {
         } else if loot_state == GO_LOOT_JUST_DEACTIVATED {
             // Deactivation races the despawn tick:
             // serve the empty window through the same
-            // release below (fork keeps `SendLoot`
+            // release below ( keeps the loot window send
             // flowing for non-ready states too).
             self.loot_fill_dependent(guid, player);
         }
-        // Chest open animation (fork `:7787-7789`).
+        // Chest open animation.
         if info.go_type == mangos_world_data::gameobject_template::TYPE_CHEST {
             let _ =
                 self.object_set_field(guid, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_ACTIVE);
@@ -2526,14 +2500,14 @@ impl Map {
             state.players_looting.insert(player);
         }
         self.player_loot_guid.insert(player, guid);
-        // Fork `:8080-8081` sets `UNIT_FLAG_LOOTING`
+        // sets `UNIT_FLAG_LOOTING`
         // only for the `LOOT_CORPSE` wire byte, so GO
         // windows set no flag.
     }
 
-    /// GO chest fill (`Loot::FillLoot` over the
+    /// GO chest fill (the loot fill over the
     /// `gameobject` store + `GenerateMoneyLoot`,
-    /// fork `Player.cpp:7759-7783`): solo windows
+    /// ): solo windows
     /// are personal to the opener, group-rule
     /// windows admit the opener's on-map group with
     /// `ALL_PERMISSION` (no eligibility rolls and no
@@ -2611,20 +2585,20 @@ impl Map {
         }
     }
 
-    /// `DoLootRelease` `HIGHGUID_GAMEOBJECT` arm
-    /// (fork `LootHandler.cpp:398-523`): chest close
+    /// `do_loot_release` `HIGHGUID_GAMEOBJECT` arm
+    /// chest close
     /// anim (`GO_STATE_READY`), the FFA temp-chest
     /// exception (keeps `GO_READY` + loot), the
     /// full-loot vein branch (event scripts, then
     /// the `minSuccessOpens`/`maxSuccessOpens` use
-    /// roll with `ReqValue` from the lock row, fork
+    /// roll with `ReqValue` from the lock row, 
     /// `Rate.Mining.*` defaults of 1.0) or
     /// `JUST_DEACTIVATED` + clear, and the partial
     /// arm (`GO_ACTIVATED` + 5-minute chest
     /// cooldown). Non-chest GOs deactivate once
     /// looted. Restock chests re-arm through the
     /// tick pass; delay-less statics re-arm at once
-    /// (fork `!m_respawnDelayTime` return).
+    /// ( `!m_respawnDelayTime` return).
     fn do_go_loot_release(&mut self, player: ObjectGuid, guid: ObjectGuid) {
         use crate::gameobjects::{
             GO_LOOT_ACTIVATED, GO_LOOT_JUST_DEACTIVATED, GO_LOOT_NOT_READY, GO_LOOT_READY,
@@ -2640,13 +2614,13 @@ impl Map {
             go.respawn_delay_time.max(0),
         );
         let is_chest = info.go_type == mangos_world_data::gameobject_template::TYPE_CHEST;
-        // Chest close animation (fork `:408-410`).
+        // Chest close animation.
         if is_chest {
             let _ =
                 self.object_set_field(guid, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_READY);
         }
         let has_ffa = self.loots.get(&guid).is_some_and(|s| s.has_ffa_quest_items);
-        // FFA temp-chest exception (fork `:414-419`).
+        // FFA temp-chest exception.
         if has_ffa && !spawned_by_default && is_chest {
             if let Some(r) = self.go_runtime.get_mut(&guid) {
                 r.loot_state = GO_LOOT_READY;
@@ -2654,19 +2628,19 @@ impl Map {
             return;
         }
         let looted = self.loots.get(&guid).is_none_or(LootState::is_looted);
-        // Holes deplete only on full takes (fork
-        // `LootHandler.cpp:498-507` sits inside the
+        // Holes deplete only on full takes (
+        // sits inside the
         // `isLooted()` branch); partial hole releases
         // fall to the partial arm below. Bobbers always
-        // take the full path (fork `|| FISHINGNODE`).
+        // take the full path ( `|| FISHINGNODE`).
         let is_hole = info.go_type == mangos_world_data::gameobject_template::TYPE_FISHINGHOLE;
         if looted || (!is_chest && !is_hole) {
             // Door arms never reach here (doors open no
             // loot window); `FISHINGNODE` expiry is a
             // tick arm, not a window arm.
             if is_chest {
-                // Looted-event scripts (fork
-                // `:461-466`): C++ process event,
+                // Looted-event scripts (
+                // `:461-466`): process event,
                 // else the DB `event_scripts` arm.
                 let event_id = info.data_u32(6);
                 if event_id != 0 && !self.process_event(event_id, Some(player), Some(guid), true) {
@@ -2675,7 +2649,7 @@ impl Map {
                 let go_min = info.data_u32(4);
                 let go_max = info.data_u32(5);
                 if go_min != 0 && go_max > go_min {
-                    // Vein/mine/herb arm (fork
+                    // Vein/mine/herb arm (
                     // `:469-497`, amount/next rates at
                     // their 1.0 defaults).
                     let uses = self.go_runtime.get_mut(&guid).map_or(1, |r| {
@@ -2717,7 +2691,7 @@ impl Map {
             {
                 r.loot_state = GO_LOOT_JUST_DEACTIVATED;
                 // Retired bobbers delete on the next
-                // tick (fork `GO_JUST_DEACTIVATED`
+                // tick ( `GO_JUST_DEACTIVATED`
                 // `Update` arm); other non-chest windows
                 // have no despawn clock.
                 if info.go_type == mangos_world_data::gameobject_template::TYPE_FISHINGNODE {
@@ -2727,7 +2701,7 @@ impl Map {
             self.loots.remove(&guid);
             return;
         }
-        // Partial loot (fork `:511-520`).
+        // Partial loot.
         if let Some(r) = self.go_runtime.get_mut(&guid) {
             r.loot_state = GO_LOOT_ACTIVATED;
             if is_chest {
@@ -2736,8 +2710,8 @@ impl Map {
         }
     }
 
-    /// Pool depletion (fork `LootHandler.cpp:498-507`
-    /// and the `GameObject::Update`
+    /// Pool depletion ( 
+    /// and the `Update`
     /// `GO_JUST_DEACTIVATED` arm): one more use, then
     /// retire once the re-rolled `urand(min, max)`
     /// threshold is met, else `READY` again. Reached
@@ -2745,7 +2719,7 @@ impl Map {
     /// `do_go_loot_release`);
     /// partials ride the partial arm below. Dynamic
     /// pools delete on the next tick; delay-less
-    /// statics re-arm at once (fork
+    /// statics re-arm at once (
     /// `!m_respawnDelayTime` return); delayed statics
     /// re-arm through the tick pass (map-local, no
     /// persist write).
@@ -2780,12 +2754,12 @@ impl Map {
         }
     }
 
-    /// Vein depletion roll (fork
-    /// `LootHandler.cpp:469-497`): maxed uses
+    /// Vein depletion roll (
+    /// ): maxed uses
     /// deplete at once; below-min uses always
     /// re-arm; between, the roll is `roll <
     /// 100 * 0.8^(4/max * uses) + skill/(Req+25)`
-    /// (fork `roll_chance_f`). Pure fork math,
+    /// ( `roll_chance_f`). Pure math,
     /// unit-tested.
     fn vein_release_state(
         uses: u32,
@@ -2816,7 +2790,7 @@ impl Map {
         }
     }
 
-    /// Full-loot deactivation scheduling (fork
+    /// Full-loot deactivation scheduling (
     /// `SetLootState(GO_JUST_DEACTIVATED)` +
     /// `Update` `GO_JUST_DEACTIVATED` chest arm):
     /// restock chests wait out `chestRestockTime` at
@@ -2857,16 +2831,16 @@ impl Map {
     }
 
     // --------------------------------------------------
-    // Fishing loot (`Player::SendLoot` `HIGHGUID_GAMEOBJECT`
+    // Fishing loot (the loot window send `HIGHGUID_GAMEOBJECT`
     // arm for `LOOT_FISHING` / `LOOT_FISHINGHOLE` /
-    // `LOOT_FISHING_FAIL`, fork `Player.cpp:7726-7793`
+    // `LOOT_FISHING_FAIL`, 
     // with the wire remap at `:8063-8068`, and
-    // `DoLootRelease` hole arm, `LootHandler.cpp:498-507`).
-    // State rides the same GO-keyed [`Map::loots`]
+    // `do_loot_release` hole arm, ).
+    // State rides the same GO-keyed [`loots`]
     // host as chests; releases flow through
     // `do_go_loot_release` (holes roll their deplete
     // uses there, bobbers always retire). `SkillFail.*`
-    // config tails are fork defaults, not plumped
+    // config tails are defaults, not plumped
     // config: `SkillFail.Loot.Fishing` false (fail
     // escapes, no junk window), `SkillFail.Gain.Fishing`
     // false (gains on success only),
@@ -2875,11 +2849,11 @@ impl Map {
     // already rides `SKILL_GAIN_GATHERING`.
     // --------------------------------------------------
 
-    /// `GameObject::getFishLoot` (`GameObject.cpp:848-863`):
+    /// `getFishLoot`:
     /// subzone template first, zone template when the
     /// subzone differs and has none, nothing (empty
     /// window) inside the hidden wetlands lake
-    /// (subzone 11 within 100 yd of the fork point).
+    /// (subzone 11 within 100 yd of the point).
     fn fill_fish_loot(&mut self, player: ObjectGuid, guid: ObjectGuid) {
         const WETLANDS_SUBZONE: u32 = 11;
         const WETLANDS_LAKE_X: f32 = -4074.74;
@@ -2890,7 +2864,7 @@ impl Map {
             return;
         };
         let (zone, subzone) = self.zone_and_area_id(pos);
-        // Fork `:854-856`: hidden lake, no fish.
+        // hidden lake, no fish.
         if subzone == WETLANDS_SUBZONE
             && ((pos.x - WETLANDS_LAKE_X).powi(2) + (pos.y - WETLANDS_LAKE_Y).powi(2)).sqrt()
                 <= WETLANDS_LAKE_RADIUS
@@ -2929,7 +2903,7 @@ impl Map {
                     })
                 },
             };
-            // `FillLoot` returns false only for a missing
+            // the loot fill returns false only for a missing
             // template, which is exactly the `Option`
             // contract here.
             generate_loot(&mut ctx, &stores.loot, &stores.loot.fishing, subzone).or_else(|| {
@@ -2953,7 +2927,7 @@ impl Map {
         self.loot_fill_dependent(guid, player);
     }
 
-    /// Junk-fail fill (fork `Player.cpp:7770-7772`):
+    /// Junk-fail fill:
     /// entry 0 of the fishing store.
     fn fill_fish_junk(&mut self, player: ObjectGuid, guid: ObjectGuid) {
         self.loots.remove(&guid);
@@ -3004,8 +2978,8 @@ impl Map {
         self.loot_fill_dependent(guid, player);
     }
 
-    /// `Player::UpdateFishingSkill`
-    /// (`Player.cpp:5394-5407`) over the skinning gain
+    /// the fishing skill update
+    /// over the skinning gain
     /// shape: chance 100 below skill 75, else
     /// `2500 / (skill - 50)` (x10 for the shared roll
     /// scale), one point capped at max (the trial
@@ -3056,15 +3030,15 @@ impl Map {
         }
     }
 
-    /// `Player::SendLoot` `HIGHGUID_GAMEOBJECT` arm for
-    /// the three fishing kinds (fork `Player.cpp:7726-7793`):
+    /// the loot window send `HIGHGUID_GAMEOBJECT` arm for
+    /// the three fishing kinds:
     /// disabled-map release, prior-window release,
-    /// looting-cancel aura strip, the fork distance
+    /// looting-cancel aura strip, the distance
     /// bypass (holes skip it; bobbers skip it for the
     /// owner), then the `GO_READY && isSpawned` fill
     /// (`getFishLoot` / entry-0 junk / hole loot id +
     /// money) or the late-viewer refill. The wire byte
-    /// is always [`LOOT_FISHING`] (fork `:8063-8068`).
+    /// is always [`LOOT_FISHING`].
     pub(crate) fn open_fishing_loot_window(
         &mut self,
         player: ObjectGuid,
@@ -3089,7 +3063,7 @@ impl Map {
         };
         let (info, spawned) = (go.info.clone(), go.is_spawned());
         self.remove_auras_with_interrupt_flags(player, AURA_INTERRUPT_LOOTING_CANCELS, 0);
-        // Fork `:7729-7733`: no distance check for
+        // no distance check for
         // holes, and none for owned bobbers.
         let owned_bobber = (kind == LOOT_FISHING || kind == LOOT_FISHING_FAIL)
             && self.go_owner_guid(guid) == player;
@@ -3108,7 +3082,7 @@ impl Map {
                         self.loots.remove(&guid);
                         // Group-rule chests are the only
                         // group fill; holes are personal
-                        // (fork `Player.cpp:7759` gates
+                        // ( gates
                         // on `GAMEOBJECT_TYPE_CHEST`).
                         self.fill_go_loot(player, guid, loot_id, false);
                     }
@@ -3147,7 +3121,7 @@ impl Map {
         self.do_loot_release(player);
     }
 
-    /// `WorldSession::DoLootRelease`: non-item loot
+    /// `do_loot_release`: non-item loot
     /// releases before cleanup; the item arm releases
     /// only after its destroy/autostore work, and not
     /// at all when the item no longer exists.
@@ -3170,8 +3144,8 @@ impl Map {
         }
         if guid.is_game_object() {
             // The window guid, not the player's
-            // target, authorizes the release (fork
-            // `HandleLootReleaseOpcode` reads the
+            // target, authorizes the release (
+            // `packet handler` reads the
             // stored guid).
             if self.gameobjects.contains_key(&guid) {
                 self.do_go_loot_release(player, guid);
@@ -3179,7 +3153,7 @@ impl Map {
             return;
         }
         if guid.is_corpse() {
-            // Fork `LootHandler.cpp:524-540` corpse
+            // corpse
             // arm: a fully-looted window clears (the
             // entry survives as the `lootForBody`
             // marker, so reopen serves empty instead
@@ -3191,9 +3165,9 @@ impl Map {
                 }
                 state.players_looting.remove(&player);
             }
-            // Fork clears the flag only on the looted
+            // clears the flag only on the looted
             // arm but force-updates unconditionally
-            // (fork `:536-539`).
+            //.
             if self.loots.get(&guid).is_none_or(LootState::is_looted)
                 && let Some(bones) = self.corpses.get_mut(&guid)
             {
@@ -3240,13 +3214,13 @@ impl Map {
             self.touch_dynflags(guid);
         }
         if clear_lootable {
-            // `AllLootRemovedFromCorpse` decay (fork
-            // `Creature.cpp:3214-3223`, non-skinned arm;
+            // `AllLootRemovedFromCorpse` decay (
+            //, non-skinned arm;
             // the skinned-decay-0 distinction is
             // deferred): a positive
             // `Rate.Corpse.Decay.Looted` scales the
             // timer, otherwise the corpse lingers a
-            // third of the spawn's respawn delay (fork
+            // third of the spawn's respawn delay (
             // default 0.0 takes this arm, so the timer
             // must NOT be zeroed — the taps have to
             // survive release for skinning).
@@ -3260,8 +3234,8 @@ impl Map {
                     creature.corpse_decay_timer = i64::from(creature.respawn_delay) * 1000 / 3;
                 }
             }
-            // `skinningForOthersTimer = 5000` (fork
-            // `Creature.cpp:3209`): the tapper-only
+            // `skinningForOthersTimer = 5000` (
+            // ): the tapper-only
             // skinning head-start after full loot. It
             // lives outside `loots` so it survives the
             // entry removal below.
@@ -3272,19 +3246,13 @@ impl Map {
         }
     }
 
-    /// `CMSG_LOOT_MONEY` creature arm (fork
-    /// `LootHandler.cpp:239+`): a live pickpocket
-    /// victim pays its window out solo (fork
-    /// `shareMoneyWithGroup = false`; the fork also
-    /// keys on rogue class — UNMODELED here, the
-    /// pickpocket mark from the spell window is the
-    /// gate); corpses take the group-split path.
-    /// GO chests (`HIGHGUID_GAMEOBJECT`) pay out of
-    /// the stored window at the use band (fork gates
-    /// on owner-or-`INTERACTION_DISTANCE`; the owner
-    /// arm is fishing-only and unmodeled, so the
-    /// band gates alone) with the shared group
-    /// split (`shareMoneyWithGroup` stays true).
+    /// `CMSG_LOOT_MONEY` creature arm: a live pickpocket victim pays its
+    /// window out solo (no group split; the rogue-class bonus is UNMODELED
+    /// here — the pickpocket mark from the spell window is the gate);
+    /// corpses take the group-split path.
+    /// GO chests pay out of the stored window at the use band (gated on
+    /// owner-or-interaction distance; the owner arm is fishing-only and
+    /// unmodeled, so the band gates alone) with the shared group split.
     pub fn handle_loot_money(&mut self, player: ObjectGuid) {
         let Some(guid) = self.player_loot_guid.get(&player).copied() else {
             return;
@@ -3298,7 +3266,7 @@ impl Map {
                 return;
             }
         } else if guid.is_corpse() {
-            // Fork `LootHandler.cpp:264-272` corpse arm:
+            // corpse arm:
             // bones within `INTERACTION_DISTANCE` pay
             // out; the shared group split below still
             // applies (`shareMoneyWithGroup` stays
@@ -3316,7 +3284,7 @@ impl Map {
         {
             return;
         }
-        // Fork `ok_loot`: live victims pay only out of
+        // `ok_loot`: live victims pay only out of
         // a pickpocket window.
         let pickpocket_take = self.unit_is_alive(guid) && self.pickpocketed.contains(&guid);
         if self.unit_is_alive(guid) && !pickpocket_take {
@@ -3364,16 +3332,16 @@ impl Map {
     }
 
     // --------------------------------------------------
-    // Item container loot (`HandleOpenItemOpcode` +
-    // `Player::SendLoot` HIGHGUID_ITEM arm +
-    // `DoLootRelease` item arm; single-player
+    // Item container loot (`packet handler` +
+    // the loot window send HIGHGUID_ITEM arm +
+    // `do_loot_release` item arm; single-player
     // `OWNER_PERMISSION`, no group rolls, no
     // `UNIT_FLAG_LOOTING` for item guids).
     // --------------------------------------------------
 
-    /// `Item::HasGeneratedLoot`: a live entry whose
-    /// window still holds unlooted content (fork
-    /// `Item.h:122`: loot non-empty and state neither
+    /// `HasGeneratedLoot`: a live entry whose
+    /// window still holds unlooted content (
+    /// loot non-empty and state neither
     /// NONE nor REMOVED; destruction drops the entry,
     /// so presence plus `!is_looted` is exact).
     #[must_use]
@@ -3385,7 +3353,7 @@ impl Map {
     }
 
     /// Login rebuild from the persisted `item_loot`
-    /// rows (`Player::_LoadItemLoot`: `item_id == 0`
+    /// rows (`_LoadItemLoot`: `item_id == 0`
     /// carries gold, else one unlooted slot; state
     /// `UNCHANGED`).
     pub(crate) fn rebuild_item_loot(&mut self, player: ObjectGuid) {
@@ -3428,11 +3396,11 @@ impl Map {
         }
     }
 
-    /// Save projection of one container (`Item::SaveToDB`
+    /// Save projection of one container (persistence
     /// loot arms): generated or taken loot rewrites the
     /// rows (`Replace`), untouched rebuilds write
     /// nothing, disenchant loot is session-only.
-    /// `has_saved_loot` is the `DeleteAllFromDB` gate:
+    /// `has_saved_loot` is the persistence delete gate:
     /// a live entry always qualifies; a removed row
     /// falls back to its persisted `generated_loot`
     /// word (set exactly when rows were first
@@ -3498,7 +3466,7 @@ impl Map {
         }
     }
 
-    /// Item-arm view (`LootView` with `LOOT_CORPSE`
+    /// Item-arm view (`loot_view_bytes` with `LOOT_CORPSE`
     /// type 1, `OWNER_PERMISSION`): gold plus every
     /// unlooted slot as `ALLOW_LOOT`.
     fn item_loot_view_bytes(&self, guid: ObjectGuid) -> Vec<u8> {
@@ -3534,7 +3502,7 @@ impl Map {
         bytes
     }
 
-    /// `CMSG_OPEN_ITEM` (`SpellHandler.cpp:160` gate
+    /// `CMSG_OPEN_ITEM` ( gate
     /// order: mover/item/proto, taxi, dead, lock,
     /// cast interrupt, wrapped gifts, then the
     /// `SendLoot(itemGuid, LOOT_CORPSE)` arm).
@@ -3545,7 +3513,7 @@ impl Map {
     /// Every refusal sends its own equip error.
     /// `gift_lookup` runs the actor-side
     /// `character_gifts` query at the wrapped gate
-    /// (the map layer holds no gift source); the fork
+    /// (the map layer holds no gift source); the 
     /// order after the lock gate is preserved exactly.
     fn open_item_target(
         &mut self,
@@ -3599,7 +3567,7 @@ impl Map {
         }
         // Lock gate: with no lock-template store every
         // set `LockID` on a still-locked container is
-        // the fork unknown-lock refusal.
+        // the unknown-lock refusal.
         if proto.lock_id != 0 && row.item.flags & ITEM_DYNFLAG_UNLOCKED == 0 {
             fail(self, ERR_ITEM_LOCKED, container);
             return None;
@@ -3607,10 +3575,10 @@ impl Map {
         // Wrapped gifts never open a loot window: the
         // actor-side `character_gifts` lookup restores
         // the real entry/flags and clears the giver
-        // (fork `SpellHandler.cpp:221-246` live-row
+        // ( live-row
         // `SetEntry`/`SetFlags` + `ITEM_CHANGED`, then
         // the unwrap-time gift delete), or destroys
-        // the wrapper when no gift row exists (fork
+        // the wrapper when no gift row exists (
         // miss arm: log + `DestroyItem`). A lookup
         // error fails closed without touching state.
         if row.item.flags & ITEM_DYNFLAG_WRAPPED != 0 {
@@ -3661,8 +3629,8 @@ impl Map {
         Some((container, proto, row.item.generated_loot != 0))
     }
 
-    /// Generation half of `handle_open_item` (fork
-    /// `SendLoot` item arm): open-item always passes
+    /// Generation half of `handle_open_item` (
+    /// the loot window send item arm): open-item always passes
     /// `LOOT_CORPSE`, so generation uses the item
     /// template plus money and sets
     /// `SetGeneratedLoot(true)` so the row diff
@@ -3676,7 +3644,7 @@ impl Map {
             ..LootState::default()
         };
         let (loot_id, money) = (proto.item_id, (proto.min_money_loot, proto.max_money_loot));
-        // One roll context (fork `FillLoot` then
+        // One roll context (the loot fill then
         // `GenerateMoneyLoot` order).
         let (generated, gold) = {
             let Self {
@@ -3751,14 +3719,14 @@ impl Map {
         if self.casts.contains_key(&player) {
             self.cancel_cast(player, false);
         }
-        // `SendLoot` releases the current window first.
+        // the loot window send releases the current window first.
         if self.player_loot_guid.contains_key(&player) {
             self.do_loot_release(player);
         }
         if self.item_loots.contains_key(&container) {
             // Generated before: serve the stored state
-            // untouched, never clear or refill (fork
-            // skips `FillLoot` when `HasGeneratedLoot`).
+            // untouched, never clear or refill (
+            // skips the loot fill when `HasGeneratedLoot`).
             self.player_loot_guid.insert(player, container);
             let view = self.item_loot_view_bytes(container);
             let mut writer = PacketWriter::new();
@@ -3773,7 +3741,7 @@ impl Map {
             return;
         }
         // Anti-regen: the bool outlived the entry, so a
-        // fresh `FillLoot` would fabricate loot (fork
+        // fresh the loot fill would fabricate loot (
         // `HasGeneratedLootSecondary` arm: error log +
         // anticheat + release; the map layer has no
         // anticheat hook, so the release carries it).
@@ -3793,12 +3761,12 @@ impl Map {
         if let Some((state, _)) = self.item_loots.get_mut(&container) {
             state.players_looting.insert(player);
         }
-        // Fork sets `UNIT_FLAG_LOOTING` only when
+        // sets `UNIT_FLAG_LOOTING` only when
         // `!guid.IsItem`: item windows set no flag.
     }
 
-    /// `CMSG_AUTOSTORE_LOOT_ITEM` item arm (fork
-    /// `LootHandler.cpp:84-96`: entry gate, then the
+    /// `CMSG_AUTOSTORE_LOOT_ITEM` item arm (
+    /// entry gate, then the
     /// shared grant tail). Take marks `Changed`, even
     /// out of `Temporary`.
     pub fn handle_item_autostore(&mut self, player: ObjectGuid, guid: ObjectGuid, slot: u8) {
@@ -3830,7 +3798,7 @@ impl Map {
         self.send_loot_removed(player, slot);
     }
 
-    /// `CMSG_LOOT_MONEY` item arm (fork item arm:
+    /// `CMSG_LOOT_MONEY` item arm ( item arm:
     /// same gate, no group share, gold zeroed,
     /// `Changed`).
     pub fn handle_item_loot_money(&mut self, player: ObjectGuid, guid: ObjectGuid) {
@@ -3847,7 +3815,7 @@ impl Map {
         }
     }
 
-    /// Grant every remaining slot (fork
+    /// Grant every remaining slot (
     /// `AutoStoreLoot` on the disenchant release
     /// path). Slots that do not fit stay unlooted.
     fn autostore_item_remainder(&mut self, player: ObjectGuid, guid: ObjectGuid) {
@@ -3903,13 +3871,13 @@ impl Map {
         }
     }
 
-    /// `DoLootRelease` item arm (fork `LootHandler.cpp:541-573`):
+    /// `do_loot_release` item arm:
     /// temporary (disenchant) loot autostores the
     /// remainder then the container is destroyed;
     /// normal containers are destroyed only fully
     /// looted and not a bag. Returns whether the
     /// item still existed, which gates the caller's
-    /// trailing `SendLootRelease`.
+    /// trailing `send_loot_release`.
     fn do_item_loot_release(&mut self, player: ObjectGuid, guid: ObjectGuid) -> bool {
         let found = self
             .players
@@ -3993,8 +3961,7 @@ impl Map {
         true
     }
 
-    /// Resolved autostore slot (fork `LootItemInSlot`
-    /// out-params flattened).
+    /// Resolved autostore slot (out-params flattened).
     fn loot_item_in_slot(
         &self,
         creature: ObjectGuid,
@@ -4030,7 +3997,7 @@ impl Map {
                     kind: SlotKind::Ffa(slot as u8),
                 });
             }
-            // No FFA mark: fork returns the item with
+            // No FFA mark: returns the item with
             // `is_looted` from the slot itself.
             if item.is_looted {
                 return None;
@@ -4063,8 +4030,8 @@ impl Map {
     }
 
     /// Post-grant marks, notifies and count
-    /// bookkeeping for one taken slot (fork order
-    /// in `HandleAutostoreLootItemOpcode`).
+    /// bookkeeping for one taken slot ( order
+    /// in `packet handler`).
     fn apply_loot_take_marks(
         &mut self,
         player: ObjectGuid,
@@ -4125,17 +4092,16 @@ impl Map {
                     }
                 }
             }
-            // Saturating: fork decrements (wraps) in
+            // Saturating: decrements (wraps) in
             // the no-mark FFA quirk path.
             state.unlooted_count = state.unlooted_count.saturating_sub(1);
         }
     }
 
-    /// Bones take tail (fork `LootHandler.cpp:126-134`
+    /// Bones take tail ( 
     /// corpse arm): bones existence only — no distance
     /// gate, no alive/pickpocket gate, no roll-blocked
-    /// or master-loot guards (fork gates the master
-    /// guard on `lguid.IsCreature()`).
+    /// or master-loot guards (the master guard applies to creatures).
     fn autostore_corpse_item(&mut self, player: ObjectGuid, guid: ObjectGuid, slot: u8) {
         if !self.corpses.contains_key(&guid) {
             self.send_loot_release(player, guid);
@@ -4172,9 +4138,9 @@ impl Map {
         self.apply_loot_take_marks(player, guid, slot, &resolved);
     }
 
-    /// Corpse-take permission re-check (JEF-203 slice 5
-    /// safe-direction deviation): the fork creature
-    /// autostore arm never re-checks the `SendLoot`
+    /// Corpse-take permission re-check (JEF-203 recorded deviation
+    /// safe-direction deviation): the creature
+    /// autostore arm never re-checks the the loot window send
     /// permission ladder, so a NONE-permission window
     /// holder could take a plain unblocked slot. Corpse
     /// takes require a non-NONE permission; pickpocket
@@ -4196,7 +4162,7 @@ impl Map {
     /// chests share the take tail at the use band:
     /// no alive/pickpocket gate, no roll-blocked or
     /// master-loot guards — GO fills never set them
-    /// and fork leaves `ALL_PERMISSION` on the GO
+    /// and leaves `ALL_PERMISSION` on the GO
     /// branch — but the allowed-looter list still
     /// gates group-rule windows).
     pub fn handle_autostore_loot_item(&mut self, player: ObjectGuid, slot: u8) {
@@ -4254,9 +4220,9 @@ impl Map {
             self.send_loot_error(player, guid, loot_error::DIDNT_KILL);
             return;
         }
-        // Fork `ok_loot` (`LootHandler.cpp`): live
+        // `ok_loot`: live
         // victims serve takes only out of a pickpocket
-        // window (mark-gated; the fork's rogue-class
+        // window (mark-gated; the 's rogue-class
         // half is UNMODELED as in the money arm).
         if self.unit_is_alive(guid) && !self.pickpocketed.contains(&guid) {
             self.send_loot_error(player, guid, loot_error::DIDNT_KILL);
@@ -4307,7 +4273,7 @@ impl Map {
     }
 
     /// Master-loot steal guard for the creature
-    /// autostore arm (fork `LootHandler.cpp:173-184`):
+    /// autostore arm:
     /// over-threshold plain/conditional takes are
     /// master-only in master-loot groups.
     fn autostore_master_blocked(
@@ -4433,9 +4399,9 @@ impl Map {
     }
 
     // --------------------------------------------------
-    // Group loot rolls (`Group::GroupLoot` /
+    // Group loot rolls (`GroupLoot` /
     // `NeedBeforeGreed` / `CountTheRoll`), map-local:
-    // the fork voter set is already restricted to
+    // the voter set is already restricted to
     // allowed looters within loot XP distance of the
     // corpse, so no voter can live on another map.
     // --------------------------------------------------
@@ -4459,7 +4425,7 @@ impl Map {
         self.send_to_player(voter, packet);
     }
 
-    /// `Group::SendLootRoll` broadcast to voters.
+    /// `SendLootRoll` broadcast to voters.
     fn broadcast_loot_roll(
         &mut self,
         creature: ObjectGuid,
@@ -4487,7 +4453,7 @@ impl Map {
         }
     }
 
-    /// `Group::SendLootRollWon` broadcast to voters.
+    /// `SendLootRollWon` broadcast to voters.
     fn broadcast_loot_roll_won(
         &mut self,
         creature: ObjectGuid,
@@ -4515,7 +4481,7 @@ impl Map {
         }
     }
 
-    /// `Group::SendLootAllPassed` broadcast to voters.
+    /// `SendLootAllPassed` broadcast to voters.
     fn broadcast_loot_all_passed(&mut self, creature: ObjectGuid, roll: &LootRoll) {
         let mut writer = PacketWriter::new();
         writer.write_u64_le(creature.raw());
@@ -4533,7 +4499,7 @@ impl Map {
         }
     }
 
-    /// `Group::GroupLoot` / `NeedBeforeGreed` pass
+    /// `GroupLoot` / `NeedBeforeGreed` pass
     /// over the corpse items.
     fn start_loot_rolls(&mut self, creature: ObjectGuid, need_before_greed: bool) {
         let Some(state) = self.loots.get(&creature) else {
@@ -4565,7 +4531,7 @@ impl Map {
         }
     }
 
-    /// `Group::StartLootRoll` for one slot.
+    /// `StartLootRoll` for one slot.
     fn start_one_roll(
         &mut self,
         creature: ObjectGuid,
@@ -4648,7 +4614,7 @@ impl Map {
     }
 
     /// Winner grant shared by need/greed/single
-    /// resolutions. `need` selects the fork failure
+    /// resolutions. `need` selects the failure
     /// arm (need sets `lootOwner`, greed does not).
     fn award_roll_item(
         &mut self,
@@ -4658,7 +4624,7 @@ impl Map {
         need: bool,
     ) {
         if !self.players.contains_key(&winner) {
-            // Fork: need winner offline still claims
+            // need winner offline still claims
             // the item via `lootOwner` (and it stays
             // blocked); greed winner offline changes
             // nothing.
@@ -4697,7 +4663,7 @@ impl Map {
         }
     }
 
-    /// `Group::CountTheRoll`.
+    /// `CountTheRoll`.
     fn resolve_roll(&mut self, creature: ObjectGuid, roll: &LootRoll) {
         if roll.total_need > 0 {
             let mut best: u8 = 0;
@@ -4758,8 +4724,8 @@ impl Map {
     }
 
     /// `CMSG_LOOT_ROLL` (`HandleLootRoll` +
-    /// `Group::CountRollVote`). Safe-direction
-    /// deviation (JEF-203 slice 5): the fork counts
+    /// `CountRollVote`). Safe-direction
+    /// deviation (JEF-203 recorded deviation): the counts
     /// repeat votes from the same player again (totals
     /// are incremented per call), which double-counts
     /// and can resolve the roll early. A recorded vote
@@ -4838,8 +4804,8 @@ impl Map {
         }
     }
 
-    /// Roll timeouts (fork creature group-loot timer
-    /// expiring into `Group::EndRoll`, which resolves
+    /// Roll timeouts ( creature group-loot timer
+    /// expiring into `EndRoll`, which resolves
     /// every roll on the corpse).
     pub(crate) fn update_loot_rolls(&mut self) {
         let now = u64::from(self.now_ms);
@@ -4861,7 +4827,7 @@ impl Map {
         }
     }
 
-    /// `Group::SendLootStartRollsForPlayer`: re-send
+    /// `SendLootStartRollsForPlayer`: re-send
     /// pending roll prompts to a player entering the
     /// map.
     pub(crate) fn send_pending_rolls(&mut self, player: ObjectGuid) {
@@ -4981,7 +4947,7 @@ mod tests {
 
     /// Full take + money drains to `is_looted`, which
     /// is exactly the reopen-serves-empty / release-
-    /// destroys shape the fork pins to `isLooted`.
+    /// destroys shape the pins to `isLooted`.
     #[test]
     fn take_then_reopen_view_empty() {
         let mut state = container_state();
@@ -4994,8 +4960,8 @@ mod tests {
         assert!(Map::item_slot_in(&state, 9).is_none());
     }
 
-    /// `SkillGainChance` ladder (fork
-    /// `Player.cpp:5320-5329`, x10 tables): thresholds
+    /// `SkillGainChance` ladder (
+    ///, x10 tables): thresholds
     /// are inclusive, else orange.
     #[test]
     fn skill_gain_chance_ladder() {
@@ -5013,8 +4979,8 @@ mod tests {
         assert_eq!(skill_gain_chance(1, 100, 50, 25), 1000);
     }
 
-    /// Pickpocket repeat keeps quest state only (fork
-    /// `LootMgr.h:320` `leaveOnlyQuestItems`): items,
+    /// Pickpocket repeat keeps quest state only (
+    /// `leaveOnlyQuestItems`): items,
     /// gold, FFA/conditional marks, allowed/looting
     /// viewers, RR and the FFA flag drop; quest items
     /// and per-player quest marks survive.
@@ -5063,8 +5029,8 @@ mod tests {
         assert!(!state.has_ffa_quest_items);
     }
 
-    /// Vein release math (fork
-    /// `LootHandler.cpp:469-497`): maxed uses
+    /// Vein release math (
+    /// ): maxed uses
     /// deplete, below-min uses re-arm, and the
     /// middle roll compares against
     /// `100 * 0.8^(4/max * uses) + skill/(Req+25)`.
@@ -5090,8 +5056,8 @@ mod tests {
         );
     }
 
-    /// Orange-attempt fail predicate (fork
-    /// `Spell.cpp:6091`): negative reqs clamp to 0,
+    /// Orange-attempt fail predicate (
+    /// ): negative reqs clamp to 0,
     /// equality passes.
     #[test]
     fn skinning_try_again_predicate() {

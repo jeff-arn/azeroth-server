@@ -4,7 +4,7 @@
 use super::*;
 
 impl Map {
-    #[allow(clippy::too_many_lines)] // one prepare() port
+    #[allow(clippy::too_many_lines)] // one prepare path
     pub fn cast_spell(
         &mut self,
         caster: ObjectGuid,
@@ -16,13 +16,11 @@ impl Map {
         let Some(spell) = self.stores.spells.get(spell_id).cloned() else {
             return CastOutcome::UnknownSpell;
         };
-        // `SpellScript::OnInit` (fork `Spell`
-        // construction, `Spell.cpp:309`): per-cast
-        // script state, rolled before checks.
+        // Script init: per-cast script state, rolled
+        // before checks.
         let mut script_effect_pick: Option<u32> = None;
         self.spell_script_on_init(caster, &spell, &mut script_effect_pick);
-        // Failure packets carry the requested spell id
-        // (fork `m_originalSpellInfo`, `Spell.cpp:4533`);
+        // Failure packets carry the requested spell id;
         // the binding is fixed here, before the
         // downrank resolution below can shadow it.
         let requested_id = spell_id;
@@ -40,8 +38,8 @@ impl Map {
             return fail(self, cast_result::FAILED_CASTER_DEAD);
         }
         // Cast prevention by loss-of-control flags
-        // (fork Spell.cpp:6826-6838; mechanic-immunity
-        // and stun-interrupt-flag nuances unmodeled).
+        // (mechanic-immunity and stun-interrupt-flag
+        // nuances unmodeled).
         {
             let flags = self.unit_value_u32(caster, offsets::UNIT_FIELD_FLAGS);
             if flags & UNIT_FLAG_STUNNED != 0 {
@@ -66,14 +64,11 @@ impl Map {
         {
             return fail(self, cast_result::FAILED_UNKNOWN);
         }
-        // Auto-downrank for low-level unit targets
-        // (fork `SpellHandler.cpp:331`
-        // `SelectAuraRankForLevel`): the resolved rank
-        // carries the power cost, GO id, and aura; the
-        // failure packet keeps the requested id (fork
-        // `m_originalSpellInfo`, `Spell.cpp:4533`).
-        // `None` (no rank qualifies) fails LOWLEVEL
-        // after the target gates, like `Spell.cpp:5633`.
+        // Auto-downrank for low-level unit targets:
+        // the resolved rank carries the power cost, GO
+        // id, and aura; the failure packet keeps the
+        // requested id. `None` (no rank qualifies) fails
+        // LOWLEVEL after the target gates.
         let mut lowlevel_fail = false;
         let (spell_id, spell) = if caster.is_player()
             && !options.triggered
@@ -102,17 +97,15 @@ impl Map {
             (spell_id, spell)
         };
         // The current-cast slot gate applies only to
-        // non-triggered casts (fork prepare:
-        // `!m_IsTriggeredSpell && IsNonMeleeSpellCasted`).
+        // non-triggered casts.
         if !options.triggered && self.casts.contains_key(&caster) {
             return fail(self, cast_result::FAILED_SPELL_IN_PROGRESS);
         }
         // Projectile spells (`speed > 0`) cast
         // normally; their per-target effects are
-        // delayed at execution by distance/speed
-        // (`SPELL_STATE_DELAYED`).
+        // delayed at execution by distance/speed.
         // Charged spell modifiers dropped for this
-        // cast (`m_appliedMods`).
+        // cast.
         let mut applied_mods: Vec<(u32, u8)> = Vec::new();
         if !options.triggered {
             let now = self.now_ms;
@@ -122,15 +115,14 @@ impl Map {
             if gcd || self.has_cooldown(caster, &spell, options.cast_item) {
                 return fail(self, cast_result::FAILED_NOT_READY);
             }
-            // `GetErrorAtShapeshiftedCast` strict gate
-            // (`Spell::CheckCast`, non-triggered only).
+            // Shapeshifted-cast strict gate
+            // (non-triggered only).
             if let Some(reason) = self.shapeshift_cast_error(caster, &spell) {
                 return fail(self, reason);
             }
-            // Item casts are free
-            // (`CalculatePowerCost` returns 0 with a
-            // cast item); GCD + cooldown gates above
-            // still run for them.
+            // Item casts are free (power cost returns 0
+            // with a cast item); GCD + cooldown gates
+            // above still run for them.
             if options.cast_item.is_none() {
                 let cost = spell.power_cost(
                     self.unit_power(caster, spell.power_type),
@@ -139,8 +131,8 @@ impl Map {
                     self.unit_base(caster).map_or(0, |u| u.create_mana),
                     self.unit_base(caster).map_or(0, |u| u.create_health),
                 );
-                // `SPELLMOD_COST` at the power check never
-                // drops a charge (the take site does).
+                // Cost mods at the power check never
+                // drop a charge (the take site does).
                 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
                 let cost = self
                     .apply_spell_mod(
@@ -157,16 +149,14 @@ impl Map {
                 }
             }
         }
-        // `CheckItems` reagent/totem arm (fork
-        // `Spell::CheckCast` runs it for every
+        // Reagent/totem check arm (runs for every
         // non-passive cast, triggered included; the
-        // `IgnoreItemRequirements` rule inside decides
+        // ignore-item-requirements rule inside decides
         // whether a triggered cast pays its own).
         if let Some(reason) = self.check_reagents(caster, &spell, &options) {
             return fail(self, reason);
         }
-        // Finisher combo gate (`Spell::CheckCast`,
-        // `Spell.cpp:7108`): a player finisher with an
+        // Finisher combo gate: a player finisher with an
         // explicitly selected unit target requires the
         // combo target to be that unit. Warriors read
         // `FAILED_BAD_TARGETS` (Overpower marking rides
@@ -202,11 +192,10 @@ impl Map {
                 }
             }
         }
-        // TargetAuraState gate (`Spell::CheckCast`,
-        // `Spell.cpp:5868-5875`): HEALTHLESS_20 requires
-        // the unit target strictly below 20% health (the
-        // fork maintains the bit in `SetHealth`; computed
-        // live here — no aura-state field is maintained).
+        // Target-aura-state gate: HEALTHLESS_20 requires
+        // the unit target strictly below 20% health
+        // (computed live here — no aura-state field is
+        // maintained).
         if spell.target_aura_state == aura_state::HEALTHLESS_20_PERCENT {
             match target {
                 CastTarget::Unit(victim) => {
@@ -223,13 +212,12 @@ impl Map {
                 }
             }
         }
-        // Behind-target gate (`Spell::CheckCast`,
-        // `Spell.cpp:5772-5777`): a from-behind-only
+        // Behind-target gate: a from-behind-only
         // spell fails `SPELL_FAILED_NOT_BEHIND` unless
         // the caster is behind the unit target
-        // (`Unit::IsBehindTarget` strict: a creature
-        // whose current victim is the caster counts as
-        // facing it unless incapacitated or casting).
+        // (strict: a creature whose current victim is
+        // the caster counts as facing it unless
+        // incapacitated or casting).
         if spell.is_from_behind_only() {
             if let CastTarget::Unit(victim) = target {
                 let flags = self.unit_value_u32(victim, offsets::UNIT_FIELD_FLAGS);
@@ -262,17 +250,17 @@ impl Map {
         {
             return fail(self, reason);
         }
-        // Auto-downrank miss (`Spell.cpp:5633`): no chain
-        // rank qualifies for the target's level. The
-        // original (requested) spell fails LOWLEVEL.
+        // Auto-downrank miss: no chain rank qualifies
+        // for the target's level. The original
+        // (requested) spell fails LOWLEVEL.
         if lowlevel_fail {
             return fail(self, cast_result::FAILED_LOWLEVEL);
         }
-        // `SpellScript::OnCheckCast` (end of `CheckCast`).
+        // Script check-cast hook (end of cast checks).
         if let Some(reason) = self.spell_script_on_check_cast(caster, &spell, target) {
             return fail(self, reason);
         }
-        // `BattleGround::CheckSpellCast` override
+        // Battleground check-spell-cast override
         // (AV shredder charms 21544/21565;
         // `SPELL_FAILED_SPELL_UNAVAILABLE` = 0x2f).
         if self.bg.as_ref().is_some_and(|b| b.bg_type_id == 1)
@@ -282,9 +270,9 @@ impl Map {
         }
 
         // Triggered casts keep their DBC cast time
-        // (fork `CalculateCastTime` has no triggered
-        // zeroing; the spell simply shows no cast bar
-        // and ticks outside the current-cast slot).
+        // (no triggered zeroing; the spell simply shows
+        // no cast bar and ticks outside the current-cast
+        // slot).
         let mut cast_time = {
             let raw = spell.cast_time_ms(&self.stores.spells.tables);
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
@@ -300,8 +288,7 @@ impl Map {
                 .max(0.0) as u32
             }
         };
-        // `SpellScript::OnSuccessfulStart` (fork
-        // `Spell::Prepare`, `Spell.cpp:3585`).
+        // Script successful-start hook.
         self.spell_script_on_successful_start(caster, &spell, &mut cast_time);
         let counter = self.unit_base_mut(caster).map_or(0, |u| {
             let c = u.cast_counter;
@@ -340,12 +327,11 @@ impl Map {
         if cast_time > 0 && !options.triggered {
             self.send_spell_start(caster, &cast, &spell);
         }
-        // Slot placement (fork prepare): a triggered
-        // non-channeled cast never occupies the
-        // current-cast slot — timer 0 executes in
-        // this call point, timer > 0 ticks on the
-        // pending list. Channeled casts take the
-        // slot (`SetCurrentCastedSpell`).
+        // Slot placement: a triggered non-channeled
+        // cast never occupies the current-cast slot —
+        // timer 0 executes in this call point, timer > 0
+        // ticks on the pending list. Channeled casts
+        // take the slot.
         if options.triggered && !cast.channeled {
             if cast_time == 0 {
                 self.execute_cast(caster, cast);
@@ -361,8 +347,7 @@ impl Map {
         CastOutcome::Started
     }
 
-    /// `Unit::CastSpell` with an explicit original
-    /// caster (fork `Spell::m_originalCasterGUID`),
+    /// Cast-spell with an explicit original caster,
     /// used by the spirit-healer gossip arm.
     pub fn cast_spell_with_original_caster(
         &mut self,
@@ -380,13 +365,12 @@ impl Map {
         outcome
     }
 
-    /// `SPELL_EFFECT_SKINNING` branch (fork
-    /// `Spell.cpp:6069-6094`): runs before every other
+    /// Skinning branch: runs before every other
     /// target check — corpses fail the alive gate below
     /// by definition. The spell range still applies
-    /// (fork checks range at cast; `SendLoot` skips it
-    /// for skinning, `Player.cpp:7884`). Returns `None`
-    /// for non-skinning spells.
+    /// (range is checked at cast; loot send skips it
+    /// for skinning). Returns `None` for non-skinning
+    /// spells.
     fn check_skinning_target(
         &mut self,
         caster: ObjectGuid,
@@ -424,14 +408,13 @@ impl Map {
         Some(CastOutcome::Started)
     }
 
-    /// `SPELL_EFFECT_PICKPOCKET` branch (fork
-    /// `Spell.cpp:6188-6198`): the victim-side pockets
+    /// Pickpocket branch: the victim-side pockets
     /// check. The alive/range/hostile gates stay in the
     /// generic unit arm below; this returns `None` for
     /// non-pickpocket spells and for victims that pass.
-    /// Explicit non-goal: no `TARGET_IN_COMBAT` gate
-    /// (compiled out at `SUPPORTED=5875`, 1.12.1 —
-    /// usable in combat while stealthed).
+    /// Explicit non-goal: no in-combat gate (compiled
+    /// out at 5875, 1.12.1 — usable in combat while
+    /// stealthed).
     fn check_pickpocket_target(
         &self,
         caster: ObjectGuid,
@@ -450,15 +433,12 @@ impl Map {
         None
     }
 
-    /// `SPELL_EFFECT_SKIN_PLAYER_CORPSE` branch (fork
-    /// `Spell.cpp:3305` + `:4870`): the effect carries
-    /// its own corpse/dead-player resolution (fork
-    /// `SpellEffects.cpp:5735-5760`) and has no
-    /// range/LOS corpse gate — every other check
-    /// (`CheckTarget` alive gates, `CheckRange`) would
-    /// reject the corpse guid or the dead player, so the
-    /// branch accepts any unit target here, exactly as
-    /// the fork's pass-through group does.
+    /// Skin-player-corpse branch: the effect carries
+    /// its own corpse/dead-player resolution and has no
+    /// range/LOS corpse gate — every other check (alive
+    /// gates, range) would reject the corpse guid or the
+    /// dead player, so the branch accepts any unit
+    /// target here.
     fn check_insignia_target(spell: &SpellEntry, target: CastTarget) -> Option<CastOutcome> {
         if !spell
             .effects
@@ -473,8 +453,7 @@ impl Map {
         Some(CastOutcome::Started)
     }
 
-    /// Spell-loot victim gates (fork `Spell.cpp:6069-6094`
-    /// skinning + `:6188-6198` pickpocket + `:3305`
+    /// Spell-loot victim gates (skinning + pickpocket +
     /// insignia): run before every other target check —
     /// corpses fail the alive gate below by definition,
     /// and the pickpocket pockets check keys on the
@@ -497,7 +476,7 @@ impl Map {
         self.check_skinning_target(caster, spell, target, applied_mods, triggered)
     }
 
-    #[allow(clippy::too_many_lines)] // one CheckCast-target port
+    #[allow(clippy::too_many_lines)] // one check-target path
     fn check_target(
         &mut self,
         caster: ObjectGuid,
@@ -511,11 +490,9 @@ impl Map {
         {
             return outcome;
         }
-        // Resurrect corpse arm (`Spell::CheckCast`
-        // resurrect case, `Spell.cpp:5907-5920`): a
-        // corpse target must resolve to a corpse on
-        // this map (range to the corpse like the fork
-        // CheckRange; LOS is unwired in this module).
+        // Resurrect corpse arm: a corpse target must
+        // resolve to a corpse on this map (range to the
+        // corpse; LOS is unwired in this module).
         // Unit/self shapes keep the generic arms below
         // (the effect itself no-ops on living targets).
         if spell
@@ -564,14 +541,11 @@ impl Map {
             // the subset, so no unit target is required.
             // Caster-centered AoE enumerations likewise
             // start (victim expansion is a recorded
-            // Slice 5 gap; effects land on the caster
-            // target slot). `UNIT_CASTER_MASTER`
-            // (Sacrifice) resolves to the owner or
-            // nothing at fill time
-            // (`Spell.cpp:2856`) with no check-time
-            // failure; the caster's pet likewise
-            // starts (fork skips pet-target-existence
-            // checks, `Spell.cpp:7211`) while
+            // gap; effects land on the caster target
+            // slot). Unit-caster-master (Sacrifice)
+            // resolves to the owner or nothing at fill
+            // time with no check-time failure; the
+            // caster's pet likewise starts while
             // execution resolves the pet server-side.
             // Player master/pet casts collect on the
             // caster/pet respectively.
@@ -579,11 +553,10 @@ impl Map {
             | tgt::LOCATION_UNIT_MINION_POSITION
             | tgt::LOCATION_CASTER_SRC
             // Directional caster locations (Portal's
-            // TRANS_DOOR at LOCATION_CASTER_FRONT):
-            // the destination is computed server-side
-            // from caster position + orientation, so
-            // no explicit target is required and the
-            // fork check passes.
+            // door at front): the destination is
+            // computed server-side from caster position
+            // + orientation, so no explicit target is
+            // required and the check passes.
             | tgt::LOCATION_CASTER_FRONT
             | tgt::LOCATION_CASTER_BACK
             | tgt::LOCATION_CASTER_LEFT
@@ -594,22 +567,19 @@ impl Map {
             | tgt::LOCATION_CASTER_BACK_RIGHT
             | tgt::LOCATION_CASTER_FRONT_LEAP
             | tgt::ENUM_UNITS_ENEMY_IN_CONE
-            // Script AoE at the caster (JEF-25): no
-            // explicit target is required (fork
-            // `Spell::CheckCast` imposes none for this
-            // mode); victim selection runs at fill time
-            // under `spell_script_target` bounds.
+            // Script AoE at the caster: no explicit
+            // target is required; victim selection runs
+            // at fill time under script-target bounds.
             | tgt::ENEMY_AOE_AT_SRC_LOC_SCRIPT => CastOutcome::Started,
             // Ground enumerations: destination comes
             // from the client (or the caster for
             // scripted casts); range gates to the
-            // destination like the fork's CheckRange.
-            // The fishing spot (39) rides along: the
-            // client sends the bobber destination and
-            // the water gate runs in the effect itself
-            // (fork `SpellEffects.cpp:5538-5678`), so a
-            // non-dest target starts unchecked here and
-            // the radius branch places it there.
+            // destination. The fishing spot rides along:
+            // the client sends the bobber destination
+            // and the water gate runs in the effect
+            // itself, so a non-dest target starts
+            // unchecked here and the radius branch
+            // places it there.
             tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC
             | tgt::ENUM_UNITS_FRIEND_AOE_AT_DEST_LOC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC
@@ -654,9 +624,8 @@ impl Map {
                 if !alive {
                     return CastOutcome::Failed(cast_result::FAILED_TARGETS_DEAD);
                 }
-                // Creature-type gate (`CheckCast`
-                // :5710): explicit non-caster targets
-                // only; players get the dedicated
+                // Creature-type gate: explicit non-caster
+                // targets only; players get the dedicated
                 // reason.
                 if victim != caster && !self.check_target_creature_type(spell, victim) {
                     return CastOutcome::Failed(if victim.is_player() {
@@ -665,8 +634,7 @@ impl Map {
                         cast_result::FAILED_BAD_TARGETS
                     });
                 }
-                // Positive-spell immunity gate
-                // (`Spell::CheckTarget`).
+                // Positive-spell immunity gate.
                 #[allow(clippy::cast_possible_wrap)]
                 if victim != caster
                     && spell.is_positive_spell()
@@ -682,20 +650,18 @@ impl Map {
                 if mode == tgt::UNIT_ENEMY && !Self::is_hostile_pair(caster, victim) {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                 }
-                // Chain heal is an explicit friendly unit target
-                // (fork `SpellEntry.h` IsExplicitPositiveTarget):
+                // Chain heal is an explicit friendly unit target:
                 // the single-target component is the unit target.
                 if (mode == tgt::UNIT_FRIEND || mode == tgt::UNIT_FRIEND_CHAIN_HEAL || mode == tgt::UNIT_RAID || mode == tgt::UNIT_RAID_AND_CLASS)
                     && Self::is_hostile_pair(caster, victim)
                 {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                 }
-                // `SPELL_FAILED_AURA_BOUNCED` (fork
-                // `Spell.cpp:5582`): a positive non-AoE
+                // Aura-bounced failure: a positive non-AoE
                 // aura application never starts when
                 // the target holds a higher rank of the
                 // same chain. Triggered casts skip the
-                // gate (fork `CheckCast` early-OK).
+                // gate.
                 if !triggered
                     && spell.is_positive_spell()
                     && spell
@@ -711,8 +677,7 @@ impl Map {
                     return CastOutcome::Failed(cast_result::FAILED_AURA_BOUNCED);
                 }
                 let cpos = self.unit_position(caster).unwrap_or_default();
-                // `SPELLMOD_RANGE` (`CheckRange`; range
-                // checks never drop charges).
+                // Range mod (range checks never drop charges).
                 let range = self.apply_spell_mod(
                     caster,
                     spell,
@@ -733,7 +698,7 @@ impl Map {
     }
 
     fn targets_write(target: CastTarget, caster: ObjectGuid, payload: &mut PacketWriter) {
-        // `SpellCastTargets::write` subset: u16 mask +
+        // Cast-target write subset: u16 mask +
         // packed unit guid.
         match target {
             CastTarget::Unit(guid) => {
@@ -781,7 +746,7 @@ impl Map {
     pub fn cancel_cast(&mut self, caster: ObjectGuid, interrupted: bool) {
         // Channel interrupt closes the bar via
         // `MSG_CHANNEL_UPDATE(0)` in `end_channel`
-        // (no SPELL_FAILURE family).
+        // (no failure family).
         if self.casts.get(&caster).is_some_and(|c| c.channeling) {
             self.end_channel(caster, true);
             return;
@@ -811,28 +776,23 @@ impl Map {
         self.broadcast_movement(caster, &packet);
     }
 
-    /// `SpellCaster::InterruptNonMeleeSpells`
-    /// (`SpellCaster.cpp:1783-1796`): interrupts the
+    /// Interrupt-non-melee-spells: interrupts the
     /// single-slot cast when present, filtered by
-    /// `spell_id` (0 = any). Divergences from the fork,
-    /// all recorded: `with_delayed` is a no-op (there is
-    /// no delayed spell state in this subset — the
-    /// `delay_spell_at_damage` comment shows the fork
-    /// delayed arm is unreachable, and `DelayedSpellHit`
-    /// is a separate hit list, matching the fork where
-    /// delayed hits are also not slot-interrupted);
-    /// there is no autorepeat or melee slot (hunter
-    /// auto-shot lives elsewhere); channeled casts close
-    /// via `end_channel` with no `SMSG_SPELL_FAILED_OTHER`
-    /// (consistent with the existing channel convention);
-    /// no GCD is reset (the GCD is added at execution,
-    /// so a preparing cast has none to clear — the same
-    /// outcome as the fork's `ResetGCD`).
-    /// `WorldSession::HandleCancelChanneling`
-    /// (`SpellHandler.cpp:491`): interrupt the current
+    /// `spell_id` (0 = any). Recorded divergences:
+    /// `with_delayed` is a no-op (there is no delayed
+    /// spell state in this subset — delayed hits are
+    /// a separate hit list, also not
+    /// slot-interrupted); there is no autorepeat or
+    /// melee slot (hunter auto-shot lives elsewhere);
+    /// channeled casts close via `end_channel` with no
+    /// failed-other send (consistent with the existing
+    /// channel convention); no GCD is reset (the GCD
+    /// is added at execution, so a preparing cast has
+    /// none to clear).
+    /// Cancel-channeling handler: interrupt the current
     /// channeled spell (spell id in the packet is
     /// unused); triggered channels are immune. The
-    /// remote-control mover arm has no Rust slot.
+    /// remote-control mover arm has no slot here.
     pub fn interrupt_channeling(&mut self, caster: ObjectGuid) {
         let live = self
             .casts
@@ -860,16 +820,14 @@ impl Map {
         self.cancel_cast(caster, true);
     }
 
-    /// `Unit::InterruptSpellsCastedOnMe`
-    /// (`Unit.cpp:10238-10268`): interrupts every
+    /// Interrupt-spells-cast-on-me: interrupts every
     /// non-melee cast whose unit target is `target`.
-    /// Fork-flag mapping: the delayed-event half of
-    /// `killDelayed` is a no-op (no delayed spell state
-    /// in this subset); the friendliness skip
-    /// (`interruptPositiveSpells=false`) rides the
-    /// `is_hostile_pair` subset; the stalked exemption
-    /// (`onlyIfNotStalked`) is unmodeled — no stalked
-    /// tracking exists. Range is the fork's 100m
+    /// Flag mapping: the delayed-event half of
+    /// `killDelayed` is a no-op (no delayed spell
+    /// state in this subset); the friendliness skip
+    /// rides the `is_hostile_pair` subset; the
+    /// stalked exemption is unmodeled — no stalked
+    /// tracking exists. Range is the 100m
     /// object-range check.
     pub(crate) fn interrupt_spells_casted_on_me(&mut self, target: ObjectGuid, kill_delayed: bool) {
         let _ = kill_delayed;
@@ -900,11 +858,9 @@ impl Map {
         }
     }
 
-    /// The shared pushback resist total
-    /// (`GetTotalAuraModifier(SPELL_AURA_RESIST_PUSHBACK)`;
-    /// the fork adds it to the spellmod-adjusted 100
-    /// then subtracts 100, and spell mods are identity
-    /// in this subset).
+    /// The shared pushback resist total (adds to the
+    /// spellmod-adjusted 100 then subtracts 100, and
+    /// spell mods are identity in this subset).
     fn pushback_resist_chance(&self, victim: ObjectGuid) -> i32 {
         self.aura_holders(victim)
             .iter()
@@ -914,10 +870,10 @@ impl Map {
             .sum()
     }
 
-    /// The fork pushback resist roll shared by
-    /// `Delayed`/`DelayedChannel`: 100 through
-    /// `SPELLMOD_NOT_LOSE_CASTING_TIME`, plus the
-    /// `RESIST_PUSHBACK` aura total, minus 100,
+    /// The pushback resist roll shared by
+    /// delayed/delayed-channel: 100 through the
+    /// not-lose-casting-time mod, plus the
+    /// resist-pushback aura total, minus 100,
     /// vs `irand(0, 99)`.
     fn pushback_resisted(&mut self, victim: ObjectGuid, spell: &SpellEntry) -> bool {
         let mut applied = self
@@ -941,15 +897,14 @@ impl Map {
     }
 
     /// Damage-taken cast interference (the
-    /// `DealDamage` current-spell loop, `Unit.cpp`
-    /// ~896): channeled casts take the
-    /// `DelayedChannel`/channel-cancel arm; preparing
-    /// player casts take `Spell::Delayed`
-    /// (`Spell.cpp:7686`) — `DAMAGE_CANCELS` interrupts,
-    /// otherwise pushback gated by `DAMAGE_PUSHBACK`
-    /// and the resist roll. The fork delayed-state arm
-    /// is unreachable (no projectile delay), and
-    /// creature casts are never pushed.
+    /// current-spell loop on damage): channeled casts
+    /// take the delayed-channel/channel-cancel arm;
+    /// preparing player casts take delayed pushback —
+    /// damage-cancels interrupts, otherwise pushback
+    /// gated by damage-pushback and the resist roll.
+    /// The delayed-state arm is unreachable (no
+    /// projectile delay), and creature casts are
+    /// never pushed.
     pub(super) fn delay_spell_at_damage(&mut self, attacker: ObjectGuid, victim: ObjectGuid) {
         let Some((spell_id, channeling)) =
             self.casts.get(&victim).map(|c| (c.spell_id, c.channeling))
@@ -1009,10 +964,10 @@ impl Map {
         self.send_to_player(victim, packet);
     }
 
-    /// `Spell::DelayedChannel` (`Spell.cpp:7725`):
-    /// shorten the channel and its holders by the
-    /// scheduled delay, then refresh the client bar
-    /// (or interrupt when nothing remains).
+    /// Delayed channel: shorten the channel and its
+    /// holders by the scheduled delay, then refresh
+    /// the client bar (or interrupt when nothing
+    /// remains).
     fn delay_channel(&mut self, victim: ObjectGuid) {
         let Some(spell_id) = self.casts.get(&victim).map(|c| c.spell_id) else {
             return;
@@ -1054,8 +1009,7 @@ impl Map {
         }
     }
 
-    /// `Unit::DelaySpellAuraHolder` +
-    /// `RefreshAuraPeriodicTimers`/`UpdatePeriodicTimer`:
+    /// Delay-aura-holders + periodic-timer refresh:
     /// shorten matching holders and realign their
     /// periodic timers to the new duration so the
     /// remaining tick count still divides evenly.
@@ -1102,8 +1056,8 @@ impl Map {
         }
     }
 
-    /// `Spell::update` + `Spell::cast` subset.
-    #[allow(clippy::too_many_lines)] // one cast() port
+    /// Cast update + execution subset.
+    #[allow(clippy::too_many_lines)] // one cast path
     pub(crate) fn update_cast(&mut self, caster: ObjectGuid, diff_ms: u32) {
         if self.casts.get(&caster).is_some_and(|c| c.channeling) {
             self.update_channel(caster, diff_ms);
@@ -1125,7 +1079,7 @@ impl Map {
         self.execute_cast(caster, cast);
     }
 
-    /// Fork per-target projectile flight time
+    /// Per-target projectile flight time
     /// (`floor(dist / speed * 1000)`, center distance
     /// clamped to at least 5; self hits never delay).
     fn projectile_delay_ms(&self, caster: ObjectGuid, victim: ObjectGuid, speed: f32) -> i32 {
@@ -1144,19 +1098,17 @@ impl Map {
         ms
     }
 
-    /// Land one projectile-delayed hit
-    /// (`handle_delayed` -> `DoAllEffectOnTarget`),
-    /// then the cast's `finish()` tail on its last
-    /// scheduled hit.
+    /// Land one projectile-delayed hit, then the
+    /// cast's finish tail on its last scheduled hit.
     fn apply_delayed_hit(&mut self, mut hit: DelayedSpellHit) {
         let Some(spell) = self.stores.spells.get(hit.spell_id).cloned() else {
             return;
         };
-        // The fork keeps the spell while its caster
-        // is in the world (a dead caster's projectile
-        // still lands); a caster removed from the map
-        // deletes the spell, and a removed victim
-        // drops just this hit.
+        // The spell persists while its caster is in
+        // the world (a dead caster's projectile still
+        // lands); a caster removed from the map deletes
+        // the spell, and a removed victim drops just
+        // this hit.
         if self.unit_base(hit.caster).is_none() && !self.gameobjects.contains_key(&hit.caster) {
             return;
         }
@@ -1192,17 +1144,16 @@ impl Map {
         }
     }
 
-    /// The `cast()` execution body for a cast whose
-    /// timer has elapsed (also run inline for
-    /// slot-less triggered casts, fork prepare:
-    /// triggered timer 0 executes in the call point).
-    #[allow(clippy::too_many_lines)] // one cast() port (split from update_cast)
-    /// `IgnoreItemRequirements` (`Spell.cpp:7141`):
-    /// a triggered cast ignores item requirements
-    /// unless its master spell exists and carries no
-    /// reagent in slot 0 — then the triggered cast
-    /// pays its own. The traded-item-target arm has
-    /// no row flag here.
+    /// The execution body for a cast whose timer has
+    /// elapsed (also run inline for slot-less
+    /// triggered casts: triggered timer 0 executes in
+    /// the call point).
+    #[allow(clippy::too_many_lines)] // one cast path (split from update_cast)
+    /// Ignore-item-requirements: a triggered cast
+    /// ignores item requirements unless its master
+    /// spell exists and carries no reagent in slot 0
+    /// — then the triggered cast pays its own. The
+    /// traded-item-target arm has no row flag here.
     fn ignore_item_requirements(&self, triggered: bool, triggered_by_spell: u32) -> bool {
         if !triggered {
             return false;
@@ -1215,14 +1166,14 @@ impl Map {
                 .is_some_and(|master| master.reagents[0] == 0))
     }
 
-    /// The reagent + totem-item arm of `CheckItems`
-    /// (`Spell.cpp:7315`): player casters only,
-    /// passive spells skip (fork `CheckCast` gate).
-    /// Missing reagent -> `ITEM_NOT_READY`; missing
-    /// totem item -> `ITEM_GONE`. The cast-item
-    /// charge nuance is unmodeled (`CastItemCtx`
-    /// carries no charges), so a cast item counts
-    /// toward its own reagent like any stack.
+    /// The reagent + totem-item arm of the
+    /// check-items rule: player casters only, passive
+    /// spells skip. Missing reagent ->
+    /// `ITEM_NOT_READY`; missing totem item ->
+    /// `ITEM_GONE`. The cast-item charge nuance is
+    /// unmodeled (`CastItemCtx` carries no charges),
+    /// so a cast item counts toward its own reagent
+    /// like any stack.
     fn check_reagents(
         &self,
         caster: ObjectGuid,
@@ -1253,13 +1204,12 @@ impl Map {
         None
     }
 
-    /// `CheckTargetCreatureType` (`Spell.cpp:7646`):
-    /// aura 8179 exempts the target; Curse of Doom
-    /// (603) refuses player-owned targets outright
-    /// and widens to all types; Dismiss Pet (2641)
-    /// and Taming Lesson (23356) clear the mask.
-    /// A zero target mask (creature type NONE)
-    /// passes any spell mask.
+    /// Check-target-creature-type: aura 8179 exempts
+    /// the target; Curse of Doom (603) refuses
+    /// player-owned targets outright and widens to
+    /// all types; Dismiss Pet (2641) and Taming Lesson
+    /// (23356) clear the mask. A zero target mask
+    /// (creature type NONE) passes any spell mask.
     pub(crate) fn check_target_creature_type(
         &self,
         spell: &SpellEntry,
@@ -1270,8 +1220,8 @@ impl Map {
         }
         let mut mask = spell.target_creature_type;
         if spell.id == 603 {
-            // `GetCharmerOrOwnerPlayerOrPlayerItself`
-            // via the SUMMONEDBY/CHARMEDBY fields.
+            // Charmer/owner check via the
+            // summoned-by/charmed-by fields.
             let player_owned = target.is_player()
                 || self.unit_base(target).is_some_and(|unit| {
                     let values = unit.world.object.values();
@@ -1294,10 +1244,10 @@ impl Map {
         target_mask == 0 || (i32::from_ne_bytes(mask.to_ne_bytes()) & target_mask) != 0
     }
 
-    /// `TakeReagents` (`Spell.cpp:5257`): destroy the
-    /// reagent counts from the player caster's
-    /// inventory; the actor persists the row changes
-    /// from the emitted event.
+    /// Take reagents: destroy the reagent counts from
+    /// the player caster's inventory; the actor
+    /// persists the row changes from the emitted
+    /// event.
     fn take_reagents(&mut self, caster: ObjectGuid, spell: &SpellEntry, cast: &ActiveCast) {
         if !caster.is_player()
             || self.ignore_item_requirements(cast.triggered, cast.triggered_by_spell)
@@ -1321,7 +1271,7 @@ impl Map {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // one cast() port
+    #[allow(clippy::too_many_lines)] // one cast path
     pub(crate) fn execute_cast(&mut self, caster: ObjectGuid, mut cast: ActiveCast) {
         let Some(spell) = self.stores.spells.get(cast.spell_id).cloned() else {
             return;
@@ -1333,13 +1283,13 @@ impl Map {
             return;
         }
 
-        // TakePower + GCD + cooldowns at cast(),
-        // fork split: `TakePower` early-returns only
-        // for cast-item and aura-triggered casts (a
-        // plain triggered cast still pays, unchecked);
-        // GCD is added only for non-triggered casts
-        // (prepare); `SendSpellCooldown` adds the
-        // spell/category cooldown for every cast.
+        // Power + GCD + cooldowns at execution, split:
+        // power-take early-returns only for cast-item
+        // and aura-triggered casts (a plain triggered
+        // cast still pays, unchecked); GCD is added
+        // only for non-triggered casts; the cooldown
+        // send adds the spell/category cooldown for
+        // every cast.
         if cast.cast_item.is_none()
             && !cast.triggered_by_aura
             && (caster.is_player() || caster.is_creature_or_pet())
@@ -1364,11 +1314,9 @@ impl Map {
                 .max(0.0) as u32;
             let current = self.unit_power(caster, spell.power_type);
             self.unit_set_power(caster, spell.power_type, current.saturating_sub(power_cost));
-            // `Spell::TakePower` five-second timer
-            // (`Spell.cpp:5252-5255`): a positive mana
-            // spend without
-            // `SPELL_ATTR_EX2_DONT_BLOCK_MANA_REGEN`
-            // (0x02000000) arms `SetLastManaUse`.
+            // Take-power five-second timer: a positive
+            // mana spend without the dont-block-mana-regen
+            // flag (0x02000000) arms last-mana-use.
             if spell.power_type as usize == mangos_entities::unit::POWER_MANA
                 && power_cost > 0
                 && spell.attributes_ex2 & 0x0200_0000 == 0
@@ -1399,19 +1347,16 @@ impl Map {
         } else {
             self.add_cooldowns(caster, &spell, &mut cast.applied_mods, None);
         }
-        // `TakeReagents` (fork `Spell::cast`, before
-        // `HandleEffects` so a crafted item can land
-        // in the freed slot).
+        // Take reagents (before handle-effects so a
+        // crafted item can land in the freed slot).
         self.take_reagents(caster, &spell, &cast);
-        // `SpellScript::OnCast` (fork `Spell::cast`
-        // after TakePower/TakeReagents,
-        // `Spell.cpp:3827`).
+        // Script on-cast hook (after power/reagents).
         self.spell_script_on_cast(caster, &spell, cast.target);
 
         let victims = self.collect_targets(caster, &spell, cast.target);
-        // `EffectPersistentAA` runs once per cast at
-        // the destination (fork executes it from the
-        // location target list, not per unit victim).
+        // Persistent area aura runs once per cast at
+        // the destination (executed from the location
+        // target list, not per unit victim).
         if let Some(eff_index) = spell
             .effects
             .iter()
@@ -1431,9 +1376,9 @@ impl Map {
         let mut misses: Vec<(ObjectGuid, u8)> = Vec::new();
         let mut hit_victims: Vec<ObjectGuid> = Vec::new();
         for victim in &victims {
-            // Spell-level immunity (`Spell::TakeTarget`
-            // missCondition): damage-immune (hostile
-            // only) or spell-immune -> SPELL_MISS_IMMUNE.
+            // Spell-level immunity (take-target miss
+            // condition): damage-immune (hostile only)
+            // or spell-immune -> immune miss.
             #[allow(clippy::cast_possible_wrap)]
             let school_mask = 1i32 << spell.school;
             if *victim != caster
@@ -1441,7 +1386,7 @@ impl Map {
                     && self.is_immune_to_damage(*victim, school_mask, Some(&spell)))
                     || self.is_immune_to_spell(*victim, &spell, false))
             {
-                misses.push((*victim, 7)); // SPELL_MISS_IMMUNE
+                misses.push((*victim, 7)); // immune
                 continue;
             }
             if spell_meleedamage(spell.dmg_class) {
@@ -1452,7 +1397,7 @@ impl Map {
                     hits.push(*victim);
                     hit_victims.push(*victim);
                 } else {
-                    misses.push((*victim, 1)); // SPELL_MISS_MISS
+                    misses.push((*victim, 1)); // miss
                 }
             } else if spell_is_positive_for_target(&spell) {
                 hits.push(*victim);
@@ -1464,25 +1409,22 @@ impl Map {
                     hits.push(*victim);
                     hit_victims.push(*victim);
                 } else {
-                    misses.push((*victim, 2)); // SPELL_MISS_RESIST
+                    misses.push((*victim, 2)); // resist
                 }
             }
         }
 
         self.send_spell_go(caster, &cast, &spell, &hits, &misses);
-        // `SpellScript::OnHit` miss path (fork
-        // `Spell.cpp:1584`).
+        // Script on-hit miss path.
         if cast.can_trigger_procs {
             for (victim, _) in &misses {
                 self.spell_script_on_hit(caster, &spell, *victim, false);
             }
         }
-        // `Spell::DoSpellHit` miss arm for pickpocket
-        // (fork `Spell.cpp:1393-1417`): a failed
+        // Do-spell-hit miss arm for pickpocket: a failed
         // pickpocket breaks stealth and pulls aggro; a
         // hit keeps stealth. Gated on the effect, not
-        // the DBC attribute row (the slice keys on
-        // effect 71 + unit target, DBC-agnostic).
+        // the DBC attribute row.
         if spell.effects.iter().any(|e| e.effect == effect::PICKPOCKET) && !misses.is_empty() {
             self.remove_spells_causing_aura(caster, aura_type::MOD_STEALTH);
             for (victim, _) in &misses {
@@ -1491,19 +1433,19 @@ impl Map {
                 }
             }
         }
-        // `TakeCastItem` runs in `cast()` right after
-        // `SendSpellGo` (the item must outlive the GO
-        // packet's cast-item GUID); triggered casts
-        // skip it outside trade-item targets, which
-        // are unmodeled.
+        // Take-cast-item runs right after the GO send
+        // (the item must outlive the GO packet's
+        // cast-item GUID); triggered casts skip it
+        // outside trade-item targets, which are
+        // unmodeled.
         if let Some(item) = cast.cast_item
             && !cast.triggered
             && caster.is_player()
         {
             self.take_cast_item(caster, item);
         }
-        // Cast-end proc raise (fork raises it in
-        // `cast()` before effect application).
+        // Cast-end proc raise (raised before effect
+        // application).
         if cast.can_trigger_procs {
             let main_target = victims.first().copied();
             let ex = if main_target.is_none_or(|t| hit_victims.contains(&t)) {
@@ -1542,15 +1484,13 @@ impl Map {
             },
             applied_mods: cast.applied_mods.clone(),
         };
-        // Projectile delay (`SPELL_STATE_DELAYED`):
-        // hits with a flight time are scheduled and
-        // land in `update_casts`; the rest apply now.
-        // Channeled casts keep the immediate path (no
-        // channeled spell in the modeled subset has a
-        // projectile speed).
-        // `needDrop` input for the finisher tail
-        // (`Spell.cpp:4467-4478`): any non-caster miss
-        // keeps the combo points.
+        // Projectile delay: hits with a flight time are
+        // scheduled and land in `update_casts`; the rest
+        // apply now. Channeled casts keep the immediate
+        // path (no channeled spell in the modeled subset
+        // has a projectile speed).
+        // Drop-flag input for the finisher tail: any
+        // non-caster miss keeps the combo points.
         let missed_non_caster = misses.iter().any(|(missed, _)| *missed != caster);
         let mut delayed: Vec<DelayedSpellHit> = Vec::new();
         for victim in hit_victims {
@@ -1601,37 +1541,34 @@ impl Map {
                 cast.triggered_by_spell,
                 cast.script_effect_pick,
             ) {
-                // Fork `finish()` inside an effect (the
-                // fishing water gate): the arm already
-                // sent the fail packet; the cast ends
-                // here with no channel and no
-                // successful-finish tail.
+                // Finish inside an effect (the fishing
+                // water gate): the arm already sent the
+                // fail packet; the cast ends here with
+                // no channel and no successful-finish
+                // tail.
                 return;
             }
         }
-        // Start channeling (the `handle_immediate`
-        // tail). Effects are already applied in this
-        // subset, so `MSG_CHANNEL_START` follows their
-        // packets where the fork sends it first.
+        // Start channeling. Effects are already applied
+        // in this subset, so `MSG_CHANNEL_START` follows
+        // their packets (sent first elsewhere).
         if cast.channeled && !cast.channeling {
             self.start_channel(caster, cast, &spell, &hits);
         } else if let Some(last) = delayed.last_mut() {
-            // `finish()` runs when the last delayed
-            // target lands (fork `handle_delayed`).
+            // Finish runs when the last delayed target
+            // lands.
             last.finish = true;
             self.pending_delayed.extend(delayed);
         } else {
-            // `SpellScript::OnSuccessfulFinish`
-            // (fork `Spell::finish`, `Spell.cpp:4519`)
-            // with the finishing-move combo tail.
+            // Script successful-finish hook with the
+            // finishing-move combo tail.
             self.clear_combo_on_spell_finish(caster, &spell, missed_non_caster);
             self.spell_script_on_successful_finish(caster, &spell, cast.target);
             self.remove_exhausted_spell_mods(caster, &cast.applied_mods);
         }
     }
 
-    /// `SendChannelStart` + channel state entry
-    /// (`Spell.cpp:4002-4012, 5138`): fields, direct
+    /// Channel start + state entry: fields, direct
     /// start packet to a player caster, cast retained
     /// with the channel duration as its timer.
     fn start_channel(
@@ -1655,12 +1592,12 @@ impl Map {
         cast.channel_cost_ms = 1000;
         if let Some(u) = self.unit_base_mut(caster) {
             let values = u.values();
-            // Fork `SendChannelStart` (`Spell.cpp:5123-5127`)
-            // only touches the channel object for a
-            // non-caster first hit; a null target leaves
-            // the field alone, so an effect-set object
-            // (the fishing bobber, set after this point
-            // in the fork and before it here) survives.
+            // Channel start only touches the channel
+            // object for a non-caster first hit; a null
+            // target leaves the field alone, so an
+            // effect-set object (the fishing bobber, set
+            // after this point elsewhere and before it
+            // here) survives.
             if let Some(target) = channel_target {
                 values.set_u64(offsets::UNIT_FIELD_CHANNEL_OBJECT, target.raw());
             }
@@ -1676,15 +1613,15 @@ impl Map {
         }
         let applied = cast.applied_mods.clone();
         self.casts.insert(caster, cast);
-        // Fork sweeps exhausted mods right after
-        // `SendChannelStart`.
+        // Sweeps exhausted mods right after the channel
+        // start.
         self.remove_exhausted_spell_mods(caster, &applied);
     }
 
-    /// Channeled tick (`Spell::update` CASTING arm +
-    /// the holder `UpdateHolder` cost/range arms,
-    /// folded into the cast because holder ticking
-    /// itself stays in `update_auras` here).
+    /// Channeled tick (update-casting arm + the holder
+    /// cost/range arms, folded into the cast because
+    /// holder ticking itself stays in `update_auras`
+    /// here).
     fn update_channel(&mut self, caster: ObjectGuid, diff_ms: u32) {
         let Some((spell_id, target)) = self.casts.get(&caster).map(|c| (c.spell_id, c.target))
         else {
@@ -1694,9 +1631,8 @@ impl Map {
             self.end_channel(caster, true);
             return;
         };
-        // Target validity + range (single-target
-        // subset of `HasValidUnitPresentInTargetList`
-        // and the holder range removal).
+        // Target validity + range (single-target subset
+        // of the holder range removal).
         if let CastTarget::Unit(victim) = target
             && victim != caster
         {
@@ -1740,7 +1676,7 @@ impl Map {
                 let amount = amount as u32;
                 let current = self.unit_power(caster, spell.power_type);
                 // Health-cost channels never pay the
-                // last point (fork funnel guard).
+                // last point.
                 let can_pay = if spell.power_type == power::HEALTH {
                     current > amount
                 } else {
@@ -1770,7 +1706,7 @@ impl Map {
     }
 
     /// Remove one caster's holders of a spell from a
-    /// unit (`RemoveAurasByCasterSpell`).
+    /// unit.
     pub(crate) fn remove_auras_by_caster_spell(
         &mut self,
         victim: ObjectGuid,
@@ -1788,14 +1724,14 @@ impl Map {
         }
     }
 
-    /// Channel end (`SendChannelUpdate(0)` + field
+    /// Channel end (channel-update(0) + field
     /// reset). Interrupted channels strip their
     /// holders now; a natural finish leaves them for
     /// `update_auras` later this tick so the final
-    /// periodic tick still lands (the fork updates
-    /// holders inside the spell update first). The
-    /// fork's 1 s delayed field reset on natural
-    /// finish is an immediate clear here.
+    /// periodic tick still lands (holders update
+    /// inside the spell update first). The 1 s delayed
+    /// field reset on natural finish is an immediate
+    /// clear here.
     fn end_channel(&mut self, caster: ObjectGuid, interrupted: bool) {
         let Some(cast) = self.casts.remove(&caster) else {
             return;
@@ -1813,8 +1749,8 @@ impl Map {
             values.set_u64(offsets::UNIT_FIELD_CHANNEL_OBJECT, 0);
             values.set_u32(offsets::UNIT_CHANNEL_SPELL, 0);
         }
-        // RemoveDynObject(spellId) at channel end
-        // (fork cancel + finish paths).
+        // Removes the dynobject at channel end (cancel
+        // + finish paths).
         self.remove_dynobjects_by_spell(caster, cast.spell_id);
         if self.players.contains_key(&caster) {
             let mut payload = PacketWriter::new();
@@ -1824,18 +1760,16 @@ impl Map {
         }
     }
 
-    /// `Player::FinishSpell(CURRENT_CHANNELED_SPELL)`
-    /// (fork `GameObject.cpp` bobber arms): natural
-    /// channel end for a non-spell caller. No-op when
-    /// the caster channels nothing (the fork's missing
-    /// current-spell guard).
+    /// Finish-channeled-spell: natural channel end for
+    /// a non-spell caller. No-op when the caster
+    /// channels nothing.
     pub(crate) fn finish_channeled_spell(&mut self, caster: ObjectGuid) {
         self.end_channel(caster, false);
     }
 
-    /// Resolved cast destination (`m_targets` dest):
-    /// client destination, unit-target position, or
-    /// the caster position (the fork's mask-0 fill).
+    /// Resolved cast destination: client destination,
+    /// unit-target position, or the caster position
+    /// (mask-0 fill).
     pub(super) fn cast_dest(
         &self,
         caster: ObjectGuid,
@@ -1845,9 +1779,8 @@ impl Map {
         if let CastTarget::Dest(pos) = target {
             return pos;
         }
-        // `TARGET_LOCATION_DATABASE` fill for
-        // non-teleport effects (`Spell.cpp` target-map
-        // build): the store row supplies the dest when
+        // Database-location fill for non-teleport
+        // effects: the store row supplies the dest when
         // it is on this map.
         if spell.effects.iter().any(|e| {
             e.implicit_target_a == tgt::LOCATION_DATABASE && e.effect != effect::TELEPORT_UNITS
@@ -1872,7 +1805,7 @@ impl Map {
         }
     }
 
-    /// A bare `SendSpellGo` for effect customs that
+    /// A bare spell-GO send for effect customs that
     /// re-emit the parent cast's GO (Shrink Ray):
     /// caster as first guid (cast-item first-guid
     /// unmodeled here), one hit, unit target.
@@ -1940,16 +1873,16 @@ impl Map {
             self.update_cast(caster, diff_ms);
         }
         // Slot-less triggered casts tick on their
-        // own timers (fork spell events); they are
-        // not pushed back or interrupted by movement.
+        // own timers; they are not pushed back or
+        // interrupted by movement.
         if !self.pending_triggered.is_empty() {
             let pending = std::mem::take(&mut self.pending_triggered);
             let mut keep = Vec::new();
             let mut due = Vec::new();
             for (caster, mut cast) in pending {
-                // GO casters (Tier 4 B0-5) tick here
-                // too; the fork runs their spells from
-                // `GameObject::Update`.
+                // GO casters tick here too; elsewhere
+                // their spells run from the gameobject
+                // update.
                 if self.unit_base(caster).is_none() && !self.gameobjects.contains_key(&caster) {
                     continue;
                 }
@@ -1965,8 +1898,8 @@ impl Map {
                 self.execute_cast(caster, cast);
             }
         }
-        // Projectile-delayed hits (`handle_delayed`):
-        // each lands on its own flight timer.
+        // Projectile-delayed hits: each lands on its
+        // own flight timer.
         if !self.pending_delayed.is_empty() {
             let pending = std::mem::take(&mut self.pending_delayed);
             let mut keep = Vec::new();

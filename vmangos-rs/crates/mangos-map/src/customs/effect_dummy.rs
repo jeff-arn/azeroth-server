@@ -1,12 +1,12 @@
-//! `Spell::EffectDummy` customs (`SpellEffects.cpp:304-1451`).
+//! Dummy-effect customs.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl Map {
-    /// `Spell::EffectDummy` per-victim unit branch.
-    /// `damage` is the fork's per-effect
-    /// `CalculateDamage` value.
+    /// Per-victim unit branch of the dummy effect.
+    /// `damage` is the per-effect calculated damage
+    /// value.
     #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
     pub(crate) fn effect_dummy(
         &mut self,
@@ -22,7 +22,7 @@ impl Map {
         triggered_by_spell: u32,
     ) {
         match spell.id {
-            // Spirit Heal (SpellEffects.cpp:805-819): the
+            // Spirit Heal: the
             // affective (original) player confirms at the
             // spell's unit target, the spirit healer.
             17251 => {
@@ -37,7 +37,7 @@ impl Map {
                     });
                 }
             }
-            // Deep Wounds (SpellEffects.cpp:696-730).
+            // Deep Wounds.
             12162 | 12850 | 12868 => {
                 let Some(unit) = self.unit_base(caster) else {
                     return;
@@ -62,14 +62,14 @@ impl Map {
                 let bp0 = (avg / 4.0) as i32;
                 self.cast_custom_spell(caster, victim, 12721, [Some(bp0), None, None]);
             }
-            // Last Stand (SpellEffects.cpp:731-739).
+            // Last Stand.
             12975 => {
                 #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
                 let bp0 = (self.unit_value_u32(caster, offsets::UNIT_FIELD_MAXHEALTH) as f32 * 0.3)
                     as i32;
                 self.cast_custom_spell(caster, caster, 12976, [Some(bp0), None, None]);
             }
-            // Tame Beast (SpellEffects.cpp:758-770).
+            // Tame Beast.
             13535 => {
                 if !caster.is_player() {
                     return;
@@ -85,7 +85,7 @@ impl Map {
                 }
                 self.cast_custom_spell(caster, beast, 13481, [None; 3]);
             }
-            // Preparation (SpellEffects.cpp:788-797).
+            // Preparation.
             14185 => {
                 if !caster.is_player() {
                     return;
@@ -95,7 +95,7 @@ impl Map {
                         && entry.recovery_time.max(entry.category_recovery_time) > 0
                 });
             }
-            // Blood Fury (SpellEffects.cpp:920-934).
+            // Blood Fury.
             20572 => {
                 if !caster.is_player() {
                     return;
@@ -109,14 +109,13 @@ impl Map {
                     self.cast_custom_spell(caster, caster, 23234, [Some(dmg), None, None]);
                 }
             }
-            // Universal Remote
-            // (SpellEffects.cpp:475-498).
+            // Universal Remote.
             8344 => match self.urand(0, 2) {
                 0 => self.cast_custom_spell(caster, victim, 8345, [None; 3]),
                 1 => self.cast_custom_spell(caster, victim, 8346, [None; 3]),
                 _ => self.cast_custom_spell(victim, victim, 8599, [None; 3]),
             },
-            // Symbol of Life (SpellEffects.cpp:669-676):
+            // Symbol of Life:
             // JUST_ALIVED promotion subset.
             8593 => {
                 let Some(creature) = self.creatures.get_mut(&victim) else {
@@ -140,16 +139,15 @@ impl Map {
                     .values()
                     .set_u32(offsets::UNIT_NPC_FLAGS, npc_flags);
             }
-            // Capture spells + Summon Screecher
-            // Spirit (SpellEffects.cpp:419-429):
-            // despawn the dead creature (fork delays
-            // 1000ms; immediate here).
+            // Capture spells + Summon Screecher Spirit:
+            // despawn the dead creature (no 1000ms delay
+            // here; immediate).
             11885 | 11886 | 11887 | 11888 | 11889 | 12699 => {
                 if victim.is_creature() && !self.unit_is_alive(victim) {
                     self.despawn_creature_now(victim, 0);
                 }
             }
-            // Shrink Ray (SpellEffects.cpp:499-536).
+            // Shrink Ray.
             13006 => {
                 let r = self.urand(0, 99);
                 if r > 15 {
@@ -166,7 +164,7 @@ impl Map {
                     self.cast_custom_spell(caster, victim, 13004, [None; 3]);
                 }
             }
-            // Net-o-Matic (SpellEffects.cpp:740-757).
+            // Net-o-Matic.
             13120 => {
                 let roll = self.urand(0, 99);
                 let spell_id = if roll < 10 {
@@ -178,8 +176,7 @@ impl Map {
                 };
                 self.cast_custom_spell(caster, victim, spell_id, [None; 3]);
             }
-            // Gnomish Mind Control Cap
-            // (SpellEffects.cpp:538-559).
+            // Gnomish Mind Control Cap.
             13180 => match self.urand(0, 5) {
                 0 => {}
                 1 => {
@@ -189,7 +186,7 @@ impl Map {
                 }
                 _ => self.cast_custom_spell(caster, victim, 13181, [None; 3]),
             },
-            // Six Demon Bag (SpellEffects.cpp:570-602).
+            // Six Demon Bag.
             14537 => {
                 let roll = self.urand(0, 99);
                 let (spell_id, target) = if roll < 25 {
@@ -209,12 +206,10 @@ impl Map {
                 };
                 self.cast_custom_spell(caster, target, spell_id, [None; 3]);
             }
-            // Test Fetid Skull
-            // (SpellEffects.cpp:821-835). The fork
-            // gate reads the cast's item *target*,
-            // which is not plumbed; the cast-item
-            // flag stands in (identical for the
-            // item-use path that reaches this).
+            // Test Fetid Skull. The gate reads the
+            // cast's item *target*, which is not plumbed;
+            // the cast-item flag stands in (identical for
+            // the item-use path that reaches this).
             17271 => {
                 if cast_item.is_none() && !caster.is_player() {
                     return;
@@ -222,7 +217,7 @@ impl Map {
                 let spell_id = if self.roll_chance_i(50) { 17269 } else { 17270 };
                 self.cast_custom_spell(caster, caster, spell_id, [None; 3]);
             }
-            // Snowball (SpellEffects.cpp:1286-1297).
+            // Snowball.
             21343 => {
                 if victim.is_player()
                     && caster.is_player()
@@ -232,8 +227,7 @@ impl Map {
                     self.cast_custom_spell(victim, victim, 21167, [None; 3]);
                 }
             }
-            // Engineering dragonlings / battle
-            // chicken (SpellEffects.cpp:988-1019).
+            // Engineering dragonlings / battle chicken.
             23074 | 23075 | 23076 | 23133 => {
                 if cast_item.is_none() {
                     return;
@@ -246,8 +240,7 @@ impl Map {
                 };
                 self.cast_custom_spell(caster, caster, spell_id, [None; 3]);
             }
-            // Goblin Bomb Dispenser
-            // (SpellEffects.cpp:1020-1033).
+            // Goblin Bomb Dispenser.
             23134 => {
                 if cast_item.is_none() {
                     return;
@@ -258,8 +251,7 @@ impl Map {
                     self.cast_custom_spell(caster, caster, 13258, [None; 3]);
                 }
             }
-            // Transporter Arrival
-            // (SpellEffects.cpp:1058-1070).
+            // Transporter Arrival.
             23448 => {
                 let r = self.spell_rng().irand(0, 119);
                 if r < 20 {
@@ -268,11 +260,10 @@ impl Map {
                     self.cast_custom_spell(caster, caster, 23445, [None; 3]);
                 }
             }
-            // Ultrasafe Transporter: Gadgetzan
-            // (SpellEffects.cpp:1071-1091).
+            // Ultrasafe Transporter: Gadgetzan.
             23453 => {
                 #[allow(clippy::same_functions_in_if_condition)]
-                // fork draws the second roll only on failure
+                // draws the second roll only on failure
                 if self.roll_chance_i(50) {
                     self.cast_custom_spell(caster, caster, 23441, [None; 3]);
                 } else if self.roll_chance_i(50) {
@@ -291,27 +282,23 @@ impl Map {
                     );
                 }
             }
-            // Hourglass Sand
-            // (SpellEffects.cpp:1092-1095).
+            // Hourglass Sand.
             23645 => {
                 self.remove_auras_due_to_spell(caster, 23170);
             }
-            // Gift of Life
-            // (SpellEffects.cpp:1096-1102).
+            // Gift of Life.
             23725 => {
                 #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
                 let bp0 = (self.unit_value_u32(caster, offsets::UNIT_FIELD_MAXHEALTH) as f32 * 0.15)
                     as i32;
                 self.cast_custom_spell(caster, caster, 23782, [Some(bp0), None, None]);
             }
-            // Hallow's End Treat
-            // (SpellEffects.cpp:1123-1131).
+            // Hallow's End Treat.
             24930 => {
                 let spell_id = self.pick_spell(&[24924, 24925, 24926, 24927]);
                 self.cast_custom_spell(caster, caster, spell_id, [None; 3]);
             }
-            // Reindeer Transformation
-            // (SpellEffects.cpp:1132-1152).
+            // Reindeer Transformation.
             25860 => {
                 let mounted = self
                     .aura_holders(caster)
@@ -328,8 +315,7 @@ impl Map {
                 let spell_id = if speed >= 2.0 { 25859 } else { 25858 };
                 self.cast_custom_spell(caster, caster, spell_id, [None; 3]);
             }
-            // Friendship Bracelet
-            // (SpellEffects.cpp:1298-1307).
+            // Friendship Bracelet.
             26899 => {
                 if self.unit_has_aura(victim, 26898) {
                     self.remove_auras_due_to_spell(victim, 26898);
@@ -337,8 +323,7 @@ impl Map {
                     self.cast_custom_spell(caster, caster, 26664, [None; 3]);
                 }
             }
-            // Silver Shafted Arrow
-            // (SpellEffects.cpp:1308-1316). The
+            // Silver Shafted Arrow. The
             // minipet presence check has no model;
             // treated as absent.
             27662 => {
@@ -346,8 +331,7 @@ impl Map {
                     self.cast_custom_spell(victim, victim, 27570, [None; 3]);
                 }
             }
-            // Call of the Ashbringer
-            // (SpellEffects.cpp:1266-1273).
+            // Call of the Ashbringer.
             28414 => {
                 if !caster.is_player() {
                     return;
@@ -357,17 +341,15 @@ impl Map {
                 ]);
                 self.play_direct_sound(caster, sound, Some(caster));
             }
-            // Polly Eats the E.C.A.C.
-            // (SpellEffects.cpp:685-695; fork
-            // despawn delay 100ms, immediate here).
+            // Polly Eats the E.C.A.C. (no 100ms despawn
+            // delay; immediate here).
             9976 => {
                 if victim.is_creature() {
                     self.cast_custom_spell(victim, victim, 9998, [None; 3]);
                     self.despawn_creature_now(victim, 0);
                 }
             }
-            // Curse of the Eye
-            // (SpellEffects.cpp:612-621).
+            // Curse of the Eye.
             3360 => {
                 let spell_id = if self.unit_is_male(victim) {
                     10651
@@ -376,10 +358,8 @@ impl Map {
                 };
                 self.cast_custom_spell(caster, victim, spell_id, [None; 3]);
             }
-            // Explosive Sheep
-            // (SpellEffects.cpp:1034-1045): the
-            // player owner takes the creating
-            // spell's cooldown.
+            // Explosive Sheep: the player owner takes
+            // the creating spell's cooldown.
             4050 => {
                 let owner = self
                     .summons
@@ -396,12 +376,10 @@ impl Map {
                     self.remove_exhausted_spell_mods(owner, &mods);
                 }
             }
-            // Force Target - Bow / Force Self - Bow
-            // (SpellEffects.cpp:447-458).
+            // Force Target - Bow / Force Self - Bow.
             6655 => self.handle_emote_command(victim, 2),
             25716 => self.handle_emote_command(caster, 2),
-            // Pyrewood Transformation
-            // (SpellEffects.cpp:622-668).
+            // Pyrewood Transformation.
             7671 => {
                 let Some(entry) = self.creatures.get(&victim).map(|c| c.info.entry) else {
                     return;
@@ -423,23 +401,20 @@ impl Map {
                 };
                 self.creature_update_entry(victim, new_entry);
             }
-            // Destroy Rocket Boots
-            // (SpellEffects.cpp:1241-1245).
+            // Destroy Rocket Boots.
             8897 => {
                 self.cast_custom_spell(caster, victim, 8893, [None; 3]);
             }
-            // Coarse Dynamite (SpellEffects.cpp:347-356;
-            // fork defers one tick via a lambda event).
+            // Coarse Dynamite (no deferred tick here).
             9009 => {
                 let spell_id = self.pick_spell(&[9002, 9003, 9004]);
                 self.cast_custom_spell(caster, caster, spell_id, [None; 3]);
             }
-            // Hate to Zero (SpellEffects.cpp:677-684).
+            // Hate to Zero.
             9204 => {
                 self.modify_threat_percent_of(caster, victim, -100);
             }
-            // Dummy Trigger
-            // (SpellEffects.cpp:771-787).
+            // Dummy Trigger.
             13567 => {
                 if triggered_by_aura_spell == 26467 {
                     #[allow(clippy::cast_possible_truncation)]
@@ -447,15 +422,13 @@ impl Map {
                     self.cast_custom_spell(caster, victim, 26470, [Some(bp0), None, None]);
                 }
             }
-            // Capture Worg Pup
-            // (SpellEffects.cpp:798-805).
+            // Capture Worg Pup.
             15998 | 18954 => {
                 if victim.is_creature() {
                     self.despawn_creature_now(victim, 0);
                 }
             }
-            // Merging Oozes
-            // (SpellEffects.cpp:1366-1376).
+            // Merging Oozes.
             16032 => {
                 if !victim.is_creature() || !caster.is_creature() {
                     return;
@@ -466,7 +439,7 @@ impl Map {
                 self.despawn_or_unsummon(caster);
                 self.despawn_or_unsummon(victim);
             }
-            // Voodoo (SpellEffects.cpp:603-611).
+            // Voodoo.
             17009 => {
                 if !victim.is_player() {
                     return;
@@ -474,8 +447,7 @@ impl Map {
                 let spell_id = self.pick_spell(&[16707, 16708, 16709, 16711, 16712, 16713, 16716]);
                 self.cast_custom_spell(caster, victim, spell_id, [None; 3]);
             }
-            // Ras Frostwhisper Visual Dummy
-            // (SpellEffects.cpp:1357-1365).
+            // Ras Frostwhisper Visual Dummy.
             17190 => {
                 self.cast_custom_spell(victim, victim, 17186, [None; 3]);
                 let max = self.unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH);
@@ -483,8 +455,7 @@ impl Map {
                     u.set_health(max);
                 }
             }
-            // Shadow Portal
-            // (SpellEffects.cpp:836-850).
+            // Shadow Portal.
             17950 => {
                 if self.threat_on(caster, victim) != 0.0 {
                     self.modify_threat_percent_of(caster, victim, -100);
@@ -492,8 +463,7 @@ impl Map {
                 let spell_id = self.pick_spell(&[17863, 17939, 17943, 17944, 17946, 17948]);
                 self.cast_custom_spell(caster, victim, spell_id, [None; 3]);
             }
-            // Dummy Trigger (shaman T3)
-            // (SpellEffects.cpp:851-877).
+            // Dummy Trigger (shaman T3).
             18350 => {
                 if !victim.is_player() || triggered_by_spell != 28820 {
                     return;
@@ -507,20 +477,18 @@ impl Map {
                     self.remove_auras_due_to_spell(victim, 28820);
                 }
             }
-            // Ranshalla's Torch/Altar Trap
-            // (SpellEffects.cpp:316-322).
+            // Ranshalla's Torch/Altar Trap.
             18955 | 18993 => {
                 self.remove_auras_due_to_spell(victim, 18953);
             }
-            // Lava Bomb (SpellEffects.cpp:878-893).
+            // Lava Bomb.
             19411 => {
                 self.cast_custom_spell(victim, victim, 20494, [None; 3]);
             }
             20474 => {
                 self.cast_custom_spell(victim, victim, 20495, [None; 3]);
             }
-            // Egg Explosion, Buru
-            // (SpellEffects.cpp:895-918).
+            // Egg Explosion, Buru.
             19593 => {
                 let dmg = if victim.is_player() {
                     let dist = self.combat_distance(caster, victim).min(25.0);
@@ -538,28 +506,24 @@ impl Map {
                 };
                 self.cast_custom_spell(caster, victim, 5255, [Some(dmg), None, None]);
             }
-            // Despawn Caster
-            // (SpellEffects.cpp:440-446).
+            // Despawn Caster.
             19614 => {
                 if victim.is_creature() {
                     self.despawn_or_unsummon(victim);
                 }
             }
-            // Arcane Vacuum
-            // (SpellEffects.cpp:935-949).
+            // Arcane Vacuum.
             21147 => {
                 if self.threat_on(caster, victim) != 0.0 {
                     self.modify_threat_percent_of(caster, victim, -100);
                 }
                 self.cast_custom_spell(caster, victim, 21150, [None; 3]);
             }
-            // Gate of Shazzrah
-            // (SpellEffects.cpp:1046-1057).
+            // Gate of Shazzrah.
             23138 => {
                 self.cast_custom_spell(caster, victim, 23139, [None; 3]);
             }
-            // Aura of Frost / Aura of Nature
-            // (SpellEffects.cpp:1246-1265).
+            // Aura of Frost / Aura of Nature.
             23185 | 25044 => {
                 if self.unit_has_aura(victim, 25040) {
                     self.cast_custom_spell(victim, victim, 25043, [None; 3]);
@@ -573,8 +537,7 @@ impl Map {
                     self.unit_set_byte(victim, offsets::UNIT_FIELD_BYTES_1, 0, 0);
                 }
             }
-            // Attract Jubjub
-            // (SpellEffects.cpp:1334-1343). The
+            // Attract Jubjub. The
             // contact point is approximated by the
             // gameobject's position.
             23845 => {
@@ -594,8 +557,7 @@ impl Map {
                 };
                 self.creature_move_point(victim, 1, dest, 0x002, speed, vp.o);
             }
-            // Stinger Charge Primer
-            // (SpellEffects.cpp:1103-1114).
+            // Stinger Charge Primer.
             24150 => {
                 let spell_id = if self.unit_has_aura(victim, 25187) {
                     25191
@@ -604,14 +566,13 @@ impl Map {
                 };
                 self.cast_custom_spell(caster, victim, spell_id, [None; 3]);
             }
-            // Dream Fog (SpellEffects.cpp:1115-1122).
+            // Dream Fog.
             24781 => {
                 if caster.is_creature() {
                     self.enter_combat(caster, victim);
                 }
             }
-            // Viscidus explode
-            // (SpellEffects.cpp:1153-1177).
+            // Viscidus explode.
             25938 => {
                 if self.health_pct_of(caster) < 5.0 {
                     self.cast_custom_spell(caster, caster, 26003, [None; 3]);
@@ -629,24 +590,20 @@ impl Map {
                 }
                 self.cast_custom_spell(caster, caster, 25885, [None; 3]);
             }
-            // Viscidus suicide
-            // (SpellEffects.cpp:1178-1188).
+            // Viscidus suicide.
             26003 => {
                 if self.unit_is_alive(caster) {
                     self.cast_custom_spell(caster, caster, 26002, [None; 3]);
                 }
             }
-            // Despawn Tentacles
-            // (SpellEffects.cpp:1192-1198). Fork
-            // damage carries no school mask; the
-            // direct-damage funnel's NORMAL school
-            // stands in.
+            // Despawn Tentacles. Damage carries no
+            // school mask; the direct-damage funnel's
+            // NORMAL school stands in.
             26399 => {
                 let health = self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
                 self.deal_damage(caster, victim, health, false);
             }
-            // Mana Burn Area
-            // (SpellEffects.cpp:1199-1206).
+            // Mana Burn Area.
             26626 => {
                 if self
                     .unit_base(victim)
@@ -656,13 +613,11 @@ impl Map {
                     self.cast_custom_spell(caster, victim, 25779, [None; 3]);
                 }
             }
-            // Remove Amorous
-            // (SpellEffects.cpp:1352-1356).
+            // Remove Amorous.
             26879 => {
                 self.remove_auras_due_to_spell(victim, 26869);
             }
-            // Nature's Bounty
-            // (SpellEffects.cpp:459-474).
+            // Nature's Bounty.
             27798 => {
                 let spell_id = match self
                     .unit_base(victim)
@@ -675,22 +630,19 @@ impl Map {
                 };
                 self.cast_custom_spell(victim, victim, spell_id, [None; 3]);
             }
-            // Arcane Cloaking
-            // (SpellEffects.cpp:1207-1214).
+            // Arcane Cloaking.
             28006 => {
                 if victim.is_player() {
                     self.cast_custom_spell(caster, victim, 29296, [None; 3]);
                 }
             }
-            // Scourge Invasion despawner
-            // (SpellEffects.cpp:357-362).
+            // Scourge Invasion despawner.
             28091 => {
                 if self.unit_base(caster).is_some_and(|u| !u.is_in_combat()) {
                     self.cast_custom_spell(caster, caster, 17680, [None; 3]);
                 }
             }
-            // Stalagg/Feugen Tesla Effect
-            // (SpellEffects.cpp:1215-1240).
+            // Stalagg/Feugen Tesla Effect.
             28098 | 28110 => {
                 if !victim.is_creature() {
                     return;
@@ -718,23 +670,20 @@ impl Map {
                     );
                 }
             }
-            // Scourge Invasion communique
-            // (SpellEffects.cpp:363-367).
+            // Scourge Invasion communique.
             28345 => {
                 self.cast_custom_spell(victim, victim, 28281, [None; 3]);
             }
-            // Forgiveness (SpellEffects.cpp:1278-1285).
+            // Forgiveness.
             28697 => {
                 self.kill_unit(victim, Some(caster));
             }
-            // Silithus Flag Click
-            // (SpellEffects.cpp:1344-1351); the PvP
-            // contested flag has no model here.
+            // Silithus Flag Click. The PvP contested
+            // flag has no model here.
             29518 => {
                 self.cast_custom_spell(victim, victim, 29519, [None; 3]);
             }
-            // EPL tower kill credit
-            // (SpellEffects.cpp:368-375).
+            // EPL tower kill credit.
             32061 => {
                 if !caster.is_player() {
                     return;
@@ -744,10 +693,8 @@ impl Map {
                 }
             }
             _ => {
-                // Berserking (icon switch,
-                // SpellEffects.cpp:1382-1399). The
-                // aura-state write is unmodeled (no
-                // aura-state store).
+                // Berserking (icon switch). The aura-state
+                // write is unmodeled (no aura-state store).
                 if spell.spell_family_name == 0 && spell.spell_icon_id == 1661 {
                     #[allow(clippy::cast_possible_truncation)]
                     let health_pct = self.health_pct_of(caster) as i32;
@@ -767,16 +714,16 @@ impl Map {
                 }
             }
         }
-        // `Spell::EffectDummy` tail (`SpellEffects.cpp:1447`):
-        // creature-script dummy for creature victims (the
-        // gameobject-target arm has no Rust call site —
-        // GO spell targets are unmodeled).
+        // Dummy-effect tail: creature-script dummy for
+        // creature victims (the gameobject-target arm has
+        // no Rust call site — GO spell targets are
+        // unmodeled).
         if victim.is_creature() {
             self.effect_dummy_creature(caster, spell.id, eff_index, victim);
         }
     }
 
-    /// Shrink Ray's `AddAura` + `SendSpellGo` pair.
+    /// Shrink Ray's apply-aura + send-go pair.
     fn add_aura_and_go(
         &mut self,
         caster: ObjectGuid,

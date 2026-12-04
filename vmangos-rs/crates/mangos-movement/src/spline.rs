@@ -1,12 +1,10 @@
-//! `SplineBase` + `Spline<int32>` (`vmangos/src/game/Movement/spline/`):
-//! control-point storage with virtual end points, per-mode evaluation
+//! Spline control-point storage with virtual end points, per-mode evaluation
 //! (linear / Catmull-Rom / cubic Bezier), derivatives, segment lengths,
-//! and cumulative length arrays. All arithmetic mirrors the C++ f32
-//! operation order (G3D `Vector3`/`Vector4`/`Matrix4` semantics),
-//! including `SegLengthCatmullRom`'s double accumulator over f32
-//! step lengths.
+//! and cumulative length arrays. Arithmetic keeps f32 operation order with
+//! G3D `Vector3`/`Vector4`/`Matrix4` semantics, including a double
+//! accumulator over f32 step lengths for Catmull-Rom segment lengths.
 
-/// 3-component f32 vector (G3D `Vector3` subset, same op order).
+/// 3-component f32 vector (G3D `Vector3` subset, same operation order).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec3 {
     pub x: f32,
@@ -78,7 +76,7 @@ const STEPS_PER_SEGMENT: i32 = 3;
 
 type Index = i32;
 
-/// Catmull-Rom coefficient matrix, row-major (`s_catmullRomCoeffs`).
+/// Catmull-Rom coefficient matrix, row-major.
 const CATMULL_ROM_COEFFS: [[f32; 4]; 4] = [
     [-0.5, 1.5, -1.5, 0.5],
     [1.0, -2.5, 2.0, -0.5],
@@ -86,7 +84,7 @@ const CATMULL_ROM_COEFFS: [[f32; 4]; 4] = [
     [0.0, 1.0, 0.0, 0.0],
 ];
 
-/// Cubic Bezier coefficient matrix, row-major (`s_Bezier3Coeffs`).
+/// Cubic Bezier coefficient matrix, row-major.
 const BEZIER3_COEFFS: [[f32; 4]; 4] = [
     [-1.0, 3.0, -3.0, 1.0],
     [3.0, -6.0, 3.0, 0.0],
@@ -109,7 +107,8 @@ fn c_evaluate(verts: &[Vec3], t: f32, m: &[[f32; 4]; 4]) -> Vec3 {
     verts[0] * weights[0] + verts[1] * weights[1] + verts[2] * weights[2] + verts[3] * weights[3]
 }
 
-/// `C_Evaluate_Derivative`.
+/// Derivative weights = dtvec * M (row vector), then the weighted sum of
+/// the four vertices, in G3D accumulation order.
 fn c_evaluate_derivative(verts: &[Vec3], t: f32, m: &[[f32; 4]; 4]) -> Vec3 {
     let tvec = [3.0 * t * t, 2.0 * t, 1.0f32, 0.0f32];
     let mut weights = [0.0f32; 4];
@@ -154,12 +153,12 @@ impl Spline {
         }
     }
 
-    /// `init_spline`.
+    /// Initializes the spline from control points.
     ///
     /// # Panics
     ///
-    /// Panics if `controls` has fewer than 2 points (the C++
-    /// indexes `controls[1]` when building virtual end points).
+    /// Panics if `controls` has fewer than 2 points (virtual end
+    /// points need `controls[1]`).
     pub fn init_spline(&mut self, controls: &[Vec3], mode: EvaluationMode) {
         self.mode = mode;
         self.cyclic = false;
@@ -255,20 +254,20 @@ impl Spline {
         self.cyclic
     }
 
-    /// `getPoints()` (storage incl. virtual end points).
+    /// Control-point storage including virtual end points.
     #[must_use]
     pub fn points(&self) -> &[Vec3] {
         &self.points
     }
 
-    /// `getPointCount()`.
+    /// Number of control points.
     #[must_use]
     #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
     pub fn point_count(&self) -> i32 {
         self.points.len() as i32
     }
 
-    /// `getPoint(i)` — no bounds check in C++; panics here on misuse.
+    /// The `i`-th control point (panics on out-of-range index).
     #[must_use]
     pub fn point(&self, i: i32) -> Vec3 {
         self.points[i as usize]
@@ -278,8 +277,7 @@ impl Spline {
     ///
     /// # Panics
     ///
-    /// Panics on an uninitialized spline or out-of-range index,
-    /// matching the C++ assert.
+    /// Panics on an uninitialized spline or out-of-range index.
     #[must_use]
     pub fn evaluate_percent_at(&self, index: i32, u: f32) -> Vec3 {
         match self.mode {
@@ -297,12 +295,12 @@ impl Spline {
         }
     }
 
-    /// `evaluate_derivative(Idx, u)`.
+    /// Derivative at segment `index`, fraction `u`.
     ///
     /// # Panics
     ///
     /// Panics on an uninitialized spline or out-of-range index,
-    /// matching the C++ assert.
+    /// Panics on an uninitialized spline or out-of-range index.
     #[must_use]
     pub fn evaluate_derivative_at(&self, index: i32, u: f32) -> Vec3 {
         match self.mode {
@@ -317,12 +315,12 @@ impl Spline {
         }
     }
 
-    /// `SegLength(i)`.
+    /// Length of segment `i`.
     ///
     /// # Panics
     ///
     /// Panics on an uninitialized spline or out-of-range index,
-    /// matching the C++ assert.
+    /// Panics on an uninitialized spline or out-of-range index.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn seg_length(&self, index: i32) -> f32 {
@@ -358,13 +356,13 @@ impl Spline {
         length as f32
     }
 
-    /// `initLengths()` (arc-length accumulation via [`Spline::seg_length`]).
+    /// Arc-length accumulation via [`Spline::seg_length`].
     pub fn init_lengths(&mut self) {
         let mut i = self.index_lo;
         let mut length: i32 = 0;
         self.lengths = vec![0; (self.index_hi + 1) as usize];
         while i < self.index_hi {
-            // C++: int32 += float — float addition, truncation back.
+            // int32 += float: float addition, truncation back.
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             {
                 length = (length as f32 + self.seg_length(i)) as i32;
@@ -374,9 +372,9 @@ impl Spline {
         }
     }
 
-    /// `initLengths(cacher)`: fill timestamps from a callable
-    /// invoked as `cacher(spline, i)` for `i` in `[first, last)`,
-    /// with the C++ negative-overflow clamp to `i32::MAX`.
+    /// Fills timestamps from a callable invoked as `cacher(spline, i)`
+    /// for `i` in `[first, last)`, with negative-overflow clamped to
+    /// `i32::MAX`.
     pub fn init_lengths_with(&mut self, cacher: &mut dyn FnMut(&Self, i32) -> i32) {
         let mut i = self.index_lo;
         self.lengths = vec![0; (self.index_hi + 1) as usize];

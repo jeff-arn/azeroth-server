@@ -1,14 +1,13 @@
-//! `spell_script_target` bounds in target collection (JEF-25,
-//! fork `Spell.cpp:2447-2494`
-//! `TARGET_ENUM_UNITS_SCRIPT_AOE_AT_SRC_LOC`): when the spell
+//! `spell_script_target` bounds in target collection (JEF-25):
+//! script-AoE-at-source enumeration — when the spell
 //! has bounds rows, the script-AoE fill keeps only candidates
 //! whose entry matches an unmasked row (first match wins,
 //! `CanNotHitWithSpellEffect` skips masked rows, GO-type rows
 //! never validate a unit); with no rows the area list passes
 //! through untouched.
 //!
-//! Fork pins: `SpellMgr.cpp:1926` (`LoadSpellScriptTarget`)
-//! plus the rows below, verbatim from the shipped DB.
+//! Bounds pins: the script-target loader plus the rows below,
+//! verbatim from the shipped DB.
 //! Regression: the victim list ignored bounds entirely, so
 //! unlisted entries were hit and masked effects still landed.
 //!
@@ -51,9 +50,8 @@ const UNLISTED: u32 = 44_551;
 const MASKED_A: u32 = 15_892;
 /// Shipped 26373 entries (masked out for effect 0).
 const MASKED_B: u32 = 15_891;
-/// `SPELL_ATTR_EX3_ALWAYS_HIT` (`spells.rs:93`): private
-/// there, so the value rides inline to keep the hit roll
-/// deterministic.
+/// `SPELL_ATTR_EX3_ALWAYS_HIT` (private in `spells.rs`):
+/// the value rides inline to keep the hit roll deterministic.
 const ALWAYS_HIT: u32 = 0x0004_0000;
 /// Radius table index used by both stand-in spells.
 const RADIUS_INDEX: u32 = 9;
@@ -381,7 +379,7 @@ fn script_aoe_bounds_keep_listed_entries_only() {
         victim_health(&map, listed_b) < before.1,
         "listed entry {LISTED_B} must be hit through the bounds"
     );
-    // No bounds row matches: the fork drops the candidate.
+    // No bounds row matches: the candidate is dropped.
     assert_eq!(
         victim_health(&map, unlisted),
         before.2,

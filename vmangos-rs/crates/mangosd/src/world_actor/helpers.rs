@@ -24,17 +24,15 @@ pub(super) fn default_guild_rank_names(strings: &MangosStrings, locale: u8) -> [
     })
 }
 
-/// Appends an `ObjectGuid` in plain wire form (the
-/// C++ `ByteBuffer << ObjectGuid` writes the raw
+/// Appends an `ObjectGuid` in plain wire form (writes the raw
 /// u64; only `PackedGuid` streams packed, which the
 /// petition/mail handlers do not use).
 pub(super) fn write_guid(writer: &mut PacketWriter, guid: ObjectGuid) {
     writer.write_u64_le(guid.raw());
 }
 
-// ---- Tier 1 Slice 1 quest checks + packets ----
-// Fork anchors: Objects/Player.cpp Satisfy*/Can*
-// family, GossipDef.cpp builders. Status ids:
+// ---- Quest checks + packets ----
+// Satisfy/Can family checks, gossip builders. Status ids:
 // QUEST_STATUS NONE 0, COMPLETE 1, UNAVAILABLE 2,
 // INCOMPLETE 3, AVAILABLE 4, FAILED 5.
 
@@ -64,8 +62,7 @@ pub(super) fn quest_standing(player: &Player, faction: u32) -> i32 {
         .map_or(0, |r| r.standing)
 }
 
-/// `Player::SendEquipError` (`Player.cpp:11464`):
-/// result byte alone for OK, else the required
+/// Equip-error packet: result byte alone for OK, else the required
 /// level (level errors only), two item GUIDs, and
 /// a zero byte.
 pub(super) fn equip_error_packet(result: u8, item: ObjectGuid, required_level: u32) -> WorldPacket {
@@ -192,9 +189,8 @@ pub(super) fn quest_satisfy_prev(
     q: &QuestTemplate,
     templates: &QuestTemplates,
 ) -> bool {
-    // Single-Value prev-chain subset: the fork
-    // derives prevQuests from PrevQuestId plus
-    // NextQuestInChain back-references; the
+    // Single-Value prev-chain subset: prevQuests derive from
+    // PrevQuestId plus NextQuestInChain back-references; the
     // back-reference set is rebuilt here by scan.
     let mut prev_ids: Vec<i32> = Vec::new();
     if q.prev_quest_id != 0 {
@@ -211,7 +207,7 @@ pub(super) fn quest_satisfy_prev(
     }
     // Multiple signed ids require one from each
     // sign group; single-value rows reduce to the
-    // fork's PrevQuestId rule.
+    // PrevQuestId rule.
     let mut have_positive = false;
     let mut need_positive = false;
     let mut have_negative = false;
@@ -236,12 +232,10 @@ pub(super) fn quest_satisfy_prev(
     (!need_positive || have_positive) && (!need_negative || have_negative)
 }
 
-/// `Player::CanTakeQuest` (+ `CanAddQuest` log and
-/// timed arms). `reason` receives the fork
-/// `INVALIDREASON_*` on failure. Skill/condition
-/// systems read the loaded rows; the scripted
-/// `CanTakeQuest` override and group-share timer
-/// escort arm are unmodeled.
+/// Take-quest check (+ add-quest log and timed arms).
+/// `reason` receives the `INVALIDREASON_*` code on failure.
+/// Skill/condition systems read the loaded rows; the scripted
+/// override and group-share timer escort arm are unmodeled.
 #[allow(clippy::too_many_lines)]
 pub(super) fn quest_can_take(
     player: &Player,
@@ -251,9 +245,9 @@ pub(super) fn quest_can_take(
     reason: &mut u32,
 ) -> bool {
     let level = player.unit.level();
-    // SatisfyQuestStatus (+ repeatable); skipped
-    // whole under the fork's `skipStatusCheck`
-    // (the auto-complete arm of `CanRewardQuest`).
+    // SatisfyQuestStatus (+ repeatable); skipped whole under
+    // `skipStatusCheck` (the auto-complete arm of reward
+    // validation).
     if !skip_status {
         let status = player.quest_status(q.entry);
         if !(status == 0 || status == 4 || (status == QUEST_STATUS_COMPLETE && q.is_repeatable())) {
@@ -290,7 +284,7 @@ pub(super) fn quest_can_take(
         *reason = 2;
         return false;
     }
-    // Class / race (fork masks: 1 << (id - 1)).
+    // Class / race (bit mask: 1 << (id - 1)).
     if q.required_classes != 0
         && q.required_classes & (1u32 << (player.unit.class().saturating_sub(1))) == 0
     {
@@ -339,8 +333,8 @@ pub(super) fn quest_can_take(
         *reason = 2;
         return false;
     }
-    // No required-money gate at take time: the fork
-    // checks the purse only in `CanRewardQuest`.
+    // No required-money gate at take time: the purse is
+    // checked only at reward time.
     // CanAddQuest: only one timed quest at a time.
     if q.limit_time != 0 && !player.quest_timers.is_empty() {
         *reason = 12; // ONLY_ONE_TIMED
@@ -349,18 +343,15 @@ pub(super) fn quest_can_take(
     true
 }
 
-/// `Player::CanRewardQuest` (both overloads; the
-/// `msg` error packets are dropped except the
-/// required-money arm, which the fork sends
-/// unconditionally — it surfaces here as
-/// `*reason = 22` for the caller to emit).
-/// Auto-complete quests gate on
-/// `CanTakeQuest(skipStatusCheck)`, normal quests
-/// need status COMPLETE; already-rewarded or
-/// missing deliver items fail. The reward
-/// overload's item-space check is unmodeled (the
-/// DB-row grant drops on a full backpack), and an
-/// empty choice slot passes, as in the fork.
+/// Reward-quest validation (both overloads; the `msg`
+/// error packets are dropped except the required-money
+/// arm, which sends unconditionally — it surfaces here
+/// as `*reason = 22` for the caller to emit).
+/// Auto-complete quests gate on take-validation with the
+/// status check skipped, normal quests need status COMPLETE;
+/// already-rewarded or missing deliver items fail. The reward
+/// overload's item-space check is unmodeled (the DB-row grant
+/// drops on a full backpack), and an empty choice slot passes.
 pub(super) fn quest_can_reward(
     player: &Player,
     q: &QuestTemplate,
@@ -449,8 +440,8 @@ pub(super) fn quest_can_see_start(
 /// icon) pairs for one questgiver; ender relations
 /// first, then starters gated on status NONE +
 /// `CanTakeQuest` (auto-complete quests show as
-/// reward). The fork's `exceptQuestId` exclusion
-/// has no caller here.
+/// reward). The `exceptQuestId` exclusion has no caller
+/// here.
 /// Quest-relation starts for a creature or
 /// gameobject questgiver entry.
 pub(super) fn quest_rel_starts(
@@ -520,10 +511,10 @@ pub(super) fn quest_prepare_menu(
     menu
 }
 
-/// `WorldSession::GetDialogStatus` (creature arm,
-/// `defstatus = DIALOG_STATUS_NONE` as the status
-/// -query caller passes it; the script-manager
-/// status call and gameobject arm are unmodeled).
+/// Dialog-status query (creature arm; `defstatus =
+/// DIALOG_STATUS_NONE` as the status-query caller passes
+/// it; the script-manager status call and gameobject arm
+/// are unmodeled).
 pub(super) fn quest_dialog_status(
     player: &Player,
     starts: &[u32],
@@ -649,9 +640,8 @@ pub(super) fn build_quest_details(
         writer.write_u32_le(0);
         writer.write_u32_le(0);
     } else {
-        // The fork iterates the leading `count` slots
-        // (count = nonzero tally), writing any zero
-        // slot among them verbatim.
+        // Iterates the leading `count` slots (count = nonzero
+        // tally), writing any zero slot among them verbatim.
         #[allow(clippy::cast_possible_truncation)]
         writer.write_u32_le(q.rew_choice_items_count() as u32);
         for i in 0..q.rew_choice_items_count() {
@@ -694,8 +684,8 @@ pub(super) fn build_quest_offer_reward(
     writer.write_cstring(&q.title);
     writer.write_cstring(&q.offer_reward_text);
     writer.write_u32_le(u32::from(enable_next));
-    // Emote count stops at the first nonpositive
-    // emote (fork compares as signed).
+    // Emote count stops at the first nonpositive emote
+    // (compared as signed).
     #[allow(clippy::cast_possible_wrap)]
     let emote_count = q
         .offer_reward_emotes
@@ -731,12 +721,11 @@ pub(super) fn build_quest_offer_reward(
     packet
 }
 
-/// `PlayerTalkClass::SendQuestGiverRequestItems`.
-/// `None` mirrors the fork's delegation: empty
-/// request text, or no required items while
-/// completable, sends the offer-reward packet
-/// instead (the caller builds it with
-/// `EnableNext = true`).
+/// Questgiver request-items packet. `None` follows the
+/// delegation: empty request text, or no required items
+/// while completable, sends the offer-reward packet
+/// instead (the caller builds it with `EnableNext =
+/// true`).
 pub(super) fn build_quest_request_items(
     npc_guid: ObjectGuid,
     q: &QuestTemplate,
@@ -782,8 +771,7 @@ pub(super) fn build_quest_request_items(
     Some(packet)
 }
 
-/// `WorldSession::HandleQuestQueryOpcode` body
-/// (`SMSG_QUEST_QUERY_RESPONSE`).
+/// Quest-query-response packet body.
 pub(super) fn build_quest_query_response(q: &QuestTemplate) -> WorldPacket {
     let mut writer = PacketWriter::new();
     writer.write_u32_le(q.entry);
@@ -851,7 +839,7 @@ pub(super) fn build_quest_query_response(q: &QuestTemplate) -> WorldPacket {
     packet
 }
 
-/// `SMSG_PETITION_SHOW_SIGNATURES` + `BuildSignatureData`.
+/// Petition show-signatures packet.
 pub(super) fn show_signatures_packet(
     item_guid: ObjectGuid,
     owner_guid: ObjectGuid,
@@ -871,7 +859,7 @@ pub(super) fn show_signatures_packet(
     packet
 }
 
-/// `SMSG_PETITION_SIGN_RESULTS`.
+/// Petition sign-results packet.
 pub(super) fn sign_results_packet(
     item_guid: ObjectGuid,
     signer: ObjectGuid,
@@ -886,7 +874,7 @@ pub(super) fn sign_results_packet(
     packet
 }
 
-/// `SMSG_TURN_IN_PETITION_RESULTS`.
+/// Turn-in-petition results packet.
 pub(super) fn turn_in_results_packet(result: u32) -> WorldPacket {
     let mut writer = PacketWriter::new();
     writer.write_u32_le(result);
@@ -895,8 +883,8 @@ pub(super) fn turn_in_results_packet(result: u32) -> WorldPacket {
     packet
 }
 
-/// `Player::SendBuyError` for the guild charter
-/// (0 = can't find item, 2 = not enough money).
+/// Buy-failed packet for the guild charter (0 = can't find item, 2 = not
+/// enough money).
 pub(super) fn buy_failed_packet(creature_guid: ObjectGuid, error: u8) -> WorldPacket {
     let mut writer = PacketWriter::new();
     write_guid(&mut writer, creature_guid);
@@ -915,8 +903,7 @@ pub(super) struct MailReceiver {
     pub(super) account: u32,
 }
 
-/// Parsed `CMSG_SEND_MAIL` fields passed between the
-/// handler halves.
+/// Parsed send-mail fields passed between the handler halves.
 pub(super) struct SendMailRequest {
     pub(super) subject: String,
     pub(super) body: String,
@@ -925,8 +912,7 @@ pub(super) struct SendMailRequest {
     pub(super) item_raw: u64,
 }
 
-/// One outgoing mail's variable fields
-/// (`MailDraft` + `MailSender` flattened).
+/// One outgoing mail's variable fields.
 pub(super) struct OutgoingMail {
     pub(super) subject: String,
     pub(super) item_text_id: u32,
@@ -951,11 +937,10 @@ pub(super) fn inventory_full_packet() -> WorldPacket {
     packet
 }
 
-/// `Player::SendNewItem` (`Player.cpp:11854`) for a
-/// created item: received + created + showInChat,
-/// bag slot byte (255 for the backpack), then the
-/// slot — or `0xFFFF_FFFF` when the grant stacked
-/// onto (or split across) existing stacks.
+/// New-item notice for a created item: received + created +
+/// showInChat, bag slot byte (255 for the backpack), then the
+/// slot — or `0xFFFF_FFFF` when the grant stacked onto (or
+/// split across) existing stacks.
 pub(super) fn new_item_packet(
     player: ObjectGuid,
     bag_slot: u8,
@@ -1021,7 +1006,7 @@ pub(super) fn plan_store_new_item(
             .sum();
         count = count.min(proto.max_count.saturating_sub(carried));
     }
-    // (container bag key, slot range) in fork walk order.
+    // (container bag key, slot range) in storage walk order.
     let mut containers: Vec<(u32, Vec<u32>)> = vec![(0, (23..39).collect())];
     for bag_slot in 19..23u8 {
         let Some(bag_row) = inv.iter().find(|row| row.bag == 0 && row.slot == bag_slot) else {
@@ -1085,13 +1070,13 @@ pub(super) fn plan_store_new_item(
     dest
 }
 
-/// `CHAR_NAME_SUCCESS` (`SharedDefines.h:1594`).
+/// Name-check success code.
 pub(super) const CHAR_NAME_SUCCESS: u8 = 82;
 
 /// `ObjectMgr::CheckPlayerName(name, create=true)`
-/// (`ObjectMgr.cpp:9195`) minus `ValidateName`'s
-/// profane/reserved DBC regexes (no stores; recorded
-/// unmodeled). Returns the `CHAR_NAME_*` code.
+/// minus `ValidateName`'s profane/reserved DBC regexes
+/// (no stores; recorded unmodeled). Returns the
+/// `CHAR_NAME_*` code.
 pub(super) fn check_player_name(
     name: &str,
     min_name: u32,
@@ -1114,9 +1099,8 @@ pub(super) fn check_player_name(
     CHAR_NAME_SUCCESS
 }
 
-/// `isValidString(wstr, strictMask, numericOrSpace=false,
-/// create=true)` (`ObjectMgr.cpp:9159`) over the fork's
-/// `Util.h` character families.
+/// Name-string validation (strict mask, optional numeric-or-space,
+/// create flag) over the character families.
 pub(super) fn is_valid_name_string(name: &str, strict_mask: u32, realm_zone: u32) -> bool {
     let basic = |c: char| c.is_ascii_alphabetic();
     let extended = |c: char| {
@@ -1153,9 +1137,8 @@ pub(super) fn is_valid_name_string(name: &str, strict_mask: u32, realm_zone: u32
     false
 }
 
-/// `Player::IsActionButtonDataValid` with a null player
-/// (`Player.cpp:6008`; the `MasterPlayer::Create`
-/// seeding filter): bounds, spell/item existence.
+/// Action-button data validation with a null player (the
+/// creation seeding filter): bounds, spell/item existence.
 pub(super) fn is_action_button_data_valid(
     button: u8,
     action: u32,

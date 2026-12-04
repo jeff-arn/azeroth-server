@@ -1,8 +1,6 @@
-//! Little-endian packet reading/writing with `ByteBuffer` semantics
-//! (`vmangos/src/shared/ByteBuffer.h`): integers are little-endian on
-//! the wire (the protocol targets little-endian hosts), strings are
-//! NUL-terminated, and reads past the end are an error — where C++
-//! throws `ByteBufferException`, these return [`ReadError`].
+//! Little-endian packet reading/writing: integers are little-endian on the
+//! wire (the protocol targets little-endian hosts), strings are
+//! NUL-terminated, and reads past the end return [`ReadError`].
 
 /// A read ran past the end of the packet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -98,10 +96,8 @@ impl<'a> PacketReader<'a> {
         Ok(f32::from_le_bytes(self.read_array()?))
     }
 
-    /// Reads a NUL-terminated string, consuming the terminator. Where
-    /// C++ reads up to the buffer end when no NUL is present, this
-    /// returns the remaining bytes; lossy UTF-8 like the C++ char*
-    /// handling.
+    /// Reads a NUL-terminated string, consuming the terminator. With no NUL
+    /// present, returns the remaining bytes; lossy UTF-8.
     pub fn read_cstring(&mut self) -> String {
         let start = self.pos;
         let rest = &self.data[start..];
@@ -177,7 +173,7 @@ impl PacketWriter {
         self
     }
 
-    /// Current write position (`ByteBuffer::wpos`).
+    /// Number of bytes written so far.
     #[must_use]
     pub fn len(&self) -> usize {
         self.buf.len()
@@ -188,15 +184,14 @@ impl PacketWriter {
         self.buf.is_empty()
     }
 
-    /// `ByteBuffer::put<uint32>(pos, value)` — overwrite in place.
+    /// Overwrites 4 bytes at `pos` in place.
     pub fn put_u32(&mut self, pos: usize, value: u32) -> &mut Self {
         self.buf[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
         self
     }
 
-    /// `ByteBuffer::appendPackXYZ(float x, float y, float z)`:
-    /// x in bits 0–10, y in bits 11–21, z in bits 22–31, each
-    /// `lroundf(v * 4.f)` masked to two's-complement field width.
+    /// Packs three floats: x in bits 0–10, y in bits 11–21, z in bits 22–31,
+    /// each rounded (`v * 4`) and masked to two's-complement field width.
     pub fn write_packed_xyz(&mut self, x: f32, y: f32, z: f32) -> &mut Self {
         let packed = ((lround_pack(x) as u32) & 0x7FF)
             | (((lround_pack(y) as u32) & 0x7FF) << 11)
@@ -205,8 +200,7 @@ impl PacketWriter {
     }
 }
 
-/// `lroundf(v * 4.f)` — round to nearest, ties away from zero
-/// (Rust `f32::round` semantics).
+/// Rounds `v * 4` to nearest, ties away from zero.
 fn lround_pack(v: f32) -> i32 {
     #[allow(clippy::cast_possible_truncation)]
     {

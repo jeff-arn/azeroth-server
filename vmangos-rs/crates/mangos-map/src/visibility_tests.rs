@@ -1,12 +1,9 @@
 //! `SetVisibility` / `InterruptNonMeleeSpells` parity slice:
 //! failing-first maintained tests (no DB).
 //!
-//! Fork pins (`vmangos/src`): `Objects/UnitDefines.h:527-535`
-//! (visibility values), `Objects/Unit.cpp:6495-6602`
-//! (`IsVisibleForOrDetect`), `:6654-6660` (`SetVisibility`),
-//! `Objects/SpellCaster.cpp:1783-1796`
-//! (`InterruptNonMeleeSpells`), `Spells/Spell.cpp:3620-3697`
-//! (`Spell::cancel`).
+//! Behavior pins: visibility value encoding, the
+//! visibility/detection check, the visibility setter,
+//! the non-melee interrupt rule, and spell cancel.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -290,7 +287,7 @@ fn summon_nearby(map: &mut Map, summoner: ObjectGuid) -> ObjectGuid {
         .expect("summon target")
 }
 
-/// Fork `Unit.cpp:6495-6602` branch matrix: only `On`
+/// Visibility flag matrix: only `On`
 /// passes the flag gate (GM bypass and stealth/invis
 /// detect arms unmodeled — see `unit_visibility_allows`).
 #[test]
@@ -303,7 +300,7 @@ fn visibility_flag_matrix() {
     assert!(!unit_visibility_allows(UnitVisibility::Respawn));
 }
 
-/// Fork default (`Unit.cpp:104`): units start `On`.
+/// Default: units start `On`.
 #[test]
 fn visibility_default_on() {
     let fixture = setup(1);

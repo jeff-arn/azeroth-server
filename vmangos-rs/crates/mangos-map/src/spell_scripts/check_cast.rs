@@ -4,7 +4,7 @@
 use super::*;
 
 impl Map {
-    /// `SpellScript::OnCheckCast` dispatch: `Some(reason)` fails
+    /// `spell_script_on_check_cast` dispatch: `Some(reason)` fails
     /// the cast with that `SpellCastResult` byte.
     pub(crate) fn spell_script_on_check_cast(
         &mut self,
@@ -44,8 +44,7 @@ impl Map {
         }
     }
 
-    /// `PaladinHolyShockScript::OnCheckCast`
-    /// (`spell_paladin.cpp:79-85`): hostile target must be in
+    /// `spell_paladin_holy_shock`: hostile target must be in
     /// front of the caster.
     fn holy_shock_on_check_cast(&mut self, caster: ObjectGuid, target: CastTarget) -> Option<u8> {
         let unit_target = Self::script_unit_target(target)?;
@@ -57,10 +56,9 @@ impl Map {
         None
     }
 
-    // ===== spell_warlock_conflagrate (spell_warlock.cpp:56) spells: 17962, 18930, 18931, 18932
+    // ===== spell_warlock_conflagrate spells: 17962, 18930, 18931, 18932
 
-    /// `WarlockConflagrateScript::OnCheckCast` (`spell_warlock.cpp:58-80`):
-    /// requires the caster's own Immolate on the target.
+    /// `spell_warlock_conflagrate`: requires the caster's own Immolate on the target.
     fn warlock_conflagrate_on_check_cast(
         &mut self,
         caster: ObjectGuid,
@@ -82,10 +80,9 @@ impl Map {
         None
     }
 
-    // ===== spell_warlock_life_tap (spell_warlock.cpp:105) spells: 1454, 1455, 1456, 11687, 11688, 11689
+    // ===== spell_warlock_life_tap spells: 1454, 1455, 1456, 11687, 11688, 11689
 
-    /// `WarlockLifeTapScript::OnCheckCast` (`spell_warlock.cpp:107-122`):
-    /// fizzles when the health cost would kill the caster.
+    /// `spell_warlock_life_tap`: fizzles when the health cost would kill the caster.
     fn warlock_life_tap_on_check_cast(
         &mut self,
         caster: ObjectGuid,
@@ -109,10 +106,10 @@ impl Map {
         None
     }
 
-    // ===== spell_warlock_create_healthstone (spell_warlock.cpp:245) spells: 5699, 6201, 6202, 11729, 11730
+    // ===== spell_warlock_create_healthstone spells: 5699, 6201, 6202, 11729, 11730
 
-    /// `WarlockCreateHealthstoneScript::OnCheckCast` (`spell_warlock.cpp:306-325`).
-    /// NOTE fork quirk (`spell_warlock.cpp:309-310`): `if (!pCaster) SPELL_CAST_OK;`
+    /// `spell_warlock_create_healthstone`.
+    /// NOTE quirk: `if (!pCaster) SPELL_CAST_OK;`
     /// is a discarded expression, not a return — a null caster falls through.
     #[allow(clippy::unused_self)] // UNMODELED gates
     fn warlock_create_healthstone_on_check_cast(
@@ -122,15 +119,15 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, spell, target);
-        // UNMODELED: player-only gate (`ToPlayer`), `CanStoreNewItem` bag-space
-        // check, `SendEquipError` + `SPELL_FAILED_DONT_REPORT` (fork byte 27, no
+        // UNMODELED: player-only gate, bag-space check, equip-error +
+        // `SPELL_FAILED_DONT_REPORT` (byte 27, no
         // host constant). Rank lookup itself is modeled in the helper above.
         None
     }
 
-    // ===== spell_warlock_ritual_of_summoning (spell_warlock.cpp:348) spells: 698
+    // ===== spell_warlock_ritual_of_summoning spells: 698
 
-    /// `WarlockRitualOfSummoningScript::OnCheckCast` (`spell_warlock.cpp:349-376`).
+    /// `spell_warlock_ritual_of_summoning`.
     #[allow(clippy::unused_self)] // UNMODELED gates
     fn warlock_ritual_of_summoning_on_check_cast(
         &mut self,
@@ -140,24 +137,24 @@ impl Map {
     ) -> Option<u8> {
         let _ = (caster, spell, target);
         // UNMODELED (no player/raid/map seams in lane scope): caster must be a
-        // player (`ToPlayer`, else fork byte 10 BAD_TARGETS); must have a
-        // selection (`GetSelectionGuid`, else 10); selection must be a different
-        // player in the same raid (`IsInSameRaidWith`, else 10); target in combat
-        // (fork byte 122, no host constant); dungeon maps require the same map
-        // (fork byte 141, no host constant); battleground caster fails (fork byte
+        // player (else byte 10 BAD_TARGETS); must have a selection target
+        // (else 10); selection must be a different player in the same raid
+        // (else 10); target in combat
+        // (byte 122, no host constant); dungeon maps require the same map
+        // (byte 141, no host constant); battleground caster fails (byte
         // 61 NOT_HERE, no host constant).
         None
     }
 
-    // ===== spell_warlock_curse_of_idiocy (spell_warlock.cpp:382) spells: 1010
+    // ===== spell_warlock_curse_of_idiocy spells: 1010
     // (Wired via `aura_script_on_periodic_trigger`.)
 
-    // ===== spell_hunter_mongoose_bite (spell_hunter.cpp:96) spells: 1495, 14269, 14270, 14271
-    // Fork: `OnCheckCast`: fails with `SPELL_FAILED_BAD_TARGETS` unless the unit
+    // ===== spell_hunter_mongoose_bite spells: 1495, 14269, 14270, 14271
+    // `OnCheckCast`: fails with `SPELL_FAILED_BAD_TARGETS` unless the unit
     // target is the caster's current `REACTIVE_DEFENSE` target (dodge proc).
-    // (in `spell_script_on_check_cast` match on `spell.script_name.as_str()`;
+    // (in `spell_script_on_check_cast` match on `spell.script_name.as_str`;
     // `caster`, `target` in scope):
-    /// `HunterMongooseBiteScript::OnCheckCast` (`spell_hunter.cpp:99-104`).
+    /// `spell_hunter_mongoose_bite`.
     #[allow(clippy::unused_self)] // UNMODELED reactive-target gate
     fn hunter_mongoose_bite_on_check_cast(
         &mut self,
@@ -166,15 +163,15 @@ impl Map {
     ) -> Option<u8> {
         let _ = (caster, target);
         // UNMODELED: `GetReactiveTarget(REACTIVE_DEFENSE)` — no reactive
-        // target store in the lane yet, so the fork's BAD_TARGETS gate cannot
+        // target store in the lane yet, so the BAD_TARGETS gate cannot
         // be evaluated; returning None (allow) until it exists.
         None
     }
 
-    // ===== spell_hunter_counterattack (spell_hunter.cpp:109) spells: 19306, 20909, 20910
-    // Fork: `OnCheckCast`: fails with `SPELL_FAILED_BAD_TARGETS` unless the unit
+    // ===== spell_hunter_counterattack spells: 19306, 20909, 20910
+    // `OnCheckCast`: fails with `SPELL_FAILED_BAD_TARGETS` unless the unit
     // target is the caster's current `REACTIVE_HUNTER_PARRY` target (parry proc).
-    /// `HunterCounterAttackScript::OnCheckCast` (`spell_hunter.cpp:112-116`).
+    /// `spell_hunter_counterattack`.
     #[allow(clippy::unused_self)] // UNMODELED reactive-target gate
     fn hunter_counterattack_on_check_cast(
         &mut self,
@@ -187,8 +184,8 @@ impl Map {
         None
     }
 
-    // ===== spell_druid_swiftmend (spell_druid.cpp:96) spells: 18562
-    // Fork (`#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_10_2`): `OnCheckCast`
+    // ===== spell_druid_swiftmend spells: 18562
+    // (`#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_10_2`): `OnCheckCast`
     // fails with `SPELL_FAILED_TARGET_AURASTATE` unless the unit target carries a
     // `SPELL_AURA_PERIODIC_HEAL` aura of `SPELLFAMILY_DRUID` with family mask
     // `0x50` (Rejuvenation / Regrowth). `OnEffectExecute` eff 0 with a unit
@@ -196,13 +193,13 @@ impl Map {
     // aura on the target (family `CF_DRUID_REJUVENATION` / `CF_DRUID_REGROWTH`),
     // counts its ticks (Regrowth 6 ticks per "18 sec", Rejuvenation 4 per
     // "12 sec"), consumes the aura, and adds `tickheal * tickcount` to
-    // `spell->damage` (rides the `script_damage` channel). Missing aura after a
-    // passing check logs in the fork and returns false.
+    // the effect damage (rides the `script_damage` channel). Missing aura after a
+    // passing check logs and returns false.
     // if spell.script_name == "spell_druid_swiftmend" {
     //     return self.druid_swiftmend_on_effect_execute(
     //         caster, spell, victim, eff_index, script_damage,
     //     );
-    /// `DruidSwiftmendScript::OnCheckCast` (`spell_druid.cpp:98-106`).
+    /// `spell_druid_swiftmend`.
     /// `target` is the raw `SpellTargets` unit target (may be absent).
     fn druid_swiftmend_on_check_cast(
         &mut self,
@@ -213,10 +210,9 @@ impl Map {
         let CastTarget::Unit(victim) = target else {
             return Some(mangos_spells::defines::cast_result::FAILED_TARGET_AURASTATE);
         };
-        // Fork: `target->GetAura(SPELL_AURA_PERIODIC_HEAL, SPELLFAMILY_DRUID,
-        // uint64(0x50))` — a periodic-heal effect on a druid-family aura whose
+        // A periodic-heal effect on a druid-family aura (mask 0x50) whose
         // affect mask covers Rejuvenation (bit 4, 0x10) / Regrowth (bit 6,
-        // 0x40); `SpellClassMask.h:172,174`.
+        // 0x40);.
         if self.unit_has_family_heal(victim) {
             None
         } else {
@@ -251,9 +247,9 @@ impl Map {
         })
     }
 
-    // ===== spell_heavy_armor_kit (spell_item.cpp:20) spells: 2833
+    // ===== spell_heavy_armor_kit spells: 2833
 
-    /// `HeavyArmorKitScript::OnCheckCast` (`spell_item.cpp:22-28`): target
+    /// `spell_heavy_armor_kit`: target
     /// item must be at least item level 15.
     #[allow(clippy::unused_self)] // UNMODELED body
     fn heavy_armor_kit_on_check_cast(
@@ -262,19 +258,19 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // UNMODELED: the check reads `spell->m_targets.getItemTarget()` and
-        // `ItemProto::ItemLevel`; `CastTarget` carries no item target and item
-        // protos are not in the lane runtime. Fork returns
+        // UNMODELED: the check reads the spell's item target and the item
+        // proto's level; `CastTarget` carries no item target and item
+        // protos are not in the lane runtime. returns
         // `SPELL_FAILED_LOWLEVEL` (43) when `ItemLevel < 15`.
         None
     }
 
-    // ===== spell_deviate_fish (spell_item.cpp:34) spells: 8063
+    // ===== spell_deviate_fish spells: 8063
     // (insert before the final `else` in `spell_script_on_effect_execute`)
 
-    // ===== spell_reindeer_transformation (spell_item.cpp:402) spells: 25860
+    // ===== spell_reindeer_transformation spells: 25860
 
-    /// `ReindeerTransformationScript::OnCheckCast` (`spell_item.cpp:404-410`,
+    /// `spell_reindeer_transformation`
     /// Fresh/Preserved Holly): requires the caster to be mounted.
     fn reindeer_transformation_on_check_cast(
         &mut self,
@@ -282,7 +278,7 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = target;
-        // Fork fails when `!m_casterUnit || !HasAuraType(SPELL_AURA_MOUNTED)`.
+        // Fails when `!m_casterUnit || !HasAuraType(SPELL_AURA_MOUNTED)`.
         // `defines::aura::MOUNTED` name to be verified against
         // `mangos-spells/src/defines.rs` at integration time.
         let mounted = self.unit_base(caster).is_some_and(|u| {
@@ -299,15 +295,15 @@ impl Map {
         None
     }
 
-    // ===== spell_bag_of_gold (spell_item.cpp:415) spells: 25720 (quest 8606 Decoy!)
+    // ===== spell_bag_of_gold spells: 25720 (quest 8606 Decoy!)
 
-    // ===== spell_bag_of_gold (spell_item.cpp:415) spells: 25720 (quest 8606 Decoy!)
+    // ===== spell_bag_of_gold spells: 25720 (quest 8606 Decoy!)
 
-    /// `BagOfGoldScript::OnCheckCast` (`spell_item.cpp:417-424`): the (affective)
+    /// `spell_bag_of_gold`: the (affective)
     /// caster must wear Narain's Turban (aura 25688).
     fn bag_of_gold_on_check_cast(&mut self, caster: ObjectGuid, target: CastTarget) -> Option<u8> {
         let _ = target;
-        // Fork checks the affective caster (charm owner) as a player; the lane
+        // Checks the affective caster (charm owner) as a player; the lane
         // has no charm-owner or player/creature split, so the caster is checked.
         let has_turban = self
             .unit_base(caster)
@@ -318,9 +314,9 @@ impl Map {
         None
     }
 
-    // ===== spell_kodo_kombobulator (spell_item.cpp:544) spells: 18153
+    // ===== spell_kodo_kombobulator spells: 18153
 
-    /// `KodoKombobulatorScript::OnCheckCast` (`spell_item.cpp:546-552`): refuses
+    /// `spell_kodo_kombobulator`: refuses
     /// while the quest-credit aura (18172) is still present.
     fn kodo_kombobulator_on_check_cast(
         &mut self,
@@ -328,7 +324,7 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = target;
-        // Fork only fails when a caster unit exists AND carries the credit aura;
+        // Only fails when a caster unit exists AND carries the credit aura;
         // a missing unit passes (the `&&` short-circuits), matched by `is_some_and`.
         let has_credit = self.unit_base(caster).is_some_and(|u| {
             u.auras.iter().any(|h| h.spell_id == 18172) // SPELL_KODO_KOMBOBULATOR_QEUST_CREDIT
@@ -339,11 +335,11 @@ impl Map {
         None
     }
 
-    // ===== spell_melodius_rapture (spell_item.cpp:563) spells: 21050 (Rat Catcher's Flute)
+    // ===== spell_melodius_rapture spells: 21050 (Rat Catcher's Flute)
 
-    // ===== spell_melodius_rapture (spell_item.cpp:563) spells: 21050 (Rat Catcher's Flute)
+    // ===== spell_melodius_rapture spells: 21050 (Rat Catcher's Flute)
 
-    /// `MelodiusRaptureScript::OnCheckCast` (`spell_item.cpp:565-571`): the unit
+    /// `spell_melodius_rapture`: the unit
     /// target must be a Deeprun Rat (entry 13016).
     #[allow(clippy::unused_self)] // UNMODELED body
     fn melodius_rapture_on_check_cast(
@@ -352,23 +348,23 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = caster;
-        // Reachable part: fork fails with `SPELL_FAILED_BAD_TARGETS` when there is
+        // Reachable part: fails with `SPELL_FAILED_BAD_TARGETS` when there is
         // no unit target at all.
         let Some(_victim) = Self::script_unit_target(target) else {
             return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
         };
-        // UNMODELED: fork additionally requires `GetEntry() == 13016`
+        // UNMODELED: additionally requires `GetEntry == 13016`
         // (NPC_DEEPRUN_RAT); target entry lookup is not in the lane runtime, so a
         // wrong-entry unit target currently passes.
         None
     }
 
-    // ===== spell_purify_and_place_food (spell_item.cpp:577) spells: 16072 (Filled Cleansing Bowl)
+    // ===== spell_purify_and_place_food spells: 16072 (Filled Cleansing Bowl)
 
-    // ===== spell_purify_and_place_food (spell_item.cpp:577) spells: 16072 (Filled Cleansing Bowl)
+    // ===== spell_purify_and_place_food spells: 16072 (Filled Cleansing Bowl)
 
-    /// `PurifyAndPlaceFoodScript::OnCheckCast` (`spell_item.cpp:579-587`): quest
-    /// The Blackwood Corrupted — refuse while event 3938 already runs.
+    /// `spell_purify_and_place_food`: quest The Blackwood Corrupted — refuse
+    /// while event 3938 already runs.
     #[allow(clippy::unused_self)] // UNMODELED body
     fn purify_and_place_food_on_check_cast(
         &mut self,
@@ -376,18 +372,18 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // `spell->m_spellInfo->Id == 16072` is readable via `spell.id` at the arm
-        // site; the map-event gate below is not in the lane runtime.
-        // UNMODELED: `GetMap()->GetScriptedMapEvent(3938)` -> `SPELL_FAILED_NOT_READY`.
+        // The spell id is readable via `spell.id` at the arm site; the
+        // map-event gate below is not in the lane runtime.
+        // UNMODELED: scripted map event 3938 read -> `SPELL_FAILED_NOT_READY`.
         None
     }
 
-    // ===== spell_summon_black_qiraji_battle_tank (spell_item.cpp:592) spells: 26656
+    // ===== spell_summon_black_qiraji_battle_tank spells: 26656
 
-    // ===== spell_summon_black_qiraji_battle_tank (spell_item.cpp:592) spells: 26656
+    // ===== spell_summon_black_qiraji_battle_tank spells: 26656
 
-    /// `SummonBlackQirajiBattleTankScript::OnCheckCast` (`spell_item.cpp:594-621`,
-    /// Black Qiraji Resonating Crystal): mount-only rules, dismounting first.
+    /// `spell_summon_black_qiraji_battle_tank` (Black Qiraji Resonating
+    /// Crystal): mount-only rules, dismounting first.
     #[allow(clippy::unused_self)] // UNMODELED body
     fn summon_black_qiraji_battle_tank_on_check_cast(
         &mut self,
@@ -396,14 +392,14 @@ impl Map {
     ) -> Option<u8> {
         let _ = (caster, target);
         // UNMODELED: the whole body keys off state with no lane API —
-        // `IsMounted()` (true branch also calls `RemoveSpellsCausingAura(MOUNTED)`
-        // then returns `SPELL_FAILED_DONT_REPORT` (23)); `IsInWater()` (+
+        // `IsMounted` (true branch also calls `RemoveSpellsCausingAura(MOUNTED)`
+        // then returns `SPELL_FAILED_DONT_REPORT` (23)); `IsInWater` (+
         // `IsPlayer`/`IsInHighLiquid`) -> `SPELL_FAILED_ONLY_ABOVEWATER` (80);
-        // `GetTransport()` -> `SPELL_FAILED_NO_MOUNTS_ALLOWED`;
-        // `GetMapId() != MAP_AHN_QIRAJ_TEMPLE && !IsMountAllowed() &&
-        // !IsTriggered()` -> `SPELL_FAILED_NO_MOUNTS_ALLOWED`;
-        // `GetAreaId() == 35` -> `SPELL_FAILED_NO_MOUNTS_ALLOWED`;
-        // `IsInDisallowedMountForm()` -> `SPELL_FAILED_NOT_SHAPESHIFT` (61).
+        // `GetTransport` -> `SPELL_FAILED_NO_MOUNTS_ALLOWED`;
+        // `GetMapId != MAP_AHN_QIRAJ_TEMPLE && !IsMountAllowed &&
+        // !IsTriggered` -> `SPELL_FAILED_NO_MOUNTS_ALLOWED`;
+        // `GetAreaId == 35` -> `SPELL_FAILED_NO_MOUNTS_ALLOWED`;
+        // `IsInDisallowedMountForm` -> `SPELL_FAILED_NOT_SHAPESHIFT` (61).
         // Only the mount-presence half is lane-readable (aura-type scan, as in
         // `reindeer_transformation_on_check_cast`), but the dismount side effect
         // has no lane API, so even that is left to the host wiring.

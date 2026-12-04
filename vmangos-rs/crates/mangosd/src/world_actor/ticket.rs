@@ -1,15 +1,12 @@
-//! GM-ticket + survey handlers (`GMTicketHandler.cpp`; S-57A).
-//! Behavior-neutral S-57A move from `world_actor.rs`: `impl World`
-//! blocks, same owner; dispatch order unchanged.
+//! GM-ticket + survey handlers: `impl World` blocks, same owner; dispatch
+//! order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// Ticket opcodes (`Handlers/GMTicketHandler.cpp`).
-    /// `CMSG_GMTICKETSYSTEM_TOGGLE` and
-    /// `CMSG_GM_UPDATE_TICKET_STATUS` are fork
-    /// `Handle_NULL` no-ops and stay unrouted.
+    /// Ticket-opcode dispatch. The system-toggle and update-ticket-status
+    /// opcodes are no-ops and stay unrouted.
     pub(super) fn on_ticket_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some(actor_low) = self.actor_low(id) else {
             return;
@@ -72,11 +69,9 @@ impl World {
         }
     }
 
-    /// `HandleGMTicketGetTicketOpcode`. The fork's
-    /// leading `SendQueryTimeResponse` clock sync has
-    /// no Rust counterpart (the standalone
-    /// `CMSG_QUERY_TIME` path, if any, owns clock
-    /// sync), so the get-ticket reply stands alone.
+    /// Get-ticket handler. The leading clock-sync reply has no counterpart
+    /// here (the standalone query-time path, if any, owns clock sync), so
+    /// the get-ticket reply stands alone.
     fn on_ticket_getticket(&mut self, id: SessionId, actor_low: u32) {
         use crate::ticket::{build_getticket_reply, lang};
         let now = unix_now();
@@ -94,7 +89,7 @@ impl World {
         }
     }
 
-    /// `HandleGMTicketUpdateTextOpcode`.
+    /// Update-ticket-text handler.
     fn on_ticket_updatetext(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         use crate::ticket::{build_create_reply, lang, parse_updatetext_request, response};
         let Some((ticket_type, text)) = parse_updatetext_request(packet.body()) else {
@@ -148,9 +143,8 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandleGMTicketDeleteTicketOpcode`: the player
-    /// abandons their open ticket (close as the
-    /// player, then report no ticket).
+    /// Delete-ticket handler: the player abandons their open ticket (close
+    /// as the player, then report no ticket).
     fn on_ticket_deleteticket(&mut self, id: SessionId, actor_low: u32) {
         use crate::ticket::{build_deleteticket_reply, lang};
         let Some(ticket) = self.tickets.by_player(actor_low).cloned() else {
@@ -177,7 +171,7 @@ impl World {
         self.reply_packet(id, empty);
     }
 
-    /// `HandleGMTicketCreateOpcode`.
+    /// Create-ticket handler.
     fn on_ticket_create(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         use crate::ticket::{
             build_create_reply, lang, parse_create_request, response, ticket_type, ticket_type_name,
@@ -249,7 +243,7 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandleGMTicketSystemStatusOpcode`.
+    /// Ticket-system-status handler.
     fn on_ticket_systemstatus(&mut self, id: SessionId) {
         let mut reply = WorldPacket::new(opcode_id::SMSG_GMTICKET_SYSTEMSTATUS);
         reply
@@ -260,8 +254,8 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandleGMSurveySubmitOpcode`: persist the head
-    /// row plus one row per distinct sub-survey.
+    /// Survey-submit handler: persists the head row plus one row per
+    /// distinct sub-survey.
     fn on_survey_submit(&mut self, actor_low: u32, packet: &WorldPacket) {
         let Some(submit) = crate::ticket::parse_survey_submit(packet.body()) else {
             return;

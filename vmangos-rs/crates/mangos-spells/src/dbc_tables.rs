@@ -1,6 +1,6 @@
 //! DBC aux table loading (`SpellCastTimes`,
 //! `SpellDuration`, `SpellRange`, `SpellRadius`) from a
-//! `dbc/` directory, mirroring `DBCStores.cpp` loads.
+//! `dbc/` directory.
 
 use std::path::Path;
 
@@ -39,8 +39,7 @@ fn read_rows(dir: &Path, def: formats::StoreDef) -> std::io::Result<Vec<Vec<Fiel
 }
 
 /// Loads the four aux tables. Missing/invalid files are
-/// hard errors (boot must not run with empty spell
-/// tables, matching the C++ DBC load failure).
+/// hard errors (boot must not run with empty spell tables).
 ///
 /// # Errors
 ///

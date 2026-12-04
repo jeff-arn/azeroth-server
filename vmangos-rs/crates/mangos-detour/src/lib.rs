@@ -1,20 +1,19 @@
 //! Navigation-mesh loading and path queries over the vendored,
-//! patched Recast/Detour build (`vmangos/dep/recastnavigation`,
-//! `DT_POLYREF64` with the custom bit split — poly-refs are
-//! u64 here), mirroring `MoveMap.cpp`'s tile loading and the
-//! query/filter policy of `PathFinder.cpp`.
+//! patched Recast/Detour build (`DT_POLYREF64` with the custom
+//! bit split — poly-refs are `u64` here): tile loading and the
+//! query/filter policy.
 //!
 //! This is the workspace's one sanctioned unsafe crate: all FFI
 //! is confined to the `ffi` module behind a C shim
 //! (`shim/detour_shim.cpp`), and the public API below is safe.
-//! Scope of the spike: mesh/tile load, nearest-poly (with the
-//! `FindWalkPoly` policy), poly-path and straight-path queries.
-//! The full `PathInfo::calculate` state machine (shortcuts,
-//! swim/fly paths, subpath reuse, smoothing) needs `Unit` and
-//! lands with the Phase 3 world on top of this surface.
+//! Scope: mesh/tile load, nearest-poly (walkable-poly policy),
+//! poly-path and straight-path queries. The full path-calculation
+//! state machine (shortcuts, swim/fly paths, subpath reuse,
+//! smoothing) needs `Unit` and lives in the world layer, on top
+//! of this surface.
 //!
 //! Coordinates: the public API takes game `XYZ`; Detour works in
-//! `YZX` — the swap happens at this boundary, as in `PathFinder`.
+//! `YZX` — the swap happens at this boundary.
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -103,12 +102,12 @@ pub const MMAP_VERSION: u32 = 6;
 pub const DT_NAVMESH_VERSION: u32 = 7;
 /// `sizeof(dtNavMeshParams)` (the `.mmap` file body).
 pub const NAVMESH_PARAMS_SIZE: usize = 28;
-/// `MAX_PATH_LENGTH` from `PathFinder.h`.
+/// Maximum path length.
 pub const MAX_PATH_LENGTH: usize = 256;
-/// Default query node pool (`GetNavMeshQuery` inits with 2048).
+/// Default query node pool (2048 nodes).
 pub const DEFAULT_MAX_NODES: i32 = 2048;
 
-/// `NavTerrain` polygon flag bits (`MoveMapSharedDefines.h`).
+/// Polygon flag bits for the nav-terrain filter.
 pub mod nav_terrain {
     pub const EMPTY: u16 = 0x00;
     pub const GROUND: u16 = 0x01;
@@ -165,7 +164,7 @@ impl PolyRef {
     }
 }
 
-/// Game `XYZ` → Detour `YZX` (`PathFinder`'s constant warning).
+/// Game `XYZ` → Detour `YZX`.
 const fn to_yzx(p: Vec3) -> [f32; 3] {
     [p.y, p.z, p.x]
 }
@@ -226,7 +225,7 @@ impl TileHeader {
     }
 }
 
-/// Tile load failures, mirroring `MMapManager::loadMap` checks.
+/// Tile load failure reasons.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TileError {
     /// Fewer bytes than the header (or than header + payload).
@@ -241,8 +240,8 @@ pub enum TileError {
     AddTileFailed(Status),
 }
 
-/// An initialized navmesh (`dtNavMesh` + tile bookkeeping
-/// happens in the caller, as with `MMapManager`).
+/// An initialized navmesh (`dtNavMesh` + tile bookkeeping in the
+/// caller).
 pub struct NavMesh {
     ptr: NonNull<c_void>,
     // Detour objects are not internally synchronized (production
@@ -274,8 +273,7 @@ impl NavMesh {
         })
     }
 
-    /// `loadMapData`: build from a `NNN.mmap` file's
-    /// `dtNavMeshParams` bytes.
+    /// Build from a `NNN.mmap` file's `dtNavMeshParams` bytes.
     #[must_use]
     #[allow(unsafe_code)]
     pub fn from_mmap_params(params: &[u8]) -> Option<Self> {
@@ -284,7 +282,7 @@ impl NavMesh {
         unsafe { Self::from_ptr(ffi::mangos_navmesh_create(params.as_ptr(), params.len())) }
     }
 
-    /// `loadGameObject`: a whole tile payload as its own mesh.
+    /// A whole tile payload as its own mesh.
     #[must_use]
     #[allow(clippy::cast_possible_wrap)]
     pub fn single_tile(payload: &[u8]) -> Option<Self> {
@@ -306,8 +304,8 @@ impl NavMesh {
         }
     }
 
-    /// `loadMap` tile path: add one `.mmtile` payload (the bytes
-    /// after the file header). Returns the tile reference.
+    /// Tile path: add one `.mmtile` payload (the bytes after the
+    /// file header). Returns the tile reference.
     ///
     /// # Errors
     ///
@@ -319,7 +317,7 @@ impl NavMesh {
         let mut tile_ref = 0u64;
         // SAFETY: `data` is a fresh Detour allocation of
         // payload.len(); on success Detour owns it, on failure we
-        // free it (the C++ does the same).
+        // free it (ownership was not taken).
         let status = unsafe {
             Status(ffi::mangos_navmesh_add_tile(
                 self.ptr.as_ptr(),
@@ -338,7 +336,7 @@ impl NavMesh {
     }
 
     /// Load one complete `.mmtile` file image (header + payload),
-    /// with `loadMap`'s header validation.
+    /// with header validation.
     ///
     /// # Errors
     ///
@@ -358,14 +356,14 @@ impl NavMesh {
         self.add_tile_payload(&bytes[TileHeader::SIZE..end])
     }
 
-    /// `unloadMap(map, x, y)` tile removal by reference.
+    /// Tile removal by reference.
     #[allow(unsafe_code)]
     pub fn remove_tile(&mut self, tile_ref: u64) -> Status {
         // SAFETY: self.ptr is a live mesh (owned, !Sync).
         unsafe { Status(ffi::mangos_navmesh_remove_tile(self.ptr.as_ptr(), tile_ref)) }
     }
 
-    /// `HaveTiles(p)`: is a tile loaded at this position (XYZ)?
+    /// Is a tile loaded at this position (XYZ)?
     #[must_use]
     #[allow(unsafe_code)]
     pub fn has_tile_at_position(&self, pos: Vec3) -> bool {
@@ -402,8 +400,8 @@ impl Drop for NavMeshQuery<'_> {
 }
 
 impl<'m> NavMeshQuery<'m> {
-    /// `GetNavMeshQuery` allocation (`max_nodes` 2048 in
-    /// production; see [`DEFAULT_MAX_NODES`]).
+    /// Query allocation (`max_nodes` 2048 in production; see
+    /// [`DEFAULT_MAX_NODES`]).
     #[must_use]
     #[allow(unsafe_code)]
     pub fn new(mesh: &'m NavMesh, max_nodes: i32) -> Option<Self> {
@@ -416,11 +414,10 @@ impl<'m> NavMeshQuery<'m> {
         })
     }
 
-    /// `FindWalkPoly` + `getPolyByLocation`: nearest walkable
-    /// poly to `pos` within `{5, z_search, 5}` (YZX extents),
-    /// rejecting polys whose closest point lies more than 3 yd
-    /// above the query point. Returns the ref, the closest point
-    /// (XYZ), and its distance (`dtVdist`).
+    /// Nearest walkable poly to `pos` within `{5, z_search, 5}`
+    /// (YZX extents), rejecting polys whose closest point lies more
+    /// than 3 yd above the query point. Returns the ref, the closest
+    /// point (XYZ), and its distance.
     #[must_use]
     #[allow(unsafe_code)]
     pub fn find_walk_poly(
@@ -459,8 +456,7 @@ impl<'m> NavMeshQuery<'m> {
         Some((PolyRef(poly), closest_xyz, dist))
     }
 
-    /// `findPath`: poly corridor between two polys/positions
-    /// (positions in XYZ).
+    /// Poly corridor between two polys/positions (positions in XYZ).
     #[must_use]
     #[allow(unsafe_code, clippy::too_many_arguments)]
     #[allow(clippy::cast_possible_wrap)]
@@ -497,8 +493,8 @@ impl<'m> NavMeshQuery<'m> {
         (status, path.into_iter().map(PolyRef).collect())
     }
 
-    /// `findStraightPath` (options 0, no flags/refs out, as
-    /// `BuildPointPath` calls it). Points come back in XYZ.
+    /// Straight path (options 0, no flags/refs out). Points come
+    /// back in XYZ.
     #[must_use]
     #[allow(unsafe_code)]
     #[allow(clippy::cast_possible_wrap)]
@@ -532,7 +528,7 @@ impl<'m> NavMeshQuery<'m> {
         (status, out)
     }
 
-    /// `closestPointOnPoly`.
+    /// Closest point on a poly.
     #[must_use]
     #[allow(unsafe_code)]
     pub fn closest_point_on_poly(&self, poly: PolyRef, pos: Vec3) -> (Status, Vec3, bool) {
@@ -551,7 +547,7 @@ impl<'m> NavMeshQuery<'m> {
         (status, from_yzx(closest), over != 0)
     }
 
-    /// `closestPointOnPolyBoundary`.
+    /// Closest point on a poly boundary.
     #[must_use]
     #[allow(unsafe_code)]
     pub fn closest_point_on_poly_boundary(&self, poly: PolyRef, pos: Vec3) -> (Status, Vec3) {

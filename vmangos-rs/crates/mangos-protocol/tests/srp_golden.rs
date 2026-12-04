@@ -1,9 +1,9 @@
-//! SRP golden tests. Verifier vectors come from the Phase 0 corpus
-//! (`~/azeroth-dev-fixtures/corpora/srp_vectors.json`), derived from
-//! the C++ code path and cross-checked against
-//! `dashboard/tests/test_auth.py`. The handshake test then proves
-//! internal consistency with an independent client-side computation
-//! written from the same C++ semantics.
+//! SRP golden tests. Verifier vectors come from the fixture corpus
+//! (`~/azeroth-dev-fixtures/corpora/srp_vectors.json`),
+//! cross-checked against `dashboard/tests/test_auth.py`. The
+//! handshake test then proves internal consistency with an
+//! independent client-side computation written from the same wire
+//! semantics.
 
 use mangos_protocol::srp::{
     SrpSession, bn_as_byte_array, bn_from_binary, bn_from_hex, bn_to_hex, calculate_verifier,
@@ -43,7 +43,7 @@ fn oracle_verifier_vectors_match() {
 
 #[test]
 fn derived_verifier_vectors_match() {
-    // Phase 0 corpus derived vectors (C++-faithful salt feed)
+    // Corpus derived vectors (minimal-length salt feed)
     assert_eq!(
         verifier_for("a", "b", &"FF".repeat(32)),
         "4595CD03474EBC3F8722BF076241AC5711309618C50A2B0FC1F4AB0A25FEA475"
@@ -60,9 +60,9 @@ fn derived_verifier_vectors_match() {
 
 #[test]
 fn leading_zero_salt_uses_cpp_minimal_feed_not_dashboard_padding() {
-    // Salt with a leading 0x00 byte: C++ feeds 31 minimal bytes. The
+    // Salt with a leading 0x00 byte: 31 minimal bytes are fed. The
     // dashboard's padded variant would give a different verifier;
-    // the corpus value below is the C++ one (Phase 0 finding).
+    // the corpus value below is the minimal-feed one.
     assert_eq!(
         verifier_for(
             "RUSTTEST",

@@ -1,32 +1,32 @@
-//! `ObjectGuid` value semantics, byte-compatible with the C++ originals in
-//! `vmangos/src/game/ObjectGuid.h` / `ObjectGuid.cpp` and the packed-GUID
-//! codec in `vmangos/src/shared/ByteBuffer.h` (`appendPackGUID` /
-//! `readPackGUID`).
+//! `ObjectGuid` value semantics with the frozen 1.12.1 wire layout, plus the
+//! packed-GUID variable-length codec (one mask byte, then each non-zero
+//! little-endian byte in order).
 //!
 //! Layout (frozen by the 1.12.1 client, packets, and DB rows):
 //! `u64 = high:16 << 48 | entry:24 << 24 | counter:24` for entry-bearing
 //! highs, or `high:16 << 48 | counter:32` for the rest. Database columns
 //! store only [`ObjectGuid::counter`].
 //!
-//! Deliberate deviations from C++, forced by layering: the C++
-//! `ObjectGuidGenerator` logs and stops the server on overflow
-//! (`ObjectGuid.cpp:86-90`); [`GuidGenerator`] here returns `None`
-//! instead and the world layer (Phase 3+) decides the shutdown policy.
-//! DB loading (`LoadFromDB`) is not ported; it belongs to `mangos-db`.
+//! Deliberate deviations, forced by layering: [`GuidGenerator`] returns
+//! `None` on overflow instead of stopping the server; the world layer
+//! decides the shutdown policy. DB loading belongs to `mangos-db`: the
+//! queries live there and this crate only seeds the freed pool from rows
+//! the world layer hands it.
 
 pub mod timer;
 
 use std::collections::VecDeque;
 
-/// The 16-bit high part of a GUID (`enum HighGuid`, `ObjectGuid.h:66-78`).
-/// A newtype rather than an enum because wire input can carry any `u16`.
+/// The 16-bit high part of a GUID: discriminates players, creatures, items,
+/// and the rest. A newtype rather than an enum because wire input can carry
+/// any `u16`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
 pub struct HighGuid(pub u16);
 
 impl HighGuid {
     pub const ITEM: Self = Self(0x4000);
-    /// Same wire value as [`Self::ITEM`] (`ObjectGuid.h:69`).
+    /// Same wire value as [`Self::ITEM`]: containers share the item high bits.
     pub const CONTAINER: Self = Self(0x4000);
     pub const PLAYER: Self = Self(0x0000);
     pub const GAMEOBJECT: Self = Self(0xF110);
@@ -37,8 +37,8 @@ impl HighGuid {
     pub const CORPSE: Self = Self(0xF101);
     pub const MO_TRANSPORT: Self = Self(0x1FC0);
 
-    /// `ObjectGuid::HasEntry` (`ObjectGuid.h:216-233`): unknown highs
-    /// default to entry-bearing, exactly as the C++ `default:` arm does.
+    /// Whether this high carries an entry field: unknown highs default to
+    /// entry-bearing.
     #[must_use]
     pub const fn has_entry(self) -> bool {
         !matches!(
@@ -47,7 +47,8 @@ impl HighGuid {
         )
     }
 
-    /// `ObjectGuid::GetMaxCounter` (`ObjectGuid.h:158`).
+    /// Largest counter this high can hand out: 24 bits for entry-bearing
+    /// highs, 32 bits otherwise.
     #[must_use]
     pub const fn max_counter(self) -> u32 {
         if self.has_entry() {
@@ -57,7 +58,7 @@ impl HighGuid {
         }
     }
 
-    /// `ObjectGuid::GetTypeName` (`ObjectGuid.cpp:29-54`).
+    /// Short display name of this high part, used in GUID display strings.
     #[must_use]
     pub const fn type_name(self) -> &'static str {
         match self {
@@ -75,7 +76,7 @@ impl HighGuid {
     }
 }
 
-/// `enum TypeID` (`ObjectGuid.h:33-43`).
+/// The 1.12.1 object-type tag carried alongside a GUID.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[repr(u8)]
 pub enum TypeId {
@@ -90,9 +91,8 @@ pub enum TypeId {
 }
 
 impl TypeId {
-    /// `ObjectGuid::GetTypeId` (`ObjectGuid.h:176-201`). Preserves the C++
-    /// quirk that `HIGHGUID_TRANSPORT` has no arm and maps to
-    /// [`TypeId::Object`].
+    /// Maps a high part to its type tag. Transports have no dedicated arm
+    /// and map to [`TypeId::Object`].
     #[must_use]
     pub const fn from_high(high: HighGuid) -> Self {
         match high {
@@ -121,8 +121,8 @@ impl ObjectGuid {
         Self(raw)
     }
 
-    /// `ObjectGuid(HighGuid, uint32 counter)` (`ObjectGuid.h:130`):
-    /// counter 0 collapses to the empty GUID.
+    /// Builds a GUID without an entry field; counter 0 collapses to the
+    /// empty GUID.
     #[must_use]
     pub const fn new(high: HighGuid, counter: u32) -> Self {
         if counter == 0 {
@@ -132,10 +132,9 @@ impl ObjectGuid {
         }
     }
 
-    /// `ObjectGuid(HighGuid, uint32 entry, uint32 counter)`
-    /// (`ObjectGuid.h:129`): counter 0 collapses to the empty GUID.
-    /// Entry and counter are placed unmasked, as in C++; callers must
-    /// keep entry < 2^24 and counter within [`HighGuid::max_counter`].
+    /// Builds an entry-bearing GUID; counter 0 collapses to the empty GUID.
+    /// Entry and counter are placed unmasked; callers must keep entry <
+    /// 2^24 and counter within [`HighGuid::max_counter`].
     #[must_use]
     pub const fn with_entry(high: HighGuid, entry: u32, counter: u32) -> Self {
         if counter == 0 {
@@ -145,8 +144,8 @@ impl ObjectGuid {
         }
     }
 
-    /// Like the C++ `operator>>` (`ObjectGuid.cpp:176-182`): player GUIDs
-    /// read from the wire are clamped to their low counter.
+    /// Builds a GUID from a wire value, clamping player GUIDs to their low
+    /// counter.
     #[must_use]
     pub const fn from_wire_raw(raw: u64) -> Self {
         Self(clamp_player_guid(raw))
@@ -157,13 +156,13 @@ impl ObjectGuid {
         self.0
     }
 
-    /// `GetHigh` (`ObjectGuid.h:150`).
+    /// The high part (top 16 bits).
     #[must_use]
     pub const fn high(self) -> HighGuid {
         HighGuid(((self.0 >> 48) & 0xFFFF) as u16)
     }
 
-    /// `GetEntry` (`ObjectGuid.h:153`): 0 for non-entry highs.
+    /// The entry field (bits 24..48); 0 for non-entry highs.
     #[must_use]
     pub const fn entry(self) -> u32 {
         if self.high().has_entry() {
@@ -173,8 +172,8 @@ impl ObjectGuid {
         }
     }
 
-    /// `GetCounter` (`ObjectGuid.h:154-156`). This low part is what DB
-    /// columns store.
+    /// The counter: the low part DB columns store (24 bits with an entry,
+    /// 32 bits without).
     #[must_use]
     pub const fn counter(self) -> u32 {
         counter_of(self.0, self.high().has_entry())
@@ -245,8 +244,7 @@ impl ObjectGuid {
         TypeId::from_high(self.high())
     }
 
-    /// `GetTypeName` on the instance (`ObjectGuid.h:212`): `"None"` when
-    /// empty.
+    /// Display name of this GUID's type: `"None"` when empty.
     #[must_use]
     pub const fn type_name(self) -> &'static str {
         if self.is_empty() {
@@ -256,8 +254,8 @@ impl ObjectGuid {
         }
     }
 
-    /// `ByteBuffer::appendPackGUID` (`ByteBuffer.h:440-458`): one mask
-    /// byte, then each non-zero little-endian byte in order.
+    /// Appends the packed form: one mask byte, then each non-zero
+    /// little-endian byte in order.
     pub fn write_packed(self, out: &mut Vec<u8>) {
         let start = out.len();
         out.push(0);
@@ -273,10 +271,9 @@ impl ObjectGuid {
         }
     }
 
-    /// `ByteBuffer::readPackGUID` (`ByteBuffer.h:377-394`) without the
-    /// player clamp. Returns the raw value and bytes consumed. Where C++
-    /// throws on truncated input, this returns
-    /// [`PackedGuidError::Truncated`].
+    /// Decodes the packed form without the player clamp. Returns the raw
+    /// value and bytes consumed, or [`PackedGuidError::Truncated`] on
+    /// truncated input.
     ///
     /// # Errors
     /// Returns [`PackedGuidError::Truncated`] if `bytes` ends before the
@@ -295,8 +292,8 @@ impl ObjectGuid {
         Ok((guid, consumed))
     }
 
-    /// The `PackedGuidReader` path (`ObjectGuid.cpp:190-196`):
-    /// [`Self::read_packed_raw`] plus the player clamp.
+    /// [`Self::read_packed_raw`] plus the player clamp for untrusted wire
+    /// input.
     ///
     /// # Errors
     /// Returns [`PackedGuidError::Truncated`] on truncated input.
@@ -313,8 +310,8 @@ impl From<ObjectGuid> for u64 {
 }
 
 impl std::fmt::Display for ObjectGuid {
-    /// `ObjectGuid::GetString` (`ObjectGuid.cpp:56-73`) minus the player
-    /// name lookup, which needs the world layer.
+    /// Formats `"Type (Entry: N Guid: M)"`; player names are omitted because
+    /// the world layer owns those lookups.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} (", self.type_name())?;
         if self.high().has_entry() {
@@ -350,8 +347,7 @@ const fn counter_of(raw: u64, has_entry: bool) -> u32 {
     }
 }
 
-/// `ObjectGuid::ClampPlayerGuid` (`ObjectGuid.cpp:202-208`): a player
-/// GUID read from an untrusted packet is reduced to its low counter so
+/// Reduces a player GUID from an untrusted packet to its low counter so
 /// `low + k * (u32::MAX + 1)` cannot alias another hash bucket.
 #[must_use]
 pub const fn clamp_player_guid(raw: u64) -> u64 {
@@ -362,9 +358,9 @@ pub const fn clamp_player_guid(raw: u64) -> u64 {
     }
 }
 
-/// Counter allocator with freed-GUID reuse, mirroring
-/// `ObjectGuidGenerator` (`ObjectGuid.h:281-300`, `ObjectGuid.cpp:77-106`)
-/// except overflow yields `None` instead of stopping the server.
+/// Counter allocator with freed-counter reuse (FIFO). Overflow yields `None`
+/// instead of stopping the server, so the world layer decides the shutdown
+/// policy.
 #[derive(Debug)]
 pub struct GuidGenerator {
     high: HighGuid,
@@ -373,7 +369,7 @@ pub struct GuidGenerator {
 }
 
 impl GuidGenerator {
-    /// C++ default start is 1 (`ObjectGuid.h:285`).
+    /// Starts counters at 1; counter 0 is reserved for the empty GUID.
     #[must_use]
     pub fn new(high: HighGuid) -> Self {
         Self::with_start(high, 1)
@@ -388,9 +384,8 @@ impl GuidGenerator {
         }
     }
 
-    /// `SetMaxUsedGuid` (`ObjectGuid.cpp:159-168`): resume after the
-    /// largest counter already in the DB. Returns `false` where C++
-    /// aborts startup (`val == u32::MAX`).
+    /// Resumes after the largest counter already in the DB. Returns `false`
+    /// when `val == u32::MAX` (no room left to resume into).
     pub fn set_max_used(&mut self, val: u32) -> bool {
         if val == u32::MAX {
             return false;
@@ -399,19 +394,19 @@ impl GuidGenerator {
         true
     }
 
-    /// `GetNextAfterMaxUsed` (`ObjectGuid.h:294`).
+    /// The next counter [`Self::generate`] will hand out.
     #[must_use]
     pub const fn next_after_max_used(&self) -> u32 {
         self.next
     }
 
-    /// `FreeGuid` (`ObjectGuid.h:295`).
+    /// Returns a counter to the freed pool for reuse.
     pub fn free(&mut self, counter: u32) {
         self.freed.push_back(counter);
     }
 
-    /// `Generate` (`ObjectGuid.cpp:78-92`): freed counters are reused
-    /// first (FIFO), even at the overflow threshold.
+    /// Hands out the next counter, reusing freed counters first (FIFO) even
+    /// at the overflow threshold; `None` when exhausted.
     pub fn generate(&mut self) -> Option<u32> {
         if let Some(counter) = self.freed.pop_front() {
             return Some(counter);
@@ -424,9 +419,8 @@ impl GuidGenerator {
         Some(counter)
     }
 
-    /// `GenerateRange` (`ObjectGuid.cpp:95-106`): reserves 100 counters,
-    /// returning `(first, last)` with `last` exclusive, as in C++ where
-    /// `last` is the next counter after the block.
+    /// Reserves 100 counters, returning `(first, last)` with `last` exclusive
+    /// (the next counter after the block); `None` when fewer than 100 remain.
     pub fn generate_range(&mut self) -> Option<(u32, u32)> {
         const RANGE: u32 = 100;
         if self.next >= self.high.max_counter() - RANGE {
@@ -437,23 +431,20 @@ impl GuidGenerator {
         Some((first, self.next))
     }
 
-    /// The gap scan of `LoadFromDB` (`ObjectGuid.cpp:110-157`), pure
-    /// part: seed the freed pool from the ascending-sorted set of
-    /// counters already used in the DB. Call after
-    /// [`Self::set_max_used`] with the table's max. `used` must be
-    /// sorted ascending and duplicate-free (as the `ORDER BY` query
-    /// returns it); values are consumed window by window exactly as
-    /// the SQL loop does:
+    /// Seeds the freed pool from the ascending-sorted set of counters already
+    /// used in the DB (gap scan). Call after [`Self::set_max_used`] with
+    /// the table's max. `used` must be sorted ascending and duplicate-free,
+    /// as the `ORDER BY` query returns it; values are consumed window by
+    /// window:
     /// - window size `max(pool_size * 2, 1000)`, windows start at 1;
-    /// - a window with no used counters stops the scan entirely
-    ///   (the C++ `goto end` on a null result);
+    /// - a window with no used counters stops the scan entirely;
     /// - only gaps *between* consecutive used counters in a window
     ///   are collected — the tail after a window's last row is not;
     /// - scanning stops when the pool is full or when a window's
-    ///   upper bound reaches `next` (the do-while condition).
+    ///   upper bound reaches `next`.
     ///
-    /// The DB queries themselves stay with the Phase 3 world layer.
-    /// Returns how many counters were seeded (the C++ log line count).
+    /// The DB queries themselves live in the world layer (`mangos-db`).
+    /// Returns how many counters were seeded.
     pub fn seed_freed_from_used(&mut self, used: &[u32], pool_size: u32) -> usize {
         if pool_size == 0 {
             return 0;

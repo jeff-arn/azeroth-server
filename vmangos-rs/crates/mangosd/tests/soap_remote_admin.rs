@@ -1,11 +1,10 @@
-//! SOAP remote admin regression (JEF-55 slice 2).
+//! SOAP remote admin regression.
 //!
-//! Fork-exact pins for the config gate (`Master.cpp:275-279`), the
-//! auth verdicts (`MaNGOSsoap.cpp:81-105`: 401 for missing, unknown,
-//! or wrong-password credentials; 403 below `SEC_ADMINISTRATOR`),
-//! the op shape (`soapStub.h:36-73`), the empty-command sender fault,
-//! and the success/fault envelopes. Fixture credentials are
-//! obviously fake and live only in this test.
+//! Pins for the config gate, the auth verdicts (401 for
+//! missing, unknown, or wrong-password credentials; 403 below
+//! `SEC_ADMINISTRATOR`), the op shape, the empty-command sender
+//! fault, and the success/fault envelopes. Fixture credentials
+//! are obviously fake and live only in this test.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -123,7 +122,7 @@ fn soap_auth_unknown_user_and_wrong_password_are_401() {
 
 #[test]
 fn soap_auth_below_administrator_is_403() {
-    // The fork's floor is the fixed `SEC_ADMINISTRATOR`, not the
+    // The floor is the fixed `SEC_ADMINISTRATOR`, not the
     // configurable `Ra.MinLevel`: gamemaster and developer logins
     // with correct passwords still refuse with 403.
     for level in [security::PLAYER, security::GAMEMASTER, security::DEVELOPER] {
@@ -140,9 +139,9 @@ fn soap_auth_below_administrator_is_403() {
 
 #[test]
 fn soap_auth_admin_accepts_without_level_promotion() {
-    // Acceptance carries only the account id: the fork executes at
-    // `SEC_CONSOLE` by construction (`CliCommandHolder` takes
-    // `SEC_CONSOLE`), never by promoting the stored level.
+    // Acceptance carries only the account id: execution runs
+    // at `SEC_CONSOLE` by construction, never by promoting the
+    // stored level.
     let row = fixture_account(security::ADMINISTRATOR);
     assert_eq!(
         decide_soap_auth(Some("SOAP-TESTUSER"), Some("soap-testpass-4"), Some(&row)),
@@ -315,7 +314,7 @@ fn soap_request_admin_help_succeeds_with_result_envelope() {
 fn soap_request_empty_command_is_sender_fault() {
     let server = soap_server_with(fixture_account(security::ADMINISTRATOR));
     let auth = basic_header("SOAP-TESTUSER", "soap-testpass-4");
-    // Absent element (the fork's null-`command` arm) and empty
+    // Absent element (the null-`command` arm) and empty
     // element (the empty-string arm) take the same fault.
     let absent = format!(
         "<?xml version=\"1.0\"?><SOAP-ENV:Envelope \
@@ -339,9 +338,9 @@ fn soap_request_empty_command_is_sender_fault() {
 
 #[test]
 fn soap_request_failed_command_is_fault_with_output() {
-    // The fork's handler-false path returns the print buffer as both
-    // faultstring and detail (`soap_sender_fault(soap, printBuffer,
-    // printBuffer)`); no live handler runs yet (named remainder).
+    // The handler-false path returns the print buffer as both
+    // faultstring and detail; no live handler runs yet
+    // (named remainder).
     let server = soap_server_with(fixture_account(security::ADMINISTRATOR));
     let raw = post_request(
         Some(&basic_header("SOAP-TESTUSER", "soap-testpass-4")),
@@ -412,7 +411,7 @@ async fn soap_live_connection_accept_reject_over_wire() {
         .expect("loopback bind");
     let address = listener.local_addr().expect("listener address");
 
-    // One connection per case: the fork serves a single call per
+    // One connection per case: a single call is served per
     // accepted connection.
     for (auth, expected_status) in [
         (None, "HTTP/1.1 401 Unauthorized"),

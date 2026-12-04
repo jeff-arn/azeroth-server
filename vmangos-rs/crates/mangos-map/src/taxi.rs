@@ -1,20 +1,15 @@
-//! Taxi (flight master) services (Tier 4 step 4f),
-//! transcribed from the fork:
-//! - `TaxiHandler.cpp` (status query, available
-//!   nodes / learn node, menu, activate, express)
-//! - `Player::ActivateTaxiPathTo` /
-//!   `ContinueTaxiFlight` / `TaxiStepFinished`
-//!   (`Player.cpp:17709-18025`, `21668-21745`)
-//! - `FlightPathMovementGenerator` landing logic
-//!   (`WaypointMovementGenerator.cpp:347-422`; the
-//!   spline driving itself lives in `motion.rs`)
+//! Taxi (flight master) services: status query, available nodes,
+//! learn node, menu, activation, and express handling, plus path
+//! activation/continuation, per-leg charging, landing logic, and
+//! cross-map flight resumption (the spline driving itself lives
+//! in `motion.rs`).
 //!
 //! Recorded remainders:
-//! - UNMODELED: `TradeCancel` at flight start
+//! - UNMODELED: trade cancellation at flight start
 //!   (trade state is actor-side; the client cancels
 //!   trade when the taxi map opens).
 //! - UNMODELED: anticheat report on unknown-node
-//!   activation attempts (fork logs/reports only).
+//! activation attempts ( logs/reports only).
 //! - UNMODELED: pet reagent return on the
 //!   flight-start unsummon (`PET_SAVE_REAGENTS`
 //!   collapses to `PET_SAVE_NOT_IN_SLOT` here).
@@ -38,16 +33,16 @@ use mangos_world_data::taxi::{TAXI_MASK_SIZE, TaxiPathNode};
 use crate::map::{Map, MapEvent};
 use crate::motion::{UNIT_FLAG_REMOVE_CLIENT_CONTROL, UNIT_FLAG_TAXI_FLIGHT};
 
-/// `UNIT_NPC_FLAG_FLIGHTMASTER` (`UnitDefines.h:656`).
+/// `UNIT_NPC_FLAG_FLIGHTMASTER`.
 pub(crate) const NPC_FLAG_FLIGHTMASTER: u32 = 0x0000_0008;
 /// `UNIT_FLAG_REMOVE_CLIENT_CONTROL` gate bit read
-/// by `ActivateTaxiPathTo`.
+/// by `activate_taxi_path_to`.
 const PLAYER_EXTRA_TAXICHEAT: u32 = 0x0008;
 /// `PET_SAVE_NOT_IN_SLOT`.
 const PET_SAVE_NOT_IN_SLOT: u32 = 100;
 /// `INTERACTION_DISTANCE`.
 const INTERACTION_DISTANCE: f32 = 5.0;
-// `ActivateTaxiReplies` (`Player.h:402-416`).
+// `ActivateTaxiReplies`.
 const ERR_TAXIOK: u32 = 0;
 const ERR_TAXIUNSPECIFIEDSERVERERROR: u32 = 1;
 const ERR_TAXINOSUCHPATH: u32 = 2;
@@ -99,7 +94,7 @@ impl Map {
             .is_some_and(|e| e.player.team == Team::Alliance)
     }
 
-    /// Nearest taxi node to a creature (fork handlers
+    /// Nearest taxi node to a creature ( handlers
     /// always resolve through the flight master's
     /// position).
     fn nearest_taxi_node_for(&self, guid: ObjectGuid, npc: ObjectGuid) -> u32 {
@@ -116,7 +111,7 @@ impl Map {
         )
     }
 
-    /// `WorldSession::SendTaxiStatus`.
+    /// `send_taxi_status`.
     pub fn send_taxi_status(&mut self, guid: ObjectGuid, npc: ObjectGuid) {
         if !self.creatures.contains_key(&npc) {
             return;
@@ -132,7 +127,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `WorldSession::SendLearnNewTaxiNode`: true
+    /// `send_learn_new_taxi_node`: true
     /// when the node was learned (or none exists),
     /// suppressing the menu.
     pub(crate) fn send_learn_new_taxi_node(&mut self, guid: ObjectGuid, npc: ObjectGuid) -> bool {
@@ -153,7 +148,7 @@ impl Map {
         false
     }
 
-    /// `WorldSession::SendTaxiMenu`.
+    /// `send_taxi_menu`.
     pub(crate) fn send_taxi_menu(&mut self, guid: ObjectGuid, npc: ObjectGuid) {
         let curloc = self.nearest_taxi_node_for(guid, npc);
         if curloc == 0 {
@@ -184,7 +179,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `WorldSession::HandleTaxiQueryAvailableNodes`.
+    /// `HandleTaxiQueryAvailableNodes`.
     pub fn taxi_query_available_nodes(&mut self, guid: ObjectGuid, npc: ObjectGuid) {
         if !self.npc_if_can_interact_with(guid, npc, NPC_FLAG_FLIGHTMASTER) {
             return;
@@ -201,7 +196,7 @@ impl Map {
         self.send_taxi_menu(guid, npc);
     }
 
-    /// `GetTaxiMountDisplayId` display resolution.
+    /// `taxi_mount_display_id` display resolution.
     fn taxi_mount_display_id(&mut self, node_id: u32, guid: ObjectGuid, alt_team: bool) -> u32 {
         let creature_id =
             self.stores
@@ -225,7 +220,7 @@ impl Map {
         random_gender_display(&self.stores.display_addons, display, &mut self.rng)
     }
 
-    /// `Player::Mount(display)` taxi arm: mount
+    /// `Mount`(display)` taxi arm: mount
     /// display + mount-cancel aura strip + temporary
     /// pet disable (the codebase's mount pet model).
     fn taxi_mount(&mut self, guid: ObjectGuid, display: u32) {
@@ -245,7 +240,7 @@ impl Map {
         self.pet_mount_transition(guid, true);
     }
 
-    /// `WorldSession::SendDoFlight`.
+    /// `send_do_flight`.
     pub(crate) fn send_do_flight(
         &mut self,
         guid: ObjectGuid,
@@ -286,7 +281,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `Unit::IsInDisallowedMountForm` form arm (the
+    /// `IsInDisallowedMountForm` form arm (the
     /// display/model arm is unmodeled: native display
     /// is the only reachable transformed state at
     /// taxi activation here).
@@ -310,7 +305,7 @@ impl Map {
         }
     }
 
-    /// `PlayerTaxi::GetCurrentTaxiCost` with the
+    /// `GetCurrentTaxiCost` with the
     /// stored destinations/discount.
     fn current_taxi_cost(&self, guid: ObjectGuid) -> u32 {
         let Some(entry) = self.players.get(&guid) else {
@@ -342,7 +337,7 @@ impl Map {
         self.modify_money(guid, -i64::from(cost));
     }
 
-    /// Packet-handler arm (`HandleActivateTaxiOpcode`
+    /// Packet-handler arm (`packet handler`
     /// / express): interact gate, then activation.
     pub fn activate_taxi_from_npc(&mut self, guid: ObjectGuid, nodes: &[u32], npc: ObjectGuid) {
         if !self.npc_if_can_interact_with(guid, npc, NPC_FLAG_FLIGHTMASTER) {
@@ -351,7 +346,7 @@ impl Map {
         self.activate_taxi_path_to(guid, nodes, Some(npc), 0, false);
     }
 
-    /// `Player::ActivateTaxiPathTo(nodes, npc, spellid, nocheck)`.
+    /// `activate_taxi_path_to`(nodes, npc, spellid, nocheck)`.
     /// `npc` is `None` for the spell/script arm.
     #[allow(clippy::too_many_lines)] // one ActivateTaxiPathTo port
     pub fn activate_taxi_path_to(
@@ -413,7 +408,7 @@ impl Map {
                 self.remove_spells_causing_aura(guid, aura_type::MOD_SHAPESHIFT);
                 self.remove_spells_causing_aura(guid, aura_type::TRANSFORM);
             }
-            // Fork interrupts generic/channeled casts
+            // interrupts generic/channeled casts
             // other than the sending spell; scripted
             // SEND_TAXI casts run this from inside the
             // spell's own effect, so only channeled
@@ -436,7 +431,7 @@ impl Map {
                 .map_or(Position::default(), |u| u.world.position());
             let dist2 =
                 (node.x - pos.x).powi(2) + (node.y - pos.y).powi(2) + (node.z - pos.z).powi(2);
-            // Fork compares against `(2*D)^3` (sic).
+            // compares against `(2*D)^3` (sic).
             let limit = (2.0 * INTERACTION_DISTANCE).powi(3);
             if node.map_id != self.map_id || dist2 > limit {
                 self.send_taxi_reply(guid, ERR_TAXITOOFARAWAY);
@@ -538,7 +533,7 @@ impl Map {
         self.send_do_flight(guid, mount_display_id, source_path, 0);
     }
 
-    /// `Player::ContinueTaxiFlight` (login resume).
+    /// `continue_taxi_flight` (login resume).
     pub fn continue_taxi_flight(&mut self, guid: ObjectGuid) {
         let (source, dest) = {
             let Some(entry) = self.players.get(&guid) else {
@@ -590,8 +585,8 @@ impl Map {
         self.send_do_flight(guid, mount_display_id, path, start_node);
     }
 
-    /// `FlightPathMovementGenerator::Finalize` +
-    /// `Player::TaxiStepFinished`.
+    /// `Finalize` +
+    /// `taxi_step_finished`.
     pub(crate) fn taxi_flight_finalize(
         &mut self,
         guid: ObjectGuid,
@@ -619,7 +614,7 @@ impl Map {
         }
     }
 
-    /// `Player::TaxiStepFinished`.
+    /// `taxi_step_finished`.
     fn taxi_step_finished(&mut self, guid: ObjectGuid, nodes: &[TaxiPathNode], current: u32) {
         let cur_dest = self.players.get(&guid).map_or(0, |e| {
             e.player.taxi_destinations.get(1).copied().unwrap_or(0)
@@ -647,7 +642,7 @@ impl Map {
                 return;
             };
             // Stash the flight state on the player for
-            // the destination map (fork keeps the same
+            // the destination map ( keeps the same
             // generator across the worldport).
             if let Some(entry) = self.players.get_mut(&guid) {
                 entry.player.taxi_path_nodes = nodes.to_vec();
@@ -676,7 +671,7 @@ impl Map {
         // source; the return is the new `GetTaxiDestination`
         // (index 1 of the remaining list, 0 when fewer
         // than two remain — the flight is over and the
-        // single remaining entry stays, as in the fork).
+        // single remaining entry stays, as in the ).
         if let Some(entry) = self.players.get_mut(&guid)
             && !entry.player.taxi_destinations.is_empty()
         {
@@ -707,8 +702,8 @@ impl Map {
     }
 
     /// Worldport landing half of a cross-map flight
-    /// (fork `flight->Reset` in
-    /// `HandleMoveWorldportAckOpcode`): relaunch the
+    /// (the flight reset in
+    /// `packet handler`): relaunch the
     /// generator from the stashed vertex list.
     pub fn taxi_resume_after_teleport(&mut self, guid: ObjectGuid, resume_node: u32) {
         let nodes = self
@@ -718,7 +713,7 @@ impl Map {
         if nodes.is_empty() {
             return;
         }
-        // The old map's finalize unmounted; the fork
+        // The old map's finalize unmounted; the 
         // generator (and its mount) survives the
         // worldport, so re-apply the mount display.
         let source = self

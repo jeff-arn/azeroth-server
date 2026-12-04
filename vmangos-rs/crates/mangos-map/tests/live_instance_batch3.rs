@@ -1,8 +1,7 @@
-//! Tier 3 Slice 2 batch 3 (Zul'Farrak, Blackfathom
-//! Deeps) live evidence on the dev bench: instance host
+//! (Zul'Farrak, Blackfathom Deeps) live evidence on the dev bench: instance host
 //! dispatch, pyramid wave-1 spawn, shrine wave spawn,
-//! and fork save/load shapes. Expected values come from
-//! independent SQL and the fork cpp.
+//! and save/load shapes. Expected values come from
+//! independent SQL.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -277,7 +276,7 @@ fn bench_zulfarrak_slice() {
     let stores = load_stores();
     let (mut map, player, respawns) = make_map(&stores, 209);
     // EVENT_PYRAMID=1, EVENT_ZUMRAH=4, EVENT_ANTUSUL=5 arms;
-    // EVENT_END_DOOR=3 has no GetData arm in the fork.
+    // EVENT_END_DOOR=3 has no GetData arm.
     assert_eq!(map.instance_get_data(1), Some(0), "ZF instance created");
     assert_eq!(map.instance_get_data(4), Some(0));
     assert_eq!(map.instance_get_data(5), Some(0));
@@ -307,7 +306,7 @@ fn bench_zulfarrak_slice() {
         "wave trolls visible at the pyramid base"
     );
     // ANY DONE set refreshes the save string with the
-    // EndDoorEncounter value (fork cpp 187-195).
+    // EndDoorEncounter value.
     assert!(map.instance_set_data(4, 3)); // ZUMRAH DONE: end door still 0
     assert_eq!(map.instance_save().as_deref(), Some("0"));
     assert!(map.instance_set_data(3, 3)); // END_DOOR DONE

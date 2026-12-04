@@ -1,27 +1,23 @@
-//! Player regeneration: `Player::RegenerateAll` +
-//! `Player::Regenerate` + `Player::RegenerateHealth`
-//! (`Player.cpp:2310-2448`) with `UpdateManaRegen`
-//! (`StatSystem.cpp:633-653`), driven from the players
-//! gate in `Map::tick` at the fork's
-//! `MapUpdate.UpdatePlayersDiff` cadence
-//! (`Map::UpdatePlayers` -> `Player::Update`,
-//! `Map.cpp:888-919`, `Player.cpp:1236-1245`).
+//! Player regeneration: regenerate-all +
+//! regenerate + regenerate-health with the mana-regen
+//! update, driven from the players gate in the map tick
+//! at the update-players-diff cadence.
 //!
 //! Rates come from `MapConfig::regen_rates`
-//! (`Rate.Health`, `Rate.Mana`, `Rate.Rage.Loss`,
-//! `Rate.Energy`; `World.cpp:471-478`, defaults 1.0).
+//! (health, mana, rage-loss,
+//! energy rates; defaults 1.0).
 //!
-//! Recorded deviations: `m_modManaRegen` /
-//! `m_modManaRegenInterrupt` are computed live at the
+//! Recorded deviations: mod-mana-regen /
+//! mod-mana-regen-interrupt are computed live at the
 //! tick instead of cached by stat changes (identical
 //! values — inputs are the current spirit and auras);
-//! `IsPolymorphed` reads the active TRANSFORM holder
-//! instead of `m_transform` state, which the aura
+//! polymorphed reads the active TRANSFORM holder
+//! instead of transform state, which the aura
 //! engine does not track (equal unless two transforms
-//! overlap; the fork's last-applied-wins bookkeeping
+//! overlap; the last-applied-wins bookkeeping
 //! joins TRANSFORM aura handling); `MOD_REGEN` food
 //! auras with a zero periodic time are skipped where
-//! the fork divides by zero (no such spell data).
+//! the original divides by zero (no such spell data).
 
 use mangos_entities::aura::AuraHolder;
 use mangos_entities::player::Player;
@@ -31,11 +27,11 @@ use mangos_spells::defines::aura as aura_type;
 
 use crate::map::{Map, RegenRates};
 
-/// `REGEN_TIME_PLAYER_FULL` (`UnitDefines.h:65`).
+/// Player-full regen time.
 const REGEN_TIME_PLAYER_FULL_MS: i32 = 2000;
-/// `SPELLFAMILY_MAGE` (`DBCEnums.h:197`).
+/// Mage spell family (3).
 const SPELLFAMILY_MAGE: u32 = 3;
-/// `SPELL_PREVENTION_TYPE_SILENCE`.
+/// `PREVENTION_TYPE_SILENCE`: silence prevention.
 const PREVENTION_TYPE_SILENCE: u32 = 1;
 
 /// `HasAuraType` over applied holders.
@@ -45,8 +41,7 @@ fn has_aura_type(auras: &[AuraHolder], wanted: u32) -> bool {
         .any(|h| h.effects.iter().flatten().any(|e| e.aura_type == wanted))
 }
 
-/// `GetTotalAuraModifier` (`Unit.cpp:3264-3273`): raw
-/// `m_amount` sum (no stack multiplier, as in C++).
+/// `total_aura_modifier`: raw amount sum (no stack multiplier).
 fn total_aura_modifier(auras: &[AuraHolder], wanted: u32) -> i32 {
     let mut modifier = 0i32;
     for effect in auras.iter().flat_map(|h| h.effects.iter().flatten()) {
@@ -57,8 +52,7 @@ fn total_aura_modifier(auras: &[AuraHolder], wanted: u32) -> i32 {
     modifier
 }
 
-/// `GetTotalAuraModifierByMiscValue`
-/// (`Unit.cpp:3292-3304`).
+/// `total_aura_modifier_by_misc`.
 fn total_aura_modifier_by_misc(auras: &[AuraHolder], wanted: u32, misc: i32) -> i32 {
     let mut modifier = 0i32;
     for effect in auras.iter().flat_map(|h| h.effects.iter().flatten()) {
@@ -69,13 +63,12 @@ fn total_aura_modifier_by_misc(auras: &[AuraHolder], wanted: u32, misc: i32) -> 
     modifier
 }
 
-/// `GetTotalAuraMultiplierByMiscValue`
-/// (`Unit.cpp:3306-3319`).
+/// `total_aura_multiplier_by_misc`.
 fn total_aura_multiplier_by_misc(auras: &[AuraHolder], wanted: u32, misc: i32) -> f32 {
     let mut multiplier = 1.0f32;
     for effect in auras.iter().flat_map(|h| h.effects.iter().flatten()) {
         if effect.aura_type == wanted && effect.misc_value == misc {
-            #[allow(clippy::cast_precision_loss)] // C++ converts identically
+            #[allow(clippy::cast_precision_loss)] // converts identically
             let factor = (100 + effect.amount) as f32;
             multiplier *= factor / 100.0;
         }
@@ -97,11 +90,10 @@ impl Map {
         }
     }
 
-    /// `Spells::GetSpellSpecific(GetTransForm()) ==
-    /// SPELL_MAGE_POLYMORPH` reduced to the active
+    /// Polymorphed check reduced to the active
     /// TRANSFORM holder whose spell classifies as mage
-    /// polymorph (`SpellEntry.cpp:68-74`: family mage,
-    /// effect 0 aura `MOD_CONFUSE`, prevention silence).
+    /// polymorph (family mage, effect 0 aura
+    /// `MOD_CONFUSE`, prevention silence).
     fn player_is_polymorphed(&self, guid: ObjectGuid) -> bool {
         let Some(entry) = self.players.get(&guid) else {
             return false;
@@ -126,12 +118,10 @@ impl Map {
         })
     }
 
-    /// The regen arm of `Player::Update`
-    /// (`Player.cpp:1236-1245`) plus the
-    /// `Unit::Update` five-second-rule countdown that
+    /// The regen arm of the player update
+    /// plus the five-second-rule countdown that
     /// precedes it.
-    /// Online rest grant (`Player::Update`,
-    /// `Player.cpp:1195-1204`): while the resting flag is
+    /// Online rest grant: while the resting flag is
     /// set and an inn-enter time exists, every full
     /// 10-second window since rest (re)started grants
     /// `ComputeRest` for the whole elapsed seconds and
@@ -189,8 +179,8 @@ impl Map {
     }
 }
 
-/// `Player::RegenerateAll` (`Player.cpp:2310-2327`);
-/// the timer gate lives in the caller as in C++.
+/// `regenerate_all`;
+/// the timer gate lives in the caller.
 fn regenerate_all(player: &mut Player, polymorphed: bool, rates: RegenRates) {
     let in_combat = player.unit.is_in_combat();
     let auras = &player.unit.auras;
@@ -212,7 +202,7 @@ fn regenerate_all(player: &mut Player, polymorphed: bool, rates: RegenRates) {
     regenerate_power(player, POWER_MANA, rates);
 }
 
-/// `Player::Regenerate` (`Player.cpp:2329-2395`).
+/// `regenerate_power`.
 fn regenerate_power(player: &mut Player, power: usize, rates: RegenRates) {
     let unit = &mut player.unit;
     let mut cur_value = unit.power(power);
@@ -221,12 +211,11 @@ fn regenerate_power(player: &mut Player, power: usize, rates: RegenRates) {
 
     match power {
         POWER_MANA => {
-            // `Player::UpdateManaRegen` live
-            // (`StatSystem.cpp:633-653`).
+            // Mana-regen update, live.
             let mut power_regen = unit.regen_mp_per_spirit();
             power_regen *=
                 total_aura_multiplier_by_misc(&unit.auras, aura_type::MOD_POWER_REGEN_PERCENT, 0);
-            #[allow(clippy::cast_precision_loss)] // C++ converts identically
+            #[allow(clippy::cast_precision_loss)] // converts identically
             let power_regen_mp5 =
                 total_aura_modifier_by_misc(&unit.auras, aura_type::MOD_POWER_REGEN, 0) as f32
                     / 5.0;
@@ -235,7 +224,7 @@ fn regenerate_power(player: &mut Player, power: usize, rates: RegenRates) {
             if mod_mana_regen_interrupt_pct > 100 {
                 mod_mana_regen_interrupt_pct = 100;
             }
-            #[allow(clippy::cast_precision_loss)] // C++ converts identically
+            #[allow(clippy::cast_precision_loss)] // converts identically
             let pct = mod_mana_regen_interrupt_pct as f32;
             let mod_mana_regen_interrupt = power_regen_mp5 + power_regen * pct / 100.0;
             let mod_mana_regen = power_regen_mp5 + power_regen;
@@ -258,15 +247,15 @@ fn regenerate_power(player: &mut Player, power: usize, rates: RegenRates) {
         let misc = i32::try_from(power).unwrap_or(i32::MAX);
         for effect in unit.auras.iter().flat_map(|h| h.effects.iter().flatten()) {
             if effect.aura_type == aura_type::MOD_POWER_REGEN_PERCENT && effect.misc_value == misc {
-                #[allow(clippy::cast_precision_loss)] // C++ converts identically
+                #[allow(clippy::cast_precision_loss)] // converts identically
                 let factor = (effect.amount + 100) as f32;
                 add_value *= factor / 100.0;
             }
         }
     }
 
-    // C++ `uint32(addValue)` truncates toward zero;
-    // the Rust cast saturates where C++ is undefined
+    // `uint32(addValue)` truncates toward zero;
+    // the Rust cast saturates where that conversion is undefined
     // for negatives (unreachable for well-formed data:
     // regen amounts are non-negative).
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -284,7 +273,7 @@ fn regenerate_power(player: &mut Player, power: usize, rates: RegenRates) {
     unit.set_power(power, cur_value);
 }
 
-/// `Player::RegenerateHealth` (`Player.cpp:2397-2448`).
+/// `regenerate_health`.
 fn regenerate_health(player: &mut Player, polymorphed: bool, rates: RegenRates) {
     let unit = &mut player.unit;
     let cur_value = unit.health();
@@ -298,7 +287,7 @@ fn regenerate_health(player: &mut Player, polymorphed: bool, rates: RegenRates) 
     let auras = &unit.auras;
 
     if polymorphed {
-        #[allow(clippy::cast_precision_loss)] // C++ converts identically
+        #[allow(clippy::cast_precision_loss)] // converts identically
         let max = max_value as f32;
         add_value = max / 10.0;
     } else if !in_combat || has_aura_type(auras, aura_type::MOD_REGEN_DURING_COMBAT) {
@@ -306,13 +295,13 @@ fn regenerate_health(player: &mut Player, polymorphed: bool, rates: RegenRates) 
         if !in_combat {
             for effect in auras.iter().flat_map(|h| h.effects.iter().flatten()) {
                 if effect.aura_type == aura_type::MOD_HEALTH_REGEN_PERCENT {
-                    #[allow(clippy::cast_precision_loss)] // C++ converts identically
+                    #[allow(clippy::cast_precision_loss)] // converts identically
                     let amount = effect.amount as f32;
                     add_value *= (100.0 + amount) / 100.0;
                 }
             }
         } else if has_aura_type(auras, aura_type::MOD_REGEN_DURING_COMBAT) {
-            #[allow(clippy::cast_precision_loss)] // C++ converts identically
+            #[allow(clippy::cast_precision_loss)] // converts identically
             let total = total_aura_modifier(auras, aura_type::MOD_REGEN_DURING_COMBAT) as f32;
             add_value *= total / 100.0;
         }
@@ -325,9 +314,9 @@ fn regenerate_health(player: &mut Player, polymorphed: bool, rates: RegenRates) 
         if !in_combat {
             for effect in auras.iter().flat_map(|h| h.effects.iter().flatten()) {
                 if effect.aura_type == aura_type::MOD_REGEN && effect.period_ms > 0 {
-                    #[allow(clippy::cast_precision_loss)] // C++ converts identically
+                    #[allow(clippy::cast_precision_loss)] // converts identically
                     let amount = effect.amount as f32;
-                    #[allow(clippy::cast_precision_loss)] // C++ converts identically
+                    #[allow(clippy::cast_precision_loss)] // converts identically
                     let period = effect.period_ms as f32;
                     add_value += amount * (f32::from(2000u16) / period);
                 }
@@ -336,15 +325,15 @@ fn regenerate_health(player: &mut Player, polymorphed: bool, rates: RegenRates) 
     }
 
     // Always-regeneration bonus (including combat).
-    #[allow(clippy::cast_precision_loss)] // C++ converts identically
+    #[allow(clippy::cast_precision_loss)] // converts identically
     let in_combat_bonus = total_aura_modifier(auras, aura_type::MOD_HEALTH_REGEN_IN_COMBAT) as f32;
     add_value += rates.health * 2.0 * (in_combat_bonus / 5.0);
 
     // Health fractions carry to the next tick.
     add_value += player.carry_health_regen;
-    #[allow(clippy::cast_possible_truncation)] // C++ truncates identically
+    #[allow(clippy::cast_possible_truncation)] // truncates identically
     let whole = add_value as i32;
-    #[allow(clippy::cast_precision_loss)] // C++ converts identically
+    #[allow(clippy::cast_precision_loss)] // converts identically
     let whole_f = whole as f32;
     player.carry_health_regen = add_value - whole_f;
 
@@ -354,7 +343,7 @@ fn regenerate_health(player: &mut Player, polymorphed: bool, rates: RegenRates) 
 
     // `ModifyHealth(int32(addValue))`, clamped at max
     // (regen never reduces after the zero clamp).
-    #[allow(clippy::cast_possible_truncation)] // C++ truncates identically
+    #[allow(clippy::cast_possible_truncation)] // truncates identically
     let add = add_value as i32;
     if add > 0 {
         #[allow(clippy::cast_sign_loss)] // guarded positive above

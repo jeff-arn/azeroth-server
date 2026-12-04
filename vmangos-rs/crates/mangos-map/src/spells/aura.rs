@@ -17,11 +17,10 @@ impl Map {
             .map_or_else(Vec::new, |c| c.unit.auras.clone())
     }
 
-    /// Savable aura rows for one player (`SaveAura`
-    /// filter, `Player.cpp:16503`): passive and
-    /// channeled holders and not-own single-target
-    /// holders are skipped, as are the sight/charm
-    /// aura types. Deviations: the
+    /// Savable aura rows for one player (save filter):
+    /// passive and channeled holders and not-own
+    /// single-target holders are skipped, as are the
+    /// sight/charm aura types. Deviations: the
     /// leave/enter-world interrupt-flag gate needs
     /// `AuraInterruptFlags`, which the spell stores do
     /// not parse yet; cast-item guid and proc charges
@@ -101,12 +100,11 @@ impl Map {
         rows
     }
 
-    /// Live cooldown rows for one player
-    /// (`_SaveSpellCooldowns`): split spell/category
-    /// keys merge into the fork's per-spell
-    /// `CooldownData` shape; expiries convert from map
-    /// time to epoch seconds. Item-created rows keep
-    /// their `item_id` and effective category.
+    /// Live cooldown rows for one player: split
+    /// spell/category keys merge into the per-spell
+    /// cooldown shape; expiries convert from map time
+    /// to epoch seconds. Item-created rows keep their
+    /// `item_id` and effective category.
     #[must_use]
     pub fn player_cooldown_rows(&self, guid: ObjectGuid, now_unix: i64) -> Vec<CooldownSnapshot> {
         let to_epoch = |expiry_ms: u32| -> i64 {
@@ -114,9 +112,7 @@ impl Map {
         };
         let mut rows = Vec::new();
         for ((caster, key), entry) in &self.cooldowns {
-            // Permanent holds are never saved
-            // (`_SaveSpellCooldowns` skips
-            // `IsPermanent()`).
+            // Permanent holds are never saved.
             if *caster != guid
                 || entry.permanent
                 || entry.expiry_ms <= self.now_ms
@@ -161,8 +157,7 @@ impl Map {
         self.send_to_player(target, packet);
     }
 
-    /// Slot update-field writes (`SetAura`/`SetAuraFlag`/
-    /// `SetAuraLevel`/`UpdateAuraApplication`).
+    /// Slot update-field writes.
     fn write_aura_slot(unit: &mut UnitBase, holder: &AuraHolder, remove: bool) {
         let slot = holder.slot;
         if slot == NULL_AURA_SLOT || slot >= MAX_AURAS {
@@ -199,8 +194,8 @@ impl Map {
         );
     }
 
-    /// `HandleAttackPowerModifier(MELEE, flat)` field
-    /// write subset (no pct mods in the slice).
+    /// Attack-power-modifier field write subset
+    /// (melee, flat; no pct mods in this subset).
     #[allow(clippy::cast_precision_loss)]
     fn apply_attack_power_mod(unit: &mut UnitBase, positive: bool, amount: i32, apply: bool) {
         let bucket = usize::from(!positive);
@@ -229,9 +224,8 @@ impl Map {
                 | aura_type::MOD_TOTAL_STAT_PERCENTAGE => {
                     Self::apply_stat_aura_mod(unit, eff, apply);
                 }
-                // `HandleModScale`: multiplicative
-                // object-scale change, inverted on
-                // removal (fork apply/unapply pair).
+                // Scale mod: multiplicative object-scale
+                // change, inverted on removal.
                 aura_type::MOD_SCALE => {
                     #[allow(clippy::cast_precision_loss)]
                     let factor = (100.0 + eff.amount as f32) / 100.0;
@@ -249,8 +243,7 @@ impl Map {
         }
     }
 
-    /// `ApplyModSignedFloatValue` on one pos/neg display
-    /// field.
+    /// Signed float mod on one pos/neg display field.
     fn apply_stat_buff_mod(unit: &mut UnitBase, stat: usize, amount: f32, apply: bool) {
         #[allow(clippy::cast_possible_truncation)]
         let idx = stat as u16;
@@ -264,8 +257,7 @@ impl Map {
         values.set_f32(field, if apply { cur + amount } else { cur - amount });
     }
 
-    /// `ApplyStatPercentBuffMod`: percent-scale both
-    /// display halves.
+    /// Percent-scale both display halves.
     fn apply_stat_percent_buff_mod(unit: &mut UnitBase, stat: usize, amount: f32, apply: bool) {
         #[allow(clippy::cast_possible_truncation)]
         let idx = stat as u16;
@@ -280,7 +272,7 @@ impl Map {
         }
     }
 
-    /// Fork miscvalue stat selection (negative = all).
+    /// Misc-value stat selection (negative = all).
     fn stat_matches(misc_value: i32, stat: usize) -> bool {
         #[allow(clippy::cast_possible_wrap)]
         {
@@ -288,12 +280,11 @@ impl Map {
         }
     }
 
-    /// `HandleAuraModStat` / `HandleModPercentStat` /
-    /// `HandleModTotalPercentStat` register writes (the
-    /// `Update*` dispatch is `refresh_derived_stats` in
-    /// the add/remove wrappers). The Scorpid Sting
-    /// override-class-script branch of `HandleAuraModStat`
-    /// is deferred with spell mods.
+    /// Aura stat-mod register writes (dispatch is the
+    /// derived-stat refresh in the add/remove
+    /// wrappers). The Scorpid Sting
+    /// override-class-script branch is deferred with
+    /// spell mods.
     fn apply_stat_aura_mod(
         unit: &mut UnitBase,
         eff: &mangos_entities::aura::AuraEffectState,
@@ -355,12 +346,10 @@ impl Map {
         })
     }
 
-    /// `UNIT_MOD_HEALTH` / `UNIT_MOD_POWER_*`
-    /// TOTAL-group presence (`MOD_INCREASE_HEALTH`/
-    /// `..._PERCENT`, `MOD_INCREASE_ENERGY`/
-    /// `..._PERCENT`): drives the derived-stat
-    /// refresh and the fork handlers' current-value
-    /// adjustments.
+    /// Health/power total-group presence
+    /// (increase-health/percent, increase-energy/
+    /// percent mods): drives the derived-stat refresh
+    /// and the handlers' current-value adjustments.
     fn holder_has_health_energy_mod(holder: &AuraHolder) -> bool {
         holder.effects.iter().flatten().any(|e| {
             matches!(
@@ -374,11 +363,10 @@ impl Map {
     }
 
     /// Post-refresh current health/power adjustments
-    /// of `HandleAuraModIncreaseHealth[Percent]` and
-    /// `HandleAuraModIncreaseEnergy[Percent]` for a
-    /// just-applied holder (`SpellAuras.cpp:4723+`).
-    /// `pre` is (health, max health, powers, max
-    /// powers) captured before the holder landed.
+    /// of the increase-health/energy handlers for a
+    /// just-applied holder. `pre` is (health, max
+    /// health, powers, max powers) captured before
+    /// the holder landed.
     fn apply_health_energy_adjustments(
         &mut self,
         victim: ObjectGuid,
@@ -466,8 +454,8 @@ impl Map {
 
     /// Post-refresh current health/power adjustments
     /// for a just-removed health/energy holder (the
-    /// remove arms of the same fork handlers; the
-    /// Last Stand pre-adjustment already ran in
+    /// remove arms of the same handlers; the Last
+    /// Stand pre-adjustment already ran in
     /// `remove_aura_at`).
     fn remove_health_energy_adjustments(
         &mut self,
@@ -533,8 +521,7 @@ impl Map {
         }
     }
 
-    /// The HP-ratio preservation of
-    /// `HandleModTotalPercentStat`: stamina-misc percent
+    /// HP-ratio preservation: stamina-misc percent
     /// mods on `Attributes & 0x10` spells.
     fn hp_ratio_preserve(&self, holder: &AuraHolder) -> bool {
         let has = holder.effects.iter().flatten().any(|e| {
@@ -547,8 +534,8 @@ impl Map {
             .is_some_and(|s| s.attributes & 0x10 != 0)
     }
 
-    /// `HandleStatModifier`'s derived-stat dispatch after
-    /// a stat-aura register change.
+    /// Derived-stat dispatch after a stat-aura register
+    /// change.
     fn refresh_derived_stats(&mut self, guid: ObjectGuid) {
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.refresh_derived_stats();
@@ -561,9 +548,9 @@ impl Map {
     }
 
     /// Add a holder: slot allocation (positive slots
-    /// 0..32, negative 32..48 — `GetAuraSlot` ranges),
-    /// field writes, modifier application.
-    #[allow(clippy::too_many_lines)] // one AddSpellAuraHolder port
+    /// 0..32, negative 32..48), field writes, modifier
+    /// application.
+    #[allow(clippy::too_many_lines)] // one add-aura-holder path
     fn add_aura_holder(&mut self, victim: ObjectGuid, mut holder: AuraHolder) {
         holder.apply_time_ms = self.now_ms;
         let slot = {
@@ -616,9 +603,9 @@ impl Map {
         } else {
             None
         };
-        // AuraScript::OnBeforeApply (holder level,
-        // per present effect) runs before the apply
-        // handlers, fork ApplyModifier order.
+        // Script on-before-apply (holder level, per
+        // present effect) runs before the apply
+        // handlers.
         self.aura_script_on_before_apply(victim, &mut holder, true, AuraRemoveMode::Default);
         // Snapshot the (possibly arm-adjusted) script state:
         // the holder moves into the unit below.
@@ -675,15 +662,12 @@ impl Map {
         self.refresh_ghost_flag(victim);
     }
 
-    /// Holder-derived ghost bits
-    /// (`Aura::HandleAuraGhost`): the
-    /// `UNIT_VIS_FLAGS_GHOST` vis byte on any unit,
-    /// plus `PLAYER_FLAGS_GHOST` on players, while
-    /// any `SPELL_AURA_GHOST` effect is present.
-    /// Recompute-style like `refresh_cc_flags`.
+    /// Holder-derived ghost bits: the ghost vis byte
+    /// on any unit, plus the ghost player flag on
+    /// players, while any ghost effect is present.
+    /// Recompute-style.
     pub(crate) fn refresh_ghost_flag(&mut self, guid: ObjectGuid) {
-        // `UNIT_BYTES_1_OFFSET_VIS_FLAG` /
-        // `UNIT_VIS_FLAGS_GHOST` (`UnitDefines.h:88,147`).
+        // Vis-flag offset and ghost bit.
         const VIS_FLAG_OFFSET: u8 = 3;
         const VIS_FLAG_GHOST: u8 = 0x01;
         let ghost = self
@@ -712,10 +696,9 @@ impl Map {
         }
     }
 
-    /// Holder-derived `UNIT_FIELD_FLAGS` CC bits
-    /// (fork aura handlers `HandleModStun` etc. set
-    /// these directly; recomputation is equivalent
-    /// and removal-safe). Movement generators for
+    /// Holder-derived CC flag bits (set directly
+    /// elsewhere; recomputation is equivalent and
+    /// removal-safe). Movement generators for
     /// fear/confuse are not modeled; the flags feed
     /// the cast-prevention gate and client display.
     pub(crate) fn refresh_cc_flags(&mut self, guid: ObjectGuid) {
@@ -742,9 +725,8 @@ impl Map {
         }
     }
 
-    /// `RemoveAurasWithInterruptFlags`.
-    /// `RemoveAurasWithInterruptFlags(flags,
-    /// exceptSpellId)`.
+    /// Removes auras with interrupt flags (flags,
+    /// except-spell variant).
     pub(crate) fn remove_auras_with_interrupt_flags(
         &mut self,
         victim: ObjectGuid,
@@ -770,7 +752,7 @@ impl Map {
         }
     }
 
-    /// `RemoveSpellsCausingAura`.
+    /// Removes spells causing an aura kind.
     pub(crate) fn remove_spells_causing_aura(&mut self, victim: ObjectGuid, kind: u32) {
         let indices: Vec<usize> = self
             .aura_holders(victim)
@@ -809,13 +791,10 @@ impl Map {
     }
 
     /// Holder-derived mount/transform display state
-    /// (fork `HandleAuraMounted`/`HandleAuraTransform`
-    /// Real paths, `SpellAuras.cpp:2151/2533`, as a
-    /// recompute like `refresh_cc_flags`: display ids
-    /// are chosen only on state transitions, matching
-    /// the fork's apply-time rolls; the transform
-    /// winner simulates the fork precedence over
-    /// holders in apply order, which equals its
+    /// (recompute: display ids are chosen only on
+    /// state transitions, matching apply-time rolls;
+    /// the transform winner simulates precedence over
+    /// holders in apply order, which equals
     /// removal-time last-negative-else-last re-apply).
     /// Pet disable/unsummon-at-mount, extra-attack
     /// reset, shapeshift-display fallback, and the
@@ -832,7 +811,7 @@ impl Map {
                 .flat_map(|h| h.effects.iter().flatten().map(move |e| (h, e)))
                 .find(|(_, e)| e.aura_type == kind)
         };
-        // ---- MOUNTED (HandleAuraMounted) ----
+        // ---- MOUNTED ----
         let mounted_now = self.unit_base_mut(guid).map_or(0, |u| {
             u.values().get_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID)
         });
@@ -850,7 +829,7 @@ impl Map {
                     random_gender_display(&stores.display_addons, id, &mut self.rng)
                 });
                 if display == 0 {
-                    // Player::Mount(0): strip + NOTMOUNTABLE.
+                    // Mount(0): strip + not-mountable.
                     self.remove_spells_causing_aura(guid, aura_type::MOUNTED);
                     self.send_mount_result(guid, 3);
                 } else {
@@ -881,7 +860,7 @@ impl Map {
             }
             _ => {}
         }
-        // ---- TRANSFORM (HandleAuraTransform) ----
+        // ---- TRANSFORM ----
         let mut winner: Option<(u32, i32, bool)> = None;
         for h in &holders {
             for e in h.effects.iter().flatten() {
@@ -906,9 +885,9 @@ impl Map {
                 let model = self.stores.model_for_display(native);
                 if let Some(unit) = self.unit_base_mut(guid) {
                     unit.transform_spell = 0;
-                    // The fork restores native here even
-                    // while shapeshifted; the form
-                    // display is gone until re-shift.
+                    // Restores native here even while
+                    // shapeshifted; the form display is
+                    // gone until re-shift.
                     unit.shapeshift_display_id = 0;
                     if native != 0 {
                         unit.set_display_id(native, model);
@@ -926,18 +905,16 @@ impl Map {
             }
             _ => {}
         }
-        // ---- SHAPESHIFT (HandleAuraModShapeshift,
-        // display/form subset) ----
+        // ---- SHAPESHIFT (display/form subset) ----
         self.refresh_shapeshift(guid, &holders);
     }
 
-    /// `Player::Mount`/`Unmount` pet halves
-    /// (`Player.cpp:18023`): aura mount disables
+    /// Mount/unmount pet halves: aura mount disables
     /// the pet, unmount re-enables it (default
-    /// `PetUnsummonAtMount=false` config). The
-    /// config-true temporary-unsummon/resummon
-    /// arms have no temporary-pet state yet —
-    /// recorded in TIER2-PROGRESS Slice 6.2.
+    /// pet-unsummon-at-mount=false config). The
+    /// config-true temporary-unsummon/resummon arms
+    /// have no temporary-pet state yet — recorded
+    /// remainder.
     pub(crate) fn pet_mount_transition(&mut self, guid: ObjectGuid, mounting: bool) {
         if guid.is_player() {
             if let Some(pet) = self.pet_of(guid) {
@@ -946,26 +923,23 @@ impl Map {
         }
     }
 
-    /// `Aura::HandleAuraModShapeshift`
-    /// (`SpellAuras.cpp:2321`) holder-derived subset:
-    /// `SetShapeshiftForm` byte, form exclusivity,
-    /// display/scale via `GetShapeshiftDisplayInfo`,
-    /// the 9033 shift casts, the
-    /// `SHAPESHIFTING_CANCELS` strip, and the 23397
-    /// (Nefarian warrior call) → 2458 removal cast.
-    /// Power-type switching, Furor, tactical-mastery
-    /// rage caps, `HandleShapeshiftBoosts`, and
-    /// `InitDataForForm` are recorded in
-    /// TIER2-PROGRESS Slice 6.3 (form-driven stat
-    /// recompute does not exist yet).
+    /// Shapeshift holder-derived subset: form byte,
+    /// form exclusivity, display/scale, the 9033 shift
+    /// casts, the shapeshifting-cancels strip, and the
+    /// 23397 (Nefarian warrior call) → 2458 removal
+    /// cast. Power-type switching, Furor,
+    /// tactical-mastery rage caps, shapeshift boosts,
+    /// and init-data-for-form are recorded remainder
+    /// (form-driven stat recompute does not exist
+    /// yet).
     fn refresh_shapeshift(
         &mut self,
         guid: ObjectGuid,
         holders: &[mangos_entities::aura::AuraHolder],
     ) {
         // Winner: last holder carrying MOD_SHAPESHIFT
-        // (application order; the fork strips the
-        // others inside the new form's apply).
+        // (application order; the others are stripped
+        // inside the new form's apply).
         let mut winner: Option<(u32, u8)> = None;
         let mut other_forms: Vec<u32> = Vec::new();
         for h in holders {
@@ -991,11 +965,10 @@ impl Map {
                 )
             });
         let (new_spell, new_form) = winner.unwrap_or((0, 0));
-        // Fork: a form missing from
-        // SpellShapeshiftForm.dbc makes the handler
-        // log and return without touching the form
-        // byte. An unloaded table (test worlds)
-        // treats every form as known.
+        // A form missing from the shapeshift-form store
+        // makes the handler log and return without
+        // touching the form byte. An unloaded table
+        // (test worlds) treats every form as known.
         if new_form != 0
             && !self.stores.shapeshift_forms.is_empty()
             && !self
@@ -1017,7 +990,7 @@ impl Map {
             unit.shapeshift_spell = new_spell;
         }
         self.shapeshift_display_transition(guid, old_form, new_form, transformed);
-        // Exclusivity (fork: inside apply).
+        // Exclusivity.
         for spell_id in other_forms {
             self.remove_auras_due_to_spell(guid, spell_id);
         }
@@ -1039,9 +1012,9 @@ impl Map {
             }
         }
         // 9033 (Shapeshift Form Effect) fires on
-        // both apply and remove of the druid forms
-        // in the fork; one cast per transition is
-        // observably identical (idempotent strip).
+        // both apply and remove of the druid forms;
+        // one cast per transition is observably
+        // identical (idempotent strip).
         if DRUID_9033_FORMS.contains(&old_form) || DRUID_9033_FORMS.contains(&new_form) {
             self.cast_spell(
                 guid,
@@ -1079,10 +1052,8 @@ impl Map {
         self.apply_shapeshift_boosts(guid, old_form, new_form);
     }
 
-    /// Fork form-passive table for
-    /// `Aura::HandleShapeshiftBoosts`
-    /// (`SpellAuras.cpp:5289-5344`): hard form
-    /// number, (spellId1, spellId2, `HotW` spell).
+    /// Form-passive table: hard form number,
+    /// (spellId1, spellId2, `HotW` spell).
     /// Ghostwolf/ambient/ghoul/shadow/stealth and
     /// the creature forms carry no boost pair.
     fn boost_table(form: u8) -> (u32, u32, u32) {
@@ -1119,20 +1090,16 @@ impl Map {
         );
     }
 
-    /// `Aura::HandleShapeshiftBoosts` apply/remove
-    /// subset (`SpellAuras.cpp:5346-5430`): the form
-    /// table pair lands unconditionally (fork
-    /// `AddAura` has no spellbook gate), known
-    /// form-gated passives recast through
-    /// `IsNeedCastSpellAtFormApply`, Leader of the
-    /// Pack (17007) fires the 24932 group aura when
-    /// the form admits it, Heart of the Wild fires
-    /// its custom-scaled `HotW` spell, and unshift
-    /// runs the `IsRemovedOnShapeLost` sweep plus
-    /// shape-lost current-spell interrupts.
-    /// Recorded out of scope: the
-    /// attack-speed-overridden weapon-crit rewrite
-    /// (TIER2-PROGRESS Slice 6.3 remainder).
+    /// Shapeshift-boosts apply/remove subset: the
+    /// form table pair lands unconditionally (no
+    /// spellbook gate), known form-gated passives
+    /// recast, Leader of the Pack (17007) fires the
+    /// 24932 group aura when the form admits it, Heart
+    /// of the Wild fires its custom-scaled `HotW`
+    /// spell, and unshift runs the removed-on-shape-
+    /// lost sweep plus shape-lost current-spell
+    /// interrupts. Recorded out of scope: the
+    /// attack-speed-overridden weapon-crit rewrite.
     fn apply_shapeshift_boosts(&mut self, guid: ObjectGuid, old_form: u8, new_form: u8) {
         if old_form != 0 && old_form != new_form {
             let (spell_id1, spell_id2, _) = Self::boost_table(old_form);
@@ -1141,10 +1108,9 @@ impl Map {
                     self.remove_auras_due_to_spell(guid, spell_id);
                 }
             }
-            // Fork unapply sweep: stance-carrying
-            // holders die with the form
-            // (`IsRemovedOnShapeLost`), as do
-            // shape-lost current-spell casts.
+            // Unapply sweep: stance-carrying holders die
+            // with the form (removed-on-shape-lost), as
+            // do shape-lost current-spell casts.
             let shape_lost: Vec<u32> = self
                 .aura_holders(guid)
                 .iter()
@@ -1204,8 +1170,8 @@ impl Map {
                 self.triggered_cast(guid, spell_id, [None; 3]);
             }
         }
-        // Leader of the Pack (fork: `HasSpell(17007)`
-        // + 24932 stance gate).
+        // Leader of the Pack (known spell 17007 +
+        // 24932 stance gate).
         if self.player_knows_spell(guid, 17007)
             && self
                 .stores
@@ -1215,10 +1181,10 @@ impl Map {
         {
             self.triggered_cast(guid, 24932, [None; 3]);
         }
-        // Heart of the Wild (fork: the HotW aura is
-        // the MOD_TOTAL_STAT_PERCENTAGE holder with
-        // icon 240 and misc 3; its amount scales the
-        // HotW spell's first base point).
+        // Heart of the Wild: the HotW aura is the
+        // total-stat-percentage holder with icon 240
+        // and misc 3; its amount scales the HotW
+        // spell's first base point.
         if hotw_spell != 0 {
             let mut hotw_mod: Option<i32> = None;
             for holder in self.aura_holders(guid) {
@@ -1246,7 +1212,7 @@ impl Map {
     }
 
     /// Display half of a shapeshift transition
-    /// (fork gates both sides on `!GetTransForm()`).
+    /// (both sides gated on no transform).
     fn shapeshift_display_transition(
         &mut self,
         guid: ObjectGuid,
@@ -1255,9 +1221,9 @@ impl Map {
         transformed: bool,
     ) {
         if transformed {
-            // Form changed under a transform: fork
-            // display handlers all skip; nothing of
-            // the form is on screen.
+            // Form changed under a transform: display
+            // handlers all skip; nothing of the form is
+            // on screen.
             if let Some(unit) = self.unit_base_mut(guid) {
                 unit.shapeshift_display_id = 0;
             }
@@ -1307,10 +1273,9 @@ impl Map {
         }
     }
 
-    /// `GetShapeshiftDisplayInfo`
-    /// (`SpellAuras.cpp:2217`): (display id,
-    /// transform-scale mod). Team via
-    /// `Player::TeamForRace` on the bytes-0 race.
+    /// Shapeshift display info: (display id,
+    /// transform-scale mod). Team from the bytes-0
+    /// race.
     fn shapeshift_display_info(&mut self, guid: ObjectGuid, form: u8) -> (u32, f32) {
         let (race, native) = self.unit_base_mut(guid).map_or((0, 0), |u| {
             (
@@ -1329,7 +1294,7 @@ impl Map {
             4 => (2428, 0.80),
             // FORM_BEAR / FORM_DIREBEAR
             5 | 8 => (if is_player && horde { 2289 } else { 2281 }, 1.0),
-            // FORM_GHOUL (no IsPlayer check in fork)
+            // FORM_GHOUL (no player check)
             7 => (if horde { 0 } else { 10045 }, 1.0),
             // FORM_CREATUREBEAR: native model switch
             14 => {
@@ -1358,9 +1323,9 @@ impl Map {
         }
     }
 
-    /// `HandleAuraTransform` apply half for a winning
-    /// switch (display choice + `SetTransformScale` +
-    /// creature equipment swap).
+    /// Transform apply half for a winning switch
+    /// (display choice + scale + creature equipment
+    /// swap).
     fn apply_transform_display(&mut self, guid: ObjectGuid, spell_id: u32, misc: i32) {
         use mangos_entities::creature::{
             DisplayResolver, UNIT_DISPLAY_ID_BOX, choose_display_id_for_template,
@@ -1370,7 +1335,7 @@ impl Map {
         let mut equip: Option<u32> = None;
         if misc == 0 {
             // Orb of Deception (16739) race/gender table;
-            // other misc-0 spells log-only in the fork.
+            // other misc-0 spells log-only here.
             if spell_id == 16739 {
                 let (race, cur_display, native) = self.unit_base_mut(guid).map_or((0, 0, 0), |u| {
                     (
@@ -1385,7 +1350,7 @@ impl Map {
                     .creature(cur_display)
                     .is_none_or(|a| a.gender == 0);
                 let native_scale = self.stores.scale_for_display(native);
-                // Fork race ids: human 1, orc 2, dwarf 3,
+                // Race ids: human 1, orc 2, dwarf 3,
                 // nightelf 4, undead 5, tauren 6, gnome 7,
                 // troll 8.
                 let pick = |m: u32, f: u32| if male { m } else { f };
@@ -1447,8 +1412,8 @@ impl Map {
                 // The transform owns the display now;
                 // any shapeshift display is displaced.
                 unit.shapeshift_display_id = 0;
-                // SetTransformScale(mod_x): object scale
-                // *= mod_x / native model scale.
+                // Transform scale: object scale *= mod_x /
+                // native model scale.
                 if mod_x != 0.0 && native_model_scale != 0.0 {
                     let base = unit.transform_base_scale.unwrap_or(1.0);
                     unit.world
@@ -1463,8 +1428,7 @@ impl Map {
         }
     }
 
-    /// `Unit::UpdateSpeed` aura factor (fork
-    /// `Unit.cpp:7195`), run + swim subset:
+    /// Update-speed aura factor, run + swim subset:
     /// main mod = max-positive increase; bonus =
     /// max(not-stack, always-multiplier); strongest
     /// slow multiplies last. Normalization/ghost
@@ -1498,7 +1462,7 @@ impl Map {
                 .min()
                 .unwrap_or(0)
         };
-        // UpdateSpeed mounted arm: on-mount aura kinds.
+        // Mounted arm: on-mount aura kinds.
         let mounted = self
             .unit_base_mut(guid)
             .is_some_and(|u| u.values().get_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID) != 0);
@@ -1548,7 +1512,7 @@ impl Map {
         self.remove_aura_at_mode(victim, index, AuraRemoveMode::Default);
     }
 
-    #[allow(clippy::too_many_lines)] // one RemoveAura port
+    #[allow(clippy::too_many_lines)] // one remove-aura path
     pub(crate) fn remove_aura_at_mode(
         &mut self,
         victim: ObjectGuid,
@@ -1583,11 +1547,10 @@ impl Map {
                 .filter(|u| u.is_alive())
                 .map(|u| (u.health(), u.max_health()));
         }
-        // Health/energy TOTAL-group removal state
-        // (`HandleAuraModIncreaseHealth[Percent]` /
-        // energy remove arms): Last Stand adjusts
-        // current health *before* the stat removal;
-        // percent forms preserve the ratio across it.
+        // Health/energy total-group removal state:
+        // Last Stand adjusts current health *before*
+        // the stat removal; percent forms preserve the
+        // ratio across it.
         let he_peek = self.unit_base(victim).and_then(|u| {
             u.auras.get(index).and_then(|h| {
                 Self::holder_has_health_energy_mod(h).then(|| {
@@ -1624,9 +1587,9 @@ impl Map {
             }
         }
         // The extracted holder's script state rides along: the
-        // remove-path `OnAfterApply` arms (GDR payout) read the
+        // remove-path after-apply arms (GDR payout) read the
         // accumulated state after the holder is gone from the
-        // unit, matching the fork's per-holder script object.
+        // unit, matching the per-holder script object.
         let mut removed_holder: Option<(ObjectGuid, u32, AuraScriptState)> = None;
         let mut has_health_energy = false;
         let extracted = if let Some(unit) = self.unit_base_mut(victim) {
@@ -1646,9 +1609,8 @@ impl Map {
                 .any(|e| e.aura_type == aura_type::MOD_ATTACK_POWER);
             has_stat = Self::holder_has_stat_mod(&holder);
             has_health_energy = Self::holder_has_health_energy_mod(&holder);
-            // AuraScript::OnBeforeApply(apply=false)
-            // before the unapply handlers (fork
-            // ApplyModifier order).
+            // Script on-before-apply (apply=false)
+            // before the unapply handlers.
             self.aura_script_on_before_apply(victim, &mut holder, false, mode);
             if let Some(unit) = self.unit_base_mut(victim) {
                 Self::aura_effect_apply(unit, &holder, false);
@@ -1691,8 +1653,7 @@ impl Map {
             self.refresh_weapon_damage_fields(victim);
         }
         // Cooldown-on-event conversion: the timed
-        // cooldown starts when the aura fades
-        // (`SpellAuras.cpp` holder cleanup).
+        // cooldown starts when the aura fades.
         if let Some((caster, spell_id, _)) = removed_holder
             && let Some(spell) = self.stores.spells.get(spell_id).cloned()
             && spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0
@@ -1718,12 +1679,12 @@ impl Map {
         }
     }
 
-    /// `SpellAuraHolder::SetStackAmount` reduced: set the
-    /// holder's stack count and rewrite its aura slot
-    /// (stack byte). Modifier magnitude does not scale
-    /// by stack in the Rust aura system yet (global
-    /// stacking gap; the fork rescales amounts in the
-    /// aura handlers) — recorded in TIER3-PROGRESS.
+    /// Set-stack-amount, reduced: set the holder's
+    /// stack count and rewrite its aura slot (stack
+    /// byte). Modifier magnitude does not scale by
+    /// stack in this aura system yet (global stacking
+    /// gap; amounts are rescaled in the aura handlers
+    /// elsewhere) — recorded remainder.
     pub(crate) fn set_aura_stack_amount(&mut self, victim: ObjectGuid, spell_id: u32, stack: u32) {
         let landed = self.unit_base_mut(victim).and_then(|unit| {
             let holder = unit.auras.iter_mut().find(|h| h.spell_id == spell_id)?;
@@ -1737,7 +1698,7 @@ impl Map {
         }
     }
 
-    /// `RemoveAurasDueToSpell` (no cancelable gate;
+    /// Removes auras due to spell (no cancelable gate;
     /// proc charge exhaustion path).
     pub fn remove_auras_due_to_spell(&mut self, victim: ObjectGuid, spell_id: u32) {
         loop {
@@ -1751,12 +1712,11 @@ impl Map {
         }
     }
 
-    /// `CMSG_CANCEL_AURA` (`RemoveAurasDueToSpell` with
-    /// the cancelable gate). Fork `HandleCancelAuraOpcode`
-    /// channeled arm (`SpellHandler.cpp`): cancelling a
+    /// Cancel-aura: removes auras due to spell with
+    /// the cancelable gate. Channeled arm: cancelling a
     /// channeled spell interrupts the channel, so a later
-    /// cast does not fail `SPELL_IN_PROGRESS`. The holder
-    /// loop still runs so the aura is gone even with no
+    /// cast does not fail in-progress. The holder loop
+    /// still runs so the aura is gone even with no
     /// channel slot open (the interrupt itself strips the
     /// aura through the channel-end path).
     pub fn cancel_aura(&mut self, victim: ObjectGuid, spell_id: u32) {
@@ -1787,10 +1747,10 @@ impl Map {
 
     /// Buff-shaped aura application for the rank-replacement
     /// subset: at least one positive, non-periodic aura
-    /// effect. Whole-spell positivity (`is_positive_spell`)
-    /// wrongly excludes buffs carrying a hostile DUMMY leg
-    /// (Slice and Dice effect 0 targets the enemy); the
-    /// replacement rule keys on the aura, not the dummy.
+    /// effect. Whole-spell positivity wrongly excludes
+    /// buffs carrying a hostile DUMMY leg (Slice and Dice
+    /// effect 0 targets the enemy); the replacement rule
+    /// keys on the aura, not the dummy.
     fn is_rank_replacement_shaped(spell: &SpellEntry) -> bool {
         spell.effects.iter().enumerate().any(|(i, eff)| {
             eff.effect == effect::APPLY_AURA
@@ -1808,23 +1768,22 @@ impl Map {
     }
 
     /// Same-family exclusivity gate for one application
-    /// (fork `RemoveNoStackAurasDueToAuraHolder`,
-    /// `Unit.cpp:3568-3789`, modeled subset): removes the
-    /// holders the new spell displaces and returns false
-    /// when a held aura blocks the apply. Covers the
-    /// `SpellSpecific` single-per-target classes (seal
-    /// swapping rides here), the single-per-caster classes
-    /// for the same caster, the cross-caster rank chains
+    /// (modeled subset): removes the holders the new
+    /// spell displaces and returns false when a held
+    /// aura blocks the apply. Covers the spell-specific
+    /// single-per-target classes (seal swapping rides
+    /// here), the single-per-caster classes for the
+    /// same caster, the cross-caster rank chains
     /// (strongest wins, periodic shapes included), the
     /// 1.x HoT-per-target promotion, and the same-spell
-    /// different-caster default rule (buffs replace, dots
-    /// stack). Recorded gaps: spell-group rules and
-    /// `ListLessPowerfulSpells` (no group tables in the
-    /// slice), the area-aura caster exception,
-    /// `IsPassiveSpellStackableWithRanks` (no `Internal`
-    /// flags in the slice), and mid-apply parent-aura
-    /// `IsInUse` (no re-entrant apply in the slice).
-    #[allow(clippy::too_many_lines)] // one RemoveNoStackAurasDueToAuraHolder port
+    /// different-caster default rule (buffs replace,
+    /// dots stack). Recorded gaps: spell-group rules
+    /// and less-powerful-spells lists (no group tables
+    /// in the subset), the area-aura caster exception,
+    /// passive-spell-stackable-with-ranks (no internal
+    /// flags in the subset), and mid-apply parent-aura
+    /// in-use (no re-entrant apply in the subset).
+    #[allow(clippy::too_many_lines)] // one exclusivity path
     fn exclusivity_allows(
         &mut self,
         victim: ObjectGuid,
@@ -1842,8 +1801,8 @@ impl Map {
         const ATTR_EX3_DOT_STACKING_RULE: u32 = 0x0000_0080;
         const CUSTOM_ALLOW_STACK_BETWEEN_CASTER: u32 = 0x001;
         const CUSTOM_SEPARATE_AURA_PER_CASTER: u32 = 0x1000;
-        // `SpellAuraDefines.h` ids absent from the slice
-        // `defines::aura`.
+        // Aura ids absent from the slice defines (local
+        // stand-ins).
         const OBS_MOD_HEALTH: u32 = 20;
         const OBS_MOD_MANA: u32 = 21;
         const PERIODIC_MANA_LEECH: u32 = 64;
@@ -1858,7 +1817,7 @@ impl Map {
             .filter(|trigger| *trigger != 0)
             .collect();
         // 1.x HoTs are per target as well as per caster
-        // (fork `firstInChain` promotion).
+        // (first-in-chain promotion).
         let new_has_hot = spell.effects.iter().any(|eff| {
             eff.effect == effect::APPLY_AURA
                 && (eff.apply_aura_name == aura_type::PERIODIC_HEAL
@@ -1892,17 +1851,14 @@ impl Map {
                 (holder.spell_id, holder.caster, passive)
             })
             .collect();
-        // Fork `RemoveAurasByCasterSpell`: conflicting
-        // pairs are (spell, caster), so a same-spell holder
-        // from another caster survives a per-caster
-        // displacement.
+        // Conflicting pairs are (spell, caster), so a
+        // same-spell holder from another caster survives
+        // a per-caster displacement.
         let mut remove: Vec<(u32, ObjectGuid)> = Vec::new();
         for (held_id, held_caster, held_passive) in &held {
             if *held_id == spell.id {
                 // Same spell, other caster (same-caster
-                // applications refreshed above): fork
-                // `AddSpellAuraHolder` head
-                // (`Unit.cpp:3336-3419`).
+                // applications refreshed above).
                 if *held_caster == caster {
                     continue;
                 }
@@ -2014,7 +1970,7 @@ impl Map {
         true
     }
 
-    /// Fork `RemoveAurasByCasterSpell`: strip one
+    /// Remove-aura-by-caster-spell: strip one
     /// (spell, caster) holder pair, leaving same-spell
     /// holders from other casters untouched.
     fn remove_aura_by_caster_spell(
@@ -2036,12 +1992,12 @@ impl Map {
         }
     }
 
-    /// Same-chain rank compare for one victim (fork
-    /// `RemoveNoStackAurasDueToAuraHolder` buff-shaped
-    /// subset): `(higher_held, lower_ids)`. The same
-    /// spell rides the refresh path; `exclusivity_allows`
-    /// below carries the spec-driven exclusivity the
-    /// shape gate cannot see.
+    /// Same-chain rank compare for one victim
+    /// (buff-shaped subset): `(higher_held, lower_ids)`.
+    /// The same spell rides the refresh path;
+    /// `exclusivity_allows` below carries the
+    /// spec-driven exclusivity the shape gate cannot
+    /// see.
     pub(crate) fn chain_rank_compare(
         &self,
         victim: ObjectGuid,
@@ -2080,12 +2036,12 @@ impl Map {
         (higher_held, lower_ids)
     }
 
-    /// `Spell::EffectApplyAura` subset: build the holder
+    /// Apply-aura subset: build the holder
     /// from every `APPLY_AURA` effect (amounts snapshot at
     /// apply, 1.12.1 rule) or refresh an existing
     /// same-caster application.
     /// Direct aura application by spell id (spawn auras,
-    /// `AddAura` at materialization).
+    /// add-aura at materialization).
     pub(crate) fn apply_aura_by_id(
         &mut self,
         caster: ObjectGuid,
@@ -2097,7 +2053,7 @@ impl Map {
         }
     }
 
-    #[allow(clippy::too_many_lines, clippy::needless_range_loop)] // one EffectApplyAura port
+    #[allow(clippy::too_many_lines, clippy::needless_range_loop)] // one apply-aura path
     pub(crate) fn apply_spell_aura(
         &mut self,
         caster: ObjectGuid,
@@ -2135,10 +2091,9 @@ impl Map {
             return;
         }
 
-        // Same-chain strongest-aura replacement (fork
-        // `RemoveNoStackAurasDueToAuraHolder` buff
-        // subset): a held higher rank blocks the apply;
-        // held lower ranks are removed first.
+        // Same-chain strongest-aura replacement: a held
+        // higher rank blocks the apply; held lower ranks
+        // are removed first.
         let (higher_held, lower_ids) = self.chain_rank_compare(victim, spell);
         if higher_held {
             return;
@@ -2172,8 +2127,7 @@ impl Map {
         }
         for i in 0..3 {
             let eff = spell.effects[i];
-            // `CreateAura` builds an aura for
-            // APPLY_AURA-family and
+            // Builds an aura for APPLY_AURA-family and
             // PERSISTENT_AREA_AURA effects alike
             // (Flamestrike's periodic damage rides on
             // the persistent effect itself).
@@ -2195,10 +2149,9 @@ impl Map {
                 applied_mods.as_deref_mut(),
             );
             // Apply-time Done(DOT) snapshot
-            // (`CalculateDotDamage` / periodic-heal
-            // 1.11 snapshot rule); melee-class periodic
-            // damage routes through MeleeDamageBonus
-            // in the fork — recorded exclusion.
+            // (periodic-heal 1.11 snapshot rule);
+            // melee-class periodic damage routes through
+            // melee-bonus elsewhere — recorded exclusion.
             if !spell_meleedamage(spell.dmg_class) {
                 match eff.apply_aura_name {
                     aura_type::PERIODIC_DAMAGE | aura_type::PERIODIC_LEECH => {
@@ -2227,12 +2180,11 @@ impl Map {
                     _ => {}
                 }
             }
-            // `GDRPeriodicDamageScript::OnAuraValueCalculate`
-            // (`spell_item.cpp:247`): the fork discards the
-            // computed value and rolls 100-500. Runs after
-            // the Done snapshot above, matching the fork's
-            // `Aura` constructor order (base calc, then the
-            // script hook).
+            // GDR periodic damage on-aura-value-calculate:
+            // discards the computed value and rolls
+            // 100-500. Runs after the Done snapshot above,
+            // matching constructor order (base calc, then
+            // the script hook).
             if spell.script_name == "spell_gdr_periodic" {
                 #[allow(clippy::cast_precision_loss)]
                 {
@@ -2264,10 +2216,9 @@ impl Map {
             };
             #[allow(clippy::cast_possible_wrap)]
             let timer = period_ms as i32;
-            // `HandleAddModifier` charge seeding:
-            // proc charges, infinite when the source
-            // stacks, custom 1 for Shadow Trance /
-            // Netherwind Focus.
+            // Add-modifier charge seeding: proc charges,
+            // infinite when the source stacks, custom 1
+            // for Shadow Trance / Netherwind Focus.
             let mod_charges = if matches!(
                 eff.apply_aura_name,
                 aura_type::ADD_FLAT_MODIFIER | aura_type::ADD_PCT_MODIFIER
@@ -2299,12 +2250,11 @@ impl Map {
         if holder.effects.iter().all(Option::is_none) {
             return;
         }
-        // `FiveFatFingerExplodingHeartTechniqueScript::OnAuraInit`
-        // (`blackrock_depths.cpp:2279`): the fork snapshots the
-        // victim's position at aura construction
-        // (`CreateAura`, `SpellAuras.cpp:486-488`). Holder-level
-        // once per application is equivalent (per-effect auras
-        // share the holder).
+        // Five-fat-finger exploding-heart on-aura-init:
+        // snapshots the victim's position at aura
+        // construction. Holder-level once per application
+        // is equivalent (per-effect auras share the
+        // holder).
         if spell.script_name == "spell_five_fat_finger_exploding_heart_technique" {
             self.five_fat_finger_exploding_heart_technique_on_aura_init(victim, &mut holder);
         }
@@ -2327,10 +2277,9 @@ impl Map {
     }
 
     /// Login: apply the deferred `character_aura` rows
-    /// (`Player::_LoadAuras` subset — amounts/durations
-    /// from the saved row, effects restricted to the
-    /// slice's aura types by construction of the tick
-    /// loop).
+    /// (amounts/durations from the saved row, effects
+    /// restricted to the subset's aura types by
+    /// construction of the tick loop).
     pub fn apply_saved_auras(&mut self, player_guid: ObjectGuid) {
         let rows = self
             .players
@@ -2422,8 +2371,7 @@ impl Map {
         }
     }
 
-    /// Holder durations + periodic ticks
-    /// (`SpellAuraHolder::Update` / `Aura::Update`).
+    /// Holder durations + periodic ticks.
     pub(crate) fn update_auras(&mut self, diff_ms: u32) {
         let targets: Vec<ObjectGuid> = self
             .players
@@ -2431,14 +2379,14 @@ impl Map {
             .chain(self.creatures.keys())
             .copied()
             .collect();
-        // `PersistentAreaAura::Update` pre-pass: a
+        // Persistent-area-aura update pre-pass: a
         // holder sourced from a dynamic object is
         // removed when the object is gone or the
         // target left its radius; a persistent holder
         // without a dynobject (reloaded from DB)
         // removes itself immediately. Whole-holder
-        // removal where the fork removes per-effect is
-        // a recorded divergence.
+        // removal where per-effect removal happens
+        // elsewhere is a recorded divergence.
         let mut orphaned: Vec<(ObjectGuid, usize)> = Vec::new();
         for target in &targets {
             let holders = self.aura_holders(*target);
@@ -2524,16 +2472,15 @@ impl Map {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // one periodic-tick drain port
+    #[allow(clippy::too_many_lines)] // one periodic-tick drain path
     fn process_periodic_ticks(&mut self, ticks: Vec<PeriodicTick>) {
         for tick in ticks {
             match tick.aura_type {
-                // `Aura::TriggerSpell` generic arm: cast
-                // the effect's trigger spell at the aura
-                // target (wearer casts with
-                // `SPELL_ATTR_WEARER_CASTS_PROC_TRIGGER`).
-                // The fork's per-spell trigger customs
-                // are not ported.
+                // Trigger-spell generic arm: cast the
+                // effect's trigger spell at the aura target
+                // (wearer casts with the wearer-casts-proc-
+                // trigger flag). Per-spell trigger customs
+                // are not implemented.
                 aura_type::PERIODIC_TRIGGER_SPELL => {
                     let Some(spell) = self.stores.spells.get(tick.spell_id).cloned() else {
                         continue;
@@ -2551,20 +2498,17 @@ impl Map {
                     if !self.unit_is_alive(caster) {
                         continue;
                     }
-                    // AuraScript::OnPeriodicTrigger may
-                    // cast a custom spell and suppress
-                    // (None) or replace the default
-                    // trigger cast (fork TriggerSpell).
+                    // Script on-periodic-trigger may cast a
+                    // custom spell and suppress (None) or
+                    // replace the default trigger cast.
                     let mut trigger = (raw_trigger != 0).then_some(raw_trigger);
                     self.aura_script_on_periodic_trigger(&tick, &spell, caster, &mut trigger);
                     let Some(trigger_id) = trigger else {
-                        // `Aura::TriggerSpell` tail
-                        // (`SpellAuras.cpp:1518-1524`): no
-                        // triggered spell and no AuraScript
-                        // (empty `script_name` proxy) ->
-                        // creature dummy script on the
-                        // wearer. The fork logs an error
-                        // when unhandled; silent here.
+                        // Trigger-spell tail: no triggered spell
+                        // and no script (empty `script_name`
+                        // proxy) -> creature dummy script on the
+                        // wearer. Logs an error elsewhere when
+                        // unhandled; silent here.
                         if spell.script_name.is_empty() && tick.target.is_creature() {
                             self.effect_dummy_creature(
                                 caster,
@@ -2605,13 +2549,11 @@ impl Map {
                         self.send_spell_or_damage_immune(tick.caster, tick.target, tick.spell_id);
                         continue;
                     }
-                    // `GDRPeriodicDamageScript::`
-                    // `OnPeriodicCalculateAmount`
-                    // (`spell_item.cpp:249-256`): the tick amount
-                    // zeroes unless the victim is still
-                    // channeling the GDR channel (13278), and
-                    // accumulates into the holder's script
-                    // state (`dmg += amount`) either way. The
+                    // GDR periodic damage on-periodic-calculate-
+                    // amount: the tick amount zeroes unless the
+                    // victim is still channeling the GDR channel
+                    // (13278), and accumulates into the holder's
+                    // script state (`dmg += amount`) either way. The
                     // arm is `Self::`-qualified (no `self`
                     // borrow) because the holder borrow below
                     // is live across the call.
@@ -2665,7 +2607,7 @@ impl Map {
                     if is_leech {
                         // Heal the caster for damage
                         // actually dealt (health delta =
-                        // fork DealDamage result in this
+                        // deal-damage result in this
                         // sequential tick) × multiple value.
                         let dealt = health_before.saturating_sub(
                             self.unit_value_u32(tick.target, offsets::UNIT_FIELD_HEALTH),
@@ -2699,8 +2641,7 @@ impl Map {
                 aura_type::PERIODIC_HEAL => {
                     if tick.amount > 0 {
                         // Done snapshotted at apply;
-                        // `SpellHealingBonusTaken`(DOT)
-                        // per tick, then ditheru.
+                        // taken-bonus per tick, then ditheru.
                         #[allow(clippy::cast_precision_loss)]
                         let amount = match self.stores.spells.get(tick.spell_id).cloned() {
                             Some(spell)
@@ -2743,11 +2684,10 @@ impl Map {
                         }
                     }
                 }
-                // `Aura::PeriodicTick` PERIODIC_ENERGIZE
-                // (`SpellAuras.cpp:6158`): gain capped at
-                // max power. The periodic aura log packet
-                // and 0.5x threat assist ride the same
-                // deferral as periodic heal's here.
+                // Periodic-energize: gain capped at max
+                // power. The periodic aura log packet and
+                // 0.5x threat assist ride the same deferral
+                // as periodic heal's here.
                 aura_type::PERIODIC_ENERGIZE => {
                     if tick.amount <= 0 {
                         continue;
@@ -2804,32 +2744,27 @@ impl Map {
                 }
                 _ => {}
             }
-            // `AuraScript::OnPeriodicTickEnd`
-            // (fork `Aura::PeriodicTickEnd`).
+            // Script on-periodic-tick-end.
             self.aura_script_on_periodic_tick_end(&tick);
         }
     }
 
-    /// `Aura::PeriodicDummyTick` (`SpellAuras.cpp:
-    /// 6260`): `AuraScript` `OnPeriodicDummy`
-    /// dispatch first, then the fork's hardcoded
-    /// family switch. Only ported arms run;
-    /// the rest of the switch is recorded in
-    /// TIER3-PROGRESS Slice 2 step 4.
+    /// Periodic-dummy-tick: script on-periodic-dummy
+    /// dispatch first, then the hardcoded family
+    /// switch. Only implemented arms run; the rest of
+    /// the switch is recorded remainder.
     fn periodic_dummy_tick(&mut self, tick: &PeriodicTick) {
         self.aura_script_on_periodic_dummy(tick);
     }
 }
 
-/// Seal/aura exclusivity regressions (JEF-22, fork-exact):
-/// same-`SpellSpecific` strongest-aura replacement and seal
-/// swapping, including Judgement consumption of the active
-/// seal (`Unit::RemoveNoStackAurasDueToAuraHolder`,
-/// `Unit.cpp:3568-3789`; `Spell::EffectScriptEffect`
-/// paladin arm, `SpellEffects.cpp:4398-4424`).
+/// Seal/aura exclusivity regressions: same
+/// spell-specific strongest-aura replacement and seal
+/// swapping, including Judgement consumption of the
+/// active seal.
 ///
 /// Stand-in ids 9401-9414 (no DB): paladin-family seals
-/// with the fork's effect-2 dummy shape, blessing ranks
+/// with the effect-2 dummy shape, blessing ranks
 /// with seeded chains, warlock-family curses (periodic
 /// shape), and generic snares.
 #[cfg(test)]
@@ -3022,15 +2957,15 @@ mod seal_exclusivity_tests {
     #[allow(clippy::too_many_lines)] // one stand-in spell per exclusivity shape, kept together
     fn seal_stores() -> WorldStores {
         let mut stores = WorldStores::empty();
-        // Seal stand-ins: the fork's seal shape (family 10
+        // Seal stand-ins: the seal shape (family 10
         // + seal flag, dummy at effect 2 whose base points
         // name the judgement spell).
         for (id, flag, judgement) in [
             (SEAL_A, SEAL_FLAG_A, JUDGE_AURA_A),
             (SEAL_B, SEAL_FLAG_B, JUDGE_AURA_B),
         ] {
-            // Stand-in judgement ids fit `i32` (fork
-            // `CalculateSimpleValue` is signed).
+            // Stand-in judgement ids fit `i32`
+            // (simple-value calc is signed).
             #[allow(clippy::cast_possible_wrap)]
             let judgement_points = judgement as i32;
             stores.spells.spells.insert(
@@ -3057,9 +2992,9 @@ mod seal_exclusivity_tests {
         }
         // Judgement auras (family 10 + a judgement-mask
         // bit, so they classify `Judgement`) + the
-        // judgement cast stand-in (family 10 + CM0 bit 23
-        // routes the script arm; the cast spell itself is
-        // script-shaped).
+        // judgement cast stand-in (family 10 + flag bit
+        // 23 routes the script arm; the cast spell itself
+        // is script-shaped).
         for (id, points) in [(JUDGE_AURA_A, -5), (JUDGE_AURA_B, -8)] {
             stores.spells.spells.insert(
                 id,
@@ -3265,7 +3200,7 @@ mod seal_exclusivity_tests {
         assert_eq!(
             holder_ids(&map, paladin),
             vec![SEAL_B],
-            "a second seal must swap the first (SPELL_SEAL is single per target)"
+            "a second seal must swap the first (seal is single per target)"
         );
     }
 
@@ -3324,7 +3259,7 @@ mod seal_exclusivity_tests {
         assert_eq!(
             holder_ids(&map, paladin),
             vec![WISDOM],
-            "one blessing per caster per target (SPELL_BLESSING is single per caster)"
+            "one blessing per caster per target (blessing is single per caster)"
         );
     }
 

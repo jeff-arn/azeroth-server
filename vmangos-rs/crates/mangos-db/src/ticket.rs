@@ -1,30 +1,22 @@
-//! GM-ticket persistence (`TicketMgr::LoadTickets` /
-//! `LoadSurveys`, `GmTicket::LoadFromDB` / `SaveToDB` /
-//! `DeleteFromDB`, `GMTicketMgr.cpp:48-112,320-376`, and the
-//! survey inserts in `HandleGMSurveySubmitOpcode`,
-//! `GMTicketHandler.cpp:156-200`).
+//! GM-ticket persistence: ticket and survey loads/saves/deletes
+//! plus the survey-submit inserts.
 //!
 //! The characters-table shape comes from
 //! `vmangos/sql/characters.sql` (`gm_tickets`,
-//! `gm_surveys`, `gm_subsurveys`); the column list and
-//! order below are the fork's `TICKET_TABLE_FIELDS`
-//! verbatim, so rows round-trip in the fork's on-disk
-//! shape. `GmTicket::LoadFromDB` never rejects a row
-//! (it returns true unconditionally), so the loader
-//! likewise keeps every row and only validates the
-//! *table shape* up front: a missing table or missing
-//! columns yield diagnostics in [`TicketLoadReport`]
-//! with an empty load instead of a driver error, the
-//! same "return diagnostics, don't log" posture as the
-//! world-data loaders (this crate has no logger).
+//! `gm_surveys`, `gm_subsurveys`); the column list and order
+//! below are fixed, so rows round-trip in the same on-disk
+//! shape. The loader keeps every row and only validates the
+//! *table shape* up front: a missing table or missing columns
+//! yield diagnostics in [`TicketLoadReport`] with an empty load
+//! instead of a driver error (this crate has no logger).
 
 use mysql::prelude::Queryable;
 
 use crate::DbError;
 use crate::row::Fields;
 
-/// `TICKET_TABLE_FIELDS` (`GMTicketMgr.cpp:76`), in
-/// fork order. The loader SELECTs exactly these.
+/// Ticket-table columns, in load order. The loader SELECTs
+/// exactly these.
 pub const TICKET_COLUMNS: [&str; 20] = [
     "ticket_id",
     "guid",
@@ -48,9 +40,8 @@ pub const TICKET_COLUMNS: [&str; 20] = [
     "security_needed",
 ];
 
-/// Expected `gm_tickets` shape: the fork's select
-/// list. New columns must extend this (and the
-/// migration stream); the loader reports any absent
+/// Expected `gm_tickets` shape. New columns must extend this
+/// (and the migration stream); the loader reports any absent
 /// entry rather than failing the query.
 #[must_use]
 pub fn expected_ticket_columns() -> &'static [&'static str] {
@@ -60,8 +51,7 @@ pub fn expected_ticket_columns() -> &'static [&'static str] {
 /// Shape check behind the boot load: names present in
 /// the table but not expected are fine (forward
 /// compatible); expected names that are absent are
-/// reported one per line, mirroring the fork's loader
-/// log line per skipped row.
+/// reported one per line.
 #[must_use]
 pub fn validate_ticket_columns(actual: &[String]) -> Vec<String> {
     expected_ticket_columns()
@@ -85,8 +75,7 @@ impl TicketLoadReport {
     }
 }
 
-/// One `gm_tickets` row in fork column order
-/// (`GmTicket::LoadFromDB`, `GMTicketMgr.cpp:48-74`).
+/// One `gm_tickets` row in table column order.
 /// `closed_by` is the raw signed value: 0 = open,
 /// -1 = console, otherwise the closing player's
 /// counter (`ObjectGuid(uint64(GetInt32()))`).
@@ -115,7 +104,7 @@ pub struct StoredTicket {
 }
 
 impl StoredTicket {
-    /// `GmTicket::IsClosed`: the closed-by guid slot is
+    /// The ticket is closed when the closed-by guid slot is
     /// non-empty.
     #[must_use]
     pub fn is_closed(&self) -> bool {
@@ -149,18 +138,17 @@ impl StoredTicket {
     }
 }
 
-/// Boot-loaded tickets (`TicketMgr::LoadTickets`
-/// output): every row in ticket-id order, the open
-/// count, and the id seed (one past the greatest
-/// loaded id, at least 1).
+/// Boot-loaded tickets: every row in ticket-id order, the open
+/// count, and the id seed (one past the greatest loaded id, at
+/// least 1).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LoadedTickets {
     pub tickets: Vec<StoredTicket>,
-    /// `GenerateTicketId` seed.
+    /// Ticket-id seed.
     pub next_ticket_id: u32,
-    /// `GetNextSurveyID` seed (`LoadSurveys`).
+    /// Survey-id seed.
     pub next_survey_id: u32,
-    /// Rows with `closed_by == 0`.
+    /// Rows with no closer yet.
     pub open_count: u32,
 }
 
@@ -172,13 +160,11 @@ fn column_names(conn: &mut mysql::Conn) -> Result<Vec<String>, DbError> {
         .collect())
 }
 
-/// `TicketMgr::LoadTickets` + `LoadSurveys`: validate
-/// the table shape, then load every ticket row and
-/// seed the ticket/survey id counters. A missing
-/// table or missing columns load as empty with one
-/// report entry per problem (boot logs the report);
-/// an empty table loads as empty with no errors (the
-/// fork's "table is empty" line).
+/// Boot ticket + survey load: validate the table shape, then
+/// load every ticket row and seed the ticket/survey id counters.
+/// A missing table or missing columns load as empty with one
+/// report entry per problem (boot logs the report); an empty
+/// table loads as empty with no errors.
 ///
 /// # Errors
 ///
@@ -236,9 +222,9 @@ pub fn load_tickets(conn: &mut mysql::Conn) -> Result<(LoadedTickets, TicketLoad
     ))
 }
 
-/// `GmTicket::SaveToDB`: full-row `REPLACE INTO`, fork
-/// column order and value mapping (`guid`/`assigned_to` by
-/// counter, `closed_by` as signed, flags as bytes).
+/// Full-row ticket `REPLACE INTO`: column order and value
+/// mapping (`guid`/`assigned_to` by counter, `closed_by` as
+/// signed, flags as bytes).
 ///
 /// # Errors
 ///
@@ -278,7 +264,7 @@ pub fn save_ticket(conn: &mut mysql::Conn, ticket: &StoredTicket) -> Result<(), 
     .map_err(DbError::Driver)
 }
 
-/// `GmTicket::DeleteFromDB`.
+/// Ticket-row delete.
 ///
 /// # Errors
 ///
@@ -291,10 +277,9 @@ pub fn delete_ticket(conn: &mut mysql::Conn, ticket_id: u32) -> Result<(), DbErr
     .map_err(DbError::Driver)
 }
 
-/// Survey head row (`HandleGMSurveySubmitOpcode`):
-/// `guid, survey_id, main_survey, overall_comment,
-/// create_time` with the DB clock, exactly like the
-/// fork's `UNIX_TIMESTAMP(NOW())`.
+/// Survey head row: `guid, survey_id, main_survey,
+/// overall_comment, create_time` with the DB clock
+/// (`UNIX_TIMESTAMP(NOW())`).
 ///
 /// # Errors
 ///

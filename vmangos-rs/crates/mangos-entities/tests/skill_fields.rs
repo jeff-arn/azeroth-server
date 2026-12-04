@@ -1,6 +1,5 @@
-//! `_LoadSkills` field population (Phase 5 B.2a):
-//! `PLAYER_SKILL_INFO_1_1` triplets from saved skill
-//! rows with C++ validation and range fixups.
+//! Skill field population: `PLAYER_SKILL_INFO_1_1` triplets from
+//! saved skill rows with validation and range fixups.
 
 use std::collections::{HashMap, HashSet};
 

@@ -1,11 +1,8 @@
-//! Trade persistence (`TradeHandler.cpp` item moves):
-//! position-keyed inventory reads, backpack capacity,
-//! and the cross-player item-row move the accept path
-//! performs. Like mail, item exchanges are DB-backed
-//! until the runtime Item system lands (Phase 6); the
-//! on-disk result matches C++ because a completed
-//! trade saves both inventories immediately
-//! (`SaveInventoryAndGoldToDB`).
+//! Trade persistence: position-keyed inventory reads, backpack
+//! capacity, and the cross-player item-row move the accept path
+//! performs. Like mail, item exchanges are DB-backed until the
+//! runtime Item system lands; a completed trade saves both
+//! inventories immediately.
 
 use mysql::prelude::Queryable;
 
@@ -18,9 +15,8 @@ use crate::row::Fields;
 const BACKPACK_SLOT_START: u32 = 23;
 const BACKPACK_SLOT_END: u32 = 39;
 
-/// The item at one inventory position (`GetItemByPos`
-/// over the stored rows), with the bag-emptiness count
-/// `CanBeTraded` needs. `bag`/`slot` are client
+/// The item at one inventory position, with the bag-emptiness
+/// count the tradeability check needs. `bag`/`slot` are client
 /// positions: wire bag 255 is the backpack/equipment
 /// row set (stored bag 0); any other wire bag is the
 /// equipment-array slot of the containing bag item
@@ -72,9 +68,9 @@ pub fn item_at_pos(
     }))
 }
 
-/// Free backpack slots (the `CanStoreItems` capacity
-/// approximation the DB-backed trade uses; the full
-/// bag/stack placement lands with the item system).
+/// Free backpack slots (the capacity approximation the DB-backed
+/// trade uses; the full bag/stack placement lands with the item
+/// system).
 ///
 /// # Errors
 ///
@@ -92,11 +88,10 @@ pub fn free_backpack_slots(conn: &mut mysql::Conn, owner_low: u32) -> Result<u32
     Ok((BACKPACK_SLOT_END - BACKPACK_SLOT_START).saturating_sub(used))
 }
 
-/// Move one item between two players' inventories
-/// (`MoveItemFromInventory` + `MoveItemToInventory`):
-/// drop the giver's inventory row, rewrite the owner
-/// (and the gift creator for wrapped items), insert
-/// the receiver's row at a concrete backpack slot.
+/// Move one item between two players' inventories: drop the
+/// giver's inventory row, rewrite the owner (and the gift creator
+/// for wrapped items), insert the receiver's row at a concrete
+/// backpack slot.
 ///
 /// # Errors
 ///

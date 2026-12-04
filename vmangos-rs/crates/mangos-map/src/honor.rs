@@ -1,22 +1,15 @@
-//! Honor kill flows (Tier 4 B0-7): `Player::
-//! RewardHonor` (creature arm: civilian DKs,
-//! racial leaders), `Player::RewardHonorOnDeath`
-//! (damage-history split), `HonorMgr::Add`
-//! map half (PVP credit packet + field refresh),
-//! and `MaNGOS::Honor::GetHonorGain` full form.
-//! Rank math and CP rows live in
-//! `mangos-entities::honor`; the weekly
-//! maintenancer in `mangos-db::honor`.
+//! Honor kill flows: civilian and racial-leader creature credit,
+//! damage-history split on player death, the map half that records
+//! the row, sends the PvP credit packet, and refreshes fields,
+//! plus the full honor-gain formula with patch gates.
+//! Rank math and CP rows live in `mangos-entities::honor`; the weekly
+//! maintenance lives in `mangos-db::honor`.
 //!
-//! UNMODELED: honor `LOG_HONOR` file lines (fork
-//! logs account/name/IP per Add; no honor log
-//! sink exists), `IsHonorOrXPTarget`
-//! `UNIT_STATE_NO_KILL_REWARD` arm (state untracked, as in
-//! xp.rs), AV 1.10 kill reputation inside
-//! `RewardGroupAtKill_helper` (BG slice recorded
-//! it), quest-type honor from spell effects
-//! (`SpellEffects.cpp:2914`, spell seam), GM
-//! `.honor` commands.
+//! UNMODELED: honor log file lines (no honor log sink exists);
+//! the no-kill-reward state arm (state untracked, same gap as xp.rs);
+//! AV kill reputation inside the group-kill helper (battleground side
+//! records it); quest-type honor from spell effects (spell seam);
+//! GM honor commands.
 
 use mangos_entities::honor::{
     HONOR_TYPE_DISHONORABLE, HONOR_TYPE_HONORABLE, HONOR_VICTIM_PLAYER, HONOR_VICTIM_UNIT,
@@ -31,20 +24,16 @@ use mangos_protocol::world::WorldPacket;
 use crate::map::{Map, MapEvent};
 use crate::xp::{base_gain_level_factor, gray_level, xp_in_group_rate};
 
-/// `RACIAL_LEADER_HONOR` at client build > 1.6.1
-/// (`HonorMgr.h`).
+/// Racial-leader honor value used for client builds after 1.6.1.
 const RACIAL_LEADER_HONOR: f32 = 488.0;
 /// `CREATURE_TYPE_TOTEM`.
 const CREATURE_TYPE_TOTEM: u32 = 11;
-/// `SPELL_AURA_NO_PVP_CREDIT`
-/// (`SpellAuraDefines.h:297`).
+/// Aura that suppresses PvP credit on the unit carrying it.
 const AURA_NO_PVP_CREDIT: u32 = 159;
 
-/// `MaNGOS::Honor::GetHonorGain` (`Formulas.h:
-/// 198`) full form with patch gates. The
-/// victim rank enters as the fork's sign-extended
-/// `visualRank`-to-`uint32` (negative ranks make
-/// the exponential overflow exactly as in C++).
+/// Full honor-gain formula with patch gates. The victim rank enters
+/// as a sign-extended rank-to-`u32` conversion (negative ranks make
+/// the exponential overflow exactly as in the original arithmetic).
 #[must_use]
 #[allow(clippy::cast_precision_loss, clippy::too_many_arguments)]
 pub fn honor_gain_full(
@@ -92,8 +81,8 @@ pub fn honor_gain_full(
 }
 
 impl Map {
-    /// `sWorld.GetGameDay()`:
-    /// `(gameTime + timeZoneOffset) / DAY`.
+    /// Current game day derived from the map clock plus the
+    /// configured time-zone offset, divided into whole days.
     #[must_use]
     #[allow(
         clippy::cast_possible_truncation,
@@ -104,8 +93,8 @@ impl Map {
         ((self.now_unix as i64 + self.config.time_zone_offset_secs) / 86_400) as u32
     }
 
-    /// Honor system timeline gate (`RewardHonor`
-    /// head): pre-1.4 with accurate timeline off.
+    /// Whether the honor system is active for the configured patch
+    /// and timeline-accuracy setting.
     fn honor_system_on(&self) -> bool {
         !(self.config.wow_patch < 2 && self.config.accurate_pvp_timeline)
     }
@@ -121,8 +110,8 @@ impl Map {
         })
     }
 
-    /// `IsHonorOrXPTarget` (`Player.cpp:19699`)
-    /// minus the untracked `NO_KILL_REWARD` arm.
+    /// Returns whether this victim grants honor or XP to the player,
+    /// minus the untracked no-kill-reward arm.
     pub(crate) fn is_honor_or_xp_target(&self, player: ObjectGuid, victim: ObjectGuid) -> bool {
         let level = self.unit_level(player);
         if self.unit_level(victim) <= gray_level(level) {
@@ -142,7 +131,7 @@ impl Map {
         true
     }
 
-    /// `SendPVPCredit` (`HonorMgr.cpp:990`).
+    /// `send_pvp_credit`.
     fn send_pvp_credit(&mut self, to: ObjectGuid, honor: f32, victim: Option<ObjectGuid>) {
         let mut writer = PacketWriter::new();
         #[allow(clippy::cast_possible_truncation)]
@@ -171,7 +160,7 @@ impl Map {
                         .map_or(0, |e| i32::from(e.player.honor_rank().rank));
                     if rank == 0 {
                         // First rank instead of bare
-                        // "HK:" (fork comment).
+                        // "HK:" ( comment).
                         5
                     } else {
                         rank
@@ -187,10 +176,9 @@ impl Map {
         self.events.push(MapEvent::Packet { to, packet });
     }
 
-    /// `HonorMgr::Add` map half: record the row,
-    /// send the credit packet, refresh fields.
-    /// `source` None is the fork's null source
-    /// (self row, empty credit victim).
+    /// Honor-add map half: record the row, send the credit packet, and
+    /// refresh fields. A `None` source means a self row with an empty
+    /// credit victim.
     pub(crate) fn honor_add_player(
         &mut self,
         player: ObjectGuid,
@@ -225,7 +213,7 @@ impl Map {
         } else {
             cp
         };
-        // Fork `realSource`: null stays null in the
+        // `realSource`: null stays null in the
         // credit packet (self rows included).
         self.send_pvp_credit(player, honor, source);
         if let Some(p) = self.player_mut(player) {
@@ -234,7 +222,7 @@ impl Map {
         true
     }
 
-    /// `HonorMgr::Update` at login/save times.
+    /// `Update` at login/save times.
     pub fn honor_refresh_player(&mut self, player: ObjectGuid) {
         let day = self.game_day();
         let week_begin = self.config.honor_week_begin_day;
@@ -243,8 +231,8 @@ impl Map {
         }
     }
 
-    /// `Player::RewardHonor` creature arm
-    /// (`Player.cpp:21548`): civilian DK /
+    /// `reward_honor_creature` creature arm
+    /// civilian DK /
     /// racial leader honor for one rewarded
     /// player (solo or group member).
     pub(crate) fn reward_honor_creature(&mut self, player: ObjectGuid, victim: ObjectGuid) {
@@ -299,7 +287,7 @@ impl Map {
         dx * dx + dy * dy < self.config.max_group_xp_distance * self.config.max_group_xp_distance
     }
 
-    /// `HonorableKillPoints` (`HonorMgr.cpp:977`).
+    /// `honorable_kill_points`.
     fn honorable_kill_points(&self, killer: ObjectGuid, victim: ObjectGuid) -> f32 {
         let day = self.game_day();
         let (total_kills, killer_level) = match self.players.get(&killer) {
@@ -325,10 +313,8 @@ impl Map {
         )
     }
 
-    /// `Player::RewardHonorOnDeath`
-    /// (`Player.cpp:21583`): split the victim's
-    /// damage history over attacker groups and
-    /// solo attackers.
+    /// Splits the victim's damage history over attacker groups and solo
+    /// attackers for honor on death.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn reward_honor_on_death(&mut self, victim: ObjectGuid) {
         if !self.honor_system_on() || self.unit_has_no_pvp_credit(victim) {

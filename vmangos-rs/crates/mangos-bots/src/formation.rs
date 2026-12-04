@@ -1,6 +1,5 @@
-//! Formation state and slot math (`PlayerBots/BotFormation.{h,cpp}`,
-//! minus the `Group`/`Player`/`Map` reach-ins, which are the
-//! [`FormationHost`] trait plus plain inputs).
+//! Formation state and slot math. Group/map reach-ins arrive through the
+//! [`FormationHost`] trait plus plain inputs.
 
 use std::collections::HashMap;
 
@@ -10,7 +9,7 @@ use mangos_movement::Vec3;
 use crate::Role;
 use crate::breadcrumb::BreadcrumbTrail;
 
-/// `BotFormationDefaults` constants (yards).
+/// Formation defaults (yards).
 pub mod defaults {
     /// Tank trail distance behind leader.
     pub const TANK_TRAIL_DIST: f32 = 2.0;
@@ -75,10 +74,9 @@ pub struct FormationState {
 }
 
 impl FormationState {
-    /// `AssignSlots`: rebuild slot assignments from group
-    /// composition (iteration order preserved; humans skipped).
-    /// The C++ also stamps each bot AI's slot index — look it up
-    /// by GUID in [`FormationState::slots`].
+    /// Rebuilds slot assignments from group composition (iteration order
+    /// preserved; humans skipped). Each bot's slot index is stamped on its
+    /// [`FormationSlot`]; look it up by GUID in [`FormationState::slots`].
     #[allow(clippy::cast_possible_truncation)]
     pub fn assign_slots(&mut self, members: &[MemberInfo]) {
         self.slots.clear();
@@ -93,7 +91,7 @@ impl FormationState {
             let (trail_dist_behind, lateral_offset) = match role {
                 Role::Tank => (defaults::TANK_TRAIL_DIST, 0.0),
                 Role::MeleeDps | Role::Invalid => {
-                    // Invalid is treated as melee DPS, as in C++
+                    // Invalid is treated as melee DPS
                     let lat = if melee_count % 2 == 0 {
                         defaults::MELEE_LATERAL
                     } else {
@@ -123,8 +121,7 @@ impl FormationState {
         }
     }
 
-    /// `CalculateSlotPosition`. `bot: None` skips the hostile
-    /// scan, as the C++ null check does.
+    /// Calculates a slot position. `bot: None` skips the hostile scan.
     #[must_use]
     pub fn calculate_slot_position(
         &self,

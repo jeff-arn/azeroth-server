@@ -1,18 +1,14 @@
-//! `realmd` — the Rust auth/logon server, a behaviour port of
-//! `vmangos/src/realmd` (`Main.cpp`, `AuthSocket.cpp`, `RealmList.cpp`)
-//! at production commit `2bae5f9` (HEAD verified formatting-only for
-//! these files; see `docs/rust-migration-evidence/PHASE1-PROGRESS.md`).
+//! `realmd` — the Rust auth/logon server: logon challenge/proof,
+//! reconnect, realm list, and patch transfer over the auth protocol.
 //!
-//! Threading: one thread per connection with blocking reads, mirroring
-//! the C++ async handler chain's observable wire behaviour; all login-DB
+//! Threading: one thread per connection with blocking reads; all login-DB
 //! work serializes through the single `LoginDb` actor.
 //!
-//! Deliberate Phase 1 deviations (recorded in PHASE1-PROGRESS.md):
-//! PROXY protocol v2, geolock/geoip enforcement and its PIN writes,
-//! `ENABLE_MAILSENDER` mail, `-s run` daemonization (runs foreground),
-//! CPU affinity/priority, and DB-error-to-client mapping (C++ trusts
-//! its DB layer; a driver error here closes the session instead of
-//! fabricating a reply the C++ would not send).
+//! Deliberate deviations: no PROXY protocol v2, no geolock/geoip
+//! enforcement or PIN writes, no `ENABLE_MAILSENDER` mail, no `-s run`
+//! daemonization (runs foreground), no CPU affinity/priority, and no
+//! DB-error-to-client mapping — a driver error closes the session instead
+//! of fabricating a reply.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -61,7 +57,8 @@ const REALM_FLAG_RECOMMENDED: u8 = 0x40;
 const REALM_FLAGS_ALLOWED_MASK: u8 =
     REALM_FLAG_OFFLINE | REALM_FLAG_NEW_PLAYERS | REALM_FLAG_RECOMMENDED | REALM_FLAG_SPECIFYBUILD;
 
-/// `MIGRATIONS_LOGON` (generated from `vmangos/sql/migrations/*_logon.sql`).
+/// Expected logon migration names; boot refuses to start when any is missing
+/// from the `migrations` table.
 const REQUIRED_LOGON_MIGRATIONS: [&str; 6] = [
     "20210830151515",
     "20220826100652",
@@ -72,7 +69,8 @@ const REQUIRED_LOGON_MIGRATIONS: [&str; 6] = [
 ];
 
 const MAX_REALM_ZONES: usize = 38;
-/// `RealmCategoryIdsByRealmZoneByMajorVersion` (`RealmList.cpp:70-75`).
+/// Realm category by client major version and zone (row 0 is the fallback
+/// for unknown versions).
 #[rustfmt::skip]
 const REALM_CATEGORY_IDS: [[u8; MAX_REALM_ZONES]; 4] = [
     [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -81,7 +79,7 @@ const REALM_CATEGORY_IDS: [[u8; MAX_REALM_ZONES]; 4] = [
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37],
 ];
 
-/// `GetLocaleByName` table (`Common.cpp:28-40`); unknown names map to 0.
+/// Client locale name to locale id; unknown names map to 0.
 fn locale_by_name(name: &str) -> u32 {
     match name {
         "koKR" => 1,
@@ -109,7 +107,7 @@ struct RealmBuildInfo {
     integrity_hash: [u8; 20],
 }
 
-/// One realm as held by `RealmList` (keyed by name in the map).
+/// One realm in the in-memory realm map (keyed by name).
 #[derive(Clone)]
 struct Realm {
     id: u32,
@@ -127,8 +125,8 @@ struct Realm {
 }
 
 impl Realm {
-    /// `Realm::GetAddressForClient` (`RealmList.cpp:285`): the local
-    /// endpoint when the client shares the realm's local subnet.
+    /// Realm endpoint for a client: the local endpoint when the client
+    /// shares the realm's local subnet.
     fn address_for_client(&self, client: IpAddr) -> String {
         let local = match client {
             IpAddr::V4(v4) => is_in_same_subnet(v4, self.local_ip, self.local_cidr),
@@ -143,7 +141,8 @@ impl Realm {
     }
 }
 
-/// Mask from CIDR prefix length (C++ `IsInSameSubnet` over IPv4 words).
+/// Whether a client address shares a realm's local subnet (mask from the
+/// CIDR prefix length, over IPv4 words).
 fn is_in_same_subnet(client: Ipv4Addr, local: Ipv4Addr, cidr: u8) -> bool {
     if cidr == 0 {
         return true;
@@ -155,9 +154,9 @@ fn is_in_same_subnet(client: Ipv4Addr, local: Ipv4Addr, cidr: u8) -> bool {
     (u32::from(client) & mask) == (u32::from(local) & mask)
 }
 
-/// `FindBuildInfo(uint16)` (`RealmList.cpp:55-68`): the first row is the
-/// low bound of an always-accepted range. Empty list is guarded at
-/// startup (C++ indexes `[0]` unconditionally).
+/// Build lookup: the first row is the low bound of an always-accepted
+/// range. The empty list is guarded at startup (indexing `[0]`
+/// unconditionally would panic).
 fn find_build_info(builds: &[RealmBuildInfo], build: u16) -> Option<&RealmBuildInfo> {
     let first = builds.first()?;
     if build >= first.build {
@@ -166,7 +165,7 @@ fn find_build_info(builds: &[RealmBuildInfo], build: u16) -> Option<&RealmBuildI
     builds.iter().skip(1).find(|b| b.build == build)
 }
 
-/// `FindBuildInfo(uint16, os, platform)` (`RealmList.cpp:42-53`).
+/// Build lookup filtered by exact build, OS, and platform.
 fn find_build_info_full<'a>(
     builds: &'a [RealmBuildInfo],
     build: u16,
@@ -179,7 +178,8 @@ fn find_build_info_full<'a>(
         .collect()
 }
 
-/// `GetRealmCategoryIdByBuildAndZone` (`RealmList.cpp:77-88`).
+/// Category id for a client build and zone; out-of-range zones fall back
+/// to the development zone.
 fn realm_category_id(builds: &[RealmBuildInfo], build: u16, zone: u8) -> u8 {
     let zone_idx = if usize::from(zone) >= MAX_REALM_ZONES {
         0 // REALM_ZONE_DEVELOPMENT
@@ -203,7 +203,7 @@ struct RealmState {
 }
 
 impl RealmState {
-    /// `RealmList::Initialize` + `LoadAllowedClients` + `UpdateRealms(true)`.
+    /// Load allowed clients, then load realms as visible.
     fn initialize(server: &Server, update_interval_secs: u64) -> Option<RealmState> {
         let builds = load_allowed_clients(server)?;
         let mut state = RealmState {
@@ -216,7 +216,7 @@ impl RealmState {
         Some(state)
     }
 
-    /// `RealmList::UpdateIfNeed`: reloads realms (not builds) when due.
+    /// Reload realms (not builds) when the update interval has elapsed.
     fn update_if_need(&mut self, server: &Server) {
         if self.update_interval_secs == 0 || self.next_update > Instant::now() {
             return;
@@ -226,8 +226,8 @@ impl RealmState {
         let _ = self.update_realms(server, false);
     }
 
-    /// `RealmList::UpdateRealms`: parse/validate each row, skipping bad
-    /// ones with the C++ error lines. Returns false on DB failure.
+    /// Parse/validate each row, skipping bad ones with an error log line
+    /// each. Returns false on DB failure.
     fn update_realms(&mut self, server: &Server, init: bool) -> Option<()> {
         server.out(Level::Detail, "Updating realm list...");
         let rows = server.db.realmlist().ok()?;
@@ -244,7 +244,7 @@ impl RealmState {
     }
 }
 
-/// `RealmList::LoadAllowedClients`.
+/// Load the allowed-client build list from the login DB.
 fn load_allowed_clients(server: &Server) -> Option<Vec<RealmBuildInfo>> {
     server.out(Level::Detail, "Loading allowed clients...");
     let rows = server.db.allowed_clients().ok()?;
@@ -252,7 +252,7 @@ fn load_allowed_clients(server: &Server) -> Option<Vec<RealmBuildInfo>> {
     for row in rows {
         let mut integrity_hash = [0u8; 20];
         if !row.integrity_hash.is_empty() {
-            // C++ asserts 40 hex chars; a malformed value leaves zeros here.
+            // A malformed value (not 40 hex chars) leaves zeros here.
             if let Some(bytes) = hex_to_bytes(&row.integrity_hash)
                 && bytes.len() == 20
             {
@@ -298,8 +298,7 @@ fn resolve_ipv4(name: &str) -> Option<Ipv4Addr> {
         })
 }
 
-/// Subnet mask string → CIDR, rejecting masks with holes
-/// (`RealmList.cpp:222-236`).
+/// Subnet mask string → CIDR, rejecting masks with holes.
 fn subnet_mask_cidr(mask: Ipv4Addr) -> Option<u8> {
     let bits = u32::from(mask);
     let inv = !bits;
@@ -309,7 +308,8 @@ fn subnet_mask_cidr(mask: Ipv4Addr) -> Option<u8> {
     Some(bits.count_ones() as u8)
 }
 
-/// One `UpdateRealms` row → `Realm` (the `UpdateRealm` body).
+/// Validate one realmlist row into a `Realm`; returns `None` (skipping the
+/// realm) on bad data.
 fn parse_realm_row(
     server: &Server,
     builds: &[RealmBuildInfo],
@@ -405,7 +405,8 @@ struct PatchEntry {
     md5: [u8; 16],
 }
 
-/// Shared server context (the C++ singletons, bundled).
+/// Shared server context: config, log, login DB, realm snapshot, and patch
+/// cache.
 struct Server {
     config: Config,
     log: Log,
@@ -416,8 +417,8 @@ struct Server {
 }
 
 impl Server {
-    /// `sLog.Out(LOG_BASIC, level, ...)`: file sink plus a stdout mirror
-    /// (the C++ console sink; message text only at default `LogTime=0`).
+    /// Log at `level`: file sink plus a stdout mirror (message text only at
+    /// the default `LogTime=0`).
     fn out(&self, level: Level, message: &str) {
         self.log.out(level, message);
         if level <= self.console_level {
@@ -532,7 +533,8 @@ enum ArgOutcome {
     Exit(ExitCode),
 }
 
-/// `ParseServerStartupArguments` (POSIX flavour).
+/// Parse realmd command-line arguments (`-h/--help`, `-v/--version`,
+/// `-c/--config`, `-s run|stop`).
 fn parse_args() -> ArgOutcome {
     let mut args = std::env::args();
     let exe = args.next().unwrap_or_else(|| "realmd".to_string());
@@ -607,7 +609,8 @@ fn stop_via_pidfile(config: &Config) -> ExitCode {
     }
 }
 
-// Mirrors the C++ main() startup sequence step for step.
+// Realmd startup: arguments, config, log, login DB, migration gate, realm
+// list, patch cache, ban cleanup, then the accept loop.
 #[allow(clippy::too_many_lines)]
 fn main() -> ExitCode {
     let (config_path, stop_daemon) = match parse_args() {
@@ -627,7 +630,7 @@ fn main() -> ExitCode {
         return stop_via_pidfile(&config);
     }
 
-    // sLog initialization (Log.cpp ctor): basic log file + levels.
+    // Log initialization: basic log file + levels.
     let logs_dir = config.string_default("LogsDir", "");
     let log = match Log::open(
         Path::new(&logs_dir),
@@ -809,7 +812,8 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `AuthSocket::Status` (the handler-table gate).
+/// Connection state machine gating which command bytes each session state
+/// accepts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
     Challenge,
@@ -820,7 +824,7 @@ enum Status {
     Invalid,
 }
 
-/// Per-connection state (`AuthSocket` members the flow uses).
+/// Per-connection session state for the auth flow.
 struct Session {
     status: Status,
     build: u16,
@@ -872,7 +876,7 @@ impl Session {
         }
     }
 
-    /// `GetSecurityOn` (`AuthSocket.cpp:92-98`).
+    /// Security level for a realm: per-realm override, else the account default.
     fn security_on(&self, realm_id: u32) -> u8 {
         self.security_on_realm
             .get(&realm_id)
@@ -880,7 +884,8 @@ impl Session {
             .unwrap_or(self.default_security)
     }
 
-    /// `VerifyVersion` (`AuthSocket.cpp:1390-1428`).
+    /// Client build integrity check against the allowed-build rows; skipped
+    /// unless `StrictVersionCheck` is set.
     fn verify_version(
         &self,
         server: &Server,
@@ -978,7 +983,8 @@ impl Conn {
     }
 }
 
-/// `AuthSocket::Start` + `DoRecvIncomingData` dispatch loop.
+/// Per-connection dispatch loop: read one command byte and route to the
+/// handler for the current session state.
 fn handle_connection(server: &Server, stream: TcpStream) {
     let remote = stream
         .peer_addr()
@@ -1058,8 +1064,8 @@ fn is_known_cmd(byte: u8) -> bool {
     )
 }
 
-/// Parse + stash the shared challenge-body fields (both challenge
-/// handlers repeat this dance in C++).
+/// Parse + stash the shared challenge-body fields used by both the logon
+/// and reconnect challenge handlers.
 fn read_challenge_body(conn: &mut Conn) -> Option<LogonChallengeBody> {
     let header_bytes = conn.read_vec(3).ok()?;
     let mut reader = PacketReader::new(&header_bytes);
@@ -1073,8 +1079,8 @@ fn read_challenge_body(conn: &mut Conn) -> Option<LogonChallengeBody> {
     if username_len > MAX_USERNAME_LEN {
         return None;
     }
-    // The C++ reads the body into a fixed struct: bytes past the
-    // struct are unread there (they cannot occur from a real client).
+    // Trailing bytes past the fixed body layout are left unread (they
+    // cannot occur from a real client).
     let body = parse_logon_challenge_body(&body_bytes).ok()?;
 
     conn.session.build = body.build;
@@ -1087,15 +1093,15 @@ fn read_challenge_body(conn: &mut Conn) -> Option<LogonChallengeBody> {
     Some(body)
 }
 
-/// C++: `tag[3] = 0; str = (char*)tag; reverse(str)`.
+/// Reverse the 3-byte tag into a string.
 fn reversed_cstr3(tag: [u8; 4]) -> String {
     let mut bytes: Vec<u8> = tag[..3].iter().copied().take_while(|&b| b != 0).collect();
     bytes.reverse();
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// `_HandleLogonChallenge` / `_HandleReconnectChallenge`
-/// (`AuthSocket.cpp:198-466`, `774-880`).
+/// Logon and reconnect challenge handler: bans, account lookup, SRP setup,
+/// PIN prompt, and security levels.
 #[allow(clippy::too_many_lines)]
 fn handle_logon_challenge(server: &Server, conn: &mut Conn, reconnect: bool) -> Flow {
     conn.session.status = Status::Invalid;
@@ -1184,7 +1190,7 @@ fn handle_logon_challenge(server: &Server, conn: &mut Conn, reconnect: bool) -> 
     conn.session.last_ip.clone_from(&account.last_ip);
     conn.session.geo_unlock_pin = account.geolock_pin;
 
-    // IP lock (the C++ keeps building the packet and gates below).
+    // IP lock: record the rejection but keep gathering state for the checks below.
     let mut ip_reject: Option<u8> = None;
     let mut locked = false;
     if account.locked & LOCK_IP_LOCK != 0 && account.last_ip != remote_ip {
@@ -1207,8 +1213,8 @@ fn handle_logon_challenge(server: &Server, conn: &mut Conn, reconnect: bool) -> 
         return Flow::Continue;
     };
 
-    // Locked without a PIN factor: the C++ writes only the SUSPENDED
-    // reply assembled above and stops.
+    // Locked without a PIN factor: send only the SUSPENDED reply assembled
+    // above and stop.
     if locked && account.locked & (LOCK_FIXED_PIN | LOCK_TOTP) == 0 {
         if let Some(error) = ip_reject {
             let _ = conn.write_all(&build_challenge_failure(error));
@@ -1297,7 +1303,8 @@ fn handle_logon_challenge(server: &Server, conn: &mut Conn, reconnect: bool) -> 
     Flow::Continue
 }
 
-/// `_HandleLogonProof` + `__PostRecv` (`AuthSocket.cpp:469-771`).
+/// Logon proof handler: version gate, SRP proof + PIN check, session stamp,
+/// success reply.
 #[allow(clippy::too_many_lines)]
 fn handle_logon_proof(server: &Server, conn: &mut Conn) -> Flow {
     conn.session.status = Status::Invalid;
@@ -1389,8 +1396,8 @@ fn handle_logon_proof(server: &Server, conn: &mut Conn) -> Flow {
         }
     }
 
-    // Observed C++ semantics: `!srp.Proof(M1) && pinResult` with the
-    // inverted Proof == M1 matches (see mangos-protocol docs).
+    // Login succeeds only when the SRP proof matches and the PIN check
+    // passes (see mangos-protocol docs).
     if !(srp.proof_matches(&proof.m1) && pin_result) {
         return wrong_password(server, conn);
     }
@@ -1413,9 +1420,8 @@ fn handle_logon_proof(server: &Server, conn: &mut Conn) -> Flow {
         return Flow::Continue;
     }
 
-    // Geolock enforcement (geoip lookups + pin writes + mail) is out of
-    // Phase 1 scope; with GeoLocking off (production default read) the
-    // C++ takes exactly this path.
+    // Geolock enforcement (geoip lookups, PIN writes, mail) is not
+    // implemented; with GeoLocking off this path authenticates directly.
     server.out(
         Level::Basic,
         &format!(
@@ -1498,8 +1504,8 @@ fn wrong_password(server: &Server, conn: &mut Conn) -> Flow {
     Flow::Continue
 }
 
-/// `_HandleLogonProof__PostRecv_HandleInvalidVersion`
-/// (`AuthSocket.cpp:511-575`): offer the build's patch MPQ if present.
+/// Invalid-version handler: offer the build's patch MPQ if present, else
+/// reject.
 fn handle_invalid_version(server: &Server, conn: &mut Conn) -> Flow {
     if conn.session.pending_patch.is_some() {
         server.out(
@@ -1548,7 +1554,7 @@ fn handle_invalid_version(server: &Server, conn: &mut Conn) -> Flow {
     Flow::Continue
 }
 
-/// `_HandleReconnectProof` (`AuthSocket.cpp:883-940`).
+/// Reconnect proof handler: verify against the stored session key.
 fn handle_reconnect_proof(server: &Server, conn: &mut Conn) -> Flow {
     conn.session.status = Status::Invalid;
     let Ok(data) = conn.read_vec(57) else {
@@ -1590,7 +1596,7 @@ fn handle_reconnect_proof(server: &Server, conn: &mut Conn) -> Flow {
         .session
         .verify_version(server, &builds_snapshot, &proof.r1, &proof.r3, true)
     {
-        // C++ builds this packet but never sends it (AuthSocket.cpp:918-922).
+        // Close without replying on version mismatch here.
         return Flow::Close;
     }
     let pkt = build_logon_failure(cmd::AUTH_RECONNECT_PROOF, result::WOW_SUCCESS);
@@ -1601,8 +1607,8 @@ fn handle_reconnect_proof(server: &Server, conn: &mut Conn) -> Flow {
     Flow::Continue
 }
 
-/// `_HandleRealmList` + `LoadRealmlistAndWriteIntoBuffer`
-/// (`AuthSocket.cpp:942-1107`).
+/// Realm list handler: rate-limit, refresh, and serialize the realm rows
+/// for the client build.
 fn handle_realm_list(server: &Server, conn: &mut Conn) -> Flow {
     let mut skip = [0u8; 4];
     if conn.read_exact(&mut skip).is_err() {
@@ -1665,7 +1671,7 @@ fn realm_num_chars(server: &Server, conn: &Conn, realm_id: u32) -> u8 {
         .unwrap_or(0)
 }
 
-/// Pre-2.0.3 realm row (`AuthSocket.cpp:997-1043`).
+/// Pre-2.0.3 realm row layout (client build below 6299).
 fn write_realm_row_v1(
     server: &Server,
     conn: &Conn,
@@ -1707,7 +1713,7 @@ fn write_realm_row_v1(
         .write_u8(0);
 }
 
-/// 2.0.3+ realm row (`AuthSocket.cpp:1052-1103`).
+/// 2.0.3+ realm row layout (client build 6299 and up).
 fn write_realm_row_v2(
     server: &Server,
     conn: &Conn,
@@ -1749,7 +1755,7 @@ fn write_realm_row_v2(
     }
 }
 
-/// `_HandleXferAccept` + `RepeatInternalXferLoop`.
+/// Patch download start: stream the pending patch file from offset 0.
 fn handle_xfer_accept(server: &Server, conn: &mut Conn) -> Flow {
     let Some(path) = conn.session.pending_patch.clone() else {
         server.out(
@@ -1764,7 +1770,7 @@ fn handle_xfer_accept(server: &Server, conn: &mut Conn) -> Flow {
     stream_patch(conn, &path, 0)
 }
 
-/// `_HandleXferResume`.
+/// Patch download resume from a client-supplied offset.
 fn handle_xfer_resume(server: &Server, conn: &mut Conn) -> Flow {
     let Some(path) = conn.session.pending_patch.clone() else {
         server.out(
@@ -1817,13 +1823,12 @@ fn stream_patch(conn: &mut Conn, path: &Path, offset: u64) -> Flow {
             return Flow::Close;
         }
     }
-    // C++ ends the loop here without re-arming a read.
+    // The transfer ends here without re-arming a read.
     Flow::Close
 }
 
-/// `VerifyPinData` (`AuthSocket.cpp:1162-1232`):
-/// `H(client_salt | BN(H(server_salt | ascii(grid-remapped pin))))`
-/// compared as `BigNumber`s.
+/// PIN verification: `H(client_salt | BN(H(server_salt |
+/// ascii(grid-remapped pin))))` compared as big integers.
 fn verify_pin_data(conn: &Conn, pin: u32, pin_data: ([u8; 16], [u8; 20])) -> bool {
     let (client_salt, client_hash) = pin_data;
     let mut grid: Vec<u8> = (0..10).collect();
@@ -1867,10 +1872,9 @@ fn verify_pin_data(conn: &Conn, pin: u32, pin_data: ([u8; 16], [u8; 20])) -> boo
     bn_from_binary(&second_digest) == bn_from_binary(&client_hash)
 }
 
-/// `GenerateTotpPin` (`AuthSocket.cpp:1234-1261`) incl. its quirks:
-/// big-endian step via `EndianConvertReverse`, dynamic truncation, a
-/// native-endian byte swap of the truncated word, and `% 1_000_000`.
-/// Returns `None` where the C++ returns `uint32(-1)`.
+/// TOTP PIN generation, including the byte-order quirks below:
+/// big-endian step, dynamic truncation, a byte swap of the truncated
+/// word, and `% 1_000_000`. Returns `None` when no PIN can be produced.
 fn generate_totp_pin(secret: &str, interval: i32) -> Option<u32> {
     let key = base32_decode(secret)?;
     let now = SystemTime::now()
@@ -1884,7 +1888,7 @@ fn generate_totp_pin(secret: &str, interval: i32) -> Option<u32> {
         | (u32::from(digest[offset + 1]) << 16)
         | (u32::from(digest[offset + 2]) << 8)
         | u32::from(digest[offset + 3]);
-    // C++ then applies EndianConvert (host LE → swap) before masking.
+    // The truncated word is byte-swapped before masking.
     let pin = (pin_be.swap_bytes() & 0x7FFF_FFFF) % 1_000_000;
     Some(pin)
 }
@@ -1907,8 +1911,8 @@ fn hmac_sha1(key: &[u8], message: &[u8]) -> [u8; 20] {
     outer.finalize().into()
 }
 
-/// RFC 4648 base32 (the subset `Crypto::Encoding::Base32::Decode`
-/// accepts): uppercase alphabet, optional `=` padding, ≤ 64 bytes out.
+/// RFC 4648 base32 subset: uppercase alphabet, optional `=` padding, ≤ 64
+/// bytes out.
 fn base32_decode(input: &str) -> Option<Vec<u8>> {
     let mut bits: u32 = 0;
     let mut bit_count: u32 = 0;

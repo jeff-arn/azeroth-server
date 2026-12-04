@@ -1,26 +1,18 @@
-//! GM tickets (`TicketMgr` / `GmTicket`,
-//! `GMTicketMgr.{h,cpp}`, and the player opcodes in
-//! `Handlers/GMTicketHandler.cpp`).
+//! GM tickets over the player ticket opcodes.
 //!
-//! The world actor owns a [`TicketService`] seeded
-//! from [`mangos_db::ticket::LoadedTickets`]; every
-//! mutation emits a [`TicketWrite`] the actor applies
-//! through its `TicketStore`, exactly like petitions.
-//! Packet layouts mirror the fork byte-for-byte; the
-//! two fork `Handle_NULL` opcodes
-//! (`CMSG_GMTICKETSYSTEM_TOGGLE`,
-//! `CMSG_GM_UPDATE_TICKET_STATUS`) stay unrouted, and
-//! the `.ticket` GM chat/console commands trail with
-//! the rest of `commands.rs` (only `help`/`commands`
-//! have handlers).
+//! The world actor owns a [`TicketService`] seeded from
+//! [`mangos_db::ticket::LoadedTickets`]; every mutation emits a
+//! [`TicketWrite`] the actor applies through its `TicketStore`, exactly
+//! like petitions. Packet layouts mirror the wire byte-for-byte; the two
+//! null-handler opcodes (system-toggle, update-ticket-status) stay
+//! unrouted, and the `.ticket` GM chat/console commands trail with the
+//! rest of `commands.rs` (only `help`/`commands` have handlers).
 //!
-//! Faithful quirks kept: `CMSG_GMTICKET_CREATE` with
-//! an already-open ticket replies `CREATE_ERROR` (the
-//! `ALREADY_EXIST` response exists in the fork but is
-//! never sent); the create/update handlers send no
-//! packet at all on the early returns (disabled queue,
-//! under-min-level, bad ticket type); `WritePacket`
-//! clamps the escalation byte to "in escalation queue"
+//! Faithful quirks kept: create with an already-open ticket replies
+//! `CREATE_ERROR` (the `ALREADY_EXIST` response exists but is never
+//! sent); the create/update handlers send no packet at all on the early
+//! returns (disabled queue, under-min-level, bad ticket type);
+//! the ticket body clamps the escalation byte to "in escalation queue"
 //! at most.
 
 use std::collections::BTreeMap;
@@ -29,23 +21,21 @@ use mangos_db::ticket::StoredTicket;
 use mangos_guid::{HighGuid, ObjectGuid};
 use mangos_protocol::buffer::{PacketReader, PacketWriter};
 
-/// `GMTICKET_QUEUE_STATUS_*` (`GMTicketMgr.h:34-38`).
+/// Queue-status codes.
 pub mod queue_status {
     pub const DISABLED: u32 = 0;
     pub const ENABLED: u32 = 1;
 }
 
-/// `GMTicketStatus` (`GMTicketMgr.h:40-44`).
+/// Ticket-status codes.
 pub mod ticket_status {
     pub const HASTEXT: u32 = 0x06;
     pub const DEFAULT: u32 = 0x0A;
 }
 
-/// `GMTicketResponse` (`GMTicketMgr.h:46-53`). Note
-/// `ALREADY_EXIST` is defined by the fork but never
-/// sent (create-with-open-ticket replies
-/// `CREATE_ERROR`); it is mirrored here so the
-/// mapping stays complete.
+/// Ticket-response codes. Note `ALREADY_EXIST` is defined but
+/// never sent (create-with-open-ticket replies `CREATE_ERROR`);
+/// it stays here so the mapping stays complete.
 pub mod response {
     pub const ALREADY_EXIST: u32 = 1;
     pub const CREATE_SUCCESS: u32 = 2;
@@ -55,8 +45,7 @@ pub mod response {
     pub const TICKET_DELETED: u32 = 9;
 }
 
-/// `GMTicketEscalationStatus`
-/// (`GMTicketMgr.h:61-67`).
+/// Ticket-escalation codes.
 pub mod escalation {
     pub const UNASSIGNED: u8 = 0;
     pub const ASSIGNED: u8 = 1;
@@ -64,16 +53,13 @@ pub mod escalation {
     pub const ESCALATED_ASSIGNED: u8 = 3;
 }
 
-/// `GMTicketOpenedByGMStatus`
-/// (`GMTicketMgr.h:69-74`).
+/// Opened-by-GM codes.
 pub mod opened_by_gm {
     pub const NOT_OPENED: u8 = 0;
     pub const OPENED: u8 = 1;
 }
 
-/// `TicketType` (`SharedDefines.h:1800-1812`,
-/// `GMTicketCategory.dbc`); 0 is unset, 1-10 are the
-/// client categories.
+/// Ticket types; 0 is unset, 1-10 are the client categories.
 pub mod ticket_type {
     pub const STUCK: u8 = 1;
     pub const BEHAVIOR_HARASSMENT: u8 = 2;
@@ -85,13 +71,11 @@ pub mod ticket_type {
     pub const TECHNICAL: u8 = 8;
     pub const ACCOUNT_BILLING: u8 = 9;
     pub const CHARACTER: u8 = 10;
-    /// `GMTICKET_MAX`: the create handler rejects
-    /// types `>= MAX`.
+    /// Max ticket type: the create handler rejects types `>= MAX`.
     pub const MAX: u8 = 11;
 }
 
-/// `GmTicket::GetTicketCategoryName`
-/// (`GMTicketMgr.cpp:198-225`).
+/// Ticket-category display name.
 #[must_use]
 pub fn ticket_type_name(ticket_type: u8) -> &'static str {
     match ticket_type {
@@ -109,7 +93,7 @@ pub fn ticket_type_name(ticket_type: u8) -> &'static str {
     }
 }
 
-/// `Language.h` ids used by the ticket handlers.
+/// Language ids used by the ticket handlers.
 pub mod lang {
     pub const TICKET_PLAYER_ABANDON: i32 = 2002;
     pub const GMTICKET_READONLY: i32 = 2047;
@@ -118,13 +102,11 @@ pub mod lang {
     pub const COMMAND_TICKET_UPDATED: i32 = 2053;
 }
 
-/// `closed_by` sentinel for console-closed tickets
-/// (`ObjectGuid(uint64(-1))`, `TicketCommands.cpp`).
+/// `closed_by` sentinel for console-closed tickets.
 pub const CLOSED_BY_CONSOLE: i32 = -1;
 
-/// One live ticket (`GmTicket`). Counters stay in
-/// fork units (player-guid counters, unix seconds);
-/// `closed_by` is the raw signed slot (0 = open).
+/// One live ticket. Counters stay in player-guid counters and
+/// unix seconds; `closed_by` is the raw signed slot (0 = open).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ticket {
     pub id: u32,
@@ -150,41 +132,38 @@ pub struct Ticket {
 }
 
 impl Ticket {
-    /// `GmTicket::IsClosed`.
+    /// Whether the ticket is closed.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.closed_by != 0
     }
 
-    /// `GmTicket::IsFromPlayer`.
+    /// Whether the ticket belongs to this player.
     #[must_use]
     pub fn is_from_player(&self, player_low: u32) -> bool {
         self.player_guid == player_low
     }
 
-    /// `GmTicket::IsAssigned`.
+    /// Whether a GM is assigned.
     #[must_use]
     pub fn is_assigned(&self) -> bool {
         self.assigned_to != 0
     }
 
-    /// Full player guid (`HIGHGUID_PLAYER`).
+    /// Full player guid.
     #[must_use]
     pub fn player_object_guid(&self) -> ObjectGuid {
         ObjectGuid::new(HighGuid::PLAYER, self.player_guid)
     }
 
-    /// `GmTicket::SetMessage`: replace the text and
-    /// bump the modified stamp (`time(nullptr)`).
+    /// Replace the text and bump the modified stamp.
     pub fn set_message(&mut self, message: String, now_secs: u64) {
         self.message = message;
         self.last_modified_time = now_secs;
     }
 
-    /// New player ticket (`GmTicket(Player*)` +
-    /// `HandleGMTicketCreateOpcode` field fills). The
-    /// argument count mirrors the fork's three-step
-    /// fill (ctor + position + message/type), so it
+    /// New player ticket (field fills). The argument count covers the
+    /// three-step fill (constructor + position + message/type), so it
     /// stays one call rather than a builder.
     #[must_use]
     #[allow(clippy::too_many_arguments)]
@@ -224,8 +203,8 @@ impl Ticket {
         }
     }
 
-    /// `GmTicket::WritePacket` message: the text plus
-    /// the completed footer when a GM completed it.
+    /// Display message: the text plus the completed footer when
+    /// a GM completed it.
     #[must_use]
     pub fn display_message(&self) -> String {
         if self.completed {
@@ -247,7 +226,7 @@ impl Ticket {
 }
 
 impl From<&StoredTicket> for Ticket {
-    /// `GmTicket::LoadFromDB` field mapping.
+    /// Load-from-DB field mapping.
     fn from(stored: &StoredTicket) -> Self {
         Self {
             id: stored.ticket_id,
@@ -275,7 +254,7 @@ impl From<&StoredTicket> for Ticket {
 }
 
 impl From<&Ticket> for StoredTicket {
-    /// `GmTicket::SaveToDB` field mapping.
+    /// Save-to-DB field mapping.
     fn from(ticket: &Ticket) -> Self {
         Self {
             ticket_id: ticket.id,
@@ -305,9 +284,9 @@ impl From<&Ticket> for StoredTicket {
 /// Persistence intents emitted by the ticket handlers.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TicketWrite {
-    /// `GmTicket::SaveToDB` (create, update, close).
+    /// Save (create, update, close).
     Save(StoredTicket),
-    /// `GmTicket::DeleteFromDB` (GM `.ticket delete`).
+    /// Delete (GM `.ticket delete`).
     Delete(u32),
     /// `gm_surveys` head row.
     InsertSurvey {
@@ -325,8 +304,7 @@ pub enum TicketWrite {
     },
 }
 
-/// The live ticket map (`TicketMgr::_ticketList`
-/// plus the id/change/status scalars).
+/// The live ticket map plus the id/change/status scalars.
 #[derive(Clone, Debug, Default)]
 pub struct TicketService {
     by_id: BTreeMap<u32, Ticket>,
@@ -338,9 +316,8 @@ pub struct TicketService {
 }
 
 impl TicketService {
-    /// Build from the boot load (`LoadTickets` +
-    /// `LoadSurveys` output). `last_change_secs` is the
-    /// boot instant (`TicketMgr` ctor `time(nullptr)`).
+    /// Build from the boot load. `last_change_secs` is the boot
+    /// instant.
     #[must_use]
     pub fn from_loaded(
         loaded: &mangos_db::ticket::LoadedTickets,
@@ -370,14 +347,13 @@ impl TicketService {
         self.enabled = enabled;
     }
 
-    /// `GetTicket`.
+    /// Lookup by id.
     #[must_use]
     pub fn by_id(&self, ticket_id: u32) -> Option<&Ticket> {
         self.by_id.get(&ticket_id)
     }
 
-    /// `GetTicketByPlayer`: the player's open ticket
-    /// (closed tickets don't count).
+    /// The player's open ticket (closed tickets don't count).
     #[must_use]
     pub fn by_player(&self, player_low: u32) -> Option<&Ticket> {
         self.by_id
@@ -385,8 +361,8 @@ impl TicketService {
             .find(|ticket| ticket.is_from_player(player_low) && !ticket.is_closed())
     }
 
-    /// `GetOldestOpenTicket`: lowest id that is
-    /// neither closed nor completed.
+    /// Oldest open ticket: lowest id that is neither closed nor
+    /// completed.
     #[must_use]
     pub fn oldest_open(&self) -> Option<&Ticket> {
         self.by_id
@@ -394,8 +370,7 @@ impl TicketService {
             .find(|ticket| !ticket.is_closed() && !ticket.completed)
     }
 
-    /// `GetNextTicket` / `GetPreviousTicket`: nearest
-    /// open, uncompleted id above/below `counter`.
+    /// Nearest open, uncompleted id above/below `counter`.
     #[must_use]
     pub fn next_ticket(&self, counter: u32) -> Option<&Ticket> {
         self.by_id
@@ -413,9 +388,8 @@ impl TicketService {
             .find(|ticket| !ticket.is_closed() && !ticket.completed)
     }
 
-    /// Open, uncompleted tickets in id order (the
-    /// `ShowList` row set; rendering trails with the
-    /// `.ticket` commands).
+    /// Open, uncompleted tickets in id order (the list row set;
+    /// rendering trails with the `.ticket` commands).
     #[must_use]
     pub fn open_list(&self) -> Vec<&Ticket> {
         self.by_id
@@ -424,7 +398,7 @@ impl TicketService {
             .collect()
     }
 
-    /// Closed tickets in id order (`ShowClosedList`).
+    /// Closed tickets in id order.
     #[must_use]
     pub fn closed_list(&self) -> Vec<&Ticket> {
         self.by_id
@@ -433,8 +407,7 @@ impl TicketService {
             .collect()
     }
 
-    /// Open tickets waiting in the escalation queue
-    /// (`ShowEscalatedList`).
+    /// Open tickets waiting in the escalation queue.
     #[must_use]
     pub fn escalated_list(&self) -> Vec<&Ticket> {
         self.by_id
@@ -445,30 +418,30 @@ impl TicketService {
             .collect()
     }
 
-    /// `GetOpenTicketCount`.
+    /// Open ticket count.
     #[must_use]
     pub fn open_count(&self) -> u32 {
         self.open_count
     }
 
-    /// `GetLastChange`.
+    /// Last change instant.
     #[must_use]
     pub fn last_change_secs(&self) -> u64 {
         self.last_change_secs
     }
 
-    /// `UpdateLastChange`.
+    /// Record a change instant.
     pub fn update_last_change(&mut self, now_secs: u64) {
         self.last_change_secs = now_secs;
     }
 
-    /// `GenerateTicketId` peek for the reply path.
+    /// Next-id peek for the reply path.
     #[must_use]
     pub fn peek_next_id(&self) -> u32 {
         self.next_id
     }
 
-    /// `AddTicket`: register and persist.
+    /// Register and persist.
     pub fn add(&mut self, ticket: Ticket) -> TicketWrite {
         if !ticket.is_closed() {
             self.open_count += 1;
@@ -479,12 +452,10 @@ impl TicketService {
         TicketWrite::Save(stored)
     }
 
-    /// `CloseTicket`: stamp closed-by, persist, drop
-    /// the open count when the ticket was open.
-    /// Closing an already-closed ticket re-saves it
-    /// without touching the count (fork: `if (source)`
-    /// decrements unconditionally, but `CloseTicket`
-    /// is only ever called on open tickets there).
+    /// Close: stamp closed-by, persist, drop the open count when
+    /// the ticket was open. Closing an already-closed ticket
+    /// re-saves it without touching the count (close is only ever
+    /// called on open tickets).
     pub fn close(&mut self, ticket_id: u32, closed_by: i32) -> Option<TicketWrite> {
         let ticket = self.by_id.get_mut(&ticket_id)?;
         let was_open = !ticket.is_closed();
@@ -495,14 +466,11 @@ impl TicketService {
         Some(TicketWrite::Save(StoredTicket::from(&*ticket)))
     }
 
-    /// `RemoveTicket` (GM delete): drop the row and
-    /// the entry. The fork's count goes stale here
-    /// (it never decrements on remove); this port
-    /// recomputes from the open state instead, which
-    /// matches the observable count whenever removed
-    /// tickets are closed ones (the only GM-reachable
-    /// case: `.ticket delete` refuses open tickets...
-    /// see the leave-out notes).
+    /// Remove (GM delete): drop the row and the entry. The count
+    /// recomputes from the open state instead, which matches the
+    /// observable count whenever removed tickets are closed ones
+    /// (the only GM-reachable case: `.ticket delete` refuses open
+    /// tickets).
     pub fn remove(&mut self, ticket_id: u32) -> Option<TicketWrite> {
         let ticket = self.by_id.remove(&ticket_id)?;
         if !ticket.is_closed() {
@@ -518,7 +486,7 @@ impl TicketService {
         self.by_id.get_mut(&ticket_id)
     }
 
-    /// `GetNextSurveyID`.
+    /// Next survey id.
     pub fn next_survey_id(&mut self) -> u32 {
         let id = self.next_survey_id;
         self.next_survey_id = self.next_survey_id.saturating_add(1).max(1);
@@ -529,8 +497,8 @@ impl TicketService {
     }
 }
 
-/// Age in days (`GetAge`: seconds since the stamp
-/// over `DAY`), saturating at clock skew.
+/// Age in days (seconds since the stamp over a day),
+/// saturating at clock skew.
 #[must_use]
 pub fn age_days(now_secs: u64, then_secs: u64) -> f32 {
     const DAY_SECS: u64 = 24 * 60 * 60;
@@ -539,8 +507,8 @@ pub fn age_days(now_secs: u64, then_secs: u64) -> f32 {
     days
 }
 
-/// `GmTicket::WritePacket` body for one ticket plus
-/// the no-ticket `DEFAULT` status word.
+/// Ticket body for one ticket plus the no-ticket `DEFAULT`
+/// status word.
 #[must_use]
 pub fn build_getticket_reply(
     ticket: Option<&Ticket>,
@@ -568,8 +536,7 @@ pub fn build_getticket_reply(
     writer.into_vec()
 }
 
-/// `SMSG_GMTICKET_CREATE` / `SMSG_GMTICKET_UPDATETEXT`
-/// single-word replies.
+/// Single-word create/update-text replies.
 #[must_use]
 pub fn build_create_reply(response: u32) -> Vec<u8> {
     let mut writer = PacketWriter::new();
@@ -577,15 +544,13 @@ pub fn build_create_reply(response: u32) -> Vec<u8> {
     writer.into_vec()
 }
 
-/// `SMSG_GMTICKET_DELETETICKET` always carries
-/// `TICKET_DELETED`.
+/// Delete-ticket reply: always carries `TICKET_DELETED`.
 #[must_use]
 pub fn build_deleteticket_reply() -> Vec<u8> {
     build_create_reply(response::TICKET_DELETED)
 }
 
-/// `SMSG_GMTICKET_SYSTEMSTATUS`: `ENABLED` when the
-/// queue is on, else `DISABLED`.
+/// System-status reply: `ENABLED` when the queue is on, else `DISABLED`.
 #[must_use]
 pub fn build_systemstatus_reply(enabled: bool) -> Vec<u8> {
     build_create_reply(if enabled {
@@ -595,8 +560,7 @@ pub fn build_systemstatus_reply(enabled: bool) -> Vec<u8> {
     })
 }
 
-/// `CMSG_GMTICKET_CREATE` fields (`>> ticketType >>
-/// map >> x >> y >> z >> text >> reserved`).
+/// Create-ticket fields (ticketType, map, x, y, z, text, reserved).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CreateRequest {
     pub ticket_type: u8,
@@ -607,14 +571,8 @@ pub struct CreateRequest {
     pub text: String,
 }
 
-/// Parse a create body; `None` on truncation (the
-/// handlers then drop the packet, like the fork's
-/// `>>` short reads that leave the handler with
-/// garbage it never checks... see notes: the fork
-/// does not validate lengths at all, so a short
-/// packet reads defaults; dropping is the safe-side
-/// equivalent and matches the actor's other
-/// handlers).
+/// Parses a create body; `None` on truncation (the handlers then drop
+/// the packet; short reads never produce defaults).
 #[must_use]
 pub fn parse_create_request(body: &[u8]) -> Option<CreateRequest> {
     let mut reader = PacketReader::new(body);
@@ -635,8 +593,7 @@ pub fn parse_create_request(body: &[u8]) -> Option<CreateRequest> {
     })
 }
 
-/// `CMSG_GMTICKET_UPDATETEXT` fields (`>> type >>
-/// ticketText`).
+/// Update-text fields (type, text).
 #[must_use]
 pub fn parse_updatetext_request(body: &[u8]) -> Option<(u8, String)> {
     let mut reader = PacketReader::new(body);
@@ -645,11 +602,9 @@ pub fn parse_updatetext_request(body: &[u8]) -> Option<(u8, String)> {
     Some((ticket_type, text))
 }
 
-/// `CMSG_GMSURVEY_SUBMIT` fields: main survey, up to
-/// ten (sub, rank, comment) triples stopping at a
-/// zero sub id, then the trailing comment. Duplicate
-/// sub ids keep the first row only (the fork's
-/// `surveyIds` set).
+/// Survey-submit fields: main survey, up to ten (sub, rank, comment)
+/// triples stopping at a zero sub id, then the trailing comment.
+/// Duplicate sub ids keep the first row only.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SurveySubmit {
     pub main_survey: u32,
@@ -681,11 +636,9 @@ pub fn parse_survey_submit(body: &[u8]) -> Option<SurveySubmit> {
     })
 }
 
-/// Minimal `%s`/`%d`/`%u` in-order substitution over
-/// a `mangos_string` template (the fork's
-/// `PGetParseString`/`PSendSysMessage` verb set for
-/// the ticket broadcasts). Unknown verbs pass
-/// through untouched.
+/// Minimal `%s`/`%d`/`%u` in-order substitution over a
+/// `mangos_string` template (the verb set for the ticket
+/// broadcasts). Unknown verbs pass through untouched.
 #[must_use]
 pub fn format_lang(template: &str, args: &[&str]) -> String {
     let mut out = String::with_capacity(template.len());

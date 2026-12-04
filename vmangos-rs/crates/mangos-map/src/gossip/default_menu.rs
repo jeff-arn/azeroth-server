@@ -14,10 +14,10 @@
 use super::*;
 
 impl Map {
-    /// `HandleGossipHelloOpcode` non-script arm
-    /// (`NPCHandler.cpp:378-382`): prepare the
-    /// creature's default gossip menu. `None` when the
-    /// fork returns silently (cannot interact).
+    /// Creature default-menu hello (non-script
+    /// gossip-hello arm): prepare the creature's
+    /// default gossip menu. `None` when interaction
+    /// is not allowed.
     /// UNMODELED: `PauseOutOfCombatMovement`, the
     /// spirit-guide area query, and GO gossip hello
     /// (GOs reach the quest list through `Use`).
@@ -33,8 +33,8 @@ impl Map {
         Some(self.gossip_prepare_menu(player, npc, menu_id))
     }
 
-    /// `Player::PrepareGossipMenu` (creature source)
-    /// plus the `SendPreparedGossip` text pick; the
+    /// Default-menu preparation (creature source)
+    /// plus the prepared-gossip text pick; the
     /// quest menu itself is assembled actor-side from
     /// `can_see_quests`.
     fn gossip_prepare_menu(
@@ -108,8 +108,8 @@ impl Map {
                     }
                 }
                 GOSSIP_OPTION_UNLEARNTALENTS => {
-                    // `CanTrainAndResetTalentsOf`
-                    // (`Creature.cpp:1433`).
+                    // Talent-reset eligibility: level 10+
+                    // class-trainer match.
                     if !(player_level >= 10
                         && info.trainer_type == TRAINER_TYPE_CLASS_GOSSIP
                         && u32::from(player_class) == info.trainer_class)
@@ -178,9 +178,9 @@ impl Map {
                 });
             }
         }
-        // `SendPreparedGossip` text pick: npc_gossip
+        // Prepared-gossip text pick: npc_gossip
         // text first, overwritten by the menu text when
-        // a menu is set (fork order).
+        // a menu is set.
         let mut text_id = self.gossip_text_id(npc);
         if menu_id != 0 {
             text_id = self.gossip_menu_text_id(menu_id, player, npc);
@@ -194,8 +194,7 @@ impl Map {
         }
     }
 
-    /// `Player::OnGossipSelect` creature arm
-    /// (`Player.cpp:12108`) for default-menu items.
+    /// Default-menu item select (creature arm).
     /// UNMODELED: `SendPointOfInterest` (no
     /// `points_of_interest` load) and the
     /// `action_script_id` `sGossipScripts` start.
@@ -254,12 +253,12 @@ impl Map {
                 DefaultGossipSelect::Close
             }
             GOSSIP_OPTION_UNLEARNPETSKILLS => {
-                // `SendPetSkillWipeConfirm`: close, then
+                // Pet-skill-wipe confirm: close, then
                 // the confirm packet is emitted map-side
                 // by the pet unlearn confirm helper when
-                // present; the close itself is fork-exact.
-                // UNMODELED: `SMSG_PET_UNLEARN_CONFIRM`
-                // send (pet reset-cost packet not ported).
+                // present.
+                // UNMODELED: pet-unlearn-confirm send
+                // (pet reset-cost packet not implemented).
                 DefaultGossipSelect::Close
             }
             GOSSIP_OPTION_TAXIVENDOR => {

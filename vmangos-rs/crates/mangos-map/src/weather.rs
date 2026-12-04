@@ -1,6 +1,6 @@
-//! Per-zone weather lifecycle (`Weather::Update`,
-//! `Weather::ReGenerate`, and `SendWeatherUpdateToPlayer`)
-//! driven from [`Map::tick`](crate::map::Map::tick).
+//! Per-zone weather lifecycle: regeneration on the zone timer and
+//! update delivery on zone change, driven from
+//! [`tick`](crate::map::Map::tick).
 
 use mangos_entities::creature::SpawnRng;
 use mangos_guid::timer::ShortIntervalTimer;
@@ -11,7 +11,7 @@ use mangos_world_data::weather::WeatherZoneChances;
 
 use crate::WorldRng;
 
-/// `WeatherType` (`SharedDefines.h:1194-1200`).
+/// `WeatherType`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum WeatherType {
@@ -43,7 +43,7 @@ impl ZoneWeather {
         }
     }
 
-    /// `Weather::Update`: advances the regeneration timer
+    /// `Update`: advances the regeneration timer
     /// and reports whether the visible weather changed.
     pub fn update(&mut self, diff_ms: u32, now_unix: u64, rng: &mut WorldRng) -> bool {
         self.timer.update(diff_ms);
@@ -54,7 +54,7 @@ impl ZoneWeather {
         self.regenerate(season_for_unix(now_unix), rng)
     }
 
-    /// `Weather::ReGenerate`, transcribed including its
+    /// `ReGenerate`, including its
     /// fall-through behaviour after the "get fair" branch.
     fn regenerate(&mut self, season: usize, rng: &mut WorldRng) -> bool {
         let old_kind = self.kind;
@@ -128,7 +128,7 @@ impl ZoneWeather {
         self.kind != old_kind || self.grade.to_bits() != old_grade.to_bits()
     }
 
-    /// `Weather::GetSound` at the 1.12 build.
+    /// `GetSound` at the 1.12 build.
     #[must_use]
     pub fn sound(&self) -> u32 {
         const NO_SOUND: u32 = 0;
@@ -196,7 +196,7 @@ pub fn season_for_day_of_year(day_of_year: u32) -> usize {
     ((day_of_year + 287) / 91 % 4) as usize
 }
 
-/// Season for a Unix timestamp, in UTC. C++ uses local
+/// Season for a Unix timestamp, in UTC. uses local
 /// time; only the few hours around the Mar 20 boundary can
 /// differ.
 #[must_use]

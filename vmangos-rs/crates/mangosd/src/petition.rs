@@ -1,5 +1,4 @@
-//! Guild charter petitions (`GuildMgr` petition map +
-//! `PetitionsHandler.cpp`): the pure petition state
+//! Guild charter petitions: the pure petition state
 //! machine the world actor drives. All persistence
 //! leaves as [`PetitionWrite`] intents; charter item
 //! rows are created/destroyed through synchronous
@@ -18,16 +17,16 @@ use std::collections::BTreeMap;
 use mangos_db::petition::LoadedPetitions;
 use mangos_guid::{HighGuid, ObjectGuid};
 
-/// `GUILD_CHARTER_COST` (`PetitionsHandler.cpp:39`).
+/// `CHARTER_COST`: guild charter cost.
 pub const CHARTER_COST: u32 = 1000;
-/// `CHARTER_DISPLAY_ID` (`PetitionsHandler.cpp:40`).
+/// `CHARTER_DISPLAY_ID`: charter display id.
 pub const CHARTER_DISPLAY_ID: u32 = 16161;
-/// `MAX_CHARTER_NAME` (`ObjectMgr.h:398`).
+/// `CHARTER_NAME_MAX_CHARS`: max charter name chars.
 pub const CHARTER_NAME_MAX_CHARS: usize = 24;
 /// Client hard limit checked in the sign handler.
 pub const SIGNATURES_HARD_LIMIT: usize = 9;
 
-/// `PetitionSigns` result codes (`Guild.h:146-154`).
+/// Petition sign result codes.
 pub mod sign_result {
     pub const OK: u32 = 0;
     pub const ALREADY_SIGNED: u32 = 1;
@@ -75,7 +74,7 @@ impl Petition {
     }
 
     /// `IsComplete`: signature count equals the
-    /// configured minimum (C++ uses `==`).
+    /// configured minimum.
     #[must_use]
     pub fn is_complete(&self, min_signatures: u32) -> bool {
         self.signatures.len() == min_signatures as usize
@@ -121,7 +120,7 @@ pub enum PetitionWrite {
     },
 }
 
-/// Horde races (`TeamForRace`, `SharedDefines.h`):
+/// Horde races:
 /// Orc, Undead, Tauren, Troll, Blood Elf.
 #[must_use]
 pub fn is_horde_race(race: u8) -> bool {
@@ -274,8 +273,7 @@ impl PetitionService {
     /// `GuildMgr::DeletePetitionSignaturesByPlayer`:
     /// drop the player's in-memory signature from
     /// every petition except `except_id` (0 = none).
-    /// Memory-only, exactly like the C++ destructor
-    /// path; see the module note.
+    /// Memory-only; see the module note.
     pub fn delete_signatures_by_player(&mut self, player_low: u32, except_id: u32) {
         for petition in self.by_id.values_mut() {
             if petition.id == except_id {
@@ -292,12 +290,12 @@ impl PetitionService {
     }
 }
 
-/// `isBasicLatinCharacter` (`Util.h`).
+/// Basic Latin character check (ASCII alphabetic).
 fn is_basic_latin_character(c: char) -> bool {
     c.is_ascii_alphabetic()
 }
 
-/// `isExtendedLatinCharacter` (`Util.h:191-210`).
+/// Extended Latin character check.
 fn is_extended_latin_character(c: char) -> bool {
     if is_basic_latin_character(c) {
         return true;
@@ -311,13 +309,13 @@ fn is_extended_latin_character(c: char) -> bool {
         || code == 0x1E9E
 }
 
-/// `isCyrillicCharacter` (`Util.h:212-219`).
+/// Cyrillic character check.
 fn is_cyrillic_character(c: char) -> bool {
     let code = c as u32;
     (0x0410..=0x044F).contains(&code) || code == 0x0401 || code == 0x0451
 }
 
-/// `isEastAsianCharacter` (`Util.h:221-243`).
+/// East Asian character check.
 fn is_east_asian_character(c: char) -> bool {
     let code = c as u32;
     (0x1100..=0x11F9).contains(&code)

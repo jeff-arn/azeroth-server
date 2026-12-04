@@ -35,14 +35,13 @@ use mangos_entities::unit::{
 /// `STAT_STAMINA` as an aura miscvalue.
 const STAT_STAMINA_I32: i32 = 2;
 
-/// `MAP_HALFSIZE - 0.5` clamp of `NormalizeMapCoord`
-/// (`GridDefines.h:169`); fork `SIZE_OF_GRIDS` is
-/// the f32 literal 533.33333.
+/// Map-coordinate clamp: half size minus 0.5; the grid
+/// size is the f32 literal 533.33333.
 #[allow(clippy::excessive_precision)]
 const MAX_MAP_COORD: f32 = 32.0 * 533.333_33 - 0.5;
 
-/// Druid forms whose apply/remove casts 9033
-/// (`HandleAuraModShapeshift` form switch).
+/// Druid forms whose apply/remove casts 9033 (form
+/// switch in the shapeshift aura handler).
 const DRUID_9033_FORMS: [u8; 7] = [1, 2, 3, 4, 5, 8, 31];
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
@@ -50,8 +49,7 @@ use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id as op;
 use mangos_protocol::update_field_table::offsets;
 use mangos_protocol::world::WorldPacket;
-/// `UNIT_FLAG_*` loss-of-control bits in
-/// `UNIT_FIELD_FLAGS` (fork UnitDefines.h:558-568),
+/// Loss-of-control bits in `UNIT_FIELD_FLAGS`,
 /// holder-derived by `refresh_cc_flags`.
 const UNIT_FLAG_SILENCED: u32 = 0x0000_2000;
 const UNIT_FLAG_PACIFIED: u32 = 0x0002_0000;
@@ -80,14 +78,13 @@ use crate::map::{CooldownEntry, LoadedCooldown, Map, MapEvent};
 /// `UNIT_FLAG_IN_COMBAT`.
 const UNIT_FLAG_IN_COMBAT: u32 = 0x0008_0000;
 /// Berserker Rage, whose first effect amplifies rage
-/// gained from damage taken (`Player::RewardRage`).
+/// gained from damage taken (see `rage_reward_amount`).
 const SPELL_BERSERKER_RAGE: u32 = 18_499;
 /// `CAST_FLAG_UNKNOWN1` (always set on non-triggered
 /// visible casts... kept minimal: set when cast time > 0
 /// like the ranged-weapon-independent clients expect).
 const CAST_FLAG_NONE: u32 = 0x0;
-/// `SPELL_HIT_TYPE_CRIT` for the damage log
-/// (fork `SpellDefines.h`, u32 `HitInfo`).
+/// Crit bit for the damage log (u32 hit info).
 const SPELL_HIT_TYPE_CRIT: u32 = 0x02;
 /// `SPELL_ATTR_EX3_ALWAYS_HIT`.
 const ATTR_EX3_ALWAYS_HIT: u32 = 0x0004_0000;
@@ -107,8 +104,8 @@ const SHAPESHIFT_FLAG_STANCE: u32 = 0x0000_0001;
 /// for the binary-spell rule.
 const EFFECT_INTERRUPT_CAST: u32 = 68;
 const EFFECT_KNOCK_BACK: u32 = 98;
-/// Aura ids not yet in `defines::aura`, verified
-/// against `SpellAuraDefines.h` (binary-spell rule).
+/// Aura ids not yet in `defines::aura`, used by the
+/// binary-spell rule below.
 const MOD_FEAR: u32 = 7;
 const MOD_PACIFY: u32 = 25;
 const MOD_SILENCE: u32 = 27;
@@ -123,7 +120,7 @@ pub enum CastTarget {
     SelfCast,
     Unit(ObjectGuid),
     /// Ground destination (`TARGET_FLAG_DEST_LOCATION`;
-    /// mask 0 fills it from the caster in the fork).
+    /// mask 0 fills it from the caster).
     Dest(Position),
     /// Corpse object target (`TARGET_FLAG_CORPSE_ALLY` /
     /// `CORPSE_ENEMY`): resurrect spells resolve it to
@@ -131,10 +128,9 @@ pub enum CastTarget {
     Corpse(ObjectGuid),
 }
 
-/// The cast item of an item-use cast (`m_CastItem`):
-/// identity needed for the `SPELL_START`/`GO` first
-/// GUID, item cooldown overrides, and
-/// `TakeCastItem` charge consumption.
+/// The cast item of an item-use cast: identity needed
+/// for the `SMSG_SPELL_START`/`GO` first GUID, item
+/// cooldown overrides, and charge consumption on take.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CastItemCtx {
     /// `item_instance.guid` of the used stack.
@@ -143,15 +139,15 @@ pub struct CastItemCtx {
     pub item_entry: u32,
 }
 
-/// Caller-side overrides (`CastSpell` overloads in C++).
+/// Caller-side cast overrides (the `CastSpell` overload set).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CastOptions {
     /// Triggered cast: skips power/GCD/cooldown/known
-    /// checks and the `SPELL_START` packet family changes.
+    /// checks and the `SMSG_SPELL_START` packet family changes.
     pub triggered: bool,
     /// The cast originates from an aura (periodic
-    /// trigger, proc handler): `m_triggeredByAuraSpell`.
-    /// Only these triggered casts skip `TakePower`.
+    /// trigger, proc handler): the triggered-by-aura spell.
+    /// Only these triggered casts skip taking power.
     pub triggered_by_aura: bool,
     /// Skip the known-spell check (creature API casts,
     /// login auras).
@@ -159,20 +155,17 @@ pub struct CastOptions {
     /// Item-use cast (`SetCastItem`): no power cost,
     /// known check skipped, item cooldown overrides.
     pub cast_item: Option<CastItemCtx>,
-    /// Custom per-effect base points
-    /// (`CastCustomSpell` bp0..2 →
-    /// `m_currentBasePoints`).
+    /// Custom per-effect base points (bp0..2
+    /// overrides for the current cast).
     pub custom_base_points: [Option<i32>; 3],
-    /// Aura spell that triggered this cast
-    /// (`m_triggeredByAuraSpell->Id`; 0 = none).
+    /// Aura spell that triggered this cast (0 = none).
     pub triggered_by_aura_spell: u32,
-    /// Spell whose effect triggered this cast
-    /// (`m_triggeredBySpellInfo->Id`; 0 = none).
+    /// Spell whose effect triggered this cast (0 = none).
     pub triggered_by_spell: u32,
 }
 
 /// One in-progress cast (`Spell` object subset).
-#[allow(clippy::struct_excessive_bools)] // fork Spell flag set
+#[allow(clippy::struct_excessive_bools)] // many-flag cast state struct
 pub struct ActiveCast {
     pub spell_id: u32,
     pub cast_counter: u8,
@@ -180,67 +173,59 @@ pub struct ActiveCast {
     pub remaining_ms: i32,
     pub total_ms: u32,
     pub triggered: bool,
-    /// Aura-originated cast (`m_triggeredByAuraSpell`):
-    /// skips `TakePower` where a plain triggered cast
-    /// still pays.
+    /// Aura-originated cast: skips the power cost where
+    /// a plain triggered cast still pays.
     pub triggered_by_aura: bool,
-    /// Pushback counter (`m_delayAtDamageCount`).
+    /// Pushback counter while casting.
     pub delay_count: u8,
-    /// The spell is channeled (`m_channeled`).
+    /// The spell is channeled.
     pub channeled: bool,
-    /// Channel has started (`SPELL_STATE_CASTING`);
-    /// false during a cast-time preparing phase.
+    /// Channel has started; false during a cast-time
+    /// preparing phase.
     pub channeling: bool,
-    /// Per-second channel cost timer
-    /// (holder `m_timeCla`, one per channel here).
+    /// Per-second channel cost timer (one per channel
+    /// here).
     pub channel_cost_ms: i32,
     /// Charged spell modifiers already dropped for
-    /// this cast (`m_appliedMods`): (source spell,
-    /// effect index) keys.
+    /// this cast: (source spell, effect index) keys.
     pub applied_mods: Vec<(u32, u8)>,
-    /// Proc flags computed at prepare
-    /// (`m_procAttacker`/`m_procVictim`).
+    /// Proc flags computed at prepare, split by
+    /// attacker/victim side.
     pub proc_attacker_flags: u32,
     pub proc_victim_flags: u32,
-    /// This cast may raise proc events
-    /// (`GetCaster()->CanTriggerProcs` subset).
+    /// This cast may raise proc events (caster-proc
+    /// subset).
     pub can_trigger_procs: bool,
-    /// Cast by a proc handler
-    /// (`m_triggeredByAuraSpell`).
+    /// Cast by a proc handler.
     pub from_proc: bool,
-    /// Item-use cast context (`m_CastItem`).
+    /// Item-use cast context.
     pub cast_item: Option<CastItemCtx>,
-    /// Custom per-effect base points
-    /// (`m_currentBasePoints` overrides).
+    /// Custom per-effect base-point overrides.
     pub custom_base_points: [Option<i32>; 3],
-    /// `m_triggeredByAuraSpell->Id` (0 = none).
+    /// Triggering aura spell id (0 = none).
     pub triggered_by_aura_spell: u32,
-    /// `m_triggeredBySpellInfo->Id` (0 = none).
+    /// Triggering spell id (0 = none).
     pub triggered_by_spell: u32,
-    /// Per-cast script state from
-    /// `SpellScript::OnInit` (fork script-instance
-    /// members): the pre-rolled effect index for
+    /// Per-cast script state set at init: the
+    /// pre-rolled effect index for
     /// `spell_gnomeregan_collecting_fallout`.
     pub script_effect_pick: Option<u32>,
     /// Original caster position (movement interrupts —
     /// handled by `apply_movement` cancellation, kept
     /// for diagnostics).
     pub position: Position,
-    /// `m_originalCasterGUID` when a caller casts on
-    /// another unit's behalf (Spirit Heal's gossip
-    /// select); `None` means the caster itself.
+    /// Original caster when a caller casts on another
+    /// unit's behalf (Spirit Heal's gossip select);
+    /// `None` means the caster itself.
     pub original_caster: Option<ObjectGuid>,
 }
 
-/// One projectile-delayed target hit (`Spell` in
-/// `SPELL_STATE_DELAYED`, `TargetInfo::timeDelay`):
+/// One projectile-delayed target hit (runs the
+/// `handle_delayed` path when its timer elapses):
 /// the launch already sent `SMSG_SPELL_GO` and
-/// rolled hit/miss; effects land when the timer
-/// elapses (`handle_delayed`). Damage/heal values
-/// are computed at landing here; the fork snapshots
-/// dealer values at launch
-/// (`HandleDelayedSpellLaunch`) — recorded
-/// deviation.
+/// rolled hit/miss. Damage/heal values are computed
+/// at landing here rather than snapshotted at
+/// launch — recorded deviation.
 pub(crate) struct DelayedSpellHit {
     pub caster: ObjectGuid,
     pub spell_id: u32,
@@ -250,8 +235,8 @@ pub(crate) struct DelayedSpellHit {
     pub applied_mods: Vec<(u32, u8)>,
     pub ctx: ProcRaiseCtx,
     pub custom_base_points: [Option<i32>; 3],
-    /// Item-use cast context (`m_CastItem`), carried to
-    /// delayed hits so the script lane still sees it.
+    /// Item-use cast context, carried to delayed hits
+    /// so the script lane still sees it.
     pub cast_item: Option<CastItemCtx>,
     pub cast_counter: u8,
     pub triggered_by_aura_spell: u32,
@@ -263,8 +248,7 @@ pub(crate) struct DelayedSpellHit {
     /// `finish()` tail after applying.
     pub finish: bool,
     /// A non-caster target missed at cast time, so a
-    /// finishing-move spell keeps its combo points
-    /// (`Spell.cpp:4467-4478` `needDrop`).
+    /// finishing-move spell keeps its combo points.
     pub missed_non_caster: bool,
 }
 
@@ -277,8 +261,7 @@ pub enum CastOutcome {
     UnknownSpell,
 }
 
-/// `AuraRemoveMode` subset the script seams read
-/// (fork `Aura::GetRemoveMode`).
+/// Aura-remove-mode subset the script seams read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AuraRemoveMode {
     Default,
@@ -301,9 +284,8 @@ pub(crate) struct PeriodicTick {
     pub(crate) misc_value: i32,
 }
 
-/// `GetNextDelayAtDamageMsTime` (`Spell.h:512`):
-/// 1000/800/600/400/200 as the counter advances below
-/// 5, then 200.
+/// Pushback delay schedule: 1000/800/600/400/200 as
+/// the counter advances below 5, then 200.
 fn next_delay_at_damage_ms(count: &mut u8) -> i32 {
     if *count < 5 {
         let delay = 1000 - i32::from(*count) * 200;
@@ -358,10 +340,9 @@ fn spell_is_positive_for_target(spell: &SpellEntry) -> bool {
     spell.is_positive_spell()
 }
 
-/// `SpellInternal::IsBinary` (`SpellMgr.cpp:3173`):
-/// magic-class, non-physical spells carrying a
-/// no-damage control aura (or interrupt/knockback),
-/// plus the two hardcoded ids.
+/// Binary-spell rule: magic-class, non-physical
+/// spells carrying a no-damage control aura (or
+/// interrupt/knockback), plus the two hardcoded ids.
 fn spell_is_binary(spell: &SpellEntry) -> bool {
     if spell.dmg_class != dmg_class::MAGIC || spell.school == school::NORMAL {
         return false;
@@ -387,10 +368,9 @@ fn spell_is_binary(spell: &SpellEntry) -> bool {
     matches!(spell.id, 26143 | 26478)
 }
 
-/// `resistValues[]` verbatim (`Unit.cpp:1799`):
-/// {resist100, resist75, resist50, resist25, resist0,
-/// chanceResist}. Row for resistance 70 sums to 89 in
-/// C++ — kept faithful.
+/// Partial-resist table: {resist100, resist75,
+/// resist50, resist25, resist0, chanceResist}. Row
+/// for resistance 70 sums to 89 — kept as-is.
 const RESIST_VALUES: [[f32; 6]; 31] = [
     [0.0, 0.0, 0.0, 0.0, 100.0, 0.0],
     [0.0, 0.0, 2.0, 6.0, 92.0, 3.0],
@@ -425,11 +405,11 @@ const RESIST_VALUES: [[f32; 6]; 31] = [
     [25.0, 55.0, 16.0, 3.0, 1.0, 75.0],
 ];
 
-/// `RollMagicResistanceMultiplierOutcomeAgainst`
-/// (`Unit.cpp:2536`): fraction in, resisted fraction
-/// out (negative = vulnerability amplification). `DoT`s
-/// use a tenth of the chance except the four named
-/// spells; the 100% bucket folds into 75%.
+/// Magic-resistance roll: fraction in, resisted
+/// fraction out (negative = vulnerability
+/// amplification). `DoT`s use a tenth of the chance
+/// except the four named spells; the 100% bucket
+/// folds into 75%.
 #[allow(clippy::cast_precision_loss)]
 fn resist_multiplier_outcome(
     resistance_chance: f32,

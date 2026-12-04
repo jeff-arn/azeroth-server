@@ -1,35 +1,30 @@
-//! The per-object values word array + mirror, ported from
-//! `Object` (`vmangos/src/game/Objects/Object.h:175-245,424-433`,
-//! `Object.cpp:942-972,1035-1313,2806-2810`).
+//! The per-object values word array + mirror.
 //!
-//! Semantics replicated exactly:
+//! Every object carries a fixed-size `u32` word store plus a same-size
+//! **mirror** holding last-broadcast state. This module owns the store,
+//! the mirror, and the mask builders over them.
 //!
 //! - One `u32` word array plus a same-size **mirror** ("last
 //!   broadcast" state). Dirty = `mirror[i] != words[i]`; the mirror
 //!   is global, not per-viewer — dirtiness is consumed once per tick
 //!   for all viewers, and late viewers depend on CREATE blocks.
-//! - Setters write only on change and report it (`bool` return);
-//!   the C++ side calls `MarkForClientUpdate()` at that point,
-//!   which needs world/map state and therefore stays with the
+//! - Setters write only on change and report it (`bool` return).
+//!   Marking for client update needs world/map state and lives in the
 //!   entity layer — callers must mark on `true`.
 //! - [`Values::set_u64`] poisons both mirror halves with `value + 1`
-//!   so both GUID halves always reach the wire (client bug
-//!   workaround documented at `Object.cpp:1120-1133`).
-//! - Bounds: the C++ `MANGOS_ASSERT(index < m_valuesCount)` becomes
-//!   ordinary slice-index panics here (documented per method).
-//!   Byte/short offsets assert `< 4` / `< 2` like the C++ getters;
-//!   the C++ *setters* check `> 4` / `> 2` and log-and-return,
-//!   admitting one out-of-range offset into UB — that case panics
-//!   here instead (recorded deviation, unreachable in practice).
-//! - Float comparison in [`Values::set_float`] is `!=`, so NaN
-//!   always reports changed, as in C++.
+//!   so both GUID halves always reach the wire (works around a client
+//!   bug that drops zero halves).
+//! - Bounds: out-of-range indexes panic via slice indexing
+//!   (documented per method). Byte/short offsets require `< 4` /
+//!   `< 2` and panic otherwise — a deliberate deviation from the legacy
+//!   setters, which admitted offset 4 into UB (unreachable in practice).
+//! - Float comparison in setters is `!=`, so NaN always reports changed.
 
 use mangos_guid::ObjectGuid;
 use mangos_protocol::update_mask::UpdateMask;
 
-/// `m_uint32Values` + `m_uint32Values_mirror` (`Object.h:424-433`),
-/// sized by the leaf type's `*_END` at construction
-/// (`_InitValues`, `Object.cpp:212-221`).
+/// Word store plus last-broadcast mirror, sized by the leaf type's
+/// `*_END` at construction; both halves start zeroed.
 #[derive(Clone, Debug)]
 pub struct Values {
     words: Box<[u32]>,
@@ -37,7 +32,7 @@ pub struct Values {
 }
 
 impl Values {
-    /// Zeroed store of `count` words (`m_valuesCount`).
+    /// Zeroed store of `count` words.
     #[must_use]
     pub fn new(count: u16) -> Self {
         Self {
@@ -46,13 +41,13 @@ impl Values {
         }
     }
 
-    /// `m_valuesCount`.
+    /// Number of words in the store.
     #[must_use]
     pub fn count(&self) -> u16 {
         self.words.len() as u16
     }
 
-    /// Raw words (create-block nonzero test, `Object.cpp:1085`).
+    /// Raw words; create-block building sends the nonzero ones.
     #[must_use]
     pub fn words(&self) -> &[u32] {
         &self.words
@@ -71,16 +66,14 @@ impl Values {
         self.words != self.mirror
     }
 
-    /// `ClearUpdateMask` mirror half (`Object.cpp:942-954`): copy
-    /// words over the mirror. The client-update-list removal half
-    /// belongs to the entity layer.
+    /// Copies words over the mirror. The client-update-list removal
+    /// half belongs to the entity layer.
     pub fn clear_update_mask(&mut self) {
         self.mirror.copy_from_slice(&self.words);
     }
 
-    /// `ForceValuesUpdateAtIndex` (`Object.cpp:2806-2810`): poison
-    /// the mirror so the word broadcasts. The C++ also queues a
-    /// delayed mark; the entity layer does that.
+    /// Poisons the mirror so the word broadcasts. The entity layer
+    /// owns the delayed mark.
     ///
     /// # Panics
     ///
@@ -89,8 +82,8 @@ impl Values {
         self.mirror[index as usize] = self.words[index as usize].wrapping_add(1);
     }
 
-    /// Sync one mirror word to its value word (the inline mirror
-    /// writes in `DirectSendPublicValueUpdate`, `Object.cpp:385`).
+    /// Syncs one mirror word to its value word (used when sending a
+    /// single public value update directly).
     ///
     /// # Panics
     ///
@@ -99,10 +92,9 @@ impl Values {
         self.mirror[index as usize] = self.words[index as usize];
     }
 
-    /// `LoadValues` (`Object.cpp:956-972`): parse exactly `count`
-    /// space-separated integers (`atol` semantics per token).
-    /// Returns `false` without writing on a token-count mismatch.
-    /// The mirror is not touched, as in C++.
+    /// Parses exactly `count` space-separated integers (`atol`
+    /// semantics per token). Returns `false` without writing on a
+    /// token-count mismatch; the mirror is not touched.
     pub fn load_values(&mut self, data: &str) -> bool {
         let tokens: Vec<&str> = data.split(' ').filter(|t| !t.is_empty()).collect();
         if tokens.len() != self.words.len() {
@@ -114,15 +106,13 @@ impl Values {
         true
     }
 
-    /// `_LoadIntoDataField` (`Object.cpp:1035-1050`): load `count`
-    /// tokens at `start`, poisoning each mirror word with `+1` so
-    /// the range broadcasts. Empty input or a token-count mismatch
-    /// is a silent no-op, as in C++.
+    /// Loads `count` tokens at `start`, poisoning each mirror word
+    /// with `+1` so the range broadcasts. Empty input or a
+    /// token-count mismatch is a silent no-op.
     ///
     /// # Panics
     ///
-    /// Panics if the target range leaves the store (C++ writes out
-    /// of bounds).
+    /// Panics if the target range leaves the store.
     pub fn load_into_data_field(&mut self, data: &str, start: u32, count: u32) {
         if data.is_empty() {
             return;
@@ -138,7 +128,7 @@ impl Values {
         }
     }
 
-    /// `GetUInt32Value` (`Object.h:184-188`).
+    /// Reads word `index` as `u32`.
     ///
     /// # Panics
     ///
@@ -148,7 +138,7 @@ impl Values {
         self.words[index as usize]
     }
 
-    /// `GetInt32Value` (`Object.h:178-182`).
+    /// Reads word `index` as `i32` (bit reinterpret).
     ///
     /// # Panics
     ///
@@ -158,12 +148,11 @@ impl Values {
         i32::from_ne_bytes(self.get_u32(index).to_ne_bytes())
     }
 
-    /// `GetUInt64Value` (`Object.h:190-194`): two LE words.
+    /// Reads two LE words at `index` as `u64`.
     ///
     /// # Panics
     ///
-    /// Panics unless `index + 1 < count` (C++ asserts the same
-    /// strict bound).
+    /// Panics unless `index + 1 < count`.
     #[must_use]
     pub fn get_u64(&self, index: u16) -> u64 {
         assert!(
@@ -173,8 +162,8 @@ impl Values {
         u64::from(self.words[index as usize]) | (u64::from(self.words[index as usize + 1]) << 32)
     }
 
-    /// `GetGuidValue` (`Object.h:223`). Note: reads the raw words
-    /// with no player clamp, exactly as the reinterpret cast does.
+    /// Reads two words at `index` as an `ObjectGuid`. Note: reads the
+    /// raw words with no player clamp.
     ///
     /// # Panics
     ///
@@ -184,7 +173,7 @@ impl Values {
         ObjectGuid::from_raw(self.get_u64(index))
     }
 
-    /// `GetFloatValue` (`Object.h:196-200`).
+    /// Reads word `index` as `f32` (bit reinterpret).
     ///
     /// # Panics
     ///
@@ -194,7 +183,7 @@ impl Values {
         f32::from_bits(self.get_u32(index))
     }
 
-    /// `GetByteValue` (`Object.h:202-207`): lane `offset` (0..4),
+    /// Reads byte lane `offset` (0..4) of word `index`,
     /// little-endian.
     ///
     /// # Panics
@@ -206,7 +195,7 @@ impl Values {
         (self.get_u32(index) >> (u32::from(offset) * 8)) as u8
     }
 
-    /// `GetUInt16Value` (`Object.h:209-214`): lane `offset` (0..2).
+    /// Reads 16-bit lane `offset` (0..2) of word `index`.
     ///
     /// # Panics
     ///
@@ -217,7 +206,7 @@ impl Values {
         (self.get_u32(index) >> (u32::from(offset) * 16)) as u16
     }
 
-    /// `GetInt16Value` (`Object.h:216-221`).
+    /// Reads 16-bit lane `offset` of word `index` as `i16`.
     ///
     /// # Panics
     ///
@@ -227,7 +216,7 @@ impl Values {
         i16::from_ne_bytes(self.get_u16(index, offset).to_ne_bytes())
     }
 
-    /// `HasFlag` (`Object.h:259-263`).
+    /// True when any bit of `flag` is set in word `index`.
     ///
     /// # Panics
     ///
@@ -237,7 +226,7 @@ impl Values {
         self.get_u32(index) & flag != 0
     }
 
-    /// `HasByteFlag` (`Object.h:283-288`).
+    /// True when byte lane `offset` of word `index` intersects `flag`.
     ///
     /// # Panics
     ///
@@ -247,8 +236,8 @@ impl Values {
         self.get_byte(index, offset) & flag != 0
     }
 
-    /// `HasShortFlag` (`Object.h:306-310`); the C++ flag parameter
-    /// is `uint8` (narrower than the setters'), kept as-is.
+    /// True when 16-bit half `high_part` of word `index` intersects
+    /// `flag`. The flag parameter is `u8`, narrower than the setters'.
     ///
     /// # Panics
     ///
@@ -258,7 +247,7 @@ impl Values {
         self.get_u16(index, u8::from(high_part)) & u16::from(flag) != 0
     }
 
-    /// `HasFlag64` (`Object.h:335-339`).
+    /// True when any bit of `flag` is set in the `u64` at `index`.
     ///
     /// # Panics
     ///
@@ -268,8 +257,8 @@ impl Values {
         self.get_u64(index) & flag != 0
     }
 
-    /// `SetUInt32Value` (`Object.cpp:1101-1110`). Returns `true`
-    /// when the word changed (C++ then marks for client update).
+    /// Writes word `index`. Returns `true` when the word changed
+    /// (callers mark for client update on `true`).
     ///
     /// # Panics
     ///
@@ -283,7 +272,8 @@ impl Values {
         true
     }
 
-    /// `SetInt32Value` (`Object.cpp:1090-1099`).
+    /// Writes word `index` as `i32` (bit reinterpret). Returns `true`
+    /// when the word changed.
     ///
     /// # Panics
     ///
@@ -292,9 +282,9 @@ impl Values {
         self.set_u32(index, u32::from_ne_bytes(value.to_ne_bytes()))
     }
 
-    /// `SetUInt64Value` (`Object.cpp:1112-1136`): writes both words
-    /// and poisons both mirror halves (`+1`) so the pair always
-    /// broadcasts together.
+    /// Writes both words of the `u64` at `index` and poisons both
+    /// mirror halves (`+1`) so the pair always broadcasts together.
+    /// Returns `true` when the value changed.
     ///
     /// # Panics
     ///
@@ -313,7 +303,8 @@ impl Values {
         true
     }
 
-    /// `SetGuidValue` (`Object.h:232`).
+    /// Writes the `u64` at `index` from an `ObjectGuid`. Returns
+    /// `true` when the value changed.
     ///
     /// # Panics
     ///
@@ -322,13 +313,13 @@ impl Values {
         self.set_u64(index, value.raw())
     }
 
-    /// `SetFloatValue` (`Object.cpp:1138-1147`): `!=` comparison,
-    /// so NaN always counts as changed.
+    /// Writes word `index` as `f32` with `!=` comparison, so NaN
+    /// always counts as changed. Returns `true` when it changed.
     ///
     /// # Panics
     ///
     /// Panics if `index` is out of range.
-    #[allow(clippy::float_cmp)] // C++ compares with != (Object.cpp:1142); NaN must count as changed
+    #[allow(clippy::float_cmp)] // Exact `!=` is intentional: NaN must count as changed
     pub fn set_f32(&mut self, index: u16, value: f32) -> bool {
         if self.get_f32(index) == value {
             return false;
@@ -337,13 +328,13 @@ impl Values {
         true
     }
 
-    /// `SetByteValue` (`Object.cpp:1149-1165`).
+    /// Writes byte lane `offset` of word `index`. Returns `true`
+    /// when the word changed.
     ///
     /// # Panics
     ///
-    /// Panics if `index` is out of range or `offset >= 4` (the C++
-    /// setter's `offset > 4` check admits offset 4 into UB; this
-    /// port asserts like the getter instead).
+    /// Panics if `index` is out of range or `offset >= 4` (asserts
+    /// like the getter; offset 4 is rejected instead of admitted).
     pub fn set_byte(&mut self, index: u16, offset: u8, value: u8) -> bool {
         assert!(offset < 4, "byte offset {offset} out of range");
         let shift = u32::from(offset) * 8;
@@ -356,7 +347,8 @@ impl Values {
         true
     }
 
-    /// `SetUInt16Value` (`Object.cpp:1167-1183`).
+    /// Writes 16-bit lane `offset` of word `index`. Returns `true`
+    /// when the word changed.
     ///
     /// # Panics
     ///
@@ -373,7 +365,8 @@ impl Values {
         true
     }
 
-    /// `SetInt16Value` (`Object.h:231`).
+    /// Writes 16-bit lane `offset` of word `index` as `i16`. Returns
+    /// `true` when the word changed.
     ///
     /// # Panics
     ///
@@ -382,8 +375,8 @@ impl Values {
         self.set_u16(index, offset, u16::from_ne_bytes(value.to_ne_bytes()))
     }
 
-    /// `SetStatFloatValue` (`Object.cpp:1185-1191`): negatives
-    /// clamp to 0 (NaN passes through, `value < 0` is false).
+    /// Writes `value` clamped at 0 (NaN passes through, since
+    /// `value < 0` is false for NaN). Returns `true` when it changed.
     ///
     /// # Panics
     ///
@@ -392,7 +385,7 @@ impl Values {
         self.set_f32(index, if value < 0.0 { 0.0 } else { value })
     }
 
-    /// `SetStatInt32Value` (`Object.cpp:1193-1199`).
+    /// Writes `value` clamped at 0. Returns `true` when it changed.
     ///
     /// # Panics
     ///
@@ -401,8 +394,9 @@ impl Values {
         self.set_u32(index, if value < 0 { 0 } else { value as u32 })
     }
 
-    /// `ApplyModUInt32Value` (`Object.cpp:1201-1208`): the current
-    /// word is read as `int32`, adjusted, and clamped at 0.
+    /// Reads the word as `i32`, adds `val` (subtracts when `apply` is
+    /// false) with wrapping, clamps at 0, and writes it back. Returns
+    /// `true` when the word changed.
     ///
     /// # Panics
     ///
@@ -416,7 +410,8 @@ impl Values {
         self.set_u32(index, u32::from_ne_bytes(cur.to_ne_bytes()))
     }
 
-    /// `ApplyModInt32Value` (`Object.cpp:1210-1215`).
+    /// Adds `val` to the word (subtracts when `apply` is false) with
+    /// wrapping. Returns `true` when the word changed.
     ///
     /// # Panics
     ///
@@ -428,7 +423,8 @@ impl Values {
         self.set_i32(index, cur)
     }
 
-    /// `ApplyModSignedFloatValue` (`Object.cpp:1217-1222`).
+    /// Adds `val` to the float word (subtracts when `apply` is
+    /// false). Returns `true` when the word changed.
     ///
     /// # Panics
     ///
@@ -438,8 +434,8 @@ impl Values {
         self.set_f32(index, cur)
     }
 
-    /// `ApplyModPositiveFloatValue` (`Object.cpp:1224-1231`):
-    /// signed mod clamped at 0.
+    /// Signed float mod clamped at 0. Returns `true` when the word
+    /// changed.
     ///
     /// # Panics
     ///
@@ -452,13 +448,14 @@ impl Values {
         self.set_f32(index, cur)
     }
 
-    /// `ApplyPercentModFloatValue` (`Object.h:243-248`): a `-100%`
-    /// mod is rewritten to `-99.9%` before applying.
+    /// Multiplies the float word by `(100 + val) / 100` (or its inverse
+    /// when `apply` is false); a `-100%` mod is rewritten to `-99.9%`
+    /// before applying. Returns `true` when the word changed.
     ///
     /// # Panics
     ///
     /// Panics if `index` is out of range.
-    #[allow(clippy::float_cmp)] // C++ tests val != -100.0f exactly (Object.h:246)
+    #[allow(clippy::float_cmp)] // Exact `-100.0` test is intentional (rewritten to `-99.9`)
     pub fn apply_percent_mod_f32(&mut self, index: u16, val: f32, apply: bool) -> bool {
         let val = if val == -100.0 { -99.9 } else { val };
         let cur = self.get_f32(index)
@@ -470,7 +467,8 @@ impl Values {
         self.set_f32(index, cur)
     }
 
-    /// `SetFlag` (`Object.cpp:1233-1244`).
+    /// ORs `flag` into word `index`. Returns `true` when the word
+    /// changed.
     ///
     /// # Panics
     ///
@@ -480,7 +478,8 @@ impl Values {
         self.set_u32(index, new)
     }
 
-    /// `RemoveFlag` (`Object.cpp:1246-1257`).
+    /// Clears `flag` bits in word `index`. Returns `true` when the
+    /// word changed.
     ///
     /// # Panics
     ///
@@ -490,7 +489,8 @@ impl Values {
         self.set_u32(index, new)
     }
 
-    /// `ToggleFlag` (`Object.h:252-258`).
+    /// Toggles `flag` bits in word `index`. Returns `true` when the
+    /// word changed.
     ///
     /// # Panics
     ///
@@ -503,7 +503,8 @@ impl Values {
         }
     }
 
-    /// `ApplyModFlag` (`Object.h:265-271`).
+    /// Sets `flag` when `apply` is true, clears it otherwise. Returns
+    /// `true` when the word changed.
     ///
     /// # Panics
     ///
@@ -516,8 +517,8 @@ impl Values {
         }
     }
 
-    /// `SetByteFlag` (`Object.cpp:1259-1274`): no-op when the flag
-    /// byte already intersects.
+    /// Sets `flag` bits in byte lane `offset`; no-op returning `false`
+    /// when the flag byte already intersects.
     ///
     /// # Panics
     ///
@@ -531,7 +532,8 @@ impl Values {
         true
     }
 
-    /// `RemoveByteFlag` (`Object.cpp:1276-1291`).
+    /// Clears `flag` bits in byte lane `offset`; no-op returning
+    /// `false` when already clear.
     ///
     /// # Panics
     ///
@@ -545,7 +547,8 @@ impl Values {
         true
     }
 
-    /// `ToggleByteFlag` (`Object.h:276-282`).
+    /// Toggles `flag` bits in byte lane `offset`. Returns `true` when
+    /// the word changed.
     ///
     /// # Panics
     ///
@@ -558,8 +561,9 @@ impl Values {
         }
     }
 
-    /// `ApplyModByteFlag` (`Object.h:290-296`); the C++ flag
-    /// parameter is `uint32`, truncated to a byte at the call.
+    /// Sets `flag` in byte lane `offset` when `apply` is true, clears
+    /// it otherwise (`flag` truncates to a byte). Returns `true` when
+    /// the word changed.
     ///
     /// # Panics
     ///
@@ -572,7 +576,8 @@ impl Values {
         }
     }
 
-    /// `SetShortFlag` (`Object.cpp:1293-1302`).
+    /// Sets `flag` bits in 16-bit half `high_part`; no-op returning
+    /// `false` when already intersecting.
     ///
     /// # Panics
     ///
@@ -586,7 +591,8 @@ impl Values {
         true
     }
 
-    /// `RemoveShortFlag` (`Object.cpp:1304-1313`).
+    /// Clears `flag` bits in 16-bit half `high_part`; no-op returning
+    /// `false` when already clear.
     ///
     /// # Panics
     ///
@@ -600,8 +606,8 @@ impl Values {
         true
     }
 
-    /// `ToggleShortFlag` (`Object.h:299-305`); flag parameter is
-    /// `uint8` in C++.
+    /// Toggles `flag` bits in 16-bit half `high_part`. Returns `true`
+    /// when the word changed.
     ///
     /// # Panics
     ///
@@ -614,8 +620,9 @@ impl Values {
         }
     }
 
-    /// `ApplyModShortFlag` (`Object.h:312-318`); flag parameter is
-    /// `uint32` in C++, truncated to `uint16` at the call.
+    /// Sets `flag` in 16-bit half `high_part` when `apply` is true,
+    /// clears it otherwise (`flag` truncates to 16 bits). Returns
+    /// `true` when the word changed.
     ///
     /// # Panics
     ///
@@ -634,7 +641,8 @@ impl Values {
         }
     }
 
-    /// `SetFlag64` (`Object.h:320-325`).
+    /// ORs `flag` into the `u64` at `index`. Returns `true` when it
+    /// changed.
     ///
     /// # Panics
     ///
@@ -644,7 +652,8 @@ impl Values {
         self.set_u64(index, new)
     }
 
-    /// `RemoveFlag64` (`Object.h:327-332`).
+    /// Clears `flag` bits in the `u64` at `index`. Returns `true` when
+    /// it changed.
     ///
     /// # Panics
     ///
@@ -654,7 +663,8 @@ impl Values {
         self.set_u64(index, new)
     }
 
-    /// `ToggleFlag64` (`Object.h:341-347`).
+    /// Toggles `flag` bits in the `u64` at `index`. Returns `true`
+    /// when it changed.
     ///
     /// # Panics
     ///
@@ -667,7 +677,8 @@ impl Values {
         }
     }
 
-    /// `ApplyModFlag64` (`Object.h:349-355`).
+    /// Sets `flag` in the `u64` at `index` when `apply` is true,
+    /// clears it otherwise. Returns `true` when it changed.
     ///
     /// # Panics
     ///
@@ -680,9 +691,9 @@ impl Values {
         }
     }
 
-    /// `_SetCreateBits` (`Object.cpp:1077-1088`): bit set iff the
-    /// word is nonzero and its field flags intersect `visible`.
-    /// `flags` is the per-type flags array (`update_field_flags`).
+    /// Builds the create-block mask: bit set iff the word is nonzero
+    /// and its field flags intersect `visible`. `flags` is the
+    /// per-type flags array (`update_field_flags`).
     ///
     /// # Panics
     ///
@@ -699,8 +710,8 @@ impl Values {
         mask
     }
 
-    /// `_SetUpdateBits` (`Object.cpp:1064-1075`): bit set iff the
-    /// word differs from the mirror and is visible.
+    /// Builds the update-block mask: bit set iff the word differs from
+    /// the mirror and is visible.
     ///
     /// # Panics
     ///
@@ -717,14 +728,13 @@ impl Values {
         mask
     }
 
-    /// `MarkUpdateFieldsWithFlagForUpdate` (`Object.cpp:1052-1062`):
-    /// add bits for every field carrying `flag`, skipping zero
+    /// Adds mask bits for every field carrying `flag`, skipping zero
     /// words unless `including_empty`.
     ///
     /// # Panics
     ///
     /// Panics if `flags` is shorter than the store, or if `mask`
-    /// is narrower (same as C++ writing out of bounds).
+    /// is narrower.
     pub fn mark_fields_with_flag(
         &self,
         mask: &mut UpdateMask,

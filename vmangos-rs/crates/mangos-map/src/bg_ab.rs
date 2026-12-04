@@ -1,5 +1,4 @@
-//! Arathi Basin rules (`BattleGroundAB.cpp`, Tier 3
-//! Slice 3 step 4). Five-node resource race: banner
+//! Arathi Basin rules. Five-node resource race: banner
 //! assault/contest/occupy flow, resource ticks,
 //! node world states, nearest-occupied graveyard.
 
@@ -27,14 +26,14 @@ pub(crate) const AB_WARNING_NEAR_VICTORY_SCORE: i32 = 1800;
 /// `BG_AB_MAX_TEAM_SCORE`.
 pub(crate) const AB_MAX_TEAM_SCORE: i32 = 2000;
 
-/// Node indexes (`enum BG_AB_Nodes`).
+/// Node indexes.
 pub(crate) const NODE_STABLES: u8 = 0;
 pub(crate) const NODE_BLACKSMITH: u8 = 1;
 pub(crate) const NODE_FARM: u8 = 2;
 pub(crate) const NODE_LUMBER_MILL: u8 = 3;
 pub(crate) const NODE_GOLD_MINE: u8 = 4;
 
-/// `enum BG_AB_NodeStatus`.
+/// Node status values.
 pub(crate) mod node_status {
     pub const NEUTRAL: u8 = 0;
     pub const TYPE_CONTESTED: u8 = 1;
@@ -45,7 +44,7 @@ pub(crate) mod node_status {
     pub const HORDE_OCCUPIED: u8 = 4;
 }
 
-/// `enum BG_AB_WorldStates`.
+/// World-state ids.
 pub(crate) const WS_OCCUPIED_BASES_HORDE: u32 = 1778;
 pub(crate) const WS_OCCUPIED_BASES_ALLY: u32 = 1779;
 pub(crate) const WS_RESOURCES_ALLY: u32 = 1776;
@@ -53,15 +52,15 @@ pub(crate) const WS_RESOURCES_HORDE: u32 = 1777;
 pub(crate) const WS_RESOURCES_MAX: u32 = 1780;
 pub(crate) const WS_RESOURCES_WARNING: u32 = 1955;
 
-/// `BG_AB_OP_NODESTATES`.
+/// Node-state world-state ids.
 pub(crate) const AB_NODE_STATES: [u32; 5] = [1767, 1782, 1772, 1792, 1787];
-/// `BG_AB_OP_NODEICONS`.
+/// Node-icon world-state ids.
 pub(crate) const AB_NODE_ICONS: [u32; 5] = [1842, 1846, 1845, 1844, 1843];
-/// Shared `plusArray` mapping of `_SendNodeUpdate` /
-/// `FillInitialWorldStates`.
+/// Shared plus-array mapping of the node-update /
+/// fill-initial-world-states sends.
 pub(crate) const AB_PLUS_ARRAY: [u32; 5] = [0, 2, 3, 0, 1];
 
-/// `enum BG_AB_Sounds`.
+/// Sound ids.
 pub(crate) mod ab_sound {
     pub const NODE_CLAIMED: u32 = 8192;
     pub const NODE_CAPTURED_ALLIANCE: u32 = 8173;
@@ -72,13 +71,13 @@ pub(crate) mod ab_sound {
     pub const NEAR_VICTORY_HORDE: u32 = 8456;
 }
 
-/// `BCT_BG_AB_*` broadcast-text ids.
+/// Near-victory broadcast-text ids.
 pub(crate) mod bct {
     pub const A_NEAR_VICTORY: i32 = 10598;
     pub const H_NEAR_VICTORY: i32 = 10599;
 }
 
-/// `LANG_BG_*` `mangos_string` ids.
+/// Lang message ids.
 pub(crate) mod lang {
     pub const BG_ALLY: i32 = 650;
     pub const BG_HORDE: i32 = 651;
@@ -93,36 +92,33 @@ pub(crate) mod lang {
     pub const NODE_CLAIMED: i32 = 660;
 }
 
-/// `enum BG_AB_NodeOccupiedCredit`.
+/// Node-occupied quest-credit entries.
 pub(crate) const AB_NODE_CREDITS: [u32; 5] = [15001, 15002, 15003, 15004, 15005];
 
-/// `BG_AB_TickIntervals` / `BG_AB_TickPoints` (index =
-/// occupied nodes).
+/// Tick intervals / points (index = occupied nodes).
 pub(crate) const AB_TICK_INTERVALS: [u32; 6] = [0, 12_000, 9_000, 6_000, 3_000, 1_000];
 pub(crate) const AB_TICK_POINTS: [i32; 6] = [0, 10, 10, 10, 10, 30];
 
-/// `BG_AB_PerTickHonor` / `BG_AB_WinMatchHonor`
-/// (same table).
+/// Per-tick / win-match honor (same table).
 pub(crate) const AB_PER_TICK_HONOR: [u32; 5] = [41, 68, 113, 189, 198];
 
-/// `BG_AB_GraveyardIds` (nodes 0..4, ally start 5,
-/// horde start 6).
+/// Graveyard ids (nodes 0..4, ally start 5, horde
+/// start 6).
 pub(crate) const AB_GRAVEYARD_IDS: [u32; 7] = [895, 894, 893, 897, 896, 898, 899];
 /// Entrance graveyards before start (Alliance 890,
 /// Horde 889).
 pub(crate) const AB_ENTRANCE_GY_ALLIANCE: u32 = 890;
 pub(crate) const AB_ENTRANCE_GY_HORDE: u32 = 889;
 
-/// `SPELL_AB_QUEST_REWARD_4_BASES` / `_5_BASES`.
+/// Quest-reward spells for 4 / 5 bases.
 pub(crate) const SPELL_REWARD_4_BASES: u32 = 24061;
 pub(crate) const SPELL_REWARD_5_BASES: u32 = 24064;
 
-/// `enum BG_AB_ObjectType` first/limit.
+/// Object-type first slot / limit.
 pub(crate) const OBJECT_SPEEDBUFF_STABLES: usize = 1;
 pub(crate) const OBJECT_MAX: usize = 16;
 
-/// `BG_AB_BuffPositions` (x, y, z, o per node,
-/// Nostalrius retail 5.4.8 positions).
+/// Buff positions (x, y, z, o per node).
 #[allow(clippy::unreadable_literal, clippy::excessive_precision)]
 pub(crate) const AB_BUFF_POSITIONS: [[f32; 4]; 5] = [
     [1185.566, 1184.629, -56.36329, 2.303831],
@@ -132,26 +128,26 @@ pub(crate) const AB_BUFF_POSITIONS: [[f32; 4]; 5] = [
     [1147.091, 816.8362, -98.39896, 6.056293],
 ];
 
-/// `BattleGroundAB` members.
+/// Arathi Basin state.
 #[derive(Clone, Debug, Default)]
 pub struct AbState {
-    /// `m_nodes`.
+    /// Node states.
     pub nodes: [u8; 5],
-    /// `m_prevNodes`.
+    /// Previous node states.
     pub prev_nodes: [u8; 5],
-    /// `m_nodeTimers`.
+    /// Node capture timers.
     pub node_timers: [u32; 5],
-    /// `m_lastTick`.
+    /// Last resource tick per team.
     pub last_tick: [u32; 2],
-    /// `m_honorScoreTics`.
+    /// Honor score tics per team.
     pub honor_score_tics: [i32; 2],
-    /// `m_reputationScoreTics`.
+    /// Reputation score tics per team.
     pub reputation_score_tics: [i32; 2],
-    /// `m_isInformedNearVictory`.
+    /// Whether near-victory was announced.
     pub informed_near_victory: bool,
-    /// `m_honorTics` (0 = Reset not yet applied).
+    /// Honor tic interval (0 = reset not yet applied).
     pub honor_tics: u32,
-    /// `m_reputationTics`.
+    /// Reputation tic interval.
     pub reputation_tics: u32,
 }
 
@@ -176,8 +172,7 @@ impl Map {
             .is_some_and(|b| b.status == bg_status::IN_PROGRESS)
     }
 
-    /// `_GetNodeNameId` (fork asserts on bad node;
-    /// 0 here).
+    /// Node name id (0 on a bad node).
     fn ab_node_name_id(node: u8) -> i32 {
         match node {
             NODE_STABLES => lang::NODE_STABLES,
@@ -189,8 +184,8 @@ impl Map {
         }
     }
 
-    /// `SendMessage2ToAll` with LANG args: map side
-    /// emits the lang ids, the actor formats
+    /// Two-arg lang message: map side emits the
+    /// lang ids, the actor formats
     /// (`BgLangMessage2`); arg2 0 = none.
     fn ab_send_message2(
         &mut self,
@@ -208,7 +203,7 @@ impl Map {
         });
     }
 
-    /// `_SendNodeUpdate`.
+    /// Sends the node update.
     fn ab_send_node_update(&mut self, node: u8) {
         let Some(ab) = self.ab() else { return };
         let (prev, now) = (ab.prev_nodes[node as usize], ab.nodes[node as usize]);
@@ -237,7 +232,7 @@ impl Map {
         self.bg_update_world_state(WS_OCCUPIED_BASES_HORDE, horde);
     }
 
-    /// `_CreateBanner`.
+    /// Spawns the banner event.
     fn ab_create_banner(&mut self, node: u8, node_type: u8, team_index: u8) {
         let delay = match node_type {
             node_status::TYPE_CONTESTED => 1,
@@ -252,8 +247,8 @@ impl Map {
         self.bg_spawn_event(node, event2, true, true, delay);
     }
 
-    /// `_NodeOccupied` (quest-reward spells at 4/5
-    /// bases).
+    /// Node-occupied rewards (quest-reward spells at
+    /// 4/5 bases).
     fn ab_node_occupied(&mut self, team: Team) {
         let Some(ab) = self.ab() else { return };
         let want = team_index(team) as u8 + node_status::TYPE_OCCUPIED;
@@ -271,12 +266,10 @@ impl Map {
         }
     }
 
-    /// Constructor: `m_buffChange = true` +
-    /// `m_bgObjects.resize(16)` + start messages.
-    /// Buff-change swaps run through
-    /// `HandleTriggerBuff` (Tier 4 B0-5 trap
-    /// runtime); start messages are seeded by
-    /// `BgState::new`.
+    /// Constructor: buff-change on, 16 object slots,
+    /// start messages. Buff-change swaps run through
+    /// the trigger-buff trap runtime; start messages
+    /// are seeded by `BgState::new`.
     pub(crate) fn ab_construct(&mut self) {
         if let Some(bg) = self.bg.as_mut() {
             bg.buff_change = true;
@@ -284,15 +277,14 @@ impl Map {
         }
     }
 
-    /// `SetupBattleGround` + `Reset` tail (once
-    /// guard on `m_honorTics`).
+    /// Setup + reset tail (once guard on the honor
+    /// tics).
     pub(crate) fn ab_setup(&mut self) -> bool {
         if self.ab().is_some_and(|ab| ab.honor_tics != 0) {
             return true;
         }
-        // Buff trap objects (`AddObject` blueprints;
-        // materialized at `StartingEventOpenDoors`,
-        // Tier 4 B0-5).
+        // Buff trap objects (blueprints; materialized
+        // at door-open).
         for (i, buf) in AB_BUFF_POSITIONS.iter().enumerate() {
             let pos = Position::new(buf[0], buf[1], buf[2], buf[3]);
             let rotation = (0.0, 0.0, (buf[3] / 2.0).sin(), (buf[3] / 2.0).cos());
@@ -329,7 +321,7 @@ impl Map {
         true
     }
 
-    /// `StartingEventCloseDoors`.
+    /// Closes the doors at start.
     pub(crate) fn ab_starting_close_doors(&mut self) {
         let guids: Vec<ObjectGuid> = (OBJECT_SPEEDBUFF_STABLES..OBJECT_MAX)
             .filter_map(|i| self.bg.as_ref().and_then(|b| b.bg_objects.get(i).copied()))
@@ -339,7 +331,7 @@ impl Map {
         }
     }
 
-    /// `StartingEventOpenDoors`.
+    /// Opens the doors at start.
     pub(crate) fn ab_starting_open_doors(&mut self) {
         for i in 0..AB_NODES_MAX {
             let buff = self.rng.urand(0, 2) as usize;
@@ -357,16 +349,15 @@ impl Map {
         self.bg_spawn_event(BG_EVENT_GHOST_GATE, 0, false, true, 0);
     }
 
-    /// `AddPlayer` per-kind arm (flat `BgScore`,
-    /// see `ws_add_player_pre`).
+    /// Add-player per-kind arm (flat score, see
+    /// `ws_add_player_pre`).
     pub(crate) fn ab_add_player_pre(&mut self, guid: ObjectGuid) {
         if let Some(bg) = self.bg.as_mut() {
             bg.scores.entry(guid).or_default();
         }
     }
 
-    /// `SendInitWorldStates` BG portion +
-    /// `FillInitialWorldStates`.
+    /// Initial world states (BG portion).
     pub fn ab_fill_initial_world_states(&mut self, player: ObjectGuid) -> Option<WorldPacket> {
         let nodes = self.ab()?.nodes;
         let (score_a, score_h) = self.bg.as_ref().map_or((0, 0), |b| {
@@ -431,8 +422,8 @@ impl Map {
         Some(packet)
     }
 
-    /// `Update` (node timers, resource ticks,
-    /// win test; base update runs after).
+    /// Node timers, resource ticks, win test; base
+    /// update runs after.
     #[allow(clippy::too_many_lines, clippy::cast_possible_wrap)]
     pub(crate) fn ab_update(&mut self, diff_ms: u32) {
         if !self.ab_in_progress() {
@@ -580,8 +571,9 @@ impl Map {
         }
     }
 
-    /// `EndBattleGround` AB reward stage (fork
-    /// rewards the win honor twice on weekends).
+    /// End-battleground AB reward stage (the weekend
+    /// arm would reward win honor twice; weekends are
+    /// hardcoded off).
     pub(crate) fn ab_end_battleground_rewards(&mut self, winner: Team) {
         // UNMODELED: `IsBgWeekend` (see bg_ws.rs).
         let is_weekend = false;
@@ -601,7 +593,7 @@ impl Map {
         }
     }
 
-    /// `UpdatePlayerScore` kind arm.
+    /// Score-update kind arm.
     pub(crate) fn ab_update_score(
         &mut self,
         source: ObjectGuid,
@@ -629,7 +621,7 @@ impl Map {
         }
     }
 
-    /// `EventPlayerClickedOnFlag`.
+    /// Flag-click event.
     #[allow(clippy::too_many_lines, clippy::needless_late_init)]
     pub(crate) fn ab_event_clicked_on_flag(&mut self, source: ObjectGuid, go: ObjectGuid) {
         if !self.ab_in_progress() {
@@ -788,13 +780,13 @@ impl Map {
         self.bg_play_sound_to_all(sound);
     }
 
-    /// `GetClosestGraveYard`.
+    /// Closest graveyard.
     #[must_use]
     pub fn ab_closest_graveyard(&mut self, player: ObjectGuid) -> Option<WorldSafeLoc> {
         let team = self.player(player).map_or(Team::None, |p| p.team);
-        // UNMODELED: the fork's `!player->IsGameMaster()`
-        // arm of the pre-start entrance gate (no cheap
-        // GM read here); revives route as non-GM.
+        // UNMODELED: the game-master arm of the
+        // pre-start entrance gate (no cheap GM read
+        // here); revives route as non-GM.
         if !self.ab_in_progress() {
             let id = if team == Team::Alliance {
                 AB_ENTRANCE_GY_ALLIANCE
@@ -836,18 +828,17 @@ impl Map {
         graveyard.or_else(|| self.stores.safe_locs.get(AB_GRAVEYARD_IDS[t + 5]))
     }
 
-    /// `RemovePlayer` (empty in the fork).
+    /// Removes a player (no-op).
     #[allow(clippy::unused_self)]
     pub(crate) fn ab_remove_player(&mut self, _guid: ObjectGuid) {}
 
-    /// `HandleKillPlayer` / `HandleKillUnit` (no AB
-    /// overrides).
+    /// Kill hooks (no AB overrides).
     #[allow(clippy::unused_self)]
     pub(crate) fn ab_on_kill_player(&mut self, _victim: ObjectGuid, _killer: Option<ObjectGuid>) {}
     #[allow(clippy::unused_self)]
     pub(crate) fn ab_on_kill_unit(&mut self, _victim: ObjectGuid, _killer: Option<ObjectGuid>) {}
 
-    /// `HandleAreaTrigger`.
+    /// Area-trigger arm.
     pub(crate) fn ab_handle_area_trigger(&mut self, source: ObjectGuid, trigger_id: u32) -> bool {
         match trigger_id {
             // Arathi Basin Alliance Exit.
@@ -866,8 +857,8 @@ impl Map {
                 }
                 false
             }
-            // Node triggers + unknowns: fork falls
-            // through to false (warning commented out).
+            // Node triggers + unknowns: falls through
+            // to false (warning commented out).
             _ => false,
         }
     }

@@ -1,16 +1,15 @@
-//! `Object` core state and client-update marking, ported from
-//! `vmangos/src/game/Objects/Object.h:102-175,420-448` and
-//! `Object.cpp:175-232,942-954,1355-1391,2806-2810`.
+//! `Object` core state and client-update marking.
 //!
-//! Layering: the C++ virtuals `AddToClientUpdateList` /
-//! `RemoveFromClientUpdateList` / `AddObjectToRemoveList` touch
-//! the map (or the owning player, for items), which does not
-//! exist in this slice. The marking methods here therefore
-//! return the **decision** the C++ would act on
-//! ([`MarkEffect`] / [`DelayedEffects`]); the map layer performs
-//! the list operation. All flag/timing semantics (items mark
-//! immediately, everything else goes through the delayed bit,
-//! `m_objectUpdated` set exactly where C++ sets it) are kept.
+//! This module owns identity, the update flag, the values store, and
+//! the update-list lifecycle flags every entity carries.
+//!
+//! Layering: adding to / removing from the client-update and remove
+//! lists touches the map (or the owning player, for items), which this
+//! module does not own. The marking methods here therefore return the
+//! **decision** ([`MarkEffect`] / [`DelayedEffects`]); the map layer
+//! performs the list operation. Flag/timing semantics are kept: items
+//! mark immediately, everything else goes through the delayed bit, and
+//! `object_updated` is set at the same points.
 
 use mangos_guid::{HighGuid, ObjectGuid, TypeId};
 use mangos_protocol::update_data::ObjectUpdateFlags;
@@ -19,15 +18,17 @@ use mangos_protocol::update_fields::TypeMask;
 
 use crate::values::Values;
 
-/// `DEFAULT_OBJECT_SCALE` fallback in `GetObjectScale`
-/// (`Object.h:144`; the constant itself is 1.0f).
+/// Fallback object scale used when the scale word is zero; the
+/// constant itself is 1.0.
 pub const DEFAULT_OBJECT_SCALE: f32 = 1.0;
 
-/// `enum ObjectDelayedAction` (`Object.h:102-107`).
+/// Delayed-action bits (see [`ObjectBase::execute_delayed_actions`]).
+/// Queue for the client update list.
 pub const DELAYED_MARK_CLIENT_UPDATE: u32 = 0x1;
-/// `OBJECT_DELAYED_ADD_TO_RELOCATED_LIST` (map-side, Slice 3).
+/// Queue for the relocated list (map-side; recorded here, consumed by
+/// the map layer).
 pub const DELAYED_ADD_TO_RELOCATED_LIST: u32 = 0x2;
-/// `OBJECT_DELAYED_ADD_TO_REMOVE_LIST`.
+/// Queue for the remove list.
 pub const DELAYED_ADD_TO_REMOVE_LIST: u32 = 0x4;
 
 /// What a marking call decided; the map/player layer performs the
@@ -36,8 +37,8 @@ pub const DELAYED_ADD_TO_REMOVE_LIST: u32 = 0x4;
 pub enum MarkEffect {
     /// Value did not change.
     Unchanged,
-    /// Changed, but the object is not in the world: C++ drops the
-    /// mark (`MarkForClientUpdate` early return).
+    /// Changed, but the object is not in the world: the mark is
+    /// dropped.
     NotInWorld,
     /// Changed and queued via the delayed-action bit; the list
     /// add happens in `execute_delayed_actions`.
@@ -50,8 +51,7 @@ pub enum MarkEffect {
     Queued,
 }
 
-/// List operations owed after [`ObjectBase::execute_delayed_actions`]
-/// (`Object.cpp:1374-1391`).
+/// List operations owed after [`ObjectBase::execute_delayed_actions`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DelayedEffects {
     pub add_to_update_list: bool,
@@ -60,11 +60,10 @@ pub struct DelayedEffects {
 
 /// The `Object` base every entity carries: identity, update flag,
 /// values store, and update-list lifecycle flags. Leaf types
-/// construct it with their type id/mask/update-flag/word count
-/// exactly as the C++ leaf constructors stamp them
-/// (`Object.cpp:175-189`, `Unit.cpp:80-83`, …).
+/// construct it with their type id/mask/update-flag/word count; each
+/// leaf stamps its own values.
 #[derive(Clone, Debug)]
-#[allow(clippy::struct_excessive_bools)] // mirrors Object's independent m_* state flags 1:1
+#[allow(clippy::struct_excessive_bools)] // Independent boolean state flags by design
 pub struct ObjectBase {
     type_id: TypeId,
     type_mask: TypeMask,
@@ -100,9 +99,9 @@ impl ObjectBase {
         }
     }
 
-    /// `_Create` (`Object.cpp:223-232`): write GUID + TYPE words
-    /// and cache the packed GUID. `OBJECT_FIELD_ENTRY` is **not**
-    /// written here (each `Create` does it via `SetEntry`).
+    /// Writes GUID + TYPE words and caches the packed GUID.
+    /// `OBJECT_FIELD_ENTRY` is **not** written here (each `Create`
+    /// writes it via `set_entry`).
     /// The returned mark effect covers both setter marks merged:
     /// pre-world objects report [`MarkEffect::NotInWorld`].
     pub fn create(&mut self, guid_low: u32, entry: u32, high: HighGuid) -> MarkEffect {
@@ -127,7 +126,7 @@ impl ObjectBase {
         self.type_mask
     }
 
-    /// `IsType` (`Object.h:149`).
+    /// True when the type mask intersects `mask`.
     #[must_use]
     pub fn is_type(&self, mask: TypeMask) -> bool {
         self.type_mask.intersects(mask)
@@ -151,44 +150,44 @@ impl ObjectBase {
         &mut self.values
     }
 
-    /// `GetObjectGuid` (`Object.h:135`): read from the values words.
+    /// Reads the GUID from the values words.
     ///
     /// # Panics
     ///
-    /// Panics if the values block is smaller than 3 words (calling
-    /// before `create` on a 0-word base, as in C++).
+    /// Panics if the values block is smaller than 3 words (e.g.
+    /// calling before `create` on a 0-word base).
     #[must_use]
     pub fn object_guid(&self) -> ObjectGuid {
         self.values.get_guid(offsets::OBJECT_FIELD_GUID)
     }
 
-    /// `GetGUIDLow` (`Object.h:137`).
+    /// Returns the GUID counter (low part).
     #[must_use]
     pub fn guid_low(&self) -> u32 {
         self.object_guid().counter()
     }
 
-    /// `GetPackGUID` (`Object.h:138`): cached packed bytes, set by
-    /// [`Self::create`]. Empty until then.
+    /// Cached packed GUID bytes, set by [`Self::create`]. Empty until
+    /// then.
     #[must_use]
     pub fn pack_guid(&self) -> &[u8] {
         &self.pack_guid
     }
 
-    /// `GetEntry` (`Object.h:141`).
+    /// Reads the entry word.
     #[must_use]
     pub fn entry(&self) -> u32 {
         self.values.get_u32(offsets::OBJECT_FIELD_ENTRY)
     }
 
-    /// `SetEntry` (`Object.h:142`).
+    /// Writes the entry word, running client-update marking.
     pub fn set_entry(&mut self, entry: u32) -> MarkEffect {
         self.set_u32(offsets::OBJECT_FIELD_ENTRY, entry)
     }
 
-    /// `GetObjectScale` (`Object.h:144`): a zero word means 1.0
-    /// (and is omitted from CREATE blocks, so the client agrees).
-    #[allow(clippy::float_cmp)] // C++ tests the float word for zero exactly
+    /// Returns the object scale: a zero word means 1.0 (and is omitted
+    /// from CREATE blocks, so the client agrees).
+    #[allow(clippy::float_cmp)] // Exact float-word zero test is intentional
     #[must_use]
     pub fn object_scale(&self) -> f32 {
         let scale = self.values.get_f32(offsets::OBJECT_FIELD_SCALE_X);
@@ -199,7 +198,7 @@ impl ObjectBase {
         }
     }
 
-    /// `SetObjectScale` (`Object.cpp:234`).
+    /// Writes the scale word, running client-update marking.
     pub fn set_object_scale(&mut self, scale: f32) -> MarkEffect {
         self.set_f32(offsets::OBJECT_FIELD_SCALE_X, scale)
     }
@@ -214,7 +213,7 @@ impl ObjectBase {
         self.is_new_object
     }
 
-    /// `SetIsNewObject` (`Object.h:115`).
+    /// Sets the new-object flag.
     pub fn set_is_new_object(&mut self, state: bool) {
         self.is_new_object = state;
     }
@@ -233,8 +232,8 @@ impl ObjectBase {
         self.object_updated
     }
 
-    /// `AddToWorld` (`Object.h:117-127`): idempotent; syncs the
-    /// mirror (changes ride the CREATE block anyway).
+    /// Enters the world; idempotent. Syncs the mirror (changes ride
+    /// the CREATE block anyway).
     pub fn add_to_world(&mut self) {
         if self.in_world {
             return;
@@ -243,18 +242,18 @@ impl ObjectBase {
         self.clear_update_mask(false);
     }
 
-    /// `RemoveFromWorld` (`Object.h:128-133`). Returns `true` when
-    /// the caller must remove the object from its client update
-    /// list (the C++ `ClearUpdateMask(true)` side effect).
+    /// Leaves the world. Returns `true` when the caller must remove
+    /// the object from its client update list (a queued object
+    /// cleared with removal requested).
     pub fn remove_from_world(&mut self) -> bool {
         let remove = self.clear_update_mask(true);
         self.in_world = false;
         remove
     }
 
-    /// `ClearUpdateMask` (`Object.cpp:942-954`): mirror sync plus
-    /// update-list bookkeeping. Returns `true` when `remove` was
-    /// requested for a queued object (caller performs the removal).
+    /// Mirror sync plus update-list bookkeeping. Returns `true` when
+    /// `remove` was requested for a queued object (caller performs
+    /// the removal).
     pub fn clear_update_mask(&mut self, remove: bool) -> bool {
         self.values.clear_update_mask();
         let mut must_remove = false;
@@ -266,13 +265,14 @@ impl ObjectBase {
         must_remove
     }
 
-    /// `AddDelayedAction` (`Object.h:161`).
+    /// ORs an action bit into the delayed-actions word.
     pub fn add_delayed_action(&mut self, action: u32) {
         self.delayed_actions |= action;
     }
 
-    /// `MarkForClientUpdate` (`Object.cpp:1355-1372`) as a
-    /// decision: assumes a value just changed.
+    /// Decides the client-update effect for a just-changed value:
+    /// items/containers enqueue immediately, everything else goes
+    /// through the delayed bit, and out-of-world objects drop the mark.
     fn mark_for_client_update(&mut self) -> MarkEffect {
         if !self.in_world {
             return MarkEffect::NotInWorld;
@@ -290,9 +290,9 @@ impl ObjectBase {
         }
     }
 
-    /// `ExecuteDelayedActions` (`Object.cpp:1374-1391`) minus the
-    /// list operations themselves. The relocated-list bit is
-    /// map-internal (Slice 3) and is left untouched here.
+    /// Runs owed delayed actions minus the list operations
+    /// themselves. The relocated-list bit is map-internal and is left
+    /// untouched here.
     pub fn execute_delayed_actions(&mut self) -> DelayedEffects {
         let mut effects = DelayedEffects::default();
         if self.delayed_actions & DELAYED_MARK_CLIENT_UPDATE != 0 {
@@ -311,8 +311,7 @@ impl ObjectBase {
         effects
     }
 
-    /// `ForceValuesUpdateAtIndex` (`Object.cpp:2806-2810`): poison
-    /// + delayed mark.
+    /// Poisons the mirror word plus a delayed mark.
     ///
     /// # Panics
     ///
@@ -337,131 +336,131 @@ macro_rules! marked_setter {
 }
 
 // Object-level setters: each forwards to the Values store and runs
-// MarkForClientUpdate on change, exactly as the C++ setters do.
+// client-update marking on change.
 // Bounds/offset panics are those of the underlying Values methods.
 impl ObjectBase {
     marked_setter!(
-        /// `SetUInt32Value` (`Object.cpp:1101`).
+        /// Writes word `index`; marks for client update on change.
         set_u32, set_u32(value: u32)
     );
     marked_setter!(
-        /// `SetInt32Value` (`Object.cpp:1090`).
+        /// Writes word `index` as `i32`; marks for client update on change.
         set_i32, set_i32(value: i32)
     );
     marked_setter!(
-        /// `SetUInt64Value` (`Object.cpp:1112`).
+        /// Writes the `u64` at `index`; marks for client update on change.
         set_u64, set_u64(value: u64)
     );
     marked_setter!(
-        /// `SetGuidValue` (`Object.h:232`).
+        /// Writes the GUID at `index`; marks for client update on change.
         set_guid, set_guid(value: ObjectGuid)
     );
     marked_setter!(
-        /// `SetFloatValue` (`Object.cpp:1138`).
+        /// Writes word `index` as `f32`; marks for client update on change.
         set_f32, set_f32(value: f32)
     );
     marked_setter!(
-        /// `SetByteValue` (`Object.cpp:1149`).
+        /// Writes byte lane `offset`; marks for client update on change.
         set_byte, set_byte(offset: u8, value: u8)
     );
     marked_setter!(
-        /// `SetUInt16Value` (`Object.cpp:1167`).
+        /// Writes 16-bit lane `offset`; marks for client update on change.
         set_u16, set_u16(offset: u8, value: u16)
     );
     marked_setter!(
-        /// `SetInt16Value` (`Object.h:231`).
+        /// Writes 16-bit lane `offset` as `i16`; marks for client update on change.
         set_i16, set_i16(offset: u8, value: i16)
     );
     marked_setter!(
-        /// `SetStatFloatValue` (`Object.cpp:1185`).
+        /// Writes `value` clamped at 0; marks for client update on change.
         set_stat_f32, set_stat_f32(value: f32)
     );
     marked_setter!(
-        /// `SetStatInt32Value` (`Object.cpp:1193`).
+        /// Writes `value` clamped at 0; marks for client update on change.
         set_stat_i32, set_stat_i32(value: i32)
     );
     marked_setter!(
-        /// `ApplyModUInt32Value` (`Object.cpp:1201`).
+        /// Applies the `u32` mod; marks for client update on change.
         apply_mod_u32, apply_mod_u32(val: i32, apply: bool)
     );
     marked_setter!(
-        /// `ApplyModInt32Value` (`Object.cpp:1210`).
+        /// Applies the `i32` mod; marks for client update on change.
         apply_mod_i32, apply_mod_i32(val: i32, apply: bool)
     );
     marked_setter!(
-        /// `ApplyModSignedFloatValue` (`Object.cpp:1217`).
+        /// Applies the signed float mod; marks for client update on change.
         apply_mod_signed_f32, apply_mod_signed_f32(val: f32, apply: bool)
     );
     marked_setter!(
-        /// `ApplyModPositiveFloatValue` (`Object.cpp:1224`).
+        /// Applies the positive float mod; marks for client update on change.
         apply_mod_positive_f32, apply_mod_positive_f32(val: f32, apply: bool)
     );
     marked_setter!(
-        /// `ApplyPercentModFloatValue` (`Object.h:243`).
+        /// Applies the percent float mod; marks for client update on change.
         apply_percent_mod_f32, apply_percent_mod_f32(val: f32, apply: bool)
     );
     marked_setter!(
-        /// `SetFlag` (`Object.cpp:1233`).
+        /// Sets `flag` bits; marks for client update on change.
         set_flag, set_flag(flag: u32)
     );
     marked_setter!(
-        /// `RemoveFlag` (`Object.cpp:1246`).
+        /// Clears `flag` bits; marks for client update on change.
         remove_flag, remove_flag(flag: u32)
     );
     marked_setter!(
-        /// `ToggleFlag` (`Object.h:252`).
+        /// Toggles `flag` bits; marks for client update on change.
         toggle_flag, toggle_flag(flag: u32)
     );
     marked_setter!(
-        /// `ApplyModFlag` (`Object.h:265`).
+        /// Sets/clears `flag` by `apply`; marks for client update on change.
         apply_mod_flag, apply_mod_flag(flag: u32, apply: bool)
     );
     marked_setter!(
-        /// `SetByteFlag` (`Object.cpp:1259`).
+        /// Sets byte-lane `flag` bits; marks for client update on change.
         set_byte_flag, set_byte_flag(offset: u8, flag: u8)
     );
     marked_setter!(
-        /// `RemoveByteFlag` (`Object.cpp:1276`).
+        /// Clears byte-lane `flag` bits; marks for client update on change.
         remove_byte_flag, remove_byte_flag(offset: u8, flag: u8)
     );
     marked_setter!(
-        /// `ToggleByteFlag` (`Object.h:276`).
+        /// Toggles byte-lane `flag` bits; marks for client update on change.
         toggle_byte_flag, toggle_byte_flag(offset: u8, flag: u8)
     );
     marked_setter!(
-        /// `ApplyModByteFlag` (`Object.h:290`).
+        /// Sets/clears byte-lane `flag` by `apply`; marks for client update on change.
         apply_mod_byte_flag, apply_mod_byte_flag(offset: u8, flag: u32, apply: bool)
     );
     marked_setter!(
-        /// `SetShortFlag` (`Object.cpp:1293`).
+        /// Sets 16-bit-half `flag` bits; marks for client update on change.
         set_short_flag, set_short_flag(high_part: bool, flag: u16)
     );
     marked_setter!(
-        /// `RemoveShortFlag` (`Object.cpp:1304`).
+        /// Clears 16-bit-half `flag` bits; marks for client update on change.
         remove_short_flag, remove_short_flag(high_part: bool, flag: u16)
     );
     marked_setter!(
-        /// `ToggleShortFlag` (`Object.h:299`).
+        /// Toggles 16-bit-half `flag` bits; marks for client update on change.
         toggle_short_flag, toggle_short_flag(high_part: bool, flag: u8)
     );
     marked_setter!(
-        /// `ApplyModShortFlag` (`Object.h:312`).
+        /// Sets/clears 16-bit-half `flag` by `apply`; marks for client update on change.
         apply_mod_short_flag, apply_mod_short_flag(high_part: bool, flag: u32, apply: bool)
     );
     marked_setter!(
-        /// `SetFlag64` (`Object.h:320`).
+        /// Sets `flag` bits of the `u64` pair; marks for client update on change.
         set_flag64, set_flag64(flag: u64)
     );
     marked_setter!(
-        /// `RemoveFlag64` (`Object.h:327`).
+        /// Clears `flag` bits of the `u64` pair; marks for client update on change.
         remove_flag64, remove_flag64(flag: u64)
     );
     marked_setter!(
-        /// `ToggleFlag64` (`Object.h:341`).
+        /// Toggles `flag` bits of the `u64` pair; marks for client update on change.
         toggle_flag64, toggle_flag64(flag: u64)
     );
     marked_setter!(
-        /// `ApplyModFlag64` (`Object.h:349`).
+        /// Sets/clears `flag` of the `u64` pair by `apply`; marks for client update on change.
         apply_mod_flag64, apply_mod_flag64(flag: u64, apply: bool)
     );
 }

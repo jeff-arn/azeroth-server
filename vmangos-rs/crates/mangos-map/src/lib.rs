@@ -1,8 +1,6 @@
-//! Map simulation for the Rust `mangosd`: grid activation
-//! from the DB spawn stores, player visibility, object
-//! update replication, and movement relay, mirroring
-//! `vmangos/src/game/Maps/` at the Slice 3 scope recorded
-//! in `docs/rust-migration-evidence/PHASE4-PROGRESS.md`.
+//! Map simulation for the Rust `mangosd`: grid activation from the DB
+//! spawn stores, player visibility, object update replication, and
+//! movement relay.
 //!
 //! One [`Map`] is one (map id, instance id). The binary's
 //! world actor owns the maps and drives them at 50 ms with
@@ -95,7 +93,7 @@ use mangos_entities::creature::SpawnRng;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-/// `urand` over a seeded standard RNG (the C++ global uses
+/// `urand` over a seeded standard RNG (the reference global uses
 /// `rand()`; only the inclusive-range contract matters).
 #[derive(Debug)]
 pub struct WorldRng(StdRng);

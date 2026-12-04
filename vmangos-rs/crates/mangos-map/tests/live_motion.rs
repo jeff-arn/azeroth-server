@@ -1,4 +1,4 @@
-//! Live server movement on the dev bench (Slice 4):
+//! Live server movement on the dev bench:
 //! waypoint store counts vs an independent SQL oracle,
 //! ground height at the bench character's saved position,
 //! wandering/waypoint creatures actually moving under
@@ -257,8 +257,7 @@ fn bench_creatures_move() {
         .expect("MANGOS_MMAPS_DIR")
         .into();
     map.set_mmaps_dir(Some(navmesh_dir));
-    // Tier 3 Slice 1: exercise the fork
-    // GetHeightStatic combine (GridMap + vmap)
+    // Exercise the GetHeightStatic combine (GridMap + vmap)
     // instead of the GridMap-only heuristic.
     let vmaps_dir: PathBuf = std::env::var_os("MANGOS_VMAPS_DIR")
         .expect("MANGOS_VMAPS_DIR")
@@ -324,7 +323,7 @@ fn bench_creatures_move() {
             }
         }
     }
-    // Perf probe (PHASE4-PROGRESS baseline): populated
+    // Perf probe (): populated
     // Westfall map, 400 ticks of 50 ms.
     println!(
         "PERF ticks=400 creatures={} elapsed_ms={} us_per_tick={}",

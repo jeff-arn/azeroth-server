@@ -1,14 +1,12 @@
-//! `game_event_status` persistence (`GameEventMgr::
-//! Initialize`/`ApplyNewEvent`/`UnApplyEvent`
-//! character-DB half, Tier 4 B0-8).
+//! `game_event_status` persistence: the character-DB half of
+//! game-event apply/unapply.
 //!
-//! Fork statements, verbatim:
+//! Statements:
 //! - boot: `SELECT event FROM game_event_status`,
 //!   then `TRUNCATE game_event_status` — the loaded
-//!   set is "active at shutdown" (its only fork use
-//!   is the `resume` flag suppressing event mails;
-//!   mail sending itself is unmodeled, see
-//!   TIER4-PROGRESS B0-8).
+//!   set is "active at shutdown" (its only use here is
+//!   the `resume` flag suppressing event mails; mail
+//!   sending itself is unmodeled).
 //! - start: `INSERT IGNORE INTO game_event_status
 //!   (event) VALUES (?)`.
 //! - stop: `DELETE FROM game_event_status WHERE
@@ -19,9 +17,8 @@ use mysql::prelude::Queryable;
 use crate::DbError;
 use crate::row::Fields;
 
-/// Boot read + truncate (`GameEventMgr::Initialize`
-/// character-DB half). Returns the events that were
-/// active at the previous shutdown.
+/// Boot read + truncate. Returns the events that were active at
+/// the previous shutdown.
 ///
 /// # Errors
 ///
@@ -37,7 +34,7 @@ pub fn load_and_clear_status(conn: &mut mysql::Conn) -> Result<Vec<u16>, DbError
     Ok(events)
 }
 
-/// `ApplyNewEvent` status write.
+/// Event-start status write.
 ///
 /// # Errors
 ///
@@ -50,7 +47,7 @@ pub fn insert_status(conn: &mut mysql::Conn, event: u16) -> Result<(), DbError> 
     Ok(())
 }
 
-/// `UnApplyEvent` status write.
+/// Event-stop status write.
 ///
 /// # Errors
 ///

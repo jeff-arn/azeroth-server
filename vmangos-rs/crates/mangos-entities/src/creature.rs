@@ -1,25 +1,22 @@
-//! The Creature aggregate and the Slice 3 spawn subset of
-//! `Creature::LoadFromDB` → `Create` → `UpdateEntry` →
-//! `LoadCreatureAddon` (`Creature.cpp:295-593,1225-1265,
-//! 1658-1801,2723-2762`).
+//! The Creature aggregate and the DB-spawn materialization path:
+//! load from DB → create → update entry → load addon.
 //!
 //! Included: entry/display choice (addon override,
 //! probability roll, equal-chance roll), random-gender
 //! display swap, scale/native display, level roll,
-//! `InitStatsForLevel` health/mana/damage/armor/stats from
+//! level-init health/mana/damage/armor/stats from
 //! CLS, resistances, attack times, faction/NPC flags,
 //! sheath/stand/emote from the addon, mount display,
 //! equipment-template roll into virtual item fields, walk
 //! vs always-run, react state default, respawn bookkeeping
-//! inputs, and the naked `UpdateAllStats` projections
+//! inputs, and the naked stat projections
 //! (stats + resistances copied from create values).
 //!
-//! Deferred (recorded): spawn auras and `UpdateAllStats`
-//! combat fields (attack power, damage words — Slice 5),
-//! AI initialization (Slice 6), creature groups/linking and
+//! Deferred: spawn auras and combat-field stat math (attack power,
+//! damage words), AI initialization, creature groups/linking and
 //! game-event overrides, loot-wield generation, flying
-//! ground-relocation for dead spawns (needs terrain height;
-//! the map slice supplies it), and equipment stat effects.
+//! ground-relocation for dead spawns (needs terrain height,
+//! supplied by the map layer), and equipment stat effects.
 
 use mangos_guid::{HighGuid, TypeId};
 use mangos_movement::movement_info::{MovementFlags, Position};
@@ -43,23 +40,22 @@ use crate::unit::{
     check_valid_scale,
 };
 
-/// `urand(min, max)` inclusive, as the C++ global. The map
-/// layer owns the RNG; goldens plug a deterministic one.
+/// Inclusive `urand(min, max)`; the map layer owns the RNG, tests
+/// plug a deterministic one.
 pub trait SpawnRng {
     fn urand(&mut self, min: u32, max: u32) -> u32;
 }
 
-/// Per-rank rate config (`Rate.Creature.*`, corpse decays).
-/// Indexed by `CreatureElite` rank; the C++ default arm uses
-/// the elite rate.
+/// Per-rank rate config (creature HP/damage/spell-damage rates plus
+/// corpse decays). Indexed by creature rank; unknown ranks use the
+/// elite rate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CreatureRates {
     /// HP rates [normal, elite, rareelite, worldboss, rare].
     pub hp: [f32; 5],
     /// Damage rates, same order.
     pub damage: [f32; 5],
-    /// Spell-damage rates (`Rate.Creature.*.SpellDamage`,
-    /// `Creature::_GetSpellDamageMod`), same order.
+    /// Spell-damage rates, same order.
     pub spell_damage: [f32; 5],
     /// Corpse decay seconds [normal, elite, rareelite,
     /// worldboss, rare].
@@ -67,8 +63,7 @@ pub struct CreatureRates {
 }
 
 impl Default for CreatureRates {
-    /// Fork code defaults (`World.cpp:746-750`):
-    /// all rates 1.0; decays 300/600/1200/3600/900.
+    /// Defaults: all rates 1.0; decays 300/600/1200/3600/900.
     fn default() -> Self {
         Self {
             hp: [1.0; 5],
@@ -80,15 +75,15 @@ impl Default for CreatureRates {
 }
 
 impl CreatureRates {
-    /// `Creature::_GetSpellDamageMod(rank)`.
+    /// Spell-damage rate for a rank.
     #[must_use]
     pub fn spell_damage_by_rank(&self, rank: u32) -> f32 {
         Self::by_rank(self.spell_damage, rank)
     }
 
     fn by_rank(rates: [f32; 5], rank: u32) -> f32 {
-        // CREATURE_ELITE_NORMAL 0, ELITE 1, RAREELITE 2,
-        // WORLDBOSS 3, RARE 4; default arm = elite.
+        // Ranks: normal 0, elite 1, rare-elite 2, world boss 3,
+        // rare 4; default arm = elite.
         rates[match rank {
             0 => 0,
             2 => 2,
@@ -109,7 +104,7 @@ impl CreatureRates {
     }
 }
 
-/// `UNIT_DISPLAY_ID_BOX` placeholder (`UnitDefines.h:862`).
+/// Box placeholder display id.
 pub const UNIT_DISPLAY_ID_BOX: u32 = 4;
 const UNIT_BYTE2_FLAG_AURAS: u8 = 0x10;
 const UNIT_BYTE2_FLAG_PVP: u8 = 0x01;
@@ -121,7 +116,7 @@ pub const UNIT_FLAG_PET_ABANDON: u32 = 0x0000_0020;
 const UNIT_BYTE2_FLAG_UNK3: u8 = 0x08;
 const UNIT_BYTE2_FLAG_UNK5: u8 = 0x20;
 
-/// `enum PetType` subset carried on the aggregate.
+/// Pet kinds carried on the aggregate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetKind {
     Summon,
@@ -140,7 +135,7 @@ const FLAG_EXTRA_APPEAR_DEAD: u32 = 0x0000_4000;
 /// `REACT_DEFENSIVE` (`enum ReactStates`).
 pub const REACT_DEFENSIVE: u8 = 1;
 
-/// Why a spawn was refused (`LoadFromDB` false returns).
+/// Why a spawn was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpawnError {
     /// `SPAWN_FLAG_DISABLED` and not forced.
@@ -156,14 +151,13 @@ pub enum SpawnError {
 /// Resolves DBC-derived display data (keeps this crate
 /// DBC-free, like the player inputs).
 pub struct DisplayResolver<'a> {
-    /// `GetScaleForDisplayId(display_id)`.
+    /// Scale for a display id.
     pub scale_for_display: &'a dyn Fn(u32) -> f32,
-    /// `UpdateModelData` inputs for a display id.
+    /// Model data for a display id.
     pub model_for_display: &'a dyn Fn(u32) -> Option<ModelData>,
 }
 
-/// Item prototype fields `SetVirtualItem` copies
-/// (`Creature.cpp:4007-4031`).
+/// Item prototype fields copied into virtual-item slots.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VirtualItemPrototype {
     pub display_id: u32,
@@ -174,10 +168,8 @@ pub struct VirtualItemPrototype {
     pub sheath: u8,
 }
 
-/// One limited-stock vendor counter
-/// (`VendorItemCount`, `Creature.h`): the running
-/// stock for one vendor item on one creature
-/// instance, with its restock cadence.
+/// One limited-stock vendor counter: the running stock for one
+/// vendor item on one creature instance, with its restock cadence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VendorItemCount {
     pub item_id: u32,
@@ -190,82 +182,75 @@ pub struct VendorItemCount {
 
 /// The Creature aggregate.
 #[derive(Clone, Debug)]
-#[allow(clippy::struct_excessive_bools)] // mirrors the C++ member set
+#[allow(clippy::struct_excessive_bools)] // Independent boolean state flags by design
 pub struct Creature {
     pub unit: UnitBase,
-    /// `m_originalEntry`.
+    /// Template entry at spawn.
     pub original_entry: u32,
     /// Chosen template (owned clone of the store row).
     pub info: CreatureInfo,
-    /// Spawn row, when DB-spawned (`m_creatureData`).
+    /// Spawn row, when DB-spawned.
     pub data: Option<CreatureSpawn>,
     pub home_position: Position,
     pub wander_distance: f32,
-    /// `m_respawnDelay` (seconds; rolled per spawn).
+    /// Respawn delay in seconds (rolled per spawn).
     pub respawn_delay: u32,
-    /// `m_respawnTime` (unix seconds; 0 = ready).
+    /// Respawn time (unix seconds; 0 = ready).
     pub respawn_time: u64,
     /// Set when an expired persisted respawn row was
-    /// consumed: the map layer must persist 0
-    /// (`SaveCreatureRespawnTime(guid, 0)`).
+    /// consumed: the map layer must persist 0 for this spawn.
     pub respawn_row_expired: bool,
-    /// `m_corpseDelay`.
+    /// Corpse delay in seconds.
     pub corpse_delay: u32,
-    /// `m_isActiveObject` (`SPAWN_FLAG_ACTIVE`).
+    /// Active-object flag (spawn flag).
     pub is_active_object: bool,
-    /// `m_visibilityModifier`.
+    /// Visibility modifier.
     pub visibility_modifier: f32,
-    /// `SelectLevel` rolled maxima before aura stat
-    /// deltas (the fork's `UNIT_MOD_HEALTH` /
-    /// `UNIT_MOD_POWER_MANA` `BASE_VALUE` registers).
+    /// Rolled level maxima before aura stat deltas (health /
+    /// mana base-value registers).
     pub spawn_max_health: u32,
     pub spawn_max_mana: u32,
-    /// `m_defaultMovementType` (spawn row wins over
-    /// template).
+    /// Default movement type (spawn row wins over template).
     pub default_movement_type: u32,
-    /// `m_reactState` initial (defensive for non-pets).
+    /// Initial react state (defensive for non-pets).
     pub react_state: u8,
-    /// `UNIT_STATE_RUNNING` default (`flags_extra` always-run).
+    /// Running default (always-run extra flag).
     pub default_running: bool,
-    /// `m_mountId`.
+    /// Mount display id.
     pub mount_id: u32,
-    /// Spawn-time `OBJECT_FIELD_SCALE_X` (S-41F): the scale the
-    /// fork scripts snapshot into `m_fDefaultSize`/`m_initialScale`
-    /// for reset-time restore.
+    /// Spawn-time object scale (snapshot for reset-time restore).
     pub spawn_scale: f32,
-    /// `m_spells[CREATURE_MAX_SPELLS]` (template copy).
+    /// Template spell list.
     pub spells: [u32; 4],
-    /// `m_defaultGossipMenuId`.
+    /// Default gossip menu id.
     pub gossip_menu_id: u32,
     /// Base weapon damage ranges [(min,max) ×3: base, off,
-    /// ranged] (`SetBaseWeaponDamage` results).
+    /// ranged].
     pub base_weapon_damage: [(f32, f32); 3],
     /// Create resistances per school (armor from CLS,
     /// the rest from the template).
     pub create_resistances: [f32; MAX_SPELL_SCHOOL],
-    /// Deferred spawn auras (template or addon list, addon
-    /// non-empty wins in C++ truthiness terms; Slice 5
-    /// applies them).
+    /// Deferred spawn auras (template or addon list, addon non-empty
+    /// wins; applied by the aura pass).
     pub pending_auras: Vec<u32>,
-    /// `m_equipmentId`.
+    /// Equipment template id.
     pub equipment_id: u32,
-    /// `m_isDeadByDefault` (spawned dead by data).
+    /// Spawned dead by data.
     pub is_dead_by_default: bool,
-    /// `m_corpseDecayTimer` (ms remaining as a corpse).
+    /// Corpse decay timer (ms remaining as a corpse).
     pub corpse_decay_timer: i64,
-    /// Limited vendor stock counters
-    /// (`m_vendorItemCounts`, Tier 4 step 4c).
+    /// Limited vendor stock counters.
     pub vendor_item_counts: Vec<VendorItemCount>,
 }
 
 impl Creature {
-    /// `LoadFromDB(guidlow, map, force)` + `Create` subset.
+    /// Spawns a creature from a DB row plus templates.
     /// `respawn_time` is the persisted value for this spawn
-    /// (0 when none); `now_unix` is `time(nullptr)`.
+    /// (0 when none); `now_unix` is unix time.
     ///
     /// # Errors
     ///
-    /// [`SpawnError`] for the C++ false returns.
+    /// [`SpawnError`] for refused spawns.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_from_db(
         guid_low: u32,
@@ -316,12 +301,9 @@ impl Creature {
         creature.unit.world.relocate(creature.home_position);
         creature.wander_distance = data.wander_distance;
         creature.respawn_delay = data.random_respawn_time(|min, max| rng.urand(min, max));
-        // Health/mana percentages from the spawn row were
-        // applied in SelectLevel via UpdateEntry's
-        // preserveHPAndPower=false at create (100%), then
-        // LoadFromDB cannot re-scale; the C++ create path
-        // passes 100. Death state from flags/percent:
-        #[allow(clippy::float_cmp)] // C++ `!data->health_percent` is an exact zero test
+        // Health/mana start at 100% from the create path; the spawn
+        // row cannot re-scale them. Death state from flags/percent:
+        #[allow(clippy::float_cmp)] // Exact zero test on the spawn-row health percent
         if data.spawn_flags & SPAWN_FLAG_DEAD != 0 || data.health_percent == 0.0 {
             creature.unit.death_state = DeathState::Dead;
             creature.is_dead_by_default = data.spawn_flags & SPAWN_FLAG_DEAD != 0;
@@ -335,8 +317,8 @@ impl Creature {
         creature.respawn_time = respawn_time;
         if respawn_time > now_unix {
             creature.unit.death_state = DeathState::Dead;
-            // Flying ground-relocation needs terrain height
-            // (map slice); recorded deviation.
+            // Flying ground-relocation needs terrain height from the
+            // map layer; not relocated here.
         } else if respawn_time != 0 {
             creature.respawn_time = 0;
             creature.respawn_row_expired = true;
@@ -344,16 +326,13 @@ impl Creature {
         Ok(creature)
     }
 
-    /// `Pet::Create(guid, pos, cinfo, petNumber)`:
-    /// creature create with the pet number in the GUID
-    /// entry slot (this fork's `GetHighGuid` is always
-    /// UNIT pre-3.x), followed by
-    /// `Pet::InitStatsForLevel`. Position/map are the
-    /// caller's (`CreatureCreatePos` final point).
+    /// Creates a pet creature with the pet number in the GUID entry
+    /// slot (GUIDs here are always unit GUIDs), then initializes pet
+    /// stats for the level. Position/map are the caller's.
     ///
     /// # Errors
     ///
-    /// [`SpawnError`] for the C++ false returns.
+    /// [`SpawnError`] for refused spawns.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_pet(
         guid_low: u32,
@@ -385,19 +364,16 @@ impl Creature {
             rates,
             rng,
         )?;
-        creature.is_active_object = true; // `m_isActiveObject` in Pet ctor path
+        creature.is_active_object = true; // Pets are always active objects
         creature.init_pet_stats_for_level(level, kind, level_info, owner_is_player, cls, rates);
         Ok(creature)
     }
 
-    /// `Pet::InitStatsForLevel(petlevel, owner)`
-    /// (player-owner rate arms; creature-owner uses
-    /// the per-rank config rates like the fork's
-    /// `_GetHealthMod/_GetDamageMod`). Also the
-    /// `GivePetLevel` re-init entry: current
-    /// health/power percents survive via the max
-    /// writes the fork's `UpdateAllStats` performs
-    /// (values clamp to the new maxima).
+    /// Initializes pet stats for a level (also the re-init entry for
+    /// pet level-ups). Player-owned pets use rate 1.0; creature-owned
+    /// pets use the per-rank config rates. Current health/power
+    /// percents survive via the max writes (values clamp to the new
+    /// maxima).
     #[allow(clippy::cast_precision_loss)]
     pub fn init_pet_stats_for_level(
         &mut self,
@@ -428,8 +404,7 @@ impl Creature {
                 PetKind::Guardian => {}
             }
             v.set_u32(offsets::UNIT_FIELD_LEVEL, level);
-            // Attack times from the template (fork
-            // re-asserts them here).
+            // Attack times from the template (re-asserted here).
             v.set_f32(
                 offsets::UNIT_FIELD_BASEATTACKTIME,
                 self.info.base_attack_time as f32,
@@ -457,10 +432,8 @@ impl Creature {
         } else {
             CreatureRates::by_rank(rates.damage, rank)
         };
-        // Power type via the creature arm (fork
-        // `SetInitCreaturePowerType`); hunter pets are
-        // forced to focus by the map layer after stats
-        // (fork does it in CreateBaseAtCreature/load).
+        // Power type via the creature arm; hunter pets are forced to
+        // focus by the map layer after stats.
         if stats.mana > 0 {
             self.unit.world.object.values_mut().set_byte(
                 offsets::UNIT_FIELD_BYTES_0,
@@ -474,9 +447,8 @@ impl Creature {
         self.create_resistances[0] = create.2;
         self.set_pet_create_health_mana(create.3, create.4);
         self.set_pet_create_stats(create.5);
-        // Naked projections (stats/resistances/AP fields)
-        // at the new create values, as `UpdateAllStats`
-        // does after stat init.
+        // Naked projections (stats/resistances/AP fields) at the new
+        // create values.
         self.unit.base_attack_power = stats.attack_power as f32;
         {
             let v = self.unit.world.object.values_mut();
@@ -498,10 +470,8 @@ impl Creature {
         }
     }
 
-    /// The per-kind create-value computation of
-    /// `Pet::InitStatsForLevel` (split out for the
-    /// clippy line budget): (min dmg, max dmg, armor,
-    /// health, mana, stats).
+    /// Per-kind create-value computation (split out for the clippy
+    /// line budget): (min dmg, max dmg, armor, health, mana, stats).
     #[allow(clippy::cast_precision_loss, clippy::too_many_arguments)]
     fn pet_create_values(
         &self,
@@ -621,8 +591,8 @@ impl Creature {
         self.unit.create_stats = stats;
     }
 
-    /// `Create` + `CreateFromProto` + `UpdateEntry(entry,
-    /// preserve=false)` + `LoadCreatureAddon` subset.
+    /// Builds a creature: base object, template entry, level stats,
+    /// addon, and equipment.
     #[allow(clippy::too_many_arguments)]
     fn create(
         guid_low: u32,
@@ -648,7 +618,7 @@ impl Creature {
             ),
             UNIT_END,
         );
-        // GetHighGuid is always HIGHGUID_UNIT pre-3.x.
+        // GUIDs here are always unit GUIDs.
         object.create(guid_low, first_creature_id, HighGuid::UNIT);
         let mut world = WorldObjectBase::new(object);
         world.name.clone_from(&info.name);
@@ -703,7 +673,7 @@ impl Creature {
         Ok(creature)
     }
 
-    /// `InitEntry` subset (event data excluded).
+    /// Applies the template entry (event data excluded).
     fn init_entry(
         &mut self,
         addon: Option<&CreatureDataAddon>,
@@ -753,9 +723,7 @@ impl Creature {
         Ok(())
     }
 
-    /// `UpdateSpeed(MOVE_WALK/RUN)` inputs:
-    /// `GetBaseWalkSpeedRate`/`GetBaseRunSpeedRate` at
-    /// native display, unmounted.
+    /// Walk/run speed-rate inputs at native display, unmounted.
     fn update_speed_rates(&mut self) {
         self.unit.speed_rate[MOVE_WALK] = if self.info.speed_walk == 0.0 {
             self.unit.display_speed_walk
@@ -770,8 +738,7 @@ impl Creature {
         self.unit.base_speed_rate = self.unit.speed_rate;
     }
 
-    /// `SelectLevel` (level already rolled by the caller,
-    /// in C++ call order) + `InitStatsForLevel`.
+    /// Applies the caller-rolled level plus level stats.
     fn select_level(
         &mut self,
         level: u32,
@@ -788,8 +755,8 @@ impl Creature {
         self.init_stats_for_level(percent_health, percent_mana, cls, rates);
     }
 
-    /// `Creature::InitStatsForLevel` (non-pet path).
-    #[allow(clippy::float_cmp)] // C++ compares percents exactly
+    /// Level stats for the non-pet path.
+    #[allow(clippy::float_cmp)] // Exact percent comparison is intentional
     fn init_stats_for_level(
         &mut self,
         percent_health: f32,
@@ -798,7 +765,8 @@ impl Creature {
         rates: &CreatureRates,
     ) {
         let stats = cls.get(self.info.unit_class, self.unit.level());
-        // SetInitCreaturePowerType (Creature.cpp:1631-1656).
+        // Power type: mana classes keep mana; rogues get energy,
+        // everything else gets rage.
         if stats.mana > 0 {
             self.unit.world.object.values_mut().set_byte(
                 offsets::UNIT_FIELD_BYTES_0,
@@ -851,8 +819,8 @@ impl Creature {
             self.unit
                 .set_power(POWER_MANA, set_percent(mana, percent_mana));
         }
-        // Damage (base weapon ranges; field words are
-        // UpdateAllStats combat math, Slice 5).
+        // Damage base weapon ranges (field words are combat-stat math
+        // applied later).
         let damage_mod = CreatureRates::by_rank(rates.damage, rank);
         let melee_avg = stats.melee_damage * self.info.damage_multiplier * damage_mod;
         let melee_var = melee_avg * self.info.damage_variance;
@@ -866,10 +834,9 @@ impl Creature {
             ),
             (ranged_avg - ranged_var, ranged_avg + ranged_var),
         ];
-        // Spawn-time `UpdateAttackPowerAndDamage` +
-        // `UpdateDamagePhysical` (Slice 6): modifiers are
-        // all identity at spawn, so the AP factor is 1.0
-        // and the field words equal the base ranges.
+        // Spawn-time attack power/damage: modifiers are all identity
+        // at spawn, so the AP factor is 1.0 and the field words equal
+        // the base ranges.
         #[allow(clippy::cast_precision_loss)]
         {
             self.unit.base_attack_power = stats.attack_power as f32;
@@ -903,12 +870,9 @@ impl Creature {
         }
     }
 
-    /// The `HandleStatModifier` update dispatch for aura
-    /// stat changes: `Creature::UpdateStats` fields plus
-    /// `UpdateMaxHealth` / `UpdateMaxPower(MANA)`
-    /// (`StatSystem.cpp:766/781`; spawn maxima carry
-    /// the spawn-time `BASE_VALUE`, aura TOTAL groups
-    /// apply on top).
+    /// Refreshes derived stats on aura stat changes: stat fields plus
+    /// max health / max mana. Spawn maxima carry the spawn-time base
+    /// value; aura total groups apply on top.
     pub fn refresh_derived_stats(&mut self) {
         for i in 0..MAX_STATS {
             #[allow(clippy::cast_possible_truncation)]
@@ -935,15 +899,13 @@ impl Creature {
         self.unit.set_max_power(POWER_MANA, max_mana);
     }
 
-    /// The `UpdateEntry` tail after `SelectLevel` (resists,
-    /// attack times, naked stat projection, faction, NPC
-    /// flags, static/extra flag projections, `PvP` byte,
-    /// spells).
-    #[allow(clippy::cast_precision_loss)] // C++ converts res ints to float identically
+    /// The entry tail after level selection (resists, attack times,
+    /// naked stat projection, faction, NPC flags, static/extra flag
+    /// projections, `PvP` byte, spells).
+    #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the int-to-float conversion
     fn apply_entry_tail(&mut self) {
-        // SetCreateResistance for magic schools (order in
-        // C++: holy, fire, nature, frost, shadow, arcane =
-        // schools 1..6).
+        // Create resistances for magic schools: holy, fire, nature,
+        // frost, shadow, arcane = schools 1..6.
         self.create_resistances[1] = self.info.holy_res as f32;
         self.create_resistances[2] = self.info.fire_res as f32;
         self.create_resistances[3] = self.info.nature_res as f32;
@@ -965,8 +927,8 @@ impl Creature {
                 self.info.ranged_attack_time as f32,
             );
         }
-        // Naked UpdateAllStats: stats/resistances copy from
-        // create values (float->int truncation like C++).
+        // Naked stat projection: stats/resistances copy from create
+        // values (float-to-int truncation).
         for i in 0..MAX_STATS {
             let value = self.unit.create_stats[i] as i32;
             self.unit.set_stat(i, value);
@@ -989,9 +951,8 @@ impl Creature {
         {
             let v = self.unit.world.object.values_mut();
             v.set_u32(offsets::UNIT_NPC_FLAGS, npc_flags);
-            // SetSheath(MELEE) + misc AURAS byte (UpdateEntry
-            // before SelectLevel in C++; same result here
-            // since nothing between touches bytes 2).
+            // Sheath melee + misc AURAS byte (order-independent here:
+            // nothing between touches byte 2).
             v.set_byte(offsets::UNIT_FIELD_BYTES_2, 0, 1);
             let mut misc = UNIT_BYTE2_FLAG_AURAS;
             if pvp {
@@ -1012,10 +973,9 @@ impl Creature {
         self.spells = self.info.spells;
     }
 
-    /// `LoadCreatureAddon(false)` value half (aura apply
-    /// deferred: ids land in `pending_auras`; the addon list
-    /// wins when present-and-nonempty, C++ pointer
-    /// truthiness on the parsed array).
+    /// Loads the addon value half (aura apply deferred: ids land in
+    /// `pending_auras`; the addon list wins when present and
+    /// non-empty).
     fn load_addon(&mut self, addon: Option<&CreatureDataAddon>) {
         let (stand, sheath, emote) = if let Some(a) = addon {
             self.mount_id = if a.mount_display_id == u32::MAX {
@@ -1044,12 +1004,11 @@ impl Creature {
         v.set_u32(offsets::UNIT_NPC_EMOTESTATE, emote);
     }
 
-    /// `LoadDefaultEquipment` + `LoadEquipment(id, true)`:
-    /// addon equipment (>= 0) wins over the template's;
-    /// addon -1 = template, -2 = none (our addon stores the
-    /// words signed). Roll is `ChooseEquipmentEntry`:
-    /// `urand(0, total-1)`, first cumulative sum above the
-    /// roll. An equipment id of 0 clears the slots (force).
+    /// Loads default equipment: addon equipment (>= 0) wins over the
+    /// template's; addon -1 = template, -2 = none (the addon stores
+    /// the words signed). The roll is `urand(0, total-1)` with the
+    /// first cumulative sum above the roll winning. Equipment id 0
+    /// clears the slots.
     fn load_default_equipment(
         &mut self,
         addon: Option<&CreatureDataAddon>,
@@ -1065,8 +1024,7 @@ impl Creature {
         self.load_equipment(equip_id, equipment, virtual_items, rng);
     }
 
-    /// `LoadEquipment(equip_id, force=true)`: apply one
-    /// equipment template (0 clears the slots).
+    /// Applies one equipment template (0 clears the slots).
     pub fn load_equipment(
         &mut self,
         equip_id: u32,
@@ -1108,8 +1066,8 @@ impl Creature {
                 } else {
                     virtual_items(item_id)
                 };
-                // Unknown prototypes leave the slot untouched
-                // in C++ (error log); fresh slots are 0 anyway.
+                // Unknown prototypes leave the slot untouched; fresh
+                // slots are 0 anyway.
                 if item_id == 0 || proto.is_some() {
                     self.set_virtual_item(slot as u16, proto);
                 }
@@ -1117,14 +1075,12 @@ impl Creature {
         }
     }
 
-    /// `SetVirtualItem(slot, itemId)` for script
-    /// equipment changes (Slice 6b).
+    /// Applies a script-driven equipment change to one virtual-item slot.
     pub fn apply_virtual_item(&mut self, slot: u16, proto: Option<VirtualItemPrototype>) {
         self.set_virtual_item(slot, proto);
     }
 
-    /// `SetVirtualItem(slot, proto)` value writes; `None`
-    /// clears the slot.
+    /// Writes one virtual-item slot; `None` clears it.
     fn set_virtual_item(&mut self, slot: u16, proto: Option<VirtualItemPrototype>) {
         let v = self.unit.world.object.values_mut();
         let info = offsets::UNIT_VIRTUAL_ITEM_INFO + slot * 2;
@@ -1160,9 +1116,8 @@ fn set_percent(max: u32, percent: f32) -> u32 {
     value as u32
 }
 
-/// `ChooseDisplayId` (no game-event data in Slice 3):
-/// addon override, then probability roll, then equal
-/// chance, then the box placeholder.
+/// Chooses a display id (no game-event data): addon override, then
+/// probability roll, then equal chance, then the box placeholder.
 fn choose_display(
     info: &CreatureInfo,
     addon: Option<&CreatureDataAddon>,
@@ -1213,9 +1168,9 @@ fn choose_display(
     }
 }
 
-/// `Creature::ChooseDisplayId(template)` without a spawn
-/// addon or game event (mount/transform aura handlers);
-/// returns `(display_id, displayScale)`.
+/// Chooses a display id without a spawn addon or game event (for
+/// mount/transform aura handlers); returns `(display_id,
+/// display_scale)`.
 #[must_use]
 pub fn choose_display_id_for_template(
     info: &CreatureInfo,
@@ -1225,8 +1180,7 @@ pub fn choose_display_id_for_template(
     choose_display(info, None, display, rng)
 }
 
-/// `GetCreatureDisplayInfoRandomGender(display)->display_id`
-/// fallback chain collapsed to the input display.
+/// Falls back to the input display when no other-gender addon applies.
 #[must_use]
 pub fn random_gender_display(
     addons: &mangos_world_data::spawn_support::DisplayInfoAddons,
@@ -1236,8 +1190,7 @@ pub fn random_gender_display(
     random_gender_addon(addons, display_id, rng).map_or(display_id, |a| a.display_id)
 }
 
-/// `GetCreatureDisplayInfoRandomGender`: 50% swap to the
-/// other-gender display when both addons exist.
+/// 50% swap to the other-gender display when both addons exist.
 fn random_gender_addon(
     addons: &mangos_world_data::spawn_support::DisplayInfoAddons,
     display_id: u32,

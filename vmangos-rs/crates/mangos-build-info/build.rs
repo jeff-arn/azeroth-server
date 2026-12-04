@@ -1,6 +1,5 @@
-//! Captures the git revision exactly as the C++ build does
-//! (`vmangos/CMakeLists.txt:148-162`): `rev-parse --short=20 HEAD` and
-//! `show -s --format=%ci`, falling back to `unknown` /
+//! Captures the git revision at build time: `rev-parse --short=20
+//! HEAD` and `show -s --format=%ci`, falling back to `unknown` /
 //! `1970-01-01 00:00:00 +0000` when git or a repo is unavailable.
 
 use std::process::Command;

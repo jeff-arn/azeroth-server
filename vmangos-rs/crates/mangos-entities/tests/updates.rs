@@ -1,5 +1,5 @@
 //! Block-builder tests with expected bytes hand-assembled from
-//! `Object.cpp:236-940` (never from the Rust builders).
+//! the wire layout (never from the Rust builders).
 
 use mangos_entities::object::{MarkEffect, ObjectBase};
 use mangos_entities::update::{

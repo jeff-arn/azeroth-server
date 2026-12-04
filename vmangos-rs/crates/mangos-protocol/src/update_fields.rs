@@ -1,20 +1,16 @@
 //! Update-field metadata for build 5875 (1.12.1): the
 //! `UpdateFieldData` shape, value types, visibility flags, per-type
-//! flags arrays, and name/offset lookups, ported from
-//! `vmangos/src/game/Objects/UpdateFields.h` (`:111-153`) and
-//! `UpdateFields.cpp` (`:46-121`). The row data itself lives in the
-//! generated [`crate::update_field_table`] (324 rows from
-//! `UpdateFields_1_12_1.cpp`; the sibling header's offset comments
-//! are stale for CONTAINER/PLAYER and are never used as a source).
+//! flags arrays, and name/offset lookups.
+//!
+//! The row data itself lives in the generated [`crate::update_field_table`]
+//! (324 rows; the sibling header's offset comments are stale for
+//! CONTAINER/PLAYER and are never used as a source).
 //!
 //! Deviations forced by layering, same rule as `mangos-guid`:
-//! `GetUpdateFieldFlagsArray` logs an error and returns null for
-//! `TYPEID_OBJECT` in C++; [`update_field_flags`] returns `None`
-//! and the caller decides the logging policy. The C++ flags arrays
-//! are built into default-initialised `std::array`s (indeterminate
-//! where uncovered); the 5875 rows tile every block completely
-//! (generator-asserted), and the Rust arrays zero-initialise, which
-//! agrees on every covered offset.
+//! [`update_field_flags`] returns `None` for [`TypeId::Object`], and the
+//! caller decides the logging policy. The 5875 rows tile every block
+//! completely (generator-asserted), and the Rust arrays zero-initialise,
+//! which agrees on every covered offset.
 
 use mangos_guid::TypeId;
 
@@ -23,8 +19,8 @@ use crate::update_field_table::{
     offsets,
 };
 
-/// `enum TypeMask` (`ObjectGuid.h:47-57`). Distinct from
-/// [`TypeId`]: rows are keyed by mask, objects carry a type id.
+/// Object-type bitmask. Distinct from [`TypeId`]: rows are keyed by mask,
+/// objects carry a type id.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 #[repr(transparent)]
 pub struct TypeMask(pub u8);
@@ -33,7 +29,7 @@ impl TypeMask {
     pub const OBJECT: Self = Self(0x01);
     pub const ITEM: Self = Self(0x02);
     pub const CONTAINER: Self = Self(0x04);
-    /// Players also have it (`ObjectGuid.h:52`).
+    /// Players also carry the unit bit.
     pub const UNIT: Self = Self(0x08);
     pub const PLAYER: Self = Self(0x10);
     pub const GAMEOBJECT: Self = Self(0x20);
@@ -45,7 +41,7 @@ impl TypeMask {
         self.0
     }
 
-    /// Any-bit test, matching the C++ `mask & other` checks.
+    /// Any-bit test.
     #[must_use]
     pub const fn intersects(self, other: Self) -> bool {
         self.0 & other.0 != 0
@@ -67,7 +63,7 @@ impl std::ops::BitOr for TypeMask {
     }
 }
 
-/// `enum UpdateFieldValueTypes` (`UpdateFields.h:111-120`).
+/// Value types of update fields.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]
 pub enum UpdateFieldType {
@@ -81,7 +77,7 @@ pub enum UpdateFieldType {
     Bytes2 = 6,
 }
 
-/// `enum UpdateFieldFlags` (`UpdateFields.h:122-134`), a `u16` bitset.
+/// Visibility flags of update fields, a `u16` bitset.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(transparent)]
 pub struct UpdateFieldFlags(pub u16);
@@ -110,8 +106,7 @@ impl UpdateFieldFlags {
     }
 }
 
-/// `struct UpdateFieldData` (`UpdateFields.h:136-146`): one row of
-/// the generated table. `offset`/`size` are in 32-bit words.
+/// One row of the generated table. `offset`/`size` are in 32-bit words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UpdateFieldData {
     pub object_type_mask: TypeMask,
@@ -122,8 +117,7 @@ pub struct UpdateFieldData {
     pub flags: UpdateFieldFlags,
 }
 
-/// `SetupUpdateFieldFlagsArray` (`UpdateFields.cpp:46-61`): fill a
-/// per-word flags array from every row whose mask intersects.
+/// Fills a per-word flags array from every row whose mask intersects.
 const fn setup_flags<const SIZE: usize>(mask: TypeMask) -> [u16; SIZE] {
     let mut flags = [0u16; SIZE];
     let mut row = 0;
@@ -142,32 +136,30 @@ const fn setup_flags<const SIZE: usize>(mask: TypeMask) -> [u16; SIZE] {
     flags
 }
 
-/// `g_containerUpdateFieldFlags` (`UpdateFields.cpp:63`).
+/// Per-word flags for container blocks.
 pub static CONTAINER_FIELD_FLAGS: [u16; CONTAINER_END as usize] = setup_flags(
     TypeMask::OBJECT
         .union(TypeMask::ITEM)
         .union(TypeMask::CONTAINER),
 );
-/// `g_playerUpdateFieldFlags` (`UpdateFields.cpp:64`); also used for
-/// plain units, as in C++.
+/// Per-word flags for player blocks; also used for plain units.
 pub static PLAYER_FIELD_FLAGS: [u16; PLAYER_END as usize] = setup_flags(
     TypeMask::OBJECT
         .union(TypeMask::UNIT)
         .union(TypeMask::PLAYER),
 );
-/// `g_gameObjectUpdateFieldFlags` (`UpdateFields.cpp:65`).
+/// Per-word flags for gameobject blocks.
 pub static GAMEOBJECT_FIELD_FLAGS: [u16; GAMEOBJECT_END as usize] =
     setup_flags(TypeMask::OBJECT.union(TypeMask::GAMEOBJECT));
-/// `g_dynamicObjectUpdateFieldFlags` (`UpdateFields.cpp:66`).
+/// Per-word flags for dynamicobject blocks.
 pub static DYNAMICOBJECT_FIELD_FLAGS: [u16; DYNAMICOBJECT_END as usize] =
     setup_flags(TypeMask::OBJECT.union(TypeMask::DYNAMICOBJECT));
-/// `g_corpseUpdateFieldFlags` (`UpdateFields.cpp:67`).
+/// Per-word flags for corpse blocks.
 pub static CORPSE_FIELD_FLAGS: [u16; CORPSE_END as usize] =
     setup_flags(TypeMask::OBJECT.union(TypeMask::CORPSE));
 
-/// `UpdateFields::GetUpdateFieldFlagsArray` (`UpdateFields.cpp:69-98`).
-/// Returns `None` for [`TypeId::Object`], where C++ logs an error
-/// and returns null.
+/// Per-word flags array for a type id. Returns `None` for
+/// [`TypeId::Object`].
 #[must_use]
 pub fn update_field_flags(type_id: TypeId) -> Option<&'static [u16]> {
     match type_id {
@@ -180,16 +172,14 @@ pub fn update_field_flags(type_id: TypeId) -> Option<&'static [u16]> {
     }
 }
 
-/// `UpdateFields::GetUpdateFieldDataByName` (`UpdateFields.cpp:100-108`):
-/// first exact-name match in table order.
+/// First exact-name match in table order.
 #[must_use]
 pub fn field_by_name(name: &str) -> Option<&'static UpdateFieldData> {
     UPDATE_FIELDS_5875.iter().find(|f| f.name == name)
 }
 
-/// `UpdateFields::GetUpdateFieldDataByTypeMaskAndOffset`
-/// (`UpdateFields.cpp:110-121`): first row whose mask intersects and
-/// whose `[offset, offset + size)` covers `offset`.
+/// First row whose mask intersects and whose `[offset, offset + size)`
+/// covers `offset`.
 #[must_use]
 pub fn field_by_mask_and_offset(mask: TypeMask, offset: u16) -> Option<&'static UpdateFieldData> {
     UPDATE_FIELDS_5875.iter().find(|f| {
@@ -198,12 +188,10 @@ pub fn field_by_mask_and_offset(mask: TypeMask, offset: u16) -> Option<&'static 
     })
 }
 
-/// `GetIndexOfUpdateFieldForCurrentBuild` (`UpdateFields.h:74-109`):
-/// DB script commands store field indexes in the fixed 5875
-/// numbering (`enum UpdateFields5875`, `:51-70`); on any other build
-/// they remap to that build's offsets. This port is 5875-only, so
-/// the mapped values equal the inputs — the table-driven form is
-/// kept so a future progression build changes one function.
+/// Maps a DB-script field index to this build's offsets. DB script commands
+/// store field indexes in the fixed 5875 numbering; this crate is
+/// 5875-only, so the mapped values equal the inputs — the table-driven
+/// form is kept so a future build changes one function.
 #[must_use]
 pub const fn index_of_update_field_for_current_build(db_index: u32) -> u32 {
     let mapped = match db_index {

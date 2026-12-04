@@ -1,9 +1,6 @@
-//! Golden tests: every expected value below is hand-computed from the
-//! C++ formulas in `vmangos/src/game/ObjectGuid.h` (constructors :129-130,
-//! `GetEntry` :153, `GetCounter` :156, `HasEntry` :216-233,
-//! `GetTypeId` :176-201), `ObjectGuid.cpp` (`ClampPlayerGuid` :202-208,
-//! generator :78-106, `GetString` :56-73), and
-//! `vmangos/src/shared/ByteBuffer.h` (`appendPackGUID` :440-458).
+//! Golden tests: every expected value below is hand-computed from
+//! the 1.12.1 GUID layout and the packed-GUID codec (never from
+//! the Rust implementation).
 
 use mangos_guid::{
     GuidGenerator, HighGuid, ObjectGuid, PackedGuidError, TypeId, clamp_player_guid,
@@ -63,7 +60,7 @@ fn unknown_high_defaults_to_entry_bearing() {
 
 #[test]
 fn transport_maps_to_object_type_id_like_cpp() {
-    // HIGHGUID_TRANSPORT has no arm in C++ GetTypeId and falls to Object.
+    // Transports have no dedicated arm and fall to Object.
     assert_eq!(TypeId::from_high(HighGuid::TRANSPORT), TypeId::Object);
     assert_eq!(
         TypeId::from_high(HighGuid::MO_TRANSPORT),
@@ -148,7 +145,7 @@ fn generator_resumes_after_max_used_and_ranges_by_100() {
 
 #[test]
 fn generator_overflow_yields_none_but_freed_still_serve() {
-    // Entry-bearing max is 0xFF_FFFF; C++ refuses at next >= max - 1.
+    // Entry-bearing max is 0xFF_FFFF; allocation refuses at next >= max - 1.
     let mut generator = GuidGenerator::with_start(HighGuid::UNIT, 0x00FF_FFFE);
     assert_eq!(generator.generate(), None);
     generator.free(9);

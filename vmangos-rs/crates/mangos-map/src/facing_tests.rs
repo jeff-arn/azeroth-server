@@ -1,9 +1,8 @@
 //! Facing family writer tests (S-41B): `set_orientation` writes `o`
-//! (plus the `movementInfo` mirror, the fork's dual write in
-//! `WorldObject::SetOrientation`); `set_facing_to_object` turns toward
-//! the target (`GetAngle`); the moving guard keeps the fork
-//! `!IsStopped()` early-return; unknown/empty guids are silent
-//! no-ops. No DB (fixture stores only).
+//! (plus the movement-info mirror, the orientation dual write);
+//! `set_facing_to_object` turns toward the target (angle math);
+//! the moving guard keeps the not-stopped early-return;
+//! unknown/empty guids are silent no-ops. No DB (fixture stores only).
 
 use std::sync::Arc;
 
@@ -67,19 +66,19 @@ fn orientation_of(map: &Map, guid: ObjectGuid) -> f32 {
     map.unit_position(guid).expect("positioned").o
 }
 
-/// `SetOrientation` writes `o` (fork `Object.cpp:1467`).
+/// `set_orientation` writes `o`.
 #[test]
 fn set_orientation_writes_o() {
     let mut map = setup();
     let a = summon_at(&mut map, FACE_A, Position::new(0.0, 0.0, 0.0, 3.0));
     map.set_orientation(a, 1.5);
     assert!((orientation_of(&map, a) - 1.5).abs() < 1e-6);
-    // The `movementInfo` mirror follows (`ChangeOrientation`).
+    // The movement-info mirror follows.
     let mirrored = map.unit_base(a).expect("unit").world.movement_info.pos.o;
     assert!((mirrored - 1.5).abs() < 1e-6);
 }
 
-/// `SetFacingToObject` turns toward the target (fork `GetAngle`).
+/// `set_facing_to_object` turns toward the target (angle math).
 #[test]
 fn set_facing_to_object_turns_toward_target() {
     let mut map = setup();
@@ -90,7 +89,7 @@ fn set_facing_to_object_turns_toward_target() {
     assert!(orientation_of(&map, a).abs() < 1e-6);
 }
 
-/// Fork `!IsStopped()` early-return: no turn while a spline runs.
+/// Not-stopped early-return: no turn while a spline runs.
 #[test]
 fn set_facing_to_object_noop_while_moving() {
     let mut map = setup();
@@ -102,8 +101,8 @@ fn set_facing_to_object_noop_while_moving() {
     assert!((orientation_of(&map, a) - 3.0).abs() < 1e-6);
 }
 
-/// Unknown/empty endpoints are silent no-ops (fork would dereference
-/// null).
+/// Unknown/empty endpoints are silent no-ops (a null would be
+/// dereferenced).
 #[test]
 fn facing_unknown_guid_silent() {
     let mut map = setup();

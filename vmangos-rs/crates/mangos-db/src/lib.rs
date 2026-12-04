@@ -1,22 +1,14 @@
-//! MySQL access for the Rust port.
+//! MySQL access for the game and login databases.
 //!
-//! Phase 0 seed (`docs/RUST_MIGRATION_ARCHITECTURE.md` section 5): a
-//! connection constructor and the smallest useful read, so the
-//! `TEST_MYSQL_URL`-gated live-test harness has something real to prove.
-//! The Phase 1 design — one actor per database with per-character
-//! serial-lane ordering, prepared binds, and the migration gate —
-//! replaces this surface; do not build call sites on it yet.
+//! [`login::LoginDb`] is the per-DB actor for the login database;
+//! [`connect`]/[`Conn::count_migrations`] remain as the live-test probe.
+//! The generic [`actor::DbActor`], the [`migrations`] boot gate,
+//! [`connection_info::ConnectionInfo`], and [`world_auth::WorldAuthDb`]
+//! cover mangosd and the other databases.
 //!
-//! Driver choice: the pure-Rust `mysql` crate, per the migration
-//! document's recommendation (section 11) to prefer pure-Rust MySQL +
-//! rustls over recreating the C++ find-module/`libmysqlclient` pain;
-//! it also keeps a musl-static build possible. Owner-overridable.
-//!
-//! Phase 1: [`login::LoginDb`] is the per-DB actor for the login
-//! database; [`connect`]/[`Conn::count_migrations`] remain as the
-//! live-test probe. Phase 3 adds the generic [`actor::DbActor`],
-//! the [`migrations`] boot gate, [`connection_info::ConnectionInfo`],
-//! and [`world_auth::WorldAuthDb`] for mangosd.
+//! Driver choice: the pure-Rust `mysql` crate with rustls, avoiding a
+//! `libmysqlclient` dependency; it also keeps a musl-static build
+//! possible. Owner-overridable.
 
 use mysql::prelude::Queryable;
 
@@ -97,8 +89,8 @@ impl From<mysql::UrlError> for DbError {
     }
 }
 
-/// A single synchronous connection. Phase 1 replaces this with the
-/// per-DB actor; see the crate docs.
+/// A single synchronous connection for the live-test probe; server paths
+/// use the per-DB actor. See the crate docs.
 pub struct Conn(mysql::Conn);
 
 /// Open a connection from a `mysql://user:pass@host:port/db` URL.
@@ -113,8 +105,7 @@ pub fn connect(url: &str) -> Result<Conn, DbError> {
 
 impl Conn {
     /// Number of rows in the `migrations` table of the connected
-    /// database — the same table the C++ migration gate checks at boot
-    /// (`Database.cpp:570` per the migration document, section 5).
+    /// database — the same table the boot migration gate checks.
     ///
     /// # Errors
     /// Returns [`DbError`] if the query fails (e.g. table missing).
