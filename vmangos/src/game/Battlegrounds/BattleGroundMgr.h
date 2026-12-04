@@ -27,6 +27,7 @@
 #include "BattleGround.h"
 #include "Common.h"
 #include "Policies/Singleton.h"
+#include "Utilities/EventProcessor.h"
 
 typedef std::map<uint32, BattleGround*> BattleGroundSet;
 
