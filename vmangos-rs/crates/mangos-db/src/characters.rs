@@ -731,6 +731,10 @@ fn delete_cascade_txn(
         "DELETE FROM `mail` WHERE `receiver_guid` = ?",
         "DELETE FROM `mail_items` WHERE `receiver_guid` = ?",
         "DELETE FROM `character_pet` WHERE `owner_guid` = ?",
+        "DELETE FROM `wnl_achievement_earned` WHERE `guid` = ?",
+        "DELETE FROM `wnl_achievement_progress` WHERE `guid` = ?",
+        "DELETE FROM `wnl_character_spec` WHERE `guid` = ?",
+        "DELETE FROM `wnl_character_state` WHERE `guid` = ?",
     ] {
         conn.exec_drop(sql, (guid_low,)).map_err(DbError::Driver)?;
     }
