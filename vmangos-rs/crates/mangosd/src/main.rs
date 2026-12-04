@@ -1,14 +1,10 @@
-//! `mangosd` entry point: arguments and banner like the C++
-//! `src/mangosd/Main.cpp`, exit codes 0/1/2 (`World.h:77-79`)
-//! with SIGINT → restart (2) and SIGTERM → shutdown (0)
-//! (`Master.cpp:522-529`). No SIGSEGV anticrash handler is
-//! inherited; the supervisor decision is recorded in
-//! `docs/rust-migration-evidence/PHASE3-PROGRESS.md`.
+//! `mangosd` entry point: arguments, banner, and exit codes 0/1/2, with
+//! SIGINT → restart (2) and SIGTERM → shutdown (0). No SIGSEGV anticrash
+//! handler; crash supervision belongs to the supervisor.
 //!
-//! Boot sequence mirrors `Master::_StartDB` (`Master.cpp:458-482`):
-//! `RealmID` required, then World/Character/Login/Logs each connect
-//! and pass the migration gate, then `clearOnlineAccounts`. Static
-//! world-data loading lands in its own slice.
+//! Boot sequence: `RealmID` required, then World/Character/Login/Logs
+//! each connect and pass the migration gate, then online accounts are
+//! cleared. Static world-data loading is a separate boot stage.
 
 use std::future::Future;
 use std::path::Path;
@@ -70,8 +66,7 @@ fn print_usage(exe: &str) {
     );
 }
 
-/// `ParseServerStartupArguments` (POSIX flavour), mirroring the
-/// Rust realmd port of the same C++ code.
+/// Server startup argument parsing (POSIX flavour).
 fn parse_args() -> ArgOutcome {
     let mut args = std::env::args();
     let exe = args.next().unwrap_or_else(|| "mangosd".to_string());
@@ -570,13 +565,10 @@ impl TicketStore for MysqlTicketStore {
     }
 }
 
-/// Login-DB account lookup for RA auth (`RASocket.cpp:152-205`
-/// via `ra_account_query`). Driver failures degrade to a reject
-/// with an error log, like the fork's null-`QueryResult` path.
-/// RA remote console state (JEF-55 slice 1): cloned table/strings
-/// (the originals move into the world below), bound only when
-/// `Ra.Enable` is set — default off, nothing listens otherwise
-/// (`Master.cpp:223`).
+/// Login-DB account lookup for RA auth. Driver failures degrade to a
+/// reject with an error log. RA remote console state: cloned
+/// table/strings (the originals move into the world below), bound only
+/// when `Ra.Enable` is set — default off, nothing listens otherwise.
 fn build_ra_server(
     server_config: &ServerConfig,
     initial: &InitialWorldSettings,
@@ -614,13 +606,12 @@ fn build_ra_server(
     })
 }
 
-/// SOAP remote admin state (JEF-55 slice 2): cloned table/strings
-/// (the originals move into the world below), bound only when
-/// `SOAP.Enabled` is set — default off, nothing listens otherwise
-/// (`Master.cpp:275`). Reuses the RA login-DB store: the credential
-/// row is the same `RaAccountRow`, only the floor differs (fixed
-/// `SEC_ADMINISTRATOR`, no `Ra.MinLevel`, no console promotion —
-/// execution is always at `SEC_CONSOLE`, like the fork).
+/// SOAP remote admin state: cloned table/strings (the originals move into
+/// the world below), bound only when `SOAP.Enabled` is set — default
+/// off, nothing listens otherwise. Reuses the RA login-DB store: the
+/// credential row is the same `RaAccountRow`, only the floor differs
+/// (fixed administrator, no `Ra.MinLevel`, no console promotion —
+/// execution is always at console level).
 fn build_soap_server(
     server_config: &ServerConfig,
     initial: &InitialWorldSettings,
@@ -957,14 +948,10 @@ impl mangosd::world_actor::GameEventStatusStore for MysqlGameEventStatusStore {
     }
 }
 
-/// Boot honor maintenance (`HonorMaintenancer::
-/// Initialize` + `DoMaintenance`,
-/// `World.cpp:1792-1793`): runs the weekly
-/// recompute when the marker is set, writes the
-/// HCR report under `HonorDir`, and returns the
-/// effective week window. Failures degrade to a
-/// zero window with an error log (boot loaders
-/// in this section do not abort the boot).
+/// Boot honor maintenance: runs the weekly recompute when the marker is
+/// set, writes the HCR report under `HonorDir`, and returns the effective
+/// week window. Failures degrade to a zero window with an error log
+/// (boot loaders in this section do not abort the boot).
 fn load_initial_honor(databases: &Databases, config: &ServerConfig, log: &Log) -> InitialHonor {
     let cfg = mangos_db::honor::HonorMaintenanceConfig {
         wow_patch: config.wow_patch,
@@ -1015,9 +1002,7 @@ fn load_initial_honor(databases: &Databases, config: &ServerConfig, log: &Log) -
     }
 }
 
-/// `Log::GetTimestampStr` shape
-/// (`_YYYY-MM-DD_HH-MM-SS`, UTC here; the fork
-/// uses localtime).
+/// Log timestamp shape (`_YYYY-MM-DD_HH-MM-SS`, UTC).
 #[allow(clippy::cast_possible_wrap)]
 fn hcr_timestamp(now_unix: u64) -> String {
     let days = (now_unix / 86_400) as i64;
@@ -1266,10 +1251,9 @@ struct StartedDb {
     actor: DbActor,
 }
 
-/// `Master::StartDB` for one database: parse the connection
-/// string, log it masked, connect, run the migration gate.
-/// Missing migrations refuse boot; extras warn
-/// (`Database.cpp:606-623`).
+/// Starts one database: parse the connection string, log it masked,
+/// connect, run the migration gate. Missing migrations refuse boot;
+/// extras warn.
 fn start_db(
     config: &Config,
     log: &Log,
@@ -1306,7 +1290,7 @@ fn start_db(
     Ok(StartedDb { actor })
 }
 
-/// Report a gate outcome in the C++ log shape; `Err` refuses boot.
+/// Reports a gate outcome; `Err` refuses boot.
 fn report_gate(
     log: &Log,
     gate: Result<(String, mangos_db::migrations::GateOutcome), DbError>,
@@ -1415,8 +1399,8 @@ struct Databases {
     _logs: StartedDb,
 }
 
-/// `Master::_StartDB` (`Master.cpp:458-482`) including the
-/// recorded unavoidable boot writes in `clearOnlineAccounts`.
+/// Starts all databases, including the unavoidable boot writes that clear
+/// online accounts.
 fn start_databases(config: &Config, log: &Log, realm_id: u32) -> Result<Databases, ExitCode> {
     if realm_id == 0 {
         log.out(Level::Error, "Realm ID not defined in configuration file");
@@ -1433,8 +1417,7 @@ fn start_databases(config: &Config, log: &Log, realm_id: u32) -> Result<Database
     let login = start_login_db(config, log)?;
     let logs = start_db(config, log, "Logs", "LogsDatabase.Info", MigrationDb::Logs)?;
 
-    // clearOnlineAccounts (Master.cpp:485-493): boot writes on
-    // record in PHASE3-PROGRESS.
+    // Clear online accounts on boot (recorded boot writes).
     let cleared = login.actor().call(move |conn| {
         use mangos_db::DbError as E;
         conn.exec_drop(
@@ -1472,12 +1455,10 @@ fn start_databases(config: &Config, log: &Log, realm_id: u32) -> Result<Database
     })
 }
 
-/// `World::SetInitialWorldSettings` — the Phase 3 subset, in
-/// C++ order (`World.cpp:1283-1345`): start-area asset gate,
-/// `mangos_string` load (empty aborts), `realmlist` publish, and
-/// the corpse cleanup. The remaining loaders (spells, DBC
-/// stores beyond this slice, ~90 `ObjectMgr` loads, scripts)
-/// are later phases; that deferral is logged, never silent.
+/// Initial world settings: start-area asset gate, `mangos_string` load
+/// (empty aborts), `realmlist` publish, and the corpse cleanup. The
+/// remaining loaders (spells, further DBC stores, template loads,
+/// scripts) come later; that deferral is logged, never silent.
 struct InitialWorldSettings {
     /// Extracted `.map` directory for ground heights.
     maps_dir: std::path::PathBuf,
@@ -1490,30 +1471,29 @@ struct InitialWorldSettings {
     world_stores: Arc<WorldStores>,
     race_class_dbc: Arc<RaceClassDbc>,
     respawn_times: RespawnTimes,
-    /// Boot-loaded groups (Phase 5 Slice B.3).
+    /// Boot-loaded groups.
     initial_groups: mangos_db::group::LoadedGroups,
-    /// Boot-loaded guilds (Phase 5 Slice B.4).
+    /// Boot-loaded guilds.
     initial_guilds: mangos_db::guild::LoadedGuilds,
-    /// Boot-loaded petitions (Phase 5 Slice B.4b).
+    /// Boot-loaded petitions.
     initial_petitions: mangos_db::petition::LoadedPetitions,
     initial_tickets: mangos_db::ticket::LoadedTickets,
-    /// Boot-loaded auctions (Phase 5 Slice B.7).
+    /// Boot-loaded auctions.
     initial_auctions: mangos_db::auction::LoadedAuctions,
-    /// Boot-built GM command table (Phase 5 Slice C).
+    /// Boot-built GM command table.
     initial_commands: mangosd::commands::CommandTable,
     initial_playerbots: Vec<mangos_db::playerbot::PlayerbotRow>,
     initial_guild_bots: mangos_db::guild_bots::LoadedGuildBots,
-    /// Boot-loaded AH bot rows (Slice F).
+    /// Boot-loaded AH bot rows.
     initial_ah_bot: InitialAhBot,
-    /// Boot-loaded instances + binds (Phase 6 Slice 0).
+    /// Boot-loaded instances + binds.
     initial_instances: mangos_db::instance::LoadedInstances,
-    /// Honor maintenance boot outcome (B0-7).
+    /// Honor maintenance boot outcome.
     initial_honor: InitialHonor,
     shutdown_events: Vec<u16>,
 }
 
-/// Effective honor week window after boot
-/// maintenance (`HonorMaintenancer` days).
+/// Effective honor week window after boot maintenance.
 #[derive(Clone, Copy, Default)]
 struct InitialHonor {
     week_begin_day: u32,
@@ -1567,8 +1547,8 @@ fn load_initial_world_settings(
         ),
     );
 
-    // Publish realm type/zone (World.cpp:1328-1330); FFA_PVP is
-    // not sent to the realm list under its custom id.
+    // Publish realm type/zone; FFA_PVP is not sent to the realm list
+    // under its custom id.
     let server_type = if server_config.game_type == 16 {
         1
     } else {
@@ -1589,7 +1569,7 @@ fn load_initial_world_settings(
         return Err(ExitCode::from(ERROR_EXIT_CODE));
     }
 
-    // Remove bones and old corpses (World.cpp:1340; 3*DAY).
+    // Remove bones and old corpses (older than 3 days).
     let cleaned = databases.characters.actor().call(|conn| {
         conn.exec_drop(
             "DELETE FROM `corpse` WHERE `corpse_type` = '0' OR `time` < (UNIX_TIMESTAMP() - ?)",
@@ -1625,16 +1605,14 @@ fn load_initial_world_settings(
         ),
     );
 
-    // Phase 4 static stores: DBC subsets, templates,
-    // spawns/support stores, player infos, persisted
-    // respawn times, and (Slice 5) the spell store.
-    // Loader diagnostics are counted and sampled, never
-    // silent; AI/script stores remain later slices and
-    // are logged as deferred below.
+    // Static stores: DBC subsets, templates, spawn/support stores, player
+    // infos, persisted respawn times, and the spell store. Loader
+    // diagnostics are counted and sampled, never silent; AI/script
+    // stores remain later stages and are logged as deferred below.
     let phase4 = load_phase4_stores(server_config, databases, &data_dir, log)?;
     log.out(
         Level::Minimal,
-        "Phase 4: AI/script stores are later slices; the simulated world runs without them by design",
+        "AI/script stores load in a later stage; the simulated world runs without them by design",
     );
     sweep_old_mails(&databases.characters, log);
     Ok(InitialWorldSettings {
@@ -1657,8 +1635,7 @@ fn load_initial_world_settings(
         initial_ah_bot: load_initial_ah_bot(databases, server_config, log),
         initial_instances: load_initial_instances(&databases.characters, log),
         initial_honor: load_initial_honor(databases, server_config, log),
-        // `GameEventMgr::Initialize` character-DB
-        // half: read active-at-shutdown, truncate.
+        // Game-event character-DB half: read active-at-shutdown, truncate.
         shutdown_events: match databases
             .characters
             .actor()
@@ -1704,8 +1681,7 @@ struct DbcTables {
     taxi_nodes: Vec<mangos_world_data::taxi::TaxiNode>,
     taxi_paths: Vec<mangos_world_data::taxi::TaxiPath>,
     taxi_path_nodes: Vec<mangos_world_data::taxi::TaxiPathNode>,
-    /// `Talent.dbc` / `TalentTab.dbc` products
-    /// (Tier 4 step 4g).
+    /// `Talent.dbc` / `TalentTab.dbc` products.
     talents: std::collections::HashMap<u32, mangos_spells::entry::TalentEntry>,
     talent_tabs: std::collections::HashMap<u32, u32>,
 }
@@ -1904,8 +1880,7 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
             }
         }
     }
-    // Produced fields of `nxssssssssxiix`: 0 = form
-    // id, 9 = flags1 (fork DBCStructure field 11).
+    // Produced fields of `nxssssssssxiix`: 0 = form id, 9 = flags1.
     let mut shapeshift_forms: HashMap<u32, u32> = HashMap::new();
     for row in read_store(formats::SPELL_SHAPESHIFT_FORM)? {
         shapeshift_forms.insert(uint(&row, 0), uint(&row, 9));
@@ -1945,10 +1920,9 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
     })
 }
 
-/// Skill tables for `_LoadSkills` (Phase 5 B.2a):
-/// `SkillLine` categories, `SkillRaceClassInfo` rows
-/// (produced fields 0-5 of fmt `diiiiiix`), and the
-/// `SkillTiers` id set.
+/// Skill tables for player skills: `SkillLine` categories,
+/// `SkillRaceClassInfo` rows (produced fields 0-5 of fmt `diiiiiix`),
+/// and the `SkillTiers` id set.
 fn read_skill_dbc(
     read_store: &impl Fn(
         mangos_dbc::formats::StoreDef,
@@ -1979,9 +1953,9 @@ fn read_skill_dbc(
     Ok(skill_dbc)
 }
 
-/// Built-in chat channels (Slice B.2b): produced fields
-/// of fmt `nixssssssssxxxxxxxxxx` are the id, flags, then
-/// the eight locale patterns.
+/// Built-in chat channels: produced fields of fmt
+/// `nixssssssssxxxxxxxxxx` are the id, flags, then the eight locale
+/// patterns.
 fn read_chat_channel_dbc(
     read_store: &impl Fn(
         mangos_dbc::formats::StoreDef,
@@ -2034,9 +2008,8 @@ fn read_lock_dbc(
     Ok(LockStore::from_entries(entries))
 }
 
-/// Auction houses (Phase 5 B.7): produced fields of
-/// fmt `niiixxxxxxxxx` are house id, faction, deposit
-/// percent, cut percent.
+/// Auction houses: produced fields of fmt `niiixxxxxxxxx` are house id,
+/// faction, deposit percent, cut percent.
 fn read_auction_house_dbc(
     read_store: &impl Fn(
         mangos_dbc::formats::StoreDef,
@@ -2056,9 +2029,8 @@ fn read_auction_house_dbc(
     Ok(mangos_world_data::auction_house::AuctionHouseDbc::from_entries(entries))
 }
 
-/// Durability repair tables (Tier 4 step 4c):
-/// `DurabilityCosts.dbc` (level + 29 multipliers) and
-/// `DurabilityQuality.dbc` (id + quality mod).
+/// Durability repair tables: `DurabilityCosts.dbc` (level + 29
+/// multipliers) and `DurabilityQuality.dbc` (id + quality mod).
 fn read_durability_dbc(
     read_store: &impl Fn(
         mangos_dbc::formats::StoreDef,
@@ -2088,7 +2060,7 @@ fn read_durability_dbc(
     Ok(DurabilityTables::from_entries(costs, quality))
 }
 
-/// The world-DB half of the Phase 4 stores (one actor call).
+/// The world-DB half of the static stores (one actor call).
 #[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_lines)]
 fn load_world_db_stores(
@@ -2173,9 +2145,8 @@ fn load_world_db_stores(
         let (creature_addons, r5) = load_creature_addons(conn, wow_patch, None, None, None)?;
         let items = load_item_prototypes_lite(conn, wow_patch)?;
         let factions = load_factions(conn)?;
-        // `LoadReputationRewardRate` / `LoadReputationOnKill` /
-        // `LoadReputationSpilloverTemplate` (`World.cpp:1486-1492`,
-        // after creature templates + factions for validation).
+        // Reputation-gain stores (after creature templates + factions for
+        // validation).
         let mut r_rep = LoadReport::default();
         let reputation_kills = mangos_world_data::reputations::load_reputation_kill_stores(
             conn,
@@ -2366,12 +2337,9 @@ fn load_persisted_respawns(
     );
     Ok(respawn_times)
 }
-/// Phase 4 Slice 3 stores: the DBC subsets the aggregates
-/// consume, the world-DB template/spawn/support loaders,
-/// and persisted respawn times. The expired-respawn DELETEs
-/// are on the owner-approved Phase 4 write register
-/// (2026-10-19) and run before the load, exactly where C++
-/// runs them.
+/// Static stores: the DBC subsets the aggregates consume, the world-DB
+/// template/spawn/support loaders, and persisted respawn times. The
+/// expired-respawn DELETEs run before the load.
 fn log_loaded_counts(
     log: &Log,
     creature_templates: &mangos_world_data::creature_template::CreatureTemplates,
@@ -2641,8 +2609,7 @@ fn load_phase4_stores(
         Level::Minimal,
         &format!(">> Loaded {} item prototypes.", item_prototypes.len()),
     );
-    // Tier 4 step 4c: vendor stock (`LoadVendorTemplates`
-    // + `LoadVendors`), after prototypes/templates exist.
+    // Vendor stock (after prototypes/templates exist).
     let vendor_creature_templates = creature_templates.clone();
     let vendor_protos = item_prototypes.clone();
     let vendor_conditions: HashSet<u32> = script_stores.conditions.keys().copied().collect();
@@ -2685,10 +2652,8 @@ fn load_phase4_stores(
             script_stores.broadcast_texts.len()
         ),
     );
-    // Loot templates (B0-10): loaded before the
-    // battleground templates so the BG ref-loot zeroing
-    // (`ExistsRefLootTemplate`) can probe the reference
-    // store.
+    // Loot templates: loaded before the battleground templates so the BG
+    // ref-loot zeroing can probe the reference store.
     let loot_stores = {
         let wow_patch = server_config.wow_patch;
         match databases.world.actor.call(move |conn| {
@@ -2713,9 +2678,8 @@ fn load_phase4_stores(
             }
         }
     };
-    // Fishing base skills (`LoadFishingBaseSkillLevel`,
-    // `ObjectMgr.cpp:10024-10063`): read-only zone
-    // minimums, validated against the area store.
+    // Fishing base skills: read-only zone minimums, validated against
+    // the area store.
     let fishing_base_skills = {
         let skill_areas = areas.clone();
         match databases.world.actor.call(move |conn| {
@@ -2744,9 +2708,7 @@ fn load_phase4_stores(
             }
         }
     };
-    // Tier 3 Slice 3: safe-loc facings + battleground
-    // templates (`LoadWorldSafeLocsFacing` /
-    // `CreateInitialBattleGrounds`). Map names resolve
+    // Safe-loc facings + battleground templates. Map names resolve
     // against the just-loaded `map_template` store.
     let bg_rows = safe_loc_rows;
     let bg_maps = maps.clone();
@@ -2880,8 +2842,8 @@ fn load_phase4_stores(
             return Err(ExitCode::from(ERROR_EXIT_CODE));
         }
     };
-    // Game events (B0-8): existence probes read the
-    // just-loaded spawn/quest/template sets.
+    // Game events: existence probes read the just-loaded spawn/quest/
+    // template sets.
     let game_events = {
         let spawns_probe = spawns.clone();
         let templates_probe = creature_templates.clone();
@@ -2898,10 +2860,8 @@ fn load_phase4_stores(
                 &|guid| spawns_probe.creature(guid).is_some(),
                 &|guid| spawns_probe.gameobject(guid).is_some(),
                 &|quest| quest_probe.get(quest).is_some(),
-                // Mail templates are not a loaded
-                // store; existence is probed by the
-                // send path instead (fork checks the
-                // DBC-backed store here).
+                // Mail templates are not a loaded store; existence is probed
+                // by the send path instead.
                 &|_template| true,
                 &|entry| templates_probe.get(entry).is_some(),
             )
@@ -3003,8 +2963,7 @@ fn load_phase4_stores(
         fishing_base_skills,
     });
 
-    // `ObjectMgr::LoadPetNumber` + cache seed: next
-    // free `character_pet.id`.
+    // Pet-number cache seed: next free `character_pet.id`.
     match databases
         .characters
         .actor()
@@ -3018,8 +2977,7 @@ fn load_phase4_stores(
             return Err(ExitCode::from(ERROR_EXIT_CODE));
         }
     }
-    // Item guid seed past persisted instances (fork
-    // boot-seeded generator).
+    // Item guid seed past persisted instances.
     match databases
         .characters
         .actor()
@@ -3069,11 +3027,10 @@ async fn accept_loop(
     }
 }
 
-/// Freeze-detector replacement: a plain thread watching the
-/// world actor's tick stamp. No signal handlers, no crash
-/// masking — a stalled world is logged at >10 s and the
-/// process exits non-zero at >30 s so the supervisor restarts
-/// it (recorded in PHASE3-PROGRESS).
+/// Freeze detector: a plain thread watching the world actor's tick stamp.
+/// No signal handlers, no crash masking — a stalled world is logged at
+/// >10 s and the process exits non-zero at >30 s so the supervisor
+/// restarts it.
 fn spawn_watchdog(log: Arc<Log>, health: Arc<mangosd::world_actor::WorldHealth>) {
     use mangosd::world_actor::{WATCHDOG_ERROR_AFTER, WATCHDOG_EXIT_AFTER};
     std::thread::Builder::new()
@@ -3112,9 +3069,8 @@ fn spawn_watchdog(log: Arc<Log>, health: Arc<mangosd::world_actor::WorldHealth>)
         .expect("spawn watchdog");
 }
 
-/// Realm online publish + uptime row (`Master.cpp:202-208`,
-/// `World.cpp:1756`): runs once the world actor exists, before
-/// connections are accepted. Returns the start time the uptime
+/// Realm online publish + uptime row: runs once the world actor exists,
+/// before connections are accepted. Returns the start time the uptime
 /// refresh keys on.
 fn publish_realm_online(
     databases: &Databases,
@@ -3158,7 +3114,7 @@ fn publish_realm_online(
     Ok(start_time)
 }
 
-/// Periodic uptime refresh (`WUPDATE_UPTIME`, `World.cpp:2017`).
+/// Periodic uptime refresh.
 fn spawn_uptime_refresh(
     databases_login: Arc<WorldAuthDb>,
     server_config: &ServerConfig,
@@ -3193,12 +3149,10 @@ fn spawn_uptime_refresh(
     });
 }
 
-/// `ObjectMgr::LoadGroups` at boot (with its stale-row
-/// cleanups); a failure starts with no groups, matching
-/// the respawn-times boot posture.
-/// Writes the `PidFile` when configured and returns its
-/// path for shutdown cleanup; `None` mirrors the startup
-/// error exit.
+/// Loads groups at boot (with stale-row cleanups); a failure starts with
+/// no groups, matching the respawn-times boot posture.
+/// Writes the `PidFile` when configured and returns its path for shutdown
+/// cleanup; `None` on write failure.
 fn write_pid_file(config: &Config, log: &Log) -> Option<String> {
     let pidfile = config.string_default("PidFile", "");
     if pidfile.is_empty() {
@@ -3213,8 +3167,8 @@ fn write_pid_file(config: &Config, log: &Log) -> Option<String> {
     }
 }
 
-/// `GuildMgr::LoadGuilds` at boot; a failure starts
-/// with no guilds, matching the group boot posture.
+/// Loads guilds at boot; a failure starts with no guilds, matching the
+/// group boot posture.
 fn load_initial_guilds(
     characters: &CharacterDb,
     config: &Config,
@@ -3244,8 +3198,8 @@ fn load_initial_guilds(
     }
 }
 
-/// `ObjectMgr::ReturnOrDeleteOldMails(false)` at
-/// boot (the daily re-run is not ported yet).
+/// Returns or deletes old mails at boot (the daily re-run is not
+/// implemented yet).
 fn sweep_old_mails(characters: &CharacterDb, log: &Log) {
     #[allow(clippy::cast_possible_wrap)]
     let now = std::time::SystemTime::now()
@@ -3264,8 +3218,7 @@ fn sweep_old_mails(characters: &CharacterDb, log: &Log) {
     }
 }
 
-/// `GuildMgr::LoadPetitions` at boot; a failure
-/// starts with no petitions.
+/// Loads petitions at boot; a failure starts with no petitions.
 fn load_initial_petitions(
     characters: &CharacterDb,
     log: &Log,
@@ -3285,11 +3238,9 @@ fn load_initial_petitions(
     }
 }
 
-/// `TicketMgr::LoadTickets` + `LoadSurveys` at boot;
-/// a failure starts with no tickets. Shape problems
-/// come back as a report (the loader never hard-fails
-/// on a missing table or column) and are logged
-/// alongside the count.
+/// Loads tickets + surveys at boot; a failure starts with no tickets.
+/// Shape problems come back as a report (the loader never hard-fails on
+/// a missing table or column) and are logged alongside the count.
 fn load_initial_tickets(characters: &CharacterDb, log: &Log) -> mangos_db::ticket::LoadedTickets {
     match characters.actor().call(mangos_db::ticket::load_tickets) {
         Ok((loaded, report)) => {
@@ -3309,9 +3260,8 @@ fn load_initial_tickets(characters: &CharacterDb, log: &Log) -> mangos_db::ticke
     }
 }
 
-/// `AuctionHouseMgr::LoadAuctionItems` +
-/// `LoadAuctions` at boot (with the fork's orphan
-/// cleanup); a failure starts with empty houses.
+/// Loads auction items + auctions at boot (with orphan cleanup); a
+/// failure starts with empty houses.
 fn load_initial_auctions(
     characters: &CharacterDb,
     world_stores: &Arc<WorldStores>,
@@ -3349,10 +3299,8 @@ fn load_initial_auctions(
     }
 }
 
-/// The GM command table at boot (`getCommandTable`
-/// DB overrides + `LoadRbacPermissions`); failures
-/// keep the static defaults, like empty tables do
-/// in the fork.
+/// The GM command table at boot (DB overrides + RBAC permissions);
+/// failures keep the static defaults, like empty tables do.
 fn load_initial_commands(
     databases: &Databases,
     config: &ServerConfig,
@@ -3844,16 +3792,14 @@ async fn run_server(config: Config, log: Arc<Log>) -> ExitCode {
         login: Arc::clone(&databases.login),
         realm_id: server_config.realm_id,
     });
-    // RA remote console (JEF-55 slice 1): cloned table/strings
-    // (the originals move into the world below) and bound only
-    // when `Ra.Enable` is set — default off, nothing listens
-    // otherwise (`Master.cpp:223`).
+    // RA remote console: cloned table/strings (the originals move into
+    // the world below) and bound only when `Ra.Enable` is set — default
+    // off, nothing listens otherwise.
     let ra_server = build_ra_server(&server_config, &initial, &databases, &log);
     let soap_server = build_soap_server(&server_config, &initial, &databases, &log);
-    // Local stdin console (JEF-55 slice 3): cloned table/strings
-    // (the originals move into the world below), kept only when
-    // `Console.Enable` is set — default off, nothing spawns
-    // otherwise (`Master.cpp:213-220`).
+    // Local stdin console: cloned table/strings (the originals move into
+    // the world below), kept only when `Console.Enable` is set — default
+    // off, nothing spawns otherwise.
     let console_state = server_config
         .console_enable
         .then(|| mangosd::console::ConsoleServer {
@@ -3894,24 +3840,20 @@ async fn run_server(config: Config, log: Arc<Log>) -> ExitCode {
     if let Some(ra) = ra_server {
         tokio::spawn(async move { mangosd::remote_admin::serve_ra(ra).await });
     }
-    // SOAP remote admin (JEF-55 slice 2): same default-off gate as
-    // RA — `build_soap_server` returns `None` unless `SOAP.Enabled`
-    // is set, so the droplet (which leaves it unset) binds nothing
-    // new and no deploy change rides along.
+    // SOAP remote admin: same default-off gate as RA —
+    // `build_soap_server` returns `None` unless `SOAP.Enabled` is set.
     if let Some(soap) = soap_server {
         tokio::spawn(async move { mangosd::soap::serve_soap(soap).await });
     }
-    // Local stdin console (JEF-55 slice 3): same default-off gate —
-    // `console_state` is `None` unless `Console.Enable` is set, so
-    // the droplet (which pins it to 0) starts nothing new and no
-    // deploy change rides along.
+    // Local stdin console: same default-off gate — `console_state` is
+    // `None` unless `Console.Enable` is set.
     if let Some(server) = console_state {
         std::thread::spawn(move || mangosd::console::serve_console_blocking(server));
     }
 
     let exit_code = accept_loop(listener, deps, session_counter, &log).await;
 
-    // Set server offline in realmlist (Master.cpp:317).
+    // Set server offline in realmlist.
     if let Err(e) = databases.login.set_realm_offline(realm_id_for_shutdown) {
         log.out(Level::Error, &format!("realm offline publish failed: {e}"));
     }

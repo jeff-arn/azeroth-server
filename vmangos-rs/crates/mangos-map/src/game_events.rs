@@ -1,40 +1,29 @@
-//! Game-event runtime on a map (Tier 4 B0-8): the
-//! map-side half of `GameEventMgr`
-//! (`GameEventSpawn`/`GameEventUnspawn`,
-//! `UpdateCreatureData`,
-//! `Creature::ApplyGameEventSpells`).
+//! Game-event runtime on a map: the map-side half that spawns and
+//! unspawns event creatures and gameobjects, applies and reverts
+//! per-event creature data, and casts the event start/end spells.
 //!
 //! The world actor owns the schedule
 //! ([`mangos_world_data::game_events::next_check_delay`])
 //! and pushes the active-event set into every map via
-//! [`Map::set_active_game_events`]; the map keeps its
+//! [`set_active_game_events`]; the map keeps its
 //! live spawn population consistent with it:
 //!
 //! - `spawn_creature`/`spawn_gameobject` refuse a
 //!   spawn whose signed `game_event` is positive
 //!   while the event is inactive, or negative while
-//!   the event is active (fork `GameEventSpawn` /
-//!   `GameEventUnspawn` per-cell materialization;
-//!   only loaded cells exist here, so transitions
-//!   re-evaluate loaded cells). This also covers
-//!   respawns, which re-run `spawn_creature`.
-//! - A transition despawns/materializes the signed
-//!   spawn lists (only guids whose cell is loaded
-//!   or that are currently live).
-//! - `game_event_creature_data` re-templating
-//!   (entry/display/equipment/spells) applies at
-//!   spawn and on toggle, fork
-//!   `Creature::UpdateEntry(entry, eventData)` /
-//!   `ApplyGameEventSpells` semantics within the
-//!   existing [`Map::creature_update_entry`] subset
-//!   (stats re-init of a full `UpdateEntry` is
-//!   unmodeled there).
+//! the event is active (per-cell materialization on transitions;
+//!   only loaded cells exist here, so transitions re-evaluate loaded
+//!   cells). This also covers respawns, which re-run `spawn_creature`.
+//! - A transition despawns/materializes the signed spawn lists (only
+//!   guids whose cell is loaded or that are currently live).
+//! - `game_event_creature_data` re-templating (entry/display/equipment/
+//!   spells) applies at spawn and on toggle, with entry-swap semantics
+//! within the existing [`creature_update_entry`] subset (full
+//!   stat re-init is unmodeled there).
 //!
-//! UNMODELED: pools (`GameEventMgr` pool spawn/
-//! unspawn) — the pool manager does not exist in
-//! this port at all (pre-existing gap; pool spawns
-//! are excluded from the grid at load). Hardcoded
-//! `WorldEvent` content is actor-side.
+//! UNMODELED: pools (event-manager pool spawn/unspawn) — no pool manager
+//! exists in this module (pre-existing gap; pool spawns are excluded from
+//! the grid at load). Hardcoded world-event content is actor-side.
 
 use std::collections::HashSet;
 
@@ -65,7 +54,7 @@ impl Map {
 
     /// Push the actor's active-event set; apply the
     /// delta to live spawns and creature data
-    /// (fork `ApplyNewEvent`/`UnApplyEvent` map
+    /// ( `ApplyNewEvent`/`UnApplyEvent` map
     /// halves).
     pub fn set_active_game_events(&mut self, active: HashSet<u16>, respawns: &RespawnTimes) {
         let started: Vec<u16> = active
@@ -88,8 +77,8 @@ impl Map {
         }
     }
 
-    /// Fork `GameEventSpawn(id)`/`GameEventUnspawn(id)`
-    /// folded with the negative mirror: when an event
+    /// `GameEventSpawn(id)`/`GameEventUnspawn(id)`
+    /// folded with the negative match: when an event
     /// starts, spawn its +id rows and unspawn its -id
     /// rows; when it ends, vice versa.
     fn game_event_spawn_set(&mut self, event: u16, started: bool, respawns: &RespawnTimes) {
@@ -193,7 +182,7 @@ impl Map {
         })
     }
 
-    /// Fork `UpdateCreatureData(event, activate)`.
+    /// `UpdateCreatureData(event, activate)`.
     fn game_event_creature_data_toggle(&mut self, event: u16, activate: bool) {
         let rows: Vec<(u32, GameEventCreatureData)> = self
             .stores
@@ -250,7 +239,7 @@ impl Map {
         }
         if data.display != 0 {
             // Restore the (original) template display
-            // (fork re-chooses; the port's template
+            // ( re-chooses; the port's template
             // choice is display_id[0], as in
             // creature_update_entry).
             if let Some(original) = self.creatures.get(&guid).map(|c| c.original_entry) {
@@ -269,7 +258,7 @@ impl Map {
         self.game_event_apply_spells(guid, data, false);
     }
 
-    /// Fork `Creature::ApplyGameEventSpells(data,
+    /// `ApplyGameEventSpells`(data,
     /// apply)`: remove the opposite spell's aura (if
     /// it applies an aura) and triggered-cast the
     /// direction's spell on self.
@@ -320,7 +309,7 @@ impl Map {
 
     /// Event creature-data row applying to a live
     /// spawn right now (first active event that has
-    /// one; fork `GetGameEventDataForCreature`).
+    /// one; `GetGameEventDataForCreature`).
     pub(crate) fn active_creature_event_data(
         &self,
         guid_low: u32,
@@ -337,7 +326,7 @@ impl Map {
         None
     }
 
-    /// Fork `SetDisplayId` (values write, watcher
+    /// `SetDisplayId` (values write, watcher
     /// diff picked up by the visibility pass).
     fn creature_set_display(&mut self, guid: ObjectGuid, display_id: u32) {
         if let Some(u) = self.unit_base_mut(guid) {

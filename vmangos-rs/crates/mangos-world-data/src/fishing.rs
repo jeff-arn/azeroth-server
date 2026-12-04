@@ -1,11 +1,8 @@
-//! Fishing base skill levels (`ObjectMgr::LoadFishingBaseSkillLevel`,
-//! `ObjectMgr.cpp:10024-10063`): `skill_fishing_base_level`
-//! maps an area id to the minimum fishing skill for its
-//! water. The fishing-node Use arm reads the subzone row
-//! first, then the zone row (fork `GameObject.cpp:1607`);
-//! missing rows read as 0 there. DBC-only area existence
-//! is validated here (`AreaEntry::GetById` gate, fork
-//! `:10044-10049`); no DB/save shape change.
+//! Fishing base skill levels: `skill_fishing_base_level` maps an area id
+//! to the minimum fishing skill for its water. The fishing-node Use arm
+//! reads the subzone row first, then the zone row; missing rows read as
+//! 0 there. DBC-only area existence is validated here; no DB/save shape
+//! change.
 
 use std::collections::HashMap;
 
@@ -15,7 +12,7 @@ use mysql::prelude::Queryable;
 use crate::areas::AreaStore;
 use crate::load_report::LoadReport;
 
-/// `ObjectMgr::m_FishingBaseSkillMap` (`ObjectMgr.h:937`).
+/// Fishing base skills by area.
 #[derive(Clone, Debug, Default)]
 pub struct FishingBaseSkills {
     by_area: HashMap<u32, i32>,
@@ -30,8 +27,7 @@ impl FishingBaseSkills {
         }
     }
 
-    /// `ObjectMgr::GetFishingBaseSkillLevel`
-    /// (`ObjectMgr.h:939`): 0 when the area has no row.
+    /// Base fishing skill for an area: 0 when the area has no row.
     #[must_use]
     pub fn get(&self, area_id: u32) -> i32 {
         self.by_area.get(&area_id).copied().unwrap_or(0)
@@ -50,10 +46,8 @@ impl FishingBaseSkills {
     }
 }
 
-/// `ObjectMgr::LoadFishingBaseSkillLevel` (fork
-/// `ObjectMgr.cpp:10024-10063` verbatim query): empty
-/// tables log and return empty (fork keeps the map, only
-/// warns); unknown area ids are reported and skipped.
+/// Loads `skill_fishing_base_level`: empty tables log and return empty;
+/// unknown area ids are reported and skipped.
 ///
 /// # Errors
 ///
@@ -76,8 +70,7 @@ pub fn load_fishing_base_skills(
         let f = mangos_db::row::Fields::from_row(row);
         let entry = f.u32(0);
         let skill = f.i32(1);
-        // Fork `:10044-10049`: unknown areas are a data
-        // error, skipped.
+        // Unknown areas are a data error, skipped.
         if areas.entry(entry).is_none() {
             report.error(format!(
                 "AreaId {entry} defined in `skill_fishing_base_level` does not exist"

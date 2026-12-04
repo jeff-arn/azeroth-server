@@ -1,16 +1,12 @@
-//! Per-connection task: the `WorldSocket` port. Owns the TCP
-//! stream and both `AuthCrypt` directions (the C++ runs one IO
-//! context per socket), sends the auth challenge on accept, and
-//! routes packets exactly like
-//! `WorldSocket::_HandleCompleteReceivedPacket`
-//! (`WorldSocket.cpp:142-202`): ping and auth at the socket,
-//! everything else into the world actor once a session exists.
+//! Per-connection task. Owns the TCP stream and both `AuthCrypt`
+//! directions, sends the auth challenge on accept, and routes
+//! packets: ping and auth at the socket, everything else into
+//! the world actor once a session exists.
 //!
-//! Deferred with evidence (character slice): `BuildAddonPacket`
-//! over the auth-session addon tail (`WorldSocket.cpp:436-437`).
-//! The scripted client sends no addon data, matching the C++
-//! no-reply path; a real client does send it, so the owner
-//! checkpoint needs that port.
+//! Deferred with evidence (character slice): the addon packet over
+//! the auth-session addon tail. The scripted client sends no addon
+//! data, matching the no-reply path; a real client does send it,
+//! so the owner checkpoint needs that port.
 
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
@@ -44,10 +40,8 @@ pub struct ConnectionDeps {
     pub char_queries: Arc<dyn CharQueries>,
     pub world: mpsc::Sender<WorldMessage>,
     pub log: Arc<Log>,
-    /// `GetServerAddresses()` (`WorldSocket.cpp:208-221`). The
-    /// C++ also adds this host's own hostname addresses; the
-    /// loopback entry it guarantees is what the dev bench uses.
-    /// Hostname expansion is deferred (see PHASE3-PROGRESS).
+    /// Server address set. The loopback entry is what the dev
+    /// bench uses; hostname expansion is deferred.
     pub server_addresses: Arc<HashSet<String>>,
 }
 
@@ -99,8 +93,8 @@ pub async fn run_connection(mut stream: TcpStream, id: SessionId, deps: Arc<Conn
         ping: PingTracker::new(),
     };
     let no_auth_timeout = deps.config.no_auth_timeout_secs;
-    // One absolute deadline from accept, like the C++ one-shot
-    // timer armed in WorldSocket::Start — never reset by reads.
+    // One absolute deadline from accept, armed at start — never
+    // reset by reads.
     let no_auth_deadline_at = (no_auth_timeout > 0)
         .then(|| Instant::now() + Duration::from_secs(u64::from(no_auth_timeout)));
 
@@ -295,8 +289,7 @@ impl Connection<'_> {
         }
     }
 
-    /// `ByteBufferException` policy for socket-handled packets
-    /// (`WorldSocket.cpp:181-199`).
+    /// Malformed-packet policy for socket-handled packets.
     fn bad_packet(&self, opcode: u16) -> Flow {
         self.deps.log.out(
             Level::Error,
@@ -379,9 +372,8 @@ impl Connection<'_> {
             ),
         );
 
-        // C++ treats a failed PQuery as "no row" (null result ->
-        // AUTH_UNKNOWN_ACCOUNT); a driver error is logged and
-        // folded the same way.
+        // A failed lookup reads as "no row" (unknown account); a
+        // driver error is logged and folded the same way.
         let account = match self
             .deps
             .backend
@@ -444,11 +436,10 @@ impl Connection<'_> {
         }
     }
 
-    /// Session creation after a verified digest
-    /// (`WorldSocket.cpp:417-439`): arm the crypt, load global
-    /// account data + tutorials (synchronous in C++ on the IO
-    /// thread; a failed query reads as empty), register with
-    /// the world actor, keep the control receiver.
+    /// Session creation after a verified digest: arm the crypt,
+    /// load global account data + tutorials (a failed query reads
+    /// as empty), register with the world actor, keep the control
+    /// receiver.
     async fn complete_auth(
         &mut self,
         stream: &mut TcpStream,
@@ -517,15 +508,14 @@ impl Connection<'_> {
             return Flow::Close;
         }
         if has_addon_data {
-            // BuildAddonPacket runs here in C++ (after session
-            // registration). Malformed entries throw upstream;
-            // mirror with the bad-packet policy.
+            // The addon packet builds here (after session
+            // registration). Malformed entries use the bad-packet
+            // policy.
             match crate::addon_info::build_addon_packet(addon_tail) {
                 Ok(packet) => {
-                    // Write directly: this task owns the stream and
-                    // the C++ sends from the IO thread too. It can
-                    // race the world actor's AUTH_OK exactly like
-                    // the C++ addSessQueue race.
+                    // Write directly: this task owns the stream.
+                    // It can race the world actor's AUTH_OK like
+                    // the queued-session race.
                     if write_packet(stream, crypt, &packet).await.is_err() {
                         return Flow::Close;
                     }
@@ -545,8 +535,8 @@ impl Connection<'_> {
     }
 }
 
-/// The address set C++ seeds with `127.0.0.1` before resolving its
-/// own hostname (`WorldSocket.cpp:208-221`).
+/// The address set seeded with `127.0.0.1` before resolving the
+/// host's own hostname.
 #[must_use]
 pub fn default_server_addresses() -> HashSet<String> {
     HashSet::from(["127.0.0.1".to_string()])

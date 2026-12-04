@@ -1,11 +1,10 @@
-//! Tier 3 Slice 2 step 2 (GO hello/AI framework)
-//! live evidence on the dev bench: Fire of
+//! (GO hello/AI framework) live evidence on the dev bench: Fire of
 //! Aku'mai `GOGetAI` `OnUse`, MC rune `pGOHello`.
-//! Expected values from independent SQL + fork
+//! Expected values from independent SQL +
 //! cpp. (The coffer/firecracker despawn tick has
 //! no live test: every binding spawn is
 //! game-event-gated and spell GO-summon is
-//! unmodeled — see TIER3-PROGRESS.)
+//! unmodeled — see.)
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -369,7 +368,7 @@ fn bench_go_rune_mc_slice() {
 }
 
 // GO lane ports (step 2 lanes): Herod lever door toggle
-// (`boss_herod.cpp`), Stratholme postbox chain
+// , Stratholme postbox chain
 // (`go_open_stratholme_postbox`, via the still-uncalled
 // `go_open` dispatcher), Scholomance viewing-room door
 // persistence flag.
@@ -416,7 +415,7 @@ fn bench_go_stratholme_postbox_slice() {
     relocate(&mut map, player, &respawns, 3690.03, -3405.43, 132.838);
     tick(&mut map, &mut now, 120);
     let box1 = find_go(&map, player, 176_346).expect("postbox 1 in view");
-    assert!(!map.go_open(player, box1), "fork returns false");
+    assert!(!map.go_open(player, box1), "returns false");
     assert_eq!(map.instance_get_data(9), Some(1), "POSTMASTER IN_PROGRESS");
     relocate(&mut map, player, &respawns, 3690.03, -3405.43, 132.838);
     tick(&mut map, &mut now, 120);

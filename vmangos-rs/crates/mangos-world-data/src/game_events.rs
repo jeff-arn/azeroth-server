@@ -1,19 +1,12 @@
-//! Game-event data (`GameEventMgr::LoadFromDB`,
-//! `GameEventMgr.cpp:164-666`, Tier 4 B0-8):
-//! event definitions, spawn guid lists, creature
-//! data overrides, event quests and mails, plus
-//! the pure scheduling math (`CheckOneGameEvent`,
-//! `NextCheck`). Runtime state (active set,
-//! timers, apply/unapply) lives in the world
-//! actor; spawn gating in `mangos-map`.
+//! Game-event data: event definitions, spawn guid lists, creature
+//! data overrides, event quests and mails, plus the pure scheduling
+//! math. Runtime state (active set, timers, apply/unapply) lives in
+//! the world actor; spawn gating in `mangos-map`.
 //!
-//! UNMODELED here: pool registration
-//! (`mGameEventSpawnPoolIds` is loaded but the
-//! Rust pool manager does not exist yet, so pool
-//! spawns stay unspawned exactly as before this
-//! slice), hardcoded event implementations
-//! (framework dispatch records them in the
-//! actor).
+//! Unmodeled here: pool registration (pool spawn ids are loaded but the
+//! Rust pool manager does not exist yet, so pool spawns stay
+//! unspawned), and hardcoded event implementations (the framework
+//! dispatch records them in the actor).
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,8 +24,8 @@ pub struct GameEventData {
     pub end: u64,
     /// Occurence in minutes (raw DB value).
     pub occurence_min: u64,
-    /// Length in minutes; 0 = invalid (fork skips
-    /// the row at load, leaving the default).
+    /// Length in minutes; 0 = invalid (the row is skipped at load,
+    /// leaving the default).
     pub length_min: u64,
     pub holiday: u32,
     pub description: String,
@@ -44,7 +37,7 @@ pub struct GameEventData {
 }
 
 impl Default for GameEventData {
-    /// Fork ctor: `start(1)`, rest zero.
+    /// Default: `start(1)`, rest zero.
     fn default() -> Self {
         Self {
             start: 1,
@@ -61,7 +54,7 @@ impl Default for GameEventData {
 }
 
 impl GameEventData {
-    /// `isValid()`: length > 0.
+    /// Whether the event definition is valid: length > 0.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         self.length_min > 0
@@ -104,10 +97,9 @@ pub struct GameEvents {
 }
 
 impl GameEvents {
-    /// Event definition by entry; none when the
-    /// row does not exist or is disabled-absent
-    /// (fork keeps disabled entries loaded but
-    /// unstartable — `disabled` distinguishes).
+    /// Event definition by entry; none when the row does not exist
+    /// or is disabled-absent (`disabled` distinguishes unstartable
+    /// entries).
     #[must_use]
     pub fn get(&self, entry: u16) -> Option<&GameEventData> {
         self.events.get(usize::from(entry)).filter(|e| e.is_valid())
@@ -131,13 +123,12 @@ impl GameEvents {
     }
 
     #[must_use]
-    /// `mGameEventCreatureData[event]` rows.
+    /// Override rows for one event.
     pub fn creature_data_for(&self, event: u16) -> &[(u32, GameEventCreatureData)] {
         self.creature_data.get(&event).map_or(&[], |v| v)
     }
 
-    /// The row for one guid under one event
-    /// (`GetGameEventDataForCreature`).
+    /// The override row for one guid under one event.
     #[must_use]
     pub fn creature_data_entry(&self, event: u16, guid: u32) -> Option<&GameEventCreatureData> {
         self.creature_data_for(event)
@@ -155,10 +146,8 @@ impl GameEvents {
         self.creature_data.get(&event).map_or(&[], Vec::as_slice)
     }
 
-    /// Active-event data override for one
-    /// creature guid (`GetCreatureUpdateDataFor
-    /// ActiveEvent`): first registered active
-    /// event wins, fork iteration order.
+    /// Active-event data override for one creature guid: first registered
+    /// active event wins, registration order.
     #[must_use]
     pub fn creature_data_for_active(
         &self,
@@ -184,11 +173,8 @@ impl GameEvents {
         self.quests.get(&event).map_or(&[], Vec::as_slice)
     }
 
-    /// Whether `quest` is takeable with this active
-    /// set: non-event quests always; event quests
-    /// only while their event runs (fork removes
-    /// them from quest relations otherwise,
-    /// `UpdateEventQuests`).
+    /// Whether `quest` is takeable with this active set: non-event quests
+    /// always; event quests only while their event runs.
     #[must_use]
     pub fn quest_takeable(&self, quest: u32, active: &std::collections::HashSet<u16>) -> bool {
         if !self.quest_ids.contains(&quest) {
@@ -199,8 +185,7 @@ impl GameEvents {
             .any(|(event, quests)| active.contains(event) && quests.contains(&quest))
     }
 
-    /// All quests tied to any event (fork marks
-    /// them inactive until their event runs).
+    /// All quests tied to any event (inactive until their event runs).
     #[must_use]
     pub fn quest_ids(&self) -> &HashSet<u32> {
         &self.quest_ids
@@ -242,8 +227,7 @@ impl GameEvents {
     }
 }
 
-/// `CheckOneGameEvent` (`GameEventMgr.cpp:39`):
-/// in-window test with the leap-day offset.
+/// In-window test with the leap-day offset.
 #[must_use]
 pub fn is_event_active_at(data: &GameEventData, now: u64) -> bool {
     if data.occurence_min == 0 {
@@ -256,7 +240,7 @@ pub fn is_event_active_at(data: &GameEventData, now: u64) -> bool {
             < data.length_min * 60
 }
 
-/// `NextCheck(entry)` (`GameEventMgr.cpp:46`).
+/// Delay until the next state change for one event.
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]
 pub fn next_check_for(data: &GameEventData, now: u64) -> u64 {
@@ -282,9 +266,8 @@ pub fn next_check_for(data: &GameEventData, now: u64) -> u64 {
     delay
 }
 
-/// `GameEventMgr::Update` next-delay fold over
-/// non-hardcoded, enabled events (hardcoded
-/// delays are the actor's; fork default 1 day).
+/// Next-delay fold over non-hardcoded, enabled events (hardcoded delays
+/// are the actor's; default 1 day).
 #[must_use]
 pub fn next_check_delay(events: &GameEvents, now: u64) -> u64 {
     let mut delay = 86_400u64;
@@ -317,9 +300,8 @@ fn is_leap_year(year: i64) -> bool {
     year % 400 == 0 || (year % 100 != 0 && year % 4 == 0)
 }
 
-/// `LoadFromDB` body. Existence screens use the
-/// spawn/quest/template presence probes (fork
-/// logs + skips the same rows).
+/// Loads the game-event tables. Existence screens use the spawn/quest/
+/// template presence probes (the same rows are logged and skipped).
 ///
 /// # Errors
 ///
@@ -577,8 +559,8 @@ mod tests {
     #[test]
     fn check_windows() {
         // Weekly 2h event starting at t=10000, no end
-        // bound issue: end far future required (fork
-        // CheckOne needs now < end).
+        // bound issue: end far future required (the
+        // in-window test needs now < end).
         let d = ev(10_000, u64::MAX, 10_080, 120);
         assert!(!is_event_active_at(&d, 9_999));
         assert!(is_event_active_at(&d, 10_000));

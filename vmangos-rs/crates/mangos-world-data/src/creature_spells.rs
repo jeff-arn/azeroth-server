@@ -1,11 +1,8 @@
-//! `creature_spells` spell-list templates
-//! (`ObjectMgr::LoadCreatureSpells`): one wide row per
-//! list entry with 8 spell slots; delays are stored in
-//! seconds in the DB and converted to milliseconds.
-//! Validation mirrors C++: unknown spell ids (against
-//! the loaded spell store) skip the slot, invalid
-//! probability clamps to 100, inverted delay ranges
-//! skip the slot.
+//! `creature_spells` spell-list templates: one wide row per list entry
+//! with 8 spell slots; delays are stored in seconds in the DB and
+//! converted to milliseconds. Validation: unknown spell ids (against
+//! the loaded spell store) skip the slot, invalid probability clamps to
+//! 100, inverted delay ranges skip the slot.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -20,7 +17,7 @@ pub const MAX_CREATURE_SPELLS: usize = 8;
 /// `CREATURE_SPELLS_MAX_COLUMNS`.
 const MAX_COLUMNS: usize = 11;
 
-/// One spell entry (`CreatureSpellsEntry`).
+/// One spell entry.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CreatureSpellEntry {
     pub spell_id: u32,
@@ -35,12 +32,11 @@ pub struct CreatureSpellEntry {
     pub delay_initial_max: u32,
     pub delay_repeat_min: u32,
     pub delay_repeat_max: u32,
-    /// `creature_spells_scripts` id (0 = none; scripts
-    /// engine is Slice 6b).
+    /// `creature_spells_scripts` id (0 = none).
     pub script_id: u32,
 }
 
-/// List id -> spell entries (`m_CreatureSpellsMap`).
+/// List id -> spell entries.
 pub type CreatureSpellsMap = HashMap<u32, Vec<CreatureSpellEntry>>;
 
 /// Load `creature_spells`.

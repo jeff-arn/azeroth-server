@@ -1,5 +1,4 @@
-//! Behavior tests for the values word store, derived from
-//! `Object.cpp:942-972,1035-1313,2806-2810` and `Object.h:175-355`.
+//! Behavior tests for the values word store.
 
 use mangos_entities::Values;
 use mangos_protocol::update_fields::UpdateFieldFlags;
@@ -142,7 +141,7 @@ fn flag_ops() {
     assert!(v.apply_mod_flag(0, 0b0001, true));
     assert!(v.remove_flag(0, 0b0001));
 
-    // Byte flags: partial intersect is "already set" for set (C++).
+    // Byte flags: partial intersect is "already set" for set.
     assert!(v.set_byte_flag(1, 2, 0b0011));
     assert_eq!(v.get_byte(1, 2), 0b0011);
     assert!(!v.set_byte_flag(1, 2, 0b0001), "any-bit set means no-op");
@@ -154,8 +153,8 @@ fn flag_ops() {
 
     assert!(v.set_short_flag(2, true, 0x8001));
     assert_eq!(v.get_u32(2), 0x8001_0000);
-    // C++ HasShortFlag takes a uint8 flag: it can only ever see the
-    // lane's low byte (0x8000 is invisible to it, 0x0001 is not).
+    // The short-flag test takes a uint8 flag: it can only ever see
+    // the lane's low byte (0x8000 is invisible to it, 0x0001 is not).
     assert!(v.has_short_flag(2, true, 0x01));
     assert!(
         !v.has_short_flag(2, true, 0x80),
@@ -191,7 +190,7 @@ fn apply_mods_clamp_and_wrap_like_cpp() {
     assert_eq!(v.get_f32(3).to_bits(), 150.0f32.to_bits());
     assert!(v.apply_percent_mod_f32(3, 50.0, false));
     assert_eq!(v.get_f32(3).to_bits(), 100.0f32.to_bits());
-    // -100% would divide by zero unapplying; C++ rewrites to -99.9.
+    // -100% would divide by zero unapplying, so it clamps to -99.9.
     assert!(v.apply_percent_mod_f32(3, -100.0, true));
     assert!(v.get_f32(3) > 0.0 && v.get_f32(3) < 1.0);
 
@@ -212,7 +211,7 @@ fn load_values_atol_semantics() {
             4
         ]
     );
-    // Double spaces are skipped by StrSplit.
+    // Double spaces are skipped.
     assert!(v.load_values("9  8   7 6"));
     assert_eq!(v.words(), &[9, 8, 7, 6]);
     // Wrong count writes nothing.

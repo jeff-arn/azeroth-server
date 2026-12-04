@@ -1,36 +1,29 @@
-//! `UpdateData` / `MovementData` packet assembly, ported from
-//! `vmangos/src/game/Objects/UpdateData.{h,cpp}` at the 1.12.1
-//! build shape (`SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_8_4`:
-//! packed GUIDs in the out-of-range section, `CREATE_OBJECT2`
-//! exists).
+//! `UpdateData` / `MovementData` packet assembly at the 1.12.1 build shape:
+//! packed GUIDs in the out-of-range section, `CREATE_OBJECT2` exists.
 //!
-//! Semantics replicated:
+//! Semantics:
 //!
 //! - Blocks append into sub-packets split when the current buffer
 //!   **already exceeds** 32 KiB *before* a new block starts, so a
-//!   single block may push a sub-packet past the cap
-//!   (`UpdateData.cpp:43-57`).
+//!   single block may push a sub-packet past the cap.
 //! - Packet layout: `u32 blockCount (+1 when out-of-range GUIDs
 //!   are present)`, `u8 hasTransport`, optional out-of-range
 //!   section (`u8 type, u32 count, packed GUIDs` in set order),
-//!   then the sub-packet's blocks (`:122-147`).
+//!   then the sub-packet's blocks.
 //! - Payloads strictly larger than `Compression.Update.Size`
-//!   (default 128) become `SMSG_COMPRESSED_UPDATE_OBJECT=502`:
+//!   (default 128) become `SMSG_COMPRESSED_UPDATE_OBJECT` (502):
 //!   `u32` raw size + zlib stream at `Compression.Level`
-//!   (default 1); otherwise `SMSG_UPDATE_OBJECT=169` raw
-//!   (`:149-175`). Byte-identical zlib output is not required by
+//!   (default 1); otherwise `SMSG_UPDATE_OBJECT` (169) raw.
+//!   Byte-identical zlib output is not required by
 //!   the client; thresholds and opcode choice are the observable
 //!   contract.
-//! - `Send` (`:177-194`) emits the out-of-range section only in
-//!   the first sub-packet; [`UpdateData::build_packets`] mirrors
-//!   that sequencing without the session.
+//! - [`UpdateData::build_packets`] emits the out-of-range section only in
+//!   the first sub-packet.
 //!
-//! Deviations: compression failure makes the C++ send a corrupt
-//! packet anyway (its `bool` return is ignored by `Send`); here a
-//! failed compression yields `None` / drops that sub-packet. With
-//! a `compressBound`-sized output this is unreachable in practice.
-//! The `[CRASH-CLIENT]` oversize log (`>= 900000`, `:154-155`) is
-//! left to the caller (this crate does no logging).
+//! Deviations: compression failure yields `None` / drops that sub-packet
+//! here instead of sending a corrupt packet. With a `compressBound`-sized
+//! output this is unreachable in practice. Oversize (`>= 900000`) logging
+//! is left to the caller (this crate does no logging).
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -40,19 +33,19 @@ use mangos_guid::ObjectGuid;
 use crate::buffer::PacketWriter;
 use crate::world::WorldPacket;
 
-/// `SMSG_UPDATE_OBJECT` (`Opcodes_1_12_1.h:172`).
+/// The update-object opcode.
 pub const SMSG_UPDATE_OBJECT: u16 = 169;
-/// `SMSG_DESTROY_OBJECT` (`Opcodes_1_12_1.h:173`).
+/// The destroy-object opcode.
 pub const SMSG_DESTROY_OBJECT: u16 = 170;
-/// `SMSG_COMPRESSED_UPDATE_OBJECT` (`Opcodes_1_12_1.h:505`).
+/// The compressed-update-object opcode.
 pub const SMSG_COMPRESSED_UPDATE_OBJECT: u16 = 502;
-/// `SMSG_COMPRESSED_MOVES` (`Opcodes_1_12_1.h:766`).
+/// The compressed-moves opcode.
 pub const SMSG_COMPRESSED_MOVES: u16 = 763;
 
-/// `MAX_UNCOMPRESSED_PACKET_SIZE` (`UpdateData.cpp:33`).
+/// Sub-packet split threshold: 32 KiB.
 pub const MAX_UNCOMPRESSED_PACKET_SIZE: usize = 0x8000;
 
-/// `enum ObjectUpdateType` (`UpdateData.h:32-42`) at 1.12.1.
+/// Object-update types at 1.12.1.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum ObjectUpdateType {
@@ -64,7 +57,7 @@ pub enum ObjectUpdateType {
     NearObjects = 5,
 }
 
-/// `enum ObjectUpdateFlags` (`UpdateData.h:45-57`), 1.12.1 shape.
+/// Object-update flags, 1.12.1 shape.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(transparent)]
 pub struct ObjectUpdateFlags(pub u8);
@@ -94,11 +87,10 @@ impl ObjectUpdateFlags {
     }
 }
 
-/// `Compression.Level` / `Compression.Update.Size`
-/// (`World.cpp:557-558`).
+/// Compression tuning: level and size threshold.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CompressionConfig {
-    /// zlib level; C++ config enforces 1..=9.
+    /// zlib level, 1..=9.
     pub level: u32,
     /// Payloads strictly larger than this are compressed.
     pub update_size: usize,
@@ -113,8 +105,7 @@ impl Default for CompressionConfig {
     }
 }
 
-/// zlib-compress (`PacketCompressor::Compress`,
-/// `UpdateData.cpp:59-113`); `None` on encoder failure.
+/// zlib-compresses; `None` on encoder failure.
 fn compress(data: &[u8], level: u32) -> Option<Vec<u8>> {
     let mut encoder = flate2::write::ZlibEncoder::new(
         Vec::with_capacity(data.len()),
@@ -124,8 +115,7 @@ fn compress(data: &[u8], level: u32) -> Option<Vec<u8>> {
     encoder.finish().ok()
 }
 
-/// `class UpdatePacket` (`UpdateData.h:59-65`): one sub-packet's
-/// blocks plus their count.
+/// One sub-packet's blocks plus their count.
 #[derive(Clone, Debug, Default)]
 pub struct UpdatePacket {
     data: PacketWriter,
@@ -144,7 +134,7 @@ impl UpdatePacket {
     }
 }
 
-/// `class UpdateData` (`UpdateData.h:73-93`).
+/// Accumulates update blocks and builds the wire packets.
 #[derive(Clone, Debug, Default)]
 pub struct UpdateData {
     out_of_range_guids: BTreeSet<ObjectGuid>,
@@ -157,25 +147,24 @@ impl UpdateData {
         Self::default()
     }
 
-    /// `AddOutOfRangeGUID(guid)` (`UpdateData.cpp:41`).
+    /// Adds one out-of-range GUID.
     pub fn add_out_of_range_guid(&mut self, guid: ObjectGuid) {
         self.out_of_range_guids.insert(guid);
     }
 
-    /// `AddOutOfRangeGUID(set)` (`UpdateData.cpp:39`).
+    /// Adds out-of-range GUIDs.
     pub fn add_out_of_range_guids(&mut self, guids: impl IntoIterator<Item = ObjectGuid>) {
         self.out_of_range_guids.extend(guids);
     }
 
-    /// `GetOutOfRangeGUIDs` (`UpdateData.h:88`).
+    /// The out-of-range GUID set.
     #[must_use]
     pub fn out_of_range_guids(&self) -> &BTreeSet<ObjectGuid> {
         &self.out_of_range_guids
     }
 
-    /// `AddUpdateBlockAndGetBuffer` (`UpdateData.cpp:43-57`):
-    /// start a new sub-packet when the current one already exceeds
-    /// 32 KiB, count the block, and hand out its buffer.
+    /// Starts a new sub-packet when the current one already exceeds 32 KiB,
+    /// counts the block, and hands out its buffer.
     ///
     /// # Panics
     ///
@@ -193,13 +182,13 @@ impl UpdateData {
         &mut packet.data
     }
 
-    /// `HasData` (`UpdateData.h:85`).
+    /// Whether any block or out-of-range GUID is queued.
     #[must_use]
     pub fn has_data(&self) -> bool {
         !self.datas.is_empty() || !self.out_of_range_guids.is_empty()
     }
 
-    /// `Clear` (`UpdateData.cpp:196-200`).
+    /// Drops all queued blocks and GUIDs.
     pub fn clear(&mut self) {
         self.datas.clear();
         self.out_of_range_guids.clear();
@@ -211,9 +200,8 @@ impl UpdateData {
         &self.datas
     }
 
-    /// `BuildPacket(packet, updPacket, hasTransport)`
-    /// (`UpdateData.cpp:122-175`) for one sub-packet (or none, for
-    /// a pure out-of-range packet). `None` iff compression failed.
+    /// Builds one sub-packet (or none, for a pure out-of-range packet).
+    /// `None` iff compression failed.
     #[must_use]
     pub fn build_packet_for(
         &self,
@@ -257,8 +245,7 @@ impl UpdateData {
         }
     }
 
-    /// `BuildPacket(packet, hasTransport)` (`UpdateData.cpp:115-120`):
-    /// the first sub-packet, or a pure out-of-range packet.
+    /// Builds the first sub-packet, or a pure out-of-range packet.
     #[must_use]
     pub fn build_first_packet(
         &self,
@@ -268,10 +255,9 @@ impl UpdateData {
         self.build_packet_for(self.datas.first(), has_transport, compression)
     }
 
-    /// `Send` (`UpdateData.cpp:177-194`) minus the session: builds
-    /// every packet in order, consuming the out-of-range set after
-    /// the first. Sub-packets whose compression fails are dropped
-    /// (see module deviations).
+    /// Builds every packet in order, consuming the out-of-range set after
+    /// the first. Sub-packets whose compression fails are dropped (see
+    /// module deviations).
     pub fn build_packets(
         &mut self,
         has_transport: bool,
@@ -299,8 +285,7 @@ impl UpdateData {
     }
 }
 
-/// `class MovementData` (`UpdateData.h:96-110`): batches small
-/// movement packets into one `SMSG_COMPRESSED_MOVES`.
+/// Batches small movement packets into one `SMSG_COMPRESSED_MOVES`.
 #[derive(Clone, Debug, Default)]
 pub struct MovementData {
     buffer: PacketWriter,
@@ -312,9 +297,9 @@ impl MovementData {
         Self::default()
     }
 
-    /// `CanAddPacket` (`UpdateData.cpp:203-213`): the per-packet
-    /// length is stored in a `u8` including the 2-byte opcode, and
-    /// the batch must stay under the 900000 client-crash line.
+    /// Whether a packet fits: the per-packet length is stored in a `u8`
+    /// including the 2-byte opcode, and the batch must stay under the
+    /// 900000 client-crash line.
     #[must_use]
     pub fn can_add_packet(&self, data: &WorldPacket) -> bool {
         if data.body().len() + 2 > 0xFF {
@@ -323,12 +308,12 @@ impl MovementData {
         self.buffer.as_slice().len() + (data.body().len() + 2) < 900_000
     }
 
-    /// `AddPacket` (`UpdateData.cpp:215-221`).
+    /// Appends a packet to the batch.
     ///
     /// # Panics
     ///
-    /// Panics if the packet body + opcode exceeds 255 bytes (the
-    /// C++ `ASSERT`), where the client would crash.
+    /// Panics if the packet body + opcode exceeds 255 bytes (oversize
+    /// batches crash the client).
     pub fn add_packet(&mut self, data: &WorldPacket) {
         assert!(
             data.body().len() + 2 <= 0xFF,
@@ -340,19 +325,19 @@ impl MovementData {
             .write_bytes(data.body());
     }
 
-    /// `HasData` (`UpdateData.h:104`).
+    /// Whether any movement packet is buffered.
     #[must_use]
     pub fn has_data(&self) -> bool {
         !self.buffer.as_slice().is_empty()
     }
 
-    /// `ClearBuffer` (`UpdateData.h:105`).
+    /// Drops the buffered packets.
     pub fn clear(&mut self) {
         self.buffer = PacketWriter::new();
     }
 
-    /// `BuildPacket` (`UpdateData.cpp:223-242`): always compressed,
-    /// `u32` raw size + zlib stream. `None` iff compression failed.
+    /// Builds the batch packet: always compressed, `u32` raw size + zlib
+    /// stream. `None` iff compression failed.
     #[must_use]
     pub fn build_packet(&self, compression: CompressionConfig) -> Option<WorldPacket> {
         let payload = self.buffer.as_slice();

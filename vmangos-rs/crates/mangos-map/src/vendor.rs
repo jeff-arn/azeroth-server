@@ -1,40 +1,26 @@
-//! Vendor NPC services (Tier 4 step 4c): list, buy,
-//! buy-in-slot, sell, buyback, and repair, transcribed
-//! from the fork:
-//! - `HandleListInventoryOpcode` / `SendListInventory`
-//!   (`ItemHandler.cpp:758-875`)
-//! - `HandleBuyItemInSlotOpcode` / `HandleBuyItemOpcode`
-//!   / `Player::BuyItemFromVendor`
-//!   (`ItemHandler.cpp:656-761`, `Player.cpp:18169-18335`)
-//! - `HandleSellItemOpcode` (`ItemHandler.cpp:479-650`)
-//! - `HandleBuybackItem` (`ItemHandler.cpp:726-761`)
-//! - `HandleRepairItemOpcode` (`NPCHandler.cpp:830-866`) plus
-//!   `Player::DurabilityRepair(All)` (`Player.cpp:4935-5035`)
-//! - `Player::GetNPCIfCanInteractWith`
-//!   (`Player.cpp:2497-2583`) as the shared interaction
-//!   gate for this and the later NPC-service families.
+//! Vendor NPC services: list, buy, buy-in-slot, sell, buyback, and repair.
 //!
-//! Inventory placement reuses the 4b substrate
-//! ([`crate::inventory`]): rows are the item model,
-//! buys create detached rows (save-diff persists them),
-//! and client sync is the snapshot diff.
+//! Entry points on `Map`: `send_list_inventory`, `buy_item_from_vendor`,
+//! `buy_item_in_slot`, `sell_item`, `buyback_item`, `banker_activate`,
+//! `buy_bank_slot`, and `repair_item`, all gated by
+//! `npc_if_can_interact_with` (the shared interaction gate for this and the
+//! later NPC-service families).
+//!
+//! Inventory placement reuses the item-row substrate ([`crate::inventory`]):
+//! rows are the item model, buys create detached rows (save-diff persists
+//! them), and client sync is the snapshot diff.
 //!
 //! Recorded remainders (not silently dropped):
-//! - UNMODELED: random-property generation for newly
-//!   bought items (`GenerateItemRandomPropertyId`);
-//!   the same gap exists on every Rust grant path.
-//! - UNMODELED: `ItemAddedQuestCheck` /
-//!   `ItemRemovedQuestCheck` quest-update packets on
-//!   buy/sell (objective counts derive from live rows).
-//! - UNMODELED: forced reputation rank overrides and
-//!   the charmed-NPC active-player branch of
-//!   `GetNPCIfCanInteractWith` (no charmer-pet vendors).
-//! - UNMODELED: money-trade logging
-//!   (`LogModifyMoney` audit lines).
-//! - UNMODELED: selling an item that is currently
-//!   looted (`GetLootGuid`): looted items are not
-//!   inventory rows until taken, so the arm is
-//!   unreachable in the row model.
+//! - UNMODELED: random-property generation for newly bought items; the same
+//!   gap exists on every Rust grant path.
+//! - UNMODELED: quest-update packets on buy/sell (deliver/quest-item
+//!   objective counts derive from live rows instead).
+//! - UNMODELED: forced reputation rank overrides and the charmed-NPC
+//!   active-player branch (no charmer-pet vendors).
+//! - UNMODELED: money-trade audit lines are not recorded.
+//! - UNMODELED: selling an item that is currently looted: looted items are
+//!   not inventory rows until taken, so the arm is unreachable in the row
+//!   model.
 
 use mangos_entities::creature::VendorItemCount;
 use mangos_entities::item::item_guid;
@@ -58,53 +44,52 @@ use crate::inventory::{
 };
 use crate::map::Map;
 
-/// `UNIT_NPC_FLAG_VENDOR` (`UnitDefines.h:654`).
+/// NPC vendor flag.
 pub(crate) const NPC_FLAG_VENDOR: u32 = 0x0000_0004;
-/// `UNIT_NPC_FLAG_REPAIR` (`UnitDefines.h:661`).
+/// NPC repair flag.
 pub(crate) const NPC_FLAG_REPAIR: u32 = 0x0000_1000;
-/// `UNIT_NPC_FLAG_BANKER` (`UnitDefines.h:659`).
+/// NPC banker flag.
 pub(crate) const NPC_FLAG_BANKER: u32 = 0x0000_0100;
-// `BuyBankSlotResult` (`Player.h:89-95`).
+// Buy-bank-slot result codes.
 const ERR_BANKSLOT_FAILED_TOO_MANY: u32 = 0;
 const ERR_BANKSLOT_INSUFFICIENT_FUNDS: u32 = 1;
 const ERR_BANKSLOT_NOTBANKER: u32 = 2;
-/// `UNIT_NPC_FLAG_SPIRITHEALER | SPIRITGUIDE`.
+/// Spirit-healer + spirit-guide NPC flags.
 const NPC_FLAG_SPIRIT_SERVICE: u32 = 0x0000_0020 | 0x0000_0040;
-/// `UNIT_FLAG_NOT_SELECTABLE` (`UnitDefines.h:566`).
+/// Not-selectable unit flag.
 const UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
-/// `PLAYER_FLAGS_CONTESTED_PVP` (`Player.h:323`).
+/// Contested-PvP player flag.
 const PLAYER_FLAGS_CONTESTED_PVP: u32 = 0x0000_0100;
-/// `PLAYER_EXTRA_GM_ON`.
+/// GM-mode extra flag.
 const PLAYER_EXTRA_GM_ON: u32 = 0x0001;
-/// `CREATURE_FLAG_EXTRA_NO_MOVEMENT_PAUSE`.
+/// No-movement-pause creature extra flag.
 const CREATURE_FLAG_EXTRA_NO_MOVEMENT_PAUSE: u32 = 0x0000_0020;
-/// `INTERACTION_DISTANCE`.
+/// NPC interaction distance.
 const INTERACTION_DISTANCE: f32 = 5.0;
-/// `MAX_VENDOR_ITEMS` (`CreatureDefines.h:641`).
+/// Max vendor list items.
 const MAX_VENDOR_ITEMS: usize = 128;
-/// `MAX_MONEY_AMOUNT` (`Player.h`, 0x7FFFFFFF-1
-/// headroom in the fork constant).
+/// `MAX_MONEY_AMOUNT` (0x7FFFFFFF-1
+/// headroom constant).
 const MAX_MONEY_AMOUNT: u32 = 0x7FFF_FFFE;
-// `BuyResult` (`ItemDefines.h:119-130`).
+// Buy-result codes.
 const BUY_ERR_CANT_FIND_ITEM: u8 = 0;
 const BUY_ERR_ITEM_ALREADY_SOLD: u8 = 1;
 const BUY_ERR_NOT_ENOUGH_MONEY: u8 = 2;
 const BUY_ERR_DISTANCE_TOO_FAR: u8 = 5;
 const BUY_ERR_RANK_REQUIRE: u8 = 11;
 const BUY_ERR_REPUTATION_REQUIRE: u8 = 12;
-// `SellResult` (`ItemDefines.h:132-140`).
+// Sell-result codes.
 const SELL_ERR_CANT_FIND_ITEM: u8 = 1;
 const SELL_ERR_CANT_SELL_ITEM: u8 = 2;
 const SELL_ERR_CANT_FIND_VENDOR: u8 = 3;
-/// `SELL_ITEM_SUCCESS`.
+/// Sell success code.
 const SELL_ITEM_SUCCESS: u8 = 0;
 // Re-exported buyback bounds (single definition in
 // `inventory`).
 pub(crate) const BUYBACK_SLOT_START: u8 = INV_BUYBACK_START;
 pub(crate) const BUYBACK_SLOT_END: u8 = INV_BUYBACK_END;
 
-/// Whether a row is an equippable bag (fork
-/// `Item::IsBag` for the sell path): container class
+/// Whether a row is an equippable bag for the sell path: container class
 /// with slots.
 fn row_is_bag(proto: &ItemPrototype) -> bool {
     proto.class == 1 && proto.container_slots > 0
@@ -121,10 +106,8 @@ fn get_money(player: &Player) -> u32 {
 }
 
 impl Map {
-    /// `Player::ModifyMoney` (`Player.h:1036-1043`),
-    /// without the money-trade audit logging. Trial
-    /// restrictions do not exist on this server, so
-    /// `GetMaxMoney` is the plain cap.
+    /// Adds `delta` to the player's coinage, clamped to `MAX_MONEY_AMOUNT`;
+    /// money-trade audit logging is not recorded.
     pub(crate) fn modify_money(&mut self, guid: ObjectGuid, delta: i64) {
         let Some(entry) = self.players.get_mut(&guid) else {
             return;
@@ -149,9 +132,8 @@ impl Map {
         self.players.get(&guid).map_or(0, |e| get_money(&e.player))
     }
 
-    /// `SpellCaster::InterruptSpellsWithChannelFlags`
-    /// (`SpellCaster.cpp:1777-1785`) for the player's
-    /// current channeled cast.
+    /// Interrupts the player's current channeled cast when its
+    /// channel-interrupt flags overlap `flags`.
     pub(crate) fn interrupt_spells_with_channel_flags(&mut self, guid: ObjectGuid, flags: u32) {
         let hit = self.casts.get(&guid).is_some_and(|cast| {
             cast.channeling
@@ -167,11 +149,11 @@ impl Map {
     }
 
     /// The interaction preamble shared by every NPC
-    /// service handler in the fork: fake-death removal
+    /// service handler: fake-death removal
     /// + interacting-interrupt cleanup.
     fn npc_interact_preamble(&mut self, guid: ObjectGuid) {
-        // `GetNPCIfCanInteractWith` tail
-        // (`Player.cpp:2575-2582`).
+        // Interaction-gate tail: feign-death removal, then the
+        // interacting-interrupt cleanup below.
         let feigning = self
             .unit_base(guid)
             .is_some_and(|u| u.has_unit_state(UNIT_STATE_FEIGN_DEATH));
@@ -195,8 +177,8 @@ impl Map {
         self.remove_auras_with_interrupt_flags(guid, aura_interrupt_flag::INTERACTING_CANCELS, 0);
     }
 
-    /// `Unit::IsInvisibleForAlive` (`Unit.cpp:7803-7811`)
-    /// for a creature in this map.
+    /// Whether a creature is invisible to living players: spirit-service NPCs
+    /// always are, others only under the invisibility aura (spell 9036).
     pub(crate) fn creature_invisible_for_alive(&self, creature: ObjectGuid) -> bool {
         if self.creatures.get(&creature).is_some_and(|c| {
             c.unit
@@ -212,9 +194,8 @@ impl Map {
             .any(|h| h.spell_id == 9036)
     }
 
-    /// `Player::GetReputationRank` at-war cap for the
-    /// reaction gate: returns true when the player's
-    /// state flags for `faction` carry `AtWar`.
+    /// At-war cap for the reaction gate: true when the player's stored
+    /// reputation flags for `faction` carry `AtWar`.
     fn reputation_at_war(&self, player: &Player, faction: u32) -> bool {
         let Some(entry) = self.stores.factions.get(faction) else {
             return false;
@@ -232,13 +213,10 @@ impl Map {
             .is_some_and(|s| s.0 & 0x02 != 0)
     }
 
-    /// `WorldObject::GetReactionTo` reduced to the
-    /// hostile bit for creature → player
-    /// (`Object.cpp:3436-3565`): contested guards,
-    /// reputation rank when the creature faction can
-    /// have reputation, else template friendship. The
-    /// player-controlled self branch is skipped (its
-    /// only vendor-reachable case is a pet merchant,
+    /// Reaction of a creature toward a player, reduced to the hostile bit:
+    /// contested guards, reputation rank when the creature faction can have
+    /// reputation, else template friendship. The player-controlled self
+    /// branch is skipped (its only vendor-reachable case is a pet merchant,
     /// which cannot carry vendor flags in practice).
     pub(crate) fn creature_hostile_to_player(
         &self,
@@ -266,7 +244,7 @@ impl Map {
             .object
             .values()
             .has_flag(offsets::PLAYER_FLAGS, PLAYER_FLAGS_CONTESTED_PVP);
-        // `GetFactionReactionTo` contested-guard arm.
+        // Contested-guard arm of the faction-reaction check.
         if let Some(tpl) = self_tpl
             && tpl.is_contested_guard_faction()
             && contested_pvp
@@ -291,11 +269,8 @@ impl Map {
         }
     }
 
-    /// `Player::GetReputationPriceDiscount`
-    /// (`Player.cpp:19264-19288`): 0.90 honored, 0.85
-    /// revered, 0.80 exalted, else 1.0. Accumulative
-    /// discounts are a later-patch fork option and do
-    /// not apply to the 5875 branch.
+    /// Reputation price multiplier: 0.90 honored, 0.85 revered, 0.80 exalted,
+    /// else 1.0. Accumulative discounts do not apply.
     pub(crate) fn reputation_price_discount(&self, guid: ObjectGuid, creature: ObjectGuid) -> f32 {
         let Some(pentry) = self.players.get(&guid) else {
             return 1.0;
@@ -318,10 +293,9 @@ impl Map {
         }
     }
 
-    /// `Player::GetNPCIfCanInteractWith`
-    /// (`Player.cpp:2497-2583`). On success this also
-    /// runs the fork tail (feign-death + interacting
-    /// interrupt cleanup).
+    /// Whether a player can interact with an NPC carrying `npc_flag_mask`.
+    /// Checks liveness, selectability, charm, combat, control states,
+    /// visibility, hostility, reputation, and distance.
     pub(crate) fn npc_can_interact(
         &self,
         guid: ObjectGuid,
@@ -388,7 +362,7 @@ impl Map {
             return false;
         }
         // Corpse/ghost visibility parity with the
-        // fork's first branch.
+        // Corpse/ghost visibility: ghosts only see spirit-service NPCs.
         if !player.unit.is_alive() && info.static_flags1 & 0x0020_0000 == 0 {
             return false;
         }
@@ -416,7 +390,7 @@ impl Map {
         true
     }
 
-    /// Gate + fork tail (feign-death removal and
+    /// Interaction gate plus the cleanup tail (feign-death removal and
     /// interacting-interrupt cleanup).
     pub(crate) fn npc_if_can_interact_with(
         &mut self,
@@ -431,10 +405,8 @@ impl Map {
         true
     }
 
-    /// Merged vendor rows in wire/buy order: the
-    /// creature's own list first, template rows after
-    /// (`SendListInventory` two-loop order; buy lookup
-    /// resolves the same way).
+    /// Merged vendor rows in list/buy order: the creature's own list first,
+    /// template rows after; buy lookup resolves the same way.
     pub(crate) fn vendor_rows(&self, creature: ObjectGuid) -> Vec<VendorItem> {
         let Some(centry) = self.creatures.get(&creature) else {
             return Vec::new();
@@ -454,9 +426,8 @@ impl Map {
         rows
     }
 
-    /// `Creature::GetVendorItemCurrentCount`
-    /// (`Creature.cpp:3269-3304`), mutating the
-    /// restock state exactly as the fork does on read.
+    /// Current count of a limited-supply vendor row, restocking first: grows
+    /// the stored count by elapsed restock periods, capped at `max_count`.
     fn vendor_item_current_count(&mut self, creature: ObjectGuid, vitem: &VendorItem) -> u32 {
         if vitem.max_count == 0 {
             return 0;
@@ -493,9 +464,8 @@ impl Map {
         state.count
     }
 
-    /// `Creature::UpdateVendorItemCurrentCount`
-    /// (`Creature.cpp:3306-3349`). Returns the new
-    /// current count.
+    /// Consumes `used_count` from a limited-supply vendor row (restocking
+    /// first). Returns the new current count.
     fn vendor_item_consume(
         &mut self,
         creature: ObjectGuid,
@@ -505,8 +475,8 @@ impl Map {
         if vitem.max_count == 0 {
             return 0;
         }
-        // Restock-first read (fork folds this into the
-        // update; the observable result is identical).
+        // Restock-first read (this folds the restock into the consume; the
+        // observable result is identical).
         let current = self.vendor_item_current_count(creature, vitem);
         let new_count = current.saturating_sub(used_count);
         let now = self.now_unix;
@@ -519,7 +489,7 @@ impl Map {
         let sessions = self.players.len() as u32;
         if vitem.item_flags & 0x02 != 0 && sessions > 2500 {
             // VENDOR_ITEM_FLAG_DYNAMIC_RESTOCK. The
-            // fork divisor is the global session
+            // divisor is the global session
             // count; the map only knows its own
             // players (threshold unreachable on one
             // map in practice).
@@ -548,12 +518,10 @@ impl Map {
         new_count
     }
 
-    /// `WorldSession::SendListInventory`
-    /// (`ItemHandler.cpp:763-875`), `menu_type` ALL
-    /// (the only caller shape in the packet handler;
-    /// gossip uses the same default).
+    /// Sends the vendor list (`SMSG_LIST_INVENTORY` body) with `menu_type` ALL;
+    /// gossip uses the same default.
     pub fn send_list_inventory(&mut self, guid: ObjectGuid, npc_guid: ObjectGuid) {
-        // `HandleListInventoryOpcode` alive pre-check.
+        // Alive pre-check for the list-inventory request.
         if !self
             .players
             .get(&guid)
@@ -565,7 +533,7 @@ impl Map {
             self.send_sell_error(guid, SELL_ERR_CANT_FIND_VENDOR, None, ObjectGuid::EMPTY);
             return;
         }
-        // Stop the NPC if moving (fork order: gate,
+        // Stop the NPC if moving (order: gate,
         // fake-death/interact cleanup already ran in
         // the gate, then pause, then build).
         let no_pause = self
@@ -596,7 +564,7 @@ impl Map {
         let rows = self.vendor_rows(npc_guid);
         let mut writer = PacketWriter::new();
         writer.write_u64_le(npc_guid.raw());
-        // Count is patched after the loops, as in C++.
+        // Count is patched after the loops.
         let count_at = writer.len();
         writer.write_u8(0);
         let mut count = 0usize;
@@ -655,7 +623,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `Player::SendBuyError` (`Player.cpp:11491-11500`).
+    /// Sends the buy-error packet (`SMSG_BUY_FAILED` body).
     pub(crate) fn send_buy_error(
         &mut self,
         guid: ObjectGuid,
@@ -671,7 +639,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `Player::SendSellError` (`Player.cpp:11502-11511`).
+    /// Sends the sell-error packet (`SMSG_SELL_ITEM` body).
     fn send_sell_error(
         &mut self,
         guid: ObjectGuid,
@@ -687,9 +655,8 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// Builds one freshly created item row (`Item::Create`
-    /// defaults: full durability, proto spell charges,
-    /// proto duration; random property UNMODELED).
+    /// Builds one freshly created item row: full durability, proto spell
+    /// charges, proto duration; random property UNMODELED.
     pub(crate) fn new_item_row(&self, proto: &ItemPrototype, count: u32) -> InventoryRow {
         let charges = proto
             .spells
@@ -719,8 +686,8 @@ impl Map {
         }
     }
 
-    /// `Player::SendNewItem` (`Player.cpp:11854-11880`)
-    /// for a received (not created) item.
+    /// Sends the new-item packet (`SMSG_ITEM_PUSH_RESULT` body) for a rer.ceived
+    /// (not created) item.
     pub(crate) fn send_new_item(&mut self, guid: ObjectGuid, row: &InventoryRow, count: u32) {
         let bag_slot = if row.bag == 0 {
             BAG_MAIN
@@ -757,10 +724,9 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// Stores a detached new row through `dests` and
-    /// returns the representative last-destination row
-    /// for `SendNewItem` (`StoreItem` returns the last
-    /// touched item).
+    /// Stores a detached new row through `dests` and returns the
+    /// representative last-destination row for `send_new_item` (mirrors the
+    /// last-touched-item return).
     pub(crate) fn store_new_item(
         &mut self,
         guid: ObjectGuid,
@@ -770,9 +736,8 @@ impl Map {
         let pre = self.snapshot(guid);
         self.store_apply(guid, dests, template);
         self.sync_inventory(guid, &pre);
-        // `StoreNewItem` -> `ItemAddedQuestCheck`:
-        // deliver-quest counters advance live once
-        // the gained item is in inventory.
+        // Deliver-quest counters advance live once the gained item is in
+        // inventory.
         let gained: u32 = dests.iter().map(|d| d.count).sum();
         if gained > 0 {
             self.item_added_quest_check(guid, template.item.item_id, gained);
@@ -783,11 +748,9 @@ impl Map {
         Some(entry.player.deferred.inventory[idx].clone())
     }
 
-    /// `Player::BuyItemFromVendor`
-    /// (`Player.cpp:18169-18335`). `bag`/`slot` are the
-    /// fork packet pair already translated by the
-    /// opcode handlers: `(BAG_MAIN, NULL_SLOT)` = auto,
-    /// `(BAG_MAIN, equip-or-inventory slot)`, or
+    /// Buys a vendor item into the player's bags. `bag`/`slot` are the packet
+    /// pair already translated by the request handlers: `(BAG_MAIN,
+    /// NULL_SLOT)` = auto, `(BAG_MAIN, equip-or-inventory slot)`, or
     /// `(bag slot 19..23, slot-in-bag)`.
     #[allow(clippy::too_many_lines)]
     pub fn buy_item_from_vendor(
@@ -897,7 +860,7 @@ impl Map {
         }
 
         // Placement classification
-        // (`IsInventoryPos` / `IsEquipmentPos`).
+        // Placement classification (inventory vs equipment positions).
         let auto = bag == BAG_MAIN && slot == NULL_SLOT;
         let inventory_pos = auto
             || (bag == BAG_MAIN && ((23..39).contains(&slot) || (81..97).contains(&slot)))
@@ -1001,11 +964,9 @@ impl Map {
         self.send_new_item(guid, &placed, total_count);
     }
 
-    /// `WorldSession::HandleBuyItemInSlotOpcode`
-    /// (`ItemHandler.cpp:699-724`): resolve the target
-    /// bag by guid (player guid = backpack), then the
-    /// shared buy flow. An unknown bag guid is a
-    /// silent drop, as in the fork.
+    /// Buys into a specific bag: resolves the target bag by guid (player guid
+    /// = backpack), then runs the shared buy flow. An unknown bag guid is a
+    /// silent drop.
     pub fn buy_item_in_slot(
         &mut self,
         guid: ObjectGuid,
@@ -1038,11 +999,9 @@ impl Map {
         self.buy_item_from_vendor(guid, npc_guid, item_id, count, bag, bag_slot);
     }
 
-    /// `Player::RemoveItemFromBuyBackSlot`
-    /// (`Player.cpp:11437-11471`): clears the row and
-    /// the three buyback fields, and repoints the ring
-    /// cursor at the freed slot when the cursor slot
-    /// is occupied.
+    /// Removes a row from its buyback slot: clears the row and the three
+    /// buyback fields, and repoints the ring cursor at the freed slot when
+    /// the cursor slot is occupied.
     fn remove_item_from_buyback_slot(&mut self, guid: ObjectGuid, slot: u8) {
         if !(BUYBACK_SLOT_START..BUYBACK_SLOT_END).contains(&slot) {
             return;
@@ -1074,11 +1033,9 @@ impl Map {
         }
     }
 
-    /// `Player::AddItemToBuyBackSlot`
-    /// (`Player.cpp:11358-11435`), including the fork
-    /// quirk where the empty-slot `break` result is
-    /// overwritten by the oldest-slot selection.
-    #[allow(unused_assignments)] // fork empty-slot break overwrite quirk
+    /// Adds a row to a buyback slot, including the quirk where the empty-slot
+    /// `break` result is overwritten by the oldest-slot selection.
+    #[allow(unused_assignments)] // empty-slot break overwrite quirk
     fn add_item_to_buyback_slot(&mut self, guid: ObjectGuid, mut row: InventoryRow, money: u32) {
         // Pick the slot.
         let slot = {
@@ -1108,7 +1065,7 @@ impl Map {
                         oldest_slot = i;
                     }
                 }
-                // Fork quirk: unconditional, discards
+                // Quirk: unconditional, discards
                 // the empty-slot break above.
                 slot = oldest_slot;
             }
@@ -1141,14 +1098,13 @@ impl Map {
         }
     }
 
-    /// `WorldSession::HandleSellItemOpcode`
-    /// (`ItemHandler.cpp:479-655`).
+    /// Sells a carried item to a vendor for coin, moving it to buyback.
     #[allow(
         clippy::too_many_lines,
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss
-    )] // fork float charge scaling
+    )] // float charge scaling
     pub fn sell_item(
         &mut self,
         guid: ObjectGuid,
@@ -1163,9 +1119,8 @@ impl Map {
             self.send_sell_error(guid, SELL_ERR_CANT_FIND_VENDOR, None, item);
             return;
         }
-        // Locate the row by item guid (own rows only
-        // exist in the row model, so the fork owner
-        // check is structurally satisfied).
+        // Locate the row by item guid (own rows only exist in the row model, so
+        // the owner check is structurally satisfied).
         let located = self.players.get(&guid).and_then(|e| {
             e.player
                 .deferred
@@ -1175,7 +1130,7 @@ impl Map {
                 .map(|i| (i, e.player.deferred.inventory[i].clone()))
         });
         let Some((_, row)) = located else {
-            return; // fork: no packet
+            return; // no packet on unknown item
         };
         // Bank positions cannot be sold.
         let is_bank_pos = (row.bag == 0 && (39..69).contains(&row.slot))
@@ -1305,14 +1260,12 @@ impl Map {
         }
         self.sync_inventory(guid, &pre);
         self.modify_money(guid, i64::from(money));
-        // The fork sends no explicit sell-success
-        // packet: money + buyback/item updates are
-        // the wire evidence (see handler tail).
+        // No explicit sell-success packet is sent: money + buyback/item updates
+        // are the wire evidence.
         let _ = SELL_ITEM_SUCCESS;
     }
 
-    /// `WorldSession::HandleBuybackItem`
-    /// (`ItemHandler.cpp:656-697`).
+    /// Buys back an item from a buyback slot.
     pub fn buyback_item(&mut self, guid: ObjectGuid, npc_guid: ObjectGuid, slot: u32) {
         if !self.npc_if_can_interact_with(guid, npc_guid, NPC_FLAG_VENDOR) {
             self.send_sell_error(guid, SELL_ERR_CANT_FIND_VENDOR, None, ObjectGuid::EMPTY);
@@ -1382,9 +1335,9 @@ impl Map {
         self.modify_money(guid, -i64::from(price));
         let pre = self.snapshot(guid);
         self.store_apply(guid, &dests, &row);
-        // If every destination merged, `store_apply`
-        // left the source row in the buyback slot;
-        // the fork's `StoreItem` consumed it.
+        // If every destination merged, `store_apply` left the source row in the
+        // buyback slot; remove it here since the merged copy already holds
+        // the item.
         let still_there = self.players.get(&guid).is_some_and(|e| {
             e.player
                 .deferred
@@ -1403,12 +1356,9 @@ impl Map {
         self.sync_inventory(guid, &pre);
     }
 
-    /// `WorldSession::CheckBanker`
-    /// (`ItemHandler.cpp:936-959`). The self-guid GM
-    /// form checks `.bank` command access in the
-    /// fork; the map has no session security, so
-    /// GM-on is the proxy (UNMODELED: command-table
-    /// security check).
+    /// Whether `banker` can open the bank for the player: the self-guid GM
+    /// form requires GM mode (UNMODELED: command-table security check), and
+    /// any other guid must be a reachable banker NPC.
     pub(crate) fn check_banker(&mut self, guid: ObjectGuid, banker: ObjectGuid) -> bool {
         if banker == guid {
             return self
@@ -1419,10 +1369,8 @@ impl Map {
         self.npc_if_can_interact_with(guid, banker, NPC_FLAG_BANKER)
     }
 
-    /// `HandleBankerActivateOpcode` + `SendShowBank`
-    /// (`NPCHandler.cpp:74-96`): records the current
-    /// banker (bank reachability for slot ops) and
-    /// opens the bank window.
+    /// Opens the bank window (`SMSG_SHOW_BANK` body) and records the current
+    /// banker (bank reachability for slot ops).
     pub fn banker_activate(&mut self, guid: ObjectGuid, banker: ObjectGuid) {
         if !self.check_banker(guid, banker) {
             return;
@@ -1455,10 +1403,9 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `HandleBuyBankSlotOpcode`
-    /// (`ItemHandler.cpp:961-998`): result packet is
-    /// sent on failure only; success is the
-    /// `PLAYER_BYTES_2` bank-slot byte + money loss.
+    /// Buys the next bank bag slot. The result packet (`SMSG_BUY_BANK_SLOT_RESULT`
+    /// body) is sent on failure only; success is the `PLAYER_BYTES_2`
+    /// bank-slot byte + money loss.
     pub fn buy_bank_slot(&mut self, guid: ObjectGuid, banker: ObjectGuid) {
         let send_result = |map: &mut Map, code: u32| {
             let mut writer = PacketWriter::new();
@@ -1506,10 +1453,8 @@ impl Map {
         self.modify_money(guid, -i64::from(price));
     }
 
-    /// One item of `Player::DurabilityRepair`
-    /// (`Player.cpp:4955-5000`): pays and restores
-    /// when affordable; returns true when durability
-    /// changed.
+    /// Repairs one item: pays and restores when affordable; returns true when
+    /// durability changed.
     fn durability_repair_one(&mut self, guid: ObjectGuid, pos: InvPos, discount: f32) -> bool {
         let located = self.players.get(&guid).and_then(|e| {
             row_index_at(&e.player.deferred.inventory, pos)
@@ -1559,11 +1504,8 @@ impl Map {
         false
     }
 
-    /// `WorldSession::HandleRepairItemOpcode`
-    /// (`NPCHandler.cpp:830-866`) +
-    /// `DurabilityRepairAll` slot order (equipment,
-    /// backpack, bag contents; never bank/buyback/
-    /// keyring).
+    /// Repairs one item or everything, in equipment, backpack, then bag-contents
+    /// slot order (never bank/buyback/keyring).
     pub fn repair_item(&mut self, guid: ObjectGuid, npc_guid: ObjectGuid, item: ObjectGuid) {
         if !self.npc_if_can_interact_with(guid, npc_guid, NPC_FLAG_REPAIR) {
             return;

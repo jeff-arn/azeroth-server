@@ -1,32 +1,28 @@
-//! The packet-admission core of `WorldSession`: queue-class
-//! resolution (`QueuePacket`, `WorldSession.cpp:252-282`), flood
-//! accounting (`AllowPacket`, `:1167-1233`), and the status filter
-//! (`ProcessPackets`, `:456-555`). Pure and synchronous so the
-//! world actor and tests drive it identically.
+//! The packet-admission core of a session: queue-class resolution, flood
+//! accounting, and the status filter. Pure and synchronous so the world
+//! actor and tests drive it identically.
 //!
-//! Phase 3 keeps `has_player` permanently false (empty world):
-//! `LoggedIn`/`Transfer` packets therefore always drop, exactly as
-//! they do in C++ before `CMSG_PLAYER_LOGIN` completes.
+//! Empty world: `has_player` stays permanently false, so
+//! `LoggedIn`/`Transfer` packets always drop, as before player login
+//! completes.
 
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::opcodes::OpcodeMeta;
 use mangos_protocol::world::{PacketProcessing, SessionStatus};
 
-/// What `QueuePacket` decides for an inbound packet's queue class.
+/// Queue-class decision for an inbound packet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueAdmission {
     /// Forward to the world actor (class preserved for the
     /// per-class pass order a full port needs).
     Queue(PacketProcessing),
-    /// `processing >= PACKET_PROCESS_MAX_TYPE`: silently skipped
-    /// on the IO side, never reaches the session
-    /// (`WorldSession.cpp:270-278`).
+    /// `processing` at or above max type: silently skipped on the
+    /// IO side, never reaches the session.
     DropSilently,
 }
 
-/// `CMSG_MESSAGECHAT` rerouting + the `MAX_TYPE` drop, exactly as
-/// `QueuePacket` computes it. Sniff/anticheat logging hooks are
-/// out of Phase 3 scope.
+/// Message-chat rerouting + the max-type drop. Sniff/anticheat logging
+/// hooks are out of scope.
 #[must_use]
 pub fn queue_admission(meta: &OpcodeMeta, opcode: u16, body: &[u8]) -> QueueAdmission {
     if opcode == opcode_id::CMSG_MESSAGECHAT && body.len() >= 4 {
@@ -39,8 +35,8 @@ pub fn queue_admission(meta: &OpcodeMeta, opcode: u16, body: &[u8]) -> QueueAdmi
     QueueAdmission::Queue(meta.processing)
 }
 
-/// `GetChatPacketProcessingType` (`WorldSession.cpp:220-249`) at
-/// the 1.12.1 build; chat-type values from `SharedDefines.h:1207+`.
+/// Chat packet processing type at the 1.12.1 build; chat-type
+/// values follow the shared chat-type table.
 #[must_use]
 pub fn chat_processing(chat_type: u32) -> PacketProcessing {
     match chat_type {
@@ -52,29 +48,29 @@ pub fn chat_processing(chat_type: u32) -> PacketProcessing {
     }
 }
 
-/// Outcome of the `ProcessPackets` status filter for one packet.
+/// Outcome of the status filter for one packet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Dispatch {
-    /// Run the registered handler (Phase 3: class stub).
+    /// Run the registered handler.
     Execute,
-    /// `LogUnexpectedOpcode` (debug level) with the C++ reason.
+    /// Unexpected opcode (debug level) with the reason.
     DropUnexpected(&'static str),
     /// Silent drop: lagging `LoggedIn` packet with no player in
-    /// world, where C++ logs nothing.
+    /// world, where nothing is logged.
     DropSilent,
-    /// `STATUS_NEVER`: error log, drop (`:514-516`).
+    /// `Never`: error log, drop.
     DropNotAllowed,
-    /// `STATUS_UNHANDLED`: debug log, drop (`:517-519`).
+    /// `Unhandled`: debug log, drop.
     DropUnhandled,
-    /// Unknown status value: error log, drop (`:520-522`).
+    /// Unknown status value: error log, drop.
     DropWrongStatus,
-    /// `AllowPacket` refused: stop this session's queue for the
+    /// Refused by `allow_packet`: stop this session's queue for the
     /// current update; the popped packet is consumed, the rest
-    /// stay queued (`:463-464`).
+    /// stay queued.
     FloodBreak,
 }
 
-/// `m_floodPacketsCount` (`WorldSession.h`), reset per `Update`.
+/// Flood counters, reset per update.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FloodCounters {
     pub total: u32,
@@ -82,8 +78,7 @@ pub struct FloodCounters {
     pub very_slow: u32,
 }
 
-/// Opcodes `AllowPacket` waves through without any counting
-/// (`WorldSession.cpp:1170-1182`).
+/// Opcodes waved through without any counting.
 const FLOOD_EXEMPT: [u16; 10] = [
     opcode_id::CMSG_GAMEOBJECT_QUERY,
     opcode_id::CMSG_CREATURE_QUERY,
@@ -97,8 +92,7 @@ const FLOOD_EXEMPT: [u16; 10] = [
     opcode_id::CMSG_WHO,
 ];
 
-/// Very-slow opcodes; they also count as slow (fallthrough,
-/// `WorldSession.cpp:1189-1201`).
+/// Very-slow opcodes; they also count as slow (fallthrough).
 const FLOOD_VERY_SLOW: [u16; 11] = [
     opcode_id::CMSG_CHAR_CREATE,
     opcode_id::CMSG_CHAR_ENUM,
@@ -113,7 +107,7 @@ const FLOOD_VERY_SLOW: [u16; 11] = [
     opcode_id::CMSG_GMTICKET_UPDATETEXT,
 ];
 
-/// Slow-only opcodes (`WorldSession.cpp:1201-1207`).
+/// Slow-only opcodes.
 const FLOOD_SLOW: [u16; 5] = [
     opcode_id::CMSG_LOGOUT_REQUEST,
     opcode_id::CMSG_ADD_FRIEND,
@@ -123,7 +117,7 @@ const FLOOD_SLOW: [u16; 5] = [
 ];
 
 /// Per-session admission state owned by the world actor. The
-/// four booleans mirror independent C++ `WorldSession` flags.
+/// four booleans are independent session flags.
 #[derive(Debug, Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct SessionCore {
@@ -140,15 +134,14 @@ impl SessionCore {
         Self::default()
     }
 
-    /// `WorldSession::Update` prologue: flood counters reset
-    /// (`WorldSession.cpp:373-374`).
+    /// Update prologue: flood counters reset.
     pub fn begin_update(&mut self) {
         self.flood = FloodCounters::default();
     }
 
-    /// `AllowPacket` (`WorldSession.cpp:1167-1233`). The C++
-    /// anticheat action on refusal is the caller's business; this
-    /// preserves only the allow/refuse decision and counters.
+    /// Admission check. The anticheat action on refusal is the
+    /// caller's business; this preserves only the allow/refuse
+    /// decision and counters.
     pub fn allow_packet(&mut self, opcode: u16) -> bool {
         if FLOOD_EXEMPT.contains(&opcode) {
             return true;
@@ -168,8 +161,7 @@ impl SessionCore {
         self.flood
     }
 
-    /// Session-state setters for the phases that own player login
-    /// and the login queue. Phase 3 never sets them.
+    /// Session-state setters for player login and the login queue.
     pub fn set_player_state(&mut self, has_player: bool, in_world: bool) {
         self.has_player = has_player;
         self.player_in_world = in_world;
@@ -183,8 +175,7 @@ impl SessionCore {
         self.in_queue = value;
     }
 
-    /// The `ProcessPackets` body for one already-queued packet
-    /// (`WorldSession.cpp:463-523`).
+    /// The queued-packet body for one already-queued packet.
     pub fn process(&mut self, meta: &OpcodeMeta, opcode: u16) -> Dispatch {
         if !self.allow_packet(opcode) {
             return Dispatch::FloodBreak;

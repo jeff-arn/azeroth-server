@@ -1,7 +1,5 @@
-//! Movement + movement-ACK packet handlers
-//! (`MovementHandler.cpp`; S-57B). Behavior-neutral S-57B
-//! move from `world_actor.rs`: `impl World` blocks, same
-//! owner; dispatch order unchanged. Anticheat verdict
+//! Movement + movement-ACK packet handlers: `impl World`
+//! blocks, same owner; dispatch order unchanged. Anticheat verdict
 //! and sanction logic stays with its owner (this seam
 //! moves the call, not the policy).
 
@@ -9,10 +7,9 @@
 use super::*;
 
 impl World {
-    /// `HandleMovementOpcodes` relay half: parse with the
-    /// player's seeded movement info (jump latch), forward
-    /// to the map. Anticheat/ack opcodes are Slice 4.
-    #[allow(clippy::too_many_lines)] // one HandleMovementOpcodes port
+    /// Movement-opcode relay half: parse with the player's seeded movement
+    /// info (jump latch), forward to the map.
+    #[allow(clippy::too_many_lines)] // one movement-opcode relay
     pub(super) fn on_movement_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         use crate::anticheat::{MoveFacts, MoveVerdict};
         use mangos_entities::unit::{
@@ -33,14 +30,11 @@ impl World {
             };
             let guid = ObjectGuid::with_entry(mangos_guid::HighGuid::PLAYER, 0, guid_low);
             if opcode == opcode_id::CMSG_SET_ACTIVE_MOVER {
-                // `HandleSetActiveMoverOpcode`: the only
-                // mover in this slice is the player (no
-                // possession runtime), so a non-empty
-                // mismatch logs and snaps back to self.
-                // Fork `recvData >> guid` reads a raw u64
-                // (`ObjectGuid.cpp:176-182`), not a packed
-                // GUID; the packed parse turned real-client
-                // guid 1 into empty and froze movement.
+                // Set-active-mover: the only mover is the player (no
+                // possession runtime), so a non-empty mismatch logs and
+                // snaps back to self. The wire form is a raw u64, not a
+                // packed GUID; the packed parse turned real-client guid 1
+                // into empty and froze movement.
                 let Some(mover) = packet.body().get(..8).map(|b| {
                     ObjectGuid::from_wire_raw(u64::from_le_bytes(b.try_into().expect("8 bytes")))
                 }) else {
@@ -60,9 +54,8 @@ impl World {
                 entry.client_mover_guid = (!mover.is_empty()).then_some(mover);
                 return;
             }
-            // Reject window + confirmed-mover gate
-            // (`HandleMovementOpcodes` head). Packet
-            // time is the actor server-ms at intake.
+            // Reject window + confirmed-mover gate. Packet time is the
+            // actor server-ms at intake.
             if server_ms <= entry.move_reject_until_ms {
                 return;
             }
@@ -210,9 +203,8 @@ impl World {
                         }
                     }
                 };
-                // Botting turn-pattern feed (`CheckBotting`
-                // runs on every position packet in the fork,
-                // before the reject decision).
+                // Botting turn-pattern feed (runs on every position
+                // packet, before the reject decision).
                 entry.anticheat.check_botting(
                     cfg,
                     security,
@@ -230,7 +222,7 @@ impl World {
                     self.drain_map_events();
                     return;
                 }
-                // Jump initial speed latch (post-test in fork).
+                // Jump initial speed latch (post-test latch).
                 match opcode {
                     opcode_id::MSG_MOVE_JUMP => {
                         entry.anticheat.jump_initial_speed = 7.957_973_3;
@@ -240,8 +232,7 @@ impl World {
                     }
                     _ => {}
                 }
-                // Fall-end opcodes clear the launched
-                // state (`MovementHandler.cpp:341`).
+                // Fall-end opcodes clear the launched state.
                 if opcode == opcode_id::MSG_MOVE_FALL_LAND
                     || opcode == opcode_id::MSG_MOVE_START_SWIM
                 {
@@ -253,18 +244,18 @@ impl World {
         self.drain_map_events();
     }
 
-    /// The movement ACK family (`MovementHandler.cpp`):
+    /// The movement ACK family:
     /// force-speed, flag-toggle, root, spline-done,
     /// knockback, teleport. Common shape at 1.12.1: raw
     /// u64 mover GUID, movement counter, seeded
     /// `MovementInfo`, then the change payload. Pending
     /// changes must match exactly (counter + type +
-    /// value) or the packet is dropped (C++ also feeds
-    /// the anticheat wrong-ack counter — no anticheat
-    /// yet, recorded). Teleport has no sender yet, so
-    /// its pending queue is always empty and packets
-    /// drop; knockback landed in Tier 1 Slice 6.
-    #[allow(clippy::too_many_lines)] // one handler family, mirrors MovementHandler.cpp
+    /// value) or the packet is dropped (also feeds the
+    /// anticheat wrong-ack counter — no anticheat yet,
+    /// recorded). Teleport has no sender yet, so its pending
+    /// queue is always empty and packets drop; knockback
+    /// landed with movement.
+    #[allow(clippy::too_many_lines)] // one movement-ACK handler family
     pub(super) fn on_movement_ack(&mut self, id: SessionId, packet: &WorldPacket, kind: AckKind) {
         use mangos_entities::unit::{
             BASE_MOVE_SPEED, MOVEMENT_CHANGE_FEATHER_FALL, MOVEMENT_CHANGE_ROOT,
@@ -339,8 +330,8 @@ impl World {
             self.bad_packet(id, opcode);
             return;
         };
-        // GetMoverFromGuid: only the session's own player
-        // is a mover in this slice (no possession).
+        // Mover lookup: only the session's own player is a
+        // mover (no possession).
         if mover != guid {
             return;
         }
@@ -439,12 +430,11 @@ impl World {
                 map.send_flag_change_to_observers(guid, MovementFlags::ROOT, apply);
             }
             AckKind::KnockBack => {
-                // `HandleMoveKnockBackAck`: pending
-                // match on counter + jump fields, then
-                // relocate and echo to observers. The
-                // fork's flag/position anticheat tests
-                // on the ack itself follow the sibling
-                // arms' precedent (not run here).
+                // Knockback-ack handler: pending match on counter
+                // + jump fields, then relocate and echo to
+                // observers. The flag/position anticheat tests
+                // on the ack itself follow the sibling arms'
+                // precedent (not run here).
                 let (matched, spline_done) = {
                     let Some(player) = map.player_mut(guid) else {
                         return;
@@ -471,16 +461,11 @@ impl World {
                 map.send_knock_back_to_observers(guid);
             }
             AckKind::Teleport => {
-                // `HandleMoveTeleportAckOpcode`: consume the
-                // pending teleport change pushed by
-                // `teleport_player_in_map` and clear the
-                // spline-done hold (`SetSplineDonePending
-                // (false)` + `ExecuteTeleportNear`; the Rust
-                // near teleport relocates and broadcasts at
-                // send time, so the ack carries no movement
-                // info to relocate from). A counter with no
-                // pending entry is a fork log line only — no
-                // anticheat strike in the fork handler.
+                // Teleport ACK: consume the pending teleport change and
+                // clear the spline-done hold (the near teleport relocates
+                // and broadcasts at send time, so the ack carries no
+                // movement info to relocate from). A counter with no
+                // pending entry only logs — no anticheat strike.
                 let Some(player) = map.player_mut(guid) else {
                     return;
                 };

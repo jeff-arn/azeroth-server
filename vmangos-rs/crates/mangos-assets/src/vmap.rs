@@ -1,19 +1,18 @@
-//! `VMap` geometry: parsers + ray queries mirroring
-//! `vmangos/src/game/vmap/{BIH,WorldModel,MapTree,ModelInstance}.*`.
+//! VMap geometry: parsers + ray queries over `.vmo`/`.vmtree`/`.vmtile` data.
 //!
 //! File formats (little-endian, `VMAP_7.0` magic):
-//! - `.vmo` (`WorldModel::readFile`): magic, `WMOD`, root id, then an
+//! - `.vmo` files: magic, `WMOD`, root id, then an
 //!   optional `GMOD` section with `GroupModel`s and the group BIH.
-//! - `.vmtree` (`StaticMapTree::InitMap`): magic, tiled flag, `NODE`
+//! - `.vmtree` files: magic, tiled flag, `NODE`
 //!   BIH over model instances, `GOBJ` global spawns (non-tiled maps).
-//! - `.vmtile` (`LoadMapTile`): magic, spawn count, spawn records.
+//! - `.vmtile` files: magic, spawn count, spawn records.
 //!
-//! Ray traversal copies `BIH::intersectRay` step for step (same f32
-//! operation order, same G3D fuzzy-compare epsilon), and the triangle
-//! test copies `IntersectTriangle` (Möller, `EPS = 1e-5`), so query
-//! results are bit-identical to the C++ for the same inputs.
+//! Ray traversal follows the BIH step for step (same `f32`
+//! operation order and fuzzy-compare epsilon), and the triangle
+//! test is Möller with `EPS = 1e-5`, so query results are
+//! bit-identical for the same inputs.
 
-/// 3-component f32 vector (`G3D::Vector3` subset, same op order).
+/// 3-component f32 vector with the operations ray traversal needs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec3 {
     pub x: f32,
@@ -84,15 +83,14 @@ impl std::ops::Mul<f32> for Vec3 {
     }
 }
 
-/// `G3D::Matrix3` subset (row-major `elt[row][col]`,
-/// column-vector multiply as in G3D).
+/// 3x3 matrix (row-major `elt[row][col]`, column-vector multiply).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mat3 {
     pub elt: [[f32; 3]; 3],
 }
 
 impl Mat3 {
-    /// `Matrix3::zero()`.
+    /// The zero matrix.
     pub const ZERO: Self = Self { elt: [[0.0; 3]; 3] };
 
     #[must_use]
@@ -100,7 +98,7 @@ impl Mat3 {
         Self { elt: [r0, r1, r2] }
     }
 
-    /// `Matrix3::fromEulerAnglesZYX(yaw, pitch, roll)`
+    /// Rotation from yaw/pitch/roll (ZYX Euler order).
     /// = `Rz(yaw) * Ry(pitch) * Rx(roll)`.
     #[must_use]
     pub fn from_euler_angles_zyx(yaw: f32, pitch: f32, roll: f32) -> Self {
@@ -137,9 +135,7 @@ impl Mat3 {
         )
     }
 
-    /// `Matrix3::inverse(1e-06)`: cofactor inverse,
-    /// `ZERO` when `|det| <= 1e-6` (the C++
-    /// two-arg form leaving the zero matrix).
+    /// Cofactor inverse; `ZERO` when `|det| <= 1e-6`.
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn inverse(self) -> Self {
@@ -168,7 +164,7 @@ impl Mat3 {
     }
 }
 
-/// Axis-aligned box (`G3D::AABox` low/high).
+/// Axis-aligned box (low/high corners).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AABox {
     pub lo: Vec3,
@@ -176,7 +172,7 @@ pub struct AABox {
 }
 
 impl AABox {
-    /// `AABox::contains` (inclusive on all axes).
+    /// Containment test (inclusive on all axes).
     #[must_use]
     pub fn contains(&self, p: Vec3) -> bool {
         p.x >= self.lo.x
@@ -188,8 +184,8 @@ impl AABox {
     }
 }
 
-/// `G3D::Ray` subset. Direction is used as given (callers pass unit
-/// directions, as in the C++); the inverse is `1.0 / component`.
+/// Ray with explicit origin/direction. Direction is used as given
+/// (callers pass unit directions); the inverse is `1.0 / component`.
 #[derive(Clone, Copy, Debug)]
 pub struct Ray {
     pub origin: Vec3,
@@ -207,11 +203,8 @@ impl Ray {
         }
     }
 
-    /// `Ray::intersectionTime(AABox)` via
-    /// `CollisionDetection::collisionTimeForMoving
-    /// PointFixedAABox`: 0 when the origin is
-    /// inside, the hit distance (Euclidean
-    /// `|location - origin|`, as in G3D), +inf on
+    /// Ray/box intersection time: 0 when the origin is inside,
+    /// the Euclidean hit distance `|location - origin|`, +inf on
     /// miss.
     #[must_use]
     pub fn intersection_time_aabox(&self, b: AABox) -> f32 {
@@ -263,8 +256,8 @@ impl Ray {
     }
 }
 
-/// `G3D::fuzzyNe(float, float)` with `fuzzyEpsilon32 = 1e-5`.
-#[allow(clippy::float_cmp)] // exact-equality shortcut is G3D's own first branch
+/// Fuzzy float inequality with epsilon `1e-5`.
+#[allow(clippy::float_cmp)] // exact-equality shortcut is the first branch
 fn fuzzy_ne(a: f32, b: f32) -> bool {
     if a == b {
         return false;
@@ -400,7 +393,7 @@ pub struct Bih {
 }
 
 impl Bih {
-    /// The empty tree the C++ default-constructs (dummy leaf).
+    /// The empty tree (dummy leaf).
     #[must_use]
     pub fn empty() -> Self {
         Self {
@@ -410,7 +403,7 @@ impl Bih {
         }
     }
 
-    /// `BIH::readFromFile`.
+    /// Read a BIH from the chunk reader.
     ///
     /// # Errors
     ///
@@ -453,9 +446,9 @@ impl Bih {
         &self.objects
     }
 
-    /// `BIH::intersectRay`: walks the tree, invoking
-    /// `callback(entry, max_dist)` for leaf primitives; the callback
-    /// may shrink `max_dist` and returns whether it hit.
+    /// Walk the tree, invoking `callback(entry, max_dist)` for leaf
+    /// primitives; the callback may shrink `max_dist` and returns
+    /// whether it hit.
     #[allow(
         clippy::redundant_else,
         clippy::similar_names,
@@ -604,7 +597,7 @@ impl Bih {
     }
 }
 
-/// `IntersectTriangle` (Möller; `WorldModel.cpp:35-82`).
+/// Triangle intersection (Möller–Trumbore).
 /// On a closer hit, stores `t` into `distance` and returns true.
 #[allow(clippy::many_single_char_names)]
 pub fn intersect_triangle(p0: Vec3, p1: Vec3, p2: Vec3, ray: &Ray, distance: &mut f32) -> bool {
@@ -688,12 +681,12 @@ impl WmoLiquid {
         self.liquid_type
     }
 
-    /// `GetLiquidHeight` (`WorldModel.cpp`): two-triangle tesselation
-    /// of the liquid tile, `None` outside or on disabled tiles.
+    /// Liquid height via two-triangle tesselation of the liquid
+    /// tile; `None` outside or on disabled tiles.
     #[must_use]
     #[allow(clippy::similar_names, clippy::cast_precision_loss)]
     pub fn liquid_height(&self, pos: Vec3) -> Option<f32> {
-        const LIQUID_TILE_SIZE: f32 = 533.333 / 128.0; // VMapDefinitions.h:22
+        const LIQUID_TILE_SIZE: f32 = 533.333 / 128.0;
         let tx_f = (pos.x - self.corner.x) / LIQUID_TILE_SIZE;
         let tx = tx_f as u32;
         if tx_f < 0.0 || tx >= self.tiles_x {
@@ -810,8 +803,8 @@ impl GroupModel {
         &self.triangles
     }
 
-    /// `GroupModel::IntersectRay` — returns the number of triangle
-    /// hits and shrinks `distance` to the closest.
+    /// Ray-group intersection: returns the number of triangle hits
+    /// and shrinks `distance` to the closest.
     #[must_use]
     pub fn intersect_ray(&self, ray: &Ray, distance: &mut f32, stop_at_first: bool) -> u32 {
         if self.triangles.is_empty() {
@@ -834,8 +827,8 @@ impl GroupModel {
                 if hit {
                     hits += 1;
                 }
-                // C++ GModelRayCallback returns the running hit count
-                // (nonzero from the first hit on).
+                // Return the running hit count (nonzero from the
+                // first hit on).
                 hits != 0
             },
             distance,
@@ -863,7 +856,7 @@ impl GroupModel {
     }
 }
 
-/// `MOD_M2` model flag (`ModelInstance.h`).
+/// `MOD_M2` model flag.
 pub const MOD_M2: u32 = 1;
 
 /// Converted M2/WMO in model-local space (`WorldModel`, `.vmo`).
@@ -876,7 +869,7 @@ pub struct WorldModel {
 }
 
 impl WorldModel {
-    /// Parse a `.vmo` file (`WorldModel::readFile`).
+    /// Parse a `.vmo` file.
     ///
     /// # Errors
     ///
@@ -893,11 +886,10 @@ impl WorldModel {
             group_tree: Bih::empty(),
             model_flags: 0,
         };
-        // C++ tolerates a missing GMOD (readChunk failure just skips).
+        // A missing GMOD is tolerated (chunk-read failure just skips).
         if r.remaining() >= 4 {
-            // Peek without consuming on mismatch is not possible with
-            // the C++ stream either; it would fail subsequent reads.
-            // Match it: attempt the chunk; on mismatch, error.
+            // Peek without consuming on mismatch is not supported;
+            // a mismatched chunk errors out.
             r.chunk("GMOD")?;
             let count = r.u32()?;
             let mut groups = Vec::with_capacity(count as usize);
@@ -929,7 +921,7 @@ impl WorldModel {
         &self.group_tree
     }
 
-    /// `setModelFlags` (spawn flags are applied after load in C++).
+    /// Spawn flags (applied after load).
     pub fn set_model_flags(&mut self, flags: u32) {
         self.model_flags = flags;
     }
@@ -940,7 +932,7 @@ impl WorldModel {
         self.model_flags
     }
 
-    /// `WorldModel::IntersectRay`.
+    /// Ray-model intersection.
     #[must_use]
     #[allow(
         clippy::redundant_else,
@@ -979,7 +971,7 @@ impl WorldModel {
     }
 }
 
-/// Spawn flags (`ModelInstance.h`): bounds follow in the file.
+/// Spawn flags: bounds follow in the file.
 pub const MOD_HAS_BOUND: u32 = 1 << 2;
 
 /// One model spawn record (`ModelSpawn` as serialized).
@@ -996,8 +988,7 @@ pub struct ModelSpawn {
 }
 
 impl ModelSpawn {
-    /// `ModelSpawn::readFromFile`; `Ok(None)` at clean EOF (the C++
-    /// returns false when the first read gets nothing).
+    /// Read one spawn record; `Ok(None)` at clean EOF.
     ///
     /// # Errors
     ///
@@ -1035,9 +1026,8 @@ impl ModelSpawn {
     }
 }
 
-/// Parsed `.vmtree` header + instance BIH + global spawns
-/// (`StaticMapTree::InitMap` file content; tile loading/query
-/// assembly lands with the Phase 3 world layer).
+/// Parsed `.vmtree` header + instance BIH + global spawns.
+/// Tile loading/query assembly lives in the world layer.
 #[derive(Clone, Debug)]
 pub struct MapTreeFile {
     pub tiled: bool,
@@ -1074,8 +1064,7 @@ impl MapTreeFile {
     }
 }
 
-/// Parse a `.vmtile` file into `(spawn, referencedVal)` pairs
-/// (`StaticMapTree::LoadMapTile` file content).
+/// Parse a `.vmtile` file into `(spawn, referencedVal)` pairs.
 ///
 /// # Errors
 ///

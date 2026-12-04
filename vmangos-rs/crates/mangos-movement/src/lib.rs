@@ -1,18 +1,13 @@
-//! Movement splines, the `SMSG_MONSTER_MOVE` packet builder, and
-//! the `MovementInfo` wire codec, ported from
-//! `vmangos/src/game/Movement/spline/` (`spline.{h,cpp}` +
-//! `spline.impl.h`, `MoveSpline.{h,cpp}`, `MoveSplineFlag.h`,
-//! `MoveSplineInitArgs.h`, `util.cpp`, `packet_builder.cpp`) and
-//! `vmangos/src/game/Objects/MovementInfo.h` + `Object.cpp:61-172`.
+//! Movement splines, the `SMSG_MONSTER_MOVE` packet builder, and the
+//! `MovementInfo` wire codec.
 //!
-//! All float arithmetic mirrors the C++ operation order (G3D
-//! `Vector3`/`Vector4`/`Matrix4` semantics, f64 promotions in the
-//! fall formulas), and the packet builder is byte-exact against
-//! golden tests hand-derived from the C++ algorithm.
+//! Float arithmetic preserves G3D `Vector3`/`Vector4`/`Matrix4` semantics
+//! (f64 promotions in the fall formulas), and the packet builder is
+//! byte-exact against hand-derived golden tests.
 //!
-//! Unit/world integration (`MoveSplineInit`, `MotionMaster`,
-//! waypoint generators, transport handling) belongs to the Phase 4
-//! host and is intentionally absent.
+//! Unit/world integration (`MoveSplineInit`, `MotionMaster`, waypoint
+//! generators, transport handling) belongs to the world host and is
+//! intentionally absent.
 
 pub mod move_spline;
 pub mod movement_info;

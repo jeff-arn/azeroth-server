@@ -1,21 +1,12 @@
 //! Taxi flight data (`TaxiNodes.dbc`, `TaxiPath.dbc`,
-//! `TaxiPathNode.dbc`, `taxi_path_transitions`):
-//! the fork's `sTaxiPathSetBySource`,
-//! `sTaxiPathNodesByPath`, and `sTaxiNodesMask`
-//! products plus `ObjectMgr` taxi lookups
-//! (`GetNearestTaxiNode`, `GetTaxiPath`,
-//! `GetTaxiMountDisplayId` data half) and
-//! `ObjectMgr::LoadTaxiPathTransitions`
-//! (`ObjectMgr.cpp:6981-7085`, `8975-9040`;
-//! `DBCStores.cpp:340-405`).
+//! `TaxiPathNode.dbc`, `taxi_path_transitions`): paths by source, path
+//! nodes, the global nodes mask, plus the taxi lookups (nearest node,
+//! path cost, mount data half) and transition loading.
 //!
-//! The global nodes mask includes every existing
-//! node that originates at least one non-spell
-//! (non-`SPELL_EFFECT_SEND_TAXI`) path, exactly as
-//! the fork builds it; nodes with no outgoing paths
-//! at all are also included (fork quirk: the
-//! spell-path exclusion only applies when a source
-//! set exists and is non-empty).
+//! The global nodes mask includes every existing node that originates
+//! at least one non-spell path; nodes with no outgoing paths at all
+//! are also included (the spell-path exclusion only applies when a
+//! source set exists and is non-empty).
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,9 +14,9 @@ use mysql::prelude::Queryable;
 
 use mangos_db::DbError;
 
-/// `TaxiMaskSize` (`DBCStructure.h:833`).
+/// Taxi node-mask field count.
 pub const TAXI_MASK_SIZE: usize = 8;
-/// `SPELL_EFFECT_SEND_TAXI` (`SpellDefines.h`).
+/// Send-taxi spell effect id.
 const EFFECT_SEND_TAXI: u32 = 123;
 
 /// One `TaxiNodesEntry` (name locales dropped).
@@ -81,16 +72,15 @@ pub struct TaxiStore {
     paths_by_id: HashMap<u32, TaxiPath>,
     /// path id -> nodes in index order.
     path_nodes: HashMap<u32, Vec<TaxiPathNode>>,
-    /// `sTaxiNodesMask`.
+    /// Global taxi node mask.
     pub nodes_mask: [u32; TAXI_MASK_SIZE],
     transitions: Vec<TaxiPathTransition>,
 }
 
 impl TaxiStore {
-    /// Assembles the store from DBC row sets. `spell_paths`
-    /// is the set of taxi path ids referenced by
-    /// `SPELL_EFFECT_SEND_TAXI` spell effects (fork
-    /// nodes-mask exclusion input).
+    /// Assembles the store from DBC row sets. `spell_paths` is the set
+    /// of taxi path ids referenced by send-taxi spell effects
+    /// (nodes-mask exclusion input).
     #[must_use]
     pub fn from_rows(
         nodes: Vec<TaxiNode>,
@@ -115,12 +105,9 @@ impl TaxiStore {
         for node in path_node_rows {
             path_nodes.entry(node.path).or_default().push(node);
         }
-        // `LoadTaxiPathTransitions` row gates: both
-        // paths exist and node indexes are in range.
-        // Duplicate (in, out) pairs are kept like the
-        // fork (its duplicate `continue` escapes only
-        // the inner scan loop); lookups take the
-        // first match either way.
+        // Transition row gates: both paths exist and node indexes
+        // are in range. Duplicate (in, out) pairs are kept;
+        // lookups take the first match either way.
         let transitions: Vec<TaxiPathTransition> = transitions
             .into_iter()
             .filter(|t| {
@@ -168,20 +155,20 @@ impl TaxiStore {
         Self::from_rows(nodes, paths, path_node_rows, &HashSet::new(), Vec::new())
     }
 
-    /// `GetTaxiNodeEntry`.
+    /// Looks up a taxi node.
     #[must_use]
     pub fn node(&self, id: u32) -> Option<&TaxiNode> {
         self.nodes.get(&id)
     }
 
-    /// `sTaxiPathStore.LookupEntry`.
+    /// Looks up a path by id.
     #[must_use]
     pub fn path_by_id(&self, id: u32) -> Option<&TaxiPath> {
         self.paths_by_id.get(&id)
     }
 
-    /// `GetTaxiPath(source, destination)`: `(path, cost)`,
-    /// `(0, 0)` when no direct path exists.
+    /// Direct path from source to destination: `(path, cost)`, `(0, 0)`
+    /// when no direct path exists.
     #[must_use]
     pub fn taxi_path(&self, source: u32, destination: u32) -> (u32, u32) {
         self.paths_by_source
@@ -190,7 +177,7 @@ impl TaxiStore {
             .map_or((0, 0), |path| (path.id, path.price))
     }
 
-    /// `sTaxiPathNodesByPath[path]`.
+    /// Path nodes in index order.
     #[must_use]
     pub fn path_nodes(&self, path: u32) -> &[TaxiPathNode] {
         self.path_nodes.get(&path).map_or(&[], Vec::as_slice)
@@ -203,8 +190,7 @@ impl TaxiStore {
         self.paths_by_id.contains_key(&path)
     }
 
-    /// First transition from `in_path` to `out_path`
-    /// (`GetTaxiPathTransitionsMapBounds` scan).
+    /// First transition from `in_path` to `out_path`.
     #[must_use]
     pub fn transition(&self, in_path: u32, out_path: u32) -> Option<&TaxiPathTransition> {
         self.transitions
@@ -212,8 +198,7 @@ impl TaxiStore {
             .find(|t| t.in_path == in_path && t.out_path == out_path)
     }
 
-    /// `GetNearestTaxiNode`: nearest network node on
-    /// `map_id` whose mount exists for the team
+    /// Nearest network node on `map_id` whose mount exists for the team
     /// (`alliance` selects the mount slot).
     #[must_use]
     pub fn nearest_taxi_node(&self, x: f32, y: f32, z: f32, map_id: u32, alliance: bool) -> u32 {
@@ -242,8 +227,7 @@ impl TaxiStore {
         best_id
     }
 
-    /// Mount creature entry for a node/team
-    /// (`GetTaxiMountDisplayId` creature half).
+    /// Mount creature entry for a node/team.
     #[must_use]
     pub fn mount_creature_id(&self, node_id: u32, alliance: bool, allowed_alt_team: bool) -> u32 {
         let Some(node) = self.nodes.get(&node_id) else {
@@ -269,8 +253,8 @@ impl TaxiStore {
     }
 }
 
-/// Collects `SPELL_EFFECT_SEND_TAXI` path ids from a
-/// spell set (`misc_value` of each send-taxi effect).
+/// Collects send-taxi path ids from a spell set (`misc_value` of each
+/// send-taxi effect).
 #[must_use]
 pub fn spell_taxi_paths<'a>(
     spells: impl Iterator<Item = &'a mangos_spells::SpellEntry>,
@@ -288,9 +272,8 @@ pub fn spell_taxi_paths<'a>(
     out
 }
 
-/// `ObjectMgr::LoadTaxiPathTransitions` (rows whose
-/// in/out paths do not exist are dropped by the
-/// caller-side gate against the assembled store).
+/// Loads `taxi_path_transitions` (rows whose in/out paths do not exist
+/// are dropped by the caller-side gate against the assembled store).
 ///
 /// # Errors
 ///

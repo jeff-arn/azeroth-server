@@ -1,9 +1,7 @@
-//! RA remote console regression (JEF-55 slice 1).
+//! RA remote console regression.
 //!
-//! Fork-exact pins for the config gate (`Master.cpp:223`,
-//! `RASocket.cpp:38-44,152-205`), the line protocol
-//! (`RASocket.cpp:72-84,103-114`), the auth verdicts, the
-//! framing bytes, and the `ExecuteCommand` render shape.
+//! Pins for the config gate, the line protocol, the auth
+//! verdicts, the framing bytes, and the command render shape.
 //! Fixture credentials are obviously fake and live only in
 //! this test.
 
@@ -66,7 +64,7 @@ fn ra_deprecated_stricted_alias_wins_when_set() {
 #[test]
 fn ra_dist_min_account_level_key_is_not_read() {
     // The dist template documents `Ra.MinAccountLevel = 3`,
-    // but the fork reads `Ra.MinLevel` (`RASocket.cpp:154`),
+    // but the gate reads `Ra.MinLevel`,
     // so the dist key must not move the gate.
     let server = ServerConfig::from_config(&cfg("Ra.MinAccountLevel = 3\n"));
     assert_eq!(server.ra_min_level, security::ADMINISTRATOR);
@@ -107,8 +105,8 @@ fn ra_auth_accepts_exact_credentials() {
 
 #[test]
 fn ra_auth_normalizes_case_like_fork() {
-    // `AccountMgr::normalizeString` uppercases both parts
-    // before the hash, so mixed case still verifies.
+    // Both parts uppercase before the hash, so mixed case
+    // still verifies.
     let row = fixture_account(security::ADMINISTRATOR);
     let decision = decide_ra_auth(
         "ra-testuser",
@@ -176,8 +174,8 @@ fn ra_auth_rejects_unknown_user_wrong_password_and_low_level() {
 
 #[test]
 fn ra_auth_promotes_unrestricted_admin_to_console() {
-    // `RASocket.cpp:187-191`: unrestricted `SEC_ADMINISTRATOR`
-    // acts with console level; restricted stays as-is.
+    // Unrestricted `SEC_ADMINISTRATOR` acts with console
+    // level; restricted stays as-is.
     let row = fixture_account(security::ADMINISTRATOR);
     assert_eq!(
         decide_ra_auth(
@@ -209,8 +207,8 @@ fn ra_auth_promotes_unrestricted_admin_to_console() {
 
 #[test]
 fn ra_line_split_matches_fork_quirks() {
-    // `\r\n` split; the fork erases the terminator plus one
-    // more byte, so a lone `\n` eats the next byte.
+    // `\r\n` split; the terminator plus one more byte is
+    // erased, so a lone `\n` eats the next byte.
     let mut buffer = b"user\r\npass\r\n".to_vec();
     assert_eq!(split_fork_line(&mut buffer), Some(b"user".to_vec()));
     assert_eq!(buffer, b"pass\r\n");
@@ -288,8 +286,8 @@ fn ra_render_unknown_unavailable_and_dot_prefix() {
 
 #[test]
 fn ra_render_denies_non_console_commands_at_any_level() {
-    // `CliHandler::isAvailable` gates `AllowConsole` even for
-    // console-level accounts (`Chat.cpp:3374-3381`).
+    // Availability gates `AllowConsole` even for
+    // console-level accounts.
     let table = CommandTable::new();
     let non_console = all_commands(&table)
         .into_iter()
@@ -308,9 +306,9 @@ fn ra_render_denies_non_console_commands_at_any_level() {
 
 #[test]
 fn ra_render_handler_false_shape_for_gm_command() {
-    // No live handler runs over RA in slice 1: the fork's
-    // handler-false path (help text plus the console-flavored
-    // subcommand list) with a `-` symbol and a GM audit line.
+    // No live handler runs over RA: the handler-false path
+    // (help text plus the console-flavored subcommand list)
+    // with a `-` symbol and a GM audit line.
     let table = CommandTable::new();
     let gm = all_commands(&table)
         .into_iter()

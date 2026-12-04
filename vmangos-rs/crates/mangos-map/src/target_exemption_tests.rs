@@ -1,12 +1,11 @@
-//! Mixed unit-target + area-effect targeting (fork `Spell.cpp`
-//! `SetTargetMap` + `PushTarget` vs `FillAreaTargets`):
+//! Mixed unit-target + area-effect targeting (target-map fill +
+//! push-target vs fill-area-targets):
 //! the explicit unit target bypasses the fill-time
-//! `SpellScript::OnCheckTarget` gate, so a unit-targeted effect
+//! `OnCheckTarget` gate, so a unit-targeted effect
 //! still lands on it, while area effects keep excluding it.
 //!
-//! Fork pins (`vmangos/src`): `scripts/spells/spell_warrior.cpp:20-29`
-//! (Intimidating Shout 5246: the `AoE` fear does not apply to the
-//! spell main target, stunned by the 20511 trigger instead).
+//! Behavior pins: Intimidating Shout 5246 (the area fear does not
+//! apply to the spell main target, stunned by the 20511 trigger instead).
 //! Regression: the merged victim list dropped the main target in
 //! `collect_targets`, so 5246 landed `SPELL_GO` with no observable
 //! outcome on the dummy (the trigger never fired).
@@ -307,7 +306,7 @@ fn mixed_unit_trigger_lands_on_script_exempt_main_target() {
     let outcome = map.cast_spell(caster, MAIN_SPELL, CastTarget::Unit(victim), cast_options());
     assert_eq!(outcome, CastOutcome::Started);
     // The unit-targeted trigger bypasses the fill-time exemption
-    // script (fork `PushTarget`): its damage must land even though
+    // script (push-target): its damage must land even though
     // the script rejects the main target for the area fill.
     assert!(
         victim_health(&map, victim) < before,
@@ -324,8 +323,8 @@ fn mixed_area_fear_skips_script_exempt_main_target() {
     } = setup(11);
     let outcome = map.cast_spell(caster, MAIN_SPELL, CastTarget::Unit(victim), cast_options());
     assert_eq!(outcome, CastOutcome::Started);
-    // The area fear honors the exemption per effect (fork
-    // per-effect `CheckTarget`): the stunned main target is never
+    // The area fear honors the exemption per effect (per-effect
+    // `CheckTarget`): the stunned main target is never
     // feared.
     assert!(
         !map.unit_has_aura(victim, MAIN_SPELL),

@@ -1,8 +1,7 @@
 //! Spell data and deterministic spell math for the
-//! Rust `mangosd` (Phase 4 Slice 5): the `SpellEntry`
-//! subset loaded from `spell_template` (world DB, as in
-//! this fork — not `Spell.dbc`), the DBC aux tables
-//! (cast times/durations/ranges/radii), and the pure
+//! Rust `mangosd`: the `SpellEntry` subset loaded from
+//! `spell_template` (world DB, not `Spell.dbc`), the DBC aux
+//! tables (cast times/durations/ranges/radii), and the pure
 //! calculation functions the cast engine in
 //! `mangos-map` consumes.
 

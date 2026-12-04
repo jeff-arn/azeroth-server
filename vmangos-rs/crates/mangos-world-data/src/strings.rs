@@ -1,15 +1,8 @@
-//! `mangos_string` loading (`ObjectMgr::LoadMangosStrings`,
-//! `ObjectMgr.cpp`, table form): entry + `content_default` +
-//! `content_loc1..8`. Boot refuses to continue when the table
-//! is empty (">> Loaded 0 mangos strings ... Cannot continue.").
+//! `mangos_string` loading: entry + `content_default` + `content_loc1..8`.
+//! Boot refuses to continue when the table is empty.
 //!
-//! Deviation (recorded): the C++ stores locale texts at dynamic
-//! indices assigned from the DBC locales present on disk
-//! (`GetOrNewIndexForLocale`). Phase 3 keeps the eight locale
-//! columns in their raw slots (1..=8 matching `LocaleConstant`)
-//! and falls back to the default text when a locale slot is
-//! empty — observably identical while only the enUS DBC set is
-//! installed.
+//! The eight locale columns stay in their raw slots (1..=8) and the
+//! loader falls back to the default text when a locale slot is empty.
 
 use std::collections::HashMap;
 
@@ -17,11 +10,9 @@ use mysql::prelude::Queryable;
 
 use mangos_db::DbError;
 
-/// `MIN_MANGOS_STRING_ID` (`ObjectMgr.h:161`); entry 0 is
-/// reserved and ignored.
+/// Minimum string id; entry 0 is reserved and ignored.
 pub const MIN_MANGOS_STRING_ID: i32 = 1;
-/// `MAX_MANGOS_STRING_ID` (`ObjectMgr.h:162`); the accepted
-/// range is `[MIN, MAX)`.
+/// Maximum string id; the accepted range is `[MIN, MAX)`.
 pub const MAX_MANGOS_STRING_ID: i32 = 2_000_000_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -69,8 +60,7 @@ impl MangosStrings {
     }
 }
 
-/// One raw row: entry, default, loc1..=loc8 (NULL → `None`,
-/// rendered "" by `Field::GetCppString`).
+/// One raw row: entry, default, loc1..=loc8 (NULL → `None`).
 type MangosStringRow = (
     i32,
     Option<String>,
@@ -84,9 +74,8 @@ type MangosStringRow = (
     Option<String>,
 );
 
-/// Row mapping with the C++ ignore rules: entry 0 reserved,
-/// out-of-range ignored, first row for an entry wins (a later
-/// row with content already present is ignored).
+/// Row mapping with the ignore rules: entry 0 reserved, out-of-range
+/// ignored, first row for an entry wins.
 #[must_use]
 pub fn map_mangos_string_rows(rows: Vec<MangosStringRow>) -> MangosStrings {
     let mut entries: HashMap<i32, MangosString> = HashMap::new();
@@ -119,9 +108,8 @@ pub fn map_mangos_string_rows(rows: Vec<MangosStringRow>) -> MangosStrings {
     MangosStrings { entries }
 }
 
-/// Load `mangos_string` from the world DB. An empty result is
-/// returned as an empty store; the caller applies the C++
-/// cannot-continue rule.
+/// Loads `mangos_string` from the world DB. An empty result is returned
+/// as an empty store; the caller applies the cannot-continue rule.
 ///
 /// # Errors
 ///

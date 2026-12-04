@@ -1,21 +1,13 @@
-//! Weekly honor maintenance (`HonorMaintenancer`,
-//! `HonorMgr.cpp:17-601`, Tier 4 B0-7): startup
-//! initialize + marker-gated weekly recompute
-//! (standings, RP distribution/decay, city
-//! protector flags, flush, CP cleanup, HCR
-//! report text). Runtime per-kill honor lives in
-//! `mangos-map::honor`; rank math mirrors
-//! `mangos-entities::honor` (duplicated as plain
-//! functions here — this crate cannot depend on
-//! entities; the two `CalculateRank` copies must
-//! stay in lockstep).
+//! Weekly honor maintenance: startup initialize + marker-gated
+//! weekly recompute (standings, RP distribution/decay, city
+//! protector flags, flush, CP cleanup, HCR report text). Runtime
+//! per-kill honor lives in `mangos-map::honor`; rank math matches
+//! `mangos-entities::honor` (duplicated as plain functions here —
+//! this crate cannot depend on entities; the two rank calculators
+//! must stay in lockstep).
 //!
-//! Fork format quirk: CP/RP writes in the fork go
-//! through `%.1f` SQL formatting; values here are
-//! rounded to one decimal before binding (half
-//! away from zero — C `printf` rounds the exact
-//! binary value, differing only on exact .05
-//! binary ties).
+//! CP/RP writes are rounded to one decimal before binding (half
+//! away from zero).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -25,7 +17,7 @@ use mysql::prelude::Queryable;
 use crate::DbError;
 use crate::row::Fields;
 
-/// Maintenance configuration (fork config keys).
+/// Maintenance configuration (config keys).
 #[derive(Clone, Copy, Debug)]
 pub struct HonorMaintenanceConfig {
     pub wow_patch: u32,
@@ -40,7 +32,7 @@ pub struct HonorMaintenanceConfig {
 /// Result of the startup initialize/maintenance.
 #[derive(Clone, Debug, Default)]
 pub struct HonorMaintenanceOutcome {
-    /// `GetWeekBeginDay()` after any run.
+    /// Week-begin day after any run.
     pub week_begin_day: u32,
     pub next_maintenance_day: u32,
     pub marker_to_start: bool,
@@ -49,12 +41,11 @@ pub struct HonorMaintenanceOutcome {
     pub alliance_count: usize,
     pub horde_count: usize,
     pub inactive_count: usize,
-    /// HCR report body (file write is the
-    /// caller's, fork `HonorDir` + timestamp name).
+    /// HCR report body (the caller writes it to a timestamped file).
     pub report: Option<String>,
 }
 
-/// `GetGameDay` (`(gameTime + tz) / DAY`).
+/// Whole days since the epoch: `(now + offset) / DAY`.
 #[must_use]
 #[allow(
     clippy::cast_possible_truncation,
@@ -65,13 +56,9 @@ pub fn game_day(now_unix: u64, time_zone_offset_secs: i64) -> u32 {
     ((now_unix as i64 + time_zone_offset_secs) / 86_400) as u32
 }
 
-/// `World::GetLastMaintenanceDay`
-/// (`World.h:744`): most recent maintenance
-/// weekday. Fork takes the weekday from OS
-/// localtime while the day count uses the config
-/// offset; both use the offset here (equal when
-/// the host runs UTC with offset 0, the
-/// production shape).
+/// Most recent maintenance weekday. Both the weekday and the day
+/// count use the configured offset here (equal when the host runs
+/// UTC with offset 0, the production shape).
 #[must_use]
 pub fn last_maintenance_day(now_unix: u64, cfg: &HonorMaintenanceConfig) -> u32 {
     let day = game_day(now_unix, cfg.time_zone_offset_secs);
@@ -84,7 +71,7 @@ fn finite(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 
-/// Fork `%.1f` SQL formatting of honor floats.
+/// One-decimal rounding for honor floats.
 fn round1(v: f32) -> f32 {
     (finite(v) * 10.0).round() / 10.0
 }
@@ -115,8 +102,8 @@ fn store_maintenance_days(conn: &mut mysql::Conn, last: u32, next: u32) -> Resul
     Ok(())
 }
 
-/// `ToggleMaintenanceMarker` write (runtime
-/// check sets it when the next day is reached).
+/// Maintenance-marker write (runtime check sets it when the
+/// next day is reached).
 ///
 /// # Errors
 ///
@@ -131,8 +118,7 @@ pub fn store_maintenance_marker(conn: &mut mysql::Conn, marker: bool) -> Result<
     Ok(())
 }
 
-/// One `WeeklyScore` (fork struct + race for the
-/// `ObjectMgr` team resolution).
+/// One weekly score plus race for the team resolution.
 #[derive(Clone, Copy, Debug, Default)]
 struct WeeklyScore {
     level: u8,
@@ -163,19 +149,14 @@ struct HonorScores {
     brk: [f32; 14],
 }
 
-/// `TeamForRace` for vanilla races: `ChrRaces`
-/// team 7 (Alliance) races 1/3/4/7, team 1
-/// (Horde) races 2/5/6/8. Returns true =
-/// Alliance; the fork falls back to the alliance
-/// list for anything else (`LoadStandingLists`
-/// else-arm is Horde for non-Alliance — mirror:
-/// unknown races go Horde as in the fork's
-/// `team == ALLIANCE ? A : H`).
+/// Alliance check for vanilla races: team 7 (Alliance) races
+/// 1/3/4/7, team 1 (Horde) races 2/5/6/8. Returns true =
+/// Alliance; unknown races go Horde.
 fn race_is_alliance(race: u8) -> bool {
     matches!(race, 1 | 3 | 4 | 7)
 }
 
-/// `GetStandingCPByPosition` (1-based).
+/// Standing CP by 1-based position.
 fn standing_cp_by_position(list: &[HonorStanding], position: u32) -> f32 {
     if position == 0 {
         return 0.0;
@@ -183,7 +164,7 @@ fn standing_cp_by_position(list: &[HonorStanding], position: u32) -> f32 {
     list.get((position - 1) as usize).map_or(0.0, |s| s.cp)
 }
 
-/// `GenerateScores` (`HonorMgr.cpp:404`).
+/// Score breakpoints from the standing list.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 fn generate_scores(list: &[HonorStanding], wow_patch: u32, pool_size_cfg: u32) -> HonorScores {
     let mut sc = HonorScores::default();
@@ -244,7 +225,7 @@ fn generate_scores(list: &[HonorStanding], wow_patch: u32, pool_size_cfg: u32) -
     sc
 }
 
-/// `CalculateRpEarning` (`HonorMgr.cpp:503`).
+/// RP earning by CP interpolation.
 fn calculate_rp_earning(cp: f32, sc: &HonorScores) -> f32 {
     let mut i = 0usize;
     while i < 14 && sc.brk[i] > 0.0 && sc.fx[i] <= cp {
@@ -257,7 +238,7 @@ fn calculate_rp_earning(cp: f32, sc: &HonorScores) -> f32 {
     sc.fy[i]
 }
 
-/// `CalculateRpDecay` (`HonorMgr.cpp:518`).
+/// RP decay for one cycle.
 fn calculate_rp_decay(rp_earning: f32, rp: f32, decay_multiplier: f32) -> f32 {
     let decay = (decay_multiplier * rp + 0.5).floor();
     let mut delta = rp_earning - decay;
@@ -270,7 +251,7 @@ fn calculate_rp_decay(rp_earning: f32, rp: f32, decay_multiplier: f32) -> f32 {
     rp + delta
 }
 
-/// `MaximumRpAtLevel` (`HonorMgr.cpp:534`).
+/// Maximum RP cap by level.
 #[allow(clippy::cast_precision_loss)]
 fn maximum_rp_at_level(level: u8) -> f32 {
     let level = f32::from(level);
@@ -291,8 +272,8 @@ fn maximum_rp_at_level(level: u8) -> f32 {
     }
 }
 
-/// (rank, visual rank) — `CalculateRank`
-/// duplicate (see module docs).
+/// (rank, visual rank) — rank calculator duplicate (see module
+/// docs).
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -326,9 +307,8 @@ fn calculate_rank(rank_points: f32) -> (u8, i8) {
     (rank, visual)
 }
 
-/// Visual rank of a stored rank byte
-/// (`CalculateRankInfo` on a fresh positive
-/// info, as in `FlushRankPoints`).
+/// Visual rank of a stored rank byte (fresh positive info, as in
+/// the flush).
 #[allow(clippy::cast_possible_wrap)]
 fn visual_of_rank(rank: u8) -> i8 {
     if rank == 0 {
@@ -340,15 +320,14 @@ fn visual_of_rank(rank: u8) -> i8 {
     }
 }
 
-/// The weekly recompute (`DoMaintenance` body).
+/// The weekly recompute.
 fn do_maintenance(
     conn: &mut mysql::Conn,
     cfg: &HonorMaintenanceConfig,
     week_begin: u32,
 ) -> Result<HonorMaintenanceOutcome, DbError> {
     let week_end = week_begin + 6;
-    // LoadWeeklyScores (fork SQL + race column
-    // for the ObjectMgr team resolution).
+    // Weekly-score load (SQL + race column for the team resolution).
     let sql = format!(
         "SELECT `scores`.`guid`, `c`.`level`, `c`.`account`, `c`.`honor_rank_points`, \
          `c`.`honor_highest_rank`, SUM(`hk`), SUM(`dk`), SUM(`cp`), `c`.`race` FROM (\
@@ -385,7 +364,7 @@ fn do_maintenance(
         );
     }
 
-    // LoadStandingLists.
+    // Standing-list load.
     let min_hk = if cfg.min_honor_kills == 0 {
         if cfg.wow_patch >= 8 { 15 } else { 25 }
     } else {
@@ -413,7 +392,7 @@ fn do_maintenance(
     alliance.sort_by(by_cp_desc);
     horde.sort_by(by_cp_desc);
 
-    // DistributeRankPoints per team.
+    // Distribute rank points per team.
     for list in [&alliance, &horde] {
         if list.is_empty() {
             continue;
@@ -432,7 +411,7 @@ fn do_maintenance(
         }
     }
 
-    // InactiveDecayRankPoints.
+    // Inactive rank-point decay.
     for standing in &inactive {
         if let Some(score) = scores.get_mut(&standing.guid) {
             score.new_rp = finite(calculate_rp_decay(0.0, score.old_rp, cfg.rp_decay));
@@ -441,7 +420,7 @@ fn do_maintenance(
 
     set_city_ranks_and_flush(conn, cfg, week_end, &scores)?;
 
-    // CreateCalculationReport.
+    // Calculation report.
     let report = build_report(&alliance, &horde, &inactive, &scores, cfg);
 
     Ok(HonorMaintenanceOutcome {
@@ -454,17 +433,16 @@ fn do_maintenance(
     })
 }
 
-/// `SetCityRanks` + `FlushRankPoints` split out
-/// of `do_maintenance` (fork order preserved:
-/// city flags read last week's standings before
-/// the flush overwrites them).
+/// City ranks + rank-points flush, split out of the weekly
+/// recompute (order preserved: city flags read last week's
+/// standings before the flush overwrites them).
 fn set_city_ranks_and_flush(
     conn: &mut mysql::Conn,
     cfg: &HonorMaintenanceConfig,
     week_end: u32,
     scores: &HashMap<u32, WeeklyScore>,
 ) -> Result<(), DbError> {
-    // SetCityRanks (reads last week's standing,
+    // City ranks (reads last week's standing,
     // before the flush below overwrites it).
     if cfg.city_protector {
         conn.exec_drop(
@@ -492,7 +470,7 @@ fn set_city_ranks_and_flush(
         }
     }
 
-    // FlushRankPoints.
+    // Rank-points flush.
     conn.exec_drop(
         "UPDATE `characters` SET `honor_standing` = 0 WHERE `honor_standing` > 0",
         (),
@@ -618,9 +596,8 @@ fn build_report(
     out
 }
 
-/// Startup `HonorMaintenancer::Initialize` +
-/// `DoMaintenance` (marker-gated). Returns the
-/// effective week-begin/next days for runtime.
+/// Startup initialize + weekly recompute (marker-gated). Returns
+/// the effective week-begin/next days for runtime.
 ///
 /// # Errors
 ///

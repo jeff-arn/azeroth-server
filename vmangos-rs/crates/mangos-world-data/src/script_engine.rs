@@ -1,17 +1,11 @@
-//! DB script engine loaders (Slice 6b):
-//! `ScriptMgr::LoadScripts` for `creature_ai_scripts`
-//! and `generic_scripts`,
-//! `CreatureEventAIMgr::LoadCreatureEventAI_Events`,
-//! the `conditions` store, `ObjectMgr::LoadBroadcastTexts`
-//! and `ScriptMgr::LoadScriptTexts` (enUS content only,
-//! as in earlier slices). Structural C++ loader checks
-//! are kept (bad event type / unknown creature template
-//! skip the event; unknown condition zeroes the id on
-//! events and skips the script row; unknown
-//! `data_flags` bits skip the script row); the deep
-//! per-command `CheckScript*` validations are not
-//! replicated — the executor resolves bad references to
-//! no-ops with error logs, matching the net effect.
+//! DB script engine loaders: `creature_ai_scripts` and `generic_scripts`
+//! tables, creature event-AI events, the `conditions` store, broadcast
+//! texts, and script texts (enUS content only). Structural loader checks
+//! are kept (bad event type / unknown creature template skip the event;
+//! unknown condition zeroes the id on events and skips the script row;
+//! unknown `data_flags` bits skip the script row); the deep per-command
+//! validations are not replicated — the executor resolves bad references
+//! to no-ops with error logs, matching the net effect.
 
 use std::collections::{HashMap, HashSet};
 
@@ -217,9 +211,8 @@ pub fn load_eventai_events<S: std::hash::BuildHasher, T: std::hash::BuildHasher>
             inverse_phase_mask: row.get(4).unwrap_or_default(),
             chance,
             flags: row.get(6).unwrap_or_default(),
-            // `event_param*` are signed columns; C++
-            // `GetUInt32` wraps negatives (strtoul),
-            // mirrored by the byte reinterpretation.
+            // `event_param*` are signed columns; negatives wrap
+            // via byte reinterpretation.
             params: [7, 8, 9, 10].map(|i| {
                 let raw: i32 = row.get(i).unwrap_or_default();
                 u32::from_ne_bytes(raw.to_ne_bytes())
@@ -230,7 +223,7 @@ pub fn load_eventai_events<S: std::hash::BuildHasher, T: std::hash::BuildHasher>
     Ok(out)
 }
 
-/// The `conditions` store (`sConditionStorage` fill).
+/// The `conditions` store.
 ///
 /// # Errors
 ///
@@ -263,9 +256,8 @@ pub fn load_conditions(conn: &mut mysql::Conn) -> Result<ConditionMap, DbError> 
     Ok(out)
 }
 
-/// `ScriptMgr::LoadEventIdScripts`: event id → C++
-/// script name (possible-id validation skipped; the
-/// fork only logs unknown ids).
+/// Event id → script name (possible-id validation skipped; unknown ids
+/// are only logged).
 ///
 /// # Errors
 ///
@@ -283,8 +275,7 @@ pub fn load_scripted_event_ids(conn: &mut mysql::Conn) -> Result<HashMap<u32, St
     Ok(out)
 }
 
-/// `ObjectMgr::LoadNpcGossips`: spawn guid low →
-/// `npc_text` id.
+/// Spawn guid low → `npc_text` id.
 ///
 /// # Errors
 ///
@@ -302,12 +293,9 @@ pub fn load_npc_gossips(conn: &mut mysql::Conn) -> Result<HashMap<u32, u32>, DbE
     Ok(out)
 }
 
-/// `ObjectMgr::LoadNPCText`: text id → 8 weighted
-/// options (reserved id 0 rows are skipped, as in
-/// the fork). The fork's load-time broadcast-text
-/// existence log is not reproduced; the query
-/// handler applies the same default block for a
-/// missing broadcast text.
+/// Text id → 8 weighted options (reserved id 0 rows are skipped). The
+/// load-time broadcast-text existence log is not reproduced; the query
+/// handler applies the same default block for a missing broadcast text.
 ///
 /// # Errors
 ///
@@ -338,7 +326,7 @@ pub fn load_npc_texts(conn: &mut mysql::Conn) -> Result<NpcTextMap, DbError> {
     Ok(out)
 }
 
-/// `ObjectMgr::LoadBroadcastTexts` (enUS).
+/// Broadcast texts (enUS).
 ///
 /// # Errors
 ///
@@ -379,8 +367,7 @@ pub fn load_broadcast_texts(conn: &mut mysql::Conn) -> Result<BroadcastTextMap, 
     Ok(out)
 }
 
-/// `ScriptMgr::LoadScriptTexts` (negative entries,
-/// enUS `content_default`).
+/// Script texts (negative entries, enUS `content_default`).
 ///
 /// # Errors
 ///

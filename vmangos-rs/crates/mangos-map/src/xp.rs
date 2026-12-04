@@ -1,18 +1,12 @@
-//! Kill XP: the `MaNGOS::XP` formulas (`Formulas.h`)
-//! and the at-kill reward distribution
-//! (`Player::RewardSinglePlayerAtKill` /
-//! `Group::RewardGroupAtKill`, XP arms only — honor
-//! scalars stay stored-verbatim and reputation-on-kill
-//! has no runtime yet, matching the entities posture).
+//! Kill XP: the XP formulas and the at-kill reward distribution for
+//! solo and group kills (XP arms only — honor scalars stay
+//! stored-verbatim and reputation-on-kill runs through `reputation.rs`).
 //!
-//! Fork deltas, all in currently-unmodeled systems:
-//! `GetXPModifierDueToDamageOrigin` is 1.0 (damage
-//! origin untracked), `UNIT_STATE_NO_KILL_REWARD` is
-//! never set, temp summons stand in for
-//! `UNIT_CREATED_BY_SPELL`, pet XP waits for the pet
-//! runtime, and the reward goes to the killing-blow
-//! player (fork `Unit::Kill` likewise keys off the
-//! killer; only loot uses the tap).
+//! Recorded gaps, all in currently-unmodeled systems: the
+//! damage-origin XP modifier is 1.0 (damage origin untracked), the
+//! no-kill-reward state is never set, temp summons stand in for
+//! spell-created units, pet XP waits for the pet runtime, and the reward
+//! goes to the killing-blow player (only loot uses the tap).
 
 use mangos_entities::player::XpGainOutcome;
 use mangos_guid::ObjectGuid;
@@ -25,24 +19,24 @@ use mangos_world_data::creature_template::CreatureInfo;
 
 use crate::map::{Map, MapEvent};
 
-/// `CREATURE_TYPE_CRITTER` (`CreatureDefines.h:50`).
+/// `CREATURE_TYPE_CRITTER`.
 const CREATURE_TYPE_CRITTER: u32 = 8;
-/// `CREATURE_TYPE_NOT_SPECIFIED` (`CreatureDefines.h:52`).
+/// `CREATURE_TYPE_NOT_SPECIFIED`.
 const CREATURE_TYPE_NOT_SPECIFIED: u32 = 10;
-/// `CREATURE_TYPE_TOTEM` (`CreatureDefines.h:53`).
+/// `CREATURE_TYPE_TOTEM`.
 const CREATURE_TYPE_TOTEM: u32 = 11;
 /// `CREATURE_ELITE_NORMAL` / `CREATURE_ELITE_RARE`
-/// (`CreatureDefines.h:90-94`; `IsElite` excludes both).
+///.
 const RANK_NORMAL: u32 = 0;
 const RANK_WORLDBOSS: u32 = 3;
 const RANK_RARE: u32 = 4;
-/// `CREATURE_STATIC_FLAG_NO_XP` (`CreatureDefines.h:100`).
+/// `CREATURE_STATIC_FLAG_NO_XP`.
 const STATIC_FLAG_NO_XP: u32 = 0x0000_0002;
 /// `CREATURE_STATIC_FLAG_CORPSE_RAID`
-/// (`CreatureDefines.h:111`).
+///.
 const STATIC_FLAG_CORPSE_RAID: u32 = 0x0000_1000;
 
-/// `XP::GetGrayLevel`.
+/// `GetGrayLevel`.
 #[must_use]
 pub fn gray_level(pl_level: u32) -> u32 {
     if pl_level <= 5 {
@@ -54,7 +48,7 @@ pub fn gray_level(pl_level: u32) -> u32 {
     }
 }
 
-/// `XP::GetZeroDifference`.
+/// `GetZeroDifference`.
 #[must_use]
 pub fn zero_difference(pl_level: u32) -> u32 {
     match pl_level {
@@ -73,7 +67,7 @@ pub fn zero_difference(pl_level: u32) -> u32 {
     }
 }
 
-/// `XP::BaseGainLevelFactor`.
+/// `BaseGainLevelFactor`.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn base_gain_level_factor(pl_level: u32, victim_level: u32) -> f32 {
@@ -88,15 +82,15 @@ pub fn base_gain_level_factor(pl_level: u32, victim_level: u32) -> f32 {
     }
 }
 
-/// `XP::BaseGain`.
+/// `BaseGain`.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn base_gain(owner_level: u32, unit_level: u32, mob_level: u32) -> f32 {
     ((owner_level * 5) as f32 + 45.0) * base_gain_level_factor(unit_level, mob_level)
 }
 
-/// `XP::xp_in_group_rate` (the raid flag is unused in
-/// the fork formula).
+/// `xp_in_group_rate` (the raid flag is unused in
+/// the formula).
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn xp_in_group_rate(count: u32) -> f32 {
@@ -109,12 +103,12 @@ pub fn xp_in_group_rate(count: u32) -> f32 {
     }
 }
 
-/// `Creature::IsElite` for a non-pet victim.
+/// `IsElite` for a non-pet victim.
 fn is_elite(info: &CreatureInfo) -> bool {
     info.rank != RANK_NORMAL && info.rank != RANK_RARE
 }
 
-/// `XP::Gain` for a player gainer (pet gainers join
+/// `Gain` for a player gainer (pet gainers join
 /// the pet runtime): 0 for gray/no-XP victims.
 #[must_use]
 pub fn creature_xp_gain(
@@ -154,7 +148,7 @@ pub fn creature_xp_gain(
 }
 
 /// The discovery XP of `CheckAreaExploreAndOutdoor`
-/// (`Player.cpp:6336-6354`), with the two `GetBaseXP`
+///, with the two `GetBaseXP`
 /// reads taken as arguments.
 #[must_use]
 #[allow(
@@ -223,7 +217,7 @@ fn build_levelup_info(info: &mangos_entities::player::LevelUpInfo) -> WorldPacke
 
 impl Map {
     /// Queue the `GiveXP` packets for one outcome
-    /// (log first, then level-ups, as the fork sends).
+    /// (log first, then level-ups, as the sends).
     pub(crate) fn emit_xp_outcome(
         &mut self,
         to: ObjectGuid,
@@ -247,7 +241,7 @@ impl Map {
     }
 
     /// `IsAtGroupRewardDistance` via `IsWithinLootXPDist`
-    /// (2D, strict; the fork's size-factor addition is
+    /// (2D, strict; the 's size-factor addition is
     /// unmodeled — object sizes are not tracked).
     pub(crate) fn at_group_reward_distance(
         &self,
@@ -279,7 +273,7 @@ impl Map {
             return;
         };
         // PvP victims (player-owned creatures) grant no
-        // XP in either fork path.
+        // XP in either path.
         if self
             .summons
             .get(&victim)
@@ -370,7 +364,7 @@ impl Map {
 
     /// `RewardGroupAtKill`'s XP arm with
     /// `GetDataForXPAtKill` over the same-map members
-    /// (the fork iterates the whole group; cross-map
+    /// (the iterates the whole group; cross-map
     /// members fail its distance test).
     fn reward_group_kill_xp(
         &mut self,
@@ -473,7 +467,7 @@ impl Map {
     }
 
     /// Quest kill credit (`KilledMonsterCredit`
-    /// distribution mirroring the XP recipient set;
+    /// distribution match the XP recipient set;
     /// raid-group exclusion unmodeled, groups here
     /// carry no raid flag).
     pub(crate) fn quest_kill_credit(&mut self, victim: ObjectGuid, killer: Option<ObjectGuid>) {
@@ -633,10 +627,10 @@ impl Map {
         }
     }
 
-    /// `Player::ItemAddedQuestCheck` notification
+    /// `ItemAddedQuestCheck` notification
     /// tail: run the entity-side capped increment,
     /// emit `SMSG_QUESTUPDATE_ADD_ITEM` in batches
-    /// of at most 63 (fork `SendQuestUpdateAddItem`)
+    /// of at most 63 ( `SendQuestUpdateAddItem`)
     /// and `SMSG_QUESTUPDATE_COMPLETE` on the
     /// completion transition. Called after a newly
     /// gained item is present in the live inventory.
@@ -685,7 +679,7 @@ impl Map {
         }
     }
 
-    /// `Player::FailQuest` (`Player.cpp:13160`):
+    /// `FailQuest`:
     /// repeatable untimed quests are removed from
     /// the log, others are marked FAILED in place;
     /// timed quests drop their timer and use the
@@ -693,7 +687,7 @@ impl Map {
     /// on removal is unmodeled (same subset as the
     /// actor abandon handler).
     pub(crate) fn fail_quest(&mut self, player_guid: ObjectGuid, quest_id: u32) {
-        /// `QUEST_STATE_FAIL` (`Player.h:450`).
+        /// `QUEST_STATE_FAIL`.
         const QUEST_STATE_FAIL: u8 = 0x02;
         /// `QUEST_STATUS_FAILED`.
         const QUEST_STATUS_FAILED: i32 = 2;
@@ -740,7 +734,7 @@ impl Map {
             if let Some(slot) = player.find_quest_slot(quest_id) {
                 // `SetQuestSlotTimer(slot, 1)` keeps the
                 // quest id word; `set_quest_slot` also
-                // zeroes counters, so reapply none (fork
+                // zeroes counters, so reapply none (
                 // keeps counters; the count word is
                 // rebuilt from the row on relog).
                 player.set_quest_slot(slot, quest_id, 1);
@@ -759,8 +753,8 @@ impl Map {
         }
     }
 
-    /// `Player::GroupEventFailHappens`
-    /// (`Player.cpp:13794`): fail the quest for every
+    /// `GroupEventFailHappens`
+    /// fail the quest for every
     /// group member who has it incomplete, regardless
     /// of distance (solo: just the player).
     pub(crate) fn group_event_fail_happens(&mut self, player_guid: ObjectGuid, quest_id: u32) {
@@ -776,7 +770,7 @@ impl Map {
         }
     }
 
-    /// `Player::AreaExploredOrEventHappens`:
+    /// `AreaExploredOrEventHappens`:
     /// set the explored/event objective, send the
     /// complete-event packet, and run the completion
     /// transition.
@@ -785,7 +779,7 @@ impl Map {
         player_guid: ObjectGuid,
         quest_id: u32,
     ) {
-        /// `QUEST_STATE_COMPLETE` (`Player.h:449`).
+        /// `QUEST_STATE_COMPLETE`.
         const QUEST_STATE_COMPLETE: u8 = 0x01;
         if quest_id == 0 {
             return;
@@ -832,11 +826,11 @@ impl Map {
         let _ = completed;
     }
 
-    /// `Player::GroupEventHappens`: credit the
+    /// `GroupEventHappens`: credit the
     /// event objective to group members at group
     /// reward distance from `event_pos` who are not
     /// ghosts (solo: just the player, no distance
-    /// gate in fork either beyond membership).
+    /// gate in either beyond membership).
     pub(crate) fn group_event_happens(
         &mut self,
         player_guid: ObjectGuid,
@@ -850,7 +844,7 @@ impl Map {
         if group_id.is_none() {
             self.area_explored_or_event_happens(player_guid, quest_id);
         } else {
-            // Fork gates members by
+            // gates members by
             // `IsAtGroupRewardDistance(eventObject)`
             // (GROUP_XP_DISTANCE around the event
             // object for non-instance content).
@@ -874,7 +868,7 @@ impl Map {
     }
 
     /// Quest reward XP (`GiveXP(xp, nullptr)` from
-    /// `RewardQuest`): no rested bonus (the fork only
+    /// `RewardQuest`): no rested bonus (the only
     /// applies it with a victim), no victim in the log.
     pub fn reward_quest_xp(&mut self, player: ObjectGuid, xp: u32) {
         let infos = &self.stores.player_infos;
@@ -892,12 +886,12 @@ impl Map {
     }
 
     /// The discovery arm of `CheckAreaExploreAndOutdoor`
-    /// (`Player.cpp:6250`), run on player position change
-    /// (fork `Movement.RelocationVmapsCheckDelay` defaults
+    ///, run on player position change
+    /// ( `Movement.RelocationVmapsCheckDelay` defaults
     /// to 0 = immediate). The taxi-flight and cinematic
     /// gates are unreachable (both unmodeled); the
-    /// outdoor-spell and tavern-exit arms of the fork
-    /// function are not ported here.
+    /// outdoor-spell and tavern-exit arms of the 
+    /// function are not implemented here.
     pub(crate) fn check_area_explore(&mut self, player: ObjectGuid) {
         let Some((alive, position, level)) = self.players.get(&player).map(|entry| {
             (
@@ -925,7 +919,7 @@ impl Map {
         let Some(area) = self.stores.areas.by_flag_and_map(area_flag, self.map_id) else {
             return;
         };
-        // Anticheat exploration hook (`Player.cpp:6250`
+        // Anticheat exploration hook (
         // `GetCheatData()->OnExplore(p)`): recorded even
         // when no XP is granted. The actor stores the
         // plain + high-level arms session-side.
@@ -958,7 +952,7 @@ impl Map {
                 self.emit_xp_outcome(player, None, &outcome);
             }
         }
-        // Sent even when no XP is gained (`Player.cpp:6358`).
+        // Sent even when no XP is gained.
         self.events.push(MapEvent::Packet {
             to: player,
             packet: build_exploration_experience(area.id, xp),
@@ -988,7 +982,7 @@ mod tests {
         // Same level: (10*5 + 45) * 1.0.
         assert_eq!(base_gain(10, 10, 10), 95.0);
         // +4 levels caps the bonus at 1.2x, +9 same
-        // (f32: 95 * 1.2 = 114.00001, as in C++ float).
+        // (f32: 95 * 1.2 = 114.00001, as in float).
         assert!((base_gain(10, 10, 14) - 114.0).abs() < 1e-3);
         assert!((base_gain(10, 10, 19) - 114.0).abs() < 1e-3);
         // Green: ZD(10)=7, (7+6-10)/7 = 3/7 of base.

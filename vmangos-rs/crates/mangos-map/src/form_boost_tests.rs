@@ -1,13 +1,11 @@
-//! Form-passive boost parity slice (`HandleShapeshiftBoosts`):
-//! entering a form applies the fork's table pair (Cat 3025,
+//! Form-passive boost parity (`HandleShapeshiftBoosts`):
+//! entering a form applies the table pair (Cat 3025,
 //! Aqua 5421, Bear/DireBear 21178, ...), recasts known
 //! form-gated passives, and strips the pair on unshift.
 //!
-//! Fork pins (`vmangos/src`): `Spells/SpellAuras.cpp`
-//! `HandleShapeshiftBoosts`, `Spells/SpellEntry.h:1001-1009`
-//! (`IsNeedCastSpellAtFormApply`),
-//! `SharedDefines.h:1437-1454` (form enum),
-//! `Spells/SpellDefines.h:784,872` (attribute bits).
+//! Behavior pins: `HandleShapeshiftBoosts`, the cast-at-form-apply
+//! check (`IsNeedCastSpellAtFormApply`), the form enum,
+//! and the attribute bits.
 //!
 //! Failing-first for JEF-37: Cat entry must land 3025
 //! (and the known form-gated stand-in) and unshift
@@ -31,9 +29,9 @@ use crate::map::{Map, MapConfig};
 use crate::spells::{CastOptions, CastTarget};
 use crate::stores::WorldStores;
 
-/// Real Cat Form id (fork boost table target).
+/// Real Cat Form id (boost table target).
 const CAT_FORM: u32 = 768;
-/// Real Cat Form (Passive) id (fork boost table pair).
+/// Real Cat Form (Passive) id (boost table pair).
 const CAT_PASSIVE: u32 = 3025;
 /// Synthetic known form-gated passive (cat stance bit).
 const NEEDCAST_PASSIVE: u32 = 9201;
@@ -198,7 +196,7 @@ fn boost_stores() -> WorldStores {
         },
     );
     // Cat Form (Passive), real id: +AP and the
-    // threat shifter the fork applies on Cat entry.
+    // threat shifter applied on Cat entry.
     stores.spells.spells.insert(
         CAT_PASSIVE,
         SpellEntry {

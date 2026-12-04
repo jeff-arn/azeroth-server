@@ -1,4 +1,4 @@
-//! Live spell/aura evidence on the dev bench (Slice 5):
+//! Live spell/aura evidence on the dev bench:
 //! Rend 6546 periodic ticks, Battle Shout 5242 attack
 //! power mods, Fire Blast 2136 direct damage (manual
 //! `skip_known` cast), and saved-aura application —
@@ -398,15 +398,15 @@ fn bench_spells_and_auras() {
     );
     let respawns = RespawnTimes::default();
     map.add_player(player, &respawns, 1_800_000_000, 1000);
-    // Slice 6: the dummy fights back now; the Slice 3
-    // naked-stat subset leaves the warrior too fragile
+    // The dummy fights back now; the naked-stat subset leaves the warrior
+    // too fragile
     // for a 12 s DoT observation window, so raise the
     // dummy pool for the scenario (in-memory only). The
     // pool is expressed through `create_health` because
     // applying the saved Resurrection Sickness below now
     // runs the derived-stat refresh, which recomputes
     // max health from create health + stamina and would
-    // clamp a raw field raise back down (fork
+    // clamp a raw field raise back down (
     // `SetMaxHealth` semantics).
     {
         let player = map.player_mut(player_guid).expect("player");
@@ -473,7 +473,7 @@ fn bench_spells_and_auras() {
     let target_health0 = map.creature(target).expect("target").unit.health();
     assert!(target_health0 > 100, "target too fragile: {target_health0}");
     // The visible dummy in the bench world DB is
-    // level 30 vs the level-19 fixture: at the fork
+    // level 30 vs the level-19 fixture: at the
     // 22% spell-hit floor, cast-landing sections
     // become dice rolls against the seeded RNG.
     // Pin the dummy's level field to the player's
@@ -568,7 +568,7 @@ fn bench_spells_and_auras() {
         "periodic tick count vs duration/amplitude"
     );
     for dmg in &periodic_logs {
-        // Fork `Aura::PeriodicTick` applies no armor
+        // `Aura::PeriodicTick` applies no armor
         // (`CalcArmorReducedDamage` runs only in
         // `CalculateMeleeDamage` for white swings):
         // every bleed tick must equal the snapshot.
@@ -742,7 +742,7 @@ fn bench_spells_and_auras() {
     for delay in &delayed {
         assert!(
             *delay > 0 && *delay <= 1000,
-            "delay {delay} outside the fork schedule bounds"
+            "delay {delay} outside the schedule bounds"
         );
     }
     tick(&mut map, 40); // let any cast resolve + GCD pass
@@ -959,8 +959,8 @@ fn bench_spells_and_auras() {
     assert_eq!(post_interrupt_ticks, 0, "ticks after interrupt");
 
     // --- Cancel interrupts channel (Tranquility) --------
-    // Fork `HandleCancelAuraOpcode` channeled arm
-    // (`SpellHandler.cpp`): cancelling a channeled aura
+    // `handle_cancel_aura_opcode` channeled arm
+    // : cancelling a channeled aura
     // interrupts the channel, so the next cast starts
     // instead of failing SPELL_IN_PROGRESS (97). Druid
     // campaign row 9885 failed exactly this way behind
@@ -1165,7 +1165,7 @@ fn bench_spells_and_auras() {
     let _ = map.drain_events();
 
     // --- Procs (Lightning Shield) ----------------------
-    // 324 applies aura 42 (PROC_TRIGGER_SPELL; fork
+    // 324 applies aura 42 (PROC_TRIGGER_SPELL;
     // overwrites the dummy DBC trigger with 26364)
     // with 3 proc charges; `spell_proc_event` puts a
     // 3500 ms cooldown on the triggered spell. The
@@ -1288,7 +1288,7 @@ fn bench_spells_and_auras() {
             .iter()
             .any(|h| h.spell_id == LIGHTNING_SHIELD)
     );
-    // Charges burn per triggered cast (fork
+    // Charges burn per triggered cast (
     // DropAuraCharge on handler OK), hit or miss; the
     // level-30 dummy vs level-19 player puts bolts at
     // the 22% hit floor, so assert on casts.
@@ -1301,7 +1301,7 @@ fn bench_spells_and_auras() {
         !lightning_hits.is_empty(),
         "at least one bolt must land: {lightning_gos:?}"
     );
-    // Damage band from the fork pipeline: base 13
+    // Damage band from the pipeline: base 13
     // (12 + die 1), crit x1.5 -> 19-20, then partial
     // resists vs the +11-level dummy keep 25/50/75%
     // (innate level resistance), dither-rounded:
@@ -1422,7 +1422,7 @@ fn bench_spells_and_auras() {
         rows.iter().all(|r| r.spell != ON_EVENT_AURA),
         "permanent hold must not be saved: {rows:?}"
     );
-    // Duration index 21 is until-cancelled; the fork
+    // Duration index 21 is until-cancelled; the
     // conversion fires on any holder removal, so
     // cancel the aura (CMSG_CANCEL_AURA path).
     tick(&mut map, 20);
@@ -1842,7 +1842,7 @@ fn bench_spells_and_auras() {
     // increase wins, strongest slow multiplies last,
     // removal restores the base rate. Subject is the
     // creature: player rates apply only after the
-    // movement ACK (fork pending-change semantics).
+    // movement ACK (pending-change semantics).
     // Ambient slows from earlier phases (Dazed) are
     // waited out first.
     let has_slow = |map: &Map| {
@@ -1962,8 +1962,8 @@ fn bench_spells_and_auras() {
         "removal must restore base rate"
     );
 
-    // Loss-of-control flags + cast prevention (fork
-    // Spell.cpp:6826): Hammer of Justice sets
+    // Loss-of-control flags + cast prevention (
+    //): Hammer of Justice sets
     // UNIT_FLAG_STUNNED on the dummy and its casts
     // fail SPELL_FAILED_STUNNED (100); Silence fails
     // prevention-type-1 casts with 96.
@@ -2359,14 +2359,13 @@ fn bench_spells_and_auras() {
         assert!((s2 - s0).abs() < 0.01, "scale must restore on cancel");
     }
 
-    // Shadow Flame cone + script arm (Tier 2
-    // Slice 5 tranche 3): cone enumeration lands
+    // Shadow Flame cone + script arm: cone enumeration lands
     // the breath; the script effect casts 22682
     // per victim unless the 22683 cloak aura is
     // up. The dummy pool is raised so the direct
     // damage does not kill before the script
-    // effect resolves (the fork defers damage
-    // past all effects; see TIER2-PROGRESS).
+    // effect resolves (the defers damage
+    // past all effects; see).
     {
         const SHADOW_FLAME: u32 = 22539;
         const SHADOW_FLAME_DOT: u32 = 22682;
@@ -2465,10 +2464,10 @@ fn bench_spells_and_auras() {
         map.cancel_aura(target, SHADOW_FLAME_DOT);
     }
 
-    // --- Shapeshift (Tier 2 Slice 6.3) --------------
+    // --- Shapeshift --------------
     // Form byte (BYTES_1[2]), display switch,
     // exclusivity, 9033 root strip, cancel restore.
-    // Expected displays from the fork table for the
+    // Expected displays from the table for the
     // loaded character's race (guid 1 = orc: Horde
     // bear 2289 / cat 8571; Alliance 2281 / 892).
     {
@@ -2607,7 +2606,7 @@ fn bench_spells_and_auras() {
             CastOutcome::Failed(FAILED_NOT_SHAPESHIFT),
             "Moonfire in Bear Form must hit the shapeshift gate"
         );
-        // Bear -> Cat: the fork gate rejects a direct form
+        // Bear -> Cat: the gate rejects a direct form
         // swap (`SPELL_ATTR_NOT_SHAPESHIFT` on Cat Form);
         // the stock-shaped sequence cancels Bear first.
         tick(&mut map, 32); // outlast the 1.5s GCD
@@ -2718,7 +2717,7 @@ fn bench_spells_and_auras() {
         println!("SHAPESHIFT form byte + display + 9033 + stance gate ok");
     }
 
-    // --- TeleUnitsFaceCaster (Tier 2 Slice 6.5) -----
+    // --- TeleUnitsFaceCaster -----
     // Spell 514: effect 43, radius index 13 =
     // 10.0y (SpellRadius.dbc). Victim lands at
     // caster + (bounds+bounds+10) * facing, with
@@ -2781,10 +2780,10 @@ fn bench_spells_and_auras() {
         println!("FACECASTER close point ok");
     }
 
-    // --- Channeled dynobj (Tier 2 Slice 6.4) --------
+    // --- Channeled dynobj --------
     // Blizzard (10) creates a dynobject; breaking
     // the channel early must despawn it at channel
-    // end (fork RemoveDynObject), long before its
+    // end (RemoveDynObject), long before its
     // 8s nominal duration.
     {
         let opts = CastOptions {
@@ -2907,7 +2906,7 @@ fn bench_spells_and_auras() {
 
     // --- Lay on Hands (EffectHealMaxHealth) ----
     // Effect 67 had no SpellEffects arm: SPELL_GO with no outcome.
-    // Fork `EffectHealMaxHealth` heals the caster's max health
+    // `effect_heal_max_health` heals the caster's max health
     // through done/taken pct mods (none on this fixture), so a
     // damaged caster must read full health after the cast.
     tick(&mut map, 32); // outlast any prior GCD
@@ -3260,7 +3259,7 @@ fn bench_creature_respawn() {
 #[ignore = "requires bench world+characters DBs, CHARACTER_LOAD_GUID, MANGOS_DBC_DIR"]
 #[allow(clippy::too_many_lines)] // one end-to-end scenario
 fn bench_pet_target_modes() {
-    // Pet/master implicit targets must validate fork-exactly (see
+    // Pet/master implicit targets must validate exactly (see
     // body): Health Funnel rides the summoned Imp, Sacrifice rides
     // the caster as its own master.
     let world_url = std::env::var("TEST_MYSQL_URL_WORLD").expect("TEST_MYSQL_URL_WORLD");
@@ -3414,8 +3413,8 @@ fn bench_pet_target_modes() {
     let _ = map.drain_events();
 
     // Pet/master implicit targets (Health Funnel's 5, Sacrifice's
-    // 27) must pass validation: the fork skips pet-target checks
-    // (`Spell.cpp:7211`) and resolves the pet/master server-side.
+    // 27) must pass validation: the skips pet-target checks
+    // and resolves the pet/master server-side.
     let mut now_ms = 1000u32;
     let mut now_unix = 1_800_000_000u64;
     let mut tick = |map: &mut Map, n: u32| {
@@ -3491,7 +3490,7 @@ fn bench_pet_target_modes() {
         .collect();
     println!("SACRIFICE-WITH-PET holders={holders_with_pet:?}");
     // Dest-targeted direct damage resolves no targets on a direct
-    // cast (fork dest-switch default breaks): the Hellfire tick
+    // cast (dest-switch default breaks): the Hellfire tick
     // applier must start yet never self-hit.
     let hp_before = map.player(player_guid).expect("player").unit.health();
     let self_pos = map
@@ -3517,8 +3516,8 @@ fn bench_pet_target_modes() {
 #[allow(clippy::too_many_lines)] // one end-to-end scenario
 fn bench_chain_heal_target_mode() {
     // TARGET_UNIT_FRIEND_CHAIN_HEAL (45) must validate like an
-    // explicit friendly unit target (fork `SpellEntry.h`
-    // IsExplicitPositiveTarget + `Spell.cpp` FillTargetMap: the
+    // explicit friendly unit target (
+    // IsExplicitPositiveTarget + FillTargetMap: the
     // single-target component is the unit target; jumps are
     // execution-time only). Regression: mode 45 fell through
     // check_target into FAILED_UNKNOWN (145), failing the
@@ -3707,7 +3706,7 @@ fn bench_chain_heal_target_mode() {
         "Chain Heal on self must start, got {ch:?}"
     );
     tick(&mut map, 80); // outlast the GCD plus the 2.5 s cast
-    // The landed self heal must emit SMSG_SPELLHEALLOG (fork
+    // The landed self heal must emit SMSG_SPELLHEALLOG (
     // `DealHeal` -> `SendHealSpellLog`): victim, caster, spell,
     // amount, crit. The campaign binds this log for sub-noise
     // heals (Healing Wave r1) that health deltas cannot resolve.

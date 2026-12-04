@@ -116,11 +116,9 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandlePetitionBuyOpcode`. The charter is
-    /// persisted as item/inventory rows (see
-    /// `mangos_db::petition`); the client-side item
-    /// push (`SendNewItem`) joins with the runtime
-    /// item system.
+    /// Petition-buy handler. The charter is persisted as item/inventory
+    /// rows (see `mangos_db::petition`); the client-side item push joins
+    /// with the runtime item system.
     pub(super) fn on_petition_buy(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let body = packet.body();
         let Ok(npc_raw) = mangos_protocol::buffer::PacketReader::new(body).read_u64_le() else {
@@ -202,7 +200,7 @@ impl World {
         self.apply_petition_write(write);
     }
 
-    /// `HandlePetitionShowSignOpcode` (owner side).
+    /// Petition show-signatures handler (owner side).
     pub(super) fn on_petition_show_signatures(
         &mut self,
         id: SessionId,
@@ -227,7 +225,7 @@ impl World {
         self.reply_packet(id, packet);
     }
 
-    /// `HandlePetitionQueryOpcode`.
+    /// Petition-query handler.
     pub(super) fn on_petition_query(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(petition_id) = reader.read_u32_le() else {
@@ -257,7 +255,7 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandlePetitionRenameOpcode`.
+    /// Petition-rename handler.
     pub(super) fn on_petition_rename(
         &mut self,
         id: SessionId,
@@ -307,7 +305,7 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandlePetitionSignOpcode`.
+    /// Petition-sign handler.
     pub(super) fn on_petition_sign(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let Ok(item_raw) = packet.reader().read_u64_le() else {
             return;
@@ -405,7 +403,7 @@ impl World {
         }
     }
 
-    /// `HandlePetitionDeclineOpcode`.
+    /// Petition-decline handler.
     pub(super) fn on_petition_decline(&mut self, actor_low: u32, packet: &WorldPacket) {
         let Ok(item_raw) = packet.reader().read_u64_le() else {
             return;
@@ -427,7 +425,7 @@ impl World {
         self.reply_packet(owner_session, reply);
     }
 
-    /// `HandleOfferPetitionOpcode`.
+    /// Offer-petition handler.
     pub(super) fn on_offer_petition(
         &mut self,
         id: SessionId,
@@ -500,10 +498,8 @@ impl World {
         self.reply_packet(target_session, packet);
     }
 
-    /// `HandleTurnInPetitionOpcode`: create the guild
-    /// from the completed charter (`Guild::Create`
-    /// petition overload), delete the petition and
-    /// the charter item.
+    /// Turn-in-petition handler: creates the guild from the completed
+    /// charter, deletes the petition and the charter item.
     pub(super) fn on_turn_in_petition(
         &mut self,
         id: SessionId,

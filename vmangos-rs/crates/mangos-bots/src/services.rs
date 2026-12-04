@@ -1,9 +1,7 @@
-//! Whisper-driven bot services (`BotServiceMgr`
-//! core): portal/enchant/transmute/mooncloth
-//! request state machine, trade lifecycle hooks,
-//! and the WTB buy side (price oracle injected by
-//! the host — AH fair value lands with the AH bot
-//! in Slice F). Pure state; host applies actions.
+//! Whisper-driven bot services core: portal/enchant/transmute/mooncloth
+//! request state machine, trade lifecycle hooks, and the WTB buy side
+//! (price oracle injected by the host). Pure state; host applies
+//! actions.
 
 use std::collections::HashMap;
 
@@ -825,7 +823,7 @@ impl ServiceCore {
         }
         let min_tip = match req.service {
             ServiceType::Portal => PORTAL_TIP_MIN,
-            // Fork uses the COMMON tier floor (0)
+            // Uses the COMMON tier floor (0)
             // regardless of the resolved enchant.
             ServiceType::Enchant => Self::enchant_tip_min(0),
             ServiceType::Transmute => TRANSMUTE_TIP_MIN,

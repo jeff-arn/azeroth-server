@@ -1,6 +1,5 @@
-//! Build revision identity, format-compatible with the C++
-//! `_FULLVERSION` string (`vmangos/src/shared/SystemConfig.h:90`):
-//! `"<hash> / <date> / <platform>"`, e.g.
+//! Build revision identity in the `"<hash> / <date> / <platform>"`
+//! shape, e.g.
 //! `2bae5f921f59892d4c41 / 2026-04-12 01:47:07 +0000 / Linux_x64
 //! (little-endian)` — the exact string the production binaries embed
 //! and log at startup. Every future Rust binary prints
@@ -13,8 +12,8 @@ pub const REVISION_HASH: &str = env!("MANGOS_REVISION_HASH");
 /// `REVISION_DATE`: `git show -s --format=%ci`, or the epoch fallback.
 pub const REVISION_DATE: &str = env!("MANGOS_REVISION_DATE");
 
-/// Platform suffix in the C++ `_ENDIAN_PLATFORM` shape,
-/// `"<Os>_<arch> (little-endian)"` / `"(big-endian)"`.
+/// Platform suffix: `"<Os>_<arch> (little-endian)"` /
+/// `"(big-endian)"`.
 #[must_use]
 pub const fn platform() -> &'static str {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -48,7 +47,7 @@ pub const fn platform() -> &'static str {
     }
 }
 
-/// The `_FULLVERSION` equivalent: `"<hash> / <date> / <platform>"`.
+/// The full version string: `"<hash> / <date> / <platform>"`.
 #[must_use]
 pub fn full_version() -> String {
     format!("{REVISION_HASH} / {REVISION_DATE} / {}", platform())

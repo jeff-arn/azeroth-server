@@ -1,6 +1,4 @@
-//! Battleground manager + queues + session handlers
-//! (`BattleGroundMgr`, `BattleGroundQueue`,
-//! `Handlers/BattleGroundHandler.cpp`; Tier 3 Slice 3).
+//! Battleground manager + queues + session handlers.
 //! Match simulation lives in `mangos_map::battlegrounds`;
 //! this module owns everything session-side: queues,
 //! invites, port-in/out, BG raid groups, login/logout.
@@ -38,14 +36,14 @@ const COUNT_AVERAGE: usize = 10;
 const SPELL_DESERTER: u32 = 26013;
 // Queue-store indexes (`enum BattleGroundQueueGroupTypes`).
 const Q_PREMADE_ALLIANCE: usize = 0;
-#[allow(dead_code)] // fork lane index, reached via team_queue_index arithmetic
+#[allow(dead_code)] // lane index, reached via team_queue_index arithmetic
 const Q_PREMADE_HORDE: usize = 1;
 /// `UNIT_NPC_FLAG_BATTLEMASTER`.
 const NPC_FLAG_BATTLEMASTER: u32 = 0x0000_0400;
 const Q_NORMAL_ALLIANCE: usize = 2;
 const Q_NORMAL_HORDE: usize = 3;
 const QUEUE_GROUP_TYPES: usize = 4;
-// `GroupJoinBattlegroundResult` (`BattleGroundDefines.h`).
+// Group-join battleground error codes.
 const BG_JOIN_ERR_OK: u8 = 0;
 const BG_JOIN_ERR_OFFLINE_MEMBER: u8 = 1;
 const BG_JOIN_ERR_GROUP_TOO_MANY: u8 = 2;
@@ -71,8 +69,8 @@ const LANG_BG_GROUP_MEMBER_ALREADY_IN_QUEUE: i32 = 730;
 const LANG_BG_GROUP_MEMBER_DESERTER: i32 = 731;
 const LANG_BG_GROUP_MEMBER_NO_FREE_QUEUE_SLOTS: i32 = 732;
 
-/// `PlayerQueueInfo` (online marker is per queue entry
-/// in the fork; here stored on the queued-player row).
+/// Queued-player info (online marker stored on the
+/// queued-player row).
 #[derive(Clone, Copy, Debug, Default)]
 struct PlayerQueueInfo {
     online: bool,
@@ -82,7 +80,7 @@ struct PlayerQueueInfo {
 /// `GroupQueueInfo`.
 #[derive(Clone, Debug)]
 struct GroupQueueInfo {
-    #[allow(dead_code)] // fork id mirrored; map key restates it
+    #[allow(dead_code)] // queue group id; map key restates it
     id: u64,
     bg_type_id: u32,
     bracket_id: u32,
@@ -132,7 +130,7 @@ pub struct BgHandle {
     pub raid_keys: [Option<u64>; 2],
 }
 
-/// Deadline kinds replacing fork `BasicEvent`s.
+/// Battleground timer deadline kinds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BgTimerKind {
     InviteRemind,
@@ -214,9 +212,8 @@ impl World {
         ))
     }
 
-    /// `Player::GetBattleGroundBracketIdFromLevel(type)`
-    /// for an online player (0 when not applicable; the
-    /// fork reads the template min level).
+    /// Bracket id from level for an online player (0 when not
+    /// applicable; reads the template min level).
     fn bg_bracket_of(&self, guid_low: u32, bg_type_id: u32) -> Option<u32> {
         let level = self.bg_player(guid_low)?.unit.level();
         let t = self.deps.world_stores.battlegrounds.get(bg_type_id)?;
@@ -230,8 +227,8 @@ impl World {
     }
 
     fn bg_template_status_info(bg_type_id: u32) -> BgStatusInfo {
-        // Fork uses the template BG object (instance 0,
-        // bracket 0 after template Reset).
+        // Uses the template BG object (instance 0,
+        // bracket 0 after template reset).
         BgStatusInfo {
             map_id: bg_map_id_by_type(bg_type_id),
             bracket_id: 0,
@@ -358,8 +355,7 @@ impl World {
             .get(bg_type_id)?
             .clone();
         let map_id = template.map_id;
-        // instance id from the shared allocator (fork:
-        // `sMapMgr.GenerateInstanceId`).
+        // instance id from the shared allocator.
         let instance_id = self.instances.allocate(map_id);
         // client-visible id: lowest unused for the bracket.
         let mut client_id = 1u32;
@@ -412,8 +408,8 @@ impl World {
         }
     }
 
-    /// Fork `delete this` for an empty uninvited BG:
-    /// drop the map + handle, release the client id.
+    /// Delete for an empty uninvited BG: drop the map +
+    /// handle, release the client id.
     pub(crate) fn bg_delete_map(&mut self, key: MapKey) {
         let Some(handle) = self.bg_manager.live.remove(&key.instance_id) else {
             return;
@@ -421,8 +417,7 @@ impl World {
         self.bg_manager.client_ids[handle.bg_type_id as usize][handle.bracket_id as usize]
             .remove(&handle.client_instance_id);
         self.bg_manager.free_slots[handle.bg_type_id as usize].retain(|id| *id != key.instance_id);
-        // Disband raids (fork `~BattleGround` deletes
-        // the groups).
+        // Disband raids (deletes the groups).
         for team_idx in 0..2 {
             if let Some(raid_key) = handle.raid_keys[team_idx] {
                 let statuses = self.statuses_for_group(raid_key, &[]);
@@ -791,9 +786,9 @@ const CHAT_MSG_SYSTEM_BYTE: u8 = 0x01;
 impl World {
     // ------------------------------------------------ text helpers
 
-    /// `GetMangosString` + printf-style %s/%u sequencing
+    /// Localized-string + printf-style %s/%u sequencing
     /// (the BG announce strings mix both; args arrive
-    /// pre-stringified in fork call order).
+    /// pre-stringified in call order).
     pub(crate) fn bg_format_lang(&self, entry: i32, args: &[&str]) -> Option<String> {
         let format = self.strings.get(entry)?.text(0).to_string();
         let mut out = String::new();
@@ -946,8 +941,8 @@ impl World {
         let raid_key = self.bg_manager.live[&instance_id].raid_keys[team_idx];
         match raid_key {
             None => {
-                // Fork `GenerateGroupId` consumption for
-                // the transient raid id (never persisted).
+                // Consumes a group id for the transient raid id
+                // (never persisted).
                 self.next_group_db_id = self.next_group_db_id.saturating_add(1);
                 let new_key = self.alloc_group_key();
                 self.groups
@@ -1141,9 +1136,8 @@ impl World {
         let cast_deserter =
             status != bg_status::WAIT_LEAVE && self.config.battleground.cast_deserter;
         // `RemoveAurasDueToSpell(2584)` (Waiting to
-        // Resurrect); runs inside `RemovePlayerAtLeave`
-        // on the fork too via BG subclass paths — here
-        // it rides this wrapper like the fork's.
+        // Resurrect); runs inside the remove-player-at-leave
+        // path — here it rides this wrapper.
         if let Some(map) = self.maps.get_mut(&handle.map_key) {
             map.remove_auras_due_to_spell(player_guid(guid_low), 2584);
             map.bg_remove_player_at_leave(player_guid(guid_low), false, true);
@@ -1163,7 +1157,7 @@ impl World {
     }
 
     /// Map-eject transport (`WAIT_LEAVE` timeout / BG
-    /// unload): fork `TeleportToBGEntryPoint`.
+    /// unload): teleport to the BG entry point.
     pub(crate) fn bg_transport_out(&mut self, guid_low: u32) {
         let Some(player) = self.bg_player(guid_low) else {
             return;
@@ -1176,8 +1170,8 @@ impl World {
     }
 
     /// Login relocation when the saved battleground is
-    /// gone (fork `BattleGroundMap` unload semantics +
-    /// `TeleportToBGEntryPoint`).
+    /// gone (map-unload semantics + teleport to the BG
+    /// entry point).
     pub(crate) fn bg_relocate_login(&mut self, player: &mut Player) {
         if bg_type_by_map_id(player.unit.world.map_id) == 0 {
             return;
@@ -1328,9 +1322,9 @@ impl World {
         };
         let leader_team = leader.team;
         let leader_bracket = self.bg_bracket_of(leader_low, bg_type_id);
-        // Fork solo path (no group): the member loop
-        // runs over the (empty) group and returns OK —
-        // solo gates live in the handler.
+        // Solo path (no group): the member loop runs over the
+        // (empty) group and returns OK — solo gates live in
+        // the handler.
         let Some(group_key) = group_key else {
             return (BG_JOIN_ERR_OK, excluded);
         };
@@ -1452,8 +1446,8 @@ impl World {
         pool.player_count < desired_count
     }
 
-    /// `SelectionPool::KickGroup` (returns fork bool:
-    /// false when the kicked group was <= size+1).
+    /// Pool kick-group (returns false when the kicked group
+    /// was <= size+1).
     #[allow(clippy::cast_possible_wrap)]
     fn pool_kick_group(&mut self, queue_type_id: u32, team_index: usize, size: u32) -> bool {
         let sizes: Vec<u32> = self.bg_manager.pools[team_index]
@@ -1708,8 +1702,8 @@ impl World {
                 i += 1;
             }
             *next_index_slot = i + usize::from(i < groups.len());
-            // store where the fork iterator stopped (+1
-            // applied at balancing start).
+            // store where the iterator stopped (+1 applied
+            // at balancing start).
             if i >= groups.len() {
                 *next_index_slot = i;
             }
@@ -1758,9 +1752,9 @@ impl World {
             && self.bg_manager.pools[1].player_count >= min_players
     }
 
-    /// `RemoveOfflinePlayer` (runs on every queue of
-    /// this type inside `Update` in the fork — one
-    /// `m_queuedPlayers` per queue type).
+    /// Remove-offline-player sweep (runs on every queue of
+    /// this type on update — one queued-player set per
+    /// queue type).
     fn bg_remove_offline_players(&mut self, queue_type_id: u32) {
         let now = self.server_ms();
         let candidates: Vec<(u32, u64, PlayerQueueInfo)> = self
@@ -1831,9 +1825,8 @@ impl World {
     /// `CheckFreeSlots`.
     fn bg_check_free_slots(&mut self, queue_type_id: u32, bg_type_id: u32, bracket_id: u32) {
         if self.config.battleground.randomize_queues {
-            // UNMODELED: chrono-seeded std::shuffle of
-            // the normal queues (nondeterministic in the
-            // fork; order-only effect).
+            // UNMODELED: chrono-seeded shuffle of the normal
+            // queues (nondeterministic; order-only effect).
         }
         let mut full: Vec<u32> = Vec::new();
         let instances: Vec<u32> = self.bg_manager.free_slots[bg_type_id as usize]
@@ -2005,8 +1998,8 @@ impl World {
             .timers
             .iter()
             .filter(|t| {
-                // mstime diff >= 0 (wrap-safe, fork
-                // `getMSTimeDiff(when, now)` semantics).
+                // mstime diff >= 0 (wrap-safe millisecond-diff
+                // semantics).
                 now.wrapping_sub(t.when_ms) < 0x8000_0000
             })
             .copied()
@@ -2145,7 +2138,7 @@ impl World {
         self.bg_send(guid_low, packet);
     }
 
-    /// `HandleBattlemasterHelloOpcode`.
+    /// Battlemaster-hello handler.
     pub(crate) fn on_bg_battlemaster_hello(
         &mut self,
         _id: SessionId,
@@ -2161,8 +2154,8 @@ impl World {
         // `GetNPCIfCanInteractWith(guid, UNIT_NPC_FLAG_BATTLEMASTER)`
         // subset: creature present, battlemaster flag,
         // within interact distance.
-        // UNMODELED: alive/faction react gates of the
-        // generic can-interact helper.
+        // UNMODELED: alive/faction react gates of the generic
+        // can-interact helper.
         let bg_type_id = {
             let Some(map) = self.maps.get(&key) else {
                 return;
@@ -2208,9 +2201,8 @@ impl World {
         self.bg_send(guid_low, packet);
     }
 
-    /// Shared body of `HandleBattlemasterJoinOpcode` /
-    /// `HandleBattlefieldJoinOpcode`
-    /// (`AddPlayerToBgQueue` + group path).
+    /// Shared body of the battlemaster/battlefield join handlers (queue +
+    /// group path).
     #[allow(clippy::too_many_lines)]
     fn bg_join_queue(
         &mut self,
@@ -2219,8 +2211,8 @@ impl World {
         desired_client_instance: u32,
         as_group: bool,
     ) {
-        // UNMODELED gates with no Rust systems yet (same
-        // recorded gaps as elsewhere in the actor): taxi
+        // UNMODELED gates with no systems yet (same recorded
+        // gaps as elsewhere in the actor): taxi
         // flight, duel, trial restrictions.
         let (in_bg, alive, has_free_slot, team, level) = {
             let Some(p) = self.bg_player(actor_low) else {
@@ -2273,8 +2265,8 @@ impl World {
         if invited {
             return;
         }
-        // Group determination (fork: asGroup only counts
-        // with a real group led by the player).
+        // Group determination (as-group only counts with a
+        // real group led by the player).
         let group_key = if as_group {
             self.player_group.get(&actor_low).copied().filter(|key| {
                 self.groups
@@ -2352,14 +2344,12 @@ impl World {
             .cloned();
         for member in members {
             if excluded.contains(&member) {
-                // fork excluded-members chat: leader name
-                // + "is not queued..." family are direct
-                // sWorld texts; representative packet only
-                // in fork is the group-joined failure,
-                // handled above. Excluded members receive
-                // nothing here in the fork either (they
-                // were reported through leader messages on
-                // error paths).
+                // Excluded-members chat: leader name + "is not
+                // queued..." family are direct broadcast texts;
+                // the representative packet is the group-joined
+                // failure, handled above. Excluded members
+                // receive nothing here either (they were reported
+                // through leader messages on error paths).
                 continue;
             }
             let slot = {
@@ -2394,9 +2384,7 @@ impl World {
         let _ = (team, excluded.drain(..).count());
     }
 
-    /// `HandleBattlemasterJoinOpcode`
-    /// (`CMSG_BATTLEMASTER_JOIN`: guid, mapId, instanceId,
-    /// asGroup).
+    /// Battlemaster-join handler (guid, mapId, instanceId, asGroup).
     pub(crate) fn on_bg_battlemaster_join(
         &mut self,
         _id: SessionId,
@@ -2418,14 +2406,12 @@ impl World {
         if bg_type_id == 0 {
             return;
         }
-        // UNMODELED: battlemaster proximity re-check
-        // (`GetNPCIfCanInteractWith`) — hello already
-        // gated list display.
+        // UNMODELED: battlemaster proximity re-check — hello
+        // already gated list display.
         self.bg_join_queue(actor_low, bg_type_id, instance_id, as_group);
     }
 
-    /// `HandleBattlefieldJoinOpcode` (`CMSG_BATTLEFIELD_JOIN`:
-    /// mapId, bgTypeId, instanceId, joinAsGroup).
+    /// Battlefield-join handler (mapId, bgTypeId, instanceId, joinAsGroup).
     pub(crate) fn on_bg_battlefield_join(
         &mut self,
         _id: SessionId,
@@ -2454,7 +2440,7 @@ impl World {
         self.bg_join_queue(actor_low, bg_type_id, instance_id, as_group);
     }
 
-    /// `HandleBattleFieldPortOpcode` (mapId u32, action u8).
+    /// Battlefield-port handler (mapId u32, action u8).
     #[allow(clippy::too_many_lines)]
     pub(crate) fn on_bg_port(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
@@ -2593,10 +2579,8 @@ impl World {
                         p.battleground
                             .set_battleground_id(invited_instance, bg_type_id);
                         p.battleground.set_bg_team(ginfo.team);
-                        // Fork clears the queue slot in
-                        // `SetBattleGroundId`'s queue fixup
-                        // (Player.cpp `SetBattleGroundId`
-                        // tail via worldport ack path);
+                        // The queue slot clears in the battleground-id
+                        // queue fixup (via the worldport ack path);
                         // the slot must die before AddPlayer
                         // so status lookups agree.
                         p.battleground.remove_queue_id(queue_type_id);
@@ -2632,7 +2616,7 @@ impl World {
         }
     }
 
-    /// `HandleBattlefieldStatusOpcode`.
+    /// Battlefield-status handler.
     pub(crate) fn on_bg_status(&mut self, _id: SessionId, actor_low: u32, _packet: &WorldPacket) {
         let slots: Vec<(u32, u32, u32)> = {
             let Some(p) = self.bg_player(actor_low) else {
@@ -2685,7 +2669,7 @@ impl World {
         }
     }
 
-    /// `HandleBattlefieldListOpcode` (mapId).
+    /// Battlefield-list handler (mapId).
     pub(crate) fn on_bg_list(&mut self, _id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let Ok(map_id) = packet.reader().read_u32_le() else {
             return;
@@ -2694,16 +2678,14 @@ impl World {
         if bg_type_id == 0 {
             return;
         }
-        // Fork sends with the player's own guid as the
-        // battlemaster when none is near? It re-derives
-        // from the last interacted guid
-        // (`GetBattleGroundLastBattleMasterGuid` — not
-        // modeled; use the player guid, matching the
-        // fork fallback when no BM is set).
+        // Sends with the player's own guid as the battlemaster
+        // when none is near: re-derives from the last
+        // interacted guid (not modeled; use the player guid,
+        // the fallback when no battlemaster is set).
         self.bg_send_list(actor_low, player_guid(actor_low), bg_type_id);
     }
 
-    /// `HandleLeaveBattlefieldOpcode` (mapId u32).
+    /// Leave-battlefield handler (mapId u32).
     pub(crate) fn on_bg_leave(&mut self, _id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let Ok(map_id) = packet.reader().read_u32_le() else {
             return;
@@ -2732,7 +2714,7 @@ impl World {
         self.leave_battleground(actor_low, true);
     }
 
-    /// `HandlePVPLogDataOpcode`.
+    /// PvP-log-data handler.
     pub(crate) fn on_bg_pvp_log(&mut self, _id: SessionId, actor_low: u32, _packet: &WorldPacket) {
         let Some(&key) = self.player_map.get(&actor_low) else {
             return;
@@ -2749,8 +2731,7 @@ impl World {
         self.bg_send(actor_low, packet);
     }
 
-    /// `HandlePlayerPositionsOpcode`
-    /// (`SMSG_BATTLEGROUND_PLAYER_POSITIONS`).
+    /// Player-positions handler (battleground player-positions packet).
     pub(crate) fn on_bg_positions(
         &mut self,
         _id: SessionId,
@@ -2769,9 +2750,9 @@ impl World {
         let mut writer = PacketWriter::new();
         if bg.bg_type_id == 2 {
             {
-                // WSG: flag carrier positions (kind step
-                // fills the carriers; until then the fork
-                // empty form writes 0/0).
+                // WSG: flag carrier positions (kind step fills
+                // the carriers; until then the empty form
+                // writes 0/0).
                 let (alliance, horde) = self.ws_flag_carriers(key);
                 match alliance {
                     Some(guid) => {
@@ -2816,14 +2797,11 @@ impl World {
         map.ws_flag_carriers_pub()
     }
 
-    /// `HandleAreaSpiritHealerQueryOpcode` /
-    /// `HandleAreaSpiritHealerQueueOpcode` — the spirit
-    /// guide script (`npc_spirit_guide`) owns the
-    /// resurrection queue; until that script ports
-    /// (step 7), replies mirror its no-queue behavior.
+    /// Spirit-healer query/queue handler: the spirit guide script owns the
+    /// resurrection queue; until that script lands, replies follow its
+    /// no-queue behavior.
     ///
-    /// UNMODELED: spirit-guide resurrect timers
-    /// (script step 7).
+    /// Unmodeled: spirit-guide resurrect timers.
     pub(crate) fn on_bg_spirit_healer_query(
         &mut self,
         _id: SessionId,

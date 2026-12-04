@@ -1,17 +1,13 @@
-//! Default gossip menu data (`ObjectMgr::LoadGossipMenu`,
-//! `LoadGossipMenuItems`, `LoadNpcGossips`): the DB rows
-//! `Player::PrepareGossipMenu` / `GetGossipTextId` consult
-//! for NPCs without a script `OnGossipHello` override.
-//! Locales (`locales_gossip_menu_option`) are not loaded;
-//! sessions run the default locale like the rest of the
-//! runtime.
+//! Default gossip menu data: the DB rows consulted for NPCs without a
+//! script gossip override. Locales (`locales_gossip_menu_option`) are not
+//! loaded; sessions run the default locale like the rest of the runtime.
 
 use std::collections::HashMap;
 
 use mangos_db::DbError;
 use mysql::prelude::Queryable;
 
-/// One `gossip_menu` row (`GossipMenus`).
+/// One `gossip_menu` row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GossipMenuText {
     pub text_id: u32,
@@ -19,7 +15,7 @@ pub struct GossipMenuText {
     pub condition_id: u32,
 }
 
-/// One `gossip_menu_option` row (`GossipMenuItems`).
+/// One `gossip_menu_option` row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GossipMenuOption {
     pub id: u32,
@@ -38,11 +34,9 @@ pub struct GossipMenuOption {
     pub condition_id: u32,
 }
 
-/// Loaded gossip tables: menu texts and options keyed by
-/// menu id (insertion order = `ORDER BY menu_id, id`, the
-/// fork multimap iteration order). The `npc_gossip` half
-/// of the fork load already lives in the script stores
-/// (`ScriptStores::npc_gossips`).
+/// Loaded gossip tables: menu texts and options keyed by menu id
+/// (insertion order = `ORDER BY menu_id, id`). The `npc_gossip` half
+/// already lives in the script stores (`ScriptStores::npc_gossips`).
 #[derive(Clone, Debug, Default)]
 pub struct GossipStores {
     menus: HashMap<u32, Vec<GossipMenuText>>,
@@ -50,20 +44,20 @@ pub struct GossipStores {
 }
 
 impl GossipStores {
-    /// `GetGossipMenusMapBounds(menuId)`.
+    /// Menu texts for a menu id.
     #[must_use]
     pub fn menu_texts(&self, menu_id: u32) -> &[GossipMenuText] {
         self.menus.get(&menu_id).map_or(&[], Vec::as_slice)
     }
 
-    /// `GetGossipMenuItemsMapBounds(menuId)`.
+    /// Menu options for a menu id.
     #[must_use]
     pub fn menu_options(&self, menu_id: u32) -> &[GossipMenuOption] {
         self.options.get(&menu_id).map_or(&[], Vec::as_slice)
     }
 
-    /// Builds a store from in-memory maps (test
-    /// fixtures; no fork validation is applied).
+    /// Builds a store from in-memory maps (test fixtures; no validation
+    /// is applied).
     #[doc(hidden)]
     #[must_use]
     pub fn from_maps_for_tests(

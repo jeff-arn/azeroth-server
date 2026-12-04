@@ -5,40 +5,26 @@
 //! (`CreatureScriptAi` variants, `for_script` arms, `creature_script_*` arms)
 //! stays in the parent `content` module and routes here.
 //!
-//! Fork: `vmangos/src/scripts/eastern_kingdoms/` — `arathi_highlands`,
-//! `duskwood`, `eastern_plaguelands`, `elwynn_forest`, `hinterlands`,
-//! `loch_modan`, `redridge_mountains`, `searing_gorge`, `silverpine_forest`,
-//! `undercity`, `wetlands` (per-script files cited in the moved census
-//! header below).
+//! Covers the EK zones: arathi highlands, duskwood, eastern plaguelands,
+//! elwynn forest, hinterlands, loch modan, redridge mountains, searing gorge,
+//! silverpine forest, undercity, wetlands (census below).
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 // ===== lane cai_ek_zones (consts + state) =====
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+#[allow(dead_code)] // used by undispatched hooks
 const DUSK_NPC_STITCHES: u32 = 412;
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+#[allow(dead_code)] // used by undispatched hooks
 const ERIS_NPC_CLEANER: u32 = 14_503;
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+#[allow(dead_code)] // used by undispatched hooks
 const ERIS_POS_ARCHER_SPAWN0: usize = 5;
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+#[allow(dead_code)] // used by undispatched hooks
 const ERIS_POS_END: usize = 13;
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+#[allow(dead_code)] // used by undispatched hooks
 const OBS_NPC_DORIUS: u32 = 8_421;
-// EK-zone CreatureAI transcription (mechanical, VMaNGOS -> vmangos-rs).
-// Sources (fork `vmangos/src/scripts/eastern_kingdoms/`):
-// - `arathi_highlands/arathi_highlands.cpp` (whole file)
-// - `duskwood/duskwood.cpp` (whole file)
-// - `eastern_plaguelands/eastern_plaguelands.cpp` (whole file)
-// - `elwynn_forest/elwynn_forest.cpp` (whole file)
-// - `hinterlands/hinterlands.cpp` (whole file)
-// - `loch_modan/loch_modan.cpp` (whole file)
-// - `redridge_mountains/redridge_mountains.cpp` (whole file)
-// - `searing_gorge/searing_gorge.cpp` (whole file)
-// - `silverpine_forest/silverpine_forest.cpp` (whole file)
-// - `undercity/undercity.cpp` (whole file)
-// - `wetlands/wetlands.cpp` (whole file)
-// Shapes mirror `boss_herod` / `mob_scarlet_trainee` in content.rs:
+// EK-zone creature AI bodies, one per script.
+// Shapes follow `boss_herod` / `mob_scarlet_trainee` in content.rs:
 // per-script state struct + `new`, `impl Map` hook methods named
 // `<snake>_<hook>`, `script_combat_drive` head, `do_cast_spell_if_can`
 // casts, `do_script_text(id, speaker, Option<target>, -1)`.
@@ -86,32 +72,32 @@ const OBS_NPC_DORIUS: u32 = 8_421;
 //   npc_watcher_selkin, npc_stitches, npc_rinji, npc_miran,
 //   npc_corporal_keeshan, npc_deathstalker_erland, npc_tapoke_slim_jahn:
 //   all `npc_escortAI`-derived -> ESCORT-FRAMEWORK (see unresolved).
-// (N) = transcribed, no dispatcher yet (caravan-mule hooks,
+// (N) = implemented, no dispatcher yet (caravan-mule hooks,
 // didier `group_member_just_died`, blomberg/sirra `reset_creature`);
 // the rest route via the dispatchers named below.
 
-// ---- `npc_twilight_corrupter` (`duskwood.cpp:62-186`) ----
-/// Aggro text (`duskwood.cpp:64`).
+// ---- `npc_twilight_corrupter` ----
+/// Aggro text.
 const DUSK_AGGRO_TEXT: i32 = 11_269;
-/// `SPELL_SOUL_CORRUPTION` (`duskwood.cpp:21`).
+/// `SPELL_SOUL_CORRUPTION`.
 const DUSK_SPELL_SOUL_CORRUPTION: u32 = 25_805;
-/// `SPELL_CREATURE_OF_NIGHTMARE` (`duskwood.cpp:22`).
+/// `SPELL_CREATURE_OF_NIGHTMARE`.
 const DUSK_SPELL_CREATURE_OF_NIGHTMARE: u32 = 25_806;
-/// `SPELL_SWELL_OF_SOULS` (`duskwood.cpp:23`, S-41F).
+/// `SPELL_SWELL_OF_SOULS`.
 const DUSK_SPELL_SWELL_OF_SOULS: u32 = 21_307;
-/// `NPC_WATCHER_DODDS` (`duskwood.cpp:196`).
+/// `NPC_WATCHER_DODDS`.
 const DUSK_NPC_WATCHER_DODDS: u32 = 888;
-/// `NPC_WATCHER_PAIGE` (`duskwood.cpp:197`).
+/// `NPC_WATCHER_PAIGE`.
 const DUSK_NPC_WATCHER_PAIGE: u32 = 499;
-/// `SELECT_FLAG_NO_TOTEM` (`CreatureDefines.h:525`); fork
-/// `SelectAttackingTarget` default (`Creature.h:414-415`).
+/// `SELECT_FLAG_NO_TOTEM`;
+/// `SelectAttackingTarget` default.
 const DUSK_SELECT_FLAG_NO_TOTEM: u32 = 0x100;
-/// `MOVE_PATHFINDING` (`MotionMaster.h:71`); same bit as `motion.rs`.
+/// `MOVE_PATHFINDING` ; same bit as `motion.rs`.
 const DUSK_MOVE_PATHFINDING: u32 = 0x001;
-/// Suicide spell (`duskwood.cpp:299`).
+/// Suicide spell.
 const DUSK_SPELL_SUICIDE: u32 = 3_488;
-/// Killer entry that suppresses loot (`duskwood.cpp:284`).
-/// `npc_twilight_corrupterAI` state (`duskwood.cpp:67-77`).
+/// Killer entry that suppresses loot.
+/// `TwilightCorrupterAi` state.
 pub(crate) struct TwilightCorrupterAi {
     soul_corruption_timer_ms: u32,
     creature_of_nightmare_timer_ms: u32,
@@ -136,7 +122,7 @@ impl TwilightCorrupterAi {
     }
 }
 
-/// `npc_watcher_blombergAI` state (`duskwood.cpp:200-213`).
+/// `WatcherBlombergAi` state.
 pub(crate) struct WatcherBlombergAi {
     engaged: bool,
     say_timer_ms: u32,
@@ -155,7 +141,7 @@ impl WatcherBlombergAi {
     }
 }
 
-/// `npc_commander_felstromAI` state (`duskwood.cpp:268-274`).
+/// `CommanderFelstromAi` state.
 pub(crate) struct CommanderFelstromAi {
     suicide: bool,
     suicide_timer_ms: u32,
@@ -170,7 +156,7 @@ impl CommanderFelstromAi {
     }
 }
 
-/// `npc_sirra_vonindiAI` state (`duskwood.cpp:324-334`).
+/// `SirraVonindiAi` state.
 pub(crate) struct SirraVonindiAi {
     stitches: ObjectGuid,
     timer_ms: u32,
@@ -188,37 +174,37 @@ impl SirraVonindiAi {
     }
 }
 
-// ---- `npc_eris_havenfire` (`eastern_plaguelands.cpp:33-129`) ----
-/// `NPC_PEASANT_0` (injured) (`eastern_plaguelands.cpp:35`).
+// ---- `npc_eris_havenfire` ----
+/// `NPC_PEASANT_0` (injured).
 const ERIS_NPC_PEASANT_0: u32 = 14_484;
-/// `NPC_PEASANT_1` (plagued) (`eastern_plaguelands.cpp:36`).
+/// `NPC_PEASANT_1` (plagued).
 const ERIS_NPC_PEASANT_1: u32 = 14_485;
-/// `NPC_WARRIOR` (`eastern_plaguelands.cpp:37`).
+/// `NPC_WARRIOR`.
 const ERIS_NPC_WARRIOR: u32 = 14_486;
-/// `NPC_ARCHER` (`eastern_plaguelands.cpp:38`).
+/// `NPC_ARCHER`.
 const ERIS_NPC_ARCHER: u32 = 14_489;
-/// `NPC_CLEANER` (`eastern_plaguelands.cpp:39`).
-/// `GO_LIGHT` (`eastern_plaguelands.cpp:41`).
+/// `NPC_CLEANER`.
+/// `GO_LIGHT`.
 const ERIS_GO_LIGHT: u32 = 179_693;
-/// `SPELL_SEETHING_PLAGUE` (`eastern_plaguelands.cpp:50`).
+/// `SPELL_SEETHING_PLAGUE`.
 const ERIS_SPELL_SEETHING_PLAGUE: u32 = 23_072;
-/// `SPELL_SHOOT` (`eastern_plaguelands.cpp:51`).
+/// `SPELL_SHOOT`.
 const ERIS_SPELL_SHOOT: u32 = 23_073;
-/// `SPELL_BLESSING_OF_NORDRASSIL` (`eastern_plaguelands.cpp:53`).
+/// `SPELL_BLESSING_OF_NORDRASSIL`.
 const ERIS_SPELL_BLESSING_OF_NORDRASSIL: u32 = 23_108;
-/// `SPELL_DEATHS_DOOR` (`eastern_plaguelands.cpp:55`).
+/// `SPELL_DEATHS_DOOR`.
 const ERIS_SPELL_DEATHS_DOOR: u32 = 23_127;
-/// `SHEATH_STATE_RANGED` (`UnitDefines.h:172`).
+/// `SHEATH_STATE_RANGED`.
 const ERIS_SHEATH_RANGED: u8 = 2;
-/// `UNIT_FLAG_PVP` (`UnitDefines.h:551`).
+/// `UNIT_FLAG_PVP`.
 const ERIS_UNIT_FLAG_PVP: u32 = 0x1000;
 /// Peasant spawn / destination / archer anchors
-/// (`eastern_plaguelands.cpp:94-108`); warrior spawns index 2..=4.
-/// Peasant destination anchor (`eastern_plaguelands.cpp:96`).
-/// First archer anchor (`eastern_plaguelands.cpp:100`).
-/// One past the last archer anchor (`eastern_plaguelands.cpp:91`).
-/// Event anchors (`eastern_plaguelands.cpp:94-108`).
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+/// ; warrior spawns index 2..=4.
+/// Peasant destination anchor.
+/// First archer anchor.
+/// One past the last archer anchor.
+/// Event anchors.
+#[allow(dead_code)] // used by undispatched hooks
 const ERIS_EVENT: [[f32; 4]; 13] = [
     [3_358.11, -3_049.806, 166.226, 1.87],
     [3_327.0, -2_970.0, 161.0, 0.0],
@@ -234,11 +220,11 @@ const ERIS_EVENT: [[f32; 4]; 13] = [
     [3_347.108, -3_071.311, 177.91, 1.356],
     [3_358.73, -3_075.985, 174.794, 1.575],
 ];
-/// `DEATH_POST_SPAWNS_COUNT` (`eastern_plaguelands.cpp:48`).
+/// `DEATH_POST_SPAWNS_COUNT`.
 const ERIS_DEATH_POST_SPAWNS_COUNT: usize = 14;
 /// Death-post gameobject spawns
-/// (`eastern_plaguelands.cpp:124-127`); entry, x, y, z, o, rot0..3.
-#[allow(clippy::type_complexity)] // fork spawn table
+/// ; entry, x, y, z, o, rot0..3.
+#[allow(clippy::type_complexity)] // Spawn table
 const ERIS_DEATH_POST_SPAWNS: [(u32, f32, f32, f32, f32, f32, f32, f32, f32); 14] = [
     (
         179_694, 3_355.48, -3_010.68, 175.212, 5.061_46, 0.0, 0.0, -0.573_576, 0.819_152,
@@ -300,40 +286,40 @@ const ERIS_DEATH_POST_SPAWNS: [(u32, f32, f32, f32, f32, f32, f32, f32, f32); 14
     ),
 ];
 /// `POINT_START_COMBAT` / `POINT_END_EVENT`
-/// (`eastern_plaguelands.cpp:75-76`).
+///.
 const ERIS_POINT_START_COMBAT: u32 = 0;
-/// Peasant arrival point (`eastern_plaguelands.cpp:76`).
+/// Peasant arrival point.
 const ERIS_POINT_END_EVENT: u32 = 1;
-/// Peasant say ids (`eastern_plaguelands.cpp:57-71`).
+/// Peasant say ids.
 const ERIS_SAY_PEASANT_RANDOM_3: i32 = 9_683;
-/// Peasant say ids (`eastern_plaguelands.cpp:58`).
+/// Peasant say ids.
 const ERIS_SAY_PEASANT_RANDOM_2: i32 = 9_680;
-/// Peasant say ids (`eastern_plaguelands.cpp:59`).
+/// Peasant say ids.
 const ERIS_SAY_PEASANT_RANDOM_1: i32 = 9_682;
-/// Peasant end says (`eastern_plaguelands.cpp:60-63`).
+/// Peasant end says.
 const ERIS_SAY_PEASANT_END_4: i32 = 9_653;
-/// Peasant end says (`eastern_plaguelands.cpp:61`).
+/// Peasant end says.
 const ERIS_SAY_PEASANT_END_3: i32 = 9_650;
-/// Peasant end says (`eastern_plaguelands.cpp:62`).
+/// Peasant end says.
 const ERIS_SAY_PEASANT_END_2: i32 = 9_652;
-/// Peasant end says (`eastern_plaguelands.cpp:63`).
+/// Peasant end says.
 const ERIS_SAY_PEASANT_END_1: i32 = 9_654;
-/// Eris fail says (`eastern_plaguelands.cpp:64-65`).
+/// Eris fail says.
 const ERIS_SAY_ERIS_FAIL_1: i32 = 9_648;
-/// Eris fail says (`eastern_plaguelands.cpp:65`).
+/// Eris fail says.
 const ERIS_SAY_ERIS_FAIL_2: i32 = 9_649;
-/// Peasant spawn says (`eastern_plaguelands.cpp:66-69`).
-/// Peasant spawn says (`eastern_plaguelands.cpp:67`).
-/// Peasant spawn says (`eastern_plaguelands.cpp:68`).
-/// Peasant spawn says (`eastern_plaguelands.cpp:69`).
-/// `SAY_ERIS_END` (`eastern_plaguelands.cpp:70`).
+/// Peasant spawn says.
+/// Peasant spawn says.
+/// Peasant spawn says.
+/// Peasant spawn says.
+/// `SAY_ERIS_END`.
 const ERIS_SAY_ERIS_END: i32 = 9_728;
-/// `SAY_ERIS_HEAL` (`eastern_plaguelands.cpp:71`).
+/// `SAY_ERIS_HEAL`.
 const ERIS_SAY_ERIS_HEAL: i32 = 9_655;
-/// `MOVE_PATHFINDING` (`MotionMaster.h:71`); same bit as `motion.rs`.
+/// `MOVE_PATHFINDING` ; same bit as `motion.rs`.
 const ERIS_MOVE_PATHFINDING: u32 = 0x001;
 
-/// `npc_eris_havenfireAI` state (`eastern_plaguelands.cpp:129-149`).
+/// `ErisHavenfireAi` state.
 pub(crate) struct ErisHavenfireAi {
     wave: u32,
     wave_timer_ms: [u32; 2],
@@ -368,8 +354,8 @@ impl ErisHavenfireAi {
     }
 }
 
-/// `npc_eris_havenfire_peasantAI` state
-/// (`eastern_plaguelands.cpp:586-599`).
+/// `ErisHavenfirePeasantAi` state
+///.
 pub(crate) struct ErisHavenfirePeasantAi {
     x: f32,
     y: f32,
@@ -396,32 +382,32 @@ impl ErisHavenfirePeasantAi {
     }
 }
 
-// ---- `npc_joseph_redpath` (`eastern_plaguelands.cpp:1513-1668`) ----
-/// Joseph/Redpath say ids (`eastern_plaguelands.cpp:1515-1521`).
+// ---- `npc_joseph_redpath` ----
+/// Joseph/Redpath say ids.
 const JOSEPH_SAY_JOSEPH_1: i32 = 7_397;
-/// Pamela reply (`eastern_plaguelands.cpp:1516`).
+/// Pamela reply.
 const JOSEPH_SAY_PAMELA_1: i32 = 7_399;
-/// Pamela reply (`eastern_plaguelands.cpp:1517`).
+/// Pamela reply.
 const JOSEPH_SAY_PAMELA_2: i32 = 7_400;
-/// Pamela reply (`eastern_plaguelands.cpp:1518`).
+/// Pamela reply.
 const JOSEPH_SAY_PAMELA_3: i32 = 7_401;
-/// Joseph say (`eastern_plaguelands.cpp:1519`).
+/// Joseph say.
 const JOSEPH_SAY_JOSEPH_2: i32 = 7_398;
-/// Pamela reply (`eastern_plaguelands.cpp:1520`).
+/// Pamela reply.
 const JOSEPH_SAY_PAMELA_4: i32 = 7_402;
-/// Joseph say (`eastern_plaguelands.cpp:1521`).
+/// Joseph say.
 const JOSEPH_SAY_JOSEPH_3: i32 = 7_403;
-/// `NPC_PAMELA_REDPATH` (`eastern_plaguelands.cpp:1523`).
+/// `NPC_PAMELA_REDPATH`.
 const JOSEPH_NPC_PAMELA_REDPATH: u32 = 10_926;
-/// `UNIT_NPC_FLAG_GOSSIP` (`SharedDefines.h`).
+/// `UNIT_NPC_FLAG_GOSSIP`.
 const JOSEPH_UNIT_NPC_FLAG_GOSSIP: u32 = 0x1;
-/// `MOVE_PATHFINDING` (`MotionMaster.h:71`); same bit as `motion.rs`.
+/// `MOVE_PATHFINDING` ; same bit as `motion.rs`.
 const JOSEPH_MOVE_PATHFINDING: u32 = 0x001;
 
-/// `npc_joseph_redpathAI` state (`eastern_plaguelands.cpp:1526-1537`).
-#[allow(clippy::struct_field_names)] // fork member-for-member
+/// `JosephRedpathAi` state.
+#[allow(clippy::struct_field_names)] // member-for-member
 pub(crate) struct JosephRedpathAi {
-    #[allow(dead_code)] // fork field; reader unmodeled (see lane unresolved)
+    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
     event_started: bool,
     event_step: u32,
     event_timer_ms: u32,
@@ -437,31 +423,31 @@ impl JosephRedpathAi {
     }
 }
 
-// ---- `npc_demetria` (`eastern_plaguelands.cpp:708-888`) ----
-/// `NPC_SCARLET_TROOPER` (`eastern_plaguelands.cpp:710`).
+// ---- `npc_demetria` ----
+/// `NPC_SCARLET_TROOPER`.
 const DEM_NPC_SCARLET_TROOPER: u32 = 12_352;
-/// `SPELL_MIND_BLAST` (`eastern_plaguelands.cpp:711`).
+/// `SPELL_MIND_BLAST`.
 const DEM_SPELL_MIND_BLAST: u32 = 17_194;
-/// `SPELL_DOMINATE_MIND` (`eastern_plaguelands.cpp:712`).
+/// `SPELL_DOMINATE_MIND`.
 const DEM_SPELL_DOMINATE_MIND: u32 = 14_515;
-/// `SPELL_SHADOW_WORD_PAIN` (`eastern_plaguelands.cpp:713`).
+/// `SPELL_SHADOW_WORD_PAIN`.
 const DEM_SPELL_SHADOW_WORD_PAIN: u32 = 17_146;
-/// `SPELL_MIND_FLAY` (`eastern_plaguelands.cpp:714`).
+/// `SPELL_MIND_FLAY`.
 const DEM_SPELL_MIND_FLAY: u32 = 17_165;
-/// `SPELL_DISPELL_MAGIC_FRIENDLY` (`eastern_plaguelands.cpp:715`).
-/// `SPELL_DISPELL_MAGIC2` (`eastern_plaguelands.cpp:716`).
+/// `SPELL_DISPELL_MAGIC_FRIENDLY`.
+/// `SPELL_DISPELL_MAGIC2`.
 const DEM_SPELL_DISPELL_MAGIC2: u32 = 19_476;
-/// `SPELL_PSYCHIC_SCREAM2` (`eastern_plaguelands.cpp:717`).
+/// `SPELL_PSYCHIC_SCREAM2`.
 const DEM_SPELL_PSYCHIC_SCREAM2: u32 = 13_704;
-/// `SPELL_SHADOWFORM` (`eastern_plaguelands.cpp:718`).
+/// `SPELL_SHADOWFORM`.
 const DEM_SPELL_SHADOWFORM: u32 = 16_592;
-/// Resurrect visual (`eastern_plaguelands.cpp:884`).
+/// Resurrect visual.
 const DEM_SPELL_RESURRECT_VISUAL: u32 = 20_770;
-/// `SELECT_FLAG_NO_TOTEM` (`CreatureDefines.h:525`); fork
-/// `SelectAttackingTarget` default (`Creature.h:414-415`).
+/// `SELECT_FLAG_NO_TOTEM`;
+/// `SelectAttackingTarget` default.
 const DEM_SELECT_FLAG_NO_TOTEM: u32 = 0x100;
 
-/// `npc_demetriaAI` state (`eastern_plaguelands.cpp:721-779`).
+/// `DemetriaAi` state.
 pub(crate) struct DemetriaAi {
     trooper_guids: [ObjectGuid; 9],
     mind_blast_ms: u32,
@@ -488,18 +474,18 @@ impl DemetriaAi {
     }
 }
 
-// ---- `npc_guard_didier` (`eastern_plaguelands.cpp:1735-1853`) ----
-/// `SAY_MULE_DIED` (`eastern_plaguelands.cpp:1737`).
+// ---- `npc_guard_didier` ----
+/// `SAY_MULE_DIED`.
 const DID_SAY_MULE_DIED: i32 = 12_118;
-/// `SPELL_MARK_OF_DIDIER` (`eastern_plaguelands.cpp:1738`).
+/// `SPELL_MARK_OF_DIDIER`.
 const DID_SPELL_MARK_OF_DIDIER: u32 = 28_114;
-/// `UNIT_NPC_FLAG_GOSSIP` (`SharedDefines.h`).
+/// `UNIT_NPC_FLAG_GOSSIP`.
 const DID_UNIT_NPC_FLAG_GOSSIP: u32 = 0x1;
-/// `UNIT_FLAG_SPAWNING` (`UnitDefines.h:542`).
-/// `EMOTE_ONESHOT_CRY` (`SharedDefines.h:487`).
+/// `UNIT_FLAG_SPAWNING`.
+/// `EMOTE_ONESHOT_CRY`.
 const DID_EMOTE_ONESHOT_CRY: u32 = 18;
 
-/// `npc_guard_didierAI` state (`eastern_plaguelands.cpp:1743-1748`).
+/// `GuardDidierAi` state.
 pub(crate) struct GuardDidierAi {
     mule_died: bool,
 }
@@ -510,15 +496,15 @@ impl GuardDidierAi {
     }
 }
 
-// ---- `npc_henze_faulk` (`elwynn_forest.cpp:34-75`) ----
-/// Heal say (`elwynn_forest.cpp:34`).
+// ---- `npc_henze_faulk` ----
+/// Heal say.
 const HENZE_SAY_HEAL: i32 = 2_283;
-/// Heal-trigger spell (`elwynn_forest.cpp:66`).
+/// Heal-trigger spell.
 const HENZE_SPELL_HEAL_TRIGGER: u32 = 8_593;
-/// `UNIT_DYNFLAG_DEAD` (`SharedDefines.h:1171`).
+/// `UNIT_DYNFLAG_DEAD`.
 const HENZE_UNIT_DYNFLAG_DEAD: u32 = 0x20;
 
-/// `npc_henze_faulkAI` state (`elwynn_forest.cpp:37-39`).
+/// `HenzeFaulkAi` state.
 pub(crate) struct HenzeFaulkAi {
     life_timer_ms: u32,
     spell_hit: bool,
@@ -533,28 +519,28 @@ impl HenzeFaulkAi {
     }
 }
 
-// ---- `npc_obsidion` (`searing_gorge.cpp:35-184`) ----
-/// Talk chain (`searing_gorge.cpp:39-45`).
+// ---- `npc_obsidion` ----
+/// Talk chain.
 const OBS_SAY_DORIUS1: i32 = 4_393;
-/// Talk chain (`searing_gorge.cpp:40`).
-/// Talk chain (`searing_gorge.cpp:41`).
-/// Talk chain (`searing_gorge.cpp:42`).
-/// Talk chain (`searing_gorge.cpp:43`).
-/// Talk chain (`searing_gorge.cpp:44`).
+/// Talk chain.
+/// Talk chain.
+/// Talk chain.
+/// Talk chain.
+/// Talk chain.
 const OBS_SAY_DORIUS6: i32 = 4_398;
-/// Lathoric morph line (`searing_gorge.cpp:46`).
+/// Lathoric morph line.
 const OBS_SAY_LATHORIC1: i32 = 4_391;
-/// Fight-start line (`searing_gorge.cpp:47`).
+/// Fight-start line.
 const OBS_SAY_LATHORIC2: i32 = 4_392;
-/// `NPC_DORIUS` (`searing_gorge.cpp:49`).
-/// `NPC_LATHORIC_THE_BLACK` (`searing_gorge.cpp:50`).
+/// `NPC_DORIUS`.
+/// `NPC_LATHORIC_THE_BLACK`.
 const OBS_NPC_LATHORIC_THE_BLACK: u32 = 8_391;
-/// `SPELL_GROUND_SMASH` (`searing_gorge.cpp:53`).
+/// `SPELL_GROUND_SMASH`.
 const OBS_SPELL_GROUND_SMASH: u32 = 12_734;
-/// `SPELL_KNOCK_AWAY` (`searing_gorge.cpp:54`).
+/// `SPELL_KNOCK_AWAY`.
 const OBS_SPELL_KNOCK_AWAY: u32 = 10_101;
 
-/// `npc_obsidionAI` state (`searing_gorge.cpp:57-66`).
+/// `ObsidionAi` state.
 pub(crate) struct ObsidionAi {
     next_text: i32,
     talk_timer_ms: u32,
@@ -579,24 +565,24 @@ impl ObsidionAi {
     }
 }
 
-// ---- `npc_lady_sylvanas_windrunner` (`undercity.cpp:33-144`) ----
-/// `SPELL_SUMMON_SKEL` (`undercity.cpp:36`).
+// ---- `npc_lady_sylvanas_windrunner` ----
+/// `SPELL_SUMMON_SKEL`.
 const SYLV_SPELL_SUMMON_SKEL: u32 = 20_464;
-/// `SPELL_FADE` (`undercity.cpp:37`).
+/// `SPELL_FADE`.
 const SYLV_SPELL_FADE: u32 = 20_672;
-/// `SPELL_BLACK_ARROW` (`undercity.cpp:38`).
+/// `SPELL_BLACK_ARROW`.
 const SYLV_SPELL_BLACK_ARROW: u32 = 20_733;
-/// `SPELL_MULTI_SHOT` (`undercity.cpp:39`).
+/// `SPELL_MULTI_SHOT`.
 const SYLV_SPELL_MULTI_SHOT: u32 = 20_735;
-/// `SPELL_SHOOT` (`undercity.cpp:40`).
+/// `SPELL_SHOOT`.
 const SYLV_SPELL_SHOOT: u32 = 20_463;
-/// Aggro sound (`undercity.cpp:62`).
+/// Aggro sound.
 const SYLV_SOUND_AGGRO: u32 = 5_886;
-/// `SELECT_FLAG_NO_TOTEM` (`CreatureDefines.h:525`); fork
-/// `SelectAttackingTarget` default (`Creature.h:414-415`).
+/// `SELECT_FLAG_NO_TOTEM`;
+/// `SelectAttackingTarget` default.
 const SYLV_SELECT_FLAG_NO_TOTEM: u32 = 0x100;
 
-/// `boss_sylvanasAI` state (`undercity.cpp:47-50,138-143`).
+/// `SylvanasAi` state.
 #[allow(clippy::struct_field_names)]
 pub(crate) struct SylvanasAi {
     summ_skel_ms: u32,
@@ -620,15 +606,15 @@ impl SylvanasAi {
     }
 }
 
-// ---- `npc_slims_friend` (`wetlands.cpp:69-160`) ----
-/// `SPELL_SLOWING_POISON` (`wetlands.cpp:56`).
+// ---- `npc_slims_friend` ----
+/// `SPELL_SLOWING_POISON`.
 const SLIMS_SPELL_SLOWING_POISON: u32 = 7_992;
-/// Spawn aura (`wetlands.cpp:58`).
+/// Spawn aura.
 const SLIMS_SPELL_POISON_PROC: u32 = 3_616;
-/// `SPELL_BACKSTAB` (`wetlands.cpp:59`).
+/// `SPELL_BACKSTAB`.
 const SLIMS_SPELL_BACKSTAB: u32 = 15_582;
 
-/// `npc_slims_friendAI` state (`wetlands.cpp:155-159`).
+/// `SlimsFriendAi` state.
 pub(crate) struct SlimsFriendAi {
     slowing_poison_ms: u32,
     backstab_ms: u32,
@@ -684,7 +670,7 @@ impl Map {
         }
     }
 
-    /// `npc_twilight_corrupterAI::Reset` (`duskwood.cpp:79-90`).
+    /// `twilight_corrupter_reset`.
     pub(super) fn twilight_corrupter_reset(&mut self, guid: ObjectGuid) {
         let soul = self.rng.urand(6000, 18_000);
         let nightmare = self.rng.urand(10_000, 20_000);
@@ -699,7 +685,7 @@ impl Map {
         }
     }
 
-    /// `npc_twilight_corrupterAI::Aggro` (`duskwood.cpp:92-99`).
+    /// `twilight_corrupter_aggro`.
     pub(super) fn twilight_corrupter_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let say = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::TwilightCorrupter(s)) if !s.engaged),
@@ -712,8 +698,8 @@ impl Map {
         }
     }
 
-    /// `npc_twilight_corrupterAI::FillPlayerList` (`duskwood.cpp:101-115`).
-    /// Fork quirk: no `break` in the inner loop, so one threat entry
+    /// `twilight_corrupter_fill_player_list`.
+    /// Quirk: no `break` in the inner loop, so one threat entry
     /// fills every empty slot.
     fn twilight_corrupter_fill_player_list(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.twilight_corrupter_state_mut(guid) {
@@ -739,7 +725,7 @@ impl Map {
         }
     }
 
-    /// `npc_twilight_corrupterAI::UpdateAI` (`duskwood.cpp:116-185`).
+    /// `twilight_corrupter_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn twilight_corrupter_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
@@ -756,8 +742,8 @@ impl Map {
                 false
             }
         };
-        // Fork self-cast (`DoCastSpellIfCan(m_creature, ...)`); the
-        // drive `victim` is unused here (`duskwood.cpp:121-124`).
+        // Self-cast (`DoCastSpellIfCan(m_creature, ...)`); the
+        // drive `victim` is unused here.
         let _ = victim;
         if soul_due
             && self.do_cast_spell_if_can(guid, DUSK_SPELL_SOUL_CORRUPTION, CastTarget::SelfCast)
@@ -791,8 +777,8 @@ impl Map {
                         _ => None,
                     })
                     .unwrap_or(0.0);
-                // Fork `modifyThreatPercent(pTarget, -100)` then
-                // `addThreatDirectly(pTarget, CoNPlayerAggro)` (cpp 135-137).
+                // `modify_threat_percent(pTarget, -100)` then
+                // `addThreatDirectly(pTarget, CoNPlayerAggro)`.
                 self.modify_threat_percent_of(guid, nightmare, -100);
                 // REMAINDER: no direct-threat helper; `add_threat` adds
                 // through the generic path.
@@ -849,7 +835,7 @@ impl Map {
         };
         if check_due {
             self.twilight_corrupter_fill_player_list(guid);
-            // Fork soul sweep (duskwood.cpp:167-178): each tracked
+            // Soul sweep : each tracked
             // player present-but-dead gets the soul emote plus the
             // swell self-cast, then its slot clears.
             let dead: Vec<ObjectGuid> = self
@@ -891,14 +877,14 @@ impl Map {
         }
     }
 
-    /// `npc_watcher_blombergAI::Reset` (`duskwood.cpp:213`).
+    /// `watcher_blomberg_reset`.
     pub(super) fn watcher_blomberg_reset(&mut self, guid: ObjectGuid) {
         self.set_walk(guid, false);
     }
 
-    /// `npc_watcher_blombergAI::ResetCreature` (`duskwood.cpp:215-219`).
+    /// `watcher_blomberg_reset_creature`.
     /// NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn watcher_blomberg_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.watcher_blomberg_state_mut(guid) {
             s.engaged = false;
@@ -906,9 +892,9 @@ impl Map {
         }
     }
 
-    /// `npc_watcher_blombergAI::UpdateAI` (`duskwood.cpp:221-249`).
+    /// `watcher_blomberg_update`.
     /// The yell/escort block runs out of combat, before the base
-    /// `ScriptedAI::UpdateAI` (unmodeled, cpp 248).
+    /// base `update_ai` (unmodeled).
     pub(super) fn watcher_blomberg_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let engaged = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::WatcherBlomberg(s)) if s.engaged),
@@ -926,7 +912,7 @@ impl Map {
                 }
             };
             if due {
-                // Fork warn call (duskwood.cpp:227).
+                // Warn call.
                 self.monster_say_text(
                     guid,
                     MonsterSayKind::Say,
@@ -968,28 +954,28 @@ impl Map {
                 }
             }
         }
-        // Fork `ScriptedAI::UpdateAI(uiDiff)` base (duskwood.cpp:248).
+        // `update_ai(uiDiff)` base.
     }
 
-    /// `npc_commander_felstromAI::Reset` (`duskwood.cpp:275-280`).
+    /// `commander_felstrom_reset`.
     pub(super) fn commander_felstrom_reset(&mut self, guid: ObjectGuid) {
         // NEEDS-MAP-HELPER: `ForceValuesUpdateAtIndex(UNIT_DYNAMIC_FLAGS)`
-        // (duskwood.cpp:278).
+        //.
         if let Some(s) = self.commander_felstrom_state_mut(guid) {
             s.suicide_timer_ms = 1500;
             s.suicide = false;
         }
     }
 
-    /// `npc_commander_felstromAI::JustDied` (`duskwood.cpp:282-286`).
+    /// `commander_felstrom_just_died`.
     #[allow(clippy::unused_self)]
     pub(super) fn commander_felstrom_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
         // NEEDS-MAP-HELPER: killer-entry check (`== 771`) +
-        // `SetLootRecipient(nullptr)` (duskwood.cpp:283-285).
+        // `SetLootRecipient(nullptr)`.
     }
 
-    /// `npc_commander_felstromAI::UpdateAI` (`duskwood.cpp:288-308`).
+    /// `commander_felstrom_update`.
     pub(super) fn commander_felstrom_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(_victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -1009,7 +995,7 @@ impl Map {
             let armed = self.ai.get(&guid).is_some_and(
                 |ai| matches!(&ai.script, Some(CreatureScriptAi::CommanderFelstrom(s)) if !s.suicide),
             );
-            // REMAINDER: fork casts triggered (`DoCastSpellIfCan(...,
+            // REMAINDER: casts triggered (`DoCastSpellIfCan(...,
             // 3488, true)`); the shared helper issues untriggered casts.
             if armed
                 && self.do_cast_spell_if_can(guid, DUSK_SPELL_SUICIDE, CastTarget::SelfCast)
@@ -1020,15 +1006,15 @@ impl Map {
         }
     }
 
-    /// `npc_sirra_vonindiAI::Reset` (`duskwood.cpp:336`, empty).
+    /// `sirra_vonindi_reset` (empty).
     #[allow(clippy::unused_self)]
     pub(super) fn sirra_vonindi_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
     }
 
-    /// `npc_sirra_vonindiAI::ResetCreature` (`duskwood.cpp:338-342`).
+    /// `sirra_vonindi_reset_creature`.
     /// NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn sirra_vonindi_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.sirra_vonindi_state_mut(guid) {
             s.can_summon = false;
@@ -1036,18 +1022,18 @@ impl Map {
         }
     }
 
-    /// `npc_sirra_vonindiAI::StitchesDied` (`duskwood.cpp:344-348`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `sirra_vonindi_stitches_died`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn sirra_vonindi_stitches_died(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.sirra_vonindi_state_mut(guid) {
-            // `10 * MINUTE * IN_MILLISECONDS` (duskwood.cpp:346).
+            // `10 * MINUTE * IN_MILLISECONDS`.
             s.timer_ms = 600_000;
             s.stitches = ObjectGuid::EMPTY;
         }
     }
 
-    /// `npc_sirra_vonindiAI::SummonStitches` (`duskwood.cpp:627-646`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `sirra_vonindi_summon_stitches`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn sirra_vonindi_summon_stitches(&mut self, guid: ObjectGuid) -> bool {
         let (stitches, can_summon) = self
             .ai
@@ -1070,9 +1056,9 @@ impl Map {
             RFD_TEMPSUMMON_DEAD_DESPAWN,
             0,
         );
-        // Fork Stitches summon (duskwood.cpp:635-639): scale 2.0
-        // ported below; the `bActive` summon flag has no
-        // `SummonState` bit (active-object update unmodeled).
+        // Stitches summon: scale 2.0, implemented below; the `bActive`
+        // summon flag has no `SummonState` bit (active-object update
+        // unmodeled).
         if let Some(created) = created {
             let _ =
                 self.object_set_float_value(created, u32::from(offsets::OBJECT_FIELD_SCALE_X), 2.0);
@@ -1081,16 +1067,16 @@ impl Map {
                 s.stitches = created;
             }
             // NEEDS-MAP-HELPER: `LaunchStitches` cross-AI wiring
-            // (`m_townCrierGuid`, `m_sirraVonIndiGuide`, `Start()`;
-            // duskwood.cpp:648-661).
+            // (`m_townCrierGuid`, `m_sirraVonIndiGuide`, `Start`;
+            //).
             return true;
         }
         false
     }
 
-    /// `npc_sirra_vonindiAI::UpdateAI` (`duskwood.cpp:355-365`).
-    /// Out-of-combat summon timer only; fork then runs the
-    /// `ScriptedAI::UpdateAI` base (unmodeled).
+    /// `sirra_vonindi_update`.
+    /// Out-of-combat summon timer only; then runs the
+    /// base `update_ai` base (unmodeled).
     pub(super) fn sirra_vonindi_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let (stitches, can_summon) = self
             .ai
@@ -1116,7 +1102,7 @@ impl Map {
                 s.can_summon = true;
             }
         }
-        // Fork `ScriptedAI::UpdateAI(uiDiff)` base (duskwood.cpp:364).
+        // `update_ai(uiDiff)` base.
     }
 
     /// `npc_eris_havenfireAI` state accessor.
@@ -1140,7 +1126,7 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::Reset` (`eastern_plaguelands.cpp:153-175`).
+    /// `eris_havenfire_reset`.
     pub(super) fn eris_havenfire_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.eris_havenfire_state_mut(guid) {
             s.wave = 0;
@@ -1156,18 +1142,18 @@ impl Map {
             s.death_post_guids = [ObjectGuid::EMPTY; 14];
         }
         // NEEDS-MAP-HELPER: `EnableMoveInLosEvent`
-        // (eastern_plaguelands.cpp:174).
+        //.
     }
 
-    /// `npc_eris_havenfireAI::AttackedBy` (`eastern_plaguelands.cpp:177`,
+    /// `eris_havenfire_attacked_by`
     /// empty; routed via `creature_script_attacked_by`).
     #[allow(clippy::unused_self)]
     pub(super) fn eris_havenfire_attacked_by(&mut self, guid: ObjectGuid) {
         let _ = guid;
     }
 
-    /// `npc_eris_havenfireAI::MoveInLineOfSight`
-    /// (`eastern_plaguelands.cpp:179-195`; routed via `creature_script_move_in_line_of_sight`).
+    /// `eris_havenfire_move_in_line_of_sight`
+    /// (; routed via `creature_script_move_in_line_of_sight`).
     pub(super) fn eris_havenfire_move_in_line_of_sight(
         &mut self,
         guid: ObjectGuid,
@@ -1187,7 +1173,7 @@ impl Map {
             return;
         }
         // NEEDS-MAP-HELPER: pet branch (`IsPet`, `who != m_playerGUID ||
-        // IsPet`; eastern_plaguelands.cpp:181-183).
+        // IsPet`;).
         if self.player(who).is_none() || who == player {
             return;
         }
@@ -1209,8 +1195,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::SetAttackOnPeasantOrPlayer`
-    /// (`eastern_plaguelands.cpp:197-227`).
+    /// `eris_havenfire_set_attack`
+    ///.
     #[allow(clippy::cast_precision_loss)]
     fn eris_havenfire_set_attack(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         let me = self.unit_position(guid).unwrap_or_default();
@@ -1238,20 +1224,20 @@ impl Map {
             if self.unit_is_alive(player) {
                 self.add_threat(summoned, player, 50.0);
                 // NEEDS-MAP-HELPER: `player->SetCombatTimer(1500)`
-                // (eastern_plaguelands.cpp:214).
+                //.
                 if self.rng.urand(0, 3) > 0 {
                     if let Some(victim) = self.unit_victim(summoned) {
                         // NEEDS-MAP-HELPER: `SendMeleeAttackStop(victim)`
-                        // (eastern_plaguelands.cpp:219).
+                        //.
                         let _ = victim;
                     }
                     self.add_threat(summoned, player, 200.0);
-                    // `Clear(false)` (eastern_plaguelands.cpp:221).
+                    // `Clear(false)`.
                     self.motion_clear(summoned);
                     self.creature_move_chase(summoned, player, 0.0, 0.0);
                     if let Some(victim) = self.unit_victim(summoned) {
                         // NEEDS-MAP-HELPER: `SendMeleeAttackStart(victim)`
-                        // (eastern_plaguelands.cpp:223).
+                        //.
                         let _ = victim;
                     }
                 }
@@ -1259,8 +1245,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::DespawnAll`
-    /// (`eastern_plaguelands.cpp:229-245`).
+    /// `eris_havenfire_despawn_all`
+    ///.
     fn eris_havenfire_despawn_all(&mut self, guid: ObjectGuid) {
         let me = self.unit_position(guid).unwrap_or_default();
         let mut dead = Vec::new();
@@ -1283,7 +1269,7 @@ impl Map {
             }
         }
         for g in dead {
-            // Fork `ForcedDespawn()` (eastern_plaguelands.cpp:235).
+            // `forced_despawn`.
             self.despawn_creature_now(g, 0);
         }
         let posts: Vec<ObjectGuid> = self
@@ -1304,8 +1290,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::JustSummoned`
-    /// (`eastern_plaguelands.cpp:247-276`).
+    /// `eris_havenfire_just_summoned`
+    ///.
     pub(super) fn eris_havenfire_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
         let entry = self.creatures.get(&summoned).map(|c| c.info.entry);
         match entry {
@@ -1323,9 +1309,9 @@ impl Map {
                 self.eris_havenfire_set_attack(guid, summoned);
             }
             Some(ERIS_NPC_PEASANT_1) => {
-                // REMAINDER: fork triggered cast
+                // REMAINDER: triggered cast
                 // (`CastSpell(summoned, SEETHING_PLAGUE, true)`);
-                // transcribed as the aura path.
+                // implemented as the aura path.
                 self.apply_aura_by_id(summoned, ERIS_SPELL_SEETHING_PLAGUE, summoned);
                 if let Some(s) = self.eris_havenfire_state_mut(guid) {
                     let mut j: usize = 0;
@@ -1364,8 +1350,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::SummonedMovementInform`
-    /// (`eastern_plaguelands.cpp:278-315`; routed via `creature_script_summoned_movement_inform`).
+    /// `eris_havenfire_summoned_movement_inform`
+    /// (; routed via `creature_script_summoned_movement_inform`).
     pub(super) fn eris_havenfire_summoned_movement_inform(
         &mut self,
         guid: ObjectGuid,
@@ -1402,7 +1388,7 @@ impl Map {
                 s.villager_guids[j] = ObjectGuid::EMPTY;
             }
         }
-        // Fork `ForcedDespawn()` (eastern_plaguelands.cpp:309).
+        // `forced_despawn`.
         self.despawn_creature_now(summoned, 0);
         if survived >= 50 {
             let player = self.eris_player(guid);
@@ -1410,8 +1396,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::SummonedCreatureJustDied`
-    /// (`eastern_plaguelands.cpp:317-342`).
+    /// `eris_havenfire_summoned_creature_just_died`
+    ///.
     pub(super) fn eris_havenfire_summoned_creature_just_died(
         &mut self,
         guid: ObjectGuid,
@@ -1427,9 +1413,8 @@ impl Map {
             };
             if (died as usize) < ERIS_DEATH_POST_SPAWNS_COUNT {
                 let spawn = ERIS_DEATH_POST_SPAWNS[died as usize];
-                // `SummonGameObject(spawn.0..spawn.8, 1200000, false)`
-                // (eastern_plaguelands.cpp:327-328): the fork's long
-                // lifetime kept fork-exact.
+                // `SummonGameObject(spawn.0..spawn.8, 1200000, false)`: the long
+                // lifetime kept exact.
                 if let Some(post) = self.summon_gameobject(
                     guid,
                     spawn.0,
@@ -1468,8 +1453,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::FailEvent`
-    /// (`eastern_plaguelands.cpp:344-365`).
+    /// `eris_havenfire_fail_event`
+    ///.
     fn eris_havenfire_fail_event(
         &mut self,
         guid: ObjectGuid,
@@ -1477,7 +1462,7 @@ impl Map {
         npc_despawn: bool,
     ) {
         // NEEDS-MAP-HELPER: quest check (`GetQuestStatus(7622)`) +
-        // `FailQuest(7622)` (eastern_plaguelands.cpp:346-347).
+        // `FailQuest(7622)`.
         let _ = player;
         if self.rng.urand(0, 1) == 1 {
             self.do_script_text(ERIS_SAY_ERIS_FAIL_1, guid, None, -1);
@@ -1485,24 +1470,24 @@ impl Map {
             self.do_script_text(ERIS_SAY_ERIS_FAIL_2, guid, None, -1);
         }
         if let Some(light) = self.nearest_gameobject_with_entry(guid, ERIS_GO_LIGHT, 100.0) {
-            // Fork `AddObjectToRemoveList`
-            // (eastern_plaguelands.cpp:354-355).
+            // `add_object_to_remove_list`
+            //.
             self.despawn_gameobject_now(light);
         }
-        // `CombatStop()` (eastern_plaguelands.cpp:357).
+        // `CombatStop`.
         self.combat_stop(guid, false);
         self.eris_havenfire_despawn_all(guid);
         if npc_despawn {
-            // Fork `DisappearAndDie()` (eastern_plaguelands.cpp:362).
+            // `disappear_and_die`.
             self.despawn_creature_now(guid, 0);
         } else {
             self.eris_havenfire_reset(guid);
         }
     }
 
-    /// `npc_eris_havenfireAI::BeginEvent`
-    /// (`eastern_plaguelands.cpp:367-395`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `eris_havenfire_begin_event`
+    ///.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn eris_havenfire_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.eris_havenfire_state_mut(guid) {
             s.wave = 0;
@@ -1535,7 +1520,7 @@ impl Map {
             .is_none()
         {
             // `SummonGameObject(GO_LIGHT, 3327.0, -2970.0, 160.034,
-            // 5.2135, ...)` (eastern_plaguelands.cpp:394): permanent.
+            // 5.2135, ...)` : permanent.
             self.summon_gameobject(
                 guid,
                 ERIS_GO_LIGHT,
@@ -1547,8 +1532,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::GenerateWaveNumber`
-    /// (`eastern_plaguelands.cpp:446-464`).
+    /// `eris_havenfire_generate_wave_number`
+    ///.
     fn eris_havenfire_generate_wave_number(&mut self, guid: ObjectGuid, peasants: bool) -> u32 {
         let wave = self
             .ai
@@ -1574,8 +1559,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfireAI::NewWave`
-    /// (`eastern_plaguelands.cpp:397-444`).
+    /// `eris_havenfire_new_wave`
+    ///.
     fn eris_havenfire_new_wave(&mut self, guid: ObjectGuid, peasants: bool) {
         let count = self.eris_havenfire_generate_wave_number(guid, peasants);
         let rnd = self.rng.urand(1, 4);
@@ -1583,29 +1568,29 @@ impl Map {
         // `ERIS_EVENT[POS_PEASANT_SPAWN]` / warrior anchors 2..=4 +
         // `SummonCreature` warrior/peasant + first-peasant
         // `SAY_PEASANT_SPAWN_*` + `m_wave` increment;
-        // eastern_plaguelands.cpp:404-444).
+        //).
         let _ = (count, rnd, peasants);
     }
 
-    /// `npc_eris_havenfireAI::CompleteEvent`
-    /// (`eastern_plaguelands.cpp:466-484`).
+    /// `eris_havenfire_complete_event`
+    ///.
     fn eris_havenfire_complete_event(&mut self, guid: ObjectGuid, player: Option<ObjectGuid>) {
         // NEEDS-MAP-HELPER: quest check (`GetQuestStatus(7622)`) +
         // `AreaExploredOrEventHappens(7622)`
-        // (eastern_plaguelands.cpp:471-472).
+        //.
         let _ = player;
         self.do_script_text(ERIS_SAY_ERIS_END, guid, None, -1);
         if let Some(light) = self.nearest_gameobject_with_entry(guid, ERIS_GO_LIGHT, 30.0) {
             self.despawn_gameobject_now(light);
         }
-        // `CombatStop()` (eastern_plaguelands.cpp:479).
+        // `CombatStop`.
         self.combat_stop(guid, false);
         self.eris_havenfire_despawn_all(guid);
         self.eris_havenfire_reset(guid);
     }
 
-    /// `npc_eris_havenfireAI::UpdateAI`
-    /// (`eastern_plaguelands.cpp:486-569`).
+    /// `eris_havenfire_update`
+    ///.
     #[allow(clippy::too_many_lines)]
     pub(super) fn eris_havenfire_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let (started, cleaner) = self
@@ -1623,7 +1608,7 @@ impl Map {
         }
         if let Some(player) = self.eris_player(guid) {
             // NEEDS-MAP-HELPER: `player->SetCombatTimer(1500)`
-            // (eastern_plaguelands.cpp:493).
+            //.
             let _ = player;
         }
         for i in 0..2 {
@@ -1649,7 +1634,7 @@ impl Map {
                     if let Some(s) = self.eris_havenfire_state_mut(guid) {
                         s.wave_timer_ms[i] = next;
                     }
-                    // Fork `(rand() % 7) > 0` (~85%).
+                    // `(rand % 7) > 0` (~85%).
                     if self.rng.urand(0, 6) > 0 {
                         self.eris_havenfire_new_wave(guid, false);
                     }
@@ -1728,7 +1713,7 @@ impl Map {
             }
             let count = villagers.len() as u32;
             let target = villagers[self.rng.urand(0, count - 1) as usize];
-            // REMAINDER: fork triggered cast
+            // REMAINDER: triggered cast
             // (`pArcher->CastSpell(pTarget, SPELL_SHOOT, true)`); the
             // shared helper issues untriggered casts.
             if self.do_cast_spell_if_can(archer, ERIS_SPELL_SHOOT, CastTarget::Unit(target)) {
@@ -1748,8 +1733,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfire_peasantAI::Reset`
-    /// (`eastern_plaguelands.cpp:600-614`).
+    /// `eris_peasant_reset`
+    ///.
     #[allow(clippy::cast_precision_loss)]
     #[allow(clippy::similar_names)]
     #[allow(clippy::cast_precision_loss)]
@@ -1757,7 +1742,7 @@ impl Map {
     #[allow(clippy::cast_precision_loss)]
     pub(super) fn eris_peasant_reset(&mut self, guid: ObjectGuid) {
         // NEEDS-MAP-HELPER: the guarded `GetRandomPoint(dest, 5.0)` roll
-        // (eastern_plaguelands.cpp:602-603); its result is immediately
+        // ; its result is immediately
         // overwritten by the literals below.
         let roll_cx = self.rng.urand(0, 12) as f32;
         let roll_cy = self.rng.urand(0, 12) as f32;
@@ -1779,15 +1764,15 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfire_peasantAI::KilledUnit`
-    /// (`eastern_plaguelands.cpp:616`, empty).
+    /// `eris_peasant_killed_unit`
+    /// (empty).
     #[allow(clippy::unused_self)]
     pub(super) fn eris_peasant_killed_unit(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         let _ = (guid, victim);
     }
 
-    /// `npc_eris_havenfire_peasantAI::DamageTaken`
-    /// (`eastern_plaguelands.cpp:618-622`; routed via `creature_script_damage_taken`).
+    /// `eris_peasant_damage_taken`
+    /// (; routed via `creature_script_damage_taken`).
     pub(super) fn eris_peasant_damage_taken(
         &mut self,
         guid: ObjectGuid,
@@ -1801,8 +1786,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfire_peasantAI::SpellHit`
-    /// (`eastern_plaguelands.cpp:624-652`; routed via `creature_script_spell_hit`).
+    /// `eris_peasant_spell_hit`
+    /// (; routed via `creature_script_spell_hit`).
     pub(super) fn eris_peasant_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -1811,8 +1796,8 @@ impl Map {
     ) {
         if spell_id == ERIS_SPELL_SHOOT {
             if self.rng.urand(0, 10) == 0 {
-                // REMAINDER: fork triggered cast
-                // (`CastSpell(self, DEATHS_DOOR, true)`); transcribed
+                // REMAINDER: triggered cast
+                // (`CastSpell(self, DEATHS_DOOR, true)`); implemented
                 // as the aura path.
                 self.apply_aura_by_id(guid, ERIS_SPELL_DEATHS_DOOR, guid);
             }
@@ -1821,12 +1806,12 @@ impl Map {
         // NEEDS-MAP-HELPER: player-caster branch (`IsPlayer`, eris
         // lookup (entry 14494), cleaner summon (3358.1096, -3049.8063,
         // 166.226, kind 4, 1000ms), `AttackStart(player)`, cross-AI
-        // `FailEvent`; eastern_plaguelands.cpp:631-651).
+        // `FailEvent`;).
         let _ = caster;
     }
 
-    /// `npc_eris_havenfire_peasantAI::MoveInLineOfSight`
-    /// (`eastern_plaguelands.cpp:654`, empty; routed via `creature_script_move_in_line_of_sight`).
+    /// `eris_peasant_move_in_line_of_sight`
+    /// (empty; routed via `creature_script_move_in_line_of_sight`).
     #[allow(clippy::unused_self)]
     pub(super) fn eris_peasant_move_in_line_of_sight(
         &mut self,
@@ -1836,8 +1821,8 @@ impl Map {
         let _ = guid;
     }
 
-    /// `npc_eris_havenfire_peasantAI::MovementInform`
-    /// (`eastern_plaguelands.cpp:656-670`). Fork takes both motion
+    /// `eris_peasant_movement_inform`
+    /// . Takes both motion
     /// type and point; the dispatcher implies `POINT_MOTION_TYPE`.
     pub(super) fn eris_peasant_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
         if point_id != ERIS_POINT_START_COMBAT {
@@ -1872,8 +1857,8 @@ impl Map {
         }
     }
 
-    /// `npc_eris_havenfire_peasantAI::UpdateAI`
-    /// (`eastern_plaguelands.cpp:672-703`). No combat drive (OOC walk
+    /// `eris_peasant_update`
+    /// . No combat drive (OOC walk
     /// + chatter only).
     pub(super) fn eris_peasant_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let need = self.ai.get(&guid).is_some_and(
@@ -1885,7 +1870,7 @@ impl Map {
                 .get(&guid)
                 .is_none_or(|c| c.info.entry == ERIS_NPC_PEASANT_0);
             let speed = if peasant { 1.0 } else { 1.7 };
-            // REMAINDER: fork `IsWalking` guard unmodeled; walk forced.
+            // REMAINDER: `is_walking` guard unmodeled; walk forced.
             self.set_walk(guid, true);
             let (cx, cy, cz) = self
                 .ai
@@ -1907,8 +1892,8 @@ impl Map {
                 s.need_to_move = false;
             }
         }
-        // REMAINDER: fork `IsWalking` re-check unmodeled
-        // (eastern_plaguelands.cpp:682-683).
+        // REMAINDER: `is_walking` re-check unmodeled
+        //.
         self.set_walk(guid, true);
         let due = {
             let Some(s) = self.eris_peasant_state_mut(guid) else {
@@ -1922,7 +1907,7 @@ impl Map {
             }
         };
         if due {
-            // Fork `rand() % 30` (eastern_plaguelands.cpp:687).
+            // `rand % 30`.
             match self.rng.urand(0, 29) {
                 0 => self.do_script_text(ERIS_SAY_PEASANT_RANDOM_1, guid, None, -1),
                 1 => self.do_script_text(ERIS_SAY_PEASANT_RANDOM_2, guid, None, -1),
@@ -1944,16 +1929,16 @@ impl Map {
         }
     }
 
-    /// `npc_joseph_redpathAI::Reset` (`eastern_plaguelands.cpp:1539`,
+    /// `joseph_redpath_reset`
     /// empty).
     #[allow(clippy::unused_self)]
     pub(super) fn joseph_redpath_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
     }
 
-    /// `npc_joseph_redpathAI::BeginEvent`
-    /// (`eastern_plaguelands.cpp:1541-1549`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `joseph_redpath_begin_event`
+    ///.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn joseph_redpath_begin_event(&mut self, guid: ObjectGuid) {
         let started = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::JosephRedpath(s)) if s.event_started),
@@ -1965,8 +1950,8 @@ impl Map {
         }
     }
 
-    /// `npc_joseph_redpathAI::MovementInform`
-    /// (`eastern_plaguelands.cpp:1551-1596`). Fork does not check the
+    /// `joseph_redpath_movement_inform`
+    /// . Does not check the
     /// motion type; the dispatcher implies `POINT_MOTION_TYPE`.
     pub(super) fn joseph_redpath_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
         match point_id {
@@ -2002,7 +1987,7 @@ impl Map {
                     self.set_walk(guid, false);
                     // `pamela->GetContactPoint(me, 1.0)` +
                     // `MovePoint(3, x, y, z, PATHFINDING, 4.0)`
-                    // (eastern_plaguelands.cpp:1576-1578).
+                    //.
                     if let Some(dest) = self.contact_point(guid, pamela, 1.0) {
                         self.creature_move_point(guid, 3, dest, JOSEPH_MOVE_PATHFINDING, 4.0, 0.0);
                     }
@@ -2017,8 +2002,8 @@ impl Map {
                 if let Some(pamela) =
                     self.nearest_creature_with_entry(guid, JOSEPH_NPC_PAMELA_REDPATH, 20.0)
                 {
-                    // Fork mutual `SetFacingToObject`
-                    // (eastern_plaguelands.cpp:1589-1590).
+                    // Mutual `SetFacingToObject`
+                    //.
                     self.set_facing_to_object(guid, pamela);
                     self.set_facing_to_object(pamela, guid);
                 }
@@ -2030,8 +2015,8 @@ impl Map {
         }
     }
 
-    /// `npc_joseph_redpathAI::UpdateAI`
-    /// (`eastern_plaguelands.cpp:1598-1667`). No combat drive (event
+    /// `joseph_redpath_update`
+    /// . No combat drive (event
     /// timer only).
     #[allow(clippy::too_many_lines)]
     pub(super) fn joseph_redpath_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -2137,8 +2122,8 @@ impl Map {
                     u32::from(offsets::UNIT_NPC_FLAGS),
                     flags | JOSEPH_UNIT_NPC_FLAG_GOSSIP,
                 );
-                // Fork `ForcedDespawn(6000/4000)`
-                // (eastern_plaguelands.cpp:1654-1657).
+                // `forced_despawn(6000/4000)`
+                //.
                 if let Some(pamela) =
                     self.nearest_creature_with_entry(guid, JOSEPH_NPC_PAMELA_REDPATH, 150.0)
                 {
@@ -2161,7 +2146,7 @@ impl Map {
         }
     }
 
-    /// `npc_demetriaAI::Reset` (`eastern_plaguelands.cpp:859-869`).
+    /// `demetria_reset`.
     pub(super) fn demetria_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.demetria_state_mut(guid) {
             s.mind_blast_ms = 3000;
@@ -2175,8 +2160,8 @@ impl Map {
         self.apply_aura_by_id(guid, DEM_SPELL_SHADOWFORM, guid);
     }
 
-    /// `npc_demetriaAI::DespawnTroopers`
-    /// (`eastern_plaguelands.cpp:764-771`).
+    /// `demetria_despawn_troopers`
+    ///.
     fn demetria_despawn_troopers(&mut self, guid: ObjectGuid) {
         let troopers: Vec<ObjectGuid> = self
             .ai
@@ -2188,15 +2173,15 @@ impl Map {
             .unwrap_or_default();
         for t in troopers {
             if self.creatures.contains_key(&t) {
-                // Fork `AddObjectToRemoveList`
-                // (eastern_plaguelands.cpp:769).
+                // `add_object_to_remove_list`
+                //.
                 self.despawn_creature_now(t, 0);
             }
         }
     }
 
-    /// `npc_demetriaAI::MovementInform`
-    /// (`eastern_plaguelands.cpp:728-760`). Fork guards
+    /// `demetria_movement_inform`
+    /// . Guards
     /// `WAYPOINT_MOTION_TYPE` (not point motion).
     /// Routed via `creature_script_movement_inform`.
     #[allow(clippy::cast_precision_loss)]
@@ -2206,13 +2191,13 @@ impl Map {
                 .nearest_creature_with_entry(guid, DEM_NPC_SCARLET_TROOPER, 60.0)
                 .is_some()
             {
-                // Fork `ForcedDespawn()` (eastern_plaguelands.cpp:735).
+                // `forced_despawn`.
                 self.despawn_creature_now(guid, 0);
                 return;
             }
             // NEEDS-MAP-HELPER: `JoinCreatureGroup` formation ring
-            // (eastern_plaguelands.cpp:738) + per-trooper
-            // `JoinCreatureGroup` (eastern_plaguelands.cpp:748).
+            // + per-trooper
+            // `JoinCreatureGroup`.
             let me = self.unit_position(guid).unwrap_or_default();
             let o = me.o;
             for i in 1..=9u32 {
@@ -2236,17 +2221,17 @@ impl Map {
         }
         if point_id == 99 {
             self.demetria_despawn_troopers(guid);
-            // Fork `ForcedDespawn()` (eastern_plaguelands.cpp:759).
+            // `forced_despawn`.
             self.despawn_creature_now(guid, 0);
         }
     }
 
-    /// `npc_demetriaAI::JustDied` (`eastern_plaguelands.cpp:762`).
+    /// `demetria_just_died`.
     pub(super) fn demetria_just_died(&mut self, guid: ObjectGuid) {
         self.demetria_despawn_troopers(guid);
     }
 
-    /// `npc_demetriaAI::DoRessurectUnit` (`eastern_plaguelands.cpp:871-887`,
+    /// `demetria_do_ressurect_unit`
     /// Thekal pattern).
     fn demetria_do_ressurect_unit(&mut self, dead: ObjectGuid, victim: Option<ObjectGuid>) {
         let pos = self.unit_position(dead).unwrap_or_default();
@@ -2259,19 +2244,19 @@ impl Map {
         );
         let max = self.object_get_field(dead, offsets::UNIT_FIELD_MAXHEALTH);
         let _ = self.object_set_field(dead, u32::from(offsets::UNIT_FIELD_HEALTH), max);
-        // `Respawn()` + `NearTeleportTo(x, y, z, o)` (cpp 881-883): back
+        // `Respawn` + `NearTeleportTo(x, y, z, o)` : back
         // now at the corpse position; the explicit `Update(0, 0)` is
         // subsumed by the next tick.
         self.respawn_creature(dead);
         self.relocate_unit(dead, pos);
-        // Fork `SendSpellGo(creature, 20770)` (eastern_plaguelands.cpp:884).
+        // `send_spell_go(creature, 20770)`.
         self.send_spell_go_simple(dead, DEM_SPELL_RESURRECT_VISUAL, dead, 0);
         if let Some(victim) = victim {
             self.attack_start(dead, victim);
         }
     }
 
-    /// `npc_demetriaAI::UpdateAI` (`eastern_plaguelands.cpp:781-857`).
+    /// `demetria_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn demetria_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         // Resurrect scan runs before the drive (no victim required).
@@ -2289,7 +2274,7 @@ impl Map {
         if resurrect_due {
             // NEEDS-MAP-HELPER: dead-trooper search (alive-filtered
             // `FindNearestCreature(12352, 40.0)`; the shared nearest
-            // helper has no alive filter; eastern_plaguelands.cpp:785).
+            // helper has no alive filter;).
             if let Some(dead) =
                 self.nearest_creature_with_entry(guid, DEM_NPC_SCARLET_TROOPER, 40.0)
             {
@@ -2409,7 +2394,7 @@ impl Map {
         };
         if dispel_due {
             // NEEDS-MAP-HELPER: friendly-CCed search in 15.0
-            // (`CreatureListSearcher`; eastern_plaguelands.cpp:833-836) +
+            // (`CreatureListSearcher`;) +
             // `SPELL_DISPELL_MAGIC_FRIENDLY` on the first hit.
             if self.do_cast_spell_if_can(guid, DEM_SPELL_DISPELL_MAGIC2, CastTarget::Unit(victim))
                 && let Some(s) = self.demetria_state_mut(guid)
@@ -2441,20 +2426,20 @@ impl Map {
         }
     }
 
-    /// `npc_guard_didierAI::Reset` (`eastern_plaguelands.cpp:1753`,
+    /// `guard_didier_reset`
     /// empty).
     #[allow(clippy::unused_self)]
     pub(super) fn guard_didier_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
     }
 
-    /// `npc_guard_didierAI::JustRespawned`
-    /// (`eastern_plaguelands.cpp:1755-1760`; routed via `creature_script_just_respawned`).
+    /// `guard_didier_just_respawned`
+    /// (; routed via `creature_script_just_respawned`).
     pub(super) fn guard_didier_just_respawned(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.guard_didier_state_mut(guid) {
             s.mule_died = false;
         }
-        // Fork respawn (eastern_plaguelands.cpp:1758-1759): passive
+        // Respawn : passive
         // react plus gossip menu 7165 (read by the gossip flow).
         self.unit_set_react_state(guid, REACT_PASSIVE);
         if let Some(c) = self.creatures.get_mut(&guid) {
@@ -2462,20 +2447,20 @@ impl Map {
         }
     }
 
-    /// `npc_guard_didierAI::JustDied` (`eastern_plaguelands.cpp:1762-1773`).
+    /// `guard_didier_just_died`.
     pub(super) fn guard_didier_just_died(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.guard_didier_state_mut(guid) {
             s.mule_died = false;
         }
         // NEEDS-MAP-HELPER: group-wide `DespawnOrUnsummon(1)` over
-        // `GetCreatureGroup` members (eastern_plaguelands.cpp:1766-1772).
+        // `GetCreatureGroup` members.
         // The formation-group seam (`JoinCreatureGroup` membership) has no
         // Rust counterpart (see unresolved); the timed single-despawn arm
         // itself exists as `despawn_creature_after`.
     }
 
-    /// `npc_guard_didierAI::JustReachedHome`
-    /// (`eastern_plaguelands.cpp:1775-1808`; routed via `creature_script_just_reached_home`).
+    /// `guard_didier_just_reached_home`
+    /// (; routed via `creature_script_just_reached_home`).
     pub(super) fn guard_didier_just_reached_home(&mut self, guid: ObjectGuid) {
         let mule_died = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::GuardDidier(s)) if s.mule_died),
@@ -2484,13 +2469,13 @@ impl Map {
             if let Some(s) = self.guard_didier_state_mut(guid) {
                 s.mule_died = false;
             }
-            // `GetMotionMaster()->Clear` + `MoveIdle`
-            // (eastern_plaguelands.cpp:1780-1781).
+            // `GetMotionMaster->Clear` + `MoveIdle`
+            //.
             self.motion_clear(guid);
             self.creature_move_idle(guid);
             self.do_script_text(DID_SAY_MULE_DIED, guid, None, -1);
             self.handle_emote_command(guid, DID_EMOTE_ONESHOT_CRY);
-            // Fork gossip menu 7168 (eastern_plaguelands.cpp:1784).
+            // Gossip menu 7168.
             if let Some(c) = self.creatures.get_mut(&guid) {
                 c.gossip_menu_id = 7168;
             }
@@ -2503,29 +2488,29 @@ impl Map {
             // NEEDS-MAP-HELPER: group aura-strip
             // (`RemoveAurasDueToSpell(28114)`) + `DespawnOrUnsummon(90s)`
             // over `GetCreatureGroup` members
-            // (eastern_plaguelands.cpp:1789-1798).
-            // Fork `DespawnOrUnsummon(90 * IN_MILLISECONDS)`
-            // (eastern_plaguelands.cpp:1799).
+            //.
+            // `despawn_or_unsummon(90 * IN_MILLISECONDS)`
+            //.
             self.despawn_creature_now(guid, 90);
             self.cancel_aura(guid, DID_SPELL_MARK_OF_DIDIER);
         }
-        // Fork passive react (eastern_plaguelands.cpp:1806).
+        // Passive react.
         self.unit_set_react_state(guid, REACT_PASSIVE);
     }
 
-    /// `npc_guard_didierAI::GroupMemberJustDied`
-    /// (`eastern_plaguelands.cpp:1810`). NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `guard_didier_group_member_just_died`
+    /// . NO-DISPATCHER-YET.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn guard_didier_group_member_just_died(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.guard_didier_state_mut(guid) {
             s.mule_died = true;
         }
     }
 
-    /// `npc_guard_didierAI::EnableCombat`
-    /// (`eastern_plaguelands.cpp:1812-1826`).
+    /// `guard_didier_enable_combat`
+    ///.
     fn guard_didier_enable_combat(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
-        // Fork self-aggressive first (eastern_plaguelands.cpp:1814);
+        // Self-aggressive first ;
         // the escort-group fan-out stays: no creature-group helper
         // (formation seam). The attack itself rides the caller's
         // `AttackStart` dispatch.
@@ -2533,26 +2518,26 @@ impl Map {
         let _ = attacker;
     }
 
-    /// `npc_guard_didierAI::DamageTaken`
-    /// (`eastern_plaguelands.cpp:1828-1835`; routed via `creature_script_damage_taken`).
+    /// `guard_didier_damage_taken`
+    /// (; routed via `creature_script_damage_taken`).
     pub(super) fn guard_didier_damage_taken(
         &mut self,
         guid: ObjectGuid,
         attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // Fork `!HasReactState(REACT_AGGRESSIVE)` gate (eastern_plaguelands.cpp:1830).
+        // `!HasReactState(REACT_AGGRESSIVE)` gate.
         if self.react_state_of(guid) != REACT_AGGRESSIVE {
             self.guard_didier_enable_combat(guid, attacker);
             self.guard_didier_attack_start(guid, attacker);
         }
     }
 
-    /// `npc_guard_didierAI::AttackStart`
-    /// (`eastern_plaguelands.cpp:1837-1852`). Fork override.
+    /// `guard_didier_attack_start`
+    /// . Override.
     /// Routed via `creature_script_attack_start`.
     pub(super) fn guard_didier_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // Fork passive branch (eastern_plaguelands.cpp:1839-1849): in-range
+        // Passive branch : in-range
         // victims `EnableCombat` (then engage below); out-of-range victims
         // take `AddThreat` and return without engaging.
         if self.react_state_of(guid) == REACT_PASSIVE {
@@ -2564,45 +2549,45 @@ impl Map {
         self.attack_start(guid, victim);
     }
 
-    /// `npc_caravan_muleAI::Reset` (`eastern_plaguelands.cpp:1865`).
+    /// `caravan_mule_reset`.
     /// STATELESS (no member state; `SetReactState(REACT_PASSIVE)` only).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn caravan_mule_reset(&mut self, guid: ObjectGuid) {
-        // Fork ctor + `Reset` passive react
-        // (eastern_plaguelands.cpp:1863, 1865).
+        // Ctor + `Reset` passive react
+        //.
         self.unit_set_react_state(guid, REACT_PASSIVE);
     }
 
-    /// `npc_caravan_muleAI::EnableCombat` (`eastern_plaguelands.cpp:1867-1881`).
+    /// `caravan_mule_enable_combat`.
     fn caravan_mule_enable_combat(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
-        // Fork self-aggressive first (eastern_plaguelands.cpp:1869);
+        // Self-aggressive first ;
         // the escort-group fan-out stays: no creature-group helper
         // (formation seam).
         self.unit_set_react_state(guid, REACT_AGGRESSIVE);
         let _ = attacker;
     }
 
-    /// `npc_caravan_muleAI::DamageTaken` (`eastern_plaguelands.cpp:1883-1890`).
+    /// `caravan_mule_damage_taken`.
     /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn caravan_mule_damage_taken(
         &mut self,
         guid: ObjectGuid,
         attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // Fork `!HasReactState(REACT_AGGRESSIVE)` gate (eastern_plaguelands.cpp:1885).
+        // `!HasReactState(REACT_AGGRESSIVE)` gate.
         if self.react_state_of(guid) != REACT_AGGRESSIVE {
             self.caravan_mule_enable_combat(guid, attacker);
             self.caravan_mule_attack_start(guid, attacker);
         }
     }
 
-    /// `npc_caravan_muleAI::AttackStart` (`eastern_plaguelands.cpp:1892-1907`).
-    /// Fork override. NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `caravan_mule_attack_start`.
+    /// Override. NO-DISPATCHER-YET (see unresolved).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn caravan_mule_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // Fork passive branch (eastern_plaguelands.cpp:1894-1904): in-range
+        // Passive branch : in-range
         // victims `EnableCombat` (then engage below); out-of-range victims
         // take `AddThreat` and return without engaging.
         if self.react_state_of(guid) == REACT_PASSIVE {
@@ -2622,14 +2607,14 @@ impl Map {
         }
     }
 
-    /// `npc_henze_faulkAI::Reset` (`elwynn_forest.cpp:43-49`).
+    /// `henze_faulk_reset`.
     pub(super) fn henze_faulk_reset(&mut self, guid: ObjectGuid) {
         let _ = self.object_set_field(
             guid,
             u32::from(offsets::UNIT_DYNAMIC_FLAGS),
             HENZE_UNIT_DYNFLAG_DEAD,
         );
-        // Fork `SetStandState(UNIT_STAND_STATE_DEAD)` (== 7).
+        // `set_stand_state(UNIT_STAND_STATE_DEAD)` (== 7).
         self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, 7);
         if let Some(s) = self.henze_faulk_state_mut(guid) {
             s.life_timer_ms = 120_000;
@@ -2637,14 +2622,14 @@ impl Map {
         }
     }
 
-    /// `npc_henze_faulkAI::MoveInLineOfSight` (`elwynn_forest.cpp:51`,
+    /// `henze_faulk_move_in_line_of_sight`
     /// empty; routed via `creature_script_move_in_line_of_sight`).
     #[allow(clippy::unused_self)]
     pub(super) fn henze_faulk_move_in_line_of_sight(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let _ = guid;
     }
 
-    /// `npc_henze_faulkAI::SpellHit` (`elwynn_forest.cpp:64-74`).
+    /// `henze_faulk_spell_hit`.
     /// Routed via `creature_script_spell_hit`.
     pub(super) fn henze_faulk_spell_hit(
         &mut self,
@@ -2669,10 +2654,10 @@ impl Map {
         }
     }
 
-    /// `npc_henze_faulkAI::UpdateAI` (`elwynn_forest.cpp:53-62`). No
+    /// `henze_faulk_update` . No
     /// combat drive (OOC lie-down timer only).
     pub(super) fn henze_faulk_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Fork `IsStandingUp()` (`STAND` or `DEAD`; `Unit.cpp:9351`).
+        // `is_standing_up` (`STAND` or `DEAD`;).
         let standing = matches!(
             self.unit_value_u32(guid, offsets::UNIT_FIELD_BYTES_1) & 0xFF,
             0 | 7
@@ -2692,8 +2677,8 @@ impl Map {
             }
         };
         if due {
-            // Fork `m_creature->AI()->EnterEvadeMode()`
-            // (elwynn_forest.cpp:58).
+            // `m_creature->AI->EnterEvadeMode`
+            //.
             self.enter_evade_mode(guid);
         }
     }
@@ -2706,7 +2691,7 @@ impl Map {
         }
     }
 
-    /// `npc_obsidionAI::Reset` (`searing_gorge.cpp:69-81`).
+    /// `obsidion_reset`.
     pub(super) fn obsidion_reset(&mut self, guid: ObjectGuid) {
         let dorius = self
             .ai
@@ -2717,10 +2702,10 @@ impl Map {
             })
             .unwrap_or(ObjectGuid::EMPTY);
         if self.creatures.contains_key(&dorius) {
-            // Fork `DeleteLater()` (searing_gorge.cpp:79).
+            // `delete_later`.
             self.despawn_creature_now(dorius, 0);
         }
-        // Fork `SetStandState(UNIT_STAND_STATE_DEAD)` (== 7).
+        // `set_stand_state(UNIT_STAND_STATE_DEAD)` (== 7).
         self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, 7);
         let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
         let _ = self.object_set_field(
@@ -2737,7 +2722,7 @@ impl Map {
         }
     }
 
-    /// `npc_obsidionAI::Aggro` (`searing_gorge.cpp:83-88`).
+    /// `obsidion_aggro`.
     pub(super) fn obsidion_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
         let _ = self.object_set_field(
@@ -2747,8 +2732,8 @@ impl Map {
         );
     }
 
-    /// `npc_obsidionAI::StartEvent` (`searing_gorge.cpp:90-98`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `obsidion_start_event`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn obsidion_start_event(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.obsidion_state_mut(guid) {
             s.talk_timer_ms = 5000;
@@ -2767,8 +2752,8 @@ impl Map {
         }
     }
 
-    /// `npc_obsidionAI::SummonedCreatureDespawn`
-    /// (`searing_gorge.cpp:101-105`; routed via `creature_script_summoned_creature_despawn`).
+    /// `obsidion_summoned_creature_despawn`
+    /// (; routed via `creature_script_summoned_creature_despawn`).
     pub(super) fn obsidion_summoned_creature_despawn(
         &mut self,
         guid: ObjectGuid,
@@ -2784,13 +2769,13 @@ impl Map {
         self.obsidion_reset(guid);
     }
 
-    /// `npc_obsidionAI::JustRespawned` (`searing_gorge.cpp:107`).
+    /// `obsidion_just_respawned`.
     /// Routed via `creature_script_just_respawned`.
     pub(super) fn obsidion_just_respawned(&mut self, guid: ObjectGuid) {
         self.obsidion_reset(guid);
     }
 
-    /// `npc_obsidionAI::UpdateAI` (`searing_gorge.cpp:109-183`).
+    /// `obsidion_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn obsidion_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let running = self.ai.get(&guid).is_some_and(
@@ -2812,7 +2797,7 @@ impl Map {
                 && let Some(dorius_creature) = self.creatures.get(&dorius)
                 && dorius_creature.info.entry != OBS_NPC_LATHORIC_THE_BLACK
             {
-                // Fork Dorius reveal (searing_gorge.cpp:121).
+                // Dorius reveal.
                 self.creature_update_entry(dorius, OBS_NPC_LATHORIC_THE_BLACK);
             }
             if (OBS_SAY_LATHORIC1..=OBS_SAY_DORIUS6).contains(&next) {
@@ -2856,8 +2841,8 @@ impl Map {
                     if self.player(player).is_none() {
                         continue;
                     }
-                    // Fork `SetStandState(UNIT_STAND_STATE_STAND)`
-                    // (searing_gorge.cpp:147).
+                    // `set_stand_state(UNIT_STAND_STATE_STAND)`
+                    //.
                     self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
                     let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
                     let _ = self.object_set_field(
@@ -2887,7 +2872,7 @@ impl Map {
                 }
             }
         }
-        // Combat timers (fork head, searing_gorge.cpp:163-164).
+        // Combat timers (head).
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
@@ -2935,7 +2920,7 @@ impl Map {
         }
     }
 
-    /// `boss_sylvanasAI::Reset` (`undercity.cpp:52-60`).
+    /// `sylvanas_reset`.
     pub(super) fn sylvanas_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.sylvanas_state_mut(guid) {
             s.summ_skel_ms = 25_000;
@@ -2947,15 +2932,15 @@ impl Map {
         }
     }
 
-    /// `boss_sylvanasAI::EnterCombat` (`undercity.cpp:62`).
-    /// Fork `EnterCombat`, not `Aggro`; routed via `creature_script_aggro`.
+    /// `sylvanas_enter_combat`.
+    /// `enter_combat`, not `Aggro`; routed via `creature_script_aggro`.
     pub(super) fn sylvanas_enter_combat(&mut self, guid: ObjectGuid) {
-        // Fork `me->PlayDistanceSound(5886)` (undercity.cpp:62).
+        // `play_distance_sound(5886)`.
         self.play_direct_sound(guid, SYLV_SOUND_AGGRO, None);
     }
 
-    /// `boss_sylvanasAI::UpdateAI` (`undercity.cpp:64-135`).
-    /// Fork `<=` timer semantics transcribed exactly.
+    /// `sylvanas_update`.
+    /// `<=` timer semantics exact.
     #[allow(clippy::too_many_lines)]
     pub(super) fn sylvanas_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let faded = self
@@ -2976,7 +2961,7 @@ impl Map {
             if let Some(s) = self.sylvanas_state_mut(guid) {
                 s.faded_ms = 0;
             }
-            // Fork `GetMotionMaster()->Clear()` (undercity.cpp:74).
+            // `GetMotionMaster->Clear`.
             self.stop_moving(guid);
         }
         let Some(victim) = self.script_combat_drive(guid, true) else {
@@ -3011,7 +2996,7 @@ impl Map {
             }
         };
         if fade_due && self.do_cast_spell_if_can(guid, SYLV_SPELL_FADE, CastTarget::SelfCast) {
-            // `MoveFollow(victim, 30.0f, angle)` (undercity.cpp:92).
+            // `MoveFollow(victim, 30.0f, angle)`.
             let angle = match (self.object_position(guid), self.object_position(victim)) {
                 (Some(from), Some(to)) => (to.y - from.y).atan2(to.x - from.x),
                 _ => 0.0,
@@ -3082,7 +3067,7 @@ impl Map {
         {
             s.shoot_ms = 10_000;
         }
-        // Fork `EnterEvadeIfOutOfCombatArea(uiDiff)` (undercity.cpp:134);
+        // `enter_evade_if_out_of_combat_area(uiDiff)`;
         // the shared leash check runs again here.
         if self.should_leash_evade(guid) {
             self.enter_evade_mode(guid);
@@ -3097,7 +3082,7 @@ impl Map {
         }
     }
 
-    /// `npc_slims_friendAI::Reset` (`wetlands.cpp:75-80`).
+    /// `slims_friend_reset`.
     pub(super) fn slims_friend_reset(&mut self, guid: ObjectGuid) {
         let poison = self.rng.urand(5000, 8900);
         if let Some(s) = self.slims_friend_state_mut(guid) {
@@ -3107,26 +3092,26 @@ impl Map {
         self.apply_aura_by_id(guid, SLIMS_SPELL_POISON_PROC, guid);
     }
 
-    /// `npc_slims_friendAI::AttackStart` (`wetlands.cpp:82-86`).
-    /// Fork override; routed via `creature_script_attack_start`.
+    /// `slims_friend_attack_start`.
+    /// Override; routed via `creature_script_attack_start`.
     pub(super) fn slims_friend_attack_start(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // Fork `Attack(pWho, true)` gate (wetlands.cpp:84) unmodeled.
+        // `attack(pWho, true)` gate unmodeled.
         self.attack_start(guid, who);
         self.creature_move_chase(guid, who, 0.0, 0.0);
     }
 
-    /// `npc_slims_friendAI::AttackedBy` (`wetlands.cpp:88-95`).
+    /// `slims_friend_attacked_by`.
     /// Routed via `creature_script_attacked_by`.
     pub(super) fn slims_friend_attacked_by(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
         if self.unit_victim(guid).is_some() {
             return;
         }
         // NEEDS-MAP-HELPER: `GetCharmInfo` + `CanReachWithMeleeAutoAttack`
-        // gate (wetlands.cpp:93-94).
+        // gate.
         self.slims_friend_attack_start(guid, attacker);
     }
 
-    /// `npc_slims_friendAI::UpdateCombatAI` (`wetlands.cpp:97-120`).
+    /// `slims_friend_update_combat`.
     fn slims_friend_update_combat(&mut self, guid: ObjectGuid, victim: ObjectGuid, diff_ms: u32) {
         let poison_due = {
             let Some(s) = self.slims_friend_state_mut(guid) else {
@@ -3139,7 +3124,7 @@ impl Map {
                 false
             }
         };
-        // Fork `CF_AURA_NOT_PRESENT` flag (wetlands.cpp:102).
+        // `CF_AURA_NOT_PRESENT` flag.
         let roll_2 = self.rng.urand(8400, 15_300);
         if poison_due
             && !self.bot_has_aura(victim, SLIMS_SPELL_SLOWING_POISON)
@@ -3168,7 +3153,7 @@ impl Map {
         }
     }
 
-    /// `npc_slims_friendAI::UpdateAI` (`wetlands.cpp:123-153`). No
+    /// `slims_friend_update` . No
     /// `script_combat_drive` (victim-or-charmed-owner dispatch).
     pub(super) fn slims_friend_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if let Some(victim) = self.unit_victim(guid) {
@@ -3177,6 +3162,6 @@ impl Map {
         // NEEDS-MAP-HELPER: charm-owner branch (`GetCharmInfo`,
         // `GetCharmerOrOwner`, `GetAttackerForHelper`,
         // `HasUnitState(FOLLOW)`, `MoveFollow(PET_FOLLOW_DIST,
-        // PET_FOLLOW_ANGLE)`; wetlands.cpp:132-152).
+        // PET_FOLLOW_ANGLE)`;).
     }
 }

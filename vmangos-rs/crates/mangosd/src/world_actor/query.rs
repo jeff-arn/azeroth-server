@@ -20,10 +20,8 @@ impl World {
         }
     }
 
-    /// Who list (`HandleWhoOpcode`, `MiscHandler.cpp:226-367`):
-    /// gathered from every player currently in a map, in guid
-    /// order (C++ iterates its player holder; the client
-    /// re-sorts). Guild names are empty until the guild
+    /// Who list gathered from every player currently in a map, in guid
+    /// order (the client re-sorts). Guild names are empty until the guild
     /// service lands.
     pub(super) fn on_who_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
@@ -175,11 +173,10 @@ impl World {
         );
     }
 
-    /// `HandleNpcTextQueryOpcode` (`QueryHandler.cpp:346`):
-    /// the client asks for an uncached gossip text while the
-    /// gossip menu that referenced it is pending, and fires
-    /// `GOSSIP_SHOW` only once this update arrives. The fork
-    /// reads (and ignores) the npc guid after the text id.
+    /// NPC-text-query handler: the client asks for an uncached gossip text
+    /// while the gossip menu that referenced it is pending, and fires the
+    /// gossip-show update only once this arrives. The npc guid after the
+    /// text id is read and ignored.
     fn on_npc_text_query(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let parsed = reader
@@ -200,15 +197,11 @@ impl World {
         );
     }
 
-    /// `HandleCorpseQueryOpcode` (`QueryHandler.cpp:298`):
-    /// the player's resurrectable corpse on any loaded
-    /// map, displayed at the dungeon ghost entrance
-    /// when the corpse lies in a dungeon on another
-    /// map. The fork loads the entrance terrain on
-    /// demand for the height; here the entrance arm
-    /// only fires when that map is already loaded
-    /// (otherwise the corpse position answers, as
-    /// when the fork's terrain load fails).
+    /// Corpse-query handler: the player's resurrectable corpse on any
+    /// loaded map, displayed at the dungeon ghost entrance when the
+    /// corpse lies in a dungeon on another map. The entrance arm only
+    /// fires when that map is already loaded (otherwise the corpse
+    /// position answers).
     fn on_corpse_query(&mut self, id: SessionId) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;

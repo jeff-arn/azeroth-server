@@ -1,9 +1,9 @@
-//! Character-save snapshot assembly (Phase 6 Slice 1):
+//! Character-save snapshot assembly:
 //! builds the `mangos_db::character_save` bundle from
 //! the live `Player` aggregate and the map-side aura /
-//! cooldown snapshots, mirroring fork `SaveToDB`'s
-//! value choices (`Player.cpp:16229`). Scheduling and
-//! the `IsSavingDisabled` bot gate live in the actor.
+//! cooldown snapshots, following the save value choices.
+//! Scheduling and the `IsSavingDisabled` bot gate live
+//! in the actor.
 
 use mangos_db::character_load::{AuraRow, SpellCooldownRow};
 use mangos_db::character_save::{
@@ -22,7 +22,7 @@ pub struct SaveContext {
     pub instance_id: u32,
     /// `GetCachedZoneId`.
     pub zone: u32,
-    /// Fork `online` bind (false on logout saves).
+    /// Session-online bind (false on logout saves).
     pub online: bool,
     /// `time(nullptr)` at save start.
     pub logout_time: u64,
@@ -161,8 +161,8 @@ fn character_row(player: &Player, ctx: &SaveContext) -> CharacterSaveRow {
         position_z: pos.z,
         orientation: finite_normalized(pos.o),
         // Transport objects are unmodeled (guid 0), but
-        // fork always writes the live movement-info
-        // transport offsets.
+        // the live movement-info transport offsets are
+        // always written.
         transport_guid: 0,
         transport_x: unit.world.movement_info.transport_pos.x,
         transport_y: unit.world.movement_info.transport_pos.y,
@@ -220,7 +220,7 @@ fn character_row(player: &Player, ctx: &SaveContext) -> CharacterSaveRow {
 
 /// Current skill rows read back from the packed
 /// `PLAYER_SKILL_INFO_1_1` triplets (the same fields
-/// fork `_SaveSkills` reads).
+/// the skill saver reads).
 fn current_skills(player: &Player) -> Vec<mangos_db::character_load::SkillRow> {
     let v = player.unit.world.object.values();
     let mut rows = Vec::new();
@@ -269,9 +269,8 @@ fn stats_row(player: &Player) -> CharacterStatsRow {
         parry_chance: get_f(offsets::PLAYER_PARRY_PERCENTAGE),
         crit_chance: get_f(offsets::PLAYER_CRIT_PERCENTAGE),
         ranged_crit_chance: get_f(offsets::PLAYER_RANGED_CRIT_PERCENTAGE),
-        // Fork: `GetSpellCritPercent(SPELL_SCHOOL_HOLY)`
-        // computed from intellect + auras; the computed
-        // crit fields are not modeled yet.
+        // Holy spell crit derives from intellect + auras;
+        // the computed crit fields are not modeled yet.
         spell_crit_chance: 0.0,
         attack_power: v.get_u32(offsets::UNIT_FIELD_ATTACK_POWER),
         ranged_attack_power: v.get_u32(offsets::UNIT_FIELD_RANGED_ATTACK_POWER),
@@ -286,20 +285,19 @@ fn stats_row(player: &Player) -> CharacterStatsRow {
 /// Assemble the full save bundle. `auras`/`cooldowns`
 /// are the map-side snapshots. The returned stats
 /// row is `Some` when `ctx.save_stats` (written by
-/// the caller post-bundle, as fork writes it after
-/// commit).
-/// Fork quest save projection: `_SaveQuestStatus`
-/// writes `timer = now + m_timer/1000` for NEW/CHANGED
-/// quests only, where `m_timer` is the live remainder
-/// converted at load (0 for non-timed quests). Returns
-/// the row set to diff against the baseline — forced
-/// quests (timed-active, deliver-recounted at load)
-/// carry the projected timer so the diff emits the
-/// fork's unconditional rewrite; the rest carry the
-/// baseline timer so untouched quests stay untouched —
-/// plus the timer every written row must carry. The
-/// returned rows are also the post-save baseline
-/// (written rows already carry their written timer).
+/// the caller post-bundle, after commit).
+/// Quest save projection: quests save
+/// `timer = now + m_timer/1000` for NEW/CHANGED quests
+/// only, where `m_timer` is the live remainder converted
+/// at load (0 for non-timed quests). Returns the row set
+/// to diff against the baseline — forced quests
+/// (timed-active, deliver-recounted at load) carry the
+/// projected timer so the diff emits the unconditional
+/// rewrite; the rest carry the baseline timer so
+/// untouched quests stay untouched — plus the timer
+/// every written row must carry. The returned rows are
+/// also the post-save baseline (written rows already
+/// carry their written timer).
 fn quest_projection(
     player: &Player,
     now: u64,
@@ -355,7 +353,7 @@ pub fn build_save_bundle(
     Option<CharacterStatsRow>,
     Vec<mangos_db::character_load::QuestStatusRow>,
 ) {
-    // Fork `_SaveSpells` never inserts dependent spells
+    // Spell saves never insert dependent spells
     // (implicit lower ranks, skill abilities). No runtime
     // learn path mutates `deferred.spells` yet, so the
     // dependent set is empty by construction; a future
@@ -370,7 +368,7 @@ pub fn build_save_bundle(
     let (mut quest_inserts, mut quest_updates, quest_deletes) =
         diff_quests(&player.saved.quest_status, &quest_current);
     // Every written row carries the projected timer
-    // (fork binds `m_timer/1000 + now` unconditionally),
+    // (`m_timer/1000 + now`, bound unconditionally),
     // including value-changed quests that were not in
     // the forced set.
     for row in quest_inserts.iter_mut().chain(quest_updates.iter_mut()) {
@@ -390,7 +388,7 @@ pub fn build_save_bundle(
         }
     }
     let reputation_dirty = diff_reputation(&player.saved.reputation, &player.deferred.reputation);
-    // Honor CP: fork inserts STATE_NEW entries only;
+    // Honor CP: only STATE_NEW entries are inserted;
     // the aggregate keeps no state flags, so new rows
     // are those past the as-loaded multiset.
     let honor_cp_inserts = {
@@ -402,15 +400,14 @@ pub fn build_save_bundle(
         }
         rest
     };
-    // Inventory diff (Tier 4 step 4a): live rows in
-    // `deferred.inventory` against the as-loaded
-    // `saved.inventory` baseline, keyed by item guid
-    // (fork per-item `uState`, aggregate form). Rows
-    // the grant/destroy service paths already wrote
-    // moved in both sets together, so they diff
-    // clean. Wrapped/saved-loot markers stay at their
-    // load-time defaults (gift wrap + container loot
-    // persistence unmodeled).
+    // Inventory diff: live rows in `deferred.inventory`
+    // against the as-loaded `saved.inventory` baseline,
+    // keyed by item guid (per-item state, aggregate
+    // form). Rows the grant/destroy service paths
+    // already wrote moved in both sets together, so
+    // they diff clean. Wrapped/saved-loot markers stay
+    // at their load-time defaults (gift wrap +
+    // container loot persistence unmodeled).
     let inventory = diff_inventory(
         &player.saved.inventory,
         &player.deferred.inventory,
@@ -418,10 +415,9 @@ pub fn build_save_bundle(
     );
     let bundle = CharacterSaveBundle {
         row: character_row(player, ctx),
-        // `_SaveBGData`: outer None skips the delete
-        // entirely (`m_needSave` false — the fork
-        // early-out, also correct for a player who
-        // never queued).
+        // Battleground-data save: outer None skips the
+        // delete entirely (no-save early-out, also
+        // correct for a player who never queued).
         bg: player.battleground.save_row(),
         buyback_purge: Vec::new(),
         inventory,
@@ -492,8 +488,8 @@ pub fn homebind_row(player: &Player) -> mangos_db::character_load::HomebindRow {
     }
 }
 
-/// Re-baseline after a save (fork `uState =
-/// UNCHANGED` per entry): the next diff runs from
+/// Re-baseline after a save (entries return to
+/// `UNCHANGED`): the next diff runs from
 /// the just-saved live rows. `projected_quests` is
 /// the third return of [`build_save_bundle`] (the
 /// rows as written); quest timer remainders re-anchor
@@ -525,11 +521,11 @@ fn diff_inventory(
             Some(_) => ItemSaveState::Changed,
         };
         // The gift UPDATE/DELETE arms key off the
-        // live flags word (fork `Item::SaveToDB`
-        // wrapped branch); the loot arms key off the
-        // map's per-container save projection, with
-        // the persisted `generated_loot` word as the
-        // `DeleteAllFromDB` fallback exactly as forked.
+        // live flags word (the item-save wrapped
+        // branch); the loot arms key off the map's
+        // per-container save projection, with the
+        // persisted `generated_loot` word as the
+        // delete-all fallback.
         let (loot, saved_loot) = item_loots
             .get(&row.item.item_guid)
             .cloned()
@@ -684,14 +680,11 @@ mod tests {
 
     #[test]
     fn unwrap_diff_carries_restored_entry() {
-        // `HandleOpenItemOpcode` wrapped hit arm: the
-        // saved row is still the wrapper (gift bit set,
-        // wrapper entry, giver recorded) while the live
-        // row carries the restored entry/flags and a
-        // zeroed giver. The diff must emit `Changed`
-        // with the restored fields and `wrapped`
-        // cleared, so the save writes the plain
-        // `item_instance` UPDATE and no gift UPDATE.
+        // Wrapped-open hit: the saved row is still the wrapper (gift bit
+        // set, wrapper entry, giver recorded) while the live row carries
+        // the restored entry/flags and a zeroed giver. The diff must emit
+        // `Changed` with the restored fields and `wrapped` cleared, so the
+        // save writes the plain `item_instance` UPDATE and no gift UPDATE.
         let mut saved_row = row(6, 26, 0);
         saved_row.item.item_id = 2589;
         saved_row.item.flags |= ITEM_DYNFLAG_WRAPPED;

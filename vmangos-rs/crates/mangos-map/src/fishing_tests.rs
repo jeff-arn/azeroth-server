@@ -1,20 +1,11 @@
-//! Fishing slice (`SPELL_EFFECT_TRANS_DOOR` 50
-//! `FISHINGNODE` arm, bobber channel lifecycle,
-//! fishing-node/hole use, fish loot, packets):
+//! Fishing (`effect::TRANS_DOOR` 50 fishing-node arm, bobber channel
+//! lifecycle, fishing-node/hole use, fish loot, packets):
 //! failing-first parity tests.
 //!
-//! Fork pins (`vmangos/src`): `SpellEffects.cpp:5538-5678`
-//! (`EffectTransmitted`), `GameObject.cpp:344-365`
-//! (bobber-ready splash), `:399-411` (expiry),
-//! `:1589-1686` (`FISHINGNODE` use), `:1802-1811`
-//! (`FISHINGHOLE` use), `:848-863` (`getFishLoot`),
-//! `:1303-1312` (hole search), `ObjectMgr.cpp:10024-10063`
-//! (base-skill loader), `Player.cpp:5394-5407`
-//! (`UpdateFishingSkill`), `Player.cpp:7696-7793` +
-//! `:8051-8068` (`SendLoot` GO arm + `FISHING` remap),
-//! `LootHandler.cpp:498-507` (hole release),
-//! `Spell.cpp:2945-2948` (fishing-spot target),
-//! `GridNotifiers.h:702-727` (hole checker).
+//! Behavior pins: the transmitted effect, bobber-ready splash, expiry,
+//! fishing-node/fishing-hole use, zone fish-loot fallback, hole search,
+//! base-skill load, fishing-skill update, the GO loot send arm with the
+//! fishing remap, hole release, fishing-spot target, and the hole checker.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,7 +28,7 @@ use crate::stores::WorldStores;
 
 /// Fishing cast stand-in (effect 50, misc = bobber
 /// entry, fishing-spot target, channeled like the
-/// fork spell).
+/// real spell).
 const FISHING_SPELL: u32 = 8080;
 /// Bobber template entry.
 const BOBBER_ENTRY: u32 = 8081;
@@ -271,9 +262,8 @@ fn fishing_stores(
     stores.gameobject_templates =
         GameObjectTemplates::from_entries_for_tests(vec![bobber_info(), hole_info(2, 5)]);
     stores.loot.fishing = LootStore::from_fixtures_for_tests(fishing_rows, true);
-    // Pool loot lives in `gameobject_loot_template`
-    // (fork `Player.cpp:7764`); bobber fish loot in
-    // `fishing_loot_template`.
+    // Pool loot lives in `gameobject_loot_template`;
+    // bobber fish loot in `fishing_loot_template`.
     stores.loot.gameobject = LootStore::from_fixtures_for_tests(gameobject_rows, true);
     stores.areas = mangos_world_data::areas::AreaStore::from_entries_for_tests(area_rows());
     stores.fishing_base_skills =
@@ -433,7 +423,7 @@ fn place_bobber(fx: &mut Fixture, secs: u32, now: u64) -> ObjectGuid {
 }
 
 /// Dry-land cast: no grid liquid exists, so the effect
-/// 50 water gate must fail the cast fork-exactly.
+/// 50 water gate must fail the cast exactly.
 #[test]
 fn fishing_cast_without_water_fails_not_fishable() {
     let stores = fishing_stores(vec![(SUBZONE, fish_row(FISH_ITEM))], vec![]);
@@ -458,9 +448,8 @@ fn fishing_cast_without_water_fails_not_fishable() {
     assert!(!fx.map.casts.contains_key(&fx.caster), "no channel");
 }
 
-/// Bobber tick arms (fork `GameObject.cpp:344-365` +
-/// `:399-411`): splash readies the node (ACTIVE +
-/// sound + custom anim + forced update), expiry hooks
+/// Bobber tick arms (splash + expiry): splash readies the node
+/// (ACTIVE + sound + custom anim + forced update), expiry hooks
 /// the channel, notifies, and retires it.
 #[test]
 fn bobber_splash_readies_and_expiry_hooks_channel() {
@@ -499,8 +488,8 @@ fn bobber_splash_readies_and_expiry_hooks_channel() {
         "splash sound 3355"
     );
     // Expiry tick: NOT_HOOKED + channel end + retire
-    // (the delete lands on the following tick, fork
-    // `GO_JUST_DEACTIVATED` `Update` arm).
+    // (the delete lands on the following tick, the
+    // `GO_LOOT_JUST_DEACTIVATED` update arm).
     fx.map.tick(1000, 3_000, now + 31);
     let events = fx.map.drain_events();
     assert_eq!(
@@ -524,7 +513,7 @@ fn bobber_splash_readies_and_expiry_hooks_channel() {
     );
 }
 
-/// Node use, success path (fork `:1600-1686`): skill
+/// Node use, success path: skill
 /// beats the subzone base, the fish window opens on
 /// wire byte 3 and the channel ends; a full take +
 /// release retires the bobber. The skill is maxed so
@@ -589,7 +578,7 @@ fn bobber_use_success_opens_fish_window() {
     );
 }
 
-/// Node use, fail path (fork `:1680-1687` with the
+/// Node use, fail path (with the
 /// `SkillFail` defaults: loot/gain false, pool-rescue
 /// true): the fish escapes even next to a hole, no
 /// window opens, no skill moves, the bobber retires.
@@ -603,7 +592,7 @@ fn bobber_use_fail_escapes_without_hole() {
     let bobber = place_bobber(&mut fx, 30, now);
     // A pool in range must NOT rescue the roll under
     // the `SkillFail.Possible.FishingPool` default
-    // (fork `:1638-1645` skips the lookup on failure).
+    // (skips the lookup on failure).
     let pos = caster_pos(&fx);
     let hole = fx
         .map
@@ -646,7 +635,7 @@ fn bobber_use_fail_escapes_without_hole() {
     );
 }
 
-/// Success with a hole in range (fork `:1672-1678`):
+/// Success with a hole in range:
 /// the catch redirects to the pool window instead of
 /// the bobber window, and the bobber retires.
 #[test]
@@ -690,7 +679,7 @@ fn bobber_use_success_redirects_to_hole() {
     );
 }
 
-/// `UpdateFishingSkill` (fork `Player.cpp:5394-5407`):
+/// Fishing-skill update:
 /// skill below 75 always gains one point (chance
 /// 100), capped at max.
 #[test]
@@ -710,8 +699,8 @@ fn fishing_skill_gain_below_75_always() {
     assert_eq!(skill, 61, "skill 60 always gains (chance 100)");
 }
 
-/// Hole release uses roll (fork `LootHandler.cpp:498-507`
-/// and the `GO_JUST_DEACTIVATED` re-show): a
+/// Hole release uses roll (and the `GO_LOOT_JUST_DEACTIVATED`
+/// re-show): a
 /// delay-lapped static pool depletes and re-arms after
 /// its respawn delay; a below-min release re-arms at
 /// once.
@@ -737,8 +726,7 @@ fn hole_release_uses_roll() {
         go.spawned_by_default = true;
         go.respawn_delay_time = 60;
     }
-    // First sight flips the pool `READY` (fork
-    // `GameObject.cpp:382-383`).
+    // First sight flips the pool `READY`.
     fx.map.tick(1000, 1_000, now + 1);
     assert_eq!(
         fx.map.go_runtime.get(&hole).map(|r| r.loot_state),
@@ -814,7 +802,7 @@ fn hole_release_uses_roll() {
     );
 }
 
-/// `getFishLoot` zone fallback (fork `:848-863`): no
+/// Zone fish-loot fallback: no
 /// subzone template falls back to the zone template.
 #[test]
 fn fish_loot_falls_back_to_zone_template() {
@@ -839,8 +827,7 @@ fn fish_loot_falls_back_to_zone_template() {
 /// `HandleCancelChanneling` map arm: a live channel ends
 /// on demand (the Warlock campaign's `SPELL_IN_PROGRESS`
 /// cluster: Health Funnel/Hellfire channels poisoned the
-/// next cast), while a triggered channel is immune
-/// (fork `SpellHandler.cpp:491`).
+/// next cast), while a triggered channel is immune.
 #[test]
 fn interrupt_channeling_ends_live_channel_only() {
     let stores = fishing_stores(vec![], vec![]);
@@ -851,7 +838,7 @@ fn interrupt_channeling_ends_live_channel_only() {
         !fx.map.casts.contains_key(&fx.caster),
         "cancel-channelling must free the cast slot"
     );
-    // Triggered channels survive (fork early-return).
+    // Triggered channels survive (early return).
     start_fake_channel(&mut fx);
     if let Some(cast) = fx.map.casts.get_mut(&fx.caster) {
         cast.triggered = true;

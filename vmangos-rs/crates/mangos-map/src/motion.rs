@@ -1,14 +1,12 @@
-//! Server-side movement (Slice 4): spline launch/integration
-//! (`MoveSplineInit::Launch`, `Unit::UpdateSplineMovement`,
-//! `Unit::StopMoving`), ground heights from `.map` files, and
+//! Server-side movement: spline launch/integration
+//! (spline-init launch, spline-movement update,
+//! stop-moving), ground heights from `.map` files, and
 //! the `MotionMaster` generator stack subset — Idle, Point,
-//! Random, Waypoint, Home (Chase joins in the same slice's
-//! second half).
+//! Random, Waypoint, Home (Chase joins later).
 //!
-//! Recorded deviations at this stage (see
-//! `PHASE4-PROGRESS.md`): pathfinding is straight-line with
-//! ground-height clamping (Detour navmesh wiring lands with
-//! Chase); `GetHeight` is GridMap-only (no vmap height);
+//! Recorded deviations at this stage: pathfinding is straight-line
+//! with ground-height clamping (Detour navmesh wiring lands with
+//! Chase); height lookup is GridMap-only (no vmap height);
 //! walk/run toggle side packets ride with the speed/ACK
 //! work; waypoint `path_id` special sub-paths and Cyclic
 //! closed-loop splines are treated as plain repeating
@@ -37,8 +35,7 @@ use mangos_world_data::waypoints::WaypointPath;
 
 use crate::map::{Map, MapEvent};
 
-/// `MovementGeneratorType` values used here
-/// (`MotionMaster.h:36-59`).
+/// Movement-generator-type values used here.
 pub const IDLE_MOTION_TYPE: u32 = 0;
 pub const RANDOM_MOTION_TYPE: u32 = 1;
 pub const WAYPOINT_MOTION_TYPE: u32 = 2;
@@ -46,15 +43,15 @@ pub const CYCLIC_MOTION_TYPE: u32 = 3;
 pub const CHASE_MOTION_TYPE: u32 = 6;
 pub const HOME_MOTION_TYPE: u32 = 7;
 pub const FLIGHT_MOTION_TYPE: u32 = 8;
-/// `UNIT_FLAG_REMOVE_CLIENT_CONTROL` (`UnitDefines.h:543`).
+/// `UNIT_FLAG_REMOVE_CLIENT_CONTROL`: client-control removal.
 pub(crate) const UNIT_FLAG_REMOVE_CLIENT_CONTROL: u32 = 0x0000_0004;
-/// `UNIT_FLAG_TAXI_FLIGHT` (`UnitDefines.h:561`).
+/// `UNIT_FLAG_TAXI_FLIGHT`: taxi flight.
 pub(crate) const UNIT_FLAG_TAXI_FLIGHT: u32 = 0x0010_0000;
 pub const POINT_MOTION_TYPE: u32 = 9;
-/// `FOLLOW_MOTION_TYPE` (`MotionMaster.h:54`).
+/// `FOLLOW_MOTION_TYPE`: follow motion.
 pub const FOLLOW_MOTION_TYPE: u32 = 15;
 
-/// C++ `uint32` millisecond diffs flow into `int32` timers
+/// Millisecond diffs flow into `int32` timers
 /// with the wrapping cast; diffs are frame times, so the
 /// wrap case never occurs in practice.
 #[allow(clippy::cast_possible_wrap)]
@@ -62,12 +59,12 @@ const fn ms_i32(ms: u32) -> i32 {
     ms as i32
 }
 
-/// `BASE_MELEERANGE_OFFSET` (`UnitDefines.h:70`).
+/// `BASE_MELEE_RANGE_OFFSET`: base melee-range offset.
 const BASE_MELEE_RANGE_OFFSET: f32 = 1.333_333_4;
-/// `ATTACK_DISTANCE` (`ObjectDefines.h:25`).
+/// `ATTACK_DISTANCE`: attack distance.
 const ATTACK_DISTANCE: f32 = 5.0;
 
-/// `moveTypeToOpcode[type][0]` at 1.12.1 (spline forms).
+/// Spline-form speed opcodes at 1.12.1.
 const SPLINE_SPEED_OPCODES: [u16; 6] = [
     opcodes::SMSG_SPLINE_SET_WALK_SPEED,
     opcodes::SMSG_SPLINE_SET_RUN_SPEED,
@@ -76,7 +73,7 @@ const SPLINE_SPEED_OPCODES: [u16; 6] = [
     opcodes::SMSG_SPLINE_SET_SWIM_BACK_SPEED,
     opcodes::SMSG_SPLINE_SET_TURN_RATE,
 ];
-/// `moveTypeToOpcode[type][1]` (force-to-controller forms).
+/// Force-to-controller speed opcodes.
 const FORCE_SPEED_OPCODES: [u16; 6] = [
     opcodes::SMSG_FORCE_WALK_SPEED_CHANGE,
     opcodes::SMSG_FORCE_RUN_SPEED_CHANGE,
@@ -85,7 +82,7 @@ const FORCE_SPEED_OPCODES: [u16; 6] = [
     opcodes::SMSG_FORCE_SWIM_BACK_SPEED_CHANGE,
     opcodes::SMSG_FORCE_TURN_RATE_CHANGE,
 ];
-/// `moveTypeToOpcode[type][2]` (observer move-set forms).
+/// Observer move-set speed opcodes.
 const MOVE_SET_SPEED_OPCODES: [u16; 6] = [
     opcodes::MSG_MOVE_SET_WALK_SPEED,
     opcodes::MSG_MOVE_SET_RUN_SPEED,
@@ -122,7 +119,7 @@ fn flag_change_tables(flag: u32) -> Option<(u8, OpcodePair, OpcodePair, OpcodePa
         MovementFlags::WATER_WALKING => (
             MOVEMENT_CHANGE_WATER_WALK,
             (opcodes::SMSG_MOVE_WATER_WALK, opcodes::SMSG_MOVE_LAND_WALK),
-            // C++ observer form is MSG_MOVE_WATER_WALK for
+            // Observer form is MSG_MOVE_WATER_WALK for
             // both apply and remove (kept as-is).
             (opcodes::MSG_MOVE_WATER_WALK, opcodes::MSG_MOVE_WATER_WALK),
             (
@@ -158,7 +155,7 @@ fn flag_change_tables(flag: u32) -> Option<(u8, OpcodePair, OpcodePair, OpcodePa
     })
 }
 
-/// `MoveOptions` (`MotionMaster.h:71-79`, subset).
+/// Move options (subset).
 pub const MOVE_PATHFINDING: u32 = 0x001;
 pub const MOVE_WALK_MODE: u32 = 0x002;
 pub const MOVE_RUN_MODE: u32 = 0x004;
@@ -197,10 +194,8 @@ impl Heights {
     }
 
     /// Tile pair for a world position
-    /// (`TerrainInfo::GetGrid`, `GridMap.cpp:1107-1110` —
-    /// deliberately reversed: grid x derives from world
-    /// y). File names print `(map, ty, tx)`
-    /// (`LoadMapAndVMap` / `MMapManager::loadMap`).
+    /// (deliberately reversed: grid x derives from world
+    /// y). File names print `(map, ty, tx)`.
     #[allow(clippy::cast_possible_truncation, clippy::excessive_precision)] // C++ constants
     pub(crate) fn tile_pair(x: f32, y: f32) -> (i32, i32) {
         const SIZE_OF_GRIDS: f32 = 533.333_33;
@@ -230,9 +225,8 @@ impl Heights {
     pub fn ground_z(&mut self, x: f32, y: f32, z_hint: f32) -> f32 {
         let map_height = self.grid(x, y).map(|grid| grid.height(x, y));
         if self.vmaps.height_enabled() {
-            // TerrainInfo::GetHeightStatic (GridMap.cpp:806)
-            // transcription. The dynamic-tree max of
-            // Map::GetHeight is not modeled (recorded).
+            // Static height-calc transcription. The dynamic-tree max
+            // of map height is not modeled (recorded).
             use mangos_assets::gridmap::INVALID_HEIGHT_VALUE;
             /// `DEFAULT_HEIGHT_SEARCH`.
             const DEFAULT_HEIGHT_SEARCH: f32 = 10.0;
@@ -266,10 +260,10 @@ impl Heights {
             } else {
                 map_h
             };
-            // Callers here expect a usable z; the fork
+            // Callers here expect a usable z; the original
             // returns the sentinel and lets its callers
-            // cope (UpdateAllowedPositionZ clamps via
-            // GetHeight's VALID_HEIGHT check upstream).
+            // cope (allowed-position-Z clamps via
+            // the valid-height check upstream).
             return if out > INVALID_HEIGHT { out } else { z_hint };
         }
         match map_height {
@@ -278,7 +272,7 @@ impl Heights {
                 // than DEFAULT_HEIGHT_SEARCH (10) above the
                 // hint is treated as not applicable and the
                 // hint (navmesh/spawn Z) stands — dungeons
-                // sit under outdoor terrain. (The fork
+                // sit under outdoor terrain. (The original
                 // without vmap height is documented broken;
                 // this keeps vmap-less worlds usable.)
                 if h > INVALID_HEIGHT && h <= z_hint + 10.0 {
@@ -391,11 +385,10 @@ impl Map {
         }
     }
 
-    /// `PathInfo::calculate` + `BuildPolyPath` +
-    /// `BuildPointPath` subset: no poly-path reuse across
-    /// calls (C++ callers construct a fresh `PathFinder`
+    /// Path-calc + poly-path + point-path subset: no poly-path
+    /// reuse across calls (callers construct a fresh pathfinder
     /// per launch too), straight-path point extraction
-    /// instead of `findSmoothPath`, creature filter
+    /// instead of smooth-path, creature filter
     /// (walk + swim liquids), no swim/fly shortcut arms,
     /// no transports. Heights come from the `GridMap`
     /// subset of `UpdateAllowedPositionZ`.
@@ -537,8 +530,8 @@ impl Map {
 
     /// Path for a spline launch: navmesh when
     /// `pathfinding` is set (shortcut points on failure,
-    /// exactly like C++ `Move(&path)` consuming a
-    /// shortcut), straight line otherwise.
+    /// exactly like consuming a shortcut path),
+    /// straight line otherwise.
     pub(crate) fn build_path(
         &mut self,
         from: Position,
@@ -561,7 +554,7 @@ impl Map {
 #[allow(clippy::struct_excessive_bools)] // mirrors the MoveSplineInit setters
 pub struct SplineLaunch {
     /// Path points; element 0 is replaced with the unit's
-    /// real position at launch, as in C++.
+    /// real position at launch.
     pub path: Vec<Position>,
     pub walk: bool,
     pub flying: bool,
@@ -570,10 +563,10 @@ pub struct SplineLaunch {
     pub facing: Option<FacingInfo>,
     /// 0 = pick from movement flags (`SelectSpeedType`).
     pub velocity: f32,
-    /// `SetFirstPointId` (packet chunking starts here for
-    /// the launch packet; C++ default firstPoint is 1).
+    /// First-point id (packet chunking starts here for
+    /// the launch packet; default first point is 1).
     pub first_point_id: i32,
-    /// `SetStop()` — emits the stop form of `MONSTER_MOVE`.
+    /// Stop flag — emits the stop form of `MONSTER_MOVE`.
     pub done: bool,
 }
 
@@ -617,18 +610,17 @@ impl Map {
         self.creatures.get(&guid).map(|c| c.unit.world.position())
     }
 
-    /// `PvE` fly-hack arm (`TargetedMovementGenerator.cpp`
-    /// fly-hack + `MovementAnticheat::OnUnreachable`): a
+    /// PvE fly-hack arm (fly-hack + unreachable notify): a
     /// stationary player chase target floating above the
     /// owner's spline destination is unreachable on
     /// foot. Only the player-target, transport, and
-    /// position gates apply here: the fork's
+    /// position gates apply here: the original's
     /// water-level, knockback, and charmer exemptions
     /// have no equivalent at this map-side site (no
     /// water query in the Rust terrain layer; attacker
     /// state is not available). Default penalty is
     /// log-only. No combat-reach split exists here, so
-    /// `reach_between` carries the fork's reach sum
+    /// `reach_between` carries the reach sum
     /// with its +5 margins kept.
     pub(crate) fn push_unreachable_if_flying(&mut self, owner: ObjectGuid, target: ObjectGuid) {
         let Some(entry) = self.players.get(&target) else {
@@ -658,9 +650,9 @@ impl Map {
         }
     }
 
-    /// `SendMovementMessageToSet(packet, self)`: every
+    /// `broadcast_movement`: every
     /// player who sees `guid`, plus `guid` itself when it
-    /// is a player (the C++ `self` arm).
+    /// is a player (the self arm).
     pub(crate) fn broadcast_movement(&mut self, guid: ObjectGuid, packet: &WorldPacket) {
         let mut targets: Vec<ObjectGuid> = self
             .players
@@ -692,12 +684,11 @@ impl Map {
     /// server-side movement info at the destination) to
     /// the controller and `MSG_MOVE_TELEPORT` (no
     /// counter) to observers.
-    /// Creature near teleport (`Unit::NearTeleportTo`
-    /// creature arm): `SendTeleportToObservers`
+    /// Creature near teleport: teleport-to-observers
     /// (`MSG_MOVE_TELEPORT` with server-side movement
     /// info at the destination) before **and** after
-    /// `CreatureRelocation`, exactly as the fork
-    /// sends it. Motion-master Interrupt/Reset
+    /// `relocate_unit`, exactly as the original
+    /// sends it. Motion-master interrupt/reset
     /// collapses to a stop here (recorded).
     pub fn teleport_creature_in_map(&mut self, guid: ObjectGuid, position: Position) {
         self.stop_moving(guid);
@@ -794,29 +785,28 @@ impl Map {
             }
             // Watchers re-evaluate at the next scan; mark
             // every player's scan due when a mover crosses
-            // cells (cheap approximation of the C++
+            // cells (cheap approximation of the
             // relocation notification at this scale).
             for entry in self.players.values_mut() {
                 entry.scan_due = true;
             }
         }
-        // Server-side player relocation shares the fork
-        // `Player::SetPosition` discovery check.
+        // Server-side player relocation shares the original
+        // set-position discovery check.
         #[allow(clippy::float_cmp)]
         if guid.is_player() && (old.x != position.x || old.y != position.y || old.z != position.z) {
             self.check_area_explore(guid);
         }
     }
 
-    /// `Map::GetHeight` (`GridMap` + vmap static
+    /// Map height (`GridMap` + vmap static
     /// tree; dynamic-tree max not modeled).
     pub fn ground_z(&mut self, x: f32, y: f32, z_hint: f32) -> f32 {
         self.heights.ground_z(x, y, z_hint)
     }
 
-    /// `WorldObject::IsWithinLOSInMap` static half
-    /// (`Object.cpp:1617`): unit positions with the +2.0
-    /// height convention the selector uses (fork uses the
+    /// Within-LOS-in-map static half: unit positions with the +2.0
+    /// height convention the selector uses (the original uses the
     /// target z + 1.0 and the caster collision height; the
     /// +2.0 form is the established in-tree approximation).
     /// Fail-open without tiles, like the query itself.
@@ -864,8 +854,7 @@ impl Map {
             .get_object_hit_pos(x1, y1, z1, x2, y2, z2, modify_dist)
     }
 
-    /// `MoveSplineInit::Launch` (`MoveSplineInit.cpp:65-191`,
-    /// transport arms excluded). Returns the spline
+    /// `launch_spline` (transport arms excluded). Returns the spline
     /// duration in ms (0 when the unit is unknown).
     pub fn launch_spline(&mut self, guid: ObjectGuid, launch: SplineLaunch) -> i32 {
         let spline_id = self.spline_counter;
@@ -1030,8 +1019,8 @@ impl Map {
         WorldPacket::with_body(opcodes::SMSG_MONSTER_MOVE, payload.into_vec())
     }
 
-    /// `Unit::StopMoving` (`Unit.cpp:9136-9162`, non-force
-    /// arm; uninterruptible splines do not exist yet).
+    /// `stop_moving` (non-force arm; uninterruptible splines
+    /// do not exist yet).
     pub fn stop_moving(&mut self, guid: ObjectGuid) {
         let Some(unit) = self.unit_base_mut(guid) else {
             return;
@@ -1056,7 +1045,7 @@ impl Map {
         }
     }
 
-    /// `Unit::DisableSpline` (`Unit.cpp:10743-10750`).
+    /// `disable_spline`.
     pub(crate) fn disable_spline(unit: &mut UnitBase) {
         unit.world
             .movement_info
@@ -1066,8 +1055,8 @@ impl Map {
         unit.spline.interrupt();
     }
 
-    /// `Unit::UpdateSplineMovement` for every unit
-    /// (`Unit.cpp:10674-10730`, transport arm excluded).
+    /// `update_spline_movement` for every unit
+    /// (transport arm excluded).
     pub(crate) fn update_spline_movement(&mut self, diff_ms: u32) {
         let mut guids: Vec<ObjectGuid> = self.creatures.keys().copied().collect();
         guids.extend(self.players.keys().copied());
@@ -1129,8 +1118,8 @@ impl Map {
 // ---------------------------------------------------------------------------
 // MotionMaster + generators
 
-/// One movement generator (`MovementGenerator` subset as an
-/// enum; the C++ vtable becomes match dispatch).
+/// One movement generator (generator subset as an
+/// enum; the vtable becomes match dispatch).
 #[derive(Clone, Debug)]
 enum Generator {
     Idle,
@@ -1171,7 +1160,7 @@ enum Generator {
         current: u32,
     },
     Chase(ChaseState),
-    /// `FollowMovementGenerator` (Tier 4 B0-6):
+    /// Follow-movement generator:
     /// targeted-motion state shared with chase.
     Follow(ChaseState),
 }
@@ -1389,7 +1378,7 @@ impl Generator {
     }
 
     /// `Update(diff) -> bool` (false = expire self). The
-    /// C++ `UpdateAsync` halves run inline after the sync
+    /// async-update halves run inline after the sync
     /// half (single-threaded map).
     fn update(&mut self, map: &mut Map, guid: ObjectGuid, diff: u32) -> bool {
         match self {
@@ -1513,8 +1502,7 @@ impl Generator {
         nodes.len()
     }
 
-    /// `FlightPathMovementGenerator::Reset`
-    /// (`WaypointMovementGenerator.cpp:386-403`):
+    /// `flight_reset`:
     /// taxi state + client-control flags, then the
     /// flying spline over the remaining same-map
     /// vertices at `PLAYER_FLIGHT_SPEED` (32).
@@ -1558,12 +1546,11 @@ impl Generator {
         );
     }
 
-    /// `FlightPathMovementGenerator::Update`
-    /// (`WaypointMovementGenerator.cpp:405-422`):
+    /// `flight_update`:
     /// advance the vertex cursor with the spline,
     /// charging the next leg at path boundaries.
     /// Segment end at a map boundary also expires
-    /// the generator (fork `Finalize` then runs the
+    /// the generator (finalize, then runs the
     /// far-teleport continuation).
     fn flight_update(&mut self, map: &mut Map, guid: ObjectGuid) -> bool {
         let point_id = map
@@ -1843,8 +1830,8 @@ impl Generator {
                 self.waypoint_start_move(map, guid);
             }
         } else if stopped && !finalized {
-            // Externally stopped mid-spline: C++ waits
-            // STOP_TIME_FOR_PLAYER before resuming.
+            // Externally stopped mid-spline: waits
+            // 30s before resuming.
             if let Generator::Waypoint { next_move, .. } = self {
                 next_move.reset(30_000);
             }
@@ -1856,10 +1843,9 @@ impl Generator {
 
     // -- Chase -------------------------------------------------
     //
-    // Subset of `ChaseMovementGenerator`
-    // (`TargetedMovementGenerator.cpp:84-418`): no
+    // Subset of chase-movement generator: no
     // spreading/back-movement, no movement extrapolation,
-    // LOS always true until vmaps land. `_lostTarget`
+    // LOS always true until vmaps land. Lost-target
     // (victim mismatch) has no victim system yet — target
     // existence/aliveness is the loss condition; the AI
     // slice expires chase on victim change itself.
@@ -1936,8 +1922,8 @@ impl Generator {
             *stored = reachable;
             *recalculate = false;
             if result.kind == PathKind::NoPath {
-                // PATHFIND_NOPATH: C++ returns without
-                // launching (m_bReachable = false).
+                // No path: returns without
+                // launching (reachable = false).
                 return;
             }
             *target_reached = false;
@@ -1999,7 +1985,7 @@ impl Generator {
                     *recalculate = true;
                 } else {
                     // Stationary chase target: PvE fly-hack
-                    // arm (fork `Update` else-branch).
+                    // arm (update else-branch).
                     map.push_unreachable_if_flying(guid, target);
                 }
             }
@@ -2046,8 +2032,7 @@ impl Generator {
 }
 
 impl Generator {
-    /// `FollowMovementGenerator::Update`
-    /// (`TargetedMovementGenerator.cpp:650`): chase
+    /// Follow-movement-generator update: chase
     /// mechanics without the reach events; a
     /// stationary follower relaunch checks
     /// `IsFarEnoughToMoveStationaryFollower`.
@@ -2197,10 +2182,10 @@ fn home_set_target(map: &mut Map, guid: ObjectGuid) {
         }
     };
     let from = map.unit_position(guid).unwrap_or(dest);
-    // `path.calculate(x, y, z, true)`; spline only on
+    // Path calc; spline only on
     // PATHFIND_NORMAL, NearTeleportTo otherwise. The
-    // no-mesh shortcut counts as NORMAL|NOT_USING_PATH
-    // in C++ and launches.
+    // no-mesh shortcut counts as normal/shortcut
+    // in the original and launches.
     let result = map.find_path_points(from, dest, true, false);
     if matches!(result.kind, PathKind::Normal | PathKind::Shortcut) {
         map.launch_spline(
@@ -2253,7 +2238,7 @@ impl MotionMaster {
         }
     }
 
-    /// `UpdateMotion` (`MotionMaster.cpp:173-209`, without
+    /// `update_motion` (without
     /// the deferred-delete list — generators are values).
     fn update_motion(&mut self, map: &mut Map, guid: ObjectGuid, diff: u32) {
         if map
@@ -2297,7 +2282,7 @@ impl MotionMaster {
         }
     }
 
-    /// `Mutate` (`MotionMaster.cpp:672-699`): CHASE/HOME
+    /// `mutate`: CHASE/HOME
     /// tops expire instead of interrupting (DISTANCING
     /// exception has no generator yet).
     fn mutate(&mut self, map: &mut Map, guid: ObjectGuid, mut generator: Generator) {
@@ -2316,11 +2301,11 @@ impl MotionMaster {
         self.stack.push(generator);
     }
 
-    /// `Clear(false)`: pop to the bottom generator and
-    /// reset it (finalizers run after the reset in C++;
+    /// `clear`: pop to the bottom generator and
+    /// reset it (finalizers run after the reset in the original;
     /// ours only clear states, so order is unobservable
     /// here beyond `MovementInform` events, which we emit
-    /// on finalize as C++ does).
+    /// on finalize as the original does).
     pub(crate) fn clear(&mut self, map: &mut Map, guid: ObjectGuid) {
         let mut popped = Vec::new();
         while self.stack.len() > 1 {
@@ -2356,9 +2341,8 @@ impl Map {
         }
     }
 
-    /// `Creature::PauseOutOfCombatMovement`
-    /// (`MotionMaster.cpp:923-945`, default
-    /// `NPC_MOVEMENT_PAUSE_TIME` 180000 ms): only the
+    /// Pause-out-of-combat movement (default
+    /// 180000 ms movement pause): only the
     /// current random/waypoint generator pauses, and
     /// only out of combat.
     pub(crate) fn pause_out_of_combat_movement(&mut self, guid: ObjectGuid) {
@@ -2409,7 +2393,7 @@ impl Map {
             return None;
         }
         let ground = self.ground_z(x, y, center.z);
-        // C++: `if (vmapH > z) z = vmapH` with z starting
+        // `if (vmapH > z) z = vmapH` with z starting
         // at the center height.
         Some(Position {
             x,
@@ -2434,9 +2418,9 @@ impl Map {
     }
 
     /// Installs an idle motion master for a player
-    /// (bot locomotion, Phase 5 Slice D; fork players
+    /// (bot locomotion; original players
     /// always have one — taxi flight needs it for
-    /// human players too, Tier 4 step 4f). Never
+    /// human players too). Never
     /// replaces an existing stack.
     pub fn motion_initialize_player(&mut self, guid: ObjectGuid) {
         if self.players.contains_key(&guid) {
@@ -2511,7 +2495,7 @@ impl Map {
         let mut guids: Vec<ObjectGuid> = self.motion.keys().copied().collect();
         guids.sort_by_key(|g| g.raw());
         for guid in guids {
-            // Bot players (Phase 5 Slice D) carry a
+            // Bot players carry a
             // motion master too; human players never
             // get one inserted, so this stays a no-op
             // for them.
@@ -2609,7 +2593,7 @@ impl Map {
         );
     }
 
-    /// `MotionMaster::MoveFollow` (Tier 4 B0-6).
+    /// `creature_move_follow`.
     pub fn creature_move_follow(
         &mut self,
         guid: ObjectGuid,
@@ -2701,8 +2685,8 @@ impl Map {
         self.mutate_motion(guid, Generator::Idle);
     }
 
-    /// `MotionMaster::Clear` (S-41G movement seam): pop to the
-    /// bottom generator and reset it. Fork `Clear(false)` keeps
+    /// `motion_clear` (S-41G movement seam): pop to the
+    /// bottom generator and reset it. `Clear(false)` keeps
     /// the bottom generator alive (no expire); `Clear(false, true)`
     /// also resets it — both collapse to this reset here.
     pub(crate) fn motion_clear(&mut self, guid: ObjectGuid) {
@@ -2720,11 +2704,10 @@ impl Map {
         }
     }
 
-    /// `WorldObject::GetContactPoint` (`Object.h:520`) subset
-    /// (`CONTACT_DISTANCE` 0.5, `ObjectDefines.h:23`): point at
+    /// Contact-point subset (contact distance 0.5): point at
     /// `anchor` bounding radius + `distance2d` from the anchor
     /// toward the mover; the anchor's own position when already
-    /// within `distance2d`. Z follows the anchor (fork `GetNearPoint`
+    /// within `distance2d`. Z follows the anchor (near-point
     /// ground clamp unmodeled).
     pub(crate) fn contact_point(
         &self,
@@ -2763,9 +2746,8 @@ impl Map {
             .is_some_and(|master| master.top_chase_reachable().unwrap_or(false))
     }
 
-    /// `Unit::GetSpeed` read half (hunter-killer camp-walk timer,
-    /// `silithus.cpp:2355-2358`; rat `Deplacement` duration, fork
-    /// `stratholme.cpp` `Deplacement`).
+    /// Speed read half (hunter-killer camp-walk timer,
+    /// rat displacement duration).
     pub(crate) fn move_speed_of(&self, guid: ObjectGuid, move_type: usize) -> f32 {
         self.unit_base(guid).map_or(0.0, |u| u.speed(move_type))
     }
@@ -2819,7 +2801,7 @@ impl Map {
         self.motion.entry(guid).or_insert(master);
     }
 
-    /// `MotionMaster::MoveTaxiFlight` (both fork
+    /// `player_move_taxi_flight` (both
     /// overloads collapse to the materialized vertex
     /// list plus start index).
     pub fn player_move_taxi_flight(
@@ -2888,12 +2870,11 @@ impl Map {
         bytes
     }
 
-    /// `Unit::SetSpeedRate` (`Unit.cpp:7270-7288`):
+    /// `set_speed_rate`:
     /// player mover -> pending change + FORCE packet to
     /// the controller only; server mover -> real rate +
-    /// spline-set packet to the set. `UpdateSpeed` (the
-    /// aura-modifier computation feeding this) lands with
-    /// auras in Slice 5; callers pass the final rate.
+    /// spline-set packet to the set. The aura-modifier
+    /// computation lands with auras; callers pass the final rate.
     pub fn set_speed_rate(&mut self, guid: ObjectGuid, move_type: usize, rate: f32) {
         let rate = if rate < 0.0 { 0.0 } else { rate };
         let change_type = mangos_entities::unit::speed_change_type(move_type);
@@ -2933,8 +2914,8 @@ impl Map {
                 WorldPacket::with_body(SPLINE_SPEED_OPCODES[move_type], payload.into_vec());
             self.broadcast_movement(guid, &packet);
             // PropagateSpeedChange: active splines keep
-            // their baked velocity in this slice (C++
-            // generators re-init on next point; recorded).
+            // their baked velocity in this layer
+            // (generators re-init on next point; recorded).
         }
     }
 
@@ -3010,12 +2991,12 @@ impl Map {
         self.broadcast_movement_except(guid, &packet, guid);
     }
 
-    /// `Unit::SetFly` (`Unit.cpp:7413`, S-41F): `FLYING | MOVED`
-    /// movement-info flag flip. The fork has no field write here
+    /// `unit_set_fly` (S-41F): `FLYING | MOVED`
+    /// movement-info flag flip. The original has no field write here
     /// (unlike the `object_set_field` family); `MOVED` has no Rust
     /// reader today (write-only dead state), so the extra bit is
-    /// behavior-neutral. `Player::SetFly` transport removal and
-    /// heartbeat have no creature call sites in this slice
+    /// behavior-neutral. Player set-fly transport removal and
+    /// heartbeat have no creature call sites in this layer
     /// (recorded deviation).
     pub fn unit_set_fly(&mut self, guid: ObjectGuid, enable: bool) {
         let Some(unit) = self.unit_base_mut(guid) else {
@@ -3030,9 +3011,9 @@ impl Map {
         }
     }
 
-    /// `Unit::SetLevitate` (`Unit.cpp:7405`, S-41F): `LEVITATING`
-    /// movement-info flag flip (fork has no `MOVED` arm here,
-    /// unlike `SetFly`).
+    /// `unit_set_levitate` (S-41F): `LEVITATING`
+    /// movement-info flag flip (the original has no `MOVED` arm here,
+    /// unlike set-fly).
     pub fn unit_set_levitate(&mut self, guid: ObjectGuid, enable: bool) {
         let Some(unit) = self.unit_base_mut(guid) else {
             return;
@@ -3143,7 +3124,7 @@ impl Map {
         }
         if apply && flag == MovementFlags::ROOT {
             // Rooted units stop (the spline is interrupted
-            // by the root aura path in C++; StopMoving is
+            // by the root aura path; `stop_moving_if_moving` is
             // the visible equivalent here).
             self.stop_moving_if_moving(guid);
         }
@@ -3187,7 +3168,7 @@ impl Map {
     }
 
     /// Current follow target, when the top generator
-    /// is a follow (Tier 4 B0-6).
+    /// is a follow.
     #[must_use]
     pub fn follow_target_of(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
         match self.motion.get(&guid).and_then(|m| m.stack.last()) {

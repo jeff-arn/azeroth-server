@@ -95,8 +95,7 @@ pub struct PopulationCore {
 }
 
 impl PopulationCore {
-    /// `Load` steps 2/4/5/7 (rows supplied by host;
-    /// config clamped against row count like fork).
+    /// Loads rows from the host (config clamped against row count).
     #[must_use]
     pub fn load(mut config: PopulationConfig, rows: Vec<(u32, u32, String)>) -> Self {
         let mut entries = Vec::with_capacity(rows.len());
@@ -159,9 +158,8 @@ impl PopulationCore {
         stats
     }
 
-    /// `GetScaledBotTarget` (host supplies the
-    /// offset-adjusted local hour like the fork's
-    /// `gmtime` + `RandomBot.TimezoneOffset`).
+    /// Scaled bot target for `local_hour` (host supplies the
+    /// offset-adjusted local hour).
     #[must_use]
     pub fn scaled_target(&self, local_hour: u32) -> u32 {
         let hour = i32::try_from(local_hour % 24).unwrap_or(0);
@@ -172,7 +170,7 @@ impl PopulationCore {
         }
         #[allow(clippy::cast_precision_loss)]
         let t = dist as f32 / 12.0;
-        // Fork literally uses 3.14159; keep numeric parity.
+        // 3.14159, matching the reference curve exactly.
         #[allow(clippy::approx_constant, clippy::manual_midpoint)]
         let factor = (1.0 + (t * 3.14159).cos()) / 2.0;
         #[allow(clippy::cast_precision_loss)]
@@ -187,8 +185,7 @@ impl PopulationCore {
         target.max(1)
     }
 
-    /// `AddRandomBot` weighted walk (fork compares
-    /// before subtracting; mirrored exactly).
+    /// Weighted walk (compares before subtracting).
     pub fn add_random(&mut self, pick: &mut Pick<'_>) -> Option<u32> {
         let mut alea = urand(pick, 0, self.total_chance);
         for entry in &mut self.entries {
@@ -205,8 +202,8 @@ impl PopulationCore {
         None
     }
 
-    /// `DeleteRandomBot` (fork rolls 0..=online and
-    /// matches the running 1-based count).
+    /// Deletes a random online bot (rolls 0..=online, matching the running
+    /// 1-based count).
     pub fn delete_random(&mut self, pick: &mut Pick<'_>) -> Option<u32> {
         let online = self.stats().online_count;
         if online < 1 {
@@ -226,7 +223,7 @@ impl PopulationCore {
         None
     }
 
-    /// `AddOrRemoveBot`.
+    /// Logs a bot in or out toward the scaled target.
     pub fn add_or_remove(
         &mut self,
         local_hour: u32,
@@ -309,8 +306,7 @@ impl PopulationCore {
         }
     }
 
-    /// Mark a manually added bot (`AddBot`) loading;
-    /// inserts a temporary entry like the fork.
+    /// Marks a manually added bot loading; inserts a temporary entry.
     pub fn mark_manual_add(&mut self, guid: u32) {
         if let Some(entry) = self.entry_mut(guid) {
             entry.state = BotEntryState::Loading;
@@ -340,9 +336,8 @@ impl PopulationCore {
         self.total_chance = self.total_chance.saturating_sub(old).saturating_add(chance);
     }
 
-    /// `Start` / stop (`.bot start|stop` flips the
-    /// random-bots switch; stop has no fork body
-    /// beyond the mgr flag path used here).
+    /// Enables/disables random bots (`.bot start|stop` flips the
+    /// random-bots switch; disabling only flips the manager flag).
     pub fn set_enabled(&mut self, enabled: bool) {
         self.config.enable_random_bots = enabled;
     }
@@ -359,10 +354,9 @@ mod tests {
 
     #[test]
     fn total_bots_is_the_load_time_snapshot() {
-        // Fork `m_stats.totalBots = m_bots.size()` runs
-        // once in `Load` step 7; a manual add of a
-        // non-roster guid creates an entry but must not
-        // move the reported total.
+        // total_bots is the load-time snapshot: set once in `load`;
+        // a manual add of a non-roster guid creates an entry but
+        // must not move the reported total.
         let mut core = PopulationCore::load(
             PopulationConfig::default(),
             vec![(10, 5, String::new()), (11, 5, String::new())],

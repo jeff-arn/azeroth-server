@@ -1,9 +1,8 @@
-//! Tier 3 Slice 3 step 5 (Alterac Valley) live
-//! evidence on the dev bench: match setup, node
+//! Alterac Valley live evidence on the dev bench: match setup, node
 //! timers, resource ticks, node graveyards, score
 //! counters and win flow through the production
-//! `bg_av.rs`. Expected values from fork
-//! `BattleGroundAV.cpp` constants (marker
+//! `bg_av.rs`. Expected values from
+//! constants (marker
 //! `LIVE-AV-PASS`).
 
 use std::collections::HashMap;

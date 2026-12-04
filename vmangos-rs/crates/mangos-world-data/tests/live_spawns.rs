@@ -1,10 +1,10 @@
 //! Live spawn loads against the dev-bench world DB.
 //! `#[ignore]`d + gated on `TEST_MYSQL_URL_WORLD`. Read-only.
 //! Counts and spot values come from independent SQL (2026-10-19;
-//! grid totals re-derived 2026-11-12 for the B0-8 semantics:
+//! grid totals re-derived 2026-11-12 for the event-gating semantics:
 //! event-controlled spawns grid-register at load and are gated
-//! at materialization in `mangos-map`) that encodes the C++
-//! loader filters, not from the loaders.
+//! at materialization in `mangos-map`) that encodes the loader
+//! filters, not from the loaders.
 
 use mangos_db::DbActor;
 use mangos_world_data::creature_template::{TemplateValidation, load_creature_templates};
@@ -40,7 +40,7 @@ fn bench_spawns_load() {
     let mut spawns = load_all(&actor);
 
     // Independent SQL counts (see file header).
-    assert_eq!(spawns.creature_count(), 66_223); // +1: bench res-fixer spawn (Tier 3 step 5 probe)
+    assert_eq!(spawns.creature_count(), 66_223); // +1: bench res-fixer spawn
     assert_eq!(spawns.gameobject_count(), 56_645);
     assert_eq!(spawns.grid().creature_count(), 65_622);
     assert_eq!(spawns.grid().gameobject_count(), 24_044);
@@ -68,8 +68,8 @@ fn bench_spawns_load() {
     assert!(spawns.gameobject(233).is_some(), "transport spawn stored");
 
     // Reload into the same store must not double-add to the grid
-    // (alreadyPresent). Templates/maps reload with it (C++ keeps
-    // one ObjectMgr, so this mirrors the reload entry points).
+    // (alreadyPresent). Templates/maps reload with it (one shared
+    // store, so this exercises the reload entry points).
     let templates = actor
         .call(|conn| load_creature_templates(conn, 10, &TemplateValidation::default()))
         .expect("templates")

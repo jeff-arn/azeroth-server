@@ -1,14 +1,12 @@
-//! Pet runtime (Tier 1 Slice 2): `Unit::EffectSummonPet`
-//! / `Pet::LoadPetFromDB` materialization, charm state
-//! (action bar, react/command), follow + defensive
-//! combat through the Chase generator, hunter pet XP,
-//! and `character_pet` save snapshots emitted as
-//! [`MapEvent`]s at the fork's trigger points.
+//! Pet runtime: summon-pet effect materialization,
+//! charm state (action bar, react/command), follow +
+//! defensive combat through the Chase generator,
+//! hunter pet XP, and `character_pet` save snapshots
+//! emitted as [`MapEvent`]s at the save trigger
+//! points.
 //!
-//! Deviations recorded in
-//! `docs/rust-migration-evidence/TIER1-PROGRESS.md`
-//! (Slice 2 inventory): no taming, stables, mini
-//! pets, happiness/loyalty ticking, pet aura/cooldown
+//! Recorded subset: no taming, stables, mini pets,
+//! happiness/loyalty ticking, pet aura/cooldown
 //! persistence, or guardian typing of temp summons.
 
 use std::f32::consts::FRAC_PI_2;
@@ -76,10 +74,10 @@ pub fn make_action_button(action: u32, kind: u32) -> u32 {
     (action & 0x00FF_FFFF) | (kind << 24)
 }
 
-/// `CharmInfo::InitPetActionBar`: attack/follow/stay,
-/// 4 disabled spell slots, aggressive/defensive/
-/// passive. The fork writes `COMMAND_ATTACK - i` for
-/// both command and reaction triples.
+/// Default pet action bar: attack/follow/stay, 4
+/// disabled spell slots, aggressive/defensive/
+/// passive. Writes `COMMAND_ATTACK - i` for both
+/// command and reaction triples.
 #[must_use]
 pub fn default_action_bar() -> [(u32, u32); 10] {
     let mut bar = [(ACT_DISABLED, 0u32); 10];
@@ -102,7 +100,7 @@ pub struct PetSpell {
 }
 
 /// Live charm state for one controlled pet
-/// (`CharmInfo` + `Pet` members that persist).
+/// (charm + pet members that persist).
 #[derive(Clone, Debug)]
 pub struct PetState {
     pub owner: ObjectGuid,
@@ -112,8 +110,8 @@ pub struct PetState {
     pub created_by_spell: u32,
     pub react_state: u8,
     pub command_state: u8,
-    /// Explicit `COMMAND_ATTACK` victim (fork keeps it
-    /// as the pet AI's attack target).
+    /// Explicit `COMMAND_ATTACK` victim (kept as the
+    /// pet AI's attack target).
     pub commanded_victim: Option<ObjectGuid>,
     pub action_bar: [(u32, u32); 10],
     pub spells: Vec<PetSpell>,
@@ -122,7 +120,7 @@ pub struct PetState {
     pub training_points: i32,
     pub reset_talents_cost: u32,
     pub reset_talents_time: u64,
-    /// `Pet::m_enabled` (action bar usability).
+    /// Whether the action bar is usable.
     pub enabled: bool,
 }
 
@@ -133,26 +131,25 @@ impl PetState {
 }
 
 /// Where a materialized pet came from, for the
-/// health/mana/death rules of `LoadPetFromDB`.
+/// health/mana/death load rules.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PetLoadKind {
-    /// Fresh `EffectSummonPet` creation.
+    /// Fresh summon-pet creation.
     New,
     /// DB row loaded as the login pet (`current`).
     Current,
     /// DB row loaded by a summon spell.
     Called,
     /// DB row loaded out of a stable slot by pet
-    /// number (Tier 4 step 4h); behaves like `Called`
-    /// (slot promotion applies).
+    /// number; behaves like `Called` (slot promotion
+    /// applies).
     StableOut,
 }
 
 impl Map {
-    /// `Pet::SetEnabled` (`Pet.cpp:2335`): flip
-    /// `m_enabled` and inform the owner with
-    /// `SMSG_PET_MODE` (guid, react, command, 0,
-    /// enabled ? 0x0 : 0x8).
+    /// Sets whether the pet is enabled and informs
+    /// the owner with `SMSG_PET_MODE` (guid, react,
+    /// command, 0, enabled ? 0x0 : 0x8).
     pub(crate) fn set_pet_enabled(&mut self, pet: ObjectGuid, on: bool) {
         let Some((owner, react, command)) = self.pets.get_mut(&pet).map(|st| {
             st.enabled = on;
@@ -170,8 +167,8 @@ impl Map {
         self.send_to_player(owner, packet);
     }
 
-    /// The controlled pet of `owner`, if any
-    /// (`Unit::GetPet` by `UNIT_FIELD_SUMMON` guid).
+    /// The controlled pet of `owner`, if any (found
+    /// by `UNIT_FIELD_SUMMON` guid).
     #[must_use]
     pub fn pet_of(&self, owner: ObjectGuid) -> Option<ObjectGuid> {
         self.pets
@@ -187,15 +184,14 @@ impl Map {
     }
 
     /// Pet owner for threat/XP attribution
-    /// (`GetCharmerOrOwnerPlayerOrPlayerItself` pet arm).
+    /// (charmer/owner pet arm).
     #[must_use]
     pub fn pet_owner(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
         self.pets.get(&guid).map(|st| st.owner)
     }
 
-    /// `Spell::EffectSummonPet` + `Unit::EffectSummonPet`
-    /// for the controlled-pet subset. Returns the pet
-    /// guid on success.
+    /// Summon-pet effect for the controlled-pet
+    /// subset. Returns the pet guid on success.
     pub fn summon_pet_effect(
         &mut self,
         caster: ObjectGuid,
@@ -203,7 +199,7 @@ impl Map {
         pet_entry: u32,
         pet_level: u32,
     ) -> Option<ObjectGuid> {
-        // UnsummonOldPetBeforeNewSummon(entry, true).
+        // Unsummon the old pet before the new summon.
         if let Some(old) = self.pet_of(caster) {
             let old_entry = self.creatures.get(&old).map_or(0, |c| c.original_entry);
             let old_dead = !self.unit_is_alive(old);
@@ -251,7 +247,7 @@ impl Map {
             None,
             PetLoadKind::New,
         )?;
-        // New summon pet row state (fork field writes).
+        // New summon pet row state (default field values).
         let name = self.generate_pet_name(pet_entry);
         let mut spells = Vec::new();
         let mut teach = Vec::new();
@@ -296,9 +292,8 @@ impl Map {
         };
         self.register_pet(guid, state);
         if caster.is_player() {
-            // Fork saves immediately + pushes the row
-            // into its cache; mirror into deferred rows
-            // so a same-session re-summon loads it.
+            // Save immediately into deferred rows so a
+            // same-session re-summon loads it.
             let row = self.pet_snapshot(guid, PET_SAVE_AS_CURRENT);
             if let Some(row) = row {
                 self.upsert_pet_row(caster, row.clone());
@@ -312,8 +307,8 @@ impl Map {
         Some(guid)
     }
 
-    /// `Player::LoadPet` at world entry: the slot-0
-    /// row (temporary summons excluded by the fork).
+    /// Login-pet load at world entry: the slot-0
+    /// row (temporary summons excluded).
     pub fn load_current_pet(&mut self, owner: ObjectGuid) {
         if self.pet_of(owner).is_some() {
             return;
@@ -330,8 +325,8 @@ impl Map {
         }
     }
 
-    /// `LoadPetFromDB` selection over the player's
-    /// loaded rows. `pet_entry == 0` loads any
+    /// Pet-row selection over the player's loaded
+    /// rows. `pet_entry == 0` loads any
     /// current/non-stabled row (Call Pet / login).
     fn load_pet_from_rows(
         &mut self,
@@ -359,14 +354,14 @@ impl Map {
                         }
                     }
                 })
-                // Fork takes the first matching row.
+                // Takes the first matching row.
                 .cloned()?
         };
         self.load_pet_with_row(owner, &row, kind)
     }
 
-    /// Stable load by pet number (`LoadPetFromDB`
-    /// with an explicit `petNumber`, Tier 4 step 4h).
+    /// Stable load by pet number (explicit pet
+    /// number).
     pub fn load_pet_by_number(&mut self, owner: ObjectGuid, pet_number: u32) -> bool {
         let row = self.players.get(&owner).and_then(|entry| {
             entry
@@ -412,7 +407,7 @@ impl Map {
         };
         let guid =
             self.materialize_pet(owner, row.id, template, pet_kind, level, Some(row), kind)?;
-        // Slot promotion (fork UPDATE pair + cache).
+        // Slot promotion (DB update pair + deferred-row cache).
         if row.slot != PET_SAVE_AS_CURRENT {
             let owner_low = owner.counter();
             self.events.push(MapEvent::PromotePet {
@@ -461,7 +456,7 @@ impl Map {
     }
 
     /// Spawn the creature aggregate and insert it
-    /// into the map (fork `Create` + `Map::Add`).
+    /// into the map.
     #[allow(clippy::too_many_arguments)]
     fn materialize_pet(
         &mut self,
@@ -517,8 +512,8 @@ impl Map {
             &mut self.rng,
         )
         .ok()?;
-        // CreatureCreatePos(owner, owner_o, FOLLOW_DIST,
-        // FOLLOW_ANGLE): near point at (o + angle).
+        // Spawn near the owner at (owner angle +
+        // follow angle).
         let radius = creature
             .unit
             .world
@@ -546,8 +541,8 @@ impl Map {
             }
             None => REACT_DEFENSIVE,
         };
-        // Owner linkage fields (fork SetOwnerGuid /
-        // SetCreatorGuid write SUMMONEDBY/CREATEDBY).
+        // Owner linkage fields (summoned-by /
+        // created-by owner guids).
         let owner_faction = self
             .unit_base(owner)
             .map_or(0, mangos_entities::unit::UnitBase::faction_template);
@@ -574,9 +569,9 @@ impl Map {
         Some(guid)
     }
 
-    /// Row application tail of `LoadPetFromDB`
-    /// (display, name, xp fields, health/mana,
-    /// hunter loyalty/power, death-on-load).
+    /// Row application tail (display, name, xp
+    /// fields, health/mana, hunter loyalty/power,
+    /// death-on-load).
     fn apply_pet_row(
         &self,
         creature: &mut Creature,
@@ -619,9 +614,8 @@ impl Map {
             }
         }
         if kind == PetKind::Hunter {
-            // Happiness max 1050000-ish create value is
-            // GetCreatePowers(HAPPINESS); unit register
-            // default applies. Power type focus.
+            // Happiness max from the create value;
+            // power type focus.
             let max_happiness = creature.unit.create_power(crate::pets::POWER_HAPPINESS_IDX);
             creature
                 .unit
@@ -654,7 +648,7 @@ impl Map {
         }
     }
 
-    /// Register live state + owner fields (`SetPet`).
+    /// Register live state + owner fields.
     fn register_pet(&mut self, guid: ObjectGuid, state: PetState) {
         let owner = state.owner;
         let react = state.react_state;
@@ -675,7 +669,7 @@ impl Map {
         }
     }
 
-    /// Clear owner linkage (`SetPet(nullptr)`).
+    /// Clear owner linkage.
     fn unregister_pet(&mut self, guid: ObjectGuid) {
         let Some(state) = self.pets.remove(&guid) else {
             return;
@@ -702,10 +696,9 @@ pub const PET_SAVE_AS_DELETED_MODE: u32 = u32::MAX;
 /// re-exported for the row application).
 pub const POWER_HAPPINESS_IDX: usize = mangos_entities::unit::POWER_HAPPINESS;
 
-/// `CleanupActionBar`: drop bar spell entries the
-/// pet doesn't know (type becomes `ACT_DISABLED`/0 in
-/// the fork for unknown spells — it zeroes the
-/// action; spell slots only).
+/// Action-bar cleanup: drop bar spell entries the
+/// pet doesn't know (unknown spells zero the action;
+/// spell slots only).
 fn cleanup_action_bar(mut bar: [(u32, u32); 10], spells: &[(u32, u32)]) -> [(u32, u32); 10] {
     for slot in &mut bar {
         if matches!(slot.0, ACT_DISABLED | ACT_ENABLED | ACT_PASSIVE)
@@ -719,9 +712,9 @@ fn cleanup_action_bar(mut bar: [(u32, u32); 10], spells: &[(u32, u32)]) -> [(u32
 }
 
 impl Map {
-    /// `Pet::Unsummon(mode, owner)` runtime half:
-    /// combat stop, action-bar removal, save/delete
-    /// snapshot, despawn. `mode` is a `PET_SAVE` slot or
+    /// Unsummon runtime half: combat stop,
+    /// action-bar removal, save/delete snapshot,
+    /// despawn. `mode` is a pet-save slot or
     /// [`PET_SAVE_AS_DELETED_MODE`].
     pub fn unsummon_pet(&mut self, guid: ObjectGuid, mode: u32) {
         let Some(state) = self.pets.get(&guid).cloned() else {
@@ -730,7 +723,7 @@ impl Map {
         self.attack_stop(guid);
         self.cancel_cast(guid, false);
         if state.owner.is_player() {
-            // RemovePetActionBar: SMSG_PET_SPELLS with
+            // Action-bar removal: `SMSG_PET_SPELLS` with
             // an empty guid.
             let mut payload = PacketWriter::new();
             payload.write_u64_le(0);
@@ -749,7 +742,7 @@ impl Map {
                     .retain(|r| r.id != state.pet_number);
             }
         } else if let Some(row) = self.pet_snapshot(guid, mode) {
-            // Dead pets never save AS_CURRENT (fork).
+            // Dead pets never save as current.
             let mode = if mode == PET_SAVE_AS_CURRENT && !self.unit_is_alive(guid) {
                 PET_SAVE_NOT_IN_SLOT
             } else {
@@ -770,15 +763,15 @@ impl Map {
     }
 
     /// Unsummon the owner's pet if present (logout
-    /// `RemovePet(PET_SAVE_AS_CURRENT)`).
+    /// save-as-current).
     pub fn unsummon_owner_pet(&mut self, owner: ObjectGuid, mode: u32) {
         if let Some(pet) = self.pet_of(owner) {
             self.unsummon_pet(pet, mode);
         }
     }
 
-    /// Live pet -> `character_pet` row (the field
-    /// reads of `SavePetToDB`).
+    /// Live pet -> `character_pet` row (field reads
+    /// for the save).
     #[must_use]
     pub fn pet_snapshot(&self, guid: ObjectGuid, mode: u32) -> Option<PetRow> {
         let state = self.pets.get(&guid)?;
@@ -833,7 +826,7 @@ impl Map {
         }
     }
 
-    /// `ObjectMgr::GeneratePetName` with the family /
+    /// Generated pet name with the family /
     /// template-name fallback.
     fn generate_pet_name(&mut self, entry: u32) -> String {
         if let Some(name) = self
@@ -849,13 +842,12 @@ impl Map {
             .map_or_else(|| "Pet".to_string(), |t| t.name.clone())
     }
 
-    /// `Pet::InitPetCreateSpells` (create-spell list,
+    /// Initial pet-create spells (create-spell list,
     /// teach-spell registration for hunter owners,
-    /// training-point debit). Family passives
-    /// (`LearnPetPassives`) and owner pet auras
-    /// (`CastPetAuras`) are unmodeled — no
-    /// `sPetFamilySpellsStore` equivalent is loaded
-    /// yet; recorded in the Slice 2 inventory.
+    /// training-point debit). Family passives and
+    /// owner pet auras are unmodeled — no
+    /// pet-family-spells store is loaded yet;
+    /// recorded in the behavior inventory.
     fn init_pet_create_spells(
         &mut self,
         owner: ObjectGuid,
@@ -879,16 +871,14 @@ impl Map {
                 if first.effect == effect::LEARN_SPELL || first.effect == effect::LEARN_PET_SPELL {
                     let taught = first.trigger_spell;
                     if owner.is_player() && !self.player_knows_spell(owner, id) {
-                        // `Spells::IsPassiveSpell`:
-                        // SPELL_ATTR_PASSIVE.
+                        // Passive check (passive attribute bit).
                         let passive = self
                             .stores
                             .spells
                             .get(taught)
                             .is_some_and(|s| s.attributes & 0x0000_0040 != 0);
                         if passive {
-                            // Owner learns the passive
-                            // directly (fork LearnSpell).
+                            // Owner learns the passive directly.
                             if let Some(entry) = self.players.get_mut(&owner) {
                                 entry.player.learn_spell(id);
                             }
@@ -910,10 +900,9 @@ impl Map {
         }
     }
 
-    /// `GetTPForSpell` core: `SkillLineAbility`
-    /// `reqtrainpoints` of the first matching row
-    /// (`SkillLineAbility` store landed in Tier 4
-    /// step 4e; wired here).
+    /// Training-points-for-spell core: required
+    /// training points of the first matching
+    /// skill-line row.
     fn training_points_for_spell(&self, spell_id: u32) -> i32 {
         self.stores
             .spells
@@ -924,15 +913,14 @@ impl Map {
             })
     }
 
-    /// `ObjectMgr::GetXPForPetLevel`.
+    /// XP for a pet level (quarter of the player XP).
     #[must_use]
     pub fn xp_for_pet_level(&self, level: u32) -> u32 {
         self.stores.player_infos.xp_for_level(level) / 4
     }
 
-    /// `Pet::GivePetXP` (hunter pets only; personal
-    /// XP-rate customization is a fork feature the
-    /// Rust player does not carry yet).
+    /// Give pet XP (hunter pets only; per-player
+    /// XP-rate customization is not carried yet).
     pub fn give_pet_xp(&mut self, pet: ObjectGuid, xp: u32) {
         let Some(state) = self.pets.get(&pet).cloned() else {
             return;
@@ -971,7 +959,7 @@ impl Map {
         }
     }
 
-    /// `Pet::GivePetLevel`.
+    /// Applies a pet level-up.
     fn give_pet_level(&mut self, pet: ObjectGuid, level: u32) {
         let Some(state) = self.pets.get(&pet).cloned() else {
             return;
@@ -1017,7 +1005,7 @@ impl Map {
         }
     }
 
-    /// `Spell::EffectLearnPetSpell`.
+    /// Learn-pet-spell effect.
     pub fn learn_pet_spell_effect(&mut self, owner: ObjectGuid, learn_spell_id: u32) {
         let Some(pet) = self.pet_of(owner) else {
             return;
@@ -1037,8 +1025,7 @@ impl Map {
                     active: ACT_DISABLED,
                 });
             }
-            // Fork LearnSpell also fills the first
-            // empty bar spell slot.
+            // Also fills the first empty bar spell slot.
             if !st.action_bar.iter().any(|(_, a)| *a == learn_spell_id)
                 && let Some(slot) = st
                     .action_bar
@@ -1058,13 +1045,13 @@ impl Map {
         self.send_pet_spells(owner, pet);
     }
 
-    /// `Pet::CanLearnPetSpell` subset: not already
+    /// Learn-pet-spell check subset: not already
     /// known at an equal/higher rank, enough training
     /// points, pet level meets the spell's level
     /// requirement. (Family/skill-line gating beyond
-    /// TP cost rides the spell's own data; the fork's
-    /// `GetPetFamily`-skill checks are recorded as
-    /// unmodeled remainder.)
+    /// TP cost rides the spell's own data;
+    /// family-skill checks are recorded as unmodeled
+    /// remainder.)
     fn can_learn_pet_spell(&self, pet: ObjectGuid, spell_id: u32) -> bool {
         let Some(state) = self.pets.get(&pet) else {
             return false;
@@ -1081,8 +1068,7 @@ impl Map {
         state.training_points >= self.training_points_for_spell(spell_id)
     }
 
-    /// `Player::PetSpellInitialize` packet for the
-    /// owner's session.
+    /// Pet-spells-init packet for the owner's session.
     pub fn send_pet_spells(&mut self, owner: ObjectGuid, pet: ObjectGuid) {
         let Some(packet) = self.build_pet_spells(pet) else {
             return;
@@ -1113,7 +1099,7 @@ impl Map {
         } else {
             payload.write_u8(0);
         }
-        // WritePetSpellsCooldown.
+        // Pet spell cooldowns.
         let mut cooldowns: Vec<(u32, u16, u32, u32)> = Vec::new();
         for ((caster, key), entry) in &self.cooldowns {
             if *caster != pet || *key & 0x8000_0000 != 0 {
@@ -1153,12 +1139,12 @@ impl Map {
 }
 
 impl Map {
-    /// `PetAI::UpdateAI` subset: commanded/defensive
+    /// Pet AI update subset: commanded/defensive
     /// victim selection, chase + melee through the
     /// shared combat paths, autocast, follow/stay.
     /// Owner-attacker discovery uses melee attackers
-    /// (`bot_attackers_of`); the fork's attacker set
-    /// also includes pure spell attackers (recorded).
+    /// (`bot_attackers_of`); pure spell attackers are
+    /// a recorded gap.
     pub(crate) fn pet_ai_update(&mut self, guid: ObjectGuid) {
         let Some(state) = self.pets.get(&guid).cloned() else {
             return;
@@ -1197,9 +1183,9 @@ impl Map {
         if let Some(victim) = victim {
             if current_victim != Some(victim) {
                 self.attack_start(guid, victim);
-                // The victim fights back (`SetInCombatWith`
-                // in `Unit::Attack`): seed its threat so
-                // creature AI can select the pet.
+                // The victim fights back on attack: seed
+                // its threat so creature AI can select
+                // the pet.
                 if self.creatures.contains_key(&victim) {
                     self.add_threat(victim, guid, 0.0);
                     self.set_in_combat_flag(victim, true);
@@ -1241,8 +1227,8 @@ impl Map {
         }
     }
 
-    /// Autocast pass (`PetAI` spell loop subset): the
-    /// first enabled autocast spell that starts.
+    /// Autocast pass: the first enabled autocast
+    /// spell that starts.
     fn pet_autocast(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         let Some(state) = self.pets.get(&guid).cloned() else {
             return;
@@ -1282,7 +1268,7 @@ impl Map {
         }
     }
 
-    /// `HandlePetAbandon` pet arm.
+    /// Pet-abandon application.
     pub fn pet_abandon(&mut self, owner: ObjectGuid, pet: ObjectGuid) {
         let Some(state) = self.pets.get(&pet).cloned() else {
             return;
@@ -1297,7 +1283,7 @@ impl Map {
         }
     }
 
-    /// `Unit::HandlePetCommand` for a controlled pet.
+    /// Pet-command application for a controlled pet.
     pub fn pet_command(
         &mut self,
         owner: ObjectGuid,
@@ -1357,11 +1343,9 @@ impl Map {
         self.send_to_player(owner, packet);
     }
 
-    /// `SMSG_PET_ACTION_SOUND` growl (`SendPetAIReaction`:
-    /// guid + `PET_ACTION_SOUND` 0). The fork writes
-    /// the pet guid and action 0; pet talk
-    /// (10% `PET_TALK_ATTACK`) needs the talk table,
-    /// unmodeled.
+    /// Pet-action-sound growl (pet guid + action 0).
+    /// Pet talk (10% attack talk) needs the talk
+    /// table, unmodeled.
     fn send_pet_ai_reaction(&mut self, owner: ObjectGuid, pet: ObjectGuid) {
         let mut payload = PacketWriter::new();
         payload.write_u64_le(pet.raw());
@@ -1370,7 +1354,7 @@ impl Map {
         self.send_to_player(owner, packet);
     }
 
-    /// React-state arm of `CMSG_PET_ACTION`.
+    /// React-state arm of the pet-action opcode.
     pub fn pet_set_react(&mut self, owner: ObjectGuid, pet: ObjectGuid, react: u8) {
         let Some(state) = self.pets.get(&pet).cloned() else {
             return;
@@ -1395,7 +1379,8 @@ impl Map {
         }
     }
 
-    /// `CMSG_PET_STOP_ATTACK`.
+    /// Pet stop-attack: clears the commanded victim
+    /// and stops attacking.
     pub fn pet_stop_attack(&mut self, owner: ObjectGuid, pet: ObjectGuid) {
         if self.pets.get(&pet).is_some_and(|st| st.owner == owner) && self.unit_is_alive(pet) {
             if let Some(st) = self.pets.get_mut(&pet) {
@@ -1405,10 +1390,9 @@ impl Map {
         }
     }
 
-    /// Spell arms of `CMSG_PET_ACTION` /
-    /// `CMSG_PET_CAST_SPELL` (explicit target already
-    /// resolved by the caller to a unit when the fork
-    /// requires one).
+    /// Spell arms of the pet-action / pet-cast
+    /// opcodes (explicit target already resolved by
+    /// the caller to a unit when one is required).
     pub fn pet_cast_spell(
         &mut self,
         owner: ObjectGuid,
@@ -1463,7 +1447,7 @@ impl Map {
         }
     }
 
-    /// `Unit::SendPetCastFail`.
+    /// Pet-cast-fail send.
     fn send_pet_cast_fail(&mut self, owner: ObjectGuid, spell_id: u32, result: u8) {
         let mut payload = PacketWriter::new();
         payload.write_u32_le(spell_id);
@@ -1473,8 +1457,8 @@ impl Map {
         self.send_to_player(owner, packet);
     }
 
-    /// `Pet::CheckLearning`: 10% teach-roll for
-    /// hunter pets.
+    /// Learning check: 10% teach-roll for hunter
+    /// pets.
     fn pet_check_learning(&mut self, owner: ObjectGuid, pet: ObjectGuid, spell_id: u32) {
         let teacher = {
             let Some(state) = self.pets.get(&pet) else {
@@ -1502,10 +1486,10 @@ impl Map {
         }
     }
 
-    /// `HandlePetSetAction` application (parse and
-    /// swap validation in the world actor handler
-    /// shape; the fork does both in the handler —
-    /// this keeps the state writes map-side).
+    /// Pet-set-action application (parse and swap
+    /// validation live here rather than in the actor
+    /// handler — this keeps the state writes
+    /// map-side).
     pub fn pet_set_action(&mut self, owner: ObjectGuid, pet: ObjectGuid, updates: &[(u32, u32)]) {
         let known: Vec<u32> = match self.pets.get(&pet) {
             Some(st) if st.owner == owner && st.enabled => {
@@ -1560,7 +1544,7 @@ impl Map {
         }
     }
 
-    /// `Pet::ToggleAutocast`.
+    /// Toggles autocast.
     fn toggle_autocast(state: &mut PetState, spell_id: u32, on: bool) {
         for s in &mut state.spells {
             if s.spell_id == spell_id {
@@ -1574,7 +1558,7 @@ impl Map {
         }
     }
 
-    /// `CMSG_PET_SPELL_AUTOCAST`.
+    /// Pet spell-autocast toggle (autocast opcode).
     pub fn pet_set_autocast(
         &mut self,
         owner: ObjectGuid,
@@ -1589,8 +1573,8 @@ impl Map {
         }
     }
 
-    /// `SendPetNameQuery` data: (name, name
-    /// timestamp, pet number) for a live pet.
+    /// Pet-name-query data: (name, name timestamp,
+    /// pet number) for a live pet.
     #[must_use]
     pub fn pet_name_query(&self, guid: ObjectGuid) -> Option<(String, u32, u32)> {
         let state = self.pets.get(&guid)?;
@@ -1608,10 +1592,9 @@ impl Map {
         ))
     }
 
-    /// Rename application half of `HandlePetRename`
-    /// (name validation is the caller's; the DB
-    /// UPDATE rides a `MapEvent` like the fork's
-    /// immediate statement).
+    /// Rename application half (name validation is
+    /// the caller's; the DB update rides a `MapEvent`
+    /// like the immediate statement).
     pub fn pet_rename(&mut self, owner: ObjectGuid, pet: ObjectGuid, name: String) -> bool {
         let Some(state) = self.pets.get(&pet).cloned() else {
             return false;

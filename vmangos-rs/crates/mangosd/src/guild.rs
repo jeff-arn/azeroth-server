@@ -1,25 +1,18 @@
-//! Guild service (Slice B.4): `Guild` from `Guild.cpp`
-//! as a pure state machine, with the `GuildHandler.cpp`
-//! packet shapes. Operations return [`GuildFx`] —
-//! packets by member guid low, `guild`-family DB writes,
-//! and `PLAYER_GUILDID`/`PLAYER_GUILDRANK` field
-//! updates for online members — the world actor owns
-//! sessions, the guild/member/invite indexes, and
-//! entities.
+//! Guild service: the guild as a pure state machine, with the handler
+//! packet shapes. Operations return [`GuildFx`] — packets by member guid
+//! low, `guild`-family DB writes, and guild-id/guild-rank field updates
+//! for online members — the world actor owns sessions, the
+//! guild/member/invite indexes, and entities.
 //!
-//! Deviations from the fork: charter petitions live
-//! in `crate::petition` (B.4b) — `CMSG_GUILD_CREATE`
-//! is `STATUS_NEVER` in the fork, so petitions are
-//! the only live creation path; roster and leader-
-//! succession iteration is guid-low order where C++
-//! walks an unordered map (the client sorts the roster
-//! itself); broken-zone member repair at load keeps
-//! zone 0 instead of recomputing from coordinates;
-//! emblem save skips the tabard-designer NPC proximity
-//! check (no NPC-flag interaction surface in the actor
-//! yet) but keeps the guild/leader/money gates; trial
-//! restrictions read from the billing flags; created
-//! date uses UTC civil time where C++ uses `localtime`.
+//! Recorded deviations: charter petitions live in `crate::petition` —
+//! guild-create is never sent, so petitions are the only live creation
+//! path; roster and leader-succession iteration is guid-low order (the
+//! client sorts the roster itself); broken-zone member repair at load
+//! keeps zone 0 instead of recomputing from coordinates; emblem save
+//! skips the tabard-designer NPC proximity check (no NPC-flag interaction
+//! surface in the actor yet) but keeps the guild/leader/money gates;
+//! trial restrictions read from the billing flags; created date uses UTC
+//! civil time.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -66,14 +59,14 @@ pub mod rights {
     pub const ALL: u32 = 0x000F_F1FF;
 }
 
-/// `Typecommand` for `SMSG_GUILD_COMMAND_RESULT`.
+/// Command types for the guild-command-result packet.
 pub mod type_command {
     pub const CREATE: u32 = 0x00;
     pub const INVITE: u32 = 0x01;
     pub const QUIT: u32 = 0x03;
 }
 
-/// `CommandErrors` for `SMSG_GUILD_COMMAND_RESULT`.
+/// Command errors for the guild-command-result packet.
 pub mod command_error {
     pub const PLAYER_NO_MORE_IN_GUILD: u32 = 0x00;
     pub const ALREADY_IN_GUILD_S: u32 = 0x03;
@@ -91,7 +84,7 @@ pub mod command_error {
     pub const IGNORING_YOU_S: u32 = 0x13;
 }
 
-/// `GuildEvents` for `SMSG_GUILD_EVENT`.
+/// Guild events for the guild-event packet.
 pub mod guild_event {
     pub const PROMOTION: u8 = 0x00;
     pub const DEMOTION: u8 = 0x01;
@@ -1079,7 +1072,7 @@ impl Guild {
     }
 }
 
-/// `SMSG_GUILD_EVENT` packet (`BroadcastEvent` body).
+/// Guild-event packet.
 #[must_use]
 pub fn guild_event_packet(event: u8, guid_low: Option<u32>, strs: &[&str]) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -1096,7 +1089,7 @@ pub fn guild_event_packet(event: u8, guid_low: Option<u32>, strs: &[&str]) -> Wo
     packet
 }
 
-/// `SendGuildCommandResult` packet.
+/// Guild-command-result packet.
 #[must_use]
 pub fn command_result_packet(type_command: u32, text: &str, result: u32) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -1108,7 +1101,7 @@ pub fn command_result_packet(type_command: u32, text: &str, result: u32) -> Worl
     packet
 }
 
-/// `SMSG_GUILD_INVITE` (inviter name, guild name).
+/// Guild-invite packet (inviter name, guild name).
 #[must_use]
 pub fn guild_invite_packet(inviter_name: &str, guild_name: &str) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -1119,7 +1112,7 @@ pub fn guild_invite_packet(inviter_name: &str, guild_name: &str) -> WorldPacket 
     packet
 }
 
-/// `SMSG_GUILD_DECLINE` (decliner name).
+/// Guild-decline packet (decliner name).
 #[must_use]
 pub fn guild_decline_packet(name: &str) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -1129,7 +1122,7 @@ pub fn guild_decline_packet(name: &str) -> WorldPacket {
     packet
 }
 
-/// `SMSG_GUILD_INFO` (`HandleGuildInfoOpcode`).
+/// Guild-info packet.
 #[must_use]
 pub fn guild_info_packet(guild: &Guild) -> WorldPacket {
     let (year, month, day) = guild.created();

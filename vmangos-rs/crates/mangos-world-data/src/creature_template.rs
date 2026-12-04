@@ -1,22 +1,17 @@
-//! `creature_template` → [`CreatureInfo`], ported from
-//! `ObjectMgr::LoadCreatureTemplates` / `LoadCreatureInfo` /
-//! `CheckCreatureTemplate` (`ObjectMgr.cpp:1173-1620`) and
-//! `CreatureDefines.h:234-332`, with the C++ max-patch selection
-//! (`patch = max(patch <= WowPatch)` per entry).
+//! `creature_template` → [`CreatureInfo`].
 //!
-//! Deviations, all recorded rather than hidden:
+//! Loads one [`CreatureInfo`] per entry, selecting the highest patch row
+//! at or below the requested content patch.
 //!
-//! - `auras` is parsed into a spell-id list at load (the C++
-//!   stores a duplicated C string cast to `uint32 const*` and
-//!   converts it inside `CheckCreatureTemplate`). Spell
-//!   existence filtering needs the spell store; when no spell id
-//!   set is supplied the filter is skipped and noted in the
-//!   report — dedupe still applies.
-//! - `script_id` comes from the C++ script registry
-//!   (`sScriptMgr.GetScriptId`), which does not exist in Rust
-//!   yet: the raw `script_name` is kept and `script_id` stays 0
-//!   until the scripts slice (Phase 4 Slice 6/7) provides the
-//!   registry.
+//! Load notes, all recorded rather than hidden:
+//!
+//! - `auras` is parsed into a spell-id list at load: unknown spells
+//!   are dropped when the spell id set is known, duplicates are
+//!   dropped, order is preserved. Spell existence filtering needs
+//!   the spell store; when no spell id set is supplied the filter
+//!   is skipped and noted in the report — dedupe still applies.
+//! - `script_id` stays 0 and the raw `script_name` is kept: the
+//!   script registry does not exist in Rust yet.
 //! - DBC-backed fix-ups (faction/display/type/family validity)
 //!   run only when the caller supplies the id sets in
 //!   [`TemplateValidation`]; skipped checks are reported once.
@@ -33,35 +28,35 @@ use crate::load_report::LoadReport;
 pub const MAX_DISPLAY_IDS_PER_CREATURE: usize = 4;
 /// `CREATURE_MAX_SPELLS`.
 pub const CREATURE_MAX_SPELLS: usize = 4;
-/// `CREATURE_TYPE_BEAST` (`CreatureDefines.h:43`).
+/// Beast creature type.
 pub const CREATURE_TYPE_BEAST: u32 = 1;
-/// `CREATURE_TYPE_UNDEAD` (`CreatureDefines.h:48`).
+/// Undead creature type.
 pub const CREATURE_TYPE_UNDEAD: u32 = 6;
-/// `CREATURE_TYPE_HUMANOID` (`CreatureDefines.h:49`).
+/// Humanoid creature type.
 pub const CREATURE_TYPE_HUMANOID: u32 = 7;
-/// `CREATURE_TYPE_CRITTER` (`CreatureDefines.h:50`).
+/// Critter creature type.
 pub const CREATURE_TYPE_CRITTER: u32 = 8;
-/// `CREATURE_ELITE_NORMAL` (`CreatureDefines.h:90`).
+/// Normal (non-elite) rank.
 pub const CREATURE_ELITE_NORMAL: u32 = 0;
-/// `CREATURE_ELITE_RARE` (`CreatureDefines.h:94`).
+/// Rare (non-elite) rank.
 pub const CREATURE_ELITE_RARE: u32 = 4;
-/// `CREATURE_FAMILY_HORSE_CUSTOM` (`CreatureDefines.h:71`).
+/// Custom horse creature family.
 pub const CREATURE_FAMILY_HORSE_CUSTOM: u32 = 10;
-/// `INHABIT_ANYWHERE` (`CreatureDefines.h:488`).
+/// Inhabit flag: ground, water, and air.
 pub const INHABIT_ANYWHERE: u32 = 7;
-/// `BASE_ATTACK_TIME` (`UnitDefines.h:73`).
+/// Default base attack time in milliseconds.
 pub const BASE_ATTACK_TIME: u32 = 2000;
-/// `MAX_SPELL_SCHOOL` (`SpellDefines.h:724`).
+/// Spell school count.
 pub const MAX_SPELL_SCHOOL: u32 = 7;
-/// `MAX_TRAINER_TYPE` (`CreatureDefines.h:38`).
+/// Trainer type count.
 pub const MAX_TRAINER_TYPE: u32 = 4;
-/// `MAX_DB_MOTION_TYPE` (`MotionMaster.h:42`).
+/// Valid movement-type range for DB values.
 pub const MAX_DB_MOTION_TYPE: u32 = 4;
-/// `UNIT_NPC_FLAG_TRAINER` (`UnitDefines.h:657`).
+/// NPC flag: trainer.
 pub const UNIT_NPC_FLAG_TRAINER: u32 = 0x10;
-/// `UNIT_NPC_FLAG_VENDOR` (`UnitDefines.h:655`).
+/// NPC flag: vendor.
 pub const UNIT_NPC_FLAG_VENDOR: u32 = 0x04;
-/// `CLASSMASK_ALL_CREATURES` (`SharedDefines.h:100`):
+/// Playable-class mask creatures can have:
 /// warrior|paladin|rogue|mage class bits `(1 << (class - 1))`.
 pub const CLASSMASK_ALL_CREATURES: u32 = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 7);
 
@@ -74,8 +69,7 @@ const STATIC_FLAG_NO_FACTION_TOOLTIP: u32 = 0x0100_0000;
 const STATIC_FLAG_MORE_AUDIBLE: u32 = 0x4000_0000;
 const STATIC_FLAG2_NO_HARMFUL_VERTEX_COLORING: u32 = 0x08;
 
-/// Client `CreatureTypeFlags` bits derived by
-/// [`CreatureInfo::type_flags`] (`CreatureDefines.h:147-153`).
+/// Client `CreatureTypeFlags` bits derived by [`CreatureInfo::type_flags`].
 pub mod type_flags {
     pub const TAMEABLE: u32 = 0x01;
     pub const VISIBLE_TO_GHOSTS: u32 = 0x02;
@@ -86,9 +80,8 @@ pub mod type_flags {
     pub const NO_HARMFUL_VERTEX_COLORING: u32 = 0x40;
 }
 
-/// `struct CreatureInfo` (`CreatureDefines.h:234-301`). Field
-/// defaults preserve the C++ member initializers (they matter
-/// because `LoadCreatureInfo` overwrites a live struct on reload
+/// One `creature_template` row. Field defaults preserve the DB-loader
+/// initializers (they matter because a reload merges over a live struct
 /// without resetting it first — same merge here).
 #[derive(Clone, Debug)]
 pub struct CreatureInfo {
@@ -240,7 +233,7 @@ impl Default for CreatureInfo {
 }
 
 impl CreatureInfo {
-    /// `IsTameable` (`CreatureDefines.h:311`).
+    /// Whether hunters can tame this creature: beast type with a pet family and the tameable flag.
     #[must_use]
     pub fn is_tameable(&self) -> bool {
         self.creature_type == CREATURE_TYPE_BEAST
@@ -248,9 +241,8 @@ impl CreatureInfo {
             && self.static_flags1 & STATIC_FLAG_TAMEABLE != 0
     }
 
-    /// `GetTypeFlags` (`CreatureDefines.h:313-331`): the client
-    /// `UNIT_FIELD_BYTES_2` type-flags word (TOP byte offsets 0–6
-    /// per the header comments are pre-shifted here as bit values).
+    /// Builds the client `UNIT_FIELD_BYTES_2` type-flags word: static-flag
+    /// bits map to the pre-shifted bit values in the [`type_flags`] module.
     #[must_use]
     pub fn type_flags(&self) -> u32 {
         let mut flags = 0;
@@ -278,15 +270,13 @@ impl CreatureInfo {
         flags
     }
 
-    /// Despawn-instantly static flag (loot warnings in
-    /// `CheckCreatureTemplate` key off it).
+    /// Despawn-instantly static flag (the template check keys loot warnings off it).
     #[must_use]
     pub fn despawn_instantly(&self) -> bool {
         self.static_flags1 & STATIC_FLAG_DESPAWN_INSTANTLY != 0
     }
 
-    /// `Creature::IsElite` (`Creature.h:197-204`):
-    /// pets never count; normal and rare ranks do not
+    /// Elite rank check: pets never count; normal and rare ranks do not
     /// either (rare-elite and above do).
     #[must_use]
     pub fn is_elite(&self) -> bool {
@@ -294,9 +284,8 @@ impl CreatureInfo {
     }
 }
 
-/// DBC/other-store id sets for the `CheckCreatureTemplate`
-/// fix-ups that consult them. `None` = check skipped (and
-/// reported once by the loader).
+/// DBC/other-store id sets for the template fix-ups that consult them.
+/// `None` = check skipped (and reported once by the loader).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TemplateValidation<'a> {
     pub faction_template_ids: Option<&'a HashSet<u32>>,
@@ -312,7 +301,7 @@ pub struct TemplateValidation<'a> {
     pub equipment_ids: Option<&'a HashSet<u32>>,
 }
 
-/// Loaded creature templates by entry (`m_creatureInfoMap`).
+/// Loaded creature templates by entry.
 #[derive(Clone, Debug, Default)]
 pub struct CreatureTemplates {
     by_entry: HashMap<u32, CreatureInfo>,
@@ -327,7 +316,7 @@ impl CreatureTemplates {
         }
     }
 
-    /// `sObjectMgr.GetCreatureTemplate(entry)`.
+    /// Looks up a creature template by entry.
     #[must_use]
     pub fn get(&self, entry: u32) -> Option<&CreatureInfo> {
         self.by_entry.get(&entry)
@@ -348,10 +337,9 @@ impl CreatureTemplates {
     }
 }
 
-/// Parse the space-separated `auras` field
-/// (`ConvertCreatureAurasField<CreatureInfo>`, ObjectMgr.cpp:1350-1408):
-/// `atoi` tokens, unknown spells dropped when `spell_ids` is
-/// known, duplicates dropped, order preserved.
+/// Parses the space-separated `auras` field into spell ids: integer
+/// tokens, unknown spells dropped when `spell_ids` is known,
+/// duplicates dropped, order preserved.
 fn convert_auras(
     raw: &str,
     entry: u32,
@@ -402,10 +390,9 @@ fn c_atoi(tok: &str) -> u32 {
     if neg { mag.wrapping_neg() } else { mag }
 }
 
-/// `CorrectCreatureDisplayIds` (`ObjectMgr.cpp:1306-1347`), the
-/// three patch-gated remaps compiled in at build 5875.
+/// Patch-gated display-id remaps compiled in at build 5875.
 fn correct_display_id(entry: u32, display_id: &mut u32, wow_patch: u32) {
-    // enum WowPatch (Progression.h.in): 102=0, 106=4, 107=5.
+    // Patch index by client build number: 102=0, 106=4, 107=5.
     if wow_patch == 0 {
         match (entry, *display_id) {
             (644 | 1180, 1124) => *display_id = 14403,
@@ -427,7 +414,7 @@ fn correct_display_id(entry: u32, display_id: &mut u32, wow_patch: u32) {
     }
 }
 
-/// Display-id arm of `CheckCreatureTemplate` (returns the probability sum).
+/// Display-id validation arm of the template check (returns the probability sum).
 fn check_display_ids(
     info: &mut CreatureInfo,
     wow_patch: u32,
@@ -469,10 +456,9 @@ fn check_display_ids(
     display_sum
 }
 
-/// `CheckCreatureTemplate` (`ObjectMgr.cpp:1410-1620`): applies
-/// the fix-ups in C++ order. Log-only checks are reported;
-/// mutating fixes apply exactly as in C++ (the suggested
-/// `UPDATE` SQL in C++ logs is not reproduced).
+/// Applies the template fix-ups in field order. Log-only checks are
+/// reported; mutating fixes apply in place (suggested `UPDATE`
+/// statements are not emitted).
 fn check_creature_template(
     info: &mut CreatureInfo,
     raw_auras: &str,
@@ -700,7 +686,7 @@ fn check_creature_template_refs(
             "Creature (Entry: {e}) has wrong movement generator type ({}), ignored and set to IDLE.",
             info.movement_type
         ));
-        info.movement_type = 0; // IDLE_MOTION_TYPE
+        info.movement_type = 0; // idle
     }
     if info.equipment_id > 0 {
         if let Some(set) = v.equipment_ids {
@@ -739,9 +725,8 @@ const SELECT_COLUMNS: &str = "`entry`, `name`, `subname`, `level_min`, `level_ma
     `mechanic_immune_mask`, `school_immune_mask`, `immunity_flags`, `static_flags1`, \
     `static_flags2`, `flags_extra`, `script_name`";
 
-/// `LoadCreatureInfo` (`ObjectMgr.cpp:1217-1304`) for one row:
-/// fills `info` positionally (merged over existing content, as
-/// C++ reload does), then runs the template checks.
+/// Loads one row into a [`CreatureInfo`]: fills fields positionally
+/// (merged over existing content on reload), then runs the template checks.
 fn load_creature_info(
     f: &mangos_db::row::Fields,
     wow_patch: u32,
@@ -857,8 +842,7 @@ fn note_skipped_checks(v: &TemplateValidation<'_>, report: &mut LoadReport) {
     }
 }
 
-/// `LoadCreatureTemplates` (`ObjectMgr.cpp:1173-1193`) at the
-/// given content patch.
+/// Loads all creature templates at the given content patch.
 ///
 /// # Errors
 ///
@@ -880,14 +864,13 @@ pub fn load_creature_templates(
     for row in rows {
         let f = mangos_db::row::Fields::from_row(row);
         let info = load_creature_info(&f, wow_patch, validation, &mut report);
-        // C++ reuses the map slot and overwrites every field: last row wins.
+        // The map slot is reused and every field overwritten: last row wins.
         by_entry.insert(info.entry, info);
     }
     Ok((CreatureTemplates { by_entry }, report))
 }
 
-/// `LoadCreatureTemplate(entry)` (`ObjectMgr.cpp:1195-1215`)
-/// single-entry form.
+/// Single-entry form of the creature template loader.
 ///
 /// # Errors
 ///

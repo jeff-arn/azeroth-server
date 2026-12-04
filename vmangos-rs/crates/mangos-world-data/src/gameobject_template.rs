@@ -1,14 +1,13 @@
-//! `gameobject_template` → [`GameObjectInfo`], ported from
-//! `ObjectMgr::LoadGameObjectTemplates` / `LoadGameObjectInfo`
-//! / `CheckGameObjectTemplate` (`ObjectMgr.cpp:7703-7988`) and
-//! `GameObjectDefines.h:25-71,211-…`, with C++ max-patch
-//! selection.
+//! `gameobject_template` → [`GameObjectInfo`].
 //!
-//! The 24 `dataN` words are kept as the raw `[i32; 24]` the C++
-//! union stores; typed per-type views land with the `GameObject`
-//! entity (Slice 3), which is also when most fields gain
-//! consumers. The check switch below encodes the same
-//! (type, index) pairs the C++ union members name.
+//! Loads one [`GameObjectInfo`] per entry, selecting the highest patch row
+//! at or below the requested content patch.
+//!
+//! The 24 `dataN` words are kept as the raw `[i32; 24]` union words;
+//! typed per-type views land with the `GameObject` entity (not
+//! implemented yet), which is also when most fields gain consumers.
+//! The check switch below encodes the same (type, index) pairs the
+//! union members name.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,47 +17,46 @@ use mangos_db::DbError;
 
 use crate::load_report::LoadReport;
 
-/// `GAMEOBJECT_TYPE_DOOR`.
+/// Door gameobject type.
 pub const TYPE_DOOR: u32 = 0;
-/// `GAMEOBJECT_TYPE_BUTTON`.
+/// Button gameobject type.
 pub const TYPE_BUTTON: u32 = 1;
-/// `GAMEOBJECT_TYPE_QUESTGIVER`.
+/// Quest-giver gameobject type.
 pub const TYPE_QUESTGIVER: u32 = 2;
-/// `GAMEOBJECT_TYPE_CHEST`.
+/// Chest gameobject type.
 pub const TYPE_CHEST: u32 = 3;
-/// `GAMEOBJECT_TYPE_GENERIC`.
+/// Generic gameobject type.
 pub const TYPE_GENERIC: u32 = 5;
-/// `GAMEOBJECT_TYPE_TRAP`.
+/// Trap gameobject type.
 pub const TYPE_TRAP: u32 = 6;
-/// `GAMEOBJECT_TYPE_CHAIR`.
+/// Chair gameobject type.
 pub const TYPE_CHAIR: u32 = 7;
-/// `GAMEOBJECT_TYPE_SPELL_FOCUS`.
+/// Spell-focus gameobject type.
 pub const TYPE_SPELL_FOCUS: u32 = 8;
-/// `GAMEOBJECT_TYPE_GOOBER`.
+/// Goober gameobject type.
 pub const TYPE_GOOBER: u32 = 10;
-/// `GAMEOBJECT_TYPE_TRANSPORT`.
+/// Transport gameobject type.
 pub const TYPE_TRANSPORT: u32 = 11;
-/// `GAMEOBJECT_TYPE_AREADAMAGE`.
+/// Area-damage gameobject type.
 pub const TYPE_AREADAMAGE: u32 = 12;
-/// `GAMEOBJECT_TYPE_CAMERA`.
+/// Camera gameobject type.
 pub const TYPE_CAMERA: u32 = 13;
-/// `GAMEOBJECT_TYPE_MO_TRANSPORT`.
+/// MO-transport gameobject type.
 pub const TYPE_MO_TRANSPORT: u32 = 15;
-/// `GAMEOBJECT_TYPE_FISHINGNODE` (build > 1.5.1).
+/// Fishing-node gameobject type (build > 1.5.1).
 pub const TYPE_FISHINGNODE: u32 = 17;
-/// `GAMEOBJECT_TYPE_SPELLCASTER`.
+/// Spellcaster gameobject type.
 pub const TYPE_SPELLCASTER: u32 = 22;
-/// `GAMEOBJECT_TYPE_FLAGSTAND` (build > 1.5.1).
+/// Flagstand gameobject type (build > 1.5.1).
 pub const TYPE_FLAGSTAND: u32 = 24;
-/// `GAMEOBJECT_TYPE_FISHINGHOLE` (build > 1.6.1).
+/// Fishing-hole gameobject type (build > 1.6.1).
 pub const TYPE_FISHINGHOLE: u32 = 25;
-/// `GAMEOBJECT_TYPE_FLAGDROP` (build > 1.7.1).
+/// Flag-drop gameobject type (build > 1.7.1).
 pub const TYPE_FLAGDROP: u32 = 26;
-/// `GAMEOBJECT_TYPE_MAX` at build 5875 (also
-/// `MAX_GAMEOBJECT_TYPE`, GameObjectDefines.h:68-71).
+/// Maximum gameobject type at build 5875.
 pub const TYPE_MAX: u32 = 31;
 
-/// `struct GameObjectInfo` (`GameObjectDefines.h:211-…`).
+/// One `gameobject_template` row.
 #[derive(Clone, Debug, Default)]
 pub struct GameObjectInfo {
     pub id: u32,
@@ -74,14 +72,14 @@ pub struct GameObjectInfo {
     pub data: [i32; 24],
     pub min_money_loot: u32,
     pub max_money_loot: u32,
-    /// Raw `script_name`; `script_id` resolves with the script
-    /// registry (same note as creature templates).
+    /// Raw `script_name`; `script_id` stays 0 until the script
+    /// registry is implemented.
     pub script_name: String,
     pub script_id: u32,
 }
 
 impl GameObjectInfo {
-    /// Union word as unsigned (the C++ union members are `uint32`).
+    /// Union word as unsigned.
     #[must_use]
     pub fn data_u32(&self, index: usize) -> u32 {
         u32::from_ne_bytes(self.data[index].to_ne_bytes())
@@ -92,15 +90,15 @@ impl GameObjectInfo {
         self.go_type == TYPE_TRANSPORT || self.go_type == TYPE_MO_TRANSPORT
     }
 
-    /// `IsDespawnAtAction` (`GameObjectDefines.h:537-547`):
-    /// chest/goober `consumable` word (data3).
+    /// Whether this object despawns on action: the chest/goober
+    /// `consumable` word (data3).
     #[must_use]
     pub fn is_despawn_at_action(&self) -> bool {
         matches!(self.go_type, TYPE_CHEST | TYPE_GOOBER) && self.data_u32(3) != 0
     }
 }
 
-/// DBC/store sets for the `CheckGameObjectTemplate` arms.
+/// DBC/store sets for the per-type template-check arms.
 /// `None` = check skipped (reported once).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GameObjectValidation<'a> {
@@ -111,14 +109,14 @@ pub struct GameObjectValidation<'a> {
     pub taxi_path_ids: Option<&'a HashSet<u32>>,
 }
 
-/// Loaded gameobject templates by entry (`m_gameObjectInfoMap`).
+/// Loaded gameobject templates by entry.
 #[derive(Clone, Debug, Default)]
 pub struct GameObjectTemplates {
     by_entry: HashMap<u32, GameObjectInfo>,
 }
 
 impl GameObjectTemplates {
-    /// Test-fixture constructor (Tier 4 B0-5).
+    /// Test-fixture constructor from full infos.
     #[must_use]
     pub fn from_entries_for_tests(entries: Vec<GameObjectInfo>) -> Self {
         Self {
@@ -126,7 +124,7 @@ impl GameObjectTemplates {
         }
     }
 
-    /// `sObjectMgr.GetGameObjectTemplate(entry)`.
+    /// Looks up a gameobject template by entry.
     #[must_use]
     pub fn get(&self, entry: u32) -> Option<&GameObjectInfo> {
         self.by_entry.get(&entry)
@@ -146,8 +144,8 @@ impl GameObjectTemplates {
         self.by_entry.iter()
     }
 
-    /// `GetTransportDisplayIds` (`ObjectMgr.cpp:7990-8012`),
-    /// including the two hardcoded removals (no pathable model).
+    /// Collects display ids of transport gameobjects, including the two
+    /// hardcoded removals (no pathable model).
     #[must_use]
     pub fn transport_display_ids(&self) -> HashSet<u32> {
         let mut set: HashSet<u32> = self
@@ -175,9 +173,8 @@ enum GoCheck {
     ChairHeight(usize),
 }
 
-/// The per-type check table from the `CheckGameObjectTemplate`
-/// switch (`ObjectMgr.cpp:7842-7987`, 5875 shape). Indices are
-/// the union's `dataN` slots.
+/// The per-type check table (5875 shape). Indices are the union's
+/// `dataN` slots.
 fn checks_for(go_type: u32) -> &'static [GoCheck] {
     use GoCheck::{
         ChairHeight, Consumable, LinkedTrap, Lock, NoDamageImmune, PageId, SpellFocusId, SpellId,
@@ -206,7 +203,7 @@ fn checks_for(go_type: u32) -> &'static [GoCheck] {
     }
 }
 
-#[allow(clippy::too_many_lines)] // single dispatch over the C++ check helpers, kept in switch order
+#[allow(clippy::too_many_lines)] // single dispatch over the per-type check helpers, kept in switch order
 fn run_go_checks(
     info: &mut GameObjectInfo,
     templates: &HashMap<u32, GameObjectInfo>,
@@ -229,7 +226,7 @@ fn run_go_checks(
                 }
             }
             GoCheck::NoDamageImmune(n) => {
-                // Called unconditionally in C++ (0/1 passes).
+                // Checked unconditionally (0/1 passes).
                 let value = info.data_u32(n);
                 if value > 1 {
                     report.error(format!(
@@ -262,7 +259,7 @@ fn run_go_checks(
             GoCheck::SpellId(n) => {
                 let value = info.data_u32(n);
                 if let Some(set) = v.spell_ids {
-                    // C++ calls unconditionally for spellcaster:
+                    // Spellcasters check unconditionally:
                     // a 0 spell id is also "not exist".
                     if !set.contains(&value) {
                         report.error(format!(
@@ -321,8 +318,8 @@ fn run_go_checks(
     }
 }
 
-/// `CheckGameObjectTemplate` (`ObjectMgr.cpp:7827-7988`).
-/// `templates` is the fully loaded map (linked-trap lookups).
+/// Runs the template checks. `templates` is the fully loaded map
+/// (linked-trap lookups).
 fn check_gameobject_template(
     info: &mut GameObjectInfo,
     templates: &HashMap<u32, GameObjectInfo>,
@@ -354,7 +351,7 @@ const SELECT_COLUMNS: &str = "`entry`, `type`, `displayId`, `name`, `icon`, `fac
     `data18`, `data19`, `data20`, `data21`, `data22`, `data23`, `mingold`, `maxgold`, \
     `script_name`";
 
-/// `LoadGameObjectInfo` (`ObjectMgr.cpp:7805-7825`).
+/// Loads one `gameobject_template` row into a [`GameObjectInfo`].
 fn load_gameobject_info(f: &mangos_db::row::Fields) -> GameObjectInfo {
     let mut data = [0i32; 24];
     for (i, slot) in data.iter_mut().enumerate() {
@@ -394,9 +391,8 @@ fn note_skipped_checks(v: &GameObjectValidation<'_>, report: &mut LoadReport) {
     }
 }
 
-/// `LoadGameObjectTemplates` (`ObjectMgr.cpp:7760-7781`).
-/// Checks run after the full load, as in C++ (linked-trap
-/// lookups need the whole map).
+/// Loads all gameobject templates at the given content patch. Checks run
+/// after the full load (linked-trap lookups need the whole map).
 ///
 /// # Errors
 ///
@@ -431,10 +427,9 @@ pub fn load_gameobject_templates(
     Ok((GameObjectTemplates { by_entry }, report))
 }
 
-/// `LoadGameObjectTemplate(entry)` (`ObjectMgr.cpp:7783-7803`).
-/// Linked-trap checks see only this row (C++ sees the live map;
-/// single-entry reload parity needs the loaded store, which the
-/// caller does not have here — noted in the report).
+/// Single-entry form of the gameobject template loader. Linked-trap
+/// checks see only this row (the loaded store is not available here —
+/// noted in the report).
 ///
 /// # Errors
 ///

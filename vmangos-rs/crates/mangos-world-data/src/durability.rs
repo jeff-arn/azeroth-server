@@ -1,10 +1,6 @@
-//! `DurabilityCosts.dbc` + `DurabilityQuality.dbc`
-//! rows (`DurabilityCostsEntry` /
-//! `DurabilityQualityEntry`, `DBCStructure.h:279-289`)
-//! and the fork repair-cost formula inputs
-//! (`Player::DurabilityRepair`, `Player.cpp:4955-5035`;
-//! the same lookup prices the durability deduction in
-//! `HandleSellItemOpcode`).
+//! `DurabilityCosts.dbc` + `DurabilityQuality.dbc` rows and the repair-cost
+//! formula inputs (the same lookup prices the durability deduction when
+//! selling items).
 
 use std::collections::HashMap;
 
@@ -16,8 +12,7 @@ pub struct DurabilityCostEntry {
     pub multipliers: [u32; 29],
 }
 
-/// Loaded durability tables
-/// (`sDurabilityCostsStore` / `sDurabilityQualityStore`).
+/// Loaded durability tables.
 #[derive(Clone, Debug, Default)]
 pub struct DurabilityTables {
     costs: HashMap<u32, [u32; 29]>,
@@ -38,10 +33,8 @@ impl DurabilityTables {
         }
     }
 
-    /// `ItemSubClassToDurabilityMultiplierId`
-    /// (`ItemPrototype.h:366-375`): weapons use the
-    /// subclass, armor is offset by 21, all other
-    /// classes use slot 0.
+    /// Durability multiplier slot: weapons use the subclass, armor is
+    /// offset by 21, all other classes use slot 0.
     #[must_use]
     pub fn multiplier_id(item_class: u32, item_subclass: u32) -> usize {
         match item_class {
@@ -52,17 +45,15 @@ impl DurabilityTables {
     }
 
     /// Repair cost before any reputation discount:
-    /// `LostDurability * multiplier * quality_mod`
-    /// truncated to `u32`, exactly as the fork's float
-    /// expression. `None` when either DBC entry is
-    /// missing (fork logs and aborts that item).
+    /// `LostDurability * multiplier * quality_mod` truncated to `u32`.
+    /// `None` when either DBC entry is missing.
     #[must_use]
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss
-    )] // fork float formula
-    // Fork float-to-uint32 conversion.
+    )] // float formula
+    // Float-to-uint32 conversion.
     pub fn repair_cost(
         &self,
         item_level: u32,

@@ -1,40 +1,29 @@
-//! `MovementInfo` wire codec + sanitisation, ported from
-//! `vmangos/src/game/Objects/MovementInfo.h` (flags: `:27-70`, class:
-//! `:157-247`) and `Read`/`CorrectData`/`Write` in
-//! `vmangos/src/game/Objects/Object.cpp:61-172`, plus the packet-level
-//! bounds check `WorldSession::VerifyMovementInfo`
-//! (`vmangos/src/game/Handlers/MovementHandler.cpp:1078-1095`, with
-//! `MaNGOS::IsValidMapCoord` from
-//! `vmangos/src/game/Maps/GridDefines.h:176-183`).
+//! `MovementInfo` wire codec + sanitisation.
 //!
-//! Wire facts a port must not lose:
+//! Wire facts this codec preserves:
 //!
 //! - [`MovementInfo::read`] consumes a **client** time (`ctime`) where
 //!   [`MovementInfo::write`] emits the **server** time (`stime`) —
-//!   the same 4-byte slot, different field (`Object.cpp:65` vs `:141`).
+//!   the same 4-byte slot, different field.
 //! - Conditional blocks in wire order: transport (raw `u64` GUID + 4
 //!   floats), swimming pitch, then unconditional `fallTime`, then jump
 //!   (`zspeed`, **cos before sin**, `xyspeed`), then spline elevation.
 //!   Base size 28 bytes, all-conditionals size 76 bytes.
-//! - `read` mutates a caller-seeded value: the C++ handler
-//!   copy-initialises it from the mover's current info
-//!   (`MovementHandler.cpp:311`), which is what makes the jump latch
-//!   (`jump.startClientTime`) stateful across packets.
+//! - `read` mutates a caller-seeded value: the handler copy-initialises
+//!   it from the mover's current info, which is what makes the jump latch
+//!   (`jump.start_client_time`) stateful across packets.
 //! - [`MovementInfo::correct_data`] is mandatory sanitisation, not
 //!   decoration: contradictory flag pairs freeze receiving clients.
 //!
-//! Layering deviation (same rule as `mangos-guid`): the C++ `Read`
-//! stamps `stime` from the global `WorldTimer` and
-//! `SetAsServerSide` reads it too; here both take the current server
-//! time as a parameter so the crate stays clock-free. The HOVER aura
-//! check stays disabled exactly as in C++ (`Object.cpp:119-121` is
-//! commented out) pending the recorded owner parity decision.
+//! Layering deviation (same rule as `mangos-guid`): both `read` and
+//! `set_as_server_side` take the current server time as a parameter so the
+//! crate stays clock-free. The HOVER-aura rule stays disabled.
 
 use mangos_guid::ObjectGuid;
 use mangos_protocol::buffer::{PacketReader, PacketWriter, ReadError};
 
-/// `enum MovementFlags` (`MovementInfo.h:27-70`) — bitfield wrapper
-/// around the raw `u32`, following the `MoveSplineFlag` shape.
+/// Movement flag bitfield wrapping the raw `u32`, following the
+/// `MoveSplineFlag` shape.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MovementFlags(pub u32);
 
@@ -73,7 +62,7 @@ impl MovementFlags {
     pub const HOVER: u32 = 0x4000_0000;
     pub const UNUSED32: u32 = 0x8000_0000;
 
-    /// `MovementInfo.h:64`: flags that must not coexist with `ROOT`.
+    /// Flags that must not coexist with `ROOT`.
     pub const MASK_MOVING: u32 = Self::FORWARD
         | Self::BACKWARD
         | Self::STRAFE_LEFT
@@ -83,9 +72,9 @@ impl MovementFlags {
         | Self::JUMPING
         | Self::FALLING_FAR
         | Self::SPLINE_ELEVATION;
-    /// `MovementInfo.h:65`.
+    /// Moving or turning flags.
     pub const MASK_MOVING_OR_TURN: u32 = Self::MASK_MOVING | Self::TURN_LEFT | Self::TURN_RIGHT;
-    /// `MovementInfo.h:69`: x/z translations only (melee leeway).
+    /// x/z translations only (melee leeway).
     pub const MASK_XZ: u32 =
         Self::FORWARD | Self::BACKWARD | Self::STRAFE_LEFT | Self::STRAFE_RIGHT;
 
@@ -94,24 +83,24 @@ impl MovementFlags {
         self.0
     }
 
-    /// `HasMovementFlag` (`MovementInfo.h:170`): any-bit test.
+    /// Any-bit test.
     #[must_use]
     pub const fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
     }
 
-    /// `AddMovementFlag` (`MovementInfo.h:168`).
+    /// Sets flag bits.
     pub fn add(&mut self, flag: u32) {
         self.0 |= flag;
     }
 
-    /// `RemoveMovementFlag` (`MovementInfo.h:169`).
+    /// Clears flag bits.
     pub fn remove(&mut self, flag: u32) {
         self.0 &= !flag;
     }
 }
 
-/// `struct Position` (`SharedDefines.h:1816-1826`).
+/// A map position with orientation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Position {
     pub x: f32,
@@ -126,15 +115,14 @@ impl Position {
         Self { x, y, z, o }
     }
 
-    /// `Position::IsEmpty` (`SharedDefines.h:1825`).
+    /// Whether all components are zero.
     #[must_use]
     pub fn is_empty(self) -> bool {
         self.x == 0.0 && self.y == 0.0 && self.z == 0.0 && self.o == 0.0
     }
 }
 
-/// `MovementInfo::JumpInfo` (`MovementInfo.h:219-225`). The wire
-/// order is `zspeed, cosAngle, sinAngle, xyspeed` (`Object.cpp:86-89`)
+/// Jump parameters. The wire order is `zspeed, cosAngle, sinAngle, xyspeed`
 /// — cos before sin, unlike the member declaration order here.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct JumpInfo {
@@ -148,48 +136,46 @@ pub struct JumpInfo {
     pub start_client_time: u32,
 }
 
-/// `class MovementInfo` (`MovementInfo.h:157-247`).
+/// A unit's movement state, as carried on movement packets.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MovementInfo {
-    /// `moveFlags` (`MovementInfo.h:230`).
+    /// Active movement flags.
     pub flags: MovementFlags,
-    /// Server time (`stime`, `:231`): written to the wire.
+    /// Server time (`stime`): written to the wire.
     pub server_time: u32,
-    /// Client time (`ctime`, `:232`): read from the wire, never written.
+    /// Client time (`ctime`): read from the wire, never written.
     pub client_time: u32,
-    /// `pos` (`:233`).
+    /// Current position.
     pub pos: Position,
-    /// `t_guid` (`:235`); wire only under `ON_TRANSPORT`.
+    /// Transport GUID; wire only under `ON_TRANSPORT`.
     pub transport_guid: ObjectGuid,
-    /// `t_pos` (`:236`); wire only under `ON_TRANSPORT`.
+    /// Position relative to the transport; wire only under `ON_TRANSPORT`.
     pub transport_pos: Position,
-    /// `s_pitch` (`:238`); wire only under `SWIMMING`.
+    /// Swimming pitch; wire only under `SWIMMING`.
     pub swim_pitch: f32,
-    /// `fallTime` (`:240`); always on the wire.
+    /// Fall time; always on the wire.
     pub fall_time: u32,
-    /// `jump` (`:242`); wire only under `JUMPING`.
+    /// Jump parameters; wire only under `JUMPING`.
     pub jump: JumpInfo,
-    /// `splineElevation` (`:244`); wire only under `SPLINE_ELEVATION`.
+    /// Spline elevation; wire only under `SPLINE_ELEVATION`.
     pub spline_elevation: f32,
-    /// `sourceSessionGuid` (`:246`); never on the wire.
+    /// Originating session; never on the wire.
     pub source_session_guid: u32,
 }
 
 impl MovementInfo {
-    /// `Read` (`Object.cpp:61-103`). `server_time_ms` replaces the
-    /// C++ `WorldTimer::getMSTime()` stamp at `:63`; handlers later
-    /// overwrite it via [`Self::update_time`] with the packet time.
+    /// Parses one movement packet into `self`. `server_time_ms` stands in for
+    /// the world clock stamp; handlers later overwrite it via
+    /// [`Self::update_time`] with the packet time.
     ///
-    /// Seeded-parse semantics are preserved: fields the packet does
-    /// not carry keep their previous values, which is what latches
-    /// the jump start across packets (`:90-94`); when `JUMPING` is
-    /// absent only `start_client_time` resets (`:96-97`).
+    /// Seeded-parse semantics: fields the packet does not carry keep their
+    /// previous values, which is what latches the jump start across packets;
+    /// when `JUMPING` is absent only `start_client_time` resets.
     ///
     /// # Errors
     ///
-    /// [`ReadError`] on truncated input, leaving `self` partially
-    /// updated exactly as the C++ stream operators would; callers
-    /// treat any error as a dropped packet and discard the value.
+    /// [`ReadError`] on truncated input, leaving `self` partially updated;
+    /// callers treat any error as a dropped packet and discard the value.
     pub fn read(&mut self, data: &mut PacketReader, server_time_ms: u32) -> Result<(), ReadError> {
         self.server_time = server_time_ms;
         self.flags = MovementFlags(data.read_u32_le()?);
@@ -200,8 +186,7 @@ impl MovementInfo {
         self.pos.o = data.read_f32_le()?;
 
         if self.flags.has(MovementFlags::ON_TRANSPORT) {
-            // Raw u64 GUID with the player clamp,
-            // `ObjectGuid.cpp:176-182`, via `from_wire_raw`.
+            // Raw u64 GUID with the player clamp, via `from_wire_raw`.
             self.transport_guid = ObjectGuid::from_wire_raw(data.read_u64_le()?);
             self.transport_pos.x = data.read_f32_le()?;
             self.transport_pos.y = data.read_f32_le()?;
@@ -233,10 +218,8 @@ impl MovementInfo {
         Ok(())
     }
 
-    /// `CorrectData` (`Object.cpp:105-136`): strip contradictory
-    /// flag pairs; receiving clients freeze on `ROOT` combined with
-    /// any moving flag. The HOVER-aura rule is commented out in C++
-    /// (`:119-121`) and stays disabled here.
+    /// Strips contradictory flag pairs; receiving clients freeze on `ROOT`
+    /// combined with any moving flag. The HOVER-aura rule stays disabled.
     pub fn correct_data(&mut self) {
         if self.flags.has(MovementFlags::ROOT) && self.flags.has(MovementFlags::MASK_MOVING) {
             self.flags.remove(MovementFlags::ROOT);
@@ -260,8 +243,8 @@ impl MovementInfo {
         }
     }
 
-    /// `Write` (`Object.cpp:138-172`). Emits `server_time` in the
-    /// slot [`Self::read`] filled from the client's time.
+    /// Serialises `self` to the wire. Emits `server_time` in the slot
+    /// [`Self::read`] filled from the client's time.
     pub fn write(&self, data: &mut PacketWriter) {
         data.write_u32_le(self.flags.raw())
             .write_u32_le(self.server_time)
@@ -295,10 +278,9 @@ impl MovementInfo {
         }
     }
 
-    /// `VerifyMovementInfo` (`MovementHandler.cpp:1078-1095`):
-    /// position must be a valid map coordinate; on a transport the
-    /// local offset is box-limited (250/250/100) and the summed
-    /// position must still be valid.
+    /// Bounds-checks a movement update: position must be a valid map
+    /// coordinate; on a transport the local offset is box-limited
+    /// (250/250/100) and the summed position must still be valid.
     #[must_use]
     pub fn verify(&self) -> bool {
         if !is_valid_map_coord(self.pos.x, self.pos.y, self.pos.z, self.pos.o) {
@@ -306,8 +288,8 @@ impl MovementInfo {
         }
 
         if self.flags.has(MovementFlags::ON_TRANSPORT) {
-            // Transports size limited (the zeppelin/lift absolute-
-            // coordinate case is rejected here too, as in C++).
+            // Transport offsets are box-limited; absolute-coordinate
+            // (zeppelin/lift) offsets are rejected here too.
             if self.transport_pos.x.abs() > 250.0
                 || self.transport_pos.y.abs() > 250.0
                 || self.transport_pos.z.abs() > 100.0
@@ -328,15 +310,14 @@ impl MovementInfo {
         true
     }
 
-    /// `UpdateTime` (`MovementInfo.h:204`).
+    /// Overwrites the server-time stamp with the packet time.
     pub fn update_time(&mut self, time_ms: u32) {
         self.server_time = time_ms;
     }
 
-    /// `SetAsServerSide` (`MovementInfo.h:205-216`): `now_ms`
-    /// replaces the C++ `WorldTimer::getMSTime()` read. Server-side
-    /// packet ordering is preserved by bumping past the old time,
-    /// and `client_time` is zeroed (pauses extrapolation).
+    /// Marks the info as server-generated: stamps `now_ms` (bumping past the
+    /// old time to preserve packet ordering) and zeroes `client_time`
+    /// (pauses extrapolation).
     pub fn set_as_server_side(&mut self, now_ms: u32) {
         let old_time = self.server_time;
         self.server_time = now_ms;
@@ -349,54 +330,53 @@ impl MovementInfo {
         self.source_session_guid = 0;
     }
 
-    /// `WasSentBySession` (`MovementInfo.h:217`).
+    /// Whether the given session sent this update (and it was not re-stamped
+    /// server-side).
     #[must_use]
     pub fn was_sent_by_session(&self, session_guid: u32) -> bool {
         self.client_time != 0 && self.source_session_guid == session_guid
     }
 
-    /// `SetTransportData` (`MovementInfo.h:176-183`).
+    /// Attaches transport data.
     pub fn set_transport_data(&mut self, guid: ObjectGuid, pos: Position) {
         self.transport_guid = guid;
         self.transport_pos = pos;
     }
 
-    /// `ClearTransportData` (`MovementInfo.h:184-191`).
+    /// Clears transport data.
     pub fn clear_transport_data(&mut self) {
         self.transport_guid = ObjectGuid::default();
         self.transport_pos = Position::default();
     }
 
-    /// `ChangeOrientation` (`MovementInfo.h:196`).
+    /// Sets the facing orientation.
     pub fn change_orientation(&mut self, orientation: f32) {
         self.pos.o = orientation;
     }
 
-    /// `ChangePosition` (`MovementInfo.h:197-203`).
+    /// Sets the position.
     pub fn change_position(&mut self, pos: Position) {
         self.pos = pos;
     }
 }
 
-/// `SIZE_OF_GRIDS` (`GridDefines.h:40`). The literal is spelled as
-/// in C++ so the f32 rounding matches bit-for-bit.
+/// Grid edge length in yards; the literal keeps f32 rounding bit-for-bit.
 #[allow(clippy::excessive_precision)]
 pub const SIZE_OF_GRIDS: f32 = 533.33333;
-/// `MAP_SIZE = SIZE_OF_GRIDS * MAX_NUMBER_OF_GRIDS` (`GridDefines.h:58`).
+/// Full map edge length (`SIZE_OF_GRIDS * 64`).
 pub const MAP_SIZE: f32 = SIZE_OF_GRIDS * 64.0;
-/// `MAP_HALFSIZE = MAP_SIZE / 2` (`GridDefines.h:59`).
+/// Half the map edge, used as the coordinate limit.
 pub const MAP_HALFSIZE: f32 = MAP_SIZE / 2.0;
 
-/// `MaNGOS::IsValidZCoord` (`GridDefines.h:176`). As in C++, there is
-/// no explicit finiteness check; NaN fails the comparison.
+/// Whether a z coordinate is in range. There is no explicit finiteness
+/// check; NaN fails the comparison.
 #[must_use]
 pub fn is_valid_z_coord(z: f32) -> bool {
     z.abs() <= 400_000.0
 }
 
-/// `MaNGOS::IsValidMapCoord(x, y, z, o)` (`GridDefines.h:177-183`).
-/// The C++ comparisons promote to `double` (`MAP_HALFSIZE - 0.5`,
-/// `4 * M_PI`), mirrored here so boundary results match.
+/// Whether a position is inside the world bounds. Comparisons promote to
+/// `double` (`MAP_HALFSIZE - 0.5`, `4 * M_PI`) so boundary results match.
 #[must_use]
 pub fn is_valid_map_coord(x: f32, y: f32, z: f32, o: f32) -> bool {
     let limit = f64::from(MAP_HALFSIZE) - 0.5;

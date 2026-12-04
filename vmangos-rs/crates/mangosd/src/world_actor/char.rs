@@ -1,12 +1,12 @@
-//! Character create/rename/delete handlers (`CharacterHandler.cpp`; S-57A).
-//! Behavior-neutral S-57A move from `world_actor.rs`: `impl World`
-//! blocks, same owner; dispatch order unchanged.
+//! Character create/rename/delete handlers: `impl World` blocks, same
+//! owner; dispatch order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// `HandleCharEnum` (`CharacterHandler.cpp:135-162`).
+    /// Character-enum reply: builds the packet from the async rows and sends
+    /// it to the session.
     pub(super) fn on_char_enum_ready(
         &mut self,
         account_id: u32,
@@ -34,9 +34,8 @@ impl World {
         }
     }
 
-    /// One-byte `SMSG_CHAR_CREATE` result
-    /// (`SharedDefines.h` response enum).
-    /// One-byte `SMSG_CHAR_RENAME` failure result.
+    /// One-byte character-create result.
+    /// One-byte character-rename failure result.
     fn send_char_rename_result(&mut self, id: SessionId, code: u8) {
         let mut writer = PacketWriter::new();
         writer.write_u8(code);
@@ -45,17 +44,11 @@ impl World {
         self.reply_packet(id, packet);
     }
 
-    /// `HandleCharRenameOpcode` +
-    /// `HandleChangePlayerNameOpcodeCallBack`
-    /// (`CharacterHandler.cpp:799,842`): normalize +
-    /// `CheckPlayerName` + reserved gate, then the
-    /// forced-rename DB gate; success replies
-    /// `RESPONSE_SUCCESS` + guid + name and
-    /// invalidates the player on every client. The
-    /// fork's async two-step collapses to one actor
-    /// call (single-writer); the name cache it
-    /// updates has no Rust counterpart (name queries
-    /// read the DB directly).
+    /// Character-rename handler: normalize + name check + reserved gate,
+    /// then the forced-rename DB gate; success replies success + guid +
+    /// name and invalidates the player on every client. The async two-step
+    /// collapses to one actor call (single-writer); name queries read the
+    /// DB directly (no name cache).
     pub(super) fn on_char_rename(&mut self, id: SessionId, packet: &WorldPacket) {
         const CREATE_ERROR: u8 = 47;
         const NAME_NO_NAME: u8 = 69;
@@ -122,7 +115,7 @@ impl World {
                 let mut packet = WorldPacket::new(opcode_id::SMSG_CHAR_RENAME);
                 packet.take_writer(writer);
                 self.reply_packet(id, packet);
-                // `InvalidatePlayerDataToAllClient`.
+                // Invalidate the player on all clients.
                 let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
                 for session in sessions {
                     let mut writer = PacketWriter::new();
@@ -149,7 +142,7 @@ impl World {
         self.reply_packet(id, packet);
     }
 
-    /// One-byte `SMSG_CHAR_DELETE` result.
+    /// One-byte character-delete result.
     fn send_char_delete_result(&mut self, id: SessionId, code: u8) {
         let mut writer = PacketWriter::new();
         writer.write_u8(code);
@@ -158,17 +151,13 @@ impl World {
         self.reply_packet(id, packet);
     }
 
-    /// `HandleCharCreateOpcode`
-    /// (`CharacterHandler.cpp:181-337`) + `SaveNewPlayer`.
-    /// Synchronous like the fork handler. Unmodeled:
-    /// `ValidateAppearance` `CharSections` gate and the
-    /// `ValidateName` profane/reserved DBC regexes (no
-    /// stores loaded; the `reserved_name` DB table gate
-    /// below is live) — recorded in TIER4-PROGRESS.
+    /// Character-create handler: synchronous. Unmodeled: the appearance
+    /// section gate and the profane/reserved name DBC checks (no stores
+    /// loaded; the `reserved_name` DB table gate below is live).
     #[allow(clippy::too_many_lines)]
     pub(super) fn on_char_create(&mut self, id: SessionId, packet: &WorldPacket) {
         use mangos_db::characters::NewCharacter;
-        // Response codes (`SharedDefines.h:1548-1594`).
+        // Response codes.
         const SUCCESS: u8 = 46;
         const ERROR: u8 = 47;
         const FAILED: u8 = 48;
@@ -493,8 +482,7 @@ impl World {
         }
     }
 
-    /// `HandleCharDeleteOpcode`
-    /// (`CharacterHandler.cpp:339-384`).
+    /// Character-delete handler.
     pub(super) fn on_char_delete(&mut self, id: SessionId, packet: &WorldPacket) {
         const SUCCESS: u8 = 57;
         const FAILED: u8 = 58;
@@ -536,8 +524,7 @@ impl World {
                 owner.name
             ),
         );
-        // Online (ALT-F4 residue): log the character out
-        // first (`LogoutPlayer(true)`).
+        // Online (ALT-F4 residue): log the character out first.
         if let Some(online_id) = self.player_session.get(&guid_low).copied() {
             self.on_logout_request(online_id);
         }
@@ -549,12 +536,10 @@ impl World {
         self.send_char_delete_result(id, SUCCESS);
     }
 
-    /// `Player::DeleteFromDB` live half + DB call +
-    /// realm recount (`Player.cpp:4361-4540`): guild
-    /// removal, group removal, petition purge, then the
-    /// resolved DB plan. Corpse-to-bones conversion is
-    /// unmodeled until the corpse system exists (death
-    /// flow, TIER4-PROGRESS).
+    /// Character deletion: live half + DB call + realm recount (guild
+    /// removal, group removal, petition purge, then the resolved DB
+    /// plan). Corpse-to-bones conversion is unmodeled until the corpse
+    /// system exists.
     fn perform_character_delete(&mut self, guid_low: u32, account_id: u32, method: u32) {
         if let Some(guild_id) = self.player_guild.get(&guid_low).copied() {
             let result = self

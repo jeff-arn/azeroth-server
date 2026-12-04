@@ -1,18 +1,16 @@
-//! Auction house bot (`AuctionHouseBotMgr` core):
-//! item pools by category, weighted population
-//! planning with seller-type pricing, fair market
-//! value, and the bot-buyer scan. Pure state; the
-//! host creates/removes real auctions and items.
+//! Auction house bot core: item pools by category, weighted population
+//! planning with seller-type pricing, fair market value, and the
+//! bot-buyer scan. Pure state; the host creates/removes real auctions
+//! and items.
 //!
-//! Float rolls ride the integer `Pick` at 1e4-1e6
-//! resolution: distributions match the fork, roll
-//! sequences do not (different RNG streams).
+//! Float rolls ride the integer `Pick` at 1e4-1e6 resolution:
+//! distributions match, roll sequences do not (different RNG streams).
 
-/// `AHBotCategory`.
+/// Item category ids (indices into [`CATEGORY_NAMES`]).
 pub const CAT_TRADE_GOODS: usize = 0;
 pub const CAT_COUNT: usize = 6;
 
-/// `AHBotCategory` names (`auctionhousebot.category`).
+/// Category names (the `auctionhousebot.category` values).
 pub const CATEGORY_NAMES: [&str; CAT_COUNT] = [
     "trade_goods",
     "crafting",
@@ -179,9 +177,8 @@ pub struct AhBotCore {
 }
 
 impl AhBotCore {
-    /// `Load` (rows + sellers supplied by the host;
-    /// `house_found` mirrors the missing-house early
-    /// return that leaves the manager unloaded).
+    /// Loads rows + sellers from the host. `house_found == false` takes the
+    /// missing-house early return that leaves the manager unloaded.
     #[must_use]
     pub fn load(
         config: AhBotConfig,

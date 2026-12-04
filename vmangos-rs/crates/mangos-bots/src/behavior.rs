@@ -1,39 +1,30 @@
-//! Behaviour trait + the weighted fallthrough
-//! runner (`BotBehavior.h` / `BotBehavior.cpp`
-//! `RunBestBehavior`, ported line-for-line
-//! including `[BotAI]` debug formats so traces
-//! diff against C++).
+//! Behaviour trait + the weighted fallthrough runner: score every
+//! registered behaviour, run the best first, fall through on failure.
+//! Debug traces use the `[BotAI]` line format.
 //!
 //! Deliberate deviations:
-//! - No silent 32-candidate truncation (sets stay
-//!   well under it; `.claude/rules/bots.md` calls
-//!   the cap out as a gotcha).
-//! - Ties keep registration order (stable sort);
-//!   C++ `std::sort` leaves them unspecified.
-//! - `Execute` also receives the host: C++
-//!   behaviours reach world verbs through the
-//!   AI pointer captured at construction; the Rust
-//!   host is that surface, passed per tick.
+//! - No silent 32-candidate truncation (sets stay well under it).
+//! - Ties keep registration order (stable sort) instead of leaving
+//!   them unspecified.
+//! - `execute` also receives the host: behaviours reach world verbs
+//!   through the host surface, passed per tick.
 
 use crate::context::SituationContext;
 use crate::host::BotHost;
 use crate::spell_kit::SpellKit;
 
-/// One scored behaviour (`BotBehavior`). `Send`
-/// because behaviour sets live on the world actor
-/// task.
+/// One scored behaviour. `Send` because behaviour sets live on the
+/// world actor task.
 pub trait BotBehavior: Send {
-    /// `GetName` (debug label).
+    /// Debug label.
     fn name(&self) -> &'static str;
 
-    /// `Score`: 0 = irrelevant, 100 = life-or-death.
-    /// The fork's `Score(ctx)` reads live world
-    /// state through the AI pointer captured at
-    /// construction (group scans, aura checks);
-    /// the host parameter is that surface.
+    /// Scores this behaviour for the snapshot: 0 = irrelevant, 100 =
+    /// life-or-death. Scoring reads live world state (group scans, aura
+    /// checks) through the host parameter.
     fn score(&self, ctx: &SituationContext, host: &dyn BotHost) -> f32;
 
-    /// `Execute`: `true` consumes the tick.
+    /// Runs the behaviour; `true` consumes the tick.
     fn execute(&mut self, ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool;
 }
 
@@ -52,7 +43,7 @@ struct Entry {
     role_weight: f32,
 }
 
-/// The per-AI behaviour registry (`BotBehaviorSet`).
+/// The per-AI behaviour registry.
 #[derive(Default)]
 pub struct BehaviorSet {
     entries: Vec<Entry>,
@@ -64,7 +55,7 @@ impl BehaviorSet {
         Self::default()
     }
 
-    /// `Add` with its role weight (<= 0 disables).
+    /// Registers a behaviour with its role weight (<= 0 disables).
     pub fn add(&mut self, behavior: Box<dyn BotBehavior>, role_weight: f32) {
         self.entries.push(Entry {
             behavior,
@@ -72,7 +63,7 @@ impl BehaviorSet {
         });
     }
 
-    /// `Size`.
+    /// Number of registered behaviours.
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -84,7 +75,8 @@ impl BehaviorSet {
         self.entries.is_empty()
     }
 
-    /// `RunBestBehavior`.
+    /// Scores every behaviour and runs the best first, falling through on
+    /// failure.
     pub fn run(
         &mut self,
         bot_name: &str,

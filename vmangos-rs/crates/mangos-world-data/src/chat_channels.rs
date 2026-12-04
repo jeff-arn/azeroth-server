@@ -1,18 +1,15 @@
-//! `ChatChannels.dbc` products: built-in channel lookup
-//! by client-sent name (`GetChannelEntryFor`,
-//! `DBCStores.cpp:523-549`). Built by the mangosd binary
-//! from generic DBC rows, like
+//! `ChatChannels.dbc` products: built-in channel lookup by client-sent
+//! name. Built by the mangosd binary from generic DBC rows, like
 //! [`crate::player_info::RaceClassDbc`].
 
-/// `Channel::ChannelDBCFlags` bits (`Channel.h:105-117`)
-/// consumed by the channel constructor.
+/// Channel DBC flag bits consumed by the channel constructor.
 pub mod dbc_flags {
     pub const TRADE: u32 = 0x00008;
     pub const CITY_ONLY2: u32 = 0x00020;
     pub const LFG: u32 = 0x40000;
 }
 
-/// One `ChatChannelsEntry` subset (`DBCStructure.h:76-85`).
+/// One `ChatChannelsEntry` subset.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ChatChannelEntry {
     pub channel_id: u32,
@@ -21,17 +18,16 @@ pub struct ChatChannelEntry {
     pub patterns: Vec<String>,
 }
 
-/// Built-in channel table in DBC file order (lookups scan
-/// from the first row, like `sChatChannelsStore`).
+/// Built-in channel table in DBC file order (lookups scan from the first
+/// row).
 #[derive(Clone, Debug, Default)]
 pub struct ChatChannelDbc {
     pub entries: Vec<ChatChannelEntry>,
 }
 
 impl ChatChannelDbc {
-    /// `GetChannelEntryFor(name)`: strip `%s` from each
-    /// locale pattern and take the first entry whose
-    /// pattern is a substring of the client-sent name.
+    /// Strips `%s` from each locale pattern and takes the first entry
+    /// whose pattern is a substring of the client-sent name.
     #[must_use]
     pub fn entry_for_name(&self, name: &str) -> Option<&ChatChannelEntry> {
         self.entries.iter().find(|entry| {

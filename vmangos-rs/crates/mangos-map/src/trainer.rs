@@ -1,20 +1,10 @@
-//! Trainer NPC services (Tier 4 step 4e): list and
-//! buy, transcribed from the fork:
-//! - `HandleTrainerListOpcode` / `SendTrainerList` /
-//!   `SendTrainerSpellHelper` (`NPCHandler.cpp:97-245`)
-//! - `HandleTrainerBuySpellOpcode`
-//!   (`NPCHandler.cpp:260-356`)
-//! - `Creature::IsTrainerOf` (`Creature.cpp:1270-1407`)
-//! - `Player::GetTrainerSpellState`
-//!   (`Player.cpp:4281-4352`) and
-//!   `Player::IsSpellFitByClassAndRace`
-//!   (`Player.cpp:19308-19350`, train/check form)
+//! Trainer NPC services: list and buy, covering the trainer list
+//! reply, the spell-availability state, trainer eligibility, and the
+//! class/race fit check.
 //!
-//! Learning runs through the normal cast path: the
-//! wrapper spell's `SPELL_EFFECT_LEARN_SPELL` effect
-//! teaches the trigger spell (`spells.rs`), and money
-//! is charged only when the cast starts, mirroring
-//! the fork's charge-on-`SPELL_CAST_OK` rule.
+//! Learning runs through the normal cast path: the wrapper spell's learn
+//! effect teaches the trigger spell (`spells.rs`), and money is charged
+//! only when the cast starts, matching the charge-on-`SPELL_CAST_OK` rule.
 //!
 //! Recorded remainders:
 //! - UNMODELED: greeting locales beyond the default
@@ -32,22 +22,22 @@ use mangos_world_data::trainer_spells::{TrainerSpell, TrainerSpellData};
 use crate::map::Map;
 use crate::spells::{CastOptions, CastOutcome, CastTarget};
 
-/// `UNIT_NPC_FLAG_TRAINER` (`UnitDefines.h`).
+/// `UNIT_NPC_FLAG_TRAINER`.
 pub(crate) const NPC_FLAG_TRAINER: u32 = 0x0000_0010;
-/// `SKILL_CATEGORY_PROFESSION` (`SharedDefines.h:1123`).
+/// `SKILL_CATEGORY_PROFESSION`.
 const SKILL_CATEGORY_PROFESSION: i32 = 11;
-/// `SKILL_FLAG_NOT_TRAINABLE` (`DBCEnums.h:179`).
+/// `SKILL_FLAG_NOT_TRAINABLE`.
 const SKILL_FLAG_NOT_TRAINABLE: u32 = 0x100;
-// `TrainerSpellState` (`Player.h`).
+// `TrainerSpellState`.
 const TRAINER_SPELL_GREEN: u8 = 0;
 const TRAINER_SPELL_RED: u8 = 1;
 const TRAINER_SPELL_GRAY: u8 = 2;
 const TRAINER_SPELL_GREEN_DISABLED: u8 = 10;
-// `TrainerFailReason` (`SharedDefines.h:1133-1135`).
+// `TrainerFailReason`.
 const TRAIN_FAIL_UNAVAILABLE: u32 = 0;
 const TRAIN_FAIL_NOT_ENOUGH_MONEY: u32 = 1;
 const TRAIN_FAIL_NOT_ENOUGH_SKILL: u32 = 2;
-// `TrainerType` (`CreatureDefines.h:32-35`).
+// `TrainerType`.
 const TRAINER_TYPE_CLASS: u32 = 0;
 const TRAINER_TYPE_MOUNTS: u32 = 1;
 const TRAINER_TYPE_TRADESKILLS: u32 = 2;
@@ -57,7 +47,7 @@ const REP_EXALTED: u32 = 7;
 /// `CLASS_HUNTER`.
 const CLASS_HUNTER: u8 = 3;
 
-/// `GetSkillValueBase`: the saved skill value without
+/// `skill_value_base`: the saved skill value without
 /// bonuses (the row model stores base values).
 fn skill_value_base(player: &Player, skill: u32) -> u32 {
     player
@@ -104,7 +94,7 @@ impl Map {
         !any_ability
     }
 
-    /// `SpellMgr::IsPrimaryProfessionFirstRankSpell`.
+    /// `is_primary_profession_first_rank_spell`.
     fn is_primary_profession_first_rank_spell(&self, spell_id: u32) -> bool {
         self.stores
             .spells
@@ -115,7 +105,7 @@ impl Map {
             && self.stores.spells.spell_rank(spell_id) == 1
     }
 
-    /// `Player::GetTrainerSpellState`.
+    /// `trainer_spell_state`.
     fn trainer_spell_state(&self, guid: ObjectGuid, row: &TrainerSpell) -> u8 {
         let Some(pentry) = self.players.get(&guid) else {
             return TRAINER_SPELL_RED;
@@ -156,7 +146,7 @@ impl Map {
         if row.req_skill != 0 && skill_value_base(player, row.req_skill) < row.req_skill_value {
             return TRAINER_SPELL_RED;
         }
-        // Fork quirk: `skill` reads the *wrapper's*
+        // quirk: `skill` reads the *wrapper's*
         // effect-1 misc value, not the taught spell's.
         let wrapper_skill = wrapper
             .effects
@@ -198,7 +188,7 @@ impl Map {
         TRAINER_SPELL_GREEN
     }
 
-    /// `PlayerMenu::SendGossipMenu(textId, guid)` with
+    /// `send_trainer_gossip`(textId, guid)` with
     /// an empty menu (the trainer rejection shape).
     fn send_trainer_gossip(&mut self, guid: ObjectGuid, npc_guid: ObjectGuid, text_id: u32) {
         let mut writer = PacketWriter::new();
@@ -210,7 +200,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `Creature::IsTrainerOf(player, msg)`.
+    /// `is_trainer_of`(player, msg)`.
     pub(crate) fn is_trainer_of(
         &mut self,
         guid: ObjectGuid,
@@ -249,7 +239,7 @@ impl Map {
                 if u32::from(player.unit.class()) != info.trainer_class {
                     if msg {
                         // Wrong-class rejection menus
-                        // (`Creature.cpp:1296-1324`).
+                        //.
                         let text_id = match info.trainer_class {
                             11 => 4913, // druid
                             3 => 10090, // hunter
@@ -290,7 +280,7 @@ impl Map {
                         return true;
                     }
                     if msg {
-                        // Fork quirk: the rejection
+                        // quirk: the rejection
                         // switch reads `trainer_class`
                         // (holding race ids here).
                         let text_id = match info.trainer_class {
@@ -346,7 +336,7 @@ impl Map {
         (own, template, entry)
     }
 
-    /// `WorldSession::SendTrainerList` (the default
+    /// `send_trainer_list` (the default
     /// title is `LANG_NPC_TAINER_HELLO`, resolved by
     /// the actor which owns the string table).
     pub fn send_trainer_list(
@@ -428,7 +418,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `SendTrainerSpellHelper` row encoding.
+    /// `write_trainer_spell` row encoding.
     fn write_trainer_spell(
         &self,
         writer: &mut PacketWriter,
@@ -480,7 +470,7 @@ impl Map {
         writer.write_u32_le(0);
     }
 
-    /// `SendTrainingFailure`.
+    /// `send_training_failure`.
     fn send_training_failure(
         &mut self,
         guid: ObjectGuid,
@@ -496,12 +486,12 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `WorldSession::HandleTrainerBuySpellOpcode`.
+    /// `packet` handler`.
     pub fn trainer_buy_spell(&mut self, guid: ObjectGuid, npc_guid: ObjectGuid, spell_id: u32) {
         if !self.npc_if_can_interact_with(guid, npc_guid, NPC_FLAG_TRAINER)
             || !self.is_trainer_of(guid, npc_guid, true)
-            // Fork `!unit->IsWithinLOSInMap(_player)` buy gate
-            // (`NPCHandler.cpp:280`).
+            // `!unit->IsWithinLOSInMap(_player)` buy gate
+            //.
             || !self.units_in_line_of_sight(npc_guid, guid)
         {
             self.send_training_failure(guid, npc_guid, spell_id, TRAIN_FAIL_UNAVAILABLE);

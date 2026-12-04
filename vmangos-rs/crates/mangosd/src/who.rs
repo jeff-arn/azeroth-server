@@ -1,29 +1,24 @@
-//! Who list service: `HandleWhoOpcode` request parsing and
-//! the `WhoListClientQueryTask` filtering/response
-//! (`MiscHandler.cpp:60-367`). The world actor collects the
-//! online candidates and applies the viewer gates; this
-//! module is the pure half. Deviations from C++: the query
-//! runs synchronously in the world actor instead of as an
-//! async world task (the one-request-in-flight flag is
-//! therefore a no-op), and guild names are empty until the
-//! guild service lands (Slice B continues).
+//! Who list service: who-request parsing and filtering/response. The
+//! world actor collects the online candidates and applies the viewer
+//! gates; this module is the pure half. The query runs synchronously in
+//! the world actor instead of as an async world task (the
+//! one-request-in-flight flag is therefore a no-op), and guild names are
+//! empty until the guild service lands.
 
 use mangos_protocol::buffer::{PacketReader, PacketWriter, ReadError};
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::world::WorldPacket;
 
-/// `MAX_LEVEL` (`DBCEnums.h:34`): a `level_max` at or above
-/// it becomes `PLAYER_STRONG_MAX_LEVEL`.
+/// Maximum level: a `level_max` at or above it becomes the strong max
+/// level.
 const MAX_LEVEL: u32 = 100;
-/// `PLAYER_STRONG_MAX_LEVEL` (`DBCEnums.h:38`).
+/// Strong maximum level.
 const STRONG_MAX_LEVEL: u32 = 255;
 
-/// Client entries per who response (the C++ `clientCount`
-/// break at 49).
+/// Client entries per who response (break at 49).
 pub const WHO_DISPLAY_CAP: usize = 49;
 
-/// A parsed `CMSG_WHO` body (`WhoRequest` fields the task
-/// consumes, with search strings already lower-cased).
+/// A parsed who-request body (search strings already lower-cased).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WhoRequest {
     pub level_min: u32,
@@ -37,9 +32,8 @@ pub struct WhoRequest {
     pub strings: Vec<String>,
 }
 
-/// Parses a `CMSG_WHO` body (`HandleWhoOpcode` head).
-/// `Ok(None)` is the C++ silent drop for over-limit zone
-/// or string counts; `Err` is a truncated body.
+/// Parses a who-request body. `Ok(None)` is the silent drop for
+/// over-limit zone or string counts; `Err` is a truncated body.
 ///
 /// # Errors
 ///
@@ -79,8 +73,8 @@ pub fn parse_who_request(reader: &mut PacketReader) -> Result<Option<WhoRequest>
     }))
 }
 
-/// One online player the who filter judges. `team_id` is
-/// the `ChrRaces` `TeamID` (7 Alliance, 1 Horde, else 0).
+/// One online player the who filter judges. `team_id` is 7 Alliance, 1
+/// Horde, else 0.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WhoCandidate {
     pub name: String,
@@ -95,7 +89,7 @@ pub struct WhoCandidate {
     pub instance_id: u32,
 }
 
-/// One listed row of `SMSG_WHO`.
+/// One listed who row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WhoEntry {
     pub name: String,
@@ -106,8 +100,7 @@ pub struct WhoEntry {
     pub zone: u32,
 }
 
-/// Viewer-side gates for the player-security arm of the
-/// filter (`World::FindSession` loop pre-checks).
+/// Viewer-side gates for the player-security arm of the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WhoViewer {
     pub team_id: u32,
@@ -118,14 +111,13 @@ pub struct WhoViewer {
     pub gm_level_in_who_list: u8,
 }
 
-/// Unicode lower-casing for the `wstrToLower` call sites.
+/// Unicode lower-casing for the substring call sites.
 #[must_use]
 pub fn lower(text: &str) -> String {
     text.chars().flat_map(char::to_lowercase).collect()
 }
 
-/// `Utf8FitTo`: case-insensitive substring test. `search`
-/// must already be lower-cased.
+/// Case-insensitive substring test. `search` must already be lower-cased.
 #[must_use]
 pub fn fit_to(text: &str, search_lower: &str) -> bool {
     lower(text).contains(search_lower)
@@ -138,11 +130,9 @@ fn is_battleground_zone(zone: u32) -> bool {
     matches!(zone, 2597 | 3277 | 3358)
 }
 
-/// `WhoListClientQueryTask::Execute` filtering, in C++
-/// check order, capped at [`WHO_DISPLAY_CAP`] entries.
-/// Candidates arrive in a stable order (guid order); C++
-/// iterates its player holder in hash order, which the
-/// client re-sorts for display either way.
+/// Who filtering, in check order, capped at [`WHO_DISPLAY_CAP`] entries.
+/// Candidates arrive in a stable order (guid order), which the client
+/// re-sorts for display either way.
 #[must_use]
 pub fn filter_who(
     request: &WhoRequest,
@@ -221,9 +211,9 @@ pub fn filter_who(
     entries
 }
 
-/// `SMSG_WHO`: listed count, online count (the total
-/// player count when it exceeds the display cap, else the
-/// listed count — `MiscHandler.cpp:219-220`), then rows.
+/// Who-response packet: listed count, online count (the total player
+/// count when it exceeds the display cap, else the listed count), then
+/// rows.
 #[must_use]
 pub fn build_who_response(entries: &[WhoEntry], total_online: usize) -> WorldPacket {
     let listed = entries.len() as u32;

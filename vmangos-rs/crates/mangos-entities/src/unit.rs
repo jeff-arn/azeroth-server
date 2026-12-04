@@ -1,5 +1,4 @@
-//! Shared `WorldObject`/`Unit` state for the aggregates
-//! (`vmangos/src/game/Objects/{Creature,Unit}...` bases):
+//! Shared `WorldObject`/`Unit` state for the aggregates:
 //! position, map location, phasing mask, movement info,
 //! speeds, create stats/health/mana, and the value-word
 //! accessors every unit needs. Player/Creature compose this;
@@ -11,7 +10,7 @@ use mangos_protocol::update_field_table::offsets;
 
 use crate::object::ObjectBase;
 
-/// `MAX_MOVE_TYPE` (baseMoveSpeed table, `Unit.cpp:66-73`).
+/// Count of movement types in the base speed table.
 pub const MAX_MOVE_TYPE: usize = 6;
 /// `MOVE_WALK`.
 pub const MOVE_WALK: usize = 0;
@@ -19,8 +18,7 @@ pub const MOVE_WALK: usize = 0;
 pub const MOVE_RUN: usize = 1;
 /// `MOVE_TURN_RATE`.
 pub const MOVE_TURN_RATE: usize = 5;
-/// `UNIT_STATE_*` bits used by movement/combat slices
-/// (`UnitDefines.h:392-460`).
+/// Unit state bits used by movement/combat.
 pub const UNIT_STATE_MELEE_ATTACKING: u32 = 0x0000_0001;
 pub const UNIT_STATE_FEIGN_DEATH: u32 = 0x0000_0004;
 pub const UNIT_STATE_STUNNED: u32 = 0x0000_0008;
@@ -28,9 +26,9 @@ pub const UNIT_STATE_ROOT: u32 = 0x0000_0010;
 pub const UNIT_STATE_ISOLATED: u32 = 0x0000_0020;
 pub const UNIT_STATE_DISTRACTED: u32 = 0x0000_0100;
 pub const UNIT_STATE_CONFUSED: u32 = 0x0000_0200;
-/// `UNIT_STATE_POSSESSED` (`UnitDefines.h:416`).
+/// Possessed unit state bit.
 pub const UNIT_STATE_POSSESSED: u32 = 0x0000_0040;
-/// `UNIT_STATE_TAXI_FLIGHT` (`UnitDefines.h:419`).
+/// Taxi-flight unit state bit.
 pub const UNIT_STATE_TAXI_FLIGHT: u32 = 0x0000_0080;
 pub const UNIT_STATE_ROAMING: u32 = 0x0000_0800;
 pub const UNIT_STATE_ROAMING_MOVE: u32 = 0x0000_1000;
@@ -46,8 +44,7 @@ pub const UNIT_STATE_CAN_NOT_MOVE: u32 =
     UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_FEIGN_DEATH;
 pub const UNIT_STATE_CAN_NOT_REACT: u32 =
     UNIT_STATE_STUNNED | UNIT_STATE_FEIGN_DEATH | UNIT_STATE_CONFUSED | UNIT_STATE_FLEEING;
-/// `UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL`
-/// (`UnitDefines.h:447-448`).
+/// Cannot react, or possessed (lost control).
 pub const UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL: u32 =
     UNIT_STATE_CAN_NOT_REACT | UNIT_STATE_POSSESSED;
 pub const UNIT_STATE_MOVING: u32 = UNIT_STATE_ROAMING_MOVE
@@ -61,7 +58,7 @@ pub const UNIT_STATE_ALL_DYN_STATES: u32 = !(UNIT_STATE_RUNNING
     | 0x1000_0000
     | 0x2000_0000);
 
-/// `enum MovementChangeType` (`UnitDefines.h:38-56`).
+/// Movement change type codes (client ACK sequencing).
 pub const MOVEMENT_CHANGE_INVALID: u8 = 0;
 pub const MOVEMENT_CHANGE_ROOT: u8 = 1;
 pub const MOVEMENT_CHANGE_WATER_WALK: u8 = 2;
@@ -76,7 +73,7 @@ pub const MOVEMENT_CHANGE_RATE_TURN: u8 = 10;
 pub const MOVEMENT_CHANGE_TELEPORT: u8 = 11;
 pub const MOVEMENT_CHANGE_KNOCK_BACK: u8 = 12;
 
-/// `GetChangeTypeByMoveType` for the six speed types.
+/// Maps a movement type to its speed-change code.
 #[must_use]
 pub fn speed_change_type(move_type: usize) -> u8 {
     match move_type {
@@ -89,7 +86,8 @@ pub fn speed_change_type(move_type: usize) -> u8 {
     }
 }
 
-/// `GetMoveTypeByChangeType` inverse (speed changes only).
+/// Inverse: maps a speed-change code to its movement type (`None`
+/// for non-speed changes).
 #[must_use]
 pub fn move_type_for_change(change_type: u8) -> Option<usize> {
     match change_type {
@@ -103,8 +101,7 @@ pub fn move_type_for_change(change_type: u8) -> Option<usize> {
     }
 }
 
-/// `PlayerMovementPendingChange::KnockbackInfo`
-/// (`Unit.h:70-76`): wire values as sent in
+/// Knockback payload: wire values as sent in
 /// `SMSG_MOVE_KNOCK_BACK` (`speed_z` negated).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KnockbackInfo {
@@ -114,7 +111,7 @@ pub struct KnockbackInfo {
     pub speed_z: f32,
 }
 
-/// `struct PlayerMovementPendingChange` (`Unit.h:61-79`).
+/// A pending client-acknowledged movement change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PendingMovementChange {
     pub movement_counter: u32,
@@ -127,7 +124,7 @@ pub struct PendingMovementChange {
     pub knockback: Option<KnockbackInfo>,
 }
 
-/// `baseMoveSpeed[MAX_MOVE_TYPE]` (`Unit.cpp:66-73`).
+/// Base speeds per movement type.
 pub const BASE_MOVE_SPEED: [f32; MAX_MOVE_TYPE] = [2.5, 7.0, 4.5, 4.722_222, 2.5, 3.141_594];
 
 /// `MAX_STATS` (`enum Stats`: strength, agility, stamina,
@@ -163,13 +160,13 @@ pub const MAX_SPELL_SCHOOL: usize = 7;
 /// `SPELL_SCHOOL_NORMAL`.
 pub const SPELL_SCHOOL_NORMAL: usize = 0;
 
-/// `DEFAULT_OBJECT_SCALE` (`ObjectDefines.h:43`).
+/// Fallback object scale (1.0).
 pub const DEFAULT_OBJECT_SCALE: f32 = 1.0;
-/// `DEFAULT_WORLD_OBJECT_SIZE` (`ObjectDefines.h:42`; same
-/// f32 bits as the C++ literal `0.388999998569489f`).
+/// Default world-object size; same f32 bits as the
+/// `0.388999998569489f` literal.
 pub const DEFAULT_WORLD_OBJECT_SIZE: f32 = 0.389;
 
-/// `CheckValidScale` (`Unit.cpp:9393-9399`).
+/// Clamps non-positive scales to the default object scale.
 #[must_use]
 pub fn check_valid_scale(scale: f32) -> f32 {
     if scale <= 0.0 {
@@ -179,8 +176,7 @@ pub fn check_valid_scale(scale: f32) -> f32 {
     }
 }
 
-/// `enum Team` subset (`SharedDefines.h`): the values
-/// `TeamForRace` can produce.
+/// Team values a race mapping can produce: none, Alliance, or Horde.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Team {
     #[default]
@@ -189,7 +185,7 @@ pub enum Team {
     Horde,
 }
 
-/// `enum DeathState` (`UnitDefines.h:378-386`).
+/// Unit death states.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DeathState {
     #[default]
@@ -201,20 +197,20 @@ pub enum DeathState {
     CorpseFalling,
 }
 
-/// `WorldObject` location state (`WorldObject.h`): position,
-/// location map/instance, phasing world mask.
+/// World-object location state: position, location map/instance,
+/// phasing world mask.
 #[derive(Clone, Debug)]
 pub struct WorldObjectBase {
     pub object: ObjectBase,
-    /// `m_position` (authoritative; `movement_info.pos`
-    /// mirrors it once the client drives).
+    /// Authoritative position; `movement_info.pos` mirrors it once
+    /// the client drives.
     pub position: Position,
     pub map_id: u32,
     pub instance_id: u32,
-    /// `m_worldMask` (phasing).
+    /// Phasing world mask.
     pub world_mask: u32,
     pub name: String,
-    /// `m_movementInfo`.
+    /// Client-driven movement info.
     pub movement_info: MovementInfo,
 }
 
@@ -244,8 +240,8 @@ impl WorldObjectBase {
     }
 }
 
-/// One `m_auraModifiersGroup` row: the four
-/// `UnitModifierType` registers (pct rows start at 1).
+/// One stat-modifier row: the four registers for a stat group
+/// (pct rows start at 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StatModGroup {
     pub base_value: f32,
@@ -265,7 +261,7 @@ impl Default for StatModGroup {
     }
 }
 
-/// `UnitModifierType` subset for stat groups.
+/// Which register of a stat group an aura modifier targets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatModKind {
     BaseValue,
@@ -274,7 +270,8 @@ pub enum StatModKind {
     TotalPct,
 }
 
-/// `ApplyPercentModFloatVar` (`Util.h:176`).
+/// Applies a percent mod to `var` (or its inverse when `apply` is
+/// false); `-100` is rewritten to `-99.99` first.
 pub fn apply_percent_mod_float_var(var: &mut f32, val: f32, apply: bool) {
     #[allow(clippy::float_cmp)]
     let val = if val == -100.0 { -99.99 } else { val };
@@ -285,9 +282,7 @@ pub fn apply_percent_mod_float_var(var: &mut f32, val: f32, apply: bool) {
     }
 }
 
-/// `UnitVisibility` (`UnitDefines.h:527-535`):
-/// runtime-only visibility state, never persisted
-/// (the fork never saves `m_visibility`).
+/// Runtime-only visibility state, never persisted.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]
 pub enum UnitVisibility {
@@ -310,13 +305,13 @@ pub enum UnitVisibility {
 #[derive(Clone, Debug)]
 pub struct UnitBase {
     pub world: WorldObjectBase,
-    /// `m_createStats`.
+    /// Create-time stats.
     pub create_stats: [f32; MAX_STATS],
-    /// `m_createHealth`.
+    /// Create-time health.
     pub create_health: u32,
-    /// `m_createMana`.
+    /// Create-time mana.
     pub create_mana: u32,
-    /// `m_speed_rate[MAX_MOVE_TYPE]` (multiplies
+    /// Speed multipliers per movement type (multiply
     /// [`BASE_MOVE_SPEED`]).
     pub speed_rate: [f32; MAX_MOVE_TYPE],
     /// Aura-free speed rate (creature template/display
@@ -327,91 +322,74 @@ pub struct UnitBase {
     /// (1.0 for players; `Creature::GetSpeedRate` inputs).
     pub display_speed_walk: f32,
     pub display_speed_run: f32,
-    /// `m_modelCollisionHeight`.
+    /// Model collision height.
     pub model_collision_height: f32,
     pub death_state: DeathState,
-    /// Server-side spline (`Unit::movespline`).
+    /// Server-side spline.
     pub spline: mangos_movement::MoveSpline,
-    /// `HasPendingSplineDone` (player-controlled splines).
+    /// Whether a player-controlled spline has a pending done.
     pub pending_spline_done: bool,
-    /// `m_movementCounter` (ACK sequencing).
+    /// Movement counter (ACK sequencing).
     pub movement_counter: u32,
-    /// `m_pendingMovementChanges`.
+    /// Pending client-acknowledged movement changes.
     pub pending_movement_changes: std::collections::VecDeque<PendingMovementChange>,
-    /// `m_modAttackSpeedPct[3]` (main/off/ranged).
+    /// Attack-speed pct mods (main/off/ranged).
     pub mod_attack_speed_pct: [f32; 3],
-    /// `m_transformSpell` (0 = untransformed).
+    /// Transform spell id (0 = untransformed).
     pub transform_spell: u32,
-    /// Spell providing the current `MOD_SHAPESHIFT`
-    /// form (0 = none); the form id itself lives in
-    /// `UNIT_FIELD_BYTES_1` byte 2 like the fork's
-    /// `SetShapeshiftForm`.
+    /// Spell providing the current shapeshift form (0 = none); the
+    /// form id itself lives in `UNIT_FIELD_BYTES_1` byte 2.
     pub shapeshift_spell: u32,
     /// Display id the shapeshift handler last wrote
     /// (0 = form display not currently shown — no
     /// display for the form, or a transform owns
     /// the display).
     pub shapeshift_display_id: u32,
-    /// Object scale captured on transform entry, restored
-    /// on exit (`SetTransformScale` native base).
+    /// Object scale captured on transform entry, restored on exit.
     pub transform_base_scale: Option<f32>,
-    /// Applied aura holders (`m_spellAuraHolders`
-    /// subset; slot fields are written by the map).
+    /// Applied aura holders; slot fields are written by the map.
     pub auras: Vec<crate::aura::AuraHolder>,
-    /// `m_attackPowerMods[MELEE]` flat pos/neg sums
-    /// (multiplier lands with percentage auras).
+    /// Melee attack-power flat pos/neg sums (the multiplier lands
+    /// with percentage auras).
     pub attack_power_mods: [f32; 2],
-    /// Aura-fed `m_auraModifiersGroup[UNIT_MOD_STAT_*]`
-    /// rows (item stats compose separately as their own
-    /// `BASE_VALUE` aggregate on players).
+    /// Aura-fed stat-modifier rows (item stats compose separately as
+    /// their own base-value aggregate on players).
     pub stat_mods: [StatModGroup; MAX_STATS],
-    /// `m_castCounter` (per-unit cast sequence byte).
+    /// Per-unit cast sequence byte.
     pub cast_counter: u8,
-    /// Global cooldown expiry on the map ms clock
-    /// (`m_GCD` end).
+    /// Global cooldown expiry on the map ms clock.
     pub gcd_until_ms: u32,
-    /// `m_attackTimer[BASE_ATTACK/OFF_ATTACK]` (ms until
-    /// the next swing is due; Slice 6 melee).
+    /// Ms until the next swing is due (main/offhand).
     pub attack_timers: [u32; 2],
-    /// `m_attacking` (current melee victim).
+    /// Current melee victim.
     pub melee_victim: Option<ObjectGuid>,
-    /// Map ms clock of the last damage dealt or taken
-    /// (player combat-drop approximation of
-    /// `m_combatTimer`, Slice 6).
+    /// Map ms clock of the last damage dealt or taken (player
+    /// combat-drop approximation).
     pub last_combat_ms: u32,
-    /// `m_damageTakenHistory` + `m_lastDamageTaken`
-    /// epoch (map ms): per-attacker damage taken in
-    /// the last 60s window, consumed by
-    /// `RewardHonorOnDeath` (players only in fork
-    /// practice; stored on every unit as in fork).
+    /// Per-attacker damage taken in the last 60s window on the map ms
+    /// clock, consumed by honor-on-death rewards; stored on every unit.
     pub damage_taken_history: std::collections::HashMap<mangos_guid::ObjectGuid, u32>,
     pub last_damage_taken_ms: u32,
-    /// `m_lastManaUseTimer` (five-second rule countdown).
+    /// Five-second-rule countdown (ms).
     pub last_mana_use_timer_ms: u32,
-    /// `m_lastManaUseSpellId`.
+    /// Spell id that last consumed mana.
     pub last_mana_use_spell: u32,
-    /// Class-level base attack power before aura mods
-    /// (creature `pCLS->attack_power`; player: the
-    /// materialized `UNIT_FIELD_ATTACK_POWER`). Drives
-    /// the `UpdateDamagePhysical` AP factor.
+    /// Class-level base attack power before aura mods (creature class
+    /// value; player: the materialized attack-power field). Drives
+    /// the physical-damage AP factor.
     pub base_attack_power: f32,
-    /// `m_unitState` bits (`UnitDefines.h` `UnitState`).
+    /// Unit state bits.
     pub unit_state: u32,
     /// Base weapon damage ranges per attack type
-    /// ([mainhand, offhand, ranged]; `m_weaponDamage`
-    /// damage row 0 — rows 1+ join multi-damage swing
-    /// summation, the update fields only carry row 0
-    /// in C++ too). Fists (`BASE_MINDAMAGE`/
-    /// `BASE_MAXDAMAGE`) until item mods apply.
+    /// ([mainhand, offhand, ranged]; rows 1+ join multi-damage swing
+    /// summation, the update fields only carry row 0). Fists until
+    /// item mods apply.
     /// Creatures keep their template ranges on the
     /// `Creature` aggregate; this field serves players.
     pub base_weapon_damage: [(f32, f32); 3],
-    /// `m_visibility` (`Unit.h:601`): runtime-only,
-    /// default `VISIBILITY_ON` (`Unit.cpp:104`), never
-    /// persisted.
+    /// Runtime-only visibility, default on, never persisted.
     pub visibility: UnitVisibility,
-    /// Summoned totem guids by slot
-    /// (`m_TotemSlot[MAX_TOTEM_SLOT]`; runtime-only,
+    /// Summoned totem guids by slot (runtime-only;
     /// `EMPTY` = no totem in the slot).
     pub totem_slots: [mangos_guid::ObjectGuid; 4],
 }
@@ -459,51 +437,51 @@ impl UnitBase {
         }
     }
 
-    /// `GetVisibility` (`Unit.h:608`).
+    /// Returns the runtime visibility.
     #[must_use]
     pub fn get_visibility(&self) -> UnitVisibility {
         self.visibility
     }
 
-    /// `GetSpeed(type)` without aura modifiers:
-    /// `baseMoveSpeed * m_speed_rate` (display rates fold
-    /// into `speed_rate` for creatures at spawn).
+    /// Speed for `move_type` without aura modifiers: base speed times
+    /// rate (display rates fold into `speed_rate` for creatures at
+    /// spawn).
     #[must_use]
     pub fn speed(&self, move_type: usize) -> f32 {
         BASE_MOVE_SPEED[move_type] * self.speed_rate[move_type]
     }
 
-    /// `HasUnitState` (any-bit test, `Unit.h`).
+    /// True when any bit of `state` is set.
     #[must_use]
     pub fn has_unit_state(&self, state: u32) -> bool {
         self.unit_state & state != 0
     }
 
-    /// `AddUnitState`.
+    /// Sets state bits.
     pub fn add_unit_state(&mut self, state: u32) {
         self.unit_state |= state;
     }
 
-    /// `ClearUnitState`.
+    /// Clears state bits.
     pub fn clear_unit_state(&mut self, state: u32) {
         self.unit_state &= !state;
     }
 
-    /// `IsStopped()` (`Unit.h:1434`).
+    /// True when no movement state bit is set.
     #[must_use]
     pub fn is_stopped(&self) -> bool {
         !self.has_unit_state(UNIT_STATE_MOVING)
     }
 
-    /// `GetMovementCounterAndInc` (post-increment).
+    /// Returns the movement counter, then post-increments it.
     pub fn movement_counter_and_inc(&mut self) -> u32 {
         let current = self.movement_counter;
         self.movement_counter = self.movement_counter.wrapping_add(1);
         current
     }
 
-    /// `HasPendingMovementChange()` (any) and the per-type
-    /// overload used by `SetSpeedRate`.
+    /// True when a pending movement change exists (any, or of the
+    /// given type).
     #[must_use]
     pub fn has_pending_movement_change(&self, change_type: Option<u8>) -> bool {
         match change_type {
@@ -515,8 +493,8 @@ impl UnitBase {
         }
     }
 
-    /// `FindPendingMovementSpeedChange`: match counter,
-    /// type, and flat speed within 0.01; erase on hit.
+    /// Matches a pending speed change by counter, type, and flat speed
+    /// within 0.01; erases on hit.
     pub fn find_pending_speed_change(
         &mut self,
         speed_received: f32,
@@ -538,10 +516,8 @@ impl UnitBase {
         }
     }
 
-    /// `FindPendingMovementKnockbackChange`
-    /// (`Unit.cpp:7001`): match counter + `KNOCK_BACK`
-    /// type + all four jump fields within 0.01;
-    /// erase on hit.
+    /// Matches a pending knockback change by counter, type, and all
+    /// four jump fields within 0.01; erases on hit.
     pub fn find_pending_knockback_change(
         &mut self,
         jump: &mangos_movement::movement_info::JumpInfo,
@@ -566,8 +542,8 @@ impl UnitBase {
         }
     }
 
-    /// `FindPendingMovementTeleportChange`: match
-    /// counter + `TELEPORT` type; erase on hit.
+    /// Matches a pending teleport change by counter and type; erases
+    /// on hit.
     pub fn find_pending_teleport_change(&mut self, movement_counter: u32) -> bool {
         let hit = self.pending_movement_changes.iter().position(|c| {
             c.movement_counter == movement_counter && c.change_type == MOVEMENT_CHANGE_TELEPORT
@@ -581,8 +557,8 @@ impl UnitBase {
         }
     }
 
-    /// `FindPendingMovementFlagChange` analogue: match
-    /// counter + change type + apply; erase on hit.
+    /// Matches a pending flag change by counter, type, and apply;
+    /// erases on hit.
     pub fn find_pending_flag_change(
         &mut self,
         change_type: u8,
@@ -603,7 +579,7 @@ impl UnitBase {
         }
     }
 
-    /// The six speeds a LIVING movement section writes.
+    /// The six speeds written in a living movement block.
     #[must_use]
     pub fn speeds(&self) -> [f32; 6] {
         let mut out = [0.0f32; 6];
@@ -677,10 +653,8 @@ impl UnitBase {
             .get_u32(offsets::UNIT_FIELD_MAXHEALTH)
     }
 
-    /// `SetHealth` (caps at max health, as in C++).
-    /// `UnitDamaged` (`Unit.h:1013`) + the 60s
-    /// history expiry from `Unit::Update` (applied
-    /// at record time; same observable at death).
+    /// Records damage taken for honor-on-death accounting, expiring
+    /// the 60s window at record time (same observable at death).
     pub fn record_damage_taken(&mut self, from: mangos_guid::ObjectGuid, damage: u32, now_ms: u32) {
         if now_ms.wrapping_sub(self.last_damage_taken_ms) > 60_000 {
             self.damage_taken_history.clear();
@@ -689,13 +663,13 @@ impl UnitBase {
         self.last_damage_taken_ms = now_ms;
     }
 
+    /// Sets health, capped at max health.
     pub fn set_health(&mut self, value: u32) {
         let value = value.min(self.max_health());
         self.values().set_u32(offsets::UNIT_FIELD_HEALTH, value);
     }
 
-    /// `SetMaxHealth` (clamps current health down to a
-    /// shrunken max, as the C++ tail does).
+    /// Sets max health, clamping current health down to a shrunken max.
     pub fn set_max_health(&mut self, value: u32) {
         self.values().set_u32(offsets::UNIT_FIELD_MAXHEALTH, value);
         if self.health() > value {
@@ -719,18 +693,15 @@ impl UnitBase {
             .get_u32(offsets::UNIT_FIELD_MAXPOWER1 + power as u16)
     }
 
-    /// `SetPower`.
+    /// Writes the current power value.
     pub fn set_power(&mut self, power: usize, value: u32) {
         self.values()
             .set_u32(offsets::UNIT_FIELD_POWER1 + power as u16, value);
     }
 
-    /// The `UNIT_MOD_HEALTH` aura modifier groups
-    /// (`HandleStatModifier` recompute): `TOTAL_VALUE`
-    /// sum of `MOD_INCREASE_HEALTH` (34) amounts and
-    /// `TOTAL_PCT` product of
-    /// `MOD_INCREASE_HEALTH_PERCENT` (133). `BASE_PCT`
-    /// has no aura source at 1.12 and stays 1.
+    /// Health aura-modifier totals over active auras: total value sums
+    /// effect type 34 amounts, total pct multiplies effect type 133.
+    /// The base-pct register has no 1.12 source and stays 1.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn health_modifier_groups(&self) -> (f32, f32) {
@@ -746,11 +717,9 @@ impl UnitBase {
         (total, pct)
     }
 
-    /// The `UNIT_MOD_POWER_START + power` aura
-    /// modifier groups: `TOTAL_VALUE` sum of
-    /// `MOD_INCREASE_ENERGY` (35) and `TOTAL_PCT`
-    /// product of `MOD_INCREASE_ENERGY_PERCENT`
-    /// (132) for the given power-type misc.
+    /// Power aura-modifier totals over active auras for the given
+    /// power: total value sums effect type 35 amounts (matching power
+    /// misc), total pct multiplies effect type 132.
     #[must_use]
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
     pub fn power_modifier_groups(&self, power: usize) -> (f32, f32) {
@@ -769,8 +738,7 @@ impl UnitBase {
         (total, pct)
     }
 
-    /// `SetMaxPower` (clamps current power down to a
-    /// shrunken max, as the C++ tail does).
+    /// Sets max power, clamping current power down to a shrunken max.
     pub fn set_max_power(&mut self, power: usize, value: u32) {
         self.values()
             .set_u32(offsets::UNIT_FIELD_MAXPOWER1 + power as u16, value);
@@ -779,9 +747,8 @@ impl UnitBase {
         }
     }
 
-    /// `GetCreatePowers` for a player-shaped unit
-    /// (`Unit.cpp:8345-8364`): rage 1000, energy 100, pet
-    /// powers 0.
+    /// Create-time power for a player-shaped unit: rage 1000, energy
+    /// 100, everything else 0.
     #[must_use]
     pub fn create_power(&self, power: usize) -> u32 {
         match power {
@@ -792,12 +759,11 @@ impl UnitBase {
         }
     }
 
-    /// `GetStat` (`Unit.h:390`): reads the word as
-    /// **unsigned** and converts to float — a negative stat
-    /// (written only through raw setters) reads back huge,
-    /// exactly as in C++.
+    /// Reads the stat word as **unsigned** and converts to float — a
+    /// negative stat (writable only through raw setters) reads back
+    /// huge.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // C++ converts identically
+    #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the u32-to-float read
     pub fn stat(&self, stat: usize) -> f32 {
         self.world
             .object
@@ -805,17 +771,14 @@ impl UnitBase {
             .get_u32(offsets::UNIT_FIELD_STAT0 + stat as u16) as f32
     }
 
-    /// `SetStat` (`Unit.h:366`): `SetStatInt32Value`, i.e.
-    /// negatives clamp to 0.
+    /// Writes the stat with negatives clamped to 0.
     pub fn set_stat(&mut self, stat: usize, value: i32) {
         self.values()
             .set_stat_i32(offsets::UNIT_FIELD_STAT0 + stat as u16, value);
     }
 
-    /// The register half of `HandleStatModifier`
-    /// (`Unit.cpp:8022`) for one stat group; the
-    /// `Update*` dispatch is the caller's derived-stat
-    /// refresh (map-side, mirroring the attack-power
+    /// Updates one stat group's modifier register; the caller runs
+    /// the derived-stat refresh (map-side, following the attack-power
     /// mod pattern).
     pub fn handle_stat_modifier(
         &mut self,
@@ -835,11 +798,10 @@ impl UnitBase {
         }
     }
 
-    /// `GetTotalStatValue` (`Unit.cpp:8118`) with the
-    /// item-fed `BASE_VALUE` aggregate passed separately
-    /// (players; creatures pass 0):
+    /// Total stat value with the item-fed base aggregate passed
+    /// separately (players; creatures pass 0):
     /// `((create + base) * base_pct + total) * total_pct`,
-    /// 0 when the total pct register is non-positive.
+    /// 0 when the total-pct register is non-positive.
     #[must_use]
     pub fn total_stat_value(&self, stat: usize, item_base: f32) -> f32 {
         let group = &self.stat_mods[stat];
@@ -853,14 +815,13 @@ impl UnitBase {
         value
     }
 
-    /// `SetArmor` (`Unit.h:392`): resistance school 0 through
-    /// the stat setter.
+    /// Writes armor (resistance school 0) through the stat setter.
     pub fn set_armor(&mut self, value: i32) {
         self.values()
             .set_stat_i32(offsets::UNIT_FIELD_RESISTANCES, value);
     }
 
-    /// `SetResistance` (`Unit.h:367`): plain signed write.
+    /// Writes a resistance school as a plain signed value.
     pub fn set_resistance(&mut self, school: usize, value: i32) {
         self.values()
             .set_i32(offsets::UNIT_FIELD_RESISTANCES + school as u16, value);
@@ -890,8 +851,8 @@ impl UnitBase {
             .get_u32(offsets::UNIT_FIELD_FACTIONTEMPLATE)
     }
 
-    /// `SetFactionTemplateId` (value half; template-store
-    /// lookups live in the map/spell layers).
+    /// Writes the faction template id (template-store lookups live
+    /// in the map/spell layers).
     pub fn set_faction_template(&mut self, template_id: u32) {
         self.values()
             .set_u32(offsets::UNIT_FIELD_FACTIONTEMPLATE, template_id);
@@ -907,7 +868,7 @@ impl UnitBase {
         matches!(self.death_state, DeathState::Alive | DeathState::JustAlived)
     }
 
-    /// `GetStandState`: `UNIT_FIELD_BYTES_1` byte 0.
+    /// Stand state: `UNIT_FIELD_BYTES_1` byte 0.
     #[must_use]
     pub fn stand_state(&self) -> u8 {
         self.world
@@ -916,15 +877,14 @@ impl UnitBase {
             .get_byte(offsets::UNIT_FIELD_BYTES_1, 0)
     }
 
-    /// `IsStandingUp` (`Unit.cpp:9351`): STAND (0) or
-    /// DEAD (7).
+    /// True for stand state 0 (stand) or 7 (dead).
     #[must_use]
     pub fn is_standing_up(&self) -> bool {
         matches!(self.stand_state(), 0 | 7)
     }
 
-    /// `IsInCombat`: `UNIT_FLAG_IN_COMBAT` (0x00080000)
-    /// in `UNIT_FIELD_FLAGS`.
+    /// True when the in-combat flag (0x00080000) is set in
+    /// `UNIT_FIELD_FLAGS`.
     #[must_use]
     pub fn is_in_combat(&self) -> bool {
         self.world
@@ -935,26 +895,22 @@ impl UnitBase {
             != 0
     }
 
-    /// `SetLastManaUse` (`Unit.h:874`): arms the
-    /// five-second timer.
+    /// Arms the five-second mana-use timer.
     pub fn set_last_mana_use(&mut self, spell_id: u32) {
         self.last_mana_use_timer_ms = 5000;
         self.last_mana_use_spell = spell_id;
     }
 
-    /// `IsUnderLastManaUseEffect` (`Unit.h:879`).
+    /// True while the five-second timer is armed.
     #[must_use]
     pub fn is_under_last_mana_use_effect(&self) -> bool {
         self.last_mana_use_timer_ms != 0
     }
 
-    /// The `m_lastManaUseTimer` countdown in
-    /// `Unit::Update` (`Unit.cpp:229-248`). The
-    /// still-channeling exception (patch 1.7.0 arm)
-    /// joins channeled casts; no channeled spell can
-    /// be active in the current spell engine, so the
-    /// timer clears on expiry exactly as the fork's
-    /// non-channeling path does.
+    /// Counts the mana-use timer down by `diff_ms`, clearing it (and
+    /// the spell id) on expiry. The channeled-cast exception has no
+    /// source here — no channeled spell exists in the current spell
+    /// engine — so the timer always clears on expiry.
     pub fn update_last_mana_use(&mut self, diff_ms: u32) {
         if self.last_mana_use_timer_ms == 0 {
             return;
@@ -967,10 +923,9 @@ impl UnitBase {
         }
     }
 
-    /// `GetRegenHPPerSpirit` (`Unit.cpp:6403-6442`):
-    /// health per 2-second tick by class. Class ids:
-    /// warrior 1, paladin 2, hunter 3, rogue 4, priest
-    /// 5, shaman 7, mage 8, warlock 9, druid 11.
+    /// Health regenerated per 2-second tick by class. Class ids:
+    /// warrior 1, paladin 2, hunter 3, rogue 4, priest 5, shaman 7,
+    /// mage 8, warlock 9, druid 11. Floored at 0.
     #[must_use]
     pub fn regen_hp_per_spirit(&self) -> f32 {
         let spirit = self.stat(STAT_SPIRIT);
@@ -988,9 +943,8 @@ impl UnitBase {
         regen.max(0.0)
     }
 
-    /// `GetRegenMPPerSpirit` (`Unit.cpp:6444-6478`):
-    /// mana per second (the per-tick values are halved
-    /// in C++). Classes without a case return 0.
+    /// Mana regenerated per second by class (per-tick values halved).
+    /// Classes without a case return 0.
     #[must_use]
     pub fn regen_mp_per_spirit(&self) -> f32 {
         let spirit = self.stat(STAT_SPIRIT);
@@ -1003,13 +957,11 @@ impl UnitBase {
         addvalue / 2.0
     }
 
-    /// `GetAttackPowerFromStrengthAndAgility`
-    /// (`StatSystem.cpp:195-306`) over the current stat
-    /// fields. Shapeshift-form arms take their default
-    /// (caster-form) branches: no form state exists in
-    /// the Rust aggregates yet.
+    /// Attack power from strength/agility over the current stat fields.
+    /// Shapeshift-form arms take their default (caster-form) branches:
+    /// no form state exists in the aggregates yet.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // C++ converts identically
+    #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the float stat math
     pub fn attack_power_from_stats(&self, ranged: bool) -> f32 {
         let strength = self.stat(STAT_STRENGTH);
         let agility = self.stat(STAT_AGILITY);
@@ -1040,11 +992,9 @@ impl UnitBase {
         }
     }
 
-    /// `GetTotalAttackPowerValue` (`Unit.cpp:8137-8168`):
-    /// base field + signed mod halves, floored at 0,
-    /// scaled by `1 + multiplier`. `att` indexes
-    /// `WeaponAttackType` (0 main, 1 off, 2 ranged);
-    /// offhand shares the melee fields as in C++.
+    /// Total attack power: base field + signed mod halves, floored at
+    /// 0, scaled by `1 + multiplier`. `att` selects main (0), off (1),
+    /// or ranged (2); offhand shares the melee fields.
     #[must_use]
     pub fn total_attack_power(&self, att: usize) -> f32 {
         let v = self.world.object.values();
@@ -1067,18 +1017,15 @@ impl UnitBase {
         if ap < 0 {
             return 0.0;
         }
-        #[allow(clippy::cast_precision_loss)] // C++ converts identically
+        #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the float stat math
         let ap = ap as f32;
         ap * (1.0 + v.get_f32(index_mult))
     }
 
-    /// `CalculateMinMaxDamage(att, normalized=false)`
-    /// at identity damage modifier groups
-    /// (`StatSystem.cpp:359-446`): the aura-fed pct/
-    /// flat groups, shapeshift weapon override, and
-    /// the ranged ammo-DPS term (`_ApplyAmmoBonuses`
-    /// unported) contribute their no-aura identities.
-    /// `att` as in [`Self::total_attack_power`].
+    /// Min/max damage at identity damage-modifier groups: the aura-fed
+    /// pct/flat groups, shapeshift weapon override, and the ranged
+    /// ammo-DPS term contribute their no-aura identities (ammo
+    /// bonuses are not applied). `att` as in [`Self::total_attack_power`].
     #[must_use]
     pub fn calculate_min_max_damage(&self, att: usize) -> (f32, f32) {
         let v = self.world.object.values();
@@ -1095,15 +1042,14 @@ impl UnitBase {
     }
 }
 
-/// Model data for `UpdateModelData` (`Unit.cpp:9414-9445`),
-/// precomputed by the caller from `CreatureDisplayInfo.dbc` +
-/// `CreatureModelData.dbc` + `creature_display_info_addon`.
+/// Model data precomputed by the caller from the creature
+/// display/model DBC rows plus the display-info addon.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModelData {
     /// `CreatureDisplayInfo.ModelId` (feeds the
     /// `FORM_CREATUREBEAR` display switch).
     pub model_id: u32,
-    /// `modelScale * displayScale` (`CheckValidScale`'d).
+    /// Model scale times display scale (validated).
     pub native_scale: f32,
     pub bounding_radius: f32,
     pub combat_reach: f32,
@@ -1113,9 +1059,9 @@ pub struct ModelData {
 }
 
 impl UnitBase {
-    /// `SetDisplayId` value half + `UpdateModelData`. Without
-    /// model data (or with zero bounding radius) the C++
-    /// fallback writes 1.5/1.5.
+    /// Writes the display id plus model data (bounding radius, combat
+    /// reach, collision height). Without model data — or with zero
+    /// bounding radius — the fallback writes 1.5/1.5.
     pub fn set_display_id(&mut self, display_id: u32, model: Option<ModelData>) {
         self.values()
             .set_u32(offsets::UNIT_FIELD_DISPLAYID, display_id);
@@ -1141,7 +1087,7 @@ impl UnitBase {
         }
     }
 
-    /// `SetNativeDisplayId`.
+    /// Writes the native display id.
     pub fn set_native_display_id(&mut self, display_id: u32) {
         self.values()
             .set_u32(offsets::UNIT_FIELD_NATIVEDISPLAYID, display_id);

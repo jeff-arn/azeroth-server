@@ -1,8 +1,7 @@
-//! Tier 3 Slice 3 step 3 (Warsong Gulch) live
-//! evidence on the dev bench: match setup, fixed
+//! Warsong Gulch live evidence on the dev bench: match setup, fixed
 //! graveyards, score counters, flag-taken timer path
 //! and win honor through the production `bg_ws.rs`.
-//! Expected values from fork `BattleGroundWS.cpp`
+//! Expected values from
 //! constants (STEP 3 marker `LIVE-WSG-PASS`).
 
 use std::collections::HashMap;

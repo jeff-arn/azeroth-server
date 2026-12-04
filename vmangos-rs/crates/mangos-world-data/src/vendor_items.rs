@@ -1,26 +1,20 @@
-//! Vendor stock lists (`VendorItemData`, plus
-//! `ObjectMgr::LoadVendors` / `LoadVendorTemplates` /
-//! `IsVendorItemValid`).
+//! Vendor stock lists: per-creature-entry rows from `npc_vendor` and
+//! per-template-id rows from `npc_vendor_template`.
 //!
-//! Loader order and gates are fork-exact: templates
-//! load first; each row must resolve, for creature
-//! lists, to a loaded creature template and, for all
-//! lists, to a loaded item prototype; `maxcount` and
-//! `incrtime` must be paired; a nonzero condition must
-//! exist; duplicates in the same list are dropped; a
-//! list may hold at most 254 rows before the next row
-//! is rejected (`countItems >= UINT8_MAX`). Every row
-//! whose prototype exists marks that item discovered,
-//! even when a later gate rejects the row — the caller
-//! applies the returned discovered ids to its mutable
-//! prototype store because this loader only borrows it.
+//! Loader order and gates: templates load first; each row must resolve,
+//! for creature lists, to a loaded creature template and, for all lists,
+//! to a loaded item prototype; `maxcount` and `incrtime` must be paired;
+//! a nonzero condition must exist; duplicates in the same list are
+//! dropped; a list may hold at most 254 rows before the next row is
+//! rejected. Every row whose prototype exists marks that item discovered,
+//! even when a later gate rejects the row — the caller applies the
+//! returned discovered ids to its mutable prototype store because this
+//! loader only borrows it.
 //!
-//! Fork quirk preserved in the creature-list duplicate
-//! gate: `IsVendorItemValid` looks up the template
-//! list by the *creature entry* (not `vendor_id`) and
-//! calls `VendorItemData::GetItem(item_id)`, which is
-//! a slot lookup, not an entry lookup. The check below
-//! reproduces that accidental slot test verbatim.
+//! Quirk kept in the creature-list duplicate gate: the template-list
+//! operand is keyed by the *creature entry* (not `vendor_id`) and the
+//! item check is a slot lookup, not an entry lookup. The check below
+//! reproduces that accidental slot test.
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,8 +27,7 @@ use crate::creature_template::CreatureTemplates;
 use crate::item_prototype::ItemPrototypes;
 use crate::load_report::LoadReport;
 
-/// One `npc_vendor` / `npc_vendor_template` row
-/// (`struct VendorItem`, `CreatureDefines.h:557-566`).
+/// One `npc_vendor` / `npc_vendor_template` row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VendorItem {
     pub item_id: u32,
@@ -46,10 +39,8 @@ pub struct VendorItem {
     pub condition_id: u32,
 }
 
-/// Loaded vendor lists: per-creature-entry rows from
-/// `npc_vendor` and per-template-id rows from
-/// `npc_vendor_template` (`m_CacheVendorItemMap` /
-/// `m_CacheVendorTemplateItemMap`).
+/// Loaded vendor lists: per-creature-entry rows from `npc_vendor` and
+/// per-template-id rows from `npc_vendor_template`.
 #[derive(Clone, Debug, Default)]
 pub struct VendorItemStores {
     by_creature: HashMap<u32, Vec<VendorItem>>,
@@ -57,8 +48,8 @@ pub struct VendorItemStores {
 }
 
 impl VendorItemStores {
-    /// Builds a store from in-memory lists (test
-    /// fixtures; no fork validation is applied).
+    /// Builds a store from in-memory lists (test fixtures; no validation
+    /// is applied).
     #[must_use]
     pub fn from_maps_for_tests(
         by_creature: HashMap<u32, Vec<VendorItem>>,
@@ -70,16 +61,14 @@ impl VendorItemStores {
         }
     }
 
-    /// `GetNpcVendorItemList(entry)`: `None` when the
-    /// creature has no list at all (fork distinguishes
-    /// missing from present-but-empty only transiently;
-    /// a loaded list is never empty).
+    /// Creature items for an entry: `None` when the creature has no list
+    /// at all (a loaded list is never empty).
     #[must_use]
     pub fn creature_items(&self, entry: u32) -> Option<&[VendorItem]> {
         self.by_creature.get(&entry).map(Vec::as_slice)
     }
 
-    /// `GetNpcVendorTemplateItemList(vendor_id)`.
+    /// Template items for a vendor id.
     #[must_use]
     pub fn template_items(&self, vendor_id: u32) -> Option<&[VendorItem]> {
         self.by_template.get(&vendor_id).map(Vec::as_slice)
@@ -112,8 +101,7 @@ struct RawRow {
 }
 
 fn query_rows(conn: &mut mysql::Conn, table: &str, wow_patch: u32) -> Result<Vec<RawRow>, DbError> {
-    // The table name is one of two internal literals,
-    // matching the fork's formatted query.
+    // The table name is one of two internal literals.
     let query = format!(
         "SELECT `entry`, `item`, `maxcount`, `incrtime`, `itemflags`, `condition_id` \
          FROM `{table}` WHERE (`item` NOT IN (SELECT `entry` FROM `forbidden_items` \
@@ -147,10 +135,9 @@ fn id_set(conn: &mut mysql::Conn, query: &str) -> Result<HashSet<u32>, DbError> 
         .collect())
 }
 
-/// Validates and inserts one table's rows. Returns the
-/// number of accepted rows. `discovered` collects every
-/// item id whose prototype exists (fork sets
-/// `Discovered = true` before the remaining gates).
+/// Validates and inserts one table's rows. Returns the number of accepted
+/// rows. `discovered` collects every item id whose prototype exists
+/// (marked before the remaining gates).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn load_table(
     rows: Vec<RawRow>,
@@ -220,16 +207,16 @@ fn load_table(
         } else {
             stores.creature_items(entry)
         };
-        // Fork quirk: the creature-list template
-        // operand is keyed by the creature entry.
+        // Quirk: the creature-list template operand is keyed by the
+        // creature entry.
         let template_list = if is_template {
             None
         } else {
             stores.template_items(entry)
         };
         if own_list.is_none() && template_list.is_none() {
-            // First row for this entry: the fork returns
-            // before the duplicate/size checks.
+            // First row for this entry: returns before the
+            // duplicate/size checks.
         } else {
             if let Some(list) = own_list
                 && list.iter().any(|v| v.item_id == item.item_id)
@@ -248,8 +235,7 @@ fn load_table(
                 && let Some(list) = template_list
                 && (item.item_id as usize) < list.len()
             {
-                // `GetItem(item_id)` slot lookup (see
-                // module docs): any in-range slot
+                // Slot lookup (see module docs): any in-range slot
                 // counts as "already in list".
                 let vendor_id = creature_templates
                     .get(entry)
@@ -288,12 +274,10 @@ fn load_table(
     accepted
 }
 
-/// `LoadVendorTemplates` + `LoadVendors`
-/// (`ObjectMgr.cpp:10397-10475`), including the
-/// unused-template post-loading report.
+/// Loads vendor templates then vendors, including the unused-template
+/// post-loading report.
 ///
-/// Returns the stores, every item id the fork would
-/// have marked discovered, and the load report.
+/// Returns the stores, every discovered item id, and the load report.
 ///
 /// # Errors
 ///

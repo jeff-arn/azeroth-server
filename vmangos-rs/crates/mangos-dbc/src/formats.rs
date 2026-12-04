@@ -1,9 +1,7 @@
-//! The format-string table from `vmangos/src/game/Database/DBCfmt.h`
-//! (1.12.1 variants where the header is conditionally compiled) and
-//! the store→file map from `DBCStores.cpp` `LoadDBCStores`.
+//! The 1.12.1 DBC format-string table and the store→file map.
 //!
-//! Each constant keeps the C++ name minus the `fmt` suffix so a diff
-//! against the header stays mechanical.
+//! Each constant is named for its store with the `fmt` suffix
+//! dropped.
 
 /// One loaded store: DBC file name + its format string.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,8 +12,8 @@ pub struct StoreDef {
     pub fmt: &'static str,
 }
 
-// Exemplar entries (driver-transcribed; the full table follows the
-// same one-line-per-store shape).
+// First entries, one line per store; the full table follows the
+// same shape.
 pub const AUCTION_HOUSE: StoreDef = StoreDef {
     file: "AuctionHouse.dbc",
     fmt: "niiixxxxxxxxx",
@@ -209,7 +207,7 @@ pub const WORLD_SAFE_LOCS: StoreDef = StoreDef {
     fmt: "nifffxxxxxxxxx",
 };
 
-/// Every loaded store, in `LoadDBCStores` call order.
+/// Every loaded store, in load order.
 pub const ALL_STORES: &[StoreDef] = &[
     AUCTION_HOUSE,
     BANK_BAG_SLOT_PRICES,

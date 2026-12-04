@@ -1,15 +1,10 @@
-//! Pet static stores: `pet_levelstats`
-//! (`ObjectMgr::LoadPetLevelInfo`), `petcreateinfo_spell`
-//! (`ObjectMgr::LoadPetCreateSpells`), and
-//! `pet_name_generation` (`ObjectMgr::LoadPetNames`).
-//! Validation mirrors C++: levelstats rows for unknown
-//! creature ids skip (unless the id exists in another
-//! patch band — the fork's `IsExistingCreatureId`
-//! nuance degrades to a plain template lookup here,
-//! logged identically), levels outside
-//! `1..=PLAYER_STRONG_MAX_LEVEL` skip; create-spell
-//! rows with a set `pet_spell_list_id`, unknown
-//! spells, or no spells at all skip.
+//! Pet static stores: `pet_levelstats`, `petcreateinfo_spell`, and
+//! `pet_name_generation`.
+//! Validation: levelstats rows for unknown creature ids skip (unless the
+//! id exists in another patch band — a plain template lookup here, logged
+//! identically), levels outside `1..=STRONG_MAX_LEVEL` skip;
+//! create-spell rows with a set `pet_spell_list_id`, unknown spells, or
+//! no spells at all skip.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,10 +13,10 @@ use mysql::prelude::Queryable;
 
 use crate::load_report::LoadReport;
 
-/// `PLAYER_STRONG_MAX_LEVEL`.
+/// Hard maximum level for pet levelstats rows.
 const STRONG_MAX_LEVEL: u32 = 255;
 
-/// One `pet_levelstats` row (`PetLevelInfo`).
+/// One `pet_levelstats` row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PetLevelInfo {
     pub health: u16,
@@ -33,15 +28,13 @@ pub struct PetLevelInfo {
     pub stats: [u16; 5],
 }
 
-/// `(creature entry, level) -> PetLevelInfo`
-/// (`m_PetInfoMap` flattened; hunter pets read entry 1).
+/// `(creature entry, level) -> PetLevelInfo` (hunter pets read entry 1).
 pub type PetLevelStats = HashMap<(u32, u32), PetLevelInfo>;
 
-/// Entry -> 4 create spell ids (`m_PetCreateSpellMap`).
+/// Entry -> 4 create spell ids.
 pub type PetCreateSpells = HashMap<u32, [u32; 4]>;
 
-/// Entry -> (first halves, second halves)
-/// (`m_PetHalfNameMap0/1`).
+/// Entry -> (first halves, second halves).
 pub type PetNameParts = HashMap<u32, PetNameHalves>;
 
 /// The two half-name lists for one entry.
@@ -60,20 +53,16 @@ pub struct PetStores {
 }
 
 impl PetStores {
-    /// `ObjectMgr::GetPetLevelInfo(creatureId, level)`:
-    /// `None` when the fork's zero-filled array slot
-    /// would report no data (fork returns the slot and
-    /// callers test individual fields; `None` here
-    /// drives the same fallbacks).
+    /// Pet level info for an entry/level: `None` on miss (drives the
+    /// same fallbacks a zero-filled slot would).
     #[must_use]
     pub fn level_info(&self, entry: u32, level: u32) -> Option<&PetLevelInfo> {
         self.level_stats.get(&(entry, level))
     }
 
-    /// `ObjectMgr::GeneratePetName(entry)` minus the
-    /// family-name fallback (needs the creature
-    /// template + DBC family names; the caller applies
-    /// that when this returns `None`). `pick` is
+    /// Generated pet name for an entry, minus the family-name fallback
+    /// (needs the creature template + DBC family names; the caller
+    /// applies that when this returns `None`). `pick` is
     /// `urand(0, len-1)`.
     #[must_use]
     pub fn generated_name(
@@ -93,11 +82,9 @@ impl PetStores {
     }
 }
 
-/// Load the three pet stores. `wow_patch` selects
-/// `petcreateinfo_spell` rows (`patch BETWEEN
-/// patch_min AND patch_max`); `max_player_level` is
-/// the fork's `CONFIG_UINT32_MAX_PLAYER_LEVEL` used
-/// to log-but-count levelstats rows above it.
+/// Loads the three pet stores. `wow_patch` selects `petcreateinfo_spell`
+/// rows (`patch BETWEEN patch_min AND patch_max`); `max_player_level`
+/// is used to log-but-count levelstats rows above it.
 ///
 /// # Errors
 ///

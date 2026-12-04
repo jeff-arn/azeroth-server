@@ -1,13 +1,9 @@
-//! Mail persistence (`MailDraft::SendMailTo`,
-//! `MasterPlayer::SaveMails`, `ObjectMgr::
-//! ReturnOrDeleteOldMails`): the `mail`, `mail_items`,
-//! and `item_text` statements, the item-row moves
-//! between `character_inventory` and mail, and the
-//! boot sweep for expired mails. Item moves are
-//! DB-backed like the petition charter until the
-//! runtime Item system lands (Phase 6); the on-disk
-//! result matches C++ because every mail action
-//! saves inventory/gold and mails immediately.
+//! Mail persistence: the `mail`, `mail_items`, and `item_text`
+//! statements, the item-row moves between `character_inventory`
+//! and mail, and the boot sweep for expired mails. Item moves are
+//! DB-backed like the petition charter until the runtime Item
+//! system lands; every mail action saves inventory/gold and mails
+//! immediately, keeping every mail action atomic on disk.
 
 use mysql::prelude::Queryable;
 
@@ -15,11 +11,10 @@ use crate::DbError;
 use crate::petition::{first_free_backpack_slot, next_item_guid};
 use crate::row::Fields;
 
-/// `MAIL_BODY_ITEM_TEMPLATE` (`Mail.h:46`): the plain
-/// letter created by "make a permanent copy".
+/// The plain letter created by "make a permanent copy".
 pub const MAIL_BODY_ITEM_ENTRY: u32 = 8383;
 
-/// One mail to insert (`MailDraft::SendMailTo` fields).
+/// One mail to insert.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewMail {
     pub message_type: u8,
@@ -39,7 +34,7 @@ pub struct NewMail {
     pub item: Option<(u32, u32)>,
 }
 
-/// The changed-mail field set `SaveMails` writes back.
+/// The changed-mail field set written back on save.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MailUpdate {
     pub mail_id: u32,
@@ -52,8 +47,7 @@ pub struct MailUpdate {
     pub checked: u32,
 }
 
-/// A receiver resolved by name (`GetPlayerGuidByName` +
-/// team/account reads).
+/// A receiver resolved by name (plus team/account reads).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MailReceiverInfo {
     pub guid_low: u32,
@@ -85,10 +79,8 @@ pub struct StoredInventoryItem {
     pub items_in_bag: u32,
 }
 
-/// `MailDraft::SendMailTo` insert; allocates the mail
-/// id (`ObjectMgr::GenerateMailID` is seeded past
-/// `MAX(id)`; the world actor serializes sends) and
-/// returns it.
+/// Mail insert; allocates the mail id (seeded past `MAX(id)`; the
+/// world actor serializes sends) and returns it.
 ///
 /// # Errors
 ///
@@ -136,7 +128,7 @@ pub fn insert_mail(conn: &mut mysql::Conn, mail: &NewMail) -> Result<u32, DbErro
     Ok(mail_id)
 }
 
-/// The `SaveMails` changed-mail UPDATE.
+/// Changed-mail UPDATE.
 ///
 /// # Errors
 ///
@@ -159,9 +151,9 @@ pub fn update_mail(conn: &mut mysql::Conn, update: &MailUpdate) -> Result<(), Db
     .map_err(DbError::Driver)
 }
 
-/// The `SaveMails` deleted-mail block: attached item
-/// instances, the body text when stationery is not
-/// the default, then the mail and item rows.
+/// Deleted-mail block: attached item instances, the body text
+/// when stationery is not the default, then the mail and item
+/// rows.
 ///
 /// # Errors
 ///
@@ -188,8 +180,7 @@ pub fn delete_mail(
         .map_err(DbError::Driver)
 }
 
-/// Delete one `mail_items` row (`SaveMails` removed
-/// items after take-item).
+/// Delete one `mail_items` row (removed items after take-item).
 ///
 /// # Errors
 ///
@@ -216,7 +207,7 @@ pub fn delete_mail_rows(conn: &mut mysql::Conn, mail_id: u32) -> Result<(), DbEr
         .map_err(DbError::Driver)
 }
 
-/// `ObjectMgr::CreateItemText`.
+/// New `item_text` row; returns its id.
 ///
 /// # Errors
 ///
@@ -238,7 +229,7 @@ pub fn create_item_text(conn: &mut mysql::Conn, text: &str) -> Result<u32, DbErr
     Ok(id)
 }
 
-/// `ObjectMgr::GetItemText` (empty when unknown).
+/// Item body text (empty when unknown).
 ///
 /// # Errors
 ///
@@ -293,8 +284,7 @@ pub fn mail_count(conn: &mut mysql::Conn, receiver_low: u32) -> Result<u32, DbEr
         .map_or(0, |row| Fields::from_row(row).u32(0)))
 }
 
-/// `ObjectMgr::GetPlayerAccountIdByGUID` from the
-/// characters row (0 in C++ when missing; `None` here).
+/// Account id for a character guid (`None` when missing or 0).
 ///
 /// # Errors
 ///
@@ -311,8 +301,7 @@ pub fn account_id_by_guid(conn: &mut mysql::Conn, guid_low: u32) -> Result<Optio
         .filter(|account| *account != 0))
 }
 
-/// One carried item by guid (`Player::GetItemByGuid`
-/// over inventory rows).
+/// One carried item by guid, over inventory rows.
 ///
 /// # Errors
 ///
@@ -356,9 +345,8 @@ pub fn inventory_item(
     }))
 }
 
-/// Move a carried item into the mail system
-/// (`MoveItemFromInventory` + owner rewrite): drop
-/// the inventory row and re-own the instance.
+/// Move a carried item into the mail system: drop the inventory
+/// row and re-own the instance.
 ///
 /// # Errors
 ///
@@ -474,13 +462,10 @@ pub fn create_text_item(
     Ok(true)
 }
 
-/// `ObjectMgr::ReturnOrDeleteOldMails(false)` at
-/// boot: expired mails are deleted, or flipped back
-/// to their sender when they carry a returnable item
-/// from a player. The fork's sweep never deletes
-/// `item_text` rows (its `itemTextId` read is
-/// skipped), and neither does this port. Returns the
-/// number of mails processed.
+/// Boot sweep for expired mails: expired mails are deleted, or
+/// flipped back to their sender when they carry a returnable item
+/// from a player. The sweep never deletes `item_text` rows.
+/// Returns the number of mails processed.
 ///
 /// # Errors
 ///

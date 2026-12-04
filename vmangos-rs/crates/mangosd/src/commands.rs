@@ -1,15 +1,12 @@
-//! GM command surface contract (`Chat.cpp`):
+//! GM command surface contract:
 //! the static command table (generated into
-//! `commands_table.rs` from the fork's
-//! `getCommandTable`), DB overrides from the world
+//! `commands_table.rs`), DB overrides from the world
 //! `command` table, RBAC permission masks, the
-//! `FindCommand` abbreviation search, availability,
-//! and help rendering. Command *handlers* trail
-//! (architecture §13.2 Phase 5: "port the
-//! table/permissions contract; 23.6k LOC can
-//! trail"): the actor registers real handlers by
+//! abbreviation search, availability,
+//! and help rendering. Command *handlers* trail:
+//! the actor registers real handlers by
 //! full name (only `help`/`commands` today) and
-//! every other known command takes the fork's
+//! every other known command takes the
 //! handler-returned-false path (help text or
 //! `LANG_CMD_SYNTAX` plus the subcommand list).
 
@@ -201,7 +198,7 @@ impl CommandTable {
         find_in(&self.roots, text, exactly_name, Vec::new())
     }
 
-    /// `isAvailable`: security level first, RBAC ban
+    /// Availability check: level first, RBAC ban
     /// masks deny, RBAC grant masks allow below the
     /// level.
     #[must_use]
@@ -221,9 +218,8 @@ impl CommandTable {
         }
     }
 
-    /// Applies one `command` DB override
-    /// (`SetDataForCommandInTable`); returns the
-    /// fork's log lines for the caller to emit.
+    /// Applies one `command` DB override; returns the
+    /// log lines for the caller to emit.
     pub fn apply_override(&mut self, row: &CommandOverrideRow) -> Vec<String> {
         let mut logs = Vec::new();
         let outcome = self.find(&row.name, true);
@@ -264,8 +260,7 @@ impl CommandTable {
         logs
     }
 
-    /// Applies the RBAC rows (`LoadRbacPermissions`);
-    /// returns the fork's log lines.
+    /// Applies the RBAC rows; returns the log lines.
     pub fn apply_rbac(&mut self, rows: &RbacRows) -> Vec<String> {
         let mut logs = Vec::new();
         for (id, name) in &rows.permissions {
@@ -349,10 +344,9 @@ impl CommandTable {
         })
     }
 
-    /// `ShowHelpForSubCommands` console flavor, for RA: the
-    /// fork's `"\n\r    "` separators with
-    /// `CliHandler::isAvailable` (`AllowConsole` + level, no
-    /// RBAC masks; `Chat.cpp:3374-3381`).
+    /// Subcommand-list console flavor, for RA: the
+    /// `"\n\r    "` separators with console availability
+    /// (`AllowConsole` + level, no RBAC masks).
     #[must_use]
     pub fn subcommand_list_console(&self, nodes: &[Command], security: u8) -> Option<String> {
         Self::subcommand_list_where(nodes, "\n\r    ", &|node| {

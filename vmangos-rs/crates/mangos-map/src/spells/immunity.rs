@@ -5,11 +5,11 @@ use super::*;
 
 impl Map {
     /// Immunity entries `(spell_id, type)` for one
-    /// fork `m_spellImmune[op]` list, derived from
-    /// holders plus permanent creature entries
-    /// (spell 0) — the `ApplySpellImmune` list as a
-    /// recompute. Ops: 0 damage, 1 dispel, 2 effect,
-    /// 3 mechanic, 4 school, 5 state.
+    /// immunity list, derived from holders plus
+    /// permanent creature entries (spell 0) — the
+    /// apply-immune list as a recompute. Ops:
+    /// 0 damage, 1 dispel, 2 effect, 3 mechanic,
+    /// 4 school, 5 state.
     fn immune_entries(&self, victim: ObjectGuid, op: u32) -> Vec<(u32, i32)> {
         let aura_kind = match op {
             0 => aura_type::DAMAGE_IMMUNITY,
@@ -95,8 +95,8 @@ impl Map {
         imm.is_positive_spell() != incoming_positive || imm.attributes_ex & 0x0001_0000 != 0
     }
 
-    /// `Unit::IsImmuneToDamage` + creature school-mask
-    /// override (`Unit.cpp:5566`, `Creature.cpp:2323`).
+    /// Damage immunity + creature school-mask
+    /// override.
     pub(crate) fn is_immune_to_damage(
         &self,
         victim: ObjectGuid,
@@ -131,9 +131,8 @@ impl Map {
         false
     }
 
-    /// `Unit::IsImmuneToSpell` + creature mask override
-    /// (`Unit.cpp:5602`, `Creature.cpp:2306`). The WSG
-    /// flag-carrier arm is Tier 3 (battlegrounds).
+    /// Spell immunity + creature mask override. The
+    /// WSG flag-carrier arm lives in battlegrounds.
     pub(crate) fn is_immune_to_spell(
         &self,
         victim: ObjectGuid,
@@ -197,9 +196,8 @@ impl Map {
         false
     }
 
-    /// `Unit::IsImmuneToSpellEffect` + creature
-    /// mechanic-mask override (`Unit.cpp:5706`,
-    /// `Creature.cpp:2334`).
+    /// Spell-effect immunity + creature
+    /// mechanic-mask override.
     pub(crate) fn is_immune_to_spell_effect(
         &self,
         victim: ObjectGuid,
@@ -253,8 +251,8 @@ impl Map {
         false
     }
 
-    /// `Unit::IsImmuneToSchool` (`Unit.cpp:5791`),
-    /// per-effect positivity, self-immunity skipped.
+    /// School immunity, per-effect positivity,
+    /// self-immunity skipped.
     pub(crate) fn is_immune_to_school(
         &self,
         victim: ObjectGuid,
@@ -278,8 +276,8 @@ impl Map {
         false
     }
 
-    /// Mechanic mask of a spell (`HasMechanicMask`):
-    /// spell mechanic bit + effect mechanic bits.
+    /// Mechanic mask of a spell: spell mechanic bit
+    /// + effect mechanic bits.
     pub(crate) fn mechanic_mask(spell: &SpellEntry) -> i32 {
         let mut mask = 0i32;
         if spell.mechanic != 0 {
@@ -293,11 +291,10 @@ impl Map {
         mask
     }
 
-    /// Immunity-aura apply side effects (fork handlers
-    /// at `SpellAuras.cpp:3933-4095`): purges gated by
-    /// `EX_IMMUNITY_PURGES_EFFECT`, plus the school
-    /// immunity flag-aura strip. WSG flag-carrier arm
-    /// of effect immunity is Tier 3.
+    /// Immunity-aura apply side effects: purges gated
+    /// by the ex-purge flag, plus the school immunity
+    /// flag-aura strip. WSG flag-carrier arm of effect
+    /// immunity lives in battlegrounds.
     pub(crate) fn apply_immunity_purges(&mut self, victim: ObjectGuid, spell: &SpellEntry) {
         const PURGES: u32 = 0x8000;
         const NO_IMMUNITIES: u32 = 0x2000_0000;
@@ -384,7 +381,7 @@ impl Map {
         }
     }
 
-    /// `Unit::RemoveAurasAtMechanicImmunity`.
+    /// Removes auras at mechanic immunity.
     pub(crate) fn remove_auras_at_mechanic_immunity(
         &mut self,
         victim: ObjectGuid,
@@ -410,9 +407,9 @@ impl Map {
         }
     }
 
-    /// Holder-derived `UNIT_FLAG_IMMUNE` +
-    /// `UNIT_STATE_ISOLATED` (school-immunity handler
-    /// flag arms as a recompute).
+    /// Holder-derived immune flag + isolated state
+    /// (school-immunity handler flag arms as a
+    /// recompute).
     pub(crate) fn refresh_immune_state(&mut self, guid: ObjectGuid) {
         const PURGES: u32 = 0x8000;
         const UNIT_FLAG_IMMUNE: u32 = 0x8000_0000;
@@ -455,15 +452,14 @@ impl Map {
     }
 
     /// Holder-derived attack-speed percent
-    /// (`ApplyAttackTimePercentMod` as a recompute):
-    /// rewrites the three attack-time fields by
-    /// old→new pct ratio and stores the new pcts.
-    /// Haste factor per amount: positive divides
-    /// (100/(100+v)), negative multiplies
-    /// ((100-v)/100) at build 5875. `SPELLMOD_HASTE`
-    /// applies per holder amount (fork applies it
-    /// once at aura apply).
-    #[allow(clippy::float_cmp)] // exact pct change gate, as in the fork field rewrite
+    /// (attack-time-percent recompute): rewrites the
+    /// three attack-time fields by old→new pct ratio
+    /// and stores the new pcts. Haste factor per
+    /// amount: positive divides (100/(100+v)),
+    /// negative multiplies ((100-v)/100). Haste
+    /// applies per holder amount here (once at aura
+    /// apply elsewhere).
+    #[allow(clippy::float_cmp)] // exact pct change gate
     pub(crate) fn refresh_attack_speed(&mut self, guid: ObjectGuid) {
         #[allow(clippy::cast_precision_loss)]
         let factor = |amount: i32| -> f32 {
@@ -527,11 +523,10 @@ impl Map {
         }
     }
 
-    /// Holder-derived `PLAYER_SKILL_BONUS` packed
-    /// fields (`ModifySkillBonus` as a recompute):
-    /// temporary `MOD_SKILL` low half, permanent
-    /// `MOD_SKILL_TALENT` high half, keyed by the
-    /// skill id in each slot.
+    /// Holder-derived skill-bonus packed fields
+    /// (skill-bonus recompute): temporary low half,
+    /// permanent high half, keyed by the skill id in
+    /// each slot.
     pub(crate) fn refresh_skill_bonuses(&mut self, guid: ObjectGuid) {
         if !self.players.contains_key(&guid) {
             return;
@@ -569,7 +564,7 @@ impl Map {
         }
     }
 
-    /// `SendSpellOrDamageImmune` (`SpellCaster.cpp:673`).
+    /// Sends the spell-or-damage-immune packet.
     pub(super) fn send_spell_or_damage_immune(
         &mut self,
         caster: ObjectGuid,

@@ -1,23 +1,20 @@
-//! Group persistence (`Group` / `ObjectMgr::LoadGroups`,
-//! `Group.cpp`, `ObjectMgr.cpp:5131-5240`): the `groups`
-//! and `group_member` statements the C++ group service
-//! issues, plus the boot load with its cleanup rules
-//! (member rows for missing groups or nonexistent
-//! characters are deleted; groups ending up with fewer
-//! than two or more than forty members are disbanded).
-//! `group_instance` binds are not ported (instance saves
-//! land with character save, Phase 6); C++ writes them
-//! from `_setLeader`/`Create` around the statements kept
-//! here. Errors are returned for the caller to log — C++
-//! queues the writes with `PExecute` and cannot observe
-//! failure, so callers must not gate behavior on them.
+//! Group persistence: the `groups` and `group_member` statements
+//! the group service issues, plus the boot load with its cleanup
+//! rules (member rows for missing groups or nonexistent characters
+//! are deleted; groups ending up with fewer than two or more than
+//! forty members are disbanded). `group_instance` binds are not
+//! written here (instance saves land with character save); the
+//! leader/create paths around the statements kept here skip them.
+//! Errors are returned for the caller to log; the writes they
+//! replace never reported failure, so callers must not gate
+//! behavior on them.
 
 use mysql::prelude::Queryable;
 
 use crate::DbError;
 use crate::row::Fields;
 
-/// One `groups` row (`LoadGroupFromDB` field order).
+/// One `groups` row, in load field order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredGroup {
     pub group_id: u32,
@@ -31,8 +28,8 @@ pub struct StoredGroup {
     pub is_raid: bool,
 }
 
-/// One boot-loaded member with its `PlayerCacheData`
-/// fields resolved from `characters`.
+/// One boot-loaded member with its cached fields resolved from
+/// `characters`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoadedMember {
     pub member_low: u32,
@@ -43,16 +40,15 @@ pub struct LoadedMember {
 }
 
 /// Boot-load output: surviving groups with members, the
-/// surviving leader names, and the next group id
-/// (`m_GroupIds` seeded from `MAX(group_id)`).
+/// surviving leader names, and the next group id (seeded from
+/// `MAX(group_id)`).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LoadedGroups {
     pub groups: Vec<(StoredGroup, String, Vec<LoadedMember>)>,
     pub next_group_id: u32,
 }
 
-/// `ObjectMgr::GetPlayerNameByGUID` + race over the
-/// characters table (the C++ player cache).
+/// Player name + race over the characters table.
 ///
 /// # Errors
 ///
@@ -71,12 +67,11 @@ pub fn load_player_name_race(
     }))
 }
 
-/// `ObjectMgr::LoadGroups` (without the instance binds):
-/// loads `groups`, resolves leader names (missing leader
-/// disbands the group), loads `group_member` ordered by
-/// group (rows for missing groups or characters are
-/// deleted), then disbands groups with `< 2` or `> 40`
-/// members. Disband here is just the two table deletes —
+/// Boot group load (without the instance binds): loads `groups`,
+/// resolves leader names (missing leader disbands the group),
+/// loads `group_member` ordered by group (rows for missing groups
+/// or characters are deleted), then disbands groups with `< 2` or
+/// `> 40` members. Disband here is just the two table deletes —
 /// no player is online at boot.
 ///
 /// # Errors
@@ -168,8 +163,8 @@ pub fn load_groups(conn: &mut mysql::Conn) -> Result<LoadedGroups, DbError> {
     })
 }
 
-/// `Group::Create` store: clear any stale rows for the id,
-/// then the `REPLACE INTO groups` with all columns.
+/// Group-create store: clear any stale rows for the id, then the
+/// `REPLACE INTO groups` with all columns.
 ///
 /// # Errors
 ///
@@ -209,7 +204,7 @@ pub fn create_group(conn: &mut mysql::Conn, group: &StoredGroup) -> Result<(), D
     Ok(())
 }
 
-/// `Group::Disband` deletes.
+/// Group-disband deletes.
 ///
 /// # Errors
 ///
@@ -225,7 +220,7 @@ pub fn delete_group(conn: &mut mysql::Conn, group_id: u32) -> Result<(), DbError
     Ok(())
 }
 
-/// `Group::_addMember` insert.
+/// Member-add insert.
 ///
 /// # Errors
 ///
@@ -251,7 +246,7 @@ pub fn insert_group_member(
     Ok(())
 }
 
-/// `Group::_removeMember` delete (by member, not group).
+/// Member-remove delete (by member, not group).
 ///
 /// # Errors
 ///
@@ -265,8 +260,8 @@ pub fn delete_group_member(conn: &mut mysql::Conn, member_low: u32) -> Result<()
     Ok(())
 }
 
-/// `Group::_setLeader` leader update (the `group_instance`
-/// shuffling around it is Phase 6).
+/// Leader update (the `group_instance` shuffling around it lands
+/// with character save).
 ///
 /// # Errors
 ///
@@ -284,7 +279,7 @@ pub fn update_group_leader(
     Ok(())
 }
 
-/// `Group::ConvertToRaid` update.
+/// Convert-to-raid update.
 ///
 /// # Errors
 ///
@@ -298,7 +293,7 @@ pub fn update_group_raid(conn: &mut mysql::Conn, group_id: u32) -> Result<(), Db
     Ok(())
 }
 
-/// `Group::_setMembersGroup` / `_swapMembersGroup` update.
+/// Member-subgroup update (set or swap).
 ///
 /// # Errors
 ///
@@ -316,7 +311,7 @@ pub fn update_member_subgroup(
     Ok(())
 }
 
-/// `Group::_setAssistantFlag` update.
+/// Member-assistant-flag update.
 ///
 /// # Errors
 ///
@@ -334,9 +329,8 @@ pub fn update_member_assistant(
     Ok(())
 }
 
-/// `Group::_setMainTank` update (main tank is only written
-/// here; the client never sends it in 1.12 — kept for the
-/// stored-row round trip).
+/// Main-tank update (main tank is only written here; the client
+/// never sends it in 1.12 — kept for the stored-row round trip).
 ///
 /// # Errors
 ///
@@ -354,8 +348,7 @@ pub fn update_main_tank(
     Ok(())
 }
 
-/// `Group::_setMainAssistant` update (same note as
-/// [`update_main_tank`]).
+/// Main-assistant update (same note as [`update_main_tank`]).
 ///
 /// # Errors
 ///

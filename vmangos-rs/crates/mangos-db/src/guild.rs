@@ -1,25 +1,20 @@
-//! Guild persistence (`Guild` / `GuildMgr::LoadGuilds`,
-//! `Guild.cpp`, `GuildMgr.cpp:102-160`): the `guild`,
-//! `guild_rank`, `guild_member`, and `guild_eventlog`
-//! statements the C++ guild service issues, plus the
-//! boot load. Boot-repair decisions that need world
-//! data (default rank names from `mangos_string`,
-//! structure repair) live in the consumer; this module
-//! applies only the row-level cleanups `LoadGuilds`
-//! performs unconditionally: rank/member rows for
-//! missing guilds are deleted, members with a broken
-//! character row (level/class/name) are deleted, and
-//! event-log rows above the configured count are
-//! pruned. Errors are returned for the caller to log —
-//! C++ queues the writes with `PExecute` and cannot
-//! observe failure.
+//! Guild persistence: the `guild`, `guild_rank`, `guild_member`,
+//! and `guild_eventlog` statements the guild service issues, plus
+//! the boot load. Boot-repair decisions that need world data
+//! (default rank names, structure repair) live in the consumer;
+//! this module applies only the unconditional row-level cleanups:
+//! rank/member rows for missing guilds are deleted, members with
+//! a broken character row (level/class/name) are deleted, and
+//! event-log rows above the configured count are pruned. Errors
+//! are returned for the caller to log; the writes they replace
+//! never reported failure.
 
 use mysql::prelude::Queryable;
 
 use crate::DbError;
 use crate::row::Fields;
 
-/// One `guild` row (`LoadGuildFromDB` field order).
+/// One `guild` row, in load field order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredGuild {
     pub guild_id: u32,
@@ -71,8 +66,8 @@ pub struct StoredGuildEvent {
 }
 
 /// One boot-loaded guild with its rows. `events` are
-/// newest-first as queried (`LoadGuildEventLogFromDB`
-/// reverses them into oldest-first order in memory).
+/// newest-first as queried (the consumer reverses them into
+/// oldest-first order in memory).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoadedGuild {
     pub guild: StoredGuild,
@@ -81,8 +76,8 @@ pub struct LoadedGuild {
     pub events: Vec<StoredGuildEvent>,
 }
 
-/// Boot-load output plus the next guild id
-/// (`GenerateGuildId` seeded from `MAX(guild_id)`).
+/// Boot-load output plus the next guild id (seeded from
+/// `MAX(guild_id)`).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LoadedGuilds {
     pub guilds: Vec<LoadedGuild>,
@@ -99,11 +94,9 @@ fn class_playable(class: u8) -> bool {
     matches!(class, 1..=9 | 11)
 }
 
-/// `GuildMgr::LoadGuilds` row loading with its
-/// unconditional cleanups (see module docs). Guilds
-/// with no surviving members are returned with an
-/// empty member list; the consumer disbands them, as
-/// `LoadMembersFromDB` returning false does in C++.
+/// Boot guild-row loading with its unconditional cleanups (see
+/// module docs). Guilds with no surviving members are returned
+/// with an empty member list; the consumer disbands them.
 ///
 /// # Errors
 ///
@@ -158,8 +151,8 @@ pub fn load_guilds(conn: &mut mysql::Conn, event_log_count: u32) -> Result<Loade
     })
 }
 
-/// `guild_rank` rows into their guilds; rows for missing
-/// guilds delete that id's ranks (C++ logs and deletes).
+/// `guild_rank` rows into their guilds; rows for missing guilds
+/// delete that id's ranks.
 fn load_ranks_into(conn: &mut mysql::Conn, guilds: &mut [LoadedGuild]) -> Result<(), DbError> {
     let rank_rows: Vec<mysql::Row> = conn.exec(
         "SELECT `guild_id`, `id`, `name`, `rights` FROM `guild_rank` \
@@ -257,8 +250,8 @@ fn load_events_into(conn: &mut mysql::Conn, loaded: &mut LoadedGuild) -> Result<
     Ok(())
 }
 
-/// The `characters` fields `Guild::AddMember` reads from
-/// the player cache for an offline target.
+/// The `characters` fields a guild join reads for an offline
+/// target.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GuildCandidate {
     pub name: String,
@@ -268,8 +261,7 @@ pub struct GuildCandidate {
     pub account_id: u32,
 }
 
-/// `ObjectMgr::GetPlayerDataByGUID` subset for guild
-/// joins.
+/// Player-data subset for guild joins.
 ///
 /// # Errors
 ///
@@ -295,8 +287,8 @@ pub fn load_guild_candidate(
     }))
 }
 
-/// `Guild::Create` store: clear member rows for the id,
-/// then insert the `guild` row.
+/// Guild-create store: clear member rows for the id, then insert
+/// the `guild` row.
 ///
 /// # Errors
 ///
@@ -329,8 +321,8 @@ pub fn create_guild(conn: &mut mysql::Conn, guild: &StoredGuild) -> Result<(), D
     Ok(())
 }
 
-/// `Guild::Disband` table deletes (member rows are
-/// removed per member by `DelMember` first).
+/// Guild-disband table deletes (member rows are removed per
+/// member first).
 ///
 /// # Errors
 ///
@@ -347,7 +339,7 @@ pub fn delete_guild(conn: &mut mysql::Conn, guild_id: u32) -> Result<(), DbError
     Ok(())
 }
 
-/// `Guild::Rename` update.
+/// Guild-rename update.
 ///
 /// # Errors
 ///
@@ -361,7 +353,7 @@ pub fn rename_guild(conn: &mut mysql::Conn, guild_id: u32, name: &str) -> Result
     Ok(())
 }
 
-/// `Guild::SetLeader` update.
+/// Guild-leader update.
 ///
 /// # Errors
 ///
@@ -379,7 +371,7 @@ pub fn update_guild_leader(
     Ok(())
 }
 
-/// `Guild::SetMOTD` update.
+/// Guild-MOTD update.
 ///
 /// # Errors
 ///
@@ -393,7 +385,7 @@ pub fn update_guild_motd(conn: &mut mysql::Conn, guild_id: u32, motd: &str) -> R
     Ok(())
 }
 
-/// `Guild::SetGINFO` update.
+/// Guild-info update.
 ///
 /// # Errors
 ///
@@ -407,7 +399,7 @@ pub fn update_guild_info(conn: &mut mysql::Conn, guild_id: u32, info: &str) -> R
     Ok(())
 }
 
-/// `Guild::SetEmblem` update.
+/// Guild-emblem update.
 ///
 /// # Errors
 ///
@@ -429,7 +421,7 @@ pub fn update_guild_emblem(
     Ok(())
 }
 
-/// `Guild::AddMember` insert.
+/// Guild-member-add insert.
 ///
 /// # Errors
 ///
@@ -449,7 +441,7 @@ pub fn insert_guild_member(
     Ok(())
 }
 
-/// `Guild::DelMember` delete (by member).
+/// Guild-member delete (by member).
 ///
 /// # Errors
 ///
@@ -460,7 +452,7 @@ pub fn delete_guild_member(conn: &mut mysql::Conn, member_low: u32) -> Result<()
     Ok(())
 }
 
-/// `MemberSlot::ChangeRank` update.
+/// Member-rank update.
 ///
 /// # Errors
 ///
@@ -478,7 +470,7 @@ pub fn update_member_rank(
     Ok(())
 }
 
-/// `MemberSlot::SetPNOTE` update.
+/// Member-player-note update.
 ///
 /// # Errors
 ///
@@ -496,7 +488,7 @@ pub fn update_member_pnote(
     Ok(())
 }
 
-/// `MemberSlot::SetOFFNOTE` update.
+/// Member-officer-note update.
 ///
 /// # Errors
 ///
@@ -514,7 +506,7 @@ pub fn update_member_offnote(
     Ok(())
 }
 
-/// `Guild::CreateRank` insert.
+/// Guild-rank-create insert.
 ///
 /// # Errors
 ///
@@ -534,8 +526,8 @@ pub fn insert_rank(
     Ok(())
 }
 
-/// The rank-table clear inside `CreateDefaultGuildRanks`
-/// and the broken-ranks repair.
+/// The rank-table clear inside default-rank creation and the
+/// broken-ranks repair.
 ///
 /// # Errors
 ///
@@ -546,7 +538,7 @@ pub fn delete_all_ranks(conn: &mut mysql::Conn, guild_id: u32) -> Result<(), DbE
     Ok(())
 }
 
-/// `Guild::DelRank` delete (the lowest rank and beyond).
+/// Guild-rank delete (the lowest rank and beyond).
 ///
 /// # Errors
 ///
@@ -564,7 +556,7 @@ pub fn delete_ranks_from(
     Ok(())
 }
 
-/// `Guild::SetRankName` update.
+/// Guild-rank-name update.
 ///
 /// # Errors
 ///
@@ -583,7 +575,7 @@ pub fn update_rank_name(
     Ok(())
 }
 
-/// `Guild::SetRankRights` update.
+/// Guild-rank-rights update.
 ///
 /// # Errors
 ///
@@ -602,7 +594,7 @@ pub fn update_rank_rights(
     Ok(())
 }
 
-/// `Guild::LogGuildEvent` replace.
+/// Guild-event-log replace.
 ///
 /// # Errors
 ///

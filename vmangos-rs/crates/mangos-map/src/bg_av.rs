@@ -1,11 +1,9 @@
-//! Alterac Valley rules (`BattleGroundAV.cpp`, Tier
-//! 3 Slice 3 step 5). Reinforcement score (600 points,
-//! displayed but the win condition is removed in the
-//! fork), fifteen grave/tower nodes, two mines,
-//! boss/captain kill flow, the Nostalrius challenge
-//! counters and the AV quest counters (their script
-//! consumers live in `battleground_alterac.cpp`,
-//! ported in the content half of this step).
+//! Alterac Valley rules. Reinforcement score (600
+//! points, displayed but not a win condition),
+//! fifteen grave/tower nodes, two mines,
+//! boss/captain kill flow, the challenge counters
+//! and the AV quest counters (their script consumers
+//! live in the AV gossip hooks).
 
 use mangos_entities::creature::SpawnRng;
 use mangos_entities::unit::Team;
@@ -41,18 +39,18 @@ pub(crate) const REP_OWNED_GRAVE_HOLIDAY: u32 = 18;
 pub(crate) const REP_OWNED_MINE: u32 = 24;
 pub(crate) const REP_OWNED_MINE_HOLIDAY: u32 = 36;
 
-/// `BG_AV_BOSS_KILL_QUEST_SPELL`.
+/// Boss-kill quest spell.
 pub(crate) const SPELL_BOSS_KILL_QUEST: u32 = 23658;
-/// `BG_AV_CAPTIME` (5 minutes).
+/// Capture time (5 minutes).
 pub(crate) const AV_CAPTIME: u32 = 300_000;
-/// `BG_AV_SNOWFALL_FIRSTCAP`.
+/// Snowfall first-capture time.
 pub(crate) const AV_SNOWFALL_FIRSTCAP: u32 = 300_000;
-/// `BG_AV_SCORE_INITIAL_POINTS`.
+/// Initial reinforcement score.
 pub(crate) const AV_SCORE_INITIAL_POINTS: i32 = 600;
-/// `BG_AV_SCORE_NEAR_LOSE`.
+/// Near-loss score threshold.
 pub(crate) const AV_SCORE_NEAR_LOSE: i32 = 120;
 
-/// Kill honor values (`GetBonusHonorFromKill` args).
+/// Kill honor values (bonus-honor-from-kills args).
 pub(crate) const KILL_BOSS: u32 = 6;
 pub(crate) const KILL_CAPTAIN: u32 = 3;
 pub(crate) const KILL_COMMANDER: u32 = 1;
@@ -62,19 +60,19 @@ pub(crate) const KILL_SURVIVING_CAPTAIN: u32 = 3;
 pub(crate) const KILL_SURVIVING_GRAVE: u32 = 1;
 pub(crate) const KILL_SURVIVING_MINE: u32 = 1;
 
-/// Resource losses (`BG_AV_RES_*`).
+/// Reinforcement losses.
 pub(crate) const RES_CAPTAIN: i32 = 100;
 pub(crate) const RES_TOWER: i32 = 75;
 
-/// `BG_AV_FACTION_A` / `BG_AV_FACTION_H`.
+/// Faction ids.
 pub(crate) const FACTION_ALLIANCE: u32 = 730;
 pub(crate) const FACTION_HORDE: u32 = 729;
 
-/// `BG_AV_MINE_TICK_TIMER` / `BG_AV_MINE_RECLAIM_TIMER`.
+/// Mine tick / reclaim timers.
 pub(crate) const MINE_TICK_TIMER: i32 = 45_000;
 pub(crate) const MINE_RECLAIM_TIMER: u32 = 1_200_000;
 
-/// Node indexes (`enum BG_AV_Nodes`).
+/// Node indexes.
 pub(crate) const NODE_FIRSTAID_STATION: u8 = 0;
 pub(crate) const NODE_STORMPIKE_GRAVE: u8 = 1;
 pub(crate) const NODE_STONEHEART_GRAVE: u8 = 2;
@@ -91,8 +89,7 @@ pub(crate) const NODE_TOWER_POINT: u8 = 12;
 pub(crate) const NODE_FROSTWOLF_ETOWER: u8 = 13;
 pub(crate) const NODE_FROSTWOLF_WTOWER: u8 = 14;
 
-/// `BG_AV_NODES_MAX` / `BG_AV_TOWERS_MAX` /
-/// `BG_AV_MAX_STATES` / `BG_AV_MAX_MINES`.
+/// Node / tower / state / mine counts.
 pub(crate) const AV_NODES_MAX: usize = 15;
 pub(crate) const AV_TOWERS_MAX: u8 = 23;
 pub(crate) const AV_MAX_STATES: u8 = 2;
@@ -100,14 +97,14 @@ pub(crate) const AV_MAX_MINES: usize = 2;
 pub(crate) const MINE_NORTH: u8 = 0;
 pub(crate) const MINE_SOUTH: u8 = 1;
 
-/// `enum BG_AV_States`.
+/// Node states.
 pub(crate) const POINT_ASSAULTED: u8 = 0;
 pub(crate) const POINT_CONTROLLED: u8 = 1;
 
-/// `BG_AV_TEAM_NEUTRAL`.
+/// Neutral team index.
 pub(crate) const AV_TEAM_NEUTRAL: u8 = 2;
 
-/// Event ids (`enum BG_AV_Events`, engine-used subset).
+/// Event ids (engine-used subset).
 pub(crate) const EV_MINE_BOSSES: u8 = 46;
 pub(crate) const EV_MINE_BOSSES_NORTH: u8 = 46;
 pub(crate) const EV_MINE_BOSSES_SOUTH: u8 = 47;
@@ -139,15 +136,14 @@ pub(crate) const EV_LIEUTENANT_H: u8 = 69;
 #[allow(dead_code)] // consumed by battleground_alterac content
 pub(crate) const EV_LANDMINES_ALLIANCE: u8 = 101;
 
-/// `BG_AV_GraveyardIds` (nodes 0..6, main A 7,
-/// main H 8).
+/// Graveyard ids (nodes 0..6, main A 7, main H 8).
 pub(crate) const AV_GRAVEYARD_IDS: [u32; 9] = [751, 689, 729, 169, 749, 690, 750, 611, 610];
 
-/// `BG_AV_MineWorldStates[mine][team]`
+/// Mine world states [mine][team]
 /// (alliance/horde/neutral control).
 pub(crate) const AV_MINE_WORLD_STATES: [[u32; 3]; 2] = [[1358, 1359, 1360], [1355, 1356, 1357]];
 
-/// `BG_AV_NodeWorldStates[node][GetWorldStateType]`.
+/// Node world states [node][state type].
 #[allow(clippy::unreadable_literal)]
 pub(crate) const AV_NODE_WORLD_STATES: [[u32; 4]; 15] = [
     [1326, 1325, 1328, 1327],
@@ -172,10 +168,10 @@ pub(crate) const WS_ALLIANCE_SCORE: u32 = 3127;
 pub(crate) const WS_HORDE_SCORE: u32 = 3128;
 pub(crate) const WS_SHOW_H_SCORE: u32 = 3133;
 pub(crate) const WS_SHOW_A_SCORE: u32 = 3134;
-/// `AV_SNOWFALL_N`.
+/// Snowfall-neutral world state.
 pub(crate) const WS_SNOWFALL_NEUTRAL: u32 = 1966;
 
-/// `enum BG_AV_Sounds`.
+/// Sound ids.
 pub(crate) mod av_sound {
     pub const ALLIANCE_ASSAULTS: u32 = 8212;
     pub const HORDE_ASSAULTS: u32 = 8174;
@@ -184,11 +180,11 @@ pub(crate) mod av_sound {
     pub const BOTH_TOWER_DEFEND: u32 = 8192;
 }
 
-/// `CHAT_MSG_MONSTER_SAY` / `_YELL`.
+/// Monster say/yell types.
 pub(crate) const CHAT_MSG_MONSTER_SAY: u8 = 0x0B;
 pub(crate) const CHAT_MSG_MONSTER_YELL: u8 = 0x0D;
 
-/// `LANG_BG_AV_*` `mangos_string` ids.
+/// Lang message ids.
 pub(crate) mod lang {
     pub const TOWER_TAKEN: i32 = 759;
     pub const TOWER_ASSAULTED: i32 = 760;
@@ -216,13 +212,13 @@ pub(crate) mod lang {
     pub const NODE_GRAVE_FROST_HUT: i32 = 782;
     pub const H_GENERAL_DEAD: i32 = 789;
     pub const A_GENERAL_DEAD: i32 = 790;
-    /// Herald/captain yells hardcoded in `Update`.
+    /// Herald/captain yells from the update loop.
     pub const SNIVVLE_YELL: i32 = 791;
     pub const CAPTAIN_H_YELL: i32 = 792;
     pub const CAPTAIN_A_YELL: i32 = 793;
 }
 
-/// Challenge indexes (`enum BG_AV_CHALLENGE`).
+/// Challenge indexes.
 pub(crate) mod challenge {
     pub const SOLDIER_AIR_ASSAULT: usize = 0;
     pub const LIEUTENANT_AIR_ASSAULT: usize = 1;
@@ -235,9 +231,8 @@ pub(crate) mod challenge {
     pub const NB_CHALLENGES: usize = 8;
 }
 
-/// Assault categories (`enum BG_AV_ASSAULT`, incl.
-/// the fork's unused `BG_AV_WRONG_VALUE` slot so
-/// `NB_ASSAULTS` is 10).
+/// Assault categories (incl. the unused wrong-value
+/// slot so `NB_ASSAULTS` is 10).
 #[allow(dead_code)] // consumed by battleground_alterac content
 pub(crate) mod assault {
     pub const AIR_BEACON_SOLDIER: usize = 0;
@@ -262,12 +257,12 @@ pub(crate) const EV_10_TAMED: u8 = 92;
 pub(crate) const EV_15_TAMED: u8 = 94;
 pub(crate) const EV_20_TAMED: u8 = 96;
 
-/// `REP_NEUTRAL` / `REP_HONORED` / `REP_REVERED`.
+/// Reputation ranks.
 pub(crate) const REP_NEUTRAL: u32 = 3;
 pub(crate) const REP_HONORED: u32 = 5;
 pub(crate) const REP_REVERED: u32 = 6;
 
-/// Shredder charms (`CheckSpellCast`).
+/// Shredder-charm spell/npc ids (checked on cast).
 pub(crate) const SPELL_SUMMON_SHREDDER_H2: u32 = 21544;
 pub(crate) const SPELL_SUMMON_SHREDDER_A2: u32 = 21565;
 pub(crate) const NPC_SHREDDER_A2: u32 = 13416;
@@ -277,7 +272,7 @@ pub(crate) const NPC_LANDMINES_LAYER_H2: u32 = 13357;
 pub(crate) const NPC_LANDMINES_EXPERT_A2: u32 = 13598;
 pub(crate) const NPC_LANDMINES_EXPERT_H2: u32 = 13597;
 
-/// `BG_AV_OBJECTID_MINE_N` / `_S`.
+/// Mine object entries (north / south).
 #[allow(dead_code)] // consumed by battleground_alterac content
 pub(crate) const MINE_N_OBJECT: u32 = 178_785;
 #[allow(dead_code)] // consumed by battleground_alterac content
@@ -287,7 +282,7 @@ pub(crate) const MINE_S_OBJECT: u32 = 178_784;
 pub(crate) const SPELL_CAPTAIN_BUFF_HORDE: u32 = 22751;
 pub(crate) const SPELL_CAPTAIN_BUFF_ALLIANCE: u32 = 23693;
 
-/// `BG_AV_NodeInfos`.
+/// Alterac node info.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AvNodeInfo {
     pub total_owner: u8,
@@ -300,21 +295,21 @@ pub struct AvNodeInfo {
     pub tower: bool,
 }
 
-/// `BattleGroundAV` members.
+/// Alterac Valley state.
 #[derive(Clone, Debug, Default)]
 pub struct AvState {
-    /// `m_teamQuestStatus` (9 quest counters/team).
+    /// Team quest status (9 quest counters/team).
     pub team_quest_status: [[u32; 9]; 2],
-    /// `m_nodes`.
+    /// Nodes.
     pub nodes: [AvNodeInfo; 15],
-    /// `m_mineOwner` / `m_minePrevOwner`.
+    /// Mine owners / previous owners.
     pub mine_owner: [u8; 2],
     pub mine_prev_owner: [u8; 2],
-    /// `m_mineTimer` (i32).
+    /// Mine timers.
     pub mine_timer: [i32; 2],
-    /// `m_mineReclaimTimer`.
+    /// Mine reclaim timers.
     pub mine_reclaim_timer: [u32; 2],
-    /// `m_isInformedNearLose`.
+    /// Whether near-loss was announced.
     pub informed_near_lose: [bool; 2],
     /// reputation knobs (0 = Reset not yet applied).
     pub rep_tower_destruction: u32,
@@ -325,10 +320,10 @@ pub struct AvState {
     pub rep_owned_mine: u32,
     pub rep_survive_captain: u32,
     pub rep_survive_tower: u32,
-    /// `m_shredderOwners`.
+    /// Shredder owners.
     pub shredder_owners: [ObjectGuid; 2],
-    /// Challenge state (consumed by
-    /// `battleground_alterac` scripts).
+    /// Challenge state (consumed by the AV gossip
+    /// hooks).
     pub snivvle_done: bool,
     pub snivvle_timer: u32,
     pub buff_timer_horde: u32,
@@ -362,12 +357,12 @@ impl Map {
             .is_some_and(|b| b.status == bg_status::IN_PROGRESS)
     }
 
-    /// `GetWorldStateType`.
+    /// World-state type index.
     fn av_world_state_type(state: u8, team_idx: u8) -> usize {
         team_idx as usize * AV_MAX_STATES as usize + state as usize
     }
 
-    /// `IsGrave` / `IsTower`.
+    /// Grave check (tower check follows).
     fn av_is_grave(node: u8) -> bool {
         (NODE_FIRSTAID_STATION..=NODE_FROSTWOLF_HUT).contains(&node)
     }
@@ -375,7 +370,7 @@ impl Map {
         (NODE_DUNBALDAR_SOUTH..=NODE_FROSTWOLF_WTOWER).contains(&node)
     }
 
-    /// `GetNodeName`.
+    /// Node name id.
     fn av_node_name(node: u8) -> i32 {
         match node {
             NODE_FIRSTAID_STATION => lang::NODE_GRAVE_STORM_AID,
@@ -397,7 +392,7 @@ impl Map {
         }
     }
 
-    /// `SendYellToAll(entry, LANG_UNIVERSAL, source)`.
+    /// Yell to all (universal language).
     fn av_send_yell_to_all(&mut self, entry: i32, source: Option<ObjectGuid>) {
         self.events.push(MapEvent::BgLangMessage2 {
             entry,
@@ -407,7 +402,7 @@ impl Map {
         });
     }
 
-    /// `SendYell2ToAll` (herald node/faction args).
+    /// Two-arg yell to all (herald node/faction args).
     fn av_send_yell2_to_all(
         &mut self,
         entry: i32,
@@ -423,10 +418,9 @@ impl Map {
         });
     }
 
-    /// Raw-text MonsterSay/Yell (`MonsterSay`/
-    /// `MonsterYell`/`PMonsterSay`): fork sends in
-    /// listen range of the creature; the BG message
-    /// harness broadcasts map-wide (recorded).
+    /// Raw-text monster say/yell (listen-range sends
+    /// elsewhere; the BG message harness broadcasts
+    /// map-wide here — recorded).
     fn av_monster_text(&mut self, giver: ObjectGuid, text: &str, yell: bool) {
         if !giver.is_creature() {
             return;
@@ -444,7 +438,7 @@ impl Map {
         self.bg_single_creature(EV_HERALD, 0)
     }
 
-    /// `uint32(GetBonusHonorFromKill(k) * GetHonorModifier())`.
+    /// Scaled bonus honor from kills.
     fn av_bonus_honor_scaled(&self, kills: u32) -> u32 {
         let Some(bg) = self.bg.as_ref() else {
             return 0;
@@ -458,9 +452,8 @@ impl Map {
         v
     }
 
-    /// `GetBonusHonorFromKill(k)` (unmodified fork
-    /// calls: captains, commanders, surviving
-    /// captain).
+    /// Bonus honor from kills (unmodified calls:
+    /// captains, commanders, surviving captain).
     fn av_bonus_honor(&self, kills: u32) -> u32 {
         self.bg
             .as_ref()
@@ -468,7 +461,7 @@ impl Map {
     }
 
     /// Defender upgrade tier from a team's armor
-    /// resources (PopulateNode/PopulateMineNode).
+    /// resources.
     fn av_defender_type(resources: u32, team_idx: u8) -> u32 {
         if team_idx == AV_TEAM_NEUTRAL || resources < 500 {
             0
@@ -490,7 +483,7 @@ impl Map {
         }
     }
 
-    /// `InitNode`.
+    /// Initializes a node.
     fn av_init_node(&mut self, node: u8, team_idx: u8, tower: bool) {
         let grave = Self::av_is_grave(node);
         if let Some(av) = self.av_mut() {
@@ -519,7 +512,7 @@ impl Map {
         }
     }
 
-    /// `initializeChallengeInvocationGoals`.
+    /// Initializes the challenge goals.
     fn av_init_challenge_goals(&mut self) {
         let (buff_h, buff_a) = (
             120_000 + self.rng.urand(0, 4) * 60_000,
@@ -533,7 +526,7 @@ impl Map {
             av.buff_timer_horde = buff_h;
             av.buff_timer_alliance = buff_a;
             av.challenge_status = [[0; challenge::NB_CHALLENGES]; 2];
-            av.reinforcement_level = [0; 2]; // AV_NPC_BASIC
+            av.reinforcement_level = [0; 2]; // basic rank
             for i in 0..2 {
                 av.challenge_goals[i][challenge::SOLDIER_AIR_ASSAULT] = 90;
                 av.challenge_goals[i][challenge::LIEUTENANT_AIR_ASSAULT] = 60;
@@ -579,8 +572,8 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(crate) fn av_construct(&mut self) {}
 
-    /// `SetupBattleGround` (empty fork body) +
-    /// `Reset` tail (once guard on `rep_boss`).
+    /// Setup (empty body) + reset tail (once guard
+    /// on `rep_boss`).
     #[allow(clippy::too_many_lines)]
     pub(crate) fn av_setup(&mut self) -> bool {
         if self.av().is_some_and(|av| av.rep_boss != 0) {
@@ -643,9 +636,8 @@ impl Map {
         }
         if let Some(bg) = self.bg.as_mut() {
             bg.team_scores = [AV_SCORE_INITIAL_POINTS; 2];
-            // BG_TEAMS_COUNT loop: captain-dead per
-            // team (i over the two real teams; index 2
-            // slot of the fork loop has no match id).
+            // Captain-dead per team (the two real teams;
+            // the third loop slot has no match id).
             bg.active_events
                 .insert(EV_CAPTAIN_DEAD_A, BG_EVENT_NONE_VAL);
             bg.active_events
@@ -695,15 +687,14 @@ impl Map {
         true
     }
 
-    /// `UpdateScore`.
+    /// Updates a team score.
     #[allow(clippy::cast_sign_loss)]
     pub(crate) fn av_update_score_team(&mut self, team_idx: u8, points: i32) {
         let t = team_idx as usize;
         let Some(bg) = self.bg.as_mut() else { return };
         bg.team_scores[t] += points;
         if points < 0 {
-            // Ivina <Nostalrius>: removed message and
-            // winning condition.
+            // Removed message and winning condition.
             if bg.team_scores[t] < 1 {
                 bg.team_scores[t] = 0;
             } else if let BgKind::Av(av) = &mut bg.kind {
@@ -721,16 +712,15 @@ impl Map {
         self.bg_update_world_state(field, score);
     }
 
-    /// `ResetTamedEvent`.
+    /// Resets the tamed event.
     pub(crate) fn av_reset_tamed_event(&mut self, team_idx: u8) {
         for base in [EV_05_TAMED, EV_10_TAMED, EV_15_TAMED, EV_20_TAMED] {
             self.bg_spawn_event(base + team_idx, 2, true, false, 0);
         }
     }
 
-    /// `Update` (kind stage; `bg_update_base` runs
-    /// after, mirroring `BattleGround::Update(diff)`
-    /// at the tail).
+    /// Update (kind stage; the base update runs
+    /// after).
     #[allow(clippy::too_many_lines)]
     pub(crate) fn av_update(&mut self, diff_ms: u32) {
         let snivvle_fire = {
@@ -798,7 +788,7 @@ impl Map {
         }
         // Starting-event-3 supply/tamed spawns (dead in
         // practice: IN_PROGRESS implies event 3 fired;
-        // ported as written).
+        // kept as written).
         let spike_due = self.bg.as_ref().is_some_and(|b| {
             b.start_delay_time_ms <= 30_000
                 && b.events & crate::battlegrounds::BG_STARTING_EVENT_3 == 0
@@ -872,32 +862,32 @@ impl Map {
         }
     }
 
-    /// `StartingEventCloseDoors` (log only in the fork).
+    /// Closes the doors at start (log only).
     #[allow(clippy::unused_self)]
     pub(crate) fn av_starting_close_doors(&mut self) {}
 
-    /// `StartingEventOpenDoors`.
+    /// Opens the doors at start.
     pub(crate) fn av_starting_open_doors(&mut self) {
         self.bg_open_door_event(BG_EVENT_DOOR, 0);
         self.bg_spawn_event(BG_EVENT_GHOST_GATE, 0, false, true, 0);
     }
 
-    /// `AddPlayer` per-kind arm (flat `BgScore`).
+    /// Add-player per-kind arm (flat score).
     pub(crate) fn av_add_player_pre(&mut self, guid: ObjectGuid) {
         if let Some(bg) = self.bg.as_mut() {
             bg.scores.entry(guid).or_default();
         }
     }
 
-    /// `RemovePlayer` (empty in the fork).
+    /// Removes a player (no-op).
     #[allow(clippy::unused_self)]
     pub(crate) fn av_remove_player(&mut self, _guid: ObjectGuid) {}
 
-    /// `OnEventStateChanged` (no fork override).
+    /// Event-state-changed hook (no override).
     #[allow(clippy::unused_self)]
     pub(crate) fn av_on_event_state_changed(&mut self, _e1: u8, _e2: u8, _activated: bool) {}
 
-    /// `SendMineWorldStates`.
+    /// Sends the mine world states.
     fn av_send_mine_world_states(&mut self, mine: u8) {
         let Some(av) = self.av() else { return };
         let m = mine as usize;
@@ -908,7 +898,7 @@ impl Map {
         }
     }
 
-    /// `ChangeMineOwner`.
+    /// Changes the mine owner.
     fn av_change_mine_owner(&mut self, mine: u8, team_idx: u8) {
         let same = {
             let Some(av) = self.av_mut() else { return };
@@ -957,11 +947,11 @@ impl Map {
         }
     }
 
-    /// `CompleteQuestForAll` — fork iterates every
-    /// player on the map regardless of team. UNMODELED:
-    /// `FullQuestComplete` quest-slot counter writes;
-    /// status + quest-complete packet match the
-    /// `complete_quest` helper contract.
+    /// Completes a quest for all — iterates every
+    /// player on the map regardless of team.
+    /// UNMODELED: full quest-complete quest-slot
+    /// counter writes; status + quest-complete packet
+    /// match the `complete_quest` helper contract.
     pub(crate) fn av_complete_quest_for_all(&mut self, quest_id: u32) {
         let targets: Vec<ObjectGuid> = self
             .bg
@@ -982,7 +972,7 @@ impl Map {
         }
     }
 
-    /// `UpdateNodeWorldState`.
+    /// Updates the node world state.
     fn av_update_node_world_state(&mut self, node: u8) {
         let Some(cur) = self.av().map(|av| av.nodes[node as usize]) else {
             return;
@@ -1000,7 +990,7 @@ impl Map {
         }
     }
 
-    /// `PopulateMineNode`.
+    /// Populates the mine node.
     #[allow(dead_code)] // consumed by battleground_alterac content
     fn av_populate_mine_node(&mut self, mine: u8, team_idx: u8, old_upgrade_advance: u32) {
         let actual_owner = self
@@ -1023,7 +1013,7 @@ impl Map {
         }
     }
 
-    /// `PopulateNode`.
+    /// Populates the node.
     fn av_populate_node(&mut self, node: u8) {
         let Some(cur) = self.av().map(|av| av.nodes[node as usize]) else {
             return;
@@ -1074,7 +1064,7 @@ impl Map {
         self.bg_spawn_event(node, new_idx * AV_MAX_STATES + cur.state, true, true, delay);
     }
 
-    /// `AssaultNode`.
+    /// Assaults a node.
     fn av_assault_node(&mut self, node: u8, team_idx: u8) {
         if let Some(av) = self.av_mut() {
             let n = &mut av.nodes[node as usize];
@@ -1091,7 +1081,7 @@ impl Map {
         }
     }
 
-    /// `DefendNode`.
+    /// Defends a node.
     fn av_defend_node(&mut self, node: u8, team_idx: u8) {
         if let Some(av) = self.av_mut() {
             let n = &mut av.nodes[node as usize];
@@ -1104,7 +1094,7 @@ impl Map {
         }
     }
 
-    /// `DestroyNode`.
+    /// Destroys a node.
     fn av_destroy_node(&mut self, node: u8) {
         if let Some(av) = self.av_mut() {
             let n = &mut av.nodes[node as usize];
@@ -1116,7 +1106,7 @@ impl Map {
         }
     }
 
-    /// `EventPlayerDestroyedPoint`.
+    /// Point-destroyed event.
     fn av_event_player_destroyed_point(&mut self, node: u8) {
         let Some(cur) = self.av().map(|av| av.nodes[node as usize]) else {
             return;
@@ -1184,8 +1174,8 @@ impl Map {
         }
     }
 
-    /// `EventPlayerClickedOnFlag` + assault/defend
-    /// splits (fork routes on the GO's own event2).
+    /// Flag-click event + assault/defend splits
+    /// (routes on the GO's own event2).
     pub(crate) fn av_event_clicked_on_flag(&mut self, source: ObjectGuid, go: ObjectGuid) {
         if !self.av_in_progress() {
             return;
@@ -1207,7 +1197,7 @@ impl Map {
         }
     }
 
-    /// `EventPlayerAssaultsPoint`.
+    /// Point-assault event.
     fn av_event_player_assaults_point(&mut self, player: ObjectGuid, node: u8) {
         let team = self.player(player).map_or(Team::None, |p| p.team);
         let team_idx = team_index(team) as u8;
@@ -1251,7 +1241,7 @@ impl Map {
         });
     }
 
-    /// `EventPlayerDefendsPoint`.
+    /// Point-defend event.
     fn av_event_player_defends_point(&mut self, player: ObjectGuid, node: u8) {
         let team = self.player(player).map_or(Team::None, |p| p.team);
         let team_idx = team_index(team) as u8;
@@ -1303,7 +1293,7 @@ impl Map {
         }
     }
 
-    /// `FillInitialWorldStates`.
+    /// Initial world states.
     pub fn av_fill_initial_world_states(&mut self, player: ObjectGuid) -> Option<WorldPacket> {
         let av = self.av()?;
         let nodes = av.nodes;
@@ -1364,7 +1354,7 @@ impl Map {
         Some(packet)
     }
 
-    /// `GetClosestGraveYard` (GM arm folded into the
+    /// Closest graveyard (GM arm folded into the
     /// in-progress check: no cheap GM read on Map).
     #[must_use]
     pub fn av_closest_graveyard(&mut self, player: ObjectGuid) -> Option<WorldSafeLoc> {
@@ -1405,7 +1395,7 @@ impl Map {
         graveyard
     }
 
-    /// `HandleAreaTrigger` (build > 1.6.1 arms).
+    /// Area-trigger arm.
     pub(crate) fn av_handle_area_trigger(&mut self, source: ObjectGuid, trigger_id: u32) -> bool {
         match trigger_id {
             2608 => {
@@ -1427,7 +1417,7 @@ impl Map {
         }
     }
 
-    /// `UpdatePlayerScore` kind arm.
+    /// Score-update kind arm.
     pub(crate) fn av_update_score(
         &mut self,
         source: ObjectGuid,
@@ -1451,7 +1441,7 @@ impl Map {
         true
     }
 
-    /// `EndBattleGround` AV reward stage (pre).
+    /// End-battleground AV reward stage (pre).
     pub(crate) fn av_end_battleground_rewards(&mut self, winner: Team) {
         let mut towers_survived = [0u32; 2];
         let mut graves_owned = [0u32; 2];
@@ -1469,8 +1459,8 @@ impl Map {
                     towers_survived[1] += 1;
                 }
             }
-            // fork counts controlled nodes of every
-            // kind except firstaid/hut as "graves".
+            // Counts controlled nodes of every kind
+            // except firstaid/hut as "graves".
             for (i, n) in av.nodes.iter().enumerate() {
                 if n.state == POINT_CONTROLLED
                     && n.owner != AV_TEAM_NEUTRAL
@@ -1527,7 +1517,7 @@ impl Map {
         let _ = winner;
     }
 
-    /// `HandleKillPlayer` (base runs just before in
+    /// Kill-player hook (base runs just before in
     /// `bg_handle_kill_player`): -1 reinforcement
     /// unless the victim has Spirit of Redemption
     /// (aura 27827).
@@ -1543,7 +1533,7 @@ impl Map {
         }
     }
 
-    /// `HandleKillUnit` (event-index driven).
+    /// Kill-unit hook (event-index driven).
     #[allow(clippy::too_many_lines)]
     pub(crate) fn av_on_kill_unit(&mut self, victim: ObjectGuid, killer: Option<ObjectGuid>) {
         if !self.av_in_progress() {
@@ -1559,8 +1549,8 @@ impl Map {
                 } else {
                     100u8
                 };
-                // fork sets active event = 1 here
-                // ("Cf script_name go_av_landmineAI").
+                // Sets active event = 1 here (cf. the
+                // landmine script binding).
                 if let Some(bg) = self.bg.as_mut() {
                     bg.active_events.insert(ev, 1);
                 }
@@ -1572,9 +1562,9 @@ impl Map {
                 } else {
                     100u8
                 };
-                // UNMODELED: fork AddObjectToRemoveList
-                // over the event's gameobjects (no GO
-                // remove-list runtime yet).
+                // UNMODELED: add-to-remove-list over the
+                // event's gameobjects (no GO remove-list
+                // runtime yet).
                 let _ = ev;
                 return;
             }
@@ -1725,13 +1715,13 @@ impl Map {
         }
     }
 
-    /// `GetActualArmorRessources`.
+    /// Actual armor resources.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_armor_resources(&self, team_idx: u8) -> u32 {
         self.av_team_resources(team_idx)
     }
 
-    /// `PlayerCanDoMineQuest` (GO-entry flavor; the
+    /// Mine-quest eligibility (GO-entry flavor; the
     /// (mine, team) form is inlined by callers).
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_player_can_do_mine_quest(&self, go_entry: u32, team: Team) -> bool {
@@ -1749,15 +1739,15 @@ impl Map {
         true
     }
 
-    /// `getReinforcementLevelGroundUnit`.
+    /// Reinforcement level for a faction.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_reinforcement_level(&self, faction_id: u8) -> u32 {
         self.av()
             .map_or(0, |av| av.reinforcement_level[faction_id as usize])
     }
 
-    /// `setReinforcementLevelGroundUnit`
-    /// (`AV_NPC_BASIC..CHAMPION` = 0..3).
+    /// Sets the reinforcement level (basic..champion
+    /// = 0..3).
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_set_reinforcement_level(&mut self, faction_id: u8, resources: u32) {
         let level = if resources < 500 {
@@ -1774,8 +1764,8 @@ impl Map {
         }
     }
 
-    /// Challenge counter accessors (fork asserts are
-    /// no-ops on out-of-range).
+    /// Challenge counter accessors (out-of-range
+    /// reads return the default).
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_challenge_counter(&self, faction_id: u8, challenge_type: usize) -> u32 {
         self.av()
@@ -1837,7 +1827,7 @@ impl Map {
             .unwrap_or(false)
     }
 
-    /// `resetAerialChallengeInvocation`.
+    /// Resets the aerial challenge.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_reset_aerial_challenge(&mut self, faction_id: u8, aerial_id: usize) {
         let idx = match aerial_id {
@@ -1850,7 +1840,7 @@ impl Map {
             av.challenge_status[faction_id as usize][idx] = 0;
         }
     }
-    /// `resetGroundChallengeInvocation`.
+    /// Resets the ground challenge.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_reset_ground_challenge(&mut self, faction_id: u8) {
         if let Some(av) = self.av_mut() {
@@ -1858,7 +1848,7 @@ impl Map {
             av.challenge_status[faction_id as usize][challenge::COLDTOOTH_GROUND_ASSAULT] = 0;
         }
     }
-    /// `resetCavalryChallengeInvocation`.
+    /// Resets the cavalry challenge.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_reset_cavalry_challenge(&mut self, faction_id: u8) {
         if let Some(av) = self.av_mut() {
@@ -1867,14 +1857,14 @@ impl Map {
         }
         self.av_reset_tamed_event(faction_id);
     }
-    /// `resetWorldBossChallengeInvocation`.
+    /// Resets the world-boss challenge.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_reset_world_boss_challenge(&mut self, faction_id: u8) {
         if let Some(av) = self.av_mut() {
             av.challenge_status[faction_id as usize][challenge::BLOOD_WORLDBOSS_ASSAULT] = 0;
         }
     }
-    /// `isAerialChallengeInvocationReady`.
+    /// Whether the aerial challenge is ready.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_aerial_challenge_ready(&self, faction_id: u8, aerial_id: usize) -> bool {
         let idx = match aerial_id {
@@ -1891,7 +1881,7 @@ impl Map {
         };
         self.av_challenge_counter(faction_id, idx) >= self.av_challenge_goals(faction_id, idx)
     }
-    /// `isCavalryChallengeInvocationReady`.
+    /// Whether the cavalry challenge is ready.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_cavalry_challenge_ready(&self, faction_id: u8) -> bool {
         self.av_challenge_counter(faction_id, challenge::HIDE_CAVALRY_ASSAULT)
@@ -1899,7 +1889,7 @@ impl Map {
             && self.av_challenge_counter(faction_id, challenge::TAMED_CAVALRY_ASSAULT)
                 >= self.av_challenge_goals(faction_id, challenge::TAMED_CAVALRY_ASSAULT)
     }
-    /// `isGroundChallengeInvocationReady`.
+    /// Whether the ground challenge is ready.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_ground_challenge_ready(&self, faction_id: u8) -> bool {
         self.av_challenge_counter(faction_id, challenge::IRONDEEP_GROUND_ASSAULT)
@@ -1907,7 +1897,7 @@ impl Map {
             || self.av_challenge_counter(faction_id, challenge::COLDTOOTH_GROUND_ASSAULT)
                 >= self.av_challenge_goals(faction_id, challenge::COLDTOOTH_GROUND_ASSAULT)
     }
-    /// `isWorldBossChallengeInvocationReady`.
+    /// Whether the world-boss challenge is ready.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub(crate) fn av_world_boss_challenge_ready(&self, faction_id: u8) -> bool {
         self.av_challenge_counter(faction_id, challenge::BLOOD_WORLDBOSS_ASSAULT)
@@ -1916,7 +1906,7 @@ impl Map {
 }
 
 impl Map {
-    /// `CheckSpellCast` (shredder charms): fails with
+    /// Spell-cast check (shredder charms): fails with
     /// `SPELL_UNAVAILABLE` while the recorded team
     /// owner still charms a shredder; otherwise
     /// stamps the caster as owner. Returns false =
@@ -1948,7 +1938,7 @@ impl Map {
         true
     }
 
-    /// `UpgradeArmor`.
+    /// Upgrades armor.
     #[allow(dead_code)] // consumed by battleground_alterac content
     pub fn av_upgrade_armor(&mut self, quest_giver: ObjectGuid, player: ObjectGuid) {
         let Some(team) = self.player(player).map(|p| p.team) else {
@@ -1999,9 +1989,9 @@ impl Map {
         }
     }
 
-    /// `HandleQuestComplete` (actor-wired from
-    /// `Player::RewardQuest` equivalent; creature
-    /// quest enders only).
+    /// Quest-complete handler (actor-wired from the
+    /// reward-quest equivalent; creature quest enders
+    /// only).
     #[allow(clippy::too_many_lines)]
     pub fn av_handle_quest_complete(
         &mut self,

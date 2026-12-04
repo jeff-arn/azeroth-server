@@ -1,7 +1,5 @@
-//! Shared behaviours (`BotBehaviors_Shared.cpp`,
-//! ported behaviour-for-behaviour; scores read
-//! only the snapshot, executes go through the
-//! host). Class ids: warrior 1, paladin 2,
+//! Shared behaviours: scores read only the snapshot, executes go through
+//! the host. Class ids: warrior 1, paladin 2,
 //! hunter 3, rogue 4, priest 5, shaman 7, mage 8,
 //! warlock 9, druid 11.
 
@@ -15,12 +13,12 @@ use crate::patterns::PatternResponse;
 use crate::role::BotRole;
 use crate::spell_kit::SpellKit;
 
-/// Formation move deadzone (`BotFormationDefaults::MOVE_DEADZONE`).
+/// Formation move deadzone.
 const MOVE_DEADZONE: f32 = 2.0;
-/// `PB_SPELL_SHOOT_WAND_ID`.
+/// Wand shoot spell id.
 const SHOOT_WAND: u32 = 5019;
 
-/// `IsCasterRole`.
+/// Whether the role fights at range.
 #[must_use]
 pub fn is_caster_role(role: BotRole, class_id: u8, form: u8) -> bool {
     if role == BotRole::Healer || role == BotRole::RangeDps {
@@ -573,12 +571,11 @@ impl BotBehavior for SelfBuff {
         self.nm()
     }
     fn score(&self, ctx: &SituationContext, _host: &dyn BotHost) -> f32 {
-        // Fork reads the spell union + current aura
-        // here (via `m_ai`); the union lives in the
-        // kit, which score doesn't receive — gate
-        // on class and let execute's aura check
-        // decide (a wasted fallthrough when already
-        // buffed, costing nothing but order).
+        // The spell union lives in the kit, which score
+        // doesn't receive — gate on class and let
+        // execute's aura check decide (a wasted
+        // fallthrough when already buffed, costing
+        // nothing but order).
         if matches!(ctx.player_class, 8 | 9 | 5 | 7 | 1) {
             40.0
         } else {
@@ -673,8 +670,7 @@ impl BotBehavior for Position {
             return false;
         };
         if is_caster_role(ctx.role, ctx.player_class, ctx.current_form) {
-            // Motion-state gates from the fork score,
-            // re-checked here where the host is live.
+            // Motion-state gates, re-checked here where the host is live.
             let dist = ctx.distance_to_target;
             if dist > 30.0 && ctx.role != BotRole::Healer && host.motion_kind() != MotionKind::Idle
             {
@@ -736,7 +732,7 @@ pub fn check_for_dispel_targets(
             && *field == "pCurePoison"
             && spells.get("pAbolishPoison").is_some()
         {
-            continue; // abolish preferred, as in C++
+            continue; // abolish preferred
         }
         if let Some(friend) = host.dispel_target(spell_id) {
             if cast_ok(host, Some(friend), Some(spell_id)) {
@@ -794,11 +790,10 @@ impl BotBehavior for PartyBuff {
         self.nm()
     }
     fn score(&self, ctx: &SituationContext, _host: &dyn BotHost) -> f32 {
-        // Fork probes SelectBuffTarget per buff
-        // here; the spell ids live in the kit's
-        // union, which score doesn't receive —
-        // class gate + execute decides (same
-        // fallthrough caveat as SelfBuff).
+        // The spell ids live in the kit's union, which
+        // score doesn't receive — class gate +
+        // execute decides (same fallthrough caveat
+        // as SelfBuff).
         if matches!(ctx.player_class, 11 | 5 | 8 | 9 | 2) {
             52.0
         } else {

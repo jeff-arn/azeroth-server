@@ -1,23 +1,19 @@
-//! SRP6 server math, byte-faithful to
-//! `vmangos/src/shared/Crypto/Authentication/SRP6.cpp`.
+//! SRP6 server math for the logon handshake.
 //!
-//! Every `BigNumber` SHA1 feed in C++ goes through
-//! `AsByteArray(minSize = 0, reverse = true)` (`BigNumber.h:87`):
-//! minimal-length little-endian, empty for zero. The helpers here
-//! reproduce that exactly; see `PHASE1-PROGRESS.md` for the two
-//! characterized traps (the inverted `SRP6::Proof`, cancelled by its
-//! caller, and the minimal-length salt feed). This module exposes
-//! sane semantics (`proof_matches` returns true on a match); the
-//! observed wire behaviour is identical to the C++ oracle.
+//! Every SHA1 feed here uses minimal-length little-endian encoding, empty
+//! for zero. Two characterized traps shape the code below: the inverted
+//! server proof (expressed here as [`SrpSession::proof_matches`], true on a
+//! match) and the minimal-length salt feed. The observed wire behaviour is
+//! identical to the oracle.
 
 use num_bigint::BigUint;
 use sha1::{Digest, Sha1};
 
-/// The SRP prime N (`SRP6.cpp:31`).
+/// The SRP prime N, as hex.
 pub const N_HEX: &str = "894B645E89E1535BBDAD5B8B290650530801B18EBFBF5E8FAB3C82872A3E9BB7";
-/// The generator g (`SRP6.cpp:32`).
+/// The SRP generator g.
 pub const G: u32 = 7;
-/// Salt size in bytes (`s_BYTE_SIZE`, `SRP6.h:29`).
+/// Salt size in bytes.
 pub const SALT_BYTES: usize = 32;
 
 /// The prime N as an integer.
@@ -30,15 +26,14 @@ pub fn prime_n() -> BigUint {
     BigUint::parse_bytes(N_HEX.as_bytes(), 16).expect("constant N parses")
 }
 
-/// `BigNumber::AsByteArray(0, true)`: minimal little-endian, empty
-/// for zero.
+/// Minimal little-endian encoding, empty for zero.
 #[must_use]
 pub fn bn_as_byte_array(value: &BigUint) -> Vec<u8> {
     value.to_bytes_le()
 }
 
-/// `BigNumber::AsByteArray(min_size, true)`: little-endian,
-/// zero-extended at the high end to at least `min_size` bytes.
+/// Little-endian encoding, zero-extended at the high end to at least
+/// `min_size` bytes.
 #[must_use]
 pub fn bn_as_byte_array_padded(value: &BigUint, min_size: usize) -> Vec<u8> {
     let mut bytes = value.to_bytes_le();
@@ -48,21 +43,20 @@ pub fn bn_as_byte_array_padded(value: &BigUint, min_size: usize) -> Vec<u8> {
     bytes
 }
 
-/// `BigNumber::SetBinary`: little-endian bytes to integer.
+/// Little-endian bytes to integer.
 #[must_use]
 pub fn bn_from_binary(bytes: &[u8]) -> BigUint {
     BigUint::from_bytes_le(bytes)
 }
 
-/// `BigNumber::AsHexStr` (`BN_bn2hex`): uppercase, unpadded.
+/// Uppercase, unpadded hex.
 #[must_use]
 pub fn bn_to_hex(value: &BigUint) -> String {
     value.to_str_radix(16).to_uppercase()
 }
 
-/// `BigNumber::SetHexStr`: parse hex (either case). Returns `None`
-/// where C++ would fail (`BN_hex2bn` error or a zero result rejected
-/// by `SetSalt`/`SetVerifier` guards is the caller's concern).
+/// Parses hex (either case). Returns `None` on unparseable input; zero
+/// results are the caller's concern.
 #[must_use]
 pub fn bn_from_hex(hex: &str) -> Option<BigUint> {
     BigUint::parse_bytes(hex.as_bytes(), 16)
@@ -80,9 +74,8 @@ fn feed(value: &BigUint) -> Vec<u8> {
     bn_as_byte_array(value)
 }
 
-/// `CalculateShaPassHash` + `normalizeString`
-/// (`AccountMgr.cpp`, `dashboard/auth.py:69-72`): uppercase hex of
-/// SHA1("USERNAME:PASSWORD") with both parts uppercased first.
+/// Uppercased hex of SHA1("USERNAME:PASSWORD") with both parts uppercased
+/// first.
 #[must_use]
 pub fn sha_pass_hash(username: &str, password: &str) -> String {
     let digest = Sha1::digest(format!(
@@ -98,9 +91,8 @@ pub fn sha_pass_hash(username: &str, password: &str) -> String {
     out
 }
 
-/// A fresh salt with the `BN_rand(_bn, 256, top = 0, bottom = 1)`
-/// properties (`BigNumber.cpp:55`): bit 255 set, odd — always exactly
-/// 32 minimal bytes.
+/// A fresh 256-bit salt: top bit set, odd — always exactly 32 minimal
+/// bytes.
 #[must_use]
 pub fn generate_salt() -> BigUint {
     let mut bytes = [0u8; SALT_BYTES];
@@ -110,13 +102,11 @@ pub fn generate_salt() -> BigUint {
     BigUint::from_bytes_be(&bytes)
 }
 
-/// `SRP6::CalculateVerifier(rI, salt)` (`SRP6.cpp:97-125`):
-/// `v = g^x mod N` with
-/// `x = SHA1(A_empty || s_minLE || mDigest)` as a little-endian
-/// integer, where `mDigest` is the identity hash's minimal LE bytes
-/// placed at the front of a zeroed 20-byte buffer, then reversed.
-/// The `A` feed is the zero `BigNumber` at every C++ call site and
-/// contributes zero bytes (Phase 0/1 characterization).
+/// The password verifier `v = g^x mod N`, with
+/// `x = SHA1(A_empty || s_minLE || mDigest)` as a little-endian integer,
+/// where `mDigest` is the identity hash's minimal LE bytes placed at the
+/// front of a zeroed 20-byte buffer, then reversed. The `A` feed is always
+/// the zero value and contributes zero bytes.
 #[must_use]
 pub fn calculate_verifier(sha_pass_hex: &str, salt: &BigUint) -> BigUint {
     let identity = bn_from_hex(sha_pass_hex).unwrap_or_default();
@@ -133,8 +123,7 @@ pub fn calculate_verifier(sha_pass_hex: &str, salt: &BigUint) -> BigUint {
     BigUint::from(G).modpow(&x, &prime_n())
 }
 
-/// Server-side SRP6 session state (the member set of C++ `SRP6`
-/// that the logon flow uses).
+/// Server-side SRP6 session state for the logon flow.
 #[derive(Clone, Debug)]
 pub struct SrpSession {
     b: BigUint,
@@ -147,14 +136,13 @@ pub struct SrpSession {
 }
 
 impl SrpSession {
-    /// `CalculateHostPublicEphemeral` (`SRP6.cpp:35-42`) with a fresh
-    /// random 19-byte `b`: `B = (3v + g^b) mod N`.
+    /// Host public ephemeral with a fresh random 19-byte `b`:
+    /// `B = (3v + g^b) mod N`.
     #[must_use]
     pub fn host_ephemeral(verifier: BigUint, salt: BigUint) -> Self {
         let mut b_bytes = [0u8; 19];
         rand::fill(&mut b_bytes);
-        // BN_rand(bits = 152, top = -1 default in SetRand call is
-        // BN_rand(_bn, numbits, 0, 1) via SetRand(19*8): top bit set.
+        // 19 random bytes, top bit set, odd (152 bits of entropy).
         b_bytes[0] |= 0x80;
         b_bytes[18] |= 0x01;
         Self::host_ephemeral_with_b(verifier, salt, BigUint::from_bytes_be(&b_bytes))
@@ -178,21 +166,20 @@ impl SrpSession {
         }
     }
 
-    /// B on the wire: `AsByteArray(32)` (`AuthSocket.cpp:408`).
+    /// B on the wire: 32-byte little-endian, zero-padded.
     #[must_use]
     pub fn public_b_bytes32(&self) -> Vec<u8> {
         bn_as_byte_array_padded(&self.public_b, 32)
     }
 
-    /// Salt on the wire: `AsByteArray()` minimal (`AuthSocket.cpp:413`).
+    /// Salt on the wire: minimal-length little-endian.
     #[must_use]
     pub fn salt_bytes(&self) -> Vec<u8> {
         bn_as_byte_array(&self.s)
     }
 
-    /// `CalculateSessionKey` + `HashSessionKey` (`SRP6.cpp:69-88`,
-    /// `127-154`). Returns false where C++ aborts (A == 0 or
-    /// A mod N == 0).
+    /// Derives the session key from the client's A. Returns false for
+    /// degenerate A (zero or a multiple of N).
     pub fn calculate_session_key(&mut self, a_bytes: &[u8]) -> bool {
         let n = prime_n();
         self.a = bn_from_binary(a_bytes);
@@ -207,9 +194,7 @@ impl SrpSession {
         true
     }
 
-    /// `CalculateProof` (`SRP6.cpp:44-67`): computes the expected
-    /// client proof M for `username` (as-sent case; C++ hashes the
-    /// `m_login` string as stored).
+    /// Computes the expected client proof M for `username` (as-sent case).
     pub fn calculate_proof(&mut self, username: &str) {
         let n = prime_n();
         let mut hash_n = sha1_of(&[&feed(&n)]);
@@ -229,17 +214,13 @@ impl SrpSession {
         ]);
     }
 
-    /// Observed C++ wire semantics: true iff the client's M1 equals
-    /// the computed M. (C++ expresses this as an inverted `Proof`
-    /// negated by the caller — see crate docs.)
+    /// True iff the client's M1 equals the computed M.
     #[must_use]
     pub fn proof_matches(&self, client_m1: &[u8; 20]) -> bool {
         &self.m == client_m1
     }
 
-    /// `Finalize` (M2, `SRP6.cpp:168-175`): `SHA1(A || M || K)` with
-    /// `BigNumber` feeds, M/K re-interpreted via `SetBinary` in C++ —
-    /// equivalently their minimal-LE encodings.
+    /// Server proof M2: `SHA1(A || M || K)` with minimal-LE feeds.
     #[must_use]
     pub fn finalize(&self) -> [u8; 20] {
         sha1_of(&[
@@ -255,8 +236,7 @@ impl SrpSession {
         self.k
     }
 
-    /// K as stored in `account.sessionkey`: `AsHexStr` of the
-    /// `BigNumber` formed by `SetBinary(vK, 40)` — uppercase hex of the
+    /// K as stored in `account.sessionkey`: uppercase hex of the
     /// little-endian value, unpadded.
     #[must_use]
     pub fn session_key_hex(&self) -> String {
@@ -264,8 +244,8 @@ impl SrpSession {
     }
 }
 
-/// `HashSessionKey` (`SRP6.cpp:127-154`): de-interleave the 32-byte
-/// little-endian S, SHA1 each half, re-interleave into 40-byte K.
+/// De-interleaves the 32-byte little-endian S, SHA1-hashes each half, and
+/// re-interleaves into the 40-byte K.
 #[must_use]
 pub fn hash_session_key(s_value: &BigUint) -> [u8; 40] {
     let t = bn_as_byte_array_padded(s_value, 32);
@@ -285,9 +265,8 @@ pub fn hash_session_key(s_value: &BigUint) -> [u8; 40] {
     k
 }
 
-/// Reconnect proof verification (`AuthSocket.cpp:883`): true iff
-/// `SHA1(login || t1 || proof || K)` (`BigNumber` feeds after the login
-/// string) equals R2.
+/// Reconnect proof verification: true iff `SHA1(login || t1 || proof || K)`
+/// (minimal-LE feeds after the login string) equals R2.
 #[must_use]
 pub fn verify_reconnect_proof(
     login: &str,

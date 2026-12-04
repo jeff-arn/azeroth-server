@@ -1,22 +1,20 @@
-//! Player death loop (`Player::KillPlayer`,
-//! `BuildPlayerRepop`, `RepopAtGraveyard`,
-//! `ResurrectPlayer`, corpse reclaim + spirit
-//! resurrection): death timer, ghost form, corpse
-//! objects, graveyard teleport, durability loss.
+//! Player death loop (kill, repop, graveyard return,
+//! resurrect, corpse reclaim + spirit resurrection):
+//! death timer, ghost form, corpse objects, graveyard
+//! teleport, durability loss.
 //!
-//! Unmodeled (recorded in TIER4-PROGRESS): the
-//! one-tick `JUST_DIED` intermediate before
-//! `KillPlayer`, `HasPendingMovementChange` repop
-//! deferral, spirit-of-redemption/soulstone
-//! self-resurrect arms, pet-kill PvP-death flavor,
-//! the deferred `RemoveCorpses` queue (convert runs
-//! synchronously in the effect instead) and the
-//! `ScheduleRepopAtGraveyard` timer (the repop
-//! teleport already runs inside `build_player_repop`),
-//! and the in-instance entrance-corpse
-//! reclaim shortcut (ghost re-enters the instance
-//! portal to resurrect — reclaim here needs the
-//! corpse on the ghost's current map).
+//! Unmodeled: the one-tick just-died intermediate
+//! before the kill, pending-movement repop deferral,
+//! spirit-of-redemption/soulstone self-resurrect arms,
+//! pet-kill PvP-death flavor, the deferred
+//! corpse-removal queue (convert runs synchronously
+//! in the effect instead) and the scheduled
+//! repop-at-graveyard timer (the repop teleport
+//! already runs inside `build_player_repop`), and the
+//! in-instance entrance-corpse reclaim shortcut
+//! (ghost re-enters the instance portal to resurrect
+//! — reclaim here needs the corpse on the ghost's
+//! current map).
 
 use mangos_entities::corpse::{
     CORPSE_FLAG_HIDE_CLOAK, CORPSE_FLAG_HIDE_HELM, CORPSE_FLAG_LOOTABLE, CORPSE_FLAG_UNK2, Corpse,
@@ -33,38 +31,36 @@ use mangos_world_data::battlegrounds::WorldSafeLoc;
 
 use crate::map::{Map, MapEvent};
 
-/// `CORPSE_REPOP_TIME` (`Player.h`): forced repop
-/// after 6 minutes in `CORPSE` state.
+/// Forced repop after 6 minutes in `CORPSE` state.
 const CORPSE_REPOP_TIME_MS: u32 = 360_000;
-/// `CORPSE_RECLAIM_RADIUS` (`Player.h:141`).
+/// Corpse reclaim radius.
 const CORPSE_RECLAIM_RADIUS: f32 = 39.0;
-/// `DEATH_EXPIRE_STEP` (5 minutes, seconds).
+/// Death-count expiry step (5 minutes, seconds).
 const DEATH_EXPIRE_STEP: u64 = 300;
 /// `MAX_DEATH_COUNT`.
 const MAX_DEATH_COUNT: u64 = 3;
-/// `copseReclaimDelay` seconds per death count.
+/// Reclaim-delay seconds per death count.
 const CORPSE_RECLAIM_DELAY: [u32; 3] = [30, 60, 120];
 /// Forced repop → bones expiry for resurrectable
-/// corpses (`Corpse::IsExpired`: 3 days).
+/// corpses (3 days).
 const CORPSE_EXPIRE_SECS: u64 = 3 * 86_400;
 const SPELL_GHOST: u32 = 8326;
 const SPELL_WISP_SPIRIT: u32 = 20585;
 const SPELL_WISP_SPIRIT_GHOST: u32 = 20584;
 const SPELL_RESURRECTION_SICKNESS: u32 = 15007;
-/// `PLAYER_EXTRA_PVP_DEATH` (`AbstractPlayer.h:22`).
+/// Extra PvP-death flag.
 const PLAYER_EXTRA_PVP_DEATH: u32 = 0x0100;
 /// `PLAYER_FLAGS_GHOST`.
 const PLAYER_FLAGS_GHOST: u32 = 0x0000_0010;
 /// `PLAYER_FLAGS_HIDE_HELM` / `_HIDE_CLOAK`.
 const PLAYER_FLAGS_HIDE_HELM: u32 = 0x0000_0400;
 const PLAYER_FLAGS_HIDE_CLOAK: u32 = 0x0000_0800;
-/// `UNIT_NPC_FLAG_SPIRITHEALER` (`UnitDefines.h:658`;
-/// templates carry 33 = gossip | spirit healer).
+/// Spirit-healer npc flag (templates carry 33 =
+/// gossip | spirit healer).
 const NPC_FLAG_SPIRIT_HEALER: u32 = 0x0000_0020;
 
-/// One pending spell resurrect offer
-/// (`Player::m_resurrectData`, map-local half: the
-/// fork's cross-map instance-entrance arm is not
+/// One pending spell resurrect offer (map-local
+/// half: the cross-map instance-entrance arm is not
 /// modeled — offers originate on this map).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ResurrectRequest {
@@ -75,9 +71,8 @@ pub(crate) struct ResurrectRequest {
 }
 
 impl Map {
-    /// Seeds `GenerateCorpseLowGuid` past the
-    /// persisted table max (actor calls at map
-    /// creation).
+    /// Seeds the corpse counter past the persisted
+    /// table max (actor calls at map creation).
     pub fn seed_corpse_counter(&mut self, max_persisted: u32) {
         self.corpse_counter = self.corpse_counter.max(max_persisted);
     }
@@ -87,8 +82,7 @@ impl Map {
         self.corpse_counter
     }
 
-    /// Inserts a corpse object into the map grids
-    /// (`ObjectAccessor::AddCorpse` world half).
+    /// Inserts a corpse object into the map grids.
     pub fn add_corpse(&mut self, corpse: Corpse) {
         let guid = corpse.guid();
         let cell = Self::cell_of(corpse.world.position());
@@ -101,7 +95,7 @@ impl Map {
 
     /// Removes a corpse/bones object and destroys it
     /// for current viewers. Loot state dies with the
-    /// object (fork loot lives on the `Corpse`; a
+    /// object (loot lives on the corpse object; a
     /// reopen then releases on the missing-corpse arm).
     fn remove_corpse_object(&mut self, guid: ObjectGuid) {
         let Some(corpse) = self.corpses.remove(&guid) else {
@@ -128,7 +122,7 @@ impl Map {
     }
 
     /// The resurrectable corpse owned by a player on
-    /// this map (`Player::GetCorpse` map-local half).
+    /// this map.
     pub fn corpse_for_player(&self, player: ObjectGuid) -> Option<ObjectGuid> {
         self.corpses
             .values()
@@ -149,7 +143,7 @@ impl Map {
         Some((pos, zone, area))
     }
 
-    /// `ConvertCorpseForPlayer` on this map: bones
+    /// Corpse-to-bones conversion on this map: bones
     /// replace the resurrectable corpse (world/BG
     /// config gates) and the persisted row dies.
     pub fn spawn_corpse_bones_for(&mut self, player: ObjectGuid) {
@@ -175,16 +169,14 @@ impl Map {
         }
     }
 
-    /// `ObjectAccessor::ConvertCorpseForPlayer` world
-    /// half (fork `ObjectAccessor.cpp:247-280`): the
-    /// resurrectable corpse is destroyed and its bones
-    /// successor spawns on the same guid (fork
-    /// `Map::RemoveCorpses`, `:3487-3586`). Stale window
-    /// state dies with the corpse (fork loot lives on
+    /// Corpse-to-bones conversion with looter notify:
+    /// the resurrectable corpse is destroyed and its
+    /// bones successor spawns on the same guid. Stale
+    /// window state dies with the corpse (loot lives on
     /// the removed object). With a looter, the owner is
-    /// told the corpse is gone (`MSG_CORPSE_QUERY` 0,
-    /// fork `:3557-3562`) and the caller opens the
-    /// insignia window on the bones (fork `:3564`).
+    /// told the corpse is gone (`MSG_CORPSE_QUERY` 0)
+    /// and the caller opens the insignia window on the
+    /// bones.
     pub(crate) fn convert_corpse_for_player(
         &mut self,
         owner: ObjectGuid,
@@ -207,15 +199,13 @@ impl Map {
         }
     }
 
-    /// `Player::RemovedInsignia` (fork
-    /// `Player.cpp:7655-7677`): BG-only. A ghostless
-    /// victim is repopped first (fork
-    /// `BuildPlayerRepop`; the fork also schedules a
-    /// graveyard repop that has no Rust equivalent —
-    /// the repop teleport already runs inside
-    /// `build_player_repop`). The victim is told it was
-    /// skinned (`SMSG_PLAYER_SKINNED` 0, fork `:7672`),
-    /// then its corpse converts for the looter.
+    /// Insignia removal: BG-only. A ghostless victim
+    /// is repopped first (the graveyard repop has no
+    /// separate equivalent — the repop teleport
+    /// already runs inside `build_player_repop`). The
+    /// victim is told it was skinned
+    /// (`SMSG_PLAYER_SKINNED` 0), then its corpse
+    /// converts for the looter.
     /// Returns the bones guid, or `None` when nothing
     /// converted (no BG, or no resurrectable corpse).
     pub(crate) fn removed_insignia(
@@ -251,12 +241,12 @@ impl Map {
         Some(corpse_guid)
     }
 
-    /// `Player::KillPlayer` + the `Unit::Kill`
-    /// durability arm, run from `kill_unit` for player
-    /// victims: `PvP`-death flavor, 10% durability loss
-    /// (creature kills only, never in battlegrounds),
-    /// `CORPSE` state with the 6-minute forced-repop
-    /// timer, reclaim-delay bookkeeping.
+    /// Player kill + the kill durability arm, run
+    /// from `kill_unit` for player victims: PvP-death
+    /// flavor, 10% durability loss (creature kills
+    /// only, never in battlegrounds), `CORPSE` state
+    /// with the 6-minute forced-repop timer,
+    /// reclaim-delay bookkeeping.
     pub(crate) fn kill_player(&mut self, victim: ObjectGuid, killer: Option<ObjectGuid>) {
         let killer_is_player_side = killer.is_some_and(|k| {
             k.is_player() || self.pets.get(&k).is_some_and(|pet| pet.owner.is_player())
@@ -282,10 +272,9 @@ impl Map {
         }
         player.unit.death_state = DeathState::Corpse;
         player.death_timer_ms = CORPSE_REPOP_TIME_MS;
-        // Fork `KillPlayer` field writes: dynamic
-        // flags cleared, and the release-timer byte
-        // (`PLAYER_FIELD_BYTE_RELEASE_TIMER`, 0x08 at
-        // `PLAYER_FIELD_BYTES` offset 0) shown on
+        // Kill field writes: dynamic flags cleared,
+        // and the release-timer byte (0x08 at
+        // player-bytes offset 0) shown on
         // non-instanceable maps.
         let values = player.unit.world.object.values_mut();
         values.set_u32(offsets::UNIT_DYNAMIC_FLAGS, 0);
@@ -297,9 +286,9 @@ impl Map {
         self.update_corpse_reclaim_delay(victim);
     }
 
-    /// The `CORPSE`-state arm of `Player::Update`:
-    /// count the death timer down, then build the
-    /// repop and run the graveyard teleport.
+    /// The `CORPSE`-state update arm: count the death
+    /// timer down, then build the repop and run the
+    /// graveyard teleport.
     pub(crate) fn update_death_timer(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = self.players.get(&guid).is_some_and(|entry| {
             entry.player.unit.death_state == DeathState::Corpse && self.bg.is_none()
@@ -323,10 +312,10 @@ impl Map {
         }
     }
 
-    /// `HandleRepopRequestOpcode` world arm (release
-    /// spirit): only a `CORPSE`-state player outside
-    /// battlegrounds repops here; BG release rides
-    /// the battleground's own ghost wave.
+    /// Repop-request arm (release spirit): only a
+    /// `CORPSE`-state player outside battlegrounds
+    /// repops here; BG release rides the
+    /// battleground's own ghost wave.
     pub fn repop_request(&mut self, guid: ObjectGuid) {
         if self.bg.is_some() {
             return;
@@ -340,11 +329,10 @@ impl Map {
         }
     }
 
-    /// `Player::BuildPlayerRepop` + `RepopAtGraveyard`
-    /// world arm: ghost form, corpse creation,
-    /// reclaim-delay notice, `DEAD` state, then the
-    /// graveyard teleport (actor-completed via
-    /// `MapEvent::TeleportPlayer`).
+    /// Repop build world arm: ghost form, corpse
+    /// creation, reclaim-delay notice, `DEAD` state,
+    /// then the graveyard teleport (actor-completed
+    /// via `MapEvent::TeleportPlayer`).
     fn build_player_repop(&mut self, guid: ObjectGuid) {
         self.apply_ghost_form(guid);
         self.create_corpse_for(guid);
@@ -357,8 +345,8 @@ impl Map {
         self.repop_at_graveyard(guid);
     }
 
-    /// `Player::ApplyGhostForm` (+ wisp spirit for
-    /// night elves) and the water-walking flag.
+    /// Ghost form (+ wisp spirit for night elves)
+    /// and the water-walking flag.
     fn apply_ghost_form(&mut self, guid: ObjectGuid) {
         if self.player_knows_spell(guid, SPELL_WISP_SPIRIT) {
             self.apply_aura_by_id(guid, SPELL_WISP_SPIRIT_GHOST, guid);
@@ -371,7 +359,7 @@ impl Map {
         );
     }
 
-    /// `Player::RemoveGhostForm`.
+    /// Removes ghost form.
     fn remove_ghost_form(&mut self, guid: ObjectGuid) {
         if self.player_knows_spell(guid, SPELL_WISP_SPIRIT) {
             self.remove_auras_due_to_spell(guid, SPELL_WISP_SPIRIT_GHOST);
@@ -384,7 +372,7 @@ impl Map {
         );
     }
 
-    /// `Player::CreateCorpse`: bones for any previous
+    /// Corpse creation: bones for any previous
     /// corpse, appearance/equipment field fill,
     /// persistence emit, map insertion.
     fn create_corpse_for(&mut self, guid: ObjectGuid) {
@@ -466,8 +454,8 @@ impl Map {
         self.add_corpse(corpse);
     }
 
-    /// `ObjectMgr::GetClosestGraveYard` over the
-    /// stored zone/area (area first, zone fallback).
+    /// Closest graveyard over the stored zone/area
+    /// (area first, zone fallback).
     fn closest_graveyard(
         &mut self,
         pos: Position,
@@ -475,9 +463,9 @@ impl Map {
         zone_id: u32,
         area_id: u32,
     ) -> Option<WorldSafeLoc> {
-        // CGT tower link (`OPvPCapturePointEP_CGT::LinkGraveYard`,
-        // `OutdoorPvPEP.cpp:681-687`): while a side holds Crown
-        // Guard, its ghosts in zones 139/2258 use graveyard 927.
+        // Crown-guard tower link: while a side holds
+        // Crown Guard, its ghosts in zones 139/2258
+        // use graveyard 927.
         // The overlay is map-local (the DB link store is
         // read-only shared state).
         if self.map_id == crate::outdoor_pvp_ep::EP_MAP_ID
@@ -502,9 +490,9 @@ impl Map {
         self.closest_graveyard_for_area(zone_id, pos, team)
     }
 
-    /// `Player::RepopAtGraveyard` world arm: teleport
-    /// the ghost to the closest graveyard (facing from
-    /// the safe-loc store; no graveyard → stay). The
+    /// Graveyard repop world arm: teleport the ghost
+    /// to the closest graveyard (facing from the
+    /// safe-loc store; no graveyard → stay). The
     /// actor performs the actual transfer.
     fn repop_at_graveyard(&mut self, guid: ObjectGuid) {
         let Some((pos, team, zone_id, area_id, orientation)) =
@@ -535,9 +523,9 @@ impl Map {
         });
     }
 
-    /// `Player::UpdateCorpseReclaimDelay` (death-count
-    /// ladder over `m_deathExpireTime`).
-    #[allow(clippy::similar_names)] // fork PvP/PvE config pair
+    /// Corpse-reclaim-delay update (death-count
+    /// ladder over the death-expiry time).
+    #[allow(clippy::similar_names)] // PvP/PvE config pair
     fn update_corpse_reclaim_delay(&mut self, guid: ObjectGuid) {
         let delay_pvp = self.config.corpse_reclaim_delay_pvp;
         let delay_pve = self.config.corpse_reclaim_delay_pve;
@@ -561,7 +549,7 @@ impl Map {
         }
     }
 
-    /// `Player::GetCorpseReclaimDelay`.
+    /// Corpse reclaim delay for a death state.
     fn corpse_reclaim_delay(&self, guid: ObjectGuid, pvp: bool) -> u32 {
         let enabled = if pvp {
             self.config.corpse_reclaim_delay_pvp
@@ -584,7 +572,7 @@ impl Map {
         CORPSE_RECLAIM_DELAY[idx]
     }
 
-    /// `Player::SendCorpseReclaimDelay(false)`.
+    /// Sends the corpse-reclaim-delay packet.
     fn send_corpse_reclaim_delay(&mut self, guid: ObjectGuid) {
         let Some(corpse_guid) = self.corpse_for_player(guid) else {
             return;
@@ -600,8 +588,8 @@ impl Map {
         self.events.push(MapEvent::Packet { to: guid, packet });
     }
 
-    /// `Player::ResurrectPlayer` world arm (the
-    /// battleground spirit-guide wave keeps its own
+    /// Resurrect-player world arm (the battleground
+    /// spirit-guide wave keeps its own
     /// `bg_resurrect_player`): ghost form off, death
     /// state cleared, health/mana/energy at the
     /// restore percent, rage zeroed, optional
@@ -646,8 +634,8 @@ impl Map {
         };
         if apply_sickness && level >= self.config.death_sickness_level {
             self.apply_aura_by_id(guid, SPELL_RESURRECTION_SICKNESS, guid);
-            // Fork duration override: (level-10) min,
-            // capped at 10 minutes.
+            // Sickness duration: (level-10) min, capped
+            // at 10 minutes.
             let minutes = i64::from(level - 10).clamp(1, 10);
             #[allow(clippy::cast_possible_truncation)]
             let duration_ms = (minutes * 60_000) as i32;
@@ -662,8 +650,8 @@ impl Map {
         }
     }
 
-    /// `Player::LoadCorpse` + the login `ApplyGhostForm`
-    /// tail for a freshly loaded dead player. When a
+    /// Dead-login tail for a freshly loaded dead
+    /// player. When a
     /// resurrectable corpse exists, refresh only its
     /// release-timer byte (based on the corpse's map)
     /// and the ghost aura if the saved load omitted it;
@@ -705,12 +693,11 @@ impl Map {
         }
     }
 
-    /// `HandleReclaimCorpseOpcode`: dead player near
-    /// their own corpse past the reclaim delay
-    /// resurrects at 50% and leaves bones. The fork
-    /// reads the packet guid and ignores it,
-    /// resolving `Player::GetCorpse` (resurrectable
-    /// only) instead — a bones guid must not reclaim.
+    /// Reclaim-corpse arm: dead player near their own
+    /// corpse past the reclaim delay resurrects at 50%
+    /// and leaves bones. The packet guid is ignored;
+    /// the resurrectable corpse is resolved instead —
+    /// a bones guid must not reclaim.
     pub fn reclaim_corpse(&mut self, guid: ObjectGuid, _corpse_guid: ObjectGuid) {
         let is_ghost = self.players.get(&guid).is_some_and(|e| {
             e.player.unit.death_state == DeathState::Dead
@@ -751,8 +738,7 @@ impl Map {
         self.spawn_corpse_bones_for(guid);
     }
 
-    /// Spirit-healer interaction gate
-    /// (`HandleSpiritHealerActivateOpcode` head):
+    /// Spirit-healer interaction gate:
     /// creature exists on this map, carries the
     /// spirit-healer NPC flag, player within
     /// interact range. Returns the healer position.
@@ -774,14 +760,13 @@ impl Map {
         }
         let player_pos = self.players.get(&guid)?.player.unit.world.position();
         let npc_pos = creature.unit.world.position();
-        // `IsValidInteractTarget` distance arm uses
-        // the gossip interact distance (11.1 yd in the
-        // fork's INTERACTION_DISTANCE + radii model;
-        // the map's gossip path uses its own bound).
+        // Distance check uses the gossip interact
+        // distance (11.1 yd plus radii; the map's
+        // gossip path uses its own bound).
         (crate::visibility::dist3d(player_pos, npc_pos) <= 50.0).then_some(npc_pos)
     }
 
-    /// `SendSpiritResurrect` player-local arm: 50%
+    /// Spirit-resurrect player-local arm: 50%
     /// resurrect with sickness + 25% durability loss
     /// including inventory. Bones and the graveyard
     /// compare/teleport are the actor's (the corpse
@@ -800,14 +785,13 @@ impl Map {
         self.events.push(MapEvent::Packet { to: guid, packet });
     }
 
-    /// `SetResurrectRequestData` + `SendResurrectRequest`
-    /// (`Spell.cpp:5147`): record the offer (one active
-    /// request per dead player) and send
-    /// `SMSG_RESURRECT_REQUEST` — resurrector guid,
-    /// NUL-terminated sender name with its byte count,
-    /// sickness flag, reclaim-delay flag. Player
-    /// resurrectors send the empty name.
-    #[allow(clippy::too_many_arguments)] // fork request-data field set
+    /// Resurrect offer + request send: record the
+    /// offer (one active request per dead player) and
+    /// send `SMSG_RESURRECT_REQUEST` — resurrector
+    /// guid, NUL-terminated sender name with its byte
+    /// count, sickness flag, reclaim-delay flag.
+    /// Player resurrectors send the empty name.
+    #[allow(clippy::too_many_arguments)] // many-field request record
     pub(crate) fn offer_resurrect(
         &mut self,
         caster: ObjectGuid,
@@ -845,8 +829,7 @@ impl Map {
         self.events.push(MapEvent::Packet { to: target, packet });
     }
 
-    /// `HandleResurrectResponseOpcode` +
-    /// `ResurectUsingRequestData` (same-map arm):
+    /// Resurrect-response arm (same-map):
     /// decline clears the offer; accept teleports the
     /// ghost to the resurrector's cast-time location,
     /// resurrects with the offer's flat health/mana
@@ -888,9 +871,8 @@ impl Map {
         self.spawn_corpse_bones_for(guid);
     }
 
-    /// `EffectResurrect` / `EffectResurrectNew`
-    /// (`SpellEffects.cpp:5123` / `:202`): dead players
-    /// get the resurrect offer (percent health/mana for
+    /// Resurrect effects: dead players get the
+    /// resurrect offer (percent health/mana for
     /// `RESURRECT`, flat health + misc mana for
     /// `RESURRECT_NEW`); dead pets revive at the caster
     /// with the flat health. Living targets do nothing.
@@ -939,7 +921,7 @@ impl Map {
                 let flags = self.unit_value_u32(caster, offsets::UNIT_NPC_FLAGS);
                 (name, flags & NPC_FLAG_SPIRIT_HEALER != 0)
             };
-            // `SPELL_ATTR_EX3_NO_RES_TIMER` (0x10): instant
+            // No-res-timer attribute (0x10): instant
             // resurrection, no reclaim delay on accept.
             let use_delay = spell.attributes_ex3 & 0x0000_0010 == 0;
             self.offer_resurrect(
@@ -972,8 +954,8 @@ impl Map {
     }
 
     /// Closest graveyard for an arbitrary position on
-    /// this map (`GetClosestGraveYard` with caller-
-    /// supplied zone/area of the position).
+    /// this map (caller-supplied zone/area of the
+    /// position).
     pub fn graveyard_for(
         &mut self,
         pos: Position,
@@ -998,10 +980,9 @@ impl Map {
         self.closest_graveyard(pos, team, zone_id, area_id)
     }
 
-    /// `Player::DurabilityLossAll` over the saved
-    /// inventory baseline: worn slots always,
-    /// backpack + bag contents when `inventory`.
-    /// `DurabilityLoss` per item: loss =
+    /// Durability loss over the saved inventory
+    /// baseline: worn slots always, backpack + bag
+    /// contents when `inventory`. Per item: loss =
     /// `max(1, max_durability * percent)` points.
     pub(crate) fn durability_loss_all(&mut self, guid: ObjectGuid, percent: f64, inventory: bool) {
         let Some(entry) = self.players.get_mut(&guid) else {
@@ -1029,10 +1010,9 @@ impl Map {
         }
     }
 
-    /// `ObjectAccessor::RemoveOldCorpses` map-local
-    /// arm: resurrectable corpses older than 3 days
-    /// convert to bones; bones older than
-    /// `Bones.ExpireMinutes` (60) are removed. Runs
+    /// Corpse-expiry map-local arm: resurrectable
+    /// corpses older than 3 days convert to bones;
+    /// bones older than 60 minutes are removed. Runs
     /// from the map update at a coarse cadence (the
     /// caller throttles).
     pub(crate) fn expire_corpses(&mut self) {

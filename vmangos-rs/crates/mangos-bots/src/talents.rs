@@ -1,13 +1,11 @@
-//! Premade talent builds (`BotTalentBuild`/`s_talentBuilds` in
-//! `CombatBotBaseAI.cpp`, data in generated `talent_builds.rs`)
-//! and the pure selection half of `LearnPremadeSpecForClass`
-//! (filtering; the random pick and talent application belong to
-//! the world layer).
+//! Premade talent builds (data in generated [`crate::talent_builds`])
+//! and pure build selection (filtering; the random pick and talent
+//! application belong to the world layer).
 
 use crate::{Class, Role, TALENT_BUILDS};
 
 /// One premade spec: an ordered list of (talent id, ranks) pairs
-/// spent sequentially from level 10 (`BotTalentBuild`).
+/// spent sequentially from level 10.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TalentBuild {
     pub class: Class,
@@ -25,14 +23,13 @@ impl TalentBuild {
     }
 }
 
-/// Step 1 of `LearnPremadeSpecForClass`: all builds for a class,
-/// in table order.
+/// All builds for a class, in table order.
 #[must_use]
 pub fn builds_for_class(class: Class) -> Vec<&'static TalentBuild> {
     TALENT_BUILDS.iter().filter(|b| b.class == class).collect()
 }
 
-/// Role preference filter from `LearnPremadeSpecForClass`:
+/// Role preference filter:
 /// when a role is already assigned, only builds for that role
 /// are candidates — unless none match, in which case all class
 /// builds are (the caller then picks randomly and, if the role

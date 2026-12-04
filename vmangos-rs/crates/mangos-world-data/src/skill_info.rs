@@ -1,20 +1,17 @@
-//! Skill DBC products for `Player::_LoadSkills` field
-//! population: `SkillLine.dbc` categories,
-//! `SkillRaceClassInfo.dbc` rows (`SkillRaceClassInfoBySkill`),
-//! and the `SkillTiers.dbc` id set behind
-//! `GetSkillRangeType` (`ObjectMgr.cpp:10067-10081`).
+//! Skill DBC products for player skill field population:
+//! `SkillLine.dbc` categories, `SkillRaceClassInfo.dbc` rows, and the
+//! `SkillTiers.dbc` id set behind the skill-range classification.
 //! Built by the mangosd binary from generic DBC rows, like
 //! [`crate::player_info::RaceClassDbc`].
 
 use std::collections::{HashMap, HashSet};
 
-/// `SKILL_CATEGORY_ARMOR` (`SharedDefines.h:1120`).
+/// Armor skill category.
 pub const SKILL_CATEGORY_ARMOR: i32 = 8;
-/// `SKILL_CATEGORY_LANGUAGES` (`SharedDefines.h:1122`).
+/// Languages skill category.
 pub const SKILL_CATEGORY_LANGUAGES: i32 = 10;
 
-/// `SkillRangeType` (`ObjectMgr.h`): how a skill's
-/// value/max are fixed up at load.
+/// How a skill's value/max are fixed up at load.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkillRange {
     /// Tiered (profession) skill: saved value/max kept.
@@ -27,8 +24,7 @@ pub enum SkillRange {
     Level,
 }
 
-/// One `SkillRaceClassInfoEntry` subset
-/// (`DBCStructure.h:499-509`).
+/// One `SkillRaceClassInfoEntry` subset.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RaceClassSkill {
     pub skill_id: u32,
@@ -44,23 +40,21 @@ pub struct RaceClassSkill {
 pub struct SkillDbc {
     /// `SkillLine` id -> `categoryId`.
     pub categories: HashMap<u32, i32>,
-    /// `SkillRaceClassInfo` rows, file order (C++
-    /// `equal_range` returns the first mask match).
+    /// `SkillRaceClassInfo` rows, file order (the first mask match wins).
     pub race_class: Vec<RaceClassSkill>,
     /// Skill tier ids present in `SkillTiers.dbc`.
     pub tiers: HashSet<u32>,
 }
 
 impl SkillDbc {
-    /// `sSkillLineStore.LookupEntry` existence + category.
+    /// Skill category, if the skill line exists.
     #[must_use]
     pub fn category(&self, skill: u32) -> Option<i32> {
         self.categories.get(&skill).copied()
     }
 
-    /// `GetSkillRaceClassInfo` (`DBCStores.cpp:581-595`):
-    /// first row whose nonzero race/class masks contain
-    /// the character's race/class bits.
+    /// First row whose nonzero race/class masks contain the character's
+    /// race/class bits.
     #[must_use]
     pub fn race_class_info(&self, skill: u32, race: u32, class: u32) -> Option<&RaceClassSkill> {
         self.race_class.iter().find(|entry| {
@@ -77,9 +71,8 @@ impl SkillDbc {
         })
     }
 
-    /// `GetSkillRangeType`: tiered skills keep saved
-    /// ranges; armor is mono, languages fixed, the rest
-    /// level-scaled.
+    /// Range classification: tiered skills keep saved ranges; armor is
+    /// mono, languages fixed, the rest level-scaled.
     #[must_use]
     pub fn range_type(&self, category: i32, rc: &RaceClassSkill) -> SkillRange {
         if self.tiers.contains(&rc.skill_tier_id) {

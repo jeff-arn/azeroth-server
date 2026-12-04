@@ -1,4 +1,4 @@
-//! Guild bot roster/presence (`GuildBotMgr` core):
+//! Guild bot roster/presence core:
 //! roster + spec weights, presence target curve,
 //! raid composition, gear scoring. Pure state;
 //! host performs logins, guild writes, level sync.
@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use crate::BotRole;
 use crate::chat::BotPersonality;
 
-/// `GuildBot.*` config subset.
+/// Guild-bot config subset.
 #[derive(Clone, Debug)]
 pub struct GuildBotConfig {
     pub enabled: bool,
@@ -45,7 +45,7 @@ pub enum GuildBotRole {
     Dps = 2,
 }
 
-/// `GuildBotGearTier`.
+/// Gear tier of a level-60 bot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum GearTier {
@@ -54,7 +54,7 @@ pub enum GearTier {
     PreRaidBis = 2,
 }
 
-/// `GuildBotInfo` (field-for-field mirror).
+/// Guild roster bot entry.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug)]
 pub struct GuildBotInfo {
@@ -73,7 +73,7 @@ pub struct GuildBotInfo {
     pub personality: BotPersonality,
 }
 
-/// `GuildBotSpecWeights`.
+/// Per-stat gear weights.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpecWeights {
     pub stamina: f32,
@@ -93,7 +93,7 @@ pub struct SpecWeights {
     pub mp5: f32,
 }
 
-/// Item stat ids scored by the fork's gear math
+/// Item stat ids scored by the gear math
 /// (`ITEM_MOD_*` subset it actually reads).
 pub mod item_mod {
     pub const STAMINA: u32 = 7;
@@ -103,7 +103,7 @@ pub mod item_mod {
     pub const SPIRIT: u32 = 6;
 }
 
-/// `BotPersonalityFromString`.
+/// Parses a personality name (unknown → Generic).
 #[must_use]
 pub fn personality_from_str(text: &str) -> BotPersonality {
     match text {
@@ -115,8 +115,7 @@ pub fn personality_from_str(text: &str) -> BotPersonality {
     }
 }
 
-/// Roster-role → behaviour role (fork's assemble
-/// switch, shared by raid assembly + conversion).
+/// Roster-role → behaviour role (shared by raid assembly + conversion).
 #[must_use]
 pub fn behavior_role(info: &GuildBotInfo) -> BotRole {
     match info.role {
@@ -216,7 +215,7 @@ impl GuildBotCore {
         self.weights.len()
     }
 
-    /// `GetBotInfo`.
+    /// Roster entry by guid.
     #[must_use]
     pub fn bot_info(&self, guid: u32) -> Option<&GuildBotInfo> {
         self.by_guid
@@ -224,19 +223,19 @@ impl GuildBotCore {
             .and_then(|idx| self.roster.get(*idx))
     }
 
-    /// `IsGuildBot`.
+    /// Whether the guid is on the roster.
     #[must_use]
     pub fn is_guild_bot(&self, guid: u32) -> bool {
         self.by_guid.contains_key(&guid)
     }
 
-    /// `IsPresenceBot` (roster `online` flag).
+    /// Whether the guid is rostered and online.
     #[must_use]
     pub fn is_presence_bot(&self, guid: u32) -> bool {
         self.bot_info(guid).is_some_and(|info| info.online)
     }
 
-    /// `GetOnlineGuildBotCount`.
+    /// Number of rostered bots currently online.
     #[must_use]
     pub fn online_count(&self) -> u32 {
         u32::try_from(self.roster.iter().filter(|info| info.online).count()).unwrap_or(u32::MAX)
@@ -253,13 +252,13 @@ impl GuildBotCore {
         }
     }
 
-    /// `GetSpecWeights`.
+    /// Spec weights for a class/spec key.
     #[must_use]
     pub fn spec_weights(&self, class_id: u8, spec: &str) -> Option<SpecWeights> {
         self.weights.get(&format!("{class_id}:{spec}")).copied()
     }
 
-    /// `GetTargetOnlineCount` (host supplies the
+    /// Target online count for `local_hour` (host supplies the
     /// offset-adjusted local hour).
     #[must_use]
     pub fn target_online_count(&self, local_hour: u32) -> u32 {
@@ -271,7 +270,7 @@ impl GuildBotCore {
         }
         #[allow(clippy::cast_precision_loss)]
         let t = dist as f32 / 12.0;
-        // Fork literally uses 3.14159; keep numeric parity.
+        // 3.14159, matching the reference curve exactly.
         #[allow(clippy::approx_constant, clippy::manual_midpoint)]
         let factor = (1.0 + (t * 3.14159).cos()) / 2.0;
         #[allow(
@@ -286,9 +285,8 @@ impl GuildBotCore {
         target.min(u32::try_from(self.roster.len()).unwrap_or(u32::MAX))
     }
 
-    /// `Update`: presence churn + level-sync tick
-    /// (first presence check ~30s after start,
-    /// like the fork's preset timer).
+    /// Presence churn + level-sync tick (first presence check ~30s after
+    /// start).
     pub fn update(
         &mut self,
         now_ms: u64,
@@ -318,7 +316,7 @@ impl GuildBotCore {
         actions
     }
 
-    /// `UpdatePresence`.
+    /// Churns presence toward the target online count.
     fn update_presence(&mut self, local_hour: u32, pick: &mut Pick<'_>) -> Vec<GuildBotAction> {
         if self.roster.is_empty() {
             return Vec::new();
@@ -396,8 +394,7 @@ impl GuildBotCore {
     }
 }
 
-/// Fork gear scoring for one item (`scoreItem`):
-/// primary stats × weights + tank armor term.
+/// Gear scoring for one item: primary stats × weights + tank armor term.
 #[must_use]
 pub fn score_item(weights: &SpecWeights, stats: &[(u32, i32)], armor: u32) -> f32 {
     let mut score = 0.0f32;

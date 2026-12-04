@@ -48,16 +48,14 @@ impl AreaStore {
         self.by_flag_and_map.is_empty()
     }
 
-    /// Area/zone display name by area id (empty when the
-    /// id is unknown), for `HandleWhoOpcode` search strings.
+    /// Area/zone display name by area id (empty when the id is unknown),
+    /// for who-search strings.
     #[must_use]
     pub fn name(&self, area_id: u32) -> &str {
         self.name_by_id.get(&area_id).map_or("", String::as_str)
     }
 
-    /// The template row for an area/zone id
-    /// (`sAreaStore.LookupEntry`), for zone-flag reads
-    /// such as `AREA_FLAG_CAPITAL` in `UpdateZone`.
+    /// The template row for an area/zone id, for zone-flag reads.
     #[must_use]
     pub fn entry(&self, area_id: u32) -> Option<&AreaEntry> {
         self.by_id.get(&area_id)

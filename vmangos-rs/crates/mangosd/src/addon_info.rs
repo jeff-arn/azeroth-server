@@ -1,13 +1,10 @@
-//! `SMSG_ADDON_INFO` construction
-//! (`AddonHandler::BuildAddonPacket`, `AddonHandler.cpp:48-136`)
-//! over the auth-session addon tail: u32 decompressed size +
-//! zlib stream of (name cstring, flags u8, modulusCRC u32,
-//! urlCRC u32). Blizzard addons are hidden (with key data when
-//! the modulus differs); custom addons stay visible.
+//! Addon-info packet construction over the auth-session addon tail: u32
+//! decompressed size + zlib stream of (name cstring, flags u8,
+//! modulusCRC u32, urlCRC u32). Blizzard addons are hidden (with key data
+//! when the modulus differs); custom addons stay visible.
 //!
-//! The C++ gate `!uncompress(...) != Z_OK` is a precedence
-//! quirk that runs the builder on SUCCESS and logs/returns
-//! false on failure; this port keeps the observable behaviour.
+//! The uncompress gate runs the builder on success and logs/returns false
+//! on failure.
 
 use std::io::Read;
 
@@ -20,15 +17,14 @@ use mangos_protocol::world::WorldPacket;
 const ADDON_STATUS_VISIBLE: u8 = 1;
 const ADDON_STATUS_HIDDEN: u8 = 2;
 const CORRECT_MODULUS_CRC: u32 = 0x4C1C_776D;
-/// `tempValue > 0xFFFFF` refuses the packet.
+/// Decompressed-size cap: values over 0xFFFFF refuse the packet.
 const MAX_ADDON_DECOMPRESSED: u32 = 0xF_FFFF;
 
 include!("addon_key_data.rs");
 
-/// Why the addon tail produced no reply. All map to C++
-/// `return false` (no packet sent); malformed decompressed
-/// entries surface as `MalformedEntry`, which the caller treats
-/// like the C++ `ByteBufferException` policy.
+/// Why the addon tail produced no reply. All map to no packet sent;
+/// malformed decompressed entries surface as `MalformedEntry`, which the
+/// caller treats like the buffer-exception policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AddonError {
     /// Fewer than 4 tail bytes, or declared size zero.
@@ -41,12 +37,12 @@ pub enum AddonError {
     MalformedEntry,
 }
 
-/// Build `SMSG_ADDON_INFO` from the auth-session tail.
+/// Builds the addon-info packet from the auth-session tail.
 ///
 /// # Errors
 ///
-/// Returns [`AddonError`] when the C++ would send nothing (or
-/// throw, for `MalformedEntry`).
+/// Returns [`AddonError`] when nothing is sent (or the entry is
+/// malformed, for `MalformedEntry`).
 pub fn build_addon_packet(tail: &[u8]) -> Result<WorldPacket, AddonError> {
     if tail.len() < 4 {
         return Err(AddonError::Empty);

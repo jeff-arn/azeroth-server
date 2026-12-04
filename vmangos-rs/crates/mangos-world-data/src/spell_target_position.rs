@@ -1,8 +1,5 @@
-//! `spell_target_position` loader
-//! (`SpellMgr::LoadSpellTargetPositions`): database
-//! teleport destinations for spells with
-//! `TARGET_LOCATION_DATABASE` (17) in any effect
-//! target slot.
+//! `spell_target_position` loader: database teleport destinations for
+//! spells with `TARGET_LOCATION_DATABASE` (17) in any effect target slot.
 
 use std::collections::HashMap;
 
@@ -12,14 +9,14 @@ use mysql::prelude::Queryable;
 
 use crate::spawns::WorldLocation;
 
-/// Destinations by spell id (`SpellTargetPositionMap`).
+/// Destinations by spell id.
 #[derive(Debug, Clone, Default)]
 pub struct SpellTargetPositions {
     positions: HashMap<u32, WorldLocation>,
 }
 
 impl SpellTargetPositions {
-    /// `SpellMgr::GetSpellTargetPosition`.
+    /// Destination for a spell id.
     #[must_use]
     pub fn get(&self, spell_id: u32) -> Option<WorldLocation> {
         self.positions.get(&spell_id).copied()
@@ -36,11 +33,9 @@ impl SpellTargetPositions {
     }
 }
 
-/// Loads build-visible `spell_target_position` rows,
-/// dropping rows the fork rejects: unknown map,
-/// all-zero coordinates, unknown spell, and spells
-/// without target 17 (`spell_has_db_target` covers
-/// the last two).
+/// Loads build-visible `spell_target_position` rows, dropping rejected
+/// rows: unknown map, all-zero coordinates, unknown spell, and spells
+/// without target 17 (`spell_has_db_target` covers the last two).
 ///
 /// # Errors
 ///

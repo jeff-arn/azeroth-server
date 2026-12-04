@@ -1,5 +1,4 @@
-// Director zone tables generated from
-// `BotDirector.cpp` (never hand-edited).
+// Director zone tables (never hand-edited).
 
 use super::ZoneType;
 

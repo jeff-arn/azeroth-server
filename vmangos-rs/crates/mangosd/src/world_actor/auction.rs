@@ -347,7 +347,7 @@ impl World {
         }
     }
 
-    /// `HandleAuctionHelloOpcode`.
+    /// Auction-hello handler.
     fn on_auction_hello(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(raw) = reader.read_u64_le() else {

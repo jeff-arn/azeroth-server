@@ -1,8 +1,6 @@
-//! Load-time offline rest accrual and quest timer
-//! conversion at materialize (Phase 6 Slice 1b):
-//! `ComputeRest`/`SetRestBonus`, `_LoadQuestStatus`
-//! timer semantics, and the `AdjustQuestReqItemCount`
-//! recount that marks deliver quests changed.
+//! Load-time offline rest accrual and quest timer conversion at
+//! materialize: rest computation, quest-status timer semantics,
+//! and the deliver-quest recount that marks changed quests.
 #![allow(clippy::float_cmp)]
 
 use std::collections::HashMap;
@@ -258,7 +256,7 @@ fn deliver_recount_and_timer_conversion() {
     };
     // Deliver quest: stored count 9 recounted against
     // inventory (3 of item 182, min with required 4),
-    // marked changed for the fork's unconditional rewrite.
+    // marked changed for the unconditional rewrite.
     assert_eq!(q(100).item_count[0], 3);
     assert!(player.quest_load_changed.contains(&100));
     // Non-deliver quest untouched, not marked.

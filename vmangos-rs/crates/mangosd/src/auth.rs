@@ -1,9 +1,7 @@
-//! `CMSG_AUTH_SESSION` decision logic
-//! (`WorldSocket::_HandleAuthSession`, `WorldSocket.cpp:223-440`)
-//! split into a pure, DB-free core plus the [`AuthBackend`] seam
-//! the `mangos-db` world-auth actor implements.
+//! Auth-session decision logic split into a pure, DB-free core plus the
+//! [`AuthBackend`] seam the `mangos-db` world-auth actor implements.
 //!
-//! Query transcription (field order is load-bearing):
+//! Account lookup (field order is load-bearing):
 //! ```sql
 //! SELECT a.id, aa.gmLevel, a.sessionkey, a.last_ip, a.v, a.s,
 //!        a.mutetime, a.locale, a.os, a.platform, a.flags, a.email,
@@ -15,8 +13,7 @@
 //! WHERE a.username = ? AND DATEDIFF(NOW(), a.last_login) < 1
 //! ORDER BY aa.RealmID DESC LIMIT 1
 //! ```
-//! `v`/`s` are selected by C++ but not read on this path; the Rust
-//! row keeps them out.
+//! `v`/`s` are not read on this path; the row keeps them out.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -34,33 +31,31 @@ use crate::{ServerConfig, is_acceptable_client_build, security};
 /// (the `AccountRow` precedent); re-exported for callers here.
 pub use mangos_db::world_auth::WorldAuthAccount;
 
-/// `ClientOSType` values assigned at `WorldSocket.cpp:387-396`.
+/// Client OS flavor recorded from the account row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClientOs {
     Win,
     Mac,
 }
 
-/// `ClientPlatformType` values assigned at `WorldSocket.cpp:398-407`.
+/// Client platform flavor recorded from the account row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClientPlatform {
     X86,
     Ppc,
 }
 
-/// Everything the C++ copies onto the new `WorldSession` before
-/// `sWorld.AddSession` (`WorldSocket.cpp:417-433`). The two
-/// character-DB reads the C++ performs synchronously here —
-/// `LoadGlobalAccountData` and `LoadTutorialsData` — land with the
-/// character-load slice; they do not gate session creation.
+/// Everything the new session carries after auth. The two
+/// character-DB reads performed synchronously here —
+/// global account data and tutorials — land with the
+/// character load; they do not gate session creation.
 #[derive(Clone, Debug)]
 pub struct AcceptedAuth {
     pub account_id: u32,
     pub username: String,
     pub security: u8,
     pub mutetime: u64,
-    /// Locale clamped like `WorldSocket.cpp:320-322` (`>= MAX_LOCALE`
-    /// → `LOCALE_enUS` = 0).
+    /// Locale clamp (`>= MAX_LOCALE` → `LOCALE_enUS` = 0).
     pub locale: u8,
     pub client_build: u32,
     pub account_flags: u32,
@@ -71,29 +66,27 @@ pub struct AcceptedAuth {
     pub session_key: BigUint,
 }
 
-/// Outcome of [`authenticate`], in the C++ `HandlerResult` shape:
-/// every variant except `Accept` ends the connection.
+/// Outcome of [`authenticate`]: every variant except `Accept`
+/// ends the connection.
 #[derive(Debug)]
 pub enum AuthOutcome {
-    /// Send `SMSG_AUTH_RESPONSE` with this code, then close.
+    /// Sends the auth-response packet with this code, then closes.
     Reject(u8),
-    /// Close without a packet (`HandlerResult::Fail` with no send:
-    /// empty session key at `WorldSocket.cpp:316-317`).
+    /// Close without a packet (empty session key).
     FailSilently,
-    /// Digest verified, so the C++ has already issued the
-    /// `last_ip` write (`WorldSocket.cpp:384-385`), but the stored
-    /// OS/platform strings are unrecognized (`:387-407`): close
-    /// without a packet. The caller performs the write to keep
-    /// this function pure.
+    /// Digest verified, so the `last_ip` write is already due,
+    /// but the stored OS/platform strings are unrecognized:
+    /// close without a packet. The caller performs the write
+    /// to keep this function pure.
     BadOsOrPlatform,
     /// Authenticated. The caller performs the `last_ip` write
-    /// before creating the session, matching C++ order.
+    /// before creating the session.
     Accept(Box<AcceptedAuth>),
 }
 
 impl AuthOutcome {
-    /// Whether the C++ reaches the `last_ip` UPDATE for this
-    /// outcome (digest verified before the write).
+    /// Whether this outcome issues the `last_ip` UPDATE
+    /// (digest verified before the write).
     #[must_use]
     pub fn updates_last_ip(&self) -> bool {
         matches!(self, AuthOutcome::Accept(_) | AuthOutcome::BadOsOrPlatform)
@@ -105,20 +98,18 @@ pub struct AuthContext<'a> {
     pub config: &'a ServerConfig,
     /// This socket's challenge seed (`m_authSeed`).
     pub server_seed: u32,
-    /// Remote address string as C++ formats it
-    /// (`GetRemoteIpString`).
+    /// Remote address string for the IP-match check.
     pub remote_ip: &'a str,
     /// Whether `remote_ip` is one of this host's own addresses,
-    /// which bypasses the `last_ip` match
-    /// (`WorldSocket.cpp:300`, `GetServerAddresses`).
+    /// which bypasses the `last_ip` match.
     pub remote_is_server_address: bool,
-    /// `sAccountMgr.IsIPBanned(remote_ip)`, evaluated by the
-    /// caller so the IP check at `WorldSocket.cpp:330` stays in
-    /// the C++ order (after the account row exists).
+    /// Whether the remote IP is banned, evaluated by the
+    /// caller so the IP check stays ordered after the
+    /// account row exists.
     pub ip_banned: bool,
 }
 
-/// The `_HandleAuthSession` decision chain after the packet is
+/// The auth-session decision chain after the packet is
 /// parsed and the account query has run. Check order preserved:
 /// version → account exists → `last_ip` → key non-empty → ban →
 /// security limit → digest → OS → platform.
@@ -163,8 +154,8 @@ pub fn authenticate(
         return AuthOutcome::Reject(auth_response::FAILED);
     }
 
-    // Digest verified: C++ writes last_ip here, then validates
-    // the stored OS/platform strings.
+    // Digest verified: last_ip is written here, then the stored
+    // OS/platform strings are validated.
     let client_os = match account.os.as_str() {
         "Win" => ClientOs::Win,
         "OSX" => ClientOs::Mac,
@@ -196,13 +187,13 @@ pub fn authenticate(
     }))
 }
 
-/// `MAX_LOCALE` (`Common.h`, locale enum count at 1.12.1).
+/// `MAX_LOCALE`: supported locale count at 1.12.1.
 const MAX_LOCALE: u8 = 9;
 
 /// The login-DB seam for world auth. Implemented by the
 /// `mangos-db` world-auth actor; tests use an in-memory fake.
 pub trait AuthBackend: Send + Sync {
-    /// Run the account query transcribed at the top of this
+    /// Run the account query at the top of this
     /// module for `account` on the given realm.
     fn lookup_world_account<'a>(
         &'a self,
@@ -210,8 +201,7 @@ pub trait AuthBackend: Send + Sync {
         account: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Option<WorldAuthAccount>, DbError>> + Send + 'a>>;
 
-    /// `UPDATE account SET last_ip = ? WHERE username = ?`
-    /// (`WorldSocket.cpp:384`).
+    /// `UPDATE account SET last_ip = ? WHERE username = ?`.
     fn update_last_ip<'a>(
         &'a self,
         account: &'a str,

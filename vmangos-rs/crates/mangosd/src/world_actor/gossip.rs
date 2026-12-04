@@ -1,20 +1,15 @@
-//! Gossip packet handlers (`GossipHandler.cpp`; S-57B).
-//! Behavior-neutral S-57B move from `world_actor.rs`: `impl World`
-//! blocks, same owner; dispatch order unchanged. Quest handlers
-//! stay for the later quest seam; `send_quest_list` stays with
-//! them (gossip arms call across to it).
+//! Gossip packet handlers: `impl World` blocks, same owner; dispatch
+//! order unchanged. Quest handlers stay for the later quest seam;
+//! gossip arms call across to them.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// `HandleGossipHelloOpcode`: a creature script
-    /// may take over with its own menu
-    /// (`pGossipHello`); otherwise the default menu
-    /// is prepared (`PrepareGossipMenu` +
-    /// `SendPreparedGossip`). The fork interact gate
-    /// runs inside the default arm (the script arm
-    /// keeps its pre-existing ungated subset).
+    /// Gossip-hello handler: a creature script may take over with its own
+    /// menu; otherwise the default menu is prepared and sent. The interact
+    /// gate runs inside the default arm (the script arm keeps its
+    /// pre-existing ungated subset).
     pub(super) fn on_gossip_hello(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let Ok(npc_guid) = packet.reader().read_u64_le().map(ObjectGuid::from_wire_raw) else {
             return;
@@ -42,10 +37,9 @@ impl World {
         self.send_default_gossip_menu(id, actor_low, npc_guid, &menu);
     }
 
-    /// `SendPreparedGossip` + `PlayerMenu::SendGossipMenu`
-    /// for a default-prepared menu: assemble
-    /// `PrepareQuestMenu` actor-side, apply the fork
-    /// send branches, store items for select.
+    /// Default-prepared menu gossip: assemble the quest menu
+    /// actor-side, apply the send branches, store items for
+    /// select.
     fn send_default_gossip_menu(
         &mut self,
         id: SessionId,
@@ -74,8 +68,7 @@ impl World {
             return;
         }
         // No gossip flag + quests + not a vendor: the
-        // client expects the quest list instead
-        // (`SendPreparedGossip` redirect).
+        // client expects the quest list instead (gossip redirect).
         if menu.npc_flags & 0x1 == 0 && !quests.is_empty() && menu.npc_flags & 0x4 == 0 {
             self.send_quest_list(id, actor_low, npc_guid);
             return;
@@ -121,10 +114,8 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandleGossipSelectOptionOpcode`: options index
-    /// into the menu stored by `on_gossip_hello`
-    /// (script `pGossipSelect` or the default
-    /// `Player::OnGossipSelect` arm).
+    /// Gossip-select handler: options index into the menu stored by
+    /// `on_gossip_hello` (script select or the default select arm).
     pub(super) fn on_gossip_select_option(
         &mut self,
         id: SessionId,
@@ -265,9 +256,8 @@ impl World {
         }
     }
 
-    /// `PlayerMenu::SendGossipMenu` wire shape
-    /// (`GossipDef.cpp:130`, no quest items in the
-    /// script subset) + menu state store.
+    /// Gossip-menu wire shape (no quest items in the script
+    /// subset) + menu state store.
     fn send_gossip_menu(
         &mut self,
         id: SessionId,

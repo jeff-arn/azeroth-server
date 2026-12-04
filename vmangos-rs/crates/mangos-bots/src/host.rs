@@ -1,12 +1,8 @@
 //! The Bot Host API (architecture doc §9): the
 //! query/command surface behaviours run against.
 //! `mangosd` implements it over the map + world
-//! actor; tests implement it with fakes. The C++
-//! behaviours reach this surface through
-//! `CombatBotBaseAI` (`CanTryToCastSpell`,
-//! `DoCastSpell`, `MotionMaster` calls on `me`,
-//! group queries), which is exactly this split:
-//! read-only views for scoring, verbs for executing.
+//! actor; tests implement it with fakes. Read-only
+//! views for scoring, verbs for executing.
 
 use mangos_guid::ObjectGuid;
 
@@ -50,10 +46,8 @@ pub struct UnitView {
     pub power_pct: f32,
 }
 
-/// Motion generator classes the behaviours branch
-/// on (`GetCurrentMovementGeneratorType` reduced;
-/// the fork's DISTANCING maps to `Point` here —
-/// our kite/flee uses point moves).
+/// Motion kinds the behaviours branch on. `DISTANCING` maps to `Point`
+/// here (kite/flee uses point moves).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MotionKind {
     Idle,
@@ -62,7 +56,7 @@ pub enum MotionKind {
     Other,
 }
 
-/// Chat channels a bot can speak on (Slice E chat).
+/// Chat channels a bot can speak on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BotChatKind {
     Say,
@@ -97,8 +91,7 @@ pub trait BotHost {
     /// `MoveChase(target, dist, angle)`.
     fn move_chase(&mut self, target: ObjectGuid, distance: f32, angle: f32);
 
-    /// `MoveFollow(target, dist, angle)` — chase
-    /// generator with follow semantics on the fork.
+    /// Follows a target at distance/angle (chase generator).
     fn move_follow(&mut self, target: ObjectGuid, distance: f32, angle: f32);
 
     /// `MovePoint` to an absolute position.

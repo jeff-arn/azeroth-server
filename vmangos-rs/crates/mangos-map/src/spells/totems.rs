@@ -1,25 +1,25 @@
-//! Totem summon/lifecycle (`Totem.cpp`, `TotemAI.cpp` subset).
+//! Totem summon/lifecycle.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-/// `UNIT_FLAG_PLAYER_CONTROLLED` (`UnitDefines.h:544`).
+/// Player-controlled flag.
 const UNIT_FLAG_PLAYER_CONTROLLED: u32 = 0x0000_0008;
 
 impl Map {
-    /// `Spell::EffectSummonTotem` (`SpellEffects.cpp:4817`):
-    /// unsummon the slot's old totem, create the new one at
-    /// the slot angle 2 yd out, stamp owner/level/faction/
-    /// created-by fields, set health from the effect value
-    /// when nonzero, register the slot, and (passive
-    /// totems) cast the totem spell on itself. Spawn/despawn
-    /// anims and creature-owner AI hooks are unmodeled.
+    /// Summon-totem effect: unsummon the slot's old
+    /// totem, create the new one at the slot angle 2 yd
+    /// out, stamp owner/level/faction/created-by fields,
+    /// set health from the effect value when nonzero,
+    /// register the slot, and (passive totems) cast the
+    /// totem spell on itself. Spawn/despawn anims and
+    /// creature-owner AI hooks are unmodeled.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
         clippy::too_many_lines
-    )] // one EffectSummonTotem port
+    )] // one summon-totem effect
     pub(crate) fn summon_totem_effect(
         &mut self,
         caster: ObjectGuid,
@@ -124,8 +124,8 @@ impl Map {
         );
         self.spell_script_on_summon(caster, totem, spell);
         // Passive totems cast their spell on themselves at
-        // summon (`Totem::Summon`); area auras then pulse
-        // from the totem through the usual machinery.
+        // summon; area auras then pulse from the totem
+        // through the usual machinery.
         if totem_spell_id != 0 && !active {
             self.cast_spell(
                 totem,
@@ -144,7 +144,7 @@ impl Map {
         }
     }
 
-    /// `Totem::UnSummon` subset: drop the totem spell's
+    /// Totem unsummon subset: drop the totem spell's
     /// auras from the totem, its owner, and same-group
     /// players on the map; clear the owner slot; despawn
     /// without respawn. Despawn anim and creature-owner
@@ -183,7 +183,7 @@ impl Map {
         }
     }
 
-    /// `Totem::Update`: unsummon when the owner is gone
+    /// Totem update: unsummon when the owner is gone
     /// (player owners only — creature-owned totems
     /// persist past owner death), the totem is dead,
     /// or the duration runs out. The final creature
@@ -224,9 +224,9 @@ impl Map {
         }
     }
 
-    /// `TotemAI::UpdateAI` active arm: keep the current
-    /// victim while it stays valid (alive, attackable,
-    /// in spell range), else take the owner's helper
+    /// Totem AI active arm: keep the current victim
+    /// while it stays valid (alive, attackable, in
+    /// spell range), else take the owner's helper
     /// attacker, else the nearest attackable unit in
     /// range; cast the totem spell at it. Visibility
     /// nuance unmodeled.
@@ -242,9 +242,9 @@ impl Map {
             return;
         };
         let max_range = spell.range_max(&self.stores.spells.tables);
-        // Hostility is evaluated as the owner: the fork
-        // totem carries the owner's faction, and the
-        // subset hostility model keys on player-vs-creature.
+        // Hostility is evaluated as the owner: the totem
+        // carries the owner's faction, and the subset
+        // hostility model keys on player-vs-creature.
         let valid = |map: &Self, v: ObjectGuid| {
             !v.is_empty()
                 && map.unit_is_alive(v)
@@ -257,8 +257,8 @@ impl Map {
                     })
         };
         if !valid(self, victim) {
-            // Owner's attackers first (`GetAttackerForHelper`
-            // approximation: a live unit meleeing the owner).
+            // Owner's attackers first (approximation: a
+            // live unit meleeing the owner).
             victim = self
                 .creatures
                 .keys()

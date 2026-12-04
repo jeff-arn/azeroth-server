@@ -1,5 +1,5 @@
 //! Packet layout tests: expected bytes are hand-assembled from
-//! `AuthPackets.h` packed structs and the `AuthSocket.cpp` builders.
+//! the packed logon packet layouts.
 
 use mangos_protocol::auth::{
     build_logon_challenge_success, build_logon_proof_success, parse_logon_challenge_body,
@@ -44,7 +44,7 @@ fn challenge_success_packet_byte_order() {
     let salt = [0x11u8; 32];
     let pkt = build_logon_challenge_success(&b32, &[7], &n32, &salt, 5875, None);
     assert_eq!(pkt[0], 0x00); // CMD_AUTH_LOGON_CHALLENGE
-    assert_eq!(pkt[1], 0x00); // fixed 0x00 prefix (AuthSocket.cpp:281)
+    assert_eq!(pkt[1], 0x00); // fixed 0x00 prefix
     assert_eq!(pkt[2], 0x00); // WOW_SUCCESS
     assert_eq!(&pkt[3..35], &b32);
     assert_eq!(pkt[35], 1); // g_len

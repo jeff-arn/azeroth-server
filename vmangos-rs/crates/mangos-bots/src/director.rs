@@ -259,8 +259,7 @@ impl DirectorCore {
         }
     }
 
-    /// Deadline gate for `Update` (first update runs
-    /// immediately, like the fork's zeroed tracker).
+    /// Deadline gate for `Update` (first update runs immediately).
     pub fn due(&mut self, now_ms: u64) -> bool {
         if !self.enabled {
             return false;
@@ -297,9 +296,8 @@ impl DirectorCore {
             }
         }
 
-        // Fork shuffles pools with a fresh mt19937;
-        // Fisher-Yates over the host pick preserves
-        // the observable distribution.
+        // Pools are shuffled Fisher-Yates over the host pick
+        // (observable distribution preserved).
         let shuffle = |pool: &mut Vec<u32>, pick: &mut Pick<'_>| {
             for i in (1..pool.len()).rev() {
                 let j = usize::try_from(urand(pick, 0, u32::try_from(i).unwrap_or(0)))

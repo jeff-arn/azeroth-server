@@ -1,11 +1,10 @@
-//! Local stdin console regression (JEF-55 slice 3).
+//! Local stdin console regression.
 //!
-//! Fork-exact pins for the config gate (`Master.cpp:213-220`),
-//! the stdin line/prompt framing (`CliRunnable.cpp:85-169`), the
+//! Pins for the config gate, the stdin line/prompt framing, the
 //! no-auth account-0/`SEC_CONSOLE` dispatch, and the
-//! `CliHandler::isAvailable` availability shared with RA/SOAP.
+//! console availability shared with RA/SOAP.
 //! Rendering reuses the shared executor seam, so pins assert the
-//! console transport audit line (`Chat.cpp:1369-1373`).
+//! console transport audit line.
 //! Fixture input is literal protocol text only; no credentials.
 
 use mangos_config::Config;
@@ -28,8 +27,7 @@ fn resolve(entry: i32) -> String {
 
 #[test]
 fn console_gate_defaults_off_fork_exact() {
-    // The fork code defaults `Console.Enable` to true
-    // (`Master.cpp:213,215`) and the dist sets 1; the Rust gate
+    // The dist sets `Console.Enable` to 1, but the Rust gate
     // defaults off so the droplet (`Console.Enable = 0`) starts
     // nothing new.
     assert!(!ConsoleConfig::default_closed().enable);
@@ -47,31 +45,28 @@ fn console_gate_reads_enable() {
 
 #[test]
 fn console_prompts_and_line_cap_are_fork_exact() {
-    // `commandFinished` / first prompt (`CliRunnable.cpp:62-97`).
+    // First prompt and command completion.
     assert_eq!(CONSOLE_PROMPT, "mangos>");
     assert_eq!(CONSOLE_FIRST_PROMPT, "\nmangos>");
-    // `char commandbuf[256]` (`CliRunnable.cpp:89`).
+    // 256-byte line buffer.
     assert_eq!(CONSOLE_LINE_CAP, 256);
     assert_eq!(CONSOLE_LINE_MAX, 255);
-    // `BeepAtStart` bell (`CliRunnable.cpp:92-93`).
+    // Startup bell byte.
     assert_eq!(CONSOLE_BEEP, "\u{7}");
 }
 
 #[test]
 fn console_sanitize_matches_cli_runnable() {
-    // The command ends at the first `\r` or `\n`
-    // (`CliRunnable.cpp:138-143`).
+    // The command ends at the first `\r` or `\n`.
     assert_eq!(sanitize_console_line(b"help\r\n"), Some("help".to_owned()));
     assert_eq!(
         sanitize_console_line(b"help\ntrailing"),
         Some("help".to_owned())
     );
-    // An empty command re-prompts without dispatch
-    // (`CliRunnable.cpp:146-150`).
+    // An empty command re-prompts without dispatch.
     assert_eq!(sanitize_console_line(b""), None);
     assert_eq!(sanitize_console_line(b"\r\n"), None);
-    // A console-to-UTF-8 conversion failure re-prompts too
-    // (`CliRunnable.cpp:153-157`).
+    // A console-to-UTF-8 conversion failure re-prompts too.
     assert_eq!(sanitize_console_line(&[0xFF, 0xFE]), None);
     // Over-long lines truncate to the first 255 content bytes
     // (the `fgets` buffer minus its terminator).
@@ -83,8 +78,8 @@ fn console_sanitize_matches_cli_runnable() {
 
 #[test]
 fn console_silent_double_prefix() {
-    // `..`/`!!` lines are silently accepted (`ParseCommands`,
-    // `Chat.cpp`): no output, no audit, success.
+    // `..`/`!!` lines are silently accepted: no output, no
+    // audit, success.
     for line in ["..help", "!!help", "..", "!!"] {
         let outcome = render_console_command(&CommandTable::new(), &resolve, line);
         assert!(outcome.text.is_empty(), "line {line}");
@@ -107,9 +102,9 @@ fn all_commands(table: &CommandTable) -> Vec<&Command> {
 
 #[test]
 fn console_availability_is_cli_handler_exact() {
-    // The console always runs at `SEC_CONSOLE`
-    // (`CliRunnable.cpp:159`), so availability is the shared RA
-    // check pinned at console level for every command in the table.
+    // The console always runs at `SEC_CONSOLE`, so availability
+    // is the shared RA check pinned at console level for every
+    // command in the table.
     let table = CommandTable::new();
     let mut saw_console = false;
     let mut saw_non_console = false;
@@ -140,8 +135,8 @@ fn console_render_unknown_unavailable_and_dot_prefix() {
     assert!(unknown.gm_log.is_none());
 
     // A non-console command is unavailable even at `SEC_CONSOLE`
-    // (`CliHandler::isAvailable`, `Chat.cpp:3374-3381`), not
-    // unknown — and denial writes no audit line.
+    // (console availability, not unknown — and denial writes no
+    // audit line).
     let non_console = all_commands(&table)
         .into_iter()
         .find(|cmd| !cmd.allow_console)
@@ -162,8 +157,7 @@ fn console_render_unknown_unavailable_and_dot_prefix() {
 fn console_dispatch_needs_no_auth_at_account_zero() {
     // No login: a console GM command renders through the shared
     // seam at account 0 / `SEC_CONSOLE`, and the audit line names
-    // the `Console` transport (`Chat.cpp:1369-1373`), never
-    // `RA-connection`.
+    // the `Console` transport, never `RA-connection`.
     let table = CommandTable::new();
     let leaf = all_commands(&table)
         .into_iter()

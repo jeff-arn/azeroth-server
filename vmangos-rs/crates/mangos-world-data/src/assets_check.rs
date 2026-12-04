@@ -1,7 +1,6 @@
-//! The boot asset gate: `MapManager::ExistMapAndVMap` over the
-//! six race start areas (`World.cpp:1295-1302`). Missing or
-//! wrong-version map/vmap files abort boot in C++ (`exit(1)`);
-//! same here, with the failure identifying the file.
+//! The boot asset gate: map-and-vmap existence over the six race start
+//! areas. Missing or wrong-version map/vmap files abort boot, with the
+//! failure identifying the file.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -10,20 +9,17 @@ use mangos_assets::gridmap::{SIZE_OF_GRIDS, gridmap_filename};
 
 use crate::DataDir;
 
-/// `CENTER_GRID_ID` (`GridDefines.h:41`).
+/// Center grid id.
 const CENTER_GRID_ID: f64 = 32.0;
-/// `CENTER_GRID_OFFSET` = `SIZE_OF_GRIDS / 2` as f32
-/// (`GridDefines.h:43`).
+/// Center grid offset: half the grid size.
 const CENTER_GRID_OFFSET: f32 = SIZE_OF_GRIDS / 2.0;
 
-/// `MAP_MAGIC` + `MAP_VERSION_MAGIC` (`GridMap.cpp:34-35`): the
-/// first eight bytes of every `.map` file.
+/// First eight bytes of every `.map` file.
 const MAP_HEADER_MAGIC: &[u8; 8] = b"MAPSz1.4";
-/// `VMAP_MAGIC` (`VMapDefinitions.h:26`).
+/// First eight bytes of every vmap file.
 const VMAP_MAGIC: &[u8; 8] = b"VMAP_7.0";
 
-/// The six start-area spots, verbatim (`World.cpp:1296`):
-/// (map, x, y).
+/// The six start-area spots: (map, x, y).
 pub const START_AREA_SPOTS: [(u32, f32, f32); 6] = [
     (0, -6240.32, 331.033),
     (0, -8949.95, -132.493),
@@ -33,8 +29,7 @@ pub const START_AREA_SPOTS: [(u32, f32, f32); 6] = [
     (1, -2917.58, -257.98),
 ];
 
-/// Why one start-area check failed. Paths are absolute enough
-/// for the operator log line the C++ produces.
+/// Why one start-area check failed. Paths identify the file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AssetFailure {
     MapMissing(PathBuf),
@@ -74,17 +69,13 @@ impl std::fmt::Display for AssetFailure {
 
 impl std::error::Error for AssetFailure {}
 
-/// The file-coordinate pair `ExistMapAndVMap` derives from a
-/// world position, following the C++ swap chain exactly
-/// (`MapManager.cpp:416-424`, `GridDefines.h:154-165`):
-/// `Compute` returns (`y_val`, `x_val`), then gx = 63 - `y_val`,
-/// gy = 63 - `x_val`. Returned as (gx, gy) in those C++ terms;
-/// note the `.map` filename prints (gy, gx) while the `.vmtile`
-/// filename prints (gx, gy).
+/// The file-coordinate pair derived from a world position: `Compute`
+/// returns (`y_val`, `x_val`), then gx = 63 - `y_val`, gy = 63 - `x_val`.
+/// Returned as (gx, gy); note the `.map` filename prints (gy, gx) while
+/// the `.vmtile` filename prints (gx, gy).
 #[must_use]
 pub fn file_grid(x: f32, y: f32) -> (i32, i32) {
-    // int() truncation toward zero, on f64 math over f32 inputs,
-    // exactly like the C++ Compute template.
+    // int() truncation toward zero, on f64 math over f32 inputs.
     let size = f64::from(SIZE_OF_GRIDS);
     let offset = f64::from(CENTER_GRID_OFFSET);
     let x_val = ((f64::from(x) - offset) / size + CENTER_GRID_ID + 0.5) as i32;
@@ -92,11 +83,10 @@ pub fn file_grid(x: f32, y: f32) -> (i32, i32) {
     (63 - y_val, 63 - x_val)
 }
 
-/// `GridMap::ExistMap` (`GridMap.cpp:629-656`): file exists and
-/// starts with the map/version magics.
+/// File exists and starts with the map/version magics.
 fn exist_map(dir: &DataDir, map_id: u32, gx: i32, gy: i32) -> Result<(), AssetFailure> {
-    // C++ formats (mapid, gy, gx); gridmap_filename prints its
-    // two coords in order, so gy goes first.
+    // The `.map` filename prints (mapid, gy, gx);
+    // gridmap_filename prints its two coords in order, so gy goes first.
     let name = gridmap_filename(map_id, as_u32(gy), as_u32(gx));
     let path = dir.maps_dir().join(name);
     let mut file =
@@ -108,9 +98,7 @@ fn exist_map(dir: &DataDir, map_id: u32, gx: i32, gy: i32) -> Result<(), AssetFa
     Ok(())
 }
 
-/// `GridMap::ExistVMap` → `StaticMapTree::CanLoadMap`
-/// (`GridMap.cpp:659-678`, `MapTree.cpp:289-323`): the
-/// `<map>.vmtree` magic + tiled flag, then the tile magic when
+/// Checks the `<map>.vmtree` magic + tiled flag, then the tile magic when
 /// tiled.
 fn exist_vmap(dir: &DataDir, map_id: u32, gx: i32, gy: i32) -> Result<(), AssetFailure> {
     let tree_path = dir.vmaps_dir().join(format!("{map_id:03}.vmtree"));
@@ -134,20 +122,18 @@ fn exist_vmap(dir: &DataDir, map_id: u32, gx: i32, gy: i32) -> Result<(), AssetF
     Ok(())
 }
 
-/// `MapManager::ExistMapAndVMap` for one position.
+/// Map-and-vmap existence for one position.
 ///
 /// # Errors
 ///
-/// Returns the first failing file check, in C++ order
-/// (map before vmap).
+/// Returns the first failing file check, in check order (map before vmap).
 pub fn exist_map_and_vmap(dir: &DataDir, map_id: u32, x: f32, y: f32) -> Result<(), AssetFailure> {
     let (gx, gy) = file_grid(x, y);
     exist_map(dir, map_id, gx, gy)?;
     exist_vmap(dir, map_id, gx, gy)
 }
 
-/// All six start-area spots, short-circuiting on the first
-/// failure like the C++ `||` chain.
+/// All six start-area spots, short-circuiting on the first failure.
 ///
 /// # Errors
 ///
@@ -159,11 +145,10 @@ pub fn check_start_area_assets(dir: &DataDir) -> Result<(), AssetFailure> {
     Ok(())
 }
 
-/// C++ formats grid coords as unsigned; negatives would only
-/// come from out-of-world positions, which the fixed spot list
-/// never contains. Wrap like the C++ `%02u` of a negative int
-/// would not — instead clamp through the same cast so a bad
-/// input produces a deterministic (missing) filename.
+/// Grid coords format as unsigned; negatives would only come from
+/// out-of-world positions, which the fixed spot list never contains.
+/// Cast through `as` so a bad input produces a deterministic (missing)
+/// filename.
 const fn as_u32(v: i32) -> u32 {
     v as u32
 }

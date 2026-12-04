@@ -1,20 +1,16 @@
-//! Player mail (`MailHandler.cpp`, `MasterPlayer`
-//! mail tracking): the pure pieces the world actor
-//! drives over the per-player `DeferredLoad` mail
-//! rows — constants, result/list packets, the
-//! unread/next-delivery tracker, and the account
-//! mail-spam ledger. Persistence leaves as
+//! Player mail: the pure pieces the world actor drives over
+//! the per-player `DeferredLoad` mail rows — constants,
+//! result/list packets, the unread/next-delivery tracker,
+//! and the account mail-spam ledger. Persistence leaves as
 //! [`MailWrite`] intents plus synchronous store calls
 //! where a verdict must precede the reply.
 //!
-//! Item attachments move as DB rows until the
-//! runtime Item system lands (Phase 6), following
-//! the petition charter pattern; the store check is
-//! a first-free-backpack-slot verdict, so stack
-//! merging and bag placement join with that phase.
-//! Mail-template item generation (quest reward
-//! mails) is not ported: template mails without
-//! generated items show empty.
+//! Item attachments move as DB rows until the runtime item
+//! system lands, following the petition charter pattern; the
+//! store check is a first-free-backpack-slot verdict, so stack
+//! merging and bag placement join with that phase. Mail-template
+//! item generation (quest reward mails) is not handled:
+//! template mails without generated items show empty.
 
 use std::collections::HashMap;
 
@@ -37,7 +33,7 @@ pub const BODY_MAX_BYTES: usize = 500;
 pub const COD_MAX: u32 = 100_000_000;
 const DAY_SECS: i64 = 86_400;
 
-/// `MailMessageType` (`Mail.h:54`).
+/// Mail message-type codes.
 pub mod message_type {
     pub const NORMAL: u8 = 0;
     pub const AUCTION: u8 = 2;
@@ -46,7 +42,7 @@ pub mod message_type {
     pub const ITEM: u8 = 5;
 }
 
-/// `MailCheckMask` (`Mail.h:65`).
+/// Mail check-mask codes.
 pub mod check_mask {
     pub const NONE: u32 = 0x00;
     pub const READ: u32 = 0x01;
@@ -56,12 +52,12 @@ pub mod check_mask {
     pub const HAS_BODY: u32 = 0x10;
 }
 
-/// `MailStationery` (`Mail.h:78`).
+/// Mail stationery codes.
 pub mod stationery {
     pub const DEFAULT: u8 = 41;
 }
 
-/// `MailResponseType` (`SharedDefines.h:1706`).
+/// Mail response-type codes.
 pub mod response_type {
     pub const SEND: u32 = 0;
     pub const MONEY_TAKEN: u32 = 1;
@@ -71,7 +67,7 @@ pub mod response_type {
     pub const MADE_PERMANENT: u32 = 5;
 }
 
-/// `MailResponseResult` (`SharedDefines.h:1716`).
+/// Mail response-result codes.
 pub mod response_result {
     pub const OK: u32 = 0;
     pub const EQUIP_ERROR: u32 = 1;
@@ -85,10 +81,9 @@ pub mod response_result {
 }
 
 /// Persistence intents emitted by the handlers
-/// (each mirrors one `SaveMails`/handler statement
-/// set; the fork batches them to logout, this port
-/// writes per change like the social/group/guild
-/// slices).
+/// (each covers one save-mails/handler statement set;
+/// they write per change, like the social/group/guild
+/// services).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MailWrite {
     /// The `SaveMails` changed-mail UPDATE.
@@ -174,8 +169,8 @@ impl MailTracker {
         tracker
     }
 
-    /// `AddNewMailDeliverTime`; `true` = the mail is
-    /// ready now and `SMSG_RECEIVED_MAIL` goes out.
+    /// New-mail deliver-time note; `true` = the mail is ready now and the
+    /// received-mail packet goes out.
     pub fn note_new_mail(&mut self, deliver_time: i64, now: i64) -> bool {
         if deliver_time <= now {
             self.unread += 1;
@@ -188,8 +183,7 @@ impl MailTracker {
         }
     }
 
-    /// The `MasterPlayer::Update` due check; `true`
-    /// fires `SMSG_RECEIVED_MAIL` once.
+    /// Delivery due check; `true` fires the received-mail packet once.
     pub fn poll_delivery(&mut self, now: i64) -> bool {
         if self.next_deliver != 0 && self.next_deliver <= now {
             self.unread += 1;
@@ -220,7 +214,7 @@ pub struct MailSpamLedger {
 }
 
 impl MailSpamLedger {
-    /// `CanMail`: repeat targets always pass; new
+    /// Send permission: repeat targets always pass; new
     /// targets pass while the count of unexpired
     /// first-mail targets is under the cap.
     #[must_use]
@@ -246,7 +240,7 @@ impl MailSpamLedger {
         score < max_mails
     }
 
-    /// `JustMailed`: remember the first-mail time.
+    /// Record a first-mail time.
     pub fn just_mailed(&mut self, sender_account: u32, target_account: u32, now: i64) {
         self.sent
             .entry(sender_account)
@@ -289,7 +283,7 @@ pub fn spell_charges(charges: &str) -> u32 {
         .map_or(0, |value| value as u32)
 }
 
-/// `SMSG_SEND_MAIL_RESULT`.
+/// Send-mail-result packet.
 #[must_use]
 pub fn mail_result_packet(
     mail_id: u32,
@@ -314,7 +308,7 @@ pub fn mail_result_packet(
     packet
 }
 
-/// `SMSG_RECEIVED_MAIL` (`SendNewMail`).
+/// Received-mail packet.
 #[must_use]
 pub fn received_mail_packet() -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -324,7 +318,7 @@ pub fn received_mail_packet() -> WorldPacket {
     packet
 }
 
-/// `MSG_QUERY_NEXT_MAIL_TIME` answer.
+/// Next-mail-time query answer.
 #[must_use]
 pub fn next_mail_time_packet(has_unread: bool) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -334,11 +328,10 @@ pub fn next_mail_time_packet(has_unread: bool) -> WorldPacket {
     packet
 }
 
-/// `SMSG_MAIL_LIST_RESULT` over already-filtered
-/// (visible, newest-first) mails with their item
-/// blocks (`None` = the all-zero item block).
+/// Mail-list-result packet over already-filtered (visible, newest-first)
+/// mails with their item blocks (`None` = the all-zero item block).
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // mirrors the C++ float math
+#[allow(clippy::cast_precision_loss)] // float math
 pub fn mail_list_packet(mails: &[(&MailRow, Option<MailListItem>)], now: i64) -> WorldPacket {
     let mut writer = PacketWriter::new();
     writer.write_u8(0);

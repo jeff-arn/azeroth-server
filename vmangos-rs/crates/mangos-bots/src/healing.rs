@@ -1,22 +1,20 @@
-//! The shared healing system (`CombatBotBaseAI`
-//! heal helpers): target selection, most-efficient
-//! spell selection over the resolved heal sets,
-//! and buff upkeep helpers. Pure logic over the
-//! host views; `LoS` is approximated by the 30y
-//! distance gate (the host has no `LoS` query yet).
+//! The shared healing system: target selection, most-efficient spell
+//! selection over the resolved heal sets, and buff upkeep helpers. Pure
+//! logic over the host views; `LoS` is approximated by the 30y distance
+//! gate (the host has no `LoS` query yet).
 
 use mangos_guid::ObjectGuid;
 
 use crate::class_spells::{ClassSpells, HealSpell};
 use crate::host::{BotHost, CastOutcome, UnitView};
 
-/// `IsHealerClass`.
+/// Whether the class can heal (paladin/priest/shaman/druid).
 #[must_use]
 pub fn is_healer_class(class_id: u8) -> bool {
     matches!(class_id, 2 | 5 | 7 | 11)
 }
 
-/// `IsTankClass`.
+/// Whether the class can tank (warrior/paladin/druid).
 #[must_use]
 pub fn is_tank_class(class_id: u8) -> bool {
     matches!(class_id, 1 | 2 | 11)
@@ -26,16 +24,15 @@ fn dist(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt()
 }
 
-/// `IsValidHealTarget` (helpful + 30y; `LoS` folded
-/// into the distance gate for now).
+/// Whether a unit can be healed now: hurt, alive, and within 30y (`LoS`
+/// folded into the distance gate for now).
 fn is_valid_heal_target(me: &UnitView, target: &UnitView, health_percent: f32) -> bool {
     target.health_pct < health_percent
         && target.is_alive
         && dist(me.position, target.position) <= 30.0
 }
 
-/// `AreOthersOnSameTarget(guid, false, true)` as
-/// used by heal selection.
+/// Whether another party member is already casting on the target.
 fn others_casting_on(host: &dyn BotHost, me: ObjectGuid, guid: ObjectGuid) -> bool {
     host.party_members().into_iter().any(|member| {
         member != me
@@ -46,8 +43,8 @@ fn others_casting_on(host: &dyn BotHost, me: ObjectGuid, guid: ObjectGuid) -> bo
     })
 }
 
-/// `SelectHealTarget` (pet arm deferred with the
-/// pet system).
+/// Selects the most injured healable member (self first, then party;
+/// pets not covered yet).
 #[must_use]
 pub fn select_heal_target(
     host: &dyn BotHost,
@@ -84,10 +81,9 @@ pub fn select_heal_target(
     target
 }
 
-/// `SelectMostEfficientHealingSpell`: walk the
-/// set (descending base points), keep the spell
-/// whose total is closest to `missing_health`,
-/// stop at the first spell that undershoots.
+/// Walks the set (descending base points), keeping the spell whose total
+/// is closest to `missing_health`, stopping at the first spell that
+/// undershoots.
 #[must_use]
 pub fn select_most_efficient_heal(
     host: &dyn BotHost,
@@ -117,7 +113,7 @@ fn missing_health(view: &UnitView) -> i32 {
     i32::try_from(view.max_health.saturating_sub(view.health)).unwrap_or(i32::MAX)
 }
 
-/// `HealInjuredTargetDirect`.
+/// Heals with the most efficient direct heal.
 pub fn heal_direct(host: &mut dyn BotHost, spells: &ClassSpells, target: ObjectGuid) -> bool {
     let Some(view) = host.unit(target) else {
         return false;
@@ -130,7 +126,7 @@ pub fn heal_direct(host: &mut dyn BotHost, spells: &ClassSpells, target: ObjectG
     host.cast_spell(Some(target), spell_id) == CastOutcome::Ok
 }
 
-/// `HealInjuredTargetPeriodic`.
+/// Heals with the most efficient periodic heal.
 pub fn heal_periodic(host: &mut dyn BotHost, spells: &ClassSpells, target: ObjectGuid) -> bool {
     let Some(view) = host.unit(target) else {
         return false;
@@ -146,8 +142,7 @@ pub fn heal_periodic(host: &mut dyn BotHost, spells: &ClassSpells, target: Objec
     host.cast_spell(Some(target), spell_id) == CastOutcome::Ok
 }
 
-/// `HealInjuredTarget` (`HoT` when lightly hurt,
-/// else direct).
+/// Heals an injured target (`HoT` when lightly hurt, else direct).
 pub fn heal_injured(host: &mut dyn BotHost, spells: &ClassSpells, target: ObjectGuid) -> bool {
     let Some(view) = host.unit(target) else {
         return false;
@@ -161,7 +156,7 @@ pub fn heal_injured(host: &mut dyn BotHost, spells: &ClassSpells, target: Object
     heal_direct(host, spells, target)
 }
 
-/// `FindAndHealInjuredAlly`.
+/// Finds and heals the most injured ally.
 pub fn find_and_heal_injured_ally(
     host: &mut dyn BotHost,
     spells: &ClassSpells,
@@ -177,9 +172,9 @@ pub fn find_and_heal_injured_ally(
     heal_injured(host, spells, target)
 }
 
-/// `FindAndPreHealTarget` (cast-time > 1000ms gate
-/// approximated by can-try only; cast-time lookup
-/// is host data the bots don't carry yet).
+/// Pre-heals the ally taking the most incoming damage (cast-time > 1000ms
+/// gate approximated by can-try only; cast-time lookup is host data the
+/// bots don't carry yet).
 pub fn find_and_pre_heal(host: &mut dyn BotHost, spells: &ClassSpells) -> bool {
     let Some(me) = host.unit(host.me()) else {
         return false;
@@ -221,21 +216,19 @@ pub fn find_and_pre_heal(host: &mut dyn BotHost, spells: &ClassSpells) -> bool {
     let Some(spell_id) =
         select_most_efficient_heal(host, target, max_incoming, &spells.direct_heals)
     else {
-        // Fork quirk: returns `pTarget` (non-null =
-        // true) when no spell qualifies.
+        // No spell qualifies, but still reports success.
         return true;
     };
     if !host.can_try_cast(Some(target), spell_id) {
-        return true; // same fork quirk path
+        return true; // same success-without-cast path
     }
     if host.cast_spell(Some(target), spell_id) == CastOutcome::Ok {
         return true;
     }
-    true // fork returns pTarget here as well
+    true // success even when the cast fails
 }
 
-/// `SelectBuffTarget`: first party member missing
-/// the buff (rank/more-powerful equivalence
+/// First party member missing the buff (rank/more-powerful equivalence
 /// reduced to same-spell presence).
 #[must_use]
 pub fn select_buff_target(host: &dyn BotHost, spell_id: u32) -> Option<ObjectGuid> {

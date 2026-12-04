@@ -1,12 +1,9 @@
-//! Player trade (`TradeHandler.cpp` / `TradeData`):
-//! the per-player trade state, status/extended
-//! packets, and the `CanBeTraded` row-level subset.
-//! The trade spell (enchant/lockpick on the
-//! non-traded slot) is not ported: `SetSpell` arrives
-//! through the spell-cast path with an item target,
-//! which the runtime item system owns in Phase 6, so
-//! the spell field stays 0 and the non-traded item is
-//! display-only.
+//! Player trade: the per-player trade state, status/extended
+//! packets, and the `can_be_traded` row-level subset.
+//! The trade spell (enchant/lockpick on the non-traded slot)
+//! arrives through the spell-cast path with an item target,
+//! which the runtime item system owns, so the spell field
+//! stays 0 and the non-traded item is display-only.
 
 use mangos_db::mail::StoredInventoryItem;
 use mangos_protocol::buffer::PacketWriter;
@@ -20,20 +17,19 @@ pub const TRADE_SLOT_COUNT: usize = 7;
 pub const TRADE_SLOT_TRADED_COUNT: usize = 6;
 /// `TRADE_SLOT_NONTRADED`.
 pub const TRADE_SLOT_NONTRADED: usize = 6;
-/// `TRADE_DISTANCE` (`ObjectDefines.h`).
+/// Max trade distance.
 pub const TRADE_DISTANCE: f32 = 11.11;
-/// The fork's anti-scam accept delay
-/// (`SetScamPreventionDelay(200)`), milliseconds.
+/// Anti-scam accept delay (200), milliseconds.
 pub const SCAM_PREVENTION_DELAY_MS: i64 = 200;
 
-/// `LANG_NOT_ENOUGH_GOLD` (`Language.h`).
+/// Not-enough-gold language id.
 pub const LANG_NOT_ENOUGH_GOLD: u32 = 801;
 /// `LANG_NOT_FREE_TRADE_SLOTS`.
 pub const LANG_NOT_FREE_TRADE_SLOTS: u32 = 802;
 /// `LANG_NOT_PARTNER_FREE_TRADE_SLOTS`.
 pub const LANG_NOT_PARTNER_FREE_TRADE_SLOTS: u32 = 803;
 
-/// `enum TradeStatus` (`SharedDefines.h`).
+/// Trade status codes.
 pub mod status {
     pub const BUSY: u32 = 0;
     pub const BEGIN_TRADE: u32 = 1;
@@ -57,9 +53,8 @@ pub mod status {
     pub const ONLY_CONJURED: u32 = 22;
 }
 
-/// One offered item (identity + its inventory
-/// position, re-read at accept like C++ re-resolves
-/// the stored guid).
+/// One offered item (identity + its inventory position,
+/// re-read at accept from the stored guid).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TradeItem {
     pub item_low: u32,
@@ -75,12 +70,12 @@ pub struct TradeData {
     pub accepted: bool,
     pub money: u32,
     pub items: [Option<TradeItem>; TRADE_SLOT_COUNT],
-    /// `m_lastModificationTime` (unix seconds).
+    /// Last modification time (unix seconds).
     pub last_modification: i64,
 }
 
 impl TradeData {
-    /// A fresh trade side (`TradeData(player, trader)`).
+    /// A fresh trade side.
     #[must_use]
     pub fn new(partner_guid: u64) -> Self {
         Self {
@@ -92,7 +87,7 @@ impl TradeData {
         }
     }
 
-    /// `HasItem`: the item is already in some slot.
+    /// `has_item`: the item is already in some slot.
     #[must_use]
     pub fn has_item(&self, item_low: u32) -> bool {
         self.items
@@ -114,7 +109,7 @@ impl TradeData {
     }
 }
 
-/// One item block of `SMSG_TRADE_STATUS_EXTENDED`.
+/// One item block of the extended trade-status packet.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TradeItemView {
     pub entry: u32,
@@ -134,9 +129,8 @@ pub struct TradeItemView {
 
 impl TradeItemView {
     /// Build the view from a stored row + prototype
-    /// (`SendUpdateTrade` field reads; suffix factor
-    /// stays 0 until suffix data is loaded, as in the
-    /// mail list).
+    /// (update-trade field reads; suffix factor stays 0
+    /// until suffix data is loaded, as in the mail list).
     #[must_use]
     pub fn from_stored(item: &StoredInventoryItem, proto: &ItemPrototype) -> Self {
         let charges = item
@@ -171,14 +165,13 @@ impl TradeItemView {
 
 /// `ITEM_DYNFLAG_WRAPPED` in the stored flags word.
 const ITEM_DYNFLAG_WRAPPED: u32 = 0x8;
-/// Stored-flags soulbound bit (the mail slice's
-/// `IsSoulBound` row rule).
+/// Stored-flags soulbound bit (soulbound row rule).
 const ITEM_FLAG_SOULBOUND: u32 = 0x1;
 
-/// The row-level subset of `Item::CanBeTraded`:
-/// soulbound, non-empty/equipped bags, and generated
-/// loot are refused (`CanUnequipItem`, loot-guid, and
-/// bound-by-enchant need the item system).
+/// The row-level subset of tradability: soulbound,
+/// non-empty/equipped bags, and generated loot are refused
+/// (unequip, loot-guid, and bound-by-enchant checks need the
+/// item system).
 #[must_use]
 pub fn can_be_traded(item: &StoredInventoryItem, proto: &ItemPrototype) -> bool {
     if item.flags & ITEM_FLAG_SOULBOUND != 0 {
@@ -190,21 +183,21 @@ pub fn can_be_traded(item: &StoredInventoryItem, proto: &ItemPrototype) -> bool 
     item.generated_loot == 0
 }
 
-/// `IsBagPos` for a stored position (bag slots of the
+/// `is_bag_pos` for a stored position (bag slots of the
 /// backpack row set).
 #[must_use]
 pub fn is_bag_pos(bag: u32, slot: u32) -> bool {
     bag == 0 && (19..23).contains(&slot)
 }
 
-/// `Player::IsBankPos` over client positions
-/// (`INVENTORY_SLOT_BAG_0` is 255 on the wire).
+/// Bank-position check over client positions (bag 0 is 255 on
+/// the wire).
 #[must_use]
 pub fn is_bank_pos(bag: u32, slot: u32) -> bool {
     (bag == 255 && (39..69).contains(&slot)) || (63..69).contains(&bag)
 }
 
-/// `SendTradeStatus` for the generic statuses.
+/// Trade-status packet for the generic statuses.
 #[must_use]
 pub fn status_packet(status: u32) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -228,10 +221,8 @@ pub fn status_packet(status: u32) -> WorldPacket {
     packet
 }
 
-/// The initiate packet: `TRADE_STATUS_BEGIN_TRADE`
-/// with the initiator's guid (`HandleInitiateTrade
-/// Opcode` crafts it directly, bypassing the
-/// zero-guid generic form).
+/// The initiate packet: begin-trade with the initiator's guid
+/// (crafted directly, bypassing the zero-guid generic form).
 #[must_use]
 pub fn begin_trade_packet(initiator_guid: u64) -> WorldPacket {
     let mut writer = PacketWriter::new();
@@ -242,8 +233,8 @@ pub fn begin_trade_packet(initiator_guid: u64) -> WorldPacket {
     packet
 }
 
-/// `SendUpdateTrade`: one side's window state. The
-/// spell field is 0 (trade spells unported).
+/// Update-trade: one side's window state. The spell field is 0
+/// (trade spells live with the item system).
 #[must_use]
 pub fn extended_packet(
     trader_state: bool,

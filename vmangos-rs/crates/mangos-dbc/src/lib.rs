@@ -1,18 +1,16 @@
-//! DBC (`WDBC`) parsing mirroring `vmangos/src/shared/Database/DBCFileLoader.*`
-//! and the `DBCStorage` produce/index semantics of `DBCStore.h`.
+//! DBC (`WDBC`) table parsing plus produce/index store semantics.
 //!
 //! Raw layout (all little-endian): magic `WDBC`, then `recordCount`,
 //! `fieldCount`, `recordSize`, `stringSize` as u32, then
 //! `recordCount * recordSize` bytes of records and `stringSize` bytes of
 //! NUL-terminated string block. Field offsets inside a record follow the
 //! format string: byte fields (`b`/`X`) take 1 byte, everything else 4.
-//! Trailing bytes past the declared sections are ignored, exactly like the
-//! C++ `fread` of the computed length.
+//! Trailing bytes past the declared sections are ignored.
 //!
-//! Where the C++ asserts (bad field index, string offset past the block,
-//! unknown format char, `FT_LOGIC`), this crate returns errors or `None`.
+//! Bad field indexes, string offsets past the block, unknown format
+//! characters, and `l` fields return errors or `None`.
 
-/// One format-string field kind (`FieldFormat`, `DBCFileLoader.h:28-42`).
+/// One format-string field kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FieldFormat {
     /// `x` — ignored, 4 bytes in the file.
@@ -35,15 +33,14 @@ pub enum FieldFormat {
     Sort,
     /// `n` — index field, included in produced data.
     Index,
-    /// `l` — boolean; the C++ asserts DBC files never use it.
+    /// `l` — boolean; never used by DBC files (rejected).
     Logic,
     /// `L` — u64 (unused by in-tree formats).
     Int64,
 }
 
 impl FieldFormat {
-    /// Parse one format character; `None` where C++ hits its
-    /// "unknown format character" assert.
+    /// Parse one format character; `None` for unknown characters.
     #[must_use]
     pub const fn from_char(c: u8) -> Option<Self> {
         Some(match c {
@@ -63,8 +60,8 @@ impl FieldFormat {
         })
     }
 
-    /// Byte width of this field inside a raw file record
-    /// (`DBCFileLoader.cpp:94-101`: only `b`/`X` are 1 byte).
+    /// Byte width of this field inside a raw file record:
+    /// only `b`/`X` are 1 byte.
     #[must_use]
     pub const fn file_width(self) -> usize {
         match self {
@@ -74,7 +71,7 @@ impl FieldFormat {
     }
 
     /// Whether the field survives into produced records
-    /// (`AutoProduceData` skips `x`/`X`/`d`).
+    /// (`x`/`X`/`d` are skipped).
     #[must_use]
     pub const fn is_produced(self) -> bool {
         matches!(
@@ -94,8 +91,8 @@ impl FieldFormat {
 ///
 /// # Errors
 ///
-/// Returns [`DbcError::UnknownFormatChar`] for a character the C++
-/// switch would reject, and [`DbcError::LogicField`] for `l`.
+/// Returns [`DbcError::UnknownFormatChar`] for unknown characters,
+/// and [`DbcError::LogicField`] for `l`.
 pub fn parse_format(fmt: &str) -> Result<Vec<FieldFormat>, DbcError> {
     fmt.bytes()
         .map(|c| match FieldFormat::from_char(c) {
@@ -113,17 +110,16 @@ pub enum DbcError {
     Truncated,
     /// Magic is not `WDBC`.
     BadMagic,
-    /// Format length disagrees with the file's `fieldCount`
-    /// (C++ `AutoProduce*` returns null).
+    /// Format length disagrees with the file's `fieldCount`.
     FormatLengthMismatch {
         /// Fields in the format string.
         format_fields: usize,
         /// Fields declared by the file header.
         file_fields: u32,
     },
-    /// A character outside the C++ `FieldFormat` set.
+    /// A character outside the `FieldFormat` set.
     UnknownFormatChar(char),
-    /// `l` (logic) field — asserted impossible by the C++.
+    /// `l` (logic) field — rejected as impossible.
     LogicField,
     /// Declared sizes overflow `usize` arithmetic.
     SizeOverflow,
@@ -159,7 +155,6 @@ fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
 }
 
 /// A parsed DBC file: header, raw records, and the string block.
-/// Equivalent of a loaded `DBCFileLoader`.
 #[derive(Clone, Debug)]
 pub struct DbcFile {
     record_count: u32,
@@ -173,17 +168,17 @@ pub struct DbcFile {
 }
 
 impl DbcFile {
-    /// Parse `bytes` under `fmt` (`DBCFileLoader::Load`).
+    /// Parse `bytes` under `fmt`.
     ///
     /// # Errors
     ///
     /// [`DbcError::BadMagic`]/[`DbcError::Truncated`]/
     /// [`DbcError::SizeOverflow`] for malformed input, format errors
-    /// from [`parse_format`]. Note the C++ loader computes field
-    /// offsets from the format's first `fieldCount` characters
-    /// without a length check; the length check happens later in
-    /// `AutoProduce*` ([`DbcFile::produce`] here). To stay memory-safe
-    /// this requires `fmt` to name at least `fieldCount` fields.
+    /// from [`parse_format`]. Note field offsets are computed from
+    /// the format's first `fieldCount` characters without a length
+    /// check; the length check happens later in
+    /// [`DbcFile::produce`]. To stay memory-safe this requires
+    /// `fmt` to name at least `fieldCount` fields.
     pub fn parse(bytes: &[u8], fmt: &str) -> Result<Self, DbcError> {
         let format = parse_format(fmt)?;
         if bytes.len() < HEADER_SIZE {
@@ -301,9 +296,8 @@ impl DbcFile {
     }
 
     /// Resolve a string-block offset to its NUL-terminated bytes
-    /// (the bytes behind `Record::getString`; `None` where the C++
-    /// assert `stringOffset < stringSize` would fire or no NUL
-    /// terminates the string inside the block).
+    /// (`None` for out-of-range offsets or strings unterminated
+    /// inside the block).
     #[must_use]
     pub fn string_at(&self, offset: u32) -> Option<&[u8]> {
         let block = self.string_block.get(offset as usize..)?;
@@ -311,13 +305,12 @@ impl DbcFile {
         Some(&block[..end])
     }
 
-    /// `AutoProduceData` + first `AutoProduceStrings`: build the
-    /// indexed store of produced records (see [`DbcStore`]).
+    /// Build the indexed store of produced records (see [`DbcStore`]).
     ///
     /// # Errors
     ///
     /// [`DbcError::FormatLengthMismatch`] when the format length and
-    /// the file's field count disagree (true equality, as in C++).
+    /// the file's field count disagree (exact equality).
     pub fn produce(&self, fmt: &str) -> Result<DbcStore, DbcError> {
         let format = parse_format(fmt)?;
         if format.len() != self.field_count as usize {
@@ -390,11 +383,10 @@ impl DbcFile {
     }
 }
 
-/// Size of the packed C++ struct a format produces, with the index
-/// field position (`DBCFileLoader::GetFormatRecordSize`). String
-/// fields count as an 8-byte pointer, as on the 64-bit platforms the
-/// C++ targets here. Kept for parity checks against `DBCStructure.h`
-/// struct sizes; the Rust store itself holds values, not packed rows.
+/// Size of the packed struct a format produces, with the index
+/// field position. String fields count as an 8-byte pointer
+/// (64-bit). Kept for cross-checking struct sizes; the Rust store
+/// itself holds values, not packed rows.
 ///
 /// # Errors
 ///
@@ -454,15 +446,14 @@ impl DbcRecord<'_> {
         self.field_bytes(field, 1).map(|b| b[0])
     }
 
-    /// `getString`, as raw bytes (DBC strings are locale-encoded;
-    /// the C++ treats them as `char const*`).
+    /// `getString`, as raw bytes (DBC strings are locale-encoded).
     #[must_use]
     pub fn string_bytes(&self, field: usize) -> Option<&[u8]> {
         self.file.string_at(self.u32(field)?)
     }
 }
 
-/// One produced field value (`AutoProduceData` output cell).
+/// One produced field value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldValue {
     /// `i`/`n` field.
@@ -475,7 +466,7 @@ pub enum FieldValue {
     Text(String),
 }
 
-/// Produced, indexed DBC contents (`DBCStorage` + its `indexTable`).
+/// Produced, indexed DBC contents.
 #[derive(Clone, Debug)]
 pub struct DbcStore {
     format: Vec<FieldFormat>,
@@ -521,9 +512,9 @@ impl DbcStore {
         &self.rows
     }
 
-    /// `AutoProduceStrings` locale merge (`LoadStringsFrom`): for
-    /// each record (aligned by file order, as in C++), string fields
-    /// that are currently empty take the other file's string.
+    /// Locale-string merge: for each record (aligned by file order),
+    /// string fields that are currently empty take the other file's
+    /// string.
     /// `other` must have been parsed with a compatible format; rows
     /// or fields missing there are skipped.
     pub fn merge_strings_from(&mut self, other: &DbcFile) {

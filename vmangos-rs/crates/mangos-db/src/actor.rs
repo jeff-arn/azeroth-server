@@ -1,13 +1,12 @@
 //! Generic per-database actor: one thread owns one synchronous
-//! `mysql` connection and runs jobs serially (architecture
-//! sections 5 and 12) — the shape [`crate::login::LoginDb`]
-//! established for realmd, generalized for the world,
-//! character, and logs databases.
+//! `mysql` connection and runs jobs serially — the shape
+//! [`crate::login::LoginDb`] established for realmd, generalized
+//! for the world, character, and logs databases.
 //!
 //! `call` blocks the caller on a `sync_channel`; Tokio callers
 //! bridge with `spawn_blocking`. Serial-lane (GUID-low) ordering
-//! for character writes arrives with the save port (Phase 6);
-//! Phase 3 is read-only plus the boot/session writes on record.
+//! for character writes arrives with the save port; this layer is
+//! read-only plus the boot/session writes on record.
 
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 
@@ -24,7 +23,7 @@ pub struct DbActor {
 impl DbActor {
     /// Connect and spawn the actor thread. Blocks until the
     /// initial connection succeeds or fails, so a bad DSN is a
-    /// startup error (`Master::StartDB`).
+    /// startup error.
     ///
     /// # Errors
     ///
@@ -79,9 +78,9 @@ fn actor_loop(opts: mysql::Opts, rx: Receiver<Job>, ready_tx: SyncSender<Result<
         }
     };
     while let Ok(job) = rx.recv() {
-        // Same ping-and-reconnect guard as the login actor: the
-        // C++ driver reconnects transparently, so a dropped dev
-        // connection must not wedge the actor forever.
+        // Same ping-and-reconnect guard as the login actor: the driver
+        // does not reconnect transparently, so a dropped dev connection
+        // would otherwise wedge the actor forever.
         if conn.ping().is_err()
             && let Ok(fresh) = mysql::Conn::new(opts.clone())
         {

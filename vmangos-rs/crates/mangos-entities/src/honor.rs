@@ -1,31 +1,27 @@
-//! Per-player honor manager state and rank math
-//! (`HonorMgr` in `HonorMgr.{h,cpp}`, Tier 4 B0-7):
+//! Per-player honor manager state and rank math:
 //! rank info calculation, dishonorable-kill
-//! points, CP row recording (`Add` row half; the
-//! PVP credit packet and kill flows live map-side
-//! in `mangos-map`'s honor module), and the
-//! client-field recompute (`Update`).
+//! points, CP row recording (the PVP credit packet
+//! and kill flows live map-side in `mangos-map`'s
+//! honor module), and the client-field recompute.
 
 use mangos_protocol::update_field_table::offsets;
 
 use crate::player::Player;
 
-/// `HONORABLE` (`HonorMgr.h` `HonorType`).
+/// Honorable kill.
 pub const HONOR_TYPE_HONORABLE: u8 = 1;
-/// `DISHONORABLE`.
+/// Dishonorable kill.
 pub const HONOR_TYPE_DISHONORABLE: u8 = 2;
-/// `BONUS`.
+/// Bonus honor.
 pub const HONOR_TYPE_BONUS: u8 = 3;
-/// `QUEST`.
+/// Quest honor.
 pub const HONOR_TYPE_QUEST: u8 = 4;
-/// `OTHER`.
+/// Other honor.
 pub const HONOR_TYPE_OTHER: u8 = 5;
 
-/// `TYPEID_PLAYER` as stored in `HonorCP::victimType`
-/// (`ObjectDefines.h` `TypeID`: PLAYER=4, UNIT=3; the
-/// fork stores `source->GetTypeId()`, 0 for self).
+/// Player victim type as stored in the CP row (0 = self).
 pub const HONOR_VICTIM_PLAYER: u8 = 4;
-/// `TYPEID_UNIT`.
+/// Unit victim type.
 pub const HONOR_VICTIM_UNIT: u8 = 3;
 
 /// `NEGATIVE_HONOR_RANK_COUNT`.
@@ -35,8 +31,8 @@ const POSITIVE_HONOR_RANK_COUNT: u8 = 15;
 /// `HONOR_RANK_COUNT`.
 const HONOR_RANK_COUNT: u8 = 19;
 
-/// `HonorRankInfo` (`HonorMgr.h`): internal rank
-/// [0..18], visualized rank [-4..14], RP band.
+/// Honor rank info: internal rank [0..18], visualized rank
+/// [-4..14], RP band.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HonorRankInfo {
     pub rank: u8,
@@ -53,7 +49,7 @@ impl Default for HonorRankInfo {
 }
 
 impl HonorRankInfo {
-    /// `InitRankInfo` (`HonorMgr.cpp:867`).
+    /// Zeroed rank info.
     #[must_use]
     pub fn init() -> Self {
         Self {
@@ -65,9 +61,7 @@ impl HonorRankInfo {
         }
     }
 
-    /// `CalculateRankInfo` (`HonorMgr.cpp:905`):
-    /// fill band + visual rank from `rank`
-    /// (rank 0 re-inits).
+    /// Fills band + visual rank from `rank` (rank 0 re-inits).
     pub fn calculate_info(&mut self) {
         if self.rank == 0 {
             *self = Self::init();
@@ -104,8 +98,7 @@ impl HonorRankInfo {
         }
     }
 
-    /// `CalculateRank` (`HonorMgr.cpp:926`; the
-    /// fork body ignores `totalHK`).
+    /// Rank info from rank points (kill counts ignored).
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn calculate(rank_points: f32) -> Self {
@@ -154,7 +147,7 @@ impl HonorRankInfo {
     }
 }
 
-/// `DishonorableKillPoints` (`HonorMgr.cpp:960`).
+/// Dishonorable-kill points for a victim level.
 #[must_use]
 pub fn dishonorable_kill_points(level: u8) -> f32 {
     let level = f32::from(level);
@@ -188,15 +181,14 @@ struct HonorTotals {
 }
 
 impl Player {
-    /// The cached current rank info (`GetRank`).
+    /// The cached current rank info.
     #[must_use]
     pub fn honor_rank(&self) -> HonorRankInfo {
         self.honor_rank_info
     }
 
-    /// Highest rank info from the stored scalar
-    /// (`SetHighestRank(uint8)` + `CalculateRankInfo`
-    /// on a fresh positive info, as at load).
+    /// Highest rank info from the stored scalar (fresh positive
+    /// info, as at load).
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn honor_highest_rank_info(&self) -> HonorRankInfo {
@@ -206,8 +198,7 @@ impl Player {
         info
     }
 
-    /// `CalculateTotalKills` (`HonorMgr.cpp:876`):
-    /// today's CP rows (any type) for one victim.
+    /// Today's CP rows (any type) for one victim.
     #[must_use]
     pub fn honor_total_kills_today(&self, victim_type: u8, victim_id: u32, game_day: u32) -> u32 {
         self.deferred
@@ -219,12 +210,9 @@ impl Player {
             .count() as u32
     }
 
-    /// Row half of `HonorMgr::Add` (`HonorMgr.cpp:
-    /// 719`): zero CP rejected; dishonorable CP
-    /// subtracts rank points immediately (floored
-    /// at 0). The caller sends `SMSG_PVP_CREDIT`
-    /// and runs `honor_update`, as the fork tail
-    /// does.
+    /// Records a CP row: zero CP rejected; dishonorable CP
+    /// subtracts rank points immediately (floored at 0). The
+    /// caller sends `SMSG_PVP_CREDIT` and runs `honor_update`.
     pub fn honor_add(
         &mut self,
         cp: f32,
@@ -313,13 +301,10 @@ impl Player {
         }
     }
 
-    /// `HonorMgr::Update` (`HonorMgr.cpp:768`):
-    /// recompute lifetime totals from the stored
-    /// scalars + CP rows, refresh rank/highest,
-    /// and write the honor client fields.
-    /// `game_day` is `sWorld.GetGameDay()`,
-    /// `week_begin_day` the maintenancer's
-    /// `GetWeekBeginDay()`.
+    /// Recomputes lifetime totals from the stored scalars + CP
+    /// rows, refreshes rank/highest, and writes the honor client
+    /// fields. `game_day` is the world game day, `week_begin_day`
+    /// the week-begin day.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -363,7 +348,7 @@ impl Player {
         // RANK (PLAYER_BYTES_3 byte 3).
         v.set_byte(offsets::PLAYER_BYTES_3, 3, rank.rank);
         // Honor bar (PLAYER_FIELD_BYTES2 byte 0):
-        // fork u8 cast of the signed fraction.
+        // u8 cast of the signed fraction.
         let honor_bar_abs = (if self.honor_rank_points >= 0.0 {
             self.honor_rank_points
         } else {
@@ -425,8 +410,7 @@ impl Player {
         v.set_u32(offsets::PLAYER_FIELD_LIFETIME_DISHONORBALE_KILLS, total_dk);
     }
 
-    /// `ClearHonorData` (`HonorMgr.cpp:602`) minus
-    /// the DB delete of `Reset` (the map/actor side
+    /// Clears honor data minus the DB delete (the map/actor side
     /// owns persistence).
     pub fn honor_clear_data(&mut self) {
         self.deferred.honor_cp.clear();

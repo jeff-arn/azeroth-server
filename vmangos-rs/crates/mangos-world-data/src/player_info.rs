@@ -1,23 +1,20 @@
-//! Player create/level info: `LoadPlayerInfo`,
-//! `ObjectMgr.cpp:4475-5060`, including the create-item,
-//! create-spell, and create-action sub-loaders. The
-//! create-spell sub-loader is also consumed at login because
-//! `Player::LearnDefaultSpells` runs during load.
+//! Player create/level info with create-item, create-spell, and
+//! create-action sub-loaders. The create-spell sub-loader is also
+//! consumed at login because default spells are learned during load.
 //!
 //! Covers `playercreateinfo` (home position + display ids from
 //! `ChrRaces`), `player_classlevelstats` (base health/mana per
 //! class/level), `player_levelstats` (base stats per
-//! race/class/level), and `player_xp_for_level`. The C++ exit(1)
-//! integrity failures become [`LoadReport`] errors,
-//! as with the CLS loader; gap filling copies the previous
-//! level exactly like C++.
+//! race/class/level), and `player_xp_for_level`. Integrity failures
+//! become [`LoadReport`] errors, as with the CLS loader; gap filling
+//! copies the previous level.
 //!
 //! Race/class validity and display ids come from the DBCs;
 //! the caller supplies them via [`RaceClassDbc`] (built from
 //! `ChrRaces.dbc`/`ChrClasses.dbc` produced rows). Without it,
 //! rows load unchecked and display ids stay 0 — which also
 //! makes [`PlayerInfos::level_info`] return `None`, matching
-//! the C++ `displayId == 0` guard.
+//! the display-id-zero guard.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,23 +24,22 @@ use mangos_db::DbError;
 
 use crate::load_report::LoadReport;
 
-/// `MAX_RACES` (`SharedDefines.h:70`): races are `1..MAX_RACES`.
+/// Maximum race id; races are `1..MAX_RACES`.
 pub const MAX_RACES: u32 = 9;
-/// `MAX_CLASSES` (`SharedDefines.h:96`).
+/// Maximum class id.
 pub const MAX_CLASSES: u32 = 12;
-/// `PLAYER_STRONG_MAX_LEVEL` (`DBCEnums.h:38`).
+/// Hard maximum player level.
 const PLAYER_STRONG_MAX_LEVEL: u32 = 255;
 /// `MAX_STATS`.
 pub const MAX_STATS: usize = 5;
 
-/// `RACEMASK_ALL_PLAYABLE` bit test (`SharedDefines.h:72`):
-/// races 1-8.
+/// Playable-race bit test: races 1-8.
 #[must_use]
 pub fn race_playable(race: u32) -> bool {
     (1..=8).contains(&race)
 }
 
-/// `CLASSMASK_ALL_PLAYABLE` bit test (`SharedDefines.h:98`).
+/// Playable-class bit test.
 #[must_use]
 pub fn class_playable(class: u32) -> bool {
     matches!(class, 1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 11)
@@ -52,21 +48,15 @@ pub fn class_playable(class: u32) -> bool {
 /// The ChrRaces/ChrClasses fields the loaders consume.
 #[derive(Clone, Debug, Default)]
 pub struct RaceClassDbc {
-    /// race id -> (`FactionID`, `model_m`, `model_f`, `TeamID`)
-    /// (`DBCStructure.h:143-166`, produced fields 2,3,4,5 of
-    /// fmt `niixiixxiiiiixixissssssssxxxx`).
+    /// race id -> (`FactionID`, `model_m`, `model_f`, `TeamID`).
     pub races: HashMap<u32, RaceDbc>,
     /// Class ids present in `ChrClasses.dbc`.
     pub classes: HashSet<u32>,
-    /// Class id -> `powerType` (`ChrClassesEntry`, produced
-    /// field 1 of fmt `nxxixssssssssxxix`).
+    /// Class id -> power type.
     pub class_power: HashMap<u32, u32>,
-    /// Race id -> `ChrRacesEntry::Flags` (produced field 1;
-    /// `CHRRACES_FLAGS_NOT_PLAYABLE = 0x01` gates creation).
+    /// Race id -> race flags (the not-playable bit gates creation).
     pub race_flags: HashMap<u32, u32>,
-    /// Race id -> `ChrRacesEntry::startingTaxiMask`
-    /// (produced field 10; `PlayerTaxi::InitTaxiNodes`
-    /// word 0 at creation).
+    /// Race id -> starting taxi mask (word 0 at creation).
     pub starting_taxi_mask: HashMap<u32, u32>,
 }
 
@@ -78,19 +68,18 @@ pub struct RaceDbc {
     pub model_f: u32,
     /// `TeamID`: 7 = Alliance, 1 = Horde.
     pub team_id: u32,
-    /// `resSicknessSpellId` (`DBCStructure.h:157`,
-    /// produced field 9).
+    /// Resurrection-sickness spell id.
     pub res_sickness_spell_id: u32,
 }
 
-/// `PlayerCreateInfoItem` (`playercreateinfo_item`).
+/// One `playercreateinfo_item` row.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlayerCreateItem {
     pub item_id: u32,
     pub amount: u32,
 }
 
-/// `PlayerCreateInfoAction` (`playercreateinfo_action`).
+/// One `playercreateinfo_action` row.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlayerCreateAction {
     pub button: u8,
@@ -98,7 +87,7 @@ pub struct PlayerCreateAction {
     pub action_type: u8,
 }
 
-/// `PlayerInfo` position/display half (`Player.h` create info).
+/// Create position/display half.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerCreateInfo {
     pub map_id: u32,
@@ -111,21 +100,20 @@ pub struct PlayerCreateInfo {
     pub display_id_f: u32,
 }
 
-/// `struct PlayerClassLevelInfo` (`Player.h:178-182`).
+/// Base health/mana for one class at one level.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlayerClassLevelInfo {
     pub basehealth: u16,
     pub basemana: u16,
 }
 
-/// `struct PlayerLevelInfo` (`Player.h:189-192`): str, agi,
-/// sta, int, spi.
+/// Base stats for one race/class at one level: str, agi, sta, int, spi.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlayerLevelInfo {
     pub stats: [u8; MAX_STATS],
 }
 
-/// All `LoadPlayerInfo` products used at login.
+/// All player-info products used at login.
 #[derive(Clone, Debug, Default)]
 pub struct PlayerInfos {
     /// Race id -> `ChrRaces.resSicknessSpellId`.
@@ -181,8 +169,7 @@ impl PlayerInfos {
         self.max_player_level
     }
 
-    /// `ChrRacesEntry::resSicknessSpellId` for a
-    /// race (fork `sChrRacesStore.LookupEntry`).
+    /// Resurrection-sickness spell for a race.
     #[must_use]
     pub fn res_sickness_spell_id(&self, race: u32) -> Option<u32> {
         self.res_sickness.get(&race).copied().filter(|id| *id != 0)
@@ -199,9 +186,9 @@ impl PlayerInfos {
         self.create.get(&(race, class))
     }
 
-    /// `PlayerInfo::spell` for the race/class pair:
-    /// `playercreateinfo_spell` rows at build 5875, in
-    /// load order. Empty when the pair has no defaults.
+    /// Default spells for the race/class pair: `playercreateinfo_spell`
+    /// rows at build 5875, in load order. Empty when the pair has
+    /// no defaults.
     #[must_use]
     pub fn default_spells(&self, race: u32, class: u32) -> &[u32] {
         self.create_spells
@@ -209,7 +196,7 @@ impl PlayerInfos {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// `PlayerInfo::item`: `playercreateinfo_item` rows in load order.
+    /// Starter items for the race/class pair: `playercreateinfo_item` rows in load order.
     #[must_use]
     pub fn create_items(&self, race: u32, class: u32) -> &[PlayerCreateItem] {
         self.create_items
@@ -217,7 +204,7 @@ impl PlayerInfos {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// `PlayerInfo::action`: `playercreateinfo_action` rows in load order.
+    /// Starter actions for the race/class pair: `playercreateinfo_action` rows in load order.
     #[must_use]
     pub fn create_actions(&self, race: u32, class: u32) -> &[PlayerCreateAction] {
         self.create_actions
@@ -225,8 +212,7 @@ impl PlayerInfos {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// `GetPlayerClassLevelInfo`: `None` for level 0 or class
-    /// out of range (C++ leaves the out-param untouched);
+    /// Class/level info: `None` for level 0 or out-of-range class;
     /// level clamps to `MaxPlayerLevel`.
     #[must_use]
     pub fn class_level_info(&self, class: u32, level: u32) -> Option<PlayerClassLevelInfo> {
@@ -238,10 +224,9 @@ impl PlayerInfos {
         table.get((level - 1) as usize).copied()
     }
 
-    /// `GetPlayerLevelInfo`: `None` when the pair has no
-    /// create info (C++ checks display ids); above
-    /// `MaxPlayerLevel` the per-class growth table applies
-    /// (`BuildPlayerLevelInfo`).
+    /// Level info: `None` when the pair has no create info (display ids
+    /// are checked); above `MaxPlayerLevel` the per-class growth table
+    /// applies.
     #[must_use]
     pub fn level_info(&self, race: u32, class: u32, level: u32) -> Option<PlayerLevelInfo> {
         if level < 1 || race >= MAX_RACES || class >= MAX_CLASSES {
@@ -261,8 +246,7 @@ impl PlayerInfos {
         }
     }
 
-    /// `GetXPForLevel` (`ObjectMgr.cpp:8132-8138`): clamps to
-    /// the last index; 0 when the table is empty.
+    /// XP for a level: clamps to the last index; 0 when the table is empty.
     #[must_use]
     pub fn xp_for_level(&self, level: u32) -> u32 {
         if self.xp_per_level.is_empty() {
@@ -273,8 +257,7 @@ impl PlayerInfos {
     }
 }
 
-/// `BuildPlayerLevelInfo` (`ObjectMgr.cpp:5058-5136`):
-/// stats at `MaxPlayerLevel` grown per class rules.
+/// Grows stats at `MaxPlayerLevel` per class rules.
 fn build_level_info_above(info: &mut PlayerLevelInfo, class: u32, max_level: u32, level: u32) {
     for lvl in (max_level - 1)..level {
         let gain = growth_at(class, lvl);
@@ -284,10 +267,9 @@ fn build_level_info_above(info: &mut PlayerLevelInfo, class: u32, max_level: u32
     }
 }
 
-/// One `lvl` iteration of the growth switch, transcribed
-/// exactly (increments on `[str, agi, sta, int, spi]`, the
-/// `enum Stats` order). The C++ shapes repeat: `lvl > a ? x :
-/// (lvl > b ? y : 0)` and parity gates.
+/// One `lvl` iteration of the growth switch: increments on
+/// `[str, agi, sta, int, spi]` (the `Stats` order), with `lvl > a ? x :
+/// (lvl > b ? y : 0)` shapes and parity gates.
 fn growth_at(class: u32, lvl: u32) -> [u8; MAX_STATS] {
     let odd = lvl % 2 == 1;
     let step = |a: u32, x: u8, b: u32, y: u8| {
@@ -622,9 +604,8 @@ fn load_create_actions(
             action: f.u32(3),
             action_type: f.u8(4),
         };
-        // Fork also validates referenced spells/items in
-        // `IsActionButtonDataValid`; this loader has no spell/item
-        // stores, so only the structural button bound is checked.
+        // Referenced spells/items are not validated here (no spell/item
+        // stores); only the structural button bound is checked.
         if action.button >= 120 {
             report.error(format!(
                 "Wrong button {} in `playercreateinfo_action` table, ignoring.",

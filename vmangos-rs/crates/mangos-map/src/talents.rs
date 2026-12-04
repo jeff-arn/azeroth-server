@@ -1,24 +1,14 @@
-//! Talent learn/reset (Tier 4 step 4g), transcribed
-//! from the fork:
-//! - `Player::LearnTalent` (`Player.cpp:20429`)
-//! - `Player::ResetTalents` + cost curve
-//!   (`Player.cpp:4076-4210`)
-//! - `UpdateFreeTalentPoints` / `InitTalentForLevel`
-//!   (`Player.cpp:3258-3290`)
-//! - The talent/profession bookkeeping arms of
-//!   `Player::AddSpell` / `RemoveSpell`
-//!   (`Player.cpp:3570-3795`, `3880-3935`) in their
-//!   reachable subset: talent rank replacement,
-//!   used-point counting, primary-profession point
-//!   adjust, passive-like cast on learn.
+//! Talent learn/reset: talent learning with rank replacement, reset
+//! with the cost curve, free-point updates, level-init recount, and the
+//! talent/profession bookkeeping arms of spell learn/remove in their
+//! reachable subset (talent rank replacement, used-point counting,
+//! primary-profession point adjust, passive-like cast on learn).
 //!
 //! Recorded remainders:
-//! - UNMODELED: non-talent spellbook supersede on
-//!   learn (rank chains learned via trainer keep
-//!   every rank row; the fork deactivates replaced
-//!   ranks and sends `SMSG_SUPERCEDED_SPELL`).
-//! - UNMODELED: `spell_learn_spell` dependent-spell
-//!   autolearn and `UpdateSpellTrainedSkills` on
+//! - UNMODELED: non-talent spellbook supersede on learn (rank chains
+//!   learned via trainer keep every rank row; the reference deactivates
+//!   replaced ranks and sends `SMSG_SUPERCEDED_SPELL`).
+//! - UNMODELED: dependent-spell autolearn and trained-skill updates on
 //!   learn/remove (no dependent-spell store yet).
 //! - UNMODELED: pet reagent return on the reset
 //!   unsummon (as in `taxi.rs`).
@@ -36,7 +26,7 @@ use crate::spells::{CastOptions, CastTarget};
 
 /// `GOLD` (10000 copper).
 const GOLD: u64 = 10_000;
-/// `MONTH` in seconds (`Common.h:131`).
+/// `MONTH` in seconds.
 const MONTH_SECS: u64 = 30 * 24 * 60 * 60;
 /// `SPELL_ATTR_PASSIVE`.
 const ATTR_PASSIVE: u32 = 0x40;
@@ -66,7 +56,7 @@ impl Map {
         }
     }
 
-    /// `Player::UpdateFreeTalentPoints`.
+    /// `update_free_talent_points`.
     pub(crate) fn update_free_talent_points(&mut self, guid: ObjectGuid, reset_if_need: bool) {
         let level = self.unit_level(guid);
         let used = self
@@ -84,7 +74,7 @@ impl Map {
         }
         let for_level = mangos_entities::player::talent_points_for_level(level);
         if used > for_level {
-            // Fork resets only for non-admin sessions;
+            // resets only for non-admin sessions;
             // security is actor-side and every live
             // session here is a normal player session.
             if reset_if_need {
@@ -97,8 +87,8 @@ impl Map {
         }
     }
 
-    /// `Player::InitTalentForLevel` with the load-time
-    /// used-point recount (`_LoadSpells` `AddSpell`
+    /// `init_talent_for_level` with the load-time
+    /// used-point recount (`_LoadSpells` `learn_spell_full`
     /// counting).
     pub fn init_talent_for_level(&mut self, guid: ObjectGuid) {
         let used: u32 = self.players.get(&guid).map_or(0, |e| {
@@ -112,10 +102,10 @@ impl Map {
         });
         // Talent rank replacement at learn keeps only
         // the highest rank per talent, but a saved
-        // book can hold several ranks (fork AddSpell
+        // book can hold several ranks ( AddSpell
         // counts each known row the same way before
         // supersede deactivation; the recount matches
-        // the fork's settled state because the fork
+        // the 's settled state because the 
         // removes other ranks when one is added).
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.used_talent_count = used;
@@ -124,7 +114,7 @@ impl Map {
     }
 
     /// Primary-profession free-point adjust shared by
-    /// learn/remove (`AddSpell`/`RemoveSpell` arms).
+    /// learn/remove (`learn_spell_full`/`remove_spell_full` arms).
     fn adjust_profession_points(&mut self, guid: ObjectGuid, spell_id: u32, learned: bool) {
         let is_first_rank = self
             .stores
@@ -144,11 +134,11 @@ impl Map {
         let next = if learned {
             current.saturating_sub(1)
         } else {
-            // Fork caps at MAX_PRIMARY_TRADE_SKILL (2).
+            // caps at MAX_PRIMARY_TRADE_SKILL (2).
             (current + 1).min(2)
         };
         if learned && current == 0 {
-            return; // fork: `if (freeProfs)` guard
+            return; // `if (freeProfs)` guard
         }
         if let Some(unit) = self.unit_base_mut(guid) {
             unit.values()
@@ -156,10 +146,10 @@ impl Map {
         }
     }
 
-    /// `IsNeedCastPassiveLikeSpellAtLearn` reachable
+    /// `need_cast_passive_at_learn` reachable
     /// subset: passive spells (the entry subset has
     /// no stance mask, so stance-gated form passives
-    /// — handled by shapeshift boosts in the fork —
+    /// — handled by shapeshift boosts in the —
     /// are approximated as castable).
     fn need_cast_passive_at_learn(&self, spell_id: u32) -> bool {
         self.stores
@@ -168,9 +158,9 @@ impl Map {
             .is_some_and(|spell| spell.attributes & ATTR_PASSIVE != 0)
     }
 
-    /// The map-side `LearnSpell` (packet + `AddSpell`
+    /// The map-side `learn_spell_full` (packet + `learn_spell_full`
     /// bookkeeping subset). Returns true when the
-    /// spell was newly learned (fork `learning`).
+    /// spell was newly learned ( `learning`).
     pub(crate) fn learn_spell_full(&mut self, guid: ObjectGuid, spell_id: u32) -> bool {
         if self.player_knows_spell(guid, spell_id) {
             return false;
@@ -232,7 +222,7 @@ impl Map {
         true
     }
 
-    /// The map-side `RemoveSpell` bookkeeping subset.
+    /// The map-side `remove_spell_full` bookkeeping subset.
     /// Returns true when a known spell was removed.
     pub(crate) fn remove_spell_full(&mut self, guid: ObjectGuid, spell_id: u32) -> bool {
         let removed = self.players.get_mut(&guid).is_some_and(|entry| {
@@ -264,7 +254,7 @@ impl Map {
         true
     }
 
-    /// `Player::LearnTalent`.
+    /// `learn_talent`.
     pub fn learn_talent(&mut self, guid: ObjectGuid, talent_id: u32, talent_rank: u32) {
         let cur_points = self.free_talent_points(guid);
         if cur_points == 0 || talent_rank as usize >= MAX_TALENT_RANK {
@@ -333,11 +323,11 @@ impl Map {
         self.learn_spell_full(guid, spell_id);
     }
 
-    /// `Player::UpdateResetTalentsMultiplier` +
-    /// `GetResetTalentsCost` (gold -> copper).
+    /// `reset_talents_cost` +
+    /// `reset_talents_cost` (gold -> copper).
     fn reset_talents_cost(&mut self, guid: ObjectGuid) -> u32 {
         // Decay runs at patch 1.11+ regardless of the
-        // config switch (fork condition); bench build
+        // config switch ( condition); bench build
         // is 1.12.1.
         let now = self.now_unix;
         if let Some(entry) = self.players.get_mut(&guid) {
@@ -371,7 +361,7 @@ impl Map {
         u32::try_from(gold * GOLD).unwrap_or(u32::MAX)
     }
 
-    /// `Player::SendTalentWipeConfirm` (gossip
+    /// `send_talent_wipe_confirm` (gossip
     /// `GOSSIP_OPTION_UNLEARNTALENTS` response; the
     /// default-gossip menu that reaches it is a
     /// pre-existing gap).
@@ -384,7 +374,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `HandleTalentWipeConfirmOpcode`.
+    /// `packet handler`.
     pub fn handle_talent_wipe_confirm(&mut self, guid: ObjectGuid, npc: ObjectGuid) {
         if !self.npc_if_can_interact_with(guid, npc, crate::trainer::NPC_FLAG_TRAINER) {
             return;
@@ -418,7 +408,7 @@ impl Map {
         );
     }
 
-    /// `Player::ResetTalents`.
+    /// `reset_talents`.
     pub fn reset_talents(&mut self, guid: ObjectGuid, no_cost: bool) -> bool {
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.character_flags &= !CHARACTER_FLAG_RESET_TALENTS_ON_LOGIN;

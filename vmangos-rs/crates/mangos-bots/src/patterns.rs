@@ -1,9 +1,6 @@
-//! Pattern learning (`BotPatternMgr` in
-//! `PlayerBots/BotCombatEventBuffer.{h,cpp}`), minus the
-//! singleton, unit pointers, and DB persistence (the world layer
-//! feeds events as plain data and owns `bot_learned_patterns`
-//! SQL through [`PatternStore::all_patterns`] /
-//! [`PatternStore::load_pattern`]).
+//! Pattern learning: the world layer feeds events as plain data and owns
+//! `bot_learned_patterns` SQL through [`PatternStore::all_patterns`] /
+//! [`PatternStore::load_pattern`].
 
 use std::collections::HashMap;
 
@@ -103,14 +100,13 @@ impl PatternStore {
         self.patterns.len()
     }
 
-    /// Insert a row loaded from `bot_learned_patterns` (the C++
-    /// `LoadFromDB` loop appends unconditionally).
+    /// Inserts a row loaded from `bot_learned_patterns` (appends
+    /// unconditionally).
     pub fn load_pattern(&mut self, p: LearnedPattern) {
         self.patterns.entry(p.creature_entry).or_default().push(p);
     }
 
-    /// `RecordDamage` (the C++ `mapId` parameter is unused
-    /// there and dropped here).
+    /// Records a damage event (map-agnostic: no map parameter).
     #[allow(clippy::too_many_arguments)]
     pub fn record_damage(
         &mut self,
@@ -218,7 +214,7 @@ impl PatternStore {
         }
 
         // Second pass: count damage hits from that spell in the
-        // window (u8 counter, wrapping — as in C++).
+        // window (u8 counter, wrapping).
         let mut hit_count: u8 = 0;
         self.buffer.scan_backwards(|evt| {
             if now.wrapping_sub(evt.timestamp) > DETECT_WINDOW_MS {
@@ -289,11 +285,9 @@ impl PatternStore {
             .is_some_and(|v| !v.is_empty())
     }
 
-    /// `DecayPatterns(now)`: −1 confidence per call for patterns
-    /// unseen for 30 minutes; zero-confidence learned patterns
-    /// are erased (in the same call that brings them to zero,
-    /// as the C++ mutating `remove_if` does). Permanent patterns
-    /// never decay.
+    /// Decays patterns: −1 confidence per call for patterns unseen for 30
+    /// minutes; zero-confidence learned patterns are erased in the same
+    /// call that brings them to zero. Permanent patterns never decay.
     pub fn decay_patterns(&mut self, now_unix: u32) {
         self.patterns.retain(|_, vec| {
             vec.retain_mut(|p| {
@@ -470,7 +464,7 @@ mod tests {
     fn full_buffer_still_detects_with_cast_as_oldest() {
         // Buffer exactly full: cast + 254 filler hits + trigger =
         // 256 events; cast survives as the oldest slot, 255 hits
-        // counted (the C++ u8 counter cannot wrap: the cast event
+        // counted (the u8 counter cannot wrap: the cast event
         // itself occupies one slot).
         let mut s = active_store();
         s.record_cast_start(ctx(1000), 501, 601, 4242);

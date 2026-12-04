@@ -1,51 +1,37 @@
-//! Warden session checks (`vmangos/src/game/Anticheat/WardenAnticheat/`).
+//! Warden session checks.
 //!
-//! Slice 4 of the admin-surfaces epic (JEF-54): the fork-exact
-//! session check/response state machine against the fork module
+//! The session check/response state machine against the module
 //! set, with module loading gated behind an explicit deploy
 //! decision (default off / inert).
 //!
-//! Fork sources: `Anticheat.cpp` (`CreateWardenForInternal` gate),
-//! `Warden.cpp` (`HandlePacket` dispatch, challenge/response,
-//! checksum, clocks, penalty), `Warden.hpp:39-56` (sub-opcodes),
-//! `WardenModule.cpp` (triplet format + validation),
-//! `WardenModuleMgr.cpp` (directory scan, selection, missing
-//! warnings), `WardenKeyGenerator.h` (session-key derivation),
-//! `RC4.h`/`RC4.cpp` (OpenSSL EVP RC4: standard RC4),
-//! `World.cpp:1215-1223` (config defaults), `WorldSession.cpp`
-//! (`InitWarden` timing), `MiscHandler.cpp:1278-1288`
-//! (no-session drop), `Opcodes.cpp:815-816` (742/743),
-//! `Progression.h.in` (1.7.1 build gate 4695).
-//!
-//! What this ports: the `Warden.*` config family with fork
+//! What this covers: the `Warden.*` config family with safe
 //! defaults (everything enforcement-capable defaults off), the
 //! module-set descriptor load/select shape (`.bin` + sibling
 //! `.key`/`.cr`, Windows-vs-Mac classification), session
 //! creation gating (OS x enabled flag x players-only), and the
-//! full `HandlePacket` verdict table (accept / respond / kick /
+//! full packet verdict table (accept / respond / kick /
 //! ban-policy) over already-decrypted payloads, including the
 //! challenge/response handshake, the Windows checksum arm, and
 //! the timeout/scan clocks as data.
 //!
-//! Named seams (not this slice): RC4 wire application + the
-//! session-key plumbing that feeds it (keys are derived and
-//! rotated here; the transport applies them), the scan-content
-//! engine (`warden_checks` DB rows + scripted Lua/mem/page
-//! scans, so `CHEAT_CHECKS_RESULT` bodies are consumed with no
-//! positives), per-build init payloads (Lua/file/timing builders
-//! need client offsets), live `world_actor` dispatch wiring for
-//! `CMSG_WARDEN_DATA` (still hits the Phase 3 stub), the Warden
-//! update-thread timeout pump (state is here; the pump is not),
-//! fingerprint/char-enum holds, and ban/GM-announce plumbing
-//! (verdicts are data; the world side enforces them).
+//! Not here: RC4 wire application + the session-key plumbing
+//! that feeds it (keys are derived and rotated here; the
+//! transport applies them), the scan-content engine
+//! (`warden_checks` DB rows + scripted Lua/mem/page scans, so
+//! `CHEAT_CHECKS_RESULT` bodies are consumed with no positives),
+//! per-build init payloads (Lua/file/timing builders need client
+//! offsets), live `world_actor` dispatch wiring for warden-data
+//! packets (still hits the stub), the update-thread timeout pump
+//! (state is here; the pump is not), fingerprint/char-enum holds,
+//! and ban/GM-announce plumbing (verdicts are data; the world
+//! side enforces them).
 //!
-//! Security stance: no module is ever fetched (the fork reads
-//! them from `Warden.ModuleDir`; so do we — local files only,
-//! never a download), and with fork defaults (`WinEnabled` and
-//! `OSXEnabled` both false) [`create_session`] always returns
-//! `None`, so inbound `CMSG_WARDEN_DATA` keeps hitting the
-//! fork-exact [`NO_WARDEN_LOG`] drop. Enabling enforcement is an
-//! explicit deploy decision, exactly like the fork's.
+//! Security stance: no module is ever fetched (modules load from
+//! the local module dir only, never a download), and with default
+//! config (`WinEnabled` and `OSXEnabled` both false)
+//! [`create_session`] always returns `None`, so inbound
+//! warden-data packets keep hitting the [`NO_WARDEN_LOG`] drop.
+//! Enabling enforcement is an explicit deploy decision.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,7 +45,7 @@ use mangos_config::Config;
 use crate::auth::{ClientOs, ClientPlatform};
 use crate::security;
 
-/// `CMSG_WARDEN_DATA` sub-opcodes (`Warden.hpp:39-48`).
+/// Client warden-data sub-opcodes.
 pub mod client_op {
     /// Client has no module cached.
     pub const MODULE_MISSING: u8 = 0;
@@ -67,7 +53,7 @@ pub mod client_op {
     pub const MODULE_OK: u8 = 1;
     /// Cheat-check results.
     pub const CHEAT_CHECKS_RESULT: u8 = 2;
-    /// Memory-check results (fork: logged, no action).
+    /// Memory-check results (logged, no action).
     pub const MEM_CHECKS_RESULT: u8 = 3;
     /// Challenge/response reply.
     pub const HASH_RESULT: u8 = 4;
@@ -75,7 +61,7 @@ pub mod client_op {
     pub const MODULE_FAILED: u8 = 5;
 }
 
-/// `SMSG_WARDEN_DATA` sub-opcodes (`Warden.hpp:49-56`).
+/// Server warden-data sub-opcodes.
 pub mod server_op {
     /// Offer a module (hash + key + size).
     pub const MODULE_USE: u8 = 0;
@@ -91,47 +77,42 @@ pub mod server_op {
     pub const HASH_REQUEST: u8 = 5;
 }
 
-/// `Warden` signature size (`WardenModule.hpp`: 260).
+/// Module signature size (260).
 pub const MODULE_SIGNATURE_SIZE: usize = 260;
-/// RC4 key size (`WardenModule.hpp`: 16).
+/// RC4 key size (16).
 pub const MODULE_KEY_SIZE: usize = 16;
-/// Minimum module binary size, `SignatureSize + 4`
-/// (`WardenModule.cpp`: "Must be at least 264 bytes.").
+/// Minimum module binary size, signature size + 4 ("Must be at
+/// least 264 bytes.").
 pub const MODULE_MIN_BINARY_SIZE: usize = MODULE_SIGNATURE_SIZE + 4;
-/// `.cr` header: `memoryRead` + `pageScanCheck` + 9 scan opcodes
-/// (`WardenModule.cpp`).
+/// `.cr` header: memory-read + page-scan-check + 9 scan opcodes.
 pub const MODULE_CR_HEADER_SIZE: usize = 4 + 4 + 9;
-/// `ChallengeResponseEntry`: 16 seed + 20 reply + 16 + 16 keys.
+/// Challenge/response/key row: 16 seed + 20 reply + 16 + 16 keys.
 pub const CHALLENGE_ENTRY_SIZE: usize = 16 + 20 + 16 + 16;
-/// Max `MODULE_CACHE` chunk (`Warden.cpp:208`: 500).
+/// Max `MODULE_CACHE` chunk (500).
 pub const MODULE_CACHE_CHUNK_SIZE: usize = 500;
-/// Challenge seed length (`Warden.hpp`).
+/// Challenge seed length.
 pub const CHALLENGE_SEED_SIZE: usize = 16;
-/// Challenge reply length (`Warden.hpp`).
+/// Challenge reply length.
 pub const CHALLENGE_REPLY_SIZE: usize = 20;
-/// Challenge key length (`Warden.hpp`).
+/// Challenge key length.
 pub const CHALLENGE_KEY_SIZE: usize = 16;
-/// `CLIENT_BUILD_1_7_1` (`Progression.h.in:26`): the hash-result
-/// post-success init arm only runs above this build
-/// (`Warden.cpp:593-604`).
+/// Client build gate for the hash-result post-success init arm
+/// (4695): the arm only runs above this build.
 pub const CLIENT_BUILD_1_7_1: u32 = 4695;
-/// `Warden::MaxRequest` (`Warden.hpp`): scan-request budget the
-/// scan engine must respect when it lands.
+/// Scan-request budget the scan engine must respect when it
+/// lands.
 pub const MAX_REQUEST: usize = 256;
-/// `Warden::MaxReply` (`Warden.hpp`): scan-reply budget.
+/// Scan-reply budget.
 pub const MAX_REPLY: usize = 256;
 
-/// `MiscHandler.cpp:1282`: logged (then dropped) when
-/// `CMSG_WARDEN_DATA` arrives with no Warden session.
+/// Logged (then dropped) when warden data arrives with no Warden session.
 pub const NO_WARDEN_LOG: &str = "HandleWardenDataOpcode: warden interface not found!";
-/// `Warden::Update` short-packet kick (`Warden.cpp:640`); the
-/// fork's "occured" typo is verbatim.
+/// Short-packet kick log string; the "occured" typo is verbatim.
 pub const BYTE_BUFFER_KICK: &str = "ByteBufferException occured while parsing packet.  Kicking.";
-/// Response-timeout kick (`Warden.cpp:652`).
+/// Response-timeout kick log string.
 pub const TIMEOUT_KICK: &str = "Client response timeout.  Kicking.";
 
-/// `WardenActions` (`Anticheat.h:24-30`): log < kick < ban.
-/// The config default is `LOG` (`World.cpp:1221`).
+/// Penalty order: log < kick < ban. The config default is log.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WardenPenalty {
     Log,
@@ -139,9 +120,9 @@ pub enum WardenPenalty {
     Ban,
 }
 
-/// `Warden.*` config family (`World.cpp:1215-1223`).
+/// `Warden.*` config family.
 #[derive(Clone, Debug)]
-#[allow(clippy::struct_excessive_bools)] // fork Warden.* key family
+#[allow(clippy::struct_excessive_bools)] // `Warden.*` key family
 pub struct WardenConfig {
     /// `Warden.WinEnabled` (default false).
     pub win_enabled: bool,
@@ -155,8 +136,7 @@ pub struct WardenConfig {
     pub client_response_delay_secs: u32,
     /// `Warden.ScanFrequency` seconds (default 15).
     pub scan_frequency_secs: u32,
-    /// `Warden.DefaultPenalty` (default log; clamped log..=ban,
-    /// `World.cpp:1221`).
+    /// `Warden.DefaultPenalty` (default log; clamped log..=ban).
     pub default_penalty: WardenPenalty,
     /// `Warden.BanDuration` seconds (default 86400).
     pub ban_duration_secs: u32,
@@ -165,7 +145,7 @@ pub struct WardenConfig {
 }
 
 impl WardenConfig {
-    /// Read the family with fork defaults.
+    /// Read the family with safe defaults.
     #[must_use]
     pub fn from_config(cfg: &Config) -> Self {
         let penalty_raw = cfg.int_default("Warden.DefaultPenalty", 0).clamp(0, 2);
@@ -189,16 +169,15 @@ impl WardenConfig {
     }
 
     /// Enforcement exists only behind an explicit deploy
-    /// decision: both fork enable flags default off, so a
-    /// default config never creates sessions.
+    /// decision: both enable flags default off, so a default
+    /// config never creates sessions.
     #[must_use]
     pub fn enforcement_enabled(&self) -> bool {
         self.win_enabled || self.osx_enabled
     }
 }
 
-/// One pregenerated challenge/response/key row
-/// (`ChallengeResponseEntry`, `WardenModule.hpp`).
+/// One pregenerated challenge/response/key row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChallengeResponse {
     pub seed: [u8; CHALLENGE_SEED_SIZE],
@@ -214,7 +193,7 @@ pub struct WardenModuleData {
     pub binary: Vec<u8>,
     /// RC4 key sent alongside in `MODULE_USE`.
     pub key: [u8; MODULE_KEY_SIZE],
-    /// MD5 of `binary`, computed at load (`WardenModule.cpp`).
+    /// MD5 of `binary`, computed at load.
     pub hash: [u8; MODULE_KEY_SIZE],
     /// Module offset of the memory-read function (Win only).
     pub memory_read: u32,
@@ -223,16 +202,15 @@ pub struct WardenModuleData {
     /// Scan-function opcode map (all zero for Mac).
     pub opcodes: [u8; 9],
     /// First byte value unused by `opcodes`; Windows only —
-    /// the fork leaves it unset for Mac, so this is `None`
-    /// there (`WardenModule.cpp`).
+    /// unset for Mac, so this is `None` there.
     pub scan_terminator: Option<u8>,
     /// Pregenerated challenge rows from the `.cr` tail.
     pub challenges: Vec<ChallengeResponse>,
-    /// `WardenModule::Windows`: any opcode byte nonzero.
+    /// Windows module: any opcode byte nonzero.
     pub windows: bool,
 }
 
-/// Fork-exact module validation failures (`WardenModule.cpp`).
+/// Module validation failures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ModuleLoadError {
     TooSmall,
@@ -243,14 +221,13 @@ pub enum ModuleLoadError {
 }
 
 impl WardenModuleData {
-    /// Parse one triplet. Validation order and messages mirror
-    /// the fork constructor; I/O failures are reported by the
-    /// directory loader with the fork's open-failure strings.
+    /// Parse one triplet. I/O failures are reported by the
+    /// directory loader with open-failure strings.
     ///
     /// # Errors
     ///
-    /// Returns the fork's validation failure for a short binary,
-    /// a mis-sized key, a ragged challenge tail, or Windows rows
+    /// Returns the validation failure for a short binary, a
+    /// mis-sized key, a ragged challenge tail, or Windows rows
     /// missing either offset.
     pub fn parse(binary: &[u8], key: &[u8], challenge: &[u8]) -> Result<Self, ModuleLoadError> {
         if binary.len() < MODULE_MIN_BINARY_SIZE {
@@ -281,8 +258,8 @@ impl WardenModuleData {
             .zip(challenge.get(8..17).ok_or(header_error)?.iter())
             .for_each(|(slot, byte)| *slot = *byte);
         let windows = opcodes.iter().any(|&op| op != 0);
-        // First byte value no scan function uses
-        // (`WardenModule.cpp`); always exists (9 of 256 taken).
+        // First byte value no scan function uses; always exists
+        // (9 of 256 taken).
         let scan_terminator = if windows {
             Some(
                 (u8::MIN..=u8::MAX)
@@ -333,16 +310,15 @@ impl WardenModuleData {
     }
 }
 
-/// Loaded fork module set: Windows modules vs macOS modules
-/// (`WardenModuleMgr::m_winModules` / `m_macModules`).
+/// Loaded module set: Windows modules vs macOS modules.
 #[derive(Clone, Debug, Default)]
 pub struct ModuleSet {
     windows: Vec<Arc<WardenModuleData>>,
     mac: Vec<Arc<WardenModuleData>>,
 }
 
-/// Directory load outcome: the set plus one fork-format problem
-/// line per skipped module (`WardenModuleMgr.cpp`).
+/// Directory load outcome: the set plus one problem line per
+/// skipped module.
 #[derive(Debug)]
 pub struct ModuleLoadReport {
     pub set: ModuleSet,
@@ -350,9 +326,8 @@ pub struct ModuleLoadReport {
 }
 
 impl ModuleLoadError {
-    /// Fork constructor message for this failure
-    /// (`WardenModule.cpp`); the key-size arm needs the sibling
-    /// path the fork interpolates.
+    /// Constructor message for this failure; the key-size arm needs
+    /// the sibling path interpolated into it.
     #[must_use]
     pub fn message(&self, key_path: &str) -> String {
         match self {
@@ -373,16 +348,12 @@ impl ModuleLoadError {
 }
 
 impl ModuleSet {
-    /// Load every `*.bin` triplet in `dir` (flat, like the fork's
-    /// `GetModuleNames` + `.bin` filter). Siblings are the same
-    /// path with the trailing `bin` replaced by `key`/`cr`
-    /// (`WardenModuleMgr.cpp:62-64`). A missing or unreadable
-    /// directory yields an empty set; per-module failures are
-    /// collected fork-format (`"Failed to load %s - %s"`) and the
-    /// load continues. Read errors collapse to the fork's
-    /// open-failure strings (the fork distinguishes stream-read
-    /// failures with path-specific text; the trigger — a bad
-    /// triplet — is identical).
+    /// Load every `*.bin` triplet in `dir` (flat, `.bin` filter).
+    /// Siblings are the same path with the trailing `bin` replaced
+    /// by `key`/`cr`. A missing or unreadable directory yields an
+    /// empty set; per-module failures are collected
+    /// (`"Failed to load %s - %s"`) and the load continues. Read
+    /// errors collapse to open-failure strings.
     #[must_use]
     pub fn load_from_dir(dir: &Path) -> ModuleLoadReport {
         let mut set = Self::default();
@@ -431,7 +402,7 @@ impl ModuleSet {
     }
 
     /// Missing-module warnings when the matching OS gate is on
-    /// (`WardenModuleMgr.cpp:83-94`, backticks verbatim).
+    /// (backticks verbatim).
     #[must_use]
     pub fn missing_module_warnings(&self, cfg: &WardenConfig) -> Vec<String> {
         let mut warnings = Vec::new();
@@ -450,7 +421,7 @@ impl ModuleSet {
         warnings
     }
 
-    /// Module count per OS (the fork picks `urand(0, len - 1)`).
+    /// Module count per OS.
     #[must_use]
     pub fn windows_module_count(&self) -> usize {
         self.windows.len()
@@ -462,31 +433,29 @@ impl ModuleSet {
         self.mac.len()
     }
 
-    /// Module by caller-drawn index (the caller draws
-    /// `urand(0, count - 1)` like `GetWindowsModule`).
+    /// Module by caller-drawn index.
     #[must_use]
     pub fn windows_module(&self, index: usize) -> Option<&Arc<WardenModuleData>> {
         self.windows.get(index)
     }
 
-    /// Module by caller-drawn index (like `GetMacModule`).
+    /// Module by caller-drawn index.
     #[must_use]
     pub fn mac_module(&self, index: usize) -> Option<&Arc<WardenModuleData>> {
         self.mac.get(index)
     }
 }
 
-/// Initial RC4 keys from the session key `K`
-/// (`WardenKeyGenerator.h`): `taken = size / 2`,
-/// `o1 = SHA1(first half)`, `o2 = SHA1(second half)`, then 16
-/// bytes for input and 16 for output, refilling `o0` by
+/// Initial RC4 keys from the session key `K`: `taken = size /
+/// 2`, `o1 = SHA1(first half)`, `o2 = SHA1(second half)`, then
+/// 16 bytes for input and 16 for output, refilling `o0` by
 /// `SHA1(o1 || o0 || o2)` every 20 bytes.
 ///
-/// Deviation note: the fork reads its uninitialized `taken`
-/// member on the first `Generate`, so its first fill timing is
-/// undefined; the port performs `FillUp` first, the only defined
-/// steady state. The regression suite pins this reading with
-/// golden vectors from an independent SHA1 oracle.
+/// Deviation note: its uninitialized `taken` member is read on
+/// the first `Generate`, so the first fill timing is undefined;
+/// this performs `FillUp` first, the only defined steady state.
+/// The regression suite pins this reading with golden vectors
+/// from an independent SHA1 oracle.
 #[must_use]
 pub fn derive_initial_keys(k_bytes: &[u8]) -> ([u8; 16], [u8; 16]) {
     fn sha1_20(data: &[u8]) -> [u8; 20] {
@@ -520,11 +489,9 @@ pub fn derive_initial_keys(k_bytes: &[u8]) -> ([u8; 16], [u8; 16]) {
     (input, output)
 }
 
-/// Standard RC4 (the fork delegates to OpenSSL EVP RC4,
-/// `RC4.h`): KSA over the key, PRGA XOR per byte. Carried here
-/// so key rotation has a tested application point; the live
-/// transport applies it around `SMSG`/`CMSG_WARDEN_DATA` frames
-/// when the wire seam lands.
+/// Standard RC4: KSA over the key, PRGA XOR per byte. Carried here so
+/// key rotation has a tested application point; the live transport
+/// applies it around warden-data frames when the wire seam lands.
 #[derive(Clone, Debug)]
 pub struct Rc4 {
     state: [u8; 256],
@@ -533,9 +500,8 @@ pub struct Rc4 {
 }
 
 impl Rc4 {
-    /// Key-schedule from `key` (the fork always uses 16-byte
-    /// keys; an empty key keeps the identity permutation,
-    /// documented because the fork never exercises it).
+    /// Key-schedule from `key` (16-byte keys; an empty key keeps
+    /// the identity permutation).
     #[must_use]
     pub fn new(key: &[u8]) -> Self {
         let mut state = [0u8; 256];
@@ -567,9 +533,8 @@ impl Rc4 {
     }
 }
 
-/// One verified packet checksum (`Warden::BuildChecksum`,
-/// `Warden.cpp:411-423`): SHA1 over the bytes, XOR-folded as
-/// five little-endian `u32`s.
+/// One verified packet checksum: SHA1 over the bytes, XOR-folded
+/// as five little-endian `u32`s.
 #[must_use]
 pub fn build_checksum(data: &[u8]) -> u32 {
     let digest: [u8; 20] = Sha1::digest(data).into();
@@ -582,11 +547,11 @@ pub fn build_checksum(data: &[u8]) -> u32 {
     checksum
 }
 
-/// Session-check outcome. `Send` carries the plaintext
-/// `SMSG_WARDEN_DATA` body (sub-opcode first); the transport
-/// frames it as opcode 742 and RC4-encrypts it when the wire
-/// seam lands. `Ban`/`Note`/`Ready` mirror `ApplyPenalty` and
-/// `InitializeClient` state for the future world-side owner.
+/// Session-check outcome. `Send` carries the plaintext warden-data
+/// body (sub-opcode first); the transport frames it as opcode 742
+/// and RC4-encrypts it when the wire seam lands. `Ban`/`Note`/`Ready`
+/// carry the penalty/initialize state for the future world-side
+/// owner.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WardenEvent {
     Send(Vec<u8>),
@@ -598,20 +563,17 @@ pub enum WardenEvent {
         duration_secs: u32,
     },
     Note(String),
-    /// `m_initialized` flipped true: the fork releases the held
-    /// char-enum here (a seam; no packet is emitted by this
-    /// module).
+    /// Initialized flip: releases the held char-enum here (a seam;
+    /// no packet is emitted by this module).
     Ready,
 }
 
-/// Live Warden session (`Warden`, `Warden.cpp:103-123`).
-/// Clocks are absolute millisecond timestamps supplied by the
-/// caller (`WorldTimer::getMSTime` in the fork); crypto state
-/// tracks the `HandleChallengeResponse` key rotation
-/// (`Warden.cpp:167-173`) while the transport seam owns
+/// Live Warden session. Clocks are absolute millisecond
+/// timestamps supplied by the caller; crypto state tracks the
+/// challenge-response key rotation while the transport seam owns
 /// applying it.
 #[derive(Clone, Debug)]
-#[allow(clippy::struct_excessive_bools)] // fork session flag mirror
+#[allow(clippy::struct_excessive_bools)] // session flag set
 pub struct WardenSession {
     account_id: u32,
     client_build: u32,
@@ -629,13 +591,12 @@ pub struct WardenSession {
 }
 
 /// Create the session for an authenticated client, or `None`
-/// when Warden stays inert for it (`Anticheat.cpp`
-/// `CreateWardenForInternal`): GMs skip only under
+/// when Warden stays inert for it: GMs skip only under
 /// `PlayersOnly`; Windows needs `WinEnabled`, Mac needs
-/// `OSXEnabled`; Mac takes a module only on x86 (`WardenMac`
-/// constructor). `pick` is the caller's `urand(0, count - 1)`
-/// draw, so selection randomness stays with the world side.
-#[allow(clippy::too_many_arguments)] // one fork gate row per input
+/// `OSXEnabled`; Mac takes a module only on x86. `pick` is the
+/// caller's random draw, so selection randomness stays with the
+/// world side.
+#[allow(clippy::too_many_arguments)] // one gate row per input
 #[must_use]
 pub fn create_session(
     account_id: u32,
@@ -688,7 +649,7 @@ impl WardenSession {
         self.account_id
     }
 
-    /// Whether a fork module backs this session.
+    /// Whether a module backs this session.
     #[must_use]
     pub fn has_module(&self) -> bool {
         self.module.is_some()
@@ -701,7 +662,8 @@ impl WardenSession {
         self.windows_client
     }
 
-    /// `m_initialized`: the fork releases the held char-enum now.
+    /// Whether the session is initialized (releases the held
+    /// char-enum).
     #[must_use]
     pub fn is_initialized(&self) -> bool {
         self.initialized
@@ -726,16 +688,14 @@ impl WardenSession {
         (self.input_key, self.output_key)
     }
 
-    /// Current stream XOR (`m_xor`): `inputKey[0]`, updated to
-    /// `clientKey[0]` on challenge success.
+    /// Current stream XOR: `input_key[0]`, updated to the client
+    /// key's first byte on challenge success.
     #[must_use]
     pub fn stream_xor(&self) -> u8 {
         self.xor
     }
 
-    /// Response clock expired (`Warden::Update` timeout arm,
-    /// `Warden.cpp:651-656`; the fork skips it under `_DEBUG`,
-    /// the port always enforces release behavior).
+    /// Response clock expired (always enforced).
     #[must_use]
     pub fn check_timeout(&self, now_ms: u64) -> Option<WardenEvent> {
         if self
@@ -750,8 +710,8 @@ impl WardenSession {
         }
     }
 
-    /// Scan clock expired. The fork additionally requires empty
-    /// pending/enqueued scans; that half belongs to the scan
+    /// Scan clock expired. The scan engine additionally requires
+    /// empty pending/enqueued scans; that half belongs to the scan
     /// engine seam, so this only reports the clock.
     #[must_use]
     pub fn scan_due(&self, now_ms: u64) -> bool {
@@ -759,7 +719,7 @@ impl WardenSession {
             .is_some_and(|deadline| now_ms > deadline)
     }
 
-    /// (Re)start the scan clock (`BeginScanClock`).
+    /// (Re)start the scan clock.
     pub fn begin_scan_clock(&mut self, now_ms: u64, cfg: &WardenConfig) {
         self.scan_deadline_ms = Some(now_ms + u64::from(cfg.scan_frequency_secs) * 1000);
     }
@@ -776,11 +736,10 @@ impl WardenSession {
         self.scan_deadline_ms = None;
     }
 
-    /// Fork-exact `HandlePacket` verdicts (`Warden.cpp:472-623`)
-    /// over the already-decrypted body (RC4 application is the
-    /// transport seam). `challenge_pick` selects the challenge
-    /// row on `MODULE_OK`, like the fork's `urand`.
-    #[allow(clippy::too_many_lines)] // fork dispatch table transcription
+    /// Packet verdicts over the already-decrypted body (RC4
+    /// application is the transport seam). `challenge_pick`
+    /// selects the challenge row on `MODULE_OK`.
+    #[allow(clippy::too_many_lines)] // dispatch table
     pub fn handle_packet(
         &mut self,
         now_ms: u64,
@@ -796,7 +755,7 @@ impl WardenSession {
             return events;
         };
         // While a challenge is pending, only the hash result is
-        // accepted (`Warden.cpp:483-489`).
+        // accepted.
         if self.challenge.is_some() && opcode != client_op::HASH_RESULT {
             events.push(WardenEvent::Kick {
                 reason: format!(
@@ -820,9 +779,8 @@ impl WardenSession {
                             reason: "Failed to load module.  Kicking.".to_string(),
                         });
                     } else {
-                        // `SendModuleToClient` (`Warden.cpp:199-225`):
-                        // 500-byte MODULE_CACHE chunks, then the
-                        // response clock runs.
+                        // Module send: 500-byte `MODULE_CACHE` chunks,
+                        // then the response clock runs.
                         for chunk in module.binary.chunks(MODULE_CACHE_CHUNK_SIZE) {
                             let mut packet = Vec::with_capacity(1 + 2 + chunk.len());
                             packet.push(server_op::MODULE_CACHE);
@@ -845,11 +803,9 @@ impl WardenSession {
                 }),
                 Some(module) => {
                     self.module_send_pending = false;
-                    // `RequestChallenge` (`Warden.cpp:125-145`):
-                    // random row, HASH_REQUEST + seed, clock runs.
-                    // The fork asserts a non-empty row table; an
-                    // empty table withholds the challenge instead
-                    // (safe direction: the fork would abort).
+                    // Challenge request: random row, hash-request +
+                    // seed, clock runs. An empty table withholds the
+                    // challenge instead (safe direction).
                     if module.challenges.is_empty() {
                         events.push(WardenEvent::Note(
                             "Module has no challenge rows; challenge withheld".to_string(),
@@ -867,11 +823,10 @@ impl WardenSession {
                 }
             },
             client_op::CHEAT_CHECKS_RESULT => {
-                // Windows non-maiev checksum arm
-                // (`Warden.cpp:533-552`).
+                // Windows non-maiev checksum arm.
                 if self.windows_client && !self.maiev {
-                    // Short headers throw in the fork's stream
-                    // reads (`ByteBufferException` → kick).
+                    // Short headers throw in the stream reads
+                    // (malformed → kick).
                     let (Some(len_bytes), Some(sum_bytes)) = (body.get(0..2), body.get(2..6))
                     else {
                         events.push(WardenEvent::Kick {
@@ -900,14 +855,13 @@ impl WardenSession {
                         return events;
                     }
                 }
-                // `ReadScanResults` (`Warden.cpp:322-351`): no scan
-                // engine is ported, so the pending set is always
-                // empty and results are consumed with no
-                // positives (named seam).
+                // Scan results: no scan engine here, so the pending
+                // set is always empty and results are consumed with
+                // no positives.
                 self.stop_timeout();
                 if self.maiev {
                     if let Some(module) = self.module.clone() {
-                        // `SendModuleUse` (`Warden.cpp:177-197`).
+                        // Module use: offer hash + key + size.
                         let mut packet =
                             Vec::with_capacity(1 + MODULE_KEY_SIZE + MODULE_KEY_SIZE + 4);
                         packet.push(server_op::MODULE_USE);
@@ -925,30 +879,29 @@ impl WardenSession {
                     self.begin_scan_clock(now_ms, cfg);
                 }
                 // Maiev without a module initializes on the first
-                // check (`Warden.cpp:565-567`).
+                // check.
                 if self.maiev && self.module.is_none() && !self.initialized {
                     self.initialized = true;
                     events.push(WardenEvent::Ready);
                 }
             }
             client_op::MEM_CHECKS_RESULT => {
-                // `Warden.cpp:572-577`: logged, explicitly no
-                // action ("FIXME: Find when/why/how ...").
+                // Logged, explicitly no action.
                 events.push(WardenEvent::Note("Received mem checks result".to_string()));
             }
             client_op::HASH_RESULT => {
                 events.push(WardenEvent::Note("Received hash result".to_string()));
                 match self.challenge.take() {
-                    // `HandleChallengeResponse` (`Warden.cpp:147-175`).
+                    // Challenge-response handling.
                     None => events.push(WardenEvent::Kick {
                         reason: "sent challenge response without request having been made"
                             .to_string(),
                     }),
                     Some(row) => {
                         if body.len() != CHALLENGE_REPLY_SIZE || body != row.reply.as_slice() {
-                            // The fork leaves the pending row set
-                            // and kicks; keep it so a second stray
-                            // reply hits the same arm.
+                            // The pending row stays set and kicks;
+                            // keep it so a second stray reply hits
+                            // the same arm.
                             self.challenge = Some(row);
                             events.push(WardenEvent::Kick {
                                 reason: "failed challenge response".to_string(),
@@ -962,17 +915,17 @@ impl WardenSession {
                                 "Challenge response validated.  Warden packet encryption initialized."
                                     .to_string(),
                             ));
-                            // Pre-1.8 clients never tick the module
-                            // (`Warden.cpp:589-604`): no init, no
-                            // scans, nothing further to enforce.
+                            // Pre-1.8 clients never tick the module:
+                            // no init, no scans, nothing further to
+                            // enforce.
                             if self.client_build > CLIENT_BUILD_1_7_1 {
                                 if !self.initialized {
                                     self.initialized = true;
                                     events.push(WardenEvent::Ready);
                                 }
                                 self.begin_scan_clock(now_ms, cfg);
-                                // `RequestScans(InitialLogin)` bytes
-                                // belong to the scan engine seam.
+                                // Initial-login scan bytes belong to the
+                                // scan engine seam.
                             }
                         }
                     }
@@ -989,11 +942,10 @@ impl WardenSession {
     }
 }
 
-/// Penalty resolution (`Warden::ApplyPenalty`,
-/// `Warden.cpp:425-434`): an explicit penalty wins, else the
-/// scan's own, else the configured default. Scans are a seam, so
-/// callers pass `None` until they land; the ban duration comes
-/// from `Warden.BanDuration` at the enforcement site.
+/// Penalty resolution: an explicit penalty wins, else the scan's
+/// own, else the configured default. Scans are a seam, so callers
+/// pass `None` until they land; the ban duration comes from
+/// `Warden.BanDuration` at the enforcement site.
 #[must_use]
 pub fn resolve_penalty(scan_penalty: Option<WardenPenalty>, cfg: &WardenConfig) -> WardenPenalty {
     scan_penalty.unwrap_or(cfg.default_penalty)

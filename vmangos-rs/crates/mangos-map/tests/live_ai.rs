@@ -1,4 +1,4 @@
-//! Live AI/melee evidence on the dev bench (Slice 6a):
+//! Live AI/melee evidence on the dev bench:
 //! proximity aggro on a Defias Pillager, chase + white
 //! swings with damage bounds from independent SQL
 //! (`creature_classlevelstats` + template damage
@@ -77,7 +77,7 @@ fn dist2d(a: Position, b: Position) -> f32 {
 }
 
 fn heal_player_full(map: &mut Map, player_guid: ObjectGuid) {
-    // The Slice 3 naked-stat subset leaves the bench
+    // The naked-stat subset leaves the bench
     // warrior with very low max health, so the dummy
     // pool is raised for the scenario duration.
     let player = map.player_mut(player_guid).expect("player");
@@ -458,7 +458,7 @@ fn bench_creature_ai_and_melee() {
         "warrior gained no rage from damage taken"
     );
 
-    // --- Spell threat (Rend from Slice 5) --------------
+    // --- Spell threat (Rend) --------------
     // The pillager out-damages the level-19 bench warrior
     // over a long scenario, so health is topped up
     // between phases (in-memory only; healing systems
@@ -466,7 +466,7 @@ fn bench_creature_ai_and_melee() {
     heal_player_full(&mut map, player_guid);
     // Rend is stance-gated (Battle/Defensive): enter
     // Battle Stance first so this threat leg casts under
-    // fork-legal conditions.
+    //-legal conditions.
     let stance_outcome = map.cast_spell(
         player_guid,
         2457,
@@ -609,9 +609,9 @@ fn bench_creature_ai_and_melee() {
     );
 
     // --- Friendly guard never proximity-aggros ---------
-    // Regression (Tier 4 gnome probe): proximity aggro
-    // lacked the fork `IsHostileTo` reaction gate
-    // (BasicAI.cpp:64), so the Coldridge Mountaineer
+    // Regression: proximity aggro
+    // lacked the `is_hostile_to` reaction gate
+    // , so the Coldridge Mountaineer
     // (853, level 55) one-shot fresh level-1 characters
     // at the dwarf/gnome spawn point. Stand next to the
     // guard for 10 s: no combat, no damage.

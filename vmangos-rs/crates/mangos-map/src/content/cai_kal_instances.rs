@@ -6,9 +6,8 @@
 //! (`CreatureScriptAi` variants, `for_script` arms, `creature_script_*`
 //! arms) stays in the parent `content` module and routes here.
 //!
-//! Fork: `vmangos/src/scripts/kalimdor/` (`onyxias_lair/`,
-//! `maraudon/`, `zulfarrak/`, `wailing_caverns/`, `westfall/` per-census
-//! files below; escort `FollowerAI` batches stay untranscribed).
+//! Covers Maraudon, Onyxia's Lair, Zul'Farrak, Wailing Caverns and Westfall
+//! (per-script census below; escort batches are not implemented).
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -20,37 +19,29 @@ use super::*;
 //
 // Per script {script_name, variant, state struct, hooks}:
 // - celebras_the_cursed -> CelebrasTheCursed, CelebrasTheCursedAi,
-//   reset/just_died/update (boss_celebras_the_cursed.cpp 51-116).
-// - celebras_spirit -> ESCORT-FRAMEWORK (npc_escortAI, cpp 120-321).
-// - go_book_celebras -> GO kind (cpp 292-309), not transcribed.
-// - boss_landslide -> Landslide, LandslideAi, reset/update
-//   (boss_landslide.cpp 30-83).
+// reset/just_died/update.
+// - celebras_spirit -> ESCORT-FRAMEWORK.
+// - go_book_celebras -> GO kind, not implemented.
+// - boss_landslide -> Landslide, LandslideAi, reset/update.
 // - boss_noxxion -> Noxxion, NoxxionAi, reset/just_died/update +
-//   noxxion_summon_adds helper (boss_noxxion.cpp 29-124).
+// noxxion_summon_adds helper.
 // - boss_onyxia -> Onyxia, OnyxiaAi, reset/aggro/just_died/enter_evade/
-//   just_summoned/killed_unit/movement_inform/update + phase/transition
-//   helpers (boss_onyxia.cpp 110-744).
-// - npc_onyxian_whelp -> OnyxianWhelp, STATELESS, aggro/update
-//   (boss_onyxia.cpp 748-764).
+//   just_summoned/killed_unit/movement_inform/update + phase/transition helpers.
+// - npc_onyxian_whelp -> OnyxianWhelp, STATELESS, aggro/update.
 // - npc_sergeant_bly -> SergeantBly, SergeantBlyAi,
-//   reset/update/on_script_event(NODISP) (zulfarrak.cpp 49-150).
+// reset/update/on_script_event(NODISP).
 // - npc_weegli_blastfuse -> WeegliBlastfuse, WeegliBlastfuseAi,
 //   reset/attack_start/movement_inform/on_script_event(NODISP)/update +
-//   destroy_door/run_after_explosion_1/2 helpers (zulfarrak.cpp 242-436).
-// - ward_zumrah -> WardZumrah, WardZumrahAi, reset/update
-//   (zulfarrak.cpp 518-542).
-// - go_shallow_grave / go_troll_cage / go_table_theka -> GO kinds
-//   (zulfarrak.cpp 485-512); at_zumrah / at_antusul -> areatrigger kinds
-//   (cpp 560-629), not transcribed.
-// - npc_belnistrasz -> ESCORT-FRAMEWORK (npc_escortAI,
-//   razorfen_downs.cpp 71-273); go_gong -> GO kind (cpp 293-303).
-// - npc_willix_the_importer -> ESCORT-FRAMEWORK (npc_escortAI,
-//   razorfen_kraul.cpp 58-133); npc_snufflenose_gopher ->
-//   ESCORT-FRAMEWORK (FollowerAI, cpp 169-289).
-// - npc_disciple_of_naralex -> ESCORT-FRAMEWORK (npc_escortAI,
-//   wailing_caverns.cpp 74-604).
+// destroy_door/run_after_explosion_1/2 helpers.
+// - ward_zumrah -> WardZumrah, WardZumrahAi, reset/update.
+// - go_shallow_grave / go_troll_cage / go_table_theka -> GO kinds;
+//   at_zumrah / at_antusul -> areatrigger kinds (not implemented).
+// - npc_belnistrasz -> ESCORT-FRAMEWORK; go_gong -> GO kind (not implemented).
+// - npc_willix_the_importer -> ESCORT-FRAMEWORK; npc_snufflenose_gopher ->
+//   ESCORT-FRAMEWORK.
+// - npc_disciple_of_naralex -> ESCORT-FRAMEWORK.
 // - npc_evolving_ectoplasm -> EvolvingEctoplasm, EvolvingEctoplasmAi,
-//   reset/spell_hit/update (wailing_caverns.cpp 619-690).
+// reset/spell_hit/update.
 //
 // Reused from content.rs (NOT redefined): DONE, IN_PROGRESS,
 // MAR_TYPE_CELEBRAS, ONY_DATA_ONYXIA_EVENT, ZF_EVENT_PYRAMID,
@@ -59,38 +50,38 @@ use super::*;
 // ZF_PYRAMID_KILLED_ALL_TROLLS, ZF_GO_END_DOOR, CAGE_PYRAMID_CAGES_OPEN
 // (= 1), CAGE_FACTION_FREED (= 250), STAND_STATE_STAND, SHEATH_MELEE.
 //
-// ---- `boss_celebras_the_cursed.cpp` defines (cpp 27-49) ----
-// `SPELL_WRATH` (21807), `SPELL_ENTANGLINGROOTS` (12747),
-// `SPELL_CORRUPT_FORCES` (21968). GO ids / says / quest ids are
+// ---- defines ----
+// `SPELL_WRATH`:, `SPELL_ENTANGLINGROOTS`:,
+// `SPELL_CORRUPT_FORCES`:. GO ids / says / quest ids are
 // escort-or-GO-owned (census only); dropped here.
 const CELEBRAS_SPELL_WRATH: u32 = 21_807;
 const CELEBRAS_SPELL_ENTANGLING_ROOTS: u32 = 12_747;
 const CELEBRAS_SPELL_CORRUPT_FORCES: u32 = 21_968;
 
-// ---- `boss_landslide.cpp` defines (cpp 26-28) ----
+// ---- defines ----
 const LANDSLIDE_SPELL_KNOCKAWAY: u32 = 18_670;
 const LANDSLIDE_SPELL_TRAMPLE: u32 = 5568;
 const LANDSLIDE_SPELL_LANDSLIDE: u32 = 21_808;
 
-// ---- `boss_noxxion.cpp` defines (cpp 26-27) ----
+// ---- defines ----
 const NOXXION_SPELL_TOXIC_VOLLEY: u32 = 21_687;
 const NOXXION_SPELL_UPPERCUT: u32 = 22_916;
-// `DoSpawnCreature(13456, ...)` add entry (cpp 57, fork literal).
+// `DoSpawnCreature(13456, ...)` add entry (literal).
 const NOXXION_NPC_ADD: u32 = 13_456;
-/// `UNIT_FLAG_NOT_SELECTABLE` (`UnitDefines.h:566`); same bit as
+/// `UNIT_FLAG_NOT_SELECTABLE` ; same bit as
 /// `ST_UNIT_FLAG_NOT_SELECTABLE` / `DOOMGRIP_UNIT_FLAG_NOT_SELECTABLE`.
 const NOXXION_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
-/// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN` (`ObjectDefines.h:63`).
+/// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN`.
 const NOXXION_TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN: u32 = 2;
 // Display ids 11172 (Noxxion) / 11686 (invisible) intentionally have no
 // consts: display writes are NEEDS-MAP-HELPERs, so no method reads them
 // (vael `MODEL_INVISIBLE` precedent). Faction literals 14/35 stay inline
 // with comments (phalanx precedent).
 
-// ---- `boss_onyxia.cpp` enum (cpp 33-82) ----
-// Commented-out `SPELL_ENGULFINGFLAMES` (20019) / `SPELL_BREATH` (21131) /
-// `SPELL_SUMMONWHELP` (17646): never cast; dropped (see unresolved).
-// `SPELL_DEEPBREATH` (23461) is in the live enum but no AI body reads it
+// ---- enum ----
+// Commented-out `SPELL_ENGULFINGFLAMES`: / `SPELL_BREATH`: /
+// `SPELL_SUMMONWHELP`:: never cast; dropped (see unresolved).
+// `SPELL_DEEPBREATH`: is in the live enum but no AI body reads it
 // (breaths fire via the `aMoveData` row spells); dropped (see unresolved).
 const ONY_SAY_AGGRO: i32 = 8286;
 const ONY_SAY_KILL: i32 = 8287;
@@ -116,9 +107,9 @@ const ONY_SPELL_BREATH_NW_TO_SE: u32 = 18_584;
 const ONY_SPELL_BREATH_SW_TO_NE: u32 = 18_596;
 const ONY_SPELL_BREATH_NE_TO_SW: u32 = 18_617;
 const ONY_NPC_ONYXIAN_WHELP: u32 = 11_262;
-/// `NPC_ONYXIAN_WARDER` (12129): aggro respawn sweep (`boss_onyxia.cpp:293`).
+/// `NPC_ONYXIAN_WARDER`:: aggro respawn sweep.
 const ONY_NPC_ONYXIAN_WARDER: u32 = 12_129;
-/// `EncounterState::NOT_STARTED` (`ScriptedInstance.h`); same value as
+/// `EncounterState::NOT_STARTED` ; same value as
 /// `ZF_NOT_STARTED` / `SCH_NOT_STARTED`, restated per script.
 const ONY_NOT_STARTED: u32 = 0;
 const ONY_DEPART_FLIGHT: u32 = 20;
@@ -126,29 +117,29 @@ const ONY_LANDING_FLIGHT: u32 = 21;
 const ONY_PHASE_ONE: u8 = 1;
 const ONY_PHASE_TWO: u8 = 2;
 const ONY_PHASE_THREE: u8 = 3;
-/// `ONYXIA_AGGRO_RANGE` (cpp 84).
+/// `ONYXIA_AGGRO_RANGE`.
 const ONY_AGGRO_RANGE: f32 = 58.0;
-/// `ONYXIA_NORMAL_SPEED` (cpp 86, `MOVE_RUN`).
+/// `ONYXIA_NORMAL_SPEED` (`MOVE_RUN`).
 const ONY_NORMAL_SPEED: f32 = 1.285_71;
-/// `ONYXIA_BREATH_SPEED` (cpp 87, `MOVE_RUN`).
+/// `ONYXIA_BREATH_SPEED` (`MOVE_RUN`).
 const ONY_BREATH_SPEED: f32 = 3.0;
-/// `EMOTE_ONESHOT_LIFTOFF` (`SharedDefines.h:540`).
+/// `EMOTE_ONESHOT_LIFTOFF`.
 const ONY_EMOTE_LIFTOFF: u32 = 292;
-/// `EMOTE_ONESHOT_LAND` (`SharedDefines.h:541`, nefarian precedent).
+/// `EMOTE_ONESHOT_LAND` (nefarian precedent).
 const ONY_EMOTE_LAND: u32 = 293;
-/// `UNIT_STAND_STATE_SLEEP` (`UnitDefines.h:105`); `STAND` reuses the
+/// `UNIT_STAND_STATE_SLEEP` ; `STAND` reuses the
 /// existing `STAND_STATE_STAND` in `content.rs` (ST_ precedent).
 const ONY_STAND_STATE_SLEEP: u8 = 3;
-/// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN` (`ObjectDefines.h:63`).
+/// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN`.
 const ONY_TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN: u32 = 2;
-/// `MOVE_PATHFINDING` (`MotionMaster.h:71`); same bit as
+/// `MOVE_PATHFINDING` ; same bit as
 /// `RFD_MOVE_PATHFINDING`, restated per script.
 const ONY_MOVE_PATHFINDING: u32 = 0x001;
-/// `MOVE_FLY_MODE` (`MotionMaster.h:74`).
+/// `MOVE_FLY_MODE`.
 const ONY_MOVE_FLY_MODE: u32 = 0x008;
-/// `aMoveData` (cpp 97-106): (loc id, end id, breath spell, x, y, z,
+/// `aMoveData`: (loc id, end id, breath spell, x, y, z,
 /// ground z). Floats truncated to f32-stable digits (see unresolved
-/// NOTE-2); fork values kept otherwise.
+/// NOTE-2); values kept otherwise.
 const ONY_MOVE_DATA: [(u32, u32, u32, f32, f32, f32, f32); 8] = [
     (
         0,
@@ -223,43 +214,43 @@ const ONY_MOVE_DATA: [(u32, u32, u32, f32, f32, f32, f32); 8] = [
         -85.054_054,
     ),
 ];
-/// `afSpawnLocations` (cpp 108): (x, y, z).
+/// `afSpawnLocations`: (x, y, z).
 const ONY_SPAWN_LOCATIONS: [[f32; 3]; 2] =
     [[-30.127, -254.463, -89.440], [-30.817, -177.106, -89.258]];
 
-// ---- `zulfarrak.cpp` enums ----
-// `blyAndCrewFactions` (cpp 26-31): `FACTION_FRIENDLY` (35) only appears in
+// ---- enums ----
+// `blyAndCrewFactions`: `FACTION_FRIENDLY`: only appears in
 // a commented-out line; dropped (see unresolved).
 const BLY_SAY_1: i32 = 3882;
 const BLY_SAY_2: i32 = 3884;
 const BLY_SAY_WEEGLI: i32 = 3811;
 const BLY_SPELL_SHIELD_BASH: u32 = 11_972;
 const BLY_SPELL_REVENGE: u32 = 12_170;
-/// `FACTION_HOSTILE` (`blyAndCrewFactions`, cpp 28).
+/// `FACTION_HOSTILE` (`blyAndCrewFactions`).
 const BLY_FACTION_HOSTILE: u32 = 14;
-// `FACTION_FREED` (250) reuses `CAGE_FACTION_FREED`; gossip text/menu ids
+// `FACTION_FREED`: reuses `CAGE_FACTION_FREED`; gossip text/menu ids
 // are handler-owned (census only).
 
-// `weegliSpells` (cpp 224-230): `SPELL_WEEGLIS_BARREL` (10772) and
-// `SPELL_GOBLIN_LAND_MINE` (21688) are never cast (no UpdateAI arm);
+// `weegliSpells`: `SPELL_WEEGLIS_BARREL`: and
+// `SPELL_GOBLIN_LAND_MINE`: are never cast (no UpdateAI arm);
 // dropped (see unresolved).
 const WEEGLI_SPELL_BOMB: u32 = 8858;
 const WEEGLI_SPELL_SHOOT: u32 = 6660;
 const WEEGLI_SAY_OHNO: i32 = 3744;
 const WEEGLI_SAY_OK_I_GO: i32 = 3785;
 const WEEGLI_SAY_CHIEF_DOOR: i32 = 6067;
-/// Explosive charge gameobject (`zulfarrak.cpp:375`).
+/// Explosive charge gameobject.
 const WEEGLI_GO_EXPLOSIVE_CHARGE: u32 = 144_065;
-/// `SHEATH_STATE_RANGED` (`UnitDefines.h:172`, eris precedent).
+/// `SHEATH_STATE_RANGED` (eris precedent).
 const WEEGLI_SHEATH_RANGED: u8 = 2;
 // `LandMine_Timer` (30000, ctor-only, never read) dropped (see unresolved).
-// `explosiveGUID` now lives on the lane state (S-41E spawn seam); its
+// `explosiveGUID` now lives on the lane state (spawn seam); its
 // `UseDoorOrButton` consumer rides the GO-use marker below (see unresolved).
 
-// `ward_zumrahAI` spell (cpp 536, fork literal).
+// `ward_zumrahAI` spell (literal).
 const ZUMRAH_WARD_SPELL_SKELETON: u32 = 11_088;
 
-// ---- `wailing_caverns.cpp` `EvolvingEctoplasmAI` enum (cpp 606-617) ----
+// ---- `EvolvingEctoplasmAI` enum ----
 const ECTO_SPELL_IMMUNE_FIRE: u32 = 7942;
 const ECTO_SPELL_IMMUNE_FROST: u32 = 7940;
 const ECTO_SPELL_IMMUNE_NATURE: u32 = 7941;
@@ -269,12 +260,12 @@ const ECTO_SPELL_TRANSFORM_BLUE: u32 = 7944;
 const ECTO_SPELL_TRANSFORM_GREEN: u32 = 7945;
 const ECTO_SPELL_TRANSFORM_BLACK: u32 = 7946;
 
-// ---- state structs (fork member order) ----
+// ---- state structs (member order) ----
 
-/// `npc_daphne_stilwellAI` state (`westfall.cpp:
+/// `DaphneStilwellAi` state (`westfall.cpp:
 /// 56-61`): last reached waypoint + shoot timer.
 /// The escort state itself lives in `Map::escorts`
-/// (Tier 4 B0-6).
+///.
 pub(crate) struct DaphneStilwellAi {
     pub(super) wp_holder: u32,
     pub(super) shoot_timer: u32,
@@ -289,7 +280,7 @@ impl DaphneStilwellAi {
     }
 }
 
-/// `celebras_the_cursedAI` state (cpp 61-63).
+/// `CelebrasTheCursedAi` state.
 #[allow(clippy::struct_field_names)]
 pub(crate) struct CelebrasTheCursedAi {
     wrath_timer_ms: u32,
@@ -307,7 +298,7 @@ impl CelebrasTheCursedAi {
     }
 }
 
-/// `boss_landslideAI` state (cpp 34-36).
+/// `LandslideAi` state.
 #[allow(clippy::struct_field_names)]
 pub(crate) struct LandslideAi {
     knock_away_timer_ms: u32,
@@ -325,7 +316,7 @@ impl LandslideAi {
     }
 }
 
-/// `boss_noxxionAI` state (cpp 33-37).
+/// `NoxxionAi` state.
 pub(crate) struct NoxxionAi {
     toxic_volley_timer_ms: u32,
     uppercut_timer_ms: u32,
@@ -346,7 +337,7 @@ impl NoxxionAi {
     }
 }
 
-/// `boss_onyxiaAI` state (cpp 118-150, fork order; `m_pInstance` /
+/// `OnyxiaAi` state (order; `m_pInstance` /
 /// `GOListe` are Map-owned, `m_pPointData` is derived from `move_point`,
 /// `m_bEruptPhase` is never read — all dropped, see unresolved).
 pub(crate) struct OnyxiaAi {
@@ -405,7 +396,7 @@ impl OnyxiaAi {
     }
 }
 
-/// `npc_sergeant_blyAI` state (cpp 60-66, fork order; `pInstance` is
+/// `SergeantBlyAi` state (order; `pInstance` is
 /// Map-owned).
 pub(crate) struct SergeantBlyAi {
     post_gossip_step: u32,
@@ -427,16 +418,16 @@ impl SergeantBlyAi {
     }
 }
 
-/// `npc_weegli_blastfuseAI` state (cpp 256-263, fork order; `pInstance`
+/// `WeegliBlastfuseAi` state (order; `pInstance`
 /// is Map-owned).
-#[allow(clippy::struct_excessive_bools)] // fork member-for-member
+#[allow(clippy::struct_excessive_bools)] // member-for-member
 pub(crate) struct WeegliBlastfuseAi {
     bomb_timer_ms: u32,
     destroying_door: bool,
     run_away: bool,
     disappear: bool,
     regen: bool,
-    /// `m_explosiveGUID` (`zulfarrak.cpp:256`): the summoned charge.
+    /// `m_explosiveGUID`: the summoned charge.
     explosive_guid: ObjectGuid,
 }
 
@@ -453,7 +444,7 @@ impl WeegliBlastfuseAi {
     }
 }
 
-/// `ward_zumrahAI` state (cpp 522).
+/// `WardZumrahAi` state.
 pub(crate) struct WardZumrahAi {
     skeleton_timer_ms: u32,
 }
@@ -466,7 +457,7 @@ impl WardZumrahAi {
     }
 }
 
-/// `EvolvingEctoplasmAI` state (cpp 623-624).
+/// `EvolvingEctoplasmAi` state.
 pub(crate) struct EvolvingEctoplasmAi {
     immune_timer_ms: u32,
     is_immune: bool,
@@ -546,7 +537,7 @@ impl Map {
         })
     }
 
-    /// `celebras_the_cursedAI::Reset` (cpp 65-70).
+    /// `celebras_the_cursed_reset`.
     pub(super) fn celebras_the_cursed_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.celebras_the_cursed_state_mut(guid) {
             s.wrath_timer_ms = 8000;
@@ -555,17 +546,17 @@ impl Map {
         }
     }
 
-    /// `celebras_the_cursedAI::JustDied` (cpp 72-76).
+    /// `celebras_the_cursed_just_died`.
     pub(super) fn celebras_the_cursed_just_died(&mut self, _guid: ObjectGuid) {
         self.mar_set_data(MAR_TYPE_CELEBRAS, DONE);
     }
 
-    /// `celebras_the_cursedAI::UpdateAI` (cpp 78-115).
+    /// `celebras_the_cursed_update`.
     pub(super) fn celebras_the_cursed_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Wrath at a random target (cpp 83-93, fork `<` semantics kept).
+        // Wrath at a random target (`<` semantics kept).
         let wrath_due = {
             let Some(s) = self.celebras_the_cursed_state_mut(guid) else {
                 return;
@@ -578,7 +569,7 @@ impl Map {
             }
         };
         if wrath_due {
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)` (cpp 87).
+            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
             if let Some(target) = self.select_attacking_target(guid, 0, 0, 0) {
                 self.do_cast_spell_if_can(guid, CELEBRAS_SPELL_WRATH, CastTarget::Unit(target));
             }
@@ -586,7 +577,7 @@ impl Map {
                 s.wrath_timer_ms = 8000;
             }
         }
-        // EntanglingRoots (cpp 95-101).
+        // EntanglingRoots.
         let roots_due = {
             let Some(s) = self.celebras_the_cursed_state_mut(guid) else {
                 return;
@@ -608,7 +599,7 @@ impl Map {
                 s.entangling_roots_timer_ms = 20_000;
             }
         }
-        // CorruptForces (cpp 103-111).
+        // CorruptForces.
         let corrupt_due = {
             let Some(s) = self.celebras_the_cursed_state_mut(guid) else {
                 return;
@@ -621,7 +612,7 @@ impl Map {
             }
         };
         if corrupt_due {
-            // `InterruptNonMeleeSpells(false)` (cpp 106).
+            // `InterruptNonMeleeSpells(false)`.
             self.interrupt_non_melee_spells(guid, false, 0);
             self.do_cast_spell_if_can(guid, CELEBRAS_SPELL_CORRUPT_FORCES, CastTarget::SelfCast);
             if let Some(s) = self.celebras_the_cursed_state_mut(guid) {
@@ -630,7 +621,7 @@ impl Map {
         }
     }
 
-    /// `boss_landslideAI::Reset` (cpp 38-43).
+    /// `landslide_reset`.
     pub(super) fn landslide_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.landslide_state_mut(guid) {
             s.knock_away_timer_ms = 8000;
@@ -639,12 +630,12 @@ impl Map {
         }
     }
 
-    /// `boss_landslideAI::UpdateAI` (cpp 45-82).
+    /// `landslide_update`.
     pub(super) fn landslide_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // KnockAway (cpp 50-57, fork `<` semantics kept).
+        // KnockAway (`<` semantics kept).
         let knock_due = {
             let Some(s) = self.landslide_state_mut(guid) else {
                 return;
@@ -662,7 +653,7 @@ impl Map {
                 s.knock_away_timer_ms = 15_000;
             }
         }
-        // Trample (cpp 59-66).
+        // Trample.
         let trample_due = {
             let Some(s) = self.landslide_state_mut(guid) else {
                 return;
@@ -680,8 +671,8 @@ impl Map {
                 s.trample_timer_ms = 8000;
             }
         }
-        // Landslide, gated on <50% health (cpp 68-79; the 0 ms start value
-        // fires immediately once the gate opens, as in the fork).
+        // Landslide, gated on <50% health (; the 0 ms start value
+        // fires immediately once the gate opens,).
         if self.creature_health_percent(guid) < 50.0 {
             let quake_due = {
                 let Some(s) = self.landslide_state_mut(guid) else {
@@ -695,7 +686,7 @@ impl Map {
                 }
             };
             if quake_due {
-                // `InterruptNonMeleeSpells(false)` (cpp 73).
+                // `InterruptNonMeleeSpells(false)`.
                 self.interrupt_non_melee_spells(guid, false, 0);
                 self.do_cast_spell_if_can(guid, LANDSLIDE_SPELL_LANDSLIDE, CastTarget::SelfCast);
                 if let Some(s) = self.landslide_state_mut(guid) {
@@ -705,7 +696,7 @@ impl Map {
         }
     }
 
-    /// `boss_noxxionAI::Reset` (cpp 39-46).
+    /// `noxxion_reset`.
     pub(super) fn noxxion_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.noxxion_state_mut(guid) {
             s.toxic_volley_timer_ms = 7000;
@@ -716,10 +707,10 @@ impl Map {
         }
     }
 
-    /// `boss_noxxionAI::JustDied` (cpp 48-53).
+    /// `noxxion_just_died`.
     pub(super) fn noxxion_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `DeMorph()` (cpp 50): no display helper.
-        // Fork `SetFactionTemplateId(GetCreatureInfo faction)` (cpp 51).
+        // NEEDS-MAP-HELPER: `DeMorph`: no display helper.
+        // `set_faction_template_id(GetCreatureInfo faction)`.
         let faction = self.creatures.get(&guid).map_or(0, |c| c.info.faction);
         let _ = self.object_set_field(
             guid,
@@ -734,8 +725,8 @@ impl Map {
         );
     }
 
-    /// `boss_noxxionAI::SummonAdds` (cpp 55-60): herod-style frand scatter
-    /// box for fork `DoSpawnCreature(13456, 8.0f, ...)` (nerubenkan
+    /// `noxxion_summon_adds`: herod-style frand scatter
+    /// box for `do_spawn_creature(13456, 8.0f,...)` (nerubenkan
     /// precedent), then the summon engages the victim.
     fn noxxion_summon_adds(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         let me = self.unit_position(guid).unwrap_or_default();
@@ -752,10 +743,10 @@ impl Map {
         }
     }
 
-    /// `boss_noxxionAI::UpdateAI` (cpp 62-123).
+    /// `noxxion_update`.
     pub(super) fn noxxion_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Invisibility runs before the drive (fork order, trainee pattern);
-        // the fork `m_canMove` comment (cpp 72) is dropped.
+        // Invisibility runs before the drive (order, trainee pattern);
+        // the `m_can_move` comment is dropped.
         let invisible = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Noxxion(s)) if s.invisible),
         );
@@ -773,7 +764,7 @@ impl Map {
                 }
             };
             if expired {
-                // Fork `SetFactionTemplateId(14)` (cpp 67, literal).
+                // `set_faction_template_id(14)` (literal).
                 let _ =
                     self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 14);
                 let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
@@ -782,18 +773,18 @@ impl Map {
                     u32::from(offsets::UNIT_FIELD_FLAGS),
                     flags & !NOXXION_UNIT_FLAG_NOT_SELECTABLE,
                 );
-                // Fork `SetDisplayId(11172)` (cpp 70).
+                // `set_display_id(11172)`.
                 let _ = self.unit_set_display_id(guid, 11172);
             } else {
-                // Do nothing while invisible (cpp 77-78).
+                // Do nothing while invisible.
                 return;
             }
         }
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // ToxicVolley (cpp 85-92): re-arms only on CAST_OK, so a failed
-        // cast retries next tick, as in the fork.
+        // ToxicVolley : re-arms only on CAST_OK, so a failed
+        // cast retries next tick,.
         let volley_due = {
             let Some(s) = self.noxxion_state_mut(guid) else {
                 return;
@@ -811,7 +802,7 @@ impl Map {
         {
             s.toxic_volley_timer_ms = 9000;
         }
-        // Uppercut (cpp 94-101): same CAST_OK-only re-arm.
+        // Uppercut : same CAST_OK-only re-arm.
         let uppercut_due = {
             let Some(s) = self.noxxion_state_mut(guid) else {
                 return;
@@ -829,8 +820,8 @@ impl Map {
         {
             s.uppercut_timer_ms = 12_000;
         }
-        // Adds (cpp 103-120): the `else` tick runs while invisible too,
-        // exactly as in the fork.
+        // Adds : the `else` tick runs while invisible too,
+        // exactly.
         let adds_due = {
             let Some(s) = self.noxxion_state_mut(guid) else {
                 return;
@@ -842,9 +833,9 @@ impl Map {
             due
         };
         if adds_due {
-            // `InterruptNonMeleeSpells(false)` (cpp 107).
+            // `InterruptNonMeleeSpells(false)`.
             self.interrupt_non_melee_spells(guid, false, 0);
-            // Fork `SetFactionTemplateId(35)` (cpp 108, literal).
+            // `set_faction_template_id(35)` (literal).
             let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
             let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
             let _ = self.object_set_field(
@@ -852,7 +843,7 @@ impl Map {
                 u32::from(offsets::UNIT_FIELD_FLAGS),
                 flags | NOXXION_UNIT_FLAG_NOT_SELECTABLE,
             );
-            // Fork `SetDisplayId(11686)` (cpp 111).
+            // `set_display_id(11686)`.
             let _ = self.unit_set_display_id(guid, 11686);
             for _ in 0..5 {
                 self.noxxion_summon_adds(guid, victim);
@@ -865,7 +856,7 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::Reset` (cpp 153-196): fork `Reset` owns the urand
+    /// `onyxia_reset`: `reset` owns the urand
     /// rolls, so they run here (`herod_reset` pattern). `m_pPointData`
     /// re-derives from `move_point` at each use.
     pub(super) fn onyxia_reset(&mut self, guid: ObjectGuid) {
@@ -903,22 +894,22 @@ impl Map {
             ai.combat_movement = true;
         }
         self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, ONY_NORMAL_SPEED);
-        // Daemon sleep pose (cpp 191-195): walk on, fly/levitate off.
+        // Daemon sleep pose : walk on, fly/levitate off.
         self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, ONY_STAND_STATE_SLEEP);
-        // Fork grounded sleep (cpp 193-195).
+        // Grounded sleep.
         self.unit_set_fly(guid, false);
         self.unit_set_levitate(guid, false);
         self.set_walk(guid, true);
     }
 
-    /// `boss_onyxiaAI::Aggro` (cpp 283-298).
+    /// `onyxia_aggro`.
     pub(super) fn onyxia_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
-        // Daemon stand fix (cpp 286).
+        // Daemon stand fix.
         self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
         self.do_script_text(ONY_SAY_AGGRO, guid, None, -1);
         self.set_in_combat_with_zone(guid);
         self.ony_set_data(ONY_DATA_ONYXIA_EVENT, IN_PROGRESS);
-        // Dead-warder `Respawn()` sweep within 200y (cpp 293-297).
+        // Dead-warder `Respawn` sweep within 200y.
         let me = self.unit_position(guid).unwrap_or_default();
         for warder in self.creatures_with_entry_in_radius(ONY_NPC_ONYXIAN_WARDER, me, 200.0) {
             if !self.unit_is_alive(warder) {
@@ -927,12 +918,12 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::JustDied` (cpp 300-304).
+    /// `onyxia_just_died`.
     pub(super) fn onyxia_just_died(&mut self, _guid: ObjectGuid) {
         self.ony_set_data(ONY_DATA_ONYXIA_EVENT, DONE);
     }
 
-    /// `boss_onyxiaAI::EnterEvadeMode` pre-base work (cpp 306-314): whelp
+    /// `onyxia_enter_evade` pre-base work : whelp
     /// sweep; the dispatcher calls reset after.
     pub(super) fn onyxia_enter_evade(&mut self, guid: ObjectGuid) {
         // `GetCreatureListWithEntryInGrid(NPC_ONYXIAN_WHELP, 200.0f)`
@@ -957,9 +948,9 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::JustSummoned` (cpp 316-322).
+    /// `onyxia_just_summoned`.
     pub(super) fn onyxia_just_summoned(&mut self, guid: ObjectGuid, created: ObjectGuid) {
-        // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)` (cpp 318).
+        // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
         if let Some(target) = self.select_attacking_target(guid, 0, 0, 0) {
             self.attack_start(created, target);
         }
@@ -968,18 +959,18 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::KilledUnit` (cpp 324-329).
+    /// `onyxia_killed_unit`.
     pub(super) fn onyxia_killed_unit(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         if victim.is_player() && self.rng.urand(0, 1) == 0 {
             self.do_script_text(ONY_SAY_KILL, guid, None, -1);
         }
     }
 
-    /// `boss_onyxiaAI::MovementInform` (cpp 656-689): the dispatcher only
-    /// forwards `POINT_MOTION_TYPE`, so the fork `uiType` filter is
+    /// `onyxia_movement_inform`: the dispatcher only
+    /// forwards `POINT_MOTION_TYPE`, so the `ui_type` filter is
     /// structural here (phalanx precedent).
     pub(super) fn onyxia_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
-        // Restore target after movement in phase 2 (cpp 661-666).
+        // Restore target after movement in phase 2.
         let move_point = self
             .ai
             .get(&guid)
@@ -991,32 +982,32 @@ impl Map {
         let loc_id = ONY_MOVE_DATA[(move_point % 8) as usize].0;
         if point_id == loc_id {
             let victim = self.unit_victim(guid);
-            // Fork `SetTargetGuid(victim)` (cpp 664-666).
+            // `set_target_guid(victim)`.
             if let Some(victim) = victim {
                 self.bot_set_target(guid, victim);
             }
         }
         match point_id {
             ONY_DEPART_FLIGHT => {
-                // Fork `SetOrientation(0.0f)` (cpp 671).
+                // `set_orientation(0.0f)`.
                 self.set_orientation(guid, 0.0);
                 if let Some(s) = self.onyxia_state_mut(guid) {
                     s.trans_timer_ms = 1000;
                     s.trans_count = 1;
                 }
-                // Fork liftoff (cpp 674-675).
+                // Liftoff.
                 self.unit_set_fly(guid, true);
                 self.unit_set_levitate(guid, true);
                 self.handle_emote_command(guid, ONY_EMOTE_LIFTOFF);
             }
             ONY_LANDING_FLIGHT => {
-                // Fork `SetOrientation(0.0f)` (cpp 679).
+                // `set_orientation(0.0f)`.
                 self.set_orientation(guid, 0.0);
                 if let Some(s) = self.onyxia_state_mut(guid) {
                     s.trans_timer_ms = 1000;
                     s.trans_count = 3;
                 }
-                // Fork landing (cpp 681-682).
+                // Landing.
                 self.unit_set_fly(guid, false);
                 self.unit_set_levitate(guid, false);
                 self.handle_emote_command(guid, ONY_EMOTE_LAND);
@@ -1030,16 +1021,16 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::DelayEventIfNeed` (cpp 198-202): pure helper, no
+    /// `onyxia_delay_event_if_need`: pure helper, no
     /// `&mut self` (associated fn so callers can hold state borrows).
     fn onyxia_delay_event_if_need(event_ms: &mut u32, delay_ms: u32) {
-        // Time runs in increments of 150 ms (fork comment, cpp 200).
+        // Time runs in increments of 150 ms (comment).
         if *event_ms < delay_ms + 150 {
             *event_ms = delay_ms + 150;
         }
     }
 
-    /// `boss_onyxiaAI::DelayCastEvents` (cpp 204-211).
+    /// `onyxia_delay_cast_events`.
     fn onyxia_delay_cast_events(&mut self, guid: ObjectGuid, delay_ms: u32) {
         if let Some(s) = self.onyxia_state_mut(guid) {
             Self::onyxia_delay_event_if_need(&mut s.flame_breath_timer_ms, delay_ms);
@@ -1050,8 +1041,8 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::CheckForTargetsInAggroRadius` (cpp 213-241): the
-    /// grid-bug workaround poll, before the drive (fork order).
+    /// `onyxia_check_aggro_radius` : the
+    /// grid-bug workaround poll, before the drive (order).
     fn onyxia_check_aggro_radius(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
@@ -1083,8 +1074,8 @@ impl Map {
                 }
                 _ => false,
             };
-            // NEEDS-MAP-HELPER: `IsTargetableBy` screen (cpp 231); the
-            // stealth strip below is fork `RemoveSpellsCausingAura`.
+            // NEEDS-MAP-HELPER: `IsTargetableBy` screen ; the
+            // stealth strip below is `remove_spells_causing_aura`.
             if near && self.unit_is_alive(player) {
                 self.remove_spells_causing_aura(player, mangos_spells::defines::aura::MOD_STEALTH);
                 self.attack_start(guid, player);
@@ -1094,7 +1085,7 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::LeashIfOutOfCombatArea` (cpp 243-255).
+    /// `onyxia_leash_check`.
     fn onyxia_leash_check(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
@@ -1117,7 +1108,7 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::SummonPlayerIfOutOfReach` (cpp 257-281).
+    /// `onyxia_summon_check`.
     fn onyxia_summon_check(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
@@ -1142,7 +1133,7 @@ impl Map {
         if flying && !moving {
             let far_west = self.unit_position(victim).is_some_and(|p| p.x < -105.0);
             if far_west {
-                // Fork `NearTeleportTo(-12.866907, ...)` (cpp 273).
+                // `near_teleport_to(-12.866907,...)`.
                 let at = Position::new(-12.866_907, -216.626, -88.057_81, 0.0);
                 if victim.is_player() {
                     self.teleport_player_in_map(victim, at);
@@ -1160,7 +1151,7 @@ impl Map {
                 _ => false,
             };
             if far {
-                // Fork `NearTeleportTo(-12.866907, ...)` (cpp 278).
+                // `near_teleport_to(-12.866907,...)`.
                 let at = Position::new(-12.866_907, -216.626, -88.057_81, 0.0);
                 if victim.is_player() {
                     self.teleport_player_in_map(victim, at);
@@ -1171,17 +1162,17 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::PhaseOne` (cpp 345-413).
+    /// `onyxia_phase_one`.
     #[allow(clippy::too_many_lines)]
     fn onyxia_phase_one(&mut self, guid: ObjectGuid, victim: ObjectGuid, diff_ms: u32) {
-        // Grounded check (cpp 347-352): flying test is `HasAura(HOVER)`.
+        // Grounded check : flying test is `HasAura(HOVER)`.
         if self.bot_has_aura(guid, ONY_SPELL_HOVER) {
             self.set_walk(guid, true);
-            // Fork hover-grounded (cpp 350-351).
+            // Hover-grounded.
             self.unit_set_fly(guid, false);
             self.unit_set_levitate(guid, false);
         }
-        // FlameBreath (cpp 354-363).
+        // FlameBreath.
         let flame_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1202,7 +1193,7 @@ impl Map {
                 s.flame_breath_timer_ms = next;
             }
         }
-        // Cleave (cpp 365-371).
+        // Cleave.
         let cleave_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1221,7 +1212,7 @@ impl Map {
                 s.cleave_timer_ms = next;
             }
         }
-        // WingBuffet, melee-reach gated (cpp 373-385).
+        // WingBuffet, melee-reach gated.
         let wing_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1243,7 +1234,7 @@ impl Map {
                 s.wing_buffet_timer_ms = next;
             }
         }
-        // KnockAway, melee-reach gated + threat wipe (cpp 387-402).
+        // KnockAway, melee-reach gated + threat wipe.
         let knock_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1268,7 +1259,7 @@ impl Map {
                 s.knock_away_timer_ms = next;
             }
         }
-        // TailSweep (cpp 404-410).
+        // TailSweep.
         let tail_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1287,11 +1278,11 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::DoMovement` (cpp 495-528). Returns fork `true` for
+    /// `onyxia_do_movement`. Returns `true` for
     /// the Deep Breath arm. The breath cast uses the PRE-update row
-    /// (`m_pPointData` re-get happens after the cast, cpp 516-518).
+    /// (`m_pPointData` re-get happens after the cast).
     fn onyxia_do_movement(&mut self, guid: ObjectGuid) -> bool {
-        // `InterruptNonMeleeSpells(false)` (cpp 497).
+        // `InterruptNonMeleeSpells(false)`.
         self.interrupt_non_melee_spells(guid, false, 0);
         let move_point = self
             .ai
@@ -1304,25 +1295,25 @@ impl Map {
         let row = ONY_MOVE_DATA[(move_point % 8) as usize];
         let roll = self.rng.urand(0, 99);
         let next_point = if roll < 35 {
-            // Clockwise (cpp 501-504).
+            // Clockwise.
             (move_point + 1) % 8
         } else if roll < 70 {
-            // Counter-clockwise (cpp 505-508).
+            // Counter-clockwise.
             (move_point + 8 - 1) % 8
         } else {
-            // Deep Breath (cpp 509-522).
+            // Deep Breath.
             let deep_point = (move_point + 4) % 8;
             self.do_script_text(ONY_EMOTE_BREATH, guid, None, -1);
-            // Triggered breath cast on the PRE-update row (cpp 516).
+            // Triggered breath cast on the PRE-update row.
             self.do_cast_spell_if_can(guid, row.2, CastTarget::SelfCast);
-            // Fork `SetFacingTo(GetAngle(new x, y))` (cpp 519): the
+            // `set_facing_to(GetAngle(new x, y))` : the
             // angle to the new (deep-breath) point through the
             // single orientation writer.
             let deep_row = ONY_MOVE_DATA[(deep_point % 8) as usize];
             if let Some(from) = self.object_position(guid) {
                 self.set_orientation(guid, (deep_row.4 - from.y).atan2(deep_row.3 - from.x));
             }
-            // Fork `SetTargetGuid(ObjectGuid())` (cpp 520).
+            // `set_target_guid(ObjectGuid)`.
             self.bot_set_target(guid, ObjectGuid::EMPTY);
             if let Some(s) = self.onyxia_state_mut(guid) {
                 s.move_point = deep_point;
@@ -1347,10 +1338,10 @@ impl Map {
         false
     }
 
-    /// `boss_onyxiaAI::PhaseTwo` (cpp 415-493).
+    /// `onyxia_phase_two`.
     #[allow(clippy::too_many_lines)]
     fn onyxia_phase_two(&mut self, guid: ObjectGuid, victim: ObjectGuid, diff_ms: u32) {
-        // Movement (cpp 417-429).
+        // Movement.
         let movement_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1369,7 +1360,7 @@ impl Map {
                 s.fireball_timer_ms = 5000;
             }
             if self.onyxia_do_movement(guid) {
-                // Casting Deep Breath (cpp 422-426).
+                // Casting Deep Breath.
                 let movement = self.rng.urand(20_000, 25_000);
                 if let Some(s) = self.onyxia_state_mut(guid) {
                     s.movement_timer_ms = movement;
@@ -1377,7 +1368,7 @@ impl Map {
                 }
             }
         }
-        // Deep Breath transit (cpp 431-445, fork `<=` semantics kept).
+        // Deep Breath transit (`<=` semantics kept).
         let deep_casting = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Onyxia(s)) if s.deep_breath_casting),
         );
@@ -1412,8 +1403,8 @@ impl Map {
                     0.0,
                     0.0,
                 );
-                // Heat up the egg pit during Deep Breath (cpp 438-439,
-                // fork triggered self casts).
+                // Heat up the egg pit during Deep Breath
+                // Triggered self casts).
                 self.do_cast_spell_if_can(guid, ONY_SPELL_HEATED_GROUND_EAST, CastTarget::SelfCast);
                 self.do_cast_spell_if_can(guid, ONY_SPELL_HEATED_GROUND_WEST, CastTarget::SelfCast);
                 if let Some(s) = self.onyxia_state_mut(guid) {
@@ -1422,7 +1413,7 @@ impl Map {
                 }
             }
         }
-        // Fireball (cpp 447-463).
+        // Fireball.
         let fireball_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1446,7 +1437,7 @@ impl Map {
             let deep = self.ai.get(&guid).is_some_and(|ai| {
                 matches!(&ai.script, Some(CreatureScriptAi::Onyxia(s)) if s.deep_breath_casting)
             });
-            // `m_uiMovementTimer > 3500 && IsStopped() && !DeepBreath` (cpp 449).
+            // `m_uiMovementTimer > 3500 && IsStopped && !DeepBreath`.
             if movement_timer > 3500
                 && !self.unit_is_moving(guid)
                 && !deep
@@ -1460,7 +1451,7 @@ impl Map {
                 }
             }
         }
-        // Whelp summoning (cpp 465-492).
+        // Whelp summoning.
         let summoning = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Onyxia(s)) if s.summoning_whelps),
         );
@@ -1526,10 +1517,10 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::PhaseThree` (cpp 530-561).
+    /// `onyxia_phase_three`.
     #[allow(clippy::similar_names)]
     fn onyxia_phase_three(&mut self, guid: ObjectGuid, victim: ObjectGuid, diff_ms: u32) {
-        // BellowingRoar (cpp 532-542, fork triggered cast).
+        // BellowingRoar (triggered cast).
         let roar_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1548,10 +1539,10 @@ impl Map {
             if let Some(s) = self.onyxia_state_mut(guid) {
                 s.bellowing_roar_timer_ms = next;
             }
-            // Do not be interrupted by other casts (cpp 538).
+            // Do not be interrupted by other casts.
             self.onyxia_delay_cast_events(guid, 2000);
         }
-        // Whelp summon (cpp 544-558).
+        // Whelp summon.
         let spawn_due = {
             let Some(s) = self.onyxia_state_mut(guid) else {
                 return;
@@ -1584,8 +1575,8 @@ impl Map {
         self.onyxia_phase_one(guid, victim, diff_ms);
     }
 
-    /// `boss_onyxiaAI::PhaseTransition` (cpp 563-654). The trailing
-    /// `m_uiTransTimer >= uiDiff` decrement (cpp 652-653) runs after every
+    /// `onyxia_phase_transition` . The trailing
+    /// `m_uiTransTimer >= uiDiff` decrement runs after every
     /// arm, including debut calls with `uiDiff = 0`.
     #[allow(clippy::too_many_lines)]
     fn onyxia_phase_transition(&mut self, guid: ObjectGuid, diff_ms: u32, debut: bool) {
@@ -1603,15 +1594,15 @@ impl Map {
             })
             .unwrap_or((0, 0, 0));
         if phase == ONY_PHASE_TWO {
-            // P2 take-off event (cpp 568-604).
+            // P2 take-off event.
             if debut && trans_count == 0 {
                 if let Some(ai) = self.ai.get_mut(&guid) {
                     ai.combat_movement = false;
                 }
                 self.do_script_text(ONY_SAY_PHASE_2_TRANS, guid, None, -1);
-                // `InterruptNonMeleeSpells(false)` (cpp 576).
+                // `InterruptNonMeleeSpells(false)`.
                 self.interrupt_non_melee_spells(guid, false, 0);
-                // `GetMotionMaster()->Clear(false)` + `MoveIdle()` (cpp 578-579).
+                // `GetMotionMaster->Clear(false)` + `MoveIdle`.
                 self.creature_move_idle(guid);
                 self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, ONY_NORMAL_SPEED);
                 self.creature_move_point(
@@ -1622,14 +1613,14 @@ impl Map {
                     0.0,
                     0.0,
                 );
-                // Handled by `MovementInform` (fork comment, cpp 583).
+                // Handled by `MovementInform` (comment).
                 if let Some(s) = self.onyxia_state_mut(guid) {
                     s.trans_timer_ms = 60_000;
                 }
             } else if trans_timer < diff_ms && trans_count == 1 {
                 // NEEDS-MAP-HELPER: `InterruptNonMeleeSpells(false)` is
-                // commented out here (cpp 588); `Clear(false)` + `MoveIdle`
-                // (cpp 589-590) fold into the idle call below.
+                // commented out here ; `Clear(false)` + `MoveIdle`
+                // fold into the idle call below.
                 self.creature_move_idle(guid);
                 self.creature_move_point(
                     guid,
@@ -1644,7 +1635,7 @@ impl Map {
                     s.trans_count = 2;
                 }
             } else if trans_timer < diff_ms && trans_count == 2 {
-                // Start flying (cpp 598, fork triggered `CastSpell(17131)`).
+                // Start flying (triggered `CastSpell(17131)`).
                 self.do_cast_spell_if_can(guid, ONY_SPELL_HOVER, CastTarget::SelfCast);
                 let move_point = self
                     .ai
@@ -1669,12 +1660,12 @@ impl Map {
                 );
             }
         } else if phase == ONY_PHASE_THREE {
-            // P3 landing event (cpp 606-650).
+            // P3 landing event.
             if debut && trans_count == 2 {
                 self.do_reset_threat(guid);
                 self.do_script_text(ONY_SAY_PHASE_3_TRANS, guid, None, -1);
                 self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, ONY_NORMAL_SPEED);
-                // `InterruptNonMeleeSpells(false)` (cpp 615).
+                // `InterruptNonMeleeSpells(false)`.
                 self.interrupt_non_melee_spells(guid, false, 0);
                 let south = self.unit_position(guid).is_some_and(|p| p.x < -40.0);
                 if south {
@@ -1697,7 +1688,7 @@ impl Map {
                     );
                 }
                 self.remove_auras_due_to_spell(guid, ONY_SPELL_HOVER);
-                // Handled by `MovementInform` (fork comment, cpp 623).
+                // Handled by `MovementInform` (comment).
                 if let Some(s) = self.onyxia_state_mut(guid) {
                     s.trans_timer_ms = 60_000;
                 }
@@ -1716,7 +1707,7 @@ impl Map {
                 }
             } else if trans_timer < diff_ms && trans_count == 4 {
                 let victim = self.unit_victim(guid);
-                // Fork `SetTargetGuid(victim)` (cpp 636).
+                // `set_target_guid(victim)`.
                 if let Some(victim) = victim {
                     self.bot_set_target(guid, victim);
                 }
@@ -1743,7 +1734,7 @@ impl Map {
                 }
             }
         }
-        // Fork tail decrement (cpp 652-653): `>=` keeps the initial 60000
+        // Tail decrement : `>=` keeps the initial 60000
         // whole on the debut tick (`uiDiff = 0`).
         if let Some(s) = self.onyxia_state_mut(guid)
             && s.trans_timer_ms >= diff_ms
@@ -1752,15 +1743,15 @@ impl Map {
         }
     }
 
-    /// `boss_onyxiaAI::UpdateAI` (cpp 691-743).
-    #[allow(clippy::too_many_lines)] // fork UpdateAI transcription
+    /// `onyxia_update`.
+    #[allow(clippy::too_many_lines)] // long update body
     pub(super) fn onyxia_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         self.onyxia_check_aggro_radius(guid, diff_ms);
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
         // While moving to a waypoint or casting Deep Breath, clear her
-        // target (cpp 697-700; cleared via `bot_set_target` below).
+        // target (; cleared via `bot_set_target` below).
         let (transition, deep_casting, phase) = self
             .ai
             .get(&guid)
@@ -1773,7 +1764,7 @@ impl Map {
             .unwrap_or((false, false, 0));
         let moving = self.unit_is_moving(guid);
         if transition || deep_casting || (phase == ONY_PHASE_TWO && moving) {
-            // Fork `SetTargetGuid(ObjectGuid())` (cpp 700).
+            // `set_target_guid(ObjectGuid)`.
             self.bot_set_target(guid, ObjectGuid::EMPTY);
         }
         if transition {
@@ -1782,8 +1773,8 @@ impl Map {
         }
         self.onyxia_leash_check(guid, diff_ms);
         self.onyxia_summon_check(guid, diff_ms);
-        // Phase switches (cpp 712-727): P2->P3 also requires grounded and
-        // not breath-casting, as in the fork.
+        // Phase switches : P2->P3 also requires grounded and
+        // not breath-casting,.
         let hp = self.creature_health_percent(guid);
         if hp < 40.0 && phase == ONY_PHASE_TWO && !moving && !deep_casting {
             if let Some(s) = self.onyxia_state_mut(guid) {
@@ -1808,21 +1799,21 @@ impl Map {
         }
     }
 
-    /// `OnyxianWhelpAI::Aggro` (cpp 755): stateless (no `OnyxiaWhelpAi`
+    /// `onyxian_whelp_aggro`: stateless (no `OnyxiaWhelpAi`
     /// struct); the drive keeps victim+chase sync.
     pub(super) fn onyxian_whelp_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.set_in_combat_with_zone(guid);
     }
 
-    /// `OnyxianWhelpAI::UpdateAI` (cpp 757-764): stateless melee.
+    /// `onyxian_whelp_update`: stateless melee.
     pub(super) fn onyxian_whelp_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
         let Some(_victim) = self.script_combat_drive(guid, true) else {
             return;
         };
     }
 
-    /// `npc_sergeant_blyAI::Reset` (cpp 68-74): the commented-out faction
-    /// write stays dropped with the fork comment.
+    /// `sergeant_bly_reset`: the commented-out faction
+    /// write stays dropped with the comment.
     pub(super) fn sergeant_bly_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.sergeant_bly_state_mut(guid) {
             s.shield_bash_timer_ms = 5000;
@@ -1830,9 +1821,9 @@ impl Map {
         }
     }
 
-    /// `npc_sergeant_blyAI::OnScriptEventHappened` (cpp 138-142, gossip
-    /// starter): no dispatcher yet (majordomo precedent).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `sergeant_bly_on_script_event` (gossip starter): no dispatcher yet
+    /// (majordomo precedent).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn sergeant_bly_on_script_event(&mut self, guid: ObjectGuid, _event: u32, _data: u32) {
         if let Some(s) = self.sergeant_bly_state_mut(guid) {
             s.post_gossip_step = 1;
@@ -1840,7 +1831,7 @@ impl Map {
         }
     }
 
-    /// `npc_sergeant_blyAI::switchFactionIfAlive` (cpp 144-149).
+    /// `sergeant_bly_switch_faction_if_alive`.
     fn sergeant_bly_switch_faction_if_alive(&mut self, entry: u32) {
         if let Some(crew) = self.zf_get_data64(entry)
             && self.unit_is_alive(crew)
@@ -1853,11 +1844,11 @@ impl Map {
         }
     }
 
-    /// `npc_sergeant_blyAI::UpdateAI` (cpp 76-136).
+    /// `sergeant_bly_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn sergeant_bly_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Gossip event chain runs before the drive (fork order); the fork
-        // `if (!pInstance) return` (cpp 78) is structural here.
+        // Gossip event chain runs before the drive (order); the
+        // `if (!pInstance) return` is structural here.
         let step = self
             .ai
             .get(&guid)
@@ -1908,7 +1899,7 @@ impl Map {
                         {
                             self.attack_start(guid, player);
                         }
-                        // Weegli blows the door (cpp 100-104).
+                        // Weegli blows the door.
                         if let Some(weegli) = self.zf_get_data64(ZF_ENTRY_WEEGLI) {
                             self.weegli_blastfuse_on_script_event(weegli, 0, 0);
                             self.do_script_text(BLY_SAY_WEEGLI, weegli, None, -1);
@@ -1926,8 +1917,8 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // ShieldBash / Revenge (cpp 119-133, fork `<=` semantics kept; the
-        // "wrong spell" fork comment on Revenge (cpp 65) is noted, not
+        // ShieldBash / Revenge (`<=` semantics kept; the
+        // "wrong spell" comment on Revenge is noted, not
         // changed).
         let bash_due = {
             let Some(s) = self.sergeant_bly_state_mut(guid) else {
@@ -1965,24 +1956,24 @@ impl Map {
         }
     }
 
-    /// `npc_weegli_blastfuseAI::Reset` (cpp 265-270): the fork body is
-    /// commented out, so reset stays empty; ctor literals live in `new()`.
+    /// `weegli_blastfuse_reset`: the body is
+    /// commented out, so reset stays empty; ctor literals live in `new`.
     #[allow(clippy::unused_self)]
     pub(super) fn weegli_blastfuse_reset(&mut self, _guid: ObjectGuid) {}
 
-    /// `npc_weegli_blastfuseAI::AttackStart` override (cpp 272-276): base
+    /// `weegli_blastfuse_attack_start` override : base
     /// start only (the ranged-kit comment stays a comment); its presence
     /// replaces the drive chase sync.
     pub(super) fn weegli_blastfuse_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         self.attack_start(guid, victim);
     }
 
-    /// `npc_weegli_blastfuseAI::DestroyDoor` (cpp 403-414).
+    /// `weegli_blastfuse_destroy_door`.
     fn weegli_blastfuse_destroy_door(&mut self, guid: ObjectGuid) {
         if !self.unit_is_alive(guid) {
             return;
         }
-        // Fork `SetFactionTemplateId(FACTION_FRIENDLY)` (cpp 407, literal 35).
+        // `set_faction_template_id(FACTION_FRIENDLY)` (literal 35).
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
         self.set_walk(guid, false);
         self.creature_move_point(
@@ -1993,7 +1984,7 @@ impl Map {
             0.0,
             0.0,
         );
-        // `SetCombatStartPosition` (cpp 410).
+        // `SetCombatStartPosition`.
         self.creature_set_combat_start(guid);
         self.do_script_text(WEEGLI_SAY_OK_I_GO, guid, None, -1);
         if let Some(s) = self.weegli_blastfuse_state_mut(guid) {
@@ -2001,14 +1992,14 @@ impl Map {
         }
     }
 
-    /// `npc_weegli_blastfuseAI::OnScriptEventHappened` (cpp 401): gossip
-    /// starter; no dispatcher yet (majordomo precedent).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// `weegli_blastfuse_on_script_event`: gossip starter; no dispatcher
+    /// yet (majordomo precedent).
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn weegli_blastfuse_on_script_event(&mut self, guid: ObjectGuid, _event: u32, _data: u32) {
         self.weegli_blastfuse_destroy_door(guid);
     }
 
-    /// `npc_weegli_blastfuseAI::RunAfterExplosion1` (cpp 416-425).
+    /// `weegli_blastfuse_run_after_explosion_1`.
     fn weegli_blastfuse_run_after_explosion_1(&mut self, guid: ObjectGuid) {
         if !self.unit_is_alive(guid) {
             return;
@@ -2021,14 +2012,14 @@ impl Map {
             0.0,
             0.0,
         );
-        // `SetCombatStartPosition` (cpp 421).
+        // `SetCombatStartPosition`.
         self.creature_set_combat_start(guid);
         if let Some(s) = self.weegli_blastfuse_state_mut(guid) {
             s.run_away = true;
         }
     }
 
-    /// `npc_weegli_blastfuseAI::RunAfterExplosion2` (cpp 427-435).
+    /// `weegli_blastfuse_run_after_explosion_2`.
     fn weegli_blastfuse_run_after_explosion_2(&mut self, guid: ObjectGuid) {
         if !self.unit_is_alive(guid) {
             return;
@@ -2041,16 +2032,16 @@ impl Map {
             0.0,
             0.0,
         );
-        // `SetCombatStartPosition` (cpp 432).
+        // `SetCombatStartPosition`.
         self.creature_set_combat_start(guid);
         if let Some(s) = self.weegli_blastfuse_state_mut(guid) {
             s.disappear = true;
         }
     }
 
-    /// `npc_weegli_blastfuseAI::UpdateAI` (cpp 283-347).
+    /// `weegli_blastfuse_update`.
     pub(super) fn weegli_blastfuse_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Full-heal pass once the pyramid falls (cpp 285-307, OOC first).
+        // Full-heal pass once the pyramid falls (OOC first).
         let regen = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::WeegliBlastfuse(s)) if s.regen),
         );
@@ -2061,15 +2052,14 @@ impl Map {
             s.regen = true;
         }
         // NEEDS-MAP-HELPER: `SetHealthPercent(100.0f)` on Oro, Murta,
-        // Bly, Raven and self (cpp 289-306): no health-percent write
+        // Bly, Raven and self : no health-percent write
         // helper on `Map` (creature guids come from
         // `zf_get_data64(ZF_ENTRY_ORO/MURTA/BLY/RAVEN)`).
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
         // While the pyramid stands, drag the crew onto our victim
-        // (cpp 314-327): `unit_victim` none-ness stands in for the fork
-        // `!SelectHostileTarget() || !GetVictim()` screen.
+        // (`unit_victim` none-ness stands in for the no-target screen).
         if self.zf_get_data(ZF_EVENT_PYRAMID) != Some(ZF_PYRAMID_KILLED_ALL_TROLLS) {
             for entry in [ZF_ENTRY_ORO, ZF_ENTRY_MURTA, ZF_ENTRY_BLY] {
                 if let Some(ally) = self.zf_get_data64(entry)
@@ -2079,7 +2069,7 @@ impl Map {
                 }
             }
         }
-        // Bomb (cpp 329-335, fork `<` semantics kept).
+        // Bomb (`<` semantics kept).
         let bomb_due = {
             let Some(s) = self.weegli_blastfuse_state_mut(guid) else {
                 return;
@@ -2097,7 +2087,7 @@ impl Map {
                 s.bomb_timer_ms = 10_000;
             }
         }
-        // Shoot-vs-melee (cpp 337-346): no `IsAttackReady` helper, so range
+        // Shoot-vs-melee : no `IsAttackReady` helper, so range
         // decides here (see unresolved NOTE-3).
         if self.can_reach_melee(guid, victim) {
             self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_2, 0, SHEATH_MELEE);
@@ -2107,19 +2097,19 @@ impl Map {
         }
     }
 
-    /// `npc_weegli_blastfuseAI::MovementInform` (cpp 349-399).
-    #[allow(clippy::too_many_lines)] // fork MovementInform transcription
+    /// `weegli_blastfuse_movement_inform`.
+    #[allow(clippy::too_many_lines)] // long movement-inform body
     pub(super) fn weegli_blastfuse_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
         // `PYRAMID_CAGES_OPEN` reuses the GO-lane `CAGE_` const: the ZF
         // instance lane omits it (go_troll_cage sets it).
         let phase = self.zf_get_data(ZF_EVENT_PYRAMID);
         if phase == Some(CAGE_PYRAMID_CAGES_OPEN) {
-            // Inner `id == 1` gate only (cpp 355): no fallthrough to the
+            // Inner `id == 1` gate only : no fallthrough to the
             // `else` arm when the phase matches but the point does not.
             if point_id == 1 {
                 self.zf_set_data(ZF_EVENT_PYRAMID, ZF_PYRAMID_ARRIVED_AT_STAIR);
                 self.do_script_text(WEEGLI_SAY_OHNO, guid, None, -1);
-                // `SetCombatStartPosition` (cpp 359).
+                // `SetCombatStartPosition`.
                 self.creature_set_combat_start(guid);
                 self.set_walk(guid, false);
                 self.creature_move_point(
@@ -2140,8 +2130,7 @@ impl Map {
                 0.0,
                 0.0,
             );
-            // `SetCombatStartPosition` + `SetHomePosition`
-            // (cpp 367-368): home follows the arrival point.
+            // `SetCombatStartPosition` + `SetHomePosition`: home follows the arrival point.
             self.creature_set_combat_start(guid);
             self.creature_set_home_position(guid, Position::new(1888.55, 1272.19, 41.67, 0.0));
             self.set_walk(guid, true);
@@ -2151,7 +2140,7 @@ impl Map {
             });
             if destroying {
                 // `SummonGameObject(144065, 1856.314209, 1144.990479,
-                // 15.486275, 5.6635, ..., -1, false)` charge (cpp 375):
+                // 15.486275, 5.6635, ..., -1, false)` charge :
                 // permanent summon, tracked as `explosive_guid`.
                 if let Some(charge) = self.summon_gameobject(
                     guid,
@@ -2175,7 +2164,7 @@ impl Map {
             );
             if run_away && point_id == 1 {
                 // NEEDS-MAP-HELPER: barrel `SetSpellId` + `UseDoorOrButton`
-                // (cpp 384-385); `DoUseDoorOrButton(EndDoor)` (cpp 388).
+                // ; `DoUseDoorOrButton(EndDoor)`.
                 let end_door = self.zf_get_data64(ZF_GO_END_DOOR);
                 let _ = end_door;
                 self.zf_set_data(ZF_EVENT_END_DOOR, DONE);
@@ -2196,9 +2185,9 @@ impl Map {
         }
     }
 
-    /// `ward_zumrahAI::Reset` (cpp 524-528).
+    /// `ward_zumrah_reset`.
     pub(super) fn ward_zumrah_reset(&mut self, guid: ObjectGuid) {
-        // `SetDefaultMovementType(IDLE_MOTION_TYPE)` (cpp 527).
+        // `SetDefaultMovementType(IDLE_MOTION_TYPE)`.
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.default_movement_type = crate::motion::IDLE_MOTION_TYPE;
         }
@@ -2207,10 +2196,10 @@ impl Map {
         }
     }
 
-    /// `ward_zumrahAI::UpdateAI` (cpp 530-541): no target check in the
-    /// fork, so no drive here.
+    /// `ward_zumrah_update`: no target check in the
+    ///, so no drive here.
     pub(super) fn ward_zumrah_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // `SetDefaultMovementType(IDLE_MOTION_TYPE)` per tick (cpp 532).
+        // `SetDefaultMovementType(IDLE_MOTION_TYPE)` per tick.
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.default_movement_type = crate::motion::IDLE_MOTION_TYPE;
         }
@@ -2225,7 +2214,7 @@ impl Map {
                 false
             }
         };
-        // Fork triggered cast (cpp 536); the integrator threads the flag.
+        // Triggered cast ; the integrator threads the flag.
         if due
             && self.do_cast_spell_if_can(guid, ZUMRAH_WARD_SPELL_SKELETON, CastTarget::SelfCast)
             && let Some(s) = self.ward_zumrah_state_mut(guid)
@@ -2234,7 +2223,7 @@ impl Map {
         }
     }
 
-    /// `EvolvingEctoplasmAI::Reset` (cpp 626-631).
+    /// `evolving_ectoplasm_reset`.
     pub(super) fn evolving_ectoplasm_reset(&mut self, guid: ObjectGuid) {
         self.remove_all_auras(guid);
         if let Some(s) = self.evolving_ectoplasm_state_mut(guid) {
@@ -2243,7 +2232,7 @@ impl Map {
         }
     }
 
-    /// `EvolvingEctoplasmAI::SpellHit` (cpp 633-666): the fork schools the
+    /// `evolving_ectoplasm_spell_hit`: the schools the
     /// hitting spell; the school comes from the spell store (existing
     /// `SpellStore::get` API, no new helper).
     pub(super) fn evolving_ectoplasm_spell_hit(
@@ -2259,7 +2248,7 @@ impl Map {
             return;
         }
         let school = self.stores.spells.get(spell_id).map(|entry| entry.school);
-        // `CF_TRIGGERED | CF_AURA_NOT_PRESENT` (cpp 639-662): threaded by
+        // `CF_TRIGGERED | CF_AURA_NOT_PRESENT` : threaded by
         // the integrator (naxx convention).
         let (transform, immune_spell) = match school {
             Some(s) if s == mangos_spells::defines::school::FROST => {
@@ -2284,7 +2273,7 @@ impl Map {
         }
     }
 
-    /// `EvolvingEctoplasmAI::UpdateAI` (cpp 668-689, fork `<` semantics kept).
+    /// `evolving_ectoplasm_update` (`<` semantics kept).
     pub(super) fn evolving_ectoplasm_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let expired = {
             let Some(s) = self.evolving_ectoplasm_state_mut(guid) else {

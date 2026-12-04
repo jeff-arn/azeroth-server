@@ -1,9 +1,6 @@
-//! Item object projection (Tier 4 step 4b1): rows
-//! stay the inventory model; this builds the
-//! client-facing `ObjectBase` for one row exactly
-//! as the fork's `Item::LoadFromDB` + `_Create`
-//! fills it (`Item.cpp`, `UpdateFields_1_12_1.h`).
-//! There is no persistent Item entity — bases are
+//! Item object projection: rows stay the inventory model; this
+//! builds the client-facing `ObjectBase` for one row's stored
+//! values. There is no persistent Item entity — bases are
 //! rebuilt from rows for create/value packets.
 
 use mangos_db::character_load::InventoryRow;
@@ -129,8 +126,7 @@ pub fn fill_item_values(
             word,
         );
     }
-    // `ITEM_FIELD_PROPERTY_SEED` is never written by
-    // this fork (stays 0).
+    // `ITEM_FIELD_PROPERTY_SEED` is never written (stays 0).
     v.set_i32(
         offsets::ITEM_FIELD_RANDOM_PROPERTIES_ID,
         i32::from(inst.random_property_id),

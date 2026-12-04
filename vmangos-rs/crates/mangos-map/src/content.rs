@@ -281,7 +281,7 @@ const GO_STATE_READY: u32 = 1;
 /// `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT`.
 const TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT: u32 = 4;
 
-// boss_mr_smite.cpp
+// Mr. Smite.
 const SAY_PHASE_2: i32 = 1344;
 const SAY_PHASE_3: i32 = 1345;
 const EQUIP_ID_AXE: u32 = 2183;
@@ -337,24 +337,24 @@ impl SmiteState {
 }
 
 // ---------------------------------------------------------------------------
-// CreatureAI script framework (Tier 3 Slice 2 step 3): one enum variant per
-// hand-ported `CreatureAI` (`ScriptedAI`) script, bound by
-// `creature_template.script_name` at AI creation (fork `GetAI` factory).
-// Dispatchers on `Map` mirror the fork virtuals: `creature_script_reset`
+// CreatureAI script framework: one enum variant per
+// hand-written `CreatureAI` script, bound by
+// `creature_template.script_name` at AI creation (AI factory).
+// Dispatchers on `Map` mirror the original virtuals: `creature_script_reset`
 // (ctor + evade `Reset`), `creature_script_aggro` (`Aggro`),
 // `creature_script_update` (`UpdateAI`, replaces the generic combat loop —
 // bodies drive victim/chase via `script_combat_drive`; melee swings are
-// ticked globally, so fork `DoMeleeAttackIfReady()` transcribes to
+// ticked globally, so `DoMeleeAttackIfReady` maps to
 // nothing), `creature_script_enter_evade` (`EnterEvadeMode` pre-base),
 // `creature_script_just_died` / `creature_script_killed_unit`,
 // `creature_script_just_summoned` (creature summoner),
-// `creature_script_movement_inform` (point motion). Surfaces no ported
+// `creature_script_movement_inform` (point motion). Hook surfaces no
 // script reaches yet (`DamageTaken`, `SpellHit`, `SummonedCreatureJustDied`
-// creature-side, `MoveInLineOfSight` override) get dispatchers when a port
+// creature-side, `MoveInLineOfSight` override) get dispatchers when a script
 // lands, per the unmodeled-runtime rule.
 // ---------------------------------------------------------------------------
 
-/// Hand-ported `CreatureAI` state, one variant per script.
+/// Hand-written `CreatureAI` state, one variant per script.
 #[allow(clippy::large_enum_variant)] // one state per scripted creature
 pub(crate) enum CreatureScriptAi {
     MrSmite(SmiteState),
@@ -751,13 +751,11 @@ pub(crate) enum CreatureScriptAi {
 
 impl CreatureScriptAi {
     #[allow(clippy::too_many_lines)]
-    /// Fork `GetAI` gates that pick the class by map/entry
+    /// `for_script` gates that pick the class by map/entry
     /// instead of the script name alone: `npc_j_eevee`
-    /// (Dire Maul 429 vs Scholomance 289,
-    /// `npc_j_eevee.cpp:253-261`) and
-    /// `boss_dragon_of_nightmare` (entry switch,
-    /// `boss_dragon_of_nightmare.cpp:208-227`; the
-    /// saved-variable `UpdateEntry` permutation above the
+    /// (Dire Maul 429 vs Scholomance 289) and
+    /// `boss_dragon_of_nightmare` (entry switch; the
+    /// saved-variable entry permutation above the
     /// switch is not modeled). Other names fall through to
     /// [`Self::for_script`].
     pub(crate) fn for_script_gated(script_name: &str, map_id: u32, entry: u32) -> Option<Self> {
@@ -1228,7 +1226,7 @@ impl CreatureScriptAi {
     }
 }
 
-// ---- custom_creatures.cpp: training dummy / summon debug have no enums ----
+// ---- training dummy / summon debug have no enums ----
 
 const SUMMON_DEBUG_NPC_ENTRY: u32 = 12_458;
 const SUMMON_DEBUG_TEMPSUMMON_MANUAL: u32 = 8;
@@ -1239,7 +1237,7 @@ const SUMMON_DEBUG_TEMPSUMMON_MANUAL: u32 = 8;
 // NOTE-1 (dispatchers): add `CreatureScriptAi` variants + `for_script` arms +
 //   `ai.rs` per-struct accessors + `creature_script_*` arms for every hook above.
 //   `summoned_creature_despawn` for PallidHorror is a listed hook. NO-DISPATCHER-YET
-//   (transcribed, flagged): `spirit_guide_corpse_removed/get_data`,
+//   (written, flagged): `spirit_guide_corpse_removed/get_data`,
 //   `mouth_on_script_event`, `chicken_on_combat_stop/receive_emote`,
 //   `firework_is_usable` (bind helper), `doctor_begin_event` (quest entry),
 //   `kwee_set_variables/reset_variables/on_remove_from_world/receive_emote`,
@@ -1247,12 +1245,12 @@ const SUMMON_DEBUG_TEMPSUMMON_MANUAL: u32 = 8;
 //   `scourge_minion_on_script_event`, `pallid_horror_on_remove_from_world`,
 //   `jeevee_dreadsteed_set_player/shout_freedom`,
 //   `aq_collector_objective_quest_done` (quest helper).
-// NOTE-2 (escort framework, NOT transcribed): battleground_alterac.cpp
+// NOTE-2 (escort framework, NOT written):
 //   `AV_NpcEventTroopsAI` (1534+, escort+healer escort), `AV_NpcEventAI` (1761+),
 //   `AV_npc_troops_chief_EventAI` (3061+, escort commander), `av_world_boss_baseai`
-//   (3304+) + `AV_NpcEventWorldBoss_A/H_AI`. npcs_special.cpp has no escort classes
-//   (all 23 GetAI classes there are transcribed).
-// NOTE-3 (other kinds, census only): battleground.cpp GO `go_spirit_guide_banner`;
+//   (3304+) + `AV_NpcEventWorldBoss_A/H_AI`. npcs_special has no escort classes
+//   (all 23 GetAI classes there are written).
+// NOTE-3 (other kinds, census only): battleground GO `go_spirit_guide_banner`;
 //   alterac GO `AV_beacon`, `AV_landmine` (GO), spell `AV_landmine` (spell);
 //   custom gossip-only (5): teleport/enchant/professions/premade-gear/premade-spec;
 //   dragons GO `go_putrid_shroom` + spell `spell_dream_fog`; elemental GO
@@ -1286,7 +1284,7 @@ const SUMMON_DEBUG_TEMPSUMMON_MANUAL: u32 = 8;
 //   dragonling, whelp, runner, shahram, dispenser, sheep, jubjub), `TotemAI` (glebe),
 //   `CritterAI` (chicken, sickly), `NullCreatureAI` (etendard) have no Rust equivalents;
 //   pet follow/attack-owner-owner-victim arms are NEEDS.
-// NOTE-10 (quest/gossip census, handlers stay fork-side): triage QuestAccept
+// NOTE-10 (quest/gossip census, handlers not yet moved): triage QuestAccept
 //   (doctor), chicken emote-quest, riggle QuestRewarded, kwee GossipHello +
 //   QuestRewarded, res_fixer GossipHello/Select, jeevee GossipHello, collector
 //   GossipHello + QuestComplete, argent-emissary gossip.
@@ -1296,7 +1294,7 @@ const SUMMON_DEBUG_TEMPSUMMON_MANUAL: u32 = 8;
 //   from content.rs instead of redefining.
 // NOTE-13 (unregistered): `npc_AlteracDardosh` registration is commented out
 //   (4971-4976); skip its `for_script` arm.
-// NOTE-14 (EnterCombat): saurfang overrides `EnterCombat`, transcribed as `aggro`.
+// NOTE-14 (EnterCombat): saurfang overrides `EnterCombat`, written as `aggro`.
 
 impl Map {
     // ------------------------------------------------ shared helpers
@@ -1373,11 +1371,11 @@ impl Map {
             .map(|c| c.unit.guid())
     }
 
-    /// `instance_naxxramas::HandleEvadeOutOfHome`
-    /// (`instance_naxxramas.cpp:105-197`, S-41G home-range model):
+    /// `naxx_handle_evade_out_of_home`
+    /// (S-41G home-range model):
     /// entry-keyed leash distances from the home position (2D) with
     /// the Faerlina-Z, Heigan-room, Razuvious-Z and 4H-door special
-    /// arms. Returns fork-`true` when the boss may continue,
+    /// arms. Returns `true` when the boss may continue,
     /// evading and returning `false` otherwise. Replaces the
     /// `should_leash_evade` approximation at the Naxx script gates.
     pub(crate) fn naxx_handle_evade_out_of_home(&mut self, guid: ObjectGuid) -> bool {
@@ -1415,9 +1413,8 @@ impl Map {
                 return true;
             }
             NAX_NPC_BLAUMEUX | NAX_NPC_MOGRAINE | NAX_NPC_ZELIEK | NAX_NPC_THANE => {
-                // Death-knight door line (`DK_DOOR_A/B`,
-                // `instance_naxxramas.cpp:102-103`): evade all four
-                // alive horsemen when crossed.
+                // Death-knight door line (`DK_DOOR_A/B`):
+                // evade all four alive horsemen when crossed.
                 let cross = (2579.34 - 2600.15) * (pos.y - (-3008.61))
                     - ((-3029.44) - (-3008.61)) * (pos.x - 2600.15);
                 if cross > 0.0 {
@@ -1452,10 +1449,10 @@ impl Map {
             NAX_NPC_NOTH => 120.0,
             NAX_NPC_HEIGAN => 90.0,
             NAX_NPC_LOATHEB => 100.0,
-            // Gluth is not in the fork table (default 9999 there);
-            // its own 150 yd home arm (`boss_gluth.cpp:243-245`).
+            // Gluth is not in the leash table (default 9999 there);
+            // its own 150 yd home arm.
             NAX_NPC_GOTHIK | NAX_NPC_GLUTH => 150.0,
-            // Fork logs and uses 9999.0 for unsupported entries.
+            // Logs and uses 9999.0 for unsupported entries.
             _ => 9999.0,
         };
         let dx = pos.x - home.x;
@@ -1467,9 +1464,9 @@ impl Map {
         true
     }
 
-    /// Flat home-distance evade (`boss_gluth.cpp:243-245` shape):
+    /// Flat home-distance evade (gluth shape):
     /// evade when farther than `max_2d` (2D) from home.
-    /// Returns fork-`true`-style `true` when it evaded.
+    /// Returns `true` when it evaded.
     pub(crate) fn evade_if_far_from_home(&mut self, guid: ObjectGuid, max_2d: f32) -> bool {
         let (Some(pos), Some(home)) = (
             self.unit_position(guid),
@@ -1486,14 +1483,14 @@ impl Map {
         false
     }
 
-    /// `ScriptedAI::EnterEvadeIfOutOfCombatArea`
-    /// (`ScriptedAI.cpp:191-230`) with the file-local entry table
+    /// `enter_evade_if_out_of_combat_area`
+    /// with the file-local entry table
     /// (broodlord stairs, viscidus pit, sylvanas/varimathras).
-    /// The 2.5 s check cooldown (`m_uiEvadeCheckCooldown`, ctor
+    /// The 2.5 s check cooldown (evade-check cooldown, ctor
     /// 2500) rides on the generic Ai state. Returns `true` when it
     /// evaded. The sylvanas/varimathras arm compares the creature
     /// to its own position (always < 120), so it never evades —
-    /// transcribed exactly as written.
+    /// written exactly as designed.
     pub(crate) fn enter_evade_if_out_of_combat_area(
         &mut self,
         guid: ObjectGuid,
@@ -1523,7 +1520,7 @@ impl Map {
             COMBAT_AREA_NPC_BROODLORD => pos.z > 448.60,
             COMBAT_AREA_NPC_VISCIDUS => pos.z < -30.0,
             COMBAT_AREA_NPC_SYLVANAS | COMBAT_AREA_NPC_VARIMATHRAS => true,
-            // Fork logs an error for entries without a definition.
+            // Logs an error for entries without a definition.
             _ => return false,
         };
         if keep {
@@ -1533,12 +1530,11 @@ impl Map {
         true
     }
 
-    /// `ScriptedAI::EnterEvadeIfOutOfHomeArea`
-    /// (`ScriptedAI.cpp:232-238`): evades when the spawn carries
-    /// `SPAWN_FLAG_EVADE_OUT_HOME_AREA` and the current area
-    /// differs from the home area (`m_uiHomeArea` is the spawn
-    /// area in the fork; the home position only moves via
-    /// `SetHomePosition`, which the dragon callers never use, so
+    /// `enter_evade_if_out_of_home_area`: evades when the spawn
+    /// carries `SPAWN_FLAG_EVADE_OUT_HOME_AREA` and the current area
+    /// differs from the home area (home area is the spawn
+    /// area here; the home position only moves via an explicit set,
+    /// which the dragon callers never use, so
     /// the live home position is equivalent here).
     pub(crate) fn enter_evade_if_out_of_home_area(&mut self, guid: ObjectGuid) {
         let flagged = self.creatures.get(&guid).is_some_and(|c| {
@@ -1562,8 +1558,8 @@ impl Map {
         }
     }
 
-    /// Kel'Thuzad `EvadeAllGuardians` (`boss_kelthuzad.cpp:342-350`):
-    /// evade every live guardian. The fork iterates its `guardians`
+    /// Kel'Thuzad `evade_all_guardians`:
+    /// evade every live guardian. The original iterates its `guardians`
     /// vector; all members share the summon entry, so an entry scan
     /// is equivalent (same shape as `kt_guardian_spell_hit`).
     pub(crate) fn evade_all_guardians(&mut self, entry: u32) {
@@ -1583,12 +1579,12 @@ impl Map {
         self.instance.as_ref().map(InstanceState::kind)
     }
 
-    /// `Player::DestroyItemCount(item, count, true)` over
-    /// the live inventory rows (fork walk order from
+    /// Destroy-item-count over
+    /// the live inventory rows (walk order from
     /// `quest_destroy_candidates`); persists through
-    /// `SetItemCount` like cast-item consumption. The
+    /// set-item-count like cast-item consumption. The
     /// immediate DB write moves the save baseline in
-    /// lockstep (Tier 4 step 4a inventory split).
+    /// lockstep (inventory split).
     fn destroy_player_item_count(&mut self, player: ObjectGuid, item_id: u32, mut count: u32) {
         let events = {
             let Some(entry) = self.players.get_mut(&player) else {
@@ -1690,7 +1686,7 @@ impl Map {
     }
 
     /// The equip-phase branch of `UpdateAI` (also runs
-    /// with no victim, as in C++).
+    /// with no victim).
     fn smite_equip_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(smite) = self.ai.get_mut(&guid).and_then(|ai| ai.smite_mut()) else {
@@ -1826,7 +1822,7 @@ impl Map {
             smite.phase
         };
         // Equip phases run with or without a victim
-        // (AttackStop cleared it), mirroring C++.
+        // (attack-stop cleared it), the same order.
         if matches!(
             phase,
             SmitePhase::EquipNull
@@ -1927,7 +1923,7 @@ impl Map {
         }
     }
 
-    // -- CreatureAI script dispatchers (Tier 3 Slice 2 step 3) --
+    // -- CreatureAI script dispatchers --
     // Arm blocks between the exemplar arms and the catch-all are
     // generated from the lane manifest at splice time
     // (`@ARMS:<hook>` markers consumed by the prep script).
@@ -2506,9 +2502,9 @@ impl Map {
         }
     }
 
-    /// `CreatureAI::UpdateAI` dispatch. Returns false when the
+    /// `creature_script_update` dispatch. Returns false when the
     /// script has no `UpdateAI` override, so the generic combat
-    /// loop still runs (fork `ScriptedAI` default).
+    /// loop still runs (scripted-AI default).
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::too_many_lines)] // generated variant match
     #[allow(clippy::match_same_arms)]
@@ -4347,9 +4343,8 @@ impl Map {
         }
     }
 
-    /// `npc_escortAI::WaypointReached` dispatch
-    /// (Tier 4 B0-6; called from
-    /// `escort_movement_inform`).
+    /// `creature_script_escort_waypoint_reached` dispatch
+    /// (called from `escort_movement_inform`).
     pub(crate) fn creature_script_escort_waypoint_reached(
         &mut self,
         guid: ObjectGuid,
@@ -4362,8 +4357,8 @@ impl Map {
         }
     }
 
-    /// `npc_escortAI::WaypointStart` dispatch.
-    /// NO-CALLSITE-YET arms: no ported escort script
+    /// `creature_script_escort_waypoint_start` dispatch.
+    /// NO-CALLSITE-YET arms: no escort script
     /// overrides it yet.
     #[allow(clippy::unused_self)] // dispatcher shape; arms land with script ports
     pub(crate) fn creature_script_escort_waypoint_start(
@@ -4381,9 +4376,9 @@ impl Map {
         let _ = guid;
     }
 
-    /// `UpdateEscortAI` / `UpdateFollowerAI`
+    /// escort-update / follower-update
     /// override dispatch; returns true when a
-    /// script override ran (the fork default body
+    /// script override ran (the default body
     /// then does not).
     pub(crate) fn creature_script_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) -> bool {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
@@ -4409,8 +4404,7 @@ impl Map {
         }
     }
 
-    /// `npc_daphne_stilwellAI::Reset`
-    /// (`westfall.cpp:64-82`).
+    /// `daphne_reset`.
     pub(crate) fn daphne_reset(&mut self, guid: ObjectGuid) {
         const SAY_DS_DOWN_1: i32 = 5269;
         const SAY_DS_DOWN_2: i32 = 2369;
@@ -4439,17 +4433,15 @@ impl Map {
         }
     }
 
-    /// `npc_daphne_stilwellAI::WaypointReached`
-    /// (`westfall.cpp:83-130`). UNMODELED: the
-    /// `AttackStart` override (ranged chase at
+    /// `daphne_waypoint_reached`. UNMODELED: the
+    /// attack-start override (ranged chase at
     /// 30 yd) — the engine melee `attack_start`
     /// runs instead.
     pub(crate) fn daphne_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
         const SAY_DS_PROLOGUE: i32 = 3090;
         const QUEST_TOME_VALOR: u32 = 1651;
         const NPC_DEFIAS_RAIDER: u32 = 6180;
-        /// `EMOTE_STATE_USESTANDING_NOSHEATHE`
-        /// (`SharedDefines.h:528`).
+        /// Standing-nosheathe emote state.
         const EMOTE_USESTANDING_NOSHEATHE: u32 = 133;
         const RAIDER_SPAWNS: [[f32; 4]; 5] = [
             [-11450.836, 1569.755, 54.267, 4.230],
@@ -4479,9 +4471,9 @@ impl Map {
         };
         match point {
             4 => {
-                // Fork literal 6946 at BASE_ATTACK
+                // Literal 6946 at BASE_ATTACK
                 // (the `EQUIP_ID_RIFLE` enum is not
-                // the value used at cpp 88).
+                // the value used at 88).
                 self.set_virtual_item_by_id(guid, 0, 6946);
                 self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_2, 0, 2);
                 self.handle_emote_command(guid, EMOTE_USESTANDING_NOSHEATHE);
@@ -4513,14 +4505,12 @@ impl Map {
         }
     }
 
-    /// `npc_daphne_stilwellAI::JustSummoned`
-    /// (`westfall.cpp:147`): raiders attack her.
+    /// `daphne_just_summoned`: raiders attack her.
     pub(crate) fn daphne_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
         self.attack_start(created, summoner);
     }
 
-    /// `npc_daphne_stilwellAI::UpdateEscortAI`
-    /// (`westfall.cpp:149-166`): Shoot every
+    /// `daphne_escort_update`: Shoot every
     /// second when the victim is out of melee
     /// reach (melee itself rides the generic AI).
     pub(crate) fn daphne_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -4802,8 +4792,8 @@ impl Map {
         }
     }
 
-    /// `CreatureAI::DamageTaken` dispatch (damage mutable,
-    /// fork `Unit::DealDamage`).
+    /// `creature_script_damage_taken` dispatch (damage mutable,
+    /// at unit deal-damage).
     pub(crate) fn creature_script_damage_taken(
         &mut self,
         guid: ObjectGuid,
@@ -4905,8 +4895,8 @@ impl Map {
         }
     }
 
-    /// `CreatureAI::SpellHit` dispatch (fork
-    /// `Spell::DoAllEffectOnTarget`, beside the `EventAI` hook).
+    /// `creature_script_spell_hit` dispatch (do-all-effect-on-target,
+    /// beside the `EventAI` hook).
     #[allow(clippy::too_many_lines)]
     pub(crate) fn creature_script_spell_hit(
         &mut self,
@@ -5434,8 +5424,8 @@ impl Map {
         )
     }
 
-    /// `CreatureAI::AttackStart` dispatch: true replaces the
-    /// drive's chase sync (fork override semantics).
+    /// `creature_script_attack_start` dispatch: true replaces the
+    /// drive's chase sync (override semantics).
     #[allow(clippy::too_many_lines)]
     pub(crate) fn creature_script_attack_start(
         &mut self,
@@ -5567,8 +5557,8 @@ impl Map {
         }
     }
 
-    /// Shared head of scripted `UpdateAI` bodies (fork
-    /// `SelectHostileTarget` + `AttackStart` + chase sync, in the
+    /// Shared head of scripted `UpdateAI` bodies (hostile-target
+    /// select + attack-start + chase sync, in the
     /// `update_smite` arrangement): hostile target, or evade /
     /// proximity-aggro when targetless. `drive` false keeps the
     /// victim/chase untouched (rooted whirlwind).
@@ -5578,10 +5568,10 @@ impl Map {
                 self.enter_evade_mode(guid);
             } else if self.creature_script_has_move_in_line_of_sight(guid) {
                 // `MoveInLineOfSight` replaces proximity aggro
-                // (players only; fork also fires for other units).
+                // (players only; the original also fires for other units).
                 // Candidate range is the visibility distance;
-                // bodies gate on their own ranges (fork
-                // `AIRelocationNotifier`).
+                // bodies gate on their own ranges (relocation
+                // notifier).
                 let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
                 for player in players {
                     let range = self.config.visibility_distance;
@@ -5613,7 +5603,7 @@ impl Map {
                     return Some(victim);
                 }
             }
-            // Fork `SetCombatMovement(false)` suppresses the
+            // `SetCombatMovement(false)` suppresses the
             // chase sync (script point/idle motion owns the
             // creature, e.g. Onyxia phase transitions).
             let combat_movement = self.ai.get(&guid).is_some_and(|ai| ai.combat_movement);
@@ -5632,9 +5622,8 @@ impl Map {
 mod facing_windsor_tests {
     //! S-41B live-gate observation: the Windsor escort turns to face
     //! its targets (no DB; fixture stores only). Tick 1 faces the
-    //! literal `0.659f` (fork cpp 354); tick 23 faces General to
-    //! `WindsorEventMove[13].o` and Windsor to General (fork cpp
-    //! 490-491).
+    //! literal `0.659f`; tick 23 faces General to
+    //! `WindsorEventMove[13].o` and Windsor to General.
 
     use std::sync::Arc;
 

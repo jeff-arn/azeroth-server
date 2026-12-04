@@ -1,17 +1,11 @@
-//! Battleground insignia (`SPELL_EFFECT_SKIN_PLAYER_CORPSE`,
-//! effect 116) parity slice: `RemovedInsignia`, corpse
-//! conversion, the corpse loot window with BG reference
-//! loot, and release semantics.
+//! Battleground insignia (`effect::SKIN_PLAYER_CORPSE`, 116) parity:
+//! insignia removal, corpse conversion, the corpse loot window with
+//! BG reference loot, and release semantics.
 //!
-//! Fork pins (`vmangos/src`):
-//! `SpellEffects.cpp:5735-5760` (`EffectSkinPlayerCorpse`),
-//! `Spell.cpp:3305` (unit-target capture) + `:4870`
-//! (no range/LOS gate), `Player.cpp:7655-7677`
-//! (`RemovedInsignia`), `ObjectAccessor.cpp:247-280` +
-//! `Map.cpp:3487-3586` (convert + bones + auto-loot),
-//! `Player.cpp:7837-7871` (corpse loot arm,
-//! `LOOT_INSIGNIA` = 22, wire `LOOT_CORPSE`),
-//! `LootHandler.cpp:524-540` (corpse release).
+//! Behavior pins: the skin-player-corpse effect, unit-target capture
+//! with no range/LOS gate, insignia removal, convert + bones +
+//! auto-loot, the corpse loot arm (`LOOT_INSIGNIA` = 22, wired as
+//! `LOOT_CORPSE`), and corpse release.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -329,7 +323,7 @@ fn packets_to(events: &[MapEvent], to: ObjectGuid, op: u16) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Full BG round trip (fork `EffectSkinPlayerCorpse`
+/// Full BG round trip (skin-player-corpse
 /// dead-player arm): the caster skins a released corpse
 /// on a BG map; the victim is repopped, skinned
 /// (`SMSG_PLAYER_SKINNED`), converted to lootable bones
@@ -363,7 +357,7 @@ fn bg_insignia_round_trip() {
         DeathState::Dead,
         "repop ghost form"
     );
-    // ... and told it was skinned (fork `Player.cpp:7672`).
+    // ... and told it was skinned (skinned notify).
     let skinned = packets_to(&events, fx.victim, opcode_id::SMSG_PLAYER_SKINNED);
     assert_eq!(skinned.len(), 1, "exactly one skinned notify");
     assert_eq!(skinned[0], vec![0u8], "skinned byte 0");
@@ -384,14 +378,13 @@ fn bg_insignia_round_trip() {
         .values()
         .get_u32(offsets::CORPSE_FIELD_FLAGS);
     assert_eq!(flags, CORPSE_FLAG_UNK2 | CORPSE_FLAG_BONES, "bones flags");
-    // ... announced to the owner (fork `Map.cpp:3557-3562`).
+    // ... announced to the owner (corpse query).
     let query = packets_to(&events, fx.victim, opcode_id::MSG_CORPSE_QUERY);
     assert_eq!(query.len(), 1, "corpse query to owner");
     assert_eq!(query[0], vec![0u8]);
 
     // Auto-loot window on the caster (wire
-    // `LOOT_PICKPOCKETING`, the `LOOT_INSIGNIA` remap
-    // at fork `:8051-8068`).
+    // `LOOT_PICKPOCKETING`, the `LOOT_INSIGNIA` remap).
     let responses = packets_to(&events, fx.caster, opcode_id::SMSG_LOOT_RESPONSE);
     assert_eq!(responses.len(), 1, "one loot response");
     let view = &responses[0];
@@ -399,7 +392,7 @@ fn bg_insignia_round_trip() {
     assert_eq!(view[8], 2, "insignia wire byte remaps to pickpocketing");
     assert_no_looting_flag(&mut fx.map, fx.caster);
     let gold = u32::from_le_bytes(view[9..13].try_into().expect("gold"));
-    // Fork `Player.cpp:7857`: 50..=150 x 0.016 x
+    // Victim-level gold: 50..=150 x 0.016 x
     // (60/5.76)^2.5 at rate 1.0 -> 280..=840.
     assert!((280..=840).contains(&gold), "victim-level gold, got {gold}");
     // Reference fill from the BG template row.
@@ -409,7 +402,7 @@ fn bg_insignia_round_trip() {
     assert_eq!(state.items[0].itemid, REF_ITEM);
     assert_eq!(fx.map.player_loot_guid.get(&fx.caster), Some(&fx.corpse));
 
-    // Re-open serves the same window (fork `lootForBody`).
+    // Re-open serves the same window (loot-for-body).
     fx.map.handle_loot(fx.caster, fx.corpse);
     let reopened = packets_to(
         &fx.map.drain_events(),
@@ -420,7 +413,7 @@ fn bg_insignia_round_trip() {
     assert_eq!(reopened[0][8], 1, "wire byte stable");
 
     // Full take: item + money, then release clears the
-    // flag without refilling (fork `LootHandler:524-540`).
+    // flag without refilling (corpse release handler).
     assert!(!fx.map.loots.get(&fx.corpse).expect("state").is_looted());
     fx.map.handle_autostore_loot_item(fx.caster, 0);
     assert!(fx.map.loots.get(&fx.corpse).expect("state").items[0].is_looted);
@@ -444,8 +437,8 @@ fn bg_insignia_round_trip() {
         .values()
         .get_u32(offsets::CORPSE_FIELD_DYNAMIC_FLAGS);
     assert_eq!(dynflags & 1, 0, "LOOTABLE cleared");
-    // Entry survives the clear (fork `loot->clear()`,
-    // `lootForBody` stays set): reopen is empty, not
+    // Entry survives the clear (loot cleared,
+    // loot-for-body stays set): reopen is empty, not
     // refilled.
     fx.map.handle_loot(fx.caster, fx.corpse);
     let empty = packets_to(
@@ -463,8 +456,8 @@ fn bg_insignia_round_trip() {
 
 /// Corpse-guid arm without a BG: the Remove-Insignia
 /// item targets dead players, so the dead-player arm is
-/// a BG-gated no-op here (fork `GetBattleGroundId`
-/// gate); the resurrectable corpse is untouched.
+/// a BG-gated no-op here (battleground-id gate);
+/// the resurrectable corpse is untouched.
 #[test]
 fn non_bg_dead_player_cast_is_noop() {
     let mut fx = setup(None, 9);
@@ -491,7 +484,7 @@ fn non_bg_dead_player_cast_is_noop() {
     );
 }
 
-/// Corpse-guid arm on a live BG map (fork arm (a):
+/// Corpse-guid arm on a live BG map (arm (a):
 /// owner offline): convert + insignia window without any
 /// `RemovedInsignia` repop or skinned notify.
 #[test]

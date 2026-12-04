@@ -1,6 +1,5 @@
-//! Live Deadmines vertical-slice evidence (Slice 7
-//! hand-port) on the dev bench: a real instance map
-//! (36, instance 1) walked through the ported chains —
+//! Live Deadmines vertical-slice evidence on the dev bench: a real
+//! instance map (36, instance 1) walked through the chains —
 //! hidden patrols, Rhahk'Zor → door 1 + patrol
 //! activation, gunpowder temp-summon walk, Shredder →
 //! Eject Sneed (spell summon) → door 2, Gilnid →

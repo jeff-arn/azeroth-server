@@ -1,14 +1,12 @@
-//! Quest reward item rows (Tier 1 Slice 1b).
+//! Quest reward item rows.
 //!
-//! The runtime has no live inventory-grant path yet
-//! (Slice 3 builds it); quest rewards follow the
-//! petition/mail precedent of writing `item_instance`
-//! and `character_inventory` rows directly. The world
-//! actor mirrors every write into the player's
-//! in-memory inventory baseline so counts stay
-//! consistent in-session, and the character save
-//! treats those rows as Unchanged (no statements),
-//! so the direct writes survive logout exactly as
+//! The runtime has no live inventory-grant path yet; quest
+//! rewards follow the petition/mail precedent of writing
+//! `item_instance` and `character_inventory` rows directly. The
+//! world actor mirrors every write into the player's in-memory
+//! inventory baseline so counts stay consistent in-session, and
+//! the character save treats those rows as Unchanged (no
+//! statements), so the direct writes survive logout exactly as
 //! petition charter items do.
 
 use mysql::prelude::Queryable;
@@ -17,8 +15,7 @@ use crate::DbError;
 use crate::petition::next_item_guid;
 use crate::row::Fields;
 
-/// Fresh-item enchantments text: 7 slots x 3 zero
-/// fields (`Item::SaveToDB` shape for a plain item).
+/// Fresh-item enchantments text: 7 slots x 3 zero fields.
 fn plain_enchantments() -> String {
     let mut text = String::from("0");
     for _ in 0..20 {
@@ -27,15 +24,13 @@ fn plain_enchantments() -> String {
     text
 }
 
-/// `StoreNewItem` DB half: create one item stack at
-/// a caller-chosen inventory position (`bag` is the
-/// container item guid, 0 for the backpack). Slot
-/// selection lives in the world actor over its
-/// in-memory inventory baseline; the fork's
-/// `CanRewardQuest` space check is not ported yet,
-/// so when every bag is full the caller drops the
-/// reward exactly as `RewardQuest` does when
-/// `CanStoreNewItem` fails there.
+/// Store-new-item DB half: create one item stack at a
+/// caller-chosen inventory position (`bag` is the container item
+/// guid, 0 for the backpack). Slot selection lives in the world
+/// actor over its in-memory inventory baseline; the reward-space
+/// check is not implemented yet, so when every bag is full the
+/// caller drops the reward, matching the quest handler's
+/// failed-space-check path.
 ///
 /// Highest persisted item instance guid (boot seed
 /// for the runtime item-guid generator).
@@ -134,19 +129,15 @@ pub fn set_item_charges(
     Ok(())
 }
 
-/// Wrapped-gift lookup (`HandleOpenItemOpcode`
-/// `ITEM_DYNFLAG_WRAPPED` arm, `SpellHandler.cpp:221-246`):
-/// the persisted `(item_id, flags)` for one wrapped
-/// item, with the gift row deleted on hit. The delete
-/// runs here at unwrap time (fork order: live-row
-/// restore first by the caller, then this call's
-/// delete); a save-only design would leave a stale
-/// `character_gifts` row because the save diff keys
-/// `wrapped` off the live flags word. `None` when no
-/// gift row exists (fork miss arm: destroy the
-/// wrapper; the save `Removed` arm already deletes a
-/// gift row keyed off the saved flags, so the miss
-/// path needs no extra write).
+/// Wrapped-gift lookup (the wrapped-flag arm): the persisted
+/// `(item_id, flags)` for one wrapped item, with the gift row
+/// deleted on hit. The delete runs here at unwrap time (live-row
+/// restore first by the caller, then this call's delete); a
+/// save-only design would leave a stale `character_gifts` row
+/// because the save diff keys `wrapped` off the live flags word.
+/// `None` when no gift row exists (miss arm: destroy the wrapper;
+/// the save `Removed` arm already deletes a gift row keyed off
+/// the saved flags, so the miss path needs no extra write).
 ///
 /// # Errors
 ///
@@ -186,10 +177,9 @@ pub fn set_item_flags(conn: &mut mysql::Conn, item_guid: u32, flags: u32) -> Res
     Ok(())
 }
 
-/// Total count of an item across inventory rows
-/// (`GetItemCount(item, checkInBank=true)` DB half;
-/// the in-memory baseline is authoritative in
-/// session, this exists for completeness/tests).
+/// Total count of an item across inventory rows (the in-memory
+/// baseline is authoritative in session, this exists for
+/// completeness/tests).
 ///
 /// # Errors
 ///

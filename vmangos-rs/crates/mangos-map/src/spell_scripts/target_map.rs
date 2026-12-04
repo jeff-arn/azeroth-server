@@ -4,12 +4,10 @@
 use super::*;
 
 impl Map {
-    /// `SpellScript::OnSetTargetMap` dispatch (fork
-    /// `ScriptMgr.h:153`, called from
-    /// `Spell::SetTargetMap` before the target
-    /// switch): arms mutate mode/radius/max-targets/
-    /// closest-selection for `collect_targets`.
-    #[allow(clippy::too_many_arguments)] // fork hook signature
+    /// `spell_script_on_set_target_map` dispatch (before the target switch):
+    /// arms mutate mode/radius/max-targets/closest-selection for
+    /// `collect_targets`.
+    #[allow(clippy::too_many_arguments)] // Hook signature
     pub(crate) fn spell_script_on_set_target_map(
         &mut self,
         caster: ObjectGuid,
@@ -69,11 +67,9 @@ impl Map {
         }
     }
 
-    /// `SpellScript::OnCheckTarget` (Unit) dispatch
-    /// (fork `ScriptMgr.h:157`, called during
-    /// target-map fill): `false` drops the
-    /// candidate. `main_target` is the cast's
-    /// explicit unit target.
+    /// `spell_script_on_check_target` (Unit) dispatch (called during
+    /// target-map fill): `false` drops tMgr.he candidate. `main_target` is the
+    /// cast's explicit unit target.
     pub(crate) fn spell_script_on_check_target(
         &self,
         caster: ObjectGuid,
@@ -100,10 +96,9 @@ impl Map {
         }
     }
 
-    // ===== spell_warrior_intimidating_shout (spell_warrior.cpp:20) spells: 5246
+    // ===== spell_warrior_intimidating_shout spells: 5246
 
-    /// `WarriorIntimidatingShoutScript::OnCheckTarget`
-    /// (`spell_warrior.cpp:22-29`): the `AoE` fear does not apply to
+    /// `spell_warrior_intimidating_shout`: the `AoE` fear does not apply to
     /// the spell main target (stunned by another aura).
     #[allow(clippy::unused_self)]
     fn warrior_intimidating_shout_on_check_target(
@@ -116,14 +111,13 @@ impl Map {
         Some(target) != main_target
     }
 
-    // ===== spell_warrior_bloodthirst (spell_warrior.cpp:35) spells: 23881, 23892, 23893, 23894
+    // ===== spell_warrior_bloodthirst spells: 23881, 23892, 23893, 23894
 
-    // ===== spell_grobbulus_cloud_poison (boss_grobbulus.cpp:256) spells: 28241 (radius from 28158 holder)
+    // ===== spell_grobbulus_cloud_poison spells: 28241 (radius from 28158 holder)
 
     // OnSetTargetMap seam, see block above (wired via
     // `spell_script_on_set_target_map`).
-    /// `GrobbulusCloudPoisonScript::OnSetTargetMap`
-    /// (`boss_grobbulus.cpp:258-273`): the DBC radius is 30yd, but the
+    /// `spell_grobbulus_cloud_poison`: the DBC radius is 30yd, but the
     /// visual grows no further than ~20yd, so cap it there: the cloud
     /// gets 2yd instantly and grows to 20 over the 28158 holder's life.
     fn grobbulus_cloud_poison_on_set_target_map(
@@ -149,9 +143,9 @@ impl Map {
         }
     }
 
-    // ===== spell_maexxna_web_spray (boss_maexxna.cpp:415) spells: 29484
+    // ===== spell_maexxna_web_spray spells: 29484
 
-    // OnCheckTarget seam (fork calls it from `Spell.cpp` targeting).
+    // OnCheckTarget seam (calls it from targeting).
     // Wired via `spell_script_on_check_target`; this predicate stands
     // as the arm body.
     fn maexxna_web_spray_on_check_target(&self, target: ObjectGuid) -> bool {
@@ -160,11 +154,11 @@ impl Map {
         !(self.bot_has_aura(target, 17_624) || self.bot_has_aura(target, 28_622))
     }
 
-    // ===== spell_maexxna_spider_web (boss_maexxna.cpp:429) spells: 28434
+    // ===== spell_maexxna_spider_web spells: 28434
 
-    // ===== spell_unrelenting_rider_shadow_bolt_volley (instance_naxxramas.cpp:2029) spells: 27831
+    // ===== spell_unrelenting_rider_shadow_bolt_volley spells: 27831
 
-    // OnCheckTarget seam (fork calls it from `Spell.cpp` targeting).
+    // OnCheckTarget seam (calls it from targeting).
     // Wired via `spell_script_on_check_target`; this predicate stands
     // as the arm body.
     fn unrelenting_rider_shadow_bolt_volley_on_check_target(&self, target: ObjectGuid) -> bool {
@@ -173,33 +167,33 @@ impl Map {
         self.bot_has_aura(target, 27_825)
     }
 
-    // ===== spell_sapphiron_life_drain (boss_sapphiron.cpp:600) spells: 28542
+    // ===== spell_sapphiron_life_drain spells: 28542
 
-    // ===== spell_sapphiron_life_drain (boss_sapphiron.cpp:600) spells: 28542
+    // ===== spell_sapphiron_life_drain spells: 28542
 
-    // OnSetTargetMap seam (fork calls it from targeting, `Spell.cpp`).
+    // OnSetTargetMap seam (calls it from targeting).
     // Wired via `spell_script_on_set_target_map`; this helper supplies
     // `unMaxTargets`.
     fn sapphiron_life_drain_max_targets(&mut self) -> u32 {
         self.spell_rng().irand(7, 10) as u32
     }
 
-    // ===== spell_noth_curse_of_the_plaguebringer (boss_noth.cpp:432) spells: 29213
+    // ===== spell_noth_curse_of_the_plaguebringer spells: 29213
 
-    // ===== spell_noth_curse_of_the_plaguebringer (boss_noth.cpp:432) spells: 29213
+    // ===== spell_noth_curse_of_the_plaguebringer spells: 29213
 
-    // OnSetTargetMap seam (fork calls it from targeting, `Spell.cpp`).
+    // OnSetTargetMap seam (calls it from targeting).
     // Wired via `spell_script_on_set_target_map`; this helper supplies
     // `selectClosestTargets`.
     fn noth_curse_of_the_plaguebringer_select_closest_targets() -> bool {
         true
     }
 
-    // ===== spell_loatheb_corrupted_mind_aoe (boss_loatheb.cpp:496) spells: 29201
+    // ===== spell_loatheb_corrupted_mind_aoe spells: 29201
 
-    // ===== spell_heigan_mana_burn (boss_heigan.cpp:475) spells: 29310
+    // ===== spell_heigan_mana_burn spells: 29310
 
-    // OnSetTargetMap seam (fork calls it from targeting, `Spell.cpp`).
+    // OnSetTargetMap seam (calls it from targeting).
     // Wired via `spell_script_on_set_target_map`; this helper supplies
     // `radius`.
     fn heigan_mana_burn_radius() -> f32 {
@@ -207,99 +201,95 @@ impl Map {
         28.0
     }
 
-    // ===== spell_gluth_decimate (boss_gluth.cpp:371) spells: 28375
+    // ===== spell_gluth_decimate spells: 28375
 
-    // ===== spell_faerlina_poison_bolt_volley (boss_faerlina.cpp:212) spells: 28796
+    // ===== spell_faerlina_poison_bolt_volley spells: 28796
 
-    // OnSetTargetMap seam (fork calls it from targeting, `Spell.cpp`).
+    // OnSetTargetMap seam (calls it from targeting).
     // Wired via `spell_script_on_set_target_map`; this helper supplies
     // `unMaxTargets`.
     fn faerlina_poison_bolt_volley_max_targets() -> u32 {
         10
     }
 
-    // ===== spell_emperor_mutate_bug (boss_twinemperors.cpp:1014) spells: 802
+    // ===== spell_emperor_mutate_bug spells: 802
 
-    // ===== spell_emperor_mutate_bug (boss_twinemperors.cpp:1014) spells: 802
+    // ===== spell_emperor_mutate_bug spells: 802
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spell::SetTargetMap`, `Spells/Spell.cpp:2173`). Wired via
+    // OnSetTargetMap seam: runs at target-map setup. Wired via
     // `spell_script_on_set_target_map`, which lets scripts clamp
     // `un_max_targets`.
     fn emperor_mutate_bug_on_set_target_map(&mut self, un_max_targets: &mut u32) {
-        // Fork: Mutate Bug hits exactly 1 bug target.
+        // Mutate Bug hits exactly 1 bug target.
         let _ = self;
         *un_max_targets = 1;
     }
 
-    // ===== spell_emperor_explode_bug (boss_twinemperors.cpp:1022) spells: 804
+    // ===== spell_emperor_explode_bug spells: 804
 
-    // ===== spell_emperor_explode_bug (boss_twinemperors.cpp:1022) spells: 804
+    // ===== spell_emperor_explode_bug spells: 804
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spell::SetTargetMap`, `Spells/Spell.cpp:2173`). Same seam as
+    // OnSetTargetMap seam: calls it from target-map setup
+    // Same seam as
     // `emperor_mutate_bug_on_set_target_map` above (wired via
     // `spell_script_on_set_target_map`).
     fn emperor_explode_bug_on_set_target_map(&mut self, un_max_targets: &mut u32) {
-        // Fork: Explode Bug hits exactly 1 bug target.
+        // Explode Bug hits exactly 1 bug target.
         let _ = self;
         *un_max_targets = 1;
     }
 
-    // ===== spell_huhuran_wyvern_sting (boss_huhuran.cpp:166) spells: 26180
+    // ===== spell_huhuran_wyvern_sting spells: 26180
 
-    // ===== spell_huhuran_wyvern_sting (boss_huhuran.cpp:166) spells: 26180
+    // ===== spell_huhuran_wyvern_sting spells: 26180
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spell::SetTargetMap`, `Spells/Spell.cpp:2173`). Wired via
+    // OnSetTargetMap seam: runs at target-map setup. Wired via
     // `spell_script_on_set_target_map`, which lets scripts force
     // `selectClosestTargets`.
     fn huhuran_wyvern_sting_on_set_target_map(&mut self, select_closest_targets: &mut bool) {
-        // Fork: Wyvern Sting (AQ40, Princess Huhuran) retargets the closest
+        // Wyvern Sting (AQ40, Princess Huhuran) retargets the closest
         // targets first.
         let _ = self;
         *select_closest_targets = true;
     }
 
-    // ===== spell_huhuran_poison_bolt_volley (boss_huhuran.cpp:175) spells: 26052
+    // ===== spell_huhuran_poison_bolt_volley spells: 26052
 
-    // ===== spell_huhuran_poison_bolt_volley (boss_huhuran.cpp:175) spells: 26052
+    // ===== spell_huhuran_poison_bolt_volley spells: 26052
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spell::SetTargetMap`, `Spells/Spell.cpp:2173`). Same seam as
+    // OnSetTargetMap seam: calls it from target-map setup
+    // Same seam as
     // `huhuran_wyvern_sting_on_set_target_map` above (wired via
     // `spell_script_on_set_target_map`).
     fn huhuran_poison_bolt_volley_on_set_target_map(&mut self, select_closest_targets: &mut bool) {
-        // Fork: Poison Bolt Volley (AQ40, Princess Huhuran) retargets the
+        // Poison Bolt Volley (AQ40, Princess Huhuran) retargets the
         // closest targets first.
         let _ = self;
         *select_closest_targets = true;
     }
 
-    // ===== spell_aq20_drain_mana (ruins_of_ahnqiraj.cpp:962) spells: 25676, 25754
+    // ===== spell_aq20_drain_mana spells: 25676, 25754
 
-    // ===== spell_aq20_drain_mana (ruins_of_ahnqiraj.cpp:962) spells: 25676, 25754
+    // ===== spell_aq20_drain_mana spells: 25676, 25754
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spell::SetTargetMap`, `Spells/Spell.cpp:2173`). Wired via
+    // OnSetTargetMap seam: runs at target-map setup. Wired via
     // `spell_script_on_set_target_map`, which lets scripts clamp
     // `un_max_targets`.
     fn aq20_drain_mana_on_set_target_map(&mut self, un_max_targets: &mut u32) {
-        // Fork: Drain Mana (25676 Obsidian Destroyer, 25754 Moam) hits at most
+        // Drain Mana (25676 Obsidian Destroyer, 25754 Moam) hits at most
         // 6 targets.
         let _ = self;
         *un_max_targets = 6;
     }
 
-    // ===== spell_aq20_drain_mana (ruins_of_ahnqiraj.cpp:962) spells: 25676, 25754
+    // ===== spell_aq20_drain_mana spells: 25676, 25754
 
-    // OnCheckTarget (Unit) seam: fork calls it from target validation
-    // (`Spell::CheckTarget`, `Spells/Spell.cpp:7761`; the GO overload at
-    // `Spell.cpp:1204` is untouched by this script). Wired via
+    // OnCheckTarget (Unit) seam: runs at target validation (the GO
+    // overload is untouched by this script). Wired via
     // `spell_script_on_check_target` (per-target accept/reject).
     #[allow(clippy::cast_precision_loss)]
     fn aq20_drain_mana_on_check_target(&self, target: ObjectGuid) -> bool {
-        // Fork: avoid targeting players with no mana.
+        // Avoid targeting players with no mana.
         let Some(unit) = self.unit_base(target) else {
             return false;
         };
@@ -310,34 +300,32 @@ impl Map {
         if max == 0 {
             return false;
         }
-        // Fork: `target->GetPowerPercent(POWER_MANA) < 1.0f` rejects.
+        // Below 1% mana rejects.
         (unit.power(mangos_entities::unit::POWER_MANA) as f32) * 100.0 / (max as f32) >= 1.0
     }
 
-    // ===== spell_rajaxx_thundercrash (ruins_of_ahnqiraj.cpp:978) spells: 25599
+    // ===== spell_rajaxx_thundercrash spells: 25599
 
-    // ===== spell_aq40_drain_mana (instance_temple_of_ahnqiraj.cpp:914) spells: 26457, 26559
+    // ===== spell_aq40_drain_mana spells: 26457, 26559
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spell::SetTargetMap`, `Spells/Spell.cpp:2173`). Wired via
+    // OnSetTargetMap seam: runs at target-map setup. Wired via
     // `spell_script_on_set_target_map`, which lets scripts clamp
     // `un_max_targets`.
     fn aq40_drain_mana_on_set_target_map(&mut self, un_max_targets: &mut u32) {
-        // Fork: Drain Mana (26457 Obsidian Eradicator, 26559 Obsidian Nullifier)
+        // Drain Mana (26457 Obsidian Eradicator, 26559 Obsidian Nullifier)
         // hits at most 12 targets.
         let _ = self;
         *un_max_targets = 12;
     }
 
-    // ===== spell_aq40_drain_mana (instance_temple_of_ahnqiraj.cpp:914) spells: 26457, 26559
+    // ===== spell_aq40_drain_mana spells: 26457, 26559
 
-    // OnCheckTarget (Unit) seam: fork calls it from target validation
-    // (`Spell::CheckTarget`, `Spells/Spell.cpp:7761`; the GO overload at
-    // `Spell.cpp:1204` is untouched by this script). Wired via
+    // OnCheckTarget (Unit) seam: runs at target validation (the GO
+    // overload is untouched by this script). Wired via
     // `spell_script_on_check_target` (per-target accept/reject).
     #[allow(clippy::cast_precision_loss)]
     fn aq40_drain_mana_on_check_target(&self, target: ObjectGuid) -> bool {
-        // Fork: avoid targeting players with no mana.
+        // Avoid targeting players with no mana.
         let Some(unit) = self.unit_base(target) else {
             return false;
         };
@@ -348,67 +336,64 @@ impl Map {
         if max == 0 {
             return false;
         }
-        // Fork: `target->GetPowerPercent(POWER_MANA) < 1.0f` rejects.
+        // Below 1% mana rejects.
         (unit.power(mangos_entities::unit::POWER_MANA) as f32) * 100.0 / (max as f32) >= 1.0
     }
 
-    // ===== spell_simone_seductress_chain_lightning (ungoro_crater.cpp:884) spells: 23206
+    // ===== spell_simone_seductress_chain_lightning spells: 23206
 
-    // ===== spell_emerald_dragons_dream_fog (boss_dragon_of_nightmare.cpp:232) spells: 24781
+    // ===== spell_emerald_dragons_dream_fog spells: 24781
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spell::SetTargetMap`, `Spells/Spell.cpp:2173`). Wired via
+    // OnSetTargetMap seam: runs at target-map setup. Wired via
     // `spell_script_on_set_target_map`, which lets scripts clamp
     // `un_max_targets`.
     fn emerald_dragons_dream_fog_on_set_target_map(&mut self, un_max_targets: &mut u32) {
-        // Fork: Dream Fog (Emerald Dragons) hits exactly 1 target.
+        // Dream Fog (Emerald Dragons) hits exactly 1 target.
         let _ = self;
         *un_max_targets = 1;
     }
 
-    // ===== spell_haunting_phantoms (stratholme.cpp:636) spells: 16336
+    // ===== spell_haunting_phantoms spells: 16336
 
-    // ===== spell_eye_of_naxxramas_summon_rockwing_gargoyles (stratholme.cpp:663) spells: 16381
+    // ===== spell_eye_of_naxxramas_summon_rockwing_gargoyles spells: 16381
 
-    // ===== spell_uldaman_awaken_vault_warder (uldaman.cpp:226) spells: 10258
+    // ===== spell_uldaman_awaken_vault_warder spells: 10258
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spells/Spell.cpp:2173`). Wired via `spell_script_on_set_target_map`,
+    // OnSetTargetMap seam: calls it from target-map setup
+    // . Wired via `spell_script_on_set_target_map`,
     // which lets scripts clamp `un_max_targets`.
     #[allow(clippy::unused_self)] // UNMODELED body
     fn uldaman_awaken_vault_warder_on_set_target_map(&mut self, un_max_targets: &mut u32) {
-        // Fork: cap the warder awakening at 2 targets.
+        // Cap the warder awakening at 2 targets.
         *un_max_targets = 2;
     }
 
-    // ===== spell_gnomeregan_collecting_fallout (gnomeregan.cpp:877) spells: 12709
+    // ===== spell_gnomeregan_collecting_fallout spells: 12709
 
-    // ===== spell_shazzrah_gate (boss_shazzrah.cpp:143) spells: 23138
+    // ===== spell_shazzrah_gate spells: 23138
 
-    // OnSetTargetMap seam: fork calls it from target-map setup
-    // (`Spells/Spell.cpp:2173`). Same seam as
+    // OnSetTargetMap seam: calls it from target-map setup
+    // . Same seam as
     // `uldaman_awaken_vault_warder_on_set_target_map` above (wired via
     // `spell_script_on_set_target_map`).
     #[allow(clippy::unused_self)] // UNMODELED body
     fn shazzrah_gate_on_set_target_map(&mut self, un_max_targets: &mut u32) {
-        // Fork: Gate of Shazzrah blinks to exactly 1 target.
+        // Gate of Shazzrah blinks to exactly 1 target.
         *un_max_targets = 1;
     }
 
-    // ===== spell_golemaggs_trust (boss_golemagg.cpp:352) spells: 20556 (casts 20553)
+    // ===== spell_golemaggs_trust spells: 20556 (casts 20553)
 
-    // ===== spell_ubrs_freeze_rookery_egg (instance_blackrock_spire.cpp:883) spells: 15748, 16028
+    // ===== spell_ubrs_freeze_rookery_egg spells: 15748, 16028
 
-    // ===== spell_five_fat_finger_exploding_heart_technique (blackrock_depths.cpp:2275) spells: 27673 (triggers 27676)
+    // ===== spell_five_fat_finger_exploding_heart_technique spells: 27673 (triggers 27676)
 
-    // ===== spell_death_from_below_cannon_fire (arathi_highlands.cpp:438) spells: <id not stated in fork comments>
+    // ===== spell_death_from_below_cannon_fire spells: <id not stated comments>
 
-    // OnCheckTarget (Unit) seam: fork calls it from target validation
-    // (`Spells/Spell.cpp:1204` and `Spell::CheckTarget`, `Spell.cpp:7761`).
-    // Wired via `spell_script_on_check_target` (per-target accept/reject).
+    // OnCheckTarget (Unit) seam: runs at target validation. Wired via `spell_script_on_check_target` (per-target accept/reject).
     #[allow(clippy::unused_self)] // UNMODELED body
     fn death_from_below_cannon_fire_on_check_target(&self, target: ObjectGuid) -> bool {
-        // Fork: `return !target->IsCharmerOrOwnerPlayerOrPlayerItself();` — the
+        // `return !target->IsCharmerOrOwnerPlayerOrPlayerItself;` — the
         // cannon fire must not hit players / player-owned units.
         // UNMODELED: charmer/owner chain has no Rust runtime (host only splits
         // player-vs-creature via `script_is_friendly`); kept as reject-all-hostile

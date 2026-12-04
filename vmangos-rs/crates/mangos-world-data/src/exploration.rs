@@ -1,12 +1,11 @@
-//! `exploration_basexp` (`ObjectMgr::LoadExplorationBaseXP`,
-//! `GetBaseXP`): per-level base XP for area discovery.
+//! `exploration_basexp`: per-level base XP for area discovery.
 
 use std::collections::HashMap;
 
 use mangos_db::DbError;
 use mysql::prelude::Queryable;
 
-/// `m_BaseXPMap`: level -> basexp (missing level = 0).
+/// Level -> basexp (missing level = 0).
 #[derive(Clone, Debug, Default)]
 pub struct ExplorationBaseXp {
     by_level: HashMap<u32, u32>,
@@ -23,7 +22,7 @@ impl ExplorationBaseXp {
         self.by_level.is_empty()
     }
 
-    /// `ObjectMgr::GetBaseXP`.
+    /// Base XP for a level (0 on miss).
     #[must_use]
     pub fn base_xp(&self, level: u32) -> u32 {
         self.by_level.get(&level).copied().unwrap_or(0)

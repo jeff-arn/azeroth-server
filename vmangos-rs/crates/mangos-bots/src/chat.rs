@@ -1,4 +1,4 @@
-//! Ambient bot chat (`BotChatManager` core):
+//! Ambient bot chat core:
 //! config, per-bot personalities, per-channel
 //! cooldowns, trade/guild interval timers on
 //! absolute deadlines, delayed whispers, and
@@ -6,7 +6,7 @@
 //! host feeds bot snapshots and applies the
 //! emitted [`ChatAction`]s. Zone general-chat
 //! chains/debates land with the world-bot
-//! director (E.6).
+//! director.
 
 use std::collections::HashMap;
 
@@ -15,8 +15,7 @@ use mangos_guid::ObjectGuid;
 use crate::chat_pools;
 use crate::host::BotChatKind;
 
-/// `BotChat.Enable` etc. (times in seconds, as
-/// in the fork's config keys).
+/// Chat toggles and timing (times in seconds).
 #[derive(Clone, Debug)]
 pub struct ChatConfig {
     pub enabled: bool,
@@ -145,9 +144,8 @@ impl ChatCore {
     }
 
     /// `GetPersonality` (deterministic per guid).
-    /// `GetPersonality`: guild-roster personality
-    /// when the host registered one, else Generic
-    /// (the fork never randomizes personalities).
+    /// Guild-roster personality when the host registered one, else Generic
+    /// (personalities are never randomized).
     pub fn personality(&mut self, guid: ObjectGuid, _pick: &mut Pick<'_>) -> BotPersonality {
         self.personalities
             .get(&guid.counter())
@@ -167,8 +165,8 @@ impl ChatCore {
         if now_s >= *until {
             return true;
         }
-        // Scale relief: with few bots online the
-        // fork shortens cooldowns proportionally.
+        // Scale relief: with few bots online cooldowns
+        // shorten proportionally.
         if total_bots > 0 && (total_bots as u64) < u64::from(self.config.cooldown_scale_threshold) {
             let base = self.channel_cooldown_s(channel);
             let scaled = base.saturating_mul(u32::try_from(total_bots).unwrap_or(1).max(1))
@@ -278,7 +276,7 @@ impl ChatCore {
     }
 
     /// Queues a delayed whisper (trade-chat
-    /// proactive responses, 5-20s in the fork).
+    /// proactive responses, 5-20s).
     pub fn queue_whisper(
         &mut self,
         bot: ObjectGuid,
@@ -486,8 +484,7 @@ impl ChatCore {
         actions
     }
 
-    /// Direct party line under the party cooldown
-    /// (`SendPartyChat` + `CanChat`/`RecordChat`).
+    /// Direct party line under the party cooldown (checked, then recorded).
     pub fn party_announce(
         &mut self,
         bot: ObjectGuid,
@@ -509,7 +506,7 @@ impl ChatCore {
         })
     }
 
-    /// `OnGroupMemberJoined` (the joining bot greets).
+    /// The joining bot greets the group.
     pub fn on_bot_joined_group(
         &mut self,
         bot: BotChatInfo,
@@ -589,8 +586,8 @@ impl ChatCore {
         )
     }
 
-    /// `OnPartyWipe` (fork skips `CanChat`, records
-    /// no cooldown, and reacts even while dead).
+    /// Reacts to a party wipe: skips `can_chat`, records no
+    /// cooldown, and reacts even while dead.
     pub fn on_party_wipe(
         &mut self,
         bots: &[BotChatInfo],

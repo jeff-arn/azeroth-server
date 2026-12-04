@@ -1,9 +1,7 @@
-//! `spell_chain` DB overlay rows (`SpellMgr::LoadSpellChains`
-//! custom-case pass, `SpellMgr.cpp:1533-1670`): explicit
-//! rank/prev/first/req nodes layered over the
-//! `SkillLineAbility`-derived chains. The fork's per-row
-//! consistency diagnostics are load-log only; the map
-//! writes are unconditional overwrites.
+//! `spell_chain` DB overlay rows: explicit rank/prev/first/req nodes
+//! layered over the `SkillLineAbility`-derived chains. Per-row
+//! consistency diagnostics are load-log only; the map writes are
+//! unconditional overwrites.
 
 use std::collections::HashMap;
 

@@ -1,14 +1,11 @@
-//! The `LoginQueryHolder` transcription
-//! (`CharacterHandler.cpp:65-103`): all 21 queries actually
-//! issued (22 slots; the battleground-queue slot is never
-//! populated in C++), mapped positionally into typed rows.
+//! The character-load query set: all 21 queries actually issued
+//! (22 slots; the battleground-queue slot is never populated),
+//! mapped positionally into typed rows.
 //!
-//! Phase 3 keeps this a read-only snapshot: the C++
-//! sub-loaders' *pruning writes* (expired cooldown/aura
-//! DELETEs inside `_LoadSpellCooldowns`/`_LoadAuras`, the
-//! name-check rename-flag UPDATE in `LoadFromDB`) are NOT
-//! reproduced — they are recorded as deferred write paths in
-//! PHASE3-PROGRESS.
+//! This layer is a read-only snapshot: the sub-loader *pruning
+//! writes* (expired cooldown/aura DELETEs, the name-check
+//! rename-flag UPDATE in the characters load) are NOT reproduced —
+//! they are recorded as deferred write paths elsewhere.
 
 use mysql::prelude::Queryable;
 
@@ -16,8 +13,7 @@ use crate::DbError;
 use crate::characters::AccountDataEntry;
 use crate::row::Fields;
 
-/// The 58-column `characters` row (query 0, field map at
-/// `Player.cpp:14472-14483`).
+/// The 58-column `characters` row (query 0).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterRow {
     pub guid: u32,
@@ -150,8 +146,7 @@ pub struct ItemInstanceRow {
     pub charges: String,
     pub flags: u32,
     pub enchantments: String,
-    /// Signed on read, per architecture section 5
-    /// (`random_property_id` read i16 / written u16).
+    /// Signed on read: `random_property_id` reads i16, writes u16.
     pub random_property_id: i16,
     pub durability: u16,
     pub text: u32,
@@ -285,9 +280,8 @@ pub struct CharacterLoad {
     pub mails: Vec<MailRow>,
     pub mailed_items: Vec<MailedItemRow>,
     pub forgotten_skills: Vec<ForgottenSkillRow>,
-    /// `character_pet` rows (Tier 1 Slice 2; the fork
-    /// lazy-loads through its pet cache — the runtime
-    /// selects current/by-entry from this set).
+    /// `character_pet` rows: the runtime selects current/by-entry
+    /// from this set.
     pub pets: Vec<crate::pet::PetRow>,
 }
 
@@ -380,9 +374,8 @@ fn map_item_instance(f: &Fields, base: usize) -> ItemInstanceRow {
 
 const LOADFROM_SQL: &str = "SELECT `guid`, `account`, `name`, `race`, `class`, `gender`, `level`, `xp`, `money`, `skin`, `face`, `hair_style`, `hair_color`, `facial_hair`, `bank_bag_slots`, `character_flags`, `position_x`, `position_y`, `position_z`, `map`, `orientation`, `known_taxi_mask`, `played_time_total`, `played_time_level`, `rest_bonus`, `logout_time`, `reset_talents_multiplier`, `reset_talents_time`, `transport_guid`, `transport_x`, `transport_y`, `transport_z`, `transport_o`, `extra_flags`, `stable_slots`, `death_expire_time`, `current_taxi_path`, `honor_rank_points`, `honor_highest_rank`, `honor_standing`, `honor_last_week_hk`, `honor_last_week_cp`, `honor_stored_hk`, `honor_stored_dk`, `watched_faction`, `drunk`, `health`, `power1`, `power2`, `power3`, `power4`, `power5`, `explored_zones`, `ammo_id`, `action_bars`, `world_phase_mask`, `create_time`, `instance`, `zone` FROM `characters` WHERE `guid` = ?";
 
-/// Run the holder's 21 queries on one connection, in holder
-/// order. `Ok(None)` when the `characters` row does not exist
-/// (the C++ `LoadFromDB` "not found" failure).
+/// Run the 21 load queries on one connection, in holder order.
+/// `Ok(None)` when the `characters` row does not exist.
 ///
 /// # Errors
 ///

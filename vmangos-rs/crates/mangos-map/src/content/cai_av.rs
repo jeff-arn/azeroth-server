@@ -6,45 +6,42 @@
 //! (`CreatureScriptAi` variants, `for_script` arms, `creature_script_*`
 //! arms) stays in the parent `content` module and routes here.
 //!
-//! Fork: `vmangos/src/scripts/battlegrounds/` (`battleground.cpp`,
-//! `battleground_alterac.cpp`; per-script files cited in the moved census
-//! lines below).
+//! Covers the Alterac Valley battleground NPCs (census below).
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-// - npc_spirit_guide -> SpiritGuide, SpiritGuideAi, reset/update/damage_taken/attack_start(empty)/corpse_removed(NODISP) + GetData(NODISP) (battleground.cpp 47-101; empty AttackedBy dropped as no-op).
-// - npc_etendard -> Etendard, EtendardAi, update (battleground.cpp 143-165).
-// - npc_Vanndar -> Vanndar, VanndarAi, reset/aggro/enter_evade/move_in_line_of_sight/update (battleground_alterac.cpp 83-256).
-// - npc_DrekThar -> Drekthar, DrektharAi, reset/aggro/enter_evade/move_in_line_of_sight/update (319-528).
-// - npc_Balinda -> Balinda, BalindaAi, reset/aggro/move_in_line_of_sight/update (555-762).
-// - npc_Galvangar -> Galvangar, GalvangarAi, reset/aggro/move_in_line_of_sight/update (787-971).
-// - npc_WarMaster -> WarMaster, WarMasterAi, reset/just_died/move_in_line_of_sight/update (990-1159).
-// - npc_AlteracBowman -> AlteracBowman, AlteracBowmanAi, reset/just_reached_home/move_in_line_of_sight/update (1176-1240).
-// - npc_AlteracDardosh -> AlteracDardosh, AlteracDardoshAi, reset/update, NOT REGISTERED (commented out, 4971-4976) (1248-1276).
-// - npc_korrak_the_bloodrager -> Korrak, KorrakAi, reset/update (1477-1511).
-// - av_warrider -> AvWarRider, AvWarRiderAi, reset/just_reached_home/update (3589-3691).
-// - AV_commander -> AvCommander, AvCommanderAi, reset/update (4271-4309).
-// - AV_dismount -> AvDismount, AvDismountAi, reset/aggro/update (4311-4385).
-// - npc_frostwolf_shaman -> FrostwolfShaman, FrostwolfShamanAi, reset/aggro/update (4394-4473).
-// - npc_druid_of_the_grove -> DruidOfGrove, DruidOfGroveAi, reset/aggro/update (4475-4543).
-// - AV_landmine -> AvMineNpc, AvMineNpcAi, reset/aggro/just_respawned/update (4578-4682).
-// - AV_mines -> AvMines, AvMinesAi, reset/just_respawned/update + select_creature_entry helper (4686-4853).
-// - npc_av_trigger_for_quest -> AvTriggerQuest, STATELESS, move_in_line_of_sight (4863-4874).
-// ---- battleground.cpp enum (lines 38-45) ----
+// - npc_spirit_guide -> SpiritGuide, SpiritGuideAi, reset/update/damage_taken/attack_start(empty)/corpse_removed(NODISP) + GetData(NODISP)(empty AttackedBy dropped as no-op).
+// - npc_etendard -> Etendard, EtendardAi, update.
+// - npc_Vanndar -> Vanndar, VanndarAi, reset/aggro/enter_evade/move_in_line_of_sight/update.
+// - npc_DrekThar -> Drekthar, DrektharAi, reset/aggro/enter_evade/move_in_line_of_sight/update.
+// - npc_Balinda -> Balinda, BalindaAi, reset/aggro/move_in_line_of_sight/update.
+// - npc_Galvangar -> Galvangar, GalvangarAi, reset/aggro/move_in_line_of_sight/update.
+// - npc_WarMaster -> WarMaster, WarMasterAi, reset/just_died/move_in_line_of_sight/update.
+// - npc_AlteracBowman -> AlteracBowman, AlteracBowmanAi, reset/just_reached_home/move_in_line_of_sight/update.
+// - npc_AlteracDardosh -> AlteracDardosh, AlteracDardoshAi, reset/update, NOT REGISTERED (commented out, 4971-4976).
+// - npc_korrak_the_bloodrager -> Korrak, KorrakAi, reset/update.
+// - av_warrider -> AvWarRider, AvWarRiderAi, reset/just_reached_home/update.
+// - AV_commander -> AvCommander, AvCommanderAi, reset/update.
+// - AV_dismount -> AvDismount, AvDismountAi, reset/aggro/update.
+// - npc_frostwolf_shaman -> FrostwolfShaman, FrostwolfShamanAi, reset/aggro/update.
+// - npc_druid_of_the_grove -> DruidOfGrove, DruidOfGroveAi, reset/aggro/update.
+// - AV_landmine -> AvMineNpc, AvMineNpcAi, reset/aggro/just_respawned/update.
+// - AV_mines -> AvMines, AvMinesAi, reset/just_respawned/update + select_creature_entry helper.
+// - npc_av_trigger_for_quest -> AvTriggerQuest, STATELESS, move_in_line_of_sight.
+// ---- spirit guide ids ----
 
 const SPIRIT_GUIDE_SPELL_HEAL_CHANNEL: u32 = 22_011;
 const SPIRIT_GUIDE_SPELL_HEAL: u32 = 22_012;
 const SPIRIT_GUIDE_SPELL_WAITING_TO_RESURRECT: u32 = 2584;
 
-// ---- battleground.cpp enum (lines 111-118) ----
+// ---- etendard ids ----
 
 const ETENDARD_SPELL_SPAWN_EFFECT: u32 = 23_235;
-/// `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`) for the one-shot
-/// setup flag (S-41F; battleground.cpp:154-165).
+/// One-shot setup flag: immune to NPCs.
 const ETENDARD_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
 
-// ---- battleground_alterac.cpp Vanndar enum (lines 21-40) ----
+// ---- Vanndar ids ----
 
 const VANNDAR_SPELL_AVATAR: u32 = 19_135;
 const VANNDAR_SPELL_STORMBOLT: u32 = 19_136;
@@ -59,7 +56,7 @@ const VANNDAR_SAY_FIGHT4: i32 = 8841;
 const VANNDAR_SAY_FIGHT5: i32 = 8842;
 const VANNDAR_SAY_FIGHT6: i32 = 8843;
 
-// ---- battleground_alterac.cpp Drek'Thar enum (lines 265-282) ----
+// ---- Drek'Thar ids ----
 
 const DREKTHAR_SPELL_FRENZY: u32 = 28_747;
 const DREKTHAR_SPELL_WHIRLWIND: u32 = 13_736;
@@ -76,7 +73,7 @@ const DREKTHAR_SAY_FIGHT4: i32 = 8847;
 const DREKTHAR_SAY_FIGHT5: i32 = 8848;
 const DREKTHAR_SAY_FIGHT6: i32 = 8849;
 
-// ---- battleground_alterac.cpp Balinda enum (lines 537-550) ----
+// ---- Balinda ids ----
 
 const BALINDA_SPELL_FIREBALL: u32 = 20_420;
 const BALINDA_SPELL_FROSTBOLT: u32 = 5530;
@@ -87,7 +84,7 @@ const BALINDA_SAY_AGGRO: i32 = 10_054;
 const BALINDA_SAY_HALF_HP: i32 = 10_056;
 const BALINDA_SAY_RESET: i32 = 10_375;
 
-// ---- battleground_alterac.cpp Galvangar enum (lines 770-782) ----
+// ---- Galvangar ids ----
 
 const GALVANGAR_SPELL_WHIRLWIND: u32 = 13_736;
 const GALVANGAR_SPELL_MORTALSTRIKE: u32 = 16_856;
@@ -97,26 +94,26 @@ const GALVANGAR_SAY_AGGRO: i32 = 10_055;
 const GALVANGAR_SAY_HALF_HP: i32 = 10_057;
 const GALVANGAR_SAY_RESET: i32 = 10_378;
 
-// ---- battleground_alterac.cpp WarMaster enum (lines 981-988) ----
+// ---- WarMaster ids ----
 
 const WARMASTER_SPELL_CHARGE: u32 = 22_911;
 const WARMASTER_SPELL_CLEAVE: u32 = 20_684;
 const WARMASTER_SPELL_DEMORALSHOUT: u32 = 23_511;
-// `SPELL_ENRAGE_WM` (8599) reuses TIMMY_SPELL_ENRAGE from content.rs (NOTE-12).
+// `SPELL_ENRAGE_WM`: reuses TIMMY_SPELL_ENRAGE from content.rs (NOTE-12).
 const WARMASTER_SPELL_WHIRLWIND: u32 = 13_736;
 
-// ---- battleground_alterac.cpp Bowman enum (lines 1167-1174) ----
+// ---- Bowman ids ----
 
 const BOWMAN_SPELL_SHOOT: u32 = 22_121;
 const BOWMAN_SPELL_ROOT_SELF: u32 = 17_507;
 
-// ---- battleground_alterac.cpp Korrak enum (lines 1471-1474) ----
+// ---- Korrak ids ----
 
 const KORRAK_SAY_SPAWN: i32 = 9038;
 
-// ---- battleground_alterac.cpp WarRider spells (line 3559-3561) + insult say? ----
+// ---- WarRider spells (line 3559-3561) + insult say? ----
 
-/// War-rider patrol homes (`battleground_alterac.cpp:3627-3636`).
+/// War-rider patrol homes.
 const WARRIDER_NPC_GUSE: u32 = 14_943;
 const WARRIDER_NPC_MULVERICK: u32 = 14_945;
 const WARRIDER_NPC_JEZTOR: u32 = 14_944;
@@ -130,7 +127,7 @@ const WARRIDER_SPELL_FIREBALL: u32 = 22_088;
 const WARRIDER_SPELL_FIREBALL_VOLLEY: u32 = 15_285;
 const WARRIDER_SPELL_STUN_BOMB: u32 = 21_188;
 
-// ---- battleground_alterac.cpp commander/lieutenant/mount enum (lines 4237-4268) ----
+// ---- commander/lieutenant/mount enum (lines 4237-4268) ----
 
 // Dropped (entry-gated NOTE-4/5, values kept for the bind step): commanders
 // RANDOLPH 13139, DARDOSH 13140, MULFORT 13153, LOUIS 13154, DUFFY 13319,
@@ -138,8 +135,7 @@ const WARRIDER_SPELL_STUN_BOMB: u32 = 21_188;
 // STRIDER 6569, WOLF 14334, RAM 14577, SKELETAL_HORSE 10672, RAPTOR 14388,
 // NIGHTSABER 9991.
 const AV_SPELL_GRIP_OF_COMMAND: u32 = 21_172;
-// Entry-gated dismount mounts (battleground_alterac.cpp:4237-4268,
-// 4322-4346; S-41F): lieutenant/commander entry to mount display.
+// Entry-gated dismount mounts: lieutenant/commander entry to mount display.
 const AV_NPC_LONADIN: u32 = 13_299;
 const AV_NPC_VOLTALAR: u32 = 13_144;
 const AV_NPC_LEWIS: u32 = 13_147;
@@ -161,13 +157,12 @@ const AV_MOUNT_WAR_BLUE_STRIDER: u32 = 6569;
 const AV_MOUNT_WAR_KODO: u32 = 14_348;
 const AV_MOUNT_WAR_HORSE: u32 = 14_337;
 
-// ---- battleground_alterac.cpp Frostwolf/Druid shared spells (lines 1515-1531, 4387-4391) ----
+// ---- Frostwolf/Druid shared spells (lines 1515-1531, 4387-4391) ----
 
 // Dropped (escort-class spells, values kept): CHAIN_LIGHTNING 16006,
 // EARTHBIND_TOTEM 15786, LIGHTNING_BOLT 15234, REJUVENATION 15981,
 // FLAME_SHOCK 15616.
-/// `AV_INVOCATION_SPELL` (`battleground_alterac.cpp:4390`) for the
-/// shaman/druid channeling arms (S-41F).
+/// `AV_INVOCATION_SPELL` for the shaman/druid channeling arms.
 const AV_SPELL_INVOCATION: u32 = 11_206;
 const AV_SPELL_HEALING_WAVE: u32 = 12_492;
 const AV_SPELL_ENTANGLING_ROOTS: u32 = 22_127;
@@ -176,7 +171,7 @@ const AV_SPELL_THORNS: u32 = 22_128;
 const AV_SPELL_FROST_SHOCK: u32 = 21_401;
 const AV_SPELL_LIGHTNING_SHIELD: u32 = 12_550;
 
-// ---- battleground_alterac.cpp mine spells (lines 4571-4576) ----
+// ---- mine spells (lines 4571-4576) ----
 
 const AVMINE_SPELL_BOMB: u32 = 9143;
 // Dropped (player-scan NEEDS, value kept): AVMINE_SPELL_FLASH_BOMB 29419.
@@ -184,7 +179,7 @@ const AVMINE_SPELL_LANDMINE: u32 = 22_498;
 
 // ===== state structs: battlegrounds =====
 
-/// `npc_spirit_guideAI` state (battleground.cpp 47-101).
+/// `SpiritGuideAi` state.
 pub(crate) struct SpiritGuideAi {
     rez_timer_ms: u32,
 }
@@ -195,7 +190,7 @@ impl SpiritGuideAi {
     }
 }
 
-/// `npc_etendardAI` state (battleground.cpp 143-165).
+/// `EtendardAi` state.
 /// `m_bAutoRepeatSpell` reads the template `spells[0]` at bind (NOTE-4).
 pub(crate) struct EtendardAi {
     spawned: bool,
@@ -211,7 +206,7 @@ impl EtendardAi {
     }
 }
 
-/// `npc_VanndarAI` state (`battleground_alterac.cpp` 83-120).
+/// `VanndarAi` state.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct VanndarAi {
     global_cd_ms: u32,
@@ -245,7 +240,7 @@ impl VanndarAi {
     }
 }
 
-/// `npc_DrekTharAI` state (`battleground_alterac.cpp` 319-373).
+/// `DrektharAi` state.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct DrektharAi {
     global_cd_ms: u32,
@@ -281,7 +276,7 @@ impl DrektharAi {
     }
 }
 
-/// `npc_BalindaAI` state (`battleground_alterac.cpp` 555-591).
+/// `BalindaAi` state.
 pub(crate) struct BalindaAi {
     global_cd_ms: u32,
     fireball_timer_ms: u32,
@@ -310,7 +305,7 @@ impl BalindaAi {
     }
 }
 
-/// `npc_GalvangarAI` state (`battleground_alterac.cpp` 787-830).
+/// `GalvangarAi` state.
 pub(crate) struct GalvangarAi {
     global_cd_ms: u32,
     whirlwind_timer_ms: u32,
@@ -339,7 +334,7 @@ impl GalvangarAi {
     }
 }
 
-/// `npc_WarMasterAI` state (`battleground_alterac.cpp` 990-1018).
+/// `WarMasterAi` state.
 pub(crate) struct WarMasterAi {
     global_cd_ms: u32,
     charge_timer_ms: u32,
@@ -366,7 +361,7 @@ impl WarMasterAi {
     }
 }
 
-/// `npc_AlteracBowmanAI` state (`battleground_alterac.cpp` 1176-1193).
+/// `AlteracBowmanAi` state.
 pub(crate) struct AlteracBowmanAi {
     shoot_timer_ms: u32,
     reset_timer_ms: u32,
@@ -381,13 +376,13 @@ impl AlteracBowmanAi {
     }
 }
 
-/// `npc_AlteracDardoshAI` state (`battleground_alterac.cpp` 1248-1259).
+/// `AlteracDardoshAi` state.
 pub(crate) struct AlteracDardoshAi {
     cleave_timer_ms: u32,
 }
 
 impl AlteracDardoshAi {
-    #[allow(dead_code)] // variant never constructed (unregistered in fork)
+    #[allow(dead_code)] // variant never constructed (unregistered)
     pub(super) fn new() -> Self {
         Self {
             cleave_timer_ms: 1000,
@@ -395,7 +390,7 @@ impl AlteracDardoshAi {
     }
 }
 
-/// `npc_korrak_the_bloodragerAI` state (`battleground_alterac.cpp` 1477-1511).
+/// `KorrakAi` state.
 pub(crate) struct KorrakAi {
     appeared: bool,
     yelled: bool,
@@ -410,8 +405,8 @@ impl KorrakAi {
     }
 }
 
-/// `AV_WarRiderAI` state (`battleground_alterac.cpp` 3589-3617).
-/// `m_uiCurrentWaypoint`/`isAttacking` are write-only in the fork (dropped);
+/// `AvWarRiderAi` state.
+/// `m_uiCurrentWaypoint`/`isAttacking` are write-only (dropped);
 /// the one-shot `m_uiTimerGoDown` arm is folded into `moving_to_point`.
 pub(crate) struct AvWarRiderAi {
     fireball_timer_ms: u32,
@@ -431,7 +426,7 @@ impl AvWarRiderAi {
     }
 }
 
-/// `AV_CommanderAI` state (`battleground_alterac.cpp` 4271-4281).
+/// `AvCommanderAi` state.
 pub(crate) struct AvCommanderAi {
     grip_timer_ms: u32,
 }
@@ -442,7 +437,7 @@ impl AvCommanderAi {
     }
 }
 
-/// `AV_DismountAI` state (`battleground_alterac.cpp` 4311-4359).
+/// `AvDismountAi` state.
 /// `m_uiMount` is entry-gated and consumed by NOTE-5 mount helpers only
 /// (dropped; mapping kept in the `av_dismount_reset` NEEDS comment).
 pub(crate) struct AvDismountAi {
@@ -455,9 +450,9 @@ impl AvDismountAi {
     }
 }
 
-/// `FrostwolfShamanAI` state (`battleground_alterac.cpp` 4394-4420).
-/// `m_uiLightningShield_Timer` is never set by the fork ctor/`Reset`
-/// (indeterminate); transcribed as 0 in `new()`. `b_isUsingMount`/`b_isChanneling`
+/// `FrostwolfShamanAi` state.
+/// `m_uiLightningShield_Timer` is never set by the ctor/`Reset`
+/// (indeterminate); implemented as 0 in `new`. `b_isUsingMount`/`b_isChanneling`
 /// feed NOTE-5 helpers only (dropped; transitions noted at `aggro`).
 pub(crate) struct FrostwolfShamanAi {
     frost_shock_timer_ms: u32,
@@ -477,12 +472,12 @@ impl FrostwolfShamanAi {
     }
 }
 
-/// `DruidOfTheGroveAI` state (`battleground_alterac.cpp` 4475-4501).
+/// `DruidOfGroveAi` state.
 /// `b_isUsingMount`/`b_isChanneling` dropped like the shaman's.
 pub(crate) struct DruidOfGroveAi {
     roots_timer_ms: u32,
     starfire_timer_ms: u32,
-    #[allow(dead_code)] // fork timer; read side unmodeled
+    #[allow(dead_code)] // Timer; read side unmodeled
     thorns_timer_ms: u32,
     first_aggro: bool,
 }
@@ -498,7 +493,7 @@ impl DruidOfGroveAi {
     }
 }
 
-/// `MineNPC_AI` state (`battleground_alterac.cpp` 4578-4593).
+/// `AvMineNpcAi` state.
 pub(crate) struct AvMineNpcAi {
     bomb_launched: bool,
     bomb_timer_ms: u32,
@@ -517,7 +512,7 @@ impl AvMineNpcAi {
     }
 }
 
-/// `AV_mineNpcAI` state (`battleground_alterac.cpp` 4686-4700).
+/// `AvMinesAi` state.
 /// `m_destX/Y/Z` are write-only (dropped); `m_originalEntry` gates upgrades.
 pub(crate) struct AvMinesAi {
     original_entry: u32,
@@ -602,15 +597,15 @@ impl Map {
         })
     }
 
-    /// `npc_spirit_guideAI::Reset` (empty) + ctor `uiTimerRez = 0`.
+    /// `spirit_guide_reset` (empty) + ctor `uiTimerRez = 0`.
     pub(super) fn spirit_guide_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.spirit_guide_state_mut(guid) {
             s.rez_timer_ms = 0;
         }
     }
 
-    /// `npc_spirit_guideAI::UpdateAI` (battleground.cpp 62-73). No hostile
-    /// check in the fork (runs out of combat).
+    /// `spirit_guide_update`. No hostile
+    /// check (runs out of combat).
     pub(super) fn spirit_guide_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(s) = self.spirit_guide_state_mut(guid) else {
@@ -624,8 +619,8 @@ impl Map {
             }
         };
         if due {
-            // Fork `InterruptNonMeleeSpells(true)` before the casts.
-            // Fork casts are triggered/non-triggered `CastSpell` (not
+            // `interrupt_non_melee_spells(true)` before the casts.
+            // Casts are triggered/non-triggered `CastSpell` (not
             // `DoCastSpellIfCan`); triggered-ness is not modeled here.
             self.interrupt_non_melee_spells(guid, true, 0);
             self.do_cast_spell_if_can(guid, SPIRIT_GUIDE_SPELL_HEAL, CastTarget::SelfCast);
@@ -636,7 +631,7 @@ impl Map {
         }
     }
 
-    /// `npc_spirit_guideAI::DamageTaken`: immune (`damage = 0`).
+    /// `spirit_guide_damage_taken`: immune (`damage = 0`).
     #[allow(clippy::unused_self)]
     pub(super) fn spirit_guide_damage_taken(
         &mut self,
@@ -648,21 +643,21 @@ impl Map {
         *damage = 0;
     }
 
-    /// `npc_spirit_guideAI::AttackStart` (empty override; its presence replaces
+    /// `spirit_guide_attack_start` (empty override; its presence replaces
     /// the drive chase sync) and `AttackedBy` (empty; no combat).
     #[allow(clippy::unused_self)]
     pub(super) fn spirit_guide_attack_start(&mut self, guid: ObjectGuid, _victim: ObjectGuid) {
         let _ = guid;
     }
 
-    /// `npc_spirit_guideAI::CorpseRemoved` (battleground.cpp 75-94).
+    /// `spirit_guide_corpse_removed`.
     /// NO-DISPATCHER-YET (unlisted virtual; see NOTE-1).
     #[allow(dead_code)] // wired by the corpse-remove path (no dispatcher yet)
     fn spirit_guide_corpse_removed(&mut self, guid: ObjectGuid) {
         let Some(me) = self.unit_position(guid) else {
             return;
         };
-        // NEEDS-MAP-HELPER: fork repops dead players within 20.0 carrying the
+        // NEEDS-MAP-HELPER: repops dead players within 20.0 carrying the
         // waiting aura (`RepopAtGraveyard`); no player aura/repop helpers found.
         let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
         for player in players {
@@ -679,7 +674,7 @@ impl Map {
         }
     }
 
-    /// `npc_spirit_guideAI::GetData` (battleground.cpp 60).
+    /// `spirit_guide_get_data`.
     /// NO-DISPATCHER-YET (unlisted virtual; BG code reads `uiTimerRez`).
     #[allow(dead_code)] // read by the battleground code (no dispatcher yet)
     fn spirit_guide_get_data(&self, guid: ObjectGuid) -> u32 {
@@ -692,7 +687,7 @@ impl Map {
             .unwrap_or(0)
     }
 
-    /// `npc_etendardAI::UpdateAI` (battleground.cpp 154-165). `NullCreatureAI`:
+    /// `etendard_update`. `NullCreatureAI`:
     /// no hostile check, one-shot setup.
     pub(super) fn etendard_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
         let spell = self
@@ -707,7 +702,7 @@ impl Map {
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Etendard(s)) if s.spawned),
         );
         if !spawned {
-            // Fork one-shot setup (battleground.cpp:154-165): untouchable
+            // One-shot setup : untouchable
             // flag plus idle default movement.
             let _ = self.object_add_flag(
                 guid,
@@ -727,7 +722,7 @@ impl Map {
         }
     }
 
-    /// `vandar_fight_texts[urand(0, 5)]` (`battleground_alterac.cpp` 42).
+    /// `vandar_fight_texts[urand(0, 5)]`.
     fn vanndar_fight_text(&mut self) -> i32 {
         match self.rng.urand(0, 5) {
             0 => VANNDAR_SAY_FIGHT1,
@@ -739,7 +734,7 @@ impl Map {
         }
     }
 
-    /// `npc_VanndarAI::Reset` (`battleground_alterac.cpp` 105-120).
+    /// `vanndar_reset`.
     pub(super) fn vanndar_reset(&mut self, guid: ObjectGuid) {
         let avatar = self.rng.urand(12_000, 20_000);
         if let Some(s) = self.vanndar_state_mut(guid) {
@@ -760,7 +755,7 @@ impl Map {
         }
     }
 
-    /// `npc_VanndarAI::EnterEvadeMode` pre-base (122-131).
+    /// `vanndar_enter_evade` pre-base.
     pub(super) fn vanndar_enter_evade(&mut self, guid: ObjectGuid) {
         let leashed = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Vanndar(s)) if s.leashed),
@@ -775,7 +770,7 @@ impl Map {
         }
     }
 
-    /// `npc_VanndarAI::Aggro` (133-140).
+    /// `vanndar_aggro`.
     pub(super) fn vanndar_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let say = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Vanndar(s)) if s.aggro_say),
@@ -788,7 +783,7 @@ impl Map {
         }
     }
 
-    /// `npc_VanndarAI::MoveInLineOfSight` (142-149): 23.0 aggro radius.
+    /// `vanndar_move_in_line_of_sight`: 23.0 aggro radius.
     pub(super) fn vanndar_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         if self.unit_victim(guid).is_some() {
             return;
@@ -801,17 +796,17 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: fork `IsHostileTo` faction check.
+        // NEEDS-MAP-HELPER: `is_hostile_to` faction check.
         if near {
             self.attack_start(guid, who);
         }
     }
 
-    /// `npc_VanndarAI::UpdateAI` (151-255).
+    /// `vanndar_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn vanndar_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Leash runs BEFORE the drive in the fork (153-162).
-        // Leash is fork-gated on `GetMapId() == MAP_ALTERAC_VALLEY` (30).
+        // Leash runs BEFORE the drive.
+        // Leash is-gated on `GetMapId == MAP_ALTERAC_VALLEY`.
         let out = self.id() == 30
             && match self.unit_position(guid) {
                 Some(p) => {
@@ -822,7 +817,7 @@ impl Map {
                 None => false,
             };
         if out {
-            // Fork `CombatStop()` is subsumed by `enter_evade_mode` below
+            // `combat_stop` is subsumed by `enter_evade_mode` below
             // (superset: stop + threat wipe + home walk); heal/unroot kept.
             let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
@@ -922,7 +917,7 @@ impl Map {
                 }
             }
         }
-        // Health-percent fight texts (223-251).
+        // Health-percent fight texts.
         for (threshold, flag) in [
             (80.0_f32, 1),
             (60.0_f32, 2),
@@ -954,11 +949,11 @@ impl Map {
                 }
             }
         }
-        // NEEDS-MAP-HELPER: fork `AggroLinkedMobsIfNeeded()` (linked entries
+        // NEEDS-MAP-HELPER: `aggro_linked_mobs_if_needed` (linked entries
         // 13333 + 14762-14769 inherit the threat list); no threat-list-copy helper.
     }
 
-    /// `drekthar_fight_texts[urand(0, 5)]` (`battleground_alterac.cpp` 284).
+    /// `drekthar_fight_texts[urand(0, 5)]`.
     fn drekthar_fight_text(&mut self) -> i32 {
         match self.rng.urand(0, 5) {
             0 => DREKTHAR_SAY_FIGHT1,
@@ -970,7 +965,7 @@ impl Map {
         }
     }
 
-    /// `npc_DrekTharAI::Reset` (343-373).
+    /// `drekthar_reset`.
     pub(super) fn drekthar_reset(&mut self, guid: ObjectGuid) {
         let whirlwind = self.rng.urand(8000, 12_000);
         if let Some(s) = self.drekthar_state_mut(guid) {
@@ -991,7 +986,7 @@ impl Map {
             u.clear_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
         self.cancel_aura(guid, DREKTHAR_SPELL_FRENZY);
-        // Dead-wolf `Respawn()` sweep within 100y (`npc_DrekTharAI::Reset` 343-373).
+        // Dead-wolf `Respawn` sweep within 100y (from the reset arm).
         let me = self.unit_position(guid).unwrap_or_default();
         for entry in [DREKTHAR_NPC_WOLF_A, DREKTHAR_NPC_WOLF_B] {
             for wolf in self.creatures_with_entry_in_radius(entry, me, 100.0) {
@@ -1002,7 +997,7 @@ impl Map {
         }
     }
 
-    /// `npc_DrekTharAI::EnterEvadeMode` pre-base (375-384).
+    /// `drekthar_enter_evade` pre-base.
     pub(super) fn drekthar_enter_evade(&mut self, guid: ObjectGuid) {
         let leashed = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Drekthar(s)) if s.leashed),
@@ -1017,7 +1012,7 @@ impl Map {
         }
     }
 
-    /// `npc_DrekTharAI::Aggro` (386-393).
+    /// `drekthar_aggro`.
     pub(super) fn drekthar_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let say = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Drekthar(s)) if s.aggro_say),
@@ -1030,7 +1025,7 @@ impl Map {
         }
     }
 
-    /// `npc_DrekTharAI::MoveInLineOfSight` (395-402): 22.0 aggro radius.
+    /// `drekthar_move_in_line_of_sight`: 22.0 aggro radius.
     pub(super) fn drekthar_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         if self.unit_victim(guid).is_some() {
             return;
@@ -1043,17 +1038,17 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: fork `IsHostileTo` faction check.
+        // NEEDS-MAP-HELPER: `is_hostile_to` faction check.
         if near {
             self.attack_start(guid, who);
         }
     }
 
-    /// `npc_DrekTharAI::UpdateAI` (404-527).
+    /// `drekthar_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn drekthar_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Leash runs BEFORE the timers/drive in the fork (406-417).
-        // Leash is fork-gated on `GetMapId() == MAP_ALTERAC_VALLEY` (30).
+        // Leash runs BEFORE the timers/drive.
+        // Leash is-gated on `GetMapId == MAP_ALTERAC_VALLEY`.
         let out = self.id() == 30
             && match self.unit_position(guid) {
                 Some(p) => {
@@ -1064,7 +1059,7 @@ impl Map {
                 None => false,
             };
         if out {
-            // Fork `CombatStop()` is subsumed by `enter_evade_mode` below
+            // `combat_stop` is subsumed by `enter_evade_mode` below
             // (superset: stop + threat wipe + home walk); heal/unroot kept.
             let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
@@ -1077,7 +1072,7 @@ impl Map {
             self.enter_evade_mode(guid);
             return;
         }
-        // Whirlwind-active countdown ticks before the drive (419-422).
+        // Whirlwind-active countdown ticks before the drive.
         if let Some(s) = self.drekthar_state_mut(guid) {
             if s.whirlwind_active_ms < diff_ms {
                 s.whirlwind_active_ms = 0;
@@ -1098,7 +1093,7 @@ impl Map {
                 s.global_cd_ms = 0;
             }
         }
-        // Root mirrors whirlwind-active (438-447; ROOT does not gate Rust motion
+        // Root mirrors whirlwind-active (ROOT does not gate Rust motion
         // yet, so the cast also `stop_moving`s like the herod whirlwind arm).
         let whirling = self
             .drekthar_state_mut(guid)
@@ -1217,11 +1212,11 @@ impl Map {
                 }
             }
         }
-        // NEEDS-MAP-HELPER: fork `AggroLinkedMobsIfNeeded()` (linked entries
+        // NEEDS-MAP-HELPER: `aggro_linked_mobs_if_needed` (linked entries
         // 12121, 12122 + 14772-14777); no threat-list-copy helper.
     }
 
-    /// `npc_BalindaAI::Reset` (576-591).
+    /// `balinda_reset`.
     pub(super) fn balinda_reset(&mut self, guid: ObjectGuid) {
         let said = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Balinda(s)) if s.reset_said),
@@ -1245,14 +1240,14 @@ impl Map {
         }
     }
 
-    /// `npc_BalindaAI::MoveInLineOfSight` (593-600): 28.0 aggro radius.
+    /// `balinda_move_in_line_of_sight`: 28.0 aggro radius.
     pub(super) fn balinda_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // Fork `IsHostileTo` (faction reaction): entry 11949 is
+        // `is_hostile_to` (faction reaction): entry 11949 is
         // the Stormpike captain; for players that is Horde-team
-        // only. The drive only feeds players (fork also fires
+        // only. The drive only feeds players (also fires
         // for other units).
         if self
             .player(who)
@@ -1274,7 +1269,7 @@ impl Map {
         }
     }
 
-    /// `npc_BalindaAI::Aggro` (602-609).
+    /// `balinda_aggro`.
     pub(super) fn balinda_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let say = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Balinda(s)) if s.say_aggro),
@@ -1287,14 +1282,14 @@ impl Map {
         }
     }
 
-    /// `npc_BalindaAI::UpdateAI` (611-761).
+    /// `balinda_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn balinda_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Fork checks the hostile target BEFORE the leash (611-624).
+        // Checks the hostile target BEFORE the leash.
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Fork gates the leash on `MAP_ALTERAC_VALLEY` (30).
+        // Gates the leash on `MAP_ALTERAC_VALLEY`:.
         let out = self.id() == 30
             && match self.unit_position(guid) {
                 Some(p) => {
@@ -1305,7 +1300,7 @@ impl Map {
                 None => false,
             };
         if out {
-            // Fork `CombatStop()` is subsumed by `enter_evade_mode` below
+            // `combat_stop` is subsumed by `enter_evade_mode` below
             // (superset: stop + threat wipe + home walk); heal/unroot kept.
             let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
@@ -1334,7 +1329,7 @@ impl Map {
                 s.global_cd_ms = 0;
             }
         }
-        // Root while the victim is in the 5..25 + LOS band (646-655).
+        // Root while the victim is in the 5..25 + LOS band.
         let (dist_sq, has_pos) = match (self.unit_position(guid), self.unit_position(victim)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -1343,7 +1338,7 @@ impl Map {
             }
             _ => (0.0, false),
         };
-        // fork: balinda roots 5-25yd targets in LOS (battleground_alterac.cpp:646-655).
+        // Balinda roots 5-25yd targets in LOS.
         if has_pos
             && (5.0 * 5.0..=25.0 * 25.0).contains(&dist_sq)
             && self.units_in_line_of_sight(guid, victim)
@@ -1355,7 +1350,7 @@ impl Map {
         } else if let Some(u) = self.unit_base_mut(guid) {
             u.clear_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
-        // Arcane explosion (657-682).
+        // Arcane explosion.
         let ae_due = {
             let Some(s) = self.balinda_state_mut(guid) else {
                 return;
@@ -1370,7 +1365,7 @@ impl Map {
         if ae_due {
             let gcd = self.balinda_state_mut(guid).map_or(1, |s| s.global_cd_ms);
             if gcd == 0 {
-                // Fork counts threat entries within 6.0
+                // Counts threat entries within 6.0
                 // (`uiTargetInRangeCount`, 3D `IsWithinDistInMap`).
                 let me = self.unit_position(guid);
                 let nearby_threat: u32 = self.ai.get(&guid).map_or(0, |ai| {
@@ -1406,7 +1401,7 @@ impl Map {
                 }
             }
         }
-        // Cone of cold (684-702).
+        // Cone of cold.
         let cone_due = {
             let Some(s) = self.balinda_state_mut(guid) else {
                 return;
@@ -1470,8 +1465,8 @@ impl Map {
                 }
             }
         }
-        // Frostbolt beyond 15.0 (725-743; note the fork resets the CONE timer
-        // in the else arm, transcribed exactly).
+        // Frostbolt beyond 15.0 (725-743; note the resets the CONE timer
+        // in the else arm, implemented exactly).
         let frost_due = {
             let Some(s) = self.balinda_state_mut(guid) else {
                 return;
@@ -1503,7 +1498,7 @@ impl Map {
                 }
             }
         }
-        // Fireball (745-758).
+        // Fireball.
         let fire_due = {
             let Some(s) = self.balinda_state_mut(guid) else {
                 return;
@@ -1529,7 +1524,7 @@ impl Map {
         }
     }
 
-    /// `npc_GalvangarAI::Reset` (815-830; the fright-shout roll needs RNG).
+    /// `galvangar_reset` (815-830; the fright-shout roll needs RNG).
     pub(super) fn galvangar_reset(&mut self, guid: ObjectGuid) {
         let whirlwind = self.rng.urand(8000, 12_000);
         let fright_extra = self.rng.urand(1000, 5000);
@@ -1555,7 +1550,7 @@ impl Map {
         }
     }
 
-    /// `npc_GalvangarAI::Aggro` (806-813).
+    /// `galvangar_aggro`.
     pub(super) fn galvangar_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let say = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Galvangar(s)) if s.say_aggro),
@@ -1568,7 +1563,7 @@ impl Map {
         }
     }
 
-    /// `npc_GalvangarAI::MoveInLineOfSight` (832-839): 28.0 aggro radius.
+    /// `galvangar_move_in_line_of_sight`: 28.0 aggro radius.
     pub(super) fn galvangar_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         if self.unit_victim(guid).is_some() {
             return;
@@ -1581,20 +1576,20 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: fork `IsHostileTo` faction check.
+        // NEEDS-MAP-HELPER: `is_hostile_to` faction check.
         if near {
             self.attack_start(guid, who);
         }
     }
 
-    /// `npc_GalvangarAI::UpdateAI` (841-970).
+    /// `galvangar_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn galvangar_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Fork checks the hostile target BEFORE the leash (843-857).
+        // Checks the hostile target BEFORE the leash.
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Leash is fork-gated on `GetMapId() == MAP_ALTERAC_VALLEY` (30).
+        // Leash is-gated on `GetMapId == MAP_ALTERAC_VALLEY`.
         let out = self.id() == 30
             && match self.unit_position(guid) {
                 Some(p) => {
@@ -1605,7 +1600,7 @@ impl Map {
                 None => false,
             };
         if out {
-            // Fork `CombatStop()` is subsumed by `enter_evade_mode` below
+            // `combat_stop` is subsumed by `enter_evade_mode` below
             // (superset: stop + threat wipe + home walk); heal/unroot kept.
             let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
@@ -1653,7 +1648,7 @@ impl Map {
         } else if let Some(u) = self.unit_base_mut(guid) {
             u.clear_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
-        // Whirlwind with the threat-proximity gamble (896-922).
+        // Whirlwind with the threat-proximity gamble.
         let whirl_due = {
             let Some(s) = self.galvangar_state_mut(guid) else {
                 return;
@@ -1668,7 +1663,7 @@ impl Map {
         if whirl_due {
             let gcd = self.galvangar_state_mut(guid).map_or(1, |s| s.global_cd_ms);
             if gcd == 0 {
-                // NEEDS-MAP-HELPER: fork counts threat entries within 6.0; none found.
+                // NEEDS-MAP-HELPER: counts threat entries within 6.0; none found.
                 let nearby_threat: u32 = 0;
                 if self.rng.urand(0, 1000) > 1000 * (3 / (nearby_threat + 1)) {
                     if self.do_cast_spell_if_can(
@@ -1688,7 +1683,7 @@ impl Map {
                 }
             }
         }
-        // Frightening shout (924-937).
+        // Frightening shout.
         let shout_due = {
             let Some(s) = self.galvangar_state_mut(guid) else {
                 return;
@@ -1716,7 +1711,7 @@ impl Map {
                 }
             }
         }
-        // Cleave (939-952).
+        // Cleave.
         let cleave_due = {
             let Some(s) = self.galvangar_state_mut(guid) else {
                 return;
@@ -1740,7 +1735,7 @@ impl Map {
                 }
             }
         }
-        // Mortal strike (954-967).
+        // Mortal strike.
         let ms_due = {
             let Some(s) = self.galvangar_state_mut(guid) else {
                 return;
@@ -1770,7 +1765,7 @@ impl Map {
         }
     }
 
-    /// `npc_WarMasterAI::Reset` (1008-1018).
+    /// `war_master_reset`.
     pub(super) fn war_master_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.war_master_state_mut(guid) {
             s.global_cd_ms = 0;
@@ -1786,7 +1781,7 @@ impl Map {
         }
     }
 
-    /// `npc_WarMasterAI::MoveInLineOfSight` (1020-1031): charge on pull.
+    /// `war_master_move_in_line_of_sight`: charge on pull.
     pub(super) fn war_master_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         if self.unit_victim(guid).is_some() {
             return;
@@ -1799,7 +1794,7 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: fork `IsValidAttackTarget` check.
+        // NEEDS-MAP-HELPER: `is_valid_attack_target` check.
         if near {
             self.attack_start(guid, who);
             if self.do_cast_spell_if_can(guid, WARMASTER_SPELL_CHARGE, CastTarget::Unit(who)) {
@@ -1810,22 +1805,22 @@ impl Map {
         }
     }
 
-    /// `npc_WarMasterAI::JustDied` (1033).
+    /// `war_master_just_died`.
     pub(super) fn war_master_just_died(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.war_master_state_mut(guid) {
             s.is_killed = true;
         }
     }
 
-    /// `npc_WarMasterAI::UpdateAI` (1035-1158).
+    /// `war_master_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn war_master_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Respawned-after-kill cleanup runs before everything (1037-1046).
+        // Respawned-after-kill cleanup runs before everything.
         let killed = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::WarMaster(s)) if s.is_killed),
         );
         if killed {
-            // fork: `DeleteLater()` (despawn without corpse).
+            // `DeleteLater` (despawn without corpse).
             self.despawn_creature_now(guid, 0);
             return;
         }
@@ -1849,7 +1844,7 @@ impl Map {
                 s.global_cd_ms = 0;
             }
         }
-        // Fork uses the unguarded add/clear pair here (1066-1069).
+        // Uses the unguarded add/clear pair here.
         let whirling = self
             .war_master_state_mut(guid)
             .map_or(0, |s| s.whirlwind_active_ms)
@@ -1862,7 +1857,7 @@ impl Map {
         } else if let Some(u) = self.unit_base_mut(guid) {
             u.clear_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
-        // Whirlwind double-tap (1071-1090).
+        // Whirlwind double-tap.
         let whirl_due = {
             let Some(s) = self.war_master_state_mut(guid) else {
                 return;
@@ -1926,7 +1921,7 @@ impl Map {
                 }
             }
         }
-        // Charge at 8..25 (1107-1125).
+        // Charge at 8..25.
         let charge_due = {
             let Some(s) = self.war_master_state_mut(guid) else {
                 return;
@@ -1943,7 +1938,7 @@ impl Map {
                 .war_master_state_mut(guid)
                 .map_or(1, |s| s.global_cd_ms);
             if gcd == 0 {
-                // NEEDS-MAP-HELPER: fork `GetVictimInRange(8.0, 25.0)`; no
+                // NEEDS-MAP-HELPER: `get_victim_in_range(8.0, 25.0)`; no
                 // victim-in-range-band helper found, victim used directly.
                 if self.do_cast_spell_if_can(guid, WARMASTER_SPELL_CHARGE, CastTarget::Unit(victim))
                 {
@@ -1953,12 +1948,12 @@ impl Map {
                         s.global_cd_ms = 250;
                     }
                 } else if let Some(s) = self.war_master_state_mut(guid) {
-                    // Fork retries in 5..10s when no victim is in the band.
+                    // Retries in 5..10s when no victim is in the band.
                     s.charge_timer_ms = 5000;
                 }
             }
         }
-        // Cleave (1127-1140).
+        // Cleave.
         let cleave_due = {
             let Some(s) = self.war_master_state_mut(guid) else {
                 return;
@@ -1984,7 +1979,7 @@ impl Map {
                 }
             }
         }
-        // Demoralizing shout (1142-1155).
+        // Demoralizing shout.
         let shout_due = {
             let Some(s) = self.war_master_state_mut(guid) else {
                 return;
@@ -2016,7 +2011,7 @@ impl Map {
         }
     }
 
-    /// `npc_AlteracBowmanAI::Reset` (1189-1193; the ctor aura/combat-movement
+    /// `bowman_reset` (1189-1193; the ctor aura/combat-movement
     /// setup needs template + motion helpers, NOTE-4/5).
     pub(super) fn bowman_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.bowman_state_mut(guid) {
@@ -2025,17 +2020,17 @@ impl Map {
         }
     }
 
-    /// `npc_AlteracBowmanAI::JustReachedHome` (1188): re-root.
+    /// `bowman_just_reached_home`: re-root.
     pub(super) fn bowman_just_reached_home(&mut self, guid: ObjectGuid) {
         self.apply_aura_by_id(guid, BOWMAN_SPELL_ROOT_SELF, guid);
     }
 
-    /// `npc_AlteracBowmanAI::MoveInLineOfSight` (1197-1201): 80.0 + LOS.
+    /// `bowman_move_in_line_of_sight`: 80.0 + LOS.
     pub(super) fn bowman_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // NEEDS-MAP-HELPER: fork `IsValidAttackTarget` + `IsWithinLOSInMap`;
+        // NEEDS-MAP-HELPER: `is_valid_attack_target` + `IsWithinLOSInMap`;
         // only the 80.0 range gates here.
         let near = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
@@ -2050,10 +2045,10 @@ impl Map {
         }
     }
 
-    /// `npc_AlteracBowmanAI::UpdateAI` (1203-1232).
+    /// `bowman_update`.
     pub(super) fn bowman_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         // Range-watch evade runs before the drive (1205-1215):
-        // `!IsInEvadeMode() && (!victim || !inRange)` (fork-parity fix;
+        // `!IsInEvadeMode && (!victim || !inRange)` (-parity fix;
         // the old victim-absence approximation also fired while
         // already evading).
         let evading = self.is_in_evade_mode(guid);
@@ -2113,8 +2108,8 @@ impl Map {
         }
     }
 
-    /// `npc_AlteracDardoshAI::Reset` (1259) + `UpdateAI` (1261-1275).
-    /// NOTE: the fork registration is commented out (4971-4976); transcribe
+    /// `dardosh_reset` + update.
+    /// NOTE: the registration is commented out (4971-4976); implemented
     /// anyway, integrator to skip the `for_script` arm (NOTE-13).
     pub(super) fn dardosh_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.dardosh_state_mut(guid) {
@@ -2145,7 +2140,7 @@ impl Map {
         }
     }
 
-    /// `npc_korrak_the_bloodragerAI::Reset` (empty) + `UpdateAI` (1486-1506).
+    /// `korrak_reset` (empty) + `UpdateAI`.
     #[allow(clippy::unused_self)]
     pub(super) fn korrak_reset(&mut self, _guid: ObjectGuid) {}
 
@@ -2155,7 +2150,7 @@ impl Map {
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Korrak(s)) if s.appeared),
         );
         if !appeared {
-            // Fork `DisappearAndDie()` + `SetRespawnTime(7200)` (cpp 1496):
+            // `disappear_and_die` + `SetRespawnTime(7200)` :
             // vanish without the kill fan-out, back in 2h.
             self.set_creature_respawn_delay(guid, 7_200);
             self.disappear_and_die(guid);
@@ -2228,10 +2223,10 @@ impl Map {
         })
     }
 
-    /// `AV_WarRiderAI::Reset` (3607-3617; fly/walk need motion helpers, NOTE-5).
+    /// `av_war_rider_reset` (3607-3617; fly/walk need motion helpers, NOTE-5).
     pub(super) fn av_war_rider_reset(&mut self, guid: ObjectGuid) {
-        // Fork reset (battleground_alterac.cpp:3607-3613): fly on,
-        // walk off (timers below are already transcribed).
+        // Reset : fly on,
+        // walk off (timers below are already implemented).
         self.unit_set_fly(guid, true);
         self.set_walk(guid, false);
         if let Some(s) = self.av_war_rider_state_mut(guid) {
@@ -2242,25 +2237,25 @@ impl Map {
         }
     }
 
-    /// `AV_WarRiderAI::JustReachedHome` (3618): random patrol.
+    /// `av_war_rider_just_reached_home`: random patrol.
     pub(super) fn av_war_rider_just_reached_home(&mut self, guid: ObjectGuid) {
-        // `MoveRandom()` (cpp 3618).
+        // `MoveRandom`.
         self.creature_move_random(guid, true, 0.0, 0);
     }
 
-    /// `AV_WarRiderAI::UpdateAI` (3620-3690).
+    /// `av_war_rider_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn av_war_rider_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // First tick parks the rider at its patrol home, then evades (3622-3648).
+        // First tick parks the rider at its patrol home, then evades.
         let moving = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::AvWarRider(s)) if s.moving_to_point),
         );
         if !moving {
             // Patrol-home seat by entry + `SetWanderDistance(55)`
-            // (cpp 3622-3648; fork `default:` returns with no home set).
+            // (; `default:` returns with no home set).
             // NOTE: `SetCasterChaseDistance(25)` needs a drive consult
-            // (the drive always chases to melee) — named remainder,
-            // owner S-42B AV lane.
+            // (the drive always chases to melee) — named remainder, owned
+            // by the AV lane.
             let entry = self.creatures.get(&guid).map_or(0, |c| c.info.entry);
             let home = match entry {
                 WARRIDER_NPC_GUSE | WARRIDER_NPC_MULVERICK | WARRIDER_NPC_JEZTOR => {
@@ -2284,9 +2279,9 @@ impl Map {
             self.enter_evade_mode(guid);
             return;
         }
-        // Targetless patrol acquisition (3651-3659).
+        // Targetless patrol acquisition.
         if self.unit_victim(guid).is_none() {
-            // NEEDS-MAP-HELPER: fork `SelectNearestTarget(50.0)` + motion-type
+            // NEEDS-MAP-HELPER: `select_nearest_target(50.0)` + motion-type
             // read; no nearest-hostile helper found (see `select_random_hostile`
             // once a threat list exists, but that needs combat).
             return;
@@ -2365,12 +2360,12 @@ impl Map {
         }
     }
 
-    /// `AV_CommanderAI::Reset` (empty) + `UpdateAI` (4283-4308).
+    /// `av_commander_reset` (empty) + `UpdateAI`.
     #[allow(clippy::unused_self)]
     pub(super) fn av_commander_reset(&mut self, _guid: ObjectGuid) {}
 
     pub(super) fn av_commander_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: fork gates the aura on `GetEntry()` (six commander
+        // NEEDS-MAP-HELPER: gates the aura on `GetEntry` (six commander
         // entries AV_COMMANDER_*); no entry helper found, aura kept unconditional.
         let due = {
             let Some(s) = self.av_commander_state_mut(guid) else {
@@ -2393,10 +2388,10 @@ impl Map {
         };
     }
 
-    /// `AV_DismountAI::Reset` (4322-4359; entry-gated mount, NOTE-4).
+    /// `av_dismount_reset` (4322-4359; entry-gated mount, NOTE-4).
     pub(super) fn av_dismount_reset(&mut self, guid: ObjectGuid) {
-        // Fork entry-gated mount (battleground_alterac.cpp:4324-4346):
-        // the entry→display table is read inline (the fork keeps it
+        // Entry-gated mount :
+        // the entry→display table is read inline (the keeps it
         // in `m_uiMount`, consumed only here; `mount_id` binds the
         // same value for readers).
         let entry = self.creatures.get(&guid).map_or(0, |c| c.info.entry);
@@ -2414,15 +2409,15 @@ impl Map {
         self.unit_mount(guid, mount);
     }
 
-    /// `AV_DismountAI::Aggro` (4361): dismount.
+    /// `av_dismount_aggro`: dismount.
     pub(super) fn av_dismount_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
-        // Fork `Unmount()` (battleground_alterac.cpp:4361).
+        // `unmount`.
         self.unit_unmount(guid);
     }
 
-    /// `AV_DismountAI::UpdateAI` (4363-4384).
+    /// `av_dismount_update`.
     pub(super) fn av_dismount_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: fork gates the aura on entries MALGOR/MORTIMER;
+        // NEEDS-MAP-HELPER: gates the aura on entries MALGOR/MORTIMER;
         // no entry helper found, aura kept unconditional.
         let due = {
             let Some(s) = self.av_dismount_state_mut(guid) else {
@@ -2445,7 +2440,7 @@ impl Map {
         };
     }
 
-    /// `FrostwolfShamanAI::Reset` (4410-4420).
+    /// `frostwolf_shaman_reset`.
     pub(super) fn frostwolf_shaman_reset(&mut self, guid: ObjectGuid) {
         self.do_cast_spell_if_can(guid, AV_SPELL_LIGHTNING_SHIELD, CastTarget::SelfCast);
         if let Some(s) = self.frostwolf_shaman_state_mut(guid) {
@@ -2453,19 +2448,18 @@ impl Map {
             s.healing_wave_timer_ms = 0;
             s.first_aggro = true;
         }
-        // Fork conditional re-mount/channel
-        // (battleground_alterac.cpp:4410-4413): needs the dropped
-        // using-mount/channeling bools (see struct doc; S-42B AV
-        // lane owns re-adding them).
+        // Conditional re-mount/channel: needs the dropped
+        // using-mount/channeling bools (see struct doc; the AV lane
+        // owns re-adding them).
     }
 
-    /// `FrostwolfShamanAI::Aggro` (4422-4437).
+    /// `frostwolf_shaman_aggro`.
     pub(super) fn frostwolf_shaman_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let first = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::FrostwolfShaman(s)) if s.first_aggro),
         );
         if first {
-            // Fork first-aggro (battleground_alterac.cpp:4424-4433):
+            // First-aggro :
             // interrupt the invocation channel when present, then
             // dismount (the mounted check lives in the dismount).
             // The bools stay dropped (see struct doc); the behavior
@@ -2480,7 +2474,7 @@ impl Map {
         }
     }
 
-    /// `FrostwolfShamanAI::UpdateAI` (4439-4472).
+    /// `frostwolf_shaman_update`.
     pub(super) fn frostwolf_shaman_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -2516,7 +2510,7 @@ impl Map {
             }
         };
         if heal_due && self.creature_health_percent(guid) < 70.0 {
-            // Fork is a raw `CastSpell` (always re-cast, no CAST_OK gate).
+            // Is a raw `CastSpell` (always re-cast, no CAST_OK gate).
             self.do_cast_spell_if_can(guid, AV_SPELL_HEALING_WAVE, CastTarget::SelfCast);
             if let Some(s) = self.frostwolf_shaman_state_mut(guid) {
                 s.healing_wave_timer_ms = 7000;
@@ -2533,7 +2527,7 @@ impl Map {
                 false
             }
         };
-        // fork: skips recast while LIGHTNING_SHIELD aura present (battleground_alterac.cpp:4463).
+        // Skips recast while LIGHTNING_SHIELD aura present.
         if shield_due && !self.bot_has_aura(guid, AV_SPELL_LIGHTNING_SHIELD) {
             self.do_cast_spell_if_can(guid, AV_SPELL_LIGHTNING_SHIELD, CastTarget::SelfCast);
             let next = self.rng.urand(9000, 11_000);
@@ -2543,7 +2537,7 @@ impl Map {
         }
     }
 
-    /// `DruidOfTheGroveAI::Reset` (4491-4501).
+    /// `druid_of_grove_reset`.
     pub(super) fn druid_of_grove_reset(&mut self, guid: ObjectGuid) {
         self.do_cast_spell_if_can(guid, AV_SPELL_THORNS, CastTarget::SelfCast);
         if let Some(s) = self.druid_of_grove_state_mut(guid) {
@@ -2551,19 +2545,18 @@ impl Map {
             s.starfire_timer_ms = 0;
             s.first_aggro = true;
         }
-        // Fork conditional re-mount/channel
-        // (battleground_alterac.cpp:4495-4498): needs the dropped
-        // using-mount/channeling bools (see struct doc; S-42B AV
-        // lane owns re-adding them).
+        // Conditional re-mount/channel: needs the dropped
+        // using-mount/channeling bools (see struct doc; the AV lane
+        // owns re-adding them).
     }
 
-    /// `DruidOfTheGroveAI::Aggro` (4503-4518).
+    /// `druid_of_grove_aggro`.
     pub(super) fn druid_of_grove_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let first = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::DruidOfGrove(s)) if s.first_aggro),
         );
         if first {
-            // Fork first-aggro (battleground_alterac.cpp:4505-4515):
+            // First-aggro :
             // interrupt the invocation channel when present, then
             // dismount. The bools stay dropped (see struct doc).
             if self.unit_has_aura(guid, AV_SPELL_INVOCATION) {
@@ -2576,7 +2569,7 @@ impl Map {
         }
     }
 
-    /// `DruidOfTheGroveAI::UpdateAI` (4520-4542).
+    /// `druid_of_grove_update`.
     pub(super) fn druid_of_grove_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -2612,7 +2605,7 @@ impl Map {
             }
         };
         if star_due {
-            // Fork is a raw `CastSpell` (no CAST_OK gate).
+            // Is a raw `CastSpell` (no CAST_OK gate).
             self.do_cast_spell_if_can(guid, AV_SPELL_STARFIRE, CastTarget::Unit(victim));
             let next = self.rng.urand(7000, 9500);
             if let Some(s) = self.druid_of_grove_state_mut(guid) {
@@ -2621,7 +2614,7 @@ impl Map {
         }
     }
 
-    /// `MineNPC_AI::Reset` (4587-4593).
+    /// `av_mine_npc_reset`.
     pub(super) fn av_mine_npc_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.av_mine_npc_state_mut(guid) {
             s.bomb_launched = false;
@@ -2629,30 +2622,30 @@ impl Map {
             s.flash_bomb_timer_ms = 5000;
             s.landmine_timer_ms = 9000;
         }
-        // NEEDS-MAP-HELPER: fork `EnableMoveInLosEvent()`; no MLOS-armer found.
+        // NEEDS-MAP-HELPER: `enable_move_in_los_event`; no MLOS-armer found.
     }
 
-    /// `MineNPC_AI::JustRespawned` (4595-4612): re-arm the BG landmine event.
+    /// `av_mine_npc_just_respawned`: re-arm the BG landmine event.
     /// `just_respawned` HAS a live dispatcher.
     #[allow(clippy::unused_self)]
     pub(super) fn av_mine_npc_just_respawned(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: fork `BattleGroundAV::ActivateEventWithoutSpawn`
+        // NEEDS-MAP-HELPER: `BattleGroundAV::ActivateEventWithoutSpawn`
         // for `BG_AV_LANDMINES_ALLIANCE/HORDE` by entry (13356/13357); no BG
         // event helper found.
         let _ = guid;
     }
 
-    /// `MineNPC_AI::Aggro` (4613): zone-wide pull.
+    /// `av_mine_npc_aggro`: zone-wide pull.
     pub(super) fn av_mine_npc_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.set_in_combat_with_zone(guid);
     }
 
-    /// `MineNPC_AI::UpdateAI` (4614-4681).
+    /// `av_mine_npc_update`.
     pub(super) fn av_mine_npc_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Flash bomb vs shapeshifted players/pets within 35 (4624-4656).
+        // Flash bomb vs shapeshifted players/pets within 35.
         let flash_due = {
             let Some(s) = self.av_mine_npc_state_mut(guid) else {
                 return;
@@ -2665,7 +2658,7 @@ impl Map {
             }
         };
         if flash_due {
-            // NEEDS-MAP-HELPER: fork scans players for `IsNoWeaponShapeShift`
+            // NEEDS-MAP-HELPER: scans players for `IsNoWeaponShapeShift`
             // and their pets within 35.0; no shapeshift/pet helpers found.
             if let Some(s) = self.av_mine_npc_state_mut(guid) {
                 s.bomb_launched = false;
@@ -2689,7 +2682,7 @@ impl Map {
                 }
             };
             if bomb_due && self.select_attacking_target(guid, 0, 0, 0).is_some() {
-                // Fork casts on the victim even when the random target differs.
+                // Casts on the victim even when the random target differs.
                 if self.do_cast_spell_if_can(guid, AVMINE_SPELL_BOMB, CastTarget::Unit(victim)) {
                     if let Some(s) = self.av_mine_npc_state_mut(guid) {
                         s.bomb_timer_ms = 7500;
@@ -2698,7 +2691,7 @@ impl Map {
                 }
             }
         }
-        // Landmine at feet (4671-4678).
+        // Landmine at feet.
         let mine_due = {
             let Some(s) = self.av_mine_npc_state_mut(guid) else {
                 return;
@@ -2718,25 +2711,25 @@ impl Map {
         }
     }
 
-    /// `AV_mineNpcAI::Reset` (empty) + `JustRespawned`/`UpdateAI` reinforcement
+    /// `av_mines_reset` (empty) + `JustRespawned`/`UpdateAI` reinforcement
     /// upgrades (4700-4707, 4842-4852) via `select_creature_entry`.
     #[allow(clippy::unused_self)]
     pub(super) fn av_mines_reset(&mut self, _guid: ObjectGuid) {}
 
-    /// `AV_mineNpcAI::SelectCreatureEntry` (4709-4840): BG reinforcement level
+    /// `av_mines_select_entry` (4709-4840): BG reinforcement level
     /// maps the spawn entry to its seasoned/veteran/champion upgrade.
-    /// Fork reinforcement-level entry select
+    /// Reinforcement-level entry select
     /// (`BattleGroundAV::getReinforcementLevelGroundUnit`): feeds the
     /// entry morph in the callers below.
     /// NEEDS-MAP-HELPER: the BG-entry table behind the select;
-    /// identity mapping kept (S-42B AV lane).
+    /// identity mapping kept (AV lane).
     fn av_mines_select_entry(&mut self, guid: ObjectGuid) -> u32 {
         self.av_mines_state_mut(guid)
             .map_or(0, |s| s.original_entry)
     }
 
     pub(super) fn av_mines_just_respawned(&mut self, guid: ObjectGuid) {
-        // Fork entry restore (reinforcement-level entry, same
+        // Entry restore (reinforcement-level entry, same
         // `getReinforcementLevelGroundUnit` + `UpdateEntry` shape as
         // the select helper's doc).
         let entry = self.av_mines_select_entry(guid);
@@ -2744,7 +2737,7 @@ impl Map {
     }
 
     pub(super) fn av_mines_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
-        // Fork entry restore (same shape as just-respawned above).
+        // Entry restore (same shape as just-respawned above).
         let entry = self.av_mines_select_entry(guid);
         self.creature_update_entry(guid, entry);
         let Some(_victim) = self.script_combat_drive(guid, true) else {
@@ -2752,7 +2745,7 @@ impl Map {
         };
     }
 
-    /// `npc_av_trigger_for_questAI::Reset` (4867) + `MoveInLineOfSight` (4868-4873).
+    /// `av_trigger_for_quest` reset + `av_trigger_quest_move_in_line_of_sight`.
     /// STATELESS (no state struct; no accessor).
     pub(super) fn av_trigger_quest_move_in_line_of_sight(
         &mut self,
@@ -2767,7 +2760,7 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: fork `IsPlayer()` + `KilledMonsterCredit(entry)`;
+        // NEEDS-MAP-HELPER: `is_player` + `KilledMonsterCredit(entry)`;
         // no credit helper found.
         let _ = near;
     }

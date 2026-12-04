@@ -1,6 +1,6 @@
-//! Live login-DB tests for the Phase 1 actor: account creation with
-//! Rust-computed SRP v/s (the rows `dashboard/tests/test_auth.py`
-//! semantics must verify), the proof-success session stamp, and the
+//! Live login-DB tests: account creation with Rust-computed SRP
+//! v/s (the rows `dashboard/tests/test_auth.py` semantics must
+//! verify), the proof-success session stamp, and the
 //! wrong-password autoban writes. `#[ignore]`d + `TEST_MYSQL_URL`-gated
 //! like `live_mysql.rs`; fixture setup via `scripts/setup-dev-mysql.sh`.
 
@@ -28,7 +28,7 @@ fn live_account_create_verify_and_session_stamp() {
     let db = LoginDb::spawn(&url()).expect("spawn login db");
     let _ = db.delete_account_row(USERNAME.to_string());
 
-    // Create via the same math C++ AccountMgr + dashboard share.
+    // Create via the same SRP math the dashboard shares.
     let salt = generate_salt();
     let verifier = calculate_verifier(&sha_pass_hash(USERNAME, PASSWORD), &salt);
     let (v_hex, s_hex) = (bn_to_hex(&verifier), bn_to_hex(&salt));

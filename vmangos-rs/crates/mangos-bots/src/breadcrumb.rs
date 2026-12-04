@@ -22,8 +22,7 @@ fn distance(a: &BreadcrumbPoint, b: &BreadcrumbPoint) -> f32 {
     dist_sq((a.x, a.y, a.z), b).sqrt()
 }
 
-/// `Lerp`: orientation taken from `a`; timestamp is 0 (the C++
-/// leaves the default in place).
+/// Interpolates position; orientation taken from `a`, timestamp is 0.
 fn lerp(a: &BreadcrumbPoint, b: &BreadcrumbPoint, t: f32) -> BreadcrumbPoint {
     BreadcrumbPoint {
         x: a.x + (b.x - a.x) * t,
@@ -184,8 +183,8 @@ impl BreadcrumbTrail {
         self.at(self.count - 1)
     }
 
-    /// `FindNearestIndex`: offset-from-head of the closest point
-    /// (first wins on ties; 0 for an empty trail, as in C++).
+    /// Offset-from-head of the closest point (first wins on ties; 0 for an
+    /// empty trail).
     #[must_use]
     pub fn find_nearest_index(&self, x: f32, y: f32, z: f32) -> u32 {
         let mut best = 0u32;

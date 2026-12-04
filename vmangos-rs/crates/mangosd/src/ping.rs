@@ -1,11 +1,10 @@
-//! `CMSG_PING` overspeed accounting
-//! (`WorldSocket::_HandlePing`, `WorldSocket.cpp:442-503`).
+//! Ping overspeed accounting.
 //!
 //! The first ping only stamps the clock. Each later ping arriving
 //! less than 27 s after the previous one increments the overspeed
 //! counter; a gap of 27 s or more resets it. When the counter
 //! exceeds a non-zero `MaxOverspeedPings` and the session is a
-//! plain player, the C++ kicks. A ping without a session fails
+//! plain player, the session kicks. A ping without a session fails
 //! regardless (handled by the caller).
 
 use std::time::{Duration, Instant};
@@ -13,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::security;
 
 /// Minimum well-behaved ping interval before a ping is "overspeed"
-/// (`seconds.count() < 27`, `WorldSocket.cpp:458`).
+/// (`seconds.count() < 27`).
 pub const OVERSPEED_INTERVAL: Duration = Duration::from_secs(27);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -37,12 +36,12 @@ impl PingTracker {
 
     /// Record one ping at `now` and decide its fate. `security`
     /// is the session's level; the kick applies only to
-    /// `SEC_PLAYER` (`WorldSocket.cpp:470`).
+    /// plain players (`SEC_PLAYER`).
     pub fn observe(&mut self, now: Instant, max_overspeed_pings: u32, security: u8) -> PingAction {
         let Some(previous) = self.last_ping.replace(now) else {
             return PingAction::Pong;
         };
-        // C++ truncates the gap to whole seconds before comparing.
+        // The gap truncates to whole seconds before comparing.
         let gap_seconds = now.saturating_duration_since(previous).as_secs();
         if gap_seconds < OVERSPEED_INTERVAL.as_secs() {
             self.overspeed += 1;

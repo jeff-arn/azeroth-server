@@ -1,30 +1,18 @@
-//! SOAP remote admin (`vmangos/src/mangosd/remote/soap/MaNGOSsoap.cpp`,
-//! gSOAP stub `vmangos/dep/gsoap/soapStub.h`).
+//! SOAP remote admin.
 //!
-//! Slice 2 of the admin-surfaces epic (JEF-55): the config gate, the
-//! HTTP listener, the `ns1:executeCommand` op, and fork-exact
-//! authentication. Command rendering shares the slice-1 executor seam
-//! (`remote_admin::render_ra_command` over the shared `CommandTable`
-//! at the fork's `SEC_CONSOLE` level): every known-and-available
-//! command renders the fork's handler-false text, exactly like RA,
-//! because live world-thread dispatch (the `CliCommandHolder` queue +
-//! promise wait, `MaNGOSsoap.cpp:112-121`) has no Rust counterpart
-//! yet. That live dispatch is the named remainder for both surfaces.
+//! The config gate, the HTTP listener, the `executeCommand` op,
+//! and authentication. Command rendering shares the RA executor
+//! seam (`remote_admin::render_ra_command` over the shared
+//! `CommandTable` at the `SEC_CONSOLE` level): every
+//! known-and-available command renders the handler-false text,
+//! like RA, because live world-thread dispatch has no async
+//! counterpart yet. That live dispatch is future work for both
+//! surfaces.
 //!
-//! Fork sources: `Master.cpp:272-279` (gate + bind), `MaNGOSsoap.h/…cpp`
-//! (timeouts, backlog, bind/log lines, `ns1__executeCommand`
-//! verdicts), `soapStub.h:36-73` (op shape: optional `command` in,
-//! optional `result` out, namespace `urn:MaNGOS`),
-//! `AccountMgr.cpp` (`CheckPassword` verifier check, `GetSecurity`
-//! max rule), `Common.h:144-145` (`SEC_ADMINISTRATOR`,
-//! `SEC_CONSOLE`), `Chat.cpp` `CliHandler` (console-only
-//! availability, shared with RA).
-//!
-//! SOAP differs from RA in two fork-exact ways: the floor is the
-//! fixed `SEC_ADMINISTRATOR`, not the configurable `Ra.MinLevel`,
-//! and there is no restricted/console promotion — an accepted
-//! account always executes at `SEC_CONSOLE`, like the fork's
-//! `CliCommandHolder(accountId, SEC_CONSOLE, …)`.
+//! SOAP differs from RA in two ways: the floor is the fixed
+//! `SEC_ADMINISTRATOR`, not the configurable `Ra.MinLevel`, and
+//! there is no restricted/console promotion — an accepted
+//! account always executes at `SEC_CONSOLE`.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -41,8 +29,8 @@ use crate::commands::CommandTable;
 use crate::remote_admin::{RaAccountLookup, render_ra_command};
 use crate::security;
 
-/// Listener endpoint (`Master.cpp:275-279`): bound only when
-/// `SOAP.Enabled` is set — default off, nothing listens otherwise.
+/// Listener endpoint: bound only when `SOAP.Enabled` is set
+/// — default off, nothing listens otherwise.
 #[derive(Clone, Copy, Debug)]
 pub struct SoapEndpoint {
     /// `SOAP.Enabled` (default false).
@@ -54,7 +42,7 @@ pub struct SoapEndpoint {
 }
 
 impl SoapEndpoint {
-    /// Fork defaults (`Master.cpp:275-278`): disabled, loopback, 7878.
+    /// Defaults: disabled, loopback, 7878.
     #[must_use]
     pub fn default_closed() -> Self {
         Self {
@@ -65,47 +53,41 @@ impl SoapEndpoint {
     }
 }
 
-/// `soap->recv_timeout` / `soap->send_timeout`
-/// (`MaNGOSsoap.cpp:60-61`).
+/// Receive/send timeout (5 seconds each).
 pub const SOAP_IO_TIMEOUT: Duration = Duration::from_secs(5);
-/// `acceptBacklogCount` (`MaNGOSsoap.cpp:63`).
+/// Accept backlog (50).
 pub const SOAP_ACCEPT_BACKLOG: u32 = 50;
-/// Cap on one HTTP request (headers + body). The fork leans on
-/// gSOAP's own limits; this keeps a stray client from growing the
-/// read buffer without bound.
+/// Cap on one HTTP request (headers + body). This keeps a stray
+/// client from growing the read buffer without bound.
 pub const MAX_SOAP_REQUEST_BYTES: usize = 1024 * 1024;
-/// `HTTP 401` for missing/unknown/bad credentials
-/// (`MaNGOSsoap.cpp:82-99` return `401` three ways).
+/// `HTTP 401` for missing/unknown/bad credentials.
 pub const SOAP_HTTP_UNAUTHORIZED: u16 = 401;
-/// `HTTP 403` for a valid login below `SEC_ADMINISTRATOR`
-/// (`MaNGOSsoap.cpp:101-105`).
+/// `HTTP 403` for a valid login below `SEC_ADMINISTRATOR`.
 pub const SOAP_HTTP_FORBIDDEN: u16 = 403;
-/// Empty-`command` sender fault (`MaNGOSsoap.cpp:107-108`).
+/// Empty-`command` sender fault.
 pub const EMPTY_COMMAND_FAULT_STRING: &str = "Parameter 'command' can not be empty";
-/// Empty-`command` sender fault detail (`MaNGOSsoap.cpp:108`).
+/// Empty-`command` sender fault detail.
 pub const EMPTY_COMMAND_FAULT_DETAIL: &str = "The supplied command was an empty string";
-/// SOAP namespace (`MaNGOSsoap.cpp:137`, `{"ns1", "urn:MaNGOS"}`).
+/// SOAP namespace.
 pub const SOAP_NAMESPACE: &str = "urn:MaNGOS";
 
-/// Outcome of the fork's `ns1__executeCommand` security checks
-/// (`MaNGOSsoap.cpp:81-105`).
+/// Outcome of the `executeCommand` security checks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SoapAuthDecision {
-    /// All checks passed; the caller executes at `SEC_CONSOLE`
-    /// (the fork passes `SEC_CONSOLE` to `CliCommandHolder`, so no
-    /// effective level travels with the accept).
+    /// All checks pass; the caller executes at `SEC_CONSOLE`
+    /// (so no effective level travels with the accept).
     Accept { account_id: u32 },
-    /// Reject with the fork's HTTP status: 401 for missing,
-    /// unknown, or wrong-password credentials; 403 for a valid
-    /// login whose level is below `SEC_ADMINISTRATOR`.
+    /// Reject with the HTTP status: 401 for missing, unknown, or
+    /// wrong-password credentials; 403 for a valid login whose
+    /// level is below `SEC_ADMINISTRATOR`.
     Deny { status: u16 },
 }
 
-/// Fork-exact SOAP auth (`MaNGOSsoap.cpp:81-105`): missing
-/// credentials reject with 401, unknown user rejects with 401, the
-/// SRP verifier check (`AccountMgr::CheckPassword`, which hashes
-/// `UPPER(username):UPPER(password)`) rejects with 401, and a level
-/// below the fixed `SEC_ADMINISTRATOR` floor rejects with 403.
+/// SOAP auth: missing credentials reject with 401, unknown user
+/// rejects with 401, the SRP verifier check (which hashes
+/// `UPPER(username):UPPER(password)`) rejects with 401, and a
+/// level below the fixed `SEC_ADMINISTRATOR` floor rejects with
+/// 403.
 #[must_use]
 pub fn decide_soap_auth(
     username: Option<&str>,
@@ -158,8 +140,8 @@ fn base64_value(byte: u8) -> Option<u32> {
 }
 
 /// Minimal base64 decode for `Authorization: Basic` payloads; `None`
-/// on any malformed input (the fork then sees no usable credentials
-/// and answers 401).
+/// on any malformed input (no usable credentials, so the answer is
+/// 401).
 #[must_use]
 pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
     let input = input.trim();
@@ -210,10 +192,9 @@ pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// `Authorization: Basic base64(user:password)` (gSOAP fills
-/// `soap->userid`/`soap->passwd` from this header). `None` when the
-/// header is absent or malformed — the fork's null-credential path
-/// to 401.
+/// `Authorization: Basic base64(user:password)`. `None` when the
+/// header is absent or malformed — the null-credential path to
+/// 401.
 #[must_use]
 pub fn parse_basic_auth(header: &str) -> Option<(String, String)> {
     let (scheme, payload) = header.split_once(char::is_whitespace)?;
@@ -227,11 +208,10 @@ pub fn parse_basic_auth(header: &str) -> Option<(String, String)> {
 }
 
 /// Namespace-agnostic `<command>` element text of an
-/// `ns1:executeCommand` body (`soapStub.h:60-64`: the element is the
-/// optional `xsd:string command`). `None` when the element is absent
-/// (the fork's null-`command` arm); `Some("")` for an empty or
-/// self-closing element (the fork's empty-string arm). Both arms
-/// take the same empty-command fault, exactly like the fork.
+/// `executeCommand` body (the element is the optional `command`
+/// string). `None` when the element is absent; `Some("")` for an
+/// empty or self-closing element. Both arms take the same
+/// empty-command fault.
 #[must_use]
 pub fn extract_soap_command(body: &str) -> Option<String> {
     let start = body.find("<command")?;
@@ -246,8 +226,7 @@ pub fn extract_soap_command(body: &str) -> Option<String> {
     Some(xml_unescape(&content[..end]))
 }
 
-/// XML text unescape for command content (what gSOAP applies when
-/// filling `command`).
+/// XML text unescape for command content.
 #[must_use]
 pub fn xml_unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -291,8 +270,7 @@ pub fn xml_unescape(text: &str) -> String {
     out
 }
 
-/// XML text escape for SOAP string output (what gSOAP applies when
-/// serializing `result` / fault strings).
+/// XML text escape for SOAP string output.
 #[must_use]
 pub fn xml_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -307,7 +285,7 @@ pub fn xml_escape(text: &str) -> String {
     out
 }
 
-/// `ns1:executeCommandResponse` envelope (`soapStub.h:42-47`).
+/// `executeCommandResponse` envelope.
 #[must_use]
 pub fn success_envelope(result: &str) -> String {
     format!(
@@ -320,8 +298,7 @@ pub fn success_envelope(result: &str) -> String {
     )
 }
 
-/// `SOAP-ENV:Server` sender fault (`soap_sender_fault(soap, string,
-/// detail)`: faultstring plus detail, like `MaNGOSsoap.cpp:108,125`).
+/// `SOAP-ENV:Server` sender fault (faultstring plus detail).
 #[must_use]
 pub fn fault_envelope(fault_string: &str, detail: &str) -> String {
     format!(
@@ -348,8 +325,8 @@ fn http_reason(status: u16) -> &'static str {
     }
 }
 
-/// One HTTP/1.1 response with `Connection: close` (the fork serves
-/// one SOAP call per accepted connection, `SoapThreadBody`).
+/// One HTTP/1.1 response with `Connection: close` (one SOAP call
+/// per accepted connection).
 #[must_use]
 pub fn http_response(status: u16, extra_headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
     let mut head = format!(
@@ -416,15 +393,14 @@ pub fn parse_soap_http(raw: &[u8]) -> Option<SoapHttpRequest> {
     })
 }
 
-/// `WWW-Authenticate` challenge on 401 (gSOAP answers the
-/// null-credential call with an empty 401; the challenge names the
-/// realm for interactive clients).
+/// `WWW-Authenticate` challenge on 401 (the null-credential call
+/// answers with an empty 401; the challenge names the realm for
+/// interactive clients).
 const WWW_AUTHENTICATE: [(&str, &str); 1] = [("WWW-Authenticate", "Basic realm=\"MaNGOS\"")];
 
-/// Full dispatch for one raw HTTP request: parse, fork-exact auth,
-/// then the shared RA executor at `SEC_CONSOLE`
-/// (`CliCommandHolder(accountId, SEC_CONSOLE, …)`). Pure over the
-/// bytes plus the account store, so tests pin it without a socket.
+/// Full dispatch for one raw HTTP request: parse, auth, then the
+/// shared RA executor at `SEC_CONSOLE`. Pure over the bytes plus
+/// the account store, so tests pin it without a socket.
 #[must_use]
 pub fn respond_to_soap_request(raw: &[u8], server: &SoapServer, _peer: &str) -> Vec<u8> {
     let Some(request) = parse_soap_http(raw) else {
@@ -520,9 +496,8 @@ pub struct SoapServer {
     pub log: Arc<Log>,
 }
 
-/// Bind and serve SOAP (`Master.cpp:272-279`, `StartSoapThread`):
-/// a bind failure is logged and the server continues without SOAP,
-/// exactly like the fork's null-thread path.
+/// Bind and serve SOAP: a bind failure is logged and the server
+/// continues without SOAP, like the null-thread path.
 pub async fn serve_soap(server: SoapServer) {
     let address = SocketAddr::new(server.endpoint.bind_ip, server.endpoint.port);
     let socket = if address.is_ipv4() {
@@ -568,9 +543,8 @@ pub async fn serve_soap(server: SoapServer) {
     }
 }
 
-/// One SOAP connection (`SoapThreadBody` + `soap_serve`): a single
-/// HTTP request per connection, then close. Timeouts mirror the
-/// fork's 5-second recv/send windows.
+/// One SOAP connection: a single HTTP request per connection,
+/// then close. Timeouts mirror the 5-second recv/send windows.
 pub async fn handle_soap_connection(stream: TcpStream, server: SoapServer) {
     let peer = stream
         .peer_addr()

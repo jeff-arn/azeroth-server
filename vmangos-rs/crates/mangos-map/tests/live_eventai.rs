@@ -1,4 +1,4 @@
-//! Live `EventAI` evidence on the dev bench (Slice 6b).
+//! Live `EventAI` evidence on the dev bench.
 //! Defias Pillager (entry 589, `ai_name = EventAI`):
 //! a `TIMER_OOC` self-cast (Frost Armor at 1 s) and an
 //! HP event at <=15% that runs FLEE. Gibblewilt (entry

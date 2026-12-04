@@ -1,12 +1,9 @@
-//! `spell_script_target` loader (`SpellMgr::LoadSpellScriptTarget`,
-//! `SpellMgr.cpp:1926`): per-spell bounds rows for script-target
-//! selection. The target-collection path consumes them in the
-//! script-AoE filter (`Spell.cpp:2447-2494` src, `:2495-2560`
-//! dest, `:2789-2839` cone); the single-select path
-//! (`CheckScriptTargeting`, `Spell.cpp:650`) stays unmodeled.
-//! Validation mirrors the fork: build gate in SQL, unknown
-//! spell / unknown condition / no script implicit target /
-//! bad type / unknown template all skip the row.
+//! `spell_script_target` loader: per-spell bounds rows for script-target
+//! selection. The target-collection path consumes them in the script-AoE
+//! filter; the single-select path stays unmodeled (no consumer yet).
+//! Validation: build gate in SQL; rows with an unknown spell, unknown
+//! condition, no script implicit target, bad type, or unknown template
+//! all skip the row.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,23 +14,22 @@ use mysql::prelude::Queryable;
 
 use crate::load_report::LoadReport;
 
-/// `SpellTargetType` (`SpellMgr.h:109-114`).
+/// Script target types.
 pub mod target_type {
-    /// `SPELL_TARGET_TYPE_GAMEOBJECT`.
+    /// Gameobject target.
     pub const GAMEOBJECT: u8 = 0;
-    /// `SPELL_TARGET_TYPE_CREATURE`.
+    /// Creature target.
     pub const CREATURE: u8 = 1;
-    /// `SPELL_TARGET_TYPE_DEAD` (creature corpse).
+    /// Dead creature (corpse) target.
     pub const DEAD: u8 = 2;
-    /// `SPELL_TARGET_TYPE_PLAYER`.
+    /// Player target.
     pub const PLAYER: u8 = 3;
 }
 
-/// `MAX_SPELL_TARGET_TYPE` (`SpellMgr.h:116`).
+/// Script target type count.
 pub const MAX_SPELL_TARGET_TYPE: u8 = 4;
 
-/// One `spell_script_target` row (`SpellTargetEntry`,
-/// `SpellMgr.h:118-127`).
+/// One `spell_script_target` row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpellScriptTargetEntry {
     /// `SpellTargetType` value.
@@ -47,24 +43,21 @@ pub struct SpellScriptTargetEntry {
 }
 
 impl SpellScriptTargetEntry {
-    /// `SpellTargetEntry::CanNotHitWithSpellEffect`
-    /// (`SpellMgr.h:126`).
+    /// Whether the effect at this index is skipped (bit `i` set skips effect `i`).
     #[must_use]
     pub fn masked_out(&self, eff_index: usize) -> bool {
         eff_index < 32 && (self.inverse_effect_mask & (1 << eff_index)) != 0
     }
 }
 
-/// `SpellScriptTarget` multimap keyed by spell id; each key
-/// holds its rows in load order (the fork's `equal_range`
-/// preserves insertion order per key).
+/// Multimap keyed by spell id; each key holds its rows in load order.
 #[derive(Debug, Clone, Default)]
 pub struct SpellScriptTargets {
     rows: HashMap<u32, Vec<SpellScriptTargetEntry>>,
 }
 
 impl SpellScriptTargets {
-    /// `SpellMgr::GetSpellScriptTargetBounds` (`SpellMgr.h:584`).
+    /// Script-target bounds for a spell (empty slice on miss).
     #[must_use]
     pub fn get(&self, spell_id: u32) -> &[SpellScriptTargetEntry] {
         self.rows.get(&spell_id).map_or(&[], Vec::as_slice)
@@ -91,9 +84,7 @@ impl SpellScriptTargets {
     }
 }
 
-/// Implicit targets that consult `spell_script_target`
-/// (the `targetfound` check in `LoadSpellScriptTarget`,
-/// `SpellMgr.cpp:1993-2002`).
+/// Implicit targets that consult `spell_script_target`.
 fn is_script_implicit_target(mode: u32) -> bool {
     use mangos_spells::defines::target;
     matches!(
@@ -109,16 +100,15 @@ fn is_script_implicit_target(mode: u32) -> bool {
     )
 }
 
-/// Loads build-visible `spell_script_target` rows, dropping
-/// rows the fork rejects: unknown spell, unknown condition,
-/// spell without a script implicit target, bad type, and
-/// unknown GO/creature template (player rows need no
-/// template check).
+/// Loads build-visible `spell_script_target` rows, dropping rows that fail
+/// validation: unknown spell, unknown condition, spell without a script
+/// implicit target, bad type, and unknown GO/creature template (player
+/// rows need no template check).
 ///
 /// # Errors
 ///
 /// Returns [`DbError`] on driver failure.
-#[allow(clippy::too_many_arguments)] // one fork loader, one call site
+#[allow(clippy::too_many_arguments)] // one loader, one call site
 pub fn load_spell_script_targets<S: std::hash::BuildHasher>(
     conn: &mut mysql::Conn,
     supported_build: u32,

@@ -1,14 +1,12 @@
-//! Guild packet handlers (`GuildHandler.cpp`; S-57B).
-//! Behavior-neutral S-57B move from `world_actor.rs`: `impl World`
-//! blocks, same owner; dispatch order unchanged. Helpers +
-//! dispatcher stay for a later seam (trial/money helpers
-//! are shared CORE, not guild-owned).
+//! Guild packet handlers: `impl World` blocks, same owner; dispatch
+//! order unchanged. Helpers + dispatcher stay for a later seam (the
+//! trial/money helpers are shared, not guild-owned).
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// `HandleGuildQueryOpcode`.
+    /// Guild-query handler.
     pub(super) fn on_guild_query(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(guild_id) = reader.read_u32_le() else {
@@ -27,7 +25,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildCreateOpcode`.
+    /// Guild-create handler.
     pub(super) fn on_guild_create(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let name = reader.read_cstring();
@@ -60,7 +58,7 @@ impl World {
         self.remove_petitions_and_signs(actor_low, 0);
     }
 
-    /// `HandleGuildInviteOpcode`.
+    /// Guild-invite handler.
     pub(super) fn on_guild_invite(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let invited_name = reader.read_cstring();
@@ -142,7 +140,7 @@ impl World {
         );
     }
 
-    /// `HandleGuildAcceptOpcode`.
+    /// Guild-accept handler.
     pub(super) fn on_guild_accept(&mut self, actor_low: u32) {
         let Some(guild_id) = self.player_guild_invite.get(&actor_low).copied() else {
             return;
@@ -218,7 +216,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildDeclineOpcode`.
+    /// Guild-decline handler.
     pub(super) fn on_guild_decline(&mut self, actor_low: u32) {
         if self.player_guild.contains_key(&actor_low) {
             return;
@@ -239,7 +237,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildInfoOpcode`.
+    /// Guild-info handler.
     pub(super) fn on_guild_info(&mut self, id: SessionId, actor_low: u32) {
         let Some((guild_id, _rank)) = self.actor_guild_or_result(id, actor_low) else {
             return;
@@ -250,7 +248,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildRosterOpcode`.
+    /// Guild-roster handler.
     pub(super) fn on_guild_roster(&mut self, id: SessionId, actor_low: u32) {
         if let Some(guild_id) = self.player_guild.get(&actor_low).copied()
             && let Some(rank) = self
@@ -262,7 +260,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildPromoteOpcode` / `HandleGuildDemoteOpcode`.
+    /// Guild promote/demote handler.
     pub(super) fn on_guild_promote(
         &mut self,
         id: SessionId,
@@ -398,7 +396,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildLeaveOpcode`.
+    /// Guild-leave handler.
     pub(super) fn on_guild_leave(&mut self, id: SessionId, actor_low: u32) {
         let Some((guild_id, _rank)) = self.actor_guild_or_result(id, actor_low) else {
             return;
@@ -449,7 +447,7 @@ impl World {
         }
     }
 
-    /// `Guild::Disband` + `GuildMgr` removal.
+    /// Disbands the guild now (removal included).
     pub(super) fn guild_disband_now(&mut self, guild_id: u32) {
         let fx = self
             .guilds
@@ -460,7 +458,7 @@ impl World {
         self.apply_guild_fx(fx);
     }
 
-    /// `HandleGuildRemoveOpcode`.
+    /// Guild-remove handler.
     pub(super) fn on_guild_remove(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let raw_name = reader.read_cstring();
@@ -535,7 +533,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildDisbandOpcode`.
+    /// Guild-disband handler.
     pub(super) fn on_guild_disband(&mut self, id: SessionId, actor_low: u32) {
         let Some((guild_id, _rank)) = self.actor_guild_or_result(id, actor_low) else {
             return;
@@ -551,7 +549,7 @@ impl World {
         self.guild_disband_now(guild_id);
     }
 
-    /// `HandleGuildLeaderOpcode`.
+    /// Guild-leader handler.
     pub(super) fn on_guild_leader(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let raw_name = reader.read_cstring();
@@ -605,7 +603,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildMOTDOpcode`.
+    /// Guild-MOTD handler.
     pub(super) fn on_guild_motd(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let motd = if packet.body().is_empty() {
@@ -640,8 +638,7 @@ impl World {
         }
     }
 
-    /// `HandleGuildSetPublicNoteOpcode` /
-    /// `HandleGuildSetOfficerNoteOpcode`.
+    /// Guild set-note handler (public/officer).
     pub(super) fn on_guild_note(
         &mut self,
         id: SessionId,
@@ -717,7 +714,7 @@ impl World {
         Some(guild_id)
     }
 
-    /// `HandleGuildRankOpcode` (set rank name + rights).
+    /// Guild-rank handler (set rank name + rights).
     pub(super) fn on_guild_rank(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let Some(guild_id) = self.guild_leader_or_result(id, actor_low) else {
             return;
@@ -751,7 +748,7 @@ impl World {
         self.guild_roster_broadcast(guild_id);
     }
 
-    /// `HandleGuildAddRankOpcode`.
+    /// Guild add-rank handler.
     pub(super) fn on_guild_add_rank(
         &mut self,
         id: SessionId,
@@ -784,7 +781,7 @@ impl World {
         self.guild_roster_broadcast(guild_id);
     }
 
-    /// `HandleGuildDelRankOpcode`.
+    /// Guild delete-rank handler.
     pub(super) fn on_guild_del_rank(&mut self, id: SessionId, actor_low: u32) {
         let Some(guild_id) = self.guild_leader_or_result(id, actor_low) else {
             return;
@@ -800,8 +797,7 @@ impl World {
         self.guild_roster_broadcast(guild_id);
     }
 
-    /// `HandleGuildChangeInfoTextOpcode` (note the
-    /// `GUILD_CREATE_S` permissions quirk).
+    /// Guild change-info-text handler (note the create-permissions quirk).
     pub(super) fn on_guild_info_text(
         &mut self,
         id: SessionId,
@@ -833,11 +829,9 @@ impl World {
         self.apply_guild_fx(fx);
     }
 
-    /// `HandleSaveGuildEmblemOpcode`. The tabard-designer
-    /// NPC proximity check is skipped (see the guild
-    /// module deviations); guild/leader/money gates and
-    /// the 10-gold charge (`PLAYER_FIELD_COINAGE`) are
-    /// kept.
+    /// Save-guild-emblem handler. The tabard-designer NPC proximity check
+    /// is skipped (see the guild module deviations); guild/leader/money
+    /// gates and the 10-gold charge are kept.
     pub(super) fn on_guild_emblem(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         const EMBLEM_COST: u32 = 10 * 10_000; // 10 * GOLD
         use mangos_protocol::update_field_table::offsets;

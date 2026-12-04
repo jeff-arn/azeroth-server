@@ -1,27 +1,26 @@
-//! `GridMap` (`.map` tiles): parser and terrain queries mirroring
-//! `vmangos/src/game/Maps/GridMap.cpp` + `GridMapDefines.h`.
+//! Grid map (`.map` tiles): parser and terrain queries.
 //!
 //! File layout (little-endian throughout): a 40-byte
 //! `GridMapFileHeader` (magic `MAPS`, version `z1.4`, then
 //! offset/size pairs for the area, height, liquid, and holes
 //! sections). Height planes come in four flavours selected by the
 //! height header flags: flat, float, uint16, uint8 (production data
-//! uses float/flat; the integer paths are ported and unit-tested
+//! uses float/flat; the integer paths are unit-tested
 //! synthetically).
 //!
-//! Height sampling reproduces the C++ float arithmetic bit-for-bit
-//! (same operation order, `f32` throughout), including the quirks:
-//! only the float path consults the holes bitmap, and
-//! `getLiquidLevel` crosses its X/Y offsets exactly like the C++.
-//! Where the C++ ignores short `fread`s, this parser errors.
+//! Height sampling uses `f32` arithmetic throughout with a fixed
+//! operation order. Quirks preserved as behavior: only the float
+//! path consults the holes bitmap, and liquid-level sampling
+//! crosses its X/Y offsets. Where short reads occur, this parser
+//! errors.
 
-/// Grid size in world units (`GridDefines.h`).
+/// Grid size in world units.
 pub const SIZE_OF_GRIDS: f32 = 533.3333;
 /// Heightmap cells per grid edge.
 pub const MAP_RESOLUTION: usize = 128;
 const MAP_RESOLUTION_F: f32 = 128.0;
 const MAP_RESOLUTION_I: i32 = 128;
-/// Sentinel for "no height" checks (`GridMap.h`).
+/// Sentinel for "no height" checks.
 pub const INVALID_HEIGHT: f32 = -100_000.0;
 /// Returned where the height is unknown.
 pub const INVALID_HEIGHT_VALUE: f32 = -200_000.0;
@@ -434,8 +433,7 @@ impl GridMap {
         (a as f32 * x + b as f32 * y + c as f32) * self.int_height_multiplier + self.grid_height
     }
 
-    /// `getLiquidLevel` (note the C++ crosses offsetX/offsetY here —
-    /// reproduced verbatim).
+    /// Liquid level (note the crossed offsetX/offsetY indexing here).
     #[must_use]
     #[allow(clippy::similar_names)]
     pub fn liquid_level(&self, x: f32, y: f32) -> f32 {

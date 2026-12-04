@@ -1,13 +1,13 @@
-//! Battleground templates and world safe locations
-//! (`BattleGroundMgr::CreateInitialBattleGrounds`,
-//! `sWorldSafeLocsStore`, `ObjectMgr::LoadWorldSafeLocsFacing`).
+//! Battleground templates and world safe locations: per-patch battleground
+//! rows, graveyard links, entrance triggers, event indexes, and DBC safe
+//! locations with DB facings.
 
 use std::collections::HashMap;
 
 use mangos_db::DbError;
 use mysql::prelude::Queryable;
 
-/// `enum BattleGroundTypeId` (`SharedDefines.h`).
+/// Battleground type ids.
 pub mod bg_type {
     pub const NONE: u32 = 0;
     pub const AV: u32 = 1;
@@ -15,7 +15,7 @@ pub mod bg_type {
     pub const AB: u32 = 3;
 }
 
-/// `GetBattleGroundTypeIdByMapId`.
+/// Maps a map id to its battleground type.
 #[must_use]
 pub fn bg_type_by_map_id(map_id: u32) -> u32 {
     match map_id {
@@ -26,7 +26,7 @@ pub fn bg_type_by_map_id(map_id: u32) -> u32 {
     }
 }
 
-/// `GetBattleGrounMapIdByTypeId`.
+/// Maps a battleground type to its map id.
 #[must_use]
 pub fn bg_map_id_by_type(bg_type_id: u32) -> u32 {
     match bg_type_id {
@@ -37,8 +37,7 @@ pub fn bg_map_id_by_type(bg_type_id: u32) -> u32 {
     }
 }
 
-/// One `WorldSafeLocs.dbc` row plus the DB facing
-/// (`WorldSafeLocsEntry` + `GetWorldSafeLocFacing`).
+/// One `WorldSafeLocs.dbc` row plus the DB facing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldSafeLoc {
     pub id: u32,
@@ -49,18 +48,15 @@ pub struct WorldSafeLoc {
     pub orientation: f32,
 }
 
-/// `WorldSafeLocs.dbc` by id, with `world_safe_locs_facing`
-/// orientations applied (missing facing reads 0.0, fork
-/// `GetWorldSafeLocFacing`).
+/// `WorldSafeLocs.dbc` by id, with `world_safe_locs_facing` orientations
+/// applied (missing facing reads 0.0).
 #[derive(Clone, Debug, Default)]
 pub struct SafeLocStore {
     by_id: HashMap<u32, WorldSafeLoc>,
 }
 
 impl SafeLocStore {
-    /// Builds the store from produced `WorldSafeLocs.dbc`
-    /// rows (fmt `nifffxxxxxxxxx`: 0 id, 1 map, 2-4 xyz)
-    /// and DB facings.
+    /// Builds the store from `(id, map, x, y, z)` DBC rows and DB facings.
     #[must_use]
     pub fn from_rows(rows: &[(u32, u32, f32, f32, f32)], facings: &HashMap<u32, f32>) -> Self {
         let by_id = rows
@@ -92,15 +88,14 @@ impl SafeLocStore {
         self.by_id.is_empty()
     }
 
-    /// `sWorldSafeLocsStore.LookupEntry`.
+    /// Looks up a safe location by id.
     #[must_use]
     pub fn get(&self, id: u32) -> Option<WorldSafeLoc> {
         self.by_id.get(&id).copied()
     }
 }
 
-/// Loads `world_safe_locs_facing`
-/// (`ObjectMgr::LoadWorldSafeLocsFacing`).
+/// Loads `world_safe_locs_facing`.
 ///
 /// # Errors
 ///
@@ -119,9 +114,7 @@ pub fn load_safe_loc_facings(conn: &mut mysql::Conn) -> Result<HashMap<u32, f32>
         .collect())
 }
 
-/// One `battleground_template` row with both team start
-/// locations resolved (the inputs of fork
-/// `CreateBattleGround`).
+/// One `battleground_template` row with both team start locations resolved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BattlegroundTemplate {
     pub bg_type_id: u32,
@@ -157,7 +150,7 @@ impl BattlegroundTemplates {
         self.by_type.is_empty()
     }
 
-    /// `BattleGroundMgr::GetBattleGroundTemplate` input row.
+    /// Looks up a template row by battleground type id.
     #[must_use]
     pub fn get(&self, bg_type_id: u32) -> Option<&BattlegroundTemplate> {
         self.by_type.get(&bg_type_id)
@@ -168,13 +161,9 @@ impl BattlegroundTemplates {
     }
 }
 
-/// `BattleGroundMgr::LoadBattleGroundTemplates`
-/// ref-loot arm (`BattleGroundMgr.cpp:1367-1375`):
-/// a `player_loot_id` with no `reference_loot_template`
-/// row is zeroed with a report line, exactly as the
-/// fork zeroes it (the fork also records kept ids in
-/// `m_usedRefloot`; no used-set exists on this path, so
-/// that insert has no equivalent).
+/// Zeroes `player_loot_id` values with no `reference_loot_template` row,
+/// with a report line. Kept ids are not recorded anywhere on this path
+/// (no used-set exists here).
 pub fn zero_missing_player_skin_ref_loot(
     templates: &mut BattlegroundTemplates,
     reference: &crate::loot::LootStore,
@@ -193,14 +182,11 @@ pub fn zero_missing_player_skin_ref_loot(
     }
 }
 
-/// Loads the progression-selected `battleground_template`
-/// rows (`CreateInitialBattleGrounds` query), resolving
-/// start locations through `safe_locs` and map names
-/// through `map_name` (fork `sMapStorage`), then zeroing
-/// dangling `player_loot_id` values against `reference`
-/// (fork `ExistsRefLootTemplate`). Rows with an
-/// unresolvable start location or map are skipped with a
-/// report line, exactly as the fork skips them.
+/// Loads the progression-selected `battleground_template` rows, resolving
+/// start locations through `safe_locs` and map names through `map_name`,
+/// then zeroing dangling `player_loot_id` values against `reference`.
+/// Rows with an unresolvable start location or map are skipped with a
+/// report line.
 ///
 /// # Errors
 ///
@@ -273,9 +259,7 @@ pub fn load_battleground_templates(
     Ok(templates)
 }
 
-/// `battlemaster_entry` creature entry -> battleground
-/// type id (`BattleGroundMgr::LoadBattleMastersEntry` /
-/// `GetBattleMasterBG`).
+/// `battlemaster_entry` creature entry -> battleground type id.
 #[derive(Clone, Debug, Default)]
 pub struct BattleMasters {
     by_entry: HashMap<u32, u32>,
@@ -292,8 +276,7 @@ impl BattleMasters {
         self.by_entry.is_empty()
     }
 
-    /// `GetBattleMasterBG` (missing entry reads
-    /// `BATTLEGROUND_TYPE_NONE`).
+    /// Battleground type for a battlemaster entry (missing entry reads NONE).
     #[must_use]
     pub fn bg_type(&self, creature_entry: u32) -> u32 {
         self.by_entry
@@ -323,16 +306,12 @@ pub fn load_battlemasters(conn: &mut mysql::Conn) -> Result<BattleMasters, DbErr
     Ok(BattleMasters { by_entry })
 }
 
-/// `BG_EVENT_NONE` sentinel (`BattleGroundDefines.h`).
+/// No-event sentinel for battleground event indexes.
 pub const BG_EVENT_NONE: u8 = 255;
 
-/// DB spawn -> battleground event indexes
-/// (`BattleGroundMgr::LoadBattleEventIndexes`). The fork
-/// query full-outer-joins `battleground_events` only to
-/// log mismatches; map content comes from the two
-/// `*_battleground` tables with `BG_EVENT_NONE` rows
-/// skipped, and lookups of unknown guids read the
-/// `(255, 255)` sentinel.
+/// DB spawn -> battleground event indexes from the two `*_battleground`
+/// tables (no cross-check against `battleground_events`); NONE rows are
+/// skipped, and lookups of unknown guids read the `(255, 255)` sentinel.
 #[derive(Clone, Debug, Default)]
 pub struct BattleEventIndexes {
     creature: HashMap<u32, Vec<(u8, u8)>>,
@@ -395,17 +374,16 @@ fn collect_event_indexes(rows: Vec<mysql::Row>) -> HashMap<u32, Vec<(u8, u8)>> {
     by_guid
 }
 
-/// One `game_graveyard_zone` link (`GraveYardData`).
+/// One `game_graveyard_zone` link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GraveyardLink {
     pub safe_loc_id: u32,
-    /// Fork `Team` DB value (0 none, 67 horde, 469 alliance).
+    /// `Team` DB value (0 none, 67 horde, 469 alliance).
     pub team: u32,
 }
 
-/// `game_graveyard_zone` links by ghost zone
-/// (`ObjectMgr::LoadGraveyardZones` / `m_GraveYardMap`),
-/// insertion order preserved per zone (fork multimap).
+/// `game_graveyard_zone` links by ghost zone; insertion order preserved
+/// per zone.
 #[derive(Clone, Debug, Default)]
 pub struct GraveyardLinks {
     by_zone: HashMap<u32, Vec<GraveyardLink>>,
@@ -429,11 +407,9 @@ impl GraveyardLinks {
     }
 }
 
-/// Loads `game_graveyard_zone` at the server patch,
-/// skipping rows with an unknown safe loc, unknown
-/// zone, or non-player team (fork validations), and
-/// deduping identical (loc, zone, team) links
-/// (`AddGraveYardLink`).
+/// Loads `game_graveyard_zone` at the server patch, skipping rows with an
+/// unknown safe loc, unknown zone, or non-player team, and deduping
+/// identical (loc, zone, team) links.
 ///
 /// # Errors
 ///
@@ -472,8 +448,7 @@ pub fn load_graveyard_links(
         }
         let links = by_zone.entry(zone_id).or_default();
         let link = GraveyardLink { safe_loc_id, team };
-        // `FindGraveYardData(id, zoneId)`: dup key is
-        // (safe loc, zone), team ignored.
+        // Dup key is (safe loc, zone), team ignored.
         if links.iter().any(|l| l.safe_loc_id == safe_loc_id) {
             report.error(format!(
                 "game_graveyard_zone: duplicate link loc {safe_loc_id} zone {zone_id}"
@@ -485,11 +460,10 @@ pub fn load_graveyard_links(
     Ok(GraveyardLinks { by_zone })
 }
 
-/// One `areatrigger_bg_entrance` row
-/// (`BattlegroundEntranceTrigger`).
+/// One `areatrigger_bg_entrance` row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BattlegroundEntrance {
-    /// Fork `Team` DB value (67 horde, 469 alliance).
+    /// `Team` DB value (67 horde, 469 alliance).
     pub team: u32,
     pub bg_type_id: u32,
     pub exit_map_id: u32,
@@ -499,8 +473,7 @@ pub struct BattlegroundEntrance {
     pub exit_o: f32,
 }
 
-/// `areatrigger_bg_entrance` by trigger id
-/// (`ObjectMgr::LoadBattlegroundEntranceTriggers`).
+/// `areatrigger_bg_entrance` by trigger id.
 #[derive(Clone, Debug, Default)]
 pub struct BattlegroundEntrances {
     by_trigger: HashMap<u32, BattlegroundEntrance>,
@@ -517,16 +490,15 @@ impl BattlegroundEntrances {
         self.by_trigger.is_empty()
     }
 
-    /// `GetBattlegroundEntranceTrigger`.
+    /// Looks up an entrance by trigger id.
     #[must_use]
     pub fn get(&self, trigger_id: u32) -> Option<BattlegroundEntrance> {
         self.by_trigger.get(&trigger_id).copied()
     }
 }
 
-/// Loads `areatrigger_bg_entrance`, skipping rows with
-/// an unknown trigger, non-Alliance/Horde team, or
-/// out-of-range battleground type (fork validations).
+/// Loads `areatrigger_bg_entrance`, skipping rows with an unknown
+/// trigger, non-Alliance/Horde team, or out-of-range battleground type.
 ///
 /// # Errors
 ///
@@ -664,9 +636,8 @@ mod tests {
         }
     }
 
-    /// Fork `BattleGroundMgr.cpp:1367-1375`: a kept id
-    /// survives, a dangling id zeroes with a report
-    /// line, and zero stays zero without a report line.
+    /// A kept id survives, a dangling id zeroes with a report line,
+    /// and zero stays zero without a report line.
     #[test]
     fn ref_loot_zeroing_keeps_valid_zeroes_dangling() {
         use crate::loot::{LootStore, LootStoreItem};

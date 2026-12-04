@@ -1,22 +1,16 @@
-//! Dynamic (non-DB) gameobject runtime (Tier 4
-//! B0-5): `WorldObject::SummonGameObject`
-//! (`Object.cpp:2423`), `Unit::AddGameObject` /
-//! `RemoveGameObject` / `RemoveAllGameObjects`
-//! (`Unit.cpp:4270-4356`), the dynamic subset of
-//! `GameObject::Update` (`GameObject.cpp:298`:
-//! `GO_NOT_READY` arming, `GO_READY` timer expiry,
-//! charges exhaustion, `GO_JUST_DEACTIVATED` deletion)
-//! and the trap trigger arm.
+//! Dynamic (non-DB) gameobject runtime: summoning, ownership,
+//! removal, the dynamic update subset (not-ready arming, ready timer
+//! expiry, charges exhaustion, just-deactivated deletion), and the
+//! trap trigger arm.
 //!
-//! Scope: the fork's full GO loot-state machine for
-//! *static* DB objects remains approximated by the
-//! existing use/despawn helpers (recorded at those
-//! sites); this module ticks dynamic objects fully
-//! and static traps for their trigger arm only.
-//! UNMODELED: GOOBER just-deactivated unique-user
-//! cast, pool/linked-trap respawn on static expiry,
-//! `JustSummoned` GO-AI notification (creature-AI
-//! arm wired, GO-AI arm has no ported consumer).
+//! Scope: the full GO loot-state machine for *static* DB objects remains
+//! approximated by the existing use/despawn helpers (recorded at those
+//! sites); this module ticks dynamic objects fully and static traps for
+//! their trigger arm only.
+//! UNMODELED: goober just-deactivated unique-user cast (no consumer seam);
+//! pool/linked-trap respawn on static expiry (no pool seam);
+//! just-summoned GO-AI notification (creature-AI arm wired, GO-AI arm has
+//! no implemented consumer).
 
 use mangos_entities::gameobject::{
     GO_ANIMPROGRESS_DEFAULT, GO_STATE_ACTIVE, GO_STATE_READY, GameObject,
@@ -31,26 +25,26 @@ use mangos_world_data::gameobject_template::GameObjectInfo;
 
 use crate::map::Map;
 
-/// `GAMEOBJECT_TYPE_TRAP` (`GameObjectDefines.h:33`).
+/// `GAMEOBJECT_TYPE_TRAP`.
 pub const GO_TYPE_TRAP: u32 = 6;
 /// `GAMEOBJECT_TYPE_FLAGDROP`.
 const GO_TYPE_FLAGDROP: u32 = 26;
 /// `GAMEOBJECT_TYPE_FISHINGNODE`.
 const GO_TYPE_FISHINGNODE: u32 = 17;
-/// `GAMEOBJECT_TYPE_CHEST` (`GameObjectDefines.h:29`).
+/// `GAMEOBJECT_TYPE_CHEST`.
 const GO_TYPE_CHEST: u32 = 3;
 /// `GAMEOBJECT_TYPE_SUMMONING_RITUAL`.
 const GO_TYPE_SUMMONING_RITUAL: u32 = 18;
 /// `GAMEOBJECT_TYPE_DOOR` / `GAMEOBJECT_TYPE_BUTTON`
-/// (`GameObjectDefines.h:29`): excluded from the
-/// `ScriptedInstance::DoRespawnGameObject` arm.
+/// excluded from the
+/// `DoRespawnGameObject` arm.
 const GO_TYPE_DOOR: u32 = 1;
 const GO_TYPE_BUTTON: u32 = 2;
 /// `SPELL_ATTR_COOLDOWN_ON_EVENT`
-/// (`SpellDefines.h:802`).
+///.
 const ATTR_COOLDOWN_ON_EVENT: u32 = 0x0200_0000;
 
-/// `LootState` (`GameObjectDefines.h:109-115`),
+/// `LootState`,
 /// server-side only (never a client field at
 /// 1.12.1); only its wire effects (`GO_STATE`
 /// anims, despawn/spawn anims, loot packets)
@@ -60,7 +54,7 @@ pub const GO_LOOT_READY: u8 = 1;
 pub const GO_LOOT_ACTIVATED: u8 = 2;
 pub const GO_LOOT_JUST_DEACTIVATED: u8 = 3;
 
-/// Per-GO runtime state mirroring the fork members
+/// Per-GO runtime state match the members
 /// the entity aggregate does not carry: `m_spellId`,
 /// `m_cooldownTime` (unix seconds), `m_useTimes`,
 /// `m_lootState`, and the `GO_NOT_READY` ->
@@ -74,14 +68,14 @@ pub struct GoRuntime {
     /// `GO_JUST_DEACTIVATED` pending (slotted
     /// replacement; deleted on the next tick).
     pub just_deactivated: bool,
-    /// `m_lootState` (`GameObject.h:280`): chest
+    /// `m_lootState`: chest
     /// loot windows fill only at `GO_LOOT_READY` on
     /// a spawned GO; releases move to `ACTIVATED`
     /// (partial) or `JUST_DEACTIVATED` (full).
     pub loot_state: u8,
 }
 
-/// `trap` union words (`GameObjectDefines.h:292`).
+/// `trap` union words.
 pub struct TrapData {
     pub level: u32,
     pub radius: u32,
@@ -104,8 +98,8 @@ pub fn trap_data(info: &GameObjectInfo) -> TrapData {
 }
 
 impl Map {
-    /// `Map::GenerateLocalLowGuid(HIGHGUID_GAMEOBJECT)`
-    /// (`Map.cpp:2968`).
+    /// `GenerateLocalLowGuid`(HIGHGUID_GAMEOBJECT)`
+    ///.
     fn next_go_low(&mut self) -> u32 {
         loop {
             self.go_low_counter += 1;
@@ -133,7 +127,7 @@ impl Map {
     }
 
     /// `GetOwnerGuid` at 5875 reads
-    /// `OBJECT_FIELD_CREATED_BY` (`GameObject.h:72`).
+    /// `OBJECT_FIELD_CREATED_BY`.
     #[must_use]
     pub(crate) fn go_owner_guid(&self, guid: ObjectGuid) -> ObjectGuid {
         self.gameobjects.get(&guid).map_or(ObjectGuid::EMPTY, |go| {
@@ -144,7 +138,7 @@ impl Map {
         })
     }
 
-    /// `SetOwnerGuid` at 5875 (`GameObject.h:72`):
+    /// `SetOwnerGuid` at 5875:
     /// all objects with an owner despawn after delay.
     pub(crate) fn go_set_owner_guid(&mut self, guid: ObjectGuid, owner: ObjectGuid) {
         if let Some(go) = self.gameobjects.get_mut(&guid) {
@@ -156,7 +150,7 @@ impl Map {
         }
     }
 
-    /// `SetSpellId` (`GameObject.h:93`): all summoned
+    /// `SetSpellId`: all summoned
     /// objects despawn after delay.
     pub(crate) fn go_set_spell_id(&mut self, guid: ObjectGuid, spell_id: u32) {
         if let Some(go) = self.gameobjects.get_mut(&guid) {
@@ -170,9 +164,9 @@ impl Map {
         self.go_runtime.get(&guid).map_or(0, |r| r.spell_id)
     }
 
-    /// `CreateGameObject` + `Create` + `Map::Add`:
+    /// `CreateGameObject` + `Create` + `Add`:
     /// insert a fresh dynamic GO. Field-setting order
-    /// vs the fork is tick-internal (updates flush at
+    /// vs the is tick-internal (updates flush at
     /// tick end).
     pub(crate) fn create_dynamic_gameobject(
         &mut self,
@@ -186,7 +180,7 @@ impl Map {
 
     /// As above with a caller-fixed low guid (BG
     /// blueprint re-materialization keeps the slot
-    /// guid stable, fork `LoadFromDB` parity).
+    /// guid stable, `LoadFromDB` parity).
     pub(crate) fn create_dynamic_gameobject_with_low(
         &mut self,
         entry: u32,
@@ -215,7 +209,7 @@ impl Map {
         self.cells.entry(cell).or_default().gameobjects.insert(guid);
         self.gameobjects.insert(guid, go);
         self.go_runtime.insert(guid, GoRuntime::default());
-        // `Map::Add` grid notification: nearby players
+        // `Add` grid notification: nearby players
         // re-scan so the create reaches stationary
         // viewers (dynobject precedent).
         for entry in self.players.values_mut() {
@@ -226,7 +220,7 @@ impl Map {
         Some(guid)
     }
 
-    /// `Unit::AddGameObject` (`Unit.cpp:4270`):
+    /// `AddGameObject`:
     /// ownership, world mask, and the
     /// cooldown-on-event hold.
     pub(crate) fn unit_add_gameobject(&mut self, owner: ObjectGuid, guid: ObjectGuid) {
@@ -247,9 +241,9 @@ impl Map {
         }
     }
 
-    /// `Unit::RemoveGameObject(GameObject*, bool)`
-    /// (`Unit.cpp:4289`) without the object deletion
-    /// itself (callers delete when the fork's `del`
+    /// `RemoveGameObject`(GameObject*, bool)`
+    /// without the object deletion
+    /// itself (callers delete when the 's `del`
     /// or `JUST_DEACTIVATED` arm applies).
     pub(crate) fn unit_remove_gameobject_ref(&mut self, owner: ObjectGuid, guid: ObjectGuid) {
         self.go_set_owner_guid(guid, ObjectGuid::EMPTY);
@@ -274,8 +268,8 @@ impl Map {
         }
     }
 
-    /// `Unit::RemoveAllGameObjects` (`Unit.cpp:4347`,
-    /// from `Unit::RemoveFromWorld`): owned GOs are
+    /// `RemoveAllGameObjects` (,
+    /// from `RemoveFromWorld`): owned GOs are
     /// deleted with their owner reference.
     pub(crate) fn unit_remove_all_gameobjects(&mut self, owner: ObjectGuid) {
         let owned_gos: Vec<ObjectGuid> = self
@@ -295,9 +289,9 @@ impl Map {
         self.unit_object_slots.remove(&owner);
     }
 
-    /// `WorldObject::SummonGameObject`
-    /// (`Object.cpp:2423`) for unit/GO summoners on
-    /// this map. `respawn_secs` is the fork
+    /// `summon_gameobject`
+    /// for unit/GO summoners on
+    /// this map. `respawn_secs` is the 
     /// `respawnTime` (despawn delay for dynamic GOs).
     pub(crate) fn summon_gameobject(
         &mut self,
@@ -335,12 +329,12 @@ impl Map {
         Some(guid)
     }
 
-    /// `ScriptedInstance::DoRespawnGameObject`
-    /// (`ScriptedInstance.cpp:31`): fishing nodes, doors,
+    /// `DoRespawnGameObject`
+    /// fishing nodes, doors,
     /// buttons and traps are never handled; a GO that is
     /// not spawned gets the timer (the map `Refresh` re-add
     /// is implicit — listed GOs stay listed, timers gate
-    /// `is_spawned`). Absent GOs stay absent (fork
+    /// `is_spawned`). Absent GOs stay absent (
     /// `GetGameObject` miss).
     pub(crate) fn do_respawn_gameobject(&mut self, guid: ObjectGuid, secs: u32) {
         let Some(go) = self.gameobjects.get(&guid) else {
@@ -361,10 +355,10 @@ impl Map {
         }
     }
 
-    /// `GameObject::SetRespawnTime` + `Refresh` pair (e.g.
-    /// dusty-rug keg, `hillsbrad_foothills.cpp:137-138`):
+    /// `SetRespawnTime` + `Refresh` pair (e.g.
+    /// dusty-rug keg, ):
     /// arms the timer; present GOs need no re-add (the
-    /// fork `Refresh` early-returns once armed).
+    /// `Refresh` early-returns once armed).
     pub(crate) fn set_gameobject_respawn_time(&mut self, guid: ObjectGuid, secs: u32) {
         let now = self.now_unix;
         if let Some(go) = self.gameobjects.get_mut(&guid) {
@@ -372,8 +366,8 @@ impl Map {
         }
     }
 
-    /// `GameObject::SummonLinkedTrapIfAny`
-    /// (`GameObject.cpp:1213`).
+    /// `SummonLinkedTrapIfAny`
+    ///.
     pub(crate) fn go_summon_linked_trap(&mut self, guid: ObjectGuid) {
         let Some((linked, pos, delay, spell_id, owner, level)) =
             self.gameobjects.get(&guid).map(|go| {
@@ -415,7 +409,7 @@ impl Map {
     /// `SetLootState(GO_JUST_DEACTIVATED)` effects:
     /// dynamic objects delete on the next tick;
     /// static objects hide until their respawn delay
-    /// (`GameObject.cpp:589-671`; despawn-anim and
+    /// (; despawn-anim and
     /// flag-reset visual arms unmodeled).
     pub(crate) fn go_set_just_deactivated(&mut self, guid: ObjectGuid) {
         let Some(go) = self.gameobjects.get(&guid) else {
@@ -434,7 +428,7 @@ impl Map {
     }
 
     /// The `GO_JUST_DEACTIVATED` deletion arm for
-    /// dynamic objects (`GameObject.cpp:628`): owner
+    /// dynamic objects: owner
     /// cleanup then `Delete()`.
     fn go_delete_dynamic(&mut self, guid: ObjectGuid) {
         let owner = self.go_owner_guid(guid);
@@ -450,10 +444,10 @@ impl Map {
         self.despawn_gameobject_now(guid);
     }
 
-    /// Dynamic subset of `GameObject::Update` plus
+    /// Dynamic subset of `Update` plus
     /// the trap trigger arm for all trap GOs. Runs
     /// once per map tick beside `update_respawns`.
-    #[allow(clippy::too_many_lines)] // one fork Update pass incl. chest loot arms
+    #[allow(clippy::too_many_lines)] // one Update pass incl. chest loot arms
     pub(crate) fn update_gameobjects(&mut self) {
         let now = self.now_unix;
         let guids: Vec<ObjectGuid> = self.gameobjects.keys().copied().collect();
@@ -488,9 +482,9 @@ impl Map {
                 self.go_delete_dynamic(guid);
                 continue;
             }
-            // `FISHINGNODE` bobber-ready splash (fork
-            // `GameObject::Update` `GO_NOT_READY` arm,
-            // `GameObject.cpp:344-365`): once past
+            // `FISHINGNODE` bobber-ready splash (
+            // `Update` `GO_NOT_READY` arm,
+            // ): once past
             // `respawn - FISHING_BOBBER_READY_TIME` the
             // owner sees `GO_STATE_ACTIVE` + splash
             // sound + custom anim, and the node turns
@@ -536,9 +530,9 @@ impl Map {
                     }
                     match go_type {
                         GO_TYPE_FISHINGNODE => {
-                            // Fork `GameObject::Update`
+                            // `Update`
                             // `GO_READY` expiry
-                            // (`GameObject.cpp:399-411`):
+                            // 
                             // the owner hooks its
                             // channel and sees
                             // `SMSG_FISH_NOT_HOOKED`,
@@ -569,8 +563,8 @@ impl Map {
                 }
             }
             if !dynamic {
-                // Static GO_READY timer expiry (fork
-                // `Map::Add` show arm): clear the
+                // Static GO_READY timer expiry (
+                // `Add` show arm): clear the
                 // timer so `is_spawned` flips back.
                 // Door/button/spell-focus/goober
                 // extra arms (reset/linked trap) ride
@@ -590,8 +584,8 @@ impl Map {
                 }
             }
             if !dynamic && go_type == GO_TYPE_CHEST {
-                // Static chest loot-state pass (fork
-                // `GameObject::Update` `GO_NOT_READY`
+                // Static chest loot-state pass (
+                // `Update` `GO_NOT_READY`
                 // and `GO_JUST_DEACTIVATED` chest arms,
                 // map-local: no persist write, no
                 // despawn-anim/flag-reset packets).
@@ -604,7 +598,7 @@ impl Map {
                 if loot_state == GO_LOOT_NOT_READY {
                     if restock != 0 && !consumable {
                         // Restock chest: `READY` when the
-                        // restock cooldown lapses (fork
+                        // restock cooldown lapses (
                         // also forces a dynflags update).
                         if cooldown_until <= now {
                             if let Some(r) = self.go_runtime.get_mut(&guid) {
@@ -634,7 +628,7 @@ impl Map {
                     .get(&guid)
                     .map_or(GO_LOOT_NOT_READY, |r| r.loot_state);
                 if loot_state == GO_LOOT_JUST_DEACTIVATED {
-                    // Fork clears the loot, re-arms
+                    // clears the loot, re-arms
                     // `READY`, and (re)starts the
                     // respawn delay at deactivation; the
                     // delay was armed by the release arm,
@@ -653,11 +647,11 @@ impl Map {
                     }
                 }
             }
-            // Static + dynamic pool arming (fork
-            // `GameObject::Update` `GO_NOT_READY` default
-            // arm, `GameObject.cpp:382-383`, and the
+            // Static + dynamic pool arming (
+            // `Update` `GO_NOT_READY` default
+            // arm,, and the
             // `GO_JUST_DEACTIVATED` re-show,
-            // `GameObject.cpp:655-671`): first sight
+            // ): first sight
             // flips `READY`; depleted delay-lapped
             // statics clear and re-show (map-local, no
             // persist write).
@@ -689,7 +683,7 @@ impl Map {
                 self.go_trap_tick(guid);
             }
             // Charges exhaustion (`GetCharges`,
-            // `GameObject.cpp:550`): JUST_DEACTIVATED.
+            // ): JUST_DEACTIVATED.
             let max_charges = go_max_charges(&info);
             if max_charges > 0
                 && self
@@ -707,17 +701,16 @@ impl Map {
 }
 
 impl Map {
-    /// Position of any world object kind (fork
-    /// `WorldObject::GetPosition`).
+    /// Position of any world object kind (
+    /// `GetPosition`).
     pub(crate) fn world_object_position(&self, guid: ObjectGuid) -> Option<Position> {
         self.unit_position(guid)
             .or_else(|| self.gameobjects.get(&guid).map(|g| g.world.position()))
     }
 
-    /// `Spell::EffectSummonObjectWild`
-    /// (`SpellEffects.cpp:3490`). UNMODELED:
-    /// `focusObject` (spell-focus GO) map/orientation
-    /// source and the GO-AI `JustSummoned` arm.
+    /// Wild object summon for the summon-object effect.
+    /// UNMODELED: the spell-focus gameobject map/orientation source and
+    /// the GO-AI just-summoned notification (no consumer seam).
     pub(crate) fn summon_object_wild_effect(
         &mut self,
         caster: ObjectGuid,
@@ -777,8 +770,8 @@ impl Map {
         self.spell_script_on_summon(caster, guid, spell);
     }
 
-    /// `Spell::EffectSummonObject`
-    /// (`SpellEffects.cpp:5045`, slots 1-4). The
+    /// `EffectSummonObject`
+    ///. The
     /// near-point collision selector is unmodeled:
     /// the front point at `bounding + DEFAULT_SIZE`
     /// rides, as in the pet materialize path.
@@ -878,16 +871,16 @@ impl Map {
         self.spell_script_on_summon(caster, guid, spell);
     }
 
-    /// GO-originated cast (`SpellCaster::CastSpell`
+    /// GO-originated cast (`CastSpell`
     /// with a gameobject `this`): a triggered cast
     /// over the normal effect engine with the GO as
     /// caster; cast times tick slot-less like other
-    /// triggered casts. Fork `prepare` gates
+    /// triggered casts. `prepare` gates
     /// (range/LOS) are unmodeled for GO casters, as
     /// are channeled and missile-delay GO casts
     /// (land instantly here or not at all); aura
     /// holders record the GO as caster, matching
-    /// fork `m_originalCaster` for these calls.
+    /// `m_originalCaster` for these calls.
     pub(crate) fn go_cast_spell(&mut self, go: ObjectGuid, spell_id: u32, victim: ObjectGuid) {
         let Some(spell) = self.stores.spells.get(spell_id).cloned() else {
             return;
@@ -934,7 +927,7 @@ impl Map {
     }
 
     /// 3D distance from a unit to this GO minus both
-    /// bounding radii (fork `GetDistance`).
+    /// bounding radii ( `GetDistance`).
     fn go_distance_to_unit(&self, go_pos: Position, go_radius: f32, unit: ObjectGuid) -> f32 {
         let Some(upos) = self.unit_position(unit) else {
             return f32::MAX;
@@ -946,16 +939,16 @@ impl Map {
         (d - go_radius - self.bounding_radius_of(unit)).max(0.0)
     }
 
-    /// Trap trigger arm of `GameObject::Update`
-    /// `GO_READY` (`GameObject.cpp:462-547`).
+    /// Trap trigger arm of `Update`
+    /// `GO_READY`.
     /// Deviations ride the engine-wide hostility
-    /// approximation (`is_hostile_pair`): the fork's
+    /// approximation (`is_hostile_pair`): the 's
     /// reaction matrix, PvP-flag and duel gates of
     /// `HunterTrapTargetSelectorCheck`, and
-    /// `GameObjectAI::OnUse` interception are
+    /// `OnUse` interception are
     /// unmodeled; the owner cast records the owner
     /// (not the trap GO) as aura caster.
-    #[allow(clippy::too_many_lines)] // one fork Update trap arm
+    #[allow(clippy::too_many_lines)] // one Update trap arm
     pub(crate) fn go_trap_tick(&mut self, guid: ObjectGuid) {
         let now = self.now_unix;
         let Some(go) = self.gameobjects.get(&guid) else {
@@ -979,9 +972,9 @@ impl Map {
             .object
             .values()
             .get_u32(offsets::GAMEOBJECT_DISPLAYID);
-        // `GameObject::GetObjectBoundingRadius` is
+        // `GetObjectBoundingRadius` is
         // the constant default at 1.12.1
-        // (`GameObject.cpp:2198`).
+        //.
         let go_radius = mangos_entities::unit::DEFAULT_WORLD_OBJECT_SIZE;
         let world_mask = go.world.world_mask;
         let respawn_time = go.respawn_time;
@@ -1007,7 +1000,7 @@ impl Map {
             is_bg_trap = true;
         }
         // Hunter-trap float radius table
-        // (`GameObject.cpp:484`).
+        //.
         if matches!(
             info.id,
             2561 | 164_638
@@ -1044,7 +1037,7 @@ impl Map {
                 if !self.unit_is_alive(cand) {
                     continue;
                 }
-                // Fork masks are never 0 in-world
+                // masks are never 0 in-world
                 // (`WORLD_DEFAULT_OBJECT` = 1); Rust
                 // players may still carry the unset 0,
                 // treated as the default world here.
@@ -1128,8 +1121,8 @@ impl Map {
 }
 
 impl Map {
-    /// `GameObject::TriggerLinkedGameObject`
-    /// (`GameObject.cpp:1238`): use the nearest
+    /// `TriggerLinkedGameObject`
+    /// use the nearest
     /// spawned linked trap on `target`.
     pub(crate) fn go_trigger_linked(&mut self, user: ObjectGuid, go_guid: ObjectGuid) {
         let Some((trap_entry, go_pos)) = self.gameobjects.get(&go_guid).map(|g| {
@@ -1177,8 +1170,8 @@ impl Map {
         }
     }
 
-    /// Script-side `GameObject::Use(Unit*)` subset
-    /// (`GameObject.cpp:1352`) for direct calls
+    /// Script-side `Use`(Unit*)` subset
+    /// for direct calls
     /// (summoned-object uses, linked traps): AI
     /// intercept, the `GetCooldown` gate, and the
     /// trap/generic/door/button/chest/spell-focus/
@@ -1187,7 +1180,7 @@ impl Map {
     /// keeps its own gates in `gameobject_use`;
     /// summoning-ritual and remaining type arms are
     /// unmodeled here.
-    #[allow(clippy::too_many_lines)] // one fork Use() subset
+    #[allow(clippy::too_many_lines)] // one Use subset
     pub(crate) fn go_use_direct(&mut self, user: ObjectGuid, go_guid: ObjectGuid) {
         let Some(info) = self.gameobjects.get(&go_guid).map(|g| g.info.clone()) else {
             return;
@@ -1302,11 +1295,11 @@ impl Map {
     }
 }
 
-/// `GO_FLAG_LOCKED` (`GameObjectDefines.h:76`).
+/// `GO_FLAG_LOCKED`.
 const GO_FLAG_LOCKED: u32 = 0x0000_0002;
 
 /// `HasCustomAnim` display whitelist
-/// (`GameObject.cpp:2347`).
+///.
 fn go_has_custom_anim(display_id: u32) -> bool {
     matches!(
         display_id,
@@ -1314,8 +1307,8 @@ fn go_has_custom_anim(display_id: u32) -> bool {
     )
 }
 
-/// `GameObjectInfo::GetCharges`
-/// (`GameObjectDefines.h:665`): trap charges ride
+/// `GetCharges`
+/// trap charges ride
 /// data4; other charged types read their own words.
 #[must_use]
 pub fn go_max_charges(info: &GameObjectInfo) -> u32 {
@@ -1327,28 +1320,28 @@ pub fn go_max_charges(info: &GameObjectInfo) -> u32 {
 }
 
 /// `FISHING_BOBBER_READY_TIME`
-/// (`GameObjectDefines.h:199`): splash 5 s before
+/// splash 5 s before
 /// the bobber timer lapses.
 const FISHING_BOBBER_READY_TIME: u64 = 5;
-/// Splash sound (`GameObject.cpp:354`).
+/// Splash sound.
 const FISHING_SPLASH_SOUND: u32 = 3355;
-/// Hole search range (fork `GameObject.cpp:1629` +
+/// Hole search range ( +
 /// `:1673`: `20.0f + CONTACT_DISTANCE`, with
-/// `CONTACT_DISTANCE` = 0.5 from `ObjectDefines.h:23`).
+/// `CONTACT_DISTANCE` = 0.5 from ).
 pub(crate) const FISHING_HOLE_SEARCH_RANGE: f32 = 20.5;
 
 impl Map {
-    /// Fishable water at a bobber point (fork
+    /// Fishable water at a bobber point (
     /// `EffectTransmitted` swimmable gate,
-    /// `SpellEffects.cpp:5601-5612`, over
-    /// `TerrainInfo::IsSwimmable` /
-    /// `GridMap::getLiquidStatus`): the grid liquid
+    ///, over
+    /// `IsSwimmable` /
+    /// `getLiquidStatus`): the grid liquid
     /// surface, or `None` when the tile has no
     /// liquid, the surface sits below the ground, or
-    /// the fork's `abs(depth_level) < 1` ground gate
+    /// the 's `abs(depth_level) < 1` ground gate
     /// trips (`depth_level` is the ground level there,
-    /// `GridMap.cpp:603-613`). No liquid-type
-    /// discrimination: the fork accepts every
+    /// ). No liquid-type
+    /// discrimination: the accepts every
     /// `MAP_ALL_LIQUIDS` type, and so does this.
     /// LOS against the surface runs at the call site
     /// (it needs the caster height too).
@@ -1365,15 +1358,15 @@ impl Map {
         Some(level)
     }
 
-    /// `Spell::EffectTransmitted`
-    /// (`SpellEffects.cpp:5538-5678`): the
+    /// `EffectTransmitted`
+    /// the
     /// `FISHINGNODE` bobber summon plus the generic
     /// transmitted-object summon (Lightwell). Returns
-    /// false exactly when the fork calls `finish()`
+    /// false exactly when the calls `finish`
     /// after `SendCastResult(NOT_FISHABLE)` (dry land
     /// or no surface LOS, fishing only). Ritual extras
     /// stay unmodeled with the ritual use path.
-    #[allow(clippy::too_many_lines)] // one fork EffectTransmitted port
+    #[allow(clippy::too_many_lines)] // one EffectTransmitted port
     pub(crate) fn effect_transmitted(
         &mut self,
         caster: ObjectGuid,
@@ -1395,7 +1388,7 @@ impl Map {
         let Some(info) = self.stores.gameobject_templates.get(entry).cloned() else {
             return true;
         };
-        // Placement (fork `:5555-5580`): client dest,
+        // Placement: client dest,
         // else the radius point, else the random
         // range/angle point; both computed points are
         // LOS-clamped (`GetLosHitPosition`).
@@ -1485,10 +1478,10 @@ impl Map {
             }
             return true;
         }
-        // Swimmable gate (fork `:5601-5612`): fail when
+        // Swimmable gate: fail when
         // dry or when the caster has no surface LOS.
         // `fz` rides the water surface on success
-        // (fork `:5611-5613`).
+        //.
         let Some(level) = self.fishing_water_level(fx, fy) else {
             self.send_cast_result(caster, spell.id, cast_result::FAILED_NOT_FISHABLE);
             return false;
@@ -1508,13 +1501,13 @@ impl Map {
         // The pre-surface height only feeds the LOS
         // clamps above; the node rides the surface.
         let fz = level;
-        // Summon (fork `:5615-5663`): dynamic GO at
+        // Summon: dynamic GO at
         // `GO_STATE_READY`, channel object on the
         // caster, owner registration, `respawn =
         // duration - lastSec + 5s`, owner/level/spell
         // stamps, then map add. The owner-group stamp
         // has no Rust surface; the summon sound has no
-        // fork packet here (the splash sound lands on
+        // packet here (the splash sound lands on
         // the ready tick).
         let pos = Position::new(fx, fy, fz, caster_pos.o);
         let Some(bobber) = self.create_dynamic_gameobject(entry, pos, [0.0; 4]) else {
@@ -1549,10 +1542,10 @@ impl Map {
         true
     }
 
-    /// `GameObject::LookupFishingHoleAround` (fork
-    /// `GameObject.cpp:1303-1312` over
+    /// `LookupFishingHoleAround` (
+    /// over
     /// `NearestGameObjectFishingHoleCheck`,
-    /// `GridNotifiers.h:702-727`): nearest spawned
+    /// ): nearest spawned
     /// `FISHINGHOLE` within range of the bobber and
     /// within its own radius (3D, like
     /// `IsWithinDistInMap`).
@@ -1582,7 +1575,7 @@ impl Map {
         best.map(|(guid, _)| guid)
     }
 
-    /// The `FISHINGNODE` splash broadcast (fork
+    /// The `FISHINGNODE` splash broadcast (
     /// `PlayDistanceSound` + `SendGameObjectCustomAnim`
     /// to the set): packed-guid packets, matching the
     /// `SMSG_PLAY_OBJECT_SOUND` / custom-anim wire

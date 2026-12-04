@@ -1,10 +1,7 @@
-//! Quest template subset for character load/save parity
-//! (`ObjectMgr::LoadQuests` derivations): the required-item
-//! objectives and the time limit are all the Phase 6
-//! load/save path reads. `QUEST_SPECIAL_FLAG_DELIVER` is
-//! computed when any `ReqItemId` is set
-//! (`ObjectMgr.cpp:5602`), `QUEST_SPECIAL_FLAG_TIMED`
-//! when `LimitTime` is nonzero (`ObjectMgr.cpp:5953`).
+//! Quest template subset for character load/save parity: the required-item
+//! objectives and the time limit are all the load/save path reads.
+//! `QUEST_SPECIAL_FLAG_DELIVER` is computed when any `ReqItemId` is set,
+//! `QUEST_SPECIAL_FLAG_TIMED` when `LimitTime` is nonzero.
 
 use std::collections::HashMap;
 
@@ -102,11 +99,10 @@ pub const QUEST_FLAGS_HIDDEN_REWARDS: u32 = 0x0200;
 /// `QUEST_FLAGS_AUTO_REWARDED`.
 pub const QUEST_FLAGS_AUTO_REWARDED: u32 = 0x0400;
 
-/// One full `quest_template` row (Tier 1 Slice 1a):
-/// every field the questgiver accept/progress/
-/// turn-in flow and its packets read. Locale text
-/// joins (`locales_quest`) are not loaded; packets
-/// send the base-locale strings.
+/// One full `quest_template` row: every field the questgiver
+/// accept/progress/turn-in flow and its packets read. Locale text
+/// joins (`locales_quest`) are not loaded; packets send the
+/// base-locale strings.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QuestTemplate {
     pub entry: u32,
@@ -183,23 +179,20 @@ pub struct QuestTemplate {
 }
 
 impl QuestTemplate {
-    /// `Quest::IsAutoComplete` (`QuestMethod == 0`).
+    /// Whether the quest auto-completes (method 0).
     #[must_use]
     pub fn is_auto_complete(&self) -> bool {
         self.method == 0
     }
 
-    /// `Quest::IsActive` subset: the fork computes
-    /// patch activity at load; this store already
-    /// selects the max row at or below the world
-    /// patch, so only the disabled method (1) is
-    /// inactive here.
+    /// Activity check: this store already selects the max row at or below
+    /// the world patch, so only the disabled method (1) is inactive here.
     #[must_use]
     pub fn is_active(&self) -> bool {
         self.method != 1
     }
 
-    /// `Quest::IsRepeatable`.
+    /// Whether the quest is repeatable.
     #[must_use]
     pub fn is_repeatable(&self) -> bool {
         self.special_flags & QUEST_SPECIAL_FLAG_REPEATABLE != 0
@@ -211,8 +204,7 @@ impl QuestTemplate {
         self.req_item_ids.iter().any(|id| *id != 0)
     }
 
-    /// Nonzero choice-reward count (`GetRewChoiceItemsCount`,
-    /// computed at load in the fork).
+    /// Nonzero choice-reward count.
     #[must_use]
     pub fn rew_choice_items_count(&self) -> usize {
         self.rew_choice_item_ids
@@ -221,16 +213,15 @@ impl QuestTemplate {
             .count()
     }
 
-    /// Nonzero fixed-reward count (`GetRewItemsCount`).
+    /// Nonzero fixed-reward count.
     #[must_use]
     pub fn rew_items_count(&self) -> usize {
         self.rew_item_ids.iter().filter(|id| **id != 0).count()
     }
 
-    /// `Quest::XPValue` (`QuestDef.cpp:176`): full XP
-    /// within 5 levels, then 0.8/0.6/0.4/0.2/0.1 bands,
-    /// `ceilf` throughout. The `Rate.XP.Quest` config
-    /// multiplier applies at the reward site.
+    /// Quest XP: full XP within 5 levels, then 0.8/0.6/0.4/0.2/0.1 bands,
+    /// rounded up throughout. The `Rate.XP.Quest` config multiplier
+    /// applies at the reward site.
     #[must_use]
     #[allow(
         clippy::cast_precision_loss,
@@ -256,8 +247,8 @@ impl QuestTemplate {
         scaled.ceil() as u32
     }
 
-    /// `Quest::GetRewOrReqMoney`: positive values scale
-    /// by the drop-money rate, negative pass through.
+    /// Reward-or-required money: positive values scale by the drop-money
+    /// rate, negative pass through.
     #[must_use]
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
     pub fn rew_or_req_money(&self, rate_drop_money: f32) -> i32 {
@@ -539,10 +530,8 @@ impl QuestRelations {
     }
 }
 
-/// Loads the four quest-relation tables
-/// (`ObjectMgr::LoadQuestRelations` family; the
-/// patch column is not present on these tables in
-/// this schema, matching the Lite loader's note).
+/// Loads the four quest-relation tables (the patch column is not present
+/// on these tables in this schema, matching the Lite loader's note).
 ///
 /// # Errors
 ///
@@ -574,9 +563,8 @@ pub fn load_quest_relations(conn: &mut mysql::Conn) -> Result<QuestRelations, Db
     })
 }
 
-/// Loads `areatrigger_tavern` ids (`ObjectMgr::LoadTavernAreaTriggers`):
-/// client-reported trigger ids that put the player into
-/// `REST_TYPE_IN_TAVERN`.
+/// Loads `areatrigger_tavern` ids: client-reported trigger ids that put
+/// the player into `REST_TYPE_IN_TAVERN` rest state.
 ///
 /// # Errors
 ///

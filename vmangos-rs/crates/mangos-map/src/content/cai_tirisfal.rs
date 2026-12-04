@@ -10,22 +10,19 @@
 use super::*;
 
 // ===== lane cai_tirisfal (consts + state) =====
-// Scratch transcription: Scarlet Monastery (Tirisfal) CreatureAI scripts -> Rust (Tier 3).
-// Fork files: vmangos/src/scripts/eastern_kingdoms/tirisfal_glades/scarlet_monastery/
-//   {boss_arcanist_doan, boss_herod, boss_high_inquisitor_fairbanks,
-//   boss_houndmaster_loksey, boss_interrogator_vishas}.cpp (+ scarlet_monastery.h).
-// Mirror: content.rs CreatureScriptAi/for_script, HerodAi/ScarletTrainee
-//   patterns, script_combat_drive, do_cast_spell_if_can, instance_* accessors.
+// Scarlet Monastery (Tirisfal) creature AI: Arcanist Doan, Herod, High
+// Inquisitor Fairbanks, Houndmaster Loksey, Interrogator Vishas.
+// Shared conventions: content.rs CreatureScriptAi/for_script,
+// HerodAi/ScarletTrainee patterns, script_combat_drive,
+// do_cast_spell_if_can, instance_* accessors.
 //
 // Per-script census {script_name, suggested variant, state struct, hooks}
 // - boss_arcanist_doan -> ArcanistDoan -> ArcanistDoanAi,
 //   hooks: reset / aggro / update.
-// - boss_herod -> Herod -> HerodAi (in `cai_herod`, moved from content.rs,
-//   cpp 36-241; not retranscribed): hooks reset / aggro / killed_unit /
-//   just_summoned / enter_evade (pre-base) / just_died / update.
+// - boss_herod -> Herod -> HerodAi (in `cai_herod`): hooks reset / aggro /
+//   killed_unit / just_summoned / enter_evade (pre-base) / just_died / update.
 // - mob_scarlet_trainee -> ScarletTrainee -> ScarletTraineeAi (in
-//   `cai_herod`, moved from content.rs, cpp 245-351; not retranscribed):
-//   hooks reset / update / movement_inform.
+//   `cai_herod`): hooks reset / update / movement_inform.
 // - boss_high_inquisitor_fairbanks -> HighInquisitorFairbanks ->
 //   HighInquisitorFairbanksAi, hooks: reset / spell_hit (NO-DISPATCHER-YET) /
 //   update.
@@ -33,12 +30,12 @@ use super::*;
 //   hooks: reset / aggro / update.
 // - boss_interrogator_vishas -> InterrogatorVishas -> InterrogatorVishasAi,
 //   hooks: reset / aggro / killed_unit / just_died / update.
-// - go_herod_lever -> GO kind (cpp 357-375), already ported as GoAiState::
-//   HerodLever in content.rs; not transcribed (see other-kinds census).
+// - go_herod_lever -> GO kind, implemented as GoAiState::
+// HerodLever in content.rs (see other-kinds census).
 //
 // Reused from content.rs (NOT redefined): GO_STATE_ACTIVE/GO_STATE_READY,
-//   SM_DATA_VORREL (scarlet_monastery.h DATA_VORREL), SM_SPELL_AB_EFFECT
-//   (28441, fairbanks SpellHit gate), SHEATH_UNARMED, STAND_STATE_STAND,
+//   SM_DATA_VORREL, SM_SPELL_AB_EFFECT (28441, fairbanks SpellHit gate),
+//   SHEATH_UNARMED, STAND_STATE_STAND,
 //   CastTarget, CastOptions, Position, offsets, script_combat_drive,
 //   do_cast_spell_if_can, do_script_text, cast_spell, instance_get_data64,
 //   unit_victim, unit_is_alive, unit_position, object_position,
@@ -47,14 +44,13 @@ use super::*;
 //   NOT yet defined in-tree: NEEDS-MAP-HELPER, integrator adds).
 //
 // Dropped (no const/field emitted; unused = clippy error at integration):
-// - boss_herod.cpp GO_HEROD_DOOR (101854): already HL_GO_HEROD_DOOR in
-//   content.rs; herod bodies already ported.
-// - vishas `m_pInstance` member: instance access is map-level
+// - GO_HEROD_DOOR (101854): already HL_GO_HEROD_DOOR in content.rs.
+// - vishas instance member: instance access is map-level
 //   (`instance_get_data64`); no per-script field.
-// - fairbanks `IsWithinLOSInMap` gate and `SetFacingToObject`: no Map
-//   helper; kept as NEEDS-MAP-HELPER comments at the fork position.
+// - fairbanks line-of-sight gate and facing: no Map helper; kept as
+// NEEDS-MAP-HELPER comments at the gate position.
 
-// ---- `boss_arcanist_doan` (`boss_arcanist_doan.cpp` enum, cpp 26-36) ----
+// ---- `boss_arcanist_doan` (enum) ----
 const DOAN_SAY_AGGRO: i32 = 6199;
 const DOAN_SAY_BURN_IN_FIRE: i32 = 6200;
 const DOAN_SPELL_POLYMORPH: u32 = 13_323;
@@ -63,7 +59,7 @@ const DOAN_SPELL_ARCANE_EXPLOSION: u32 = 9433;
 const DOAN_SPELL_FIRE_AOE: u32 = 9435;
 const DOAN_SPELL_ARCANE_BUBBLE: u32 = 9438;
 
-/// `boss_arcanist_doanAI` state (fork member order, cpp 42-46).
+/// `ArcanistDoanAi` state (member order).
 pub(crate) struct ArcanistDoanAi {
     polymorph_timer_ms: u32,
     aoe_silence_timer_ms: u32,
@@ -84,20 +80,20 @@ impl ArcanistDoanAi {
     }
 }
 
-// ---- `boss_high_inquisitor_fairbanks` (cpp 26-34) ----
+// ---- `boss_high_inquisitor_fairbanks` ----
 const FAIRBANKS_SPELL_CURSE_OF_BLOOD: u32 = 8282;
 const FAIRBANKS_SPELL_DISPEL_MAGIC: u32 = 15_090;
 const FAIRBANKS_SPELL_FEAR: u32 = 12_096;
 const FAIRBANKS_SPELL_HEAL: u32 = 12_039;
 const FAIRBANKS_SPELL_POWER_WORD_SHIELD: u32 = 11_647;
 const FAIRBANKS_SPELL_SLEEP: u32 = 8399;
-/// Transform-visual cast in `SpellHit` (cpp 65; spell 28443, triggered).
+/// Transform-visual cast in `SpellHit` (; spell 28443, triggered).
 const FAIRBANKS_SPELL_TRANSFORM: u32 = 28_443;
-// `UNIT_NPC_FLAG_GOSSIP` (`UnitDefines.h:653`); read-modify-write through
+// `UNIT_NPC_FLAG_GOSSIP` ; read-modify-write through
 // `UNIT_NPC_FLAGS` (NAGMARA precedent in cai_brd.rs).
 const FAIRBANKS_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
 
-/// `boss_high_inquisitor_fairbanksAI` state (fork member order, cpp 40-48).
+/// `HighInquisitorFairbanksAi` state (member order).
 pub(crate) struct HighInquisitorFairbanksAi {
     curse_of_blood_timer_ms: u32,
     dispel_magic_timer_ms: u32,
@@ -124,12 +120,12 @@ impl HighInquisitorFairbanksAi {
     }
 }
 
-// ---- `boss_houndmaster_loksey` (cpp 26-31) ----
+// ---- `boss_houndmaster_loksey` ----
 const LOKSEY_SAY_AGGRO: i32 = 2655;
 const LOKSEY_SPELL_SUMMON_SCARLET_HOUND: u32 = 17_164;
 const LOKSEY_SPELL_BLOODLUST: u32 = 6742;
 
-/// `boss_houndmaster_lokseyAI` state (cpp 37).
+/// `HoundmasterLokseyAi` state.
 pub(crate) struct HoundmasterLokseyAi {
     bloodlust_timer_ms: u32,
 }
@@ -142,7 +138,7 @@ impl HoundmasterLokseyAi {
     }
 }
 
-// ---- `boss_interrogator_vishas` (cpp 26-36) ----
+// ---- `boss_interrogator_vishas` ----
 const VISHAS_SAY_AGGRO: i32 = 6204;
 const VISHAS_SAY_HEALTH1: i32 = 6206;
 const VISHAS_SAY_HEALTH2: i32 = 6207;
@@ -150,7 +146,7 @@ const VISHAS_SAY_KILL: i32 = 6205;
 const VISHAS_SAY_TRIGGER_VORREL: i32 = 1376;
 const VISHAS_SPELL_SHADOW_WORD_PAIN: u32 = 2767;
 
-/// `boss_interrogator_vishasAI` state (fork member order, cpp 48-51).
+/// `InterrogatorVishasAi` state (member order).
 pub(crate) struct InterrogatorVishasAi {
     yell30: bool,
     yell60: bool,
@@ -206,7 +202,7 @@ impl Map {
         })
     }
 
-    /// `boss_arcanist_doanAI::Reset` (cpp 48-55).
+    /// `arcanist_doan_reset`.
     pub(super) fn arcanist_doan_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.arcanist_doan_state_mut(guid) {
             s.polymorph_timer_ms = 20_000;
@@ -217,17 +213,17 @@ impl Map {
         }
     }
 
-    /// `boss_arcanist_doanAI::Aggro` (cpp 57).
+    /// `arcanist_doan_aggro`.
     pub(super) fn arcanist_doan_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.do_script_text(DOAN_SAY_AGGRO, guid, None, -1);
     }
 
-    /// `boss_arcanist_doanAI::UpdateAI` (cpp 59-116).
+    /// `arcanist_doan_update`.
     pub(super) fn arcanist_doan_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Detonate the bubble (fork ignores the cast result; the aura
+        // Detonate the bubble (ignores the cast result; the aura
         // check below gates further casts while shielded).
         let detonate = self
             .ai
@@ -244,13 +240,13 @@ impl Map {
                 s.can_detonate = false;
             }
         }
-        // `HasAura(SPELL_ARCANEBUBBLE)` (fork): no bubble interaction
+        // `HasAura(SPELL_ARCANEBUBBLE)` : no bubble interaction
         // while the shield aura is up.
         if self.bot_has_aura(guid, DOAN_SPELL_ARCANE_BUBBLE) {
             return;
         }
-        // Shield at <=50% (fork `IsNonMeleeSpellCasted` ~ active cast;
-        // fork sets both flags unconditionally after the cast attempt).
+        // Shield at <=50% (`IsNonMeleeSpellCasted` ~ active cast;
+        // Sets both flags unconditionally after the cast attempt).
         let shielded = self
             .ai
             .get(&guid)
@@ -269,7 +265,7 @@ impl Map {
                 s.shielded = true;
             }
         }
-        // Polymorph a random target (fork resets the timer even with no
+        // Polymorph a random target (resets the timer even with no
         // target / failed cast).
         let poly_due = {
             let Some(s) = self.arcanist_doan_state_mut(guid) else {
@@ -283,7 +279,7 @@ impl Map {
             }
         };
         if poly_due {
-            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_arcanist_doan.cpp:89.
+            // SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) —.
             if let Some(target) = self.select_attacking_target(guid, 0, 1, 0x100) {
                 self.do_cast_spell_if_can(guid, DOAN_SPELL_POLYMORPH, CastTarget::Unit(target));
             }
@@ -330,7 +326,7 @@ impl Map {
         }
     }
 
-    /// `boss_high_inquisitor_fairbanksAI::Reset` (cpp 49-59).
+    /// `high_inquisitor_fairbanks_reset`.
     pub(super) fn high_inquisitor_fairbanks_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.high_inquisitor_fairbanks_state_mut(guid) {
             s.curse_of_blood_timer_ms = 10_000;
@@ -344,7 +340,7 @@ impl Map {
         }
     }
 
-    /// `boss_high_inquisitor_fairbanksAI::SpellHit` (cpp 61-71).
+    /// `high_inquisitor_fairbanks_spell_hit`.
     /// NO-DISPATCHER-YET (no `SpellHit` dispatcher in content.rs).
     pub(super) fn high_inquisitor_fairbanks_spell_hit(
         &mut self,
@@ -366,7 +362,7 @@ impl Map {
         if ashbringer || caster.is_empty() {
             return;
         }
-        // NEEDS-MAP-HELPER: fork `me->IsWithinLOSInMap(pCaster)` (cpp 63):
+        // NEEDS-MAP-HELPER: `is_within_los_in_map(pCaster)` :
         // no LOS helper on Map.
         // `SetSheath(SHEATH_STATE_UNARMED)` via the worn-bytes helper
         // (smite equip precedent).
@@ -382,7 +378,7 @@ impl Map {
                 ..Default::default()
             },
         );
-        // Fork `SetFacingToObject(pCaster)` (cpp 67).
+        // `set_facing_to_object(pCaster)`.
         self.set_facing_to_object(guid, caster);
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
@@ -395,14 +391,14 @@ impl Map {
         }
     }
 
-    /// `boss_high_inquisitor_fairbanksAI::UpdateAI` (cpp 73-137).
+    /// `high_inquisitor_fairbanks_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn high_inquisitor_fairbanks_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Heal at <=25% (fork `else` decrements even when the health /
-        // cast gate is closed; transcribed exactly).
+        // Heal at <=25% (`else` decrements even when the health /
+        // cast gate is closed; implemented exactly).
         let low_health = self.creature_health_percent(guid) <= 25.0;
         let casting = self.bot_casting_spell(guid).is_some();
         let heal_due = {
@@ -435,7 +431,7 @@ impl Map {
             }
         };
         if fear_due {
-            // Fork: SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) — boss_high_inquisitor_fairbanks.cpp:90.
+            // SelectAttackingTarget(RANDOM, 1), default flags (NO_TOTEM) —.
             if let Some(target) = self.select_attacking_target(guid, 0, 1, 0x100) {
                 self.do_cast_spell_if_can(guid, FAIRBANKS_SPELL_FEAR, CastTarget::Unit(target));
             }
@@ -456,7 +452,7 @@ impl Map {
             }
         };
         if sleep_due {
-            // Fork: SelectAttackingTarget(TOPAGGRO, 0), default flags (NO_TOTEM) — boss_high_inquisitor_fairbanks.cpp:101.
+            // SelectAttackingTarget(TOPAGGRO, 0), default flags (NO_TOTEM) —.
             if let Some(target) = self.select_attacking_target(guid, 1, 0, 0x100) {
                 self.do_cast_spell_if_can(guid, FAIRBANKS_SPELL_SLEEP, CastTarget::Unit(target));
             }
@@ -464,7 +460,7 @@ impl Map {
                 s.sleep_timer_ms = 30_000;
             }
         }
-        // Shield at <=25%, once (fork sets the flag unconditionally
+        // Shield at <=25%, once (sets the flag unconditionally
         // after the cast attempt).
         let shielded = self
             .ai
@@ -484,10 +480,10 @@ impl Map {
                 s.power_word_shield = true;
             }
         }
-        // Dispel a random target. FORK BUG (cpp 117-125): the due branch
+        // Dispel a random target. BUG: the due branch
         // resets `DispelMagic_Timer` while the check and the `else`
         // decrement run against `Dispel_Timer`, so `Dispel_Timer` never
-        // ticks down; transcribed exactly.
+        // ticks down; implemented exactly.
         let dispel_due = {
             let Some(s) = self.high_inquisitor_fairbanks_state_mut(guid) else {
                 return;
@@ -500,7 +496,7 @@ impl Map {
             }
         };
         if dispel_due {
-            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_high_inquisitor_fairbanks.cpp:119.
+            // SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) —.
             if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(
                     guid,
@@ -536,14 +532,14 @@ impl Map {
         }
     }
 
-    /// `boss_houndmaster_lokseyAI::Reset` (cpp 39).
+    /// `houndmaster_loksey_reset`.
     pub(super) fn houndmaster_loksey_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.houndmaster_loksey_state_mut(guid) {
             s.bloodlust_timer_ms = 20_000;
         }
     }
 
-    /// `boss_houndmaster_lokseyAI::Aggro` (cpp 41-45).
+    /// `houndmaster_loksey_aggro`.
     pub(super) fn houndmaster_loksey_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.do_script_text(LOKSEY_SAY_AGGRO, guid, None, -1);
         self.do_cast_spell_if_can(
@@ -553,7 +549,7 @@ impl Map {
         );
     }
 
-    /// `boss_houndmaster_lokseyAI::UpdateAI` (cpp 47-61).
+    /// `houndmaster_loksey_update`.
     pub(super) fn houndmaster_loksey_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(_victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -577,7 +573,7 @@ impl Map {
         }
     }
 
-    /// `boss_interrogator_vishasAI::Reset` (cpp 52-57).
+    /// `interrogator_vishas_reset`.
     pub(super) fn interrogator_vishas_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.interrogator_vishas_state_mut(guid) {
             s.yell30 = false;
@@ -586,12 +582,12 @@ impl Map {
         }
     }
 
-    /// `boss_interrogator_vishasAI::Aggro` (cpp 59).
+    /// `interrogator_vishas_aggro`.
     pub(super) fn interrogator_vishas_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.do_script_text(VISHAS_SAY_AGGRO, guid, None, -1);
     }
 
-    /// `boss_interrogator_vishasAI::KilledUnit` (cpp 61).
+    /// `interrogator_vishas_killed_unit`.
     pub(super) fn interrogator_vishas_killed_unit(
         &mut self,
         guid: ObjectGuid,
@@ -600,14 +596,14 @@ impl Map {
         self.do_script_text(VISHAS_SAY_KILL, guid, None, -1);
     }
 
-    /// `boss_interrogator_vishasAI::JustDied` (cpp 63-71): Vorrel speaks
+    /// `interrogator_vishas_just_died`: Vorrel speaks
     /// his trigger line. `m_pInstance` null-guard ~ missing instance data.
     pub(super) fn interrogator_vishas_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
         let Some(vorrel) = self.instance_get_data64(SM_DATA_VORREL) else {
             return;
         };
-        // Fork `GetMap()->GetUnit` (`interrogator_vishas` cpp 63-71):
+        // `GetMap->GetUnit` (`interrogator_vishas`):
         // any unit type; Vorrel is `SM_NPC_VORREL_SENGUTZ`, so the
         // creature arm is the live one (players never carry his guid).
         if !self.is_unit(vorrel) {
@@ -616,7 +612,7 @@ impl Map {
         self.do_script_text(VISHAS_SAY_TRIGGER_VORREL, vorrel, None, -1);
     }
 
-    /// `boss_interrogator_vishasAI::UpdateAI` (cpp 73-101).
+    /// `interrogator_vishas_update`.
     pub(super) fn interrogator_vishas_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;

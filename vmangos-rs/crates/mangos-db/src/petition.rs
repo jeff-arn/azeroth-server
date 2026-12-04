@@ -1,35 +1,28 @@
-//! Guild charter petition persistence (`GuildMgr::
-//! LoadPetitions` / `Petition` / `PetitionSignature`,
-//! `GuildMgr.cpp:162-447`): the `petition` and
+//! Guild charter petition persistence: the `petition` and
 //! `petition_sign` statements, the boot load with its
 //! orphan-signature cleanup, and the charter item rows
-//! (`item_instance` + `character_inventory`) the buy /
-//! turn-in handlers create and destroy. The runtime
-//! Item-object system is a later phase; until it lands
-//! the charter exists only as these rows, which is the
-//! same on-disk shape C++ produces because the buy
-//! handler saves inventory immediately
-//! (`HandlePetitionBuyOpcode` ends with
-//! `SaveInventoryAndGoldToDB`).
+//! (`item_instance` + `character_inventory`) the buy / turn-in
+//! handlers create and destroy. The runtime Item-object system
+//! is a later phase; until it lands the charter exists only as
+//! these rows, which is the same on-disk shape the buy handler
+//! produces because it saves inventory immediately.
 
 use mysql::prelude::Queryable;
 
 use crate::DbError;
 use crate::row::Fields;
 
-/// `GUILD_CHARTER` item entry (`PetitionsHandler.cpp:38`).
+/// Guild charter item entry.
 pub const GUILD_CHARTER_ENTRY: u32 = 5863;
 
-/// One `petition` row plus the owner race the C++
-/// loader resolves through `GetPlayerTeamByGUID`.
+/// One `petition` row plus the owner race for team checks.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredPetition {
     pub petition_id: u32,
     pub owner_low: u32,
     pub charter_low: u32,
     pub name: String,
-    /// Owner `characters.race`, 0 when the character
-    /// row is gone (C++ then defaults the team).
+    /// Owner `characters.race`, 0 when the character row is gone.
     pub owner_race: u8,
 }
 
@@ -41,20 +34,19 @@ pub struct StoredPetitionSign {
     pub account_id: u32,
 }
 
-/// Boot-loaded petitions (`LoadPetitions` result).
+/// Boot-loaded petitions.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LoadedPetitions {
     pub petitions: Vec<StoredPetition>,
     pub signs: Vec<StoredPetitionSign>,
-    /// `ObjectMgr::GeneratePetitionID` seed: one past
-    /// the greatest loaded petition id, at least 1.
+    /// Petition-id seed: one past the greatest loaded petition id,
+    /// at least 1.
     pub next_petition_id: u32,
 }
 
-/// `GuildMgr::LoadPetitions`: load petitions and their
-/// signatures, deleting signature rows whose petition
-/// does not exist and repairing rows whose owner does
-/// not match the petition owner.
+/// Load petitions and their signatures, deleting signature rows
+/// whose petition does not exist and repairing rows whose owner
+/// does not match the petition owner.
 ///
 /// # Errors
 ///
@@ -128,7 +120,7 @@ pub fn load_petitions(conn: &mut mysql::Conn) -> Result<LoadedPetitions, DbError
     })
 }
 
-/// `Petition::SaveToDB`.
+/// Petition-row insert.
 ///
 /// # Errors
 ///
@@ -148,7 +140,7 @@ pub fn insert_petition(
     .map_err(DbError::Driver)
 }
 
-/// `PetitionSignature::SaveToDB`.
+/// Petition-signature insert.
 ///
 /// # Errors
 ///
@@ -168,7 +160,7 @@ pub fn insert_petition_sign(
     .map_err(DbError::Driver)
 }
 
-/// `Petition::Rename` statement.
+/// Petition-rename statement.
 ///
 /// # Errors
 ///
@@ -185,7 +177,7 @@ pub fn rename_petition(
     .map_err(DbError::Driver)
 }
 
-/// `Player::RemovePetitionsAndSigns` statements.
+/// Petition-and-signs purge statements.
 ///
 /// # Errors
 ///
@@ -203,7 +195,7 @@ pub fn purge_player_petitions(conn: &mut mysql::Conn, player_low: u32) -> Result
     .map_err(DbError::Driver)
 }
 
-/// `Petition::Delete` statements.
+/// Petition-delete statements.
 ///
 /// # Errors
 ///
@@ -221,11 +213,9 @@ pub fn delete_petition(conn: &mut mysql::Conn, petition_id: u32) -> Result<(), D
     .map_err(DbError::Driver)
 }
 
-/// `ObjectMgr::IsReservedName` point check against the
-/// world database. C++ lowercases both sides with a
-/// wide-string fold; the column collation plus a
-/// `LOWER()` compare reproduces it for the ASCII names
-/// the table ships with.
+/// Reserved-name point check against the world database. The
+/// column collation plus a `LOWER()` compare covers the ASCII
+/// names the table ships with.
 ///
 /// # Errors
 ///
@@ -238,16 +228,14 @@ pub fn is_reserved_name(conn: &mut mysql::Conn, name: &str) -> Result<bool, DbEr
     Ok(!rows.is_empty())
 }
 
-/// `INVENTORY_SLOT_ITEM_START` (`Player.h`): first
-/// backpack slot in bag 0.
+/// First backpack slot in bag 0.
 const BACKPACK_SLOT_START: u32 = 23;
 /// `INVENTORY_SLOT_ITEM_END`: one past the last
 /// backpack slot.
 const BACKPACK_SLOT_END: u32 = 39;
 
-/// First free backpack slot in bag 0, or `None` when
-/// full (the `CanStoreNewItem(NULL_BAG, NULL_SLOT)`
-/// backpack scan). Shared with the mail item stores.
+/// First free backpack slot in bag 0, or `None` when full
+/// (backpack scan). Shared with the mail item stores.
 ///
 /// # Errors
 ///
@@ -275,9 +263,8 @@ pub fn first_free_backpack_slot(
         .map(|free| BACKPACK_SLOT_START + free as u32))
 }
 
-/// Next free `item_instance` guid low
-/// (`ObjectMgr::GenerateItemGuid` is seeded past
-/// `MAX(guid)`; the world actor serializes callers).
+/// Next free `item_instance` guid low (seeded past `MAX(guid)`;
+/// the world actor serializes callers).
 ///
 /// # Errors
 ///
@@ -292,10 +279,9 @@ pub fn next_item_guid(conn: &mut mysql::Conn) -> Result<u32, DbError> {
     Ok(max_guid.saturating_add(1).max(1))
 }
 
-/// The `item_instance.enchantments` text for a fresh
-/// charter: enchantment slot 0 carries the petition
-/// id (`ITEM_FIELD_ENCHANTMENT`), the remaining six
-/// slots are zero. 7 slots x 3 fields (`Item::SaveToDB`).
+/// The `item_instance.enchantments` text for a fresh charter:
+/// enchantment slot 0 carries the petition id, the remaining six
+/// slots are zero (7 slots x 3 fields).
 fn charter_enchantments(petition_id: u32) -> String {
     let mut text = petition_id.to_string();
     for _ in 0..20 {
@@ -304,15 +290,12 @@ fn charter_enchantments(petition_id: u32) -> String {
     text
 }
 
-/// Create the charter item rows for a petition buy:
-/// pick the first free backpack slot (`CanStoreNewItem`
-/// with `NULL_BAG`/`NULL_SLOT` finds the backpack
-/// first), allocate the next item guid
-/// (`ObjectMgr::GenerateItemGuid` is seeded past
-/// `MAX(guid)`; the world actor serializes buys), and
-/// insert `item_instance` + `character_inventory`.
-/// Returns the new item guid low, or `None` when the
-/// backpack is full.
+/// Create the charter item rows for a petition buy: pick the
+/// first free backpack slot (the backpack is scanned first),
+/// allocate the next item guid (seeded past `MAX(guid)`; the world
+/// actor serializes buys), and insert `item_instance` +
+/// `character_inventory`. Returns the new item guid low, or `None`
+/// when the backpack is full.
 ///
 /// # Errors
 ///
@@ -349,8 +332,8 @@ pub fn create_charter_item(
     Ok(Some(item_low))
 }
 
-/// Whether the character currently carries the item
-/// (`Player::GetItemByGuid` over inventory rows).
+/// Whether the character currently carries the item, over
+/// inventory rows.
 ///
 /// # Errors
 ///
@@ -367,8 +350,8 @@ pub fn player_has_item(
     Ok(!rows.is_empty())
 }
 
-/// Destroy the charter item rows (`Player::DestroyItem`
-/// plus the item's `DeleteFromDB`).
+/// Destroy the charter item rows (inventory row plus the item
+/// instance).
 ///
 /// # Errors
 ///

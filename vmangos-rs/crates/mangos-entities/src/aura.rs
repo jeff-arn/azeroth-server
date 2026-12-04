@@ -1,36 +1,33 @@
-//! Aura holder state (`SpellAuraHolder` + `Aura`
-//! subset): one holder per (spell, caster) application
+//! Aura holder state: one holder per (spell, caster) application
 //! on a unit, up to three effect auras. Slot allocation
 //! and update-field writes live in `mangos-map` (they
 //! need the values mirror); this module is pure state.
 
 use mangos_guid::ObjectGuid;
 
-/// `MAX_AURAS` / `MAX_POSITIVE_AURAS`
-/// (`SpellAuraDefines.h:25-26`).
+/// Max total / positive aura slots per unit.
 pub const MAX_AURAS: u8 = 48;
 pub const MAX_POSITIVE_AURAS: u8 = 32;
-/// `NULL_AURA_SLOT`.
+/// No-slot sentinel.
 pub const NULL_AURA_SLOT: u8 = 0xFF;
 
-/// One effect's aura (`class Aura` subset).
+/// One effect's aura state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AuraEffectState {
-    /// `m_modifier.m_auraname`.
+    /// Aura type id.
     pub aura_type: u32,
-    /// `m_modifier.m_amount` (bonus-baked at apply for
+    /// Effect amount (bonus-baked at apply for
     /// periodic damage at 1.12.1).
     pub amount: i32,
-    /// `m_currentBasePoints`.
+    /// Base points.
     pub base_points: i32,
-    /// `EffectAmplitude` (`m_modifier.periodictime`),
-    /// 0 = not periodic.
+    /// Effect period in ms (0 = not periodic).
     pub period_ms: u32,
-    /// `m_periodicTimer`.
+    /// Periodic countdown timer.
     pub periodic_timer: i32,
-    /// `m_periodicTick`.
+    /// Periodic tick count.
     pub periodic_ticks: u32,
-    /// `m_miscvalue`.
+    /// Effect misc value.
     pub misc_value: i32,
     /// `SpellModifier::charges` for
     /// `ADD_FLAT_MODIFIER`/`ADD_PCT_MODIFIER`
@@ -51,49 +48,39 @@ impl AuraEffectState {
                     | mangos_spells::defines::aura::PERIODIC_TRIGGER_SPELL
                     | mangos_spells::defines::aura::PERIODIC_DAMAGE_PERCENT
                     | mangos_spells::defines::aura::PERIODIC_LEECH
-                    // Fork PeriodicTick case
-                    // SPELL_AURA_DUMMY runs
-                    // PeriodicDummyTick.
+                    // DUMMY auras also run periodic ticks.
                     | mangos_spells::defines::aura::DUMMY
             )
     }
 }
 
-/// Per-holder `AuraScript` member state.
+/// Per-holder script member state: scripts with member variables
+/// keep them per application. Exactly two scripts carry member
+/// state, and these fields model both, nothing else:
+/// - `gdr_accum`: periodic-tick damage accumulation paid out on
+///   expire.
+/// - `origin`: the victim's position at apply, read by the
+///   trigger/tick-end hooks.
 ///
-/// The fork instantiates one `AuraScript` object per
-/// `SpellAuraHolder` (`SpellAuraHolder::GetAuraScript()`), so
-/// scripts with member variables keep them per application.
-/// Both fields model exactly the two transcribed scripts that
-/// carry member state, and nothing else:
-/// - `gdr_accum`: `GDRPeriodicDamageScript::dmg`
-///   (`spell_item.cpp:245`) — periodic-tick accumulation paid
-///   out on expire.
-/// - `origin`: `FiveFatFingerExplodingHeartTechniqueScript::`
-///   `m_originalPosition` (`blackrock_depths.cpp:2277`) — the
-///   victim's position at apply, read by the trigger/tick-end
-///   hooks.
-///
-/// Runtime-only: never persisted (fork script objects are not
-/// saved; reloaded holders start fresh).
+/// Runtime-only: never persisted; reloaded holders start fresh.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AuraScriptState {
     pub gdr_accum: i32,
     pub origin: Option<(f32, f32, f32)>,
 }
 
-/// `class SpellAuraHolder` subset.
+/// One aura application on a unit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuraHolder {
     pub spell_id: u32,
     pub caster: ObjectGuid,
     pub caster_level: u32,
-    /// Remaining duration ms; -1 = permanent
-    /// (`m_duration` counts down in the holder update).
+    /// Remaining duration ms; -1 = permanent (counts down in the
+    /// holder update).
     pub duration_ms: i32,
-    /// `m_maxDuration`.
+    /// Maximum duration ms.
     pub max_duration_ms: i32,
-    /// `m_stackAmount`.
+    /// Stack count.
     pub stack: u32,
     /// Reserved visible slot (`NULL_AURA_SLOT` when no
     /// slot was free or not yet assigned).
@@ -102,21 +89,17 @@ pub struct AuraHolder {
     pub positive: bool,
     pub cancelable: bool,
     pub effects: [Option<AuraEffectState>; 3],
-    /// Remaining proc charges (`m_procCharges`; 0 =
-    /// uncharged holder, never charge-gated).
+    /// Remaining proc charges (0 = uncharged holder, never
+    /// charge-gated).
     pub proc_charges: i32,
-    /// Map-clock apply time (`GetAuraApplyTime`),
-    /// stamped by `add_aura_holder`.
+    /// Map-clock apply time, stamped by `add_aura_holder`.
     pub apply_time_ms: u32,
     /// Source dynamic object for persistent area
-    /// auras (`PersistentAreaAura::GetDynObjectGuid`);
-    /// [`ObjectGuid::EMPTY`] otherwise. Not persisted:
+    /// auras; [`ObjectGuid::EMPTY`] otherwise. Not persisted:
     /// a reloaded persistent holder removes itself on
-    /// its first tick, matching the fork's null
-    /// dynobject behavior.
+    /// its first tick (null dynobject behavior).
     pub dynobj: ObjectGuid,
-    /// Per-holder `AuraScript` member state (fork
-    /// per-holder script object); fresh on apply and
+    /// Per-holder script member state; fresh on apply and
     /// reload, never persisted.
     pub script_state: AuraScriptState,
 }
@@ -170,9 +153,8 @@ impl AuraHolder {
     }
 }
 
-/// Save-side aura snapshot (`AuraSaveStruct`):
-/// the `character_aura` row shape without the
-/// owner guid. Kept here (not in `mangos-db`) so
+/// Save-side aura snapshot: the `character_aura` row shape without
+/// the owner guid. Kept here (not in `mangos-db`) so
 /// `mangos-map` can produce it without a DB
 /// dependency; `mangosd` converts to the DB row.
 #[derive(Clone, Copy, Debug, PartialEq)]

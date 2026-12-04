@@ -3,11 +3,10 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-// ---- `battleground_alterac.cpp` gossip/quest hooks (Tier 3 Slice 3
-// step 5b): the Alterac Valley challenge-invocation consumers of the
-// `BattleGroundAV` engine state in `bg_av.rs`. Escort-dependent arms
-// (`AV_NpcEventAI::Start`, troll/ram rider marches) stay UNMODELED
-// behind the Slice 2-recorded `npc_escortAI` framework remainder.
+// ---- Alterac Valley gossip/quest hooks: the challenge-invocation
+// consumers of the engine state in `bg_av.rs`. Escort-dependent arms
+// (troll/ram rider marches) stay UNMODELED behind the recorded
+// npc-escort framework remainder.
 
 /// `AV_NPC_QUARTERMASTER_A` (Stormpike quartermaster entry).
 const AVC_NPC_QUARTERMASTER_A: u32 = 13236;
@@ -45,8 +44,8 @@ const AVC_NPC_THURLOGA: u32 = 13236;
 const AVC_GOSSIP_ACTION_TRADE: u32 = 3;
 
 impl Map {
-    /// `GetReputationRank` over a faction standing
-    /// (fork reps 729/730 in AV flows).
+    /// Reputation rank over a faction standing
+    /// (factions 729/730 in AV flows).
     fn av_reputation_rank(&self, player: ObjectGuid, faction: u32) -> u32 {
         const POINTS_IN_RANK: [i32; 8] = [36000, 3000, 3000, 3000, 6000, 12000, 21000, 1000];
         let standing = self.player(player).map_or(0, |p| {
@@ -77,8 +76,7 @@ impl Map {
         0
     }
 
-    /// AV entry index of a creature (fork
-    /// `GetEntry`), 0 on a miss.
+    /// AV entry index of a creature, 0 on a miss.
     fn av_entry(&self, npc: ObjectGuid) -> u32 {
         self.creature(npc).map_or(0, |c| c.info.entry)
     }
@@ -88,8 +86,7 @@ impl Map {
         self.bg.as_ref().is_some_and(|b| b.bg_type_id == 1)
     }
 
-    /// `QuestComplete_npc_AVBlood_collector`
-    /// (`battleground_alterac.cpp:2478`).
+    /// Blood-collector quest reward.
     pub(crate) fn npc_av_blood_collector_quest_rewarded(
         &mut self,
         player: ObjectGuid,
@@ -140,8 +137,7 @@ impl Map {
 }
 
 impl Map {
-    /// `QuestComplete_AV_npc_troops_chief`
-    /// (`battleground_alterac.cpp:3226`).
+    /// Troops-chief quest reward.
     pub(crate) fn npc_av_troops_chief_quest_rewarded(
         &mut self,
         player: ObjectGuid,
@@ -156,7 +152,7 @@ impl Map {
         }
         let entry = self.av_entry(npc);
         if entry == AVC_NPC_TERAVAINE || entry == AVC_NPC_WARMASTER_CMD {
-            // `HandleEmote(EMOTE_ONESHOT_SHOUT 22)`.
+            // Shout emote (22).
             self.handle_emote_command(npc, 22);
         }
         if !self.av_is_battleground() {
@@ -176,7 +172,7 @@ impl Map {
 }
 
 impl Map {
-    /// One CHAT `ADD_GOSSIP_ITEM` of the blood collector.
+    /// One chat menu item of the blood collector.
     fn av_bc_chat_item(&self, player: ObjectGuid, text_id: u32, action: u32) -> GossipItem {
         GossipItem {
             icon: GOSSIP_ICON_CHAT,
@@ -186,7 +182,7 @@ impl Map {
         }
     }
 
-    /// The vendor `ADD_GOSSIP_ITEM` (`GOSSIP_TEXT_BROWSE_GOODS`).
+    /// The vendor menu item (browse-goods text).
     fn av_bc_vendor_item(&self, player: ObjectGuid) -> GossipItem {
         GossipItem {
             icon: 1, // GOSSIP_ICON_VENDOR
@@ -196,24 +192,24 @@ impl Map {
         }
     }
 
-    /// `HasFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_QUESTGIVER)`.
+    /// Whether the npc has the questgiver flag.
     fn av_is_questgiver(&self, npc: ObjectGuid) -> bool {
         self.object_get_field(npc, offsets::UNIT_NPC_FLAGS) & 0x02 != 0
     }
 
-    /// `IsVendor` (template npc flags vendor bit).
+    /// Whether the template has the vendor bit.
     fn av_is_vendor(&self, npc: ObjectGuid) -> bool {
         self.object_get_field(npc, offsets::UNIT_NPC_FLAGS) & 0x04 != 0
     }
 
-    /// `SetFlag`/`RemoveFlag(UNIT_NPC_FLAGS, QUESTGIVER)`.
+    /// Sets or clears the questgiver flag.
     fn av_set_questgiver_flag(&mut self, npc: ObjectGuid, set: bool) {
         let flags = self.object_get_field(npc, offsets::UNIT_NPC_FLAGS);
         let next = if set { flags | 0x02 } else { flags & !0x02 };
         let _ = self.object_set_field(npc, u32::from(offsets::UNIT_NPC_FLAGS), next);
     }
 
-    /// `GetDistance(x,y,z)` (3D), far on a miss.
+    /// 3D distance to a point, far on a miss.
     fn av_distance(&self, npc: ObjectGuid, x: f32, y: f32, z: f32) -> f32 {
         self.object_position(npc).map_or(f32::MAX, |p| {
             let (dx, dy, dz) = (p.x - x, p.y - y, p.z - z);
@@ -221,8 +217,7 @@ impl Map {
         })
     }
 
-    /// `GossipHello_npc_AVBlood_collector`
-    /// (`battleground_alterac.cpp:2611-3058`).
+    /// Blood-collector gossip hello.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn npc_av_blood_collector_gossip_hello(
         &mut self,
@@ -335,7 +330,7 @@ impl Map {
                     _ => {}
                 }
             }
-            // Fork returns true with nothing sent (no BG / default level).
+            // No menu (no BG / default level).
             return None;
         }
 
@@ -488,7 +483,7 @@ impl Map {
         }
 
         if objective_reached {
-            // Fork resets the rep gate to `REP_NEUTRAL` here.
+            // The rep gate resets to neutral here.
             let objective_min_rep: u32 = 3;
             let _ = min_rep;
             // UNMODELED: `PrepareQuestMenu` (non-Teravaine).
@@ -525,11 +520,11 @@ impl Map {
                     });
                 }
                 let text_id = self.gossip_text_id(npc);
-                // Fork sends the menu, then `HandleEmote(EMOTE_ONESHOT_BOW 2)`.
+                // Sends the menu, then the bow emote (2).
                 self.handle_emote_command(npc, 2);
                 return Some(GossipMenuData { text_id, items });
             }
-            // Fork: bow emote, return true, nothing sent.
+            // Bow emote, then unhandled with nothing sent.
             self.handle_emote_command(npc, 2);
             return None;
         }
@@ -565,12 +560,11 @@ impl Map {
             let text_id = self.gossip_text_id(npc);
             return Some(GossipMenuData { text_id, items });
         }
-        // Fork returns true with nothing sent.
+        // Unhandled with nothing sent.
         None
     }
 
-    /// `GossipSelect_npc_AVBlood_collector`
-    /// (`battleground_alterac.cpp:3286-3556`).
+    /// Blood-collector gossip select.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn npc_av_blood_collector_gossip_select(
         &mut self,
@@ -581,17 +575,17 @@ impl Map {
     ) -> GossipSelectOutcome {
         const DEF: u32 = GOSSIP_ACTION_INFO_DEF;
         if action == AVC_GOSSIP_ACTION_TRADE {
-            // UNMODELED: `SEND_VENDORLIST` (no vendor-list outcome on Map).
+            // UNMODELED: vendor-list send (no vendor-list outcome on Map).
             return GossipSelectOutcome::Close;
         }
         if action < DEF + 1 {
-            // Fork returns true, nothing sent.
+            // Unhandled, nothing sent.
             return GossipSelectOutcome::Close;
         }
         let entry = self.av_entry(npc);
         let is_smith = entry == AVC_NPC_MURGOT || entry == AVC_NPC_REGZAR;
         let challenge_v = (action - (DEF + 1)) as usize;
-        // Fork quirk: non-smith selections with `challenge < NB + 10`
+        // Quirk: non-smith selections with `challenge < NB + 10`
         // are closed first, but the say/emote/reset/menu below
         // still run (a menu case reopens the gossip window).
         if !is_smith && challenge_v < challenge::NB_CHALLENGES + 10 {
@@ -608,7 +602,7 @@ impl Map {
                 _ => 0,
             };
             self.do_script_text(say, npc, None, -1);
-            // `HandleEmote(EMOTE_ONESHOT_SHOUT 22)`.
+            // Shout emote (22).
             self.handle_emote_command(npc, 22);
         }
 

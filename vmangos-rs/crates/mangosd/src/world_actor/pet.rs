@@ -77,10 +77,9 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandlePetRename` (validation subset:
-    /// length/alphabetic; reserved/profane lists and
-    /// strict-language masks unmodeled — the fork's
-    /// `SMSG_PET_NAME_INVALID` body is empty).
+    /// Pet-rename handler (validation subset: length/alphabetic;
+    /// reserved/profane lists and strict-language masks unmodeled — the
+    /// invalid-name reply body is empty).
     pub(super) fn on_pet_rename(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(guid_raw) = reader.read_u64_le() else {
@@ -104,7 +103,7 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandlePetNameQueryOpcode` + `SendPetNameQuery`.
+    /// Pet-name-query handler.
     pub(super) fn on_pet_name_query(
         &mut self,
         id: SessionId,
@@ -161,9 +160,8 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandlePetCastSpellOpcode` (unit-target subset
-    /// of `SpellCastTargets`, same layout as the
-    /// player cast path).
+    /// Pet-cast-spell handler (unit-target subset of spell-cast targets,
+    /// same layout as the player cast path).
     pub(super) fn on_pet_cast_spell(&mut self, actor_low: u32, packet: &WorldPacket) {
         let body = packet.body();
         if body.len() < 14 {
@@ -185,7 +183,7 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandlePetStopAttack`.
+    /// Pet-stop-attack handler.
     pub(super) fn on_pet_stop_attack(&mut self, actor_low: u32, packet: &WorldPacket) {
         let Ok(guid_raw) = packet.reader().read_u64_le() else {
             return;
@@ -198,7 +196,7 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandlePetSpellAutocastOpcode`.
+    /// Pet-spell-autocast handler.
     pub(super) fn on_pet_spell_autocast(&mut self, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let (Ok(guid_raw), Ok(spell_id), Ok(state)) =

@@ -1,13 +1,11 @@
-//! `PacketBuilder` (`vmangos/src/game/Movement/spline/packet_builder.cpp`),
-//! byte-exact: `WriteCommonMonsterMovePart`, `WriteMonsterMove`
-//! (linear packed-offset path with the `[-ZERO]` nudge and the
-//! duration back-patch, Catmull-Rom and cyclic Catmull-Rom paths),
-//! and `WriteCreate` for object-update blobs (1.12.1 shape, i.e.
-//! `SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_7_1` so the spline id
-//! is included).
+//! Server-side `SMSG_MONSTER_MOVE` packet builder, byte-exact:
+//! [`write_common_monster_move_part`], [`write_monster_move`] (linear
+//! packed-offset path with the `[-ZERO]` nudge and the duration
+//! back-patch, Catmull-Rom and cyclic Catmull-Rom paths), and
+//! [`write_create`] for object-update blobs (1.12.1 shape, so the spline
+//! id is included).
 //!
-//! The packet opcode header and packed guid are the caller's job
-//! (see `Unit::UpdateSplineMovement`).
+//! The packet opcode header and packed guid are the caller's job.
 
 use mangos_protocol::buffer::PacketWriter;
 
@@ -42,11 +40,11 @@ pub fn write_common_monster_move_part(data: &mut PacketWriter, move_spline: &Mov
     write_vec3(data, spline.point(spline.first()));
     data.write_u32_le(move_spline.id());
 
-    // The C++ switch matches the masked facing bits exactly:
-    // zero or multiple bits fall through to Normal. (Flag/variant
-    // mismatches are unreachable through the init-args API; the
-    // zero fallbacks keep the packet well-formed where C++ would
-    // reinterpret the union.)
+    // Matches the masked facing bits exactly: zero or multiple
+    // bits fall through to Normal. (Flag/variant mismatches are
+    // unreachable through the init-args API; the zero fallbacks
+    // keep the packet well-formed instead of reinterpreting the
+    // union.)
     match flags.raw() & MoveSplineFlag::MASK_FINAL_FACING {
         MoveSplineFlag::FINAL_TARGET => {
             data.write_u8(FacingByte::FacingTarget as u8);
@@ -200,9 +198,8 @@ pub fn write_monster_move(
     }
 }
 
-/// `PacketBuilder::WriteCreate` — the movement block inside
-/// `SMSG_UPDATE_OBJECT` create values. No-op for an uninitialized
-/// spline, as in C++.
+/// The movement block inside `SMSG_UPDATE_OBJECT` create values. No-op for
+/// an uninitialized spline.
 pub fn write_create(data: &mut PacketWriter, move_spline: &MoveSpline) {
     if !move_spline.initialized() {
         return;
@@ -272,7 +269,7 @@ mod tests {
 
     #[test]
     fn linear_packet_hand_derived() {
-        // Derived by hand from packet_builder.cpp:
+        // Hand-derived golden vector:
         // storage = [(-10,0,0) virtual, (0,0,0), (10,0,0), (20,0,0), (20,0,0) virtual],
         // first=1, last=3, timestamps [0,0,1001,2001].
         // Common part: start=point(1)=(0,0,0), id 7, facing Normal=0,

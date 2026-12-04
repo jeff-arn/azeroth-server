@@ -1,14 +1,9 @@
-//! Resolved spell capabilities for one bot
-//! (`BotSpellKit`): the highest known rank per
-//! capability, as spell ids (`None` when the C++
-//! kit returns `nullptr`). The per-class resolution
-//! tables land with the behaviours (Slice E); the
-//! host fills this struct from the bot's spellbook.
+//! Resolved spell capabilities for one bot: the highest known rank per
+//! capability, as spell ids (`None` when unknown). The host fills this
+//! struct from the bot's spellbook.
 
-/// Capability slots of `BotSpellKit` plus the
-/// classified spellbook behaviours read union
-/// fields from (`m_ai->m_spells` in C++, reached
-/// through the kit's AI pointer there).
+/// Capability slots plus the classified spellbook the behaviours read
+/// union fields from.
 #[derive(Clone, Debug, Default)]
 pub struct SpellKit {
     pub class_id: u8,
@@ -41,10 +36,9 @@ impl SpellKit {
     }
 
     /// Resolves capabilities from a classified
-    /// spellbook (`BotSpellKit` getters). `form` is
-    /// the `ShapeshiftForm` byte (druid filler);
-    /// recompute when form or role changes like the
-    /// C++ live view.
+    /// spellbook. `form` is the shapeshift form id
+    /// (druid filler); recompute when form or role
+    /// changes.
     #[must_use]
     #[allow(
         clippy::too_many_lines,

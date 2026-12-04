@@ -1,15 +1,12 @@
-//! JEF-203 slice 5 loot-hole regressions (fork-parity
-//! holes fixed in the safe direction).
+//! JEF-203 recorded loot-hole regressions (parity holes fixed in
+//! the safe direction).
 //!
-//! Fork pins (`vmangos/src`):
-//! `Handlers/LootHandler.cpp:42-146`
-//! (`HandleAutostoreLootItemOpcode` creature arm checks
-//! `ok_loot`, distance, `LootItemInSlot`,
-//! `AllowedForPlayer`, `is_blocked` and master loot —
-//! but never re-checks the `SendLoot` permission
+//! Behavior pins: the autostore-loot handler creature arm (checks
+//! loot-ok, distance, item-in-slot, allowed-for-player, blocked and
+//! master loot — but never re-checks the send-loot permission
 //! ladder, so a NONE-permission window holder who
 //! guesses a plain unblocked slot takes it);
-//! `Group/Group.cpp:910-957` (`CountRollVote` overwrites
+//! the group roll-vote count (overwrites
 //! the voter's entry and increments the totals on every
 //! call, so a repeat vote from the same voter counts
 //! twice and can resolve the roll early).
@@ -230,7 +227,7 @@ fn hole_stores() -> WorldStores {
         true,
     );
     // Display addon row so `spawn_from_db` resolves
-    // the template display (fork `InitEntry`).
+    // the template display (init-entry).
     stores.display_addons =
         DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
             display_id: 49,
@@ -315,7 +312,7 @@ fn packets_to(events: &[MapEvent], to: ObjectGuid, op: u16) -> Vec<Vec<u8>> {
 }
 
 /// Hole 1: a NONE-permission window holder (solo
-/// non-tapper) opens the corpse — the fork-parity view
+/// non-tapper) opens the corpse — the parity view
 /// is empty but the window guid is recorded — then
 /// guesses plain slot 0. The safe-direction take
 /// refuses with `DIDNT_KILL` and the slot stays

@@ -36,8 +36,8 @@ fn logon_gate_passes_on_bench() {
 fn world_auth_lookup_respects_last_login_window() {
     let db = WorldAuthDb::spawn(&url()).expect("spawn");
     // The bench snapshot's real accounts logged in long ago, so
-    // DATEDIFF(NOW(), last_login) < 1 hides them from world auth
-    // exactly as in C++ — a read-only proof against real data.
+    // DATEDIFF(NOW(), last_login) < 1 hides them from world auth —
+    // a read-only proof against real data.
     let stale = db
         .lookup_world_account(1, "ADMIN".to_string())
         .expect("lookup");
@@ -55,7 +55,7 @@ fn world_auth_lookup_respects_last_login_window() {
 #[test]
 #[ignore = "requires TEST_MYSQL_URL pointing at the dev fixture DB"]
 fn gate_probe_via_plain_conn() {
-    // The Phase 0 live probe still works alongside the gate.
+    // The plain-connection probe still works alongside the gate.
     let mut conn = connect(&url()).expect("connect");
     let count = conn.count_migrations().expect("count");
     assert_eq!(count, 6, "bench realmd migrations census");

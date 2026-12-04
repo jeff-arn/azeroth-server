@@ -1,8 +1,6 @@
-//! Class-unique behaviours
-//! (`BotBehaviors_ClassUnique.cpp`). Pet/weapon-buff
-//! executes go through host verbs that light up
-//! when those subsystems land host-side; scores
-//! and structure are the fork's.
+//! Class-unique behaviours: per-class combat and out-of-combat abilities.
+//! Pet/weapon-buff executes go through host verbs that light up when
+//! those subsystems land host-side.
 
 use crate::behavior::BotBehavior;
 use crate::context::SituationContext;
@@ -122,8 +120,7 @@ impl RogueStealthOpener {
             return false;
         };
         // Behind = me is in the rear arc of target's
-        // facing (C++ `IsBehindTarget` uses the
-        // backstab arc).
+        // facing (the backstab arc).
         let angle_to_me = (me.position.1 - t.position.1).atan2(me.position.0 - t.position.0);
         let mut diff = (angle_to_me - t.orientation).abs() % std::f32::consts::TAU;
         if diff > std::f32::consts::PI {
@@ -166,7 +163,7 @@ impl BotBehavior for RogueStealthOpener {
             host.move_chase(target, 1.0, 3.0);
             return true;
         }
-        // Premeditation (fire-and-forget like C++).
+        // Premeditation (fire-and-forget).
         if let Some(spell) = kit.spells.get("pPremeditation") {
             if host.can_try_cast(Some(target), spell) {
                 host.cast_spell(Some(target), spell);
@@ -266,8 +263,7 @@ impl BotBehavior for RoguePoisonWeapons {
         if ctx.player_class != 4 {
             return 0.0;
         }
-        // Poison presence lives in the kit (fork
-        // reads the union in Score); class gate
+        // Poison presence lives in the kit; the class gate is
         // here, execute decides.
         50.0
     }
@@ -331,7 +327,7 @@ impl BotBehavior for HunterAspectSwap {
         if ctx.player_class != 3 {
             return 0.0;
         }
-        // Fork gates each arm on CanTryToCast (which
+        // Each arm is gated on can-try-cast (which
         // fails when the aspect is already up);
         // execute re-checks via can_try_cast.
         45.0
@@ -598,8 +594,7 @@ impl BotBehavior for WarlockCurseManage {
             return 0.0;
         }
         // Already-cursed check needs the kit's
-        // spell ids (fork reads the union); execute
-        // re-checks before casting.
+        // spell ids; execute re-checks before casting.
         52.0
     }
     fn execute(&mut self, ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool {

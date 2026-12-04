@@ -1,26 +1,24 @@
-//! Minimal slice of the C++ `Log` (`vmangos/src/shared/Log.cpp`) needed by `realmd`:
-//! the basic log file with the C++ line format preserved:
-//! `YYYY-MM-DD HH:MM:SS ` (local time) + `ERROR: ` for error level + message.
-//! The C++ overwrites the basic log on open (`OpenLogFile(..., overwriteOnOpen=true)`,
-//! or timestamped name when `LogFile.TimeStamp=1`); that behaviour is kept.
+//! File logger for `realmd`: one basic log file with
+//! `YYYY-MM-DD HH:MM:SS ` (local time) + `ERROR: ` for error level + message lines.
+//! Opening truncates the file, or uses a timestamped name when `timestamped` is set.
 
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// C++ `LogLevel` values (higher = more verbose).
+/// Verbosity levels (higher = more verbose).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// `LOG_LVL_ERROR` (0)
+    /// Error (0)
     Error = 0,
-    /// `LOG_LVL_MINIMAL` (1)
+    /// Minimal (1)
     Minimal = 1,
-    /// `LOG_LVL_BASIC` (2)
+    /// Basic (2)
     Basic = 2,
-    /// `LOG_LVL_DETAIL` (3)
+    /// Detail (3)
     Detail = 3,
-    /// `LOG_LVL_DEBUG` (4)
+    /// Debug (4)
     Debug = 4,
 }
 
@@ -52,7 +50,7 @@ fn file_timestamp_suffix(t: time::OffsetDateTime) -> String {
     )
 }
 
-/// Format one log line exactly as `LOG_TO_FILE_HELPER` does.
+/// Format one log line.
 fn format_line(at: time::OffsetDateTime, level: Level, message: &str) -> String {
     let mut line = timestamp_prefix(at);
     if level == Level::Error {
@@ -63,16 +61,16 @@ fn format_line(at: time::OffsetDateTime, level: Level, message: &str) -> String 
     line
 }
 
-/// The basic log: one file, one verbosity threshold (`LogFile.Level`, C++ default 2).
+/// The basic log: one file, one verbosity threshold (default level 2).
 pub struct Log {
     file: Mutex<Option<File>>,
     file_level: Level,
 }
 
 impl Log {
-    /// Open the basic log file. Mirrors `Log::OpenLogFile`: the file is (over)written,
-    /// and with `timestamped` the `_YYYY-MM-DD_HH-MM-SS` suffix is inserted before the
-    /// last `.`. An empty file name disables file logging (C++ returns nullptr).
+    /// Open the basic log file. The file is (over)written, and with
+    /// `timestamped` the `_YYYY-MM-DD_HH-MM-SS` suffix is inserted before the
+    /// last `.`. An empty file name disables file logging.
     ///
     /// # Errors
     ///
@@ -106,7 +104,7 @@ impl Log {
         })
     }
 
-    /// C++ `sLog.Out(LOG_BASIC, level, ...)`: dropped above the configured file level.
+    /// Write one message: dropped above the configured file level.
     ///
     /// # Panics
     ///

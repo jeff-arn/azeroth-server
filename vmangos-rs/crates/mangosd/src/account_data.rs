@@ -1,11 +1,7 @@
-//! Account-data caches (`AccountData.h`, `WorldSession.cpp:
-//! 872-970`): eight slots (global config/bindings/macros and
-//! per-character config/bindings/macros/layout/chat), loaded
-//! with mask rules and published to the client as MD5 digests
-//! (`SMSG_ACCOUNT_DATA_MD5`) and answered on request
-//! (`SMSG_UPDATE_ACCOUNT_DATA`). The write side
-//! (`SetAccountData`, `CMSG_UPDATE_ACCOUNT_DATA`) is a save path
-//! and stays with Phase 6.
+//! Account-data caches: eight slots (global config/bindings/macros and
+//! per-character config/bindings/macros/layout/chat), loaded with mask
+//! rules and published to the client as MD5 digests, answered on
+//! request. The write side is a save path and stays with persistence.
 
 use std::io::Write;
 
@@ -38,9 +34,8 @@ impl AccountDataSet {
         Self::default()
     }
 
-    /// `LoadAccountData` (`WorldSession.cpp:878-908`): masked
-    /// slots reset first; out-of-range or wrong-mask rows are
-    /// ignored (C++ logs them; counts don't affect behaviour).
+    /// Loads account data: masked slots reset first; out-of-range or
+    /// wrong-mask rows are ignored (counts don't affect behaviour).
     pub fn load(&mut self, rows: &[AccountDataEntry], mask: u32) {
         for (i, slot) in self.entries.iter_mut().enumerate() {
             if mask & (1 << i) != 0 {
@@ -66,13 +61,9 @@ impl AccountDataSet {
         self.entries.get(data_type)
     }
 
-    /// Account-data answer for one slot. Empty slots
-    /// answer `(type, 0)`; non-empty slots answer the
-    /// type, the uncompressed size of
-    /// `data || '\0' || timestamp`, and its zlib stream.
-    /// Recorded deviation: the fork handler compresses
-    /// only the entry data and reports `data.size()`
-    /// (`MiscHandler.cpp:918-937`). `None` means an
+    /// Account-data answer for one slot. Empty slots answer `(type, 0)`;
+    /// non-empty slots answer the type, the uncompressed size of
+    /// `data || '\0' || timestamp`, and its zlib stream. `None` means an
     /// out-of-range type or a compression failure.
     #[must_use]
     pub fn build_update_packet(&self, data_type: u32) -> Option<WorldPacket> {
@@ -96,9 +87,8 @@ impl AccountDataSet {
         Some(packet)
     }
 
-    /// `SendAccountDataTimes` at the 1.12 build
-    /// (`WorldSession.cpp:948-970`): one MD5 per slot, empty
-    /// data hashing as the empty string.
+    /// Account-data-times packet at the 1.12 build: one MD5 per slot,
+    /// empty data hashing as the empty string.
     #[must_use]
     pub fn build_md5_packet(&self) -> WorldPacket {
         let mut writer = PacketWriter::new();

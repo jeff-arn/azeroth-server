@@ -1,6 +1,4 @@
-//! Area triggers (`ObjectMgr::LoadAreaTriggers` +
-//! `LoadAreaTriggerTeleports`, `IsPointInAreaTriggerZone`):
-//! trigger volumes from `areatrigger_template` and
+//! Area triggers: trigger volumes from `areatrigger_template` and
 //! teleport destinations from `areatrigger_teleport`.
 
 use std::collections::HashMap;
@@ -12,7 +10,7 @@ use mysql::prelude::Queryable;
 /// (`SUPPORTED_CLIENT_BUILD`).
 pub const SUPPORTED_CLIENT_BUILD: u32 = 5875;
 
-/// One `areatrigger_template` row (`AreaTriggerEntry`).
+/// One `areatrigger_template` row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaTriggerEntry {
     pub id: u32,
@@ -29,21 +27,18 @@ pub struct AreaTriggerEntry {
     pub cooldown: u32,
     pub condition_id: u32,
     pub script_id: u32,
-    /// DB script name (`script_name` column; the fork
-    /// resolves it to a core script id at load).
+    /// DB script name (`script_name` column).
     pub script_name: String,
 }
 
 impl AreaTriggerEntry {
-    /// Whether any script hook is attached (fork checks
-    /// `script_id || script_name`).
+    /// Whether any script hook is attached (script id or name set).
     #[must_use]
     pub fn has_script(&self) -> bool {
         self.script_id != 0 || !self.script_name.is_empty()
     }
 
-    /// `IsPointInAreaTriggerZone` with fork-identical
-    /// radius/box math (`delta` widens every edge).
+    /// Point-in-trigger test with radius/box math (`delta` widens every edge).
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
     pub fn contains(&self, map_id: u32, x: f32, y: f32, z: f32, delta: f32) -> bool {
@@ -69,7 +64,7 @@ impl AreaTriggerEntry {
     }
 }
 
-/// One `areatrigger_teleport` row (`AreaTriggerTeleport`).
+/// One `areatrigger_teleport` row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaTriggerTeleport {
     pub message: String,
@@ -108,19 +103,19 @@ impl AreaTriggerStore {
         self.taverns.len()
     }
 
-    /// `ObjectMgr::GetQuestForAreaTrigger`.
+    /// Quest for a trigger (0 when none).
     #[must_use]
     pub fn quest_for_trigger(&self, trigger_id: u32) -> u32 {
         self.quest_relations.get(&trigger_id).copied().unwrap_or(0)
     }
 
-    /// `ObjectMgr::IsTavernAreaTrigger`.
+    /// Whether the trigger is a tavern trigger.
     #[must_use]
     pub fn is_tavern(&self, trigger_id: u32) -> bool {
         self.taverns.contains(&trigger_id)
     }
 
-    /// `ObjectMgr::GetAreaTrigger`.
+    /// Looks up a trigger by id.
     #[must_use]
     pub fn get(&self, trigger_id: u32) -> Option<&AreaTriggerEntry> {
         self.triggers.get(&trigger_id)
@@ -132,15 +127,14 @@ impl AreaTriggerStore {
         self.triggers.insert(entry.id, entry);
     }
 
-    /// `ObjectMgr::GetAreaTriggerTeleport`.
+    /// Looks up a teleport by trigger id.
     #[must_use]
     pub fn teleport(&self, trigger_id: u32) -> Option<&AreaTriggerTeleport> {
         self.teleports.get(&trigger_id)
     }
 
-    /// `ObjectMgr::GetMapEntranceTrigger`: first teleport
-    /// whose destination is `map_id` (fork iterates the
-    /// unordered map; single-entrance maps are the norm).
+    /// First teleport whose destination is `map_id` (single-entrance
+    /// maps are the norm).
     #[must_use]
     pub fn entrance_for_map(&self, map_id: u32) -> Option<(u32, &AreaTriggerTeleport)> {
         self.teleports
@@ -150,8 +144,7 @@ impl AreaTriggerStore {
             .map(|(id, tele)| (*id, tele))
     }
 
-    /// `ObjectMgr::GetGoBackTrigger`: teleport out of a
-    /// dungeon to its ghost-entrance continent map.
+    /// Teleport out of a dungeon to its ghost-entrance continent map.
     #[must_use]
     pub fn go_back_trigger(
         &self,
@@ -180,16 +173,15 @@ impl AreaTriggerStore {
     ) -> Self {
         let mut trigger_map: HashMap<u32, AreaTriggerEntry> =
             triggers.into_iter().map(|t| (t.id, t)).collect();
-        // Fork fixups: condition/cooldown without a
-        // script are zeroed.
+        // Fixups: condition/cooldown without a script are zeroed.
         for trigger in trigger_map.values_mut() {
             if !trigger.has_script() {
                 trigger.condition_id = 0;
                 trigger.cooldown = 0;
             }
         }
-        // Fork drops teleports with unknown trigger,
-        // unknown target map, or zero destination.
+        // Dropped teleports: unknown trigger, unknown target map,
+        // or zero destination.
         let teleport_map: HashMap<u32, AreaTriggerTeleport> = teleports
             .into_iter()
             .filter(|(id, tele)| {
@@ -322,7 +314,7 @@ mod tests {
         let t = sphere(78);
         assert!(t.contains(0, 104.0, 200.0, 10.0, 0.0));
         assert!(!t.contains(0, 106.0, 200.0, 10.0, 0.0));
-        // Fork handler passes delta 5.0.
+        // The handler passes delta 5.0.
         assert!(t.contains(0, 109.0, 200.0, 10.0, 5.0));
         assert!(!t.contains(1, 100.0, 200.0, 10.0, 5.0));
     }

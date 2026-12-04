@@ -1,27 +1,26 @@
-//! Creature AI (Slice 6a): proximity aggro, the
-//! `BasicAI` combat loop over the `mangos-threat`
-//! manager, white melee with the C++ outcome table,
-//! creature spell-list casting, and evade/home.
-//! Slice 6b adds the `CreatureEventAI` runtime (event
-//! holders, 500 ms cadence, phases) driving the DB
+//! Creature AI: proximity aggro, the basic combat
+//! loop over the `mangos-threat` manager, white
+//! melee with the outcome table, creature spell-list
+//! casting, and evade/home. The event runtime (event
+//! holders, 500 ms cadence, phases) drives the DB
 //! script engine in `scripts.rs`, plus scripted flee.
 //!
-//! Recorded subset deviations: no assistance calls
-//! (`CallAssistance`), no pet/charm handling, proximity
-//! aggro uses the faction-reaction hostile bit but
-//! spell targeting still uses the player-vs-creature
+//! Recorded subset deviations: no assistance calls,
+//! no pet/charm handling, proximity aggro uses the
+//! faction-reaction hostile bit but spell targeting
+//! still uses the player-vs-creature
 //! `is_hostile_pair` approximation, static
 //! creature flags beyond critter/totem types are not
 //! consulted, spell-list target types outside
 //! self/victim/random-threat fall back to the victim,
-//! `CF_MAIN_RANGED_SPELL` kiting and spell-list scripts
-//! are not modeled (Slice 6b engine), in-combat mana
-//! regen is identity (out-of-combat max/3 regen is
-//! implemented), melee facing/leeway is reach-only,
-//! dual wield does not exist (`BASE_ATTACK` only), the
-//! player damage fields are the unarmed bases until
-//! item-stat projection lands, and `IsOutOfThreatArea`
-//! is existence+alive only.
+//! ranged-spell kiting and spell-list scripts are not
+//! modeled, in-combat mana regen is identity
+//! (out-of-combat max/3 regen is implemented), melee
+//! facing/leeway is reach-only, dual wield does not
+//! exist (base attack only), the player damage fields
+//! are the unarmed bases until item-stat projection
+//! lands, and threat-area checks are existence+alive
+//! only.
 
 use mangos_entities::creature::Creature;
 use mangos_entities::unit::UnitVisibility;
@@ -62,11 +61,10 @@ const CREATURE_Z_ATTACK_RANGE: f32 = 3.0;
 const MAX_LEVEL_DIFF_FOR_AGGRO_RANGE: i32 = 25;
 /// `REGEN_TIME_CREATURE_FULL` fallback (regen tick).
 const REGEN_TIME_MS: u32 = 1000;
-/// Player combat-drop delay after the last damage
-/// (`m_combatTimer` approximation).
+/// Player combat-drop delay after the last damage.
 const PLAYER_COMBAT_DROP_MS: u32 = 5000;
 
-// HitInfo (5875 branch, build > 1_9_4).
+// Hit outcome bits.
 const HITINFO_AFFECTS_VICTIM: u32 = 0x0000_0002;
 const HITINFO_MISS: u32 = 0x0000_0010;
 const HITINFO_CRITICALHIT: u32 = 0x0000_0080;
@@ -94,25 +92,24 @@ const CREATURE_CASTING_DELAY: u32 = 1200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AiKind {
-    /// `NullAI` / passive templates (critters, totems).
+    /// Null / passive templates (critters, totems).
     Null,
-    /// `BasicAI` core.
+    /// Basic combat core.
     Basic,
-    /// `CreatureEventAI`: the Basic core plus DB event
+    /// Event AI: the Basic core plus DB event
     /// processing (`ai_name == "EventAI"`).
     EventAi,
 }
 
-/// One event's live state (`CreatureEventAIHolder`
-/// minus the event copy, which sits beside it).
+/// One event's live state (minus the event copy,
+/// which sits beside it).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EventHolder {
     pub time_ms: u32,
     pub enabled: bool,
 }
 
-/// Per-creature `EventAI` runtime
-/// (`CreatureEventAI` state).
+/// Per-creature event runtime.
 pub(crate) struct EventAiRuntime {
     pub events: Vec<EventAiEvent>,
     pub holders: Vec<EventHolder>,
@@ -126,7 +123,7 @@ pub(crate) struct SpellRuntime {
     cooldown_ms: u32,
 }
 
-/// Per-creature AI runtime (`CreatureAI` subset).
+/// Per-creature AI runtime.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct CreatureAi {
     pub kind: AiKind,
@@ -138,31 +135,31 @@ pub(crate) struct CreatureAi {
     pub casting_delay_ms: u32,
     pub evading: bool,
     pub regen_timer_ms: u32,
-    /// `EventAI` `m_Phase` (0..31).
+    /// Event phase (0..31).
     pub phase: u8,
     pub eventai: Option<EventAiRuntime>,
-    /// `SetMeleeAttack` toggle.
+    /// Melee-attack toggle.
     pub melee_enabled: bool,
-    /// `SetCombatMovement` toggle (chase on/off).
+    /// Combat-movement toggle (chase on/off).
     pub combat_movement: bool,
     /// Scripted flee expiry (map ms; 0 = not fleeing).
     pub flee_until_ms: u32,
     pub flee_from: ObjectGuid,
     pub flee_next_ms: u32,
-    /// `UpdateLeashExtensionTime` write half (S-41G home-range
-    /// model): map-ms until which the leash stays extended.
-    /// The fork's 12 s `IsOutOfThreatArea` consumer is unmodeled
+    /// Leash-extension write half (home-range model):
+    /// map-ms until which the leash stays extended.
+    /// The 12 s threat-area consumer is unmodeled
     /// (named remainder at the extension call sites).
     pub leash_extended_until_ms: u32,
-    /// `SetInvincibilityHpThreshold`.
+    /// Invincibility HP threshold.
     pub invincibility_hp: u32,
-    /// `ScriptedAI::m_uiEvadeCheckCooldown` (ctor 2500): throttle
-    /// for `EnterEvadeIfOutOfCombatArea` (S-41G home-range model).
+    /// Evade-check cooldown: throttle for the
+    /// out-of-combat-area evade check (home-range
+    /// model).
     pub evade_check_cooldown_ms: u32,
-    /// `SCRIPT_COMMAND_SET_REACT_STATE` override.
+    /// React-state script override.
     pub react_override: Option<u8>,
-    /// Hand-ported `CreatureAI` script state
-    /// (`script_name` binding, Tier 3 Slice 2 step 3).
+    /// Creature script state (`script_name` binding).
     pub script: Option<crate::content::CreatureScriptAi>,
 }
 
@@ -216,7 +213,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn archaedas_minion_mut(
         &mut self,
     ) -> Option<&mut crate::content::ArchaedasMinionAi> {
@@ -240,7 +237,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn blackhand_veteran_mut(
         &mut self,
     ) -> Option<&mut crate::content::BlackhandVeteranAi> {
@@ -250,7 +247,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn commander_felstrom_mut(
         &mut self,
     ) -> Option<&mut crate::content::CommanderFelstromAi> {
@@ -288,7 +285,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn dark_touched_warrior_mut(
         &mut self,
     ) -> Option<&mut crate::content::DarkTouchedWarriorAi> {
@@ -312,7 +309,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn death_talon_captain_mut(
         &mut self,
     ) -> Option<&mut crate::content::DeathTalonCaptainAi> {
@@ -322,7 +319,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn death_talon_seether_mut(
         &mut self,
     ) -> Option<&mut crate::content::DeathTalonSeetherAi> {
@@ -332,7 +329,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn emperor_thaurissan_mut(
         &mut self,
     ) -> Option<&mut crate::content::EmperorThaurissanAi> {
@@ -342,7 +339,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn eris_peasant_mut(
         &mut self,
     ) -> Option<&mut crate::content::ErisHavenfirePeasantAi> {
@@ -394,7 +391,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn general_angerforge_mut(
         &mut self,
     ) -> Option<&mut crate::content::GeneralAngerforgeAi> {
@@ -404,7 +401,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn gerstahn_mut(
         &mut self,
     ) -> Option<&mut crate::content::HighInterrogatorGerstahnAi> {
@@ -414,7 +411,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn golem_lord_argelmach_mut(
         &mut self,
     ) -> Option<&mut crate::content::GolemLordArgelmachAi> {
@@ -431,7 +428,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn gorosh_the_dervish_mut(
         &mut self,
     ) -> Option<&mut crate::content::GoroshTheDervishAi> {
@@ -455,7 +452,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn high_inquisitor_fairbanks(
         &self,
     ) -> Option<&crate::content::HighInquisitorFairbanksAi> {
@@ -465,7 +462,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn high_inquisitor_fairbanks_mut(
         &mut self,
     ) -> Option<&mut crate::content::HighInquisitorFairbanksAi> {
@@ -475,7 +472,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn houndmaster_loksey_mut(
         &mut self,
     ) -> Option<&mut crate::content::HoundmasterLokseyAi> {
@@ -485,7 +482,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn interrogator_vishas_mut(
         &mut self,
     ) -> Option<&mut crate::content::InterrogatorVishasAi> {
@@ -495,7 +492,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn jandice_illusion_mut(
         &mut self,
     ) -> Option<&mut crate::content::JandiceIllusionAi> {
@@ -505,7 +502,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn kt_shadow_fissure_mut(
         &mut self,
     ) -> Option<&mut crate::content::KtShadowFissureAi> {
@@ -550,7 +547,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn malgen_longspear_mut(
         &mut self,
     ) -> Option<&mut crate::content::MalgenLongspearAi> {
@@ -560,7 +557,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn mistress_nagmara_mut(
         &mut self,
     ) -> Option<&mut crate::content::MistressNagmaraAi> {
@@ -570,7 +567,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn moira_bronzebeard_mut(
         &mut self,
     ) -> Option<&mut crate::content::MoiraBronzebeardAi> {
@@ -580,7 +577,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn naxx_plague_slime_mut(
         &mut self,
     ) -> Option<&mut crate::content::NaxxPlagueSlimeAi> {
@@ -604,7 +601,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn overlord_wyrmthalak_mut(
         &mut self,
     ) -> Option<&mut crate::content::OverlordWyrmthalakAi> {
@@ -614,7 +611,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn plugger_spazzring_mut(
         &mut self,
     ) -> Option<&mut crate::content::PluggerSpazzringAi> {
@@ -687,7 +684,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn sapphiron_blizzard_mut(
         &mut self,
     ) -> Option<&mut crate::content::SapphironBlizzardAi> {
@@ -718,7 +715,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn snokh_blackspine_mut(
         &mut self,
     ) -> Option<&mut crate::content::SnokhBlackspineAi> {
@@ -742,7 +739,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn spirit_of_naxxramas_mut(
         &mut self,
     ) -> Option<&mut crate::content::SpiritOfNaxxramasAi> {
@@ -773,7 +770,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn twilight_corrupter_mut(
         &mut self,
     ) -> Option<&mut crate::content::TwilightCorrupterAi> {
@@ -783,7 +780,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn watcher_blomberg_mut(
         &mut self,
     ) -> Option<&mut crate::content::WatcherBlombergAi> {
@@ -793,7 +790,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn watchman_doomgrip_mut(
         &mut self,
     ) -> Option<&mut crate::content::WatchmanDoomgripAi> {
@@ -817,7 +814,7 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn new(kind: AiKind, owner: ObjectGuid, spells: Vec<SpellRuntime>) -> Self {
         Self {
             kind,
@@ -926,12 +923,12 @@ impl Map {
     }
 
     /// Has a `BasicAI` combat core (Basic or `EventAI`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn ai_kind_is_basic(creature: &Creature) -> bool {
         Self::ai_kind_for(creature) != AiKind::Null
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn ai_kind_for(creature: &Creature) -> AiKind {
         let info = &creature.info;
         if info.ai_name == "NullAI"
@@ -950,7 +947,7 @@ impl Map {
     /// `ReactStates` subset: 0 passive, 1 defensive,
     /// 2 aggressive (from the ctor/`UpdateEntry` arms
     /// reachable with loaded template data).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn react_state_for(creature: &Creature) -> u8 {
         let info = &creature.info;
         if info.creature_type == CREATURE_TYPE_TOTEM {
@@ -1010,13 +1007,13 @@ impl Map {
         }
     }
 
-    /// `Creature::SelectAttackingTarget` (no-spell arm;
-    /// `Creature.cpp:2987`) over the online threat list.
-    /// `target`: fork `AttackingTarget` (RANDOM 0,
-    /// TOPAGGRO 1, BOTTOMAGGRO 2, NEAREST 3, FARTHEST 4);
-    /// `flags`: fork `SelectFlags` (`CreatureDefines.h:516`).
-    /// FARTHEST uses center distance (fork
-    /// `GetCombatDistance` unmodeled).
+    /// Attacking-target selection (no-spell arm) over
+    /// the online threat list.
+    /// `target`: RANDOM 0, TOPAGGRO 1, BOTTOMAGGRO 2,
+    /// NEAREST 3, FARTHEST 4;
+    /// `flags`: select-flags bitset.
+    /// FARTHEST uses center distance (combat distance
+    /// unmodeled).
     pub(crate) fn select_attacking_target(
         &mut self,
         guid: ObjectGuid,
@@ -1027,9 +1024,8 @@ impl Map {
         self.select_attacking_target_for_spell(guid, target, position, None, flags)
     }
 
-    /// `Creature::SelectAttackingTarget` spell arm
-    /// (`Creature.cpp:2987`; `Creature.h:414-415`): same modes
-    /// as the no-spell arm, plus the fork `pSpellInfo`
+    /// Attacking-target selection, spell arm: same
+    /// modes as the no-spell arm, plus the spell
     /// range gate in the requirement check.
     pub(crate) fn select_attacking_target_for_spell(
         &mut self,
@@ -1109,13 +1105,13 @@ impl Map {
         }
     }
 
-    /// `Unit::DoResetThreat` (`Unit.cpp`): zero every nonzero
-    /// online threat entry via `modifyThreatPercent(-100)`.
-    /// Fork-exact: the C++ `-100` arm keeps the reference at
-    /// zero threat (only `< -100` removes), so the entries
-    /// survive, the current victim is untouched, and a guid
-    /// with no AI entry is a silent no-op (the fork's
-    /// `CanHaveThreatList`/empty-list early return).
+    /// Threat reset: zero every nonzero online threat
+    /// entry via `modifyThreatPercent(-100)`. The
+    /// `-100` arm keeps the reference at zero threat
+    /// (only `< -100` removes), so the entries
+    /// survive, the current victim is untouched, and
+    /// a guid with no AI entry is a silent no-op
+    /// (empty-list early return).
     pub(crate) fn do_reset_threat(&mut self, guid: ObjectGuid) {
         let Some(mut ai) = self.ai.remove(&guid) else {
             return;
@@ -1136,17 +1132,17 @@ impl Map {
         self.ai.insert(guid, ai);
     }
 
-    /// `SelectUnit(SELECT_TARGET_RANDOM, 0)` script shorthand
-    /// (fork default flags `SELECT_FLAG_NO_TOTEM`).
+    /// Random-hostile script shorthand (default flags
+    /// exclude totems).
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn select_random_hostile(&mut self, guid: ObjectGuid) -> Option<ObjectGuid> {
         self.select_attacking_target(guid, 0, 0, 0x100)
     }
 
-    /// `Creature::MeetsSelectAttackingRequirement`
-    /// (`Creature.cpp:2834`): all flag arms, then the
-    /// always-applied dead/mask/friendly gates, then the
-    /// spell-range gate when `spell_id` is set.
+    /// Select-attacking requirement: all flag arms,
+    /// then the always-applied dead/mask/friendly
+    /// gates, then the spell-range gate when
+    /// `spell_id` is set.
     fn meets_select_requirement(
         &mut self,
         guid: ObjectGuid,
@@ -1166,10 +1162,10 @@ impl Map {
         const SELECT_FLAG_PET: u32 = 0x400;
         const SELECT_FLAG_NOT_PLAYER: u32 = 0x800;
         const SELECT_FLAG_POWER_NOT_MANA: u32 = 0x1000;
-        // SPAWNING | NOT_ATTACKABLE_1 | NON_ATTACKABLE_2 |
-        // TAXI_FLIGHT | NOT_SELECTABLE (`UnitDefines.h`).
+        // Untargetable mask bits (spawning, taxi,
+        // not-attackable, not-selectable).
         const MASK: u32 = 0x0000_0002 | 0x0000_0080 | 0x0001_0000 | 0x0010_0000 | 0x0200_0000;
-        // Powers (`SharedDefines.h`): MANA 0, RAGE 1, ENERGY 3.
+        // Power types: mana 0, rage 1, energy 3.
         let power = self
             .unit_base(target)
             .map_or(255, mangos_entities::unit::UnitBase::power_type);
@@ -1218,9 +1214,8 @@ impl Map {
                 return false;
             }
         }
-        // Fork rejects non-players AND game masters here
-        // (`Creature.cpp:2868`); the GM bit rides on
-        // `player_is_game_master` (`AbstractPlayer.h`).
+        // Rejects non-players AND game masters here;
+        // the GM bit rides on `player_is_game_master`.
         if flags & SELECT_FLAG_PLAYER_NOT_GM != 0
             && (!target.is_player() || self.player_is_game_master(target))
         {
@@ -1239,12 +1234,12 @@ impl Map {
         if unit_flags & MASK != 0 {
             return false;
         }
-        // Fork `IsFriendlyTo` (`Creature.cpp:2876-2877`): always
-        // applied, outside the `selectFlags` if-block.
+        // Friendly check: always applied, outside the
+        // select-flags block.
         if self.is_friendly_to(guid, target) {
             return false;
         }
-        // Fork `pSpellInfo` range gate (`Creature.cpp:2880-2881`).
+        // Spell range gate.
         if let Some(spell) = spell_id
             && !self.spell_target_in_range(guid, target, spell)
         {
@@ -1272,23 +1267,24 @@ impl Map {
         false
     }
 
-    /// Fork `Unit::IsFriendlyTo` (`Unit.cpp:4630`) for the
-    /// selector: same-side pairs are friendly. Creature-vs-
-    /// creature threat members that are genuinely hostile
-    /// (unmodeled without faction templates) read as friendly
-    /// here; totems at unflagged sites are the known case and
-    /// totem selection is never correct behavior.
+    /// Friendly check for the selector: same-side
+    /// pairs are friendly. Creature-vs-creature threat
+    /// members that are genuinely hostile (unmodeled
+    /// without faction templates) read as friendly
+    /// here; totems at unflagged sites are the known
+    /// case and totem selection is never correct
+    /// behavior.
     fn is_friendly_to(&self, source: ObjectGuid, target: ObjectGuid) -> bool {
         self.combat_side(source) == self.combat_side(target)
     }
 
-    /// Fork `SpellEntry::IsTargetInRange` (`SpellEntry.cpp:1056`)
-    /// selection pre-check: ANYWHERE (idx 13) always passes,
-    /// COMBAT (idx 2) is melee reach, `SELF_ONLY` (idx 1) needs
-    /// the caster itself (radius/trigger recursion unmodeled),
-    /// otherwise 3D center distance must sit in `[min, max)`.
-    /// Missing spell or range rows fail open; the cast-time
-    /// checks own the miss.
+    /// Target-in-range selection pre-check: ANYWHERE
+    /// (idx 13) always passes, COMBAT (idx 2) is melee
+    /// reach, `SELF_ONLY` (idx 1) needs the caster
+    /// itself (radius/trigger recursion unmodeled),
+    /// otherwise 3D center distance must sit in
+    /// `[min, max)`. Missing spell or range rows fail
+    /// open; the cast-time checks own the miss.
     fn spell_target_in_range(&self, source: ObjectGuid, target: ObjectGuid, spell_id: u32) -> bool {
         const RANGE_IDX_SELF_ONLY: u32 = 1;
         const RANGE_IDX_COMBAT: u32 = 2;
@@ -1315,9 +1311,9 @@ impl Map {
         dist < range.max && dist >= range.min
     }
 
-    /// `SelectHostileTarget` over the threat manager
-    /// (shared by the generic loop and hand-ported
-    /// script AIs).
+    /// Hostile-target selection over the threat
+    /// manager (shared by the generic loop and script
+    /// AIs).
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn get_hostile_target(&mut self, guid: ObjectGuid) -> Option<ObjectGuid> {
         let mut ai = self.ai.remove(&guid)?;
@@ -1331,7 +1327,6 @@ impl Map {
 
     /// Build the runtime rows of one creature spell
     /// list (initial delays rolled).
-    /// `CreatureAI::SetSpellsList`.
     #[allow(dead_code)] // generated accessor; lane uses direct match
     /// Build the runtime rows of one creature spell
     /// list (initial delays rolled).
@@ -1411,19 +1406,17 @@ impl Map {
         if !self.unit_is_alive(target) || !target.is_player() {
             return false;
         }
-        // `m_creature->IsHostileTo(pWho)` (BasicAI.cpp:64):
-        // proximity aggro only against reaction-hostile
+        // Proximity aggro only against reaction-hostile
         // players; friendly/neutral NPCs (town guards,
-        // quest givers) never initiate. GuardAI's extra
+        // quest givers) never initiate. The extra guard
         // arms (attacking a friendly, hostile-to-players)
         // are not modeled here.
-        // UNMODELED: GuardAI::MoveInLineOfSight extra arms.
+        // UNMODELED: guard line-of-sight extra arms.
         if !self.creature_hostile_to_player(creature, target) {
             return false;
         }
-        // `MoveInLineOfSight` rides visibility notifiers:
-        // no aggro before the creature is in the player's
-        // view.
+        // Aggro rides visibility notifiers: no aggro
+        // before the creature is in the player's view.
         if !self
             .visible_to(target)
             .is_some_and(|v| v.contains(&creature))
@@ -1460,11 +1453,12 @@ impl Map {
         self.creatures.get(&guid).map_or(0, Self::react_state_for)
     }
 
-    /// `Unit::SetReactState` (`Unit.h:242`, S-41F): the
-    /// `m_reactState` write, mirrored onto the creature's stored
-    /// state and the AI `react_override` (exactly the two writes
-    /// of the generic-script `SET_REACT_STATE` arm; creatures
-    /// without an AI entry keep template reads, same as the arm).
+    /// React-state write (home-range model): mirrored
+    /// onto the creature's stored state and the AI
+    /// `react_override` (exactly the two writes of the
+    /// generic-script set-react-state arm; creatures
+    /// without an AI entry keep template reads, same
+    /// as the arm).
     pub(crate) fn unit_set_react_state(&mut self, guid: ObjectGuid, state: u8) {
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.react_state = state;
@@ -1474,8 +1468,8 @@ impl Map {
         }
     }
 
-    /// `CreatureAI::AttackStart` + `SetInCombatWith`
-    /// (proximity/damage entry into combat).
+    /// Combat entry (proximity/damage entry into
+    /// combat).
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn enter_combat(&mut self, creature: ObjectGuid, target: ObjectGuid) {
         self.ensure_ai(creature);
@@ -1497,8 +1491,7 @@ impl Map {
             u.last_combat_ms = now;
         }
         if fresh {
-            // `npc_escortAI::EnterCombat` combat-start
-            // record (Tier 4 B0-6).
+            // Escort combat-start record.
             self.escort_on_enter_combat(creature);
             self.instance_on_creature_enter_combat(creature);
             self.eventai_enter_combat(creature, target);
@@ -1513,14 +1506,13 @@ impl Map {
         self.attack_start(creature, target);
     }
 
-    /// `Creature::SetInCombatWithZone(initialPulse=true)`
-    /// (`Creature.cpp:2781`) reduced: instance maps only,
-    /// every living player on the map enters combat with
-    /// the creature, closest first (the fork's initial
-    /// `AttackStart` pulse). Not modeled: the
-    /// `CSTATE_COMBAT_WITH_ZONE` leash state, pet
-    /// `EnterCombatWithTarget`, and the full
-    /// `IsValidAttackTarget` flag/faction screen (alive
+    /// Zone combat-start, reduced: instance maps only,
+    /// every living player on the map enters combat
+    /// with the creature, closest first (initial
+    /// attack-start pulse). Not modeled: the
+    /// combat-with-zone leash state, pet
+    /// enter-combat-with-target, and the full
+    /// valid-attack-target flag/faction screen (alive
     /// only).
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn set_in_combat_with_zone(&mut self, creature: ObjectGuid) {
@@ -1666,19 +1658,19 @@ impl Map {
         self.ai.get(&creature).is_some_and(|ai| ai.in_combat)
     }
 
-    /// `Unit::Attack`: set the melee victim, target
-    /// field and swing timer; `SMSG_ATTACKSTART`.
+    /// Melee attack start: set the melee victim,
+    /// target field and swing timer;
+    /// `SMSG_ATTACKSTART`.
     pub fn attack_start(&mut self, attacker: ObjectGuid, victim: ObjectGuid) {
         if !self.unit_is_alive(attacker) || !self.unit_is_alive(victim) {
             return;
         }
-        // Fork `CreatureAI::AttackStart` enters combat
-        // (`Unit::Attack` + `SetInCombatWith`): threat entry
-        // plus the fresh-combat `Aggro` hook. Script bodies
-        // transcribe that call to this helper, so a creature
+        // Combat entry: threat entry plus the
+        // fresh-combat aggro hook. Script bodies route
+        // that call to this helper, so a creature
         // attacker out of combat routes through
         // `enter_combat` (which ends by setting the victim
-        // here). Pets keep the plain victim set (PetAI owns
+        // here). Pets keep the plain victim set (pet AI owns
         // their combat entry).
         if attacker.is_creature() && !self.is_pet(attacker) && !self.ai_in_combat(attacker) {
             self.enter_combat(attacker, victim);
@@ -1705,8 +1697,8 @@ impl Map {
         self.broadcast_movement(attacker, &packet);
     }
 
-    /// `Unit::AttackStop` + `SMSG_ATTACKSTOP` (packed
-    /// guids + 0 on 5875).
+    /// Melee attack stop + `SMSG_ATTACKSTOP` (packed
+    /// guids + trailing 0).
     pub fn attack_stop(&mut self, attacker: ObjectGuid) {
         let victim = self
             .unit_base_mut(attacker)
@@ -1750,8 +1742,8 @@ impl Map {
         }
     }
 
-    /// `Creature::Update` AI half + `BasicAI::UpdateAI`
-    /// + melee-timer decrement for every unit.
+    /// Creature-update AI half + basic combat loop +
+    /// melee-timer decrement for every unit.
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn update_ai(&mut self, diff_ms: u32) {
         self.process_home_arrivals();
@@ -1785,26 +1777,25 @@ impl Map {
         if !self.unit_is_alive(guid) {
             return;
         }
-        // Fork `Creature::Update` (`Creature.cpp:942-959`) ticks
-        // `AI()->UpdateAI(diff)` with no visibility gate — only
-        // perception is visibility-gated (`Unit::isVisibleFor`,
-        // `Unit.cpp:6553`). Attach before the gate so script state
-        // exists from the first tick even while hidden.
+        // The creature update ticks the AI with no
+        // visibility gate — only perception is
+        // visibility-gated. Attach before the gate so
+        // script state exists from the first tick even
+        // while hidden.
         self.ensure_ai(guid);
         // Hidden patrol spawns (Deadmines) stay inert
         // (legacy alias folded into `get_visibility`): the generic
         // path below stays gated, but scripted updates run while
-        // hidden — those bodies carry the fork's own visibility
-        // arms (e.g. `npc_murkdeepAI::UpdateAI`,
-        // `darkshore.cpp:1066`).
+        // hidden — those bodies carry their own visibility
+        // arms.
         if self.get_visibility(guid) != UnitVisibility::On {
             if self.ai.get(&guid).is_some_and(|ai| ai.script.is_some()) {
                 self.creature_script_update(guid, diff_ms);
             }
             return;
         }
-        // Controlled pets run the PetAI subset instead
-        // of creature AI (Tier 1 Slice 2).
+        // Controlled pets run the pet subset instead
+        // of creature AI.
         if self.is_pet(guid) {
             self.regenerate_creature(guid, diff_ms);
             self.pet_ai_update(guid);
@@ -1927,13 +1918,12 @@ impl Map {
         (dx * dx + dy * dy).sqrt() > check_dist
     }
 
-    /// `CreatureAI::EnterEvadeMode`.
+    /// Enters evade mode.
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn enter_evade_mode(&mut self, guid: ObjectGuid) {
-        // `InstanceData::OnCreatureEvade` (fork fires it from
-        // `CreatureAI::EnterEvadeMode`).
+        // Instance evade hook.
         self.instance_on_creature_evade(guid);
-        // `SetLootRecipient(nullptr)` on evade.
+        // Clear the loot recipient on evade.
         self.clear_loot_tap(guid);
         self.attack_stop(guid);
         self.cancel_cast(guid, false);
@@ -1962,23 +1952,21 @@ impl Map {
             master.clear(self, guid);
             self.motion.entry(guid).or_insert(master);
         }
-        // Tier 4 B0-6: escorting/following creatures
-        // return to their escort anchor instead of
-        // walking home.
+        // Escorting/following creatures return to
+        // their escort anchor instead of walking home.
         if !self.escort_on_evade(guid) {
             self.creature_move_home(guid);
         }
     }
 
-    /// `Unit::DeleteThreatList` (`Unit.cpp:7542`,
-    /// `m_threatManager.clearReferences()`).
+    /// Deletes the threat list.
     pub(crate) fn delete_threat_list(&mut self, guid: ObjectGuid) {
         if let Some(ai) = self.ai.get_mut(&guid) {
             ai.threat.clear_references();
         }
     }
 
-    /// `Creature::IsInEvadeMode` (`Creature.cpp:3090`) subset:
+    /// Evade-mode check subset:
     /// script evade flag + `HOME_MOTION_TYPE`. The pet-owner and
     /// formation-leader arms have no counterpart here.
     pub(crate) fn is_in_evade_mode(&self, guid: ObjectGuid) -> bool {
@@ -1988,9 +1976,9 @@ impl Map {
         self.motion_type_of(guid) == HOME_MOTION_TYPE
     }
 
-    /// `Creature::SetCombatStartPosition` (`Creature.cpp`): re-seat
-    /// the leash anchor at the current position (fork sets X/Y/Z
-    /// only; the combat-start timestamp is left alone).
+    /// Combat-start re-seat: re-seat the leash
+    /// anchor at the current position (position only;
+    /// the combat-start timestamp is left alone).
     pub(crate) fn creature_set_combat_start(&mut self, guid: ObjectGuid) {
         let Some(pos) = self.unit_position(guid) else {
             return;
@@ -2000,11 +1988,10 @@ impl Map {
         }
     }
 
-    /// `Creature::UpdateLeashExtensionTime` (`Creature.cpp:2701`)
-    /// write half: extend the leash by the fork's 12 s window
-    /// (`IsOutOfThreatArea`, `Creature.cpp:2681`). The consumer is
-    /// unmodeled (named remainder at the call sites); the store
-    /// matches the fork write exactly.
+    /// Leash-extension write half: extend the leash
+    /// by the 12 s window. The consumer is unmodeled
+    /// (named remainder at the call sites); the store
+    /// matches the write exactly.
     pub(crate) fn update_leash_extension_time(&mut self, guid: ObjectGuid) {
         let until = self.now_ms.saturating_add(12_000);
         if let Some(ai) = self.ai.get_mut(&guid) {
@@ -2021,8 +2008,8 @@ impl Map {
         })
     }
 
-    /// Out-of-combat creature regen (`RegenerateAll`:
-    /// max/3 per regen tick for health and mana).
+    /// Out-of-combat creature regen (max/3 per regen
+    /// tick for health and mana).
     fn regenerate_creature(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(ai) = self.ai.get_mut(&guid) else {
@@ -2201,7 +2188,7 @@ impl Map {
             if entry.cast_flags & CF_TARGET_CASTING != 0 && !self.casts.contains_key(&victim) {
                 continue;
             }
-            // Probability roll (`SPELL_FAILED_TRY_AGAIN`).
+            // Probability roll (failures retry).
             let roll = self.rng.frand(0.0, 100.0);
             if roll >= f32::from(entry.probability) {
                 self.reset_spell_cooldown(guid, i, &entry);
@@ -2225,8 +2212,8 @@ impl Map {
             if outcome == CastOutcome::Started {
                 dont_cast = !triggered;
                 self.reset_spell_cooldown(guid, i, &entry);
-                // `creature_spells_scripts` companion
-                // script (`ScriptsStart`), Slice 6b.
+                // Companion script from the creature
+                // spell-scripts store.
                 if entry.script_id != 0
                     && let Some(steps) = self
                         .stores
@@ -2268,8 +2255,8 @@ impl Map {
         }
     }
 
-    /// `MeleeMissChanceCalc(BASE_ATTACK)` at maxed
-    /// weapon/defense skills (no skill system yet).
+    /// Melee miss chance at maxed weapon/defense
+    /// skills (no skill system yet).
     #[allow(clippy::cast_precision_loss)]
     fn melee_miss_chance(&self, attacker: ObjectGuid, victim: ObjectGuid) -> f32 {
         let skill_diff = self.skill_max_for_level(attacker) - self.skill_max_for_level(victim);
@@ -2287,7 +2274,7 @@ impl Map {
         miss.clamp(0.0, 60.0)
     }
 
-    /// `GetUnitDodgeChance`: players read the percentage
+    /// Dodge chance: players read the percentage
     /// field (set at materialization), creatures 5%.
     fn unit_dodge_chance(&self, guid: ObjectGuid) -> f32 {
         if self.casts.contains_key(&guid) {
@@ -2306,7 +2293,7 @@ impl Map {
         }
     }
 
-    /// `GetUnitParryChance`.
+    /// Parry chance.
     fn unit_parry_chance(&self, guid: ObjectGuid) -> f32 {
         if self.casts.contains_key(&guid) {
             return 0.0;
@@ -2324,7 +2311,7 @@ impl Map {
         }
     }
 
-    /// `GetUnitBlockChance` (players 0 until shield
+    /// Block chance (players 0 until shield
     /// detection lands with item stats).
     fn unit_block_chance(&self, guid: ObjectGuid) -> f32 {
         if self.casts.contains_key(&guid) || guid.is_player() {
@@ -2341,12 +2328,11 @@ impl Map {
         }
     }
 
-    /// `GetShieldBlockValue`: creature arm
-    /// (`level/2 + strength/20`); players 0 (no shield).
+    /// Shield block value: creature arm (`level/2 +
+    /// strength/20`); players 0 (no shield).
     pub(crate) fn unit_block_value(&self, guid: ObjectGuid) -> u32 {
         if guid.is_player() {
-            // `Player::GetShieldBlockValue`
-            // (`Player.cpp:5178-5185`) at pct identity:
+            // Player shield-block value at pct identity:
             // flat group + strength / 20 - 1, floored.
             let Some(entry) = self.players.get(&guid) else {
                 return 0;
@@ -2373,9 +2359,9 @@ impl Map {
         f32::from_bits(self.unit_value_u32(guid, offsets::UNIT_FIELD_STAT0 + stat))
     }
 
-    /// `GetUnitCriticalChance(BASE_ATTACK, victim)`:
-    /// players read the percentage field, creatures 5%,
-    /// plus the defense-skill adjustment.
+    /// Critical chance: players read the percentage
+    /// field, creatures 5%, plus the defense-skill
+    /// adjustment.
     #[allow(clippy::cast_precision_loss)]
     fn unit_crit_chance(&self, attacker: ObjectGuid, victim: ObjectGuid) -> f32 {
         let mut crit = if attacker.is_player() {
@@ -2395,8 +2381,8 @@ impl Map {
         crit.max(0.0)
     }
 
-    /// `UpdateMeleeAttackingState` (`BASE_ATTACK` only;
-    /// the swing itself is in the reach check of
+    /// Melee attacking state (base attack only; the
+    /// swing itself is in the reach check of
     /// `melee_swing`).
     fn update_melee_attacking(&mut self, attacker: ObjectGuid) {
         let Some(victim) = self.unit_base_mut(attacker).and_then(|u| u.melee_victim) else {
@@ -2406,12 +2392,12 @@ impl Map {
             self.attack_stop(attacker);
             return;
         }
-        // Casting units do not swing (`IsNonMeleeSpellCasted`).
+        // Casting units do not swing.
         if self.casts.contains_key(&attacker) {
             return;
         }
         // Script melee toggle + fleeing creatures do
-        // not swing (Slice 6b).
+        // not swing.
         if attacker.is_creature()
             && self
                 .ai
@@ -2445,21 +2431,18 @@ impl Map {
         }
     }
 
-    /// `CalculateMeleeDamage` + `RollMeleeOutcomeAgainst`
-    /// + `DealMeleeDamage` subset.
+    /// Melee damage + outcome roll + deal-damage subset.
     ///
-    /// Chances are integer hundredths over a 0..9999 roll,
-    /// like C++.
+    /// Chances are integer hundredths over a 0..9999 roll.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::too_many_lines
     )]
     /// Armor-reduced melee base damage before outcome
-    /// modifiers (`CalculateMeleeDamage` clean damage).
+    /// modifiers.
     fn melee_base_damage(&mut self, attacker: ObjectGuid, victim: ObjectGuid) -> u32 {
-        // Field range roll, dithered, then armor
-        // (CalculateMeleeDamage order).
+        // Field range roll, dithered, then armor.
         let min_dmg = f32::from_bits(self.unit_value_u32(attacker, offsets::UNIT_FIELD_MINDAMAGE));
         let max_dmg = f32::from_bits(self.unit_value_u32(attacker, offsets::UNIT_FIELD_MAXDAMAGE));
         let (lo, hi) = if min_dmg > max_dmg {
@@ -2565,7 +2548,7 @@ impl Map {
 
         #[allow(clippy::cast_possible_wrap)]
         let roll = self.rng.urand(0, 9999) as i32;
-        // Cumulative bands in C++ outcome order.
+        // Cumulative bands in outcome order.
         let bands: [(bool, i32, MeleeOutcome); 7] = [
             (miss_c > 0, miss_c, MeleeOutcome::Miss),
             (dodge_c > 0, dodge_c, MeleeOutcome::Dodge),
@@ -2680,9 +2663,8 @@ impl Map {
             _ => {}
         }
 
-        // Melee percent damage auras
-        // (`MeleeDamageBonusDone/Taken` pct terms,
-        // NORMAL school mask).
+        // Melee percent damage auras (done/taken pct
+        // terms, normal school mask).
         if total > 0 {
             #[allow(
                 clippy::cast_precision_loss,
@@ -2704,11 +2686,10 @@ impl Map {
         }
         if total > 0 {
             self.deal_damage(attacker, victim, total, false);
-            // `TriggerDamageShields` (fork
-            // Unit.cpp:1714): victim's DAMAGE_SHIELD
-            // auras reflect their amount to the
-            // attacker (spell hit/immunity rolls and
-            // damage-done bonuses unmodeled).
+            // Damage shields: the victim's damage-shield
+            // auras reflect their amount to the attacker
+            // (spell hit/immunity rolls and damage-done
+            // bonuses unmodeled).
             let shields: Vec<(u32, i32)> = self
                 .aura_holders(victim)
                 .iter()
@@ -2744,8 +2725,8 @@ impl Map {
         );
     }
 
-    /// `SMSG_ATTACKERSTATEUPDATE` (5875 layout, one
-    /// NORMAL-school sub-damage, no absorb/resist).
+    /// Attacker-state update (one normal-school
+    /// sub-damage, no absorb/resist).
     fn send_attacker_state(
         &mut self,
         attacker: ObjectGuid,
@@ -2775,7 +2756,7 @@ impl Map {
         self.broadcast_movement(attacker, &packet);
     }
 
-    // ------------------------------------------------ EventAI (Slice 6b)
+    // ------------------------------------------------ EventAI
 
     fn eventai_active(&self, guid: ObjectGuid) -> bool {
         self.ai
@@ -2783,8 +2764,8 @@ impl Map {
             .is_some_and(|ai| ai.kind == AiKind::EventAi && ai.eventai.is_some())
     }
 
-    /// `CreatureEventAIHolder::UpdateRepeatTimer`:
-    /// returns false (and disables) on inverted ranges.
+    /// Holder repeat timer: returns false (and
+    /// disables) on inverted ranges.
     fn holder_repeat_timer(&mut self, guid: ObjectGuid, idx: usize, min: u32, max: u32) -> bool {
         match min.cmp(&max) {
             std::cmp::Ordering::Equal => {
@@ -2809,10 +2790,9 @@ impl Map {
         }
     }
 
-    /// `CreatureEventAI::Reset` (OOC timers re-armed).
-    /// `CreatureEventAI::JustRespawned` (spawn path).
+    /// Event reset (OOC timers re-armed).
     #[allow(dead_code)] // generated accessor; lane uses direct match
-    /// `CreatureEventAI::Reset` (OOC timers re-armed).
+    /// Event reset (OOC timers re-armed).
     pub(crate) fn eventai_reset(&mut self, guid: ObjectGuid) {
         if !self.eventai_active(guid) {
             return;
@@ -2856,7 +2836,7 @@ impl Map {
         self.eventai_process_type(guid, event_type::SPAWNED, None);
     }
 
-    /// `CreatureEventAI::EnterCombat`.
+    /// Enters combat (event runtime).
     fn eventai_enter_combat(&mut self, guid: ObjectGuid, enemy: ObjectGuid) {
         if !self.eventai_active(guid) {
             return;
@@ -2937,8 +2917,7 @@ impl Map {
         }
     }
 
-    /// `CreatureEventAI::UpdateEventsOn_UpdateAI`
-    /// cadence + per-type dispatch.
+    /// Event-update cadence + per-type dispatch.
     fn eventai_update(&mut self, guid: ObjectGuid, diff_ms: u32, combat: bool) {
         if !self.eventai_active(guid) {
             return;
@@ -3026,9 +3005,8 @@ impl Map {
         }
     }
 
-    /// `UpdateEventsOn_MoveInLineOfSight` (polled at AI
-    /// tick rate while out of combat; holder timers
-    /// gate repeats).
+    /// Out-of-combat line-of-sight scan (polled at AI
+    /// tick rate; holder timers gate repeats).
     fn eventai_ooc_los_scan(&mut self, guid: ObjectGuid) {
         if !self.eventai_active(guid) || self.unit_victim(guid).is_some() {
             return;
@@ -3085,7 +3063,7 @@ impl Map {
         }
     }
 
-    /// `CreatureEventAI::ProcessEvent`.
+    /// Processes one event.
     #[allow(clippy::too_many_lines)]
     fn eventai_process_event(
         &mut self,
@@ -3359,8 +3337,8 @@ impl Map {
 
     // -- EventAI hooks called from other systems --
 
-    /// `CreatureEventAI::JustDied` + the killer's
-    /// `KilledUnit` (player victims only, as in C++).
+    /// Death hook + the killer's killed-unit hook
+    /// (player victims only).
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn eventai_on_death(&mut self, victim: ObjectGuid, killer: Option<ObjectGuid>) {
         if victim.is_creature() {
@@ -3378,7 +3356,7 @@ impl Map {
         }
     }
 
-    /// `CreatureEventAI::SpellHit`.
+    /// Spell-hit hook.
     pub(crate) fn eventai_on_spell_hit(
         &mut self,
         creature: ObjectGuid,
@@ -3415,7 +3393,7 @@ impl Map {
         }
     }
 
-    /// `CreatureEventAI::SpellHitTarget`.
+    /// Spell-hit-target hook.
     pub(crate) fn eventai_on_spell_hit_target(
         &mut self,
         creature: ObjectGuid,
@@ -3452,7 +3430,7 @@ impl Map {
         }
     }
 
-    /// `EVENT_T_HIT_BY_AURA` (aura applied to the
+    /// Hit-by-aura hook (aura applied to the
     /// creature).
     pub(crate) fn eventai_on_hit_by_aura(
         &mut self,
@@ -3486,9 +3464,8 @@ impl Map {
         }
     }
 
-    /// `CreatureEventAI::MovementInform` + waypoint
-    /// script starts, drained from the map event queue
-    /// each AI tick.
+    /// Movement-inform + waypoint script starts,
+    /// drained from the map event queue each AI tick.
     fn process_movement_informs(&mut self) {
         let informs: Vec<(ObjectGuid, u32, u32)> = self
             .events
@@ -3504,9 +3481,8 @@ impl Map {
             .collect();
         for (guid, motion_type, point_id) in informs {
             if motion_type == crate::motion::POINT_MOTION_TYPE {
-                // Tier 4 B0-6: escort/follower
-                // `MovementInform` (base class runs
-                // before script overrides).
+                // Escort/follower movement-inform (base
+                // runs before script overrides).
                 self.escort_movement_inform(guid, point_id);
                 self.creature_script_movement_inform(guid, point_id);
                 self.go_ai_summoned_movement_inform(guid, point_id);
@@ -3563,7 +3539,7 @@ impl Map {
         }
     }
 
-    /// `CreatureEventAI::OnScriptEventHappened`.
+    /// Script-event hook.
     pub(crate) fn eventai_on_script_event(
         &mut self,
         creature: ObjectGuid,
@@ -3600,8 +3576,8 @@ impl Map {
         }
     }
 
-    /// `CreatureEventAI::ReceiveEmote` for the one
-    /// creature the player's text emote targeted.
+    /// Receive-emote hook for the one creature the
+    /// player's text emote targeted.
     pub(crate) fn eventai_receive_emote(
         &mut self,
         creature: ObjectGuid,
@@ -3635,8 +3611,7 @@ impl Map {
     }
 
     /// Flee driving: relaunch an away-point roughly
-    /// every second until the flee timer expires (the
-    /// `FleeingMovementGenerator` approximation).
+    /// every second until the flee timer expires.
     /// Returns true while fleeing.
     fn update_fleeing(&mut self, guid: ObjectGuid) -> bool {
         let (until, from, next) = {
@@ -3685,14 +3660,13 @@ impl Map {
         true
     }
 
-    /// Recompute the `UNIT_FIELD_MINDAMAGE` family from
-    /// the base ranges and the current AP factor
-    /// (`Creature::UpdateDamagePhysical` AP-scale arm).
-    /// Players take the fork player arm instead
-    /// (`Player::UpdateDamagePhysical` over the stored
-    /// weapon ranges and total attack power; offhand
-    /// only with the dual-wield passive and an offhand
-    /// weapon, melee AP mods never touch ranged).
+    /// Recompute the mindamage family from the base
+    /// ranges and the current AP factor (AP-scale
+    /// arm). Players take the player arm instead
+    /// (stored weapon ranges and total attack power;
+    /// offhand only with the dual-wield passive and
+    /// an offhand weapon, melee AP mods never touch
+    /// ranged).
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn refresh_weapon_damage_fields(&mut self, guid: ObjectGuid) {
         if let Some(entry) = self.players.get(&guid) {
@@ -3738,7 +3712,7 @@ impl Map {
     }
 }
 
-/// `MeleeHitOutcome` subset.
+/// Melee outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MeleeOutcome {
     Normal,
@@ -3843,11 +3817,11 @@ mod tests {
         map
     }
 
-    /// `Unit::DoResetThreat` fork contract (`Unit.cpp`): every
-    /// nonzero online entry is zeroed via `modifyThreatPercent`
+    /// Threat-reset contract: every nonzero online
+    /// entry is zeroed via `modifyThreatPercent`
     /// (`-100`); entries survive at zero (only `< -100`
-    /// removes), the victim selection and offline list are
-    /// untouched, and an unknown guid is a no-op.
+    /// removes), the victim selection and offline list
+    /// are untouched, and an unknown guid is a no-op.
     #[test]
     fn do_reset_threat_zeroes_nonzero_entries_fork_exact() {
         let owner = guid(1);

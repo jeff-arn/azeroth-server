@@ -1,23 +1,18 @@
-//! Quest packet handlers (`QuestHandler.cpp`; S-57B).
-//! Behavior-neutral S-57B move from `world_actor.rs`: `impl World`
-//! blocks, same owner; dispatch order unchanged.
+//! Quest packet handlers: `impl World` blocks, same owner;
+//! dispatch order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// Creature questgiver resolution
-    /// (`GetNPCIfCanInteractWith` subset): exists on
-    /// the player's map, alive, within interaction
-    /// reach (fork `INTERACTION_DISTANCE` + radii;
-    /// a flat 10 yd bound here). Returns the
+    /// Creature questgiver resolution: exists on the player's
+    /// map, alive, within interaction reach (interaction
+    /// distance + radii; a flat 10 yd bound here). Returns the
     /// creature entry + template name.
-    /// Resolve a questgiver object (creature or
-    /// gameobject) for the quest handlers: entry,
-    /// display name, and whether it is a gameobject.
-    /// Fork `GetNPCIfCanInteractWith` subset: alive
-    /// creature within 10yd; gameobjects have no
-    /// alive concept (fork distance gate only).
+    /// Resolve a questgiver object (creature or gameobject)
+    /// for the quest handlers: entry, display name, and whether
+    /// it is a gameobject. Alive creature within 10yd;
+    /// gameobjects have no alive concept (distance gate only).
     fn quest_object(&self, actor_low: u32, obj_guid: ObjectGuid) -> Option<(u32, String, bool)> {
         let map = self
             .player_map
@@ -82,7 +77,7 @@ impl World {
         );
         let mut writer = PacketWriter::new();
         write_guid(&mut writer, npc_guid);
-        // Fork `SendQuestGiverStatus` writes a u32.
+        // Questgiver-status write: a u32.
         writer.write_u32_le(u32::from(status));
         let mut reply = WorldPacket::new(opcode_id::SMSG_QUESTGIVER_STATUS);
         reply.take_writer(writer);
@@ -101,9 +96,8 @@ impl World {
         self.send_quest_list(id, actor_low, npc_guid);
     }
 
-    /// Shared quest-list send for `CMSG_QUESTGIVER_HELLO`
-    /// and the questgiver-GO `Use` arm
-    /// (`MapEvent::QuestGiverHello`).
+    /// Shared quest-list send for questgiver-hello and the questgiver-GO
+    /// `Use` arm.
     pub(super) fn send_quest_list(&mut self, id: SessionId, actor_low: u32, npc_guid: ObjectGuid) {
         let Some((entry, name, is_go)) = self.quest_object(actor_low, npc_guid) else {
             return;
@@ -122,18 +116,14 @@ impl World {
         let Some(player) = map.player(player_guid(actor_low)) else {
             return;
         };
-        // No gossip system: HELLO goes straight to
-        // the quest list (fork reaches it through
-        // PrepareGossipMenu when no gossip text
-        // applies). Title = creature name (npc_text
-        // greetings unmodeled).
+        // No gossip system: HELLO goes straight to the quest list.
+        // Title = creature name (npc_text greetings unmodeled).
         let menu = quest_prepare_menu(player, starts, ends, &stores.quest_templates);
         let reply = build_quest_list(npc_guid, &name, &menu, &stores.quest_templates);
         self.reply_packet(id, reply);
     }
 
-    /// `SMSG_QUESTGIVER_QUEST_INVALID`
-    /// (`SendCanTakeQuestResponse` wire shape).
+    /// Quest-invalid reply: the reason code.
     fn quest_invalid(&mut self, id: SessionId, reason: u32) {
         let mut writer = PacketWriter::new();
         writer.write_u32_le(reason);
@@ -153,9 +143,8 @@ impl World {
             return;
         };
         let npc_guid = ObjectGuid::from_wire_raw(npc_raw);
-        // Fork: the object must start or end the
-        // quest, else `CloseGossip` (item questgivers
-        // unmodeled).
+        // The object must start or end the quest, else gossip
+        // closes (item questgivers unmodeled).
         let stores = &self.deps.world_stores;
         let involved = self
             .quest_object(actor_low, npc_guid)
@@ -180,11 +169,10 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// First free inventory position in fork store
-    /// order: backpack slots 23..39, then each
-    /// equipped bag (slots 19..23) in order up to
-    /// its prototype capacity. Stack-merging onto
-    /// partial stacks is unmodeled (Slice 3).
+    /// First free inventory position in store order: backpack
+    /// slots 23..39, then each equipped bag (slots 19..23) in
+    /// order up to its prototype capacity. Stack-merging onto
+    /// partial stacks is unmodeled.
     fn quest_free_slot(&self, actor_low: u32) -> Option<(u32, u32)> {
         let player = self
             .player_map
@@ -316,13 +304,12 @@ impl World {
         true
     }
 
-    /// `Spell::DoCreateItem` store half
-    /// (`MapEvent::CreateItem` consumer): plan over
-    /// the baseline, DB writes, baseline mutation
-    /// in lockstep, then `SendNewItem`. Overflow
-    /// past the plan is silently dropped, exactly
-    /// as the fork's `numToAdd -= noSpace` arm.
-    #[allow(clippy::too_many_lines)] // one DoCreateItem store port
+    /// Spell-created-item store half (item-creation consumer):
+    /// plan over the baseline, DB writes, baseline mutation
+    /// in lockstep, then the new-item notice. Overflow past
+    /// the plan is silently dropped, exactly as the
+    /// `numToAdd -= noSpace` arm.
+    #[allow(clippy::too_many_lines)] // one item-store block
     pub(super) fn store_created_item(&mut self, actor_low: u32, item_id: u32, count: u32) {
         let prototypes = &self.deps.world_stores.item_prototypes;
         let Some(proto) = prototypes.get(item_id) else {
@@ -465,8 +452,8 @@ impl World {
             player.deferred.inventory.extend(new_rows.iter().cloned());
             player.saved.inventory.extend(new_rows);
         }
-        // The fork writes the real slot only when the
-        // first destination item holds the whole grant.
+        // The real slot is written only when the first
+        // destination item holds the whole grant.
         let (bag_slot, slot_field) = match (first, plan.first()) {
             (Some((bag_slot, slot)), Some(StoreDest::New { count, .. })) if *count == granted => {
                 (bag_slot, slot)
@@ -512,9 +499,8 @@ impl World {
             else {
                 return;
             };
-            // Fork walk order/scope (backpack,
-            // keyring, inventory bags; never bank or
-            // equipped rows).
+            // Walk order/scope (backpack, keyring, inventory
+            // bags; never bank or equipped rows).
             let mut plan = Vec::new();
             for (item_guid, stack) in player.quest_destroy_candidates(item_id) {
                 if count == 0 {
@@ -574,9 +560,9 @@ impl World {
         }
     }
 
-    /// `Player::AddQuest` (script hooks, announce,
-    /// and group-share arms unmodeled).
-    #[allow(clippy::too_many_lines)] // one AddQuest port
+    /// Quest-add: script hooks, announce, and group-share arms
+    /// unmodeled.
+    #[allow(clippy::too_many_lines)] // one quest-add block
     fn quest_add(&mut self, id: SessionId, actor_low: u32, q: &QuestTemplate) -> bool {
         use mangos_protocol::update_field_table::offsets as uoff;
         let stores_templates = &self.deps.world_stores.quest_templates;
@@ -673,8 +659,7 @@ impl World {
                 );
             }
         }
-        // Fork: autocomplete/objective-met quests
-        // complete at accept.
+        // Autocomplete/objective-met quests complete at accept.
         let completable = self
             .player_map
             .get(&actor_low)
@@ -709,9 +694,8 @@ impl World {
         if !quest_rel_starts(&stores.quest_relations, entry, is_go).contains(&quest_id) {
             return;
         }
-        // Event quests leave the relation set while
-        // their event is inactive (B0-8; fork
-        // `UpdateEventQuests`).
+        // Event quests leave the relation set while their event
+        // is inactive.
         if !stores
             .game_events
             .quest_takeable(quest_id, &self.game_events_active)
@@ -737,9 +721,7 @@ impl World {
             return;
         }
         if self.quest_add(id, actor_low, &q) {
-            // `pQuestAcceptNPC` / `pGOQuestAccept`
-            // script seam (fork `OnQuestAccept` after
-            // `AddQuest`).
+            // Accept-script seam (runs after the quest add).
             let player = player_guid(actor_low);
             if let Some(map) = self
                 .player_map
@@ -756,12 +738,10 @@ impl World {
         }
     }
 
-    /// `HandleQuestgiverCompleteQuest`: the fork
-    /// resolves no NPC here — the guid is echoed
-    /// into the reply unverified. Completable is
-    /// `CanRewardQuest` (or
-    /// `CanCompleteRepeatableQuest` for a
-    /// repeatable quest not yet COMPLETE);
+    /// Questgiver-complete: no NPC is resolved here — the guid
+    /// is echoed into the reply unverified. Completable is
+    /// reward validation (or completable-repeatable validation
+    /// for a repeatable quest not yet COMPLETE);
     /// `CloseOnCancel = false`.
     pub(super) fn on_questgiver_complete_quest(
         &mut self,
@@ -802,12 +782,10 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandleQuestgiverRequestRewardOpcode`:
-    /// complete the quest if completable, then
-    /// require COMPLETE and offer the reward. The
-    /// fork's dead-player arm (quest enders visible
-    /// only to the dead, q3912) is unmodeled: a
-    /// dead player is refused outright.
+    /// Request-reward handler: complete the quest if completable, then
+    /// require COMPLETE and offer the reward. The dead-player arm (quest
+    /// enders visible only to the dead) is unmodeled: a dead player is
+    /// refused outright.
     pub(super) fn on_questgiver_request_reward(
         &mut self,
         id: SessionId,
@@ -848,10 +826,9 @@ impl World {
             .is_some_and(|player| player.can_complete_quest(&q));
         if can_complete {
             self.quest_complete_and_notify(id, actor_low, quest_id);
-            // AUTO_REWARDED pays inside the fork's
-            // CompleteQuest (announce=false); here it
-            // pays on this transition only — map-layer
-            // completions pay at their next
+            // AUTO_REWARDED pays inside the complete-quest step
+            // (announce=false); here it pays on this transition
+            // only — map-layer completions pay at their next
             // request-reward instead.
             if q.quest_flags & 0x0400 != 0 {
                 self.quest_reward(id, actor_low, npc_guid, &q, 0, false);
@@ -878,12 +855,9 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    /// `HandleQuestgiverChooseRewardOpcode`: on
-    /// `CanRewardQuest` success pay out and chain
-    /// the next quest's details (`GetNextQuest`);
-    /// on failure resend the offer (after the
-    /// fork's unconditional not-enough-money
-    /// packet when that arm failed).
+    /// Choose-reward handler: on quest-reward success pay out and chain
+    /// the next quest's details; on failure resend the offer (after the
+    /// unconditional not-enough-money packet when that arm failed).
     pub(super) fn on_questgiver_choose_reward(
         &mut self,
         id: SessionId,
@@ -962,9 +936,8 @@ impl World {
     /// gate with `quest_can_reward`; mail hooks
     /// unmodeled; item space pre-check
     /// folded into the grant's full-backpack drop).
-    /// `announce` mirrors the fork flag: the
-    /// quest-complete packet is suppressed for the
-    /// `AUTO_REWARDED` completion path.
+    /// `announce` follows the flag: the quest-complete packet
+    /// is suppressed for the `AUTO_REWARDED` completion path.
     #[allow(clippy::too_many_lines)]
     fn quest_reward(
         &mut self,
@@ -993,8 +966,8 @@ impl World {
         {
             map.av_handle_quest_complete(npc_guid, q.entry, player_guid(actor_low));
         }
-        // Choice + fixed reward items (an empty
-        // choice slot grants nothing, fork shape).
+        // Choice + fixed reward items (an empty choice slot
+        // grants nothing).
         if q.rew_choice_items_count() > 0 && q.rew_choice_item_ids[choice as usize] != 0 {
             self.quest_grant_item(
                 actor_low,
@@ -1052,8 +1025,8 @@ impl World {
             player.quest_timers.remove(&q.entry);
             let row = player.quest_row_or_insert(q.entry);
             row.rewarded = 1;
-            // Fork stores the chosen item id, not
-            // the choice index (`m_reward_choice`).
+            // Stores the chosen item id, not the choice index
+            // (`m_reward_choice`).
             #[allow(clippy::cast_possible_wrap)]
             {
                 row.reward_choice = q.rew_choice_item_ids[choice as usize] as i32;
@@ -1090,10 +1063,9 @@ impl World {
         let money_reward = i64::from(q.rew_or_req_money(self.config.rate_drop_money));
         money_given += money_reward;
         self.modify_money(actor_low, money_given);
-        // SendQuestReward packet (fork layout:
-        // quest, 0x03, XP, money, fixed-reward count,
-        // then that many leading (id, count) slots —
-        // zero slots among them are written as 0,0).
+        // Quest-reward packet (layout: quest, 0x03, XP, money,
+        // fixed-reward count, then that many leading (id, count)
+        // slots — zero slots among them are written as 0,0).
         if announce {
             let mut writer = PacketWriter::new();
             writer.write_u32_le(q.entry);
@@ -1157,9 +1129,8 @@ impl World {
                 },
             );
         }
-        // `pQuestRewardedNPC` / `pQuestRewardedGO`
-        // script seam (fork `OnQuestRewarded` at the
-        // end of `RewardQuest`).
+        // Rewarded-script seam (runs at the end of the reward
+        // step).
         if let Some(map) = self
             .player_map
             .get(&actor_low)
@@ -1172,8 +1143,8 @@ impl World {
                 map.quest_script_on_rewarded(player_guid, npc_guid, q.entry);
             }
         }
-        // Next-quest chaining lives in the choose
-        // handler (`GetNextQuest`), as in the fork.
+        // Next-quest chaining lives in the choose handler
+        // (`GetNextQuest`).
     }
 
     pub(super) fn on_questlog_remove_quest(

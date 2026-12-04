@@ -6,21 +6,20 @@
 //! arms, `creature_script_*` arms) stays in the parent `content` module and
 //! routes here.
 //!
-//! Fork: `vmangos/src/scripts/.../western_plaguelands/scholomance/`
-//! plus WPL files (per-script files cited in the moved census header below).
+//! Covers the Scholomance bosses plus the Western Plaguelands scripts
+//! (census below).
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 // ===== lane cai_scholomance_wpl (consts + state) =====
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+#[allow(dead_code)] // used by undispatched hooks
 const ANDORHAL_GO_BEACON_TORCH: u32 = 176_093;
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+#[allow(dead_code)] // used by undispatched hooks
 const CAULDRON_NPC_FELSTONE: u32 = 11_075;
-#[allow(dead_code)] // used by undispatched hooks (step-3 remainder)
+#[allow(dead_code)] // used by undispatched hooks
 const CAULDRON_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
-// Scratch transcription (Tier 3 lane): Scholomance bosses + Western Plaguelands
-// CreatureAI scripts -> Rust `Map` methods. Integration landed:
+// Scholomance bosses + Western Plaguelands creature AI. Integration landed:
 // `CreatureScriptAi` variants + `for_script` arms + local `*_state_mut`
 // accessors + `creature_script_*` dispatcher arms all present (parent
 // routes here).
@@ -40,7 +39,7 @@ const CAULDRON_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
 //   hooks: reset / update / just_died.
 // - boss_lorekeeper_polkelt -> LorekeeperPolkelt, LorekeeperPolkeltAi,
 //   hooks: reset / aggro / update / just_died.
-// - boss_boss_ras_frostwhisper (fork double-`boss_` name, cpp 129) ->
+// - boss_boss_ras_frostwhisper (double-`boss_` name) ->
 //   RasFrostwhisper, RasFrostwhisperAi, hooks: reset / update (no JustDied).
 // - boss_the_ravenian -> TheRavenian, TheRavenianAi,
 //   hooks: reset / update / just_died.
@@ -61,25 +60,25 @@ const CAULDRON_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
 // SCH_TYPE_ALEXEIBAROV, SCH_TYPE_POLKELT, SCH_TYPE_RAVENIAN,
 // SCH_TYPE_KIRTONOS, SCH_DATA_VECTUS, SCH_DATA_MARDUKE, SCH_NOT_STARTED.
 //
-// Dropped fork members (never read, write-only or commented out):
-// - malicia TouchCounter (fork checks HealingTouch_Timer, never the counter).
+// Dropped members (never read, write-only or commented out):
+// - malicia TouchCounter (checks HealingTouch_Timer, never the counter).
 // - ravenian HasYelled (set false in Reset, never read).
-// - vectus m_uiFrenzy_Timer (whole frenzy block commented out, cpp 190-203).
-// - jandice Illusioncounter (commented out, cpp 41).
+// - vectus m_uiFrenzy_Timer (whole frenzy block commented out).
+// - jandice Illusioncounter (commented out).
 // - jandice SPELL_BANISH (8994), SPELL_ILLUSION (17773), SPELL_PHASING
 //   (16122): enum-only, never cast.
 // - lorik m_uiDiff_Add (set 0 in Reset, never read) and NPC_HIGHPROTECTORLORIK
 //   (1846, self entry, never referenced).
 
-// ---- `boss_doctor_theolen_krastinov` (theolen cpp 12-17) ----
+// ---- `boss_doctor_theolen_krastinov` (theolen) ----
 const THEOLEN_SPELL_REND: u32 = 16_509;
 const THEOLEN_SPELL_BACKHAND: u32 = 18_103;
-/// `SPELL_FRENZY` (`boss_doctor_theolen_krastinov.cpp:33`; same id as
-/// the Herod frenzy, separately defined per fork file).
+/// `SPELL_FRENZY` (; same id as
+/// the Herod frenzy, separately defined file).
 const THEOLEN_SPELL_FRENZY: u32 = 8269;
 const THEOLEN_EMOTE_GENERIC_FRENZY_KILL: i32 = 7797;
 
-/// `boss_theolenkrastinovAI` state.
+/// `TheolenKrastinovAi` state.
 #[allow(clippy::struct_field_names)]
 pub(crate) struct TheolenKrastinovAi {
     rend_timer_ms: u32,
@@ -97,13 +96,13 @@ impl TheolenKrastinovAi {
     }
 }
 
-// ---- `boss_illucia_barov` (illucia cpp 20-23) ----
+// ---- `boss_illucia_barov` (illucia) ----
 const ILLUCIA_SPELL_CURSE_OF_AGONY: u32 = 18_671;
 const ILLUCIA_SPELL_SHADOWSHOCK: u32 = 20_603;
 const ILLUCIA_SPELL_SILENCE: u32 = 15_487;
 const ILLUCIA_SPELL_FEAR: u32 = 6215;
 
-/// `boss_illuciabarovAI` state.
+/// `IlluciaBarovAi` state.
 #[allow(clippy::struct_field_names)]
 pub(crate) struct IlluciaBarovAi {
     curse_of_agony_timer_ms: u32,
@@ -123,14 +122,14 @@ impl IlluciaBarovAi {
     }
 }
 
-// ---- `boss_instructor_malicia` (malicia cpp 20-24) ----
+// ---- `boss_instructor_malicia` (malicia) ----
 const MALICIA_SPELL_CALL_OF_GRAVES: u32 = 17_831;
 const MALICIA_SPELL_CORRUPTION: u32 = 11_672;
 const MALICIA_SPELL_FLASH_HEAL: u32 = 10_917;
 const MALICIA_SPELL_RENEW: u32 = 10_929;
 const MALICIA_SPELL_HEALING_TOUCH: u32 = 9889;
 
-/// `boss_instructormaliciaAI` state (`TouchCounter` dropped, see header).
+/// `InstructorMaliciaAi` state (`TouchCounter` dropped, see header).
 pub(crate) struct InstructorMaliciaAi {
     call_of_graves_timer_ms: u32,
     corruption_timer_ms: u32,
@@ -153,7 +152,7 @@ impl InstructorMaliciaAi {
     }
 }
 
-// ---- `boss_jandice_barov` (jandice cpp 13-19 + 24) ----
+// ---- `boss_jandice_barov` (jandice + 24) ----
 const JANDICE_SPELL_CURSE_OF_BLOOD: u32 = 16_098;
 const JANDICE_SPELL_CLEAVE: u32 = 15_584;
 const JANDICE_SPELL_DROP_JOURNAL: u32 = 26_096;
@@ -163,7 +162,7 @@ const JANDICE_FACTION_VISIBLE: u32 = 14;
 const JANDICE_FACTION_HIDDEN: u32 = 35;
 const JANDICE_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
 
-/// `boss_jandicebarovAI` state (`IllusionGUIDS` = illusion guids).
+/// `JandiceBarovAi` state (`IllusionGUIDS` = illusion guids).
 pub(crate) struct JandiceBarovAi {
     curse_of_blood_timer_ms: u32,
     illusion_timer_ms: u32,
@@ -188,7 +187,7 @@ impl JandiceBarovAi {
     }
 }
 
-/// `mob_illusionofjandicebarovAI` state.
+/// `JandiceIllusionAi` state.
 pub(crate) struct JandiceIllusionAi {
     cleave_timer_ms: u32,
 }
@@ -201,11 +200,11 @@ impl JandiceIllusionAi {
     }
 }
 
-// ---- `boss_lord_alexei_barov` (alexei cpp 24-25) ----
+// ---- `boss_lord_alexei_barov` (alexei) ----
 const ALEXEI_SPELL_IMMOLATE: u32 = 15_570;
 const ALEXEI_SPELL_VEIL_OF_SHADOW: u32 = 17_820;
 
-/// `boss_lordalexeibarovAI` state.
+/// `AlexeiBarovAi` state.
 pub(crate) struct AlexeiBarovAi {
     immolate_timer_ms: u32,
     veil_of_shadow_timer_ms: u32,
@@ -220,13 +219,13 @@ impl AlexeiBarovAi {
     }
 }
 
-// ---- `boss_lorekeeper_polkelt` (polkelt cpp 20-23) ----
+// ---- `boss_lorekeeper_polkelt` (polkelt) ----
 const POLKELT_SPELL_VOLATILE_INFECTION: u32 = 24_928;
 const POLKELT_SPELL_DARKPLAGUE_AURA: u32 = 12_038;
 const POLKELT_SPELL_CORROSIVE_ACID: u32 = 8245;
 const POLKELT_SPELL_NOXIOUS_CATALYST: u32 = 18_151;
 
-/// `boss_lorekeeperpolkeltAI` state (no darkplague timer in fork).
+/// `LorekeeperPolkeltAi` state (no darkplague timer).
 #[allow(clippy::struct_field_names)]
 pub(crate) struct LorekeeperPolkeltAi {
     volatile_infection_timer_ms: u32,
@@ -244,7 +243,7 @@ impl LorekeeperPolkeltAi {
     }
 }
 
-// ---- `boss_ras_frostwhisper` (ras cpp 20-25) ----
+// ---- `boss_ras_frostwhisper` (ras) ----
 const RAS_SPELL_FROSTBOLT: u32 = 21_369;
 const RAS_SPELL_ICE_ARMOR: u32 = 18_100;
 const RAS_SPELL_FREEZE: u32 = 18_763;
@@ -252,7 +251,7 @@ const RAS_SPELL_FEAR: u32 = 26_070;
 const RAS_SPELL_CHILL_NOVA: u32 = 18_099;
 const RAS_SPELL_FROST_VOLLEY: u32 = 8398;
 
-/// `boss_rasfrostAI` state.
+/// `RasFrostwhisperAi` state.
 #[allow(clippy::struct_field_names)]
 pub(crate) struct RasFrostwhisperAi {
     ice_armor_timer_ms: u32,
@@ -276,13 +275,13 @@ impl RasFrostwhisperAi {
     }
 }
 
-// ---- `boss_the_ravenian` (ravenian cpp 20-23) ----
+// ---- `boss_the_ravenian` (ravenian) ----
 const RAVENIAN_SPELL_TRAMPLE: u32 = 15_550;
 const RAVENIAN_SPELL_CLEAVE: u32 = 20_691;
 const RAVENIAN_SPELL_SUNDERING_CLEAVE: u32 = 25_174;
 const RAVENIAN_SPELL_KNOCK_AWAY: u32 = 10_101;
 
-/// `boss_theravenianAI` state (`HasYelled` dropped, see header).
+/// `TheRavenianAi` state (`HasYelled` dropped, see header).
 #[allow(clippy::struct_field_names)]
 pub(crate) struct TheRavenianAi {
     trample_timer_ms: u32,
@@ -302,7 +301,7 @@ impl TheRavenianAi {
     }
 }
 
-// ---- `boss_vectus` (vectus cpp 24-37) ----
+// ---- `boss_vectus` (vectus) ----
 const VECTUS_NPC_STUDENT: u32 = 10_475;
 const VECTUS_NPC_MARDUK_BLACKPOOL: u32 = 10_433;
 const VECTUS_NPC_VECTUS: u32 = 10_432;
@@ -313,8 +312,8 @@ const VECTUS_SPELL_STUDENT_TRANSFORM: u32 = 18_115;
 const VECTUS_SPELL_FLAMESTRIKE: u32 = 18_399;
 const VECTUS_SPELL_BLAST_WAVE: u32 = 16_046;
 
-/// `boss_vectusAI` state (`pGambit` = `gambit_go`; frenzy timer dropped).
-#[allow(clippy::struct_excessive_bools)] // fork member-for-member
+/// `VectusAi` state (`pGambit` = `gambit_go`; frenzy timer dropped).
+#[allow(clippy::struct_excessive_bools)] // member-for-member
 pub(crate) struct VectusAi {
     flame_strike_timer_ms: u32,
     blast_wave_timer_ms: u32,
@@ -323,7 +322,7 @@ pub(crate) struct VectusAi {
     gambit_done: bool,
     gambit_started: bool,
     gambit_found: bool,
-    #[allow(dead_code)] // fork field; reader unmodeled (see lane unresolved)
+    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
     dialogue_started: bool,
     gambit_go: Option<ObjectGuid>,
 }
@@ -344,7 +343,7 @@ impl VectusAi {
     }
 }
 
-/// `npc_scholomance_studentAI` state.
+/// `ScholomanceStudentAi` state.
 pub(crate) struct ScholomanceStudentAi {
     is_transformed: bool,
 }
@@ -357,14 +356,14 @@ impl ScholomanceStudentAi {
     }
 }
 
-// ---- `western_plaguelands` (wpl cpp 106-114) ----
+// ---- `western_plaguelands` (wpl) ----
 const LORIK_SPELL_RETRIBUTION_AURA: u32 = 8990;
 const LORIK_SPELL_ARCANE_BLAST: u32 = 10_833;
 const LORIK_SPELL_DIVINE_SHIELD: u32 = 13_874;
 const LORIK_SPELL_HOLY_LIGHT: u32 = 15_493;
 const LORIK_SPELL_SHIELD_SLAM: u32 = 15_655;
 
-/// `npc_highprotectorlorikAI` state (`m_uiDiff_Add` dropped, see header).
+/// `HighprotectorLorikAi` state (`m_uiDiff_Add` dropped, see header).
 #[allow(clippy::struct_field_names)]
 pub(crate) struct HighprotectorLorikAi {
     global_cooldown_ms: u32,
@@ -386,9 +385,9 @@ impl HighprotectorLorikAi {
     }
 }
 
-// ---- `npc_the_scourge_cauldron` (wpl cpp 45-58) ----
+// ---- `npc_the_scourge_cauldron` (wpl) ----
 
-// ---- `npc_andorhal_tower` (wpl cpp 79-82) ----
+// ---- `npc_andorhal_tower` (wpl) ----
 
 impl Map {
     fn theolen_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut TheolenKrastinovAi> {
@@ -475,7 +474,7 @@ impl Map {
         }
     }
 
-    /// `boss_theolenkrastinovAI::Reset` (cpp 33-38).
+    /// `theolen_reset`.
     pub(super) fn theolen_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.theolen_state_mut(guid) {
             s.rend_timer_ms = 8000;
@@ -484,13 +483,13 @@ impl Map {
         }
     }
 
-    /// `boss_theolenkrastinovAI::JustDied` (cpp 40-44).
+    /// `theolen_just_died`.
     pub(super) fn theolen_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(SCH_TYPE_THEOLEN, DONE);
     }
 
-    /// `boss_theolenkrastinovAI::UpdateAI` (cpp 46-77).
+    /// `theolen_update`.
     pub(super) fn theolen_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -532,7 +531,7 @@ impl Map {
                 s.backhand_timer_ms = 10_000;
             }
         }
-        // Frenzy_Timer (only ticks below 26% health, fork order).
+        // Frenzy_Timer (only ticks below 26% health, order).
         if self.creature_health_percent(guid) < 26.0 {
             let frenzy_due = {
                 let Some(s) = self.theolen_state_mut(guid) else {
@@ -556,7 +555,7 @@ impl Map {
         }
     }
 
-    /// `boss_illuciabarovAI::Reset` (cpp 33-39).
+    /// `illucia_reset`.
     pub(super) fn illucia_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.illucia_state_mut(guid) {
             s.curse_of_agony_timer_ms = 18_000;
@@ -566,13 +565,13 @@ impl Map {
         }
     }
 
-    /// `boss_illuciabarovAI::JustDied` (cpp 41-45).
+    /// `illucia_just_died`.
     pub(super) fn illucia_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(SCH_TYPE_ILLUCIABAROV, DONE);
     }
 
-    /// `boss_illuciabarovAI::UpdateAI` (cpp 47-84).
+    /// `illucia_update`.
     pub(super) fn illucia_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -608,7 +607,7 @@ impl Map {
             }
         };
         if shock_due {
-            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_illucia_barov.cpp:73.
+            // SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) —.
             if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(
                     guid,
@@ -658,7 +657,7 @@ impl Map {
         }
     }
 
-    /// `boss_instructormaliciaAI::Reset` (cpp 33-42).
+    /// `malicia_reset`.
     pub(super) fn malicia_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.malicia_state_mut(guid) {
             s.call_of_graves_timer_ms = 4000;
@@ -670,13 +669,13 @@ impl Map {
         }
     }
 
-    /// `boss_instructormaliciaAI::JustDied` (cpp 44-48).
+    /// `malicia_just_died`.
     pub(super) fn malicia_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(SCH_TYPE_MALICIA, DONE);
     }
 
-    /// `boss_instructormaliciaAI::UpdateAI` (cpp 50-106).
+    /// `malicia_update`.
     pub(super) fn malicia_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -712,7 +711,7 @@ impl Map {
             }
         };
         if corruption_due {
-            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_instructor_malicia.cpp:80.
+            // SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) —.
             if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(guid, MALICIA_SPELL_CORRUPTION, CastTarget::Unit(target));
             }
@@ -762,8 +761,8 @@ impl Map {
                 }
             }
         }
-        // HealingTouch_Timer (fork compares the un-reset timer to 2;
-        // TouchCounter is write-only in the fork and dropped).
+        // HealingTouch_Timer (compares the un-reset timer to 2;
+        // TouchCounter is write-only and dropped).
         let touch_due = {
             let Some(s) = self.malicia_state_mut(guid) else {
                 return;
@@ -780,16 +779,16 @@ impl Map {
             if let Some(s) = self.malicia_state_mut(guid) {
                 if s.healing_touch_timer_ms < 2 {
                     s.healing_touch_timer_ms = 5500;
-                    // fork `++TouchCounter` (never read; field dropped).
+                    // `++TouchCounter` (never read; field dropped).
                 } else {
-                    // fork `TouchCounter = 0` (never read; field dropped).
+                    // `TouchCounter = 0` (never read; field dropped).
                     s.healing_touch_timer_ms = 30_000;
                 }
             }
         }
     }
 
-    /// `boss_jandicebarovAI::Reset` (cpp 49-57; fork leaves
+    /// `jandice_reset` (; leaves
     /// `IllusionGUIDS` uncleared here).
     pub(super) fn jandice_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.jandice_state_mut(guid) {
@@ -802,8 +801,7 @@ impl Map {
         }
     }
 
-    /// `boss_jandicebarovAI::SummonIllusions` (cpp 59-66): fork
-    /// `DoSpawnCreature(11439, 10.0f, TIMED_OR_CORPSE, 60000)` spawns at a
+    /// `jandice_summon_illusions`: `DoSpawnCreature(11439, 10.0f, TIMED_OR_CORPSE, 60000)` spawns at a
     /// random point within 10y; approximated with an frand box (herod style).
     fn jandice_summon_illusions(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         let me = self.unit_position(guid).unwrap_or_default();
@@ -825,7 +823,7 @@ impl Map {
         }
     }
 
-    /// `boss_jandicebarovAI::UnsummonIllusions` (cpp 68-79).
+    /// `jandice_unsummon_illusions`.
     fn jandice_unsummon_illusions(&mut self, guid: ObjectGuid) {
         let guids = self
             .jandice_state_mut(guid)
@@ -835,11 +833,11 @@ impl Map {
             if self.creatures.contains_key(&g) {
                 self.despawn_creature_now(g, 0);
             }
-            // else fork `sLog` missing-creature line (no log helper ported).
+            // else `s_log` missing-creature line (no log helper implemented).
         }
     }
 
-    /// `boss_jandicebarovAI::JustDied` (cpp 81-90).
+    /// `jandice_just_died`.
     pub(super) fn jandice_just_died(&mut self, guid: ObjectGuid) {
         self.jandice_unsummon_illusions(guid);
         let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
@@ -848,9 +846,9 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FLAGS),
             flags & !JANDICE_UNIT_FLAG_NOT_SELECTABLE,
         );
-        // `SetVisibility(VISIBILITY_ON)` (cpp 85).
+        // `SetVisibility(VISIBILITY_ON)`.
         self.set_visibility(guid, UnitVisibility::On);
-        // NEEDS-MAP-HELPER: `sWorld.GetWowPatch() >= WOW_PATCH_109` gate (cpp 87).
+        // NEEDS-MAP-HELPER: `sWorld.GetWowPatch >= WOW_PATCH_109` gate.
         let _ = self.cast_spell(
             guid,
             JANDICE_SPELL_DROP_JOURNAL,
@@ -867,7 +865,7 @@ impl Map {
         );
     }
 
-    /// `boss_jandicebarovAI::DamageTaken` (cpp 92-102; routed via
+    /// `jandice_damage_taken` (; routed via
     /// `creature_script_damage_taken`).
     pub(super) fn jandice_damage_taken(
         &mut self,
@@ -896,8 +894,8 @@ impl Map {
         }
     }
 
-    /// `boss_jandicebarovAI::UpdateAI` (cpp 104-156). The invisible
-    /// preamble runs before the combat drive (fork order).
+    /// `jandice_update` . The invisible
+    /// preamble runs before the combat drive (order).
     pub(super) fn jandice_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let invisible = self.jandice_state_mut(guid).is_some_and(|s| s.invisible);
         if invisible {
@@ -925,7 +923,7 @@ impl Map {
                     u32::from(offsets::UNIT_FIELD_FLAGS),
                     flags & !JANDICE_UNIT_FLAG_NOT_SELECTABLE,
                 );
-                // `SetVisibility(VISIBILITY_ON)` (cpp 111).
+                // `SetVisibility(VISIBILITY_ON)`.
                 self.set_visibility(guid, UnitVisibility::On);
                 if let Some(s) = self.jandice_state_mut(guid) {
                     s.invisible = false;
@@ -958,7 +956,7 @@ impl Map {
                 s.curse_of_blood_timer_ms = 30_000;
             }
         }
-        // Illusion_Timer (skipped while invisible, fork `!Invisible &&`).
+        // Illusion_Timer (skipped while invisible, `!Invisible &&`).
         let illusion_due = {
             let Some(s) = self.jandice_state_mut(guid) else {
                 return;
@@ -971,7 +969,7 @@ impl Map {
             }
         };
         if illusion_due {
-            // `InterruptNonMeleeSpells(false)` (cpp 138).
+            // `InterruptNonMeleeSpells(false)`.
             self.interrupt_non_melee_spells(guid, false, 0);
             let _ = self.object_set_field(
                 guid,
@@ -985,7 +983,7 @@ impl Map {
                 flags | JANDICE_UNIT_FLAG_NOT_SELECTABLE,
             );
             self.modify_threat_percent_of(guid, victim, -99);
-            // `SetVisibility(VISIBILITY_OFF)` (cpp 142).
+            // `SetVisibility(VISIBILITY_OFF)`.
             self.set_visibility(guid, UnitVisibility::Off);
             if let Some(s) = self.jandice_state_mut(guid) {
                 s.damage_taken = 0;
@@ -995,7 +993,7 @@ impl Map {
             }
             // Summon 10 illusions on random gamers.
             for _ in 0..10 {
-                // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_jandice_barov.cpp:163.
+                // SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) —.
                 if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                     self.jandice_summon_illusions(guid, target);
                 }
@@ -1003,7 +1001,7 @@ impl Map {
         }
     }
 
-    /// `mob_illusionofjandicebarovAI::Reset` (cpp 172-176; the urand
+    /// `jandice_illusion_reset` (; the urand
     /// start roll runs here since Reset runs from the ctor).
     pub(super) fn jandice_illusion_reset(&mut self, guid: ObjectGuid) {
         let roll = self.rng.urand(2000, 8000);
@@ -1014,12 +1012,12 @@ impl Map {
         // SPELL_SCHOOL_MASK_MAGIC, true)` (cpp 175).
     }
 
-    /// `mob_illusionofjandicebarovAI::UpdateAI` (cpp 178-194).
+    /// `jandice_illusion_update`.
     pub(super) fn jandice_illusion_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Cleave_Timer (re-roll only on successful cast, fork order).
+        // Cleave_Timer (re-roll only on successful cast, order).
         let cleave_due = {
             let Some(s) = self.jandice_illusion_state_mut(guid) else {
                 return;
@@ -1041,22 +1039,22 @@ impl Map {
         }
     }
 
-    /// `boss_lordalexeibarovAI::Reset` (cpp 37-42).
+    /// `alexei_reset`.
     pub(super) fn alexei_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.alexei_state_mut(guid) {
             s.immolate_timer_ms = 7000;
             s.veil_of_shadow_timer_ms = 15_000;
         }
-        // NEEDS-MAP-HELPER: `LoadCreatureAddon(true)` (cpp 41).
+        // NEEDS-MAP-HELPER: `LoadCreatureAddon(true)`.
     }
 
-    /// `boss_lordalexeibarovAI::JustDied` (cpp 44-48).
+    /// `alexei_just_died`.
     pub(super) fn alexei_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(SCH_TYPE_ALEXEIBAROV, DONE);
     }
 
-    /// `boss_lordalexeibarovAI::UpdateAI` (cpp 50-77).
+    /// `alexei_update`.
     pub(super) fn alexei_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -1074,7 +1072,7 @@ impl Map {
             }
         };
         if immolate_due {
-            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_lord_alexei_barov.cpp:60.
+            // SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) —.
             if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(guid, ALEXEI_SPELL_IMMOLATE, CastTarget::Unit(target));
             }
@@ -1102,7 +1100,7 @@ impl Map {
         }
     }
 
-    /// `boss_lorekeeperpolkeltAI::Reset` (cpp 33-38; fork never
+    /// `polkelt_reset` (; never
     /// re-arms a darkplague timer).
     pub(super) fn polkelt_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.polkelt_state_mut(guid) {
@@ -1112,7 +1110,7 @@ impl Map {
         }
     }
 
-    /// `boss_lorekeeperpolkeltAI::Aggro` (cpp 40): triggered aura
+    /// `polkelt_aggro`: triggered aura
     /// cast only when the aura is absent.
     pub(super) fn polkelt_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         if !self.bot_has_aura(guid, POLKELT_SPELL_DARKPLAGUE_AURA) {
@@ -1133,13 +1131,13 @@ impl Map {
         }
     }
 
-    /// `boss_lorekeeperpolkeltAI::JustDied` (cpp 42-46).
+    /// `polkelt_just_died`.
     pub(super) fn polkelt_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(SCH_TYPE_POLKELT, DONE);
     }
 
-    /// `boss_lorekeeperpolkeltAI::UpdateAI` (cpp 48-80).
+    /// `polkelt_update`.
     pub(super) fn polkelt_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -1208,7 +1206,7 @@ impl Map {
         }
     }
 
-    /// `boss_rasfrostAI::Reset` (cpp 39-48): the `IceArmor` self-buff
+    /// `ras_reset`: the `IceArmor` self-buff
     /// is a triggered cast running at Reset too.
     pub(super) fn ras_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.ras_state_mut(guid) {
@@ -1235,7 +1233,7 @@ impl Map {
         );
     }
 
-    /// `boss_rasfrostAI::UpdateAI` (cpp 50-105).
+    /// `ras_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn ras_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
@@ -1272,7 +1270,7 @@ impl Map {
             }
         };
         if bolt_due {
-            // Fork: SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) — boss_ras_frostwhisper.cpp:74.
+            // SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) —.
             if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
                 self.do_cast_spell_if_can(guid, RAS_SPELL_FROSTBOLT, CastTarget::Unit(target));
             }
@@ -1354,7 +1352,7 @@ impl Map {
         }
     }
 
-    /// `boss_theravenianAI::Reset` (cpp 36-43).
+    /// `ravenian_reset`.
     pub(super) fn ravenian_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.ravenian_state_mut(guid) {
             s.trample_timer_ms = 24_000;
@@ -1364,13 +1362,13 @@ impl Map {
         }
     }
 
-    /// `boss_theravenianAI::JustDied` (cpp 45-49).
+    /// `ravenian_just_died`.
     pub(super) fn ravenian_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(SCH_TYPE_RAVENIAN, DONE);
     }
 
-    /// `boss_theravenianAI::UpdateAI` (cpp 51-88).
+    /// `ravenian_update`.
     pub(super) fn ravenian_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -1453,31 +1451,29 @@ impl Map {
         }
     }
 
-    /// `boss_vectusAI::Reset` (cpp 59-66): gambit/dialogue members are
-    /// ctor-only in the fork and untouched here.
+    /// `vectus_reset`: gambit/dialogue members are
+    /// ctor-only and untouched here.
     pub(super) fn vectus_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.vectus_state_mut(guid) {
             s.flame_strike_timer_ms = 2000;
             s.blast_wave_timer_ms = 14_000;
             s.full_aggro_done = false;
         }
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent()` (cpp 65).
+        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent`.
     }
 
-    /// `boss_vectusAI::MoveInLineOfSight` (cpp 68-80; routed via
+    /// `vectus_move_in_line_of_sight` (; routed via
     /// `creature_script_move_in_line_of_sight`).
     pub(super) fn vectus_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         let started = self
             .vectus_state_mut(guid)
             .is_none_or(|s| s.dialogue_started);
         if !started {
-            // NOTE: `IsPlayer && WithinDist(32) && LOS` gate (cpp 72) is
-            // S-41D's LOS family; the player check below is the kept
-            // interim.
+            // NOTE: `IsPlayer && WithinDist(32) && LOS` gate is the kept
+            // interim player check.
             let player_near = who.is_player();
             if player_near {
-                // `SetDefaultMovementType(WAYPOINT)` + `Initialize()`
-                // (cpp 74-75): restart the loaded waypoint path.
+                // `SetDefaultMovementType(WAYPOINT)` + `Initialize`: restart the loaded waypoint path.
                 self.motion_clear(guid);
                 self.creature_move_waypoint(guid, 0, true);
                 if let Some(s) = self.vectus_state_mut(guid) {
@@ -1485,14 +1481,14 @@ impl Map {
                 }
             }
         }
-        // fork `ScriptedAI::MoveInLineOfSight(pWho)` (base sight scan).
+        // `move_in_line_of_sight(pWho)` (base sight scan).
         let _ = who;
         self.try_proximity_aggro(guid);
     }
 
-    /// `boss_vectusAI::UpdateAI` (cpp 82-170): the gambit preamble runs
+    /// `vectus_update`: the gambit preamble runs
     /// with no target (before the drive); the room-aggro sweep runs
-    /// after the first successful drive (fork order).
+    /// after the first successful drive (order).
     pub(super) fn vectus_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let gambit_open = self.vectus_state_mut(guid).is_some_and(|s| !s.gambit_done);
         if gambit_open {
@@ -1555,7 +1551,7 @@ impl Map {
                 self.attack_start(student, victim);
             }
         }
-        // FlameStrike_Timer (self ground cast in the fork; no position
+        // FlameStrike_Timer (self ground cast; no position
         // arg: `DoCastSpellIfCan(m_creature, ...)`).
         let strike_due = {
             let Some(s) = self.vectus_state_mut(guid) else {
@@ -1592,18 +1588,18 @@ impl Map {
                 s.blast_wave_timer_ms = 12_000;
             }
         }
-        // Frenzy block commented out in the fork (cpp 190-203): skipped.
+        // Frenzy block commented out : skipped.
     }
 
-    /// Gambit event step (vectus cpp 85-128), one timer tick.
-    #[allow(clippy::too_many_lines)] // fork gambit-event transcription
+    /// Gambit event step (vectus), one timer tick.
+    #[allow(clippy::too_many_lines)] // Gambit-event transcription
     fn vectus_gambit_step(&mut self, guid: ObjectGuid) {
         let (started, found) = self
             .vectus_state_mut(guid)
             .map_or((true, true), |s| (s.gambit_started, s.gambit_found));
         if !started {
             if found {
-                // Fork `pGambit->Delete()` (cpp 99; S-41E GO seam).
+                // `pGambit` delete (GO seam).
                 if let Some(g) = self.vectus_state_mut(guid).and_then(|s| s.gambit_go) {
                     self.despawn_gameobject_now(g);
                 }
@@ -1647,7 +1643,7 @@ impl Map {
                 u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
                 VECTUS_FACTION_MONSTER,
             );
-            // Fork (boss_vectus.cpp:119-124): aggressive react plus
+            // : aggressive react plus
             // motion/AI re-init (`AIM_Initialize` re-runs the motion
             // master and reselects the AI; the script AI object is
             // stateless here so only the motion half is re-run).
@@ -1689,13 +1685,13 @@ impl Map {
                 },
             );
             // NEEDS-MAP-HELPER: `CreatureGroup::RemoveMember` +
-            // `SetCreatureGroup(nullptr)` (cpp 116-119).
+            // `SetCreatureGroup(nullptr)`.
             let _ = self.object_set_field(
                 student,
                 u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
                 VECTUS_FACTION_MONSTER,
             );
-            // Fork aggressive react + motion re-init (same
+            // Aggressive react + motion re-init (same
             // `AIM_Initialize` half as Marduk above).
             self.unit_set_react_state(student, REACT_AGGRESSIVE);
             self.motion_initialize(student);
@@ -1706,7 +1702,7 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
             VECTUS_FACTION_MONSTER,
         );
-        // Fork aggressive react + motion re-init (same
+        // Aggressive react + motion re-init (same
         // `AIM_Initialize` half as Marduk above).
         self.unit_set_react_state(guid, REACT_AGGRESSIVE);
         self.motion_initialize(guid);
@@ -1715,14 +1711,14 @@ impl Map {
         }
     }
 
-    /// `npc_scholomance_studentAI::Reset` (cpp 232; fork Reset is empty,
+    /// `student_reset` (; Reset is empty,
     /// `isTransformed` is ctor-only).
     #[allow(clippy::unused_self)]
     pub(super) fn student_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
     }
 
-    /// `npc_scholomance_studentAI::Aggro` (cpp 247-258): set the
+    /// `student_aggro`: set the
     /// viewing room, Marduk and Vectus hostile.
     pub(super) fn student_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let students: Vec<ObjectGuid> = self
@@ -1769,7 +1765,7 @@ impl Map {
         }
     }
 
-    /// `npc_scholomance_studentAI::SpellHit` (cpp 234-245; routed via
+    /// `student_spell_hit` (; routed via
     /// `creature_script_spell_hit`).
     pub(super) fn student_spell_hit(
         &mut self,
@@ -1783,15 +1779,14 @@ impl Map {
         if let Some(s) = self.student_state_mut(guid) {
             s.is_transformed = true;
         }
-        // `GetGUIDLow() == 48949` gate + `ForcedDespawn()` + `Respawn()`
-        // (cpp 239-243): the trigger student resets in place now.
+        // `GetGUIDLow == 48949` gate + `ForcedDespawn` + `Respawn`: the trigger student resets in place now.
         if guid.counter() == STUDENT_TRIGGER_DB_GUID {
             self.despawn_creature_now(guid, u32::MAX);
             self.respawn_creature(guid);
         }
     }
 
-    /// `npc_scholomance_studentAI::JustDied` (cpp 260-286).
+    /// `student_just_died`.
     pub(super) fn student_just_died(&mut self, guid: ObjectGuid) {
         let transformed = self
             .student_state_mut(guid)
@@ -1821,13 +1816,13 @@ impl Map {
             let vectus = self.instance_get_data64(SCH_DATA_VECTUS);
             let marduke = self.instance_get_data64(SCH_DATA_MARDUKE);
             // NEEDS-MAP-HELPER: CreatureGroup delink of Vectus/Marduke when
-            // both resolve and share a group (cpp 270-283).
+            // both resolve and share a group.
             let _ = (vectus, marduke);
         }
         self.despawn_creature_now(guid, 0);
     }
 
-    /// `npc_scholomance_studentAI::JustRespawned` (cpp 288-294; routed via
+    /// `student_just_respawned` (; routed via
     /// `creature_script_just_respawned`).
     pub(super) fn student_just_respawned(&mut self, guid: ObjectGuid) {
         let transformed = self
@@ -1836,16 +1831,16 @@ impl Map {
         if transformed {
             self.apply_aura_by_id(guid, VECTUS_SPELL_STUDENT_TRANSFORM, guid);
         }
-        // fork `Reset()` (empty).
+        // `reset` (empty).
     }
 
-    /// `npc_scholomance_studentAI::EnterEvadeMode` pre-base work
-    /// (cpp 296-312); the dispatcher calls reset after.
+    /// `student_enter_evade` pre-base work
+    /// ; the dispatcher calls reset after.
     pub(super) fn student_enter_evade(&mut self, guid: ObjectGuid) {
         self.remove_all_auras(guid);
-        // `DeleteThreatList()` + `CombatStop(true)` (cpp 298-308;
+        // `DeleteThreatList` + `CombatStop(true)` (;
         // `LoadCreatureAddon(true)` re-application is unmodeled — named
-        // remainder; `MoveTargetedHome()` + `SetLootRecipient` run in the
+        // remainder; `MoveTargetedHome` + `SetLootRecipient` run in the
         // dispatcher base evade after this pre-base hook).
         self.delete_threat_list(guid);
         self.combat_stop(guid, true);
@@ -1857,40 +1852,40 @@ impl Map {
         }
     }
 
-    /// `npc_the_scourge_cauldronAI::Reset` (wpl cpp 23): stateless.
+    /// `cauldron_reset` (wpl): stateless.
     #[allow(clippy::unused_self)]
     pub(super) fn cauldron_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent()` (wpl cpp 23).
+        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent` (wpl).
     }
 
-    /// `npc_the_scourge_cauldronAI::DoDie` (wpl cpp 25-34).
+    /// `cauldron_do_die` (wpl).
     fn cauldron_do_die(&mut self, guid: ObjectGuid) {
-        // Fork `SetInvincibilityHpThreshold(0)` (wpl cpp 28; direct write).
+        // `set_invincibility_hp_threshold(0)` (wpl; direct write).
         if let Some(ai) = self.ai.get_mut(&guid) {
             ai.invincibility_hp = 0;
         }
         let hp = self.unit_value_u32(guid, offsets::UNIT_FIELD_HEALTH);
         self.deal_damage(guid, guid, hp, false);
-        // `GetRespawnDelay() < 600` -> `SetRespawnDelay(600)`
-        // (wpl cpp 31-33).
+        // `GetRespawnDelay < 600` -> `SetRespawnDelay(600)`
+        // (wpl).
         if self.creature_respawn_delay(guid) < 600 {
             self.set_creature_respawn_delay(guid, 600);
         }
     }
 
-    /// `npc_the_scourge_cauldronAI::MoveInLineOfSight` (wpl cpp 36-75; routed via
+    /// `cauldron_move_in_line_of_sight` (wpl; routed via
     /// `creature_script_move_in_line_of_sight`).
-    /// Fork summons at explicit 0,0,0,0 (wpl cpp 48/55/62/69).
+    /// Summons at explicit 0,0,0,0 (wpl/55/62/69).
     pub(super) fn cauldron_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // Fork `who` player early-out (wpl cpp 38-47); area `GetAreaId()`
-        // switch + `GetQuestStatus()` pair gates have no helpers (remainder).
+        // `who` player early-out (wpl); area `GetAreaId`
+        // switch + `GetQuestStatus` pair gates have no helpers (remainder).
         if !who.is_player() {
             return;
         }
         let at = Position::new(0.0, 0.0, 0.0, 0.0);
         // Felstone / Dalson / Gahrron / Writhing summon entry chosen by the
-        // area gate above; the four fork entries:
+        // area gate above; the four entries:
         let _ = self.summon_creature(
             CAULDRON_NPC_FELSTONE,
             at,
@@ -1899,19 +1894,19 @@ impl Map {
             600_000,
         );
         // NEEDS-MAP-HELPER: area-gated choice between CAULDRON_NPC_FELSTONE
-        // (11075), CAULDRON_NPC_DALSON (11077), CAULDRON_NPC_GAHRRON (11078),
-        // CAULDRON_NPC_WRITHING (11076) (wpl cpp 48/55/62/69).
+        // (11075), CAULDRON_NPC_DALSON (11077), CAULDRON_NPC_GAHRRON,
+        // CAULDRON_NPC_WRITHING (11076) (wpl/55/62/69).
         self.cauldron_do_die(guid);
     }
 
-    /// `npc_andorhal_towerAI::Reset` (wpl cpp 88): stateless.
+    /// `andorhal_tower_reset` (wpl): stateless.
     #[allow(clippy::unused_self)]
     pub(super) fn andorhal_tower_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent()` (wpl cpp 88).
+        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent` (wpl).
     }
 
-    /// `npc_andorhal_towerAI::MoveInLineOfSight` (wpl cpp 90-97; routed via
+    /// `andorhal_tower_move_in_line_of_sight` (wpl; routed via
     /// `creature_script_move_in_line_of_sight`).
     #[allow(clippy::unused_self)]
     pub(super) fn andorhal_tower_move_in_line_of_sight(
@@ -1922,11 +1917,11 @@ impl Map {
         let _ = (guid, who);
         // NEEDS-MAP-HELPER: `TYPEID_PLAYER` gate +
         // `GetClosestGameObjectWithEntry(GO_BEACON_TORCH, 20.0f)` +
-        // `KilledMonsterCredit(entry, guid)` (wpl cpp 92-96).
+        // `KilledMonsterCredit(entry, guid)` (wpl).
         let _ = ANDORHAL_GO_BEACON_TORCH;
     }
 
-    /// `npc_highprotectorlorikAI::Reset` (wpl cpp 127-135).
+    /// `lorik_reset` (wpl).
     pub(super) fn lorik_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.lorik_state_mut(guid) {
             s.global_cooldown_ms = 0;
@@ -1937,8 +1932,8 @@ impl Map {
         }
     }
 
-    /// `npc_highprotectorlorikAI::UpdateAI` (wpl cpp 137-218). The aura
-    /// upkeep runs before the combat drive (fork order).
+    /// `lorik_update` (wpl). The aura
+    /// upkeep runs before the combat drive (order).
     #[allow(clippy::too_many_lines)]
     pub(super) fn lorik_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if !self.bot_has_aura(guid, LORIK_SPELL_RETRIBUTION_AURA) {
@@ -1960,7 +1955,7 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // GlobalCD block (fork `IsNonMeleeSpellCasted` ~ active cast).
+        // GlobalCD block (`IsNonMeleeSpellCasted` ~ active cast).
         let gcd_start = self
             .lorik_state_mut(guid)
             .map_or(0, |s| s.global_cooldown_ms);
@@ -2002,7 +1997,7 @@ impl Map {
                 s.global_cooldown_ms = 1000;
             }
         }
-        // ARCANEBLAST (urand re-roll on success, fork order).
+        // ARCANEBLAST (urand re-roll on success, order).
         let blast_due = {
             let Some(s) = self.lorik_state_mut(guid) else {
                 return;

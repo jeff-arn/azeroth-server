@@ -1,6 +1,5 @@
-//! Live Deadmines vertical-slice evidence (Slice 7
-//! hand-port) on the dev bench: a real instance map
-//! (36, instance 1) walked through the ported chains —
+//! Live Deadmines vertical-slice evidence on the dev bench: a real
+//! instance map (36, instance 1) walked through the chains —
 //! hidden patrols, Rhahk'Zor → door 1 + patrol
 //! activation, gunpowder temp-summon walk, Shredder →
 //! Eject Sneed (spell summon) → door 2, Gilnid →
@@ -304,7 +303,7 @@ fn bench_maraudon_slice() {
     assert_eq!(
         map.instance_save().as_deref(),
         Some("0 3 "),
-        "fork loops `<< i << ' '` (trailing space)"
+        "list loops `<< i << ' '` (trailing space)"
     );
     map.instance_load("1 3");
     assert_eq!(

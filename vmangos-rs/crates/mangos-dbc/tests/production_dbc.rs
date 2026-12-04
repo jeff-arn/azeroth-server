@@ -100,7 +100,7 @@ fn all_48_stores_produced_values() {
         );
 
         // Produced digest over raw field accessors in fmt order,
-        // skipping x/d — mirrors AutoProduceData cell semantics and
+        // skipping x/d — produced-cell semantics matching
         // the Python oracle's digest construction.
         let format = parse_format(store.fmt).expect("fmt parses");
         let mut hasher = Sha256::new();

@@ -1,7 +1,7 @@
 //! Golden byte vectors for the `MovementInfo` codec, hand-derived
-//! from `Object.cpp:61-172` (never from the Rust implementation):
+//! from the wire layout (never from the Rust implementation):
 //! expected buffers are assembled field-by-field with `to_le_bytes`
-//! in the C++ wire order, and sizes are the C++ sizes
+//! in wire order, and sizes are the wire sizes
 //! (base 28, +24 transport, +4 swim, +16 jump, +4 spline = 76 max).
 
 use mangos_guid::ObjectGuid;
@@ -262,7 +262,7 @@ fn correct_data_strips_contradictory_pairs() {
     info.correct_data();
     assert_eq!(info.flags.raw(), MovementFlags::ROOT);
 
-    // The HOVER aura check is commented out in C++: HOVER survives.
+    // The HOVER aura check is disabled: HOVER survives.
     let mut info = MovementInfo {
         flags: MovementFlags(MovementFlags::HOVER),
         ..MovementInfo::default()

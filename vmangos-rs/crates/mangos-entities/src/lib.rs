@@ -1,9 +1,8 @@
-//! Entity core for the Phase 4 simulation cluster: the
-//! word-array values store every `Object` carries, and (as slices
-//! land) the object-update block builders and entity aggregates
-//! from `vmangos/src/game/Objects/`. Player is decomposed into
-//! domain modules under one aggregate (crate map §12), never
-//! independent owners — the C++ domains cross-read each other.
+//! Entity core for the simulation cluster: the word-array values
+//! store every `Object` carries, plus the object-update block
+//! builders and entity aggregates. Player is decomposed into
+//! domain modules under one aggregate, never independent owners —
+//! the domains cross-read each other.
 
 pub mod aura;
 pub mod battleground;

@@ -1,12 +1,9 @@
-//! `HostileRefManager` (`vmangos/src/game/Threat/HostileRefManager.{h,cpp}`):
-//! the "hated by" back-reference list living on a victim unit.
+//! The "hated by" back-reference list living on a victim unit.
 //!
-//! In C++ the list nodes are the same `HostileReference` objects
-//! the attackers' threat tables own, maintained automatically by
-//! reference linking. Here the list holds attacker GUIDs; the
-//! world layer keeps it in sync when references are created and
-//! removed (the Phase 3 glue point), and the fan-out algorithms
-//! resolve each attacker's table through [`ThreatManagerResolver`].
+//! The list holds attacker GUIDs; the world layer keeps it in sync
+//! when references are created and removed, and the fan-out
+//! algorithms resolve each attacker's table through
+//! [`ThreatManagerResolver`].
 
 use mangos_guid::ObjectGuid;
 
@@ -14,12 +11,12 @@ use crate::manager::ThreatManager;
 use crate::{SCHOOL_MASK_NORMAL, ThreatHost, ThreatSpell};
 
 /// Resolves an attacker's GUID to its threat table (the world
-/// layer's creature registry in Phase 3).
+/// layer's creature registry).
 pub trait ThreatManagerResolver {
     fn manager_mut(&mut self, owner: ObjectGuid) -> Option<&mut ThreatManager>;
 }
 
-/// A unit's hated-by list (`HostileRefManager`).
+/// A unit's hated-by list.
 #[derive(Clone, Debug)]
 pub struct HatedByList {
     owner: ObjectGuid,
@@ -47,7 +44,7 @@ impl HatedByList {
         &self.attackers
     }
 
-    /// Number of haters (`RefManager::getSize`).
+    /// Number of haters.
     #[must_use]
     pub fn len(&self) -> usize {
         self.attackers.len()
@@ -58,24 +55,22 @@ impl HatedByList {
         self.attackers.is_empty()
     }
 
-    /// Sync point replacing `HostileReference::targetObjectBuildLink`
-    /// (`Unit::AddHatedBy`): called by the world layer when an
-    /// attacker creates a reference to this unit.
+    /// Sync point called by the world layer when an attacker creates
+    /// a reference to this unit.
     pub fn note_hater(&mut self, attacker: ObjectGuid) {
         if !self.attackers.contains(&attacker) {
             self.attackers.push(attacker);
         }
     }
 
-    /// Sync point replacing `targetObjectDestroyLink`
-    /// (`Unit::RemoveHatedBy`).
+    /// Sync point called by the world layer when an attacker's
+    /// reference is destroyed.
     pub fn forget_hater(&mut self, attacker: ObjectGuid) {
         self.attackers.retain(|a| *a != attacker);
     }
 
-    /// `threatAssist`: send divided threat for `victim` to all my
-    /// haters (buff/healing threat). Single-target spells do not
-    /// divide.
+    /// Send divided threat for `victim` to all my haters
+    /// (buff/healing threat). Single-target spells do not divide.
     pub fn threat_assist(
         &self,
         host: &dyn ThreatHost,
@@ -106,8 +101,8 @@ impl HatedByList {
         }
     }
 
-    /// `addThreatPercent` fan-out to every hater's reference for
-    /// this unit.
+    /// Threat-percent fan-out to every hater's reference for this
+    /// unit.
     pub fn add_threat_percent_all(
         &self,
         host: &dyn ThreatHost,
@@ -121,8 +116,8 @@ impl HatedByList {
         }
     }
 
-    /// `addTempThreat(threat, apply)` fan-out ("oubli"-style
-    /// spells): apply only where no temp modifier is active.
+    /// Temporary-threat fan-out ("oubli"-style spells): apply only
+    /// where no temp modifier is active.
     pub fn add_temp_threat_all(
         &self,
         host: &dyn ThreatHost,
@@ -146,7 +141,7 @@ impl HatedByList {
         }
     }
 
-    /// `setOnlineOfflineState(bool)` fan-out (state precomputed).
+    /// Online/offline fan-out (state precomputed).
     pub fn set_online_offline_state_all(
         &self,
         resolver: &mut dyn ThreatManagerResolver,
@@ -159,7 +154,7 @@ impl HatedByList {
         }
     }
 
-    /// `setOnlineOfflineState(pCreature, bool)` for one attacker.
+    /// Online/offline update for one attacker.
     pub fn set_online_offline_state_for(
         &self,
         resolver: &mut dyn ThreatManagerResolver,
@@ -171,8 +166,7 @@ impl HatedByList {
         }
     }
 
-    /// `updateThreatTables`: recompute each reference's online
-    /// status.
+    /// Recompute each reference's online status.
     pub fn update_threat_tables(
         &self,
         host: &dyn ThreatHost,
@@ -185,8 +179,8 @@ impl HatedByList {
         }
     }
 
-    /// `deleteReferences`: remove this unit from every hater's
-    /// table and empty the list.
+    /// Remove this unit from every hater's table and empty the
+    /// list.
     pub fn delete_references(&mut self, resolver: &mut dyn ThreatManagerResolver) {
         for attacker in std::mem::take(&mut self.attackers) {
             if let Some(manager) = resolver.manager_mut(attacker) {
@@ -195,7 +189,7 @@ impl HatedByList {
         }
     }
 
-    /// `deleteReference(pCreature)` for one attacker.
+    /// Remove this unit from one attacker's table.
     pub fn delete_reference_for(
         &mut self,
         resolver: &mut dyn ThreatManagerResolver,
@@ -207,7 +201,7 @@ impl HatedByList {
         self.forget_hater(attacker);
     }
 
-    /// `deleteReferencesForFaction(faction)`.
+    /// Remove this unit from the tables of haters in `faction`.
     pub fn delete_references_for_faction(
         &mut self,
         host: &dyn ThreatHost,

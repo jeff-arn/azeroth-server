@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Byte-compatible port of the VMaNGOS .conf parser (Config.cpp)"
+description = "Byte-compatible VMaNGOS .conf parser"
 
 [lints]
 workspace = true

@@ -1,5 +1,4 @@
-//! Live kill-XP evidence on the dev bench (depth-gap
-//! Slice 1): a Fire Blast kill grants the fork
+//! Live kill-XP evidence on the dev bench: a Fire Blast kill grants the
 //! `XP::Gain` amount, consumes rested bonus, emits
 //! `SMSG_LOG_XPGAIN`, and — with `PLAYER_XP` primed
 //! one point below the threshold in memory — dings
@@ -65,7 +64,7 @@ fn race_class_dbc(dir: &std::path::Path) -> RaceClassDbc {
     dbc
 }
 
-/// Independent `XP::Gain` re-derivation from the fork
+/// Independent `XP::Gain` re-derivation from the
 /// formulas over raw SQL template columns.
 #[allow(clippy::cast_precision_loss)]
 fn expected_gain(pl_level: u32, mob_level: u32, t: &TemplateOracle) -> u32 {
@@ -497,7 +496,7 @@ fn bench_kill_xp_and_level_up() {
     // (only the values flush syncs it for in-world objects)
     // and an update packet addressed to the gainer was seen.
     // Regression: the flush once keyed only on
-    // `is_object_updated()`, which no writer ever set, so a
+    // `is_object_updated`, which no writer ever set, so a
     // stock client's character sheet never left level 19.
     tick(&mut map, 1);
     for event in map.drain_events() {

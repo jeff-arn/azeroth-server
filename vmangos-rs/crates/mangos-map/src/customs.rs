@@ -1,23 +1,16 @@
-//! Per-spell hardcoded effect customs:
-//! `Spell::EffectDummy` and
-//! `Spell::EffectScriptEffect`
-//! (`SpellEffects.cpp:304-1451` / `3578-4467`),
-//! ported by reachable-corpus tranches (see
-//! `docs/rust-migration-evidence/TIER2-PROGRESS.md`
-//! Slice 5). Unhandled spell ids keep the fork's
-//! fallthrough behavior: `EffectDummy` would
-//! delegate to content scripts
-//! (`sScriptMgr.OnEffectDummy`, Tier 3) and
-//! `EffectScriptEffect` to the DB `spell_scripts`
-//! system (not executed), so the observable
-//! behavior here is a no-op, as in the fork when
-//! no script is registered. Fork `CastSpell`
-//! calls made with `triggered=false` from these
-//! arms ride the triggered cast path here; the
+//! Per-spell hardcoded effect customs: the dummy
+//! and script-effect arms. Unhandled spell ids keep
+//! the fallthrough behavior: the dummy arm would
+//! delegate to content scripts and the script-effect
+//! arm to the DB `spell_scripts` system (not
+//! executed), so the observable behavior here is a
+//! no-op when no script is registered. Triggered
+//! casts (`triggered=false` at the call site) from
+//! these arms ride the triggered cast path here; the
 //! distinction is recorded per tranche.
 //!
-//! Fork caster nuance: many arms cast through
-//! `m_originalCaster` rather than `m_caster`.
+//! Caster nuance: many arms cast through the
+//! original caster rather than the direct caster.
 //! For the unit casts that reach this code the
 //! two coincide; GO-caster identity is recorded
 //! as unmodeled.
@@ -36,11 +29,9 @@ use mangos_world_data::spawns::WorldLocation;
 use crate::Map;
 use crate::spells::{CastItemCtx, CastTarget};
 
-/// `IMMUNE_TO_ROOT_AND_SNARE_MASK`
-/// (`SpellDefines.h:662`).
+/// Root-and-snare immunity mask.
 const ROOT_AND_SNARE_MASK: i32 = (1 << 6) | (1 << 10);
-/// `MECHANIC_NOT_REMOVED_BY_SHAPESHIFT`
-/// (`SpellDefines.h:669`).
+/// Mechanics not removed by shapeshift.
 const NOT_REMOVED_BY_SHAPESHIFT: i32 = (1 << 0)
     | (1 << 1)
     | (1 << 4)
@@ -79,9 +70,8 @@ impl Map {
             .any(|h| h.spell_id == spell_id)
     }
 
-    /// `GetShapeshiftForm() != FORM_NONE` via
-    /// shapeshift aura presence (no separate
-    /// form-byte model).
+    /// Shapeshifted check via shapeshift aura presence
+    /// (no separate form-byte model).
     fn unit_shapeshifted(&self, guid: ObjectGuid) -> bool {
         self.aura_holders(guid)
             .iter()
@@ -89,7 +79,7 @@ impl Map {
             .any(|e| e.aura_type == aura_type::MOD_SHAPESHIFT)
     }
 
-    /// `IsInSameRaidWith`: self or one shared group.
+    /// Same-raid check: self or one shared group.
     fn in_same_raid(&self, a: ObjectGuid, b: ObjectGuid) -> bool {
         if a == b {
             return true;
@@ -109,14 +99,12 @@ impl Map {
         }
     }
 
-    /// `GetVictim()`: the unit's current melee
-    /// victim.
+    /// The unit's current melee victim.
     pub(crate) fn current_victim(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
         self.unit_base(guid).and_then(|u| u.melee_victim)
     }
 
-    /// Snapshot of one creature's threat-list
-    /// targets (`getThreatList`).
+    /// Snapshot of one creature's threat-list targets.
     fn threat_targets(&self, guid: ObjectGuid) -> Vec<ObjectGuid> {
         self.ai.get(&guid).map_or_else(Vec::new, |ai| {
             ai.threat
@@ -127,10 +115,9 @@ impl Map {
         })
     }
 
-    /// `Unit::CombatStop` subset: stop attacking,
-    /// optionally interrupt a non-melee cast, drop
-    /// combat state. The reverse attacker cleanup
-    /// (`RemoveAllAttackers`) has no central
+    /// Combat-stop subset: stop attacking, optionally
+    /// interrupt a non-melee cast, drop combat state.
+    /// The reverse attacker cleanup has no central
     /// registry here.
     pub(crate) fn combat_stop(&mut self, guid: ObjectGuid, including_cast: bool) {
         if including_cast {
@@ -143,16 +130,15 @@ impl Map {
         self.set_in_combat_flag(guid, false);
     }
 
-    /// `Creature::DespawnOrUnsummon`: all three
-    /// fork arms (temp summon, pet, forced
-    /// despawn) end in the same immediate despawn
-    /// here.
+    /// Despawn-or-unsummon: all three arms (temp
+    /// summon, pet, forced despawn) end in the same
+    /// immediate despawn here.
     fn despawn_or_unsummon(&mut self, guid: ObjectGuid) {
         self.despawn_creature_now(guid, 0);
     }
 
-    /// `GetCombatDistance`: 3D center distance
-    /// minus both combat reaches, floored at 0.
+    /// Combat distance: 3D center distance minus both
+    /// combat reaches, floored at 0.
     fn combat_distance(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
         let (Some(pa), Some(pb)) = (self.unit_position(a), self.unit_position(b)) else {
             return 0.0;
@@ -161,10 +147,10 @@ impl Map {
         (dist - self.combat_reach_of(a) - self.combat_reach_of(b)).max(0.0)
     }
 
-    /// `Creature::UpdateEntry` field subset,
-    /// mirroring the generic-script `UPDATE_ENTRY`
-    /// arm: swap template info and the
-    /// entry/display/faction fields, rebuild AI.
+    /// Creature-update-entry field subset, mirroring
+    /// the generic-script update-entry arm: swap
+    /// template info and the entry/display/faction
+    /// fields, rebuild AI.
     pub(crate) fn creature_update_entry(&mut self, guid: ObjectGuid, new_entry: u32) {
         let Some(new_info) = self.stores.creature_templates.get(new_entry).cloned() else {
             return;
@@ -190,10 +176,9 @@ impl Map {
         self.ai.remove(&guid);
     }
 
-    /// Reset `OBJECT_FIELD_SCALE_X` to the spawn value (S-41F):
-    /// fork `SetFloatValue(OBJECT_FIELD_SCALE_X, m_fDefaultSize)`
-    /// and `SetObjectScale(m_initialScale)`; both snapshot the
-    /// spawn scale, kept here as `Creature::spawn_scale`.
+    /// Reset the scale field to the spawn value:
+    /// both scale writes snapshot the spawn scale,
+    /// kept here as the creature's `spawn_scale`.
     pub(crate) fn unit_reset_scale(&mut self, guid: ObjectGuid) {
         let scale = self.creatures.get(&guid).map_or(1.0, |c| c.spawn_scale);
         let _ = self.object_set_float_value(guid, u32::from(offsets::OBJECT_FIELD_SCALE_X), scale);
@@ -204,7 +189,8 @@ mod effect_dummy;
 mod effect_script_effect;
 
 impl Map {
-    /// `Player::RemoveSomeCooldown` (`Player.h:1411`).
+    /// Removes some cooldowns matching a predicate,
+    /// notifying the player for each cleared spell.
     pub(crate) fn remove_some_cooldowns(
         &mut self,
         caster: ObjectGuid,

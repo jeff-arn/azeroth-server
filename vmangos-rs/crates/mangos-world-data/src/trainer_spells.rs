@@ -1,26 +1,19 @@
-//! Trainer spell lists (`TrainerSpellData`, plus
-//! `ObjectMgr::LoadTrainers` / `LoadTrainerTemplates`
-//! / `LoadTrainerGreetings`, `ObjectMgr.cpp:9959`,
-//! `10216-10410`).
+//! Trainer spell lists: per-creature and per-template taught spells plus
+//! trainer greetings.
 //!
-//! Loader order and gates are fork-exact where the
-//! substrate exists: templates load first; each row's
-//! wrapper spell must exist and carry
-//! `SPELL_EFFECT_LEARN_SPELL` at effect index 0;
-//! creature lists additionally require a loaded
-//! trainer-flagged template and reject spells the
-//! creature's trainer template already teaches.
-//! `req_level` defaults to the wrapper's `spellLevel`
-//! when the row leaves it 0. A list's `trainer_type`
-//! becomes 2 (profession) when any taught spell is a
-//! profession spell.
+//! Loader order and gates: templates load first; each row's wrapper spell
+//! must exist and carry `SPELL_EFFECT_LEARN_SPELL` at effect index 0;
+//! creature lists additionally require a loaded trainer-flagged template
+//! and reject spells the creature's trainer template already teaches.
+//! `req_level` defaults to the wrapper's `spellLevel` when the row
+//! leaves it 0. A list's `trainer_type` becomes 2 (profession) when any
+//! taught spell is a profession spell.
 //!
 //! Recorded remainders:
-//! - UNMODELED: `IsSpellValid` and the talent-wrapper
-//!   skip (`GetTalentSpellCost`) — no talent cost
-//!   table on the Rust side yet (talent slice owns it).
-//! - UNMODELED: greeting locales beyond the default
-//!   content (the session locale is always default).
+//! - Unmodeled: spell-validity and talent-wrapper skips — no talent cost
+//!   table on the Rust side yet (talent data owns it).
+//! - Unmodeled: greeting locales beyond the default content (the session
+//!   locale is always default).
 
 use std::collections::HashMap;
 
@@ -34,16 +27,14 @@ use crate::creature_template::CreatureTemplates;
 use crate::load_report::LoadReport;
 use crate::skill_info::SkillDbc;
 
-/// `UNIT_NPC_FLAG_TRAINER` (`UnitDefines.h`).
+/// NPC flag: trainer.
 const NPC_FLAG_TRAINER: u32 = 0x0000_0010;
-/// `SKILL_CATEGORY_PROFESSION` (`SharedDefines.h:1123`).
+/// Profession skill category.
 const SKILL_CATEGORY_PROFESSION: i32 = 11;
-/// `SKILL_FISHING` / `SKILL_COOKING` / `SKILL_FIRST_AID`
-/// (secondary professions in `IsProfessionSkill`).
+/// Secondary professions: fishing, cooking, first aid.
 const SECONDARY_PROFESSIONS: [u32; 3] = [356, 185, 129];
 
-/// One `TrainerSpell` (`CreatureDefines.h`): the
-/// wrapper (learn) spell plus its gates.
+/// One trainer spell: the wrapper (learn) spell plus its gates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TrainerSpell {
     pub spell: u32,
@@ -53,8 +44,7 @@ pub struct TrainerSpell {
     pub req_level: u32,
 }
 
-/// One trainer's list (`TrainerSpellData`): spells in
-/// wrapper-id order (fork `std::map`) plus the derived
+/// One trainer's list: spells in wrapper-id order plus the derived
 /// trainer type (0 class/other, 2 profession).
 #[derive(Clone, Debug, Default)]
 pub struct TrainerSpellData {
@@ -63,7 +53,7 @@ pub struct TrainerSpellData {
 }
 
 impl TrainerSpellData {
-    /// `TrainerSpellData::Find`.
+    /// Finds a taught spell by wrapper spell id.
     #[must_use]
     pub fn find(&self, spell: u32) -> Option<&TrainerSpell> {
         self.spells.iter().find(|row| row.spell == spell)
@@ -79,8 +69,8 @@ pub struct TrainerStores {
 }
 
 impl TrainerStores {
-    /// Builds a store from in-memory lists (test
-    /// fixtures; no fork validation is applied).
+    /// Builds a store from in-memory lists (test fixtures; no validation
+    /// is applied).
     #[must_use]
     pub fn from_maps_for_tests(
         by_creature: HashMap<u32, TrainerSpellData>,
@@ -94,20 +84,19 @@ impl TrainerStores {
         }
     }
 
-    /// `GetNpcTrainerSpells(entry)`.
+    /// Trainer spells for a creature entry.
     #[must_use]
     pub fn creature_spells(&self, entry: u32) -> Option<&TrainerSpellData> {
         self.by_creature.get(&entry)
     }
 
-    /// `GetNpcTrainerTemplateSpells(trainer_id)`.
+    /// Trainer spells for a trainer template id.
     #[must_use]
     pub fn template_spells(&self, trainer_id: u32) -> Option<&TrainerSpellData> {
         self.by_template.get(&trainer_id)
     }
 
-    /// `GetTrainerGreetingLocale(entry)` default
-    /// content.
+    /// Default-content trainer greeting for an entry.
     #[must_use]
     pub fn greeting(&self, entry: u32) -> Option<&str> {
         self.greetings.get(&entry).map(String::as_str)
@@ -128,14 +117,14 @@ impl TrainerStores {
     }
 }
 
-/// `IsProfessionSkill` (`SpellMgr.h:248`).
+/// Whether the skill is a profession (primary or secondary).
 fn is_profession_skill(skills: &SkillDbc, skill: u32) -> bool {
     skills.category(skill) == Some(SKILL_CATEGORY_PROFESSION)
         || SECONDARY_PROFESSIONS.contains(&skill)
 }
 
-/// `IsProfessionSpell(spell)` for the loader's
-/// trainer-type derivation.
+/// Whether the spell teaches a profession, for the loader's trainer-type
+/// derivation.
 fn is_profession_spell(spells: &SpellStore, skills: &SkillDbc, spell_id: u32) -> bool {
     spells
         .profession_skill_of_spell(spell_id)
@@ -238,8 +227,7 @@ fn load_trainer_table(
         };
         let trigger = wrapper.effects.first().map_or(0, |e| e.trigger_spell);
         let data = lists.entry(row.entry).or_default();
-        // Fork `spellList[spell]`: a duplicate row
-        // overwrites in place.
+        // A duplicate row overwrites in place.
         if let Some(existing) = data.spells.iter_mut().find(|s| s.spell == row.spell) {
             *existing = TrainerSpell {
                 spell: row.spell,

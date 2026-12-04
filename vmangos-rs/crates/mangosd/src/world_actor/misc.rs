@@ -1,16 +1,13 @@
-//! Misc interaction + logout packet handlers
-//! (`MiscHandler.cpp` emote/area-trigger/gameobject-use
-//! arms + logout; S-57B). Behavior-neutral S-57B move from
-//! `world_actor.rs`: `impl World` blocks, same owner;
-//! dispatch order unchanged.
+//! Misc interaction + logout packet handlers:
+//! emote/area-trigger/gameobject-use arms + logout;
+//! `impl World` blocks, same owner; dispatch order unchanged.
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl World {
-    /// `HandleEmoteOpcode`: only the hardcoded client
-    /// emotes (0 = none, 3 = oneshot wave) pass, as in
-    /// C++; mute/anim-cancel gates are not modeled.
+    /// Emote handler: only the hardcoded client emotes (0 = none, 3 =
+    /// oneshot wave) pass; mute/anim-cancel gates are not modeled.
     pub(super) fn on_emote(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -31,8 +28,7 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandleTextEmoteOpcode`: textEmote + emoteNum +
-    /// target guid.
+    /// Text-emote handler: textEmote + emoteNum + target guid.
     pub(super) fn on_text_emote(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -53,7 +49,7 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandleGameObjectUseOpcode`: one gameobject guid.
+    /// Gameobject-use handler: one gameobject guid.
     pub(super) fn on_gameobj_use(&mut self, id: SessionId, packet: &WorldPacket) {
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
@@ -77,14 +73,10 @@ impl World {
         self.reply_packet(id, crate::player_login::build_area_trigger_message(text));
     }
 
-    /// `OutdoorPvP` text fan-out. Non-defense is
-    /// Silithus `World::SendZoneText`
-    /// (`OutdoorPvPSI.cpp:185/220`, `CHAT_MSG_SYSTEM`
-    /// to players in the zone); defense is Eastern
-    /// Plaguelands `Map::SendDefenseMessage`
-    /// (`Map.cpp:1818`, `SMSG_DEFENSE_MESSAGE` to
-    /// every player on the map, positive entries
-    /// resolved as broadcast texts by gender).
+    /// Outdoor-PvP text fan-out. Non-defense is a Silithus zone text (system
+    /// chat to players in the zone); defense is an Eastern Plaguelands
+    /// defense message to every player on the map, positive entries
+    /// resolved as broadcast texts by gender.
     pub(super) fn outdoor_send_zone_text(
         &mut self,
         key: MapKey,
@@ -172,21 +164,14 @@ impl World {
         }
     }
 
-    /// `HandleAreaTriggerOpcode` (`MiscHandler.cpp:675-851`)
-    /// subset: trigger-script execution (C++
-    /// `pAreaTrigger` by name, then DB
-    /// `areatrigger_scripts`), quest-explore credit,
-    /// tavern rest flag
-    /// (rest-type/bonus-rate distinction lands with
-    /// rest accrual), ghost-dungeon message (fork
-    /// teleports the ghost in when the corpse lies in
-    /// the dungeon chain; corpse tracking is unported,
-    /// so all ghosts are refused), level/condition
-    /// gates, teleport. Unported fork branches whose
-    /// state does not exist yet: cheat-option and
-    /// taxi-flight early-outs, battleground entrance /
-    /// in-BG / zone-script handling (no BG subsystem),
-    /// localized teleport messages.
+    /// Area-trigger handler: trigger-script execution, quest-explore
+    /// credit, tavern rest flag (rest-type/bonus-rate distinction lands
+    /// with rest accrual), ghost-dungeon message (all ghosts are refused;
+    /// corpse tracking is not handled yet), level/condition gates, teleport.
+    /// Unmodeled branches whose state does not exist yet: cheat-option
+    /// and taxi-flight early-outs, battleground entrance / in-BG /
+    /// zone-script handling (no BG subsystem), localized teleport
+    /// messages.
     #[allow(clippy::too_many_lines)]
     pub(super) fn on_area_trigger(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
@@ -217,10 +202,9 @@ impl World {
         if !trigger.contains(map_key.map_id, position.x, position.y, position.z, 5.0) {
             return;
         }
-        // Script execution (`StartAreaTriggerScript`,
-        // before the fork's quest/tavern/teleport arms):
-        // condition + per-map cooldown gates, then the
-        // C++ `pAreaTrigger` by script name; on `false`,
+        // Script execution (before the quest/tavern/teleport
+        // arms): condition + per-map cooldown gates, then the
+        // area-trigger lookup by script name; on `false`,
         // the DB `areatrigger_scripts` arm.
         if trigger.has_script() {
             let condition_ok = trigger.condition_id == 0
@@ -286,9 +270,8 @@ impl World {
                 self.reply_packet(id, reply);
             }
         }
-        // Tavern triggers (`areatrigger_tavern`): the fork
-        // puts the player into tavern rest and stops
-        // (`HandleAreaTriggerOpcode`).
+        // Tavern triggers (`areatrigger_tavern`): put the player into
+        // tavern rest and stop.
         if stores.tavern_triggers.contains(&trigger_id) {
             if let Some(map) = self.maps.get_mut(&map_key) {
                 map.set_player_rest_tavern(guid, trigger_id);
@@ -329,8 +312,8 @@ impl World {
                     mangos_entities::battleground::team_db_value(t) != entrance.team
                 });
             if wrong {
-                // Fork names the *opposite* of the
-                // player's team (verbatim quirk).
+                // Names the *opposite* of the player's team
+                // (verbatim quirk).
                 let faction = if player_team == Some(Team::Alliance) {
                     "Horde"
                 } else {
@@ -372,7 +355,7 @@ impl World {
         // the zone-script arm runs on the trigger id +
         // flag-aura state, independent of any script name,
         // after the BG arm and before the teleport arm
-        // (`MiscHandler.cpp:751-754` zone-script lookup).
+        // (zone-script lookup).
         if matches!(trigger_id, 4162 | 4168)
             && let Some(map) = self.maps.get_mut(&map_key)
             && map.si_handle_area_trigger(guid, trigger_id)
@@ -432,9 +415,9 @@ impl World {
         );
     }
 
-    /// `HandleLogoutRequestOpcode` immediate path (combat
-    /// and duels do not exist yet): logout complete +
-    /// leave map + back to character screen state.
+    /// Logout-request handler immediate path (combat and duels do not
+    /// exist yet): logout complete + leave map + back to character
+    /// screen state.
     pub(super) fn on_logout_request(&mut self, id: SessionId) {
         let guid_low = self.sessions.get(&id).and_then(|e| e.player_guid);
         let Some(guid_low) = guid_low else {

@@ -1,11 +1,10 @@
-//! Behaviour-parity tests for `mangos-threat`, derived from
-//! `vmangos/src/game/Threat/{ThreatManager,HostileRefManager}.cpp`
-//! control flow. The fake host supplies world facts with
-//! configurable truth tables and records calc-hook calls.
+//! Behaviour tests for `mangos-threat`: threat tables, victim
+//! selection, and assist division. The fake host supplies world
+//! facts with configurable truth tables and records calc-hook calls.
 //!
 //! Floats are compared with `==` deliberately: every expectation
 //! is an exactly representable value or f32 arithmetic spelled
-//! out in the C++ operation order (bit-equality is the claim).
+//! out in operation order (bit-equality is the claim).
 #![allow(clippy::float_cmp)]
 
 use std::cell::RefCell;
@@ -202,7 +201,7 @@ fn dirty_flag_quadrants_and_update_semantics() {
     m.update();
     assert!(!m.is_dirty());
 
-    // most_hated does NOT sort (raw front, as in C++)
+    // most_hated does NOT sort (raw front of the online list)
     let m = manager_with(&host, &[(A, 1.0), (B, 99.0)]);
     assert_eq!(m.most_hated().map(|r| FakeHost::raw(r.target())), Some(A));
 }

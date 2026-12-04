@@ -1,20 +1,19 @@
-//! Byte-compatible port of the C++ `Config` (`vmangos/src/shared/Config/Config.cpp`).
+//! Config file parser with byte-compatible behavior.
 //!
 //! The parser is a hand-written state machine; its quirks are observable behaviour and
 //! are preserved deliberately:
 //! - Only the space character (`0x20`) counts as whitespace. Tabs are name/value bytes.
 //! - `#` or `[` while reading a name discards the whole line.
 //! - Quotes in values are effectively decorative: each `"` is dropped and reading
-//!   continues (the C++ `quoteFound` flag resets per character), so a `#` always ends
-//!   the value and text after a closing quote keeps appending.
+//!   continues, so a `#` always ends the value and text after a closing quote keeps
+//!   appending.
 //! - Lines with an empty name or value are discarded; duplicate keys keep the FIRST
 //!   occurrence.
-//! - Input is consumed in `fgets` chunks of at most 1023 bytes, and each chunk is
+//! - Input is consumed in chunks of at most 1023 bytes, and each chunk is
 //!   parsed as its own "line" — a >1023-byte line therefore parses twice.
-//! - Lookup is case-sensitive. `GetBoolDefault` accepts `true/TRUE/yes/YES/1`.
+//! - Lookup is case-sensitive. Boolean lookup accepts `true/TRUE/yes/YES/1`.
 //!
-//! Deviation: C++ `GetIntDefault`/`GetFloatDefault` call `std::stoi`/`std::stof`, which
-//! throw (uncaught) on malformed values. Rust returns the default instead of crashing.
+//! Deviation: malformed integer/float values yield the default instead of crashing.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,7 +23,7 @@ use std::path::Path;
 pub enum ConfigError {
     /// The config file could not be read.
     Io(std::io::Error),
-    /// The config file parsed to zero settings (C++ `Reload()` returns false).
+    /// The config file parsed to zero settings.
     Empty,
 }
 
@@ -67,7 +66,7 @@ fn process_line(line: &[u8]) -> Option<(String, String)> {
             break;
         }
         let mut stop = false;
-        let quote_found = false; // C++ resets this per character; '#' therefore always stops.
+        let quote_found = false; // never set: '#' therefore always stops.
         match stage {
             Stage::FindName | Stage::ReadName => match ch {
                 b'#' | b'[' => return None,
@@ -113,8 +112,8 @@ fn process_line(line: &[u8]) -> Option<(String, String)> {
     ))
 }
 
-/// Split input the way `fgets(buffer, 1024, file)` does: chunks end after a `\n` or at
-/// 1023 bytes, whichever comes first.
+/// Split input into 1023-byte line chunks: each chunk ends after a `\n`
+/// or at 1023 bytes, whichever comes first.
 fn fgets_chunks(input: &[u8]) -> Vec<&[u8]> {
     let mut chunks = Vec::new();
     let mut start = 0;
@@ -130,14 +129,14 @@ fn fgets_chunks(input: &[u8]) -> Vec<&[u8]> {
     chunks
 }
 
-/// In-memory config, mirroring the C++ `Config` map (first occurrence wins).
+/// In-memory config map (first occurrence wins).
 #[derive(Debug, Default)]
 pub struct Config {
     map: HashMap<String, String>,
 }
 
 impl Config {
-    /// Parse raw config bytes (C++ `Reload()` body).
+    /// Parse raw config bytes.
     #[must_use]
     pub fn parse(input: &[u8]) -> Config {
         let mut cfg = Config::default();
@@ -149,7 +148,7 @@ impl Config {
         cfg
     }
 
-    /// Load and parse a config file (C++ `LoadFromFile`). Fails when unreadable or when
+    /// Load and parse a config file. Fails when unreadable or when
     /// the file yields no settings.
     ///
     /// # Errors
@@ -177,25 +176,25 @@ impl Config {
         self.map.is_empty()
     }
 
-    /// C++ `IsSet`.
+    /// Whether a setting is present.
     #[must_use]
     pub fn is_set(&self, name: &str) -> bool {
         self.map.contains_key(name)
     }
 
-    /// Raw value lookup (C++ `GetValueHelper`).
+    /// Raw value lookup.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
         self.map.get(name).map(String::as_str)
     }
 
-    /// C++ `GetStringDefault`.
+    /// String value or the default.
     #[must_use]
     pub fn string_default(&self, name: &str, default: &str) -> String {
         self.get(name).unwrap_or(default).to_string()
     }
 
-    /// C++ `GetBoolDefault`: true only for `true`, `TRUE`, `yes`, `YES`, `1`.
+    /// Boolean lookup: true only for `true`, `TRUE`, `yes`, `YES`, `1`.
     #[must_use]
     pub fn bool_default(&self, name: &str, default: bool) -> bool {
         match self.get(name) {
@@ -204,8 +203,8 @@ impl Config {
         }
     }
 
-    /// C++ `GetIntDefault` (`std::stoi`; malformed values yield the default here
-    /// instead of the C++ uncaught-throw crash).
+    /// Integer lookup with numeric-prefix parsing; malformed values
+    /// yield the default.
     #[must_use]
     pub fn int_default(&self, name: &str, default: i32) -> i32 {
         match self.get(name) {
@@ -214,7 +213,8 @@ impl Config {
         }
     }
 
-    /// C++ `GetFloatDefault` (`std::stof`; see [`Config::int_default`]).
+    /// Float lookup; malformed values yield the default (see
+    /// [`Config::int_default`]).
     #[must_use]
     pub fn float_default(&self, name: &str, default: f32) -> f32 {
         match self.get(name) {
@@ -224,7 +224,7 @@ impl Config {
     }
 }
 
-/// `std::stoi` accepts a numeric prefix and ignores the tail; mirror that.
+/// Parse a leading-integer prefix, ignoring the tail.
 fn parse_stoi_prefix(v: &str) -> Option<i32> {
     let bytes = v.as_bytes();
     let mut end = 0;
@@ -266,8 +266,8 @@ mod tests {
 
     #[test]
     fn quote_quirks_match_cpp() {
-        // '#' inside quotes still stops (quoteFound resets per char); text after a
-        // closing quote keeps appending; quotes themselves are dropped.
+        // '#' inside quotes still stops; text after a closing quote
+        // keeps appending; quotes themselves are dropped.
         let cfg = parse("A = \"a#b\"\nB = \"c d\" e\n");
         assert_eq!(cfg.get("A"), Some("a"));
         assert_eq!(cfg.get("B"), Some("c d e"));

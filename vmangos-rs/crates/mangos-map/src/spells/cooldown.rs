@@ -8,12 +8,11 @@ impl Map {
         &mut self.rng
     }
 
-    /// `SpellCaster::GetLevel` dispatch: units read
-    /// `UNIT_FIELD_LEVEL`; gameobjects read the fork
-    /// `GameObject::GetLevel` (`GameObject.cpp:2408`:
-    /// chest/trap info level, else `GAMEOBJECT_LEVEL`,
-    /// else `PLAYER_MAX_LEVEL`). Victim-side callers
-    /// only ever pass unit guids.
+    /// Level dispatch: units read `UNIT_FIELD_LEVEL`;
+    /// gameobjects read the info level (chest/trap),
+    /// else the object level, else the max player
+    /// level. Victim-side callers only ever pass unit
+    /// guids.
     pub(crate) fn unit_level(&self, guid: ObjectGuid) -> u32 {
         if guid.is_game_object() {
             return self.gameobjects.get(&guid).map_or(0, |go| {
@@ -101,7 +100,7 @@ impl Map {
         }
     }
 
-    /// `SendCastResult(Player*)` (failures only here).
+    /// Cast-result send (failures only here).
     pub(crate) fn send_cast_result(&mut self, caster: ObjectGuid, spell_id: u32, result: u8) {
         let mut payload = PacketWriter::new();
         payload.write_u32_le(spell_id);
@@ -112,8 +111,8 @@ impl Map {
         self.send_to_player(caster, packet);
     }
 
-    /// `_ItemSpell` row for one spell on an item
-    /// prototype (`pickCooldowns` lookup).
+    /// Item-spell row for one spell on an item
+    /// prototype.
     fn item_spell_row(
         &self,
         item_entry: u32,
@@ -128,12 +127,11 @@ impl Map {
             .copied()
     }
 
-    /// `Player::AddCooldown` duration pick: an item
-    /// spell row overrides the category (when
-    /// nonzero), the spell cooldown (when >= 0),
-    /// and the category cooldown (when >= 0).
-    /// Returns (recovery, category,
-    /// `category_recovery`, `item_id`).
+    /// Add-cooldown duration pick: an item spell row
+    /// overrides the category (when nonzero), the
+    /// spell cooldown (when >= 0), and the category
+    /// cooldown (when >= 0). Returns (recovery,
+    /// category, `category_recovery`, `item_id`).
     fn cooldown_durations(
         &self,
         spell: &SpellEntry,
@@ -191,9 +189,9 @@ impl Map {
         spell: &SpellEntry,
         cast_item: Option<CastItemCtx>,
     ) -> bool {
-        // `IsSpellCDExpired`/`IsCatCDExpired`: a
-        // permanent (cooldown-on-event) hold never
-        // expires until converted.
+        // Cooldown-expiry check: a permanent
+        // (cooldown-on-event) hold never expires
+        // until converted.
         let now = self.now_ms;
         let active = |e: &CooldownEntry| e.permanent || e.expiry_ms > now;
         let spell_cd = self.cooldowns.get(&(caster, spell.id)).is_some_and(active);
@@ -215,18 +213,18 @@ impl Map {
         applied_mods: &mut Vec<(u32, u8)>,
         forced: Option<u32>,
     ) {
-        // `SendSpellCooldown` never records passives
-        // (the proc forced add calls `AddCooldown`
+        // Cooldown sends never record passives
+        // (the proc forced add calls the add path
         // directly and stays ungated).
         const ATTR_PASSIVE: u32 = 0x40;
         if forced.is_none() && spell.attributes & ATTR_PASSIVE != 0 {
             return;
         }
-        // Already-existing guard (`Player::AddCooldown`):
-        // an unexpired non-permanent entry (spell or
-        // its recorded category) is left untouched —
-        // a triggered recast executes but does not
-        // refresh its own running cooldown.
+        // Already-existing guard: an unexpired
+        // non-permanent entry (spell or its recorded
+        // category) is left untouched — a triggered
+        // recast executes but does not refresh its own
+        // running cooldown.
         let now = self.now_ms;
         if let Some(entry) = self.cooldowns.get(&(caster, spell.id)).copied()
             && !entry.permanent
@@ -240,21 +238,20 @@ impl Map {
                 return;
             }
         }
-        // `SPELL_ATTR_COOLDOWN_ON_EVENT` spells enter
-        // a permanent hold at cast (`Spell.cpp:4173`
-        // passes `permanent`); the timed cooldown only
-        // starts when the aura fades (conversion in
-        // `remove_aura_at`). Fork still records the
-        // would-be expiry. Forced adds pass
+        // Cooldown-on-event spells enter a permanent
+        // hold at cast; the timed cooldown only starts
+        // when the aura fades (conversion in
+        // `remove_aura_at`). The would-be expiry is
+        // still recorded. Forced adds pass
         // `permanent=false` explicitly.
         let permanent = forced.is_none() && spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0;
         let base_recovery = forced.unwrap_or(spell.recovery_time);
         if permanent && base_recovery == 0 && spell.category_recovery_time > 0 {
-            // Category-only recovery (Stealth): the fork
-            // still records a spell-key permanent entry, and
-            // the fade conversion keys off it. Without it the
-            // permanent category entry below never converts
-            // and blocks recasts forever.
+            // Category-only recovery (Stealth): still
+            // records a spell-key permanent entry, and
+            // the fade conversion keys off it. Without
+            // it the permanent category entry below
+            // never converts and blocks recasts forever.
             self.cooldowns.insert(
                 (caster, spell.id),
                 CooldownEntry {
@@ -303,12 +300,12 @@ impl Map {
         }
     }
 
-    /// `Player::AddCooldown` with a cast item
-    /// (`Player.cpp:21871`): item duration overrides
-    /// from `cooldown_durations`, `SPELLMOD_COOLDOWN`
-    /// on the spell recovery when nonzero else the
-    /// category recovery, and the spell-key entry
-    /// records the item id + effective category.
+    /// Add-cooldown with a cast item: item duration
+    /// overrides from `cooldown_durations`,
+    /// spellmod-cooldown on the spell recovery when
+    /// nonzero else the category recovery, and the
+    /// spell-key entry records the item id +
+    /// effective category.
     pub(crate) fn add_cooldowns_item(
         &mut self,
         caster: ObjectGuid,
@@ -316,9 +313,8 @@ impl Map {
         item: CastItemCtx,
         applied_mods: &mut Vec<(u32, u8)>,
     ) {
-        // Same `SendSpellCooldown` passive gate and
-        // already-existing guard as the plain path
-        // (one fork `Player::AddCooldown`).
+        // Same passive gate and already-existing guard
+        // as the plain path.
         const ATTR_PASSIVE: u32 = 0x40;
         if spell.attributes & ATTR_PASSIVE != 0 {
             return;
@@ -394,10 +390,9 @@ impl Map {
     }
 
     /// Convert a permanent cooldown-on-event hold
-    /// into the timed cooldown (`AddCooldown` at
-    /// aura fade, `SpellAuras.cpp` holder cleanup):
-    /// fresh recovery from now, spellmod applied
-    /// with the fork null spell pointer (value
+    /// into the timed cooldown (add at aura fade,
+    /// aura holder cleanup): fresh recovery from now,
+    /// spellmod applied with no spell pointer (value
     /// applies, no charge drop). No-op without a
     /// permanent spell-key hold.
     pub(super) fn start_event_cooldown(&mut self, caster: ObjectGuid, spell: &SpellEntry) {
@@ -410,10 +405,9 @@ impl Map {
             return;
         };
         self.cooldowns.remove(&(caster, spell.id));
-        // The fork re-picks item cooldown durations
-        // from the held entry's item when the hold
-        // came from an item cast (`wasPermanent` arm
-        // of `Player::AddCooldown`).
+        // Re-picks item cooldown durations from the
+        // held entry's item when the hold came from an
+        // item cast.
         let (rec, category, cat_rec, item_id) =
             self.cooldown_durations(spell, (held.item_id != 0).then_some(held.item_id));
         let held_category = if held.category != 0 {
@@ -453,15 +447,15 @@ impl Map {
     }
 
     /// Seed loaded cooldown rows at login
-    /// (`Player::_LoadSpellCooldowns` enforcement
-    /// half: the client packet is built session-side;
-    /// without this the server would not block).
+    /// (enforcement half: the client packet is built
+    /// session-side; without this the server would not
+    /// block).
     pub fn seed_cooldowns(&mut self, caster: ObjectGuid, rows: &[LoadedCooldown]) {
-        // Login reload is authoritative: the fork's
-        // cooldown map lives on the Player and dies
-        // at logout, so any entries a previous
-        // session left in this map are dropped
-        // before seeding from the DB rows.
+        // Login reload is authoritative: the cooldown
+        // map lives on the player and dies at logout,
+        // so any entries a previous session left in
+        // this map are dropped before seeding from the
+        // DB rows.
         self.cooldowns.retain(|(guid, _), _| *guid != caster);
         for row in rows {
             if row.spell_remaining_ms > 0 {
@@ -488,24 +482,20 @@ impl Map {
         }
     }
 
-    /// `Player::ApplySpellMod` (`Player.cpp:22149`,
-    /// players only as `HandleAddModifier` gates):
-    /// collect the caster's
-    /// `ADD_FLAT_MODIFIER`/`ADD_PCT_MODIFIER`
-    /// effects for `op`, filter by family name +
-    /// affect mask (`IsAffectedOnSpell`), compose in
-    /// fork order, and drop charges once per cast
-    /// (`applied` dedupe = fork `m_appliedMods`;
-    /// `None` mirrors a null spell pointer: applies
-    /// but never drops and ignores the exhausted
-    /// gate). Modifier state lives on the holder
-    /// effects, so removal is inherently reversible.
+    /// Apply spell mod (players only): collect the
+    /// caster's add-flat/add-pct modifier effects for
+    /// `op`, filter by family name + affect mask,
+    /// compose in order, and drop charges once per
+    /// cast (`applied` dedupe; `None` applies but
+    /// never drops and ignores the exhausted gate).
+    /// Modifier state lives on the holder effects, so
+    /// removal is inherently reversible.
     #[allow(
-        clippy::float_cmp, // fork compares basevalue to T(0) exactly
+        clippy::float_cmp, // exact float comparison
         clippy::cast_precision_loss
     )]
-    /// `CalculateSpellEffectValue` + creature-level
-    /// scaling tail (class-1 CLS melee-damage ratio).
+    /// Effect-value calculation + creature-level
+    /// scaling tail (class-1 melee-damage ratio).
     pub(crate) fn effect_value(
         &mut self,
         spell: &SpellEntry,
@@ -516,15 +506,13 @@ impl Map {
     }
 
     /// [`Self::effect_value`] with a cast-custom
-    /// base-points override (`m_currentBasePoints`).
-    /// With a caster this carries the fork
-    /// `CalculateSpellEffectValue` tail
-    /// (`SpellCaster.cpp:921-924`): when the caster has a
-    /// spell-mod owner, `SPELLMOD_ALL_EFFECTS` applies to
+    /// base-points override. With a caster this
+    /// carries the effect-value tail: when the caster
+    /// has a spell-mod owner, all-effects applies to
     /// the effect value, so periodic, energize, and
     /// script-read values carry the talent delta.
-    /// Target-only callers pass `None`, like the fork's
-    /// `pUnit == nullptr` path.
+    /// Target-only callers pass `None`, like the
+    /// no-caster path.
     pub(crate) fn effect_value_bp(
         &mut self,
         spell: &SpellEntry,
@@ -645,7 +633,7 @@ impl Map {
                 drops.push((holder_idx, eff_idx));
             }
             // A -100% casting-time mod zeroes the cast
-            // outright (fork Barkskin/Swiftness fix).
+            // outright (Barkskin/Swiftness fix).
             if op == spellmod::CASTING_TIME && is_pct && value == -100 {
                 total_pct = -100.0;
                 total_flat = 0.0;
@@ -697,10 +685,10 @@ impl Map {
         }
     }
 
-    /// Spell duration with `SPELLMOD_DURATION`
-    /// applied (positive durations only; a modded
-    /// result <= 0 suppresses the aura where the fork
-    /// would expire it on the first update).
+    /// Spell duration with the duration mod applied
+    /// (positive durations only; a modded result <= 0
+    /// suppresses the aura where it would otherwise
+    /// expire on the first update).
     pub(super) fn modded_duration_ms(
         &mut self,
         caster: ObjectGuid,
@@ -718,10 +706,9 @@ impl Map {
         }
     }
 
-    /// Known-spell check for players
-    /// (`Player::HasActiveSpell` subset over the
-    /// deferred `character_spell` rows; creatures always
-    /// pass).
+    /// Known-spell check for players (active-spell
+    /// subset over the deferred `character_spell`
+    /// rows; creatures always pass).
     /// Bot query: `HasAura`.
     #[must_use]
     pub fn bot_has_aura(&self, guid: ObjectGuid, spell_id: u32) -> bool {
@@ -730,7 +717,7 @@ impl Map {
             .any(|h| h.spell_id == spell_id)
     }
 
-    /// Bot query: `HasAuraType(PERIODIC_HEAL)`.
+    /// Bot query: has periodic-heal aura.
     #[must_use]
     pub fn bot_has_periodic_heal(&self, guid: ObjectGuid) -> bool {
         self.aura_holders(guid).iter().any(|h| {
@@ -742,10 +729,8 @@ impl Map {
     }
 
     /// Bot query: loss-of-control state
-    /// (`UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL`
-    /// approximated by holder aura types:
-    /// `MOD_CONFUSE` 5, `MOD_FEAR` 7, `MOD_STUN`
-    /// 12, `MOD_ROOT` 26).
+    /// (approximated by holder aura types: confuse
+    /// 5, fear 7, stun 12, root 26).
     #[must_use]
     pub fn bot_is_ccd(&self, guid: ObjectGuid) -> bool {
         self.aura_holders(guid).iter().any(|h| {
@@ -756,7 +741,7 @@ impl Map {
         })
     }
 
-    /// Bot query: `HasAuraType`.
+    /// Bot query: has-aura-type.
     #[must_use]
     pub fn bot_has_aura_type(&self, guid: ObjectGuid, aura_type: u32) -> bool {
         self.aura_holders(guid)
@@ -764,7 +749,7 @@ impl Map {
             .any(|h| h.effects.iter().flatten().any(|e| e.aura_type == aura_type))
     }
 
-    /// Bot verb: `RemoveSpellsCausingAura(MOD_SHAPESHIFT)`.
+    /// Bot verb: removes shapeshift auras.
     pub fn bot_remove_shapeshift(&mut self, guid: ObjectGuid) {
         let spells: Vec<u32> = self
             .aura_holders(guid)
@@ -777,7 +762,7 @@ impl Map {
         }
     }
 
-    /// Bot verb: `SetFacingToObject`.
+    /// Bot verb: faces an object.
     pub fn bot_face(&mut self, guid: ObjectGuid, target: ObjectGuid) {
         let (Some(from), Some(to)) = (self.unit_position(guid), self.unit_position(target)) else {
             return;
@@ -787,16 +772,15 @@ impl Map {
         }
     }
 
-    /// Bot verb: `AttackStop` (clears melee victim).
+    /// Bot verb: attack stop (clears melee victim).
     pub fn bot_attack_stop(&mut self, guid: ObjectGuid) {
         if let Some(unit) = self.unit_base_mut(guid) {
             unit.melee_victim = None;
         }
     }
 
-    /// Bot query: melee reach (plain 5y gate; the
-    /// fork subtracts combat reaches via
-    /// `GetCombatDistance`).
+    /// Bot query: melee reach (plain 5y gate;
+    /// combat reaches are not subtracted).
     #[must_use]
     pub fn bot_can_reach_melee(&self, attacker: ObjectGuid, target: ObjectGuid) -> bool {
         let (Some(a), Some(b)) = (self.unit_position(attacker), self.unit_position(target)) else {
@@ -806,9 +790,8 @@ impl Map {
     }
 
     /// In-progress cast spell id for a caster
-    /// (`GetCurrentSpell` generic+channeled reduced
-    /// to the single active-cast store), for the
-    /// bot situation snapshot.
+    /// (reduced to the single active-cast store),
+    /// for the bot situation snapshot.
     #[must_use]
     pub fn bot_casting_spell(&self, caster: ObjectGuid) -> Option<u32> {
         self.casts.get(&caster).map(|cast| cast.spell_id)
@@ -830,8 +813,7 @@ impl Map {
         })
     }
 
-    /// Known-spell check for Host API consumers
-    /// (`Player::HasSpell` parity helper).
+    /// Known-spell check for Host API consumers.
     #[must_use]
     pub fn bot_knows_spell(&self, caster: ObjectGuid, spell_id: u32) -> bool {
         self.player_knows_spell(caster, spell_id)
@@ -842,13 +824,12 @@ impl Map {
             return true;
         }
         self.players.get(&caster).is_some_and(|entry| {
-            // `HasSpell`: persisted rows plus the
-            // race/class defaults `LearnDefaultSpells`
-            // adds as dependent spells at create and at
-            // every load (`Player.cpp:521`, `:14872`).
+            // Known spells: persisted rows plus the
+            // race/class defaults added as dependent
+            // spells at create and at every load.
             // Dependent spells are never written to
-            // `character_spell` (fork `_SaveSpells`
-            // skips them), so they cannot live in
+            // `character_spell` (the save skips them),
+            // so they cannot live in
             // `deferred.spells`; a character created
             // through the client knows only defaults
             // until its first trained spell.
@@ -869,13 +850,11 @@ impl Map {
         })
     }
 
-    /// `Unit::CastSpell` + `Spell::prepare` subset.
-    /// Starts the cast (instant spells complete inside
-    /// this call, like C++ update(0) chaining).
-    /// `SpellEntry::GetErrorAtShapeshiftedCast`
-    /// (`SpellEntry.cpp:1012-1054`) for the caster's current
-    /// `UNIT_FIELD_BYTES_1` byte 2 form. `None` is
-    /// `SPELL_CAST_OK`.
+    /// Cast-spell + prepare subset. Starts the cast
+    /// (instant spells complete inside this call, like
+    /// update(0) chaining). Shapeshifted-cast error
+    /// check for the caster's current form byte.
+    /// `None` is `SPELL_CAST_OK`.
     pub(super) fn shapeshift_cast_error(
         &mut self,
         caster: ObjectGuid,
@@ -906,7 +885,7 @@ impl Map {
             return None;
         }
         let act_as_shifted = if form > 0 {
-            // Fork: an unknown form logs and returns OK. This
+            // An unknown form logs and returns OK. This
             // also leaves test worlds without the DBC table on
             // their previous behavior for non-explicit forms;
             // production loads every form row.

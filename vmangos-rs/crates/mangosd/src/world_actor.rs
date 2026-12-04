@@ -1,16 +1,13 @@
-//! The world actor: single owner of all session state, driven
-//! at the C++ 50 ms tick (`WorldRunnable`, architecture section
-//! 3.3). Socket tasks reach it only through the bounded
-//! [`WorldMessage`] channel; outbound packets flow back over a
-//! per-session bounded control channel, mirroring `addSessQueue`
-//! in and `WorldSocket::m_sendQueue` out.
+//! The world actor: single owner of all session state, driven at the 50 ms
+//! tick. Socket tasks reach it only through the bounded [`WorldMessage`]
+//! channel; outbound packets flow back over a per-session bounded control
+//! channel.
 //!
-//! Phase 3 simplifications, recorded for the phases that undo
-//! them: the five C++ per-class receive queues collapse into one
-//! FIFO per session (cross-class reordering inside a tick is
-//! unobservable while every handler is a stub), and a duplicate
-//! login simply replaces the old session (`World::AddSession_`
-//! without the save-on-logout machinery, which is Phase 6).
+//! Accepted simplifications: the five per-class receive queues collapse
+//! into one FIFO per session (cross-class reordering inside a tick is
+//! unobservable while every handler is a stub), and a duplicate login
+//! simply replaces the old session (without save-on-logout machinery,
+//! which lands with logout persistence).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -128,23 +125,21 @@ use crate::social::{
 use crate::ticket::{TicketService, TicketWrite};
 use crate::who::{WhoCandidate, WhoViewer, build_who_response, filter_who, parse_who_request};
 
-/// C++ world tick (`WORLD_SLEEP_CONST`-class default, 50 ms).
+/// World tick (50 ms).
 pub const WORLD_TICK: Duration = Duration::from_millis(50);
 
-/// Socket→world channel capacity (architecture section 3 target).
+/// Socket→world channel capacity.
 pub const WORLD_CHANNEL_CAPACITY: usize = 1024;
 
-/// Freeze-detector replacement state: the world actor stamps
-/// every tick; an external watchdog (in the binary) reads the
-/// age and applies the recorded Phase 3 policy (error log
-/// past 10 s, non-zero exit past 30 s). The C++ detector
-/// measured the same world-loop liveness (section 3.3).
+/// Freeze-detector state: the world actor stamps every tick; an external
+/// watchdog (in the binary) reads the age and applies the stall policy
+/// (error log past 10 s, non-zero exit past 30 s) on world-loop liveness.
 pub struct WorldHealth {
     epoch: Instant,
     last_tick_ms: AtomicU64,
     tick_count: AtomicU64,
-    /// `GetActiveSessionCount` (sessions incl. queued) and its
-    /// high-water mark, for the uptime row.
+    /// Active session count (sessions incl. queued) and its high-water
+    /// mark, for the uptime row.
     active_sessions: AtomicU64,
     max_active_sessions: AtomicU64,
 }
@@ -195,23 +190,23 @@ impl WorldHealth {
     }
 }
 
-/// Stall thresholds for the watchdog (recorded decision).
+/// Stall thresholds for the watchdog.
 pub const WATCHDOG_ERROR_AFTER: Duration = Duration::from_secs(10);
 pub const WATCHDOG_EXIT_AFTER: Duration = Duration::from_secs(30);
 
-/// Per-session outbound capacity. The C++ closes when the send
-/// queue already holds more than 1024 packets at push time
-/// (`WorldSocket.cpp:524`), i.e. 1025 may be queued.
+/// Per-session outbound capacity. The session closes when the send queue
+/// already holds more than 1024 packets at push time, i.e. 1025 may be
+/// queued.
 pub const SESSION_SEND_CAPACITY: usize = 1025;
 
-/// `CHEAT_ACTION_KICK` bit in the antiflood sanction mask.
+/// Kick bit in the antiflood sanction mask.
 const SANCTION_KICK: u32 = 0x08;
 
-/// Monotonic session identifier (`g_sessionCounter`).
+/// Monotonic session identifier.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SessionId(pub u64);
 
-/// Movement ACK handler families (`MovementHandler.cpp`).
+/// Movement ACK handler families.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AckKind {
     Speed,
@@ -238,11 +233,9 @@ fn ack_kind(handler_name: &str) -> Option<AckKind> {
 pub struct SessionInit {
     pub auth: AcceptedAuth,
     pub remote_ip: String,
-    /// Global account-data slots loaded during auth
-    /// (`LoadGlobalAccountData`).
+    /// Global account-data slots loaded during auth.
     pub account_data: AccountDataSet,
-    /// Tutorial flags loaded during auth
-    /// (`LoadTutorialsData`); sent by the login packet train.
+    /// Tutorial flags loaded during auth; sent by the login packet train.
     pub tutorials: [u32; 8],
 }
 
@@ -252,7 +245,7 @@ pub struct WorldDeps {
     pub enum_stores: Arc<EnumStores>,
     pub char_queries: Arc<dyn CharQueries>,
     pub realm_publisher: Arc<dyn RealmPublisher>,
-    /// Static world stores for map simulation (Phase 4).
+    /// Static world stores for map simulation.
     pub world_stores: Arc<WorldStores>,
     /// Extracted `.map` directory (ground heights); `None`
     /// in tests that do not exercise terrain.
@@ -266,63 +259,54 @@ pub struct WorldDeps {
     pub race_class_dbc: Arc<RaceClassDbc>,
     /// Persisted respawn times loaded at boot.
     pub respawn_times: RespawnTimes,
-    /// Phase 4 write-register statements (presence + respawn
-    /// clears; owner-approved 2026-10-19).
+    /// Write-register statements (presence + respawn clears).
     pub presence: Arc<dyn PresenceWriter>,
     pub character_saver: Arc<dyn CharacterSaver>,
-    /// Characters-DB social service (Phase 5 Slice A).
+    /// Characters-DB social service.
     pub social: Arc<dyn SocialStore>,
-    /// Characters-DB group service (Phase 5 Slice B.3).
+    /// Characters-DB group service.
     pub group: Arc<dyn GroupStore>,
-    /// Boot-loaded groups (`ObjectMgr::LoadGroups`
-    /// output), consumed at spawn.
+    /// Boot-loaded groups, consumed at spawn.
     pub initial_groups: mangos_db::group::LoadedGroups,
-    /// Characters-DB guild service (Phase 5 Slice B.4).
+    /// Characters-DB guild service.
     pub guild: Arc<dyn GuildStore>,
-    /// Boot-loaded guilds (`GuildMgr::LoadGuilds`
-    /// output), consumed at spawn.
+    /// Boot-loaded guilds, consumed at spawn.
     pub initial_guilds: mangos_db::guild::LoadedGuilds,
-    /// Petition service (Phase 5 Slice B.4b).
+    /// Petition service.
     pub petition: Arc<dyn PetitionStore>,
-    /// Boot-loaded petitions (`GuildMgr::LoadPetitions`
-    /// output), consumed at spawn.
+    /// Boot-loaded petitions, consumed at spawn.
     pub initial_petitions: mangos_db::petition::LoadedPetitions,
     /// Ticket service: the `gm_tickets`-family
     /// statements plus the survey inserts.
     pub ticket: Arc<dyn TicketStore>,
-    /// Boot-loaded tickets (`TicketMgr::LoadTickets`
-    /// + `LoadSurveys` output), consumed at spawn.
+    /// Boot-loaded tickets, consumed at spawn.
     pub initial_tickets: mangos_db::ticket::LoadedTickets,
-    /// Mail service (Phase 5 Slice B.5).
+    /// Mail service.
     pub mail: Arc<dyn MailStore>,
-    /// Quest reward item rows (Tier 1 Slice 1b).
+    /// Quest reward item rows.
     pub quest_reward: Arc<dyn QuestRewardStore>,
-    /// Trade item-move service (Phase 5 Slice B.6).
+    /// Trade item-move service.
     pub trade: Arc<dyn TradeStore>,
-    /// Auction persistence (Phase 5 Slice B.7).
+    /// Auction persistence.
     pub auction: Arc<dyn AuctionStore>,
-    /// Boot-loaded auctions (`LoadAuctions` output),
-    /// consumed at spawn.
+    /// Boot-loaded auctions, consumed at spawn.
     pub initial_auctions: mangos_db::auction::LoadedAuctions,
-    /// Boot-built GM command table (Slice C: static
-    /// table + `command` overrides + RBAC).
+    /// Boot-built GM command table (static table + `command` overrides +
+    /// RBAC).
     pub initial_commands: crate::commands::CommandTable,
-    /// `playerbot` persistence (Slice E.6 director
-    /// chance writes).
+    /// `playerbot` persistence (director chance writes).
     pub playerbot: Arc<dyn PlayerbotStore>,
-    /// Boot-loaded `playerbot` rows
-    /// (`PlayerBotMgr::Load` output), consumed at spawn.
+    /// Boot-loaded `playerbot` rows, consumed at spawn.
     pub initial_playerbots: Vec<mangos_db::playerbot::PlayerbotRow>,
-    /// Guild-bot persistence (Slice E.6 level sync).
+    /// Guild-bot persistence (level sync).
     pub guild_bot: Arc<dyn GuildBotStore>,
-    /// Boot-loaded guild bots (`GuildBotMgr::Load`
-    /// output), consumed at spawn.
+    /// Boot-loaded guild bots, consumed at spawn.
     pub initial_guild_bots: mangos_db::guild_bots::LoadedGuildBots,
-    /// AH bot persistence (`AuctionHouseBotMgr`).
+    /// AH bot persistence.
     pub ah_bot: Arc<dyn AhBotStore>,
     /// Boot-loaded AH bot data, consumed at spawn.
     pub initial_ah_bot: InitialAhBot,
-    /// Pet persistence (Tier 1 Slice 2).
+    /// Pet persistence.
     pub pets: Arc<dyn PetStore>,
     /// Instance binding persistence.
     pub instance: Arc<dyn InstanceStore>,
@@ -488,9 +472,8 @@ impl InstanceRuntime {
         self.next_instance_id
     }
 
-    /// Drop the in-memory id registration (battleground
-    /// deletion: fork `BattleGround` dtor removes the
-    /// map; BG instance ids never persist binds).
+    /// Drops the in-memory id registration (battleground deletion removes
+    /// the map; BG instance ids never persist binds).
     fn release(&mut self, instance_id: u32) {
         self.instance_maps.remove(&instance_id);
     }
@@ -530,33 +513,28 @@ impl InstanceRuntime {
     }
 }
 
-/// A player extracted from its old map mid-teleport
-/// (`Player::ExecuteTeleportFar` between `SMSG_NEW_WORLD`
-/// and the worldport ACK).
+/// A player extracted from its old map mid-teleport (between the new-world
+/// packet and the worldport ACK).
 struct PendingTeleport {
     player: mangos_entities::player::Player,
     source_key: MapKey,
     key: MapKey,
-    /// Fresh permanent personal bind granted at entry:
-    /// `SMSG_INSTANCE_SAVE_CREATED` is sent by
-    /// `InstanceMap::Add`, i.e. at worldport-ACK finish.
+    /// Fresh permanent personal bind granted at entry: the instance-saved
+    /// packet is sent at worldport-ACK finish.
     granted: bool,
-    /// `DELAYED_SPELL_CAST_DESERTER`: cast Deserter
-    /// (26013) after the ACK (`LeaveBattleground` far
-    /// arm, Tier 3 Slice 3).
+    /// Delayed Deserter cast (26013) after the ACK (battleground-leave
+    /// far arm).
     cast_deserter: bool,
-    /// Cross-map taxi continuation vertex (fork
-    /// `flight->Reset` at worldport ACK, Tier 4
-    /// step 4f); set by the `TaxiResume` map event
-    /// that follows the flight's `TeleportPlayer`.
+    /// Cross-map taxi continuation vertex (flight reset at worldport ACK);
+    /// set by the `TaxiResume` map event that follows the flight's
+    /// teleport.
     taxi_resume_node: Option<u32>,
 }
 
 /// World+characters AH bot service.
 pub trait AhBotStore: Send + Sync {
-    /// Reloads items + refresh stamp + sellers
-    /// (`AuctionHouseBotMgr::Load` DB half, incl.
-    /// seller creation up to `seller_count`).
+    /// Reloads items + refresh stamp + sellers (incl. seller creation up
+    /// to `seller_count`).
     ///
     /// # Errors
     ///
@@ -675,7 +653,7 @@ pub trait PetitionStore: Send + Sync {
     /// Returns [`DbError`] on driver failure.
     fn delete_charter_item(&self, owner_low: u32, item_low: u32) -> Result<(), DbError>;
 
-    /// `ObjectMgr::IsReservedName`.
+    /// Whether the name is reserved.
     ///
     /// # Errors
     ///
@@ -696,11 +674,10 @@ pub trait TicketStore: Send + Sync {
     fn apply_ticket_write(&self, write: TicketWrite) -> Result<(), DbError>;
 }
 
-/// Quest reward service: the DB-row half of
-/// `StoreNewItem` / `DestroyItemCount` for quest
-/// turn-in rewards (Tier 1 Slice 1b). Synchronous
-/// because `RewardQuest` sequences grants and the
-/// required-item destruction in one handler.
+/// Quest reward service: the DB-row half of storing new items and
+/// destroying item counts for quest turn-in rewards. Synchronous because
+/// the reward-quest handler sequences grants and the required-item
+/// destruction together.
 pub trait QuestRewardStore: Send + Sync {
     /// Creates one reward item stack at the given
     /// inventory position; returns the new item guid.
@@ -743,11 +720,9 @@ pub trait QuestRewardStore: Send + Sync {
     /// Returns [`DbError`] on driver failure.
     fn set_item_flags(&self, item_guid: u32, flags: u32) -> Result<(), DbError>;
 
-    /// Wrapped-gift lookup (`HandleOpenItemOpcode`
-    /// `ITEM_DYNFLAG_WRAPPED` arm): the persisted
-    /// `(item_id, flags)` for one wrapped item, with
-    /// the gift row deleted on hit (`None` when no
-    /// gift row exists: destroy the wrapper).
+    /// Wrapped-gift lookup (wrapped-flag arm): the persisted `(item_id,
+    /// flags)` for one wrapped item, with the gift row deleted on hit
+    /// (`None` when no gift row exists: destroy the wrapper).
     ///
     /// # Errors
     ///
@@ -990,15 +965,11 @@ pub trait GroupStore: Send + Sync {
     fn apply_group_write(&self, write: GroupWrite) -> Result<(), DbError>;
 }
 
-/// Phase 6 character persistence (`Player::SaveToDB`,
-/// `MasterPlayer::SaveActions`, and synthesized
-/// homebind insertion). Implementations execute each
-/// bundle atomically with respect to other calls on
-/// the characters DB actor, mirroring the fork's
-/// per-character delayed-transaction lane.
-/// Honor maintenance marker persistence
-/// (`saved_variables.honor_maintenance_marker`,
-/// Tier 4 B0-7).
+/// Character persistence (save-to-DB bundles, action saves, and
+/// synthesized homebind insertion). Implementations execute each bundle
+/// atomically with respect to other calls on the characters DB actor,
+/// mirroring the per-character delayed-transaction lane.
+/// Honor maintenance marker persistence.
 pub trait HonorMarkerStore: Send + Sync {
     /// # Errors
     ///
@@ -1006,7 +977,7 @@ pub trait HonorMarkerStore: Send + Sync {
     fn set_honor_maintenance_marker(&self, marker: bool) -> Result<(), DbError>;
 }
 
-/// `game_event_status` persistence (Tier 4 B0-8).
+/// `game_event_status` persistence.
 pub trait GameEventStatusStore: Send + Sync {
     /// # Errors
     ///
@@ -1020,8 +991,8 @@ pub trait GameEventStatusStore: Send + Sync {
 }
 
 pub trait CharacterSaver: Send + Sync {
-    /// Save the `Player::SaveToDB` bundle and, when
-    /// present, its post-commit `_SaveStats` row.
+    /// Save the character bundle and, when present, its post-commit stats
+    /// row.
     ///
     /// # Errors
     ///
@@ -1032,7 +1003,7 @@ pub trait CharacterSaver: Send + Sync {
         stats: Option<CharacterStatsRow>,
     ) -> Result<(), DbError>;
 
-    /// `MasterPlayer::SaveActions`.
+    /// Save action-button rows.
     ///
     /// # Errors
     ///
@@ -1045,14 +1016,14 @@ pub trait CharacterSaver: Send + Sync {
         deletes: Vec<u8>,
     ) -> Result<(), DbError>;
 
-    /// Insert a homebind synthesized by `_LoadHomeBind`.
+    /// Insert a synthesized homebind.
     ///
     /// # Errors
     ///
     /// Returns [`DbError`] on driver failure.
     fn insert_homebind(&self, guid_low: u32, row: HomebindRow) -> Result<(), DbError>;
 
-    /// `SetHomeBind` row update.
+    /// Homebind row update.
     ///
     /// # Errors
     ///
@@ -1060,7 +1031,7 @@ pub trait CharacterSaver: Send + Sync {
     fn update_homebind(&self, guid_low: u32, row: HomebindRow) -> Result<(), DbError>;
 }
 
-/// Characters-DB writes from the Phase 4 write register.
+/// Characters-DB presence/respawn writes.
 pub trait PresenceWriter: Send + Sync {
     /// `UPDATE characters SET online = ? WHERE guid = ?`.
     ///
@@ -1069,9 +1040,8 @@ pub trait PresenceWriter: Send + Sync {
     /// Returns [`DbError`] on driver failure.
     fn set_character_online(&self, guid_low: u32, online: bool) -> Result<(), DbError>;
 
-    /// `DELETE FROM creature_respawn WHERE guid = ? AND instance = ?`
-    /// (`MapPersistentState::SaveCreatureRespawnTime` clear arm;
-    /// the instance is the map's persistent-state id).
+    /// `DELETE FROM creature_respawn WHERE guid = ? AND instance = ?` (the
+    /// instance is the map's persistent-state id).
     ///
     /// # Errors
     ///
@@ -1079,8 +1049,7 @@ pub trait PresenceWriter: Send + Sync {
     fn clear_creature_respawn(&self, guid_low: u32, instance_id: u32) -> Result<(), DbError>;
 
     /// `REPLACE INTO creature_respawn (guid, respawn_time, instance, map)
-    /// VALUES (?, ?, ?, ?)` — `SaveCreatureRespawnTime` future-time arm
-    /// (owner-approved write register, 2026-10-19).
+    /// VALUES (?, ?, ?, ?)` — future-time arm.
     ///
     /// # Errors
     ///
@@ -1101,14 +1070,12 @@ pub trait PresenceWriter: Send + Sync {
     fn clear_gameobject_respawn(&self, guid_low: u32, instance_id: u32) -> Result<(), DbError>;
 }
 
-/// Characters-DB social service: the name lookup and the
-/// four `character_social` statements `PlayerSocial` issues
-/// (`SocialMgr.cpp:50-107`). The world actor picks the
-/// statement from its in-memory social list, as C++ does;
-/// errors are logged by the caller (C++ queues the writes
-/// with `PExecute` and cannot observe failure).
+/// Characters-DB social service: the name lookup and the four
+/// `character_social` statements. The world actor picks the statement
+/// from its in-memory social list; errors are logged by the caller (the
+/// writes queue and cannot observe failure).
 pub trait SocialStore: Send + Sync {
-    /// `ObjectMgr::GetPlayerDataByName` (guid + race).
+    /// Player data by name (guid + race).
     ///
     /// # Errors
     ///
@@ -1131,34 +1098,32 @@ pub trait SocialStore: Send + Sync {
     ) -> Result<(), DbError>;
 }
 
-/// Characters-DB pet service (Tier 1 Slice 2): the
-/// `character_pet` writes `Pet::SavePetToDB` /
-/// `DeleteFromDB` / load promotion / rename issue at
-/// the fork's trigger points. The map produces row
-/// snapshots; statement choice lives in `mangos_db::pet`.
+/// Characters-DB pet service: the `character_pet` writes for pet save /
+/// delete / load promotion / rename. The map produces row snapshots;
+/// statement choice lives in `mangos_db::pet`.
 pub trait PetStore: Send + Sync {
-    /// `Pet::SavePetToDB` (`mode` = slot to write).
+    /// Save a pet (`mode` = slot to write).
     ///
     /// # Errors
     ///
     /// Returns [`DbError`] on driver failure.
     fn save_pet(&self, row: mangos_db::pet::PetRow, mode: u32) -> Result<(), DbError>;
 
-    /// `Pet::DeleteFromDB`.
+    /// Delete a pet.
     ///
     /// # Errors
     ///
     /// Returns [`DbError`] on driver failure.
     fn delete_pet(&self, pet_id: u32) -> Result<(), DbError>;
 
-    /// The `LoadPetFromDB` slot-promotion UPDATE pair.
+    /// The slot-promotion UPDATE pair for loaded pets.
     ///
     /// # Errors
     ///
     /// Returns [`DbError`] on driver failure.
     fn promote_pet(&self, owner_low: u32, pet_id: u32) -> Result<(), DbError>;
 
-    /// The `HandlePetRename` name UPDATE.
+    /// The pet-rename name UPDATE.
     ///
     /// # Errors
     ///
@@ -1166,8 +1131,7 @@ pub trait PetStore: Send + Sync {
     fn rename_pet(&self, owner_low: u32, pet_id: u32, name: String) -> Result<(), DbError>;
 }
 
-/// Login-DB writes the world performs at admission
-/// (`AddSession_` population update).
+/// Login-DB writes the world performs at admission (population update).
 pub trait RealmPublisher: Send + Sync {
     /// `UPDATE realmlist SET population = ? WHERE id = ?`.
     ///
@@ -1177,8 +1141,8 @@ pub trait RealmPublisher: Send + Sync {
     fn set_realm_population(&self, realm_id: u32, population: f32) -> Result<(), DbError>;
 }
 
-/// Billing flags for trial-restricted accounts
-/// (`WorldSession.h:96-105`): TRIAL 0x04 | RESTRICTED 0x40.
+/// Billing flags for trial-restricted accounts: TRIAL 0x04 | RESTRICTED
+/// 0x40.
 const BILLING_FLAG_TRIAL: u8 = 0x04;
 const BILLING_FLAG_RESTRICTED: u8 = 0x40;
 
@@ -1200,7 +1164,7 @@ pub enum WorldMessage {
         id: SessionId,
         packet: WorldPacket,
     },
-    /// `WorldSession::SetLatency` from the socket's ping handler.
+    /// Latency set from the socket's ping handler.
     SetLatency {
         id: SessionId,
         latency: u32,
@@ -1208,23 +1172,21 @@ pub enum WorldMessage {
     RemoveSession {
         id: SessionId,
     },
-    /// Async char-enum result (the `chrHandler` callback,
-    /// delivered by account id like in C++ — the session may
-    /// have been replaced since the query started).
+    /// Async char-enum result, delivered by account id — the session may
+    /// have been replaced since the query started.
     CharEnumReady {
         account_id: u32,
         rows: Result<Vec<CharEnumRow>, DbError>,
     },
-    /// Async character-load result (the `LoginQueryHolder`
-    /// callback). Keyed by session: a session that logged out
-    /// mid-load must not be resurrected.
+    /// Async character-load result. Keyed by session: a session that
+    /// logged out mid-load must not be resurrected.
     PlayerLoginReady {
         id: SessionId,
         guid_low: u32,
         load: Result<Option<Box<CharacterLoad>>, DbError>,
     },
-    /// Async `CMSG_NAME_QUERY` fallback result for a GUID
-    /// with no live player in any map.
+    /// Async name-query fallback result for a GUID with no live player in
+    /// any map.
     NameQueryReady {
         id: SessionId,
         guid_low: u32,
@@ -1232,48 +1194,42 @@ pub enum WorldMessage {
     },
 }
 
-/// One headless bot player (Slice D `BotSystem`
-/// minimum: session + 500 ms behaviour tick; the
-/// manager singletons attach in later slices).
+/// One headless bot player (minimum: session + 500 ms behaviour tick).
 #[allow(clippy::struct_excessive_bools)]
 struct BotState {
     session_id: SessionId,
     guid_low: u32,
-    /// Outbound sink drained every actor tick (the
-    /// future `OnPacketReceived` tap).
+    /// Outbound sink drained every actor tick.
     control_rx: mpsc::Receiver<SessionControl>,
     next_tick: Instant,
     combat_behaviors: mangos_bots::BehaviorSet,
     ooc_behaviors: mangos_bots::BehaviorSet,
-    /// Raid icons this bot must CC (`m_marksToCC`).
+    /// Raid icons this bot must CC.
     cc_marks: Vec<u8>,
     /// Last totem cast per slot (presence
     /// approximation until totem tracking exists).
     totem_cast_at: [Option<Instant>; 4],
-    /// `m_formationSlotIndex` (-1 in C++).
+    /// Formation slot index (`None` = unassigned).
     formation_slot: Option<u32>,
     /// First in-combat tick (opener delay).
     combat_engaged_at: Option<Instant>,
-    /// Formation leader (`.bot add` invoker);
-    /// the formation manager replaces this in E.4.
+    /// Formation leader (`.bot add` invoker).
     leader_low: Option<u32>,
     role: mangos_bots::BotRole,
     class_id: u8,
     kit: mangos_bots::SpellKit,
-    /// Classified spellbook (`PopulateSpellData`
-    /// output), resolved on world entry.
+    /// Classified spellbook, resolved on world entry.
     spells: std::sync::Arc<mangos_bots::ClassSpells>,
-    /// `.partybot debug` state; trace goes to the
-    /// log like the fork ("Check Server.log").
+    /// `.partybot debug` state; trace goes to the log.
     debug: bool,
     /// Explicit role override (`.partybot setrole`);
     /// auto-assign only fills `role` when unset.
     role_locked: bool,
-    /// `m_wipeReacted` latch.
+    /// Wipe-reacted latch.
     wipe_reacted: bool,
-    /// `m_lastCombatTarget` (boss-kill detection).
+    /// Last combat target (boss-kill detection).
     last_combat_target: Option<ObjectGuid>,
-    /// `m_marksToFocus` raid icons.
+    /// Raid icons to focus.
     focus_marks: Vec<u8>,
     /// Tank pull-announce internal cooldown end.
     pull_chat_until: Option<Instant>,
@@ -1283,9 +1239,8 @@ struct BotState {
     in_world: bool,
 }
 
-/// One stored gossip menu item for select dispatch:
-/// script menus carry `(sender, action)`; default
-/// (`PrepareGossipMenu`) menus carry the full item.
+/// One stored gossip menu item for select dispatch: script menus carry
+/// `(sender, action)`; default menus carry the full item.
 #[derive(Clone, Debug)]
 enum StoredGossipItem {
     Script { sender: u32, action: u32 },
@@ -1305,68 +1260,58 @@ struct SessionEntry {
     account_data: AccountDataSet,
     #[allow(dead_code)] // sent by the player-login packet train
     tutorials: [u32; 8],
-    /// `m_charactersCount` from the last enum.
+    /// Character count from the last enum.
     characters_count: u8,
-    /// `m_characterMaxLevel` from the last enum.
+    /// Character max level from the last enum.
     character_max_level: u32,
     in_queue: bool,
-    /// `PlayerLoading()` while the async load runs (also true
-    /// transiently during logout in C++; Phase 3 has no logout
-    /// packet yet).
+    /// Whether the async load runs (also true transiently during logout;
+    /// there is no logout packet yet).
     player_loading: bool,
-    /// The character being loaded while `player_loading`
-    /// (`FindPlayerNotInWorld` target for char delete).
+    /// The character being loaded while `player_loading` (char-delete
+    /// target).
     loading_guid: Option<u32>,
     /// The entered character, once login completed.
     player_guid: Option<u32>,
-    /// Wall-clock anchor for `Player::Update` played
-    /// time accumulation (whole seconds).
+    /// Wall-clock anchor for played-time accumulation (whole seconds).
     played_last_tick: Instant,
-    /// Last level observed by played-time accounting;
-    /// a change mirrors `GiveLevel` resetting
-    /// `PLAYED_TIME_LEVEL`.
+    /// Last level observed by played-time accounting; a change resets
+    /// the level-time counter.
     played_level: u32,
-    /// `m_clientMoverGuid` (empty until
-    /// `CMSG_SET_ACTIVE_MOVER`).
+    /// Client mover guid (empty until the set-active-mover packet).
     client_mover_guid: Option<ObjectGuid>,
-    /// `m_moveRejectTime` on the server-ms clock:
-    /// movement packets at or before it drop.
+    /// Move-reject instant on the server-ms clock: movement packets at
+    /// or before it drop.
     move_reject_until_ms: u32,
     /// Movement anticheat state + finalize timer
     /// (server-ms of the last 4 s finalize).
     anticheat: crate::anticheat::MovementAnticheat,
     anticheat_last_ms: u32,
-    /// Next periodic `SaveToDB` instant, randomized on
-    /// login like fork `m_nextSave`.
+    /// Next periodic character-save instant, randomized on login.
     next_player_save: Option<Instant>,
-    /// Last in-map zone (`GetCachedZoneId`), retained
-    /// for forced saves while a far teleport is pending.
+    /// Last in-map zone, retained for forced saves while a far teleport is
+    /// pending.
     cached_zone: u32,
     /// The read-only snapshot backing the empty-world session.
     #[allow(dead_code)] // consumed as handlers grow past stubs
     character_load: Option<CharacterLoad>,
-    /// `MasterPlayer::m_chatTag` (0 none, 1 AFK, 2 DND;
-    /// GM tag 3 has no state yet).
+    /// Chat tag (0 none, 1 AFK, 2 DND; GM tag 3 has no state yet).
     chat_tag: u8,
-    /// `MasterPlayer::afkMsg` / `dndMsg` auto-replies.
+    /// AFK/DND auto-replies.
     afk_msg: String,
     dnd_msg: String,
-    /// `PLAYER_EXTRA_ACCEPT_WHISPERS` (set by the GM
-    /// whispers toggle; Slice C will drive it).
+    /// Accept-whispers flag (set by the GM whispers toggle).
     accept_whispers: bool,
-    /// `m_allowedWhispers`: player guid lows this session
-    /// has whispered first, for the staff whisper gate.
+    /// Player guid lows this session has whispered first, for the staff
+    /// whisper gate.
     allowed_whisperers: HashSet<u32>,
-    /// Unread/pending-delivery mail tracking
-    /// (`MasterPlayer` mail fields).
+    /// Unread/pending-delivery mail tracking.
     mail_tracker: crate::mail::MailTracker,
-    /// Open gossip menu: NPC guid + per-item select
-    /// payload (`PlayerMenu` subset).
+    /// Open gossip menu: NPC guid + per-item select payload.
     gossip_menu: Option<(ObjectGuid, Vec<StoredGossipItem>)>,
 }
 
-/// `WorldSession::SendPacket` queue-full policy: `false` means
-/// close the session.
+/// Packet-send queue-full policy: `false` means close the session.
 fn send_packet(entry: &SessionEntry, packet: WorldPacket) -> bool {
     entry
         .control
@@ -1383,37 +1328,31 @@ struct World {
     /// Simulated maps by (map id, instance id);
     /// continents run as instance 0.
     maps: HashMap<MapKey, Map>,
-    /// Boot-loaded persisted corpses not yet placed
-    /// (drained per map at first creation), the
-    /// corpse guid seed, and the seeded-map set
-    /// (`ObjectMgr::LoadCorpses`).
+    /// Boot-loaded persisted corpses not yet placed (drained per map at
+    /// first creation), the corpse guid seed, and the seeded-map set.
     pending_corpses: Vec<mangos_db::corpse::LoadedCorpse>,
     corpse_guid_seed: u32,
     corpse_seeded_maps: HashSet<MapKey>,
     /// Player guid low -> map key.
     player_map: HashMap<u32, MapKey>,
-    /// Instance allocation + binds (Phase 6 Slice 0).
+    /// Instance allocation + binds.
     instances: InstanceRuntime,
-    /// Honor maintenance runtime state (B0-7):
-    /// week begin for map configs, next day +
-    /// marker for `CheckMaintenanceDay`.
+    /// Honor maintenance runtime state: week begin for map configs, next
+    /// day + marker for the maintenance-day check.
     honor_week_begin: u32,
     honor_next_day: u32,
     honor_marker_set: bool,
     honor_last_check: Option<Instant>,
-    /// Game-event runtime state (B0-8): active set
-    /// (`m_ActiveEvents`), initialized flag, and
-    /// the next scheduled re-check instant (fork
-    /// `Update()` return delay).
+    /// Game-event runtime state: active set, initialized flag, and the
+    /// next scheduled re-check instant.
     game_events_active: HashSet<u16>,
     game_events_initialized: bool,
     game_events_shutdown: HashSet<u16>,
     game_events_next_check: Option<Instant>,
-    /// Far teleports waiting for `MSG_MOVE_WORLDPORT_ACK`
-    /// (bot sessions finish inline).
+    /// Far teleports waiting for the worldport ACK (bot sessions finish
+    /// inline).
     pending_teleports: HashMap<SessionId, PendingTeleport>,
-    /// Per-map area-trigger script cooldowns
-    /// (`m_areaTriggerCooldowns`, unix seconds).
+    /// Per-map area-trigger script cooldowns (unix seconds).
     area_trigger_cooldowns: HashMap<(MapKey, u32), i64>,
     /// Player guid low -> session.
     player_session: HashMap<u32, SessionId>,
@@ -1422,95 +1361,85 @@ struct World {
     last_tick: Instant,
     sessions: HashMap<SessionId, SessionEntry>,
     by_account: HashMap<u32, SessionId>,
-    /// Login queue, front first (`m_QueuedSessions`).
+    /// Login queue, front first.
     login_queue: VecDeque<SessionId>,
     /// Last disconnect per account (queue grace period).
     last_logout: HashMap<u32, Instant>,
     /// Own sender, for async DB callbacks. Set at spawn.
     self_tx: Option<mpsc::Sender<WorldMessage>>,
     health: Arc<WorldHealth>,
-    /// Per-faction channel managers (`channelMgr(team)`).
+    /// Per-faction channel managers.
     channels_alliance: ChannelMgr,
     channels_horde: ChannelMgr,
-    /// All live groups by internal key (`ObjectMgr`
-    /// group map, including uncreated invite shells).
+    /// All live groups by internal key (including uncreated invite shells).
     groups: HashMap<u64, Group>,
     /// Persisted group id -> internal key.
     group_by_db_id: HashMap<u32, u64>,
-    /// Member guid low -> group key (`Player::GetGroup`).
+    /// Member guid low -> group key.
     player_group: HashMap<u32, u64>,
-    /// `Player::m_originalGroup` while inside a BG raid:
-    /// guid low -> (group key, subgroup) (Tier 3 Slice 3).
+    /// Original group while inside a BG raid: guid low -> (group key,
+    /// subgroup).
     player_original_group: HashMap<u32, (u64, u8)>,
-    /// Battleground manager + queues (`BattleGroundMgr`,
-    /// Tier 3 Slice 3).
+    /// Battleground manager + queues.
     bg_manager: battleground::BgManager,
-    /// Invitee guid low -> group key
-    /// (`Player::GetGroupInvite`).
+    /// Invitee guid low -> group key.
     player_group_invite: HashMap<u32, u64>,
     next_group_key: u64,
-    /// `ObjectMgr::GenerateGroupId` sequence.
+    /// Group id sequence.
     next_group_db_id: u32,
-    /// Dice for `MSG_RANDOM_ROLL` (`urand`).
+    /// Dice for random rolls.
     roll_rng: WorldRng,
-    /// All live guilds by persisted id (`GuildMgr` map).
+    /// All live guilds by persisted id.
     guilds: HashMap<u32, Guild>,
-    /// Member guid low -> guild id (`Player::GetGuildId`).
+    /// Member guid low -> guild id.
     player_guild: HashMap<u32, u32>,
-    /// Invitee guid low -> guild id
-    /// (`Player::GetGuildIdInvited`).
+    /// Invitee guid low -> guild id.
     player_guild_invite: HashMap<u32, u32>,
-    /// `GuildMgr::GenerateGuildId` sequence.
+    /// Guild id sequence.
     next_guild_id: u32,
     /// Live guild charter petitions (`GuildMgr`
     /// petition map).
     petitions: PetitionService,
-    /// Live GM tickets (`TicketMgr` ticket map).
+    /// Live GM tickets.
     tickets: TicketService,
-    /// Account mail-spam ledger
-    /// (`AccountPersistentData`).
+    /// Account mail-spam ledger.
     mail_spam: MailSpamLedger,
-    /// Live trades by owner guid low (`Player::m_trade`).
+    /// Live trades by owner guid low.
     trades: HashMap<u32, crate::trade::TradeData>,
-    /// DBC house id -> auction object index
-    /// (`m_mAuctionHouses`).
+    /// DBC house id -> auction object index.
     auction_house_map: HashMap<u32, usize>,
-    /// Live auctions per house object, by auction id
-    /// (`AuctionHouseObject::AuctionsMap`).
+    /// Live auctions per house object, by auction id.
     auction_houses: Vec<std::collections::BTreeMap<u32, crate::auction::AuctionEntry>>,
-    /// Auctioned item rows by item guid (`mAitems`).
+    /// Auctioned item rows by item guid.
     auction_items: HashMap<u32, mangos_db::character_load::ItemInstanceRow>,
-    /// `ObjectMgr::GenerateAuctionID` sequence.
+    /// Auction id sequence.
     next_auction_id: u32,
-    /// GM command table + RBAC (`ChatHandler` statics).
+    /// GM command table + RBAC.
     commands: crate::commands::CommandTable,
-    /// Headless bot players by guid low (Slice D
-    /// `BotSystem` minimum; the eight C++ singletons
-    /// attach here as slices land).
+    /// Headless bot players by guid low.
     bots: HashMap<u32, BotState>,
     /// Bot session id -> guid low.
     bot_sessions: HashMap<SessionId, u32>,
-    /// Explicit `.partyrole` assignments by guid low
-    /// (`s_playerRoleAssignments`).
+    /// Explicit `.partyrole` assignments by guid low.
     player_roles: HashMap<u32, mangos_bots::BotRole>,
-    /// Party formations by leader (`BotFormationMgr`).
+    /// Party formations by leader.
     formations: mangos_bots::FormationManager,
-    /// Ambient bot chat (`BotChatManager`).
+    /// Ambient bot chat.
     bot_chat: mangos_bots::chat::ChatCore,
-    /// Whisper bot services (`BotServiceMgr`).
+    /// Whisper bot services.
     bot_services: mangos_bots::services::ServiceCore,
-    /// World-presence director (`BotDirector`).
+    /// World-presence director.
     bot_director: mangos_bots::director::DirectorCore,
-    /// Random-bot population (`PlayerBotMgr`).
+    /// Random-bot population.
     bot_population: mangos_bots::population::PopulationCore,
     /// Population logins queued at spawn.
     pending_bot_logins: Vec<u32>,
     /// `.partybot load` attachments awaiting the
     /// bot's world entry: (bot, leader).
     pending_party_attach: Vec<(u32, u32)>,
-    /// Guild bot roster/presence (`GuildBotMgr`).
+    /// Guild bot roster/presence.
     guild_bots: mangos_bots::guild_bots::GuildBotCore,
-    /// Auction house bot (`AuctionHouseBotMgr`).
+    /// Auction house bot.
     ah_bot: mangos_bots::ah_bot::AhBotCore,
     /// Resolved AH bot house (entry + house index).
     ah_bot_house: Option<(mangos_world_data::auction_house::AuctionHouseEntry, usize)>,
@@ -1525,8 +1454,7 @@ struct World {
     next_bot_session: u64,
 }
 
-/// Auction boot state (`LoadAuctionHouses` +
-/// `LoadAuctions` placement into house objects).
+/// Auction boot state (house placement of loaded auctions).
 #[allow(clippy::type_complexity)]
 fn build_auction_state(
     deps: &mut WorldDeps,
@@ -2142,21 +2070,17 @@ impl World {
                         self.apply_guild_fx(fx);
                     }
                 }
-                // `Player::CleanupChannels`: silent leave
-                // everywhere (both faction managers cover
-                // the GM opposite-faction join mirror),
-                // then map removal.
+                // Channel cleanup: silent leave everywhere (both faction
+                // managers cover the GM opposite-faction join), then map
+                // removal.
                 let outs = self.channels_alliance.cleanup_player(guid_low);
                 self.deliver_channel_outs(outs);
                 let outs = self.channels_horde.cleanup_player(guid_low);
                 self.deliver_channel_outs(outs);
-                // `LogoutPlayer`: pending invites die with
-                // the session; membership persists offline
-                // and the group sees a status update once
-                // the player is out of the map (the C++
-                // `UpdatePlayerOnlineStatus(player, false)`
-                // `SendUpdate`, with `PlayerLogout()`
-                // making the status read offline).
+                // Logout: pending invites die with the session; membership
+                // persists offline and the group sees a status update once
+                // the player is out of the map (the status then reads
+                // offline).
                 self.uninvite_from_group(guid_low);
                 self.leave_map(guid_low);
                 if let Some(key) = self.player_group.get(&guid_low).copied() {
@@ -2184,7 +2108,7 @@ impl World {
         }
     }
 
-    /// `HasTrialRestrictions` (`WorldSession.cpp:290`).
+    /// Billing flags for trial-restricted sessions.
     fn billing_flags(&self, entry: &SessionEntry) -> u8 {
         if !entry.auth.verified_email
             && entry.auth.security == security::PLAYER
@@ -2196,8 +2120,8 @@ impl World {
         }
     }
 
-    /// `CanSkipQueue` (`World.cpp:3132-3144`): staff, or a
-    /// recent logout inside the grace period.
+    /// Whether the session skips the login queue: staff, or a recent
+    /// logout inside the grace period.
     fn can_skip_queue(&self, entry: &SessionEntry) -> bool {
         if entry.auth.security > security::PLAYER {
             return true;
@@ -2211,8 +2135,7 @@ impl World {
         })
     }
 
-    /// `SendAuthWaitQue` long forms from `AddSession_` /
-    /// `AddQueuedSession`: code + billing fields (+ position).
+    /// Auth-wait-queue long forms: code + billing fields (+ position).
     fn auth_response_long(
         &self,
         entry: &SessionEntry,
@@ -2232,9 +2155,8 @@ impl World {
         packet
     }
 
-    /// Admission (`World::AddSession_`, `World.cpp:241-337`):
-    /// queue when the player limit is full, else `AUTH_OK` plus
-    /// the population publish.
+    /// Admission: queue when the player limit is full, else `AUTH_OK`
+    /// plus the population publish.
     fn admit(&mut self, id: SessionId) {
         let limit = self.player_amount_limit();
         let others = self.admitted_count().saturating_sub(1);
@@ -2296,9 +2218,8 @@ impl World {
         }
     }
 
-    /// Queue promotion after a departure (`RemoveQueuedSession`
-    /// accept path): short `AUTH_OK`, idle clock reset, then
-    /// short position updates for those still waiting.
+    /// Queue promotion after a departure: short `AUTH_OK`, idle clock
+    /// reset, then short position updates for those still waiting.
     fn promote_from_queue(&mut self) {
         let limit = self.player_amount_limit();
         let mut promoted = false;
@@ -2335,8 +2256,8 @@ impl World {
         }
     }
 
-    /// Fire the async enum query (`AsyncPQuery` + `chrHandler`
-    /// callback): one blocking job, result back as a message.
+    /// Fire the async enum query: one blocking job, result back as a
+    /// message.
     fn start_char_enum(&self, account_id: u32) {
         let Some(tx) = self.self_tx.clone() else {
             return;
@@ -2348,9 +2269,8 @@ impl World {
         });
     }
 
-    /// `ObjectMgr::LoadCorpses` at boot: stage the
-    /// persisted resurrectable corpses for per-map
-    /// placement and seed the corpse guid counter.
+    /// Stage the persisted resurrectable corpses for per-map placement
+    /// and seed the corpse guid counter.
     fn load_persisted_corpses(&mut self) {
         match self.deps.char_queries.load_corpses() {
             Ok(rows) => {
@@ -2367,11 +2287,9 @@ impl World {
         self.corpse_guid_seed = self.deps.char_queries.max_corpse_guid().unwrap_or(0);
     }
 
-    /// First-touch placement of staged corpses into a
-    /// freshly created map (fork adds them at map
-    /// load): seed the guid counter, build entities
-    /// from the owner-appearance join, convert
-    /// expired reclaimable corpses to bones.
+    /// First-touch placement of staged corpses into a freshly created map:
+    /// seed the guid counter, build entities from the owner-appearance
+    /// join, convert expired reclaimable corpses to bones.
     fn seed_map_corpses(&mut self, map_key: MapKey) {
         if !self.corpse_seeded_maps.insert(map_key) {
             return;
@@ -2450,9 +2368,8 @@ impl World {
             );
             if row.time + 3 * 86_400 < now {
                 expired_owners.push(row.player_guid);
-                // A converted bones object is a newly
-                // created corpse in the fork, so its
-                // one-hour bones lifetime starts now.
+                // A converted bones object is a newly created corpse, so
+                // its one-hour bones lifetime starts now.
                 let mut bones = corpse.to_bones();
                 bones.ghost_time = now;
                 place.push(bones);
@@ -2485,7 +2402,8 @@ impl World {
         }
     }
 
-    /// `HandleRequestAccountData` (`MiscHandler.cpp:897-945`).
+    /// Account-data request handler: reads the data-type field, replies
+    /// with the update packet.
     fn on_request_account_data(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(data_type) = reader.read_u32_le() else {
@@ -2629,14 +2547,12 @@ impl World {
         }
     }
 
-    /// Mirror the actor's membership into the map
-    /// entity's `group_id` (DB group id, the namespace
-    /// materialize loads): map-local systems such as
-    /// group kill XP read membership from the entity,
-    /// which otherwise only reflects login-time state.
-    /// Uncreated invite shells (`db_id == 0`) read as
-    /// no group, matching the fork (no group exists
-    /// until `Group::Create`).
+    /// Syncs the actor's membership into the map entity's `group_id` (DB
+    /// group id, the namespace materialize loads): map-local systems such
+    /// as group kill XP read membership from the entity, which otherwise
+    /// only reflects login-time state.
+    /// Uncreated invite shells (`db_id == 0`) read as no group (no group
+    /// exists until creation).
     fn sync_entity_group(&mut self, guid_low: u32) {
         let group = self
             .player_group
@@ -2663,8 +2579,7 @@ impl World {
         }
     }
 
-    /// Removes a group and every index pointing at it
-    /// (`ObjectMgr::RemoveGroup` + `delete group`).
+    /// Removes a group and every index pointing at it.
     fn destroy_group(&mut self, key: u64) {
         let members: Vec<u32> = self
             .player_group
@@ -2685,8 +2600,7 @@ impl World {
         }
     }
 
-    /// `GuildBotMgr::OnBotRemovedFromGroup`: despawn
-    /// the party bot; presence re-logins it later.
+    /// Despawn the party bot on group removal; presence re-logins it later.
     fn guild_bot_removed_from_group(&mut self, guid_low: u32) {
         if !self.guild_bots.is_presence_bot(guid_low)
             || !self.bots.contains_key(&guid_low)
@@ -2710,9 +2624,8 @@ impl World {
         );
     }
 
-    /// `Player::UninviteFromGroup`: drop the invite, and
-    /// tear the group down when it is down to one member
-    /// (created: silent disband; shell: all invites die).
+    /// Drop the invite, and tear the group down when it is down to one
+    /// member (created: silent disband; shell: all invites die).
     fn uninvite_from_group(&mut self, guid_low: u32) {
         let Some(key) = self.player_group_invite.remove(&guid_low) else {
             return;
@@ -2739,10 +2652,9 @@ impl World {
         }
     }
 
-    /// `Player::RemoveFromGroup` static: `RemoveMember`
-    /// with `GROUP_LEAVE` semantics unless the caller is
-    /// the rare kick path, destroying the group when the
-    /// result drops to one (the disband branch returns 0).
+    /// Remove a member with leave semantics unless the caller is the rare
+    /// kick path, destroying the group when the result drops to one (the
+    /// disband branch returns 0).
     fn remove_from_group(&mut self, key: u64, guid_low: u32, method: u8) {
         let statuses = self.statuses_for_group(key, &[guid_low]);
         let view = |low: u32| statuses.get(&low).copied();
@@ -2760,7 +2672,7 @@ impl World {
         self.guild_bot_removed_from_group(guid_low);
     }
 
-    /// `Group::SendUpdate` for the online-status hooks.
+    /// Group update for the online-status hooks.
     fn group_send_update(&mut self, key: u64) {
         let statuses = self.statuses_for_group(key, &[]);
         let view = |low: u32| statuses.get(&low).copied();
@@ -3240,12 +3152,9 @@ impl World {
             .unwrap_or_default()
     }
 
-    /// Live `HasGeneratedLoot` for the trade/mail/
-    /// auction row guards: the map's unlooted window
-    /// state when the owner is online, else the
-    /// persisted bool (fork `Item::CanBeTraded` reads
-    /// the live item; offline rows only carry the
-    /// word).
+    /// Live generated-loot check for the trade/mail/auction row guards: the
+    /// map's unlooted window state when the owner is online, else the
+    /// persisted bool (offline rows only carry the word).
     fn item_loot_blocks_trade(&self, owner_low: u32, item_low: u32, stored_generated: u8) -> bool {
         if let Some(map_key) = self.player_map.get(&owner_low).copied()
             && let Some(map) = self.maps.get(&map_key)
@@ -3255,9 +3164,8 @@ impl World {
         stored_generated != 0
     }
 
-    /// Finds a mail's index in a live player's list
-    /// (`MasterPlayer::GetMail` position), requiring
-    /// it to be delivered by `now`.
+    /// Finds a mail's index in a live player's list, requiring it to be
+    /// delivered by `now`.
     fn find_delivered_mail(
         mails: &[mangos_db::character_load::MailRow],
         mail_id: u32,
@@ -3408,14 +3316,9 @@ impl World {
         }
     }
 
-    // ---- Tier 1 Slice 1: questgiver runtime ----
-    // Fork references: Handlers/QuestHandler.cpp,
-    // GossipDef.cpp packet builders, Player quest
-    // checks in Objects/Player.cpp. Subsets and
-    // deviations are recorded in
-    // docs/rust-migration-evidence/TIER1-PROGRESS.md.
+    // ---- Questgiver runtime ----
 
-    /// `Player::GetMoney` off the live entity.
+    /// Money off the live entity.
     fn player_money(&self, actor_low: u32) -> Option<u32> {
         use mangos_protocol::update_field_table::offsets;
         let map = self.maps.get(self.player_map.get(&actor_low)?)?;
@@ -3430,8 +3333,7 @@ impl World {
         )
     }
 
-    /// `Player::ModifyMoney` (clamped to
-    /// `[0, MAX_MONEY_AMOUNT]`).
+    /// Modifies money (clamped to `[0, MAX_MONEY_AMOUNT]`).
     fn modify_money(&mut self, actor_low: u32, delta: i64) {
         use mangos_protocol::update_field_table::offsets;
         let Some(player) = self
@@ -3868,11 +3770,9 @@ impl World {
             .collect()
     }
 
-    /// Registers the Slice D exemplar behaviour
-    /// (formation follow of `master_low`) on a bot.
-    /// (Re)builds both behaviour sets for a bot
-    /// (`BuildBehaviorSet` combat + OOC; party when
-    /// a leader is assigned).
+    /// Registers the exemplar behaviour (formation follow of `master_low`)
+    /// on a bot. (Re)builds both behaviour sets for a bot (combat + OOC;
+    /// party when a leader is assigned).
     fn bot_build_sets(bot: &mut BotState) {
         let is_party = bot.leader_low.is_some();
         bot.combat_behaviors =
@@ -3881,10 +3781,9 @@ impl World {
             mangos_bots::role_config::build_behavior_set(bot.class_id, bot.role, false, is_party);
     }
 
-    /// `.goname <leader>` catch-up: returns true when a
-    /// teleport was issued (fork clears the formation
-    /// trail and stops motion; the teleport paths
-    /// re-seat motion on landing).
+    /// `.goname <leader>` catch-up: returns true when a teleport was
+    /// issued (clears the formation trail and stops motion; the teleport
+    /// paths re-seat motion on landing).
     fn bot_catch_up_to_leader(&mut self, guid_low: u32) -> bool {
         let Some(leader_low) = self.bots.get(&guid_low).and_then(|bot| bot.leader_low) else {
             return false;
@@ -3971,11 +3870,10 @@ impl World {
             self.bot_acquire_target(guid_low);
             self.bot_wander(guid_low);
             let ctx = self.evaluate_bot_situation(guid_low);
-            // Fork party-bot catch-up (`PartyBotAI`
-            // out-of-combat arm): leader beyond 100 yd
-            // (or on another map/instance) teleports the
-            // bot to the leader and ends the tick. The
-            // duel gate has no Rust duel system yet.
+            // Party-bot catch-up (out-of-combat arm): leader beyond 100 yd
+            // (or on another map/instance) teleports the bot to the
+            // leader and ends the tick. The duel gate has no duel system
+            // yet.
             if !ctx.in_combat && self.bot_catch_up_to_leader(guid_low) {
                 if let Some(bot) = self.bots.get_mut(&guid_low) {
                     bot.next_tick = now + std::time::Duration::from_millis(500);
@@ -3989,9 +3887,8 @@ impl World {
                     continue;
                 };
                 bot.next_tick = now + std::time::Duration::from_millis(500);
-                // Opener delay: non-tank/healer waits
-                // 2s after combat starts (fork
-                // `m_combatEngageTimer`).
+                // Opener delay: non-tank/healer waits 2s after combat
+                // starts.
                 let mut opener_blocked = false;
                 if in_combat_set {
                     let engaged_at = *bot.combat_engaged_at.get_or_insert(now);
@@ -4021,9 +3918,8 @@ impl World {
                     world: self,
                     bot_low: guid_low,
                 };
-                // Dispatcher pre-steps (fork): caster
-                // attack-stop (free), dispel scan
-                // (consumes the tick).
+                // Dispatcher pre-steps: caster attack-stop (free), dispel
+                // scan (consumes the tick).
                 if mangos_bots::behaviors_shared::is_caster_role(
                     ctx.role,
                     ctx.player_class,
@@ -4380,9 +4276,7 @@ impl World {
                 if let Some(bot) = self.bots.get_mut(&guid_low) {
                     bot.wipe_reacted = false;
                 }
-                // Boss kill: last target now a dead
-                // rank>=3 creature (pattern-manager
-                // half not ported).
+                // Boss kill: last target now a dead rank>=3 creature.
                 let last = self
                     .bots
                     .get(&guid_low)
@@ -4781,22 +4675,16 @@ impl World {
         ctx
     }
 
-    /// Bot chat delivery (`BotChatManager`
-    /// senders): universal language, fork
-    /// fan-outs. Party goes to the whole group
-    /// (`Group::BroadcastPacket` in the fork bot
-    /// path), guild through the normal guild
-    /// chat path.
-    /// Fork local hour for peak scaling
-    /// (`gmtime` + `RandomBot.TimezoneOffset`).
+    /// Bot chat delivery: universal language, party fan-out to the whole
+    /// group, guild through the normal guild chat path.
+    /// Local-hour helper for peak scaling (UTC hour + timezone offset).
     fn bot_local_hour(&self) -> u32 {
         let offset = i64::from(self.config.bot_population.timezone_offset);
         u32::try_from((unix_now_i64() / 3600 + offset).rem_euclid(24)).unwrap_or(0)
     }
 
-    /// `PlayerBotMgr::Update` + `BotDirector::Update`
-    /// (absolute deadlines; the fork drives the
-    /// director off the auction timer's interval).
+    /// Bot population + director update (absolute deadlines; the director
+    /// runs off the auction timer's interval).
     fn update_bot_population(&mut self) {
         use mangos_spells::SpellRng as _;
         let mut rng = WorldRng::from_entropy();
@@ -4828,8 +4716,8 @@ impl World {
         self.update_guild_bots(now_ms, &mut pick);
     }
 
-    /// `GuildBotMgr::Update` + one-shot bootstrap
-    /// (roster personalities, `PopulateBotsIntoGuild`).
+    /// Guild-bot update + one-shot bootstrap (roster personalities,
+    /// guild population).
     fn update_guild_bots(&mut self, now_ms: u64, pick: &mut (dyn FnMut(u32, u32) -> u32 + '_)) {
         if !self.guild_bots_bootstrapped {
             self.guild_bots_bootstrapped = true;
@@ -5034,8 +4922,7 @@ impl World {
     }
 
     fn run_bot_director_cycle(&mut self, pick: &mut (dyn FnMut(u32, u32) -> u32 + '_)) {
-        // Humans: real sessions with account < 100
-        // (fork's bot test), in a map.
+        // Humans: real sessions with account < 100, in a map.
         let mut humans = Vec::new();
         for entry in self.sessions.values() {
             if entry.auth.account_id >= 100 {
@@ -5492,9 +5379,8 @@ impl World {
         self.bot_join_leader_group(bot_low, leader_low);
     }
 
-    /// `HandleBotAddCommand` (existing character by
-    /// name; follow-the-invoker is the Slice D
-    /// exemplar attachment).
+    /// Bot-add command (existing character by name; follow-the-invoker
+    /// is the exemplar attachment).
     fn command_bot_add(&mut self, id: SessionId, args: &str) -> bool {
         let Some(name_token) = args.split_whitespace().next() else {
             return false;
@@ -6327,10 +6213,9 @@ impl World {
         true
     }
 
-    /// `ChatHandler::ParseCommands` for a chat
-    /// session: true when the text was consumed as a
-    /// command attempt. Execution is inline (the
-    /// actor is the world thread the fork defers to).
+    /// Command parsing for a chat session: true when the text was consumed
+    /// as a command attempt. Execution is inline (the actor is the world
+    /// thread).
     fn parse_commands(&mut self, id: SessionId, text: &str) -> bool {
         let mut chars = text.chars();
         let Some(first) = chars.next() else {
@@ -6356,9 +6241,8 @@ impl World {
         true
     }
 
-    /// `SendSysMessage(const char*)`: one system chat
-    /// packet per non-empty line (`LineFromMessage`
-    /// strtok semantics collapse blank lines).
+    /// Sends one system chat packet per non-empty line (blank lines
+    /// collapse).
     fn send_sys_text(&mut self, id: SessionId, text: &str) {
         for line in text.split('\n') {
             if !line.is_empty() {
@@ -6367,7 +6251,7 @@ impl World {
         }
     }
 
-    /// `SendSysMessage(LANG_*)` with the session locale.
+    /// Sends a localized system message with the session locale.
     fn send_sys_lang(&mut self, id: SessionId, lang_id: i32) {
         let locale = self.sessions.get(&id).map_or(0, |entry| entry.auth.locale);
         let text = self
@@ -6378,7 +6262,7 @@ impl World {
         self.send_sys_text(id, &text);
     }
 
-    /// `PSendSysMessage(LANG_*, arg)`.
+    /// Sends a localized system message with one substitution.
     fn send_sys_lang_arg(&mut self, id: SessionId, lang_id: i32, arg: &str) {
         let locale = self.sessions.get(&id).map_or(0, |entry| entry.auth.locale);
         let text = self
@@ -6410,7 +6294,7 @@ impl World {
         found
     }
 
-    /// `HandleHelpCommand`.
+    /// Help command.
     fn command_help(&mut self, id: SessionId, args: &str, security: u8, account_id: u32) {
         if args.is_empty() {
             self.show_help(id, "help", security, account_id);
@@ -6420,14 +6304,11 @@ impl World {
         }
     }
 
-    /// `ExecuteCommand`: availability, GM logging,
-    /// and dispatch. Handlers registered so far:
-    /// `help` and `commands`; every other known
-    /// command takes the fork's handler-false path
-    /// (help or syntax + subcommand list) until its
-    /// handler is ported. The DB-flags
-    /// only-on-self/critical log extras depend on
-    /// selection state the actor does not track yet.
+    /// Command availability, GM logging, and dispatch. Handlers registered
+    /// so far: `help` and `commands`; every other known command takes the
+    /// handler-false path (help or syntax + subcommand list) until its
+    /// handler lands. The DB-flags only-on-self/critical log extras depend
+    /// on selection state the actor does not track yet.
     fn is_bot_command(name: &str) -> bool {
         name.starts_with("bot ")
             || name.starts_with("partybot ")
@@ -6436,7 +6317,7 @@ impl World {
             || name.starts_with("ahbot ")
     }
 
-    /// Bot command family dispatch (Slice D/E handlers).
+    /// Bot command family dispatch.
     fn execute_bot_command(&mut self, id: SessionId, name: &str, tail: &str) -> bool {
         match name {
             "ahbot update" => self.command_ahbot_update(id),
@@ -6580,9 +6461,8 @@ impl World {
     }
 
     fn disconnect(&mut self, id: SessionId) {
-        // Fork finalizes anticheat counts on disconnect
-        // (`Player::OnDisconnected`); a kick action here
-        // is moot (already leaving) but still logs.
+        // Anticheat counts finalize on disconnect; a kick action here is
+        // moot (already leaving) but still logs.
         if self.config.anticheat.enabled
             && let Some(entry) = self.sessions.get_mut(&id)
             && entry.player_guid.is_some()
@@ -6604,8 +6484,8 @@ impl World {
         self.remove(id);
     }
 
-    /// `HandlePlayerLoginOpcode` (`CharacterHandler.cpp:386-420`)
-    /// up to the async query dispatch.
+    /// Player-login opcode handler up to the async query dispatch: reads
+    /// the character guid, refuses duplicate/invalid logins.
     fn on_player_login_opcode(&mut self, id: SessionId, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let Ok(raw_guid) = reader.read_u64_le() else {
@@ -6642,11 +6522,10 @@ impl World {
         self.begin_player_login(id, guid.counter());
     }
 
-    /// `HandlePlayerLogin` (`CharacterHandler.cpp:422-577`),
-    /// Phase 3 cut: gates, per-character account data, then the
-    /// map-independent packet train. Everything from
-    /// `SendInitialPacketsBeforeAddToMap` onward (including the
-    /// online-presence writes) waits for the simulated world.
+    /// Character-login completion: gates, per-character account data, then
+    /// the map-independent packet train. Everything from the initial
+    /// packets onward (including the online-presence writes) waits for
+    /// the simulated world.
     #[allow(clippy::too_many_lines)]
     fn on_player_login_ready(
         &mut self,
@@ -6671,10 +6550,9 @@ impl World {
         entry.player_loading = false;
         entry.loading_guid = None;
 
-        // Bot sessions carry synthetic account ids
-        // (fork `GenBotAccountId`); their login holder
-        // is keyed to the character's real account, so
-        // the ownership gate compares against the row.
+        // Bot sessions carry synthetic account ids; their login holder is
+        // keyed to the character's real account, so the ownership gate
+        // compares against the row.
         let gate_account = if self.bot_sessions.contains_key(&id) {
             load.as_deref().map_or(entry.account_id, |l| l.row.account)
         } else {
@@ -6702,19 +6580,15 @@ impl World {
         entry.player_guid = Some(guid_low);
         entry.core.set_player_state(true, true);
 
-        // Presence write (Phase 4 write register,
-        // owner-approved 2026-10-19): C++ SetOnline runs
-        // before the packet train.
+        // Presence write: online is set before the packet train.
         if let Err(e) = self.deps.presence.set_character_online(guid_low, true) {
             self.log
                 .out(Level::Error, &format!("presence online write failed: {e}"));
         }
 
-        // Materialize the aggregate and enter the map
-        // (AddToMap + SendInitSelf subset). The Phase 3
-        // packet order is kept: verify-world uses the
-        // materialized position (homebind fallback may
-        // have moved the character).
+        // Materialize the aggregate and enter the map. The packet order is
+        // kept: verify-world uses the materialized position (homebind
+        // fallback may have moved the character).
         let account_data_packet = entry.account_data.build_md5_packet();
         let tutorials_packet = build_tutorial_flags(&entry.tutorials);
         let social_packets = [
@@ -6835,10 +6709,9 @@ impl World {
             self.group_send_update(key);
         }
         self.refresh_leader_flag(guid_low);
-        // Guild login (`Player::_LoadGuild`, then the
-        // `CharacterHandler.cpp:577-591` MOTD + signed-on
-        // broadcasts): attach the boot-loaded guild or
-        // clear the materialized fields when it is gone.
+        // Guild login (then MOTD + signed-on broadcasts): attach the
+        // boot-loaded guild or clear the materialized fields when it is
+        // gone.
         if let Some(guild_id) = load_guild_id {
             let member = self.guilds.get(&guild_id).and_then(|guild| {
                 guild
@@ -6899,20 +6772,14 @@ impl World {
         );
     }
 
-    /// `Player::AddStartingItems` (`Player.cpp:529`,
-    /// called from `LoadFromDB` when the inventory load
-    /// came back empty on a never-played character):
-    /// store each `playercreateinfo_item` in its best
-    /// slot — equipment/bag slot first, then backpack
-    /// stacks. Rows are created in the DB now (fork
-    /// `StoreNewItem` + next save) and pushed into the
-    /// load so materialization sees them. Subsets: no
-    /// `CanEquipNewItem` proficiency recheck (create
-    /// rows are equippable by construction) and no
-    /// second equip pass; ammo id rides the character
+    /// Starting items for a never-played character (inventory load came back
+    /// empty): store each `playercreateinfo_item` in its best slot —
+    /// equipment/bag slot first, then backpack stacks. Rows are created in
+    /// the DB now and pushed into the load so materialization sees them.
+    /// Subsets: no proficiency recheck (create rows are equippable by
+    /// construction) and no second equip pass; ammo id rides the character
     /// row written at create.
-    /// One starting-item DB row + load append (the
-    /// `StoreNewItem` write inside `AddStartingItems`).
+    /// One starting-item DB row + load append.
     #[allow(clippy::too_many_arguments)]
     fn create_starting_row(
         &self,
@@ -6981,9 +6848,9 @@ impl World {
             let Some(proto) = prototypes.get(item.item_id) else {
                 continue;
             };
-            // Best-slot equip for unstackables; bags and
-            // quivers (no fork equip-slot arm) take the
-            // bag slots 19..22 by container capacity.
+            // Best-slot equip for unstackables; bags and quivers (no
+            // equip-slot arm) take the bag slots 19..22 by container
+            // capacity.
             let mut placed = false;
             if proto.stackable <= 1 {
                 let mut candidates: Vec<u8> =
@@ -7065,14 +6932,12 @@ impl World {
         if load.row.played_time_total == 0 && load.inventory.is_empty() {
             self.grant_starting_items(&mut load);
         }
-        // Fork `_LoadFromDB` instance branch: an unbound
-        // in-dungeon save relocates to the go-back
-        // trigger destination (homebind below only when
-        // no go-back trigger exists).
+        // Instance branch for loads: an unbound in-dungeon save relocates
+        // to the go-back trigger destination (homebind below only when no
+        // go-back trigger exists).
         if self.deps.world_stores.maps.is_instance_map(load.row.map) {
-            // `GetBoundInstanceSaveForSelfOrGroup`: the
-            // saved position survives only when a personal
-            // or group bind still names the saved instance.
+            // The saved position survives only when a personal or group
+            // bind still names the saved instance.
             let personal_matches = load
                 .bound_instances
                 .iter()
@@ -7102,8 +6967,8 @@ impl World {
                             tele.dest_o,
                         )
                     })
-                    // Fork Naxxramas special case: no exit
-                    // trigger; hardcoded Eastern Kingdoms exit.
+                    // Naxxramas special case: no exit trigger; hardcoded
+                    // Eastern Kingdoms exit.
                     .or_else(|| {
                         (load.row.map == 533).then_some((0, 3362.15, -3379.35, 144.782, 6.28319))
                     });
@@ -7149,13 +7014,11 @@ impl World {
             display_scale: self.deps.world_stores.scale_for_display(display_id),
             model: self.deps.world_stores.model_for_display(display_id),
             saved_map_known: self.deps.world_stores.maps.known(load.row.map),
-            // Fork login keeps the saved in-instance
-            // position only when a bound instance still
-            // matches the saved instance id; the go-back
-            // rewrite above already relocated unbound
-            // saves, so anything still flagged here (no
-            // go-back trigger) falls back to homebind in
-            // the materialize position gate.
+            // The saved in-instance position is kept only when a bound
+            // instance still matches the saved instance id; the go-back
+            // rewrite above already relocated unbound saves, so anything
+            // still flagged here (no go-back trigger) falls back to
+            // homebind in the materialize position gate.
             saved_map_is_instance: self.deps.world_stores.maps.is_instance_map(load.row.map)
                 && !load.bound_instances.iter().any(|bind| {
                     bind.id == Some(load.row.instance) && bind.map == Some(load.row.map)
@@ -7186,22 +7049,15 @@ impl World {
             .map(crate::group::Group::leader_low)
     }
 
-    /// Map-entry instance resolution (`CreateMap` +
-    /// `InstanceMap::Add` binding subset): bound
-    /// instance for self-or-group, else a fresh
-    /// allocation with the fork entry binds.
-    /// Returns the dest key plus whether this entry
-    /// granted a fresh permanent personal bind
-    /// (`SMSG_INSTANCE_SAVE_CREATED`).
+    /// Map-entry instance resolution: bound instance for self-or-group, else
+    /// a fresh allocation with the entry binds. Returns the dest key plus
+    /// whether this entry granted a fresh permanent personal bind (the
+    /// instance-saved packet).
     fn resolve_map_key(&mut self, guid_low: u32, map_id: u32, player: &Player) -> (MapKey, bool) {
         if mangos_world_data::battlegrounds::bg_type_by_map_id(map_id) != 0 {
-            // Login into a BG map: the live match's key
-            // when the saved bg instance still runs,
-            // else the BG entry point (fork
-            // `BattleGroundMap::CanEnter` +
-            // `TeleportAllPlayersTo(BG_ENTRY_POINT)`).
-            // Entry-point relocation runs in
-            // `bg_relocate_login` before this resolves.
+            // Login into a BG map: the live match's key when the saved bg
+            // instance still runs, else the BG entry point. Entry-point
+            // relocation runs in `bg_relocate_login` before this resolves.
             let bg_instance = player.battleground.bg_instance_id;
             if bg_instance != 0
                 && self.bg_manager.live.contains_key(&bg_instance)
@@ -7221,8 +7077,8 @@ impl World {
         self.resolve_dest_key(guid_low, map_id)
     }
 
-    /// Fresh instance allocation + entry binds (the
-    /// no-bound-state arm of `resolve_map_key`).
+    /// Fresh instance allocation + entry binds (the no-bound-state arm of
+    /// map-key resolution).
     fn allocate_instance_for(&mut self, guid_low: u32, map_id: u32, leader: Option<u32>) -> MapKey {
         let instance_id = self.instances.allocate(map_id);
         let is_raid = self
@@ -7317,13 +7173,11 @@ impl World {
         }
     }
 
-    /// `Player::TeleportTo` subset (area-trigger driven):
-    /// same-instance teleports relocate in place;
-    /// cross-instance teleports run the far transfer
-    /// (`SMSG_TRANSFER_PENDING`/`SMSG_NEW_WORLD`, completed by the
-    /// worldport ACK; bot sessions finish inline).
-    /// Death/transport/duel side effects of the fork
-    /// entry checks land with their systems.
+    /// Teleport subset (area-trigger driven): same-instance teleports
+    /// relocate in place; cross-instance teleports run the far transfer
+    /// (transfer-pending/new-world packets, completed by the worldport
+    /// ACK; bot sessions finish inline). Death/transport/duel side
+    /// effects land with their systems.
     fn teleport_player(
         &mut self,
         id: SessionId,
@@ -7370,10 +7224,9 @@ impl World {
         self.teleport_player_to_key(id, dest_key, dest, granted, false);
     }
 
-    /// Far transfer to an already-resolved dest key
-    /// (battleground port-in/out bypasses instance-bind
-    /// resolution; `BattleGroundMap::CanEnter` is the
-    /// manager's job).
+    /// Far transfer to an already-resolved dest key (battleground
+    /// port-in/out bypasses instance-bind resolution; entry checks are
+    /// the manager's job).
     fn teleport_player_to_key(
         &mut self,
         id: SessionId,
@@ -7403,9 +7256,8 @@ impl World {
             self.drain_map_events();
             return;
         }
-        // Far transfer: the pet reloads on the new map
-        // from its refreshed row (live transfer of the
-        // pet aggregate is Slice 5 territory).
+        // Far transfer: the pet reloads on the new map from its refreshed
+        // row (live transfer of the pet aggregate is not implemented).
         if let Some(map) = self.maps.get_mut(&current_key) {
             map.unsummon_owner_pet(guid, mangos_db::pet::PET_SAVE_AS_CURRENT);
         }
@@ -7424,8 +7276,8 @@ impl World {
         if let Some(entry) = self.sessions.get_mut(&id) {
             entry.core.set_player_state(true, false);
         }
-        // Fork order: TRANSFER_PENDING (TeleportTo),
-        // NEW_WORLD then SendSavedInstances (SendNewWorld).
+        // Packet order: transfer-pending, then new-world with saved
+        // instances.
         self.reply_packet(id, crate::player_login::build_transfer_pending(dest_map_id));
         self.reply_packet(id, crate::player_login::build_new_world(dest_map_id, dest));
         self.send_saved_instances(id, guid_low);
@@ -7465,8 +7317,8 @@ impl World {
         }
     }
 
-    /// Bound-or-fresh dest key (the `resolve_map_key`
-    /// tail without the load-time seeding).
+    /// Bound-or-fresh dest key (resolution tail without the load-time
+    /// seeding).
     fn resolve_dest_key(&mut self, guid_low: u32, map_id: u32) -> (MapKey, bool) {
         if !self.deps.world_stores.maps.is_instance_map(map_id) {
             return (MapKey::shared(map_id), false);
@@ -7502,7 +7354,7 @@ impl World {
         (self.allocate_instance_for(guid_low, map_id, leader), false)
     }
 
-    /// `HandleMoveWorldportAckOpcode` completion.
+    /// Worldport-ACK completion: places the pending player on the dest map.
     fn finish_teleport(&mut self, id: SessionId) {
         let Some(pending) = self.pending_teleports.remove(&id) else {
             return;
@@ -7515,7 +7367,7 @@ impl World {
         if let Some(resume_node) = taxi_resume_node
             && let Some(map) = self.maps.get_mut(&dest_key)
         {
-            // Fork worldport-ACK flight reset.
+            // Worldport-ACK flight reset.
             map.taxi_resume_after_teleport(player_guid(guid_low), resume_node);
         }
         if cast_deserter {
@@ -7532,14 +7384,12 @@ impl World {
     }
 
     fn enter_map(&mut self, session: SessionId, mut player: Player) {
-        // `AllFlightPaths`: fork login calls
-        // `SetTaxiCheater(true)`, setting
-        // `PLAYER_EXTRA_TAXICHEAT` (0x0008).
+        // All-flight-paths config: grant the taxi-cheat flag (0x0008).
         if self.config.all_flight_paths {
             player.extra_flags |= 0x0008;
         }
-        // BG login relocation (`TeleportToBGEntryPoint`
-        // when the saved battleground is gone).
+        // BG login relocation (teleport to the BG entry point when the saved
+        // battleground is gone).
         self.bg_relocate_login(&mut player);
         let map_id = player.unit.world.map_id;
         let guid_low = player.unit.guid().counter();
@@ -7550,13 +7400,11 @@ impl World {
         if granted {
             self.reply_packet(session, crate::player_login::build_instance_save_created());
         }
-        // Fork sends saved instances only from
-        // `SendNewWorld` (far teleport), never at login.
+        // Saved instances are sent only on far teleport, never at login.
     }
 
-    /// `PlayerBot.AllowSaving` gate. Non-bot sessions
-    /// always save; bot sessions save only when the
-    /// fork config explicitly allows it.
+    /// Character-save gate. Non-bot sessions always save; bot sessions save
+    /// only when the config explicitly allows it.
     fn character_saving_allowed(&self, session_id: SessionId) -> bool {
         !self.bot_sessions.contains_key(&session_id) || self.config.player_bot_allow_saving
     }
@@ -7566,9 +7414,9 @@ impl World {
         if interval == 0 {
             return None;
         }
-        // Fork: urand(interval / 2, interval * 3 / 2).
-        // A splitmix64 stagger keeps the actor free of
-        // an RNG dependency while preserving the range.
+        // Random stagger in [interval / 2, interval * 3 / 2]. A splitmix64
+        // stagger keeps the actor free of an RNG dependency while
+        // preserving the range.
         let mut state = u64::from(guid_low) ^ unix_now().wrapping_mul(0x9E37_79B9_7F4A_7C15);
         state = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         state = (state ^ (state >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -7584,9 +7432,8 @@ impl World {
             && (logout || !self.config.player_save_stats_only_on_logout)
     }
 
-    /// Fork played-time tick: both counters gain whole
-    /// in-world seconds; an observed level change first
-    /// resets the level segment (`GiveLevel`).
+    /// Played-time tick: both counters gain whole in-world seconds; an
+    /// observed level change first resets the level segment.
     fn advance_played_time(&mut self, guid_low: u32) {
         let Some(session_id) = self.player_session.get(&guid_low).copied() else {
             return;
@@ -7771,8 +7618,8 @@ impl World {
         true
     }
 
-    /// Forced `SaveToDB` while far teleport is pending:
-    /// destination map/position with instance 0, per fork.
+    /// Forced character save while far teleport is pending: destination
+    /// map/position with instance 0.
     fn save_pending_player(&mut self, session_id: SessionId, logout: bool) -> bool {
         if !self.character_saving_allowed(session_id) {
             return false;
@@ -7883,13 +7730,11 @@ impl World {
         }
     }
 
-    /// World-map `MapConfig` from the server
-    /// config (visibility by map kind, fork
-    /// `Map::GetVisibilityDistance`).
+    /// World-map `MapConfig` from the server config (visibility by map
+    /// kind).
     fn world_map_config(&self, map_key: MapKey) -> MapConfig {
-        // Visibility by map kind (fork
-        // `Map::GetVisibilityDistance`): instanced
-        // maps use the instance distance.
+        // Visibility by map kind: instanced maps use the instance
+        // distance.
         let visibility = if map_key.instance_id != 0 {
             self.config.visibility_instances
         } else {
@@ -8032,15 +7877,14 @@ impl World {
             map.set_maps_dir(maps_dir);
             map.set_mmaps_dir(navmesh_dir);
             map.set_vmaps_dir(vmaps_dir, vmap_los, vmap_height);
-            // Install the current event set (B0-8).
+            // Install the current event set.
             map.set_active_game_events(self.game_events_active.clone(), &RespawnTimes::default());
             self.maps.insert(map_key, map);
         }
         self.seed_map_corpses(map_key);
         let map = self.maps.get_mut(&map_key).expect("map just ensured");
-        // Loaded cooldowns seed after saved auras
-        // (fork `_LoadSpellCooldowns` order: some
-        // cooldowns may already be set at aura load).
+        // Loaded cooldowns seed after saved auras (some cooldowns may
+        // already be set at aura load).
         let loaded_cooldowns: Vec<mangos_map::map::LoadedCooldown> = if apply_auras {
             initial_spell_cooldowns(
                 &player.deferred.spell_cooldowns,
@@ -8062,25 +7906,20 @@ impl World {
         };
         map.add_player(player, &self.deps.respawn_times, now_unix, now_ms);
         if apply_auras {
-            // `InitTalentForLevel` (load-time recount +
-            // free-point refresh; Tier 4 step 4g).
+            // Talent init for level (load-time recount + free-point refresh).
             map.init_talent_for_level(player_guid(guid_low));
-            // `Player::ContinueTaxiFlight` (fresh
-            // login only; teleport re-entry resumes
-            // through the worldport-ack taxi reset).
+            // Continue taxi flight (fresh login only; teleport re-entry
+            // resumes through the worldport-ack taxi reset).
             map.continue_taxi_flight(player_guid(guid_low));
             if reset_talents_on_login {
                 map.reset_talents(player_guid(guid_low), true);
             }
         }
-        // `Player::LoadPet` (current pet) once the
-        // player is in the map; far-teleport re-entry
-        // reloads from the rows the old map's unsummon
-        // refreshed.
+        // Load the current pet once the player is in the map; far-teleport
+        // re-entry reloads from the rows the old map's unsummon refreshed.
         map.load_current_pet(player_guid(guid_low));
         if apply_auras {
-            // Saved auras land after the player is in
-            // the map (`Player::_LoadAuras` at login
+            // Saved auras land after the player is in the map (at login
             // completion; teleports keep live auras).
             let player_guid = ObjectGuid::with_entry(mangos_guid::HighGuid::PLAYER, 0, guid_low);
             map.apply_saved_auras(player_guid);
@@ -8101,26 +7940,24 @@ impl World {
         self.on_bot_entered_world(session, guid_low, map_key);
     }
 
-    /// Removes the session's player from its map (logout
-    /// and disconnect share this; character save is
-    /// Phase 6).
+    /// Removes the session's player from its map (logout and disconnect
+    /// share this, including the character save).
     fn leave_map(&mut self, guid_low: u32) {
-        // `LeaveBattleground(false)` + queue offline mark
-        // (`BattleGroundMgr::PlayerLoggedOut`) run while
-        // the player is still in its map (fork logout
-        // order: deserter applies before the save).
+        // Battleground leave + queue offline mark run while the player is
+        // still in its map (logout order: deserter applies before the
+        // save).
         self.bg_player_logged_out(guid_low);
-        // Logout `RemovePet(PET_SAVE_AS_CURRENT)` while
-        // the pet is still live in the map.
+        // Logout pet removal (saved as current) while the pet is still live
+        // in the map.
         if let Some(map_id) = self.player_map.get(&guid_low).copied()
             && let Some(map) = self.maps.get_mut(&map_id)
         {
             map.unsummon_owner_pet(player_guid(guid_low), mangos_db::pet::PET_SAVE_AS_CURRENT);
         }
-        // `LogoutPlayer`: save while the aggregate is
-        // still in its map, then remove it.
+        // Logout: save while the aggregate is still in its map, then remove
+        // it.
         self.save_player(guid_low, false, true);
-        // `Player::~Player` / logout `TradeCancel`.
+        // Logout trade cancel.
         self.trade_cancel(guid_low, true, crate::trade::status::TRADE_CANCELED);
         if let Some(map_id) = self.player_map.remove(&guid_low) {
             if let Some(map) = self.maps.get_mut(&map_id) {
@@ -8382,9 +8219,8 @@ impl World {
                     self.store_created_item(player.counter(), item_id, count);
                 }
                 MapEvent::ItemCountsChanged { changes, .. } => {
-                    // `TakeReagents` persistence: rows
-                    // already mutated map-side in
-                    // lockstep, mirror them to the DB.
+                    // Reagent-take persistence: rows already mutated map-side
+                    // in lockstep, mirrored to the DB.
                     for (item_guid, new_count) in changes {
                         if let Err(e) = self.deps.quest_reward.set_item_count(item_guid, new_count)
                         {
@@ -8483,20 +8319,16 @@ impl World {
         }
     }
 
-    /// One `World::UpdateSessions` pass over sessions with work,
-    /// plus the character-screen idle kick.
-    #[allow(clippy::too_many_lines)] // one dispatch pass, mirrors ProcessPackets
-    /// `WorldSession::ProcessAnticheatAction` subset
-    /// (`WorldSession.cpp:1092`): log the sanction;
-    /// kick/ban bits disconnect `SEC_PLAYER` sessions
-    /// only. Ban bits degrade to a plain disconnect —
-    /// no account/IP ban writer exists on this side, so
-    /// the log line names the intended ban instead of
-    /// applying it (fork `sWorld.BanAccount` with
-    /// `Anticheat.BanDuration`). GM text/global announce
-    /// have no actor surface; the error log carries
-    /// detector, reason, and action. Returns true when
-    /// the session was disconnected.
+    /// One update-sessions pass over sessions with work, plus the
+    /// character-screen idle kick.
+    #[allow(clippy::too_many_lines)] // one dispatch pass
+    /// Anticheat sanction processing: log the sanction; kick/ban bits
+    /// disconnect player sessions only. Ban bits degrade to a plain
+    /// disconnect — no account/IP ban writer exists on this side, so the
+    /// log line names the intended ban instead of applying it. GM
+    /// text/global announce have no actor surface; the error log carries
+    /// detector, reason, and action. Returns true when the session was
+    /// disconnected.
     fn process_anticheat_action(&mut self, id: SessionId, reason: &str, action: u32) -> bool {
         use crate::anticheat::{Enforcement, enforcement_for};
         if action == 0 {
@@ -8522,8 +8354,7 @@ impl World {
         false
     }
 
-    /// Anticheat finalize tick (`Player::Update` ->
-    /// `MovementAnticheat::Update`, 4 s combine).
+    /// Anticheat finalize tick (4 s combine).
     fn anticheat_tick(&mut self) {
         if !self.config.anticheat.enabled {
             return;
@@ -8563,10 +8394,9 @@ impl World {
     }
 }
 
-/// Wall-clock unix seconds (`time(nullptr)`).
-/// Formation world queries over a map (navmesh
-/// walk-hit approximated by passthrough until the
-/// map exposes `GetWalkHitPosition`).
+/// Wall-clock unix seconds.
+/// Formation world queries over a map (walk-hit approximated by
+/// passthrough until the map exposes walk-hit queries).
 struct ActorFormationHost<'a> {
     map: &'a Map,
 }
@@ -8585,8 +8415,7 @@ impl mangos_bots::FormationHost for ActorFormationHost<'_> {
     }
 }
 
-/// `[BotAI]` debug-line collector (logged after
-/// the tick, fork-style "Check Server.log").
+/// Bot-AI debug-line collector (logged after the tick).
 struct VecDebug<'a>(&'a mut Vec<String>);
 
 impl mangos_bots::BehaviorDebug for VecDebug<'_> {
@@ -8595,9 +8424,8 @@ impl mangos_bots::BehaviorDebug for VecDebug<'_> {
     }
 }
 
-/// `mangosd` `BotHost` over the world actor (the §9
-/// host boundary: maps + actor group/chat state;
-/// no `&mut Map` crosses into `mangos-bots`).
+/// Bot host over the world actor (host boundary: maps + actor group/chat
+/// state; no `&mut Map` crosses into `mangos-bots`).
 struct ActorBotHost<'a> {
     world: &'a mut World,
     bot_low: u32,
@@ -8689,10 +8517,9 @@ impl mangos_bots::BotHost for ActorBotHost<'_> {
     }
 
     fn can_try_cast(&self, target: Option<ObjectGuid>, spell_id: u32) -> bool {
-        // Slice D approximation of `CanTryToCastSpell`
-        // (full range/LoS/power/cooldown checks join
-        // the behaviours that need them): known
-        // spell, alive self, alive target.
+        // Cast precondition approximation (full range/LoS/power/cooldown
+        // checks join the behaviours that need them): known spell, alive
+        // self, alive target.
         let Some(map) = self.map_key().and_then(|id| self.world.maps.get(&id)) else {
             return false;
         };
@@ -8970,8 +8797,7 @@ impl mangos_bots::BotHost for ActorBotHost<'_> {
     }
 
     fn pet(&self) -> Option<ObjectGuid> {
-        // No pet system host-side yet (Phase 6 pet
-        // persistence); pet behaviours stay inert.
+        // No pet system host-side yet; pet behaviours stay inert.
         None
     }
 
@@ -9019,7 +8845,7 @@ impl mangos_bots::BotHost for ActorBotHost<'_> {
     }
 }
 
-/// `unix_now` as a mail-time i64 (C++ `time_t`).
+/// `unix_now` as a mail-time i64.
 #[allow(clippy::cast_possible_wrap)]
 fn unix_now_i64() -> i64 {
     unix_now() as i64
@@ -9038,16 +8864,15 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Phase 3 class stub: the opcode passed the full C++
-/// admission chain but no handler exists yet. Char enum is
-/// real; everything else still lands here.
+/// Unhandled-opcode stub: the opcode passed admission but no handler
+/// exists yet. Char enum is real; everything else still lands here.
 fn execute_stub(log: &Log, entry: &SessionEntry, packet: &WorldPacket) {
     let opcode = packet.opcode();
     let name = opcode_meta(opcode).map_or("<none>", |m| m.name);
     log.out(
         Level::Debug,
         &format!(
-            "SESSION: opcode {name} (0x{opcode:04X}) from account {} reached Phase 3 stub",
+            "SESSION: opcode {name} (0x{opcode:04X}) from account {} reached stub",
             entry.account_id
         ),
     );

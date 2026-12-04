@@ -1,9 +1,7 @@
-//! Dynamic objects runtime (`DynamicObject::Update`,
-//! `DynamicObjectUpdater`): lifetime countdown and
-//! the throttled affected-units pass that applies
-//! persistent area auras to units standing in the
-//! area. Removal of out-of-range holders lives in
-//! the aura update (`PersistentAreaAura::Update`).
+//! Dynamic objects runtime: lifetime countdown and the throttled
+//! affected-units pass that applies persistent area auras to units
+//! standing in the area. Removal of out-of-range holders lives in the
+//! persistent area aura update.
 
 use mangos_entities::dynobject::DynObject;
 use mangos_guid::ObjectGuid;
@@ -15,21 +13,15 @@ use mangos_spells::SpellEntry;
 
 use crate::map::Map;
 
-/// `DYNAMIC_OBJECTS_UPDATE_INTERVAL`-style cadence:
-/// the fork refreshes affected areas on a 2s map
-/// timer (`Map::UpdateInRangeObjects` dynobj pass).
+/// Affected-area refresh cadence: this module refreshes affected areas on
+/// a 2s map timer.
 const AFFECTED_INTERVAL_MS: u32 = 2000;
 
 impl Map {
-    /// `Spell::EffectPersistentAA` + `DynamicObject
-    /// ::Create` + map add: spawn a ground area object
-    /// at the cast destination. Every cast creates a
-    /// new object (the fork's single-target
-    /// replacement key `SPELL_CUSTOM_SINGLE_TARGET_AURA`
-    /// is never set on any spell — fork-dead, see
-    /// TIER2-PROGRESS Slice 6.4). The player mod
-    /// owner's `SPELLMOD_RADIUS` applies to the
-    /// radius, as in the fork handler.
+    /// Spawns a ground area object at the cast destination. Every cast
+    /// creates a new object (the single-target replacement key is never
+    /// set on any spell, so no replacement applies). The caster's radius
+    /// modifier applies to the radius, as in the spell handler.
     pub(crate) fn spawn_dynobject(
         &mut self,
         caster: ObjectGuid,
@@ -71,7 +63,7 @@ impl Map {
         for entry in self.players.values_mut() {
             entry.scan_due = true;
         }
-        // The fork applies the area aura immediately
+        // The applies the area aura immediately
         // on creation (first updater visit happens in
         // the same world tick); run one affected pass
         // now so ground effects land without the 2s
@@ -79,7 +71,7 @@ impl Map {
         self.dynobject_affect(guid);
     }
 
-    /// `DynamicObject::Delete`: despawn animation to
+    /// `Delete`: despawn animation to
     /// viewers of the object, then removal from the
     /// map stores and visibility sets.
     fn delete_dynobject(&mut self, guid: ObjectGuid) {
@@ -112,7 +104,7 @@ impl Map {
         }
     }
 
-    /// `Unit::GetChannelObjectGuid` (0 → `None`).
+    /// `GetChannelObjectGuid` (0 → `None`).
     pub(crate) fn channel_object(&self, caster: ObjectGuid) -> Option<ObjectGuid> {
         use mangos_protocol::update_field_table::offsets;
         let raw = self
@@ -124,8 +116,8 @@ impl Map {
         (raw != 0).then(|| ObjectGuid::from_raw(raw))
     }
 
-    /// `SpellCaster::RemoveDynObject(spellId)`: the
-    /// channel-end cleanup (`Spell::cancel` and the
+    /// `RemoveDynObject`(spellId)`: the
+    /// channel-end cleanup (`cancel` and the
     /// channel-finish path both call it).
     pub(crate) fn remove_dynobjects_by_spell(&mut self, caster: ObjectGuid, spell_id: u32) {
         let doomed: Vec<ObjectGuid> = self
@@ -165,7 +157,7 @@ impl Map {
                 }
                 (dynobj.alive_ms <= 0, dynobj.caster, dynobj.channeled)
             };
-            // DynamicObject::Update: expiry at
+            // Update: expiry at
             // alive == 0 unless this object is the
             // caster's current channel object (the
             // Farsight focus case; channel end
@@ -175,7 +167,7 @@ impl Map {
                 expired.push(*guid);
             }
         }
-        // Fork order inside Update: the affected
+        // order inside Update: the affected
         // pass runs before the deletion applies.
         if do_affected {
             for guid in &guids {
