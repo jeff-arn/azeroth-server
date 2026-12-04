@@ -291,7 +291,7 @@ impl Map {
 
     /// `summon_gameobject`
     /// for unit/GO summoners on
-    /// this map. `respawn_secs` is the 
+    /// this map. `respawn_secs` is the
     /// `respawnTime` (despawn delay for dynamic GOs).
     pub(crate) fn summon_gameobject(
         &mut self,
@@ -532,7 +532,7 @@ impl Map {
                         GO_TYPE_FISHINGNODE => {
                             // `Update`
                             // `GO_READY` expiry
-                            // 
+                            //
                             // the owner hooks its
                             // channel and sees
                             // `SMSG_FISH_NOT_HOOKED`,

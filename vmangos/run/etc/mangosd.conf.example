@@ -251,6 +251,97 @@ BindIP = "0.0.0.0"
 #        Preload unused guids in db to reuse for new characters, items, texts and corpses.
 #        Default: 100000
 #
+#    OpenVanilla.Enable
+#        Master switch for the HI/WNL server hook (Open Vanilla addon suite transport).
+#        While off, no HI greeting is sent and every `.wnl` line is consumed silently.
+#        Default: 0 (Disabled — enable only after the hook's acceptance passes)
+#                 1 (Enabled)
+#
+#    OpenVanilla.Carrier
+#        S->C carrier for WNL lines: addon (CHAT_MSG_ADDON to self, invisible to
+#        every client) with system (CHAT_MSG_SYSTEM, visible raw without the suite)
+#        as the fallback. Whisper is never a default.
+#        Default: addon
+#
+#    OpenVanilla.HiVersion
+#        HI protocol version advertised in the greeting. Display text only;
+#        capability negotiation is the caps list, not this version.
+#        Default: 1
+#
+#    OpenVanilla.Quests.Enable
+#        CP quest pins + QZ/QM companions (JEF-214): answers `.wnl qz`
+#        and `.wnl qm`, pushes CP refreshes, advertises Quests,CP caps.
+#        `.wnl qundo` stays silent (no abandoned-quest snapshots yet).
+#        NP zone service NPCs (JEF-221): answers `.wnl np` with the
+#        zone's repair/vendor/flight/inn/trainer/banker records,
+#        advertises Essentials,NP caps. No separate toggle.
+#        Default: OpenVanilla.Enable (the master switch)
+#
+#    OpenVanilla.Threat.Enable
+#        VG threat feed (JEF-215): pushes per-recipient threat bodies
+#        every 500 ms in combat, advertises Threat,VG caps.
+#        Pure push, no `.wnl` command. Silent clients unaffected.
+#        Default: OpenVanilla.Enable (the master switch)
+#
+#    OpenVanilla.Prices.Enable
+#        LG price tooltips (JEF-216): answers `.wnl lg <itemId>` with
+#        `LG itemId,median,vendor,samples`, advertises Prices,LG caps.
+#        Vendor-only in S5 (median 0, samples 0); the 7-day median
+#        history is a named follow-up. Silent clients unaffected.
+#        Default: OpenVanilla.Enable (the master switch)
+#
+#    OpenVanilla.Plates.Enable
+#        VS nameplate debuff timers (JEF-217): pushes
+#        `VS unit;icon,remainMs` for the recipient's own live harmful
+#        auras on apply/refresh/dose plus a 5 s heartbeat, advertises
+#        Plates,VS caps. Pure push, no `.wnl` command. Silent clients
+#        unaffected.
+#        Default: OpenVanilla.Enable (the master switch)
+#
+#    OpenVanilla.Achievements.Enable
+#        AC achievements, points only (JEF-218): answers `.wnl ac list`
+#        with `L` (full earned set) + `R` (realm-first snapshot) and
+#        `.wnl ac inspect <Name>` with `I` (compare view), pushes `E`
+#        (newly earned) + `P`/`C` (progress, throttled 5 s) + `F`
+#        (realm-first claims) at earn moments, advertises
+#        Achievements,AC caps. Silent clients keep their catalogue
+#        plus cached earned set only. Points only, never power: no
+#        record grants items, spells, or stats.
+#        Default: OpenVanilla.Enable (the master switch)
+#
+#    OpenVanilla.Talents.Enable
+#        RS free resets + SP dual specs (JEF-219): answers `.wnl specs`
+#        with `SP` (two stored builds, active first), `.wnl respec`
+#        with `RS ok`/`RS err,<reason>` (free, active spec only), and
+#        `.wnl spec <n>` / `.wnl specname <n> <name>` with fresh `SP`,
+#        advertises Talents,RS,SP caps. Pushes `LL` (spells learned by
+#        the level-up path) at each ding. `PG` is waived: never sent.
+#        Silent clients keep the local planner plus trainer respec.
+#        Default: OpenVanilla.Enable (the master switch)
+#
+#    OpenVanilla.Loot.Enable
+#        AL merged area loot (JEF-220): a WNL-session corpse open
+#        merges loot from other lootable corpses within 10 yards into
+#        one window (Free-For-All / solo only; group loot, round-robin,
+#        and master loot fall back to single-corpse windows), then
+#        sends one `AL corpses,copper;slot,source;...` line. Take-All
+#        and per-slot takes resolve against the merged window and
+#        decrement the true source corpses; closing releases all
+#        sources. Turning this off is the kill-switch: single-corpse
+#        windows with no `AL` line, exactly as today.
+#        Default: OpenVanilla.Enable (the master switch)
+#
+#    OpenVanilla.Casting.Enable
+#        CL enemy cast data (JEF-222): pushes
+#        `CL target|plate,caster,spell,durMs,interruptible[,icon][,channel]`
+#        on cast start (full duration) and pushback (new remaining
+#        total), `CL stop,target|plate,caster,interrupted` on finish
+#        (`0`) and interrupt (`1`), per visible recipient with the
+#        role from their selection, advertises Casting,CL caps.
+#        Pure push, no `.wnl` command. Silent clients keep the
+#        swing timer only — no CL line ever reaches them.
+#        Default: OpenVanilla.Enable (the master switch)
+#
 ###################################################################################################################
 
 UseProcessors = 0
@@ -286,6 +377,11 @@ UpdateUptimeInterval = 10
 MaxCoreStuckTime = 0
 BanListReloadTimer = 120
 AddonChannel = 1
+OpenVanilla.Enable = 0
+OpenVanilla.Carrier = addon
+OpenVanilla.HiVersion = 1
+# Quest pins follow the master switch unless overridden here.
+#OpenVanilla.Quests.Enable = 0
 CleanCharacterDB = 1
 ReusableGuidPoolSize = 100000
 

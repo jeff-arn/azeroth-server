@@ -126,6 +126,14 @@ pub struct WorldStores {
     pub locks: mangos_world_data::locks::LockStore,
     /// `skill_fishing_base_level` rows (DB read-only, no save change).
     pub fishing_base_skills: mangos_world_data::fishing::FishingBaseSkills,
+    /// `WorldMapArea.dbc` extents (world → zone conversion for the
+    /// CP quest-pin family; empty when the DBC is absent, in which
+    /// case quest pins degrade to empty rather than guessing).
+    pub world_map_areas: mangos_world_data::world_map_area::WorldMapAreas,
+    /// `SpellIcon.dbc` texture paths (VS nameplate timers + CL cast
+    /// bars; empty when the DBC is absent, in which case icon-less
+    /// records are skipped rather than guessed).
+    pub spell_icons: mangos_world_data::spell_icons::SpellIcons,
 }
 
 impl WorldStores {
@@ -189,6 +197,8 @@ impl WorldStores {
             loot: mangos_world_data::loot::LootStores::default(),
             locks: mangos_world_data::locks::LockStore::default(),
             fishing_base_skills: mangos_world_data::fishing::FishingBaseSkills::default(),
+            world_map_areas: mangos_world_data::world_map_area::WorldMapAreas::default(),
+            spell_icons: mangos_world_data::spell_icons::SpellIcons::default(),
         }
     }
 

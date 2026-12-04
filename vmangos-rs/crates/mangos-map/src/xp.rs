@@ -890,7 +890,7 @@ impl Map {
     /// ( `Movement.RelocationVmapsCheckDelay` defaults
     /// to 0 = immediate). The taxi-flight and cinematic
     /// gates are unreachable (both unmodeled); the
-    /// outdoor-spell and tavern-exit arms of the 
+    /// outdoor-spell and tavern-exit arms of the
     /// function are not implemented here.
     pub(crate) fn check_area_explore(&mut self, player: ObjectGuid) {
         let Some((alive, position, level)) = self.players.get(&player).map(|entry| {

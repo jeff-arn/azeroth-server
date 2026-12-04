@@ -913,6 +913,38 @@ impl ThreatHost for MapThreatHost<'_> {
     }
 }
 
+/// One live threat-table row for the WNL VG feed (design §7.2):
+/// plain data drawn from the real `mangos-threat` manager, no
+/// threat-crate types cross the crate boundary.
+#[derive(Clone, Debug)]
+pub struct VgThreatRow {
+    /// Threatened unit.
+    pub target: ObjectGuid,
+    /// Display name (player, pet, or NPC name as the map knows it).
+    pub name: String,
+    /// Live server-side threat value.
+    pub threat: f32,
+    /// The creature reaches this row's unit with a melee swing
+    /// (the 110% arm of the manager's switch rule).
+    pub in_melee: bool,
+}
+
+/// Live VG snapshot for one creature (design §7.2). Read-only: the
+/// service never sorts or dirties the manager through it.
+#[derive(Clone, Debug)]
+pub struct VgThreatSnapshot {
+    /// The threatened creature.
+    pub creature: ObjectGuid,
+    /// Creature display name (template name).
+    pub creature_name: String,
+    /// The creature's current victim, if any.
+    pub victim: Option<ObjectGuid>,
+    /// Creature AI in-combat flag.
+    pub in_combat: bool,
+    /// Online threat list in current order.
+    pub entries: Vec<VgThreatRow>,
+}
+
 impl Map {
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn unit_is_alive(&self, guid: ObjectGuid) -> bool {
@@ -1558,6 +1590,79 @@ impl Map {
         self.ai
             .get(&creature)
             .map_or(0.0, |ai| ai.threat.get_threat(victim, true))
+    }
+
+    /// Live VG snapshot for one creature (design §7.2): the online
+    /// threat list in current order with display names, the current
+    /// victim, and the in-combat flag. `None` when the creature or
+    /// its AI is gone. Read-only: never touches sort/dirty state.
+    #[must_use]
+    pub fn vg_threat_snapshot(&self, creature: ObjectGuid) -> Option<VgThreatSnapshot> {
+        let ai = self.ai.get(&creature)?;
+        let victim = ai.threat.current_victim();
+        let entries = ai
+            .threat
+            .threat_list()
+            .iter()
+            .map(|entry| {
+                let target = entry.target();
+                VgThreatRow {
+                    target,
+                    name: self.vg_unit_name(target),
+                    threat: entry.threat(),
+                    in_melee: self.can_reach_melee(creature, target),
+                }
+            })
+            .collect();
+        Some(VgThreatSnapshot {
+            creature,
+            creature_name: self
+                .creatures
+                .get(&creature)
+                .map_or_else(String::new, |c| c.info.name.clone()),
+            victim,
+            in_combat: ai.in_combat,
+            entries,
+        })
+    }
+
+    /// Creatures currently in combat with a non-empty online threat
+    /// list: `(creature, current victim)`. The VG service scans this
+    /// every world tick for victim changes (design §7.2 cadence).
+    #[must_use]
+    pub fn vg_combat_overview(&self) -> Vec<(ObjectGuid, Option<ObjectGuid>)> {
+        self.ai
+            .iter()
+            .filter(|(guid, ai)| {
+                ai.in_combat
+                    && !ai.threat.is_threat_list_empty()
+                    && self.creatures.get(*guid).is_some_and(|c| c.unit.is_alive())
+            })
+            .map(|(guid, ai)| (*guid, ai.threat.current_victim()))
+            .collect()
+    }
+
+    /// Whether `creature` reaches `target` with a melee swing (the
+    /// 110% arm of the manager's switch rule; design §7.2 `pullAt`).
+    /// False when either unit has no position.
+    #[must_use]
+    pub fn vg_in_melee(&self, creature: ObjectGuid, target: ObjectGuid) -> bool {
+        self.can_reach_melee(creature, target)
+    }
+
+    /// Display name for a threat row: players and creatures by unit
+    /// name, anything else by guid (never empty, never a separator).
+    fn vg_unit_name(&self, target: ObjectGuid) -> String {
+        if let Some(entry) = self.players.get(&target) {
+            return entry.player.unit.world.name.clone();
+        }
+        if let Some(creature) = self.creatures.get(&target) {
+            if !creature.unit.world.name.is_empty() {
+                return creature.unit.world.name.clone();
+            }
+            return creature.info.name.clone();
+        }
+        format!("unit {}", target.counter())
     }
 
     /// Bot query: units melee-attacking `victim`

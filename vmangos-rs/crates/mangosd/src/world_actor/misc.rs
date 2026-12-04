@@ -268,6 +268,9 @@ impl World {
                 let mut reply = WorldPacket::new(opcode_id::SMSG_QUESTUPDATE_COMPLETE);
                 reply.take_writer(writer);
                 self.reply_packet(id, reply);
+                // S3 (JEF-214): explore completed the quest; the
+                // player borrow above has ended, so the CP push runs.
+                self.wnl_push_quest_pins(guid_low);
             }
         }
         // Tavern triggers (`areatrigger_tavern`): put the player into

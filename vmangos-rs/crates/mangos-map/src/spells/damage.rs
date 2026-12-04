@@ -1270,6 +1270,10 @@ impl Map {
         if let Some(cast) = self.casts.remove(&victim)
             && cast.channeling
         {
+            // CL quiet close on death (S11/JEF-222): the bar
+            // ends without finishing and without an interrupt —
+            // no red flash for a dead caster.
+            self.push_cl_event(victim, cl::ClEventKind::Stop { interrupted: false });
             if let CastTarget::Unit(target) = cast.target
                 && target != victim
             {

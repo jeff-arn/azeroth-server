@@ -1,0 +1,764 @@
+//! S11 (JEF-222): CL enemy cast data over the real cast lifecycle.
+//!
+//! A scripted combat session: the player casts timed, channeled,
+//! instant, and triggered spells through `cast_spell` (the real
+//! prepare path: power/GCD/target gates, `SMSG_SPELL_START`),
+//! takes damage mid-cast (the real pushback path), and is
+//! interrupted, cancelled, and killed mid-cast — and the CL event
+//! queue plus snapshots mirror exactly the bars the service would
+//! push. Bodies are asserted through the `Casting.lua`
+//! `HandlePacket` oracle: start/update/stop shapes, role-agnostic
+//! fields, duration changes, and the silent cases (instant,
+//! triggered, unknown spell/caster).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use mangos_db::character_load::{CharacterLoad, CharacterRow};
+use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+use mangos_guid::ObjectGuid;
+use mangos_protocol::wnl as codec;
+use mangos_spells::defines::{effect, spell_interrupt_flag, target};
+use mangos_spells::entry::{CastTimeEntry, DurationEntry, RangeEntry, SpellEffectData, SpellEntry};
+use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons, RespawnTimes};
+use mangos_world_data::spell_icons::SpellIcons;
+
+use crate::WorldRng;
+use crate::map::{Map, MapConfig};
+use crate::spells::{CastOptions, CastOutcome, CastTarget};
+use crate::stores::WorldStores;
+
+/// Creature under test.
+const HOGGER_ENTRY: u32 = 9401;
+/// Timed nuke (3 s prepare, pushback on damage).
+const FIREBALL_SPELL: u32 = 9301;
+/// Instant nuke (never shows a bar).
+const INSTANT_SPELL: u32 = 9302;
+/// Channeled drain (8 s channel, shortens on damage).
+const DRAIN_SPELL: u32 = 9303;
+
+const FIREBALL_ICON: u32 = 120;
+const DRAIN_ICON: u32 = 172;
+
+fn test_infos() -> mangos_world_data::player_info::PlayerInfos {
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+    PlayerInfos::from_maps_for_tests(
+        60,
+        HashMap::from([(
+            (1, 1),
+            PlayerCreateInfo {
+                map_id: 0,
+                area_id: 14,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                orientation: 0.0,
+                display_id_m: 51,
+                display_id_f: 52,
+            },
+        )]),
+        HashMap::from([(
+            1,
+            vec![
+                PlayerClassLevelInfo {
+                    basehealth: 100,
+                    basemana: 100
+                };
+                60
+            ],
+        )]),
+        HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+        vec![400; 61],
+    )
+}
+
+fn test_load(guid: u32) -> CharacterLoad {
+    CharacterLoad {
+        row: CharacterRow {
+            guid,
+            account: 42,
+            name: format!("Cl{guid}"),
+            race: 1,
+            class: 1,
+            gender: 0,
+            level: 60,
+            xp: 0,
+            money: 0,
+            skin: 1,
+            face: 2,
+            hair_style: 3,
+            hair_color: 4,
+            facial_hair: 5,
+            bank_bag_slots: 0,
+            character_flags: 0,
+            position_x: -8948.0,
+            position_y: -130.0,
+            position_z: 83.5,
+            map: 0,
+            orientation: 0.0,
+            known_taxi_mask: String::new(),
+            played_time_total: 60,
+            played_time_level: 60,
+            rest_bonus: 0.0,
+            logout_time: 0,
+            reset_talents_multiplier: 0,
+            reset_talents_time: 0,
+            transport_guid: 0,
+            transport_x: 0.0,
+            transport_y: 0.0,
+            transport_z: 0.0,
+            transport_o: 0.0,
+            extra_flags: 0,
+            stable_slots: 0,
+            death_expire_time: 0,
+            current_taxi_path: String::new(),
+            instance: 0,
+            zone: 0,
+            honor_rank_points: 0.0,
+            honor_highest_rank: 0,
+            honor_standing: 0,
+            honor_last_week_hk: 0,
+            honor_last_week_cp: 0.0,
+            honor_stored_hk: 0,
+            honor_stored_dk: 0,
+            watched_faction: -1,
+            drunk: 0,
+            health: 100,
+            power1: 100,
+            power2: 0,
+            power3: 0,
+            power4: 0,
+            power5: 0,
+            explored_zones: String::new(),
+            ammo_id: 0,
+            action_bars: 0,
+            world_phase_mask: 0xFFFF_FFFF,
+            create_time: 0,
+        },
+        group_id: None,
+        bound_instances: vec![],
+        auras: vec![],
+        spells: vec![],
+        quest_status: vec![],
+        honor_cp: vec![],
+        reputation: vec![],
+        inventory: vec![],
+        item_loot: vec![],
+        actions: vec![],
+        social: vec![],
+        homebind: None,
+        spell_cooldowns: vec![],
+        guild: None,
+        bg_data: None,
+        account_data: vec![],
+        skills: vec![],
+        mails: vec![],
+        mailed_items: vec![],
+        forgotten_skills: vec![],
+        pets: Vec::new(),
+    }
+}
+
+fn materialize(guid: u32, infos: &mangos_world_data::player_info::PlayerInfos) -> Player {
+    let inputs = MaterializeInputs {
+        infos,
+        race: None,
+        power_type: 1,
+        display_scale: 1.0,
+        model: None,
+        saved_map_known: true,
+        saved_map_is_instance: false,
+        max_money: MAX_MONEY_AMOUNT,
+        now_unix: 1_800_000_000,
+        rest_rates: RestRates::default(),
+        skills: None,
+        item_prototypes: None,
+        quest_templates: None,
+        taxi: None,
+    };
+    Player::materialize(test_load(guid), &inputs).expect("materialize")
+}
+
+fn damage_effect() -> SpellEffectData {
+    SpellEffectData {
+        effect: effect::SCHOOL_DAMAGE,
+        base_points: 1,
+        die_sides: 1,
+        base_dice: 1,
+        implicit_target_a: target::UNIT_ENEMY,
+        ..Default::default()
+    }
+}
+
+#[allow(clippy::too_many_lines)] // one fixture assembly, one block per store
+fn cl_stores() -> WorldStores {
+    use mangos_spells::defines::aura_interrupt_flag;
+    let mut stores = WorldStores::empty();
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: HOGGER_ENTRY,
+        name: "Hogger".to_string(),
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
+    // 3 s timed nuke, pushback on damage (Fireball shape).
+    stores.spells.spells.insert(
+        FIREBALL_SPELL,
+        SpellEntry {
+            id: FIREBALL_SPELL,
+            name: "Fireball".to_string(),
+            casting_time_index: 1,
+            spell_icon_id: FIREBALL_ICON,
+            interrupt_flags: spell_interrupt_flag::DAMAGE_PUSHBACK,
+            effects: [
+                damage_effect(),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Instant nuke: executes inline, never shows a bar.
+    stores.spells.spells.insert(
+        INSTANT_SPELL,
+        SpellEntry {
+            id: INSTANT_SPELL,
+            name: "Fire Blast".to_string(),
+            spell_icon_id: FIREBALL_ICON,
+            effects: [
+                damage_effect(),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Channeled drain: instant prepare, 8 s channel that
+    // shortens on damage (Drain Life shape).
+    stores.spells.spells.insert(
+        DRAIN_SPELL,
+        SpellEntry {
+            id: DRAIN_SPELL,
+            name: "Drain Life".to_string(),
+            duration_index: 4,
+            spell_icon_id: DRAIN_ICON,
+            attributes_ex: 0x0000_0004,
+            channel_interrupt_flags: aura_interrupt_flag::DAMAGE_CHANNEL_DURATION,
+            effects: [
+                SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: 23,
+                    implicit_target_a: target::UNIT_ENEMY,
+                    amplitude: 60_000,
+                    base_points: 1,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    stores.spells.tables.cast_times.insert(
+        1,
+        CastTimeEntry {
+            cast_time: 3_000,
+            cast_time_per_level: 0,
+            min_cast_time: 3_000,
+        },
+    );
+    stores.spells.tables.durations.insert(
+        4,
+        DurationEntry {
+            duration: 8_000,
+            duration_per_level: 0,
+            max_duration: 8_000,
+        },
+    );
+    stores.spells.tables.ranges.insert(
+        9001,
+        RangeEntry {
+            min: 0.0,
+            max: 100.0,
+        },
+    );
+    stores.spell_icons = SpellIcons::from_entries_for_tests([
+        (
+            FIREBALL_ICON,
+            "Interface\\Icons\\Spell_Fire_Fireball02".to_string(),
+        ),
+        (
+            DRAIN_ICON,
+            "Interface\\Icons\\Spell_Shadow_LifeDrain02".to_string(),
+        ),
+    ]);
+    stores
+}
+
+struct Fight {
+    map: Map,
+    caster: ObjectGuid,
+    other: ObjectGuid,
+    hogger: ObjectGuid,
+}
+
+/// Caster + bystander around one creature, HP buffed so the
+/// scripted hits never kill it.
+fn setup() -> Fight {
+    let infos = test_infos();
+    let stores = Arc::new(cl_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(7),
+    );
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    map.add_player(materialize(8, &infos), &respawns, 1_800_000_000, 0);
+    let caster = materialize(7, &infos).unit.guid();
+    let other = materialize(8, &infos).unit.guid();
+    let pos = map.unit_position(caster).expect("caster positioned");
+    let hogger = map
+        .summon_creature(HOGGER_ENTRY, pos, caster, 0, 0)
+        .expect("summon hogger");
+    if let Some(unit) = map.unit_base_mut(hogger) {
+        unit.set_max_health(100_000);
+        unit.set_health(100_000);
+    }
+    if let Some(unit) = map.unit_base_mut(caster) {
+        unit.set_max_health(100_000);
+        unit.set_health(100_000);
+    }
+    let _ = map.drain_events();
+    let _ = map.take_cl_events();
+    Fight {
+        map,
+        caster,
+        other,
+        hogger,
+    }
+}
+
+/// Advance the map clock `count` 50 ms ticks (the real cast
+/// countdown and channel ticks run here).
+fn tick(map: &mut Map, count: u32) {
+    let mut now_ms = map.now_ms;
+    for _ in 0..count {
+        now_ms += 50;
+        map.tick(50, now_ms, 1_800_000_000);
+        let _ = map.drain_events();
+    }
+}
+
+fn cast_options() -> CastOptions {
+    CastOptions {
+        skip_known: true,
+        ..Default::default()
+    }
+}
+
+fn start_fireball(map: &mut Map, caster: ObjectGuid, hogger: ObjectGuid) {
+    let outcome = map.cast_spell(
+        caster,
+        FIREBALL_SPELL,
+        CastTarget::Unit(hogger),
+        cast_options(),
+    );
+    assert_eq!(outcome, CastOutcome::Started, "fireball must start");
+}
+
+/// `Casting.lua` `HandlePacket` oracle: the start fields the
+/// client clocks, plus the stop close.
+fn client_start(body: &str) -> (String, String, String, u32, bool, Option<String>, bool) {
+    let parsed = codec::parse_cl(body).expect("CL body parses");
+    match parsed {
+        codec::ClBody::Start {
+            role,
+            caster,
+            spell,
+            dur_ms,
+            interruptible,
+            icon,
+            channel,
+        } => (
+            role.as_str().to_string(),
+            caster,
+            spell,
+            dur_ms,
+            interruptible,
+            icon,
+            channel,
+        ),
+        codec::ClBody::Stop { .. } => panic!("expected a start: {body}"),
+    }
+}
+
+fn client_stop(body: &str) -> (String, String, bool) {
+    let parsed = codec::parse_cl(body).expect("CL body parses");
+    match parsed {
+        codec::ClBody::Stop {
+            role,
+            caster,
+            interrupted,
+        } => (role.as_str().to_string(), caster, interrupted),
+        codec::ClBody::Start { .. } => panic!("expected a stop: {body}"),
+    }
+}
+
+/// Scripted session (S11/JEF-222 acceptance core): a timed cast
+/// opens a bar from real cast state and closes it on finish.
+#[test]
+fn cl_start_finish_round_trip() {
+    let Fight {
+        mut map,
+        caster,
+        hogger,
+        ..
+    } = setup();
+
+    start_fireball(&mut map, caster, hogger);
+    let events = map.take_cl_events();
+    assert_eq!(events.len(), 1, "one start beside SPELL_START");
+    assert!(matches!(
+        events[0].kind,
+        crate::spells::cl::ClEventKind::Start
+    ));
+    let snapshot = map.cl_snapshot_for(caster).expect("live slot cast");
+    assert_eq!(snapshot.caster_name, "Cl7");
+    assert_eq!(snapshot.spell_name, "Fireball");
+    assert_eq!(snapshot.total_ms, 3_000);
+    assert_eq!(snapshot.remaining_ms, 3_000);
+    assert_eq!(snapshot.icon.as_deref(), Some("Spell_Fire_Fireball02"));
+    assert!(!snapshot.channel);
+
+    // The wire body the service would push clocks the full
+    // duration and parses like the client reads it.
+    let body = codec::format_cl_start(&codec::ClStart {
+        role: codec::ClRole::Target,
+        caster: snapshot.caster_name.clone(),
+        spell: snapshot.spell_name.clone(),
+        dur_ms: snapshot.total_ms,
+        interruptible: true,
+        icon: snapshot.icon.clone(),
+        channel: snapshot.channel,
+    });
+    assert_eq!(body, "target,Cl7,Fireball,3000,1,Spell_Fire_Fireball02");
+    let (role, caster_name, spell, dur_ms, interruptible, icon, channel) = client_start(&body);
+    assert_eq!(
+        (role.as_str(), caster_name.as_str(), spell.as_str(), dur_ms),
+        ("target", "Cl7", "Fireball", 3_000)
+    );
+    assert!(interruptible && !channel);
+    assert_eq!(icon.as_deref(), Some("Spell_Fire_Fireball02"));
+
+    // 3 s pass on the map clock: the cast finishes with a quiet
+    // close, and the slot is gone.
+    tick(&mut map, 60);
+    let events = map.take_cl_events();
+    assert_eq!(events.len(), 1, "one stop on finish");
+    assert_eq!(
+        events[0].kind,
+        crate::spells::cl::ClEventKind::Stop { interrupted: false }
+    );
+    assert!(map.cl_snapshot_for(caster).is_none());
+    let stop = codec::format_cl_stop(codec::ClRole::Target, "Cl7", false);
+    assert_eq!(
+        client_stop(&stop),
+        ("target".to_string(), "Cl7".to_string(), false)
+    );
+}
+
+/// Interrupts flash the bar red; silent cancels (evade, loot
+/// release, dismiss) close it quietly.
+#[test]
+fn cl_interrupt_flashes_red_and_silent_cancel_closes_quietly() {
+    let Fight {
+        mut map,
+        caster,
+        hogger,
+        ..
+    } = setup();
+
+    start_fireball(&mut map, caster, hogger);
+    let _ = map.take_cl_events();
+    map.cancel_cast(caster, true);
+    let events = map.take_cl_events();
+    assert_eq!(
+        events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        vec![crate::spells::cl::ClEventKind::Stop { interrupted: true }]
+    );
+    let stop = codec::format_cl_stop(codec::ClRole::Plate, "Cl7", true);
+    assert_eq!(
+        client_stop(&stop),
+        ("plate".to_string(), "Cl7".to_string(), true)
+    );
+
+    // A fresh cast cancelled silently (evade path) closes
+    // without the red flash.
+    tick(&mut map, 32);
+    start_fireball(&mut map, caster, hogger);
+    let _ = map.take_cl_events();
+    map.cancel_cast(caster, false);
+    let events = map.take_cl_events();
+    assert_eq!(
+        events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        vec![crate::spells::cl::ClEventKind::Stop { interrupted: false }]
+    );
+}
+
+/// Pushback re-sends the bar with the new remaining total, so
+/// duration changes track the real cast (design §7.9).
+#[test]
+fn cl_pushback_resends_remaining_duration() {
+    let Fight {
+        mut map,
+        caster,
+        hogger,
+        ..
+    } = setup();
+
+    start_fireball(&mut map, caster, hogger);
+    let _ = map.take_cl_events();
+    // A hit at full remaining clamps to zero delay (stock MaNGOS
+    // behavior): the bar did not move, so nothing re-sends.
+    map.deal_damage(hogger, caster, 5, false);
+    assert!(
+        map.take_cl_events().is_empty(),
+        "zero-delay pushback stays silent"
+    );
+
+    // 1 s passes (remaining 2000): a real landed hit pushes 800
+    // ms (second on the 1000/800 schedule — the zero-delay hit
+    // already consumed the first step) to 2800 — the duration
+    // change the service re-sends.
+    tick(&mut map, 20);
+    let before = map
+        .cl_snapshot_for(caster)
+        .expect("cast ticking")
+        .remaining_ms;
+    assert_eq!(before, 2_000);
+    let mut pushbacks = 0;
+    for _ in 0..10 {
+        map.deal_damage(hogger, caster, 5, false);
+        pushbacks += map
+            .take_cl_events()
+            .iter()
+            .filter(|event| matches!(event.kind, crate::spells::cl::ClEventKind::Pushback))
+            .count();
+        if pushbacks >= 1 {
+            break;
+        }
+    }
+    assert_eq!(pushbacks, 1, "one landed hit pushes once");
+    let snapshot = map.cl_snapshot_for(caster).expect("cast survives pushback");
+    assert_eq!(snapshot.remaining_ms, 2_800);
+
+    let ticking = codec::format_cl_start(&codec::ClStart {
+        role: codec::ClRole::Plate,
+        caster: "Cl7".to_string(),
+        spell: "Fireball".to_string(),
+        dur_ms: before,
+        interruptible: true,
+        icon: snapshot.icon.clone(),
+        channel: false,
+    });
+    let pushed = codec::format_cl_start(&codec::ClStart {
+        role: codec::ClRole::Plate,
+        caster: "Cl7".to_string(),
+        spell: "Fireball".to_string(),
+        dur_ms: snapshot.remaining_ms,
+        interruptible: true,
+        icon: snapshot.icon.clone(),
+        channel: false,
+    });
+    assert_ne!(ticking, pushed);
+    let (_, _, _, dur_ms, _, _, _) = client_start(&pushed);
+    assert_eq!(dur_ms, 2_800);
+}
+
+/// Channels render countdown-style and shorten on damage; death
+/// closes the bar quietly, never with the red flash.
+#[test]
+fn cl_channel_counts_down_and_dies_quietly() {
+    let Fight {
+        mut map,
+        caster,
+        hogger,
+        ..
+    } = setup();
+
+    // Instant prepare (cast time 0): no prepare start, one
+    // channel start with the 8 s duration.
+    let outcome = map.cast_spell(
+        caster,
+        DRAIN_SPELL,
+        CastTarget::Unit(hogger),
+        cast_options(),
+    );
+    assert_eq!(outcome, CastOutcome::Started, "drain must start");
+    let events = map.take_cl_events();
+    assert_eq!(
+        events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        vec![crate::spells::cl::ClEventKind::Start]
+    );
+    let snapshot = map.cl_snapshot_for(caster).expect("channel live");
+    assert!(snapshot.channel);
+    assert_eq!(snapshot.total_ms, 8_000);
+    let body = codec::format_cl_start(&codec::ClStart {
+        role: codec::ClRole::Plate,
+        caster: snapshot.caster_name.clone(),
+        spell: snapshot.spell_name.clone(),
+        dur_ms: snapshot.total_ms,
+        interruptible: true,
+        icon: snapshot.icon.clone(),
+        channel: snapshot.channel,
+    });
+    assert_eq!(
+        body,
+        "plate,Cl7,Drain Life,8000,1,Spell_Shadow_LifeDrain02,1"
+    );
+    let (_, _, _, dur_ms, _, icon, channel) = client_start(&body);
+    assert_eq!(dur_ms, 8_000);
+    assert!(channel);
+    assert_eq!(icon.as_deref(), Some("Spell_Shadow_LifeDrain02"));
+
+    // Real damage shortens the channel: a pushback re-send
+    // with less remaining.
+    let mut pushbacks = 0;
+    for _ in 0..10 {
+        map.deal_damage(hogger, caster, 5, false);
+        pushbacks += map
+            .take_cl_events()
+            .iter()
+            .filter(|event| matches!(event.kind, crate::spells::cl::ClEventKind::Pushback))
+            .count();
+        if pushbacks >= 1 {
+            break;
+        }
+    }
+    assert_eq!(pushbacks, 1, "one landed hit shortens once");
+    let shortened = map
+        .cl_snapshot_for(caster)
+        .expect("channel survives")
+        .remaining_ms;
+    assert!(shortened < 8_000, "channel shortened: {shortened}");
+
+    // Death ends the channel with a quiet close.
+    map.kill_unit(caster, Some(hogger));
+    let events = map.take_cl_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event.kind,
+            crate::spells::cl::ClEventKind::Stop { interrupted: false }
+        )),
+        "death closes quietly: {events:?}"
+    );
+}
+
+/// Instant casts, triggered casts, and unknown spells record
+/// nothing; unknown casters resolve to the `unit <low>` fallback
+/// instead of an empty key.
+#[test]
+fn cl_instant_triggered_and_unknown_casts_stay_silent() {
+    let Fight {
+        mut map,
+        caster,
+        hogger,
+        ..
+    } = setup();
+
+    // Instant nuke executes inline: no bar, no events.
+    let outcome = map.cast_spell(
+        caster,
+        INSTANT_SPELL,
+        CastTarget::Unit(hogger),
+        cast_options(),
+    );
+    assert_eq!(outcome, CastOutcome::Started, "instant executes");
+    assert!(map.take_cl_events().is_empty(), "instant casts stay silent");
+
+    // GCD before the next cast.
+    tick(&mut map, 32);
+    // Triggered timed cast ticks on the pending list with no
+    // `SMSG_SPELL_START`: no bar, and none when it executes.
+    let outcome = map.cast_spell(
+        caster,
+        FIREBALL_SPELL,
+        CastTarget::Unit(hogger),
+        CastOptions {
+            triggered: true,
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "triggered starts");
+    assert!(
+        map.take_cl_events().is_empty(),
+        "triggered casts stay silent"
+    );
+    tick(&mut map, 70);
+    assert!(
+        map.take_cl_events().is_empty(),
+        "triggered finish stays silent"
+    );
+
+    // Unknown spell: rejected, silent.
+    tick(&mut map, 32);
+    assert_eq!(
+        map.cast_spell(caster, 999_999, CastTarget::Unit(hogger), cast_options()),
+        CastOutcome::UnknownSpell
+    );
+    assert!(map.take_cl_events().is_empty());
+
+    // Unknown caster: no snapshot, fallback name never empty.
+    let unknown = ObjectGuid::new(mangos_guid::HighGuid::UNIT, 4242);
+    assert!(map.cl_snapshot_for(unknown).is_none());
+    assert_eq!(map.cl_caster_name(unknown), "unit 4242");
+    assert_eq!(map.cl_caster_name(hogger), "Hogger");
+    assert_eq!(map.cl_caster_name(caster), "Cl7");
+}
+
+/// Recipients and roles: in-range players see the caster, and the
+/// role follows their live selection.
+#[test]
+fn cl_recipients_come_from_visibility_and_role_from_selection() {
+    let Fight {
+        mut map,
+        caster,
+        other,
+        hogger,
+        ..
+    } = setup();
+
+    tick(&mut map, 2);
+    let mut viewers = map.cl_visible_players(hogger);
+    viewers.sort_by_key(|guid| guid.raw());
+    let mut expected = vec![caster, other];
+    expected.sort_by_key(|guid| guid.raw());
+    assert_eq!(viewers, expected, "both players see hogger");
+
+    // Nobody selected hogger: no target.
+    assert!(map.cl_player_target(caster).is_empty());
+    // Select it (the `CMSG_SET_SELECTION` write): the role flips.
+    map.player_mut(caster)
+        .expect("caster")
+        .unit
+        .values()
+        .set_guid(
+            mangos_protocol::update_field_table::offsets::UNIT_FIELD_TARGET,
+            hogger,
+        );
+    assert_eq!(map.cl_player_target(caster), hogger);
+    assert!(map.cl_player_target(other).is_empty());
+}

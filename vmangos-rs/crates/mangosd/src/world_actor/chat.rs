@@ -40,6 +40,16 @@ impl World {
         {
             return;
         }
+        // WNL transport interception (design §3.4): a `.wnl` SAY line is
+        // protocol, never speech. Always consumed here — before dot
+        // commands and before any broadcast — even from ungreeted
+        // sessions and while the hook is disabled.
+        if request.msg_type == chat_msg::SAY
+            && mangos_protocol::wnl::parse_command(&request.text).is_some()
+        {
+            self.on_wnl_command(id, &request.text);
+            return;
+        }
         let Some((map_key, guid)) = self.player_map_guid(id) else {
             return;
         };

@@ -1501,7 +1501,7 @@ impl Map {
             if !self.creatures.contains_key(&add) {
                 continue;
             }
-            // `disappear_and_die` + conditional `Respawn`: 
+            // `disappear_and_die` + conditional `Respawn`:
             // vanish without loot/XP, then immediate respawn when asked.
             self.disappear_and_die(add);
             if respawn {

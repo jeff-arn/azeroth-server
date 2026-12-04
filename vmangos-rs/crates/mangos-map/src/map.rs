@@ -242,7 +242,7 @@ pub struct MapConfig {
     pub xp_rates: XpRates,
     /// `Rate.Reputation.*` kill-gain rates (1.0).
     pub reputation_rates: ReputationRates,
-    /// `Spell.ProcDelay` batching window (ms; 
+    /// `Spell.ProcDelay` batching window (ms;
     /// code default 400).
     pub proc_delay_ms: u32,
     /// `IsPvPRealm()` for the `UpdateZone` rest branch.
@@ -275,7 +275,7 @@ pub struct MapConfig {
     ///.
     pub respec: RespecConfig,
     /// `WowPatch` content patch (0=1.2 .. 10=1.12);
-    /// honor timeline/reward gates read it 
+    /// honor timeline/reward gates read it
     /// ).
     pub wow_patch: u32,
     /// `PvP.AccurateTimeline` (default true).
@@ -587,7 +587,7 @@ pub enum MapEvent {
     },
     /// `AI()->JustReachedHome()` (Home generator arrival).
     JustReachedHome { guid: ObjectGuid },
-    /// Chase `_reachTarget`: in melee reach — the 
+    /// Chase `_reachTarget`: in melee reach — the
     /// `Attack(target, true)` hook (melee is the current scope/6).
     ChaseReached {
         guid: ObjectGuid,
@@ -712,6 +712,13 @@ pub struct Map {
     /// Open loot window per player (
     /// `player_loot_guid`).
     pub(crate) player_loot_guid: HashMap<ObjectGuid, ObjectGuid>,
+    /// One-shot area-loot merge arming per player (S9): set by
+    /// `arm_area_loot` for WNL sessions, consumed by the next
+    /// window open of any kind.
+    pub(crate) area_loot_armed: HashSet<ObjectGuid>,
+    /// Open merged area-loot windows per player (S9): the slot →
+    /// true-source mapping for the window at `player_loot_guid`.
+    pub(crate) area_loot_merges: HashMap<ObjectGuid, crate::area_loot::AreaLootMerge>,
     /// Skinning head-start deadlines by creature guid
     /// ( `skinning_for_others deadline`, set to
     /// 5000 ms at `AllLootRemovedFromCorpse`, ticked in
@@ -749,6 +756,17 @@ pub struct Map {
     pub(crate) resurrect_requests: HashMap<ObjectGuid, crate::death::ResurrectRequest>,
     /// Dynobj affected-pass throttle accumulator.
     pub(crate) dynobj_tick_ms: u32,
+    /// Aura-changed victims with unconsumed VS updates (design §7.4):
+    /// marked on aura apply/refresh/stack-change/removal, drained by
+    /// the world actor's VS service each tick. Holds victim guids only;
+    /// per-caster filtering happens at snapshot time.
+    pub(crate) vs_dirty: HashSet<ObjectGuid>,
+    /// Cast-state transitions with unconsumed CL updates (design
+    /// §7.9): recorded beside the real lifecycle change (start,
+    /// pushback, stop), drained by the world actor's CL service
+    /// each tick. Stops carry their interrupt flag; starts and
+    /// pushbacks re-resolve the live slot at drain time.
+    pub(crate) cl_events: Vec<crate::spells::cl::ClEvent>,
     /// Runtime cell index for units/GOs (guid sets per
     /// cell id) — visibility queries walk these.
     pub(crate) cells: HashMap<u32, CellObjects>,
@@ -932,6 +950,8 @@ impl Map {
             item_loots: HashMap::new(),
             loot_taps: HashMap::new(),
             player_loot_guid: HashMap::new(),
+            area_loot_armed: HashSet::new(),
+            area_loot_merges: HashMap::new(),
             skinning_for_others: HashMap::new(),
             pickpocketed: HashSet::new(),
             go_low_counter: 0x00F0_0000,
@@ -941,6 +961,8 @@ impl Map {
             corpse_counter: 0,
             resurrect_requests: HashMap::new(),
             dynobj_tick_ms: 0,
+            vs_dirty: HashSet::new(),
+            cl_events: Vec::new(),
             cells: HashMap::new(),
             spawn_cells_loaded: HashSet::new(),
             events: Vec::new(),
@@ -1194,6 +1216,10 @@ impl Map {
             c.players.remove(&guid);
         }
         let mut player = entry.player;
+        // S9: a leaver holds no window; drop merge bookkeeping with
+        // the session (sources keep their own loot state).
+        self.area_loot_armed.remove(&guid);
+        self.area_loot_merges.remove(&guid);
         player.unit.world.object.remove_from_world();
         // Viewers lose the player; the leaver's own visible
         // set dies with the session.
@@ -2636,7 +2662,7 @@ impl Map {
 
     /// `SendObjectUpdates`: values blocks for updated
     /// objects to every viewer that sees them; masks clear
-    /// afterwards (`clear_update_mask(false)`). The 
+    /// afterwards (`clear_update_mask(false)`). The
     /// queues objects through `MarkForClientUpdate`'s
     /// delayed mark; here writers mostly write the raw
     /// `Values` store, so a non-empty match diff also

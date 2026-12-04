@@ -713,7 +713,7 @@ impl Map {
         if nodes.is_empty() {
             return;
         }
-        // The old map's finalize unmounted; the 
+        // The old map's finalize unmounted; the
         // generator (and its mount) survives the
         // worldport, so re-apply the mount display.
         let source = self

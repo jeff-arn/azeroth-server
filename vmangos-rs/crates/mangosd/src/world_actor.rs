@@ -58,6 +58,16 @@ mod spell;
 mod tick;
 mod ticket;
 mod trade;
+mod wnl;
+mod wnl_achievements;
+mod wnl_casts;
+mod wnl_loot;
+mod wnl_npcs;
+mod wnl_plates;
+mod wnl_prices;
+mod wnl_quests;
+mod wnl_talents;
+mod wnl_threat;
 
 use helpers::{
     CHAR_NAME_SUCCESS, MailReceiver, OutgoingMail, QUEST_STATUS_COMPLETE, QUEST_STATUS_INCOMPLETE,
@@ -1309,6 +1319,8 @@ struct SessionEntry {
     mail_tracker: crate::mail::MailTracker,
     /// Open gossip menu: NPC guid + per-item select payload.
     gossip_menu: Option<(ObjectGuid, Vec<StoredGossipItem>)>,
+    /// HI/WNL transport state: greeting, handshake, flood bucket.
+    wnl: crate::wnl::WnlState,
 }
 
 /// Packet-send queue-full policy: `false` means close the session.
@@ -1349,6 +1361,43 @@ struct World {
     game_events_initialized: bool,
     game_events_shutdown: HashSet<u16>,
     game_events_next_check: Option<Instant>,
+    /// S3 quest-pin spawn index (lazy, never invalidated).
+    wnl_spawn_index: Option<wnl_quests::WnlSpawnIndex>,
+    wnl_np_cache: HashMap<(u32, u32), String>,
+    /// S4 VG last bodies: recipient guid low -> (creature raw, body),
+    /// for the one `VG -` on transition out.
+    wnl_vg_last: HashMap<u32, (u64, String)>,
+    /// S4 VG victim memory: creature raw -> victim raw (0 = none),
+    /// for immediate pushes on victim change.
+    wnl_vg_victims: HashMap<u64, u64>,
+    /// S4 VG tick counter (500 ms = every 10th 50 ms world tick).
+    wnl_vg_ticks: u64,
+    /// S5 LG distinct-id windows: session -> asked ids in the current
+    /// 60 s window (id-scan blunt, design §7.3). `SessionId` is
+    /// monotonic, so entries never collide; they are dropped with the
+    /// session in `remove`.
+    wnl_lg_windows: HashMap<SessionId, wnl_prices::LgWindow>,
+    /// S6 VS live tables: (caster low, victim raw) -> (map, body,
+    /// tick) for the 5 s heartbeat resend (design §7.4). Caster-low
+    /// entries are dropped with the session in `remove`.
+    wnl_vs_last: HashMap<(u32, u64), (MapKey, String, u64)>,
+    /// S6 VS tick counter (heartbeat every 100th 50 ms world tick).
+    wnl_vs_ticks: u64,
+    /// S7 AC realm-first cache: achievement id -> (winner guid,
+    /// name, earned unix). Loaded once per process, updated on
+    /// every claim (design §9: first writer wins in the DB).
+    wnl_ac_firsts: Option<HashMap<u32, (u32, String, u32)>>,
+    /// S7 AC inspect rate-limit: session -> last ask (1 per 2 s).
+    /// Session-keyed entries are dropped in `remove`.
+    wnl_ac_inspect: HashMap<SessionId, Instant>,
+    /// S7 AC progress-push throttle: guid -> last `P` batch.
+    wnl_ac_progress_at: HashMap<u32, Instant>,
+    /// S7 AC coalesced progress batches: guid -> (id -> value, goal).
+    wnl_ac_pending: HashMap<u32, HashMap<u32, (u32, u32)>>,
+    /// S8 RS anti-spam: guid -> last reset instant (5 s, decision
+    /// 13.2: anti-spam only — "free resets" is the feature, so no
+    /// real cooldown; the wire still supports one via `cooldown`).
+    wnl_rs_last: HashMap<u32, Instant>,
     /// Far teleports waiting for the worldport ACK (bot sessions finish
     /// inline).
     pending_teleports: HashMap<SessionId, PendingTeleport>,
@@ -1893,6 +1942,19 @@ pub fn spawn_world(
         game_events_initialized: false,
         game_events_shutdown: shutdown_events,
         game_events_next_check: None,
+        wnl_spawn_index: None,
+        wnl_np_cache: HashMap::new(),
+        wnl_lg_windows: HashMap::new(),
+        wnl_vg_last: HashMap::new(),
+        wnl_vg_victims: HashMap::new(),
+        wnl_vg_ticks: 0,
+        wnl_vs_last: HashMap::new(),
+        wnl_vs_ticks: 0,
+        wnl_ac_firsts: None,
+        wnl_ac_inspect: HashMap::new(),
+        wnl_ac_progress_at: HashMap::new(),
+        wnl_ac_pending: HashMap::new(),
+        wnl_rs_last: HashMap::new(),
         roll_rng: WorldRng::from_entropy(),
         guilds,
         player_guild,
@@ -2003,6 +2065,7 @@ impl World {
                         accept_whispers: false,
                         allowed_whisperers: HashSet::new(),
                         mail_tracker: crate::mail::MailTracker::default(),
+                        wnl: crate::wnl::WnlState::new(),
                     },
                 );
                 self.admit(id);
@@ -2041,6 +2104,11 @@ impl World {
             self.save_pending_player(id, true);
         }
         self.pending_teleports.remove(&id);
+        self.wnl_lg_windows.remove(&id);
+        self.wnl_ac_inspect.remove(&id);
+        if let Some(low) = self.sessions.get(&id).and_then(|entry| entry.player_guid) {
+            self.wnl_vs_last.retain(|(caster, _), _| *caster != low);
+        }
         if let Some(bot_low) = self.bot_sessions.remove(&id) {
             self.bots.remove(&bot_low);
         }
@@ -3396,6 +3464,7 @@ impl World {
     /// console-created bot sessions); global account
     /// data and tutorials default (client-UI state a
     /// headless session never surfaces).
+    #[allow(clippy::too_many_lines)] // at the limit; S1's one-line WNL field init tipped it
     fn login_bot(&mut self, guid_low: u32) -> bool {
         if self.bots.contains_key(&guid_low) || self.player_session.contains_key(&guid_low) {
             return false;
@@ -3464,6 +3533,7 @@ impl World {
                 accept_whispers: false,
                 allowed_whisperers: HashSet::new(),
                 mail_tracker: crate::mail::MailTracker::default(),
+                wnl: crate::wnl::WnlState::new(),
             },
         );
         self.bot_sessions.insert(id, guid_low);
@@ -6689,6 +6759,9 @@ impl World {
                 return;
             }
         }
+        // The HI greeting goes out once per world entry, after the
+        // verify-world + initial dump above (design §3.1).
+        self.maybe_greet_wnl(id);
         // Map::add_player queued init-self before visibility creates.
         self.drain_map_events();
         // `Player::_LoadGroup` + `UpdatePlayerOnlineStatus`
@@ -7381,6 +7454,8 @@ impl World {
             entry.core.set_player_state(true, true);
         }
         self.drain_map_events();
+        // Re-greet on every world entry (idempotent client-side).
+        self.maybe_greet_wnl(id);
     }
 
     fn enter_map(&mut self, session: SessionId, mut player: Player) {
@@ -7986,9 +8061,19 @@ impl World {
             events.extend(map.drain_events().into_iter().map(|e| (key, e)));
         }
         let mut dead: Vec<SessionId> = Vec::new();
+        // S3 (JEF-214): actor lows whose quest log completed map-side
+        // this drain (kill/item/explore credit emits
+        // `SMSG_QUESTUPDATE_COMPLETE` from the map). Flushed to CP
+        // pushes after the loop, deduplicated.
+        let mut quest_completed: Vec<u32> = Vec::new();
         for (source_key, event) in events {
             match event {
                 MapEvent::Packet { to, packet } => {
+                    if packet.opcode() == opcode_id::SMSG_QUESTUPDATE_COMPLETE
+                        && !quest_completed.contains(&to.counter())
+                    {
+                        quest_completed.push(to.counter());
+                    }
                     if let Some(id) = self.player_session.get(&to.counter()).copied()
                         && let Some(entry) = self.sessions.get(&id)
                         && !send_packet(entry, packet)
@@ -7998,6 +8083,7 @@ impl World {
                 }
                 MapEvent::PlayerLeveled { player, new_level } => {
                     self.bg_on_player_leveled(player.counter(), new_level);
+                    self.ac_sync_player(player.counter());
                 }
                 MapEvent::BgScheduleQueueUpdate {
                     queue_type_id,
@@ -8073,6 +8159,7 @@ impl World {
                             area_level,
                         );
                     }
+                    self.ac_sync_player(player.counter());
                 }
                 MapEvent::QuestGiverHello { player, object } => {
                     if let Some(id) = self.player_session.get(&player.counter()).copied() {
@@ -8286,6 +8373,10 @@ impl World {
                     }
                 }
             }
+        }
+        for guid_low in quest_completed {
+            self.wnl_push_quest_pins(guid_low);
+            self.ac_sync_player(guid_low);
         }
         for id in dead {
             self.disconnect(id);

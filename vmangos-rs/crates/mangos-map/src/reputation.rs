@@ -70,7 +70,7 @@ pub fn round_reputation_gain(value: f32) -> i32 {
 }
 
 /// The KILL arm of `CalculateReputationGain`
-/// 
+///
 /// the quest-only `diffLvl` ladder never applies to
 /// kills, so `victim_level` only feeds the gray arm.
 /// `aura_bonus` is the signed `156` sum plus the exact
@@ -141,7 +141,7 @@ pub fn build_set_faction_visible(rep_list_id: u32) -> WorldPacket {
     packet
 }
 
-/// One faction's applied standing change, in 
+/// One faction's applied standing change, in
 /// `SendState` order (main faction first, spillover
 /// factions after in `repListID` order).
 pub struct ReputationChange {
@@ -497,7 +497,7 @@ impl Map {
         });
     }
 
-    /// `SetOneFactionReputation` 
+    /// `SetOneFactionReputation`
     /// over the deferred rows: clamp, visible-once, and
     /// the hostile at-war transition. Returns `None` for
     /// factions with no client list id (the finds no

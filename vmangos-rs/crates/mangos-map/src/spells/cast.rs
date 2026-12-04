@@ -739,6 +739,10 @@ impl Map {
         Self::targets_write(cast.target, caster, &mut payload);
         let packet = WorldPacket::with_body(op::SMSG_SPELL_START, payload.into_vec());
         self.broadcast_movement(caster, &packet);
+        // CL start beside the stock visual (S11/JEF-222): the
+        // service times this cast for WNL sessions from the live
+        // slot. Triggered/instant casts never reach here.
+        self.push_cl_event(caster, cl::ClEventKind::Start);
     }
 
     /// `InterruptSpell` + cancel-cast: emits the failure
@@ -757,6 +761,11 @@ impl Map {
         if cast.total_ms == 0 {
             return;
         }
+        // CL stop beside the stock failure visual (S11/JEF-222):
+        // `interrupted` flashes the red bar, a silent cancel
+        // (death, evade, loot release, dismiss) closes quietly.
+        // Channeling casts delegate to `end_channel` above.
+        self.push_cl_event(caster, cl::ClEventKind::Stop { interrupted });
         if interrupted {
             self.send_cast_result(caster, cast.spell_id, cast_result::FAILED_INTERRUPTED);
         }
@@ -962,6 +971,14 @@ impl Map {
         payload.write_u32_le(delay_ms as u32);
         let packet = WorldPacket::with_body(op::SMSG_SPELL_DELAYED, payload.into_vec());
         self.send_to_player(victim, packet);
+        // CL pushback beside the stock delay visual (S11/JEF-222):
+        // the service re-sends the bar with the new remaining
+        // total so bars track duration changes. A hit at full
+        // remaining clamps to zero delay (stock MaNGOS behavior)
+        // and re-sends nothing — the bar did not move.
+        if delay_ms > 0 {
+            self.push_cl_event(victim, cl::ClEventKind::Pushback);
+        }
     }
 
     /// Delayed channel: shorten the channel and its
@@ -1006,6 +1023,10 @@ impl Map {
             payload.write_u32_le(remaining_ms as u32);
             let packet = WorldPacket::with_body(op::MSG_CHANNEL_UPDATE, payload.into_vec());
             self.send_to_player(victim, packet);
+            // CL pushback for the shortened channel (S11/JEF-222):
+            // same re-send rule as preparing casts. A zeroed
+            // channel ends above with its own stop instead.
+            self.push_cl_event(victim, cl::ClEventKind::Pushback);
         }
     }
 
@@ -1076,6 +1097,12 @@ impl Map {
         let Some(cast) = self.casts.remove(&caster) else {
             return;
         };
+        // CL finish on natural completion (S11/JEF-222): the quiet
+        // close beside execution. Instant casts (total 0) never
+        // showed a bar and record nothing.
+        if cast.total_ms > 0 {
+            self.push_cl_event(caster, cl::ClEventKind::Stop { interrupted: false });
+        }
         self.execute_cast(caster, cast);
     }
 
@@ -1613,6 +1640,10 @@ impl Map {
         }
         let applied = cast.applied_mods.clone();
         self.casts.insert(caster, cast);
+        // CL channel start with the channel duration (S11/JEF-222):
+        // countdown-style rendering client-side. Records after the
+        // slot insert so the drain snapshot always resolves.
+        self.push_cl_event(caster, cl::ClEventKind::Start);
         // Sweeps exhausted mods right after the channel
         // start.
         self.remove_exhausted_spell_mods(caster, &applied);
@@ -1736,6 +1767,10 @@ impl Map {
         let Some(cast) = self.casts.remove(&caster) else {
             return;
         };
+        // CL channel end (S11/JEF-222): natural finish closes
+        // quietly, interrupts flash red. Every channel recorded
+        // a start, so every end records its stop.
+        self.push_cl_event(caster, cl::ClEventKind::Stop { interrupted });
         if interrupted {
             if let CastTarget::Unit(victim) = cast.target
                 && victim != caster
