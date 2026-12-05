@@ -610,7 +610,7 @@ impl Map {
         self.creatures.get(&guid).map(|c| c.unit.world.position())
     }
 
-    /// PvE fly-hack arm (fly-hack + unreachable notify): a
+    /// `PvE` fly-hack arm (fly-hack + unreachable notify): a
     /// stationary player chase target floating above the
     /// owner's spline destination is unreachable on
     /// foot. Only the player-target, transport, and

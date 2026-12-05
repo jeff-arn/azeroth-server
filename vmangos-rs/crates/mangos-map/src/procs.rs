@@ -352,7 +352,7 @@ enum ProcResult {
 }
 
 /// One per-effect proc handler invocation (the
-/// `Handle`*Proc` argument set).
+/// `Handle*Proc` argument set).
 pub(crate) struct ProcHandlerCtx<'a> {
     /// Aura owner (`this`).
     pub(crate) owner: ObjectGuid,

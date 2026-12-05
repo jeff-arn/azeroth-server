@@ -1,6 +1,8 @@
 # Architecture Reference
 
-Deep dive into how the Azeroth server is built — directory layout, services, custom VMaNGOS bot systems, dashboard API, and design lessons. This is the encyclopedia. For the standards and rules that govern day-to-day work, see [CLAUDE.md](../CLAUDE.md) and the files under `.claude/rules/`. For the architectural evidence base prepared for a future C++→Rust migration (crate map, sequencing, byte-compatibility contracts, live deployment facts), see [RUST_MIGRATION_ARCHITECTURE.md](RUST_MIGRATION_ARCHITECTURE.md).
+Deep dive into how the Azeroth server is built — directory layout, services, bot systems, dashboard API, and design lessons. This is the encyclopedia. For the standards and rules that govern day-to-day work, see [AGENTS.md](../AGENTS.md) and the files under `.agents/rules/`.
+
+> **Engine status**: the Rust port in `vmangos-rs/` is the production server; the C++ tree in `vmangos/` is deprecated and kept as the semantic oracle. This document was written against the C++ implementation — the Rust port mirrors the semantics below, so treat the prose as the behavior spec, but note that source file paths are C++ paths unless marked Rust. The migration survey that planned the port is preserved as [RUST_MIGRATION_ARCHITECTURE.md](RUST_MIGRATION_ARCHITECTURE.md) (historical).
 
 ## Owner
 - GitHub: jeff-arn
@@ -9,33 +11,41 @@ Deep dive into how the Azeroth server is built — directory layout, services, c
 ## Directory Structure
 
 ```
-~/wow-private-server/              ← git repo root
+azeroth-server/                    ← git repo root
 ├── .env                           ← secrets (gitignored)
 ├── .env.example                   ← template for .env
 ├── .gitignore
-├── CLAUDE.md
+├── AGENTS.md                      ← canonical agent rules (+ .agents/rules/)
+├── vmangos-rs/                    ← Rust game server (production)
+│   ├── crates/                    ← 19-crate workspace (mangosd + realmd bins)
+│   ├── scripts/                   ← oracle generators, scripted test drivers
+│   └── ci.sh                      ← Rust gate of record
 ├── dashboard/                     ← Flask web UI
-│   ├── dashboard.py
-│   ├── templates/dashboard.html
+│   ├── dashboard.py               ← routes
+│   ├── auth.py                    ← SRP6 web-login verification
+│   ├── client_reports.py          ← client bug/crash report inbox
+│   ├── tests/                     ← pytest suite
 │   └── venv/                      (gitignored)
 ├── discord-bot/                   ← Discord status/activity bot
 │   ├── bot.py
 │   ├── post_patch_notes.py
 │   ├── requirements.txt
+│   ├── tests/
 │   └── venv/                      (gitignored)
-├── scripts/
+├── scripts/                       ← ops + data generators (+ tests/)
 │   ├── backup-db.sh               ← daily DB backup (cron)
 │   └── release.sh                 ← version bump + tag + Discord notify
-├── vmangos/                       ← C++ game server (owned, no upstream)
-│   ├── src/                       ← source code
-│   ├── sql/                       ← schema + migrations
+├── vmangos/                       ← C++ game server (DEPRECATED oracle)
+│   ├── src/                       ← source code (read-only reference)
+│   ├── sql/                       ← base schemas + migrations (still canonical)
 │   ├── build/                     (gitignored)
-│   ├── run/bin/                   (binaries + map data, gitignored)
+│   ├── run/bin/                   (map data etc., gitignored)
 │   └── run/etc/
-│       ├── mangosd.conf           (gitignored)
+│       ├── mangosd.conf           (gitignored; read by the Rust server too)
 │       ├── mangosd.conf.example   ← tracked template
 │       ├── realmd.conf            (gitignored)
 │       └── realmd.conf.example    ← tracked template
+├── docs/                          ← this file, feature designs (allowlisted)
 └── vmangos-database/              ← initial DB import (dumps gitignored)
 ```
 
@@ -47,8 +57,10 @@ All Python services use `EnvironmentFile=/home/wow/wow-private-server/.env` for 
 |---------|-------------|-------------|
 | Web Dashboard | `azeroth-dashboard.service` | `dashboard/dashboard.py` |
 | Discord Bot | `azeroth-discord-bot.service` | `discord-bot/bot.py` |
-| Realm Server | `azeroth-realmd.service` | `vmangos/run/bin/realmd` (port 3724) |
-| World Server | `azeroth-mangosd.service` | `vmangos/run/bin/mangosd` (port 8085) |
+| Realm Server | `azeroth-realmd.service` | Rust `realmd` bin (`mangos-auth`, port 3724) |
+| World Server | `azeroth-mangosd.service` | Rust `mangosd` bin (`mangosd` crate, port 8085) |
+
+Unit files live on the droplet only (not tracked in this repo).
 
 ## Secrets
 
@@ -66,9 +78,9 @@ VMaNGOS configs (`mangosd.conf`, `realmd.conf`) also contain DB credentials and 
 - **Migrations**: `vmangos/sql/migrations/` (timestamped, procedural, idempotent)
 - **Backups**: `scripts/backup-db.sh` runs daily at 4am UTC via cron, 14-day retention
 
-## Custom VMaNGOS Changes
+## Custom Server Systems
 
-The vmangos source is fully owned — no upstream relationship. Key customizations:
+The vmangos source is fully owned — no upstream relationship — and is now deprecated in favor of the Rust port, which mirrors the customizations below (bot logic in `vmangos-rs/crates/mangos-bots/`, hosted from the `mangosd` crate's world actor). Key customizations:
 - PartyBot commands downgraded from SEC_ADMINISTRATOR to SEC_MODERATOR
 - Behavior Layer AI: scored behavior system replacing per-class if/else chains (v0.9.0)
 - Combat Event Ring Buffer: encounter pattern learning with DB persistence
@@ -76,14 +88,14 @@ The vmangos source is fully owned — no upstream relationship. Key customizatio
 
 ### PartyBot AI Architecture (v0.9.0 — Behavior Layer System)
 
-Bot AI uses a three-layer scored behavior system (replaced per-class if/else chains in v0.9.0). Architecture doc: `docs/BOT_ARCHITECTURE_PROPOSAL.md`.
+Bot AI uses a three-layer scored behavior system (replaced per-class if/else chains in v0.9.0).
 
 **Source files:**
 - `PartyBotAI.cpp` — main UpdateAI loop, pre-steps (pet attack, dispel, Auto Shot), behavior dispatch
 - `BotSituationContext.h/.cpp` — `SituationContext` struct computed once per tick (self HP/mana, threat, target, party state, encounter patterns, formation position)
 - `BotBehavior.h/.cpp` — `BotBehavior` base class + `BotBehaviorSet` runner (scores all, tries in descending order with fallthrough)
-- `BotBehaviors_Shared.h/.cpp` — 18 shared behaviors (interrupt, kite, heal, tank, CC, position, wand filler, etc.)
-- `BotBehaviors_ClassUnique.h/.cpp` — 19 class-specific behaviors (stealth opener, combo finishers, totem management, form shifting, etc.)
+- `BotBehaviors_Shared.h/.cpp` — 19 shared behaviors (interrupt, kite, heal, tank, CC, position, wand filler, etc.)
+- `BotBehaviors_ClassUnique.h/.cpp` — 20 class-specific behaviors (stealth opener, combo finishers, totem management, form shifting, etc.)
 - `BotSpellKit.h/.cpp` — abstract capability interface over `m_spells` union (`GetInterrupt()`, `GetFiller()`, `GetTaunt()`, etc.)
 - `BotRoleConfig.h/.cpp` — factory wiring behaviors to class + role with weight multipliers
 - `BotCombatEventBuffer.h/.cpp` — ring buffer for encounter learning, pattern detection, DB persistence
@@ -146,7 +158,7 @@ Bot AI uses a three-layer scored behavior system (replaced per-class if/else cha
 
 **Account password limit**: WoW 1.12.1 client enforces a 16-character password maximum. The server's `.account set password` command rejects passwords longer than 16 characters. SRP6 auth (v/s fields in `realmd.account`) cannot be computed externally — must use the mangosd console with `Console.Enable = 1`.
 
-Research docs in `docs/` (gitignored): `CLASS_GROUP_BEHAVIOR_GUIDE.md`, `DUNGEON_RAID_GUIDE.md`, `bot_class_behavior_instructions.md`
+Tracked design docs live in `docs/` (allowlisted in `.gitignore`); free-form research notes there are gitignored by default.
 
 ### Bot Formation & Movement System
 
@@ -330,30 +342,47 @@ Lightweight "scenery" bots that stand around city hotspots and inns to make the 
 
 ## Dashboard API
 
+Routes are defined in `dashboard/dashboard.py` (35 `@app.route` registrations). Auth markers: *(login)* = `login_required`, *(admin)* = `admin_required` (gmlevel ≥ 2).
+
 | Endpoint | Description |
 |----------|-------------|
 | `GET /` | Web UI |
-| `GET /guild` | Guild roster editor and raid planner |
 | `GET /api/status` | Server status, uptime, player/bot counts |
 | `GET /api/players` | Online players with stats |
-| `GET /api/characters` | All characters (paginated) |
-| `GET /api/items` | Item analytics |
-| `GET /api/guilds` | Guild info |
+| `GET /api/activity` | Player activity feed |
+| `GET /api/auctions` | Auction house listings/analytics |
 | `GET /api/raids` | Raid analytics |
+| `GET /api/bots` | Online bot listing |
+| `GET, POST /login` | Dashboard login (SRP6 against `realmd.account`) |
+| `GET /logout` | Dashboard logout |
+| `GET /guild` | Guild roster editor and raid planner *(login)* |
 | `GET /api/guild/roster` | Guild bot roster JSON |
 | `GET /api/guild/bot/<guid>` | Guild bot detail with gear |
 | `POST /api/guild/bot/<guid>/spec` | Update bot spec/role |
 | `POST /api/guild/raid-plan` | Save raid assignments |
-| `GET /addons` | Addon listing page |
-| `GET /addons/<addon_id>` | Addon detail + release downloads |
+| `POST /api/guild/gear-tier` | Set guild bot gear tier |
+| `GET /addons` | Addon listing page *(login)* |
+| `GET /addons/<addon_id>` | Addon detail + release downloads *(login)* |
+| `GET /addons/download/<filename>` | Download a release zip |
 | `GET /api/addons` | List all addons (JSON) |
-| `POST /api/addons` | Create new addon (admin) |
-| `POST /api/addons/<id>/releases` | Upload release zip (admin) |
-| `GET /client-reports` | Pair a client install; admin report inbox |
-| `GET /client-reports/<id>` | Client report detail and attachments (admin) |
+| `GET /api/addons/<addon_id>` | Addon detail (JSON) |
+| `POST /api/addons` | Create new addon *(admin)* |
+| `POST /api/addons/<id>/releases` | Upload release zip *(admin)* |
+| `DELETE /api/addons/<addon_id>` | Delete addon *(admin)* |
+| `GET /client-reports` | Pair a client install; report inbox *(login)* |
+| `POST /client-reports/pair` | Create a one-time pairing code *(login)* |
+| `POST /client-reports/installs/<install_id>/revoke` | Revoke a paired install *(login)* |
+| `GET /client-reports/<report_id>` | Client report detail and attachments *(login)* |
+| `POST /client-reports/<report_id>/status` | Change report status *(login)* |
+| `GET /client-reports/<report_id>/files/<file_id>` | Download a report attachment *(login)* |
 | `POST /api/client-reports/pair` | Exchange a one-time code for a per-install token |
+| `GET /api/client-reports/ping` | Companion connectivity check |
 | `POST /api/client-reports` | Submit a paired companion report bundle |
-| `GET /api/client-reports` | List client reports (admin) |
+| `GET /api/client-reports` | List client reports *(admin)* |
+| `GET /api/client-reports/<report_id>` | Client report detail (JSON) *(admin)* |
+| `POST /api/client-reports/<report_id>/status` | Change report status (JSON) *(admin)* |
+
+Development phase: shapes may change, but this table and `dashboard/tests/test_api_shapes.py` must be updated in the same commit as any route change.
 
 Player vs bot distinction: account ID < 100 = human, >= 100 = bot.
 
@@ -368,25 +397,24 @@ or change report status.
 
 ## Commits and Versioning
 
-Uses [commitizen](https://commitizen-tools.github.io/commitizen/) conventional commit format:
+Conventional Commits 1.0, enforced by the pure-bash `.githooks/commit-msg` hook (full rules: `.agents/rules/commits.md`):
 
 ```
-<type>(<scope>): <description>
+<type>[(<scope>)][!]: <description>
 
 [optional body]
 
 [optional footer]
 ```
 
-**Types**: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`
+**Types**: `feat`, `fix`, `perf`, `refactor`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`
 
-**Scopes**: `vmangos`, `dashboard`, `discord-bot`, `scripts`, `db`
+**Scopes**: `rust`, `vmangos`, `dashboard`, `discord-bot`, `scripts`, `db`, `bots`, `docs`
 
-**Version bumps** (current: v0.4.x):
+**Version bumps** (latest tag: v0.9.0):
 - `fix` commit → patch bump (+0.0.1), git tag, Discord release notes
 - `feat` commit → minor bump (+0.1.0), git tag, Discord release notes
-- All other types → no version bump
-- Major bumps only when explicitly requested
+- All other types → no version bump; the release script has no major-bump path
 
 **Releasing**:
 ```bash
@@ -405,20 +433,19 @@ The script tags, pushes to GitHub, creates a GitHub Release with notes, and post
 pgrep mangosd && echo "World OK" || echo "World DOWN"
 pgrep realmd && echo "Realm OK" || echo "Realm DOWN"
 
-# Python services
-sudo systemctl status azeroth-dashboard azeroth-discord-bot
+# Services (droplet)
+sudo systemctl status azeroth-realmd azeroth-mangosd azeroth-dashboard azeroth-discord-bot
 sudo systemctl restart azeroth-dashboard
 
 # Logs
-tail -f ~/wow-private-server/vmangos/run/bin/Server.log
 journalctl -u azeroth-discord-bot -f
 
 # Database (password from .env)
 mysql -u mangos -p characters
 
-# Rebuild vmangos
-cd ~/wow-private-server/vmangos/build && make -j$(nproc) && make install
+# Build + gate the Rust server
+vmangos-rs/ci.sh
 
 # Manual DB backup
-~/wow-private-server/scripts/backup-db.sh
+scripts/backup-db.sh
 ```

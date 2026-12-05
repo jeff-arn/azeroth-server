@@ -156,7 +156,7 @@ pub struct RewriteInputs {
 
 /// GO types whose dyn-flags word becomes `GO_DYNFLAG_LO_ACTIVATE`
 /// when quest-activated: QUESTGIVER 2, CHEST 3, GENERIC 5,
-/// SPELL_FOCUS 8, GOOBER 10.
+/// `SPELL_FOCUS` 8, GOOBER 10.
 const GO_TYPES_LO_ACTIVATE: [u32; 5] = [2, 3, 5, 8, 10];
 
 /// Movement-section inputs for `BuildMovementUpdate`.

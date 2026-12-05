@@ -1,19 +1,32 @@
 #!/bin/bash
-# Pre-commit hook: secret scan + format/lint checks on staged files.
+# Pre-commit hook: secret scan, then format, lint, and unit-test gates for
+# whichever stacks the staged changes touch.
 #
 # Wiring (once per clone):
 #   git config core.hooksPath .githooks
 #
-# What this hook does (in order):
-#   1. gitleaks scan of staged changes — HARD FAIL if gitleaks is missing
-#   2. clang-format --dry-run -Werror on staged C/C++ files
-#   3. ruff check + ruff format --check on staged Python files
+# Gates:
+#   1. gitleaks scan of staged changes (always; hard-fails if missing)
+#   2. Rust, when staged paths can affect vmangos-rs compilation/tests:
+#      cargo fmt --check, clippy -D warnings, cargo test --locked
+#   3. Python, when staged paths can affect the Python services/scripts:
+#      Ruff lint + format check on staged files, pytest unit suite
+#   4. Legacy C++, when staged vmangos/src C/C++ files exist:
+#      pinned clang-format check (build/CTest stay manual via CI dispatch)
 #
-# What this hook does NOT do:
-#   - Build the C++ server (too slow for a commit hook — CI handles it)
-#   - Run any tests
+# Formatters run in check mode. This hook never rewrites files or the index;
+# fix the reported files, re-stage them, and commit again.
+#
+# Missing or wrong-version tools fail only the gates that need them. Tool
+# pins below mirror .github/workflows/ci.yml. Optional executable overrides:
+#   PRE_COMMIT_PYTHON=/path/to/python
+#   PRE_COMMIT_RUFF=/path/to/ruff
+#   PRE_COMMIT_CLANG_FORMAT=/path/to/clang-format
 
 set -uo pipefail
+
+RUFF_PINNED_VERSION="0.17.6"
+CLANG_FORMAT_PINNED_VERSION="18.1.8"
 
 RED=$(tput setaf 1 2>/dev/null || echo "")
 YELLOW=$(tput setaf 3 2>/dev/null || echo "")
@@ -26,6 +39,237 @@ fail() {
 
 warn() {
     echo "${YELLOW}pre-commit: $*${RESET}" >&2
+}
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || true)
+[ -n "$REPO_ROOT" ] || fail "could not determine the repository root."
+cd "$REPO_ROOT" || fail "could not enter repository root: $REPO_ROOT"
+
+STAGED_ALL=$(git diff --cached --name-only --diff-filter=ACDMRT || true)
+STAGED_EXISTING=$(git diff --cached --name-only --diff-filter=ACMR || true)
+UNSTAGED_ALL=$(git diff --name-only --diff-filter=ACDMRT || true)
+
+is_rust_relevant() {
+    case "$1" in
+        vmangos-rs/crates/*|vmangos-rs/Cargo.toml|vmangos-rs/Cargo.lock|\
+        vmangos-rs/rust-toolchain.toml|vmangos-rs/rustfmt.toml|vmangos-rs/ci.sh|\
+        vmangos/sql/migrations/*.sql|vmangos/dep/recastnavigation/Detour/*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+is_python_relevant() {
+    case "$1" in
+        vmangos/*)
+            return 1
+            ;;
+        *.py|pyproject.toml|ruff.toml|requirements-dev.txt|\
+        dashboard/requirements.txt|discord-bot/requirements.txt)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+is_python_test_relevant() {
+    case "$1" in
+        dashboard/*|discord-bot/*|scripts/*.py|scripts/tests/*|\
+        pyproject.toml|requirements-dev.txt|\
+        dashboard/requirements.txt|discord-bot/requirements.txt|\
+        vmangos/sql/*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+is_legacy_cpp_relevant() {
+    case "$1" in
+        vmangos/src/*.c|vmangos/src/*.cc|vmangos/src/*.cpp|vmangos/src/*.cxx|\
+        vmangos/src/*.h|vmangos/src/*.hh|vmangos/src/*.hpp|vmangos/src/*.hxx)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+is_gate_relevant() {
+    is_rust_relevant "$1" || is_python_relevant "$1" || \
+        is_python_test_relevant "$1" || is_legacy_cpp_relevant "$1"
+}
+
+RUST_RELEVANT=0
+PYTHON_RELEVANT=0
+PYTHON_TEST_RELEVANT=0
+PYTHON_CONFIG_RELEVANT=0
+LEGACY_CPP_RELEVANT=0
+
+if [ -n "$STAGED_ALL" ]; then
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        is_rust_relevant "$file" && RUST_RELEVANT=1
+        is_python_relevant "$file" && PYTHON_RELEVANT=1
+        is_python_test_relevant "$file" && PYTHON_TEST_RELEVANT=1
+        is_legacy_cpp_relevant "$file" && LEGACY_CPP_RELEVANT=1
+        case "$file" in
+            pyproject.toml|ruff.toml)
+                PYTHON_CONFIG_RELEVANT=1
+                ;;
+        esac
+    done <<< "$STAGED_ALL"
+fi
+
+# Format checks and unit tests execute against the working tree. If a
+# gate-relevant file has both staged and unstaged changes, the result would
+# not describe the commit being created, so refuse rather than guess.
+is_unstaged() {
+    [ -n "$UNSTAGED_ALL" ] && printf '%s\n' "$UNSTAGED_ALL" | grep -Fxq -- "$1"
+}
+
+PARTIAL_RELEVANT=""
+if [ -n "$STAGED_EXISTING" ]; then
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        if is_gate_relevant "$file" && is_unstaged "$file"; then
+            PARTIAL_RELEVANT="${PARTIAL_RELEVANT}${file}
+"
+        fi
+    done <<< "$STAGED_EXISTING"
+fi
+
+if [ -n "$PARTIAL_RELEVANT" ]; then
+    echo "${RED}pre-commit: refusing to test partially staged files:${RESET}" >&2
+    printf '%s' "$PARTIAL_RELEVANT" | sed 's/^/  /' >&2
+    fail "stage the remaining changes to those files or stash them, then retry."
+fi
+
+STAGED_PY=$(printf '%s\n' "$STAGED_EXISTING" \
+    | grep -E '\.py$' \
+    | grep -v '^vmangos/' \
+    | grep -vE '(^|/)venv/' \
+    || true)
+STAGED_CPP=$(printf '%s\n' "$STAGED_EXISTING" \
+    | grep '^vmangos/src/' \
+    | grep -E '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$' \
+    || true)
+
+executable_path() {
+    case "$1" in
+        */*)
+            [ -x "$1" ] && printf '%s\n' "$1"
+            ;;
+        *)
+            command -v "$1" 2>/dev/null || true
+            ;;
+    esac
+}
+
+PYTEST_PYTHON=""
+find_pytest_python() {
+    local candidates=()
+    local candidate resolved system_python
+
+    [ -n "${PRE_COMMIT_PYTHON:-}" ] && candidates+=("$PRE_COMMIT_PYTHON")
+    [ -n "${VIRTUAL_ENV:-}" ] && candidates+=("$VIRTUAL_ENV/bin/python")
+    candidates+=(
+        "$REPO_ROOT/.venv/bin/python"
+        "$REPO_ROOT/dashboard/venv/bin/python"
+        "$REPO_ROOT/discord-bot/venv/bin/python"
+        "$REPO_ROOT/venv/bin/python"
+    )
+    system_python=$(executable_path python3)
+    [ -n "$system_python" ] && candidates+=("$system_python")
+
+    for candidate in "${candidates[@]}"; do
+        resolved=$(executable_path "$candidate")
+        [ -n "$resolved" ] || continue
+        if "$resolved" -m pytest --version >/dev/null 2>&1; then
+            PYTEST_PYTHON="$resolved"
+            return 0
+        fi
+    done
+    return 1
+}
+
+RUFF_BIN=""
+RUFF_PYTHON=""
+find_ruff() {
+    local candidates=()
+    local py_candidates=()
+    local candidate resolved version system_python
+
+    [ -n "${PRE_COMMIT_RUFF:-}" ] && candidates+=("$PRE_COMMIT_RUFF")
+    resolved=$(executable_path ruff)
+    [ -n "$resolved" ] && candidates+=("$resolved")
+    candidates+=("$HOME/.local/bin/ruff")
+    [ -n "$PYTEST_PYTHON" ] && candidates+=("$(dirname "$PYTEST_PYTHON")/ruff")
+
+    for candidate in "${candidates[@]}"; do
+        resolved=$(executable_path "$candidate")
+        [ -n "$resolved" ] || continue
+        version=$("$resolved" --version 2>/dev/null | awk '{print $2}')
+        if [ "$version" = "$RUFF_PINNED_VERSION" ]; then
+            RUFF_BIN="$resolved"
+            return 0
+        fi
+    done
+
+    [ -n "${PRE_COMMIT_PYTHON:-}" ] && py_candidates+=("$PRE_COMMIT_PYTHON")
+    system_python=$(executable_path python3)
+    [ -n "$system_python" ] && py_candidates+=("$system_python")
+    [ -n "$PYTEST_PYTHON" ] && py_candidates+=("$PYTEST_PYTHON")
+    py_candidates+=(
+        "$REPO_ROOT/.venv/bin/python"
+        "$REPO_ROOT/dashboard/venv/bin/python"
+        "$REPO_ROOT/discord-bot/venv/bin/python"
+        "$REPO_ROOT/venv/bin/python"
+    )
+
+    for candidate in "${py_candidates[@]}"; do
+        resolved=$(executable_path "$candidate")
+        [ -n "$resolved" ] || continue
+        version=$("$resolved" -m ruff --version 2>/dev/null | awk '{print $2}')
+        if [ "$version" = "$RUFF_PINNED_VERSION" ]; then
+            RUFF_PYTHON="$resolved"
+            return 0
+        fi
+    done
+    return 1
+}
+
+run_ruff() {
+    if [ -n "$RUFF_BIN" ]; then
+        "$RUFF_BIN" "$@"
+    else
+        "$RUFF_PYTHON" -m ruff "$@"
+    fi
+}
+
+CLANG_FORMAT_BIN=""
+find_clang_format() {
+    local candidates=()
+    local candidate resolved version_output
+
+    [ -n "${PRE_COMMIT_CLANG_FORMAT:-}" ] && candidates+=("$PRE_COMMIT_CLANG_FORMAT")
+    resolved=$(executable_path clang-format)
+    [ -n "$resolved" ] && candidates+=("$resolved")
+    candidates+=("$HOME/.local/bin/clang-format")
+    candidates+=("$HOME"/Library/Python/*/bin/clang-format)
+
+    for candidate in "${candidates[@]}"; do
+        resolved=$(executable_path "$candidate")
+        [ -n "$resolved" ] || continue
+        version_output=$("$resolved" --version 2>/dev/null | head -n 1)
+        case "$version_output" in
+            *"version $CLANG_FORMAT_PINNED_VERSION"*)
+                CLANG_FORMAT_BIN="$resolved"
+                return 0
+                ;;
+        esac
+    done
+    return 1
 }
 
 # ----------------------------------------------------------------------------
@@ -41,59 +285,109 @@ if ! gitleaks protect --staged --redact --no-banner; then
 fi
 
 # ----------------------------------------------------------------------------
-# 2) clang-format on staged C/C++ files
+# 2) Rust format, lint, and unit tests
 # ----------------------------------------------------------------------------
-STAGED_CPP=$(git diff --cached --name-only --diff-filter=d \
-    | grep -E '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$' \
-    | grep -v '^vmangos/dep/' \
-    | grep -vE '^vmangos/src/shared/(json\.hpp|nonstd/)' \
-    || true)
+if [ "$RUST_RELEVANT" -eq 1 ]; then
+    CARGO_BIN=$(executable_path cargo)
+    RUSTC_BIN=$(executable_path rustc)
+    [ -n "$CARGO_BIN" ] || fail "cargo not found. Install the Rust toolchain pinned in vmangos-rs/rust-toolchain.toml."
+    [ -n "$RUSTC_BIN" ] || fail "rustc not found. Install the Rust toolchain pinned in vmangos-rs/rust-toolchain.toml."
 
-if [ -n "$STAGED_CPP" ]; then
-    if ! command -v clang-format >/dev/null 2>&1; then
-        warn "clang-format not found — skipping C++ format check. Install it to enforce style locally."
-    else
-        echo "pre-commit: checking C++ formatting via clang-format..."
-        CPP_FAIL=0
+    PINNED_RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"/\1/p' vmangos-rs/rust-toolchain.toml | head -n 1)
+    [ -n "$PINNED_RUST_VERSION" ] || fail "could not read the pinned Rust version from vmangos-rs/rust-toolchain.toml."
+    ACTUAL_RUST_VERSION=$(
+        cd vmangos-rs && "$RUSTC_BIN" --version 2>/dev/null | awk '{print $2}'
+    )
+    if [ "$ACTUAL_RUST_VERSION" != "$PINNED_RUST_VERSION" ]; then
+        fail "Rust $PINNED_RUST_VERSION is required, found ${ACTUAL_RUST_VERSION:-none}. Install/select the pinned toolchain."
+    fi
+    if ! (cd vmangos-rs && "$CARGO_BIN" fmt --version >/dev/null 2>&1); then
+        fail "rustfmt component missing for Rust $PINNED_RUST_VERSION. Install the components listed in vmangos-rs/rust-toolchain.toml."
+    fi
+    if ! (cd vmangos-rs && "$CARGO_BIN" clippy --version >/dev/null 2>&1); then
+        fail "clippy component missing for Rust $PINNED_RUST_VERSION. Install the components listed in vmangos-rs/rust-toolchain.toml."
+    fi
+
+    echo "pre-commit: checking Rust formatting..."
+    if ! (cd vmangos-rs && "$CARGO_BIN" fmt --all -- --check); then
+        fail "Rust formatting failed. Fix with: cargo fmt --manifest-path vmangos-rs/Cargo.toml --all; then re-stage."
+    fi
+
+    echo "pre-commit: linting Rust with clippy -D warnings..."
+    if ! (cd vmangos-rs && "$CARGO_BIN" clippy --locked --workspace --all-targets -- -D warnings); then
+        fail "Rust clippy failed. Fix the warnings above, then re-stage."
+    fi
+
+    echo "pre-commit: running Rust unit tests..."
+    if ! (cd vmangos-rs && "$CARGO_BIN" test --locked --workspace); then
+        fail "Rust unit tests failed. Fix the failures above, then re-stage."
+    fi
+fi
+
+# ----------------------------------------------------------------------------
+# 3) Python format, lint, and unit tests
+# ----------------------------------------------------------------------------
+if [ "$PYTHON_TEST_RELEVANT" -eq 1 ]; then
+    if ! find_pytest_python; then
+        fail "no Python with pytest found. Create a test venv (for example: python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt) or set PRE_COMMIT_PYTHON=/path/to/python."
+    fi
+fi
+
+if [ "$PYTHON_RELEVANT" -eq 1 ]; then
+    if ! find_ruff; then
+        fail "Ruff $RUFF_PINNED_VERSION not found. Install it (pip install ruff==$RUFF_PINNED_VERSION) or set PRE_COMMIT_RUFF=/path/to/ruff."
+    fi
+
+    if [ -n "$STAGED_PY" ]; then
+        echo "pre-commit: linting staged Python files with Ruff..."
+        PY_FAIL=0
         while IFS= read -r file; do
-            if ! clang-format --dry-run -Werror --style=file "$file" >/dev/null 2>&1; then
-                echo "  ${RED}badly formatted:${RESET} $file"
-                CPP_FAIL=1
-            fi
-        done <<< "$STAGED_CPP"
+            [ -n "$file" ] || continue
+            run_ruff check "$file" || PY_FAIL=1
+        done <<< "$STAGED_PY"
+        [ "$PY_FAIL" -eq 0 ] || fail "Ruff lint failed. Fix the findings above, then re-stage."
 
-        if [ "$CPP_FAIL" -ne 0 ]; then
-            fail "clang-format found formatting issues. Fix with: clang-format -i <file>"
-        fi
+        echo "pre-commit: checking staged Python formatting with Ruff..."
+        PY_FAIL=0
+        while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            run_ruff format --check "$file" || PY_FAIL=1
+        done <<< "$STAGED_PY"
+        [ "$PY_FAIL" -eq 0 ] || fail "Ruff format check failed. Fix with: ruff format <file>; then re-stage."
+    elif [ "$PYTHON_CONFIG_RELEVANT" -eq 1 ]; then
+        echo "pre-commit: linting Python after a Ruff/pytest config change..."
+        run_ruff check . || fail "Ruff lint failed. Fix the findings above, then re-stage."
+        run_ruff format --check . || fail "Ruff format check failed. Fix with: ruff format .; then re-stage."
+    fi
+fi
+
+if [ "$PYTHON_TEST_RELEVANT" -eq 1 ]; then
+    echo "pre-commit: running Python unit tests with $PYTEST_PYTHON..."
+    if ! "$PYTEST_PYTHON" -m pytest -q -m "not integration"; then
+        fail "Python unit tests failed. Fix the failures above, then re-stage."
     fi
 fi
 
 # ----------------------------------------------------------------------------
-# 3) ruff on staged Python files
+# 4) Legacy C++ formatting (build/CTest stay manual for the deprecated tree)
 # ----------------------------------------------------------------------------
-# Prefer a ruff on PATH, then fall back to common install locations.
-RUFF=""
-if command -v ruff >/dev/null 2>&1; then
-    RUFF="ruff"
-elif [ -x "$HOME/.local/bin/ruff" ]; then
-    RUFF="$HOME/.local/bin/ruff"
-fi
-
-STAGED_PY=$(git diff --cached --name-only --diff-filter=d | grep '\.py$' || true)
-
-if [ -n "$STAGED_PY" ]; then
-    if [ -z "$RUFF" ]; then
-        warn "ruff not found — skipping Python lint/format check. Install with: pip install ruff"
-    else
-        echo "pre-commit: checking Python lint via ruff..."
-        if ! $RUFF check $STAGED_PY; then
-            fail "ruff lint failed. Fix with: ruff check --fix ."
-        fi
-        echo "pre-commit: checking Python formatting via ruff..."
-        if ! $RUFF format --check $STAGED_PY; then
-            fail "ruff format check failed. Fix with: ruff format ."
-        fi
+if [ "$LEGACY_CPP_RELEVANT" -eq 1 ] && [ -n "$STAGED_CPP" ]; then
+    if ! find_clang_format; then
+        fail "clang-format $CLANG_FORMAT_PINNED_VERSION not found. Install it (pip install clang-format==$CLANG_FORMAT_PINNED_VERSION) or set PRE_COMMIT_CLANG_FORMAT=/path/to/clang-format."
     fi
+
+    echo "pre-commit: checking legacy C++ formatting..."
+    CPP_FAIL=0
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        if ! "$CLANG_FORMAT_BIN" --dry-run -Werror --style=file "$file"; then
+            echo "  ${RED}badly formatted:${RESET} $file"
+            CPP_FAIL=1
+        fi
+    done <<< "$STAGED_CPP"
+
+    [ "$CPP_FAIL" -eq 0 ] || fail "clang-format failed. Fix with: clang-format -i <file>; then re-stage."
+    warn "legacy C++ was staged: build/CTest are not run by this hook. Run the manual GitHub workflow with run_legacy_cpp before merging."
 fi
 
 echo "pre-commit: all checks passed."

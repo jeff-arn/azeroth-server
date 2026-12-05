@@ -11,14 +11,14 @@
 //! - `spawn_creature`/`spawn_gameobject` refuse a
 //!   spawn whose signed `game_event` is positive
 //!   while the event is inactive, or negative while
-//! the event is active (per-cell materialization on transitions;
+//!   the event is active (per-cell materialization on transitions;
 //!   only loaded cells exist here, so transitions re-evaluate loaded
 //!   cells). This also covers respawns, which re-run `spawn_creature`.
 //! - A transition despawns/materializes the signed spawn lists (only
 //!   guids whose cell is loaded or that are currently live).
 //! - `game_event_creature_data` re-templating (entry/display/equipment/
 //!   spells) applies at spawn and on toggle, with entry-swap semantics
-//! within the existing [`creature_update_entry`] subset (full
+//!   within the existing [`creature_update_entry`] subset (full
 //!   stat re-init is unmodeled there).
 //!
 //! UNMODELED: pools (event-manager pool spawn/unspawn) — no pool manager
@@ -258,7 +258,7 @@ impl Map {
         self.game_event_apply_spells(guid, data, false);
     }
 
-    /// `ApplyGameEventSpells`(data,
+    /// `ApplyGameEventSpells(data,
     /// apply)`: remove the opposite spell's aura (if
     /// it applies an aura) and triggered-cast the
     /// direction's spell on self.

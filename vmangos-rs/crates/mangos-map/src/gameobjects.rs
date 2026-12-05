@@ -98,8 +98,7 @@ pub fn trap_data(info: &GameObjectInfo) -> TrapData {
 }
 
 impl Map {
-    /// `GenerateLocalLowGuid`(HIGHGUID_GAMEOBJECT)`
-    ///.
+    /// `GenerateLocalLowGuid(HIGHGUID_GAMEOBJECT)`.
     fn next_go_low(&mut self) -> u32 {
         loop {
             self.go_low_counter += 1;
@@ -241,7 +240,7 @@ impl Map {
         }
     }
 
-    /// `RemoveGameObject`(GameObject*, bool)`
+    /// `RemoveGameObject(GameObject*, bool)`
     /// without the object deletion
     /// itself (callers delete when the 's `del`
     /// or `JUST_DEACTIVATED` arm applies).
@@ -1170,7 +1169,7 @@ impl Map {
         }
     }
 
-    /// Script-side `Use`(Unit*)` subset
+    /// Script-side `Use(Unit*)` subset
     /// for direct calls
     /// (summoned-object uses, linked traps): AI
     /// intercept, the `GetCooldown` gate, and the

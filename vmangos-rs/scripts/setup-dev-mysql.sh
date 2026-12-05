@@ -7,7 +7,7 @@
 # - Local dev machine only. Never point MYSQL_ADMIN at production.
 # - Drops and recreates the three fixture DBs. Whatever was in them is
 #   gone; they are fixtures, not data. (The world DB cannot be built from
-#   this repo alone: no base world dump is tracked, CLAUDE.md "What
+#   this repo alone: no base world dump is tracked, AGENTS.md "What
 #   lives in this repo", so `mangos`/world is skipped.)
 # - Credentials: reads vmangos-rs/.env.test if present, else generates a
 #   dev-only password and writes that file (mode 600, gitignored).

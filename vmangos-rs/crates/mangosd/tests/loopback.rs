@@ -3134,6 +3134,22 @@ impl Client {
         }
     }
 
+    async fn read_until_pong(&mut self) -> Vec<u8> {
+        loop {
+            let (op, body) = self
+                .read_packet()
+                .await
+                .expect("timed out waiting for pong");
+            match op {
+                opcode::SMSG_PONG => return body,
+                // World/login traffic can be enqueued ahead of the
+                // socket-answered pong; it is not an ordering error.
+                169 | 502 | 706 | 756 | 146 => {}
+                other => panic!("unexpected opcode {other} while waiting for pong"),
+            }
+        }
+    }
+
     async fn send_packet(&mut self, op: u16, body: &[u8]) {
         let size = u16::try_from(body.len() + 4).expect("size");
         let mut header = [0u8; 6];
@@ -4307,8 +4323,8 @@ async fn auth_then_ping_pong_and_enum() {
     assert_eq!(body, 0xDEAD_BEEFu32.to_le_bytes());
 
     client.send_packet(opcode::CMSG_PING, &ping_body).await;
-    let (op, _) = client.read_packet().await.expect("second pong");
-    assert_eq!(op, opcode::SMSG_PONG);
+    let body = client.read_until_pong().await;
+    assert_eq!(body, 0xDEAD_BEEFu32.to_le_bytes());
 
     assert_social_flow(&mut client).await;
     assert_who_replies(&mut client).await;
@@ -7761,8 +7777,13 @@ async fn skinning_round_trip() {
     // kill-time flag was never set.
     expect_cast_fail(&mut client, 9211, critter, 116, "live critter skin").await;
 
-    // One-shot the beast.
-    cast_at(&mut client, 9210, beast).await;
+    // One-shot the beast. Repeat the cast because the level-14
+    // target can resist/miss the level-12 hunter's first cast;
+    // casts at the resulting corpse are harmless.
+    for _ in 0..3 {
+        cast_at(&mut client, 9210, beast).await;
+        let _ = flush_packets(&mut client).await;
+    }
     // Death proof is the body window (mirror the asserted
     // loot round trip).
     let mut body: Option<Vec<u8>> = None;
@@ -8133,8 +8154,14 @@ async fn pickpocket_round_trip() {
 
     // Killing the victim wipes the mark
     // (`GenerateLootForBody` parity) and generates the
-    // body: the corpse window carries body gold.
-    cast_at(&mut client, 9210, pick).await;
+    // body: the corpse window carries body gold. Repeat the
+    // kill cast because the level-14 victim can resist/miss
+    // the level-12 hunter's first cast; casts at the
+    // resulting corpse are harmless.
+    for _ in 0..3 {
+        cast_at(&mut client, 9210, pick).await;
+        let _ = flush_packets(&mut client).await;
+    }
     let mut body: Option<Vec<u8>> = None;
     for _ in 0..10 {
         let _ = flush_packets(&mut client).await;

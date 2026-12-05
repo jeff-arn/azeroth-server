@@ -1,1 +1,0 @@
-{"class": "Rogue", "spell_id": 6774, "name": "rank-mana", "bucket": "rankresid", "rank": null, "rank_count": null, "is_last_rank": null, "attempts": 1, "verdict": "PASS", "reason": null, "phase": null, "expected_failure": false, "target_guid": 900020, "evidence": "5171: delta=5 ticks=1 (cost 25); 6774: delta=5 ticks=1 (cost 25)", "pre": "", "post": "", "packets": []}

@@ -1,27 +1,38 @@
 # vmangos-rs
 
-Rust port of the vmangos game server, built phase by phase per
-[`docs/RUST_MIGRATION_ARCHITECTURE.md`](../docs/RUST_MIGRATION_ARCHITECTURE.md)
-(crate map §12, sequencing §13). Started from scratch on 2026-10-16;
-there is no prior Rust code in this tree.
+Rust implementation of the Azeroth game server — the production `mangosd` (world) and `realmd` (auth) binaries. The C++ tree it replaced (`../vmangos/`) is deprecated and kept as the semantic oracle. Working rules: [`../AGENTS.md`](../AGENTS.md) and [`../.agents/rules/rust.md`](../.agents/rules/rust.md). Originally built phase by phase against [`../docs/RUST_MIGRATION_ARCHITECTURE.md`](../docs/RUST_MIGRATION_ARCHITECTURE.md) (now historical).
 
-## Layout
+## Crates
 
-Crates are created only when their phase starts — do not scaffold the
-full §12 map up front.
+| Crate | Role |
+|---|---|
+| `mangosd` | World server binary: Tokio runtime, world actor, session/socket handling, bot hosting |
+| `mangos-auth` | Auth server binary (`realmd`): SRP6 logon, realm list, patch transfer |
+| `mangos-assets` | LE-explicit parsers for extracted client data (maps/vmaps); terrain & collision queries |
+| `mangos-bots` | Bot AI: scored behaviors, formation/breadcrumb, chat, director, AH bot, spell kit, talents |
+| `mangos-build-info` | Git revision stamping for the binaries |
+| `mangos-config` | Byte-compatible VMaNGOS `.conf` parser |
+| `mangos-db` | MySQL access layer (actor, per-character serial lanes, migration census gate) |
+| `mangos-dbc` | DBC (WDBC) parsing with produce/index store semantics |
+| `mangos-detour` | Navmesh loading/path queries over vendored Detour (the workspace's one `unsafe` FFI exception) |
+| `mangos-entities` | Entity value store and object-update block building |
+| `mangos-guid` | `ObjectGuid` wire/DB identity types, byte-compatible with the C++ layout |
+| `mangos-log` | File logging in the production line format |
+| `mangos-map` | Map/grid/visibility simulation and update replication |
+| `mangos-movement` | Movement splines + `SMSG_MONSTER_MOVE` builder, f32/byte-exact |
+| `mangos-protocol` | 1.12.1 wire types (auth + world), SRP6, WNL hook framing |
+| `mangos-scripts-engine` | DB script engine data (ScriptInfo, EventAI, conditions, texts) |
+| `mangos-spells` | Spell data and deterministic spell math |
+| `mangos-threat` | Per-creature threat tables |
+| `mangos-world-data` | Read-only static world stores loaded at boot |
 
-| Crate | Phase | Maps to |
-|---|---|---|
-| `crates/mangos-guid` | 0 (pattern crate) | `vmangos/src/game/ObjectGuid.{h,cpp}`, packed GUID in `ByteBuffer.h` |
+Create new crates only when the work needs one — no speculative scaffolding.
 
 ## Toolchain
 
 - Edition 2024, `rust-version` floor 1.85 (workspace `Cargo.toml`).
-- `rust-toolchain.toml` pins 1.98.1 for rustup/CI. The current dev Mac
-  uses Homebrew rustc 1.98.1 without rustup, so the pin is honoured by
-  CI and rustup users only; keep Homebrew in step manually.
-- `unsafe_code` is forbidden workspace-wide; the Detour FFI crate
-  (Phase 2 spike) will be the named exception when it exists.
+- `rust-toolchain.toml` pins 1.98.1 for rustup/CI. A Homebrew-rustc dev machine must be kept in step manually.
+- `unsafe_code` is forbidden workspace-wide except `mangos-detour`.
 
 ## Gates
 
@@ -29,10 +40,8 @@ full §12 map up front.
 ./ci.sh   # fmt --check, clippy -D warnings, build, test
 ```
 
-## Live DB tests
+The root GitHub workflow runs this same script on pull requests, main pushes, and manual runs.
 
-Database-backed tests are `#[ignore]`d and read `TEST_MYSQL_URL`
-(e.g. `mysql://mangos:<dev-pw>@localhost:3306/realmd`). `ci.sh` runs
-them only when that variable is set, mirroring the convention recorded
-in the migration document (§5). Fixture setup lives with the `mangos-db`
-crate when it is created in Phase 1.
+## Live DB / fixture tests
+
+Database- and asset-backed tests are `#[ignore]`d and env-gated (`TEST_MYSQL_URL*`, `MANGOS_DBC_DIR`, `MANGOS_MAPS_DIR`, `MANGOS_VMAPS_DIR`, `MANGOS_MMAPS_DIR`, `MANGOS_DATADIR`, oracle vars). `ci.sh` runs each group only when its variables are set and says so when skipping — a skipped group is unverified surface, not a pass. Oracle generators and scripted drivers live in `scripts/`.

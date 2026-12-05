@@ -188,7 +188,7 @@ impl Map {
         TRAINER_SPELL_GREEN
     }
 
-    /// `send_trainer_gossip`(textId, guid)` with
+    /// `send_trainer_gossip(textId, guid)` with
     /// an empty menu (the trainer rejection shape).
     fn send_trainer_gossip(&mut self, guid: ObjectGuid, npc_guid: ObjectGuid, text_id: u32) {
         let mut writer = PacketWriter::new();
@@ -200,7 +200,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `is_trainer_of`(player, msg)`.
+    /// `is_trainer_of(player, msg)`.
     pub(crate) fn is_trainer_of(
         &mut self,
         guid: ObjectGuid,
@@ -486,7 +486,7 @@ impl Map {
         self.send_to_player(guid, packet);
     }
 
-    /// `packet` handler`.
+    /// `packet` handler.
     pub fn trainer_buy_spell(&mut self, guid: ObjectGuid, npc_guid: ObjectGuid, spell_id: u32) {
         if !self.npc_if_can_interact_with(guid, npc_guid, NPC_FLAG_TRAINER)
             || !self.is_trainer_of(guid, npc_guid, true)

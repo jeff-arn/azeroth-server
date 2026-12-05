@@ -3941,7 +3941,7 @@ impl Map {
         // (escort/scene sequencing lives in creature AI, done elsewhere).
     }
 
-    /// `QuestAcceptGO_beached_sea` (go_beached_quest script): quest id
+    /// `QuestAcceptGO_beached_sea` (`go_beached_quest` script): quest id
     /// selects which beach-found item to grant.
     /// Grants the matching item when one matches; nothing further.
     pub(super) fn go_beached_quest_accept(

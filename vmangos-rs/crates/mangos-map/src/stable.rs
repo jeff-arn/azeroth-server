@@ -139,8 +139,7 @@ impl Map {
         self.send_to_player(player, packet);
     }
 
-    /// `packet` handler`
-    ///.
+    /// `packet` handler.
     pub fn list_stabled_pets(&mut self, player: ObjectGuid, npc: ObjectGuid) {
         // The 's `npc_if_can_interact_with` rejects
         // non-hunters for the stablemaster mask

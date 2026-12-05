@@ -1,0 +1,60 @@
+# Testing rules
+
+This project has real gates. "Tested" means the gate for the layer you touched is green — plus an in-game smoke test when the change is client-visible gameplay. CI is `.github/workflows/ci.yml`; the sections below mirror it.
+
+## Pre-commit gates
+
+`.githooks/pre-commit` (wire with `git config core.hooksPath .githooks`) always runs the staged `gitleaks` scan, then trigger-based local gates: Rust-affecting staged paths run format, Clippy, and the full workspace unit tests; Python-affecting staged paths run Ruff on staged files and the pytest unit suite; legacy-C++ staged sources run only the pinned format check. Formatters are check-only and never rewrite the index. The hook refuses gate-relevant partially staged files and hard-fails on missing/wrong-version tools for a triggered stack. It does not run DB/fixture-gated Rust suites, Python integration tests, legacy C++ builds/CTest, or in-game smoke — CI and the layer gates below still own those.
+
+## Gates by layer
+
+### Rust game server (`vmangos-rs/`)
+
+```bash
+vmangos-rs/ci.sh   # cargo fmt --check, clippy -D warnings, build, test
+```
+
+- GitHub Actions runs this same script, so the hosted and local Rust gates cannot drift. Still run it locally on nautilus before calling a Rust change done instead of using a pull request as the first compiler.
+- Live-DB and production-fixture suites are `#[ignore]`d and env-gated (`TEST_MYSQL_URL*`, `MANGOS_*_DIR`, oracle fixtures). GitHub does not provide those fixtures, so its run explicitly skips them. Run the relevant ones locally when you touch DB, asset, spell, map, or save code; if the env isn't available, say which suites you did **not** run.
+- Scripted oracle/driver harnesses live in `vmangos-rs/scripts/` (wire probes, `scripted_driver.py`, `*_oracle_gen.py`). Prefer extending those for protocol/behavior proofs over ad hoc manual checks.
+- The DB migration census test in `mangos-db` fails if schema files and census disagree — see `.agents/rules/database.md`.
+
+### Python services & scripts
+
+```bash
+ruff check . && ruff format --check .     # pinned ruff 0.17.6
+pytest -q -m "not integration"           # unit suites, every PR
+pytest -q -m integration                 # MariaDB-backed, main pushes + manual CI runs
+```
+
+- Suites: `dashboard/tests/`, `discord-bot/tests/`, `scripts/tests/` (paths wired in `pyproject.toml`, importlib mode). Unit tests mock the DB; integration tests need `TEST_DB_*` env against a real MariaDB/MySQL.
+- Dashboard changes must keep `test_api_shapes.py` truthful: shape changes are allowed in development phase, but the test and the `docs/ARCHITECTURE.md` table change in the same commit.
+- `dashboard/auth.py` SRP6 vectors (`test_auth.py`) are a hard gate — a silent regression there locks every account out of the dashboard.
+
+### Legacy C++ (`vmangos/` — deprecated)
+
+No changes should land here. If you must build it as an oracle: `cmake` build plus its doctest binary (`-DBUILD_TESTS=ON`, target `vmangos_tests`). Routine CI deliberately skips it; the root workflow has a manual `run_legacy_cpp` dispatch option that checks formatting (pinned clang-format 18.1.8), builds, and runs CTest.
+
+## In-game smoke tests (atlas)
+
+Automated gates don't cover client-visible gameplay. For bot behavior, spell, movement, or WNL hook changes:
+
+- Log in with the 1.12.1 client on **atlas** against a server running your build.
+- For bot AI: a 5-man Deadmines clear (or equivalent) watching tank survival, healer mana, caster range discipline, formation stacking/jitter, and clean pull completion.
+- For WNL families: verify both a greeted addon client (feature works) and a stock client (total silence — see the silent-client rule in `.agents/rules/wow-domain.md`).
+- Record what you ran and observed on the Linear issue. Screenshots and log excerpts count as evidence; an unverified path is named as unverified, not omitted.
+
+## Database changes
+
+- Rebuild/reset the affected DB from base schema and boot the server against it. If you added a migration file, run it twice — the second run must be a no-op — and confirm the `mangos-db` census agrees.
+
+## Test hygiene
+
+- A failing test is investigated, not rewritten on sight: first decide whether the code or the test is wrong, then fix that one with intent. Never delete or `#[ignore]` a test to get a gate green.
+- A flaky test is a failing test (race, ordering, external fixture state) — the bench fixture reset (`scripts/reset-bench-gate.sh`) exists for the known shared-character case.
+- Don't test generated output (talent arrays, opcode tables) — test the generator. Don't test third-party libraries.
+- Naming: Rust tests follow the crate's existing style; Python tests are `test_<thing>_<condition>`.
+
+## Reporting
+
+Your change report is part of the test record. State: gates run (exact commands), suites skipped and why, smoke scenario run on atlas (if any), and anything left unverified — especially the env-gated Rust suites that GitHub cannot run.

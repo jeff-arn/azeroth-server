@@ -1,1 +1,0 @@
-{"class": "Warrior", "spell_id": 25289, "name": "aura-bounce", "bucket": "rankresid", "rank": null, "rank_count": null, "is_last_rank": null, "attempts": 1, "verdict": "PASS", "reason": null, "phase": null, "expected_failure": false, "target_guid": 900015, "evidence": "bounce+replacement green for [(6673, 25289)]", "pre": "", "post": "", "packets": []}

@@ -549,8 +549,8 @@ impl Map {
         if out < 0.0 { 0.0 } else { out }
     }
 
-    /// Damage-calculation tail + non-melee damage log
-    /// + health application. `aura_holder` is Some for
+    /// Damage-calculation tail, non-melee damage log,
+    /// and health application. `aura_holder` is Some for
     /// periodic ticks (periodic log instead of
     /// non-melee log).
     #[allow(

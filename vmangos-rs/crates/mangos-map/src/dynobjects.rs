@@ -116,7 +116,7 @@ impl Map {
         (raw != 0).then(|| ObjectGuid::from_raw(raw))
     }
 
-    /// `RemoveDynObject`(spellId)`: the
+    /// `RemoveDynObject(spellId)`: the
     /// channel-end cleanup (`cancel` and the
     /// channel-finish path both call it).
     pub(crate) fn remove_dynobjects_by_spell(&mut self, caster: ObjectGuid, spell_id: u32) {
