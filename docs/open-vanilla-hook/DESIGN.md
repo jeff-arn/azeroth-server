@@ -1,11 +1,13 @@
 # Open Vanilla Server Hook (HI/WNL) — S0 architecture design
 
+> **Status update (2026-12):** slices S0–S13 shipped; this file remains the wire-shape spec for the hook and its follow-ups (JEF-223/224/225). Two framing facts have since changed and override §1 below: the project phase is now `development` (the append-only/"real characters" constraint in §1 item 1 no longer binds; new tables remain good practice, and the `mangos-db` census rule in §1 item 2 still applies), and the C++ engine is now deprecated globally, not just for this epic. Rules of record: [AGENTS.md](../../AGENTS.md).
+
 Gate document for Linear [P-JEF-5](https://linear.app/jeff-arn/project/open-vanilla-server-hook-hi-wnl-adb5f9c93812) epic
 [JEF-194](https://linear.app/jeff-arn/issue/JEF-194/add-open-vanilla-server-hook-hi-wnl-so-the-full-addon-suite-works),
 branch `ui-backend-support`. Every later slice (S1 transport, S2 scoping, S3–S11 families,
 S12 verification) implements against this file. Where this file and a slice issue disagree on a
 wire shape, the client handler body wins and this file must be corrected in the same diff that
-proves it; where this file and [CLAUDE.md](../../CLAUDE.md) disagree on a rule, `CLAUDE.md` wins.
+proves it; where this file and [AGENTS.md](../../AGENTS.md) disagree on a rule, `AGENTS.md` wins.
 
 **Pinned client.** `orionopenwow/vanilla-remastered-ui` release **1.47.0** at
 `6fd5057003a7c438de842cc7e138d4864aee7c57` ("Sync from Open Vanilla a11f0cef5e: Release 1.47.0").
@@ -19,7 +21,7 @@ as wire-format evidence (how the 1.12.1 client turns an `SMSG_MESSAGECHAT` body 
 
 ## 1. Binding constraints
 
-1. **Production phase** ([CLAUDE.md](../../CLAUDE.md)): real characters exist. DB migrations are
+1. **Production phase** ([AGENTS.md](../../AGENTS.md)): real characters exist. DB migrations are
    append-only (never edit a shipped migration, never `DROP`/narrow a player-data column),
    dashboard JSON shapes are stable, save formats are locked. Every WNL table below is therefore a
    **new table** reached through a new `vmangos/sql/migrations/*_characters.sql` (or `*_logs.sql`)
@@ -33,7 +35,7 @@ as wire-format evidence (how the 1.12.1 client turns an `SMSG_MESSAGECHAT` body 
    [mangos-db actor](../../vmangos-rs/crates/mangos-db/src/actor.rs), empty-string-not-NULL blobs.
    WNL persistence follows the same rules; WNL never invents a second save path for talents, loot,
    money, or items — it reuses the existing save machinery and stores only hook-private state.
-4. **Protocol freeze** ([protocol map](../migration-map/protocol.md)): 1.12.1 framing, 828-slot
+4. **Protocol freeze** (protocol map; removed to git history in the 2026-12 docs cleanup): 1.12.1 framing, 828-slot
    opcode table, `SessionStatus` gates, `PacketProcessing` affinities. WNL adds **no opcode**.
    It rides `SMSG_MESSAGECHAT` (150) down and `CMSG_MESSAGECHAT` up, both already routed.
 5. **Silent-client rule** (§3.6): a stock 1.12.1 client, a client with Pure Vanilla mode on, and a
@@ -46,9 +48,9 @@ as wire-format evidence (how the 1.12.1 client turns an `SMSG_MESSAGECHAT` body 
 
 Server (this repo, read in full or in the cited window):
 
-- [CLAUDE.md](../../CLAUDE.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md),
+- [AGENTS.md](../../AGENTS.md), [docs/ARCHITECTURE.md](../ARCHITECTURE.md),
   [docs/RUST_MIGRATION_ARCHITECTURE.md](../RUST_MIGRATION_ARCHITECTURE.md) (§3.5, §5, §12),
-  [docs/migration-map/protocol.md](../migration-map/protocol.md).
+  `docs/migration-map/protocol.md` (removed to git history in the 2026-12 docs cleanup).
 - [mangos-protocol lib](../../vmangos-rs/crates/mangos-protocol/src/lib.rs) and
   [mangosd lib](../../vmangos-rs/crates/mangosd/src/lib.rs) (crate/module inventories, `ServerConfig`).
 - [chat.rs](../../vmangos-rs/crates/mangosd/src/chat.rs) (`parse_message_chat`, `build_chat_packet`,
@@ -156,7 +158,7 @@ fire twice.
 
 Length budget per physical line: the client's own upward lines are capped by the 255-byte chat
 limit, and downward chat text must stay well under the `0x2800` packet guard
-([protocol map](../migration-map/protocol.md)). This design caps one carrier line's **text** at
+(protocol map; removed to git history in the 2026-12 docs cleanup). This design caps one carrier line's **text** at
 **240 bytes** (`WNL\t` + tag + payload included) so the same encoder serves every carrier,
 including any future relay through a chat-typed path. Longer logical bodies use chunking (§3.3).
 Text is bytes, not chars: the encoder must split on UTF-8 boundaries and count bytes.
@@ -378,7 +380,7 @@ whole world as a dependency anyway.
 | Family services | `mangosd/src/world_actor/wnl_*.rs` per slice (or one `wnl/` submodule dir if files multiply) | Push loops hang off existing ticks (world 50 ms tick, map update, combat events) — no new thread, no new timer wheel. Each service reads world state through the same accessors its neighbouring handler uses. |
 | Persistence | `mangos-db/src/wnl_*.rs` per table-owning slice | Prepared-style queries through the per-DB actor with the character low-GUID as serial lane, exactly like [character_save.rs](../../vmangos-rs/crates/mangos-db/src/character_save.rs). |
 | Static data | Existing owners | Quest/NPC/item/spawn facts from `mangos-world-data` stores already loaded at boot (`quest_template`, `creature_template`, `spawns`, `item_prototype`, `vendor_items`, …); zone coordinate conversion from DBC `WorldMapArea` via `mangos-dbc` (new reader if absent — flagged §7.1); achievement catalogue as a checked-in data table generated from client `Data.lua` (§7.5). |
-| Config | [ServerConfig](../../vmangos-rs/crates/mangosd/src/lib.rs:84) | `OpenVanilla.Enable` (master, default off until S1 acceptance, then on), `OpenVanilla.Carrier` (`addon` default, `system` fallback), per-family `OpenVanilla.<Family>.Enable` booleans defaulting to the master, `OpenVanilla.HiVersion` (default `1`). Keys documented in the `.conf.example` template in the S1 diff; live conf files stay gitignored per [CLAUDE.md](../../CLAUDE.md). |
+| Config | [ServerConfig](../../vmangos-rs/crates/mangosd/src/lib.rs:84) | `OpenVanilla.Enable` (master, default off until S1 acceptance, then on), `OpenVanilla.Carrier` (`addon` default, `system` fallback), per-family `OpenVanilla.<Family>.Enable` booleans defaulting to the master, `OpenVanilla.HiVersion` (default `1`). Keys documented in the `.conf.example` template in the S1 diff; live conf files stay gitignored per [AGENTS.md](../../AGENTS.md). |
 
 Why not `mangos-protocol` for dispatch: dispatch needs session security, player/map lookups, and
 DB actors — all `mangosd` state. Why not only `mangosd` for the codec: S12 verification and every

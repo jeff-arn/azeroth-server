@@ -72,7 +72,7 @@ const QUEST_STATUS_INCOMPLETE: i32 = 3;
 const TEAM_ALLIANCE: u32 = 469;
 /// `HORDE` team faction id.
 const TEAM_HORDE: u32 = 67;
-/// the world configuration value` for the 1.12 content patch
+/// The world configuration value for the 1.12 content patch
 /// (progression index 10).
 const WOW_PATCH: i32 = 10;
 /// `GO_STATE_READY`.
@@ -633,7 +633,7 @@ impl Map {
         }
     }
 
-    /// `GetTeam`` as the numeric team id.
+    /// `GetTeam` as the numeric team id.
     pub(crate) fn player_team_id(&self, guid: ObjectGuid) -> u32 {
         let Some(entry) = self.players.get(&guid) else {
             return 0;
@@ -663,7 +663,7 @@ impl Map {
             })
     }
 
-    /// `IsCurrentQuest`(quest, completedOrNot)`.
+    /// `IsCurrentQuest(quest, completedOrNot)`.
     fn player_quest_taken(&self, target: Option<ObjectGuid>, quest: i32, mode: i32) -> bool {
         if quest <= 0 {
             return false;
@@ -2634,7 +2634,7 @@ impl Map {
         });
     }
 
-    /// the near-teleport(home)` for the respawn
+    /// The near-teleport(home) for the respawn
     /// family: snap to the stored home position (cell +
     /// watchers handled by the relocation path).
     pub(crate) fn teleport_home(&mut self, guid: ObjectGuid) {

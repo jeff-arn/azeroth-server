@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Local CI-equivalent gate for the Rust workspace. The root GitHub
-# workflow (.github/workflows/ci.yml) has no Rust job yet; until one is
-# added with owner approval, this script is the gate of record
-# (docs/RUST_MIGRATION_ARCHITECTURE.md Phase 0 exit criteria).
+# Shared gate for the Rust workspace. Developers run it locally, and the
+# root GitHub workflow (.github/workflows/ci.yml) runs this same script on
+# pull requests, main pushes, and manual runs. The env-gated suites below
+# normally run only on a developer machine with local DBs/fixtures present.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo build --workspace --all-targets
-cargo test --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked --workspace --all-targets
+cargo test --locked --workspace
 
 # Live DB tests are #[ignore]d and env-gated; they run only when a dev
 # MySQL URL is provided (see README.md and docs section 5).

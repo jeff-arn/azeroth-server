@@ -75,9 +75,9 @@ pub mod member_flag {
     pub const MUTED: u8 = 0x08;
 }
 
-/// The WorldDefense channel id.
+/// The `WorldDefense` channel id.
 pub const CHANNEL_ID_WORLD_DEFENSE: u32 = 23;
-/// GuildRecruitment flag set, checked literally on join.
+/// `GuildRecruitment` flag set, checked literally on join.
 const GUILD_RECRUITMENT_FLAGS: u8 = 0x38;
 
 /// The world actor's view of one online player for

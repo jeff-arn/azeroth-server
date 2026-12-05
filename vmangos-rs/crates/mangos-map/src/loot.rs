@@ -298,7 +298,7 @@ impl LootState {
         self.gold == 0 && self.unlooted_count == 0
     }
 
-    /// `IsAllowedLooter`(guid, false)`.
+    /// `IsAllowedLooter(guid, false)`.
     #[must_use]
     pub fn is_allowed_looter(&self, guid: ObjectGuid) -> bool {
         self.allowed_looters.contains(&guid)
@@ -1063,7 +1063,7 @@ impl Map {
         self.loots.insert(victim, state);
     }
 
-    /// `SetDeathState`(JUST_DIED)` skinnable
+    /// `SetDeathState(JUST_DIED)` skinnable
     /// gate: the flag is
     /// set only for non-pets whose template has skinning
     /// loot with rows and whose kill was tapped (

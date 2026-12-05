@@ -9,7 +9,7 @@
 //!   (trade state is actor-side; the client cancels
 //!   trade when the taxi map opens).
 //! - UNMODELED: anticheat report on unknown-node
-//! activation attempts ( logs/reports only).
+//!   activation attempts ( logs/reports only).
 //! - UNMODELED: pet reagent return on the
 //!   flight-start unsummon (`PET_SAVE_REAGENTS`
 //!   collapses to `PET_SAVE_NOT_IN_SLOT` here).
@@ -220,7 +220,7 @@ impl Map {
         random_gender_display(&self.stores.display_addons, display, &mut self.rng)
     }
 
-    /// `Mount`(display)` taxi arm: mount
+    /// `Mount(display)` taxi arm: mount
     /// display + mount-cancel aura strip + temporary
     /// pet disable (the codebase's mount pet model).
     fn taxi_mount(&mut self, guid: ObjectGuid, display: u32) {
@@ -346,7 +346,7 @@ impl Map {
         self.activate_taxi_path_to(guid, nodes, Some(npc), 0, false);
     }
 
-    /// `activate_taxi_path_to`(nodes, npc, spellid, nocheck)`.
+    /// `activate_taxi_path_to(nodes, npc, spellid, nocheck)`.
     /// `npc` is `None` for the spell/script arm.
     #[allow(clippy::too_many_lines)] // one ActivateTaxiPathTo port
     pub fn activate_taxi_path_to(

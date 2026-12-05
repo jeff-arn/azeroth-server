@@ -1,5 +1,7 @@
 # Architecture for the C++→Rust Migration
 
+> **Historical (2026-12):** the migration this document planned is complete — the Rust server in [`../vmangos-rs/`](../vmangos-rs/) is production and the C++ tree is the deprecated oracle. The `rust-migration-evidence/` reports cited below (e.g. "05 §8") were removed from the tree during the agent-docs cleanup; they remain in git history before that commit. For current rules see [`../AGENTS.md`](../AGENTS.md); for the current architecture see [ARCHITECTURE.md](ARCHITECTURE.md). Read what follows as a point-in-time survey, not a description of today's system.
+
 **Purpose.** This document is the evidence base for a future Muse goal
 that migrates the C++ server (`vmangos/`) to Rust. It describes the codebase
 and the live production rig as they are today, the contracts a Rust

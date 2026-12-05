@@ -1,4 +1,4 @@
-//! VMap geometry: parsers + ray queries over `.vmo`/`.vmtree`/`.vmtile` data.
+//! `VMap` geometry: parsers + ray queries over `.vmo`/`.vmtree`/`.vmtile` data.
 //!
 //! File formats (little-endian, `VMAP_7.0` magic):
 //! - `.vmo` files: magic, `WMOD`, root id, then an

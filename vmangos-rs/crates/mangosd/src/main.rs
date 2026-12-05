@@ -3213,8 +3213,8 @@ async fn accept_loop(
 }
 
 /// Freeze detector: a plain thread watching the world actor's tick stamp.
-/// No signal handlers, no crash masking — a stalled world is logged at
-/// >10 s and the process exits non-zero at >30 s so the supervisor
+/// No signal handlers, no crash masking — a stalled world is logged after
+/// 10 s and the process exits non-zero after 30 s so the supervisor
 /// restarts it.
 fn spawn_watchdog(log: Arc<Log>, health: Arc<mangosd::world_actor::WorldHealth>) {
     use mangosd::world_actor::{WATCHDOG_ERROR_AFTER, WATCHDOG_EXIT_AFTER};

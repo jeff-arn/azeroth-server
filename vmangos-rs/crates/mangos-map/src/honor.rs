@@ -1,6 +1,6 @@
 //! Honor kill flows: civilian and racial-leader creature credit,
 //! damage-history split on player death, the map half that records
-//! the row, sends the PvP credit packet, and refreshes fields,
+//! the row, sends the `PvP` credit packet, and refreshes fields,
 //! plus the full honor-gain formula with patch gates.
 //! Rank math and CP rows live in `mangos-entities::honor`; the weekly
 //! maintenance lives in `mangos-db::honor`.
@@ -28,7 +28,7 @@ use crate::xp::{base_gain_level_factor, gray_level, xp_in_group_rate};
 const RACIAL_LEADER_HONOR: f32 = 488.0;
 /// `CREATURE_TYPE_TOTEM`.
 const CREATURE_TYPE_TOTEM: u32 = 11;
-/// Aura that suppresses PvP credit on the unit carrying it.
+/// Aura that suppresses `PvP` credit on the unit carrying it.
 const AURA_NO_PVP_CREDIT: u32 = 159;
 
 /// Full honor-gain formula with patch gates. The victim rank enters

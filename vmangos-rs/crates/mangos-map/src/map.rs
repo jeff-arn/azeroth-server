@@ -740,7 +740,7 @@ pub struct Map {
     /// counter (seeded past the DB guid space like
     /// `summon_counter`).
     pub(crate) go_low_counter: u32,
-    /// `m_ObjectSlotGuid`[4]` for
+    /// `m_ObjectSlotGuid[4]` for
     /// `SPELL_EFFECT_SUMMON_OBJECT_SLOT1..4`.
     pub(crate) unit_object_slots: HashMap<ObjectGuid, [Option<ObjectGuid>; 4]>,
     /// Live dynamic objects (the current scope).
@@ -1108,10 +1108,10 @@ impl Map {
         cell_id(position.x, position.y)
     }
 
-    /// `Add`(Player*)` subset: activates spawn cells in
+    /// `Add(Player*)` subset: activates spawn cells in
     /// range, registers the player, sends init-self, and
-    /// only then runs the first visibility pass
-    ///. Order matters: the local player
+    /// only then runs the first visibility pass.
+    /// Order matters: the local player
     /// create must precede surrounding object creates.
     pub fn add_player(
         &mut self,
@@ -1195,7 +1195,7 @@ impl Map {
         }
     }
 
-    /// `Remove`(Player*)` subset: out-of-range to
+    /// `Remove(Player*)` subset: out-of-range to
     /// viewers, returns the aggregate for logout handling.
     pub fn remove_player(&mut self, guid: ObjectGuid) -> Option<Player> {
         // The `Spell` object dies with the session:
@@ -2063,7 +2063,7 @@ impl Map {
         // after CreateObject2).
     }
 
-    /// `UpdateVisibilityOf`<T>` for one target.
+    /// `UpdateVisibilityOf<T>` for one target.
     fn update_visibility_of(
         &mut self,
         viewer_guid: ObjectGuid,
@@ -2515,7 +2515,7 @@ impl Map {
     }
 
     /// Forced heartbeat after an anticheat reject
-    /// (`SendHeartBeat`(true)` + the flag-test
+    /// (`SendHeartBeat(true)` + the flag-test
     /// `RemoveUnitMovementFlag`): strip `remove_flags`
     /// from the stored info, restamp, and send
     /// `MSG_MOVE_HEARTBEAT` to the mover and watchers.

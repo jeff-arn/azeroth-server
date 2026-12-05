@@ -7761,8 +7761,13 @@ async fn skinning_round_trip() {
     // kill-time flag was never set.
     expect_cast_fail(&mut client, 9211, critter, 116, "live critter skin").await;
 
-    // One-shot the beast.
-    cast_at(&mut client, 9210, beast).await;
+    // One-shot the beast. Repeat the cast because the level-14
+    // target can resist/miss the level-12 hunter's first cast;
+    // casts at the resulting corpse are harmless.
+    for _ in 0..3 {
+        cast_at(&mut client, 9210, beast).await;
+        let _ = flush_packets(&mut client).await;
+    }
     // Death proof is the body window (mirror the asserted
     // loot round trip).
     let mut body: Option<Vec<u8>> = None;
@@ -8133,8 +8138,14 @@ async fn pickpocket_round_trip() {
 
     // Killing the victim wipes the mark
     // (`GenerateLootForBody` parity) and generates the
-    // body: the corpse window carries body gold.
-    cast_at(&mut client, 9210, pick).await;
+    // body: the corpse window carries body gold. Repeat the
+    // kill cast because the level-14 victim can resist/miss
+    // the level-12 hunter's first cast; casts at the
+    // resulting corpse are harmless.
+    for _ in 0..3 {
+        cast_at(&mut client, 9210, pick).await;
+        let _ = flush_packets(&mut client).await;
+    }
     let mut body: Option<Vec<u8>> = None;
     for _ in 0..10 {
         let _ = flush_packets(&mut client).await;

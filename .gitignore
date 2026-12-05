@@ -40,12 +40,10 @@ __pycache__/
 # Canonical reference files are tracked explicitly via the allowlist below.
 docs/*
 !docs/ARCHITECTURE.md
-!docs/BOT_ARCHITECTURE_PROPOSAL.md
 !docs/BOT_LEVELING_DESIGN.md
 !docs/RUST_MIGRATION_ARCHITECTURE.md
-!docs/rust-migration-evidence/
-!docs/rust-migration-evidence/**
-!docs/migration-map/
+!docs/open-vanilla-hook/
+!docs/open-vanilla-hook/**
 
 # ============ Addon zip uploads ============
 dashboard/static/addons/*.zip
