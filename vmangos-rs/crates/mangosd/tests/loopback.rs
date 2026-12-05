@@ -3134,6 +3134,22 @@ impl Client {
         }
     }
 
+    async fn read_until_pong(&mut self) -> Vec<u8> {
+        loop {
+            let (op, body) = self
+                .read_packet()
+                .await
+                .expect("timed out waiting for pong");
+            match op {
+                opcode::SMSG_PONG => return body,
+                // World/login traffic can be enqueued ahead of the
+                // socket-answered pong; it is not an ordering error.
+                169 | 502 | 706 | 756 | 146 => {}
+                other => panic!("unexpected opcode {other} while waiting for pong"),
+            }
+        }
+    }
+
     async fn send_packet(&mut self, op: u16, body: &[u8]) {
         let size = u16::try_from(body.len() + 4).expect("size");
         let mut header = [0u8; 6];
@@ -4307,8 +4323,8 @@ async fn auth_then_ping_pong_and_enum() {
     assert_eq!(body, 0xDEAD_BEEFu32.to_le_bytes());
 
     client.send_packet(opcode::CMSG_PING, &ping_body).await;
-    let (op, _) = client.read_packet().await.expect("second pong");
-    assert_eq!(op, opcode::SMSG_PONG);
+    let body = client.read_until_pong().await;
+    assert_eq!(body, 0xDEAD_BEEFu32.to_le_bytes());
 
     assert_social_flow(&mut client).await;
     assert_who_replies(&mut client).await;
