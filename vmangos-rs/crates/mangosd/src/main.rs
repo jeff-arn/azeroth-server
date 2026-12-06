@@ -794,7 +794,9 @@ impl QuestRewardStore for MysqlQuestRewardStore {
         slot: u32,
         creator_low: u32,
         durability: u32,
+        charges: &str,
     ) -> Result<u32, DbError> {
+        let charges = charges.to_owned();
         self.characters.actor().call(move |conn| {
             mangos_db::quest_reward::create_reward_item(
                 conn,
@@ -805,6 +807,7 @@ impl QuestRewardStore for MysqlQuestRewardStore {
                 slot,
                 creator_low,
                 durability,
+                &charges,
             )
         })
     }
@@ -3804,10 +3807,11 @@ impl AhBotStore for MysqlAhBotStore {
             .call(move |conn| mangos_db::auction::save_ahbot_refresh_time(conn, now))
     }
 
-    fn create_ahbot_item(&self, item_id: u32, count: u32) -> Result<u32, DbError> {
+    fn create_ahbot_item(&self, item_id: u32, count: u32, charges: &str) -> Result<u32, DbError> {
+        let charges = charges.to_owned();
         self.characters
             .actor()
-            .call(move |conn| mangos_db::auction::create_ahbot_item(conn, item_id, count))
+            .call(move |conn| mangos_db::auction::create_ahbot_item(conn, item_id, count, &charges))
     }
 
     fn delete_item_instance(&self, item_guid: u32) -> Result<(), DbError> {

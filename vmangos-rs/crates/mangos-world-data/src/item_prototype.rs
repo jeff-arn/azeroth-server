@@ -192,6 +192,24 @@ pub struct ItemPrototype {
     pub discovered: bool,
 }
 
+impl ItemPrototype {
+    /// Spell-charge text for a freshly created item
+    /// instance: charges initialize from the prototype
+    /// (oracle `Item::CreateItem` `SetSpellCharges`), not
+    /// from zero. A zeroed row makes the sell-charge
+    /// scaling divide by the proto charges from a
+    /// zero numerator and silently pays 0 copper.
+    #[must_use]
+    pub fn fresh_charges_text(&self) -> String {
+        self.spells
+            .iter()
+            .map(|s| s.charges.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+            + " "
+    }
+}
+
 /// Loaded full prototypes by entry.
 #[derive(Clone, Debug, Default)]
 pub struct ItemPrototypes {
@@ -463,4 +481,25 @@ pub fn allowed_equip_slots(
         _ => {}
     }
     slots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_charges_mirror_proto_spells() {
+        let mut proto = ItemPrototype::default();
+        // Spell-less gear keeps the zero row (sell
+        // scaling skips it either way).
+        assert_eq!(proto.fresh_charges_text(), "0 0 0 0 0 ");
+        // A drink-like consumable (spell 430, one
+        // use): the fresh row carries the proto
+        // charges, so the sell scaling pays in full.
+        proto.spells[0].spell_id = 430;
+        proto.spells[0].charges = -1;
+        proto.spells[2].spell_id = 7;
+        proto.spells[2].charges = 3;
+        assert_eq!(proto.fresh_charges_text(), "-1 0 3 0 0 ");
+    }
 }

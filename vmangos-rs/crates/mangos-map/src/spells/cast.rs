@@ -290,18 +290,12 @@ impl Map {
         };
         // Script successful-start hook.
         self.spell_script_on_successful_start(caster, &spell, &mut cast_time);
-        let counter = self.unit_base_mut(caster).map_or(0, |u| {
-            let c = u.cast_counter;
-            u.cast_counter = u.cast_counter.wrapping_add(1);
-            c
-        });
         let position = self.unit_position(caster).unwrap_or_default();
         let from_proc = self.in_proc_cast;
         let (proc_attacker_flags, proc_victim_flags, can_trigger_procs) =
             crate::procs::spell_proc_context(&spell, options.triggered, from_proc);
         let cast = ActiveCast {
             spell_id,
-            cast_counter: counter,
             target,
             remaining_ms: i32::try_from(cast_time).unwrap_or(i32::MAX),
             total_ms: cast_time,
@@ -723,18 +717,18 @@ impl Map {
     }
 
     fn send_spell_start(&mut self, caster: ObjectGuid, cast: &ActiveCast, spell: &SpellEntry) {
-        let target_guid = match cast.target {
-            CastTarget::Unit(g) | CastTarget::Corpse(g) => g,
-            CastTarget::SelfCast | CastTarget::Dest(_) => caster,
-        };
+        // 1.12.1 `SendSpellStart`: item-or-caster guid, caster-unit
+        // guid, spell id, u16 flags, cast time, targets. No cast
+        // counter and no 32-bit flags: those shift every later
+        // field, so the stock client reads a garbage spell id and
+        // shows no cast bar (JEF-232).
         let mut payload = PacketWriter::new();
         payload.write_bytes(&Self::packed_guid_bytes(Self::cast_first_guid(
             caster, cast,
         )));
-        payload.write_bytes(&Self::packed_guid_bytes(target_guid));
-        payload.write_u8(cast.cast_counter);
+        payload.write_bytes(&Self::packed_guid_bytes(caster));
         payload.write_u32_le(spell.id);
-        payload.write_u32_le(CAST_FLAG_NONE);
+        payload.write_u16_le(CAST_FLAG_START_BASE);
         payload.write_u32_le(cast.total_ms);
         Self::targets_write(cast.target, caster, &mut payload);
         let packet = WorldPacket::with_body(op::SMSG_SPELL_START, payload.into_vec());
@@ -1158,7 +1152,6 @@ impl Map {
                 Some(&hit.ctx),
                 hit.custom_base_points,
                 hit.cast_item,
-                hit.cast_counter,
                 hit.triggered_by_aura_spell,
                 hit.triggered_by_spell,
                 hit.script_effect_pick,
@@ -1537,7 +1530,6 @@ impl Map {
                     ctx: ctx.clone(),
                     custom_base_points: cast.custom_base_points,
                     cast_item: cast.cast_item,
-                    cast_counter: cast.cast_counter,
                     triggered_by_aura_spell: cast.triggered_by_aura_spell,
                     triggered_by_spell: cast.triggered_by_spell,
                     script_effect_pick: cast.script_effect_pick,
@@ -1563,7 +1555,6 @@ impl Map {
                 Some(&ctx),
                 cast.custom_base_points,
                 cast.cast_item,
-                cast.cast_counter,
                 cast.triggered_by_aura_spell,
                 cast.triggered_by_spell,
                 cast.script_effect_pick,
@@ -1849,15 +1840,15 @@ impl Map {
         caster: ObjectGuid,
         spell_id: u32,
         target: ObjectGuid,
-        cast_counter: u8,
     ) {
+        // 1.12.1 `SendSpellGo` shape (no counter, u16 flags, no
+        // timestamp). The single hit echoes the oracle target list
+        // (one hit, no misses).
         let mut payload = PacketWriter::new();
         payload.write_bytes(&Self::packed_guid_bytes(caster));
-        payload.write_bytes(&Self::packed_guid_bytes(target));
-        payload.write_u8(cast_counter);
+        payload.write_bytes(&Self::packed_guid_bytes(caster));
         payload.write_u32_le(spell_id);
-        payload.write_u32_le(CAST_FLAG_NONE);
-        payload.write_u32_le(self.now_ms);
+        payload.write_u16_le(CAST_FLAG_GO_BASE);
         payload.write_u8(1);
         payload.write_u64_le(target.raw());
         payload.write_u8(0);
@@ -1874,19 +1865,17 @@ impl Map {
         hits: &[ObjectGuid],
         misses: &[(ObjectGuid, u8)],
     ) {
-        let target_guid = match cast.target {
-            CastTarget::Unit(g) | CastTarget::Corpse(g) => g,
-            CastTarget::SelfCast | CastTarget::Dest(_) => caster,
-        };
+        // 1.12.1 `SendSpellGo` + `WriteSpellGoTargets`: item-or-caster
+        // guid, caster-unit guid, spell id, u16 flags, hit/miss lists,
+        // targets. Same counter/timestamp hazard as the start packet
+        // (JEF-232).
         let mut payload = PacketWriter::new();
         payload.write_bytes(&Self::packed_guid_bytes(Self::cast_first_guid(
             caster, cast,
         )));
-        payload.write_bytes(&Self::packed_guid_bytes(target_guid));
-        payload.write_u8(cast.cast_counter);
+        payload.write_bytes(&Self::packed_guid_bytes(caster));
         payload.write_u32_le(spell.id);
-        payload.write_u32_le(CAST_FLAG_NONE);
-        payload.write_u32_le(self.now_ms);
+        payload.write_u16_le(CAST_FLAG_GO_BASE);
         payload.write_u8(hits.len() as u8);
         for h in hits {
             payload.write_u64_le(h.raw());

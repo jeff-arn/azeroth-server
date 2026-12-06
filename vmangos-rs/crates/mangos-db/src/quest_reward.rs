@@ -58,19 +58,21 @@ pub fn create_reward_item(
     slot: u32,
     creator_low: u32,
     durability: u32,
+    charges: &str,
 ) -> Result<u32, DbError> {
     let item_low = next_item_guid(conn)?;
     conn.exec_drop(
         "INSERT INTO `item_instance` (`guid`, `item_id`, `owner_guid`, `creator_guid`, \
          `gift_creator_guid`, `count`, `duration`, `charges`, `flags`, `enchantments`, \
          `random_property_id`, `durability`, `text`, `generated_loot`) \
-         VALUES (?, ?, ?, ?, 0, ?, 0, '0 0 0 0 0 ', 0, ?, 0, ?, 0, 0)",
+         VALUES (?, ?, ?, ?, 0, ?, 0, ?, 0, ?, 0, ?, 0, 0)",
         (
             item_low,
             item_id,
             owner_low,
             creator_low,
             count,
+            charges,
             plain_enchantments(),
             durability,
         ),

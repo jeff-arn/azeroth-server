@@ -581,7 +581,7 @@ pub trait AhBotStore: Send + Sync {
     /// # Errors
     ///
     /// Returns [`DbError`] on driver failure.
-    fn create_ahbot_item(&self, item_id: u32, count: u32) -> Result<u32, DbError>;
+    fn create_ahbot_item(&self, item_id: u32, count: u32, charges: &str) -> Result<u32, DbError>;
 
     /// Deletes one item instance.
     ///
@@ -719,6 +719,7 @@ pub trait QuestRewardStore: Send + Sync {
         slot: u32,
         creator_low: u32,
         durability: u32,
+        charges: &str,
     ) -> Result<u32, DbError>;
 
     /// Sets a stack count (0 deletes both rows).
@@ -3124,11 +3125,11 @@ impl World {
                 );
                 continue;
             };
-            let item_low = match self
-                .deps
-                .ah_bot
-                .create_ahbot_item(listing.item_id, listing.stack_size)
-            {
+            let item_low = match self.deps.ah_bot.create_ahbot_item(
+                listing.item_id,
+                listing.stack_size,
+                &proto.fresh_charges_text(),
+            ) {
                 Ok(guid) => guid,
                 Err(e) => {
                     self.log.out(
@@ -3178,7 +3179,7 @@ impl World {
                     gift_creator_guid: 0,
                     count: listing.stack_size,
                     duration: 0,
-                    charges: "0 0 0 0 0 ".to_owned(),
+                    charges: proto.fresh_charges_text(),
                     flags: 0,
                     enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_owned(),
                     random_property_id: 0,
@@ -6971,6 +6972,7 @@ impl World {
         bag: u32,
         slot: u32,
         count: u32,
+        charges: &str,
     ) -> bool {
         match self.deps.quest_reward.create_reward_item(
             owner,
@@ -6980,6 +6982,7 @@ impl World {
             slot,
             0,
             max_durability,
+            charges,
         ) {
             Ok(item_guid) => {
                 self.deps.world_stores.observe_item_guid(item_guid);
@@ -6990,7 +6993,7 @@ impl World {
                             gift_creator_guid: 0,
                             count,
                             duration: 0,
-                            charges: "0 0 0 0 0 ".to_string(),
+                            charges: charges.to_string(),
                             flags: 0,
                             enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
                             random_property_id: 0,
@@ -7060,6 +7063,7 @@ impl World {
                             0,
                             u32::from(slot),
                             item.amount.max(1),
+                            &proto.fresh_charges_text(),
                         );
                         break;
                     }
@@ -7097,6 +7101,7 @@ impl World {
                             bag,
                             slot,
                             count,
+                            &proto.fresh_charges_text(),
                         );
                     }
                 }
