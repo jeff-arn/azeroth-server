@@ -66,7 +66,7 @@ is_python_relevant() {
             return 1
             ;;
         *.py|pyproject.toml|ruff.toml|requirements-dev.txt|\
-        dashboard/requirements.txt|discord-bot/requirements.txt)
+        dashboard/requirements.txt)
             return 0
             ;;
     esac
@@ -75,9 +75,9 @@ is_python_relevant() {
 
 is_python_test_relevant() {
     case "$1" in
-        dashboard/*|discord-bot/*|scripts/*.py|scripts/tests/*|\
+        dashboard/*|scripts/*.py|scripts/tests/*|\
         pyproject.toml|requirements-dev.txt|\
-        dashboard/requirements.txt|discord-bot/requirements.txt|\
+        dashboard/requirements.txt|\
         vmangos/sql/*)
             return 0
             ;;
@@ -176,7 +176,6 @@ find_pytest_python() {
     candidates+=(
         "$REPO_ROOT/.venv/bin/python"
         "$REPO_ROOT/dashboard/venv/bin/python"
-        "$REPO_ROOT/discord-bot/venv/bin/python"
         "$REPO_ROOT/venv/bin/python"
     )
     system_python=$(executable_path python3)
@@ -223,7 +222,6 @@ find_ruff() {
     py_candidates+=(
         "$REPO_ROOT/.venv/bin/python"
         "$REPO_ROOT/dashboard/venv/bin/python"
-        "$REPO_ROOT/discord-bot/venv/bin/python"
         "$REPO_ROOT/venv/bin/python"
     )
 

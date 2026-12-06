@@ -27,7 +27,7 @@ pytest -q -m "not integration"           # unit suites, every PR
 pytest -q -m integration                 # MariaDB-backed, main pushes + manual CI runs
 ```
 
-- Suites: `dashboard/tests/`, `discord-bot/tests/`, `scripts/tests/` (paths wired in `pyproject.toml`, importlib mode). Unit tests mock the DB; integration tests need `TEST_DB_*` env against a real MariaDB/MySQL.
+- Suites: `dashboard/tests/`, `scripts/tests/` (paths wired in `pyproject.toml`, importlib mode). Unit tests mock the DB; integration tests need `TEST_DB_*` env against a real MariaDB/MySQL.
 - Dashboard changes must keep `test_api_shapes.py` truthful: shape changes are allowed in development phase, but the test and the `docs/ARCHITECTURE.md` table change in the same commit.
 - `dashboard/auth.py` SRP6 vectors (`test_auth.py`) are a hard gate — a silent regression there locks every account out of the dashboard.
 

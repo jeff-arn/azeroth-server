@@ -26,15 +26,9 @@ azeroth-server/                    ← git repo root
 │   ├── client_reports.py          ← client bug/crash report inbox
 │   ├── tests/                     ← pytest suite
 │   └── venv/                      (gitignored)
-├── discord-bot/                   ← Discord status/activity bot
-│   ├── bot.py
-│   ├── post_patch_notes.py
-│   ├── requirements.txt
-│   ├── tests/
-│   └── venv/                      (gitignored)
 ├── scripts/                       ← ops + data generators (+ tests/)
 │   ├── backup-db.sh               ← daily DB backup (cron)
-│   └── release.sh                 ← version bump + tag + Discord notify
+│   └── release.sh                 ← version bump + tag + GitHub release
 ├── vmangos/                       ← C++ game server (DEPRECATED oracle)
 │   ├── src/                       ← source code (read-only reference)
 │   ├── sql/                       ← base schemas + migrations (still canonical)
@@ -56,7 +50,6 @@ All Python services use `EnvironmentFile=/home/wow/wow-private-server/.env` for 
 | Service | systemd unit | Entry point |
 |---------|-------------|-------------|
 | Web Dashboard | `azeroth-dashboard.service` | `dashboard/dashboard.py` |
-| Discord Bot | `azeroth-discord-bot.service` | `discord-bot/bot.py` |
 | Realm Server | `azeroth-realmd.service` | Rust `realmd` bin (`mangos-auth`, port 3724) |
 | World Server | `azeroth-mangosd.service` | Rust `mangosd` bin (`mangosd` crate, port 8085) |
 
@@ -66,7 +59,6 @@ Unit files live on the droplet only (not tracked in this repo).
 
 All secrets live in `.env` (gitignored). Python services read from environment variables. The `.env.example` file shows the required keys:
 - `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` — MySQL credentials
-- `DISCORD_BOT_TOKEN` — Discord bot authentication
 
 VMaNGOS configs (`mangosd.conf`, `realmd.conf`) also contain DB credentials and are gitignored. Use the `.conf.example` files as templates.
 
@@ -409,11 +401,11 @@ Conventional Commits 1.0, enforced by the pure-bash `.githooks/commit-msg` hook 
 
 **Types**: `feat`, `fix`, `perf`, `refactor`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`
 
-**Scopes**: `rust`, `vmangos`, `dashboard`, `discord-bot`, `scripts`, `db`, `bots`, `docs`
+**Scopes**: `rust`, `vmangos`, `dashboard`, `scripts`, `db`, `bots`, `docs`
 
 **Version bumps** (latest tag: v0.9.0):
-- `fix` commit → patch bump (+0.0.1), git tag, Discord release notes
-- `feat` commit → minor bump (+0.1.0), git tag, Discord release notes
+- `fix` commit → patch bump (+0.0.1), git tag, GitHub release notes
+- `feat` commit → minor bump (+0.1.0), git tag, GitHub release notes
 - All other types → no version bump; the release script has no major-bump path
 
 **Releasing**:
@@ -424,7 +416,7 @@ scripts/release.sh minor        # force minor bump
 scripts/release.sh --dry-run    # preview without doing anything
 ```
 
-The script tags, pushes to GitHub, creates a GitHub Release with notes, and posts release notes to the Discord #patch-notes channel.
+The script tags, pushes to GitHub, and creates a GitHub Release with notes.
 
 ## Common Commands
 
@@ -434,11 +426,11 @@ pgrep mangosd && echo "World OK" || echo "World DOWN"
 pgrep realmd && echo "Realm OK" || echo "Realm DOWN"
 
 # Services (droplet)
-sudo systemctl status azeroth-realmd azeroth-mangosd azeroth-dashboard azeroth-discord-bot
+sudo systemctl status azeroth-realmd azeroth-mangosd azeroth-dashboard
 sudo systemctl restart azeroth-dashboard
 
 # Logs
-journalctl -u azeroth-discord-bot -f
+journalctl -u azeroth-dashboard -f
 
 # Database (password from .env)
 mysql -u mangos -p characters

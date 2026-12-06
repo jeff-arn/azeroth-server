@@ -6,7 +6,7 @@ This is a private server with real accounts and a public-internet-facing auth se
 
 ### What lives where
 
-- `.env` (gitignored) — DB password, Discord bot token, Flask secret key (optional), log paths
+- `.env` (gitignored) — DB password, Flask secret key (optional), log paths
 - `vmangos/run/etc/mangosd.conf` (gitignored) — game server DB credentials, bot/AH config, console password
 - `vmangos/run/etc/realmd.conf` (gitignored) — auth server DB credentials, realm registration
 
@@ -14,7 +14,7 @@ Tracked templates: `.env.example`, `vmangos/run/etc/mangosd.conf.example`, `vman
 
 ### Never in git
 
-DB passwords, Discord tokens, API keys, console passwords, session/signing keys, SSH/TLS private keys, `.env`/`mangosd.conf`/`realmd.conf` themselves, player IPs, emails, or account password verifiers (`v`/`s`).
+DB passwords, API keys, console passwords, session/signing keys, SSH/TLS private keys, `.env`/`mangosd.conf`/`realmd.conf` themselves, player IPs, emails, or account password verifiers (`v`/`s`).
 
 ### Secret scanning
 
@@ -44,14 +44,10 @@ Leaked secret response: rotate first, then rewrite history. A secret that reache
 - **Client reports** are an upload surface: one-time pairing codes exchanged for per-install bearer tokens (only the hash is stored), request-size ceiling (`CLIENT_REPORT_MAX_BYTES`), redacted payloads, attachments stored under `CLIENT_REPORTS_DIR` outside the web root, admin-only reads. Keep all five properties when extending it.
 - Addon release uploads: validate size and extension; stored under `dashboard/static/addons/` (gitignored).
 
-## Discord bot
-
-The bot token is full credentials — never in chat, commits, logs, or error messages. Bot replies surface user-facing info only (no emails, IPs, verifiers). Leak response: regenerate in the Discord portal, update `.env`, restart (old token dies on regen).
-
 ## Dependencies
 
 - **Rust**: dependencies pinned in the workspace `Cargo.toml`/`Cargo.lock`. Don't add one without checking what it pulls in; `cargo audit` periodically.
-- **Python**: pinned in `discord-bot/requirements.txt` and root `requirements-dev.txt` (the dashboard requirements gap is noted in `.agents/rules/python.md`). `pip-audit -r <file>` periodically.
+- **Python**: pinned in `dashboard/requirements.txt` and root `requirements-dev.txt`. `pip-audit -r <file>` periodically.
 - **Legacy C++ deps** (`vmangos/dep/`) are vendored and frozen with the deprecated tree.
 - Version bumps for a CVE are their own commit naming the CVE.
 
