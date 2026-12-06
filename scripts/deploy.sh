@@ -63,12 +63,23 @@ command -v curl >/dev/null || { fail "curl not installed on droplet"; exit 1; }
 # is nothing to drift from (fresh box), so the check is skipped.
 if [ -d "$DEPLOY_ROOT/vmangos/sql" ]; then
     if ! diff -rq "$DEPLOY_STAGING/vmangos/sql" "$DEPLOY_ROOT/vmangos/sql" >/dev/null 2>&1; then
-        log "ERROR: vmangos/sql/ differs from the live checkout."
-        log "Reset the databases from the new base schema, then re-run the deploy."
+        log "ERROR: vmangos/sql/ differs from the live checkout:"
         diff -rq "$DEPLOY_STAGING/vmangos/sql" "$DEPLOY_ROOT/vmangos/sql" || true
+        # Base-schema changes need a rebuild; a migrations-only diff needs
+        # each pending migration applied by hand (the server gates on the
+        # census at boot but never applies migrations itself). Either way
+        # the droplet checkout must then match the deployed commit, or the
+        # re-run refuses again for the same reason.
+        if diff -rq -x 'migrations' "$DEPLOY_STAGING/vmangos/sql" "$DEPLOY_ROOT/vmangos/sql" >/dev/null 2>&1; then
+            log "Only migration files differ: apply each pending migration by hand"
+            log "(see its RUNBOOK header; backup first) — no reset needed."
+        else
+            log "Base schema files differ: reset the affected databases from the new base schema."
+        fi
+        log "Then update the droplet checkout (git pull) and re-run the deploy."
         exit 2
     fi
-    log "schemas unchanged; no DB reset needed"
+    log "schemas unchanged; no DB work needed"
 fi
 
 # A changed conf template means the live (gitignored) conf may need a manual
