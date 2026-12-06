@@ -1,0 +1,243 @@
+# Nautilus real-client smoke rig
+
+This rig lets an agent working on the Rust server on **nautilus** smoke-test
+its own build with the stock World of Warcraft 1.12.1 client, without using
+the client machine on atlas for every iteration.
+
+It replaces the lost OrbStack `wow-rig-arm` VM. The new shape is reproducible
+from files in this directory:
+
+- A Docker image on the dedicated Colima `wowvm` profile (4 CPUs, 6 GiB,
+  Rosetta available) provides Box64, Wine WoW64, Xvfb, Mesa llvmpipe,
+  `xdotool`, and ImageMagick. The default 2 GiB Colima VM is deliberately
+  not used: its kernel OOM-killed `WoW.exe` during startup and could choose
+  unrelated co-resident workers as collateral victims.
+- `rig.py` stages and drives the real client in that headless display.
+- `server.py` starts this worktree's `realmd` and `mangosd` against the local
+  bench fixture databases on throwaway ports.
+- `scenario_golden.py` runs login → world entry → `/say` → logout and writes
+  an evidence bundle.
+
+The automated result does **not** rest on pixel matching. Screenshots are
+evidence for an agent or human to inspect; the pass/fail assertions are client
+process liveness, screenshot production, the fixture character's
+`characters.online` state changing at the right points, and a unique `/say`
+token landing in the collected client chat log.
+
+## Prerequisites
+
+Run everything below from the repository root on nautilus.
+
+1. **The `wowvm` Colima profile exists.** `rig.py` and `server.py`
+   auto-start it without changing the active Docker context
+   (`colima start -p wowvm --activate=false --save-config=false`) and then
+   address it explicitly as Docker context `colima-wowvm`. Override with
+   `RIG_COLIMA_PROFILE` / `RIG_DOCKER_CONTEXT` only if you know the target
+   VM has comparable memory headroom.
+
+   ```bash
+   colima list
+   docker --context colima-wowvm info
+   ```
+
+2. **Build the rig image in that profile.**
+
+   ```bash
+   DOCKER_CONTEXT=colima-wowvm docker build \
+     -t azeroth/wow-rig vmangos-rs/scripts/client_rig
+   ```
+
+   Box64 is installed from prebuilt arm64 packages. A source build of Box64
+   OOM-killed `cc1` while compiling generated code in the default 2 GB Colima
+   VM, even at low parallelism.
+
+3. **Provision one golden client copy.**
+
+   Default location:
+
+   ```text
+   ~/azeroth-dev-fixtures/client-1.12.1/
+   ```
+
+   That directory, or exactly one directory directly below it, must contain
+   `WoW.exe` and the `Data/*.MPQ` files from build 5875. Keep this copy clean;
+   each new rig container stages its own disposable client copy from it.
+   Override the location with `RIG_CLIENT_DIR`.
+
+   On nautilus this copy was cloned from the sibling client project's
+   extracted stock installer; its `WoW.exe` self-reports
+   `Version 1.12.1 (5875) (Release) Sep 19 2006` and hashes to SHA-256
+   `b4756d38ef207c02ed651f4952bd89a70b4857b73a33413339e1b285b28d2dc7`.
+   When the fixture copy is absent and `RIG_CLIENT_DIR` is unset, `rig.py`
+   falls back to that sibling path
+   (`~/Programming/wow-custom-client/.local-client/WoW-1.12.1`). Staging
+   moves non-`Blizzard_*` addons out of the *staged* copy so the baseline is
+   the stock client; set `RIG_KEEP_ADDONS=1` for an addon run. Do not commit
+   the client to this repo.
+
+4. **Local fixture databases are loaded.** The local MySQL bench needs working
+   `realmd`, `characters`, `logs`, and populated world (`mangos`) databases,
+   a `TESTUSER` account, and usable fixture characters. Server configuration
+   is copied from the known local bench template when present; otherwise it
+   is generated from the examples plus `vmangos-rs/.env.test`. On `start`,
+   any repo migration files missing from a fixture DB are applied first, so
+   the Rust boot census matches the worktree being tested.
+
+   Check without starting daemons:
+
+   ```bash
+   python3 vmangos-rs/scripts/client_rig/server.py check
+   ```
+
+5. **Build the server binaries whose changes are under test.**
+
+   ```bash
+   cargo build --manifest-path vmangos-rs/Cargo.toml -p mangosd -p mangos-auth
+   ```
+
+## Golden-path smoke
+
+```bash
+python3 vmangos-rs/scripts/client_rig/scenario_golden.py
+```
+
+Success prints:
+
+```text
+CLIENT-SMOKE-PASS
+```
+
+The scenario:
+
+1. Syncs missing fixture migrations, resets only the fixture account's
+   `online` flags, and points realm 1 at the ephemeral world endpoint.
+2. Starts `realmd` and `mangosd` from `vmangos-rs/target/debug/` by default.
+3. Auto-starts `wowvm`, starts or reuses the `wow-rig` container there, and
+   stages the client with a Windows XP Wine personality, intro movie off,
+   and realm preselected.
+4. Launches `WoW.exe -opengl`, captures the login screen, logs in as
+   `TESTUSER`, completes the first-login realm picker if it appears, and
+   enters the world.
+5. Confirms a character became `online=1`, enables `/chatlog`, sends a
+   unique `/say` token, then uses `/camp` and confirms the character is
+   offline again and the token reached `WoWChatLog.txt`.
+6. Collects screenshots, client logs, Wine tail, server logs, binary hashes,
+   generated configs, and `result.json` in a fresh timestamped
+   `.rig-runs/run-*/` directory.
+7. Stops the client container and server stack unless `--keep-rig` or
+   `--keep-server` is supplied. The `wowvm` VM itself stays running for the
+   next iteration.
+
+Generated server configs under `.rig-runs/` contain the local development DB
+password copied from the bench configuration. `.rig-runs/` is gitignored and
+must never be committed.
+
+## Adaptive spell smokes (RigPilot)
+
+Screenshot-steering (agent looks, nudges, looks again) does not scale to
+closing distance or casting. The RigPilot addon in `addons/RigPilot/`
+moves sensing into the client and keeps actuation on real input:
+
+```bash
+python3 vmangos-rs/scripts/client_rig/scenario_pilot.py
+```
+
+How it works, as measured on build 5875:
+
+- **Arrange by SQL, not by walking.** The scenario places the fixture
+  character at a known offset from a live spawn, grants the spell under
+  test, and puts it on action slot 1 before login. Rust GM command
+  handlers for teleport/spawn do not exist yet (only `help`/`commands`
+  and the bot families are wired), and `TESTUSER` is gmlevel 0.
+- **Sense in-client.** `/rig sensor <spell>` watches target existence,
+  `IsActionInRange` on the arranged action slot (an exact spell-range
+  oracle), `CheckInteractDistance` bands, spellcast events, and target
+  health/debuffs. It reports through a solid-colour strip
+  (black/red/yellow/green/magenta) that the host decodes from a
+  1-pixel crop — no model screenshot reads in the loop — plus
+  structured `RIG|...` lines in SavedVariables/chat log.
+- **Actuate from the host.** Addon-called movement/cast functions are
+  blocked or silent no-ops from slash/`OnUpdate` contexts on this
+  client (measured: map position unchanged, no spellcast events, and
+  the blocked-action popup), while `TargetNearestEnemy` does work
+  from addon code. So the host drives Tab, walk keys, and action-bar
+  clicks — the same hardware path a player uses — in a closed loop
+  over the colour strip: red = walk forward, yellow = stop and cast,
+  black = re-acquire, green/magenta = terminal.
+- **Assert on events.** Success is the addon's `RESULT|PASS` line
+  (spellcast stop, charge debuff, or target health drop), the chat-log
+  `RIGRESULT` say line, DB online/offline transitions, and checkpoint
+  screenshots for eyes.
+
+Verified 2026-12-06 in `.rig-runs/pilot-20261206-103343`: a batched
+Fireball + Frostbolt run in one client session (relog reset between
+cases) with both damage cases `PASS` by target-health-drop. The same
+run's JEF-232 leg is honestly red: zero `SPELLCAST_START`/`STOP`
+events reached the addon for timed casts that visibly dealt damage,
+so the runner exits 1 until that server/client spell-state signal is
+fixed. Earlier Warrior runs additionally proved the red→yellow close
+loop; Charge itself is marker-only in the spell matrix today, so it
+is a poor pilot spell.
+
+Migrating an existing screenshot smoke to this shape: add a `CASES`
+entry (key, spell, spell id, action button), arrange
+character/spell/target spawn in SQL, and assert on addon events
+instead of screenshots. Keep one screenshot per case as evidence.
+Wire probes stay as regressions — this runner replaces the
+screenshot-steering supplement, not packet-level assertions.
+Behaviors with no sensor (heals, buffs, loot windows, tooltip
+layout, cast-bar pixels, a second client) stay manual/atlas until a
+sensor exists.
+
+## Interactive driving
+
+For a bug that needs exploratory checks rather than the fixed scenario:
+
+```bash
+python3 vmangos-rs/scripts/client_rig/server.py start
+python3 vmangos-rs/scripts/client_rig/rig.py up            # add --pilot for RigPilot
+python3 vmangos-rs/scripts/client_rig/rig.py launch
+python3 vmangos-rs/scripts/client_rig/rig.py shot 01-login
+python3 vmangos-rs/scripts/client_rig/rig.py login
+python3 vmangos-rs/scripts/client_rig/rig.py status
+```
+
+Other drive verbs intentionally mirror `orb_client_drive.py`:
+
+```text
+click <x> <y>       rclick <x> <y>
+type <text>         key <keysym...>
+hold <key> <secs>   kill-client
+exec <cmd...>       down
+```
+
+Always inspect the newest screenshot before and after a meaningful interaction;
+coordinates are for the fixed 1024×768 rig display. Stop the stack when done:
+
+```bash
+python3 vmangos-rs/scripts/client_rig/rig.py down
+python3 vmangos-rs/scripts/client_rig/server.py stop
+```
+
+## Important implementation notes
+
+- The database fixture reset resolves `host.docker.internal` inside Docker
+  to its IP literal before updating `realmlist`. Rust `realmd` rejects a
+  hostname realm address when it parses the realm endpoint.
+- Configs generated from old bench templates also normalize Docker host
+  aliases in `*.Database.Info` to loopback, because these server daemons and
+  the MySQL client run natively on macOS.
+- The client runs windowed at 1024×768 through Wine's OpenGL path and Mesa
+  llvmpipe. This is sufficient for protocol-visible behavior, UI/addon checks,
+  client crashes, and gross rendering failures. It is not a frame-rate or
+  frame-timing test.
+- All rig Docker commands pin their context explicitly. A bare `docker ...`
+  in an agent shell still talks to whichever context is active (usually the
+  default Colima VM), which is the wrong VM for this rig.
+- Verified end to end on nautilus on 2026-12-06:
+  `.rig-runs/run-20261206-101412/` records `CLIENT-SMOKE-PASS` with login,
+  realm/character select, in-world, `/say`, and post-logout screenshots,
+  `Groktar` observed `online=1` then offline again, and token
+  `RIGSMOKE-da67c9c1` found in `client-logs/WoWChatLog.txt`.
+- Atlas remains the right target when a change needs a normal desktop/GPU
+  client session or human judgment about movement feel and rendering quality.

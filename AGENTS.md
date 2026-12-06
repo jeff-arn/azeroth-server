@@ -27,8 +27,8 @@ What does **not** relax in development phase: secret hygiene, and the 1.12.1 cli
 
 ## Machines
 
-- **nautilus** (Mac mini) — server-side development; this repo lives here.
-- **atlas** (Linux desktop) — has the WoW 1.12.1 client; in-game smoke tests run here.
+- **nautilus** (Mac mini) — server-side development; this repo lives here. It also hosts the automated real-client smoke rig (Colima `wowvm` profile; see `vmangos-rs/scripts/client_rig/README.md`).
+- **atlas** (Linux desktop) — has the WoW 1.12.1 client on a normal desktop/GPU session; use it for in-game judgment smokes the nautilus rig cannot answer.
 - **droplet** (`jeffs-awesome-droplet`) — deployed Rust server + Python services under systemd.
 
 ## Tracking and coordination
@@ -120,7 +120,7 @@ A change is done when:
 - Python changes: `ruff check`, `ruff format --check`, and `pytest -q -m "not integration"` pass
 - Schema changes: base SQL (or migration file) and the `mangos-db` census agree; DB rebuilt/reset where needed
 - Dashboard API changes: `docs/ARCHITECTURE.md` endpoint table and `dashboard/tests/test_api_shapes.py` updated in the same change
-- For bot behavior, spell, or movement changes: an in-game smoke test was run on atlas (e.g. a Deadmines clear with the affected role) and the result is noted on the Linear issue — screenshots or log excerpts count as evidence
+- For bot behavior, spell, or movement changes: the nautilus real-client rig baseline passed (`vmangos-rs/scripts/client_rig/scenario_golden.py`), plus an atlas in-game smoke test when the change needs desktop/GPU judgment (e.g. a Deadmines clear with the affected role), and the result is noted on the Linear issue — screenshots or log excerpts count as evidence
 - Commit subject matches Conventional Commits with a project scope
 - Secrets review: nothing in the diff looks like a real credential, token, or password
 

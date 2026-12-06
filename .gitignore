@@ -67,3 +67,8 @@ vmangos-rs/scripts/spell_campaign_g1.json
 # Per-class and per-build rotation matrices (JEF-36): regenerable outputs,
 # verdict evidence lives in docs/rust-migration-evidence/spell-campaign/.
 vmangos-rs/scripts/spell_campaign_matrix-*.json
+
+# ============ Client rig runs ============
+# Per-run evidence for vmangos-rs/scripts/client_rig/: screenshots,
+# generated server configs (dev credentials), and logs. Never commit.
+.rig-runs/

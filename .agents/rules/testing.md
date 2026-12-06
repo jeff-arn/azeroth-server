@@ -35,13 +35,14 @@ pytest -q -m integration                 # MariaDB-backed, main pushes + manual 
 
 No changes should land here. If you must build it as an oracle: `cmake` build plus its doctest binary (`-DBUILD_TESTS=ON`, target `vmangos_tests`). Routine CI deliberately skips it; the root workflow has a manual `run_legacy_cpp` dispatch option that checks formatting (pinned clang-format 18.1.8), builds, and runs CTest.
 
-## In-game smoke tests (atlas)
+## In-game smoke tests (nautilus rig first, atlas when needed)
 
 Automated gates don't cover client-visible gameplay. For bot behavior, spell, movement, or WNL hook changes:
 
-- Log in with the 1.12.1 client on **atlas** against a server running your build.
-- For bot AI: a 5-man Deadmines clear (or equivalent) watching tank survival, healer mana, caster range discipline, formation stacking/jitter, and clean pull completion.
-- For WNL families: verify both a greeted addon client (feature works) and a stock client (total silence — see the silent-client rule in `.agents/rules/wow-domain.md`).
+- Baseline first on **nautilus**: run `python3 vmangos-rs/scripts/client_rig/scenario_golden.py` against your build (real 1.12.1 client in the Colima `wowvm` profile plus an ephemeral local server stack; see `vmangos-rs/scripts/client_rig/README.md`). Require `CLIENT-SMOKE-PASS`, inspect the run's screenshots and `result.json`, and cite the `.rig-runs/run-*/` evidence dir. Use `rig.py` interactively for exploratory client checks the fixed scenario does not cover.
+- For bot AI: a 5-man Deadmines clear (or equivalent) watching tank survival, healer mana, caster range discipline, formation stacking/jitter, and clean pull completion. That judgment run is not automated yet; it stays on **atlas** (or an interactive nautilus session) until a rig scenario covers it.
+- For WNL families: verify both a greeted addon client (feature works) and a stock client (total silence — see the silent-client rule in `.agents/rules/wow-domain.md`). The nautilus rig covers the stock baseline by default (`RIG_KEEP_ADDONS=1` only when the run intentionally stages addons); greeted-addon confirmation still needs the addon actually provisioned in the client under test.
+- Atlas remains required when the change needs a normal desktop/GPU session or human judgment about movement feel/rendering quality that software-rendered llvmpipe cannot answer.
 - Record what you ran and observed on the Linear issue. Screenshots and log excerpts count as evidence; an unverified path is named as unverified, not omitted.
 
 ## Database changes
@@ -57,4 +58,4 @@ Automated gates don't cover client-visible gameplay. For bot behavior, spell, mo
 
 ## Reporting
 
-Your change report is part of the test record. State: gates run (exact commands), suites skipped and why, smoke scenario run on atlas (if any), and anything left unverified — especially the env-gated Rust suites that GitHub cannot run.
+Your change report is part of the test record. State: gates run (exact commands), suites skipped and why, smoke scenario and evidence run dir (nautilus rig or atlas, if any), and anything left unverified — especially the env-gated Rust suites that GitHub cannot run.
