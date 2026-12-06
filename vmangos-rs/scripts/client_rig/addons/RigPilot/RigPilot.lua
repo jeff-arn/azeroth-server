@@ -1,0 +1,586 @@
+-- RigPilot: frame-rate sensor for the nautilus client rig.
+--
+-- Supported path is sensor mode: this addon observes target,
+-- range, spellcast events, and target health on OnUpdate and
+-- reports them as a solid-colour strip plus RESULT lines, while
+-- the host performs protected actions (Tab, movement keys,
+-- action-button clicks) through real input. Results land in
+-- RigPilotDB (SavedVariables, flushed on logout/reload) and as
+-- RIGRESULT say lines in WoWChatLog when chat logging is on.
+--
+-- Commands:
+--   /rig probe                 report which candidate APIs exist
+--   /rig chatlog               enable chat logging, say RIGREADY
+--   /rig sensor <spell> [band] range/health watcher for host casts
+--   /rig target                one TargetNearestEnemy probe
+--   /rig move                  one MoveForwardStart probe (2 s)
+--   /rig castself <spell>      addon-cast probe (inert on 5875)
+--   /rig approach <spell>      addon-driven probe (inert on 5875)
+--   /rig stop                  stop movement and the active job
+--   /rig dump                  re-print recorded result lines
+
+RigPilotDB = RigPilotDB or {}
+
+local frame = CreateFrame("Frame", "RigPilotFrame")
+local job = nil
+local tickAcc = 0
+
+-- Host-readable status strip. The host crops a few pixels at a
+-- fixed location instead of asking a model to read screenshots:
+-- black = no target, red = out of band, yellow = in band,
+-- green = finished PASS, magenta = finished FAIL.
+local statusFrame = CreateFrame("Frame", "RigPilotStatus", UIParent)
+statusFrame:SetWidth(120)
+statusFrame:SetHeight(24)
+statusFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, -180)
+statusFrame:SetFrameStrata("DIALOG")
+local statusTex = statusFrame:CreateTexture(nil, "ARTWORK")
+statusTex:SetTexture("Interface\\Buttons\\WHITE8X8")
+statusTex:SetAllPoints(statusFrame)
+statusTex:SetVertexColor(0, 0, 0)
+statusFrame:Hide()
+
+local function setStatus(r, g, b)
+    statusTex:SetVertexColor(r, g, b)
+    statusFrame:Show()
+end
+
+local function now()
+    return math.floor(GetTime() * 1000) / 1000
+end
+
+local function emit(text)
+    local line = "RIG|" .. tostring(now()) .. "|" .. text
+    if not RigPilotDB.lines then
+        RigPilotDB.lines = {}
+    end
+    table.insert(RigPilotDB.lines, line)
+    if table.getn(RigPilotDB.lines) > 300 then
+        table.remove(RigPilotDB.lines, 1)
+    end
+    DEFAULT_CHAT_FRAME:AddMessage(line)
+end
+
+local function callGlobal(name)
+    local fn = getglobal(name)
+    if type(fn) == "function" then
+        return fn
+    end
+    return nil
+end
+
+local function stopMotion()
+    local f = callGlobal("MoveForwardStop")
+    if f then f() end
+    f = callGlobal("MoveBackwardStop")
+    if f then f() end
+    f = callGlobal("TurnLeftStop")
+    if f then f() end
+    f = callGlobal("TurnRightStop")
+    if f then f() end
+    f = callGlobal("StrafeLeftStop")
+    if f then f() end
+    f = callGlobal("StrafeRightStop")
+    if f then f() end
+end
+
+local function finish(ok, detail)
+    -- Sensor mode never started motion; calling the stop verbs
+    -- there only trips the blocked-action popup after success.
+    if job and job.mode ~= "sensor" then
+        stopMotion()
+    end
+    if ok then
+        setStatus(0, 1, 0)
+    else
+        setStatus(1, 0, 1)
+    end
+    emit("RESULT|" .. (ok and "PASS" or "FAIL") .. "|" .. detail)
+    RigPilotDB.lastResult = (ok and "PASS" or "FAIL") .. "|" .. detail
+    -- A real SAY is a loggable chat event (AddMessage is not), so the
+    -- host can observe results live in WoWChatLog.txt.
+    local say = callGlobal("SendChatMessage")
+    if say then
+        local flat = string.gsub(detail, "|", ":")
+        say("RIGRESULT " .. (ok and "PASS" or "FAIL") .. " " .. flat, "SAY")
+    end
+    job = nil
+end
+
+local PROBE_APIS = {
+    "MoveForwardStart", "MoveForwardStop", "MoveBackwardStart",
+    "TurnLeftStart", "TurnRightStart", "StrafeLeftStart", "Jump",
+    "FollowUnit", "CastSpellByName", "CastSpell", "TargetNearestEnemy",
+    "TargetByName", "CheckInteractDistance", "IsActionInRange",
+    "IsSpellInRange", "GetSpellName", "GetSpellCooldown",
+    "UnitExists", "UnitHealth", "UnitHealthMax", "UnitMana",
+    "UnitName", "UnitLevel", "UnitBuff", "UnitDebuff",
+    "GetPlayerFacing", "GetPlayerMapPosition", "SetMapToCurrentZone",
+    "GetZoneText", "LoggingChat", "SendChatMessage",
+}
+
+local function probe()
+    emit("PROBE|BEGIN")
+    for i = 1, table.getn(PROBE_APIS) do
+        local name = PROBE_APIS[i]
+        emit("API|" .. name .. "|" .. type(getglobal(name)))
+    end
+    local facing = callGlobal("GetPlayerFacing")
+    if facing then
+        emit("FACING|" .. tostring(facing()))
+    end
+    local setMap = callGlobal("SetMapToCurrentZone")
+    if setMap then setMap() end
+    local pos = callGlobal("GetPlayerMapPosition")
+    if pos then
+        local x, y = pos("player")
+        emit("MAPPOS|" .. tostring(x) .. "|" .. tostring(y))
+    end
+    emit("PROBE|END")
+    RigPilotDB.lastResult = "PROBE-DONE"
+end
+
+local function findSpell(name)
+    local getName = callGlobal("GetSpellName")
+    if not getName then
+        return nil
+    end
+    for i = 1, 300 do
+        local spellName, rank = getName(i, "spell")
+        if not spellName then
+            return nil
+        end
+        if spellName == name then
+            emit("SPELL|" .. name .. "|index=" .. i .. "|rank=" .. string.format("%q", tostring(rank)))
+            if rank and string.find(rank, "%w") then
+                return name .. "(" .. rank .. ")", i
+            end
+            return name, i
+        end
+    end
+    return nil
+end
+
+local function castByName(spell)
+    local fullName, index = findSpell(spell)
+    if not fullName then
+        return false, "spell-not-known"
+    end
+    local castSpell = callGlobal("CastSpell")
+    if castSpell and index then
+        castSpell(index, "spell")
+        emit("CAST|ATTEMPT|index=" .. index .. "|" .. fullName)
+        return true, fullName
+    end
+    local cast = callGlobal("CastSpellByName")
+    if not cast then
+        return false, "no-CastSpellByName"
+    end
+    cast(fullName)
+    emit("CAST|ATTEMPT|" .. fullName)
+    return true, fullName
+end
+
+local function mapPosText()
+    local setMap = callGlobal("SetMapToCurrentZone")
+    if setMap then setMap() end
+    local pos = callGlobal("GetPlayerMapPosition")
+    if not pos then
+        return "?"
+    end
+    local x, y = pos("player")
+    return string.format("%.5f,%.5f", x or 0, y or 0)
+end
+
+local function targetName()
+    local nameFn = callGlobal("UnitName")
+    return tostring(nameFn and nameFn("target") or "")
+end
+
+local function testTarget()
+    stopMotion()
+    emit("TARGETTEST|BEFORE|" .. targetName())
+    local nearest = callGlobal("TargetNearestEnemy")
+    if nearest then
+        nearest()
+    end
+    emit("TARGETTEST|AFTER|" .. targetName())
+end
+
+local function testMove()
+    stopMotion()
+    emit("MOVETEST|BEFORE|" .. mapPosText())
+    local fwd = callGlobal("MoveForwardStart")
+    if not fwd then
+        finish(false, "move|no-MoveForwardStart")
+        return
+    end
+    fwd()
+    job = {
+        mode = "move",
+        spell = "",
+        deadline = GetTime() + 6,
+        finishAt = GetTime() + 2,
+        castAt = 0,
+    }
+    emit("MOVE|FORWARD-START")
+end
+
+local function forceChatLog()
+    local logFn = callGlobal("LoggingChat")
+    if logFn then
+        local state = logFn(1)
+        emit("CHATLOG|STATE|" .. tostring(state))
+    end
+    local say = callGlobal("SendChatMessage")
+    if say then
+        say("RIGREADY", "SAY")
+    end
+end
+
+local function startCastSelf(spell)
+    stopMotion()
+    job = {
+        mode = "castself",
+        spell = spell,
+        deadline = GetTime() + 15,
+        castAt = 0,
+    }
+    local ok, detail = castByName(spell)
+    if ok then
+        job.castAt = GetTime()
+    else
+        finish(false, "castself|" .. spell .. "|" .. detail)
+    end
+end
+
+local function startApproach(spell)
+    stopMotion()
+    job = {
+        mode = "approach",
+        spell = spell,
+        phase = "acquire",
+        deadline = GetTime() + 30,
+        castAt = 0,
+        nextCastTry = 0,
+        nextAcquire = 0,
+        nextState = 0,
+        moving = false,
+    }
+    emit("JOB|APPROACH|" .. spell)
+end
+
+local function acquireTarget()
+    local exists = callGlobal("UnitExists")
+    if exists and exists("target") then
+        return true
+    end
+    local nearest = callGlobal("TargetNearestEnemy")
+    if nearest then
+        nearest()
+    end
+    if exists and exists("target") then
+        local nameFn = callGlobal("UnitName")
+        local targetName = nameFn and nameFn("target") or "?"
+        emit("TARGET|" .. tostring(targetName))
+        return true
+    end
+    return false
+end
+
+local function interactBand(index)
+    -- CheckInteractDistance bands: 1 inspect, 2 trade, 3 duel,
+    -- 4 follow (exact radii are client-defined; STATE lines log
+    -- all four so a run calibrates them empirically).
+    local check = callGlobal("CheckInteractDistance")
+    if not check then
+        return nil
+    end
+    return check("target", index or 1)
+end
+
+local function bandsText()
+    local out = ""
+    for i = 1, 4 do
+        out = out .. (interactBand(i) and "1" or "0")
+    end
+    return out
+end
+
+local function hasDebuffTexture(needle)
+    local debuff = callGlobal("UnitDebuff")
+    if not debuff then
+        return false
+    end
+    for i = 1, 16 do
+        local texture = debuff("target", i)
+        if not texture then
+            return false
+        end
+        if string.find(texture, needle, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Sensor mode is the supported adaptive path on build 5875:
+-- movement/cast/target calls from addon code are blocked or
+-- silently ignored, so the host performs those via real key/chat
+-- input while this addon only observes and reports state.
+local function findActionSlot(spell)
+    local _, spellIndex = findSpell(spell)
+    local getSpellTex = callGlobal("GetSpellTexture")
+    local getActionTex = callGlobal("GetActionTexture")
+    if not (spellIndex and getSpellTex and getActionTex) then
+        return nil
+    end
+    local want = getSpellTex(spellIndex, "spell")
+    if not want then
+        return nil
+    end
+    for slot = 1, 120 do
+        if getActionTex(slot) == want then
+            return slot
+        end
+    end
+    return nil
+end
+
+local function startSensor(spell, band)
+    job = {
+        mode = "sensor",
+        spell = spell,
+        band = band or 1,
+        slot = findActionSlot(spell),
+        deadline = GetTime() + 90,
+        castAt = 0,
+        nextState = 0,
+    }
+    setStatus(0, 0, 0)
+    emit(
+        "JOB|SENSOR|" .. spell .. "|band=" .. tostring(job.band) ..
+        "|slot=" .. tostring(job.slot)
+    )
+end
+
+local function sensorTick()
+    local exists = callGlobal("UnitExists")
+    local hasTarget = exists and exists("target")
+    if hasTarget then
+        job.hadTarget = true
+        if interactBand() then
+            job.sawBand = true
+        end
+    elseif job.hadTarget and job.sawBand then
+        -- A one-shot kill can clear the target between ticks
+        -- before a health drop is observable.
+        finish(true, "sensor|" .. job.spell .. "|target-gone-after-band")
+        return
+    end
+    local actionRange = nil
+    if hasTarget and job.slot then
+        local inRange = callGlobal("IsActionInRange")
+        if inRange then
+            actionRange = inRange(job.slot)
+        end
+    end
+    job.actionRange = actionRange
+    if not hasTarget then
+        setStatus(0, 0, 0)
+    elseif actionRange ~= nil then
+        -- Exact spell-range oracle from the action bar slot.
+        if actionRange == 1 then
+            setStatus(1, 1, 0)
+        else
+            setStatus(1, 0, 0)
+        end
+    elseif interactBand(job.band) then
+        setStatus(1, 1, 0)
+    else
+        setStatus(1, 0, 0)
+    end
+    if hasTarget and hasDebuffTexture("Ability_Warrior_Charge") then
+        finish(true, "sensor|" .. job.spell .. "|charge-debuff")
+        return
+    end
+    -- Instant abilities may not fire SPELLCAST_* in 1.12, so a
+    -- target health drop is an independent success signal.
+    if hasTarget then
+        local healthFn = callGlobal("UnitHealth")
+        local deadFn = callGlobal("UnitIsDead")
+        local health = healthFn and healthFn("target") or nil
+        if health and not job.baseHealth then
+            job.baseHealth = health
+        end
+        if (deadFn and deadFn("target"))
+            or (health and job.baseHealth and health < job.baseHealth) then
+            finish(true, "sensor|" .. job.spell .. "|target-health-drop")
+            return
+        end
+    end
+    if GetTime() >= job.nextState then
+        job.nextState = GetTime() + 1
+        local hpFn, hpMaxFn = callGlobal("UnitHealth"), callGlobal("UnitHealthMax")
+        local mpFn, mpMaxFn = callGlobal("UnitMana"), callGlobal("UnitManaMax")
+        local hp = hpFn and hpMaxFn and hpMaxFn("player") and
+            math.floor(100 * hpFn("player") / hpMaxFn("player")) or -1
+        local mp = mpFn and mpMaxFn and mpMaxFn("player") and
+            math.floor(100 * mpFn("player") / mpMaxFn("player")) or -1
+        emit(
+            "STATE|sensor|target=" .. targetName() ..
+            "|bands=" .. bandsText() ..
+            "|arange=" .. tostring(job.actionRange) ..
+            "|php=" .. hp .. "|pmana=" .. mp ..
+            "|map=" .. mapPosText()
+        )
+    end
+end
+
+local function approachTick()
+    if job.phase == "acquire" then
+        if GetTime() < job.nextAcquire then
+            return
+        end
+        job.nextAcquire = GetTime() + 1
+        if acquireTarget() then
+            job.phase = "close"
+        end
+        return
+    end
+    if job.phase == "close" then
+        local exists = callGlobal("UnitExists")
+        if not (exists and exists("target")) then
+            job.phase = "acquire"
+            return
+        end
+        if GetTime() >= job.nextState then
+            job.nextState = GetTime() + 1
+            emit(
+                "STATE|target=" .. targetName() ..
+                "|band=" .. tostring(interactBand()) ..
+                "|map=" .. mapPosText()
+            )
+        end
+        if interactBand() then
+            if GetTime() >= job.nextCastTry then
+                job.nextCastTry = GetTime() + 0.7
+                local ok, detail = castByName(job.spell)
+                if not ok then
+                    finish(false, "approach|" .. job.spell .. "|" .. detail)
+                    return
+                end
+                job.castAt = GetTime()
+            end
+            return
+        end
+        if not job.moving then
+            local fwd = callGlobal("MoveForwardStart")
+            if not fwd then
+                finish(false, "approach|no-MoveForwardStart")
+                return
+            end
+            fwd()
+            job.moving = true
+            emit("MOVE|FORWARD-START")
+        end
+    end
+end
+
+frame:RegisterEvent("SPELLCAST_START")
+frame:RegisterEvent("SPELLCAST_STOP")
+frame:RegisterEvent("SPELLCAST_FAILED")
+frame:RegisterEvent("SPELLCAST_INTERRUPTED")
+frame:RegisterEvent("UI_ERROR_MESSAGE")
+frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+
+frame:SetScript("OnEvent", function()
+    local ev = event
+    if ev == "SPELLCAST_START" or ev == "SPELLCAST_STOP"
+        or ev == "SPELLCAST_FAILED" or ev == "SPELLCAST_INTERRUPTED" then
+        emit("EVENT|" .. ev .. "|" .. tostring(arg1 or ""))
+        if job and ev == "SPELLCAST_START" then
+            job.castAt = GetTime()
+        end
+        if job and job.castAt and job.castAt > 0 then
+            if ev == "SPELLCAST_STOP" then
+                finish(true, (job.mode or "?") .. "|" .. job.spell)
+            elseif ev == "SPELLCAST_FAILED" and job.mode == "castself" then
+                finish(false, "castself|" .. job.spell .. "|spellcast-failed")
+            end
+        end
+    elseif ev == "UI_ERROR_MESSAGE" then
+        emit("EVENT|UI_ERROR|" .. tostring(arg1 or ""))
+        if job and job.mode == "castself" and job.castAt and job.castAt > 0 then
+            finish(false, "castself|" .. job.spell .. "|" .. tostring(arg1 or "ui-error"))
+        end
+    elseif ev == "PLAYER_TARGET_CHANGED" then
+        local nameFn = callGlobal("UnitName")
+        emit("EVENT|TARGET|" .. tostring(nameFn and nameFn("target") or ""))
+    end
+end)
+
+frame:SetScript("OnUpdate", function()
+    if not job then
+        return
+    end
+    tickAcc = tickAcc + arg1
+    if tickAcc < 0.1 then
+        return
+    end
+    tickAcc = 0
+    if job.mode == "move" and GetTime() >= job.finishAt then
+        emit("MOVETEST|AFTER|" .. mapPosText())
+        finish(true, "move|2s")
+        return
+    end
+    if GetTime() > job.deadline then
+        finish(false, (job.mode or "?") .. "|" .. (job.spell or "") .. "|timeout")
+        return
+    end
+    if job.mode == "approach" then
+        approachTick()
+    elseif job.mode == "sensor" then
+        sensorTick()
+    end
+end)
+
+SLASH_RIGPILOT1 = "/rig"
+SlashCmdList["RIGPILOT"] = function(msg)
+    local text = msg or ""
+    local _, _, cmd, rest = string.find(text, "^%s*(%S+)%s*(.-)%s*$")
+    cmd = cmd and string.lower(cmd) or ""
+    rest = rest or ""
+    emit("CMD|" .. cmd .. "|" .. rest)
+    if cmd == "probe" then
+        probe()
+    elseif cmd == "chatlog" then
+        forceChatLog()
+    elseif cmd == "target" then
+        testTarget()
+    elseif cmd == "move" then
+        testMove()
+    elseif cmd == "sensor" and rest ~= "" then
+        local _, _, spell, band = string.find(rest, "^(.-)%s+(%d)$")
+        if spell then
+            startSensor(spell, tonumber(band))
+        else
+            startSensor(rest)
+        end
+    elseif cmd == "castself" and rest ~= "" then
+        startCastSelf(rest)
+    elseif cmd == "approach" and rest ~= "" then
+        startApproach(rest)
+    elseif cmd == "stop" then
+        finish(false, "stop|manual")
+    elseif cmd == "dump" then
+        if RigPilotDB.lines then
+            for i = 1, table.getn(RigPilotDB.lines) do
+                DEFAULT_CHAT_FRAME:AddMessage(RigPilotDB.lines[i])
+            end
+        end
+        DEFAULT_CHAT_FRAME:AddMessage("RIG|LAST|" .. tostring(RigPilotDB.lastResult or ""))
+    else
+        DEFAULT_CHAT_FRAME:AddMessage("RigPilot: /rig probe|castself <spell>|approach <spell>|stop|dump")
+    end
+end

@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""RigPilot spike: sensor-driven control instead of screenshot steering.
+
+Arranges Probegnome by SQL 40 yd from a Ragged Young Wolf spawn
+(with every case spell granted and placed on its action slot),
+then drives the real client only at the boundaries
+(launch/login/logout, plus a relog reset between cases).
+In world, the RigPilot addon senses target/range at frame rate
+and reports it as a solid-colour strip plus structured RESULT
+lines; the host drives real keys (Tab, walk, action button) off
+a 1-pixel crop of that strip:
+
+  /rig probe            -> which 5875 APIs exist
+  /rig sensor Fireball  -> range strip + spellcast/health watcher
+
+Addon movement/cast calls are inert on build 5875 (blocked or
+silent no-ops, measured in pilot-20261206-084547), so protected
+actions stay on the host hardware path. Pass/fail rests on the
+addon RESULT lines plus DB online/offline checks. Prints
+PILOT-SPIKE-PASS on success; exit 0 pass, 1 failure, 2 setup
+error. Run from the repository root.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import pathlib
+import re
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import rig  # noqa: E402
+import scenario_golden as golden  # noqa: E402
+import server  # noqa: E402
+
+GUID = 900014  # Probegnome, TESTUSER's mage fixture character
+
+# Tranche-1 spell cases. `button` is the DB character_action
+# button (main bar, no stance pages for a mage); the host clicks
+# ActionButton<button+1> and the addon range-checks that slot.
+CASES = [
+    {"key": "fireball", "spell": "Fireball", "spell_id": 133, "button": 0},
+    {"key": "frostbolt", "spell": "Frostbolt", "spell_id": 116, "button": 1},
+]
+
+
+def arrange_near_wolf(info: str) -> dict:
+    """Place Probegnome (offline) 40 yd east of a wolf spawn, facing it."""
+    row = server.sql(
+        info,
+        "mangos",
+        "SELECT c.guid,c.id,c.map,c.position_x,c.position_y,c.position_z "
+        "FROM creature c JOIN creature_template ct ON ct.entry=c.id "
+        "WHERE ct.name='Ragged Young Wolf' "
+        "ORDER BY POW(c.position_x+6321.09,2)+POW(c.position_y-213.794,2) "
+        "LIMIT 1",
+    )
+    if not row:
+        raise RuntimeError("no Ragged Young Wolf spawn found for arrangement")
+    guid_s, entry_s, map_s, x_s, y_s, z_s = row.split("\t")[:6]
+    wolf_x, wolf_y, wolf_z = float(x_s), float(y_s), float(z_s)
+    # Stand 40 yd from the wolf toward Probegnome's known-safe
+    # starting ground, a few yards above wolf height so login does
+    # not wedge the character under sloping Dun Morogh terrain.
+    home_x, home_y = -6321.09, 213.794
+    dx, dy = home_x - wolf_x, home_y - wolf_y
+    length = math.hypot(dx, dy) or 1.0
+    player_x = wolf_x + dx / length * 40.0
+    player_y = wolf_y + dy / length * 40.0
+    player_z = wolf_z + 8.0
+    facing = math.atan2(wolf_y - player_y, wolf_x - player_x)
+    if facing < 0:
+        facing += 2 * math.pi
+    server.sql(
+        info,
+        "characters",
+        f"UPDATE characters SET map={int(map_s)}, "
+        f"position_x={player_x:.3f}, position_y={player_y:.3f}, "
+        f"position_z={player_z:.3f}, orientation={facing:.5f} "
+        f"WHERE guid={GUID} AND online=0",
+    )
+    # The fixture mage has an empty spellbook; grant every case
+    # spell and arrange its action slot so IsActionInRange works
+    # as the exact range oracle for that case.
+    for case in CASES:
+        server.sql(
+            info,
+            "characters",
+            f"INSERT IGNORE INTO character_spell (guid, spell) VALUES ({GUID}, {case['spell_id']})",
+        )
+        server.sql(
+            info,
+            "characters",
+            "REPLACE INTO character_action (guid, button, action, type) "
+            f"VALUES ({GUID}, {case['button']}, {case['spell_id']}, 0)",
+        )
+    return {
+        "spawn_guid": int(guid_s),
+        "entry": int(entry_s),
+        "wolf": [wolf_x, wolf_y, wolf_z],
+        "player": [player_x, player_y, player_z],
+        "facing": facing,
+    }
+
+
+def chatlog_text() -> str:
+    return rig.dexec(
+        "sh",
+        "-c",
+        "cat /rig/client/Logs/WoWChatLog.txt 2>/dev/null || true",
+        check=False,
+    )
+
+
+def wait_result(needle: str, timeout: float) -> str:
+    """Wait for a RigPilot RESULT line containing needle in chat log."""
+
+    def probe() -> str:
+        hits = [
+            line
+            for line in chatlog_text().splitlines()
+            if needle in line and ("RIGRESULT" in line or "RESULT|" in line)
+        ]
+        return hits[-1] if hits else ""
+
+    return golden.wait_until(probe, timeout, interval=2)
+
+
+def collect_pilot_files(ad: pathlib.Path) -> None:
+    golden.collect_client_logs()
+    rig.dexec(
+        "sh",
+        "-c",
+        "find /rig/client/WTF -name 'RigPilot.lua' "
+        "-exec cp {} /artifacts/client-logs/RigPilot-SavedVariables.lua \\; "
+        "2>/dev/null || true",
+        check=False,
+    )
+
+
+def dismiss_blocked() -> None:
+    """Click Ignore on a possible addon-blocked popup (harmless sky
+    click at the same coordinates when no popup is present)."""
+    rig.click(583, 227)
+    time.sleep(1)
+
+
+def status_color() -> str:
+    """Decode RigPilot's solid-colour status strip from a 1px crop."""
+    out = rig.dexec(
+        "sh",
+        "-c",
+        "import -window root /tmp/rigpix.png 2>/dev/null && "
+        "convert /tmp/rigpix.png -crop 12x12+6+216 +repage -resize 1x1! txt:-",
+        check=False,
+    )
+    match = re.search(r"#([0-9A-Fa-f]{6})", out)
+    if not match:
+        return "unknown"
+    raw = match.group(1)
+    r, g, b = (int(raw[i : i + 2], 16) for i in (0, 2, 4))
+    if g > 170 and r < 110 and b < 110:
+        return "green"
+    if r > 170 and g > 170 and b < 110:
+        return "yellow"
+    if r > 170 and b > 170:
+        return "magenta"
+    if r > 170:
+        return "red"
+    if max(r, g, b) < 60:
+        return "black"
+    return f"rgb({r},{g},{b})"
+
+
+def key_down(key_name: str) -> None:
+    rig.dexec("xdotool", "keydown", key_name)
+
+
+def key_up(key_name: str) -> None:
+    rig.dexec("xdotool", "keyup", key_name)
+
+
+def read_results(ad: pathlib.Path) -> str:
+    text = ""
+    for rel in ("client-logs/WoWChatLog.txt", "client-logs/RigPilot-SavedVariables.lua"):
+        path = ad / rel
+        if path.exists():
+            text += path.read_text(errors="replace") + "\n"
+    return text
+
+
+def selected_cases() -> list[dict]:
+    wanted: list[str] = []
+    args = sys.argv[1:]
+    for i, arg in enumerate(args):
+        if arg == "--case" and i + 1 < len(args):
+            wanted.extend(args[i + 1].split(","))
+    if not wanted:
+        return list(CASES)
+    by_key = {case["key"]: case for case in CASES}
+    unknown = [key for key in wanted if key not in by_key]
+    if unknown:
+        raise RuntimeError(f"unknown case(s): {', '.join(unknown)}")
+    return [by_key[key] for key in wanted]
+
+
+def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
+    """One adaptive spell case inside the current world session."""
+    key = case["key"]
+    golden.chat(f"/rig sensor {case['spell']}")
+    time.sleep(2)
+    rig.key("Tab")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-target")
+    initial = status_color()
+    steps.record(f"{key}-sensor-target", initial in ("red", "yellow"), initial)
+
+    saw_yellow = initial == "yellow"
+    final_color = initial
+    moving = False
+    last_cast = 0.0
+    last_tab = 0.0
+    click_x = 24 + 38 * int(case["button"])
+    rig.key("KP_Divide")  # walk: poll overshoot stays in spell range
+    try:
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            final_color = status_color()
+            if final_color in ("green", "magenta"):
+                break
+            if final_color == "yellow":
+                saw_yellow = True
+                if moving:
+                    key_up("w")
+                    moving = False
+                if time.time() - last_cast >= 2.0:
+                    rig.click(click_x, 744)
+                    last_cast = time.time()
+            elif final_color == "red":
+                if not moving:
+                    key_down("w")
+                    moving = True
+            elif final_color == "black":
+                if moving:
+                    key_up("w")
+                    moving = False
+                if time.time() - last_tab >= 3.0:
+                    rig.key("Tab")
+                    last_tab = time.time()
+            time.sleep(0.2)
+    finally:
+        if moving:
+            key_up("w")
+        rig.key("KP_Divide")  # back to run
+    golden.shot_checked(steps, f"{index:02d}-{key}-after")
+    ok = final_color == "green"
+    steps.record(f"{key}-close", saw_yellow, f"initial={initial} final={final_color}")
+    steps.record(f"{key}-cast", ok, final_color or "no terminal colour")
+    return {
+        "case": key,
+        "spell": case["spell"],
+        "spell_id": case["spell_id"],
+        "button": case["button"],
+        "initial": initial,
+        "final": final_color,
+        "saw_yellow": saw_yellow,
+        "ok": ok,
+    }
+
+
+def main() -> int:
+    selected_cases()  # validate --case before starting anything
+    keep = "--keep" in sys.argv
+    if not os.environ.get("RIG_RUN_DIR"):
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        os.environ["RIG_RUN_DIR"] = str(rig.run_root() / f"pilot-{stamp}")
+    steps = golden.Steps()
+    ad = server.run_dir()
+    result: dict = {"run_dir": str(ad), "steps": steps.rows}
+    server_started = False
+    exit_code = 0
+    try:
+        try:
+            record = server.start()
+        except RuntimeError as exc:
+            steps.record("server-start", False, str(exc))
+            return finish(ad, result, 2)
+        server_started = True
+        steps.record("server-start", True)
+        info = server.login_info(ad)
+        account_id = int(record["fixture"]["account_id"])
+
+        arranged = arrange_near_wolf(info)
+        result["arranged"] = arranged
+        steps.record("arrange-sql", True, f"wolf spawn guid {arranged['spawn_guid']}")
+
+        try:
+            rig.up(pilot=True)
+        except RuntimeError as exc:
+            steps.record("rig-up-pilot", False, str(exc))
+            return finish(ad, result, 2, server_started, keep)
+        steps.record("rig-up-pilot", True)
+
+        rig.launch()
+        alive = golden.wait_until(rig.client_alive, 120)
+        if not steps.record("client-launch", bool(alive)):
+            return finish(ad, result, 1, server_started, keep)
+        time.sleep(40)
+        golden.shot_checked(steps, "01-login")
+        rig.login(server.account_name(), os.environ.get("RIG_PASSWORD", "password123"))
+        golden.maybe_realm_picker(steps)
+        rig.click(895, 190)  # Probegnome row on character select
+        time.sleep(2)
+        golden.shot_checked(steps, "02d-probegnome-selected")
+
+        online = golden.enter_world(info, account_id)
+        golden.shot_checked(steps, "03-world")
+        if not steps.record("enter-world", GUID in online, f"online={online}"):
+            return finish(ad, result, 1, server_started, keep)
+
+        time.sleep(5)
+        rig.click(517, 437)  # dismiss a possible first-login dialog
+        time.sleep(2)
+        golden.chat("/rig chatlog")
+        time.sleep(2)
+
+        golden.chat("/rig probe")
+        time.sleep(8)
+        steps.record("pilot-probe-issued", rig.client_alive())
+
+        # Batch of sensor cases in this one world session. Each
+        # case re-acquires a target and resets only by waiting out
+        # regen/cooldowns; arrangement was done once by SQL.
+        cases = selected_cases()
+        result["cases"] = []
+        for index, case in enumerate(cases, start=1):
+            row = run_spell_case(steps, case, index)
+            result["cases"].append(row)
+            if not row["ok"]:
+                exit_code = 1
+            if index < len(cases):
+                # Between-case reset via relog: a completed cast can
+                # leave this client reporting "Another action is in
+                # progress" for later casts (pilot-20261206-102739),
+                # so regen alone is not a reliable reset.
+                golden.chat("/camp")
+                back_offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
+                steps.record("between-case-logout", bool(back_offline))
+                online = golden.enter_world(info, account_id)
+                steps.record("between-case-reenter", GUID in online, f"online={online}")
+                time.sleep(5)
+                rig.click(517, 437)
+                time.sleep(2)
+        golden.shot_checked(steps, "04-after-cases")
+
+        golden.chat("/camp")
+        offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
+        golden.shot_checked(steps, "05-after-logout")
+        if not steps.record("logout-offline", bool(offline)):
+            exit_code = 1
+        collect_pilot_files(ad)
+        blob = read_results(ad)
+        result["pilot_lines"] = [line for line in blob.splitlines() if "RIG|" in line or "RESULT" in line][-200:]
+        flushed = blob.replace("\\124", "|")
+        for row in result["cases"]:
+            spell = row["spell"]
+            present = f"RESULT|PASS|sensor|{spell}" in flushed
+            row["flushed_pass"] = present
+            if not steps.record(
+                f"{row['case']}-results-flushed",
+                present,
+                "sensor PASS in collected files" if present else "missing sensor result",
+            ):
+                exit_code = 1
+        # JEF-232 event leg: timed casts should produce SPELLCAST
+        # events. Recorded separately so a missing cast-state signal
+        # is visible per run even when damage assertions pass.
+        result["spellcast_start_events"] = blob.count("SPELLCAST_START")
+        result["spellcast_stop_events"] = blob.count("SPELLCAST_STOP")
+        if not steps.record(
+            "jef232-spellcast-events",
+            result["spellcast_start_events"] > 0,
+            f"start={result['spellcast_start_events']} stop={result['spellcast_stop_events']}",
+        ):
+            exit_code = 1
+    finally:
+        if rig.container_running():
+            collect_pilot_files(ad)
+        if not keep and rig.container_running():
+            rig.kill_client()
+            rig.down()
+        if server_started and not keep:
+            server.stop()
+    return finish(ad, result, exit_code)
+
+
+def finish(
+    ad: pathlib.Path,
+    result: dict,
+    code: int,
+    server_started: bool = False,
+    keep: bool = True,
+) -> int:
+    if server_started and not keep:
+        server.stop()
+    if not keep and rig.container_running():
+        rig.kill_client()
+        rig.down()
+    result["exit_code"] = code
+    result["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    (ad / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    print("PILOT-SPIKE-PASS" if code == 0 else f"PILOT-SPIKE-FAIL ({code})")
+    print(f"evidence: {ad}")
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
