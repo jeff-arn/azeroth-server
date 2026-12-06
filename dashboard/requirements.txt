@@ -1,0 +1,4 @@
+flask
+waitress
+mysql-connector-python
+werkzeug

@@ -35,7 +35,10 @@ UNITS="azeroth-realmd azeroth-mangosd azeroth-dashboard azeroth-discord-bot"
 : "${DEPLOY_STAGING:?DEPLOY_STAGING must be set to the extracted tree}"
 
 log() { echo "$(date -u +%H:%M:%S) deploy: $*"; }
-fail() { log "ERROR: $*"; return 1; }
+# Log-only by design: every call site already ends its block with an
+# explicit `exit`, and a nonzero return here would trip `set -e` and
+# silently skip the rollback that follows the message.
+fail() { log "ERROR: $*"; }
 
 # ---------------------------------------------------------------------------
 # Pre-flight checks. Nothing on the droplet is modified before this returns.
@@ -141,8 +144,21 @@ sync_tree() {
 }
 
 rollback() {
-    log "ROLLBACK: restoring snapshot and previous binaries"
+    log "ROLLBACK: restoring snapshot, venvs, and previous binaries"
     sync_tree "$SNAPSHOT" "$DEPLOY_ROOT" || log "WARNING: tree restore had errors"
+    # Venvs are excluded from the tree sync but live in the full snapshot,
+    # so restore them explicitly: a rebuilt venv is otherwise left behind
+    # to crash-loop services that the tree rollback just revived.
+    for venv in dashboard/venv discord-bot/venv; do
+        if [ -d "$SNAPSHOT/$venv" ]; then
+            rm -rf "$DEPLOY_ROOT/$venv"
+            cp -a "$SNAPSHOT/$venv" "$DEPLOY_ROOT/$venv" \
+                || log "WARNING: could not restore $venv"
+        else
+            # No pre-deploy venv: this run created it, so remove it.
+            rm -rf "$DEPLOY_ROOT/$venv"
+        fi
+    done
     for unit_path in "$MANGOSD_PATH" "$REALMD_PATH"; do
         if [ -f "$unit_path.prev" ]; then
             cp -f "$unit_path.prev" "$unit_path" || log "WARNING: could not restore $unit_path"
@@ -160,7 +176,7 @@ rollback() {
 
 health_check() {
     # $1 = "strict" (require online:true) or "lax" (units active only)
-    local mode="$1" deadline start now unit body
+    local mode="$1" deadline start now unit body state
     start=$(date +%s)
     deadline=$((start + HEALTH_TIMEOUT))
     while :; do
@@ -183,7 +199,8 @@ health_check() {
             log "health check ($mode) timed out after ${HEALTH_TIMEOUT}s"
             for unit in $UNITS; do
                 # shellcheck disable=SC2086
-                log "  $unit: $($SYSTEMCTL is-active "$unit" 2>/dev/null || echo unknown)"
+                state=$($SYSTEMCTL is-active "$unit" 2>/dev/null || true)
+                log "  $unit: ${state:-unknown}"
             done
             return 1
         fi
@@ -249,11 +266,22 @@ sync_venv() {
     fi
     "$venv/bin/pip" install -q -r "$DEPLOY_ROOT/$2" || return 1
 }
-# The dashboard has no runtime requirements file (known gap, see
-# .agents/rules/python.md); until it does, the dev file is its runtime set.
-sync_venv dashboard requirements-dev.txt || { fail "dashboard pip sync failed"; rollback; exit 1; }
+sync_venv dashboard dashboard/requirements.txt || { fail "dashboard pip sync failed"; rollback; exit 1; }
 sync_venv discord-bot discord-bot/requirements.txt || { fail "discord-bot pip sync failed"; rollback; exit 1; }
 log "venvs synced"
+
+smoke_imports() {
+    # $1 = service dir, $2 = comma-separated third-party modules. A venv
+    # rebuild drops anything never pinned in requirements, so prove the
+    # imports resolve BEFORE the restart. Third-party modules only: no
+    # service code runs, no env needed, no side effects.
+    "$DEPLOY_ROOT/$1/venv/bin/python" -c "import $2" || return 1
+}
+smoke_imports dashboard "waitress, flask, mysql.connector, werkzeug" \
+    || { fail "dashboard import smoke test failed"; rollback; exit 1; }
+smoke_imports discord-bot "discord, mysql.connector" \
+    || { fail "discord-bot import smoke test failed"; rollback; exit 1; }
+log "import smoke tests passed"
 
 # ---------------------------------------------------------------------------
 # Restart + verify. From here on, any failure rolls back.
