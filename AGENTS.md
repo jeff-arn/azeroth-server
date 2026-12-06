@@ -33,7 +33,7 @@ What does **not** relax in development phase: secret hygiene, and the 1.12.1 cli
 
 ## Tracking and coordination
 
-- Work is tracked in **Linear** (`JEF-` issues, `P-JEF-` projects), not GitHub issues. Reference Linear IDs in commit bodies where relevant.
+- Work is tracked in **Linear** (`JEF-` issues, `P-JEF-` projects), not GitHub issues. Commits stay tracker-agnostic — no Linear IDs in messages (see `.agents/rules/commits.md`); the parent links the work when updating the tracker.
 - Child/sub agents never commit, push, amend, or write to Linear. They report diffs; the coordinating parent reviews, batches commits, and updates the tracker.
 - One writer per working tree at a time. Parallel agents on one checkout corrupt it — serialize writers, parallelize only read-only work or use separate worktrees.
 
