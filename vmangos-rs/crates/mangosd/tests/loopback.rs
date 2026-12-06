@@ -133,6 +133,10 @@ struct FakeCharQueries {
     /// Quest-pin chain probe: Enumtest load with an empty
     /// inventory (collect quest starts unprogressed).
     quest_mode: bool,
+    /// Fresh-login probe: empty inventory + zero played
+    /// time, so the first-login starting-item grant runs
+    /// (covers actor-created item charges end to end).
+    fresh_mode: bool,
     /// AC achievement probe: Enumtest load at level 59 with
     /// near-threshold XP, near-goal money, and 49 rewarded history
     /// quests (19 in Elwynn, 30 zoneless), so one scripted turn-in
@@ -254,6 +258,7 @@ impl FakeCharQueries {
             ghost_corpse_age_secs: None,
             gift_mode: false,
             quest_mode: false,
+            fresh_mode: false,
             ac_mode: false,
             ac_earned: Mutex::new(HashMap::new()),
             ac_progress: Mutex::new(HashMap::new()),
@@ -267,6 +272,12 @@ impl FakeCharQueries {
     fn new_quest() -> Self {
         let mut q = Self::new();
         q.quest_mode = true;
+        q
+    }
+
+    fn new_fresh() -> Self {
+        let mut q = Self::new();
+        q.fresh_mode = true;
         q
     }
 
@@ -307,6 +318,16 @@ impl FakeCharQueries {
     fn quest_load() -> CharacterLoad {
         let mut load = Self::enumtest_load();
         load.inventory = Vec::new();
+        load
+    }
+
+    /// Fresh character: empty inventory + zero played
+    /// time, so `materialize_player` runs the
+    /// starting-item grant on login.
+    fn fresh_load() -> CharacterLoad {
+        let mut load = Self::quest_load();
+        load.row.played_time_total = 0;
+        load.row.played_time_level = 0;
         load
     }
 
@@ -667,6 +688,9 @@ impl CharQueries for FakeCharQueries {
         }
         if self.ac_mode {
             return Ok(Some(Self::ac_load()));
+        }
+        if self.fresh_mode {
+            return Ok(Some(Self::fresh_load()));
         }
         if self.quest_mode {
             return Ok(Some(Self::quest_load()));
@@ -1147,7 +1171,12 @@ impl mangosd::world_actor::AhBotStore for FakeAhBotStore {
         Ok(())
     }
 
-    fn create_ahbot_item(&self, _item_id: u32, _count: u32) -> Result<u32, DbError> {
+    fn create_ahbot_item(
+        &self,
+        _item_id: u32,
+        _count: u32,
+        _charges: &str,
+    ) -> Result<u32, DbError> {
         Ok(0)
     }
 
@@ -1350,6 +1379,7 @@ impl mangosd::world_actor::QuestRewardStore for FakeQuestRewardStore {
         _slot: u32,
         _creator_low: u32,
         _durability: u32,
+        _charges: &str,
     ) -> Result<u32, mangos_db::DbError> {
         Ok(self
             .next_item_guid
@@ -1907,6 +1937,45 @@ fn fake_vendor_world_stores() -> mangos_map::WorldStores {
         }],
         vec![(4, 1.0)],
     );
+    stores
+}
+
+/// Fresh-login fixture (JEF-235): the seed vendor plus a
+/// drink-like starting consumable (spell 430, charges -1,
+/// sale value 1c) as the only create item, so the login grant
+/// exercises actor-side charge initialization and the sale
+/// below pins the full payout + buyback. The granted stack
+/// takes the first fake reward guid (990001).
+fn fake_fresh_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::item_prototype::ItemSpell;
+    let mut stores = fake_vendor_world_stores();
+    let mut water = mangos_world_data::item_prototype::ItemPrototype {
+        item_id: 160,
+        class: 0,
+        display_id: 100,
+        stackable: 20,
+        buy_count: 1,
+        buy_price: 5,
+        sell_price: 1,
+        allowable_class: u32::MAX,
+        allowable_race: u32::MAX,
+        ..Default::default()
+    };
+    water.spells[0] = ItemSpell {
+        spell_id: 430,
+        charges: -1,
+        ..Default::default()
+    };
+    stores.item_prototypes.insert_for_tests(water);
+    stores
+        .player_infos
+        .set_create_items_for_tests(HashMap::from([(
+            (1, 1),
+            vec![mangos_world_data::player_info::PlayerCreateItem {
+                item_id: 160,
+                amount: 5,
+            }],
+        )]));
     stores
 }
 
@@ -5041,7 +5110,9 @@ fn values_field(bodies: &[(u16, Vec<u8>)], guid: u64, field: u16) -> Option<u32>
 async fn vendor_round_trip() {
     use mangos_guid::{HighGuid, ObjectGuid};
     use mangos_protocol::opcode_table::opcode_id;
-    use mangos_protocol::update_field_table::offsets::{ITEM_FIELD_DURABILITY, PLAYER_BYTES_2};
+    use mangos_protocol::update_field_table::offsets::{
+        ITEM_FIELD_DURABILITY, PLAYER_BYTES_2, PLAYER_FIELD_BUYBACK_PRICE_1, PLAYER_FIELD_COINAGE,
+    };
 
     let backend = FakeBackend::with_test_user();
     let port = start_server_with_stores(backend, fake_vendor_world_stores()).await;
@@ -5125,6 +5196,9 @@ async fn vendor_round_trip() {
     // Sell 2 linen from the seed stack (now 4 after
     // the buy merged): moves a clone to buyback, no
     // sell-error packet (none sent on success).
+    // Seed money 100 - 40 (linen buy) + 20 (2 linen
+    // at sell_price 10) = 80; buyback slot 69 lists
+    // the 2-stack at 20c.
     let mut sell = vendor_raw.to_vec();
     sell.extend_from_slice(&linen_guid.to_le_bytes());
     sell.push(2);
@@ -5134,8 +5208,26 @@ async fn vendor_round_trip() {
         got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
         "sell success sends no SMSG_SELL_ITEM"
     );
+    // The coinage/buyback values updates ride a later
+    // map tick than the sell reply; one more barrier
+    // round collects them.
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(80),
+        "coinage after sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_BUYBACK_PRICE_1),
+        Some(20),
+        "buyback price after sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
 
-    // Buy the stack back from slot 69 (price 20c).
+    // Buy the stack back from slot 69 (price 20c):
+    // 80 - 20 = 60 coinage left.
     let mut buyback = vendor_raw.to_vec();
     buyback.extend_from_slice(&69u32.to_le_bytes());
     client
@@ -5148,6 +5240,44 @@ async fn vendor_round_trip() {
         got.iter()
             .map(|(op, b)| (*op, b.last().copied()))
             .collect::<Vec<_>>()
+    );
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(60),
+        "coinage after buyback; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Sell the whole stack back (4 linen, count =
+    // stack): full-stack branch moves the same row to
+    // the next buyback slot at 4 * 10 = 40c, money
+    // 60 + 40 = 100.
+    let mut sell_all = vendor_raw.to_vec();
+    sell_all.extend_from_slice(&linen_guid.to_le_bytes());
+    sell_all.push(4);
+    client
+        .send_packet(opcode_id::CMSG_SELL_ITEM, &sell_all)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
+        "full-stack sell sends no SMSG_SELL_ITEM"
+    );
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(100),
+        "coinage after full-stack sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_BUYBACK_PRICE_1 + 1),
+        Some(40),
+        "buyback price after full-stack sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
     );
 
     // Repair the damaged sword (11/20): durability
@@ -5197,6 +5327,77 @@ async fn vendor_round_trip() {
     assert!(
         got.iter().all(|(op, _)| *op != 274),
         "backpack -> bank move succeeds at banker"
+    );
+}
+
+/// JEF-235: a starting consumable with a charged
+/// spell (spell 430, charges -1, value 1c) sells
+/// for its full value. The login grant initializes
+/// row charges from the prototype (oracle
+/// `CreateItem`); zeroed charges would make the
+/// sell-charge scaling pay 0 copper with a 0-price
+/// buyback and no error packet.
+#[tokio::test]
+async fn fresh_starting_water_sells_in_full() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::update_field_table::offsets::{
+        PLAYER_FIELD_BUYBACK_PRICE_1, PLAYER_FIELD_COINAGE,
+    };
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_fresh_world_stores(),
+        Arc::new(FakeCharQueries::new_fresh()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let vendor = ObjectGuid::with_entry(HighGuid::UNIT, 66, 4242);
+    let vendor_raw = vendor.raw().to_le_bytes();
+    // First (only) grant takes the first fake
+    // reward guid.
+    let water_guid = ObjectGuid::with_entry(HighGuid::ITEM, 0, 990_001).raw();
+
+    // Sell 2 of the 5 granted waters: 2 x 1c = 2c,
+    // money 100 -> 102, buyback slot 69 at 2c.
+    let mut sell = vendor_raw.to_vec();
+    sell.extend_from_slice(&water_guid.to_le_bytes());
+    sell.push(2);
+    client.send_packet(opcode_id::CMSG_SELL_ITEM, &sell).await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
+        "charged starting-item sell sends no SMSG_SELL_ITEM"
+    );
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(102),
+        "coinage after charged starting-item sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_BUYBACK_PRICE_1),
+        Some(2),
+        "buyback price after charged starting-item sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
     );
 }
 

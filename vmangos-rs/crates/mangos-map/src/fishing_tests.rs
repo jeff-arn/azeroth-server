@@ -374,7 +374,6 @@ fn start_fake_channel(fx: &mut Fixture) {
         fx.caster,
         ActiveCast {
             spell_id: FISHING_SPELL,
-            cast_counter: 0,
             target: CastTarget::SelfCast,
             remaining_ms: 60_000,
             total_ms: 60_000,

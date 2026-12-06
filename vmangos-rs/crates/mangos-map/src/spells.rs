@@ -80,10 +80,12 @@ const UNIT_FLAG_IN_COMBAT: u32 = 0x0008_0000;
 /// Berserker Rage, whose first effect amplifies rage
 /// gained from damage taken (see `rage_reward_amount`).
 const SPELL_BERSERKER_RAGE: u32 = 18_499;
-/// `CAST_FLAG_UNKNOWN1` (always set on non-triggered
-/// visible casts... kept minimal: set when cast time > 0
-/// like the ranged-weapon-independent clients expect).
-const CAST_FLAG_NONE: u32 = 0x0;
+/// `CAST_FLAG_UNKNOWN2`: the base `SMSG_SPELL_START` flags the
+/// 1.12.1 client expects (`Spell::SendSpellStart`).
+const CAST_FLAG_START_BASE: u16 = 0x0002;
+/// `CAST_FLAG_UNKNOWN9`: the base `SMSG_SPELL_GO` flags the
+/// 1.12.1 client expects (`Spell::SendSpellGo`).
+const CAST_FLAG_GO_BASE: u16 = 0x0100;
 /// Crit bit for the damage log (u32 hit info).
 const SPELL_HIT_TYPE_CRIT: u32 = 0x02;
 /// `SPELL_ATTR_EX3_ALWAYS_HIT`.
@@ -168,7 +170,6 @@ pub struct CastOptions {
 #[allow(clippy::struct_excessive_bools)] // many-flag cast state struct
 pub struct ActiveCast {
     pub spell_id: u32,
-    pub cast_counter: u8,
     pub target: CastTarget,
     pub remaining_ms: i32,
     pub total_ms: u32,
@@ -238,7 +239,6 @@ pub(crate) struct DelayedSpellHit {
     /// Item-use cast context, carried to delayed hits
     /// so the script lane still sees it.
     pub cast_item: Option<CastItemCtx>,
-    pub cast_counter: u8,
     pub triggered_by_aura_spell: u32,
     pub triggered_by_spell: u32,
     pub script_effect_pick: Option<u32>,

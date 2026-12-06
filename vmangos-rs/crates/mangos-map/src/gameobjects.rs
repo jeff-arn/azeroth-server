@@ -895,7 +895,6 @@ impl Map {
             crate::procs::spell_proc_context(&spell, true, false);
         let cast = crate::spells::ActiveCast {
             spell_id,
-            cast_counter: 0,
             target: crate::spells::CastTarget::Unit(victim),
             remaining_ms: i32::try_from(cast_time).unwrap_or(i32::MAX),
             total_ms: cast_time,

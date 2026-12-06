@@ -762,3 +762,109 @@ fn cl_recipients_come_from_visibility_and_role_from_selection() {
     assert_eq!(map.cl_player_target(caster), hogger);
     assert!(map.cl_player_target(other).is_empty());
 }
+
+/// JEF-232: the stock 1.12.1 client parses `SMSG_SPELL_START` /
+/// `SMSG_SPELL_GO` at fixed offsets (`Spell::SendSpellStart` /
+/// `SendSpellGo` + `WriteSpellGoTargets`): item-or-caster guid,
+/// caster-unit guid, spell id, u16 flags, cast time (START only),
+/// hit/miss lists (GO only), targets. A cast counter, 32-bit flags,
+/// or GO timestamp shift every later field, so the client reads a
+/// garbage spell id and shows no cast bar.
+#[test]
+fn spell_start_go_wire_layout_matches_1_12_1() {
+    use mangos_protocol::opcode_table::opcode_id;
+
+    use crate::map::MapEvent;
+
+    let Fight {
+        mut map,
+        caster,
+        hogger,
+        ..
+    } = setup();
+
+    start_fireball(&mut map, caster, hogger);
+    let start = map
+        .drain_events()
+        .into_iter()
+        .find_map(|event| match event {
+            MapEvent::Packet { packet, .. } if packet.opcode() == opcode_id::SMSG_SPELL_START => {
+                Some(packet.body().to_vec())
+            }
+            _ => None,
+        })
+        .expect("timed cast emits SMSG_SPELL_START");
+    // guid, guid, u32 spell, u16 flags, u32 ms, targets.
+    let guids = Map::packed_guid_bytes(caster);
+    assert!(start.starts_with(&guids), "START first guid is the caster");
+    let rest = &start[guids.len()..];
+    assert!(
+        rest.starts_with(&guids),
+        "START second guid is the caster unit, not the target"
+    );
+    let rest = &rest[guids.len()..];
+    assert_eq!(
+        u32::from_le_bytes(rest[..4].try_into().expect("spell id")),
+        FIREBALL_SPELL,
+        "START spell id at the 1.12.1 offset"
+    );
+    assert_eq!(
+        u16::from_le_bytes(rest[4..6].try_into().expect("flags")),
+        0x0002,
+        "START base flags"
+    );
+    assert_eq!(
+        u32::from_le_bytes(rest[6..10].try_into().expect("cast time")),
+        3_000,
+        "START cast time ms"
+    );
+    // Targets: u16 unit mask + packed victim.
+    let targets = &rest[10..];
+    assert_eq!(
+        u16::from_le_bytes(targets[..2].try_into().expect("mask")),
+        0x0002,
+        "unit target mask"
+    );
+    assert_eq!(
+        &targets[2..],
+        &Map::packed_guid_bytes(hogger),
+        "unit target"
+    );
+
+    // Run the cast out (a Hogger swing may push it back, so poll):
+    // the GO prefix is guid, guid, u32 spell, u16 flags, then the
+    // hit/miss lists.
+    let mut go = None;
+    for _ in 0..200 {
+        let now_ms = map.now_ms + 50;
+        map.tick(50, now_ms, 1_800_000_000);
+        for event in map.drain_events() {
+            if let MapEvent::Packet { packet, .. } = event
+                && packet.opcode() == opcode_id::SMSG_SPELL_GO
+            {
+                go = Some(packet.body().to_vec());
+            }
+        }
+        if go.is_some() {
+            break;
+        }
+    }
+    let go = go.expect("finished cast emits SMSG_SPELL_GO");
+    assert!(go.starts_with(&guids), "GO first guid is the caster");
+    let rest = &go[guids.len()..];
+    assert!(
+        rest.starts_with(&guids),
+        "GO second guid is the caster unit, not the target"
+    );
+    let rest = &rest[guids.len()..];
+    assert_eq!(
+        u32::from_le_bytes(rest[..4].try_into().expect("spell id")),
+        FIREBALL_SPELL,
+        "GO spell id at the 1.12.1 offset"
+    );
+    assert_eq!(
+        u16::from_le_bytes(rest[4..6].try_into().expect("flags")),
+        0x0100,
+        "GO base flags"
+    );
+}

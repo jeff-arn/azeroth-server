@@ -355,8 +355,6 @@ pub struct UnitBase {
     /// Aura-fed stat-modifier rows (item stats compose separately as
     /// their own base-value aggregate on players).
     pub stat_mods: [StatModGroup; MAX_STATS],
-    /// Per-unit cast sequence byte.
-    pub cast_counter: u8,
     /// Global cooldown expiry on the map ms clock.
     pub gcd_until_ms: u32,
     /// Ms until the next swing is due (main/offhand).
@@ -420,7 +418,6 @@ impl UnitBase {
             auras: Vec::new(),
             attack_power_mods: [0.0, 0.0],
             stat_mods: [StatModGroup::default(); MAX_STATS],
-            cast_counter: 0,
             gcd_until_ms: 0,
             attack_timers: [0, 0],
             melee_victim: None,

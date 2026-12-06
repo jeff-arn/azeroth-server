@@ -1542,7 +1542,7 @@ impl Map {
                 IMMOL_THAR_TEMPSUMMON_TIMED_OOC,
                 5000,
             ) {
-                self.send_spell_go_simple(guid, IMMOL_THAR_SPELL_GO_VISUAL, eye, 0);
+                self.send_spell_go_simple(guid, IMMOL_THAR_SPELL_GO_VISUAL, eye);
                 self.enter_combat(eye, victim);
             }
         }
@@ -1565,7 +1565,7 @@ impl Map {
                 let me = self.unit_position(guid).unwrap_or_default();
                 let facing = self.object_position(target).map_or(0.0, |p| p.o);
                 let at = Position::new(me.x, me.y, me.z + 1.0, facing);
-                self.send_spell_go_simple(guid, IMMOL_THAR_SPELL_GO_VISUAL, target, 0);
+                self.send_spell_go_simple(guid, IMMOL_THAR_SPELL_GO_VISUAL, target);
                 if target.is_player() {
                     self.teleport_player_in_map(target, at);
                 } else {
@@ -1781,7 +1781,7 @@ impl Map {
                 let me = self.unit_position(guid).unwrap_or_default();
                 let facing = self.object_position(victim).map_or(0.0, |p| p.o);
                 let at = Position::new(me.x, me.y, me.z + 1.0, facing);
-                self.send_spell_go_simple(guid, TENDRIS_SPELL_GO_VISUAL, victim, 0);
+                self.send_spell_go_simple(guid, TENDRIS_SPELL_GO_VISUAL, victim);
                 if victim.is_player() {
                     self.teleport_player_in_map(victim, at);
                 } else {
@@ -4128,7 +4128,7 @@ impl Map {
                     let me = self.unit_position(guid).unwrap_or_default();
                     let facing = self.object_position(target).map_or(0.0, |p| p.o);
                     let at = Position::new(me.x, me.y, me.z + 5.0, facing);
-                    self.send_spell_go_simple(guid, MUSHGOG_SPELL_GO_VISUAL, target, 0);
+                    self.send_spell_go_simple(guid, MUSHGOG_SPELL_GO_VISUAL, target);
                     if target.is_player() {
                         self.teleport_player_in_map(target, at);
                     } else {
@@ -4247,7 +4247,7 @@ impl Map {
                     let me = self.unit_position(guid).unwrap_or_default();
                     let facing = self.object_position(target).map_or(0.0, |p| p.o);
                     let at = Position::new(me.x, me.y, me.z + 5.0, facing);
-                    self.send_spell_go_simple(guid, RAZZA_SPELL_GO_VISUAL, target, 0);
+                    self.send_spell_go_simple(guid, RAZZA_SPELL_GO_VISUAL, target);
                     if target.is_player() {
                         self.teleport_player_in_map(target, at);
                     } else {
@@ -4548,7 +4548,7 @@ impl Map {
                     let me = self.unit_position(guid).unwrap_or_default();
                     let facing = self.object_position(target).map_or(0.0, |p| p.o);
                     let at = Position::new(me.x, me.y, me.z + 5.0, facing);
-                    self.send_spell_go_simple(guid, SKARR_SPELL_GO_VISUAL, target, 0);
+                    self.send_spell_go_simple(guid, SKARR_SPELL_GO_VISUAL, target);
                     if target.is_player() {
                         self.teleport_player_in_map(target, at);
                     } else {

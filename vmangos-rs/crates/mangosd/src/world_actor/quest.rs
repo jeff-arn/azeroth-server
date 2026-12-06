@@ -1,6 +1,8 @@
 //! Quest packet handlers: `impl World` blocks, same owner;
 //! dispatch order unchanged.
 
+use super::helpers::DIALOG_STATUS_NONE;
+use super::wnl_quests::creature_giver_usable;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -194,14 +196,37 @@ impl World {
             );
             return;
         };
-        let status = quest_dialog_status(
-            player,
-            starts,
-            ends,
-            &stores.quest_templates,
-            self.config.quest_low_level_hide_diff,
-            self.config.quest_high_level_hide_diff,
-        );
+        // Oracle (`WorldSession::HandleQuestgiverStatusQueryOpcode`,
+        // `vmangos/src/game/Handlers/QuestHandler.cpp:55`) shows no quest
+        // status to enemies: a hostile creature reads as
+        // `DIALOG_STATUS_NONE`, with the reply still sent. Gameobjects
+        // have no hostility arm. Hostility is the faction-template check
+        // shared with the WNL quest list (`creature_giver_usable`).
+        let hostile = if is_go {
+            false
+        } else {
+            map.creature(npc_guid)
+                .map(|creature| creature.info.faction)
+                .is_some_and(|giver_tpl| {
+                    !creature_giver_usable(
+                        &self.deps.world_stores,
+                        giver_tpl,
+                        player.unit.faction_template(),
+                    )
+                })
+        };
+        let status = if hostile {
+            DIALOG_STATUS_NONE
+        } else {
+            quest_dialog_status(
+                player,
+                starts,
+                ends,
+                &stores.quest_templates,
+                self.config.quest_low_level_hide_diff,
+                self.config.quest_high_level_hide_diff,
+            )
+        };
         self.log.out(
             Level::Debug,
             &format!(
@@ -366,17 +391,17 @@ impl World {
         let Some((bag, slot)) = self.quest_free_slot(actor_low) else {
             return false;
         };
-        let durability = self
-            .deps
-            .world_stores
-            .item_prototypes
+        let prototypes = &self.deps.world_stores.item_prototypes;
+        let durability = prototypes
             .get(item_id)
             .map_or(0, |proto| proto.max_durability);
-        let item_guid = match self
-            .deps
-            .quest_reward
-            .create_reward_item(actor_low, item_id, count, bag, slot, 0, durability)
-        {
+        let charges = prototypes.get(item_id).map_or(
+            "0 0 0 0 0 ".to_string(),
+            mangos_world_data::item_prototype::ItemPrototype::fresh_charges_text,
+        );
+        let item_guid = match self.deps.quest_reward.create_reward_item(
+            actor_low, item_id, count, bag, slot, 0, durability, &charges,
+        ) {
             Ok(guid) => {
                 self.deps.world_stores.observe_item_guid(guid);
                 guid
@@ -393,7 +418,7 @@ impl World {
                 gift_creator_guid: 0,
                 count,
                 duration: 0,
-                charges: "0 0 0 0 0 ".to_string(),
+                charges: charges.clone(),
                 flags: 0,
                 enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
                 random_property_id: 0,
@@ -528,6 +553,7 @@ impl World {
                     granted += add;
                 }
                 StoreDest::New { bag, slot, count } => {
+                    let charges = proto.fresh_charges_text();
                     let item_guid = match self.deps.quest_reward.create_reward_item(
                         actor_low,
                         item_id,
@@ -536,6 +562,7 @@ impl World {
                         slot,
                         creator_low,
                         proto.max_durability,
+                        &charges,
                     ) {
                         Ok(guid) => {
                             self.deps.world_stores.observe_item_guid(guid);
@@ -556,7 +583,7 @@ impl World {
                             gift_creator_guid: 0,
                             count,
                             duration: 0,
-                            charges: "0 0 0 0 0 ".to_string(),
+                            charges,
                             flags: 0,
                             enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
                             random_property_id: 0,

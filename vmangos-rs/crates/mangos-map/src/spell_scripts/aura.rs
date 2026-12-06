@@ -1914,7 +1914,6 @@ mod holder_script_state_tests {
     fn channeling_cast(victim: ObjectGuid) -> ActiveCast {
         ActiveCast {
             spell_id: GDR_CHANNEL,
-            cast_counter: 0,
             target: CastTarget::Unit(victim),
             remaining_ms: 5000,
             total_ms: 5000,

@@ -506,7 +506,6 @@ impl Map {
         proc_ctx: Option<&ProcRaiseCtx>,
         bp: [Option<i32>; 3],
         cast_item: Option<CastItemCtx>,
-        cast_counter: u8,
         triggered_by_aura_spell: u32,
         triggered_by_spell: u32,
         script_effect_pick: Option<u32>,
@@ -1136,7 +1135,6 @@ impl Map {
                         victim,
                         damage,
                         cast_item,
-                        cast_counter,
                         triggered_by_aura_spell,
                         triggered_by_spell,
                     );
