@@ -13,7 +13,7 @@ The Python services are the Flask dashboard (`dashboard/`) and the Discord bot (
 - Dashboard: `dashboard/dashboard.py` (routes, ~1,200 lines) + `dashboard/auth.py` (pure SRP6 verification, no DB/Flask coupling) + `dashboard/client_reports.py` (report pairing/storage logic). New feature areas go in their own module like those two; don't grow `dashboard.py` for them.
 - Discord bot: single-file `discord-bot/bot.py` plus `post_patch_notes.py`.
 - DB driver everywhere is **`mysql-connector-python`** (`mysql.connector`), parameterized queries only.
-- Dependencies: `discord-bot/requirements.txt` (bot runtime), root `requirements-dev.txt` (test/dev, what CI installs). The dashboard has **no** runtime requirements file — a known gap; its imports are covered by `requirements-dev.txt` in CI. If you add a dashboard dependency, create `dashboard/requirements.txt` rather than piling onto the dev file.
+- Dependencies: `discord-bot/requirements.txt` (bot runtime), `dashboard/requirements.txt` (dashboard runtime), root `requirements-dev.txt` (test/dev, what CI installs). Keep runtime requirements in the service files; the dev file is for test tooling. The deploy pipeline installs each service venv from its own requirements file and smoke-tests the imports before restarting.
 
 ## Virtual environments
 

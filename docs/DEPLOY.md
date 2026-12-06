@@ -104,6 +104,16 @@ Binaries are also kept as GitHub artifacts for 7 days.
   checkout move, so pip's shebang points at a dead path. The deploy
   rebuilds the venv automatically (logged as a WARNING); if the rebuild
   itself fails, check that `python3` works on the droplet.
+- `import smoke test failed`: a service imports a package missing from its
+  requirements file (a rebuild drops anything never pinned). Add it to
+  `dashboard/requirements.txt` or `discord-bot/requirements.txt` and
+  re-run; nothing was restarted.
+- Services still down after a rollback (deploys before venv-aware
+  rollback): the old venvs survive in the kept snapshot. Restore them
+  with `rm -rf dashboard/venv discord-bot/venv`, then
+  `cp -a /home/wow/wow-private-server.prev/dashboard/venv dashboard/venv`
+  (same for `discord-bot`), then restart the two units. Do not delete the
+  `.prev` snapshot until the services are healthy.
 - `systemctl restart failed (missing NOPASSWD sudoers?)`: step 3 above is
   missing or misspelled — unit names must match exactly.
 - `Host key verification failed`: `DROPLET_KNOWN_HOSTS` does not match the
