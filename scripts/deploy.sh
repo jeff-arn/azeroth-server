@@ -94,7 +94,18 @@ log "realmd  -> $REALMD_PATH"
 
 SNAPSHOT="$DEPLOY_ROOT.prev"
 rm -rf "$SNAPSHOT"
-cp -al "$DEPLOY_ROOT" "$SNAPSHOT"
+# Hardlinks to files owned by another user (or unreadable ones) are refused
+# by fs.protected_hardlinks, which aborts cp with a flood of per-file
+# errors. Capture the output: on failure, drop the partial snapshot and
+# print the ownership repair instead of the flood.
+if ! cp -al "$DEPLOY_ROOT" "$SNAPSHOT" 2>"$DEPLOY_STAGING/snapshot.err"; then
+    log "ERROR: hardlink snapshot failed — usually files in the checkout not owned by $(id -un)."
+    log "Repair over your own SSH (one time, as a sudoer), then re-run the deploy:"
+    log "  sudo chown -R $(id -un):$(id -gn) $DEPLOY_ROOT"
+    head -n 3 "$DEPLOY_STAGING/snapshot.err" | sed 's/^/  /'
+    rm -rf "$SNAPSHOT"
+    exit 1
+fi
 log "snapshot at $SNAPSHOT"
 
 # Droplet-only state that rsync must neither overwrite nor --delete. Live
@@ -106,6 +117,8 @@ RSYNC_EXCLUDES=(
     --exclude=/.env
     --exclude=/vmangos/run/etc/mangosd.conf
     --exclude=/vmangos/run/etc/realmd.conf
+    --exclude=/vmangos/run/etc/*.conf.dist
+    --exclude=/docs/rust-migration-evidence/
     --exclude=/.deploy-sha
     --exclude=/.sql-manifest.sha256
     --exclude=/dashboard/venv/
@@ -223,12 +236,18 @@ fi
 log "mangosd --version matches $SHORT_SHA"
 
 sync_venv() {
-    # $1 = service dir, $2 = requirements file (relative to checkout root)
-    if [ ! -x "$DEPLOY_ROOT/$1/venv/bin/pip" ]; then
-        log "creating missing venv for $1"
-        python3 -m venv "$DEPLOY_ROOT/$1/venv" || return 1
+    # $1 = service dir, $2 = requirements file (relative to checkout root).
+    # Probe pip itself, not just its presence: a venv whose checkout moved
+    # keeps an executable pip with a stale shebang ("bad interpreter"), and
+    # only a rebuild fixes that. (Safe while services run: live processes
+    # hold the deleted inodes and the restart below picks up the new venv.)
+    local venv="$DEPLOY_ROOT/$1/venv"
+    if ! "$venv/bin/pip" --version >/dev/null 2>&1; then
+        log "WARNING: $1 venv missing or broken — rebuilding from $2"
+        rm -rf "$venv"
+        python3 -m venv "$venv" || return 1
     fi
-    "$DEPLOY_ROOT/$1/venv/bin/pip" install -q -r "$DEPLOY_ROOT/$2" || return 1
+    "$venv/bin/pip" install -q -r "$DEPLOY_ROOT/$2" || return 1
 }
 # The dashboard has no runtime requirements file (known gap, see
 # .agents/rules/python.md); until it does, the dev file is its runtime set.
