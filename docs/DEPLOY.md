@@ -81,11 +81,22 @@ never into chat, issues, or the repo.
 ## Schema changes
 
 `deploy.sh` aborts (exit 2, nothing touched) when `vmangos/sql/` differs from
-the live checkout, because dev-phase databases are reset, not migrated. The
-procedure for a schema-changing commit is: reset the databases from the new
-base schema on the droplet, then re-run the failed Deploy from the Actions
-tab. A changed `*.conf.example` only warns — merge new keys into the live
-(gitignored) conf by hand.
+the live checkout, because the database must be brought to the new shape by
+hand first. Two cases:
+
+- **Base schema files changed** → reset the affected databases from the new
+  base schema (backup first with `scripts/backup-db.sh`).
+- **Only files under `vmangos/sql/migrations/` changed** → apply each
+  pending migration by hand per its `RUNBOOK` header — no reset needed.
+  The server checks the migration census at boot but never applies
+  migrations itself, so skipping this step just fails the deploy again
+  at the health check (and rolls back).
+
+Either way, update the droplet checkout (`git pull`) so it matches the
+deployed commit — otherwise the re-run refuses again for the same
+reason — then re-run the failed Deploy from the Actions tab. A changed
+`*.conf.example` only warns — merge new keys into the live (gitignored)
+conf by hand.
 
 ## Discord bot (removed)
 
