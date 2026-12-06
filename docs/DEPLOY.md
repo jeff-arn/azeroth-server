@@ -72,6 +72,9 @@ never into chat, issues, or the repo.
    add the two secrets plus the three variables above.
 6. Ensure `rsync` and `curl` exist on the droplet (`deploy.sh` fails fast
    with a clear error if they are missing).
+7. If the droplet checkout predates this pipeline, normalize its ownership
+   (past `sudo` use leaves root-owned files that break the deploy
+   snapshot): `sudo chown -R wow:wow /home/wow/wow-private-server`.
 
 ## Schema changes
 
@@ -92,6 +95,15 @@ Binaries are also kept as GitHub artifacts for 7 days.
 
 ## Troubleshooting
 
+- `hardlink snapshot failed` / `cannot create hard link ... Operation not
+  permitted`: files in the checkout are owned by another user (old `sudo`
+  usage trips the kernel's protected-hardlinks guard). Nothing was deployed;
+  repair with `sudo chown -R wow:wow /home/wow/wow-private-server`, remove
+  any partial `/home/wow/wow-private-server.prev`, and re-run.
+- `pip sync failed` / `bad interpreter`: the service venv predates a
+  checkout move, so pip's shebang points at a dead path. The deploy
+  rebuilds the venv automatically (logged as a WARNING); if the rebuild
+  itself fails, check that `python3` works on the droplet.
 - `systemctl restart failed (missing NOPASSWD sudoers?)`: step 3 above is
   missing or misspelled — unit names must match exactly.
 - `Host key verification failed`: `DROPLET_KNOWN_HOSTS` does not match the
