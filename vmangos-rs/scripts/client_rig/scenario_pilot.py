@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """RigPilot spike: sensor-driven control instead of screenshot steering.
 
-Arranges Probegnome by SQL 28 yd from a Burly Rockjaw Trogg spawn
-(with every case spell granted and placed on its action slot),
+Arranges each case character by SQL 28 yd from its stationary
+dummy wolf (with every case spell granted and placed on its
+action slot),
 then drives the real client only at the boundaries
 (launch/login/logout, plus a relog reset between cases).
 In world, the RigPilot addon senses target/range at frame rate
@@ -36,49 +37,101 @@ import rig  # noqa: E402
 import scenario_golden as golden  # noqa: E402
 import server  # noqa: E402
 
-GUID = 900014  # Probegnome, TESTUSER's mage fixture character
-TARGET_NAME = "Ragged Young Wolf"
-DUMMY_GUID = 990705  # temporary stationary copy of a wolf spawn
-HOME_X, HOME_Y = -6321.09, 213.794  # Probegnome's known-safe start
+# Per-character arrangement. `home` is known-safe starting ground;
+# the dummy is a stationary copy of the nearest target spawn on
+# the character's map, offset toward home.
+CHARACTERS = {
+    "mage": {
+        "guid": 900014,
+        "row_y": 190,
+        "home": (-6321.09, 213.794, 392.612),
+        "map": 0,
+        "dummy_guid": 990705,
+        "dummy_offset": 8.0,
+        "target": "Ragged Young Wolf",
+    },
+    "warrior": {
+        "guid": 2,  # Groktar
+        "row_y": 142,
+        "home": (-618.518, -4251.67, 38.718),
+        "map": 1,
+        "dummy_guid": 990706,
+        "dummy_offset": 2.0,
+        "target": "Mottled Boar",
+    },
+}
 
 # Tranche-1 spell cases. `button` is the DB character_action
 # button (main bar, no stance pages for a mage); the host clicks
 # ActionButton<button+1> and the addon range-checks that slot.
 CASES = [
-    {"key": "fireball", "spell": "Fireball", "spell_id": 133, "button": 0},
-    {"key": "frostbolt", "spell": "Frostbolt", "spell_id": 116, "button": 1},
+    {"key": "fireball", "char": "mage", "spell": "Fireball", "spell_id": 133, "button": 0},
+    {"key": "frostbolt", "char": "mage", "spell": "Frostbolt", "spell_id": 116, "button": 1},
+    # Opt-in only: per-character arrangement and targeting work,
+    # but the melee approach ray crosses a slope crest and never
+    # enters an interact band (pilot-20261206-175225), so this
+    # documents an approach-geometry gap rather than gating runs.
+    {
+        "key": "rend",
+        "char": "warrior",
+        "spell": "Rend",
+        "spell_id": 6546,
+        "button": 72,  # Battle Stance bonus-bar first slot
+        "click_slot": 0,
+        "precast": "/cast Bloodrage",
+        "pulse": True,  # melee window is brief; move in short pulses
+        "opt_in": True,
+    },
     # Opt-in only: channels cleanly against the stationary dummy
     # but deals no damage (pilot-20261206-170955), so it currently
     # documents a server channel-tick gap rather than gating runs.
-    {"key": "arcane-missiles", "spell": "Arcane Missiles", "spell_id": 5143, "button": 2, "band": 4, "opt_in": True},
+    {
+        "key": "arcane-missiles",
+        "char": "mage",
+        "spell": "Arcane Missiles",
+        "spell_id": 5143,
+        "button": 2,
+        "band": 4,
+        "opt_in": True,
+    },
 ]
 
 
-def create_dummy(info: str) -> dict:
-    """Copy the nearest wolf spawn to a stationary dummy 8 yd
-    toward home. Must run before server start so the spawn loads.
+def create_dummy(info: str, char_key: str) -> dict:
+    """Copy the nearest wolf spawn to a stationary dummy near it.
+    Must run before server start so the spawn loads.
     The caller deletes the row again in teardown."""
+    char = CHARACTERS[char_key]
+    home_x, home_y, _home_z = char["home"]
+    dummy_guid = int(char["dummy_guid"])
+    target_name = str(char["target"])
     row = server.sql(
         info,
         "mangos",
         "SELECT c.guid,c.id,c.map,c.position_x,c.position_y,c.position_z "
         "FROM creature c JOIN creature_template ct ON ct.entry=c.id "
-        f"WHERE ct.name='{TARGET_NAME}' "
-        f"ORDER BY POW(c.position_x{-HOME_X:+.3f},2)+POW(c.position_y{-HOME_Y:+.3f},2) "
+        f"WHERE ct.name='{target_name}' AND c.map={int(char['map'])} "
+        f"ORDER BY POW(c.position_x{-home_x:+.3f},2)+POW(c.position_y{-home_y:+.3f},2) "
         "LIMIT 1",
     )
     if not row:
-        raise RuntimeError(f"no {TARGET_NAME} spawn found for dummy source")
+        raise RuntimeError(f"no {target_name} spawn found for dummy source")
     guid_s, entry_s, map_s, x_s, y_s, z_s = row.split("\t")[:6]
     src_x, src_y, src_z = float(x_s), float(y_s), float(z_s)
-    dx, dy = HOME_X - src_x, HOME_Y - src_y
+    # Place the dummy a per-character offset from its source spawn
+    # toward home, at the source's own ground height. Offset is
+    # terrain-sensitive: 8 yd is proven for the mage wolf spot,
+    # while larger offsets on the warrior slope buried the dummy
+    # under the terrain (pilot-20261206-173923).
+    dx, dy = home_x - src_x, home_y - src_y
     length = math.hypot(dx, dy) or 1.0
-    dummy_x = src_x + dx / length * 8.0
-    dummy_y = src_y + dy / length * 8.0
+    offset = float(char["dummy_offset"])
+    dummy_x = src_x + dx / length * offset
+    dummy_y = src_y + dy / length * offset
     facing = math.atan2(dy, dx)
     if facing < 0:
         facing += 2 * math.pi
-    server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={DUMMY_GUID}")
+    server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={dummy_guid}")
     server.sql(
         info,
         "mangos",
@@ -86,12 +139,13 @@ def create_dummy(info: str) -> dict:
         "position_z,orientation,spawntimesecsmin,spawntimesecsmax,wander_distance,"
         "health_percent,mana_percent,movement_type,spawn_flags,visibility_mod,"
         "patch_min,patch_max) "
-        f"SELECT {DUMMY_GUID},id,id2,id3,id4,id5,map,{dummy_x:.3f},{dummy_y:.3f},"
+        f"SELECT {dummy_guid},id,id2,id3,id4,id5,map,{dummy_x:.3f},{dummy_y:.3f},"
         f"{src_z:.3f},{facing:.5f},spawntimesecsmin,spawntimesecsmax,0,100,100,0,"
         f"spawn_flags,visibility_mod,patch_min,patch_max FROM creature WHERE guid={int(guid_s)}",
     )
     return {
-        "spawn_guid": DUMMY_GUID,
+        "char": char_key,
+        "spawn_guid": dummy_guid,
         "source_guid": int(guid_s),
         "entry": int(entry_s),
         "map": int(map_s),
@@ -99,12 +153,15 @@ def create_dummy(info: str) -> dict:
     }
 
 
-def delete_dummy(info: str) -> None:
-    server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={DUMMY_GUID}")
+def delete_dummy(info: str, dummy_guid: int) -> None:
+    server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={dummy_guid}")
 
 
-def arrange_near_dummy(info: str, dummy: dict) -> dict:
-    """Place Probegnome (offline) 28 yd from the dummy, facing it."""
+def arrange_near_dummy(info: str, dummy: dict, char_key: str) -> dict:
+    """Place the case character (offline) 28 yd from its dummy."""
+    char = CHARACTERS[char_key]
+    home_x, home_y = char["home"][:2]
+    char_guid = int(char["guid"])
     wolf_x, wolf_y, wolf_z = dummy["position"]
     map_s = dummy["map"]
     guid_s = dummy["spawn_guid"]
@@ -115,7 +172,7 @@ def arrange_near_dummy(info: str, dummy: dict) -> dict:
     # terrain. 28 yd is inside every case spell's range from a
     # spot with line of sight; walking further goes under the
     # slope crest.
-    dx, dy = HOME_X - wolf_x, HOME_Y - wolf_y
+    dx, dy = home_x - wolf_x, home_y - wolf_y
     length = math.hypot(dx, dy) or 1.0
     player_x = wolf_x + dx / length * 28.0
     player_y = wolf_y + dy / length * 28.0
@@ -129,22 +186,24 @@ def arrange_near_dummy(info: str, dummy: dict) -> dict:
         f"UPDATE characters SET map={int(map_s)}, "
         f"position_x={player_x:.3f}, position_y={player_y:.3f}, "
         f"position_z={player_z:.3f}, orientation={facing:.5f} "
-        f"WHERE guid={GUID} AND online=0",
+        f"WHERE guid={char_guid} AND online=0",
     )
     # The fixture mage has an empty spellbook; grant every case
     # spell and arrange its action slot so IsActionInRange works
     # as the exact range oracle for that case.
     for case in CASES:
+        if case["char"] != char_key:
+            continue
         server.sql(
             info,
             "characters",
-            f"INSERT IGNORE INTO character_spell (guid, spell) VALUES ({GUID}, {case['spell_id']})",
+            f"INSERT IGNORE INTO character_spell (guid, spell) VALUES ({char_guid}, {case['spell_id']})",
         )
         server.sql(
             info,
             "characters",
             "REPLACE INTO character_action (guid, button, action, type) "
-            f"VALUES ({GUID}, {case['button']}, {case['spell_id']}, 0)",
+            f"VALUES ({char_guid}, {case['button']}, {case['spell_id']}, 0)",
         )
     return {
         "spawn_guid": int(guid_s),
@@ -267,7 +326,7 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
     # Target the arranged spawn by name; bare Tab picks whatever
     # creature happens to be nearest, which may not lie along the
     # arranged facing ray the walk loop follows.
-    golden.chat(f"/target {TARGET_NAME}")
+    golden.chat(f"/target {CHARACTERS[case['char']]['target']}")
     time.sleep(2)
     golden.shot_checked(steps, f"{index:02d}-{key}-target")
     initial = status_color()
@@ -278,7 +337,8 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
     moving = False
     last_cast = 0.0
     last_tab = 0.0
-    click_x = 24 + 38 * int(case["button"])
+    precast_done = not case.get("precast")
+    click_x = 24 + 38 * int(case.get("click_slot", case["button"]))
     rig.key("KP_Divide")  # walk: poll overshoot stays in spell range
     try:
         deadline = time.time() + 60
@@ -291,11 +351,17 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
                 if moving:
                     key_up("w")
                     moving = False
-                if time.time() - last_cast >= 2.0:
+                if not precast_done:
+                    golden.chat(case["precast"])
+                    precast_done = True
+                    last_cast = time.time()
+                elif time.time() - last_cast >= 2.0:
                     rig.click(click_x, 744)
                     last_cast = time.time()
             elif final_color == "red":
-                if not moving:
+                if case.get("pulse"):
+                    rig.hold("w", 0.7)
+                elif not moving:
                     key_down("w")
                     moving = True
             elif final_color == "black":
@@ -327,7 +393,7 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
 
 
 def main() -> int:
-    selected_cases()  # validate --case before starting anything
+    cases = selected_cases()  # validate --case before starting anything
     keep = "--keep" in sys.argv
     if not os.environ.get("RIG_RUN_DIR"):
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -336,13 +402,20 @@ def main() -> int:
     ad = server.run_dir()
     result: dict = {"run_dir": str(ad), "steps": steps.rows}
     server_started = False
-    dummy = None
+    dummies: dict[str, dict] = {}
     exit_code = 0
     try:
         try:
-            dummy = create_dummy(server.login_info(ad))
-            result["dummy"] = dummy
-            steps.record("dummy-spawn", True, f"guid {dummy['spawn_guid']} from {dummy['source_guid']}")
+            info0 = server.login_info(ad)
+            for char_key in dict.fromkeys(case["char"] for case in cases):
+                dummy = create_dummy(info0, char_key)
+                dummies[char_key] = dummy
+                steps.record(
+                    f"dummy-spawn-{char_key}",
+                    True,
+                    f"guid {dummy['spawn_guid']} from {dummy['source_guid']}",
+                )
+            result["dummies"] = dummies
         except RuntimeError as exc:
             steps.record("dummy-spawn", False, str(exc))
             return finish(ad, result, 2)
@@ -356,7 +429,8 @@ def main() -> int:
         info = server.login_info(ad)
         account_id = int(record["fixture"]["account_id"])
 
-        arranged = arrange_near_dummy(info, dummy)
+        first_char = cases[0]["char"]
+        arranged = arrange_near_dummy(info, dummies[first_char], first_char)
         result["arranged"] = arranged
         steps.record("arrange-sql", True, f"dummy guid {arranged['spawn_guid']}")
 
@@ -375,13 +449,14 @@ def main() -> int:
         golden.shot_checked(steps, "01-login")
         rig.login(server.account_name(), os.environ.get("RIG_PASSWORD", "password123"))
         golden.maybe_realm_picker(steps)
-        rig.click(895, 190)  # Probegnome row on character select
+        first = CHARACTERS[first_char]
+        rig.click(895, int(first["row_y"]))
         time.sleep(2)
-        golden.shot_checked(steps, "02d-probegnome-selected")
+        golden.shot_checked(steps, f"02d-{first_char}-selected")
 
         online = golden.enter_world(info, account_id)
         golden.shot_checked(steps, "03-world")
-        if not steps.record("enter-world", GUID in online, f"online={online}"):
+        if not steps.record("enter-world", int(first["guid"]) in online, f"online={online}"):
             return finish(ad, result, 1, server_started, keep)
 
         time.sleep(5)
@@ -397,7 +472,6 @@ def main() -> int:
         # Batch of sensor cases in this one world session. Each
         # case re-acquires a target and resets only by waiting out
         # regen/cooldowns; arrangement was done once by SQL.
-        cases = selected_cases()
         result["cases"] = []
         for index, case in enumerate(cases, start=1):
             row = run_spell_case(steps, case, index)
@@ -412,6 +486,8 @@ def main() -> int:
                 golden.chat("/camp")
                 back_offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
                 steps.record("between-case-logout", bool(back_offline))
+                next_case = cases[index]
+                next_char = next_case["char"]
                 if back_offline:
                     # Re-arrange while offline: without a facing
                     # API or target coordinates, the next case must
@@ -419,10 +495,16 @@ def main() -> int:
                     # Wait out the async logout save first, or it
                     # overwrites the arranged orientation/position.
                     time.sleep(5)
-                    arranged = arrange_near_dummy(info, dummy)
+                    arranged = arrange_near_dummy(info, dummies[next_char], next_char)
                     steps.record("between-case-rearrange", True, f"dummy guid {arranged['spawn_guid']}")
+                rig.click(895, int(CHARACTERS[next_char]["row_y"]))
+                time.sleep(2)
                 online = golden.enter_world(info, account_id)
-                steps.record("between-case-reenter", GUID in online, f"online={online}")
+                steps.record(
+                    "between-case-reenter",
+                    int(CHARACTERS[next_char]["guid"]) in online,
+                    f"online={online}",
+                )
                 time.sleep(5)
                 rig.click(517, 437)
                 time.sleep(2)
@@ -466,9 +548,9 @@ def main() -> int:
         if not keep and rig.container_running():
             rig.kill_client()
             rig.down()
-        if dummy is not None:
+        for dummy in dummies.values():
             try:
-                delete_dummy(server.login_info(ad))
+                delete_dummy(server.login_info(ad), int(dummy["spawn_guid"]))
             except RuntimeError as exc:
                 print(f"dummy cleanup failed: {exc}")
         if server_started and not keep:

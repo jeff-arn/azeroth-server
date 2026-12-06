@@ -347,6 +347,19 @@ local function findActionSlot(spell)
     return nil
 end
 
+local function firstDebuffTexture()
+    local debuff = callGlobal("UnitDebuff")
+    if not debuff then
+        return ""
+    end
+    local texture = debuff("target", 1)
+    if not texture then
+        return ""
+    end
+    local _, _, base = string.find(texture, "([^\\]*)$")
+    return base or texture
+end
+
 local function startSensor(spell, band)
     job = {
         mode = "sensor",
@@ -432,6 +445,7 @@ local function sensorTick()
             "|bands=" .. bandsText() ..
             "|arange=" .. tostring(job.actionRange) ..
             "|php=" .. hp .. "|pmana=" .. mp ..
+            "|debuff=" .. firstDebuffTexture() ..
             "|map=" .. mapPosText()
         )
     end

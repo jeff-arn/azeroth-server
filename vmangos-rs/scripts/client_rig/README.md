@@ -169,7 +169,7 @@ How it works, as measured on build 5875:
   `RIGRESULT` say line, DB online/offline transitions, and checkpoint
   screenshots for eyes.
 
-Verified 2026-12-06 in `.rig-runs/pilot-20261206-171511`
+Verified 2026-12-06 in `.rig-runs/pilot-20261206-180400`
 (`PILOT-SPIKE-PASS`): the default two-case batch (Fireball,
 Frostbolt) against a temporary stationary dummy spawn (a copied
 wolf row with movement disabled, deleted in teardown), in one
