@@ -297,6 +297,7 @@ impl QuestRewardStore for FakeQuestRewardStore {
         _slot: u32,
         _creator_low: u32,
         _durability: u32,
+        _charges: &str,
     ) -> Result<u32, mangos_db::DbError> {
         Ok(990_001)
     }
@@ -580,7 +581,12 @@ impl mangosd::world_actor::AhBotStore for FakeAhBotStore {
         Ok(())
     }
 
-    fn create_ahbot_item(&self, _item_id: u32, _count: u32) -> Result<u32, DbError> {
+    fn create_ahbot_item(
+        &self,
+        _item_id: u32,
+        _count: u32,
+        _charges: &str,
+    ) -> Result<u32, DbError> {
         Ok(0)
     }
 

@@ -1806,7 +1806,7 @@ impl Map {
                 let entry = self.creatures.get(&created).map_or(0, |c| c.info.entry);
                 if entry == MOAM_NPC_MANA_FIEND {
                     // Teleportation-spell visual.
-                    self.send_spell_go_simple(created, MOAM_SPELL_SUMMON_MANA_FIEND, created, 0);
+                    self.send_spell_go_simple(created, MOAM_SPELL_SUMMON_MANA_FIEND, created);
                     return;
                 }
             }
@@ -2624,7 +2624,7 @@ impl Map {
         if spell1_due {
             if let Some(unit) = self.select_random_hostile(guid) {
                 // Creature-to-visual `SendSpellGo`.
-                self.send_spell_go_simple(guid, spell1, guid, 0);
+                self.send_spell_go_simple(guid, spell1, guid);
                 if self.do_cast_spell_if_can(guid, spell1, CastTarget::Unit(unit)) {
                     if let Some(s) = self.anubisath_guardian_state_mut(guid) {
                         s.spell1_ms = 15_000;
@@ -2678,7 +2678,7 @@ impl Map {
                     60_000,
                 );
                 // Teleportation-spell visual.
-                self.send_spell_go_simple(guid, ANUBISATH_SPELL_SUMMON_VISUAL, guid, 0);
+                self.send_spell_go_simple(guid, ANUBISATH_SPELL_SUMMON_VISUAL, guid);
             }
             if let Some(s) = self.anubisath_guardian_state_mut(guid) {
                 s.summon_ms = 15_000;

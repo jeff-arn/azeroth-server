@@ -679,6 +679,21 @@ impl Map {
         }
     }
 
+    /// `ItemRemovedQuestCheck` notification tail: runs the
+    /// entity-side capped decrement plus the
+    /// `IncompleteQuest` transition. No packet is emitted
+    /// (the oracle sends none). Called from the sell path
+    /// with oracle placement: after the source shrink on
+    /// the split path, before the detach on the full path.
+    pub fn item_removed_quest_check(&mut self, player_guid: ObjectGuid, item_id: u32, count: u32) {
+        let Some(entry_rec) = self.players.get_mut(&player_guid) else {
+            return;
+        };
+        entry_rec
+            .player
+            .item_removed_quest_check(item_id, count, &self.stores.quest_templates);
+    }
+
     /// `FailQuest`:
     /// repeatable untimed quests are removed from
     /// the log, others are marked FAILED in place;

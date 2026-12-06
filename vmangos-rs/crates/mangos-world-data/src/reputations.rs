@@ -151,6 +151,13 @@ impl FactionStore {
         self.by_id.is_empty()
     }
 
+    /// Test-fixture constructor from full entries,
+    /// mirroring `CreatureTemplates::from_entries_for_tests`.
+    #[must_use]
+    pub fn from_entries_for_tests(entries: Vec<FactionEntry>) -> Self {
+        Self::from_entries(entries)
+    }
+
     fn from_entries(entries: impl IntoIterator<Item = FactionEntry>) -> Self {
         let mut by_id = HashMap::new();
         let mut by_reputation_index = HashMap::new();

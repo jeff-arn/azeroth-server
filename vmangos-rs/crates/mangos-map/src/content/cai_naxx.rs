@@ -1992,7 +1992,7 @@ impl Map {
             return false;
         }
         // Visual only (`SendSpellGo` + manual summons).
-        self.send_spell_go_simple(dead, ANUB_SPELL_SELF_SPAWN_10, dead, 0);
+        self.send_spell_go_simple(dead, ANUB_SPELL_SELF_SPAWN_10, dead);
         for _ in 0..10 {
             if let Some(cs) = self.summon_creature(
                 ANUB_NPC_CORPSE_SCARAB,
@@ -10124,7 +10124,7 @@ impl Map {
             ) {
                 // `SendSpellGo` visual for the manual summon
                 //.
-                self.send_spell_go_simple(guid, SPIRIT_SPELL_PORTAL_VISUAL, guid, 0);
+                self.send_spell_go_simple(guid, SPIRIT_SPELL_PORTAL_VISUAL, guid);
                 if let Some(s) = self.spirit_of_naxxramas_state_mut(guid) {
                     s.portal = portal;
                 }

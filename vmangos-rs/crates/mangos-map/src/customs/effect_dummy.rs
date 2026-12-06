@@ -17,7 +17,6 @@ impl Map {
         victim: ObjectGuid,
         damage: f32,
         cast_item: Option<CastItemCtx>,
-        cast_counter: u8,
         triggered_by_aura_spell: u32,
         triggered_by_spell: u32,
     ) {
@@ -153,11 +152,11 @@ impl Map {
                 if r > 15 {
                     self.cast_custom_spell(caster, victim, 13003, [None; 3]);
                 } else if r > 13 {
-                    self.add_aura_and_go(caster, caster, 13004, cast_counter);
+                    self.add_aura_and_go(caster, caster, 13004);
                 } else if r > 11 {
-                    self.add_aura_and_go(caster, caster, 13010, cast_counter);
+                    self.add_aura_and_go(caster, caster, 13010);
                 } else if r > 9 {
-                    self.add_aura_and_go(caster, victim, 13004, cast_counter);
+                    self.add_aura_and_go(caster, victim, 13004);
                 } else if r > 4 {
                     self.cast_custom_spell(caster, victim, 13010, [None; 3]);
                 } else {
@@ -724,16 +723,10 @@ impl Map {
     }
 
     /// Shrink Ray's apply-aura + send-go pair.
-    fn add_aura_and_go(
-        &mut self,
-        caster: ObjectGuid,
-        target: ObjectGuid,
-        spell_id: u32,
-        cast_counter: u8,
-    ) {
+    fn add_aura_and_go(&mut self, caster: ObjectGuid, target: ObjectGuid, spell_id: u32) {
         if let Some(entry) = self.stores.spells.get(spell_id).cloned() {
             self.apply_spell_aura(caster, &entry, target, None, [None; 3]);
         }
-        self.send_spell_go_simple(caster, spell_id, target, cast_counter);
+        self.send_spell_go_simple(caster, spell_id, target);
     }
 }

@@ -2250,7 +2250,7 @@ impl Map {
         self.respawn_creature(dead);
         self.relocate_unit(dead, pos);
         // `send_spell_go(creature, 20770)`.
-        self.send_spell_go_simple(dead, DEM_SPELL_RESURRECT_VISUAL, dead, 0);
+        self.send_spell_go_simple(dead, DEM_SPELL_RESURRECT_VISUAL, dead);
         if let Some(victim) = victim {
             self.attack_start(dead, victim);
         }

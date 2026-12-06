@@ -382,15 +382,20 @@ pub fn create_ahbot_seller(
 /// # Errors
 ///
 /// Returns [`DbError`] on driver failure.
-pub fn create_ahbot_item(conn: &mut mysql::Conn, item_id: u32, count: u32) -> Result<u32, DbError> {
+pub fn create_ahbot_item(
+    conn: &mut mysql::Conn,
+    item_id: u32,
+    count: u32,
+    charges: &str,
+) -> Result<u32, DbError> {
     let item_low = crate::petition::next_item_guid(conn)?;
     conn.exec_drop(
         "INSERT INTO `item_instance` (`guid`, `item_id`, `owner_guid`, `creator_guid`, \
          `gift_creator_guid`, `count`, `duration`, `charges`, `flags`, `enchantments`, \
          `random_property_id`, `durability`, `text`, `generated_loot`) \
-         VALUES (?, ?, 0, 0, 0, ?, 0, '0 0 0 0 0 ', 0, \
+         VALUES (?, ?, 0, 0, 0, ?, 0, ?, 0, \
          '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0', 0, 0, 0, 0)",
-        (item_low, item_id, count),
+        (item_low, item_id, count, charges),
     )?;
     Ok(item_low)
 }

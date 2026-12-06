@@ -32,7 +32,7 @@ One of: `rust`, `vmangos`, `dashboard`, `discord-bot`, `scripts`, `db`, `bots`, 
 
 ### Body / footer (optional)
 
-- Body explains **why**, wrap at 72. Reference Linear issues (`JEF-123`) — work is tracked in Linear, not GitHub.
+- Body explains **why**, wrap at 72. Keep commits tracker-agnostic: no Linear IDs (`JEF-123`), issue numbers, or project codes in subject, body, or footer — explain what is being fixed in plain words. Tracker linkage lives in Linear itself (and the coordinator's handoff notes), not in git history.
 - `BREAKING CHANGE: <description>` + `!` when a change breaks an API shape, packet, schema, or config key. In `development` phase breaking changes are allowed, but they are still *marked* so resets and consumer updates aren't surprises.
 - No `Co-Authored-By:` trailers by default.
 
@@ -58,8 +58,8 @@ Good:
 ```
 feat(rust): add WNL achievement deeds round trip
 
-Implements JEF-218 family AC against the hook design doc.
-Points-only; waived criteria kinds noted in the issue.
+Implements the achievement deeds family against the hook design doc.
+Points-only; waived criterion kinds excluded.
 ```
 
 ```

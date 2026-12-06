@@ -80,10 +80,28 @@ const UNIT_FLAG_IN_COMBAT: u32 = 0x0008_0000;
 /// Berserker Rage, whose first effect amplifies rage
 /// gained from damage taken (see `rage_reward_amount`).
 const SPELL_BERSERKER_RAGE: u32 = 18_499;
-/// `CAST_FLAG_UNKNOWN1` (always set on non-triggered
-/// visible casts... kept minimal: set when cast time > 0
-/// like the ranged-weapon-independent clients expect).
-const CAST_FLAG_NONE: u32 = 0x0;
+/// `CAST_FLAG_UNKNOWN2`: the base `SMSG_SPELL_START` flags the
+/// 1.12.1 client expects (`Spell::SendSpellStart`).
+const CAST_FLAG_START_BASE: u16 = 0x0002;
+/// `CAST_FLAG_UNKNOWN9`: the base `SMSG_SPELL_GO` flags the
+/// 1.12.1 client expects (`Spell::SendSpellGo`).
+const CAST_FLAG_GO_BASE: u16 = 0x0100;
+/// `CAST_FLAG_AMMO`: projectile visual tail (`Spell::SendSpellStart`
+/// / `SendSpellGo` set it when `SpellEntry::IsRangedSpell`, then
+/// append `WriteAmmoToPacket`: u32 display id + u32 inventory
+/// type).
+const CAST_FLAG_AMMO: u16 = 0x0020;
+/// `SPELL_MISS_NONE` (`SpellMissInfo`, `SpellDefines.h:162`): the
+/// default `reflectResult` the oracle stamps on every non-reflect
+/// miss (`Spell.cpp:1145-1146`).
+pub(crate) const SPELL_MISS_NONE: u8 = 0;
+/// `SPELL_MISS_REFLECT` (`SpellMissInfo`, `SpellDefines.h:173`):
+/// the only miss condition whose `SMSG_SPELL_GO` entry carries a
+/// trailing `reflectResult` byte (`Spell.cpp:4773-4774`).
+pub(crate) const SPELL_MISS_REFLECT: u8 = 11;
+/// `SPELL_ATTR_USES_RANGED_SLOT` (`SpellEntry::IsRangedSpell`):
+/// all ranged abilities carry this attributes bit.
+const SPELL_ATTR_USES_RANGED_SLOT: u32 = 0x0000_0002;
 /// Crit bit for the damage log (u32 hit info).
 const SPELL_HIT_TYPE_CRIT: u32 = 0x02;
 /// `SPELL_ATTR_EX3_ALWAYS_HIT`.
@@ -168,7 +186,6 @@ pub struct CastOptions {
 #[allow(clippy::struct_excessive_bools)] // many-flag cast state struct
 pub struct ActiveCast {
     pub spell_id: u32,
-    pub cast_counter: u8,
     pub target: CastTarget,
     pub remaining_ms: i32,
     pub total_ms: u32,
@@ -238,7 +255,6 @@ pub(crate) struct DelayedSpellHit {
     /// Item-use cast context, carried to delayed hits
     /// so the script lane still sees it.
     pub cast_item: Option<CastItemCtx>,
-    pub cast_counter: u8,
     pub triggered_by_aura_spell: u32,
     pub triggered_by_spell: u32,
     pub script_effect_pick: Option<u32>,
@@ -335,6 +351,27 @@ fn rage_reward_amount(
 
 fn spell_meleedamage(damage_class: u32) -> bool {
     damage_class == dmg_class::MELEE || damage_class == dmg_class::RANGED
+}
+
+/// `SpellEntry::IsReflectableSpell` (`SpellEntry.cpp:1010`):
+/// magic-class, non-ability, reflection-allowed,
+/// non-passive, and non-positive for the target. The
+/// port checks positivity through the target-agnostic
+/// `is_positive_spell`, matching the loop's existing
+/// positive gate.
+fn is_reflectable_spell(spell: &SpellEntry) -> bool {
+    /// `SPELL_ATTR_IS_ABILITY` (`SpellDefines.h:781`).
+    const ATTR_IS_ABILITY: u32 = 0x0000_0010;
+    /// `SPELL_ATTR_PASSIVE` (`SpellDefines.h:783`).
+    const ATTR_PASSIVE: u32 = 0x0000_0040;
+    /// `SPELL_ATTR_NO_IMMUNITIES` (`SpellDefines.h:806`).
+    const ATTR_NO_IMMUNITIES: u32 = 0x2000_0000;
+    /// `SPELL_ATTR_EX_NO_REFLECTION` (`SpellDefines.h:824`).
+    const ATTR_EX_NO_REFLECTION: u32 = 0x0000_0080;
+    spell.dmg_class == dmg_class::MAGIC
+        && spell.attributes & (ATTR_IS_ABILITY | ATTR_PASSIVE | ATTR_NO_IMMUNITIES) == 0
+        && spell.attributes_ex & ATTR_EX_NO_REFLECTION == 0
+        && !spell_is_positive_for_target(spell)
 }
 
 fn spell_is_positive_for_target(spell: &SpellEntry) -> bool {

@@ -10356,7 +10356,7 @@ impl Map {
                     s.punt_countdown_ms = AQ40_STOMACH_PUNT_CAST_TIME;
                 }
                 // Sends only the visual.
-                self.send_spell_go_simple(summoned, AQ40_SPELL_QUAKE, summoned, 0);
+                self.send_spell_go_simple(summoned, AQ40_SPELL_QUAKE, summoned);
             }
         } else if trigger_id == AQ40_AREATRIGGER_STOMACH_AIR {
             self.aq40_teleport_player_to_cthun(player);
@@ -10422,7 +10422,7 @@ impl Map {
                 .temple_of_ahnqiraj()
                 .map_or((0, 0), |s| (s.quake_timer_ms, s.punt_countdown_ms));
             if quake < diff_ms {
-                self.send_spell_go_simple(punt, AQ40_SPELL_QUAKE, punt, 0);
+                self.send_spell_go_simple(punt, AQ40_SPELL_QUAKE, punt);
                 if let Some(s) = self.temple_of_ahnqiraj_mut() {
                     s.quake_timer_ms = 1000;
                 }
@@ -15493,7 +15493,7 @@ impl Map {
         let Some(pos) = self.object_position(player) else {
             return;
         };
-        self.send_spell_go_simple(anub, 28_864, player, 0);
+        self.send_spell_go_simple(anub, 28_864, player);
         let target = self.unit_victim(anub);
         for _ in 0..5 {
             // `TEMPSUMMON_CORPSE_DESPAWN`:.

@@ -3845,7 +3845,7 @@ impl Map {
         action: u32,
     ) -> Option<GossipSelectOutcome> {
         const SPELL_LIGHTNING_VISUAL: u32 = 24240;
-        self.send_spell_go_simple(npc, SPELL_LIGHTNING_VISUAL, player, 0);
+        self.send_spell_go_simple(npc, SPELL_LIGHTNING_VISUAL, player);
         // UNMODELED: apply-premium-gear-template (no premade template
         // player) (no premade template store on Map).
         let _ = action;
@@ -3878,7 +3878,7 @@ impl Map {
         action: u32,
     ) -> Option<GossipSelectOutcome> {
         const SPELL_LIGHTNING_VISUAL: u32 = 24240;
-        self.send_spell_go_simple(npc, SPELL_LIGHTNING_VISUAL, player, 0);
+        self.send_spell_go_simple(npc, SPELL_LIGHTNING_VISUAL, player);
         // UNMODELED: apply-premium-spec-template (no premade template
         // player) (no premade template store on Map).
         let _ = action;

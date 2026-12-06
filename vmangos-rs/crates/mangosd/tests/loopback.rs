@@ -133,6 +133,29 @@ struct FakeCharQueries {
     /// Quest-pin chain probe: Enumtest load with an empty
     /// inventory (collect quest starts unprogressed).
     quest_mode: bool,
+    /// Sell-quest-credit probe (JEF-241): Enumtest load with
+    /// quest 1001 complete (2/2 linen in the pack, status
+    /// COMPLETE), so selling one linen drops it back to
+    /// INCOMPLETE through the removed-quest hook.
+    quest_sell_mode: bool,
+    /// Reputation-hostility probe (JEF-242): Enumtest load with
+    /// a Hated standing for reputation faction 100, so the
+    /// mask-neutral giver of that faction reads hostile.
+    quest_rep_hostile_mode: bool,
+    /// GM-querier probe (JEF-250): the reputation-hostility load
+    /// plus `PLAYER_EXTRA_GM_ON`, so the Hated-standing giver
+    /// reads non-hostile through the oracle GM arm
+    /// (`Object.cpp:3458-3461`).
+    quest_rep_hostile_gm_mode: bool,
+    /// Fresh-login probe: empty inventory + zero played
+    /// time, so the first-login starting-item grant runs
+    /// (covers actor-created item charges end to end).
+    fresh_mode: bool,
+    /// Legacy-charges repair probe (JEF-240): Enumtest load with
+    /// two charged-consumable rows -- one legacy-zeroed, one
+    /// carrying the repaired value -- so the test sells both and
+    /// pins the repaired payout.
+    repair_mode: bool,
     /// AC achievement probe: Enumtest load at level 59 with
     /// near-threshold XP, near-goal money, and 49 rewarded history
     /// quests (19 in Elwynn, 30 zoneless), so one scripted turn-in
@@ -254,6 +277,11 @@ impl FakeCharQueries {
             ghost_corpse_age_secs: None,
             gift_mode: false,
             quest_mode: false,
+            quest_sell_mode: false,
+            quest_rep_hostile_mode: false,
+            quest_rep_hostile_gm_mode: false,
+            fresh_mode: false,
+            repair_mode: false,
             ac_mode: false,
             ac_earned: Mutex::new(HashMap::new()),
             ac_progress: Mutex::new(HashMap::new()),
@@ -267,6 +295,36 @@ impl FakeCharQueries {
     fn new_quest() -> Self {
         let mut q = Self::new();
         q.quest_mode = true;
+        q
+    }
+
+    fn new_quest_sell() -> Self {
+        let mut q = Self::new();
+        q.quest_sell_mode = true;
+        q
+    }
+
+    fn new_quest_rep_hostile() -> Self {
+        let mut q = Self::new();
+        q.quest_rep_hostile_mode = true;
+        q
+    }
+
+    fn new_quest_rep_hostile_gm() -> Self {
+        let mut q = Self::new();
+        q.quest_rep_hostile_gm_mode = true;
+        q
+    }
+
+    fn new_fresh() -> Self {
+        let mut q = Self::new();
+        q.fresh_mode = true;
+        q
+    }
+
+    fn new_repair() -> Self {
+        let mut q = Self::new();
+        q.repair_mode = true;
         q
     }
 
@@ -307,6 +365,112 @@ impl FakeCharQueries {
     fn quest_load() -> CharacterLoad {
         let mut load = Self::enumtest_load();
         load.inventory = Vec::new();
+        load
+    }
+
+    /// Enumtest for the sell quest-credit probe (JEF-241):
+    /// quest 1001 complete with its 2 linen in the pack
+    /// (guid 9002, slot 23), so one vendor sale exercises
+    /// the removed-quest hook on the split path.
+    fn quest_sell_load() -> CharacterLoad {
+        use mangos_db::character_load::QuestStatusRow;
+        let mut load = Self::enumtest_load();
+        load.inventory = vec![InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 2,
+                duration: 0,
+                charges: "0 0 0 0 0 ".to_string(),
+                flags: 0,
+                enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
+                random_property_id: 0,
+                durability: 0,
+                text: 0,
+                item_guid: 9002,
+                item_id: 2589,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot: 23,
+        }];
+        load.quest_status = vec![QuestStatusRow {
+            quest: 1001,
+            status: 1,
+            rewarded: 0,
+            explored: 0,
+            timer: 0,
+            mob_count: [0; 4],
+            item_count: [2, 0, 0, 0],
+            reward_choice: 0,
+        }];
+        load
+    }
+
+    /// Enumtest for the reputation-hostility probe (JEF-242):
+    /// a Hated standing (-10000, rank 0) for reputation faction
+    /// 100, so the mask-neutral giver of that faction reads
+    /// hostile through the reaction reputation arm.
+    fn quest_rep_hostile_load() -> CharacterLoad {
+        use mangos_db::character_load::ReputationRow;
+        let mut load = Self::enumtest_load();
+        load.reputation = vec![ReputationRow {
+            faction: 100,
+            standing: -10000,
+            flags: 0,
+        }];
+        load
+    }
+
+    /// Enumtest for the GM-querier probe (JEF-250): the
+    /// reputation-hostility load plus `PLAYER_EXTRA_GM_ON`
+    /// (`0x0001`, the `IsGameMaster` bit), so the Hated-standing
+    /// giver reads non-hostile.
+    fn quest_rep_hostile_gm_load() -> CharacterLoad {
+        let mut load = Self::quest_rep_hostile_load();
+        load.row.extra_flags = 0x0001;
+        load
+    }
+
+    /// Fresh character: empty inventory + zero played
+    /// time, so `materialize_player` runs the
+    /// starting-item grant on login.
+    fn fresh_load() -> CharacterLoad {
+        let mut load = Self::quest_load();
+        load.row.played_time_total = 0;
+        load.row.played_time_level = 0;
+        load
+    }
+
+    /// Enumtest for the legacy-charges repair probe (JEF-240):
+    /// the seed rows plus two stacks of the charged consumable
+    /// (item 160) -- guid 9005 carries the legacy-zeroed text a
+    /// pre-JEF-235 creation wrote, guid 9006 carries exactly what
+    /// the repair UPDATE writes (`CONCAT` of the proto spell
+    /// charges). Selling both pins the symptom and the fix.
+    fn repair_load() -> CharacterLoad {
+        let mut load = Self::enumtest_load();
+        let row = |item_guid: u32, slot: u8, charges: &str| InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 5,
+                duration: 0,
+                charges: charges.to_string(),
+                flags: 0,
+                enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
+                random_property_id: 0,
+                durability: 0,
+                text: 0,
+                item_guid,
+                item_id: 160,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot,
+        };
+        load.inventory.push(row(9005, 21, "0 0 0 0 0 "));
+        load.inventory.push(row(9006, 22, "-1 0 0 0 0 "));
         load
     }
 
@@ -668,8 +832,23 @@ impl CharQueries for FakeCharQueries {
         if self.ac_mode {
             return Ok(Some(Self::ac_load()));
         }
+        if self.fresh_mode {
+            return Ok(Some(Self::fresh_load()));
+        }
         if self.quest_mode {
             return Ok(Some(Self::quest_load()));
+        }
+        if self.quest_sell_mode {
+            return Ok(Some(Self::quest_sell_load()));
+        }
+        if self.quest_rep_hostile_mode {
+            return Ok(Some(Self::quest_rep_hostile_load()));
+        }
+        if self.quest_rep_hostile_gm_mode {
+            return Ok(Some(Self::quest_rep_hostile_gm_load()));
+        }
+        if self.repair_mode {
+            return Ok(Some(Self::repair_load()));
         }
         if guid_low != 7 {
             // A lifecycle-created character: the Enumtest
@@ -1147,7 +1326,12 @@ impl mangosd::world_actor::AhBotStore for FakeAhBotStore {
         Ok(())
     }
 
-    fn create_ahbot_item(&self, _item_id: u32, _count: u32) -> Result<u32, DbError> {
+    fn create_ahbot_item(
+        &self,
+        _item_id: u32,
+        _count: u32,
+        _charges: &str,
+    ) -> Result<u32, DbError> {
         Ok(0)
     }
 
@@ -1350,6 +1534,7 @@ impl mangosd::world_actor::QuestRewardStore for FakeQuestRewardStore {
         _slot: u32,
         _creator_low: u32,
         _durability: u32,
+        _charges: &str,
     ) -> Result<u32, mangos_db::DbError> {
         Ok(self
             .next_item_guid
@@ -1910,6 +2095,74 @@ fn fake_vendor_world_stores() -> mangos_map::WorldStores {
     stores
 }
 
+/// Fresh-login fixture (JEF-235): the seed vendor plus a
+/// drink-like starting consumable (spell 430, charges -1,
+/// sale value 1c) as the only create item, so the login grant
+/// exercises actor-side charge initialization and the sale
+/// below pins the full payout + buyback. The granted stack
+/// takes the first fake reward guid (990001).
+fn fake_fresh_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::item_prototype::ItemSpell;
+    let mut stores = fake_vendor_world_stores();
+    let mut water = mangos_world_data::item_prototype::ItemPrototype {
+        item_id: 160,
+        class: 0,
+        display_id: 100,
+        stackable: 20,
+        buy_count: 1,
+        buy_price: 5,
+        sell_price: 1,
+        allowable_class: u32::MAX,
+        allowable_race: u32::MAX,
+        ..Default::default()
+    };
+    water.spells[0] = ItemSpell {
+        spell_id: 430,
+        charges: -1,
+        ..Default::default()
+    };
+    stores.item_prototypes.insert_for_tests(water);
+    stores
+        .player_infos
+        .set_create_items_for_tests(HashMap::from([(
+            (1, 1),
+            vec![mangos_world_data::player_info::PlayerCreateItem {
+                item_id: 160,
+                amount: 5,
+            }],
+        )]));
+    stores
+}
+
+/// Repair-probe fixture (JEF-240): the seed vendor plus the same
+/// drink-like charged consumable the fresh fixture uses (item 160,
+/// spell 430, charges -1, sale value 1c), but WITHOUT the login
+/// grant -- the rows come from `repair_load` with legacy-zeroed vs
+/// repaired charges text already attached.
+fn fake_repair_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::item_prototype::ItemSpell;
+    let mut stores = fake_vendor_world_stores();
+    let mut water = mangos_world_data::item_prototype::ItemPrototype {
+        item_id: 160,
+        class: 0,
+        display_id: 100,
+        stackable: 20,
+        buy_count: 1,
+        buy_price: 5,
+        sell_price: 1,
+        allowable_class: u32::MAX,
+        allowable_race: u32::MAX,
+        ..Default::default()
+    };
+    water.spells[0] = ItemSpell {
+        spell_id: 430,
+        charges: -1,
+        ..Default::default()
+    };
+    stores.item_prototypes.insert_for_tests(water);
+    stores
+}
+
 /// Quest-pin chain fixture (S3/JEF-214): the seed vendor (entry 66,
 /// linen stock 5) plus a two-quest chain — 1001 "Linen Charm"
 /// (collect 2 linen; giver 50, creature ender 51) unlocks 1002
@@ -2049,6 +2302,90 @@ fn fake_quest_world_stores() -> mangos_map::WorldStores {
     };
     factions.set_templates([tpl(1, 0x1, 0), tpl(2, 0x2, 0), tpl(3, 0x4, 0x1)]);
     stores.factions = factions;
+    stores
+}
+
+/// Questgiver-reputation-hostility stores (JEF-242): the quest
+/// fixture plus a reputation-backed giver — creature entry 101
+/// ("Hostile Herald", faction template 4 → reputation faction
+/// 100) spawned as guid 7004 and starting quest 1002. Template 4
+/// is mask-neutral to the player template with no explicit
+/// enemies, so only the reaction reputation arm can gate it.
+fn fake_quest_rep_hostile_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::quest_template::QuestRelations;
+    use mangos_world_data::reputations::{FactionEntry, FactionStore, FactionTemplateEntry};
+    use mangos_world_data::spawns::{CreatureSpawn, WorldLocation};
+
+    let mut stores = fake_quest_world_stores();
+    // Reputation faction 100: zero base for the human-warrior test
+    // character (race/class masks fit slot 0), so the saved
+    // standing alone sets the rank.
+    let mut factions = FactionStore::from_entries_for_tests(vec![FactionEntry {
+        id: 100,
+        reputation_index: 0,
+        race_masks: [1, 0, 0, 0],
+        class_masks: [0, 0, 0, 0],
+        base_values: [0, 0, 0, 0],
+        flags: [0, 0, 0, 0],
+        team: 0,
+    }]);
+    let mut templates: Vec<FactionTemplateEntry> = [1, 2, 3]
+        .into_iter()
+        .map(|id| stores.factions.template(id).expect("quest template"))
+        .collect();
+    templates.push(FactionTemplateEntry {
+        id: 4,
+        faction: 100,
+        faction_flags: 0,
+        our_mask: 0,
+        friendly_mask: 0,
+        hostile_mask: 0,
+        enemy_factions: [0; 4],
+        friend_factions: [0; 4],
+    });
+    factions.set_templates(templates);
+    stores.factions = factions;
+    // Giver entry 101 mirrors the fixture's template shape; the
+    // display addon for display id 49 already exists.
+    let mut infos: Vec<CreatureInfo> = stores
+        .creature_templates
+        .iter()
+        .map(|(_, info)| info.clone())
+        .collect();
+    infos.push(CreatureInfo {
+        entry: 101,
+        name: "Hostile Herald".into(),
+        faction: 4,
+        npc_flags: 0x1104,
+        civilian: true,
+        unit_class: 1,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    });
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(infos);
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = 101;
+    spawn.position = WorldLocation {
+        map_id: 0,
+        x: -8947.0,
+        y: -131.5,
+        z: 83.5312,
+        o: 0.0,
+    };
+    stores.spawns.insert_creature_for_tests(7004, spawn);
+    // Quest 1001 (Linen Charm, no prequest chain) gains the new
+    // starter; every other relation matches the quest fixture
+    // exactly. (1002 sits behind 1001 in its chain, so it would
+    // read NONE even when friendly — useless as a probe.)
+    stores.quest_relations = QuestRelations::from_maps_for_tests(
+        vec![(50, vec![1001]), (51, vec![1002]), (101, vec![1001])],
+        vec![(51, vec![1001])],
+        vec![],
+        vec![(200, vec![1002])],
+    );
     stores
 }
 
@@ -5041,7 +5378,9 @@ fn values_field(bodies: &[(u16, Vec<u8>)], guid: u64, field: u16) -> Option<u32>
 async fn vendor_round_trip() {
     use mangos_guid::{HighGuid, ObjectGuid};
     use mangos_protocol::opcode_table::opcode_id;
-    use mangos_protocol::update_field_table::offsets::{ITEM_FIELD_DURABILITY, PLAYER_BYTES_2};
+    use mangos_protocol::update_field_table::offsets::{
+        ITEM_FIELD_DURABILITY, PLAYER_BYTES_2, PLAYER_FIELD_BUYBACK_PRICE_1, PLAYER_FIELD_COINAGE,
+    };
 
     let backend = FakeBackend::with_test_user();
     let port = start_server_with_stores(backend, fake_vendor_world_stores()).await;
@@ -5125,6 +5464,9 @@ async fn vendor_round_trip() {
     // Sell 2 linen from the seed stack (now 4 after
     // the buy merged): moves a clone to buyback, no
     // sell-error packet (none sent on success).
+    // Seed money 100 - 40 (linen buy) + 20 (2 linen
+    // at sell_price 10) = 80; buyback slot 69 lists
+    // the 2-stack at 20c.
     let mut sell = vendor_raw.to_vec();
     sell.extend_from_slice(&linen_guid.to_le_bytes());
     sell.push(2);
@@ -5134,8 +5476,26 @@ async fn vendor_round_trip() {
         got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
         "sell success sends no SMSG_SELL_ITEM"
     );
+    // The coinage/buyback values updates ride a later
+    // map tick than the sell reply; one more barrier
+    // round collects them.
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(80),
+        "coinage after sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_BUYBACK_PRICE_1),
+        Some(20),
+        "buyback price after sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
 
-    // Buy the stack back from slot 69 (price 20c).
+    // Buy the stack back from slot 69 (price 20c):
+    // 80 - 20 = 60 coinage left.
     let mut buyback = vendor_raw.to_vec();
     buyback.extend_from_slice(&69u32.to_le_bytes());
     client
@@ -5148,6 +5508,44 @@ async fn vendor_round_trip() {
         got.iter()
             .map(|(op, b)| (*op, b.last().copied()))
             .collect::<Vec<_>>()
+    );
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(60),
+        "coinage after buyback; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Sell the whole stack back (4 linen, count =
+    // stack): full-stack branch moves the same row to
+    // the next buyback slot at 4 * 10 = 40c, money
+    // 60 + 40 = 100.
+    let mut sell_all = vendor_raw.to_vec();
+    sell_all.extend_from_slice(&linen_guid.to_le_bytes());
+    sell_all.push(4);
+    client
+        .send_packet(opcode_id::CMSG_SELL_ITEM, &sell_all)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
+        "full-stack sell sends no SMSG_SELL_ITEM"
+    );
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(100),
+        "coinage after full-stack sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_BUYBACK_PRICE_1 + 1),
+        Some(40),
+        "buyback price after full-stack sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
     );
 
     // Repair the damaged sword (11/20): durability
@@ -5197,6 +5595,431 @@ async fn vendor_round_trip() {
     assert!(
         got.iter().all(|(op, _)| *op != 274),
         "backpack -> bank move succeeds at banker"
+    );
+}
+
+/// JEF-235: a starting consumable with a charged
+/// spell (spell 430, charges -1, value 1c) sells
+/// for its full value. The login grant initializes
+/// row charges from the prototype (oracle
+/// `CreateItem`); zeroed charges would make the
+/// sell-charge scaling pay 0 copper with a 0-price
+/// buyback and no error packet.
+#[tokio::test]
+async fn fresh_starting_water_sells_in_full() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::update_field_table::offsets::{
+        PLAYER_FIELD_BUYBACK_PRICE_1, PLAYER_FIELD_COINAGE,
+    };
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_fresh_world_stores(),
+        Arc::new(FakeCharQueries::new_fresh()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let vendor = ObjectGuid::with_entry(HighGuid::UNIT, 66, 4242);
+    let vendor_raw = vendor.raw().to_le_bytes();
+    // First (only) grant takes the first fake
+    // reward guid.
+    let water_guid = ObjectGuid::with_entry(HighGuid::ITEM, 0, 990_001).raw();
+
+    // Sell 2 of the 5 granted waters: 2 x 1c = 2c,
+    // money 100 -> 102, buyback slot 69 at 2c.
+    let mut sell = vendor_raw.to_vec();
+    sell.extend_from_slice(&water_guid.to_le_bytes());
+    sell.push(2);
+    client.send_packet(opcode_id::CMSG_SELL_ITEM, &sell).await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
+        "charged starting-item sell sends no SMSG_SELL_ITEM"
+    );
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(102),
+        "coinage after charged starting-item sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_BUYBACK_PRICE_1),
+        Some(2),
+        "buyback price after charged starting-item sell; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// JEF-240: a legacy-zeroed row (a pre-JEF-235 creation wrote
+/// `"0 0 0 0 0 "`) of a charged consumable sells for 0 copper,
+/// while the same row carrying the repaired value the
+/// `20261205223855_characters.sql` UPDATE writes sells in full.
+/// The repaired literal is pinned to `fresh_charges_text()` so the
+/// SQL `CONCAT(spellcharges_1..5, ' ')` and the code format cannot
+/// drift apart (both mirror the oracle save format,
+/// `Item.cpp:282-285`).
+#[tokio::test]
+async fn legacy_zeroed_charges_repair_sells_in_full() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::update_field_table::offsets::{
+        PLAYER_FIELD_BUYBACK_PRICE_1, PLAYER_FIELD_COINAGE,
+    };
+    use mangos_world_data::item_prototype::{ItemPrototype, ItemSpell};
+
+    // The repaired text is exactly the SQL repair's output for
+    // this proto: CONCAT of the five proto spell charges.
+    let mut water = ItemPrototype {
+        item_id: 160,
+        ..Default::default()
+    };
+    water.spells[0] = ItemSpell {
+        spell_id: 430,
+        charges: -1,
+        ..Default::default()
+    };
+    assert_eq!(
+        water.fresh_charges_text(),
+        "-1 0 0 0 0 ",
+        "repair SQL CONCAT matches fresh_charges_text"
+    );
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_repair_world_stores(),
+        Arc::new(FakeCharQueries::new_repair()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let vendor = ObjectGuid::with_entry(HighGuid::UNIT, 66, 4242);
+    let vendor_raw = vendor.raw().to_le_bytes();
+    let zeroed_guid = ObjectGuid::with_entry(HighGuid::ITEM, 0, 9005).raw();
+    let repaired_guid = ObjectGuid::with_entry(HighGuid::ITEM, 0, 9006).raw();
+
+    // Legacy-zeroed sale: 2 x 1c scaled by 0/-1 pays 0 copper,
+    // money stays 100 with no error packet (the symptom the
+    // repair eliminates).
+    let mut sell = vendor_raw.to_vec();
+    sell.extend_from_slice(&zeroed_guid.to_le_bytes());
+    sell.push(2);
+    client.send_packet(opcode_id::CMSG_SELL_ITEM, &sell).await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
+        "zeroed-charges sale sends no SMSG_SELL_ITEM"
+    );
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE).unwrap_or(100),
+        100,
+        "coinage unchanged after zeroed-charges sale; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Repaired sale: the same 2 x 1c at full charges pays 2c,
+    // money 100 -> 102, second buyback slot at 2c (the first
+    // slot holds the 0-price zeroed sale).
+    let mut sell = vendor_raw.to_vec();
+    sell.extend_from_slice(&repaired_guid.to_le_bytes());
+    sell.push(2);
+    client.send_packet(opcode_id::CMSG_SELL_ITEM, &sell).await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
+        "repaired-charges sale sends no SMSG_SELL_ITEM"
+    );
+    let mut got = got;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_COINAGE),
+        Some(102),
+        "coinage after repaired-charges sale; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        values_field(&got, 7, PLAYER_FIELD_BUYBACK_PRICE_1 + 1),
+        Some(2),
+        "buyback price after repaired-charges sale; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Sell loot-guid guard (JEF-241a): the seed linen
+/// stack (guid 9002, slot 23) opened as a loot window
+/// cannot be sold while the window is open (oracle
+/// `ItemHandler.cpp:533-538` rejects with
+/// `SELL_ERR_CANT_SELL_ITEM` = 2); releasing the window
+/// first lets the same sale through with the usual
+/// payout (1 linen at 10c: money 100 -> 110).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn sell_item_looted_item_rejected() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::update_field_table::offsets::{
+        PLAYER_FIELD_BUYBACK_PRICE_1, PLAYER_FIELD_COINAGE,
+    };
+
+    let backend = FakeBackend::with_test_user();
+    // Lootable linen: opening the stack shows one
+    // unlooted sword, so releasing the window keeps the
+    // container alive for the post-release sale.
+    let mut stores = fake_vendor_world_stores();
+    stores.loot.item = mangos_world_data::loot::LootStore::from_fixtures_for_tests(
+        vec![(
+            2589,
+            mangos_world_data::loot::LootStoreItem {
+                itemid: 25,
+                chance: 100.0,
+                mincount_or_ref: 1,
+                group: 0,
+                needs_quest: false,
+                maxcount: 1,
+                condition_id: 0,
+            },
+        )],
+        true,
+    );
+    let port = start_server_with_stores(backend, stores).await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let vendor = ObjectGuid::with_entry(HighGuid::UNIT, 66, 4242);
+    let container_guid = ObjectGuid::with_entry(HighGuid::ITEM, 0, 9002);
+    let container = container_guid.raw();
+
+    // Open the seed linen stack as a loot window (bag
+    // 255, slot 23): the window guid is the item guid.
+    let mut opened = false;
+    for _ in 0..10 {
+        let _ = flush_packets(&mut client).await;
+        client
+            .send_packet(opcode_id::CMSG_OPEN_ITEM, &[255, 23])
+            .await;
+        let batch = flush_packets(&mut client).await;
+        if batch.iter().any(|(op, b)| {
+            *op == opcode_id::SMSG_LOOT_RESPONSE
+                && b.len() >= 8
+                && u64::from_le_bytes(b[0..8].try_into().expect("guid")) == container
+        }) {
+            opened = true;
+            break;
+        }
+    }
+    assert!(opened, "linen loot window opens");
+
+    // Selling the looted stack is rejected with
+    // CANT_SELL_ITEM (2) and moves no money.
+    let mut sell = vendor.raw().to_le_bytes().to_vec();
+    sell.extend_from_slice(&container.to_le_bytes());
+    sell.push(1);
+    client.send_packet(opcode_id::CMSG_SELL_ITEM, &sell).await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter()
+            .any(|(op, b)| *op == opcode_id::SMSG_SELL_ITEM && b.last() == Some(&2)),
+        "looted sale rejected with CANT_SELL_ITEM; got {:?}",
+        got.iter()
+            .map(|(op, b)| (*op, b.last().copied()))
+            .collect::<Vec<_>>()
+    );
+
+    // Releasing the window lets the same sale through:
+    // 1 linen at 10c, money 100 -> 110, buyback 10c.
+    client
+        .send_packet(opcode_id::CMSG_LOOT_RELEASE, &container.to_le_bytes())
+        .await;
+    let _ = flush_packets(&mut client).await;
+    client.send_packet(opcode_id::CMSG_SELL_ITEM, &sell).await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
+        "released sale succeeds; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    let mut got = got;
+    // Coinage/buyback values ride a later map tick:
+    // poll barrier rounds until they land.
+    let mut coinage = None;
+    let mut buyback = None;
+    for _ in 0..15 {
+        got.extend(flush_packets(&mut client).await);
+        coinage = values_field(&got, 7, PLAYER_FIELD_COINAGE);
+        buyback = values_field(&got, 7, PLAYER_FIELD_BUYBACK_PRICE_1);
+        if coinage == Some(110) && buyback == Some(10) {
+            break;
+        }
+    }
+    assert_eq!(
+        coinage,
+        Some(110),
+        "coinage after released sale; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        buyback,
+        Some(10),
+        "buyback price after released sale; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Sell quest-credit hook (JEF-241b): quest 1001 starts
+/// complete (2/2 linen, status COMPLETE) with the ender
+/// offering the turn-in (`SMSG_QUESTGIVER_STATUS` = 7,
+/// REWARD2). Selling one linen runs the removed-quest
+/// hook on the split path (oracle `ItemHandler.cpp:635`)
+/// and drops the quest back to INCOMPLETE (3); the sale
+/// itself still pays (1 linen at 10c: 100 -> 110).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn sell_item_quest_credit_removed() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::update_field_table::offsets::PLAYER_FIELD_COINAGE;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_sell()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let vendor = ObjectGuid::with_entry(HighGuid::UNIT, 66, 4242);
+    let ender = ObjectGuid::with_entry(HighGuid::UNIT, 51, 7003);
+    let status_of = |got: &[(u16, Vec<u8>)]| -> Option<u32> {
+        got.iter()
+            .find(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_STATUS)
+            .map(|(_, b)| u32::from_le_bytes(b[b.len() - 4..].try_into().expect("status")))
+    };
+
+    // Turn-in offered before the sale (REWARD2 = 7).
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_STATUS_QUERY,
+            &ender.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert_eq!(
+        status_of(&got),
+        Some(7),
+        "turn-in offered before sell; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Sell 1 of the 2 quest linen: no sell-error packet.
+    // (This flush stays in the scanned set: the coinage
+    // values update lands with the sale, as in the
+    // vendor round trip.)
+    let linen = ObjectGuid::with_entry(HighGuid::ITEM, 0, 9002).raw();
+    let mut sell = vendor.raw().to_le_bytes().to_vec();
+    sell.extend_from_slice(&linen.to_le_bytes());
+    sell.push(1);
+    client.send_packet(opcode_id::CMSG_SELL_ITEM, &sell).await;
+    let mut got = flush_packets(&mut client).await;
+    assert!(
+        got.iter().all(|(op, _)| *op != opcode_id::SMSG_SELL_ITEM),
+        "quest-item sale succeeds; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // The quest drops back to INCOMPLETE (3): the
+    // removed-quest hook un-completed it.
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_STATUS_QUERY,
+            &ender.raw().to_le_bytes(),
+        )
+        .await;
+    got.extend(flush_packets(&mut client).await);
+    assert_eq!(
+        status_of(&got),
+        Some(3),
+        "quest incomplete after selling quest item; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // The sale still paid: money 100 -> 110 (values
+    // ride a later map tick: poll barrier rounds).
+    let mut coinage = None;
+    for _ in 0..15 {
+        got.extend(flush_packets(&mut client).await);
+        coinage = values_field(&got, 7, PLAYER_FIELD_COINAGE);
+        if coinage == Some(110) {
+            break;
+        }
+    }
+    assert_eq!(
+        coinage,
+        Some(110),
+        "coinage after quest-item sale; ops {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
     );
 }
 
@@ -10948,4 +11771,357 @@ async fn tutorial_flag_persists_on_logout_save() {
     assert_eq!(*account_id, 42);
     assert_eq!(*flags, [0x3, 0, 0, 0, 0, 0, 0, 0x8000_0000]);
     assert!(!is_new, "existing row updates");
+}
+
+/// Questgiver hostility via reputation: the giver's faction
+/// template is mask-neutral to the player, but the player's saved
+/// standing for its reputation faction is Hated, so the status
+/// query answers `DIALOG_STATUS_NONE` (0) — the oracle
+/// `IsHostileTo` reputation arm.
+/// `Marshal McBride` (friendly faction template, no reputation
+/// faction) still answers under the same load, proving the gating
+/// is per-faction and the reply path itself works.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn questgiver_status_hostile_by_reputation() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let status_of = |got: &[(u16, Vec<u8>)]| -> Option<u32> {
+        got.iter()
+            .find(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_STATUS)
+            .map(|(_, b)| u32::from_le_bytes(b[b.len() - 4..].try_into().expect("status")))
+    };
+
+    // Hated standing for the giver's reputation faction: the
+    // giver reads hostile, so the status is NONE (0).
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_STATUS_QUERY,
+            &giver.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert_eq!(
+        status_of(&got),
+        Some(0),
+        "hostile-by-reputation giver reads NONE; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Positive control: Marshal McBride (entry 50, faction
+    // template 2 with no reputation faction) still offers quest
+    // 1001 under the same load, proving the gating is per-faction
+    // and the reply path works. Level 12 vs quest level 5 reads
+    // CHAT (2) under the default low-level hide diff.
+    let friendly = ObjectGuid::with_entry(HighGuid::UNIT, 50, 7002);
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_STATUS_QUERY,
+            &friendly.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert_eq!(
+        status_of(&got),
+        Some(2),
+        "friendly-faction giver still answers; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Questgiver hostility with a GM querier (JEF-250): the same
+/// Hated-standing load as `questgiver_status_hostile_by_reputation`,
+/// but the player carries `PLAYER_EXTRA_GM_ON`, so the oracle GM
+/// arm (`WorldObject::GetReactionTo`, `Object.cpp:3458-3461`:
+/// GM reads `REP_NEUTRAL`) wins over the reputation arm and the
+/// giver answers CHAT (2) instead of NONE (0).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn questgiver_status_gm_querier_not_hostile() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile_gm()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let status_of = |got: &[(u16, Vec<u8>)]| -> Option<u32> {
+        got.iter()
+            .find(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_STATUS)
+            .map(|(_, b)| u32::from_le_bytes(b[b.len() - 4..].try_into().expect("status")))
+    };
+
+    // Hated standing, but the querier is a GM: the giver reads
+    // non-hostile and offers quest 1001 (CHAT under the default
+    // low-level hide diff, same as the friendly control).
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_STATUS_QUERY,
+            &giver.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert_eq!(
+        status_of(&got),
+        Some(2),
+        "GM querier must read the Hated-standing giver as non-hostile; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Questgiver hello hostility gate (JEF-249): the oracle hello
+/// handler resolves its creature through
+/// `GetNPCIfCanInteractWith` (`QuestHandler.cpp:86`), which
+/// refuses enemies (`CanInteractWithNPC`,
+/// `Player.cpp:2545-2547`), returning with NO reply — unlike
+/// the status path, which still answers NONE. The Hated-standing
+/// giver (101/7004) therefore gets no `SMSG_QUESTGIVER_QUEST_LIST`,
+/// while Marshal `McBride` (50/7002) still lists under the same
+/// load, proving the gating is per-faction and the reply path
+/// works. The barrier in `flush_packets` (`NAME_QUERY` round-trip
+/// through the same actor FIFO) makes the negative assertion
+/// sound: a sent list would land before the barrier response.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn questgiver_hello_hostile_gets_no_list() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let has_list = |got: &[(u16, Vec<u8>)]| {
+        got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_LIST)
+    };
+
+    // Positive control first: the friendly giver lists quest
+    // 1001, proving the hello path and the flush timing work.
+    let friendly = ObjectGuid::with_entry(HighGuid::UNIT, 50, 7002);
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_HELLO,
+            &friendly.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        has_list(&got),
+        "friendly giver must send the quest list; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Hostile-by-reputation giver: no quest list at all.
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_HELLO, &giver.raw().to_le_bytes())
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !has_list(&got),
+        "hostile giver must get no quest list; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Questgiver accept interact gate (JEF-248): accepting from the
+/// hostile-by-reputation giver (entry 101, Hated standing) is
+/// rejected silently — the oracle `CanInteractWithQuestGiver`
+/// close-gossip-no-reply (`QuestHandler.cpp:128-133` via
+/// `CanInteractWithNPC`, `Player.cpp:2509-2569`): no
+/// `SMSG_QUESTGIVER_QUEST_INVALID` and no quest-log entry. The
+/// friendly giver accepts under the same load (existing quest-flow
+/// tests), proving the gate is per-giver.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn questgiver_accept_hostile_rejected() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    // WNL-enabled config: the quest-log probe below reads `.wnl qm`,
+    // which needs the OpenVanilla hook (default test config leaves
+    // it disabled).
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile()),
+        wnl_quest_test_config(true),
+        0,
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    let _ = flush_packets(&mut client).await;
+
+    // Accept 1001 (a starter on the herald's relation list) from the
+    // hostile herald: the interact gate rejects with no reply.
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    let mut body = giver.raw().to_le_bytes().to_vec();
+    body.extend_from_slice(&1001u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &body)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+        "hostile-giver accept must close silently, not INVALID; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // No quest-log entry: QM stays empty.
+    send_say(&mut client, ".wnl qm").await;
+    let chats = flush_packets(&mut client).await;
+    assert_eq!(
+        wnl_tagged(&chats, "QM"),
+        vec!["WNL\tQM".to_string()],
+        "hostile-giver accept must not log quest 1001"
+    );
+}
+
+/// Questgiver accept with a GM querier (JEF-248): Hated standing,
+/// but the oracle `IsHostileTo` GM arm
+/// (`WorldObject::GetReactionTo`, `Object.cpp:3458-3461`) reads the
+/// giver non-hostile — while the `CanInteractWithNPC` reputation arm
+/// (`Player.cpp:2558-2562`) carries no GM exception and still blocks
+/// the accept. Status keeps offering under the same load (JEF-250);
+/// accept stays shut, which isolates the reputation arm (no aggro
+/// either: proximity aggro rides the same hostility helper, so the
+/// herald never enters combat against a GM querier).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn questgiver_accept_gm_rep_unfriendly_rejected() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    // WNL-enabled config, same as above: `.wnl qm` needs the hook.
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile_gm()),
+        wnl_quest_test_config(true),
+        0,
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    let _ = flush_packets(&mut client).await;
+
+    // The GM querier reads the herald non-hostile, but Hated standing
+    // still trips the reputation arm: silent reject, empty log.
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    let mut body = giver.raw().to_le_bytes().to_vec();
+    body.extend_from_slice(&1001u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &body)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+        "GM accept from rep-unfriendly giver must close silently; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    send_say(&mut client, ".wnl qm").await;
+    let chats = flush_packets(&mut client).await;
+    assert_eq!(
+        wnl_tagged(&chats, "QM"),
+        vec!["WNL\tQM".to_string()],
+        "GM accept from rep-unfriendly giver must not log quest 1001"
+    );
 }

@@ -1,6 +1,7 @@
 //! Quest packet handlers: `impl World` blocks, same owner;
 //! dispatch order unchanged.
 
+use super::helpers::DIALOG_STATUS_NONE;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -13,6 +14,11 @@ impl World {
     /// for the quest handlers: entry, display name, and whether
     /// it is a gameobject. Alive creature within 10yd;
     /// gameobjects have no alive concept (distance gate only).
+    /// The 10 yd gate is intentional hardening, not oracle fidelity: the oracle
+    /// gates accept (`QuestHandler.cpp:128-133` via `CanInteractWithQuestGiver`) but
+    /// leaves details (:219-235), choose-reward (:419-466) and request-reward (:468-498)
+    /// ungated (`GetObjectByTypeMask` only), which would allow remote reward collection
+    /// via forged packets. Legit clients always satisfy the gate post-hello, so nothing is lost.
     fn quest_object(&self, actor_low: u32, obj_guid: ObjectGuid) -> Option<(u32, String, bool)> {
         let Some(map) = self
             .player_map
@@ -194,14 +200,38 @@ impl World {
             );
             return;
         };
-        let status = quest_dialog_status(
-            player,
-            starts,
-            ends,
-            &stores.quest_templates,
-            self.config.quest_low_level_hide_diff,
-            self.config.quest_high_level_hide_diff,
-        );
+        // Oracle (`WorldSession::HandleQuestgiverStatusQueryOpcode`,
+        // `vmangos/src/game/Handlers/QuestHandler.cpp:55`) shows no quest
+        // status to enemies: a hostile creature reads as
+        // `DIALOG_STATUS_NONE`, with the reply still sent. Gameobjects
+        // have no hostility arm. Hostility is the full creature-to-player
+        // reaction (`IsHostileTo` = `GetReactionTo <= REP_HOSTILE`):
+        // a GM querier reads non-hostile, then contested guards, the
+        // player's reputation rank when the giver's faction can have
+        // reputation (at-war caps at neutral), else the
+        // faction-template check (forced-reaction stays unmodeled:
+        // no map-side forced-rank state). The WNL quest
+        // list keeps its own faction-template gate
+        // (`creature_giver_usable`): it is a custom out-of-band
+        // feature with no oracle counterpart, and its design pins
+        // the template check, so per-player standing stays out.
+        let hostile = if is_go {
+            false
+        } else {
+            map.creature_hostile_to_player(npc_guid, player_guid(actor_low))
+        };
+        let status = if hostile {
+            DIALOG_STATUS_NONE
+        } else {
+            quest_dialog_status(
+                player,
+                starts,
+                ends,
+                &stores.quest_templates,
+                self.config.quest_low_level_hide_diff,
+                self.config.quest_high_level_hide_diff,
+            )
+        };
         self.log.out(
             Level::Debug,
             &format!(
@@ -257,6 +287,23 @@ impl World {
             );
             return;
         };
+        // Oracle hello gate (`WorldSession::HandleQuestgiverHelloOpcode`,
+        // `vmangos/src/game/Handlers/QuestHandler.cpp:86` via
+        // `GetNPCIfCanInteractWith` -> `CanInteractWithNPC`,
+        // `vmangos/src/game/Objects/Player.cpp:2545-2547`): enemies
+        // get no reply at all — the handler returns before any
+        // gossip/quest-list send. Same full-reaction helper as the
+        // status path; gameobject `Use` shares this sender but the
+        // oracle hello path is creature-only, so GOs stay ungated.
+        if !is_go && map.creature_hostile_to_player(npc_guid, player_guid(actor_low)) {
+            self.log.out(
+                Level::Debug,
+                &format!(
+                    "WORLD: CMSG_QUESTGIVER_HELLO actor {actor_low} npc {npc_guid} hostile, no list"
+                ),
+            );
+            return;
+        }
         // No gossip system: HELLO goes straight to the quest list.
         // Title = creature name (npc_text greetings unmodeled).
         let menu = quest_prepare_menu(player, starts, ends, &stores.quest_templates);
@@ -366,17 +413,17 @@ impl World {
         let Some((bag, slot)) = self.quest_free_slot(actor_low) else {
             return false;
         };
-        let durability = self
-            .deps
-            .world_stores
-            .item_prototypes
+        let prototypes = &self.deps.world_stores.item_prototypes;
+        let durability = prototypes
             .get(item_id)
             .map_or(0, |proto| proto.max_durability);
-        let item_guid = match self
-            .deps
-            .quest_reward
-            .create_reward_item(actor_low, item_id, count, bag, slot, 0, durability)
-        {
+        let charges = prototypes.get(item_id).map_or(
+            "0 0 0 0 0 ".to_string(),
+            mangos_world_data::item_prototype::ItemPrototype::fresh_charges_text,
+        );
+        let item_guid = match self.deps.quest_reward.create_reward_item(
+            actor_low, item_id, count, bag, slot, 0, durability, &charges,
+        ) {
             Ok(guid) => {
                 self.deps.world_stores.observe_item_guid(guid);
                 guid
@@ -393,7 +440,7 @@ impl World {
                 gift_creator_guid: 0,
                 count,
                 duration: 0,
-                charges: "0 0 0 0 0 ".to_string(),
+                charges: charges.clone(),
                 flags: 0,
                 enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
                 random_property_id: 0,
@@ -528,6 +575,7 @@ impl World {
                     granted += add;
                 }
                 StoreDest::New { bag, slot, count } => {
+                    let charges = proto.fresh_charges_text();
                     let item_guid = match self.deps.quest_reward.create_reward_item(
                         actor_low,
                         item_id,
@@ -536,6 +584,7 @@ impl World {
                         slot,
                         creator_low,
                         proto.max_durability,
+                        &charges,
                     ) {
                         Ok(guid) => {
                             self.deps.world_stores.observe_item_guid(guid);
@@ -556,7 +605,7 @@ impl World {
                             gift_creator_guid: 0,
                             count,
                             duration: 0,
-                            charges: "0 0 0 0 0 ".to_string(),
+                            charges,
                             flags: 0,
                             enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
                             random_property_id: 0,
@@ -836,6 +885,52 @@ impl World {
         let Some((entry, _name, is_go)) = self.quest_object(actor_low, npc_guid) else {
             return;
         };
+        // Oracle accept gate (`WorldSession::HandleQuestgiverAcceptQuestOpcode`,
+        // `vmangos/src/game/Handlers/QuestHandler.cpp:128-133` via
+        // `CanInteractWithQuestGiver` -> `CanInteractWithNPC`,
+        // `vmangos/src/game/Objects/Player.cpp:2509-2569`): a hostile
+        // (`:2545-2547`), reputation-unfriendly (`:2558-2562`) or
+        // in-combat (`:2550-2551`) giver closes the gossip with no
+        // reply — the silent return below is that close. The alive +
+        // distance arms already live in `quest_object` (the 10 yd span
+        // is the JEF-245 intentional hardening over the oracle 5 yd
+        // `INTERACTION_DISTANCE`); the questgiver-flag arm is subsumed
+        // by the relation check below (the oracle `HasQuest` gate at
+        // `QuestHandler.cpp:121`); the taxi / control-state / charmer /
+        // NOT_SELECTABLE / ghost arms have no port driver on this path
+        // and stay unmodeled. Gameobjects have no hostility arm, so
+        // GOs keep the `quest_object` resolution only.
+        if !is_go
+            && self
+                .player_map
+                .get(&actor_low)
+                .copied()
+                .and_then(|map_id| self.maps.get(&map_id))
+                .is_some_and(|map| {
+                    map.creature_hostile_to_player(npc_guid, player_guid(actor_low))
+                        || map.creature(npc_guid).is_some_and(|creature| {
+                            creature.unit.is_in_combat()
+                                || map.player(player_guid(actor_low)).is_some_and(|player| {
+                                    let factions = &self.deps.world_stores.factions;
+                                    let faction = factions
+                                        .faction_id_for_template(creature.unit.faction_template());
+                                    faction != 0
+                                        && factions
+                                            .get(faction)
+                                            .is_some_and(|entry| entry.reputation_index >= 0)
+                                        && reputation_rank(player, factions, faction) <= 2
+                                })
+                        })
+                })
+        {
+            self.log.out(
+                Level::Debug,
+                &format!(
+                    "WORLD: CMSG_QUESTGIVER_ACCEPT_QUEST actor {actor_low} npc {npc_guid} interact-blocked"
+                ),
+            );
+            return;
+        }
         let stores = &self.deps.world_stores;
         let Some(q) = stores.quest_templates.get(quest_id).cloned() else {
             return;
