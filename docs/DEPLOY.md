@@ -21,7 +21,7 @@ push to main --> CI workflow --> Deploy workflow (on CI success)
                         2. hardlink-snapshot the checkout for rollback
                         3. rsync tree (droplet-only state excluded), install
                            binaries (keeping .prev), pip-sync both venvs
-                        4. restart all four units, health-check, roll back
+                        4. restart all three units, health-check, roll back
                            the snapshot + binaries on failure
 ```
 
@@ -30,8 +30,8 @@ the droplet cannot strand itself between revisions.
 
 ## Secrets and variables
 
-GitHub holds *access* material only. No droplet secret (DB password, Discord
-token, `.env` contents, `*.conf` contents) ever goes into GitHub, the repo,
+GitHub holds *access* material only. No droplet secret (DB password,
+`.env` contents, `*.conf` contents) ever goes into GitHub, the repo,
 or the workflow log. The tree ships via `git archive`, which contains tracked
 files only, so ignored secret files cannot be overwritten; `deploy.sh`
 additionally excludes them from the sync and never prints them.
@@ -60,7 +60,9 @@ never into chat, issues, or the repo.
    then confirm `ssh -i ~/.ssh/azeroth-deploy wow@<droplet> true` works.
 3. Let the deploy user restart services without a password. On the droplet,
    as root, create `/etc/sudoers.d/azeroth-deploy` (mode 0440, via `visudo`):
-   `wow ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart azeroth-realmd, /usr/bin/systemctl restart azeroth-mangosd, /usr/bin/systemctl restart azeroth-dashboard, /usr/bin/systemctl restart azeroth-discord-bot, /usr/bin/systemctl restart azeroth-realmd azeroth-mangosd azeroth-dashboard azeroth-discord-bot`.
+   `wow ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart azeroth-realmd, /usr/bin/systemctl restart azeroth-mangosd, /usr/bin/systemctl restart azeroth-dashboard, /usr/bin/systemctl restart azeroth-realmd azeroth-mangosd azeroth-dashboard`.
+   (If you already added a `discord-bot` rule from an earlier revision of
+   these steps, leaving it is harmless.)
    Verify with `sudo -n systemctl restart azeroth-dashboard` as `wow`.
    (`is-active` and `cat` need no sudo, so they are not listed.)
 4. Capture the host key with the **exact** host string from step 1's dial:
@@ -85,6 +87,18 @@ base schema on the droplet, then re-run the failed Deploy from the Actions
 tab. A changed `*.conf.example` only warns — merge new keys into the live
 (gitignored) conf by hand.
 
+## Discord bot (removed)
+
+The bot was deleted from the repo; the pipeline manages only
+`realmd`/`mangosd`/dashboard. Its leftover droplet copy is excluded
+from the sync entirely, so deploys neither break nor revive it. To
+finish the removal on the host:
+`sudo systemctl disable --now azeroth-discord-bot`, then
+`rm -rf /home/wow/wow-private-server/discord-bot`. The
+`DISCORD_BOT_TOKEN` key can also come out of the droplet `.env` (it is
+already gone from `.env.example`), and the `discord-bot` rule can come
+out of `/etc/sudoers.d/azeroth-deploy`.
+
 ## Rollback
 
 Failures after the snapshot restore the previous tree and `.prev` binaries
@@ -104,10 +118,9 @@ Binaries are also kept as GitHub artifacts for 7 days.
   checkout move, so pip's shebang points at a dead path. The deploy
   rebuilds the venv automatically (logged as a WARNING); if the rebuild
   itself fails, check that `python3` works on the droplet.
-- `import smoke test failed`: a service imports a package missing from its
-  requirements file (a rebuild drops anything never pinned). Add it to
-  `dashboard/requirements.txt` or `discord-bot/requirements.txt` and
-  re-run; nothing was restarted.
+- `import smoke test failed`: the dashboard imports a package missing from
+  `dashboard/requirements.txt` (a rebuild drops anything never pinned).
+  Add it there and re-run; nothing was restarted.
 - Services still down after a rollback (deploys before venv-aware
   rollback): the old venvs survive in the kept snapshot. Restore them
   with `rm -rf dashboard/venv discord-bot/venv`, then

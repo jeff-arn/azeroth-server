@@ -4,7 +4,7 @@
 #
 # Format: <type>[(<scope>)][!]: <subject>
 #   type:    feat|fix|perf|refactor|docs|style|test|build|ci|chore|revert
-#   scope:   rust|vmangos|dashboard|discord-bot|scripts|db|bots|docs  (optional)
+#   scope:   rust|vmangos|dashboard|scripts|db|bots|docs  (optional)
 #   !:       optional, indicates a BREAKING CHANGE
 #   subject: 1..72 chars, imperative mood, lowercase start, no trailing period
 
@@ -22,7 +22,7 @@ case "$SUBJECT" in
 esac
 
 TYPE_RE='(feat|fix|perf|refactor|docs|style|test|build|ci|chore|revert)'
-SCOPE_RE='(rust|vmangos|dashboard|discord-bot|scripts|db|bots|docs)'
+SCOPE_RE='(rust|vmangos|dashboard|scripts|db|bots|docs)'
 # Subject body: starts lowercase letter or digit, no trailing period, length 1..72.
 SUBJECT_RE='[a-z0-9].{0,71}[^\.]'
 
@@ -41,7 +41,7 @@ Got:      $SUBJECT
 Expected: <type>[(<scope>)][!]: <subject>
 
   type:    feat | fix | perf | refactor | docs | style | test | build | ci | chore | revert
-  scope:   rust | vmangos | dashboard | discord-bot | scripts | db | bots | docs  (optional)
+  scope:   rust | vmangos | dashboard | scripts | db | bots | docs  (optional)
   !:       optional, indicates BREAKING CHANGE
   subject: 1..72 chars, lowercase first letter, no trailing period
 

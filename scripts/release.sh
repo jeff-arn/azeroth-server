@@ -1,5 +1,5 @@
 #!/bin/bash
-# release.sh — Bump version, tag, and post release notes to Discord.
+# release.sh — Bump version, tag, and publish a GitHub release.
 #
 # Usage:
 #   ./scripts/release.sh           Auto-detect bump type from commits since last tag
@@ -11,14 +11,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-DISCORD_BOT_DIR="$PROJECT_DIR/discord-bot"
-
-# Load secrets
-if [ -f "$PROJECT_DIR/.env" ]; then
-    set -a
-    source "$PROJECT_DIR/.env"
-    set +a
-fi
 
 cd "$PROJECT_DIR"
 
@@ -107,7 +99,7 @@ echo "$RELEASE_NOTES"
 echo ""
 
 if [ "$DRY_RUN" = true ]; then
-    echo "[dry-run] Would tag $NEW_TAG, create GitHub release, and post to Discord."
+    echo "[dry-run] Would tag $NEW_TAG and create GitHub release."
     exit 0
 fi
 
@@ -120,10 +112,6 @@ echo "Pushing tag and creating GitHub release..."
 git push origin main --tags
 gh release create "$NEW_TAG" --title "$NEW_TAG" --notes "$COMMIT_LOG"
 echo "GitHub release $NEW_TAG published."
-
-# Post to Discord
-echo "Posting release notes to Discord..."
-"$DISCORD_BOT_DIR/venv/bin/python3" "$DISCORD_BOT_DIR/post_patch_notes.py" "$RELEASE_NOTES"
 
 echo ""
 echo "Release $NEW_TAG complete."

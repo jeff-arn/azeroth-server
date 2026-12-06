@@ -1,6 +1,6 @@
 # Azeroth Server
 
-A World of Warcraft 1.12.1 private server with intelligent bot AI, a live web dashboard, and Discord integration. The game server is a from-scratch Rust implementation (`vmangos-rs/`), deployed and running; the original VMaNGOS C++ server (`vmangos/`) is deprecated and kept as a behavioral reference. Agent/contributor rules live in [AGENTS.md](AGENTS.md); the deep-dive architecture reference is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+A World of Warcraft 1.12.1 private server with intelligent bot AI and a live web dashboard. The game server is a from-scratch Rust implementation (`vmangos-rs/`), deployed and running; the original VMaNGOS C++ server (`vmangos/`) is deprecated and kept as a behavioral reference. Agent/contributor rules live in [AGENTS.md](AGENTS.md); the deep-dive architecture reference is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Features
 
@@ -25,16 +25,12 @@ An opt-in addon protocol (achievements, dual-spec, loot helper, and more) served
 ### Web Dashboard
 Live server status, online players, guild roster management and raid planning, addon hosting, and a paired client bug/crash-report inbox.
 
-### Discord Bot
-Server status updates, activity feeds, level-up announcements, and automated patch notes.
-
 ## Architecture
 
 ```
 vmangos-rs/           Rust game server (mangosd + realmd) — production
 vmangos/              Deprecated C++ server — semantic oracle, read-only
 dashboard/            Python (Flask) — web UI and JSON API
-discord-bot/          Python (discord.py) — Discord integration
 scripts/              Backups, releases, data generators
 docs/                 Architecture reference, feature designs
 vmangos-database/     Initial DB imports (gitignored dumps)
@@ -55,7 +51,7 @@ vmangos-database/     Initial DB imports (gitignored dumps)
    ```bash
    git clone https://github.com/jeff-arn/azeroth-server.git
    cd azeroth-server
-   cp .env.example .env        # fill in DB_PASSWORD and DISCORD_BOT_TOKEN
+   cp .env.example .env        # fill in DB_PASSWORD
    git config core.hooksPath .githooks
    ```
 
@@ -76,13 +72,11 @@ vmangos-database/     Initial DB imports (gitignored dumps)
    ```bash
    python3 -m venv dashboard/venv
    dashboard/venv/bin/pip install -r dashboard/requirements.txt -r requirements-dev.txt
-   python3 -m venv discord-bot/venv
-   discord-bot/venv/bin/pip install -r discord-bot/requirements.txt
    ```
 
 5. **Import databases** — base schemas in `vmangos/sql/`, world content dump in `vmangos-database/` (not tracked; obtained separately).
 
-6. **Run** — in production all four services run under systemd on the droplet (`azeroth-realmd`, `azeroth-mangosd`, `azeroth-dashboard`, `azeroth-discord-bot`); unit files live on the host, not in this repo.
+6. **Run** — in production all three services run under systemd on the droplet (`azeroth-realmd`, `azeroth-mangosd`, `azeroth-dashboard`); unit files live on the host, not in this repo.
 
 ## Development
 
@@ -130,7 +124,7 @@ scripts/release.sh minor        # force minor bump
 scripts/release.sh --dry-run    # preview without doing anything
 ```
 
-The script creates a git tag, publishes a GitHub Release, and posts patch notes to Discord.
+The script creates a git tag and publishes a GitHub Release.
 
 ## Backups
 

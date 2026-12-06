@@ -27,7 +27,7 @@ Access:
 3. **Bump the `mangos-db` census in the same diff.** The Rust DB layer pins an expected migration census per database and refuses to boot when the applied set doesn't match. A migration file without a census bump breaks the workspace's own gate tests.
 4. Reset/rebuild the affected database and boot the server against it before calling the change done.
 
-`DROP`, column renames, and type narrowing are all fine in development phase as long as every consumer (Rust crates, dashboard queries, discord-bot queries) is updated in the same change and the DB is reset. There is no live player data to preserve — but there *are* seeded fixtures (bot characters, guild roster, bench character `guid=1`) that must still seed cleanly.
+`DROP`, column renames, and type narrowing are all fine in development phase as long as every consumer (Rust crates, dashboard queries) is updated in the same change and the DB is reset. There is no live player data to preserve — but there *are* seeded fixtures (bot characters, guild roster, bench character `guid=1`) that must still seed cleanly.
 
 ### `custom/` vs base schema
 
@@ -45,7 +45,7 @@ Access:
 ## Access layers
 
 - Rust: all queries go through `mangos-db` (actor with per-character serial lanes for character writes — positional rows, low-GUID keys, empty-string-not-NULL blobs). Don't invent a second save path; new persistence follows the same conventions.
-- Python: dashboard and discord-bot use `mysql-connector-python` with parameterized queries (`%s` placeholders). Never string-concatenate user input into SQL.
+- Python: the dashboard uses `mysql-connector-python` with parameterized queries (`%s` placeholders). Never string-concatenate user input into SQL.
 - Async DB completions must not touch game objects directly; hand results back to the world actor (see `.agents/rules/rust.md`).
 
 ## Credentials

@@ -18,12 +18,12 @@ Conventional Commits 1.0 (https://www.conventionalcommits.org/) with project-spe
 
 ### Scope (recommended, optional)
 
-One of: `rust`, `vmangos`, `dashboard`, `discord-bot`, `scripts`, `db`, `bots`, `docs`.
+One of: `rust`, `vmangos`, `dashboard`, `scripts`, `db`, `bots`, `docs`.
 
 - `rust` — the Rust game server (`vmangos-rs/`). The default for server work now that Rust is production.
 - `bots` — bot AI specifically (`mangos-bots`, bot hosting in `mangosd`). When in doubt, `rust` is fine.
 - `vmangos` — the deprecated C++ tree. Rare: oracle-only touches (comments, build fixes), never features.
-- `dashboard` — Flask dashboard; `discord-bot` — Discord bot; `scripts` — `scripts/` and `vmangos-rs/scripts/`; `db` — SQL schema; `docs` — `docs/`, `AGENTS.md`, `.agents/rules/*`, `README.md`.
+- `dashboard` — Flask dashboard; `scripts` — `scripts/` and `vmangos-rs/scripts/`; `db` — SQL schema; `docs` — `docs/`, `AGENTS.md`, `.agents/rules/*`, `README.md`.
 
 ### Subject (required)
 
@@ -39,7 +39,7 @@ One of: `rust`, `vmangos`, `dashboard`, `discord-bot`, `scripts`, `db`, `bots`, 
 ## Version bumps (`scripts/release.sh`)
 
 - `fix` → patch, `feat` → minor, everything else → no bump. The script accepts only `[patch|minor] [--dry-run]`; there is no major-bump path (edit the script deliberately if a major is ever wanted).
-- The script tags, pushes, creates a GitHub Release, and posts to Discord #patch-notes via `discord-bot/post_patch_notes.py`. Latest tag: v0.9.0.
+- The script tags, pushes, and creates a GitHub Release. Latest tag: v0.9.0.
 
 ## One logical change per commit
 

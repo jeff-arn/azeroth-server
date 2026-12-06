@@ -7,8 +7,12 @@
 #
 #   1. Refuses schema changes (DB resets are manual in the dev phase).
 #   2. Snapshots the checkout with hardlinks for rollback.
-#   3. Syncs the tree, installs binaries (keeping .prev copies), syncs venvs.
-#   4. Restarts all four units and health-checks; rolls back on failure.
+#   3. Syncs the tree, installs binaries (keeping .prev copies), syncs the dashboard venv.
+#   4. Restarts the three units and health-checks; rolls back on failure.
+#
+# No Discord bot: it was removed from the repo, and the droplet copy is
+# excluded from the sync entirely (see DEPLOY.md) until it is deleted
+# on the host.
 #
 # Required env: DEPLOY_SHA, DEPLOY_STAGING.
 # Optional env (mainly for local simulation tests):
@@ -29,7 +33,7 @@ DEPLOY_ROOT="${DEPLOY_ROOT:-/home/wow/wow-private-server}"
 SYSTEMCTL="${SYSTEMCTL:-sudo -n systemctl}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8080/api/status}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-90}"
-UNITS="azeroth-realmd azeroth-mangosd azeroth-dashboard azeroth-discord-bot"
+UNITS="azeroth-realmd azeroth-mangosd azeroth-dashboard"
 
 : "${DEPLOY_SHA:?DEPLOY_SHA must be set to the commit being deployed}"
 : "${DEPLOY_STAGING:?DEPLOY_STAGING must be set to the extracted tree}"
@@ -125,7 +129,7 @@ RSYNC_EXCLUDES=(
     --exclude=/.deploy-sha
     --exclude=/.sql-manifest.sha256
     --exclude=/dashboard/venv/
-    --exclude=/discord-bot/venv/
+    --exclude=/discord-bot/
     --exclude=/.venv/
     --exclude=/vmangos-rs/target/
     --exclude=/vmangos/build/
@@ -144,12 +148,12 @@ sync_tree() {
 }
 
 rollback() {
-    log "ROLLBACK: restoring snapshot, venvs, and previous binaries"
+    log "ROLLBACK: restoring snapshot, venv, and previous binaries"
     sync_tree "$SNAPSHOT" "$DEPLOY_ROOT" || log "WARNING: tree restore had errors"
-    # Venvs are excluded from the tree sync but live in the full snapshot,
-    # so restore them explicitly: a rebuilt venv is otherwise left behind
+    # The venv is excluded from the tree sync but lives in the full snapshot,
+    # so restore it explicitly: a rebuilt venv is otherwise left behind
     # to crash-loop services that the tree rollback just revived.
-    for venv in dashboard/venv discord-bot/venv; do
+    for venv in dashboard/venv; do
         if [ -d "$SNAPSHOT/$venv" ]; then
             rm -rf "$DEPLOY_ROOT/$venv"
             cp -a "$SNAPSHOT/$venv" "$DEPLOY_ROOT/$venv" \
@@ -209,7 +213,7 @@ health_check() {
 }
 
 # ---------------------------------------------------------------------------
-# Sync tree, install binaries, sync venvs.
+# Sync tree, install binaries, sync venv.
 # ---------------------------------------------------------------------------
 
 sync_tree "$DEPLOY_STAGING" "$DEPLOY_ROOT" || { fail "tree sync failed"; rollback; exit 1; }
@@ -267,8 +271,7 @@ sync_venv() {
     "$venv/bin/pip" install -q -r "$DEPLOY_ROOT/$2" || return 1
 }
 sync_venv dashboard dashboard/requirements.txt || { fail "dashboard pip sync failed"; rollback; exit 1; }
-sync_venv discord-bot discord-bot/requirements.txt || { fail "discord-bot pip sync failed"; rollback; exit 1; }
-log "venvs synced"
+log "venv synced"
 
 smoke_imports() {
     # $1 = service dir, $2 = comma-separated third-party modules. A venv
@@ -279,9 +282,7 @@ smoke_imports() {
 }
 smoke_imports dashboard "waitress, flask, mysql.connector, werkzeug" \
     || { fail "dashboard import smoke test failed"; rollback; exit 1; }
-smoke_imports discord-bot "discord, mysql.connector" \
-    || { fail "discord-bot import smoke test failed"; rollback; exit 1; }
-log "import smoke tests passed"
+log "import smoke test passed"
 
 # ---------------------------------------------------------------------------
 # Restart + verify. From here on, any failure rolls back.
