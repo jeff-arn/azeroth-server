@@ -75,7 +75,7 @@ vmangos-database/     Initial DB imports (gitignored dumps)
 4. **Set up Python services**
    ```bash
    python3 -m venv dashboard/venv
-   dashboard/venv/bin/pip install -r requirements-dev.txt
+   dashboard/venv/bin/pip install -r dashboard/requirements.txt -r requirements-dev.txt
    python3 -m venv discord-bot/venv
    discord-bot/venv/bin/pip install -r discord-bot/requirements.txt
    ```
