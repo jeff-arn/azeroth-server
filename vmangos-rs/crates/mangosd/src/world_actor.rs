@@ -239,6 +239,16 @@ fn ack_kind(handler_name: &str) -> Option<AckKind> {
     })
 }
 
+/// Tutorial persistence state (`TutorialDataState` in the C++):
+/// `New` = no `character_tutorial` row yet (INSERT on save),
+/// `Changed` = row exists with unsaved edits (UPDATE on save).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TutorialState {
+    Unchanged,
+    Changed,
+    New,
+}
+
 /// Initial state for a freshly authenticated session.
 pub struct SessionInit {
     pub auth: AcceptedAuth,
@@ -247,6 +257,10 @@ pub struct SessionInit {
     pub account_data: AccountDataSet,
     /// Tutorial flags loaded during auth; sent by the login packet train.
     pub tutorials: [u32; 8],
+    /// Row-existence from the auth load: `New` when no row exists
+    /// (or the load failed, like the C++ null result), `Unchanged`
+    /// when a row was read.
+    pub tutorial_state: TutorialState,
 }
 
 /// Dependencies the world actor calls out to. Grouped so the
@@ -1039,6 +1053,15 @@ pub trait CharacterSaver: Send + Sync {
     ///
     /// Returns [`DbError`] on driver failure.
     fn update_homebind(&self, guid_low: u32, row: HomebindRow) -> Result<(), DbError>;
+
+    /// Tutorial flags for one account (`WorldSession::SaveTutorialsData`):
+    /// INSERT when `is_new`, UPDATE otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn save_tutorials(&self, account_id: u32, flags: [u32; 8], is_new: bool)
+    -> Result<(), DbError>;
 }
 
 /// Characters-DB presence/respawn writes.
@@ -1268,8 +1291,11 @@ struct SessionEntry {
     control: mpsc::Sender<SessionControl>,
     #[allow(dead_code)] // read by the player-login packet train
     account_data: AccountDataSet,
-    #[allow(dead_code)] // sent by the player-login packet train
+    /// Tutorial flags loaded at auth, mutated by the tutorial
+    /// handlers, persisted by the character saves.
     tutorials: [u32; 8],
+    /// `character_tutorial` row state for this account.
+    tutorial_state: TutorialState,
     /// Character count from the last enum.
     characters_count: u8,
     /// Character max level from the last enum.
@@ -2043,6 +2069,7 @@ impl World {
                         control,
                         account_data: init.account_data,
                         tutorials: init.tutorials,
+                        tutorial_state: init.tutorial_state,
                         characters_count: 10, // C++ session default
                         character_max_level: 0,
                         in_queue: false,
@@ -2494,6 +2521,83 @@ impl World {
             .and_then(|entry| entry.account_data.build_update_packet(data_type));
         if let Some(packet) = response {
             self.reply_packet(id, packet);
+        }
+    }
+
+    /// Tutorial-flag packet dispatch (`HandleTutorialFlagOpcode` /
+    /// `HandleTutorialClearOpcode` / `HandleTutorialResetOpcode`).
+    fn on_tutorial_packet(&mut self, id: SessionId, packet: &WorldPacket) {
+        match packet.opcode() {
+            opcode_id::CMSG_TUTORIAL_FLAG => {
+                let mut reader = packet.reader();
+                let Ok(flag) = reader.read_u32_le() else {
+                    self.bad_packet(id, opcode_id::CMSG_TUTORIAL_FLAG);
+                    return;
+                };
+                let Some((word, bit)) = tutorial_flag_slot(flag) else {
+                    return;
+                };
+                if let Some(entry) = self.sessions.get_mut(&id) {
+                    let value = entry.tutorials[word] | (1 << bit);
+                    set_tutorial_int(&mut entry.tutorials, &mut entry.tutorial_state, word, value);
+                }
+            }
+            opcode_id::CMSG_TUTORIAL_CLEAR => {
+                if let Some(entry) = self.sessions.get_mut(&id) {
+                    for word in 0..8 {
+                        set_tutorial_int(
+                            &mut entry.tutorials,
+                            &mut entry.tutorial_state,
+                            word,
+                            0xFFFF_FFFF,
+                        );
+                    }
+                }
+            }
+            opcode_id::CMSG_TUTORIAL_RESET => {
+                if let Some(entry) = self.sessions.get_mut(&id) {
+                    for word in 0..8 {
+                        set_tutorial_int(&mut entry.tutorials, &mut entry.tutorial_state, word, 0);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Tutorial persistence for one session
+    /// (`WorldSession::SaveTutorialsData`): INSERT for `New`, UPDATE
+    /// for `Changed`, skip for `Unchanged`. Resets to `Unchanged`
+    /// only on success; a failed save logs and keeps the dirty
+    /// state (it never fails the character save).
+    fn save_tutorials(&mut self, id: SessionId) {
+        let Some((account_id, flags, is_new)) =
+            self.sessions
+                .get(&id)
+                .and_then(|entry| match entry.tutorial_state {
+                    TutorialState::Unchanged => None,
+                    TutorialState::Changed => Some((entry.account_id, entry.tutorials, false)),
+                    TutorialState::New => Some((entry.account_id, entry.tutorials, true)),
+                })
+        else {
+            return;
+        };
+        match self
+            .deps
+            .character_saver
+            .save_tutorials(account_id, flags, is_new)
+        {
+            Ok(()) => {
+                if let Some(entry) = self.sessions.get_mut(&id) {
+                    entry.tutorial_state = TutorialState::Unchanged;
+                }
+            }
+            Err(e) => {
+                self.log.out(
+                    Level::Error,
+                    &format!("tutorial save failed for account {account_id}: {e}"),
+                );
+            }
         }
     }
 
@@ -3511,6 +3615,10 @@ impl World {
                 control: control_tx,
                 account_data: AccountDataSet::default(),
                 tutorials: [0; 8],
+                // Headless bot sessions never surface tutorial UI and
+                // never persist it (their synthetic accounts own no
+                // `character_tutorial` row).
+                tutorial_state: TutorialState::Unchanged,
                 characters_count: 10,
                 character_max_level: 0,
                 in_queue: false,
@@ -7589,6 +7697,7 @@ impl World {
 
     /// `Player::SaveToDB` for an in-map player.
     /// Returns true when the saver accepted the bundle.
+    #[allow(clippy::too_many_lines)] // character save plus tutorial persistence
     fn save_player(&mut self, guid_low: u32, online: bool, logout: bool) -> bool {
         let Some(session_id) = self.player_session.get(&guid_low).copied() else {
             return false;
@@ -7690,6 +7799,9 @@ impl World {
                 rebaseline_actions(player);
             }
         }
+        // Tutorials persist with the character save, like the C++
+        // `SaveTutorialsData` call at the end of `Player::SaveToDB`.
+        self.save_tutorials(session_id);
         true
     }
 
@@ -7784,6 +7896,9 @@ impl World {
                 rebaseline_actions(&mut pending.player);
             }
         }
+        // Tutorials persist with the character save, like the C++
+        // `SaveTutorialsData` call at the end of `Player::SaveToDB`.
+        self.save_tutorials(session_id);
         true
     }
 
@@ -8955,6 +9070,28 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// Tutorial word/bit split for a `CMSG_TUTORIAL_FLAG` flag value
+/// (`WorldSession::HandleTutorialFlagOpcode`): `None` when the word
+/// index is out of range (the C++ handler silently returns).
+fn tutorial_flag_slot(flag: u32) -> Option<(usize, u32)> {
+    let word = flag / 32;
+    if word >= 8 {
+        return None;
+    }
+    Some((word as usize, flag % 32))
+}
+
+/// `WorldSession::SetTutorialInt`: write on change, promoting
+/// `Unchanged` to `Changed` (`New` stays `New`).
+fn set_tutorial_int(flags: &mut [u32; 8], state: &mut TutorialState, index: usize, value: u32) {
+    if flags[index] != value {
+        flags[index] = value;
+        if *state == TutorialState::Unchanged {
+            *state = TutorialState::Changed;
+        }
+    }
+}
+
 /// Unhandled-opcode stub: the opcode passed admission but no handler
 /// exists yet. Char enum is real; everything else still lands here.
 fn execute_stub(log: &Log, entry: &SessionEntry, packet: &WorldPacket) {
@@ -9104,5 +9241,82 @@ mod tests {
         health.stamp_tick();
         assert_eq!(health.tick_count(), 2);
         assert!(health.tick_age() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn tutorial_flag_slot_splits_word_and_bit() {
+        assert_eq!(tutorial_flag_slot(0), Some((0, 0)));
+        assert_eq!(tutorial_flag_slot(31), Some((0, 31)));
+        assert_eq!(tutorial_flag_slot(32), Some((1, 0)));
+        assert_eq!(tutorial_flag_slot(255), Some((7, 31)));
+    }
+
+    #[test]
+    fn tutorial_flag_slot_rejects_word_eight_and_up() {
+        assert_eq!(tutorial_flag_slot(256), None);
+        assert_eq!(tutorial_flag_slot(257), None);
+        assert_eq!(tutorial_flag_slot(u32::MAX), None);
+    }
+
+    #[test]
+    fn set_tutorial_int_promotes_unchanged_to_changed() {
+        let mut flags = [0u32; 8];
+        let mut state = TutorialState::Unchanged;
+        set_tutorial_int(&mut flags, &mut state, 0, 0x3);
+        assert_eq!(flags[0], 0x3);
+        assert_eq!(state, TutorialState::Changed);
+    }
+
+    #[test]
+    fn set_tutorial_int_same_value_keeps_state() {
+        let mut flags = [0xFFFF_FFFFu32; 8];
+        let mut state = TutorialState::Unchanged;
+        set_tutorial_int(&mut flags, &mut state, 3, 0xFFFF_FFFF);
+        assert_eq!(state, TutorialState::Unchanged);
+    }
+
+    #[test]
+    fn set_tutorial_int_new_stays_new() {
+        let mut flags = [0u32; 8];
+        let mut state = TutorialState::New;
+        set_tutorial_int(&mut flags, &mut state, 1, 0x5);
+        assert_eq!(flags[1], 0x5);
+        assert_eq!(state, TutorialState::New);
+    }
+
+    #[test]
+    fn set_tutorial_int_changed_stays_changed() {
+        let mut flags = [0u32; 8];
+        let mut state = TutorialState::Changed;
+        set_tutorial_int(&mut flags, &mut state, 2, 0x1);
+        assert_eq!(state, TutorialState::Changed);
+    }
+
+    #[test]
+    fn set_tutorial_int_flag_bit_or_matches_handler() {
+        // `HandleTutorialFlagOpcode` for flag 0: word 0, bit 0.
+        let mut flags = [0x2u32, 0, 0, 0, 0, 0, 0, 0x8000_0000];
+        let mut state = TutorialState::Unchanged;
+        let (word, bit) = tutorial_flag_slot(0).expect("slot");
+        let value = flags[word] | (1 << bit);
+        set_tutorial_int(&mut flags, &mut state, word, value);
+        assert_eq!(flags[0], 0x3);
+        assert_eq!(state, TutorialState::Changed);
+    }
+
+    #[test]
+    fn set_tutorial_int_clear_and_reset_words() {
+        // `HandleTutorialClearOpcode` then `HandleTutorialResetOpcode`.
+        let mut flags = [0u32; 8];
+        let mut state = TutorialState::Unchanged;
+        for word in 0..8 {
+            set_tutorial_int(&mut flags, &mut state, word, 0xFFFF_FFFF);
+        }
+        assert_eq!(flags, [0xFFFF_FFFF; 8]);
+        assert_eq!(state, TutorialState::Changed);
+        for word in 0..8 {
+            set_tutorial_int(&mut flags, &mut state, word, 0);
+        }
+        assert_eq!(flags, [0; 8]);
     }
 }

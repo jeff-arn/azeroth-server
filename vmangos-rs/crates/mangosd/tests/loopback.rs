@@ -1634,7 +1634,8 @@ impl mangosd::world_actor::GameEventStatusStore for FakeGameEventStatus {
 
 /// Capturing saver: records every bundle so tests
 /// can observe the persisted shape (append-only
-/// observation, no save-shape change).
+/// observation, no save-shape change). Tutorial saves
+/// land in a separate log: `(account id, flags, is-new)`.
 #[derive(Default)]
 struct FakeCharacterSaver {
     saved: Mutex<
@@ -1643,6 +1644,7 @@ struct FakeCharacterSaver {
             Option<mangos_db::character_save::CharacterStatsRow>,
         )>,
     >,
+    saved_tutorials: Mutex<Vec<(u32, [u32; 8], bool)>>,
 }
 
 impl mangosd::world_actor::CharacterSaver for FakeCharacterSaver {
@@ -1681,6 +1683,19 @@ impl mangosd::world_actor::CharacterSaver for FakeCharacterSaver {
         _guid_low: u32,
         _row: mangos_db::character_load::HomebindRow,
     ) -> Result<(), DbError> {
+        Ok(())
+    }
+
+    fn save_tutorials(
+        &self,
+        account_id: u32,
+        flags: [u32; 8],
+        is_new: bool,
+    ) -> Result<(), DbError> {
+        self.saved_tutorials
+            .lock()
+            .expect("saver mutex")
+            .push((account_id, flags, is_new));
         Ok(())
     }
 }
@@ -10861,4 +10876,76 @@ fn reassemble_np(lines: &[String]) -> String {
     }
     chunks.sort();
     chunks.into_iter().map(|(_, part)| part).collect()
+}
+
+/// Tutorial-flag persistence round trip: the login train serves the
+/// stored flags verbatim, `CMSG_TUTORIAL_FLAG` sets one bit (an
+/// out-of-range word is silently ignored), and the logout save
+/// persists the merged flags (UPDATE: the account already has a row).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tutorial_flag_persists_on_logout_save() {
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let (port, saver) = start_server_with_capture(
+        backend,
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    // The login train serves the stored tutorial flags verbatim
+    // (drained with the name-query barrier: packets before the
+    // barrier response were all processed before it).
+    let mut tutorial_body: Option<Vec<u8>> = None;
+    for _ in 0..4 {
+        let batch = flush_packets(&mut client).await;
+        if let Some((_, body)) = batch
+            .iter()
+            .find(|(op, _)| *op == opcode_id::SMSG_TUTORIAL_FLAGS)
+        {
+            tutorial_body = Some(body.clone());
+            break;
+        }
+    }
+    let body = tutorial_body.expect("tutorial flags in login train");
+    let mut expected = Vec::new();
+    for word in [0x0000_0002u32, 0, 0, 0, 0, 0, 0, 0x8000_0000] {
+        expected.extend_from_slice(&word.to_le_bytes());
+    }
+    assert_eq!(body, expected, "stored tutorial flags served verbatim");
+
+    // Set flag 0 (word 0, bit 0): merges 0x1 into the stored 0x2.
+    client
+        .send_packet(opcode_id::CMSG_TUTORIAL_FLAG, &0u32.to_le_bytes())
+        .await;
+    // Out-of-range words are silently ignored.
+    client
+        .send_packet(opcode_id::CMSG_TUTORIAL_FLAG, &256u32.to_le_bytes())
+        .await;
+
+    client
+        .send_packet(opcode_id::CMSG_LOGOUT_REQUEST, &[])
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGOUT_COMPLETE)
+        .await;
+    let tutorials = saver.saved_tutorials.lock().expect("saver mutex");
+    let (account_id, flags, is_new) = tutorials.last().expect("tutorial save");
+    assert_eq!(*account_id, 42);
+    assert_eq!(*flags, [0x3, 0, 0, 0, 0, 0, 0, 0x8000_0000]);
+    assert!(!is_new, "existing row updates");
 }

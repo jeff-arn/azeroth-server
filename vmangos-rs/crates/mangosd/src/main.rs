@@ -1187,6 +1187,19 @@ impl CharacterSaver for MysqlCharacterSaver {
             .actor()
             .call(move |conn| mangos_db::character_save::update_homebind(conn, guid_low, &row))
     }
+
+    fn save_tutorials(
+        &self,
+        account_id: u32,
+        flags: [u32; 8],
+        is_new: bool,
+    ) -> Result<(), DbError> {
+        if is_new {
+            self.characters.insert_tutorials(account_id, flags)
+        } else {
+            self.characters.update_tutorials(account_id, flags)
+        }
+    }
 }
 
 struct MysqlAuctionStore {

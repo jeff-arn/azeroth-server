@@ -469,6 +469,9 @@ impl Connection<'_> {
         .await;
         let mut account_data = AccountDataSet::new();
         let mut tutorials = [0u32; 8];
+        // No row (or a failed load, like the C++ null result) reads
+        // as zeroed flags with `New` persistence state.
+        let mut tutorial_state = crate::world_actor::TutorialState::New;
         match loaded {
             Ok((global, tuts)) => {
                 if let Ok(rows) = global {
@@ -476,6 +479,7 @@ impl Connection<'_> {
                 }
                 if let Ok(Some(flags)) = tuts {
                     tutorials = flags;
+                    tutorial_state = crate::world_actor::TutorialState::Unchanged;
                 }
             }
             Err(e) => {
@@ -493,6 +497,7 @@ impl Connection<'_> {
             remote_ip: self.remote_ip.to_string(),
             account_data,
             tutorials,
+            tutorial_state,
         };
         if self
             .deps

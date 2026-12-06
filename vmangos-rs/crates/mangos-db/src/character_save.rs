@@ -838,8 +838,8 @@ pub fn save_inventory(
 
 /// The full save bundle minus stats/pet.
 /// Lists are caller-computed from the live state
-/// machines. Tutorials write to the login DB and
-/// stay with the session layer.
+/// machines. Tutorials write to the characters DB
+/// and stay with the session layer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharacterSaveBundle {
     pub row: CharacterSaveRow,

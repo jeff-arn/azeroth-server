@@ -377,6 +377,7 @@ impl World {
         let mut trade_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut auction_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut account_data_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
+        let mut tutorial_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut movement_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut ack_packets: Vec<(SessionId, WorldPacket, AckKind)> = Vec::new();
         let mut cast_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
@@ -444,6 +445,16 @@ impl World {
                     }
                     Dispatch::Execute if opcode == opcode_id::CMSG_REQUEST_ACCOUNT_DATA => {
                         account_data_packets.push((*id, packet));
+                    }
+                    Dispatch::Execute
+                        if matches!(
+                            opcode,
+                            opcode_id::CMSG_TUTORIAL_FLAG
+                                | opcode_id::CMSG_TUTORIAL_CLEAR
+                                | opcode_id::CMSG_TUTORIAL_RESET
+                        ) =>
+                    {
+                        tutorial_packets.push((*id, packet));
                     }
                     Dispatch::Execute
                         if matches!(
@@ -874,6 +885,9 @@ impl World {
         }
         for (id, packet) in account_data_packets {
             self.on_request_account_data(id, &packet);
+        }
+        for (id, packet) in tutorial_packets {
+            self.on_tutorial_packet(id, &packet);
         }
         for (id, packet) in movement_packets {
             self.on_movement_packet(id, &packet);
