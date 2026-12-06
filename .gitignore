@@ -41,6 +41,7 @@ __pycache__/
 docs/*
 !docs/ARCHITECTURE.md
 !docs/BOT_LEVELING_DESIGN.md
+!docs/DEPLOY.md
 !docs/RUST_MIGRATION_ARCHITECTURE.md
 !docs/open-vanilla-hook/
 !docs/open-vanilla-hook/**
