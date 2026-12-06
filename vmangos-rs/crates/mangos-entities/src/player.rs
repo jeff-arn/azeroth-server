@@ -2162,6 +2162,88 @@ impl Player {
         updates
     }
 
+    /// `ItemRemovedQuestCheck` (`Player.cpp:13855`): for each
+    /// incomplete DELIVER quest in log-slot order whose
+    /// item objectives include `item_id`, drops the first
+    /// matching objective by `count` (recounted from live
+    /// inventory, bank excluded, when the row already
+    /// covers the requirement; clamped at the required
+    /// count, saturating at zero). A quest that no longer
+    /// covers its requirement is un-completed
+    /// (`IncompleteQuest`, `Player.cpp:12936`: status back
+    /// to INCOMPLETE plus the log-slot COMPLETE flag
+    /// cleared). No client packet is emitted (the oracle
+    /// sends none on this path). The oracle `QUEST_NEW` /
+    /// `QUEST_CHANGED` row-state mark has no counterpart:
+    /// quest rows persist through the save diff. The
+    /// `UpdateForQuestWorldObjects` gameobject-activation
+    /// refresh is unmodeled (same subset as the added arm).
+    /// Callers invoke this after the removed count is out
+    /// of the counted inventory on the split path (oracle
+    /// `ItemHandler.cpp:634-635`: `SetCount` then the
+    /// hook) and before detaching the row on the full path
+    /// (oracle `:646-647`: hook then `RemoveItem`), so the
+    /// recount sees the oracle-equivalent inventory.
+    pub fn item_removed_quest_check(
+        &mut self,
+        item_id: u32,
+        count: u32,
+        templates: &QuestTemplates,
+    ) {
+        if count == 0 || item_id == 0 {
+            return;
+        }
+        let mut quest_ids: Vec<u32> = Vec::new();
+        for slot in 0..20u16 {
+            let quest_id = self
+                .unit
+                .world
+                .object
+                .values()
+                .get_u32(offsets::PLAYER_QUEST_LOG_1_1 + slot * 3);
+            if quest_id != 0 && !quest_ids.contains(&quest_id) {
+                quest_ids.push(quest_id);
+            }
+        }
+        for quest_id in quest_ids {
+            let Some(q) = templates.get(quest_id) else {
+                continue;
+            };
+            if !q.is_deliver() {
+                continue;
+            }
+            for idx in 0..4 {
+                if q.req_item_ids[idx] != item_id {
+                    continue;
+                }
+                let req_count = q.req_item_counts[idx];
+                let cur = self
+                    .quest_row(quest_id)
+                    .map_or(0, |row| row.item_count[idx]);
+                // With non-quest items, the row can hold
+                // more than the requirement: recount live.
+                let cur = if cur >= req_count {
+                    self.quest_item_count(item_id)
+                } else {
+                    cur
+                };
+                let new_count = cur.saturating_sub(count).min(req_count);
+                if new_count != req_count {
+                    if let Some(cell) = self.quest_row_or_insert(quest_id).item_count.get_mut(idx) {
+                        *cell = new_count;
+                    }
+                    // `IncompleteQuest`: INCOMPLETE (3) plus
+                    // the slot COMPLETE flag cleared.
+                    self.set_quest_status(quest_id, 3);
+                    if let Some(slot) = self.find_quest_slot(quest_id) {
+                        self.set_quest_slot_state(slot, 0x01, false);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
     /// Recounts the item objectives from inventory, capped at the
     /// required counts, for DELIVER quests.
     pub fn adjust_quest_item_counts(&mut self, q: &QuestTemplate) {

@@ -217,12 +217,11 @@ impl Map {
     /// contested guards, reputation rank when the creature faction can have
     /// reputation, else template friendship. The player-controlled self
     /// branch is skipped (its only vendor-reachable case is a pet merchant,
-    /// which cannot carry vendor flags in practice).
-    pub(crate) fn creature_hostile_to_player(
-        &self,
-        creature: ObjectGuid,
-        guid: ObjectGuid,
-    ) -> bool {
+    /// which cannot carry vendor flags in practice). Also reused by the
+    /// questgiver status query, whose oracle gate is the same
+    /// `IsHostileTo` reaction.
+    #[must_use]
+    pub fn creature_hostile_to_player(&self, creature: ObjectGuid, guid: ObjectGuid) -> bool {
         let Some(centry) = self.creatures.get(&creature) else {
             return false;
         };
@@ -1161,6 +1160,14 @@ impl Map {
             self.send_sell_error(guid, SELL_ERR_CANT_SELL_ITEM, Some(npc_guid), item);
             return;
         }
+        // Oracle `HandleSellItemOpcode` (`ItemHandler.cpp:533-538`):
+        // the currently-looted item cannot be sold (the open
+        // loot window may hold its item guid, e.g. a lootable
+        // container in the inventory).
+        if self.player_loot_guid.get(&guid) == Some(&item) {
+            self.send_sell_error(guid, SELL_ERR_CANT_SELL_ITEM, Some(npc_guid), item);
+            return;
+        }
         let count = if count == 0 {
             row.item.count
         } else {
@@ -1235,10 +1242,17 @@ impl Map {
             {
                 src.item.count -= count;
             }
+            // Oracle split path (`ItemHandler.cpp:634-635`):
+            // `SetCount` then `ItemRemovedQuestCheck`.
+            self.item_removed_quest_check(guid, row.item.item_id, count);
             self.add_item_to_buyback_slot(guid, clone, money);
         } else {
             // Full stack: interrupt a cast using it,
             // detach, and move to buyback.
+            // Oracle full path (`ItemHandler.cpp:646-647`):
+            // `ItemRemovedQuestCheck` before `RemoveItem`,
+            // so the recount still sees the row.
+            self.item_removed_quest_check(guid, row.item.item_id, count);
             let cast_hit = self.casts.get(&guid).is_some_and(|cast| {
                 cast.cast_item
                     .is_some_and(|ci| ci.item_guid == row.item.item_guid)

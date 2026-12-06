@@ -691,6 +691,28 @@ impl Map {
         }
     }
 
+    /// 1.12.1 `Spell::WriteSpellGoTargets` miss list: per miss
+    /// entry the target guid + miss-condition byte, plus a
+    /// trailing `reflectResult` byte when the condition is
+    /// `SPELL_MISS_REFLECT` (`Spell.cpp:4770-4775`). The third
+    /// tuple element carries that byte; spell reflection itself
+    /// is unmodeled in the port (no producer emits `REFLECT` —
+    /// the oracle computes it at `Spell.cpp:1119-1140`), so a
+    /// missing value falls back to the oracle default
+    /// `SPELL_MISS_NONE` (`Spell.cpp:1145-1146`).
+    pub(crate) fn write_go_miss_list(
+        payload: &mut PacketWriter,
+        misses: &[(ObjectGuid, u8, Option<u8>)],
+    ) {
+        for (target, condition, reflect) in misses {
+            payload.write_u64_le(target.raw());
+            payload.write_u8(*condition);
+            if *condition == SPELL_MISS_REFLECT {
+                payload.write_u8(reflect.unwrap_or(SPELL_MISS_NONE));
+            }
+        }
+    }
+
     fn targets_write(target: CastTarget, caster: ObjectGuid, payload: &mut PacketWriter) {
         // Cast-target write subset: u16 mask +
         // packed unit guid.
@@ -716,21 +738,109 @@ impl Map {
         }
     }
 
+    /// 1.12.1 `Spell::WriteAmmoToPacket`: u32 ammo display id +
+    /// u32 ammo inventory type, appended to `SMSG_SPELL_START` /
+    /// `SMSG_SPELL_GO` when `CAST_FLAG_AMMO` is set. Player
+    /// branch: the equipped ranged weapon (bag-0 slot 17)
+    /// decides thrown-vs-ammo — thrown echoes the weapon
+    /// itself, otherwise the `PLAYER_AMMO_ID` row resolves
+    /// through the item store. Creature branch: virtual-item
+    /// slots, with the bow/crossbow (5996) and gun (5998)
+    /// hardcodes as `INVTYPE_AMMO`. Anything unequipped or
+    /// unresolvable writes zeros — the oracle's fallthrough
+    /// when its lookups miss.
+    fn write_ammo_to_packet(&self, caster: ObjectGuid, payload: &mut PacketWriter) {
+        const INVTYPE_AMMO: u32 = 24;
+        const INVTYPE_THROWN: u32 = 25;
+        const ITEM_CLASS_WEAPON: u8 = 2;
+        const SUBCLASS_BOW: u8 = 2;
+        const SUBCLASS_GUN: u8 = 3;
+        const SUBCLASS_THROWN: u8 = 16;
+        const SUBCLASS_CROSSBOW: u8 = 18;
+        const EQUIPMENT_SLOT_RANGED: u8 = 17;
+        const MAX_VIRTUAL_ITEM_SLOT: u16 = 3;
+        const AMMO_DISPLAY_BOW: u32 = 5996;
+        const AMMO_DISPLAY_GUN: u32 = 5998;
+        let mut display = 0u32;
+        let mut invtype = 0u32;
+        if let Some(player) = self.player(caster) {
+            let weapon = player
+                .deferred
+                .inventory
+                .iter()
+                .find(|row| row.bag == 0 && row.slot == EQUIPMENT_SLOT_RANGED)
+                .map(|row| row.item.item_id);
+            if let Some(proto) = weapon.and_then(|id| self.stores.item_prototypes.get(id)) {
+                if proto.inventory_type == INVTYPE_THROWN {
+                    display = proto.display_id;
+                    invtype = INVTYPE_THROWN;
+                } else {
+                    let ammo_id = self.unit_value_u32(caster, offsets::PLAYER_AMMO_ID);
+                    if let Some(ammo) = ammo_id
+                        .ne(&0)
+                        .then(|| self.stores.item_prototypes.get(ammo_id))
+                        .flatten()
+                    {
+                        display = ammo.display_id;
+                        invtype = ammo.inventory_type;
+                    }
+                }
+            }
+        } else {
+            for i in 0..MAX_VIRTUAL_ITEM_SLOT {
+                let info = self.unit_value_u32(caster, offsets::UNIT_VIRTUAL_ITEM_INFO + i * 2);
+                if (info & 0xFF) as u8 != ITEM_CLASS_WEAPON {
+                    continue;
+                }
+                match ((info >> 8) & 0xFF) as u8 {
+                    SUBCLASS_THROWN => {
+                        display = self
+                            .unit_value_u32(caster, offsets::UNIT_VIRTUAL_ITEM_SLOT_DISPLAY + i);
+                        invtype = info >> 24;
+                    }
+                    SUBCLASS_BOW | SUBCLASS_CROSSBOW => {
+                        display = AMMO_DISPLAY_BOW;
+                        invtype = INVTYPE_AMMO;
+                    }
+                    SUBCLASS_GUN => {
+                        display = AMMO_DISPLAY_GUN;
+                        invtype = INVTYPE_AMMO;
+                    }
+                    _ => continue,
+                }
+                if display != 0 {
+                    break;
+                }
+            }
+        }
+        payload.write_u32_le(display);
+        payload.write_u32_le(invtype);
+    }
+
     fn send_spell_start(&mut self, caster: ObjectGuid, cast: &ActiveCast, spell: &SpellEntry) {
         // 1.12.1 `SendSpellStart`: item-or-caster guid, caster-unit
         // guid, spell id, u16 flags, cast time, targets. No cast
         // counter and no 32-bit flags: those shift every later
         // field, so the stock client reads a garbage spell id and
-        // shows no cast bar (JEF-232).
+        // shows no cast bar (JEF-232). Ranged spells additionally
+        // set `CAST_FLAG_AMMO` with the `WriteAmmoToPacket` tail
+        // after targets (JEF-243).
         let mut payload = PacketWriter::new();
         payload.write_bytes(&Self::packed_guid_bytes(Self::cast_first_guid(
             caster, cast,
         )));
         payload.write_bytes(&Self::packed_guid_bytes(caster));
         payload.write_u32_le(spell.id);
-        payload.write_u16_le(CAST_FLAG_START_BASE);
+        let mut flags = CAST_FLAG_START_BASE;
+        if spell.attributes & SPELL_ATTR_USES_RANGED_SLOT != 0 {
+            flags |= CAST_FLAG_AMMO;
+        }
+        payload.write_u16_le(flags);
         payload.write_u32_le(cast.total_ms);
         Self::targets_write(cast.target, caster, &mut payload);
+        if flags & CAST_FLAG_AMMO != 0 {
+            self.write_ammo_to_packet(caster, &mut payload);
+        }
         let packet = WorldPacket::with_body(op::SMSG_SPELL_START, payload.into_vec());
         self.broadcast_movement(caster, &packet);
         // CL start beside the stock visual (S11/JEF-222): the
@@ -1393,7 +1503,7 @@ impl Map {
         }
         let caster_level = self.unit_level(caster);
         let mut hits: Vec<ObjectGuid> = Vec::new();
-        let mut misses: Vec<(ObjectGuid, u8)> = Vec::new();
+        let mut misses: Vec<(ObjectGuid, u8, Option<u8>)> = Vec::new();
         let mut hit_victims: Vec<ObjectGuid> = Vec::new();
         for victim in &victims {
             // Spell-level immunity (take-target miss
@@ -1406,7 +1516,7 @@ impl Map {
                     && self.is_immune_to_damage(*victim, school_mask, Some(&spell)))
                     || self.is_immune_to_spell(*victim, &spell, false))
             {
-                misses.push((*victim, 7)); // immune
+                misses.push((*victim, 7, None)); // immune
                 continue;
             }
             if spell_meleedamage(spell.dmg_class) {
@@ -1417,7 +1527,7 @@ impl Map {
                     hits.push(*victim);
                     hit_victims.push(*victim);
                 } else {
-                    misses.push((*victim, 1)); // miss
+                    misses.push((*victim, 1, None)); // miss
                 }
             } else if spell_is_positive_for_target(&spell) {
                 hits.push(*victim);
@@ -1429,7 +1539,7 @@ impl Map {
                     hits.push(*victim);
                     hit_victims.push(*victim);
                 } else {
-                    misses.push((*victim, 2)); // resist
+                    misses.push((*victim, 2, None)); // resist
                 }
             }
         }
@@ -1437,7 +1547,7 @@ impl Map {
         self.send_spell_go(caster, &cast, &spell, &hits, &misses);
         // Script on-hit miss path.
         if cast.can_trigger_procs {
-            for (victim, _) in &misses {
+            for (victim, ..) in &misses {
                 self.spell_script_on_hit(caster, &spell, *victim, false);
             }
         }
@@ -1447,7 +1557,7 @@ impl Map {
         // the DBC attribute row.
         if spell.effects.iter().any(|e| e.effect == effect::PICKPOCKET) && !misses.is_empty() {
             self.remove_spells_causing_aura(caster, aura_type::MOD_STEALTH);
-            for (victim, _) in &misses {
+            for (victim, ..) in &misses {
                 if victim.is_creature() && self.creatures.contains_key(victim) {
                     self.enter_combat(*victim, caster);
                 }
@@ -1511,7 +1621,7 @@ impl Map {
         // has a projectile speed).
         // Drop-flag input for the finisher tail: any
         // non-caster miss keeps the combo points.
-        let missed_non_caster = misses.iter().any(|(missed, _)| *missed != caster);
+        let missed_non_caster = misses.iter().any(|(missed, ..)| *missed != caster);
         let mut delayed: Vec<DelayedSpellHit> = Vec::new();
         for victim in hit_victims {
             let delay = if cast.channeled {
@@ -1843,16 +1953,30 @@ impl Map {
     ) {
         // 1.12.1 `SendSpellGo` shape (no counter, u16 flags, no
         // timestamp). The single hit echoes the oracle target list
-        // (one hit, no misses).
+        // (one hit, no misses). Ranged spells additionally set
+        // `CAST_FLAG_AMMO` with the `WriteAmmoToPacket` tail
+        // after targets (JEF-243).
+        let ranged = self
+            .stores
+            .spells
+            .get(spell_id)
+            .is_some_and(|s| s.attributes & SPELL_ATTR_USES_RANGED_SLOT != 0);
+        let mut flags = CAST_FLAG_GO_BASE;
+        if ranged {
+            flags |= CAST_FLAG_AMMO;
+        }
         let mut payload = PacketWriter::new();
         payload.write_bytes(&Self::packed_guid_bytes(caster));
         payload.write_bytes(&Self::packed_guid_bytes(caster));
         payload.write_u32_le(spell_id);
-        payload.write_u16_le(CAST_FLAG_GO_BASE);
+        payload.write_u16_le(flags);
         payload.write_u8(1);
         payload.write_u64_le(target.raw());
         payload.write_u8(0);
         Self::targets_write(CastTarget::Unit(target), caster, &mut payload);
+        if flags & CAST_FLAG_AMMO != 0 {
+            self.write_ammo_to_packet(caster, &mut payload);
+        }
         let packet = WorldPacket::with_body(op::SMSG_SPELL_GO, payload.into_vec());
         self.broadcast_movement(caster, &packet);
     }
@@ -1863,29 +1987,35 @@ impl Map {
         cast: &ActiveCast,
         spell: &SpellEntry,
         hits: &[ObjectGuid],
-        misses: &[(ObjectGuid, u8)],
+        misses: &[(ObjectGuid, u8, Option<u8>)],
     ) {
         // 1.12.1 `SendSpellGo` + `WriteSpellGoTargets`: item-or-caster
         // guid, caster-unit guid, spell id, u16 flags, hit/miss lists,
         // targets. Same counter/timestamp hazard as the start packet
-        // (JEF-232).
+        // (JEF-232). Ranged spells append the `WriteAmmoToPacket`
+        // tail after targets (JEF-243). `REFLECT` miss entries carry
+        // the trailing `reflectResult` byte (JEF-244).
         let mut payload = PacketWriter::new();
         payload.write_bytes(&Self::packed_guid_bytes(Self::cast_first_guid(
             caster, cast,
         )));
         payload.write_bytes(&Self::packed_guid_bytes(caster));
         payload.write_u32_le(spell.id);
-        payload.write_u16_le(CAST_FLAG_GO_BASE);
+        let mut flags = CAST_FLAG_GO_BASE;
+        if spell.attributes & SPELL_ATTR_USES_RANGED_SLOT != 0 {
+            flags |= CAST_FLAG_AMMO;
+        }
+        payload.write_u16_le(flags);
         payload.write_u8(hits.len() as u8);
         for h in hits {
             payload.write_u64_le(h.raw());
         }
         payload.write_u8(misses.len() as u8);
-        for (m, cond) in misses {
-            payload.write_u64_le(m.raw());
-            payload.write_u8(*cond);
-        }
+        Self::write_go_miss_list(&mut payload, misses);
         Self::targets_write(cast.target, caster, &mut payload);
+        if flags & CAST_FLAG_AMMO != 0 {
+            self.write_ammo_to_packet(caster, &mut payload);
+        }
         let packet = WorldPacket::with_body(op::SMSG_SPELL_GO, payload.into_vec());
         self.broadcast_movement(caster, &packet);
     }
