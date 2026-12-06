@@ -72,29 +72,38 @@ never into chat, issues, or the repo.
 5. Create the `production` environment (Settings > Environments) with no
    required reviewers — reviewers would make every `main` commit wait — and
    add the two secrets plus the three variables above.
-6. Ensure `rsync` and `curl` exist on the droplet (`deploy.sh` fails fast
-   with a clear error if they are missing).
+6. Ensure `rsync`, `curl`, and the `mysql` client exist on the droplet,
+   with a non-empty `DB_PASSWORD` in `.env` (`deploy.sh` reads it to
+   verify migrations and fails fast with a clear error if anything is
+   missing; the password is passed to mysql via environment and never
+   printed).
 7. If the droplet checkout predates this pipeline, normalize its ownership
    (past `sudo` use leaves root-owned files that break the deploy
    snapshot): `sudo chown -R wow:wow /home/wow/wow-private-server`.
 
 ## Schema changes
 
-`deploy.sh` aborts (exit 2, nothing touched) when `vmangos/sql/` differs from
-the live checkout, because the database must be brought to the new shape by
-hand first. Two cases:
+`deploy.sh` verifies database readiness before touching anything, in two
+halves. Base schema files (everything under `vmangos/sql/` except
+`migrations/`) are compared file-wise against the live checkout; pending
+migrations are checked directly against each live database's `migrations`
+table — the same comparison the server's boot census makes. Either half
+aborts the deploy (exit 2, nothing touched):
 
 - **Base schema files changed** → reset the affected databases from the new
-  base schema (backup first with `scripts/backup-db.sh`).
-- **Only files under `vmangos/sql/migrations/` changed** → apply each
-  pending migration by hand per its `RUNBOOK` header — no reset needed.
-  The server checks the migration census at boot but never applies
-  migrations itself, so skipping this step just fails the deploy again
-  at the health check (and rolls back).
+  base schema (backup first with `scripts/backup-db.sh`), then refresh the
+  checkout's sql dir so the re-run passes:
+  `git fetch origin && git checkout <deploy-sha> -- vmangos/sql`
+  (surgical on purpose: the droplet checkout is not on a branch the deploy
+  manages, so a plain `git pull` may refuse). Caveat: the gate cannot verify
+  a reset actually happened — the census only covers migrations — so a
+  skipped reset may only surface as runtime errors later.
+- **Migrations missing from a database** → apply each named file by hand
+  per its `RUNBOOK` header (backup first) — no reset and no checkout
+  change needed; the re-run re-reads the tables. The server gates on the
+  census at boot but never applies migrations itself.
 
-Either way, update the droplet checkout (`git pull`) so it matches the
-deployed commit — otherwise the re-run refuses again for the same
-reason — then re-run the failed Deploy from the Actions tab. A changed
+Then re-run the failed Deploy from the Actions tab. A changed
 `*.conf.example` only warns — merge new keys into the live (gitignored)
 conf by hand.
 
