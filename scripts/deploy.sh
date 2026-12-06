@@ -56,31 +56,87 @@ log "deploying $DEPLOY_SHA to $DEPLOY_ROOT (staged in $DEPLOY_STAGING)"
 [ -x "$DEPLOY_STAGING/dist/realmd" ] || { fail "staged realmd missing/not executable"; exit 1; }
 command -v rsync >/dev/null || { fail "rsync not installed on droplet"; exit 1; }
 command -v curl >/dev/null || { fail "curl not installed on droplet"; exit 1; }
+command -v mysql >/dev/null || { fail "mysql client not installed on droplet"; exit 1; }
 
 # Schema changes need a manual DB reset (dev-phase rule: reset, don't migrate)
 # followed by a re-run of the deploy. Compare the staged schemas against the
 # live checkout BEFORE touching anything. A missing live sql dir means there
 # is nothing to drift from (fresh box), so the check is skipped.
+# Schema gate, two halves. Base schema files have no machine-readable
+# oracle in the database, so they are compared file-wise (staging vs the
+# live checkout). Migrations are verified directly against each live
+# database's `migrations` table — the same comparison the server's boot
+# census makes (mangos-db/src/migrations.rs): missing names abort, extras
+# only warn. Nothing on the droplet is modified before both halves pass.
+db_env() {
+    # $1 = key; prints the plain value from the droplet .env (parsed, never
+    # sourced, never logged).
+    sed -n "s/^$1=//p" "$DEPLOY_ROOT/.env" 2>/dev/null | tail -n 1 | tr -d '\r'
+}
+
+schema_gate_failed=0
+
 if [ -d "$DEPLOY_ROOT/vmangos/sql" ]; then
-    if ! diff -rq "$DEPLOY_STAGING/vmangos/sql" "$DEPLOY_ROOT/vmangos/sql" >/dev/null 2>&1; then
-        log "ERROR: vmangos/sql/ differs from the live checkout:"
-        diff -rq "$DEPLOY_STAGING/vmangos/sql" "$DEPLOY_ROOT/vmangos/sql" || true
-        # Base-schema changes need a rebuild; a migrations-only diff needs
-        # each pending migration applied by hand (the server gates on the
-        # census at boot but never applies migrations itself). Either way
-        # the droplet checkout must then match the deployed commit, or the
-        # re-run refuses again for the same reason.
-        if diff -rq -x 'migrations' "$DEPLOY_STAGING/vmangos/sql" "$DEPLOY_ROOT/vmangos/sql" >/dev/null 2>&1; then
-            log "Only migration files differ: apply each pending migration by hand"
-            log "(see its RUNBOOK header; backup first) — no reset needed."
-        else
-            log "Base schema files differ: reset the affected databases from the new base schema."
-        fi
-        log "Then update the droplet checkout (git pull) and re-run the deploy."
-        exit 2
+    if ! diff -rq -x 'migrations' "$DEPLOY_STAGING/vmangos/sql" "$DEPLOY_ROOT/vmangos/sql" >/dev/null 2>&1; then
+        schema_gate_failed=1
+        log "ERROR: base schema files differ from the live checkout:"
+        diff -rq -x 'migrations' "$DEPLOY_STAGING/vmangos/sql" "$DEPLOY_ROOT/vmangos/sql" || true
     fi
-    log "schemas unchanged; no DB work needed"
+else
+    log "no live sql dir (fresh box); skipping base-schema check"
 fi
+
+# Migration file list mirrors mangos-db build.rs: *.sql only, stem split
+# at the LAST underscore into (name, db_key); unknown keys ignored.
+MIG_STAGING="$DEPLOY_STAGING/vmangos/sql/migrations"
+if [ -d "$MIG_STAGING" ]; then
+    DB_HOST="$(db_env DB_HOST)"; DB_HOST="${DB_HOST:-127.0.0.1}"
+    DB_PORT="$(db_env DB_PORT)"; DB_PORT="${DB_PORT:-3306}"
+    DB_USER="$(db_env DB_USER)"; DB_USER="${DB_USER:-mangos}"
+    DB_PASS="$(db_env DB_PASSWORD)"
+    [ -n "$DB_PASS" ] || { fail "DB_PASSWORD is empty in $DEPLOY_ROOT/.env; cannot verify migrations"; exit 1; }
+    MIG_TMP="$(mktemp -d)" || { fail "mktemp failed"; exit 1; }
+    for key_db in "world:mangos" "characters:characters" "logon:realmd" "logs:logs"; do
+        key="${key_db%%:*}"; db="${key_db##*:}"
+        : > "$MIG_TMP/expected"
+        for f in "$MIG_STAGING"/*.sql; do
+            [ -e "$f" ] || continue
+            base="$(basename "$f" .sql)"
+            case "$base" in *_*) ;; *) continue ;; esac
+            [ "${base##*_}" = "$key" ] || continue
+            printf '%s\n' "${base%_*}" >> "$MIG_TMP/expected"
+        done
+        [ -s "$MIG_TMP/expected" ] || continue
+        if ! MYSQL_PWD="$DB_PASS" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" \
+                --batch --skip-column-names --connect-timeout=5 \
+                -e 'SELECT * FROM `migrations`' "$db" 2>"$MIG_TMP/mysql.err" \
+                | cut -f1 | sort -u > "$MIG_TMP/applied"; then
+            schema_gate_failed=1
+            log "ERROR: could not read the \`$db\` migrations table; refusing to deploy blind:"
+            head -n 3 "$MIG_TMP/mysql.err" | sed 's/^/  /'
+            continue
+        fi
+        sort -uo "$MIG_TMP/expected" "$MIG_TMP/expected"
+        miss="$(comm -23 "$MIG_TMP/expected" "$MIG_TMP/applied")"
+        if [ -n "$miss" ]; then
+            schema_gate_failed=1
+            log "ERROR: database \`$db\` is missing migrations:"
+            printf '%s\n' "$miss" | sed 's/^/  /'
+        fi
+    done
+    rm -rf "$MIG_TMP"
+fi
+
+if [ "$schema_gate_failed" -ne 0 ]; then
+    log "Bring the databases to the new shape by hand, then re-run the deploy:"
+    log "  base files changed -> reset the affected DBs (backup first), then refresh"
+    log "    the checkout sql dir: git fetch origin && git checkout $DEPLOY_SHA -- vmangos/sql"
+    log "  migrations missing -> apply each file per its RUNBOOK header (backup first);"
+    log "    no reset and no checkout change needed, this check re-reads the DBs."
+    log "The server gates on the census at boot but never applies migrations itself."
+    exit 2
+fi
+log "schemas and migrations verified; no DB work needed"
 
 # A changed conf template means the live (gitignored) conf may need a manual
 # merge. Warn only — the deploy itself is safe to proceed.
