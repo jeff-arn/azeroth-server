@@ -214,12 +214,20 @@ impl Map {
     }
 
     /// Reaction of a creature toward a player, reduced to the hostile bit:
-    /// contested guards, reputation rank when the creature faction can have
-    /// reputation, else template friendship. The player-controlled self
-    /// branch is skipped (its only vendor-reachable case is a pet merchant,
-    /// which cannot carry vendor flags in practice). Also reused by the
-    /// questgiver status query, whose oracle gate is the same
-    /// `IsHostileTo` reaction.
+    /// a GM querier, contested guards, reputation rank when the creature
+    /// faction can have reputation, else template friendship. The
+    /// player-controlled self branch is skipped (its only
+    /// vendor-reachable case is a pet merchant, which cannot carry
+    /// vendor flags in practice). Also reused by the questgiver status
+    /// query, whose oracle gate is the same `IsHostileTo` reaction.
+    ///
+    /// Deliberately unmodeled: the forced-reaction arm
+    /// (`GetFactionReactionTo`, `Object.cpp:3542-3543`, fed by
+    /// `Aura::HandleForceReaction` for `SPELL_AURA_FORCE_REACTION`,
+    /// `SpellAuras.cpp:2676-2695`). The port has no forced-reactions
+    /// table (no `m_forcedReactions` / `ApplyForceReaction`
+    /// counterpart, no aura-139 plumbing), so there is no map-side
+    /// state to consult; the module header records the omission.
     #[must_use]
     pub fn creature_hostile_to_player(&self, creature: ObjectGuid, guid: ObjectGuid) -> bool {
         let Some(centry) = self.creatures.get(&creature) else {
@@ -229,6 +237,15 @@ impl Map {
             return false;
         };
         let player = &pentry.player;
+        // GM-querier arm (`WorldObject::GetReactionTo`,
+        // `Object.cpp:3458-3461`): a GM querier reads `REP_NEUTRAL`,
+        // hence never hostile. `IsGameMaster` is
+        // `m_ExtraFlags & PLAYER_EXTRA_GM_ON` (`Player.h:804`); the
+        // flag rides `Player::extra_flags` map-side (same convention
+        // as the vendor-list GM filter below).
+        if player.extra_flags & PLAYER_EXTRA_GM_ON != 0 {
+            return false;
+        }
         let self_tpl = self
             .stores
             .factions

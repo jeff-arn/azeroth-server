@@ -142,6 +142,11 @@ struct FakeCharQueries {
     /// a Hated standing for reputation faction 100, so the
     /// mask-neutral giver of that faction reads hostile.
     quest_rep_hostile_mode: bool,
+    /// GM-querier probe (JEF-250): the reputation-hostility load
+    /// plus `PLAYER_EXTRA_GM_ON`, so the Hated-standing giver
+    /// reads non-hostile through the oracle GM arm
+    /// (`Object.cpp:3458-3461`).
+    quest_rep_hostile_gm_mode: bool,
     /// Fresh-login probe: empty inventory + zero played
     /// time, so the first-login starting-item grant runs
     /// (covers actor-created item charges end to end).
@@ -274,6 +279,7 @@ impl FakeCharQueries {
             quest_mode: false,
             quest_sell_mode: false,
             quest_rep_hostile_mode: false,
+            quest_rep_hostile_gm_mode: false,
             fresh_mode: false,
             repair_mode: false,
             ac_mode: false,
@@ -301,6 +307,12 @@ impl FakeCharQueries {
     fn new_quest_rep_hostile() -> Self {
         let mut q = Self::new();
         q.quest_rep_hostile_mode = true;
+        q
+    }
+
+    fn new_quest_rep_hostile_gm() -> Self {
+        let mut q = Self::new();
+        q.quest_rep_hostile_gm_mode = true;
         q
     }
 
@@ -407,6 +419,16 @@ impl FakeCharQueries {
             standing: -10000,
             flags: 0,
         }];
+        load
+    }
+
+    /// Enumtest for the GM-querier probe (JEF-250): the
+    /// reputation-hostility load plus `PLAYER_EXTRA_GM_ON`
+    /// (`0x0001`, the `IsGameMaster` bit), so the Hated-standing
+    /// giver reads non-hostile.
+    fn quest_rep_hostile_gm_load() -> CharacterLoad {
+        let mut load = Self::quest_rep_hostile_load();
+        load.row.extra_flags = 0x0001;
         load
     }
 
@@ -821,6 +843,9 @@ impl CharQueries for FakeCharQueries {
         }
         if self.quest_rep_hostile_mode {
             return Ok(Some(Self::quest_rep_hostile_load()));
+        }
+        if self.quest_rep_hostile_gm_mode {
+            return Ok(Some(Self::quest_rep_hostile_gm_load()));
         }
         if self.repair_mode {
             return Ok(Some(Self::repair_load()));
@@ -11826,5 +11851,277 @@ async fn questgiver_status_hostile_by_reputation() {
         Some(2),
         "friendly-faction giver still answers; got {:?}",
         got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Questgiver hostility with a GM querier (JEF-250): the same
+/// Hated-standing load as `questgiver_status_hostile_by_reputation`,
+/// but the player carries `PLAYER_EXTRA_GM_ON`, so the oracle GM
+/// arm (`WorldObject::GetReactionTo`, `Object.cpp:3458-3461`:
+/// GM reads `REP_NEUTRAL`) wins over the reputation arm and the
+/// giver answers CHAT (2) instead of NONE (0).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn questgiver_status_gm_querier_not_hostile() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile_gm()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let status_of = |got: &[(u16, Vec<u8>)]| -> Option<u32> {
+        got.iter()
+            .find(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_STATUS)
+            .map(|(_, b)| u32::from_le_bytes(b[b.len() - 4..].try_into().expect("status")))
+    };
+
+    // Hated standing, but the querier is a GM: the giver reads
+    // non-hostile and offers quest 1001 (CHAT under the default
+    // low-level hide diff, same as the friendly control).
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_STATUS_QUERY,
+            &giver.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert_eq!(
+        status_of(&got),
+        Some(2),
+        "GM querier must read the Hated-standing giver as non-hostile; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Questgiver hello hostility gate (JEF-249): the oracle hello
+/// handler resolves its creature through
+/// `GetNPCIfCanInteractWith` (`QuestHandler.cpp:86`), which
+/// refuses enemies (`CanInteractWithNPC`,
+/// `Player.cpp:2545-2547`), returning with NO reply — unlike
+/// the status path, which still answers NONE. The Hated-standing
+/// giver (101/7004) therefore gets no `SMSG_QUESTGIVER_QUEST_LIST`,
+/// while Marshal `McBride` (50/7002) still lists under the same
+/// load, proving the gating is per-faction and the reply path
+/// works. The barrier in `flush_packets` (`NAME_QUERY` round-trip
+/// through the same actor FIFO) makes the negative assertion
+/// sound: a sent list would land before the barrier response.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn questgiver_hello_hostile_gets_no_list() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let has_list = |got: &[(u16, Vec<u8>)]| {
+        got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_LIST)
+    };
+
+    // Positive control first: the friendly giver lists quest
+    // 1001, proving the hello path and the flush timing work.
+    let friendly = ObjectGuid::with_entry(HighGuid::UNIT, 50, 7002);
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_HELLO,
+            &friendly.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        has_list(&got),
+        "friendly giver must send the quest list; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Hostile-by-reputation giver: no quest list at all.
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_HELLO, &giver.raw().to_le_bytes())
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !has_list(&got),
+        "hostile giver must get no quest list; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Questgiver accept interact gate (JEF-248): accepting from the
+/// hostile-by-reputation giver (entry 101, Hated standing) is
+/// rejected silently — the oracle `CanInteractWithQuestGiver`
+/// close-gossip-no-reply (`QuestHandler.cpp:128-133` via
+/// `CanInteractWithNPC`, `Player.cpp:2509-2569`): no
+/// `SMSG_QUESTGIVER_QUEST_INVALID` and no quest-log entry. The
+/// friendly giver accepts under the same load (existing quest-flow
+/// tests), proving the gate is per-giver.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn questgiver_accept_hostile_rejected() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    // WNL-enabled config: the quest-log probe below reads `.wnl qm`,
+    // which needs the OpenVanilla hook (default test config leaves
+    // it disabled).
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile()),
+        wnl_quest_test_config(true),
+        0,
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    let _ = flush_packets(&mut client).await;
+
+    // Accept 1001 (a starter on the herald's relation list) from the
+    // hostile herald: the interact gate rejects with no reply.
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    let mut body = giver.raw().to_le_bytes().to_vec();
+    body.extend_from_slice(&1001u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &body)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+        "hostile-giver accept must close silently, not INVALID; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // No quest-log entry: QM stays empty.
+    send_say(&mut client, ".wnl qm").await;
+    let chats = flush_packets(&mut client).await;
+    assert_eq!(
+        wnl_tagged(&chats, "QM"),
+        vec!["WNL\tQM".to_string()],
+        "hostile-giver accept must not log quest 1001"
+    );
+}
+
+/// Questgiver accept with a GM querier (JEF-248): Hated standing,
+/// but the oracle `IsHostileTo` GM arm
+/// (`WorldObject::GetReactionTo`, `Object.cpp:3458-3461`) reads the
+/// giver non-hostile — while the `CanInteractWithNPC` reputation arm
+/// (`Player.cpp:2558-2562`) carries no GM exception and still blocks
+/// the accept. Status keeps offering under the same load (JEF-250);
+/// accept stays shut, which isolates the reputation arm (no aggro
+/// either: proximity aggro rides the same hostility helper, so the
+/// herald never enters combat against a GM querier).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn questgiver_accept_gm_rep_unfriendly_rejected() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    // WNL-enabled config, same as above: `.wnl qm` needs the hook.
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries_cfg(
+        backend,
+        fake_quest_rep_hostile_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_rep_hostile_gm()),
+        wnl_quest_test_config(true),
+        0,
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+    send_say(&mut client, ".wnl hi 1.1.0").await;
+    let _ = flush_packets(&mut client).await;
+
+    // The GM querier reads the herald non-hostile, but Hated standing
+    // still trips the reputation arm: silent reject, empty log.
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 101, 7004);
+    let mut body = giver.raw().to_le_bytes().to_vec();
+    body.extend_from_slice(&1001u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &body)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+        "GM accept from rep-unfriendly giver must close silently; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    send_say(&mut client, ".wnl qm").await;
+    let chats = flush_packets(&mut client).await;
+    assert_eq!(
+        wnl_tagged(&chats, "QM"),
+        vec!["WNL\tQM".to_string()],
+        "GM accept from rep-unfriendly giver must not log quest 1001"
     );
 }

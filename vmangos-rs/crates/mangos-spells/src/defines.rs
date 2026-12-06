@@ -179,6 +179,10 @@ pub mod aura {
     pub const FEIGN_DEATH: u32 = 66;
     pub const MOD_POWER_COST_SCHOOL_PCT: u32 = 72;
     pub const MOD_POWER_COST_SCHOOL: u32 = 73;
+    /// `SPELL_AURA_REFLECT_SPELLS` (`SpellAuraDefines.h:166`):
+    /// flat reflect chance, summed with the school list in
+    /// `SpellCaster::SpellHitResult` (`SpellCaster.cpp:198-211`).
+    pub const REFLECT_SPELLS: u32 = 28;
     pub const REFLECT_SPELLS_SCHOOL: u32 = 74;
     pub const ADD_TARGET_TRIGGER: u32 = 109;
     pub const MOD_MECHANIC_RESISTANCE: u32 = 117;

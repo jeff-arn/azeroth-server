@@ -353,6 +353,27 @@ fn spell_meleedamage(damage_class: u32) -> bool {
     damage_class == dmg_class::MELEE || damage_class == dmg_class::RANGED
 }
 
+/// `SpellEntry::IsReflectableSpell` (`SpellEntry.cpp:1010`):
+/// magic-class, non-ability, reflection-allowed,
+/// non-passive, and non-positive for the target. The
+/// port checks positivity through the target-agnostic
+/// `is_positive_spell`, matching the loop's existing
+/// positive gate.
+fn is_reflectable_spell(spell: &SpellEntry) -> bool {
+    /// `SPELL_ATTR_IS_ABILITY` (`SpellDefines.h:781`).
+    const ATTR_IS_ABILITY: u32 = 0x0000_0010;
+    /// `SPELL_ATTR_PASSIVE` (`SpellDefines.h:783`).
+    const ATTR_PASSIVE: u32 = 0x0000_0040;
+    /// `SPELL_ATTR_NO_IMMUNITIES` (`SpellDefines.h:806`).
+    const ATTR_NO_IMMUNITIES: u32 = 0x2000_0000;
+    /// `SPELL_ATTR_EX_NO_REFLECTION` (`SpellDefines.h:824`).
+    const ATTR_EX_NO_REFLECTION: u32 = 0x0000_0080;
+    spell.dmg_class == dmg_class::MAGIC
+        && spell.attributes & (ATTR_IS_ABILITY | ATTR_PASSIVE | ATTR_NO_IMMUNITIES) == 0
+        && spell.attributes_ex & ATTR_EX_NO_REFLECTION == 0
+        && !spell_is_positive_for_target(spell)
+}
+
 fn spell_is_positive_for_target(spell: &SpellEntry) -> bool {
     spell.is_positive_spell()
 }
