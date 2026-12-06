@@ -491,13 +491,18 @@ frame:RegisterEvent("SPELLCAST_START")
 frame:RegisterEvent("SPELLCAST_STOP")
 frame:RegisterEvent("SPELLCAST_FAILED")
 frame:RegisterEvent("SPELLCAST_INTERRUPTED")
+frame:RegisterEvent("SPELLCAST_CHANNEL_START")
+frame:RegisterEvent("SPELLCAST_CHANNEL_STOP")
+frame:RegisterEvent("SPELLCAST_CHANNEL_UPDATE")
 frame:RegisterEvent("UI_ERROR_MESSAGE")
 frame:RegisterEvent("PLAYER_TARGET_CHANGED")
 
 frame:SetScript("OnEvent", function()
     local ev = event
     if ev == "SPELLCAST_START" or ev == "SPELLCAST_STOP"
-        or ev == "SPELLCAST_FAILED" or ev == "SPELLCAST_INTERRUPTED" then
+        or ev == "SPELLCAST_FAILED" or ev == "SPELLCAST_INTERRUPTED"
+        or ev == "SPELLCAST_CHANNEL_START" or ev == "SPELLCAST_CHANNEL_STOP"
+        or ev == "SPELLCAST_CHANNEL_UPDATE" then
         emit("EVENT|" .. ev .. "|" .. tostring(arg1 or ""))
         if job and ev == "SPELLCAST_START" then
             job.castAt = GetTime()

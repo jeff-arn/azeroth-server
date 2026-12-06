@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """RigPilot spike: sensor-driven control instead of screenshot steering.
 
-Arranges Probegnome by SQL 40 yd from a Ragged Young Wolf spawn
+Arranges Probegnome by SQL 28 yd from a Burly Rockjaw Trogg spawn
 (with every case spell granted and placed on its action slot),
 then drives the real client only at the boundaries
 (launch/login/logout, plus a relog reset between cases).
@@ -37,6 +37,7 @@ import scenario_golden as golden  # noqa: E402
 import server  # noqa: E402
 
 GUID = 900014  # Probegnome, TESTUSER's mage fixture character
+TARGET_NAME = "Burly Rockjaw Trogg"  # surface spawn with proven LOS
 
 # Tranche-1 spell cases. `button` is the DB character_action
 # button (main bar, no stance pages for a mage); the host clicks
@@ -44,32 +45,37 @@ GUID = 900014  # Probegnome, TESTUSER's mage fixture character
 CASES = [
     {"key": "fireball", "spell": "Fireball", "spell_id": 133, "button": 0},
     {"key": "frostbolt", "spell": "Frostbolt", "spell_id": 116, "button": 1},
+    # Opt-in only: the channel case is LOS/wander-flaky against a
+    # roaming spawn (pilot-20261206-165542 channels with no damage).
+    {"key": "arcane-missiles", "spell": "Arcane Missiles", "spell_id": 5143, "button": 2, "band": 4, "opt_in": True},
 ]
 
 
 def arrange_near_wolf(info: str) -> dict:
-    """Place Probegnome (offline) 40 yd east of a wolf spawn, facing it."""
+    """Place Probegnome (offline) 28 yd from a target spawn, facing it."""
     row = server.sql(
         info,
         "mangos",
         "SELECT c.guid,c.id,c.map,c.position_x,c.position_y,c.position_z "
         "FROM creature c JOIN creature_template ct ON ct.entry=c.id "
-        "WHERE ct.name='Ragged Young Wolf' "
+        f"WHERE ct.name='{TARGET_NAME}' "
         "ORDER BY POW(c.position_x+6321.09,2)+POW(c.position_y-213.794,2) "
         "LIMIT 1",
     )
     if not row:
-        raise RuntimeError("no Ragged Young Wolf spawn found for arrangement")
+        raise RuntimeError(f"no {TARGET_NAME} spawn found for arrangement")
     guid_s, entry_s, map_s, x_s, y_s, z_s = row.split("\t")[:6]
     wolf_x, wolf_y, wolf_z = float(x_s), float(y_s), float(z_s)
-    # Stand 40 yd from the wolf toward Probegnome's known-safe
+    # Stand 28 yd from the wolf toward Probegnome's known-safe
     # starting ground, a few yards above wolf height so login does
     # not wedge the character under sloping Dun Morogh terrain.
+    # 28 yd is inside every case spell's range from a spot with
+    # line of sight; walking further goes under the slope crest.
     home_x, home_y = -6321.09, 213.794
     dx, dy = home_x - wolf_x, home_y - wolf_y
     length = math.hypot(dx, dy) or 1.0
-    player_x = wolf_x + dx / length * 40.0
-    player_y = wolf_y + dy / length * 40.0
+    player_x = wolf_x + dx / length * 28.0
+    player_y = wolf_y + dy / length * 28.0
     player_z = wolf_z + 8.0
     facing = math.atan2(wolf_y - player_y, wolf_x - player_x)
     if facing < 0:
@@ -199,7 +205,7 @@ def selected_cases() -> list[dict]:
         if arg == "--case" and i + 1 < len(args):
             wanted.extend(args[i + 1].split(","))
     if not wanted:
-        return list(CASES)
+        return [case for case in CASES if not case.get("opt_in")]
     by_key = {case["key"]: case for case in CASES}
     unknown = [key for key in wanted if key not in by_key]
     if unknown:
@@ -210,9 +216,15 @@ def selected_cases() -> list[dict]:
 def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
     """One adaptive spell case inside the current world session."""
     key = case["key"]
-    golden.chat(f"/rig sensor {case['spell']}")
+    sensor_cmd = f"/rig sensor {case['spell']}"
+    if case.get("band"):
+        sensor_cmd += f" {case['band']}"
+    golden.chat(sensor_cmd)
     time.sleep(2)
-    rig.key("Tab")
+    # Target the arranged spawn by name; bare Tab picks whatever
+    # creature happens to be nearest, which may not lie along the
+    # arranged facing ray the walk loop follows.
+    golden.chat(f"/target {TARGET_NAME}")
     time.sleep(2)
     golden.shot_checked(steps, f"{index:02d}-{key}-target")
     initial = status_color()
@@ -295,7 +307,7 @@ def main() -> int:
 
         arranged = arrange_near_wolf(info)
         result["arranged"] = arranged
-        steps.record("arrange-sql", True, f"wolf spawn guid {arranged['spawn_guid']}")
+        steps.record("arrange-sql", True, f"target spawn guid {arranged['spawn_guid']}")
 
         try:
             rig.up(pilot=True)
@@ -349,6 +361,15 @@ def main() -> int:
                 golden.chat("/camp")
                 back_offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
                 steps.record("between-case-logout", bool(back_offline))
+                if back_offline:
+                    # Re-arrange while offline: without a facing
+                    # API or target coordinates, the next case must
+                    # start from the same deterministic geometry.
+                    # Wait out the async logout save first, or it
+                    # overwrites the arranged orientation/position.
+                    time.sleep(5)
+                    arranged = arrange_near_wolf(info)
+                    steps.record("between-case-rearrange", True, f"target spawn guid {arranged['spawn_guid']}")
                 online = golden.enter_world(info, account_id)
                 steps.record("between-case-reenter", GUID in online, f"online={online}")
                 time.sleep(5)
@@ -380,6 +401,8 @@ def main() -> int:
         # is visible per run even when damage assertions pass.
         result["spellcast_start_events"] = blob.count("SPELLCAST_START")
         result["spellcast_stop_events"] = blob.count("SPELLCAST_STOP")
+        result["channel_start_events"] = blob.count("SPELLCAST_CHANNEL_START")
+        result["channel_stop_events"] = blob.count("SPELLCAST_CHANNEL_STOP")
         if not steps.record(
             "jef232-spellcast-events",
             result["spellcast_start_events"] > 0,
