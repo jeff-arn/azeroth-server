@@ -677,6 +677,15 @@ impl mangosd::world_actor::CharacterSaver for FakeCharacterSaver {
     ) -> Result<(), DbError> {
         Ok(())
     }
+
+    fn save_tutorials(
+        &self,
+        _account_id: u32,
+        _flags: [u32; 8],
+        _is_new: bool,
+    ) -> Result<(), DbError> {
+        Ok(())
+    }
 }
 
 struct FakePresence;

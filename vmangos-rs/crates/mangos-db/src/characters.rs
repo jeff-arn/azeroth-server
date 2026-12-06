@@ -172,6 +172,62 @@ pub struct DeletePlan {
 
 type TutorialRow = (u32, u32, u32, u32, u32, u32, u32, u32);
 
+/// Insert a `character_tutorial` row (`WorldSession::SaveTutorialsData`
+/// `TUTORIALDATA_NEW` arm).
+///
+/// # Errors
+///
+/// Returns [`DbError`] on driver failure.
+pub fn insert_tutorials(
+    conn: &mut mysql::Conn,
+    account_id: u32,
+    flags: &[u32; 8],
+) -> Result<(), DbError> {
+    conn.exec_drop(
+        "INSERT INTO `character_tutorial` (`account`, `tut0`, `tut1`, `tut2`, `tut3`, `tut4`, `tut5`, `tut6`, `tut7`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            account_id,
+            flags[0],
+            flags[1],
+            flags[2],
+            flags[3],
+            flags[4],
+            flags[5],
+            flags[6],
+            flags[7],
+        ),
+    )
+    .map_err(DbError::Driver)
+}
+
+/// Update a `character_tutorial` row (`WorldSession::SaveTutorialsData`
+/// `TUTORIALDATA_CHANGED` arm).
+///
+/// # Errors
+///
+/// Returns [`DbError`] on driver failure.
+pub fn update_tutorials(
+    conn: &mut mysql::Conn,
+    account_id: u32,
+    flags: &[u32; 8],
+) -> Result<(), DbError> {
+    conn.exec_drop(
+        "UPDATE `character_tutorial` SET `tut0`=?, `tut1`=?, `tut2`=?, `tut3`=?, `tut4`=?, `tut5`=?, `tut6`=?, `tut7`=? WHERE `account` = ?",
+        (
+            flags[0],
+            flags[1],
+            flags[2],
+            flags[3],
+            flags[4],
+            flags[5],
+            flags[6],
+            flags[7],
+            account_id,
+        ),
+    )
+    .map_err(DbError::Driver)
+}
+
 /// Handle to the character-DB actor.
 pub struct CharacterDb {
     actor: DbActor,
@@ -301,6 +357,28 @@ impl CharacterDb {
             )?;
             Ok(row.map(|r| [r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7]))
         })
+    }
+
+    /// Insert tutorial flags for an account with no row yet
+    /// (`TUTORIALDATA_NEW`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    pub fn insert_tutorials(&self, account_id: u32, flags: [u32; 8]) -> Result<(), DbError> {
+        self.actor
+            .call(move |conn| insert_tutorials(conn, account_id, &flags))
+    }
+
+    /// Update tutorial flags for an account with an existing row
+    /// (`TUTORIALDATA_CHANGED`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    pub fn update_tutorials(&self, account_id: u32, flags: [u32; 8]) -> Result<(), DbError> {
+        self.actor
+            .call(move |conn| update_tutorials(conn, account_id, &flags))
     }
 
     /// Name-in-use gate at create; soft-deleted rows carry

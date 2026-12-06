@@ -472,6 +472,9 @@ impl World {
                         new.name
                     ),
                 );
+                // Tutorials persist with character creation, like the
+                // C++ `SaveTutorialsData` call in `Player::SaveNewPlayer`.
+                self.save_tutorials(id);
                 self.send_char_create_result(id, SUCCESS);
             }
             Err(e) => {
