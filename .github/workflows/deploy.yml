@@ -1,0 +1,189 @@
+name: Deploy
+
+# Continuous deployment: every CI-green commit on main ships to the droplet.
+# Triggering on CI completion (rather than re-running the gates here) keeps
+# one definition of green in ci.yml. Manual runs redeploy any SHA.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full commit SHA to deploy (empty = latest main)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# One deploy at a time; never cancel one in flight (a cancelled deploy can
+# strand the droplet between the old and new revision).
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DROPLET_HOST: ${{ vars.DROPLET_HOST }}
+  DROPLET_PORT: ${{ vars.DROPLET_PORT }}
+  DROPLET_USER: ${{ vars.DROPLET_USER }}
+  DROPLET_ROOT: /home/wow/wow-private-server
+  DROPLET_STAGING: /home/wow/.deploy-staging
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gate:
+    name: Resolve revision
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Refuse red CI
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success'
+        run: |
+          echo "CI concluded ${{ github.event.workflow_run.conclusion }}; not deploying."
+          exit 1
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # workflow_run checks out main by default; the resolve step pins SHA.
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+
+      - id: resolve
+        name: Resolve SHA to deploy
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            echo "sha=${{ github.event.workflow_run.head_sha }}" >>"$GITHUB_OUTPUT"
+          elif [ -n "${{ inputs.sha }}" ]; then
+            echo "sha=${{ inputs.sha }}" >>"$GITHUB_OUTPUT"
+          else
+            sha="$(git rev-parse HEAD)"
+            echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+  build:
+    name: Release binaries (glibc 2.35 floor)
+    needs: gate
+    # The droplet is Ubuntu 22.04 with no toolchain and no spare RAM for
+    # on-box builds, so binaries are built here. ubuntu-22.04 matches the
+    # droplet's glibc 2.35 exactly (see Cargo.toml release profile note).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rust-src-dir: vmangos-rs
+          rustflags: ""
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config zlib1g-dev
+
+      - name: Build release binaries
+        working-directory: vmangos-rs
+        run: cargo build --locked --release -p mangosd -p mangos-auth
+
+      - name: Verify stamped revision
+        run: |
+          short="$(git rev-parse --short=20 HEAD)"
+          ./vmangos-rs/target/release/mangosd --version | tee /tmp/version.txt
+          grep -q "$short" /tmp/version.txt
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-binaries
+          path: |
+            vmangos-rs/target/release/mangosd
+            vmangos-rs/target/release/realmd
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Ship to droplet
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Secrets for this job are scoped to the "production" environment so a
+    # compromised workflow file on a branch cannot exfiltrate them; the
+    # environment has no required reviewers so main stays fully automatic.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: production-binaries
+          path: dist
+
+      - name: Check repo configuration
+        run: |
+          missing=0
+          for var in DROPLET_HOST DROPLET_USER; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Repository variable $var is not set (Settings > Secrets and variables > Actions > Variables)."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then exit 1; fi
+          echo "Deploying ${{ needs.gate.outputs.sha }} to $DROPLET_USER@$DROPLET_HOST"
+
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.DROPLET_SSH_KEY }}
+          KNOWN: ${{ secrets.DROPLET_KNOWN_HOSTS }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::Secret DROPLET_SSH_KEY is not set."; exit 1; }
+          [ -n "$KNOWN" ] || { echo "::error::Secret DROPLET_KNOWN_HOSTS is not set."; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" >~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN" >~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          {
+            echo "Host droplet"
+            echo "  HostName $DROPLET_HOST"
+            echo "  Port ${DROPLET_PORT:-22}"
+            echo "  User $DROPLET_USER"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  IdentitiesOnly yes"
+            echo "  BatchMode yes"
+          } >~/.ssh/config
+          chmod 600 ~/.ssh/config
+          ssh droplet true && echo "SSH OK"
+
+      - name: Ship tree and binaries
+        run: |
+          # git archive ships tracked files only, so droplet secrets (.env,
+          # *.conf — all gitignored) can never be overwritten by the sync.
+          ssh droplet "rm -rf '$DROPLET_STAGING' && mkdir -p '$DROPLET_STAGING/dist'"
+          git archive "${{ needs.gate.outputs.sha }}" | ssh droplet "tar -x -C '$DROPLET_STAGING'"
+          scp dist/mangosd dist/realmd "droplet:$DROPLET_STAGING/dist/"
+          ssh droplet "chmod +x '$DROPLET_STAGING/dist/mangosd' '$DROPLET_STAGING/dist/realmd'"
+
+      - name: Deploy on droplet
+        run: |
+          ssh droplet "DEPLOY_SHA='${{ needs.gate.outputs.sha }}' DEPLOY_STAGING='$DROPLET_STAGING' bash '$DROPLET_STAGING/scripts/deploy.sh'"
+
+      - name: Clean staging
+        if: always()
+        run: ssh droplet "rm -rf '$DROPLET_STAGING'" || true
