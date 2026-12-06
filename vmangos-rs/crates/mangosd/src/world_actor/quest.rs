@@ -2,7 +2,6 @@
 //! dispatch order unchanged.
 
 use super::helpers::DIALOG_STATUS_NONE;
-use super::wnl_quests::creature_giver_usable;
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -15,6 +14,11 @@ impl World {
     /// for the quest handlers: entry, display name, and whether
     /// it is a gameobject. Alive creature within 10yd;
     /// gameobjects have no alive concept (distance gate only).
+    /// The 10 yd gate is intentional hardening, not oracle fidelity: the oracle
+    /// gates accept (`QuestHandler.cpp:128-133` via `CanInteractWithQuestGiver`) but
+    /// leaves details (:219-235), choose-reward (:419-466) and request-reward (:468-498)
+    /// ungated (`GetObjectByTypeMask` only), which would allow remote reward collection
+    /// via forged packets. Legit clients always satisfy the gate post-hello, so nothing is lost.
     fn quest_object(&self, actor_low: u32, obj_guid: ObjectGuid) -> Option<(u32, String, bool)> {
         let Some(map) = self
             .player_map
@@ -200,20 +204,19 @@ impl World {
         // `vmangos/src/game/Handlers/QuestHandler.cpp:55`) shows no quest
         // status to enemies: a hostile creature reads as
         // `DIALOG_STATUS_NONE`, with the reply still sent. Gameobjects
-        // have no hostility arm. Hostility is the faction-template check
-        // shared with the WNL quest list (`creature_giver_usable`).
+        // have no hostility arm. Hostility is the full creature-to-player
+        // reaction (`IsHostileTo` = `GetReactionTo <= REP_HOSTILE`):
+        // contested guards, the player's reputation rank when the
+        // giver's faction can have reputation (at-war caps at
+        // neutral), else the faction-template check. The WNL quest
+        // list keeps its own faction-template gate
+        // (`creature_giver_usable`): it is a custom out-of-band
+        // feature with no oracle counterpart, and its design pins
+        // the template check, so per-player standing stays out.
         let hostile = if is_go {
             false
         } else {
-            map.creature(npc_guid)
-                .map(|creature| creature.info.faction)
-                .is_some_and(|giver_tpl| {
-                    !creature_giver_usable(
-                        &self.deps.world_stores,
-                        giver_tpl,
-                        player.unit.faction_template(),
-                    )
-                })
+            map.creature_hostile_to_player(npc_guid, player_guid(actor_low))
         };
         let status = if hostile {
             DIALOG_STATUS_NONE

@@ -86,6 +86,22 @@ const CAST_FLAG_START_BASE: u16 = 0x0002;
 /// `CAST_FLAG_UNKNOWN9`: the base `SMSG_SPELL_GO` flags the
 /// 1.12.1 client expects (`Spell::SendSpellGo`).
 const CAST_FLAG_GO_BASE: u16 = 0x0100;
+/// `CAST_FLAG_AMMO`: projectile visual tail (`Spell::SendSpellStart`
+/// / `SendSpellGo` set it when `SpellEntry::IsRangedSpell`, then
+/// append `WriteAmmoToPacket`: u32 display id + u32 inventory
+/// type).
+const CAST_FLAG_AMMO: u16 = 0x0020;
+/// `SPELL_MISS_NONE` (`SpellMissInfo`, `SpellDefines.h:162`): the
+/// default `reflectResult` the oracle stamps on every non-reflect
+/// miss (`Spell.cpp:1145-1146`).
+pub(crate) const SPELL_MISS_NONE: u8 = 0;
+/// `SPELL_MISS_REFLECT` (`SpellMissInfo`, `SpellDefines.h:173`):
+/// the only miss condition whose `SMSG_SPELL_GO` entry carries a
+/// trailing `reflectResult` byte (`Spell.cpp:4773-4774`).
+pub(crate) const SPELL_MISS_REFLECT: u8 = 11;
+/// `SPELL_ATTR_USES_RANGED_SLOT` (`SpellEntry::IsRangedSpell`):
+/// all ranged abilities carry this attributes bit.
+const SPELL_ATTR_USES_RANGED_SLOT: u32 = 0x0000_0002;
 /// Crit bit for the damage log (u32 hit info).
 const SPELL_HIT_TYPE_CRIT: u32 = 0x02;
 /// `SPELL_ATTR_EX3_ALWAYS_HIT`.

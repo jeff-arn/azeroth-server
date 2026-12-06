@@ -37,6 +37,9 @@ const FIREBALL_SPELL: u32 = 9301;
 const INSTANT_SPELL: u32 = 9302;
 /// Channeled drain (8 s channel, shortens on damage).
 const DRAIN_SPELL: u32 = 9303;
+/// Ranged timed nuke (3 s prepare, `SPELL_ATTR_USES_RANGED_SLOT`):
+/// START/GO carry `CAST_FLAG_AMMO` + the `WriteAmmoToPacket` tail.
+const RANGED_SPELL: u32 = 9304;
 
 const FIREBALL_ICON: u32 = 120;
 const DRAIN_ICON: u32 = 172;
@@ -234,6 +237,26 @@ fn cl_stores() -> WorldStores {
             id: INSTANT_SPELL,
             name: "Fire Blast".to_string(),
             spell_icon_id: FIREBALL_ICON,
+            effects: [
+                damage_effect(),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Ranged timed nuke (Shoot shape): same 3 s prepare as
+    // Fireball plus `SPELL_ATTR_USES_RANGED_SLOT`, so the
+    // START/GO builders set `CAST_FLAG_AMMO` with the
+    // `WriteAmmoToPacket` tail.
+    stores.spells.spells.insert(
+        RANGED_SPELL,
+        SpellEntry {
+            id: RANGED_SPELL,
+            name: "Shoot".to_string(),
+            casting_time_index: 1,
+            spell_icon_id: FIREBALL_ICON,
+            attributes: 0x0000_0002,
             effects: [
                 damage_effect(),
                 SpellEffectData::default(),
@@ -770,11 +793,14 @@ fn cl_recipients_come_from_visibility_and_role_from_selection() {
 /// hit/miss lists (GO only), targets. A cast counter, 32-bit flags,
 /// or GO timestamp shift every later field, so the client reads a
 /// garbage spell id and shows no cast bar.
+#[allow(clippy::too_many_lines)] // two wire round trips: base flags + ranged AMMO tail
 #[test]
 fn spell_start_go_wire_layout_matches_1_12_1() {
+    use mangos_protocol::buffer::PacketWriter;
     use mangos_protocol::opcode_table::opcode_id;
 
     use crate::map::MapEvent;
+    use crate::spells::{SPELL_MISS_NONE, SPELL_MISS_REFLECT};
 
     let Fight {
         mut map,
@@ -867,4 +893,146 @@ fn spell_start_go_wire_layout_matches_1_12_1() {
         0x0100,
         "GO base flags"
     );
+
+    // JEF-243: a ranged spell sets `CAST_FLAG_AMMO` (0x0020) on
+    // both packets and appends the `WriteAmmoToPacket` tail
+    // (u32 display id + u32 inventory type) after targets. The
+    // fixture caster has no ranged weapon or ammo equipped, so
+    // the oracle fallthrough writes zeros.
+    let outcome = map.cast_spell(
+        caster,
+        RANGED_SPELL,
+        CastTarget::Unit(hogger),
+        cast_options(),
+    );
+    assert_eq!(outcome, CastOutcome::Started, "ranged cast must start");
+    let start = map
+        .drain_events()
+        .into_iter()
+        .find_map(|event| match event {
+            MapEvent::Packet { packet, .. } if packet.opcode() == opcode_id::SMSG_SPELL_START => {
+                Some(packet.body().to_vec())
+            }
+            _ => None,
+        })
+        .expect("ranged cast emits SMSG_SPELL_START");
+    let rest = &start[guids.len() * 2..];
+    assert_eq!(
+        u32::from_le_bytes(rest[..4].try_into().expect("spell id")),
+        RANGED_SPELL,
+        "ranged START spell id at the 1.12.1 offset"
+    );
+    assert_eq!(
+        u16::from_le_bytes(rest[4..6].try_into().expect("flags")),
+        0x0002 | 0x0020,
+        "ranged START flags carry AMMO"
+    );
+    assert_eq!(
+        u32::from_le_bytes(rest[6..10].try_into().expect("cast time")),
+        3_000,
+        "ranged START cast time ms"
+    );
+    let targets = &rest[10..];
+    assert_eq!(
+        u16::from_le_bytes(targets[..2].try_into().expect("mask")),
+        0x0002,
+        "ranged unit target mask"
+    );
+    let packed = Map::packed_guid_bytes(hogger);
+    assert_eq!(&targets[2..2 + packed.len()], &packed, "ranged unit target");
+    assert_eq!(
+        &targets[2 + packed.len()..],
+        &[0u8; 8],
+        "ranged START ammo tail (no weapon/ammo equipped)"
+    );
+
+    let mut go = None;
+    for _ in 0..200 {
+        let now_ms = map.now_ms + 50;
+        map.tick(50, now_ms, 1_800_000_000);
+        for event in map.drain_events() {
+            if let MapEvent::Packet { packet, .. } = event
+                && packet.opcode() == opcode_id::SMSG_SPELL_GO
+                && u32::from_le_bytes(
+                    packet.body()[guids.len() * 2..guids.len() * 2 + 4]
+                        .try_into()
+                        .expect("GO spell id"),
+                ) == RANGED_SPELL
+            {
+                go = Some(packet.body().to_vec());
+            }
+        }
+        if go.is_some() {
+            break;
+        }
+    }
+    let go = go.expect("ranged cast emits SMSG_SPELL_GO");
+    let rest = &go[guids.len() * 2..];
+    assert_eq!(
+        u32::from_le_bytes(rest[..4].try_into().expect("spell id")),
+        RANGED_SPELL,
+        "ranged GO spell id at the 1.12.1 offset"
+    );
+    assert_eq!(
+        u16::from_le_bytes(rest[4..6].try_into().expect("flags")),
+        0x0100 | 0x0020,
+        "ranged GO flags carry AMMO"
+    );
+    let rest = &rest[6..];
+    let hits = rest[0] as usize;
+    let rest = &rest[1 + hits * 8..];
+    let misses = rest[0] as usize;
+    let rest = &rest[1 + misses * 9..];
+    assert_eq!(
+        u16::from_le_bytes(rest[..2].try_into().expect("mask")),
+        0x0002,
+        "ranged GO unit target mask"
+    );
+    assert_eq!(&rest[2..2 + packed.len()], &packed, "ranged GO unit target");
+    assert_eq!(
+        &rest[2 + packed.len()..],
+        &[0u8; 8],
+        "ranged GO ammo tail (no weapon/ammo equipped)"
+    );
+
+    // JEF-244: a `SPELL_MISS_REFLECT` miss entry carries the
+    // trailing `reflectResult` byte (`Spell.cpp:4773-4774`);
+    // every other condition stays guid + condition only.
+    // Reflection itself is unmodeled in the port (no cast path
+    // emits condition 11), so the layout is asserted through
+    // the same `write_go_miss_list` helper `send_spell_go` uses.
+    let mut payload = PacketWriter::new();
+    // Parry (4) proves the carried value is written through —
+    // the oracle's double-reflect fallthrough stamps parry
+    // (`Spell.cpp:1138-1139`).
+    let spell_miss_parry: u8 = 4;
+    let spell_miss_miss: u8 = 1;
+    Map::write_go_miss_list(
+        &mut payload,
+        &[
+            (hogger, SPELL_MISS_REFLECT, Some(spell_miss_parry)),
+            (caster, spell_miss_miss, None),
+        ],
+    );
+    let bytes = payload.into_vec();
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&hogger.raw().to_le_bytes());
+    expected.push(SPELL_MISS_REFLECT);
+    expected.push(spell_miss_parry);
+    expected.extend_from_slice(&caster.raw().to_le_bytes());
+    expected.push(spell_miss_miss);
+    assert_eq!(bytes, expected, "reflect miss entry layout");
+    assert_eq!(bytes.len(), 10 + 9, "reflect entry is 10 bytes, plain 9");
+
+    // A reflect entry with no carried value falls back to the
+    // oracle default `SPELL_MISS_NONE` (`Spell.cpp:1145-1146`).
+    let mut payload = PacketWriter::new();
+    Map::write_go_miss_list(&mut payload, &[(hogger, SPELL_MISS_REFLECT, None)]);
+    let bytes = payload.into_vec();
+    assert_eq!(bytes[8], SPELL_MISS_REFLECT, "condition byte");
+    assert_eq!(
+        bytes[9], SPELL_MISS_NONE,
+        "absent reflect value defaults to NONE"
+    );
+    assert_eq!(bytes.len(), 10, "defaulted reflect entry is 10 bytes");
 }

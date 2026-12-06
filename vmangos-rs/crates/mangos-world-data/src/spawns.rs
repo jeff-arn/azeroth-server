@@ -338,6 +338,13 @@ impl SpawnData {
         data
     }
 
+    /// Test-fixture insertion of one creature spawn into an existing
+    /// store: registers the spawn in the grid exactly like the loader.
+    pub fn insert_creature_for_tests(&mut self, guid: u32, spawn: CreatureSpawn) {
+        self.grid.add_creature(guid, &spawn.position);
+        self.creatures.insert(guid, spawn);
+    }
+
     /// Test-fixture insertion of one gameobject spawn into an existing store.
     pub fn insert_gameobject_for_tests(&mut self, guid: u32, spawn: GameObjectSpawn) {
         self.grid.add_gameobject(guid, &spawn.position);
