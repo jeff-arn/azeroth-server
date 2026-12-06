@@ -37,7 +37,9 @@ import scenario_golden as golden  # noqa: E402
 import server  # noqa: E402
 
 GUID = 900014  # Probegnome, TESTUSER's mage fixture character
-TARGET_NAME = "Burly Rockjaw Trogg"  # surface spawn with proven LOS
+TARGET_NAME = "Ragged Young Wolf"
+DUMMY_GUID = 990705  # temporary stationary copy of a wolf spawn
+HOME_X, HOME_Y = -6321.09, 213.794  # Probegnome's known-safe start
 
 # Tranche-1 spell cases. `button` is the DB character_action
 # button (main bar, no stance pages for a mage); the host clicks
@@ -45,34 +47,75 @@ TARGET_NAME = "Burly Rockjaw Trogg"  # surface spawn with proven LOS
 CASES = [
     {"key": "fireball", "spell": "Fireball", "spell_id": 133, "button": 0},
     {"key": "frostbolt", "spell": "Frostbolt", "spell_id": 116, "button": 1},
-    # Opt-in only: the channel case is LOS/wander-flaky against a
-    # roaming spawn (pilot-20261206-165542 channels with no damage).
+    # Opt-in only: channels cleanly against the stationary dummy
+    # but deals no damage (pilot-20261206-170955), so it currently
+    # documents a server channel-tick gap rather than gating runs.
     {"key": "arcane-missiles", "spell": "Arcane Missiles", "spell_id": 5143, "button": 2, "band": 4, "opt_in": True},
 ]
 
 
-def arrange_near_wolf(info: str) -> dict:
-    """Place Probegnome (offline) 28 yd from a target spawn, facing it."""
+def create_dummy(info: str) -> dict:
+    """Copy the nearest wolf spawn to a stationary dummy 8 yd
+    toward home. Must run before server start so the spawn loads.
+    The caller deletes the row again in teardown."""
     row = server.sql(
         info,
         "mangos",
         "SELECT c.guid,c.id,c.map,c.position_x,c.position_y,c.position_z "
         "FROM creature c JOIN creature_template ct ON ct.entry=c.id "
         f"WHERE ct.name='{TARGET_NAME}' "
-        "ORDER BY POW(c.position_x+6321.09,2)+POW(c.position_y-213.794,2) "
+        f"ORDER BY POW(c.position_x{-HOME_X:+.3f},2)+POW(c.position_y{-HOME_Y:+.3f},2) "
         "LIMIT 1",
     )
     if not row:
-        raise RuntimeError(f"no {TARGET_NAME} spawn found for arrangement")
+        raise RuntimeError(f"no {TARGET_NAME} spawn found for dummy source")
     guid_s, entry_s, map_s, x_s, y_s, z_s = row.split("\t")[:6]
-    wolf_x, wolf_y, wolf_z = float(x_s), float(y_s), float(z_s)
-    # Stand 28 yd from the wolf toward Probegnome's known-safe
-    # starting ground, a few yards above wolf height so login does
-    # not wedge the character under sloping Dun Morogh terrain.
-    # 28 yd is inside every case spell's range from a spot with
-    # line of sight; walking further goes under the slope crest.
-    home_x, home_y = -6321.09, 213.794
-    dx, dy = home_x - wolf_x, home_y - wolf_y
+    src_x, src_y, src_z = float(x_s), float(y_s), float(z_s)
+    dx, dy = HOME_X - src_x, HOME_Y - src_y
+    length = math.hypot(dx, dy) or 1.0
+    dummy_x = src_x + dx / length * 8.0
+    dummy_y = src_y + dy / length * 8.0
+    facing = math.atan2(dy, dx)
+    if facing < 0:
+        facing += 2 * math.pi
+    server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={DUMMY_GUID}")
+    server.sql(
+        info,
+        "mangos",
+        "INSERT INTO creature (guid,id,id2,id3,id4,id5,map,position_x,position_y,"
+        "position_z,orientation,spawntimesecsmin,spawntimesecsmax,wander_distance,"
+        "health_percent,mana_percent,movement_type,spawn_flags,visibility_mod,"
+        "patch_min,patch_max) "
+        f"SELECT {DUMMY_GUID},id,id2,id3,id4,id5,map,{dummy_x:.3f},{dummy_y:.3f},"
+        f"{src_z:.3f},{facing:.5f},spawntimesecsmin,spawntimesecsmax,0,100,100,0,"
+        f"spawn_flags,visibility_mod,patch_min,patch_max FROM creature WHERE guid={int(guid_s)}",
+    )
+    return {
+        "spawn_guid": DUMMY_GUID,
+        "source_guid": int(guid_s),
+        "entry": int(entry_s),
+        "map": int(map_s),
+        "position": [dummy_x, dummy_y, src_z],
+    }
+
+
+def delete_dummy(info: str) -> None:
+    server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={DUMMY_GUID}")
+
+
+def arrange_near_dummy(info: str, dummy: dict) -> dict:
+    """Place Probegnome (offline) 28 yd from the dummy, facing it."""
+    wolf_x, wolf_y, wolf_z = dummy["position"]
+    map_s = dummy["map"]
+    guid_s = dummy["spawn_guid"]
+    entry_s = dummy["entry"]
+    # Stand 28 yd from the dummy toward Probegnome's known-safe
+    # starting ground, a few yards above dummy height so login
+    # does not wedge the character under sloping Dun Morogh
+    # terrain. 28 yd is inside every case spell's range from a
+    # spot with line of sight; walking further goes under the
+    # slope crest.
+    dx, dy = HOME_X - wolf_x, HOME_Y - wolf_y
     length = math.hypot(dx, dy) or 1.0
     player_x = wolf_x + dx / length * 28.0
     player_y = wolf_y + dy / length * 28.0
@@ -293,8 +336,16 @@ def main() -> int:
     ad = server.run_dir()
     result: dict = {"run_dir": str(ad), "steps": steps.rows}
     server_started = False
+    dummy = None
     exit_code = 0
     try:
+        try:
+            dummy = create_dummy(server.login_info(ad))
+            result["dummy"] = dummy
+            steps.record("dummy-spawn", True, f"guid {dummy['spawn_guid']} from {dummy['source_guid']}")
+        except RuntimeError as exc:
+            steps.record("dummy-spawn", False, str(exc))
+            return finish(ad, result, 2)
         try:
             record = server.start()
         except RuntimeError as exc:
@@ -305,9 +356,9 @@ def main() -> int:
         info = server.login_info(ad)
         account_id = int(record["fixture"]["account_id"])
 
-        arranged = arrange_near_wolf(info)
+        arranged = arrange_near_dummy(info, dummy)
         result["arranged"] = arranged
-        steps.record("arrange-sql", True, f"target spawn guid {arranged['spawn_guid']}")
+        steps.record("arrange-sql", True, f"dummy guid {arranged['spawn_guid']}")
 
         try:
             rig.up(pilot=True)
@@ -368,8 +419,8 @@ def main() -> int:
                     # Wait out the async logout save first, or it
                     # overwrites the arranged orientation/position.
                     time.sleep(5)
-                    arranged = arrange_near_wolf(info)
-                    steps.record("between-case-rearrange", True, f"target spawn guid {arranged['spawn_guid']}")
+                    arranged = arrange_near_dummy(info, dummy)
+                    steps.record("between-case-rearrange", True, f"dummy guid {arranged['spawn_guid']}")
                 online = golden.enter_world(info, account_id)
                 steps.record("between-case-reenter", GUID in online, f"online={online}")
                 time.sleep(5)
@@ -415,6 +466,11 @@ def main() -> int:
         if not keep and rig.container_running():
             rig.kill_client()
             rig.down()
+        if dummy is not None:
+            try:
+                delete_dummy(server.login_info(ad))
+            except RuntimeError as exc:
+                print(f"dummy cleanup failed: {exc}")
         if server_started and not keep:
             server.stop()
     return finish(ad, result, exit_code)

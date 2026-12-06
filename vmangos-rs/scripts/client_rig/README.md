@@ -169,18 +169,22 @@ How it works, as measured on build 5875:
   `RIGRESULT` say line, DB online/offline transitions, and checkpoint
   screenshots for eyes.
 
-Verified 2026-12-06 in `.rig-runs/pilot-20261206-170002`
+Verified 2026-12-06 in `.rig-runs/pilot-20261206-171511`
 (`PILOT-SPIKE-PASS`): the default two-case batch (Fireball,
-Frostbolt) in one client session with a relog + re-arrange reset
-between cases, both `PASS` by target-health-drop with
-`SPELLCAST_START` reaching the addon for both timed casts. No
-`SPELLCAST_STOP` was observed for successful timed casts on this
-client, so completion is asserted by health/debuff, not STOP.
-An opt-in Arcane Missiles case (`--case arcane-missiles`) channels
-but is currently line-of-sight/wander-flaky against a roaming
-spawn. Earlier Warrior runs additionally proved the red→yellow
-close loop; Charge itself is marker-only in the spell matrix
-today, so it is a poor pilot spell.
+Frostbolt) against a temporary stationary dummy spawn (a copied
+wolf row with movement disabled, deleted in teardown), in one
+client session with a relog + re-arrange reset between cases,
+both `PASS` by target-health-drop with `SPELLCAST_START`
+reaching the addon for both timed casts. No `SPELLCAST_STOP`
+was observed for successful timed casts on this client, so
+completion is asserted by health/debuff, not STOP.
+An opt-in Arcane Missiles case (`--case arcane-missiles`)
+channels start-to-stop against that dummy and spends mana but
+deals no damage (`pilot-20261206-170955`), so it documents a
+server channel-tick gap and stays out of the default gate.
+Earlier Warrior runs additionally proved the red→yellow close
+loop; Charge itself is marker-only in the spell matrix today,
+so it is a poor pilot spell.
 
 Migrating an existing screenshot smoke to this shape: add a `CASES`
 entry (key, spell, spell id, action button), arrange
