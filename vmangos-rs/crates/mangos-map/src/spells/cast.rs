@@ -695,11 +695,11 @@ impl Map {
     /// entry the target guid + miss-condition byte, plus a
     /// trailing `reflectResult` byte when the condition is
     /// `SPELL_MISS_REFLECT` (`Spell.cpp:4770-4775`). The third
-    /// tuple element carries that byte; spell reflection itself
-    /// is unmodeled in the port (no producer emits `REFLECT` —
-    /// the oracle computes it at `Spell.cpp:1119-1140`), so a
-    /// missing value falls back to the oracle default
-    /// `SPELL_MISS_NONE` (`Spell.cpp:1145-1146`).
+    /// tuple element carries that byte; the cast path produces
+    /// it from the victim's reflect chance (computed at
+    /// `Spell.cpp:1119-1140`), so a missing value falls back
+    /// to the oracle default `SPELL_MISS_NONE`
+    /// (`Spell.cpp:1145-1146`).
     pub(crate) fn write_go_miss_list(
         payload: &mut PacketWriter,
         misses: &[(ObjectGuid, u8, Option<u8>)],
@@ -713,17 +713,28 @@ impl Map {
         }
     }
 
-    fn targets_write(target: CastTarget, caster: ObjectGuid, payload: &mut PacketWriter) {
-        // Cast-target write subset: u16 mask +
-        // packed unit guid.
+    fn targets_write(target: CastTarget, _caster: ObjectGuid, payload: &mut PacketWriter) {
+        // Cast-target write subset: u16 mask, with the
+        // target bytes each mask arm implies. Unit and
+        // corpse targets append a packed guid; the
+        // destination appends three floats.
         match target {
             CastTarget::Unit(guid) => {
                 payload.write_u16_le(0x0002); // TARGET_FLAG_UNIT
                 payload.write_bytes(&Self::packed_guid_bytes(guid));
             }
             CastTarget::SelfCast => {
-                payload.write_u16_le(0x0002);
-                payload.write_bytes(&Self::packed_guid_bytes(caster));
+                // Self-target echo (`SpellCastTargets::write`,
+                // `Spell.cpp:216-270`): `TARGET_FLAG_SELF`
+                // (`SpellDefines.h:96`) is 0, so no target
+                // arm fires and the mask goes out bare —
+                // the client read arm (`Spell.cpp:156-164`)
+                // returns on the mask alone. The old
+                // `0x0002` + caster guid is the unit-target
+                // encoding, which the client reads as
+                // `TARGET_FLAG_UNIT` with a guid that is
+                // not there in the oracle.
+                payload.write_u16_le(0x0000); // TARGET_FLAG_SELF
             }
             CastTarget::Dest(pos) => {
                 payload.write_u16_le(0x0040); // TARGET_FLAG_DEST_LOCATION
@@ -1518,6 +1529,41 @@ impl Map {
             {
                 misses.push((*victim, 7, None)); // immune
                 continue;
+            }
+            // Spell reflection (`SpellCaster::SpellHitResult`,
+            // `SpellCaster.cpp:198-211`): a reflectable spell cast
+            // at another unit rolls the victim's reflect chance
+            // (flat `SPELL_AURA_REFLECT_SPELLS` plus the
+            // school-masked `SPELL_AURA_REFLECT_SPELLS_SCHOOL`
+            // list) before any hit/resist roll. Self casts and
+            // positive spells never reflect (the oracle returns
+            // `SPELL_MISS_NONE` for both before the roll).
+            if *victim != caster && is_reflectable_spell(&spell) {
+                #[allow(clippy::cast_possible_wrap)]
+                let school_mask = 1i32 << spell.school;
+                let chance = self.total_aura_modifier(*victim, aura_type::REFLECT_SPELLS, None)
+                    + self.total_aura_modifier(
+                        *victim,
+                        aura_type::REFLECT_SPELLS_SCHOOL,
+                        Some(school_mask),
+                    );
+                #[allow(clippy::cast_precision_loss)]
+                if chance > 0 && self.spell_rng().frand01() * 100.0 < chance as f32 {
+                    // Chained resolution (`Spell.cpp:1136-1139`):
+                    // the reflected spell rolls to hit the caster,
+                    // but the self-hit rule always yields NONE
+                    // (`SpellCaster.cpp:179-180`), so a second
+                    // REFLECT is unreachable; the oracle still
+                    // degrades it to parry. The GO miss entry
+                    // carries that byte (`Spell.cpp:4773-4774`);
+                    // the effect pass below runs on the caster
+                    // (`Spell.cpp:1379-1382`, delayed-launch twin
+                    // at `:2000`). The caster joins the effect
+                    // victims only, never the GO hit list.
+                    misses.push((*victim, SPELL_MISS_REFLECT, Some(SPELL_MISS_NONE)));
+                    hit_victims.push(caster);
+                    continue;
+                }
             }
             if spell_meleedamage(spell.dmg_class) {
                 // DoMeleeAttackIfReady-style hit roll.

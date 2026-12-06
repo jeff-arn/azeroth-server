@@ -40,6 +40,15 @@ const DRAIN_SPELL: u32 = 9303;
 /// Ranged timed nuke (3 s prepare, `SPELL_ATTR_USES_RANGED_SLOT`):
 /// START/GO carry `CAST_FLAG_AMMO` + the `WriteAmmoToPacket` tail.
 const RANGED_SPELL: u32 = 9304;
+/// Timed self buff (3 s prepare, aura on the caster): START/GO
+/// carry the bare `TARGET_FLAG_SELF` target section (JEF-252).
+const SELF_SPELL: u32 = 9305;
+/// Instant magic nuke (Fire school) for the engine-produced
+/// REFLECT entry (JEF-251).
+const REFLECT_NUKE_SPELL: u32 = 9306;
+/// Reflect-granting buff for the engine-produced REFLECT
+/// entry (JEF-251).
+const REFLECT_AURA_SPELL: u32 = 9307;
 
 const FIREBALL_ICON: u32 = 120;
 const DRAIN_ICON: u32 = 172;
@@ -259,6 +268,83 @@ fn cl_stores() -> WorldStores {
             attributes: 0x0000_0002,
             effects: [
                 damage_effect(),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Instant magic nuke (Fire school): the engine-produced
+    // REFLECT path fires only for magic-class spells
+    // (`SpellEntry::IsReflectableSpell`, `SpellEntry.cpp:1010`).
+    stores.spells.spells.insert(
+        REFLECT_NUKE_SPELL,
+        SpellEntry {
+            id: REFLECT_NUKE_SPELL,
+            name: "Reflect Nuke".to_string(),
+            spell_icon_id: FIREBALL_ICON,
+            dmg_class: 1, // SPELL_DAMAGE_CLASS_MAGIC
+            school: 2,    // SPELL_SCHOOL_FIRE
+            effects: [
+                SpellEffectData {
+                    effect: effect::SCHOOL_DAMAGE,
+                    base_points: 100,
+                    die_sides: 1,
+                    base_dice: 1,
+                    implicit_target_a: target::UNIT_ENEMY,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Reflect-granting buff: applies
+    // `SPELL_AURA_REFLECT_SPELLS_SCHOOL` (74) with the
+    // Fire-school mask at 100+ chance, so the victim's
+    // reflect roll (`SpellCaster.cpp:200-205`) always fires.
+    stores.spells.spells.insert(
+        REFLECT_AURA_SPELL,
+        SpellEntry {
+            id: REFLECT_AURA_SPELL,
+            name: "Reflect Aura".to_string(),
+            spell_icon_id: FIREBALL_ICON,
+            effects: [
+                SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: 74, // SPELL_AURA_REFLECT_SPELLS_SCHOOL
+                    misc_value: 4,       // 1 << SPELL_SCHOOL_FIRE
+                    base_points: 100,
+                    die_sides: 1,
+                    base_dice: 1,
+                    implicit_target_a: target::UNIT_ENEMY,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Timed self buff (Stealth shape, 3 s prepare):
+    // `CastTarget::SelfCast` starts like any timed cast, so
+    // START/GO exercise the self-target echo arm (JEF-252).
+    stores.spells.spells.insert(
+        SELF_SPELL,
+        SpellEntry {
+            id: SELF_SPELL,
+            name: "Stealth".to_string(),
+            casting_time_index: 1,
+            spell_icon_id: FIREBALL_ICON,
+            effects: [
+                SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: 36, // MOD_SHAPESHIFT
+                    misc_value: 30,      // FORM_STEALTH
+                    implicit_target_a: target::UNIT_CASTER,
+                    ..Default::default()
+                },
                 SpellEffectData::default(),
                 SpellEffectData::default(),
             ],
@@ -786,6 +872,25 @@ fn cl_recipients_come_from_visibility_and_role_from_selection() {
     assert!(map.cl_player_target(other).is_empty());
 }
 
+/// JEF-251: step a `SMSG_SPELL_GO` miss list per entry. A
+/// `SPELL_MISS_REFLECT` entry carries the trailing
+/// `reflectResult` byte (`Spell.cpp:4773-4774`), so a fixed
+/// `misses * 9` stride desyncs every target field past the
+/// first reflect.
+fn go_rest_after_misses(rest: &[u8], misses: usize) -> &[u8] {
+    use crate::spells::SPELL_MISS_REFLECT;
+
+    let mut cur = rest;
+    for _ in 0..misses {
+        let cond = cur[8];
+        cur = &cur[9..];
+        if cond == SPELL_MISS_REFLECT {
+            cur = &cur[1..];
+        }
+    }
+    cur
+}
+
 /// JEF-232: the stock 1.12.1 client parses `SMSG_SPELL_START` /
 /// `SMSG_SPELL_GO` at fixed offsets (`Spell::SendSpellStart` /
 /// `SendSpellGo` + `WriteSpellGoTargets`): item-or-caster guid,
@@ -982,7 +1087,7 @@ fn spell_start_go_wire_layout_matches_1_12_1() {
     let hits = rest[0] as usize;
     let rest = &rest[1 + hits * 8..];
     let misses = rest[0] as usize;
-    let rest = &rest[1 + misses * 9..];
+    let rest = go_rest_after_misses(&rest[1..], misses);
     assert_eq!(
         u16::from_le_bytes(rest[..2].try_into().expect("mask")),
         0x0002,
@@ -997,10 +1102,10 @@ fn spell_start_go_wire_layout_matches_1_12_1() {
 
     // JEF-244: a `SPELL_MISS_REFLECT` miss entry carries the
     // trailing `reflectResult` byte (`Spell.cpp:4773-4774`);
-    // every other condition stays guid + condition only.
-    // Reflection itself is unmodeled in the port (no cast path
-    // emits condition 11), so the layout is asserted through
-    // the same `write_go_miss_list` helper `send_spell_go` uses.
+    // every other condition stays guid + condition only. The
+    // layout is asserted through the same `write_go_miss_list`
+    // helper `send_spell_go` uses; the engine-produced entry
+    // below (JEF-251) proves the cast path emits it.
     let mut payload = PacketWriter::new();
     // Parry (4) proves the carried value is written through —
     // the oracle's double-reflect fallthrough stamps parry
@@ -1035,4 +1140,180 @@ fn spell_start_go_wire_layout_matches_1_12_1() {
         "absent reflect value defaults to NONE"
     );
     assert_eq!(bytes.len(), 10, "defaulted reflect entry is 10 bytes");
+
+    // JEF-251: the engine-produced REFLECT entry. Hogger holds
+    // a Fire-school reflect aura at 100+ chance, so the
+    // magic-class nuke reflects (`SpellCaster.cpp:198-211`):
+    // the GO miss entry carries the trailing `reflectResult`
+    // byte (`Spell.cpp:4773-4774`), and the effect pass lands
+    // on the caster (`Spell.cpp:1379-1382`), not the victim.
+    map.apply_aura_by_id(caster, REFLECT_AURA_SPELL, hogger);
+    let caster_hp_before = map.unit_base(caster).expect("caster").health();
+    let hogger_hp_before = map.unit_base(hogger).expect("hogger").health();
+    let outcome = map.cast_spell(
+        caster,
+        REFLECT_NUKE_SPELL,
+        CastTarget::Unit(hogger),
+        cast_options(),
+    );
+    assert_eq!(outcome, CastOutcome::Started, "reflect nuke executes");
+    let go = map
+        .drain_events()
+        .into_iter()
+        .find_map(|event| match event {
+            MapEvent::Packet { packet, .. }
+                if packet.opcode() == opcode_id::SMSG_SPELL_GO
+                    && u32::from_le_bytes(
+                        packet.body()[guids.len() * 2..guids.len() * 2 + 4]
+                            .try_into()
+                            .expect("GO spell id"),
+                    ) == REFLECT_NUKE_SPELL =>
+            {
+                Some(packet.body().to_vec())
+            }
+            _ => None,
+        })
+        .expect("reflect nuke emits SMSG_SPELL_GO");
+    let rest = &go[guids.len() * 2..];
+    assert_eq!(
+        u32::from_le_bytes(rest[..4].try_into().expect("spell id")),
+        REFLECT_NUKE_SPELL,
+        "reflect GO spell id at the 1.12.1 offset"
+    );
+    assert_eq!(
+        u16::from_le_bytes(rest[4..6].try_into().expect("flags")),
+        0x0100,
+        "reflect GO base flags (not ranged, no AMMO tail)"
+    );
+    let rest = &rest[6..];
+    assert_eq!(rest[0], 0, "reflected target is a miss, never a hit");
+    let misses = rest[1] as usize;
+    assert_eq!(misses, 1, "one reflect miss entry");
+    let entry = &rest[2..];
+    assert_eq!(
+        &entry[..8],
+        &hogger.raw().to_le_bytes(),
+        "reflect miss carries the victim guid"
+    );
+    assert_eq!(entry[8], SPELL_MISS_REFLECT, "condition byte");
+    assert_eq!(
+        entry[9], SPELL_MISS_NONE,
+        "engine reflectResult defaults to NONE"
+    );
+    let rest = go_rest_after_misses(&rest[2..], misses);
+    assert_eq!(
+        u16::from_le_bytes(rest[..2].try_into().expect("mask")),
+        0x0002,
+        "targets after a stepped reflect entry still parse"
+    );
+    // Chained resolution: the victim is spared, the caster takes
+    // the nuke.
+    assert_eq!(
+        map.unit_base(hogger).expect("hogger").health(),
+        hogger_hp_before,
+        "reflected spell spares the victim"
+    );
+    assert!(
+        map.unit_base(caster).expect("caster").health() < caster_hp_before,
+        "reflected spell lands on the caster"
+    );
+
+    // JEF-252: a self cast echoes `TARGET_FLAG_SELF` (0) as a
+    // bare u16 on both packets. The oracle writes the mask
+    // with no target arm firing (`SpellCastTargets::write`,
+    // `Spell.cpp:216-270`; `TARGET_FLAG_SELF` is 0,
+    // `SpellDefines.h:96`), and the client returns on the
+    // mask alone (`Spell.cpp:156-164`). Both builders share
+    // the one `targets_write` site (`cast.rs`), so one timed
+    // self cast pins START and GO together: each target
+    // section is exactly these two bytes, with no packed
+    // caster guid (that guid is the `0x0002` unit-target
+    // encoding the pre-fix arm wrote).
+    let outcome = map.cast_spell(caster, SELF_SPELL, CastTarget::SelfCast, cast_options());
+    assert_eq!(outcome, CastOutcome::Started, "self cast must start");
+    let start = map
+        .drain_events()
+        .into_iter()
+        .find_map(|event| match event {
+            MapEvent::Packet { packet, .. }
+                if packet.opcode() == opcode_id::SMSG_SPELL_START
+                    && u32::from_le_bytes(
+                        packet.body()[guids.len() * 2..guids.len() * 2 + 4]
+                            .try_into()
+                            .expect("START spell id"),
+                    ) == SELF_SPELL =>
+            {
+                Some(packet.body().to_vec())
+            }
+            _ => None,
+        })
+        .expect("self cast emits SMSG_SPELL_START");
+    let rest = &start[guids.len() * 2..];
+    assert_eq!(
+        u32::from_le_bytes(rest[..4].try_into().expect("spell id")),
+        SELF_SPELL,
+        "self START spell id at the 1.12.1 offset"
+    );
+    assert_eq!(
+        u16::from_le_bytes(rest[4..6].try_into().expect("flags")),
+        0x0002,
+        "self START base flags (not ranged, no AMMO tail)"
+    );
+    assert_eq!(
+        u32::from_le_bytes(rest[6..10].try_into().expect("cast time")),
+        3_000,
+        "self START cast time ms"
+    );
+    assert_eq!(
+        &rest[10..],
+        &[0u8, 0],
+        "self START target section is exactly the bare zero mask"
+    );
+
+    // Run the self cast out (same poll shape as above) and
+    // pin the GO target section the same way.
+    let mut go = None;
+    for _ in 0..200 {
+        let now_ms = map.now_ms + 50;
+        map.tick(50, now_ms, 1_800_000_000);
+        for event in map.drain_events() {
+            if let MapEvent::Packet { packet, .. } = event
+                && packet.opcode() == opcode_id::SMSG_SPELL_GO
+                && u32::from_le_bytes(
+                    packet.body()[guids.len() * 2..guids.len() * 2 + 4]
+                        .try_into()
+                        .expect("GO spell id"),
+                ) == SELF_SPELL
+            {
+                go = Some(packet.body().to_vec());
+            }
+        }
+        if go.is_some() {
+            break;
+        }
+    }
+    let go = go.expect("self cast emits SMSG_SPELL_GO");
+    let rest = &go[guids.len() * 2..];
+    assert_eq!(
+        u32::from_le_bytes(rest[..4].try_into().expect("spell id")),
+        SELF_SPELL,
+        "self GO spell id at the 1.12.1 offset"
+    );
+    assert_eq!(
+        u16::from_le_bytes(rest[4..6].try_into().expect("flags")),
+        0x0100,
+        "self GO base flags"
+    );
+    let rest = &rest[6..];
+    let hits = rest[0] as usize;
+    let rest = &rest[1 + hits * 8..];
+    let misses = rest[0] as usize;
+    // Per-entry stepping (JEF-251): a REFLECT entry is 10
+    // bytes, so the old fixed stride would desync here.
+    let rest = go_rest_after_misses(&rest[1..], misses);
+    assert_eq!(
+        rest,
+        &[0u8, 0],
+        "self GO target section is exactly the bare zero mask"
+    );
 }
