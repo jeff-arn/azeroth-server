@@ -14,28 +14,137 @@ impl World {
     /// it is a gameobject. Alive creature within 10yd;
     /// gameobjects have no alive concept (distance gate only).
     fn quest_object(&self, actor_low: u32, obj_guid: ObjectGuid) -> Option<(u32, String, bool)> {
-        let map = self
+        let Some(map) = self
             .player_map
             .get(&actor_low)
-            .and_then(|map_id| self.maps.get(map_id))?;
-        let player = map.player(player_guid(actor_low))?;
+            .and_then(|map_id| self.maps.get(map_id))
+        else {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: quest_object actor {actor_low} npc {obj_guid} no map"),
+            );
+            return None;
+        };
+        let Some(player) = map.player(player_guid(actor_low)) else {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: quest_object actor {actor_low} npc {obj_guid} no player"),
+            );
+            return None;
+        };
         let a = player.unit.world.position();
         if obj_guid.is_game_object() {
-            let go = map.gameobject(obj_guid)?;
+            let Some(go) = map.gameobject(obj_guid) else {
+                self.log.out(
+                    Level::Debug,
+                    &format!("WORLD: quest_object actor {actor_low} npc {obj_guid} no gameobject"),
+                );
+                return None;
+            };
             let b = go.world.position();
             let dist_sq = (a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2);
             if dist_sq > 100.0 {
+                self.log.out(
+                    Level::Debug,
+                    &format!(
+                        "WORLD: quest_object actor {actor_low} npc {obj_guid} gameobject out of range ({:.2} yd)",
+                        dist_sq.sqrt()
+                    ),
+                );
                 return None;
             }
             return Some((go.info.id, go.info.name.clone(), true));
         }
-        let creature = map.creature(obj_guid)?;
+        let Some(creature) = map.creature(obj_guid) else {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: quest_object actor {actor_low} npc {obj_guid} no creature"),
+            );
+            return None;
+        };
         if !creature.unit.is_alive() {
+            self.log.out(
+                Level::Debug,
+                &format!(
+                    "WORLD: quest_object actor {actor_low} npc {obj_guid} entry {} dead",
+                    creature.original_entry
+                ),
+            );
             return None;
         }
         let b = creature.unit.world.position();
         let dist_sq = (a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2);
         if dist_sq > 100.0 {
+            self.log.out(
+                Level::Debug,
+                &format!(
+                    "WORLD: quest_object actor {actor_low} npc {obj_guid} entry {} out of range ({:.2} yd)",
+                    creature.original_entry,
+                    dist_sq.sqrt()
+                ),
+            );
+            return None;
+        }
+        Some((creature.original_entry, creature.info.name.clone(), false))
+    }
+
+    /// Status-query questgiver resolution: identical to
+    /// `quest_object` except with NO distance gate. The oracle
+    /// (`WorldSession::HandleQuestgiverStatusQueryOpcode`,
+    /// `vmangos/src/game/Handlers/QuestHandler.cpp:36`) resolves by
+    /// type mask only and answers at any distance; the interact
+    /// distance gate lives on the hello path instead
+    /// (`GetNPCIfCanInteractWith`). All other checks (map, player,
+    /// existence, creature alive) and all `WORLD:` diagnostics match
+    /// `quest_object` exactly.
+    fn quest_status_object(
+        &self,
+        actor_low: u32,
+        obj_guid: ObjectGuid,
+    ) -> Option<(u32, String, bool)> {
+        let Some(map) = self
+            .player_map
+            .get(&actor_low)
+            .and_then(|map_id| self.maps.get(map_id))
+        else {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: quest_object actor {actor_low} npc {obj_guid} no map"),
+            );
+            return None;
+        };
+        if map.player(player_guid(actor_low)).is_none() {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: quest_object actor {actor_low} npc {obj_guid} no player"),
+            );
+            return None;
+        }
+        if obj_guid.is_game_object() {
+            let Some(go) = map.gameobject(obj_guid) else {
+                self.log.out(
+                    Level::Debug,
+                    &format!("WORLD: quest_object actor {actor_low} npc {obj_guid} no gameobject"),
+                );
+                return None;
+            };
+            return Some((go.info.id, go.info.name.clone(), true));
+        }
+        let Some(creature) = map.creature(obj_guid) else {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: quest_object actor {actor_low} npc {obj_guid} no creature"),
+            );
+            return None;
+        };
+        if !creature.unit.is_alive() {
+            self.log.out(
+                Level::Debug,
+                &format!(
+                    "WORLD: quest_object actor {actor_low} npc {obj_guid} entry {} dead",
+                    creature.original_entry
+                ),
+            );
             return None;
         }
         Some((creature.original_entry, creature.info.name.clone(), false))
@@ -48,9 +157,15 @@ impl World {
         packet: &WorldPacket,
     ) {
         let Ok(npc_guid) = packet.reader().read_u64_le().map(ObjectGuid::from_wire_raw) else {
+            self.log.out(
+                Level::Debug,
+                &format!(
+                    "WORLD: CMSG_QUESTGIVER_STATUS_QUERY actor {actor_low} unreadable npc guid"
+                ),
+            );
             return;
         };
-        let Some((entry, _name, is_go)) = self.quest_object(actor_low, npc_guid) else {
+        let Some((entry, _name, is_go)) = self.quest_status_object(actor_low, npc_guid) else {
             return;
         };
         let stores = &self.deps.world_stores;
@@ -62,9 +177,21 @@ impl World {
             .copied()
             .and_then(|map_id| self.maps.get(&map_id))
         else {
+            self.log.out(
+                Level::Debug,
+                &format!(
+                    "WORLD: CMSG_QUESTGIVER_STATUS_QUERY actor {actor_low} npc {npc_guid} no map"
+                ),
+            );
             return;
         };
         let Some(player) = map.player(player_guid(actor_low)) else {
+            self.log.out(
+                Level::Debug,
+                &format!(
+                    "WORLD: CMSG_QUESTGIVER_STATUS_QUERY actor {actor_low} npc {npc_guid} no player"
+                ),
+            );
             return;
         };
         let status = quest_dialog_status(
@@ -74,6 +201,12 @@ impl World {
             &stores.quest_templates,
             self.config.quest_low_level_hide_diff,
             self.config.quest_high_level_hide_diff,
+        );
+        self.log.out(
+            Level::Debug,
+            &format!(
+                "WORLD: questgiver status actor {actor_low} npc {npc_guid} entry {entry} starts {starts:?} ends {ends:?} status {status}"
+            ),
         );
         let mut writer = PacketWriter::new();
         write_guid(&mut writer, npc_guid);
@@ -111,14 +244,28 @@ impl World {
             .copied()
             .and_then(|map_id| self.maps.get(&map_id))
         else {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: CMSG_QUESTGIVER_HELLO actor {actor_low} npc {npc_guid} no map"),
+            );
             return;
         };
         let Some(player) = map.player(player_guid(actor_low)) else {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: CMSG_QUESTGIVER_HELLO actor {actor_low} npc {npc_guid} no player"),
+            );
             return;
         };
         // No gossip system: HELLO goes straight to the quest list.
         // Title = creature name (npc_text greetings unmodeled).
         let menu = quest_prepare_menu(player, starts, ends, &stores.quest_templates);
+        self.log.out(
+            Level::Debug,
+            &format!(
+                "WORLD: questgiver hello actor {actor_low} npc {npc_guid} entry {entry} starts {starts:?} ends {ends:?} menu {menu:?}"
+            ),
+        );
         let reply = build_quest_list(npc_guid, &name, &menu, &stores.quest_templates);
         self.reply_packet(id, reply);
     }

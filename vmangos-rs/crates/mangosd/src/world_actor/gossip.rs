@@ -12,6 +12,10 @@ impl World {
     /// pre-existing ungated subset).
     pub(super) fn on_gossip_hello(&mut self, id: SessionId, actor_low: u32, packet: &WorldPacket) {
         let Ok(npc_guid) = packet.reader().read_u64_le().map(ObjectGuid::from_wire_raw) else {
+            self.log.out(
+                Level::Debug,
+                &format!("WORLD: CMSG_GOSSIP_HELLO actor {actor_low} unreadable npc guid"),
+            );
             return;
         };
         let player = player_guid(actor_low);
@@ -32,9 +36,46 @@ impl World {
             .and_then(|map_id| self.maps.get_mut(&map_id))
             .and_then(|map| map.gossip_default_hello(player, npc_guid))
         else {
+            // Silent-miss diagnostic: covers the map-side interact gate
+            // (`gossip_default_hello` None, e.g. out of range / dead /
+            // missing creature) with entry, npc flags, and menu id.
+            self.log_gossip_hello_miss(actor_low, npc_guid);
             return;
         };
         self.send_default_gossip_menu(id, actor_low, npc_guid, &menu);
+    }
+
+    /// Diagnostic for the silent default-hello miss: creature entry,
+    /// npc flags, and gossip menu id when the creature resolves.
+    fn log_gossip_hello_miss(&self, actor_low: u32, npc_guid: ObjectGuid) {
+        use mangos_protocol::update_field_table::offsets;
+        let detail = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_id| self.maps.get(&map_id))
+            .and_then(|map| map.creature(npc_guid))
+            .map_or_else(
+                || "no creature".to_string(),
+                |creature| {
+                    let flags = creature
+                        .unit
+                        .world
+                        .object
+                        .values()
+                        .get_u32(offsets::UNIT_NPC_FLAGS);
+                    format!(
+                        "entry {} npc_flags {flags:#x} menu {}",
+                        creature.original_entry, creature.gossip_menu_id
+                    )
+                },
+            );
+        self.log.out(
+            Level::Debug,
+            &format!(
+                "WORLD: CMSG_GOSSIP_HELLO actor {actor_low} npc {npc_guid} no menu ({detail})"
+            ),
+        );
     }
 
     /// Default-prepared menu gossip: assemble the quest menu
