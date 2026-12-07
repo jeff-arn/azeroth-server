@@ -11,13 +11,13 @@ The Rust workspace in `vmangos-rs/` is the production game server (world `mangos
 
 ## Gates
 
-`vmangos-rs/ci.sh` is the shared Rust gate. Developers run it locally, and the root GitHub workflow runs the same script on pull requests, main pushes, and manual runs. The pre-commit hook runs the environment-free core of that gate (`cargo fmt --check`, Clippy, and `cargo test --locked --workspace`) whenever staged paths can affect the Rust workspace:
+`vmangos-rs/ci.sh` is the shared Rust gate. Developers run it locally, and the root GitHub workflow runs the same script on pull requests, main pushes, and manual runs. The pre-commit hook runs the environment-free core of that gate (`cargo fmt --check`, Clippy, `cargo doc`, and `cargo test --locked --workspace`) whenever staged paths can affect the Rust workspace:
 
 ```bash
-vmangos-rs/ci.sh   # cargo fmt --check, clippy --workspace -D warnings, build, test
+vmangos-rs/ci.sh   # cargo fmt --check, clippy -D warnings, doc -D warnings, build, test
 ```
 
-- Clippy warnings are errors. Fix the lint; do not `#[allow(...)]` it away without a comment saying why the allowed code is correct.
+- Warnings are errors on every surface (build, check, test, clippy, doc), not only inside ci.sh: the `[workspace.lints]` tables in `vmangos-rs/Cargo.toml` deny rustc, rustdoc, and Clippy (`all` + `pedantic`) warnings, `vmangos-rs/.cargo/config.toml` adds `-D warnings` via rustflags, and ci.sh / the GitHub workflows pass `-D warnings` explicitly. Fix the lint; do not `#[allow(...)]` it away without a comment saying why the allowed code is correct. One-off local escape hatch while iterating: `RUSTFLAGS="--cap-lints warn" cargo ...`.
 - Live-DB and production-fixture tests are `#[ignore]`d and env-gated (`TEST_MYSQL_URL*`, `MANGOS_DBC_DIR`, `MANGOS_MAPS_DIR`, …). ci.sh runs them only when the env vars are set. A change to DB or asset code that only passes the env-free suite is not fully verified — say so in the report.
 - The bench gate (`scripts/reset-bench-gate.sh`) restores the shared fixture character the live AI/XP benches load. If those benches go red after unrelated DB writes, reset the fixture before assuming a code regression.
 

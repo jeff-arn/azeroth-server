@@ -44,14 +44,15 @@ jobs:
           persist-credentials: false
 
       # Reads the channel and components from vmangos-rs/rust-toolchain.toml
-      # and configures Cargo caching for that workspace. Keep rustflags empty
-      # so this job mirrors local vmangos-rs/ci.sh instead of adding -D warnings
-      # to cargo build/test as well as clippy.
+      # and configures Cargo caching for that workspace. Warnings are
+      # errors on every surface: rustflags denies them for build/test
+      # here just as the manifest lint tables and .cargo/config.toml
+      # do locally (ci.sh also passes -D warnings explicitly).
       - name: Set up Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           rust-src-dir: vmangos-rs
-          rustflags: ""
+          rustflags: "-D warnings"
 
       # The Detour FFI crate compiles vendored C++ with the cc crate, and
       # flate2's libz-sys dependency needs zlib headers/pkg-config.

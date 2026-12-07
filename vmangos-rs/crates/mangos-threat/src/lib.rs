@@ -87,7 +87,7 @@ impl HostileRef {
         self.online
     }
 
-    /// `isAccessable()` [sic].
+    /// `isAccessable()` \[sic\].
     #[must_use]
     pub const fn accessible(&self) -> bool {
         self.accessible

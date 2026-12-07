@@ -9,7 +9,7 @@
 //! decrement the true source corpses; closing releases all sources.
 //!
 //! Hard boundaries (design §7.7), all enforced in
-//! [`Map::area_loot_eligible`]:
+//! `Map::area_loot_eligible`:
 //! * FFA-only v1: the opener's permission on every merged corpse is
 //!   `All` (group Free-For-All) or `Owner` (solo). Group loot,
 //!   round-robin, and master loot fall back to single-corpse windows
@@ -28,7 +28,7 @@
 //! Slot numbering: the merged window renumbers slots sequentially
 //! (`0..n` on the wire, `1..=n` in the `AL` line, matching the
 //! client's loot slot order). The mapping lives in
-//! [`AreaLootMerge`] keyed by the looting player; takes route through
+//! `AreaLootMerge` keyed by the looting player; takes route through
 //! it to the true source corpse. Slots are never renumbered
 //! mid-window: a source that despawns mid-window resolves its slots
 //! to the stock `ERR_ALREADY_LOOTED` error, exactly like a looted

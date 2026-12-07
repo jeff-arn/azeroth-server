@@ -82,11 +82,14 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.gate.outputs.sha }}
 
+      # Warnings are errors here too, matching CI green (the commit
+      # already passed ci.yml; this keeps the release build honest
+      # if it is ever run standalone via workflow_dispatch).
       - name: Set up Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           rust-src-dir: vmangos-rs
-          rustflags: ""
+          rustflags: "-D warnings"
 
       - name: Install native build dependencies
         run: |

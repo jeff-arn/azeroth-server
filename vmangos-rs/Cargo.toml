@@ -18,12 +18,30 @@ sha2 = "0.10"
 time = { version = "0.3", features = ["local-offset", "macros"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "signal", "io-util"] }
 
+# Warnings are errors on every surface (build, check, test, clippy,
+# doc), not just in ci.sh. These deny levels are the primary layer:
+# .cargo/config.toml adds the same -D warnings via rustflags, and
+# ci.sh / the GitHub workflows pass it explicitly. One-off local
+# escape hatch while iterating: RUSTFLAGS="--cap-lints warn".
 [workspace.lints.rust]
+warnings = "deny"
 unsafe_code = "forbid"
 
+[workspace.lints.rustdoc]
+# The warn-by-default rustdoc lints, denied (rustdoc::all would also
+# switch on allow-by-default style lints this workspace has not
+# adopted, such as missing-crate-level-docs).
+bare_urls = "deny"
+broken_intra_doc_links = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_html_tags = "deny"
+invalid_rust_codeblocks = "deny"
+private_intra_doc_links = "deny"
+redundant_explicit_links = "deny"
+
 [workspace.lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
 # The C++ wire/DB formats require deliberate casts; each use is reviewed,
 # so these pedantic cast lints would only push casts into hiding.
 cast_possible_truncation = "allow"

@@ -20,47 +20,47 @@ pub trait SpellRng {
 /// One effect slot of a spell (indices 0..3).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SpellEffectData {
-    /// `Effect[]` (fields[62]).
+    /// `Effect[]` (`fields[62]`).
     pub effect: u32,
-    /// `EffectDieSides[]` (fields[65]).
+    /// `EffectDieSides[]` (`fields[65]`).
     pub die_sides: i32,
-    /// `EffectBaseDice[]` (fields[68]).
+    /// `EffectBaseDice[]` (`fields[68]`).
     pub base_dice: u32,
-    /// `EffectDicePerLevel[]` (fields[71]).
+    /// `EffectDicePerLevel[]` (`fields[71]`).
     pub dice_per_level: f32,
-    /// `EffectRealPointsPerLevel[]` (fields[74]).
+    /// `EffectRealPointsPerLevel[]` (`fields[74]`).
     pub real_points_per_level: f32,
-    /// `EffectBasePoints[]` (fields[77]).
+    /// `EffectBasePoints[]` (`fields[77]`).
     pub base_points: i32,
-    /// `EffectBonusCoefficient[]` (fields[80]).
+    /// `EffectBonusCoefficient[]` (`fields[80]`).
     pub bonus_coefficient: f32,
-    /// `EffectMechanic[]` (fields[83]).
+    /// `EffectMechanic[]` (`fields[83]`).
     pub mechanic: u32,
-    /// `EffectImplicitTargetA[]` (fields[86]).
+    /// `EffectImplicitTargetA[]` (`fields[86]`).
     pub implicit_target_a: u32,
-    /// `EffectImplicitTargetB[]` (fields[89]).
+    /// `EffectImplicitTargetB[]` (`fields[89]`).
     pub implicit_target_b: u32,
-    /// `EffectRadiusIndex[]` (fields[92]).
+    /// `EffectRadiusIndex[]` (`fields[92]`).
     pub radius_index: u32,
-    /// `EffectApplyAuraName[]` (fields[95]).
+    /// `EffectApplyAuraName[]` (`fields[95]`).
     pub apply_aura_name: u32,
-    /// `EffectAmplitude[]` (fields[98]), with the
+    /// `EffectAmplitude[]` (`fields[98]`), with the
     /// load-time 5000 default already applied.
     pub amplitude: u32,
-    /// `EffectMultipleValue[]` (fields[101]).
+    /// `EffectMultipleValue[]` (`fields[101]`).
     pub multiple_value: f32,
-    /// `EffectChainTarget[]` (fields[104]).
+    /// `EffectChainTarget[]` (`fields[104]`).
     pub chain_target: u32,
-    /// `EffectItemType[]` (fields[107]); for modifier
+    /// `EffectItemType[]` (`fields[107]`); for modifier
     /// auras this is the spell-family affect mask.
     pub item_type: u64,
-    /// `EffectMiscValue[]` (fields[110]).
+    /// `EffectMiscValue[]` (`fields[110]`).
     pub misc_value: i32,
-    /// `EffectTriggerSpell[]` (fields[113]).
+    /// `EffectTriggerSpell[]` (`fields[113]`).
     pub trigger_spell: u32,
-    /// `EffectPointsPerComboPoint[]` (fields[116]).
+    /// `EffectPointsPerComboPoint[]` (`fields[116]`).
     pub points_per_combo_point: f32,
-    /// `DmgMultiplier[]` (fields[143]).
+    /// `DmgMultiplier[]` (`fields[143]`).
     pub dmg_multiplier: f32,
 }
 
@@ -69,99 +69,99 @@ pub struct SpellEffectData {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpellEntry {
     pub id: u32,
-    /// fields[2] (`SpellSchools`).
+    /// `fields[2]` (`SpellSchools`).
     pub school: u32,
-    /// fields[3].
+    /// `fields[3]`.
     pub category: u32,
-    /// fields[5].
+    /// `fields[5]`.
     pub dispel: u32,
-    /// fields[6].
+    /// `fields[6]`.
     pub mechanic: u32,
-    /// fields[7..12].
+    /// `fields[7..12]`.
     pub attributes: u32,
     pub attributes_ex: u32,
     pub attributes_ex2: u32,
     pub attributes_ex3: u32,
     pub attributes_ex4: u32,
-    /// fields[12] (`Stances` shapeshift-form mask).
+    /// `fields[12]` (`Stances` shapeshift-form mask).
     pub stances: u32,
-    /// fields[13] (`StancesNot` shapeshift-form mask).
+    /// `fields[13]` (`StancesNot` shapeshift-form mask).
     pub stances_not: u32,
-    /// fields[14] (target mask bits).
+    /// `fields[14]` (target mask bits).
     pub targets: u32,
-    /// fields[15] (`targetCreatureType` mask;
+    /// `fields[15]` (`targetCreatureType` mask;
     /// 0 = any creature type).
     pub target_creature_type: u32,
-    /// fields[17] (`casterAuraState` column).
+    /// `fields[17]` (`casterAuraState` column).
     pub caster_aura_state: u32,
-    /// fields[18] (`targetAuraState` column).
+    /// `fields[18]` (`targetAuraState` column).
     pub target_aura_state: u32,
-    /// fields[19].
+    /// `fields[19]`.
     pub casting_time_index: u32,
-    /// fields[20].
+    /// `fields[20]`.
     pub recovery_time: u32,
-    /// fields[21].
+    /// `fields[21]`.
     pub category_recovery_time: u32,
-    /// fields[22..25].
+    /// `fields[22..25]`.
     pub interrupt_flags: u32,
     pub aura_interrupt_flags: u32,
     pub channel_interrupt_flags: u32,
-    /// fields[25..28].
+    /// `fields[25..28]`.
     pub proc_flags: u32,
     pub proc_chance: u32,
     pub proc_charges: u32,
-    /// fields[28..31].
+    /// `fields[28..31]`.
     pub max_level: u32,
     pub base_level: u32,
     pub spell_level: u32,
-    /// fields[31].
+    /// `fields[31]`.
     pub duration_index: u32,
-    /// fields[32].
+    /// `fields[32]`.
     pub power_type: u32,
-    /// fields[33..37].
+    /// `fields[33..37]`.
     pub mana_cost: u32,
     pub mana_cost_per_level: u32,
     pub mana_per_second: u32,
     pub mana_per_second_per_level: u32,
-    /// fields[37].
+    /// `fields[37]`.
     pub range_index: u32,
-    /// fields[38] (projectile speed; > 0 makes the spell
+    /// `fields[38]` (projectile speed; > 0 makes the spell
     /// delayed — unsupported).
     pub speed: f32,
-    /// fields[40].
+    /// `fields[40]`.
     pub stack_amount: u32,
-    /// fields[41..43] (`Totem[2]`): item entries that
+    /// `fields[41..43]` (`Totem[2]`): item entries that
     /// must be in the caster's inventory.
     pub totems: [u32; 2],
-    /// fields[43..51] (`Reagent[8]`): item entries
+    /// `fields[43..51]` (`Reagent[8]`): item entries
     /// consumed per cast (<= 0 = none).
     pub reagents: [i32; 8],
-    /// fields[51..59] (`ReagentCount[8]`).
+    /// `fields[51..59]` (`ReagentCount[8]`).
     pub reagent_counts: [u32; 8],
     /// Effect slots 0..3.
     pub effects: [SpellEffectData; 3],
-    /// fields[119].
+    /// `fields[119]`.
     pub spell_visual: u32,
-    /// fields[121] (`SpellIconID`; dummy-proc and
+    /// `fields[121]` (`SpellIconID`; dummy-proc and
     /// proc-event icon gates key on it).
     pub spell_icon_id: u32,
-    /// fields[132].
+    /// `fields[132]`.
     pub mana_cost_percentage: u32,
-    /// fields[133..135].
+    /// `fields[133..135]`.
     pub start_recovery_category: u32,
     pub start_recovery_time: u32,
-    /// fields[137..139].
+    /// `fields[137..139]`.
     pub spell_family_name: u32,
     pub spell_family_flags: u64,
-    /// fields[139].
+    /// `fields[139]`.
     pub max_affected_targets: u32,
-    /// fields[140].
+    /// `fields[140]`.
     pub dmg_class: u32,
-    /// fields[141].
+    /// `fields[141]`.
     pub prevention_type: u32,
-    /// fields[149].
+    /// `fields[149]`.
     pub custom: u32,
-    /// fields[124] (diagnostics only).
+    /// `fields[124]` (diagnostics only).
     pub name: String,
     /// `spell_template.script_name` (spell/aura script binding).
     pub script_name: String,

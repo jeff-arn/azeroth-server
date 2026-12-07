@@ -1,0 +1,15 @@
+# Warnings are errors for every cargo invocation run from this
+# directory (or below it): build, check, test, clippy, and doc.
+# This is the catch-all layer; the per-lint deny levels live in the
+# [workspace.lints] tables in ../Cargo.toml, and ci.sh plus the
+# GitHub workflows also pass -D warnings explicitly.
+#
+# Caveats: cargo only discovers this file from the invocation's
+# working directory, and a RUSTFLAGS/RUSTDOCFLAGS environment
+# variable replaces these settings wholesale (the manifest lint
+# tables still deny either way). One-off local escape hatch while
+# iterating: RUSTFLAGS="--cap-lints warn" cargo ...
+
+[build]
+rustflags = ["-D", "warnings"]
+rustdocflags = ["-D", "warnings"]

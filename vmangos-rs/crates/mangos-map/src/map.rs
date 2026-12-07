@@ -5,7 +5,7 @@
 //! their own systems.
 //!
 //! Session packet pumping happens in the binary's world
-//! actor before/around [`tick`]; packets the map
+//! actor before/around [`Map::tick`]; packets the map
 //! produces are drained as [`MapEvent`]s tagged with the
 //! receiving player's GUID.
 

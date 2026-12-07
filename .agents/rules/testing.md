@@ -4,14 +4,14 @@ This project has real gates. "Tested" means the gate for the layer you touched i
 
 ## Pre-commit gates
 
-`.githooks/pre-commit` (wire with `git config core.hooksPath .githooks`) always runs the staged `gitleaks` scan, then trigger-based local gates: Rust-affecting staged paths run format, Clippy, and the full workspace unit tests; Python-affecting staged paths run Ruff on staged files and the pytest unit suite; legacy-C++ staged sources run only the pinned format check. Formatters are check-only and never rewrite the index. The hook refuses gate-relevant partially staged files and hard-fails on missing/wrong-version tools for a triggered stack. It does not run DB/fixture-gated Rust suites, Python integration tests, legacy C++ builds/CTest, or in-game smoke — CI and the layer gates below still own those.
+`.githooks/pre-commit` (wire with `git config core.hooksPath .githooks`) always runs the staged `gitleaks` scan, then trigger-based local gates: Rust-affecting staged paths run format, Clippy, the rustdoc build, and the full workspace unit tests; Python-affecting staged paths run Ruff on staged files and the pytest unit suite; legacy-C++ staged sources run only the pinned format check. Formatters are check-only and never rewrite the index. The hook refuses gate-relevant partially staged files and hard-fails on missing/wrong-version tools for a triggered stack. It does not run DB/fixture-gated Rust suites, Python integration tests, legacy C++ builds/CTest, or in-game smoke — CI and the layer gates below still own those.
 
 ## Gates by layer
 
 ### Rust game server (`vmangos-rs/`)
 
 ```bash
-vmangos-rs/ci.sh   # cargo fmt --check, clippy -D warnings, build, test
+vmangos-rs/ci.sh   # cargo fmt --check, clippy -D warnings, doc -D warnings, build, test
 ```
 
 - GitHub Actions runs this same script, so the hosted and local Rust gates cannot drift. Still run it locally on nautilus before calling a Rust change done instead of using a pull request as the first compiler.

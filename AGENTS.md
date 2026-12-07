@@ -69,7 +69,7 @@ Two hooks live in `.githooks/`, wired up with one command per clone:
 git config core.hooksPath .githooks
 ```
 
-- **`pre-commit`** — always scans staged changes for secrets via `gitleaks` (hard-fails if missing), then runs the gates for whichever stacks the staged paths affect: Rust `cargo fmt --check` + `clippy -D warnings` + `cargo test --locked --workspace`; Python Ruff lint/format check on staged files + `pytest -q -m "not integration"`; legacy C++ pinned `clang-format --dry-run -Werror`. Formatters run in check mode — the hook never rewrites files or the index. Relevant missing/wrong-version tools hard-fail instead of skipping. It also refuses gate-relevant partially staged files, because checks/tests run against the working tree.
+- **`pre-commit`** — always scans staged changes for secrets via `gitleaks` (hard-fails if missing), then runs the gates for whichever stacks the staged paths affect: Rust `cargo fmt --check` + `clippy -D warnings` + `cargo doc -D warnings` + `cargo test --locked --workspace` (warnings also deny via the manifest lint tables and `vmangos-rs/.cargo/config.toml`); Python Ruff lint/format check on staged files + `pytest -q -m "not integration"`; legacy C++ pinned `clang-format --dry-run -Werror`. Formatters run in check mode — the hook never rewrites files or the index. Relevant missing/wrong-version tools hard-fail instead of skipping. It also refuses gate-relevant partially staged files, because checks/tests run against the working tree.
 - **`commit-msg`** — validates the subject line against Conventional Commits 1.0 with this project's scopes. Pure bash, no commitlint dependency.
 
 Python test discovery for the hook checks `$PRE_COMMIT_PYTHON`, an active virtualenv, `.venv/`, `dashboard/venv/`, then `python3`; set `PRE_COMMIT_PYTHON=/path/to/python` in worktrees without a local venv. `PRE_COMMIT_RUFF` and `PRE_COMMIT_CLANG_FORMAT` override those tools.
@@ -82,7 +82,7 @@ If `gitleaks` is not on PATH, install it:
 
 ```bash
 # --- Rust game server (same script runs in GitHub Actions) ---
-vmangos-rs/ci.sh                 # fmt --check, clippy -D warnings, build, test
+vmangos-rs/ci.sh                 # fmt --check, clippy -D warnings, doc -D warnings, build, test
 cargo build --release --manifest-path vmangos-rs/Cargo.toml
 
 # --- Python services ---
@@ -115,7 +115,7 @@ Pinned tool versions in CI (`.github/workflows/ci.yml`): Rust from `vmangos-rs/r
 
 A change is done when:
 
-- Rust changes: `vmangos-rs/ci.sh` passes (fmt, clippy `-D warnings`, build, tests)
+- Rust changes: `vmangos-rs/ci.sh` passes (fmt, clippy `-D warnings`, doc `-D warnings`, build, tests)
 - Python changes: `ruff check`, `ruff format --check`, and `pytest -q -m "not integration"` pass
 - Schema changes: base SQL (or migration file) and the `mangos-db` census agree; DB rebuilt/reset where needed
 - Dashboard API changes: `docs/ARCHITECTURE.md` endpoint table and `dashboard/tests/test_api_shapes.py` updated in the same change
