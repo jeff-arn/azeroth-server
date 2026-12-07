@@ -59,11 +59,19 @@ CHARACTERS = {
         # ground +8 — the mage-proven fall-to-ground step-down
         # (arrange_dz 1.0 left the warrior buried in the void at
         # entry in pilot-20261206-234318).
+        # Target identity (JEF-257): the inserted row is entry
+        # 113 "Stonetusk Boar" — same boar display (503) and
+        # faction (189) as the Mottled Boar source, but SQL
+        # proves ZERO live spawns carry that name on map 1, so
+        # /target can only acquire the dummy. Geometry (source,
+        # offset, arrange) is unchanged.
         "home": (-618.518, -4251.67, 38.718),
         "map": 1,
         "dummy_guid": 990706,
         "dummy_offset": 2.0,
-        "target": "Mottled Boar",
+        "dummy_source": "Mottled Boar",
+        "dummy_entry": 113,
+        "target": "Stonetusk Boar",
         "arrange_dist": 3.5,
         "arrange_dz": 8.0,
     },
@@ -146,7 +154,12 @@ def create_dummy(info: str, char_key: str) -> dict:
     char = CHARACTERS[char_key]
     home_x, home_y, _home_z = char["home"]
     dummy_guid = int(char["dummy_guid"])
-    target_name = str(char["target"])
+    # Identity override (JEF-257): the source spawn is looked up
+    # by dummy_source, but the inserted row may carry a different
+    # entry whose name is unique in the area (no dummy_source
+    # default = legacy behavior, insert the source entry as-is).
+    target_name = str(char.get("dummy_source", char["target"]))
+    dummy_entry = char.get("dummy_entry")
     row = server.sql(
         info,
         "mangos",
@@ -177,6 +190,11 @@ def create_dummy(info: str, char_key: str) -> dict:
     facing = math.atan2(dy, dx)
     if facing < 0:
         facing += 2 * math.pi
+    # The inserted row copies the source spawn's template fields;
+    # with an identity override it carries dummy_entry instead,
+    # so the client renders the unique name (same display model
+    # when the override shares it).
+    entry_insert = str(int(dummy_entry)) if dummy_entry is not None else "id"
     server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={dummy_guid}")
     # Fencepost hygiene: a dummy killed during a run leaves a
     # future-dated characters.creature_respawn row that suppresses
@@ -193,7 +211,7 @@ def create_dummy(info: str, char_key: str) -> dict:
         "position_z,orientation,spawntimesecsmin,spawntimesecsmax,wander_distance,"
         "health_percent,mana_percent,movement_type,spawn_flags,visibility_mod,"
         "patch_min,patch_max) "
-        f"SELECT {dummy_guid},id,id2,id3,id4,id5,map,{dummy_x:.3f},{dummy_y:.3f},"
+        f"SELECT {dummy_guid},{entry_insert},id2,id3,id4,id5,map,{dummy_x:.3f},{dummy_y:.3f},"
         f"{dummy_z:.3f},{facing:.5f},spawntimesecsmin,spawntimesecsmax,0,100,100,0,"
         f"spawn_flags,visibility_mod,patch_min,patch_max FROM creature WHERE guid={int(guid_s)}",
     )
@@ -229,7 +247,7 @@ def create_dummy(info: str, char_key: str) -> dict:
         "char": char_key,
         "spawn_guid": dummy_guid,
         "source_guid": int(guid_s),
-        "entry": int(entry_s),
+        "entry": int(dummy_entry) if dummy_entry is not None else int(entry_s),
         "map": int(map_s),
         "position": [dummy_x, dummy_y, dummy_z],
     }
@@ -355,6 +373,26 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
                 "REPLACE INTO character_action (guid, button, action, type) "
                 f"VALUES ({char_guid}, {int(cast['button'])}, {int(cast['spell_id'])}, 0)",
             )
+    # Fixture repair (JEF-257): an equipped slot whose instance
+    # row disagrees with the inventory (wrong owner/item, zero
+    # durability debris) loads as an empty slot — Groktar's main
+    # hand 880601 was item 3928/owner 0/dur 0 while the inventory
+    # declares Doomulus Prime 22348, so the client red-flagged
+    # "Requires Melee Weapon" and every Rend click died
+    # (pilot-20261207-003028: bands 1111/arange 1 held, Rend
+    # never landed, 10x "Another action is in progress").
+    # Reconcile only mismatched rows; legitimately worn gear is
+    # untouched. Idempotent: consistent rows match 0 rows.
+    server.sql(
+        info,
+        "characters",
+        "UPDATE item_instance ii JOIN character_inventory ci ON ci.item_guid = ii.guid "
+        f"SET ii.owner_guid = {char_guid}, ii.item_id = ci.item_id, "
+        "ii.durability = (SELECT max_durability FROM mangos.item_template "
+        "WHERE entry = ci.item_id LIMIT 1) "
+        f"WHERE ci.guid = {char_guid} AND ci.bag = 0 AND ci.slot < 19 "
+        f"AND (ii.owner_guid != {char_guid} OR ii.item_id != ci.item_id)",
+    )
     return {
         "spawn_guid": int(guid_s),
         "entry": int(entry_s),
