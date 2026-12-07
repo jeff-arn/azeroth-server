@@ -591,7 +591,14 @@ SlashCmdList["RIGPILOT"] = function(msg)
     elseif cmd == "approach" and rest ~= "" then
         startApproach(rest)
     elseif cmd == "stop" then
-        finish(false, "stop|manual")
+        -- Optional reason (spawn-ground gate): bare /rig stop
+        -- keeps the historical stop|manual detail.
+        local reason = string.gsub(rest, "[%s|]", "-")
+        if reason ~= "" then
+            finish(false, "stop|" .. reason)
+        else
+            finish(false, "stop|manual")
+        end
     elseif cmd == "dump" then
         if RigPilotDB.lines then
             for i = 1, table.getn(RigPilotDB.lines) do

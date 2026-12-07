@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """RigPilot spike: sensor-driven control instead of screenshot steering.
 
-Arranges each case character by SQL 28 yd from its stationary
-dummy wolf (with every case spell granted and placed on its
-action slot),
+Arranges each case character by SQL at its arrange distance from
+its stationary dummy (mage 28 yd, warrior 3.5 yd melee;
+with every case spell granted and placed on its action slot),
 then drives the real client only at the boundaries
 (launch/login/logout, plus a relog reset between cases).
 In world, the RigPilot addon senses target/range at frame rate
@@ -53,11 +53,19 @@ CHARACTERS = {
     "warrior": {
         "guid": 2,  # Groktar
         "row_y": 142,
+        # Map-1 melee arrange (JEF-257 rework): dummy from the
+        # nearest map-1 Mottled Boar; Groktar arranges 3.5 yd
+        # toward home (inside Rend's ~5 yd range) at dummy
+        # ground +8 — the mage-proven fall-to-ground step-down
+        # (arrange_dz 1.0 left the warrior buried in the void at
+        # entry in pilot-20261206-234318).
         "home": (-618.518, -4251.67, 38.718),
         "map": 1,
         "dummy_guid": 990706,
         "dummy_offset": 2.0,
         "target": "Mottled Boar",
+        "arrange_dist": 3.5,
+        "arrange_dz": 8.0,
     },
 }
 
@@ -67,10 +75,16 @@ CHARACTERS = {
 CASES = [
     {"key": "fireball", "char": "mage", "spell": "Fireball", "spell_id": 133, "button": 0},
     {"key": "frostbolt", "char": "mage", "spell": "Frostbolt", "spell_id": 116, "button": 1},
-    # Opt-in only: per-character arrangement and targeting work,
-    # but the melee approach ray crosses a slope crest and never
-    # enters an interact band (pilot-20261206-175225), so this
-    # documents an approach-geometry gap rather than gating runs.
+    # Opt-in only until the melee arrange proves out: the old
+    # 28 yd approach ray crossed a slope crest and never entered
+    # an interact band (pilot-20261206-175225), and map-1
+    # source-derived dummies never manifested in retries
+    # (pilot-20261206-231444, -232059, -233432; map-0 isolation
+    # -234318 buried at arrange_dz 1.0). This run arranges
+    # Groktar 3.5 yd from a map-1 boar dummy at the mage-proven
+    # +8 fall-to-ground step, with a pre-cast spawn-ground gate
+    # that fails fast as arrange-invalid instead of burning
+    # 60 s on a buried spawn.
     {
         "key": "rend",
         "char": "warrior",
@@ -150,12 +164,16 @@ def create_dummy(info: str, char_key: str) -> dict:
     # toward home, at the source's own ground height. Offset is
     # terrain-sensitive: 8 yd is proven for the mage wolf spot,
     # while larger offsets on the warrior slope buried the dummy
-    # under the terrain (pilot-20261206-173923).
+    # under the terrain (pilot-20261206-173923). Offset 0 stacks
+    # the dummy exactly on its live source (JEF-257: the map-1
+    # dummy row never manifests, so the stack guarantees a
+    # damageable target wherever the live spawn shows).
     dx, dy = home_x - src_x, home_y - src_y
     length = math.hypot(dx, dy) or 1.0
-    offset = float(char["dummy_offset"])
+    offset = float(char.get("dummy_offset", 0.0))
     dummy_x = src_x + dx / length * offset
     dummy_y = src_y + dy / length * offset
+    dummy_z = src_z
     facing = math.atan2(dy, dx)
     if facing < 0:
         facing += 2 * math.pi
@@ -168,16 +186,33 @@ def create_dummy(info: str, char_key: str) -> dict:
         "health_percent,mana_percent,movement_type,spawn_flags,visibility_mod,"
         "patch_min,patch_max) "
         f"SELECT {dummy_guid},id,id2,id3,id4,id5,map,{dummy_x:.3f},{dummy_y:.3f},"
-        f"{src_z:.3f},{facing:.5f},spawntimesecsmin,spawntimesecsmax,0,100,100,0,"
+        f"{dummy_z:.3f},{facing:.5f},spawntimesecsmin,spawntimesecsmax,0,100,100,0,"
         f"spawn_flags,visibility_mod,patch_min,patch_max FROM creature WHERE guid={int(guid_s)}",
     )
+    # Fail fast on silent SQL: read the row back and prove the
+    # dummy landed where computed (JEF-257: never burn a rig run
+    # on an arrange that did not take).
+    placed = server.sql(
+        info,
+        "mangos",
+        f"SELECT position_x,position_y,position_z FROM creature WHERE guid={dummy_guid}",
+    )
+    try:
+        px, py, pz = (float(v) for v in placed.split("\t")[:3])
+    except ValueError:
+        raise RuntimeError(f"dummy {dummy_guid} row missing after INSERT: {placed!r}")
+    if abs(px - dummy_x) > 0.02 or abs(py - dummy_y) > 0.02 or abs(pz - dummy_z) > 0.02:
+        raise RuntimeError(
+            f"dummy {dummy_guid} misplaced: want ({dummy_x:.3f},{dummy_y:.3f},{dummy_z:.3f}) "
+            f"got ({px:.3f},{py:.3f},{pz:.3f})"
+        )
     return {
         "char": char_key,
         "spawn_guid": dummy_guid,
         "source_guid": int(guid_s),
         "entry": int(entry_s),
         "map": int(map_s),
-        "position": [dummy_x, dummy_y, src_z],
+        "position": [dummy_x, dummy_y, dummy_z],
     }
 
 
@@ -186,7 +221,14 @@ def delete_dummy(info: str, dummy_guid: int) -> None:
 
 
 def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[dict]) -> dict:
-    """Place the case character (offline) 28 yd from its dummy."""
+    """Place the case character (offline) at its arrange distance.
+
+    Ranged characters stand 28 yd out toward home; the warrior
+    stands 3.5 yd out (inside Rend range). Height is the dummy's
+    own ground height plus the character's step-down (+8 proven
+    fall-to-ground; small steps bury on slopes). An explicit
+    arrange_pos pin overrides the computed spot when set.
+    """
     arranged_case_keys = {case["key"] for case in run_cases}
     char = CHARACTERS[char_key]
     home_x, home_y = char["home"][:2]
@@ -195,17 +237,23 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
     map_s = dummy["map"]
     guid_s = dummy["spawn_guid"]
     entry_s = dummy["entry"]
-    # Stand 28 yd from the dummy toward Probegnome's known-safe
-    # starting ground, a few yards above dummy height so login
-    # does not wedge the character under sloping Dun Morogh
-    # terrain. 28 yd is inside every case spell's range from a
-    # spot with line of sight; walking further goes under the
-    # slope crest.
+    # Stand the character's arrange distance from the dummy
+    # toward its known-safe starting ground (mage 28 yd, inside
+    # every ranged spell's range from a spot with line of sight;
+    # warrior 3.5 yd, inside Rend's ~5 yd range). Height is the
+    # dummy's own ground height plus the character's step-down:
+    # +8 falls to ground (mage-proven); small steps bury on
+    # slopes (warrior +1.0 sat in the void at entry in
+    # pilot-20261206-234318, 20 yd/+3 buried in -215505).
+    dist = float(char.get("arrange_dist", 28.0))
+    dz = float(char.get("arrange_dz", 8.0))
     dx, dy = home_x - wolf_x, home_y - wolf_y
     length = math.hypot(dx, dy) or 1.0
-    player_x = wolf_x + dx / length * 28.0
-    player_y = wolf_y + dy / length * 28.0
-    player_z = wolf_z + 8.0
+    player_x = wolf_x + dx / length * dist
+    player_y = wolf_y + dy / length * dist
+    player_z = wolf_z + dz
+    if char.get("arrange_pos"):
+        player_x, player_y, player_z = (float(v) for v in char["arrange_pos"])
     facing = math.atan2(wolf_y - player_y, wolf_x - player_x)
     if facing < 0:
         facing += 2 * math.pi
@@ -217,6 +265,24 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
         f"position_z={player_z:.3f}, orientation={facing:.5f} "
         f"WHERE guid={char_guid} AND online=0",
     )
+    # Fail fast on silent SQL: read the row back and prove the
+    # character landed where computed (an online=1 row or a
+    # logout-save race silently skips the UPDATE and the run
+    # would start from a stale spot).
+    landed = server.sql(
+        info,
+        "characters",
+        f"SELECT position_x,position_y,position_z FROM characters WHERE guid={char_guid}",
+    )
+    try:
+        lx, ly, lz = (float(v) for v in landed.split("\t")[:3])
+    except ValueError:
+        raise RuntimeError(f"character {char_guid} row unreadable after arrange: {landed!r}")
+    if abs(lx - player_x) > 0.02 or abs(ly - player_y) > 0.02 or abs(lz - player_z) > 0.02:
+        raise RuntimeError(
+            f"character {char_guid} arrange did not take: want "
+            f"({player_x:.3f},{player_y:.3f},{player_z:.3f}) got ({lx:.3f},{ly:.3f},{lz:.3f})"
+        )
     # The fixture mage has an empty spellbook; grant every case
     # spell and arrange its action slot so IsActionInRange works
     # as the exact range oracle for that case.
@@ -376,6 +442,51 @@ def selected_cases() -> list[dict]:
     return [by_key[key] for key in wanted]
 
 
+# Pre-cast spawn-ground gate (JEF-257 rework, melee
+# arrangements only — see MELEE_GATE_DIST): a buried spawn
+# reads red (target held, out of range) or black (no target) at
+# spawn and never reaches yellow — pilot-20261206-234318 burned
+# the full 60 s loop on red->black with START=0. Fail fast as
+# arrange-invalid instead: a bounded settle covers target-
+# acquisition lag, then a genuine addon RESULT|FAIL line (via
+# /rig stop with the cause) plus a dedicated screenshot.
+# Returns None when the spawn stands (proceed to the cast loop)
+# or a short cause string when arrange-invalid. Screenshots stay
+# the void evidence for eyes — the rig does not pass/fail on
+# pixels (see rig README); the strip is the exact range oracle,
+# and no-yellow-in-window cannot pass anyway (the cast loop
+# only clicks on yellow).
+SPAWN_GROUND_SECS = 15.0
+# The spawn-ground gate is melee-only: ranged cases legitimately
+# start red and walk into range, so only arrangements at or
+# inside melee distance fail fast here (JEF-257 disposition).
+MELEE_GATE_DIST = 5.0
+
+
+def spawn_ground_gate(steps: golden.Steps, key: str, initial: str) -> str | None:
+    """Bounded pre-cast spawn check. See SPAWN_GROUND_SECS comment."""
+    if initial in ("yellow", "green", "magenta"):
+        steps.record(f"{key}-spawn-ground-gate", True, f"{initial} at spawn, spawn stands")
+        return None
+    last = initial
+    deadline = time.time() + SPAWN_GROUND_SECS
+    while time.time() < deadline:
+        time.sleep(1.0)
+        last = status_color()
+        if last in ("yellow", "green", "magenta"):
+            steps.record(f"{key}-spawn-ground-gate", True, f"{last} within settle, spawn stands")
+            return None
+        if last == "black":
+            rig.key("Tab")  # acquisition lag, not arrange: re-acquire while settling
+    cause = "no-target-at-spawn" if last == "black" else "out-of-range-at-spawn"
+    steps.record(
+        f"{key}-spawn-ground-gate",
+        False,
+        f"arrange-invalid: {cause} (initial={initial} final={last})",
+    )
+    return cause
+
+
 def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
     """One adaptive spell case inside the current world session."""
     key = case["key"]
@@ -392,6 +503,29 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
     golden.shot_checked(steps, f"{index:02d}-{key}-target")
     initial = status_color()
     steps.record(f"{key}-sensor-target", initial in ("red", "yellow"), initial)
+
+    # Melee-only gate: ranged cases start red and walk in via
+    # the loop below, so they skip the fail-fast gate.
+    gate_cause = None
+    if float(CHARACTERS[case["char"]].get("arrange_dist", 28.0)) <= MELEE_GATE_DIST:
+        gate_cause = spawn_ground_gate(steps, key, initial)
+    if gate_cause is not None:
+        golden.chat(f"/rig stop arrange-invalid-{gate_cause}")
+        time.sleep(3)
+        golden.shot_checked(steps, f"{index:02d}-{key}-arrange-invalid")
+        print(f"PILOT-ARRANGE-INVALID ({key}): {gate_cause}")
+        return {
+            "case": key,
+            "spell": case["spell"],
+            "spell_id": case["spell_id"],
+            "button": case["button"],
+            "initial": initial,
+            "final": status_color(),
+            "saw_yellow": False,
+            "ok": False,
+            "arrange_invalid": True,
+            "gate_cause": gate_cause,
+        }
 
     saw_yellow = initial == "yellow"
     final_color = initial
