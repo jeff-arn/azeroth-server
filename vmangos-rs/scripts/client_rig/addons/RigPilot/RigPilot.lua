@@ -424,11 +424,6 @@ local function sensorTick()
         if interactBand() then
             job.sawBand = true
         end
-    elseif job.hadTarget and job.sawBand then
-        -- A one-shot kill can clear the target between ticks
-        -- before a health drop is observable.
-        finish(true, "sensor|" .. job.spell .. "|target-gone-after-band")
-        return
     end
     local actionRange = nil
     if hasTarget and job.slot then
@@ -438,6 +433,24 @@ local function sensorTick()
         end
     end
     job.actionRange = actionRange
+    -- A one-shot kill can clear the target between ticks
+    -- before a health drop is observable (JEF-260: pyroblast
+    -- one-shots the 100-HP dummy while UnitHealth reads 100
+    -- and UnitIsDead stays false on the destroyed unit, and
+    -- Tab re-acquires a wanderer within ~50 ms). Either
+    -- interact evidence counts: a band seen (sawBand) or the
+    -- exact range oracle (sawRange) — band 1 never holds at
+    -- mage arrange geometry, so range is the only witness
+    -- there. Only evaluates on target loss; cases whose
+    -- target never clears are unaffected.
+    if hasTarget then
+        if actionRange == 1 then
+            job.sawRange = true
+        end
+    elseif job.hadTarget and (job.sawBand or job.sawRange) then
+        finish(true, "sensor|" .. job.spell .. "|target-gone-after-band")
+        return
+    end
     if not hasTarget then
         setStatus(0, 0, 0)
     elseif actionRange ~= nil then

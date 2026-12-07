@@ -146,7 +146,7 @@ How it works, as measured on build 5875:
 
 - **Arrange by SQL, not by walking.** The scenario places the fixture
   character at a known offset from a live spawn, grants the spell under
-  test, and puts it on action slot 1 before login. Rust GM command
+  test, and puts it on its action slot before login. Rust GM command
   handlers for teleport/spawn do not exist yet (only `help`/`commands`
   and the bot families are wired), and `TESTUSER` is gmlevel 0.
 - **Sense in-client.** `/rig sensor <spell>` watches target existence,
@@ -165,19 +165,43 @@ How it works, as measured on build 5875:
   over the colour strip: red = walk forward, yellow = stop and cast,
   black = re-acquire, green/magenta = terminal.
 - **Assert on events.** Success is the addon's `RESULT|PASS` line
-  (spellcast stop, charge debuff, or target health drop), the chat-log
+  (spellcast stop, charge debuff, target health drop, or target
+  gone after a started cast — the one-shot-kill verdict, backed
+  by an interact band or in-range reading), the chat-log
   `RIGRESULT` say line, DB online/offline transitions, and checkpoint
   screenshots for eyes.
 
-Verified 2026-12-06 in `.rig-runs/pilot-20261206-230627`
-(`PILOT-SPIKE-PASS`): the default two-case batch (Fireball,
-Frostbolt) against a temporary stationary dummy spawn (a copied
-wolf row with movement disabled, deleted in teardown), in one
-client session with a relog + re-arrange reset between cases,
-both `PASS` by target-health-drop with `SPELLCAST_START`
-reaching the addon for both timed casts. No `SPELLCAST_STOP`
+Verified 2026-12-07 in `.rig-runs/pilot-20261207-021109`
+(`PILOT-SPIKE-PASS`): the default four-case batch (Fireball,
+Frostbolt, Fire Blast, Pyroblast) against a temporary
+stationary dummy spawn (a copied wolf row with movement
+disabled, deleted in teardown), in one client session with a
+relog + re-arrange reset between cases. Fireball, Frostbolt,
+and Fire Blast `PASS` by target-health-drop; Pyroblast (rank 1
+hits 141–187 on the 100-HP dummy) `PASS`es by
+`target-gone-after-band` as the ordered-last kill blow. `SPELLCAST_START`
+reaches the addon for all three timed casts (instants like
+Fire Blast fire no `START` on 5875). No `SPELLCAST_STOP`
 was observed for successful timed casts on this client, so
-completion is asserted by health/debuff, not STOP.
+completion is asserted by health/debuff/vanish, not STOP.
+
+JEF-260 arrange lessons (all measured, all in `CASES` now).
+The mage dummy is a unique-name Timber Wolf (entry 69: same
+faction 32 as the source Ragged Young Wolf, level 2, nearest
+live spawn ~2400 yd away) inserted 2 yd from its source — the
+warrior's Stonetusk pattern. Same-name targeting is a coin
+flip (a trogg and live-wolf grabs were recorded), and 8 yd
+offsets land in unvalidated terrain (a run watched its dummy
+recede out of range without ever taking damage). The mage
+arranges 24 yd out on the same ray: yellow (`IsActionInRange`)
+proves distance, not cast initiation — the old 28 yd spot sat
+~1-2 yd outside the initiation envelope for 30-35 yd spells.
+ActionButton5 must be clicked near its measured center
+(`click_x=196`); the stock `24+38*N` formula lands in its dead
+left edge (five silent zero-`START` runs, no tooltip on 60 s
+of hover). Same-name ranks are avoided on purpose:
+`findActionSlot` resolves by spell name, so a rank-2 case
+would oracle rank 1's slot.
 
 JEF-259 root cause (2026-12-06): the missing STOP is not a
 server wire gap. `SMSG_SPELL_GO` is emitted exactly once per
@@ -216,6 +240,19 @@ the server. It stays out of the default gate.
 Earlier Warrior runs additionally proved the red→yellow close
 loop; Charge itself is marker-only in the spell matrix today,
 so it is a poor pilot spell.
+Damage-only legs not in the default batch, with reasons. Scorch
+R1 (`--case scorch`, opt-in) never initiated a cast in three
+runs — but all three predate the B5-coordinate fix and two
+targeted live wanderers, so it was never honestly tested; it
+carries `click_x=196` for a future disposition run. Hamstring R1
+(`--case hamstring`, opt-in, unrun) is the next melee leg after
+Rend and shares its 5875 never-clearing action-state wedge
+risk (`pilot-20261207-004142`). Self-AoE damage (Frost Nova,
+Arcane Explosion) stays out: `IsActionInRange` behavior for
+self-centered AoE on this client is unmeasured, so no
+walk-in/click policy is proven for it. Same-name higher ranks
+(Fireball/Frostbolt R2+) stay out: the sensor would oracle the
+rank-1 slot (see above).
 
 Migrating an existing screenshot smoke to this shape: add a `CASES`
 entry (key, spell, spell id, action button), arrange

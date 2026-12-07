@@ -47,8 +47,36 @@ CHARACTERS = {
         "home": (-6321.09, 213.794, 392.612),
         "map": 0,
         "dummy_guid": 990705,
-        "dummy_offset": 8.0,
-        "target": "Ragged Young Wolf",
+        # Offset 2.0, not 8.0 (JEF-260): near-source is proven
+        # footing. Run 013757's +8 yd dummy (from the then-new
+        # source 1530) was targetable but never in range at any
+        # distance — fell through unvalidated terrain — while
+        # the mage's own +8 fall-to-ground arrange stayed fine.
+        # The warrior uses 2.0 for the same reason.
+        "dummy_offset": 2.0,
+        # Unique-name dummy (JEF-260, mirrors the warrior's
+        # Stonetusk pattern): the source stays the nearby
+        # Ragged Young Wolf (proven ground), but the inserted
+        # row is Timber Wolf (69: same faction 32, level 2) —
+        # whose nearest live spawn is ~2400 yd away, so /target
+        # can only acquire the dummy. Runs 005349-013215 showed
+        # /target and Tab landing on live wanderers (a trogg,
+        # ar-inversion when close to the dummy), making
+        # same-name targeting a coin flip. Run 013757 validated
+        # the targeting half (immediate Timber Wolf acquire,
+        # tlvl=2); only the footing failed.
+        "target": "Timber Wolf",
+        "dummy_source": "Ragged Young Wolf",
+        "dummy_entry": 69,
+        # Arrange 24 yd out, not 28 (JEF-260): six runs pin a
+        # cast-initiation threshold ~1-2 yd inside the old spot
+        # (passes at map-x <= 0.31927, silent zero-START refuses
+        # at >= 0.31928 despite arange=1). Yellow proves
+        # IsActionInRange (distance only), not initiation — the
+        # old 28 yd arrange left 30-35 yd spells stopped outside
+        # the envelope by design. 24 yd starts every mage leg
+        # inside it on the same ray; the walk loop is unchanged.
+        "arrange_dist": 24.0,
     },
     "warrior": {
         "guid": 2,  # Groktar
@@ -83,6 +111,72 @@ CHARACTERS = {
 CASES = [
     {"key": "fireball", "char": "mage", "spell": "Fireball", "spell_id": 133, "button": 0},
     {"key": "frostbolt", "char": "mage", "spell": "Frostbolt", "spell_id": 116, "button": 1},
+    # Tranche-2 damage legs (JEF-260): distinct-name hostile-unit
+    # direct damage on the proven mage geometry (same dummy,
+    # same ray, same map-0 wolf spot). Fire Blast R1 (2136:
+    # instant, 20 yd, 40 mana, needs 6, rangeIndex 3) exercises
+    # the instant path (health-drop only — instants fire no
+    # SPELLCAST_* on 5875). Pyroblast R1 (11366: 6 s, 35 yd,
+    # 125 mana, needs 20, rangeIndex 35) exercises the long
+    # timed path with a START. Same-name ranks are deliberately
+    # avoided: findActionSlot resolves by spell name, so a
+    # rank-2 case would oracle rank 1's slot. Weakest first,
+    # kill blow last (the 100-HP dummy regens between the relog
+    # resets; the kill ends the batch).
+    {
+        "key": "fire-blast",
+        "char": "mage",
+        "spell": "Fire Blast",
+        "spell_id": 2136,
+        "button": 3,
+        "min_level": 6,
+    },
+    {
+        "key": "pyroblast",
+        "char": "mage",
+        "spell": "Pyroblast",
+        "spell_id": 11366,
+        "button": 4,
+        # ActionButton5's stock coordinate (24+38*4 = x=176)
+        # lands in its dead left edge: run 014418 held a
+        # guaranteed dummy target 60 s+ (ar=1, bands=0001,
+        # thp=100) with zero STARTs and no tooltip on stock,
+        # while button-1 coordinates STARTed 4/6 in run
+        # 012613. Brightness profiling puts B5's live content
+        # at ~184-220, so click near center; the DB slot stays
+        # 4 (sensor oracle + icon).
+        "click_x": 196,
+        "min_level": 20,
+        # Long-cast pacing: rank 1 casts 6 s (SpellCastTimes
+        # 171), so the loop's 2 s reclick would restart it
+        # mid-cast; 10 s spacing covers the cast plus
+        # wolf-melee pushback with margin.
+        "click_interval": 10.0,
+        # Designated kill blow, ordered last: rank 1 hits
+        # 141-187 on the 100-HP dummy, so the verdict is the
+        # sensor's target-gone-after-band (built for one-shot
+        # kills), not a health drop. no_tab keeps Tab from
+        # stealing that verdict or PASSing on a wanderer.
+        "no_tab": True,
+    },
+    # Opt-in only (JEF-260): Scorch R1 (2948: 1.5 s, 30 yd,
+    # 50 mana, needs 22) is sensor-compatible (unit target,
+    # health-drop) but never initiated in three runs — all on
+    # the dead-B5 stock coordinate (x=176) proven in 014418,
+    # two of them also targeting live wanderers. Never honestly
+    # tested; carries click_x=196 for a future disposition run.
+    # Kept unrun here (retry budget spent on the coordinate
+    # question, not the spell).
+    {
+        "key": "scorch",
+        "char": "mage",
+        "spell": "Scorch",
+        "spell_id": 2948,
+        "button": 4,
+        "click_x": 196,
+        "min_level": 22,
+        "opt_in": True,
+    },
     # Opt-in only until the melee arrange proves out: the old
     # 28 yd approach ray crossed a slope crest and never entered
     # an interact band (pilot-20261206-175225), and map-1
@@ -119,6 +213,28 @@ CASES = [
         # was level 5. A case must run at its spell's required
         # level (JEF-258).
         "min_level": 8,
+    },
+    # Opt-in, UNRUN (JEF-260): Hamstring R1 (1715: melee, 10
+    # rage, needs 8, spell_template rangeIndex 2) is the next
+    # melee damage leg after Rend — single hostile-unit target
+    # with damage, so the current sensors (range, health-drop)
+    # could assert it, with the same Bloodrage precast + pulse +
+    # spawn-ground gate as Rend. Not run yet: the melee path
+    # shares Rend's 5875 never-clearing action-state wedge
+    # (pilot-20261207-004142), so it needs one `--case hamstring`
+    # run to disposition before it can join any batch. Stays
+    # opt-in until then.
+    {
+        "key": "hamstring",
+        "char": "warrior",
+        "spell": "Hamstring",
+        "spell_id": 1715,
+        "button": 73,  # Battle Stance bonus-bar second slot
+        "click_slot": 1,
+        "precast": "/cast Bloodrage",
+        "pulse": True,  # melee window is brief; move in short pulses
+        "min_level": 8,
+        "opt_in": True,
     },
     # Opt-in only (JEF-259b stuck-cast-state regression): three
     # timed casts (Fireball, Frostbolt, Fireball) in ONE world
@@ -334,24 +450,36 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
         min_level = max(min_level, int(case.get("min_level", 0)))
     if min_level > 0:
         # A case spell can need a higher level than the fixture
-        # character (AM rank 1 needs 8; the mage was 5). Bump
-        # while offline; persists like the granted spells and
-        # buttons above (JEF-258).
+        # character (AM rank 1 needs 8; the mage was 5. Scorch
+        # rank 1 needs 22). Bump while offline; persists like the
+        # granted spells and buttons below (JEF-258).
         server.sql(
             info,
             "characters",
             f"UPDATE characters SET level=GREATEST(level, {min_level}) WHERE guid={char_guid} AND online=0",
         )
+    # Grant every run case's spell and slot (idempotent:
+    # INSERT IGNORE / REPLACE, so re-runs only re-assert persisted
+    # rows). The old code granted a single loop-leftover case
+    # inside the min_level block — and nothing at min_level 0 —
+    # so tranche-1 survived on rows persisted by earlier runs and
+    # any fresh spell (JEF-260 Fire Blast, Scorch) would arrange
+    # an empty slot. Multi-cast rides the casts block below.
+    for case in CASES:
+        if case["char"] != char_key or case["key"] not in arranged_case_keys:
+            continue
+        if case.get("multicast"):
+            continue
         server.sql(
             info,
             "characters",
-            f"INSERT IGNORE INTO character_spell (guid, spell) VALUES ({char_guid}, {case['spell_id']})",
+            f"INSERT IGNORE INTO character_spell (guid, spell) VALUES ({char_guid}, {int(case['spell_id'])})",
         )
         server.sql(
             info,
             "characters",
             "REPLACE INTO character_action (guid, button, action, type) "
-            f"VALUES ({char_guid}, {case['button']}, {case['spell_id']}, 0)",
+            f"VALUES ({char_guid}, {int(case['button'])}, {int(case['spell_id'])}, 0)",
         )
     # Additive only: a multi-cast case needs every cast's spell
     # granted and slotted, independent of the min_level block
@@ -594,7 +722,10 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
     last_cast = 0.0
     last_tab = 0.0
     precast_done = not case.get("precast")
-    click_x = 24 + 38 * int(case.get("click_slot", case["button"]))
+    # Per-case click override (JEF-260): escape hatch when a
+    # bar slot's stock 24+38*N coordinate proves dead; unused
+    # while every case initiates on-formula.
+    click_x = int(case.get("click_x", 24 + 38 * int(case.get("click_slot", case["button"]))))
     rig.key("KP_Divide")  # walk: poll overshoot stays in spell range
     try:
         deadline = time.time() + 60
@@ -611,7 +742,7 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
                     golden.chat(case["precast"])
                     precast_done = True
                     last_cast = time.time()
-                elif time.time() - last_cast >= 2.0:
+                elif time.time() - last_cast >= float(case.get("click_interval", 2.0)):
                     rig.click(click_x, 744)
                     last_cast = time.time()
             elif final_color == "red":
@@ -624,7 +755,13 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
                 if moving:
                     key_up("w")
                     moving = False
-                if time.time() - last_tab >= 3.0:
+                # Kill-blow cases (JEF-260 no_tab) never Tab: the
+                # sensor's target-gone-after-band verdict exists
+                # for one-shot kills, but a Tab re-acquire lands
+                # in ~50 ms and steals it 6/6 times (run
+                # 014829) — plus Tab can grab a wrong-name
+                # wanderer and PASS on the wrong target.
+                if not case.get("no_tab") and time.time() - last_tab >= 3.0:
                     rig.key("Tab")
                     last_tab = time.time()
             time.sleep(0.2)
