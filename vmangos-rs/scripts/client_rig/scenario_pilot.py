@@ -98,6 +98,30 @@ CASES = [
         # level (JEF-258).
         "min_level": 8,
     },
+    # Opt-in only (JEF-259b stuck-cast-state regression): three
+    # timed casts (Fireball, Frostbolt, Fireball) in ONE world
+    # session with NO relog reset between casts. Each next cast
+    # starts only after the previous terminal signal plus a
+    # normal GCD. JEF-259 documents that build 5875 never fires
+    # completion STOP and holds the cast bar full after PASS, so
+    # a recast in the same session can block with "Another
+    # action is in progress" — this case must FAIL (with
+    # RigPilot RESULT lines plus a screenshot) when the 2nd or
+    # 3rd cast cannot start. Stays opt-in until green
+    # end-to-end; the default batch and the relog reset between
+    # cases are unchanged.
+    {
+        "key": "multi-cast",
+        "char": "mage",
+        "multicast": True,
+        "spell": "MultiCast",
+        "casts": [
+            {"spell": "Fireball", "spell_id": 133, "button": 0},
+            {"spell": "Frostbolt", "spell_id": 116, "button": 1},
+            {"spell": "Fireball", "spell_id": 133, "button": 0},
+        ],
+        "opt_in": True,
+    },
 ]
 
 
@@ -222,6 +246,26 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
             "REPLACE INTO character_action (guid, button, action, type) "
             f"VALUES ({char_guid}, {case['button']}, {case['spell_id']}, 0)",
         )
+    # Additive only: a multi-cast case needs every cast's spell
+    # granted and slotted, independent of the min_level block
+    # above (which only handles single-spell cases and is left
+    # untouched). Idempotent: spells persist across runs like
+    # the single-case grants.
+    for case in CASES:
+        if case["char"] != char_key or case["key"] not in arranged_case_keys:
+            continue
+        for cast in case.get("casts", []):
+            server.sql(
+                info,
+                "characters",
+                f"INSERT IGNORE INTO character_spell (guid, spell) VALUES ({char_guid}, {int(cast['spell_id'])})",
+            )
+            server.sql(
+                info,
+                "characters",
+                "REPLACE INTO character_action (guid, button, action, type) "
+                f"VALUES ({char_guid}, {int(cast['button'])}, {int(cast['spell_id'])}, 0)",
+            )
     return {
         "spawn_guid": int(guid_s),
         "entry": int(entry_s),
@@ -409,6 +453,235 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
     }
 
 
+# Post-terminal settle before the NEXT cast's sensor baselines,
+# keyed by the previous cast's spell. Rank-1 Fireball applies a
+# 4 s damage dot; a fresh sensor started mid-dot instant-PASSes
+# on the next tick (run 223759), so the sensor must start on
+# stable health. Frostbolt applies no dot: normal GCD suffices.
+DOT_SETTLE_AFTER = {"Fireball": 6.0}
+
+
+def run_multicast_case(steps: golden.Steps, case: dict, index: int) -> list[dict]:
+    """Cast every entry of a multi-cast case in ONE world session.
+
+    No relog reset between casts: each next cast starts only after
+    the previous cast's terminal strip state plus a normal GCD
+    (>= 2 s since the previous click, no long masking sleeps).
+    Live control runs off the colour strip only: run 222925
+    proved the container chat log never carries addon EVENT or
+    RIGRESULT lines live (they land in SavedVariables at flush),
+    so per-cast START/STOP/blocked-error assertions run
+    post-logout in verify_multicast_segments, not here. Returns
+    one result row per cast so the shared flushed-PASS check
+    covers each cast's spell. A cast that never reaches terminal
+    is failed via `/rig stop` so the failure still carries
+    genuine RigPilot RESULT lines, plus a dedicated screenshot.
+    """
+    key = case["key"]
+    target = CHARACTERS[case["char"]]["target"]
+    rows: list[dict] = []
+    ok_so_far = True
+    prev_terminal_at = 0.0
+    prev_spell = ""
+    for cast_num, cast in enumerate(case["casts"], start=1):
+        spell = cast["spell"]
+        tag = f"{key}-cast{cast_num}-{spell.lower()}"
+        # Settle before baselining: rank-1 Fireball leaves a 4 s
+        # damage dot (run 223759: the next sensor instant-PASSed
+        # 0.2 s after its CMD on a dot tick, before any click).
+        # The settle ends before the next cast is attempted, so a
+        # genuinely stuck cast state still fails below — it masks
+        # nothing, it just lets the sensor baseline stable health.
+        if cast_num > 1:
+            settle = DOT_SETTLE_AFTER.get(prev_spell, 0.0)
+            wait = settle - (time.time() - prev_terminal_at)
+            if wait > 0:
+                steps.record(f"{tag}-settle", True, f"{settle:.0f}s after {prev_spell} terminal")
+                time.sleep(wait)
+        if not ok_so_far:
+            steps.record(f"{tag}-skipped", False, "earlier cast failed")
+            rows.append(
+                {
+                    "case": key,
+                    "spell": spell,
+                    "spell_id": cast["spell_id"],
+                    "button": cast["button"],
+                    "cast_index": cast_num,
+                    "ok": False,
+                }
+            )
+            continue
+        golden.chat(f"/rig sensor {spell}")
+        time.sleep(2)
+        golden.chat(f"/target {target}")
+        time.sleep(2)
+        # Wait for in-range (yellow); the fresh sensor resets the
+        # strip to black, so a stale green cannot leak across casts.
+        saw_yellow = golden.wait_until(lambda: status_color() == "yellow", 30, interval=1)
+        color_now = status_color()
+        # Green here (not yellow) with no click yet means the
+        # fresh sensor instant-PASSed on unstable health (dot
+        # tick) rather than on a real cast — a sensor-baseline
+        # artifact, recorded as such, not a stuck cast state.
+        detail = f"color={color_now}"
+        if not saw_yellow and color_now == "green":
+            detail += " (instant PASS before click: unstable baseline)"
+        if not steps.record(f"{tag}-in-range", bool(saw_yellow), detail):
+            golden.chat("/rig stop")
+            time.sleep(3)
+            golden.shot_checked(steps, f"{index:02d}-{tag}-blocked")
+            rows.append(
+                {
+                    "case": key,
+                    "spell": spell,
+                    "spell_id": cast["spell_id"],
+                    "button": cast["button"],
+                    "cast_index": cast_num,
+                    "ok": False,
+                }
+            )
+            ok_so_far = False
+            continue
+        click_x = 24 + 38 * int(cast["button"])
+        rig.click(click_x, 744)
+        click_at = time.time()
+        # wait_until returns the predicate value (True), not the
+        # colour — re-read the strip to learn green vs magenta.
+        reached = golden.wait_until(lambda: status_color() in ("green", "magenta"), 45, interval=0.5)
+        final_color = status_color()
+        if not steps.record(f"{tag}-terminal", bool(reached) and final_color == "green", f"strip={final_color}"):
+            # Cast never reached terminal (stuck cast state can
+            # block the recast outright): force a genuine
+            # RigPilot RESULT|FAIL line via /rig stop, not a
+            # host-only verdict, and screenshot the stuck state.
+            golden.chat("/rig stop")
+            time.sleep(3)
+            golden.shot_checked(steps, f"{index:02d}-{tag}-blocked")
+            rows.append(
+                {
+                    "case": key,
+                    "spell": spell,
+                    "spell_id": cast["spell_id"],
+                    "button": cast["button"],
+                    "cast_index": cast_num,
+                    "ok": False,
+                }
+            )
+            ok_so_far = False
+            continue
+        golden.shot_checked(steps, f"{index:02d}-{tag}-after")
+        prev_terminal_at = time.time()
+        prev_spell = spell
+        rows.append(
+            {
+                "case": key,
+                "spell": spell,
+                "spell_id": cast["spell_id"],
+                "button": cast["button"],
+                "cast_index": cast_num,
+                "initial": "yellow",
+                "final": final_color,
+                "ok": bool(reached) and final_color == "green",
+            }
+        )
+        if not (bool(reached) and final_color == "green"):
+            ok_so_far = False
+        elif cast_num < len(case["casts"]):
+            # Normal GCD after the terminal signal before the
+            # next cast is allowed — paced, not a masking sleep.
+            elapsed = time.time() - click_at
+            if elapsed < 2.0:
+                time.sleep(2.0 - elapsed)
+    return rows
+
+
+def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) -> bool:
+    """Post-logout per-cast proof from SavedVariables (full fidelity).
+
+    Segments the collected RIG| lines on CMD|sensor boundaries and
+    asserts per cast: SPELLCAST_START arrived, a terminal signal
+    (STOP where it fires, else health-drop PASS) arrived, and zero
+    UI_ERROR 'Another action is in progress' occurred. Records
+    START-to-START and terminal-to-next-START latencies on the
+    client clock (both ends share it). Three sequential
+    target-health-drop PASSes assert the cumulative target health
+    drop across the casts. Returns True iff every cast verifies.
+    """
+    text = blob.replace("\\124", "|")
+    events: list[tuple[float, str]] = []
+    for line in text.splitlines():
+        match = re.search(r"RIG\|([\d.]+)\|(.*)", line)
+        if match:
+            # SavedVariables lines carry a Lua trailer: ...", — strip it.
+            payload = re.sub(r'",?\s*$', "", match.group(2))
+            events.append((float(match.group(1)), payload))
+    multi_rows = [row for row in rows if "cast_index" in row]
+    bounds = [i for i, (_, payload) in enumerate(events) if payload.startswith("CMD|sensor|")]
+    if not steps.record(
+        "multi-cast-segments",
+        len(bounds) >= len(multi_rows),
+        f"{len(bounds)} sensor segments for {len(multi_rows)} casts",
+    ):
+        return False
+    ok = True
+    prev_start_ts = 0.0
+    prev_result_ts = 0.0
+    for row, pos in zip(multi_rows, bounds):
+        spell = row["spell"]
+        tag = f"multi-cast-cast{row['cast_index']}-{spell.lower()}"
+        end = min([i for i in bounds if i > pos], default=len(events))
+        seg = events[pos:end]
+        starts = [(ts, p) for ts, p in seg if p.startswith("EVENT|SPELLCAST_START")]
+        stops = [(ts, p) for ts, p in seg if p.startswith("EVENT|SPELLCAST_STOP")]
+        blocked = [(ts, p) for ts, p in seg if p.startswith("EVENT|UI_ERROR") and "nother action" in p.lower()]
+        passes = [(ts, p) for ts, p in seg if p.startswith(f"RESULT|PASS|sensor|{spell}")]
+        if not steps.record(f"{tag}-start-verified", len(starts) >= 1, f"SPELLCAST_START count={len(starts)}"):
+            ok = False
+        # JEF-259: completion STOP never fires on build 5875, so
+        # STOP stays recorded, not asserted; the terminal signal
+        # is the RESULT PASS detail (health-drop) or a STOP.
+        steps.record(f"{tag}-stop-recorded", True, f"SPELLCAST_STOP count={len(stops)}")
+        if not steps.record(f"{tag}-no-blocked-error-verified", not blocked, f"'Another action' count={len(blocked)}"):
+            ok = False
+        detail = passes[0][1] if passes else ""
+        if not steps.record(f"{tag}-terminal-verified", bool(passes), detail[-100:] or "no sensor PASS"):
+            ok = False
+        if starts and prev_start_ts:
+            start_ts = starts[0][0]
+            steps.record(
+                f"{tag}-clear-latency",
+                True,
+                f"{start_ts - prev_start_ts:.1f}s START-to-START, "
+                f"{start_ts - prev_result_ts:.1f}s terminal-to-next-START",
+            )
+        if starts:
+            prev_start_ts = starts[0][0]
+        if passes:
+            prev_result_ts = passes[0][0]
+    # Cumulative drop: each cast's segment must show a terminal
+    # damage signal — a health-drop (or target-gone) PASS detail,
+    # or a STOP completion (accepted terminal per the task; STOP
+    # never fires on 5875 per JEF-259 but counts where present).
+    health_drops = 0
+    for row, pos in zip(multi_rows, bounds):
+        end = min([i for i in bounds if i > pos], default=len(events))
+        seg_payloads = [p for _, p in events[pos:end]]
+        damage_pass = any(
+            p.startswith("RESULT|PASS") and (p.endswith("target-health-drop") or p.endswith("target-gone-after-band"))
+            for p in seg_payloads
+        )
+        stop_completion = any(p.startswith("EVENT|SPELLCAST_STOP") for p in seg_payloads)
+        if damage_pass or stop_completion:
+            health_drops += 1
+    if not steps.record(
+        "multi-cast-cumulative-drop",
+        health_drops == len(multi_rows),
+        f"{health_drops}/{len(multi_rows)} casts ended by damage terminal",
+    ):
+        ok = False
+    return ok
+
+
 def main() -> int:
     cases = selected_cases()  # validate --case before starting anything
     keep = "--keep" in sys.argv
@@ -491,6 +764,16 @@ def main() -> int:
         # regen/cooldowns; arrangement was done once by SQL.
         result["cases"] = []
         for index, case in enumerate(cases, start=1):
+            if case.get("multicast"):
+                # Multi-cast: all casts run inside this world
+                # session (no relog between them); one row per
+                # cast so the flushed-PASS check below covers
+                # each cast's spell.
+                multi_rows = run_multicast_case(steps, case, index)
+                result["cases"].extend(multi_rows)
+                if not all(row["ok"] for row in multi_rows):
+                    exit_code = 1
+                continue
             row = run_spell_case(steps, case, index)
             result["cases"].append(row)
             if not row["ok"]:
@@ -545,6 +828,12 @@ def main() -> int:
                 present,
                 "sensor PASS in collected files" if present else "missing sensor result",
             ):
+                exit_code = 1
+        # Multi-cast post-logout proof: SavedVariables flushed at
+        # logout carries full-fidelity per-cast events (run
+        # 222925). Only runs when a multicast case was selected.
+        if any(case.get("multicast") for case in cases):
+            if not verify_multicast_segments(steps, blob, result["cases"]):
                 exit_code = 1
         # JEF-232 event leg: timed casts should produce SPELLCAST
         # events. Recorded separately so a missing cast-state signal
