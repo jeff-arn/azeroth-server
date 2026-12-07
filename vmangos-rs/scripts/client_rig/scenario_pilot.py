@@ -549,6 +549,9 @@ def main() -> int:
         # JEF-232 event leg: timed casts should produce SPELLCAST
         # events. Recorded separately so a missing cast-state signal
         # is visible per run even when damage assertions pass.
+        # JEF-259: completion STOP never fires on build 5875 (see
+        # rig README) while stale cleanup STOPs appear
+        # nondeterministically, so STOP stays recorded, not asserted.
         result["spellcast_start_events"] = blob.count("SPELLCAST_START")
         result["spellcast_stop_events"] = blob.count("SPELLCAST_STOP")
         result["channel_start_events"] = blob.count("SPELLCAST_CHANNEL_START")

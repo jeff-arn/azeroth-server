@@ -178,6 +178,28 @@ both `PASS` by target-health-drop with `SPELLCAST_START`
 reaching the addon for both timed casts. No `SPELLCAST_STOP`
 was observed for successful timed casts on this client, so
 completion is asserted by health/debuff, not STOP.
+
+JEF-259 root cause (2026-12-06): the missing STOP is not a
+server wire gap. `SMSG_SPELL_GO` is emitted exactly once per
+timed cast with a 1.12.1-oracle-faithful layout (guid, guid, u32
+spell, u16 flags, hit/miss lists, targets — pinned by the
+`spell_start_go_wire_layout_matches_1_12_1` test and confirmed
+byte-for-byte on the live wire by a temporary hex probe in
+`.rig-runs/pilot-20261206-221246`), over the same session and
+TCP stream as the `START` the client demonstrably processes.
+Build 5875 still never fires a completion `SPELLCAST_STOP` for
+these casts: across 15+ batches the count is 0 for every
+successful timed cast, the stock cast bar holds full after
+`PASS` (`01-fireball-after.png`, `02-frostbolt-after.png` in the
+run dirs), and the client blocks recasts ("Another action is in
+progress" — hence the relog reset between cases). The rare
+`STOP` lines in old runs carry an empty spell name and land
+tens of seconds from any cast (relog/login/channel edges):
+state-cleanup artifacts, never completion signals. So
+completion stays asserted by target-health-drop/debuff, and the
+`jef232-spellcast-events` leg records — but does not assert —
+STOP counts.
+
 An opt-in Arcane Missiles case (`--case arcane-missiles`)
 channels start-to-stop against that dummy and spends mana but
 deals no damage (`pilot-20261206-170955`), so it documents a
