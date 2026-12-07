@@ -145,7 +145,9 @@ python3 vmangos-rs/scripts/client_rig/scenario_pilot.py
 How it works, as measured on build 5875:
 
 - **Arrange by SQL, not by walking.** The scenario places the fixture
-  character at a known offset from a live spawn, grants the spell under
+  character and its stationary dummy on fixed GM Island arena
+  geometry (mage 24 yd, warrior 3.5 yd rays; verified anchor,
+  read-back validated), grants the spell under
   test, and puts it on its action slot before login. Rust GM command
   handlers for teleport/spawn do not exist yet (only `help`/`commands`
   and the bot families are wired), and `TESTUSER` is gmlevel 0.
@@ -176,7 +178,7 @@ Verified 2026-12-07 in `.rig-runs/pilot-20261207-021109`
 `.rig-runs/pilot-20261207-043556` (`PILOT-SPIKE-PASS`, no-relog
 era, JEF-262): the default four-case batch (Fireball,
 Frostbolt, Fire Blast, Pyroblast) against a temporary
-stationary dummy spawn (a copied wolf row with movement
+stationary dummy spawn (an arena-anchored row with movement
 disabled, deleted in teardown), in one client session and one
 world session with no camp/re-enter. Fireball, Frostbolt,
 and Fire Blast `PASS` by target-health-drop; Pyroblast (rank 1
@@ -190,17 +192,36 @@ Batch wall time: 118 s with the relog reset (044003) vs 96 s
 in-session (043556) — the win is robustness (no session
 restarts), not speed.
 
-JEF-260 arrange lessons (all measured, all in `CASES` now).
-The mage dummy is a unique-name Timber Wolf (entry 69: same
-faction 32 as the source Ragged Young Wolf, level 2, nearest
-live spawn ~2400 yd away) inserted 2 yd from its source — the
-warrior's Stonetusk pattern. Same-name targeting is a coin
-flip (a trogg and live-wolf grabs were recorded), and 8 yd
-offsets land in unvalidated terrain (a run watched its dummy
-recede out of range without ever taking damage). The mage
-arranges 24 yd out on the same ray: yellow (`IsActionInRange`)
-proves distance, not cast initiation — the old 28 yd spot sat
-~1-2 yd outside the initiation envelope for 30-35 yd spells.
+Since JEF-271 the arrangement is a fixed GM Island arena
+(map 1, verified anchor `game_tele` 412 at
+16226.2,16257,13.20,o1.65): mage dummy Timber Wolf (entry
+69) at (16224,16256,13.02) with the player 24 yd south;
+warrior dummy Stonetusk Boar (entry 113) at
+(16224,16268,13.12) with Groktar 3.5 yd south. Both dummies
+are unique-name entries with a preflight same-name count of
+exactly 1 plus coordinate read-back, and every damage row
+asserts target-name+range identity. Proof runs from the
+island: `pilot-20261207-094002` (Fireball PASS, yellow at
+spawn), `pilot-20261207-094245` (Rend red-with-identity:
+gate passed, bands/identity green, wedge unchanged — stays
+opt-in), and two consecutive full default batches
+`pilot-20261207-094627` + `pilot-20261207-095045` (exit 0,
+all flushed).
+
+JEF-260 arrange lessons (all measured, all in `CASES` now;
+slots below describe the starter-zone era that motivated
+them — current geometry is the fixed GM Island arena above,
+which answers each lesson by construction). Dummies are
+unique-name entries — mage Timber Wolf (entry 69), warrior
+Stonetusk Boar (entry 113) — with no same-name ambiguity,
+enforced by a preflight count of exactly 1. Same-name targeting was a coin flip (a
+trogg and live-wolf grabs were recorded). Offsets into
+unvalidated terrain bury the dummy (a run watched its dummy
+recede out of range without ever taking damage) — hence the
+coordinate read-back on every arrange. The mage arranges
+24 yd out: yellow (`IsActionInRange`) proves distance, not
+cast initiation — the old starter-zone 28 yd spot sat ~1-2 yd
+outside the initiation envelope for 30-35 yd spells.
 ActionButton5 must be clicked near its measured center
 (`click_x=196`); the stock `24+38*N` formula lands in its dead
 left edge (five silent zero-`START` runs, no tooltip on 60 s
@@ -294,7 +315,8 @@ rank-1 slot (see above).
 
 Migrating an existing screenshot smoke to this shape: add a `CASES`
 entry (key, spell, spell id, action button), arrange
-character/spell/target spawn in SQL, and assert on addon events
+character/spell/target in SQL against the fixed arena
+coordinates, and assert on addon events
 instead of screenshots. Keep one screenshot per case as evidence.
 Wire probes stay as regressions — this runner replaces the
 screenshot-steering supplement, not packet-level assertions.
