@@ -298,9 +298,48 @@ character/spell/target spawn in SQL, and assert on addon events
 instead of screenshots. Keep one screenshot per case as evidence.
 Wire probes stay as regressions — this runner replaces the
 screenshot-steering supplement, not packet-level assertions.
-Behaviors with no sensor (heals, buffs, loot windows, tooltip
-layout, cast-bar pixels, a second client) stay manual/atlas until a
+Behaviors with no sensor (heals, loot windows, tooltip
+layout, a second client) stay manual/atlas until a
 sensor exists.
+
+## Visual cast-bar gate (JEF-264)
+
+The sensor legs above prove casts land, but not that the stock
+cast bar fills or that anything renders. `--case castbar`
+(Fireball on the proven mage geometry, opt-in) adds a cheap
+visual gate with no screenshot-steering: the walk/click loop
+still runs off the addon colour strip, but around the first
+click the host captures a fixed in-container burst (6 full-screen
+frames, back-to-back — each `import -window root` costs ~1 s, so
+no added sleeps are needed) and, post-logout, decodes the
+cast-bar fill band locally with the stdlib-only
+`castbar_probe.py` (no PIL/numpy/ImageMagick on the host).
+
+The probe reads the amber fill band at x 420-612, y 704-712 on
+the fixed 1024x768 display and asserts fill OVER TIME, not a
+single frame: the pre-click frame is a negative control (chrome
+at most), the last frame must read substantially full, and the
+series must not dip. Verified 2026-12-07 in
+`.rig-runs/pilot-20261207-053746` (`PILOT-SPIKE-PASS`):
+`castbar-fill-over-time fill rose 0.117->0.619 over 6 frames
+fractions=[0.117, 0.268, 0.438, 0.619, 0.619, 0.619]` alongside
+the sensor `PASS` (`SPELLCAST_START` 1, `STOP` 0 per JEF-259).
+The burst PNGs stay in the run dir as evidence.
+
+False-positive/negative behavior on llvmpipe, as measured: the
+only static amber in the band is a yellow "!" chrome pair
+(~0.08 floor in barless shots), which the rise (+0.30) and
+monotone design cancel — a false PASS needs a growing amber
+region, i.e. the bar. A missing/unrendered bar reads flat and
+fails honestly (attempt-1 pacing bug proved the shape: 3 frames
+`[0.117, 0.533, 0.619]` failed only the 4-frame minimum, never
+the rise). The 2D bar renders reliably under llvmpipe; the
+3D projectile does not have a stable measured signature (the
+frames carry diagonal streak artifacts even with no cast in
+flight), so projectile presence is evidence-for-eyes only and
+stays unasserted — as does any rendering judgment needing a
+real GPU, which stays on atlas. The case stays opt-in: it is a
+rendering proof, not a protocol gate.
 
 ## Non-damage sensors (JEF-261)
 
@@ -395,6 +434,71 @@ constantly and `SavedVariables` caps at 300 lines).
   carries no target HP to distinguish a miss from
   non-retaliation). Corpse reclaim past the 30 s delay stays in
   the scripted death probe.
+
+## Two-client smoke (JEF-263)
+
+```bash
+python3 vmangos-rs/scripts/client_rig/scenario_two_client.py
+```
+
+One `wow-rig` container hosts TWO stock 1.12.1 clients on TWO Xvfb
+heads in that container: `/rig/client` on `:99` (A) and `/rig/client2`
+on `:100` (B). Success prints `TWOCLIENT-SMOKE-PASS`; evidence lands in
+one run dir (`.rig-runs/two-client-*/`) with per-client screenshots
+(`a-*` / `b-*`), per-client Logs (`client-a-logs/` / `client-b-logs/`),
+wine tails, server logs, and `result.json`.
+
+The scenario: A=`TESTUSER`/`Groktar`, B=`TESTUSER2`/`Probesecond` (the
+second account + character row are created idempotently via offline SQL
+before server start; the SRP verifier follows
+`mangos-protocol/src/srp.rs`). Both log in, both enter the world
+(rendezvous = both `online=1` in one DB read), A `/say`s, B `/say`s, A
+whispers B, B whispers A, then both `/camp`. The whisper legs only pass
+with two live clients in one world: each token must land in the
+RECEIVING client's `WoWChatLog.txt`, and both accounts must read
+`online=1` simultaneously and offline afterwards.
+
+Why two heads (measured, not stylistic): with two Wine windows on one
+head, `xdotool windowactivate` cannot reliably move focus (XGetInputFocus
+misreports under this Xvfb, so B's keystrokes landed in A's window and B
+never left the login screen) and `import -window` fails on the first
+window (229-byte 1-bit capture). One head per client gives each an
+independent focusable root window. B's `Data` tree is a symlink to the
+golden source (the client only reads MPQs); WTF/Logs/WDB stay private
+per client. Logins are serialized (A fully through the realm picker
+before B boots): a second client's wine/llvmpipe startup pegs the VM's
+CPUs, and keystrokes landing in that window get misdelivered (run
+`two-client-20261207-050727` typed its password into the account field
+and auth rejected it).
+
+Resource budget on `wowvm` (6 GiB profile, all measured 2026-12-07):
+
+- Idle VM: ~5.5 GiB available. One in-world client: WoW.exe RSS ~650 MB
+  (login screen ~500 MB). Two login-screen clients: ~503 + ~503 MB RSS,
+  4.1 GiB still available, zero OOM.
+- The old 2 GiB default profile OOM-killed `WoW.exe` at startup — two
+  llvmpipe clients are out of the question there; the rig refuses it by
+  design (see the `wowvm` prerequisite at the top).
+- Disk: one staged copy is ~5.4 GB; the second copy reuses `Data` via
+  symlink, so it adds only tens of MB. VM disk headroom was 12 GB free
+  at measurement time.
+
+Teardown and under-pressure behavior: on every exit path the script kills
+both clients, removes the container, and stops the server stack (flags
+`--keep-rig` / `--keep-server` preserve for follow-up, mirroring the
+golden path); the `wowvm` VM itself stays running. The VM has no swap,
+so under memory pressure the kernel OOM-killer picks the biggest RSS —
+a `WoW.exe` — first: the symptom is one client's window dying
+(`client_alive_count` drops, per-head `import` goes blank) while the
+other continues. A run that loses a client fails at the next DB/sync
+assertion with the surviving client's evidence intact, never a pass.
+If OOM recurs, do not retry into it: record the cgroup/RSS numbers and
+fall back to single-client legs or atlas.
+
+Status: design + implementation landed; two-client coexistence and
+per-head capture proven with numbers, A driven login→world green in a
+shared run, full synchronized green pending (login-serialization fix in
+place, awaiting one confirmation run).
 
 ## Interactive driving
 

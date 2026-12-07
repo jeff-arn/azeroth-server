@@ -35,6 +35,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import castbar_probe  # noqa: E402
 import rig  # noqa: E402
 import scenario_golden as golden  # noqa: E402
 import server  # noqa: E402
@@ -321,6 +322,24 @@ CASES = [
         "expect": "RESULT|PASS|deathwatch",
         "set_level": 5,
         "death_hp": 10,
+        "opt_in": True,
+    },
+    # Opt-in, JEF-264 visual gate: Fireball on the proven mage
+    # geometry (button 0, stock coordinate), but the verdict is
+    # the stock cast bar FILLING OVER TIME in a locally decoded
+    # in-container frame burst — not just the sensor's
+    # health-drop PASS. The burst never steers: the walk/click
+    # loop still runs off the addon colour strip, and the bar
+    # pixels are only asserted post-logout. Stays opt-in: it is
+    # a rendering proof, not a protocol gate, and llvmpipe is
+    # the only renderer measured so far.
+    {
+        "key": "castbar",
+        "char": "mage",
+        "spell": "Fireball",
+        "spell_id": 133,
+        "button": 0,
+        "kind": "visual",
         "opt_in": True,
     },
     # Opt-in only (JEF-259b stuck-cast-state regression): three
@@ -880,6 +899,126 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
         "ok": ok,
         # JEF-261: flushed-PASS substring override (xpwatch etc.).
         "expect": case.get("expect") or f"RESULT|PASS|sensor|{case['spell']}",
+    }
+
+
+# Frames per visual burst (JEF-264): a pre-click negative control
+# plus frames spanning the 1.5 s Fireball cast. Each in-container
+# `import -window root` costs ~1 s, so back-to-back captures pace
+# themselves across the cast window with no added sleeps.
+VISUAL_BURST_FRAMES = 6
+
+
+def run_visual_castbar_case(steps: golden.Steps, case: dict, index: int) -> dict:
+    """Timed-cast visual gate: the stock bar must fill OVER TIME.
+
+    Same proven mage geometry as the default fireball case
+    (button 0, stock coordinate, 24 yd arrange), same sensor, but
+    between the first click and the strip terminal the host
+    captures a fixed burst of full-screen frames in-container.
+    The burst never steers anything — the walk/click loop below
+    reads only the addon strip, exactly like run_spell_case —
+    and the bar pixels are decoded and asserted post-logout in
+    main() via castbar_probe. A fizzled click (zero START, run
+    224350) leaves the burst flat and fails the gate honestly;
+    the sensor row still records its own verdict separately.
+    """
+    key = case["key"]
+    golden.chat(f"/rig sensor {case['spell']}")
+    time.sleep(2)
+    golden.chat(f"/target {CHARACTERS[case['char']]['target']}")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-target")
+    initial = status_color()
+    steps.record(f"{key}-sensor-target", initial in ("red", "yellow"), initial)
+
+    click_x = int(case.get("click_x", 24 + 38 * int(case.get("click_slot", case["button"]))))
+    rig.key("KP_Divide")  # walk: poll overshoot stays in spell range
+    burst: list[str] = []
+    clicked = False
+    last_cast = 0.0
+    saw_yellow = initial == "yellow"
+    final_color = initial
+    moving = False
+    last_tab = 0.0
+    try:
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            final_color = status_color()
+            if final_color in ("green", "magenta"):
+                if clicked and len(burst) >= castbar_probe.MIN_FRAMES:
+                    break
+                if not clicked:
+                    break
+            if final_color == "yellow":
+                saw_yellow = True
+                if moving:
+                    key_up("w")
+                    moving = False
+                if not clicked:
+                    # Negative control first: the bar must read
+                    # absent before the cast starts.
+                    burst.append(f"{index:02d}-{key}-burst0.png")
+                    golden.shot_checked(steps, f"{index:02d}-{key}-burst0")
+                    rig.click(click_x, 744)
+                    clicked = True
+                    last_cast = time.time()
+                    # Fill the burst back-to-back with no strip
+                    # polls between frames: a health-drop
+                    # terminal lands ~3 s after the click while
+                    # each in-container import costs ~1 s, so
+                    # polling between captures starves the burst
+                    # (run 053313: green after only 3 frames).
+                    # Back-to-back captures span the 1.5 s cast
+                    # window; every frame belongs to this one
+                    # cast because clicks stay suppressed until
+                    # the burst is complete.
+                    while len(burst) < VISUAL_BURST_FRAMES:
+                        burst.append(f"{index:02d}-{key}-burst{len(burst)}.png")
+                        golden.shot_checked(steps, f"{index:02d}-{key}-burst{len(burst) - 1}")
+                elif time.time() - last_cast >= 3.0:
+                    # Burst done, still yellow (fizzled first
+                    # click): reclick at cast-safe spacing so the
+                    # sensor verdict still gets its chance. The
+                    # burst stands as captured — flat means the
+                    # visual gate fails honestly.
+                    rig.click(click_x, 744)
+                    last_cast = time.time()
+            elif final_color == "red":
+                if not moving:
+                    key_down("w")
+                    moving = True
+            elif final_color == "black":
+                if moving:
+                    key_up("w")
+                    moving = False
+                if not case.get("no_tab") and time.time() - last_tab >= 3.0:
+                    rig.key("Tab")
+                    last_tab = time.time()
+            time.sleep(0.2)
+    finally:
+        if moving:
+            key_up("w")
+        rig.key("KP_Divide")  # back to run
+    golden.shot_checked(steps, f"{index:02d}-{key}-after")
+    ok = final_color == "green"
+    steps.record(f"{key}-close", saw_yellow, f"initial={initial} final={final_color}")
+    steps.record(f"{key}-cast", ok, final_color or "no terminal colour")
+    steps.record(f"{key}-burst-captured", len(burst) >= castbar_probe.MIN_FRAMES, f"{len(burst)} frames")
+    return {
+        "case": key,
+        "spell": case["spell"],
+        "spell_id": case["spell_id"],
+        "button": case["button"],
+        "initial": initial,
+        "final": final_color,
+        "saw_yellow": saw_yellow,
+        "ok": ok,
+        "kind": "visual",
+        "burst": burst,
+        # Same sensor expectation as the damage twin: the cast
+        # must genuinely land, not just render.
+        "expect": f"RESULT|PASS|sensor|{case['spell']}",
     }
 
 
@@ -1781,6 +1920,15 @@ def main() -> int:
                 if not all(row["ok"] for row in multi_rows):
                     exit_code = 1
                 continue
+            if kind == "visual":
+                # JEF-264: timed-cast visual gate. Same sensor
+                # expectation as damage (the cast must land),
+                # plus the post-logout bar-fill assertion below.
+                row = run_visual_castbar_case(steps, case, index)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
             row = run_spell_case(steps, case, index)
             result["cases"].append(row)
             if not row["ok"]:
@@ -1836,6 +1984,29 @@ def main() -> int:
         # damage cases sharing one world session.
         if any(case.get("multicast") or case.get("kind", "damage") == "damage" for case in cases):
             if not verify_multicast_segments(steps, blob, result["cases"]):
+                exit_code = 1
+        # JEF-264 visual gate: locally decode each visual case's
+        # frame burst and assert the stock bar filled OVER TIME.
+        # This runs post-logout on the kept burst PNGs — the
+        # pixels never steered the in-world loop (the strip did).
+        for row in result["cases"]:
+            if row.get("kind") != "visual":
+                continue
+            tag = row["case"]
+            burst = [str(ad / name) for name in row.get("burst") or []]
+            missing = [p for p in burst if not pathlib.Path(p).exists()]
+            if missing:
+                steps.record(f"{tag}-fill-over-time", False, f"burst frames missing: {missing}")
+                exit_code = 1
+                continue
+            try:
+                probe = castbar_probe.analyze_burst(burst)
+            except ValueError as exc:
+                steps.record(f"{tag}-fill-over-time", False, f"decode failed: {exc}")
+                exit_code = 1
+                continue
+            detail = f"{probe['detail']} fractions={[round(f, 3) for f in probe['fractions']]}"
+            if not steps.record(f"{tag}-fill-over-time", probe["ok"], detail):
                 exit_code = 1
         # JEF-232 event leg: timed casts should produce SPELLCAST
         # events. Recorded separately so a missing cast-state signal
