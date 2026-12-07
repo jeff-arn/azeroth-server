@@ -209,8 +209,10 @@ then Frostbolt never starts while repeated clicks return
 Fireball. It stays opt-in until that client cast-state behavior
 changes. An opt-in Arcane Missiles case (`--case arcane-missiles`)
 channels start-to-stop against that dummy and spends mana but
-deals no damage (`pilot-20261206-170955`), so it documents a
-server channel-tick gap and stays out of the default gate.
+deals no damage (`pilot-20261206-170955`). The server
+channel-tick gap is fixed; the remaining live blocker is the
+client sending mask-0 SelfCast, so the target never reaches
+the server. It stays out of the default gate.
 Earlier Warrior runs additionally proved the red→yellow close
 loop; Charge itself is marker-only in the spell matrix today,
 so it is a poor pilot spell.
