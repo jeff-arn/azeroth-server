@@ -172,18 +172,23 @@ How it works, as measured on build 5875:
   screenshots for eyes.
 
 Verified 2026-12-07 in `.rig-runs/pilot-20261207-021109`
-(`PILOT-SPIKE-PASS`): the default four-case batch (Fireball,
+(`PILOT-SPIKE-PASS`, relog era) and again in
+`.rig-runs/pilot-20261207-043556` (`PILOT-SPIKE-PASS`, no-relog
+era, JEF-262): the default four-case batch (Fireball,
 Frostbolt, Fire Blast, Pyroblast) against a temporary
 stationary dummy spawn (a copied wolf row with movement
-disabled, deleted in teardown), in one client session with a
-relog + re-arrange reset between cases. Fireball, Frostbolt,
+disabled, deleted in teardown), in one client session and one
+world session with no camp/re-enter. Fireball, Frostbolt,
 and Fire Blast `PASS` by target-health-drop; Pyroblast (rank 1
 hits 141–187 on the 100-HP dummy) `PASS`es by
 `target-gone-after-band` as the ordered-last kill blow. `SPELLCAST_START`
 reaches the addon for all three timed casts (instants like
 Fire Blast fire no `START` on 5875). No `SPELLCAST_STOP`
-was observed for successful timed casts on this client, so
+is observed for successful timed casts on this client, so
 completion is asserted by health/debuff/vanish, not STOP.
+Batch wall time: 118 s with the relog reset (044003) vs 96 s
+in-session (043556) — the win is robustness (no session
+restarts), not speed.
 
 JEF-260 arrange lessons (all measured, all in `CASES` now).
 The mage dummy is a unique-name Timber Wolf (entry 69: same
@@ -216,7 +221,7 @@ these casts: across 15+ batches the count is 0 for every
 successful timed cast, the stock cast bar holds full after
 `PASS` (`01-fireball-after.png`, `02-frostbolt-after.png` in the
 run dirs), and the client blocks recasts ("Another action is in
-progress" — hence the relog reset between cases). The rare
+progress" — hence the old relog reset between cases). The rare
 `STOP` lines in old runs carry an empty spell name and land
 tens of seconds from any cast (relog/login/channel edges):
 state-cleanup artifacts, never completion signals. So
@@ -224,14 +229,47 @@ completion stays asserted by target-health-drop/debuff, and the
 `jef232-spellcast-events` leg records — but does not assert —
 STOP counts.
 
+JEF-262 mechanism (2026-12-07): the wedge is a stuck client
+cast bar/flag, and the reset that clears it is `SpellStopCasting`
+from addon context. Measured in `.rig-runs/pilot-20261207-033348`
+(reset v1, no release): transition 2 wedged 21x with every gate
+green — host `Escape` moved neither the stuck bar (still shown
+1 s later) nor the target (frame still held), `IsCurrentAction`
+read false through the wedge, cooldown 0, mana full. The stock
+bar screenshot proves the bar is what sticks (Frostbolt bar
+held full minutes after its `PASS`). `/rig release`
+(addon-context `SpellStopCasting` + `ClearTarget`, both probed
+present on 5875) summons an empty-name `SPELLCAST_STOP` 2 ms
+later and the bar hides (`.rig-runs/pilot-20261207-035356`
+escape-vs-release shots); the next cast then `START`s. The
+in-session reset is therefore: `Escape` (harmless, kept) +
+`/rig release` + `/rig resetwatch <next-spell> [target]`
+(action-clear via `IsCurrentAction`, `GetSpellCooldown`
+remainder, mana ≥ 95%, plus a live-target-in-range gate for
+the kill transition) — proven by zero `Another action`
+`UI_ERROR`s across 7 in-session transitions (033028, 035039,
+035356, 043556) and the generalized per-case segment verifier
+(`START` + terminal + zero-blocked per case, with
+START-to-START clear latencies). The old camp/re-enter path
+survives only behind `--relog-reset` (baseline + fallback)
+and for character switches (a fresh session needs char
+select). In-session the dummy does NOT regen between cases
+(it stays in combat): measured 100→56→16→dead across the
+batch, so Fire Blast (3rd) kills the remainder and the kill
+blow runs against the respawn — the target-gated resetwait
+covers the respawn window (90 s bound, ~17 s observed).
+Post-kill extra clicks can log empty `SPELLCAST_FAILED`s
+(benign race, recorded-not-asserted like `STOP`).
+
 An opt-in multi-cast case (`--case multi-cast`) casts Fireball,
 Frostbolt, then Fireball in one world session with no relog
 between spells. It is the regression for the stuck cast state:
 in `.rig-runs/pilot-20261206-225928` the first Fireball passes,
 then Frostbolt never starts while repeated clicks return
 "Another action is in progress" and the stock bar still reads
-Fireball. It stays opt-in until that client cast-state behavior
-changes. An opt-in Arcane Missiles case (`--case arcane-missiles`)
+Fireball. It stays opt-in (its no-reset inter-cast pacing is
+the wedge detector); the per-cast segment machinery it built
+now also verifies every plain damage case in a shared session. An opt-in Arcane Missiles case (`--case arcane-missiles`)
 channels start-to-stop against that dummy and spends mana but
 deals no damage (`pilot-20261206-170955`). The server
 channel-tick gap is fixed; the remaining live blocker is the
@@ -289,6 +327,19 @@ cases run solo (`--case <key>`) and stay out of the default batch.
 - `questlog` — one-shot `QUEST|` dump (count, titles, leader
   boards). No verdict. Unrun: no questgiver stands within safe
   arrange range of the proven ground.
+- `release` — addon-context `SpellStopCasting` + `ClearTarget`
+  (JEF-262 reset). Emits `RELEASE|stopcasting=|cleartarget=`.
+  The stop call summons the empty-name `SPELLCAST_STOP` that
+  clears the stuck 5875 cast bar; host `Escape` does not.
+- `resetwatch <spell> [target]` — one-shot readiness gate
+  between cases (JEF-262). Strip red = stuck action
+  (`IsCurrentAction` on the spell's slot), yellow = cooling
+  down or regening (or, with `target`, no live in-range
+  target), green = ready. `PASS`es
+  (`resetwatch|ready|spell=|slot=|current=|cd=|mana=|target=`)
+  when action-clear, cooldown 0, mana ≥ 95%, and — with
+  `target` — a live in-range target. No verdict on the cast
+  itself; the following case's segment verifier proves that.
 
 **`STATE|sensor` family fields** (all additive; old rows still
 parse): player absolutes `hp`, `hpmax`, `mana`, `manamax`;

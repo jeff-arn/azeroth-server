@@ -5,7 +5,9 @@ Arranges each case character by SQL at its arrange distance from
 its stationary dummy (mage 28 yd, warrior 3.5 yd melee;
 with every case spell granted and placed on its action slot),
 then drives the real client only at the boundaries
-(launch/login/logout, plus a relog reset between cases).
+(launch/login/logout, plus an in-session reset between cases —
+Escape plus the addon's resetwatch gate; the old camp/re-enter
+path survives only behind --relog-reset).
 In world, the RigPilot addon senses target/range at frame rate
 and reports it as a solid-colour strip plus structured RESULT
 lines; the host drives real keys (Tab, walk, action button) off
@@ -121,8 +123,11 @@ CASES = [
     # timed path with a START. Same-name ranks are deliberately
     # avoided: findActionSlot resolves by spell name, so a
     # rank-2 case would oracle rank 1's slot. Weakest first,
-    # kill blow last (the 100-HP dummy regens between the relog
-    # resets; the kill ends the batch).
+    # kill blow last. In-session the dummy does NOT regen
+    # between cases (it stays in combat): measured
+    # 100->56->16->dead, so Fire Blast (3rd) kills the remainder
+    # and Pyroblast runs against the respawn, which the
+    # target-gated resetwait covers (90 s bound).
     {
         "key": "fire-blast",
         "char": "mage",
@@ -130,6 +135,10 @@ CASES = [
         "spell_id": 2136,
         "button": 3,
         "min_level": 6,
+        # Instant on 5875: fires no SPELLCAST_START (021109:
+        # START=0 with a health-drop PASS), so the post-logout
+        # segment verifier exempts it from the START assertion.
+        "instant": True,
     },
     {
         "key": "pyroblast",
@@ -324,8 +333,8 @@ CASES = [
     # action is in progress" — this case must FAIL (with
     # RigPilot RESULT lines plus a screenshot) when the 2nd or
     # 3rd cast cannot start. Stays opt-in until green
-    # end-to-end; the default batch and the relog reset between
-    # cases are unchanged.
+    # end-to-end (its no-reset inter-cast pacing is the wedge
+    # detector; the default in-session reset is separate).
     {
         "key": "multi-cast",
         "char": "mage",
@@ -798,6 +807,9 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
             "ok": False,
             "arrange_invalid": True,
             "gate_cause": gate_cause,
+            # No sensor was issued on this path, so the
+            # post-logout segment verifier pairs no segment.
+            "sensed": False,
         }
 
     saw_yellow = initial == "yellow"
@@ -877,6 +889,127 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
 # on the next tick (run 223759), so the sensor must start on
 # stable health. Frostbolt applies no dot: normal GCD suffices.
 DOT_SETTLE_AFTER = {"Fireball": 6.0}
+
+
+# Pre-JEF-262 between-case reset via camp/re-enter: kept for
+# character switches (a fresh session needs char select) and
+# behind --relog-reset (baseline + fallback). A completed cast
+# can leave this client reporting "Another action is in
+# progress" for later casts (pilot-20261206-102739), so regen
+# alone was never a reliable reset — the relog was the reset.
+def relog_between_cases(
+    steps: golden.Steps, info: str, account_id: int, dummies: dict, cases: list[dict], index: int
+) -> None:
+    golden.chat("/camp")
+    back_offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
+    steps.record("between-case-logout", bool(back_offline))
+    next_case = cases[index]
+    next_char = next_case["char"]
+    if back_offline:
+        # Re-arrange while offline: without a facing
+        # API or target coordinates, the next case must
+        # start from the same deterministic geometry.
+        # Wait out the async logout save first, or it
+        # overwrites the arranged orientation/position.
+        time.sleep(5)
+        arranged = arrange_near_dummy(info, dummies[next_char], next_char, cases)
+        steps.record("between-case-rearrange", True, f"dummy guid {arranged['spawn_guid']}")
+    rig.click(895, int(CHARACTERS[next_char]["row_y"]))
+    time.sleep(2)
+    online = golden.enter_world(info, account_id)
+    steps.record(
+        "between-case-reenter",
+        int(CHARACTERS[next_char]["guid"]) in online,
+        f"online={online}",
+    )
+    time.sleep(5)
+    rig.click(517, 437)
+    time.sleep(2)
+
+
+# JEF-262: in-session reset between cases (no camp/re-enter).
+# A completed cast can leave this client reporting "Another
+# action is in progress" for later casts (pilot-20261206-225928
+# cast2 zero-START, Rend pilot-20261207-004142 17x errors), so
+# regen alone is not a reliable reset. Cancellation is real
+# input: Escape cancels any client-side stuck cast UI and clears
+# the target — the same key a player hammers. Readiness for the
+# next spell is then gated on the addon's resetwatch
+# (player-side only, no target needed): action-clear via
+# IsCurrentAction on the next spell's slot, the GetSpellCooldown
+# remainder, and mana percent. Proof is twofold: live (green
+# strip before the next case starts) and post-logout (the
+# generalized segment verifier asserts per-case START +
+# terminal + zero blocked errors, and each reset row carries a
+# flushed resetwatch READY line).
+def run_in_session_reset(steps: golden.Steps, prev_case: dict, next_case: dict, index: int) -> dict:
+    tag = f"reset-{prev_case['key']}-to-{next_case['key']}"
+    next_spell = str(next_case.get("spell", ""))
+    pre = status_color()
+    rig.key("Escape")
+    time.sleep(1)
+    golden.shot_checked(steps, f"{index:02d}-{tag}-escape")
+    # Addon-context clearer: Run B proved the host Escape moves
+    # neither the stuck cast bar (previous spell still shown 1 s
+    # later) nor the target (frame still held). SpellStopCasting
+    # + ClearTarget from the slash context is the remaining
+    # in-session candidate — the release screenshot shows whether
+    # the bar hid, and the next cast's START is the verdict.
+    golden.chat("/rig release")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{tag}-release")
+    # Dot settle before the next watcher baselines: shared with
+    # the multi-cast inter-cast settle, so the next sensor starts
+    # on stable health. It masks nothing — a stuck cast state
+    # still fails the resetwatch gate below.
+    settle = DOT_SETTLE_AFTER.get(str(prev_case.get("spell", "")), 0.0)
+    if settle > 0:
+        steps.record(f"{tag}-settle", True, f"{settle:.0f}s after {prev_case.get('spell')}")
+        time.sleep(settle)
+    # Target-gated readiness: every reset waits, bounded, for a
+    # live in-range target as well as player readiness
+    # (resetwatch-target holds yellow till both coincide). The
+    # plain ready gate is not enough: the previous case may have
+    # KILLED the dummy (fire-blast kills the 16-HP remainder in
+    # the no-regen in-session batch), and the next kill-blow case
+    # cannot Tab onto the respawn (no_tab) while a single
+    # pre-loop /target can miss a mid-respawn window — a corpse
+    # shares the name but fails casts server-side, so an
+    # untargeted wait would burn the next loop on a corpse.
+    # Kill detection via the live RIGRESULT say is NOT used: on
+    # this client addon says render as faux-language gibberish
+    # in WoWChatLog.txt (042532: 8 says, all ELODERUNG-shaped),
+    # so no live chatlog-say assertion can match — the strip is
+    # the only live channel, and the flushed RESULT lines are
+    # the post-hoc one. The unconditional wait costs ~4 s when
+    # the target is already held and covers respawns (90 s bound,
+    # ~17 s observed) when it is not.
+    tname = CHARACTERS[next_case["char"]]["target"]
+    golden.chat(f"/rig resetwatch {next_spell} target")
+    golden.chat(f"/target {tname}")
+    last_retarget = time.time()
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        if status_color() == "green":
+            break
+        if time.time() - last_retarget >= 10:
+            golden.chat(f"/target {tname}")
+            last_retarget = time.time()
+        time.sleep(2)
+    reached = status_color() == "green"
+    final_color = status_color()
+    golden.shot_checked(steps, f"{index:02d}-{tag}-ready")
+    ok = bool(reached) and final_color == "green"
+    steps.record(f"{tag}-ready", ok, f"strip={final_color} (was {pre})")
+    return {
+        "case": tag,
+        "spell": "resetwatch",
+        "initial": pre,
+        "final": final_color,
+        "saw_yellow": False,
+        "ok": ok,
+        "expect": f"RESULT|PASS|resetwatch|ready|spell={next_spell}",
+    }
 
 
 # --------------------------------------------------------------------------
@@ -1380,6 +1513,13 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
     client clock (both ends share it). Three sequential
     target-health-drop PASSes assert the cumulative target health
     drop across the casts. Returns True iff every cast verifies.
+
+    JEF-262: also covers plain damage cases sharing the session —
+    every row that issued a CMD|sensor pairs with its segment in
+    order, so the default no-relog batch gets the same START /
+    terminal / zero-blocked proof plus inter-case clear latencies
+    as the opt-in multi-cast case. Instant spells (Fire Blast)
+    are exempt from the START assertion: they fire none on 5875.
     """
     text = blob.replace("\\124", "|")
     events: list[tuple[float, str]] = []
@@ -1389,30 +1529,51 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
             # SavedVariables lines carry a Lua trailer: ...", — strip it.
             payload = re.sub(r'",?\s*$', "", match.group(2))
             events.append((float(match.group(1)), payload))
-    multi_rows = [row for row in rows if "cast_index" in row]
+    by_key = {case["key"]: case for case in CASES}
+
+    def issues_sensor(row: dict) -> bool:
+        if "cast_index" in row:
+            return bool(row.get("sensed"))
+        case = by_key.get(row["case"])
+        if case is None or case.get("multicast"):
+            # Reset rows and unknown rows issue no CMD|sensor.
+            return False
+        if case.get("kind", "damage") != "damage":
+            # buff/mana/death/xp watchers have their own verdicts.
+            return False
+        # Arrange-invalid rows return before issuing a sensor.
+        return bool(row.get("sensed", True))
+
+    sensor_rows = [row for row in rows if issues_sensor(row)]
     case_char = next((c["char"] for c in CASES if c.get("multicast")), None)
     want_target = CHARACTERS[case_char]["target"] if case_char else ""
     bounds = [i for i, (_, payload) in enumerate(events) if payload.startswith("CMD|sensor|")]
-    # Sensors are issued in cast order, so segments align with
+    # Sensors are issued in case order, so segments align with
     # the sensed (attempted) rows in order. Skipped casts never
     # issued a sensor and pair with no segment — otherwise a
     # single failed cast would hide every per-cast verdict
     # behind this early return (run 225408: 2 segments/3 rows).
-    sensed_rows = [row for row in multi_rows if row.get("sensed")]
+    sensed_rows = [row for row in sensor_rows if row.get("sensed", True)]
     if not steps.record(
         "multi-cast-segments",
         len(bounds) >= len(sensed_rows),
         f"{len(bounds)} sensor segments for {len(sensed_rows)} sensed casts "
-        f"({len(multi_rows) - len(sensed_rows)} skipped)",
+        f"({len(sensor_rows) - len(sensed_rows)} skipped)",
     ):
         return False
     pairs = list(zip(sensed_rows, bounds))
     ok = True
     prev_start_ts = 0.0
     prev_result_ts = 0.0
-    for row in multi_rows:
+    for row in sensor_rows:
         spell = row["spell"]
-        tag = f"multi-cast-cast{row['cast_index']}-{spell.lower()}"
+        if "cast_index" in row:
+            tag = f"multi-cast-cast{row['cast_index']}-{spell.lower()}"
+        else:
+            tag = f"{row['case']}-segment"
+        # Instant spells fire no SPELLCAST_START on 5875 (Fire
+        # Blast 021109: START=0 with a health-drop PASS).
+        timed = not bool(by_key.get(row["case"], {}).get("instant"))
         pos = next((p for r, p in pairs if r is row), None)
         if pos is None:
             steps.record(f"{tag}-skipped-no-sensor", True, "cast never attempted, no segment expected")
@@ -1423,7 +1584,9 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
         stops = [(ts, p) for ts, p in seg if p.startswith("EVENT|SPELLCAST_STOP")]
         blocked = [(ts, p) for ts, p in seg if p.startswith("EVENT|UI_ERROR") and "nother action" in p.lower()]
         passes = [(ts, p) for ts, p in seg if p.startswith(f"RESULT|PASS|sensor|{spell}")]
-        if not steps.record(f"{tag}-start-verified", len(starts) >= 1, f"SPELLCAST_START count={len(starts)}"):
+        if timed and not steps.record(
+            f"{tag}-start-verified", len(starts) >= 1, f"SPELLCAST_START count={len(starts)}"
+        ):
             ok = False
         # JEF-259: completion STOP never fires on build 5875, so
         # STOP stays recorded, not asserted; the terminal signal
@@ -1434,13 +1597,14 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
         detail = passes[0][1] if passes else ""
         if not steps.record(f"{tag}-terminal-verified", bool(passes), detail[-100:] or "no sensor PASS"):
             ok = False
-        los = any(state_los_ok(p, want_target) for _, p in seg)
-        if not steps.record(
-            f"{tag}-los-evidence",
-            los,
-            f"target={want_target} with arange/band in segment" if los else "no target+range STATE",
-        ):
-            ok = False
+        if "cast_index" in row:
+            los = any(state_los_ok(p, want_target) for _, p in seg)
+            if not steps.record(
+                f"{tag}-los-evidence",
+                los,
+                f"target={want_target} with arange/band in segment" if los else "no target+range STATE",
+            ):
+                ok = False
         if starts and prev_start_ts:
             start_ts = starts[0][0]
             steps.record(
@@ -1473,8 +1637,8 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
             health_drops += 1
     if not steps.record(
         "multi-cast-cumulative-drop",
-        health_drops == len(multi_rows),
-        f"{health_drops}/{len(multi_rows)} casts ended by damage terminal",
+        health_drops == len(sensor_rows),
+        f"{health_drops}/{len(sensor_rows)} casts ended by damage terminal",
     ):
         ok = False
     return ok
@@ -1577,10 +1741,16 @@ def main() -> int:
         steps.record("pilot-probe-issued", rig.client_alive())
 
         # Batch of sensor cases in this one world session. Each
-        # case re-acquires a target and resets only by waiting out
-        # regen/cooldowns; arrangement was done once by SQL.
+        # case re-acquires a target; arrangement was done once by
+        # SQL. Between cases the in-session reset runs (JEF-262:
+        # Escape plus the resetwatch readiness gate) — the old
+        # camp/re-enter relog survives only behind --relog-reset
+        # or across characters (a char switch needs char select).
         # JEF-261: non-damage kinds dispatch to family runners.
+        use_relog = "--relog-reset" in sys.argv
+        result["reset_mode"] = "relog" if use_relog else "in-session"
         result["cases"] = []
+        batch_t0 = time.time()
         for index, case in enumerate(cases, start=1):
             kind = case.get("kind", "damage")
             if kind == "buff":
@@ -1616,35 +1786,19 @@ def main() -> int:
             if not row["ok"]:
                 exit_code = 1
             if index < len(cases):
-                # Between-case reset via relog: a completed cast can
-                # leave this client reporting "Another action is in
-                # progress" for later casts (pilot-20261206-102739),
-                # so regen alone is not a reliable reset.
-                golden.chat("/camp")
-                back_offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
-                steps.record("between-case-logout", bool(back_offline))
                 next_case = cases[index]
-                next_char = next_case["char"]
-                if back_offline:
-                    # Re-arrange while offline: without a facing
-                    # API or target coordinates, the next case must
-                    # start from the same deterministic geometry.
-                    # Wait out the async logout save first, or it
-                    # overwrites the arranged orientation/position.
-                    time.sleep(5)
-                    arranged = arrange_near_dummy(info, dummies[next_char], next_char, cases)
-                    steps.record("between-case-rearrange", True, f"dummy guid {arranged['spawn_guid']}")
-                rig.click(895, int(CHARACTERS[next_char]["row_y"]))
-                time.sleep(2)
-                online = golden.enter_world(info, account_id)
-                steps.record(
-                    "between-case-reenter",
-                    int(CHARACTERS[next_char]["guid"]) in online,
-                    f"online={online}",
-                )
-                time.sleep(5)
-                rig.click(517, 437)
-                time.sleep(2)
+                if next_case["char"] != case["char"] or use_relog:
+                    # Relog path: a character switch needs char
+                    # select, and --relog-reset forces the old
+                    # camp/re-enter shape (baseline + fallback).
+                    relog_between_cases(steps, info, account_id, dummies, cases, index)
+                else:
+                    reset_row = run_in_session_reset(steps, case, next_case, index)
+                    result["cases"].append(reset_row)
+                    if not reset_row["ok"]:
+                        exit_code = 1
+        result["batch_wall_s"] = round(time.time() - batch_t0)
+        print(f"BATCH-WALL {result['batch_wall_s']}s reset={result['reset_mode']}")
         golden.shot_checked(steps, "04-after-cases")
 
         golden.chat("/camp")
@@ -1675,10 +1829,12 @@ def main() -> int:
                 "sensor PASS in collected files" if present else "missing sensor result",
             ):
                 exit_code = 1
-        # Multi-cast post-logout proof: SavedVariables flushed at
+        # Per-case segment proof: SavedVariables flushed at
         # logout carries full-fidelity per-cast events (run
-        # 222925). Only runs when a multicast case was selected.
-        if any(case.get("multicast") for case in cases):
+        # 222925). Runs when any CMD|sensor-issuing case ran —
+        # the opt-in multi-cast case and, since JEF-262, plain
+        # damage cases sharing one world session.
+        if any(case.get("multicast") or case.get("kind", "damage") == "damage" for case in cases):
             if not verify_multicast_segments(steps, blob, result["cases"]):
                 exit_code = 1
         # JEF-232 event leg: timed casts should produce SPELLCAST

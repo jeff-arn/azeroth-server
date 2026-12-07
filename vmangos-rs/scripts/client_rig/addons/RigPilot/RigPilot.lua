@@ -12,6 +12,8 @@
 --   /rig probe                 report which candidate APIs exist
 --   /rig chatlog               enable chat logging, say RIGREADY
 --   /rig sensor <spell> [band] range/health watcher for host casts
+--   /rig resetwatch <spell>   readiness gate between cases (JEF-262)
+--   /rig release              SpellStopCasting + ClearTarget (JEF-262)
 --   /rig buffwatch             self-buff gain watcher (aura family)
 --   /rig manawatch             regen-baselined mana-gain watcher
 --   /rig xpwatch <spell> [band] sensor strip, PASS only on XP rise
@@ -119,6 +121,8 @@ local PROBE_APIS = {
     "TargetByName", "CheckInteractDistance", "IsActionInRange",
     "IsSpellInRange", "GetSpellName", "GetSpellCooldown",
     "GetSpellTexture", "GetActionTexture",
+    "IsCurrentAction", "UnitCastingInfo", "ClearTarget",
+    "SpellStopCasting", "SpellIsTargeting", "TargetLastEnemy",
     "UnitExists", "UnitHealth", "UnitHealthMax", "UnitMana",
     "UnitManaMax", "UnitRage", "UnitEnergy",
     "UnitName", "UnitLevel", "UnitBuff", "UnitDebuff",
@@ -566,6 +570,181 @@ local function startManawatch()
     emit("JOB|MANAWATCH|base=" .. tostring(job.baseMana))
 end
 
+-- Resetwatch (JEF-262 no-relog reset): player-side readiness
+-- for the NEXT case without camping out. Reports three facts the
+-- host cannot read live any other way: whether the client still
+-- thinks an action is in progress (IsCurrentAction on the next
+-- spell's slot — the 5875 stuck-cast wedge behind "Another
+-- action is in progress" in 225928/004142), the spell's
+-- cooldown remainder, and mana percent. Strip red = stuck
+-- action, yellow = cooling down or regening, green = ready
+-- (action clear, no cooldown, mana at/above RESET_MANA_PCT).
+-- One-shot: finish() clears the job so the next case's sensor
+-- starts clean. A missing IsCurrentAction degrades to nil —
+-- recorded in the READY detail, never gated (the post-logout
+-- START/zero-blocked segment check stays the proof then).
+local RESET_MANA_PCT = 95
+
+local function cooldownRemain(spellIndex)
+    local cdFn = callGlobal("GetSpellCooldown")
+    if not (spellIndex and cdFn) then
+        return nil
+    end
+    local ok, start, duration = pcall(cdFn, spellIndex, "spell")
+    if not ok or type(start) ~= "number" or type(duration) ~= "number" then
+        return nil
+    end
+    if start == 0 or duration == 0 then
+        return 0
+    end
+    local remain = start + duration - GetTime()
+    if remain < 0 then remain = 0 end
+    return remain
+end
+
+local function actionCurrent(slot)
+    local curFn = callGlobal("IsCurrentAction")
+    if not (slot and curFn) then
+        return nil
+    end
+    local ok, v = pcall(curFn, slot)
+    if not ok then
+        return nil
+    end
+    return (v == 1)
+end
+
+local function manaPct()
+    local mpFn, mpMaxFn = callGlobal("UnitMana"), callGlobal("UnitManaMax")
+    if not (mpFn and mpMaxFn) then
+        return nil
+    end
+    local ok1, mp = pcall(mpFn, "player")
+    local ok2, mx = pcall(mpMaxFn, "player")
+    if not (ok1 and ok2 and type(mp) == "number" and type(mx) == "number" and mx > 0) then
+        return nil
+    end
+    return math.floor(100 * mp / mx), math.floor(mp), math.floor(mx)
+end
+
+-- Release (JEF-262 no-relog reset): addon-context
+-- SpellStopCasting + ClearTarget. Run B proved the host Escape
+-- does NOT move the stuck 5875 cast bar (bar still shows the
+-- previous spell 1 s later, target still held) and
+-- IsCurrentAction stays false through the wedge — the stuck
+-- flag lives outside everything resetwatch gates on. This is
+-- the remaining in-session clearer candidate: if the stuck bar
+-- hides after this (compare the escape vs release screenshots)
+-- and the next cast STARTs, the reset is reliable. If the
+-- slash context blocks these calls (as it does CastSpellByName),
+-- the screenshots plus the next cast's zero-START prove it.
+local function startRelease()
+    local stopFn = callGlobal("SpellStopCasting")
+    if stopFn then
+        pcall(stopFn)
+    end
+    local clearFn = callGlobal("ClearTarget")
+    if clearFn then
+        pcall(clearFn)
+    end
+    emit("RELEASE|stopcasting=" .. tostring(stopFn ~= nil) ..
+        "|cleartarget=" .. tostring(clearFn ~= nil))
+end
+
+-- Live-target gate for resetwatch (JEF-262 kill transition):
+-- the previous case may have KILLED the dummy (gone-after-band),
+-- and the next kill-blow case cannot Tab onto the respawn
+-- (no_tab) while a single pre-loop /target can miss a
+-- mid-respawn window. A corpse shares the name but is never
+-- ready (dead targets fail casts server-side).
+local function resetTargetLive()
+    local exists = callGlobal("UnitExists")
+    if not exists then
+        return nil
+    end
+    local okT, has = pcall(exists, "target")
+    if not okT or not has then
+        return nil
+    end
+    local deadFn = callGlobal("UnitIsDead")
+    if deadFn then
+        local okD, isDead = pcall(deadFn, "target")
+        if okD and isDead then
+            return nil
+        end
+    end
+    local inRange = callGlobal("IsActionInRange")
+    if job.slot and inRange then
+        local okR, r = pcall(inRange, job.slot)
+        if okR and r == 1 then
+            return true
+        end
+    end
+    if interactBand(job.band or 1) then
+        return true
+    end
+    return nil
+end
+
+local function startResetwatch(spell, waitTarget)
+    -- Resolve the slot once up front: findSpell emits a SPELL|
+    -- line per call, so per-tick resolution would flood the
+    -- 300-line SavedVariables cap and evict earlier segments.
+    local slot = findActionSlot(spell)
+    local _, spellIndex = findSpell(spell)
+    job = {
+        mode = "resetwatch",
+        spell = spell,
+        slot = slot,
+        spellIndex = spellIndex,
+        band = 1,
+        waitTarget = waitTarget,
+        deadline = GetTime() + 180,
+        castAt = 0,
+        nextState = 0,
+    }
+    setStatus(0, 0, 0)
+    emit("JOB|RESETWATCH|" .. spell .. "|slot=" .. tostring(slot) ..
+        "|waittarget=" .. tostring(waitTarget))
+end
+
+local function resetwatchTick()
+    local current = actionCurrent(job.slot)
+    local cd = cooldownRemain(job.spellIndex)
+    local pct, mana, manamax = manaPct()
+    local stuck = (current == true)
+    local cooling = (cd ~= nil) and cd > 0
+    local lowmana = (pct ~= nil) and pct < RESET_MANA_PCT
+    local tname = targetName()
+    local liveTarget = true
+    if job.waitTarget then
+        liveTarget = resetTargetLive()
+    end
+    if not stuck and not cooling and not lowmana and liveTarget then
+        finish(true, "resetwatch|ready|spell=" .. job.spell ..
+            "|slot=" .. tostring(job.slot) ..
+            "|current=" .. tostring(current) ..
+            "|cd=" .. tostring(cd) ..
+            "|mana=" .. tostring(mana) .. "/" .. tostring(manamax) ..
+            "|target=" .. tostring(tname))
+        return
+    end
+    if stuck then
+        setStatus(1, 0, 0)
+    else
+        setStatus(1, 1, 0)
+    end
+    if GetTime() >= job.nextState then
+        job.nextState = GetTime() + 5
+        emit("RESETSTATE|spell=" .. job.spell ..
+            "|slot=" .. tostring(job.slot) ..
+            "|current=" .. tostring(current) ..
+            "|cd=" .. tostring(cd) ..
+            "|pmana=" .. tostring(pct) ..
+            "|target=" .. tostring(tname))
+    end
+end
+
 -- Xpwatch (JEF-261 quest/XP family): sensor strip/range
 -- behavior with the damage terminals removed — PASS only on a
 -- UnitXP rise (kill XP). A kill that clears the target starts a
@@ -990,6 +1169,8 @@ frame:SetScript("OnUpdate", function()
     end
     if job.mode == "approach" then
         approachTick()
+    elseif job.mode == "resetwatch" then
+        resetwatchTick()
     elseif job.mode == "sensor" or job.mode == "xpwatch" then
         sensorTick()
     elseif job.mode == "buffwatch" then
@@ -1023,6 +1204,15 @@ SlashCmdList["RIGPILOT"] = function(msg)
         else
             startSensor(rest)
         end
+    elseif cmd == "resetwatch" and rest ~= "" then
+        local spell = string.gsub(rest, "%s+target$", "")
+        if spell ~= rest then
+            startResetwatch(spell, true)
+        else
+            startResetwatch(rest, false)
+        end
+    elseif cmd == "release" then
+        startRelease()
     elseif cmd == "buffwatch" then
         startBuffwatch()
     elseif cmd == "manawatch" then
