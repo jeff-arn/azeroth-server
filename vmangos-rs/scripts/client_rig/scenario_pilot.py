@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """RigPilot spike: sensor-driven control instead of screenshot steering.
 
-Arranges each case character by SQL at its arrange distance from
-its stationary dummy (mage 28 yd, warrior 3.5 yd melee;
-with every case spell granted and placed on its action slot),
+Arranges each case character by SQL in the deterministic GM Island
+arena (JEF-271: fixed dummy/player geometry on map 1, mage 24 yd,
+warrior 3.5 yd melee; with every case spell granted and placed on
+its action slot),
 then drives the real client only at the boundaries
 (launch/login/logout, plus an in-session reset between cases —
 Escape plus the addon's resetwatch gate; the old camp/re-enter
@@ -40,69 +41,64 @@ import rig  # noqa: E402
 import scenario_golden as golden  # noqa: E402
 import server  # noqa: E402
 
-# Per-character arrangement. `home` is known-safe starting ground;
-# the dummy is a stationary copy of the nearest target spawn on
-# the character's map, offset toward home.
+# Per-character arrangement (JEF-271 deterministic GM Island
+# arena): fixed dummy/player geometry on map 1 — no live-spawn
+# source lookup, no home-anchored offsets. Anchor evidence (all
+# measured, quoted in the JEF-271 report): game_tele 412 GMIsland
+# map 1 (16226.2,16257,13.20,o1.65); maps/0010101.map +
+# vmaps/001_01_01.vmtile + mmaps/0010101.mmtile present (tile 1,1
+# coverage); terrain from a faithful port of the mangos-assets
+# gridmap float height path, self-validated <0.005 against the
+# mailbox/healer/tele spots. The t89 candidate (16226,16310)
+# sits under a chair building whose chairs float 8-18 yd above
+# terrain 12.92 (constructed WMO floors, not ground) — the arena
+# uses the open apron ~20 yd south of it instead. Zero
+# gameobjects in x[16215,16235] y[16235,16270]; the only creature
+# within 150 yd is the stationary friendly Spirit Healer ~93 yd
+# away (faction 35); zero live Timber Wolf / Stonetusk Boar
+# map-wide (the preflight count in create_dummy enforces exactly
+# the dummy). Dummies sit 12 yd apart in y, each out of the
+# other's spell range (mage player to boar 36 yd vs 35 yd max
+# range; warrior player to wolf 8.5 yd vs 5 yd Rend), so a
+# mis-targeted cast fizzles out of range instead of PASSing on
+# the wrong target — and the segment identity gate fails loudly.
 CHARACTERS = {
     "mage": {
         "guid": 900014,
         "row_y": 190,
-        "home": (-6321.09, 213.794, 392.612),
-        "map": 0,
+        # Timber Wolf dummy (entry 69: faction 32, level 2 — same
+        # faction as the retired Ragged Young Wolf source) at
+        # parsed ground 13.02 (flat +-0.15 over 6 yd). Player
+        # 24 yd south (JEF-260 initiation envelope, preserved) on
+        # a monotonic 8.81->13.02 ray with no crest; player z is
+        # dummy ground +1 (falls ~5 yd — gentle for the 10 HP
+        # death case). Facing is computed toward the dummy.
+        "map": 1,
         "dummy_guid": 990705,
-        # Offset 2.0, not 8.0 (JEF-260): near-source is proven
-        # footing. Run 013757's +8 yd dummy (from the then-new
-        # source 1530) was targetable but never in range at any
-        # distance — fell through unvalidated terrain — while
-        # the mage's own +8 fall-to-ground arrange stayed fine.
-        # The warrior uses 2.0 for the same reason.
-        "dummy_offset": 2.0,
-        # Unique-name dummy (JEF-260, mirrors the warrior's
-        # Stonetusk pattern): the source stays the nearby
-        # Ragged Young Wolf (proven ground), but the inserted
-        # row is Timber Wolf (69: same faction 32, level 2) —
-        # whose nearest live spawn is ~2400 yd away, so /target
-        # can only acquire the dummy. Runs 005349-013215 showed
-        # /target and Tab landing on live wanderers (a trogg,
-        # ar-inversion when close to the dummy), making
-        # same-name targeting a coin flip. Run 013757 validated
-        # the targeting half (immediate Timber Wolf acquire,
-        # tlvl=2); only the footing failed.
-        "target": "Timber Wolf",
-        "dummy_source": "Ragged Young Wolf",
         "dummy_entry": 69,
-        # Arrange 24 yd out, not 28 (JEF-260): six runs pin a
-        # cast-initiation threshold ~1-2 yd inside the old spot
-        # (passes at map-x <= 0.31927, silent zero-START refuses
-        # at >= 0.31928 despite arange=1). Yellow proves
-        # IsActionInRange (distance only), not initiation — the
-        # old 28 yd arrange left 30-35 yd spells stopped outside
-        # the envelope by design. 24 yd starts every mage leg
-        # inside it on the same ray; the walk loop is unchanged.
+        "target": "Timber Wolf",
+        "arena_dummy": (16224.0, 16256.0, 13.02),
+        "arena_ray": (0.0, -1.0),
+        "dummy_respawn": (2, 3),
         "arrange_dist": 24.0,
+        "arrange_dz": 1.0,
     },
     "warrior": {
         "guid": 2,  # Groktar
         "row_y": 142,
-        # Map-1 melee arrange (JEF-257 rework): dummy from the
-        # nearest map-1 Mottled Boar; Groktar arranges 3.5 yd
-        # toward home (inside Rend's ~5 yd range) at dummy
-        # ground +8 — the mage-proven fall-to-ground step-down
-        # (arrange_dz 1.0 left the warrior buried in the void at
-        # entry in pilot-20261206-234318).
-        # Target identity (JEF-257): the inserted row is entry
-        # 113 "Stonetusk Boar" — same boar display (503) and
-        # faction (189) as the Mottled Boar source, but SQL
-        # proves ZERO live spawns carry that name on map 1, so
-        # /target can only acquire the dummy. Geometry (source,
-        # offset, arrange) is unchanged.
-        "home": (-618.518, -4251.67, 38.718),
+        # Stonetusk Boar dummy (entry 113: boar display 503,
+        # faction 189 — matching the retired Mottled Boar
+        # source) at parsed ground 13.12. Groktar 3.5 yd south
+        # (inside Rend's ~5 yd range, preserved) at dummy ground
+        # +8 — the proven fall-to-ground step-down (arrange_dz
+        # 1.0 buried the warrior in pilot-20261206-234318).
         "map": 1,
         "dummy_guid": 990706,
-        "dummy_offset": 2.0,
-        "dummy_source": "Mottled Boar",
         "dummy_entry": 113,
         "target": "Stonetusk Boar",
+        "arena_dummy": (16224.0, 16268.0, 13.12),
+        "arena_ray": (0.0, -1.0),
+        "dummy_respawn": (180, 180),
         "arrange_dist": 3.5,
         "arrange_dz": 8.0,
     },
@@ -308,8 +304,8 @@ CASES = [
         "opt_in": True,
     },
     # Opt-in, JEF-261 corpse/ghost family: the mage de-leveled to
-    # 5 at 10 HP next to live trogg 335 (1 yd from mage home,
-    # proven ground) dies, releases via RepopMe, and PASSes as a
+    # 5 at 10 HP in the GM Island arena dies to the arranged
+    # dummy's retaliation, releases via RepopMe, and PASSes as a
     # ghost; the host then asserts the corpse row, camps as a
     # ghost, asserts the saved-ghost flags, re-enters as a ghost,
     # and SQL-revives. Corpse reclaim past the 30 s delay stays
@@ -370,61 +366,44 @@ CASES = [
 
 
 def create_dummy(info: str, char_key: str) -> dict:
-    """Copy the nearest wolf spawn to a stationary dummy near it.
-    Must run before server start so the spawn loads.
+    """Insert the character's stationary arena dummy (JEF-271).
+
+    Fixed GM Island coordinates from CHARACTERS (arena_dummy) — no
+    live-spawn source lookup, no home-anchored offsets. Must run
+    before server start so the spawn loads.
     The caller deletes the row again in teardown."""
     char = CHARACTERS[char_key]
-    home_x, home_y, _home_z = char["home"]
     dummy_guid = int(char["dummy_guid"])
-    # Identity override (JEF-257): the source spawn is looked up
-    # by dummy_source, but the inserted row may carry a different
-    # entry whose name is unique in the area (no dummy_source
-    # default = legacy behavior, insert the source entry as-is).
-    target_name = str(char.get("dummy_source", char["target"]))
-    dummy_entry = char.get("dummy_entry")
-    row = server.sql(
-        info,
-        "mangos",
-        "SELECT c.guid,c.id,c.map,c.position_x,c.position_y,c.position_z "
-        "FROM creature c JOIN creature_template ct ON ct.entry=c.id "
-        f"WHERE ct.name='{target_name}' AND c.map={int(char['map'])} "
-        f"ORDER BY POW(c.position_x{-home_x:+.3f},2)+POW(c.position_y{-home_y:+.3f},2) "
-        "LIMIT 1",
-    )
-    if not row:
-        raise RuntimeError(f"no {target_name} spawn found for dummy source")
-    guid_s, entry_s, map_s, x_s, y_s, z_s = row.split("\t")[:6]
-    src_x, src_y, src_z = float(x_s), float(y_s), float(z_s)
-    # Place the dummy a per-character offset from its source spawn
-    # toward home, at the source's own ground height. Offset is
-    # terrain-sensitive: 8 yd is proven for the mage wolf spot,
-    # while larger offsets on the warrior slope buried the dummy
-    # under the terrain (pilot-20261206-173923). Offset 0 stacks
-    # the dummy exactly on its live source (JEF-257: the map-1
-    # dummy row never manifests, so the stack guarantees a
-    # damageable target wherever the live spawn shows).
-    dx, dy = home_x - src_x, home_y - src_y
-    length = math.hypot(dx, dy) or 1.0
-    offset = float(char.get("dummy_offset", 0.0))
-    dummy_x = src_x + dx / length * offset
-    dummy_y = src_y + dy / length * offset
-    dummy_z = src_z
-    facing = math.atan2(dy, dx)
+    # Unique-name dummy (JEF-260/JEF-257, preserved): the inserted
+    # row carries dummy_entry whose name is unique map-wide, so
+    # /target can only acquire the dummy. Vanilla Lua cannot
+    # target by GUID — no GUID targeting is implemented or
+    # claimed anywhere; GUIDs appear only as host/DB evidence.
+    target_name = str(char["target"])
+    dummy_entry = int(char["dummy_entry"])
+    dummy_x, dummy_y, dummy_z = (float(v) for v in char["arena_dummy"])
+    ray_x, ray_y = (float(v) for v in char["arena_ray"])
+    # The dummy faces its arranged player (down the arrange ray);
+    # the death case relies on dummy retaliation melee.
+    facing = math.atan2(ray_y, ray_x)
     if facing < 0:
         facing += 2 * math.pi
-    # The inserted row copies the source spawn's template fields;
-    # with an identity override it carries dummy_entry instead,
-    # so the client renders the unique name (same display model
-    # when the override shares it).
-    entry_insert = str(int(dummy_entry)) if dummy_entry is not None else "id"
+    respawn_min, respawn_max = (int(v) for v in char.get("dummy_respawn", (120, 120)))
+    # Stationary dummy (movement_type 0, wander 0), full health,
+    # widest patch window (0/10, as the live rows carry) so the
+    # entry's template patch rows (69/0, 113/0+7) always resolve.
+    # Respawn seconds are per character: fast for the mage
+    # kill-blow path (fire-blast kills the remainder, pyroblast
+    # runs against the respawn), slow for the warrior (Rend
+    # never kills in the wedge era; matches the retired source
+    # rows' 180/180).
     server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={dummy_guid}")
     # Fencepost hygiene: a dummy killed during a run leaves a
     # future-dated characters.creature_respawn row that suppresses
     # the spawn at the next boot (the dummy boots invisible inside
     # the delay window). Clear it here (pre-server-start) and again
-    # in teardown (delete_dummy). Shared helper: the mage dummy
-    # gets the identical no-op-when-absent DELETE, so default
-    # behavior is unchanged.
+    # in teardown (delete_dummy). Both arena dummies share this
+    # path; the DELETE is a no-op when no row exists.
     server.sql(info, "characters", f"DELETE FROM creature_respawn WHERE guid={dummy_guid}")
     server.sql(
         info,
@@ -433,9 +412,9 @@ def create_dummy(info: str, char_key: str) -> dict:
         "position_z,orientation,spawntimesecsmin,spawntimesecsmax,wander_distance,"
         "health_percent,mana_percent,movement_type,spawn_flags,visibility_mod,"
         "patch_min,patch_max) "
-        f"SELECT {dummy_guid},{entry_insert},id2,id3,id4,id5,map,{dummy_x:.3f},{dummy_y:.3f},"
-        f"{dummy_z:.3f},{facing:.5f},spawntimesecsmin,spawntimesecsmax,0,100,100,0,"
-        f"spawn_flags,visibility_mod,patch_min,patch_max FROM creature WHERE guid={int(guid_s)}",
+        f"VALUES ({dummy_guid},{dummy_entry},0,0,0,0,{int(char['map'])},{dummy_x:.3f},{dummy_y:.3f},"
+        f"{dummy_z:.3f},{facing:.5f},{respawn_min},{respawn_max},0,100,100,0,"
+        f"0,0,0,10)",
     )
     # Fail fast on silent SQL: read the row back and prove the
     # dummy landed where computed (JEF-257: never burn a rig run
@@ -465,12 +444,30 @@ def create_dummy(info: str, char_key: str) -> dict:
     )
     if leftover.strip():
         raise RuntimeError(f"dummy {dummy_guid} has a suppressing respawn row: {leftover!r}")
+    # Preflight uniqueness (JEF-271 hard rule): vanilla Lua cannot
+    # target by GUID, so ambiguity is made impossible by arena
+    # choice + unique entry/name — and proven here before the
+    # server starts: exactly one live row may carry the dummy's
+    # name on the arena map (the dummy itself), else a
+    # same-name wanderer could steal /target or Tab. Zero means
+    # the INSERT did not take; more than one means the name is
+    # no longer unique (fail fast, never burn a rig run).
+    same_name = server.sql(
+        info,
+        "mangos",
+        "SELECT COUNT(*) FROM creature c JOIN creature_template ct ON ct.entry=c.id "
+        f"AND ct.`patch`=c.patch_min WHERE ct.name='{target_name}' AND c.map={int(char['map'])}",
+    )
+    if same_name.strip() != "1":
+        raise RuntimeError(
+            f"dummy {dummy_guid} name {target_name!r} not unique on map {int(char['map'])}: count={same_name!r}"
+        )
     return {
         "char": char_key,
         "spawn_guid": dummy_guid,
-        "source_guid": int(guid_s),
-        "entry": int(dummy_entry) if dummy_entry is not None else int(entry_s),
-        "map": int(map_s),
+        "arena": [dummy_x, dummy_y, dummy_z],
+        "entry": dummy_entry,
+        "map": int(char["map"]),
         "position": [dummy_x, dummy_y, dummy_z],
     }
 
@@ -486,34 +483,35 @@ def delete_dummy(info: str, dummy_guid: int) -> None:
 def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[dict]) -> dict:
     """Place the case character (offline) at its arrange distance.
 
-    Ranged characters stand 28 yd out toward home; the warrior
-    stands 3.5 yd out (inside Rend range). Height is the dummy's
-    own ground height plus the character's step-down (+8 proven
-    fall-to-ground; small steps bury on slopes). An explicit
+    The character stands its arrange distance from the dummy
+    along the arena ray (mage 24 yd, inside the JEF-260
+    initiation envelope; warrior 3.5 yd, inside Rend's ~5 yd
+    range — both preserved from the starter-zone geometry).
+    Height is the dummy's parsed ground height plus the
+    character's step-down (mage +1 falls ~5 yd to the ray foot;
+    warrior +8 is the proven fall-to-ground shape). An explicit
     arrange_pos pin overrides the computed spot when set.
     """
     arranged_case_keys = {case["key"] for case in run_cases}
     char = CHARACTERS[char_key]
-    home_x, home_y = char["home"][:2]
     char_guid = int(char["guid"])
     wolf_x, wolf_y, wolf_z = dummy["position"]
     map_s = dummy["map"]
     guid_s = dummy["spawn_guid"]
     entry_s = dummy["entry"]
     # Stand the character's arrange distance from the dummy
-    # toward its known-safe starting ground (mage 28 yd, inside
-    # every ranged spell's range from a spot with line of sight;
+    # along the fixed arena ray (mage 24 yd, inside every ranged
+    # spell's initiation envelope on a no-crest monotonic ray;
     # warrior 3.5 yd, inside Rend's ~5 yd range). Height is the
-    # dummy's own ground height plus the character's step-down:
-    # +8 falls to ground (mage-proven); small steps bury on
-    # slopes (warrior +1.0 sat in the void at entry in
-    # pilot-20261206-234318, 20 yd/+3 buried in -215505).
+    # dummy's parsed ground height plus the character's
+    # step-down, which falls to ground on world entry (warrior
+    # +8 proven; mage +1 gentle for the 10 HP death case).
     dist = float(char.get("arrange_dist", 28.0))
     dz = float(char.get("arrange_dz", 8.0))
-    dx, dy = home_x - wolf_x, home_y - wolf_y
-    length = math.hypot(dx, dy) or 1.0
-    player_x = wolf_x + dx / length * dist
-    player_y = wolf_y + dy / length * dist
+    ray_x, ray_y = (float(v) for v in char["arena_ray"])
+    length = math.hypot(ray_x, ray_y) or 1.0
+    player_x = wolf_x + ray_x / length * dist
+    player_y = wolf_y + ray_y / length * dist
     player_z = wolf_z + dz
     if char.get("arrange_pos"):
         player_x, player_y, player_z = (float(v) for v in char["arrange_pos"])
@@ -1736,12 +1734,26 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
         detail = passes[0][1] if passes else ""
         if not steps.record(f"{tag}-terminal-verified", bool(passes), detail[-100:] or "no sensor PASS"):
             ok = False
+        # Target identity (JEF-271 hard rule): every sensed damage
+        # cast's segment must show the arranged target's name with
+        # range-or-band evidence (arange=1 exact oracle or any
+        # interact band). The addon STATE lines already carry
+        # name/level/health/range (target=/tlvl=/thp=/bands=/
+        # arange=); this asserts them host-side per cast, so a
+        # wrong-target PASS fails the run loudly instead of
+        # passing on the wrong unit. Vanilla Lua cannot target by
+        # GUID — identity rests on arena choice + unique
+        # entry/name + the preflight SQL count, asserted here.
         if "cast_index" in row:
-            los = any(state_los_ok(p, want_target) for _, p in seg)
+            want = want_target
+        else:
+            want = CHARACTERS.get(by_key.get(row["case"], {}).get("char", ""), {}).get("target", "")
+        if want:
+            los = any(state_los_ok(p, want) for _, p in seg)
             if not steps.record(
                 f"{tag}-los-evidence",
                 los,
-                f"target={want_target} with arange/band in segment" if los else "no target+range STATE",
+                f"target={want} with arange/band in segment" if los else "no target+range STATE",
             ):
                 ok = False
         if starts and prev_start_ts:
@@ -1804,7 +1816,7 @@ def main() -> int:
                 steps.record(
                     f"dummy-spawn-{char_key}",
                     True,
-                    f"guid {dummy['spawn_guid']} from {dummy['source_guid']}",
+                    f"guid {dummy['spawn_guid']} arena {dummy['arena']}",
                 )
             result["dummies"] = dummies
         except RuntimeError as exc:
