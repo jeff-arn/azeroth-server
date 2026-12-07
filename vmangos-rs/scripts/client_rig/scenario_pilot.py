@@ -178,6 +178,14 @@ def create_dummy(info: str, char_key: str) -> dict:
     if facing < 0:
         facing += 2 * math.pi
     server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={dummy_guid}")
+    # Fencepost hygiene: a dummy killed during a run leaves a
+    # future-dated characters.creature_respawn row that suppresses
+    # the spawn at the next boot (the dummy boots invisible inside
+    # the delay window). Clear it here (pre-server-start) and again
+    # in teardown (delete_dummy). Shared helper: the mage dummy
+    # gets the identical no-op-when-absent DELETE, so default
+    # behavior is unchanged.
+    server.sql(info, "characters", f"DELETE FROM creature_respawn WHERE guid={dummy_guid}")
     server.sql(
         info,
         "mangos",
@@ -206,6 +214,17 @@ def create_dummy(info: str, char_key: str) -> dict:
             f"dummy {dummy_guid} misplaced: want ({dummy_x:.3f},{dummy_y:.3f},{dummy_z:.3f}) "
             f"got ({px:.3f},{py:.3f},{pz:.3f})"
         )
+    # Fail fast on a suppressed spawn: prove no future-dated
+    # respawn row survives for this guid (load_respawn_table keeps
+    # respawn_time > now and holds the spawn until then). The
+    # server is not started yet, so nothing can re-insert one.
+    leftover = server.sql(
+        info,
+        "characters",
+        f"SELECT guid,respawn_time FROM creature_respawn WHERE guid={dummy_guid}",
+    )
+    if leftover.strip():
+        raise RuntimeError(f"dummy {dummy_guid} has a suppressing respawn row: {leftover!r}")
     return {
         "char": char_key,
         "spawn_guid": dummy_guid,
@@ -218,6 +237,10 @@ def create_dummy(info: str, char_key: str) -> dict:
 
 def delete_dummy(info: str, dummy_guid: int) -> None:
     server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={dummy_guid}")
+    # Fencepost hygiene (see create_dummy): a dummy killed during
+    # the run leaves a future-dated respawn row that would suppress
+    # the next boot's spawn — clear it in teardown too.
+    server.sql(info, "characters", f"DELETE FROM creature_respawn WHERE guid={dummy_guid}")
 
 
 def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[dict]) -> dict:

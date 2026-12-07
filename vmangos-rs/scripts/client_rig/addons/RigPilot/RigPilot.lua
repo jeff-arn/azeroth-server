@@ -115,6 +115,7 @@ local PROBE_APIS = {
     "IsSpellInRange", "GetSpellName", "GetSpellCooldown",
     "UnitExists", "UnitHealth", "UnitHealthMax", "UnitMana",
     "UnitName", "UnitLevel", "UnitBuff", "UnitDebuff",
+    "UnitIsDead", "UnitIsCorpse", "UnitCanAttack", "UnitReaction",
     "GetPlayerFacing", "GetPlayerMapPosition", "SetMapToCurrentZone",
     "GetZoneText", "LoggingChat", "SendChatMessage",
 }
@@ -360,6 +361,44 @@ local function firstDebuffTexture()
     return base or texture
 end
 
+-- Guarded target-identity read for STATE lines. Every call goes
+-- through getglobal + pcall, so a missing API on build 5875 (or a
+-- no-target call) degrades to "?" instead of erroring the OnUpdate
+-- tick. 1/true reads "1", nil/0/false reads "0", anything else
+-- (e.g. a UnitReaction standing) reads literally.
+local function unitTri(fnName, a, b)
+    local fn = callGlobal(fnName)
+    if not fn then
+        return "?"
+    end
+    local ok, val = pcall(fn, a, b)
+    if not ok then
+        return "?"
+    end
+    if val == 1 or val == true then
+        return "1"
+    elseif val == nil or val == 0 or val == false then
+        return "0"
+    end
+    return tostring(val)
+end
+
+-- Two return values (hp, hpmax) so the STATE line keeps one
+-- "=" field per value and the host's "|" split keeps working.
+local function targetHp()
+    local hpFn, hpMaxFn = callGlobal("UnitHealth"), callGlobal("UnitHealthMax")
+    local hp, hpmax = "-1", "-1"
+    if hpFn then
+        local ok, v = pcall(hpFn, "target")
+        if ok and type(v) == "number" then hp = tostring(math.floor(v)) end
+    end
+    if hpMaxFn then
+        local ok, v = pcall(hpMaxFn, "target")
+        if ok and type(v) == "number" then hpmax = tostring(math.floor(v)) end
+    end
+    return hp, hpmax
+end
+
 local function startSensor(spell, band)
     job = {
         mode = "sensor",
@@ -440,11 +479,22 @@ local function sensorTick()
             math.floor(100 * hpFn("player") / hpMaxFn("player")) or -1
         local mp = mpFn and mpMaxFn and mpMaxFn("player") and
             math.floor(100 * mpFn("player") / mpMaxFn("player")) or -1
+        -- Target identity (JEF-257): level, dead/corpse, attackable,
+        -- reaction standing, and absolute health — every call
+        -- guarded, so the 5875 client itself is the oracle for
+        -- which of these exist and what they return.
+        local thp, thpmax = targetHp()
         emit(
             "STATE|sensor|target=" .. targetName() ..
             "|bands=" .. bandsText() ..
             "|arange=" .. tostring(job.actionRange) ..
             "|php=" .. hp .. "|pmana=" .. mp ..
+            "|tlvl=" .. unitTri("UnitLevel", "target") ..
+            "|dead=" .. unitTri("UnitIsDead", "target") ..
+            "|corpse=" .. unitTri("UnitIsCorpse", "target") ..
+            "|attack=" .. unitTri("UnitCanAttack", "player", "target") ..
+            "|react=" .. unitTri("UnitReaction", "target", "player") ..
+            "|thp=" .. thp .. "|thpmax=" .. thpmax ..
             "|debuff=" .. firstDebuffTexture() ..
             "|map=" .. mapPosText()
         )
