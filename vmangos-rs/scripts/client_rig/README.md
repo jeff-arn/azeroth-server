@@ -500,6 +500,144 @@ per-head capture proven with numbers, A driven login→world green in a
 shared run, full synchronized green pending (login-serialization fix in
 place, awaiting one confirmation run).
 
+## Smoke inventory — final disposition (JEF-265)
+
+Re-walked 2026-12-07 over every script in `vmangos-rs/scripts/`,
+the testing-rules smoke section, all deferred atlas items, and the
+harnesses the first inventory missed (`login_train_audit.py`,
+`update_burst_validator.py`, `character_state_dump.py`). No silent
+omissions: every item below carries exactly one disposition —
+(a) migrated to RigPilot (case + passing run dir), (b) stays
+wire-level (packet/DB assertions are the right layer), or
+(c) stays manual/atlas (no sensor exists, reason recorded).
+
+Tracking notes, not code: **JEF-256 is still OPEN** — the
+game-testing→main PR is the parent's step; do not mark it done.
+`scenario_two_client.py` stays **untracked**: the two-head design is
+unproven (both confirm runs died pre-auth), so it must not land as
+if it were a passing gate; this README section is its honest
+record. (The section itself landed in `0bbd4e9c`; the runner did
+not.)
+
+### (a) Migrated to RigPilot
+
+Default gate first — this batch runs green with in-session reset,
+no relog (`PILOT-SPIKE-PASS`):
+
+| Case | Verdict | Evidence run |
+|---|---|---|
+| `fireball` (Fireball 133) | Default PASS, health-drop | `pilot-20261207-021109`, `pilot-20261207-043556` |
+| `frostbolt` (Frostbolt 116) | Default PASS, health-drop | same two batches |
+| `fire-blast` (Fire Blast 2136, instant) | Default PASS, health-drop, START-exempt | same two batches |
+| `pyroblast` (Pyroblast 11366, kill blow, `no_tab`) | Default PASS, target-gone-after-band | same two batches |
+
+Opt-in cases — sensor exists, each with its terminal state:
+
+| Case | Verdict | Evidence run |
+|---|---|---|
+| `multi-cast` (Fireball/Frostbolt/Fireball, no reset) | Opt-in wedge regression; JEF-259 STOP documented, never asserted | `pilot-20261206-225928` |
+| `arcane-missiles` (5143) | Opt-in; engine channel-tick fix LANDED, live blocker is client mask-0 SelfCast (JEF-258) | `pilot-20261206-170955` |
+| `rend` (6546, warrior) | Opt-in RED — 5875 never-clearing action wedge with full identity (JEF-257) | `pilot-20261207-004142`, `pilot-20261206-235401`, `pilot-20261207-001718` |
+| `scorch` (2948) | Opt-in RED x3 — all on the dead-B5 stock coordinate, never honestly tested; carries `click_x=196` for a future run | pair + solo + solo+LOS-adjust (JEF-260) |
+| `hamstring` (1715, warrior) | Opt-in UNRUN — shares Rend's wedge risk | wedge risk per `pilot-20261207-004142` |
+| `frost-armor` (168, buffwatch) | Opt-in RED — honest sensor; dispatch bug fixed, UNRUN per retry cap | `pilot-20261207-022710`, `-023227`, `-023549` |
+| `evocation` (12051, manawatch) | Opt-in GREEN (`rise=365`, channeled) | `pilot-20261207-024009` |
+| `xp-kill` (xpwatch) | Opt-in RED — one-cast kill blocked three ways (wedge, health-ignore, de-level grant strip) | `pilot-20261207-024717`, `-025216`, `-025643` |
+| `death` (deathwatch) | Opt-in RED — kill actuation unproven (trogg never aggroed / pull inconclusive) | `pilot-20261207-030312`, `-030817`, `-031311` |
+| `castbar` (Fireball visual) | Opt-in GREEN — bar fill 0.117→0.619 over 6 frames (JEF-264) | `pilot-20261207-053746` |
+
+Superseded driver: `vmangos-rs/scripts/orb_client_drive.py` (lost
+OrbStack VM) — its drive verbs live on in `rig.py` (`click`,
+`type`, `key`, `hold`, `shot`, `login`, `status`), so nothing it
+did is uncovered.
+
+### (b) Stays wire-level
+
+Packet/DB assertions are the right layer for these — a graphical
+client adds no signal, only flake:
+
+- `scenario_golden.py` — the automated nautilus baseline itself:
+  asserts are client liveness, screenshot production,
+  `characters.online` transitions, and the `/say` token in
+  `WoWChatLog.txt` (`CLIENT-SMOKE-PASS`, `run-20261206-104222`).
+  Screenshots stay evidence-only. No sensor migration needed.
+- `login_train_audit.py` — ordered login-train milestones
+  (verify-world, account-data MD5, friend/ignore, MOTD, rest,
+  bindpoint) against the C++ oracle sequence; per-packet
+  assertions by construction.
+- `update_burst_validator.py` — strict parse of the world-login
+  `UpdateData` burst (mask widths, trailing bytes, DBC display
+  fields); the real-client-facing counterpart to the
+  opcode tally, still asserted as bytes.
+- `character_state_dump.py` — Phase 6 differential save oracle:
+  two dumps around login/logout diff cleanly; DB-diff is the
+  assertion layer (backs the ghost-save legs).
+- Scripted wire probes — `death_wire_probe.py` (death loop incl.
+  corpse reclaim past the 30 s delay, spirit-healer and
+  ghost-logout paths), `starter_quest_wire_probe.py` (Coldridge
+  loop incl. the save-diff mail-grant regression), plus
+  `default_gossip`, `default_spell_cast`, `go_quest`, `gossip`,
+  and `projectile_spell_wire_probe` (Fireball flight): all
+  packet/DB asserted, no pixel content.
+- Spell differential harnesses — `spell_campaign.py` (matrix
+  campaign), `spell_dot_depth.py`, `spell_form_boost_diff.py`,
+  `spell_modifier_isolation*.py`, `spell_passive_diff*.py`,
+  `spell_rank_residuals.py`, `spell_reincarnation_diff.py`:
+  with/without talent deltas measured on the wire.
+- `phase3_scripted_login.py` / `phase4_scripted_world.py` —
+  scripted bench e2e (char-enum oracle compare, negative-login
+  kick, heartbeat-accepted movement, logout-complete flags).
+- `two_client_smoke.py` — session/socket visibility + movement
+  relay over real sockets (the in-process map test's
+  counterpart, plus AuthCrypt both directions). The
+  real-client group/relay UX is the separate (c) item below.
+- Frameworks and shims — `logon_client.py` (stdlib SRP6),
+  `scripted_driver.py` (protocol movement/combat driver),
+  `world_client.py` (Rust-realmd → C++-mangosd shadow run).
+- Data generators — every `*_oracle_gen.py` / `*_table_gen.py`
+  (char-enum, character-load, DBC, detour, gridmap, opcode,
+  spell-math, spell-matrix, spline, update-fields, vmap,
+  class-spells, commands, talents): test the generator, not
+  the output, per test hygiene. Not smokes.
+
+### (c) Stays manual/atlas
+
+No sensor exists; each reason reuses the slice verdict that
+proved it:
+
+- Two-client group play + whisper UX (JEF-263 RED): one-head
+  focus unfixable under this Xvfb (measured), two-head design
+  unproven pre-auth. Scripted relay stays covered by
+  `two_client_smoke.py` above; anything needing two eyes stays
+  here. Design files stay uncommitted per above.
+- Bot-AI 5-man Deadmines (tank survival, healer mana, caster
+  range discipline, formation stacking/jitter, clean pulls):
+  judgment with no sensor; stays on atlas per testing rules.
+- Movement feel, frame-rate/timing, and rendering judgment
+  llvmpipe cannot answer: atlas by definition (rig renders
+  via llvmpipe; never a frame-rate test).
+- Real-GPU rendering + 3D projectile presence (JEF-264):
+  deliberately unasserted — burst frames are evidence-for-eyes
+  only; no stable llvmpipe signature exists.
+- WNL greeted-addon features (achievements, dual-spec): stock
+  silence is covered by the nautilus default (no addons
+  staged); greeted behavior needs the addon provisioned in
+  the client under test plus human judgment — atlas.
+- Rend landing as melee proof (JEF-257): the opt-in case above
+  documents the wedge; a green melee kill needs atlas eyes.
+- Aura confirm, XP one-shot, death-by-aggro (JEF-261 REDs):
+  sensor proven, setup blocked — quest/XP/loot window
+  actuation has no questgiver in arrange range and no
+  deterministic corpse-click path; stays manual.
+- AM live damage (JEF-258): engine fix landed; the remaining
+  mask-0 SelfCast block is client behavior, provable only by
+  watching a real client — atlas if ever re-driven.
+
+Out of smoke scope (noted so the walk is complete):
+top-level `scripts/generate_*` (talent builds, achievement
+catalogue) are data-gen covered by ruff/pytest, and
+`scripts/*.sh` are ops — neither asserts client behavior.
+
 ## Interactive driving
 
 For a bug that needs exploratory checks rather than the fixed scenario:
