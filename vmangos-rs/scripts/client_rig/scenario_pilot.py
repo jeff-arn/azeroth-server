@@ -244,9 +244,11 @@ CASES = [
     },
     # Opt-in, JEF-261 aura family (self side): Frost Armor R1
     # (168) self-buff. buffwatch baselines the player buff list
-    # and PASSes on any addition — no texture guess, no target,
-    # no range. Button 1 reuses the proven x=62 coordinate
-    # (solo run: only this case's spell is granted).
+    # and PASSes only when the gained buffs contain the expected
+    # aura texture (JEF-272) — no target, no range. Expected
+    # texture is measured, not guessed: run 023227 baselined
+    # Spell_Frost_FrostArmor02. Button 1 reuses the proven x=62
+    # coordinate (solo run: only this case's spell is granted).
     {
         "key": "frost-armor",
         "char": "mage",
@@ -254,13 +256,17 @@ CASES = [
         "spell_id": 168,
         "button": 1,
         "kind": "buff",
+        "expect_texture": "Spell_Frost_FrostArmor02",
         "opt_in": True,
     },
     # Opt-in, JEF-261 heal/mana family: Evocation R1 (12051)
     # channel with the mana pool SQL-drained to ~20%. manawatch
-    # measures the regen slope for 8 s, then PASSes when mana
-    # beats the extrapolated baseline by 150 (channel gain is
-    # in the hundreds). Ally-heal legs (Druid 5187) stay
+    # measures the regen slope for 8 s, then PASSes only when
+    # mana beats the extrapolated baseline by 150 (channel gain
+    # is in the hundreds) AND the channel was observed
+    # (CHANNEL_START, the 5875 channel signal per JEF-259) AND
+    # the channel start shows no cast drain vs READY (JEF-272
+    # cost/channel/gain). Ally-heal legs (Druid 5187) stay
     # wire-only: they need a second simultaneous client, which
     # is JEF-263's subject, not this slice's.
     {
@@ -277,7 +283,9 @@ CASES = [
     # Opt-in, JEF-261 quest/XP family: the mage de-leveled to 5
     # (captured + restored by the runner) one-shots the Timber
     # Wolf dummy with Pyroblast; xpwatch PASSes only on a UnitXP
-    # rise. One cast only: the 5875 stuck cast bar (JEF-259)
+    # rise tied to kill credit (JEF-272: the rise needs a target
+    # cleared after interact evidence). One cast only: the 5875
+    # stuck cast bar (JEF-259)
     # silently wedges every later timed cast in the same session
     # (run 024717: one START then 50 s of silent yellow).
     # Weakening via health_percent is a dead path (the server
@@ -297,6 +305,9 @@ CASES = [
         "kind": "xp",
         "sensor_cmd": "/rig xpwatch Pyroblast",
         "expect": "RESULT|PASS|xpwatch",
+        # JEF-272: the XP rise must tie to kill credit — a rise
+        # with no clearing kill never passes.
+        "expect_re": r"RESULT\|PASS\|xpwatch\|.*kill=true",
         "set_level": 5,
         "click_x": 196,
         "click_interval": 10.0,
@@ -310,6 +321,9 @@ CASES = [
     # ghost, asserts the saved-ghost flags, re-enters as a ghost,
     # and SQL-revives. Corpse reclaim past the 30 s delay stays
     # in the death wire probe (scripted driver walks back).
+    # JEF-272: deathwatch tracks the victim's HP, so a timeout
+    # distinguishes a miss (no HP drop) from non-retaliation
+    # (drop, no death) in the RESULT detail.
     {
         "key": "death",
         "char": "mage",
@@ -897,6 +911,9 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
         "ok": ok,
         # JEF-261: flushed-PASS substring override (xpwatch etc.).
         "expect": case.get("expect") or f"RESULT|PASS|sensor|{case['spell']}",
+        # JEF-272: optional anti-vacuity regex from the case
+        # (xpwatch kill=true); None keeps the plain substring.
+        "expect_re": case.get("expect_re"),
     }
 
 
@@ -1248,7 +1265,7 @@ def run_buff_case(steps: golden.Steps, case: dict, index: int) -> dict:
     """Self-buff case: no target, no walk — click once, the
     buffwatch PASSes on any player buff gain."""
     key = case["key"]
-    golden.chat("/rig buffwatch")
+    golden.chat(f"/rig buffwatch {case.get('expect_texture', '')}".rstrip())
     time.sleep(2)
     golden.shot_checked(steps, f"{index:02d}-{key}-start")
     initial = status_color()
@@ -1269,9 +1286,11 @@ def run_buff_case(steps: golden.Steps, case: dict, index: int) -> dict:
             "saw_yellow": False,
             "ok": False,
             "expect": "RESULT|PASS|buffwatch",
-            # The gain must name a real texture: a PASS whose
-            # now= field is empty is vacuous (run 022710).
-            "expect_re": r"RESULT\|PASS\|buffwatch\|gain\|.*\|now=\S",
+            # The gain must name a real texture (run 022710
+            # vacuity) AND match the expected aura texture
+            # (JEF-272 gating): the host passes expect_texture
+            # to /rig buffwatch and requires matched=1 here.
+            "expect_re": r"RESULT\|PASS\|buffwatch\|gain\|.*\|now=\S.*\|matched=1",
         }
     rig.click(case_click_x(case), 744)
     reached = golden.wait_until(lambda: status_color() in ("green", "magenta"), 30, interval=0.5)
@@ -1289,9 +1308,11 @@ def run_buff_case(steps: golden.Steps, case: dict, index: int) -> dict:
         "saw_yellow": False,
         "ok": ok,
         "expect": "RESULT|PASS|buffwatch",
-        # The gain must name a real texture: a PASS whose
-        # now= field is empty is vacuous (run 022710).
-        "expect_re": r"RESULT\|PASS\|buffwatch\|gain\|.*\|now=\S",
+        # The gain must name a real texture (run 022710
+        # vacuity) AND match the expected aura texture
+        # (JEF-272 gating): the host passes expect_texture
+        # to /rig buffwatch and requires matched=1 here.
+        "expect_re": r"RESULT\|PASS\|buffwatch\|gain\|.*\|now=\S.*\|matched=1",
     }
 
 
@@ -1335,12 +1356,16 @@ def run_mana_case(steps: golden.Steps, case: dict, index: int) -> dict:
         "saw_yellow": True,
         "ok": ok,
         "expect": "RESULT|PASS|manawatch",
+        # JEF-272: the flushed PASS must carry the channel,
+        # cost, and gain assertions — a bare rise is not
+        # enough (a wrong-spell click also moves mana).
+        "expect_re": r"RESULT\|PASS\|manawatch\|.*channeled=true.*costok=true",
     }
 
 
 def run_death_case(steps: golden.Steps, case: dict, index: int, info: str, account_id: int) -> dict:
     """Corpse/ghost case: the arranged 10-HP mage dies to the
-    adjacent trogg, releases via RepopMe, and PASSes as a ghost;
+    arranged dummy's retaliation, releases via RepopMe, and PASSes as a ghost;
     the host then asserts the corpse row, camps as a ghost,
     asserts the saved-ghost flags, re-enters as a ghost, and
     leaves the SQL revive to the caller (restore_fixture)."""

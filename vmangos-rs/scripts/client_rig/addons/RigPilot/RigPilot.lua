@@ -14,10 +14,16 @@
 --   /rig sensor <spell> [band] range/health watcher for host casts
 --   /rig resetwatch <spell>   readiness gate between cases (JEF-262)
 --   /rig release              SpellStopCasting + ClearTarget (JEF-262)
---   /rig buffwatch             self-buff gain watcher (aura family)
---   /rig manawatch             regen-baselined mana-gain watcher
+--   /rig buffwatch [texture]   self-buff gain watcher (aura family);
+--                              PASS only when the gained buffs contain
+--                              the expected texture basename
+--   /rig manawatch             regen-baselined mana-gain watcher;
+--                              PASS needs channel + cost + gain
 --   /rig xpwatch <spell> [band] sensor strip, PASS only on XP rise
---   /rig deathwatch            dead/ghost watcher (death family)
+--                              tied to kill credit
+--   /rig deathwatch            dead/ghost watcher (death family);
+--                              timeouts distinguish miss vs
+--                              non-retaliation via target HP
 --   /rig questlog              one-shot quest-log dump (no verdict)
 --   /rig target                one TargetNearestEnemy probe
 --   /rig move                  one MoveForwardStart probe (2 s)
@@ -525,11 +531,15 @@ local function startSensor(spell, band)
     )
 end
 
--- Buffwatch (JEF-261 aura family, self side): baselines the
--- player buff list and PASSes on any addition. No target, no
--- range, no texture guess — the gained texture lands in the
--- PASS detail and the host records it post-hoc.
-local function startBuffwatch()
+-- Buffwatch (JEF-261 aura family, self side; JEF-272 gates the
+-- texture): baselines the player buff list. With an expected
+-- texture basename the watcher PASSes only when the gained buffs
+-- contain it — a wrong-buff gain is watched past, never passed.
+-- Without one it keeps the old any-gain behavior. No target, no
+-- range.
+local function startBuffwatch(expect)
+    local want = expect or ""
+    want = string.gsub(want, "^%s*(.-)%s*$", "%1")
     job = {
         mode = "buffwatch",
         spell = "buffwatch",
@@ -537,18 +547,27 @@ local function startBuffwatch()
         castAt = 0,
         nextState = 0,
         baseBuffs = buffsText(),
+        expect = want,
     }
     setStatus(0, 0, 0)
-    emit("JOB|BUFFWATCH|base=" .. job.baseBuffs .. "|baselen=" .. string.len(job.baseBuffs))
+    emit("JOB|BUFFWATCH|base=" .. job.baseBuffs .. "|baselen=" .. string.len(job.baseBuffs) .. "|expect=" .. want)
 end
 
--- Manawatch (JEF-261 heal/mana family): regen-baselined mana
--- gain for a channel (Evocation). Phase 1 (8 s, strip black)
--- measures the regen slope with no casts; the strip then goes
--- yellow (host clicks); PASS when mana beats the extrapolated
--- baseline by MANA_RISE (channel gain is hundreds; regen over
--- ~15 s is tens). Host records the absolute rise post-hoc.
+-- Manawatch (JEF-261 heal/mana family; JEF-272 asserts
+-- cost/channel/gain): regen-baselined mana gain for a channel
+-- (Evocation). Phase 1 (8 s, strip black) measures the regen
+-- slope with no casts; the strip then goes yellow (host clicks);
+-- PASS when mana beats the extrapolated baseline by MANA_RISE
+-- (channel gain is hundreds; regen over ~15 s is tens) AND the
+-- channel was observed (SPELLCAST_CHANNEL_START, the 5875
+-- completion signal for channels per JEF-259 — timed
+-- SPELLCAST_START/STOP is never required) AND the channel start
+-- shows no cast drain vs READY (Evocation costs nothing; a
+-- misclick on a damage spell would read low). Host records the
+-- absolute rise post-hoc.
 local MANA_RISE = 150
+-- Regen-timing slop for the cost anchor (integers per tick).
+local MANA_COST_TOL = 5
 
 local function startManawatch()
     local _, _, mana, _ = playerAbs()
@@ -826,8 +845,10 @@ local function dumpQuestlog()
 end
 
 -- Xpwatch shares the sensor strip/range behavior but PASSes
--- only on a UnitXP rise; the damage terminals are replaced by a
--- 15 s grace window after a target-clearing kill.
+-- only on a UnitXP rise tied to kill credit (JEF-272): the rise
+-- needs a target that cleared after interact evidence (the
+-- grace-window branch below records the credit). A rise with no
+-- credit (rest tick, quest grant) is recorded, never passed.
 local function xpRise()
     local xp, _ = playerXp()
     local cur = tonumber(xp)
@@ -844,8 +865,15 @@ local function sensorTick()
         return
     end
     if job.mode == "xpwatch" and xpRise() then
-        finish(true, "xpwatch|xp-rise|base=" .. tostring(job.baseXp))
-        return
+        if job.killCredit then
+            finish(true, "xpwatch|xp-rise|base=" .. tostring(job.baseXp) .. "|kill=true")
+            return
+        end
+        -- Rise with no kill credit: log once, keep watching.
+        if not job.noCreditLogged then
+            job.noCreditLogged = true
+            emit("XPWATCH|RISE-NOCREDIT|base=" .. tostring(job.baseXp))
+        end
     end
     local exists = callGlobal("UnitExists")
     local hasTarget = exists and exists("target")
@@ -883,9 +911,11 @@ local function sensorTick()
             return
         end
         -- Xpwatch: a clearing kill starts the XP grace window
-        -- instead of passing — the verdict needs the XP rise.
+        -- instead of passing — the verdict needs the XP rise —
+        -- and records the kill credit the rise must tie to.
         if job.mode == "xpwatch" and job.graceUntil == 0 then
             job.graceUntil = GetTime() + 15
+            job.killCredit = true
             emit("XPWATCH|GRACE")
         end
     end
@@ -976,8 +1006,17 @@ local function buffwatchTick()
     -- tick "" must keep watching, never pass (run 022710 passed
     -- 0.09 s after start with base= and now= both empty).
     if now ~= "" and now ~= job.baseBuffs then
-        finish(true, "buffwatch|gain|base=" .. job.baseBuffs .. "|now=" .. now)
-        return
+        if not job.expect or job.expect == "" then
+            finish(true, "buffwatch|gain|base=" .. job.baseBuffs .. "|now=" .. now)
+            return
+        end
+        -- Expected texture set (JEF-272): the gained buffs must
+        -- contain it. Any other gain is watched past, never
+        -- passed — the PASS detail names the match.
+        if string.find(now, job.expect, 1, true) then
+            finish(true, "buffwatch|gain|base=" .. job.baseBuffs .. "|now=" .. now .. "|expect=" .. job.expect .. "|matched=1")
+            return
+        end
     end
     setStatus(0, 0, 0)
     if GetTime() >= job.nextState then
@@ -1005,10 +1044,22 @@ local function manawatchTick()
     end
     setStatus(1, 1, 0)
     local expected = job.mana0 + job.slope * (GetTime() - job.readyAt)
-    if cur >= expected + MANA_RISE then
+    -- Cost anchor: regen only rises, so channel-start mana at
+    -- MANA_COST_TOL under READY means the click spent mana
+    -- (wrong spell) — never a pass.
+    local costOk = (job.chanMana or 0) + MANA_COST_TOL >= (job.mana0 or 0)
+    if cur >= expected + MANA_RISE and job.channeled and costOk then
         finish(true, "manawatch|rise=" .. tostring(cur - job.mana0) ..
-            "|channeled=" .. tostring(job.channeled))
+            "|channeled=true|costok=true")
         return
+    end
+    -- Bounded evidence for a timeout: gain/channel/cost facts
+    -- every 5 s (SavedVariables caps at 300 lines; a 120 s run
+    -- emits at most 24).
+    if GetTime() >= (job.manaNext or 0) then
+        job.manaNext = GetTime() + 5
+        emit("MANA|cur=" .. tostring(cur) .. "|channeled=" .. tostring(job.channeled == true) ..
+            "|costok=" .. tostring(costOk) .. "|rise=" .. tostring(cur - (job.mana0 or 0)))
     end
 end
 
@@ -1025,6 +1076,21 @@ local function deathwatchTick()
         finish(true, "deathwatch|ghost|cpos=" .. corpsePos())
         return
     end
+    -- Pull discrimination (JEF-272): track the arranged
+    -- victim's HP while targeted. A timeout with no HP drop is
+    -- a miss (aim/coordinate); a drop with no retaliation death
+    -- is mob AI, not aim. Re-baselines on target switch.
+    local exists = callGlobal("UnitExists")
+    if exists and exists("target") then
+        local thp = targetHp()
+        local tname = targetName()
+        if thp ~= "-1" and (not job.baseThp or tname ~= (job.victim or "")) then
+            job.victim = tname
+            job.baseThp = tonumber(thp)
+        elseif thp ~= "-1" and job.baseThp and tonumber(thp) < job.baseThp then
+            job.pullHit = true
+        end
+    end
     if dead == "1" then
         setStatus(1, 0, 0)
     else
@@ -1032,10 +1098,21 @@ local function deathwatchTick()
     end
     if GetTime() >= job.nextState then
         job.nextState = GetTime() + 1
+        local thp = targetHp()
         emit(
             "STATE|death|pdead=" .. dead .. "|pghost=" .. ghost ..
-            "|cpos=" .. corpsePos() .. "|map=" .. mapPosText()
+            "|cpos=" .. corpsePos() .. "|map=" .. mapPosText() ..
+            "|target=" .. targetName() .. "|thp=" .. thp ..
+            "|pullhit=" .. tostring(job.pullHit == true)
         )
+    end
+    -- Beat the generic timeout by one tick so the
+    -- discriminating facts land in the RESULT detail instead of
+    -- a bare mode|spell|timeout.
+    if job.deadline - GetTime() < 0.15 then
+        finish(false, "deathwatch|timeout|pullhit=" .. tostring(job.pullHit == true) ..
+            "|pdead=" .. dead .. "|victim=" .. tostring(job.victim or ""))
+        return
     end
 end
 
@@ -1116,10 +1193,12 @@ frame:SetScript("OnEvent", function()
         if job and ev == "SPELLCAST_START" then
             job.castAt = GetTime()
         end
-        -- Channel flag for manawatch (Evocation): recorded in the
-        -- PASS detail, not asserted — gain is the verdict.
+        -- Channel flag + cost anchor for manawatch (Evocation):
+        -- the PASS needs both, so both are captured here.
         if job and ev == "SPELLCAST_CHANNEL_START" then
             job.channeled = true
+            local _, _, chanMana = playerAbs()
+            job.chanMana = tonumber(chanMana)
         end
         if job and job.castAt and job.castAt > 0 then
             if ev == "SPELLCAST_STOP" then
@@ -1214,7 +1293,7 @@ SlashCmdList["RIGPILOT"] = function(msg)
     elseif cmd == "release" then
         startRelease()
     elseif cmd == "buffwatch" then
-        startBuffwatch()
+        startBuffwatch(rest)
     elseif cmd == "manawatch" then
         startManawatch()
     elseif cmd == "xpwatch" and rest ~= "" then

@@ -302,8 +302,12 @@ so it is a poor pilot spell.
 Damage-only legs not in the default batch, with reasons. Scorch
 R1 (`--case scorch`, opt-in) never initiated a cast in three
 runs — but all three predate the B5-coordinate fix and two
-targeted live wanderers, so it was never honestly tested; it
-carries `click_x=196` for a future disposition run. Hamstring R1
+targeted live wanderers, so it was never honestly tested. The
+JEF-272 disposition run on the corrected `click_x=196`
+(`pilot-20261207-103941`) is GREEN: `START` 1, zero blocked
+errors, kill by `target-gone-after-band` with LOS evidence —
+single run, so it stays opt-in pending a reproduction plus
+coordinator disposition for any default move. Hamstring R1
 (`--case hamstring`, opt-in, unrun) is the next melee leg after
 Rend and shares its 5875 never-clearing action-state wedge
 risk (`pilot-20261207-004142`). Self-AoE damage (Frost Nova,
@@ -323,6 +327,14 @@ screenshot-steering supplement, not packet-level assertions.
 Behaviors with no sensor (heals, loot windows, tooltip
 layout, a second client) stay manual/atlas until a
 sensor exists.
+
+Editing the addon itself: there is no `luac` on nautilus, so
+the pre-commit hook runs the stdlib-only
+`check_rig_lua.py` balanced-block gate on staged
+`addons/*.lua` instead of a real parse. It catches missing or
+extra `end`s, unclosed strings/long brackets, and unbalanced
+parens — wrong-arity and nil-global mistakes still need eyes
+on the run's client log, which stays the backstop.
 
 ## Visual cast-bar gate (JEF-264)
 
@@ -370,21 +382,38 @@ cases run solo (`--case <key>`) and stay out of the default batch.
 
 **Addon commands** (`/rig ...`):
 
-- `buffwatch` — baselines the player buff list, `PASS`es on any
-  addition. No target, no range. Detail names the gained
-  texture (`buffwatch|gain|base=...|now=...`).
+- `buffwatch [expected-texture]` — baselines the player buff
+  list. With an expected texture basename, `PASS`es only when
+  the gained buffs contain it (JEF-272: a wrong-buff gain is
+  watched past, never passed); without one, `PASS`es on any
+  addition. No target, no range. Detail names the match
+  (`buffwatch|gain|base=...|now=...|expect=...|matched=1`).
 - `manawatch` — 8 s regen-slope baseline (strip black), then
-  yellow; `PASS`es when mana beats the extrapolated baseline by
-  150 (`manawatch|rise=<n>|channeled=<bool>`).
+  yellow; `PASS`es only when mana beats the extrapolated
+  baseline by 150 (gain) AND `SPELLCAST_CHANNEL_START` was
+  observed (channel — the 5875 channel signal per JEF-259,
+  never timed `START`/`STOP`) AND the channel start shows no
+  cast drain vs READY (cost; Evocation costs nothing, so a
+  misclick on a damage spell reads low). A `MANA|` line every
+  5 s carries the facts for timeouts
+  (`manawatch|rise=<n>|channeled=true|costok=true`).
 - `xpwatch <spell> [band]` — same strip/range behavior as
-  `sensor`, but `PASS`es only on a `UnitXP` rise. A
-  target-clearing kill starts a 15 s grace window instead of the
-  target-gone verdict. Missing `UnitXP` fails fast
-  (`xpwatch|no-xp-api`).
+  `sensor`, but `PASS`es only on a `UnitXP` rise tied to kill
+  credit (JEF-272): a target-clearing kill starts a 15 s grace
+  window instead of the target-gone verdict and records the
+  credit; a rise with no credit is logged once
+  (`XPWATCH|RISE-NOCREDIT`), never passed. Missing `UnitXP`
+  fails fast (`xpwatch|no-xp-api`).
 - `deathwatch` — no target. Strip black alive, red dead, green
   `PASS` on ghost (`deathwatch|ghost|cpos=<x,y>`). Immediate
-  `PASS` when started already a ghost (relog proof). Missing
-  `UnitIsGhost` fails fast (`deathwatch|no-ghost-api`).
+  `PASS` when started already a ghost (relog proof). The
+  watcher tracks the victim's HP while targeted: `STATE|death`
+  rows carry `target`/`thp`/`pullhit`, and a timeout finishes
+  with the discriminating facts (`deathwatch|timeout|
+  pullhit=<bool>|pdead=<0/1>|victim=<name>`) — no HP drop is a
+  miss (aim/coordinate), a drop with no death is
+  non-retaliation (mob AI). Missing `UnitIsGhost` fails fast
+  (`deathwatch|no-ghost-api`).
 - `questlog` — one-shot `QUEST|` dump (count, titles, leader
   boards). No verdict. Unrun: no questgiver stands within safe
   arrange range of the proven ground.
@@ -418,15 +447,18 @@ constantly and `SavedVariables` caps at 300 lines).
 **Family dispositions** (all evidence under `.rig-runs/`):
 
 - Aura (`--case frost-armor`, Frost Armor R1 168 self-buff,
-  button 1 at the proven x=62): sensor honest, migration RED —
-  the first run passed vacuously (0.09 s, empty-vs-empty; cause
+  button 1 at the proven x=62): migration GREEN, opt-in — the
+  first run passed vacuously (0.09 s, empty-vs-empty; cause
   unexplained, guarded so it cannot recur: gains to/from empty
   never pass, and the host requires a non-empty `now=`), then
   two honest reds (a previous click had genuinely applied the
   aura across sessions, baselined `Spell_Frost_FrostArmor02`;
   then a harness bug — the offline aura purge never ran for
-  `kind=buff` — fixed, unrun per retry cap). Evidence:
-  `pilot-20261207-022710`, `-023227`, `-023549`.
+  `kind=buff` — fixed). JEF-272 hardened the gate (expected
+  texture `Spell_Frost_FrostArmor02`, host requires
+  `matched=1`) and the confirm run is GREEN, exit 0:
+  `pilot-20261207-103705`. Evidence:
+  `pilot-20261207-022710`, `-023227`, `-023549`, `-103705`.
 - Mana (`--case evocation`, Evocation R1 12051, pool drained to
   100): GREEN in `pilot-20261207-024009` (`rise=365`,
   `channeled=true`, flushed `PASS`). Note the Evocation
@@ -489,9 +521,12 @@ independent focusable root window. B's `Data` tree is a symlink to the
 golden source (the client only reads MPQs); WTF/Logs/WDB stay private
 per client. Logins are serialized (A fully through the realm picker
 before B boots): a second client's wine/llvmpipe startup pegs the VM's
-CPUs, and keystrokes landing in that window get misdelivered (run
-`two-client-20261207-050727` typed its password into the account field
-and auth rejected it).
+CPUs, and keystrokes landing in that window get misdelivered (observed
+while driving run `two-client-20261207-050727` — password typed into
+the account field; that run's step record still shows both logins
+submitted, so the durable pre-auth-failure evidence is the
+`two-client-20261207-051635` / `-052207` pair, both `login-a-submit`
+False with A never past the login screen).
 
 Resource budget on `wowvm` (6 GiB profile, all measured 2026-12-07):
 
@@ -518,9 +553,12 @@ If OOM recurs, do not retry into it: record the cgroup/RSS numbers and
 fall back to single-client legs or atlas.
 
 Status: design + implementation landed; two-client coexistence and
-per-head capture proven with numbers, A driven login→world green in a
-shared run, full synchronized green pending (login-serialization fix in
-place, awaiting one confirmation run).
+per-head capture proven with numbers, A driven login→world in a shared
+run on the one-head design (`two-client-20261207-045720`,
+`enter-world-a` True) — not yet repeated on two-head (`-050727` reached
+only the A world screenshot with `online=[]`, `-051635` / `-052207`
+lost A at login submit) — full synchronized green pending
+(login-serialization fix in place, awaiting one confirmation run).
 
 ## Smoke inventory — final disposition (JEF-265)
 
@@ -559,11 +597,11 @@ Opt-in cases — sensor exists, each with its terminal state:
 |---|---|---|
 | `multi-cast` (Fireball/Frostbolt/Fireball, no reset) | Opt-in wedge regression; JEF-259 STOP documented, never asserted | `pilot-20261206-225928` |
 | `arcane-missiles` (5143) | Opt-in; engine channel-tick fix LANDED, live blocker is client mask-0 SelfCast (JEF-258) | `pilot-20261206-170955` |
-| `rend` (6546, warrior) | Opt-in RED — 5875 never-clearing action wedge with full identity (JEF-257) | `pilot-20261207-004142`, `pilot-20261206-235401`, `pilot-20261207-001718` |
-| `scorch` (2948) | Opt-in RED x3 — all on the dead-B5 stock coordinate, never honestly tested; carries `click_x=196` for a future run | pair + solo + solo+LOS-adjust (JEF-260) |
+| `rend` (6546, warrior) | Opt-in RED — 5875 never-clearing action wedge with full identity (JEF-257) | `pilot-20261207-004142`, `pilot-20261206-235401`, `pilot-20261207-001718`, island-era `pilot-20261207-094245` |
+| `scorch` (2948) | Opt-in GREEN — single honest run on the corrected `click_x=196` (JEF-272): `START` 1, zero blocked errors, kill by `target-gone-after-band`, LOS evidence `target=Timber Wolf with arange/band`; stays opt-in pending a reproduction run + coordinator disposition for any default move | `pilot-20261207-103941` (prior RED x3 on the dead-B5 coordinate: pair + solo + solo+LOS-adjust, JEF-260) |
 | `hamstring` (1715, warrior) | Opt-in UNRUN — shares Rend's wedge risk | wedge risk per `pilot-20261207-004142` |
-| `frost-armor` (168, buffwatch) | Opt-in RED — honest sensor; dispatch bug fixed, UNRUN per retry cap | `pilot-20261207-022710`, `-023227`, `-023549` |
-| `evocation` (12051, manawatch) | Opt-in GREEN (`rise=365`, channeled) | `pilot-20261207-024009` |
+| `frost-armor` (168, buffwatch) | Opt-in GREEN — hardened texture gate (JEF-272): `RESULT\|PASS\|buffwatch\|gain\|...\|now=Spell_Frost_FrostArmor02\|...\|matched=1`, exit 0 | `pilot-20261207-103705` (prior REDs: `pilot-20261207-022710` vacuous, `-023227`, `-023549` honest) |
+| `evocation` (12051, manawatch) | Opt-in GREEN (`rise=365`, channeled — case PASS; run exit 1 on the pre-fix jef232 START gate, channels now exempt in-tree) | `pilot-20261207-024009` |
 | `xp-kill` (xpwatch) | Opt-in RED — one-cast kill blocked three ways (wedge, health-ignore, de-level grant strip) | `pilot-20261207-024717`, `-025216`, `-025643` |
 | `death` (deathwatch) | Opt-in RED — kill actuation unproven (trogg never aggroed / pull inconclusive) | `pilot-20261207-030312`, `-030817`, `-031311` |
 | `castbar` (Fireball visual) | Opt-in GREEN — bar fill 0.117→0.619 over 6 frames (JEF-264) | `pilot-20261207-053746` |

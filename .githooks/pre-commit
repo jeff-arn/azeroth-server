@@ -13,6 +13,8 @@
 #      Ruff lint + format check on staged files, pytest unit suite
 #   4. Legacy C++, when staged vmangos/src C/C++ files exist:
 #      pinned clang-format check (build/CTest stay manual via CI dispatch)
+#   5. Rig Lua, when staged client-addon Lua files exist:
+#      stdlib-only balanced-block check (no luac on nautilus by design)
 #
 # Formatters run in check mode. This hook never rewrites files or the index;
 # fix the reported files, re-stage them, and commit again.
@@ -95,9 +97,19 @@ is_legacy_cpp_relevant() {
     return 1
 }
 
+is_rig_lua_relevant() {
+    case "$1" in
+        vmangos-rs/scripts/client_rig/addons/*.lua)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 is_gate_relevant() {
     is_rust_relevant "$1" || is_python_relevant "$1" || \
-        is_python_test_relevant "$1" || is_legacy_cpp_relevant "$1"
+        is_python_test_relevant "$1" || is_legacy_cpp_relevant "$1" || \
+        is_rig_lua_relevant "$1"
 }
 
 RUST_RELEVANT=0
@@ -105,6 +117,7 @@ PYTHON_RELEVANT=0
 PYTHON_TEST_RELEVANT=0
 PYTHON_CONFIG_RELEVANT=0
 LEGACY_CPP_RELEVANT=0
+RIG_LUA_RELEVANT=0
 
 if [ -n "$STAGED_ALL" ]; then
     while IFS= read -r file; do
@@ -113,6 +126,7 @@ if [ -n "$STAGED_ALL" ]; then
         is_python_relevant "$file" && PYTHON_RELEVANT=1
         is_python_test_relevant "$file" && PYTHON_TEST_RELEVANT=1
         is_legacy_cpp_relevant "$file" && LEGACY_CPP_RELEVANT=1
+        is_rig_lua_relevant "$file" && RIG_LUA_RELEVANT=1
         case "$file" in
             pyproject.toml|ruff.toml)
                 PYTHON_CONFIG_RELEVANT=1
@@ -153,6 +167,10 @@ STAGED_PY=$(printf '%s\n' "$STAGED_EXISTING" \
 STAGED_CPP=$(printf '%s\n' "$STAGED_EXISTING" \
     | grep '^vmangos/src/' \
     | grep -E '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$' \
+    || true)
+STAGED_LUA=$(printf '%s\n' "$STAGED_EXISTING" \
+    | grep '^vmangos-rs/scripts/client_rig/addons/' \
+    | grep -E '\.lua$' \
     || true)
 
 executable_path() {
@@ -386,6 +404,28 @@ if [ "$LEGACY_CPP_RELEVANT" -eq 1 ] && [ -n "$STAGED_CPP" ]; then
 
     [ "$CPP_FAIL" -eq 0 ] || fail "clang-format failed. Fix with: clang-format -i <file>; then re-stage."
     warn "legacy C++ was staged: build/CTest are not run by this hook. Run the manual GitHub workflow with run_legacy_cpp before merging."
+fi
+
+# ----------------------------------------------------------------------------
+# 5) Rig Lua balanced-block check (stdlib only; no luac on nautilus)
+# ----------------------------------------------------------------------------
+if [ "$RIG_LUA_RELEVANT" -eq 1 ] && [ -n "$STAGED_LUA" ]; then
+    LUA_PYTHON=""
+    for candidate in "${PRE_COMMIT_PYTHON:-}" "${VIRTUAL_ENV:-}/bin/python" \
+        "$REPO_ROOT/.venv/bin/python" "$REPO_ROOT/dashboard/venv/bin/python" \
+        "$REPO_ROOT/venv/bin/python" "$(command -v python3 2>/dev/null)"; do
+        [ -n "$candidate" ] && [ -x "$candidate" ] || continue
+        LUA_PYTHON="$candidate"
+        break
+    done
+    [ -n "$LUA_PYTHON" ] || fail "no Python found to run the Rig Lua check. Set PRE_COMMIT_PYTHON=/path/to/python."
+    echo "pre-commit: checking staged Rig Lua blocks with $LUA_PYTHON..."
+    LUA_FAIL=0
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        "$LUA_PYTHON" vmangos-rs/scripts/client_rig/check_rig_lua.py "$file" || LUA_FAIL=1
+    done <<< "$STAGED_LUA"
+    [ "$LUA_FAIL" -eq 0 ] || fail "Rig Lua check failed. Fix the unbalanced blocks above, then re-stage."
 fi
 
 echo "pre-commit: all checks passed."
