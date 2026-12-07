@@ -476,6 +476,17 @@ def run_multicast_case(steps: golden.Steps, case: dict, index: int) -> list[dict
     covers each cast's spell. A cast that never reaches terminal
     is failed via `/rig stop` so the failure still carries
     genuine RigPilot RESULT lines, plus a dedicated screenshot.
+
+    LOS-aware arrange (run 224350): the yellow strip only proves
+    IsActionInRange, which is a range oracle, not line of sight —
+    224350 sat at arange=1 staring into the Coldridge slope and a
+    single click fizzled with zero STARTs. So each cast retries
+    its click boundedly (a fizzled click costs no mana and
+    re-clicking an in-flight cast is a harmless no-op), and the
+    FIRST cast alone may walk forward toward the dummy's proven
+    flat ground and retry once: no terminal has completed yet so
+    no stuck cast state can exist, making that correction pure
+    arrange. Later casts inherit the corrected placement.
     """
     key = case["key"]
     target = CHARACTERS[case["char"]]["target"]
@@ -507,6 +518,9 @@ def run_multicast_case(steps: golden.Steps, case: dict, index: int) -> list[dict
                     "spell_id": cast["spell_id"],
                     "button": cast["button"],
                     "cast_index": cast_num,
+                    # No sensor issued: the verifier must not
+                    # demand a segment for this cast.
+                    "sensed": False,
                     "ok": False,
                 }
             )
@@ -537,19 +551,70 @@ def run_multicast_case(steps: golden.Steps, case: dict, index: int) -> list[dict
                     "spell_id": cast["spell_id"],
                     "button": cast["button"],
                     "cast_index": cast_num,
+                    # Sensor was issued (a segment exists) even
+                    # though range never established.
+                    "sensed": True,
                     "ok": False,
                 }
             )
             ok_so_far = False
             continue
+        # Visible-target evidence: the target frame plus this
+        # screenshot name the arranged spawn before any click;
+        # per-segment STATE los-evidence lands post-logout.
+        golden.shot_checked(steps, f"{index:02d}-{tag}-target")
         click_x = 24 + 38 * int(cast["button"])
-        rig.click(click_x, 744)
-        click_at = time.time()
+        final_color = "yellow"
+        last_click_at = 0.0
         # wait_until returns the predicate value (True), not the
         # colour — re-read the strip to learn green vs magenta.
-        reached = golden.wait_until(lambda: status_color() in ("green", "magenta"), 45, interval=0.5)
-        final_color = status_color()
-        if not steps.record(f"{tag}-terminal", bool(reached) and final_color == "green", f"strip={final_color}"):
+        # Bounded click retries: one click can fizzle with zero
+        # START (run 224350) while a later identical click from
+        # the same spot lands (run 222159 fireball needed the
+        # default case's repeated clicks). Fireball R1 is a 1.5 s
+        # cast plus ~1.5 s projectile at this distance, so 10 s
+        # per attempt leaves ample margin without masking a
+        # genuinely stuck state across 3 attempts.
+        for _attempt in range(3):
+            rig.click(click_x, 744)
+            last_click_at = time.time()
+            reached = golden.wait_until(lambda: status_color() in ("green", "magenta"), 10, interval=0.5)
+            final_color = status_color()
+            if bool(reached) and final_color == "green":
+                break
+        click_at = last_click_at
+        adjusted = False
+        if final_color != "green" and cast_num == 1:
+            # LOS correction, first cast only: nothing has reached
+            # terminal yet so no stuck cast state can exist — this
+            # is pure arrange, done in-world (no blind SQL-teleport
+            # retries). Walk toward the target, downhill to the
+            # dummy's proven flat ground, then re-acquire,
+            # re-establish yellow, and run one more click cycle.
+            key_down("w")
+            time.sleep(1.5)
+            key_up("w")
+            time.sleep(1)
+            golden.chat(f"/target {target}")
+            time.sleep(2)
+            re_yellow = golden.wait_until(lambda: status_color() == "yellow", 15, interval=1)
+            adjusted = True
+            steps.record(f"{tag}-los-adjust", bool(re_yellow), f"color={status_color()}")
+            if re_yellow:
+                golden.shot_checked(steps, f"{index:02d}-{tag}-target-readjusted")
+                for _attempt in range(3):
+                    rig.click(click_x, 744)
+                    last_click_at = time.time()
+                    reached = golden.wait_until(lambda: status_color() in ("green", "magenta"), 10, interval=0.5)
+                    final_color = status_color()
+                    if bool(reached) and final_color == "green":
+                        break
+                click_at = last_click_at
+        if not steps.record(
+            f"{tag}-terminal",
+            final_color == "green",
+            f"strip={final_color} adjusted={adjusted}",
+        ):
             # Cast never reached terminal (stuck cast state can
             # block the recast outright): force a genuine
             # RigPilot RESULT|FAIL line via /rig stop, not a
@@ -557,18 +622,6 @@ def run_multicast_case(steps: golden.Steps, case: dict, index: int) -> list[dict
             golden.chat("/rig stop")
             time.sleep(3)
             golden.shot_checked(steps, f"{index:02d}-{tag}-blocked")
-            rows.append(
-                {
-                    "case": key,
-                    "spell": spell,
-                    "spell_id": cast["spell_id"],
-                    "button": cast["button"],
-                    "cast_index": cast_num,
-                    "ok": False,
-                }
-            )
-            ok_so_far = False
-            continue
         golden.shot_checked(steps, f"{index:02d}-{tag}-after")
         prev_terminal_at = time.time()
         prev_spell = spell
@@ -581,6 +634,10 @@ def run_multicast_case(steps: golden.Steps, case: dict, index: int) -> list[dict
                 "cast_index": cast_num,
                 "initial": "yellow",
                 "final": final_color,
+                # A sensor segment exists for every attempted
+                # cast (pass or fail); only never-attempted
+                # skips carry sensed=False.
+                "sensed": True,
                 "ok": bool(reached) and final_color == "green",
             }
         )
@@ -593,6 +650,21 @@ def run_multicast_case(steps: golden.Steps, case: dict, index: int) -> list[dict
             if elapsed < 2.0:
                 time.sleep(2.0 - elapsed)
     return rows
+
+
+def state_los_ok(payload: str, want_target: str) -> bool:
+    """True when a sensor STATE line shows the arranged target plus
+    range-or-band evidence (arange=1 exact oracle or any interact
+    band) — the post-logout half of LOS-aware arrange. Yellow only
+    proves the same live; this pins it per cast segment."""
+    if not payload.startswith("STATE|sensor|"):
+        return False
+    fields = dict(part.split("=", 1) for part in payload.split("|")[2:] if "=" in part)
+    if fields.get("target") != want_target:
+        return False
+    if fields.get("arange") == "1":
+        return True
+    return "1" in (fields.get("bands") or "")
 
 
 def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) -> bool:
@@ -616,19 +688,33 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
             payload = re.sub(r'",?\s*$', "", match.group(2))
             events.append((float(match.group(1)), payload))
     multi_rows = [row for row in rows if "cast_index" in row]
+    case_char = next((c["char"] for c in CASES if c.get("multicast")), None)
+    want_target = CHARACTERS[case_char]["target"] if case_char else ""
     bounds = [i for i, (_, payload) in enumerate(events) if payload.startswith("CMD|sensor|")]
+    # Sensors are issued in cast order, so segments align with
+    # the sensed (attempted) rows in order. Skipped casts never
+    # issued a sensor and pair with no segment — otherwise a
+    # single failed cast would hide every per-cast verdict
+    # behind this early return (run 225408: 2 segments/3 rows).
+    sensed_rows = [row for row in multi_rows if row.get("sensed")]
     if not steps.record(
         "multi-cast-segments",
-        len(bounds) >= len(multi_rows),
-        f"{len(bounds)} sensor segments for {len(multi_rows)} casts",
+        len(bounds) >= len(sensed_rows),
+        f"{len(bounds)} sensor segments for {len(sensed_rows)} sensed casts "
+        f"({len(multi_rows) - len(sensed_rows)} skipped)",
     ):
         return False
+    pairs = list(zip(sensed_rows, bounds))
     ok = True
     prev_start_ts = 0.0
     prev_result_ts = 0.0
-    for row, pos in zip(multi_rows, bounds):
+    for row in multi_rows:
         spell = row["spell"]
         tag = f"multi-cast-cast{row['cast_index']}-{spell.lower()}"
+        pos = next((p for r, p in pairs if r is row), None)
+        if pos is None:
+            steps.record(f"{tag}-skipped-no-sensor", True, "cast never attempted, no segment expected")
+            continue
         end = min([i for i in bounds if i > pos], default=len(events))
         seg = events[pos:end]
         starts = [(ts, p) for ts, p in seg if p.startswith("EVENT|SPELLCAST_START")]
@@ -646,6 +732,13 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
         detail = passes[0][1] if passes else ""
         if not steps.record(f"{tag}-terminal-verified", bool(passes), detail[-100:] or "no sensor PASS"):
             ok = False
+        los = any(state_los_ok(p, want_target) for _, p in seg)
+        if not steps.record(
+            f"{tag}-los-evidence",
+            los,
+            f"target={want_target} with arange/band in segment" if los else "no target+range STATE",
+        ):
+            ok = False
         if starts and prev_start_ts:
             start_ts = starts[0][0]
             steps.record(
@@ -658,12 +751,15 @@ def verify_multicast_segments(steps: golden.Steps, blob: str, rows: list[dict]) 
             prev_start_ts = starts[0][0]
         if passes:
             prev_result_ts = passes[0][0]
-    # Cumulative drop: each cast's segment must show a terminal
-    # damage signal — a health-drop (or target-gone) PASS detail,
-    # or a STOP completion (accepted terminal per the task; STOP
-    # never fires on 5875 per JEF-259 but counts where present).
+    # Cumulative drop: each sensed cast's segment must show a
+    # terminal damage signal — a health-drop (or target-gone)
+    # PASS detail, or a STOP completion (accepted terminal per
+    # the task; STOP never fires on 5875 per JEF-259 but counts
+    # where present). Skipped casts pair with no segment and
+    # count against the total: cumulative damage requires every
+    # cast to have landed.
     health_drops = 0
-    for row, pos in zip(multi_rows, bounds):
+    for row, pos in pairs:
         end = min([i for i in bounds if i > pos], default=len(events))
         seg_payloads = [p for _, p in events[pos:end]]
         damage_pass = any(

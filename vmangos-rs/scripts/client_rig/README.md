@@ -169,7 +169,7 @@ How it works, as measured on build 5875:
   `RIGRESULT` say line, DB online/offline transitions, and checkpoint
   screenshots for eyes.
 
-Verified 2026-12-06 in `.rig-runs/pilot-20261206-180400`
+Verified 2026-12-06 in `.rig-runs/pilot-20261206-230627`
 (`PILOT-SPIKE-PASS`): the default two-case batch (Fireball,
 Frostbolt) against a temporary stationary dummy spawn (a copied
 wolf row with movement disabled, deleted in teardown), in one
@@ -200,7 +200,14 @@ completion stays asserted by target-health-drop/debuff, and the
 `jef232-spellcast-events` leg records — but does not assert —
 STOP counts.
 
-An opt-in Arcane Missiles case (`--case arcane-missiles`)
+An opt-in multi-cast case (`--case multi-cast`) casts Fireball,
+Frostbolt, then Fireball in one world session with no relog
+between spells. It is the regression for the stuck cast state:
+in `.rig-runs/pilot-20261206-225928` the first Fireball passes,
+then Frostbolt never starts while repeated clicks return
+"Another action is in progress" and the stock bar still reads
+Fireball. It stays opt-in until that client cast-state behavior
+changes. An opt-in Arcane Missiles case (`--case arcane-missiles`)
 channels start-to-stop against that dummy and spends mana but
 deals no damage (`pilot-20261206-170955`), so it documents a
 server channel-tick gap and stays out of the default gate.
