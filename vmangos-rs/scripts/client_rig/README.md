@@ -192,6 +192,16 @@ Batch wall time: 118 s with the relog reset (044003) vs 96 s
 in-session (043556) — the win is robustness (no session
 restarts), not speed.
 
+JEF-274 STOP correction: Frostbolt R1 fires a genuine
+`SPELLCAST_STOP` on 5875 (run 115029 passed xpwatch vacuously
+on a mid-kill STOP with no XP rise — caught only by the
+`kill=true` gate), so the addon's generic STOP completion now
+passes sensor (damage) mode only; watcher families
+(xpwatch/buffwatch/manawatch/deathwatch) never pass on STOP.
+Multi-cast kills inside one case use the flag-gated mid-case
+release (`recast_release`: Escape + `/rig release` + name
+re-target before every reclick — `no_tab` cases never Tab).
+
 Since JEF-271 the arrangement is a fixed GM Island arena
 (map 1, verified anchor `game_tele` 412 at
 16226.2,16257,13.20,o1.65): mage dummy Timber Wolf (entry
@@ -421,6 +431,11 @@ cases run solo (`--case <key>`) and stay out of the default batch.
   (JEF-262 reset). Emits `RELEASE|stopcasting=|cleartarget=`.
   The stop call summons the empty-name `SPELLCAST_STOP` that
   clears the stuck 5875 cast bar; host `Escape` does not.
+  JEF-274: release also forgets the targeting session
+  (`hadTarget`/`sawBand`/`sawRange`), so a mid-case
+  release-clear cannot mint sensor PASS or xpwatch grace —
+  only a post-release kill counts (nil-safe: between-case
+  resets release with no active job).
 - `resetwatch <spell> [target]` — one-shot readiness gate
   between cases (JEF-262). Strip red = stuck action
   (`IsCurrentAction` on the spell's slot), yellow = cooling
@@ -457,8 +472,11 @@ constantly and `SavedVariables` caps at 300 lines).
   `kind=buff` — fixed). JEF-272 hardened the gate (expected
   texture `Spell_Frost_FrostArmor02`, host requires
   `matched=1`) and the confirm run is GREEN, exit 0:
-  `pilot-20261207-103705`. Evidence:
-  `pilot-20261207-022710`, `-023227`, `-023549`, `-103705`.
+  `pilot-20261207-103705`; JEF-274 re-confirmed GREEN
+  (`pilot-20261207-111854`, second consecutive green —
+  default candidacy proposed, NOT flipped). Evidence:
+  `pilot-20261207-022710`, `-023227`, `-023549`, `-103705`,
+  `-111854`.
 - Mana (`--case evocation`, Evocation R1 12051, pool drained to
   100): GREEN in `pilot-20261207-024009` (`rise=365`,
   `channeled=true`, flushed `PASS`). Note the Evocation
@@ -466,28 +484,39 @@ constantly and `SavedVariables` caps at 300 lines).
   ready yet` (`pilot-20261207-024258`) — space repeats past the
   cooldown. Ally-heal legs (Druid 5187) stay wire-only: they
   need a second simultaneous client (JEF-263).
-- XP (`--case xp-kill`): RED. The sensor works (live `UnitXP`
-  reads, `Spell_Fire_FlameBolt` dot texture in `STATE`), but
-  the one-cast kill is blocked three ways: the 5875 stuck cast
-  bar wedges every later timed cast in one session
-  (`pilot-20261207-024717`); `health_percent` weakening is
-  ignored at spawn (the server only reads it for the
-  dead-or-zero check); de-leveling the mage strips
-  above-level grants (Pyroblast 11366 absent from the book,
-  `slot=nil`, rows deleted at save — `pilot-20261207-025643`).
+- XP (`--case xp-kill`): GREEN since JEF-274 (was RED — the
+  one-cast kill blocked three ways, all superseded). The case
+  now multi-casts native Frostbolt R1 at de-level 5 with a
+  flag-gated mid-case release; JEF-274 evidence is
+  `pilot-20261207-115422` (`PASS xpwatch|xp-rise|base=395|
+  kill=true`, exit 0). Historical blockers, kept for the
+  record: stuck-bar wedge (`pilot-20261207-024717`);
+  `health_percent` ignored at spawn (dead-or-zero check only,
+  `-025216`); de-level talent-strip (`slot=nil` for 11366 at
+  login while trainer spells survive, save diff deletes the
+  row — `-025643`, reconfirmed `-114128`); vacuous mid-kill
+  STOP PASS (`-115029`, fixed by sensor-only STOP completion).
   Quest accept/progress and loot windows stay manual: no
   questgiver within 80 yd of the proven ground, and no
-  deterministic host path opens a corpse loot window. Evidence:
-  `pilot-20261207-024717`, `-025216`, `-025643`.
-- Corpse/ghost (`--case death`): RED. `deathwatch` streams
-  correctly, but the kill actuation is unproven: the live
-  trogg never aggroed in 90 s at 0 yd and read out of range
-  when targeted (`pilot-20261207-030312`, `-030817`), and the
-  dummy-pull Fireball `START`ed with no death following
-  (`pilot-20261207-031311`, cause unpinned — the death watcher
-  carries no target HP to distinguish a miss from
-  non-retaliation). Corpse reclaim past the 30 s delay stays in
-  the scripted death probe.
+  deterministic host path opens a corpse loot window.
+- Corpse/ghost (`--case death`): RED (JEF-274, at retry bound).
+  `deathwatch` streams correctly (JEF-272 victim-HP tracking
+  distinguishes miss from non-retaliation), but retaliation
+  never engages for the arena dummy: 24-yd pull lands
+  (`START` 1, thp 61, `pilot-20261207-112428`) and melee pull
+  lands (`START` 1, thp 65, `pilot-20261207-113208`), both
+  with zero swings in 90 s and frozen wolf HP. Live map-0
+  spawns (incl. movement_type-0) DO retaliate in the scripted
+  death probe, so the gap is the arena-dummy setup — needs
+  engine-side tracing (P-JEF-6 candidate). Corpse reclaim past
+  the 30 s delay stays in the scripted death probe.
+- Trainer (`--case trainer-learn`): GREEN since JEF-274
+  (new family). Spawned Stormwind mage trainer (entry 198) on
+  the arena; DB-grade verdict (taught row + exact tuition).
+  Interact path is the 3D-model right-click — portrait
+  right-click never greets on 5875 (tooltip only). Evidence:
+  `pilot-20261207-122835`, `-123539` (exploratory `-120842`,
+  `-121142`, `-121632`, `-122003`).
 
 ## Two-client smoke (JEF-263)
 
@@ -600,10 +629,11 @@ Opt-in cases — sensor exists, each with its terminal state:
 | `rend` (6546, warrior) | Opt-in RED — 5875 never-clearing action wedge with full identity (JEF-257) | `pilot-20261207-004142`, `pilot-20261206-235401`, `pilot-20261207-001718`, island-era `pilot-20261207-094245` |
 | `scorch` (2948) | Opt-in GREEN — single honest run on the corrected `click_x=196` (JEF-272): `START` 1, zero blocked errors, kill by `target-gone-after-band`, LOS evidence `target=Timber Wolf with arange/band`; stays opt-in pending a reproduction run + coordinator disposition for any default move | `pilot-20261207-103941` (prior RED x3 on the dead-B5 coordinate: pair + solo + solo+LOS-adjust, JEF-260) |
 | `hamstring` (1715, warrior) | Opt-in UNRUN — shares Rend's wedge risk | wedge risk per `pilot-20261207-004142` |
-| `frost-armor` (168, buffwatch) | Opt-in GREEN — hardened texture gate (JEF-272): `RESULT\|PASS\|buffwatch\|gain\|...\|now=Spell_Frost_FrostArmor02\|...\|matched=1`, exit 0 | `pilot-20261207-103705` (prior REDs: `pilot-20261207-022710` vacuous, `-023227`, `-023549` honest) |
+| `frost-armor` (168, buffwatch) | Opt-in GREEN — hardened texture gate (JEF-272): `RESULT\|PASS\|buffwatch\|gain\|...\|now=Spell_Frost_FrostArmor02\|...\|matched=1`, exit 0; re-confirmed JEF-274 (second consecutive green, default candidacy proposed, NOT flipped) | `pilot-20261207-103705`, `pilot-20261207-111854` (prior REDs: `pilot-20261207-022710` vacuous, `-023227`, `-023549` honest) |
 | `evocation` (12051, manawatch) | Opt-in GREEN (`rise=365`, channeled — case PASS; run exit 1 on the pre-fix jef232 START gate, channels now exempt in-tree) | `pilot-20261207-024009` |
-| `xp-kill` (xpwatch) | Opt-in RED — one-cast kill blocked three ways (wedge, health-ignore, de-level grant strip) | `pilot-20261207-024717`, `-025216`, `-025643` |
-| `death` (deathwatch) | Opt-in RED — kill actuation unproven (trogg never aggroed / pull inconclusive) | `pilot-20261207-030312`, `-030817`, `-031311` |
+| `xp-kill` (xpwatch) | Opt-in GREEN (JEF-274) — redesigned off the dead one-shot: native Frostbolt R1 multi-cast at de-level 5 with flag-gated mid-case release (`recast_release`: Escape + `/rig release` + name re-target before every reclick) and an addon targeting-session forget on release (no false kill credit); `PASS xpwatch\|xp-rise\|base=395\|kill=true` with genuine grace-after-kill, exit 0. The defects it replaces: 114128 reconfirmed `slot=nil` (the level-20 talent spell 11366 leaves the book at de-level login while trainer spells survive; save diff deletes the row), and 115029 passed vacuously on a mid-kill STOP (generic STOP completion is now sensor-mode-only). Stays opt-in pending coordinator disposition for any default move | `pilot-20261207-115422` (prior REDs: `pilot-20261207-024717`, `-025216`, `-025643`, `pilot-20261207-114128`, vacuous `pilot-20261207-115029`) |
+| `death` (deathwatch) | Opt-in RED (JEF-274, at retry bound) — retaliation never engages for the arena dummy: 24-yd pull lands (`START` 1, thp 61) but the stationary movement_type-0 dummy never closes 24 yd in 90 s (`pilot-20261207-112428`); melee arrange (2.5 yd, explicit pull-spell grant) also lands (`START` 1, thp 65) with zero swings in 90 s (`pilot-20261207-113208`); wolf HP frozen in both. Live map-0 spawns (incl. movement_type-0) DO retaliate in the scripted death probe, so the gap is the arena-dummy setup, not the whole combat engine — needs engine-side tracing (P-JEF-6 candidate). Side findings: the melee spot renders as void-fall client-side (server ground 12.8 exists per map oracle), and the 10-HP portrait bar pixel-reads full at case start (the fixture has no health read-back gate) | `pilot-20261207-030312`, `-030817`, `-031311`, `pilot-20261207-112428`, `-113208` |
+| `trainer-learn` (1459, DB verdict) | Opt-in GREEN (JEF-274, 2 consecutive greens) — spawned Stormwind mage trainer (entry 198) on the arena; name-target + 3D-model right-click (portrait right-click never greets on 5875) + measured gossip option (165,255) + first trainer row + Train + spellbook; verdict is DB-grade (`new=['1459'] want=1459`, `spent=10 want=10`) with the client learned-line and spellbook shots. Arrange deletes the taught row pre-start so every run re-learns deterministically. Stays opt-in pending coordinator disposition | `pilot-20261207-122835`, `pilot-20261207-123539` (exploratory: `pilot-20261207-120842`, `-121142`, `-121632`, `-122003`) |
 | `castbar` (Fireball visual) | Opt-in GREEN — bar fill 0.117→0.619 over 6 frames (JEF-264) | `pilot-20261207-053746` |
 
 Superseded driver: `vmangos-rs/scripts/orb_client_drive.py` (lost
@@ -685,10 +715,41 @@ proved it:
   the client under test plus human judgment — atlas.
 - Rend landing as melee proof (JEF-257): the opt-in case above
   documents the wedge; a green melee kill needs atlas eyes.
-- Aura confirm, XP one-shot, death-by-aggro (JEF-261 REDs):
-  sensor proven, setup blocked — quest/XP/loot window
-  actuation has no questgiver in arrange range and no
-  deterministic corpse-click path; stays manual.
+- Aura confirm, XP one-shot (JEF-261 REDs, both GREEN since
+  JEF-274): the opt-in cases above carry them now; default
+  moves are the coordinator's disposition.
+- Death-by-aggro (JEF-261 RED, JEF-274 RED at retry bound):
+  sensor proven, arena-dummy retaliation absent — ghost legs
+  are covered at the wire level by `death_wire_probe.py`;
+  anything needing a watched aggro/kill stays manual.
+- Vendor buy-sell-repair (JEF-274 manual-atlas): server
+  implements list/buy/sell/repair opcodes (dispatched,
+  `vendor.rs`), but no vendor stands on the arena (only the
+  Spirit Healer in range) and the multi-window choreography
+  (merchant + bag + character sheet, repair-mode clicks) has
+  no measured click path — the portrait-interact lesson
+  (portrait never greets; 3D only) was learned on the trainer
+  after this disposition. Nearest friendly vendors are inn
+  rows (e.g. entry 2352, vendor 100) spawnable like the
+  trainer when the choreography is measured.
+- Quest accept-kill-loot-turn-in (JEF-274 manual-atlas): server
+  accept/kill/turn-in paths are proven by the Coldridge wire
+  probes, but the arena has no quest content (custom
+  `quest_template` + relation rows would be needed), the
+  gossip-chain choreography is unmeasured, and the loot step
+  has no deterministic corpse-click path (measured across
+  JEF-261/274). Kill-only objectives would skip loot but were
+  not built in this slice.
+- Gameobject use (JEF-274 manual-atlas): the arena's only
+  interactables are chairs and one mailbox; no lootable chest
+  stands in range, and `/target`-by-name for gameobjects is
+  unverified on 5875 (the portrait-interact pattern needs a
+  unit target frame).
+- Teleport / area-trigger ACK (JEF-274 manual-atlas): no
+  trigger or teleport exists near the arena (nearest
+  `areatrigger_template` rows are 300+ yd away over unmapped
+  terrain); walking there is not deterministic. Graveyard
+  teleport legs ride the death case when it goes green.
 - AM live damage (JEF-258): engine fix landed; the remaining
   mask-0 SelfCast block is client behavior, provable only by
   watching a real client — atlas if ever re-driven.
