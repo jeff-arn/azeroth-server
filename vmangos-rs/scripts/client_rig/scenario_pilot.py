@@ -93,6 +93,10 @@ CASES = [
         "button": 2,
         "band": 4,
         "opt_in": True,
+        # Rank 1 needs level 8 (spellLevel 8); the fixture mage
+        # was level 5. A case must run at its spell's required
+        # level (JEF-258).
+        "min_level": 8,
     },
 ]
 
@@ -157,8 +161,9 @@ def delete_dummy(info: str, dummy_guid: int) -> None:
     server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={dummy_guid}")
 
 
-def arrange_near_dummy(info: str, dummy: dict, char_key: str) -> dict:
+def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[dict]) -> dict:
     """Place the case character (offline) 28 yd from its dummy."""
+    arranged_case_keys = {case["key"] for case in run_cases}
     char = CHARACTERS[char_key]
     home_x, home_y = char["home"][:2]
     char_guid = int(char["guid"])
@@ -191,9 +196,21 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str) -> dict:
     # The fixture mage has an empty spellbook; grant every case
     # spell and arrange its action slot so IsActionInRange works
     # as the exact range oracle for that case.
+    min_level = 0
     for case in CASES:
-        if case["char"] != char_key:
+        if case["char"] != char_key or case["key"] not in arranged_case_keys:
             continue
+        min_level = max(min_level, int(case.get("min_level", 0)))
+    if min_level > 0:
+        # A case spell can need a higher level than the fixture
+        # character (AM rank 1 needs 8; the mage was 5). Bump
+        # while offline; persists like the granted spells and
+        # buttons above (JEF-258).
+        server.sql(
+            info,
+            "characters",
+            f"UPDATE characters SET level=GREATEST(level, {min_level}) WHERE guid={char_guid} AND online=0",
+        )
         server.sql(
             info,
             "characters",
@@ -430,7 +447,7 @@ def main() -> int:
         account_id = int(record["fixture"]["account_id"])
 
         first_char = cases[0]["char"]
-        arranged = arrange_near_dummy(info, dummies[first_char], first_char)
+        arranged = arrange_near_dummy(info, dummies[first_char], first_char, cases)
         result["arranged"] = arranged
         steps.record("arrange-sql", True, f"dummy guid {arranged['spawn_guid']}")
 
@@ -495,7 +512,7 @@ def main() -> int:
                     # Wait out the async logout save first, or it
                     # overwrites the arranged orientation/position.
                     time.sleep(5)
-                    arranged = arrange_near_dummy(info, dummies[next_char], next_char)
+                    arranged = arrange_near_dummy(info, dummies[next_char], next_char, cases)
                     steps.record("between-case-rearrange", True, f"dummy guid {arranged['spawn_guid']}")
                 rig.click(895, int(CHARACTERS[next_char]["row_y"]))
                 time.sleep(2)
