@@ -379,6 +379,27 @@ CASES = [
         "opt_in": True,
         "flushed_exempt": True,
     },
+    # Opt-in, JEF-275 player-systems family: the mage equips a
+    # granted Blood Ring (+5 STA) from the backpack via real
+    # client input (/script UseContainerItem at the chat box —
+    # the same CMSG_AUTOEQUIP_ITEM a right-click sends). Verdict
+    # is DB-grade (inventory row at finger1) plus the
+    # addon-observed link change and the +50 max HP rise. Wire
+    # opcodes for equip are server-implemented (loopback equip
+    # probe); bank deposit/withdraw stays manual/atlas —
+    # CMSG_AUTOBANK_ITEM/CMSG_AUTOSTORE_BANK_ITEM have no server
+    # dispatch and no banker stands on the arena. Stays opt-in:
+    # a scripted inventory proof, not a protocol gate.
+    {
+        "key": "equip-stat",
+        "char": "mage",
+        "spell": "Blood Ring",
+        "kind": "gear",
+        "min_level": 19,
+        "expect": "RESULT|PASS|gearwatch",
+        "expect_re": r"RESULT\|PASS\|gearwatch\|equip\|.*\|now=4998\|.*matched=1",
+        "opt_in": True,
+    },
     # Opt-in, JEF-264 visual gate: Fireball on the proven mage
     # geometry (button 0, stock coordinate), but the verdict is
     # the stock cast bar FILLING OVER TIME in a locally decoded
@@ -537,6 +558,24 @@ def delete_dummy(info: str, dummy_guid: int) -> None:
     # the run leaves a future-dated respawn row that would suppress
     # the next boot's spawn — clear it in teardown too.
     server.sql(info, "characters", f"DELETE FROM creature_respawn WHERE guid={dummy_guid}")
+
+
+# JEF-275 player-systems family: one deterministic equip case.
+# Blood Ring (entry 4998, +5 stamina) granted into backpack slot
+# 31 (client container (0, 9)) under a fixed grant guid, equipped
+# via host-typed /script UseContainerItem — the real client path
+# (same wire as right-clicking the bag item), no unmeasured bag
+# pixels. The arrange leaves both finger slots empty and fails
+# fast naming any occupant; Lua equipment id 11 (finger1) is
+# server slot 10. Marginal +5 STA above 20 stamina is +50 max HP
+# (health_bonus_from_stamina in mangos-entities), asserted from
+# the gearwatch PASS detail plus DB read-back.
+GEAR_GRANT_GUID = 950010
+GEAR_ITEM_ENTRY = 4998
+GEAR_BAG_SLOT = 31  # server slot; client container slot 9 (31 - 22)
+GEAR_LUA_SLOT = 11  # finger1; server equipment slot 10
+GEAR_SERVER_SLOT = 10
+GEAR_EXPECT_RISE = 50
 
 
 # JEF-274 trainer fixture: a real class-trainer entry spawned on
@@ -1358,6 +1397,59 @@ def apply_case_fixture(info: str, case: dict) -> None:
                 "characters",
                 f"DELETE FROM character_spell WHERE guid={char_guid} AND spell={int(case['teach_spell'])}",
             )
+    if case.get("kind") == "gear":
+        # JEF-275 equip-stat grant: a Blood Ring in backpack slot
+        # 31 under a fixed guid. Pre-start cleanup deletes the
+        # grant wherever it sits (equipped or bag) so every run
+        # re-equips deterministically (idempotent: missing rows
+        # match 0). Fail-fast preflights: both finger slots must
+        # be empty (auto_equip would otherwise fall through to
+        # finger2 and the watched slot would stay empty) and slot
+        # 31 must be free.
+        server.sql(
+            info,
+            "characters",
+            f"DELETE FROM character_inventory WHERE item_guid={GEAR_GRANT_GUID}",
+        )
+        server.sql(info, "characters", f"DELETE FROM item_instance WHERE guid={GEAR_GRANT_GUID}")
+        finger = server.sql(
+            info,
+            "characters",
+            f"SELECT slot, item_id FROM character_inventory WHERE guid={char_guid} "
+            f"AND bag=0 AND slot IN ({GEAR_SERVER_SLOT},{GEAR_SERVER_SLOT + 1})",
+        )
+        if finger.strip():
+            raise RuntimeError(f"gear arrange blocked: finger slot occupied: {finger!r}")
+        held = server.sql(
+            info,
+            "characters",
+            f"SELECT item_guid FROM character_inventory WHERE guid={char_guid} AND bag=0 AND slot={GEAR_BAG_SLOT}",
+        )
+        if held.strip():
+            raise RuntimeError(f"gear arrange blocked: backpack slot {GEAR_BAG_SLOT} held: {held!r}")
+        server.sql(
+            info,
+            "characters",
+            "INSERT INTO item_instance (guid,item_id,owner_guid,creator_guid,"
+            "gift_creator_guid,`count`,duration,charges,flags,enchantments,"
+            "random_property_id,durability,text,generated_loot) "
+            f"VALUES ({GEAR_GRANT_GUID},{GEAR_ITEM_ENTRY},{char_guid},"
+            "0,0,1,0,NULL,0,'',0,0,0,0)",
+        )
+        server.sql(
+            info,
+            "characters",
+            "INSERT INTO character_inventory (guid,bag,slot,item_guid,item_id) "
+            f"VALUES ({char_guid},0,{GEAR_BAG_SLOT},{GEAR_GRANT_GUID},{GEAR_ITEM_ENTRY})",
+        )
+        placed = server.sql(
+            info,
+            "characters",
+            f"SELECT bag, slot, item_id FROM character_inventory "
+            f"WHERE guid={char_guid} AND item_guid={GEAR_GRANT_GUID}",
+        )
+        if placed.strip() != f"0\t{GEAR_BAG_SLOT}\t{GEAR_ITEM_ENTRY}":
+            raise RuntimeError(f"gear grant misplaced: want 0/{GEAR_BAG_SLOT}/{GEAR_ITEM_ENTRY} got {placed!r}")
     if case.get("kind") == "death":
         # The mage arranges in melee (case arrange_dist, the death
         # wire probe's approach distance) and dies to the dummy's
@@ -1700,6 +1792,101 @@ def run_trainer_case(steps: golden.Steps, case: dict, index: int, info: str, acc
         "pre_money": pre_money,
         "post_spells": post_spells.strip(),
         "post_money": post_money,
+    }
+
+
+def run_gear_case(steps: golden.Steps, case: dict, index: int, info: str, account_id: int) -> dict:
+    """Equip-stat case: no target, no walk, no clicks.
+
+    The gearwatch PASSes on the finger1 link changing to the
+    granted Blood Ring; the host then asserts the DB equipment
+    row plus the +50 max HP rise parsed from the live RIGRESULT
+    line, with the character frame as client-observable proof
+    (trainer 'p' precedent). Self-camp persists the equip for
+    the post-logout DB verdict; the grant rows are deleted
+    either way so the fixture never keeps the ring.
+    """
+    key = case["key"]
+    char = CHARACTERS[case["char"]]
+    char_guid = int(char["guid"])
+    golden.chat(f"/rig gearwatch {GEAR_LUA_SLOT} {GEAR_ITEM_ENTRY}")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-start")
+    initial = status_color()
+    if not steps.record(f"{key}-watch", initial == "black", f"strip={initial}"):
+        golden.chat("/rig stop")
+        time.sleep(3)
+        golden.shot_checked(steps, f"{index:02d}-{key}-blocked")
+        return {
+            "case": key,
+            "spell": case["spell"],
+            "initial": initial,
+            "final": status_color(),
+            "ok": False,
+            "expect": case.get("expect") or "RESULT|PASS|gearwatch",
+        }
+    # Attempt-2 diagnostics: read-only bag layout (grounds the
+    # Lua<->server slot mapping post-logout), sensor-API
+    # callability probe, and scriptErrors so a failing /script
+    # surfaces as a visible dialog in the after screenshot.
+    # Attempt 1 ended link-empty with the blocked-action popup up
+    # and the ring unmoved — this run discriminates a blocked
+    # link API from a failed equip send.
+    golden.chat("/rig bagscan")
+    time.sleep(4)
+    golden.chat(f"/rig gearprobe {GEAR_LUA_SLOT}")
+    time.sleep(2)
+    golden.chat("/console scriptErrors 1")
+    time.sleep(1)
+    # Real-client equip by item id (slot-agnostic): the same
+    # CMSG_AUTOEQUIP_ITEM a bag right-click sends.
+    equip_lua = (
+        "/script for b=0,4 do for s=1,20 do local l=GetContainerItemLink(b,s) "
+        'if l and string.find(l,"4998") then UseContainerItem(b,s) end end end'
+    )
+    golden.chat(equip_lua)
+    reached = golden.wait_until(lambda: status_color() in ("green", "magenta"), 90, interval=1)
+    final_color = status_color()
+    rig.key("c")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-after")
+    rig.key("c")
+    time.sleep(1)
+    ok_watch = bool(reached) and final_color == "green"
+    steps.record(f"{key}-equip", ok_watch, f"strip={final_color}")
+    # Self-camp so the equip persists before the DB verdict; the
+    # main flow's final camp is then a no-op. The stat rise is
+    # asserted post-logout from the flushed PASS detail — live
+    # chatlog says are faux-language gibberish on 5875, so no
+    # live RIGRESULT parse (see the wait_result note).
+    golden.chat("/camp")
+    offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
+    steps.record(f"{key}-logout", bool(offline), f"offline={offline}")
+    equipped = ""
+    if offline:
+        equipped = server.sql(
+            info,
+            "characters",
+            f"SELECT bag, slot, item_id FROM character_inventory "
+            f"WHERE guid={char_guid} AND item_guid={GEAR_GRANT_GUID}",
+        ).strip()
+    ok_db = equipped == f"0\t{GEAR_SERVER_SLOT}\t{GEAR_ITEM_ENTRY}"
+    steps.record(f"{key}-equipped", ok_db, f"at={equipped!r} want=0/{GEAR_SERVER_SLOT}/{GEAR_ITEM_ENTRY}")
+    server.sql(info, "characters", f"DELETE FROM character_inventory WHERE item_guid={GEAR_GRANT_GUID}")
+    server.sql(info, "characters", f"DELETE FROM item_instance WHERE guid={GEAR_GRANT_GUID}")
+    ok = ok_watch and bool(offline) and ok_db
+    steps.record(f"{key}-verdict", ok, f"watch={ok_watch} db={ok_db} at={equipped!r}")
+    return {
+        "case": key,
+        "spell": case["spell"],
+        "initial": initial,
+        "final": final_color,
+        "ok": ok,
+        "rise_pending": True,
+        "expect": case.get("expect") or "RESULT|PASS|gearwatch",
+        # The flushed PASS must name the equip with the expected
+        # item id (buffwatch JEF-272 anti-vacuity rule).
+        "expect_re": r"RESULT\|PASS\|gearwatch\|equip\|.*\|now=4998\|.*matched=1",
     }
 
 
@@ -2133,7 +2320,7 @@ def main() -> int:
                     case.get("set_level") is not None
                     or case.get("drain_mana_to") is not None
                     or case.get("fund_to") is not None
-                    or case.get("kind") in ("buff", "death")
+                    or case.get("kind") in ("buff", "death", "gear")
                 ):
                     if case["char"] not in fixture_capture:
                         fixture_capture[case["char"]] = capture_fixture(info, case["char"])
@@ -2215,6 +2402,12 @@ def main() -> int:
                 if not row["ok"]:
                     exit_code = 1
                 continue
+            if kind == "gear":
+                row = run_gear_case(steps, case, index, info, account_id)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
             if case.get("multicast"):
                 # Multi-cast: all casts run inside this world
                 # session (no relog between them); one row per
@@ -2289,6 +2482,28 @@ def main() -> int:
                 "sensor PASS in collected files" if present else "missing sensor result",
             ):
                 exit_code = 1
+        # JEF-275 gear post-logout asserts: the client-visible
+        # bag layout (bagscan grounds the Lua<->server slot
+        # mapping), the sensor-API callability probe, and the
+        # stat rise parsed from the flushed PASS detail. The
+        # shared flushed check above already gates the PASS
+        # line itself.
+        for row in result["cases"]:
+            if row.get("case") != "equip-stat":
+                continue
+            tag = row["case"]
+            scan_hit = f"BAGSCAN|bag=0|slot={GEAR_BAG_SLOT - 22}|id={GEAR_ITEM_ENTRY}" in blob
+            steps.record(tag + "-bagscan", scan_hit, f"ring at (0,{GEAR_BAG_SLOT - 22})")
+            probe = next((line for line in blob.splitlines() if "GEARPROBE|" in line), "")
+            steps.record(tag + "-gearprobe", "linkfn=function" in probe, probe[-160:])
+            rise_match = re.search(r"RESULT\|PASS\|gearwatch\|equip\|[^\n]*?hpmax=(\d+)>(\d+)", blob)
+            rise = (int(rise_match.group(2)) - int(rise_match.group(1))) if rise_match else 0
+            ok_rise = rise == GEAR_EXPECT_RISE
+            steps.record(tag + "-rise", ok_rise, f"rise={rise} want={GEAR_EXPECT_RISE}")
+            row["rise"] = rise
+            if row.get("rise_pending") and not (scan_hit and ok_rise):
+                row["ok"] = False
+                exit_code = 1
         # Per-case segment proof: SavedVariables flushed at
         # logout carries full-fidelity per-cast events (run
         # 222925). Runs when any CMD|sensor-issuing case ran —
@@ -2361,6 +2576,24 @@ def main() -> int:
                 delete_dummy(server.login_info(ad), int(npc["spawn_guid"]))
             except RuntimeError as exc:
                 print(f"npc cleanup failed: {exc}")
+        if any(case.get("kind") == "gear" for case in cases):
+            # Grant hygiene safety net (the runner deletes these
+            # post-verdict; this covers aborted runs): the JEF-275
+            # ring must never persist on the fixture.
+            try:
+                grant_info = server.login_info(ad)
+                server.sql(
+                    grant_info,
+                    "characters",
+                    f"DELETE FROM character_inventory WHERE item_guid={GEAR_GRANT_GUID}",
+                )
+                server.sql(
+                    grant_info,
+                    "characters",
+                    f"DELETE FROM item_instance WHERE guid={GEAR_GRANT_GUID}",
+                )
+            except RuntimeError as exc:
+                print(f"gear grant cleanup failed: {exc}")
         if server_started and not keep:
             server.stop()
     return finish(ad, result, exit_code)

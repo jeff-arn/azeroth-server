@@ -25,6 +25,10 @@
 --                              timeouts distinguish miss vs
 --                              non-retaliation via target HP
 --   /rig questlog              one-shot quest-log dump (no verdict)
+--   /rig gearwatch <slot> [id] equipment-change watcher (JEF-275
+--                              player-systems family); PASS only
+--                              when the slot link changes to a
+--                              non-nil value (no target, no range)
 --   /rig target                one TargetNearestEnemy probe
 --   /rig move                  one MoveForwardStart probe (2 s)
 --   /rig castself <spell>      addon-cast probe (inert on 5875)
@@ -821,6 +825,139 @@ local function startDeathwatch()
     end
 end
 
+-- Gearwatch (JEF-275 player-systems family): equipment-change
+-- watcher. Baselines GetInventoryItemLink("player", slot) plus
+-- UnitHealthMax/UnitManaMax and PASSes only when the watched
+-- slot's link changes to a non-nil value (the arrange leaves
+-- the slot empty, so a change is an equip). With an expected
+-- item id the PASS needs now == expect; any other gain is
+-- watched past, never passed (buffwatch JEF-272 rule). The
+-- hpmax/manamanax before>after ride the PASS detail as the
+-- stat-effect evidence; the host asserts the rise. Slot ids are
+-- the 1.12 Lua equipment ids (finger1 = 11 = server slot 10).
+-- No target, no range, no actuation — the host equips through
+-- real input (/script UseContainerItem typed at the chat box).
+local function gearLink(slot)
+    local fn = callGlobal("GetInventoryItemLink")
+    if not fn then
+        return "?"
+    end
+    local ok, link = pcall(fn, "player", slot)
+    if not ok or not link then
+        return ""
+    end
+    local _, _, id = string.find(tostring(link), "Hitem:(%d+)")
+    return id or tostring(link)
+end
+
+local function startGearwatch(slot, expectId)
+    slot = tonumber(slot) or 0
+    local _, hpmax, _, manamax = playerAbs()
+    job = {
+        mode = "gearwatch",
+        spell = "gearwatch",
+        deadline = GetTime() + 90,
+        castAt = 0,
+        nextState = 0,
+        slot = slot,
+        expect = tostring(expectId or ""),
+        baseLink = gearLink(slot),
+        baseHpmax = tonumber(hpmax) or 0,
+        baseManamax = tonumber(manamax) or 0,
+    }
+    setStatus(0, 0, 0)
+    emit("JOB|GEARWATCH|slot=" .. tostring(slot) ..
+        "|base=" .. job.baseLink ..
+        "|hpmax=" .. tostring(job.baseHpmax) ..
+        "|expect=" .. job.expect)
+    if job.baseLink == "?" then
+        finish(false, "gearwatch|no-link-api|slot=" .. tostring(slot))
+    end
+end
+
+local function gearwatchTick()
+    local now = gearLink(job.slot)
+    -- A change to (or from) empty is meaningless: baseline ""
+    -- vs tick "" must keep watching, never pass (buffwatch
+    -- 022710 vacuity rule).
+    if now ~= "" and now ~= job.baseLink then
+        if job.expect == "" or now == job.expect then
+            local _, hpmax, _, manamax = playerAbs()
+            finish(true, "gearwatch|equip|slot=" .. tostring(job.slot) ..
+                "|base=" .. job.baseLink .. "|now=" .. now ..
+                "|expect=" .. job.expect .. "|matched=1" ..
+                "|hpmax=" .. tostring(job.baseHpmax) .. ">" .. tostring(hpmax) ..
+                "|manamax=" .. tostring(job.baseManamax) .. ">" .. tostring(manamax))
+            return
+        end
+    end
+    setStatus(0, 0, 0)
+    if GetTime() >= job.nextState then
+        job.nextState = GetTime() + 2
+        local _, hpmax, _, manamax = playerAbs()
+        emit("GEAR|slot=" .. tostring(job.slot) .. "|link=" .. now ..
+            "|hpmax=" .. tostring(hpmax) .. "|manamax=" .. tostring(manamax))
+    end
+end
+
+-- Bagscan/gearprobe (JEF-275 attempt-2 diagnostics): one-shot,
+-- read-only. bagscan dumps every container slot link id so the
+-- host can ground-truth the Lua<->server slot mapping
+-- post-logout; gearprobe reports whether the equip sensor APIs
+-- are callable from addon context (a blocked
+-- GetInventoryItemLink reads "" and pops the blocked-action
+-- dialog — attempt 1 ended link-empty with exactly that popup).
+local function bagLink(bag, slot)
+    local fn = callGlobal("GetContainerItemLink")
+    if not fn then
+        return "?"
+    end
+    local ok, link = pcall(fn, bag, slot)
+    if not ok or not link then
+        return ""
+    end
+    local _, _, id = string.find(tostring(link), "Hitem:(%d+)")
+    return id or tostring(link)
+end
+
+local function dumpBagscan()
+    local nFn = callGlobal("GetContainerNumSlots")
+    for bag = 0, 4 do
+        local n = 0
+        if nFn then
+            local ok, v = pcall(nFn, bag)
+            if ok and type(v) == "number" then
+                n = math.floor(v)
+            end
+        end
+        if n > 20 then
+            n = 20
+        end
+        for slot = 1, n do
+            emit("BAGSCAN|bag=" .. bag .. "|slot=" .. slot .. "|id=" .. bagLink(bag, slot))
+        end
+    end
+    emit("BAGSCAN|DONE")
+end
+
+local function dumpGearprobe(slot)
+    slot = tonumber(slot) or 0
+    local linkFn = callGlobal("GetInventoryItemLink")
+    local got = "?"
+    if linkFn then
+        local ok, link = pcall(linkFn, "player", slot)
+        if ok then
+            got = link and tostring(link) or "nil-ok"
+        else
+            got = "ERR:" .. tostring(link)
+        end
+    end
+    emit("GEARPROBE|slot=" .. tostring(slot) ..
+        "|linkfn=" .. type(linkFn) ..
+        "|link=" .. tostring(got) ..
+        "|usefn=" .. type(callGlobal("UseContainerItem")))
+end
+
 -- Questlog dump (JEF-261 quest family, unrun: no questgiver in
 -- safe arrange range): one-shot QUEST| lines for the host to
 -- record post-logout. No job, no verdict.
@@ -1214,7 +1351,8 @@ frame:SetScript("OnEvent", function()
         if job and job.castAt and job.castAt > 0 then
             -- JEF-274: the generic STOP completion belongs to
             -- sensor (damage) mode only — the watcher families
-            -- (xpwatch, buffwatch, manawatch, deathwatch) carry
+            -- (xpwatch, buffwatch, manawatch, deathwatch,
+            -- gearwatch) carry
             -- their own verdicts, and a stray STOP must not pass
             -- them. Run 115029 passed xpwatch vacuously on a
             -- mid-kill STOP with no XP rise (Frostbolt fires STOP
@@ -1272,6 +1410,8 @@ frame:SetScript("OnUpdate", function()
         sensorTick()
     elseif job.mode == "buffwatch" then
         buffwatchTick()
+    elseif job.mode == "gearwatch" then
+        gearwatchTick()
     elseif job.mode == "manawatch" then
         manawatchTick()
     elseif job.mode == "deathwatch" then
@@ -1323,6 +1463,18 @@ SlashCmdList["RIGPILOT"] = function(msg)
         end
     elseif cmd == "deathwatch" then
         startDeathwatch()
+    elseif cmd == "gearwatch" and rest ~= "" then
+        local _, _, slot, expectId = string.find(rest, "^(%d+)%s*(%d*)$")
+        if slot then
+            startGearwatch(slot, expectId)
+        end
+    elseif cmd == "bagscan" then
+        dumpBagscan()
+    elseif cmd == "gearprobe" and rest ~= "" then
+        local _, _, slot = string.find(rest, "^(%d+)")
+        if slot then
+            dumpGearprobe(slot)
+        end
     elseif cmd == "questlog" then
         dumpQuestlog()
     elseif cmd == "castself" and rest ~= "" then
