@@ -8,7 +8,9 @@
 # Gates:
 #   1. gitleaks scan of staged changes (always; hard-fails if missing)
 #   2. Rust, when staged paths can affect vmangos-rs compilation/tests:
-#      cargo fmt --check, clippy -D warnings, cargo test --locked
+#      cargo fmt --check, clippy -D warnings, cargo doc -D warnings,
+#      cargo test --locked (warnings deny via the manifest lint
+#      tables and .cargo/config.toml as well)
 #   3. Python, when staged paths can affect the Python services/scripts:
 #      Ruff lint + format check on staged files, pytest unit suite
 #   4. Legacy C++, when staged vmangos/src C/C++ files exist:
@@ -52,6 +54,7 @@ UNSTAGED_ALL=$(git diff --name-only --diff-filter=ACDMRT || true)
 is_rust_relevant() {
     case "$1" in
         vmangos-rs/crates/*|vmangos-rs/Cargo.toml|vmangos-rs/Cargo.lock|\
+        vmangos-rs/.cargo/config.toml|\
         vmangos-rs/rust-toolchain.toml|vmangos-rs/rustfmt.toml|vmangos-rs/ci.sh|\
         vmangos/sql/migrations/*.sql|vmangos/dep/recastnavigation/Detour/*)
             return 0
@@ -316,6 +319,11 @@ if [ "$RUST_RELEVANT" -eq 1 ]; then
     echo "pre-commit: linting Rust with clippy -D warnings..."
     if ! (cd vmangos-rs && "$CARGO_BIN" clippy --locked --workspace --all-targets -- -D warnings); then
         fail "Rust clippy failed. Fix the warnings above, then re-stage."
+    fi
+
+    echo "pre-commit: checking Rust docs with -D warnings..."
+    if ! (cd vmangos-rs && RUSTDOCFLAGS="-D warnings" "$CARGO_BIN" doc --locked --workspace --no-deps); then
+        fail "Rust doc build failed. Fix the warnings above, then re-stage."
     fi
 
     echo "pre-commit: running Rust unit tests..."

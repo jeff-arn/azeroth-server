@@ -2,9 +2,9 @@
 //! quest/FFA/conditional fills, group roll handling, and the
 //! loot-window wire encoding.
 //!
-//! State: [`loots`] by creature guid, [`loot_taps`] for the
+//! State: `loots` by creature guid, `loot_taps` for the
 //! recipient tap set on first player-side damage, and
-//! [`player_loot_guid`] for each player's open loot window.
+//! `player_loot_guid` for each player's open loot window.
 //! Generation runs at `kill_unit` after XP; per-player quest/FFA/
 //! conditional fills are eager for allowed looters and lazy for later
 //! viewers through the take/view guards below.
@@ -157,7 +157,7 @@ const ITEM_DYNFLAG_UNLOCKED: u32 = 0x0000_0004;
 const ITEM_DYNFLAG_WRAPPED: u32 = 0x0000_0008;
 
 /// `ItemLootUpdateState`.
-/// Absent from [`item_loots`] is
+/// Absent from `item_loots` is
 /// `ITEM_LOOT_NONE`; destruction drops the entry
 /// (the save shape falls back to the persisted
 /// `generated_loot` word, which is exactly the

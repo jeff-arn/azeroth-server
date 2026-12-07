@@ -5,7 +5,7 @@
 //! The world actor owns the schedule
 //! ([`mangos_world_data::game_events::next_check_delay`])
 //! and pushes the active-event set into every map via
-//! [`set_active_game_events`]; the map keeps its
+//! [`Map::set_active_game_events`]; the map keeps its
 //! live spawn population consistent with it:
 //!
 //! - `spawn_creature`/`spawn_gameobject` refuse a
@@ -18,7 +18,7 @@
 //!   guids whose cell is loaded or that are currently live).
 //! - `game_event_creature_data` re-templating (entry/display/equipment/
 //!   spells) applies at spawn and on toggle, with entry-swap semantics
-//!   within the existing [`creature_update_entry`] subset (full
+//!   within the existing `creature_update_entry` subset (full
 //!   stat re-init is unmodeled there).
 //!
 //! UNMODELED: pools (event-manager pool spawn/unspawn) — no pool manager

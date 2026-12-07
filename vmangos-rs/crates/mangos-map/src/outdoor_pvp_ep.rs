@@ -107,8 +107,8 @@ pub const EP_TOWER_FLAG_ROT: [[f32; 4]; 8] = [
     [0.0, 0.0, 0.833885, 0.551938],
 ];
 
-/// Tower-flag pair per tower in tower order (EWT [2,3], NPT [6,7],
-/// PWT [4,5], CGT [0,1]; `GobjectSummons`).
+/// Tower-flag pair per tower in tower order (EWT `[2,3]`, NPT `[6,7]`,
+/// PWT `[4,5]`, CGT `[0,1]`; `GobjectSummons`).
 pub const EP_TOWER_FLAG_SLOTS: [[usize; 2]; 4] = [[2, 3], [6, 7], [4, 5], [0, 1]];
 /// Tower-banner entry (`GOBJECT_TOWER_BANNER`).
 pub const EP_TOWER_BANNER_ENTRY: u32 = 182_106;
@@ -146,8 +146,8 @@ pub const EP_FLARE_POS: [Position; 8] = [
     Position::new(2973.17, -3037.19, 156.443, 1.97222),
 ];
 
-/// Flare pair per tower in tower order (EWT [2,3], NPT [4,5],
-/// PWT [6,7], CGT [0,1]).
+/// Flare pair per tower in tower order (EWT `[2,3]`, NPT `[4,5]`,
+/// PWT `[6,7]`, CGT `[0,1]`).
 pub const EP_FLARE_SLOTS: [[usize; 2]; 4] = [[2, 3], [4, 5], [6, 7], [0, 1]];
 
 /// Tower rewards: buffer NPC entries (`NPC_TOWER_BUFFER_*`).

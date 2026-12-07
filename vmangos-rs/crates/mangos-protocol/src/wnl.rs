@@ -848,7 +848,7 @@ pub fn format_ac_inspect(name: &str, class: u8, earned: &[(u32, u32)], points: u
 }
 
 /// Formats an inspect miss: `name,-` (the client toasts "nobody
-/// called <name> was found on this realm").
+/// called \<name\> was found on this realm").
 #[must_use]
 pub fn format_ac_inspect_missing(name: &str) -> String {
     format!("{},-", sanitize_field(name))

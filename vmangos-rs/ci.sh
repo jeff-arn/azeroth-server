@@ -6,8 +6,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Warnings are errors everywhere (manifest [workspace.lints] deny
+# levels + .cargo/config.toml -D warnings); the explicit -D flags
+# below keep this gate strict even if those layers are ever loosened.
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 cargo build --locked --workspace --all-targets
 cargo test --locked --workspace
 

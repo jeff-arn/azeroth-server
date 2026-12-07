@@ -37,10 +37,10 @@ Create new crates only when the work needs one — no speculative scaffolding.
 ## Gates
 
 ```bash
-./ci.sh   # fmt --check, clippy -D warnings, build, test
+./ci.sh   # fmt --check, clippy -D warnings, doc -D warnings, build, test
 ```
 
-The root GitHub workflow runs this same script on pull requests, main pushes, and manual runs.
+The root GitHub workflow runs this same script on pull requests, main pushes, and manual runs. Warnings are errors on every surface (build, check, test, clippy, doc): `[workspace.lints]` in `Cargo.toml` denies rustc, rustdoc, and Clippy warnings, `.cargo/config.toml` adds `-D warnings` via rustflags, and ci.sh / CI pass it explicitly. Escape hatch while iterating: `RUSTFLAGS="--cap-lints warn" cargo ...`.
 
 ## Live DB / fixture tests
 
