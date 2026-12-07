@@ -12,6 +12,11 @@
 --   /rig probe                 report which candidate APIs exist
 --   /rig chatlog               enable chat logging, say RIGREADY
 --   /rig sensor <spell> [band] range/health watcher for host casts
+--   /rig buffwatch             self-buff gain watcher (aura family)
+--   /rig manawatch             regen-baselined mana-gain watcher
+--   /rig xpwatch <spell> [band] sensor strip, PASS only on XP rise
+--   /rig deathwatch            dead/ghost watcher (death family)
+--   /rig questlog              one-shot quest-log dump (no verdict)
 --   /rig target                one TargetNearestEnemy probe
 --   /rig move                  one MoveForwardStart probe (2 s)
 --   /rig castself <spell>      addon-cast probe (inert on 5875)
@@ -113,9 +118,15 @@ local PROBE_APIS = {
     "FollowUnit", "CastSpellByName", "CastSpell", "TargetNearestEnemy",
     "TargetByName", "CheckInteractDistance", "IsActionInRange",
     "IsSpellInRange", "GetSpellName", "GetSpellCooldown",
+    "GetSpellTexture", "GetActionTexture",
     "UnitExists", "UnitHealth", "UnitHealthMax", "UnitMana",
+    "UnitManaMax", "UnitRage", "UnitEnergy",
     "UnitName", "UnitLevel", "UnitBuff", "UnitDebuff",
-    "UnitIsDead", "UnitIsCorpse", "UnitCanAttack", "UnitReaction",
+    "UnitIsDead", "UnitIsGhost", "UnitIsCorpse", "UnitCanAttack", "UnitReaction",
+    "UnitXP", "UnitXPMax",
+    "GetQuestLogTitle", "GetNumQuestLogEntries", "GetQuestLogLeaderBoard",
+    "GetNumLootItems", "GetLootSlotInfo",
+    "GetCorpseMapPosition", "RepopMe", "RetrieveCorpse", "AcceptQuest",
     "GetPlayerFacing", "GetPlayerMapPosition", "SetMapToCurrentZone",
     "GetZoneText", "LoggingChat", "SendChatMessage",
 }
@@ -399,6 +410,100 @@ local function targetHp()
     return hp, hpmax
 end
 
+-- Player absolute power values (JEF-261 heal/mana amounts): the
+-- STATE line already carries php/pmana percents; absolutes let
+-- the host assert amounts without a DB max lookup mid-run.
+local function playerAbs()
+    local hpFn, hpMaxFn = callGlobal("UnitHealth"), callGlobal("UnitHealthMax")
+    local mpFn, mpMaxFn = callGlobal("UnitMana"), callGlobal("UnitManaMax")
+    local hp, hpmax, mana, manamax = "-1", "-1", "-1", "-1"
+    if hpFn then
+        local ok, v = pcall(hpFn, "player")
+        if ok and type(v) == "number" then hp = tostring(math.floor(v)) end
+    end
+    if hpMaxFn then
+        local ok, v = pcall(hpMaxFn, "player")
+        if ok and type(v) == "number" then hpmax = tostring(math.floor(v)) end
+    end
+    if mpFn then
+        local ok, v = pcall(mpFn, "player")
+        if ok and type(v) == "number" then mana = tostring(math.floor(v)) end
+    end
+    if mpMaxFn then
+        local ok, v = pcall(mpMaxFn, "player")
+        if ok and type(v) == "number" then manamax = tostring(math.floor(v)) end
+    end
+    return hp, hpmax, mana, manamax
+end
+
+-- Player XP (JEF-261 quest/XP family): guarded, "?" when the 5875
+-- client lacks the API or the unit has no XP (max level).
+local function playerXp()
+    local xpFn, xpMaxFn = callGlobal("UnitXP"), callGlobal("UnitXPMax")
+    local xp, xpmax = "?", "?"
+    if xpFn then
+        local ok, v = pcall(xpFn, "player")
+        if ok and type(v) == "number" then xp = tostring(math.floor(v)) end
+    end
+    if xpMaxFn then
+        local ok, v = pcall(xpMaxFn, "player")
+        if ok and type(v) == "number" then xpmax = tostring(math.floor(v)) end
+    end
+    return xp, xpmax
+end
+
+-- Player buff texture basenames, comma-joined, max 8 (JEF-261 aura
+-- family, self side): buffwatch baselines this and PASSes on any
+-- addition, so no texture guess is baked into the sensor.
+local function buffsText()
+    local buff = callGlobal("UnitBuff")
+    if not buff then
+        return "?"
+    end
+    local parts = {}
+    for i = 1, 8 do
+        local ok, texture = pcall(buff, "player", i)
+        if not ok or not texture then
+            break
+        end
+        local _, _, base = string.find(texture, "([^\\]*)$")
+        parts[table.getn(parts) + 1] = base or texture
+        if table.getn(parts) >= 8 then
+            break
+        end
+    end
+    return table.concat(parts, ",")
+end
+
+-- Loot window item count (JEF-261 loot family): "?" when the API
+-- is missing; 0 with no loot window. Actuation (opening loot)
+-- stays manual — no deterministic host path to click a corpse.
+local function lootCount()
+    local fn = callGlobal("GetNumLootItems")
+    if not fn then
+        return "?"
+    end
+    local ok, v = pcall(fn)
+    if ok and type(v) == "number" then
+        return tostring(math.floor(v))
+    end
+    return "?"
+end
+
+-- Corpse map position (JEF-261 death family): "x,y" or "?" when
+-- unknown (no corpse) or the API is missing.
+local function corpsePos()
+    local fn = callGlobal("GetCorpseMapPosition")
+    if not fn then
+        return "?"
+    end
+    local ok, x, y = pcall(fn)
+    if ok and type(x) == "number" and type(y) == "number" then
+        return string.format("%.3f,%.3f", x, y)
+    end
+    return "?"
+end
+
 local function startSensor(spell, band)
     job = {
         mode = "sensor",
@@ -416,7 +521,153 @@ local function startSensor(spell, band)
     )
 end
 
+-- Buffwatch (JEF-261 aura family, self side): baselines the
+-- player buff list and PASSes on any addition. No target, no
+-- range, no texture guess — the gained texture lands in the
+-- PASS detail and the host records it post-hoc.
+local function startBuffwatch()
+    job = {
+        mode = "buffwatch",
+        spell = "buffwatch",
+        deadline = GetTime() + 90,
+        castAt = 0,
+        nextState = 0,
+        baseBuffs = buffsText(),
+    }
+    setStatus(0, 0, 0)
+    emit("JOB|BUFFWATCH|base=" .. job.baseBuffs .. "|baselen=" .. string.len(job.baseBuffs))
+end
+
+-- Manawatch (JEF-261 heal/mana family): regen-baselined mana
+-- gain for a channel (Evocation). Phase 1 (8 s, strip black)
+-- measures the regen slope with no casts; the strip then goes
+-- yellow (host clicks); PASS when mana beats the extrapolated
+-- baseline by MANA_RISE (channel gain is hundreds; regen over
+-- ~15 s is tens). Host records the absolute rise post-hoc.
+local MANA_RISE = 150
+
+local function startManawatch()
+    local _, _, mana, _ = playerAbs()
+    job = {
+        mode = "manawatch",
+        spell = "manawatch",
+        deadline = GetTime() + 120,
+        castAt = 0,
+        nextState = 0,
+        phase = "baseline",
+        phaseEnd = GetTime() + 8,
+        baseMana = tonumber(mana) or 0,
+        baseTime = GetTime(),
+        mana0 = tonumber(mana) or 0,
+        slope = 0,
+        channeled = false,
+    }
+    setStatus(0, 0, 0)
+    emit("JOB|MANAWATCH|base=" .. tostring(job.baseMana))
+end
+
+-- Xpwatch (JEF-261 quest/XP family): sensor strip/range
+-- behavior with the damage terminals removed — PASS only on a
+-- UnitXP rise (kill XP). A kill that clears the target starts a
+-- 15 s grace window instead of the target-gone verdict, so a
+-- slightly late XP update still lands.
+local function startXpwatch(spell, band)
+    local xp, _ = playerXp()
+    job = {
+        mode = "xpwatch",
+        spell = spell,
+        band = band or 1,
+        slot = findActionSlot(spell),
+        deadline = GetTime() + 120,
+        castAt = 0,
+        nextState = 0,
+        baseXp = tonumber(xp) or 0,
+        graceUntil = 0,
+    }
+    setStatus(0, 0, 0)
+    emit(
+        "JOB|XPWATCH|" .. spell .. "|band=" .. tostring(job.band) ..
+        "|slot=" .. tostring(job.slot) ..
+        "|basexp=" .. tostring(job.baseXp)
+    )
+end
+
+-- Deathwatch (JEF-261 corpse/ghost family): no target. Strip
+-- black while alive, red while dead, green PASS on ghost
+-- (released). CORPSE| carries the client corpse position for
+-- the host's SQL cross-check. Immediate PASS when started
+-- already a ghost (relog-as-ghost proof).
+local function startDeathwatch()
+    job = {
+        mode = "deathwatch",
+        spell = "deathwatch",
+        deadline = GetTime() + 180,
+        castAt = 0,
+        nextState = 0,
+    }
+    setStatus(0, 0, 0)
+    emit("JOB|DEATHWATCH|cpos=" .. corpsePos())
+    if unitTri("UnitIsGhost", "player") == "1" then
+        finish(true, "deathwatch|already-ghost|cpos=" .. corpsePos())
+    end
+end
+
+-- Questlog dump (JEF-261 quest family, unrun: no questgiver in
+-- safe arrange range): one-shot QUEST| lines for the host to
+-- record post-logout. No job, no verdict.
+local function dumpQuestlog()
+    local countFn = callGlobal("GetNumQuestLogEntries")
+    local titleFn = callGlobal("GetQuestLogTitle")
+    if not countFn or not titleFn then
+        emit("QUEST|unavailable")
+        return
+    end
+    local ok, n = pcall(countFn)
+    if not ok or type(n) ~= "number" then
+        emit("QUEST|unavailable")
+        return
+    end
+    emit("QUEST|count=" .. tostring(math.floor(n)))
+    for i = 1, math.floor(n) do
+        local okT, title, level = pcall(titleFn, i)
+        if okT and title then
+            emit("QUEST|" .. i .. "|" .. tostring(title) .. "|lvl=" .. tostring(level))
+            local lbFn = callGlobal("GetQuestLogLeaderBoard")
+            if lbFn then
+                for j = 1, 8 do
+                    local okL, text = pcall(lbFn, j, i)
+                    if not okL or not text then
+                        break
+                    end
+                    emit("QUEST|" .. i .. "." .. j .. "|" .. tostring(text))
+                end
+            end
+        end
+    end
+end
+
+-- Xpwatch shares the sensor strip/range behavior but PASSes
+-- only on a UnitXP rise; the damage terminals are replaced by a
+-- 15 s grace window after a target-clearing kill.
+local function xpRise()
+    local xp, _ = playerXp()
+    local cur = tonumber(xp)
+    if not cur then
+        return false
+    end
+    return cur > (job.baseXp or 0)
+end
+
 local function sensorTick()
+    -- Missing XP API fails fast (NOT-sensable verdict path).
+    if job.mode == "xpwatch" and not callGlobal("UnitXP") then
+        finish(false, "xpwatch|no-xp-api")
+        return
+    end
+    if job.mode == "xpwatch" and xpRise() then
+        finish(true, "xpwatch|xp-rise|base=" .. tostring(job.baseXp))
+        return
+    end
     local exists = callGlobal("UnitExists")
     local hasTarget = exists and exists("target")
     if hasTarget then
@@ -448,8 +699,16 @@ local function sensorTick()
             job.sawRange = true
         end
     elseif job.hadTarget and (job.sawBand or job.sawRange) then
-        finish(true, "sensor|" .. job.spell .. "|target-gone-after-band")
-        return
+        if job.mode == "sensor" then
+            finish(true, "sensor|" .. job.spell .. "|target-gone-after-band")
+            return
+        end
+        -- Xpwatch: a clearing kill starts the XP grace window
+        -- instead of passing — the verdict needs the XP rise.
+        if job.mode == "xpwatch" and job.graceUntil == 0 then
+            job.graceUntil = GetTime() + 15
+            emit("XPWATCH|GRACE")
+        end
     end
     if not hasTarget then
         setStatus(0, 0, 0)
@@ -465,13 +724,16 @@ local function sensorTick()
     else
         setStatus(1, 0, 0)
     end
-    if hasTarget and hasDebuffTexture("Ability_Warrior_Charge") then
+    -- Damage terminals belong to sensor mode only: xpwatch
+    -- must not pass on a health drop or a clearing kill without
+    -- the XP rise (checked above).
+    if job.mode == "sensor" and hasTarget and hasDebuffTexture("Ability_Warrior_Charge") then
         finish(true, "sensor|" .. job.spell .. "|charge-debuff")
         return
     end
     -- Instant abilities may not fire SPELLCAST_* in 1.12, so a
     -- target health drop is an independent success signal.
-    if hasTarget then
+    if job.mode == "sensor" and hasTarget then
         local healthFn = callGlobal("UnitHealth")
         local deadFn = callGlobal("UnitIsDead")
         local health = healthFn and healthFn("target") or nil
@@ -497,19 +759,103 @@ local function sensorTick()
         -- guarded, so the 5875 client itself is the oracle for
         -- which of these exist and what they return.
         local thp, thpmax = targetHp()
+        -- JEF-261 family fields (all additive; the host parses
+        -- "=" fields by name, so old rows still parse): player
+        -- absolutes (heal/mana amounts), XP (quest/XP family),
+        -- player buffs (aura self side), loot count, corpse
+        -- position + player dead/ghost (death family).
+        local pahp, pahpmax, pamana, pamanamax = playerAbs()
+        local pxp, pxpmax = playerXp()
         emit(
             "STATE|sensor|target=" .. targetName() ..
             "|bands=" .. bandsText() ..
             "|arange=" .. tostring(job.actionRange) ..
             "|php=" .. hp .. "|pmana=" .. mp ..
+            "|hp=" .. pahp .. "|hpmax=" .. pahpmax ..
+            "|mana=" .. pamana .. "|manamax=" .. pamanamax ..
+            "|xp=" .. pxp .. "|xpmax=" .. pxpmax ..
             "|tlvl=" .. unitTri("UnitLevel", "target") ..
             "|dead=" .. unitTri("UnitIsDead", "target") ..
             "|corpse=" .. unitTri("UnitIsCorpse", "target") ..
+            "|pdead=" .. unitTri("UnitIsDead", "player") ..
+            "|pghost=" .. unitTri("UnitIsGhost", "player") ..
             "|attack=" .. unitTri("UnitCanAttack", "player", "target") ..
             "|react=" .. unitTri("UnitReaction", "target", "player") ..
             "|thp=" .. thp .. "|thpmax=" .. thpmax ..
             "|debuff=" .. firstDebuffTexture() ..
+            "|buffs=" .. buffsText() ..
+            "|loot=" .. lootCount() ..
+            "|cpos=" .. corpsePos() ..
             "|map=" .. mapPosText()
+        )
+    end
+end
+
+local function buffwatchTick()
+    local now = buffsText()
+    -- A gain to (or from) empty is meaningless: baseline "" vs
+    -- tick "" must keep watching, never pass (run 022710 passed
+    -- 0.09 s after start with base= and now= both empty).
+    if now ~= "" and now ~= job.baseBuffs then
+        finish(true, "buffwatch|gain|base=" .. job.baseBuffs .. "|now=" .. now)
+        return
+    end
+    setStatus(0, 0, 0)
+    if GetTime() >= job.nextState then
+        job.nextState = GetTime() + 2
+        emit("BUFFS|now=" .. now .. "|len=" .. string.len(now))
+    end
+end
+
+local function manawatchTick()
+    local _, _, mana, _ = playerAbs()
+    local cur = tonumber(mana) or 0
+    if job.phase == "baseline" then
+        setStatus(0, 0, 0)
+        if GetTime() >= job.phaseEnd then
+            local dt = GetTime() - job.baseTime
+            if dt > 0 then
+                job.slope = (cur - job.baseMana) / dt
+            end
+            job.mana0 = cur
+            job.readyAt = GetTime()
+            job.phase = "ready"
+            emit("MANAWATCH|READY|slope=" .. tostring(job.slope))
+        end
+        return
+    end
+    setStatus(1, 1, 0)
+    local expected = job.mana0 + job.slope * (GetTime() - job.readyAt)
+    if cur >= expected + MANA_RISE then
+        finish(true, "manawatch|rise=" .. tostring(cur - job.mana0) ..
+            "|channeled=" .. tostring(job.channeled))
+        return
+    end
+end
+
+local function deathwatchTick()
+    -- Missing ghost API fails fast (NOT-sensable verdict path).
+    if not callGlobal("UnitIsGhost") then
+        finish(false, "deathwatch|no-ghost-api")
+        return
+    end
+    local dead = unitTri("UnitIsDead", "player")
+    local ghost = unitTri("UnitIsGhost", "player")
+    if ghost == "1" then
+        emit("CORPSE|cpos=" .. corpsePos())
+        finish(true, "deathwatch|ghost|cpos=" .. corpsePos())
+        return
+    end
+    if dead == "1" then
+        setStatus(1, 0, 0)
+    else
+        setStatus(0, 0, 0)
+    end
+    if GetTime() >= job.nextState then
+        job.nextState = GetTime() + 1
+        emit(
+            "STATE|death|pdead=" .. dead .. "|pghost=" .. ghost ..
+            "|cpos=" .. corpsePos() .. "|map=" .. mapPosText()
         )
     end
 end
@@ -573,6 +919,13 @@ frame:RegisterEvent("SPELLCAST_CHANNEL_STOP")
 frame:RegisterEvent("SPELLCAST_CHANNEL_UPDATE")
 frame:RegisterEvent("UI_ERROR_MESSAGE")
 frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+frame:RegisterEvent("PLAYER_DEAD")
+frame:RegisterEvent("PLAYER_ALIVE")
+frame:RegisterEvent("PLAYER_UNGHOST")
+frame:RegisterEvent("QUEST_LOG_UPDATE")
+frame:RegisterEvent("LOOT_OPENED")
+frame:RegisterEvent("LOOT_CLOSED")
+frame:RegisterEvent("UNIT_AURA")
 
 frame:SetScript("OnEvent", function()
     local ev = event
@@ -583,6 +936,11 @@ frame:SetScript("OnEvent", function()
         emit("EVENT|" .. ev .. "|" .. tostring(arg1 or ""))
         if job and ev == "SPELLCAST_START" then
             job.castAt = GetTime()
+        end
+        -- Channel flag for manawatch (Evocation): recorded in the
+        -- PASS detail, not asserted — gain is the verdict.
+        if job and ev == "SPELLCAST_CHANNEL_START" then
+            job.channeled = true
         end
         if job and job.castAt and job.castAt > 0 then
             if ev == "SPELLCAST_STOP" then
@@ -599,6 +957,16 @@ frame:SetScript("OnEvent", function()
     elseif ev == "PLAYER_TARGET_CHANGED" then
         local nameFn = callGlobal("UnitName")
         emit("EVENT|TARGET|" .. tostring(nameFn and nameFn("target") or ""))
+    elseif ev == "PLAYER_DEAD" or ev == "PLAYER_ALIVE"
+        or ev == "PLAYER_UNGHOST" or ev == "QUEST_LOG_UPDATE"
+        or ev == "LOOT_OPENED" or ev == "LOOT_CLOSED" then
+        emit("EVENT|" .. ev)
+    elseif ev == "UNIT_AURA" then
+        -- UNIT_AURA fires constantly; only the buff watcher
+        -- records it (SavedVariables caps at 300 lines).
+        if job and job.mode == "buffwatch" then
+            emit("EVENT|UNIT_AURA|" .. tostring(arg1 or ""))
+        end
     end
 end)
 
@@ -622,8 +990,14 @@ frame:SetScript("OnUpdate", function()
     end
     if job.mode == "approach" then
         approachTick()
-    elseif job.mode == "sensor" then
+    elseif job.mode == "sensor" or job.mode == "xpwatch" then
         sensorTick()
+    elseif job.mode == "buffwatch" then
+        buffwatchTick()
+    elseif job.mode == "manawatch" then
+        manawatchTick()
+    elseif job.mode == "deathwatch" then
+        deathwatchTick()
     end
 end)
 
@@ -649,6 +1023,21 @@ SlashCmdList["RIGPILOT"] = function(msg)
         else
             startSensor(rest)
         end
+    elseif cmd == "buffwatch" then
+        startBuffwatch()
+    elseif cmd == "manawatch" then
+        startManawatch()
+    elseif cmd == "xpwatch" and rest ~= "" then
+        local _, _, spell, band = string.find(rest, "^(.-)%s+(%d)$")
+        if spell then
+            startXpwatch(spell, tonumber(band))
+        else
+            startXpwatch(rest)
+        end
+    elseif cmd == "deathwatch" then
+        startDeathwatch()
+    elseif cmd == "questlog" then
+        dumpQuestlog()
     elseif cmd == "castself" and rest ~= "" then
         startCastSelf(rest)
     elseif cmd == "approach" and rest ~= "" then

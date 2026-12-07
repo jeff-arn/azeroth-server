@@ -236,6 +236,84 @@ CASES = [
         "min_level": 8,
         "opt_in": True,
     },
+    # Opt-in, JEF-261 aura family (self side): Frost Armor R1
+    # (168) self-buff. buffwatch baselines the player buff list
+    # and PASSes on any addition — no texture guess, no target,
+    # no range. Button 1 reuses the proven x=62 coordinate
+    # (solo run: only this case's spell is granted).
+    {
+        "key": "frost-armor",
+        "char": "mage",
+        "spell": "Frost Armor",
+        "spell_id": 168,
+        "button": 1,
+        "kind": "buff",
+        "opt_in": True,
+    },
+    # Opt-in, JEF-261 heal/mana family: Evocation R1 (12051)
+    # channel with the mana pool SQL-drained to ~20%. manawatch
+    # measures the regen slope for 8 s, then PASSes when mana
+    # beats the extrapolated baseline by 150 (channel gain is
+    # in the hundreds). Ally-heal legs (Druid 5187) stay
+    # wire-only: they need a second simultaneous client, which
+    # is JEF-263's subject, not this slice's.
+    {
+        "key": "evocation",
+        "char": "mage",
+        "spell": "Evocation",
+        "spell_id": 12051,
+        "button": 1,
+        "kind": "mana",
+        "drain_mana_to": 100,
+        "min_level": 20,
+        "opt_in": True,
+    },
+    # Opt-in, JEF-261 quest/XP family: the mage de-leveled to 5
+    # (captured + restored by the runner) one-shots the Timber
+    # Wolf dummy with Pyroblast; xpwatch PASSes only on a UnitXP
+    # rise. One cast only: the 5875 stuck cast bar (JEF-259)
+    # silently wedges every later timed cast in the same session
+    # (run 024717: one START then 50 s of silent yellow).
+    # Weakening via health_percent is a dead path (the server
+    # only reads it for the dead-or-zero check, run 025216), so
+    # the kill uses rank-1 Pyroblast (141-187 vs 100 HP, the
+    # JEF-260 kill-blow proof) with its proven config (button 4
+    # center click, 10 s pacing, no_tab). Quest accept/progress
+    # and loot-window actuation stay manual: no questgiver stands
+    # within safe arrange range of the proven ground, and no
+    # deterministic host path opens a corpse loot window.
+    {
+        "key": "xp-kill",
+        "char": "mage",
+        "spell": "Pyroblast",
+        "spell_id": 11366,
+        "button": 4,
+        "kind": "xp",
+        "sensor_cmd": "/rig xpwatch Pyroblast",
+        "expect": "RESULT|PASS|xpwatch",
+        "set_level": 5,
+        "click_x": 196,
+        "click_interval": 10.0,
+        "no_tab": True,
+        "opt_in": True,
+    },
+    # Opt-in, JEF-261 corpse/ghost family: the mage de-leveled to
+    # 5 at 10 HP next to live trogg 335 (1 yd from mage home,
+    # proven ground) dies, releases via RepopMe, and PASSes as a
+    # ghost; the host then asserts the corpse row, camps as a
+    # ghost, asserts the saved-ghost flags, re-enters as a ghost,
+    # and SQL-revives. Corpse reclaim past the 30 s delay stays
+    # in the death wire probe (scripted driver walks back).
+    {
+        "key": "death",
+        "char": "mage",
+        "spell": "deathwatch",
+        "kind": "death",
+        "expect": "RESULT|PASS|deathwatch",
+        "set_level": 5,
+        "death_hp": 10,
+        "opt_in": True,
+    },
     # Opt-in only (JEF-259b stuck-cast-state regression): three
     # timed casts (Fireball, Frostbolt, Fireball) in ONE world
     # session with NO relog reset between casts. Each next cast
@@ -465,10 +543,11 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
     # so tranche-1 survived on rows persisted by earlier runs and
     # any fresh spell (JEF-260 Fire Blast, Scorch) would arrange
     # an empty slot. Multi-cast rides the casts block below.
+    # JEF-261: spell-less kinds (death) carry no spell_id.
     for case in CASES:
         if case["char"] != char_key or case["key"] not in arranged_case_keys:
             continue
-        if case.get("multicast"):
+        if case.get("multicast") or "spell_id" not in case:
             continue
         server.sql(
             info,
@@ -677,10 +756,15 @@ def spawn_ground_gate(steps: golden.Steps, key: str, initial: str) -> str | None
 
 
 def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
-    """One adaptive spell case inside the current world session."""
+    """One adaptive spell case inside the current world session.
+
+    JEF-261: cases may override the sensor command (`sensor_cmd`,
+    e.g. `/rig xpwatch Fireball`) and the flushed-PASS substring
+    (`expect`); the walk/click/strip loop is shared.
+    """
     key = case["key"]
-    sensor_cmd = f"/rig sensor {case['spell']}"
-    if case.get("band"):
+    sensor_cmd = case.get("sensor_cmd") or f"/rig sensor {case['spell']}"
+    if not case.get("sensor_cmd") and case.get("band"):
         sensor_cmd += f" {case['band']}"
     golden.chat(sensor_cmd)
     time.sleep(2)
@@ -782,6 +866,8 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
         "final": final_color,
         "saw_yellow": saw_yellow,
         "ok": ok,
+        # JEF-261: flushed-PASS substring override (xpwatch etc.).
+        "expect": case.get("expect") or f"RESULT|PASS|sensor|{case['spell']}",
     }
 
 
@@ -791,6 +877,290 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
 # on the next tick (run 223759), so the sensor must start on
 # stable health. Frostbolt applies no dot: normal GCD suffices.
 DOT_SETTLE_AFTER = {"Fireball": 6.0}
+
+
+# --------------------------------------------------------------------------
+# JEF-261 non-damage family runners.
+# --------------------------------------------------------------------------
+
+GHOST_FLAG = 0x2000
+
+
+def capture_fixture(info: str, char_key: str) -> dict:
+    """Snapshot the level/health/mana the family setup mutates."""
+    char = CHARACTERS[char_key]
+    row = server.sql(
+        info,
+        "characters",
+        f"SELECT level,health,power1 FROM characters WHERE guid={int(char['guid'])}",
+    )
+    level, health, power1 = (int(v) for v in row.split("\t")[:3])
+    return {"guid": int(char["guid"]), "level": level, "health": health, "power1": power1}
+
+
+def apply_case_fixture(info: str, case: dict) -> None:
+    """Offline per-case fixture mutation (de-level, mana drain,
+    death-spot placement). Runs while the character is offline,
+    so the next login loads it. Idempotent restores happen in
+    restore_fixture after the final logout."""
+    char = CHARACTERS[case["char"]]
+    char_guid = int(char["guid"])
+    if case.get("set_level"):
+        server.sql(
+            info,
+            "characters",
+            f"UPDATE characters SET level={int(case['set_level'])} WHERE guid={char_guid} AND online=0",
+        )
+    if case.get("kind") == "buff":
+        # A previous run's click casts for real even when its
+        # watcher already terminated (022710 → 023227 carried
+        # Frost Armor across sessions): purge the aura offline so
+        # buffwatch baselines clean. Idempotent.
+        server.sql(
+            info,
+            "characters",
+            f"DELETE FROM character_aura WHERE guid={char_guid} AND spell={int(case['spell_id'])}",
+        )
+    if case.get("drain_mana_to") is not None:
+        # No mana-max column exists on characters (power1 only),
+        # so drain to an absolute low pool: any level-20+ mage
+        # max is an order of magnitude above 100, and Evocation
+        # restores in the hundreds.
+        server.sql(
+            info,
+            "characters",
+            f"UPDATE characters SET power1={int(case['drain_mana_to'])} WHERE guid={char_guid} AND online=0",
+        )
+    if case.get("kind") == "death":
+        # The mage keeps the standard 24 yd dummy arrange (proven
+        # ground, proven LOS) and dies to the dummy's retaliation:
+        # XP runs proved the Timber Wolf dummy chases and melees
+        # (bands 0001->1111 plus falling player HP). The trogg
+        # spot is abandoned (runs 030312/030817: no proximity
+        # aggro in 90 s, and the targeted trogg read out of range
+        # — the live trogg never manifested). Only level/health/
+        # flags change here; position comes from arrange_near_dummy
+        # above, which already read-back-verified it.
+        server.sql(info, "characters", f"DELETE FROM corpse WHERE player_guid={char_guid}")
+        server.sql(
+            info,
+            "characters",
+            "UPDATE characters SET "
+            f"level={int(case.get('set_level', 5))}, health={int(case.get('death_hp', 10))}, "
+            f"death_expire_time=0, character_flags=character_flags & ~{GHOST_FLAG}, online=0 "
+            f"WHERE guid={char_guid} AND online=0",
+        )
+
+
+def restore_fixture(info: str, capture: dict) -> None:
+    """Undo apply_case_fixture after the final logout (offline)."""
+    if not capture:
+        return
+    guid = int(capture["guid"])
+    server.sql(
+        info,
+        "characters",
+        f"UPDATE characters SET level={capture['level']}, health={capture['health']}, "
+        f"power1={capture['power1']}, death_expire_time=0, "
+        f"character_flags=character_flags & ~{GHOST_FLAG}, online=0 "
+        f"WHERE guid={guid} AND online=0",
+    )
+    server.sql(info, "characters", f"DELETE FROM corpse WHERE player_guid={guid}")
+
+
+def case_click_x(case: dict) -> int:
+    """Proven-coordinate click for the case's bar slot (JEF-260:
+    the stock 24+38*N formula lands dead on higher slots)."""
+    return int(case.get("click_x", 24 + 38 * int(case.get("click_slot", case["button"]))))
+
+
+def run_buff_case(steps: golden.Steps, case: dict, index: int) -> dict:
+    """Self-buff case: no target, no walk — click once, the
+    buffwatch PASSes on any player buff gain."""
+    key = case["key"]
+    golden.chat("/rig buffwatch")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-start")
+    initial = status_color()
+    if not steps.record(f"{key}-watch", initial == "black", initial):
+        # Already terminal before any click (run 022710: the
+        # watcher passed 0.09 s after start on empty-vs-empty) —
+        # the case is compromised, fail honestly, no click.
+        golden.chat("/rig stop")
+        time.sleep(3)
+        golden.shot_checked(steps, f"{index:02d}-{key}-blocked")
+        return {
+            "case": key,
+            "spell": case["spell"],
+            "spell_id": case["spell_id"],
+            "button": case["button"],
+            "initial": initial,
+            "final": status_color(),
+            "saw_yellow": False,
+            "ok": False,
+            "expect": "RESULT|PASS|buffwatch",
+            # The gain must name a real texture: a PASS whose
+            # now= field is empty is vacuous (run 022710).
+            "expect_re": r"RESULT\|PASS\|buffwatch\|gain\|.*\|now=\S",
+        }
+    rig.click(case_click_x(case), 744)
+    reached = golden.wait_until(lambda: status_color() in ("green", "magenta"), 30, interval=0.5)
+    final_color = status_color()
+    golden.shot_checked(steps, f"{index:02d}-{key}-after")
+    ok = bool(reached) and final_color == "green"
+    steps.record(f"{key}-cast", ok, f"strip={final_color}")
+    return {
+        "case": key,
+        "spell": case["spell"],
+        "spell_id": case["spell_id"],
+        "button": case["button"],
+        "initial": initial,
+        "final": final_color,
+        "saw_yellow": False,
+        "ok": ok,
+        "expect": "RESULT|PASS|buffwatch",
+        # The gain must name a real texture: a PASS whose
+        # now= field is empty is vacuous (run 022710).
+        "expect_re": r"RESULT\|PASS\|buffwatch\|gain\|.*\|now=\S",
+    }
+
+
+def run_mana_case(steps: golden.Steps, case: dict, index: int) -> dict:
+    """Mana-gain case: wait out the 8 s regen baseline (strip
+    black, no clicks), then click once on yellow and hold for
+    the channel-driven rise."""
+    key = case["key"]
+    golden.chat("/rig manawatch")
+    ready = golden.wait_until(lambda: status_color() == "yellow", 30, interval=1)
+    color_now = status_color()
+    if not steps.record(f"{key}-ready", bool(ready), f"color={color_now}"):
+        golden.chat("/rig stop")
+        time.sleep(3)
+        golden.shot_checked(steps, f"{index:02d}-{key}-blocked")
+        return {
+            "case": key,
+            "spell": case["spell"],
+            "spell_id": case["spell_id"],
+            "button": case["button"],
+            "initial": "black",
+            "final": color_now,
+            "saw_yellow": False,
+            "ok": False,
+            "expect": "RESULT|PASS|manawatch",
+        }
+    golden.shot_checked(steps, f"{index:02d}-{key}-ready")
+    rig.click(case_click_x(case), 744)
+    reached = golden.wait_until(lambda: status_color() in ("green", "magenta"), 90, interval=0.5)
+    final_color = status_color()
+    golden.shot_checked(steps, f"{index:02d}-{key}-after")
+    ok = bool(reached) and final_color == "green"
+    steps.record(f"{key}-cast", ok, f"strip={final_color}")
+    return {
+        "case": key,
+        "spell": case["spell"],
+        "spell_id": case["spell_id"],
+        "button": case["button"],
+        "initial": "black",
+        "final": final_color,
+        "saw_yellow": True,
+        "ok": ok,
+        "expect": "RESULT|PASS|manawatch",
+    }
+
+
+def run_death_case(steps: golden.Steps, case: dict, index: int, info: str, account_id: int) -> dict:
+    """Corpse/ghost case: the arranged 10-HP mage dies to the
+    adjacent trogg, releases via RepopMe, and PASSes as a ghost;
+    the host then asserts the corpse row, camps as a ghost,
+    asserts the saved-ghost flags, re-enters as a ghost, and
+    leaves the SQL revive to the caller (restore_fixture)."""
+    key = case["key"]
+    char = CHARACTERS[case["char"]]
+    char_guid = int(char["guid"])
+    row_y = int(char["row_y"])
+    golden.chat("/rig deathwatch")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-start")
+    # Pull the arranged dummy (unique name, proven 24 yd LOS):
+    # the trogg spot is abandoned (runs 030312/030817 — no
+    # proximity aggro, targeted trogg out of range), while XP
+    # runs proved the Timber Wolf dummy chases and melees the
+    # mage once attacked. Button 0 is the persisted Fireball
+    # slot; one cast is wedge-safe. The 10-HP mage then dies to
+    # the retaliation.
+    golden.chat(f"/target {CHARACTERS[case['char']]['target']}")
+    time.sleep(2)
+    rig.click(24, 744)
+    died = golden.wait_until(lambda: status_color() == "red", 90, interval=1)
+    if not steps.record(f"{key}-died", bool(died), f"strip={status_color()}"):
+        golden.chat("/rig stop")
+        time.sleep(3)
+        golden.shot_checked(steps, f"{index:02d}-{key}-blocked")
+        return {
+            "case": key,
+            "spell": "deathwatch",
+            "initial": "black",
+            "final": status_color(),
+            "ok": False,
+            "expect": case.get("expect") or "RESULT|PASS|deathwatch",
+        }
+    golden.shot_checked(steps, f"{index:02d}-{key}-dead")
+    golden.chat("/script RepopMe()")
+    ghosted = wait_result("deathwatch", 60)
+    final_color = status_color()
+    golden.shot_checked(steps, f"{index:02d}-{key}-ghost")
+    corpse_row = server.sql(info, "characters", f"SELECT COUNT(*) FROM corpse WHERE player_guid={char_guid}").strip()
+    steps.record(f"{key}-corpse-row", corpse_row == "1", f"corpse rows={corpse_row}")
+    ok = bool(ghosted) and final_color == "green" and corpse_row == "1"
+    if not steps.record(f"{key}-ghost", ok, f"strip={final_color} corpse={corpse_row}"):
+        return {
+            "case": key,
+            "spell": "deathwatch",
+            "initial": "black",
+            "final": final_color,
+            "ok": False,
+            "expect": case.get("expect") or "RESULT|PASS|deathwatch",
+        }
+    # Camp as a ghost, then prove the saved-ghost state in SQL.
+    golden.chat("/camp")
+    back_offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
+    steps.record(f"{key}-logout-ghost", bool(back_offline), f"offline={back_offline}")
+    saved = ""
+    if back_offline:
+        saved = server.sql(
+            info,
+            "characters",
+            f"SELECT character_flags FROM characters WHERE guid={char_guid}",
+        ).strip()
+        corpse_kept = server.sql(
+            info, "characters", f"SELECT COUNT(*) FROM corpse WHERE player_guid={char_guid}"
+        ).strip()
+        ok = ok and (int(saved or "0") & GHOST_FLAG) != 0 and corpse_kept == "1"
+        steps.record(
+            f"{key}-saved-ghost",
+            (int(saved or "0") & GHOST_FLAG) != 0 and corpse_kept == "1",
+            f"flags={saved} corpse={corpse_kept}",
+        )
+    # Re-enter: the saved ghost must still read ghost.
+    rig.click(895, row_y)
+    time.sleep(2)
+    online = golden.enter_world(info, account_id)
+    steps.record(f"{key}-reenter", char_guid in online, f"online={online}")
+    golden.chat("/rig deathwatch")
+    relog = wait_result("deathwatch", 60)
+    golden.shot_checked(steps, f"{index:02d}-{key}-relog")
+    ok = ok and bool(relog) and status_color() == "green"
+    steps.record(f"{key}-relog-ghost", bool(relog), f"strip={status_color()}")
+    golden.chat("/camp")
+    golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
+    return {
+        "case": key,
+        "spell": "deathwatch",
+        "initial": "black",
+        "final": status_color(),
+        "ok": ok,
+        "expect": case.get("expect") or "RESULT|PASS|deathwatch",
+    }
 
 
 def run_multicast_case(steps: golden.Steps, case: dict, index: int) -> list[dict]:
@@ -1151,6 +1521,25 @@ def main() -> int:
         arranged = arrange_near_dummy(info, dummies[first_char], first_char, cases)
         result["arranged"] = arranged
         steps.record("arrange-sql", True, f"dummy guid {arranged['spawn_guid']}")
+        # JEF-261 family setup: capture the fixture once, then
+        # apply each run case's offline mutation (de-level, mana
+        # drain, death-spot placement). Restore happens after the
+        # final logout below.
+        fixture_capture: dict = {}
+        try:
+            for case in cases:
+                if (
+                    case.get("set_level") is not None
+                    or case.get("drain_mana_to") is not None
+                    or case.get("kind") in ("buff", "death")
+                ):
+                    if case["char"] not in fixture_capture:
+                        fixture_capture[case["char"]] = capture_fixture(info, case["char"])
+                    apply_case_fixture(info, case)
+            result["fixture_capture"] = fixture_capture
+        except RuntimeError as exc:
+            steps.record("family-fixture", False, str(exc))
+            return finish(ad, result, 2, server_started, keep)
 
         try:
             rig.up(pilot=True)
@@ -1190,8 +1579,28 @@ def main() -> int:
         # Batch of sensor cases in this one world session. Each
         # case re-acquires a target and resets only by waiting out
         # regen/cooldowns; arrangement was done once by SQL.
+        # JEF-261: non-damage kinds dispatch to family runners.
         result["cases"] = []
         for index, case in enumerate(cases, start=1):
+            kind = case.get("kind", "damage")
+            if kind == "buff":
+                row = run_buff_case(steps, case, index)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
+            if kind == "mana":
+                row = run_mana_case(steps, case, index)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
+            if kind == "death":
+                row = run_death_case(steps, case, index, info, account_id)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
             if case.get("multicast"):
                 # Multi-cast: all casts run inside this world
                 # session (no relog between them); one row per
@@ -1243,13 +1652,22 @@ def main() -> int:
         golden.shot_checked(steps, "05-after-logout")
         if not steps.record("logout-offline", bool(offline)):
             exit_code = 1
+        # JEF-261: restore the family fixture mutations while
+        # offline (de-level, mana drain, death-spot placement).
+        for char_key, capture in fixture_capture.items():
+            restore_fixture(info, capture)
+            steps.record(f"fixture-restore-{char_key}", True, f"level={capture['level']}")
         collect_pilot_files(ad)
         blob = read_results(ad)
         result["pilot_lines"] = [line for line in blob.splitlines() if "RIG|" in line or "RESULT" in line][-200:]
         flushed = blob.replace("\\124", "|")
         for row in result["cases"]:
-            spell = row["spell"]
-            present = f"RESULT|PASS|sensor|{spell}" in flushed
+            expect = row.get("expect") or f"RESULT|PASS|sensor|{row['spell']}"
+            present = expect in flushed
+            # Optional anti-vacuity regex (buffwatch: the gain must
+            # name a real texture, run 022710).
+            if present and row.get("expect_re"):
+                present = re.search(row["expect_re"], flushed) is not None
             row["flushed_pass"] = present
             if not steps.record(
                 f"{row['case']}-results-flushed",
@@ -1269,13 +1687,22 @@ def main() -> int:
         # JEF-259: completion STOP never fires on build 5875 (see
         # rig README) while stale cleanup STOPs appear
         # nondeterministically, so STOP stays recorded, not asserted.
+        # JEF-261: instant/channel/death-only selections have no
+        # timed START (Frost Armor is instant, death casts nothing)
+        # — assert START only when a START-producing kind ran.
         result["spellcast_start_events"] = blob.count("SPELLCAST_START")
         result["spellcast_stop_events"] = blob.count("SPELLCAST_STOP")
         result["channel_start_events"] = blob.count("SPELLCAST_CHANNEL_START")
         result["channel_stop_events"] = blob.count("SPELLCAST_CHANNEL_STOP")
+        needs_start = any(
+            # Channels (Evocation) fire CHANNEL_START, not timed
+            # SPELLCAST_START (run 024009: chan_start=1, start=0).
+            case.get("multicast") or case.get("kind", "damage") in ("damage", "xp")
+            for case in cases
+        )
         if not steps.record(
             "jef232-spellcast-events",
-            result["spellcast_start_events"] > 0,
+            result["spellcast_start_events"] > 0 if needs_start else True,
             f"start={result['spellcast_start_events']} stop={result['spellcast_stop_events']}",
         ):
             exit_code = 1

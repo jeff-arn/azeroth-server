@@ -264,6 +264,87 @@ Behaviors with no sensor (heals, buffs, loot windows, tooltip
 layout, cast-bar pixels, a second client) stay manual/atlas until a
 sensor exists.
 
+## Non-damage sensors (JEF-261)
+
+Four opt-in sensor families extend the damage legs above. All new
+cases run solo (`--case <key>`) and stay out of the default batch.
+
+**Addon commands** (`/rig ...`):
+
+- `buffwatch` — baselines the player buff list, `PASS`es on any
+  addition. No target, no range. Detail names the gained
+  texture (`buffwatch|gain|base=...|now=...`).
+- `manawatch` — 8 s regen-slope baseline (strip black), then
+  yellow; `PASS`es when mana beats the extrapolated baseline by
+  150 (`manawatch|rise=<n>|channeled=<bool>`).
+- `xpwatch <spell> [band]` — same strip/range behavior as
+  `sensor`, but `PASS`es only on a `UnitXP` rise. A
+  target-clearing kill starts a 15 s grace window instead of the
+  target-gone verdict. Missing `UnitXP` fails fast
+  (`xpwatch|no-xp-api`).
+- `deathwatch` — no target. Strip black alive, red dead, green
+  `PASS` on ghost (`deathwatch|ghost|cpos=<x,y>`). Immediate
+  `PASS` when started already a ghost (relog proof). Missing
+  `UnitIsGhost` fails fast (`deathwatch|no-ghost-api`).
+- `questlog` — one-shot `QUEST|` dump (count, titles, leader
+  boards). No verdict. Unrun: no questgiver stands within safe
+  arrange range of the proven ground.
+
+**`STATE|sensor` family fields** (all additive; old rows still
+parse): player absolutes `hp`, `hpmax`, `mana`, `manamax`;
+`xp`, `xpmax` (`?` when the API is missing); player buff texture
+bases `buffs` (max 8, comma-joined); target debuff base `debuff`;
+player `pdead`, target `dead`/`corpse`, player `pghost`;
+`loot` (`GetNumLootItems`, `?` when missing); `cpos`
+(`GetCorpseMapPosition` `x,y`, `?` when unknown). `deathwatch`
+also emits `STATE|death` (`pdead`, `pghost`, `cpos`) every
+second. New events recorded: `PLAYER_DEAD`, `PLAYER_ALIVE`,
+`PLAYER_UNGHOST`, `QUEST_LOG_UPDATE`, `LOOT_OPENED`,
+`LOOT_CLOSED`, `UNIT_AURA` (buffwatch only — it fires
+constantly and `SavedVariables` caps at 300 lines).
+
+**Family dispositions** (all evidence under `.rig-runs/`):
+
+- Aura (`--case frost-armor`, Frost Armor R1 168 self-buff,
+  button 1 at the proven x=62): sensor honest, migration RED —
+  the first run passed vacuously (0.09 s, empty-vs-empty; cause
+  unexplained, guarded so it cannot recur: gains to/from empty
+  never pass, and the host requires a non-empty `now=`), then
+  two honest reds (a previous click had genuinely applied the
+  aura across sessions, baselined `Spell_Frost_FrostArmor02`;
+  then a harness bug — the offline aura purge never ran for
+  `kind=buff` — fixed, unrun per retry cap). Evidence:
+  `pilot-20261207-022710`, `-023227`, `-023549`.
+- Mana (`--case evocation`, Evocation R1 12051, pool drained to
+  100): GREEN in `pilot-20261207-024009` (`rise=365`,
+  `channeled=true`, flushed `PASS`). Note the Evocation
+  cooldown: a rerun ~17 min later failed with `Spell is not
+  ready yet` (`pilot-20261207-024258`) — space repeats past the
+  cooldown. Ally-heal legs (Druid 5187) stay wire-only: they
+  need a second simultaneous client (JEF-263).
+- XP (`--case xp-kill`): RED. The sensor works (live `UnitXP`
+  reads, `Spell_Fire_FlameBolt` dot texture in `STATE`), but
+  the one-cast kill is blocked three ways: the 5875 stuck cast
+  bar wedges every later timed cast in one session
+  (`pilot-20261207-024717`); `health_percent` weakening is
+  ignored at spawn (the server only reads it for the
+  dead-or-zero check); de-leveling the mage strips
+  above-level grants (Pyroblast 11366 absent from the book,
+  `slot=nil`, rows deleted at save — `pilot-20261207-025643`).
+  Quest accept/progress and loot windows stay manual: no
+  questgiver within 80 yd of the proven ground, and no
+  deterministic host path opens a corpse loot window. Evidence:
+  `pilot-20261207-024717`, `-025216`, `-025643`.
+- Corpse/ghost (`--case death`): RED. `deathwatch` streams
+  correctly, but the kill actuation is unproven: the live
+  trogg never aggroed in 90 s at 0 yd and read out of range
+  when targeted (`pilot-20261207-030312`, `-030817`), and the
+  dummy-pull Fireball `START`ed with no death following
+  (`pilot-20261207-031311`, cause unpinned — the death watcher
+  carries no target HP to distinguish a miss from
+  non-retaliation). Corpse reclaim past the 30 s delay stays in
+  the scripted death probe.
+
 ## Interactive driving
 
 For a bug that needs exploratory checks rather than the fixed scenario:
