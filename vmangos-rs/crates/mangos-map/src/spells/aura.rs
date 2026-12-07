@@ -2603,8 +2603,12 @@ impl Map {
                 // Trigger-spell generic arm: cast the
                 // effect's trigger spell at the aura target
                 // (wearer casts with the wearer-casts-proc-
-                // trigger flag). Per-spell trigger customs
-                // are not implemented.
+                // trigger flag), except for channeled spells,
+                // whose aura rides the channel caster while
+                // the ticks belong to the channel target
+                // (C++ `Aura::TriggerSpell` channeled arms).
+                // Per-spell trigger customs are not
+                // implemented.
                 aura_type::PERIODIC_TRIGGER_SPELL => {
                     let Some(spell) = self.stores.spells.get(tick.spell_id).cloned() else {
                         continue;
@@ -2622,6 +2626,24 @@ impl Map {
                     if !self.unit_is_alive(caster) {
                         continue;
                     }
+                    // Channeled-trigger routing (JEF-258):
+                    // an aura on the channel caster (Arcane
+                    // Missiles shape) fires at the recorded
+                    // channel target. Without this the
+                    // trigger lands on the mage and fails the
+                    // hostile gate, so the channel deals zero
+                    // damage. A cleared object (channel over)
+                    // falls back to the holder.
+                    #[allow(clippy::cast_possible_truncation)]
+                    let effect_index = tick.effect_index as usize;
+                    let trigger_target = if spell.is_channeled()
+                        && spell.effects[effect_index].effect != effect::PERSISTENT_AREA_AURA
+                        && tick.target == tick.caster
+                    {
+                        self.channel_object(tick.caster).unwrap_or(tick.target)
+                    } else {
+                        tick.target
+                    };
                     // Script on-periodic-trigger may cast a
                     // custom spell and suppress (None) or
                     // replace the default trigger cast.
@@ -2646,7 +2668,7 @@ impl Map {
                     self.cast_spell(
                         caster,
                         trigger_id,
-                        CastTarget::Unit(tick.target),
+                        CastTarget::Unit(trigger_target),
                         CastOptions {
                             triggered: true,
                             triggered_by_aura: true,

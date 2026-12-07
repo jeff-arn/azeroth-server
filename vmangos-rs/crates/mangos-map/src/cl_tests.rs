@@ -43,6 +43,13 @@ const RANGED_SPELL: u32 = 9304;
 /// Timed self buff (3 s prepare, aura on the caster): START/GO
 /// carry the bare `TARGET_FLAG_SELF` target section (JEF-252).
 const SELF_SPELL: u32 = 9305;
+/// Channeled trigger-tick nuke (Arcane Missiles shape,
+/// JEF-258): the periodic-trigger aura rides the caster and each
+/// tick fires the trigger spell at the channel target.
+const AM_SPELL: u32 = 9308;
+/// Trigger damage spell for the AM stand-in (7268 shape):
+/// instant school damage on the explicit enemy target.
+const AM_TRIGGER_SPELL: u32 = 9309;
 /// Instant magic nuke (Fire school) for the engine-produced
 /// REFLECT entry (JEF-251).
 const REFLECT_NUKE_SPELL: u32 = 9306;
@@ -327,6 +334,62 @@ fn cl_stores() -> WorldStores {
             ..Default::default()
         },
     );
+    // Channeled trigger-tick nuke (Arcane Missiles 5143
+    // shape, JEF-258): instant prepare, 5 s channel; effect 1
+    // is the caster-riding periodic-trigger aura (amplitude
+    // 1 s, fires AM_TRIGGER_SPELL), effect 2 the enemy dummy
+    // aura. Matches the rank-1 DBC row (build 5464).
+    stores.spells.spells.insert(
+        AM_SPELL,
+        SpellEntry {
+            id: AM_SPELL,
+            name: "Arcane Missiles".to_string(),
+            duration_index: 7,
+            school: 6, // SPELL_SCHOOL_ARCANE
+            attributes_ex: 0x0000_0004,
+            effects: [
+                SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: 23, // SPELL_AURA_PERIODIC_TRIGGER_SPELL
+                    trigger_spell: AM_TRIGGER_SPELL,
+                    amplitude: 1000,
+                    implicit_target_a: target::UNIT_CASTER,
+                    ..Default::default()
+                },
+                SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: 4, // SPELL_AURA_DUMMY
+                    implicit_target_a: target::UNIT_ENEMY,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Trigger damage spell (7268 shape): instant school
+    // damage on the explicit enemy target.
+    stores.spells.spells.insert(
+        AM_TRIGGER_SPELL,
+        SpellEntry {
+            id: AM_TRIGGER_SPELL,
+            name: "Arcane Missiles Tick".to_string(),
+            school: 6, // SPELL_SCHOOL_ARCANE
+            effects: [
+                SpellEffectData {
+                    effect: effect::SCHOOL_DAMAGE,
+                    base_points: 10,
+                    die_sides: 1,
+                    base_dice: 1,
+                    implicit_target_a: target::UNIT_ENEMY,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
     // Timed self buff (Stealth shape, 3 s prepare):
     // `CastTarget::SelfCast` starts like any timed cast, so
     // START/GO exercise the self-target echo arm (JEF-252).
@@ -391,6 +454,14 @@ fn cl_stores() -> WorldStores {
             duration: 8_000,
             duration_per_level: 0,
             max_duration: 8_000,
+        },
+    );
+    stores.spells.tables.durations.insert(
+        7,
+        DurationEntry {
+            duration: 5_000,
+            duration_per_level: 0,
+            max_duration: 5_000,
         },
     );
     stores.spells.tables.ranges.insert(
@@ -1316,4 +1387,43 @@ fn spell_start_go_wire_layout_matches_1_12_1() {
         &[0u8, 0],
         "self GO target section is exactly the bare zero mask"
     );
+}
+
+/// JEF-258: a channeled periodic-trigger spell (Arcane Missiles
+/// shape) damages the channel target once per amplitude, never
+/// the caster. The periodic-trigger aura rides the caster; each
+/// tick fires the trigger spell at the channel target (C++
+/// `Aura::TriggerSpell`, channeled arms).
+#[test]
+fn channeled_trigger_spell_hits_channel_target() {
+    let Fight {
+        mut map,
+        caster,
+        hogger,
+        ..
+    } = setup();
+
+    // Stationary-dummy discipline (rig parity): the victim never
+    // swings back, so any caster HP change is spell self-damage.
+    if let Some(ai) = map.ai.get_mut(&hogger) {
+        ai.melee_enabled = false;
+    }
+    let outcome = map.cast_spell(caster, AM_SPELL, CastTarget::Unit(hogger), cast_options());
+    assert_eq!(outcome, CastOutcome::Started, "AM must start");
+    // Channel runs 5 s: tick past the full channel plus the
+    // delayed tail so every amplitude lands.
+    tick(&mut map, 130);
+    let hogger_hp = map.unit_value_u32(
+        hogger,
+        mangos_protocol::update_field_table::offsets::UNIT_FIELD_HEALTH,
+    );
+    let caster_hp = map.unit_value_u32(
+        caster,
+        mangos_protocol::update_field_table::offsets::UNIT_FIELD_HEALTH,
+    );
+    assert!(
+        hogger_hp < 100_000,
+        "channel target takes trigger-tick damage (hp {hogger_hp})"
+    );
+    assert_eq!(caster_hp, 100_000, "caster takes no self damage");
 }

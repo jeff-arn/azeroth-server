@@ -1756,7 +1756,21 @@ impl Map {
         if duration <= 0 || !self.unit_is_alive(caster) {
             return;
         }
-        let channel_target = hits.iter().copied().find(|g| *g != caster);
+        // The channel object is the spell target (C++
+        // `SendChannelStart`): usually the first non-caster
+        // hit, but channeled self-aura spells (Arcane
+        // Missiles: every hit is self) leave no such hit, so
+        // a unit cast target fills the gap. Without this the
+        // object stays null and periodic triggers cannot
+        // resolve the channel target (JEF-258).
+        let channel_target =
+            hits.iter()
+                .copied()
+                .find(|g| *g != caster)
+                .or_else(|| match cast.target {
+                    CastTarget::Unit(g) if g != caster => Some(g),
+                    _ => None,
+                });
         cast.channeling = true;
         cast.remaining_ms = duration;
         #[allow(clippy::cast_sign_loss)]
