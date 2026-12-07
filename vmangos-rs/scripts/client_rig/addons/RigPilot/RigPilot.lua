@@ -666,6 +666,17 @@ local function startRelease()
     if clearFn then
         pcall(clearFn)
     end
+    -- Mid-case release (JEF-274 xp-kill): the clear drops the
+    -- target, which sensorTick would otherwise read as a
+    -- target-gone kill (sensor PASS / xpwatch grace + credit).
+    -- Forget the targeting session so only a post-release kill
+    -- counts; the host re-targets by name right after. Nil-safe:
+    -- between-case resets release with no active job.
+    if job then
+        job.hadTarget = false
+        job.sawBand = false
+        job.sawRange = false
+    end
     emit("RELEASE|stopcasting=" .. tostring(stopFn ~= nil) ..
         "|cleartarget=" .. tostring(clearFn ~= nil))
 end
@@ -1201,8 +1212,15 @@ frame:SetScript("OnEvent", function()
             job.chanMana = tonumber(chanMana)
         end
         if job and job.castAt and job.castAt > 0 then
-            if ev == "SPELLCAST_STOP" then
-                finish(true, (job.mode or "?") .. "|" .. job.spell)
+            -- JEF-274: the generic STOP completion belongs to
+            -- sensor (damage) mode only — the watcher families
+            -- (xpwatch, buffwatch, manawatch, deathwatch) carry
+            -- their own verdicts, and a stray STOP must not pass
+            -- them. Run 115029 passed xpwatch vacuously on a
+            -- mid-kill STOP with no XP rise (Frostbolt fires STOP
+            -- on 5875; the release summons one too).
+            if ev == "SPELLCAST_STOP" and job.mode == "sensor" then
+                finish(true, "sensor|" .. job.spell)
             elseif ev == "SPELLCAST_FAILED" and job.mode == "castself" then
                 finish(false, "castself|" .. job.spell .. "|spellcast-failed")
             end

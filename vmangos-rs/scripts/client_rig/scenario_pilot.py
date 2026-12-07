@@ -72,7 +72,8 @@ CHARACTERS = {
         # 24 yd south (JEF-260 initiation envelope, preserved) on
         # a monotonic 8.81->13.02 ray with no crest; player z is
         # dummy ground +1 (falls ~5 yd — gentle for the 10 HP
-        # death case). Facing is computed toward the dummy.
+        # death case). Facing is computed toward the dummy. The
+        # death case overrides to melee (case arrange_dist).
         "map": 1,
         "dummy_guid": 990705,
         "dummy_entry": 69,
@@ -281,58 +282,102 @@ CASES = [
         "opt_in": True,
     },
     # Opt-in, JEF-261 quest/XP family: the mage de-leveled to 5
-    # (captured + restored by the runner) one-shots the Timber
-    # Wolf dummy with Pyroblast; xpwatch PASSes only on a UnitXP
-    # rise tied to kill credit (JEF-272: the rise needs a target
-    # cleared after interact evidence). One cast only: the 5875
-    # stuck cast bar (JEF-259)
-    # silently wedges every later timed cast in the same session
-    # (run 024717: one START then 50 s of silent yellow).
-    # Weakening via health_percent is a dead path (the server
-    # only reads it for the dead-or-zero check, run 025216), so
-    # the kill uses rank-1 Pyroblast (141-187 vs 100 HP, the
-    # JEF-260 kill-blow proof) with its proven config (button 4
-    # center click, 10 s pacing, no_tab). Quest accept/progress
-    # and loot-window actuation stay manual: no questgiver stands
-    # within safe arrange range of the proven ground, and no
-    # deterministic host path opens a corpse loot window.
+    # (captured + restored by the runner) kills the Timber Wolf
+    # dummy with native Frostbolt R1 and xpwatch PASSes only on
+    # a UnitXP rise tied to kill credit (JEF-272: the rise needs
+    # a target cleared after interact evidence). JEF-274: the
+    # one-shot Pyroblast design is dead — run 114128 reconfirms
+    # slot=nil at de-level 5 (the level-20 talent spell leaves
+    # the book at login while trainer spells 2948/12051 survive,
+    # and the save diff deletes the row), so the case uses a
+    # native spell and earns the kill over ~5 casts. Each recast
+    # is preceded by the JEF-262 release (recast_release: the
+    # 5875 stuck bar wedges every later timed cast — run 024717:
+    # one START then 50 s of silent yellow) with an immediate
+    # re-/target (release clears it; no_tab never Tabs), and the
+    # addon forgets the targeting session on release so the
+    # release-clear cannot mint false kill credit. Weakening via
+    # health_percent stays a dead path (the server only reads it
+    # for the dead-or-zero check, run 025216). Quest
+    # accept/progress and loot-window actuation stay manual: no
+    # questgiver stands within safe arrange range of the proven
+    # ground, and no deterministic host path opens a corpse loot
+    # window.
     {
         "key": "xp-kill",
         "char": "mage",
-        "spell": "Pyroblast",
-        "spell_id": 11366,
-        "button": 4,
+        "spell": "Frostbolt",
+        "spell_id": 116,
+        "button": 1,
         "kind": "xp",
-        "sensor_cmd": "/rig xpwatch Pyroblast",
+        "sensor_cmd": "/rig xpwatch Frostbolt",
         "expect": "RESULT|PASS|xpwatch",
         # JEF-272: the XP rise must tie to kill credit — a rise
         # with no clearing kill never passes.
         "expect_re": r"RESULT\|PASS\|xpwatch\|.*kill=true",
         "set_level": 5,
-        "click_x": 196,
-        "click_interval": 10.0,
+        "click_interval": 6.0,
+        "recast_release": True,
         "no_tab": True,
         "opt_in": True,
     },
     # Opt-in, JEF-261 corpse/ghost family: the mage de-leveled to
-    # 5 at 10 HP in the GM Island arena dies to the arranged
-    # dummy's retaliation, releases via RepopMe, and PASSes as a
-    # ghost; the host then asserts the corpse row, camps as a
-    # ghost, asserts the saved-ghost flags, re-enters as a ghost,
-    # and SQL-revives. Corpse reclaim past the 30 s delay stays
-    # in the death wire probe (scripted driver walks back).
-    # JEF-272: deathwatch tracks the victim's HP, so a timeout
-    # distinguishes a miss (no HP drop) from non-retaliation
-    # (drop, no death) in the RESULT detail.
+    # 5 at 10 HP dies to the arranged dummy's retaliation, releases
+    # via RepopMe, and PASSes as a ghost; the host then asserts
+    # the corpse row, camps as a ghost, asserts the saved-ghost
+    # flags, re-enters as a ghost, and SQL-revives. Corpse reclaim
+    # past the 30 s delay stays in the death wire probe
+    # (scripted driver walks back). JEF-272: deathwatch tracks
+    # the victim's HP, so a timeout distinguishes a miss (no HP
+    # drop) from non-retaliation (drop, no death) in the RESULT
+    # detail. JEF-274: the mage arranges IN MELEE (2.5 yd, the
+    # death wire probe's approach distance) instead of the 24 yd
+    # ray — run 112428 proved the pull lands from range
+    # (thp 61) but the stationary movement_type-0 dummy never
+    # closes 24 yd in 90 s, so the 10-HP mage waits untouched.
+    # Melee-in-place retaliation needs no chase. spell_id/button
+    # make the pull-spell grant explicit (was a persisted row).
     {
         "key": "death",
         "char": "mage",
         "spell": "deathwatch",
+        "spell_id": 133,
+        "button": 0,
         "kind": "death",
         "expect": "RESULT|PASS|deathwatch",
         "set_level": 5,
         "death_hp": 10,
+        "arrange_dist": 2.5,
+        "arrange_dz": 1.0,
         "opt_in": True,
+    },
+    # Opt-in, JEF-274 trainer family: the mage learns one real
+    # spell from a spawned class trainer (Khelden Bremen, entry
+    # 198, arena-placed like a dummy with the same read-back +
+    # uniqueness discipline). Interact by name-target plus
+    # target-portrait right-click (fixed UI), gossip option and
+    # trainer rows at fixed default-layout coordinates, Train
+    # button, spellbook panel as the client-observable proof.
+    # Verdict is DB-grade: exactly the taught spell row appears
+    # in character_spell and money drops by its cost (wire opcodes
+    # CMSG_TRAINER_LIST/BUY_SPELL are server-implemented; the
+    # loopback trainer suite covers the packet layer). Stays
+    # opt-in: a scripted choreography proof, not a protocol gate.
+    {
+        "key": "trainer-learn",
+        "char": "mage",
+        "spell": "trainer",
+        "kind": "trainer",
+        "expect": "RESULT|PASS|trainer",
+        "fund_to": 10000,
+        # Taught spell + tuition, both measured in run 122402
+        # (row 1 Arcane Intellect R1, cost 10c, learned line in
+        # chat). The arrange deletes this row pre-start so every
+        # run re-learns it deterministically.
+        "teach_spell": 1459,
+        "teach_cost": 10,
+        "opt_in": True,
+        "flushed_exempt": True,
     },
     # Opt-in, JEF-264 visual gate: Fireball on the proven mage
     # geometry (button 0, stock coordinate), but the verdict is
@@ -494,6 +539,64 @@ def delete_dummy(info: str, dummy_guid: int) -> None:
     server.sql(info, "characters", f"DELETE FROM creature_respawn WHERE guid={dummy_guid}")
 
 
+# JEF-274 trainer fixture: a real class-trainer entry spawned on
+# the arena like a dummy (fixed coordinates, pre-server-start,
+# deleted in teardown). Distinct from the combat dummy: friendly,
+# never damaged, only talked to.
+TRAINER_NPC = {
+    "guid": 990707,
+    "entry": 198,  # Khelden Bremen, Stormwind mage trainer (faction 12)
+    "name": "Khelden Bremen",
+    # 3.5 yd north of the mage arrange spot, on the same ray:
+    # server ground 9.80 (oracle-probed), inside gossip range.
+    "pos": (16224.0, 16235.5, 9.80),
+    "map": 1,
+}
+
+
+def create_npc(info: str, guid: int, entry: int, name: str, pos: tuple, facing: float, map_id: int = 1) -> dict:
+    """Insert one stationary arena NPC (JEF-274 trainer pattern).
+
+    Same discipline as create_dummy: pre-server-start INSERT,
+    coordinate read-back, unique-name preflight (exactly 1 live
+    row with this name on the map), respawn-row hygiene. The
+    caller deletes the row again in teardown."""
+    x, y, z = (float(v) for v in pos)
+    server.sql(info, "mangos", f"DELETE FROM creature WHERE guid={int(guid)}")
+    server.sql(info, "characters", f"DELETE FROM creature_respawn WHERE guid={int(guid)}")
+    server.sql(
+        info,
+        "mangos",
+        "INSERT INTO creature (guid,id,id2,id3,id4,id5,map,position_x,position_y,"
+        "position_z,orientation,spawntimesecsmin,spawntimesecsmax,wander_distance,"
+        "health_percent,mana_percent,movement_type,spawn_flags,visibility_mod,"
+        "patch_min,patch_max) "
+        f"VALUES ({int(guid)},{int(entry)},0,0,0,0,{int(map_id)},{x:.3f},{y:.3f},"
+        f"{z:.3f},{facing:.5f},120,120,0,100,100,0,"
+        f"0,0,0,10)",
+    )
+    placed = server.sql(
+        info,
+        "mangos",
+        f"SELECT position_x,position_y,position_z FROM creature WHERE guid={int(guid)}",
+    )
+    try:
+        px, py, pz = (float(v) for v in placed.split("\t")[:3])
+    except ValueError:
+        raise RuntimeError(f"npc {guid} row unreadable after INSERT: {placed!r}")
+    if abs(px - x) > 0.02 or abs(py - y) > 0.02 or abs(pz - z) > 0.02:
+        raise RuntimeError(f"npc {guid} misplaced: want ({x:.3f},{y:.3f},{z:.3f}) got ({px:.3f},{py:.3f},{pz:.3f})")
+    same_name = server.sql(
+        info,
+        "mangos",
+        "SELECT COUNT(*) FROM creature c JOIN creature_template ct ON ct.entry=c.id "
+        f"AND ct.`patch`=c.patch_min WHERE ct.name='{name}' AND c.map={int(map_id)}",
+    )
+    if same_name.strip() != "1":
+        raise RuntimeError(f"npc {guid} name {name!r} not unique on map {int(map_id)}: count={same_name!r}")
+    return {"spawn_guid": int(guid), "entry": int(entry), "position": [x, y, z]}
+
+
 def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[dict]) -> dict:
     """Place the case character (offline) at its arrange distance.
 
@@ -516,12 +619,20 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
     # Stand the character's arrange distance from the dummy
     # along the fixed arena ray (mage 24 yd, inside every ranged
     # spell's initiation envelope on a no-crest monotonic ray;
-    # warrior 3.5 yd, inside Rend's ~5 yd range). Height is the
-    # dummy's parsed ground height plus the character's
-    # step-down, which falls to ground on world entry (warrior
-    # +8 proven; mage +1 gentle for the 10 HP death case).
+    # warrior 3.5 yd, inside Rend's ~5 yd range). A case-level
+    # arrange_dist/arrange_dz overrides the character default
+    # (JEF-274: the death case arranges in melee, not on the
+    # ranged ray). Height is the dummy's parsed ground height
+    # plus the step-down, which falls to ground on world entry
+    # (warrior +8 proven; mage +1 gentle for the 10 HP death
+    # case).
     dist = float(char.get("arrange_dist", 28.0))
     dz = float(char.get("arrange_dz", 8.0))
+    for case in run_cases:
+        if case.get("arrange_dist") is not None:
+            dist = float(case["arrange_dist"])
+        if case.get("arrange_dz") is not None:
+            dz = float(case["arrange_dz"])
     ray_x, ray_y = (float(v) for v in char["arena_ray"])
     length = math.hypot(ray_x, ray_y) or 1.0
     player_x = wolf_x + ray_x / length * dist
@@ -583,7 +694,8 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
     # so tranche-1 survived on rows persisted by earlier runs and
     # any fresh spell (JEF-260 Fire Blast, Scorch) would arrange
     # an empty slot. Multi-cast rides the casts block below.
-    # JEF-261: spell-less kinds (death) carry no spell_id.
+    # JEF-261: spell-less multicasts carry no spell_id (the
+    # death kind carries its pull spell since JEF-274).
     for case in CASES:
         if case["char"] != char_key or case["key"] not in arranged_case_keys:
             continue
@@ -870,6 +982,18 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
                     precast_done = True
                     last_cast = time.time()
                 elif time.time() - last_cast >= float(case.get("click_interval", 2.0)):
+                    if case.get("recast_release") and last_cast > 0:
+                        # JEF-274 mid-case wedge clear: the stuck 5875
+                        # bar blocks every timed recast in one session,
+                        # so clear before every reclick (never the first
+                        # — nothing is stuck yet). Release also clears
+                        # the target, so re-acquire by name right after
+                        # (recast cases are no_tab and never Tab).
+                        rig.key("Escape")
+                        golden.chat("/rig release")
+                        time.sleep(2)
+                        golden.chat(f"/target {CHARACTERS[case['char']]['target']}")
+                        time.sleep(2)
                     rig.click(click_x, 744)
                     last_cast = time.time()
             elif final_color == "red":
@@ -1174,15 +1298,15 @@ GHOST_FLAG = 0x2000
 
 
 def capture_fixture(info: str, char_key: str) -> dict:
-    """Snapshot the level/health/mana the family setup mutates."""
+    """Snapshot the level/health/mana/money the family setup mutates."""
     char = CHARACTERS[char_key]
     row = server.sql(
         info,
         "characters",
-        f"SELECT level,health,power1 FROM characters WHERE guid={int(char['guid'])}",
+        f"SELECT level,health,power1,money FROM characters WHERE guid={int(char['guid'])}",
     )
-    level, health, power1 = (int(v) for v in row.split("\t")[:3])
-    return {"guid": int(char["guid"]), "level": level, "health": health, "power1": power1}
+    level, health, power1, money = (int(v) for v in row.split("\t")[:4])
+    return {"guid": int(char["guid"]), "level": level, "health": health, "power1": power1, "money": money}
 
 
 def apply_case_fixture(info: str, case: dict) -> None:
@@ -1218,16 +1342,34 @@ def apply_case_fixture(info: str, case: dict) -> None:
             "characters",
             f"UPDATE characters SET power1={int(case['drain_mana_to'])} WHERE guid={char_guid} AND online=0",
         )
+    if case.get("fund_to") is not None:
+        # JEF-274 trainer funding: grants tuition money offline;
+        # restored post-logout via the money capture. The taught
+        # spell row is deleted so every run re-learns it
+        # deterministically (idempotent: missing rows match 0).
+        server.sql(
+            info,
+            "characters",
+            f"UPDATE characters SET money={int(case['fund_to'])} WHERE guid={char_guid} AND online=0",
+        )
+        if case.get("teach_spell") is not None:
+            server.sql(
+                info,
+                "characters",
+                f"DELETE FROM character_spell WHERE guid={char_guid} AND spell={int(case['teach_spell'])}",
+            )
     if case.get("kind") == "death":
-        # The mage keeps the standard 24 yd dummy arrange (proven
-        # ground, proven LOS) and dies to the dummy's retaliation:
-        # XP runs proved the Timber Wolf dummy chases and melees
-        # (bands 0001->1111 plus falling player HP). The trogg
-        # spot is abandoned (runs 030312/030817: no proximity
-        # aggro in 90 s, and the targeted trogg read out of range
-        # — the live trogg never manifested). Only level/health/
-        # flags change here; position comes from arrange_near_dummy
-        # above, which already read-back-verified it.
+        # The mage arranges in melee (case arrange_dist, the death
+        # wire probe's approach distance) and dies to the dummy's
+        # in-place retaliation: run 112428 proved the pull lands
+        # from the 24 yd ray (thp 61) but the stationary dummy
+        # never closes 24 yd in 90 s, so ranged-pull-then-wait is
+        # dead. The trogg spot stays abandoned (runs 030312/030817:
+        # no proximity aggro in 90 s, and the targeted trogg read
+        # out of range — the live trogg never manifested). Only
+        # level/health/flags change here; position comes from
+        # arrange_near_dummy above, which already read-back-
+        # verified it.
         server.sql(info, "characters", f"DELETE FROM corpse WHERE player_guid={char_guid}")
         server.sql(
             info,
@@ -1248,7 +1390,7 @@ def restore_fixture(info: str, capture: dict) -> None:
         info,
         "characters",
         f"UPDATE characters SET level={capture['level']}, health={capture['health']}, "
-        f"power1={capture['power1']}, death_expire_time=0, "
+        f"power1={capture['power1']}, money={capture['money']}, death_expire_time=0, "
         f"character_flags=character_flags & ~{GHOST_FLAG}, online=0 "
         f"WHERE guid={guid} AND online=0",
     )
@@ -1376,13 +1518,15 @@ def run_death_case(steps: golden.Steps, case: dict, index: int, info: str, accou
     golden.chat("/rig deathwatch")
     time.sleep(2)
     golden.shot_checked(steps, f"{index:02d}-{key}-start")
-    # Pull the arranged dummy (unique name, proven 24 yd LOS):
+    # Pull the arranged dummy at melee range (unique name):
     # the trogg spot is abandoned (runs 030312/030817 — no
-    # proximity aggro, targeted trogg out of range), while XP
-    # runs proved the Timber Wolf dummy chases and melees the
-    # mage once attacked. Button 0 is the persisted Fireball
-    # slot; one cast is wedge-safe. The 10-HP mage then dies to
-    # the retaliation.
+    # proximity aggro, targeted trogg out of range). Run 112428
+    # showed the stationary dummy never closes range, so the
+    # mage stands inside wolf melee (case arrange_dist) and the
+    # 10-HP mage dies to in-place retaliation once the pull
+    # lands — the death wire probe's approach-then-pull pattern.
+    # Button 0 is the granted Fireball slot (case spell_id);
+    # one cast is wedge-safe.
     golden.chat(f"/target {CHARACTERS[case['char']]['target']}")
     time.sleep(2)
     rig.click(24, 744)
@@ -1455,6 +1599,107 @@ def run_death_case(steps: golden.Steps, case: dict, index: int, info: str, accou
         "final": status_color(),
         "ok": ok,
         "expect": case.get("expect") or "RESULT|PASS|deathwatch",
+    }
+
+
+# JEF-274 trainer interact coordinates (fixed default UI at
+# 1024x768, fresh WTF each run). Portrait right-click does NOT
+# greet on 5875 — only the 3D-model right-click does (run
+# 121632: gossip opened 3 s after the (470,280) model click,
+# never after portrait clicks). Gossip option measured by
+# 3x crop (text center y255); spell row 1 + Train measured in
+# run 122402 (Arcane Intellect selected green, Train at the
+# frame bottom). All proven by the 122402 learned line.
+TRAINER_PORTRAIT_RCLICK = (367, 42)
+TRAINER_GOSSIP_OPTION1 = (165, 255)
+TRAINER_SPELL_ROW1 = (180, 240)
+TRAINER_TRAIN_BUTTON = (250, 548)
+
+
+def run_trainer_case(steps: golden.Steps, case: dict, index: int, info: str, account_id: int) -> dict:
+    """Trainer-learn case: real spell from the spawned arena trainer.
+
+    Name-target, 3D-model right-click (portrait right-click never
+    greets on 5875), gossip option, first trainer-list row,
+    Train, spellbook panel as the client-observable proof. The
+    verdict is DB-grade, asserted here after a self-camp (the
+    learn persists at save): exactly the taught spell row
+    appears and money drops by exactly its cost. The main flow's
+    final camp is then a no-op and restore returns the tuition.
+    """
+    key = case["key"]
+    char = CHARACTERS[case["char"]]
+    char_guid = int(char["guid"])
+    teach = int(case["teach_spell"])
+    cost = int(case["teach_cost"])
+    pre_spells = server.sql(
+        info,
+        "characters",
+        f"SELECT spell FROM character_spell WHERE guid={char_guid} ORDER BY spell",
+    )
+    pre_money = int(
+        server.sql(
+            info,
+            "characters",
+            f"SELECT money FROM characters WHERE guid={char_guid}",
+        ).strip()
+    )
+    golden.chat(f"/target {TRAINER_NPC['name']}")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-targeted")
+    rig.click(470, 280, 3)
+    time.sleep(3)
+    golden.shot_checked(steps, f"{index:02d}-{key}-window1")
+    rig.click(*TRAINER_GOSSIP_OPTION1)
+    time.sleep(3)
+    golden.shot_checked(steps, f"{index:02d}-{key}-window2")
+    rig.click(*TRAINER_SPELL_ROW1)
+    time.sleep(1)
+    rig.click(*TRAINER_TRAIN_BUTTON)
+    time.sleep(3)
+    golden.shot_checked(steps, f"{index:02d}-{key}-window3")
+    rig.key("p")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-spellbook")
+    # Self-camp so the learn persists before the DB verdict; the
+    # main flow's final camp is a no-op afterwards.
+    golden.chat("/camp")
+    offline = golden.wait_until(lambda: not server.char_online(info, account_id), 90, interval=3)
+    steps.record(f"{key}-logout", bool(offline), f"offline={offline}")
+    post_spells = server.sql(
+        info,
+        "characters",
+        f"SELECT spell FROM character_spell WHERE guid={char_guid} ORDER BY spell",
+    )
+    post_money = int(
+        server.sql(
+            info,
+            "characters",
+            f"SELECT money FROM characters WHERE guid={char_guid}",
+        ).strip()
+    )
+    pre_set = set(pre_spells.split())
+    post_set = set(post_spells.split())
+    learned = post_set - pre_set
+    spent = pre_money - post_money
+    ok_learn = learned == {str(teach)}
+    ok_spend = spent == cost
+    ok = bool(offline) and ok_learn and ok_spend
+    steps.record(f"{key}-learned", ok_learn, f"new={sorted(learned)} want={teach}")
+    steps.record(f"{key}-spent", ok_spend, f"spent={spent} want={cost}")
+    steps.record(f"{key}-verdict", ok, f"offline={offline}")
+    return {
+        "case": key,
+        "spell": "trainer",
+        "initial": "n/a",
+        "final": "green" if ok else "red",
+        "ok": ok,
+        "expect": case.get("expect") or "RESULT|PASS|trainer",
+        "flushed_exempt": True,
+        "pre_spells": pre_spells.strip(),
+        "pre_money": pre_money,
+        "post_spells": post_spells.strip(),
+        "post_money": post_money,
     }
 
 
@@ -1844,6 +2089,22 @@ def main() -> int:
                     f"guid {dummy['spawn_guid']} arena {dummy['arena']}",
                 )
             result["dummies"] = dummies
+            # JEF-274: trainer NPC shares the pre-start spawn window
+            # (same boot-visibility rules as dummies) when a trainer
+            # case runs. Faces the mage arrange spot (south).
+            result["npcs"] = {}
+            if any(case.get("kind") == "trainer" for case in cases):
+                npc = create_npc(
+                    info0,
+                    TRAINER_NPC["guid"],
+                    TRAINER_NPC["entry"],
+                    TRAINER_NPC["name"],
+                    TRAINER_NPC["pos"],
+                    4.71239,
+                    TRAINER_NPC["map"],
+                )
+                result["npcs"]["trainer"] = npc
+                steps.record("npc-spawn-trainer", True, f"guid {npc['spawn_guid']}")
         except RuntimeError as exc:
             steps.record("dummy-spawn", False, str(exc))
             return finish(ad, result, 2)
@@ -1871,6 +2132,7 @@ def main() -> int:
                 if (
                     case.get("set_level") is not None
                     or case.get("drain_mana_to") is not None
+                    or case.get("fund_to") is not None
                     or case.get("kind") in ("buff", "death")
                 ):
                     if case["char"] not in fixture_capture:
@@ -1947,6 +2209,12 @@ def main() -> int:
                 if not row["ok"]:
                     exit_code = 1
                 continue
+            if kind == "trainer":
+                row = run_trainer_case(steps, case, index, info, account_id)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
             if case.get("multicast"):
                 # Multi-cast: all casts run inside this world
                 # session (no relog between them); one row per
@@ -2001,6 +2269,13 @@ def main() -> int:
         result["pilot_lines"] = [line for line in blob.splitlines() if "RIG|" in line or "RESULT" in line][-200:]
         flushed = blob.replace("\\124", "|")
         for row in result["cases"]:
+            # JEF-274: exempt rows assert their verdict in-runner
+            # (post-logout DB reads) instead of the flushed addon
+            # lines — used where no sensor exists yet (trainer).
+            if row.get("flushed_exempt"):
+                row["flushed_pass"] = True
+                steps.record(f"{row['case']}-results-flushed", True, "exempt: in-runner verdict")
+                continue
             expect = row.get("expect") or f"RESULT|PASS|sensor|{row['spell']}"
             present = expect in flushed
             # Optional anti-vacuity regex (buffwatch: the gain must
@@ -2081,6 +2356,11 @@ def main() -> int:
                 delete_dummy(server.login_info(ad), int(dummy["spawn_guid"]))
             except RuntimeError as exc:
                 print(f"dummy cleanup failed: {exc}")
+        for npc in (result.get("npcs") or {}).values():
+            try:
+                delete_dummy(server.login_info(ad), int(npc["spawn_guid"]))
+            except RuntimeError as exc:
+                print(f"npc cleanup failed: {exc}")
         if server_started and not keep:
             server.stop()
     return finish(ad, result, exit_code)
