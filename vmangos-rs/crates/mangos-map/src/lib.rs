@@ -17,6 +17,7 @@ pub mod bg_av;
 pub mod bg_ws;
 pub mod combo;
 pub mod content;
+pub mod creature_groups;
 pub mod customs;
 pub mod death;
 pub mod dummy_scripts;
@@ -163,6 +164,9 @@ mod s14_persistence_tests;
 
 #[cfg(test)]
 mod s15_bg_pvp_tests;
+
+#[cfg(test)]
+mod s17_formation_tests;
 
 #[cfg(test)]
 mod loot_holes_tests;

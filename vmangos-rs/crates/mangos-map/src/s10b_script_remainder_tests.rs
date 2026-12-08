@@ -948,10 +948,10 @@ fn fanout_for_all_needs_source() {
 }
 
 /// `START_SCRIPT_ON_GROUP` fans out to same-map group members;
-/// a creature source only dispatches for itself (creature-group
-/// half narrows to S17).
+/// a creature source fans out to its creature-group leader and
+/// members (`ScriptCommands.cpp:2461-2474`, S17 wires the store).
 #[test]
-fn fanout_group_members_and_creature_narrow() {
+fn fanout_group_members_and_creature_group() {
     let mut fx = setup();
     for guid in [fx.player, fx.mate] {
         fx.map
@@ -988,6 +988,32 @@ fn fanout_group_members_and_creature_narrow() {
     let after = scheduled_sources(&fx.map, GENERIC_OK);
     assert_eq!(after.len(), before + 1);
     assert!(after.contains(&fx.talker));
+    // Grouped creature source fans out to the leader and the other
+    // members as well (`ScriptCommands.cpp:2461-2474`).
+    let buddy = fx
+        .map
+        .spawn_creature(PET_SPAWN_LOW, &RespawnTimes::default())
+        .expect("buddy spawn");
+    fx.map
+        .join_creature_group(buddy, PET_SPAWN_LOW, buddy, PET_SPAWN_LOW, 0.0, 0.0, 0);
+    fx.map.join_creature_group(
+        fx.talker,
+        TALKER_SPAWN_LOW,
+        buddy,
+        PET_SPAWN_LOW,
+        3.0,
+        0.0,
+        0,
+    );
+    let before = scheduled_sources(&fx.map, GENERIC_OK).len();
+    assert!(
+        !fx.map
+            .script_command_start_direct(&creature, Some(fx.talker), Some(fx.player))
+    );
+    let after = scheduled_sources(&fx.map, GENERIC_OK);
+    assert_eq!(after.len(), before + 2);
+    assert!(after.contains(&fx.talker));
+    assert!(after.contains(&buddy));
 }
 
 /// `START_SCRIPT_ON_ZONE` reaches every player in the zone, and
@@ -1088,10 +1114,10 @@ fn fly_needs_unit() {
     assert!(fx.map.script_command_start_direct(&info, None, None));
 }
 
-/// `JOIN_CREATURE_GROUP` / `LEAVE_CREATURE_GROUP` validate the
-/// creature source (and target) and narrow the join itself to
-/// S17 (no `CreatureGroup` store exists): the step is skipped
-/// and only the abort flag propagates.
+/// `JOIN_CREATURE_GROUP` / `LEAVE_CREATURE_GROUP` run the S17
+/// formation store (`ScriptCommands.cpp:2226-2261`): the join groups
+/// the source under the target and only the abort flag propagates on
+/// validation failure.
 #[test]
 fn group_narrows_to_s17() {
     let mut fx = setup();
@@ -1104,9 +1130,13 @@ fn group_narrows_to_s17() {
         !fx.map
             .script_command_start_direct(&join, Some(fx.talker), Some(buddy))
     );
+    assert_eq!(
+        fx.map.creature_group_leader_low(fx.talker),
+        Some(PET_SPAWN_LOW)
+    );
     let join_abort = mk(command::JOIN_CREATURE_GROUP, [0, 0, 0, 0], [0; 4], true);
     assert!(
-        fx.map
+        !fx.map
             .script_command_start_direct(&join_abort, Some(fx.talker), Some(buddy))
     );
     let join_no_source = mk(command::JOIN_CREATURE_GROUP, [0, 0, 0, 0], [0; 4], true);
@@ -1116,9 +1146,10 @@ fn group_narrows_to_s17() {
     );
     let leave = mk(command::LEAVE_CREATURE_GROUP, [0, 0, 0, 0], [0; 4], true);
     assert!(
-        fx.map
+        !fx.map
             .script_command_start_direct(&leave, Some(fx.talker), None)
     );
+    assert_eq!(fx.map.creature_group_leader_low(fx.talker), None);
     let leave_no_source = mk(command::LEAVE_CREATURE_GROUP, [0, 0, 0, 0], [0; 4], false);
     assert!(
         !fx.map

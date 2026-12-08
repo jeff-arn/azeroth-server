@@ -10,9 +10,9 @@
 //! rewrite stays actor-side with the event manager; `REMOVE_GUARDIANS` (56)
 //! stands controlled pets plus owner-summoned temp summons in for the
 //! unmodeled guardian-pet typing; `JOIN_CREATURE_GROUP`/`LEAVE_CREATURE_GROUP`
-//! (78/79) validate then narrow to S17 (no `CreatureGroup` store exists);
-//! `START_SCRIPT_ON_GROUP` (90) fans out to player-group members while the
-//! creature-group half narrows to S17 the same way. Wired since S10b: the
+//! (78/79) join and leave the S17 formation store;
+//! `START_SCRIPT_ON_GROUP` (90) fans out to player-group members and to the
+//! creature-group leader/members. Wired since S10b: the
 //! quest family, temp summons, instance data (see S10), plus item
 //! (`CREATE_ITEM`/`REMOVE_ITEM`), taxi (`SEND_TAXI_PATH`), game-event,
 //! guardian, map-event with its trigger store (`START/END/ADD_TARGET/
@@ -2932,11 +2932,13 @@ impl Map {
                 false
             }
             command::START_SCRIPT_ON_GROUP => {
-                // `ScriptCommand_StartScriptOnGroup`: source must be
+                // `ScriptCommand_StartScriptOnGroup`
+                // (`ScriptCommands.cpp:2445-2485`): source must be
                 // a unit; the chance pick reuses the `START_SCRIPT`
                 // chooser. Player-group fan-out covers same-map
-                // group members; the creature-group half narrows to
-                // S17 (no `CreatureGroup` store).
+                // group members; the creature-group half fans out to
+                // the live leader (unless the source leads) and every
+                // other member (S17 wires the formation store).
                 let Some(src) = src_unit else { return abort };
                 let chosen = self.choose_by_chance(&d, &ints, false);
                 if chosen == 0 {
@@ -2957,6 +2959,17 @@ impl Map {
                             .copied()
                             .collect();
                         for member in members {
+                            self.scripts_start_generic(chosen, Some(member), target);
+                        }
+                    }
+                } else if self.creatures.contains_key(&src) {
+                    if let Some(leader) = self.creature_group_leader(src)
+                        && leader != src
+                    {
+                        self.scripts_start_generic(chosen, Some(leader), target);
+                    }
+                    for member in self.creature_group_members(src) {
+                        if member != src {
                             self.scripts_start_generic(chosen, Some(member), target);
                         }
                     }
@@ -3010,24 +3023,38 @@ impl Map {
                 false
             }
             command::JOIN_CREATURE_GROUP => {
-                // Narrows to S17: no `CreatureGroup` store exists
-                // (formation framework owns join/leave). Creature
-                // source/target validate; the join itself waits.
-                if src_creature.is_none() {
+                // `ScriptCommand_JoinCreatureGroup`
+                // (`ScriptCommands.cpp:2226-2246`): creature source
+                // joins the creature target's group with the script
+                // row's `x` (dist), `o` (angle), and `datalong[0]`
+                // (options). S17 wires the formation store.
+                let Some(src) = src_creature else {
                     return abort;
-                }
-                if target.is_none_or(|g| !self.creatures.contains_key(&g)) {
+                };
+                let Some(tgt) = target.filter(|g| self.creatures.contains_key(g)) else {
                     return abort;
-                }
-                abort
+                };
+                self.join_creature_group(
+                    src,
+                    src.counter(),
+                    tgt,
+                    tgt.counter(),
+                    info.x,
+                    info.o,
+                    d[0],
+                );
+                false
             }
             command::LEAVE_CREATURE_GROUP => {
-                // Narrows to S17 like the join arm: creature
-                // sources validate, the leave waits.
-                if src_creature.is_none() {
+                // `ScriptCommand_LeaveCreatureGroup`
+                // (`ScriptCommands.cpp:2249-2261`): the creature
+                // source leaves its group (the original leader
+                // disbands). S17 wires the formation store.
+                let Some(src) = src_creature else {
                     return abort;
-                }
-                abort
+                };
+                self.leave_creature_group(src, src.counter());
+                false
             }
             command::SET_COMMAND_STATE => {
                 // `ScriptCommand_SetCommandState`: only a

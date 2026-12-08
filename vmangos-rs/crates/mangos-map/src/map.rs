@@ -724,6 +724,13 @@ pub struct Map {
     /// escort/follower AI state
     /// (`npc_escortAI` / `FollowerAI` members).
     pub(crate) escorts: HashMap<ObjectGuid, crate::escort::EscortKind>,
+    /// Creature-group (formation) membership: group shells by original
+    /// leader DB guid-low (`CreatureGroupsManager::m_groups`) plus the
+    /// per-creature membership link (the oracle `m_creatureGroup`
+    /// pointer). Seeded at spawn time from `creature_groups` rows and
+    /// joined at runtime (`JoinCreatureGroup`); see `creature_groups.rs`.
+    pub(crate) creature_groups: HashMap<u32, crate::creature_groups::CreatureGroup>,
+    pub(crate) creature_group_of: HashMap<ObjectGuid, u32>,
     /// Active game events on this map; pushed
     /// by the world actor's the event manager.
     pub(crate) active_game_events: std::collections::HashSet<u16>,
@@ -997,6 +1004,8 @@ impl Map {
             go_ai: HashMap::new(),
             go_runtime: HashMap::new(),
             escorts: HashMap::new(),
+            creature_groups: HashMap::new(),
+            creature_group_of: HashMap::new(),
             active_game_events: std::collections::HashSet::new(),
             scripted_events: HashMap::new(),
             loots: HashMap::new(),
@@ -1749,6 +1758,12 @@ impl Map {
             .map_or(0, |e| e.respawn_time);
         let addon = self.stores.creature_addons.get(guid_low).cloned();
         let guid = self.materialize_creature(guid_low, &data, addon.as_ref(), respawn_time)?;
+        // Spawn-time group creation (`Creature::AddToWorld`,
+        // `Creature.cpp:220-228`): DB-spawned members attach to their
+        // `creature_groups` rows. Temp summons skip this (synthetic
+        // rows carry no group rows; scripted joins use
+        // `join_creature_group` directly).
+        self.attach_db_creature_group(guid, guid_low);
         // Respawn re-materialization drops any stale
         // corpse loot/tap for the guid (
         // `SetDeathState(JUST_ALIVED)` clears the tap;

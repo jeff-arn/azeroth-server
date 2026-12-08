@@ -4339,6 +4339,27 @@ impl Map {
             ) => self.infantryman_just_died(guid),
             _ => {}
         }
+        // Group death-inform dispatch (`CreatureGroup::OnMemberDied`,
+        // `CreatureGroups.cpp:53-72`, S17): the dying creature's own
+        // hook ran above; the leader/member `GroupMemberJustDied`
+        // receivers fire here.
+        self.notify_creature_group_member_died(guid);
+    }
+
+    /// `CreatureAI::GroupMemberJustDied` dispatch (receivers of the S17
+    /// group death-inform; today only didier implements the hook,
+    /// `eastern_plaguelands.cpp:1795`).
+    pub(crate) fn creature_script_group_member_just_died(
+        &mut self,
+        receiver: ObjectGuid,
+        dead: ObjectGuid,
+        is_leader: bool,
+    ) {
+        if let Some(CreatureScriptAi::GuardDidier(_)) =
+            self.ai.get(&receiver).and_then(|ai| ai.script.as_ref())
+        {
+            self.guard_didier_group_member_just_died(receiver, dead, is_leader);
+        }
     }
 
     /// `CreatureAI::KilledUnit` dispatch.

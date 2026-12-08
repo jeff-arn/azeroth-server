@@ -11,6 +11,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::creature_groups::OPTION_ESCORT_FORMATION;
 
 // ===== lane cai_ek_zones (consts + state) =====
 #[allow(dead_code)] // used by undispatched hooks
@@ -87,8 +88,9 @@ const OBS_NPC_DORIUS: u32 = 8_421;
 //   reset/aggro/waypoint_start/waypoint_reached/escort_update
 //   (+ quest-accept Start in `script_hooks`).
 // (N) = implemented, no dispatcher yet (caravan-mule hooks,
-// didier `group_member_just_died`, blomberg/sirra `reset_creature`);
-// the rest route via the dispatchers named below.
+// blomberg/sirra `reset_creature`); the rest route via the dispatchers
+// named below (didier `group_member_just_died` routes via the S17
+// `notify_creature_group_member_died` dispatch).
 
 // ---- `npc_twilight_corrupter` ----
 /// Aggro text.
@@ -2284,16 +2286,23 @@ impl Map {
                 self.despawn_creature_now(guid, 0);
                 return;
             }
-            // NEEDS-MAP-HELPER (formation follow-up; S5 noted): the
-            // ring positions above stand, but neither Demetria's
-            // self-join (leader, dist 0) nor the per-trooper
-            // joins (dist 3.0, relative angle,
-            // `FORMATION_MOVE|AGGRO_TOGETHER|EVADE_TOGETHER`;
-            // `eastern_plaguelands.cpp:738-748`) exist — Rust has
-            // no group state. Needs the formation subsystem
-            // (`CreatureGroups.h`), then these joins.
+            // Formation joins (`eastern_plaguelands.cpp:738-748`, S17):
+            // Demetria self-joins (leader, dist 0), then each
+            // trooper joins with dist 3.0 and the relative angle
+            // (`FORMATION_MOVE|AGGRO_TOGETHER|EVADE_TOGETHER`).
+            // The trooper guids stay recorded too (the despawn
+            // arm reads them, mirroring `guidScarletTrooper`).
             let me = self.unit_position(guid).unwrap_or_default();
             let o = me.o;
+            self.join_creature_group(
+                guid,
+                guid.counter(),
+                guid,
+                guid.counter(),
+                0.0,
+                0.0,
+                OPTION_ESCORT_FORMATION,
+            );
             for i in 1..=9u32 {
                 let angle = i as f32 * 2.0 * core::f32::consts::PI / 9.0;
                 let x = me.x + 3.0 * angle.cos();
@@ -2305,10 +2314,19 @@ impl Map {
                     MC_TEMPSUMMON_MANUAL_DESPAWN,
                     0,
                 );
-                if let Some(created) = created
-                    && let Some(s) = self.demetria_state_mut(guid)
-                {
-                    s.trooper_guids[(i - 1) as usize] = created;
+                if let Some(created) = created {
+                    self.join_creature_group(
+                        created,
+                        created.counter(),
+                        guid,
+                        guid.counter(),
+                        3.0,
+                        angle - o,
+                        OPTION_ESCORT_FORMATION,
+                    );
+                    if let Some(s) = self.demetria_state_mut(guid) {
+                        s.trooper_guids[(i - 1) as usize] = created;
+                    }
                 }
             }
             return;
@@ -2546,11 +2564,14 @@ impl Map {
         if let Some(s) = self.guard_didier_state_mut(guid) {
             s.mule_died = false;
         }
-        // NEEDS-MAP-HELPER (S17 formation, D22): group-wide
-        // `DespawnOrUnsummon(1)` over `GetCreatureGroup` members; the
-        // membership seam has no Rust counterpart yet. The timed
-        // single-despawn arm itself exists as `despawn_creature_after`
-        // and applies once the group enumerates.
+        // Group-wide `DespawnOrUnsummon(1)` over `GetCreatureGroup`
+        // members (S17 formation store): alive members despawn via the
+        // same immediate arm Didier's own flow uses.
+        self.do_for_creature_group_members(guid, |map, member| {
+            if map.unit_is_alive(member) {
+                map.despawn_creature_now(member, 0);
+            }
+        });
     }
 
     /// `guard_didier_just_reached_home`
@@ -2579,10 +2600,15 @@ impl Map {
                 u32::from(offsets::UNIT_NPC_FLAGS),
                 flags | DID_UNIT_NPC_FLAG_GOSSIP,
             );
-            // NEEDS-MAP-HELPER: group aura-strip
-            // (`RemoveAurasDueToSpell(28114)`) + `DespawnOrUnsummon(90s)`
-            // over `GetCreatureGroup` members
-            //.
+            // Group aura-strip (`RemoveAurasDueToSpell(28114)`) +
+            // `DespawnOrUnsummon(90s)` over `GetCreatureGroup` members
+            // (S17 formation store; same arm as Didier's own below).
+            self.do_for_creature_group_members(guid, |map, member| {
+                if map.unit_is_alive(member) {
+                    map.cancel_aura(member, DID_SPELL_MARK_OF_DIDIER);
+                    map.despawn_creature_now(member, 90);
+                }
+            });
             // `despawn_or_unsummon(90 * IN_MILLISECONDS)`
             //.
             self.despawn_creature_now(guid, 90);
@@ -2593,23 +2619,33 @@ impl Map {
     }
 
     /// `guard_didier_group_member_just_died`
-    /// . NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn guard_didier_group_member_just_died(&mut self, guid: ObjectGuid) {
+    /// (`eastern_plaguelands.cpp:1795`; routed via
+    /// `notify_creature_group_member_died`). The oracle ignores which
+    /// member died and just arms the mule-died latch.
+    pub(super) fn guard_didier_group_member_just_died(
+        &mut self,
+        guid: ObjectGuid,
+        _dead: ObjectGuid,
+        _is_leader: bool,
+    ) {
         if let Some(s) = self.guard_didier_state_mut(guid) {
             s.mule_died = true;
         }
     }
 
     /// `guard_didier_enable_combat`
-    ///.
+    /// (`eastern_plaguelands.cpp:1803-1812`).
     fn guard_didier_enable_combat(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
-        // Self-aggressive first ;
-        // the escort-group fan-out stays: no creature-group helper
-        // (formation seam). The attack itself rides the caller's
-        // `AttackStart` dispatch.
+        // Self-aggressive first, then the escort-group fan-out over
+        // `GetCreatureGroup` members (S17 formation store). The attack
+        // itself rides the caller's `AttackStart` dispatch.
         self.unit_set_react_state(guid, REACT_AGGRESSIVE);
-        let _ = attacker;
+        self.do_for_creature_group_members(guid, |map, member| {
+            if map.unit_is_alive(member) && map.react_state_of(member) != REACT_AGGRESSIVE {
+                map.unit_set_react_state(member, REACT_AGGRESSIVE);
+                map.attack_start(member, attacker);
+            }
+        });
     }
 
     /// `guard_didier_damage_taken`
@@ -2666,13 +2702,18 @@ impl Map {
         self.unit_set_react_state(guid, REACT_PASSIVE);
     }
 
-    /// `caravan_mule_enable_combat`.
+    /// `caravan_mule_enable_combat`
+    /// (`eastern_plaguelands.cpp:1855-1866`, same fan-out as Didier's).
     fn caravan_mule_enable_combat(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
-        // Self-aggressive first ;
-        // the escort-group fan-out stays: no creature-group helper
-        // (formation seam).
+        // Self-aggressive first, then the escort-group fan-out over
+        // `GetCreatureGroup` members (S17 formation store).
         self.unit_set_react_state(guid, REACT_AGGRESSIVE);
-        let _ = attacker;
+        self.do_for_creature_group_members(guid, |map, member| {
+            if map.unit_is_alive(member) && map.react_state_of(member) != REACT_AGGRESSIVE {
+                map.unit_set_react_state(member, REACT_AGGRESSIVE);
+                map.attack_start(member, attacker);
+            }
+        });
     }
 
     /// `caravan_mule_damage_taken`.

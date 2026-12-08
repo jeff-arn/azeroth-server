@@ -298,8 +298,26 @@ impl SpawnGrid {
     }
 }
 
+/// One `creature_groups` row: a member spawn bound to a leader spawn
+/// (`CreatureGroups.cpp:418`, `SELECT leader_guid, member_guid, dist,
+/// angle, flags`). Guards are DB guid-lows; the map resolves them to
+/// live [`ObjectGuid`](mangos_guid::ObjectGuid)s at spawn time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CreatureGroupRow {
+    /// DB guid-low of the group leader spawn.
+    pub leader_low: u32,
+    /// DB guid-low of the member spawn.
+    pub member_low: u32,
+    /// Formation follow distance (`dist`).
+    pub dist: f32,
+    /// Formation follow angle (`angle`, relative to the leader's orientation).
+    pub angle: f32,
+    /// Member option flags (`OPTION_*` in `CreatureGroups.h`).
+    pub flags: u32,
+}
+
 /// The spawn stores: creature rows, gameobject rows, the grid index,
-/// and the elevator transport registry.
+/// the elevator transport registry, and the creature-group rows.
 #[derive(Clone, Debug, Default)]
 pub struct SpawnData {
     creatures: HashMap<u32, CreatureSpawn>,
@@ -307,6 +325,10 @@ pub struct SpawnData {
     grid: SpawnGrid,
     /// Elevator transport registrations: map id → transport GO guids, in load order.
     elevator_transports: HashMap<u32, Vec<u32>>,
+    /// Creature-group rows by leader guid-low (boot load of `creature_groups`).
+    creature_groups: HashMap<u32, Vec<CreatureGroupRow>>,
+    /// Member guid-low → leader guid-low index over the group rows.
+    group_leader_of: HashMap<u32, u32>,
 }
 
 impl SpawnData {
@@ -349,6 +371,27 @@ impl SpawnData {
     pub fn insert_gameobject_for_tests(&mut self, guid: u32, spawn: GameObjectSpawn) {
         self.grid.add_gameobject(guid, &spawn.position);
         self.gameobjects.insert(guid, spawn);
+    }
+
+    /// Test-fixture insertion of one `creature_groups` row.
+    pub fn insert_creature_group_for_tests(&mut self, row: CreatureGroupRow) {
+        self.group_leader_of.insert(row.member_low, row.leader_low);
+        self.creature_groups
+            .entry(row.leader_low)
+            .or_default()
+            .push(row);
+    }
+
+    /// Group rows led by `leader_low` (`None` when the spawn leads no group).
+    #[must_use]
+    pub fn creature_group_rows(&self, leader_low: u32) -> Option<&Vec<CreatureGroupRow>> {
+        self.creature_groups.get(&leader_low)
+    }
+
+    /// Leader guid-low for a grouped member spawn (`None` when ungrouped).
+    #[must_use]
+    pub fn creature_group_leader_of(&self, member_low: u32) -> Option<u32> {
+        self.group_leader_of.get(&member_low).copied()
     }
 
     /// Looks up a creature spawn row by guid.
@@ -609,6 +652,51 @@ impl SpawnData {
                 let position = data.position;
                 self.grid.add_creature(guid, &position);
             }
+        }
+        Ok(report)
+    }
+
+    /// Loads the `creature_groups` table into the store, mirroring
+    /// `CreatureGroupsManager::Load` (`CreatureGroups.cpp:411-418`, same
+    /// `SELECT leader_guid, member_guid, dist, angle, flags` column order).
+    /// Rows whose leader or member spawn is absent from the store are kept
+    /// (reported): the map attaches them lazily only for spawned members,
+    /// like `Creature::AddToWorld` resolving `LoadCreatureGroup` per spawn
+    /// (`Creature.cpp:220-228`) rather than at boot. This keeps dangling
+    /// rows where the oracle drops them, and a failed query refuses boot
+    /// where the oracle loads zero groups and continues — both named in
+    /// the `creature_groups` module docs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    pub fn load_creature_groups(&mut self, conn: &mut mysql::Conn) -> Result<LoadReport, DbError> {
+        const GROUP_SELECT: &str = "SELECT `leader_guid`, `member_guid`, `dist`, `angle`, `flags` \
+            FROM `creature_groups` ORDER BY `leader_guid`";
+        let mut report = LoadReport::default();
+        let rows: Vec<mysql::Row> = conn.exec(GROUP_SELECT, ())?;
+        for row in rows {
+            let f = mangos_db::row::Fields::from_row(row);
+            let row = CreatureGroupRow {
+                leader_low: f.u32(0),
+                member_low: f.u32(1),
+                dist: f.f32(2),
+                angle: f.f32(3),
+                flags: f.u32(4),
+            };
+            if !self.creatures.contains_key(&row.leader_low) {
+                report.error(format!(
+                    "Table `creature_groups` has row with non existing leader creature GUID {}, kept.",
+                    row.leader_low
+                ));
+            }
+            if !self.creatures.contains_key(&row.member_low) {
+                report.error(format!(
+                    "Table `creature_groups` has row with non existing member creature GUID {}, kept.",
+                    row.member_low
+                ));
+            }
+            self.insert_creature_group_for_tests(row);
         }
         Ok(report)
     }

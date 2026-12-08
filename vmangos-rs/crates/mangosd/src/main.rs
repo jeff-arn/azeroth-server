@@ -2368,6 +2368,9 @@ fn load_world_db_stores(
         let mut spawns = SpawnData::new();
         let r3 =
             spawns.load_creatures(conn, wow_patch, &creature_templates, Some(&map_ids), false)?;
+        // Creature-group rows for the S17 formation store (spawn-time
+        // creation attaches them per spawn; `CreatureGroupsManager::Load`).
+        let r_groups = spawns.load_creature_groups(conn)?;
         let r4 = spawns.load_gameobjects(
             conn,
             wow_patch,
@@ -2465,6 +2468,7 @@ fn load_world_db_stores(
         reports_all.extend([
             ("gameobject_template", r2),
             ("creature spawns", r3),
+            ("creature groups", r_groups),
             ("gameobject spawns", r4),
             ("creature_addon", r5),
             ("creature_equip_template", r6),

@@ -647,8 +647,7 @@ impl SwarmguardNeedlerAi {
 // (sandstalker / 21 / 28-29 / 32 / 38 / 41-44),
 // `AttackerStateUpdate` (ayamiss_update), motion
 // `Initialize` (flesh_hunter_update), wander setup for the
-// tornado, `GetCreatureGroup` leader gate
-// (qiraji_warrior/needler / 894-901), `IsWalking` gate
+// tornado, `IsWalking` gate
 // (qiraji_swarmguard_update), `GetCharmerOrOwnerPlayerOrPlayerItself`
 // charm-owner resolution (tuubid_update),
 //   map-wide speaker say (kurinnaxx_just_died
@@ -661,8 +660,8 @@ impl SwarmguardNeedlerAi {
 // attack-start flag (write-only), FleshHunter player-consumed flag
 // (write-only), Ossirian pylon-index history (never read), Moam armor
 // value (its only read is the not implemented `SetArmor` restore),
-// QirajiWarrior / SwarmguardNeedler Tuubid-alive flag (only read by the
-// not implemented group gate), `MODEL_INVISIBLE` 11686,
+// QirajiWarrior / SwarmguardNeedler Tuubid-down record (the gate derives it
+// live from the group leader), `MODEL_INVISIBLE` 11686,
 // `NPC_BURU_EGG_TRIGGER` 15964,
 //   `SPELL_SUMMON_PLAYER` 20477, `SPELL_SELF_FREEZE` 29826 (enum-only,
 //   never cast), `SPELL_SUMMON_SANDTRAP` 26524 (TODO comment only; the
@@ -3458,18 +3457,28 @@ impl Map {
 
     /// `qiraji_warrior_update`.
     pub(super) fn qiraji_warrior_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER (formation follow-up; S5 noted): the gate
-        // needs `CreatureGroup` (`ruins_of_ahnqiraj.cpp:802-804`):
-        // no group -> return; non-Tuubid-led or Tuubid-dead ->
-        // threat calc; Tuubid-led -> mark sync only. Rust has no
-        // group state, so the interim keeps the mandated drive
-        // head (threat arm) + mark sync for every member. Needs
-        // the formation subsystem (group model + spawn-time
-        // creation per `CreatureGroups.h`), then this gate.
-        let Some(victim) = self.script_combat_drive(guid, true) else {
+        // Formation gate (`CreatureGroup`, S17;
+        // `ruins_of_ahnqiraj.cpp:802-804`): no group -> return;
+        // non-Tuubid-led or Tuubid-dead -> threat calc (combat
+        // drive); Tuubid-led -> mark sync only, the current victim
+        // stands and the drive's re-select is skipped.
+        if self.creature_group_leader_low(guid).is_none() {
+            return;
+        }
+        let (tuubid, tuubid_entry) = self
+            .creature_group_leader_entry(guid)
+            .unwrap_or((ObjectGuid::EMPTY, 0));
+        let tuubid_led = !tuubid.is_empty() && tuubid_entry == AQ20_NPC_CAPTAIN_TUUBID;
+        let Some(victim) = (if tuubid_led {
+            self.unit_victim(guid)
+        } else {
+            self.script_combat_drive(guid, true)
+        }) else {
             return;
         };
-        // Mark-system target sync (; `GetTuubidAI`).
+        // Mark-system target sync (Tuubid-led: the leader IS
+        // `GetTuubidAI`'s Tuubid; otherwise the cached nearest
+        // scan below stands in for it).
         let target_due = self.qiraji_warrior_state_mut(guid).is_some_and(|s| {
             if s.update_target_ms < diff_ms {
                 true
@@ -3479,9 +3488,12 @@ impl Map {
             }
         });
         if target_due {
-            let cached = self
-                .qiraji_warrior_state_mut(guid)
-                .map_or(ObjectGuid::EMPTY, |s| s.tuubid_guid);
+            let cached = if tuubid_led {
+                tuubid
+            } else {
+                self.qiraji_warrior_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.tuubid_guid)
+            };
             let tuubid = if cached.is_empty() {
                 let me = self.unit_position(guid).unwrap_or_default();
                 let found: Vec<ObjectGuid> = self
@@ -3512,8 +3524,8 @@ impl Map {
                     self.attack_start(guid, marked);
                 }
             }
-            // Records Tuubid-down (dropped flag; never read outside the
-            // not implemented group gate).
+            // Tuubid-down needs no record: the gate derives it live
+            // from the group leader each tick.
             if let Some(s) = self.qiraji_warrior_state_mut(guid) {
                 s.update_target_ms = 1400;
             }
@@ -3581,18 +3593,28 @@ impl Map {
 
     /// `swarmguard_needler_update`.
     pub(super) fn swarmguard_needler_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER (formation follow-up; S5 noted): the gate
-        // needs `CreatureGroup` (`ruins_of_ahnqiraj.cpp:893-895`):
-        // no group -> return; non-Tuubid-led or Tuubid-dead ->
-        // threat calc; Tuubid-led -> mark sync only. Rust has no
-        // group state, so the interim keeps the mandated drive
-        // head (threat arm) + mark sync for every member. Needs
-        // the formation subsystem (group model + spawn-time
-        // creation per `CreatureGroups.h`), then this gate.
-        let Some(victim) = self.script_combat_drive(guid, true) else {
+        // Formation gate (`CreatureGroup`, S17;
+        // `ruins_of_ahnqiraj.cpp:893-895`): no group -> return;
+        // non-Tuubid-led or Tuubid-dead -> threat calc (combat
+        // drive); Tuubid-led -> mark sync only, the current victim
+        // stands and the drive's re-select is skipped.
+        if self.creature_group_leader_low(guid).is_none() {
+            return;
+        }
+        let (tuubid, tuubid_entry) = self
+            .creature_group_leader_entry(guid)
+            .unwrap_or((ObjectGuid::EMPTY, 0));
+        let tuubid_led = !tuubid.is_empty() && tuubid_entry == AQ20_NPC_CAPTAIN_TUUBID;
+        let Some(victim) = (if tuubid_led {
+            self.unit_victim(guid)
+        } else {
+            self.script_combat_drive(guid, true)
+        }) else {
             return;
         };
-        // Mark-system target sync.
+        // Mark-system target sync (Tuubid-led: the leader IS
+        // `GetTuubidAI`'s Tuubid; otherwise the cached nearest
+        // scan below stands in for it).
         let target_due = self.swarmguard_needler_state_mut(guid).is_some_and(|s| {
             if s.update_target_ms < diff_ms {
                 true
@@ -3602,9 +3624,12 @@ impl Map {
             }
         });
         if target_due {
-            let cached = self
-                .swarmguard_needler_state_mut(guid)
-                .map_or(ObjectGuid::EMPTY, |s| s.tuubid_guid);
+            let cached = if tuubid_led {
+                tuubid
+            } else {
+                self.swarmguard_needler_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.tuubid_guid)
+            };
             let tuubid = if cached.is_empty() {
                 let me = self.unit_position(guid).unwrap_or_default();
                 let found: Vec<ObjectGuid> = self
@@ -3635,8 +3660,8 @@ impl Map {
                     self.attack_start(guid, marked);
                 }
             }
-            // Records Tuubid-down (dropped flag; never read outside the
-            // not implemented group gate).
+            // Tuubid-down needs no record: the gate derives it live
+            // from the group leader each tick.
             if let Some(s) = self.swarmguard_needler_state_mut(guid) {
                 s.update_target_ms = 1400;
             }

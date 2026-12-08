@@ -1691,12 +1691,11 @@ impl Map {
                     triggered_by_spell: 0,
                 },
             );
-            // S5 recorded deviation (open marker closed):
+            // Student delink (`boss_vectus.cpp:138-145`, S17):
             // `CreatureGroup::RemoveMember` +
-            // `SetCreatureGroup(nullptr)` are no-ops here — Rust
-            // has no group state, so there is nothing to delink;
-            // the faction/react/re-init half below stands.
-            // Revisit if the formation subsystem lands.
+            // `SetCreatureGroup(nullptr)`; the faction/react/re-init
+            // half below stands.
+            self.remove_creature_group_member(student);
             let _ = self.object_set_field(
                 student,
                 u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
@@ -1824,14 +1823,21 @@ impl Map {
             })
             .any(|c| c.unit.guid() != guid);
         if !any_student {
-            let vectus = self.instance_get_data64(SCH_DATA_VECTUS);
-            let marduke = self.instance_get_data64(SCH_DATA_MARDUKE);
-            // S5 recorded deviation (open marker closed): no
-            // group state exists in Rust, so two creatures can
-            // never share one — the Vectus/Marduke delink
-            // condition is statically false and the despawn
-            // below stands. Revisit if groups land.
-            let _ = (vectus, marduke);
+            // Vectus/Marduke delink on last-student death
+            // (`boss_vectus.cpp:264-281`, S17): when both share one
+            // group, both leave it.
+            if let (Some(vectus), Some(marduke)) = (
+                self.instance_get_data64(SCH_DATA_VECTUS),
+                self.instance_get_data64(SCH_DATA_MARDUKE),
+            ) {
+                let shared = self
+                    .creature_group_leader_low(vectus)
+                    .is_some_and(|low| self.creature_group_leader_low(marduke) == Some(low));
+                if shared {
+                    self.remove_creature_group_member(vectus);
+                    self.remove_creature_group_member(marduke);
+                }
+            }
         }
         self.despawn_creature_now(guid, 0);
     }
