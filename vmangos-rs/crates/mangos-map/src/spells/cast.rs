@@ -590,7 +590,22 @@ impl Map {
             // Script AoE at the caster: no explicit
             // target is required; victim selection runs
             // at fill time under script-target bounds.
-            | tgt::ENEMY_AOE_AT_SRC_LOC_SCRIPT => CastOutcome::Started,
+            | tgt::ENEMY_AOE_AT_SRC_LOC_SCRIPT
+            // S9c shapes: the 54 cone shares the 24
+            // check; party/raid/self-range shapes are
+            // caster-centered; the oracle-empty shapes
+            // (11/19/58/59/62/63) start with no
+            // victims.
+            | tgt::ENUM_UNITS_ENEMY_IN_CONE_54
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
+            | tgt::ENUM_UNITS_RAID_WITHIN_CASTER_RANGE
+            | tgt::ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE
+            | tgt::UNIT_RAID_NEAR_CASTER
+            | tgt::ENUM_UNITS_FRIEND_IN_CONE
+            | tgt::PLAYER_RAID_NYI
+            | tgt::TARGET_UNK_19
+            | tgt::LOCATION_UNIT_POSITION => CastOutcome::Started,
             // Ground enumerations: destination comes
             // from the client (or the caster for
             // scripted casts); range gates to the
@@ -606,6 +621,12 @@ impl Map {
             | tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_DYNOBJ_LOCATION
             | tgt::ENUM_UNITS_FRIEND_AOE_AT_DYNOBJ_LOCATION
+            // S9c: the dest script AoE (8) and the
+            // database-dest B-combos (17) range-gate a
+            // client dest the same way; other targets
+            // start and center server-side.
+            | tgt::ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC
+            | tgt::LOCATION_DATABASE
             | tgt::LOCATION_CASTER_FISHING_SPOT => {
                 if let CastTarget::Dest(pos) = target {
                     let range = self.apply_spell_mod(
@@ -638,7 +659,20 @@ impl Map {
                 }
                 CastOutcome::Started
             }
-            tgt::UNIT_ENEMY | tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_FRIEND_CHAIN_HEAL | tgt::UNIT_RAID | tgt::UNIT_RAID_AND_CLASS => {
+            // S9c single-select shapes (38/53) ride the
+            // explicit-unit arm: without a unit target
+            // the cast fails instead of hitting the
+            // caster. The 38 shape additionally fails
+            // closed with no script rows
+            // (`CheckScriptTargeting`, `Spell.cpp:650-665`,
+            // cast fails `:2936-2943`); row entry-match
+            // validation stays deferred.
+            tgt::UNIT_ENEMY | tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_FRIEND_CHAIN_HEAL | tgt::UNIT_RAID | tgt::UNIT_RAID_AND_CLASS | tgt::UNIT_SCRIPT_NEAR_CASTER | tgt::LOCATION_CASTER_TARGET_POSITION => {
+                if mode == tgt::UNIT_SCRIPT_NEAR_CASTER
+                    && self.stores.spell_script_targets.get(spell.id).is_empty()
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                }
                 let CastTarget::Unit(victim) = target else {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_IMPLICIT_TARGETS);
                 };
@@ -1333,7 +1367,21 @@ impl Map {
         if self.unit_base(hit.caster).is_none() && !self.gameobjects.contains_key(&hit.caster) {
             return;
         }
-        if self.unit_base(hit.victim).is_some() {
+        // Landing revalidation (`CheckAtDelay`,
+        // `Spell.cpp:1158-1181`): immunity gained
+        // mid-flight, an evading victim, or a failed
+        // creature-type gate converts the hit to a
+        // miss. The finish tail still runs; no second
+        // GO packet is sent.
+        let hostile = !spell_is_positive_for_target(&spell);
+        #[allow(clippy::cast_possible_wrap)]
+        let school_mask = 1i32 << spell.school;
+        let delayed_miss = hit.victim != hit.caster
+            && (self.is_immune_to_spell(hit.victim, &spell, false)
+                || (hostile && self.is_immune_to_damage(hit.victim, school_mask, Some(&spell)))
+                || !self.check_target_creature_type(&spell, hit.victim))
+            || (hit.victim.is_creature() && self.is_in_evade_mode(hit.victim));
+        if !delayed_miss && self.unit_base(hit.victim).is_some() {
             // Delayed hits never carry the aborting
             // arm (channeled casts land immediately),
             // so the flag is dropped here.
@@ -1836,10 +1884,31 @@ impl Map {
         // Drop-flag input for the finisher tail: any
         // non-caster miss keeps the combo points.
         let missed_non_caster = misses.iter().any(|(missed, ..)| *missed != caster);
+        // Single-reflect return flight
+        // (`Spell.cpp:1140-1141`): the reflected
+        // projectile flies back, adding half the
+        // outbound flight again. Multi-reflect casts
+        // (and a coexisting self-hit) keep the
+        // immediate landing (recorded).
+        let reflect_source = if hit_victims.iter().filter(|v| **v == caster).count() == 1 {
+            misses
+                .iter()
+                .filter(|m| m.1 == SPELL_MISS_REFLECT)
+                .map(|m| m.0)
+                .next()
+                .filter(|orig| *orig != caster)
+        } else {
+            None
+        };
         let mut delayed: Vec<DelayedSpellHit> = Vec::new();
         for victim in hit_victims {
             let delay = if cast.channeled {
                 0
+            } else if victim == caster
+                && let Some(orig) = reflect_source
+            {
+                let outbound = self.projectile_delay_ms(caster, orig, spell.speed);
+                outbound + outbound / 2
             } else {
                 self.projectile_delay_ms(caster, victim, spell.speed)
             };

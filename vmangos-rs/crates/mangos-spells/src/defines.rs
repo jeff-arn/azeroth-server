@@ -12,6 +12,8 @@ pub mod effect {
     pub const DISPEL: u32 = 38;
     pub const LEARN_SPELL: u32 = 36;
     pub const SUMMON_PET: u32 = 56;
+    pub const SUMMON: u32 = 28;
+    pub const SUMMON_WILD: u32 = 41;
     pub const LEARN_PET_SPELL: u32 = 57;
     pub const CREATE_ITEM: u32 = 24;
     pub const TELEPORT_UNITS: u32 = 5;
@@ -336,6 +338,12 @@ pub mod target {
     pub const UNIT_CASTER_MASTER: u32 = 27;
     pub const ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE: u32 = 20;
     pub const ENUM_UNITS_ENEMY_IN_CONE: u32 = 24;
+    /// Second cone size (`Spell.cpp:2710`); the eight
+    /// Shadow Bolt Whirl slices (`:2721-2774`) ride the
+    /// data cone instead (recorded deviation).
+    pub const ENUM_UNITS_ENEMY_IN_CONE_54: u32 = 54;
+    /// Hostile units around the caster (`Spell.cpp:2647`).
+    pub const ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE: u32 = 36;
     pub const UNIT_FRIEND: u32 = 21;
     pub const UNIT: u32 = 25;
     pub const UNIT_PARTY: u32 = 35;
@@ -384,6 +392,13 @@ pub mod target {
     pub const LOCATION_CASTER_TARGET_POSITION: u32 = 53;
     pub const UNIT_RAID: u32 = 57;
     pub const UNIT_RAID_AND_CLASS: u32 = 61;
+    /// No-fill shapes: the oracle has no `FillTargetMap`
+    /// case for these, so they push no units (S9c).
+    pub const PLAYER_RAID_NYI: u32 = 62;
+    pub const TARGET_UNK_19: u32 = 19;
+    pub const UNIT_RAID_NEAR_CASTER: u32 = 58;
+    pub const ENUM_UNITS_FRIEND_IN_CONE: u32 = 59;
+    pub const LOCATION_UNIT_POSITION: u32 = 63;
 }
 
 /// Power types.

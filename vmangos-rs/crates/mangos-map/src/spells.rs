@@ -6,10 +6,15 @@
 //! death, and respawn scheduling.
 //!
 //! Recorded subset deviations: projectile delay is
-//! implemented per target (dealer values computed at
-//! landing rather than snapshotted at launch, and the
-//! player spell-batching delay for instant spells is
-//! not modeled), spell mods are implemented
+//! implemented per target (the hit condition is
+//! decided at launch; landing revalidates immunity,
+//! evade, and creature-type per `CheckAtDelay`, and
+//! single-reflected projectiles take the 1.5x return
+//! flight; dealer values compute at landing rather
+//! than snapshotted at launch, and the player
+//! spell-batching delay for instant spells is not
+//! modeled — the tick applies same-tick casts
+//! synchronously), spell mods are implemented
 //! for the wired ops (damage/dot, duration, range,
 //! radius, crit chance/bonus, casting time, cost,
 //! cooldown, GCD, pushback resist, spell bonus damage,
@@ -37,8 +42,24 @@
 //! and single-target channeling (with
 //! `DelayedChannel`) are implemented
 //! (persistent-area/dynamic-object channels pending),
-//! no combos/area/container targets, and creature
-//! corpses stay until respawn (no decay).
+//! target shapes cover the unit, area (src/dest/cone/
+//! party/raid/self-range/script-AoE, incl. the A/B
+//! combos), and single-select (38/53) fills —
+//! remaining: GO/item container shapes (no GO-target
+//! plumbing; open-lock/activate effects unmodeled),
+//! near-caster chain selects (chain jumps are S9x1),
+//! the (6,16) B-union (AI dest-centering design, S16),
+//! row entry-match validation for 38, and
+//! dest-from-entry for 46 — and creature corpses
+//! decay on rank-based timers (accelerated when
+//! looted; the skinned-to-zero arm stays deferred
+//! per the loot comment). Recorded S9c minors:
+//! landing revalidation converts the whole hit
+//! (the per-effect immunity-mask strip,
+//! `Spell.cpp:1162-1173`, is unmodeled); the group
+//! fill keeps only alive, non-hostile members; the
+//! looted acceleration skips the oracle's
+//! respawn-time guards (`Creature.cpp:3223-3241`).
 
 use mangos_entities::aura::{
     AuraEffectState, AuraHolder, AuraScriptState, MAX_AURAS, MAX_POSITIVE_AURAS, NULL_AURA_SLOT,

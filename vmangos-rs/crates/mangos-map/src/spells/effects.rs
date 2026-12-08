@@ -11,10 +11,17 @@ fn is_area_target_mode(mode: u32) -> bool {
     matches!(
         mode,
         tgt::ENEMY_AOE_AT_SRC_LOC_SCRIPT
+            | tgt::ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC
             | tgt::ENUM_UNITS_ENEMY_IN_CONE
+            | tgt::ENUM_UNITS_ENEMY_IN_CONE_54
             | tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
+            | tgt::ENUM_UNITS_RAID_WITHIN_CASTER_RANGE
+            | tgt::ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE
+            | tgt::UNIT_FRIEND_AND_PARTY
             | tgt::LOCATION_CASTER_SRC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_DYNOBJ_LOCATION
             | tgt::ENUM_UNITS_FRIEND_AOE_AT_DYNOBJ_LOCATION
@@ -72,6 +79,144 @@ impl Map {
             }
         }
         out
+    }
+
+    /// Party/raid fill (`FillRaidOrPartyTargets`,
+    /// `Spell.cpp:8215`): group members (and their pets
+    /// when `with_pets`) sharing the anchor's group
+    /// within `radius` of the caster. The anchor is the
+    /// caster for players, the player owner for
+    /// pets/charms. Ungrouped anchors resolve to
+    /// themselves (plus pet). `with_caster` carries the
+    /// oracle's `withcaster` flag: only the raid
+    /// shape (56, `Spell.cpp:2631`) excludes an
+    /// out-of-radius caster (and an ungrouped one).
+    /// Recorded deviations: no subgroup split (flat
+    /// `group_id`), no duel/enemy-control arm beyond
+    /// the pair hostility check.
+    pub(crate) fn group_fill_targets(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        radius: f32,
+        raid: bool,
+        with_pets: bool,
+        with_caster: bool,
+    ) -> Vec<ObjectGuid> {
+        let anchor = if caster.is_player() {
+            caster
+        } else {
+            self.pet_owner(caster)
+                .filter(|o| o.is_player())
+                .unwrap_or(caster)
+        };
+        let group_id = self.player(anchor).and_then(|p| p.group_id);
+        let mut out = Vec::new();
+        // Dead members take no buffs (same convention
+        // as `units_around` and the raid-class arm).
+        let usable =
+            |guid: ObjectGuid| self.unit_is_alive(guid) && !Self::is_hostile_pair(caster, guid);
+        let in_radius = |map: &Self, guid: ObjectGuid| {
+            if guid == caster {
+                // `withcaster` (`Spell.cpp:8243`): the
+                // caster rides only when the shape keeps
+                // it (every shape but the 56 raid one).
+                return with_caster;
+            }
+            map.unit_position(guid)
+                .zip(map.unit_position(caster))
+                .is_some_and(|(p, c)| (p.x - c.x).powi(2) + (p.y - c.y).powi(2) <= radius * radius)
+        };
+        // Spell-level gate (`target level + 10 >=
+        // spellLevel`, `Spell.cpp:8235`); pets ride
+        // without it, like the oracle.
+        let level_ok =
+            |map: &Self, guid: ObjectGuid| map.unit_level(guid) + 10 >= spell.spell_level;
+        let push_pet = |map: &Self, out: &mut Vec<ObjectGuid>, member: ObjectGuid| {
+            if with_pets
+                && let Some(pet) = map.pet_of(member)
+                && usable(pet)
+                && in_radius(map, pet)
+                && !out.contains(&pet)
+            {
+                out.push(pet);
+            }
+        };
+        if let Some(group_id) = group_id {
+            // Raid and party both scan the whole group:
+            // subgroups are unmodeled, so `raid` only
+            // documents the call site.
+            let _ = raid;
+            for guid in self.players.keys().copied().collect::<Vec<_>>() {
+                if self.player(guid).and_then(|p| p.group_id) != Some(group_id) {
+                    continue;
+                }
+                if !usable(guid) || !level_ok(self, guid) || !in_radius(self, guid) {
+                    continue;
+                }
+                if !out.contains(&guid) {
+                    out.push(guid);
+                }
+                let member = guid;
+                push_pet(self, &mut out, member);
+            }
+            if out.is_empty() && with_caster {
+                out.push(caster);
+            }
+            return out;
+        }
+        if usable(anchor) && in_radius(self, anchor) {
+            out.push(anchor);
+        } else if with_caster {
+            // Dead-or-far anchors keep the old
+            // caster-only fallback.
+            out.push(caster);
+        }
+        let member = anchor;
+        push_pet(self, &mut out, member);
+        out
+    }
+
+    /// B-side area fill for the A/B target combos
+    /// (`FillTargetMap`, `Spell.cpp:438-588`): when the
+    /// first nonzero effect's B is an area shape, fill
+    /// it around the B center (dest for 16/31, src for
+    /// 15/30, caster for the party shapes). Returns
+    /// `None` when B is not an area shape, keeping the
+    /// A-side custom fill. The (6,16) B-union stays
+    /// unfilled (AI dest-centering design, deferred to
+    /// S16).
+    fn b_area_fill(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        eff_index: usize,
+        target: CastTarget,
+        radius: f32,
+    ) -> Option<Vec<ObjectGuid>> {
+        let b = spell.effects[eff_index].implicit_target_b;
+        match b {
+            tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC => {
+                let center = self.world_object_position(caster).unwrap_or_default();
+                Some(self.units_around(caster, center, radius, true))
+            }
+            tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC => {
+                let center = self.world_object_position(caster).unwrap_or_default();
+                Some(self.units_around(caster, center, radius, false))
+            }
+            tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC => {
+                let center = self.cast_dest(caster, spell, target);
+                Some(self.units_around(caster, center, radius, true))
+            }
+            tgt::ENUM_UNITS_FRIEND_AOE_AT_DEST_LOC => {
+                let center = self.cast_dest(caster, spell, target);
+                Some(self.units_around(caster, center, radius, false))
+            }
+            tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC => {
+                Some(self.group_fill_targets(caster, spell, radius, false, true, true))
+            }
+            _ => None,
+        }
     }
 
     /// Script-AoE bounds post-filter for target-map
@@ -203,11 +348,14 @@ impl Map {
                 };
                 self.units_around(caster, center, radius, true)
             }
-            tgt::ENUM_UNITS_ENEMY_IN_CONE => {
-                // Cone fill: enemies within radius (effect
-                // radius, else max range) inside the
-                // spell's cone arc (negative arc =
-                // back cone).
+            tgt::ENUM_UNITS_ENEMY_IN_CONE | tgt::ENUM_UNITS_ENEMY_IN_CONE_54 => {
+                // Cone fill (`Spell.cpp:2710` covers 24;
+                // 54 shares the shape, with the eight
+                // Shadow Bolt Whirl slice arcs recorded
+                // as a deviation on the target const):
+                // enemies within radius (effect radius,
+                // else max range) inside the spell's
+                // cone arc (negative arc = back cone).
                 let center = self.world_object_position(caster).unwrap_or_default();
                 let radius = if spell.effects[0].radius_index != 0 {
                     self.effect_radius(spell, 0)
@@ -261,11 +409,60 @@ impl Map {
                     _ => vec![caster],
                 }
             }
-            tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE | tgt::UNIT_FRIEND_AND_PARTY => {
-                // Party system not built: caster only
-                // (Battle Shout self-buff evidence).
-                vec![caster]
+            tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE
+            | tgt::UNIT_FRIEND_AND_PARTY
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC => {
+                // Party shapes (`Spell.cpp:2625`): group
+                // members (and pets) around the caster.
+                // Ungrouped casts keep the old
+                // caster-only result (Battle Shout
+                // self-buff evidence).
+                self.group_fill_targets(caster, spell, radius, false, true, true)
             }
+            tgt::ENUM_UNITS_RAID_WITHIN_CASTER_RANGE => {
+                // Raid shape (`Spell.cpp:2631`): like the
+                // party shapes, but the caster rides only
+                // inside the radius (raid damage such as
+                // the Plague Effect spells must not hit
+                // their own caster).
+                self.group_fill_targets(caster, spell, radius, true, true, false)
+            }
+            tgt::ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE => {
+                // Hostiles around the caster
+                // (`Spell.cpp:2647`).
+                let center = self.world_object_position(caster).unwrap_or_default();
+                self.units_around(caster, center, radius, true)
+            }
+            tgt::UNIT_SCRIPT_NEAR_CASTER | tgt::LOCATION_CASTER_TARGET_POSITION => {
+                // Single-unit shapes (`Spell.cpp:2932`
+                // for 38, `:3013` for 53): the explicit
+                // unit target, or no victims. Rowless 38
+                // casts never reach the fill (the check
+                // fails closed); entry-match validation
+                // stays deferred. The caster fallback it
+                // replaces hit the wrong unit.
+                match target {
+                    CastTarget::Unit(g) => vec![g],
+                    CastTarget::Corpse(g) => self
+                        .corpses
+                        .get(&g)
+                        .map(|corpse| vec![corpse.owner])
+                        .unwrap_or_default(),
+                    CastTarget::SelfCast | CastTarget::Dest(_) => Vec::new(),
+                }
+            }
+            // No-fill shapes: the oracle pushes no units
+            // for the NYI/near-caster-raid shapes
+            // (`FillTargetMap` has no case for
+            // 11/19/58/59/62) or sets only the dest
+            // (63, `Spell.cpp:2619`); the old caster
+            // fallback hit the wrong unit.
+            tgt::UNIT_RAID_NEAR_CASTER
+            | tgt::ENUM_UNITS_FRIEND_IN_CONE
+            | tgt::PLAYER_RAID_NYI
+            | tgt::TARGET_UNK_19
+            | tgt::LOCATION_UNIT_POSITION => Vec::new(),
             tgt::UNIT_RAID_AND_CLASS => {
                 // Greater Blessings: the explicit unit
                 // target, expanded to
@@ -333,13 +530,49 @@ impl Map {
                     self.units_around(caster, center, radius, true)
                 } else if target_b == tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC {
                     self.units_around(caster, center, radius, false)
+                } else if target_b == tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+                    || target_b == tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
+                {
+                    // Party B-combos (`Spell.cpp:516-534`
+                    // default arm): the party fill around
+                    // the caster.
+                    self.group_fill_targets(caster, spell, radius, false, true, true)
                 } else {
                     vec![caster]
                 }
             }
-            // No-target (A=0,B=0 routes here too)
-            // and caster-dest: the per-effect custom
-            // fill. Modeled groups: the learn/create/
+            tgt::ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC => {
+                // Dest-center script AoE (`Spell.cpp:2495`,
+                // S9c): like the src arm but around the
+                // dest. The summon effects keep the
+                // caster and persistent-area auras fill
+                // no units; without script rows the area
+                // list passes through (the oracle's
+                // targetable+alive filter is unmodeled
+                // there, same as the src arm).
+                let eff = &spell.effects[eff_index];
+                if eff.effect == effect::PERSISTENT_AREA_AURA {
+                    Vec::new()
+                } else if eff.effect == effect::SUMMON
+                    || eff.effect == effect::SUMMON_WILD
+                    || eff.effect == effect::SUMMON_OBJECT_WILD
+                {
+                    vec![caster]
+                } else {
+                    let center = self.cast_dest(caster, spell, target);
+                    let mut all = self.units_around(caster, center, radius, true);
+                    all.extend(self.units_around(caster, center, radius, false));
+                    all.retain(|g| *g != caster);
+                    self.filter_script_aoe_targets(spell.id, eff_index, all)
+                }
+            }
+            // No-target (A=0,B=0 routes here too),
+            // caster-dest, and database-dest: the
+            // per-effect custom fill. A/B combos whose B
+            // is an area shape (Hellfire Effect 5857:
+            // A=18/B=16) fill the B shape around its
+            // center instead (`Spell.cpp:479-498`,
+            // S9c). Modeled groups: the learn/create/
             // resurrect family takes the explicit unit
             // target, trigger/skill effects take the
             // caster, modifier auras take the caster,
@@ -347,74 +580,79 @@ impl Map {
             // UNMODELED: the remaining fills (summons,
             // enchants, cannibalize and kin) keep the
             // caster fallback.
-            tgt::NONE | tgt::LOCATION_CASTER_DEST => {
-                let eff = &spell.effects[eff_index];
-                let unit_target = match target {
-                    CastTarget::Unit(g) => g,
-                    CastTarget::Corpse(g) => {
-                        self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
-                    }
-                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
-                };
-                match eff.effect {
-                    // Unit-target group: BIND,
-                    // PARRY, BLOCK, CREATE_ITEM,
-                    // TRIGGER_MISSILE, LEARN_SPELL,
-                    // SKILL_STEP, ADD_HONOR,
-                    // PROFICIENCY, SUMMON_POSSESSED,
-                    // SUMMON_OBJECT_WILD,
-                    // SELF_RESURRECT, REPUTATION,
-                    // SEND_TAXI, plus SUMMON_PLAYER,
-                    // RESURRECT and DUMMY's default.
-                    11
-                    | 22
-                    | 23
-                    | 24
-                    | 32
-                    | 36
-                    | 44
-                    | 45
-                    | 60
-                    | 73
-                    | 76
-                    | 85
-                    | 94
-                    | 103
-                    | 123
-                    | effect::DUMMY
-                    | effect::RESURRECT
-                    | effect::RESURRECT_NEW => {
-                        vec![unit_target]
-                    }
-                    // Caster group: TRIGGER_SPELL
-                    // (in the unit-target group but
-                    // self-cast), SUMMON_CHANGE_ITEM,
-                    // SUMMON_GUARDIAN, ADD_FARSIGHT,
-                    // STUCK, DESTROY_ALL_TOTEMS,
-                    // CREATE_HOUSE, SKILL.
-                    34 | 42 | 72 | 81 | 84 | 110 | effect::TRIGGER_SPELL | effect::SKILL => {
-                        vec![caster]
-                    }
-                    effect::APPLY_AURA => {
-                        // Flat/pct spell-modifier auras
-                        // land on the caster; other
-                        // auras take the unit target.
-                        if eff.apply_aura_name == aura_type::ADD_FLAT_MODIFIER
-                            || eff.apply_aura_name == aura_type::ADD_PCT_MODIFIER
-                        {
-                            vec![caster]
-                        } else {
+            tgt::NONE | tgt::LOCATION_CASTER_DEST | tgt::LOCATION_DATABASE => {
+                if let Some(filled) = self.b_area_fill(caster, spell, eff_index, target, radius) {
+                    filled
+                } else {
+                    let eff = &spell.effects[eff_index];
+                    let unit_target = match target {
+                        CastTarget::Unit(g) => g,
+                        CastTarget::Corpse(g) => {
+                            self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
+                        }
+                        CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                    };
+                    match eff.effect {
+                        // Unit-target group: BIND,
+                        // PARRY, BLOCK, CREATE_ITEM,
+                        // TRIGGER_MISSILE, LEARN_SPELL,
+                        // SKILL_STEP, ADD_HONOR,
+                        // PROFICIENCY, SUMMON_POSSESSED,
+                        // SUMMON_OBJECT_WILD,
+                        // SELF_RESURRECT, REPUTATION,
+                        // SEND_TAXI, plus SUMMON_PLAYER,
+                        // RESURRECT and DUMMY's default.
+                        11
+                        | 22
+                        | 23
+                        | 24
+                        | 32
+                        | 36
+                        | 44
+                        | 45
+                        | 60
+                        | 73
+                        | 76
+                        | 85
+                        | 94
+                        | 103
+                        | 123
+                        | effect::DUMMY
+                        | effect::RESURRECT
+                        | effect::RESURRECT_NEW => {
                             vec![unit_target]
                         }
+                        // Caster group: TRIGGER_SPELL
+                        // (in the unit-target group but
+                        // self-cast), SUMMON_CHANGE_ITEM,
+                        // SUMMON_GUARDIAN, ADD_FARSIGHT,
+                        // STUCK, DESTROY_ALL_TOTEMS,
+                        // CREATE_HOUSE, SKILL.
+                        34 | 42 | 72 | 81 | 84 | 110 | effect::TRIGGER_SPELL | effect::SKILL => {
+                            vec![caster]
+                        }
+                        effect::APPLY_AURA => {
+                            // Flat/pct spell-modifier auras
+                            // land on the caster; other
+                            // auras take the unit target.
+                            if eff.apply_aura_name == aura_type::ADD_FLAT_MODIFIER
+                                || eff.apply_aura_name == aura_type::ADD_PCT_MODIFIER
+                            {
+                                vec![caster]
+                            } else {
+                                vec![unit_target]
+                            }
+                        }
+                        // Direct damage on a dest target with no
+                        // area B has no fill (dest-switch
+                        // default breaks with no targets).
+                        // The caster fallback would wrongly
+                        // self-hit.
+                        effect::SCHOOL_DAMAGE if matches!(target, CastTarget::Dest(_)) => {
+                            Vec::new()
+                        }
+                        _ => vec![caster],
                     }
-                    // Direct damage on a dest target has no
-                    // fill (dest-switch default breaks with
-                    // no targets): the tick appliers
-                    // (Hellfire Effect) only carry victims
-                    // on trigger casts. The caster fallback
-                    // would wrongly self-hit.
-                    effect::SCHOOL_DAMAGE if matches!(target, CastTarget::Dest(_)) => Vec::new(),
-                    _ => vec![caster],
                 }
             }
             // The caster's pet or nothing: pet, else
