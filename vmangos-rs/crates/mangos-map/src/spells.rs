@@ -16,8 +16,12 @@
 //! ops pending), spell bonus Done/Taken implemented
 //! for magic-class damage/heals (melee-bonus audit,
 //! totem delegation, wand equipped gates pending), no
-//! dodge/parry/block on melee spells, no
-//! LOS/facing checks (vmaps not wired), cast pushback
+//! dodge/parry/block on melee spells; cast-time
+//! unit/dest/corpse LOS and facing ride the static
+//! vmap tree (no script/chase LOS/facing — S2 — no
+//! dynamic-GO LOS — S3 — and no pet-target LOS:
+//! `TARGET_UNIT_CASTER_PET` starts with no check-time
+//! LOS, `Spell.cpp:5702` unwired), cast pushback
 //! and single-target channeling (with
 //! `DelayedChannel`) are implemented
 //! (persistent-area/dynamic-object channels pending),

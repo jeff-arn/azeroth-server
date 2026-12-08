@@ -447,6 +447,10 @@ pub mod cast_result {
     /// `SPELL_FAILED_NOT_FISHABLE` (52): the bobber missed
     /// fishable water.
     pub const FAILED_NOT_FISHABLE: u8 = 52;
+    /// `SPELL_FAILED_NOT_INFRONT` (54): the 1.12.1
+    /// target-must-face-caster shape
+    /// (`Spell.cpp:5780`, `Attributes == 0x150010`).
+    pub const FAILED_NOT_INFRONT: u8 = 54;
     pub const FAILED_UNKNOWN: u8 = 145;
     pub const FAILED_UNIT_NOT_INFRONT: u8 = 124;
 }

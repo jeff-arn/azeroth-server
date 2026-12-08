@@ -79,6 +79,9 @@ mod cl_tests;
 mod cast_item_tests;
 
 #[cfg(test)]
+mod cast_los_tests;
+
+#[cfg(test)]
 mod form_boost_tests;
 
 #[cfg(test)]

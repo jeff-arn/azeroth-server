@@ -3,6 +3,13 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// `SPELL_RANGE_IDX_COMBAT` (`SpellDefines.h:205`,
+/// melee combat range): drives the facing gate.
+const SPELL_RANGE_IDX_COMBAT: u32 = 2;
+/// `SPELL_CUSTOM_FACE_TARGET` (`SpellDefines.h:955`):
+/// the custom-bit half of the facing gate.
+const SPELL_CUSTOM_FACE_TARGET: u32 = 0x080;
+
 impl Map {
     #[allow(clippy::too_many_lines)] // one prepare path
     pub fn cast_spell(
@@ -243,6 +250,13 @@ impl Map {
                 }
             }
         }
+        // Target-faces-caster gate (`Spell.cpp:5780`):
+        // the exact-attribute shape (`Attributes ==
+        // 0x150010`) fails `SPELL_FAILED_NOT_INFRONT`
+        // unless the unit target has the caster in its
+        // front arc. Orientation only, like the behind
+        // gate above; it runs inside `check_target`
+        // (after the immunity gate, as in the oracle).
         // Target validation (subset of CheckCast target
         // rules driven by effect 0's implicit target).
         if let CastOutcome::Failed(reason) =
@@ -471,7 +485,7 @@ impl Map {
     }
 
     #[allow(clippy::too_many_lines)] // one check-target path
-    fn check_target(
+    pub(crate) fn check_target(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
@@ -486,7 +500,7 @@ impl Map {
         }
         // Resurrect corpse arm: a corpse target must
         // resolve to a corpse on this map (range to the
-        // corpse; LOS is unwired in this module).
+        // corpse plus the `Spell.cpp:5916` LOS arm).
         // Unit/self shapes keep the generic arms below
         // (the effect itself no-ops on living targets).
         if spell
@@ -513,6 +527,12 @@ impl Map {
             let dist = ((cpos.x - corpse_pos.x).powi(2) + (cpos.y - corpse_pos.y).powi(2)).sqrt();
             if range > 0.0 && dist > range {
                 return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
+            }
+            // Resurrect-corpse LOS (`Spell.cpp:5916`):
+            // the corpse must be in LOS of the caster
+            // unless the spell ignores LOS.
+            if !spell.ignore_line_of_sight() && !self.corpse_los_clear(corpse_guid, caster) {
+                return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
             }
             return CastOutcome::Started;
         }
@@ -597,6 +617,18 @@ impl Map {
                     if dist > range {
                         return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
                     }
+                    // Ground-destination LOS
+                    // (`Spell.cpp:5797`): player casts
+                    // check the destination unless the
+                    // spell ignores LOS. Applies to
+                    // triggered casts too, as in the
+                    // oracle.
+                    if caster.is_player()
+                        && !spell.ignore_line_of_sight()
+                        && !self.point_los_clear(caster, pos.x, pos.y, pos.z + 2.0)
+                    {
+                        return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
+                    }
                 }
                 CastOutcome::Started
             }
@@ -617,6 +649,18 @@ impl Map {
                         .is_some_and(|p| p.player.unit.is_alive());
                 if !alive {
                     return CastOutcome::Failed(cast_result::FAILED_TARGETS_DEAD);
+                }
+                // Unit LOS gate (`Spell.cpp:5621`): a
+                // non-triggered cast on another unit
+                // needs static-tree LOS unless the spell
+                // ignores LOS. Self casts skip, as in the
+                // oracle (`non_caster_target`).
+                if !triggered
+                    && victim != caster
+                    && !spell.ignore_line_of_sight()
+                    && !self.unit_los_clear(caster, victim)
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
                 }
                 // Creature-type gate: explicit non-caster
                 // targets only; players get the dedicated
@@ -640,6 +684,18 @@ impl Map {
                         ))
                 {
                     return CastOutcome::Failed(cast_result::FAILED_TARGET_AURASTATE);
+                }
+                // Target-faces-caster gate
+                // (`Spell.cpp:5780`): the exact-attribute
+                // shape (`Attributes == 0x150010`) fails
+                // `SPELL_FAILED_NOT_INFRONT` unless the
+                // unit target has the caster in its front
+                // arc. Orientation only.
+                if victim != caster
+                    && spell.attributes == 0x0015_0010
+                    && !self.has_in_arc(victim, caster, std::f32::consts::PI)
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_NOT_INFRONT);
                 }
                 if mode == tgt::UNIT_ENEMY && !Self::is_hostile_pair(caster, victim) {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
@@ -684,6 +740,23 @@ impl Map {
                 let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();
                 if dist > range {
                     return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
+                }
+                // Facing gate (`CheckRange`,
+                // `Spell.cpp:6936-7013`, reached only
+                // when `!m_IsTriggeredSpell` per
+                // `Spell.cpp:5833`): melee combat-range
+                // spells (any caster) and
+                // face-target-custom player casts need
+                // the caster facing the target. Pure
+                // orientation math (`is_facing_target`,
+                // the `IsFacingTarget` parity) — never
+                // conflated with vmap LOS.
+                let need_face = !triggered
+                    && (spell.range_index == SPELL_RANGE_IDX_COMBAT
+                        || (caster.is_player()
+                            && spell.custom & SPELL_CUSTOM_FACE_TARGET != 0));
+                if victim != caster && need_face && !self.is_facing_target(caster, victim) {
+                    return CastOutcome::Failed(cast_result::FAILED_UNIT_NOT_INFRONT);
                 }
                 CastOutcome::Started
             }
@@ -1343,6 +1416,79 @@ impl Map {
             }
         }
         None
+    }
+
+    /// Cast-time LOS helpers (`Map::isInLineOfSight`
+    /// static half, `Map.cpp:3041`; the dynamic-tree
+    /// half is S3 and fails open here, exactly like a
+    /// missing tile). Heights follow the oracle:
+    /// caster collision height (`GetCollisionHeight`),
+    /// unit/corpse target +1.0 (`GetLosCheckPosition`),
+    /// ground destination +2.0 (the `IsWithinLOS`
+    /// default). M2 models count (`ignoreM2Model`
+    /// defaults true at the oracle seam). Vmap-wide
+    /// gating is the helper's own fail-open
+    /// (`vmap.enableLOS` off or no tiles → clear).
+    /// Caster collision height (model height x scale;
+    /// 1.0 for non-unit casters, as in
+    /// `IsWithinLOSAtPosition`).
+    fn los_caster_height(&self, caster: ObjectGuid) -> f32 {
+        self.unit_base(caster)
+            .map_or(1.0, |u| u.model_collision_height)
+    }
+
+    /// Unit-target LOS (`Spell.cpp:5621`).
+    fn unit_los_clear(&mut self, caster: ObjectGuid, victim: ObjectGuid) -> bool {
+        let (Some(cpos), Some(vpos)) = (self.unit_position(caster), self.unit_position(victim))
+        else {
+            return false;
+        };
+        self.is_in_line_of_sight(
+            cpos.x,
+            cpos.y,
+            cpos.z + self.los_caster_height(caster),
+            vpos.x,
+            vpos.y,
+            vpos.z + 1.0,
+            true,
+        )
+    }
+
+    /// Ground-destination LOS (`Spell.cpp:5797`).
+    fn point_los_clear(&mut self, caster: ObjectGuid, x: f32, y: f32, z: f32) -> bool {
+        let Some(cpos) = self.unit_position(caster) else {
+            return false;
+        };
+        self.is_in_line_of_sight(
+            cpos.x,
+            cpos.y,
+            cpos.z + self.los_caster_height(caster),
+            x,
+            y,
+            z,
+            true,
+        )
+    }
+
+    /// Resurrect-corpse LOS (`Spell.cpp:5916`):
+    /// corpse check position to caster check
+    /// position, both +1.0.
+    fn corpse_los_clear(&mut self, corpse: ObjectGuid, caster: ObjectGuid) -> bool {
+        let (Some(corpse_pos), Some(caster_pos)) = (
+            self.corpses.get(&corpse).map(|c| c.world.position()),
+            self.unit_position(caster),
+        ) else {
+            return false;
+        };
+        self.is_in_line_of_sight(
+            corpse_pos.x,
+            corpse_pos.y,
+            corpse_pos.z + 1.0,
+            caster_pos.x,
+            caster_pos.y,
+            caster_pos.z + 1.0,
+            true,
+        )
     }
 
     /// Check-target-creature-type: aura 8179 exempts

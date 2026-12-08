@@ -782,6 +782,15 @@ impl SpellEntry {
     pub fn is_from_behind_only(&self) -> bool {
         self.attributes_ex2 == 0x0010_0000 && self.attributes_ex & 0x0000_0200 != 0
     }
+
+    /// `HasAttribute(SPELL_ATTR_EX2_IGNORE_LINE_OF_SIGHT)`
+    /// (`SpellDefines.h:855`, bit 2): the spell skips
+    /// every cast-time LOS gate.
+    #[must_use]
+    pub fn ignore_line_of_sight(&self) -> bool {
+        const SPELL_ATTR_EX2_IGNORE_LINE_OF_SIGHT: u32 = 0x0000_0004;
+        self.attributes_ex2 & SPELL_ATTR_EX2_IGNORE_LINE_OF_SIGHT != 0
+    }
 }
 
 /// One skill-line-ability row (fields 0..14), as the trainer

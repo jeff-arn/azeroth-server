@@ -20,7 +20,7 @@ const SIZE_OF_GRIDS: f32 = 533.333_33;
 /// `0.5 * MAX_NUMBER_OF_GRIDS * SIZE_OF_GRIDS`
 /// (`convertPositionToInternalRep` midpoint).
 #[allow(clippy::excessive_precision)]
-const INTERNAL_MID: f32 = 0.5 * 64.0 * 533.333_333_33;
+pub(crate) const INTERNAL_MID: f32 = 0.5 * 64.0 * 533.333_333_33;
 
 /// `convertPositionToInternalRep` (self-inverse).
 fn convert(x: f32, y: f32, z: f32) -> Vec3 {
