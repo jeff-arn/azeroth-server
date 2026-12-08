@@ -135,6 +135,9 @@ mod s9x3_gap_tests;
 mod s9x4_gap_tests;
 
 #[cfg(test)]
+mod s10_quest_script_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

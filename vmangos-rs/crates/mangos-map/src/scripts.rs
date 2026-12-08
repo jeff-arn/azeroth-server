@@ -3,11 +3,25 @@
 //! schedule. `EventAI` drives the direct path from `ai.rs`.
 //!
 //! Recorded subset deviations (full list in the migration notes):
-//! quest/item/taxi/gossip/game-event/map-event/creature-group/guardian
-//! commands and temp summons have no backing systems yet and fail with an
-//! error logged; friendly-target selection uses the local hostility check
-//! (creature<->player); saved variables and instance data are in-memory
-//! only; `CONDITION_LOCAL_TIME` uses UTC instead of the host local zone;
+//! item/taxi/gossip/game-event/map-event/creature-group/guardian
+//! commands skip the step — aborting only on
+//! `SF_GENERAL_ABORT_ON_FAILURE` (S10b remainder: commands
+//! 17/40 item, 30/36 taxi, 53 game-event, 56 guardian, 61-66/69
+//! map-event, 68/90/92 script fan-out, 76 GO summon, 77 fly,
+//! 78/79 creature group, 88 command state). Wired since: the quest
+//! family (`QUEST_EXPLORED`/`KILL_CREDIT`/`FAIL_QUEST`/`QUEST_CREDIT`
+//! arms in `execute_script_command`), temp summons (the
+//! `TEMP_SUMMON` arm via `summon_creature`), and instance data
+//! (the `SET_INST_DATA`/`SET_INST_DATA64` arms write both the
+//! in-memory maps and the per-instance `instance_set_data`
+//! dispatch); friendly-target selection uses the local hostility check
+//! (creature<->player); saved variables and instance data persist
+//! in-memory only until the S14 (load/persist) save path lands;
+//! `CONDITION_LOCAL_TIME` uses UTC instead of the host local zone
+//! (permanent: the oracle reads server-local `localtime()`
+//! (`Conditions.cpp:579`), the map clock is UTC, and no local-zone
+//! source exists on `Map` — identical on UTC hosts, off by the zone
+//! offset otherwise);
 //! `CONDITION_LINE_OF_SIGHT` rides the vmap tree
 //! (read-only resident-tiles probe: static over resident
 //! tiles plus the always-resident dynamic tree, fail-open
@@ -629,7 +643,8 @@ impl Map {
             }
             condition_type::LOCAL_TIME => {
                 // UTC hour/min from the map unix clock
-                // (uses host localtime; recorded).
+                // (permanent UTC deviation; see the module
+                // header for the rationale).
                 let secs = self.now_unix % 86_400;
                 let hour = (secs / 3600) as i32;
                 let min = ((secs % 3600) / 60) as i32;
@@ -1931,6 +1946,10 @@ impl Map {
                 false
             }
             command::SET_INST_DATA64 => {
+                // `ScriptCommand_SetData64`: raw guid word or the
+                // source guid (`SO_INSTDATA64_RAW` = 0,
+                // `SO_INSTDATA64_SOURCE_GUID` = 1), stored in the
+                // map row and forwarded to the instance dispatch.
                 if self.instance_id == 0 {
                     return abort;
                 }
@@ -1942,6 +1961,7 @@ impl Map {
                     _ => u64::from(d[1]),
                 };
                 self.instance_data64.insert(d[0], value);
+                self.instance_set_data64(d[0], ObjectGuid::from_raw(value));
                 false
             }
             command::START_SCRIPT => {
@@ -2327,6 +2347,67 @@ impl Map {
                     d[0],
                     &mangos_world_data::spawn_support::RespawnTimes::default(),
                 );
+                false
+            }
+            command::QUEST_EXPLORED => {
+                // `ScriptCommand_QuestExplored`: player from
+                // target first, then source; world object is
+                // the non-player source first, then target.
+                let player = target
+                    .filter(|g| g.is_player())
+                    .or_else(|| source.filter(|g| g.is_player()));
+                let Some(player) = player else { return abort };
+                let world_pos = source
+                    .filter(|g| !g.is_player())
+                    .or_else(|| target.filter(|g| !g.is_player()))
+                    .and_then(|g| self.object_position(g));
+                self.script_quest_explored(player, d[0], d[1], d[2] != 0, world_pos);
+                false
+            }
+            command::KILL_CREDIT => {
+                // `ScriptCommand_KillCredit`: player from
+                // either side; group credit fans out, solo
+                // credit is one `KilledMonsterCredit`.
+                let player = target
+                    .filter(|g| g.is_player())
+                    .or_else(|| source.filter(|g| g.is_player()));
+                let Some(player) = player else { return abort };
+                if d[1] != 0 {
+                    self.reward_player_and_group_at_event(player, d[0]);
+                } else {
+                    self.quest_kill_credit_one(player, ObjectGuid::EMPTY, d[0]);
+                }
+                false
+            }
+            command::FAIL_QUEST => {
+                // `ScriptCommand_FailQuest`: player from
+                // either side; fails incomplete quests for the
+                // group regardless of distance.
+                let player = target
+                    .filter(|g| g.is_player())
+                    .or_else(|| source.filter(|g| g.is_player()));
+                let Some(player) = player else { return abort };
+                self.group_event_fail_happens(player, d[0]);
+                false
+            }
+            command::QUEST_CREDIT => {
+                // `ScriptCommand_QuestCredit`: player from
+                // either side, plus a non-player world object
+                // whose entry takes the talk credit.
+                let player = target
+                    .filter(|g| g.is_player())
+                    .or_else(|| source.filter(|g| g.is_player()));
+                let Some(player) = player else { return abort };
+                let world_obj = source
+                    .filter(|g| !g.is_player())
+                    .or_else(|| target.filter(|g| !g.is_player()));
+                let Some(world_obj) = world_obj else {
+                    return abort;
+                };
+                let Some(entry) = self.object_entry(world_obj) else {
+                    return abort;
+                };
+                self.talked_to_creature(player, entry, world_obj);
                 false
             }
             _ => abort,

@@ -13,6 +13,7 @@ use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
+use mangos_protocol::update_field_table::offsets;
 use mangos_protocol::world::WorldPacket;
 
 use mangos_world_data::creature_template::CreatureInfo;
@@ -35,6 +36,13 @@ const STATIC_FLAG_NO_XP: u32 = 0x0000_0002;
 /// `CREATURE_STATIC_FLAG_CORPSE_RAID`
 ///.
 const STATIC_FLAG_CORPSE_RAID: u32 = 0x0000_1000;
+/// `PLAYER_FLAGS_GHOST` (released body).
+const PLAYER_FLAGS_GHOST: u32 = 0x0000_0010;
+/// `QUEST_STATUS_INCOMPLETE`.
+const QUEST_STATUS_INCOMPLETE: i32 = 3;
+/// `QUEST_SPECIAL_FLAG_EXPLORATION_OR_EVENT` (0x002, DB-set;
+/// `QuestDef.h:174`).
+const QUEST_SPECIAL_FLAG_EXPLORATION_OR_EVENT: u32 = 0x002;
 
 /// `GetGrayLevel`.
 #[must_use]
@@ -536,6 +544,23 @@ impl Map {
         victim: ObjectGuid,
         entry: u32,
     ) {
+        self.credit_creature_or_go(player_guid, victim, entry, false);
+    }
+
+    /// Shared `KilledMonsterCredit` / `TalkedToCreature`
+    /// increment: the capped counter, slot-counter write,
+    /// `SMSG_QUESTUPDATE_ADD_KILL` (`SendQuestUpdateAddCreatureOrGo`),
+    /// and the `CanCompleteQuest` / `CompleteQuest` tail.
+    /// `exclude_exploration` adds the `TalkedToCreature`
+    /// quest-level gate (exploration/event quests never
+    /// advance on talk; kill credit has no such gate).
+    fn credit_creature_or_go(
+        &mut self,
+        player_guid: ObjectGuid,
+        guid: ObjectGuid,
+        entry: u32,
+        exclude_exploration: bool,
+    ) {
         use mangos_protocol::buffer::PacketWriter;
         // Snapshot candidate quests first (borrow
         // discipline against the stores).
@@ -548,7 +573,7 @@ impl Map {
                 .deferred
                 .quest_status
                 .iter()
-                .filter(|r| r.status == 3)
+                .filter(|r| r.status == QUEST_STATUS_INCOMPLETE)
                 .map(|r| r.quest)
                 .collect()
         };
@@ -556,6 +581,12 @@ impl Map {
             let Some(q) = self.stores.quest_templates.get(quest_id).cloned() else {
                 continue;
             };
+            if exclude_exploration
+                && (q.special_flags & QUEST_SPECIAL_FLAG_EXPLORATION_OR_EVENT != 0
+                    || q.req_creature_or_go_ids.iter().all(|id| *id == 0))
+            {
+                continue;
+            }
             for idx in 0..4 {
                 if q.req_creature_or_go_ids[idx] <= 0 || q.req_spell_cast[idx] != 0 {
                     continue;
@@ -565,7 +596,11 @@ impl Map {
                     continue;
                 }
                 let req = q.req_creature_or_go_counts[idx];
-                let new_count = {
+                // The increment and its packet run only below the
+                // cap; the completion check below runs in both
+                // arms (`KilledMonsterCredit` / `TalkedToCreature`
+                // tails).
+                let (advanced, new_count) = {
                     let Some(entry_rec) = self.players.get_mut(&player_guid) else {
                         return;
                     };
@@ -579,30 +614,33 @@ impl Map {
                         continue;
                     };
                     if row.mob_count[idx] >= req {
-                        continue;
+                        (false, row.mob_count[idx])
+                    } else {
+                        row.mob_count[idx] += 1;
+                        let new_count = row.mob_count[idx];
+                        if let Some(slot) = player.find_quest_slot(quest_id) {
+                            #[allow(clippy::cast_possible_truncation)]
+                            player.set_quest_slot_counter(slot, idx as u8, new_count as u8);
+                        }
+                        (true, new_count)
                     }
-                    row.mob_count[idx] += 1;
-                    let new_count = row.mob_count[idx];
-                    if let Some(slot) = player.find_quest_slot(quest_id) {
-                        #[allow(clippy::cast_possible_truncation)]
-                        player.set_quest_slot_counter(slot, idx as u8, new_count as u8);
-                    }
-                    new_count
                 };
-                let mut writer = PacketWriter::new();
-                writer.write_u32_le(quest_id);
-                writer.write_u32_le(entry);
-                writer.write_u32_le(new_count);
-                writer.write_u32_le(req);
-                writer.write_u64_le(victim.raw());
-                let mut packet = WorldPacket::new(
-                    mangos_protocol::opcode_table::opcode_id::SMSG_QUESTUPDATE_ADD_KILL,
-                );
-                packet.take_writer(writer);
-                self.events.push(MapEvent::Packet {
-                    to: player_guid,
-                    packet,
-                });
+                if advanced {
+                    let mut writer = PacketWriter::new();
+                    writer.write_u32_le(quest_id);
+                    writer.write_u32_le(entry);
+                    writer.write_u32_le(new_count);
+                    writer.write_u32_le(req);
+                    writer.write_u64_le(guid.raw());
+                    let mut packet = WorldPacket::new(
+                        mangos_protocol::opcode_table::opcode_id::SMSG_QUESTUPDATE_ADD_KILL,
+                    );
+                    packet.take_writer(writer);
+                    self.events.push(MapEvent::Packet {
+                        to: player_guid,
+                        packet,
+                    });
+                }
                 // Completion transition.
                 let completed = {
                     let Some(entry_rec) = self.players.get_mut(&player_guid) else {
@@ -880,6 +918,150 @@ impl Map {
                 }
             }
         }
+    }
+
+    /// `ScriptCommand_QuestExplored` (`ScriptCommands.cpp:297`):
+    /// the player resolves from target first, then source; the
+    /// world object is the non-player source first, then the
+    /// non-player target. Solo (or `group` clear): the single
+    /// player credits when `distance` is 0, there is no world
+    /// object, or the player is within `distance` of it —
+    /// otherwise the quest fails. Grouped with `group` set:
+    /// each member in range credits, the rest fail. Range is
+    /// 3D (`IsWithinDistInMap` default); neither arm consults
+    /// alive/ghost state.
+    pub(crate) fn script_quest_explored(
+        &mut self,
+        player_guid: ObjectGuid,
+        quest_id: u32,
+        distance: u32,
+        group: bool,
+        world_pos: Option<Position>,
+    ) {
+        let grouped = group
+            && self
+                .players
+                .get(&player_guid)
+                .is_some_and(|e| e.player.group_id.is_some());
+        if !grouped {
+            if Self::within_explored_distance(self.unit_position(player_guid), world_pos, distance)
+            {
+                self.area_explored_or_event_happens(player_guid, quest_id);
+            } else {
+                self.fail_quest(player_guid, quest_id);
+            }
+            return;
+        }
+        let members = self.escort_group_members(player_guid);
+        for member in members {
+            if Self::within_explored_distance(self.unit_position(member), world_pos, distance) {
+                self.area_explored_or_event_happens(member, quest_id);
+            } else {
+                self.fail_quest(member, quest_id);
+            }
+        }
+    }
+
+    /// `IsWithinDistInMap` default (3D) with the
+    /// `QUEST_EXPLORED` zero-distance/no-object pass-through.
+    /// Object size factors are unmodeled (sizes untracked),
+    /// matching the in-tree distance helpers.
+    fn within_explored_distance(
+        member_pos: Option<Position>,
+        world_pos: Option<Position>,
+        distance: u32,
+    ) -> bool {
+        let Some(wp) = world_pos else {
+            return true;
+        };
+        if distance == 0 {
+            return true;
+        }
+        member_pos
+            .is_some_and(|mp| f64::from(crate::visibility::dist3d(mp, wp)) <= f64::from(distance))
+    }
+
+    /// `RewardPlayerAndGroupAtEvent` (`Player.cpp:19739`):
+    /// solo credit, or one `KilledMonsterCredit` per group
+    /// member at group reward distance of the player who is
+    /// alive or not a released ghost. The packet guid is empty
+    /// (the reward source is the player, never a creature).
+    /// Distance is 2D strict under `GROUP_XP_DISTANCE`
+    /// (`IsWithinDist(..., false)`); raid instances credit
+    /// regardless of distance (`IsWithinLootXPDist` raid arm —
+    /// the worldboss/corpses-raid arms need a creature victim
+    /// and do not apply to a player reward source); dead
+    /// members count at their corpse when the corpse is in range.
+    pub(crate) fn reward_player_and_group_at_event(
+        &mut self,
+        player_guid: ObjectGuid,
+        creature_entry: u32,
+    ) {
+        let Some(reward_pos) = self.unit_position(player_guid) else {
+            return;
+        };
+        let grouped = self
+            .players
+            .get(&player_guid)
+            .is_some_and(|e| e.player.group_id.is_some());
+        if !grouped {
+            self.quest_kill_credit_one(player_guid, ObjectGuid::EMPTY, creature_entry);
+            return;
+        }
+        let raid_wide = self
+            .stores
+            .maps
+            .get(self.map_id)
+            .is_some_and(|entry| entry.instanceable() && entry.is_raid());
+        let group_xp_distance = self.config.max_group_xp_distance;
+        let in_range = |pos: Position| {
+            raid_wide || {
+                let dx = pos.x - reward_pos.x;
+                let dy = pos.y - reward_pos.y;
+                dx * dx + dy * dy < group_xp_distance * group_xp_distance
+            }
+        };
+        let members = self.escort_group_members(player_guid);
+        for member in members {
+            let member_in_range = self.unit_position(member).is_some_and(in_range);
+            let corpse_in_range = self
+                .corpses
+                .values()
+                .filter(|c| c.owner == member)
+                .map(|c| c.world.position())
+                .any(in_range);
+            if !(member_in_range || corpse_in_range) {
+                continue;
+            }
+            let creditable = self.players.get(&member).is_some_and(|e| {
+                e.player.unit.is_alive()
+                    || e.player
+                        .unit
+                        .world
+                        .object
+                        .values()
+                        .get_u32(offsets::PLAYER_FLAGS)
+                        & PLAYER_FLAGS_GHOST
+                        == 0
+            });
+            if creditable {
+                self.quest_kill_credit_one(member, ObjectGuid::EMPTY, creature_entry);
+            }
+        }
+    }
+
+    /// `TalkedToCreature` (`Player.cpp:14035`): the gossip-credit
+    /// arm of `SCRIPT_COMMAND_QUEST_CREDIT`. GO and spell
+    /// objectives are skipped, talk count caps at the required
+    /// count, and completion runs per quest — all via the
+    /// shared credit tail with the exploration-quest gate on.
+    pub(crate) fn talked_to_creature(
+        &mut self,
+        player_guid: ObjectGuid,
+        entry: u32,
+        talk_guid: ObjectGuid,
+    ) {
+        self.credit_creature_or_go(player_guid, talk_guid, entry, true);
     }
 
     /// Quest reward XP (`GiveXP(xp, nullptr)` from

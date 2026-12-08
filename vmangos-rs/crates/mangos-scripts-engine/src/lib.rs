@@ -9,8 +9,10 @@
 
 use std::collections::HashMap;
 
-/// DB script command ids. Only the implemented subset is named;
-/// unknown ids are logged and skipped by the executor.
+/// DB script command ids. All named ids but `SET_COMMAND_STATE`
+/// have an executor arm in `mangos-map`; unhandled ids (named or
+/// unknown) skip the step, aborting the script only when the row
+/// sets `SF_GENERAL_ABORT_ON_FAILURE`.
 pub mod command {
     pub const TALK: u32 = 0;
     pub const EMOTE: u32 = 1;
@@ -19,6 +21,8 @@ pub mod command {
     pub const MODIFY_FLAGS: u32 = 4;
     pub const INTERRUPT_CASTS: u32 = 5;
     pub const TELEPORT_TO: u32 = 6;
+    pub const QUEST_EXPLORED: u32 = 7;
+    pub const KILL_CREDIT: u32 = 8;
     pub const RESPAWN_GAMEOBJECT: u32 = 9;
     pub const TEMP_SUMMON: u32 = 10;
     pub const OPEN_DOOR: u32 = 11;
@@ -66,6 +70,7 @@ pub mod command {
     pub const SET_REACT_STATE: u32 = 59;
     pub const START_WAYPOINTS: u32 = 60;
     pub const SET_DEFAULT_MOVEMENT: u32 = 67;
+    pub const FAIL_QUEST: u32 = 70;
     pub const RESPAWN_CREATURE: u32 = 71;
     pub const ASSIST_UNIT: u32 = 72;
     pub const COMBAT_STOP: u32 = 73;
@@ -74,6 +79,7 @@ pub mod command {
     pub const SET_GO_STATE: u32 = 80;
     pub const DESPAWN_GAMEOBJECT: u32 = 81;
     pub const LOAD_GAMEOBJECT_SPAWN: u32 = 82;
+    pub const QUEST_CREDIT: u32 = 83;
     pub const SET_GOSSIP_MENU: u32 = 84;
     pub const SEND_SCRIPT_EVENT: u32 = 85;
     pub const SET_PVP: u32 = 86;
