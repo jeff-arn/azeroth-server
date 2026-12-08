@@ -149,18 +149,19 @@ mod cai_dire_maul_feralas;
 
 pub(crate) use cai_dire_maul_feralas::{
     AlzzinTheWildshaperAi, ArcaneAberrationAi, CapturedSpriteDarterAi, ChoRushAi, FerraAi,
-    GordokBruteAi, GuardsAi, ImmolTharAi, KingGordokAi, KromcrushAi, LordHelNurathAi,
-    MagisterKalendrisAi, MizzleTheCraftyAi, MushgogAi, PrinceTortheldrinAi, ResidualMontruosityAi,
-    ResteManaAi, SkarrTheUnbreakableAi, TendrisWarpwoodAi, TheRazzaAi, XorothianDreadsteedAi,
-    ZevrimAi,
+    GordokBruteAi, GuardsAi, ImmolTharAi, KindalMoonweaverAi, KingGordokAi, KromcrushAi,
+    LordHelNurathAi, MagisterKalendrisAi, MizzleTheCraftyAi, MushgogAi, PrinceTortheldrinAi,
+    ResidualMontruosityAi, ResteManaAi, SkarrTheUnbreakableAi, TendrisWarpwoodAi, TheRazzaAi,
+    XorothianDreadsteedAi, ZevrimAi,
 };
 
 mod cai_kal_instances;
 
 pub(crate) use cai_kal_instances::{
     CelebrasTheCursedAi, DaphneStilwellAi, EvolvingEctoplasmAi, LandslideAi, NoxxionAi, OnyxiaAi,
-    SergeantBlyAi, WILLIX_BOAR_SPAWNS, WILLIX_FACTION_ESCORT_PASSIVE, WILLIX_NPC_RAGING_AGAMAR,
-    WILLIX_QUEST_IMPORTER, WardZumrahAi, WeegliBlastfuseAi, WillixImporterAi,
+    SergeantBlyAi, SnufflenoseGopherAi, WILLIX_BOAR_SPAWNS, WILLIX_FACTION_ESCORT_PASSIVE,
+    WILLIX_NPC_RAGING_AGAMAR, WILLIX_QUEST_IMPORTER, WardZumrahAi, WeegliBlastfuseAi,
+    WillixImporterAi,
 };
 
 mod cai_kal_zones;
@@ -230,30 +231,30 @@ pub(crate) use cai_states::{
     DM_NPC_KING_GORDOK, DM_SPECIAL, DM_TEMPSUMMON_DEAD_DESPAWN, DM_TYPE_ALZZIN,
     DM_TYPE_BOSS_ZEVRIM, DM_TYPE_CRISTAL_EVENT, DM_TYPE_GORDOK_OGRE_SUIT, DM_TYPE_GORDOK_TRIBUTE,
     DM_TYPE_IMMOL_THAR, DONE, GNO_FAIL, GNO_MAX_GNOME_FACES, GNO_TYPE_GRUBBIS,
-    GNO_TYPE_THERMAPLUGG, GUN_POWDER_EVENT, IN_PROGRESS, InstanceKind, InstanceState,
-    MAR_NPC_CELEBRAS_REDEEMED, MAR_TYPE_CELEBRAS, MC_DATA_DOMO_SPAWNED, MC_DATA_GARR,
-    MC_DATA_GOLEMAGG, MC_DATA_RUNE_ACTIVE_0, MC_DATA_RUNE_ACTIVE_1, MC_DATA_RUNE_ACTIVE_2,
-    MC_DATA_RUNE_ACTIVE_3, MC_DATA_RUNE_ACTIVE_4, MC_DATA_RUNE_ACTIVE_5, MC_DATA_RUNE_ACTIVE_6,
-    MC_DOMO_RECOVERY_FLAGS, MC_GO_FLAG_IN_USE, MC_NOT_STARTED, MC_NPC_CORE_HOUND,
-    MC_NPC_CORE_RAGER, MC_NPC_FIRESWORN, MC_NPC_FLAMEWAKER_ELITE, MC_NPC_FLAMEWAKER_HEALER,
-    MC_NPC_MAJORDOMO, MC_SAY_RUNES_DESTROYED, MC_TEMPSUMMON_MANUAL_DESPAWN,
-    MC_TEMPSUMMON_TIMED_DESPAWN, MC_TYPE_GARR, MC_TYPE_GEDDON, MC_TYPE_GEHENNAS, MC_TYPE_GOLEMAGG,
-    MC_TYPE_LUCIFRON, MC_TYPE_MAGMADAR, MC_TYPE_MAJORDOMO, MC_TYPE_RAGNAROS, MC_TYPE_SHAZZRAH,
-    MC_TYPE_SULFURON, MC_UNIT_NPC_FLAG_GOSSIP, NAX_FAIL, NAX_NOT_STARTED, NAX_NPC_ANUB_REKHAN,
-    NAX_NPC_BLAUMEUX, NAX_NPC_BLIZZARD, NAX_NPC_FAERLINA, NAX_NPC_GLUTH, NAX_NPC_GOTHIK,
-    NAX_NPC_GROBBULUS, NAX_NPC_HEIGAN, NAX_NPC_KELTHUZAD, NAX_NPC_LOATHEB, NAX_NPC_MOGRAINE,
-    NAX_NPC_NOTH, NAX_NPC_RAZUVIOUS, NAX_NPC_SAPPHIRON, NAX_NPC_THANE, NAX_NPC_VOID_ZONE,
-    NAX_NPC_ZELIEK, NAX_SPECIAL, NAX_TEMPSUMMON_TIMED_DESPAWN, NAX_TYPE_ANUB_REKHAN,
-    NAX_TYPE_FAERLINA, NAX_TYPE_FOUR_HORSEMEN, NAX_TYPE_GLUTH, NAX_TYPE_GOTHIK, NAX_TYPE_GROBBULUS,
-    NAX_TYPE_HEIGAN, NAX_TYPE_KELTHUZAD, NAX_TYPE_LOATHEB, NAX_TYPE_MAEXXNA, NAX_TYPE_NOTH,
-    NAX_TYPE_PATCHWERK, NAX_TYPE_RAZUVIOUS, NAX_TYPE_SAPPHIRON, NAX_TYPE_THADDIUS,
-    ONY_DATA_ONYXIA_EVENT, RFD_DATA_GONG_WAVES, RFD_TEMPSUMMON_DEAD_DESPAWN, SCH_DATA_MARDUKE,
-    SCH_DATA_VECTUS, SCH_NOT_STARTED, SCH_NPC_KIRTONOS, SCH_TEMPSUMMON_DEAD_DESPAWN,
-    SCH_TYPE_ALEXEIBAROV, SCH_TYPE_ILLUCIABAROV, SCH_TYPE_KIRTONOS, SCH_TYPE_MALICIA,
-    SCH_TYPE_POLKELT, SCH_TYPE_RAVENIAN, SCH_TYPE_THEOLEN, SCH_TYPE_VIEWING_ROOM_DOOR,
-    SM_DATA_VORREL, SM_SPELL_AB_EFFECT, STRAT_FAIL, STRAT_NOT_STARTED, STRAT_NPC_DATHROHAN,
-    STRAT_NPC_PLAGUED_INSECT, STRAT_NPC_PLAGUED_MAGGOT, STRAT_NPC_PLAGUED_RAT, STRAT_SPECIAL,
-    STRAT_TEMPSUMMON_DEAD_DESPAWN, STRAT_TYPE_BARON_RUN, STRAT_TYPE_BARONESS,
+    GNO_TYPE_THERMAPLUGG, GUN_POWDER_EVENT, GothTriggerSpot, IN_PROGRESS, InstanceKind,
+    InstanceState, MAR_NPC_CELEBRAS_REDEEMED, MAR_TYPE_CELEBRAS, MC_DATA_DOMO_SPAWNED,
+    MC_DATA_GARR, MC_DATA_GOLEMAGG, MC_DATA_RUNE_ACTIVE_0, MC_DATA_RUNE_ACTIVE_1,
+    MC_DATA_RUNE_ACTIVE_2, MC_DATA_RUNE_ACTIVE_3, MC_DATA_RUNE_ACTIVE_4, MC_DATA_RUNE_ACTIVE_5,
+    MC_DATA_RUNE_ACTIVE_6, MC_DOMO_RECOVERY_FLAGS, MC_GO_FLAG_IN_USE, MC_NOT_STARTED,
+    MC_NPC_CORE_HOUND, MC_NPC_CORE_RAGER, MC_NPC_FIRESWORN, MC_NPC_FLAMEWAKER_ELITE,
+    MC_NPC_FLAMEWAKER_HEALER, MC_NPC_MAJORDOMO, MC_SAY_RUNES_DESTROYED,
+    MC_TEMPSUMMON_MANUAL_DESPAWN, MC_TEMPSUMMON_TIMED_DESPAWN, MC_TYPE_GARR, MC_TYPE_GEDDON,
+    MC_TYPE_GEHENNAS, MC_TYPE_GOLEMAGG, MC_TYPE_LUCIFRON, MC_TYPE_MAGMADAR, MC_TYPE_MAJORDOMO,
+    MC_TYPE_RAGNAROS, MC_TYPE_SHAZZRAH, MC_TYPE_SULFURON, MC_UNIT_NPC_FLAG_GOSSIP, NAX_FAIL,
+    NAX_NOT_STARTED, NAX_NPC_ANUB_REKHAN, NAX_NPC_BLAUMEUX, NAX_NPC_BLIZZARD, NAX_NPC_FAERLINA,
+    NAX_NPC_GLUTH, NAX_NPC_GOTHIK, NAX_NPC_GROBBULUS, NAX_NPC_HEIGAN, NAX_NPC_KELTHUZAD,
+    NAX_NPC_LOATHEB, NAX_NPC_MOGRAINE, NAX_NPC_NOTH, NAX_NPC_RAZUVIOUS, NAX_NPC_SAPPHIRON,
+    NAX_NPC_SUB_BOSS_TRIGGER, NAX_NPC_THANE, NAX_NPC_VOID_ZONE, NAX_NPC_ZELIEK, NAX_SPECIAL,
+    NAX_TEMPSUMMON_TIMED_DESPAWN, NAX_TYPE_ANUB_REKHAN, NAX_TYPE_FAERLINA, NAX_TYPE_FOUR_HORSEMEN,
+    NAX_TYPE_GLUTH, NAX_TYPE_GOTHIK, NAX_TYPE_GROBBULUS, NAX_TYPE_HEIGAN, NAX_TYPE_KELTHUZAD,
+    NAX_TYPE_LOATHEB, NAX_TYPE_MAEXXNA, NAX_TYPE_NOTH, NAX_TYPE_PATCHWERK, NAX_TYPE_RAZUVIOUS,
+    NAX_TYPE_SAPPHIRON, NAX_TYPE_THADDIUS, ONY_DATA_ONYXIA_EVENT, RFD_DATA_GONG_WAVES,
+    RFD_TEMPSUMMON_DEAD_DESPAWN, SCH_DATA_MARDUKE, SCH_DATA_VECTUS, SCH_NOT_STARTED,
+    SCH_NPC_KIRTONOS, SCH_TEMPSUMMON_DEAD_DESPAWN, SCH_TYPE_ALEXEIBAROV, SCH_TYPE_ILLUCIABAROV,
+    SCH_TYPE_KIRTONOS, SCH_TYPE_MALICIA, SCH_TYPE_POLKELT, SCH_TYPE_RAVENIAN, SCH_TYPE_THEOLEN,
+    SCH_TYPE_VIEWING_ROOM_DOOR, SM_DATA_VORREL, SM_SPELL_AB_EFFECT, STRAT_FAIL, STRAT_NOT_STARTED,
+    STRAT_NPC_DATHROHAN, STRAT_NPC_PLAGUED_INSECT, STRAT_NPC_PLAGUED_MAGGOT, STRAT_NPC_PLAGUED_RAT,
+    STRAT_SPECIAL, STRAT_TEMPSUMMON_DEAD_DESPAWN, STRAT_TYPE_BARON_RUN, STRAT_TYPE_BARONESS,
     STRAT_TYPE_CRISTAL_ALL_DIE, STRAT_TYPE_CRISTAL_DIE, STRAT_TYPE_NERUB, STRAT_TYPE_PALLID,
     STRAT_TYPE_POSTMASTER, STRAT_TYPE_RAMSTEIN, STRAT_TYPE_SH_AELMAR, STRAT_TYPE_SH_CATHELA,
     STRAT_TYPE_SH_GREGOR, STRAT_TYPE_SH_NEMAS, STRAT_TYPE_SH_VICAR, STRAT_UNIT_FLAG_NOT_SELECTABLE,
@@ -625,6 +626,7 @@ pub(crate) enum CreatureScriptAi {
     TheRazza(TheRazzaAi),
     SkarrTheUnbreakable(SkarrTheUnbreakableAi),
     CapturedSpriteDarter(CapturedSpriteDarterAi),
+    KindalMoonweaver(KindalMoonweaverAi),
     CelebrasTheCursed(CelebrasTheCursedAi),
     Landslide(LandslideAi),
     Noxxion(NoxxionAi),
@@ -646,6 +648,7 @@ pub(crate) enum CreatureScriptAi {
     RabidThistleBear(RabidThistleBearAi),
     Tooga(ToogaAi),
     Ringo(RingoAi),
+    SnufflenoseGopher(SnufflenoseGopherAi),
     Murkdeep(MurkdeepAi),
     MagramiSpectre(MagramiSpectreAi),
     ArchmageTervosh(ArchmageTervoshAi),
@@ -1097,6 +1100,7 @@ impl CreatureScriptAi {
             "npc_captured_sprite_darter" => {
                 Some(Self::CapturedSpriteDarter(CapturedSpriteDarterAi::new()))
             }
+            "npc_kindal_moonweaver" => Some(Self::KindalMoonweaver(KindalMoonweaverAi::new())),
             "celebras_the_cursed" => Some(Self::CelebrasTheCursed(CelebrasTheCursedAi::new())),
             "boss_landslide" => Some(Self::Landslide(LandslideAi::new())),
             "boss_noxxion" => Some(Self::Noxxion(NoxxionAi::new())),
@@ -1118,6 +1122,7 @@ impl CreatureScriptAi {
             "npc_rabid_thistle_bear" => Some(Self::RabidThistleBear(RabidThistleBearAi::new())),
             "npc_tooga" => Some(Self::Tooga(ToogaAi::new())),
             "npc_ringo" => Some(Self::Ringo(RingoAi::new())),
+            "npc_snufflenose_gopher" => Some(Self::SnufflenoseGopher(SnufflenoseGopherAi::new())),
             "npc_murkdeep" => Some(Self::Murkdeep(MurkdeepAi::new())),
             "npc_magrami_spetre" => Some(Self::MagramiSpectre(MagramiSpectreAi::new())),
             "npc_archmage_tervosh" => Some(Self::ArchmageTervosh(ArchmageTervoshAi::new())),
@@ -2224,6 +2229,7 @@ impl Map {
             Some(CreatureScriptAi::CapturedSpriteDarter(_)) => {
                 self.captured_sprite_darter_reset(guid);
             }
+            Some(CreatureScriptAi::KindalMoonweaver(_)) => self.kindal_reset(guid),
             Some(CreatureScriptAi::CelebrasTheCursed(_)) => self.celebras_the_cursed_reset(guid),
             Some(CreatureScriptAi::Landslide(_)) => self.landslide_reset(guid),
             Some(CreatureScriptAi::Noxxion(_)) => self.noxxion_reset(guid),
@@ -2238,6 +2244,7 @@ impl Map {
             Some(CreatureScriptAi::RabidThistleBear(_)) => self.rabid_thistle_bear_reset(guid),
             Some(CreatureScriptAi::Tooga(_)) => self.tooga_reset(guid),
             Some(CreatureScriptAi::Ringo(_)) => self.ringo_reset(guid),
+            Some(CreatureScriptAi::SnufflenoseGopher(_)) => self.snufflenose_reset(guid),
             Some(CreatureScriptAi::Murkdeep(_)) => self.murkdeep_reset(guid),
             Some(CreatureScriptAi::MagramiSpectre(_)) => self.magrami_spetre_reset(guid),
             Some(CreatureScriptAi::ArchmageTervosh(_)) => self.tervosh_reset(guid),
@@ -2524,6 +2531,7 @@ impl Map {
             Some(CreatureScriptAi::Cleaner(_)) => self.cleaner_aggro(guid, who),
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_aggro(guid, who),
             Some(CreatureScriptAi::Priestess(_)) => self.priestess_aggro(guid, who),
+            Some(CreatureScriptAi::KindalMoonweaver(_)) => self.kindal_aggro(guid, who),
             _ => {}
         }
     }
@@ -4291,6 +4299,7 @@ impl Map {
             Some(CreatureScriptAi::CapturedSpriteDarter(_)) => {
                 self.captured_sprite_darter_just_died(guid);
             }
+            Some(CreatureScriptAi::KindalMoonweaver(_)) => self.kindal_just_died(guid),
             Some(CreatureScriptAi::CelebrasTheCursed(_)) => {
                 self.celebras_the_cursed_just_died(guid);
             }
@@ -4534,6 +4543,10 @@ impl Map {
             }
             Some(CreatureScriptAi::Ringo(_)) => {
                 self.ringo_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::SnufflenoseGopher(_)) => {
+                self.snufflenose_update(guid, diff_ms);
                 true
             }
             Some(CreatureScriptAi::RabidThistleBear(_)) => {
@@ -4965,6 +4978,9 @@ impl Map {
             }
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_movement_inform(guid, point_id),
             Some(CreatureScriptAi::Tooga(_)) => self.tooga_movement_inform(guid, point_id),
+            Some(CreatureScriptAi::SnufflenoseGopher(_)) => {
+                self.snufflenose_movement_inform(guid, point_id);
+            }
             Some(CreatureScriptAi::JeeveeScholomance(_)) => {
                 self.jeevee_scholomance_movement_inform(guid, point_id);
             }
@@ -5143,6 +5159,7 @@ impl Map {
             Some(CreatureScriptAi::Mist(_)) => self.mist_just_respawned(guid),
             Some(CreatureScriptAi::Kerlonian(_)) => self.kerlonian_just_respawned(guid),
             Some(CreatureScriptAi::Ringo(_)) => self.ringo_just_respawned(guid),
+            Some(CreatureScriptAi::KindalMoonweaver(_)) => self.kindal_just_respawned(guid),
             Some(CreatureScriptAi::RabidThistleBear(_)) => {
                 self.rabid_thistle_bear_just_respawned(guid);
             }

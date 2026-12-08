@@ -43,18 +43,13 @@ use super::*;
 //   machine + spawner/GO-loot arms); go_gong -> GO kind (not implemented).
 // - npc_willix_the_importer -> WillixImporter, WillixImporterAi,
 //   aggro/waypoint_reached/just_summoned/just_respawned;
-//   npc_snufflenose_gopher -> FollowerAI-derived, narrowed to the
-//   GO-entity slice S12 (owner: S12; decided S8b, needs-list
-//   corrected on review): the say-only spell-dummy arm is landed
-//   (`dummy_scripts.rs`), but the AI half (`DoFindNewTuber` +
+//   npc_snufflenose_gopher -> FollowerAI-derived (`SnufflenoseGopherAi`,
+//   S12 GO entity; converted from the S8b narrow): `DoFindNewTuber` +
 //   `MovementInform` tuber-complete + `UpdateAI` pause timer +
-//   follow-pause toggle + found-tuber list) needs GO framework
-//   pieces S8 lacks — GO grid-list scan (only the single-nearest
-//   scan at `scripts.rs:800` exists), GO-radius contact
-//   (`GetContactPoint`, no helper), GO `Refresh`, and the GO
-//   flag-shape respawn writes (`RemoveFlag(INTERACT_COND)` +
-//   `Refresh`; LOS itself is covered by generic `object_los_clear`,
-//   and respawn delay by `set_gameobject_respawn_time`).
+//   follow-pause toggle + found-tuber list, on the GO grid-list scan
+//   (`gameobjects_with_entry_in_radius`), `contact_point`,
+//   `set_gameobject_respawn_time` (Refresh arm) and
+//   `object_remove_flag(INTERACT_COND)`.
 // - npc_disciple_of_naralex -> follow-up escort-content slice
 //   (encounter-scale event machine + custom evade/aggro gating).
 // - npc_evolving_ectoplasm -> EvolvingEctoplasm, EvolvingEctoplasmAi,
@@ -324,6 +319,31 @@ impl WillixImporterAi {
     }
 }
 
+/// `npc_snufflenose_gopherAI` state (`razorfen_kraul.cpp:158-283`,
+/// S12 GO entity): FollowerAI-derived; tuber-search movement flag,
+/// current tuber, already-found tubers, and the follow-pause timer.
+/// The follow leader itself rides the generic follower framework
+/// (`follower_start`); the ctor owner-follow has no Rust trigger
+/// (static spawns carry no owner), so a leaderless gopher searches
+/// tubers but never follows until something starts its follow.
+pub(crate) struct SnufflenoseGopherAi {
+    movement_active: bool,
+    target_tuber: ObjectGuid,
+    found_tubers: Vec<ObjectGuid>,
+    follow_paused_timer_ms: u32,
+}
+
+impl SnufflenoseGopherAi {
+    pub(super) fn new() -> Self {
+        Self {
+            movement_active: false,
+            target_tuber: ObjectGuid::EMPTY,
+            found_tubers: Vec::new(),
+            follow_paused_timer_ms: 3_000,
+        }
+    }
+}
+
 /// `CelebrasTheCursedAi` state.
 #[allow(clippy::struct_field_names)]
 pub(crate) struct CelebrasTheCursedAi {
@@ -579,6 +599,172 @@ impl Map {
             Some(CreatureScriptAi::EvolvingEctoplasm(s)) => Some(s),
             _ => None,
         })
+    }
+
+    fn snufflenose_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut SnufflenoseGopherAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::SnufflenoseGopher(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `npc_snufflenose_gopherAI::Reset` (`razorfen_kraul.cpp:168-172`,
+    /// ctor say/follow at `:160-166`): faction 35, movement off, pause
+    /// timer 3000, spawn say.
+    ///
+    /// The ctor owner-follow and paused flag have no Rust trigger
+    /// (static spawns carry no owner), so reset only arms the
+    /// AI-local half; the follow starts when something calls
+    /// `follower_start` on the gopher.
+    pub(crate) fn snufflenose_reset(&mut self, guid: ObjectGuid) {
+        const SAY_GOPHER_SPAWN: i32 = 1_638;
+        self.set_faction_template_id(guid, 35);
+        if let Some(s) = self.snufflenose_state_mut(guid) {
+            s.movement_active = false;
+            s.follow_paused_timer_ms = 3_000;
+        }
+        self.do_script_text(SAY_GOPHER_SPAWN, guid, None, -1);
+    }
+
+    /// `npc_snufflenose_gopherAI::DoFindNewTuber`
+    /// (`razorfen_kraul.cpp:220-253`): nearest valid blueleaf tuber
+    /// (20920) in 60.0, say found, walk its contact point, pause the
+    /// follow. Always needs new ones: found tubers are skipped.
+    pub(crate) fn snufflenose_do_find_new_tuber(&mut self, guid: ObjectGuid) {
+        const GO_BLUELEAF_TUBER: u32 = 20_920;
+        const SAY_GOPHER_FOUND: i32 = 1_592;
+        // Script AI materializes lazily (`ensure_ai` runs at
+        // runtime touch points, not at spawn); the dummy command
+        // is the gopher's first touch.
+        self.ensure_ai(guid);
+        let found = self
+            .snufflenose_state_mut(guid)
+            .map_or(Vec::new(), |s| s.found_tubers.clone());
+        let mut target = None;
+        for tuber in self.gameobjects_with_entry_in_radius(guid, GO_BLUELEAF_TUBER, 60.0) {
+            if found.contains(&tuber) || !self.snufflenose_is_valid_tuber(guid, tuber) {
+                continue;
+            }
+            target = Some(tuber);
+            break;
+        }
+        let Some(tuber) = target else {
+            return;
+        };
+        self.do_script_text(SAY_GOPHER_FOUND, guid, None, -1);
+        let dest = self.contact_point(guid, tuber, crate::state::CONTACT_DISTANCE);
+        if let Some(s) = self.snufflenose_state_mut(guid) {
+            s.target_tuber = tuber;
+        }
+        if let Some(dest) = dest {
+            self.creature_move_point(guid, 1, dest, crate::motion::MOVE_PATHFINDING, 0.0, dest.o);
+        }
+        if let Some(s) = self.snufflenose_state_mut(guid) {
+            s.movement_active = true;
+        }
+        self.follower_set_paused(guid, true);
+    }
+
+    /// `npc_snufflenose_gopherAI::IsValidTuber`
+    /// (`razorfen_kraul.cpp:255-272`): a tuber counts while
+    /// despawned with `INTERACT_COND` still set, in LOS of the
+    /// viewpoint, and within 15 yards vertically. Static spawns
+    /// carry no owner, so the viewpoint is always the gopher (the
+    /// oracle prefers the owner when one exists). Already-found
+    /// tubers are excluded by the caller.
+    fn snufflenose_is_valid_tuber(&mut self, viewer: ObjectGuid, tuber: ObjectGuid) -> bool {
+        const GO_FLAG_INTERACT_COND: u32 = 0x04;
+        // `tuber->isSpawned()` invalidates: only the despawned
+        // (uncovered, awaiting respawn) tubers count.
+        if self
+            .gameobjects
+            .get(&tuber)
+            .is_some_and(mangos_entities::gameobject::GameObject::is_spawned)
+        {
+            return false;
+        }
+        if self.object_get_field(tuber, offsets::GAMEOBJECT_FLAGS) & GO_FLAG_INTERACT_COND == 0 {
+            return false;
+        }
+        if !self.object_los_clear(viewer, tuber) {
+            return false;
+        }
+        let (Some(vpos), Some(tpos)) = (self.object_position(viewer), self.object_position(tuber))
+        else {
+            return false;
+        };
+        (vpos.z - tpos.z).abs() <= 15.0
+    }
+
+    /// `npc_snufflenose_gopherAI::MovementInform`
+    /// (`razorfen_kraul.cpp:199-218`): point-motion arrival at the
+    /// tuber uncovers it (respawn 3 min + `Refresh`, clear
+    /// `INTERACT_COND`), records it found, and holds the follow
+    /// pause 5 s. Arrivals while unpaused drop, as in the oracle.
+    pub(crate) fn snufflenose_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
+        const GO_RESPAWN_THREE_MINUTES_SECS: u32 = 180;
+        const GO_FLAG_INTERACT_COND: u32 = 0x04;
+        self.ensure_ai(guid);
+        if point_id == 0 || !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED) {
+            return;
+        }
+        let tuber = self
+            .snufflenose_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.target_tuber);
+        if !tuber.is_empty() && self.gameobjects.contains_key(&tuber) {
+            self.set_gameobject_respawn_time(tuber, GO_RESPAWN_THREE_MINUTES_SECS);
+            self.object_remove_flag(
+                tuber,
+                u32::from(offsets::GAMEOBJECT_FLAGS),
+                GO_FLAG_INTERACT_COND,
+            );
+            if let Some(s) = self.snufflenose_state_mut(guid)
+                && !s.found_tubers.contains(&tuber)
+            {
+                s.found_tubers.push(tuber);
+            }
+        }
+        if let Some(s) = self.snufflenose_state_mut(guid) {
+            s.follow_paused_timer_ms = 5_000;
+            s.movement_active = false;
+        }
+    }
+
+    /// Search-state clear for the command-toggle arm
+    /// (`EffectDummyCreature_npc_snufflenose_gopher`): unpausing
+    /// clears the movement flag and the current tuber.
+    pub(crate) fn snufflenose_cancel_search(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.snufflenose_state_mut(guid) {
+            s.movement_active = false;
+            s.target_tuber = ObjectGuid::EMPTY;
+        }
+    }
+
+    /// `npc_snufflenose_gopherAI::UpdateAI` (`razorfen_kraul.cpp:274-283`):
+    /// movement-active ticks skip; otherwise the pause timer runs
+    /// down to the follow unpause. The generic follow update drives
+    /// the actual motion (handled by the escort tick).
+    pub(crate) fn snufflenose_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let active = self
+            .snufflenose_state_mut(guid)
+            .is_some_and(|s| s.movement_active);
+        if active {
+            return;
+        }
+        let due = match self.snufflenose_state_mut(guid) {
+            Some(s) => {
+                if s.follow_paused_timer_ms < diff_ms {
+                    true
+                } else {
+                    s.follow_paused_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if due {
+            self.follower_set_paused(guid, false);
+        }
     }
 
     /// `celebras_the_cursed_reset`.

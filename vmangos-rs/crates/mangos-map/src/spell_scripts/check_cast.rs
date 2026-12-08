@@ -437,19 +437,22 @@ impl Map {
 
     // ===== spell_purify_and_place_food spells: 16072 (Filled Cleansing Bowl)
 
-    /// `spell_purify_and_place_food`: quest The Blackwood Corrupted — refuse
-    /// while event 3938 already runs.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// `spell_purify_and_place_food` (`spell_item.cpp:577-589`):
+    /// quest The Blackwood Corrupted — refuse with `NOT_READY`
+    /// while scripted map-event 3938 already runs (the S12
+    /// trigger-store read of the S10b map-event store).
     fn purify_and_place_food_on_check_cast(
-        &mut self,
+        &self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
+        const MAP_EVENT_BLACKWOOD_CORRUPTED: u32 = 3_938;
         let _ = (caster, target);
-        // UNMODELED: scripted map-event 3938 read
-        // (`SPELL_FAILED_NOT_READY`) is S12 (instance trigger store; D33
-        // extends S12 with the zone-script notify + trigger store).
-        None
+        // `spell->m_caster->GetMap()->GetScriptedMapEvent(3938)`; the
+        // oracle checks the spell id at the call site, which the
+        // script-name dispatch above already guarantees (16072).
+        self.scripted_event_active(MAP_EVENT_BLACKWOOD_CORRUPTED)
+            .then_some(mangos_spells::defines::cast_result::FAILED_NOT_READY)
     }
 
     // ===== spell_summon_black_qiraji_battle_tank spells: 26656

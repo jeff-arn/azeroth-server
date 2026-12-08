@@ -153,6 +153,9 @@ mod s11b_quest_end_tests;
 mod s11c_quest_start_tests;
 
 #[cfg(test)]
+mod s12_go_triggers_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

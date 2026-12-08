@@ -800,9 +800,28 @@ impl SkarrTheUnbreakableAi {
     }
 }
 
+/// `npc_kindal_moonweaverAI` state (`feralas.cpp:594-637`):
+/// `m_eventStarted`, saved/died sprite counters. The ctor
+/// `SetSheath(SHEATH_STATE_UNARMED)` is unported (client-visual
+/// only; no sheath writer exists on this path).
+pub(crate) struct KindalMoonweaverAi {
+    event_started: bool,
+    saved_sprite_darter: u8,
+    died_sprite_darter: u8,
+}
+
+impl KindalMoonweaverAi {
+    pub(super) fn new() -> Self {
+        Self {
+            event_started: false,
+            saved_sprite_darter: 0,
+            died_sprite_darter: 0,
+        }
+    }
+}
+
 /// `CapturedSpriteDarterAi` state. `m_uiKindalGUID` / `m_uiGateGUID`
-/// are only ever written by the unported kindal escort
-/// `BeginEvent`, so they stay empty here.
+/// are written by the kindal escort `BeginEvent` (S12 GO entity).
 pub(crate) struct CapturedSpriteDarterAi {
     run: bool,
     event_start: bool,
@@ -4418,17 +4437,175 @@ impl Map {
         }
     }
 
-    /// `captured_sprite_darter_just_died` . The kindal
-    /// `SpriteDied` callback targets the unported `FollowerAI` escort.
+    /// `captured_sprite_darter_just_died` (`feralas.cpp:684-693`):
+    /// the dead sprite reports to its kindal escort, then
+    /// `ForcedDespawn(10s)` : the corpse shows 10s; the
+    /// kill-staged respawn yields to the delayed flow.
     pub(super) fn captured_sprite_darter_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: kindal `SpriteDied` cross-AI call (cpp
-        // 684-691); `m_uiKindalGUID` is only written by the unported kindal
-        // `BeginEvent`.
-        // `ForcedDespawn(10s)` : the corpse shows 10s; the
-        // kill-staged respawn yields to the delayed flow.
+        let kindal = self
+            .captured_sprite_darter_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.kindal_guid);
+        if !kindal.is_empty() {
+            self.kindal_sprite_died(kindal);
+        }
         let delay = self.creature_respawn_delay(guid);
         self.respawns_due.remove(&guid);
         self.despawn_creature_after(guid, 10_000, delay);
+    }
+
+    fn kindal_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut KindalMoonweaverAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::KindalMoonweaver(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `npc_kindal_moonweaverAI::Reset` (`feralas.cpp:607-611`):
+    /// clear the event flag while not following.
+    pub(crate) fn kindal_reset(&mut self, guid: ObjectGuid) {
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS)
+            && let Some(s) = self.kindal_state_mut(guid)
+        {
+            s.event_started = false;
+        }
+    }
+
+    /// `npc_kindal_moonweaverAI::JustRespawned` (`feralas.cpp:613-617`):
+    /// re-arm `IMMUNE_TO_NPC` (the follow restart re-clears it at
+    /// accept, mirroring `FollowerAI::JustRespawned`).
+    pub(crate) fn kindal_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `npc_kindal_moonweaverAI::JustDied` (`feralas.cpp:619-624`):
+    /// the follow framework handles the quest fail; respawn in 10 s.
+    pub(crate) fn kindal_just_died(&mut self, guid: ObjectGuid) {
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.respawn_delay = 10;
+        }
+    }
+
+    /// `npc_kindal_moonweaverAI::EnterCombat` (`feralas.cpp:632`):
+    /// random aggro yell.
+    pub(crate) fn kindal_aggro(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
+        let text = self.rng.urand(4_122, 4_124);
+        #[allow(clippy::cast_possible_wrap)]
+        self.do_script_text(text as i32, guid, Some(victim), -1);
+    }
+
+    /// `npc_kindal_moonweaverAI::BeginEvent` (`feralas.cpp:766-795`,
+    /// S12 kindal-cage GO arm): the closest cage door (143979) in
+    /// 100.0 goes `READY`; every captured sprite darter (7997) in
+    /// 40.0 of the gate resets and wires back to this kindal.
+    /// No cage in range aborts, as in the oracle.
+    pub(crate) fn kindal_begin_event(&mut self, kindal: ObjectGuid) {
+        const GO_CAGE_DOOR: u32 = 143_979;
+        const NPC_CAPTURED_SPRITE_DARTER: u32 = 7_997;
+        let Some(gate) = self.nearest_gameobject_with_entry(kindal, GO_CAGE_DOOR, 100.0) else {
+            return;
+        };
+        // Script AI materializes lazily; the accept path is the
+        // escort's first touch.
+        self.ensure_ai(kindal);
+        if let Some(s) = self.kindal_state_mut(kindal) {
+            s.saved_sprite_darter = 0;
+            s.died_sprite_darter = 0;
+            s.event_started = true;
+        }
+        let _ = self.object_set_field(gate, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_READY);
+        let gate_pos = self.object_position(gate).unwrap_or_default();
+        let sprites: Vec<ObjectGuid> = self
+            .creatures
+            .values()
+            .filter(|c| {
+                c.info.entry == NPC_CAPTURED_SPRITE_DARTER
+                    && crate::visibility::dist2d(c.unit.world.position(), gate_pos) <= 40.0
+            })
+            .map(|c| c.unit.guid())
+            .collect();
+        for sprite in sprites {
+            self.ensure_ai(sprite);
+            self.captured_sprite_darter_reset(sprite);
+            if let Some(s) = self.captured_sprite_darter_state_mut(sprite) {
+                s.kindal_guid = kindal;
+                s.gate_guid = gate;
+                s.event_start = true;
+            }
+        }
+    }
+
+    /// `npc_kindal_moonweaverAI::SpriteSaved` (`feralas.cpp:797-815`):
+    /// six saved darters complete quest 2969 at the leader.
+    pub(crate) fn kindal_sprite_saved(&mut self, kindal: ObjectGuid) {
+        const QUEST_FREEDOM_FOR_ALL_CREATURES: u32 = 2_969;
+        const REQUEST_SAVED_SPRITE_DARTER: u8 = 6;
+        const SAY_KINDAL_SUCCESS: i32 = 4_080;
+        let saved = match self.kindal_state_mut(kindal) {
+            Some(s) => {
+                s.saved_sprite_darter = s.saved_sprite_darter.saturating_add(1);
+                s.saved_sprite_darter
+            }
+            None => return,
+        };
+        if saved < REQUEST_SAVED_SPRITE_DARTER {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(kindal)
+            && self.player_quest_incomplete(leader, QUEST_FREEDOM_FOR_ALL_CREATURES)
+        {
+            let pos = self.unit_position(kindal).unwrap_or_default();
+            self.group_event_happens(leader, QUEST_FREEDOM_FOR_ALL_CREATURES, pos);
+            self.do_script_text(SAY_KINDAL_SUCCESS, kindal, Some(leader), -1);
+        }
+        self.follower_set_complete(kindal, true);
+        self.kindal_end_event(kindal);
+    }
+
+    /// `npc_kindal_moonweaverAI::SpriteDied` (`feralas.cpp:817-832`):
+    /// more than five deaths fail quest 2969 at the leader.
+    /// Dead-before-start reports drop, as in the oracle.
+    pub(crate) fn kindal_sprite_died(&mut self, kindal: ObjectGuid) {
+        const QUEST_FREEDOM_FOR_ALL_CREATURES: u32 = 2_969;
+        const SAY_KINDAL_FAIL_SPRITES: i32 = 4_081;
+        let died = match self.kindal_state_mut(kindal) {
+            Some(s) => {
+                if !s.event_started {
+                    return;
+                }
+                s.died_sprite_darter = s.died_sprite_darter.saturating_add(1);
+                s.died_sprite_darter
+            }
+            None => return,
+        };
+        if died <= 5 {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(kindal)
+            && self.player_quest_incomplete(leader, QUEST_FREEDOM_FOR_ALL_CREATURES)
+        {
+            self.fail_quest(leader, QUEST_FREEDOM_FOR_ALL_CREATURES);
+            self.do_script_text(SAY_KINDAL_FAIL_SPRITES, kindal, Some(leader), -1);
+        }
+        self.follower_set_complete(kindal, false);
+        self.kindal_end_event(kindal);
+    }
+
+    /// `npc_kindal_moonweaverAI::EndEvent` (`feralas.cpp:834-840`):
+    /// a completed follow (post-event state) closes and the
+    /// escort respawns in 10 s.
+    fn kindal_end_event(&mut self, kindal: ObjectGuid) {
+        if !self.escort_has_state(kindal, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            return;
+        }
+        self.follower_set_complete(kindal, false);
+        if let Some(c) = self.creatures.get_mut(&kindal) {
+            c.respawn_delay = 10;
+        }
     }
 
     /// `captured_sprite_darter_update` . The OOC arm
@@ -4510,9 +4687,15 @@ impl Map {
                         }
                     }
                     _ => {
-                        // NEEDS-MAP-HELPER: kindal `SpriteSaved` cross-AI
-                        // call.
-                        // `ForcedDespawn`: normal respawn path.
+                        // Run leg done (`feralas.cpp:733-740`): report
+                        // to the kindal escort, then `ForcedDespawn`
+                        // (normal respawn path).
+                        let kindal = self
+                            .captured_sprite_darter_state_mut(guid)
+                            .map_or(ObjectGuid::EMPTY, |s| s.kindal_guid);
+                        if !kindal.is_empty() {
+                            self.kindal_sprite_saved(kindal);
+                        }
                         self.despawn_creature_now(guid, 0);
                     }
                 }

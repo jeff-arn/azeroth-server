@@ -1705,6 +1705,8 @@ pub(crate) const NAX_NPC_HEIGAN: u32 = 15_936;
 pub(crate) const NAX_NPC_LOATHEB: u32 = 16_011;
 pub(crate) const NAX_NPC_RAZUVIOUS: u32 = 16_061;
 pub(crate) const NAX_NPC_GOTHIK: u32 = 16_060;
+/// Gothik sub-boss trigger (`naxxramas.h:65`, summon locations).
+pub(crate) const NAX_NPC_SUB_BOSS_TRIGGER: u32 = 16_137;
 pub(crate) const NAX_NPC_MOGRAINE: u32 = 16_062;
 pub(crate) const NAX_NPC_ZELIEK: u32 = 16_063;
 pub(crate) const NAX_NPC_THANE: u32 = 16_064;
@@ -1840,8 +1842,24 @@ const NAX_EVENT_SPAWN_SAPPHIRON: u32 = 21;
 /// dropped (see unresolved). `m_faerlinaHaveGreeted`,
 /// `m_thaddiusHaveGreeted`, `m_haveDoneDKWingIntro` die with the
 /// area trigger (see unresolved).
+/// One classified Gothik trigger (`GothTrigger`,
+/// `naxxramas.h:274-278`): high anchors serve
+/// `GetClosestAnchorForGoth`, low triggers serve
+/// `GetGothSummonPointCreatures`, each gated by side.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct GothTriggerSpot {
+    pub anchor_high: bool,
+    pub right_side: bool,
+}
+
 pub(crate) struct NaxxramasState {
     encounter: [u32; NAX_MAX_ENCOUNTER],
+    /// Raw trigger list (`m_lGothTriggerList`, filled in
+    /// `OnCreatureCreate` while Gothik is not `IN_PROGRESS`).
+    pub(crate) goth_trigger_list: Vec<ObjectGuid>,
+    /// Classified triggers (`m_mGothTriggerMap`, built by
+    /// `SetGothTriggers` at Gothik aggro).
+    pub(crate) goth_trigger_map: Vec<(ObjectGuid, GothTriggerSpot)>,
     thaddius: ObjectGuid,
     mograine: ObjectGuid,
     zeliek: ObjectGuid,
@@ -1893,6 +1911,8 @@ impl NaxxramasState {
     pub(crate) fn new() -> Self {
         Self {
             encounter: [0; NAX_MAX_ENCOUNTER],
+            goth_trigger_list: Vec::new(),
+            goth_trigger_map: Vec::new(),
             thaddius: ObjectGuid::EMPTY,
             mograine: ObjectGuid::EMPTY,
             zeliek: ObjectGuid::EMPTY,
@@ -2416,6 +2436,20 @@ impl Map {
         match &mut self.instance {
             Some(InstanceState::Naxxramas(s)) => Some(s),
             _ => None,
+        }
+    }
+
+    /// Combat-gate guid for the Gothik side checks (`GetSingleGameObjectFromStorage(GO_MILI_GOTH_COMBAT_GATE)`).
+    #[must_use]
+    pub(crate) fn naxx_goth_combat_gate(&self) -> ObjectGuid {
+        self.naxxramas()
+            .map_or(ObjectGuid::EMPTY, |s| s.goth_combat_gate)
+    }
+
+    /// Replace the classified Gothik trigger map (`SetGothTriggers`).
+    pub(crate) fn set_goth_trigger_map(&mut self, map: Vec<(ObjectGuid, GothTriggerSpot)>) {
+        if let Some(s) = self.naxxramas_mut() {
+            s.goth_trigger_map = map;
         }
     }
 
@@ -4111,6 +4145,7 @@ impl Map {
 
     /// `instance_gnomeregan::SetData`. Returns true when the instance
     /// script owns the field.
+    #[allow(clippy::too_many_lines)] // one encounter-data dispatch
     pub(super) fn gno_set_data(&mut self, field: u32, data: u32) -> bool {
         match field {
             GNO_TYPE_GRUBBIS => {
@@ -4126,10 +4161,14 @@ impl Map {
                     self.gno_set_data(GNO_TYPE_EXPLOSIVE_CHARGE, GNO_DATA_EXPLOSIVE_CHARGE_USE);
                 }
                 if data == DONE {
-                    // `DoRespawnGameObject(guid, HOUR)`: NEEDS-MAP-HELPER, no gameobject-respawn helper on
-                    // `Map` (`HOUR` = 3600s). Reachable
-                    // part (the registered guid set) implemented.
-                    // (Registered set kept in `red_rockets`.)
+                    // `DoRespawnGameObject(guid, HOUR)` per red rocket
+                    // (`instance_gnomeregan.cpp:126-131`, `HOUR` = 3600s).
+                    let rockets = self
+                        .gnomeregan()
+                        .map_or(Vec::new(), |s| s.red_rockets.clone());
+                    for rocket in rockets {
+                        self.do_respawn_gameobject(rocket, 3_600);
+                    }
                 }
             }
             GNO_TYPE_EXPLOSIVE_CHARGE => {
@@ -4138,31 +4177,37 @@ impl Map {
                     | GNO_DATA_EXPLOSIVE_CHARGE_2
                     | GNO_DATA_EXPLOSIVE_CHARGE_3
                     | GNO_DATA_EXPLOSIVE_CHARGE_4 => {
-                        // `DoRespawnGameObject(sorted, HOUR)`: NEEDS-MAP-HELPER (see above). The tracking push
-                        // is the reachable part.
+                        // `DoRespawnGameObject(sorted, HOUR)` + track the
+                        // spawn (`instance_gnomeregan.cpp:143-161`).
                         let slot = (data - 1) as usize;
                         let guid = self.gnomeregan().map_or(ObjectGuid::EMPTY, |s| {
                             s.explosive_sorted[slot / GNO_MAX_EXPLOSIVES_PER_SIDE]
                                 [slot % GNO_MAX_EXPLOSIVES_PER_SIDE]
                         });
                         if guid != ObjectGuid::EMPTY {
-                            // NEEDS-MAP-HELPER: respawn_gameobject(guid, 3600).
+                            self.do_respawn_gameobject(guid, 3_600);
                             if let Some(s) = self.gnomeregan_mut() {
                                 s.spawned_explosive_charges.push(guid);
                             }
                         }
                     }
                     GNO_DATA_EXPLOSIVE_CHARGE_USE => {
-                        // `pExplosive->Use(pBlastmaster)`: NEEDS-MAP-HELPER, `gameobject_use` takes a player
-                        // guid; no creature-as-user `GameObject::Use` path.
+                        // `pExplosive->Use(pBlastmaster)`
+                        // (`instance_gnomeregan.cpp:163-172`): the
+                        // creature-as-user `GameObject::Use` subset
+                        // (`go_use_direct`, S12 GO entity).
                         let blastmaster = self
                             .gnomeregan()
                             .map_or(ObjectGuid::EMPTY, |s| s.blastmaster_shortfuse);
                         if blastmaster == ObjectGuid::EMPTY {
                             return true;
                         }
-                        // NEEDS-MAP-HELPER: creature-as-user
-                        // `GameObject::Use` for each spawned charge.
+                        let charges = self
+                            .gnomeregan()
+                            .map_or(Vec::new(), |s| s.spawned_explosive_charges.clone());
+                        for charge in charges {
+                            self.go_use_direct(blastmaster, charge);
+                        }
                         if let Some(s) = self.gnomeregan_mut() {
                             s.spawned_explosive_charges.clear();
                         }
@@ -7594,13 +7639,13 @@ impl Map {
             1 => ST_GO_ATALAI_TRAP_2,
             _ => ST_GO_ATALAI_TRAP_3,
         };
-        if self
-            .st_closest_gameobject(statue_guid, trap_entry, ST_INTERACTION_DISTANCE)
-            .is_some()
+        if let Some(trap) =
+            self.st_closest_gameobject(statue_guid, trap_entry, ST_INTERACTION_DISTANCE)
         {
-            // NEEDS-MAP-HELPER: `pTrap->Use(pAtalarion)`; `gameobject_use`
-            // takes a player guid, so there is no creature-as-user
-            // `GameObject::Use` path (GNO precedent).
+            // `pTrap->Use(pAtalarion)`: the creature-as-user
+            // `GameObject::Use` subset (`go_use_direct`, S12 GO
+            // entity — the GNO explosive-charge precedent).
+            self.go_use_direct(atalarion, trap);
         }
     }
 
@@ -14820,7 +14865,17 @@ impl Map {
             // Patchwerk, Grobbulus, Gluth, Noth, Heigan, Loatheb,
             // Razuvious, Gothik, Sapphiron, Mr. Bigglesworth) are dropped:
             // never read by the implemented methods (see unresolved).
-            // `NPC_SUB_BOSS_TRIGGER`: goth list likewise dropped.
+            // `NPC_SUB_BOSS_TRIGGER` (`instance_naxxramas.cpp:390-393`):
+            // collected while Gothik is not `IN_PROGRESS`; feeds
+            // `SetGothTriggers` at aggro (S12 trigger store).
+            NAX_NPC_SUB_BOSS_TRIGGER => {
+                if self.naxx_encounter(NAX_TYPE_GOTHIK) != IN_PROGRESS
+                    && let Some(s) = self.naxxramas_mut()
+                    && !s.goth_trigger_list.contains(&guid)
+                {
+                    s.goth_trigger_list.push(guid);
+                }
+            }
             NAX_NPC_SEWAGE_SLIME => {
                 // `SetWanderDistance(30.0f)`.
                 if let Some(c) = self.creatures.get_mut(&guid) {
@@ -14959,9 +15014,18 @@ impl Map {
                 }
             }
             NAX_GO_MILI_GOTH_COMBAT_GATE => {
+                // Store + `GO_STATE_ACTIVE` on create
+                // (`instance_naxxramas.cpp:578-580`); the encounter
+                // arms (`SetData` IN_PROGRESS/SPECIAL/FAIL/DONE)
+                // re-drive the state from there.
                 if let Some(s) = self.naxxramas_mut() {
                     s.goth_combat_gate = guid;
                 }
+                let _ = self.object_set_field(
+                    guid,
+                    u32::from(offsets::GAMEOBJECT_STATE),
+                    GO_STATE_ACTIVE,
+                );
             }
             NAX_GO_MILI_HORSEMEN_DOOR => {
                 if let Some(s) = self.naxxramas_mut() {
@@ -15090,7 +15154,7 @@ impl Map {
                     );
                 }
             }
-            NAX_GO_ARAC_FAER_WEB | NAX_GO_ARAC_MAEX_INNER_DOOR | NAX_GO_MILI_GOTH_COMBAT_GATE => {
+            NAX_GO_ARAC_FAER_WEB | NAX_GO_ARAC_MAEX_INNER_DOOR => {
                 let _ = self.object_set_field(
                     guid,
                     u32::from(offsets::GAMEOBJECT_STATE),

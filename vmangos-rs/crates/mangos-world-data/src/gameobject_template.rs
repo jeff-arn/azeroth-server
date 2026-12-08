@@ -43,8 +43,12 @@ pub const TYPE_AREADAMAGE: u32 = 12;
 pub const TYPE_CAMERA: u32 = 13;
 /// MO-transport gameobject type.
 pub const TYPE_MO_TRANSPORT: u32 = 15;
+/// Guard-post gameobject type.
+pub const TYPE_GUARDPOST: u32 = 21;
 /// Fishing-node gameobject type (build > 1.5.1).
 pub const TYPE_FISHINGNODE: u32 = 17;
+/// Summoning-ritual gameobject type.
+pub const TYPE_SUMMONING_RITUAL: u32 = 18;
 /// Spellcaster gameobject type.
 pub const TYPE_SPELLCASTER: u32 = 22;
 /// Flagstand gameobject type (build > 1.5.1).

@@ -733,12 +733,16 @@ impl Map {
                 }
                 CastOutcome::Started
             }
-            // Script-near-caster shape (46, D37(1)):
-            // rowless casts fail closed
+            // Script-near-caster shapes (46, D37(1); 40, S12 GO
+            // entity, D37(3)): rowless casts fail closed
             // (`CheckScriptTargeting`, `Spell.cpp:650-665`,
-            // cast fails `:2936-2943`); with rows the
-            // fill resolves the nearest row creature.
-            tgt::LOCATION_SCRIPT_NEAR_CASTER => {
+            // cast fails `:2936-2943`); with rows the cast starts
+            // and the fill resolves the nearest row (creature rows
+            // ride the unit victims; GO rows resolve via
+            // `nearest_script_target_go` — GO victims cannot ride
+            // the unit victim list, see the narrowed remainder at
+            // the victim fill).
+            tgt::LOCATION_SCRIPT_NEAR_CASTER | tgt::GAMEOBJECT_SCRIPT_NEAR_CASTER => {
                 if self.stores.spell_script_targets.get(spell.id).is_empty() {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                 }

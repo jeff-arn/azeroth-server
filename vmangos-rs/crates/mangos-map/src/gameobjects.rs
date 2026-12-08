@@ -21,25 +21,30 @@ use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::update_field_table::offsets;
 use mangos_protocol::world::WorldPacket;
-use mangos_world_data::gameobject_template::GameObjectInfo;
+use mangos_world_data::gameobject_template::{
+    GameObjectInfo, TYPE_BUTTON, TYPE_CHEST, TYPE_DOOR, TYPE_FISHINGHOLE, TYPE_FISHINGNODE,
+    TYPE_FLAGDROP, TYPE_GENERIC, TYPE_GOOBER, TYPE_GUARDPOST, TYPE_SPELL_FOCUS, TYPE_SPELLCASTER,
+    TYPE_SUMMONING_RITUAL, TYPE_TRAP,
+};
 
 use crate::map::Map;
 
-/// `GAMEOBJECT_TYPE_TRAP`.
-pub const GO_TYPE_TRAP: u32 = 6;
+/// `GAMEOBJECT_TYPE_TRAP` (`GameObjectDefines.h:33`).
+pub const GO_TYPE_TRAP: u32 = TYPE_TRAP;
 /// `GAMEOBJECT_TYPE_FLAGDROP`.
-const GO_TYPE_FLAGDROP: u32 = 26;
+const GO_TYPE_FLAGDROP: u32 = TYPE_FLAGDROP;
 /// `GAMEOBJECT_TYPE_FISHINGNODE`.
-const GO_TYPE_FISHINGNODE: u32 = 17;
+const GO_TYPE_FISHINGNODE: u32 = TYPE_FISHINGNODE;
 /// `GAMEOBJECT_TYPE_CHEST`.
-const GO_TYPE_CHEST: u32 = 3;
+const GO_TYPE_CHEST: u32 = TYPE_CHEST;
 /// `GAMEOBJECT_TYPE_SUMMONING_RITUAL`.
-const GO_TYPE_SUMMONING_RITUAL: u32 = 18;
+const GO_TYPE_SUMMONING_RITUAL: u32 = TYPE_SUMMONING_RITUAL;
 /// `GAMEOBJECT_TYPE_DOOR` / `GAMEOBJECT_TYPE_BUTTON`
+/// (`GameObjectDefines.h:27-28`, 0/1 — not 1/2)
 /// excluded from the
 /// `DoRespawnGameObject` arm.
-const GO_TYPE_DOOR: u32 = 1;
-const GO_TYPE_BUTTON: u32 = 2;
+const GO_TYPE_DOOR: u32 = TYPE_DOOR;
+const GO_TYPE_BUTTON: u32 = TYPE_BUTTON;
 /// `SPELL_ATTR_COOLDOWN_ON_EVENT`
 ///.
 const ATTR_COOLDOWN_ON_EVENT: u32 = 0x0200_0000;
@@ -579,7 +584,15 @@ impl Map {
                         // Chests and pools consume their
                         // respawn timers in their own
                         // loot-state arms below.
-                        && !matches!(go_type, 0 | 1 | 3 | 8 | 10 | 25)
+                        && !matches!(
+                            go_type,
+                            TYPE_DOOR
+                                | TYPE_BUTTON
+                                | TYPE_CHEST
+                                | TYPE_SPELL_FOCUS
+                                | TYPE_GOOBER
+                                | TYPE_FISHINGHOLE
+                        )
                 });
                 if due && let Some(g) = self.gameobjects.get_mut(&guid) {
                     g.respawn_time = 0;
@@ -1188,7 +1201,10 @@ impl Map {
         let Some(info) = self.gameobjects.get(&go_guid).map(|g| g.info.clone()) else {
             return;
         };
-        if user.is_player() && self.go_ai_on_use(user, go_guid) {
+        // GO-AI intercept runs for any unit user (`GameObject::Use`,
+        // `GameObject.cpp:1360`, no player gate — the landmine arm
+        // treats creature users as hostile).
+        if self.go_ai_on_use(user, go_guid) {
             return;
         }
         let now = self.now_unix;
@@ -1196,7 +1212,7 @@ impl Map {
         // data6).
         let cooldown = match info.go_type {
             GO_TYPE_TRAP => info.data_u32(5),
-            10 => info.data_u32(6),
+            TYPE_GOOBER => info.data_u32(6),
             _ => 0,
         };
         if cooldown > 0 {
@@ -1251,7 +1267,15 @@ impl Map {
                     r.uses += 1;
                 }
             }
-            0 | 1 => {
+            TYPE_DOOR | TYPE_BUTTON => {
+                // Lever objects (display 295) additionally require
+                // LOS (`GameObject.cpp:1395-1399`).
+                if info.go_type == TYPE_BUTTON
+                    && info.display_id == 295
+                    && !self.object_los_clear(user, go_guid)
+                {
+                    return;
+                }
                 // `UseDoorOrButton` toggle subset (as
                 // the opcode path) + DB script start.
                 let state = self.gameobjects.get(&go_guid).map_or(0, |g| {
@@ -1265,20 +1289,20 @@ impl Map {
                         .set_u32(offsets::GAMEOBJECT_STATE, next);
                 }
                 self.scripts_start_gameobject(go_guid.counter(), user, go_guid);
-                if info.go_type == 1 {
+                if info.go_type == TYPE_BUTTON {
                     self.go_trigger_linked(user, go_guid);
                 }
             }
-            3 | 8 => {
-                if info.go_type == 3 {
+            TYPE_CHEST | TYPE_SPELL_FOCUS => {
+                if info.go_type == TYPE_CHEST {
                     self.scripts_start_gameobject(go_guid.counter(), user, go_guid);
                 }
                 self.go_trigger_linked(user, go_guid);
             }
-            5 => {
+            TYPE_GENERIC => {
                 self.go_set_just_deactivated(go_guid);
             }
-            22 => {
+            TYPE_SPELLCASTER => {
                 // SPELLCASTER: lock flags, count the
                 // use, tail-cast on the user.
                 if let Some(g) = self.gameobjects.get_mut(&go_guid) {
@@ -1317,7 +1341,8 @@ fn go_has_custom_anim(display_id: u32) -> bool {
 pub fn go_max_charges(info: &GameObjectInfo) -> u32 {
     match info.go_type {
         GO_TYPE_TRAP => info.data_u32(4),
-        21 | 22 => info.data_u32(1), // guardpost / spellcaster charges
+        // guardpost / spellcaster charges
+        TYPE_GUARDPOST | TYPE_SPELLCASTER => info.data_u32(1),
         _ => 0,
     }
 }

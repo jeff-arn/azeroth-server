@@ -382,11 +382,13 @@ impl Map {
         false
     }
 
-    /// `dm_snufflenose_gopher` (script `npc_snufflenose_gopher`):
-    /// Snufflenose Command (8283) effect 0 on the targeted gopher (4781):
-    /// emote text plus follow-pause toggle / tuber search. Returns `true`
-    /// when handled, `false` otherwise (returns `false` + cast-fail
-    /// when the gopher is not the caster's target).
+    /// `EffectDummyCreature_npc_snufflenose_gopher`
+    /// (`razorfen_kraul.cpp:294-329`, S12 GO entity): Snufflenose
+    /// Command (8283) effect 0 on the gopher (4781). An untargeted
+    /// gopher fails with pet cast-fail 0x0A and `false`; the command
+    /// say always precedes the AI toggle (unpause + clear search vs
+    /// find-new-tuber). Always `true` when handling this spell and
+    /// effect, even for other entries.
     fn dm_snufflenose_gopher(
         &mut self,
         caster: ObjectGuid,
@@ -397,21 +399,41 @@ impl Map {
         const SPELL_SNUFFLENOSE_COMMAND: u32 = 8283;
         const NPC_SNUFFLENOSE_GOPHER: u32 = 4781;
         const SAY_GOPHER_COMMAND: i32 = 1591;
+        // Pet cast-fail result (`SendPetCastFail` 0x0A arm).
+        const PET_CAST_FAIL_TARGET: u8 = 0x0A;
         if spell_id != SPELL_SNUFFLENOSE_COMMAND || eff_index != 0 {
             return false;
         }
         let entry = self.creature(target).map_or(0, |c| c.info.entry);
-        if entry == NPC_SNUFFLENOSE_GOPHER {
-            // UNMODELED: selected-target check plus
-            // pet cast-fail (0x0A) + `false` return when the gopher is untargeted.
-            self.do_script_text(SAY_GOPHER_COMMAND, target, Some(caster), -1);
-            // UNMODELED (owner: S12 GO-entity slice, decided S8b,
-            // needs-list corrected on review): follower-AI pause
-            // toggle (unpausing clears movement-active/tuber state)
-            // vs find-new-tuber; needs the GO grid-list scan,
-            // GO-radius contact, GO Refresh, and GO flag-shape
-            // respawn writes.
+        if entry != NPC_SNUFFLENOSE_GOPHER {
             return true;
+        }
+        // `pUnit->GetTargetGuid() != pCreatureTarget->GetObjectGuid`:
+        // fail the cast to the caster when the gopher is untargeted.
+        let targeted = self
+            .unit_base_mut(caster)
+            .is_some_and(|u| u.values().get_guid(offsets::UNIT_FIELD_TARGET) == target);
+        if !targeted {
+            if caster.is_player() {
+                let mut payload = mangos_protocol::buffer::PacketWriter::new();
+                payload.write_u32_le(SPELL_SNUFFLENOSE_COMMAND);
+                payload.write_u8(2);
+                payload.write_u8(PET_CAST_FAIL_TARGET);
+                let packet = mangos_protocol::world::WorldPacket::with_body(
+                    mangos_protocol::opcode_table::opcode_id::SMSG_PET_CAST_FAILED,
+                    payload.into_vec(),
+                );
+                self.send_to_player(caster, packet);
+            }
+            return false;
+        }
+        self.do_script_text(SAY_GOPHER_COMMAND, target, Some(caster), -1);
+        let paused = self.escort_has_state(target, crate::escort::STATE_FOLLOW_PAUSED);
+        if paused {
+            self.follower_set_paused(target, false);
+            self.snufflenose_cancel_search(target);
+        } else {
+            self.snufflenose_do_find_new_tuber(target);
         }
         true
     }

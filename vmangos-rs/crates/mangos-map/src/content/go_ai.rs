@@ -5,6 +5,10 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use mangos_world_data::gameobject_template::{
+    TYPE_BUTTON, TYPE_CAMERA, TYPE_CHEST, TYPE_DOOR, TYPE_FLAGDROP, TYPE_FLAGSTAND, TYPE_GOOBER,
+    TYPE_QUESTGIVER,
+};
 
 // `go_firework_rocket` has no new consts: `EVENT_ROCKET_DESPAWN` (id 1) is
 // the single `EventMap` event, reduced to the timer field below.
@@ -2983,18 +2987,25 @@ impl Map {
         }
     }
 
-    /// `go_ai_dusty_rug_start_event`:
-    /// called from `pQuestRewardedGO` (step-5 owned); no
-    /// dispatcher exists yet (see unresolved).
-    #[allow(dead_code)] // quest-reward caller lands in step 5
-    fn go_ai_dusty_rug_start_event(&mut self, go: ObjectGuid, state: &mut DustyRugGoAi) {
-        if state.step != 0 {
-            return;
-        }
-        state.step = 1;
-        state.timer_ms = 2_000;
+    /// `go_dusty_rugAI::StartEvent` (`hillsbrad_foothills.cpp:129-140`,
+    /// via `QuestRewarded_go_dusty_rug`): arm step 1 with a 2000 ms
+    /// timer, then `SetRespawnTime(120)` + `Refresh` on the nearest
+    /// keg. Re-entrant calls while a run is active no-op.
+    pub(crate) fn go_ai_dusty_rug_start_event(&mut self, go: ObjectGuid) {
+        let armed = match self.go_ai.get_mut(&go) {
+            Some(GoAiState::DustyRug(state)) => {
+                if state.step != 0 {
+                    false
+                } else {
+                    state.step = 1;
+                    state.timer_ms = 2_000;
+                    true
+                }
+            }
+            _ => false,
+        };
         // `SetRespawnTime(120)` + `Refresh` on the nearest keg.
-        if let Some((keg, _)) = self.rug_nearest_keg(go) {
+        if armed && let Some((keg, _)) = self.rug_nearest_keg(go) {
             self.set_gameobject_respawn_time(keg, 120);
         }
     }
@@ -5271,16 +5282,17 @@ impl Map {
         if crate::visibility::dist2d(player_pos, go_pos) > 10.0 {
             return;
         }
-        // BG flag click (`GAMEOBJECT_TYPE_FLAGSTAND` 24 /
-        // `FLAGDROP` 26): the original dispatches inside the
-        // type switch after the BG-object-use check.
+        // BG flag click (`GAMEOBJECT_TYPE_FLAGSTAND` /
+        // `FLAGDROP`, `GameObjectDefines.h:48-53`): the original
+        // dispatches inside the type switch after the
+        // BG-object-use check.
         // UNMODELED in the gate: mounted/total-immune
         // arms (no mounted/immunity runtime reads here).
         let go_type_pre = self
             .gameobjects
             .get(&go_guid)
             .map_or(u32::MAX, |g| g.info.go_type);
-        if (go_type_pre == 24 || go_type_pre == 26) && self.bg.is_some() {
+        if (go_type_pre == TYPE_FLAGSTAND || go_type_pre == TYPE_FLAGDROP) && self.bg.is_some() {
             let sor = self.player_has_spirit_of_redemption(player);
             if !sor {
                 self.remove_spells_causing_aura(player, mangos_spells::defines::aura::MOD_STEALTH);
@@ -5306,7 +5318,20 @@ impl Map {
             .gameobjects
             .get(&go_guid)
             .map_or(u32::MAX, |g| g.info.go_type);
-        if go_type == 0 || go_type == 1 {
+        // Door/button toggle (`GameObjectDefines.h:27-28`, 0/1).
+        // Lever objects (display 295, e.g. the SM cath/armory
+        // entrance) additionally require LOS
+        // (`GameObject.cpp:1395-1399`).
+        if go_type == TYPE_DOOR || go_type == TYPE_BUTTON {
+            if go_type == TYPE_BUTTON
+                && self
+                    .gameobjects
+                    .get(&go_guid)
+                    .is_some_and(|g| g.info.display_id == 295)
+                && !self.object_los_clear(player, go_guid)
+            {
+                return;
+            }
             let state = self.go_state(go_guid);
             let next = if state == GO_STATE_READY {
                 GO_STATE_ACTIVE
@@ -5317,7 +5342,7 @@ impl Map {
             self.scripts_start_gameobject(go_guid.counter(), player, go_guid);
             return;
         }
-        if go_type == 2 {
+        if go_type == TYPE_QUESTGIVER {
             // `GAMEOBJECT_TYPE_QUESTGIVER`:
             // script hello first; the quest-list send is
             // actor-side in both paths (the scarab
@@ -5329,11 +5354,11 @@ impl Map {
             });
             return;
         }
-        if go_type == 10 {
+        if go_type == TYPE_GOOBER {
             self.go_use_goober(player, go_guid);
             return;
         }
-        if go_type == 3 {
+        if go_type == TYPE_CHEST {
             self.go_use_chest(player, go_guid);
             return;
         }
@@ -5345,7 +5370,7 @@ impl Map {
             self.go_use_fishing_hole(player, go_guid);
             return;
         }
-        if go_type == 13 {
+        if go_type == TYPE_CAMERA {
             self.go_use_camera(player, go_guid);
         }
     }

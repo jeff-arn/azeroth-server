@@ -377,12 +377,53 @@ impl Map {
     /// `Spell.cpp:650-665`, D37(1)): nearest living
     /// creature whose entry matches a row for
     /// `spell_id` with the effect mask open. GO rows
-    /// need GO-target runtime (S12, same as D37(3));
+    /// resolve via `nearest_script_target_go` (S12 GO
+    /// entity, D37(3): GO search; the unit victim list
+    /// still carries no GO victims — the GO containers
+    /// 23/26/40/51/52 need a `CastTarget::GameObject`
+    /// pipeline lane, follow-up outside S12);
     /// player/dead rows have no search runtime
     /// (recorded). Distance is 3D (the oracle ranks by
     /// `GetDistance`); admission rides the lane
     /// 2D-radius helper, and bounding radii plus
     /// `conditionId` are unmodeled (recorded).
+    /// Nearest `GAMEOBJECT`-row `spell_script_target` entry in radius
+    /// (S12 GO entity, D37(3)): the GO twin of
+    /// `nearest_script_target_creature`, for the 40/51/52 container
+    /// shapes. GO victims cannot ride the unit victim list, so this
+    /// serves the check path and direct GO-target arms only (see the
+    /// narrowed remainder at the victim fill).
+    pub(crate) fn nearest_script_target_go(
+        &self,
+        caster: ObjectGuid,
+        spell_id: u32,
+        eff_index: usize,
+        radius: f32,
+    ) -> Option<ObjectGuid> {
+        use mangos_world_data::spell_script_target::target_type;
+        let bounds = self.stores.spell_script_targets.get(spell_id);
+        if bounds.is_empty() {
+            return None;
+        }
+        bounds
+            .iter()
+            .filter(|row| !row.masked_out(eff_index) && row.target_type == target_type::GAMEOBJECT)
+            .filter_map(|row| {
+                self.nearest_gameobject_with_entry(caster, row.target_entry, radius)
+                    .and_then(|found| {
+                        self.object_position(found).map(|pos| {
+                            let origin = self.object_position(caster).unwrap_or_default();
+                            let d = (pos.x - origin.x).powi(2)
+                                + (pos.y - origin.y).powi(2)
+                                + (pos.z - origin.z).powi(2);
+                            (found, d)
+                        })
+                    })
+            })
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(found, _)| found)
+    }
+
     pub(super) fn nearest_script_target_creature(
         &self,
         caster: ObjectGuid,
@@ -414,18 +455,24 @@ impl Map {
             .map(|(found, _)| found)
     }
 
-    /// Script-near-caster dest (`Spell.cpp:778-789`,
-    /// D37(1)): the nearest script-target creature's
-    /// position, for the 46 dest-from-entry shapes.
-    pub(super) fn script_near_caster_dest(
+    /// Script-near-caster dest (`Spell.cpp:778-789`, D37(1) +
+    /// S12 GO entity): the nearest script-target creature's
+    /// position, falling back to the nearest GO row (`else if
+    /// (goScriptTarget)`), for the 46 dest-from-entry shapes.
+    pub(crate) fn script_near_caster_dest(
         &self,
         caster: ObjectGuid,
         spell: &SpellEntry,
         eff_index: usize,
         radius: f32,
     ) -> Option<Position> {
-        let found = self.nearest_script_target_creature(caster, spell.id, eff_index, radius)?;
-        self.unit_position(found)
+        if let Some(found) =
+            self.nearest_script_target_creature(caster, spell.id, eff_index, radius)
+        {
+            return self.unit_position(found);
+        }
+        let found = self.nearest_script_target_go(caster, spell.id, eff_index, radius)?;
+        self.object_position(found)
     }
 
     #[allow(

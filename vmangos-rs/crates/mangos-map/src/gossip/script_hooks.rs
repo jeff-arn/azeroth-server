@@ -2698,10 +2698,15 @@ impl Map {
             quest_id,
             crate::pets::PET_FOLLOW_DIST,
         );
+        // `BeginEvent` (`feralas.cpp:863`): cage GO state + sprite-darter
+        // wiring (S12 kindal-cage GO arm).
+        self.kindal_begin_event(npc);
         self.follower_set_paused(npc, true);
         self.follower_set_unpause_in(npc, 3000);
-        // Narrowed remainder: `BeginEvent` (cage GO state + sprite-darter
-        // wiring) needs the GO-entity slice (S12).
+        // Narrowed remainder: `OnEscortFailed` aggro-fail say
+        // (`SAY_KINDAL_FAIL_TIMER`): no per-script escort-failed
+        // dispatcher exists yet (`creature_script_escort_failed` is a
+        // stub; escort-framework follow-up, not S12).
     }
 
     // ---- gq_kal_b ----
@@ -4526,27 +4531,26 @@ impl Map {
         true
     }
 
-    /// `QuestRewarded_go_dusty_rug`: kicks
-    /// the rug step-machine (`go_dusty_rugAI::StartEvent`, cpp 129-141).
+    /// `QuestRewarded_go_dusty_rug` (`hillsbrad_foothills.cpp:145-150`):
+    /// kicks the rug step-machine (`go_dusty_rugAI::StartEvent`,
+    /// cpp 129-141); always handled.
     pub(super) fn go_dusty_rug_rewarded(
         &mut self,
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
     ) -> bool {
-        // Narrowed remainder: `go_dusty_rugAI::StartEvent` step machine (needs
-        // GO AI tick state; owner: S12 GO/instance). Exact sequence for the driver:
-        // StartEvent sets step=1, timer=2000, keg RespawnTime 120 + Refresh.
+        // Step machine (`go_ai_dusty_rug_update`, S12 GO entity):
         // NPC_CAPTURED_FARMER = 2284, GO_TAINTED_KEG = 1729,
         // GO_TAINTED_KEG_SMOKE = 1730. Step 1 (timer 4500): farmers in 30.0f
         // grid move to keg contact point (MOVE_PATHFINDING). Step 2 (timer
         // 2000): front farmer UNIT_STAND_STATE_KNEEL. Step 3 (timer 20000):
         // SummonGameObject(1730, keg x/y/z+1, 120s), front farmer
         // UNIT_STAND_STATE_STAND, then DealDamage(self-kill) each farmer.
-        // Step 4: step=0, timer=0.
-        let _ = (player, go, quest_id);
-        // Always handled (S12 owns the step-machine internals; the
-        // gate value here only preserves the current net behavior).
+        // Step 4: step=0, timer=0. Always handled
+        // (`hillsbrad_foothills.cpp:145-150`).
+        let _ = (player, quest_id);
+        self.go_ai_dusty_rug_start_event(go);
         true
     }
 

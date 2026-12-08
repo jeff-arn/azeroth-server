@@ -887,6 +887,40 @@ impl Map {
             .map(|(g, _)| g)
     }
 
+    /// All gameobjects with an entry in radius of a searcher, nearest
+    /// first (3D `ObjectDistanceOrder`): the list form of
+    /// `GetGameObjectListWithEntryInGrid` for the GO halves (S12 GO
+    /// entity; e.g. the snufflenose tuber scan).
+    pub(crate) fn gameobjects_with_entry_in_radius(
+        &self,
+        searcher: ObjectGuid,
+        entry: u32,
+        radius: f32,
+    ) -> Vec<ObjectGuid> {
+        let Some(sp) = self.object_position(searcher) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(ObjectGuid, f32)> = self
+            .gameobjects
+            .iter()
+            .filter(|(_, go)| {
+                go.world
+                    .object
+                    .values()
+                    .get_u32(offsets::OBJECT_FIELD_ENTRY)
+                    == entry
+            })
+            .map(|(g, go)| {
+                let p = go.world.position();
+                let d = (p.x - sp.x).powi(2) + (p.y - sp.y).powi(2) + (p.z - sp.z).powi(2);
+                (*g, d)
+            })
+            .filter(|(_, d)| *d <= radius * radius)
+            .collect();
+        out.sort_by(|a, b| a.1.total_cmp(&b.1));
+        out.into_iter().map(|(g, _)| g).collect()
+    }
+
     pub(crate) fn nearest_gameobject_with_entry(
         &self,
         searcher: ObjectGuid,
@@ -2987,6 +3021,16 @@ impl Map {
     }
 
     // ------------------------------------------------ scripted map events
+
+    /// `Map::GetScriptedMapEvent` (`Map.h:455-461`): non-null while
+    /// the id runs; ended rows leave on the tick (`UpdateScriptedEvents`
+    /// erase arm), so presence is the read. Serves the spell-script
+    /// zone checks (S12 trigger store; e.g. `spell_purify_and_place_food`
+    /// event 3938).
+    #[must_use]
+    pub(crate) fn scripted_event_active(&self, id: u32) -> bool {
+        self.scripted_events.contains_key(&id)
+    }
 
     /// `Map::StartScriptedEvent`: false when the id already
     /// runs (the caller aborts). `time_limit` is seconds on

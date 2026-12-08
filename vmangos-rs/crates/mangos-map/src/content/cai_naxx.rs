@@ -827,6 +827,10 @@ pub(crate) struct GothikAi {
     check_side_timer_ms: u32,
     gates_opened: bool,
     just_teleported: bool,
+    /// `m_bRightSide` (`boss_gothik.cpp:98`, reset false at
+    /// `:118`): latched at each teleport landing, drives the
+    /// ground-phase teleport spell choice.
+    right_side: bool,
 }
 
 impl GothikAi {
@@ -845,6 +849,7 @@ impl GothikAi {
             check_side_timer_ms: 0,
             gates_opened: false,
             just_teleported: false,
+            right_side: false,
         }
     }
 }
@@ -3808,12 +3813,121 @@ impl Map {
         // Naxx (Gothik) lane.
     }
 
+    /// `instance_naxxramas::SetGothTriggers`
+    /// (`instance_naxxramas.cpp:1118-1136`): classify every collected
+    /// sub-boss trigger against Gothik (high anchor when the trigger
+    /// sits no more than 5.0 below Gothik) and the combat gate
+    /// (right side when the gate's Y is at/above the trigger's Y).
+    /// Missing Gothik leaves the map empty, as in the oracle.
+    pub(crate) fn set_goth_triggers(&mut self) {
+        let goth_pos = self
+            .creatures
+            .values()
+            .find(|c| c.info.entry == NAX_NPC_GOTHIK)
+            .map(|c| c.unit.world.position());
+        let Some(goth_pos) = goth_pos else {
+            return;
+        };
+        let list = self
+            .naxxramas()
+            .map_or(Vec::new(), |s| s.goth_trigger_list.clone());
+        let mut map = Vec::with_capacity(list.len());
+        for trigger in list {
+            if !self.creatures.contains_key(&trigger) {
+                continue;
+            }
+            let Some(pos) = self.object_position(trigger) else {
+                continue;
+            };
+            map.push((
+                trigger,
+                GothTriggerSpot {
+                    anchor_high: pos.z >= goth_pos.z - 5.0,
+                    right_side: self.is_in_right_side_goth_area(trigger),
+                },
+            ));
+        }
+        self.set_goth_trigger_map(map);
+    }
+
+    /// `instance_naxxramas::IsInRightSideGothArea`
+    /// (`instance_naxxramas.cpp:1178-1185`): right side when the
+    /// combat gate's Y is at/above the unit's Y. A missing gate
+    /// reads true (the oracle logs an error; no log facility
+    /// exists on this path).
+    pub(crate) fn is_in_right_side_goth_area(&self, unit: ObjectGuid) -> bool {
+        let gate = self.naxx_goth_combat_gate();
+        let (Some(gate_pos), Some(unit_pos)) =
+            (self.object_position(gate), self.object_position(unit))
+        else {
+            return true;
+        };
+        gate_pos.y >= unit_pos.y
+    }
+
+    /// `instance_naxxramas::GetGothSummonPointCreatures`
+    /// (`instance_naxxramas.cpp:1163-1176`): live low triggers on the
+    /// requested side, nearest-Gothik first (the `ObjectDistanceOrder`
+    /// sort the wave arm applies).
+    pub(crate) fn goth_summon_point_creatures(&self, right_side: bool) -> Vec<ObjectGuid> {
+        let goth_pos = self
+            .creatures
+            .values()
+            .find(|c| c.info.entry == NAX_NPC_GOTHIK)
+            .map(|c| c.unit.world.position());
+        let Some(goth_pos) = goth_pos else {
+            return Vec::new();
+        };
+        let mut out: Vec<(ObjectGuid, f32)> = self
+            .naxxramas()
+            .map_or(Vec::new(), |s| s.goth_trigger_map.clone())
+            .into_iter()
+            .filter(|(_, spot)| !spot.anchor_high && spot.right_side == right_side)
+            .filter_map(|(guid, _)| {
+                self.object_position(guid).map(|pos| {
+                    let dx = pos.x - goth_pos.x;
+                    let dy = pos.y - goth_pos.y;
+                    let dz = pos.z - goth_pos.z;
+                    (guid, dx * dx + dy * dy + dz * dz)
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.1.total_cmp(&b.1));
+        out.into_iter().map(|(guid, _)| guid).collect()
+    }
+
+    /// `instance_naxxramas::GetClosestAnchorForGoth`
+    /// (`instance_naxxramas.cpp:1138-1161`): nearest live high anchor
+    /// on the requested side.
+    pub(crate) fn goth_closest_anchor(
+        &self,
+        source: ObjectGuid,
+        right_side: bool,
+    ) -> Option<ObjectGuid> {
+        let source_pos = self.object_position(source)?;
+        self.naxxramas()
+            .map_or(Vec::new(), |s| s.goth_trigger_map.clone())
+            .into_iter()
+            .filter(|(_, spot)| spot.anchor_high && spot.right_side == right_side)
+            .filter_map(|(guid, _)| {
+                self.object_position(guid).map(|pos| {
+                    let dx = pos.x - source_pos.x;
+                    let dy = pos.y - source_pos.y;
+                    let dz = pos.z - source_pos.z;
+                    (guid, dx * dx + dy * dy + dz * dz)
+                })
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(guid, _)| guid)
+    }
+
     pub(super) fn gothik_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.set_in_combat_with_zone(guid);
         self.do_script_text(GOTH_SAY_SPEECH_1, guid, None, -1);
         self.instance_set_data(NAX_TYPE_GOTHIK, IN_PROGRESS);
-        // NEEDS-MAP-HELPER: instance `SetGothTriggers`.
+        // `SetGothTriggers` (`boss_gothik.cpp:141`); then
         // `creature_move_idle` + `attack_stop` (motion idle + attack stop).
+        self.set_goth_triggers();
         self.creature_move_idle(guid);
         self.attack_stop(guid);
         self.apply_aura_by_id(guid, GOTH_SPELL_IMMUNE_ALL, guid);
@@ -3854,7 +3968,11 @@ impl Map {
         guid: ObjectGuid,
         victim: ObjectGuid,
     ) {
-        // Spectral deaths are ignored.
+        const GOTH_SPELL_A_TO_ANCHOR: u32 = 27_892;
+        const GOTH_SPELL_B_TO_ANCHOR: u32 = 27_928;
+        const GOTH_SPELL_C_TO_ANCHOR: u32 = 27_935;
+        const GOTH_TEMPSUMMON_TIMED_DESPAWN: u32 = 3;
+        // Spectral deaths are ignored (`boss_gothik.cpp:273-280`).
         let entry = self.creatures.get(&victim).map_or(0, |c| c.info.entry);
         match entry {
             GOTH_NPC_SPECT_DEATH_KNIGTH
@@ -3863,12 +3981,42 @@ impl Map {
             | GOTH_NPC_SPECT_TRAINEE => return,
             _ => {}
         }
-        // NEEDS-MAP-HELPER: instance
-        // `GetClosestAnchorForGoth(summoned, true)` + temp
-        // `NPC_SUB_BOSS_TRIGGER`: summon at the corpse +
-        // triggered anchor spells (A 27892 / B 27928 / C 27935)
-        // with the corpse guid as caster.
-        let _ = guid;
+        // Anchor arm (`boss_gothik.cpp:282-307`): nearest high right
+        // anchor for the corpse, temp trigger at the corpse, then the
+        // per-entry anchor spell from the trigger with the corpse as
+        // the original caster (the Elysium temp-caster workaround).
+        let Some(anchor) = self.goth_closest_anchor(victim, true) else {
+            return;
+        };
+        let Some(pos) = self.object_position(victim) else {
+            return;
+        };
+        let Some(trigger) = self.summon_creature(
+            NAX_NPC_SUB_BOSS_TRIGGER,
+            pos,
+            guid,
+            GOTH_TEMPSUMMON_TIMED_DESPAWN,
+            15_000,
+        ) else {
+            return;
+        };
+        let spell = match entry {
+            GOTH_NPC_UNREL_TRAINEE => GOTH_SPELL_A_TO_ANCHOR,
+            GOTH_NPC_UNREL_DEATH_KNIGHT => GOTH_SPELL_B_TO_ANCHOR,
+            GOTH_NPC_UNREL_RIDER => GOTH_SPELL_C_TO_ANCHOR,
+            _ => return,
+        };
+        self.cast_spell_with_original_caster(
+            trigger,
+            victim,
+            spell,
+            CastTarget::Unit(anchor),
+            CastOptions {
+                triggered: true,
+                skip_known: true,
+                ..Default::default()
+            },
+        );
     }
 
     #[allow(clippy::many_single_char_names)] // Coordinate params
@@ -3916,18 +4064,61 @@ impl Map {
         }
     }
 
-    #[allow(clippy::unused_self)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `boss_gothik::SummonAdds` (`boss_gothik.cpp:234-266`): summon
+    /// at the classified trigger points, nearest-Gothik first: death
+    /// knight takes first + last, trainee first + second + fourth,
+    /// rider second. Empty point list summons nothing. Called by
+    /// the balcony wave scheduler (S12 trigger-store dispatch).
     fn gothik_summon_adds(&mut self, guid: ObjectGuid, right_side: bool, entry: u32) {
-        // NEEDS-MAP-HELPER (S12 instance trigger storage):
-        // `GetGothSummonPointCreatures` trigger list +
-        // `ObjectDistanceOrder` sort + the per-entry index dance; the summon
-        // positions below stand in for the trigger points. Verified still
-        // blocked 2026-12-08 (S6b): no trigger storage on `Map`.
-        let _ = (guid, right_side, entry);
+        let points = self.goth_summon_point_creatures(right_side);
+        if points.is_empty() {
+            return;
+        }
+        // Positions resolve before the summons (the oracle reads the
+        // trigger positions, then summons).
+        let positions: Vec<Position> = points
+            .iter()
+            .filter_map(|p| self.object_position(*p))
+            .collect();
+        if positions.is_empty() {
+            return;
+        }
+        let mut summon_at = |i: usize| {
+            let pos = positions[i % positions.len()];
+            self.gothik_summon_add(guid, entry, pos.x, pos.y, pos.z, pos.o);
+        };
+        match entry {
+            GOTH_NPC_UNREL_DEATH_KNIGHT => {
+                summon_at(0);
+                // Single-point lists summon point 0 twice, matching
+                // the oracle first + last index dance.
+                if positions.len() > 1 {
+                    summon_at(positions.len() - 1);
+                }
+            }
+            GOTH_NPC_UNREL_TRAINEE => {
+                summon_at(0);
+                if positions.len() > 1 {
+                    summon_at(1);
+                }
+                if positions.len() > 3 {
+                    summon_at(3);
+                }
+            }
+            // `++itr` past a one-point list summons point 0 again;
+            // the guard keeps the single-point wave silent instead.
+            GOTH_NPC_UNREL_RIDER if positions.len() > 1 => {
+                summon_at(1);
+            }
+            _ => {}
+        }
     }
 
-    fn gothik_open_the_gate(&mut self, guid: ObjectGuid) {
+    pub(crate) fn gothik_open_the_gate(&mut self, guid: ObjectGuid) {
+        // Stateless reads as never-opened: script AI materializes
+        // lazily, and a fresh Gothik has not opened its gates (the
+        // C++ AI object always exists, so the oracle has no miss
+        // arm).
         let opened = self
             .ai
             .get(&guid)
@@ -3935,7 +4126,7 @@ impl Map {
                 Some(CreatureScriptAi::Gothik(s)) => Some(s.gates_opened),
                 _ => None,
             })
-            .unwrap_or(true);
+            .unwrap_or(false);
         if opened {
             return;
         }
@@ -3943,10 +4134,21 @@ impl Map {
         if let Some(s) = self.gothik_state_mut(guid) {
             s.gates_opened = true;
         }
-        // NEEDS-MAP-HELPER: instance combat-gate GO lookup
-        // (`GetSingleGameObjectFromStorage(GO_MILI_GOTH_COMBAT_GATE)`);
-        // gate state write once resolved:
-        // `object_set_field(go, GAMEOBJECT_STATE, GO_STATE_ACTIVE)`.
+        // Combat-gate write (`boss_gothik.cpp:310-314`): the stored
+        // `GO_MILI_GOTH_COMBAT_GATE` goes `ACTIVE`; a missing gate
+        // (never created) skips, as in the oracle null check.
+        let combat_gate = self.naxx_goth_combat_gate();
+        if !combat_gate.is_empty() {
+            let _ = self.object_set_field(
+                combat_gate,
+                u32::from(offsets::GAMEOBJECT_STATE),
+                GO_STATE_ACTIVE,
+            );
+        }
+        // 300 yd adds sweep: 2D distance here; the oracle grid
+        // search (`GetCreatureListWithEntryInGrid`) is ~3D, so a high
+        // add directly overhead (or deep below) counts here but may
+        // not there. No such vertical split exists in the wing.
         let me = self.unit_position(guid).unwrap_or_default();
         let entries = [
             GOTH_NPC_UNREL_TRAINEE,
@@ -3975,20 +4177,52 @@ impl Map {
         }
     }
 
-    fn gothik_has_less_players_per_side(&mut self, guid: ObjectGuid, count: u32) -> bool {
-        // NEEDS-MAP-HELPER: needs the combat-gate GO position
-        // (`GetSingleGameObjectFromStorage`), feign-death and
-        // 100yd/gate-band exclusions . Player
-        // count per side is approximated from known players.
+    /// `boss_gothik::HasLessPlayersPerSide` (`boss_gothik.cpp:329-365`,
+    /// S12 instance trigger dispatch): live, non-feigning players
+    /// within 100 of the stored combat gate, outside the 0.5 gate
+    /// band, split by gate side; true when either side is under
+    /// count. No gate (never created) counts nobody, as in the
+    /// oracle null path.
+    pub(crate) fn gothik_has_less_players_per_side(
+        &mut self,
+        guid: ObjectGuid,
+        count: u32,
+    ) -> bool {
+        const SPELL_FEIGN_DEATH: u32 = 5_384;
         let _ = guid;
-        let mut n = 0u32;
+        let gate_pos = {
+            let gate = self.naxx_goth_combat_gate();
+            self.object_position(gate)
+        };
+        let Some(gate_pos) = gate_pos else {
+            return true;
+        };
+        let mut left = 0u32;
+        let mut right = 0u32;
         let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
         for p in players {
-            if self.unit_is_alive(p) {
-                n += 1;
+            if !self.unit_is_alive(p) || self.unit_has_aura(p, SPELL_FEIGN_DEATH) {
+                continue;
+            }
+            let Some(pos) = self.unit_position(p) else {
+                continue;
+            };
+            let dx = pos.x - gate_pos.x;
+            let dy = pos.y - gate_pos.y;
+            let dz = pos.z - gate_pos.z;
+            if dx * dx + dy * dy + dz * dz > 100.0 * 100.0 {
+                continue;
+            }
+            if (pos.y - gate_pos.y).abs() < 0.5 {
+                continue;
+            }
+            if gate_pos.y >= pos.y {
+                right += 1;
+            } else {
+                left += 1;
             }
         }
-        n < count
+        left < count || right < count
     }
 
     fn gothik_reset_threat_and_attack_nearest(&mut self, guid: ObjectGuid) {
@@ -4118,12 +4352,13 @@ impl Map {
                     }
                     return;
                 }
-                // NEEDS-MAP-HELPER: wave summons resolve trigger
-                // positions (`gothik_summon_adds`); wave table:
+                // Balcony waves summon on the right side
+                // (`boss_gothik.cpp:449-454`, `SummonAdds(true, ...)`):
+                // the S12 trigger store resolves the positions.
                 let wave = GOTH_WAVES[count as usize];
                 for e in [wave[0], wave[1], wave[2]] {
                     if e != 0 {
-                        self.gothik_summon_add(guid, e, 0.0, 0.0, 0.0, 0.0);
+                        self.gothik_summon_adds(guid, true, e);
                     }
                 }
                 // `m_uiSummonTimer += wave[3] - diff` (keeps
@@ -4149,14 +4384,20 @@ impl Map {
                     }
                 };
                 if just_tp {
-                    // NEEDS-MAP-HELPER: `IsInRightSideGothArea`
-                    // side latch.
+                    // Side latch (`boss_gothik.cpp:469`): remember
+                    // which side the teleport landed on.
+                    let right = self.is_in_right_side_goth_area(guid);
+                    if let Some(s) = self.gothik_state_mut(guid) {
+                        s.right_side = right;
+                    }
                     self.gothik_reset_threat_and_attack_nearest(guid);
                 }
                 // Cross-side threat wipe.
-                // NEEDS-MAP-HELPER: victim side comparison via
-                // `IsInRightSideGothArea`; approximated as a
-                // no-op here except the structure:
+                // Narrowed remainder (S16 encounter behavior):
+                // victim side comparison via
+                // `is_in_right_side_goth_area` is wired, but the
+                // wipe itself needs `modifyThreatPercent(-100)` +
+                // victim reselect on the threat list (no helper).
                 let gates_opened = self
                     .ai
                     .get(&guid)
@@ -4196,14 +4437,23 @@ impl Map {
                         }
                     };
                     if tp_due {
-                        // NEEDS-MAP-HELPER: side-dependent
-                        // teleport spell + pacify/cleartarget/stop
-                        // + `just_teleported` latch.
-                        if self.do_cast_spell_if_can(
-                            guid,
-                            GOTH_SPELL_TELEPORT_LEFT,
-                            CastTarget::SelfCast,
-                        ) {
+                        // Side-dependent teleport spell
+                        // (`boss_gothik.cpp:505`); the pacify +
+                        // ClearTarget + StopMoving/Clear bundle
+                        // stays narrowed (S16: no pacify helper).
+                        let teleport_spell = self
+                            .ai
+                            .get(&guid)
+                            .and_then(|ai| match &ai.script {
+                                Some(CreatureScriptAi::Gothik(s)) => Some(if s.right_side {
+                                    GOTH_SPELL_TELEPORT_LEFT
+                                } else {
+                                    GOTH_SPELL_TELEPORT_RIGHT
+                                }),
+                                _ => None,
+                            })
+                            .unwrap_or(GOTH_SPELL_TELEPORT_LEFT);
+                        if self.do_cast_spell_if_can(guid, teleport_spell, CastTarget::SelfCast) {
                             let next = self.rng.urand(15_000, 20_000);
                             if let Some(s) = self.gothik_state_mut(guid) {
                                 s.teleport_timer_ms = next;

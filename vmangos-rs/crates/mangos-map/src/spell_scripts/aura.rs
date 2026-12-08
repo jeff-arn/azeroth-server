@@ -1007,16 +1007,18 @@ impl Map {
     /// `spell_controlling_steam_tonk`: gates on removal + effect 0 with a
     /// player caster; casts Damaged Tonk 27771 on the tonk, 3s Stun 9179
     /// on the player, removes Unroot 24935, then resets the Tonk Control
-    /// Console (GO 180524: ready state, loot state, clear in-use flag).
-    /// UNMODELED: gameobject lookup/state is S12 (GO entity; D37(3)
-    /// routes GO shapes there); the three spell casts below are the
-    /// reachable part.
+    /// Console (GO 180524: ready state, loot state, clear in-use flag;
+    /// S12 GO entity, D37(3)).
     fn controlling_steam_tonk_on_after_apply(
         &mut self,
         victim: ObjectGuid,
         spell_id: u32,
         apply: bool,
     ) {
+        const GO_TONK_CONTROL_CONSOLE: u32 = 180_524;
+        const GO_FLAG_IN_USE: u32 = 0x01;
+        // `INTERACTION_DISTANCE` (`ObjectDefines.h:24`).
+        const INTERACTION_DISTANCE: f32 = 5.0;
         if apply {
             return;
         }
@@ -1075,8 +1077,32 @@ impl Map {
             );
             self.remove_auras_due_to_spell(caster, 24935);
         }
-        // UNMODELED: Tonk Control Console (GO 180524) reset is S12
-        // (GO entity).
+        // Tonk Control Console reset (`spell_special.cpp:399-404`,
+        // S12 GO entity): the nearest console (180524) within
+        // `INTERACTION_DISTANCE` of the player goes `READY`, loot
+        // `READY`, in-use flag cleared. Out of range leaves it. The
+        // whole arm (casts included) is player-caster only, as in
+        // the oracle early return.
+        if caster.is_player()
+            && let Some(console) = self.nearest_gameobject_with_entry(
+                caster,
+                GO_TONK_CONTROL_CONSOLE,
+                INTERACTION_DISTANCE,
+            )
+        {
+            let _ = self.object_set_field(
+                console,
+                u32::from(offsets::GAMEOBJECT_STATE),
+                mangos_entities::gameobject::GO_STATE_READY,
+            );
+            self.go_runtime.entry(console).or_default().loot_state =
+                crate::gameobjects::GO_LOOT_READY;
+            self.object_remove_flag(
+                console,
+                u32::from(offsets::GAMEOBJECT_FLAGS),
+                GO_FLAG_IN_USE,
+            );
+        }
     }
 
     // ===== spell_heavy_armor_kit spells: 2833
