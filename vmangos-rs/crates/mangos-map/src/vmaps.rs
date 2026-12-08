@@ -405,6 +405,82 @@ impl VmapHost {
         }
     }
 
+    /// Resident-tile check for the read-only LOS
+    /// probe: every 3x3 tile around both endpoints
+    /// (the footprint `prepare` loads) must already
+    /// be loaded. Non-tiled trees carry all spawns
+    /// globally, so no per-tile residency applies.
+    fn tiles_resident(&self, x1: f32, y1: f32, x2: f32, y2: f32) -> bool {
+        let Some(tree) = self.tree.as_ref() else {
+            return false;
+        };
+        if !tree.tiled {
+            return true;
+        }
+        for (x, y) in [(x1, y1), (x2, y2)] {
+            let (tx, ty) = tile_pair(x, y);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    let (gx, gy) = (tx + dx, ty + dy);
+                    if !(0..64).contains(&gx) || !(0..64).contains(&gy) {
+                        continue;
+                    }
+                    #[allow(clippy::cast_sign_loss)]
+                    if !tree.loaded_tiles.contains(&(gx as u32, gy as u32)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Read-only `isInLineOfSight` over resident tiles.
+    /// Script-condition evaluation runs under `&self`
+    /// (the loot ladder relies on a `&self` precompute
+    /// pattern), where lazy tile loading is unavailable.
+    /// Returns `Some(hit)` when the LOS calc is disabled,
+    /// the tree is absent, or every needed tile is
+    /// resident; `None` when a needed tile is not
+    /// resident yet. Callers fail open (clear) on `None`,
+    /// exactly like a missing tile: the oracle answers
+    /// `true` when no tree covers the map
+    /// (`VMapManager2.cpp:138`), and unloaded slots never
+    /// report hits (`GameObjectModel.cpp:152`
+    /// `!collision_enabled` arm, via the `MapTree.cpp:425`
+    /// / `:535` unload bookkeeping; `MapTree.cpp:201` is
+    /// the raycast entry), so an absent tile reads clear.
+    /// The dynamic gameobject tree (S3) fails open here,
+    /// like the mutating path.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn is_in_line_of_sight_loaded(
+        &self,
+        x1: f32,
+        y1: f32,
+        z1: f32,
+        x2: f32,
+        y2: f32,
+        z2: f32,
+        ignore_m2: bool,
+    ) -> Option<bool> {
+        if !self.enable_los {
+            return Some(true);
+        }
+        let Some(tree) = self.tree.as_ref() else {
+            return Some(true);
+        };
+        if !self.tiles_resident(x1, y1, x2, y2) {
+            return None;
+        }
+        let p1 = convert(x1, y1, z1);
+        let p2 = convert(x2, y2, z2);
+        if p1 == p2 {
+            return Some(true);
+        }
+        Some(tree.is_in_line_of_sight(p1, p2, ignore_m2))
+    }
+
     /// `isInLineOfSight`.
     #[must_use]
     #[allow(clippy::too_many_arguments)]

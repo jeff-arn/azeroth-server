@@ -18,8 +18,9 @@
 //! totem delegation, wand equipped gates pending), no
 //! dodge/parry/block on melee spells; cast-time
 //! unit/dest/corpse LOS and facing ride the static
-//! vmap tree (no script/chase LOS/facing — S2 — no
-//! dynamic-GO LOS — S3 — and no pet-target LOS:
+//! vmap tree (script-condition and chase in-reach LOS
+//! ride it too — S2 — no dynamic-GO LOS — S3 — and
+//! no pet-target LOS:
 //! `TARGET_UNIT_CASTER_PET` starts with no check-time
 //! LOS, `Spell.cpp:5702` unwired), cast pushback
 //! and single-target channeling (with

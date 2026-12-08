@@ -193,6 +193,10 @@ impl Heights {
         &mut self.vmaps
     }
 
+    pub(crate) fn vmaps_ref(&self) -> &crate::vmaps::VmapHost {
+        &self.vmaps
+    }
+
     /// Tile pair for a world position
     /// (deliberately reversed: grid x derives from world
     /// y). File names print `(map, ty, tx)`.
@@ -815,6 +819,68 @@ impl Map {
             return false;
         };
         self.is_in_line_of_sight(pa.x, pa.y, pa.z + 2.0, pb.x, pb.y, pb.z + 2.0, false)
+    }
+
+    /// `WorldObject::IsWithinLOSInMap` static half
+    /// (`Object.cpp:1617`; the condition arm
+    /// `Conditions.cpp:428` and the chase in-reach arm
+    /// `TargetedMovementGenerator.cpp:126` share it):
+    /// source collision height (`IsUnit ?
+    /// GetCollisionHeight : 1.0`, `Object.cpp:1629`)
+    /// to the target check position (`z + 1.0`,
+    /// `GetLosCheckPosition`, target height 0). M2 models
+    /// are ignored, as at the oracle seam
+    /// (`Map::isInLineOfSight` defaults
+    /// `ignoreM2Model` true). Vmap-wide gating is the
+    /// helper's own fail-open (`vmap.enableLOS` off,
+    /// `World.cpp:925`, or no tiles → clear); the
+    /// dynamic tree (S3) fails open here, exactly like
+    /// a missing tile. Missing positions fail closed
+    /// (the oracle's `!IsInMap` arm). Micro-deviations:
+    /// zero-distance pairs take the host `p1 == p2`
+    /// shortcut instead of the oracle's `IsWithinDist`
+    /// fast path (same outcome absent interposed
+    /// geometry), and map-resident objects never take
+    /// the oracle's `!IsInWorld` fail-open arm.
+    pub(crate) fn object_los_clear(&mut self, source: ObjectGuid, target: ObjectGuid) -> bool {
+        let (Some(sp), Some(tp)) = (self.object_position(source), self.object_position(target))
+        else {
+            return false;
+        };
+        let height = self
+            .unit_base(source)
+            .map_or(1.0, |u| u.model_collision_height);
+        self.is_in_line_of_sight(sp.x, sp.y, sp.z + height, tp.x, tp.y, tp.z + 1.0, true)
+    }
+
+    /// Read-only `IsWithinLOSInMap` static half for
+    /// `&self` call sites (script conditions — the loot
+    /// ladder relies on a `&self` precompute pattern, so
+    /// lazy tile loading is unavailable there): `None`
+    /// when a needed tile is not resident yet; callers
+    /// fail open (clear), exactly like a missing tile.
+    /// Heights and M2 handling match `object_los_clear`.
+    pub(crate) fn object_los_clear_loaded(
+        &self,
+        source: ObjectGuid,
+        target: ObjectGuid,
+    ) -> Option<bool> {
+        let (Some(sp), Some(tp)) = (self.object_position(source), self.object_position(target))
+        else {
+            return Some(false);
+        };
+        let height = self
+            .unit_base(source)
+            .map_or(1.0, |u| u.model_collision_height);
+        self.heights.vmaps_ref().is_in_line_of_sight_loaded(
+            sp.x,
+            sp.y,
+            sp.z + height,
+            tp.x,
+            tp.y,
+            tp.z + 1.0,
+            true,
+        )
     }
 
     /// `Map::IsWithinLOS` static half
@@ -1844,11 +1910,16 @@ impl Generator {
     // -- Chase -------------------------------------------------
     //
     // Subset of chase-movement generator: no
-    // spreading/back-movement, no movement extrapolation,
-    // LOS always true until vmaps land. Lost-target
+    // spreading/back-movement, no movement extrapolation.
+    // In-reach LOS rides the static vmap tree
+    // (`TargetedMovementGenerator.cpp:126`); facing stays
+    // a separate orientation concern (the SetInFront arm
+    // below), never conflated with vmap LOS. Lost-target
     // (victim mismatch) has no victim system yet — target
     // existence/aliveness is the loss condition; the AI
-    // slice expires chase on victim change itself.
+    // slice expires chase on victim change itself. The
+    // dynamic gameobject tree (S3) fails open here,
+    // exactly like a missing tile.
 
     fn chase_set_target_location(&mut self, map: &mut Map, guid: ObjectGuid) {
         let Some(ChaseState {
@@ -1876,8 +1947,14 @@ impl Generator {
         let owner_pos = map.unit_position(guid).unwrap_or(target_pos);
 
         let dest = if offset == 0.0 {
-            if map.can_reach_melee(guid, target) {
-                // In reach (+LOS): stay.
+            // In-reach arm (`TargetedMovementGenerator:126`):
+            // melee reach plus `IsWithinLOSInMap` means
+            // stay; blocked LOS falls through to the
+            // attack-point move below. Facing is not
+            // consulted here (orientation only). The
+            // post-path redundant-move LOS gate (`:215`)
+            // stays unwired.
+            if map.can_reach_melee(guid, target) && map.object_los_clear(guid, target) {
                 *recalculate = false;
                 return;
             }
@@ -3183,5 +3260,260 @@ impl Map {
         self.motion
             .get(&guid)
             .map_or(IDLE_MOTION_TYPE, MotionMaster::current_type)
+    }
+}
+
+#[cfg(test)]
+mod chase_los_tests {
+    //! Chase in-reach LOS (S2): `can_reach_melee` plus the
+    //! static-tree `IsWithinLOSInMap` means stay; blocked
+    //! LOS falls through to the attack-point move. Same
+    //! synthetic wall as the script-condition tests.
+
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+
+    use super::*;
+    use crate::WorldRng;
+    use crate::map::MapConfig;
+    use crate::stores::WorldStores;
+    use crate::vmaps::INTERNAL_MID;
+
+    const CHASE_ENTRY: u32 = 92_030;
+
+    fn w_u8(v: &mut Vec<u8>, x: u8) {
+        v.push(x);
+    }
+
+    fn w_u16(v: &mut Vec<u8>, x: u16) {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+
+    fn w_u32(v: &mut Vec<u8>, x: u32) {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+
+    fn w_f32(v: &mut Vec<u8>, x: f32) {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+
+    fn w_vec3(v: &mut Vec<u8>, x: f32, y: f32, z: f32) {
+        w_f32(v, x);
+        w_f32(v, y);
+        w_f32(v, z);
+    }
+
+    fn w_aabox(v: &mut Vec<u8>, lo: (f32, f32, f32), hi: (f32, f32, f32)) {
+        w_vec3(v, lo.0, lo.1, lo.2);
+        w_vec3(v, hi.0, hi.1, hi.2);
+    }
+
+    fn w_bih(
+        v: &mut Vec<u8>,
+        lo: (f32, f32, f32),
+        hi: (f32, f32, f32),
+        tree: &[u32],
+        objects: &[u32],
+    ) {
+        w_aabox(v, lo, hi);
+        w_u32(v, tree.len() as u32);
+        for w in tree {
+            w_u32(v, *w);
+        }
+        w_u32(v, objects.len() as u32);
+        for o in objects {
+            w_u32(v, *o);
+        }
+    }
+
+    fn write_wall_vmaps(dir: &Path) {
+        std::fs::create_dir_all(dir).expect("wall dir");
+        let wall_x = INTERNAL_MID - 10.0;
+        let wall_y = INTERNAL_MID;
+        let mut tree = Vec::new();
+        tree.extend_from_slice(b"VMAP_7.0");
+        w_u8(&mut tree, 1);
+        tree.extend_from_slice(b"NODE");
+        w_bih(
+            &mut tree,
+            (0.0, 0.0, -1000.0),
+            (40000.0, 40000.0, 1000.0),
+            &[3 << 30, 1, 0],
+            &[0],
+        );
+        tree.extend_from_slice(b"GOBJ");
+        std::fs::write(dir.join("000.vmtree"), &tree).expect("vmtree");
+        let mut tile = Vec::new();
+        tile.extend_from_slice(b"VMAP_7.0");
+        w_u32(&mut tile, 1);
+        w_u32(&mut tile, 0);
+        w_u16(&mut tile, 0);
+        w_u32(&mut tile, 0);
+        w_vec3(&mut tile, wall_x, wall_y, 10.0);
+        w_vec3(&mut tile, 0.0, 0.0, 0.0);
+        w_f32(&mut tile, 1.0);
+        let name = b"wall";
+        w_u32(&mut tile, name.len() as u32);
+        tile.extend_from_slice(name);
+        w_u32(&mut tile, 0);
+        std::fs::write(dir.join("000_32_32.vmtile"), &tile).expect("vmtile");
+        let mut vmo = Vec::new();
+        vmo.extend_from_slice(b"VMAP_7.0");
+        vmo.extend_from_slice(b"WMOD");
+        w_u32(&mut vmo, 4);
+        w_u32(&mut vmo, 7);
+        vmo.extend_from_slice(b"GMOD");
+        w_u32(&mut vmo, 1);
+        w_aabox(&mut vmo, (0.0, -5.0, -25.0), (0.0, 5.0, 25.0));
+        w_u32(&mut vmo, 0);
+        w_u32(&mut vmo, 0);
+        vmo.extend_from_slice(b"VERT");
+        w_u32(&mut vmo, 16);
+        w_u32(&mut vmo, 4);
+        w_vec3(&mut vmo, 0.0, -5.0, -25.0);
+        w_vec3(&mut vmo, 0.0, 5.0, -25.0);
+        w_vec3(&mut vmo, 0.0, 5.0, 25.0);
+        w_vec3(&mut vmo, 0.0, -5.0, 25.0);
+        vmo.extend_from_slice(b"TRIM");
+        w_u32(&mut vmo, 24);
+        w_u32(&mut vmo, 2);
+        for idx in [0u32, 1, 2, 0, 2, 3] {
+            w_u32(&mut vmo, idx);
+        }
+        vmo.extend_from_slice(b"MBIH");
+        w_bih(
+            &mut vmo,
+            (0.0, -5.0, -25.0),
+            (0.0, 5.0, 25.0),
+            &[3 << 30, 2, 0],
+            &[0, 1],
+        );
+        vmo.extend_from_slice(b"LIQU");
+        w_u32(&mut vmo, 0);
+        vmo.extend_from_slice(b"GBIH");
+        w_bih(
+            &mut vmo,
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            &[3 << 30, 0, 0],
+            &[],
+        );
+        std::fs::write(dir.join("wall.vmo"), &vmo).expect("vmo");
+    }
+
+    fn chase_stores() -> WorldStores {
+        let mut stores = WorldStores::empty();
+        stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+            entry: CHASE_ENTRY,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            ..Default::default()
+        }]);
+        stores.display_addons =
+            DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+                display_id: 100,
+                ..Default::default()
+            }]);
+        stores
+    }
+
+    fn chase_pair(
+        seed: u64,
+        dir: PathBuf,
+        a: (f32, f32, f32),
+        b: (f32, f32, f32),
+    ) -> (Map, ObjectGuid, ObjectGuid) {
+        let stores = Arc::new(chase_stores());
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(seed),
+        );
+        map.set_vmaps_dir(Some(dir), true, false);
+        let owner = map
+            .summon_creature(
+                CHASE_ENTRY,
+                Position::new(a.0, a.1, a.2, 0.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("summon owner");
+        let target = map
+            .summon_creature(
+                CHASE_ENTRY,
+                Position::new(b.0, b.1, b.2, 0.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("summon target");
+        assert!(
+            map.can_reach_melee(owner, target),
+            "pair must start in melee reach"
+        );
+        (map, owner, target)
+    }
+
+    fn chase_dir(tag: &str) -> PathBuf {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("s2_chase_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_wall_vmaps(&dir);
+        dir
+    }
+
+    fn chase_gen(target: ObjectGuid, last: Position) -> Generator {
+        Generator::Chase(ChaseState {
+            target,
+            offset: 0.0,
+            angle: 0.0,
+            check_timer: ShortTimeTracker::new(0),
+            last_target_pos: last,
+            recalculate: true,
+            target_reached: false,
+            reachable: true,
+        })
+    }
+
+    /// In reach with clear LOS: no spline launches.
+    #[test]
+    fn chase_in_reach_clear_stays() {
+        let dir = chase_dir("stay");
+        let (mut map, owner, target) = chase_pair(21, dir, (0.0, 0.0, 10.0), (3.0, 0.0, 10.0));
+        let last = map.unit_position(target).expect("target pos");
+        let mut chaser = chase_gen(target, last);
+        chaser.chase_set_target_location(&mut map, owner);
+        let state = chaser.targeted_state().expect("chase state");
+        assert!(!state.recalculate);
+        assert!(state.reachable);
+        assert!(
+            map.unit_base(owner).expect("owner").spline.finalized(),
+            "no spline launches while LOS is clear"
+        );
+    }
+
+    /// In reach with blocked LOS: falls through to the
+    /// attack-point move (spline launches).
+    #[test]
+    fn chase_in_reach_blocked_moves() {
+        let dir = chase_dir("move");
+        let (mut map, owner, target) = chase_pair(22, dir, (8.0, 0.0, 10.0), (12.0, 0.0, 10.0));
+        let last = map.unit_position(target).expect("target pos");
+        let mut chaser = chase_gen(target, last);
+        chaser.chase_set_target_location(&mut map, owner);
+        let state = chaser.targeted_state().expect("chase state");
+        assert!(!state.recalculate);
+        assert!(!state.target_reached);
+        assert!(
+            !map.unit_base(owner).expect("owner").spline.finalized(),
+            "blocked LOS launches the attack-point spline"
+        );
     }
 }
