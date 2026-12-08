@@ -1123,9 +1123,16 @@ impl Map {
 
     /// Boot seed from the world-DB `variables` load: replaces the
     /// live copy wholesale, emitting nothing (nothing changed yet —
-    /// the rows are already in the DB).
+    /// the rows are already in the DB). Silithus max-resources rides
+    /// along (`OutdoorPvPSI::SetupZoneScript`,
+    /// `OutdoorPvPSI.cpp:69`: max from 2317, default 200, gathered
+    /// reset to 0 — the default already holds, S15).
     pub fn seed_saved_variables(&mut self, rows: &HashMap<u32, u32>) {
         self.saved_variables.clone_from(rows);
+        self.outdoor_si.max_resources = rows
+            .get(&crate::outdoor_pvp_si::SI_WS_SILITHYST_MAX)
+            .copied()
+            .unwrap_or(crate::outdoor_pvp_si::SI_MAX_DEFAULT);
     }
 
     /// Encode the generic `SET_INST_DATA` stores into one blob:

@@ -162,6 +162,9 @@ mod s13_pet_transfer_tests;
 mod s14_persistence_tests;
 
 #[cfg(test)]
+mod s15_bg_pvp_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

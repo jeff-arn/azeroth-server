@@ -579,8 +579,9 @@ impl Map {
         if self.av().is_some_and(|av| av.rep_boss != 0) {
             return true;
         }
-        // UNMODELED: `IsBgWeekend` (see bg_ws.rs).
-        let is_weekend = false;
+        // `IsBgWeekend` (`BattleGroundMgr.cpp:1583`): weekend
+        // reputation ladder, else the normal ladder.
+        let is_weekend = self.bg_is_weekend(1);
         if let Some(av) = self.av_mut() {
             av.rep_tower_destruction = if is_weekend {
                 REP_TOWER_HOLIDAY
@@ -949,9 +950,13 @@ impl Map {
 
     /// Completes a quest for all — iterates every
     /// player on the map regardless of team.
-    /// UNMODELED: full quest-complete quest-slot
-    /// counter writes; status + quest-complete packet
-    /// match the `complete_quest` helper contract.
+    /// Recorded deviation (permanent, S15): no
+    /// `FullQuestComplete` objective fill (quest-item grants,
+    /// kill/rep/money objectives, `Player.cpp:12849-12911`) —
+    /// those need item-store/kill-credit systems with no
+    /// counterpart on this path. Status + quest-slot state +
+    /// quest-complete packet match the `complete_quest`
+    /// helper contract, which is the observable wire shape.
     pub(crate) fn av_complete_quest_for_all(&mut self, quest_id: u32) {
         let targets: Vec<ObjectGuid> = self
             .bg
@@ -1359,7 +1364,10 @@ impl Map {
     #[must_use]
     pub fn av_closest_graveyard(&mut self, player: ObjectGuid) -> Option<WorldSafeLoc> {
         let team = self.player(player).map_or(Team::None, |p| p.team);
-        if !self.av_in_progress() {
+        // `IsGameMaster` arm (`BattleGroundAV.cpp:1417`, same shape
+        // as `BattleGroundAB.cpp:511`): GMs skip the pre-start
+        // entrance gate and fall through to the node logic.
+        if !self.av_in_progress() && !self.player_is_game_master(player) {
             let id = if team == Team::Alliance { 611 } else { 610 };
             return self.stores.safe_locs.get(id);
         }
@@ -1513,8 +1521,15 @@ impl Map {
                 self.bg_reward_honor_to_team(honor, team);
             }
         }
-        // UNMODELED: `IsBgWeekend` flat 1584/396 honor.
-        let _ = winner;
+        // `IsBgWeekend` flat honor (`BattleGroundAV.cpp:974-983`):
+        // both teams 1584, winner an extra 396.
+        if self.bg_is_weekend(1) {
+            self.bg_reward_honor_to_team(1584, Team::Alliance);
+            self.bg_reward_honor_to_team(1584, Team::Horde);
+            if winner != Team::None {
+                self.bg_reward_honor_to_team(396, winner);
+            }
+        }
     }
 
     /// Kill-player hook (base runs just before in
@@ -1562,9 +1577,11 @@ impl Map {
                 } else {
                     100u8
                 };
-                // UNMODELED: add-to-remove-list over the
-                // event's gameobjects (no GO remove-list
-                // runtime yet).
+                // Recorded deviation (permanent, S15):
+                // add-to-remove-list over the event's gameobjects
+                // (`AddObjectToRemoveList`, `BattleGround.cpp:1430`)
+                // — no GO remove-list runtime exists, so the expert
+                // landmines stay spawned like any other live GO.
                 let _ = ev;
                 return;
             }

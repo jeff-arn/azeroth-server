@@ -2137,8 +2137,11 @@ impl Map {
                 self.instance_data.insert(d[0], value);
                 self.instance_set_data(d[0], value);
                 // Persist the generic store at once (S14; BGs skip
-                // inside `save_instance_data`; deviation: the oracle
-                // saves only at map unload and skips empty saves).
+                // inside `save_instance_data`). Recorded deviation
+                // (permanent, S15): the oracle saves only at map
+                // unload and skips empty saves — but no unload-time
+                // saver exists here, so immediate persist is the
+                // durability fix-forward, not a drop.
                 self.save_instance_data();
                 false
             }
@@ -2160,8 +2163,9 @@ impl Map {
                 self.instance_data64.insert(d[0], value);
                 self.instance_set_data64(d[0], ObjectGuid::from_raw(value));
                 // Persist the generic store at once (S14; BGs skip
-                // inside `save_instance_data`; deviation: the oracle
-                // saves only at map unload and skips empty saves).
+                // inside `save_instance_data`). Same recorded
+                // deviation as `SET_INST_DATA` above: immediate
+                // persist is the durability fix-forward.
                 self.save_instance_data();
                 false
             }

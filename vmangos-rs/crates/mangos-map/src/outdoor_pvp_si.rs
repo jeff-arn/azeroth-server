@@ -2,12 +2,14 @@
 //! no capture-point slider — the update is empty in the original.
 //!
 //! Map-local only (append-only DB lock): gathered
-//! counters, max, last controller and spawned dust-bag
-//! guids live on [`Map`] and reset on map drop. The
-//! original persists only max-resources (2317, default
-//! 200) across reboots via saved variables and
-//! resets gathered to 0; here max is a plain field
-//! (in-memory-only deviation, recorded).
+//! counters, last controller and spawned dust-bag
+//! guids live on [`Map`] and reset on map drop. Max-resources
+//! (2317, default 200) seeds from the saved-variables boot rows
+//! (`seed_saved_variables`, `OutdoorPvPSI::SetupZoneScript`,
+//! `OutdoorPvPSI.cpp:69`, S15); gathered stays in-memory — the
+//! original persists gathered on every update but never reads it
+//! back (only max is read at setup), so the observable behavior
+//! matches without the dead-row writes.
 
 use std::collections::HashMap;
 
@@ -84,8 +86,8 @@ pub struct SiState {
     pub gathered_a: u32,
     /// Gathered-H count.
     pub gathered_h: u32,
-    /// Max resources (default 200, never
-    /// reloaded from a saved variable here).
+    /// Max resources (default 200, seeded from
+    /// saved variable 2317 at boot, S15).
     pub max_resources: u32,
     /// Last controller (0 = none).
     pub last_controller: Team,

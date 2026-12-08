@@ -730,11 +730,43 @@ impl Map {
         });
     }
 
+    /// Call-to-Arms weekend holiday ids (`SharedDefines.h:858-860`,
+    /// mapped per BG type by `BattleGroundMgr::BgTypeToWeekendHolidayId`,
+    /// `BattleGroundMgr.cpp:1554-1583`).
+    const HOLIDAY_CALL_TO_ARMS_AV: u32 = 283;
+    /// Call-to-Arms: Warsong Gulch.
+    const HOLIDAY_CALL_TO_ARMS_WS: u32 = 284;
+    /// Call-to-Arms: Arathi Basin.
+    const HOLIDAY_CALL_TO_ARMS_AB: u32 = 285;
+
+    /// `BattleGroundMgr::IsBgWeekend`: true when a currently
+    /// active game event carries this BG type's Call-to-Arms
+    /// holiday (`GameEventMgr::IsActiveHoliday`,
+    /// `GameEventMgr.cpp:1094-1102`). Unknown BG types map to
+    /// `HOLIDAY_NONE` and are never weekend.
+    pub(crate) fn bg_is_weekend(&self, bg_type_id: u32) -> bool {
+        let holiday = match bg_type_id {
+            1 => Self::HOLIDAY_CALL_TO_ARMS_AV,
+            2 => Self::HOLIDAY_CALL_TO_ARMS_WS,
+            3 => Self::HOLIDAY_CALL_TO_ARMS_AB,
+            _ => return false,
+        };
+        self.active_game_events.iter().any(|event| {
+            self.stores
+                .game_events
+                .get(*event)
+                .is_some_and(|data| data.holiday == holiday)
+        })
+    }
+
     /// Sends a message to all — broadcast-text chat to
     /// every BG player.
     ///
-    /// UNMODELED: per-locale text selection (single
-    /// locale store server-wide today).
+    /// Recorded deviation (permanent, S15): per-locale text
+    /// selection (`GetBroadcastText(entry, loc_idx)`,
+    /// `BattleGround.cpp:48`) — no locale store exists anywhere
+    /// in the Rust tree (single server-wide text), so there is
+    /// nothing to select on.
     pub(crate) fn bg_send_message_to_all(&mut self, entry: i32, source: Option<ObjectGuid>) {
         self.bg_send_message_typed(entry, CHAT_MSG_BG_SYSTEM_NEUTRAL, source);
     }
@@ -1086,15 +1118,18 @@ impl Map {
     }
 
     /// Returns players to the home graveyard.
-    fn bg_return_players_to_home_gy(&mut self) {
+    pub(crate) fn bg_return_players_to_home_gy(&mut self) {
         let Some(bg) = self.bg.as_ref() else { return };
         let players: Vec<ObjectGuid> = bg.players.keys().copied().collect();
         for guid in players {
             let Some(player) = self.player(guid) else {
                 continue;
             };
-            // UNMODELED: GM skip (`IsGameMaster`) — no GM
-            // flag read on this path yet.
+            // `IsGameMaster` skip (`BattleGround.cpp:1442`): GMs
+            // are never rounded up.
+            if self.player_is_game_master(guid) {
+                continue;
+            }
             let team = player.team;
             let pos = player.unit.world.position();
             let start = self.bg.as_ref().expect("bg").team_start_pos(team);
@@ -1111,9 +1146,10 @@ impl Map {
     /// misplaced living) player to the closest
     /// graveyard safe loc on this map.
     ///
-    /// UNMODELED: corpse creation / ghost aura side
-    /// effects of the full repop (player death ghost
-    /// flow itself is a recorded pre-existing gap).
+    /// Recorded deviation (permanent, S15): corpse creation /
+    /// ghost-aura side effects of the full repop (the player
+    /// death ghost flow itself is a recorded pre-existing gap;
+    /// no corpse-spawn read path exists on the BG map).
     pub(crate) fn bg_repop_at_graveyard(&mut self, player: ObjectGuid) {
         let Some(loc) = self.bg_closest_graveyard(player) else {
             return;
@@ -1346,9 +1382,10 @@ impl Map {
     }
 
     /// Resurrect subset + spawn-corpse-bones
-    /// (UNMODELED: corpse/bones objects and ghost-form
-    /// removal — the player ghost flow is a recorded
-    /// pre-existing gap; interrupt/visibility tails
+    /// (recorded deviation, permanent, S15: no corpse/bones
+    /// objects or ghost-form removal — `SpawnCorpseBones`,
+    /// `BattleGround.cpp:685/923` — the player ghost flow is a
+    /// recorded pre-existing gap; interrupt/visibility tails
     /// ride the normal value-update pass).
     #[allow(clippy::cast_precision_loss)]
     pub fn bg_resurrect_player(&mut self, guid: ObjectGuid, restore_percent: f32) {
@@ -1672,6 +1709,17 @@ impl Map {
         }
     }
 
+    /// Drops one player from every creature threat table
+    /// (`GetHostileRefManager().deleteReferences`,
+    /// `BattleGround.cpp: EndBattleGround` per-player tail).
+    /// A guid with no threat entry anywhere is a silent
+    /// no-op (`remove_reference` on an absent target).
+    pub(crate) fn bg_purge_player_threat(&mut self, player: ObjectGuid) {
+        for ai in self.ai.values_mut() {
+            ai.threat.remove_reference(player);
+        }
+    }
+
     /// Ends the battleground.
     ///
     /// # Panics
@@ -1741,19 +1789,25 @@ impl Map {
             if alive.not() {
                 self.bg_resurrect_player(guid, 1.0);
             } else {
-                // Combat stop + hostile-ref cleanup:
-                // attack_stop covers the swing side;
-                // UNMODELED: threat-table purge.
+                // Combat stop + hostile-ref cleanup
+                // (`BattleGround.cpp: EndBattleGround` per-player
+                // tail): attack_stop covers the swing side, the
+                // purge drops the player from every threat table.
                 self.attack_stop(guid);
+                self.bg_purge_player_threat(guid);
             }
             if team == winner {
                 self.bg_reward_mark(guid, true);
             } else if start_time > 10 * 60 * 1000 {
                 self.bg_reward_mark(guid, false);
             }
-            // Combat stop with pets: pet attack stop
-            // rides the pet unsummon on transport;
-            // UNMODELED here.
+            // Recorded deviation (permanent, S15): no
+            // `CombatStopWithPets` pet tail
+            // (`BattleGround.cpp:702`). Pet attack stop rides
+            // the pet unsummon on transport (the leave flow);
+            // stopping live pets mid-BG here would need pet
+            // enumeration on the end path, deferred as its own
+            // lane.
             self.bg_block_movement(guid);
             self.events.push(MapEvent::Packet {
                 to: guid,
@@ -1767,8 +1821,10 @@ impl Map {
                 start_time,
             );
             self.events.push(MapEvent::Packet { to: guid, packet });
-            // UNMODELED: battleground-log insert (logging
-            // DB is 0 on the bench conf).
+            // Recorded deviation (permanent, S15): battleground-log
+            // insert (`logs_battleground`, `BattleGround.cpp`
+            // log-stmt arm) — no logs-DB wiring exists and the
+            // bench conf disables it.
         }
         let win_text = self.bg.as_ref().map_or(0, |b| b.winner_text(winner));
         if win_text != 0 {
@@ -2319,9 +2375,12 @@ impl Map {
 
     fn bg_set_door_state(&mut self, guid: ObjectGuid, open: bool) {
         // Door/button use toggles active (0, open) /
-        // ready (1, closed). UNMODELED: loot-state
-        // precondition of door-close (activated) — no
-        // GO loot-state runtime yet.
+        // ready (1, closed). Recorded deviation (permanent,
+        // S15): the `GO_ACTIVATED` loot-state precondition of
+        // `DoorClose` (`BattleGround.cpp:1299`) — dynamic BG
+        // doors never run the GO use-machine that maintains
+        // that state, so the guard is unevaluable here; the
+        // state toggle (the observable open/close) holds.
         use mangos_protocol::update_field_table::offsets;
         let want = u32::from(!open);
         if self.object_get_field(guid, offsets::GAMEOBJECT_STATE) != want {
