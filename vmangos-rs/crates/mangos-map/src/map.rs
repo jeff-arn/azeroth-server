@@ -698,6 +698,11 @@ pub struct Map {
     /// Active game events on this map; pushed
     /// by the world actor's the event manager.
     pub(crate) active_game_events: std::collections::HashSet<u16>,
+    /// Scripted map events (`m_mScriptedEvents`):
+    /// id -> live event state. D33/S12 keep the
+    /// instance/GO trigger stores; this map serves
+    /// the DB-script commands 61-66/69 only.
+    pub(crate) scripted_events: HashMap<u32, crate::scripts::ScriptedEvent>,
     /// Creature corpse loot by creature guid (,
     /// `loot`).
     pub(crate) loots: HashMap<ObjectGuid, crate::loot::LootState>,
@@ -963,6 +968,7 @@ impl Map {
             go_runtime: HashMap::new(),
             escorts: HashMap::new(),
             active_game_events: std::collections::HashSet::new(),
+            scripted_events: HashMap::new(),
             loots: HashMap::new(),
             item_loots: HashMap::new(),
             loot_taps: HashMap::new(),
@@ -2646,6 +2652,9 @@ impl Map {
         // the current scope: due generic script steps
         // (`ScriptsProcess` inside `Update`).
         self.scripts_process();
+        // Scripted map-event expiry/condition checks
+        // (`UpdateScriptedEvents` inside `Update`).
+        self.update_scripted_events();
         self.process_despawns_due();
         self.process_pet_unsummons_due();
         self.update_summons();

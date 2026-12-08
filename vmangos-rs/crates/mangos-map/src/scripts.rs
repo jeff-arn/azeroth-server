@@ -3,21 +3,27 @@
 //! schedule. `EventAI` drives the direct path from `ai.rs`.
 //!
 //! Recorded subset deviations (full list in the migration notes):
-//! item/taxi/gossip/game-event/map-event/creature-group/guardian
-//! commands skip the step — aborting only on
-//! `SF_GENERAL_ABORT_ON_FAILURE` (S10b remainder: commands
-//! 17/40 item, 30/36 taxi, 53 game-event, 56 guardian, 61-66/69
-//! map-event, 68/90/92 script fan-out, 76 GO summon, 77 fly,
-//! 78/79 creature group, 88 command state). Wired since: the quest
-//! family (`QUEST_EXPLORED`/`KILL_CREDIT`/`FAIL_QUEST`/`QUEST_CREDIT`
-//! arms in `execute_script_command`), temp summons (the
-//! `TEMP_SUMMON` arm via `summon_creature`), and instance data
-//! (the `SET_INST_DATA`/`SET_INST_DATA64` arms write both the
-//! in-memory maps and the per-instance `instance_set_data`
-//! dispatch); friendly-target selection uses the local hostility check
-//! (creature<->player); saved variables and instance data persist
-//! in-memory only until the S14 (load/persist) save path lands;
-//! `CONDITION_LOCAL_TIME` uses UTC instead of the host local zone
+//! gossip commands belong to S11 (separate slice — untouched here);
+//! `MEETINGSTONE` (36) is a validated no-op (permanent: `LFGMgr::AddToQueue`
+//! has no Rust counterpart, no LFG queue exists); `GAME_EVENT` (53)
+//! applies the map spawn/data halves while the `overwrite` schedule
+//! rewrite stays actor-side with the event manager; `REMOVE_GUARDIANS` (56)
+//! stands controlled pets plus owner-summoned temp summons in for the
+//! unmodeled guardian-pet typing; `JOIN_CREATURE_GROUP`/`LEAVE_CREATURE_GROUP`
+//! (78/79) validate then narrow to S17 (no `CreatureGroup` store exists);
+//! `START_SCRIPT_ON_GROUP` (90) fans out to player-group members while the
+//! creature-group half narrows to S17 the same way. Wired since S10b: the
+//! quest family, temp summons, instance data (see S10), plus item
+//! (`CREATE_ITEM`/`REMOVE_ITEM`), taxi (`SEND_TAXI_PATH`), game-event,
+//! guardian, map-event with its trigger store (`START/END/ADD_TARGET/
+//! REMOVE_TARGET/SET_DATA/SEND/EDIT_MAP_EVENT` + the 22-24 map-event
+//! target types), script fan-out (`START_SCRIPT_FOR_ALL`/`ON_GROUP`/`ON_ZONE`),
+//! GO summon (`SUMMON_OBJECT`, summon seam only — GO behavior is S12),
+//! fly (`SET_FLY`), and command state (`SET_COMMAND_STATE` via the
+//! controlled-pet `pet_command` seam); friendly-target selection uses the
+//! local hostility check (creature<->player); saved variables and instance
+//! data persist in-memory only until the S14 (load/persist) save path lands
+//! (D52); `CONDITION_LOCAL_TIME` uses UTC instead of the host local zone
 //! (permanent: the oracle reads server-local `localtime()`
 //! (`Conditions.cpp:579`), the map clock is UTC, and no local-zone
 //! source exists on `Map` — identical on UTC hosts, off by the zone
@@ -27,6 +33,8 @@
 //! tiles plus the always-resident dynamic tree, fail-open
 //! where static tiles are absent); chase in-reach LOS is
 //! wired in `motion.rs` the same way.
+
+use std::collections::HashMap;
 
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
@@ -104,6 +112,55 @@ const CF_AURA_NOT_PRESENT: u32 = 0x020;
 const CF_ONLY_IN_MELEE: u32 = 0x040;
 const CF_NOT_IN_MELEE: u32 = 0x080;
 const CF_TARGET_CASTING: u32 = 0x100;
+/// `SO_STARTFORALL_*` object-type filter (`ScriptCommands.h`).
+const STARTFORALL_GAMEOBJECTS: u32 = 0;
+const STARTFORALL_UNITS: u32 = 1;
+const STARTFORALL_CREATURES: u32 = 2;
+const STARTFORALL_PLAYERS: u32 = 3;
+/// `SO_SENDMAPEVENT_*` target selection.
+const SENDMAPEVENT_MAIN: u32 = 0;
+const SENDMAPEVENT_EXTRA: u32 = 1;
+const SENDMAPEVENT_ALL: u32 = 2;
+/// `SO_REMOVETARGET_*` removal mode.
+const REMOVETARGET_SELF: u32 = 0;
+const REMOVETARGET_ONE_FIT: u32 = 1;
+const REMOVETARGET_ALL_FIT: u32 = 2;
+const REMOVETARGET_ALL: u32 = 3;
+/// `SO_MAPEVENTDATA_*` data-write mode.
+const MAPEVENTDATA_RAW: u32 = 0;
+const MAPEVENTDATA_INCREMENT: u32 = 1;
+const MAPEVENTDATA_DECREMENT: u32 = 2;
+
+/// One additional target of a scripted map event
+/// (`ScriptedEventTarget`).
+#[derive(Clone, Debug)]
+pub(crate) struct ScriptedEventTarget {
+    pub target: ObjectGuid,
+    pub failure_condition: u32,
+    pub failure_script: u32,
+    pub success_condition: u32,
+    pub success_script: u32,
+}
+
+/// A live scripted map event (`ScriptedEvent`): the small
+/// scripts-side store serving commands 61-66/69 (D49).
+/// Instance/GO triggers stay D33/S12; this map holds only
+/// the DB-script event rows. Expiry runs on the map unix
+/// clock (`sWorld.GetGameTime` equivalent) and fires from
+/// the map tick (`UpdateScriptedEvents`).
+#[derive(Clone, Debug)]
+pub(crate) struct ScriptedEvent {
+    pub source: ObjectGuid,
+    pub target: ObjectGuid,
+    pub expire_at_unix: u64,
+    pub ended: bool,
+    pub failure_condition: u32,
+    pub failure_script: u32,
+    pub success_condition: u32,
+    pub success_script: u32,
+    pub data: HashMap<u32, u32>,
+    pub extra_targets: Vec<ScriptedEventTarget>,
+}
 
 impl Map {
     // ------------------------------------------------ object helpers
@@ -1028,6 +1085,27 @@ impl Map {
                 // No CC auras are modeled (the current scope), so
                 // nobody qualifies.
                 None
+            }
+            script_target::MAP_EVENT_SOURCE => {
+                // `GetTargetByType` 22: the event's source object
+                // (`param1` = event id), present on this map.
+                let event = self.scripted_events.get(&param1)?.clone();
+                self.present_world_object(event.source)
+            }
+            script_target::MAP_EVENT_TARGET => {
+                // `GetTargetByType` 23: the event's target object.
+                let event = self.scripted_events.get(&param1)?.clone();
+                self.present_world_object(event.target)
+            }
+            script_target::MAP_EVENT_EXTRA_TARGET => {
+                // `GetTargetByType` 24: the first extra target
+                // whose entry matches `param2`.
+                let event = self.scripted_events.get(&param1)?.clone();
+                event.extra_targets.into_iter().find_map(|t| {
+                    (self.present_world_object(t.target).is_some()
+                        && self.object_entry(t.target) == Some(param2))
+                    .then_some(t.target)
+                })
             }
             script_target::NEAREST_PLAYER
             | script_target::NEAREST_HOSTILE_PLAYER
@@ -2410,7 +2488,721 @@ impl Map {
                 self.talked_to_creature(player, entry, world_obj);
                 false
             }
+            command::CREATE_ITEM => {
+                // `ScriptCommand_CreateItem`: player from target
+                // first, then source (`ToPlayer(target) ||
+                // ToPlayer(source)`); unknown items and a full
+                // bag are silent no-ops (the `StoreNewItem`
+                // null arm), never aborts. Storage reuses the
+                // vendor seam (`can_store_auto` + `store_new_item`
+                // + `send_new_item`, quest-delivery check included).
+                let player = target
+                    .filter(|g| g.is_player())
+                    .or_else(|| source.filter(|g| g.is_player()));
+                let Some(player) = player else { return abort };
+                let Some(proto) = self.inv_proto(d[0]).cloned() else {
+                    return false;
+                };
+                let dests = {
+                    let Some(entry) = self.players.get(&player) else {
+                        return abort;
+                    };
+                    match self.can_store_auto(
+                        &entry.player,
+                        crate::inventory::BAG_MAIN,
+                        crate::inventory::NULL_SLOT,
+                        &proto,
+                        d[1],
+                        false,
+                        None,
+                    ) {
+                        Ok(dests) => dests,
+                        Err(_) => return false,
+                    }
+                };
+                if let Some(row) =
+                    self.store_new_item(player, &self.new_item_row(&proto, d[1]), &dests)
+                {
+                    self.send_new_item(player, &row, d[1]);
+                }
+                false
+            }
+            command::REMOVE_ITEM => {
+                // `ScriptCommand_RemoveItem`: player from target
+                // first, then source; `DestroyItemCount` with the
+                // cast-seam persist pattern (`ItemCountsChanged`).
+                let player = target
+                    .filter(|g| g.is_player())
+                    .or_else(|| source.filter(|g| g.is_player()));
+                let Some(player) = player else { return abort };
+                let changes = self
+                    .player_mut(player)
+                    .map_or(Vec::new(), |p| p.destroy_item_count(d[0], d[1]));
+                if !changes.is_empty() {
+                    self.events
+                        .push(MapEvent::ItemCountsChanged { player, changes });
+                }
+                false
+            }
+            command::SEND_TAXI_PATH => {
+                // `ScriptCommand_SendTaxiPath`: player from target
+                // first, then source; dead players and unknown path
+                // ids abort (`ActivateTaxiPathTo` false arms). The
+                // `nocheck` (true) arm skips the known-node gate;
+                // combat/mount/distance gates still run inside the
+                // taxi activation (their replies stand in for the
+                // bool — recorded).
+                let player = target
+                    .filter(|g| g.is_player())
+                    .or_else(|| source.filter(|g| g.is_player()));
+                let Some(player) = player else { return abort };
+                if !self.unit_is_alive(player) {
+                    return abort;
+                }
+                let Some(path) = self.stores.taxi.path_by_id(d[0]).copied() else {
+                    return abort;
+                };
+                self.activate_taxi_path_to(player, &[path.from, path.to], None, 0, true);
+                false
+            }
+            command::MEETINGSTONE => {
+                // `ScriptCommand_MeetingStone`: player from target
+                // first, then source; permanent deviation —
+                // `LFGMgr::AddToQueue` has no Rust counterpart (no
+                // LFG queue exists), so a present player is a
+                // validated no-op and only a missing player aborts.
+                let player = target
+                    .filter(|g| g.is_player())
+                    .or_else(|| source.filter(|g| g.is_player()));
+                if player.is_none() {
+                    return abort;
+                }
+                false
+            }
+            command::GAME_EVENT => {
+                // `ScriptCommand_GameEvent`: no source/target; the
+                // map spawn/data halves run on transition, unknown
+                // ids staying silent (never aborts).
+                self.apply_script_game_event(d[0], d[1] != 0);
+                false
+            }
+            command::REMOVE_GUARDIANS => {
+                // `ScriptCommand_RemoveGuardians`: source must be a
+                // unit; entry 0 removes all, else only that entry
+                // (`RemoveGuardians` / `RemoveGuardiansWithEntry` +
+                // `PET_SAVE_AS_DELETED`).
+                let Some(src) = src_unit else { return abort };
+                self.script_remove_guardians(src, d[0]);
+                false
+            }
+            command::START_MAP_EVENT => {
+                // `ScriptCommand_StartMapEvent`: an already-running
+                // id aborts (`StartScriptedEvent` null arm).
+                // `dataint` order is success-condition, success-script,
+                // failure-condition, failure-script.
+                // Negative `dataint` condition/script words cannot
+                // occur in valid rows; they map to 0 (none), which
+                // matches the oracle (missing condition never fires,
+                // missing script id starts nothing).
+                let cond_script = |v: i32| u32::try_from(v).unwrap_or(0);
+                if !self.start_scripted_event(
+                    d[0],
+                    source,
+                    target,
+                    d[1],
+                    cond_script(ints[2]),
+                    cond_script(ints[3]),
+                    cond_script(ints[0]),
+                    cond_script(ints[1]),
+                ) {
+                    return abort;
+                }
+                false
+            }
+            command::END_MAP_EVENT => {
+                // `ScriptCommand_EndMapEvent`: missing ids abort;
+                // the scripts fire now, the row leaves on the tick.
+                if !self.scripted_events.contains_key(&d[0]) {
+                    return abort;
+                }
+                self.end_scripted_event(d[0], d[1] != 0);
+                false
+            }
+            command::ADD_MAP_EVENT_TARGET => {
+                // `ScriptCommand_AddMapEventTarget`: only a null
+                // source or a missing event aborts; an out-of-world
+                // source is a silent no-op (the `IsInWorld` gate
+                // inside `AddOrUpdateExtraTarget`).
+                let Some(src) = source else { return abort };
+                if !self.scripted_events.contains_key(&d[0]) {
+                    return abort;
+                }
+                let cond_script = |v: i32| u32::try_from(v).unwrap_or(0);
+                self.scripted_event_add_target(
+                    d[0],
+                    src,
+                    cond_script(ints[2]),
+                    cond_script(ints[3]),
+                    cond_script(ints[0]),
+                    cond_script(ints[1]),
+                );
+                false
+            }
+            command::REMOVE_MAP_EVENT_TARGET => {
+                // `ScriptCommand_RemoveMapEventTarget`: missing
+                // events abort; condition modes need the condition
+                // id; the oracle evaluates the condition with the
+                // command source as target and the extra object as
+                // source. `ALL_TARGETS` clears the list.
+                if !self.scripted_events.contains_key(&d[0]) {
+                    return abort;
+                }
+                match d[2] {
+                    REMOVETARGET_SELF => {
+                        let Some(src) = source else { return abort };
+                        if let Some(event) = self.scripted_events.get_mut(&d[0])
+                            && let Some(pos) =
+                                event.extra_targets.iter().position(|t| t.target == src)
+                        {
+                            event.extra_targets.remove(pos);
+                        }
+                    }
+                    REMOVETARGET_ONE_FIT | REMOVETARGET_ALL_FIT => {
+                        if d[1] == 0 {
+                            return abort;
+                        }
+                        let targets: Vec<ObjectGuid> =
+                            self.scripted_events.get(&d[0]).map_or(Vec::new(), |e| {
+                                e.extra_targets.iter().map(|t| t.target).collect()
+                            });
+                        for obj in targets {
+                            let obj = self.present_world_object(obj);
+                            let fits = obj
+                                .is_some_and(|o| self.condition_satisfied(d[1], source, Some(o)));
+                            if fits
+                                && let Some(event) = self.scripted_events.get_mut(&d[0])
+                                && let Some(pos) = event
+                                    .extra_targets
+                                    .iter()
+                                    .position(|t| Some(t.target) == obj)
+                            {
+                                event.extra_targets.remove(pos);
+                                if d[2] == REMOVETARGET_ONE_FIT {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    REMOVETARGET_ALL => {
+                        if let Some(event) = self.scripted_events.get_mut(&d[0]) {
+                            event.extra_targets.clear();
+                        }
+                    }
+                    // No `default` arm in the oracle: unknown modes
+                    // are a silent no-op (`return false` after the
+                    // switch).
+                    _ => {}
+                }
+                false
+            }
+            command::SET_MAP_EVENT_DATA => {
+                // `ScriptCommand_SetMapEventData`: missing events
+                // abort; raw/increment/decrement with the
+                // decrement floor at zero.
+                let Some(event) = self.scripted_events.get_mut(&d[0]) else {
+                    return abort;
+                };
+                match d[3] {
+                    MAPEVENTDATA_RAW => {
+                        event.data.insert(d[1], d[2]);
+                    }
+                    MAPEVENTDATA_INCREMENT => {
+                        event.data.insert(
+                            d[1],
+                            event
+                                .data
+                                .get(&d[1])
+                                .copied()
+                                .unwrap_or(0)
+                                .wrapping_add(d[2]),
+                        );
+                    }
+                    MAPEVENTDATA_DECREMENT => {
+                        let next = event
+                            .data
+                            .get(&d[1])
+                            .copied()
+                            .unwrap_or(0)
+                            .saturating_sub(d[2]);
+                        event.data.insert(d[1], next);
+                    }
+                    // No `default` arm in the oracle: unknown types
+                    // are a silent no-op.
+                    _ => {}
+                }
+                false
+            }
+            command::SEND_MAP_EVENT => {
+                // `ScriptCommand_SendMapEvent`: missing events
+                // abort; unknown target modes abort
+                // (`SO_SENDMAPEVENT_MAX` arm).
+                if !self.scripted_events.contains_key(&d[0]) {
+                    return abort;
+                }
+                // No `default` arm in the oracle: unknown target
+                // modes are a silent no-op.
+                if d[2] <= SENDMAPEVENT_ALL {
+                    self.send_scripted_event_to(d[0], d[1], d[2]);
+                }
+                false
+            }
+            command::EDIT_MAP_EVENT => {
+                // `ScriptCommand_EditMapEvent`: missing events
+                // abort; non-negative `dataint` words overwrite the
+                // matching condition/script.
+                let Some(event) = self.scripted_events.get_mut(&d[0]) else {
+                    return abort;
+                };
+                if ints[0] >= 0 {
+                    #[allow(clippy::cast_sign_loss)]
+                    let v = ints[0] as u32;
+                    event.success_condition = v;
+                }
+                if ints[1] >= 0 {
+                    #[allow(clippy::cast_sign_loss)]
+                    let v = ints[1] as u32;
+                    event.success_script = v;
+                }
+                if ints[2] >= 0 {
+                    #[allow(clippy::cast_sign_loss)]
+                    let v = ints[2] as u32;
+                    event.failure_condition = v;
+                }
+                if ints[3] >= 0 {
+                    #[allow(clippy::cast_sign_loss)]
+                    let v = ints[3] as u32;
+                    event.failure_script = v;
+                }
+                false
+            }
+            command::START_SCRIPT_FOR_ALL => {
+                // `ScriptCommand_StartScriptForAll`: any present
+                // world-object source; the radius search fans the
+                // generic script out to every matching object.
+                let Some(src) = source else { return abort };
+                let Some(sp) = self.object_position(src) else {
+                    return abort;
+                };
+                #[allow(clippy::cast_precision_loss)]
+                let radius = d[3] as f32;
+                let targets = self.world_objects_in_radius(sp, radius, d[1], d[2]);
+                for obj in targets {
+                    self.scripts_start_generic(d[0], Some(obj), target);
+                }
+                false
+            }
+            command::START_SCRIPT_ON_GROUP => {
+                // `ScriptCommand_StartScriptOnGroup`: source must be
+                // a unit; the chance pick reuses the `START_SCRIPT`
+                // chooser. Player-group fan-out covers same-map
+                // group members; the creature-group half narrows to
+                // S17 (no `CreatureGroup` store).
+                let Some(src) = src_unit else { return abort };
+                let chosen = self.choose_by_chance(&d, &ints, false);
+                if chosen == 0 {
+                    return abort;
+                }
+                self.scripts_start_generic(chosen, source, target);
+                if src.is_player() {
+                    let group = self.players.get(&src).and_then(|e| e.player.group_id);
+                    if let Some(group) = group {
+                        let members: Vec<ObjectGuid> = self
+                            .players
+                            .keys()
+                            .filter(|g| {
+                                **g != src
+                                    && self.players.get(*g).and_then(|e| e.player.group_id)
+                                        == Some(group)
+                            })
+                            .copied()
+                            .collect();
+                        for member in members {
+                            self.scripts_start_generic(chosen, Some(member), target);
+                        }
+                    }
+                }
+                false
+            }
+            command::START_SCRIPT_ON_ZONE => {
+                // `ScriptCommand_StartScriptOnZone`: every player in
+                // the zone on this map (`m_mapRefManager` arm), plus
+                // each controlled pet with `withPets`.
+                let members: Vec<ObjectGuid> = self
+                    .players
+                    .iter()
+                    .filter(|(_, e)| e.zone_id == d[1])
+                    .map(|(g, _)| *g)
+                    .collect();
+                for member in members {
+                    let pet = self.pet_of(member);
+                    self.scripts_start_generic(d[0], Some(member), target);
+                    if d[2] != 0
+                        && let Some(pet) = pet
+                    {
+                        self.scripts_start_generic(d[0], Some(pet), target);
+                    }
+                }
+                false
+            }
+            command::SUMMON_OBJECT => {
+                // `ScriptCommand_SummonObject`: any present
+                // world-object source; zeroed coordinates fall back
+                // to the source position. Summon seam only — GO
+                // behavior stays S12.
+                let Some(src) = source else { return abort };
+                let Some(sp) = self.object_position(src) else {
+                    return abort;
+                };
+                let pos = Position::new(
+                    if info.x == 0.0 { sp.x } else { info.x },
+                    if info.y == 0.0 { sp.y } else { info.y },
+                    if info.z == 0.0 { sp.z } else { info.z },
+                    if info.o == 0.0 { sp.o } else { info.o },
+                );
+                self.summon_gameobject(src, d[0], pos, [0.0; 4], d[1], false);
+                false
+            }
+            command::SET_FLY => {
+                // `ScriptCommand_SetFly` via the `unit_set_fly`
+                // movement-flag seam.
+                let Some(src) = src_unit else { return abort };
+                self.unit_set_fly(src, d[0] != 0);
+                false
+            }
+            command::JOIN_CREATURE_GROUP => {
+                // Narrows to S17: no `CreatureGroup` store exists
+                // (formation framework owns join/leave). Creature
+                // source/target validate; the join itself waits.
+                if src_creature.is_none() {
+                    return abort;
+                }
+                if target.is_none_or(|g| !self.creatures.contains_key(&g)) {
+                    return abort;
+                }
+                abort
+            }
+            command::LEAVE_CREATURE_GROUP => {
+                // Narrows to S17 like the join arm: creature
+                // sources validate, the leave waits.
+                if src_creature.is_none() {
+                    return abort;
+                }
+                abort
+            }
+            command::SET_COMMAND_STATE => {
+                // `ScriptCommand_SetCommandState`: only a
+                // non-creature source aborts; `HandlePetCommand`
+                // returns void (a charm-less creature logs and
+                // returns), so creatures without a controlled pet
+                // are a silent no-op. The modeled half runs via
+                // the `pet_command` seam (stay/follow/attack/
+                // dismiss + motion).
+                let Some(src) = src_creature else {
+                    return abort;
+                };
+                if let Some(owner) = self.pet_owner(src) {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let state = d[0] as u8;
+                    let tgt = target.filter(|g| self.is_unit(*g));
+                    self.pet_command(owner, src, state, tgt);
+                }
+                false
+            }
             _ => abort,
+        }
+    }
+
+    // ------------------------------------------------ scripted map events
+
+    /// `Map::StartScriptedEvent`: false when the id already
+    /// runs (the caller aborts). `time_limit` is seconds on
+    /// the map unix clock.
+    #[allow(clippy::too_many_arguments)] // one oracle parameter per script word
+    pub(crate) fn start_scripted_event(
+        &mut self,
+        id: u32,
+        source: Option<ObjectGuid>,
+        target: Option<ObjectGuid>,
+        time_limit: u32,
+        failure_condition: u32,
+        failure_script: u32,
+        success_condition: u32,
+        success_script: u32,
+    ) -> bool {
+        if self.scripted_events.contains_key(&id) {
+            return false;
+        }
+        self.scripted_events.insert(
+            id,
+            ScriptedEvent {
+                source: source.unwrap_or(ObjectGuid::EMPTY),
+                target: target.unwrap_or(ObjectGuid::EMPTY),
+                expire_at_unix: self.now_unix + u64::from(time_limit),
+                ended: false,
+                failure_condition,
+                failure_script,
+                success_condition,
+                success_script,
+                data: HashMap::new(),
+                extra_targets: Vec::new(),
+            },
+        );
+        true
+    }
+
+    /// World object still on this map (`IsInWorld` + same-map
+    /// gate for the store's guid reads).
+    fn present_world_object(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
+        if guid == ObjectGuid::EMPTY {
+            return None;
+        }
+        (self.players.contains_key(&guid)
+            || self.creatures.contains_key(&guid)
+            || self.gameobjects.contains_key(&guid))
+        .then_some(guid)
+    }
+
+    /// `ScriptedEvent::EndEvent`: fire the success/failure
+    /// scripts for the main and extra targets. The row is
+    /// erased by the update pass (`UpdateScriptedEvents`
+    /// erase-on-`UpdateEvent`-true).
+    fn end_scripted_event(&mut self, id: u32, success: bool) {
+        let Some(event) = self.scripted_events.get_mut(&id) else {
+            return;
+        };
+        event.ended = true;
+        let (source, target, success_script, failure_script, extras) = (
+            event.source,
+            event.target,
+            event.success_script,
+            event.failure_script,
+            event.extra_targets.clone(),
+        );
+        if success {
+            if success_script != 0 {
+                self.scripts_start_generic(success_script, Some(source), Some(target));
+            }
+        } else if failure_script != 0 {
+            self.scripts_start_generic(failure_script, Some(source), Some(target));
+        }
+        for extra in extras {
+            if self.present_world_object(extra.target).is_none() {
+                continue;
+            }
+            if success {
+                if extra.success_script != 0 {
+                    self.scripts_start_generic(
+                        extra.success_script,
+                        Some(extra.target),
+                        Some(target),
+                    );
+                }
+            } else if extra.failure_script != 0 {
+                self.scripts_start_generic(extra.failure_script, Some(extra.target), Some(target));
+            }
+        }
+    }
+
+    /// `Map::UpdateScriptedEvents`: expiry plus main/extra
+    /// condition checks. Runs every tick here instead of the
+    /// 1s timer arm (idempotent — conditions only fire once,
+    /// then the row is erased).
+    pub(crate) fn update_scripted_events(&mut self) {
+        let ids: Vec<u32> = self.scripted_events.keys().copied().collect();
+        let mut done = Vec::new();
+        for id in ids {
+            if self.update_one_scripted_event(id) {
+                done.push(id);
+            }
+        }
+        for id in done {
+            self.scripted_events.remove(&id);
+        }
+    }
+
+    /// One event's tick: true when finished (erase).
+    /// (`ScriptedEvent::UpdateEvent` — failure checked before
+    /// success, then each present extra target.)
+    fn update_one_scripted_event(&mut self, id: u32) -> bool {
+        let Some(event) = self.scripted_events.get(&id).cloned() else {
+            return true;
+        };
+        if event.ended {
+            return true;
+        }
+        if event.expire_at_unix < self.now_unix {
+            self.end_scripted_event(id, false);
+            return true;
+        }
+        let source = self.present_world_object(event.source);
+        let target = self.present_world_object(event.target);
+        if event.failure_condition != 0
+            && self.condition_satisfied(event.failure_condition, target, source)
+        {
+            self.end_scripted_event(id, false);
+            return true;
+        }
+        if event.success_condition != 0
+            && self.condition_satisfied(event.success_condition, target, source)
+        {
+            self.end_scripted_event(id, true);
+            return true;
+        }
+        for extra in event.extra_targets {
+            let Some(obj) = self.present_world_object(extra.target) else {
+                continue;
+            };
+            // Oracle argument order: target = the extra object,
+            // source = the event's main source.
+            if extra.failure_condition != 0
+                && self.condition_satisfied(extra.failure_condition, Some(obj), source)
+            {
+                self.end_scripted_event(id, false);
+                return true;
+            }
+            if extra.success_condition != 0
+                && self.condition_satisfied(extra.success_condition, Some(obj), source)
+            {
+                self.end_scripted_event(id, true);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `AddOrUpdateExtraTarget`: present-source objects only;
+    /// re-targeting refreshes the condition/script quadruple.
+    fn scripted_event_add_target(
+        &mut self,
+        id: u32,
+        source: ObjectGuid,
+        failure_condition: u32,
+        failure_script: u32,
+        success_condition: u32,
+        success_script: u32,
+    ) -> bool {
+        if self.present_world_object(source).is_none() {
+            return false;
+        }
+        let Some(event) = self.scripted_events.get_mut(&id) else {
+            return false;
+        };
+        if let Some(existing) = event.extra_targets.iter_mut().find(|t| t.target == source) {
+            existing.failure_condition = failure_condition;
+            existing.failure_script = failure_script;
+            existing.success_condition = success_condition;
+            existing.success_script = success_script;
+        } else {
+            event.extra_targets.push(ScriptedEventTarget {
+                target: source,
+                failure_condition,
+                failure_script,
+                success_condition,
+                success_script,
+            });
+        }
+        true
+    }
+
+    /// `SendEventToMainTargets` / `...AdditionalTargets` /
+    /// `SendEventToAllTargets`: creature-AI script events
+    /// (`OnScriptEventHappened(eventId, data)`).
+    fn send_scripted_event_to(&mut self, id: u32, data: u32, mode: u32) {
+        let Some(event) = self.scripted_events.get(&id) else {
+            return;
+        };
+        let (source, target, extras) = (event.source, event.target, event.extra_targets.clone());
+        if mode == SENDMAPEVENT_MAIN || mode == SENDMAPEVENT_ALL {
+            for guid in [source, target] {
+                if guid.is_creature() && self.creatures.contains_key(&guid) {
+                    self.eventai_on_script_event(guid, id, data, None);
+                }
+            }
+        }
+        if mode == SENDMAPEVENT_EXTRA || mode == SENDMAPEVENT_ALL {
+            for extra in extras {
+                if extra.target.is_creature() && self.creatures.contains_key(&extra.target) {
+                    self.eventai_on_script_event(extra.target, id, data, None);
+                }
+            }
+        }
+    }
+
+    /// Objects of one `SO_STARTFORALL_*` type within `radius`
+    /// of `center` (`AllWorldObjectsInRange` search), entry 0
+    /// matching any entry of the type.
+    fn world_objects_in_radius(
+        &self,
+        center: Position,
+        radius: f32,
+        object_type: u32,
+        entry: u32,
+    ) -> Vec<ObjectGuid> {
+        let in_range = |pos: Position| crate::visibility::dist2d(center, pos) <= radius;
+        let entry_ok = |guid: ObjectGuid| entry == 0 || self.object_entry(guid) == Some(entry);
+        let mut out = Vec::new();
+        if object_type == STARTFORALL_GAMEOBJECTS {
+            out.extend(
+                self.gameobjects
+                    .iter()
+                    .filter(|(g, go)| in_range(go.world.position()) && entry_ok(**g))
+                    .map(|(g, _)| *g),
+            );
+        }
+        if object_type == STARTFORALL_UNITS || object_type == STARTFORALL_CREATURES {
+            out.extend(
+                self.creatures
+                    .values()
+                    .filter(|c| in_range(c.unit.world.position()) && entry_ok(c.unit.guid()))
+                    .map(|c| c.unit.guid()),
+            );
+        }
+        if object_type == STARTFORALL_UNITS || object_type == STARTFORALL_PLAYERS {
+            out.extend(
+                self.players
+                    .iter()
+                    .filter(|(g, e)| in_range(e.player.unit.world.position()) && entry_ok(**g))
+                    .map(|(g, _)| *g),
+            );
+        }
+        out
+    }
+
+    /// `ScriptCommand_RemoveGuardians` over the modeled pet
+    /// set: controlled pets plus owner-summoned temp summons.
+    /// Entry 0 removes all; otherwise only that entry.
+    fn script_remove_guardians(&mut self, source: ObjectGuid, entry: u32) {
+        let owned_pets: Vec<ObjectGuid> = self
+            .pets
+            .iter()
+            .filter(|(_, st)| st.owner == source)
+            .map(|(g, _)| *g)
+            .collect();
+        let owned_summons: Vec<ObjectGuid> = self
+            .summons
+            .iter()
+            .filter(|(_, st)| st.summoner == source)
+            .map(|(g, _)| *g)
+            .collect();
+        for guid in owned_pets.into_iter().chain(owned_summons) {
+            if entry != 0 && self.object_entry(guid) != Some(entry) {
+                continue;
+            }
+            if self.pets.contains_key(&guid) {
+                self.unsummon_pet(guid, crate::pets::PET_SAVE_AS_DELETED_MODE);
+            } else {
+                self.despawn_creature_now(guid, u32::MAX);
+            }
         }
     }
 
