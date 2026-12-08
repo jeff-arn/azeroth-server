@@ -2085,14 +2085,13 @@ impl Map {
         self.do_script_text(yell, guid, None, -1);
         // `set_facing_to_object(pPlayer)`.
         self.set_facing_to_object(guid, player);
-        // NEEDS-MAP-HELPER: `SetFactionTemporary(FACTION_DARK_IRON,
-        // TEMPFACTION_RESTORE_RESPAWN)` : no
-        // temporary-faction helper; the sticky write is the
-        // reachable part (restore semantics unresolved).
-        let _ = self.object_set_field(
+        // `SetFactionTemporary(FACTION_DARK_IRON,
+        // TEMPFACTION_RESTORE_RESPAWN)` (`blackrock_depths.cpp:1591`)
+        // via the S6 temporary-faction stage.
+        self.set_faction_temporary(
             guid,
-            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
             BRD_FACTION_DARK_IRON,
+            crate::state::TEMPFACTION_RESTORE_RESPAWN,
         );
         self.attack_start(guid, player);
     }
@@ -2250,12 +2249,13 @@ impl Map {
                 if caught {
                     self.do_script_text(PLUGGER_YELL_PICKPOCKETED, guid, None, -1);
                     // `SetFactionTemporary(FACTION_DARK_IRON,
-                    // TEMPFACTION_RESTORE_RESPAWN)` : sticky
-                    // write only (restore semantics unresolved).
-                    let _ = self.object_set_field(
+                    // TEMPFACTION_RESTORE_RESPAWN)`
+                    // (`blackrock_depths.cpp:1660`) via the S6
+                    // temporary-faction stage.
+                    self.set_faction_temporary(
                         guid,
-                        u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
                         BRD_FACTION_DARK_IRON,
+                        crate::state::TEMPFACTION_RESTORE_RESPAWN,
                     );
                     if let Some(s) = self.plugger_spazzring_state_mut(guid) {
                         s.pickpocket_timer_ms = 0;

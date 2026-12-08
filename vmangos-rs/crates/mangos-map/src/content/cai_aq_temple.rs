@@ -6754,8 +6754,9 @@ impl Map {
                     // `select_random_hostile` (stomach exclusion unmodeled,
                     // recorded at the eye) + `GetRandomPoint(0.5)` +
                     // `NearTeleportTo`.
-                    // NEEDS-MAP-HELPER (S6 lookup): the portal-twin
-                    // `FixPortalPosition` half has no Rust guid.
+                    // NEEDS-MAP-HELPER (S12 instance twin storage): the
+                    // portal-twin `FixPortalPosition` half has no Rust guid.
+                    // Verified still blocked 2026-12-08 (S6b).
                     if let Some(target) = self.select_random_hostile(guid) {
                         if let Some(tpos) = self.unit_position(target) {
                             let at = self.random_point(tpos, 0.5).unwrap_or(tpos);
@@ -7054,7 +7055,10 @@ impl Map {
 
     /// `eye_of_cthun_pull` (; called from the body `AttackStart`).
     fn eye_of_cthun_pull(&mut self, guid: ObjectGuid, puller: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetFactionTemporary(14)`.
+        // `m_creature->SetFactionTemporary(14)` (`boss_cthun.cpp:1002`,
+        // default `TEMPFACTION_ALL` arm) via the S6 temporary-faction
+        // stage.
+        self.set_faction_temporary(guid, 14, crate::state::TEMPFACTION_ALL);
         if let Some(s) = self.eye_of_cthun_state_mut(guid) {
             s.already_pulled = true;
         }
@@ -7515,12 +7519,18 @@ impl Map {
         false
     }
 
-    /// `cthun_check_if_all_dead`.
+    /// `CheckIfAllDead` (`boss_cthun.cpp:1610-1619`): with no hostile
+    /// target left, kill the stomach-listed players, then leave combat.
+    /// (`SelectRandomAliveNotStomach`: stomach exclusion unmodeled.)
     fn cthun_check_if_all_dead(&mut self, guid: ObjectGuid) -> bool {
-        // `SelectRandomAliveNotStomach`: stomach exclusion unmodeled.
         if self.select_random_hostile(guid).is_none() {
-            // NEEDS-MAP-HELPER: `KillPlayersInStomach` + `OnLeaveCombat`
-            //.
+            // `KillPlayersInStomach` (`instance_temple_of_ahnqiraj.cpp:649`,
+            // god-mode carve-out unmodeled per the helper docs) always
+            // drains the list; evade is the `OnLeaveCombat` arm.
+            if self.aq40_kill_players_in_stomach() {
+                self.enter_evade_mode(guid);
+                return true;
+            }
         }
         false
     }
@@ -8068,5 +8078,81 @@ impl Map {
         if due {
             self.despawn_creature_now(guid, 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod s6b_cthun_all_dead_tests {
+    //! S6b: `CheckIfAllDead` drains the stomach list and evades when no
+    //! hostile target remains (oracle `boss_cthun.cpp:1610-1619`).
+    use std::sync::Arc;
+
+    use mangos_guid::ObjectGuid;
+    use mangos_movement::movement_info::Position;
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+
+    use crate::WorldRng;
+    use crate::content::InstanceState;
+    use crate::map::{Map, MapConfig};
+    use crate::stores::WorldStores;
+
+    use super::AQ40_NPC_CTHUN;
+
+    fn fixture() -> (Map, ObjectGuid) {
+        let mut stores = WorldStores::empty();
+        stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+            entry: AQ40_NPC_CTHUN,
+            faction: 14,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            detection_range: 25.0,
+            level_min: 60,
+            level_max: 60,
+            inhabit_type: 1,
+            script_name: "boss_cthun".to_string(),
+            ..Default::default()
+        }]);
+        stores.display_addons =
+            DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+                display_id: 100,
+                ..Default::default()
+            }]);
+        let mut map = Map::new(
+            0,
+            1,
+            MapConfig::default(),
+            Arc::new(stores),
+            WorldRng::from_seed(7),
+        );
+        map.instance = InstanceState::for_script("instance_temple_of_ahnqiraj");
+        let cthun = map
+            .summon_creature(
+                AQ40_NPC_CTHUN,
+                Position::new(0.0, 0.0, 0.0, 0.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("summon cthun");
+        map.ensure_ai(cthun);
+        (map, cthun)
+    }
+
+    /// No hostile target and an empty stomach: the check kills nobody,
+    /// drains trivially, evades, and reports done.
+    #[test]
+    fn check_if_all_dead_evades_on_empty_map() {
+        let (mut map, cthun) = fixture();
+        assert!(map.cthun_check_if_all_dead(cthun));
+        assert!(
+            map.ai.get(&cthun).is_some_and(|ai| ai.evading),
+            "C'Thun evades after the stomach drain"
+        );
+        assert!(
+            !map.aq40_player_in_stomach(ObjectGuid::EMPTY),
+            "empty stomach stays empty"
+        );
     }
 }

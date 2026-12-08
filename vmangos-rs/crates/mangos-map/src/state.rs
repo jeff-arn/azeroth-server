@@ -75,6 +75,14 @@ use crate::visibility;
 /// `UNIT_FLAG_IMMUNE_TO_PLAYER` (`UnitDefines.h:549`; same value as
 /// `target_select.rs`, which owns the targetability read arm).
 pub(crate) const UNIT_FLAG_IMMUNE_TO_PLAYER: u32 = 0x0000_0100;
+/// `TemporaryFactionFlags` (`CreatureDefines.h:663-669`): the restore
+/// rule staged alongside the temporary template. `ALL` is the enum's
+/// auto-increment after `0x04` (so `5`, not a bitmask); it is the
+/// default `SetFactionTemporary` flags arm.
+pub(crate) const TEMPFACTION_NONE: u32 = 0x00;
+pub(crate) const TEMPFACTION_RESTORE_RESPAWN: u32 = 0x01;
+pub(crate) const TEMPFACTION_RESTORE_COMBAT_STOP: u32 = 0x02;
+pub(crate) const TEMPFACTION_ALL: u32 = 0x05;
 /// `CONTACT_DISTANCE` (`ObjectDefines.h:23`): melee-contact range for
 /// the engineer shield-GO pick (`scourge_invasion.cpp:802`).
 pub(crate) const CONTACT_DISTANCE: f32 = 0.5;
@@ -107,11 +115,9 @@ impl Map {
 
     /// `Map::GetCreature` kind-guarded form: the same-map creature
     /// (pets included, per `GetAnyTypeCreature`) for a
-    /// creature-or-pet guid, else `None`.
-    /// Staged S6 family API: no in-slice content caller yet;
-    /// kept for the `zg_stv`/`tirisfal` lookup remainder and the S16
-    /// encounter-tail slices (exercised by `state_tests`).
-    #[allow(dead_code)]
+    /// creature-or-pet guid, else `None`. Callers: the vishas Vorrel
+    /// gate (`cai_tirisfal`) and the anachronos warrior null-skip
+    /// (`cai_kal_zones`).
     pub(crate) fn lookup_creature(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
         if !guid.is_creature_or_pet() {
             return None;
@@ -119,28 +125,10 @@ impl Map {
         self.creatures.contains_key(&guid).then_some(guid)
     }
 
-    /// `Map::GetGameObject` (`Map.cpp`): the same-map gameobject for
-    /// a gameobject guid, else `None`.
-    /// Staged S6 family API: no in-slice content caller yet;
-    /// kept for the naxx combat-gate GO remainder (S12 owns the
-    /// GO-state write arm) and S16 (exercised by `state_tests`).
-    #[allow(dead_code)]
-    pub(crate) fn lookup_gameobject(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
-        if !guid.is_game_object() {
-            return None;
-        }
-        self.gameobjects.contains_key(&guid).then_some(guid)
-    }
-
     /// `FindNearestCreature(entry, range)`: nearest creature of one
     /// entry within 3D range of a point (dead ones included; callers
-    /// filter alive). The engineer shard pick
-    /// (`scourge_invasion.cpp:800`) does its own min-by inline; this
-    /// is the shared shape.
-    /// Staged S6 family API: no in-slice content caller yet;
-    /// kept for the shard/minion remainder and S16
-    /// (exercised by `state_tests`).
-    #[allow(dead_code)]
+    /// that need liveness filter it). Caller: the hakkari toad pick
+    /// (`cai_zg_stv`, no alive gate, as in the oracle).
     pub(crate) fn nearest_creature_by_entry(
         &self,
         entry: u32,
@@ -224,11 +212,12 @@ impl Map {
     /// Players are covered too (extension beyond the oracle's
     /// `Creature` method): the player arm of `restore_faction`
     /// needs a recorded original, and mind-control-style flows
-    /// stage through here.
-    /// Staged S6 family API: no in-slice content caller yet;
-    /// kept for the `brd`/`ek`/`dire_maul`/`stratholme` faction
-    /// remainder and S16 (exercised by `state_tests`).
-    #[allow(dead_code)]
+    /// stage through here. Callers: plugger aggro/pickpocket and the ring
+    /// of law crowd (`cai_brd`, `cai_states`), windsor case 71
+    /// (`cai_ek_instances`), archaedas warders (`cai_ek_instances`),
+    /// the sprite run, tortheldrin and king-death Chorush
+    /// (`cai_dire_maul_feralas`, `cai_states`), uldaman stone
+    /// (`cai_states`), the cthun eye pull (`cai_aq_temple`).
     pub(crate) fn set_faction_temporary(&mut self, guid: ObjectGuid, faction: u32, flags: u32) {
         if self.unit_base(guid).is_none() {
             return;
@@ -239,16 +228,6 @@ impl Map {
         self.set_faction_template_id(guid, faction);
     }
 
-    /// Staged temporary-faction flags (`m_temporaryFactionFlags`,
-    /// `Creature.h`); `None` when no temporary faction is staged.
-    /// No Rust system consumes the flag variants yet (module docs).
-    /// Staged S6 family API (same remainder as
-    /// `set_faction_temporary`; exercised by `state_tests`).
-    #[allow(dead_code)]
-    pub(crate) fn temp_faction_flags_of(&self, guid: ObjectGuid) -> Option<u32> {
-        self.temp_faction_flags.get(&guid).copied()
-    }
-
     /// `Creature::ClearTemporaryFaction` (`Creature.cpp:3378`):
     /// restores the faction unless charmed. The charm guard rides
     /// pet-map membership (charmed units persist there;
@@ -256,10 +235,8 @@ impl Map {
     /// A recorded original (staged by `set_faction_temporary`) wins
     /// over the template faction; with no record a creature falls
     /// back to its template faction (the oracle arm) and a player
-    /// keeps the current template (module docs).
-    /// Staged S6 family API (same remainder as
-    /// `set_faction_temporary`; exercised by `state_tests`).
-    #[allow(dead_code)]
+    /// keeps the current template (module docs). Caller: the windsor
+    /// finale Bolvar walk-off (`cai_ek_instances`).
     pub(crate) fn clear_temporary_faction(&mut self, guid: ObjectGuid) {
         if self.is_pet(guid) {
             return;
@@ -279,10 +256,8 @@ impl Map {
     /// template recorded by `set_faction_temporary` when one exists;
     /// with no recorded original it is a no-op (module docs: the
     /// oracle resolves the race faction from `ChrRaces.dbc`, which is
-    /// not Map state).
-    /// Staged S6 family API (same remainder as
-    /// `set_faction_temporary`; exercised by `state_tests`).
-    #[allow(dead_code)]
+    /// not Map state). Callers: the anastari just-died loop and the
+    /// possess-end release (`cai_stratholme`).
     pub(crate) fn restore_faction(&mut self, guid: ObjectGuid) {
         if guid.is_player() {
             if let Some(original) = self.temp_faction_original.remove(&guid) {
@@ -310,10 +285,7 @@ impl Map {
     /// when absent). Read side of `set_aura_stack_amount`
     /// (`spells/aura.rs`); presence itself rides the shared
     /// `unit_has_aura_spell` (`spell_scripts.rs`, `Unit::HasAura`).
-    /// Staged S6 family API: no in-slice content caller yet;
-    /// kept for the naxx aura-stack remainder (`:2510`) and S16
-    /// (exercised by `state_tests`).
-    #[allow(dead_code)]
+    /// Caller: the horsemen mark-stack detonation (`cai_naxx`).
     pub(crate) fn unit_aura_stack_count(&self, guid: ObjectGuid, spell_id: u32) -> u32 {
         self.aura_holders(guid)
             .iter()

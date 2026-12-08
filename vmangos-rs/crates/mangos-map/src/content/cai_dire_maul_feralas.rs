@@ -112,6 +112,10 @@ const CHORUSH_MAX_SPELLS: usize = 4;
 const CHORUSH_SET_MAGE: u8 = 1;
 const CHORUSH_SET_SHAMAN: u8 = 2;
 const CHORUSH_SET_PRIEST: u8 = 3;
+// `SAY_KING_DEAD` (`dire_maul.h:50`): the king-death line Chorush says
+// 5s after the kill, via the one-shot say timer below. Armed by the
+// instance death handler (`dm_on_creature_death`, `cai_states.rs`).
+const CHORUSH_SAY_KING_DEAD: i32 = 9472;
 
 // ---- `boss_immol_thar`: ----
 const IMMOL_THAR_SPELL_TRAMPLE: u32 = 5568;
@@ -389,6 +393,10 @@ pub(crate) struct ChoRushAi {
     spell_timers_ms: [u32; CHORUSH_MAX_SPELLS],
     in_melee: bool,
     link_check_timer_ms: u32,
+    /// One-shot `SAY_KING_DEAD` countdown armed by the instance death
+    /// handler (`dm_on_creature_death`: `AddLambdaEventAtOffset(...,
+    /// 5000)`); `None` when disarmed.
+    pub(super) king_dead_say_ms: Option<u32>,
 }
 
 impl ChoRushAi {
@@ -398,6 +406,7 @@ impl ChoRushAi {
             spell_timers_ms: [0; CHORUSH_MAX_SPELLS],
             in_melee: false,
             link_check_timer_ms: 0,
+            king_dead_say_ms: None,
         }
     }
 }
@@ -983,7 +992,7 @@ impl Map {
         }
     }
 
-    fn chorush_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ChoRushAi> {
+    pub(super) fn chorush_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ChoRushAi> {
         self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
             Some(CreatureScriptAi::Chorush(s)) => Some(s),
             _ => None,
@@ -1019,6 +1028,27 @@ impl Map {
     /// `chorush_update` . The link check is
     /// statically enabled (patch 1.12 `>= WOW_PATCH_109`).
     pub(super) fn chorush_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        // King-death say (fires OOC too — it ticks ahead of the combat
+        // drive gate).
+        let say_due = {
+            let Some(s) = self.chorush_state_mut(guid) else {
+                return;
+            };
+            match s.king_dead_say_ms {
+                Some(ms) if ms <= diff_ms => true,
+                Some(ms) => {
+                    s.king_dead_say_ms = Some(ms - diff_ms);
+                    false
+                }
+                None => false,
+            }
+        };
+        if say_due {
+            if let Some(s) = self.chorush_state_mut(guid) {
+                s.king_dead_say_ms = None;
+            }
+            self.do_script_text(CHORUSH_SAY_KING_DEAD, guid, None, -1);
+        }
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
@@ -4428,9 +4458,10 @@ impl Map {
                     }
                 };
                 if due {
-                    // NEEDS-MAP-HELPER: `SetFactionTemporary(
-                    // FACTION_ESCORTEE_SPRITE=10, TEMPFACTION_RESTORE_RESPAWN)`
-                    //.
+                    // `SetFactionTemporary(FACTION_ESCORTEE_SPRITE=10,
+                    // TEMPFACTION_RESTORE_RESPAWN)` (`feralas.cpp:711`)
+                    // via the S6 temporary-faction stage.
+                    self.set_faction_temporary(guid, 10, crate::state::TEMPFACTION_RESTORE_RESPAWN);
                     if let Some(s) = self.captured_sprite_darter_state_mut(guid) {
                         s.run = true;
                     }

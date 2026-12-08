@@ -175,6 +175,9 @@ const ZELI_SAY_DEATH: i32 = 13_098;
 const ZELI_SPELL_MARK_OF_ZELIEK: u32 = 28_835;
 const ZELI_SPELL_SPIRIT_OF_ZELIEK: u32 = 28_934;
 const ZELI_SPELL_HOLY_WRATH: u32 = 28_883;
+// `SPELL_MARK` (`boss_four_horsemen.cpp:32`): the detonation spell cast
+// with the computed stack damage.
+const HM_SPELL_MARK: u32 = 28_836;
 
 // ---- enums (GluthData) ----
 const GLUTH_EMOTE_FRENZY: i32 = 1191;
@@ -2503,15 +2506,33 @@ impl Map {
         spell_id: u32,
         mark_id: u32,
     ) {
-        // Mark-stack detonation.
+        // Mark-stack detonation (`SpellHitTarget`,
+        // `boss_four_horsemen.cpp:300-325`): stacks 0-1 skip; damage
+        // 250 / 1000 / 3000 / 1000*stacks, cast triggered with the
+        // damage as base point 0.
         if spell_id != mark_id {
             return;
         }
-        // NEEDS-MAP-HELPER: no aura-stack-amount helper;
-        // reads `GetSpellAuraHolder(mark)->GetStackAmount`
-        // and casts `SPELL_MARK`: with computed damage
-        // 250 / 1000 / 3000 / 1000*stacks.
-        let _ = (guid, target);
+        let stacks = self.unit_aura_stack_count(target, mark_id);
+        if stacks <= 1 {
+            return;
+        }
+        let damage: i32 = match stacks {
+            2 => 250,
+            3 => 1000,
+            4 => 3000,
+            n => 1000 * i32::try_from(n).unwrap_or(i32::MAX / 1000),
+        };
+        let _ = self.cast_spell(
+            guid,
+            HM_SPELL_MARK,
+            CastTarget::Unit(target),
+            CastOptions {
+                triggered: true,
+                custom_base_points: [Some(damage), None, None],
+                ..Default::default()
+            },
+        );
     }
 
     // Large-radius pull helper (`boss_four_horsemen.cpp:130`):
@@ -3887,20 +3908,22 @@ impl Map {
             if gates_opened {
                 self.set_in_combat_with_zone(add);
             }
-            // NEEDS-MAP-HELPER (S6 lookups + S4/S9 threat): side-based
-            // `SetInCombatWith` / 100-threat assignment over the map player
-            // list (`IsInRightSideGothArea`), then `AttackStart` on the
-            // nearest target.
+            // NEEDS-MAP-HELPER (S12 instance player lists + S4/S9 threat):
+            // side-based `SetInCombatWith` / 100-threat assignment over the
+            // map player list (`IsInRightSideGothArea`), then `AttackStart`
+            // on the nearest target. Verified still blocked 2026-12-08
+            // (S6b): no side-gated instance player query exists.
         }
     }
 
     #[allow(clippy::unused_self)]
     #[allow(dead_code)] // NO-DISPATCHER-YET
     fn gothik_summon_adds(&mut self, guid: ObjectGuid, right_side: bool, entry: u32) {
-        // NEEDS-MAP-HELPER (S6 instance lookups): `GetGothSummonPointCreatures`
-        // trigger list + `ObjectDistanceOrder` sort + the
-        // per-entry index dance ; the summon
-        // positions below stand in for the trigger points.
+        // NEEDS-MAP-HELPER (S12 instance trigger storage):
+        // `GetGothSummonPointCreatures` trigger list +
+        // `ObjectDistanceOrder` sort + the per-entry index dance; the summon
+        // positions below stand in for the trigger points. Verified still
+        // blocked 2026-12-08 (S6b): no trigger storage on `Map`.
         let _ = (guid, right_side, entry);
     }
 

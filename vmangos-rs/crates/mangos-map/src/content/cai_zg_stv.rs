@@ -3159,10 +3159,12 @@ impl Map {
             let delusion = self
                 .jindo_state_mut(guid)
                 .map_or(ObjectGuid::EMPTY, |s| s.delusion_guid);
-            // NEEDS-MAP-HELPER: delusion target is a player guid
-            // (`GetMap->GetUnit` + `IsValidAttackTarget`).
-            if !delusion.is_empty()
-                && self.unit_is_alive(delusion)
+            // `GetMap()->GetUnit(m_delusionGuid)` + `IsValidAttackTarget`
+            // (`boss_jindo.cpp:101-102`, targetability half unmodeled —
+            // S4 family): the kind gate rides `lookup_unit`.
+            if self
+                .lookup_unit(delusion)
+                .is_some_and(|u| self.unit_is_alive(u))
                 && self.bot_has_aura(delusion, JINDO_SPELL_DELUSIONS_OF_JINDO)
             {
                 self.attack_start(created, delusion);
@@ -3185,10 +3187,15 @@ impl Map {
             .jindo_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hex_guid);
         if !hex.is_empty() {
-            // NEEDS-MAP-HELPER: `GetMap->GetPlayer` typed player lookup;
-            // liveness stands in for presence (dead-but-online with the aura
-            // still up is cleared early).
-            if !self.unit_is_alive(hex) || !self.bot_has_aura(hex, JINDO_SPELL_HEX) {
+            // `GetMap()->GetPlayer(m_hexGuid)` (`boss_jindo.cpp:172`):
+            // the kind gate rides `lookup_player`; liveness still stands
+            // in for presence (dead-but-online with the aura still up is
+            // cleared early).
+            if self
+                .lookup_player(hex)
+                .is_none_or(|u| !self.unit_is_alive(u))
+                || !self.bot_has_aura(hex, JINDO_SPELL_HEX)
+            {
                 if self.unit_is_alive(hex) {
                     let aggro = self.jindo_state_mut(guid).map_or(0.0, |s| s.hex_aggro);
                     self.add_threat(guid, hex, aggro);
@@ -3243,16 +3250,49 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: `GetMap->GetPlayer` typed lookups for
-                // the brainwashed list ; liveness/aura checks are
-                // `unit_is_alive` + `bot_has_aura`.
+                // Brainwash wear-off scan (`boss_jindo.cpp:197-240`):
+                // first dead/aura-less entry is dropped; a live
+                // aura-less entry gets its saved threat restored via
+                // `modifyThreatPercent(-100)` + `addThreatDirectly(saved)`.
+                // Typed `GetPlayer` lookups ride `lookup_player`.
+                let guids = self
+                    .jindo_state_mut(guid)
+                    .map(|s| s.brain_washed_guids.clone())
+                    .unwrap_or_default();
+                let mut found: Option<(usize, ObjectGuid, bool)> = None;
+                for (i, g) in guids.iter().enumerate() {
+                    let Some(p) = self.lookup_player(*g) else {
+                        continue;
+                    };
+                    let dead = !self.unit_is_alive(p);
+                    let worn_off =
+                        self.unit_is_alive(p) && !self.bot_has_aura(p, JINDO_SPELL_BRAINWASH);
+                    if dead || worn_off {
+                        found = Some((i, p, worn_off));
+                        break;
+                    }
+                }
+                if let Some((i, player, worn_off)) = found {
+                    if worn_off {
+                        let saved = self.jindo_state_mut(guid).map_or(0.0, |s| {
+                            s.brain_washed_aggros.get(i).copied().unwrap_or(0.0)
+                        });
+                        self.modify_threat_percent_of(guid, player, -100);
+                        self.add_threat(guid, player, saved);
+                    }
+                    if let Some(s) = self.jindo_state_mut(guid) {
+                        if i < s.brain_washed_guids.len() {
+                            s.brain_washed_guids.remove(i);
+                        }
+                        if i < s.brain_washed_aggros.len() {
+                            s.brain_washed_aggros.remove(i);
+                        }
+                    }
+                }
                 if let Some(s) = self.jindo_state_mut(guid) {
                     s.check_brain_wash_timer_ms = 1000;
                 }
             }
-            // Guts : first dead/aura-less entry is dropped
-            // and its saved threat restored via `modifyThreatPercent(-100)` +
-            // `addThreatDirectly(saved)`; needs the player-lookup helper.
         }
         // Healing Ward (only if none nearby; spell summon unmodeled).
         let due = {
@@ -3359,9 +3399,9 @@ impl Map {
             let delusion = self
                 .jindo_state_mut(guid)
                 .map_or(ObjectGuid::EMPTY, |s| s.delusion_guid);
-            // NEEDS-MAP-HELPER: `GetMap->GetUnit` player resolution
-            //.
-            if !delusion.is_empty()
+            // `GetMap()->GetUnit(m_delusionGuid)` (`boss_jindo.cpp:280`):
+            // the missing presence gate rides `lookup_unit`.
+            if self.lookup_unit(delusion).is_some()
                 && self.do_cast_spell_if_can(
                     guid,
                     JINDO_SPELL_SHADE_OF_JINDO,
@@ -3699,12 +3739,15 @@ impl Map {
         let watch = self
             .mandokir_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.watch_target);
-        if watch.is_empty() || !self.unit_is_alive(watch) {
+        // `GetMap()->GetUnit(m_uiWatchTarget)` (`boss_mandokir.cpp:261`):
+        // the kind gate rides `lookup_unit`.
+        if self
+            .lookup_unit(watch)
+            .is_none_or(|u| !self.unit_is_alive(u))
+        {
             return;
         }
-        // NEEDS-MAP-HELPER: watched target is a player guid; `HasAura(WATCH /
-        // FEAR)`, `GetPositionX/Y`, `IsWithinDist2d`, `getThreat` below (cpp
-        // 263-285) resolve once a typed player lookup lands.
+        // Aura/position/threat arms (`boss_mandokir.cpp:263-285`) below.
         if self.bot_has_aura(watch, MANDOKIR_SPELL_WATCH) {
             if self.bot_has_aura(watch, MANDOKIR_SPELL_FEAR) {
                 if let Some(pos) = self.object_position(watch) {
@@ -3921,9 +3964,11 @@ impl Map {
         let to_rez = self
             .mandokir_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.player_to_rez);
-        if !to_rez.is_empty() {
-            // NEEDS-MAP-HELPER: `GetMap->GetPlayer` typed lookup +
-            // `GetDeathState == CORPSE && !IsRessurectRequested`.
+        // `GetMap()->GetPlayer(m_uiPlayerToRez)` (`boss_mandokir.cpp:396`):
+        // the kind gate rides `lookup_player`. (`GetDeathState == CORPSE`
+        // + `!IsRessurectRequested` have no `Map` readers; the ready-spirit
+        // filter below is the implemented half.)
+        if self.lookup_player(to_rez).is_some() {
             let ready_spirit = self
                 .mandokir_state_mut(guid)
                 .map(|s| s.spirits.clone())
@@ -4025,9 +4070,13 @@ impl Map {
                 .mandokir_state_mut(guid)
                 .map_or(1, |s| s.global_cooldown_ms);
             if cd == 0 {
-                // NEEDS-MAP-HELPER: `GetMap->GetUnit` player resolution
-                //.
-                if self.unit_is_alive(to_kill) {
+                // `GetMap()->GetUnit(m_uiTargetToKill)`
+                // (`boss_mandokir.cpp:471`): the kind gate rides
+                // `lookup_unit`.
+                if self
+                    .lookup_unit(to_kill)
+                    .is_some_and(|u| self.unit_is_alive(u))
+                {
                     let mut killed = false;
                     let top_aggro = self.threat_on(guid, victim);
                     if top_aggro > 0.0 {
@@ -4142,9 +4191,13 @@ impl Map {
                     (s.fear_after_charge, s.charged_player_guid)
                 });
             if after && !charged.is_empty() {
-                // NEEDS-MAP-HELPER: `GetMap->GetPlayer` typed lookup
-                // + 4yd charge-landed check.
-                if self.unit_is_alive(charged) {
+                // `GetMap()->GetPlayer(m_uiChargedPlayerGUID)`
+                // (`boss_mandokir.cpp:551`): the kind gate rides
+                // `lookup_player` (4yd charge-landed check unmodeled).
+                if self
+                    .lookup_player(charged)
+                    .is_some_and(|u| self.unit_is_alive(u))
+                {
                     if self.do_cast_spell_if_can(
                         guid,
                         MANDOKIR_SPELL_FEAR,
@@ -4431,12 +4484,15 @@ impl Map {
         if point_id != 1 {
             return;
         }
-        // NEEDS-MAP-HELPER: `GetMap->GetPlayer` typed player lookup
-        //.
+        // `GetMap()->GetPlayer(m_uiTargetRezGUID)`
+        // (`boss_mandokir.cpp:738`): the kind gate rides `lookup_player`.
         let target = self
             .chained_spirit_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.target_rez_guid);
-        if !target.is_empty() && self.unit_is_alive(target) {
+        if self
+            .lookup_player(target)
+            .is_some_and(|u| self.unit_is_alive(u))
+        {
             if let Some(s) = self.chained_spirit_state_mut(guid) {
                 s.rez_timer_ms = 2500;
             }
@@ -4455,9 +4511,14 @@ impl Map {
             let target = self
                 .chained_spirit_state_mut(guid)
                 .map_or(ObjectGuid::EMPTY, |s| s.target_rez_guid);
-            // NEEDS-MAP-HELPER: `GetMap->GetPlayer` typed lookup +
-            // `GetDeathState == CORPSE && !IsRessurectRequested`.
-            if !target.is_empty() && self.unit_is_alive(target) {
+            // `GetMap()->GetPlayer(m_uiTargetRezGUID)`
+            // (`boss_mandokir.cpp:748`): the kind gate rides
+            // `lookup_player` (`GetDeathState == CORPSE` +
+            // `!IsRessurectRequested` have no `Map` readers).
+            if self
+                .lookup_player(target)
+                .is_some_and(|u| self.unit_is_alive(u))
+            {
                 let _ = self.cast_spell(
                     guid,
                     MANDOKIR_SPELL_REVIVE,
@@ -5729,22 +5790,12 @@ impl Map {
             }
         };
         if due {
-            // Nearest toad within 40yd (`FindNearestCreature`).
+            // `FindNearestCreature(15010, 40.0f)`
+            // (`zulgurub_trash.cpp:218`) via the S6 nearest-by-entry
+            // helper (3D `GetDistance` shape; no alive gate, as in the
+            // oracle).
             let me = self.unit_position(guid).unwrap_or_default();
-            let toad = self
-                .creatures
-                .iter()
-                .filter(|(_, c)| c.info.entry == HAKKARI_NPC_CRAPAUD)
-                .filter_map(|(g, _)| {
-                    self.object_position(*g).map(|p| {
-                        let dx = p.x - me.x;
-                        let dy = p.y - me.y;
-                        (*g, dx * dx + dy * dy)
-                    })
-                })
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .filter(|(_, d)| *d <= 40.0 * 40.0)
-                .map(|(g, _)| g);
+            let toad = self.nearest_creature_by_entry(HAKKARI_NPC_CRAPAUD, me, 40.0);
             if let Some(toad) = toad {
                 let _ = self.cast_spell(
                     toad,

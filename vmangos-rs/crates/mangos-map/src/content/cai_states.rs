@@ -6500,14 +6500,16 @@ impl Map {
                         encounter_done = false;
                         // Creature becomes alive.
                         self.uld_set_unfrozen_state(target);
-                        // `SetFactionTemporary(470, TEMPFACTION_RESTORE_RESPAWN |
-                        // TEMPFACTION_RESTORE_COMBAT_STOP)` : no
-                        // temporary-faction helper; the sticky write is the
-                        // reachable part (restore semantics unresolved).
-                        let _ = self.object_set_field(
+                        // `SetFactionTemporary(470,
+                        // TEMPFACTION_RESTORE_RESPAWN |
+                        // TEMPFACTION_RESTORE_COMBAT_STOP)`
+                        // (`instance_uldaman.cpp:333`) via the S6
+                        // temporary-faction stage.
+                        self.set_faction_temporary(
                             target,
-                            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
                             470,
+                            crate::state::TEMPFACTION_RESTORE_RESPAWN
+                                | crate::state::TEMPFACTION_RESTORE_COMBAT_STOP,
                         );
                         // `SelectNearestTarget(80.0f)` reduced
                         // to the nearest living player (hostile pets/NPCs
@@ -6742,8 +6744,11 @@ impl Map {
                     ULD_NOT_STARTED => {
                         // Archaedas reaches his spawn point: respawn any
                         // aggroed wall minions via `uld_respawn_minion`
-                        // (`instance_uldaman.cpp:197-209`; the `RemoveCorpse`
-                        // half is S6).
+                        // (`instance_uldaman.cpp:197-209`). The
+                        // `RemoveCorpse` half is an oracle no-op
+                        // (`RespawnMinion`: `SetDeathState(JUST_DIED)` first,
+                        // so the `CORPSE` guard at `Creature.cpp:263` never
+                        // fires); narrowed, owner uldaman lane.
                         let minions = self
                             .uldaman()
                             .map_or(Vec::new(), |s| s.archaedas_wall_minions.clone());
@@ -11836,12 +11841,14 @@ impl Map {
                     }
                 }
                 if self.brd_get_data(BRD_TYPE_RING_OF_LAW) == Some(DONE) {
-                    // `SetFactionTemporary(..., TEMPFACTION_RESTORE_RESPAWN)`:
-                    // sticky write; restore semantics unresolved.
-                    let _ = self.object_set_field(
+                    // `SetFactionTemporary(FACTION_ARENA_NEUTRAL,
+                    // TEMPFACTION_RESTORE_RESPAWN)`
+                    // (`instance_blackrock_depths.cpp:298-299`) via the
+                    // S6 temporary-faction stage.
+                    self.set_faction_temporary(
                         guid,
-                        u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
                         BRD_FACTION_ARENA_NEUTRAL,
+                        crate::state::TEMPFACTION_RESTORE_RESPAWN,
                     );
                 }
             }
@@ -13297,11 +13304,21 @@ impl Map {
                     DM_TEMPSUMMON_DEAD_DESPAWN,
                     3_000_000,
                 );
-                // NEEDS-MAP-HELPER: the Cho'Rush follow-up
-                // needs `SetFactionTemporary(FACTION_FRIENDLY, 0)` and a
-                // 5000ms delayed `DoScriptText(SAY_KING_DEAD)`; neither a
-                // temporary-faction helper nor delayed instance execution
-                // exists on `Map`.
+                // Chorush follow-up (`instance_dire_maul.cpp:179-185`):
+                // `pChorush->SetFactionTemporary(FACTION_FRIENDLY, 0)`
+                // plus the 5000ms-delayed `DoScriptText(SAY_KING_DEAD)`
+                // (`AddLambdaEventAtOffset`, here the one-shot
+                // `king_dead_say_ms` timer drained in `chorush_update`).
+                let chorush = self.dire_maul().map_or(ObjectGuid::EMPTY, |s| s.chorush);
+                if !chorush.is_empty() && self.unit_is_alive(chorush) {
+                    // `FACTION_FRIENDLY` (`dire_maul.h:53`), `TEMPFACTION_NONE`
+                    // arm: no restore rule, via the S6 temporary-faction
+                    // stage.
+                    self.set_faction_temporary(chorush, 35, crate::state::TEMPFACTION_NONE);
+                    if let Some(s) = self.chorush_state_mut(chorush) {
+                        s.king_dead_say_ms = Some(5000);
+                    }
+                }
             }
             _ => {}
         }
@@ -13407,14 +13424,20 @@ impl Map {
             }
             DM_TYPE_IMMOL_THAR => {
                 if data == DONE {
-                    // Also `SetFactionTemporary(14,
-                    // TEMPFACTION_RESTORE_RESPAWN)` : no
-                    // temporary-faction helper on `Map` (unresolved).
+                    // `tortheldrin->SetFactionTemporary(14,
+                    // TEMPFACTION_RESTORE_RESPAWN)`
+                    // (`instance_dire_maul.cpp:300`) via the S6
+                    // temporary-faction stage.
                     let herald = self
                         .dire_maul()
                         .map_or(ObjectGuid::EMPTY, |s| s.tortheldrin);
                     if herald != ObjectGuid::EMPTY {
                         self.dm_remove_unit_flag(herald, DM_UNIT_FLAG_IMMUNE_TO_PLAYER);
+                        self.set_faction_temporary(
+                            herald,
+                            14,
+                            crate::state::TEMPFACTION_RESTORE_RESPAWN,
+                        );
                     }
                 }
                 if let Some(s) = self.dire_maul_mut() {
@@ -17595,5 +17618,126 @@ impl Map {
         if fresh {
             self.brd_begin_theldren_event(caster);
         }
+    }
+}
+
+#[cfg(test)]
+mod s6b_king_death_tests {
+    //! S6b: the king-death Chorush follow-up rides the instance death
+    //! handler (`instance_dire_maul::OnCreatureDeath`, oracle
+    //! `instance_dire_maul.cpp:176-187`), not a per-boss hook.
+    use std::sync::Arc;
+
+    use mangos_guid::ObjectGuid;
+    use mangos_movement::movement_info::Position;
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+
+    use crate::WorldRng;
+    use crate::content::InstanceState;
+    use crate::map::{Map, MapConfig};
+    use crate::stores::WorldStores;
+
+    use super::{DM_NPC_CHORUSH, DM_NPC_KING_GORDOK, DM_NPC_MIZZLE_THE_CRAFTY};
+
+    const KING_FACTION: u32 = 100;
+    const CHORUSH_FACTION: u32 = 90;
+
+    fn info(entry: u32, faction: u32, script: &str) -> CreatureInfo {
+        CreatureInfo {
+            entry,
+            faction,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            detection_range: 25.0,
+            level_min: 60,
+            level_max: 60,
+            inhabit_type: 1,
+            script_name: script.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn fixture() -> (Map, ObjectGuid, ObjectGuid) {
+        let mut stores = WorldStores::empty();
+        stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![
+            info(DM_NPC_KING_GORDOK, KING_FACTION, "boss_king_gordok"),
+            info(DM_NPC_CHORUSH, CHORUSH_FACTION, "boss_chorush"),
+            info(DM_NPC_MIZZLE_THE_CRAFTY, KING_FACTION, ""),
+        ]);
+        stores.display_addons =
+            DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+                display_id: 100,
+                ..Default::default()
+            }]);
+        let mut map = Map::new(
+            0,
+            1,
+            MapConfig::default(),
+            Arc::new(stores),
+            WorldRng::from_seed(6),
+        );
+        map.instance = InstanceState::for_script("instance_dire_maul");
+        let at = Position::new(0.0, 0.0, 0.0, 0.0);
+        let king = map
+            .summon_creature(DM_NPC_KING_GORDOK, at, ObjectGuid::EMPTY, 0, 0)
+            .expect("summon king");
+        let chorush = map
+            .summon_creature(DM_NPC_CHORUSH, at, ObjectGuid::EMPTY, 0, 0)
+            .expect("summon chorush");
+        map.ensure_ai(king);
+        map.ensure_ai(chorush);
+        map.dm_on_creature_create(chorush);
+        (map, king, chorush)
+    }
+
+    /// King death stages friendly faction on the live Chorush, arms the
+    /// 5s say, and summons Mizzle.
+    #[test]
+    fn king_death_stages_chorush_faction_say_and_mizzle() {
+        let (mut map, king, chorush) = fixture();
+        map.dm_on_creature_death(king);
+        assert_eq!(
+            map.unit_faction_template_id(chorush),
+            35,
+            "Chorush goes friendly (FACTION_FRIENDLY, dire_maul.h:53)"
+        );
+        assert!(
+            map.chorush_state_mut(chorush)
+                .is_some_and(|s| s.king_dead_say_ms == Some(5000)),
+            "king-death say armed for 5s"
+        );
+        assert!(
+            map.find_creature_by_entry(DM_NPC_MIZZLE_THE_CRAFTY)
+                .is_some(),
+            "Mizzle summoned at the death spot"
+        );
+        // The one-shot say drains on the next update (OOC: no victim).
+        map.chorush_update(chorush, 5000);
+        assert!(
+            map.chorush_state_mut(chorush)
+                .is_some_and(|s| s.king_dead_say_ms.is_none()),
+            "say timer disarms after firing"
+        );
+    }
+
+    /// A dead Chorush gets no faction write (the kill path drops its AI,
+    /// so the say arm is unreachable by construction).
+    #[test]
+    fn king_death_skips_dead_chorush() {
+        let (mut map, king, chorush) = fixture();
+        map.kill_unit(chorush, None);
+        assert!(!map.unit_is_alive(chorush));
+        map.dm_on_creature_death(king);
+        assert_eq!(
+            map.unit_faction_template_id(chorush),
+            CHORUSH_FACTION,
+            "dead Chorush keeps its template faction"
+        );
+        assert!(
+            !map.ai.contains_key(&chorush),
+            "kill drops the AI, so no say can arm"
+        );
     }
 }

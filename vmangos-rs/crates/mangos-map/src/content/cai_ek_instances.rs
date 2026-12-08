@@ -211,8 +211,9 @@ pub(crate) const WINDSOR_NPC_MARCUS_JONATHAN: u32 = 466;
 const WINDSOR_NPC_STORMWIND_ROYAL_GUARD: u32 = 1756;
 const WINDSOR_NPC_ROWE: u32 = 17_804;
 const WINDSOR_NPC_LADY_ONYXIA: u32 = 12_756;
-// `FACTION_BOLVAR_COMBAT`: is only read by `SetFactionTemporary`
-// (case 71, NEEDS-MAP-HELPER); dropped here.
+// `FACTION_BOLVAR_COMBAT` (`quest_stormwind_rendezvous.h:48`): the
+// case-71 `SetFactionTemporary` target.
+const WINDSOR_FACTION_BOLVAR_COMBAT: u32 = 11;
 const WINDSOR_SPELL_GREATER_INVISIBILITY: u32 = 16_380;
 const WINDSOR_SPELL_INVISIBILITY: u32 = 23_452;
 const WINDSOR_SPELL_WINDSOR_DEATH: u32 = 20_465;
@@ -310,7 +311,7 @@ pub(crate) struct WindsorAi {
     pub(super) timer_ms: u32,
     pub(super) tick: u32,
     guard_guids: Vec<ObjectGuid>,
-    drag_guids: Vec<ObjectGuid>,
+    pub(super) drag_guids: Vec<ObjectGuid>,
     player_guid: Option<ObjectGuid>,
     begin: bool,
     summon_horse: bool,
@@ -2139,9 +2140,16 @@ impl Map {
                     if let Some(bolvar) =
                         self.nearest_creature_with_entry(guid, WINDSOR_NPC_BOLVAR_FORDRAGON, 150.0)
                     {
-                        // NEEDS-MAP-HELPER: `SetFactionTemporary(11,
-                        // TEMPFACTION_RESTORE_COMBAT_STOP)` ; no
-                        // faction helper.
+                        // `Bolvar->SetFactionTemporary(FACTION_BOLVAR_COMBAT,
+                        // TEMPFACTION_RESTORE_COMBAT_STOP)`
+                        // (`quest_stormwind_rendezvous.cpp:658`): the
+                        // faction lands on Bolvar, not the dragons, via
+                        // the S6 temporary-faction stage.
+                        self.set_faction_temporary(
+                            bolvar,
+                            WINDSOR_FACTION_BOLVAR_COMBAT,
+                            crate::state::TEMPFACTION_RESTORE_COMBAT_STOP,
+                        );
                         for i in 0..10 {
                             let Some(drag) = self.windsor_drag(guid, i) else {
                                 continue;
@@ -2339,7 +2347,10 @@ impl Map {
                         0.0,
                         0.0,
                     );
-                    // NEEDS-MAP-HELPER: `ClearTemporaryFaction`.
+                    // `Bolvar->ClearTemporaryFaction`
+                    // (`quest_stormwind_rendezvous.cpp:772`) via the
+                    // S6 helper (restores the template faction).
+                    self.clear_temporary_faction(bolvar);
                     if let Some(s) = self.windsor_state_mut(guid) {
                         s.combat_just_ended = true;
                         s.timer_ms = 5000;
@@ -2563,9 +2574,15 @@ impl Map {
 
     /// `bartleby_reset`.
     pub(super) fn bartleby_reset(&mut self, guid: ObjectGuid) {
-        // `SetFactionTemplateId(m_uiNormalFaction)`; no faction helper.
-        // NEEDS-MAP-HELPER: restore `normal_faction` when it differs.
-        let _ = self.bartleby_state_mut(guid).map(|s| s.normal_faction);
+        // `if (GetFactionTemplateId() != m_uiNormalFaction)
+        // SetFactionTemplateId(m_uiNormalFaction)`
+        // (`stormwind_city.cpp:54-55`) via the S6 faction write.
+        let normal = self
+            .bartleby_state_mut(guid)
+            .map_or(0, |s| s.normal_faction);
+        if normal != 0 && self.unit_faction_template_id(guid) != normal {
+            self.set_faction_template_id(guid, normal);
+        }
     }
 
     /// `bartleby_attacked_by` (; routed via
@@ -3324,8 +3341,11 @@ impl Map {
                     self.despawn_creature_now(furniture, 0);
                 }
             }
-            // NEEDS-MAP-HELPER: `SetFactionTemporary(415,
-            // RESTORE_RESPAWN | RESTORE_COMBAT_STOP)` (/200).
+            // `RemoveFlag(IMMUNE_TO_PLAYER | IMMUNE_TO_NPC |
+            // NOT_SELECTABLE)` + `SetFactionTemporary(415,
+            // TEMPFACTION_RESTORE_RESPAWN |
+            // TEMPFACTION_RESTORE_COMBAT_STOP)` (`boss_archaedas.cpp:190-196`)
+            // via the S6 temporary-faction stage.
             for field in [1u32, 2u32] {
                 if let Some(warder) = self.instance_get_data64(field) {
                     let flags = self.object_get_field(warder, offsets::UNIT_FIELD_FLAGS);
@@ -3336,6 +3356,12 @@ impl Map {
                             & !(ARCH_UNIT_FLAG_IMMUNE_TO_PLAYER
                                 | ARCH_UNIT_FLAG_IMMUNE_TO_NPC
                                 | ARCH_UNIT_FLAG_NOT_SELECTABLE),
+                    );
+                    self.set_faction_temporary(
+                        warder,
+                        415,
+                        crate::state::TEMPFACTION_RESTORE_RESPAWN
+                            | crate::state::TEMPFACTION_RESTORE_COMBAT_STOP,
                     );
                     self.cast_spell(
                         warder,

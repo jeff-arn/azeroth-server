@@ -663,17 +663,13 @@ impl Map {
             if target.is_empty() {
                 continue;
             }
-            // NEEDS-MAP-HELPER: `RestoreFaction` player arm (creature arm
-            // below restores the template faction from `info.faction`).
-            if self.creatures.contains_key(&target) || self.players.contains_key(&target) {
-                let faction = self.creatures.get(&target).map_or(0, |c| c.info.faction);
-                if self.creatures.contains_key(&target) {
-                    let _ = self.object_set_field(
-                        target,
-                        u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
-                        faction,
-                    );
-                }
+            // `if (Unit* pTarget = GetMap()->GetUnit(PlayerGuids[i]))
+            // pTarget->RestoreFaction()` (`boss_baroness_anastari.cpp:101-103`)
+            // via the S6 helper: the creature arm restores the template
+            // faction, the player arm replays the staged original (a
+            // no-op here — possess never stages one; S9 charm owner).
+            if self.lookup_unit(target).is_some() {
+                self.restore_faction(target);
             }
         }
     }
@@ -834,7 +830,12 @@ impl Map {
         }
         // End possess.
         self.remove_auras_due_to_spell(possessed_player, ANASTARI_SPELL_POSSESS);
-        // NEEDS-MAP-HELPER: `RestoreFaction` player arm (see JustDied).
+        // `pTarget->RestoreFaction()` (`boss_baroness_anastari.cpp:123-125`)
+        // via the S6 helper (player arm: no staged original, so a
+        // no-op; S9 charm owner).
+        if self.lookup_unit(possessed_player).is_some() {
+            self.restore_faction(possessed_player);
+        }
         let old = self.ai.get(&guid).and_then(|ai| ai.anastari()).map_or(
             (Position::default(), 0.0, [ObjectGuid::EMPTY; 10], [0.0; 10]),
             |s| {

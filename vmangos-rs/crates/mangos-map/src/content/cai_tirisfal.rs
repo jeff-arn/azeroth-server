@@ -606,10 +606,11 @@ impl Map {
         let Some(vorrel) = self.instance_get_data64(SM_DATA_VORREL) else {
             return;
         };
-        // `GetMap->GetUnit` (`interrogator_vishas`):
-        // any unit type; Vorrel is `SM_NPC_VORREL_SENGUTZ`, so the
-        // creature arm is the live one (players never carry his guid).
-        if !self.is_unit(vorrel) {
+        // `GetMap->GetUnit` (`interrogator_vishas`, `GetUnit` any-type
+        // arm): Vorrel is `SM_NPC_VORREL_SENGUTZ`, so the creature arm is
+        // the live one (players never carry his guid) via the S6 typed
+        // lookup.
+        if self.lookup_creature(vorrel).is_none() {
             return;
         }
         self.do_script_text(VISHAS_SAY_TRIGGER_VORREL, vorrel, None, -1);

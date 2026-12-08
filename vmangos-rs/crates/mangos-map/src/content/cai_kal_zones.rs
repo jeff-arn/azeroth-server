@@ -1441,9 +1441,10 @@ impl Map {
 
     /// `enraged_foulweald_just_died`.
     pub(super) fn enraged_foulweald_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `GetGameObject(moundGuid)` cross-AI link
-        // (`enraged_foulweald_just_died`)
-        // plus `DespawnOrUnsummon(60000)` timed arm.
+        // `GetGameObject(moundGuid)` cross-AI link + `DespawnOrUnsummon(60000)`
+        // timed arm: narrowed, owner GO glue (S12): `m_moundGUID` stays
+        // EMPTY on `Map` (write-only `SetMoundGuid`), so the S6 typed GO
+        // lookup has no operand.
         self.despawn_creature_now(guid, 0);
     }
 
@@ -2037,8 +2038,10 @@ impl Map {
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Piznik(s)) if s.in_event),
         );
         if in_event {
-            // NEEDS-MAP-HELPER: `GetPlayer(pGuid)` + `FailQuest(
-            // QUEST_GERENOS_ORDERS)`.
+            // `GetPlayer(pGuid)` + `FailQuest(QUEST_GERENOS_ORDERS)`:
+            // narrowed, owner quest-gossip glue (S10/S11): `m_playerGUID`
+            // is write-only here (no guid reaches `Map`), so the S6 typed
+            // lookup has no operand.
             if let Some(s) = self.piznik_state_mut(guid) {
                 s.in_event = false;
             }
@@ -2313,7 +2316,11 @@ impl Map {
             self.enter_combat(summoned, player);
         } else {
             self.despawn_creature_now(summoned, 0);
-            // NEEDS-MAP-HELPER: `RemoveCorpse`.
+            // `RemoveCorpse` after `ForcedDespawn` is an oracle no-op:
+            // `ForcedDespawn` sets `JUST_DIED` first, and the corpse
+            // guard (`Creature.cpp:263`, needs `CORPSE`) never fires
+            // (`darkshore.cpp:995`). Narrowed, owner darkshore lane:
+            // a live corpse-removal helper has no caller here.
             if let Some(s) = self.murkdeep_state_mut(guid) {
                 s.event_state = false;
             }
@@ -2446,13 +2453,15 @@ impl Map {
                 .unwrap_or((0, false));
             if phase == 0 && event_state && self.get_visibility(guid) == UnitVisibility::Off {
                 self.despawn_creature_now(guid, 0);
-                // NEEDS-MAP-HELPER: `RemoveCorpse`.
+                // No-op `RemoveCorpse` per the just-summoned arm above
+                // (`darkshore.cpp:1069`): the live creature never reaches
+                // `CORPSE` (`Creature.cpp:263`).
                 return;
             }
             if phase != 0 {
                 if !event_state {
                     self.despawn_creature_now(guid, 0);
-                    // NEEDS-MAP-HELPER: `RemoveCorpse`.
+                    // No-op `RemoveCorpse`, same arm (`darkshore.cpp:1077`).
                     return;
                 }
                 let due = {
@@ -2494,7 +2503,8 @@ impl Map {
                                 self.attack_start(guid, player);
                             } else {
                                 self.despawn_creature_now(guid, 0);
-                                // NEEDS-MAP-HELPER: `RemoveCorpse`.
+                                // No-op `RemoveCorpse`, same arm
+                                // (`darkshore.cpp:1108`).
                             }
                             if let Some(s) = self.murkdeep_state_mut(guid) {
                                 s.event_phase = 0;
@@ -2645,8 +2655,10 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetGameObject(guidMagnet)` + ghost-magnet
-            // spectre-died hook.
+            // `GetGameObject(guidMagnet)` + ghost-magnet spectre-died hook:
+            // narrowed, owner GO glue (S12): `m_guidMagnet` is link
+            // write-only here (no guid reaches `Map`), so the S6 typed GO
+            // lookup has no operand.
             if let Some(s) = self.magrami_spectre_state_mut(guid) {
                 s.corpse_timer_ms = 150_000;
             }
@@ -3379,7 +3391,9 @@ impl Map {
             if let Some(s) = self.eranikus_state_mut(guid) {
                 s.priestess_guids.push(summoned);
             }
-            // NEEDS-MAP-HELPER: `SetFactionTemplateId(495)`.
+            // `pSummoned->SetFactionTemplateId(495)` (escort faction,
+            // `moonglade.cpp:1063`) via the S6 faction write.
+            self.set_faction_template_id(summoned, 495);
             let l = ERANIKUS_TYRANDE_LOCS[1];
             // `get_random_point(tyrandeLoc[1], 10.0)` start.
             let dest = self
@@ -5041,9 +5055,12 @@ impl Map {
             .anachronos_state_mut(guid)
             .map(|s| s.qiraji_warrior_guids.clone())
             .unwrap_or_default();
-        // NEEDS-MAP-HELPER: map unit lookup for the explicit
-        // iterator type; the tracked list below is the
-        // implemented source.
+        // `GetMap()->GetCreature(guid)` null-skip (`silithus.cpp:1496`):
+        // the kind gate rides the S6 typed lookup.
+        let guids: Vec<ObjectGuid> = guids
+            .into_iter()
+            .filter(|g| self.lookup_creature(*g).is_some())
+            .collect();
         for g in guids {
             // `CastSpell(pTemp, 25171)` until time stop.
             let _ = self.cast_spell(

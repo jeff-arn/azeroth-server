@@ -5735,4 +5735,84 @@ mod facing_windsor_tests {
             "windsor faces general (due east), got {windsor_o}"
         );
     }
+
+    /// S6b: tick 71 stages the combat faction on Bolvar — not on the
+    /// dragons (`quest_stormwind_rendezvous.cpp:658`). The staged
+    /// original lets the finale `ClearTemporaryFaction` restore it.
+    #[test]
+    fn windsor_tick_71_factions_bolvar_not_dragons() {
+        const ONYXIA_ENTRY: u32 = 12_756;
+        const BOLVAR_ENTRY: u32 = 1748;
+        const DRAGON_ENTRY: u32 = 12_739;
+        const BOLVAR_COMBAT_FACTION: u32 = 11;
+        let stores = Arc::new({
+            let mut stores = windsor_stores();
+            for entry in [ONYXIA_ENTRY, BOLVAR_ENTRY, DRAGON_ENTRY] {
+                stores.creature_templates = CreatureTemplates::from_entries_for_tests(
+                    stores
+                        .creature_templates
+                        .iter()
+                        .map(|(_, info)| info.clone())
+                        .chain(std::iter::once(CreatureInfo {
+                            entry,
+                            display_id: [100, 0, 0, 0],
+                            display_probability: [100, 0, 0, 0],
+                            display_total_probability: 100,
+                            faction: 100,
+                            ..Default::default()
+                        }))
+                        .collect(),
+                );
+            }
+            stores
+        });
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(42),
+        );
+        let windsor = map
+            .summon_creature(
+                WINDSOR_ENTRY,
+                Position::new(0.0, 0.0, 0.0, 3.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("summon windsor");
+        map.ensure_ai(windsor);
+        let near = Position::new(10.0, 0.0, 0.0, 0.0);
+        for entry in [ONYXIA_ENTRY, BOLVAR_ENTRY, DRAGON_ENTRY] {
+            map.summon_creature(entry, near, ObjectGuid::EMPTY, 0, 0)
+                .expect("summon case-71 actor");
+        }
+        let dragon = map
+            .creatures
+            .iter()
+            .find(|(_, c)| c.info.entry == DRAGON_ENTRY)
+            .map(|(g, _)| *g)
+            .expect("dragon summoned");
+        if let Some(s) = map.windsor_state_mut(windsor) {
+            s.drag_guids[0] = dragon;
+        }
+        arm_tick(&mut map, windsor, 71);
+        let bolvar = map
+            .creatures
+            .iter()
+            .find(|(_, c)| c.info.entry == BOLVAR_ENTRY)
+            .map(|(g, _)| *g)
+            .expect("bolvar summoned");
+        assert_eq!(
+            map.unit_faction_template_id(bolvar),
+            BOLVAR_COMBAT_FACTION,
+            "tick 71 stages faction 11 on Bolvar"
+        );
+        assert_eq!(
+            map.unit_faction_template_id(dragon),
+            100,
+            "tick 71 leaves the staged dragon on its template faction"
+        );
+    }
 }

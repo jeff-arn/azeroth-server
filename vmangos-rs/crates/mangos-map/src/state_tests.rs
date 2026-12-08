@@ -303,7 +303,6 @@ fn lookups_are_kind_guarded() {
     assert_eq!(fx.map.lookup_unit(ObjectGuid::EMPTY), None);
     assert_eq!(fx.map.lookup_creature(fx.monster), Some(fx.monster));
     assert_eq!(fx.map.lookup_creature(fx.player), None);
-    assert_eq!(fx.map.lookup_gameobject(fx.monster), None);
 }
 
 /// Nearest-by-entry scans pick the closest in-radius match
@@ -340,9 +339,10 @@ fn nearest_by_entry_picks_closest_in_radius() {
         None
     );
     assert_eq!(
-        fx.map.lookup_gameobject(go_near),
+        fx.map
+            .nearest_gameobject_by_entry(SHIELD_ENTRY, center, CONTACT_DISTANCE),
         Some(go_near),
-        "spawned shield resolves through the typed GO lookup"
+        "spawned shield still resolves through the nearest-GO lookup"
     );
 }
 
@@ -354,10 +354,8 @@ fn faction_temporary_stage_clear_restore() {
     assert_eq!(fx.map.unit_faction_template_id(fx.monster), MONSTER_TPL);
     fx.map.set_faction_temporary(fx.monster, PLAYER_TPL, 1);
     assert_eq!(fx.map.unit_faction_template_id(fx.monster), PLAYER_TPL);
-    assert_eq!(fx.map.temp_faction_flags_of(fx.monster), Some(1));
     fx.map.clear_temporary_faction(fx.monster);
     assert_eq!(fx.map.unit_faction_template_id(fx.monster), MONSTER_TPL);
-    assert_eq!(fx.map.temp_faction_flags_of(fx.monster), None);
     fx.map.set_faction_template_id(fx.monster, PLAYER_TPL);
     assert_eq!(fx.map.unit_faction_template_id(fx.monster), PLAYER_TPL);
     fx.map.restore_faction(fx.monster);
@@ -377,7 +375,6 @@ fn restore_faction_player_uses_recorded_original() {
     fx.map.set_faction_template_id(fx.player, MONSTER_TPL);
     fx.map.set_faction_temporary(fx.player, PLAYER_TPL, 0);
     assert_eq!(fx.map.unit_faction_template_id(fx.player), PLAYER_TPL);
-    assert_eq!(fx.map.temp_faction_flags_of(fx.player), Some(0));
     fx.map.restore_faction(fx.player);
     assert_eq!(fx.map.unit_faction_template_id(fx.player), MONSTER_TPL);
     fx.map.set_faction_template_id(fx.player, MONSTER_TPL);
@@ -456,7 +453,10 @@ fn clear_temporary_fallback_and_charm_guard() {
     fx.map.set_faction_temporary(pet, PLAYER_TPL, 1);
     fx.map.clear_temporary_faction(pet);
     assert_eq!(fx.map.unit_faction_template_id(pet), PLAYER_TPL);
-    assert_eq!(fx.map.temp_faction_flags_of(pet), Some(1));
+    // The staged template survives the charm guard, and the restore
+    // routes back through the same guard, so it stays put as well.
+    fx.map.restore_faction(pet);
+    assert_eq!(fx.map.unit_faction_template_id(pet), PLAYER_TPL);
 }
 
 /// The flag const matches the targetability read arm: setting it
@@ -543,4 +543,25 @@ fn delayed_unsummon_rejects_non_pets() {
     fx.map
         .delayed_unsummon_pet(ObjectGuid::EMPTY, 0, PET_SAVE_AS_DELETED_MODE);
     assert!(fx.map.pet_unsummons_due.is_empty());
+}
+
+/// `KillPlayersInStomach` (`instance_temple_of_ahnqiraj.cpp:649`): every
+/// listed player dies and leaves the list; the helper reports the drain.
+/// (God-mode carve-out unmodeled per the helper docs.)
+#[test]
+fn kill_players_in_stomach_kills_listed_players() {
+    let mut fx = setup(22);
+    fx.map.instance = crate::content::InstanceState::for_script("instance_temple_of_ahnqiraj");
+    assert!(fx.map.unit_is_alive(fx.player));
+    fx.map.aq40_add_player_to_stomach(fx.player);
+    assert!(fx.map.aq40_player_in_stomach(fx.player));
+    assert!(fx.map.aq40_kill_players_in_stomach());
+    assert!(
+        !fx.map.unit_is_alive(fx.player),
+        "stomach-listed player dies"
+    );
+    assert!(
+        !fx.map.aq40_player_in_stomach(fx.player),
+        "drained list drops the player"
+    );
 }
