@@ -196,7 +196,7 @@ impl Map {
 
     /// At-war cap for the reaction gate: true when the player's stored
     /// reputation flags for `faction` carry `AtWar`.
-    fn reputation_at_war(&self, player: &Player, faction: u32) -> bool {
+    pub(crate) fn reputation_at_war(&self, player: &Player, faction: u32) -> bool {
         let Some(entry) = self.stores.factions.get(faction) else {
             return false;
         };

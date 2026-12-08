@@ -311,7 +311,7 @@ const SI_NPC_NECROPOLIS_RELAY: u32 = 16_386;
 const SI_NPC_DAMAGED_SHARD: u32 = 16_172;
 const SI_NPC_CULTIST_ENGINEER: u32 = 16_230;
 const SI_NPC_SHADOW_OF_DOOM: u32 = 16_143;
-// Dropped (entry gate, value kept): SI_NPC_FLAMESHOCKER 16383.
+const SI_NPC_FLAMESHOCKER: u32 = 16_383;
 // Dropped (finder scan NEEDS, value kept): SI_NPC_FINDER 16356.
 // Dropped (entry gate, values kept): spawners 16306/16336/16338.
 const SI_NPC_GHOUL_BERSERKER: u32 = 16_141;
@@ -2094,9 +2094,18 @@ impl Map {
     /// `ysondre_special`.
     fn ysondre_special(&mut self, guid: ObjectGuid) -> bool {
         self.do_cast_spell_if_can(guid, YSONDRE_SPELL_SUMMONDRUIDS, CastTarget::SelfCast);
-        // NEEDS-MAP-HELPER: counts alive non-GM players on the threat list;
-        // no threat-list-scan helper found, fixed warband of 3 kept.
-        let attackers: u8 = 3;
+        // Warband size (`boss_ysondre.cpp:55`): alive
+        // non-GM players on the threat list.
+        let attackers: u8 = self
+            .threat_targets_sorted(guid)
+            .into_iter()
+            .filter(|t| {
+                self.players.contains_key(t)
+                    && self.unit_is_alive(*t)
+                    && !self.player_is_game_master(*t)
+            })
+            .count()
+            .min(u8::MAX as usize) as u8;
         let mut amount = if attackers < 20 {
             ((attackers as f32) * 0.75) as u8
         } else {
@@ -3243,14 +3252,43 @@ impl Map {
 
     /// `doctor_free_bunk` (416-440): free bunk picker.
     /// Returns an index into the faction bunk table (0..7 alliance, 0..6 horde).
-    #[allow(clippy::unused_self)]
     #[allow(clippy::unnecessary_wraps)]
     fn doctor_free_bunk(&mut self, guid: ObjectGuid) -> Option<u32> {
-        // NEEDS-MAP-HELPER: tests live patients within 1.0 of each bunk and
-        // picks randomly; no creature-proximity-scan helper found. Always
-        // returns bunk 0 so the spawn arm stays live.
-        let _ = guid;
-        Some(0)
+        // Free-bunk picker (`npcs_special.cpp:416`): bunks
+        // within 3D 1.0 of a tracked patient drop out; random
+        // pick among the rest, `None` when full.
+        let (alliance, patients) = self
+            .ai
+            .get(&guid)
+            .and_then(|ai| match &ai.script {
+                Some(CreatureScriptAi::Doctor(s)) => Some((s.is_alliance, s.patient_guids.clone())),
+                _ => None,
+            })
+            .unwrap_or((true, Vec::new()));
+        let top: u32 = if alliance { 7 } else { 6 };
+        let mut free: Vec<u32> = (0..top).collect();
+        for p in patients {
+            let Some(pp) = self.unit_position(p) else {
+                continue;
+            };
+            free.retain(|b| {
+                Self::doctor_bunk(alliance, *b).is_none_or(|(x, y, z, _)| {
+                    let dx = pp.x - x;
+                    let dy = pp.y - y;
+                    let dz = pp.z - z;
+                    (dx * dx + dy * dy + dz * dz).sqrt() >= 1.0
+                })
+            });
+            if free.is_empty() {
+                return None;
+            }
+        }
+        if free.is_empty() {
+            return None;
+        }
+        let n = u32::try_from(free.len()).unwrap_or(1).saturating_sub(1);
+        let idx = usize::try_from(self.rng.urand(0, n)).unwrap_or(0);
+        free.get(idx).copied()
     }
 
     /// Alliance (7) / horde (6) patient bunks.
@@ -3288,8 +3326,16 @@ impl Map {
             self.doctor_end_event(guid, true);
             return;
         }
-        // NEEDS-MAP-HELPER: requires the player within
-        // `DEFAULT_VISIBILITY_DISTANCE`; no visibility helper found, assumed near.
+        // Event player must stay within
+        // `DEFAULT_VISIBILITY_DISTANCE` (100yd, 3D;
+        // `npcs_special.cpp:443`).
+        let near = match (self.unit_position(guid), self.unit_position(player)) {
+            (Some(a), Some(b)) => crate::visibility::dist3d(a, b) <= 100.0,
+            _ => false,
+        };
+        if !near {
+            return;
+        }
         let due = {
             let Some(s) = self.doctor_state_mut(guid) else {
                 return;
@@ -3306,9 +3352,8 @@ impl Map {
         }
         let alliance = self.doctor_state_mut(guid).is_some_and(|s| s.is_alliance);
         if let Some(bunk) = self.doctor_free_bunk(guid) {
-            // NEEDS-MAP-HELPER: picks `AllianceSoldierId/HordeSoldierId
-            // [urand(0, 2)]` (12938/12936/12937 or 12923/12924/12925); entry
-            // table kept inline.
+            // Soldier entry table
+            // (12938/12936/12937 or 12923/12924/12925).
             let roll = self.rng.urand(0, 2);
             let entry = if alliance {
                 match roll {
@@ -3668,9 +3713,11 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: gates on victim `GetPowerType == POWER_MANA`;
-            // no power-type helper found, cast kept unconditional.
-            if let Some(victim) = self.unit_victim(guid) {
+            // Mana-burn gate: victim must be a mana user
+            // (`POWER_MANA` is 0).
+            if let Some(victim) = self.unit_victim(guid)
+                && self.unit_power_type(victim) == 0
+            {
                 self.do_cast_spell_if_can(guid, PET_SPELL_MANABURN, CastTarget::Unit(victim));
             }
             let next = self.rng.urand(9800, 15_200);
@@ -3862,12 +3909,13 @@ impl Map {
     pub(super) fn cannonball_runner_reset(&mut self, _guid: ObjectGuid) {}
 
     pub(super) fn cannonball_runner_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `SelectRandomUnfriendlyTarget(nullptr, 40.0,
-        // true)`; `select_attacking_target` needs a threat list, so the random
-        // acquisition is not modeled — reviewer to wire `select_random_hostile`
-        // or a new radius helper.
+        // Map-scan acquisition (`npcs_special.cpp:877`):
+        // random unfriendly in 40yd, front arc, no
+        // valid-target screen.
         if self.bot_casting_spell(guid).is_none() {
-            if let Some(target) = self.select_random_hostile(guid) {
+            if let Some(target) =
+                self.select_random_unfriendly_screened(guid, None, 40.0, false, true)
+            {
                 self.do_cast_spell_if_can(guid, PET_SPELL_CANNON_FIRE, CastTarget::Unit(target));
             }
         }
@@ -5094,10 +5142,13 @@ impl Map {
         attacker: ObjectGuid,
         damage: &mut u32,
     ) {
-        // NEEDS-MAP-HELPER: compares faction templates (`GetFactionTemplateEntry`
-        // both sides); no faction helper found, damage zeroed unconditionally.
-        let _ = (guid, attacker);
-        *damage = 0;
+        // Crossed-faction chip damage only
+        // (`scourge_invasion.cpp:611`): only the shard's own
+        // template (minions, the shard itself) deals damage.
+        if self.unit_faction_template_id(attacker) != self.unit_faction_template_id(guid) {
+            *damage = 0;
+        }
+        let _ = guid;
     }
 
     /// `NecroticShard::HealedBy` (615-616): no healing possible (`uiHealedAmount
@@ -5572,10 +5623,21 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Scourge strike: charmer/owner-player (or player) victims die outright.
-        // NEEDS-MAP-HELPER: `is_charmer_or_owner_player_or_player_itself` +
-        // `IsValidAttackTarget`; none found, cast kept on the victim.
-        let _ = self.do_cast_spell_if_can(guid, SI_SPELL_SCOURGE_STRIKE, CastTarget::Unit(victim));
+        // Scourge strike (`scourge_invasion.cpp:996`): non-flameshocker,
+        // victim in 30yd, victim not player-controlled, valid target.
+        let entry = self.creatures.get(&guid).map(|c| c.info.entry);
+        let in_range = match (self.unit_position(guid), self.unit_position(victim)) {
+            (Some(a), Some(b)) => crate::visibility::dist3d(a, b) <= 30.0,
+            _ => false,
+        };
+        if entry != Some(SI_NPC_FLAMESHOCKER)
+            && in_range
+            && !self.attacker_is_player_controlled(victim)
+            && self.unit_valid_attack_target(guid, victim)
+        {
+            let _ =
+                self.do_cast_spell_if_can(guid, SI_SPELL_SCOURGE_STRIKE, CastTarget::Unit(victim));
+        }
         // Mindflay / fear rot (<=).
         let mind_on = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::ScourgeMinion(s)) if s.mindflay_on),
@@ -6147,10 +6209,9 @@ impl Map {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // NEEDS-MAP-HELPER: `can_initiate_attack` (hostile + targetable +
-        // LOS); no faction/LOS helpers found, victim-absence only.
-        let _ = who;
-        // Proximity pull is drive-owned; no explicit `AttackStart`.
+        // Full gate set, no radius arm
+        // (`world_event_wareffort.cpp:860`).
+        self.custom_gated_pull(guid, who, None);
     }
 
     /// `infantryman_just_died`: respawn seat (followers) +
@@ -6554,13 +6615,11 @@ impl Map {
         }
     }
 
-    /// `saurfang_move_in_line_of_sight`.
-    /// NEEDS-MAP-HELPER: bypasses `AttackStart` into `EnterCombatWithTarget`;
-    /// approximated with the drive path.
+    /// `saurfang_move_in_line_of_sight`: full gate set, no
+    /// radius arm, into the dungeon threat-add path
+    /// (`world_event_wareffort.cpp:1273`).
     pub(super) fn saurfang_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        if self.unit_victim(guid).is_none() {
-            self.attack_start(guid, who);
-        }
+        self.custom_gated_pull(guid, who, None);
     }
 
     /// `saurfang_movement_inform`: gate-path advance.
@@ -6726,8 +6785,9 @@ impl Map {
             }
         };
         if charge_due {
-            // NEEDS-MAP-HELPER: `get_victim_in_range(8, 25)` + `IsValidAttackTarget`;
-            // victim used directly.
+            // Charge targets the victim directly
+            // (`world_event_wareffort.cpp:1381`); no range
+            // gate on the live path.
             if self.do_cast_spell_if_can(guid, WE_SPELL_SF_CHARGE, CastTarget::Unit(victim)) {
                 let next = self.rng.urand(6000, 10_000);
                 if let Some(s) = self.saurfang_state_mut(guid) {

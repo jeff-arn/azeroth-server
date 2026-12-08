@@ -1918,22 +1918,10 @@ impl Map {
     }
 
     pub(super) fn anubrekhan_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // 55yd custom pull, feign-death exempt.
-        // NEEDS-MAP-HELPER: feign-death aura check
-        // (`SPELL_AURA_FEIGN_DEATH`) and in-combat gate on the
-        // script unit; proximity pull itself:
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 55.0 * 55.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
-        }
+        // 55yd custom pull (`boss_anubrekhan.cpp:320`):
+        // player, out of combat, 3D range, feign-death
+        // exempt, then `attack_start`.
+        self.custom_aggro_pull(guid, who, 55.0, false);
     }
 
     pub(super) fn anubrekhan_just_reached_home(&mut self, guid: ObjectGuid) {
@@ -2002,12 +1990,12 @@ impl Map {
                 0,
             ) {
                 self.set_in_combat_with_zone(cs);
-                // NEEDS-MAP-HELPER: picks
-                // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`
-                // on the scarab, `AttackStart`s it and adds 5000
-                // threat (`AddThreat` with a value; `add_threat`
-                // takes f32 — integrator to confirm scale).
-                let _ = cs;
+                // Random-target stick (`boss_anubrekhan.cpp:355`):
+                // `AttackStart` + 5000 threat on the pick.
+                if let Some(target) = self.select_attacking_target(cs, 0, 0, 0x100) {
+                    self.attack_start(cs, target);
+                    self.add_threat(cs, target, 5000.0);
+                }
             }
         }
         self.despawn_creature_now(dead, 0);
@@ -2062,19 +2050,18 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: targets
-                // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`
-                // — random-target selector, not the victim.
-                if self.do_cast_spell_if_can(guid, ANUB_SPELL_IMPALE, CastTarget::Unit(victim)) {
-                    let next = self.rng.urand(12_000, 18_000);
-                    if let Some(s) = self.anubrekhan_state_mut(guid) {
-                        s.impale_timer_ms = next;
-                        s.restore_target_timer_ms = 1000;
-                        // `set_in_front` onto the impale target
-                        // (here the victim).
-                        self.set_facing_to_object(guid, victim);
-                        // `set_target_guid` onto the impale target.
-                        self.bot_set_target(guid, victim);
+                // Random-target impale (`boss_anubrekhan.cpp:403`):
+                // face + retarget onto the pick, then cast.
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
+                    self.set_facing_to_object(guid, target);
+                    self.bot_set_target(guid, target);
+                    if self.do_cast_spell_if_can(guid, ANUB_SPELL_IMPALE, CastTarget::Unit(target))
+                    {
+                        let next = self.rng.urand(12_000, 18_000);
+                        if let Some(s) = self.anubrekhan_state_mut(guid) {
+                            s.impale_timer_ms = next;
+                            s.restore_target_timer_ms = 1000;
+                        }
                     }
                 }
             }
@@ -2134,9 +2121,11 @@ impl Map {
                         s.summoned_crypt_guards.push(cg);
                     }
                     self.set_in_combat_with_zone(cg);
-                    // NEEDS-MAP-HELPER: `attack_start`s the new
-                    // guard onto a random target
-                    // (`SelectAttackingTarget(RANDOM, 0)`).
+                    // Random-target stick on the guard itself
+                    // (`boss_anubrekhan.cpp:446`).
+                    if let Some(target) = self.select_attacking_target(cg, 0, 0, 0x100) {
+                        self.attack_start(cg, target);
+                    }
                 }
             }
         }
@@ -2347,9 +2336,11 @@ impl Map {
             }
         };
         if rain_due {
-            // NEEDS-MAP-HELPER: targets
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
-            if self.do_cast_spell_if_can(guid, FAER_SPELL_RAINOFFIRE, CastTarget::Unit(victim)) {
+            // Random-target rain (`boss_faerlina.cpp:176`):
+            // the timer only resets on a landed cast.
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100)
+                && self.do_cast_spell_if_can(guid, FAER_SPELL_RAINOFFIRE, CastTarget::Unit(target))
+            {
                 let next = self.rng.urand(8000, 12_000);
                 if let Some(s) = self.faerlina_state_mut(guid) {
                     s.rain_of_fire_timer_ms = next;
@@ -2519,33 +2510,32 @@ impl Map {
         let _ = (guid, target);
     }
 
-    // Large-radius pull helper : 74yd scan, 1s
-    // cadence. Takes/stores the caller's `pull_check_ms` by
-    // value (borrow-safe) and `AttackStart`s the first player
-    // in range. Visibility/LOS/dungeon-threat gates are
-    // NEEDS-MAP-HELPER.
+    // Large-radius pull helper (`boss_four_horsemen.cpp:130`):
+    // 74yd scan, 1s cadence. Takes/stores the caller's
+    // `pull_check_ms` by value (borrow-safe); the full gate
+    // set fires per player. Visibility detection is
+    // unmodeled (every unit reads visible).
     fn hm4_aggro_radius(&mut self, guid: ObjectGuid, pull_check_ms: u32, diff_ms: u32) -> u32 {
         if pull_check_ms >= diff_ms {
             return pull_check_ms.saturating_sub(diff_ms);
         }
-        // NEEDS-MAP-HELPER: gates on instance data !=
-        // NOT_STARTED/FAIL, map id, visibility detect, LOS,
-        // dungeon threat-add path (`SetInCombatWith` +
-        // `AddThreat` when already in combat).
-        if let Some(me) = self.unit_position(guid) {
-            let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
-            for p in players {
-                if !self.unit_is_alive(p) {
-                    continue;
-                }
-                if let Some(pp) = self.unit_position(p) {
-                    let dx = pp.x - me.x;
-                    let dy = pp.y - me.y;
-                    if dx * dx + dy * dy <= 74.0 * 74.0 {
-                        self.attack_start(guid, p);
-                        break;
-                    }
-                }
+        // Large aggro scan (`boss_four_horsemen.cpp:130`):
+        // Naxxramas-only (`MAP_NAXXRAMAS`, 533), skipped once
+        // the encounter starts or fails; visibility detection
+        // is unmodeled (every unit reads visible).
+        if self.id() != 533 {
+            return 1000;
+        }
+        if let Some(data) = self.instance_get_data(NAX_TYPE_FOUR_HORSEMEN)
+            && data != NAX_NOT_STARTED
+            && data != NAX_FAIL
+        {
+            return 1000;
+        }
+        let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
+        for p in players {
+            if self.custom_gated_pull(guid, p, Some(74.0)) {
+                break;
             }
         }
         1000
@@ -2629,20 +2619,14 @@ impl Map {
     }
 
     pub(super) fn blaumeux_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // 75yd custom pull shared by all horsemen.
-        // NEEDS-MAP-HELPER: map-id gate, LOS/accessible checks,
-        // dungeon threat-add path.
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 75.0 * 75.0
-            }
-            _ => false,
-        };
-        if dist_ok && !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
+        // 75yd custom pull shared by all horsemen
+        // (`boss_four_horsemen.cpp:183`): Naxxramas-only with
+        // the initiate/targetable/hostile/accessible/LOS gates
+        // and the dungeon threat-add arm.
+        if self.id() != 533 {
+            return;
         }
+        self.custom_gated_pull(guid, who, Some(75.0));
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2860,17 +2844,12 @@ impl Map {
     }
 
     pub(super) fn mograine_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 75.0 * 75.0
-            }
-            _ => false,
-        };
-        if dist_ok && !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
+        // Shared 75yd horsemen pull (see
+        // `blaumeux_move_in_line_of_sight`).
+        if self.id() != 533 {
+            return;
         }
+        self.custom_gated_pull(guid, who, Some(75.0));
     }
 
     pub(super) fn mograine_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -3031,17 +3010,12 @@ impl Map {
     }
 
     pub(super) fn korthazz_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 75.0 * 75.0
-            }
-            _ => false,
-        };
-        if dist_ok && !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
+        // Shared 75yd horsemen pull (see
+        // `blaumeux_move_in_line_of_sight`).
+        if self.id() != 533 {
+            return;
         }
+        self.custom_gated_pull(guid, who, Some(75.0));
     }
 
     #[allow(clippy::too_many_lines)] //-mandated per-ability legs.
@@ -3232,17 +3206,12 @@ impl Map {
     }
 
     pub(super) fn zeliek_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 75.0 * 75.0
-            }
-            _ => false,
-        };
-        if dist_ok && !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
+        // Shared 75yd horsemen pull (see
+        // `blaumeux_move_in_line_of_sight`).
+        if self.id() != 533 {
+            return;
         }
+        self.custom_gated_pull(guid, who, Some(75.0));
     }
 
     pub(super) fn zeliek_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -3429,20 +3398,10 @@ impl Map {
     }
 
     pub(super) fn gluth_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // 49yd sewer-pipe pull, feign-death exempt.
-        // NEEDS-MAP-HELPER: feign-death aura check on `who`.
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 49.0 * 49.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
-        }
+        // 49yd sewer-pipe pull (`boss_gluth.cpp:109`):
+        // player, out of combat, 3D range, feign-death
+        // exempt, then `attack_start`.
+        self.custom_aggro_pull(guid, who, 49.0, false);
     }
 
     pub(super) fn gluth_spell_hit(&mut self, guid: ObjectGuid, _caster: ObjectGuid, spell_id: u32) {
@@ -3451,9 +3410,8 @@ impl Map {
         if spell_id != GLUTH_SPELL_DECIMATE {
             return;
         }
-        // NEEDS-MAP-HELPER: iterates the map player list
-        // (`GetMap->GetPlayers`); approximated over known
-        // players here.
+        // Decimate splash (`boss_gluth.cpp:140`): every
+        // living player takes the splash spell.
         let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
         for p in players {
             if self.unit_is_alive(p) {
@@ -3520,8 +3478,11 @@ impl Map {
             300_000,
         ) {
             self.set_in_combat_with_zone(z);
-            // NEEDS-MAP-HELPER: `attack_start`s a
-            // `SelectAttackingTarget(RANDOM, 0)` target.
+            // Random-target stick, selected on Gluth
+            // (`boss_gluth.cpp:293`).
+            if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
+                self.attack_start(z, target);
+            }
         }
     }
 
@@ -4380,9 +4341,12 @@ impl Map {
     }
 
     fn grobbulus_cast_mutagen_injection(&mut self, guid: ObjectGuid) -> bool {
-        // NEEDS-MAP-HELPER: scans the raw threat list for
-        // players (`ToPlayer`) without the injection aura and
-        // excludes `IsNonMeleeSpellCasted(true)` casts.
+        // Custom selector (`boss_grobbulus.cpp:120`): only
+        // players without the injection aura, skipped while
+        // the boss itself casts.
+        if self.bot_casting_spell(guid).is_some() {
+            return false;
+        }
         let no_aura: Vec<ObjectGuid> = self
             .threat_targets_sorted(guid)
             .into_iter()
@@ -4434,8 +4398,17 @@ impl Map {
     }
 
     fn grobbulus_update_slime_stream(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `CanReachWithMeleeAutoAttack`
-        // gate ; timer structure only:
+        // Reach reset (`boss_grobbulus.cpp:158`): in melee
+        // reach the timer just re-arms.
+        if self
+            .unit_victim(guid)
+            .is_some_and(|v| self.can_reach_melee(guid, v))
+        {
+            if let Some(s) = self.grobbulus_state_mut(guid) {
+                s.slime_stream_timer_ms = GROB_SLIMESTREAM_REPEAT_CD;
+            }
+            return;
+        }
         let due = {
             let Some(s) = self.grobbulus_state_mut(guid) else {
                 return;
@@ -4610,11 +4583,8 @@ impl Map {
     }
 
     pub(super) fn heigan_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // Dance-phase blind + x > 2825 cutoff.
-        // NEEDS-MAP-HELPER: `CanInitiateAttack`,
-        // `IsTargetableBy`, `IsHostileTo`,
-        // `IsInAccessablePlaceFor`, `IsWithinLOSInMap`, and
-        // the dungeon threat-add path.
+        // Dance-phase blind + x > 2825 cutoff, then the full
+        // gate set with no radius arm (`boss_heigan.cpp:155`).
         let dancing = self
             .ai
             .get(&guid)
@@ -4633,9 +4603,7 @@ impl Map {
         if past_cutoff {
             return;
         }
-        if !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
-        }
+        self.custom_gated_pull(guid, who, None);
     }
 
     pub(super) fn heigan_killed_unit(&mut self, guid: ObjectGuid, _victim: ObjectGuid) {
@@ -4857,10 +4825,27 @@ impl Map {
     }
 
     fn heigan_check_manausers(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: scans the threat list for
-        // alive players with `POWER_MANA` inside 28yd (no
-        // power-type helper on `Map`).
-        if self.do_cast_spell_if_can(guid, HEIG_SPELL_MANABURN, CastTarget::SelfCast) {
+        // Mana-user scan (`boss_heigan.cpp:383`): alive
+        // `POWER_MANA` players within 28yd 3D gate the
+        // self-cast; 3s repeat when found, 1s otherwise.
+        let me = self.unit_position(guid).unwrap_or_default();
+        let mut found = false;
+        for t in self.threat_targets_sorted(guid) {
+            if !self.players.contains_key(&t)
+                || !self.unit_is_alive(t)
+                || self.unit_power_type(t) != 0
+            {
+                continue;
+            }
+            if self
+                .unit_position(t)
+                .is_some_and(|p| crate::visibility::dist3d(me, p) < 28.0)
+            {
+                found = true;
+                break;
+            }
+        }
+        if found && self.do_cast_spell_if_can(guid, HEIG_SPELL_MANABURN, CastTarget::SelfCast) {
             if let Some(s) = self.heigan_state_mut(guid) {
                 s.manaburn_timer_ms = 3000;
             }
@@ -5056,11 +5041,10 @@ impl Map {
 
     #[allow(dead_code)] // NO-DISPATCHER-YET
     fn kt_p1_attack_start(&mut self, guid: ObjectGuid, who: ObjectGuid, has_aggroed: bool) -> bool {
-        // Returns true when the engine attack proceeds (
-        // base `attack_start`).
-        // NEEDS-MAP-HELPER: gates the latch-attack on
-        // 30yd 2D proximity (`ALCOVE_ADD_PULL_RADIUS`); the
-        // distance check below approximates it.
+        // Latch-attack (`boss_kelthuzad.cpp:176`): engaged
+        // adds attack directly, else 2D proximity under
+        // `ALCOVE_ADD_PULL_RADIUS` fires `ActualAttack`
+        // (300 threat + attack).
         if has_aggroed {
             self.attack_start(guid, who);
             return true;
@@ -5087,13 +5071,12 @@ impl Map {
         who: ObjectGuid,
         has_aggroed: bool,
     ) {
+        // Both arms delegate to the scripted base, which is
+        // an empty virtual (`CreatureAI.h:66`), so a gated
+        // no-op either way (`boss_kelthuzad.cpp:187`).
         if has_aggroed {
-            // NEEDS-MAP-HELPER: base base `move_in_line_of_sight`
-            // proximity pull on the script unit.
             return;
         }
-        // NEEDS-MAP-HELPER: pulls within 30yd when hostile
-        // (`IsHostileTo` unmodeled); approximated:
         let close = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -5102,8 +5085,8 @@ impl Map {
             }
             _ => false,
         };
-        if close {
-            // NEEDS-MAP-HELPER: base MLOS pull.
+        if close && self.unit_hostile_to(guid, who) {
+            // Empty base pull.
         }
     }
 
@@ -5588,9 +5571,9 @@ impl Map {
                     s.frost_blast_timer_ms = 1000;
                 }
             } else {
-                // NEEDS-MAP-HELPER: targets
-                // `SelectAttackingTarget(RANDOM, 1)` (skip tank).
-                if let Some(t) = self.select_random_hostile(guid) {
+                // Random non-tank pick
+                // (`boss_kelthuzad.cpp:658`: `RANDOM, 1`).
+                if let Some(t) = self.select_attacking_target(guid, 0, 1, 0x100) {
                     if self.do_cast_spell_if_can(guid, KT_SPELL_FROST_BLAST, CastTarget::Unit(t)) {
                         let next = self.rng.urand(30_000, 60_000);
                         if let Some(s) = self.kelthuzad_state_mut(guid) {
@@ -5750,9 +5733,24 @@ impl Map {
             })
             .unwrap_or(false)
         {
-            // NEEDS-MAP-HELPER: also keeps the head alive
-            // via `CheckForEnemyPlayers` (alive non-GM players
-            // in 75yd get threat + combat).
+            // Head-alive check (`boss_kelthuzad.cpp:313`):
+            // alive non-GM players in 75yd get threat and
+            // combat on both sides; the encounter idles while
+            // nobody is near.
+            let me = self.unit_position(guid).unwrap_or_default();
+            for p in self.players.keys().copied().collect::<Vec<_>>() {
+                if !self.unit_is_alive(p) || self.player_is_game_master(p) {
+                    continue;
+                }
+                if self
+                    .unit_position(p)
+                    .is_some_and(|pp| crate::visibility::dist3d(me, pp) <= 75.0)
+                {
+                    self.add_threat(guid, p, 0.0);
+                    self.set_in_combat_flag(guid, true);
+                    self.set_in_combat_flag(p, true);
+                }
+            }
             if (!immune || self.threat_targets_sorted(guid).is_empty())
                 && self.script_combat_drive(guid, true).is_none()
             {
@@ -5857,8 +5855,7 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // NEEDS-MAP-HELPER: `CanReachWithMeleeAutoAttack`
-        // gate on the mortal-wound cast.
+        // Mortal Wound needs melee-auto-attack reach.
         let due = {
             let Some(s) = self.kt_abom_state_mut(guid) else {
                 return;
@@ -5870,7 +5867,10 @@ impl Map {
                 false
             }
         };
-        if due && self.do_cast_spell_if_can(guid, KT_SPELL_MORTAL_WOUND, CastTarget::Unit(victim)) {
+        if due
+            && self.can_reach_melee(guid, victim)
+            && self.do_cast_spell_if_can(guid, KT_SPELL_MORTAL_WOUND, CastTarget::Unit(victim))
+        {
             if let Some(s) = self.kt_abom_state_mut(guid) {
                 s.mortal_wound_timer_ms = 7500;
             }
@@ -5939,10 +5939,28 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // NEEDS-MAP-HELPER: re-targets the nearest
-        // in-melee-reach unit when the victim is out of
-        // melee-auto-attack reach.
-        let _ = victim;
+        // Melee-range re-target: when the victim leaves
+        // melee-auto-attack reach, stick the nearest unit in
+        // reach instead.
+        if self.can_reach_melee(guid, victim) {
+            return;
+        }
+        let me = self.unit_position(guid).unwrap_or_default();
+        let mut best: Option<(ObjectGuid, f32)> = None;
+        for t in self.threat_targets_sorted(guid) {
+            if !self.unit_is_alive(t) || !self.can_reach_melee(guid, t) {
+                continue;
+            }
+            if let Some(tp) = self.unit_position(t) {
+                let d = crate::visibility::dist3d(me, tp);
+                if best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((t, d));
+                }
+            }
+        }
+        if let Some((target, _)) = best {
+            self.attack_start(guid, target);
+        }
         let _ = diff_ms;
     }
 
@@ -6556,21 +6574,9 @@ impl Map {
     }
 
     fn maggot_move_in_line_of_sight_inner(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // 1.5yd custom pull.
-        // NEEDS-MAP-HELPER: `CanInitiateAttack`,
-        // `IsTargetableBy`, `IsHostileTo`,
-        // `IsInAccessablePlaceFor`, LOS, dungeon threat path.
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 1.5 * 1.5
-            }
-            _ => false,
-        };
-        if dist_ok && !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
-        }
+        // 1.5yd custom pull with the full gate set
+        // (`boss_loatheb.cpp:76`).
+        self.custom_gated_pull(guid, who, Some(1.5));
     }
 
     pub(super) fn rotting_maggot_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -6639,9 +6645,8 @@ impl Map {
     }
 
     pub(super) fn eye_stalk_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // 3s arming + 19yd pull.
-        // NEEDS-MAP-HELPER: hostility/LOS/accessible/dungeon
-        // gates.
+        // 3s arming + 19yd pull with the full gate set
+        // (`boss_loatheb.cpp:149`).
         let armed = self
             .ai
             .get(&guid)
@@ -6653,17 +6658,7 @@ impl Map {
         if !armed {
             return;
         }
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 19.0 * 19.0
-            }
-            _ => false,
-        };
-        if dist_ok && !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
-        }
+        self.custom_gated_pull(guid, who, Some(19.0));
     }
 
     pub(super) fn eye_stalk_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -6758,29 +6753,21 @@ impl Map {
     }
 
     pub(super) fn maexxna_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // 40yd custom pull.
-        // NEEDS-MAP-HELPER: LOS/accessible/hostility/dungeon
-        // gates.
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 40.0 * 40.0
-            }
-            _ => false,
-        };
-        if dist_ok && !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
-        }
+        // 40yd custom pull with the full gate set
+        // (`boss_maexxna.cpp:190`).
+        self.custom_gated_pull(guid, who, Some(40.0));
     }
 
     pub(super) fn maexxna_just_summoned(&mut self, guid: ObjectGuid, created: ObjectGuid) {
         if self.creatures.get(&created).map(|c| c.info.entry) != Some(MAEX_NPC_SPIDERLING) {
             return;
         }
-        // NEEDS-MAP-HELPER: `add_threat`s 100 and
-        // `AttackStart`s a random target.
-        let _ = guid;
+        // Random-target stick on the spiderling, selected on
+        // Maexxna (`boss_maexxna.cpp:287`): 100 threat.
+        if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
+            self.add_threat(created, target, 100.0);
+            self.attack_start(created, target);
+        }
     }
 
     fn maexxna_cast_web_wrap(&mut self, guid: ObjectGuid) -> bool {
@@ -7681,13 +7668,37 @@ impl Map {
     }
 
     pub(super) fn patchwerk_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `custom_get_target`
-        // replaces `SelectHostileTarget`: taunt-immune picks the
-        // raw threat head with stun/fear/confuse/flee gates and
-        // attack-ready checks. Approximated with the combat drive.
-        let Some(victim) = self.script_combat_drive(guid, true) else {
+        // Taunt-immune target stick (`boss_patchwerk.cpp:208`):
+        // alive gate, raw threat head, CC gates (unit states
+        // plus the fear/confuse aura halves), swing check,
+        // then face + attack on a switch.
+        if !self.unit_is_alive(guid) {
+            return;
+        }
+        let Some(victim) = self.get_hostile_target(guid) else {
             return;
         };
+        let unit_cc = self.unit_base(guid).is_some_and(|u| {
+            u.has_unit_state(mangos_entities::unit::UNIT_STATE_STUNNED)
+                || u.has_unit_state(mangos_entities::unit::UNIT_STATE_FEIGN_DEATH)
+                || u.has_unit_state(mangos_entities::unit::UNIT_STATE_CONFUSED)
+                || u.has_unit_state(mangos_entities::unit::UNIT_STATE_FLEEING)
+        });
+        let aura_cc = self.unit_has_aura_type(guid, mangos_spells::defines::aura::MOD_CONFUSE)
+            || (self.unit_has_aura_type(guid, mangos_spells::defines::aura::MOD_FEAR)
+                && !self.unit_has_aura_type(guid, 92));
+        if !unit_cc && !aura_cc {
+            let swing_ready = self
+                .unit_base(guid)
+                .is_some_and(|u| u.attack_timers[0] == 0);
+            if swing_ready || !self.can_reach_melee(guid, victim) {
+                if self.unit_victim(guid) != Some(victim) {
+                    self.set_facing_to_object(guid, victim);
+                    self.bot_set_target(guid, victim);
+                }
+                self.attack_start(guid, victim);
+            }
+        }
         // Soft enrage at 5%.
         let enraged = self
             .ai
@@ -7873,20 +7884,9 @@ impl Map {
     }
 
     pub(super) fn razuvious_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // 33yd custom pull.
-        // NEEDS-MAP-HELPER: LOS/accessible/hostility/dungeon
-        // threat-add gates.
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 33.0 * 33.0
-            }
-            _ => false,
-        };
-        if dist_ok && !self.ai_in_combat(guid) {
-            self.attack_start(guid, who);
-        }
+        // 33yd custom pull with the full gate set
+        // (`boss_razuvious.cpp:136`).
+        self.custom_gated_pull(guid, who, Some(33.0));
     }
 
     pub(super) fn razuvious_just_reached_home(&mut self, guid: ObjectGuid) {
@@ -8345,10 +8345,8 @@ impl Map {
     }
 
     fn sapphiron_do_ice_bolt(&mut self, guid: ObjectGuid) {
-        // Icebolt up to 5 distinct threat-list players.
-        // NEEDS-MAP-HELPER: player-only threat filtering
-        // (`ToPlayer`); random pick approximated over the
-        // sorted threat list.
+        // Icebolt up to 5 distinct threat-list players: alive
+        // players not already targeted, random pick.
         let targeted: Vec<ObjectGuid> = self
             .ai
             .get(&guid)
@@ -8516,9 +8514,7 @@ impl Map {
                 SAPP_TEMPSUMMON_MANUAL_DESPAWN,
                 0,
             ) {
-                // NEEDS-MAP-HELPER: record into
-                // `wing_buffet_creature` (integrator return-value
-                // wiring).
+                // `wing_buffet_creature` records the summon above.
                 self.do_cast_spell_if_can(wg, SAPP_SPELL_PERIODIC_BUFFET, CastTarget::SelfCast);
                 if let Some(s) = self.sapphiron_state_mut(guid) {
                     s.wing_buffet_creature = wg;
@@ -10014,9 +10010,10 @@ impl Map {
                 _ => None,
             })
             .unwrap_or(false);
-        // NEEDS-MAP-HELPER: also gates on
-        // `!IsNonMeleeSpellCasted`.
+        // Ball lightning only out of cast
+        // (`!IsNonMeleeSpellCasted`).
         if ball_ready
+            && self.bot_casting_spell(guid).is_none()
             && self.do_cast_spell_if_can(guid, THAD_SPELL_BALL_LIGHTNING, CastTarget::Unit(victim))
         {
             if let Some(s) = self.thaddius_state_mut(guid) {
@@ -10189,23 +10186,32 @@ impl Map {
         guid: ObjectGuid,
         who: ObjectGuid,
     ) {
-        // Stoneform-gated 17yd pull.
-        // NEEDS-MAP-HELPER: LOS + feign-death / unattackable
-        // aura checks on `who`; base-MLOS fallback.
+        // Stoneform-gated 17yd pull (`instance_naxxramas.cpp:1536`):
+        // player, out of combat, 3D range, LOS-clear, no
+        // feign-death or unattackable
+        // (`SPELL_AURA_MOD_UNATTACKABLE`, 93 — no Rust aura
+        // const yet) aura on the target. The un-stoneformed
+        // arm calls the scripted base, which is an empty
+        // virtual (`CreatureAI.h:66`).
         if self.unit_has_aura(guid, GARG_SPELL_GARGOYLE_STONEFORM_VISUAL) {
             let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
                 (Some(a), Some(b)) => {
                     let dx = a.x - b.x;
                     let dy = a.y - b.y;
-                    dx * dx + dy * dy <= 17.0 * 17.0
+                    let dz = a.z - b.z;
+                    dx * dx + dy * dy + dz * dz <= 17.0 * 17.0
                 }
                 _ => false,
             };
-            if self.players.contains_key(&who) && !self.ai_in_combat(guid) && dist_ok {
+            if self.players.contains_key(&who)
+                && !self.ai_in_combat(guid)
+                && dist_ok
+                && self.object_los_clear(guid, who)
+                && !self.unit_has_aura_type(who, mangos_spells::defines::aura::FEIGN_DEATH)
+                && !self.unit_has_aura_type(who, 93)
+            {
                 self.attack_start(guid, who);
             }
-        } else {
-            // NEEDS-MAP-HELPER: base MLOS proximity pull.
         }
     }
 
@@ -10223,8 +10229,8 @@ impl Map {
             // second time (triggered) after the DoCast.
             self.do_script_text(GARG_BCT_STRANGE_NOISE, guid, None, -1);
         }
-        // NEEDS-MAP-HELPER: `IsNonMeleeSpellCasted` gate below
-        // approximated with the bot-cast check.
+        // `IsNonMeleeSpellCasted` gate via the bot-cast check
+        // (the cast table only tracks spell casts).
         let casting = self.bot_casting_spell(guid).is_some();
         let due = {
             let Some(s) = self.naxx_gargoyle_state_mut(guid) else {
@@ -10387,10 +10393,14 @@ impl Map {
     }
 
     fn dark_touched_warrior_flee_to_horse(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `HasAuraType(PREVENTS_FLEEING)` gate,
-        // `MoveSeekAssistance` flight, `SetTargetGuid(EMPTY)`
-        // (below), run-speed restore, movement-interrupt flags
-        // . Nearest live deathcharger stead:
+        // Flee gate (`instance_naxxramas.cpp:1696`): needs a
+        // victim and no prevents-fleeing aura (`92`, no Rust
+        // const yet); the seek-assistance flight, run-speed
+        // restore, and movement interrupts stay unmodeled
+        // (movement family). Nearest live deathcharger steed:
+        if self.unit_victim(guid).is_none() || self.unit_has_aura_type(guid, 92) {
+            return;
+        }
         let me = self.unit_position(guid).unwrap_or_default();
         let mut best: Option<(ObjectGuid, f32)> = None;
         for (g, c) in &self.creatures {

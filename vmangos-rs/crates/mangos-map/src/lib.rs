@@ -43,6 +43,7 @@ pub mod spells;
 pub mod stable;
 pub mod stores;
 pub mod talents;
+pub mod target_select;
 pub mod taxi;
 pub mod trainer;
 pub mod vendor;
@@ -53,6 +54,8 @@ pub mod xp;
 
 #[cfg(test)]
 mod insignia_tests;
+#[cfg(test)]
+mod target_select_tests;
 
 #[cfg(test)]
 mod fishing_tests;

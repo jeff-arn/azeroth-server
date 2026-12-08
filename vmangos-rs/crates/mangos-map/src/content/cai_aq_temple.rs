@@ -1248,20 +1248,19 @@ impl Map {
 
     /// `huhuran_move_in_line_of_sight` (80yd pull + base).
     pub(super) fn huhuran_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: feign-death aura check
-        // (`SPELL_AURA_FEIGN_DEATH`); proximity pull itself:
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 80.0 * 80.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
+        // `CanAttack` pull (`boss_huhuran.cpp:63`): hostile +
+        // targetable, then the player/out-of-combat/range/
+        // feign-death shape. The invisibility arms of
+        // `CanAttack` are unmodeled, and the port keeps the
+        // player-type gate where the oracle attacks any
+        // hostile unit.
+        if !self.unit_hostile_to(guid, who) {
+            return;
         }
+        if !self.unit_targetable_by(who, guid) {
+            return;
+        }
+        self.custom_aggro_pull(guid, who, 80.0, false);
     }
 
     /// `huhuran_update`.
@@ -1443,20 +1442,8 @@ impl Map {
 
     /// `skeram_move_in_line_of_sight` (28yd player pull + base).
     pub(super) fn skeram_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: feign-death aura check
-        // (`SPELL_AURA_FEIGN_DEATH`); proximity pull itself:
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 28.0 * 28.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
-        }
+        // 3D 28yd player pull (`boss_skeram.cpp:125`).
+        self.custom_aggro_pull(guid, who, 28.0, false);
     }
 
     /// `skeram_killed_unit`.
@@ -1503,10 +1490,17 @@ impl Map {
             _ => self.do_script_text(SKERAM_SAY_AGGRO_3, guid, None, -1),
         }
         self.aq40_set_data(AQ40_TYPE_SKERAM, IN_PROGRESS);
-        // NEEDS-MAP-HELPER: `GetPlayersCountExceptGMs` + 1.12-patch branch
-        // ; pre-1.12 default:
+        // 1.12 melee cap (`boss_skeram.cpp:181`): map players
+        // except GMs, divided by 10 (a 40-raid reads 4, the
+        // pre-1.12 default the port used to hard-code).
+        let count = self
+            .players
+            .keys()
+            .copied()
+            .filter(|p| !self.player_is_game_master(*p))
+            .count();
         if let Some(s) = self.skeram_state_mut(guid) {
-            s.max_melee_allowed = 4;
+            s.max_melee_allowed = u32::try_from(count / 10).unwrap_or(0);
         }
     }
 
@@ -1611,26 +1605,12 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `FindNearestHostilePlayer(40.0f)`; nearest
-            // live player within 40yd:
-            let me = self.unit_position(guid).unwrap_or_default();
-            let mut best: Option<(ObjectGuid, f32)> = None;
-            let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
-            for p in players {
-                if !self.unit_is_alive(p) {
-                    continue;
-                }
-                if let Some(pp) = self.unit_position(p) {
-                    let dx = pp.x - me.x;
-                    let dy = pp.y - me.y;
-                    let d = dx * dx + dy * dy;
-                    if d <= 40.0 * 40.0 && best.is_none_or(|(_, bd)| d < bd) {
-                        best = Some((p, d));
-                    }
-                }
-            }
+            // `FindNearestHostilePlayer(40.0f)`: nearest hostile
+            // player in range passing the hostile + valid-target
+            // screens (the manual alive-only scan it replaces
+            // was weaker).
             // `CF_AURA_NOT_PRESENT` folds into the IfCan cast.
-            if let Some((target, _)) = best
+            if let Some(target) = self.find_nearest_hostile_player(guid, 40.0)
                 && self.do_cast_spell_if_can(
                     guid,
                     SKERAM_SPELL_TRUE_FULFILLMENT,
@@ -2012,19 +1992,10 @@ impl Map {
 
     /// `fankriss_move_in_line_of_sight` (100yd pull + base).
     pub(super) fn fankriss_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: feign-death aura check; proximity pull itself:
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 100.0 * 100.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
-        }
+        // 3D 100yd player pull, feign-death exempt
+        // (`boss_fankriss.cpp:257`); the trailing scripted-base
+        // call is dropped (empty virtual, `CreatureAI.h:66`).
+        self.custom_aggro_pull(guid, who, 100.0, false);
     }
 
     /// `fankriss_aggro`.
@@ -2235,26 +2206,28 @@ impl Map {
     /// `fankriss_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn fankriss_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Out-of-combat zone-in pull check.
+        // Out-of-combat zone-in pull check
+        // (`boss_fankriss.cpp:424`): alive non-GM players
+        // below -70 z within 80yd 3D of the pull center and
+        // LOS-clear attack-start (every passer, no break).
         if !self.ai_in_combat(guid) {
-            // NEEDS-MAP-HELPER: player Z (`> -70` skip), 3D distance to the
-            // pull center (-8074.88, 1193.64, -92.11) + LOS ;
-            // 2D proximity approximation:
-            let me = self.unit_position(guid).unwrap_or_default();
-            let dx = me.x - -8_074.88;
-            let dy = me.y - 1193.64;
-            let mut pull: Option<ObjectGuid> = None;
-            if dx * dx + dy * dy <= FANKRISS_PULL_DISTANCE * FANKRISS_PULL_DISTANCE {
-                let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
-                for p in players {
-                    if self.unit_is_alive(p) {
-                        pull = Some(p);
-                        break;
-                    }
+            let center = Position::new(-8_074.88, 1193.64, -92.11, 0.0);
+            let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
+            for p in players {
+                if !self.unit_is_alive(p) || self.player_is_game_master(p) {
+                    continue;
                 }
-            }
-            if let Some(p) = pull {
-                self.attack_start(guid, p);
+                let Some(pp) = self.unit_position(p) else {
+                    continue;
+                };
+                if pp.z > -70.0 {
+                    continue;
+                }
+                if crate::visibility::dist3d(center, pp) < FANKRISS_PULL_DISTANCE
+                    && self.object_los_clear(guid, p)
+                {
+                    self.attack_start(guid, p);
+                }
             }
         }
         let Some(victim) = self.script_combat_drive(guid, true) else {
@@ -2562,20 +2535,8 @@ impl Map {
 
     /// Shared `bug_trio_move_in_line_of_sight` (60yd + LOS pull).
     fn bug_trio_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: feign-death aura check + `IsWithinLOSInMap`;
-        // proximity pull itself:
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 60.0 * 60.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
-        }
+        // 3D 60yd LOS pull (`boss_bug_trio.cpp:82`).
+        self.custom_aggro_pull(guid, who, 60.0, true);
     }
 
     pub(super) fn kri_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
@@ -2961,10 +2922,15 @@ impl Map {
                 {
                     s.heal_timer_ms = 12_000;
                 }
-            } else {
-                // NEEDS-MAP-HELPER: `FindLowestHpFriendlyUnit(100.0f)`
-                // ; lowest-HP live friendly approximation skipped:
-                // no heal target resolved this tick.
+            } else if let Some(target) = self.lowest_hp_friendly(guid, 100.0, 1, None)
+                && self.do_cast_spell_if_can(guid, BUGTRIO_SPELL_HEAL, CastTarget::Unit(target))
+                && let Some(s) = self.yauj_state_mut(guid)
+            {
+                // Lowest-HP friendly heal (`boss_bug_trio.cpp:343`):
+                // the helper scans alive same-kind creatures;
+                // the oracle's victim-attacker arm agrees while
+                // the trio shares one victim.
+                s.heal_timer_ms = 12_000;
             }
         }
         // Ravage.
@@ -3104,20 +3070,8 @@ impl Map {
 
     /// `sartura_move_in_line_of_sight` (85yd + LOS pull).
     pub(super) fn sartura_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: feign-death aura check + `IsWithinLOSInMap`;
-        // proximity pull itself:
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 85.0 * 85.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
-        }
+        // 3D 85yd LOS pull (`boss_sartura.cpp:95`).
+        self.custom_aggro_pull(guid, who, 85.0, true);
     }
 
     /// `sartura_enter_evade` pre-base.
@@ -3553,20 +3507,8 @@ impl Map {
         guid: ObjectGuid,
         who: ObjectGuid,
     ) {
-        // NEEDS-MAP-HELPER: feign-death aura check + `IsWithinLOSInMap`;
-        // proximity pull itself:
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 50.0 * 50.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
-        }
+        // 3D 50yd LOS pull (vekniss guardian aggro shape).
+        self.custom_aggro_pull(guid, who, 50.0, true);
     }
 
     /// `vekniss_guardian_enter_evade` pre-base.
@@ -3755,20 +3697,8 @@ impl Map {
         guid: ObjectGuid,
         who: ObjectGuid,
     ) {
-        // NEEDS-MAP-HELPER: feign-death aura check + `IsWithinLOSInMap`;
-        // proximity pull itself:
-        let in_combat = self.ai_in_combat(guid);
-        let dist_ok = match (self.unit_position(guid), self.unit_position(who)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                dx * dx + dy * dy <= 45.0 * 45.0
-            }
-            _ => false,
-        };
-        if self.players.contains_key(&who) && !in_combat && dist_ok {
-            self.attack_start(guid, who);
-        }
+        // 3D 45yd LOS pull (`mob_anubisath_sentinel.cpp:115`).
+        self.custom_aggro_pull(guid, who, 45.0, true);
     }
 
     /// `sentinel_add_buddy`.
@@ -4272,9 +4202,9 @@ impl Map {
                         u32::from(offsets::UNIT_FIELD_FLAGS),
                         flags & !OURO_UNIT_FLAG_NOT_SELECTABLE,
                     );
-                    // Ground Rupture on threat members within 20yd :
-                    // NEEDS-MAP-HELPER: `CastSpell(target, 26100, true)` per
-                    // member — triggered cast approximation:
+                    // Ground Rupture on threat members within 20yd
+                    // 2D (`boss_ouro.cpp:381`): triggered cast per
+                    // member.
                     let me = self.unit_position(guid).unwrap_or_default();
                     let mut close: Vec<ObjectGuid> = Vec::new();
                     for t in self.threat_targets_sorted(guid) {
@@ -5452,22 +5382,29 @@ impl Map {
 
     /// Shared `twins_move_in_line_of_sight`.
     fn twins_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `IsTargetableBy` + `IsInAccessablePlaceFor` +
-        // `GetAttackDistance` + Z-window (`<= 7`); PULL_RANGE
-        // fallback:
+        // Gated pull (`boss_twinemperors.cpp:247`): no victim
+        // and out of combat, then targetable + accessible +
+        // hostile, 3D range under `max(attackDistance,
+        // PULL_RANGE)` with the 7yd Z window for the stairs.
         if self.unit_victim(guid).is_some() || self.ai_in_combat(guid) {
             return;
         }
         if !self.players.contains_key(&who) {
             return;
         }
+        if !self.unit_targetable_by(who, guid) {
+            return;
+        }
+        if !self.unit_in_accessible_place_for(guid, who) {
+            return;
+        }
+        if !self.unit_hostile_to(guid, who) {
+            return;
+        }
         let (dist_ok, z_ok) = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => (
-                {
-                    let dx = a.x - b.x;
-                    let dy = a.y - b.y;
-                    dx * dx + dy * dy <= TWINS_PULL_RANGE * TWINS_PULL_RANGE
-                },
+                crate::visibility::dist3d(a, b)
+                    <= self.attack_distance(guid, who).max(TWINS_PULL_RANGE),
                 (a.z - b.z).abs() <= 7.0,
             ),
             _ => (false, false),
@@ -5922,13 +5859,12 @@ impl Map {
             if !self.players.contains_key(&t) {
                 continue;
             }
-            // NEEDS-MAP-HELPER: `IsInRange` center-distance semantics
-            // ; 2D approximation:
+            // `IsInRange` band (`Object.cpp:1670`, 3D by
+            // default; bounding radii excluded, see the
+            // family module docs).
             let ok = match self.unit_position(t) {
                 Some(p) => {
-                    let dx = p.x - me.x;
-                    let dy = p.y - me.y;
-                    let d = (dx * dx + dy * dy).sqrt();
+                    let d = crate::visibility::dist3d(me, p);
                     d >= min && d <= max
                 }
                 None => false,
@@ -5970,9 +5906,9 @@ impl Map {
             _ => false,
         });
         if teleported {
-            // First post-TP tick selects the nearest player.
-            // NEEDS-MAP-HELPER: `GetNearestVictimInRange(0, 300)`; random
-            // hostile approximation + 3000 threat:
+            // First post-TP tick selects the nearest victim in
+            // range (`Creature::GetNearestVictimInRange(0, 300)`)
+            // with 3000 threat.
             let has = self.ai.get(&guid).is_some_and(|ai| match &ai.script {
                 Some(CreatureScriptAi::Veklor(s)) => !s.base.closest_target_after_tp.is_empty(),
                 Some(CreatureScriptAi::Veknilash(s)) => !s.base.closest_target_after_tp.is_empty(),
@@ -5980,7 +5916,7 @@ impl Map {
             });
             if !has {
                 self.set_in_combat_with_zone(guid);
-                if let Some(closest) = self.select_random_hostile(guid) {
+                if let Some(closest) = self.nearest_victim_in_range(guid, 0.0, 300.0) {
                     self.add_threat(guid, closest, TWINS_AFTER_TELEPORT_THREAT);
                     let apply = |base: &mut TwinsBase| {
                         base.closest_target_after_tp = closest;
@@ -6560,9 +6496,14 @@ impl Map {
     /// Shared melee update: melee-range hostile retarget.
     /// Returns true when a target is held.
     fn cthun_update_melee(&mut self, guid: ObjectGuid, reset_orientation: bool) -> bool {
-        // NEEDS-MAP-HELPER: taunt-aura head for hostile-target selection
-        // (no aura-by-type query on Map) + stop-attack + orientation
-        // restore; the threat-list fallback below is implemented.
+        // Melee retarget (`boss_cthun.cpp:360`): a cast in
+        // progress short-circuits true; the taunt-aura head
+        // runs first, then the random melee-range pick with
+        // the old-victim threat reset, then the CC-gated
+        // face + attack.
+        if self.bot_casting_spell(guid).is_some() {
+            return true;
+        }
         let Some(victim) = self.unit_victim(guid) else {
             if reset_orientation {
                 // `set_orientation(defaultOrientation)`: the spawn O, i.e.
@@ -6573,29 +6514,47 @@ impl Map {
             return false;
         };
         if !self.can_reach_melee(guid, victim) {
-            // Threatlist fallback : random melee-range
-            // pick; reset the old victim's threat if it left melee;
-            // refresh via the hostile target; face + `AttackStart`
-            // unless CC'd.
-            if self.select_attacking_target(guid, 0, 0, 0x040).is_some() {
-                if !self.can_reach_melee(victim, guid) {
+            // Taunt head: the newest reachable taunt caster
+            // wins; unreachable ones lose all threat.
+            let mut target: Option<ObjectGuid> = None;
+            for caster in self.taunt_aura_casters(guid) {
+                if self.unit_targetable_by(caster, guid) && self.can_reach_melee(guid, caster) {
+                    target = Some(caster);
+                    break;
+                }
+                self.modify_threat_percent_of(guid, caster, -100);
+            }
+            if target.is_none()
+                && let Some(tmp) = self.select_attacking_target(guid, 0, 0, 0x040)
+            {
+                // Threatlist fallback : reset the old victim's
+                // threat when a different pick left melee;
+                // refresh via the hostile target.
+                if Some(tmp) != Some(victim) && !self.can_reach_melee(victim, guid) {
                     self.modify_threat_percent_of(guid, victim, -100);
                 }
-                if let Some(target) = self.get_hostile_target(guid) {
-                    // NEEDS-MAP-HELPER: fear/confuse-aura half of the
-                    // CC gate ; unit-state half below.
-                    let cc = self.unit_base(guid).is_some_and(|u| {
-                        u.has_unit_state(mangos_entities::unit::UNIT_STATE_STUNNED)
-                            || u.has_unit_state(mangos_entities::unit::UNIT_STATE_FEIGN_DEATH)
-                            || u.has_unit_state(mangos_entities::unit::UNIT_STATE_CONFUSED)
-                            || u.has_unit_state(mangos_entities::unit::UNIT_STATE_FLEEING)
-                    });
-                    if !cc {
-                        self.set_facing_to_object(guid, target);
-                        self.attack_start(guid, target);
-                    }
-                    return true;
+                target = self.get_hostile_target(guid);
+            }
+            if let Some(t) = target {
+                // CC gate (`boss_cthun.cpp:432`): unit states
+                // plus the fear/confuse aura halves
+                // (`MOD_FEAR` 7 unless `PREVENTS_FLEEING` 92,
+                // `MOD_CONFUSE` 5; no Rust const for 92 yet).
+                let unit_cc = self.unit_base(guid).is_some_and(|u| {
+                    u.has_unit_state(mangos_entities::unit::UNIT_STATE_STUNNED)
+                        || u.has_unit_state(mangos_entities::unit::UNIT_STATE_FEIGN_DEATH)
+                        || u.has_unit_state(mangos_entities::unit::UNIT_STATE_CONFUSED)
+                        || u.has_unit_state(mangos_entities::unit::UNIT_STATE_FLEEING)
+                });
+                let aura_cc = self
+                    .unit_has_aura_type(guid, mangos_spells::defines::aura::MOD_CONFUSE)
+                    || (self.unit_has_aura_type(guid, mangos_spells::defines::aura::MOD_FEAR)
+                        && !self.unit_has_aura_type(guid, 92));
+                if !unit_cc && !aura_cc {
+                    self.set_facing_to_object(guid, t);
+                    self.attack_start(guid, t);
                 }
+                return true;
             }
             return false;
         }
@@ -7462,19 +7421,17 @@ impl Map {
         self.aq_triggered_cast(guid, CTHUN_SPELL_CARAPACE, CastTarget::SelfCast);
     }
 
-    /// `cthun_unit_should_pull`.
+    /// `cthun_unit_should_pull` (`boss_cthun.cpp:1570`): Z
+    /// band around 100, 3D center distance under 95yd, and
+    /// a clear line of sight. Bounding radii are excluded
+    /// (see the family module docs).
     fn cthun_unit_should_pull(&mut self, guid: ObjectGuid, unit: ObjectGuid) -> bool {
-        // NEEDS-MAP-HELPER: `GetDistance3dToCenter` + `IsWithinLOSInMap`
-        // ; 2D + height-band approximation:
-        match (self.unit_position(guid), self.unit_position(unit)) {
-            (Some(a), Some(b)) => {
-                let dx = a.x - b.x;
-                let dy = a.y - b.y;
-                let z_dist = (b.z - 100.0).abs();
-                z_dist < 10.0 && dx * dx + dy * dy < 95.0 * 95.0
-            }
-            _ => false,
-        }
+        let (Some(a), Some(b)) = (self.unit_position(guid), self.unit_position(unit)) else {
+            return false;
+        };
+        (b.z - 100.0).abs() < 10.0
+            && crate::visibility::dist3d(a, b) < 95.0
+            && self.object_los_clear(guid, unit)
     }
 
     /// `cthun_aggro_radius`.
