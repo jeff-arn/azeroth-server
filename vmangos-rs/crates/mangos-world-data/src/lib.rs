@@ -44,6 +44,7 @@ pub mod spell_icons;
 pub mod spell_script_target;
 pub mod spell_target_position;
 pub mod spell_template;
+pub mod spell_threat;
 pub mod strings;
 pub mod taxi;
 pub mod trainer_spells;

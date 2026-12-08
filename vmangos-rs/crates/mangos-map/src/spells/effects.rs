@@ -434,7 +434,7 @@ impl Map {
         clippy::cast_sign_loss,
         clippy::cast_possible_truncation
     )] // one target-map path
-    pub(super) fn collect_targets(
+    pub(crate) fn collect_targets(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
@@ -472,7 +472,17 @@ impl Map {
         // before this seam (the max-range fallback for
         // radius_index 0 is a pre-existing subset gap).
         // The cone arm keeps its own radius computation.
-        let mut radius = self.effect_radius(spell, 0);
+        // Radius spellmod at target build
+        // (`Spell.cpp:2149`, `SetTargetMap`): shapes
+        // collect over the modded radius.
+        let mut radius = self.apply_spell_mod(
+            caster,
+            spell,
+            spellmod::RADIUS,
+            self.effect_radius(spell, 0),
+            false,
+            None,
+        );
         let mut max_targets = spell.max_affected_targets;
         let mut select_closest = false;
         self.spell_script_on_set_target_map(
@@ -601,8 +611,21 @@ impl Map {
                 // `:2245`, S9x1): a random initial
                 // target inside the effect radius, then
                 // nearest-first jumps within 10 yards.
+                // The jump count rides the JUMP_TARGETS
+                // spellmod (`Spell.cpp:2153`,
+                // `SetTargetMap`).
                 let enemy = mode == tgt::UNIT_ENEMY_NEAR_CASTER;
-                let max_targets = spell.effects[eff_index].chain_target.max(1);
+                #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                let max_targets = self
+                    .apply_spell_mod(
+                        caster,
+                        spell,
+                        spellmod::JUMP_TARGETS,
+                        spell.effects[eff_index].chain_target.max(1) as f32,
+                        false,
+                        None,
+                    )
+                    .max(1.0) as u32;
                 self.chain_jump_targets(caster, spell, radius, max_targets, enemy)
             }
             tgt::UNIT_SCRIPT_NEAR_CASTER => {
@@ -951,7 +974,7 @@ impl Map {
 
     #[allow(clippy::cast_possible_truncation)]
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one effect-application path
-    pub(super) fn apply_effects(
+    pub(crate) fn apply_effects(
         &mut self,
         caster: ObjectGuid,
         affective_caster: ObjectGuid,
@@ -967,6 +990,7 @@ impl Map {
         triggered_by_aura_spell: u32,
         triggered_by_spell: u32,
         script_effect_pick: Option<u32>,
+        damage_multiplier: f32,
     ) -> bool {
         // EventAI SpellHit hooks, once per hit target.
         if victim.is_creature() && victim != caster {
@@ -1213,9 +1237,15 @@ impl Map {
                         Some(caster),
                         applied_mods.as_deref_mut(),
                     );
+                    // Chain-jump falloff: the effect's
+                    // damage scales by the jump-index
+                    // power before bonuses
+                    // (`Spell.cpp:2019`).
                     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-                    let base =
-                        mangos_spells::ditheru(value + script_damage, self.spell_rng()) as i32;
+                    let base = mangos_spells::ditheru(
+                        (value + script_damage) * damage_multiplier,
+                        self.spell_rng(),
+                    ) as i32;
                     self.school_damage(
                         caster,
                         spell,
@@ -1305,15 +1335,18 @@ impl Map {
                 effect::HEAL => {
                     // Script `spell->damage` adjustment
                     // (e.g. Swiftmend) rides the same
-                    // additive channel as SCHOOL_DAMAGE.
-                    let value = self.effect_value_bp(
+                    // additive channel as SCHOOL_DAMAGE,
+                    // scaled by the chain-jump falloff
+                    // like damage (`Spell.cpp:2019`).
+                    let value = (self.effect_value_bp(
                         spell,
                         i,
                         caster_level,
                         bp[i],
                         Some(caster),
                         applied_mods.as_deref_mut(),
-                    ) + script_damage;
+                    ) + script_damage)
+                        * damage_multiplier;
                     // Heal: done bonus (coefficient on the
                     // advertised benefit, spellmod tail)
                     // then taken bonus.
@@ -1354,7 +1387,22 @@ impl Map {
                             }
                         }
                         let amount = mangos_spells::ditheru(value, self.spell_rng());
+                        // Heal threat (`Spell.cpp:1515`): the
+                        // actual gain (overheal excluded, as
+                        // `DealHeal` returns) times the class
+                        // modifier and spell-threat
+                        // multiplier, assisted over the
+                        // victim's haters.
+                        #[allow(clippy::cast_precision_loss)]
+                        let gain = if amount > 0 {
+                            let current = self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+                            let max = self.unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH);
+                            amount.min(max.saturating_sub(current)) as f32
+                        } else {
+                            0.0
+                        };
                         self.heal_unit(victim, amount);
+                        self.heal_threat_assist(caster, victim, gain, spell);
                         // Deal-heal sends the heal log when the
                         // caster or the victim is a player; the
                         // log carries the applied amount even
@@ -1430,6 +1478,262 @@ impl Map {
                                 power_type,
                                 (current + amount).min(max_power),
                             );
+                        }
+                    }
+                }
+                // Power Drain (`SpellEffects.cpp:1634`):
+                // drain the victim's power through the
+                // direct-damage bonus pipeline, then
+                // restore the caster's mana by the drained
+                // amount times the modded multiple value
+                // (0 reads as 1). Happiness drains only
+                // pets (`POWER_HAPPINESS` is never a main
+                // power); self-drains restore nothing.
+                effect::POWER_DRAIN => {
+                    if let Ok(drain_power) = u32::try_from(eff.misc_value)
+                        && drain_power < 5
+                        && self.unit_is_alive(victim)
+                    {
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        ) * damage_multiplier;
+                        if value >= 0.0
+                            && (drain_power != 4
+                                || victim.is_creature() && self.pets.contains_key(&victim)
+                                || self.unit_power_type(victim) == 4)
+                            && (drain_power == 4
+                                || u32::from(self.unit_power_type(victim)) == drain_power)
+                        {
+                            let done = self.spell_damage_bonus_done(
+                                caster,
+                                victim,
+                                spell,
+                                i,
+                                value,
+                                false,
+                                1,
+                                applied_mods.as_deref_mut(),
+                            );
+                            let bonussed = self.spell_damage_bonus_taken(
+                                victim,
+                                spell,
+                                i,
+                                done,
+                                false,
+                                1,
+                                applied_mods.as_deref_mut(),
+                            );
+                            #[allow(clippy::cast_possible_truncation)]
+                            let drain = self
+                                .unit_power(victim, drain_power)
+                                .min(bonussed.max(0.0) as u32);
+                            if drain > 0 {
+                                let current = self.unit_power(victim, drain_power);
+                                self.unit_set_power(
+                                    victim,
+                                    drain_power,
+                                    current.saturating_sub(drain),
+                                );
+                                if drain_power == power::MANA && caster != victim {
+                                    let mut multiplier = eff.multiple_value;
+                                    if multiplier <= 0.0 {
+                                        multiplier = 1.0;
+                                    }
+                                    multiplier = self.apply_spell_mod(
+                                        caster,
+                                        spell,
+                                        spellmod::MULTIPLE_VALUE,
+                                        multiplier,
+                                        false,
+                                        None,
+                                    );
+                                    #[allow(
+                                        clippy::cast_possible_truncation,
+                                        clippy::cast_precision_loss
+                                    )]
+                                    let gain = (drain as f32 * multiplier) as u32;
+                                    if gain > 0 {
+                                        let caster_current = self.unit_power(caster, power::MANA);
+                                        let caster_max = self.unit_max_power(caster, power::MANA);
+                                        if caster_max > 0 {
+                                            self.unit_set_power(
+                                                caster,
+                                                power::MANA,
+                                                (caster_current + gain).min(caster_max),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Power Burn (`SpellEffects.cpp:1727`): burn
+                // the victim's power, then deal the burned
+                // amount times the modded multiple value
+                // (0 reads as 1) as spell damage through
+                // the full bonus pipeline (a bonus-effect
+                // spell, `SpellEntry.h:516`).
+                effect::POWER_BURN => {
+                    if let Ok(power_type) = u32::try_from(eff.misc_value)
+                        && power_type < 5
+                        && self.unit_is_alive(victim)
+                        && u32::from(self.unit_power_type(victim)) == power_type
+                    {
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        ) * damage_multiplier;
+                        if value >= 0.0 {
+                            #[allow(clippy::cast_possible_truncation)]
+                            let burn = self
+                                .unit_power(victim, power_type)
+                                .min(value.max(0.0) as u32);
+                            if burn > 0 {
+                                let current = self.unit_power(victim, power_type);
+                                self.unit_set_power(
+                                    victim,
+                                    power_type,
+                                    current.saturating_sub(burn),
+                                );
+                                let mut multiplier = eff.multiple_value;
+                                if multiplier <= 0.0 {
+                                    multiplier = 1.0;
+                                }
+                                multiplier = self.apply_spell_mod(
+                                    caster,
+                                    spell,
+                                    spellmod::MULTIPLE_VALUE,
+                                    multiplier,
+                                    false,
+                                    None,
+                                );
+                                #[allow(
+                                    clippy::cast_possible_truncation,
+                                    clippy::cast_possible_wrap,
+                                    clippy::cast_precision_loss
+                                )]
+                                let damage = mangos_spells::ditheru(
+                                    burn as f32 * multiplier,
+                                    self.spell_rng(),
+                                ) as i32;
+                                self.school_damage(
+                                    caster,
+                                    spell,
+                                    victim,
+                                    damage,
+                                    i as u32,
+                                    None,
+                                    applied_mods.as_deref_mut(),
+                                    proc_ctx,
+                                );
+                            }
+                        }
+                    }
+                }
+                // Health Leech (`SpellEffects.cpp:1796`):
+                // the bonussed damage capped by the
+                // victim's health heals the caster times
+                // the modded multiple value (0 reads as
+                // 1); the dealt damage is the unbonussed
+                // base (`initialDamage` when instant),
+                // logged and threat-rated like direct
+                // damage.
+                effect::HEALTH_LEECH => {
+                    if self.unit_is_alive(victim) {
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        ) * damage_multiplier;
+                        if value >= 0.0 {
+                            let done = self.spell_damage_bonus_done(
+                                caster,
+                                victim,
+                                spell,
+                                i,
+                                value,
+                                false,
+                                1,
+                                applied_mods.as_deref_mut(),
+                            );
+                            let bonussed = self.spell_damage_bonus_taken(
+                                victim,
+                                spell,
+                                i,
+                                done,
+                                false,
+                                1,
+                                applied_mods.as_deref_mut(),
+                            );
+                            let hp = self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+                            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                            let capped = bonussed.max(0.0).min(hp as f32);
+                            let mut multiplier = eff.multiple_value;
+                            if multiplier <= 0.0 {
+                                multiplier = 1.0;
+                            }
+                            multiplier = self.apply_spell_mod(
+                                caster,
+                                spell,
+                                spellmod::MULTIPLE_VALUE,
+                                multiplier,
+                                false,
+                                None,
+                            );
+                            #[allow(clippy::cast_possible_truncation)]
+                            let heal = (capped * multiplier) as u32;
+                            if heal > 0 && self.unit_is_alive(caster) {
+                                self.heal_unit(caster, heal);
+                                if caster.is_player() {
+                                    self.send_heal_log(caster, caster, spell, heal, false);
+                                }
+                            }
+                            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                            let dealt = mangos_spells::ditheru(value, self.spell_rng()) as i32;
+                            if dealt > 0 {
+                                self.send_damage_log(
+                                    caster,
+                                    victim,
+                                    spell,
+                                    dealt as u32,
+                                    0,
+                                    false,
+                                    None,
+                                );
+                                let facts = Self::spell_threat_facts(spell, false);
+                                self.deal_damage_school(
+                                    caster,
+                                    victim,
+                                    dealt as u32,
+                                    false,
+                                    spell.school,
+                                    Some(facts),
+                                );
+                                if let Some(ctx) = proc_ctx {
+                                    self.raise_damage_procs(
+                                        caster,
+                                        victim,
+                                        Some(spell.id),
+                                        ctx,
+                                        proc_ex::NORMAL_HIT,
+                                        dealt as u32,
+                                        dealt as u32,
+                                    );
+                                }
+                            }
                         }
                     }
                 }

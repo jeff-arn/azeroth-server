@@ -8,9 +8,11 @@
 //! `SpellEntry.cpp:431` (attack type),
 //! `SpellAuras.cpp:6548/7913/5022` (charges /
 //! activation time / attack power),
-//! `SpellEffects.cpp:2477` (dispel resist),
-//! `ThreatManager.cpp:44` (threat — staged hook,
-//! no wire site).
+//! `SpellEffects.cpp:2477` (dispel resist).
+//! Threat wiring and melee AP/weapon-fit live in
+//! S9x2 (`s9x2_gap_tests`); the hit-aura weapon-fit
+//! rename here (`melee_hit_auras_cut_miss`) follows
+//! that wire-up.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -563,7 +565,7 @@ fn melee_miss_spellmod_cuts_miss() {
 }
 
 #[test]
-fn melee_hit_auras_cut_miss_unfiltered() {
+fn melee_hit_auras_cut_miss() {
     let Fixture {
         mut map,
         stores,
@@ -852,13 +854,16 @@ fn melee_done_flat_and_versus_apply() {
         victim,
     } = setup(11);
     let spell = stores.spells.spells[&MELEE_SPELL].clone();
+    // Misc 3 = holy spell school + physical weapon
+    // school: the melee Done flat loop requires both
+    // (`SpellCaster.cpp:1039`).
     push_aura(
         &mut map,
         caster,
         caster,
         MOD_MISS,
         aura_type::MOD_DAMAGE_DONE,
-        2,
+        3,
         10,
     );
     push_aura(
@@ -903,13 +908,16 @@ fn melee_done_order_matches_oracle() {
         victim,
     } = setup(13);
     let spell = stores.spells.spells[&MELEE_SPELL].clone();
+    // Misc 3 = holy + physical: the flat survives
+    // the weapon-school gate (`SpellCaster.cpp:1039`)
+    // so this pins Done-before-spellmod order.
     push_aura(
         &mut map,
         caster,
         caster,
         MOD_MISS,
         aura_type::MOD_DAMAGE_DONE,
-        2,
+        3,
         10,
     );
     push_mod(

@@ -167,6 +167,22 @@ pub mod aura {
     pub const PERIODIC_DAMAGE_PERCENT: u32 = 89;
     pub const INTERRUPT_REGEN: u32 = 94;
     pub const MOD_ATTACK_POWER: u32 = 99;
+    /// `SPELL_AURA_MOD_MELEE_ATTACK_POWER_VERSUS`
+    /// (`SpellAuraDefines.h:240`): caster-side AP bonus
+    /// for melee spells by victim creature type.
+    pub const MOD_MELEE_ATTACK_POWER_VERSUS: u32 = 102;
+    /// `SPELL_AURA_MOD_RANGED_ATTACK_POWER_VERSUS`
+    /// (`SpellAuraDefines.h:269`): caster-side AP bonus
+    /// for ranged spells by victim creature type.
+    pub const MOD_RANGED_ATTACK_POWER_VERSUS: u32 = 131;
+    /// `SPELL_AURA_RANGED_ATTACK_POWER_ATTACKER_BONUS`
+    /// (`SpellAuraDefines.h:265`): victim-side AP bonus
+    /// for incoming ranged spells.
+    pub const RANGED_ATTACK_POWER_ATTACKER_BONUS: u32 = 127;
+    /// `SPELL_AURA_MELEE_ATTACK_POWER_ATTACKER_BONUS`
+    /// (`SpellAuraDefines.h:303`): victim-side AP bonus
+    /// for incoming melee spells.
+    pub const MELEE_ATTACK_POWER_ATTACKER_BONUS: u32 = 165;
     pub const ADD_FLAT_MODIFIER: u32 = 107;
     pub const ADD_PCT_MODIFIER: u32 = 108;
     pub const MOD_POWER_REGEN_PERCENT: u32 = 110;
@@ -193,8 +209,8 @@ pub mod aura {
     pub const MOD_DODGE_PERCENT: u32 = 49;
     /// `SPELL_AURA_MOD_HIT_CHANCE` (`SpellAuraDefines.h:192`):
     /// weapon-based hit bonus (the oracle filters by
-    /// equipped-weapon fit; no equipment runtime here,
-    /// recorded).
+    /// equipped-weapon fit; wired on the melee-spell
+    /// roll, white swings unfiltered — recorded).
     pub const MOD_HIT_CHANCE: u32 = 54;
     /// `SPELL_AURA_MOD_ATTACKER_MELEE_HIT_CHANCE`
     /// (`SpellAuraDefines.h:322`).
@@ -299,9 +315,9 @@ pub mod proc_ex {
 pub mod spellmod {
     pub const DAMAGE: u32 = 0;
     pub const DURATION: u32 = 1;
-    /// No map-side spell-threat calc routes through it
-    /// (`ThreatManager.cpp:44`); the threat-crate hook
-    /// stays identity.
+    /// Wired at the damage/heal/bonus-threat call
+    /// sites (`ThreatManager.cpp:35`); the in-crate
+    /// manager hook stays identity.
     pub const THREAT: u32 = 2;
     pub const ATTACK_POWER: u32 = 3;
     pub const CHARGES: u32 = 4;
@@ -317,15 +333,18 @@ pub mod spellmod {
     pub const CHANCE_OF_SUCCESS: u32 = 18;
     pub const CRIT_DAMAGE_BONUS: u32 = 15;
     /// Wired in the melee/magic hit rolls; the
-    /// `MOD_HIT_CHANCE` weapon-fit filter is a
-    /// recorded deviation (no equipment runtime).
+    /// `MOD_HIT_CHANCE` weapon-fit filter rides the
+    /// melee-spell roll (white swings take no hit
+    /// auras yet, recorded).
     pub const RESIST_MISS_CHANCE: u32 = 16;
-    /// No wire site: no chain multi-target jumps
-    /// (`Spell.cpp:2047`); rides on S9c shapes.
+    /// Jump-count wire site: the 2/3 near-caster
+    /// chain fill (`Spell.cpp:2153`); explicit-target
+    /// (6/45) jumps stay S16.
     pub const JUMP_TARGETS: u32 = 17;
     pub const ACTIVATION_TIME: u32 = 19;
-    /// No wire site: chain falloff (`Spell.cpp:1868`,
-    /// `SpellEntry.cpp:687`); rides on S9c shapes.
+    /// Falloff wire site: per-jump `DmgMultiplier`
+    /// powers for 2/3 chain-fill hits
+    /// (`Spell.cpp:2015`, `SpellEntry.cpp:687`).
     pub const EFFECT_PAST_FIRST: u32 = 20;
     pub const GLOBAL_COOLDOWN: u32 = 21;
     pub const DOT: u32 = 22;

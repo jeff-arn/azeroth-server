@@ -171,6 +171,7 @@ fn load_stores(world_url: &str) -> Arc<WorldStores> {
                     talent_spell_pos: std::collections::HashMap::new(),
                     proc_events,
                     cones: std::collections::HashMap::new(),
+                    threats: std::collections::HashMap::new(),
                     tables: mangos_spells::load_spell_dbc_tables(std::path::Path::new(
                         &std::env::var("MANGOS_DBC_DIR").expect("MANGOS_DBC_DIR"),
                     ))

@@ -2775,7 +2775,7 @@ impl Map {
                         // `DealDamage(redpath, health, ..., DIRECT_DAMAGE,
                         // NORMAL, ...)`.
                         let hp = self.unit_value_u32(redpath, offsets::UNIT_FIELD_HEALTH);
-                        self.deal_damage_school(marduk, redpath, hp, false, 0);
+                        self.deal_damage_school(marduk, redpath, hp, false, 0, None);
                         if let Some(redpath_pos) = self.unit_position(redpath) {
                             if let Some(corrupted) = self.darrow_summon(
                                 go,

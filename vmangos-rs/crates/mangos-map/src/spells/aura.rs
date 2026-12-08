@@ -2830,7 +2830,24 @@ impl Map {
                             )]
                             let heal = (dealt as f32 * multiplier) as u32;
                             if heal > 0 {
+                                // Leech-tick assist runs on the
+                                // caster's own haters
+                                // (`SpellAuras.cpp:5870`).
+                                let current =
+                                    self.unit_value_u32(tick.caster, offsets::UNIT_FIELD_HEALTH);
+                                let max =
+                                    self.unit_value_u32(tick.caster, offsets::UNIT_FIELD_MAXHEALTH);
+                                let gain = heal.min(max.saturating_sub(current));
                                 self.heal_unit(tick.caster, heal);
+                                if gain > 0 {
+                                    #[allow(clippy::cast_precision_loss)]
+                                    self.periodic_tick_threat_assist(
+                                        tick.caster,
+                                        tick.caster,
+                                        gain as f32,
+                                        &spell,
+                                    );
+                                }
                             }
                         }
                     }
@@ -2877,14 +2894,34 @@ impl Map {
                         };
                         if amount > 0.0 {
                             let amount = mangos_spells::ditheru(amount, self.spell_rng());
+                            // Actual gain (overheal excluded)
+                            // drives the tick assist below.
+                            let current =
+                                self.unit_value_u32(tick.target, offsets::UNIT_FIELD_HEALTH);
+                            let max =
+                                self.unit_value_u32(tick.target, offsets::UNIT_FIELD_MAXHEALTH);
+                            let gain = amount.min(max.saturating_sub(current));
                             self.heal_unit(tick.target, amount);
+                            if let Some(spell) = self.stores.spells.get(tick.spell_id).cloned()
+                                && gain > 0
+                            {
+                                #[allow(clippy::cast_precision_loss)]
+                                self.periodic_tick_threat_assist(
+                                    tick.caster,
+                                    tick.target,
+                                    gain as f32,
+                                    &spell,
+                                );
+                            }
                         }
                     }
                 }
                 // Periodic-energize: gain capped at max
-                // power. The periodic aura log packet and
-                // 0.5x threat assist ride the same deferral
-                // as periodic heal's here.
+                // power, with the non-mana 0.5x threat
+                // assist (`SpellAuras.cpp:6109`; mana
+                // ticks never assist, 1.9 rule). The
+                // periodic aura log packet rides a later
+                // deferral.
                 aura_type::PERIODIC_ENERGIZE => {
                     if tick.amount <= 0 {
                         continue;
@@ -2904,6 +2941,20 @@ impl Map {
                     let gain = (tick.amount as u32).min(max_power - current);
                     if gain > 0 {
                         self.unit_set_power(tick.target, power_type, current + gain);
+                        // Mana (and happiness) ticks never
+                        // assist.
+                        if power_type != power::MANA
+                            && power_type != power::MAX
+                            && let Some(spell) = self.stores.spells.get(tick.spell_id).cloned()
+                        {
+                            #[allow(clippy::cast_precision_loss)]
+                            self.periodic_tick_threat_assist(
+                                tick.caster,
+                                tick.target,
+                                gain as f32,
+                                &spell,
+                            );
+                        }
                     }
                 }
                 aura_type::PERIODIC_DAMAGE_PERCENT => {

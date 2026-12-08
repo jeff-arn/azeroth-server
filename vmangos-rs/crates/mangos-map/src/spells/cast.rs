@@ -1519,6 +1519,7 @@ impl Map {
                 hit.triggered_by_aura_spell,
                 hit.triggered_by_spell,
                 hit.script_effect_pick,
+                hit.damage_multiplier,
             );
         }
         if hit.finish {
@@ -1739,10 +1740,10 @@ impl Map {
     /// closes the D36 wand item). Stackable thrown
     /// loses one equipped round and pouch ammo is
     /// destroyed via the inventory. Non-stackable
-    /// thrown durability loss is S9x2 follow-up (the
-    /// durability field and item rows exist; only the
-    /// 1-point slot decrement is missing).
-    fn take_ammo(&mut self, caster: ObjectGuid, spell: &SpellEntry) {
+    /// thrown loses 1 durability point on the equipped
+    /// row (`Player.cpp:4933`, S9x2; zero-durability
+    /// mod-stripping stays unmodeled).
+    pub(crate) fn take_ammo(&mut self, caster: ObjectGuid, spell: &SpellEntry) {
         const EQUIPMENT_SLOT_RANGED: u8 = 17;
         const INVTYPE_THROWN: u32 = 25;
         const ITEM_CLASS_WEAPON: u32 = 2;
@@ -1784,8 +1785,10 @@ impl Map {
             // Equipped-row mutation (the shared destroy
             // helper only scans carried slots): stackable
             // thrown loses one round; non-stackable
-            // thrown durability loss stays unmodeled (no
-            // durability-loss runtime).
+            // thrown loses 1 durability point
+            // (`Player.cpp:4933`). Zero-durability
+            // mod-stripping stays unmodeled (no
+            // item-mod application runtime).
             if weapon.stackable > 1
                 && let Some(player) = self.player_mut(caster)
             {
@@ -1804,6 +1807,17 @@ impl Map {
                 }
                 player.deferred.inventory.retain(|r| r.item.count != 0);
                 player.saved.inventory.retain(|r| r.item.count != 0);
+            } else if let Some(player) = self.player_mut(caster) {
+                // `DurabilityPointLossForEquipSlot`:
+                // 1 point off the equipped row,
+                // clamped at zero.
+                for rows in [&mut player.deferred.inventory, &mut player.saved.inventory] {
+                    if let Some(row) = rows.iter_mut().find(|r| {
+                        r.bag == 0 && r.slot == EQUIPMENT_SLOT_RANGED && r.item.item_id == ranged_id
+                    }) {
+                        row.item.durability = row.item.durability.saturating_sub(1);
+                    }
+                }
             }
         } else {
             let ammo_id = self.unit_value_u32(caster, offsets::PLAYER_AMMO_ID);
@@ -1906,6 +1920,41 @@ impl Map {
         self.spell_script_on_cast(caster, &spell, cast.target);
 
         let victims = self.collect_targets(caster, &spell, cast.target);
+        // Bonus-threat spells (immediate phase before
+        // effects, `Spell.cpp:4044`).
+        self.handle_threat_spells(caster, &spell, &victims);
+        // Chain-jump falloff base (`Spell.cpp:2015`,
+        // `SpellEntry.cpp:687`): the `DmgMultiplier`
+        // through the EFFECT_PAST_FIRST spellmod,
+        // adjusted once per cast so charge consumption
+        // composes with the effect-value mods. Each
+        // chain-fill hit takes this to its jump-index
+        // power (`m_damageMultipliers` accumulation);
+        // single-target fills stay at x1.0.
+        let chain_falloff: Option<f32> = {
+            let eff_index = spell
+                .effects
+                .iter()
+                .position(|e| e.effect != effect::NONE)
+                .unwrap_or(0);
+            let eff = &spell.effects[eff_index];
+            let chain_fill = matches!(
+                eff.implicit_target_a,
+                tgt::UNIT_ENEMY_NEAR_CASTER | tgt::UNIT_FRIEND_NEAR_CASTER
+            );
+            if chain_fill && eff.chain_target > 1 {
+                Some(self.apply_spell_mod(
+                    caster,
+                    &spell,
+                    spellmod::EFFECT_PAST_FIRST,
+                    eff.dmg_multiplier,
+                    true,
+                    Some(&mut cast.applied_mods),
+                ))
+            } else {
+                None
+            }
+        };
         // Persistent area aura runs once per cast at
         // the destination (executed from the location
         // target list, not per unit victim).
@@ -2112,7 +2161,19 @@ impl Map {
             None
         };
         let mut delayed: Vec<DelayedSpellHit> = Vec::new();
+        // Chain-hit index in hit order (misses never
+        // advance the oracle multiplier, so delayed and
+        // immediate hits share one counter).
+        let mut jump_index: u32 = 0;
         for victim in hit_victims {
+            let falloff = chain_falloff.map_or(1.0, |base| {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                let power = jump_index as i32;
+                base.powi(power)
+            });
+            if chain_falloff.is_some() {
+                jump_index += 1;
+            }
             let delay = if cast.channeled {
                 0
             } else if victim == caster
@@ -2141,6 +2202,7 @@ impl Map {
                     remaining_ms: delay,
                     finish: false,
                     missed_non_caster,
+                    damage_multiplier: falloff,
                 });
                 continue;
             }
@@ -2162,6 +2224,7 @@ impl Map {
                 cast.triggered_by_aura_spell,
                 cast.triggered_by_spell,
                 cast.script_effect_pick,
+                falloff,
             ) {
                 // Finish inside an effect (the fishing
                 // water gate): the arm already sent the

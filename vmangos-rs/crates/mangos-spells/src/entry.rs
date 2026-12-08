@@ -66,7 +66,7 @@ pub struct SpellEffectData {
 
 /// `SpellEntry` subset (field indices in doc comments are the
 /// load columns).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpellEntry {
     pub id: u32,
     /// fields[2] (`SpellSchools`).
@@ -169,6 +169,81 @@ pub struct SpellEntry {
     pub name: String,
     /// `spell_template.script_name` (spell/aura script binding).
     pub script_name: String,
+    /// fields[59] (`EquippedItemClass`; -1 = any item
+    /// class, `Item.cpp:939`).
+    pub equipped_item_class: i32,
+    /// fields[60] (`EquippedItemSubClassMask`; 0 = any
+    /// subclass).
+    pub equipped_item_subclass_mask: u32,
+    /// fields[61] (`EquippedItemInventoryTypeMask`;
+    /// 0 = any inventory type).
+    pub equipped_item_inventory_mask: u32,
+}
+
+impl Default for SpellEntry {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            school: 0,
+            category: 0,
+            dispel: 0,
+            mechanic: 0,
+            attributes: 0,
+            attributes_ex: 0,
+            attributes_ex2: 0,
+            attributes_ex3: 0,
+            attributes_ex4: 0,
+            stances: 0,
+            stances_not: 0,
+            targets: 0,
+            target_creature_type: 0,
+            caster_aura_state: 0,
+            target_aura_state: 0,
+            casting_time_index: 0,
+            recovery_time: 0,
+            category_recovery_time: 0,
+            interrupt_flags: 0,
+            aura_interrupt_flags: 0,
+            channel_interrupt_flags: 0,
+            proc_flags: 0,
+            proc_chance: 0,
+            proc_charges: 0,
+            max_level: 0,
+            base_level: 0,
+            spell_level: 0,
+            duration_index: 0,
+            power_type: 0,
+            mana_cost: 0,
+            mana_cost_per_level: 0,
+            mana_per_second: 0,
+            mana_per_second_per_level: 0,
+            range_index: 0,
+            speed: 0.0,
+            stack_amount: 0,
+            totems: [0; 2],
+            reagents: [0; 8],
+            reagent_counts: [0; 8],
+            effects: [SpellEffectData::default(); 3],
+            spell_visual: 0,
+            spell_icon_id: 0,
+            active_icon_id: 0,
+            mana_cost_percentage: 0,
+            start_recovery_category: 0,
+            start_recovery_time: 0,
+            spell_family_name: 0,
+            spell_family_flags: 0,
+            max_affected_targets: 0,
+            dmg_class: 0,
+            prevention_type: 0,
+            custom: 0,
+            name: String::new(),
+            script_name: String::new(),
+            // -1 = any item class (`Item.cpp:939`).
+            equipped_item_class: -1,
+            equipped_item_subclass_mask: 0,
+            equipped_item_inventory_mask: 0,
+        }
+    }
 }
 
 /// `SpellCastTimes.dbc` row (`niii`).
@@ -903,6 +978,19 @@ pub struct SpellStore {
     pub proc_events: HashMap<u32, ProcEventEntry>,
     /// `spell_cone` arcs in radians (negative = back cone).
     pub cones: HashMap<u32, f32>,
+    /// `spell_threat` rows by spell id (`SpellMgr.h:94`
+    /// `SpellThreatEntry`).
+    pub threats: HashMap<u32, SpellThreatEntry>,
+}
+
+/// One `spell_threat` row (`SpellMgr.h:94-99`):
+/// flat bonus threat, damage/heal threat multiplier,
+/// and attack-power-scaled bonus.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpellThreatEntry {
+    pub threat: f32,
+    pub multiplier: f32,
+    pub ap_bonus: f32,
 }
 
 /// One `spell_proc_event` row.

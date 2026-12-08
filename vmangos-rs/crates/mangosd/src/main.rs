@@ -2774,6 +2774,17 @@ fn load_phase4_stores(
             return Err(ExitCode::from(ERROR_EXIT_CODE));
         }
     };
+    let threats = match databases
+        .world
+        .actor
+        .call(mangos_world_data::spell_threat::load_spell_threats)
+    {
+        Ok(v) => v,
+        Err(e) => {
+            log.out(Level::Error, &format!("spell threat load failed: {e}"));
+            return Err(ExitCode::from(ERROR_EXIT_CODE));
+        }
+    };
     // `LoadSpellChains`: ability-derived chains with
     // the `spell_chain` DB overlay applied over them.
     let spell_chain_db = match databases
@@ -3024,6 +3035,7 @@ fn load_phase4_stores(
         talent_spell_pos,
         proc_events,
         cones,
+        threats,
     };
     let trainer_templates = creature_templates.clone();
     let trainer_skills = skill_dbc.clone();

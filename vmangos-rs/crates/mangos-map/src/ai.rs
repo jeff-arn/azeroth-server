@@ -66,6 +66,9 @@ const PLAYER_COMBAT_DROP_MS: u32 = 5000;
 
 // Hit outcome bits.
 const HITINFO_AFFECTS_VICTIM: u32 = 0x0000_0002;
+/// Off-hand swing marker (`UnitDefines.h:256`,
+/// `Unit.cpp:2160` `AttackerStateUpdate`).
+const HITINFO_LEFTSWING: u32 = 0x0000_0004;
 const HITINFO_MISS: u32 = 0x0000_0010;
 const HITINFO_CRITICALHIT: u32 = 0x0000_0080;
 const HITINFO_GLANCING: u32 = 0x0000_4000;
@@ -1584,6 +1587,40 @@ impl Map {
         self.ai.insert(creature, ai);
     }
 
+    /// Full threat add with spell/crit/assist facts
+    /// (`ThreatManager.cpp:372` `addThreat`): the spell
+    /// entry point for bonus-threat, heal/damage
+    /// multiplier, and assist paths.
+    #[allow(clippy::too_many_arguments)] // one call per fact
+    pub(crate) fn add_threat_full(
+        &mut self,
+        creature: ObjectGuid,
+        victim: ObjectGuid,
+        amount: f32,
+        crit: bool,
+        school_mask: u32,
+        spell: &mangos_threat::ThreatSpell,
+        is_assist: bool,
+    ) {
+        self.ensure_ai(creature);
+        let Some(mut ai) = self.ai.remove(&creature) else {
+            return;
+        };
+        {
+            let host = MapThreatHost { map: self };
+            ai.threat.add_threat(
+                &host,
+                victim,
+                amount,
+                crit,
+                school_mask,
+                Some(spell),
+                is_assist,
+            );
+        }
+        self.ai.insert(creature, ai);
+    }
+
     /// Threat for `victim` on `creature` (tests).
     #[must_use]
     pub fn threat_on(&self, creature: ObjectGuid, victim: ObjectGuid) -> f32 {
@@ -2363,9 +2400,12 @@ impl Map {
     }
 
     /// Melee miss chance at maxed weapon/defense
-    /// skills (no skill system yet).
+    /// skills (no skill system yet). Dual-wield white
+    /// swings carry the +19% penalty (`Unit.cpp:2613`);
+    /// the no-penalty-while-casting arm is vacuous here
+    /// (casting units never swing).
     #[allow(clippy::cast_precision_loss)]
-    fn melee_miss_chance(&self, attacker: ObjectGuid, victim: ObjectGuid) -> f32 {
+    pub(crate) fn melee_miss_chance(&self, attacker: ObjectGuid, victim: ObjectGuid) -> f32 {
         let skill_diff = self.skill_max_for_level(attacker) - self.skill_max_for_level(victim);
         let mut miss = if victim.is_player() {
             5.0 - skill_diff as f32 * 0.04
@@ -2374,6 +2414,9 @@ impl Map {
         } else {
             5.0 - skill_diff as f32 * 0.1
         };
+        if self.have_offhand_weapon(attacker) {
+            miss += 19.0;
+        }
         let victim_level = self.unit_level(victim);
         if !victim.is_player() && victim_level < 10 {
             miss *= victim_level as f32 / 10.0;
@@ -2488,10 +2531,35 @@ impl Map {
         crit.max(0.0)
     }
 
+    /// Dual-wield off-hand presence (`Unit.cpp:472`
+    /// `HaveOffhandWeapon`, player arm): an equipped
+    /// off-hand item. Creatures stay main-hand only
+    /// (no virtual-item runtime).
+    pub(crate) fn have_offhand_weapon(&self, attacker: ObjectGuid) -> bool {
+        self.players
+            .get(&attacker)
+            .is_some_and(|entry| entry.player.has_offhand_weapon)
+    }
+
+    /// Off-hand swing interval: the +1 attack-time
+    /// field (mirrors the base-arm 2000 ms default).
+    fn offhand_swing_time_ms(&self, attacker: ObjectGuid) -> u32 {
+        let ms =
+            f32::from_bits(self.unit_value_u32(attacker, offsets::UNIT_FIELD_BASEATTACKTIME + 1));
+        if ms > 0.0 {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                ms as u32
+            }
+        } else {
+            2000
+        }
+    }
+
     /// Melee attacking state (base attack only; the
     /// swing itself is in the reach check of
     /// `melee_swing`).
-    fn update_melee_attacking(&mut self, attacker: ObjectGuid) {
+    pub(crate) fn update_melee_attacking(&mut self, attacker: ObjectGuid) {
         let Some(victim) = self.unit_base_mut(attacker).and_then(|u| u.melee_victim) else {
             return;
         };
@@ -2523,7 +2591,22 @@ impl Map {
         if let Some(u) = self.unit_base_mut(attacker) {
             u.attack_timers[0] = swing_ms;
         }
-        self.melee_swing(attacker, victim);
+        self.melee_swing(attacker, victim, false);
+        // Off-hand swing (`Unit.cpp:419-427`): same
+        // victim and reach check, off-hand timer and
+        // damage, when dual-wielding.
+        if self.have_offhand_weapon(attacker)
+            && self
+                .unit_base(attacker)
+                .is_some_and(|u| u.attack_timers[1] == 0)
+            && self.can_reach_melee(attacker, victim)
+        {
+            let off_ms = self.offhand_swing_time_ms(attacker);
+            if let Some(u) = self.unit_base_mut(attacker) {
+                u.attack_timers[1] = off_ms;
+            }
+            self.melee_swing(attacker, victim, true);
+        }
     }
 
     fn swing_time_ms(&self, attacker: ObjectGuid) -> u32 {
@@ -2547,11 +2630,24 @@ impl Map {
         clippy::too_many_lines
     )]
     /// Armor-reduced melee base damage before outcome
-    /// modifiers.
-    fn melee_base_damage(&mut self, attacker: ObjectGuid, victim: ObjectGuid) -> u32 {
+    /// modifiers (main or off-hand fields by swing).
+    pub(crate) fn melee_base_damage(
+        &mut self,
+        attacker: ObjectGuid,
+        victim: ObjectGuid,
+        offhand: bool,
+    ) -> u32 {
         // Field range roll, dithered, then armor.
-        let min_dmg = f32::from_bits(self.unit_value_u32(attacker, offsets::UNIT_FIELD_MINDAMAGE));
-        let max_dmg = f32::from_bits(self.unit_value_u32(attacker, offsets::UNIT_FIELD_MAXDAMAGE));
+        let (min_field, max_field) = if offhand {
+            (
+                offsets::UNIT_FIELD_MINOFFHANDDAMAGE,
+                offsets::UNIT_FIELD_MAXOFFHANDDAMAGE,
+            )
+        } else {
+            (offsets::UNIT_FIELD_MINDAMAGE, offsets::UNIT_FIELD_MAXDAMAGE)
+        };
+        let min_dmg = f32::from_bits(self.unit_value_u32(attacker, min_field));
+        let max_dmg = f32::from_bits(self.unit_value_u32(attacker, max_field));
         let (lo, hi) = if min_dmg > max_dmg {
             (max_dmg, min_dmg)
         } else {
@@ -2578,7 +2674,7 @@ impl Map {
         clippy::cast_precision_loss,
         clippy::too_many_lines
     )]
-    fn melee_swing(&mut self, attacker: ObjectGuid, victim: ObjectGuid) {
+    fn melee_swing(&mut self, attacker: ObjectGuid, victim: ObjectGuid, offhand: bool) {
         // Victim creature in evade mode: MELEE_HIT_EVADE.
         if victim.is_creature() && self.ai.get(&victim).is_some_and(|ai| ai.evading) {
             self.send_attacker_state(
@@ -2594,7 +2690,8 @@ impl Map {
 
         let victim_level = self.unit_level(victim);
         let skill_diff = self.skill_max_for_level(attacker) - self.skill_max_for_level(victim);
-        // Hundredths.
+        // Hundredths (the dual-wield penalty rides inside
+        // `melee_miss_chance`).
         let miss_c = (self.melee_miss_chance(attacker, victim) * 100.0) as i32;
         let mut dodge_c = (self.unit_dodge_chance(victim) * 100.0) as i32;
         let mut parry_c = (self.unit_parry_chance(victim) * 100.0) as i32;
@@ -2693,7 +2790,7 @@ impl Map {
             }
             MeleeOutcome::Dodge => {
                 if attacker != victim {
-                    let clean = self.melee_base_damage(attacker, victim);
+                    let clean = self.melee_base_damage(attacker, victim, offhand);
                     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
                     self.reward_rage(attacker, (clean as f32 * 0.75) as u32, true);
                 }
@@ -2710,7 +2807,7 @@ impl Map {
             }
             MeleeOutcome::Parry => {
                 if attacker != victim {
-                    let clean = self.melee_base_damage(attacker, victim);
+                    let clean = self.melee_base_damage(attacker, victim, offhand);
                     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
                     self.reward_rage(attacker, (clean as f32 * 0.75) as u32, true);
                 }
@@ -2728,9 +2825,13 @@ impl Map {
             _ => {}
         }
 
-        let mut total = self.melee_base_damage(attacker, victim);
+        let mut total = self.melee_base_damage(attacker, victim, offhand);
 
-        let mut hit_info = HITINFO_AFFECTS_VICTIM;
+        let mut hit_info = if offhand {
+            HITINFO_LEFTSWING | HITINFO_AFFECTS_VICTIM
+        } else {
+            HITINFO_AFFECTS_VICTIM
+        };
         let mut victim_state = VICTIMSTATE_NORMAL;
         let mut blocked_amount = 0u32;
         match outcome {
@@ -2812,7 +2913,14 @@ impl Map {
                 if amount > 0 && self.unit_is_alive(victim) {
                     let school_id = self.stores.spells.get(spell_id).map_or(0, |s| s.school);
                     #[allow(clippy::cast_sign_loss)]
-                    self.deal_damage_school(victim, attacker, amount as u32, false, school_id);
+                    self.deal_damage_school(
+                        victim,
+                        attacker,
+                        amount as u32,
+                        false,
+                        school_id,
+                        None,
+                    );
                 }
             }
         }

@@ -20,21 +20,32 @@
 //! cooldown, GCD, pushback resist, spell bonus damage,
 //! multiple value, haste, chance of success, resist
 //! miss chance, charges, activation time, attack
-//! power, speed, resist dispel chance; threat has no
-//! map-side spell-threat calc, chain jumps ride the
-//! 2/3 near-caster fills (chain damage multipliers
-//! unmodeled), drain/burn/mana-shield multiple-value
-//! sites ride unmodeled effects, non-party area-aura
+//! power, speed, resist dispel chance, jump targets,
+//! effect-past-first, spell-threat; spell-threat
+//! rows scale damage/heal threat and drive bonus-threat
+//! spells (`HandleThreatSpells`), chain jumps ride the
+//! 2/3 near-caster fills with modded jump counts and
+//! per-jump falloff (mode-6/45 jumps stay S16),
+//! drain/burn/leech effects carry their modded
+//! multiple values (mana-shield stays an aura-side
+//! subset), non-party area-aura
 //! variants and their radii ride unmodeled (only
 //! `APPLY_AREA_AURA_PARTY` applies), spell bonus
 //! Done/Taken implemented for magic-class
-//! damage/heals and melee-class direct damage
-//! (equipment-dependent melee terms — AP conversion,
-//! weapon-fit gates, pet happiness, off-hand halving,
-//! pet melee-Done, the ranged-AP subset — and totem
-//! delegation for heals pending; ranged ammo
-//! is consumed with the wand/thrown deviations noted
-//! at `take_ammo`), melee spells roll dodge/parry/block
+//! damage/heals (totem casters delegate to their
+//! owner) and melee-class direct damage (AP
+//! conversion with normalization, weapon-fit gates,
+//! hunter-pet happiness, pet-melee flat proven zero,
+//! the ranged-AP subset; weapon-based spells inherit
+//! the school-gated flat/pct unscaled through the
+//! weapon-school double gate while non-weapon spells
+//! scale them through the implicit coeffs;
+//! off-hand spells never occur
+//! so the off-hand halving arm is vacuous; white
+//! off-hand swings ride the AI swing path; ranged ammo
+//! is consumed with the wand deviation noted and
+//! thrown durability decremented at `take_ammo`),
+//! melee spells roll dodge/parry/block
 //! (player block stays shut: no shield detection);
 //! cast-time
 //! unit/dest/corpse LOS and facing ride the static
@@ -51,8 +62,8 @@
 //! combos), and single-select (38/53) fills —
 //! remaining: GO/item container shapes (no GO-target
 //! plumbing; open-lock/activate effects unmodeled),
-//! chain damage multipliers (`JUMP_TARGETS` spellmod,
-//! `EFFECT_PAST_FIRST`),
+//! chain jumps from an explicit target (modes 6/45
+//! with `EffectChainTarget` > 1, S16),
 //! the (6,16) B-union (AI dest-centering design, S16),
 //! row entry-match validation for 38, and
 //! dest-from-entry for 46 — and creature corpses
@@ -111,7 +122,8 @@ use mangos_spells::defines::{
 };
 
 use crate::procs::{ProcArgs, ProcRaiseCtx, att_type as proc_att_type};
-use mangos_spells::{SpellEntry, spell_mod_apply};
+use mangos_spells::{SpellEntry, entry::SpellThreatEntry, spell_mod_apply};
+use mangos_threat::ThreatSpell;
 
 use mangos_world_data::spawn_support::RespawnTimes;
 
@@ -320,6 +332,10 @@ pub(crate) struct DelayedSpellHit {
     /// A non-caster target missed at cast time, so a
     /// finishing-move spell keeps its combo points.
     pub missed_non_caster: bool,
+    /// Chain-jump damage falloff (`Spell.cpp:2015`):
+    /// the modded `DmgMultiplier` to this jump's power
+    /// (1.0 for non-chain hits).
+    pub damage_multiplier: f32,
 }
 
 /// Why a cast did not start (for the actor's logging;
