@@ -57,6 +57,8 @@ mod insignia_tests;
 #[cfg(test)]
 mod monster_move_tests;
 #[cfg(test)]
+mod s5b_motion_remainder_tests;
+#[cfg(test)]
 mod target_select_tests;
 
 #[cfg(test)]

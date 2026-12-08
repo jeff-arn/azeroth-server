@@ -2748,15 +2748,46 @@ impl Map {
                 }
             }
         }
-        // 1.8+ out-of-reach summon (dropped).
-        // NEEDS-MAP-HELPER (motion-query + S9 remainders; S5
-        // noted): `CantPathToVictim`
-        // (`boss_razorgore.cpp:285`) needs a motion-master path
-        // query with the 10 s out-of-reach timer, and the
-        // `TryToCast(..., CF_TRIGGERED, 100)` triggered cast is
-        // the S9 spell-cast half. Neither exists, so the arm is
-        // dropped instead of approximated.
-        let _ = RAZORGORE_SPELL_SUMMON_PLAYER;
+        // 1.8+ out-of-reach summon (`boss_razorgore.cpp:280-294`, patch
+        // gate statically true on 1.12): `CantPathToVictim`
+        // (`Unit.cpp:3040`) = victim held + top generator is a chase +
+        // chase unreadable; on fire the `TryToCast(...,
+        // CF_TRIGGERED, 100)` is a triggered summon cast
+        // (`Creature.cpp:3800-3894`, uiChance 100 always attempts).
+        if self.unit_victim(guid).is_some()
+            && self.motion_type_of(guid) == crate::motion::CHASE_MOTION_TYPE
+            && !self.chase_reachable_of(guid)
+        {
+            let out_of_reach_due = {
+                let Some(s) = self.razorgore_state_mut(guid) else {
+                    return;
+                };
+                if s.out_of_reach_timer_ms < diff_ms {
+                    true
+                } else {
+                    s.out_of_reach_timer_ms -= diff_ms;
+                    false
+                }
+            };
+            if out_of_reach_due {
+                if let Some(victim) = self.unit_victim(guid) {
+                    if self.cast_spell(
+                        guid,
+                        RAZORGORE_SPELL_SUMMON_PLAYER,
+                        CastTarget::Unit(victim),
+                        CastOptions {
+                            triggered: true,
+                            skip_known: true,
+                            ..Default::default()
+                        },
+                    ) == CastOutcome::Started
+                        && let Some(s) = self.razorgore_state_mut(guid)
+                    {
+                        s.out_of_reach_timer_ms = 10_000;
+                    }
+                }
+            }
+        }
         let cleave_due = {
             let Some(s) = self.razorgore_state_mut(guid) else {
                 return;

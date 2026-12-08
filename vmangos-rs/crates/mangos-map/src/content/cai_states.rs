@@ -6741,8 +6741,9 @@ impl Map {
                     }
                     ULD_NOT_STARTED => {
                         // Archaedas reaches his spawn point: respawn any
-                        // aggroed wall minions (; kill/respawn
-                        // subset NEEDS-MAP-HELPER, see `uld_respawn_minion`).
+                        // aggroed wall minions via `uld_respawn_minion`
+                        // (`instance_uldaman.cpp:197-209`; the `RemoveCorpse`
+                        // half is S6).
                         let minions = self
                             .uldaman()
                             .map_or(Vec::new(), |s| s.archaedas_wall_minions.clone());

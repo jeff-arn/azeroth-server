@@ -5631,11 +5631,13 @@ impl Map {
         }
     }
 
-    /// `npc_hakkari_doctor::JustDied` (summons the spirit on the killer;
-    /// the hook shape carries no killer, so the current victim stands in).
+    /// `npc_hakkari_doctor::JustDied` (`zulgurub_trash.cpp:242`: summon the
+    /// spirit on the killer; the hook shape carries no killer, so the
+    /// current victim stands in — S5b-narrowed, owner: S7/S8 dispatch
+    /// (`JustDied` killer param)).
     pub(super) fn hakkari_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `summon_creature_and_attack(15009, pKiller)`
-        // targets the killer , not the current victim.
+        // NEEDS-MAP-HELPER (S7/S8 dispatch): `summon_creature_and_attack`
+        // targets the killer, not the current victim.
         let Some(victim) = self.unit_victim(guid) else {
             return;
         };

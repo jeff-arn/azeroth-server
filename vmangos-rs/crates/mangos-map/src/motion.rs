@@ -1066,7 +1066,17 @@ impl Map {
                 move_flags.remove(MovementFlags::WALK_MODE);
                 flags.0 |= MoveSplineFlag::RUNMODE;
             }
-            if launch.flying {
+            // `MoveSplineInit` ctor mix-in (`MoveSplineInit.cpp:190-192`):
+            // the launch seeds spline `flying` from the unit's live
+            // flying/levitating state; option setters OR in after.
+            if launch.flying
+                || unit.world.movement_info.flags.has(MovementFlags::FLYING)
+                || unit
+                    .world
+                    .movement_info
+                    .flags
+                    .has(MovementFlags::LEVITATING)
+            {
                 flags.0 |= MoveSplineFlag::FLYING;
             }
             if launch.cyclic {
@@ -2285,6 +2295,13 @@ fn point_initialize(
         SplineLaunch {
             path,
             walk,
+            // `PointMovementGenerator::Initialize`
+            // (`PointMovementGenerator.cpp:47-57`): fly/cyclic/falling
+            // options map to spline setters like the walk/run pair
+            // above (previously dropped; the D25 seam).
+            flying: options & MOVE_FLY_MODE != 0,
+            cyclic: options & MOVE_CYCLIC != 0,
+            falling: options & MOVE_FALLING != 0,
             velocity: if speed > 0.0 { speed } else { 0.0 },
             facing,
             ..SplineLaunch::default()

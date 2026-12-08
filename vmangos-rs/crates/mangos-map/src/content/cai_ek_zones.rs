@@ -19,6 +19,16 @@ const DUSK_NPC_STITCHES: u32 = 412;
 const ERIS_NPC_CLEANER: u32 = 14_503;
 #[allow(dead_code)] // used by undispatched hooks
 const ERIS_POS_ARCHER_SPAWN0: usize = 5;
+/// `POS_PEASANT_SPAWN` (`eastern_plaguelands.cpp:78`).
+const ERIS_POS_PEASANT_SPAWN: usize = 0;
+/// `SAY_PEASANT_SPAWN_1..4` (`:66-69`).
+const ERIS_SAY_PEASANT_SPAWN_1: i32 = 9_712;
+/// `SAY_PEASANT_SPAWN_2`.
+const ERIS_SAY_PEASANT_SPAWN_2: i32 = 9_713;
+/// `SAY_PEASANT_SPAWN_3`.
+const ERIS_SAY_PEASANT_SPAWN_3: i32 = 9_714;
+/// `SAY_PEASANT_SPAWN_4`.
+const ERIS_SAY_PEASANT_SPAWN_4: i32 = 9_715;
 #[allow(dead_code)] // used by undispatched hooks
 const ERIS_POS_END: usize = 13;
 #[allow(dead_code)] // used by undispatched hooks
@@ -1570,12 +1580,49 @@ impl Map {
     fn eris_havenfire_new_wave(&mut self, guid: ObjectGuid, peasants: bool) {
         let count = self.eris_havenfire_generate_wave_number(guid, peasants);
         let rnd = self.rng.urand(1, 4);
-        // NEEDS-MAP-HELPER: wave summon loop (`GetRandomPoint` around
-        // `ERIS_EVENT[POS_PEASANT_SPAWN]` / warrior anchors 2..=4 +
-        // `SummonCreature` warrior/peasant + first-peasant
-        // `SAY_PEASANT_SPAWN_*` + `m_wave` increment;
-        //).
-        let _ = (count, rnd, peasants);
+        // `NewWave` (`eastern_plaguelands.cpp:397-444`): per-head
+        // `GetRandomPoint` (6.0 around `POS_PEASANT_SPAWN` / 5.0 around
+        // warrior anchors 2..=4) + `SummonCreature`
+        // (`TEMPSUMMON_DEAD_DESPAWN`, 0); the first summoned peasant bumps
+        // `m_wave` and yells one of `SAY_PEASANT_SPAWN_*`.
+        let mut yell = false;
+        for i in 0..count {
+            let (entry, radius, anchor) = if peasants {
+                let entry = if i >= rnd {
+                    ERIS_NPC_PEASANT_0
+                } else {
+                    ERIS_NPC_PEASANT_1
+                };
+                (entry, 6.0, ERIS_EVENT[ERIS_POS_PEASANT_SPAWN])
+            } else {
+                #[allow(clippy::cast_possible_truncation)] // `urand(2, 4)` fits
+                let w = self.rng.urand(2, 4) as usize;
+                (ERIS_NPC_WARRIOR, 5.0, ERIS_EVENT[w])
+            };
+            let center = Position::new(anchor[0], anchor[1], anchor[2], anchor[3]);
+            let at = self.random_point(center, radius).unwrap_or(center);
+            if let Some(created) = self.summon_creature(
+                entry,
+                Position::new(at.x, at.y, at.z, 0.0),
+                guid,
+                RFD_TEMPSUMMON_DEAD_DESPAWN,
+                0,
+            ) {
+                if peasants && !yell {
+                    yell = true;
+                    if let Some(s) = self.eris_havenfire_state_mut(guid) {
+                        s.wave += 1;
+                    }
+                    let say = match self.rng.urand(0, 3) {
+                        0 => ERIS_SAY_PEASANT_SPAWN_1,
+                        1 => ERIS_SAY_PEASANT_SPAWN_2,
+                        2 => ERIS_SAY_PEASANT_SPAWN_3,
+                        _ => ERIS_SAY_PEASANT_SPAWN_4,
+                    };
+                    self.do_script_text(say, created, None, -1);
+                }
+            }
+        }
     }
 
     /// `eris_havenfire_complete_event`
@@ -1747,9 +1794,11 @@ impl Map {
     #[allow(clippy::similar_names)]
     #[allow(clippy::cast_precision_loss)]
     pub(super) fn eris_peasant_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: the guarded `GetRandomPoint(dest, 5.0)` roll
-        // ; its result is immediately
-        // overwritten by the literals below.
+        // No `GetRandomPoint` roll here (S5b-verified stale):
+        // `eastern_plaguelands.cpp:600-618` rolls into `X/Y/Z` only when
+        // all three are exactly 0.0, then overwrites them with literals
+        // unconditionally — the roll's result is never observable, and the
+        // NEEDS-MAP-HELPER marker is removed.
         let roll_cx = self.rng.urand(0, 12) as f32;
         let roll_cy = self.rng.urand(0, 12) as f32;
         let roll_x = self.rng.urand(0, 6) as f32;
@@ -2458,16 +2507,16 @@ impl Map {
         }
     }
 
-    /// `guard_didier_just_died`.
+    /// `guard_didier_just_died` (`eastern_plaguelands.cpp:1762-1773`).
     pub(super) fn guard_didier_just_died(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.guard_didier_state_mut(guid) {
             s.mule_died = false;
         }
-        // NEEDS-MAP-HELPER: group-wide `DespawnOrUnsummon(1)` over
-        // `GetCreatureGroup` members.
-        // The formation-group seam (`JoinCreatureGroup` membership) has no
-        // Rust counterpart (see unresolved); the timed single-despawn arm
-        // itself exists as `despawn_creature_after`.
+        // NEEDS-MAP-HELPER (S17 formation, D22): group-wide
+        // `DespawnOrUnsummon(1)` over `GetCreatureGroup` members; the
+        // membership seam has no Rust counterpart yet. The timed
+        // single-despawn arm itself exists as `despawn_creature_after`
+        // and applies once the group enumerates.
     }
 
     /// `guard_didier_just_reached_home`

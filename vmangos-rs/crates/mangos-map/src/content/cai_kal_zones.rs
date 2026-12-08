@@ -2114,8 +2114,10 @@ impl Map {
         if !in_event {
             return;
         }
-        // NEEDS-MAP-HELPER: orientation for the summon `o` below
-        // (fixed orientations; implemented literally).
+        // The summon orientations below are oracle-fixed literals
+        // (`stonetalon_mountains.cpp:100-115`: 0.5 / 6.5, no orientation
+        // helper involved; the NEEDS-MAP-HELPER marker is removed as
+        // stale).
         if phase == PIZNIK_PHASE_INIT {
             self.summon_creature(
                 PIZNIK_NPC_AMBUSHER_A,
@@ -6595,13 +6597,46 @@ impl Map {
         self.set_visibility(guid, UnitVisibility::On);
     }
 
-    /// `seductress_just_reached_home`.
-    #[allow(clippy::unused_self)]
+    /// `seductress_just_reached_home` (`ungoro_crater.cpp:528-560`):
+    /// Precious re-summon on reaching home, with the cross-script links.
+    /// (`SetRespawnDelay/Time` + `SaveRespawnTime` live in `JustDied` /
+    /// `DemonDespawn`, already converted there.)
     pub(super) fn seductress_just_reached_home(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SummonCreature(NPC_PRECIOUS_THE_DEVOURER, ...)`
-        // with cross-script `m_simoneGuid` link + `SetRespawnDelay/Time(0)` /
-        // `SaveRespawnTime`.
-        let _ = guid;
+        // `GetCreature(m_preciousGuid)` miss (empty guid) takes the
+        // re-summon arm, like a dead Precious.
+        let precious = self
+            .seductress_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.precious_guid);
+        let need_summon = precious.is_empty() || !self.unit_is_alive(precious);
+        if !precious.is_empty() && !self.unit_is_alive(precious) {
+            // Dead Precious is force-despawned before the re-summon.
+            self.despawn_creature_now(precious, self.creature_respawn_delay(precious));
+        }
+        if need_summon && let Some(pos) = self.unit_position(guid) {
+            // `GetAngle(self)` is atan2(0,0) = 0 (`Object.cpp:1793-1801`).
+            // NEEDS-MAP-HELPER (active-object arm; coordinator to file):
+            // the oracle passes `asActiveObject = true`
+            // (`ungoro_crater.cpp:535,548`, `Object.cpp:2351`); Rust has
+            // no per-summon active state (only the global
+            // `force_active_objects` config, true by default).
+            if let Some(created) = self.summon_creature(
+                SIMONE_NPC_DEVOURER,
+                Position::new(pos.x, pos.y, pos.z, 0.0),
+                guid,
+                RFD_TEMPSUMMON_DEAD_DESPAWN,
+                0,
+            ) {
+                // Cross-script links: simone's `m_preciousGuid` + the
+                // devourer's `m_simoneGuid`.
+                if let Some(s) = self.seductress_state_mut(guid) {
+                    s.precious_guid = created;
+                }
+                if let Some(s) = self.precious_state_mut(created) {
+                    s.simone_guid = guid;
+                }
+            }
+        }
+        self.seductress_reset(guid);
     }
 
     /// `seductress_aggro`.
@@ -8153,9 +8188,10 @@ impl Map {
             .map(|s| std::mem::take(&mut s.summons))
             .unwrap_or_default();
         for summon in summons {
-            // NEEDS-MAP-HELPER: temporary-summon unsummon; approximated
-            // with an immediate despawn.
-            self.despawn_creature_now(summon, 0);
+            // `TemporarySummon::UnSummon()` (`TemporarySummon.cpp:245-260`):
+            // combat-stop + inform summoner + remove, with no respawn
+            // staging; the `u32::MAX` arm is the faithful equivalent.
+            self.despawn_creature_now(summon, u32::MAX);
         }
         if let Some(s) = self.summon_debug_state_mut(guid) {
             s.summon_count = 0;

@@ -2725,19 +2725,36 @@ impl Map {
 
     /// `yauj_just_died`.
     pub(super) fn yauj_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `GetRandomPoint(40.0f)` + room-center LOS check
-        // ; random-point approximation:
+        // Brood scatter (`boss_bug_trio.cpp:294-310`): `GetRandomPoint`
+        // (40.0) re-rolled while the point is not in LOS of the room
+        // center (`aCenterLoc`, `:298`); the summon rides the existing
+        // random-point + summon seams, and `JustSummoned` puts each
+        // brood in combat with the zone (`:317`).
         let me = self.unit_position(guid).unwrap_or_default();
         for _ in 0..10 {
-            let p = self.random_point(me, 40.0);
-            let (x, y, z) = p.map_or((me.x, me.y, me.z), |q| (q.x, q.y, q.z));
-            self.summon_creature(
-                BUGTRIO_NPC_YAUJ_BROOD,
-                Position::new(x, y, z, 0.0),
-                guid,
-                FANKRISS_TEMPSUMMON_TIMED_OOC,
-                10_000,
-            );
+            // Room-center LOS re-roll (`:303-307`): the oracle `--i`
+            // retry is unbounded; this bounds it at 100 rolls per brood
+            // and summons the first in-LOS roll (fail-open with no vmaps,
+            // so unit tests take the first roll).
+            let mut at = None;
+            for _ in 0..100 {
+                let p = self.random_point(me, 40.0).unwrap_or(me);
+                if self.is_in_line_of_sight(-8_590.0, 2_138.0, 0.0, p.x, p.y, p.z, false) {
+                    at = Some(p);
+                    break;
+                }
+            }
+            if let Some(p) = at {
+                if let Some(brood) = self.summon_creature(
+                    BUGTRIO_NPC_YAUJ_BROOD,
+                    Position::new(p.x, p.y, p.z, 0.0),
+                    guid,
+                    FANKRISS_TEMPSUMMON_TIMED_OOC,
+                    10_000,
+                ) {
+                    self.set_in_combat_with_zone(brood);
+                }
+            }
         }
         self.bug_trio_just_died(guid);
     }
@@ -4825,13 +4842,17 @@ impl Map {
         if self.creatures.get(&created).map(|c| c.info.entry) != Some(VISCIDUS_NPC_GLOB) {
             return;
         }
-        // NEEDS-MAP-HELPER: `MOVE_FORCE_DESTINATION | MOVE_PATHFINDING |
-        // MOVE_RUN_MODE` move flags.
+        // `MovePoint(1, ..., MOVE_FORCE_DESTINATION | MOVE_PATHFINDING |
+        // MOVE_RUN_MODE)` (`boss_viscidus.cpp:265`); the force-destination
+        // uninterruptible half stays unmodeled (recorded on
+        // `monster_move_with_speed`), the bit selects the path arm.
         self.creature_move_point(
             created,
             1,
             Position::new(-7_993.956, 926.309, -52.699, 0.0),
-            0,
+            crate::motion::MOVE_FORCE_DESTINATION
+                | crate::motion::MOVE_PATHFINDING
+                | crate::motion::MOVE_RUN_MODE,
             0.0,
             0.0,
         );
@@ -6725,24 +6746,48 @@ impl Map {
                 )
             }
             _ => {
-                // `updateBurried`: teleport onto a new random target.
+                // `updateBurried` (`boss_cthun.cpp:697-717`): teleport onto
+                // a new random target; no target keeps the claw buried.
                 if buried_ms < diff_ms {
-                    // `SelectRandomAliveNotStomach` + `GetRandomPoint(0.5)` +
-                    // `NearTeleportTo`: NEEDS-MAP-HELPER for the
-                    // random-point teleport; state restore itself:
-                    // NEEDS-MAP-HELPER: visibility restores.
-                    self.remove_auras_due_to_spell(guid, CTHUN_SPELL_SUBMERGE_VISUAL);
-                    self.remove_auras_due_to_spell(guid, CTHUN_SPELL_SUBMERGE_EFFECT);
-                    self.do_reset_threat(guid);
+                    // `TeleportOnNewRandomTarget` (`:719-736`):
+                    // `SelectRandomAliveNotStomach` rides
+                    // `select_random_hostile` (stomach exclusion unmodeled,
+                    // recorded at the eye) + `GetRandomPoint(0.5)` +
+                    // `NearTeleportTo`.
+                    // NEEDS-MAP-HELPER (S6 lookup): the portal-twin
+                    // `FixPortalPosition` half has no Rust guid.
+                    if let Some(target) = self.select_random_hostile(guid) {
+                        if let Some(tpos) = self.unit_position(target) {
+                            let at = self.random_point(tpos, 0.5).unwrap_or(tpos);
+                            self.teleport_creature_in_map(
+                                guid,
+                                Position::new(at.x, at.y, at.z, 0.0),
+                            );
+                        }
+                        self.do_reset_threat(guid);
+                        self.remove_auras_due_to_spell(guid, CTHUN_SPELL_SUBMERGE_VISUAL);
+                        self.set_visibility(guid, UnitVisibility::On);
+                        self.remove_auras_due_to_spell(guid, CTHUN_SPELL_SUBMERGE_EFFECT);
+                        return (
+                            CTHUN_TENTACLE_BIRTH_MS,
+                            false,
+                            CTHUN_CLAW_EVADE_PORT_CD_MS,
+                            CTHUN_HAMSTRING_INITIAL_CD_MS,
+                            0,
+                            0,
+                            CTHUN_CLAW_STATE_NORMAL,
+                            true,
+                        );
+                    }
                     return (
-                        CTHUN_TENTACLE_BIRTH_MS,
+                        birth,
+                        done,
+                        evade_ms,
+                        hamstring_ms,
+                        0,
+                        feign_ms,
+                        state,
                         false,
-                        CTHUN_CLAW_EVADE_PORT_CD_MS,
-                        CTHUN_HAMSTRING_INITIAL_CD_MS,
-                        0,
-                        0,
-                        CTHUN_CLAW_STATE_NORMAL,
-                        true,
                     );
                 }
                 (
@@ -7492,9 +7537,13 @@ impl Map {
         if timer_ms < diff_ms {
             // `SelectRandomAliveNotStomach`: stomach exclusion unmodeled.
             if let Some(target) = self.select_random_hostile(guid) {
-                // NEEDS-MAP-HELPER: `GetRandomPoint(0.5)` ;
-                // on-target approximation:
-                let pos = self.unit_position(target).unwrap_or_default();
+                // `GetRandomPoint(0.5)` (`boss_cthun.cpp:1819`): roll
+                // around the target, falling back on-target.
+                let pos = self
+                    .unit_position(target)
+                    .and_then(|t| self.random_point(t, 0.5))
+                    .or_else(|| self.unit_position(target))
+                    .unwrap_or_default();
                 if let Some(created) = self.summon_creature(
                     entry,
                     Position::new(pos.x, pos.y, pos.z, 0.0),
@@ -7637,8 +7686,18 @@ impl Map {
                 .cthun_state_mut(guid)
                 .map_or(0, |s| s.stomach_port_timer_ms);
             if timer < diff_ms {
-                // NEEDS-MAP-HELPER: `DoTeleportPlayer` to the stomach + aura
-                // strip + `AddPlayerToStomach` (instance-owned).
+                // `UpdateStomachGrab` (`boss_cthun.cpp:1723-1745`):
+                // `DoTeleportPlayer` motion half (`ScriptedAI.cpp:106-117`,
+                // player-only same-map teleport) to `stomachPortPosition`
+                // (`:90`).
+                // NEEDS-MAP-HELPER (S9): the
+                // `RemoveAurasDueToSpell(MOUTH_TENTACLE)` strip.
+                // NEEDS-MAP-HELPER (S6 instance): `AddPlayerToStomach`.
+                if target.is_player() {
+                    // `stomachPortPosition` (`boss_cthun.cpp:90`).
+                    let stomach = Position::new(-8_562.0, 2_037.0, -96.0, 5.05);
+                    self.teleport_player_in_map(target, stomach);
+                }
                 if let Some(s) = self.cthun_state_mut(guid) {
                     s.stomach_target = ObjectGuid::EMPTY;
                     s.stomach_port_timer_ms = 0;

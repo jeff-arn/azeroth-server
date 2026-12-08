@@ -1362,6 +1362,23 @@ const FIREWORK_LARGE: [bool; 25] = [
     false, false, false, false, false, false, false, false, false, false, false, false, true, true,
     true, true, true, true, true, true, true, true, true, true, true,
 ];
+/// Large-cluster `NearTeleportTo` hop offsets
+/// (`npcs_special.cpp:1051-1076`), relative to the pre-hop position.
+const FIREWORK_HOPS_LARGE: [(f32, f32, f32); 5] = [
+    (0.0, 0.0, 3.0),
+    (0.0, 3.0, 7.5),
+    (5.25, -1.5, 7.5),
+    (-5.25, -1.5, 7.5),
+    (0.0, 0.0, 12.0),
+];
+/// Small-cluster hop offsets (`npcs_special.cpp:1078-1125`).
+const FIREWORK_HOPS_SMALL: [(f32, f32, f32); 5] = [
+    (0.0, 0.0, 8.0),
+    (3.5, -1.0, 5.0),
+    (0.0, 2.0, 5.0),
+    (0.0, 0.0, 2.0),
+    (-3.5, -1.0, 5.0),
+];
 
 // ---- `impl Map` creature-script bodies ----
 
@@ -4073,19 +4090,25 @@ impl Map {
         let Some(pos) = self.unit_position(guid) else {
             return;
         };
-        // NEEDS-MAP-HELPER: `near_teleport_to` hops (large vs small cluster
-        // tables) + triggered `CastSpell`s; teleports have no helper, casts are
-        // kept order.
-        if FIREWORK_LARGE[index] {
-            // Large-cluster hop table (teleports dropped).
-        } else {
-            // Small/single hop table (teleports dropped).
-        }
+        // `NearTeleportTo` hops (`npcs_special.cpp:1051-1125`, large vs
+        // small cluster tables) interleaved with the triggered
+        // `CastSpell`s in oracle order; non-cluster rockets hop once.
         if FIREWORK_CLUSTER[index] {
-            for spell in FIREWORK_SPELLS[index] {
-                self.do_cast_spell_if_can(guid, spell, CastTarget::SelfCast);
+            let hops = if FIREWORK_LARGE[index] {
+                FIREWORK_HOPS_LARGE
+            } else {
+                FIREWORK_HOPS_SMALL
+            };
+            for (i, hop) in hops.iter().enumerate() {
+                self.teleport_creature_in_map(
+                    guid,
+                    Position::new(pos.x + hop.0, pos.y + hop.1, pos.z + hop.2, 0.0),
+                );
+                self.do_cast_spell_if_can(guid, FIREWORK_SPELLS[index][i], CastTarget::SelfCast);
             }
         } else {
+            // Non-cluster rockets are always z + 3.0 (`:1127`).
+            self.teleport_creature_in_map(guid, Position::new(pos.x, pos.y, pos.z + 3.0, 0.0));
             self.do_cast_spell_if_can(guid, FIREWORK_SPELLS[index][0], CastTarget::SelfCast);
         }
         // NEEDS-MAP-HELPER: lunar-fortune 3s delayed event
@@ -4394,7 +4417,12 @@ impl Map {
                     _ => (false, true),
                 });
         if detonation && !despawn {
-            // NEEDS-MAP-HELPER: `do_start_no_movement(victim)`; none found.
+            // `DoStartNoMovement(GetVictim())` (`ScriptedAI.cpp:63-70`,
+            // `npcs_special.cpp:1558`): null-victim no-op, else
+            // `MoveIdle` + `StopMoving`.
+            if self.unit_victim(guid).is_some() {
+                self.creature_move_idle(guid);
+            }
             let due = {
                 let Some(s) = self.land_mine_state_mut(guid) else {
                     return;
@@ -4472,9 +4500,13 @@ impl Map {
             s.modify = true;
             s.is_hit = true;
         }
-        // NEEDS-MAP-HELPER: `move_fleeing(player)` + `ForcedDespawn(10_000)`;
-        // none found (despawn approximated, flee dropped).
-        self.despawn_creature_now(guid, 10);
+        // NEEDS-MAP-HELPER (motion follow-up): `MoveFleeing(player)` has
+        // no from-arbitrary-unit starter (`do_flee` only flees from the
+        // current victim); flee dropped.
+        // `ForcedDespawn(10 * IN_MILLISECONDS)` (`npcs_special.cpp:58`):
+        // despawn after 10 s on the normal respawn delay.
+        let respawn = self.creature_respawn_delay(guid);
+        self.despawn_creature_after(guid, 10_000, respawn);
     }
 
     /// `sickly_update` ( critter base NOTE-9).
@@ -4538,7 +4570,9 @@ impl Map {
 
     #[allow(clippy::unused_self)]
     pub(super) fn bomb_dispenser_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `delayed_unsummon(5000, DELETED)`; none found.
+        // NEEDS-MAP-HELPER (S6 timers): `Pet::DelayedUnsummon(5000,
+        // PET_SAVE_AS_DELETED)` (`Pet.cpp:1118`, `npcs_special.cpp:1737`);
+        // `unsummon_pet` covers the immediate half, no delayed arm exists.
         let _ = guid;
     }
 
@@ -4580,7 +4614,9 @@ impl Map {
 
     #[allow(clippy::unused_self)]
     pub(super) fn explosive_sheep_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `delayed_unsummon(5000, DELETED)`; none found.
+        // NEEDS-MAP-HELPER (S6 timers): `Pet::DelayedUnsummon(5000,
+        // PET_SAVE_AS_DELETED)` (`Pet.cpp:1118`, `npcs_special.cpp:1798`);
+        // `unsummon_pet` covers the immediate half, no delayed arm exists.
         let _ = guid;
     }
 
@@ -5388,11 +5424,16 @@ impl Map {
     fn cultist_engineer_on_script_event(&mut self, guid: ObjectGuid, event: u32) {
         match event {
             7166 => {
-                // NEEDS-MAP-HELPER: `summon_creature(SHADOW_OF_DOOM)`
-                // at the engineer (TIMED_OR_DEAD 3_600_000) + `IMMUNE_TO_PLAYER`
-                // flag + facing + shadow `OnScriptEventHappened(NPC_SHADOW_OF_DOOM,
-                // 0, player)` + `DestroyItemCount(NECROTIC_RUNE 22484, 8)` +
-                // player `SendSpellGo(SUMMON_BOSS)`; summoner-owned summon kept.
+                // `SummonCreature(SHADOW_OF_DOOM)` at the engineer
+                // (`scourge_invasion.cpp:836`, TIMED_OR_DEAD 3_600_000;
+                // kept summoner-owned: the hook carries no invoker).
+                // NEEDS-MAP-HELPER (S6 flags + S7/S8 dispatch + S9 spell +
+                // unowned): `SetFlag` IMMUNE_TO_PLAYER (S6) +
+                // `SetFacingToObject(player)` + shadow
+                // `OnScriptEventHappened` (S7/S8, no invoker param yet) +
+                // `DestroyItemCount(NECROTIC_RUNE 22484, 8)` (no owning
+                // slice; coordinator to file) + player
+                // `SendSpellGo(SUMMON_BOSS)` (S9).
                 if let Some(pos) = self.unit_position(guid) {
                     self.summon_creature(
                         SI_NPC_SHADOW_OF_DOOM,
@@ -5402,13 +5443,13 @@ impl Map {
                         3_600_000,
                     );
                 }
-                // NEEDS-MAP-HELPER: `destroy_item_count(NECROTIC_RUNE 22484, 8)`
-                // on the invoker + player `SendSpellGo(SUMMON_BOSS)`; none found.
                 self.do_cast_spell_if_can(guid, SI_SPELL_QUIET_SUICIDE, CastTarget::SelfCast);
             }
             SI_NPC_CULTIST_ENGINEER => {
-                // NEEDS-MAP-HELPER: `set_corpse_delay(10)` + nearest-GO shield
-                // pick; none found. Records the channeling arm.
+                // NEEDS-MAP-HELPER (S6): `SetCorpseDelay(10)` (death lane) +
+                // nearest `GOBJ_SUMMONER_SHIELD` pick (GO lookup lane,
+                // `scourge_invasion.cpp:807-810`); the channeling arm below
+                // is kept.
                 self.do_cast_spell_if_can(
                     guid,
                     SI_SPELL_CREATE_SUMMONER_SHIELD,

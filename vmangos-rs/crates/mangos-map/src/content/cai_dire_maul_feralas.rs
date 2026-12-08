@@ -1734,10 +1734,13 @@ impl Map {
         self.dm_set_data(DM_DATA_TENDRIS_AGGRO, IN_PROGRESS);
     }
 
-    /// `tendris_warpwood_just_died`.
+    /// `tendris_warpwood_just_died` (`boss_tendris_warpwood.cpp:50`:
+    /// summon at the killer position; the hook shape carries no killer,
+    /// so self position is used — S5b-narrowed, owner: S7/S8 dispatch
+    /// (`JustDied` killer param)).
     pub(super) fn tendris_warpwood_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: the summons at the *killer* position; the
-        // hook shape carries no killer, so self position is used.
+        // NEEDS-MAP-HELPER (S7/S8 dispatch): summon at the *killer*
+        // position + orientation.
         let at = self.unit_position(guid).unwrap_or_default();
         let _ = self.summon_creature(
             TENDRIS_NPC_ANCIENT_EQUINE_SPIRIT,

@@ -3659,16 +3659,36 @@ impl Map {
         ) else {
             return false;
         };
-        // `GetWalkRandomPosition` spread: no walk-position helper
-        // on `Map` (NEEDS-MAP-HELPER, see unresolved); the summon holds at
-        // the rift position.
-        // `SetHomePosition`: direct field write
-        // (defias-gunpowder precedent).
-        if let Some(c) = self.creatures.get_mut(&invader) {
-            c.home_position = at;
+        // `GetWalkRandomPosition` 20-try spread
+        // (`elemental_invasions.cpp:62-67`): `random_point` is the ground
+        // (non-navmesh) arm; re-roll while within 15yd 2d of the rift,
+        // keeping the last roll like the oracle loop.
+        let (mut hx, mut hy, mut hz) = (at.x, at.y, at.z);
+        for _ in 0..20 {
+            if let Some(p) = self.random_point(at, 65.0) {
+                (hx, hy, hz) = (p.x, p.y, p.z);
+                let (dx, dy) = (hx - at.x, hy - at.y);
+                if dx * dx + dy * dy > 15.0 * 15.0 {
+                    break;
+                }
+            } else {
+                break;
+            }
         }
-        // `SetWanderDistance/SetDefaultMovementType/MoveRandom`:
-        // no wander/motion-master helpers (see unresolved).
+        // `SetHomePosition` (direct field write, defias-gunpowder
+        // precedent) + `SetWanderDistance(30)` +
+        // `SetDefaultMovementType(RANDOM_MOTION_TYPE)`.
+        let home_o = self.rng.frand(0.0, std::f32::consts::TAU);
+        if let Some(c) = self.creatures.get_mut(&invader) {
+            c.home_position = Position::new(hx, hy, hz, home_o);
+            c.wander_distance = 30.0;
+            c.default_movement_type = crate::motion::RANDOM_MOTION_TYPE;
+        }
+        // `!IsInCombat` gate: `Clear(false, true)` + `MoveRandom(true, 30)`.
+        if !self.ai_in_combat(invader) {
+            self.motion_clear(invader);
+            self.creature_move_random(invader, true, 30.0, 0);
+        }
         // `m_uiInvadersGuid[index] = ...`, bounds-guarded.
         let Some(slot) = state.invaders.get_mut(index) else {
             return false;
@@ -3806,9 +3826,20 @@ const DKP_NPC_DARK_KEEPER_UGGEL: u32 = 9_439;
 const DKP_NPC_DARK_KEEPER_ZIMREL: u32 = 9_441;
 const DKP_NPC_DARK_KEEPER_OFGUT: u32 = 9_442;
 const DKP_NPC_DARK_KEEPER_PELVER: u32 = 9_443;
+/// `GO_VORFALK` (`blackrock_depths.cpp:1133`).
+const DKP_GO_VORFALK: u32 = 164_820;
+/// `GO_BETHEK` (`:1134`).
+const DKP_GO_BETHEK: u32 = 164_821;
+/// `GO_UGGEL` (`:1135`).
+const DKP_GO_UGGEL: u32 = 164_822;
+/// `GO_ZIMREL` (`:1136`).
+const DKP_GO_ZIMREL: u32 = 164_823;
+/// `GO_OFGUT` (`:1137`).
+const DKP_GO_OFGUT: u32 = 164_824;
+/// `GO_PELVER` (`:1138`).
+const DKP_GO_PELVER: u32 = 164_825;
 // Portrait-summon nameplate entries are 164_820-164_825
-//; the `SummonGameObject`
-// calls are unmodeled (see `go_hello_dark_keeper_portrait`).
+// (see `DKP_GO_*` above, wired in `go_hello_dark_keeper_portrait`).
 // `NPC_HURLEY` / `NPC_HURLEY_CRONY`, read
 // by `go_hello_thunderbrew_laguer_keg`.
 const TB_NPC_HURLEY: u32 = 9_537;
@@ -4396,6 +4427,29 @@ impl Map {
 
     /// `GOHello_go_dark_keeper_portrait`:
     /// first use summons one of six keepers and sets `TYPE_VAULT` DONE.
+    /// One pick (`blackrock_depths.cpp:1152-1182`): the keeper at its
+    /// fixed perch (`TEMPSUMMON_DEAD_DESPAWN`, 0) + its vault-door GO at
+    /// the shared vault position (rotation zeros, respawnTime 0, read
+    /// through literally).
+    fn go_hello_dark_keeper_pick(
+        &mut self,
+        player: ObjectGuid,
+        npc: u32,
+        at: Position,
+        go_entry: u32,
+    ) {
+        self.summon_creature(npc, at, player, BRD_TEMPSUMMON_DEAD_DESPAWN, 0);
+        self.summon_gameobject(
+            player,
+            go_entry,
+            Position::new(831.54, -339.529, -46.682, 0.802_851),
+            [0.0, 0.0, 0.0, 0.0],
+            0,
+            false,
+        );
+        self.instance_set_data(BRD_TYPE_VAULT, DONE);
+    }
+
     fn go_hello_dark_keeper_portrait(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
         let _ = go;
         if self.blackrock_depths().is_none() {
@@ -4404,79 +4458,42 @@ impl Map {
         if self.instance_get_data(BRD_TYPE_VAULT) != Some(DONE) {
             // `urand(0, 5)`.
             match self.spell_rng().irand(0, 5) {
-                0 => {
-                    self.summon_creature(
-                        DKP_NPC_DARK_KEEPER_VORFALK,
-                        Position::new(815.60, -168.54, -49.75, 5.97),
-                        player,
-                        BRD_TEMPSUMMON_DEAD_DESPAWN,
-                        0,
-                    );
-                    // `SummonGameObject(GO_VORFALK, 831.54, -339.529,
-                    // -46.682, 0.802_851, ...)`: no temp
-                    // gameobject summon helper (NEEDS-MAP-HELPER, unresolved).
-                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
-                }
-                1 => {
-                    self.summon_creature(
-                        DKP_NPC_DARK_KEEPER_BETHEK,
-                        Position::new(846.66, -317.18, -50.29, 3.90),
-                        player,
-                        BRD_TEMPSUMMON_DEAD_DESPAWN,
-                        0,
-                    );
-                    // `SummonGameObject(GO_BETHEK, ...)`: no
-                    // temp gameobject summon helper (unresolved).
-                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
-                }
-                2 => {
-                    self.summon_creature(
-                        DKP_NPC_DARK_KEEPER_UGGEL,
-                        Position::new(963.27, -343.73, -71.74, 2.22),
-                        player,
-                        BRD_TEMPSUMMON_DEAD_DESPAWN,
-                        0,
-                    );
-                    // `SummonGameObject(GO_UGGEL, ...)`: no temp
-                    // gameobject summon helper (unresolved).
-                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
-                }
-                3 => {
-                    self.summon_creature(
-                        DKP_NPC_DARK_KEEPER_ZIMREL,
-                        Position::new(545.49, -162.49, -35.46, 5.86),
-                        player,
-                        BRD_TEMPSUMMON_DEAD_DESPAWN,
-                        0,
-                    );
-                    // `SummonGameObject(GO_ZIMREL, ...)`: no
-                    // temp gameobject summon helper (unresolved).
-                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
-                }
-                4 | 13 => {
-                    self.summon_creature(
-                        DKP_NPC_DARK_KEEPER_OFGUT,
-                        Position::new(681.52, -11.55, -60.06, 1.98),
-                        player,
-                        BRD_TEMPSUMMON_DEAD_DESPAWN,
-                        0,
-                    );
-                    // `SummonGameObject(GO_OFGUT, ...)`: no temp
-                    // gameobject summon helper (unresolved).
-                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
-                }
-                _ => {
-                    self.summon_creature(
-                        DKP_NPC_DARK_KEEPER_PELVER,
-                        Position::new(803.64, -248.00, -43.30, 2.60),
-                        player,
-                        BRD_TEMPSUMMON_DEAD_DESPAWN,
-                        0,
-                    );
-                    // `SummonGameObject(GO_PELVER, ...)`: no
-                    // temp gameobject summon helper (unresolved).
-                    self.instance_set_data(BRD_TYPE_VAULT, DONE);
-                }
+                0 => self.go_hello_dark_keeper_pick(
+                    player,
+                    DKP_NPC_DARK_KEEPER_VORFALK,
+                    Position::new(815.60, -168.54, -49.75, 5.97),
+                    DKP_GO_VORFALK,
+                ),
+                1 => self.go_hello_dark_keeper_pick(
+                    player,
+                    DKP_NPC_DARK_KEEPER_BETHEK,
+                    Position::new(846.66, -317.18, -50.29, 3.90),
+                    DKP_GO_BETHEK,
+                ),
+                2 => self.go_hello_dark_keeper_pick(
+                    player,
+                    DKP_NPC_DARK_KEEPER_UGGEL,
+                    Position::new(963.27, -343.73, -71.74, 2.22),
+                    DKP_GO_UGGEL,
+                ),
+                3 => self.go_hello_dark_keeper_pick(
+                    player,
+                    DKP_NPC_DARK_KEEPER_ZIMREL,
+                    Position::new(545.49, -162.49, -35.46, 5.86),
+                    DKP_GO_ZIMREL,
+                ),
+                4 => self.go_hello_dark_keeper_pick(
+                    player,
+                    DKP_NPC_DARK_KEEPER_OFGUT,
+                    Position::new(681.52, -11.55, -60.06, 1.98),
+                    DKP_GO_OFGUT,
+                ),
+                _ => self.go_hello_dark_keeper_pick(
+                    player,
+                    DKP_NPC_DARK_KEEPER_PELVER,
+                    Position::new(803.64, -248.00, -43.30, 2.60),
+                    DKP_GO_PELVER,
+                ),
             }
         }
         false

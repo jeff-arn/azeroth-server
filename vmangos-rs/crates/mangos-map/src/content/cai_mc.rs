@@ -3420,7 +3420,11 @@ impl Map {
             // SELECT_FLAG_PLAYER)` + `NearTeleportTo`.
             if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x002) {
                 self.do_reset_threat(guid);
-                // NEEDS-MAP-HELPER: `NearTeleportTo(pTarget)`.
+                // `NearTeleportTo(pTarget->GetPosition())`
+                // (`boss_shazzrah.cpp:127`).
+                if let Some(at) = self.unit_position(target) {
+                    self.teleport_creature_in_map(guid, at);
+                }
                 self.attack_start(guid, target);
             }
             let next = self.rng.urand(25_000, 35_000);

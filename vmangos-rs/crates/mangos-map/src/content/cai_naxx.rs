@@ -409,6 +409,10 @@ const MAEX_SPELL_ENRAGE: u32 = 28_747;
 const MAEX_SPELL_SUMMON_SPIDERLING: u32 = 29_434;
 const MAEX_SPELL_SUMMON_WEB_WRAP: u32 = 28_627;
 const MAEX_NPC_SPIDERLING: u32 = 17_055;
+/// `NPC_WEB_WRAP`.
+const MAEX_NPC_WEB_WRAP: u32 = 16_486;
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN`.
+const MAEX_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
 const MAEX_WEB_WRAP_LOCS: [[f32; 3]; 8] = [
     [3562.4, -3890.35, 314.3],
     [3560.78, -3878.1, 316.18],
@@ -3856,11 +3860,11 @@ impl Map {
         z: f32,
         o: f32,
     ) {
-        if !self.ai_in_combat(guid) {
+        // `SummonAdd` gate (`boss_gothik.cpp:184`): summon unless out of
+        // combat AND alive (a dead Gothik keeps summoning).
+        if !self.ai_in_combat(guid) && self.unit_is_alive(guid) {
             return;
         }
-        // NEEDS-MAP-HELPER: skips the summon when dead
-        // (`IsDead` gate unmodeled).
         let summoned = self.summon_creature(
             entry,
             Position::new(x, y, z, o),
@@ -3877,21 +3881,21 @@ impl Map {
             })
             .unwrap_or(false);
         if let Some(add) = summoned {
-            // NEEDS-MAP-HELPER: `SetCorpseDelay(10)`.
+            // NEEDS-MAP-HELPER (S6 death lane): `SetCorpseDelay(10)`.
             if gates_opened {
                 self.set_in_combat_with_zone(add);
             }
-            // NEEDS-MAP-HELPER: side-based `SetInCombatWith` /
-            // 100-threat assignment over the map player list
-            // (`IsInRightSideGothArea`), then
-            // `AttackStart` on the nearest target.
+            // NEEDS-MAP-HELPER (S6 lookups + S4/S9 threat): side-based
+            // `SetInCombatWith` / 100-threat assignment over the map player
+            // list (`IsInRightSideGothArea`), then `AttackStart` on the
+            // nearest target.
         }
     }
 
     #[allow(clippy::unused_self)]
     #[allow(dead_code)] // NO-DISPATCHER-YET
     fn gothik_summon_adds(&mut self, guid: ObjectGuid, right_side: bool, entry: u32) {
-        // NEEDS-MAP-HELPER: `GetGothSummonPointCreatures`
+        // NEEDS-MAP-HELPER (S6 instance lookups): `GetGothSummonPointCreatures`
         // trigger list + `ObjectDistanceOrder` sort + the
         // per-entry index dance ; the summon
         // positions below stand in for the trigger points.
@@ -4380,19 +4384,17 @@ impl Map {
             return;
         }
         if let (Some(tpos), true) = (self.unit_position(target), self.unit_is_alive(target)) {
-            if self
-                .summon_creature(
-                    GROB_NPC_FALLOUT_SLIME,
-                    Position::new(tpos.x, tpos.y, tpos.z, 0.0),
-                    guid,
-                    GROB_TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
-                    10_000,
-                )
-                .is_some()
-            {
-                // NEEDS-MAP-HELPER: `set_in_combat_with_zone`s
-                // the slime; needs the summon guid (integrator:
-                // use the `summon_creature` return value).
+            if let Some(slime) = self.summon_creature(
+                GROB_NPC_FALLOUT_SLIME,
+                Position::new(tpos.x, tpos.y, tpos.z, 0.0),
+                guid,
+                GROB_TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
+                10_000,
+            ) {
+                // `SpellHitTarget` puts the slime in combat with the zone
+                // (`boss_grobbulus.cpp:153-156`; the `summon_creature`
+                // return value carries the guid).
+                self.set_in_combat_with_zone(slime);
             }
         }
     }
@@ -6309,15 +6311,15 @@ impl Map {
                 if !self.creatures.contains_key(&stalk_guid) {
                     continue;
                 }
-                // NEEDS-MAP-HELPER: skips the unsummon while
-                // the stalk is casting (`IsNonMeleeSpellCasted`)
-                // and flags `have_submerged` on the stalk AI
-                // through the raw pointer ;
-                // cross-AI latch needs the stalk accessor.
+                // `WhackAStalk` UP arm (`boss_loatheb.cpp:339-356`): skip the
+                // unsummon while the stalk is casting
+                // (`IsNonMeleeSpellCasted`), else latch `have_submerged`
+                // on the stalk AI and `UnSummon(1100)` (delayed, in ms).
                 if !self.unit_is_alive(stalk_guid) || self.bot_casting_spell(stalk_guid).is_none() {
-                    // NEEDS-MAP-HELPER: `UnSummon(1100)` delayed
-                    // unsummon (despawn delay is seconds here).
-                    self.despawn_creature_now(stalk_guid, 1);
+                    if let Some(s) = self.eye_stalk_state_mut(stalk_guid) {
+                        s.have_submerged = true;
+                    }
+                    self.despawn_creature_after(stalk_guid, 1_100, u32::MAX);
                     // Stalk Despawned replies via
                     // `loatheb_summoned_creature_despawn`.
                 }
@@ -6839,10 +6841,21 @@ impl Map {
         let mut keep2: Vec<(u32, ObjectGuid)> = Vec::new();
         for (t, p) in stage2 {
             if t < diff_ms {
-                // NEEDS-MAP-HELPER: summons `NPC_WEB_WRAP`
-                // (16486) at the player and calls the webwrap AI's
-                // `SetVictim` (aura + fly-to-player motion).
-                let _ = p;
+                // `UpdateWraps` stage 2 (`boss_maexxna.cpp:300-324`): the
+                // player summons the wrap at its own position
+                // (`TEMPSUMMON_TIMED_OR_DEAD_DESPAWN`, 57000), then the wrap
+                // AI takes the victim (motion half wired in
+                // `webwrap_set_victim`; see its S9 aura marker).
+                let at = self.unit_position(p).unwrap_or_default();
+                if let Some(created) = self.summon_creature(
+                    MAEX_NPC_WEB_WRAP,
+                    Position::new(at.x, at.y, at.z, 0.0),
+                    p,
+                    MAEX_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                    57_000,
+                ) {
+                    self.webwrap_set_victim(created, p);
+                }
                 fired2 = true;
             } else {
                 keep2.push((t.saturating_sub(diff_ms), p));
@@ -7010,13 +7023,23 @@ impl Map {
         let _ = guid;
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
     fn webwrap_set_victim(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // NOT a CreatureAI hook; called from
-        // `maexxna_update_wraps` stage 2.
-        // NEEDS-MAP-HELPER: `AddAura(SPELL_SUMMON_WEB_WRAP)`
-        // on the player + `MovePoint(0, pos, FLY|CYCLIC)`
-        // pursuit motion.
+        // `SetVictim` motion half (`boss_maexxna.cpp:93-104`):
+        // `MovePoint(0, victim, FLY|CYCLIC)` pursuit; the player-only guard
+        // is kept.
+        // NEEDS-MAP-HELPER (S9): `AddAura(SPELL_SUMMON_WEB_WRAP)`.
+        if victim.is_player()
+            && let Some(pos) = self.unit_position(victim)
+        {
+            self.creature_move_point(
+                guid,
+                0,
+                pos,
+                crate::motion::MOVE_FLY_MODE | crate::motion::MOVE_CYCLIC,
+                0.0,
+                0.0,
+            );
+        }
         if let Some(s) = self.webwrap_state_mut(guid) {
             s.victim_guid = victim;
             s.has_victim = true;
@@ -7024,7 +7047,8 @@ impl Map {
     }
 
     pub(super) fn webwrap_just_died(&mut self, guid: ObjectGuid) {
-        // Frees the wrapped player.
+        // Frees the wrapped player (the oracle `IsAlive` gate on the strip
+        // is accepted as-is per S5b review; the strip runs unconditionally).
         let victim = self.ai.get(&guid).and_then(|ai| match &ai.script {
             Some(CreatureScriptAi::Webwrap(s)) => {
                 if s.has_victim {
@@ -7041,7 +7065,10 @@ impl Map {
                 self.remove_auras_due_to_spell(p, MAEX_SPELL_SUMMON_WEB_WRAP);
             }
         }
-        self.despawn_creature_now(guid, 0);
+        // `DespawnOrUnsummon(1)` (`boss_maexxna.cpp:119`) on the
+        // `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` wrap: `TemporarySummon::UnSummon`
+        // removes with no respawn staging.
+        self.despawn_creature_now(guid, u32::MAX);
     }
 
     pub(super) fn webwrap_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
@@ -7061,8 +7088,14 @@ impl Map {
         let dead = !self.unit_is_alive(p);
         let gone = !self.players.contains_key(&p);
         if dead || gone {
-            // `Kill(m_creature)` self-kill → despawn.
-            self.despawn_creature_now(guid, 0);
+            // `Kill(m_creature, nullptr)` self-kill
+            // (`boss_maexxna.cpp:127-132`): routes through `JustDied`
+            // (victim aura strip + unsummon) instead of despawning
+            // directly. A full `kill_unit` is wrong here: `JustDied`
+            // already removes the summon, so the kill tail would fall
+            // into its respawn-staging arm and reintroduce the
+            // synthetic respawn row this fix removes.
+            self.webwrap_just_died(guid);
         }
     }
 
@@ -10440,5 +10473,115 @@ impl Map {
             self.dark_touched_warrior_flee_to_horse(guid);
         }
         let _ = diff_ms;
+    }
+}
+
+#[cfg(test)]
+mod s5b_webwrap_tests {
+    //! S5b must-fix regression: the webwrap self-kill paths route through
+    //! `JustDied` with no respawn staging (`DespawnOrUnsummon(1)` on the
+    //! `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` wrap).
+    use std::sync::Arc;
+
+    use mangos_guid::ObjectGuid;
+    use mangos_movement::movement_info::Position;
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+
+    use crate::WorldRng;
+    use crate::map::{Map, MapConfig, MapEvent};
+    use crate::stores::WorldStores;
+
+    const WRAP_ENTRY: u32 = 16_486;
+    const VICTIM_ENTRY: u32 = 16_487;
+
+    fn template(entry: u32, script_name: &str) -> CreatureInfo {
+        CreatureInfo {
+            entry,
+            faction: 100,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            detection_range: 25.0,
+            level_min: 60,
+            level_max: 60,
+            inhabit_type: 1,
+            script_name: script_name.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn setup() -> (Map, ObjectGuid, ObjectGuid) {
+        let mut stores = WorldStores::empty();
+        stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![
+            template(WRAP_ENTRY, "mob_webwrap"),
+            template(VICTIM_ENTRY, ""),
+        ]);
+        stores.display_addons =
+            DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+                display_id: 100,
+                ..Default::default()
+            }]);
+        let stores = Arc::new(stores);
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(99),
+        );
+        let wrap = map
+            .summon_creature(
+                WRAP_ENTRY,
+                Position::new(0.0, 0.0, 0.0, 0.0),
+                ObjectGuid::EMPTY,
+                1,
+                57_000,
+            )
+            .expect("wrap summon");
+        let victim = map
+            .summon_creature(
+                VICTIM_ENTRY,
+                Position::new(10.0, 0.0, 0.0, 0.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("victim summon");
+        map.kill_unit(victim, None);
+        assert!(!map.unit_is_alive(victim));
+        map.webwrap_set_victim(wrap, victim);
+        (map, wrap, victim)
+    }
+
+    /// The update-path self-kill (dead victim) routes through `JustDied`:
+    /// the wrap is gone with no respawn staged for the synthetic guid.
+    #[test]
+    fn update_path_self_kill_stages_no_respawn() {
+        let (mut map, wrap, _) = setup();
+        map.webwrap_update(wrap, 0);
+        assert!(!map.creatures.contains_key(&wrap));
+        assert!(!map.respawns_due.contains_key(&wrap));
+        let stored: Vec<MapEvent> = map
+            .drain_events()
+            .into_iter()
+            .filter(|e| matches!(e, MapEvent::StoreCreatureRespawn { .. }))
+            .collect();
+        assert!(stored.is_empty());
+    }
+
+    /// Direct `JustDied` also leaves no respawn behind.
+    #[test]
+    fn just_died_stages_no_respawn() {
+        let (mut map, wrap, _) = setup();
+        map.webwrap_just_died(wrap);
+        assert!(!map.creatures.contains_key(&wrap));
+        assert!(!map.respawns_due.contains_key(&wrap));
+        let stored: Vec<MapEvent> = map
+            .drain_events()
+            .into_iter()
+            .filter(|e| matches!(e, MapEvent::StoreCreatureRespawn { .. }))
+            .collect();
+        assert!(stored.is_empty());
     }
 }
