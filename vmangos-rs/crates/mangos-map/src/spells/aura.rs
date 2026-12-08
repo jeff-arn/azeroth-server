@@ -2245,9 +2245,24 @@ impl Map {
             positive,
             cancelable,
         );
-        #[allow(clippy::cast_possible_wrap)]
+        // Holder proc charges through the charges
+        // spellmod (`SpellAuras.cpp:6548`; no drop at
+        // aura-apply time — `DropModCharge` returns
+        // early on a null spell).
+        #[allow(
+            clippy::cast_possible_wrap,
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss
+        )]
         {
-            holder.proc_charges = spell.proc_charges as i32;
+            holder.proc_charges = self.apply_spell_mod(
+                caster,
+                spell,
+                spellmod::CHARGES,
+                spell.proc_charges as f32,
+                false,
+                None,
+            ) as i32;
         }
         for i in 0..3 {
             let eff = spell.effects[i];
@@ -2316,7 +2331,30 @@ impl Map {
                 }
             }
             #[allow(clippy::cast_possible_truncation)]
-            let amount = value as i32;
+            let mut amount = value as i32;
+            // Attack-power aura amounts through the
+            // attack-power spellmod
+            // (`HandleAuraModAttackPower`,
+            // `SpellAuras.cpp:5022`; no drop — same
+            // null-spell rule). Ranged-AP and AP-percent
+            // arms stay unmodeled (subset records).
+            if eff.apply_aura_name == aura_type::MOD_ATTACK_POWER {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    clippy::cast_possible_wrap
+                )]
+                {
+                    amount = self.apply_spell_mod(
+                        caster,
+                        spell,
+                        spellmod::ATTACK_POWER,
+                        amount as f32,
+                        false,
+                        None,
+                    ) as i32;
+                }
+            }
             // spell_haunting_spirits AuraScript
             // OnBeforeApply: SetPeriodicTimer(5s)
             // (sets isPeriodic + period + timer).
@@ -2331,10 +2369,23 @@ impl Map {
                         | aura_type::PERIODIC_DAMAGE_PERCENT
                         | aura_type::PERIODIC_LEECH
                 );
+            // Periodic interval through the activation-time
+            // spellmod (`SpellAuras.cpp:7913`; no drop —
+            // same null-spell rule as charges above).
             let period_ms = if haunt {
                 5000
             } else if periodic {
-                eff.amplitude
+                #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                {
+                    self.apply_spell_mod(
+                        caster,
+                        spell,
+                        spellmod::ACTIVATION_TIME,
+                        eff.amplitude as f32,
+                        false,
+                        None,
+                    ) as u32
+                }
             } else {
                 0
             };

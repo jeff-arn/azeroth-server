@@ -1718,20 +1718,29 @@ impl Map {
                 }
             }
             if spell_meleedamage(spell.dmg_class) {
-                // DoMeleeAttackIfReady-style hit roll.
-                let hit_chance = self.melee_spell_hit_chance(caster, *victim, &spell);
-                let roll = self.spell_rng().frand01() * 100.0;
-                if roll < hit_chance {
-                    hits.push(*victim);
-                    hit_victims.push(*victim);
-                } else {
-                    misses.push((*victim, 1, None)); // miss
+                // `MeleeSpellHitResult`
+                // (`SpellCaster.cpp:375`): miss,
+                // mechanic resist, dodge, parry, block.
+                match self.melee_spell_hit_result(
+                    caster,
+                    *victim,
+                    &spell,
+                    Some(&mut cast.applied_mods),
+                ) {
+                    SPELL_MISS_NONE => {
+                        hits.push(*victim);
+                        hit_victims.push(*victim);
+                    }
+                    miss => {
+                        misses.push((*victim, miss, None));
+                    }
                 }
             } else if spell_is_positive_for_target(&spell) {
                 hits.push(*victim);
                 hit_victims.push(*victim);
             } else {
-                let hit_chance = self.magic_hit_chance(caster, *victim, &spell);
+                let hit_chance =
+                    self.magic_hit_chance(caster, *victim, &spell, Some(&mut cast.applied_mods));
                 let roll = self.spell_rng().frand01() * 100.0;
                 if roll < hit_chance {
                     hits.push(*victim);
@@ -1772,6 +1781,21 @@ impl Map {
         {
             self.take_cast_item(caster, item);
         }
+        // Weapon attack type (`GetWeaponAttackType`,
+        // `SpellEntry.cpp:431`): ranged spells raise as
+        // ranged; melee spells needing the off hand
+        // raise as off hand; everything else is main
+        // hand. Off-hand *swings* stay unmodeled (base
+        // attack only, recorded).
+        let cast_att_type = if spell.dmg_class == dmg_class::RANGED {
+            proc_att_type::RANGED
+        } else if spell.dmg_class == dmg_class::MELEE
+            && spell.attributes_ex3 & ATTR_EX3_REQUIRES_OFFHAND_WEAPON != 0
+        {
+            proc_att_type::OFF
+        } else {
+            proc_att_type::BASE
+        };
         // Cast-end proc raise (raised before effect
         // application).
         if cast.can_trigger_procs {
@@ -1788,11 +1812,7 @@ impl Map {
                 proc_ex: ex,
                 amount: 1,
                 original_amount: 1,
-                att_type: if spell.dmg_class == dmg_class::RANGED {
-                    proc_att_type::RANGED
-                } else {
-                    proc_att_type::BASE
-                },
+                att_type: cast_att_type,
                 proc_spell_id: Some(spell.id),
                 triggered_by_aura: cast.from_proc,
                 proc_time_ms: self.now_ms,
@@ -1805,11 +1825,7 @@ impl Map {
             victim_flags: cast.proc_victim_flags,
             can_trigger: cast.can_trigger_procs,
             triggered_by_aura: cast.from_proc,
-            att_type: if spell.dmg_class == dmg_class::RANGED {
-                proc_att_type::RANGED
-            } else {
-                proc_att_type::BASE
-            },
+            att_type: cast_att_type,
             applied_mods: cast.applied_mods.clone(),
         };
         // Projectile delay: hits with a flight time are
@@ -1980,16 +1996,30 @@ impl Map {
         if let CastTarget::Unit(victim) = target
             && victim != caster
         {
+            // Unlimited-range channels skip the range
+            // re-check (`SPELL_CUSTOM_CHAN_NO_DIST_LIMIT`,
+            // `SpellDefines.h:952`).
+            const CHAN_NO_DIST_LIMIT: u32 = 0x008;
             if !self.unit_is_alive(victim) || self.unit_position(victim).is_none() {
                 self.end_channel(caster, true);
                 return;
             }
+            if spell.custom & CHAN_NO_DIST_LIMIT != 0 {
+                return;
+            }
+            // Tolerance first, spellmod second
+            // (`SpellAuras.cpp:7206`; flat mods sit
+            // outside the hostile x1.33). No drop, no
+            // spell — the cast-time roll already
+            // consumed charges.
             let mut max_range = spell.range_max(&self.stores.spells.tables);
             if Self::is_hostile_pair(caster, victim) {
                 max_range *= 1.33;
             } else {
                 max_range += 1.25;
             }
+            max_range =
+                self.apply_spell_mod(caster, &spell, spellmod::RANGE, max_range, false, None);
             let cpos = self.unit_position(caster).unwrap_or_default();
             let vpos = self.unit_position(victim).unwrap_or_default();
             let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();

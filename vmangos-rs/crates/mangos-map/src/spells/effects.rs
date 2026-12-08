@@ -620,9 +620,9 @@ impl Map {
                 // for MAGIC/POISON, positive auras stay
                 // on friendly targets and negative on
                 // hostile. Removes up to the effect value
-                // (picks randomly with a level-based
-                // resist roll elsewhere; stored order +
-                // no resist here, recorded).
+                // (per-aura resist roll below; stored
+                // order, not random, and no fail log —
+                // recorded).
                 effect::DISPEL => {
                     let dispel_mask: u32 = if eff.misc_value < 0 || eff.misc_value == 7 {
                         0x3FE
@@ -648,13 +648,32 @@ impl Map {
                             if remove.len() >= count {
                                 break;
                             }
-                            let Some(entry) = self.stores.spells.get(holder.spell_id) else {
+                            let Some(entry) = self.stores.spells.get(holder.spell_id).cloned()
+                            else {
                                 continue;
                             };
                             if entry.dispel >= 32 || (1u32 << entry.dispel) & dispel_mask == 0 {
                                 continue;
                             }
                             if matches!(entry.dispel, 1 | 4) && holder.positive == friendly {
+                                continue;
+                            }
+                            // Dispel resist
+                            // (`SpellEffects.cpp:2477`): the aura
+                            // caster's resist-dispel spellmod over
+                            // a zero base; a won roll keeps the
+                            // aura. (Stored order, not random, and
+                            // no fail log — recorded.)
+                            let resist = self.apply_spell_mod(
+                                holder.caster,
+                                &entry,
+                                spellmod::RESIST_DISPEL_CHANCE,
+                                0.0,
+                                false,
+                                None,
+                            );
+                            #[allow(clippy::cast_precision_loss)]
+                            if resist > 0.0 && self.spell_rng().frand01() * 100.0 < resist {
                                 continue;
                             }
                             remove.push(idx);

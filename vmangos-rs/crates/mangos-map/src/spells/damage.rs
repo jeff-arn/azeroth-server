@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use mangos_entities::unit::UnitBase;
 
 impl Map {
     /// Creature-type mask: players read as humanoid
@@ -577,9 +578,7 @@ impl Map {
         // Damage order: bonus Done → Taken → crit →
         // armor → ditheru. Periodic amounts carry Done
         // from the apply-time snapshot, so ticks take
-        // Taken(DOT) only. Melee/ranged-class spells
-        // keep the pre-slice math (melee-bonus audit is
-        // separate).
+        // Taken(DOT) only.
         let dot = aura_holder.is_some();
         #[allow(clippy::cast_precision_loss)]
         let mut damage_f = base_damage as f32;
@@ -610,6 +609,65 @@ impl Map {
                     applied_mods.as_deref_mut(),
                 );
             } else {
+                // Melee-class direct Done
+                // (`MeleeDamageBonusDone`,
+                // `SpellCaster.cpp:1017`,
+                // equipment-independent subset): flat
+                // school-gated damage-done +
+                // creature-type flat (scaled through the
+                // implicit coeffs for non-weapon-based
+                // spells, like the Taken arm), times the
+                // versus percent. Seal of Command /
+                // Righteousness skip (already with coeff
+                // — same guard as the Taken arm). AP
+                // conversion, weapon-fit gates, pet
+                // happiness, and off-hand halving are
+                // recorded deviations (no
+                // weapon/equipment runtime).
+                let seal_skip = spell.id == 20424
+                    || (spell.spell_family_name == 10 && spell.dmg_class == dmg_class::MELEE);
+                // Same weapon-based predicate as the
+                // Taken arm below.
+                let weapon_based = !spell
+                    .effects
+                    .iter()
+                    .any(|e| e.effect == effect::SCHOOL_DAMAGE);
+                if !seal_skip {
+                    #[allow(clippy::cast_possible_wrap)]
+                    let school_mask = 1i32 << spell.school;
+                    let creature_type_mask = self.creature_type_mask(victim);
+                    #[allow(clippy::cast_precision_loss)]
+                    let mut done_flat = (self.total_aura_modifier(
+                        caster,
+                        aura_type::MOD_DAMAGE_DONE,
+                        Some(school_mask),
+                    ) + self.total_aura_modifier(
+                        caster,
+                        aura_type::MOD_DAMAGE_DONE_CREATURE,
+                        Some(creature_type_mask),
+                    )) as f32;
+                    if !weapon_based {
+                        #[allow(clippy::cast_possible_truncation)]
+                        {
+                            done_flat = self.spell_bonus_with_coeffs(
+                                caster,
+                                spell,
+                                eff_index as usize,
+                                0.0,
+                                done_flat,
+                                false,
+                                true,
+                                applied_mods.as_deref_mut(),
+                            );
+                        }
+                    }
+                    damage_f += done_flat;
+                    damage_f *= self.total_aura_multiplier(
+                        caster,
+                        aura_type::MOD_DAMAGE_DONE_VERSUS,
+                        Some(creature_type_mask),
+                    );
+                }
                 damage_f = self.apply_spell_mod(
                     caster,
                     spell,
@@ -1505,14 +1563,21 @@ impl Map {
             .product()
     }
 
-    /// Magic spell hit chance as a percent (no spell
-    /// mods / hit-chance auras in the subset).
+    /// Magic spell hit chance as a percent: the
+    /// level-diff base plus the resist-miss-chance
+    /// spellmod (`MagicSpellHitChance`,
+    /// `SpellCaster.cpp:546`). Victim hit-chance
+    /// auras, area avoidance, mechanic/debuff resist
+    /// terms, and the attacker spell-hit-chance stat
+    /// are aura/stat runtime outside this slice
+    /// (recorded).
     #[allow(clippy::cast_precision_loss)]
-    pub(super) fn magic_hit_chance(
-        &self,
+    pub(crate) fn magic_hit_chance(
+        &mut self,
         caster: ObjectGuid,
         victim: ObjectGuid,
         spell: &SpellEntry,
+        applied_mods: Option<&mut Vec<(u32, u8)>>,
     ) -> f32 {
         if spell.attributes_ex3 & ATTR_EX3_ALWAYS_HIT != 0 {
             return 100.0;
@@ -1528,6 +1593,14 @@ impl Map {
         if hit < 22.0 {
             hit = 22.0;
         }
+        hit = self.apply_spell_mod(
+            caster,
+            spell,
+            spellmod::RESIST_MISS_CHANCE,
+            hit,
+            true,
+            applied_mods,
+        );
         if spell_is_binary(spell) {
             hit *= 1.0 - self.spell_resist_chance(caster, victim, spell.school, false);
         }
@@ -1537,18 +1610,31 @@ impl Map {
         hundredths.clamp(100, 9900) as f32 / 100.0
     }
 
-    /// Melee-spell miss-chance complement
-    /// (weapon/defense skills at their level maxima —
-    /// no skill system in the subset; dodge/parry/block
-    /// not rolled, recorded).
+    /// Melee-spell hit chance as a percent
+    /// (`MeleeSpellMissChance`, `SpellCaster.cpp:321`):
+    /// sitting victims cannot be missed; the
+    /// resist-miss-chance spellmod, the weapon hit aura
+    /// (unfiltered: no equipped-weapon fit without
+    /// equipment runtime, recorded), and the victim
+    /// attacker-hit aura cut the miss; the first 1% of
+    /// hit is ignored deep in the red (`skillDiff <
+    /// -10`, 1.12.1 rule). Weapon/defense skills sit
+    /// at their level maxima (no skill system).
+    /// Ordering is oracle-exact: the deep-red -1%
+    /// rule sees only the caster-side bonus, then
+    /// the victim aura lands.
     #[allow(clippy::cast_precision_loss)]
-    pub(super) fn melee_spell_hit_chance(
-        &self,
+    pub(crate) fn melee_spell_hit_chance(
+        &mut self,
         caster: ObjectGuid,
         victim: ObjectGuid,
         spell: &SpellEntry,
+        applied_mods: Option<&mut Vec<(u32, u8)>>,
     ) -> f32 {
         if spell.attributes_ex3 & ATTR_EX3_ALWAYS_HIT != 0 {
+            return 100.0;
+        }
+        if !self.unit_base(victim).is_some_and(UnitBase::is_standing_up) {
             return 100.0;
         }
         #[allow(clippy::cast_possible_wrap)]
@@ -1565,6 +1651,29 @@ impl Map {
         if !victim.is_player() && victim_level < 10 {
             miss *= victim_level as f32 / 10.0;
         }
+        // Spellmod + hit-aura terms (`SpellCaster.cpp:340`).
+        let mut bonus = self.apply_spell_mod(
+            caster,
+            spell,
+            spellmod::RESIST_MISS_CHANCE,
+            0.0,
+            true,
+            applied_mods,
+        );
+        bonus += self.total_aura_modifier(caster, aura_type::MOD_HIT_CHANCE, None) as f32;
+        if skill_diff < -10 && bonus > 0.0 {
+            bonus -= 1.0;
+        }
+        bonus += self.total_aura_modifier(
+            victim,
+            if spell.dmg_class == dmg_class::RANGED {
+                aura_type::MOD_ATTACKER_RANGED_HIT_CHANCE
+            } else {
+                aura_type::MOD_ATTACKER_MELEE_HIT_CHANCE
+            },
+            None,
+        ) as f32;
+        miss -= bonus;
         100.0 - miss.clamp(0.0, 60.0)
     }
 

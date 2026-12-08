@@ -7160,6 +7160,10 @@ fn fake_galen_world_stores() -> mangos_map::WorldStores {
         SpellEntry {
             id: 9210,
             range_index: 9001,
+            // Always-hit: the fixture documents a
+            // one-shot kill, so the ~1% magic miss
+            // roll must not apply (D18-family flake).
+            attributes_ex3: 0x0004_0000,
             effects: [
                 SpellEffectData {
                     effect: 2, // SCHOOL_DAMAGE
@@ -8305,6 +8309,10 @@ fn fake_loot_world_stores() -> mangos_map::WorldStores {
         SpellEntry {
             id: 9210,
             range_index: 9001,
+            // Always-hit: the fixture documents a
+            // one-shot kill, so the ~1% magic miss
+            // roll must not apply (D18-family flake).
+            attributes_ex3: 0x0004_0000,
             effects: [
                 SpellEffectData {
                     effect: 2, // SCHOOL_DAMAGE

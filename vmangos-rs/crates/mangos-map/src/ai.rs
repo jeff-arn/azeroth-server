@@ -2832,6 +2832,170 @@ impl Map {
         );
     }
 
+    /// Melee-spell hit result (`MeleeSpellHitResult`,
+    /// `SpellCaster.cpp:375`): miss, mechanic resist,
+    /// then dodge/parry/block on one 0..9999 roll.
+    /// Crit is not rolled here (damage-phase only, and
+    /// possibly combined with block). Returns the
+    /// `SpellMissInfo` byte (`SpellDefines.h:162`).
+    /// Skills sit at their level maxima (no skill
+    /// system); player parry rides the materialized
+    /// percentage (zero without the passive, so the
+    /// band stays shut); player block stays shut (no
+    /// shield detection — recorded on
+    /// `unit_block_chance`).
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        clippy::too_many_lines
+    )]
+    pub(crate) fn melee_spell_hit_result(
+        &mut self,
+        caster: ObjectGuid,
+        victim: ObjectGuid,
+        spell: &mangos_spells::SpellEntry,
+        applied_mods: Option<&mut Vec<(u32, u8)>>,
+    ) -> u8 {
+        use mangos_spells::defines::{aura as aura_type, dmg_class};
+        /// `SPELL_ATTR_NO_ACTIVE_DEFENSE`
+        /// (`SpellDefines.h:798`): cannot be
+        /// dodged/parried/blocked.
+        const NO_ACTIVE_DEFENSE: u32 = 0x0020_0000;
+        /// `SPELL_ATTR_EX3_COMPLETELY_BLOCKED`
+        /// (`SpellDefines.h:893`): block prevents all
+        /// effects (rolled as a miss, not partial).
+        const COMPLETELY_BLOCKED: u32 = 0x0000_0008;
+        const MISS: u8 = crate::spells::SPELL_MISS_MISS;
+        const RESIST: u8 = crate::spells::SPELL_MISS_RESIST;
+        const DODGE: u8 = crate::spells::SPELL_MISS_DODGE;
+        const PARRY: u8 = crate::spells::SPELL_MISS_PARRY;
+        const BLOCK: u8 = crate::spells::SPELL_MISS_BLOCK;
+        const NONE: u8 = crate::spells::SPELL_MISS_NONE;
+        let ranged = spell.dmg_class == dmg_class::RANGED;
+        let skill_diff = self.skill_max_for_level(caster) - self.skill_max_for_level(victim);
+        let victim_level = self.unit_level(victim);
+        let roll = self.rng.urand(0, 9999) as i32;
+        // Miss band: the hit-percent complement in
+        // hundredths (`MeleeSpellMissChance` already
+        // folds always-hit/sitting/spellmod/aura terms).
+        let hit = self.melee_spell_hit_chance(caster, victim, spell, applied_mods);
+        #[allow(clippy::cast_possible_truncation)]
+        let mut tmp = 10_000 - (hit * 100.0) as i32;
+        if roll < tmp {
+            return MISS;
+        }
+        // Mechanic resist (`GetTotalAuraModifierByMiscValue`
+        // on `MOD_MECHANIC_RESISTANCE`, exact match).
+        if spell.mechanic != 0 {
+            let resist_mech: i32 = self
+                .aura_holders(victim)
+                .iter()
+                .flat_map(|h| h.effects.iter().flatten())
+                .filter(|e| {
+                    e.aura_type == aura_type::MOD_MECHANIC_RESISTANCE
+                        && e.misc_value == spell.mechanic as i32
+                })
+                .map(|e| e.amount * 100)
+                .sum();
+            tmp += resist_mech;
+            if roll < tmp {
+                return RESIST;
+            }
+        }
+        let mut can_block = spell.attributes_ex3 & COMPLETELY_BLOCKED != 0;
+        // Spells that suppress active defense, and all
+        // ranged spells, skip dodge/parry/block.
+        if spell.attributes & NO_ACTIVE_DEFENSE != 0 || ranged {
+            return NONE;
+        }
+        let from_behind = !self.has_in_arc(victim, caster, std::f32::consts::PI);
+        let mut can_dodge = true;
+        let mut can_parry = true;
+        if from_behind {
+            // No dodge from behind in PvP (possible in
+            // PvE); never parry or block.
+            if caster.is_player() && victim.is_player() {
+                can_dodge = false;
+            }
+            can_parry = false;
+            can_block = false;
+        }
+        if let Some(creature) = self.creatures.get(&victim) {
+            if creature.info.flags_extra & 0x0000_0004 != 0 {
+                can_parry = false;
+            }
+            if creature.info.flags_extra & 0x0000_0010 != 0 {
+                can_block = false;
+            }
+        } else if victim.is_player() {
+            // Player parry rides the materialized field
+            // (zero without the parry passive); player
+            // block has no shield detection (see
+            // `unit_block_chance`).
+            if self.unit_parry_chance(victim) <= 0.0 {
+                can_parry = false;
+            }
+            if self.unit_block_chance(victim) <= 0.0 {
+                can_block = false;
+            }
+        }
+        let low_level_scale = |chance: i32| -> i32 {
+            if !victim.is_player() && victim_level < 10 {
+                (chance as f32 * victim_level as f32 / 10.0) as i32
+            } else {
+                chance
+            }
+        };
+        if can_dodge {
+            let mut dodge = (self.unit_dodge_chance(victim) * 100.0) as i32;
+            dodge -= if victim.is_player() {
+                4 * skill_diff
+            } else {
+                10 * skill_diff
+            };
+            tmp += low_level_scale(dodge.max(0));
+            if roll < tmp {
+                return DODGE;
+            }
+        }
+        if can_parry {
+            let mut parry = (self.unit_parry_chance(victim) * 100.0) as i32;
+            parry -= if victim.is_player() {
+                4 * skill_diff
+            } else if skill_diff < -10 {
+                60 * skill_diff
+            } else {
+                20 * skill_diff
+            };
+            tmp += low_level_scale(parry.max(0));
+            if roll < tmp {
+                return PARRY;
+            }
+        }
+        // Full block only (`RollSpellBlockChanceOutcome`,
+        // `Unit.cpp:2515`): partial block stays in the
+        // damage calc.
+        if can_block {
+            let mut block = (self.unit_block_chance(victim) * 100.0) as i32;
+            block -= if victim.is_player() {
+                (skill_diff as f32 * 0.04 * 100.0) as i32
+            } else {
+                skill_diff * 10
+            };
+            if !victim.is_player() && block > 500 {
+                block = 500;
+            }
+            let block = low_level_scale(block.max(0));
+            #[allow(clippy::cast_precision_loss)]
+            if self.spell_rng().frand01() * 100.0 < block as f32 {
+                return BLOCK;
+            }
+        }
+        NONE
+    }
+
     /// Attacker-state update (one normal-school
     /// sub-damage, no absorb/resist).
     fn send_attacker_state(

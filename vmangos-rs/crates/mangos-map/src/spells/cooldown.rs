@@ -529,14 +529,34 @@ impl Map {
             cls.get(1, level).melee_damage
         });
         match (caster, applied) {
-            (Some(caster), Some(applied)) => self.apply_spell_mod(
-                caster,
-                spell,
-                spellmod::ALL_EFFECTS,
-                value,
-                true,
-                Some(applied),
-            ),
+            (Some(caster), Some(applied)) => {
+                let value = self.apply_spell_mod(
+                    caster,
+                    spell,
+                    spellmod::ALL_EFFECTS,
+                    value,
+                    true,
+                    Some(applied),
+                );
+                // Speed-aura amounts through the speed
+                // spellmod (`SpellCaster.cpp:934`; the
+                // Curse of Exhaustion / Amplify Curse
+                // fix).
+                let is_speed_aura = spell.effects.get(eff_index).is_some_and(|eff| {
+                    matches!(
+                        eff.apply_aura_name,
+                        aura_type::MOD_INCREASE_SPEED
+                            | aura_type::MOD_SPEED_ALWAYS
+                            | aura_type::MOD_SPEED_NOT_STACK
+                            | aura_type::MOD_DECREASE_SPEED
+                    )
+                });
+                if is_speed_aura {
+                    self.apply_spell_mod(caster, spell, spellmod::SPEED, value, true, Some(applied))
+                } else {
+                    value
+                }
+            }
             _ => value,
         }
     }

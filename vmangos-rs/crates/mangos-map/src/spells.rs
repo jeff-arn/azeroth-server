@@ -11,12 +11,23 @@
 //! player spell-batching delay for instant spells is
 //! not modeled), spell mods are implemented
 //! for the wired ops (damage/dot, duration, range,
-//! crit chance/bonus, casting time, cost, cooldown,
-//! GCD, pushback resist, spell bonus damage; remaining
-//! ops pending), spell bonus Done/Taken implemented
-//! for magic-class damage/heals (melee-bonus audit,
-//! totem delegation, wand equipped gates pending), no
-//! dodge/parry/block on melee spells; cast-time
+//! radius, crit chance/bonus, casting time, cost,
+//! cooldown, GCD, pushback resist, spell bonus damage,
+//! multiple value, haste, chance of success, resist
+//! miss chance, charges, activation time, attack
+//! power, speed, resist dispel chance; threat has no
+//! map-side spell-threat calc, chain ops have no chain
+//! targets, drain/burn/mana-shield multiple-value
+//! sites ride unmodeled effects, area-aura radius
+//! rides unmodeled area auras), spell bonus
+//! Done/Taken implemented for magic-class
+//! damage/heals and melee-class direct damage
+//! (equipment-dependent melee terms — AP conversion,
+//! weapon-fit gates, pet happiness, off-hand halving —
+//! totem delegation for heals, and wand equipped gates
+//! pending), melee spells roll dodge/parry/block
+//! (player block stays shut: no shield detection);
+//! cast-time
 //! unit/dest/corpse LOS and facing ride the static
 //! vmap tree (script-condition and chase in-reach LOS
 //! ride it too — S2 — no dynamic-GO LOS — S3 — and
@@ -104,13 +115,25 @@ pub(crate) const SPELL_MISS_NONE: u8 = 0;
 /// the only miss condition whose `SMSG_SPELL_GO` entry carries a
 /// trailing `reflectResult` byte (`Spell.cpp:4773-4774`).
 pub(crate) const SPELL_MISS_REFLECT: u8 = 11;
+/// Melee-spell miss bytes (`SpellMissInfo`,
+/// `SpellDefines.h:163-168`).
+pub(crate) const SPELL_MISS_MISS: u8 = 1;
+pub(crate) const SPELL_MISS_RESIST: u8 = 2;
+pub(crate) const SPELL_MISS_DODGE: u8 = 3;
+pub(crate) const SPELL_MISS_PARRY: u8 = 4;
+pub(crate) const SPELL_MISS_BLOCK: u8 = 5;
 /// `SPELL_ATTR_USES_RANGED_SLOT` (`SpellEntry::IsRangedSpell`):
 /// all ranged abilities carry this attributes bit.
 const SPELL_ATTR_USES_RANGED_SLOT: u32 = 0x0000_0002;
 /// Crit bit for the damage log (u32 hit info).
 const SPELL_HIT_TYPE_CRIT: u32 = 0x02;
 /// `SPELL_ATTR_EX3_ALWAYS_HIT`.
-const ATTR_EX3_ALWAYS_HIT: u32 = 0x0004_0000;
+pub(crate) const ATTR_EX3_ALWAYS_HIT: u32 = 0x0004_0000;
+/// `SPELL_ATTR_EX3_REQUIRES_OFFHAND_WEAPON`
+/// (`SpellDefines.h:919`): melee spell cast from the
+/// off hand (`GetWeaponAttackType`,
+/// `SpellEntry.cpp:431`).
+pub(crate) const ATTR_EX3_REQUIRES_OFFHAND_WEAPON: u32 = 0x0100_0000;
 /// `SPELL_ATTR_EX4_IGNORE_RESISTANCES`.
 const ATTR_EX4_IGNORE_RESISTANCES: u32 = 0x0000_0001;
 /// `SPELL_ATTR_NO_AURA_CANCEL` (Attributes bit 31).

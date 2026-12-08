@@ -186,6 +186,20 @@ pub mod aura {
     pub const REFLECT_SPELLS_SCHOOL: u32 = 74;
     pub const ADD_TARGET_TRIGGER: u32 = 109;
     pub const MOD_MECHANIC_RESISTANCE: u32 = 117;
+    /// `SPELL_AURA_MOD_DODGE_PERCENT`
+    /// (`SpellAuraDefines.h:187`).
+    pub const MOD_DODGE_PERCENT: u32 = 49;
+    /// `SPELL_AURA_MOD_HIT_CHANCE` (`SpellAuraDefines.h:192`):
+    /// weapon-based hit bonus (the oracle filters by
+    /// equipped-weapon fit; no equipment runtime here,
+    /// recorded).
+    pub const MOD_HIT_CHANCE: u32 = 54;
+    /// `SPELL_AURA_MOD_ATTACKER_MELEE_HIT_CHANCE`
+    /// (`SpellAuraDefines.h:322`).
+    pub const MOD_ATTACKER_MELEE_HIT_CHANCE: u32 = 184;
+    /// `SPELL_AURA_MOD_ATTACKER_RANGED_HIT_CHANCE`
+    /// (`SpellAuraDefines.h:323`).
+    pub const MOD_ATTACKER_RANGED_HIT_CHANCE: u32 = 185;
     /// True for the periodic family whose zero amplitude
     /// defaults to 5000 at load.
     #[must_use]
@@ -258,9 +272,17 @@ pub mod proc_ex {
 }
 
 /// Spell mod ops, subset (wired in the map spell engine).
+/// Full `SpellModOp` list (`SpellDefines.h:565`); ops
+/// without a wire site name it on the constant.
 pub mod spellmod {
     pub const DAMAGE: u32 = 0;
     pub const DURATION: u32 = 1;
+    /// No map-side spell-threat calc routes through it
+    /// (`ThreatManager.cpp:44`); the threat-crate hook
+    /// stays identity.
+    pub const THREAT: u32 = 2;
+    pub const ATTACK_POWER: u32 = 3;
+    pub const CHARGES: u32 = 4;
     pub const RANGE: u32 = 5;
     pub const RADIUS: u32 = 6;
     pub const CRITICAL_CHANCE: u32 = 7;
@@ -268,14 +290,27 @@ pub mod spellmod {
     pub const NOT_LOSE_CASTING_TIME: u32 = 9;
     pub const CASTING_TIME: u32 = 10;
     pub const COOLDOWN: u32 = 11;
+    pub const SPEED: u32 = 12;
     pub const COST: u32 = 14;
     pub const CHANCE_OF_SUCCESS: u32 = 18;
     pub const CRIT_DAMAGE_BONUS: u32 = 15;
+    /// Wired in the melee/magic hit rolls; the
+    /// `MOD_HIT_CHANCE` weapon-fit filter is a
+    /// recorded deviation (no equipment runtime).
+    pub const RESIST_MISS_CHANCE: u32 = 16;
+    /// No wire site: no chain multi-target jumps
+    /// (`Spell.cpp:2047`); rides on S9c shapes.
+    pub const JUMP_TARGETS: u32 = 17;
+    pub const ACTIVATION_TIME: u32 = 19;
+    /// No wire site: chain falloff (`Spell.cpp:1868`,
+    /// `SpellEntry.cpp:687`); rides on S9c shapes.
+    pub const EFFECT_PAST_FIRST: u32 = 20;
     pub const GLOBAL_COOLDOWN: u32 = 21;
     pub const DOT: u32 = 22;
     pub const HASTE: u32 = 23;
     pub const SPELL_BONUS_DAMAGE: u32 = 24;
     pub const MULTIPLE_VALUE: u32 = 27;
+    pub const RESIST_DISPEL_CHANCE: u32 = 28;
     pub const MAX: u32 = 29;
 }
 

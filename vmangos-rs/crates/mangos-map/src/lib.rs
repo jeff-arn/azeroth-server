@@ -114,6 +114,9 @@ mod script_target_bounds_tests;
 mod s9a_proc_gates_tests;
 
 #[cfg(test)]
+mod s9b_melee_spellmod_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

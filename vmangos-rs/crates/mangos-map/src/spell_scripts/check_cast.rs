@@ -90,11 +90,21 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = target;
-        // UNMODELED: `ApplySpellMod(SPELLMOD_COST)` (no spell-mod owner access in
-        // lane scope) and `SpellDamageBonusDone/Taken` (identity in this slice,
-        // `mangos-spells/src/entry.rs`), so cost == base points.
+        // Health cost through the cost spellmod
+        // (`spell_warlock.cpp:112`): apply without
+        // drop — the cast-time power path owns the
+        // charge drop (`cast.rs`), and this lane
+        // carries no applied list. Damage-bonus
+        // Done/Taken on the cost stay unmodeled.
         #[allow(clippy::cast_precision_loss)]
-        let cost = spell.effects[0].base_points as f32;
+        let cost = self.apply_spell_mod(
+            caster,
+            spell,
+            mangos_spells::defines::spellmod::COST,
+            spell.effects[0].base_points as f32,
+            false,
+            None,
+        );
         let health = self
             .unit_base(caster)
             .map(mangos_entities::unit::UnitBase::health)?;

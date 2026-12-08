@@ -38,7 +38,9 @@ use mangos_spells::{ProcEventEntry, SpellEntry};
 
 use crate::Map;
 use crate::map::CooldownEntry;
-use crate::spells::{CastItemCtx, CastOptions, CastOutcome, CastTarget};
+use crate::spells::{
+    ATTR_EX3_REQUIRES_OFFHAND_WEAPON, CastItemCtx, CastOptions, CastOutcome, CastTarget,
+};
 
 const ATTR_EX3_NOT_A_PROC: u32 = 0x0000_0200;
 const ATTR_EX3_SUPPRESS_CASTER_PROCS: u32 = 0x0001_0000;
@@ -171,12 +173,40 @@ pub(crate) fn spell_proc_context(
     cast_item: bool,
     go_caster: bool,
 ) -> (u32, u32, bool) {
+    // `SPELL_ATTR_EX2_AUTO_REPEAT` (`SpellDefines.h:858`):
+    // wand auto-shot.
+    const AUTO_REPEAT: u32 = 0x0000_0020;
     let (mut attacker, mut victim) = match spell.dmg_class {
-        dmg_class::MELEE => (proc_flag::DEAL_MELEE_ABILITY, proc_flag::TAKE_MELEE_ABILITY),
-        dmg_class::RANGED => (
-            proc_flag::DEAL_RANGED_ABILITY,
-            proc_flag::TAKE_RANGED_ABILITY,
-        ),
+        dmg_class::MELEE => {
+            // Main/off-hand swing flag follows the
+            // cast's attack type (`Spell.cpp:911-915`,
+            // `GetWeaponAttackType`): off-hand
+            // requirement spells raise as off hand.
+            let hand = if spell.attributes_ex3 & ATTR_EX3_REQUIRES_OFFHAND_WEAPON != 0 {
+                proc_flag::OFF_HAND_WEAPON_SWING
+            } else {
+                proc_flag::MAIN_HAND_WEAPON_SWING
+            };
+            (
+                proc_flag::DEAL_MELEE_ABILITY | hand,
+                proc_flag::TAKE_MELEE_ABILITY,
+            )
+        }
+        dmg_class::RANGED => {
+            if spell.attributes_ex2 & AUTO_REPEAT != 0 {
+                // Auto-shot (`Spell.cpp:924`).
+                (proc_flag::DEAL_RANGED_ATTACK, proc_flag::TAKE_RANGED_ATTACK)
+            } else if matches!(spell.id, 2094 | 23577) {
+                // Blind / Expose Weakness: no proc flags
+                // (`Spell.cpp:929`).
+                (proc_flag::NONE, proc_flag::NONE)
+            } else {
+                (
+                    proc_flag::DEAL_RANGED_ABILITY,
+                    proc_flag::TAKE_RANGED_ABILITY,
+                )
+            }
+        }
         dmg_class::MAGIC => {
             // SPELL_ATTR_IS_ABILITY.
             let is_ability = spell.attributes & 0x0000_0010 != 0;
@@ -189,6 +219,9 @@ pub(crate) fn spell_proc_context(
                 } else {
                     (proc_flag::DEAL_HELPFUL_SPELL, proc_flag::TAKE_HELPFUL_SPELL)
                 }
+            } else if spell.attributes_ex2 & AUTO_REPEAT != 0 {
+                // Wands (`Spell.cpp:971`).
+                (proc_flag::DEAL_RANGED_ATTACK, proc_flag::TAKE_RANGED_ATTACK)
             } else if is_ability {
                 (
                     proc_flag::DEAL_HARMFUL_ABILITY,
@@ -921,7 +954,9 @@ impl Map {
 
     /// Melee swing proc raise (`AttackerStateUpdate`
     /// main-hand arm; off-hand swings are not modeled
-    /// in this subset).
+    /// in this subset — off-hand *spell* casts raise
+    /// with `att_type::OFF` from the cast path, which
+    /// is the only off-hand source wired).
     pub(crate) fn raise_melee_procs(
         &mut self,
         attacker: ObjectGuid,
