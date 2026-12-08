@@ -1679,7 +1679,8 @@ impl Map {
     /// `DoPotionOfLoveIfCan`: external entry (gossip/
     /// quest); implemented as a `Map` helper.
     #[allow(dead_code)] // wired by the nagmara gossip/quest handlers
-    fn nagmara_do_potion_of_love(&mut self, guid: ObjectGuid) {
+    /// `nagmara_do_potion_of_love`: gossip select/rewarded glue.
+    pub(crate) fn nagmara_do_potion_of_love(&mut self, guid: ObjectGuid) {
         let rocknot = self
             .brd_get_data64(BRD_DATA_ROCKNOT)
             .unwrap_or(ObjectGuid::EMPTY);

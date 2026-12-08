@@ -435,6 +435,15 @@ pub enum MapEvent {
     /// changed (`AddToBGFreeSlotQueue` /
     /// `RemoveFromBGFreeSlotQueue`).
     BgFreeSlotQueue { present: bool },
+    /// Map-lane item grant (`QuestAcceptGO_beached_sea`, omarian
+    /// no-craftsman arm): the actor stores the item through the
+    /// spell-created-item path (stack-aware plan, silent skip when
+    /// full — exactly the `CanStoreNewItem` gate, no error packet).
+    GrantItem {
+        player: ObjectGuid,
+        entry: u32,
+        count: u32,
+    },
     /// `RemovePlayerAtLeave` transport arm: the actor
     /// far-teleports this player to their stored BG
     /// entry point (the battleground entry-point transfer). Map-side

@@ -168,11 +168,11 @@ mod cai_kal_zones;
 pub(crate) use cai_kal_zones::{
     AnachronosAi, ArchmageTervoshAi, ArtoriusAi, CapturedFelwoodOozeAi, ColossusAi, CursedOozeAi,
     EmberstrifeAi, EmissaryRomankhanAi, EnragedFoulwealdAi, EranikusAi, GeologistLarksbaneAi,
-    GrenkaBloodscreechAi, HiveRegalHunterKillerAi, KerlonianAi, KrugSkullSplitAi, LadyJainaAi,
-    LazyPeonAi, MagramiSpectreAi, MawsAi, MerokAi, MistAi, MurkdeepAi, PiznikAi, PluckyJohnsonAi,
-    PollyAi, PreciousDevourerAi, RabidThistleBearAi, RingoAi, SarilusFoulborneAi, ShaiAi,
-    SimoneInconspicuousAi, SimoneSeductressAi, SolenorAi, SummonDebugAi, TaintedOozeAi, ToogaAi,
-    TrainingDummyAi, TwiggyFlatheadAi,
+    GrenkaBloodscreechAi, HiveRegalHunterKillerAi, KRUG_EVENT_NOT_STARTED, KerlonianAi,
+    KrugSkullSplitAi, LadyJainaAi, LazyPeonAi, MagramiSpectreAi, MawsAi, MerokAi, MistAi,
+    MurkdeepAi, PiznikAi, PluckyJohnsonAi, PollyAi, PreciousDevourerAi, RabidThistleBearAi,
+    RingoAi, SarilusFoulborneAi, ShaiAi, SimoneInconspicuousAi, SimoneSeductressAi, SolenorAi,
+    SummonDebugAi, TaintedOozeAi, ToogaAi, TrainingDummyAi, TwiggyFlatheadAi,
 };
 
 mod cai_av;
@@ -1647,7 +1647,7 @@ impl Map {
 
     /// `sGameEventMgr.IsActiveEvent`: game events are
     /// state pushed by the world actor (B0-8).
-    fn game_event_active(&self, event_id: u32) -> bool {
+    pub(crate) fn game_event_active(&self, event_id: u32) -> bool {
         u16::try_from(event_id).is_ok_and(|id| self.active_game_events.contains(&id))
     }
 

@@ -2908,10 +2908,8 @@ impl Map {
         }
     }
 
-    /// `kromcrush_go_to_fengus` . NO-DISPATCHER-YET:
-    /// only the unported gossip handler calls it.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn kromcrush_go_to_fengus(&mut self, guid: ObjectGuid) {
+    /// `kromcrush_go_to_fengus` (`GossipSelect_boss_kromcrush` tribute arm).
+    pub(crate) fn kromcrush_go_to_fengus(&mut self, guid: ObjectGuid) {
         self.dm_set_data(DM_TYPE_GORDOK_OGRE_SUIT, DONE);
         self.do_script_text(KROM_SAY_GO_FURGUS, guid, None, -1);
         let _ = self.do_cast_spell_if_can(guid, KROM_SPELL_ENRAGE, CastTarget::SelfCast);

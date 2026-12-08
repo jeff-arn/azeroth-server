@@ -243,6 +243,16 @@ impl Map {
         false
     }
 
+    /// Dynamic `UNIT_NPC_FLAGS` for the actor-side gossip quest-menu
+    /// gate (the oracle script hellos call `PrepareQuestMenu` only
+    /// `if (pCreature->IsQuestGiver())` — dying archaeologist (explicit
+    /// quest 3566), nagmara, vael, kromcrush, windsor, Krug, AQ
+    /// collectors).
+    #[must_use]
+    pub fn creature_npc_flags(&self, guid: ObjectGuid) -> u32 {
+        self.object_get_field(guid, offsets::UNIT_NPC_FLAGS)
+    }
+
     pub(crate) fn object_get_field(&self, guid: ObjectGuid, field: u16) -> u32 {
         if let Some(entry) = self.players.get(&guid) {
             return entry.player.unit.world.object.values().get_u32(field);
@@ -254,6 +264,14 @@ impl Map {
             return go.world.object.values().get_u32(field);
         }
         0
+    }
+
+    /// `SetStandState`: the stand-state byte of
+    /// `UNIT_FIELD_BYTES_1` (`UnitDefines.h`
+    /// `UNIT_STAND_STATE_STAND` = 0); no visibility
+    /// fan-out (same as `unit_set_byte`).
+    pub(crate) fn set_stand_state(&mut self, guid: ObjectGuid, state: u8) {
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, state);
     }
 
     /// Set one byte of a unit values word.

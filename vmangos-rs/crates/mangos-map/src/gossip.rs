@@ -197,7 +197,9 @@ const EKB_GOSSIP_ROWE_NOTHING: u32 = 9063;
 const EKB_WINDSOR_GOSSIP_TEXT: u32 = 5633;
 /// Windsor gossip item broadcast text.
 const EKB_WINDSOR_GOSSIP_ITEM_TEXT: u32 = 8256;
-/// Windsor yell broadcast text id.
+/// Windsor yell broadcast text id (8208; the select arm cites the id
+/// inline via the content dispatcher).
+#[allow(dead_code)]
 const EKB_SAY_WINDSOR12: u32 = 8208;
 /// Beat quest id.
 const EKB_QUEST_BEAT: u32 = 1640;
@@ -207,10 +209,11 @@ const EKB_FACTION_ENEMY: u32 = 168;
 const EKB_QUEST_MISSING_DIPLO_PT8: u32 = 1447;
 /// Das progress yell broadcast text.
 #[allow(dead_code)]
-const EKB_SAY_PROGRESS_1_DAS: u32 = 1961;
+const EKB_SAY_PROGRESS_1_DAS: i32 = 1961;
 /// Neutral faction id.
 const EKB_FACTION_NEUTRAL: u32 = 189;
-/// Old Town thug npc entry.
+/// Old Town thug npc entry (4969; the dashel dispatcher cites it inline).
+#[allow(dead_code)]
 const EKB_NPC_OLD_TOWN_THUG: u32 = 4969;
 /// Galen's escape quest id.
 const EKB_QUEST_GALENS_ESCAPE: u32 = 1393;

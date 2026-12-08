@@ -1071,10 +1071,8 @@ impl Map {
         );
     }
 
-    /// `unbagwa_start_event` (called by the unported
-    /// `QuestRewarded_npc_witch_doctor_unbagwa` hook).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn unbagwa_start_event(&mut self, guid: ObjectGuid) {
+    /// `unbagwa_start_event` (gossip-rewarded entry).
+    pub(crate) fn unbagwa_start_event(&mut self, guid: ObjectGuid) {
         // Start : questgiver
         // flag off plus sticky neutral-passive faction (113,
         // `TEMPFACTION_NONE`: no restore rule, so the sticky write

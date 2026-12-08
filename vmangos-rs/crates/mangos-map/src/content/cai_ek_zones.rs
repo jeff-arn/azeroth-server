@@ -1077,7 +1077,10 @@ impl Map {
 
     /// `sirra_vonindi_summon_stitches`.
     #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn sirra_vonindi_summon_stitches(&mut self, guid: ObjectGuid) -> bool {
+    /// `sirra_vonindi_summon_stitches`: rewarded glue
+    /// (`QuestRewarded_npc_sirra_vonindi`); the `LaunchStitches`
+    /// cross-AI wiring stays a narrowed remainder (see body note).
+    pub(crate) fn sirra_vonindi_summon_stitches(&mut self, guid: ObjectGuid) -> bool {
         let (stitches, can_summon) = self
             .ai
             .get(&guid)
@@ -1534,10 +1537,8 @@ impl Map {
         }
     }
 
-    /// `eris_havenfire_begin_event`
-    ///.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn eris_havenfire_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    /// `eris_havenfire_begin_event` (quest-accept entry).
+    pub(crate) fn eris_havenfire_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.eris_havenfire_state_mut(guid) {
             s.wave = 0;
             s.villager_died = 0;

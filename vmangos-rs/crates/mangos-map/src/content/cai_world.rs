@@ -3211,9 +3211,8 @@ impl Map {
         }
     }
 
-    /// `doctor_begin_event` (354-362; quest-accept entry, NOTE-10).
-    #[allow(dead_code)] // wired by the triage quest-accept handler (NOTE-10)
-    fn doctor_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    /// `doctor_begin_event` (354-362; quest-accept entry).
+    pub(crate) fn doctor_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.doctor_state_mut(guid) {
             s.player_guid = Some(player);
             s.summon_timer_ms = 10_000;

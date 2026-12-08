@@ -106,6 +106,9 @@ pub struct FollowerData {
     pub follow_distance: f32,
     pub state: u32,
     pub update_timer: u32,
+    /// Delayed unpause (`m_Events.AddLambdaEventAtOffset`, e.g. Kindal's
+    /// `SetFollowPaused(false)` 3000 ms after accept); `None` = no timer.
+    pub unpause_at_ms: Option<u64>,
 }
 
 /// Which of the two AI classes a creature runs.
@@ -265,6 +268,14 @@ impl Map {
         self.escorts.remove(&creature);
     }
 
+    /// `SetMaxPlayerDistance` on a live escort entry
+    /// (`npc_escortAI.h`).
+    pub(crate) fn escort_set_max_distance(&mut self, creature: ObjectGuid, distance: f32) {
+        if let Some(EscortKind::Escort(d)) = self.escorts.get_mut(&creature) {
+            d.max_player_distance = distance;
+        }
+    }
+
     /// `SetEscortPaused`.
     #[allow(dead_code)] // escort script ports call these as they land
     pub(crate) fn escort_set_paused(&mut self, creature: ObjectGuid, paused: bool) {
@@ -349,6 +360,7 @@ impl Map {
                 follow_distance: dist,
                 state: STATE_FOLLOW_INPROGRESS,
                 update_timer: 300,
+                unpause_at_ms: None,
             }),
         );
         if faction != 0 {
@@ -361,6 +373,14 @@ impl Map {
         }
         let _ = self.object_set_field(creature, u32::from(offsets::UNIT_NPC_FLAGS), 0);
         self.creature_move_follow(creature, leader, dist, PET_FOLLOW_ANGLE);
+    }
+
+    /// Delayed follow unpause (`m_Events.AddLambdaEventAtOffset`):
+    /// fires in the follower tick once `now_ms` passes the deadline.
+    pub(crate) fn follower_set_unpause_in(&mut self, creature: ObjectGuid, delay_ms: u32) {
+        if let Some(EscortKind::Follower(d)) = self.escorts.get_mut(&creature) {
+            d.unpause_at_ms = Some(u64::from(self.now_ms) + u64::from(delay_ms));
+        }
     }
 
     /// `follower_set_paused`.
@@ -661,6 +681,21 @@ impl Map {
     }
 
     fn follower_tick_one(&mut self, creature: ObjectGuid, diff_ms: u32) {
+        // Delayed unpause first (Kindal accept arms one); the oracle
+        // `UpdateFollowerAI` returns while dead, so the timer only
+        // fires on a live follower.
+        let due = match self.escorts.get(&creature) {
+            Some(EscortKind::Follower(d)) => d
+                .unpause_at_ms
+                .is_some_and(|at| u64::from(self.now_ms) >= at),
+            _ => return,
+        } && self.unit_is_alive(creature);
+        if due {
+            if let Some(EscortKind::Follower(d)) = self.escorts.get_mut(&creature) {
+                d.unpause_at_ms = None;
+            }
+            self.follower_set_paused(creature, false);
+        }
         let (state, timer, quest_id, follow_dist) = match self.escorts.get(&creature) {
             Some(EscortKind::Follower(d)) => {
                 (d.state, d.update_timer, d.quest_id, d.follow_distance)

@@ -318,6 +318,18 @@ impl World {
     }
 
     /// Quest-invalid reply: the reason code.
+    /// `Player::SendQuestFailedAtTaker(questId, reason)`
+    /// (`Player.cpp:14273-14280`): `SMSG_QUESTGIVER_QUEST_FAILED` with the
+    /// quest id and the `INVALIDREASON_*` code.
+    fn quest_failed_at_taker(&mut self, id: SessionId, quest_id: u32, reason: u32) {
+        let mut writer = PacketWriter::new();
+        writer.write_u32_le(quest_id);
+        writer.write_u32_le(reason);
+        let mut packet = WorldPacket::new(opcode_id::SMSG_QUESTGIVER_QUEST_FAILED);
+        packet.take_writer(writer);
+        self.reply_packet(id, packet);
+    }
+
     fn quest_invalid(&mut self, id: SessionId, reason: u32) {
         let mut writer = PacketWriter::new();
         writer.write_u32_le(reason);
@@ -1140,21 +1152,43 @@ impl World {
         let Some(q) = stores.quest_templates.get(quest_id).cloned() else {
             return;
         };
+        // `CanRewardQuest(pQuest, reward, true)` with the full-bag check
+        // (`QuestHandler.cpp:434-449`): each failure signal goes out, then
+        // the offer is re-sent.
         let mut reason = 0u32;
-        let can_reward = self
+        let space = self
             .player_map
             .get(&actor_low)
             .copied()
             .and_then(|map_id| self.maps.get(&map_id))
             .and_then(|map| map.player(player_guid(actor_low)))
-            .is_some_and(|player| {
-                quest_can_reward(player, &q, &stores.quest_templates, &mut reason)
+            .map_or(QuestRewardSpace::Silent, |player| {
+                quest_can_reward_choice(
+                    player,
+                    &q,
+                    &stores.quest_templates,
+                    &stores.item_prototypes,
+                    choice,
+                    &mut reason,
+                )
             });
         let items = &stores.item_prototypes;
         let rate = self.config.rate_drop_money;
-        if !can_reward {
-            if reason != 0 {
-                self.quest_invalid(id, reason);
+        if space != QuestRewardSpace::Fits {
+            match space {
+                // `Fits` is excluded by the guard above; both arms
+                // re-send the offer with no error packet.
+                QuestRewardSpace::Fits | QuestRewardSpace::Silent => {}
+                QuestRewardSpace::InvalidReason(code) => self.quest_invalid(id, code),
+                QuestRewardSpace::QuestFailed(code) => {
+                    self.quest_failed_at_taker(id, quest_id, code);
+                }
+                QuestRewardSpace::EquipError(code) => {
+                    // Empty item guid mirrors the oracle NULL item
+                    // (`SendEquipError` writes zero guids for it); the
+                    // deliver-missing item has no inventory guid to send.
+                    self.reply_packet(id, equip_error_packet(code, ObjectGuid::EMPTY, 0));
+                }
             }
             let reply = build_quest_offer_reward(npc_guid, &q, true, items, rate);
             self.reply_packet(id, reply);

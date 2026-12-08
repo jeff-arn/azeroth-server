@@ -141,6 +141,9 @@ mod s10_quest_script_tests;
 mod s10b_script_remainder_tests;
 
 #[cfg(test)]
+mod s11_gossip_service_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

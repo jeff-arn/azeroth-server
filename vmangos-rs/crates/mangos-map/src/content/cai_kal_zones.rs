@@ -612,9 +612,10 @@ const KRUG_SHAI_SPAWN: (f32, f32, f32) = (-7_556.6, 749.007, -17.578_8);
 const KRUG_SHAI_DEST: (f32, f32, f32) = (-7_553.46, 720.924, -16.715);
 // QUEST_FIELD_DUTY (8731), QUEST_FIELD_DUTY_PAPERS (8732): gossip glue;
 // dropped. Field-duty event states.
-const KRUG_EVENT_NOT_STARTED: u8 = 0;
-const KRUG_EVENT_STARTED: u8 = 1;
-const KRUG_EVENT_COMPLETE: u8 = 2;
+pub(crate) const KRUG_EVENT_NOT_STARTED: u8 = 0;
+#[allow(dead_code)] // STARTED only gates the hello else-arm
+pub(crate) const KRUG_EVENT_STARTED: u8 = 1;
+pub(crate) const KRUG_EVENT_COMPLETE: u8 = 2;
 // `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT` kind 4 reuses the shared const.
 
 // ---- `npc_Merok` / `npc_Shai` ----
@@ -5136,8 +5137,7 @@ impl Map {
     }
 
     /// `larksbane_quest_completed`: quest-reward glue (`QuestComplete_npc_Geologist_Larksbane`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn larksbane_quest_completed(&mut self, guid: ObjectGuid) {
+    pub(crate) fn larksbane_quest_completed(&mut self, guid: ObjectGuid) {
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
             guid,
@@ -5605,9 +5605,9 @@ impl Map {
     }
 
     /// `anachronos_begin_scene`: quest glue (`QuestAcceptGO_crystalline_tear`+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn anachronos_begin_scene(&mut self, guid: ObjectGuid) {
+    pub(crate) fn anachronos_begin_scene(&mut self, player: ObjectGuid, guid: ObjectGuid) {
         if let Some(s) = self.anachronos_state_mut(guid) {
+            s.player_guid = player;
             s.event_timer_ms = 100;
         }
     }
@@ -6827,8 +6827,7 @@ impl Map {
     }
 
     /// `krug_start_event`: gossip glue (`GossipSelect_npc_Krug_SkullSplit`+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn krug_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    pub(crate) fn krug_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         self.krug_init_other_npc_guids(guid);
         self.krug_reset_event(guid);
         let hk = HUNTERKILLER_SPAWN;
@@ -6861,8 +6860,7 @@ impl Map {
     }
 
     /// `krug_event_status`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn krug_event_status(&self, guid: ObjectGuid) -> u8 {
+    pub(crate) fn krug_event_status(&self, guid: ObjectGuid) -> u8 {
         self.ai
             .get(&guid)
             .and_then(|ai| match &ai.script {
@@ -7865,8 +7863,7 @@ impl Map {
 
     /// `inconspicuous_begin_event`: gossip glue
     /// (`GossipSelect_npc_simone_the_inconspicuous`+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn inconspicuous_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    pub(crate) fn inconspicuous_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         // NOTE: stores `m_playerGUID` (gossip glue, never read); dropped.
         let _ = player;
         // `SetUInt32Value(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_NONE)`: read-modify-write through `UNIT_NPC_FLAGS`.
