@@ -386,6 +386,8 @@ impl RoweAi {
 // (NEEDS-MAP-HELPER) and the `QuestAccept` handler (other kind); dropped.
 // `QUEST_BEAT`: is only read by the `QuestAccept` handler (other
 // kind); dropped here.
+/// `QUEST_BEAT` (`stormwind_city.cpp`).
+const BART_QUEST_BEAT: u32 = 1640;
 
 // ---- `npc_dashel_stonefist` ----
 // `SAY_PROGRESS_1`: is only read by the `QuestAccept` handler (other
@@ -399,6 +401,8 @@ const DASH_SAY_PROGRESS_5: i32 = 1715;
 // dropped here.
 // `QUEST_MISSING_DIPLO_PT8`: is only read by quest-credit calls
 // (NEEDS-MAP-HELPER); dropped here.
+/// `QUEST_MISSING_DIPLO_PT8` (`stormwind_city.cpp`).
+const DASH_QUEST_MISSING_DIPLO_PT8: u32 = 1447;
 // `FACTION_NEUTRAL`: / `FACTION_IRONFORGE`: /
 // `FACTION_FRIENDLY_TO_ALL`: are only read by `SetFactionTemplateId`
 // (NEEDS-MAP-HELPER) and the `QuestAccept` handler (other kind); dropped.
@@ -2594,9 +2598,12 @@ impl Map {
             return;
         }
         *damage = 0;
-        // NEEDS-MAP-HELPER: `AreaExploredOrEventHappens(QUEST_BEAT 1640)`
-        // on a player attacker ; no quest-credit helper.
-        let _ = attacker;
+        // `AreaExploredOrEventHappens(QUEST_BEAT)` on a player
+        // attacker (`stormwind_city.cpp`) via the quest-credit half
+        // the S6 family reuses (`xp.rs`).
+        if attacker.is_player() {
+            self.area_explored_or_event_happens(attacker, BART_QUEST_BEAT);
+        }
         self.enter_evade_mode(guid);
     }
 
@@ -2614,9 +2621,15 @@ impl Map {
             .dashel_state_mut(guid)
             .is_some_and(|s| s.quest_fight_started);
         if failed {
-            // NEEDS-MAP-HELPER: `GroupEventFailHappens(1447)` on the stored
-            // player ; no quest-credit helper.
-            let _ = self.dashel_state_mut(guid).map(|s| s.player_guid);
+            // `GroupEventFailHappens` on the stored player
+            // (`stormwind_city.cpp`) via the quest-credit half the S6
+            // family reuses (`xp.rs`).
+            let player = self
+                .dashel_state_mut(guid)
+                .map_or(ObjectGuid::EMPTY, |s| s.player_guid);
+            if !player.is_empty() {
+                self.group_event_fail_happens(player, DASH_QUEST_MISSING_DIPLO_PT8);
+            }
             let thugs = self
                 .dashel_state_mut(guid)
                 .map(|s| s.thugs.clone())
@@ -2882,9 +2895,17 @@ impl Map {
                     None => return,
                 };
                 if due {
-                    // NEEDS-MAP-HELPER: `GroupEventHappens(1447)` on the
-                    // stored player ; no quest-credit helper.
-                    let _ = self.dashel_state_mut(guid).map(|s| s.player_guid);
+                    // `GroupEventHappens` on the stored player
+                    // (`stormwind_city.cpp`) via the quest-credit half
+                    // the S6 family reuses (`xp.rs`).
+                    let player = self
+                        .dashel_state_mut(guid)
+                        .map_or(ObjectGuid::EMPTY, |s| s.player_guid);
+                    if !player.is_empty()
+                        && let Some(pos) = self.unit_position(guid)
+                    {
+                        self.group_event_happens(player, DASH_QUEST_MISSING_DIPLO_PT8, pos);
+                    }
                     self.dashel_reset(guid);
                 }
             }

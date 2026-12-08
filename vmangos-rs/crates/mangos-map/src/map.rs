@@ -844,6 +844,23 @@ pub struct Map {
     /// guid -> (despawn-at map ms, respawn delay sec;
     /// `u32::MAX` = never respawn).
     pub(crate) despawns_due: HashMap<ObjectGuid, (u64, u32)>,
+    /// Delayed pet unsummons (`Pet::DelayedUnsummon`,
+    /// S6 state family): guid -> (unsummon-at map ms, pet-save mode).
+    pub(crate) pet_unsummons_due: HashMap<ObjectGuid, (u64, u32)>,
+    /// Staged temporary-faction flags
+    /// (`Creature::SetFactionTemporary`, S6 state family):
+    /// guid -> flags. The pre-change template rides alongside in
+    /// `temp_faction_original` so `RestoreFaction` can restore it.
+    /// Readers are staged S6 API (see `state.rs`); the allow lapses
+    /// when the faction remainder lands.
+    #[allow(dead_code)]
+    pub(crate) temp_faction_flags: HashMap<ObjectGuid, u32>,
+    /// Pre-temporary-faction templates staged by
+    /// `set_faction_temporary` (S6 state family): guid -> template.
+    /// Readers are staged S6 API (see `state.rs`); the allow lapses
+    /// when the faction remainder lands.
+    #[allow(dead_code)]
+    pub(crate) temp_faction_original: HashMap<ObjectGuid, u32>,
     /// Temporary summons (the current scope): guid -> lifecycle.
     pub(crate) summons: HashMap<ObjectGuid, SummonState>,
     /// Live totems: totem guid -> lifecycle/AI state
@@ -989,6 +1006,9 @@ impl Map {
             instance_data: HashMap::new(),
             instance_data64: HashMap::new(),
             despawns_due: HashMap::new(),
+            pet_unsummons_due: HashMap::new(),
+            temp_faction_flags: HashMap::new(),
+            temp_faction_original: HashMap::new(),
             summons: HashMap::new(),
             totems: HashMap::new(),
             outdoor_si: SiState::default(),
@@ -2627,6 +2647,7 @@ impl Map {
         // (`ScriptsProcess` inside `Update`).
         self.scripts_process();
         self.process_despawns_due();
+        self.process_pet_unsummons_due();
         self.update_summons();
         self.update_totems(diff_ms);
         self.instance_update(diff_ms);

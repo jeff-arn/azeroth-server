@@ -97,8 +97,9 @@ impl Map {
     }
 
     /// Holder scan backing the Dire Bear Form check above
-    /// (has-aura-spell scan over `unit_base`).
-    fn unit_has_aura_spell(&self, guid: ObjectGuid, spell_id: u32) -> bool {
+    /// (has-aura-spell scan over `unit_base`); shared with the S6
+    /// state family (`Unit::HasAura`).
+    pub(crate) fn unit_has_aura_spell(&self, guid: ObjectGuid, spell_id: u32) -> bool {
         self.unit_base(guid)
             .is_some_and(|u| u.auras.iter().any(|h| h.spell_id == spell_id))
     }

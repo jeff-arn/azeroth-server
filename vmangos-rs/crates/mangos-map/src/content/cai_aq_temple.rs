@@ -7692,11 +7692,15 @@ impl Map {
                 // (`:90`).
                 // NEEDS-MAP-HELPER (S9): the
                 // `RemoveAurasDueToSpell(MOUTH_TENTACLE)` strip.
-                // NEEDS-MAP-HELPER (S6 instance): `AddPlayerToStomach`.
                 if target.is_player() {
                     // `stomachPortPosition` (`boss_cthun.cpp:90`).
                     let stomach = Position::new(-8_562.0, 2_037.0, -96.0, 5.05);
                     self.teleport_player_in_map(target, stomach);
+                    // `AddPlayerToStomach` (`boss_cthun.cpp:1735`)
+                    // via the existing instance helper
+                    // (`cai_states.rs`); oracle order (teleport,
+                    // strip, list-add) kept.
+                    self.aq40_add_player_to_stomach(target);
                 }
                 if let Some(s) = self.cthun_state_mut(guid) {
                     s.stomach_target = ObjectGuid::EMPTY;

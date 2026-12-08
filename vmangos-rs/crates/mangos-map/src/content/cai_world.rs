@@ -322,6 +322,8 @@ const SI_NPC_BONE_WITCH: u32 = 16_380;
 const SI_NPC_SPIRIT_OF_DAMNED: u32 = 16_379;
 const SI_NPC_BOLVAR: u32 = 1748;
 const SI_NPC_SYLVANAS: u32 = 10_181;
+/// `GOBJ_SUMMONER_SHIELD` (`scourge_invasion.h:263`).
+const SI_GOBJ_SUMMONER_SHIELD: u32 = 181_142;
 const SI_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
 const SI_BCT_BOLVAR_2: i32 = 12_318;
 const SI_BCT_SYLVANAS_1: i32 = 12_331;
@@ -4568,12 +4570,11 @@ impl Map {
         self.do_cast_spell_if_can(guid, BOMBDISP_SPELL_PASSIVE, CastTarget::SelfCast);
     }
 
-    #[allow(clippy::unused_self)]
     pub(super) fn bomb_dispenser_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER (S6 timers): `Pet::DelayedUnsummon(5000,
-        // PET_SAVE_AS_DELETED)` (`Pet.cpp:1118`, `npcs_special.cpp:1737`);
-        // `unsummon_pet` covers the immediate half, no delayed arm exists.
-        let _ = guid;
+        // `Pet::DelayedUnsummon(5000, PET_SAVE_AS_DELETED)`
+        // (`Pet.cpp:1118`, `npcs_special.cpp:1737`) via the S6
+        // delayed-unsummon drain.
+        self.delayed_unsummon_pet(guid, 5_000, crate::pets::PET_SAVE_AS_DELETED_MODE);
     }
 
     pub(super) fn bomb_dispenser_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -4612,12 +4613,11 @@ impl Map {
         self.do_cast_spell_if_can(guid, SHEEP_SPELL_PASSIVE, CastTarget::SelfCast);
     }
 
-    #[allow(clippy::unused_self)]
     pub(super) fn explosive_sheep_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER (S6 timers): `Pet::DelayedUnsummon(5000,
-        // PET_SAVE_AS_DELETED)` (`Pet.cpp:1118`, `npcs_special.cpp:1798`);
-        // `unsummon_pet` covers the immediate half, no delayed arm exists.
-        let _ = guid;
+        // `Pet::DelayedUnsummon(5000, PET_SAVE_AS_DELETED)`
+        // (`Pet.cpp:1118`, `npcs_special.cpp:1798`) via the S6
+        // delayed-unsummon drain.
+        self.delayed_unsummon_pet(guid, 5_000, crate::pets::PET_SAVE_AS_DELETED_MODE);
     }
 
     pub(super) fn explosive_sheep_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -5411,8 +5411,19 @@ impl Map {
             // NEEDS-MAP-HELPER: resets the shard channeling spell id
             // (`SetChannelingSpellId(0)`); none found.
         }
-        // NEEDS-MAP-HELPER: deletes the nearest `SUMMONER_SHIELD` GO within
-        // `CONTACT_DISTANCE`; no GO-delete helper found.
+        // `FindNearestGameObject(GOBJ_SUMMONER_SHIELD,
+        // CONTACT_DISTANCE)` + `Delete`
+        // (`scourge_invasion.cpp:802`) via the S6 GO-lookup half;
+        // the delete rides the shared immediate GO despawn.
+        if let Some(pos) = self.unit_position(guid)
+            && let Some(shield) = self.nearest_gameobject_by_entry(
+                SI_GOBJ_SUMMONER_SHIELD,
+                pos,
+                crate::state::CONTACT_DISTANCE,
+            )
+        {
+            self.despawn_gameobject_now(shield);
+        }
     }
 
     /// `npc_cultist_engineer::OnScriptEventHappened` (824-855): the takes
@@ -5427,29 +5438,35 @@ impl Map {
                 // `SummonCreature(SHADOW_OF_DOOM)` at the engineer
                 // (`scourge_invasion.cpp:836`, TIMED_OR_DEAD 3_600_000;
                 // kept summoner-owned: the hook carries no invoker).
-                // NEEDS-MAP-HELPER (S6 flags + S7/S8 dispatch + S9 spell +
-                // unowned): `SetFlag` IMMUNE_TO_PLAYER (S6) +
-                // `SetFacingToObject(player)` + shadow
-                // `OnScriptEventHappened` (S7/S8, no invoker param yet) +
-                // `DestroyItemCount(NECROTIC_RUNE 22484, 8)` (no owning
-                // slice; coordinator to file) + player
-                // `SendSpellGo(SUMMON_BOSS)` (S9).
+                // `SetFlag` IMMUNE_TO_PLAYER rides the S6 flag word
+                // (`scourge_invasion.cpp:840`); `SetFacingToObject`
+                // + shadow `OnScriptEventHappened` stay S7/S8 (no
+                // invoker param yet), `DestroyItemCount(NECROTIC_RUNE
+                // 22484, 8)` stays D26 (S7/S8 event-dispatch plumbing),
+                // player `SendSpellGo(SUMMON_BOSS)` stays S9.
                 if let Some(pos) = self.unit_position(guid) {
-                    self.summon_creature(
+                    let shadow = self.summon_creature(
                         SI_NPC_SHADOW_OF_DOOM,
                         Position::new(pos.x, pos.y, pos.z, pos.o),
                         guid,
                         SI_TEMPSUMMON_TIMED_OR_DEAD,
                         3_600_000,
                     );
+                    if let Some(shadow) = shadow {
+                        let _ = self.object_add_flag(
+                            shadow,
+                            u32::from(offsets::UNIT_FIELD_FLAGS),
+                            crate::state::UNIT_FLAG_IMMUNE_TO_PLAYER,
+                        );
+                    }
                 }
                 self.do_cast_spell_if_can(guid, SI_SPELL_QUIET_SUICIDE, CastTarget::SelfCast);
             }
             SI_NPC_CULTIST_ENGINEER => {
-                // NEEDS-MAP-HELPER (S6): `SetCorpseDelay(10)` (death lane) +
-                // nearest `GOBJ_SUMMONER_SHIELD` pick (GO lookup lane,
-                // `scourge_invasion.cpp:807-810`); the channeling arm below
-                // is kept.
+                // `SetCorpseDelay(10)` (`scourge_invasion.cpp:849`;
+                // corpse despawns 10s after the shadow spawns) via the
+                // S6 corpse-delay stage; the channeling arm below is kept.
+                self.set_corpse_delay(guid, 10);
                 self.do_cast_spell_if_can(
                     guid,
                     SI_SPELL_CREATE_SUMMONER_SHIELD,

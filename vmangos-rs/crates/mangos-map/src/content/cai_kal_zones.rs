@@ -4515,8 +4515,10 @@ impl Map {
     pub(super) fn romankhan_reset(&mut self, guid: ObjectGuid) {
         let wilt = self.rng.urand(3000, 5000);
         let shock = self.rng.urand(8000, 12_000);
-        // NEEDS-MAP-HELPER: `ClearCreatureState(CSTATE_REGEN_MANA)` +
-        // `SetPower(POWER_MANA, 0)`.
+        // `SetPower(POWER_MANA, 0)` (`silithus.cpp:953`) via the S6
+        // power write; `ClearCreatureState(CSTATE_REGEN_MANA)` has no
+        // Rust creature-state counterpart (narrowed, stays open).
+        self.unit_set_power(guid, mangos_spells::defines::power::MANA, 0);
         if let Some(s) = self.romankhan_state_mut(guid) {
             s.wilt_timer_ms = wilt;
             s.shock_timer_ms = shock;
@@ -4621,8 +4623,9 @@ impl Map {
                 }
             }
         }
-        // Mana-gated sanity cast : mana percent and
-        // `SetPower` have no helper (see unresolved).
+        // Mana-gated sanity cast (`silithus.cpp:1016-1024`): the
+        // percent gate rides `unit_mana_percent`, the reset
+        // `SetPower` (`:953`).
         let sanity_due = {
             let Some(s) = self.romankhan_state_mut(guid) else {
                 return;
@@ -4635,18 +4638,25 @@ impl Map {
             }
         };
         if sanity_due {
-            // NEEDS-MAP-HELPER: `GetManaPercent == 100.0` gate.
-            if let Some(s) = self.romankhan_state_mut(guid) {
-                s.player_guids.fill(ObjectGuid::EMPTY);
-            }
-            if self.do_cast_spell_if_can(
-                guid,
-                ROMANKHAN_SPELL_SUFFERING_OF_SANITY,
-                CastTarget::SelfCast,
-            ) {
+            // `GetManaPercent == 100.0` gate (`silithus.cpp:1016`)
+            // via the S6 mana-percent read. Exact comparison mirrors
+            // the oracle (no epsilon); arm order mirrors it too.
+            #[allow(clippy::float_cmp)]
+            if self.unit_mana_percent(guid) == 100.0 {
                 if let Some(s) = self.romankhan_state_mut(guid) {
-                    s.sanity_timer_ms = 1000;
+                    s.player_guids.fill(ObjectGuid::EMPTY);
                 }
+                if self.do_cast_spell_if_can(
+                    guid,
+                    ROMANKHAN_SPELL_SUFFERING_OF_SANITY,
+                    CastTarget::SelfCast,
+                ) {
+                    if let Some(s) = self.romankhan_state_mut(guid) {
+                        s.sanity_timer_ms = 1000;
+                    }
+                }
+            } else if let Some(s) = self.romankhan_state_mut(guid) {
+                s.sanity_timer_ms = 1;
             }
         }
         if !self.ai.get(&guid).is_some_and(
@@ -4676,15 +4686,24 @@ impl Map {
             if tracked_guid.is_empty() {
                 continue;
             }
-            // `get_unit(guid)` : same-map
-            // typed lookup (`Map::player`, pre-existing); the tracked
-            // guids are players, so the player arm is the live one.
-            if self.player(tracked_guid).is_none() {
+            // `GetMap()->GetUnit(guid)` (`silithus.cpp:1043`) via
+            // the S6 typed lookup; the tracked guids are players,
+            // so the player arm is the live one.
+            if self.lookup_unit(tracked_guid).is_none() {
                 continue;
             }
             self.enter_combat(tracked_guid, guid);
             if !self.unit_is_alive(tracked_guid) {
-                // NEEDS-MAP-HELPER: +2% mana per death.
+                // +2% mana per death, capped at max
+                // (`silithus.cpp:1050-1052`); f64 keeps the 2%
+                // exact where f32 would round.
+                let curr = f64::from(self.unit_power(guid, mangos_spells::defines::power::MANA));
+                let max = f64::from(self.unit_max_power(guid, mangos_spells::defines::power::MANA));
+                self.unit_set_power(
+                    guid,
+                    mangos_spells::defines::power::MANA,
+                    (curr + max * 0.02).min(max) as u32,
+                );
                 if let Some(s) = self.romankhan_state_mut(guid) {
                     if let Some(slot) = s.player_guids.iter_mut().find(|g| **g == tracked_guid) {
                         *slot = ObjectGuid::EMPTY;

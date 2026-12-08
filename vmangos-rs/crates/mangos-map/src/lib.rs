@@ -41,6 +41,7 @@ pub mod scripts;
 pub mod spell_scripts;
 pub mod spells;
 pub mod stable;
+pub mod state;
 pub mod stores;
 pub mod talents;
 pub mod target_select;
@@ -60,6 +61,9 @@ mod monster_move_tests;
 mod s5b_motion_remainder_tests;
 #[cfg(test)]
 mod target_select_tests;
+
+#[cfg(test)]
+mod state_tests;
 
 #[cfg(test)]
 mod fishing_tests;

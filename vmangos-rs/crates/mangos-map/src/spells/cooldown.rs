@@ -68,7 +68,7 @@ impl Map {
         Self::unit_power_index_of(power_type).map_or(0, |i| self.unit_value_u32(guid, i))
     }
 
-    pub(super) fn unit_max_power(&self, guid: ObjectGuid, power_type: u32) -> u32 {
+    pub(crate) fn unit_max_power(&self, guid: ObjectGuid, power_type: u32) -> u32 {
         if power_type == power::HEALTH {
             return self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
         }

@@ -3881,7 +3881,9 @@ impl Map {
             })
             .unwrap_or(false);
         if let Some(add) = summoned {
-            // NEEDS-MAP-HELPER (S6 death lane): `SetCorpseDelay(10)`.
+            // `SetCorpseDelay(10)` (`boss_gothik.cpp:189`) via the S6
+            // corpse-delay stage.
+            self.set_corpse_delay(add, 10);
             if gates_opened {
                 self.set_in_combat_with_zone(add);
             }
