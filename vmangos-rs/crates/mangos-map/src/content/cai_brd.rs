@@ -893,9 +893,9 @@ impl Map {
             }
         };
         if intercept_due {
-            // NEEDS-MAP-HELPER: `GetPlayerAtMinimumRange(8.0f)` :
-            // nearest hostile player at least 8.0 away; no helper.
-            let target: Option<ObjectGuid> = None;
+            // Intercept target (`arena_challenge_ai.cpp:75`):
+            // nearest hostile player at least 8.0 away.
+            let target = self.player_at_minimum_range(guid, 8.0);
             if let Some(target) = target {
                 if self.do_cast_spell_if_can(guid, THELDREN_SPELL_CHARGE, CastTarget::Unit(target))
                 {
@@ -1420,8 +1420,9 @@ impl Map {
             }
         };
         if aimed_due {
-            // NEEDS-MAP-HELPER: `GetPlayerAtMinimumRange(8.0f)`.
-            let target: Option<ObjectGuid> = None;
+            // Aimed-shot target (`arena_challenge_ai.cpp:439`):
+            // nearest hostile player at least 8.0 away.
+            let target = self.player_at_minimum_range(guid, 8.0);
             if let Some(target) = target {
                 if self.do_cast_spell_if_can(
                     guid,
@@ -1447,8 +1448,9 @@ impl Map {
             }
         };
         if multi_due {
-            // NEEDS-MAP-HELPER: `GetPlayerAtMinimumRange(8.0f)`.
-            let target: Option<ObjectGuid> = None;
+            // Multi-shot target (`arena_challenge_ai.cpp:449`):
+            // nearest hostile player at least 8.0 away.
+            let target = self.player_at_minimum_range(guid, 8.0);
             if let Some(target) = target {
                 if self.do_cast_spell_if_can(
                     guid,

@@ -1459,7 +1459,9 @@ impl Map {
             s.blast_wave_timer_ms = 14_000;
             s.full_aggro_done = false;
         }
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent`.
+        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
+        // arms the motion master, not a one-shot scan; there is no
+        // move-in-LOS event integration on the Rust motion side.
     }
 
     /// `vectus_move_in_line_of_sight` (; routed via
@@ -1856,7 +1858,9 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn cauldron_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent` (wpl).
+        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
+        // arms the motion master, not a one-shot scan; there is no
+        // move-in-LOS event integration on the Rust motion side (wpl).
     }
 
     /// `cauldron_do_die` (wpl).
@@ -1903,7 +1907,9 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn andorhal_tower_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent` (wpl).
+        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
+        // arms the motion master, not a one-shot scan; there is no
+        // move-in-LOS event integration on the Rust motion side (wpl).
     }
 
     /// `andorhal_tower_move_in_line_of_sight` (wpl; routed via

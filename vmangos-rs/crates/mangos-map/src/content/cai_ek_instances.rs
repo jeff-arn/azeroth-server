@@ -1104,8 +1104,9 @@ impl Map {
             s.guard_guids.fill(ObjectGuid::EMPTY);
             s.drag_guids.fill(ObjectGuid::EMPTY);
         }
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent` ; no move-in-LOS
-        // event flag helper on `Map`.
+        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
+        // arms the motion master, not a one-shot scan; there is no
+        // move-in-LOS event integration on the Rust motion side.
     }
 
     /// `windsor_poke_rowe`.
@@ -2562,8 +2563,11 @@ impl Map {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // NEEDS-MAP-HELPER: `IsFriendlyTo(pAttacker)` gate ; no
-        // faction-friendliness helper on `Map`.
+        // Friendly gate (`stormwind_city.cpp:60`): friendlies never
+        // start the fight.
+        if attacker.is_empty() || self.unit_friendly_to(guid, attacker) {
+            return;
+        }
         self.attack_start(guid, attacker);
     }
 
@@ -2642,7 +2646,11 @@ impl Map {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // NEEDS-MAP-HELPER: `IsFriendlyTo(pAttacker)` gate.
+        // Friendly gate (`stormwind_city.cpp:166`): friendlies never
+        // start the fight.
+        if attacker.is_empty() || self.unit_friendly_to(guid, attacker) {
+            return;
+        }
         self.attack_start(guid, attacker);
     }
 
@@ -3139,8 +3147,12 @@ impl Map {
     /// room still holds hostiles; the dispatcher runs reset after — the
     /// early-return divergence is the integrator's (unresolved).
     pub(super) fn archaedas_enter_evade(&mut self, _guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SelectNearestHostileUnitInAggroRange(true)`
-        // ; no aggro-range helper on `Map`.
+        // NEEDS-MAP-HELPER (S7/S8 framework): re-acquire via
+        // `select_nearest_hostile_in_aggro_range(true)` + inside-room
+        // check + `AttackStart` with early-return (`boss_archaedas.cpp:223`).
+        // Blocked: `creature_script_enter_evade` runs `creature_script_reset`
+        // after every hook, so a re-acquire here would be wiped; the
+        // dispatcher needs early-return plumbing first.
         self.instance_set_data(ULD_ULDAMAN_ENCOUNTER_ARCHAEDAS, ULD_FAIL);
     }
 
@@ -3188,8 +3200,11 @@ impl Map {
             if let Some(s) = self.archaedas_state_mut(guid) {
                 s.waking_up = false;
             }
-            // NEEDS-MAP-HELPER: `SelectNearestTarget(80.0f)` ;
-            // `nearest_creature_with_entry` is entry-filtered.
+            // Awaken acquisition (`boss_archaedas.cpp:139`): nearest
+            // hostile target in 80.0.
+            if let Some(target) = self.select_nearest_target(guid, 80.0) {
+                self.attack_start(guid, target);
+            }
             return;
         }
         let Some(victim) = self.script_combat_drive(guid, true) else {
@@ -3370,8 +3385,9 @@ impl Map {
             s.waking_up = false;
             s.awake = false;
         }
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent` ; no move-in-LOS
-        // event flag helper on `Map`.
+        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
+        // arms the motion master, not a one-shot scan; there is no
+        // move-in-LOS event integration on the Rust motion side.
     }
 
     /// `archaedas_minion_enter_evade` (pre-base).
@@ -3379,8 +3395,12 @@ impl Map {
     /// the base + `Reset` entirely when it finds one; the dispatcher runs
     /// reset after — the early-return divergence is the integrator's.
     pub(super) fn archaedas_minion_enter_evade(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SelectNearestHostileUnitInAggroRange(true)`
-        // ; no aggro-range helper on `Map`.
+        // NEEDS-MAP-HELPER (S7/S8 framework): primary re-acquire via
+        // `select_nearest_hostile_in_aggro_range(true)`, falling back
+        // to Archaedas's victim, with early-return (`boss_archaedas.cpp:288`).
+        // Blocked: `creature_script_enter_evade` runs `creature_script_reset`
+        // after every hook, so a re-acquire here would be wiped; the
+        // dispatcher needs early-return plumbing first.
         let archaedas_victim = self
             .instance_get_data64(11)
             .and_then(|a| self.unit_victim(a));
@@ -3398,7 +3418,11 @@ impl Map {
         if let Some(s) = self.archaedas_minion_state_mut(guid) {
             s.awake = true;
         }
-        // NEEDS-MAP-HELPER: `SelectNearestTarget(80.0f)`.
+        // Join-combat acquisition (`boss_archaedas.cpp:306`): nearest
+        // hostile target in 80.0.
+        if let Some(target) = self.select_nearest_target(guid, 80.0) {
+            self.attack_start(guid, target);
+        }
     }
 
     /// `archaedas_minion_spell_hit` (; routed via
@@ -3720,8 +3744,12 @@ impl Map {
     /// FAIL write) when one exists; the dispatcher runs reset after — the
     /// early-return divergence is the integrator's (unresolved).
     pub(super) fn stone_keeper_enter_evade(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SelectNearestHostileUnitInAggroRange(true)`
-        // ; no aggro-range helper on `Map`.
+        // NEEDS-MAP-HELPER (S7/S8 framework): re-acquire via
+        // `select_nearest_hostile_in_aggro_range(true)` + `AttackStart`
+        // with early-return (`uldaman.cpp:83`). Blocked:
+        // `creature_script_enter_evade` runs `creature_script_reset`
+        // after every hook, so a re-acquire here would be wiped; the
+        // dispatcher needs early-return plumbing first.
         self.stone_keeper_reset(guid);
         self.instance_set_data(ULD_ULDAMAN_ENCOUNTER_STONE_KEEPERS, ULD_FAIL);
     }

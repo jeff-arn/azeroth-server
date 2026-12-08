@@ -658,3 +658,85 @@ fn aggro_range_scan_gated_by_distance() {
         None
     );
 }
+
+/// Attack distance prefers the template detection range
+/// (the didier/mule passive split input): 25.0 plus twice
+/// the combat reach.
+#[test]
+fn attack_distance_uses_detection_range() {
+    let fx = setup(24, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    let reach = fx.map.combat_reach_of(fx.monster);
+    let got = fx.map.attack_distance(fx.monster, fx.player);
+    let want = 25.0 + 2.0 * reach;
+    assert!((got - want).abs() <= f32::EPSILON, "got {got}, want {want}");
+}
+
+/// The Burning Adrenaline pool shape (S4b vaelastrasz arm):
+/// alive players whose power type reads mana (0); rage (1)
+/// players are screened out.
+#[test]
+fn mana_pool_admits_only_mana_power_type() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(25),
+    );
+    let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    map.add_player(materialize(8, &infos), &respawns, 1_800_000_000, 0);
+    let mut players: Vec<ObjectGuid> = map.players.keys().copied().collect();
+    players.sort_by_key(|g| g.raw());
+    map.relocate_unit(players[0], Position::new(10.0, 0.0, 0.0, 0.0));
+    map.relocate_unit(players[1], Position::new(11.0, 0.0, 0.0, 0.0));
+    for p in &players {
+        set_tpl(&mut map, *p, PLAYER_TPL);
+        map.add_threat(monster, *p, 100.0);
+    }
+    // Second player reads mana (byte 3 of `UNIT_FIELD_BYTES_0`).
+    map.unit_set_byte(
+        players[1],
+        mangos_protocol::update_field_table::offsets::UNIT_FIELD_BYTES_0,
+        3,
+        0,
+    );
+    let pool: Vec<ObjectGuid> = map
+        .threat_targets_sorted(monster)
+        .into_iter()
+        .filter(|t| t.is_player() && map.unit_is_alive(*t) && map.unit_power_type(*t) == 0)
+        .collect();
+    assert_eq!(pool, vec![players[1]]);
+}
+
+/// Victim-band edges match the oracle bounds: farthest is
+/// strict (`min < dist < max`), nearest inclusive
+/// (`min <= dist <= max`).
+#[test]
+fn victim_band_edges_match_oracle() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(26),
+    );
+    let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    let player = map.players.keys().next().copied().expect("player");
+    set_tpl(&mut map, player, PLAYER_TPL);
+    map.relocate_unit(player, Position::new(8.0, 0.0, 0.0, 0.0));
+    map.add_threat(monster, player, 100.0);
+    assert_eq!(map.farthest_victim_in_range(monster, 8.0, 25.0), None);
+    assert_eq!(
+        map.nearest_victim_in_range(monster, 8.0, 25.0),
+        Some(player)
+    );
+    assert_eq!(map.victim_in_range(monster, 8.0, 25.0), Some(player));
+}

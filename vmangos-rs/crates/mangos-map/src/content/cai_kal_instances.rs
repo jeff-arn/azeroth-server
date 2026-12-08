@@ -1074,9 +1074,10 @@ impl Map {
                 }
                 _ => false,
             };
-            // NEEDS-MAP-HELPER: `IsTargetableBy` screen ; the
+            // Targetable screen (`boss_onyxia.cpp:231`); the range
+            // above is 2D (oracle `IsWithinDistInMap` is 3D). The
             // stealth strip below is `remove_spells_causing_aura`.
-            if near && self.unit_is_alive(player) {
+            if near && self.unit_is_alive(player) && self.unit_targetable_by(player, guid) {
                 self.remove_spells_causing_aura(player, mangos_spells::defines::aura::MOD_STEALTH);
                 self.attack_start(guid, player);
                 self.set_in_combat_with_zone(guid);

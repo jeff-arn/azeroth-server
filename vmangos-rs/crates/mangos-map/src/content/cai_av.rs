@@ -796,8 +796,9 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: `is_hostile_to` faction check.
-        if near {
+        // Hostile gate (`battleground_alterac.cpp:142`): 23.0
+        // proximity plus faction hostility.
+        if near && self.unit_hostile_to(guid, who) {
             self.attack_start(guid, who);
         }
     }
@@ -1038,8 +1039,9 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: `is_hostile_to` faction check.
-        if near {
+        // Hostile gate (`battleground_alterac.cpp:395`): 22.0
+        // proximity plus faction hostility.
+        if near && self.unit_hostile_to(guid, who) {
             self.attack_start(guid, who);
         }
     }
@@ -1576,8 +1578,9 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: `is_hostile_to` faction check.
-        if near {
+        // Hostile gate (`battleground_alterac.cpp:832`): 2D 28.0
+        // proximity (oracle `GetDistance` is 3D) plus faction hostility.
+        if near && self.unit_hostile_to(guid, who) {
             self.attack_start(guid, who);
         }
     }
@@ -1663,8 +1666,19 @@ impl Map {
         if whirl_due {
             let gcd = self.galvangar_state_mut(guid).map_or(1, |s| s.global_cd_ms);
             if gcd == 0 {
-                // NEEDS-MAP-HELPER: counts threat entries within 6.0; none found.
-                let nearby_threat: u32 = 0;
+                // Whirlwind gamble (`battleground_alterac.cpp:901`):
+                // threat entries within 2D 6.0 (`IsWithinDistInMap`).
+                let nearby_threat: u32 = self
+                    .threat_targets_sorted(guid)
+                    .into_iter()
+                    .filter(
+                        |t| match (self.unit_position(guid), self.unit_position(*t)) {
+                            (Some(a), Some(b)) => crate::visibility::dist2d(a, b) <= 6.0,
+                            _ => false,
+                        },
+                    )
+                    .count()
+                    .min(u32::MAX as usize) as u32;
                 if self.rng.urand(0, 1000) > 1000 * (3 / (nearby_threat + 1)) {
                     if self.do_cast_spell_if_can(
                         guid,
@@ -1679,6 +1693,9 @@ impl Map {
                         }
                     }
                 } else if let Some(s) = self.galvangar_state_mut(guid) {
+                    // Gamble-fail backoff is the oracle's own `else`
+                    // arm (`battleground_alterac.cpp:918`), not a
+                    // local invention.
                     s.whirlwind_timer_ms = 1000;
                 }
             }
@@ -1794,8 +1811,10 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: `is_valid_attack_target` check.
-        if near {
+        // Pull gate (`battleground_alterac.cpp:1025`): 2D 22.0
+        // proximity (oracle `GetDistance` is 3D) plus the
+        // valid-attack-target screen.
+        if near && self.unit_valid_attack_target(guid, who) {
             self.attack_start(guid, who);
             if self.do_cast_spell_if_can(guid, WARMASTER_SPELL_CHARGE, CastTarget::Unit(who)) {
                 if let Some(s) = self.war_master_state_mut(guid) {
@@ -1831,7 +1850,7 @@ impl Map {
                 s.whirlwind_active_ms -= diff_ms;
             }
         }
-        let Some(victim) = self.script_combat_drive(guid, true) else {
+        let Some(_victim) = self.script_combat_drive(guid, true) else {
             return;
         };
         let is_casting = self.bot_casting_spell(guid).is_some();
@@ -1938,18 +1957,26 @@ impl Map {
                 .war_master_state_mut(guid)
                 .map_or(1, |s| s.global_cd_ms);
             if gcd == 0 {
-                // NEEDS-MAP-HELPER: `get_victim_in_range(8.0, 25.0)`; no
-                // victim-in-range-band helper found, victim used directly.
-                if self.do_cast_spell_if_can(guid, WARMASTER_SPELL_CHARGE, CastTarget::Unit(victim))
-                {
-                    let next = self.rng.urand(12_000, 18_000);
-                    if let Some(s) = self.war_master_state_mut(guid) {
-                        s.charge_timer_ms = next;
-                        s.global_cd_ms = 250;
+                // Charge target (`battleground_alterac.cpp:1112`): first
+                // threat entry in the 8..25 band; the empty band
+                // retries in `urand(5000, 10000)`.
+                if let Some(target) = self.victim_in_range(guid, 8.0, 25.0) {
+                    if self.do_cast_spell_if_can(
+                        guid,
+                        WARMASTER_SPELL_CHARGE,
+                        CastTarget::Unit(target),
+                    ) {
+                        let next = self.rng.urand(12_000, 18_000);
+                        if let Some(s) = self.war_master_state_mut(guid) {
+                            s.charge_timer_ms = next;
+                            s.global_cd_ms = 250;
+                        }
                     }
-                } else if let Some(s) = self.war_master_state_mut(guid) {
-                    // Retries in 5..10s when no victim is in the band.
-                    s.charge_timer_ms = 5000;
+                } else {
+                    let retry = self.rng.urand(5000, 10_000);
+                    if let Some(s) = self.war_master_state_mut(guid) {
+                        s.charge_timer_ms = retry;
+                    }
                 }
             }
         }
@@ -2030,8 +2057,8 @@ impl Map {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // NEEDS-MAP-HELPER: `is_valid_attack_target` + `IsWithinLOSInMap`;
-        // only the 80.0 range gates here.
+        // Pull gate (`battleground_alterac.cpp:1199`): valid target
+        // inside 80.0 and LOS-clear (`TargetWithinShootRange`).
         let near = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -2040,7 +2067,7 @@ impl Map {
             }
             _ => false,
         };
-        if near {
+        if near && self.unit_valid_attack_target(guid, who) && self.object_los_clear(guid, who) {
             self.attack_start(guid, who);
         }
     }
@@ -2279,11 +2306,13 @@ impl Map {
             self.enter_evade_mode(guid);
             return;
         }
-        // Targetless patrol acquisition.
+        // Targetless patrol acquisition (`battleground_alterac.cpp:3656`):
+        // nearest hostile target in 50.0. The `HOME_MOTION_TYPE`
+        // gate needs a motion-type read (S5 movement family).
         if self.unit_victim(guid).is_none() {
-            // NEEDS-MAP-HELPER: `select_nearest_target(50.0)` + motion-type
-            // read; no nearest-hostile helper found (see `select_random_hostile`
-            // once a threat list exists, but that needs combat).
+            if let Some(target) = self.select_nearest_target(guid, 50.0) {
+                self.attack_start(guid, target);
+            }
             return;
         }
         let Some(victim) = self.script_combat_drive(guid, true) else {

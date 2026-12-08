@@ -813,9 +813,10 @@ impl Map {
 
     /// `broodlord_move_in_line_of_sight` . NO-DISPATCHER-YET.
     pub(super) fn broodlord_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // Gates: player, dist 40.0, LOS, not in combat, accessible,
-        // no stealth aura. Accessible/stealth have no helper here.
-        // NEEDS-MAP-HELPER: IsInAccessablePlaceFor, HasStealthAura.
+        // Gates (`boss_broodlord_lashlayer.cpp:97`): player, dist
+        // 40.0, LOS, not in combat, accessible, no stealth aura.
+        // The stealth arm is unmodelable (detection reads every
+        // alive unit as visible; `target_select.rs` module docs).
         if !who.is_player() {
             return;
         }
@@ -827,7 +828,11 @@ impl Map {
             }
             _ => false,
         };
-        if near && self.unit_victim(guid).is_none() && self.units_in_line_of_sight(guid, who) {
+        if near
+            && self.unit_victim(guid).is_none()
+            && self.units_in_line_of_sight(guid, who)
+            && self.unit_in_accessible_place_for(guid, who)
+        {
             self.set_in_combat_with_zone(guid);
         }
     }
@@ -1071,8 +1076,8 @@ impl Map {
         if !engaged || !who.is_player() {
             return;
         }
-        // Also gates on dist2d < 55.0, LOS, targetable, accessible.
-        // NEEDS-MAP-HELPER: IsTargetableBy, IsInAccessablePlaceFor.
+        // Also gates on dist2d < 55.0, LOS, targetable, accessible
+        // (`boss_chromaggus.cpp:147`).
         let near = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -1081,7 +1086,11 @@ impl Map {
             }
             _ => false,
         };
-        if near && self.units_in_line_of_sight(guid, who) {
+        if near
+            && self.units_in_line_of_sight(guid, who)
+            && self.unit_targetable_by(who, guid)
+            && self.unit_in_accessible_place_for(guid, who)
+        {
             self.attack_start(guid, who);
         }
     }
@@ -3539,9 +3548,12 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Burning Adrenaline on mana casters : threat-list scan.
-        // NEEDS-MAP-HELPER: threat-list iteration + `GetPowerType == POWER_MANA`
-        // + `HasAura(BURNING_ADRENALINE)` screen.
+        // Burning Adrenaline on a random mana caster
+        // (`boss_vaelastrasz.cpp:352`): alive players on the threat
+        // list with `POWER_MANA` and without the aura self-cast it
+        // triggered. Threat order is descending, not the oracle's
+        // raw insertion order, but the pick is uniform-random over
+        // the pool either way.
         let ba_caster_due = {
             let Some(s) = self.vaelastrasz_state_mut(guid) else {
                 return;
@@ -3554,8 +3566,32 @@ impl Map {
             }
         };
         if ba_caster_due {
-            // NEEDS-MAP-HELPER: pick a random living mana-user target here and
-            // have it self-cast `SPELL_BURNING_ADRENALINE` triggered.
+            let mut pool: Vec<ObjectGuid> = Vec::new();
+            for t in self.threat_targets_sorted(guid) {
+                if t.is_player()
+                    && self.unit_is_alive(t)
+                    && usize::from(self.unit_power_type(t)) == mangos_entities::unit::POWER_MANA
+                    && !self.bot_has_aura(t, VAEL_SPELL_BURNING_ADRENALINE)
+                {
+                    pool.push(t);
+                }
+            }
+            if !pool.is_empty() {
+                let n = u32::try_from(pool.len() - 1).unwrap_or(0);
+                let idx = usize::try_from(self.rng.urand(0, n)).unwrap_or(0);
+                if let Some(target) = pool.get(idx).copied() {
+                    let _ = self.cast_spell(
+                        target,
+                        VAEL_SPELL_BURNING_ADRENALINE,
+                        CastTarget::SelfCast,
+                        CastOptions {
+                            triggered: true,
+                            skip_known: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
             if let Some(s) = self.vaelastrasz_state_mut(guid) {
                 s.ba_caster_timer_ms = 15_000;
             }
@@ -3707,8 +3743,8 @@ impl Map {
         if !who.is_player() {
             return;
         }
-        // Also gates on dist2d < 29.0, LOS, targetable, accessible.
-        // NEEDS-MAP-HELPER: IsTargetableBy, IsInAccessablePlaceFor.
+        // Also gates on dist2d < 29.0, LOS, targetable, accessible
+        // (`boss_vaelastrasz.cpp:548`, death-talon-captain arm).
         let near = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -3717,7 +3753,11 @@ impl Map {
             }
             _ => false,
         };
-        if near && self.units_in_line_of_sight(guid, who) {
+        if near
+            && self.units_in_line_of_sight(guid, who)
+            && self.unit_targetable_by(who, guid)
+            && self.unit_in_accessible_place_for(guid, who)
+        {
             self.attack_start(guid, who);
         }
     }

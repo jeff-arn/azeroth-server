@@ -144,6 +144,7 @@ const JEKLIK_SAY_RAIN_FIRE: i32 = 10_369;
 const JEKLIK_SAY_DEATH: i32 = 10_452;
 const JEKLIK_TEXT_GREAT_HEAL: i32 = 10_494;
 const JEKLIK_TEXT_SUMMON_BATS: i32 = 10_370;
+const JEKLIK_SPELL_CHARGE: u32 = 24_408;
 const JEKLIK_SPELL_GREENCHANNELING: u32 = 13_540;
 const JEKLIK_SPELL_BAT_FORM: u32 = 23_966;
 const JEKLIK_SPELL_SWOOP: u32 = 23_919;
@@ -2671,10 +2672,23 @@ impl Map {
             if due {
                 let started = self.jeklik_state_mut(guid).is_some_and(|s| s.skill_started);
                 if !started {
-                    // NEEDS-MAP-HELPER: `CastSpellOnNearestVictim(24408, 10,
-                    // 40)` ; no nearest-victim cast helper.
-                    // Retry gate: success -> 15-30s, else 2s.
-                    if let Some(s) = self.jeklik_state_mut(guid) {
+                    // Charge (`boss_jeklik.cpp:231`): nearest victim in
+                    // 10..40; success latches the skill with a 15..30s
+                    // re-arm, an empty band retries in 2s.
+                    if let Some(target) = self.nearest_victim_in_range(guid, 10.0, 40.0) {
+                        if self.do_cast_spell_if_can(
+                            guid,
+                            JEKLIK_SPELL_CHARGE,
+                            CastTarget::Unit(target),
+                        ) {
+                            let next = self.rng.urand(15_000, 30_000);
+                            if let Some(s) = self.jeklik_state_mut(guid) {
+                                s.skill_started = true;
+                                s.charge_timer_ms = next;
+                                s.global_cooldown_ms = 1000;
+                            }
+                        }
+                    } else if let Some(s) = self.jeklik_state_mut(guid) {
                         s.charge_timer_ms = 2000;
                     }
                 }
@@ -4073,23 +4087,34 @@ impl Map {
                     (s.global_cooldown_ms, s.watch_target, s.target_to_kill)
                 });
             if cd == 0 && watch.is_empty() && to_kill.is_empty() {
-                // NEEDS-MAP-HELPER: `GetFarthestVictimInRange(8, 40)`
-                // + `GetCharmerOrOwnerPlayerOrPlayerItself`.
-                if let Some(target) = self.select_random_hostile(guid) {
-                    if self.do_cast_spell_if_can(
-                        guid,
-                        MANDOKIR_SPELL_CHARGE,
-                        CastTarget::Unit(target),
-                    ) {
-                        let next = self.rng.urand(30_000, 35_000);
-                        if let Some(s) = self.mandokir_state_mut(guid) {
-                            s.charge_timer_ms = next;
-                            s.global_cooldown_ms = 1;
-                            s.fear_timer_ms = 100;
-                            s.fear_after_charge = true;
-                            s.charge_casted = true;
-                            s.charge_casted_timer_ms = 2000;
-                            s.charged_player_guid = target;
+                // Charge target (`boss_mandokir.cpp:508`): farthest
+                // threat entry in 8..40, resolved to its player
+                // (charmer/owner chain rides the pet map, as in
+                // `unit_owner`); the cast lands on the player.
+                // Known narrowing: `pet_owner` covers pets only,
+                // while the oracle also resolves charmers.
+                if let Some(target) = self.farthest_victim_in_range(guid, 8.0, 40.0) {
+                    let player = if target.is_player() {
+                        Some(target)
+                    } else {
+                        self.pet_owner(target).filter(|o| o.is_player())
+                    };
+                    if let Some(player) = player {
+                        if self.do_cast_spell_if_can(
+                            guid,
+                            MANDOKIR_SPELL_CHARGE,
+                            CastTarget::Unit(player),
+                        ) {
+                            let next = self.rng.urand(30_000, 35_000);
+                            if let Some(s) = self.mandokir_state_mut(guid) {
+                                s.charge_timer_ms = next;
+                                s.global_cooldown_ms = 1;
+                                s.fear_timer_ms = 100;
+                                s.fear_after_charge = true;
+                                s.charge_casted = true;
+                                s.charge_casted_timer_ms = 2000;
+                                s.charged_player_guid = player;
+                            }
                         }
                     }
                 } else if let Some(s) = self.mandokir_state_mut(guid) {
@@ -5644,8 +5669,9 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetFarthestVictimInRange(10, 20)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Malefice target (`zulgurub_trash.cpp:195`): farthest
+            // threat entry in 10..20.
+            if let Some(target) = self.farthest_victim_in_range(guid, 10.0, 20.0) {
                 self.do_cast_spell_if_can(guid, HAKKARI_SPELL_MALEFICE, CastTarget::Unit(target));
                 let next = self.rng.urand(20_000, 40_000);
                 if let Some(s) = self.hakkari_state_mut(guid) {
@@ -5665,8 +5691,9 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetFarthestVictimInRange(10, 20)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Crapauds target (`zulgurub_trash.cpp:206`): farthest
+            // threat entry in 10..20.
+            if let Some(target) = self.farthest_victim_in_range(guid, 10.0, 20.0) {
                 for _ in 0..4 {
                     // `summon_creature_and_attack(15010, pTarget)` (kind +
                     // duration default to `TEMPSUMMON_CORPSE_TIMED_DESPAWN`/0;
@@ -5745,8 +5772,9 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetFarthestVictimInRange(10, 20)`.
-            if let Some(target) = self.select_random_hostile(guid) {
+            // Ombre target (`zulgurub_trash.cpp:230`): farthest threat
+            // entry in 10..20.
+            if let Some(target) = self.farthest_victim_in_range(guid, 10.0, 20.0) {
                 // `cast_spell(pTarget, 17289, true)` (triggered).
                 let _ = self.cast_spell(
                     guid,

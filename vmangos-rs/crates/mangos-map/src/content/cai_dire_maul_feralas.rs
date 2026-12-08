@@ -1114,8 +1114,8 @@ impl Map {
             }
         }
         // Arcane Explosion : gated on a melee attacker within
-        // 8.0. NEEDS-MAP-HELPER: attacker-set scan ; the timer
-        // below still counts down but the due branch has no live cast.
+        // 8.0 (`chorush_melee_attacker_within`, the in-tree
+        // `GetAttackers` reduction).
         let explosion_due = {
             let Some(s) = self.chorush_state_mut(guid) else {
                 return;
@@ -1128,10 +1128,26 @@ impl Map {
             }
         };
         if explosion_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-8.0 gate + cast + re-arm
-            // ; pending the helper, the spell id is only
-            // referenced below.
-            let _ = CHORUSH_SPELL_ARCANE_EXPLOSION;
+            // Arcane Explosion (`boss_gordok_king.cpp:281`): a live
+            // attacker within 2D 8.0 (`bot_attackers_of` is the
+            // in-tree `GetAttackers` reduction).
+            let melee = self.chorush_melee_attacker_within(guid, 8.0);
+            if melee {
+                let in_melee = self.chorush_state_mut(guid).is_some_and(|s| s.in_melee);
+                let hoist = if in_melee {
+                    self.rng.urand(9000, 13_000)
+                } else {
+                    self.rng.urand(15_000, 25_000)
+                };
+                if self.do_cast_spell_if_can(
+                    guid,
+                    CHORUSH_SPELL_ARCANE_EXPLOSION,
+                    CastTarget::SelfCast,
+                ) && let Some(s) = self.chorush_state_mut(guid)
+                {
+                    s.spell_timers_ms[1] = hoist;
+                }
+            }
         }
         // Frost Nova : same melee-attacker gate.
         let nova_due = {
@@ -1146,10 +1162,16 @@ impl Map {
             }
         };
         if nova_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-8.0 gate + cast + re-arm
-            // ; pending the helper, the spell id is only
-            // referenced below.
-            let _ = CHORUSH_SPELL_FROST_NOVA;
+            // Frost Nova (`boss_gordok_king.cpp:301`): a live attacker
+            // within 2D 8.0; re-arm `urand(20000, 30000)` on success.
+            if self.chorush_melee_attacker_within(guid, 8.0) {
+                let hoist = self.rng.urand(20_000, 30_000);
+                if self.do_cast_spell_if_can(guid, CHORUSH_SPELL_FROST_NOVA, CastTarget::SelfCast)
+                    && let Some(s) = self.chorush_state_mut(guid)
+                {
+                    s.spell_timers_ms[2] = hoist;
+                }
+            }
         }
         self.chorush_melee_dance(guid, victim);
     }
@@ -1170,10 +1192,20 @@ impl Map {
             }
         };
         if totem_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-6.0 gate + cast + re-arm
-            // ; pending the helper, the spell id is only
-            // referenced below.
-            let _ = CHORUSH_SPELL_EARTHGRAB_TOTEM;
+            // Earthgrab Totem (`boss_gordok_king.cpp:345`): a live
+            // attacker within 2D 6.0; re-arm `urand(20000, 30000)`
+            // on success.
+            if self.chorush_melee_attacker_within(guid, 6.0) {
+                let hoist = self.rng.urand(20_000, 30_000);
+                if self.do_cast_spell_if_can(
+                    guid,
+                    CHORUSH_SPELL_EARTHGRAB_TOTEM,
+                    CastTarget::SelfCast,
+                ) && let Some(s) = self.chorush_state_mut(guid)
+                {
+                    s.spell_timers_ms[2] = hoist;
+                }
+            }
         }
         // Healing Wave.
         let wave_due = {
@@ -1356,19 +1388,44 @@ impl Map {
             }
         };
         if scream_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-8.0 gate + cast + re-arm
-            // ; pending the helper, the spell id is only
-            // referenced below.
-            let _ = CHORUSH_SPELL_PSYCHIC_SCREAM;
+            // Psychic Scream (`boss_gordok_king.cpp:456`): a live
+            // attacker within 2D 8.0; re-arm `urand(15000, 20000)`
+            // on success.
+            if self.chorush_melee_attacker_within(guid, 8.0) {
+                let hoist = self.rng.urand(15_000, 20_000);
+                if self.do_cast_spell_if_can(
+                    guid,
+                    CHORUSH_SPELL_PSYCHIC_SCREAM,
+                    CastTarget::SelfCast,
+                ) && let Some(s) = self.chorush_state_mut(guid)
+                {
+                    s.spell_timers_ms[2] = hoist;
+                }
+            }
         }
         self.chorush_melee_dance(guid, victim);
+    }
+
+    /// Attacker-set proximity scan shared by the Cho'Rush melee-gated
+    /// casts (`boss_gordok_king.cpp:281` shape): whether a live
+    /// attacker (`bot_attackers_of`, the in-tree `GetAttackers`
+    /// reduction) sits within 2D `range`.
+    fn chorush_melee_attacker_within(&self, guid: ObjectGuid, range: f32) -> bool {
+        let Some(me) = self.unit_position(guid) else {
+            return false;
+        };
+        self.bot_attackers_of(guid).into_iter().any(|a| {
+            self.unit_position(a).is_some_and(|p| {
+                let dx = p.x - me.x;
+                let dy = p.y - me.y;
+                dx * dx + dy * dy <= range * range
+            })
+        })
     }
 
     /// Shared melee/range dance.
     /// `IsCombatMovementEnabled` is `ai.combat_movement`; `DoStartMovement`
     /// re-chases, `DoStartNoMovement` stops (facing unmodeled).
-    /// NEEDS-MAP-HELPER: the `IsWithinLOSInMap` + `GetPowerPercent(POWER_MANA)`
-    /// gates fold out (distance-only below; unresolved).
     fn chorush_melee_dance(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         let in_melee = self.chorush_state_mut(guid).is_some_and(|s| s.in_melee);
         let combat_movement = self.ai.get(&guid).is_some_and(|ai| ai.combat_movement);
@@ -1380,8 +1437,18 @@ impl Map {
             }
             _ => 0.0,
         };
+        // Dance gates (`boss_gordok_king.cpp:313`): LOS plus 5%
+        // mana in both arms. `GetPowerPercent` has no `Map` helper;
+        // the exact rational comparison folds out of the existing
+        // power accessors inline (no division truncation, no casts).
+        let los = self.object_los_clear(guid, victim);
+        let mana_low = self.unit_base(guid).is_some_and(|u| {
+            let max = u.max_power(mangos_entities::unit::POWER_MANA);
+            max != 0
+                && u64::from(u.power(mangos_entities::unit::POWER_MANA)) * 100 < u64::from(max) * 5
+        });
         if !combat_movement {
-            if !in_melee && (dist2d < 5.0 || dist2d > 30.0) {
+            if !in_melee && (dist2d < 5.0 || dist2d > 30.0 || !los || mana_low) {
                 if let Some(ai) = self.ai.get_mut(&guid) {
                     ai.combat_movement = true;
                 }
@@ -1390,7 +1457,7 @@ impl Map {
                     s.in_melee = true;
                 }
             }
-        } else if in_melee && (5.0..=30.0).contains(&dist2d) {
+        } else if in_melee && (5.0..=30.0).contains(&dist2d) && los && !mana_low {
             if let Some(ai) = self.ai.get_mut(&guid) {
                 ai.combat_movement = false;
             }
@@ -3118,10 +3185,19 @@ impl Map {
             }
         };
         if whirlwind_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-7.0 gate + cast + re-arm
-            // ; the timer above still counts down but the due
-            // branch has no live cast.
-            let _ = TORTHELDRIN_SPELL_WHIRLWIND;
+            // Whirlwind (`instance_dire_maul.cpp:1591`): a live attacker
+            // within 2D 7.0; re-arm `urand(10000, 20000)` on success.
+            if self.chorush_melee_attacker_within(guid, 7.0) {
+                let hoist = self.rng.urand(10_000, 20_000);
+                if self.do_cast_spell_if_can(
+                    guid,
+                    TORTHELDRIN_SPELL_WHIRLWIND,
+                    CastTarget::SelfCast,
+                ) && let Some(s) = self.prince_tortheldrin_state_mut(guid)
+                {
+                    s.whirlwind_timer_ms = hoist;
+                }
+            }
         }
         // Arcane Blast : threat wipe on success.
         let blast_due = {
@@ -3704,8 +3780,9 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: `IsTargetableBy` + `IsWithinLOSInMap`.
-        if near {
+        // Gates (`instance_dire_maul.cpp:1981`): player, targetable,
+        // in 3D 30.0, LOS-clear.
+        if near && self.unit_targetable_by(who, guid) && self.object_los_clear(guid, who) {
             // `AttackedBy(pWho)` : no attacked-by helper; the
             // nearest equivalent is entering combat on the newcomer.
             self.enter_combat(guid, who);
@@ -3738,7 +3815,9 @@ impl Map {
         if !who.is_player() {
             return;
         }
-        // NEEDS-MAP-HELPER: `IsWithinLOSInMap` + `IsTargetableBy`.
+        // Gates (`instance_dire_maul.cpp:2022`): player, in 3D 80.0,
+        // LOS-clear, targetable, never through the floor (victim at
+        // most 10.0 below).
         let pull = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -3748,7 +3827,7 @@ impl Map {
             }
             _ => false,
         };
-        if pull {
+        if pull && self.object_los_clear(guid, who) && self.unit_targetable_by(who, guid) {
             self.attack_start(guid, who);
         }
     }
@@ -4404,25 +4483,26 @@ impl Map {
             }
             return;
         };
-        // Mana Burn against mana users.
-        // NEEDS-MAP-HELPER: `GetPowerType == POWER_MANA` gate.
-        let burn_due = {
-            let Some(s) = self.captured_sprite_darter_state_mut(guid) else {
-                return;
+        // Mana Burn only ticks against mana victims (`feralas.cpp:751`).
+        if usize::from(self.unit_power_type(victim)) == mangos_entities::unit::POWER_MANA {
+            let burn_due = {
+                let Some(s) = self.captured_sprite_darter_state_mut(guid) else {
+                    return;
+                };
+                if s.mana_burn_timer_ms < diff_ms {
+                    true
+                } else {
+                    s.mana_burn_timer_ms -= diff_ms;
+                    false
+                }
             };
-            if s.mana_burn_timer_ms < diff_ms {
-                true
-            } else {
-                s.mana_burn_timer_ms -= diff_ms;
-                false
+            let hoist6 = self.rng.urand(7000, 10_000);
+            if burn_due
+                && self.do_cast_spell_if_can(guid, SPRITE_SPELL_MANA_BURN, CastTarget::Unit(victim))
+                && let Some(s) = self.captured_sprite_darter_state_mut(guid)
+            {
+                s.mana_burn_timer_ms = hoist6;
             }
-        };
-        let hoist6 = self.rng.urand(7000, 10_000);
-        if burn_due
-            && self.do_cast_spell_if_can(guid, SPRITE_SPELL_MANA_BURN, CastTarget::Unit(victim))
-            && let Some(s) = self.captured_sprite_darter_state_mut(guid)
-        {
-            s.mana_burn_timer_ms = hoist6;
         }
     }
 

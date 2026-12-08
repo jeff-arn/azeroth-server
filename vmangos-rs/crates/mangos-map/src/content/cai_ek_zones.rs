@@ -1141,8 +1141,9 @@ impl Map {
             s.villager_guids = [ObjectGuid::EMPTY; 50];
             s.death_post_guids = [ObjectGuid::EMPTY; 14];
         }
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent`
-        //.
+        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
+        // arms the motion master, not a one-shot scan; there is no
+        // move-in-LOS event integration on the Rust motion side.
     }
 
     /// `eris_havenfire_attacked_by`
@@ -2537,14 +2538,28 @@ impl Map {
     /// . Override.
     /// Routed via `creature_script_attack_start`.
     pub(super) fn guard_didier_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // Passive branch : in-range
+        // Passive branch (`eastern_plaguelands.cpp:1837`): in-range
         // victims `EnableCombat` (then engage below); out-of-range victims
         // take `AddThreat` and return without engaging.
         if self.react_state_of(guid) == REACT_PASSIVE {
-            // NEEDS-MAP-HELPER: `IsWithinDistInMap(GetAttackDistance)`
-            // range split + out-of-range `AddThreat`-and-return; no
-            // attack-distance helper on `Map`.
-            self.guard_didier_enable_combat(guid, victim);
+            let limit = self.attack_distance(guid, victim);
+            let in_range = match (self.unit_position(guid), self.unit_position(victim)) {
+                (Some(a), Some(b)) => {
+                    let dx = a.x - b.x;
+                    let dy = a.y - b.y;
+                    let dz = a.z - b.z;
+                    dx * dx + dy * dy + dz * dz <= limit * limit
+                }
+                _ => false,
+            };
+            if in_range {
+                self.guard_didier_enable_combat(guid, victim);
+            } else {
+                // Always add threat even when passive, to avoid
+                // constantly evading (oracle comment).
+                self.add_threat(guid, victim, 0.0);
+                return;
+            }
         }
         self.attack_start(guid, victim);
     }
@@ -2587,14 +2602,28 @@ impl Map {
     /// Override. NO-DISPATCHER-YET (see unresolved).
     #[allow(dead_code)] // NO-DISPATCHER-YET
     fn caravan_mule_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // Passive branch : in-range
+        // Passive branch (`eastern_plaguelands.cpp:1892`): in-range
         // victims `EnableCombat` (then engage below); out-of-range victims
         // take `AddThreat` and return without engaging.
         if self.react_state_of(guid) == REACT_PASSIVE {
-            // NEEDS-MAP-HELPER: `IsWithinDistInMap(GetAttackDistance)`
-            // range split + out-of-range `AddThreat`-and-return; no
-            // attack-distance helper on `Map`.
-            self.caravan_mule_enable_combat(guid, victim);
+            let limit = self.attack_distance(guid, victim);
+            let in_range = match (self.unit_position(guid), self.unit_position(victim)) {
+                (Some(a), Some(b)) => {
+                    let dx = a.x - b.x;
+                    let dy = a.y - b.y;
+                    let dz = a.z - b.z;
+                    dx * dx + dy * dy + dz * dz <= limit * limit
+                }
+                _ => false,
+            };
+            if in_range {
+                self.caravan_mule_enable_combat(guid, victim);
+            } else {
+                // Always add threat even when passive, to avoid
+                // constantly evading (oracle comment).
+                self.add_threat(guid, victim, 0.0);
+                return;
+            }
         }
         self.attack_start(guid, victim);
     }

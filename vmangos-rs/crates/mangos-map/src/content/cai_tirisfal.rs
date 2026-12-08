@@ -362,10 +362,13 @@ impl Map {
         if ashbringer || caster.is_empty() {
             return;
         }
-        // NEEDS-MAP-HELPER: `is_within_los_in_map(pCaster)` :
-        // no LOS helper on Map.
+        // LOS gate (`boss_high_inquisitor_fairbanks.cpp:63`): the
+        // transform only fires with the caster in line of sight.
         // `SetSheath(SHEATH_STATE_UNARMED)` via the worn-bytes helper
         // (smite equip precedent).
+        if !self.object_los_clear(guid, caster) {
+            return;
+        }
         self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_2, 0, SHEATH_UNARMED);
         // `CastSpell(me, 28443, true)`: triggered self cast.
         let _ = self.cast_spell(

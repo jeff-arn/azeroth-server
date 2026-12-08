@@ -625,10 +625,8 @@ impl Map {
     /// nearest hostile unit in range passing the
     /// valid-attack-target screen. Zero or over-max range
     /// clamps to `MAX_VISIBILITY_DISTANCE`.
-    /// Staged S4 family API: no in-slice content caller yet;
-    /// kept for the S7/S8 framework and S16 encounter-tail
-    /// slices (exercised by `target_select_tests`).
-    #[allow(dead_code)]
+    /// S4 family selector, wired by the S4b encounter conversions
+    /// (exercised by `target_select_tests`).
     pub(crate) fn select_nearest_target(
         &self,
         searcher: ObjectGuid,
@@ -760,10 +758,8 @@ impl Map {
     /// beyond the minimum 2D range. The oracle's
     /// `PlayerSearcher` keeps the last match, so this keeps
     /// the last in iteration order too.
-    /// Staged S4 family API: no in-slice content caller yet;
-    /// kept for the S7/S8 framework and S16 encounter-tail
-    /// slices (exercised by `target_select_tests`).
-    #[allow(dead_code)]
+    /// S4 family selector, wired by the S4b encounter conversions
+    /// (exercised by `target_select_tests`).
     pub(crate) fn player_at_minimum_range(
         &self,
         searcher: ObjectGuid,
@@ -791,10 +787,8 @@ impl Map {
     /// `Creature::GetFarthestVictimInRange`
     /// (`Creature.cpp:3609`): farthest threat-list entry
     /// with `min < dist < max` (3D center distance).
-    /// Staged S4 family API: no in-slice content caller yet;
-    /// kept for the S7/S8 framework and S16 encounter-tail
-    /// slices (exercised by `target_select_tests`).
-    #[allow(dead_code)]
+    /// S4 family selector, wired by the S4b encounter conversions
+    /// (exercised by `target_select_tests`).
     pub(crate) fn farthest_victim_in_range(
         &self,
         creature: ObjectGuid,
@@ -840,10 +834,8 @@ impl Map {
 
     /// `Creature::GetVictimInRange` (`Creature.cpp:3634`):
     /// first threat-list entry with `min <= dist <= max`.
-    /// Staged S4 family API: no in-slice content caller yet;
-    /// kept for the S7/S8 framework and S16 encounter-tail
-    /// slices (exercised by `target_select_tests`).
-    #[allow(dead_code)]
+    /// S4 family selector, wired by the S4b encounter conversions
+    /// (exercised by `target_select_tests`).
     pub(crate) fn victim_in_range(
         &self,
         creature: ObjectGuid,
