@@ -12,9 +12,9 @@
 //! identity is not tracked, so proc casts pass no
 //! cast item (item-script arms that need it, e.g.
 //! Flametongue, carry the item explicitly via
-//! `cast_custom_spell_item`); equipment-subclass proc
-//! gates are skipped (no `EquippedItemClass` DBC
-//! columns or equipment runtime at proc sites); the
+//! `cast_custom_spell_item`); the equipment-subclass
+//! proc gate runs except the disarm arm (no unit
+//! disarm state exists to read — fail-open); the
 //! `notPvpEnabling` cut of
 //! `SelectRandomUnfriendlyTarget` has no PvP-enabling
 //! runtime; `spell_chain` rank fill uses the DB table
@@ -45,6 +45,32 @@ use crate::spells::{
 };
 
 const ATTR_EX3_NOT_A_PROC: u32 = 0x0000_0200;
+/// `SPELL_ATTR_EX3_NO_PROC_EQUIP_REQUIREMENT`
+/// (`SpellDefines.h:890`): skips the
+/// equipment-subclass proc gate.
+const ATTR_EX3_NO_PROC_EQUIP_REQUIREMENT: u32 = 0x0000_0002;
+/// `ITEM_CLASS_WEAPON` (`ItemPrototype.h:139`).
+const ITEM_CLASS_WEAPON: i32 = 2;
+/// `ITEM_CLASS_ARMOR` (`ItemPrototype.h:141`).
+const ITEM_CLASS_ARMOR: i32 = 4;
+/// `REACTIVE_TIMER_START` (`UnitDefines.h:796`):
+/// reactive dodge/parry window in ms.
+const REACTIVE_TIMER_START_MS: u32 = 4000;
+/// `CLASS_HUNTER` (`SharedDefines.h:84`).
+const CLASS_HUNTER: u32 = 3;
+/// `CLASS_ROGUE` (`SharedDefines.h:85`).
+const CLASS_ROGUE: u32 = 4;
+/// `EQUIPMENT_SLOT_MAINHAND` (matches the
+/// damage-seam slot constants).
+const EQUIPMENT_SLOT_MAINHAND: u8 = 15;
+/// `EQUIPMENT_SLOT_OFFHAND`.
+const EQUIPMENT_SLOT_OFFHAND: u8 = 16;
+/// `EQUIPMENT_SLOT_RANGED`.
+const EQUIPMENT_SLOT_RANGED: u8 = 17;
+/// `FORM_CAT` / `FORM_BEAR` / `FORM_DIREBEAR`
+/// (`SharedDefines.h:1437/1441/1444`): forms that
+/// override attack speed (`IsAttackSpeedOverridenForm`).
+const ATTACK_SPEED_OVERRIDDEN_FORMS: [u8; 3] = [1, 5, 8];
 const ATTR_EX3_SUPPRESS_CASTER_PROCS: u32 = 0x0001_0000;
 const ATTR_EX3_SUPPRESS_TARGET_PROCS: u32 = 0x0002_0000;
 const ATTR_EX3_INSTANT_TARGET_PROCS: u32 = 0x0008_0000;
@@ -491,6 +517,27 @@ impl Map {
         {
             return;
         }
+        // Reactive dodge/parry/block windows
+        // (`ProcSkillsAndReactives` victim arm,
+        // `Unit.cpp:8896`, called from the immediate
+        // dispatch only — never the delayed pass,
+        // `SpellCaster.cpp:253`): a live victim's
+        // dodge (non-rogue), parry, or block starts
+        // the 4s window the hunter check-casts read.
+        // Skipped for cast-end events like the oracle.
+        // Not stored: the `AURA_STATE_DEFENSE` /
+        // `AURA_STATE_HUNTER_PARRY` bits (no unit
+        // aura-state storage; scan-based precedent)
+        // and the warrior Overpower attacker arm (no
+        // check-cast reader yet — JEF-289 owns its
+        // enable).
+        if args.proc_ex & proc_ex::CAST_END == 0
+            && args.victim_flags != 0
+            && let Some(victim) = args.target
+            && self.unit_is_alive(victim)
+        {
+            self.start_reactive_windows(dealer, victim, args.proc_ex);
+        }
         let delay = self.config.proc_delay_ms;
         if delay == 0 || args.attacker_flags & proc_flag::KILL != 0 {
             self.proc_damage_and_spell_real(dealer, &args, ProcProcess::All);
@@ -832,14 +879,91 @@ impl Map {
         spell.effects.iter().any(|e| e.effect == effect::APPLY_AURA)
     }
 
+    /// Equipment-subclass proc gate
+    /// (`UnitAuraProcHandler.cpp:428`): dealer-side
+    /// player procs from aura spells carrying
+    /// `EquippedItemClass` need the attack-type weapon
+    /// (main 15 / off 16 / ranged 17) or the offhand
+    /// shield, present, unbroken (`IsBroken`), of the
+    /// gated class, and subclass-fitting. A zero
+    /// subclass mask fails like the oracle (the mask
+    /// AND is empty). Armor checks the offhand slot
+    /// only.
+    fn proc_equipment_fits(
+        &self,
+        owner: ObjectGuid,
+        aura_spell: &SpellEntry,
+        attack_type: u32,
+    ) -> bool {
+        if aura_spell.equipped_item_class != ITEM_CLASS_WEAPON
+            && aura_spell.equipped_item_class != ITEM_CLASS_ARMOR
+        {
+            return true;
+        }
+        let slot = if aura_spell.equipped_item_class == ITEM_CLASS_ARMOR {
+            EQUIPMENT_SLOT_OFFHAND
+        } else {
+            match attack_type {
+                t if t == att_type::OFF => EQUIPMENT_SLOT_OFFHAND,
+                t if t == att_type::RANGED => EQUIPMENT_SLOT_RANGED,
+                _ => EQUIPMENT_SLOT_MAINHAND,
+            }
+        };
+        if aura_spell.equipped_item_class == ITEM_CLASS_WEAPON
+            && !self.proc_weapon_usable(owner, attack_type)
+        {
+            return false;
+        }
+        let row = self.player(owner).and_then(|p| {
+            p.deferred
+                .inventory
+                .iter()
+                .find(|row| row.bag == 0 && row.slot == slot)
+        });
+        let Some(row) = row else {
+            return false;
+        };
+        let Some(proto) = self.stores.item_prototypes.get(row.item.item_id) else {
+            return false;
+        };
+        #[allow(clippy::cast_possible_wrap)] // class ids are small positives
+        if proto.class as i32 != aura_spell.equipped_item_class {
+            return false;
+        }
+        // `IsBroken` (`Item.h:74`): max durability with
+        // zero durability left.
+        if proto.max_durability > 0 && row.item.durability == 0 {
+            return false;
+        }
+        let bit = 1u32.checked_shl(proto.subclass).unwrap_or(0);
+        aura_spell.equipped_item_subclass_mask & bit != 0
+    }
+
+    /// `CanUseEquippedWeapon` (`Unit.h:976`): false in
+    /// attack-speed-overriding forms (cat/bear/
+    /// direbear); main-hand swings additionally need
+    /// no disarm — no unit disarm state exists in this
+    /// port (fail-open, recorded above), so the
+    /// main-hand arm reads as usable. Off-hand and
+    /// ranged swings are always usable.
+    fn proc_weapon_usable(&self, owner: ObjectGuid, attack_type: u32) -> bool {
+        if attack_type != att_type::BASE {
+            return true;
+        }
+        let form = (self.unit_value_u32(owner, offsets::UNIT_FIELD_BYTES_1) >> 16) & 0xFF;
+        #[allow(clippy::cast_possible_truncation)] // masked to one byte above
+        !ATTACK_SPEED_OVERRIDDEN_FORMS.contains(&(form as u8))
+    }
+
     /// `IsTriggeredAtSpellProcEvent` general path
     /// (`UnitAuraProcHandler.cpp:234`): the hard-coded
     /// per-spell pre-section, the `OnCheckProc` script
     /// seam (empty table — no oracle script overrides
-    /// it), the Fear Ward custom, and the outdoors gate
-    /// are implemented; the equipment-subclass gates are
-    /// a recorded deviation (no `EquippedItemClass` DBC
-    /// columns or equipment runtime at proc sites).
+    /// it), the Fear Ward custom, the equipment-
+    /// subclass gate (`:428`), and the outdoors gate
+    /// are implemented. The gate's disarm arm is a
+    /// recorded deviation: no unit disarm state exists
+    /// (fail-open; nothing ever sets the flag).
     /// Returns (matched, event entry, chance-roll failed
     /// after all other gates passed).
     #[allow(clippy::too_many_arguments)]
@@ -919,6 +1043,19 @@ impl Map {
         {
             return (false, spe, false);
         }
+        // Equipment-subclass gate
+        // (`UnitAuraProcHandler.cpp:428`): dealer-side
+        // player procs whose aura spell carries an
+        // equipped-item class need the matching
+        // equipped weapon (by attack type) or shield,
+        // unbroken and subclass-fitting.
+        if !is_victim
+            && self.players.contains_key(&owner)
+            && aura_spell.attributes_ex3 & ATTR_EX3_NO_PROC_EQUIP_REQUIREMENT == 0
+            && !self.proc_equipment_fits(owner, aura_spell, args.att_type)
+        {
+            return (false, spe, false);
+        }
         // Periodic-damage auras do not proc off their
         // own ticks (except `NOT_A_PROC` and
         // `CAN_PROC_FROM_PROCS` spells, mirroring
@@ -978,26 +1115,66 @@ impl Map {
     }
 
     /// Melee swing proc raise (`AttackerStateUpdate`
-    /// main-hand arm; off-hand swings are not modeled
-    /// in this subset — off-hand *spell* casts raise
-    /// with `att_type::OFF` from the cast path, which
-    /// is the only off-hand source wired).
+    /// via `CalculateMeleeDamage`, `Unit.cpp:1291`):
+    /// main-hand swings raise with
+    /// `MAIN_HAND_WEAPON_SWING` / `BASE`, off-hand
+    /// swings with `OFF_HAND_WEAPON_SWING` / `OFF`.
+    /// The victim side always raises
+    /// `TAKE_MELEE_SWING`.
     pub(crate) fn raise_melee_procs(
         &mut self,
         attacker: ObjectGuid,
         victim: ObjectGuid,
         proc_ex_val: u32,
         amount: u32,
+        offhand: bool,
     ) {
         let ctx = ProcRaiseCtx {
-            attacker_flags: proc_flag::DEAL_MELEE_SWING | proc_flag::MAIN_HAND_WEAPON_SWING,
+            attacker_flags: proc_flag::DEAL_MELEE_SWING
+                | if offhand {
+                    proc_flag::OFF_HAND_WEAPON_SWING
+                } else {
+                    proc_flag::MAIN_HAND_WEAPON_SWING
+                },
             victim_flags: proc_flag::TAKE_MELEE_SWING,
             can_trigger: true,
             triggered_by_aura: false,
-            att_type: att_type::BASE,
+            att_type: if offhand {
+                att_type::OFF
+            } else {
+                att_type::BASE
+            },
             applied_mods: Vec::new(),
         };
         self.raise_damage_procs(attacker, victim, None, &ctx, proc_ex_val, amount, amount);
+    }
+
+    /// Reactive dodge/parry/block windows
+    /// (`ProcSkillsAndReactives` victim arm,
+    /// `Unit.cpp:8915`): dodge opens `REACTIVE_DEFENSE`
+    /// except for rogues (Riposte rides its own path);
+    /// a hunter parry opens `REACTIVE_HUNTER_PARRY` and
+    /// awards one combo point on the attacker; other
+    /// parries and all blocks open
+    /// `REACTIVE_DEFENSE`. The target is the dealer
+    /// (the dodged/parried/blocked attacker).
+    fn start_reactive_windows(&mut self, dealer: ObjectGuid, victim: ObjectGuid, proc_ex: u32) {
+        let class = self.unit_class_of(victim);
+        let deadline = self.now_ms.saturating_add(REACTIVE_TIMER_START_MS);
+        if proc_ex & proc_ex::PARRY != 0 && class == CLASS_HUNTER {
+            if let Some(unit) = self.unit_base_mut(victim) {
+                unit.reactive_hunter_parry = Some((dealer, deadline));
+            }
+            self.add_combo_points(victim, dealer, 1);
+        }
+        let defense = (proc_ex & proc_ex::DODGE != 0 && class != CLASS_ROGUE)
+            || (proc_ex & proc_ex::PARRY != 0 && class != CLASS_HUNTER)
+            || proc_ex & proc_ex::BLOCK != 0;
+        if defense {
+            if let Some(unit) = self.unit_base_mut(victim) {
+                unit.reactive_defense = Some((dealer, deadline));
+            }
+        }
     }
 
     /// Kill credit raised in `Kill` for the killer

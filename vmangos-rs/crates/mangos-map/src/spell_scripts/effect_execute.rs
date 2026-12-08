@@ -7,9 +7,14 @@ impl Map {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // hook context + arm table
     /// `spell_script_on_init` dispatch (per-cast construction): rolls
     /// per-cast script state into `script_effect_pick`. The Darkmoon tonk
-    /// arm stays unwired: it needs the temporary-pet unsummon/resummon pair,
-    /// which the pet runtime does not carry yet — unsummoning without
-    /// resummon would strand hunter pets, so the no-op is safer.
+    /// arm stays unwired — JEF-285 (world-actor/pet-transfer home)
+    /// owns it: it needs the temporary-pet unsummon/resummon pair
+    /// (`Player.cpp:20654`, `Player.h:1334`), which the pet runtime
+    /// does not carry yet (no `m_temporaryUnsummonedPetNumber`
+    /// state, no resummon call-sites at map-add/dismount/move-ack,
+    /// no `IsPetNeedBeTemporaryUnsummoned` gate). Unsummoning
+    /// without resummon would strand hunter pets, so the no-op is
+    /// safer until JEF-285 lands the pair.
     pub(crate) fn spell_script_on_init(
         &mut self,
         caster: ObjectGuid,
@@ -1415,8 +1420,9 @@ impl Map {
     // ===== spell_darkmoon_steam_tonk_control_console spells: 24934
 
     // OnInit seam: the `spell_script_on_init` dispatch exists but does not
-    // wire this arm — the pet runtime has no temporary-unsummon pair (see
-    // dispatcher doc).
+    // wire this arm — JEF-285 (world-actor/pet-transfer home) owns the
+    // temporary-unsummon pair (`spell_special.cpp:43`,
+    // `Player::UnsummonPetTemporaryIfAny`; see dispatcher doc).
     #[allow(dead_code)] // NO-DISPATCHER-YET
     #[allow(clippy::unused_self)] // UNMODELED body
     fn darkmoon_steam_tonk_control_console_on_init(&mut self, caster: ObjectGuid) {

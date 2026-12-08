@@ -937,7 +937,7 @@ fn sitting_victim_strips_melee_crit() {
     );
     // Standing control: melee crit procs.
     let before = health(&map, caster);
-    map.raise_melee_procs(caster, victim, proc_ex::CRITICAL_HIT, 100);
+    map.raise_melee_procs(caster, victim, proc_ex::CRITICAL_HIT, 100, false);
     assert!(health(&map, caster) < before, "standing victim crit procs");
     // Sit the victim (stand state 1).
     map.unit_base_mut(victim)
@@ -945,7 +945,7 @@ fn sitting_victim_strips_melee_crit() {
         .values()
         .set_byte(offsets::UNIT_FIELD_BYTES_1, 0, 1);
     let before = health(&map, caster);
-    map.raise_melee_procs(caster, victim, proc_ex::CRITICAL_HIT, 100);
+    map.raise_melee_procs(caster, victim, proc_ex::CRITICAL_HIT, 100, false);
     assert_eq!(
         health(&map, caster),
         before,
@@ -953,7 +953,7 @@ fn sitting_victim_strips_melee_crit() {
     );
     // Normal hits still proc while sitting.
     let before = health(&map, caster);
-    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100);
+    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100, false);
     assert!(
         health(&map, caster) < before,
         "sitting victim normal hit still procs"
@@ -1155,7 +1155,7 @@ fn omen_spell_proc_stays_failed_melee_fires() {
         40,
     );
     let before = health(&map, victim);
-    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100);
+    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100, false);
     assert!(
         health(&map, victim) < before,
         "melee swing reaches the Omen event path"
@@ -1229,10 +1229,10 @@ fn hunter_aspects_need_real_damage() {
         0,
     );
     // Zero-amount melee event: no proc.
-    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 0);
+    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 0, false);
     let before = health(&map, victim);
     // Real-damage melee event: trigger fires.
-    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100);
+    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100, false);
     assert!(
         health(&map, victim) < before,
         "Cheetah aspect fires on real damage"
@@ -1255,7 +1255,7 @@ fn judgement_of_light_attacker_self_cast() {
         aura_type::PROC_TRIGGER_SPELL,
         0,
     );
-    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100);
+    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100, false);
     assert!(
         has_aura(&map, caster, 20_267),
         "attacker casts Judgement of Light on itself"
@@ -1637,7 +1637,7 @@ fn sweeping_strikes_selects_valid_second_target() {
         .expect("summon second");
     push_holder(&mut map, caster, caster, 12_292, aura_type::DUMMY, 100);
     let before = health(&map, second);
-    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100);
+    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100, false);
     assert!(
         health(&map, second) < before,
         "Sweeping Strikes hits the second target"
@@ -1664,7 +1664,7 @@ fn sweeping_strikes_selects_valid_second_target() {
     unit.values()
         .set_u32(offsets::UNIT_FIELD_FLAGS, flags | NOT_SELECTABLE);
     let before = health(&map, second);
-    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100);
+    map.raise_melee_procs(caster, victim, proc_ex::NORMAL_HIT, 100, false);
     assert_eq!(
         health(&map, second),
         before,

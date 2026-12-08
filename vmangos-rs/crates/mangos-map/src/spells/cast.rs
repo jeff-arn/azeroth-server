@@ -1156,6 +1156,28 @@ impl Map {
         }
     }
 
+    /// Channel-flag interrupt
+    /// (`InterruptSpellsWithChannelFlags`,
+    /// `SpellCaster.cpp:1775`): interrupts the caster's
+    /// live channeled cast when its
+    /// `ChannelInterruptFlags` carry `flags`
+    /// (mount/dismount arms). Only the channeled slot
+    /// is read — preparing casts are untouched like
+    /// the oracle.
+    pub(crate) fn interrupt_channeled_with_flags(&mut self, caster: ObjectGuid, flags: u32) {
+        let hit = self.casts.get(&caster).is_some_and(|cast| {
+            cast.channeling
+                && self
+                    .stores
+                    .spells
+                    .get(cast.spell_id)
+                    .is_some_and(|spell| spell.channel_interrupt_flags & flags != 0)
+        });
+        if hit {
+            self.end_channel(caster, true);
+        }
+    }
+
     pub fn interrupt_non_melee_spells(
         &mut self,
         caster: ObjectGuid,

@@ -923,10 +923,17 @@ impl Map {
     /// the transform winner simulates precedence over
     /// holders in apply order, which equals
     /// removal-time last-negative-else-last re-apply).
-    /// Pet disable/unsummon-at-mount, extra-attack
-    /// reset, shapeshift-display fallback, and the
-    /// channel mount-interrupt are unmodeled (no
-    /// backing state).
+    /// Mount/dismount interrupt live channeled casts
+    /// by channel flags, and transform removal falls
+    /// back to the form display when shapeshifted
+    /// (both converted). Pet disable at mount is live;
+    /// the config-true temporary-unsummon arm is
+    /// JEF-285 (world-actor/pet-transfer home). The
+    /// extra-attack reset is a
+    /// permanent deviation: no `m_extraAttacks`
+    /// runtime exists (same missing state as the
+    /// `ADD_EXTRA_ATTACKS` permanent).
+    #[allow(clippy::too_many_lines)] // mount/dismount/transform/form recompute arms
     pub(crate) fn refresh_display(&mut self, guid: ObjectGuid) {
         use mangos_entities::creature::{
             DisplayResolver, choose_display_id_for_template, random_gender_display,
@@ -964,6 +971,9 @@ impl Map {
                         unit.values()
                             .set_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID, display);
                     }
+                    // Channel interrupt before the aura
+                    // strip (`Unit::Mount`, `Unit.cpp:5975`).
+                    self.interrupt_channeled_with_flags(guid, aura_interrupt_flag::MOUNT_CANCELS);
                     self.remove_auras_with_interrupt_flags(
                         guid,
                         aura_interrupt_flag::MOUNT_CANCELS,
@@ -977,6 +987,9 @@ impl Map {
                 if let Some(unit) = self.unit_base_mut(guid) {
                     unit.values().set_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID, 0);
                 }
+                // Channel interrupt before the aura
+                // strip (`Unit::Unmount`, `Unit.cpp:5993`).
+                self.interrupt_channeled_with_flags(guid, aura_interrupt_flag::DISMOUNT_CANCELS);
                 self.remove_auras_with_interrupt_flags(
                     guid,
                     aura_interrupt_flag::DISMOUNT_CANCELS,
@@ -1012,9 +1025,6 @@ impl Map {
                 let model = self.stores.model_for_display(native);
                 if let Some(unit) = self.unit_base_mut(guid) {
                     unit.transform_spell = 0;
-                    // Restores native here even while
-                    // shapeshifted; the form display is
-                    // gone until re-shift.
                     unit.shapeshift_display_id = 0;
                     if native != 0 {
                         unit.set_display_id(native, model);
@@ -1025,6 +1035,18 @@ impl Map {
                 }
                 if let Some(equip) = self.creatures.get(&guid).map(|c| c.info.equipment_id) {
                     self.creature_load_equipment(guid, equip);
+                }
+                // Transform-removal fallback
+                // (`HandleAuraTransform` remove arm): with
+                // no transform left, a shapeshifted unit
+                // shows its form display — not native —
+                // through the shapeshift display
+                // transition.
+                #[allow(clippy::cast_possible_truncation)] // masked to one byte
+                let form =
+                    ((self.unit_value_u32(guid, offsets::UNIT_FIELD_BYTES_1) >> 16) & 0xFF) as u8;
+                if form != 0 {
+                    self.shapeshift_display_transition(guid, 0, form, false);
                 }
             }
             Some((spell_id, misc, _)) if spell_id != current_spell => {
@@ -1040,8 +1062,11 @@ impl Map {
     /// the pet, unmount re-enables it (default
     /// pet-unsummon-at-mount=false config). The
     /// config-true temporary-unsummon/resummon arms
-    /// have no temporary-pet state yet — recorded
-    /// remainder.
+    /// are JEF-285 (world-actor/pet-transfer home):
+    /// they need `m_temporaryUnsummonedPetNumber`
+    /// state plus the unsummon/resummon pair and the
+    /// `IsPetNeedBeTemporaryUnsummoned` gate
+    /// (`Player.cpp:20654/20666/20685`).
     pub(crate) fn pet_mount_transition(&mut self, guid: ObjectGuid, mounting: bool) {
         if guid.is_player() {
             if let Some(pet) = self.pet_of(guid) {
@@ -1054,11 +1079,19 @@ impl Map {
     /// form exclusivity, display/scale, the 9033 shift
     /// casts, the shapeshifting-cancels strip, and the
     /// 23397 (Nefarian warrior call) → 2458 removal
-    /// cast. Power-type switching, Furor,
-    /// tactical-mastery rage caps, shapeshift boosts,
-    /// and init-data-for-form are recorded remainder
-    /// (form-driven stat recompute does not exist
-    /// yet).
+    /// cast. JEF-289 owns the rest: power-type
+    /// switching, Furor (icon-238
+    /// chance → 17099/17057), tactical-mastery rage
+    /// caps (override-scripts 831-835), and
+    /// init-data-for-form (form attack times, power
+    /// types, equip spells at form change, AP/damage
+    /// recompute — `Player.cpp:18123`,
+    /// `SpellAuras.cpp:2374/2433`) need a form-driven
+    /// power/stat subsystem that does not exist yet;
+    /// power-type changes without the attack-time/AP
+    /// halves would diverge from the oracle's atomic
+    /// transition, so the whole arm waits on that
+    /// subsystem.
     fn refresh_shapeshift(
         &mut self,
         guid: ObjectGuid,

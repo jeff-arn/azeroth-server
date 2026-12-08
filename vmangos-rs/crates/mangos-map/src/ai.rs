@@ -2858,7 +2858,7 @@ impl Map {
 
         match outcome {
             MeleeOutcome::Miss => {
-                self.raise_melee_procs(attacker, victim, proc_ex::MISS, 0);
+                self.raise_melee_procs(attacker, victim, proc_ex::MISS, 0, offhand);
                 self.send_attacker_state(
                     attacker,
                     victim,
@@ -2875,7 +2875,7 @@ impl Map {
                     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
                     self.reward_rage(attacker, (clean as f32 * 0.75) as u32, true);
                 }
-                self.raise_melee_procs(attacker, victim, proc_ex::DODGE, 0);
+                self.raise_melee_procs(attacker, victim, proc_ex::DODGE, 0, offhand);
                 self.send_attacker_state(
                     attacker,
                     victim,
@@ -2892,7 +2892,7 @@ impl Map {
                     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
                     self.reward_rage(attacker, (clean as f32 * 0.75) as u32, true);
                 }
-                self.raise_melee_procs(attacker, victim, proc_ex::PARRY, 0);
+                self.raise_melee_procs(attacker, victim, proc_ex::PARRY, 0, offhand);
                 self.send_attacker_state(
                     attacker,
                     victim,
@@ -3015,7 +3015,7 @@ impl Map {
             MeleeOutcome::Block => proc_ex::BLOCK,
             _ => proc_ex::NORMAL_HIT,
         };
-        self.raise_melee_procs(attacker, victim, swing_ex, total);
+        self.raise_melee_procs(attacker, victim, swing_ex, total, offhand);
         self.send_attacker_state(
             attacker,
             victim,

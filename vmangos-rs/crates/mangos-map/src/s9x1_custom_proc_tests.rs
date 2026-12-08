@@ -540,7 +540,7 @@ fn set_health(map: &mut Map, guid: ObjectGuid, hp: u32) {
 }
 
 fn raise_melee(map: &mut Map, dealer: ObjectGuid, victim: ObjectGuid, amount: u32) {
-    map.raise_melee_procs(dealer, victim, proc_ex::NORMAL_HIT, amount);
+    map.raise_melee_procs(dealer, victim, proc_ex::NORMAL_HIT, amount, false);
 }
 
 fn raise_dealer_spell(

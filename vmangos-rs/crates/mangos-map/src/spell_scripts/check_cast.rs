@@ -197,35 +197,59 @@ impl Map {
     // (in `spell_script_on_check_cast` match on `spell.script_name.as_str`;
     // `caster`, `target` in scope):
     /// `spell_hunter_mongoose_bite`.
-    #[allow(clippy::unused_self)] // UNMODELED reactive-target gate
     fn hunter_mongoose_bite_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
-        let _ = (caster, target);
-        // UNMODELED (`spell_hunter.cpp:97`): `GetReactiveTarget` — no
-        // reactive-target store in the runtime (no slice queued; filing
-        // candidate). Fail-open by design: returns None (allow) until it
-        // exists, so Mongoose Bite stays usable without its dodge gate.
-        None
+        // Converted (`spell_hunter.cpp:97`): the unit
+        // target must be the caster's current
+        // `REACTIVE_DEFENSE` target (dodge proc) with
+        // a live window — `GetReactiveTarget` equality
+        // on the proc-raised store, expiry read as no
+        // reactive (the oracle clears it in
+        // `UpdateReactives`).
+        let CastTarget::Unit(victim) = target else {
+            return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
+        };
+        let now = self.now_ms;
+        let ok = self.unit_base(caster).is_some_and(|u| {
+            u.reactive_defense
+                .is_some_and(|(reactive, deadline)| reactive == victim && deadline > now)
+        });
+        if ok {
+            None
+        } else {
+            Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS)
+        }
     }
 
     // ===== spell_hunter_counterattack spells: 19306, 20909, 20910
     // `OnCheckCast`: fails with `SPELL_FAILED_BAD_TARGETS` unless the unit
     // target is the caster's current `REACTIVE_HUNTER_PARRY` target (parry proc).
     /// `spell_hunter_counterattack`.
-    #[allow(clippy::unused_self)] // UNMODELED reactive-target gate
     fn hunter_counterattack_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
-        let _ = (caster, target);
-        // UNMODELED (`spell_hunter.cpp:109`): `GetReactiveTarget` — no
-        // reactive-target store in the runtime (no slice queued; filing
-        // candidate). Fail-open by design, as above.
-        None
+        // Converted (`spell_hunter.cpp:109`): the unit
+        // target must be the caster's current
+        // `REACTIVE_HUNTER_PARRY` target (parry proc)
+        // with a live window, same shape as above.
+        let CastTarget::Unit(victim) = target else {
+            return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
+        };
+        let now = self.now_ms;
+        let ok = self.unit_base(caster).is_some_and(|u| {
+            u.reactive_hunter_parry
+                .is_some_and(|(reactive, deadline)| reactive == victim && deadline > now)
+        });
+        if ok {
+            None
+        } else {
+            Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS)
+        }
     }
 
     // ===== spell_druid_swiftmend spells: 18562
