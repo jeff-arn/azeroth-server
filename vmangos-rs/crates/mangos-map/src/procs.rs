@@ -1148,6 +1148,7 @@ impl Map {
                             ctx.amount,
                             proc_spell.as_ref(),
                             cooldown,
+                            ctx.trigger_amount(),
                         ),
                         aura_type::PROC_TRIGGER_DAMAGE => self.proc_trigger_damage(
                             owner,
@@ -1241,18 +1242,18 @@ impl Map {
 
     /// `HandleProcTriggerSpellAuraProc` default arm +
     /// `TriggerProccedSpell`: Lightning Shield ranks,
-    /// hunter aspects, and the paladin customs
-    /// (Judgement of Light/Wisdom, Illumination) are
-    /// implemented. Remainder (no S9a owner; enumerated
-    /// for the coordinator): Aegis of Preservation,
-    /// Mana Drain Trigger, Deadly Swiftness, Talisman
-    /// of Ascendance, Persistent Shield, Pyroclasm,
-    /// Cheat Death, warlock icon-11 no-self-proc,
-    /// Shadowguard ranks, Blessed Recovery, Lightning
-    /// Shield set bonuses, Mana Surge, the rogue Setup /
-    /// Ruthlessness / Seal Fate combo customs, the
-    /// `ADD_EXTRA_ATTACKS` gate, and Judgement-threat
-    /// subtleties beyond victim-as-caster.
+    /// hunter aspects, the paladin customs (Judgement
+    /// of Light/Wisdom, Illumination), and the S9x1
+    /// custom arms (Aegis, Mana Drain, Deadly
+    /// Swiftness, Talisman, Persistent Shield,
+    /// Pyroclasm, Cheat Death, lock icon-11,
+    /// Shadowguard/Blessed Recovery ranks, Lightning
+    /// Shield set bonuses, Mana Surge, rogue Setup /
+    /// Ruthlessness / Seal Fate) are implemented.
+    /// Remainder: the `ADD_EXTRA_ATTACKS` gate (no
+    /// `m_extraAttacks` runtime — permanent deviation)
+    /// and Judgement-threat subtleties beyond
+    /// victim-as-caster.
     // One `HandleProcTriggerSpellAuraProc` port: the
     // oracle takes the same argument set (victim, amount,
     // proc spell, cooldown included).
@@ -1267,8 +1268,53 @@ impl Map {
         amount: u32,
         proc_spell: Option<&SpellEntry>,
         cooldown: u32,
+        trigger_amount: f32,
     ) -> ProcResult {
         let mut trigger_id = aura_spell.effects[eff_index].trigger_spell;
+        // Generic custom arms (`HandleProcTriggerSpellAuraProc`
+        // family-0 switch, `UnitAuraProcHandler.cpp:1163-1194`).
+        match aura_spell.id {
+            // Aegis of Preservation trinket.
+            23780 => trigger_id = 23781,
+            // Mana Drain Trigger: mana to self plus the
+            // drain on the victim; bypasses the shared
+            // tail (no DBC trigger, no proc-event
+            // cooldown).
+            27522 => {
+                self.cast_custom_spell(owner, owner, 29471, [None; 3]);
+                if let Some(victim) = target.filter(|v| self.unit_is_alive(*v)) {
+                    self.cast_custom_spell(owner, victim, 27526, [None; 3]);
+                }
+                return ProcResult::Ok;
+            }
+            // Deadly Swiftness: the speed buff on the
+            // owner (the sub-20% health check is
+            // commented out in the oracle — dead code).
+            31255 => {
+                return self.trigger_procced_spell(
+                    owner,
+                    Some(owner),
+                    [0, 0, 0],
+                    22588,
+                    cooldown,
+                    aura_spell.id,
+                );
+            }
+            // Talisman of Ascendance: AoE and
+            // script-effect procs never answer.
+            28200 => {
+                let blocked = proc_spell.is_some_and(|s| {
+                    s.effects.iter().any(|e| {
+                        SpellEntry::is_area_effect_target(e.implicit_target_a)
+                            || SpellEntry::is_area_effect_target(e.implicit_target_b)
+                    }) || s.effects[0].effect == effect::SCRIPT_EFFECT
+                });
+                if blocked {
+                    return ProcResult::Failed;
+                }
+            }
+            _ => {}
+        }
         // Lightning Shield: the overwrites the
         // (dummy) DBC trigger with the per-rank damage
         // spell ( shaman arm;
@@ -1293,6 +1339,166 @@ impl Map {
         // `UnitAuraProcHandler.cpp:1317`).
         if matches!(aura_spell.id, 5118 | 13159) && amount <= 1 {
             return ProcResult::Failed;
+        }
+        // Mage custom: Persistent Shield (Scarab Brooch
+        // trinket, `UnitAuraProcHandler.cpp:1195`): 15%
+        // of the proc damage as shield base points on
+        // the victim (the dead-victim fail matches the
+        // shared tail: `TriggerProccedSpell` refuses
+        // dead non-self targets).
+        if aura_spell.spell_family_name == 3 && aura_spell.id == 26467 {
+            let Some(victim) = target.filter(|v| self.unit_is_alive(*v)) else {
+                return ProcResult::Failed;
+            };
+            #[allow(clippy::cast_possible_wrap)]
+            let bp = [(amount.saturating_mul(15) / 100) as i32, 0, 0];
+            return self.trigger_procced_spell(
+                owner,
+                Some(victim),
+                bp,
+                26470,
+                cooldown,
+                aura_spell.id,
+            );
+        }
+        // Warlock customs (`UnitAuraProcHandler.cpp:1203-1258`).
+        if aura_spell.spell_family_name == 5 {
+            // Pyroclasm (icon 1137): Hellfire self-hits
+            // never answer (dead or missing victims and
+            // self procs fail first), then the
+            // tick-scaled chance from the proc spell's
+            // shape (Hellfire 15 ticks, Rain of Fire 4,
+            // anything else fails).
+            if aura_spell.spell_icon_id == 1137 {
+                let Some(victim) = target.filter(|v| self.unit_is_alive(*v)) else {
+                    return ProcResult::Failed;
+                };
+                if victim == owner {
+                    return ProcResult::Failed;
+                }
+                // `CF_WARLOCK_HELLFIRE` (bit 6, 0x40) /
+                // `CF_WARLOCK_RAIN_OF_FIRE` (bit 5, 0x20),
+                // `SpellClassMask.h:100-101`.
+                let tick = match proc_spell {
+                    Some(spell) if spell.spell_icon_id == 184 && spell.spell_visual == 2253 => 1,
+                    Some(spell)
+                        if spell.spell_family_name == 5 && spell.spell_family_flags & 0x40 != 0 =>
+                    {
+                        15
+                    }
+                    Some(spell)
+                        if spell.spell_family_name == 5 && spell.spell_family_flags & 0x20 != 0 =>
+                    {
+                        4
+                    }
+                    _ => return ProcResult::Failed,
+                };
+                #[allow(clippy::cast_precision_loss)]
+                let chance = match aura_spell.id {
+                    18096 => 13.0 / tick as f32,
+                    18073 => 26.0 / tick as f32,
+                    _ => return ProcResult::Failed,
+                };
+                if !self.roll_chance_f(chance) {
+                    return ProcResult::Failed;
+                }
+                trigger_id = 18093;
+            }
+            // Cheat Death (28845): only when the hit
+            // takes the owner from at/above 20% to
+            // below 20% health.
+            if aura_spell.id == 28845 {
+                let max = self.unit_value_u32(owner, offsets::UNIT_FIELD_MAXHEALTH);
+                let health = self.unit_value_u32(owner, offsets::UNIT_FIELD_HEALTH);
+                #[allow(clippy::cast_possible_wrap)]
+                let (health, amount, health20) = (health as i64, amount as i64, (max / 5) as i64);
+                if health - amount >= health20 || health < health20 {
+                    return ProcResult::Failed;
+                }
+            }
+            // Icon-11 (Consequences): never procs on
+            // self (Hellfire self-hits).
+            if aura_spell.spell_icon_id == 11 && target == Some(owner) {
+                return ProcResult::Failed;
+            }
+        }
+        // Priest customs (`UnitAuraProcHandler.cpp:1260-1312`).
+        if aura_spell.spell_family_name == 6 {
+            // Shadowguard ranks: fixed damage-trigger
+            // per aura rank.
+            if aura_spell.spell_icon_id == 19 {
+                trigger_id = match aura_spell.id {
+                    18137 => 28377,
+                    19308 => 28378,
+                    19309 => 28379,
+                    19310 => 28380,
+                    19311 => 28381,
+                    19312 => 28382,
+                    _ => return ProcResult::Failed,
+                };
+            }
+            // Blessed Recovery ranks: a third of the
+            // proc damage scaled by the aura percent on
+            // the owner.
+            if aura_spell.spell_icon_id == 1875 {
+                trigger_id = match aura_spell.id {
+                    27811 => 27813,
+                    27815 => 27817,
+                    27816 => 27818,
+                    _ => return ProcResult::Failed,
+                };
+                #[allow(clippy::cast_precision_loss)]
+                let bp = mangos_spells::dither(
+                    amount as f32 * trigger_amount / 100.0 / 3.0,
+                    self.spell_rng(),
+                );
+                return self.trigger_procced_spell(
+                    owner,
+                    Some(owner),
+                    [bp, 0, 0],
+                    trigger_id,
+                    cooldown,
+                    aura_spell.id,
+                );
+            }
+        }
+        // Shaman set customs
+        // (`UnitAuraProcHandler.cpp:1548-1562`): the
+        // Ten Storms Lightning Shield ranks chain on
+        // the victim; Mana Surge refunds 35% of the
+        // proc spell's mana cost on the owner.
+        if aura_spell.spell_family_name == 11 {
+            if aura_spell.id == 23551 {
+                let Some(victim) = target.filter(|v| self.unit_is_alive(*v)) else {
+                    return ProcResult::Failed;
+                };
+                return self.trigger_procced_spell(
+                    owner,
+                    Some(victim),
+                    [0, 0, 0],
+                    23552,
+                    cooldown,
+                    aura_spell.id,
+                );
+            }
+            if aura_spell.id == 23552 {
+                trigger_id = 27635;
+            }
+            if aura_spell.id == 23572 {
+                let Some(proc) = proc_spell else {
+                    return ProcResult::Failed;
+                };
+                #[allow(clippy::cast_possible_wrap)]
+                let bp = [(proc.mana_cost.saturating_mul(35) / 100) as i32, 0, 0];
+                return self.trigger_procced_spell(
+                    owner,
+                    Some(owner),
+                    bp,
+                    23571,
+                    cooldown,
+                    aura_spell.id,
+                );
+            }
         }
         // Paladin customs (`HandleProcTriggerSpellAuraProc`
         // paladin arms): Judgement of Light/Wisdom is
@@ -1357,6 +1563,22 @@ impl Map {
                     cooldown,
                     aura_spell.id,
                 );
+            }
+        }
+        // Shared-tail trigger customs
+        // (`UnitAuraProcHandler.cpp:1567-1604`): Setup
+        // only answers the melee victim; Seal Fate
+        // (14189) and Ruthlessness (14157) take the
+        // immediate arm (the oracle's batching-interval
+        // delay has no Rust counterpart — procs run
+        // synchronously, so the point lands after the
+        // finishing move exactly). The extra-attack
+        // gate is a permanent deviation: no
+        // `m_extraAttacks` runtime exists.
+        if trigger_id == 15250 {
+            let main = self.unit_base(owner).and_then(|u| u.melee_victim);
+            if target.is_none_or(|t| Some(t) != main) {
+                return ProcResult::Failed;
             }
         }
         let Some(entry) = self.stores.spells.get(trigger_id).cloned() else {

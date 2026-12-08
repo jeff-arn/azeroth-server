@@ -662,6 +662,13 @@ impl Map {
             | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
             | tgt::ENUM_UNITS_RAID_WITHIN_CASTER_RANGE
             | tgt::ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE
+            // Chain near-caster selects (S9x1): the
+            // initial target is picked server-side, so
+            // no explicit target is required; mode 4 has
+            // no fill case and lands on nobody.
+            | tgt::UNIT_ENEMY_NEAR_CASTER
+            | tgt::UNIT_FRIEND_NEAR_CASTER
+            | tgt::UNIT_NEAR_CASTER
             | tgt::UNIT_RAID_NEAR_CASTER
             | tgt::ENUM_UNITS_FRIEND_IN_CONE
             | tgt::PLAYER_RAID_NYI
@@ -1721,6 +1728,99 @@ impl Map {
         }
     }
 
+    /// Ammo consumption (`Spell.cpp:5304`, S9x1):
+    /// player-only, exempt ids (Blind 2094, Net-o-Matic
+    /// 13099/13119, Expose Weakness 23577), ranged
+    /// attacks only. The ranged gate mirrors
+    /// `GetWeaponAttackType` (`SpellEntry.cpp:431`):
+    /// ranged damage class, or auto-repeat (wands) —
+    /// never the uses-ranged-slot packet attribute.
+    /// Wands take no ammo (the oracle early-returns —
+    /// closes the D36 wand item). Stackable thrown
+    /// loses one equipped round and pouch ammo is
+    /// destroyed via the inventory. Non-stackable
+    /// thrown durability loss is S9x2 follow-up (the
+    /// durability field and item rows exist; only the
+    /// 1-point slot decrement is missing).
+    fn take_ammo(&mut self, caster: ObjectGuid, spell: &SpellEntry) {
+        const EQUIPMENT_SLOT_RANGED: u8 = 17;
+        const INVTYPE_THROWN: u32 = 25;
+        const ITEM_CLASS_WEAPON: u32 = 2;
+        const SUBCLASS_WAND: u32 = 19;
+        // `SPELL_ATTR_EX2_AUTO_REPEAT` (wands),
+        // `SpellDefines.h:858`.
+        const ATTR_EX2_AUTO_REPEAT: u32 = 0x20;
+        // Ranged-attack gate: `GetWeaponAttackType`
+        // (`SpellEntry.cpp:431`) reads ranged for the
+        // ranged damage class and for auto-repeat
+        // (wands); everything else is main/off-hand.
+        let ranged = spell.dmg_class == dmg_class::RANGED
+            || spell.attributes_ex2 & ATTR_EX2_AUTO_REPEAT != 0;
+        if !caster.is_player() || !ranged {
+            return;
+        }
+        if matches!(spell.id, 2094 | 13099 | 13119 | 23577) {
+            return;
+        }
+        let ranged_id = self.player(caster).and_then(|p| {
+            p.deferred
+                .inventory
+                .iter()
+                .find(|row| row.bag == 0 && row.slot == EQUIPMENT_SLOT_RANGED)
+                .map(|row| row.item.item_id)
+        });
+        let Some(ranged_id) = ranged_id else {
+            return;
+        };
+        let Some(weapon) = self.stores.item_prototypes.get(ranged_id) else {
+            return;
+        };
+        // Wands don't have ammo.
+        if weapon.class == ITEM_CLASS_WEAPON && weapon.subclass == SUBCLASS_WAND {
+            return;
+        }
+        let mut changes: Vec<(u32, u32)> = Vec::new();
+        if weapon.inventory_type == INVTYPE_THROWN {
+            // Equipped-row mutation (the shared destroy
+            // helper only scans carried slots): stackable
+            // thrown loses one round; non-stackable
+            // thrown durability loss stays unmodeled (no
+            // durability-loss runtime).
+            if weapon.stackable > 1
+                && let Some(player) = self.player_mut(caster)
+            {
+                let mut consumed = None;
+                for rows in [&mut player.deferred.inventory, &mut player.saved.inventory] {
+                    if let Some(row) = rows.iter_mut().find(|r| {
+                        r.bag == 0 && r.slot == EQUIPMENT_SLOT_RANGED && r.item.item_id == ranged_id
+                    }) && row.item.count > 0
+                    {
+                        row.item.count -= 1;
+                        consumed = Some((row.item.item_guid, row.item.count));
+                    }
+                }
+                if let Some(change) = consumed {
+                    changes.push(change);
+                }
+                player.deferred.inventory.retain(|r| r.item.count != 0);
+                player.saved.inventory.retain(|r| r.item.count != 0);
+            }
+        } else {
+            let ammo_id = self.unit_value_u32(caster, offsets::PLAYER_AMMO_ID);
+            if ammo_id != 0
+                && let Some(player) = self.player_mut(caster)
+            {
+                changes.extend(player.destroy_item_count(ammo_id, 1));
+            }
+        }
+        if !changes.is_empty() {
+            self.events.push(MapEvent::ItemCountsChanged {
+                player: caster,
+                changes,
+            });
+        }
+    }
+
     #[allow(clippy::too_many_lines)] // one cast path
     pub(crate) fn execute_cast(&mut self, caster: ObjectGuid, mut cast: ActiveCast) {
         let Some(spell) = self.stores.spells.get(cast.spell_id).cloned() else {
@@ -1800,6 +1900,8 @@ impl Map {
         // Take reagents (before handle-effects so a
         // crafted item can land in the freed slot).
         self.take_reagents(caster, &spell, &cast);
+        // Take ammo after reagents (oracle order).
+        self.take_ammo(caster, &spell);
         // Script on-cast hook (after power/reagents).
         self.spell_script_on_cast(caster, &spell, cast.target);
 

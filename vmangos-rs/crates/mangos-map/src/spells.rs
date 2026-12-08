@@ -21,16 +21,20 @@
 //! multiple value, haste, chance of success, resist
 //! miss chance, charges, activation time, attack
 //! power, speed, resist dispel chance; threat has no
-//! map-side spell-threat calc, chain ops have no chain
-//! targets, drain/burn/mana-shield multiple-value
-//! sites ride unmodeled effects, area-aura radius
-//! rides unmodeled area auras), spell bonus
+//! map-side spell-threat calc, chain jumps ride the
+//! 2/3 near-caster fills (chain damage multipliers
+//! unmodeled), drain/burn/mana-shield multiple-value
+//! sites ride unmodeled effects, non-party area-aura
+//! variants and their radii ride unmodeled (only
+//! `APPLY_AREA_AURA_PARTY` applies), spell bonus
 //! Done/Taken implemented for magic-class
 //! damage/heals and melee-class direct damage
 //! (equipment-dependent melee terms — AP conversion,
-//! weapon-fit gates, pet happiness, off-hand halving —
-//! totem delegation for heals, and wand equipped gates
-//! pending), melee spells roll dodge/parry/block
+//! weapon-fit gates, pet happiness, off-hand halving,
+//! pet melee-Done, the ranged-AP subset — and totem
+//! delegation for heals pending; ranged ammo
+//! is consumed with the wand/thrown deviations noted
+//! at `take_ammo`), melee spells roll dodge/parry/block
 //! (player block stays shut: no shield detection);
 //! cast-time
 //! unit/dest/corpse LOS and facing ride the static
@@ -47,7 +51,8 @@
 //! combos), and single-select (38/53) fills —
 //! remaining: GO/item container shapes (no GO-target
 //! plumbing; open-lock/activate effects unmodeled),
-//! near-caster chain selects (chain jumps are S9x1),
+//! chain damage multipliers (`JUMP_TARGETS` spellmod,
+//! `EFFECT_PAST_FIRST`),
 //! the (6,16) B-union (AI dest-centering design, S16),
 //! row entry-match validation for 38, and
 //! dest-from-entry for 46 — and creature corpses

@@ -353,6 +353,13 @@ pub mod aura_interrupt_flag {
 pub mod target {
     pub const NONE: u32 = 0;
     pub const UNIT_CASTER: u32 = 1;
+    /// Chain-jump enemy select (`Spell.cpp:2183`, S9x1).
+    pub const UNIT_ENEMY_NEAR_CASTER: u32 = 2;
+    /// Chain-jump friend select (`Spell.cpp:2245`, S9x1).
+    pub const UNIT_FRIEND_NEAR_CASTER: u32 = 3;
+    /// No-fill shape: the oracle has no `FillTargetMap`
+    /// case, so it pushes no units (S9x1).
+    pub const UNIT_NEAR_CASTER: u32 = 4;
     pub const UNIT_CASTER_PET: u32 = 5;
     pub const UNIT_ENEMY: u32 = 6;
     pub const UNIT_CASTER_MASTER: u32 = 27;

@@ -123,6 +123,9 @@ mod s9c_shapes_projectile_tests;
 mod s9d_spell_scripts_tests;
 
 #[cfg(test)]
+mod s9x1_custom_proc_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

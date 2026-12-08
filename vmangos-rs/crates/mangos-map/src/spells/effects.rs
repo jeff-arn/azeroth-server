@@ -219,6 +219,112 @@ impl Map {
         }
     }
 
+    /// Chain-jump target fill (`FillTargetMap`,
+    /// `Spell.cpp:2183-2301`): candidates around the
+    /// caster within `radius + jumps * 10`, a random
+    /// initial target from those inside `radius`, then
+    /// nearest-first jumps within 10 yards of the
+    /// previous target. Out-of-range breaks the chain;
+    /// LOS-blocked candidates are skipped (the
+    /// `ONLY_ON_PLAYER` gate lives only in the
+    /// explicit-target arm, `:2318-2378`, never in the
+    /// near-caster arms — verified by grep, so no such
+    /// gate here). Enemy candidates pass the
+    /// valid-attack-target filter (the oracle's
+    /// visible-target check); friend candidates take
+    /// every living unit of matching hostility, caster
+    /// included. Distances are 2D, like `units_around`.
+    fn chain_jump_targets(
+        &mut self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        radius: f32,
+        max_targets: u32,
+        enemy: bool,
+    ) -> Vec<ObjectGuid> {
+        const CHAIN_SPELL_JUMP_RADIUS: f32 = 10.0;
+        const ATTR_EX2_IGNORE_LOS: u32 = 0x4;
+        let Some(origin) = self.world_object_position(caster) else {
+            return Vec::new();
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let max_range = radius + max_targets as f32 * CHAIN_SPELL_JUMP_RADIUS;
+        let dist2 = |a: Position, b: Position| (a.x - b.x).powi(2) + (a.y - b.y).powi(2);
+        let mut pool: Vec<ObjectGuid> = self
+            .units_around(caster, origin, max_range, enemy)
+            .into_iter()
+            .filter(|g| {
+                if enemy {
+                    self.unit_valid_attack_target(caster, *g)
+                } else {
+                    true
+                }
+            })
+            .collect();
+        // Initial target: random among those inside
+        // the effect radius (`rand() % t`).
+        let mut near: Vec<ObjectGuid> = pool
+            .iter()
+            .copied()
+            .filter(|g| {
+                self.unit_position(*g)
+                    .is_some_and(|p| dist2(p, origin) <= radius * radius)
+            })
+            .collect();
+        if near.is_empty() {
+            return Vec::new();
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_possible_wrap
+        )]
+        let first = near.remove(self.spell_rng().irand(0, near.len() as i32 - 1) as usize);
+        pool.retain(|g| *g != first);
+        let mut out = vec![first];
+        let ignore_los = spell.attributes_ex2 & ATTR_EX2_IGNORE_LOS != 0;
+        let mut remaining = max_targets.saturating_sub(1);
+        while remaining > 0 {
+            let Some(prev_pos) = self.unit_position(*out.last().expect("nonempty")) else {
+                break;
+            };
+            pool.sort_by(|a, b| {
+                let da = self
+                    .unit_position(*a)
+                    .map_or(f32::MAX, |p| dist2(p, prev_pos));
+                let db = self
+                    .unit_position(*b)
+                    .map_or(f32::MAX, |p| dist2(p, prev_pos));
+                da.total_cmp(&db)
+            });
+            let mut advanced = false;
+            let mut i = 0;
+            while i < pool.len() {
+                let guid = pool[i];
+                let Some(pos) = self.unit_position(guid) else {
+                    pool.remove(i);
+                    continue;
+                };
+                if dist2(pos, prev_pos) > CHAIN_SPELL_JUMP_RADIUS * CHAIN_SPELL_JUMP_RADIUS {
+                    break;
+                }
+                if !ignore_los && !self.object_los_clear(*out.last().expect("nonempty"), guid) {
+                    i += 1;
+                    continue;
+                }
+                pool.remove(i);
+                out.push(guid);
+                advanced = true;
+                break;
+            }
+            if !advanced {
+                break;
+            }
+            remaining -= 1;
+        }
+        out
+    }
+
     /// Script-AoE bounds post-filter for target-map
     /// build (shared by the src/dest/cone script-AoE
     /// arms): when the spell has `spell_script_target`
@@ -490,6 +596,15 @@ impl Map {
                 let center = self.world_object_position(caster).unwrap_or_default();
                 self.units_around(caster, center, radius, true)
             }
+            tgt::UNIT_ENEMY_NEAR_CASTER | tgt::UNIT_FRIEND_NEAR_CASTER => {
+                // Chain-jump select (`Spell.cpp:2183` /
+                // `:2245`, S9x1): a random initial
+                // target inside the effect radius, then
+                // nearest-first jumps within 10 yards.
+                let enemy = mode == tgt::UNIT_ENEMY_NEAR_CASTER;
+                let max_targets = spell.effects[eff_index].chain_target.max(1);
+                self.chain_jump_targets(caster, spell, radius, max_targets, enemy)
+            }
             tgt::UNIT_SCRIPT_NEAR_CASTER => {
                 // Single-unit script shape (`Spell.cpp:2932`,
                 // D37(1)): the explicit unit target when
@@ -557,12 +672,13 @@ impl Map {
                     .map_or_else(Vec::new, |found| vec![found])
             }
             // No-fill shapes: the oracle pushes no units
-            // for the NYI/near-caster-raid shapes
-            // (`FillTargetMap` has no case for
-            // 11/19/58/59/62) or sets only the dest
-            // (63, `Spell.cpp:2619`); the old caster
-            // fallback hit the wrong unit.
-            tgt::UNIT_RAID_NEAR_CASTER
+            // for these (`FillTargetMap` has no case for
+            // 4/11/19/58/59/62; mode 4 is S9x1 — the old
+            // caster fallback wrongly self-hit) or sets
+            // only the dest (63, `Spell.cpp:2619`); the
+            // old caster fallback hit the wrong unit.
+            tgt::UNIT_NEAR_CASTER
+            | tgt::UNIT_RAID_NEAR_CASTER
             | tgt::ENUM_UNITS_FRIEND_IN_CONE
             | tgt::PLAYER_RAID_NYI
             | tgt::TARGET_UNK_19
@@ -1342,12 +1458,14 @@ impl Map {
                     }
                 }
                 effect::APPLY_AURA | effect::APPLY_AREA_AURA_PARTY => {
-                    // Dynobj-location aura effects (28/29)
-                    // are delivered by the dynamic object
-                    // updater, never directly at cast time.
-                    // All aura effects ride one holder
-                    // (built once); later non-aura effects
-                    // still execute.
+                    // Dynobj-location aura effects (28/29,
+                    // either implicit target slot) are
+                    // delivered by the dynamic object
+                    // updater (`dynobject_affect`), never
+                    // directly at cast time. All aura
+                    // effects ride one holder (built
+                    // once); later non-aura effects still
+                    // execute.
                     if !holder_applied
                         && eff.implicit_target_a != tgt::ENUM_UNITS_ENEMY_AOE_AT_DYNOBJ_LOCATION
                         && eff.implicit_target_a != tgt::ENUM_UNITS_FRIEND_AOE_AT_DYNOBJ_LOCATION

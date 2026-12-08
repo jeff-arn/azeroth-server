@@ -1564,6 +1564,30 @@ mod tests {
         }
     }
 
+    /// S9x1: `is_area_effect_target` mirrors the oracle
+    /// `IsAreaEffectTarget` switch (`SpellEntry.h:374`)
+    /// exactly — 7/8/15/16/20/24/28/30/31/33/34/37/52/56/61
+    /// true (29 friend-dynobj and 54 cone notably absent
+    /// on both sides), everything else false.
+    #[test]
+    fn area_effect_target_matches_oracle_set() {
+        for t in [7_u32, 8, 15, 16, 20, 24, 28, 30, 31, 33, 34, 37, 52, 56, 61] {
+            assert!(
+                SpellEntry::is_area_effect_target(t),
+                "oracle area-effect target {t} must be true"
+            );
+        }
+        for t in [
+            0_u32, 1, 2, 3, 4, 5, 6, 9, 11, 17, 18, 19, 21, 22, 25, 26, 27, 29, 32, 35, 36, 38, 39,
+            40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 53, 54, 55, 57, 58, 59, 60, 62, 63,
+        ] {
+            assert!(
+                !SpellEntry::is_area_effect_target(t),
+                "non-area target {t} must be false"
+            );
+        }
+    }
+
     #[test]
     fn aura_rank_selection_walks_chain_by_target_level() {
         let store = buff_chain_store();
