@@ -202,6 +202,26 @@ pub mod aura {
     /// `SPELL_AURA_MOD_ATTACKER_RANGED_HIT_CHANCE`
     /// (`SpellAuraDefines.h:323`).
     pub const MOD_ATTACKER_RANGED_HIT_CHANCE: u32 = 185;
+    /// `SPELL_AURA_MOD_SPELL_HIT_CHANCE`
+    /// (`SpellAuraDefines.h:193`): attacker flat spell-hit
+    /// bonus, summed in `MagicSpellHitChance`
+    /// (`SpellCaster.cpp:597`).
+    pub const MOD_SPELL_HIT_CHANCE: u32 = 55;
+    /// `SPELL_AURA_MOD_AOE_AVOIDANCE`
+    /// (`SpellAuraDefines.h:298`): victim area-spell
+    /// hit cut, applied to area spells in
+    /// `MagicSpellHitChance` (`SpellCaster.cpp:588`).
+    pub const MOD_AOE_AVOIDANCE: u32 = 160;
+    /// `SPELL_AURA_MOD_DEBUFF_RESISTANCE`
+    /// (`SpellAuraDefines.h:316`): victim resist by dispel
+    /// type in `MagicSpellHitChance`
+    /// (`SpellCaster.cpp:606`).
+    pub const MOD_DEBUFF_RESISTANCE: u32 = 178;
+    /// `SPELL_AURA_MOD_ATTACKER_SPELL_HIT_CHANCE`
+    /// (`SpellAuraDefines.h:324`): victim aura raising
+    /// the attacker's spell-hit chance by school mask,
+    /// in `MagicSpellHitChance` (`SpellCaster.cpp:583`).
+    pub const MOD_ATTACKER_SPELL_HIT_CHANCE: u32 = 186;
     /// True for the periodic family whose zero amplitude
     /// defaults to 5000 at load.
     #[must_use]
@@ -503,4 +523,11 @@ pub mod cast_result {
     pub const FAILED_NOT_INFRONT: u8 = 54;
     pub const FAILED_UNKNOWN: u8 = 145;
     pub const FAILED_UNIT_NOT_INFRONT: u8 = 124;
+    /// `SPELL_FAILED_NO_PET` (76): the pet-target
+    /// presence arm (`Spell.cpp:5679`).
+    pub const FAILED_NO_PET: u8 = 76;
+    /// `SPELL_FAILED_DONT_REPORT` (23): silent fail
+    /// for aura-triggered pet-missing casts
+    /// (`Spell.cpp:5679`).
+    pub const FAILED_DONT_REPORT: u8 = 23;
 }

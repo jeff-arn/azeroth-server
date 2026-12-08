@@ -266,6 +266,62 @@ impl Map {
             .collect()
     }
 
+    /// Nearest script-target creature for the
+    /// single-select shapes (`CheckScriptTargeting`,
+    /// `Spell.cpp:650-665`, D37(1)): nearest living
+    /// creature whose entry matches a row for
+    /// `spell_id` with the effect mask open. GO rows
+    /// need GO-target runtime (S12, same as D37(3));
+    /// player/dead rows have no search runtime
+    /// (recorded). Distance is 3D (the oracle ranks by
+    /// `GetDistance`); admission rides the lane
+    /// 2D-radius helper, and bounding radii plus
+    /// `conditionId` are unmodeled (recorded).
+    pub(super) fn nearest_script_target_creature(
+        &self,
+        caster: ObjectGuid,
+        spell_id: u32,
+        eff_index: usize,
+        radius: f32,
+    ) -> Option<ObjectGuid> {
+        use mangos_world_data::spell_script_target::target_type;
+        let bounds = self.stores.spell_script_targets.get(spell_id);
+        if bounds.is_empty() {
+            return None;
+        }
+        bounds
+            .iter()
+            .filter(|row| !row.masked_out(eff_index) && row.target_type == target_type::CREATURE)
+            .filter_map(|row| {
+                self.nearest_creature_with_entry(caster, row.target_entry, radius)
+                    .and_then(|found| {
+                        self.unit_position(found).map(|pos| {
+                            let origin = self.unit_position(caster).unwrap_or_default();
+                            let d = (pos.x - origin.x).powi(2)
+                                + (pos.y - origin.y).powi(2)
+                                + (pos.z - origin.z).powi(2);
+                            (found, d)
+                        })
+                    })
+            })
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(found, _)| found)
+    }
+
+    /// Script-near-caster dest (`Spell.cpp:778-789`,
+    /// D37(1)): the nearest script-target creature's
+    /// position, for the 46 dest-from-entry shapes.
+    pub(super) fn script_near_caster_dest(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        eff_index: usize,
+        radius: f32,
+    ) -> Option<Position> {
+        let found = self.nearest_script_target_creature(caster, spell.id, eff_index, radius)?;
+        self.unit_position(found)
+    }
+
     #[allow(
         clippy::too_many_lines,
         clippy::cast_possible_wrap,
@@ -434,14 +490,51 @@ impl Map {
                 let center = self.world_object_position(caster).unwrap_or_default();
                 self.units_around(caster, center, radius, true)
             }
-            tgt::UNIT_SCRIPT_NEAR_CASTER | tgt::LOCATION_CASTER_TARGET_POSITION => {
-                // Single-unit shapes (`Spell.cpp:2932`
-                // for 38, `:3013` for 53): the explicit
-                // unit target, or no victims. Rowless 38
-                // casts never reach the fill (the check
-                // fails closed); entry-match validation
-                // stays deferred. The caster fallback it
-                // replaces hit the wrong unit.
+            tgt::UNIT_SCRIPT_NEAR_CASTER => {
+                // Single-unit script shape (`Spell.cpp:2932`,
+                // D37(1)): the explicit unit target when
+                // its entry matches a row (effect mask
+                // open) and it is inside the effect
+                // radius, else no victims; a targetless
+                // cast takes the nearest row creature.
+                // Rowless casts never reach the fill
+                // (the check fails closed). Area-B
+                // combos on 38 stay unmodeled
+                // (S16, same owner as D38).
+                match target {
+                    CastTarget::Unit(g) => {
+                        // 3D radius (`IsWithinDistInMap`, default
+                        // `is3D`; S9d review).
+                        let in_radius = self.unit_position(g).is_some_and(|pos| {
+                            let origin = self.unit_position(caster).unwrap_or_default();
+                            (pos.x - origin.x).powi(2)
+                                + (pos.y - origin.y).powi(2)
+                                + (pos.z - origin.z).powi(2)
+                                <= radius * radius
+                        });
+                        if in_radius {
+                            self.filter_script_aoe_targets(spell.id, eff_index, vec![g])
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    CastTarget::Corpse(g) => self
+                        .corpses
+                        .get(&g)
+                        .map(|corpse| {
+                            self.filter_script_aoe_targets(spell.id, eff_index, vec![corpse.owner])
+                        })
+                        .unwrap_or_default(),
+                    CastTarget::SelfCast | CastTarget::Dest(_) => self
+                        .nearest_script_target_creature(caster, spell.id, eff_index, radius)
+                        .map_or_else(Vec::new, |found| vec![found]),
+                }
+            }
+            tgt::LOCATION_CASTER_TARGET_POSITION => {
+                // Single-unit dest shape (`Spell.cpp:3013`):
+                // the explicit unit target, or no
+                // victims — never the caster, and no
+                // row validation by design.
                 match target {
                     CastTarget::Unit(g) => vec![g],
                     CastTarget::Corpse(g) => self
@@ -451,6 +544,17 @@ impl Map {
                         .unwrap_or_default(),
                     CastTarget::SelfCast | CastTarget::Dest(_) => Vec::new(),
                 }
+            }
+            tgt::LOCATION_SCRIPT_NEAR_CASTER => {
+                // Script-near-caster shape
+                // (`Spell.cpp:2932-2943`, D37(1)): the
+                // nearest row creature becomes the unit
+                // victim (its position is the dest, via
+                // `cast_dest`); GO rows need GO-target
+                // runtime (S12). Area-B combos stay
+                // unmodeled (S16, same owner as D38).
+                self.nearest_script_target_creature(caster, spell.id, eff_index, radius)
+                    .map_or_else(Vec::new, |found| vec![found])
             }
             // No-fill shapes: the oracle pushes no units
             // for the NYI/near-caster-raid shapes
@@ -1604,7 +1708,19 @@ impl Map {
                 self.near_teleport_unit(caster, dest);
             }
             _ => {
-                let Some(mut dest) = client_dest else {
+                // 46 dest-from-entry (D37(1),
+                // `Spell.cpp:778-789`): script-near-caster
+                // teleports resolve the dest from the
+                // nearest row creature; otherwise the
+                // client dest.
+                let dest = if spell.effects[i].implicit_target_a == tgt::LOCATION_SCRIPT_NEAR_CASTER
+                    || spell.effects[i].implicit_target_b == tgt::LOCATION_SCRIPT_NEAR_CASTER
+                {
+                    self.script_near_caster_dest(caster, spell, i, self.effect_radius(spell, i))
+                } else {
+                    client_dest
+                };
+                let Some(mut dest) = dest else {
                     return;
                 };
                 if let Some(victim_pos) = self.unit_position(victim) {
@@ -1776,13 +1892,40 @@ impl Map {
         horizontal_speed: f32,
         vertical_speed: f32,
     ) {
+        let Some(victim_pos) = self.unit_position(victim) else {
+            return;
+        };
+        let angle = if victim == source {
+            victim_pos.o + std::f32::consts::PI
+        } else {
+            let Some(source_pos) = self.unit_position(source) else {
+                return;
+            };
+            (victim_pos.y - source_pos.y).atan2(victim_pos.x - source_pos.x)
+        };
+        self.knock_back_along(victim, angle, horizontal_speed, vertical_speed);
+    }
+
+    /// Angle-explicit knockback (`S9d`): the launch
+    /// half of `knock_back_from` for arms whose travel
+    /// is point-directed rather than away-from-source
+    /// (Maexxna's web pulls toward the caster). The
+    /// anticheat-immune launched flag has no Rust
+    /// runtime (recorded deviation).
+    pub(crate) fn knock_back_along(
+        &mut self,
+        victim: ObjectGuid,
+        angle: f32,
+        horizontal_speed: f32,
+        vertical_speed: f32,
+    ) {
         use mangos_entities::unit::{
             KnockbackInfo, MOVEMENT_CHANGE_KNOCK_BACK, PendingMovementChange, UNIT_STATE_ROOT,
             UNIT_STATE_STUNNED,
         };
-        let Some(victim_pos) = self.unit_position(victim) else {
+        if self.unit_position(victim).is_none() {
             return;
-        };
+        }
         let blocked = self.unit_base_mut(victim).is_some_and(|unit| {
             unit.has_unit_state(UNIT_STATE_STUNNED | UNIT_STATE_ROOT) || !unit.spline.finalized()
         });
@@ -1795,14 +1938,6 @@ impl Map {
         if !victim.is_player() {
             return;
         }
-        let angle = if victim == source {
-            victim_pos.o + std::f32::consts::PI
-        } else {
-            let Some(source_pos) = self.unit_position(source) else {
-                return;
-            };
-            (victim_pos.y - source_pos.y).atan2(victim_pos.x - source_pos.x)
-        };
         let info = KnockbackInfo {
             vcos: angle.cos(),
             vsin: angle.sin(),
@@ -1840,7 +1975,7 @@ impl Map {
 
     /// Equip-error send (result byte, two empty item
     /// GUIDs, zero byte).
-    fn send_equip_error(&mut self, player: ObjectGuid, result: u8) {
+    pub(crate) fn send_equip_error(&mut self, player: ObjectGuid, result: u8) {
         let mut payload = PacketWriter::new();
         payload.write_u8(result);
         payload.write_u64_le(0);

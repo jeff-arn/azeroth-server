@@ -140,8 +140,10 @@ impl Map {
         victim: ObjectGuid,
         current_base_points0: i32,
     ) {
-        // UNMODELED: rage read — `unit_power` (spells.rs) is private at
-        // lane time; expose a `pub(crate)` seam for rage power reads.
+        // NARROWED (S9d): the `unit_power` seam it needed has landed
+        // (`spells/cooldown.rs`, `pub(crate)`); wiring the arm needs the
+        // victim base-points channel through the `OnCast` host path (no
+        // cast-pipeline slice queued; filing candidate).
         let rage = self.unit_power(caster, mangos_spells::defines::power::RAGE);
         #[allow(clippy::cast_precision_loss)]
         let rage_f = rage as f32;
@@ -158,7 +160,7 @@ impl Map {
 
     // ===== spell_warlock_devour_magic spells: 19505, 19731, 19734, 19736
 
-    // NEEDS-HOST: OnSuccessfulDispel seam: dispel-effect success path
+    // OnSuccessfulDispel seam (wired): dispel-effect success path
     // (caster unit + spell id in scope).
     /// `spell_warlock_devour_magic`: a dispelled debuff heals the felhunter.
     fn warlock_devour_magic_on_successful_dispel(
@@ -282,8 +284,9 @@ impl Map {
         // (comment: `SPELL_EFFECT_OPEN_LOCK` can succeed with lockId 0,
         // so the lock check guards the visual.)
         // UNMODELED: GO targets (`m_targets.getGOTarget`), the lock store
-        // (`sLockStore`), and `LOCKTYPE_SLOW_OPEN` have no Rust runtime;
-        // the gated cast below is the reachable part.
+        // (`sLockStore`), and `LOCKTYPE_SLOW_OPEN` are S12 (GO entity;
+        // D37(3) routes GO shapes there); the gated cast below is the
+        // reachable part.
         // self.cast_spell(caster, 24390, CastTarget::Unit(caster), CastOptions {
         //     triggered: true, triggered_by_aura: false, skip_known: true,
         //     cast_item: None, custom_base_points: [None; 3],

@@ -1213,3 +1213,158 @@ fn range_spellmod_op_wires() {
         "range spellmod adds flat {modded}"
     );
 }
+
+/// S9d magic-hit aura terms (`MagicSpellHitChance`,
+/// `SpellCaster.cpp:516`): attacker spell-hit aura adds.
+#[test]
+fn magic_hit_attacker_spell_hit_aura() {
+    let Fixture {
+        mut map,
+        stores,
+        caster,
+        victim,
+    } = setup(25);
+    let spell = stores.spells.spells[&MAGIC_SPELL].clone();
+    push_aura(
+        &mut map,
+        caster,
+        caster,
+        90_201,
+        aura_type::MOD_SPELL_HIT_CHANCE,
+        0,
+        2,
+    );
+    let hit = map.magic_hit_chance(caster, victim, &spell, None);
+    assert!((hit - 98.0).abs() < 0.001, "attacker aura adds {hit}");
+}
+
+/// Victim attacker-spell-hit aura applies by school mask.
+#[test]
+fn magic_hit_victim_attacker_hit_aura() {
+    let Fixture {
+        mut map,
+        stores,
+        caster,
+        victim,
+    } = setup(26);
+    let spell = stores.spells.spells[&MAGIC_SPELL].clone();
+    // NORMAL school -> mask 1; matching row adds.
+    push_aura(
+        &mut map,
+        victim,
+        victim,
+        90_202,
+        aura_type::MOD_ATTACKER_SPELL_HIT_CHANCE,
+        1,
+        3,
+    );
+    let hit = map.magic_hit_chance(caster, victim, &spell, None);
+    assert!((hit - 99.0).abs() < 0.001, "school-masked aura adds {hit}");
+    // Fire-only row does not apply to a Normal spell.
+    push_aura(
+        &mut map,
+        victim,
+        victim,
+        90_203,
+        aura_type::MOD_ATTACKER_SPELL_HIT_CHANCE,
+        2,
+        10,
+    );
+    let hit = map.magic_hit_chance(caster, victim, &spell, None);
+    assert!((hit - 99.0).abs() < 0.001, "wrong-school row ignored {hit}");
+}
+
+/// Area avoidance cuts area spells only.
+#[test]
+fn magic_hit_aoe_avoidance() {
+    let Fixture {
+        mut map,
+        stores,
+        caster,
+        victim,
+    } = setup(27);
+    let mut area = stores.spells.spells[&MAGIC_SPELL].clone();
+    area.effects[0].implicit_target_a = 15;
+    let single = stores.spells.spells[&MAGIC_SPELL].clone();
+    push_aura(
+        &mut map,
+        victim,
+        victim,
+        90_204,
+        aura_type::MOD_AOE_AVOIDANCE,
+        0,
+        4,
+    );
+    let area_hit = map.magic_hit_chance(caster, victim, &area, None);
+    assert!(
+        (area_hit - 92.0).abs() < 0.001,
+        "aoe cut applies {area_hit}"
+    );
+    let single_hit = map.magic_hit_chance(caster, victim, &single, None);
+    assert!(
+        (single_hit - 96.0).abs() < 0.001,
+        "single-target ignores aoe cut {single_hit}"
+    );
+}
+
+/// Mechanic resist applies on exact misc match.
+#[test]
+fn magic_hit_mechanic_resist() {
+    let Fixture {
+        mut map,
+        stores,
+        caster,
+        victim,
+    } = setup(28);
+    let mut spell = stores.spells.spells[&MAGIC_SPELL].clone();
+    spell.mechanic = 5; // MECHANIC_FEAR
+    push_aura(
+        &mut map,
+        victim,
+        victim,
+        90_205,
+        aura_type::MOD_MECHANIC_RESISTANCE,
+        5,
+        6,
+    );
+    let hit = map.magic_hit_chance(caster, victim, &spell, None);
+    assert!((hit - 90.0).abs() < 0.001, "mechanic resist cuts {hit}");
+    push_aura(
+        &mut map,
+        victim,
+        victim,
+        90_206,
+        aura_type::MOD_MECHANIC_RESISTANCE,
+        7,
+        20,
+    );
+    let hit = map.magic_hit_chance(caster, victim, &spell, None);
+    assert!(
+        (hit - 90.0).abs() < 0.001,
+        "wrong-mechanic row ignored {hit}"
+    );
+}
+
+/// Debuff resist applies by dispel type.
+#[test]
+fn magic_hit_debuff_resist() {
+    let Fixture {
+        mut map,
+        stores,
+        caster,
+        victim,
+    } = setup(29);
+    let mut spell = stores.spells.spells[&MAGIC_SPELL].clone();
+    spell.dispel = 4; // DISPEL_POISON
+    push_aura(
+        &mut map,
+        victim,
+        victim,
+        90_207,
+        aura_type::MOD_DEBUFF_RESISTANCE,
+        4,
+        2,
+    );
+    let hit = map.magic_hit_chance(caster, victim, &spell, None);
+    assert!((hit - 94.0).abs() < 0.001, "debuff resist cuts {hit}");
+}

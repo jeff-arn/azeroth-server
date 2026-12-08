@@ -121,23 +121,62 @@ impl Map {
     /// `spell_warlock_create_healthstone`.
     /// NOTE quirk: `if (!pCaster) SPELL_CAST_OK;`
     /// is a discarded expression, not a return — a null caster falls through.
-    #[allow(clippy::unused_self)] // UNMODELED gates
+    /// `spell_warlock_create_healthstone`
+    /// (`spell_warlock.cpp:290`): bag-space gate — the
+    /// equip error rides the packet seam and the cast
+    /// fails silently. Rank lookup is modeled in the
+    /// helper above.
     fn warlock_create_healthstone_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
         target: CastTarget,
     ) -> Option<u8> {
-        let _ = (caster, spell, target);
-        // UNMODELED: player-only gate, bag-space check, equip-error +
-        // `SPELL_FAILED_DONT_REPORT` (byte 27, no
-        // host constant). Rank lookup itself is modeled in the helper above.
+        let _ = target;
+        // Non-player casters fall through in the
+        // oracle (the no-op `SPELL_CAST_OK;`,
+        // `spell_warlock.cpp:294`).
+        if !caster.is_player() {
+            return None;
+        }
+        let item_id = self.warlock_create_healthstone_item_id(caster, spell.id);
+        if item_id == 0 {
+            return None;
+        }
+        let err = {
+            let (Some(p), Some(proto)) = (
+                self.player(caster),
+                self.stores.item_prototypes.get(item_id),
+            ) else {
+                return None;
+            };
+            self.can_store_auto(
+                p,
+                crate::inventory::NULL_BAG,
+                crate::inventory::NULL_SLOT,
+                proto,
+                1,
+                false,
+                None,
+            )
+            .err()
+        };
+        if let Some(e) = err {
+            self.send_equip_error(caster, e);
+            return Some(mangos_spells::defines::cast_result::FAILED_DONT_REPORT);
+        }
         None
     }
 
     // ===== spell_warlock_ritual_of_summoning spells: 698
 
-    /// `spell_warlock_ritual_of_summoning`.
+    /// `spell_warlock_ritual_of_summoning` (`spell_warlock.cpp:347`):
+    /// NARROWED per half — caster player + selection guid + same-raid
+    /// check need player-selection runtime (no slice queued; filing
+    /// candidate); target-in-combat (122), same-map-in-dungeon (141), and
+    /// battleground (61) failure codes have no host constants. The combat
+    /// gate belongs with unit-combat state, the dungeon-map gate with S12
+    /// (instance plumbing), the BG gate with S15 (BG/PvP).
     #[allow(clippy::unused_self)] // UNMODELED gates
     fn warlock_ritual_of_summoning_on_check_cast(
         &mut self,
@@ -146,13 +185,6 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, spell, target);
-        // UNMODELED (no player/raid/map seams in lane scope): caster must be a
-        // player (else byte 10 BAD_TARGETS); must have a selection target
-        // (else 10); selection must be a different player in the same raid
-        // (else 10); target in combat
-        // (byte 122, no host constant); dungeon maps require the same map
-        // (byte 141, no host constant); battleground caster fails (byte
-        // 61 NOT_HERE, no host constant).
         None
     }
 
@@ -172,9 +204,10 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // UNMODELED: `GetReactiveTarget(REACTIVE_DEFENSE)` — no reactive
-        // target store in the lane yet, so the BAD_TARGETS gate cannot
-        // be evaluated; returning None (allow) until it exists.
+        // UNMODELED (`spell_hunter.cpp:97`): `GetReactiveTarget` — no
+        // reactive-target store in the runtime (no slice queued; filing
+        // candidate). Fail-open by design: returns None (allow) until it
+        // exists, so Mongoose Bite stays usable without its dodge gate.
         None
     }
 
@@ -189,8 +222,9 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // UNMODELED: `GetReactiveTarget(REACTIVE_HUNTER_PARRY)` — no reactive
-        // target store in the lane yet; returning None (allow) until it exists.
+        // UNMODELED (`spell_hunter.cpp:109`): `GetReactiveTarget` — no
+        // reactive-target store in the runtime (no slice queued; filing
+        // candidate). Fail-open by design, as above.
         None
     }
 
@@ -269,9 +303,9 @@ impl Map {
     ) -> Option<u8> {
         let _ = (caster, target);
         // UNMODELED: the check reads the spell's item target and the item
-        // proto's level; `CastTarget` carries no item target and item
-        // protos are not in the lane runtime. returns
-        // `SPELL_FAILED_LOWLEVEL` (43) when `ItemLevel < 15`.
+        // proto's level (`ItemLevel < 15` -> `SPELL_FAILED_LOWLEVEL` (43));
+        // `CastTarget` carries no item target (cast-pipeline change, no
+        // slice queued; filing candidate).
         None
     }
 
@@ -351,21 +385,27 @@ impl Map {
 
     /// `spell_melodius_rapture`: the unit
     /// target must be a Deeprun Rat (entry 13016).
-    #[allow(clippy::unused_self)] // UNMODELED body
     fn melodius_rapture_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
         let _ = caster;
-        // Reachable part: fails with `SPELL_FAILED_BAD_TARGETS` when there is
-        // no unit target at all.
-        let Some(_victim) = Self::script_unit_target(target) else {
+        // Fails with `SPELL_FAILED_BAD_TARGETS` when
+        // there is no unit target at all or its
+        // entry is not the Deeprun Rat.
+        let Some(victim) = Self::script_unit_target(target) else {
             return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
         };
-        // UNMODELED: additionally requires `GetEntry == 13016`
-        // (NPC_DEEPRUN_RAT); target entry lookup is not in the lane runtime, so a
-        // wrong-entry unit target currently passes.
+        // `NPC_DEEPRUN_RAT`; players carry entry 0.
+        let entry = if victim.is_player() {
+            0
+        } else {
+            self.creatures.get(&victim).map_or(0, |c| c.info.entry)
+        };
+        if entry != 13016 {
+            return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
+        }
         None
     }
 
@@ -382,9 +422,9 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // The spell id is readable via `spell.id` at the arm site; the
-        // map-event gate below is not in the lane runtime.
-        // UNMODELED: scripted map event 3938 read -> `SPELL_FAILED_NOT_READY`.
+        // UNMODELED: scripted map-event 3938 read
+        // (`SPELL_FAILED_NOT_READY`) is S12 (instance trigger store; D33
+        // extends S12 with the zone-script notify + trigger store).
         None
     }
 

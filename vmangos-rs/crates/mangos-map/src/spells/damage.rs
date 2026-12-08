@@ -1544,6 +1544,24 @@ impl Map {
             .sum()
     }
 
+    /// Total aura modifier with exact misc-value match
+    /// (the oracle `GetTotalAuraModifierByMiscValue`
+    /// used for mechanic/debuff resists, where the
+    /// mask form would over-match).
+    pub(crate) fn total_aura_modifier_exact(
+        &self,
+        guid: ObjectGuid,
+        aura_type_id: u32,
+        misc_value: i32,
+    ) -> i32 {
+        self.aura_holders(guid)
+            .iter()
+            .flat_map(|h| h.effects.iter().flatten())
+            .filter(|e| e.aura_type == aura_type_id && e.misc_value == misc_value)
+            .map(|e| e.amount)
+            .sum()
+    }
+
     /// Total aura multiplier: product of
     /// `(100 + amount) / 100`.
     #[allow(clippy::cast_precision_loss)]
@@ -1563,15 +1581,21 @@ impl Map {
             .product()
     }
 
-    /// Magic spell hit chance as a percent: the
-    /// level-diff base plus the resist-miss-chance
-    /// spellmod (`MagicSpellHitChance`,
-    /// `SpellCaster.cpp:546`). Victim hit-chance
-    /// auras, area avoidance, mechanic/debuff resist
-    /// terms, and the attacker spell-hit-chance stat
-    /// are aura/stat runtime outside this slice
-    /// (recorded).
+    /// Magic spell hit chance as a percent
+    /// (`MagicSpellHitChance`, `SpellCaster.cpp:516`):
+    /// level-diff base, the resist-miss-chance
+    /// spellmod, the victim attacker-spell-hit aura by
+    /// school mask, the victim AoE-avoidance cut for
+    /// area spells, the mechanic/debuff resists, and
+    /// the attacker spell-hit aura. That aura sum IS
+    /// the oracle `m_modSpellHitChance` field — its
+    /// only writer is the aura-55 handler
+    /// (`SpellAuras.cpp:4907`), so there is no separate
+    /// ratings term in 1.12.
     #[allow(clippy::cast_precision_loss)]
+    // `school::mask` is `1 << school` for the 7 schools (max 64):
+    // the `i32` mask cast cannot wrap.
+    #[allow(clippy::cast_possible_wrap)]
     pub(crate) fn magic_hit_chance(
         &mut self,
         caster: ObjectGuid,
@@ -1601,6 +1625,47 @@ impl Map {
             true,
             applied_mods,
         );
+        // Victim attacker-spell-hit aura by school mask
+        // (`SpellCaster.cpp:583`). The mask is `1 << school`
+        // for the 7 schools (max 64), so the `i32` cast cannot wrap
+        // (function-level `cast_possible_wrap` allow covers this).
+        hit += self.total_aura_modifier(
+            victim,
+            aura_type::MOD_ATTACKER_SPELL_HIT_CHANCE,
+            Some(school::mask(spell.school) as i32),
+        ) as f32;
+        // AoE avoidance on area spells
+        // (`SpellCaster.cpp:588`).
+        if spell.effects.iter().any(|e| {
+            SpellEntry::is_area_effect_target(e.implicit_target_a)
+                || SpellEntry::is_area_effect_target(e.implicit_target_b)
+        }) {
+            hit -= self.total_aura_modifier(victim, aura_type::MOD_AOE_AVOIDANCE, None) as f32;
+        }
+        // Mechanic resist (`SpellCaster.cpp:594`).
+        #[allow(clippy::cast_possible_wrap)]
+        if spell.mechanic != 0 {
+            hit -= self.total_aura_modifier_exact(
+                victim,
+                aura_type::MOD_MECHANIC_RESISTANCE,
+                spell.mechanic as i32,
+            ) as f32;
+        }
+        // Debuff resist by dispel type
+        // (`SpellCaster.cpp:606`).
+        #[allow(clippy::cast_possible_wrap)]
+        {
+            hit -= self.total_aura_modifier_exact(
+                victim,
+                aura_type::MOD_DEBUFF_RESISTANCE,
+                spell.dispel as i32,
+            ) as f32;
+        }
+        // Attacker spell-hit aura
+        // (`SpellCaster.cpp:611`): this sum is the
+        // `m_modSpellHitChance` field itself (sole
+        // writer: the aura-55 handler).
+        hit += self.total_aura_modifier(caster, aura_type::MOD_SPELL_HIT_CHANCE, None) as f32;
         if spell_is_binary(spell) {
             hit *= 1.0 - self.spell_resist_chance(caster, victim, spell.school, false);
         }

@@ -50,6 +50,10 @@ const LOS_FACE_SPELL: u32 = 92_005;
 const LOS_ATTR_SPELL: u32 = 92_006;
 /// Creature template entry for victims/casters.
 const LOS_VICTIM_ENTRY: u32 = 92_010;
+/// Stand-in pet-target spell (first-effect A = PET).
+const LOS_PET_SPELL: u32 = 92_007;
+/// Stand-in next-swing combat spell.
+const LOS_SWING_SPELL: u32 = 92_008;
 /// Spell range row shared by the fixtures.
 const LOS_RANGE: u32 = 77;
 
@@ -185,6 +189,7 @@ fn unit_effect(effect_id: u32, target: u32) -> SpellEffectData {
     }
 }
 
+#[allow(clippy::too_many_lines)] // one fixture-store builder
 fn los_stores() -> WorldStores {
     let mut stores = WorldStores::empty();
     stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
@@ -252,6 +257,35 @@ fn los_stores() -> WorldStores {
     unit_spell.custom = 0;
     unit_spell.attributes = 0x0015_0010;
     stores.spells.spells.insert(LOS_ATTR_SPELL, unit_spell);
+    // Pet-target twin (first-effect A = PET).
+    stores.spells.spells.insert(
+        LOS_PET_SPELL,
+        SpellEntry {
+            id: LOS_PET_SPELL,
+            range_index: LOS_RANGE,
+            effects: [
+                unit_effect(effect::SCHOOL_DAMAGE, tgt::UNIT_CASTER_PET),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Next-swing combat twin: skips the range/facing tail.
+    stores.spells.spells.insert(
+        LOS_SWING_SPELL,
+        SpellEntry {
+            id: LOS_SWING_SPELL,
+            range_index: 2,
+            attributes: 0x0000_0400,
+            effects: [
+                unit_effect(effect::SCHOOL_DAMAGE, tgt::UNIT),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
     stores.spells.spells.insert(
         LOS_DEST_SPELL,
         SpellEntry {
@@ -520,7 +554,7 @@ fn check(
 ) -> CastOutcome {
     let spell = stores.spells.get(spell_id).cloned().expect("spell");
     let mut applied_mods = Vec::new();
-    map.check_target(caster, &spell, target, &mut applied_mods, triggered)
+    map.check_target(caster, &spell, target, &mut applied_mods, triggered, false)
 }
 
 /// Open ray (calc disabled, fail-open) starts.
@@ -648,6 +682,7 @@ fn dest_los_wall_blocks_player() {
         CastTarget::Dest(Position::new(20.0, 0.0, 10.0, 0.0)),
         &mut applied_mods,
         false,
+        false,
     );
     assert_eq!(
         outcome,
@@ -674,6 +709,7 @@ fn dest_los_creature_caster_skips() {
         &spell,
         CastTarget::Dest(Position::new(20.0, 0.0, 10.0, 0.0)),
         &mut applied_mods,
+        false,
         false,
     );
     assert_eq!(outcome, CastOutcome::Started);
@@ -827,6 +863,7 @@ fn facing_custom_bit_is_player_only() {
         CastTarget::Unit(victim),
         &mut applied_mods,
         false,
+        false,
     );
     assert_eq!(
         outcome,
@@ -877,6 +914,204 @@ fn target_faces_caster_shape() {
         &mut fx.map,
         &fx.stores,
         LOS_ATTR_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Started);
+}
+
+/// D1: pet-target cast with no pet fails `NO_PET`.
+#[test]
+fn pet_target_missing_fails_no_pet() {
+    let mut fx = setup_pair(31);
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_PET_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.caster),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Failed(cast_result::FAILED_NO_PET));
+}
+
+/// D1: aura-triggered pet-target cast with no pet fails silently.
+#[test]
+fn pet_target_aura_triggered_silent() {
+    let mut fx = setup_pair(32);
+    let spell = fx.stores.spells.spells[&LOS_PET_SPELL].clone();
+    let mut applied_mods = Vec::new();
+    let outcome = fx.map.check_target(
+        fx.caster,
+        &spell,
+        CastTarget::Unit(fx.caster),
+        &mut applied_mods,
+        true,
+        true,
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(cast_result::FAILED_DONT_REPORT)
+    );
+}
+
+/// D1: living pet across the wall fails `LINE_OF_SIGHT`.
+#[test]
+fn pet_target_blocked_los() {
+    let mut fx = setup_pair(33);
+    fx.map.set_vmaps_dir(Some(wall_dir("pet")), true, false);
+    let pet = fx
+        .map
+        .summon_creature(
+            LOS_VICTIM_ENTRY,
+            Position::new(15.0, 0.0, 10.0, 0.0),
+            ObjectGuid::EMPTY,
+            0,
+            0,
+        )
+        .expect("summon pet");
+    fx.map.pets.insert(
+        pet,
+        crate::pets::PetState {
+            owner: fx.caster,
+            pet_number: 1,
+            pet_type: mangos_entities::PET_TYPE_SUMMON,
+            created_by_spell: 0,
+            react_state: 0,
+            command_state: 0,
+            commanded_victim: None,
+            action_bar: [(0, 0); 10],
+            spells: Vec::new(),
+            teach_spells: Vec::new(),
+            loyalty_points: 0,
+            training_points: 0,
+            reset_talents_cost: 0,
+            reset_talents_time: 0,
+            enabled: true,
+        },
+    );
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_PET_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.caster),
+        false,
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT)
+    );
+}
+
+/// D1: living pet on the clear side starts.
+#[test]
+fn pet_target_clear_los_starts() {
+    let mut fx = setup_pair(34);
+    fx.map
+        .set_vmaps_dir(Some(wall_dir("petclear")), true, false);
+    let pet = fx
+        .map
+        .summon_creature(
+            LOS_VICTIM_ENTRY,
+            Position::new(5.0, 0.0, 10.0, 0.0),
+            ObjectGuid::EMPTY,
+            0,
+            0,
+        )
+        .expect("summon pet");
+    fx.map.pets.insert(
+        pet,
+        crate::pets::PetState {
+            owner: fx.caster,
+            pet_number: 1,
+            pet_type: mangos_entities::PET_TYPE_SUMMON,
+            created_by_spell: 0,
+            react_state: 0,
+            command_state: 0,
+            commanded_victim: None,
+            action_bar: [(0, 0); 10],
+            spells: Vec::new(),
+            teach_spells: Vec::new(),
+            loyalty_points: 0,
+            training_points: 0,
+            reset_talents_cost: 0,
+            reset_talents_time: 0,
+            enabled: true,
+        },
+    );
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_PET_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.caster),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Started);
+}
+
+/// D4: combat-range facing fails before range (oracle
+/// `:6961` precedes `:7017`) — behind and out of range
+/// reports `NOT_INFRONT`, not `OUT_OF_RANGE`.
+#[test]
+fn combat_range_facing_fails_before_range() {
+    let mut fx = setup_pair(35);
+    // Caster faces -x: the victim at +x is behind it.
+    fx.map.relocate_unit(
+        fx.caster,
+        Position::new(0.0, 0.0, 10.0, std::f32::consts::PI),
+    );
+    // Victim at 200: beyond the 30-yard max range.
+    fx.map
+        .relocate_unit(fx.victim, Position::new(200.0, 0.0, 10.0, 0.0));
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_SPELL + 100,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(cast_result::FAILED_UNIT_NOT_INFRONT)
+    );
+}
+
+/// D4: non-combat face-target keeps the oracle's
+/// range-then-face order — far and behind reports
+/// `OUT_OF_RANGE`.
+#[test]
+fn noncombat_face_keeps_range_first() {
+    let (mut map, stores, caster, victim) = setup_player_caster(36, 71, std::f32::consts::PI);
+    map.relocate_unit(victim, Position::new(200.0, 0.0, 10.0, 0.0));
+    let outcome = check(
+        &mut map,
+        &stores,
+        LOS_FACE_SPELL,
+        caster,
+        CastTarget::Unit(victim),
+        false,
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE)
+    );
+}
+
+/// D5: next-swing combat spells skip the range/facing
+/// tail — far victim still starts.
+#[test]
+fn next_swing_skips_range() {
+    let mut fx = setup_pair(37);
+    fx.map
+        .relocate_unit(fx.victim, Position::new(200.0, 0.0, 10.0, 0.0));
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_SWING_SPELL,
         fx.caster,
         CastTarget::Unit(fx.victim),
         false,

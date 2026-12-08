@@ -36,9 +36,9 @@
 //! unit/dest/corpse LOS and facing ride the static
 //! vmap tree (script-condition and chase in-reach LOS
 //! ride it too — S2 — no dynamic-GO LOS — S3 — and
-//! no pet-target LOS:
-//! `TARGET_UNIT_CASTER_PET` starts with no check-time
-//! LOS, `Spell.cpp:5702` unwired), cast pushback
+//! pet-target presence/vitality/LOS rides the
+//! check-time arm (`Spell.cpp:5679`, S9d; the charm
+//! fallback stays unmodeled), cast pushback
 //! and single-target channeling (with
 //! `DelayedChannel`) are implemented
 //! (persistent-area/dynamic-object channels pending),

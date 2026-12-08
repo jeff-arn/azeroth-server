@@ -20,8 +20,10 @@
 //! runtime; `spell_chain` rank fill uses the DB table
 //! only (equivalent given a complete `spell_chain`:
 //! higher ranks pre-fill at load exactly like the
-//! oracle's first-rank rows); `OnCheckProc` belongs
-//! to the later aura-script slice; the Flurry
+//! oracle's first-rank rows); `OnCheckProc` rides the
+//! aura-script dispatch at the oracle's position
+//! (empty table — no oracle script overrides it);
+//! the Flurry
 //! extra-attack (windfury) gate needs the
 //! `m_extraAttacks` runtime; Viscidus text emotes are
 //! cosmetic-only; weapon-enchant combat spells
@@ -831,16 +833,15 @@ impl Map {
     }
 
     /// `IsTriggeredAtSpellProcEvent` general path
-    /// (`UnitAuraProcHandler.cpp:234`): the 's
-    /// hard-coded per-spell pre-section, the Fear Ward
-    /// custom, and the outdoors gate are implemented;
-    /// the equipment-subclass gates are a recorded
-    /// deviation (no `EquippedItemClass` DBC columns or
-    /// equipment runtime at proc sites) and
-    /// `OnCheckProc` belongs to the later aura-script
-    /// slice. Returns (matched, event entry,
-    /// chance-roll failed after all other gates
-    /// passed).
+    /// (`UnitAuraProcHandler.cpp:234`): the hard-coded
+    /// per-spell pre-section, the `OnCheckProc` script
+    /// seam (empty table — no oracle script overrides
+    /// it), the Fear Ward custom, and the outdoors gate
+    /// are implemented; the equipment-subclass gates are
+    /// a recorded deviation (no `EquippedItemClass` DBC
+    /// columns or equipment runtime at proc sites).
+    /// Returns (matched, event entry, chance-roll failed
+    /// after all other gates passed).
     #[allow(clippy::too_many_arguments)]
     fn is_triggered_at_proc_event(
         &mut self,
@@ -867,8 +868,32 @@ impl Map {
         {
             return (matched, spe, roll_failed);
         }
+        // `OnCheckProc` script seam
+        // (`UnitAuraProcHandler.cpp:380`, S9d): after
+        // the version-gated customs, before the
+        // event-dependent customs (Fear Ward) and the
+        // event-flag path. No oracle script overrides
+        // it, so the default path runs; the seam
+        // exists so an override lands at the oracle's
+        // position.
+        let check_ctx = ProcHandlerCtx {
+            owner,
+            victim: other,
+            amount: args.amount,
+            original_amount: args.original_amount,
+            holder,
+            eff_index: 0,
+            aura_spell,
+            proc_spell,
+            proc_flag: side_flag,
+            proc_ex,
+            cooldown: 0,
+        };
+        if let Some(matched) = self.aura_script_on_check_proc(&check_ctx) {
+            return (matched, spe, false);
+        }
         // Fear Ward always procs on any Fear aimed at
-        // the holder (`UnitAuraProcHandler.cpp:376`,
+        // the holder (`UnitAuraProcHandler.cpp:387`,
         // `MECHANIC_FEAR` = 5).
         if let Some(spell) = proc_spell
             && aura_spell.id == 6346

@@ -74,6 +74,10 @@ const EXPLICIT_38: u32 = 92_008;
 const ROWLESS_38: u32 = 92_013;
 /// Database-dest B-combo (Breath-like 17086 shape).
 const BREATH_COMBO: u32 = 92_014;
+/// 46 shape with one listed script row.
+const EXPLICIT_46: u32 = 92_015;
+/// Rowless 46 shape (fail-closed probe).
+const ROWLESS_46: u32 = 92_016;
 const NOFILL_63: u32 = 92_009;
 const PROJECTILE: u32 = 92_010;
 const REFLECT_NUKE: u32 = 92_011;
@@ -351,6 +355,15 @@ fn s9c_stores() -> WorldStores {
         ROWLESS_38,
         damage_spell(ROWLESS_38, tgt::UNIT_SCRIPT_NEAR_CASTER, 0),
     );
+    // 46 twin with one listed row; rowless 46 probe.
+    stores.spells.spells.insert(
+        EXPLICIT_46,
+        damage_spell(EXPLICIT_46, tgt::LOCATION_SCRIPT_NEAR_CASTER, 0),
+    );
+    stores.spells.spells.insert(
+        ROWLESS_46,
+        damage_spell(ROWLESS_46, tgt::LOCATION_SCRIPT_NEAR_CASTER, 0),
+    );
     // Database-dest B-combo (17,16), instant.
     stores.spells.spells.insert(
         BREATH_COMBO,
@@ -377,6 +390,15 @@ fn s9c_stores() -> WorldStores {
         ),
         (
             EXPLICIT_38,
+            SpellScriptTargetEntry {
+                target_type: 1,
+                target_entry: LISTED,
+                condition_id: 0,
+                inverse_effect_mask: 0,
+            },
+        ),
+        (
+            EXPLICIT_46,
             SpellScriptTargetEntry {
                 target_type: 1,
                 target_entry: LISTED,
@@ -822,7 +844,7 @@ fn single_select_38_takes_explicit_target() {
     // `Spell.cpp:2932` with rows present: the
     // single-select shape resolves to the explicit
     // unit target instead of the caster fallback
-    // (entry-match validation stays deferred).
+    // (entry-match + radius validated, S9d).
     let (
         Fixture {
             mut map, caster, ..
@@ -1138,5 +1160,97 @@ fn looted_corpse_decay_accelerates() {
             .corpse_decay_timer,
         1_200_000,
         "looted release cuts the timer to respawn/3"
+    );
+}
+
+#[test]
+fn single_select_38_rejects_wrong_entry() {
+    // `Spell.cpp:715`: the explicit target's entry must
+    // match a row — an unlisted unit in radius takes no
+    // hit (check still starts: rows exist).
+    let (
+        Fixture {
+            mut map, caster, ..
+        },
+        _,
+    ) = setup(28);
+    let victim = summon_at(&mut map, UNLISTED, -8945.0, -130.0);
+    let victim_hp = health(&map, victim);
+    let outcome = map.cast_spell(
+        caster,
+        EXPLICIT_38,
+        CastTarget::Unit(victim),
+        cast_options(),
+    );
+    assert_eq!(outcome, CastOutcome::Started, "38 cast starts");
+    assert_eq!(health(&map, victim), victim_hp, "wrong entry untouched");
+}
+
+#[test]
+fn single_select_38_out_of_radius_dropped() {
+    // `Spell.cpp:729`: an explicit target outside the
+    // effect radius takes no hit even with a matching
+    // entry (check range still passes at 48 < 100).
+    let (
+        Fixture {
+            mut map, caster, ..
+        },
+        _,
+    ) = setup(29);
+    let victim = summon_at(&mut map, LISTED, -8900.0, -130.0);
+    let victim_hp = health(&map, victim);
+    let outcome = map.cast_spell(
+        caster,
+        EXPLICIT_38,
+        CastTarget::Unit(victim),
+        cast_options(),
+    );
+    assert_eq!(outcome, CastOutcome::Started, "38 cast starts");
+    assert_eq!(health(&map, victim), victim_hp, "out-of-radius untouched");
+}
+
+#[test]
+fn location_46_rowless_fails_closed() {
+    // `CheckScriptTargeting` (`Spell.cpp:650-665`): a 46
+    // cast with no script rows fails instead of hitting
+    // the caster fallback.
+    let (
+        Fixture {
+            mut map, caster, ..
+        },
+        _,
+    ) = setup(30);
+    let outcome = map.cast_spell(caster, ROWLESS_46, CastTarget::SelfCast, cast_options());
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS),
+        "rowless 46 fails closed"
+    );
+}
+
+#[test]
+fn location_46_hits_nearest_listed() {
+    // `Spell.cpp:2932-2943`: with rows, a targetless 46
+    // cast resolves the nearest row creature (listed at
+    // 2yd wins over unlisted at 3yd).
+    let (
+        Fixture {
+            mut map, caster, ..
+        },
+        _,
+    ) = setup(31);
+    let listed = summon_at(&mut map, LISTED, -8946.0, -130.0);
+    let unlisted = summon_at(&mut map, UNLISTED, -8945.0, -130.0);
+    let (listed_hp, unlisted_hp) = (health(&map, listed), health(&map, unlisted));
+    let outcome = map.cast_spell(caster, EXPLICIT_46, CastTarget::SelfCast, cast_options());
+    assert_eq!(outcome, CastOutcome::Started, "46 cast starts");
+    assert!(
+        health(&map, listed) < listed_hp,
+        "nearest listed takes the hit"
+    );
+    assert_eq!(
+        health(&map, unlisted),
+        unlisted_hp,
+        "farther unlisted untouched"
     );
 }

@@ -120,6 +120,9 @@ mod s9b_melee_spellmod_tests;
 mod s9c_shapes_projectile_tests;
 
 #[cfg(test)]
+mod s9d_spell_scripts_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

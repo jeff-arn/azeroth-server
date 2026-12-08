@@ -605,8 +605,7 @@ impl Map {
         if eff_index != 1 {
             return true;
         }
-        // UNMODELED: `unit_block_value` (ai.rs) is private at lane time;
-        // expose a `pub(crate)` seam, then this call stands as written.
+        // `unit_block_value` seam verified (`ai.rs`, S9d).
         let block = self.unit_block_value(caster);
         #[allow(clippy::cast_precision_loss)]
         {
@@ -631,15 +630,17 @@ impl Map {
         if eff_index != 0 {
             return true;
         }
-        // UNMODELED: `unit_set_power` (spells.rs) is private at lane time;
-        // expose a `pub(crate)` seam, then this call stands as written.
+        // `unit_set_power` seam verified (`spells/cooldown.rs`, S9d).
         self.unit_set_power(caster, mangos_spells::defines::power::RAGE, 0);
         true
     }
 
     // ===== spell_warrior_execute_dummy spells: 5308, 20658, 20660, 20661, 20662
-    // NEEDS-HOST: OnCast seam: spell cast after all checks + reagents. Wire as
-    // `spell_script_on_cast(caster, spell, victim: Option<ObjectGuid>, current_base_points: [i32; 3])`.
+    // NARROWED OnCast seam: `spell_script_on_cast(caster, spell, target)`
+    // carries no victim base-points channel (the `unit_power` seam it
+    // needed has since landed in `spells/cooldown.rs`); wiring the arm
+    // needs per-cast base-point threading through the cast pipeline (no
+    // slice queued; filing candidate).
     // fn warrior_execute_dummy_on_cast(
     //     &mut self,
     //     caster: ObjectGuid,
@@ -699,8 +700,10 @@ impl Map {
     }
 
     // ===== spell_warrior_sweeping_strikes spells: 12292
-    // NEEDS-HOST: OnHolderInit seam: `AuraHolder` creation, caster may be null.
-    // Wire at holder insert before shapeshift-strip checks.
+    // NARROWED (see the aura-side note): retention is the generic
+    // `IsRemovedOnShapeLost` gate, not an `OnHolderInit` script arm —
+    // no holder field + strip exemption in the Rust runtime (filing
+    // candidate after the 12292 DB check).
     // fn warrior_sweeping_strikes_on_holder_init(&mut self, holder: &mut AuraHolder) { ... }
 
     // ===== spell_shaman_flametongue_proc_dummy spells: 8026, 8028, 8029, 8248, 8253, 10445, 10523, 16343, 16344, 16389 (Flametongue Weapon/Totem Proc)
@@ -975,10 +978,10 @@ impl Map {
 
     // ===== spell_warlock_curse_of_agony_dummy spells: 18280
 
-    // NEEDS-HOST: OnEffectExecute seam: the effect dispatch path must carry the
-    // triggering aura's spell + base points for dummy 18280.
-    // Body is also version-gated (`<= CLIENT_BUILD_1_10_2`); at the default
-    // 1.12.1 build (5875) it compiles out entirely.
+    // ORACLE-DEAD at the 1.12.1 target: dummy 18280's body is inside
+    // `#if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_10_2`
+    // (`spell_warlock.cpp:162`) and compiles out at build 5875. The arm
+    // stays as documentation; no dispatch is wired by design.
     /// `spell_warlock_curse_of_agony_dummy`: re-applies the Agony tick damage as 18277
     /// with the aura caster's bonuses.
     #[allow(dead_code)] // NO-DISPATCHER-YET
@@ -1027,7 +1030,11 @@ impl Map {
     /// `warlock_create_healthstone_item_id`: rank-0/1/2 stone item per create
     /// spell, via the Improved Healthstone dummy.
     #[allow(clippy::items_after_statements)] // Table order
-    fn warlock_create_healthstone_item_id(&self, caster: ObjectGuid, spell_id: u32) -> u32 {
+    pub(super) fn warlock_create_healthstone_item_id(
+        &self,
+        caster: ObjectGuid,
+        spell_id: u32,
+    ) -> u32 {
         let mut rank = 0;
         if let Some(unit) = self.unit_base(caster) {
             for holder in &unit.auras {
@@ -1110,9 +1117,8 @@ impl Map {
             return true;
         }
         // Immediately finishes the cooldown for hunter abilities.
-        // NEEDS-HOST: `remove_some_cooldowns` is private to `customs.rs`;
-        // make it `pub(crate)` for lane use (same call shape as the
-        // Preparation arm there).
+        // `remove_some_cooldowns` is `pub(crate)` in `customs.rs` (S9d:
+        // seam verified landed).
         self.remove_some_cooldowns(caster, |entry| {
             entry.spell_family_name == 9 // SPELLFAMILY_HUNTER
                 && entry.id != 23989
@@ -1146,7 +1152,7 @@ impl Map {
         // bit 11 (0x800) | CF_HUNTER_MULTI_SHOT bit 12 (0x1000) |
         // CF_HUNTER_VOLLEY bit 13 (0x2000) | CF_HUNTER_AIMED_SHOT bit 17
         // (0x20000) = 0x23800.
-        // NEEDS-HOST: `remove_some_cooldowns` visibility (see readiness).
+        // `remove_some_cooldowns` visibility verified (see readiness).
         let self_spell = spell.id;
         self.remove_some_cooldowns(caster, |entry| {
             entry.spell_family_name == 9 // SPELLFAMILY_HUNTER
@@ -1178,7 +1184,7 @@ impl Map {
             return false;
         }
         // immediately finishes the cooldown on Frost spells
-        // NEEDS-HOST: `remove_some_cooldowns` visibility (see readiness).
+        // `remove_some_cooldowns` visibility verified (see readiness).
         self.remove_some_cooldowns(caster, |entry| {
             entry.spell_family_name == 3 // SPELLFAMILY_MAGE
                 && (mangos_spells::defines::school::mask(entry.school)
@@ -2246,15 +2252,10 @@ impl Map {
         // Knockback angle on the victim: direction from the victim toward the
         // caster.
         let angle = (caster_pos.y - victim_pos.y).atan2(caster_pos.x - victim_pos.x);
-        // UNMODELED: the anticheat-immune launched flag — no Rust runtime for
-        // the launched state.
-        // NEEDS-HOST: directed knockback along the explicit `angle` above
-        // (point-directed travel TOWARD the caster/wrap point). The existing
-        // `knock_back_from(victim, source, h, v)` knocks AWAY from the source
-        // and recomputes its own angle, so it would launch the victim the
-        // wrong way here; it is also private. Expose an angle-explicit seam,
-        // then call it with (`angle`, `horizontal_speed`, `vertical_speed`).
-        let _ = (angle, horizontal_speed, vertical_speed);
+        // Point-directed travel TOWARD the caster via
+        // the angle-explicit seam (S9d); the launched
+        // anticheat-immune flag stays unmodeled.
+        self.knock_back_along(victim, angle, horizontal_speed, vertical_speed);
         false
     }
 
@@ -2445,7 +2446,8 @@ impl Map {
     // ===== spell_gnomeregan_collecting_fallout spells: 12709
 
     /// `spell_gnomeregan_collecting_fallout`: only the pre-rolled effect fires.
-    /// `chosen_effect` is the NEEDS-HOST per-cast state from `OnInit`.
+    /// `chosen_effect` is the per-cast state from `OnInit` (wired via
+    /// `spell_script_on_init`).
     #[allow(clippy::unused_self)]
     fn gnomeregan_collecting_fallout_on_effect_execute(
         &mut self,
