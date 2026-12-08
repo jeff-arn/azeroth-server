@@ -82,6 +82,9 @@ mod cast_item_tests;
 mod cast_los_tests;
 
 #[cfg(test)]
+mod dynamic_collision_tests;
+
+#[cfg(test)]
 mod script_chase_los_tests;
 
 #[cfg(test)]

@@ -33,6 +33,8 @@ use mangos_protocol::update_field_table::offsets;
 use mangos_protocol::world::WorldPacket;
 use mangos_world_data::waypoints::WaypointPath;
 
+use crate::stores::WorldStores;
+
 use crate::map::{Map, MapEvent};
 
 /// Movement-generator-type values used here.
@@ -223,14 +225,52 @@ impl Heights {
         self.grids.get(&key).and_then(Option::as_ref)
     }
 
+    /// `TerrainInfo::GetAreaFlag`: the vmap WMO area override
+    /// first (z + 1.0 query, rejected when grid terrain sits
+    /// between the point and the vmap ground), then the grid
+    /// area flag, then the map-linked area fallback.
+    pub fn area_flag_at(&mut self, x: f32, y: f32, z: f32, stores: &WorldStores) -> u16 {
+        if let Some(hit) = self.vmaps.vmap_area_info(x, y, z + 1.0) {
+            let map_h = self.grid(x, y).map(|grid| grid.height(x, y));
+            let rejected = map_h.is_some_and(|h| z + 1.0 + 2.0 > h && h > hit.ground_z);
+            if !rejected {
+                let area_id =
+                    stores
+                        .wmo_areas
+                        .area_for_triple(hit.root_id, hit.adt_id, hit.group_id);
+                if area_id != 0 {
+                    if let Some(entry) = stores.areas.entry(area_id) {
+                        return u16::try_from(entry.explore_flag).unwrap_or(u16::MAX);
+                    }
+                }
+            }
+        }
+        match self.grid(x, y) {
+            Some(grid) => grid.area(x, y),
+            None => u16::try_from(stores.areas.flag_by_map_id(self.map_id)).unwrap_or(u16::MAX),
+        }
+    }
+
+    /// `TerrainInfo::IsOutdoors`: no vmap area info reads
+    /// outside by default; otherwise the `IsOutdoorWMO`
+    /// bit (`0x8000`) of the WMO flags.
+    pub fn is_outdoors(&mut self, x: f32, y: f32, z: f32) -> bool {
+        /// `IsOutdoorWMO` mask.
+        const OUTDOOR_WMO: u32 = 0x8000;
+        self.vmaps
+            .vmap_area_info(x, y, z + 1.0)
+            .is_none_or(|hit| hit.mogp_flags & OUTDOOR_WMO != 0)
+    }
+
     /// `Map::GetHeight(x, y, zHint)` `GridMap` subset: the
     /// grid height when the tile is loaded and the height
     /// is not the invalid sentinel, else the hint.
     pub fn ground_z(&mut self, x: f32, y: f32, z_hint: f32) -> f32 {
         let map_height = self.grid(x, y).map(|grid| grid.height(x, y));
         if self.vmaps.height_enabled() {
-            // Static height-calc transcription. The dynamic-tree max
-            // of map height is not modeled (recorded).
+            // `Map::GetHeight`: `max` of the static side and the
+            // dynamic tree. The dynamic probe mirrors the first
+            // static probe's adapted search distance.
             use mangos_assets::gridmap::INVALID_HEIGHT_VALUE;
             /// `DEFAULT_HEIGHT_SEARCH`.
             const DEFAULT_HEIGHT_SEARCH: f32 = 10.0;
@@ -255,7 +295,7 @@ impl Heights {
                     .vmaps
                     .vmap_height(x, y, map_h + 2.0, DEFAULT_HEIGHT_SEARCH);
             }
-            let out = if vmap_h > INVALID_HEIGHT {
+            let static_out = if vmap_h > INVALID_HEIGHT {
                 if map_h > INVALID_HEIGHT && z_hint >= map_h && vmap_h <= map_h {
                     map_h
                 } else {
@@ -263,6 +303,16 @@ impl Heights {
                 }
             } else {
                 map_h
+            };
+            let dynamic_h = self.vmaps.dynamic_tree_height(x, y, z2, search);
+            let out = if dynamic_h > INVALID_HEIGHT_VALUE {
+                if static_out > INVALID_HEIGHT_VALUE {
+                    static_out.max(dynamic_h)
+                } else {
+                    dynamic_h
+                }
+            } else {
+                static_out
             };
             // Callers here expect a usable z; the original
             // returns the sentinel and lets its callers
@@ -796,15 +846,18 @@ impl Map {
             }
         }
         // Server-side player relocation shares the original
-        // set-position discovery check.
+        // set-position discovery check (plus the tavern
+        // exit box, the `CheckAreaExploreAndOutdoor`
+        // outdoor arm).
         #[allow(clippy::float_cmp)]
         if guid.is_player() && (old.x != position.x || old.y != position.y || old.z != position.z) {
             self.check_area_explore(guid);
+            self.check_tavern_exit(guid);
         }
     }
 
     /// Map height (`GridMap` + vmap static
-    /// tree; dynamic-tree max not modeled).
+    /// tree, maxed with the dynamic tree).
     pub fn ground_z(&mut self, x: f32, y: f32, z_hint: f32) -> f32 {
         self.heights.ground_z(x, y, z_hint)
     }
@@ -833,9 +886,9 @@ impl Map {
     /// (`Map::isInLineOfSight` defaults
     /// `ignoreM2Model` true). Vmap-wide gating is the
     /// helper's own fail-open (`vmap.enableLOS` off,
-    /// `World.cpp:925`, or no tiles → clear); the
-    /// dynamic tree (S3) fails open here, exactly like
-    /// a missing tile. Missing positions fail closed
+    /// `World.cpp:925`, or no tiles → clear); the dynamic
+    /// tree ANDs in (always resident, `CheckDynamicTreeLoS`).
+    /// Missing positions fail closed
     /// (the oracle's `!IsInMap` arm). Micro-deviations:
     /// zero-distance pairs take the host `p1 == p2`
     /// shortcut instead of the oracle's `IsWithinDist`
@@ -853,13 +906,14 @@ impl Map {
         self.is_in_line_of_sight(sp.x, sp.y, sp.z + height, tp.x, tp.y, tp.z + 1.0, true)
     }
 
-    /// Read-only `IsWithinLOSInMap` static half for
-    /// `&self` call sites (script conditions — the loot
-    /// ladder relies on a `&self` precompute pattern, so
-    /// lazy tile loading is unavailable there): `None`
-    /// when a needed tile is not resident yet; callers
-    /// fail open (clear), exactly like a missing tile.
-    /// Heights and M2 handling match `object_los_clear`.
+    /// Read-only `IsWithinLOSInMap` for `&self` call sites
+    /// (script conditions — the loot ladder relies on a
+    /// `&self` precompute pattern, so lazy tile loading is
+    /// unavailable there): static over resident tiles plus
+    /// the always-resident dynamic tree. `None` when a
+    /// needed tile is not resident yet; callers fail open
+    /// (clear), exactly like a missing tile. Heights and M2
+    /// handling match `object_los_clear`.
     pub(crate) fn object_los_clear_loaded(
         &self,
         source: ObjectGuid,
@@ -883,8 +937,8 @@ impl Map {
         )
     }
 
-    /// `Map::IsWithinLOS` static half
-    /// (`VMapManager2::isInLineOfSight`).
+    /// `Map::isInLineOfSight` (static `VMapManager2` half
+    /// AND the dynamic tree, `CheckDynamicTreeLoS`).
     #[allow(clippy::too_many_arguments)]
     pub fn is_in_line_of_sight(
         &mut self,
@@ -901,9 +955,9 @@ impl Map {
             .is_in_line_of_sight(x1, y1, z1, x2, y2, z2, ignore_m2)
     }
 
-    /// `Map::GetLosHitPosition` static half
-    /// (dynamic gameobject tree not modeled):
-    /// trimmed destination on hit.
+    /// `Map::GetLosHitPosition`: static half first, then
+    /// the dynamic half from the source toward the static
+    /// hit; trimmed destination on hit.
     #[allow(clippy::too_many_arguments)]
     pub fn get_los_hit_position(
         &mut self,

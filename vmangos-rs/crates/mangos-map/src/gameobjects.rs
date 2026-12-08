@@ -208,6 +208,9 @@ impl Map {
         self.cells.entry(cell).or_default().gameobjects.insert(guid);
         self.gameobjects.insert(guid, go);
         self.go_runtime.insert(guid, GoRuntime::default());
+        // Dynamic collision filing (`AddToWorld` →
+        // `InsertGameObjectModel`).
+        self.insert_dynamic_go_for(guid);
         // `Add` grid notification: nearby players
         // re-scan so the create reaches stationary
         // viewers (dynobject precedent).
@@ -1571,6 +1574,74 @@ impl Map {
             }
         }
         best.map(|(guid, _)| guid)
+    }
+
+    /// `GameObject::UpdateCollisionState`: chests collide only at
+    /// loot `GO_READY`, everything else at `GO_STATE_READY`.
+    /// Read live, never cached: loot/state writes land through
+    /// many arms, so the map tick refreshes the filed flag from
+    /// this helper instead of hooking every write.
+    pub(crate) fn dynamic_go_enabled(&self, guid: ObjectGuid) -> bool {
+        let Some(go) = self.gameobjects.get(&guid) else {
+            return false;
+        };
+        if go.info.go_type == GO_TYPE_CHEST {
+            self.go_runtime
+                .get(&guid)
+                .is_some_and(|r| r.loot_state == GO_LOOT_READY)
+        } else {
+            go.world.object.values().get_u32(offsets::GAMEOBJECT_STATE) == GO_STATE_READY
+        }
+    }
+
+    /// File a fresh gameobject into the dynamic collision tree
+    /// (`AddToWorld` → `InsertGameObjectModel` +
+    /// `UpdateCollisionState`). Scale rides the live object
+    /// scale (`GetObjectScale`); yaw rides the world
+    /// orientation (`GetOrientation`).
+    pub(crate) fn insert_dynamic_go_for(&mut self, guid: ObjectGuid) {
+        let Some(go) = self.gameobjects.get(&guid) else {
+            return;
+        };
+        let pos = go.world.position();
+        let scale = go.world.object.object_scale();
+        let info = go.info.clone();
+        let enabled = self.dynamic_go_enabled(guid);
+        self.heights
+            .vmaps()
+            .insert_dynamic_go(guid, &info, pos.x, pos.y, pos.z, pos.o, scale, enabled);
+    }
+
+    /// Relocate a filed gameobject (`GameObjectModel::Relocate` +
+    /// re-insert): the S12 transport seam calls this when a
+    /// colliding gameobject moves, and no in-tree caller moves a
+    /// GO yet (transports are static until S12).
+    pub fn relocate_dynamic_go_for(&mut self, guid: ObjectGuid) {
+        let Some(go) = self.gameobjects.get(&guid) else {
+            return;
+        };
+        let pos = go.world.position();
+        let scale = go.world.object.object_scale();
+        let info = go.info.clone();
+        self.heights
+            .vmaps()
+            .relocate_dynamic_go(guid, &info, pos.x, pos.y, pos.z, pos.o, scale);
+    }
+
+    /// `Map::Update` dynamic-tree arm (`m_dynamicTree.update`):
+    /// refresh enable flags from live GO state and drop entries
+    /// whose GO is gone (despawn files removal directly; this
+    /// closes respawn/despawn races instead of trusting every
+    /// write site).
+    pub(crate) fn reconcile_dynamic_tree(&mut self) {
+        for guid in self.heights.vmaps().dynamic_guids() {
+            if self.gameobjects.contains_key(&guid) {
+                let enabled = self.dynamic_go_enabled(guid);
+                self.heights.vmaps().refresh_dynamic_go(guid, enabled);
+            } else {
+                self.heights.vmaps().remove_dynamic_go(guid);
+            }
+        }
     }
 
     /// The `FISHINGNODE` splash broadcast (

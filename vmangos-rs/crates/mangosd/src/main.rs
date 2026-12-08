@@ -1830,6 +1830,10 @@ struct DbcTables {
     /// bars; empty when the file is absent — icon-less records are
     /// skipped rather than guessed).
     spell_icons: mangos_world_data::spell_icons::SpellIcons,
+    /// `WMOAreaTable.dbc` triple to area id (vmap WMO area-flag
+    /// overrides; empty when the file is absent — the grid area
+    /// flag stands rather than guessed).
+    wmo_areas: mangos_world_data::wmo_area::WmoAreaStore,
 }
 
 #[allow(clippy::too_many_lines)] // flat per-store DBC assembly, one block per table
@@ -2073,6 +2077,35 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
         );
         mangos_world_data::spell_icons::SpellIcons::default()
     };
+    // Produced fields of `niiixxxxxiixxxxxxxxx`: 0 id, 1 root
+    // (`m_WMOID`), 2 adt (`m_NameSetID`), 3 group
+    // (`m_WMOGroupID`), 4 flags, 5 area (`m_AreaTableID`).
+    // Triple ids stay signed (`as i32`), matching the C++
+    // `int32` columns. An absent file is a warning, not a boot
+    // error: area flags fall back to the grid flag rather than
+    // guessing. A present-but-unparsable file stays a boot
+    // error like the rest.
+    // DBC int32 columns read as u32 bits, like the file's other signed words.
+    #[allow(clippy::cast_possible_wrap)]
+    let wmo_areas = if dbc_dir.join(formats::WMO_AREA_TABLE.file).exists() {
+        mangos_world_data::wmo_area::WmoAreaStore::from_entries(
+            read_store(formats::WMO_AREA_TABLE)?
+                .iter()
+                .map(|row| mangos_world_data::wmo_area::WmoAreaEntry {
+                    root_id: uint(row, 1) as i32,
+                    adt_id: uint(row, 2) as i32,
+                    group_id: uint(row, 3) as i32,
+                    area_id: uint(row, 5),
+                })
+                .collect(),
+        )
+    } else {
+        log.out(
+            Level::Basic,
+            "WMOAreaTable.dbc absent: vmap WMO area-flag overrides will fall back to grid flags",
+        );
+        mangos_world_data::wmo_area::WmoAreaStore::default()
+    };
     let world_map_areas = if dbc_dir.join(formats::WORLD_MAP_AREA.file).exists() {
         mangos_world_data::world_map_area::WorldMapAreas::from_entries(
             read_store(formats::WORLD_MAP_AREA)?.iter().map(|row| {
@@ -2099,6 +2132,7 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
         chat_channels,
         auction_houses,
         world_map_areas,
+        wmo_areas,
         spell_icons,
         locks,
         durability,
@@ -2625,6 +2659,7 @@ fn load_phase4_stores(
         chat_channels,
         auction_houses,
         world_map_areas,
+        wmo_areas,
         spell_icons,
         locks,
         durability,
@@ -3161,6 +3196,7 @@ fn load_phase4_stores(
         loot: loot_stores,
         fishing_base_skills,
         world_map_areas,
+        wmo_areas,
         spell_icons,
     });
 

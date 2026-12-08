@@ -8,9 +8,10 @@
 //! error logged; friendly-target selection uses the local hostility check
 //! (creature<->player); saved variables and instance data are in-memory
 //! only; `CONDITION_LOCAL_TIME` uses UTC instead of the host local zone;
-//! `CONDITION_LINE_OF_SIGHT` rides the static vmap tree
-//! (read-only resident-tiles probe, fail-open where the
-//! dynamic half is absent — S3); chase in-reach LOS is
+//! `CONDITION_LINE_OF_SIGHT` rides the vmap tree
+//! (read-only resident-tiles probe: static over resident
+//! tiles plus the always-resident dynamic tree, fail-open
+//! where static tiles are absent); chase in-reach LOS is
 //! wired in `motion.rs` the same way.
 
 use mangos_guid::ObjectGuid;
@@ -565,10 +566,11 @@ impl Map {
                 // `Conditions.cpp:428`
                 // (`source->IsWithinLOSInMap(target)`):
                 // source collision height to the target
-                // check position (+1.0), through the static
-                // vmap tree. Read-only probe: unloaded tiles
-                // fail open like missing tiles (S3 owns the
-                // dynamic half); missing objects fail closed
+                // check position (+1.0), through the vmap
+                // tree (static over resident tiles plus the
+                // dynamic tree). Read-only probe: unloaded
+                // static tiles fail open like missing tiles;
+                // missing objects fail closed
                 // (the oracle's `!IsInMap` arm). Facing is
                 // never consulted here.
                 let (Some(s), Some(t)) = (source, target) else {
@@ -2480,6 +2482,9 @@ impl Map {
         let Some(go) = self.gameobjects.remove(&guid) else {
             return;
         };
+        // Dynamic collision removal (`RemoveFromWorld` →
+        // `RemoveGameObjectModel`).
+        self.heights.vmaps().remove_dynamic_go(guid);
         let cell = Self::cell_of(go.world.position());
         if let Some(c) = self.cells.get_mut(&cell) {
             c.gameobjects.remove(&guid);

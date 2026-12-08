@@ -278,6 +278,7 @@ fn bench_eventai_pillager() {
                     locks: mangos_world_data::locks::LockStore::default(),
                     fishing_base_skills: mangos_world_data::fishing::FishingBaseSkills::default(),
                     world_map_areas: mangos_world_data::world_map_area::WorldMapAreas::default(),
+                    wmo_areas: mangos_world_data::wmo_area::WmoAreaStore::default(),
                     spell_icons: mangos_world_data::spell_icons::SpellIcons::default(),
                     weather_chances: mangos_world_data::weather::WeatherChanceStore::default(),
                     waypoints,

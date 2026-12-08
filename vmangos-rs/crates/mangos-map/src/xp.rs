@@ -973,6 +973,46 @@ impl Map {
             packet: build_exploration_experience(area.id, xp),
         });
     }
+
+    /// `Player::CheckAreaExploreAndOutdoor` tavern arm: a player
+    /// resting in a tavern who steps outside the inn trigger box
+    /// (and is outdoors — under a WMO roof the rest stands)
+    /// drops to `REST_TYPE_NO`. A missing trigger entry also
+    /// clears, like the oracle's null-`AreaTriggerEntry` arm.
+    /// Called on relocation beside `check_area_explore`. Dead
+    /// is gated here; taxi/cinematic have no Rust layer (same
+    /// as `check_area_explore`).
+    pub(crate) fn check_tavern_exit(&mut self, player: ObjectGuid) {
+        use mangos_entities::player::RestType;
+        let Some(entry) = self.players.get(&player) else {
+            return;
+        };
+        // Dead players hold their rest (`CheckAreaExploreAndOutdoor`
+        // gate; taxi/cinematic gates have no Rust layer yet —
+        // `check_area_explore` gates on alive only too).
+        if !entry.player.unit.is_alive() {
+            return;
+        }
+        if entry.player.rest_type != RestType::InTavern {
+            return;
+        }
+        let trigger_id = entry.player.inn_trigger_id;
+        let position = entry.player.unit.world.position();
+        let inside =
+            self.stores.area_triggers.get(trigger_id).is_some_and(|at| {
+                at.contains(self.map_id, position.x, position.y, position.z, 0.0)
+            });
+        if inside {
+            return;
+        }
+        if !self.heights.is_outdoors(position.x, position.y, position.z) {
+            return;
+        }
+        let now_ms = u64::from(self.now_ms);
+        if let Some(entry) = self.players.get_mut(&player) {
+            entry.player.set_rest_type(RestType::No, 0, now_ms);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -50,6 +50,7 @@ pub mod trainer_spells;
 pub mod vendor_items;
 pub mod waypoints;
 pub mod weather;
+pub mod wmo_area;
 pub mod world_map_area;
 
 pub use load_report::LoadReport;

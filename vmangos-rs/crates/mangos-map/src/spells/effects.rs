@@ -1378,8 +1378,8 @@ impl Map {
     /// toward `from + dist·angle` (back point wins),
     /// allowed-position Z, the two vmap line-of-sight
     /// trims at collision-height offsets (−1.0
-    /// horizontal, −0.5 vertical; static tree only —
-    /// the dynamic gameobject half is not modeled),
+    /// horizontal, −0.5 vertical; static tree plus the
+    /// dynamic gameobject half via `get_los_hit_position`),
     /// then the 10-step Z-safety walkback and
     /// coordinate normalization. The water-surface arm
     /// rides the same `ground_z` approximation as the

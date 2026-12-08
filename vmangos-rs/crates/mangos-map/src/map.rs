@@ -1241,16 +1241,12 @@ impl Map {
         Some(player)
     }
 
-    /// `GetAreaFlag` over the `GridMap`
-    /// area flags. `VMap` WMO area overrides are deferred
-    /// with the rest of the vmap port; a missing grid tile
-    /// falls back to the map's linked-area flag
-    /// (the map-linked area fallback), as does.
+    /// `TerrainInfo::GetAreaFlag`: vmap WMO area overrides,
+    /// then the grid area flag, then the map-linked area
+    /// fallback (the `Heights` half owns the query order).
     pub(crate) fn area_flag_at(&mut self, position: Position) -> u16 {
-        match self.heights.grid(position.x, position.y) {
-            Some(grid) => grid.area(position.x, position.y),
-            None => self.stores.areas.flag_by_map_id(self.map_id) as u16,
-        }
+        self.heights
+            .area_flag_at(position.x, position.y, position.z, &self.stores)
     }
 
     /// `GetZoneAndAreaId`.
@@ -1318,11 +1314,11 @@ impl Map {
     /// zone that is not PvP-enforced for this player puts
     /// them in `REST_TYPE_IN_CITY`; any other zone change
     /// clears rest unless they are inn-resting (tavern
-    /// exit is the areatrigger box check, still not implemented here —
-    /// tavern rest therefore survives zone changes exactly
-    /// as in the, but is not cleared on foot within
-    /// the zone). PvP/duel side effects of `UpdateZone`
-    /// remain with their own systems.
+    /// exit is the relocation-time areatrigger box check in
+    /// `check_tavern_exit`, so in-tavern rest survives zone
+    /// changes exactly as in the oracle but clears on foot
+    /// outside the inn box). PvP/duel side effects of
+    /// `UpdateZone` remain with their own systems.
     pub fn update_player_zone(&mut self, guid: ObjectGuid, force: bool) {
         let Some(position) = self
             .players
@@ -1828,6 +1824,9 @@ impl Map {
         let cell = Self::cell_of(go.world.position());
         self.cells.entry(cell).or_default().gameobjects.insert(guid);
         self.gameobjects.insert(guid, go);
+        // Dynamic collision filing (`AddToWorld` →
+        // `InsertGameObjectModel`).
+        self.insert_dynamic_go_for(guid);
         self.instance_on_object_create(guid);
         self.go_ai_create(guid);
         // BG event registration (`OnObjectDBLoad`).
@@ -2465,6 +2464,9 @@ impl Map {
             // (discovery arm; delays only under a
             // nonzero `Movement.RelocationVmapsCheckDelay`).
             self.check_area_explore(guid);
+            // Tavern rest exit box (`CheckAreaExploreAndOutdoor`
+            // outdoor arm).
+            self.check_tavern_exit(guid);
         }
         if relocation_due {
             if let Some(entry) = self.players.get_mut(&guid) {
@@ -2637,6 +2639,9 @@ impl Map {
         // dynamic GO lifetime + trap
         // triggers (`Update`).
         self.update_gameobjects();
+        // Dynamic-tree enable refresh + orphan reconcile
+        // (`m_dynamicTree.update`).
+        self.reconcile_dynamic_tree();
         // escort/follower AI
         // (`npc_escortAI`/`UpdateAI`).
         self.update_escorts(diff_ms);
