@@ -129,6 +129,9 @@ mod s9x1_custom_proc_tests;
 mod s9x2_gap_tests;
 
 #[cfg(test)]
+mod s9x3_gap_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

@@ -1318,10 +1318,8 @@ impl SpellEntry {
         const ATTR_ALLOW_WHILE_MOUNTED: u32 = 0x0100_0000;
         const ATTR_EX_PREVENTS_ANIM: u32 = 0x0004_0000;
         const PREVENTION_SILENCE: u32 = 1;
-        // Ids absent from `defines::aura`: obs-mod health/mana are
-        // unofficial 20/21, trackers 44/45/151.
-        const OBS_MOD_HEALTH: u32 = 20;
-        const OBS_MOD_MANA: u32 = 21;
+        // Ids absent from `defines::aura`: trackers 44/45/151
+        // (obs-mod health/mana ride `defines::aura` now).
         const TRACK_CREATURES: u32 = 44;
         const TRACK_RESOURCES: u32 = 45;
         const TRACK_STEALTHED: u32 = 151;
@@ -1339,8 +1337,8 @@ impl SpellEntry {
                     let mut drink = false;
                     for eff in &self.effects {
                         match eff.apply_aura_name {
-                            x if x == aura::MOD_REGEN || x == OBS_MOD_HEALTH => food = true,
-                            x if x == aura::MOD_POWER_REGEN || x == OBS_MOD_MANA => {
+                            x if x == aura::MOD_REGEN || x == aura::OBS_MOD_HEALTH => food = true,
+                            x if x == aura::MOD_POWER_REGEN || x == aura::OBS_MOD_MANA => {
                                 drink = true;
                             }
                             _ => {}

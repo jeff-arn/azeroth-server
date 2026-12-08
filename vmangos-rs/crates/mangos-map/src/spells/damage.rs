@@ -375,6 +375,35 @@ impl Map {
         if out > 0.0 { out } else { 0.0 }
     }
 
+    /// White-swing Taken (`Unit::DealMeleeDamage`,
+    /// `Unit.cpp:1337` via `MeleeDamageBonusTaken` with a
+    /// null proto): victim flat `MOD_MELEE_DAMAGE_TAKEN`
+    /// plus normal-school `MOD_DAMAGE_TAKEN`, times the
+    /// normal-school and melee Taken pct arms,
+    /// positivity-gated. The school mask is always
+    /// normal here (weapon damage schools are
+    /// unmodeled, like the Done school arm), so the
+    /// oracle's dampen-magic clamp, reachable only for
+    /// non-normal schools with a null proto, stays
+    /// unreachable, same degenerate arm as the spell
+    /// path documents.
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn white_swing_damage_taken(&self, victim: ObjectGuid, damage: f32) -> f32 {
+        const NORMAL_MASK: i32 = 1;
+        #[allow(clippy::cast_possible_wrap)]
+        let taken_flat = (self.total_aura_modifier(victim, aura_type::MOD_MELEE_DAMAGE_TAKEN, None)
+            + self.total_aura_modifier(victim, aura_type::MOD_DAMAGE_TAKEN, Some(NORMAL_MASK)))
+            as f32;
+        let taken_pct =
+            self.total_aura_multiplier(
+                victim,
+                aura_type::MOD_DAMAGE_PERCENT_TAKEN,
+                Some(NORMAL_MASK),
+            ) * self.total_aura_multiplier(victim, aura_type::MOD_MELEE_DAMAGE_TAKEN_PCT, None);
+        let out = (damage + taken_flat) * taken_pct;
+        if out > 0.0 { out } else { 0.0 }
+    }
+
     /// Max positive/negative aura modifier over holders.
     pub(crate) fn max_aura_modifier(&self, guid: ObjectGuid, kind: u32, positive: bool) -> i32 {
         let holders = self.aura_holders(guid);
@@ -557,7 +586,21 @@ impl Map {
     /// or fit the caster's attack-type weapon.
     fn weapon_hit_chance(&self, caster: ObjectGuid, spell: &SpellEntry) -> i32 {
         let ranged = spell.dmg_class == dmg_class::RANGED;
-        let slot = if ranged { 17 } else { 15 };
+        self.weapon_hit_chance_slot(caster, if ranged { 17 } else { 15 })
+    }
+
+    /// White-swing hit chance (`Unit::MeleeMissChanceCalc`,
+    /// `Unit.cpp:2653`): the weapon-fit `MOD_HIT_CHANCE`
+    /// sum for the swinging hand (main 15, off 16 —
+    /// `GetWeaponForAttack(attType)`). Creature
+    /// class-restricted sources stay 0 here (no virtual
+    /// items, same record as the off-hand seam).
+    pub(crate) fn white_swing_hit_chance(&self, attacker: ObjectGuid, offhand: bool) -> i32 {
+        self.weapon_hit_chance_slot(attacker, if offhand { 16 } else { 15 })
+    }
+
+    /// Slot-indexed weapon-hit sum backing both arms above.
+    fn weapon_hit_chance_slot(&self, caster: ObjectGuid, slot: u8) -> i32 {
         let mut bonus = 0i32;
         for holder in self.aura_holders(caster) {
             let Some(source) = self.stores.spells.get(holder.spell_id) else {
@@ -971,11 +1014,28 @@ impl Map {
                             aura_type::MOD_DAMAGE_DONE_CREATURE,
                             Some(creature_type_mask),
                         ) as f32;
+                    // Creature-rank percent (`SpellCaster.cpp:1081`):
+                    // non-weapon-based spells from non-player-owned
+                    // creatures scale by rank, same gate as the
+                    // magic arm.
+                    let rank_pct = if !weapon_based
+                        && let Some(creature) = self.creatures.get(&caster)
+                        && !self
+                            .pet_owner(caster)
+                            .is_some_and(|o| self.players.contains_key(&o))
+                    {
+                        self.config
+                            .creature_rates
+                            .spell_damage_by_rank(creature.info.rank)
+                    } else {
+                        1.0
+                    };
                     // Hunter-pet happiness
                     // (`SpellCaster.cpp:1100`): the spell
                     // Done arm already carries it; melee
                     // shares the shape.
-                    let mut done_pct = self.melee_done_pct_school(caster, school_mask, ranged);
+                    let mut done_pct =
+                        self.melee_done_pct_school(caster, school_mask, ranged) * rank_pct;
                     if self
                         .pets
                         .get(&caster)
@@ -1037,16 +1097,23 @@ impl Map {
                     true,
                     applied_mods.as_deref_mut(),
                 );
-                if spell.attributes_ex3 & 0x2000_0000 == 0 {
-                    #[allow(clippy::cast_possible_wrap)]
-                    let school_mask = 1i32 << spell.school;
-                    let pct = self.total_aura_multiplier(
-                        victim,
-                        aura_type::MOD_DAMAGE_PERCENT_TAKEN,
-                        Some(school_mask),
-                    );
-                    damage_f *= pct;
-                }
+                // Direct-melee Taken (`MeleeDamageBonusTaken`,
+                // `Unit.cpp:5837` via `SpellCaster.cpp:973`):
+                // flat melee/ranged + school-mask flat times
+                // the school + melee/ranged Taken pct arms.
+                // The Taken arm carries no EX3 caster-mod
+                // gate in the oracle (that gate is
+                // Done-side only), so it runs even when
+                // the Done arm above was skipped.
+                damage_f = self.melee_damage_bonus_taken(
+                    victim,
+                    spell,
+                    eff_index as usize,
+                    damage_f,
+                    false,
+                    1,
+                    applied_mods.as_deref_mut(),
+                );
             }
         } else if dot {
             let stack = aura_holder
@@ -2159,6 +2226,51 @@ impl Map {
             })
             .map(|e| (100.0 + e.amount as f32) / 100.0)
             .product()
+    }
+
+    /// Total threat modifier for `hated`
+    /// (`Unit::ApplyTotalThreatModifier`, `Unit.cpp:7515`
+    /// over `Aura::HandleModThreat`,
+    /// `SpellAuras.cpp:3777`): the per-school percent
+    /// product, first school in the mask only, 1.0
+    /// without a `MOD_THREAT` aura or a school. The
+    /// apply-time handler restricts writers to players
+    /// and bumps Arcane Shroud (26400, +2/rank level
+    /// past 60) and Eye of Diminution (28862, +1) —
+    /// both folded into the read here so the holder
+    /// amount stays the proto value.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
+    pub(crate) fn total_threat_modifier(&self, hated: ObjectGuid, school_mask: u32) -> f32 {
+        if !hated.is_player() || school_mask == 0 {
+            return 1.0;
+        }
+        let school = school_mask.trailing_zeros();
+        if school >= 7 {
+            return 1.0;
+        }
+        let mut product = 1.0f32;
+        let mut found = false;
+        let level = self.unit_level(hated);
+        for holder in self.aura_holders(hated) {
+            for eff in holder.effects.iter().flatten() {
+                if eff.aura_type != aura_type::MOD_THREAT || eff.misc_value & (1i32 << school) == 0
+                {
+                    continue;
+                }
+                found = true;
+                let mut amount = eff.amount;
+                if level > 60 {
+                    let over = level - 60;
+                    if holder.spell_id == 26400 {
+                        amount += 2 * over as i32;
+                    } else if holder.spell_id == 28862 {
+                        amount += over as i32;
+                    }
+                }
+                product *= (100.0 + amount as f32) / 100.0;
+            }
+        }
+        if found { product } else { 1.0 }
     }
 
     /// Magic spell hit chance as a percent

@@ -855,17 +855,27 @@ impl ThreatHost for MapThreatHost<'_> {
         threat
     }
 
-    fn crit_threat_multiplier(&self, _hated: ObjectGuid, _school_mask: u32) -> f32 {
-        1.0
+    fn crit_threat_multiplier(&self, hated: ObjectGuid, school_mask: u32) -> f32 {
+        // `ThreatCalcHelper::CalcThreat`
+        // (`ThreatManager.cpp:35`): crit-only
+        // `MOD_CRITICAL_THREAT` multiplier by school
+        // mask (1.0 without the aura — the product
+        // helper starts at 1.0).
+        #[allow(clippy::cast_possible_wrap)]
+        let mask = school_mask as i32;
+        self.map.total_aura_multiplier(
+            hated,
+            mangos_spells::defines::aura::MOD_CRITICAL_THREAT,
+            Some(mask),
+        )
     }
 
-    fn apply_total_threat_modifier(
-        &self,
-        _hated: ObjectGuid,
-        threat: f32,
-        _school_mask: u32,
-    ) -> f32 {
-        threat
+    fn apply_total_threat_modifier(&self, hated: ObjectGuid, threat: f32, school_mask: u32) -> f32 {
+        // `Unit::ApplyTotalThreatModifier`
+        // (`Unit.cpp:7515`): per-school `MOD_THREAT`
+        // product; 1.0 without the aura, without a
+        // school, or off-player.
+        threat * self.map.total_threat_modifier(hated, school_mask)
     }
 
     fn add_gate(&self, _owner: ObjectGuid, victim: ObjectGuid, _is_assist: bool) -> AddDecision {
@@ -1619,6 +1629,57 @@ impl Map {
             );
         }
         self.ai.insert(creature, ai);
+    }
+
+    /// Total-threat aura fan-out
+    /// (`Aura::HandleAuraModTotalThreat`,
+    /// `SpellAuras.cpp:3810`): temp threat on every
+    /// creature whose threat list holds `victim`,
+    /// gated on a live player victim and a live
+    /// caster (both gates mirror the oracle's early
+    /// returns, including on removal). Apply sets the
+    /// raw amount where no temp modifier is active;
+    /// removal resets it (`HostileRefManager.cpp:33`).
+    /// The caller passes one amount per
+    /// `MOD_TOTAL_THREAT` holder effect, matching the
+    /// oracle's per-aura apply.
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn total_threat_aura_fanout(
+        &mut self,
+        victim: ObjectGuid,
+        caster: ObjectGuid,
+        amount: f32,
+        apply: bool,
+    ) {
+        if !victim.is_player() || !self.unit_is_alive(victim) || !self.unit_is_alive(caster) {
+            return;
+        }
+        let haters: Vec<ObjectGuid> = self
+            .ai
+            .iter()
+            .filter(|(_, ai)| ai.threat.find_reference(victim).is_some())
+            .map(|(guid, _)| *guid)
+            .collect();
+        for hater in haters {
+            let Some(mut ai) = self.ai.remove(&hater) else {
+                continue;
+            };
+            {
+                let host = MapThreatHost { map: self };
+                if apply {
+                    let temp = ai
+                        .threat
+                        .find_reference(victim)
+                        .map_or(0.0, mangos_threat::HostileRef::temp_modifier);
+                    if temp == 0.0 {
+                        ai.threat.set_temp_modifier_of(&host, victim, amount);
+                    }
+                } else {
+                    ai.threat.reset_temp_threat_of(&host, victim);
+                }
+            }
+            self.ai.insert(hater, ai);
+        }
     }
 
     /// Threat for `victim` on `creature` (tests).
@@ -2404,8 +2465,18 @@ impl Map {
     /// swings carry the +19% penalty (`Unit.cpp:2613`);
     /// the no-penalty-while-casting arm is vacuous here
     /// (casting units never swing).
+    /// Attacker `MOD_HIT_CHANCE` (weapon-fit for the
+    /// swinging hand, `Unit.cpp:2653`) with the deep-red
+    /// first-1%-ignored rule, then the victim
+    /// attacker-melee-hit aura — oracle order, like the
+    /// melee-spell roll.
     #[allow(clippy::cast_precision_loss)]
-    pub(crate) fn melee_miss_chance(&self, attacker: ObjectGuid, victim: ObjectGuid) -> f32 {
+    pub(crate) fn melee_miss_chance(
+        &self,
+        attacker: ObjectGuid,
+        victim: ObjectGuid,
+        offhand: bool,
+    ) -> f32 {
         let skill_diff = self.skill_max_for_level(attacker) - self.skill_max_for_level(victim);
         let mut miss = if victim.is_player() {
             5.0 - skill_diff as f32 * 0.04
@@ -2421,6 +2492,16 @@ impl Map {
         if !victim.is_player() && victim_level < 10 {
             miss *= victim_level as f32 / 10.0;
         }
+        let mut bonus = self.white_swing_hit_chance(attacker, offhand) as f32;
+        if skill_diff < -10 && bonus > 0.0 {
+            bonus -= 1.0;
+        }
+        bonus += self.total_aura_modifier(
+            victim,
+            mangos_spells::defines::aura::MOD_ATTACKER_MELEE_HIT_CHANCE,
+            None,
+        ) as f32;
+        miss -= bonus;
         miss.clamp(0.0, 60.0)
     }
 
@@ -2692,7 +2773,7 @@ impl Map {
         let skill_diff = self.skill_max_for_level(attacker) - self.skill_max_for_level(victim);
         // Hundredths (the dual-wield penalty rides inside
         // `melee_miss_chance`).
-        let miss_c = (self.melee_miss_chance(attacker, victim) * 100.0) as i32;
+        let miss_c = (self.melee_miss_chance(attacker, victim, offhand) * 100.0) as i32;
         let mut dodge_c = (self.unit_dodge_chance(victim) * 100.0) as i32;
         let mut parry_c = (self.unit_parry_chance(victim) * 100.0) as i32;
         let mut block_c = (self.unit_block_chance(victim) * 100.0) as i32;
@@ -2871,8 +2952,11 @@ impl Map {
             _ => {}
         }
 
-        // Melee percent damage auras (done/taken pct
-        // terms, normal school mask).
+        // Melee damage auras: attacker percent-Done
+        // (normal school mask) then the white-swing
+        // Taken arm — flat melee + flat school-mask
+        // terms times the Taken pct arms
+        // (`MeleeDamageBonusTaken`, `Unit.cpp:5837`).
         if total > 0 {
             #[allow(
                 clippy::cast_precision_loss,
@@ -2880,16 +2964,18 @@ impl Map {
                 clippy::cast_sign_loss
             )]
             {
-                let pct = self.total_aura_multiplier(
+                let done_pct = self.total_aura_multiplier(
                     attacker,
                     mangos_spells::defines::aura::MOD_DAMAGE_PERCENT_DONE,
                     Some(1),
-                ) * self.total_aura_multiplier(
-                    victim,
-                    mangos_spells::defines::aura::MOD_DAMAGE_PERCENT_TAKEN,
-                    Some(1),
                 );
-                total = (total as f32 * pct) as u32;
+                total = (total as f32 * done_pct) as u32;
+            }
+        }
+        if total > 0 {
+            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+            {
+                total = self.white_swing_damage_taken(victim, total as f32) as u32;
             }
         }
         if total > 0 {

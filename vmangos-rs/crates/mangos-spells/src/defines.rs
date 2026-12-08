@@ -131,6 +131,55 @@ pub mod aura {
     pub const PERIODIC_ENERGIZE: u32 = 24;
     pub const MOD_TAUNT: u32 = 11;
     pub const MOD_STUN: u32 = 12;
+    /// `SPELL_AURA_MOD_THREAT` (`SpellAuraDefines.h:84`):
+    /// threat percent by school; the misc bit mask
+    /// selects schools (`Aura::HandleModThreat`,
+    /// `SpellAuras.cpp:3777`).
+    pub const MOD_THREAT: u32 = 10;
+    /// `SPELL_AURA_MOD_TOTAL_THREAT`
+    /// (`SpellAuraDefines.h:241`): temp threat on the
+    /// target's haters
+    /// (`Aura::HandleAuraModTotalThreat`,
+    /// `SpellAuras.cpp:3810`).
+    pub const MOD_TOTAL_THREAT: u32 = 103;
+    /// `SPELL_AURA_MOD_CRITICAL_THREAT`
+    /// (`SpellAuraDefines.h:321`): crit-only threat
+    /// multiplier by school mask, read in
+    /// `ThreatCalcHelper::CalcThreat`
+    /// (`ThreatManager.cpp:35`).
+    pub const MOD_CRITICAL_THREAT: u32 = 183;
+    /// `SPELL_AURA_OBS_MOD_HEALTH` (20,
+    /// `SpellAuraDefines.h:133`): percent-of-max
+    /// periodic heal, sharing the heal tick arm
+    /// (`SpellAuras.cpp:5873`).
+    pub const OBS_MOD_HEALTH: u32 = 20;
+    /// `SPELL_AURA_OBS_MOD_MANA` (21,
+    /// `SpellAuraDefines.h:134`): percent-of-max
+    /// periodic mana, sharing the energize shape
+    /// (`SpellAuras.cpp:6130`).
+    pub const OBS_MOD_MANA: u32 = 21;
+    /// `SPELL_AURA_PERIODIC_HEALTH_FUNNEL` (62,
+    /// `SpellAuraDefines.h:200`): ticks through the
+    /// leech arm (`SpellAuras.cpp:5786`); the apply
+    /// handler pre-snapshots Done
+    /// (`HandlePeriodicHealthFunnel`,
+    /// `SpellAuras.cpp:4343`, already the Rust
+    /// apply-time snapshot shape).
+    pub const PERIODIC_HEALTH_FUNNEL: u32 = 62;
+    /// `SPELL_AURA_PERIODIC_MANA_FUNNEL` (63): oracle-dead
+    /// (`HandleUnused`, `SpellAuras.cpp:127`, marked
+    /// obsolete there); never ticks, never applies.
+    pub const PERIODIC_MANA_FUNNEL: u32 = 63;
+    /// `SPELL_AURA_PERIODIC_MANA_LEECH` (64,
+    /// `SpellAuraDefines.h:202`): power drain capped at
+    /// current, gain times multiple value
+    /// (`SpellAuras.cpp:5960`).
+    pub const PERIODIC_MANA_LEECH: u32 = 64;
+    /// `SPELL_AURA_POWER_BURN_MANA` (162,
+    /// `SpellAuraDefines.h:300`): drain converted to
+    /// spell damage through the bonus pipeline
+    /// (`SpellAuras.cpp:6153`).
+    pub const POWER_BURN_MANA: u32 = 162;
     pub const MOD_ROOT: u32 = 26;
     pub const MOD_STAT: u32 = 29;
     pub const PROC_TRIGGER_SPELL: u32 = 42;
@@ -210,7 +259,8 @@ pub mod aura {
     /// `SPELL_AURA_MOD_HIT_CHANCE` (`SpellAuraDefines.h:192`):
     /// weapon-based hit bonus (the oracle filters by
     /// equipped-weapon fit; wired on the melee-spell
-    /// roll, white swings unfiltered — recorded).
+    /// roll and the white-swing miss chance, per
+    /// swinging hand).
     pub const MOD_HIT_CHANCE: u32 = 54;
     /// `SPELL_AURA_MOD_ATTACKER_MELEE_HIT_CHANCE`
     /// (`SpellAuraDefines.h:322`).
@@ -334,8 +384,8 @@ pub mod spellmod {
     pub const CRIT_DAMAGE_BONUS: u32 = 15;
     /// Wired in the melee/magic hit rolls; the
     /// `MOD_HIT_CHANCE` weapon-fit filter rides the
-    /// melee-spell roll (white swings take no hit
-    /// auras yet, recorded).
+    /// melee-spell roll and the white-swing miss
+    /// chance (per swinging hand).
     pub const RESIST_MISS_CHANCE: u32 = 16;
     /// Jump-count wire site: the 2/3 near-caster
     /// chain fill (`Spell.cpp:2153`); explicit-target

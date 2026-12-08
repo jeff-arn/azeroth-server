@@ -29,8 +29,8 @@
 //! oracle — proven by the no-arm match), pet melee
 //! bonus flat (`Pet::GetBonusDamage` has no writers),
 //! MOD_THREAT-family per-school arrays + crit-threat
-//! auras (need aura-state plumbing; the entry table
-//! this slice wires is the triage-identified gap),
+//! auras + total-threat fan-out (wired by S9x3;
+//! entry-table gap closed there),
 //! creature off-hand swings (no virtual-item runtime),
 //! zero-durability mod-stripping (no item-mod runtime).
 
@@ -1534,14 +1534,14 @@ fn dual_wield_adds_white_miss_penalty() {
         victim,
     } = setup(57, 1, Vec::new());
     adult(&mut map, victim);
-    let bare = map.melee_miss_chance(caster, victim);
+    let bare = map.melee_miss_chance(caster, victim, false);
     let Fixture {
         map: mut dual_map,
         caster: dual_caster,
         victim: dual_victim,
     } = setup_with(58, 1, vec![inv_row(705, SWORD_ID, 1, 16, 100)], |_| {});
     adult(&mut dual_map, dual_victim);
-    let dual = dual_map.melee_miss_chance(dual_caster, dual_victim);
+    let dual = dual_map.melee_miss_chance(dual_caster, dual_victim, false);
     assert!(
         (dual - bare - 19.0).abs() < 0.001,
         "dual-wield adds exactly 19% white miss"
