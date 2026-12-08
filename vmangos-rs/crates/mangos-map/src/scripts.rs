@@ -1367,6 +1367,30 @@ impl Map {
         self.schedule_steps(&steps, Some(source), Some(target));
     }
 
+    /// `ScriptsStart` over `sQuestStartScripts` keyed by the quest's
+    /// `StartScript` id, with the giver as source and the player as
+    /// target (`Player::AddQuest`,
+    /// `vmangos/src/game/Objects/Player.cpp:12803-12805`). Unlike the
+    /// quest-end side the hook return is discarded there, so the DB
+    /// script fires whenever the id is nonzero — no gate.
+    pub fn scripts_start_quest_start(
+        &mut self,
+        script_id: u32,
+        source: ObjectGuid,
+        target: ObjectGuid,
+    ) {
+        let Some(steps) = self
+            .stores
+            .scripts
+            .quest_start_scripts
+            .get(&script_id)
+            .cloned()
+        else {
+            return;
+        };
+        self.schedule_steps(&steps, Some(source), Some(target));
+    }
+
     pub(crate) fn schedule_steps(
         &mut self,
         steps: &[ScriptInfo],

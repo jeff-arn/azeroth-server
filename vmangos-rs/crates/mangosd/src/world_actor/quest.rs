@@ -977,7 +977,15 @@ impl World {
             return;
         }
         if self.quest_add(id, actor_low, &q) {
-            // Accept-script seam (runs after the quest add).
+            // Accept-script seam (runs after the quest add,
+            // `Player::AddQuest`,
+            // `vmangos/src/game/Objects/Player.cpp:12790-12806`): the
+            // `OnQuestAccept` hook fires first and its return is
+            // discarded by the oracle, then a nonzero `StartScript`
+            // starts the DB quest-start script with the giver as source
+            // and the player as target. Only creature/GO reach the seam
+            // (`quest_object`), so the oracle `ToWorldObject` arm is
+            // trivially satisfied.
             let player = player_guid(actor_low);
             if let Some(map) = self
                 .player_map
@@ -989,6 +997,9 @@ impl World {
                     map.go_quest_script_on_accept(player, npc_guid, quest_id);
                 } else {
                     map.quest_script_on_accept(player, npc_guid, quest_id);
+                }
+                if q.start_script != 0 {
+                    map.scripts_start_quest_start(q.start_script, npc_guid, player);
                 }
             }
         }

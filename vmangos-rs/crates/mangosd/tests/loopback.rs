@@ -7037,6 +7037,174 @@ async fn escort_round_trip() {
     );
 }
 
+/// Quest-start onset fixture (S11c): giver entry 9211 ("Onsettest")
+/// one yard from the seed player, quest 9311 with `StartScript` 931
+/// (kill objective unmet, mirroring the escort quest shape) whose
+/// `quest_start_scripts` row grants item 9399, and quest 9312 with a
+/// zero `StartScript` (skip arm).
+fn fake_quest_start_world_stores() -> mangos_map::WorldStores {
+    use mangos_scripts_engine::{ScriptInfo, command};
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::item_prototype::ItemPrototype;
+    use mangos_world_data::quest_template::{QuestRelations, QuestTemplate, QuestTemplates};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+    use mangos_world_data::spawns::{CreatureSpawn, SpawnData, WorldLocation};
+
+    let mut stores = fake_world_stores();
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: 9211,
+        name: "Onsettest".into(),
+        faction: 35,
+        npc_flags: 0x2, // QUESTGIVER
+        civilian: true,
+        unit_class: 1,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 49,
+            bounding_radius: 0.3,
+            combat_reach: 1.5,
+            speed_walk: 2.5,
+            speed_run: 8.0,
+            gender: 0,
+            display_id_other_gender: 0,
+        }]);
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = 9211;
+    spawn.position = WorldLocation {
+        map_id: 0,
+        x: -8948.95,
+        y: -132.493,
+        z: 83.5312,
+        o: 0.0,
+    };
+    stores.spawns = SpawnData::from_creatures_for_tests(vec![(4251, spawn)]);
+    let shape = |entry: u32, start_script: u32| QuestTemplate {
+        entry,
+        method: 2,
+        quest_level: 12,
+        start_script,
+        req_creature_or_go_ids: [9207, 0, 0, 0],
+        req_creature_or_go_counts: [1, 0, 0, 0],
+        ..Default::default()
+    };
+    stores.quest_templates = QuestTemplates::from_entries([shape(9311, 931), shape(9312, 0)]);
+    stores.quest_relations =
+        QuestRelations::from_creature_starts_for_tests(vec![(9211, vec![9311, 9312])]);
+    stores.scripts.quest_start_scripts.insert(
+        931,
+        vec![ScriptInfo {
+            id: 931,
+            delay: 0,
+            command: command::CREATE_ITEM,
+            condition_id: 0,
+            datalong: [9399, 2, 0, 0],
+            data_flags: 0,
+            dataint: [0; 4],
+            target_type: 0,
+            target_param1: 0,
+            target_param2: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            o: 0.0,
+        }],
+    );
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 9399,
+        stackable: 20,
+        buy_count: 1,
+        ..Default::default()
+    });
+    stores
+}
+
+/// Quest-start onset round trip (S11c): accepting quest 9311 (nonzero
+/// `StartScript`) fires its `quest_start_scripts` row through the real
+/// accept path — the grant surfaces as `SMSG_ITEM_PUSH_RESULT` — while
+/// accepting quest 9312 (zero `StartScript`) grants nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quest_start_onset_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_start_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 9211, 4251);
+    let accept_body = |quest: u32| {
+        let mut body = giver.raw().to_le_bytes().to_vec();
+        body.extend_from_slice(&quest.to_le_bytes());
+        body
+    };
+    // `SMSG_ITEM_PUSH_RESULT` layout (`helpers::new_item_packet`):
+    // player guid (8) + received/created/chat (12) + bag (1) +
+    // slot (4), then the item id.
+    let push_of = |batch: &[(u16, Vec<u8>)], item: u32| {
+        batch.iter().any(|(op, b)| {
+            *op == opcode_id::SMSG_ITEM_PUSH_RESULT
+                && b.len() >= 29
+                && u32::from_le_bytes(b[25..29].try_into().expect("item id")) == item
+        })
+    };
+
+    // Nonzero `StartScript`: the onset script fires through accept.
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &accept_body(9311))
+        .await;
+    let mut fired = false;
+    for _ in 0..40 {
+        let batch = flush_packets(&mut client).await;
+        assert!(
+            !batch
+                .iter()
+                .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+            "onset quest accepted"
+        );
+        fired |= push_of(&batch, 9399);
+        if fired {
+            break;
+        }
+    }
+    assert!(
+        fired,
+        "quest_start_scripts row 931 granted item 9399 on accept"
+    );
+
+    // Zero `StartScript`: no onset grant.
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &accept_body(9312))
+        .await;
+    for _ in 0..10 {
+        let batch = flush_packets(&mut client).await;
+        assert!(!push_of(&batch, 9399), "zero StartScript grants nothing");
+    }
+}
+
 /// Galen fixture: Goodward (entry 2350, spawn 4249) one
 /// yard from the seed player, quest 1393 starting at
 /// him, his cage GO (37118) beside him, and a short

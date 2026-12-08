@@ -150,6 +150,9 @@ mod s11b_av_routing_tests;
 mod s11b_quest_end_tests;
 
 #[cfg(test)]
+mod s11c_quest_start_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

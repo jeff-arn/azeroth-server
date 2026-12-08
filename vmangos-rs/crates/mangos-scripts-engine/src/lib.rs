@@ -379,6 +379,13 @@ pub struct ScriptStores {
     /// LoadQuestEndScripts`). Runs when the rewarded-script hook
     /// returns false (`Player::RewardQuest`).
     pub quest_end_scripts: ScriptMapMap,
+    /// `quest_start_scripts` DB scripts, keyed by the
+    /// `quest_template.StartScript` id (`ScriptMgr::
+    /// LoadQuestStartScripts`). Runs unconditionally after the
+    /// accept-script hook when the id is nonzero
+    /// (`Player::AddQuest`: the hook's return is discarded, unlike
+    /// the rewarded-script gate).
+    pub quest_start_scripts: ScriptMapMap,
     /// `scripted_event_id`: event id → script name.
     pub scripted_event_ids: HashMap<u32, String>,
 }

@@ -1,7 +1,8 @@
 //! DB script engine loaders: `creature_ai_scripts` and `generic_scripts`
 //! tables, creature event-AI events, the `conditions` store, broadcast
 //! texts, script texts (enUS content only), and the `quest_end_scripts`
-//! table (`ScriptMgr::LoadQuestEndScripts`). Structural loader checks
+//! / `quest_start_scripts` tables (`ScriptMgr::LoadQuestEndScripts`,
+//! `ScriptMgr::LoadQuestStartScripts`). Structural loader checks
 //! are kept (bad event type / unknown creature template skip the event;
 //! unknown condition zeroes the id on events and skips the script row;
 //! unknown `data_flags` bits skip the script row); the deep per-command
@@ -49,6 +50,8 @@ pub fn load_script_stores<S: std::hash::BuildHasher>(
     let gameobject_scripts =
         load_scripts_table(conn, "gameobject_scripts", &condition_ids, report)?;
     let quest_end_scripts = load_scripts_table(conn, "quest_end_scripts", &condition_ids, report)?;
+    let quest_start_scripts =
+        load_scripts_table(conn, "quest_start_scripts", &condition_ids, report)?;
     let scripted_event_ids = load_scripted_event_ids(conn)?;
     let broadcast_texts = load_broadcast_texts(conn)?;
     let script_texts = load_script_texts(conn)?;
@@ -69,6 +72,7 @@ pub fn load_script_stores<S: std::hash::BuildHasher>(
         event_scripts,
         gameobject_scripts,
         quest_end_scripts,
+        quest_start_scripts,
         scripted_event_ids,
     })
 }
