@@ -9,17 +9,17 @@ use super::*;
 // npc-escort framework remainder.
 
 /// `AV_NPC_QUARTERMASTER_A` (Stormpike quartermaster entry).
-const AVC_NPC_QUARTERMASTER_A: u32 = 13236;
+const AVC_NPC_QUARTERMASTER_A: u32 = 12096;
 /// `AV_NPC_QUARTERMASTER` (Frostwolf quartermaster entry).
-const AVC_NPC_QUARTERMASTER: u32 = 12096;
+const AVC_NPC_QUARTERMASTER: u32 = 12097;
 /// `AV_NPC_ENTRY_MURGOT` (smith, horde).
 const AVC_NPC_MURGOT: u32 = 13257;
 /// `AV_NPC_ENTRY_REGZAR` (smith, alliance).
 const AVC_NPC_REGZAR: u32 = 13176;
 /// `AV_NPC_MARSHAL_TERAVAINE`.
-const AVC_NPC_TERAVAINE: u32 = 13449;
+const AVC_NPC_TERAVAINE: u32 = 13446;
 /// `AV_NPC_WARMASTER_CMD` (warmaster commander entry).
-const AVC_NPC_WARMASTER_CMD: u32 = 13446;
+const AVC_NPC_WARMASTER_CMD: u32 = 13449;
 /// `AV_NPC_ENTRY_GUSE`.
 const AVC_NPC_GUSE: u32 = 13179;
 /// `AV_NPC_ENTRY_JEZTOR`.
@@ -37,7 +37,7 @@ const AVC_NPC_WOLFRIDER_CMD: u32 = 13441;
 /// `AV_NPC_RAMRIDER_CMD`.
 const AVC_NPC_RAMRIDER_CMD: u32 = 13577;
 /// `AV_NPC_ARCHDRUID_RENFERAL`.
-const AVC_NPC_RENFERAL: u32 = 12097;
+const AVC_NPC_RENFERAL: u32 = 13442;
 /// `AV_NPC_PRIMALIST_THURLOGA`.
 const AVC_NPC_THURLOGA: u32 = 13236;
 /// `GOSSIP_ACTION_TRADE` (vendor list request).
@@ -86,26 +86,29 @@ impl Map {
         self.bg.as_ref().is_some_and(|b| b.bg_type_id == 1)
     }
 
-    /// Blood-collector quest reward.
+    /// Blood-collector quest reward (`battleground_alterac.cpp`): the
+    /// req-item/req-count gate and the challenge select run even outside
+    /// a battleground; only the counter/effects need a live AV map.
+    /// Unknown items (including 17422) let the DB script take over.
     pub(crate) fn npc_av_blood_collector_quest_rewarded(
         &mut self,
         player: ObjectGuid,
         _npc: ObjectGuid,
         quest_id: u32,
-    ) {
-        if !self.av_is_battleground() {
-            return;
-        }
-        let Some(q) = self.stores.quests.get(quest_id).copied() else {
-            return;
-        };
-        let (req_id, req_count) = (q.req_item_ids[0], q.req_item_counts[0]);
+    ) -> bool {
+        // A missing template row reads zero req fields, which take the
+        // oracle unhandled arm.
+        let (req_id, req_count) = self
+            .stores
+            .quests
+            .get(quest_id)
+            .map_or((0, 0), |q| (q.req_item_ids[0], q.req_item_counts[0]));
         let tamed = quest_id == 7001 || quest_id == 7027;
         if (req_id == 0 || req_count == 0) && !tamed {
-            return;
+            return false;
         }
         let Some(team) = self.player(player).map(|p| p.team) else {
-            return;
+            return false;
         };
         let faction_id = team_index(team) as u8;
         let mut delivered = req_count;
@@ -121,9 +124,16 @@ impl Map {
                 17328 | 17504 => challenge::COMMANDER_AIR_ASSAULT,
                 17522 => challenge::IRONDEEP_GROUND_ASSAULT,
                 17542 => challenge::COLDTOOTH_GROUND_ASSAULT,
-                _ => return,
+                // `case 17422` and the `default` log arm both return
+                // false (`battleground_alterac.cpp` blood collector).
+                _ => return false,
             }
         };
+        // Outside a live AV map the counters stay untouched but the
+        // turn-in is still handled.
+        if !self.av_is_battleground() {
+            return true;
+        }
         self.av_add_challenge_counter(faction_id, challenge, delivered);
         if challenge == challenge::BLOOD_WORLDBOSS_ASSAULT
             && self.av_world_boss_challenge_ready(faction_id)
@@ -133,33 +143,42 @@ impl Map {
             // UNMODELED: `AV_NpcEventAI::Start` escort + flag flips on
             // the quest giver (S16 battleground tail owns these AV event-AI escorts).
         }
+        true
     }
 }
 
 impl Map {
-    /// Troops-chief quest reward.
+    /// Troops-chief quest reward (`battleground_alterac.cpp`): the
+    /// req-item/req-count gate and the commander shout run even outside
+    /// a battleground; only the ground-assault reset needs a live AV map.
     pub(crate) fn npc_av_troops_chief_quest_rewarded(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
-        let Some(q) = self.stores.quests.get(quest_id).copied() else {
-            return;
-        };
-        if q.req_item_ids[0] == 0 || q.req_item_counts[0] == 0 {
-            return;
+    ) -> bool {
+        // A missing template row reads zero req fields, which take the
+        // oracle unhandled arm.
+        let unlinked = self
+            .stores
+            .quests
+            .get(quest_id)
+            .is_none_or(|q| q.req_item_ids[0] == 0 || q.req_item_counts[0] == 0);
+        if unlinked {
+            return false;
         }
         let entry = self.av_entry(npc);
         if entry == AVC_NPC_TERAVAINE || entry == AVC_NPC_WARMASTER_CMD {
             // Shout emote (22).
             self.handle_emote_command(npc, 22);
         }
+        // Outside a live AV map the assault state stays untouched but
+        // the turn-in is still handled.
         if !self.av_is_battleground() {
-            return;
+            return true;
         }
         let Some(team) = self.player(player).map(|p| p.team) else {
-            return;
+            return false;
         };
         let faction_id = team_index(team) as u8;
         if quest_id == 6901 || quest_id == 6846 {
@@ -168,6 +187,7 @@ impl Map {
             // UNMODELED: `AV_npc_troops_chief_EventAI::Start` escort +
             // flag flips + SetWalk(true) (S16 battleground tail owns these AV event-AI escorts).
         }
+        true
     }
 }
 

@@ -144,6 +144,12 @@ mod s10b_script_remainder_tests;
 mod s11_gossip_service_tests;
 
 #[cfg(test)]
+mod s11b_av_routing_tests;
+
+#[cfg(test)]
+mod s11b_quest_end_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

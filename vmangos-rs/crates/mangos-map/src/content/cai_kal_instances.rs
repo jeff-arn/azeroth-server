@@ -1866,10 +1866,14 @@ impl Map {
         }
     }
 
-    /// `sergeant_bly_on_script_event` (gossip starter): no dispatcher yet
-    /// (majordomo precedent).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn sergeant_bly_on_script_event(&mut self, guid: ObjectGuid, _event: u32, _data: u32) {
+    /// `sergeant_bly_on_script_event` (gossip starter; event/data are
+    /// ignored by the transcription, same as the oracle arm).
+    pub(crate) fn sergeant_bly_on_script_event(
+        &mut self,
+        guid: ObjectGuid,
+        _event: u32,
+        _data: u32,
+    ) {
         if let Some(s) = self.sergeant_bly_state_mut(guid) {
             s.post_gossip_step = 1;
             s.text_timer_ms = 0;
@@ -2037,10 +2041,14 @@ impl Map {
         }
     }
 
-    /// `weegli_blastfuse_on_script_event`: gossip starter; no dispatcher
-    /// yet (majordomo precedent).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn weegli_blastfuse_on_script_event(&mut self, guid: ObjectGuid, _event: u32, _data: u32) {
+    /// `weegli_blastfuse_on_script_event`: gossip starter (event/data are
+    /// ignored by the transcription, same as the oracle arm).
+    pub(crate) fn weegli_blastfuse_on_script_event(
+        &mut self,
+        guid: ObjectGuid,
+        _event: u32,
+        _data: u32,
+    ) {
         self.weegli_blastfuse_destroy_door(guid);
     }
 

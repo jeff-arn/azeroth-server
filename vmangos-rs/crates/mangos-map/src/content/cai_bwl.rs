@@ -3219,9 +3219,8 @@ impl Map {
         // NEEDS-MAP-HELPER: `SetHealthPercent(30.0)`.
     }
 
-    /// `vaelastrasz_begin_speech`: gossip-driven (see census).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn vaelastrasz_begin_speech(&mut self, guid: ObjectGuid, target: ObjectGuid) {
+    /// `vaelastrasz_begin_speech`: gossip-driven (`GossipSelect_boss_vael` 1002).
+    pub(crate) fn vaelastrasz_begin_speech(&mut self, guid: ObjectGuid, target: ObjectGuid) {
         if let Some(s) = self.vaelastrasz_state_mut(guid) {
             s.player_guid = target;
         }

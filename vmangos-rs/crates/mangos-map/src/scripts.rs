@@ -1345,6 +1345,28 @@ impl Map {
         self.schedule_steps(&steps, Some(source), Some(target));
     }
 
+    /// `ScriptsStart` over `sQuestEndScripts` keyed by the quest's
+    /// `CompleteScript` id, with the ender as source and the player as
+    /// target (`Player::RewardQuest`: runs only when the
+    /// rewarded-script hook did not handle the turn-in).
+    pub fn scripts_start_quest_end(
+        &mut self,
+        script_id: u32,
+        source: ObjectGuid,
+        target: ObjectGuid,
+    ) {
+        let Some(steps) = self
+            .stores
+            .scripts
+            .quest_end_scripts
+            .get(&script_id)
+            .cloned()
+        else {
+            return;
+        };
+        self.schedule_steps(&steps, Some(source), Some(target));
+    }
+
     pub(crate) fn schedule_steps(
         &mut self,
         steps: &[ScriptInfo],

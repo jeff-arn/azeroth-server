@@ -210,45 +210,50 @@ impl Map {
     }
 
     /// Quest-rewarded dispatch (at the end of reward-quest).
-    pub fn quest_script_on_rewarded(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
+    /// Returns the oracle `pQuestRewardedNPC` value: true suppresses
+    /// the `quest_end_scripts` run (`Player::RewardQuest`), false lets
+    /// the `CompleteScript` DB script take over.
+    pub fn quest_script_on_rewarded(
+        &mut self,
+        player: ObjectGuid,
+        npc: ObjectGuid,
+        quest_id: u32,
+    ) -> bool {
         let Some(name) = self.gossip_script_name(npc) else {
-            return;
+            return false;
         };
         match name.as_str() {
             "npc_AV_blood_collector" => {
-                self.npc_av_blood_collector_quest_rewarded(player, npc, quest_id);
+                self.npc_av_blood_collector_quest_rewarded(player, npc, quest_id)
             }
-            "npc_AV_troops_chief" => {
-                self.npc_av_troops_chief_quest_rewarded(player, npc, quest_id);
-            }
+            "npc_AV_troops_chief" => self.npc_av_troops_chief_quest_rewarded(player, npc, quest_id),
             "npc_sirra_vonindi" => self.npc_sirra_vonindi_quest_rewarded(player, npc, quest_id),
             "npc_witch_doctor_unbagwa" => {
-                self.npc_witch_doctor_unbagwa_quest_rewarded(player, npc, quest_id);
+                self.npc_witch_doctor_unbagwa_quest_rewarded(player, npc, quest_id)
             }
             "npc_mistress_nagmara" => {
-                self.npc_mistress_nagmara_quest_rewarded(player, npc, quest_id);
+                self.npc_mistress_nagmara_quest_rewarded(player, npc, quest_id)
             }
             "npc_rocknot" => self.npc_rocknot_quest_rewarded(player, npc, quest_id),
             "npc_knot_thimblejack" => {
-                self.npc_knot_thimblejack_quest_rewarded(player, npc, quest_id);
+                self.npc_knot_thimblejack_quest_rewarded(player, npc, quest_id)
             }
             "npc_terenthis" => self.npc_terenthis_quest_rewarded(player, npc, quest_id),
             "npc_archmage_tervosh" => {
-                self.npc_archmage_tervosh_quest_rewarded(player, npc, quest_id);
+                self.npc_archmage_tervosh_quest_rewarded(player, npc, quest_id)
             }
             "npc_yehkinya" => self.yehkinya_quest_rewarded(player, npc, quest_id),
             "npc_treshala_fallowbrook" => {
-                self.treshala_fallowbrook_quest_rewarded(player, npc, quest_id);
+                self.treshala_fallowbrook_quest_rewarded(player, npc, quest_id)
             }
             "npc_Geologist_Larksbane" => {
-                self.geologist_larksbane_quest_rewarded(player, npc, quest_id);
+                self.geologist_larksbane_quest_rewarded(player, npc, quest_id)
             }
             "npc_riggle_bassbait" => self.npc_riggle_bassbait_quest_rewarded(player, npc, quest_id),
             "npc_kwee_peddlefeet" => self.npc_kwee_peddlefeet_quest_rewarded(player, npc, quest_id),
             "npc_AQwar_collector" => self.npc_aqwar_collector_quest_rewarded(player, npc, quest_id),
-            _ => {}
+            _ => false,
         }
-        let _ = (player, npc, quest_id);
     }
 
     /// `GossipHello_npc_res_fixer`: one chat item
@@ -899,36 +904,54 @@ impl Map {
         None
     }
 
-    /// `QuestRewarded_npc_sirra_vonindi`: quest 401
-    /// reward launches the Stitches event.
+    /// `QuestRewarded_npc_sirra_vonindi` (`duskwood.cpp`): quest 401
+    /// reward launches the Stitches event; the return is
+    /// `!SummonStitches()` — a failed summon lets the DB script
+    /// take over.
     fn npc_sirra_vonindi_quest_rewarded(
         &mut self,
         _player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         if quest_id == EKB_QUEST_WAIT_FOR_SIRRA_TO_FINISH {
-            // (`western_plaguelands.cpp` sirra rewarded: `SummonStitches`
-            // at (-10277.63, 54.27, 42.2, 4.22), scale 2.0.)
-            let _ = self.sirra_vonindi_summon_stitches(npc);
-            // Narrowed remainder: `LaunchStitches` (town-crier escort
-            // start) needs the cross-AI wiring.
-            let _ = (EKB_NPC_STITCHES, EKB_NPC_TOWN_CRIER);
+            // The oracle `static_cast` gate: without the sirra AI the
+            // arm falls through to false.
+            let has_ai = self.ai.get(&npc).is_some_and(|ai| {
+                matches!(
+                    ai.script.as_ref(),
+                    Some(crate::content::CreatureScriptAi::SirraVonindi(_))
+                )
+            });
+            if has_ai {
+                // (`western_plaguelands.cpp` sirra rewarded:
+                // `SummonStitches` at (-10277.63, 54.27, 42.2, 4.22),
+                // scale 2.0.)
+                let summoned = self.sirra_vonindi_summon_stitches(npc);
+                // Narrowed remainder: `LaunchStitches` (town-crier escort
+                // start) needs the cross-AI wiring.
+                let _ = (EKB_NPC_STITCHES, EKB_NPC_TOWN_CRIER);
+                return !summoned;
+            }
         }
+        false
     }
 
-    /// `QuestRewarded_npc_witch_doctor_unbagwa`: quest 349 starts Unbagwa's event.
+    /// `QuestRewarded_npc_witch_doctor_unbagwa`
+    /// (`stranglethorn_vale.cpp`): quest 349 starts Unbagwa's event;
+    /// always handled.
     fn npc_witch_doctor_unbagwa_quest_rewarded(
         &mut self,
         _player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         if quest_id == EKB_QUEST_STRANHLETHORN_FEVER {
             // (`eastern_kingdoms/stranglethorn_vale.cpp` unbagwa rewarded:
             // `StartEvent` questgiver-flag clear + neutral-passive faction.)
             self.unbagwa_start_event(npc);
         }
+        true
     }
 
     /// Keeps `EKB_QUEST_STATUS_INCOMPLETE` referenced for lanes whose proxy
@@ -995,35 +1018,45 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
-    /// `QuestRewarded_npc_mistress_nagmara`:
-    /// quest 4201 (Love Potion) starts Nagmara's Potion of Love walk.
+    /// `QuestRewarded_npc_mistress_nagmara` (`blackrock_depths.cpp`):
+    /// quest 4201 (Love Potion) starts Nagmara's Potion of Love walk;
+    /// always handled (the oracle returns true on every path,
+    /// including the no-instance arm).
     fn npc_mistress_nagmara_quest_rewarded(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const GQI_QUEST_POTION_LOVE: u32 = 4201; // `QUEST_POTION_LOVE`.
         let _ = player;
         if quest_id == GQI_QUEST_POTION_LOVE {
             // (Same `DoPotionOfLoveIfCan` arm as the select path.)
             self.nagmara_do_potion_of_love(npc);
         }
+        true
     }
 
-    /// `QuestRewarded_npc_rocknot`: quest 4295
-    /// (Ale) says text 5172 and moves the Rocknot bar state to SPECIAL.
-    fn npc_rocknot_quest_rewarded(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
+    /// `QuestRewarded_npc_rocknot` (`blackrock_depths.cpp`): quest 4295
+    /// (Ale) says text 5172 and moves the Rocknot bar state to SPECIAL;
+    /// always handled (the oracle returns true on every path, including
+    /// the wrong-quest arm).
+    fn npc_rocknot_quest_rewarded(
+        &mut self,
+        player: ObjectGuid,
+        npc: ObjectGuid,
+        quest_id: u32,
+    ) -> bool {
         const GQI_QUEST_ALE: u32 = 4295; // `QUEST_ALE`.
         const GQI_SAY_GOT_BEER: i32 = 5172; // `SAY_GOT_BEER`.
         let _ = player;
         if self.brd_get_data(BRD_TYPE_ROCKNOT) == Some(DONE)
             || self.brd_get_data(BRD_TYPE_ROCKNOT) == Some(BRD_SPECIAL)
         {
-            return;
+            return true;
         }
         if quest_id != GQI_QUEST_ALE {
-            return;
+            return true;
         }
         if self.brd_get_data(BRD_TYPE_ROCKNOT) != Some(IN_PROGRESS) {
             self.brd_set_data(BRD_TYPE_ROCKNOT, IN_PROGRESS);
@@ -1035,6 +1068,7 @@ impl Map {
         // (`m_uiEmoteTimer = 1500`) — no Rocknot AI is ported, so the
         // bar-state advance above is the wired half.
         self.brd_set_data(BRD_TYPE_ROCKNOT, BRD_SPECIAL);
+        true
     }
 
     /// `QuestAccept_npc_marshal_windsor`:
@@ -1742,18 +1776,20 @@ impl Map {
         player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const GQI_QUEST_FREE_KNOT: u32 = 5525; // `QUEST_FREE_KNOT`.
         const GQI_QUEST_FREE_KNOT_REPEATABLE: u32 = 7429; // `QUEST_FREE_KNOT_REPEATABLE`.
         const GQI_GO_KNOTS_BALL_AND_CHAIN: u32 = 179511; // `GO_KNOTS_BALL_AND_CHAIN`.
         const GQI_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01; // UNIT_NPC_FLAG_GOSSIP.
         const GQI_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02; // UNIT_NPC_FLAG_QUESTGIVER.
         let _ = player;
+        // No instance data: the oracle skips to false
+        // (`instance_dire_maul.cpp:989-1007`).
         if self.dire_maul().is_none() {
-            return;
+            return false;
         }
         if quest_id != GQI_QUEST_FREE_KNOT && quest_id != GQI_QUEST_FREE_KNOT_REPEATABLE {
-            return;
+            return false;
         }
         // (`dire_maul.cpp` Knot rewarded: nearest ball-and-chain delete.)
         if let Some(ball) =
@@ -1776,6 +1812,8 @@ impl Map {
             0.0,
             0.0,
         );
+        // Handled (`instance_dire_maul.cpp:1004-1005`).
+        true
     }
 
     /// `GossipHello_boss_kromcrush`:
@@ -2226,10 +2264,17 @@ impl Map {
         // follow-up owns the volcor waypoint script).
     }
 
-    /// `QuestComplete_npc_terenthis`: registered as
-    /// pQuestRewardedNPC; return value gates the DB quest-end script;
-    /// quest 994/995 summons Sentinel Selarin, quest 985 checks Grimclaw.
-    fn npc_terenthis_quest_rewarded(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
+    /// `QuestComplete_npc_terenthis` (`darkshore.cpp:855-884`):
+    /// registered as pQuestRewardedNPC; the return value gates the
+    /// `quest_end_scripts` run — false lets the `CompleteScript` DB
+    /// script take over from here. Quest 994/995 summons Sentinel
+    /// Selarin, quest 985 checks Grimclaw.
+    fn npc_terenthis_quest_rewarded(
+        &mut self,
+        player: ObjectGuid,
+        npc: ObjectGuid,
+        quest_id: u32,
+    ) -> bool {
         const QUEST_ESCAPE_THROUGH_FORCE: u32 = 994;
         const QUEST_ESCAPE_THROUGH_STEALTH: u32 = 995;
         const QUEST_HOW_BIG_A_THREAT_2: u32 = 985;
@@ -2238,15 +2283,13 @@ impl Map {
         const TEMPSUMMON_TIMED_COMBAT_OR_DEAD_DESPAWN: u32 = 9;
         let _ = player;
         if quest_id == QUEST_ESCAPE_THROUGH_FORCE || quest_id == QUEST_ESCAPE_THROUGH_STEALTH {
-            // Runs the DB script when the sentinel already
-            // stands nearby; the summon path above substitutes for the
-            // script run, the DB script itself is a narrowed remainder
-            // (owner: scripts follow-up for `dbsql quest_end` store).
+            // Sentinel already stands nearby: prevent starting the
+            // DB script (`darkshore.cpp:865-866`).
             if self
                 .nearest_creature_with_entry(npc, NPC_SENTINEL_SELARIN, 40.0)
                 .is_some()
             {
-                return;
+                return true;
             }
             let at = mangos_movement::movement_info::Position::new(6409.01, 381.597, 13.7997, 1.0);
             if let Some(summoned) = self.summon_creature(
@@ -2257,14 +2300,23 @@ impl Map {
                 120000,
             ) {
                 self.set_walk(summoned, false);
+                // Summoned: let the quest-end DB script take over
+                // (`darkshore.cpp:867-871`).
+                return false;
             }
+            // Summon failed: prevent starting the DB script
+            // (`darkshore.cpp:872-873`).
+            return true;
         } else if quest_id == QUEST_HOW_BIG_A_THREAT_2 {
-            // Runs the DB script when Grimclaw is nearby,
-            // else false (let DB script take over); the DB script itself is
-            // a narrowed remainder (owner: scripts follow-up for `dbsql
-            // quest_end` store).
-            let _ = self.nearest_creature_with_entry(npc, NPC_GRIMCLAW, 40.0);
+            // Grimclaw nearby prevents the DB script, else the DB
+            // script takes over (`darkshore.cpp:875-881`).
+            return self
+                .nearest_creature_with_entry(npc, NPC_GRIMCLAW, 40.0)
+                .is_some();
         }
+        // Any other quest: the DB script takes over
+        // (`darkshore.cpp:883`).
+        false
     }
 
     /// `QuestAccept_npc_melizza_brimbuzzle` (`desolace.cpp:225-234`):
@@ -2456,33 +2508,37 @@ impl Map {
 
     /// `QuestRewarded_npc_archmage_tervosh`: quest 1265 plays text 1751 and
     /// casts Proudmoore's Defense on the player.
+    /// `QuestRewarded_npc_archmage_tervosh` (`dustwallow_marsh.cpp:182-203`):
+    /// quest 1265 says the farewell line and casts Proudmoore's Defense;
+    /// always handled (the oracle returns true on every path — the
+    /// null guard cannot fire at this call site).
     fn npc_archmage_tervosh_quest_rewarded(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const QUEST_MISSING_DIPLO_PT14: u32 = 1265;
         const TERVOSH_SAY_ON_QUEST_MD_PT14: i32 = 1751;
         const SPELL_PROUDMOORES_DEFENSE: u32 = 7120;
-        if quest_id != QUEST_MISSING_DIPLO_PT14 {
-            return;
+        if quest_id == QUEST_MISSING_DIPLO_PT14 {
+            // The `dynamic_cast` gate (`dustwallow_marsh.cpp:189`) always
+            // succeeds here: this arm runs only for script
+            // `npc_archmage_tervosh`, which binds `ArchmageTervoshAi`
+            // (`content.rs:1123`).
+            self.do_script_text(TERVOSH_SAY_ON_QUEST_MD_PT14, npc, None, -1);
+            let _ = self.cast_spell(
+                npc,
+                SPELL_PROUDMOORES_DEFENSE,
+                crate::spells::CastTarget::Unit(player),
+                crate::spells::CastOptions {
+                    triggered: true,
+                    skip_known: true,
+                    ..Default::default()
+                },
+            );
         }
-        // The `dynamic_cast` gate (`dustwallow_marsh.cpp:189`) always
-        // succeeds here: this arm runs only for script
-        // `npc_archmage_tervosh`, which binds `ArchmageTervoshAi`
-        // (`content.rs:1123`).
-        self.do_script_text(TERVOSH_SAY_ON_QUEST_MD_PT14, npc, None, -1);
-        let _ = self.cast_spell(
-            npc,
-            SPELL_PROUDMOORES_DEFENSE,
-            crate::spells::CastTarget::Unit(player),
-            crate::spells::CastOptions {
-                triggered: true,
-                skip_known: true,
-                ..Default::default()
-            },
-        );
+        true
     }
 
     /// `QuestAccept_npc_stinky_ignatz` (`dustwallow_marsh.cpp:573-585`):
@@ -3065,8 +3121,14 @@ impl Map {
     }
 
     /// `QuestRewarded_npc_yehkinya` (`tanaris.cpp:361-374`): quest 8181
-    /// starts the playerless escort (instant respawn) and walks Yehkinya.
-    fn yehkinya_quest_rewarded(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
+    /// starts the playerless escort (instant respawn) and walks Yehkinya;
+    /// always handled.
+    fn yehkinya_quest_rewarded(
+        &mut self,
+        player: ObjectGuid,
+        npc: ObjectGuid,
+        quest_id: u32,
+    ) -> bool {
         const QUEST_HAKKAR_EVENT: u32 = 8181;
         const SAY_HAKKAR_EVENT_1: i32 = 10456;
         if quest_id == QUEST_HAKKAR_EVENT {
@@ -3074,40 +3136,45 @@ impl Map {
             self.escort_start(npc, true, None, 0, true, false);
             self.set_walk(npc, false);
         }
+        true
     }
 
-    /// `QuestComplete_npc_treshala_fallowbrook`:
-    /// registered as `pQuestRewardedNPC`.
+    /// `QuestComplete_npc_treshala_fallowbrook` (`teldrassil.cpp:116-128`):
+    /// registered as `pQuestRewardedNPC`; always lets the DB script
+    /// take over (the oracle comment notes there is nothing in the DB
+    /// anyway).
     fn treshala_fallowbrook_quest_rewarded(
         &mut self,
         _player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const QUEST_MORTALITY_WANES: u32 = 1142;
         const EMOTE_ONESHOT_CRY: u32 = 18;
-        // A quest-complete-style handler filed under REWARDED;
-        // unhandled so DB quest handling takes over.
+        // A quest-complete-style handler filed under REWARDED.
         if quest_id == QUEST_MORTALITY_WANES {
             self.handle_emote_command(npc, EMOTE_ONESHOT_CRY);
         }
+        false
     }
 
-    /// `QuestComplete_npc_Geologist_Larksbane`:
-    /// registered as `pQuestRewardedNPC`.
+    /// `QuestComplete_npc_Geologist_Larksbane` (`silithus.cpp:906-917`):
+    /// registered as `pQuestRewardedNPC`; only quest 8315 (The Calling)
+    /// is handled, every other quest lets the DB script take over.
     fn geologist_larksbane_quest_rewarded(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
-        // A quest-complete-style handler filed under REWARDED;
-        // unhandled unless quest 8315 (The Calling).
+    ) -> bool {
+        // A quest-complete-style handler filed under REWARDED.
         if quest_id == 8315 {
             // (`silithus.cpp:636-642` crystal scene glue.)
             self.larksbane_quest_completed(npc);
             let _ = player;
+            return true;
         }
+        false
     }
 
     // ---- gq_world_custom ----
@@ -3124,35 +3191,35 @@ impl Map {
         self.doctor_begin_event(npc, player);
     }
 
-    /// `QuestRewarded_npc_riggle_bassbait`:
-    /// quest 8193 records the fishing winner and yells to zone.
-    /// `VAR_STV_*`; texts 10608/10610/10609.
+    /// `QuestRewarded_npc_riggle_bassbait` (`npcs_special.cpp`):
+    /// quest 8193 records the fishing winner and yells to zone;
+    /// always handled (`VAR_STV_*`; texts 10608/10610/10609).
     fn npc_riggle_bassbait_quest_rewarded(
         &mut self,
         player: ObjectGuid,
         npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const QUEST_MASTER_ANGLER: u32 = 8193;
         const VAR_STV_FISHING_PREV_WIN_TIME: u32 = 30021;
         const VAR_STV_FISHING_HAS_WINNER: u32 = 30056;
         const YELL_WINNER: i32 = 10610;
         // `UNIT_NPC_FLAG_QUESTGIVER` (`UnitDefines.h`).
         const UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x0000_0002;
-        if quest_id != QUEST_MASTER_ANGLER {
-            return;
+        if quest_id == QUEST_MASTER_ANGLER {
+            // Narrowed remainder: `SetSavedVariable(PREV_WIN_TIME,
+            // time(nullptr))` needs wall-clock epoch seconds; Map tracks
+            // ms-since-boot only (needs actor/system-time injection).
+            let _ = VAR_STV_FISHING_PREV_WIN_TIME;
+            self.saved_variables.insert(VAR_STV_FISHING_HAS_WINNER, 1);
+            self.object_remove_flag(
+                npc,
+                u32::from(offsets::UNIT_NPC_FLAGS),
+                UNIT_NPC_FLAG_QUESTGIVER,
+            );
+            self.do_script_text(YELL_WINNER, npc, Some(player), -1);
         }
-        // Narrowed remainder: `SetSavedVariable(PREV_WIN_TIME,
-        // time(nullptr))` needs wall-clock epoch seconds; Map tracks
-        // ms-since-boot only (needs actor/system-time injection).
-        let _ = VAR_STV_FISHING_PREV_WIN_TIME;
-        self.saved_variables.insert(VAR_STV_FISHING_HAS_WINNER, 1);
-        self.object_remove_flag(
-            npc,
-            u32::from(offsets::UNIT_NPC_FLAGS),
-            UNIT_NPC_FLAG_QUESTGIVER,
-        );
-        self.do_script_text(YELL_WINNER, npc, Some(player), -1);
+        true
     }
 
     /// `GossipHello_npc_kwee_peddlefeet`:
@@ -3211,15 +3278,16 @@ impl Map {
         })
     }
 
-    /// `QuestRewarded_npc_kwee_peddlefeet`:
+    /// `QuestRewarded_npc_kwee_peddlefeet` (`npcs_special.cpp:1849-1879`):
     /// quest 8981/8993 adds `ReqItemCount[0]` to the city boss var and the
-    /// faction total (`CityZones`, `cpp:1851-1858`).
+    /// faction total (`CityZones`); always handled — the oracle returns
+    /// true even on the wrong-quest arm.
     fn npc_kwee_peddlefeet_quest_rewarded(
         &mut self,
         player: ObjectGuid,
         _npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const QUEST_GIFT_H: u32 = 8981;
         const QUEST_GIFT_A: u32 = 8993;
         const VAR_KWEE_THRALL: u32 = 2200;
@@ -3228,39 +3296,39 @@ impl Map {
         const VAR_KWEE_ALLIANCE: u32 = 2206;
         const VAR_KWEE_HORDE: u32 = 2207;
         const CITY_ZONES: [u32; 6] = [1637, 1638, 1497, 1519, 1537, 1657];
-        if quest_id != QUEST_GIFT_A && quest_id != QUEST_GIFT_H {
-            return;
-        }
-        let Some(template) = self.stores.quest_templates.get(quest_id).cloned() else {
-            return;
-        };
-        let count = template.req_item_counts[0];
-        if count == 0 {
-            return;
-        }
-        // Reads the creature's zone; the player shares the interaction
-        // position, and only the player zone helper exists on Map.
-        let zone = self.player_zone_id(player);
-        let mut boss_var = 0;
-        let mut faction_var = 0;
-        for i in VAR_KWEE_THRALL..=VAR_KWEE_TYRANDE {
-            if zone == CITY_ZONES[(i - VAR_KWEE_THRALL) as usize] {
-                boss_var = i;
-                faction_var = if i < VAR_KWEE_BOLVAR {
-                    VAR_KWEE_HORDE
-                } else {
-                    VAR_KWEE_ALLIANCE
-                };
+        if quest_id == QUEST_GIFT_A || quest_id == QUEST_GIFT_H {
+            // A missing template reads a zero count (the oracle sums
+            // `ReqItemCount[0]` unconditionally).
+            let count = self
+                .stores
+                .quest_templates
+                .get(quest_id)
+                .map_or(0, |template| template.req_item_counts[0]);
+            // Reads the creature's zone; the player shares the interaction
+            // position, and only the player zone helper exists on Map.
+            let zone = self.player_zone_id(player);
+            let mut boss_var = 0;
+            let mut faction_var = 0;
+            for i in VAR_KWEE_THRALL..=VAR_KWEE_TYRANDE {
+                if zone == CITY_ZONES[(i - VAR_KWEE_THRALL) as usize] {
+                    boss_var = i;
+                    faction_var = if i < VAR_KWEE_BOLVAR {
+                        VAR_KWEE_HORDE
+                    } else {
+                        VAR_KWEE_ALLIANCE
+                    };
+                }
+            }
+            if boss_var != 0 {
+                let stock = self.saved_variables.get(&boss_var).copied().unwrap_or(0);
+                self.saved_variables.insert(boss_var, stock + count);
+            }
+            if faction_var != 0 {
+                let stock = self.saved_variables.get(&faction_var).copied().unwrap_or(0);
+                self.saved_variables.insert(faction_var, stock + count);
             }
         }
-        if boss_var != 0 {
-            let stock = self.saved_variables.get(&boss_var).copied().unwrap_or(0);
-            self.saved_variables.insert(boss_var, stock + count);
-        }
-        if faction_var != 0 {
-            let stock = self.saved_variables.get(&faction_var).copied().unwrap_or(0);
-            self.saved_variables.insert(faction_var, stock + count);
-        }
+        true
     }
 
     /// `GossipHello_npc_argent_emissary`: world-state pushes plus the
@@ -3619,9 +3687,11 @@ impl Map {
         })
     }
 
-    /// `QuestComplete_npc_AQwar_collector`:
+    /// `QuestComplete_npc_AQwar_collector` (`world_event_wareffort.cpp`):
     /// registered as `pQuestRewardedNPC` (treat as REWARDED): adds
     /// `ReqItemCount[0]` to the resource stock var and cheers on completion.
+    /// Handled once the req-item/req-count gate passes; the gate miss
+    /// lets the DB script take over.
     /// Shared items {2840, 8831, 4304, 6887, 14529} map per team via
     /// `GetSharedSavedVar` to 30024/30026/30028/30030/30032 (alliance) and
     /// 30025/30027/30029/30031/30033 (horde);
@@ -3631,17 +3701,21 @@ impl Map {
         player: ObjectGuid,
         _npc: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const SHARED_ITEMS: [u32; 5] = [2840, 8831, 4304, 6887, 14529];
         const SHARED_VARS_ALLIANCE: [u32; 5] = [30024, 30026, 30028, 30030, 30032];
         const SHARED_VARS_HORDE: [u32; 5] = [30025, 30027, 30029, 30031, 30033];
-        let Some(template) = self.stores.quest_templates.get(quest_id).cloned() else {
-            return;
-        };
-        let req_item = template.req_item_ids[0];
-        let req_count = template.req_item_counts[0];
+        // A missing template reads zero req fields, which take the
+        // oracle unhandled arm (`wareffort.cpp` req-item/req-count check).
+        let (req_item, req_count) = self
+            .stores
+            .quest_templates
+            .get(quest_id)
+            .map_or((0, 0), |template| {
+                (template.req_item_ids[0], template.req_item_counts[0])
+            });
         if req_item == 0 || req_count == 0 {
-            return;
+            return false;
         }
         let alliance = self
             .player(player)
@@ -3663,7 +3737,10 @@ impl Map {
         // `ObjectiveReached` needs the war-effort goal table plus the
         // `EVENT_WAR_EFFORT_CH_ATTACK` event gate (see `cai_world.rs`
         // note); only then can the questgiver-flag clear + cheer
-        // (`EMOTE_ONESHOT_CHEER` = 4) fire.
+        // (`EMOTE_ONESHOT_CHEER` = 4) fire. The return stays handled:
+        // the oracle returns true once the req-item/req-count gate
+        // passes, even when the objective is not reached.
+        true
     }
 
     /// `GossipHello_TeleportNPC`: horde
@@ -4430,20 +4507,23 @@ impl Map {
     /// summon Helcular (2433) at the grave unless already spawned. The spawn
     /// tracks the spawn via GO-AI-stored guid; here the map-wide entry lookup
     /// stands in (no GO AI state in this lane).
+    /// `QuestRewarded_go_helcular_s_grave` (`hillsbrad_foothills.cpp`):
+    /// always handled.
     pub(super) fn go_helcular_s_grave_rewarded(
         &mut self,
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const NPC_HELCULAR: u32 = 2433;
         const TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
         let _ = (player, quest_id);
         if self.find_creature_by_entry(NPC_HELCULAR).is_some() {
-            return;
+            return true;
         }
         let at = Position::new(-741.982, -621.186, 18.3853, 2.05043);
         let _ = self.summon_creature(NPC_HELCULAR, at, go, TEMPSUMMON_DEAD_DESPAWN, 0);
+        true
     }
 
     /// `QuestRewarded_go_dusty_rug`: kicks
@@ -4453,7 +4533,7 @@ impl Map {
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         // Narrowed remainder: `go_dusty_rugAI::StartEvent` step machine (needs
         // GO AI tick state; owner: S12 GO/instance). Exact sequence for the driver:
         // StartEvent sets step=1, timer=2000, keg RespawnTime 120 + Refresh.
@@ -4465,17 +4545,23 @@ impl Map {
         // UNIT_STAND_STATE_STAND, then DealDamage(self-kill) each farmer.
         // Step 4: step=0, timer=0.
         let _ = (player, go, quest_id);
+        // Always handled (S12 owns the step-machine internals; the
+        // gate value here only preserves the current net behavior).
+        true
     }
 
     /// `QuestRewarded_go_corrupted_plant`: cleanse the
     /// plant (`PlantQuestRewarded`, cpp 516-529). Entry pairing is pure and
     /// Entry pairing is pure; the GO summon/despawn half has no Map helper.
+    /// `QuestRewarded_go_corrupted_plant` (`felwood.cpp:534-541`):
+    /// never handled — the oracle has no quest gate and always
+    /// returns false, so the `CompleteScript` DB script takes over.
     pub(super) fn go_corrupted_plant_rewarded(
         &mut self,
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         /// Corrupted->cleansed entry pairs.
         const PLANT_PAIRS: [[u32; 2]; 30] = [
             [164885, 164881],
@@ -4512,9 +4598,9 @@ impl Map {
         /// `CLEANSED_PLANT_RESPAWN_TIMER` = 25 * 60.
         const CLEANSED_PLANT_RESPAWN_SECS: u32 = 1500;
         let _ = (player, quest_id);
-        // Unhandled; the host returns ().
+        // Unhandled; the oracle always returns false.
         let Some(entry) = self.object_entry(go) else {
-            return;
+            return false;
         };
         let Some(cleansed_entry) = PLANT_PAIRS.iter().find_map(|p| {
             if p[0] == entry || p[1] == entry {
@@ -4523,7 +4609,7 @@ impl Map {
                 None
             }
         }) else {
-            return;
+            return false;
         };
         // (`felwood.cpp` corrupted-plant rewarded: cleansed summon +
         // corrupted despawn. `SetSpawnedByDefault`/respawn-delay and the
@@ -4541,6 +4627,7 @@ impl Map {
             );
         }
         self.despawn_gameobject_now(go);
+        false
     }
 
     /// `QuestRewarded_go_broken_trap`: quest
@@ -4550,7 +4637,7 @@ impl Map {
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const QUEST_A_BROKEN_TRAP: u32 = 1193;
         const TYPE_BROKEN_TRAP: u32 = 7;
         const ENCOUNTER_DONE: u32 = 3;
@@ -4559,9 +4646,10 @@ impl Map {
         // flag, fixed-trap summon, broken-trap delete.)
         const GO_FIXED_TRAP: u32 = 179512;
         const FIXED_TRAP_RESPAWN_SECS: u32 = 43200;
-        // Unhandled on quest mismatch; the host returns ().
-        if quest_id != QUEST_A_BROKEN_TRAP {
-            return;
+        // No instance data, or quest mismatch: the oracle skips
+        // to false.
+        if self.dire_maul().is_none() || quest_id != QUEST_A_BROKEN_TRAP {
+            return false;
         }
         let _ = player;
         let _ = self.instance_set_data(TYPE_BROKEN_TRAP, ENCOUNTER_DONE);
@@ -4583,6 +4671,7 @@ impl Map {
             );
         }
         self.despawn_gameobject_now(go);
+        true
     }
 
     /// `QuestRewarded_scarab_gong`: quest 8743 bumps
@@ -4592,12 +4681,13 @@ impl Map {
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         const QUEST_BANG_A_GONG: u32 = 8743;
         const VAR_WE_GONG_BANG_TIMES: u32 = 30053;
-        // Unhandled on quest mismatch; the host returns ().
+        // Quest mismatch: the oracle skips to false
+        // (`silithus.cpp:2195-2213`).
         if quest_id != QUEST_BANG_A_GONG {
-            return;
+            return false;
         }
         // (`silithus.cpp:2195-2213`: read/inc the bang-times var; the
         // first bang starts the AQ opening event on the gong GO AI.)
@@ -4612,5 +4702,6 @@ impl Map {
         // Narrowed remainder: `BeginAQOpeningEvent` (barrier/gate GO
         // states, sounds, broadcasts, war stage) needs the GO-AI lane
         // (S12) + world-event timer.
+        true
     }
 }

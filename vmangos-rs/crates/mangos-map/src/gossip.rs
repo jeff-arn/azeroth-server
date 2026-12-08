@@ -288,14 +288,17 @@ impl Map {
     }
 
     /// GO quest-reward dispatch.
+    /// Returns the oracle `pQuestRewardedGO` value: true suppresses
+    /// the `quest_end_scripts` run (`Player::RewardQuest`), false lets
+    /// the `CompleteScript` DB script take over.
     pub fn go_quest_script_on_rewarded(
         &mut self,
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         let Some(name) = self.go_script_name(go) else {
-            return;
+            return false;
         };
         match name.as_str() {
             "go_helcular_s_grave" => self.go_helcular_s_grave_rewarded(player, go, quest_id),
@@ -303,9 +306,8 @@ impl Map {
             "go_corrupted_plant" => self.go_corrupted_plant_rewarded(player, go, quest_id),
             "go_broken_trap" => self.go_broken_trap_rewarded(player, go, quest_id),
             "go_scarab_gong" => self.go_scarab_gong_rewarded(player, go, quest_id),
-            _ => {}
+            _ => false,
         }
-        let _ = (player, quest_id);
     }
 
     fn gossip_script_name(&self, npc: ObjectGuid) -> Option<String> {

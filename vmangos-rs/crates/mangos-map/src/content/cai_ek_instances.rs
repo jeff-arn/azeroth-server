@@ -176,8 +176,8 @@ const WINDSOR_SAY_MARCUS8: i32 = 8130;
 const WINDSOR_SAY_WINDSOR9: i32 = 8205;
 const WINDSOR_SAY_WINDSOR10: i32 = 8206;
 const WINDSOR_SAY_WINDSOR11: i32 = 8207;
-// `SAY_WINDSOR12`: is only read by the `GossipSelect` handler (other
-// kind); dropped here.
+// `SAY_WINDSOR12` (`quest_stormwind_rendezvous.cpp:826`).
+const WINDSOR_SAY_WINDSOR12: i32 = 8208;
 const WINDSOR_SAY_WINDSOR13: i32 = 8210;
 const WINDSOR_SAY_BOLVAR1: i32 = 8212;
 const WINDSOR_SAY_WINDSOR14: i32 = 8211;
@@ -1083,6 +1083,45 @@ impl Map {
             Some(CreatureScriptAi::ReginaldWindsor(s)) => Some(s),
             _ => None,
         }
+    }
+
+    /// `windsor_greeted_player` (`quest_stormwind_rendezvous.cpp:808`):
+    /// the gossip item shows only for the accepted player.
+    pub(crate) fn windsor_greeted_player(&self, guid: ObjectGuid, player: ObjectGuid) -> bool {
+        matches!(
+            self.ai
+                .get(&guid)
+                .and_then(|ai| ai.script.as_ref()),
+            Some(CreatureScriptAi::ReginaldWindsor(s))
+                if s.player_guid == Some(player) && s.quest_accepted
+        )
+    }
+
+    /// `windsor_gossip_select` (`quest_stormwind_rendezvous.cpp:818-833`):
+    /// begin-quest, yell 8208, npc-flags clear.
+    pub(crate) fn windsor_gossip_select(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.windsor_state_mut(guid) {
+            s.begin_quest = true;
+        }
+        self.do_script_text(WINDSOR_SAY_WINDSOR12, guid, None, -1);
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_NPC_FLAGS), 0);
+    }
+
+    /// `windsor_quest_accept` (`quest_stormwind_rendezvous.cpp:787-801`):
+    /// begin-quest/accepted, player, questgiver-flag clear. The 30-minute
+    /// despawn timer has no Map timer (narrowed remainder).
+    pub(crate) fn windsor_quest_accept(&mut self, player: ObjectGuid, guid: ObjectGuid) {
+        if let Some(s) = self.windsor_state_mut(guid) {
+            s.begin_quest = true;
+            s.quest_accepted = true;
+            s.greet_player = false;
+            s.player_guid = Some(player);
+        }
+        self.object_remove_flag(
+            guid,
+            u32::from(offsets::UNIT_NPC_FLAGS),
+            WINDSOR_UNIT_NPC_FLAG_QUESTGIVER,
+        );
     }
 
     /// `windsor_reset` (header: `reset` is empty).
@@ -2375,6 +2414,32 @@ impl Map {
         }
     }
 
+    /// `rowe_windsor_up` (`quest_stormwind_rendezvous.cpp:946`):
+    /// `m_bWindsorUp` proxy for the hello branch.
+    pub(crate) fn rowe_windsor_up(&self, guid: ObjectGuid) -> bool {
+        self.ai
+            .get(&guid)
+            .and_then(|ai| ai.script.as_ref())
+            .is_some_and(|s| matches!(s, CreatureScriptAi::SquireRowe(r) if r.windsor_up))
+    }
+
+    /// `rowe_gossip_select` (`quest_stormwind_rendezvous.cpp:962-983`):
+    /// event-processed + player, walk off, gossip-flag clear.
+    /// `UNIT_NPC_FLAG_GOSSIP` (`UnitDefines.h`).
+    pub(crate) fn rowe_gossip_select(&mut self, player: ObjectGuid, guid: ObjectGuid) {
+        const UNIT_NPC_FLAG_GOSSIP: u32 = 0x0000_0001;
+        if let Some(s) = self.rowe_state_mut(guid) {
+            s.event_processed = true;
+            s.player_guid = player;
+        }
+        self.set_walk(guid, false);
+        self.object_remove_flag(
+            guid,
+            u32::from(offsets::UNIT_NPC_FLAGS),
+            UNIT_NPC_FLAG_GOSSIP,
+        );
+    }
+
     /// `rowe_reset` (header: `reset` is empty).
     #[allow(clippy::unused_self)]
     pub(super) fn rowe_reset(&mut self, _guid: ObjectGuid) {}
@@ -2776,6 +2841,48 @@ impl Map {
     #[allow(dead_code)] // NO-DISPATCHER-YET
     fn dashel_start_quest_fight(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.dashel_state_mut(guid) {
+            s.quest_fight_started = true;
+        }
+    }
+
+    /// `dashel_quest_accept` (`stormwind_city.cpp:419-460`): stores the
+    /// player, arms the quest fight, summons both Old Town thugs at their
+    /// scripted posts, and sends thugs + Dashel at the player. The
+    /// accept-false arm (missing thug 1) has no host veto (see note at
+    /// the gossip site).
+    pub(crate) fn dashel_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid) {
+        const NPC_OLD_TOWN_THUG: u32 = 4969;
+        const THUG_POSTS: [(f32, f32, f32, f32); 2] = [
+            (-8_676.075, 443.744_02, 99.632_21, 3.981_758),
+            (-8_685.417, 443.130_83, 99.526_92, 5.759_635),
+        ];
+        // `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (oracle summon kind).
+        const TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
+        // `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`).
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        let mut thugs = [ObjectGuid::EMPTY; 2];
+        for (i, post) in THUG_POSTS.iter().enumerate() {
+            let Some(thug) = self.summon_creature(
+                NPC_OLD_TOWN_THUG,
+                Position::new(post.0, post.1, post.2, post.3),
+                npc,
+                TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                30_000,
+            ) else {
+                continue;
+            };
+            self.attack_start(thug, player);
+            self.object_remove_flag(
+                thug,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                UNIT_FLAG_IMMUNE_TO_NPC,
+            );
+            thugs[i] = thug;
+        }
+        self.attack_start(npc, player);
+        if let Some(s) = self.dashel_state_mut(npc) {
+            s.player_guid = player;
+            s.thugs = thugs.to_vec();
             s.quest_fight_started = true;
         }
     }

@@ -71,13 +71,13 @@ mod wnl_threat;
 
 use helpers::{
     CHAR_NAME_SUCCESS, MailReceiver, OutgoingMail, QUEST_STATUS_COMPLETE, QUEST_STATUS_INCOMPLETE,
-    SendMailRequest, StoreDest, build_quest_details, build_quest_list, build_quest_offer_reward,
-    build_quest_query_response, build_quest_request_items, buy_failed_packet, check_player_name,
-    default_guild_rank_names, equip_error_packet, inventory_full_packet,
-    is_action_button_data_valid, new_item_packet, plan_store_new_item,
-    quest_can_complete_repeatable, quest_can_reward, quest_can_take, quest_dialog_status,
-    quest_prepare_menu, quest_rel_ends, quest_rel_starts, reputation_rank, show_signatures_packet,
-    sign_results_packet, turn_in_results_packet, write_guid,
+    QuestRewardSpace, SendMailRequest, StoreDest, build_quest_details, build_quest_list,
+    build_quest_offer_reward, build_quest_query_response, build_quest_request_items,
+    buy_failed_packet, check_player_name, default_guild_rank_names, equip_error_packet,
+    inventory_full_packet, is_action_button_data_valid, new_item_packet, plan_store_new_item,
+    quest_can_complete_repeatable, quest_can_reward, quest_can_reward_choice, quest_can_take,
+    quest_dialog_status, quest_prepare_menu, quest_rel_ends, quest_rel_starts, reputation_rank,
+    show_signatures_packet, sign_results_packet, turn_in_results_packet, write_guid,
 };
 
 use crate::ServerConfig;
@@ -8204,6 +8204,13 @@ impl World {
                 MapEvent::PlayerLeveled { player, new_level } => {
                     self.bg_on_player_leveled(player.counter(), new_level);
                     self.ac_sync_player(player.counter());
+                }
+                MapEvent::GrantItem {
+                    player,
+                    entry,
+                    count,
+                } => {
+                    self.store_created_item(player.counter(), entry, count);
                 }
                 MapEvent::BgScheduleQueueUpdate {
                     queue_type_id,

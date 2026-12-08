@@ -374,6 +374,11 @@ pub struct ScriptStores {
     pub event_scripts: ScriptMapMap,
     /// `gameobject_scripts` DB scripts, keyed by spawn guid low.
     pub gameobject_scripts: ScriptMapMap,
+    /// `quest_end_scripts` DB scripts, keyed by the
+    /// `quest_template.CompleteScript` id (`ScriptMgr::
+    /// LoadQuestEndScripts`). Runs when the rewarded-script hook
+    /// returns false (`Player::RewardQuest`).
+    pub quest_end_scripts: ScriptMapMap,
     /// `scripted_event_id`: event id → script name.
     pub scripted_event_ids: HashMap<u32, String>,
 }

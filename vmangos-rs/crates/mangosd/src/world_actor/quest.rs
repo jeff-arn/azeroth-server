@@ -1361,6 +1361,26 @@ impl World {
             reply.take_writer(writer);
             self.reply_packet(id, reply);
         }
+        // Rewarded-script seam runs before the reward spell
+        // (`Player::RewardQuest`, `Player.cpp:13102-13108`): the hook
+        // return gates the `quest_end_scripts` run — unhandled (false)
+        // plus a nonzero `CompleteScript` starts the DB quest-end script
+        // with the ender as source and the player as target.
+        if let Some(map) = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_id| self.maps.get_mut(&map_id))
+        {
+            let handled = if npc_guid.is_game_object() {
+                map.go_quest_script_on_rewarded(player_guid, npc_guid, q.entry)
+            } else {
+                map.quest_script_on_rewarded(player_guid, npc_guid, q.entry)
+            };
+            if !handled && q.complete_script != 0 {
+                map.scripts_start_quest_end(q.complete_script, npc_guid, player_guid);
+            }
+        }
         // Reward spell (questgiver-cast variant when
         // RewSpellCast is set, else self-cast).
         if q.rew_spell_cast != 0 {
@@ -1406,20 +1426,6 @@ impl World {
                     triggered_by_spell: 0,
                 },
             );
-        }
-        // Rewarded-script seam (runs at the end of the reward
-        // step).
-        if let Some(map) = self
-            .player_map
-            .get(&actor_low)
-            .copied()
-            .and_then(|map_id| self.maps.get_mut(&map_id))
-        {
-            if npc_guid.is_game_object() {
-                map.go_quest_script_on_rewarded(player_guid, npc_guid, q.entry);
-            } else {
-                map.quest_script_on_rewarded(player_guid, npc_guid, q.entry);
-            }
         }
         // Next-quest chaining lives in the choose handler
         // (`GetNextQuest`).

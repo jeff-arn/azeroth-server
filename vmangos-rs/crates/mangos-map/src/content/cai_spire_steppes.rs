@@ -1527,9 +1527,8 @@ impl Map {
         }
     }
 
-    /// `klinfran_begin_event` (gossip-select entry; no dispatcher yet).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn klinfran_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    /// `klinfran_begin_event` (gossip-select entry).
+    pub(crate) fn klinfran_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         // Event start: motion stop + idle plus npc-flags clear
         // (implemented below); the motion stop and the gossip-select
         // dispatch stay (motion seam + unmodeled dispatcher).
