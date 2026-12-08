@@ -348,6 +348,11 @@ pub struct WorldDeps {
     pub initial_shutdown_events: Vec<u16>,
     /// `game_event_status` writer.
     pub game_event_status: Arc<dyn GameEventStatusStore>,
+    /// World-DB saved-variable persistence (`variables` table).
+    pub world_vars: Arc<dyn WorldVariableStore>,
+    /// Boot-loaded saved variables, seeded into every map at
+    /// creation (`ObjectMgr::LoadSavedVariable` counterpart — S14).
+    pub initial_saved_vars: std::collections::HashMap<u32, u32>,
 }
 
 /// Boot-loaded AH bot rows (`AuctionHouseBotMgr::Load`
@@ -436,6 +441,22 @@ pub trait InstanceStore: Send + Sync {
         instance_id: u32,
         permanent: bool,
     ) -> Result<(), DbError>;
+
+    /// Load one instance's persisted data blob (`None` when the row
+    /// is missing or the blob is NULL — S14).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn load_instance_data(&self, instance_id: u32) -> Result<Option<String>, DbError>;
+
+    /// Persist one instance's data blob (`InstanceData::SaveToDB`
+    /// shape — S14).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn update_instance_data(&self, instance_id: u32, data: String) -> Result<(), DbError>;
 }
 
 /// `(instance_id, permanent)` bind by map.
@@ -1013,6 +1034,26 @@ pub trait GameEventStatusStore: Send + Sync {
     ///
     /// Returns [`DbError`] on driver failure.
     fn game_event_ended(&self, event: u16) -> Result<(), DbError>;
+}
+
+/// World-DB saved-variable persistence (`variables` table,
+/// `ObjectMgr::LoadSavedVariable` / `_SaveVariable` — S14).
+pub trait WorldVariableStore: Send + Sync {
+    /// Boot load of every saved variable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn load_saved_variables(
+        &self,
+    ) -> Result<Vec<mangos_db::world_variables::SavedVariable>, DbError>;
+
+    /// Persist one saved variable (`DELETE` + `INSERT`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn save_saved_variable(&self, index: u32, value: u32) -> Result<(), DbError>;
 }
 
 pub trait CharacterSaver: Send + Sync {
@@ -8074,6 +8115,20 @@ impl World {
             map.set_vmaps_dir(vmaps_dir, vmap_los, vmap_height);
             // Install the current event set.
             map.set_active_game_events(self.game_events_active.clone(), &RespawnTimes::default());
+            // S14: seed the world-DB saved variables (global copy,
+            // like `ObjectMgr::LoadSavedVariable`) and the
+            // instance's persisted data blob, if any.
+            map.seed_saved_variables(&self.deps.initial_saved_vars);
+            if map_key.instance_id != 0 {
+                match self.deps.instance.load_instance_data(map_key.instance_id) {
+                    Ok(Some(blob)) => map.seed_instance_data_blob(&blob),
+                    Ok(None) => {}
+                    Err(e) => self.log.out(
+                        Level::Error,
+                        &format!("instance data load failed for {}: {e}", map_key.instance_id),
+                    ),
+                }
+            }
             self.maps.insert(map_key, map);
         }
         self.seed_map_corpses(map_key);
@@ -8377,6 +8432,32 @@ impl World {
                 MapEvent::SavePet { row, mode } => {
                     if let Err(e) = self.deps.pets.save_pet(*row, mode) {
                         self.log.out(Level::Error, &format!("pet save failed: {e}"));
+                    }
+                }
+                MapEvent::SaveVariable { index, value } => {
+                    // S14: world-DB `variables` row write
+                    // (`ObjectMgr::_SaveVariable` shape).
+                    if let Err(e) = self.deps.world_vars.save_saved_variable(index, value) {
+                        self.log.out(
+                            Level::Error,
+                            &format!("saved variable save failed for {index}: {e}"),
+                        );
+                    }
+                }
+                MapEvent::SaveInstanceData {
+                    map_id,
+                    instance_id,
+                    data,
+                } => {
+                    // S14: instance `data` blob write
+                    // (`InstanceData::SaveToDB` shape).
+                    if let Err(e) = self.deps.instance.update_instance_data(instance_id, data) {
+                        self.log.out(
+                            Level::Error,
+                            &format!(
+                                "instance data save failed for map {map_id} instance {instance_id}: {e}"
+                            ),
+                        );
                     }
                 }
                 MapEvent::CorpseSave(row) => {

@@ -485,7 +485,9 @@ const WE_RIFT_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
 /// `elemental_invasion_riftAI` state. `event_index` selects the
 /// `InvasionData` row; `zone` is that row's zone. `spawn_stage`
 /// inits to 1, the `GetSavedVariable(varStage, 1)` default; stage
-/// persistence needs a saved-variable helper (see unresolved).
+/// persistence needs the row's `varStage`/`varDeadInvaders` indices
+/// (unmodeled — the `Map` `set/get_saved_variable` accessor itself
+/// landed in S14).
 pub(crate) struct ElementalInvasionRiftGoAi {
     pub(crate) event_index: u8,
     pub(crate) zone: u32,
@@ -3618,10 +3620,12 @@ impl Map {
             return;
         }
         // `GetSavedVariable(varDeadInvaders)/GetSavedVariable(varStage)` and
-        // the stage-up/`SetSavedVariable` block: no
-        // saved-variable accessor on `Map` (NEEDS-MAP-HELPER, see
-        // unresolved). `spawn_stage` stays at its default 1, so the count
-        // below is the stage-1 minimum.
+        // the stage-up/`SetSavedVariable` block: the `Map`
+        // get/set_saved_variable accessor exists (S14), but the
+        // `InvasionData[event]` row behind `varStage`/`varDeadInvaders`
+        // is unmodeled (only `event_index`/`zone` ride here), so there
+        // is no index to read. `spawn_stage` stays at its default 1,
+        // so the count below is the stage-1 minimum.
         let spawn_count = (WE_RIFT_MIN_SPAWN + state.spawn_stage.saturating_sub(1))
             .min(WE_RIFT_MAX_SPAWN) as usize;
         // `GetCreature(m_uiInvadersGuid[i])` respawn loop,

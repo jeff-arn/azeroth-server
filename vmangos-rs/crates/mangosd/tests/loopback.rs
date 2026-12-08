@@ -1309,6 +1309,14 @@ impl mangosd::world_actor::InstanceStore for FakeInstanceStore {
     ) -> Result<(), DbError> {
         Ok(())
     }
+
+    fn load_instance_data(&self, _instance_id: u32) -> Result<Option<String>, DbError> {
+        Ok(None)
+    }
+
+    fn update_instance_data(&self, _instance_id: u32, _data: String) -> Result<(), DbError> {
+        Ok(())
+    }
 }
 
 struct FakeAhBotStore;
@@ -1813,6 +1821,20 @@ impl mangosd::world_actor::GameEventStatusStore for FakeGameEventStatus {
     }
 
     fn game_event_ended(&self, _event: u16) -> Result<(), DbError> {
+        Ok(())
+    }
+}
+
+struct FakeWorldVariableStore;
+
+impl mangosd::world_actor::WorldVariableStore for FakeWorldVariableStore {
+    fn load_saved_variables(
+        &self,
+    ) -> Result<Vec<mangos_db::world_variables::SavedVariable>, DbError> {
+        Ok(Vec::new())
+    }
+
+    fn save_saved_variable(&self, _index: u32, _value: u32) -> Result<(), DbError> {
         Ok(())
     }
 }
@@ -3348,6 +3370,8 @@ async fn start_server_with_queries_cfg_with_saver(
             honor_marker: Arc::new(FakeHonorMarker),
             initial_shutdown_events: Vec::new(),
             game_event_status: Arc::new(FakeGameEventStatus),
+            world_vars: Arc::new(FakeWorldVariableStore),
+            initial_saved_vars: std::collections::HashMap::new(),
             initial_guild_bots: mangos_db::guild_bots::LoadedGuildBots::default(),
         },
     );

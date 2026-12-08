@@ -622,6 +622,20 @@ pub enum MapEvent {
     /// Delete a player's persisted corpse rows
     /// (`DeleteFromDB`; bones never persist).
     CorpseDelete { player_low: u32 },
+    /// Persist one world-DB saved variable
+    /// (`ObjectMgr::_SaveVariable` row write; the map already
+    /// holds the live value — S14).
+    SaveVariable { index: u32, value: u32 },
+    /// Persist one instance's data blob for instanceable
+    /// non-battleground maps (`InstanceData::SaveToDB`:
+    /// `UPDATE instance SET data WHERE id` — S14; battleground
+    /// maps never emit this, like the oracle's `IsBattleGround`
+    /// early return).
+    SaveInstanceData {
+        map_id: u32,
+        instance_id: u32,
+        data: String,
+    },
 }
 
 pub(crate) struct PlayerEntry {
@@ -849,10 +863,11 @@ pub struct Map {
     pub(crate) script_schedule:
         std::collections::BTreeMap<(u64, u64), crate::scripts::ScheduledScript>,
     pub(crate) script_seq: u64,
-    /// Server variables (`SetSavedVariable` store),
-    /// in-memory only — persists them, which would
-    /// be a new DB write (recorded; not in the write
-    /// register).
+    /// Server variables (`ObjectMgr::m_SavedVariables` store):
+    /// the live copy of the world-DB `variables` table. Every
+    /// mutation runs through `set_saved_variable`, which persists
+    /// the row immediately (`MapEvent::SaveVariable` — S14); boot
+    /// seeds the copy via `seed_saved_variables`.
     pub(crate) saved_variables: HashMap<u32, u32>,
     /// `InstanceData` field stores (present on instanced
     /// maps only, match `GetInstanceData` null on
@@ -1070,6 +1085,134 @@ impl Map {
     #[must_use]
     pub fn instance_id(&self) -> u32 {
         self.instance_id
+    }
+
+    /// `ObjectMgr::GetSavedVariable(index, default)`: the live
+    /// value, or `default` when the index was never set (S14).
+    #[must_use]
+    pub fn get_saved_variable(&self, index: u32, default: u32) -> u32 {
+        self.saved_variables.get(&index).copied().unwrap_or(default)
+    }
+
+    /// `ObjectMgr::SetSavedVariable(index, value)`: update the live
+    /// copy and persist the row at once (`MapEvent::SaveVariable`).
+    /// Unchanged values emit nothing (the oracle returns early on
+    /// no-change too — `ObjectMgr.cpp:585`). Recorded deviation:
+    /// the oracle defaults to `autoSave=false` with a periodic
+    /// `WUPDATE_SAVE_VAR` flush; this always persists immediately
+    /// (no world timer exists actor-side; see
+    /// `mangos_db::world_variables`).
+    pub fn set_saved_variable(&mut self, index: u32, value: u32) {
+        if self.saved_variables.get(&index).copied() == Some(value) {
+            return;
+        }
+        self.saved_variables.insert(index, value);
+        self.events.push(MapEvent::SaveVariable { index, value });
+    }
+
+    /// `ObjectMgr::InitSavedVariable(index, value)`: insert only
+    /// when absent (persisting the fresh row), otherwise leave the
+    /// loaded value alone (S14).
+    pub fn init_saved_variable(&mut self, index: u32, value: u32) {
+        if self.saved_variables.contains_key(&index) {
+            return;
+        }
+        self.saved_variables.insert(index, value);
+        self.events.push(MapEvent::SaveVariable { index, value });
+    }
+
+    /// Boot seed from the world-DB `variables` load: replaces the
+    /// live copy wholesale, emitting nothing (nothing changed yet —
+    /// the rows are already in the DB).
+    pub fn seed_saved_variables(&mut self, rows: &HashMap<u32, u32>) {
+        self.saved_variables.clone_from(rows);
+    }
+
+    /// Encode the generic `SET_INST_DATA` stores into one blob:
+    /// whitespace-separated `32 <index> <value>` / `64 <index>
+    /// <value>` triples sorted by (width, index). Only this generic
+    /// store round-trips here — the per-dungeon `InstanceState`
+    /// structs keep their own fields (encounter-state serialization
+    /// is S16's, not S14's).
+    #[must_use]
+    pub fn encode_instance_data_blob(
+        data: &HashMap<u32, u32>,
+        data64: &HashMap<u32, u64>,
+    ) -> String {
+        let mut out = String::new();
+        let mut keys: Vec<u32> = data.keys().copied().collect();
+        keys.sort_unstable();
+        for key in keys {
+            out.push_str("32 ");
+            out.push_str(&key.to_string());
+            out.push(' ');
+            out.push_str(&data[&key].to_string());
+            out.push(' ');
+        }
+        let mut keys64: Vec<u32> = data64.keys().copied().collect();
+        keys64.sort_unstable();
+        for key in keys64 {
+            out.push_str("64 ");
+            out.push_str(&key.to_string());
+            out.push(' ');
+            out.push_str(&data64[&key].to_string());
+            out.push(' ');
+        }
+        out
+    }
+
+    /// Parse a blob from [`Map::encode_instance_data_blob`]; a
+    /// truncated tail or a malformed triple is dropped (never
+    /// half-applied), and unknown widths are skipped.
+    #[must_use]
+    pub fn decode_instance_data_blob(blob: &str) -> (HashMap<u32, u32>, HashMap<u32, u64>) {
+        let mut data = HashMap::new();
+        let mut data64 = HashMap::new();
+        let mut tokens = blob.split_whitespace();
+        while let (Some(width), Some(index), Some(value)) =
+            (tokens.next(), tokens.next(), tokens.next())
+        {
+            let (Ok(index), Ok(value)) = (index.parse::<u32>(), value.parse::<u64>()) else {
+                continue;
+            };
+            match width {
+                "32" => {
+                    data.insert(index, value as u32);
+                }
+                "64" => {
+                    data64.insert(index, value);
+                }
+                _ => {}
+            }
+        }
+        (data, data64)
+    }
+
+    /// Seed the generic stores from a loaded `instance.data` blob
+    /// (boot path; emits nothing).
+    pub fn seed_instance_data_blob(&mut self, blob: &str) {
+        let (data, data64) = Self::decode_instance_data_blob(blob);
+        self.instance_data = data;
+        self.instance_data64 = data64;
+    }
+
+    /// Persist the generic stores for instanceable non-battleground
+    /// maps (`InstanceData::SaveToDB` shape, `UPDATE instance SET
+    /// data` — S14). Battleground maps emit nothing (the oracle's
+    /// `IsBattleGround` early return). Non-instanceable maps have no
+    /// writers (`SET_INST_DATA*` gates on `instance_id != 0`), so
+    /// the oracle's `UPDATE world SET data` route stays unwired —
+    /// narrowing, not a drop: nothing can populate it.
+    pub fn save_instance_data(&mut self) {
+        if self.bg.is_some() || !self.stores.maps.is_instance_map(self.map_id) {
+            return;
+        }
+        let data = Self::encode_instance_data_blob(&self.instance_data, &self.instance_data64);
+        self.events.push(MapEvent::SaveInstanceData {
+            map_id: self.map_id,
+            instance_id: self.instance_id,
+            data,
+        });
     }
 
     /// Persistent-state instance key for respawn rows

@@ -159,6 +159,9 @@ mod s12_go_triggers_tests;
 mod s13_pet_transfer_tests;
 
 #[cfg(test)]
+mod s14_persistence_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

@@ -22,8 +22,9 @@
 //! fly (`SET_FLY`), and command state (`SET_COMMAND_STATE` via the
 //! controlled-pet `pet_command` seam); friendly-target selection uses the
 //! local hostility check (creature<->player); saved variables and instance
-//! data persist in-memory only until the S14 (load/persist) save path lands
-//! (D52); `CONDITION_LOCAL_TIME` uses UTC instead of the host local zone
+//! data persist through the S14 save path (D52: world-DB `variables`
+//! rows via `MapEvent::SaveVariable`, instance `data` blobs via
+//! `MapEvent::SaveInstanceData`); `CONDITION_LOCAL_TIME` uses UTC instead of the host local zone
 //! (permanent: the oracle reads server-local `localtime()`
 //! (`Conditions.cpp:579`), the map clock is UTC, and no local-zone
 //! source exists on `Map` — identical on UTC hosts, off by the zone
@@ -2135,6 +2136,10 @@ impl Map {
                 };
                 self.instance_data.insert(d[0], value);
                 self.instance_set_data(d[0], value);
+                // Persist the generic store at once (S14; BGs skip
+                // inside `save_instance_data`; deviation: the oracle
+                // saves only at map unload and skips empty saves).
+                self.save_instance_data();
                 false
             }
             command::SET_INST_DATA64 => {
@@ -2154,6 +2159,10 @@ impl Map {
                 };
                 self.instance_data64.insert(d[0], value);
                 self.instance_set_data64(d[0], ObjectGuid::from_raw(value));
+                // Persist the generic store at once (S14; BGs skip
+                // inside `save_instance_data`; deviation: the oracle
+                // saves only at map unload and skips empty saves).
+                self.save_instance_data();
                 false
             }
             command::START_SCRIPT => {
@@ -2334,7 +2343,10 @@ impl Map {
                 false
             }
             command::SET_SERVER_VARIABLE => {
-                self.saved_variables.insert(d[0], d[1]);
+                // `SET_SAVED_VARIABLE`: the oracle persists through
+                // `SetSavedVariable` (autosave or the save-var timer);
+                // this persists immediately (S14, no silent drop).
+                self.set_saved_variable(d[0], d[1]);
                 false
             }
             command::CREATURE_SPELLS => {

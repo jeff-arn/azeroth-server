@@ -46,7 +46,7 @@ use mangosd::world_actor::{
     AhBotStore, AuctionStore, CharacterSaver, GroupStore, GuildBotStore, GuildStore, InitialAhBot,
     InstanceStore, MailStore, PetStore, PetitionStore, PlayerbotStore, PresenceWriter,
     QuestRewardStore, RealmPublisher, SessionId, SocialStore, TicketStore, TradeStore, WorldDeps,
-    spawn_world,
+    WorldVariableStore, spawn_world,
 };
 use mangosd::{ERROR_EXIT_CODE, RESTART_EXIT_CODE, SHUTDOWN_EXIT_CODE, ServerConfig};
 
@@ -1627,6 +1627,8 @@ struct InitialWorldSettings {
     initial_ah_bot: InitialAhBot,
     /// Boot-loaded instances + binds.
     initial_instances: mangos_db::instance::LoadedInstances,
+    /// Boot-loaded world-DB saved variables (`variables` table — S14).
+    initial_saved_vars: std::collections::HashMap<u32, u32>,
     /// Honor maintenance boot outcome.
     initial_honor: InitialHonor,
     shutdown_events: Vec<u16>,
@@ -1773,6 +1775,7 @@ fn load_initial_world_settings(
         initial_guild_bots: load_initial_guild_bots(&databases.characters, server_config, log),
         initial_ah_bot: load_initial_ah_bot(databases, server_config, log),
         initial_instances: load_initial_instances(&databases.characters, log),
+        initial_saved_vars: load_initial_saved_vars(&databases.world, log),
         initial_honor: load_initial_honor(databases, server_config, log),
         // Game-event character-DB half: read active-at-shutdown, truncate.
         shutdown_events: match databases
@@ -3707,6 +3710,10 @@ fn build_world_deps(
             characters: Arc::clone(&databases.characters),
         }),
         initial_instances: std::mem::take(&mut initial.initial_instances),
+        world_vars: Arc::new(MysqlWorldVariableStore {
+            world: Arc::clone(&databases.world),
+        }),
+        initial_saved_vars: std::mem::take(&mut initial.initial_saved_vars),
         initial_honor_week_begin: initial.initial_honor.week_begin_day,
         initial_shutdown_events: initial.shutdown_events.clone(),
         game_event_status: Arc::new(MysqlGameEventStatusStore {
@@ -3797,6 +3804,60 @@ impl InstanceStore for MysqlInstanceStore {
         self.characters.actor().call(move |conn| {
             mangos_db::instance::insert_group_bind(conn, leader_low, instance_id, permanent)
         })
+    }
+
+    fn load_instance_data(&self, instance_id: u32) -> Result<Option<String>, DbError> {
+        self.characters
+            .actor()
+            .call(move |conn| mangos_db::instance::load_instance_data(conn, instance_id))
+    }
+
+    fn update_instance_data(&self, instance_id: u32, data: String) -> Result<(), DbError> {
+        self.characters
+            .actor()
+            .call(move |conn| mangos_db::instance::update_instance_data(conn, instance_id, &data))
+    }
+}
+
+struct MysqlWorldVariableStore {
+    world: Arc<StartedDb>,
+}
+
+impl WorldVariableStore for MysqlWorldVariableStore {
+    fn load_saved_variables(
+        &self,
+    ) -> Result<Vec<mangos_db::world_variables::SavedVariable>, DbError> {
+        self.world
+            .actor
+            .call(mangos_db::world_variables::load_saved_variables)
+    }
+
+    fn save_saved_variable(&self, index: u32, value: u32) -> Result<(), DbError> {
+        self.world
+            .actor
+            .call(move |conn| mangos_db::world_variables::save_saved_variable(conn, index, value))
+    }
+}
+
+/// Saved-variable boot load (`ObjectMgr::LoadSavedVariable` — S14:
+/// `SELECT index, value FROM variables`, folded first-row-wins).
+fn load_initial_saved_vars(world: &StartedDb, log: &Log) -> std::collections::HashMap<u32, u32> {
+    match world
+        .actor
+        .call(mangos_db::world_variables::load_saved_variables)
+    {
+        Ok(rows) => {
+            let folded = mangos_db::world_variables::fold_saved_variables(&rows);
+            log.out(
+                Level::Minimal,
+                &format!(">> Loaded {} saved variables", folded.len()),
+            );
+            folded
+        }
+        Err(e) => {
+            log.out(Level::Error, &format!("saved variables load failed: {e}"));
+            std::collections::HashMap::new()
+        }
     }
 }
 

@@ -457,8 +457,12 @@ pub struct Player {
     /// pair (`Player.h:1331-1332`): the live pet was
     /// unsummoned (tonk console, mount, teleport) and
     /// reloads from this number at the next resummon
-    /// site. Runtime-only, never persisted (save
-    /// format belongs to S14).
+    /// site. Runtime-only, never persisted (S14 decision:
+    /// prove-equivalent — the oracle keeps it in a plain
+    /// member init to 0 at construct (`Player.cpp:213`)
+    /// and no `SaveToDB`/`LoadFromDB` arm reads or writes
+    /// it; the stashed pet's *row* round-trips through
+    /// `character_pet` instead).
     pub temporary_unsummoned_pet_number: u32,
 }
 

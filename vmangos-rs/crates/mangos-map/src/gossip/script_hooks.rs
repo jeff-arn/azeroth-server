@@ -3216,7 +3216,8 @@ impl Map {
             // time(nullptr))` needs wall-clock epoch seconds; Map tracks
             // ms-since-boot only (needs actor/system-time injection).
             let _ = VAR_STV_FISHING_PREV_WIN_TIME;
-            self.saved_variables.insert(VAR_STV_FISHING_HAS_WINNER, 1);
+            // Persisted at once (S14; was in-memory-only before).
+            self.set_saved_variable(VAR_STV_FISHING_HAS_WINNER, 1);
             self.object_remove_flag(
                 npc,
                 u32::from(offsets::UNIT_NPC_FLAGS),
@@ -3325,12 +3326,14 @@ impl Map {
                 }
             }
             if boss_var != 0 {
-                let stock = self.saved_variables.get(&boss_var).copied().unwrap_or(0);
-                self.saved_variables.insert(boss_var, stock + count);
+                let stock = self.get_saved_variable(boss_var, 0);
+                // Persisted at once (S14; was in-memory-only before).
+                self.set_saved_variable(boss_var, stock + count);
             }
             if faction_var != 0 {
-                let stock = self.saved_variables.get(&faction_var).copied().unwrap_or(0);
-                self.saved_variables.insert(faction_var, stock + count);
+                let stock = self.get_saved_variable(faction_var, 0);
+                // Persisted at once (S14; was in-memory-only before).
+                self.set_saved_variable(faction_var, stock + count);
             }
         }
         true
@@ -3736,8 +3739,9 @@ impl Map {
                 break;
             }
         }
-        let stock = self.saved_variables.get(&saved_var).copied().unwrap_or(0);
-        self.saved_variables.insert(saved_var, stock + req_count);
+        let stock = self.get_saved_variable(saved_var, 0);
+        // Persisted at once (S14; was in-memory-only before).
+        self.set_saved_variable(saved_var, stock + req_count);
         // Narrowed remainder (`world_event_wareffort.cpp:592-634`):
         // `ObjectiveReached` needs the war-effort goal table plus the
         // `EVENT_WAR_EFFORT_CH_ATTACK` event gate (see `cai_world.rs`
