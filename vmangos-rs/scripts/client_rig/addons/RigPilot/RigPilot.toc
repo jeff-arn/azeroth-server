@@ -1,0 +1,5 @@
+## Interface: 11200
+## Title: RigPilot
+## Notes: In-client controller for the nautilus real-client smoke rig. Test instrumentation only; not part of the stock client profile.
+## SavedVariables: RigPilotDB
+RigPilot.lua

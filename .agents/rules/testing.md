@@ -35,13 +35,16 @@ pytest -q -m integration                 # MariaDB-backed, main pushes + manual 
 
 No changes should land here. If you must build it as an oracle: `cmake` build plus its doctest binary (`-DBUILD_TESTS=ON`, target `vmangos_tests`). Routine CI deliberately skips it; the root workflow has a manual `run_legacy_cpp` dispatch option that checks formatting (pinned clang-format 18.1.8), builds, and runs CTest.
 
-## In-game smoke tests (atlas)
+## In-game smoke tests (nautilus rig first, atlas when needed)
 
 Automated gates don't cover client-visible gameplay. For bot behavior, spell, movement, or WNL hook changes:
 
-- Log in with the 1.12.1 client on **atlas** against a server running your build.
-- For bot AI: a 5-man Deadmines clear (or equivalent) watching tank survival, healer mana, caster range discipline, formation stacking/jitter, and clean pull completion.
-- For WNL families: verify both a greeted addon client (feature works) and a stock client (total silence — see the silent-client rule in `.agents/rules/wow-domain.md`).
+- Baseline first on **nautilus**: run `python3 vmangos-rs/scripts/client_rig/scenario_golden.py` against your build (real 1.12.1 client in the Colima `wowvm` profile plus an ephemeral local server stack; see `vmangos-rs/scripts/client_rig/README.md`). Require `CLIENT-SMOKE-PASS`, inspect the run's screenshots and `result.json`, and cite the `.rig-runs/run-*/` evidence dir. Use `rig.py` interactively for exploratory client checks the fixed scenario does not cover.
+- Spell-behavior gate: `python3 vmangos-rs/scripts/client_rig/scenario_pilot.py` (RigPilot). The default batch (Fireball, Frostbolt, Fire Blast, Pyroblast) runs green with in-session reset and no relog; opt-in cases (`--case <key>`) cover the wedge regression (`multi-cast`), channel damage (`arcane-missiles`), melee (`rend`, `hamstring`), aura/mana/XP/death sensors (`frost-armor`, `evocation`, `xp-kill`, `death`), scorch, and the visual bar gate (`castbar`). Per-case terminal states (default PASS, opt-in GREEN/RED/UNRUN) live in the rig README's JEF-265 disposition table — read it before re-driving a RED case.
+- Scripted wire probes and validators in `vmangos-rs/scripts/` (`*_wire_probe.py`, `login_train_audit.py`, `update_burst_validator.py`, `character_state_dump.py`, `phase3/phase4`, `two_client_smoke.py`, spell differentials) stay regressions at the packet/DB layer — the rig supplements them, it does not replace them.
+- For bot AI: a 5-man Deadmines clear (or equivalent) watching tank survival, healer mana, caster range discipline, formation stacking/jitter, and clean pull completion. That judgment run is not automated yet; it stays on **atlas** (or an interactive nautilus session) until a rig scenario covers it.
+- For WNL families: verify both a greeted addon client (feature works) and a stock client (total silence — see the silent-client rule in `.agents/rules/wow-domain.md`). The nautilus rig covers the stock baseline by default (`RIG_KEEP_ADDONS=1` only when the run intentionally stages addons); greeted-addon confirmation still needs the addon actually provisioned in the client under test.
+- Atlas remains required when the change needs a normal desktop/GPU session or human judgment about movement feel/rendering quality that software-rendered llvmpipe cannot answer — plus the standing manual/atlas list in the rig README's JEF-265 table (two-client group play, real-GPU rendering/projectile presence, Rend melee proof, aura/XP/death actuation, AM live damage).
 - Record what you ran and observed on the Linear issue. Screenshots and log excerpts count as evidence; an unverified path is named as unverified, not omitted.
 
 ## Database changes
@@ -57,4 +60,4 @@ Automated gates don't cover client-visible gameplay. For bot behavior, spell, mo
 
 ## Reporting
 
-Your change report is part of the test record. State: gates run (exact commands), suites skipped and why, smoke scenario run on atlas (if any), and anything left unverified — especially the env-gated Rust suites that GitHub cannot run.
+Your change report is part of the test record. State: gates run (exact commands), suites skipped and why, smoke scenario and evidence run dir (nautilus rig or atlas, if any), and anything left unverified — especially the env-gated Rust suites that GitHub cannot run.
