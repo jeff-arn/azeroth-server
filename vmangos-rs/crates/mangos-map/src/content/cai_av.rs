@@ -2651,7 +2651,12 @@ impl Map {
             s.flash_bomb_timer_ms = 5000;
             s.landmine_timer_ms = 9000;
         }
-        // NEEDS-MAP-HELPER: `enable_move_in_los_event`; no MLOS-armer found.
+        // S5/D19 false positive removed (open marker closed):
+        // the oracle `AV_mineNpcAI::Reset` is empty
+        // (`battleground_alterac.cpp:4700`); the file's only
+        // `EnableMoveInLosEvent` (`:4867`) arms the
+        // `npc_av_trigger_for_quest` trigger, whose Rust
+        // `AvTriggerQuest` arm is already statically armed.
     }
 
     /// `av_mine_npc_just_respawned`: re-arm the BG landmine event.

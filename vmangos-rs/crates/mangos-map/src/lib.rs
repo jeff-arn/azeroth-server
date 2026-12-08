@@ -55,6 +55,8 @@ pub mod xp;
 #[cfg(test)]
 mod insignia_tests;
 #[cfg(test)]
+mod monster_move_tests;
+#[cfg(test)]
 mod target_select_tests;
 
 #[cfg(test)]

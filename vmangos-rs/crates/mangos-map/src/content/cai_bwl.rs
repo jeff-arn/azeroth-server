@@ -208,9 +208,6 @@ const NEFARIAN_CLASS_WARLOCK: u8 = 9;
 const NEFARIAN_CLASS_DRUID: u8 = 11;
 /// `EMOTE_ONESHOT_LAND`.
 const NEFARIAN_EMOTE_LAND: u32 = 293;
-/// `MOVE_FORCE_DESTINATION`.
-const NEFARIAN_MOVE_FORCE_DESTINATION: u32 = 0x040;
-
 /// `NefarianAi` state (member order).
 pub(crate) struct NefarianAi {
     shadow_flame_timer_ms: u32,
@@ -1895,7 +1892,7 @@ impl Map {
                     guid,
                     2,
                     Position::new(-7495.964, -1252.402, 476.795, 0.0),
-                    NEFARIAN_MOVE_FORCE_DESTINATION,
+                    crate::motion::MOVE_FORCE_DESTINATION,
                     17.0,
                     0.0,
                 );
@@ -2052,8 +2049,14 @@ impl Map {
                             0.0,
                             0.0,
                         );
-                        // NEEDS-MAP-HELPER: `MonsterMoveWithSpeed(..., -10.0, 17,
-                        // MOVE_FORCE_DESTINATION)` spline burst.
+                        // `MonsterMoveWithSpeed` raw push after the `MovePoint`
+                        // (`boss_nefarian.cpp:268` issues both).
+                        self.monster_move_with_speed(
+                            guid,
+                            Position::new(-7449.145, -1320.647, 476.795, -10.0),
+                            17.0,
+                            crate::motion::MOVE_FORCE_DESTINATION,
+                        );
                         if let Some(s) = self.nefarian_state_mut(guid) {
                             s.transition_timer_ms = 0;
                         }
@@ -2745,8 +2748,14 @@ impl Map {
                 }
             }
         }
-        // 1.8+ out-of-reach summon (; 1.12 data always takes it).
-        // NEEDS-MAP-HELPER: `CantPathToVictim` + `TryToCast(..., CF_TRIGGERED, 100)`.
+        // 1.8+ out-of-reach summon (dropped).
+        // NEEDS-MAP-HELPER (motion-query + S9 remainders; S5
+        // noted): `CantPathToVictim`
+        // (`boss_razorgore.cpp:285`) needs a motion-master path
+        // query with the 10 s out-of-reach timer, and the
+        // `TryToCast(..., CF_TRIGGERED, 100)` triggered cast is
+        // the S9 spell-cast half. Neither exists, so the arm is
+        // dropped instead of approximated.
         let _ = RAZORGORE_SPELL_SUMMON_PLAYER;
         let cleave_due = {
             let Some(s) = self.razorgore_state_mut(guid) else {

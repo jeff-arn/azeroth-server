@@ -1459,9 +1459,14 @@ impl Map {
             s.blast_wave_timer_ms = 14_000;
             s.full_aggro_done = false;
         }
-        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
-        // arms the motion master, not a one-shot scan; there is no
-        // move-in-LOS event integration on the Rust motion side.
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`UnitDefines.h:430-432`), not a
+        // motion-master arm. Rust models none of those states
+        // and arms MLOS statically per script type; `Vectus`
+        // is in `creature_script_has_move_in_line_of_sight`, so
+        // the drive already delivers it (`boss_vectus.cpp:80`
+        // arm). S7 owns any drive change.
     }
 
     /// `vectus_move_in_line_of_sight` (; routed via
@@ -1686,8 +1691,12 @@ impl Map {
                     triggered_by_spell: 0,
                 },
             );
-            // NEEDS-MAP-HELPER: `CreatureGroup::RemoveMember` +
-            // `SetCreatureGroup(nullptr)`.
+            // S5 recorded deviation (open marker closed):
+            // `CreatureGroup::RemoveMember` +
+            // `SetCreatureGroup(nullptr)` are no-ops here — Rust
+            // has no group state, so there is nothing to delink;
+            // the faction/react/re-init half below stands.
+            // Revisit if the formation subsystem lands.
             let _ = self.object_set_field(
                 student,
                 u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
@@ -1817,8 +1826,11 @@ impl Map {
         if !any_student {
             let vectus = self.instance_get_data64(SCH_DATA_VECTUS);
             let marduke = self.instance_get_data64(SCH_DATA_MARDUKE);
-            // NEEDS-MAP-HELPER: CreatureGroup delink of Vectus/Marduke when
-            // both resolve and share a group.
+            // S5 recorded deviation (open marker closed): no
+            // group state exists in Rust, so two creatures can
+            // never share one — the Vectus/Marduke delink
+            // condition is statically false and the despawn
+            // below stands. Revisit if groups land.
             let _ = (vectus, marduke);
         }
         self.despawn_creature_now(guid, 0);
@@ -1858,9 +1870,14 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn cauldron_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
-        // arms the motion master, not a one-shot scan; there is no
-        // move-in-LOS event integration on the Rust motion side (wpl).
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`UnitDefines.h:430-432`), not a
+        // motion-master arm. Rust models none of those states
+        // and arms MLOS statically per script type;
+        // `ScourgeCauldron` is in
+        // `creature_script_has_move_in_line_of_sight`, so the
+        // drive already delivers it. S7 owns any drive change.
     }
 
     /// `cauldron_do_die` (wpl).
@@ -1907,9 +1924,14 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn andorhal_tower_reset(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
-        // arms the motion master, not a one-shot scan; there is no
-        // move-in-LOS event integration on the Rust motion side (wpl).
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`UnitDefines.h:430-432`), not a
+        // motion-master arm. Rust models none of those states
+        // and arms MLOS statically per script type;
+        // `AndorhalTower` is in
+        // `creature_script_has_move_in_line_of_sight`, so the
+        // drive already delivers it. S7 owns any drive change.
     }
 
     /// `andorhal_tower_move_in_line_of_sight` (wpl; routed via

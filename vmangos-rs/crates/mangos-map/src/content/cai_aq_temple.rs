@@ -4459,7 +4459,15 @@ impl Map {
             s.has_summoned = false;
         }
         self.aq_triggered_cast(guid, OURO_SPELL_DIRTMOUND_PASSIVE, CastTarget::SelfCast);
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent`.
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`UnitDefines.h:430-432`), not a
+        // motion-master arm. Rust models none of those states
+        // and arms MLOS statically per script type;
+        // `OuroSpawner` is in
+        // `creature_script_has_move_in_line_of_sight`, so the
+        // drive already delivers it (`boss_ouro.cpp:437` arm).
+        // S7 owns any drive change.
     }
 
     /// `ouro_spawner_move_in_line_of_sight`.
@@ -4616,7 +4624,15 @@ impl Map {
         if let Some(s) = self.ouro_scarab_state_mut(guid) {
             s.despawn_timer_ms = 45_000;
         }
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent`.
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`UnitDefines.h:430-432`), not a
+        // motion-master arm. Rust models none of those states
+        // and arms MLOS statically per script type;
+        // `OuroScarab` is in
+        // `creature_script_has_move_in_line_of_sight`, so the
+        // drive already delivers it (`boss_ouro.cpp:549` arm).
+        // S7 owns any drive change.
     }
 
     /// `ouro_scarab_move_in_line_of_sight`.

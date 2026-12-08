@@ -803,8 +803,9 @@ impl Map {
                 0.0,
                 0.0,
             );
-            // NEEDS-MAP-HELPER: also pushes a raw `MonsterMove` to the
-            // same point ; no raw-spline helper on `Map`.
+            // `MonsterMove` raw push after the `MovePoint`
+            // (`boss_ayamiss.cpp:166-170` issues both).
+            self.monster_move(guid, me.x, me.y, me.z + 20.0);
             if let Some(s) = self.ayamiss_state_mut(guid) {
                 s.relocated = true;
             }
@@ -1107,16 +1108,9 @@ impl Map {
                 && waypoint == 1
             {
                 let next = AYAMISS_LARVA_MOVE[1];
-                self.creature_move_point(
-                    guid,
-                    2,
-                    Position::new(next[0], next[1], next[2], 0.0),
-                    0,
-                    0.0,
-                    0.0,
-                );
-                // NEEDS-MAP-HELPER: pushes a raw `MonsterMove` here
-                // ; implemented as a point move.
+                // Raw `MonsterMove` (`boss_ayamiss.cpp:331` issues no
+                // `MovePoint` here, so no point generator runs).
+                self.monster_move(guid, next[0], next[1], next[2]);
                 if let Some(s) = self.zara_larva_state_mut(guid) {
                     s.waypoint += 1;
                 }
@@ -1127,14 +1121,8 @@ impl Map {
                 && waypoint == 2
             {
                 let next = AYAMISS_LARVA_MOVE[2];
-                self.creature_move_point(
-                    guid,
-                    3,
-                    Position::new(next[0], next[1], next[2], 0.0),
-                    0,
-                    0.0,
-                    0.0,
-                );
+                // Raw `MonsterMove` (`boss_ayamiss.cpp:336`).
+                self.monster_move(guid, next[0], next[1], next[2]);
                 if let Some(s) = self.zara_larva_state_mut(guid) {
                     s.waypoint += 1;
                 }
@@ -1145,27 +1133,15 @@ impl Map {
                 && waypoint == 3
             {
                 let next = AYAMISS_LARVA_MOVE[3];
-                self.creature_move_point(
-                    guid,
-                    4,
-                    Position::new(next[0], next[1], next[2], 0.0),
-                    0,
-                    0.0,
-                    0.0,
-                );
+                // Raw `MonsterMove` (`boss_ayamiss.cpp:341`).
+                self.monster_move(guid, next[0], next[1], next[2]);
                 if let Some(s) = self.zara_larva_state_mut(guid) {
                     s.waypoint += 1;
                 }
             } else if paralyzed && waypoint == 0 {
                 let next = AYAMISS_LARVA_MOVE[0];
-                self.creature_move_point(
-                    guid,
-                    1,
-                    Position::new(next[0], next[1], next[2], 0.0),
-                    0,
-                    0.0,
-                    0.0,
-                );
+                // Raw `MonsterMove` (`boss_ayamiss.cpp:346`).
+                self.monster_move(guid, next[0], next[1], next[2]);
                 if let Some(s) = self.zara_larva_state_mut(guid) {
                     s.waypoint += 1;
                     s.victim = player;
@@ -2330,9 +2306,9 @@ impl Map {
                 let hi = u32::try_from(pool.len() - 1).unwrap_or(0);
                 let idx = usize::try_from(self.rng.urand(0, hi)).unwrap_or(0);
                 if let Some(dest) = self.unit_position(pool[idx]) {
-                    // NEEDS-MAP-HELPER: pushes a raw `MonsterMove`
-                    // ; implemented as a point move.
-                    self.creature_move_point(guid, 0, dest, 0, 0.0, 0.0);
+                    // Raw `MonsterMove` (`boss_ossirian.cpp:311`
+                    // issues no `MovePoint` here).
+                    self.monster_move(guid, dest.x, dest.y, dest.z);
                 }
                 let next = self.rng.urand(5000, 20_000);
                 if let Some(s) = self.generic_random_move_state_mut(guid) {
@@ -2342,9 +2318,9 @@ impl Map {
         } else if self.rng.urand(0, 3) != 0 {
             if let Some(here) = self.unit_position(guid) {
                 if let Some(dest) = self.random_point(here, 50.0) {
-                    // NEEDS-MAP-HELPER: pushes a raw `MonsterMove`
-                    // ; implemented as a point move.
-                    self.creature_move_point(guid, 0, dest, 0, 0.0, 0.0);
+                    // Raw `MonsterMove` (`boss_ossirian.cpp:321`
+                    // issues no `MovePoint` here).
+                    self.monster_move(guid, dest.x, dest.y, dest.z);
                 }
             }
             let next = self.rng.urand(3000, 10_000);
@@ -3482,8 +3458,14 @@ impl Map {
 
     /// `qiraji_warrior_update`.
     pub(super) fn qiraji_warrior_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `GetCreatureGroup` original-leader-entry gate
-        // ; interim keeps the mandated drive head.
+        // NEEDS-MAP-HELPER (formation follow-up; S5 noted): the gate
+        // needs `CreatureGroup` (`ruins_of_ahnqiraj.cpp:802-804`):
+        // no group -> return; non-Tuubid-led or Tuubid-dead ->
+        // threat calc; Tuubid-led -> mark sync only. Rust has no
+        // group state, so the interim keeps the mandated drive
+        // head (threat arm) + mark sync for every member. Needs
+        // the formation subsystem (group model + spawn-time
+        // creation per `CreatureGroups.h`), then this gate.
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
@@ -3599,8 +3581,14 @@ impl Map {
 
     /// `swarmguard_needler_update`.
     pub(super) fn swarmguard_needler_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `GetCreatureGroup` original-leader-entry gate
-        // ; interim keeps the mandated drive head.
+        // NEEDS-MAP-HELPER (formation follow-up; S5 noted): the gate
+        // needs `CreatureGroup` (`ruins_of_ahnqiraj.cpp:893-895`):
+        // no group -> return; non-Tuubid-led or Tuubid-dead ->
+        // threat calc; Tuubid-led -> mark sync only. Rust has no
+        // group state, so the interim keeps the mandated drive
+        // head (threat arm) + mark sync for every member. Needs
+        // the formation subsystem (group model + spawn-time
+        // creation per `CreatureGroups.h`), then this gate.
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };

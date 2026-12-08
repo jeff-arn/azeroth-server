@@ -1104,9 +1104,16 @@ impl Map {
             s.guard_guids.fill(ObjectGuid::EMPTY);
             s.drag_guids.fill(ObjectGuid::EMPTY);
         }
-        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
-        // arms the motion master, not a one-shot scan; there is no
-        // move-in-LOS event integration on the Rust motion side.
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`NO_SEARCH_FOR_OTHERS` /
+        // `NO_BROADCAST_TO_OTHERS` clear, `AI_USES_MOVE_IN_LOS`
+        // set; `UnitDefines.h:430-432`) — not a motion-master
+        // arm. Rust models none of those states and arms MLOS
+        // statically per script type; `ReginaldWindsor` is in
+        // `creature_script_has_move_in_line_of_sight`, so the
+        // drive already delivers it (`quest_stormwind_`
+        // `rendezvous.cpp:52` arm). S7 owns any drive change.
     }
 
     /// `windsor_poke_rowe`.
@@ -3385,9 +3392,15 @@ impl Map {
             s.waking_up = false;
             s.awake = false;
         }
-        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
-        // arms the motion master, not a one-shot scan; there is no
-        // move-in-LOS event integration on the Rust motion side.
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`UnitDefines.h:430-432`), not a
+        // motion-master arm. Rust models none of those states
+        // and arms MLOS statically per script type;
+        // `ArchaedasMinion` is in
+        // `creature_script_has_move_in_line_of_sight`, so the
+        // drive already delivers it (`boss_archaedas.cpp:283`
+        // arm). S7 owns any drive change.
     }
 
     /// `archaedas_minion_enter_evade` (pre-base).

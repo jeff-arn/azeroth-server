@@ -1141,9 +1141,14 @@ impl Map {
             s.villager_guids = [ObjectGuid::EMPTY; 50];
             s.death_post_guids = [ObjectGuid::EMPTY; 14];
         }
-        // NEEDS-MAP-HELPER (S5/S7 framework): `EnableMoveInLosEvent`
-        // arms the motion master, not a one-shot scan; there is no
-        // move-in-LOS event integration on the Rust motion side.
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`UnitDefines.h:430-432`), not a
+        // motion-master arm. Rust models none of those states
+        // and arms MLOS statically per script type;
+        // `ErisHavenfire` is in
+        // `creature_script_has_move_in_line_of_sight`, so the
+        // drive already delivers it. S7 owns any drive change.
     }
 
     /// `eris_havenfire_attacked_by`
@@ -2196,9 +2201,14 @@ impl Map {
                 self.despawn_creature_now(guid, 0);
                 return;
             }
-            // NEEDS-MAP-HELPER: `JoinCreatureGroup` formation ring
-            // + per-trooper
-            // `JoinCreatureGroup`.
+            // NEEDS-MAP-HELPER (formation follow-up; S5 noted): the
+            // ring positions above stand, but neither Demetria's
+            // self-join (leader, dist 0) nor the per-trooper
+            // joins (dist 3.0, relative angle,
+            // `FORMATION_MOVE|AGGRO_TOGETHER|EVADE_TOGETHER`;
+            // `eastern_plaguelands.cpp:738-748`) exist — Rust has
+            // no group state. Needs the formation subsystem
+            // (`CreatureGroups.h`), then these joins.
             let me = self.unit_position(guid).unwrap_or_default();
             let o = me.o;
             for i in 1..=9u32 {

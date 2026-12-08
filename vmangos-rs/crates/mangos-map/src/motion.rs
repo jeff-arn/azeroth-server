@@ -157,10 +157,18 @@ fn flag_change_tables(flag: u32) -> Option<(u8, OpcodePair, OpcodePair, OpcodePa
     })
 }
 
-/// Move options (subset).
+/// Move options (`MotionMaster.h` `MoveOptions`).
 pub const MOVE_PATHFINDING: u32 = 0x001;
 pub const MOVE_WALK_MODE: u32 = 0x002;
 pub const MOVE_RUN_MODE: u32 = 0x004;
+/// `MOVE_FLY_MODE` (`MotionMaster.h:74`).
+pub const MOVE_FLY_MODE: u32 = 0x008;
+/// `MOVE_CYCLIC` (`MotionMaster.h:75`).
+pub const MOVE_CYCLIC: u32 = 0x010;
+/// `MOVE_FALLING` (`MotionMaster.h:76`).
+pub const MOVE_FALLING: u32 = 0x020;
+/// `MOVE_FORCE_DESTINATION` (`MotionMaster.h:77`).
+pub const MOVE_FORCE_DESTINATION: u32 = 0x040;
 pub const MOVE_EXCLUDE_STEEP_SLOPES: u32 = 0x080;
 
 // ---------------------------------------------------------------------------
@@ -2773,6 +2781,78 @@ impl Map {
                 recalculate_speed: false,
             },
         );
+    }
+
+    /// `Unit::MonsterMoveWithSpeed` raw-spline push
+    /// (`Unit.cpp:9949`): `MoveSplineInit::MoveTo` + option
+    /// setters + `Launch`, with NO motion-master generator
+    /// and NO `MovementInform` — the oracle pushes the
+    /// spline bare. Callers sequence timers or position
+    /// gates after it (Nefarian's transition timer, the
+    /// Ayamiss larva position gates); when the oracle
+    /// issues a `MovePoint` first, that generator keeps its
+    /// own inform.
+    ///
+    /// Option mapping (`MotionMaster.h` `MoveOptions`):
+    /// walk/run select the spline walk flag (neither keeps
+    /// the unit's current walk state, the `MoveSplineInit`
+    /// mix-in arm); fly/cyclic/falling set the spline
+    /// flags; `o > -7.0` sets facing (`-10.0` keeps
+    /// heading); `speed > 0.0` overrides the flag-resolved
+    /// velocity. Pathfinding and steep-slope exclusion reuse
+    /// `build_path` (same as the Point generator);
+    /// `MOVE_FORCE_DESTINATION`'s uninterruptible half is
+    /// unmodeled (Rust has no uninterruptible splines, see
+    /// `stop_moving`), so the bit only selects the path arm
+    /// here.
+    pub fn monster_move_with_speed(
+        &mut self,
+        guid: ObjectGuid,
+        dest: Position,
+        speed: f32,
+        options: u32,
+    ) {
+        // `dest.o` doubles as the facing arm: `o > -7.0` sets
+        // facing, anything lower keeps the heading (the
+        // `MonsterMove` `-10.0` convention).
+        let from = self.unit_position(guid).unwrap_or(dest);
+        let path = self.build_path(
+            from,
+            dest,
+            options & MOVE_PATHFINDING != 0,
+            options & MOVE_EXCLUDE_STEEP_SLOPES != 0,
+        );
+        let walk = if options & MOVE_WALK_MODE != 0 {
+            true
+        } else if options & MOVE_RUN_MODE != 0 {
+            false
+        } else {
+            // `MoveSplineInit` mixes existing walk state in.
+            self.unit_base_mut(guid)
+                .is_some_and(|u| u.world.movement_info.flags.has(MovementFlags::WALK_MODE))
+        };
+        let facing = (dest.o > -7.0).then_some(FacingInfo::Angle(dest.o));
+        self.launch_spline(
+            guid,
+            SplineLaunch {
+                path,
+                walk,
+                flying: options & MOVE_FLY_MODE != 0,
+                cyclic: options & MOVE_CYCLIC != 0,
+                falling: options & MOVE_FALLING != 0,
+                facing,
+                velocity: if speed > 0.0 { speed } else { 0.0 },
+                ..SplineLaunch::default()
+            },
+        );
+    }
+
+    /// `Unit::MonsterMove` (`Unit.cpp:10719`): the
+    /// run-speed, keep-heading, no-options arm of
+    /// `monster_move_with_speed`.
+    pub fn monster_move(&mut self, guid: ObjectGuid, x: f32, y: f32, z: f32) {
+        let speed = self.move_speed_of(guid, MOVE_RUN);
+        self.monster_move_with_speed(guid, Position::new(x, y, z, -10.0), speed, 0);
     }
 
     /// `MotionMaster::MoveRandom`.
