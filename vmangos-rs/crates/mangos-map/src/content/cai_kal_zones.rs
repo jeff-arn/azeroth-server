@@ -784,6 +784,78 @@ impl MistAi {
     }
 }
 
+/// `npc_kerlonianAI` state (`FollowerAI`-derived,
+/// `darkshore.cpp:61-177`): fall-asleep timer only; the
+/// follow/pause/complete lifecycle rides the framework.
+pub(crate) struct KerlonianAi {
+    fall_asleep_timer_ms: u32,
+}
+
+impl KerlonianAi {
+    pub(super) fn new() -> Self {
+        Self {
+            fall_asleep_timer_ms: 0,
+        }
+    }
+}
+
+/// `npc_rabid_thistle_bearAI` state (`FollowerAI`-derived,
+/// `darkshore.cpp:773-819`): capture despawn timer only (`None`
+/// is the oracle's `-1` inactive sentinel).
+pub(crate) struct RabidThistleBearAi {
+    captured_timer_ms: Option<u32>,
+}
+
+impl RabidThistleBearAi {
+    pub(crate) fn new() -> Self {
+        Self {
+            captured_timer_ms: None,
+        }
+    }
+}
+
+/// `npc_toogaAI` state (`FollowerAI`-derived,
+/// `tanaris.cpp:56-173`): random-speech timer, post-event
+/// timer/phase, and Torta's guid.
+pub(crate) struct ToogaAi {
+    check_speech_timer_ms: u32,
+    post_event_timer_ms: u32,
+    post_event_phase: u32,
+    torta_guid: ObjectGuid,
+}
+
+impl ToogaAi {
+    pub(super) fn new() -> Self {
+        Self {
+            check_speech_timer_ms: 0,
+            post_event_timer_ms: 0,
+            post_event_phase: 0,
+            torta_guid: ObjectGuid::EMPTY,
+        }
+    }
+}
+
+/// `npc_ringoAI` state (`FollowerAI`-derived,
+/// `ungoro_crater.cpp:150-306`): faint timer, end-event
+/// progress/timer, and Spraggle's unit pointer as guid.
+pub(crate) struct RingoAi {
+    faint_timer_ms: u32,
+    end_event_progress: u32,
+    end_event_timer_ms: u32,
+    spraggle_guid: ObjectGuid,
+}
+
+impl RingoAi {
+    pub(super) fn new() -> Self {
+        Self {
+            faint_timer_ms: 0,
+            end_event_progress: 0,
+            end_event_timer_ms: 0,
+            spraggle_guid: ObjectGuid::EMPTY,
+        }
+    }
+}
+
 /// `MawsAi` state.
 pub(crate) struct MawsAi {
     last_waypoint: u32,
@@ -1618,6 +1690,702 @@ impl Map {
             MIST_UNIT_FLAG_IMMUNE_TO_NPC,
         );
         self.restore_faction(guid);
+    }
+
+    // ---- `npc_kerlonian` (`darkshore.cpp:61-195`) ----
+    // `FACTION_ESCORT_A_NEUTRAL_PASSIVE` (`ScriptMgr.h:94`).
+    // `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`).
+    // `UNIT_STAND_STATE_SLEEP` (`UnitDefines.h:105`); stand
+    // (`UNIT_STAND_STATE_STAND` = 0) is the shared
+    // `STAND_STATE_STAND`.
+    // `EnableMoveInLosEvent` (Reset/ClearSleeping) is a unit-state
+    // flip with no motion API; the proximity scan is statically
+    // armed (D19), so both call sites are no-ops here.
+    // The TODO scripted ambush ("attackers entries unknown",
+    // `darkshore.cpp:60`) has no spawn code in the oracle — nothing
+    // to convert; melee while in combat rides the combat drive.
+    fn kerlonian_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut KerlonianAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::Kerlonian(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `kerlonian_reset` (`darkshore.cpp:67-71`).
+    pub(super) fn kerlonian_reset(&mut self, guid: ObjectGuid) {
+        let timer = self.rng.urand(10_000, 45_000);
+        if let Some(s) = self.kerlonian_state_mut(guid) {
+            s.fall_asleep_timer_ms = timer;
+        }
+    }
+
+    /// `kerlonian_just_respawned` (`darkshore.cpp:73-77`).
+    pub(super) fn kerlonian_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+        self.restore_faction(guid);
+    }
+
+    /// `kerlonian_move_in_line_of_sight` (`darkshore.cpp:79-98`):
+    /// reaching Liladris (11219) within 25yd (`INTERACTION_DISTANCE`
+    /// x 5) credits quest 5321 at the leader and completes the follow.
+    pub(super) fn kerlonian_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const NPC_LILADRIS: u32 = 11_219;
+        const QUEST_SLEEPER_AWAKENED: u32 = 5_321;
+        const SAY_KER_END: i32 = 6_643;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE) {
+            return;
+        }
+        let is_liladris = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == NPC_LILADRIS);
+        if !is_liladris {
+            return;
+        }
+        let in_range = self
+            .unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= 25.0
+            });
+        if !in_range {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(guid) {
+            if self
+                .players
+                .get(&leader)
+                .is_some_and(|e| e.player.quest_status(QUEST_SLEEPER_AWAKENED) == 3)
+                && let Some(pos) = self.unit_position(guid)
+            {
+                self.group_event_happens(leader, QUEST_SLEEPER_AWAKENED, pos);
+            }
+            // No-target broadcast (`DoScriptText(SAY_KER_END,
+            // m_creature)`, `darkshore.cpp:92`).
+            self.do_script_text(SAY_KER_END, guid, None, -1);
+        }
+        self.follower_set_complete(guid, false);
+    }
+
+    /// `kerlonian_spell_hit` (`darkshore.cpp:100-104`): Awaken
+    /// (17536) while following clears the sleep.
+    pub(super) fn kerlonian_spell_hit(
+        &mut self,
+        guid: ObjectGuid,
+        _caster: ObjectGuid,
+        spell_id: u32,
+    ) {
+        const SPELL_AWAKEN: u32 = 17_536;
+        if spell_id != SPELL_AWAKEN {
+            return;
+        }
+        let following = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS);
+        let paused = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED);
+        if following || paused {
+            self.kerlonian_clear_sleeping(guid);
+        }
+    }
+
+    /// `SetSleeping` (`darkshore.cpp:106-142`).
+    fn kerlonian_set_sleeping(&mut self, guid: ObjectGuid) {
+        const EMOTES: [i32; 3] = [6_811, 6_542, 6_541];
+        const SAYS: [i32; 4] = [6_813, 6_543, 6_544, 6_545];
+        const STAND_STATE_SLEEP: u8 = 3;
+        const SPELL_SLEEP_VISUAL: u32 = 25_148;
+        const FACTION_SLEEPING: u32 = 35;
+        self.follower_set_paused(guid, true);
+        let emote = EMOTES[self.rng.urand(0, 2) as usize];
+        self.do_script_text(emote, guid, None, -1);
+        let say = SAYS[self.rng.urand(0, 3) as usize];
+        self.do_script_text(say, guid, None, -1);
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_SLEEP);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            FACTION_SLEEPING,
+        );
+        self.do_cast_spell_if_can(guid, SPELL_SLEEP_VISUAL, CastTarget::SelfCast);
+    }
+
+    /// `ClearSleeping` (`darkshore.cpp:144-152`).
+    fn kerlonian_clear_sleeping(&mut self, guid: ObjectGuid) {
+        const SPELL_SLEEP_VISUAL: u32 = 25_148;
+        const FACTION_ESCORT_A_NEUTRAL_PASSIVE: u32 = 10;
+        const EMOTE_KER_AWAKEN: i32 = 6_612;
+        self.remove_auras_due_to_spell(guid, SPELL_SLEEP_VISUAL);
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            FACTION_ESCORT_A_NEUTRAL_PASSIVE,
+        );
+        self.do_script_text(EMOTE_KER_AWAKEN, guid, None, -1);
+        self.follower_set_paused(guid, false);
+    }
+
+    /// `kerlonian UpdateFollowerAI` (`darkshore.cpp:154-176`): the
+    /// no-victim sleep timer; combat melee rides the drive.
+    pub(super) fn kerlonian_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS) {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED) {
+            return;
+        }
+        let due = {
+            let Some(s) = self.kerlonian_state_mut(guid) else {
+                return;
+            };
+            if s.fall_asleep_timer_ms <= diff_ms {
+                true
+            } else {
+                s.fall_asleep_timer_ms -= diff_ms;
+                false
+            }
+        };
+        if due {
+            self.kerlonian_set_sleeping(guid);
+            let next = self.rng.urand(25_000, 90_000);
+            if let Some(s) = self.kerlonian_state_mut(guid) {
+                s.fall_asleep_timer_ms = next;
+            }
+        }
+    }
+
+    // ---- `npc_threshwackonator` (`darkshore.cpp:344-400`) ----
+    // `Reset` is only `EnableMoveInLosEvent` (statically armed,
+    // D19), so there is no reset arm. `GossipHello/Select` live in
+    // `script_hooks.rs`; the start-follow lands there.
+    /// `threshwackonator_move_in_line_of_sight`
+    /// (`darkshore.cpp:350-362`): reaching Gelkak (6667) within
+    /// 10yd says the line on Gelkak and ends the follow by turning
+    /// hostile (14) and attacking the leader.
+    pub(super) fn threshwackonator_move_in_line_of_sight(
+        &mut self,
+        guid: ObjectGuid,
+        who: ObjectGuid,
+    ) {
+        const NPC_GELKAK: u32 = 6_667;
+        const SAY_AT_CLOSE: i32 = 2_704;
+        const FACTION_HOSTILE: u32 = 14;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE) {
+            return;
+        }
+        let is_gelkak = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == NPC_GELKAK);
+        if !is_gelkak {
+            return;
+        }
+        let in_range = self
+            .unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= 10.0
+            });
+        if !in_range {
+            return;
+        }
+        self.do_script_text(SAY_AT_CLOSE, who, None, -1);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            FACTION_HOSTILE,
+        );
+        if let Some(leader) = self.follower_leader(guid) {
+            self.attack_start(guid, leader);
+        }
+        self.follower_set_complete(guid, false);
+    }
+
+    // ---- `npc_rabid_thistle_bear` (`darkshore.cpp:763-843`) ----
+    // The trap-capture dummy (`EffectDummyCreature`, `:823-843`)
+    // lands in `dummy_scripts.rs`; the follow timer lives here.
+    // `UpdateSpellsList` (`:802-804`) is a no-op: the template
+    // carries no spell list in this tree, so there is nothing to
+    // refresh; melee while in combat rides the combat drive.
+    fn rabid_thistle_bear_state_mut(
+        &mut self,
+        guid: ObjectGuid,
+    ) -> Option<&mut RabidThistleBearAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::RabidThistleBear(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `rabid_thistle_bear_reset` (empty `Reset`, `:783`, plus the
+    /// ctor/JustRespawned inactive-timer arm, `:778/:814-818`).
+    pub(super) fn rabid_thistle_bear_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.rabid_thistle_bear_state_mut(guid) {
+            s.captured_timer_ms = None;
+        }
+    }
+
+    /// `rabid_thistle_bear_just_respawned` (`darkshore.cpp:814-818`).
+    pub(super) fn rabid_thistle_bear_just_respawned(&mut self, guid: ObjectGuid) {
+        self.restore_faction(guid);
+        if let Some(s) = self.rabid_thistle_bear_state_mut(guid) {
+            s.captured_timer_ms = None;
+        }
+    }
+
+    /// Start the captured follow (`darkshore.cpp:808-812`):
+    /// 300 s capture timer plus `StartFollow` with no faction or
+    /// quest (template faction kept, null quest).
+    pub(crate) fn rabid_thistle_bear_start_following(
+        &mut self,
+        guid: ObjectGuid,
+        player: ObjectGuid,
+    ) {
+        if let Some(s) = self.rabid_thistle_bear_state_mut(guid) {
+            s.captured_timer_ms = Some(300_000);
+        }
+        self.follower_start(guid, player, 0, 0, crate::pets::PET_FOLLOW_DIST);
+    }
+
+    /// `rabid_thistle_bear UpdateFollowerAI` (`darkshore.cpp:785-806`):
+    /// the capture timer despawns the bear; combat rides the drive.
+    /// The framework despawns a completed follow on its next tick,
+    /// so expiry marks complete and lets the tick do the removal
+    /// (no quest credit or fail, same observable as
+    /// `DisappearAndDie` here).
+    pub(super) fn rabid_thistle_bear_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let fire = {
+            let Some(s) = self.rabid_thistle_bear_state_mut(guid) else {
+                return;
+            };
+            match s.captured_timer_ms {
+                None => return,
+                Some(left) if left <= diff_ms => {
+                    s.captured_timer_ms = None;
+                    true
+                }
+                Some(left) => {
+                    s.captured_timer_ms = Some(left - diff_ms);
+                    false
+                }
+            }
+        };
+        if fire {
+            self.follower_set_complete(guid, false);
+        }
+    }
+
+    // ---- `npc_tooga` (`tanaris.cpp:32-186`) ----
+    // `EnableMoveInLosEvent` (`Reset`) is statically armed (D19).
+    // Combat melee rides the drive; `MovementInform` for the
+    // water point lands via the script-inform dispatcher (the
+    // follower base inform runs first and ignores it).
+    fn tooga_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ToogaAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::Tooga(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `tooga_reset` (`tanaris.cpp:66-74`).
+    pub(super) fn tooga_reset(&mut self, guid: ObjectGuid) {
+        let speech = self.rng.urand(30_000, 60_000);
+        if let Some(s) = self.tooga_state_mut(guid) {
+            s.check_speech_timer_ms = speech;
+            s.post_event_timer_ms = 1_000;
+            s.post_event_phase = 0;
+            s.torta_guid = ObjectGuid::EMPTY;
+        }
+    }
+
+    /// `tooga_move_in_line_of_sight` (`tanaris.cpp:76-94`): reaching
+    /// Torta (6015) within 5yd (`INTERACTION_DISTANCE`) credits quest
+    /// 1560 at the leader and starts the end event.
+    pub(super) fn tooga_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const NPC_TORTA: u32 = 6_015;
+        const QUEST_TOOGA: u32 = 1_560;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        let done = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE);
+        let post = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT);
+        if done || post {
+            return;
+        }
+        let is_torta = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == NPC_TORTA);
+        if !is_torta {
+            return;
+        }
+        let in_range = self
+            .unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= 5.0
+            });
+        if !in_range {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(guid) {
+            if self
+                .players
+                .get(&leader)
+                .is_some_and(|e| e.player.quest_status(QUEST_TOOGA) == 3)
+                && let Some(pos) = self.unit_position(guid)
+            {
+                self.group_event_happens(leader, QUEST_TOOGA, pos);
+            }
+            let _ = leader;
+        }
+        if let Some(s) = self.tooga_state_mut(guid) {
+            s.torta_guid = who;
+        }
+        self.follower_set_complete(guid, true);
+    }
+
+    /// `tooga MovementInform` (`tanaris.cpp:96-105`): arriving at
+    /// the water point ends the escort with no end event.
+    pub(super) fn tooga_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
+        const POINT_ID_TO_WATER: u32 = 1;
+        if point_id == POINT_ID_TO_WATER {
+            self.follower_set_complete(guid, false);
+        }
+    }
+
+    /// `tooga UpdateFollowerAI` (`tanaris.cpp:107-172`): the
+    /// no-victim post-event machine and random speech.
+    pub(super) fn tooga_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        const SAY_TOOG_POST_1: i32 = 2_137;
+        const SAY_TORT_POST_2: i32 = 2_138;
+        const SAY_TOOG_POST_3: i32 = 2_139;
+        const SAY_TORT_POST_4: i32 = 2_140;
+        const SAY_TOOG_POST_5: i32 = 2_141;
+        const SAY_TORT_POST_6: i32 = 2_145;
+        const POINT_ID_TO_WATER: u32 = 1;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            let fire = {
+                let Some(s) = self.tooga_state_mut(guid) else {
+                    return;
+                };
+                if s.post_event_timer_ms <= diff_ms {
+                    true
+                } else {
+                    s.post_event_timer_ms -= diff_ms;
+                    false
+                }
+            };
+            if !fire {
+                return;
+            }
+            // 5 s between phases (`tanaris.cpp:114-116`); the phase
+            // counter advances every firing, including phase 0.
+            if let Some(s) = self.tooga_state_mut(guid) {
+                s.post_event_timer_ms = 5_000;
+            }
+            let torta = self
+                .tooga_state_mut(guid)
+                .map_or(ObjectGuid::EMPTY, |s| s.torta_guid);
+            if torta == ObjectGuid::EMPTY || !self.unit_is_alive(torta) {
+                self.follower_set_complete(guid, false);
+                return;
+            }
+            let phase = self.tooga_state_mut(guid).map_or(0, |s| {
+                let p = s.post_event_phase;
+                s.post_event_phase += 1;
+                p
+            });
+            match phase {
+                1 => self.do_script_text(SAY_TOOG_POST_1, guid, None, -1),
+                2 => self.do_script_text(SAY_TORT_POST_2, torta, None, -1),
+                3 => self.do_script_text(SAY_TOOG_POST_3, guid, None, -1),
+                4 => self.do_script_text(SAY_TORT_POST_4, torta, None, -1),
+                5 => self.do_script_text(SAY_TOOG_POST_5, guid, None, -1),
+                6 => {
+                    self.do_script_text(SAY_TORT_POST_6, torta, None, -1);
+                    // Water literal kept-digit-exact (`tanaris.cpp:54`):
+                    // -7032.664551 rounds to a different f32 than the
+                    // lint-suggested truncation, so the digits stay.
+                    #[allow(clippy::excessive_precision)]
+                    let water = Position::new(-7_032.664_551, -4_906.199_219, -1.606_446, 0.0);
+                    self.creature_move_point(guid, POINT_ID_TO_WATER, water, 0, 0.0, 0.0);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS) {
+            return;
+        }
+        let fire = {
+            let Some(s) = self.tooga_state_mut(guid) else {
+                return;
+            };
+            if s.check_speech_timer_ms <= diff_ms {
+                true
+            } else {
+                s.check_speech_timer_ms -= diff_ms;
+                false
+            }
+        };
+        if fire {
+            let next = self.rng.urand(30_000, 60_000);
+            if let Some(s) = self.tooga_state_mut(guid) {
+                s.check_speech_timer_ms = next;
+            }
+            if let Some(leader) = self.follower_leader(guid) {
+                // Random say 2221-2228 (`tanaris.cpp:38-39`,
+                // `:157-161`).
+                const RANDOMS: [i32; 8] = [2_221, 2_222, 2_223, 2_224, 2_225, 2_226, 2_227, 2_228];
+                let text = RANDOMS[self.rng.urand(0, 7) as usize];
+                self.do_script_text(text, guid, Some(leader), -1);
+            }
+        }
+    }
+
+    // ---- `npc_ringo` (`ungoro_crater.cpp:119-321`) ----
+    // `EnableMoveInLosEvent` (`Reset`) is statically armed (D19).
+    // Combat melee rides the drive.
+    fn ringo_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut RingoAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::Ringo(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `ringo_reset` (`ungoro_crater.cpp:160-167`).
+    pub(super) fn ringo_reset(&mut self, guid: ObjectGuid) {
+        let faint = self.rng.urand(30_000, 60_000);
+        if let Some(s) = self.ringo_state_mut(guid) {
+            s.faint_timer_ms = faint;
+            s.end_event_progress = 0;
+            s.end_event_timer_ms = 1_000;
+            s.spraggle_guid = ObjectGuid::EMPTY;
+        }
+    }
+
+    /// `ringo_just_respawned` (`ungoro_crater.cpp:169-173`).
+    pub(super) fn ringo_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+        self.restore_faction(guid);
+    }
+
+    /// `ringo_move_in_line_of_sight` (`ungoro_crater.cpp:175-193`):
+    /// reaching Spraggle (9997) within 5yd (`INTERACTION_DISTANCE`)
+    /// credits quest 4491 at the leader and starts the end event.
+    pub(super) fn ringo_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const NPC_SPRAGGLE: u32 = 9_997;
+        const QUEST_A_LITTLE_HELP: u32 = 4_491;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE) {
+            return;
+        }
+        let is_spraggle = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == NPC_SPRAGGLE);
+        if !is_spraggle {
+            return;
+        }
+        let in_range = self
+            .unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= 5.0
+            });
+        if !in_range {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(guid) {
+            if self
+                .players
+                .get(&leader)
+                .is_some_and(|e| e.player.quest_status(QUEST_A_LITTLE_HELP) == 3)
+                && let Some(pos) = self.unit_position(guid)
+            {
+                self.group_event_happens(leader, QUEST_A_LITTLE_HELP, pos);
+            }
+        }
+        if let Some(s) = self.ringo_state_mut(guid) {
+            s.spraggle_guid = who;
+        }
+        self.follower_set_complete(guid, true);
+    }
+
+    /// `ringo_spell_hit` (`ungoro_crater.cpp:195-199`): Revive
+    /// Ringo (15591) while following wakes him.
+    pub(super) fn ringo_spell_hit(&mut self, guid: ObjectGuid, _caster: ObjectGuid, spell_id: u32) {
+        const SPELL_REVIVE_RINGO: u32 = 15_591;
+        if spell_id != SPELL_REVIVE_RINGO {
+            return;
+        }
+        let following = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS);
+        let paused = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED);
+        if following || paused {
+            self.ringo_clear_faint(guid);
+        }
+    }
+
+    /// `SetFaint` (`ungoro_crater.cpp:201-212`): outside the end
+    /// event the follow pauses first; the sleep pose always applies.
+    fn ringo_set_faint(&mut self, guid: ObjectGuid) {
+        const FAINTS: [i32; 4] = [5_396, 5_397, 5_394, 5_395];
+        const STAND_STATE_SLEEP: u8 = 3;
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            self.follower_set_paused(guid, true);
+            let text = FAINTS[self.rng.urand(0, 3) as usize];
+            self.do_script_text(text, guid, None, -1);
+        }
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_SLEEP);
+    }
+
+    /// `ClearFaint` (`ungoro_crater.cpp:214-225`): stand up; inside
+    /// the end event that is all (no unpause, no wake line).
+    fn ringo_clear_faint(&mut self, guid: ObjectGuid) {
+        const WAKES: [i32; 4] = [5_400, 5_399, 5_398, 5_401];
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            return;
+        }
+        let text = WAKES[self.rng.urand(0, 3) as usize];
+        self.do_script_text(text, guid, None, -1);
+        self.follower_set_paused(guid, false);
+    }
+
+    /// `ringo UpdateFollowerAI` (`ungoro_crater.cpp:227-305`): the
+    /// no-victim end-event machine and faint timer.
+    pub(super) fn ringo_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        const SAY_RIN_END_1: i32 = 5_402;
+        const SAY_SPR_END_2: i32 = 5_405;
+        const SAY_RIN_END_3: i32 = 5_403;
+        const EMOTE_RIN_END_4: i32 = 5_393;
+        const SAY_RIN_END_6: i32 = 5_404;
+        const SAY_SPR_END_7: i32 = 5_406;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            let fire = {
+                let Some(s) = self.ringo_state_mut(guid) else {
+                    return;
+                };
+                if s.end_event_timer_ms <= diff_ms {
+                    true
+                } else {
+                    s.end_event_timer_ms -= diff_ms;
+                    false
+                }
+            };
+            if !fire {
+                return;
+            }
+            let spraggle = self
+                .ringo_state_mut(guid)
+                .map_or(ObjectGuid::EMPTY, |s| s.spraggle_guid);
+            if spraggle == ObjectGuid::EMPTY || !self.unit_is_alive(spraggle) {
+                self.follower_set_complete(guid, false);
+                return;
+            }
+            let progress = self.ringo_state_mut(guid).map_or(0, |s| {
+                let p = s.end_event_progress;
+                s.end_event_progress += 1;
+                p
+            });
+            match progress {
+                1 => {
+                    self.do_script_text(SAY_RIN_END_1, guid, None, -1);
+                    self.ringo_set_end_timer(guid, 3_000);
+                }
+                2 => {
+                    self.do_script_text(SAY_SPR_END_2, spraggle, None, -1);
+                    self.ringo_set_end_timer(guid, 5_000);
+                }
+                3 => {
+                    self.do_script_text(SAY_RIN_END_3, guid, None, -1);
+                    self.ringo_set_end_timer(guid, 1_000);
+                }
+                4 => {
+                    self.do_script_text(EMOTE_RIN_END_4, guid, None, -1);
+                    self.ringo_set_faint(guid);
+                    self.ringo_set_end_timer(guid, 9_000);
+                }
+                5 => {
+                    self.ringo_clear_faint(guid);
+                    self.ringo_set_end_timer(guid, 1_000);
+                }
+                6 => {
+                    self.do_script_text(SAY_RIN_END_6, guid, None, -1);
+                    self.ringo_set_end_timer(guid, 3_000);
+                }
+                7 => {
+                    self.do_script_text(SAY_SPR_END_7, spraggle, None, -1);
+                    self.ringo_set_end_timer(guid, 10_000);
+                }
+                8 => {
+                    self.ringo_set_end_timer(guid, 5_000);
+                }
+                9 => {
+                    self.follower_set_complete(guid, false);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS) {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED) {
+            return;
+        }
+        let fire = {
+            let Some(s) = self.ringo_state_mut(guid) else {
+                return;
+            };
+            if s.faint_timer_ms <= diff_ms {
+                true
+            } else {
+                s.faint_timer_ms -= diff_ms;
+                false
+            }
+        };
+        if fire {
+            self.ringo_set_faint(guid);
+            let next = self.rng.urand(60_000, 120_000);
+            if let Some(s) = self.ringo_state_mut(guid) {
+                s.faint_timer_ms = next;
+            }
+        }
+    }
+
+    /// End-event phase timer write (each `case` rearms its own
+    /// delay, `ungoro_crater.cpp:241-278`).
+    fn ringo_set_end_timer(&mut self, guid: ObjectGuid, next_ms: u32) {
+        if let Some(s) = self.ringo_state_mut(guid) {
+            s.end_event_timer_ms = next_ms;
+        }
     }
 
     fn maws_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut MawsAi> {
@@ -8081,16 +8849,26 @@ impl Map {
     // - `npc_lakota_windsong` / `npc_paoka_swiftmountain`
     // (`/113`).
     // - `npc_ame01`.
-    // FOLLOWER-FRAMEWORK (FollowerAI-derived; S8 owns every script
-    // below — `npc_mist` is implemented, the rest are narrowed to the
-    // follower-content follow-up):
+    // FOLLOWER-FRAMEWORK (FollowerAI-derived; S8 owns the framework,
+    // S8b converted every script below except the snufflenose GO-use
+    // remainder, which is narrowed to the GO-entity slice S12):
     // - `npc_mist` -> Mist, MistAi, quest-accept/move_in_line_of_sight/
     //   just_respawned (credit + complete + death/abandon cleanup
     //   proven via framework tests).
-    // - `npc_kerlonian` / `npc_threshwackonator` / `npc_rabid_thistle_bear`
-    // (`/521/687`).
-    // - `npc_tooga`.
-    // - `npc_ringo`.
+    // - `npc_kerlonian` -> Kerlonian, KerlonianAi, quest-accept/reset/
+    //   move_in_line_of_sight/spell_hit/just_respawned/escort-update
+    //   (sleep timer + Liladris credit + Awaken wake; S8b tests).
+    // - `npc_threshwackonator` -> no state, gossip-select/move_in_line_of_sight
+    //   (Gelkak credit + hostile turn + leader attack; S8b tests).
+    // - `npc_rabid_thistle_bear` -> RabidThistleBear, RabidThistleBearAi,
+    //   trap dummy + escort-update/just_respawned (morph + captured
+    //   follow + 300 s timer; S8b tests).
+    // - `npc_tooga` -> Tooga, ToogaAi, quest-accept/reset/
+    //   move_in_line_of_sight/movement_inform/escort-update (Torta
+    //   credit + post-event machine + water-point complete; S8b tests).
+    // - `npc_ringo` -> Ringo, RingoAi, quest-accept/reset/
+    //   move_in_line_of_sight/spell_hit/just_respawned/escort-update
+    //   (faint/revive + Spraggle credit + end-event machine; S8b tests).
     // NEEDS-MAP-HELPER (call-site comments carry exact positions):
     // faction (`SetFactionTemplateId`/`RestoreFaction`, incl. fae 14/16/33/35/
     // 495/1608/634); visibility; `GetOrientation`; `GetContactPoint`;

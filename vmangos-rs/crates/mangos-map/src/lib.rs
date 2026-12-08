@@ -122,6 +122,9 @@ mod talent_spec_tests;
 #[cfg(test)]
 mod s8_follower_dispatch_tests;
 
+#[cfg(test)]
+mod s8b_follower_content_tests;
+
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;
 

@@ -168,10 +168,11 @@ mod cai_kal_zones;
 pub(crate) use cai_kal_zones::{
     AnachronosAi, ArchmageTervoshAi, ArtoriusAi, CapturedFelwoodOozeAi, ColossusAi, CursedOozeAi,
     EmberstrifeAi, EmissaryRomankhanAi, EnragedFoulwealdAi, EranikusAi, GeologistLarksbaneAi,
-    GrenkaBloodscreechAi, HiveRegalHunterKillerAi, KrugSkullSplitAi, LadyJainaAi, LazyPeonAi,
-    MagramiSpectreAi, MawsAi, MerokAi, MistAi, MurkdeepAi, PiznikAi, PluckyJohnsonAi, PollyAi,
-    PreciousDevourerAi, SarilusFoulborneAi, ShaiAi, SimoneInconspicuousAi, SimoneSeductressAi,
-    SolenorAi, SummonDebugAi, TaintedOozeAi, TrainingDummyAi, TwiggyFlatheadAi,
+    GrenkaBloodscreechAi, HiveRegalHunterKillerAi, KerlonianAi, KrugSkullSplitAi, LadyJainaAi,
+    LazyPeonAi, MagramiSpectreAi, MawsAi, MerokAi, MistAi, MurkdeepAi, PiznikAi, PluckyJohnsonAi,
+    PollyAi, PreciousDevourerAi, RabidThistleBearAi, RingoAi, SarilusFoulborneAi, ShaiAi,
+    SimoneInconspicuousAi, SimoneSeductressAi, SolenorAi, SummonDebugAi, TaintedOozeAi, ToogaAi,
+    TrainingDummyAi, TwiggyFlatheadAi,
 };
 
 mod cai_av;
@@ -640,6 +641,11 @@ pub(crate) enum CreatureScriptAi {
     WillixImporter(WillixImporterAi),
     Piznik(PiznikAi),
     Mist(MistAi),
+    Kerlonian(KerlonianAi),
+    Threshwackonator,
+    RabidThistleBear(RabidThistleBearAi),
+    Tooga(ToogaAi),
+    Ringo(RingoAi),
     Murkdeep(MurkdeepAi),
     MagramiSpectre(MagramiSpectreAi),
     ArchmageTervosh(ArchmageTervoshAi),
@@ -1107,6 +1113,11 @@ impl CreatureScriptAi {
             "npc_willix_the_importer" => Some(Self::WillixImporter(WillixImporterAi::new())),
             "npc_piznik" => Some(Self::Piznik(PiznikAi::new())),
             "npc_mist" => Some(Self::Mist(MistAi::new())),
+            "npc_kerlonian" => Some(Self::Kerlonian(KerlonianAi::new())),
+            "npc_threshwackonator" => Some(Self::Threshwackonator),
+            "npc_rabid_thistle_bear" => Some(Self::RabidThistleBear(RabidThistleBearAi::new())),
+            "npc_tooga" => Some(Self::Tooga(ToogaAi::new())),
+            "npc_ringo" => Some(Self::Ringo(RingoAi::new())),
             "npc_murkdeep" => Some(Self::Murkdeep(MurkdeepAi::new())),
             "npc_magrami_spetre" => Some(Self::MagramiSpectre(MagramiSpectreAi::new())),
             "npc_archmage_tervosh" => Some(Self::ArchmageTervosh(ArchmageTervoshAi::new())),
@@ -2223,6 +2234,10 @@ impl Map {
             Some(CreatureScriptAi::EvolvingEctoplasm(_)) => self.evolving_ectoplasm_reset(guid),
             Some(CreatureScriptAi::EnragedFoulweald(_)) => self.enraged_foulweald_reset(guid),
             Some(CreatureScriptAi::Maws(_)) => self.maws_reset(guid),
+            Some(CreatureScriptAi::Kerlonian(_)) => self.kerlonian_reset(guid),
+            Some(CreatureScriptAi::RabidThistleBear(_)) => self.rabid_thistle_bear_reset(guid),
+            Some(CreatureScriptAi::Tooga(_)) => self.tooga_reset(guid),
+            Some(CreatureScriptAi::Ringo(_)) => self.ringo_reset(guid),
             Some(CreatureScriptAi::Murkdeep(_)) => self.murkdeep_reset(guid),
             Some(CreatureScriptAi::MagramiSpectre(_)) => self.magrami_spetre_reset(guid),
             Some(CreatureScriptAi::ArchmageTervosh(_)) => self.tervosh_reset(guid),
@@ -4509,6 +4524,22 @@ impl Map {
                 self.galen_escort_update(guid, diff_ms);
                 true
             }
+            Some(CreatureScriptAi::Kerlonian(_)) => {
+                self.kerlonian_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Tooga(_)) => {
+                self.tooga_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Ringo(_)) => {
+                self.ringo_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::RabidThistleBear(_)) => {
+                self.rabid_thistle_bear_escort_update(guid, diff_ms);
+                true
+            }
             _ => false,
         }
     }
@@ -4933,6 +4964,7 @@ impl Map {
                 self.jubjub_movement_inform(guid, point_id);
             }
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_movement_inform(guid, point_id),
+            Some(CreatureScriptAi::Tooga(_)) => self.tooga_movement_inform(guid, point_id),
             Some(CreatureScriptAi::JeeveeScholomance(_)) => {
                 self.jeevee_scholomance_movement_inform(guid, point_id);
             }
@@ -5109,6 +5141,11 @@ impl Map {
             ) => self.infantryman_just_respawned(guid),
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_just_respawned(guid),
             Some(CreatureScriptAi::Mist(_)) => self.mist_just_respawned(guid),
+            Some(CreatureScriptAi::Kerlonian(_)) => self.kerlonian_just_respawned(guid),
+            Some(CreatureScriptAi::Ringo(_)) => self.ringo_just_respawned(guid),
+            Some(CreatureScriptAi::RabidThistleBear(_)) => {
+                self.rabid_thistle_bear_just_respawned(guid);
+            }
             _ => {}
         }
     }
@@ -5347,6 +5384,10 @@ impl Map {
             Some(CreatureScriptAi::TotemGlebe) => {
                 self.totem_glebe_spell_hit(guid, caster, spell_id);
             }
+            Some(CreatureScriptAi::Kerlonian(_)) => {
+                self.kerlonian_spell_hit(guid, caster, spell_id);
+            }
+            Some(CreatureScriptAi::Ringo(_)) => self.ringo_spell_hit(guid, caster, spell_id),
             _ => {}
         }
     }
@@ -5664,6 +5705,14 @@ impl Map {
             }
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_move_in_line_of_sight(guid, who),
             Some(CreatureScriptAi::Mist(_)) => self.mist_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Kerlonian(_)) => {
+                self.kerlonian_move_in_line_of_sight(guid, who);
+            }
+            Some(CreatureScriptAi::Threshwackonator) => {
+                self.threshwackonator_move_in_line_of_sight(guid, who);
+            }
+            Some(CreatureScriptAi::Tooga(_)) => self.tooga_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Ringo(_)) => self.ringo_move_in_line_of_sight(guid, who),
             _ => {}
         }
     }
@@ -5743,6 +5792,10 @@ impl Map {
                     | CreatureScriptAi::Priestess(_)
                     | CreatureScriptAi::Saurfang(_)
                     | CreatureScriptAi::Mist(_)
+                    | CreatureScriptAi::Kerlonian(_)
+                    | CreatureScriptAi::Threshwackonator
+                    | CreatureScriptAi::Tooga(_)
+                    | CreatureScriptAi::Ringo(_)
             )
         )
     }

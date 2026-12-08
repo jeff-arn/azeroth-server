@@ -1911,18 +1911,33 @@ impl Map {
         // UNMODELED: npc_feero_ironhandAI escort Start(true, player, quest). (follow-up escort-content slice owns this script).
     }
 
-    /// `QuestAccept_npc_kerlonian`:
+    /// `QuestAccept_npc_kerlonian` (`darkshore.cpp:181-195`):
     /// quest 5321 wakes Kerlonian and starts the follow.
     fn npc_kerlonian_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_SLEEPER_AWAKENED: u32 = 5321;
         const SAY_KER_START: i32 = 6540;
+        const FACTION_ESCORT_A_NEUTRAL_PASSIVE: u32 = 10;
+        // `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`).
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        // `UNIT_STAND_STATE_STAND` (`UnitDefines.h:105`).
+        const STAND_STATE_STAND: u8 = 0;
         if quest_id != QUEST_SLEEPER_AWAKENED {
             return;
         }
-        // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
-        // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
+        self.unit_set_byte(npc, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
+        self.object_remove_flag(
+            npc,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
         self.do_script_text(SAY_KER_START, npc, Some(player), -1);
-        // UNMODELED: npc_kerlonianAI StartFollow(player, FACTION_ESCORT_A_NEUTRAL_PASSIVE, quest). (S8 follower framework owns this script).
+        self.follower_start(
+            npc,
+            player,
+            FACTION_ESCORT_A_NEUTRAL_PASSIVE,
+            QUEST_SLEEPER_AWAKENED,
+            crate::pets::PET_FOLLOW_DIST,
+        );
     }
 
     /// `QuestAccept_npc_prospector_remtravel`:
@@ -1989,11 +2004,16 @@ impl Map {
         let _ = (player, sender);
         if action == GOSSIP_ACTION_INFO_DEF + 1 {
             self.do_script_text(EMOTE_START, npc, None, -1);
-            // UNMODELED: npc_threshwackonatorAI StartFollow(player). (S8 follower framework owns this script).
+            // `StartFollow(player)` with no faction keeps the template
+            // faction (`darkshore.cpp:392-396`).
+            self.follower_start(npc, player, 0, 0, crate::pets::PET_FOLLOW_DIST);
             return Some(GossipSelectOutcome::Close);
         }
-        // Returns close for any action; non-1001 selects only
-        // closed the menu implicitly with no follow-up menu to show.
+        // Verified against the oracle (`darkshore.cpp:386-400`): it
+        // closes the menu explicitly only on 1001 but returns handled
+        // on every action, which closes the menu with nothing further
+        // — `Close` for non-1001 is faithful, and the follow only
+        // starts on 1001.
         Some(GossipSelectOutcome::Close)
     }
 
@@ -2549,12 +2569,19 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_tooga`.
+    /// `QuestAccept_npc_tooga` (`tanaris.cpp:177-186`).
     fn tooga_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_TOOGA: u32 = 1560;
+        // `FACTION_ESCORT_N_FRIEND_PASSIVE` (`ScriptMgr.h:94`).
+        const FACTION_ESCORT_N_FRIEND_PASSIVE: u32 = 290;
         if quest_id == QUEST_TOOGA {
-            // UNMODELED: npc_toogaAI::StartFollow(player, FACTION_ESCORT_N_FRIEND_PASSIVE, quest). (S8 follower framework owns this script).
-            let _ = (player, npc);
+            self.follower_start(
+                npc,
+                player,
+                FACTION_ESCORT_N_FRIEND_PASSIVE,
+                QUEST_TOOGA,
+                crate::pets::PET_FOLLOW_DIST,
+            );
         }
     }
 
@@ -2697,14 +2724,29 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_ringo`.
+    /// `QuestAccept_npc_ringo` (`ungoro_crater.cpp:308-321`).
     fn ringo_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_A_LITTLE_HELP: u32 = 4491;
+        // `FACTION_ESCORT_N_NEUTRAL_PASSIVE` (`ScriptMgr.h:94`).
+        const FACTION_ESCORT_N_NEUTRAL_PASSIVE: u32 = 113;
+        // `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`).
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        // `UNIT_STAND_STATE_STAND` (`UnitDefines.h:105`).
+        const STAND_STATE_STAND: u8 = 0;
         if quest_id == QUEST_A_LITTLE_HELP {
-            // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
-            // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-            // UNMODELED: npc_ringoAI::StartFollow(player, FACTION_ESCORT_N_NEUTRAL_PASSIVE = 113, quest). (S8 follower framework owns this script).
-            let _ = (player, npc);
+            self.unit_set_byte(npc, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
+            self.object_remove_flag(
+                npc,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                UNIT_FLAG_IMMUNE_TO_NPC,
+            );
+            self.follower_start(
+                npc,
+                player,
+                FACTION_ESCORT_N_NEUTRAL_PASSIVE,
+                QUEST_A_LITTLE_HELP,
+                crate::pets::PET_FOLLOW_DIST,
+            );
         }
     }
 

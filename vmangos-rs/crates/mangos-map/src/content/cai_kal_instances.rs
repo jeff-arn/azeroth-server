@@ -44,8 +44,17 @@ use super::*;
 // - npc_willix_the_importer -> WillixImporter, WillixImporterAi,
 //   aggro/waypoint_reached/just_summoned/just_respawned;
 //   npc_snufflenose_gopher -> FollowerAI-derived, narrowed to the
-//   follower-content follow-up (owner-summoned follow + tuber GO
-//   interaction + snufflenose-command spell dummy).
+//   GO-entity slice S12 (owner: S12; decided S8b, needs-list
+//   corrected on review): the say-only spell-dummy arm is landed
+//   (`dummy_scripts.rs`), but the AI half (`DoFindNewTuber` +
+//   `MovementInform` tuber-complete + `UpdateAI` pause timer +
+//   follow-pause toggle + found-tuber list) needs GO framework
+//   pieces S8 lacks — GO grid-list scan (only the single-nearest
+//   scan at `scripts.rs:800` exists), GO-radius contact
+//   (`GetContactPoint`, no helper), GO `Refresh`, and the GO
+//   flag-shape respawn writes (`RemoveFlag(INTERACT_COND)` +
+//   `Refresh`; LOS itself is covered by generic `object_los_clear`,
+//   and respawn delay by `set_gameobject_respawn_time`).
 // - npc_disciple_of_naralex -> follow-up escort-content slice
 //   (encounter-scale event machine + custom evade/aggro gating).
 // - npc_evolving_ectoplasm -> EvolvingEctoplasm, EvolvingEctoplasmAi,

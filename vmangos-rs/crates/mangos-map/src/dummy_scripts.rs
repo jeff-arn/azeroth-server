@@ -13,6 +13,7 @@ use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
 
+use crate::content::{CreatureScriptAi, RabidThistleBearAi};
 use crate::map::Map;
 
 #[allow(
@@ -291,10 +292,11 @@ impl Map {
         }
     }
 
-    /// `dm_rabid_thistle_bear` (script `npc_rabid_thistle_bear`):
-    /// Trap-capture spell (9439) effect 0 from a player morphs the bear
-    /// (11836), grants kill credit, and starts the follow. Returns `true`
-    /// when handled, `false` otherwise.
+    /// `dm_rabid_thistle_bear` (script `npc_rabid_thistle_bear`,
+    /// `darkshore.cpp:823-843`): trap-capture spell (9439) effect 0
+    /// from a player morphs the bear (11836), grants kill credit,
+    /// evades, and starts the captured follow. Returns `true` when
+    /// handled, `false` otherwise.
     fn dm_rabid_thistle_bear(
         &mut self,
         caster: ObjectGuid,
@@ -305,11 +307,26 @@ impl Map {
         const SPELL_TRAPPED_BEAR: u32 = 9439;
         const NPC_CAPTURED_RABID_THISTLE_BEAR: u32 = 11836;
         if spell_id == SPELL_TRAPPED_BEAR && eff_index == 0 && caster.is_player() {
-            // UNMODELED: entry swap to 11836 (no Map equivalent).
-            self.quest_kill_credit_one(caster, target, NPC_CAPTURED_RABID_THISTLE_BEAR);
+            // Evade first: `creature_update_entry` drops the AI
+            // record, so the evade must land while it exists. The
+            // oracle morphs first, but all four arms land before any
+            // tick, so the order is unobservable at loopback level.
             self.enter_evade_mode(target);
-            // UNMODELED: bear-AI follow-start with
-            // 300s captured timer (follower AI unmodeled).
+            self.creature_update_entry(target, NPC_CAPTURED_RABID_THISTLE_BEAR);
+            // The morph drops the AI record; rebuild it and keep the
+            // same AI class the oracle re-fetches after `UpdateEntry`.
+            self.ensure_ai(target);
+            let has_bear = self
+                .ai
+                .get(&target)
+                .is_some_and(|ai| matches!(ai.script, Some(CreatureScriptAi::RabidThistleBear(_))));
+            if !has_bear {
+                if let Some(ai) = self.ai.get_mut(&target) {
+                    ai.script = Some(CreatureScriptAi::RabidThistleBear(RabidThistleBearAi::new()));
+                }
+            }
+            self.quest_kill_credit_one(caster, target, NPC_CAPTURED_RABID_THISTLE_BEAR);
+            self.rabid_thistle_bear_start_following(target, caster);
             return true;
         }
         false
@@ -388,8 +405,12 @@ impl Map {
             // UNMODELED: selected-target check plus
             // pet cast-fail (0x0A) + `false` return when the gopher is untargeted.
             self.do_script_text(SAY_GOPHER_COMMAND, target, Some(caster), -1);
-            // UNMODELED: follower-AI pause toggle (unpausing clears
-            // movement-active/tuber state) vs find-new-tuber.
+            // UNMODELED (owner: S12 GO-entity slice, decided S8b,
+            // needs-list corrected on review): follower-AI pause
+            // toggle (unpausing clears movement-active/tuber state)
+            // vs find-new-tuber; needs the GO grid-list scan,
+            // GO-radius contact, GO Refresh, and GO flag-shape
+            // respawn writes.
             return true;
         }
         true
