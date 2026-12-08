@@ -290,6 +290,11 @@ pub struct MapConfig {
     /// Maintenancer `GetWeekBeginDay()` at boot
     /// (last maintenance game day).
     pub honor_week_begin_day: u32,
+    /// `PetUnsummonAtMount` (`World.cpp:801`,
+    /// default false): with it set, mounting
+    /// temp-unsummons permanent pets instead of
+    /// just disabling them.
+    pub pet_unsummon_at_mount: bool,
 }
 
 /// Player regeneration rates.
@@ -383,6 +388,7 @@ impl Default for MapConfig {
             enable_dk: true,
             time_zone_offset_secs: 0,
             honor_week_begin_day: 0,
+            pet_unsummon_at_mount: false,
         }
     }
 }
@@ -1220,6 +1226,9 @@ impl Map {
         self.update_player_zone(guid, true);
         // `OnPlayerEnter` (instance binding).
         self.instance_on_player_enter(guid);
+        // `Player::AddToMap` tail (`Player.cpp:1841`):
+        // a temp-unsummoned pet reloads on map entry.
+        self.resummon_pet_temporary_unsummoned_if_any(guid);
         // Pending group-loot roll prompts (`Group::
         // SendLootStartRollsForPlayer`): gates
         // this on `SendLootRollUponReconnect` for an

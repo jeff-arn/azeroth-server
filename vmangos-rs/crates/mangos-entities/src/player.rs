@@ -453,6 +453,13 @@ pub struct Player {
     pub combo_points: u8,
     /// The unit the combo points sit on.
     pub combo_target: ObjectGuid,
+    /// Pet number stashed by the temporary-unsummon
+    /// pair (`Player.h:1331-1332`): the live pet was
+    /// unsummoned (tonk console, mount, teleport) and
+    /// reloads from this number at the next resummon
+    /// site. Runtime-only, never persisted (save
+    /// format belongs to S14).
+    pub temporary_unsummoned_pet_number: u32,
 }
 
 /// Why materialization refused the character (the
@@ -751,6 +758,7 @@ impl Player {
             battleground: crate::battleground::BgPlayerState::from_row(load.bg_data.as_ref()),
             combo_points: 0,
             combo_target: ObjectGuid::EMPTY,
+            temporary_unsummoned_pet_number: 0,
             deferred: DeferredLoad {
                 auras: std::mem::take(&mut load.auras),
                 spells: std::mem::take(&mut load.spells),

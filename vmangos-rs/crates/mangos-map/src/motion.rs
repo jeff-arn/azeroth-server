@@ -817,6 +817,16 @@ impl Map {
             payload.into_vec(),
         );
         self.broadcast_movement_except(guid, &packet, guid);
+        // `Player::ExecuteTeleportNear` tail
+        // (`MovementHandler.cpp:269-278`): a
+        // temp-unsummoned pet reloads after the hop. The
+        // oracle's continent-instance guard is vacuous
+        // here (no continent instancing; the map model
+        // is single-instance), so the resummon is
+        // unconditional.
+        if guid.is_player() {
+            self.resummon_pet_temporary_unsummoned_if_any(guid);
+        }
     }
 
     /// Relocates a unit, moving its cell index entry.

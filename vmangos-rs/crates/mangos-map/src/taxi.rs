@@ -220,9 +220,10 @@ impl Map {
         random_gender_display(&self.stores.display_addons, display, &mut self.rng)
     }
 
-    /// `Mount(display)` taxi arm: mount
-    /// display + mount-cancel aura strip + temporary
-    /// pet disable (the codebase's mount pet model).
+    /// `Mount(display)` taxi arm (`Player::Mount`
+    /// `spellId == 0`, via `TaxiHandler.cpp:113`):
+    /// mount display + mount-cancel aura strip +
+    /// unconditional temporary pet unsummon.
     fn taxi_mount(&mut self, guid: ObjectGuid, display: u32) {
         self.interrupt_spells_with_channel_flags(
             guid,
@@ -237,7 +238,7 @@ impl Map {
             unit.values()
                 .set_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID, display);
         }
-        self.pet_mount_transition(guid, true);
+        self.unsummon_pet_temporary_if_any(guid);
     }
 
     /// `send_do_flight`.
@@ -611,6 +612,11 @@ impl Map {
         if empty {
             self.stop_moving(guid);
             self.clear_taxi_destinations(guid);
+            // Arrival dismount (`WaypointMovementGenerator.cpp:356`
+            // `player.Unmount()`): re-enable a live pet,
+            // resummon a temp-unsummoned one
+            // (`Player::Unmount`, `Player.cpp:18103`).
+            self.pet_mount_transition(guid, false);
         }
     }
 

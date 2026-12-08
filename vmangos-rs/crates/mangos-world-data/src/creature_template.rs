@@ -30,6 +30,8 @@ pub const MAX_DISPLAY_IDS_PER_CREATURE: usize = 4;
 pub const CREATURE_MAX_SPELLS: usize = 4;
 /// Beast creature type.
 pub const CREATURE_TYPE_BEAST: u32 = 1;
+/// Demon creature type (`CreatureDefines.h:45`).
+pub const CREATURE_TYPE_DEMON: u32 = 3;
 /// Undead creature type.
 pub const CREATURE_TYPE_UNDEAD: u32 = 6;
 /// Humanoid creature type.

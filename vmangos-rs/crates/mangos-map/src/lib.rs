@@ -156,6 +156,9 @@ mod s11c_quest_start_tests;
 mod s12_go_triggers_tests;
 
 #[cfg(test)]
+mod s13_pet_transfer_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

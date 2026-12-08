@@ -926,9 +926,10 @@ impl Map {
     /// Mount/dismount interrupt live channeled casts
     /// by channel flags, and transform removal falls
     /// back to the form display when shapeshifted
-    /// (both converted). Pet disable at mount is live;
-    /// the config-true temporary-unsummon arm is
-    /// JEF-285 (world-actor/pet-transfer home). The
+    /// (both converted). Mount pet halves are live:
+    /// default-config disable/enable plus the
+    /// config-true temporary-unsummon/resummon pair
+    /// (`pet_mount_transition`). The
     /// extra-attack reset is a
     /// permanent deviation: no `m_extraAttacks`
     /// runtime exists (same missing state as the
@@ -1058,20 +1059,30 @@ impl Map {
         self.refresh_shapeshift(guid, &holders);
     }
 
-    /// Mount/unmount pet halves: aura mount disables
-    /// the pet, unmount re-enables it (default
-    /// pet-unsummon-at-mount=false config). The
-    /// config-true temporary-unsummon/resummon arms
-    /// are JEF-285 (world-actor/pet-transfer home):
-    /// they need `m_temporaryUnsummonedPetNumber`
-    /// state plus the unsummon/resummon pair and the
-    /// `IsPetNeedBeTemporaryUnsummoned` gate
-    /// (`Player.cpp:20654/20666/20685`).
+    /// Mount/unmount pet halves: the mount-aura arm
+    /// of `Player::Mount` / `Player::Unmount`
+    /// (`Player.cpp:18056/18103`). Mounting
+    /// temp-unsummons permanent pets only with
+    /// `PetUnsummonAtMount` set and just disables
+    /// the rest; dismount re-enables a live pet and
+    /// resummons a temp-unsummoned one.
     pub(crate) fn pet_mount_transition(&mut self, guid: ObjectGuid, mounting: bool) {
-        if guid.is_player() {
-            if let Some(pet) = self.pet_of(guid) {
-                self.set_pet_enabled(pet, !mounting);
+        if !guid.is_player() {
+            return;
+        }
+        if mounting {
+            if self.config.pet_unsummon_at_mount
+                && let Some(pet) = self.pet_of(guid)
+                && self.is_permanent_pet_for(guid, pet)
+            {
+                self.unsummon_pet_temporary_if_any(guid);
+            } else if let Some(pet) = self.pet_of(guid) {
+                self.set_pet_enabled(pet, false);
             }
+        } else if let Some(pet) = self.pet_of(guid) {
+            self.set_pet_enabled(pet, true);
+        } else {
+            self.resummon_pet_temporary_unsummoned_if_any(guid);
         }
     }
 

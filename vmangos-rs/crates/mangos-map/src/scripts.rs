@@ -419,6 +419,16 @@ impl Map {
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.mount_id = display;
         }
+        // `ScriptCommands.cpp:909` `Mount(displayId)`
+        // (`spellId == 0`): unconditional temporary pet
+        // unsummon (`Player::Mount`, `Player.cpp:18056`).
+        // The oracle has no alive gate on this arm; a
+        // dead owner stashes and self-heals (the
+        // resummon gate refuses until alive, a later
+        // site reloads after revive).
+        if guid.is_player() {
+            self.unsummon_pet_temporary_if_any(guid);
+        }
     }
 
     /// `Unmount`: clears the model write
@@ -442,6 +452,12 @@ impl Map {
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_MOUNTDISPLAYID), 0);
         if let Some(c) = self.creatures.get_mut(&guid) {
             c.mount_id = 0;
+        }
+        // `ScriptCommands.cpp:911` `Unmount()`: re-enable
+        // a live pet, resummon a temp-unsummoned one
+        // (`Player::Unmount`, `Player.cpp:18103`).
+        if guid.is_player() {
+            self.pet_mount_transition(guid, false);
         }
     }
 
