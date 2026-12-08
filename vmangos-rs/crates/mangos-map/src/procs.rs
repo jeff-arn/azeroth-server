@@ -10,15 +10,25 @@
 //! OK like the null handler (charges still burn).
 //! Recorded subset deviations: holder cast-item
 //! identity is not tracked, so proc casts pass no
-//! cast item; equipment-subclass proc gates and the
-//! outdoors-only gate are skipped (no item-proto /
-//! outdoor plumbing at proc sites); `spell_chain`
-//! rank fill uses the DB table only;
-//! `SelectRandomUnfriendlyTarget` has no `LoS` or
-//! valid-attack-target filter (no `LoS` service).
+//! cast item (item-script arms that need it, e.g.
+//! Flametongue, carry the item explicitly via
+//! `cast_custom_spell_item`); equipment-subclass proc
+//! gates are skipped (no `EquippedItemClass` DBC
+//! columns or equipment runtime at proc sites); the
+//! `notPvpEnabling` cut of
+//! `SelectRandomUnfriendlyTarget` has no PvP-enabling
+//! runtime; `spell_chain` rank fill uses the DB table
+//! only (equivalent given a complete `spell_chain`:
+//! higher ranks pre-fill at load exactly like the
+//! oracle's first-rank rows); `OnCheckProc` belongs
+//! to the later aura-script slice; the Flurry
+//! extra-attack (windfury) gate needs the
+//! `m_extraAttacks` runtime; Viscidus text emotes are
+//! cosmetic-only; weapon-enchant combat spells
+//! (`CastItemCombatSpell`) have no runtime.
 
 use mangos_entities::aura::AuraHolder;
-use mangos_entities::unit::UNIT_STATE_CAN_NOT_REACT;
+use mangos_entities::unit::{UNIT_STATE_CAN_NOT_REACT, UnitBase};
 use mangos_guid::ObjectGuid;
 use mangos_protocol::update_field_table::offsets;
 use mangos_spells::defines::{
@@ -37,6 +47,8 @@ const ATTR_EX3_INSTANT_TARGET_PROCS: u32 = 0x0008_0000;
 const ATTR_EX3_CAN_PROC_FROM_PROCS: u32 = 0x0400_0000;
 const ATTR_EX3_ONLY_PROC_ON_CASTER: u32 = 0x0800_0000;
 const ATTR_EX2_PROC_COOLDOWN_ON_FAILURE: u32 = 0x0080_0000;
+/// `SPELL_ATTR_EX3_ONLY_PROC_OUTDOORS` (`SpellDefines.h:921`).
+const ATTR_EX3_ONLY_PROC_OUTDOORS: u32 = 0x0020_0000;
 const ATTR_PROC_FAILURE_BURNS_CHARGE: u32 = 0x0000_0001;
 /// `SPELL_ITEM_CLASS_WEAPON` gate anchor: aura types
 /// that can never trigger (`HandleCantTrigger`).
@@ -142,14 +154,22 @@ impl ProcArgs<'_> {
 /// the args struct).
 type AppliedMods<'a> = &'a [(u32, u8)];
 
-/// `Spell` proc-flag computation (the
-/// dmgclass/positivity switch, )
-/// plus `CanTriggerProcs` for this cast. Returns
-/// (attacker flags, victim flags, can-trigger).
+/// `Spell::prepareDataForTriggerSystem` (`Spell.cpp:825`):
+/// proc-flag computation (the dmgclass/positivity
+/// switch, ) plus `m_canTrigger`
+/// for this cast, including the per-family exception
+/// list for aura-triggered casts. Returns (attacker
+/// flags, victim flags, can-trigger).
+// The bool arms mirror `prepareDataForTriggerSystem`
+// one-to-one (triggered / aura-triggered / item /
+// gameobject-caster).
+#[allow(clippy::fn_params_excessive_bools)]
 pub(crate) fn spell_proc_context(
     spell: &SpellEntry,
     triggered: bool,
     from_proc: bool,
+    cast_item: bool,
+    go_caster: bool,
 ) -> (u32, u32, bool) {
     let (mut attacker, mut victim) = match spell.dmg_class {
         dmg_class::MELEE => (proc_flag::DEAL_MELEE_ABILITY, proc_flag::TAKE_MELEE_ABILITY),
@@ -186,16 +206,53 @@ pub(crate) fn spell_proc_context(
     if spell.attributes_ex3 & ATTR_EX3_SUPPRESS_TARGET_PROCS != 0 {
         victim = proc_flag::NONE;
     }
-    // `CanTriggerProcs`: aura-triggered casts only
-    // chain when NOT_A_PROC spells say so (the
-    // family exception list is not implemented).
-    let can_trigger = if attacker == proc_flag::NONE && victim == proc_flag::NONE {
+    // `m_canTrigger` (`Spell.cpp:835`): suppress-both
+    // opts out; item casts only trigger when negative
+    // (Vengeance/Judgement-set note); gameobject
+    // casters (Lightwell) never trigger; plain casts
+    // and effect-triggered (non-aura) casts trigger;
+    // aura-triggered casts need `NOT_A_PROC` or a
+    // family exception below.
+    let mut can_trigger = if attacker == proc_flag::NONE && victim == proc_flag::NONE {
+        false
+    } else if cast_item {
+        !spell.is_positive_spell()
+    } else if go_caster {
         false
     } else if !triggered || !from_proc {
         true
     } else {
         spell.attributes_ex3 & ATTR_EX3_NOT_A_PROC != 0
     };
+    if !can_trigger {
+        // `prepareDataForTriggerSystem` exception list
+        // (`Spell.cpp:860`): periodic-tick triggers that
+        // still proc. Masks are `SpellClassMask.h` bits.
+        can_trigger = match spell.spell_family_name {
+            // Mage: Arcane Missiles + Blizzard.
+            3 => spell.spell_family_flags & 0x0020_0080 != 0,
+            // Warlock: Rain of Fire + Hellfire ticks
+            // (bits 5 + 6).
+            5 => spell.spell_family_flags & 0x0000_0060 != 0,
+            // Hunter: fire-trap effects + frost-trap
+            // aura (bits 2 + 4).
+            9 => spell.spell_family_flags & 0x0000_0014 != 0,
+            // Paladin: Seal of Command, Seal of
+            // Righteousness (flagless icon-25 seals),
+            // Holy Shock (bit 21), Eye for an Eye
+            // triggered spell.
+            10 => {
+                spell.id == 20424
+                    || spell.id == 25997
+                    || (spell.spell_family_flags == 0 && spell.spell_icon_id == 25)
+                    || spell.spell_family_flags & 0x0020_0000 != 0
+            }
+            // Priest: Touch of Weakness + Devouring
+            // Plague (bits 19 + 25).
+            6 => spell.spell_family_flags & 0x0208_0000 != 0,
+            _ => false,
+        };
+    }
     (attacker, victim, can_trigger)
 }
 
@@ -534,13 +591,21 @@ impl Map {
             .proc_spell_id
             .and_then(|id| self.stores.spells.get(id).cloned());
         for holder in self.aura_holders(owner) {
-            // An aura cannot proc off its own spell.
-            if args.proc_spell_id == Some(holder.spell_id) {
-                continue;
-            }
             let Some(aura_spell) = self.stores.spells.get(holder.spell_id).cloned() else {
                 continue;
             };
+            // An aura cannot proc off its own spell —
+            // except periodic-tick procs (`Unit.cpp:9040`
+            // `TAKE_HARMFUL_PERIODIC` exception).
+            if args.proc_spell_id == Some(holder.spell_id) {
+                let event_flag = match self.stores.spells.proc_events.get(&holder.spell_id) {
+                    Some(s) if s.proc_flags != 0 => s.proc_flags,
+                    _ => aura_spell.proc_flags,
+                };
+                if event_flag & proc_flag::TAKE_HARMFUL_PERIODIC == 0 {
+                    continue;
+                }
+            }
             // Delay-batch split (attacker side only).
             if !is_victim {
                 let instant = aura_spell.attributes_ex3 & ATTR_EX3_INSTANT_TARGET_PROCS != 0;
@@ -567,6 +632,18 @@ impl Map {
             if apply_guard && holder.apply_time_ms >= args.proc_time_ms {
                 continue;
             }
+            // Victim-side melee crits never land on a
+            // sitting victim: the oracle strips
+            // `CRITICAL_HIT` from the extras when the
+            // victim is not standing up (`Unit.cpp:9050`).
+            let proc_ex = if is_victim
+                && proc_spell.is_none()
+                && !self.unit_base(owner).is_some_and(UnitBase::is_standing_up)
+            {
+                args.proc_ex & !proc_ex::CRITICAL_HIT
+            } else {
+                args.proc_ex
+            };
             let (matched, spe, roll_failed) = self.is_triggered_at_proc_event(
                 owner,
                 other,
@@ -574,6 +651,7 @@ impl Map {
                 &aura_spell,
                 proc_spell.as_ref(),
                 side_flag,
+                proc_ex,
                 args,
                 is_victim,
             );
@@ -602,11 +680,134 @@ impl Map {
         }
     }
 
-    /// `IsTriggeredAtSpellProcEvent` general
-    /// path (the 's hard-coded per-spell cases
-    /// and equipment-subclass gates are not implemented).
-    /// Returns (matched, event entry, chance-roll
-    /// failed after all other gates passed).
+    /// Hard-coded pre-section of `IsTriggeredAtSpellProcEvent`
+    /// (`UnitAuraProcHandler.cpp:257`): non-cast-end spell
+    /// procs only. Returns `Some((matched, roll_failed))`
+    /// when an arm decides, `None` to fall through to the
+    /// event-flag path. Eye for an Eye, Wrath of Cenarius,
+    /// and Elemental Mastery only filter here; the
+    /// trigger itself runs downstream.
+    fn proc_pre_section(
+        &mut self,
+        aura_spell: &SpellEntry,
+        proc_spell: Option<&SpellEntry>,
+        side_flag: u32,
+        proc_ex: u32,
+        is_victim: bool,
+    ) -> Option<(bool, bool)> {
+        // Flurry's extra-attack (windfury) gate needs the
+        // `m_extraAttacks` runtime: recorded deviation,
+        // the last-charge crit gate in `haste_aura_proc`
+        // stays.
+        // Sap weapon procs never fire.
+        if matches!(aura_spell.id, 14076 | 14094 | 14095) {
+            return Some((false, false));
+        }
+        // Eye for an Eye only answers harmful-spell
+        // crits (1.12.1 arm; the mounted/Divine Shield
+        // clauses are pre-1.10 dead code, skipped).
+        if matches!(aura_spell.id, 9799 | 25988)
+            && (side_flag & proc_flag::TAKE_HARMFUL_SPELL == 0
+                || proc_ex & proc_ex::CRITICAL_HIT == 0)
+        {
+            return Some((false, false));
+        }
+        // Improved Lay on Hands: paladin heal-icon aura
+        // answering paladin category-56 heals on the
+        // dealer side.
+        if aura_spell.spell_icon_id == 79 && aura_spell.spell_family_name == 10 {
+            let ok = !is_victim
+                && proc_spell.is_some_and(|s| {
+                    s.spell_family_name == 10 && s.spell_icon_id == 79 && s.category == 56
+                });
+            return Some((ok, false));
+        }
+        // Inspiration: priest heal-icon aura answering
+        // Prayer/Heal/Flash/Flash2/Greater-Heal crits
+        // dealt as helpful spells (`SpellClassMask.h`
+        // bits 9, 10, 11, 12, 28).
+        if aura_spell.spell_icon_id == 79 && aura_spell.spell_family_name == 6 {
+            let ok = proc_spell.is_some_and(|s| {
+                s.spell_family_name == 6
+                    && s.spell_family_flags & 0x1000_1E00 != 0
+                    && proc_ex & proc_ex::CRITICAL_HIT != 0
+            }) && side_flag & proc_flag::DEAL_HELPFUL_SPELL != 0;
+            return Some((ok, false));
+        }
+        // Wrath of Cenarius (Spell Blasting): negative
+        // magic hits roll the aura chance here.
+        if aura_spell.id == 25906
+            && !is_victim
+            && proc_spell.is_some_and(|s| {
+                s.dmg_class == dmg_class::MAGIC
+                    && !s.is_positive_spell()
+                    && proc_ex & (proc_ex::NORMAL_HIT | proc_ex::CRITICAL_HIT) != 0
+                    && !(Self::applies_aura(s) && side_flag & proc_flag::DEAL_HARMFUL_PERIODIC != 0)
+            })
+        {
+            #[allow(clippy::cast_precision_loss)]
+            let chance = aura_spell.proc_chance as f32;
+            return Some(if self.spell_rng().frand01() * 100.0 >= chance {
+                (false, true)
+            } else {
+                (true, false)
+            });
+        }
+        // Omen of Clarity: melee swings/ticks roll 10%;
+        // spells never proc it.
+        if aura_spell.id == 16864 {
+            if proc_spell.is_none()
+                && side_flag & (proc_flag::DEAL_MELEE_SWING | proc_flag::DEAL_MELEE_ABILITY) != 0
+            {
+                return Some(if self.roll_chance_f(10.0) {
+                    (true, false)
+                } else {
+                    (false, true)
+                });
+            }
+            return Some((false, false));
+        }
+        // ADD_TARGET_TRIGGER auras: only a dealer-side
+        // Frosty Zap passes, via `SpellCanTrigger`
+        // (family match + effect-0 item-type mask on the
+        // proc spell); the chance roll lives in the
+        // handler, so a pass returns OK immediately.
+        if aura_spell.effects[0].apply_aura_name == aura_type::ADD_TARGET_TRIGGER {
+            let ok = !is_victim
+                && aura_spell.id == 24392
+                && proc_spell.is_some_and(|s| {
+                    s.spell_family_name == aura_spell.spell_family_name
+                        && s.spell_family_flags & aura_spell.effects[0].item_type != 0
+                });
+            return Some((ok, false));
+        }
+        // Elemental Mastery is not consumed by normal
+        // hits (aura cast after the damaging spell was
+        // already launched).
+        if aura_spell.id == 16166 && proc_ex & proc_ex::NORMAL_HIT != 0 {
+            return Some((false, false));
+        }
+        None
+    }
+
+    /// `SpellEntry::IsSpellAppliesAura` approximation:
+    /// any apply-aura effect (the oracle reads the
+    /// `SPELL_INTERNAL_APPLIES_AURA` flag instead).
+    fn applies_aura(spell: &SpellEntry) -> bool {
+        spell.effects.iter().any(|e| e.effect == effect::APPLY_AURA)
+    }
+
+    /// `IsTriggeredAtSpellProcEvent` general path
+    /// (`UnitAuraProcHandler.cpp:234`): the 's
+    /// hard-coded per-spell pre-section, the Fear Ward
+    /// custom, and the outdoors gate are implemented;
+    /// the equipment-subclass gates are a recorded
+    /// deviation (no `EquippedItemClass` DBC columns or
+    /// equipment runtime at proc sites) and
+    /// `OnCheckProc` belongs to the later aura-script
+    /// slice. Returns (matched, event entry,
+    /// chance-roll failed after all other gates
+    /// passed).
     #[allow(clippy::too_many_arguments)]
     fn is_triggered_at_proc_event(
         &mut self,
@@ -616,10 +817,32 @@ impl Map {
         aura_spell: &SpellEntry,
         proc_spell: Option<&SpellEntry>,
         side_flag: u32,
+        proc_ex: u32,
         args: &ProcArgs<'_>,
         is_victim: bool,
     ) -> (bool, Option<ProcEventEntry>, bool) {
         let spe = self.stores.spells.proc_events.get(&aura_spell.id).copied();
+        // Hard-coded pre-section (`UnitAuraProcHandler.cpp:257`):
+        // non-cast-end spell procs only. Dead-build arms
+        // (Seal of Command vs Vengeance, Sweeping
+        // Strikes Execute block) are skipped: the build
+        // is 1.12.1.
+        if proc_spell.is_some()
+            && proc_ex & proc_ex::CAST_END == 0
+            && let Some((matched, roll_failed)) =
+                self.proc_pre_section(aura_spell, proc_spell, side_flag, proc_ex, is_victim)
+        {
+            return (matched, spe, roll_failed);
+        }
+        // Fear Ward always procs on any Fear aimed at
+        // the holder (`UnitAuraProcHandler.cpp:376`,
+        // `MECHANIC_FEAR` = 5).
+        if let Some(spell) = proc_spell
+            && aura_spell.id == 6346
+            && is_victim
+        {
+            return (spell.mechanic == 5, spe, false);
+        }
         let event_flag = match spe {
             Some(s) if s.proc_flags != 0 => s.proc_flags,
             _ => aura_spell.proc_flags,
@@ -627,13 +850,7 @@ impl Map {
         if event_flag == 0 {
             return (false, spe, false);
         }
-        if !can_triggered_by(
-            spe.as_ref(),
-            event_flag,
-            proc_spell,
-            side_flag,
-            args.proc_ex,
-        ) {
+        if !can_triggered_by(spe.as_ref(), event_flag, proc_spell, side_flag, proc_ex) {
             return (false, spe, false);
         }
         // On-kill procs need an honor/XP-worthy victim
@@ -645,12 +862,23 @@ impl Map {
             return (false, spe, false);
         }
         // Periodic-damage auras do not proc off their
-        // own ticks ( family exception list not
-        // implemented).
+        // own ticks (except `NOT_A_PROC` and
+        // `CAN_PROC_FROM_PROCS` spells, mirroring
+        // `IsTriggeredAtSpellProcEvent`).
         if args.triggered_by_aura
             && proc_spell.is_some()
             && aura_spell.attributes_ex3 & ATTR_EX3_CAN_PROC_FROM_PROCS == 0
             && proc_spell.is_some_and(|s| s.attributes_ex3 & ATTR_EX3_NOT_A_PROC == 0)
+        {
+            return (false, spe, false);
+        }
+        // Outdoor-only auras never proc indoors
+        // (`ONLY_PROC_OUTDOORS` + `IsOutdoors`; missing
+        // area info fails open to outdoors).
+        if aura_spell.attributes_ex3 & ATTR_EX3_ONLY_PROC_OUTDOORS != 0
+            && !self
+                .unit_position(owner)
+                .is_some_and(|p| self.heights.is_outdoors(p.x, p.y, p.z))
         {
             return (false, spe, false);
         }
@@ -857,6 +1085,8 @@ impl Map {
                             trig.proc_flag,
                             &aura_spell,
                             i,
+                            ctx.amount,
+                            proc_spell.as_ref(),
                             cooldown,
                         ),
                         aura_type::PROC_TRIGGER_DAMAGE => self.proc_trigger_damage(
@@ -950,8 +1180,23 @@ impl Map {
     }
 
     /// `HandleProcTriggerSpellAuraProc` default arm +
-    /// `TriggerProccedSpell` (custom per-spell cases
-    /// not implemented).
+    /// `TriggerProccedSpell`: Lightning Shield ranks,
+    /// hunter aspects, and the paladin customs
+    /// (Judgement of Light/Wisdom, Illumination) are
+    /// implemented. Remainder (no S9a owner; enumerated
+    /// for the coordinator): Aegis of Preservation,
+    /// Mana Drain Trigger, Deadly Swiftness, Talisman
+    /// of Ascendance, Persistent Shield, Pyroclasm,
+    /// Cheat Death, warlock icon-11 no-self-proc,
+    /// Shadowguard ranks, Blessed Recovery, Lightning
+    /// Shield set bonuses, Mana Surge, the rogue Setup /
+    /// Ruthlessness / Seal Fate combo customs, the
+    /// `ADD_EXTRA_ATTACKS` gate, and Judgement-threat
+    /// subtleties beyond victim-as-caster.
+    // One `HandleProcTriggerSpellAuraProc` port: the
+    // oracle takes the same argument set (victim, amount,
+    // proc spell, cooldown included).
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn proc_trigger_spell(
         &mut self,
         owner: ObjectGuid,
@@ -959,6 +1204,8 @@ impl Map {
         proc_flag_side: u32,
         aura_spell: &SpellEntry,
         eff_index: usize,
+        amount: u32,
+        proc_spell: Option<&SpellEntry>,
         cooldown: u32,
     ) -> ProcResult {
         let mut trigger_id = aura_spell.effects[eff_index].trigger_spell;
@@ -980,6 +1227,77 @@ impl Map {
                 10432 => 26363,
                 _ => return ProcResult::Failed,
             };
+        }
+        // Hunter aspects only proc off real damage
+        // (Cheetah/Pack `amount <= 1` gate,
+        // `UnitAuraProcHandler.cpp:1317`).
+        if matches!(aura_spell.id, 5118 | 13159) && amount <= 1 {
+            return ProcResult::Failed;
+        }
+        // Paladin customs (`HandleProcTriggerSpellAuraProc`
+        // paladin arms): Judgement of Light/Wisdom is
+        // cast by the attacker on itself (no hidden
+        // cooldown, no aura attribution, so the heal
+        // threat stays with the attacker); Illumination
+        // refunds the original Holy Shock mana cost.
+        if aura_spell.spell_family_name == 10 {
+            let light_wisdom = match aura_spell.id {
+                20185 => Some(20267),
+                20344 => Some(20341),
+                20345 => Some(20342),
+                20346 => Some(20343),
+                20186 => Some(20268),
+                20354 => Some(20352),
+                20355 => Some(20353),
+                _ => None,
+            };
+            if let Some(trigger) = light_wisdom {
+                let Some(victim) = target.filter(|v| self.unit_is_alive(*v)) else {
+                    return ProcResult::Failed;
+                };
+                self.cast_custom_spell(victim, victim, trigger, [None; 3]);
+                return ProcResult::Ok;
+            }
+            // Non-player owners cannot hold the refund
+            // (`ToPlayer` gate in the oracle arm).
+            if aura_spell.spell_icon_id == 241 && !self.players.contains_key(&owner) {
+                return ProcResult::Failed;
+            }
+            if aura_spell.spell_icon_id == 241
+                && let Some(proc) = proc_spell
+            {
+                // Holy Shock trigger ranks map to the
+                // original cast for its mana cost
+                // (`CF_PALADIN_HOLY_SHOCK`, bit 21).
+                let original_id = if proc.spell_family_flags & 0x0020_0000 != 0 {
+                    match proc.id {
+                        25914 => Some(20473),
+                        25913 => Some(20929),
+                        25903 => Some(20930),
+                        _ => None,
+                    }
+                } else {
+                    Some(proc.id)
+                };
+                let Some(original_id) = original_id else {
+                    return ProcResult::Failed;
+                };
+                let cost = self
+                    .stores
+                    .spells
+                    .get(original_id)
+                    .map_or(0, |s| s.mana_cost);
+                #[allow(clippy::cast_possible_wrap)]
+                let bp = [cost as i32, 0, 0];
+                return self.trigger_procced_spell(
+                    owner,
+                    Some(owner),
+                    bp,
+                    20272,
+                    cooldown,
+                    aura_spell.id,
+                );
+            }
         }
         let Some(entry) = self.stores.spells.get(trigger_id).cloned() else {
             return ProcResult::Failed;
@@ -1215,11 +1533,12 @@ impl Map {
         spell.school
     }
 
-    /// `SelectRandomUnfriendlyTarget`
-    /// random alive hostile unit
-    /// within `radius` of the owner, excluding
-    /// `except`. `LoS` and valid-attack-target filters
-    /// unmodeled.
+    /// `SelectRandomUnfriendlyTarget` (`Unit.cpp:9555`):
+    /// random alive hostile unit within `radius` of the
+    /// owner, excluding `except`, with the oracle `LoS`
+    /// and valid-attack-target filters (the
+    /// `notPvpEnabling` cut has no PvP-enabling runtime
+    /// here: recorded deviation).
     fn select_random_unfriendly_target(
         &mut self,
         owner: ObjectGuid,
@@ -1227,8 +1546,19 @@ impl Map {
         radius: f32,
     ) -> Option<ObjectGuid> {
         let center = self.unit_position(owner)?;
-        let mut targets = self.units_around(owner, center, radius, true);
-        targets.retain(|g| Some(*g) != except && *g != owner);
+        let mut targets = Vec::new();
+        for guid in self.units_around(owner, center, radius, true) {
+            if Some(guid) == except || guid == owner {
+                continue;
+            }
+            if !self.unit_valid_attack_target(owner, guid) {
+                continue;
+            }
+            if !self.object_los_clear(owner, guid) {
+                continue;
+            }
+            targets.push(guid);
+        }
         if targets.is_empty() {
             return None;
         }

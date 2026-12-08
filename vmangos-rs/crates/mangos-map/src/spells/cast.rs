@@ -307,7 +307,13 @@ impl Map {
         let position = self.unit_position(caster).unwrap_or_default();
         let from_proc = self.in_proc_cast;
         let (proc_attacker_flags, proc_victim_flags, can_trigger_procs) =
-            crate::procs::spell_proc_context(&spell, options.triggered, from_proc);
+            crate::procs::spell_proc_context(
+                &spell,
+                options.triggered,
+                from_proc,
+                options.cast_item.is_some(),
+                original_caster.is_some_and(ObjectGuid::is_game_object),
+            );
         let cast = ActiveCast {
             spell_id,
             target,

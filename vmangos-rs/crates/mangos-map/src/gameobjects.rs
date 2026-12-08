@@ -894,8 +894,10 @@ impl Map {
             return;
         };
         let cast_time = spell.cast_time_ms(&self.stores.spells.tables);
+        // Gameobject casters never trigger (oracle
+        // `prepareDataForTriggerSystem` Lightwell arm).
         let (proc_attacker_flags, proc_victim_flags, can_trigger_procs) =
-            crate::procs::spell_proc_context(&spell, true, false);
+            crate::procs::spell_proc_context(&spell, true, false, false, true);
         let cast = crate::spells::ActiveCast {
             spell_id,
             target: crate::spells::CastTarget::Unit(victim),
