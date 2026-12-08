@@ -471,11 +471,11 @@ pub mod cast_result {
     pub const FAILED_FIZZLE: u8 = 29;
     pub const FAILED_CASTER_DEAD: u8 = 19;
     pub const FAILED_IMMUNE: u8 = 34;
-    /// `SPELL_FAILED_ITEM_GONE` (37): the totem-item arm.
-    pub const FAILED_ITEM_GONE: u8 = 37;
-    /// `SPELL_FAILED_ITEM_NOT_READY` (39): the reagent arm
+    /// `SPELL_FAILED_ITEM_GONE` (38): the totem-item arm.
+    pub const FAILED_ITEM_GONE: u8 = 38;
+    /// `SPELL_FAILED_ITEM_NOT_READY` (40): the reagent arm
     /// (`SPELL_FAILED_REAGENTS` is never emitted server-side).
-    pub const FAILED_ITEM_NOT_READY: u8 = 39;
+    pub const FAILED_ITEM_NOT_READY: u8 = 40;
     /// `SPELL_FAILED_TARGET_IS_PLAYER` (109): the
     /// creature-type gate's player arm.
     pub const FAILED_TARGET_IS_PLAYER: u8 = 109;
@@ -530,4 +530,26 @@ pub mod cast_result {
     /// for aura-triggered pet-missing casts
     /// (`Spell.cpp:5679`).
     pub const FAILED_DONT_REPORT: u8 = 23;
+}
+
+#[cfg(test)]
+mod cast_result_tests {
+    use super::cast_result;
+
+    #[test]
+    fn item_fail_codes_match_oracle_enum() {
+        // `SpellDefines.h` order under the 1.12.1 build flags (every
+        // `SUPPORTED_CLIENT_BUILD` gate true, so
+        // `SPELL_FAILED_CANT_BE_PROSPECTED` sits at 13 and shifts
+        // the tail by one): `ITEM_GONE` is 38, `ITEM_NOT_FOUND`
+        // 39, `ITEM_NOT_READY` 40. The pre-existing 37/39 values
+        // missed that shift; neighbors (e.g. `FIZZLE` 29,
+        // `LINE_OF_SIGHT` 42, `TRY_AGAIN` 122) already matched,
+        // so only this pair moves.
+        assert_eq!(cast_result::FAILED_ITEM_GONE, 38);
+        assert_eq!(cast_result::FAILED_ITEM_NOT_READY, 40);
+        assert_eq!(cast_result::FAILED_FIZZLE, 29);
+        assert_eq!(cast_result::FAILED_LINE_OF_SIGHT, 42);
+        assert_eq!(cast_result::FAILED_TRY_AGAIN, 122);
+    }
 }

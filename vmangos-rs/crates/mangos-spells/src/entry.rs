@@ -145,6 +145,10 @@ pub struct SpellEntry {
     /// fields[121] (`SpellIconID`; dummy-proc and
     /// proc-event icon gates key on it).
     pub spell_icon_id: u32,
+    /// fields[122] (`activeIconID`; the hunter-aspect
+    /// gate keys on the value 122, `SpellEntry.cpp`
+    /// `GetSpellSpecific`).
+    pub active_icon_id: u32,
     /// fields[132].
     pub mana_cost_percentage: u32,
     /// fields[133..135].
@@ -414,8 +418,16 @@ impl SpellEntry {
     /// chain scaling needs the cast's target count (`chain_targets`
     /// <= 1 leaves coeff unchanged — the caller passes the modded
     /// multiplier via `chain_multiplier` when known).
-    /// Seal of Righteousness needs `SpellIconID`, which
-    /// this entry subset does not carry — recorded gap.
+    /// Seal of Righteousness is a permanent deviation at this seam:
+    /// the oracle (`SpellEntry.cpp`
+    /// `CalculateCustomCoefficient`) gates on family mask
+    /// `0x8000000` plus `SpellIconID == 25` (both carried here)
+    /// but then splits 0.10 vs 0.125 on the caster's mainhand
+    /// weapon (`isOneHandedWeapon`), which no entry-side input
+    /// provides — a single value would misprice half the cases.
+    /// Wiring it needs the bonus seam (`damage.rs`
+    /// `spell_bonus_with_coeffs`) to resolve the caster's
+    /// equipped mainhand first.
     #[must_use]
     pub fn custom_coefficient(
         &self,
@@ -703,8 +715,30 @@ pub fn is_positive_target(target_a: u32, target_b: u32) -> bool {
 impl SpellEntry {
     /// Positive-effect subset: custom bits, the producible
     /// aura-type arms, then the target-mode fallback and the
-    /// debuff attribute. Family/dummy/script arms are out of
-    /// scope (recorded gap).
+    /// debuff attribute. Family/dummy/script arms are a permanent
+    /// deviation — out of scope (`SpellEntry.cpp:795`
+    /// `IsPositiveEffect`): the Hellfire family gate, the dummy
+    /// id set (net-o-matic, evil twin, the 27184..27203 unclear
+    /// targets), victim-dependent dispel, trigger-spell recursion
+    /// (`PERIODIC_TRIGGER_SPELL` needs the spell store;
+    /// `ADD_TARGET_TRIGGER` is unconditionally positive in the
+    /// oracle and stays out only as part of the unmodeled
+    /// trigger set), mechanic-immunity misc sets, and spellmod
+    /// misc sets. All but the trigger-set exception need
+    /// caster/victim context plus the spell store. The subset
+    /// behavior that stays, consumed end to
+    /// end by `spells.rs:427` (cast positivity),
+    /// `dynobjects.rs:56` (trap friendliness), `combo.rs:145`
+    /// (missed-caster propagation), `cast.rs:803/841` (aura
+    /// gates), `aura.rs` (stack/refresh positivity),
+    /// `immunity.rs` (school and dispel gating), and `procs.rs`
+    /// (helpful-spell proc gating), is therefore: custom-bit
+    /// overrides, heal and max-health aura positivity,
+    /// sign-dependent stat-aura positivity, single-stun/root/leech
+    /// negativity (slows always negative here; the oracle spares
+    /// non-debuff non-caster-self shapes), caster-self
+    /// periodic-damage negativity, positive-target fallback, and
+    /// the debuff-attribute veto.
     #[must_use]
     pub fn is_positive_effect(&self, effect_index: usize) -> bool {
         use crate::defines::{aura, effect};
@@ -776,11 +810,16 @@ impl SpellEntry {
     }
 
     /// True for the attribute-driven from-behind shape
-    /// (`AttributesEx2 == 0x100000` with `AttributesEx 0x200`).
-    /// The custom-flag half is never assigned.
+    /// (`AttributesEx2 == 0x100000` with `AttributesEx 0x200`)
+    /// or the `SPELL_CUSTOM_BEHIND_TARGET` (`0x040`) custom
+    /// flag (`SpellEntry.h:867`); `Custom` rides the DB
+    /// `customFlags` column (`SpellMgr.cpp:3782`), which this
+    /// entry carries, so both halves are live.
     #[must_use]
     pub fn is_from_behind_only(&self) -> bool {
-        self.attributes_ex2 == 0x0010_0000 && self.attributes_ex & 0x0000_0200 != 0
+        const SPELL_CUSTOM_BEHIND_TARGET: u32 = 0x040;
+        (self.attributes_ex2 == 0x0010_0000 && self.attributes_ex & 0x0000_0200 != 0)
+            || self.custom & SPELL_CUSTOM_BEHIND_TARGET != 0
     }
 
     /// `HasAttribute(SPELL_ATTR_EX2_IGNORE_LINE_OF_SIGHT)`
@@ -1158,12 +1197,16 @@ pub enum SpellSpecific {
 
 impl SpellEntry {
     /// The exclusivity class from family, flags, visuals, dispel,
-    /// and aura shape. Recorded deviations: hunter aspects key on
-    /// `activeIconID == 122`, which this `SpellEntry` does not
-    /// parse (only Aspect of the Beast by id classifies);
-    /// potion/elixir specifics need the `spell_elixir` table, which
-    /// is never loaded, so they (and battle/guardian/flask
-    /// specifics) stay `Normal`.
+    /// and aura shape. Recorded deviation: potion/elixir
+    /// specifics need the `spell_elixir` table, which is never
+    /// loaded (`SpellMgr.cpp:707`), so they (and
+    /// battle/guardian/flask specifics) stay `Normal` —
+    /// permanent: classifying them needs a new DB loader plus
+    /// store, which is loader scope beyond this entry. Hunter
+    /// aspects key on `activeIconID == 122` (`SpellEntry.cpp`
+    /// `GetSpellSpecific`); this entry carries that column, so
+    /// the arm below is live (Aspect of the Beast by id covers
+    /// its generic-family row).
     #[allow(clippy::too_many_lines)] // single classification function
     #[must_use]
     pub fn spell_specific(&self) -> SpellSpecific {
@@ -1197,8 +1240,9 @@ impl SpellEntry {
 
         match self.spell_family_name {
             FAMILY_GENERIC => {
-                // Aspect of the Beast (the activeIconID 122
-                // aspect arm is unmodeled: no such field).
+                // Aspect of the Beast rides the generic family
+                // (its `activeIconID` is not 122); the hunter-family
+                // arm below keys on `activeIconID == 122`.
                 if self.id == 13161 {
                     return SpellSpecific::Aspect;
                 }
@@ -1256,6 +1300,11 @@ impl SpellEntry {
             FAMILY_HUNTER => {
                 if self.dispel == DISPEL_POISON {
                     return SpellSpecific::Sting;
+                }
+                // Only hunter aspects carry this (`activeIconID == 122`
+                // in the DBC, `SpellEntry.cpp`), Auto Shot excluded.
+                if self.active_icon_id == 122 && self.id != 75 {
+                    return SpellSpecific::Aspect;
                 }
             }
             FAMILY_PALADIN => {
@@ -1424,8 +1473,8 @@ pub fn is_single_ranks_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
 
 /// True for classes limited to one aura per target across
 /// casters. Only the elixir-specific classification needs the
-/// `spell_elixir` table, which is never loaded (see
-/// `spell_specific`).
+/// `spell_elixir` table, which is never loaded
+/// (`SpellMgr.cpp:707`; see `spell_specific`).
 #[must_use]
 pub fn is_single_from_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
     use SpellSpecific::{
@@ -1610,6 +1659,32 @@ mod tests {
         e.id = 24864;
         assert!(e.is_need_cast_spell_at_form_apply(1));
         assert!(!e.is_need_cast_spell_at_form_apply(5));
+    }
+
+    #[test]
+    fn from_behind_custom_flag_matches_oracle() {
+        // Attribute shape (`AttributesEx2 == 0x100000` with
+        // `AttributesEx 0x200`, `SpellEntry.h:867`).
+        let attr = SpellEntry {
+            attributes_ex2: 0x0010_0000,
+            attributes_ex: 0x0000_0200,
+            ..SpellEntry::default()
+        };
+        assert!(attr.is_from_behind_only());
+        // Custom-flag half (`SPELL_CUSTOM_BEHIND_TARGET`,
+        // `0x040` from the DB `customFlags` column).
+        let flag = SpellEntry {
+            custom: 0x040,
+            ..SpellEntry::default()
+        };
+        assert!(flag.is_from_behind_only());
+        // Unrelated custom bits do not trigger it.
+        let other = SpellEntry {
+            custom: 0x080,
+            ..SpellEntry::default()
+        };
+        assert!(!other.is_from_behind_only());
+        assert!(!SpellEntry::default().is_from_behind_only());
     }
 
     #[test]
@@ -1895,6 +1970,59 @@ mod spell_specific_tests {
         // Daze-shaped slows (prevents-anim) are not snares.
         snare.attributes_ex = 0x0004_0000;
         assert_eq!(snare.spell_specific(), SpellSpecific::Normal);
+    }
+
+    #[test]
+    fn hunter_aspect_keys_on_active_icon() {
+        // Hunter-family spell carrying `activeIconID == 122`
+        // (the aspect shape, `SpellEntry.cpp`
+        // `GetSpellSpecific`).
+        let aspect = SpellEntry {
+            id: 20001,
+            spell_family_name: 9,
+            active_icon_id: 122,
+            base_level: 1,
+            ..Default::default()
+        };
+        assert_eq!(aspect.spell_specific(), SpellSpecific::Aspect);
+        // Auto Shot shares the icon value but is excluded by id.
+        let auto = SpellEntry {
+            id: 75,
+            spell_family_name: 9,
+            active_icon_id: 122,
+            base_level: 1,
+            ..Default::default()
+        };
+        assert_eq!(auto.spell_specific(), SpellSpecific::Normal);
+        // The sting gate runs first: a poison-dispel hunter spell
+        // with the aspect icon still classifies as Sting.
+        let sting = SpellEntry {
+            id: 20002,
+            spell_family_name: 9,
+            dispel: 4,
+            active_icon_id: 122,
+            base_level: 1,
+            ..Default::default()
+        };
+        assert_eq!(sting.spell_specific(), SpellSpecific::Sting);
+        // Generic-family Aspect of the Beast keeps its id gate.
+        let beast = SpellEntry {
+            id: 13161,
+            base_level: 1,
+            ..Default::default()
+        };
+        assert_eq!(beast.spell_specific(), SpellSpecific::Aspect);
+        // The icon value does not leak across families: a mage
+        // armor spell carrying it still classifies by family.
+        let mage = SpellEntry {
+            id: 168,
+            spell_family_name: 3,
+            spell_family_flags: 0x0200_0000,
+            active_icon_id: 122,
+            base_level: 1,
+            ..Default::default()
+        };
+        assert_eq!(mage.spell_specific(), SpellSpecific::MageArmor);
     }
 
     #[test]

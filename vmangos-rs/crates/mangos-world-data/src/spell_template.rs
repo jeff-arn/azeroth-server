@@ -171,6 +171,7 @@ fn load_spell(f: &Fields, report: &mut LoadReport) -> SpellEntry {
         effects,
         spell_visual: f.u32(119),
         spell_icon_id: f.u32(121),
+        active_icon_id: f.u32(122),
         mana_cost_percentage: f.u32(132),
         start_recovery_category: f.u32(133),
         start_recovery_time: f.u32(134),
