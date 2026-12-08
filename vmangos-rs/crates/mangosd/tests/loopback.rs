@@ -7037,6 +7037,382 @@ async fn escort_round_trip() {
     );
 }
 
+/// Galen fixture: Goodward (entry 2350, spawn 4249) one
+/// yard from the seed player, quest 1393 starting at
+/// him, his cage GO (37118) beside him, and a short
+/// two-point `script_waypoint` path staying inside the
+/// escort leash — plus the one-shot kill spell (9210)
+/// so the test can prove death cleanup.
+#[allow(clippy::too_many_lines)] // one fixture assembly
+fn fake_galen_world_stores() -> mangos_map::WorldStores {
+    use mangos_spells::entry::{SpellEffectData, SpellEntry};
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::gameobject_template::{GameObjectInfo, GameObjectTemplates};
+    use mangos_world_data::quest_template::{QuestRelations, QuestTemplate, QuestTemplates};
+    use mangos_world_data::script_waypoints::{ScriptWaypoint, ScriptWaypointStore};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+    use mangos_world_data::spawns::{CreatureSpawn, GameObjectSpawn, SpawnData, WorldLocation};
+
+    let mut stores = fake_world_stores();
+    let galen = CreatureInfo {
+        entry: 2350,
+        name: "Galentest".into(),
+        faction: 35,
+        npc_flags: 0x2, // QUESTGIVER
+        civilian: true,
+        unit_class: 1,
+        script_name: "npc_galen_goodward".into(),
+        speed_walk: 4.0,
+        speed_run: 4.0,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    };
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![galen]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 49,
+            bounding_radius: 0.3,
+            combat_reach: 1.5,
+            speed_walk: 2.5,
+            speed_run: 8.0,
+            gender: 0,
+            display_id_other_gender: 0,
+        }]);
+    let cage = GameObjectInfo {
+        id: 37118,
+        go_type: 1,
+        display_id: 49,
+        name: "Cagetest".into(),
+        faction: 35,
+        size: 1.0,
+        ..Default::default()
+    };
+    stores.gameobject_templates = GameObjectTemplates::from_entries_for_tests(vec![cage]);
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = 2350;
+    spawn.position = WorldLocation {
+        map_id: 0,
+        x: -8948.95,
+        y: -132.493,
+        z: 83.5312,
+        o: 0.0,
+    };
+    let mut spawns = SpawnData::from_creatures_for_tests(vec![(4249, spawn)]);
+    spawns.insert_gameobject_for_tests(
+        4250,
+        GameObjectSpawn {
+            id: 37118,
+            position: WorldLocation {
+                map_id: 0,
+                x: -8948.0,
+                y: -132.493,
+                z: 83.5312,
+                o: 0.0,
+            },
+            spawntimesecsmin: 25,
+            spawntimesecsmax: 25,
+            ..Default::default()
+        },
+    );
+    stores.spawns = spawns;
+    stores.quest_templates = QuestTemplates::from_entries([QuestTemplate {
+        entry: 1393,
+        method: 2,
+        quest_level: 12,
+        req_creature_or_go_ids: [9207, 0, 0, 0],
+        req_creature_or_go_counts: [1, 0, 0, 0],
+        ..Default::default()
+    }]);
+    stores.quest_relations =
+        QuestRelations::from_creature_starts_for_tests(vec![(2350, vec![1393])]);
+    stores.script_waypoints = ScriptWaypointStore::from_entries_for_tests(vec![(
+        2350,
+        vec![
+            ScriptWaypoint {
+                point_id: 0,
+                x: -8940.0,
+                y: -132.493,
+                z: 83.5312,
+                wait_time_ms: 0,
+            },
+            // Far end past the leash: the kill below must
+            // interrupt the escort, never the finish arm.
+            ScriptWaypoint {
+                point_id: 20,
+                x: -8830.0,
+                y: -132.493,
+                z: 83.5312,
+                wait_time_ms: 0,
+            },
+        ],
+    )]);
+    stores.spells.tables.ranges.insert(
+        9001,
+        mangos_spells::entry::RangeEntry {
+            min: 0.0,
+            max: 100.0,
+        },
+    );
+    stores.spells.spells.insert(
+        9210,
+        SpellEntry {
+            id: 9210,
+            range_index: 9001,
+            effects: [
+                SpellEffectData {
+                    effect: 2, // SCHOOL_DAMAGE
+                    base_points: 10_000,
+                    die_sides: 1,
+                    base_dice: 1,
+                    implicit_target_a: 6, // UNIT_ENEMY
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    stores
+}
+
+/// Willix fixture: the importer (entry 4507, spawn 4251)
+/// one yard from the seed player, quest 1144 starting
+/// at him, and a two-point `script_waypoint` path
+/// running 120 yards east — past the 100-yard escort
+/// leash, so the range check must fail the quest while
+/// the player stands still.
+fn fake_willix_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::quest_template::{QuestRelations, QuestTemplate, QuestTemplates};
+    use mangos_world_data::script_waypoints::{ScriptWaypoint, ScriptWaypointStore};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+    use mangos_world_data::spawns::{CreatureSpawn, SpawnData, WorldLocation};
+
+    let mut stores = fake_world_stores();
+    let willix = CreatureInfo {
+        entry: 4507,
+        name: "Willixtest".into(),
+        faction: 35,
+        npc_flags: 0x2, // QUESTGIVER
+        civilian: true,
+        unit_class: 1,
+        script_name: "npc_willix_the_importer".into(),
+        speed_walk: 4.0,
+        speed_run: 4.0,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    };
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![willix]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 49,
+            bounding_radius: 0.3,
+            combat_reach: 1.5,
+            speed_walk: 2.5,
+            speed_run: 8.0,
+            gender: 0,
+            display_id_other_gender: 0,
+        }]);
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = 4507;
+    spawn.position = WorldLocation {
+        map_id: 0,
+        x: -8948.95,
+        y: -132.493,
+        z: 83.5312,
+        o: 0.0,
+    };
+    stores.spawns = SpawnData::from_creatures_for_tests(vec![(4251, spawn)]);
+    stores.quest_templates = QuestTemplates::from_entries([QuestTemplate {
+        entry: 1144,
+        method: 2,
+        quest_level: 12,
+        req_creature_or_go_ids: [9207, 0, 0, 0],
+        req_creature_or_go_counts: [1, 0, 0, 0],
+        ..Default::default()
+    }]);
+    stores.quest_relations =
+        QuestRelations::from_creature_starts_for_tests(vec![(4507, vec![1144])]);
+    stores.script_waypoints = ScriptWaypointStore::from_entries_for_tests(vec![(
+        4507,
+        vec![
+            ScriptWaypoint {
+                point_id: 2,
+                x: -8930.0,
+                y: -132.493,
+                z: 83.5312,
+                wait_time_ms: 0,
+            },
+            ScriptWaypoint {
+                point_id: 45,
+                x: -8830.0,
+                y: -132.493,
+                z: 83.5312,
+                wait_time_ms: 0,
+            },
+        ],
+    )]);
+    stores
+}
+
+/// Galen round trip. Accepting quest 1393 at Galen
+/// starts his escort (faction flip + cage-door arm on
+/// the framework side): he spline-moves, and killing
+/// him fails the quest (`SMSG_QUESTUPDATE_FAILED`) via
+/// the escort death cleanup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn galen_escort_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_galen_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    // Accept the escort quest.
+    let npc = ObjectGuid::with_entry(HighGuid::UNIT, 2350, 4249);
+    let mut body = npc.raw().to_le_bytes().to_vec();
+    body.extend_from_slice(&1393u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &body)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+        "escort quest accepted; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // He walks the waypoints after the first-waypoint delay.
+    let mut saw_move = false;
+    for _round in 0..60 {
+        let batch = flush_packets(&mut client).await;
+        if batch
+            .iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_MONSTER_MOVE)
+        {
+            saw_move = true;
+            break;
+        }
+    }
+    assert!(saw_move, "escort NPC spline-moves after quest accept");
+
+    // Killing him fails the quest through escort death cleanup.
+    al_cast_kill(&mut client, npc.raw()).await;
+    let mut failed_quest: Option<u32> = None;
+    for _round in 0..160 {
+        let batch = flush_packets(&mut client).await;
+        for (op, b) in &batch {
+            if *op == opcode_id::SMSG_QUESTUPDATE_FAILED && b.len() >= 4 {
+                failed_quest = Some(u32::from_le_bytes(b[0..4].try_into().expect("quest id")));
+            }
+        }
+        if failed_quest.is_some() {
+            break;
+        }
+    }
+    assert_eq!(failed_quest, Some(1393), "dead escort fails quest 1393");
+}
+
+/// Willix round trip. Accepting quest 1144 at Willix
+/// starts his escort: he spline-moves along the script
+/// waypoints, and once he is more than 100 yards from
+/// the stationary player the range check fails the quest
+/// (`SMSG_QUESTUPDATE_FAILED`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn willix_escort_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_willix_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    // Accept the escort quest.
+    let npc = ObjectGuid::with_entry(HighGuid::UNIT, 4507, 4251);
+    let mut body = npc.raw().to_le_bytes().to_vec();
+    body.extend_from_slice(&1144u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &body)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+        "escort quest accepted; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // He walks east along the waypoints; past the
+    // 100-yard leash the quest must fail.
+    let mut saw_move = false;
+    let mut failed_quest: Option<u32> = None;
+    for _round in 0..160 {
+        let batch = flush_packets(&mut client).await;
+        for (op, b) in &batch {
+            if *op == opcode_id::SMSG_MONSTER_MOVE {
+                saw_move = true;
+            }
+            if *op == opcode_id::SMSG_QUESTUPDATE_FAILED && b.len() >= 4 {
+                failed_quest = Some(u32::from_le_bytes(b[0..4].try_into().expect("quest id")));
+            }
+        }
+        if failed_quest.is_some() {
+            break;
+        }
+    }
+    assert!(saw_move, "escort NPC spline-moves after quest accept");
+    assert_eq!(
+        failed_quest,
+        Some(1144),
+        "out-of-range escort fails quest 1144"
+    );
+}
+
 /// Skip a create block's object-type byte +
 /// movement section. False = bail (truncated or
 /// spline-carrying).

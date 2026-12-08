@@ -131,7 +131,7 @@ impl Map {
             self.av_reset_world_boss_challenge(faction_id);
             self.av_set_player_go_status(faction_id, assault::WORLDBOSS_ASSAULT, true);
             // UNMODELED: `AV_NpcEventAI::Start` escort + flag flips on
-            // the quest giver (no escort framework on Map).
+            // the quest giver (S16 battleground tail owns these AV event-AI escorts).
         }
     }
 }
@@ -166,7 +166,7 @@ impl Map {
             self.av_reset_ground_challenge(faction_id);
             self.av_set_player_go_status(faction_id, assault::GROUND_ASSAULT, true);
             // UNMODELED: `AV_npc_troops_chief_EventAI::Start` escort +
-            // flag flips + SetWalk(true) (no escort framework on Map).
+            // flag flips + SetWalk(true) (S16 battleground tail owns these AV event-AI escorts).
         }
     }
 }
@@ -340,7 +340,7 @@ impl Map {
             if dist > 15.0 && team == Team::Horde {
                 // UNMODELED: `AV_NpcEventAI::Start` escort +
                 // faction-template flips + SPAWNING/IMMUNE/PVP
-                // field flags (no escort framework on Map).
+                // field flags (S16 battleground tail owns these AV event-AI escorts).
                 self.av_set_questgiver_flag(npc, false);
                 return None;
             }
@@ -654,8 +654,8 @@ impl Map {
                     self.av_reset_cavalry_challenge(faction_id);
                     self.av_set_questgiver_flag(npc, true);
                     self.av_set_player_go_status(faction_id, assault::CAVALRY_ASSAULT, true);
-                    // UNMODELED: `AV_NpcEventAI::Start` escort +
-                    // SPAWNING/IMMUNE/PVP field-flag flips.
+                    // UNMODELED (S16 battleground tail owns these AV event-AI escorts):
+                    // `AV_NpcEventAI::Start` escort + SPAWNING/IMMUNE/PVP field-flag flips.
                 }
                 challenge::IRONDEEP_GROUND_ASSAULT | challenge::COLDTOOTH_GROUND_ASSAULT => {
                     self.av_reset_ground_challenge(faction_id);

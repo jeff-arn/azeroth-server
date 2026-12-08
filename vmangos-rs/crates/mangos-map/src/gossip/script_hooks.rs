@@ -367,7 +367,7 @@ impl Map {
         if quest_id == QUEST_SUNKEN_TREASURE {
             self.do_script_text(SAY_PROGRESS_1, npc, Some(player), -1);
             // UNMODELED: `pCreature->SetFactionTemplateId(FACTION_ESCORT_N_NEUTRAL_PASSIVE 113)` (no faction helper on Map).
-            // UNMODELED: `npc_escortAI::Start` escort (no escort framework on Map).
+            // UNMODELED: `npc_escortAI::Start` escort (follow-up escort-content slice owns this script).
         }
     }
 
@@ -387,7 +387,7 @@ impl Map {
             self.do_script_text(BREEN_YELL_1, npc, None, -1);
             // Faces orientation 2.67.
             self.set_orientation(npc, 2.67);
-            // UNMODELED: `npc_escortAI::Start` + `SetEscortPaused(true)` escort (no escort framework on Map).
+            // UNMODELED: `npc_escortAI::Start` + `SetEscortPaused(true)` escort (follow-up escort-content slice owns this script).
         }
     }
 
@@ -400,7 +400,7 @@ impl Map {
         if quest_id == QUEST_HINTS_NEW_PLAGUE {
             self.do_script_text(SAY_START, npc, None, -1);
             // UNMODELED: `RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC)` (no unit-flags helper on Map).
-            // UNMODELED: `npc_escortAI::Start` escort (no escort framework on Map).
+            // UNMODELED: `npc_escortAI::Start` escort (follow-up escort-content slice owns this script).
         }
     }
 
@@ -415,7 +415,7 @@ impl Map {
         const QUEST_PRECARIOUS_PREDICAMENT: u32 = 4121;
         let _ = (player, npc);
         if quest_id == QUEST_PRECARIOUS_PREDICAMENT {
-            // UNMODELED: `npc_escortAI::Start` escort (no escort framework on Map).
+            // UNMODELED: `npc_escortAI::Start` escort (follow-up escort-content slice owns this script).
         }
         // Unhandled when the quest does not match (declines the escort);
         // the host accept dispatch returns ().
@@ -491,7 +491,7 @@ impl Map {
         if self.player_quest_incomplete(player, QUEST_BATTLE_DARROWSHIRE) {
             // UNMODELED: `KilledMonsterCredit(NPC_JOSEPH_REDPATH 10936, guid)` (no quest-credit helper on Map).
             self.handle_emote_command(npc, EMOTE_ONESHOT_BEG);
-            // UNMODELED: `npc_joseph_redpathAI::BeginEvent()` (waypoint reunion event; no escort framework on Map).
+            // UNMODELED (follow-up escort-content slice owns it): `npc_joseph_redpathAI::BeginEvent()` (plain event flag on the converted ScriptedAI script, not escort state).
         }
         Some(GossipMenuData {
             text_id: 3861,
@@ -509,7 +509,7 @@ impl Map {
         if quest_id == QUEST_RINJI_TRAPPED {
             // UNMODELED: `GetClosestGameObjectWithEntry(GO_RINJI_CAGE 142036)->UseDoorOrButton()` (no GO-state helper for this gate on Map).
             // UNMODELED: `SetFactionTemporary(FACTION_ESCORTEE 33, RESTORE_RESPAWN)` + `RemoveFlag(UNIT_FLAG_IMMUNE_TO_NPC)` (no faction/flag helpers on Map).
-            // UNMODELED: `npc_escortAI::Start` escort (no escort framework on Map).
+            // UNMODELED: `npc_escortAI::Start` escort (follow-up escort-content slice owns this script).
         }
     }
 
@@ -519,7 +519,7 @@ impl Map {
         const QUEST_PROTECTING_THE_SHIPMENT: u32 = 309;
         let _ = (player, npc);
         if quest_id == QUEST_PROTECTING_THE_SHIPMENT {
-            // UNMODELED: `npc_escortAI::Start` escort (no escort framework on Map).
+            // UNMODELED: `npc_escortAI::Start` escort (follow-up escort-content slice owns this script).
         }
     }
 
@@ -538,7 +538,7 @@ impl Map {
         if quest_id == QUEST_MISSING_IN_ACTION {
             self.do_script_text(SAY_CORPORAL_KEESHAN_1, npc, Some(player), -1);
             // UNMODELED: `SetFactionTemporary(FACTION_ESCORTEE 10, RESTORE_RESPAWN)` (no faction helper on Map).
-            // UNMODELED: `npc_escortAI::Start` escort (no escort framework on Map).
+            // UNMODELED: `npc_escortAI::Start` escort (follow-up escort-content slice owns this script).
         }
     }
 
@@ -602,7 +602,7 @@ impl Map {
         if quest_id == QUEST_ERLAND {
             self.do_script_text(SAY_START_1, npc, None, -1);
             // UNMODELED: `SetFactionTemporary(FACTION_ESCORTEE 232, RESTORE_RESPAWN)` (no faction helper on Map).
-            // UNMODELED: `npc_escortAI::Start` escort (no escort framework on Map).
+            // UNMODELED: `npc_escortAI::Start` escort (follow-up escort-content slice owns this script).
         }
     }
 
@@ -773,17 +773,21 @@ impl Map {
     /// `QuestAccept_npc_galen_goodward`: quest 1393 starts Galen's escort.
     fn npc_galen_goodward_quest_accept(
         &mut self,
-        _player: ObjectGuid,
-        _npc: ObjectGuid,
+        player: ObjectGuid,
+        npc: ObjectGuid,
         quest_id: u32,
     ) {
+        // `SAY_QUEST_ACCEPTED` (`swamp_of_sorrows.cpp:41`).
+        const SAY_QUEST_ACCEPTED: i32 = 1854;
         if quest_id == EKB_QUEST_GALENS_ESCAPE {
-            // UNMODELED: escort Start(false, player, quest); escort
-            // control lives in AI, not on Map.
-            // UNMODELED: temporary faction 495; no
-            // temporary-faction helper on Map.
-            // UNMODELED: DoScriptText(SAY_QUEST_ACCEPTED = 1854);
-            // no creature-speech helper on Map.
+            // The commented `SetFactionTemplateId` arm is not applied.
+            self.escort_start(npc, false, Some(player), quest_id, false, false);
+            self.set_faction_temporary(
+                npc,
+                GALEN_FACTION_ESCORT_ACTIVE,
+                TEMPFACTION_RESTORE_RESPAWN,
+            );
+            self.do_script_text(SAY_QUEST_ACCEPTED, npc, None, -1);
         }
     }
 
@@ -992,7 +996,7 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
             GQI_FACTION_WINDSOR,
         );
-        // UNMODELED: `npc_marshal_windsorAI::Start(false, player, quest)` escort (no escort framework on Map).
+        // UNMODELED: `npc_marshal_windsorAI::Start(false, player, quest)` escort (follow-up escort-content slice owns this script).
     }
 
     /// `GossipHello_boss_vael`: Razorgore must be
@@ -1117,7 +1121,7 @@ impl Map {
         if action == GOSSIP_ACTION_INFO_DEF + 1 {
             let grubbis = self.gno_get_data(GNO_TYPE_GRUBBIS);
             if grubbis == Some(GQI_NOT_STARTED) || grubbis == Some(GNO_FAIL) {
-                // UNMODELED: `npc_blastmaster_emi_shortfuseAI::StartEvent(player)` escort (no escort framework on Map).
+                // UNMODELED: `npc_blastmaster_emi_shortfuseAI::StartEvent(player)` escort (follow-up escort-content slice owns this script).
             }
         }
         Some(GossipSelectOutcome::Close)
@@ -1129,7 +1133,7 @@ impl Map {
         const GQI_QUEST_A_FINE_MESS: u32 = 2904; // `QUEST_A_FINE_MESS`.
         let _ = (player, npc);
         if quest_id == GQI_QUEST_A_FINE_MESS {
-            // UNMODELED: `npc_kernobeeAI::StartQuest(player, quest)` follower escort (no escort framework on Map).
+            // UNMODELED (S8 follower framework owns this script): `npc_kernobeeAI::StartQuest(player, quest)`.
         }
     }
 
@@ -1870,7 +1874,7 @@ impl Map {
         }
         // UNMODELED: pCreature->SetFactionTemplateId(33) (FACTION_ESCORTEE).
         // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
-        // UNMODELED: npc_ruul_snowhoofAI escort Start(false, player, quest).
+        // UNMODELED: npc_ruul_snowhoofAI escort Start(false, player, quest). (follow-up escort-content slice owns this script).
         let _ = (player, npc);
     }
 
@@ -1885,7 +1889,7 @@ impl Map {
         // TODO comment about companions is informational only.
         self.do_script_text(SAY_READY, npc, Some(player), -1);
         // UNMODELED: pCreature->SetFactionTemporary(1174 FACTION_ORGRIMMAR, TEMPFACTION_RESTORE_RESPAWN) + same for nearby NPC_SPLINTERTREE_RAIDER (12859).
-        // UNMODELED: npc_torekAI escort Start(true, player, quest).
+        // UNMODELED: npc_torekAI escort Start(true, player, quest). (follow-up escort-content slice owns this script).
     }
 
     /// `QuestAccept_npc_feero_ironhand`:
@@ -1904,7 +1908,7 @@ impl Map {
         self.do_script_text(SAY_QUEST_START, npc, Some(player), -1);
         // UNMODELED: pCreature->SetFactionTemplateId(FACTION_ESCORT_A_NEUTRAL_PASSIVE = 10).
         // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-        // UNMODELED: npc_feero_ironhandAI escort Start(true, player, quest).
+        // UNMODELED: npc_feero_ironhandAI escort Start(true, player, quest). (follow-up escort-content slice owns this script).
     }
 
     /// `QuestAccept_npc_kerlonian`:
@@ -1918,7 +1922,7 @@ impl Map {
         // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
         // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
         self.do_script_text(SAY_KER_START, npc, Some(player), -1);
-        // UNMODELED: npc_kerlonianAI StartFollow(player, FACTION_ESCORT_A_NEUTRAL_PASSIVE, quest).
+        // UNMODELED: npc_kerlonianAI StartFollow(player, FACTION_ESCORT_A_NEUTRAL_PASSIVE, quest). (S8 follower framework owns this script).
     }
 
     /// `QuestAccept_npc_prospector_remtravel`:
@@ -1939,7 +1943,7 @@ impl Map {
         self.do_script_text(SAY_REM_START, npc, Some(player), -1);
         self.handle_emote_command(npc, EMOTE_ONESHOT_QUESTION);
         // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-        // UNMODELED: npc_prospector_remtravelAI escort Start(false, player, quest, true).
+        // UNMODELED: npc_prospector_remtravelAI escort Start(false, player, quest, true). (follow-up escort-content slice owns this script).
     }
 
     /// `GossipHello_npc_threshwackonator`:
@@ -1985,7 +1989,7 @@ impl Map {
         let _ = (player, sender);
         if action == GOSSIP_ACTION_INFO_DEF + 1 {
             self.do_script_text(EMOTE_START, npc, None, -1);
-            // UNMODELED: npc_threshwackonatorAI StartFollow(player).
+            // UNMODELED: npc_threshwackonatorAI StartFollow(player). (S8 follower framework owns this script).
             return Some(GossipSelectOutcome::Close);
         }
         // Returns close for any action; non-1001 selects only
@@ -2001,7 +2005,7 @@ impl Map {
         if quest_id != QUEST_ID_THERYLUNE_ESCAPE {
             return;
         }
-        // UNMODELED: npc_theryluneAI escort Start(false, player, quest).
+        // UNMODELED: npc_theryluneAI escort Start(false, player, quest). (follow-up escort-content slice owns this script).
         self.do_script_text(SAY_THERYLUNE_START, npc, Some(player), -1);
         // UNMODELED: pCreature->SetFactionTemporary(79, TEMPFACTION_RESTORE_RESPAWN).
         // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
@@ -2083,7 +2087,7 @@ impl Map {
         if quest_id != QUEST_GET_ME_OUT_OF_HERE {
             return;
         }
-        // UNMODELED: npc_melizza_brimbuzzleAI escort Start(false, player, quest).
+        // UNMODELED: npc_melizza_brimbuzzleAI escort Start(false, player, quest). (follow-up escort-content slice owns this script).
         let _ = (player, npc);
     }
 
@@ -2101,7 +2105,7 @@ impl Map {
         }
         // UNMODELED: pCreature->SetFactionTemporary(FACTION_ESCORT_A_NEUTRAL_PASSIVE = 10, TEMPFACTION_RESTORE_RESPAWN).
         // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-        // UNMODELED: npc_dalinda_malemAI escort Start(false, player, quest).
+        // UNMODELED: npc_dalinda_malemAI escort Start(false, player, quest). (follow-up escort-content slice owns this script).
         let _ = (player, npc);
     }
 
@@ -2280,7 +2284,7 @@ impl Map {
         }
         // UNMODELED: pCreature->SetFactionTemplateId(113) (FACTION_ESCORT_N_NEUTRAL_PASSIVE).
         // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
-        // UNMODELED: npc_stinky_ignatzAI escort Start(false, player, quest).
+        // UNMODELED: npc_stinky_ignatzAI escort Start(false, player, quest). (follow-up escort-content slice owns this script).
         let _ = (player, npc);
     }
 
@@ -2296,7 +2300,7 @@ impl Map {
         if quest_id != QUEST_ID_RESCUE_JAEDENAR {
             return;
         }
-        // UNMODELED: npc_captured_arkonarinAI escort Start(false, player, quest).
+        // UNMODELED: npc_captured_arkonarinAI escort Start(false, player, quest). (follow-up escort-content slice owns this script).
         // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
         // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
         // UNMODELED: GO_ARKONARIN_CAGE (176306) Use(pCreature).
@@ -2311,7 +2315,7 @@ impl Map {
         if quest_id != QUEST_ID_ANCIENT_SPIRIT {
             return;
         }
-        // UNMODELED: npc_areiAI escort Start(false, player, quest).
+        // UNMODELED: npc_areiAI escort Start(false, player, quest). (follow-up escort-content slice owns this script).
         // UNMODELED: pCreature->SetFactionTemporary(FACTION_ESCORT_A_NEUTRAL_PASSIVE = 10, TEMPFACTION_RESTORE_RESPAWN).
         self.do_script_text(SAY_AREI_ESCORT_START, npc, Some(player), -1);
     }
@@ -2348,7 +2352,7 @@ impl Map {
         }
         self.do_script_text(SAY_ESCORT_START, npc, None, -1);
         // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-        // UNMODELED: npc_shay_leafrunnerAI BeforeStartFollow(player, FACTION_ESCORT_A_NEUTRAL_PASSIVE = 10, quest).
+        // UNMODELED: npc_shay_leafrunnerAI BeforeStartFollow(player, FACTION_ESCORT_A_NEUTRAL_PASSIVE = 10, quest). (S8 follower framework owns this script).
     }
 
     /// `QuestAccept_npc_kindal_moonweaver`:
@@ -2368,9 +2372,9 @@ impl Map {
         self.set_facing_to_object(npc, player);
         // UNMODELED: SetStandState(STAND) / RemoveFlag(IMMUNE_TO_NPC).
         self.do_script_text(SAY_KINDAL_BEGIN, npc, Some(player), -1);
-        // UNMODELED: npc_kindal_moonweaverAI StartFollow(player, 231 FACTION_ESCORTEE_KINDAL, quest).
+        // UNMODELED: npc_kindal_moonweaverAI StartFollow(player, 231 FACTION_ESCORTEE_KINDAL, quest). (S8 follower framework owns this script).
         // UNMODELED: npc_kindal_moonweaverAI BeginEvent() (cage GO state + sprite-darter wiring).
-        // UNMODELED: delayed m_Events lambda (SetFollowPaused(false) after 3000ms).
+        // UNMODELED: delayed m_Events lambda (SetFollowPaused(false) after 3000ms). (S8 follower framework owns this script).
     }
 
     // ---- gq_kal_b ----
@@ -2526,12 +2530,12 @@ impl Map {
         const QUEST_WAKING_LEGENDS: u32 = 8447;
         if quest_id == QUEST_NIGHTMARE_MANIFESTS {
             // UNMODELED: pCreature->RemoveFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_QUESTGIVER).
-            // UNMODELED: npc_keeper_remulosAI escort Start(false, player guid, quest) + SetMaxPlayerDistance(0).
+            // UNMODELED: npc_keeper_remulosAI escort Start(false, player guid, quest) + SetMaxPlayerDistance(0). (follow-up escort-content slice owns this script).
             let _ = (player, npc);
         }
         if quest_id == QUEST_WAKING_LEGENDS {
             // UNMODELED: pCreature->RemoveFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_QUESTGIVER).
-            // UNMODELED: npc_keeper_remulosAI escort Start(false, player guid, quest).
+            // UNMODELED: npc_keeper_remulosAI escort Start(false, player guid, quest). (follow-up escort-content slice owns this script).
             let _ = (player, npc);
         }
     }
@@ -2549,7 +2553,7 @@ impl Map {
     fn tooga_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_TOOGA: u32 = 1560;
         if quest_id == QUEST_TOOGA {
-            // UNMODELED: npc_toogaAI::StartFollow(player, FACTION_ESCORT_N_FRIEND_PASSIVE, quest).
+            // UNMODELED: npc_toogaAI::StartFollow(player, FACTION_ESCORT_N_FRIEND_PASSIVE, quest). (S8 follower framework owns this script).
             let _ = (player, npc);
         }
     }
@@ -2560,7 +2564,7 @@ impl Map {
         if quest_id == QUEST_MIST {
             // UNMODELED: pCreature->SetFactionTemporary(FACTION_DARNASSUS = 79, TEMPFACTION_RESTORE_RESPAWN).
             // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-            // UNMODELED: npc_mistAI::StartFollow(player, FACTION_DARNASSUS, quest).
+            // UNMODELED: npc_mistAI::StartFollow(player, FACTION_DARNASSUS, quest). (S8 follower framework owns this script).
             let _ = (player, npc);
         }
     }
@@ -2574,7 +2578,7 @@ impl Map {
             // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
             // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
             self.do_script_text(SAY_GIL_START, npc, Some(player), -1);
-            // UNMODELED: npc_giltharesAI escort Start(false, player guid, quest).
+            // UNMODELED: npc_giltharesAI escort Start(false, player guid, quest). (follow-up escort-content slice owns this script).
         }
     }
 
@@ -2590,7 +2594,7 @@ impl Map {
         if quest_id == QUEST_ESCAPE {
             self.do_script_text(SAY_START, npc, None, -1);
             // UNMODELED: pCreature->SetFactionTemplateId(FACTION_RATCHET = 637).
-            // UNMODELED: npc_wizzlecranks_shredderAI escort Start(true, player guid, quest).
+            // UNMODELED: npc_wizzlecranks_shredderAI escort Start(true, player guid, quest). (follow-up escort-content slice owns this script).
             let _ = player;
         }
     }
@@ -2600,7 +2604,7 @@ impl Map {
         const QUEST_EXTINGUISHING_THE_IDOL: u32 = 3525;
         const SAY_BELNISTRASZ_READY: i32 = 4493;
         if quest_id == QUEST_EXTINGUISHING_THE_IDOL {
-            // UNMODELED: npc_belnistraszAI escort Start(false, player guid, quest).
+            // UNMODELED: npc_belnistraszAI escort Start(false, player guid, quest). (follow-up escort-content slice owns this script).
             self.do_script_text(SAY_BELNISTRASZ_READY, npc, Some(player), -1);
             // UNMODELED: pCreature->SetFactionTemplateId(FACTION_ESCORT_N_NEUTRAL_ACTIVE = 250).
         }
@@ -2615,12 +2619,23 @@ impl Map {
     ) {
         const QUEST_WILLIX_THE_IMPORTER: u32 = 1144;
         const SAY_WILLIX_READY: i32 = 1482;
+        // `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`).
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
         if quest_id == QUEST_WILLIX_THE_IMPORTER {
-            // UNMODELED: npc_willix_the_importerAI escort Start(false, player guid, quest).
+            // After 4.0.1 set run = true; this port keeps
+            // the 1.12 walk (`Start(false, ...)`).
+            self.escort_start(npc, false, Some(player), quest_id, false, false);
             self.do_script_text(SAY_WILLIX_READY, npc, Some(player), -1);
-            // UNMODELED: pCreature->SetFactionTemporary(FACTION_ESCORT_N_NEUTRAL_PASSIVE = 113, TEMPFACTION_RESTORE_RESPAWN).
-            // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-            let _ = player;
+            self.set_faction_temporary(
+                npc,
+                WILLIX_FACTION_ESCORT_PASSIVE,
+                TEMPFACTION_RESTORE_RESPAWN,
+            );
+            self.object_remove_flag(
+                npc,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                UNIT_FLAG_IMMUNE_TO_NPC,
+            );
         }
     }
 
@@ -2632,7 +2647,7 @@ impl Map {
             self.do_script_text(SAY_LAKO_START, npc, Some(player), -1);
             // UNMODELED: pCreature->SetFactionTemporary(FACTION_ESCORTEE = 33, TEMPFACTION_RESTORE_RESPAWN).
             // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-            // UNMODELED: npc_lakota_windsongAI escort Start(false, player guid, quest).
+            // UNMODELED: npc_lakota_windsongAI escort Start(false, player guid, quest). (follow-up escort-content slice owns this script).
             let _ = player;
         }
     }
@@ -2650,7 +2665,7 @@ impl Map {
             self.do_script_text(SAY_START, npc, Some(player), -1);
             // UNMODELED: pCreature->SetFactionTemplateId(FACTION_ESCORT_H_NEUTRAL_ACTIVE = 232).
             // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-            // UNMODELED: npc_paoka_swiftmountainAI escort Start(false, player guid, quest).
+            // UNMODELED: npc_paoka_swiftmountainAI escort Start(false, player guid, quest). (follow-up escort-content slice owns this script).
             let _ = player;
         }
     }
@@ -2662,7 +2677,7 @@ impl Map {
             // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
             // UNMODELED: pCreature->SetFactionTemporary(FACTION_ESCORT_N_NEUTRAL_PASSIVE = 113, TEMPFACTION_RESTORE_RESPAWN).
             // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-            // UNMODELED: npc_ame01AI escort Start(false, player guid, quest).
+            // UNMODELED: npc_ame01AI escort Start(false, player guid, quest). (follow-up escort-content slice owns this script).
             let _ = (player, npc);
         }
     }
@@ -2673,7 +2688,7 @@ impl Map {
         if quest_id == QUEST_A_LITTLE_HELP {
             // UNMODELED: pCreature->SetStandState(UNIT_STAND_STATE_STAND).
             // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-            // UNMODELED: npc_ringoAI::StartFollow(player, FACTION_ESCORT_N_NEUTRAL_PASSIVE = 113, quest).
+            // UNMODELED: npc_ringoAI::StartFollow(player, FACTION_ESCORT_N_NEUTRAL_PASSIVE = 113, quest). (S8 follower framework owns this script).
             let _ = (player, npc);
         }
     }
@@ -2684,7 +2699,7 @@ impl Map {
         const SAY_HAKKAR_EVENT_1: i32 = 10456;
         if quest_id == QUEST_HAKKAR_EVENT {
             self.do_script_text(SAY_HAKKAR_EVENT_1, npc, Some(player), -1);
-            // UNMODELED: npc_yehkinyaAI escort Start(true, 0, NULL, true).
+            // UNMODELED: npc_yehkinyaAI escort Start(true, 0, NULL, true). (follow-up escort-content slice owns this script).
             // UNMODELED: pCreature->SetWalk(false).
             let _ = player;
         }

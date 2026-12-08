@@ -7,7 +7,8 @@
 //! arms) stays in the parent `content` module and routes here.
 //!
 //! Covers Maraudon, Onyxia's Lair, Zul'Farrak, Wailing Caverns and Westfall
-//! (per-script census below; escort batches are not implemented).
+//! (per-script census below; `npc_willix_the_importer` is converted,
+//! remaining escort batches owned as noted).
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -20,7 +21,9 @@ use super::*;
 // Per script {script_name, variant, state struct, hooks}:
 // - celebras_the_cursed -> CelebrasTheCursed, CelebrasTheCursedAi,
 // reset/just_died/update.
-// - celebras_spirit -> ESCORT-FRAMEWORK.
+// - celebras_spirit -> follow-up escort-content slice (GO
+//   summon/state/delete + home-position + gossip-credit arms; quest-accept
+//   Start already wired in `script_hooks`).
 // - go_book_celebras -> GO kind, not implemented.
 // - boss_landslide -> Landslide, LandslideAi, reset/update.
 // - boss_noxxion -> Noxxion, NoxxionAi, reset/just_died/update +
@@ -36,10 +39,13 @@ use super::*;
 // - ward_zumrah -> WardZumrah, WardZumrahAi, reset/update.
 // - go_shallow_grave / go_troll_cage / go_table_theka -> GO kinds;
 //   at_zumrah / at_antusul -> areatrigger kinds (not implemented).
-// - npc_belnistrasz -> ESCORT-FRAMEWORK; go_gong -> GO kind (not implemented).
-// - npc_willix_the_importer -> ESCORT-FRAMEWORK; npc_snufflenose_gopher ->
-//   ESCORT-FRAMEWORK.
-// - npc_disciple_of_naralex -> ESCORT-FRAMEWORK.
+// - npc_belnistrasz -> follow-up escort-content slice (ritual phase
+//   machine + spawner/GO-loot arms); go_gong -> GO kind (not implemented).
+// - npc_willix_the_importer -> WillixImporter, WillixImporterAi,
+//   aggro/waypoint_reached/just_summoned/just_respawned;
+//   npc_snufflenose_gopher -> S8 (FollowerAI-derived).
+// - npc_disciple_of_naralex -> follow-up escort-content slice
+//   (encounter-scale event machine + custom evade/aggro gating).
 // - npc_evolving_ectoplasm -> EvolvingEctoplasm, EvolvingEctoplasmAi,
 // reset/spell_hit/update.
 //
@@ -277,6 +283,33 @@ impl DaphneStilwellAi {
             wp_holder: 0,
             shoot_timer: 0,
         }
+    }
+}
+
+// ---- `npc_willix_the_importer` ----
+/// `QUEST_WILLIX_THE_IMPORTER` (`razorfen_kraul.cpp:37`).
+pub(crate) const WILLIX_QUEST_IMPORTER: u32 = 1_144;
+/// `FACTION_ESCORT_N_NEUTRAL_PASSIVE` (`QuestAccept`
+/// sets 113 via `SetFactionTemporary`).
+pub(crate) const WILLIX_FACTION_ESCORT_PASSIVE: u32 = 113;
+/// `NPC_RAGING_AGAMAR` (waypoint ambush summon `:50`).
+pub(crate) const WILLIX_NPC_RAGING_AGAMAR: u32 = 4_514;
+/// Waypoint ambush packs (`aBoarSpawn`).
+pub(crate) const WILLIX_BOAR_SPAWNS: [[f32; 4]; 4] = [
+    [2151.42, 1733.18, 52.10, 0.0],
+    [2144.463, 1726.89, 51.93, 0.0],
+    [1956.433, 1597.97, 81.75, 0.0],
+    [1958.971, 1599.01, 81.44, 0.0],
+];
+
+/// `WillixImporterAi` state (`razorfen_kraul.cpp:58-60`):
+/// the oracle keeps no members (`Reset` is empty).
+/// The escort state itself lives in `Map::escorts`.
+pub(crate) struct WillixImporterAi;
+
+impl WillixImporterAi {
+    pub(super) fn new() -> Self {
+        Self
     }
 }
 

@@ -54,8 +54,11 @@ const WINDSOR_NPC_STORMWIND_CITY_PATROL: u32 = 1976;
 // (`*` = NO-DISPATCHER-YET: no `creature_script_*` dispatcher exists yet
 // for the starred hook (`windsor_update_corpse`,
 // `dashel_summoned_creature_just_died`); the rest route via the
-// dispatchers named below. `npc_escortAI` / `FollowerAI` classes are
-// NOT implemented: see ESCORT-FRAMEWORK entries in unresolved.)
+// dispatchers named below. None of this file's scripts derive from
+// `npc_escortAI` / `FollowerAI` (oracle: all `ScriptedAI`), so no
+// escort batch remains here; the Gnomeregan escort
+// (`npc_blastmaster_emi_shortfuseAI`) is tracked at its gossip site in
+// `script_hooks` and owned by the follow-up escort-content slice.)
 //
 // Reused from `content.rs` (NOT redefined here): `DONE`, `IN_PROGRESS`,
 // `GO_STATE_ACTIVE`, `GO_STATE_READY`, `GNO_TYPE_THERMAPLUGG`, `GNO_FAIL`,

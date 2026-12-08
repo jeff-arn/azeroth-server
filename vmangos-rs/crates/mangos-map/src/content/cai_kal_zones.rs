@@ -7990,7 +7990,8 @@ impl Map {
     //   override suppressing proximity aggro; implemented as a no-op hook.
     // - `piznik_just_respawned`: empty base
     //   chain; implemented as a NEEDS-only hook.
-    // ESCORT-FRAMEWORK:
+    // ESCORT-FRAMEWORK (follow-up escort-content slice owns every
+    // script below; S7 proved the pattern with Galen/Willix):
     // - `npc_ruul_snowhoof` , `npc_torek`
     // , `npc_feero_ironhand`.
     // - `npc_plains_vision`.
@@ -8006,7 +8007,8 @@ impl Map {
     // - `npc_lakota_windsong` / `npc_paoka_swiftmountain`
     // (`/113`).
     // - `npc_ame01`.
-    // FOLLOWER-FRAMEWORK (FollowerAI-derived; same treatment, NOT implemented):
+    // FOLLOWER-FRAMEWORK (FollowerAI-derived; S8 owns every script
+    // below, same treatment, NOT implemented):
     // - `npc_mist`.
     // - `npc_kerlonian` / `npc_threshwackonator` / `npc_rabid_thistle_bear`
     // (`/521/687`).

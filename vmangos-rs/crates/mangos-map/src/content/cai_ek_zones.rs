@@ -81,7 +81,11 @@ const OBS_NPC_DORIUS: u32 = 8_421;
 // - npc_professor_phizzlethorpe, npc_shakes_o_breen, npc_kinelory,
 //   npc_watcher_selkin, npc_stitches, npc_rinji, npc_miran,
 //   npc_corporal_keeshan, npc_deathstalker_erland, npc_tapoke_slim_jahn:
-//   all `npc_escortAI`-derived -> ESCORT-FRAMEWORK (see unresolved).
+//   all `npc_escortAI`-derived -> follow-up escort-content slice owns
+//   these scripts (see unresolved).
+// - npc_galen_goodward -> GalenGoodward, GalenGoodwardAi,
+//   reset/aggro/waypoint_start/waypoint_reached/escort_update
+//   (+ quest-accept Start in `script_hooks`).
 // (N) = implemented, no dispatcher yet (caravan-mule hooks,
 // didier `group_member_just_died`, blomberg/sirra `reset_creature`);
 // the rest route via the dispatchers named below.
@@ -635,6 +639,35 @@ impl SlimsFriendAi {
         Self {
             slowing_poison_ms: 0,
             backstab_ms: 0,
+        }
+    }
+}
+
+// ---- `npc_galen_goodward` ----
+/// `QUEST_GALENS_ESCAPE` (`swamp_of_sorrows.cpp:37`).
+pub(crate) const GALEN_QUEST_GALENS_ESCAPE: u32 = 1_393;
+/// `GO_GALENS_CAGE` (`:39`).
+pub(crate) const GALEN_GO_GALENS_CAGE: u32 = 37_118;
+/// `FACTION_ESCORT_N_NEUTRAL_ACTIVE` (`QuestAccept`
+/// sets 495 via `SetFactionTemporary`; the commented
+/// `SetFactionTemplateId` arm is not applied).
+pub(crate) const GALEN_FACTION_ESCORT_ACTIVE: u32 = 495;
+/// Caged-door lookup radius (`INTERACTION_DISTANCE`).
+pub(crate) const GALEN_CAGE_RADIUS: f32 = 5.0;
+
+/// `GalenGoodwardAi` state (`swamp_of_sorrows.cpp:49-60`):
+/// caged-door guid + periodic-say timer. The escort
+/// state itself lives in `Map::escorts`.
+pub(crate) struct GalenGoodwardAi {
+    pub(super) cage_guid: ObjectGuid,
+    pub(super) periodic_say_ms: u32,
+}
+
+impl GalenGoodwardAi {
+    pub(super) fn new() -> Self {
+        Self {
+            cage_guid: ObjectGuid::EMPTY,
+            periodic_say_ms: 6_000,
         }
     }
 }

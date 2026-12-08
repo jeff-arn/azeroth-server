@@ -120,9 +120,10 @@ pub(crate) use cai_ek_instances::{WINDSOR_EVENT_MOVE, WINDSOR_NPC_MARCUS_JONATHA
 mod cai_ek_zones;
 
 pub(crate) use cai_ek_zones::{
-    CommanderFelstromAi, DemetriaAi, ErisHavenfireAi, ErisHavenfirePeasantAi, GuardDidierAi,
-    HenzeFaulkAi, JosephRedpathAi, ObsidionAi, SirraVonindiAi, SlimsFriendAi, SylvanasAi,
-    TwilightCorrupterAi, WatcherBlombergAi,
+    CommanderFelstromAi, DemetriaAi, ErisHavenfireAi, ErisHavenfirePeasantAi, GALEN_CAGE_RADIUS,
+    GALEN_FACTION_ESCORT_ACTIVE, GALEN_GO_GALENS_CAGE, GALEN_QUEST_GALENS_ESCAPE, GalenGoodwardAi,
+    GuardDidierAi, HenzeFaulkAi, JosephRedpathAi, ObsidionAi, SirraVonindiAi, SlimsFriendAi,
+    SylvanasAi, TwilightCorrupterAi, WatcherBlombergAi,
 };
 
 mod cai_aq_ruins;
@@ -158,7 +159,8 @@ mod cai_kal_instances;
 
 pub(crate) use cai_kal_instances::{
     CelebrasTheCursedAi, DaphneStilwellAi, EvolvingEctoplasmAi, LandslideAi, NoxxionAi, OnyxiaAi,
-    SergeantBlyAi, WardZumrahAi, WeegliBlastfuseAi,
+    SergeantBlyAi, WILLIX_BOAR_SPAWNS, WILLIX_FACTION_ESCORT_PASSIVE, WILLIX_NPC_RAGING_AGAMAR,
+    WILLIX_QUEST_IMPORTER, WardZumrahAi, WeegliBlastfuseAi, WillixImporterAi,
 };
 
 mod cai_kal_zones;
@@ -540,6 +542,7 @@ pub(crate) enum CreatureScriptAi {
     GuardDidier(GuardDidierAi),
     HenzeFaulk(HenzeFaulkAi),
     JosephRedpath(JosephRedpathAi),
+    GalenGoodward(GalenGoodwardAi),
     Sylvanas(SylvanasAi),
     Obsidion(ObsidionAi),
     SirraVonindi(SirraVonindiAi),
@@ -634,6 +637,7 @@ pub(crate) enum CreatureScriptAi {
     Maws(MawsAi),
     LazyPeon(LazyPeonAi),
     DaphneStilwell(DaphneStilwellAi),
+    WillixImporter(WillixImporterAi),
     Piznik(PiznikAi),
     Murkdeep(MurkdeepAi),
     MagramiSpectre(MagramiSpectreAi),
@@ -994,6 +998,7 @@ impl CreatureScriptAi {
             "npc_guard_didier" => Some(Self::GuardDidier(GuardDidierAi::new())),
             "npc_henze_faulk" => Some(Self::HenzeFaulk(HenzeFaulkAi::new())),
             "npc_joseph_redpath" => Some(Self::JosephRedpath(JosephRedpathAi::new())),
+            "npc_galen_goodward" => Some(Self::GalenGoodward(GalenGoodwardAi::new())),
             "npc_lady_sylvanas_windrunner" => Some(Self::Sylvanas(SylvanasAi::new())),
             "npc_obsidion" => Some(Self::Obsidion(ObsidionAi::new())),
             "npc_sirra_vonindi" => Some(Self::SirraVonindi(SirraVonindiAi::new())),
@@ -1098,6 +1103,7 @@ impl CreatureScriptAi {
             "mob_maws" => Some(Self::Maws(MawsAi::new())),
             "LazyPeons" => Some(Self::LazyPeon(LazyPeonAi::new())),
             "npc_daphne_stilwell" => Some(Self::DaphneStilwell(DaphneStilwellAi::new())),
+            "npc_willix_the_importer" => Some(Self::WillixImporter(WillixImporterAi::new())),
             "npc_piznik" => Some(Self::Piznik(PiznikAi::new())),
             "npc_murkdeep" => Some(Self::Murkdeep(MurkdeepAi::new())),
             "npc_magrami_spetre" => Some(Self::MagramiSpectre(MagramiSpectreAi::new())),
@@ -1935,6 +1941,7 @@ impl Map {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::MrSmite(_)) => self.smite_reset(guid),
             Some(CreatureScriptAi::DaphneStilwell(_)) => self.daphne_reset(guid),
+            Some(CreatureScriptAi::GalenGoodward(_)) => self.galen_reset(guid),
             Some(CreatureScriptAi::Herod(_)) => self.herod_reset(guid),
             Some(CreatureScriptAi::ScarletTrainee(_)) => self.trainee_reset(guid),
             Some(CreatureScriptAi::RottingMaggot(_)) => self.rotting_maggot_reset(guid),
@@ -2419,6 +2426,8 @@ impl Map {
             Some(CreatureScriptAi::TwilightCorrupter(_)) => {
                 self.twilight_corrupter_aggro(guid, who);
             }
+            Some(CreatureScriptAi::GalenGoodward(_)) => self.galen_aggro(guid, who),
+            Some(CreatureScriptAi::WillixImporter(_)) => self.willix_aggro(guid, who),
             Some(CreatureScriptAi::Ayamiss(_)) => self.ayamiss_aggro(guid, who),
             Some(CreatureScriptAi::Buru(_)) => self.buru_aggro(guid, who),
             Some(CreatureScriptAi::Kurinnaxx(_)) => self.kurinnaxx_aggro(guid, who),
@@ -4274,6 +4283,9 @@ impl Map {
             Some(CreatureScriptAi::DaphneStilwell(_)) => {
                 self.daphne_just_summoned(summoner, created);
             }
+            Some(CreatureScriptAi::WillixImporter(_)) => {
+                self.willix_just_summoned(summoner, created);
+            }
             Some(CreatureScriptAi::Doomrel(_)) => self.doomrel_just_summoned(summoner, created),
             Some(CreatureScriptAi::GeneralAngerforge(_)) => {
                 self.general_angerforge_just_summoned(summoner, created);
@@ -4350,23 +4362,31 @@ impl Map {
         guid: ObjectGuid,
         point_id: u32,
     ) {
-        if let Some(CreatureScriptAi::DaphneStilwell(_)) =
-            self.ai.get(&guid).and_then(|ai| ai.script.as_ref())
-        {
-            self.daphne_waypoint_reached(guid, point_id);
+        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
+            Some(CreatureScriptAi::DaphneStilwell(_)) => {
+                self.daphne_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::GalenGoodward(_)) => {
+                self.galen_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::WillixImporter(_)) => {
+                self.willix_waypoint_reached(guid, point_id);
+            }
+            _ => {}
         }
     }
 
     /// `creature_script_escort_waypoint_start` dispatch.
-    /// NO-CALLSITE-YET arms: no escort script
-    /// overrides it yet.
-    #[allow(clippy::unused_self)] // dispatcher shape; arms land with script ports
     pub(crate) fn creature_script_escort_waypoint_start(
         &mut self,
         guid: ObjectGuid,
         point_id: u32,
     ) {
-        let _ = (guid, point_id);
+        if let Some(CreatureScriptAi::GalenGoodward(_)) =
+            self.ai.get(&guid).and_then(|ai| ai.script.as_ref())
+        {
+            self.galen_waypoint_start(guid, point_id);
+        }
     }
 
     /// `npc_escortAI::JustStartedEscort` dispatch.
@@ -4384,6 +4404,10 @@ impl Map {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::DaphneStilwell(_)) => {
                 self.daphne_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::GalenGoodward(_)) => {
+                self.galen_escort_update(guid, diff_ms);
                 true
             }
             _ => false,
@@ -4533,6 +4557,202 @@ impl Map {
         if fire && !self.can_reach_melee(guid, victim) {
             self.do_cast_spell_if_can(guid, SPELL_SHOOT, CastTarget::Unit(victim));
         }
+    }
+
+    fn galen_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut GalenGoodwardAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::GalenGoodward(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `galen_reset`.
+    pub(crate) fn galen_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.galen_state_mut(guid) {
+            s.periodic_say_ms = 6_000;
+        }
+    }
+
+    /// `galen_aggro`.
+    pub(crate) fn galen_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const SAY_ATTACKED_1: i32 = 1628;
+        const SAY_ATTACKED_2: i32 = 1629;
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        let text = if self.rng.urand(0, 1) == 0 {
+            SAY_ATTACKED_1
+        } else {
+            SAY_ATTACKED_2
+        };
+        self.do_script_text(text, guid, Some(who), -1);
+    }
+
+    /// `galen_waypoint_start`.
+    pub(crate) fn galen_waypoint_start(&mut self, guid: ObjectGuid, point: u32) {
+        const EMOTE_DISAPPEAR: i32 = 1856;
+        match point {
+            0 => {
+                let cage = match self.galen_state_mut(guid).map(|s| s.cage_guid) {
+                    Some(cage) if !cage.is_empty() => {
+                        self.gameobjects.contains_key(&cage).then_some(cage)
+                    }
+                    _ => self.nearest_gameobject_with_entry(
+                        guid,
+                        GALEN_GO_GALENS_CAGE,
+                        GALEN_CAGE_RADIUS,
+                    ),
+                };
+                if let Some(cage) = cage {
+                    self.go_use_direct(guid, cage);
+                    if let Some(s) = self.galen_state_mut(guid) {
+                        s.cage_guid = cage;
+                    }
+                }
+            }
+            21 => self.do_script_text(EMOTE_DISAPPEAR, guid, None, -1),
+            _ => {}
+        }
+    }
+
+    /// `galen_waypoint_reached`.
+    pub(crate) fn galen_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        const SAY_QUEST_COMPLETE: i32 = 1855;
+        const EMOTE_WHISPER: i32 = 2076;
+        match point {
+            0 => {
+                if let Some(cage) = self.galen_state_mut(guid).map(|s| s.cage_guid)
+                    && !cage.is_empty()
+                {
+                    // `ResetDoorOrButton`: the start arm toggled
+                    // the cage open, so toggling again closes it.
+                    self.go_use_direct(guid, cage);
+                }
+            }
+            20 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.set_facing_to_object(guid, player);
+                    self.do_script_text(SAY_QUEST_COMPLETE, guid, Some(player), -1);
+                    self.do_script_text(EMOTE_WHISPER, guid, Some(player), -1);
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, GALEN_QUEST_GALENS_ESCAPE, pos);
+                }
+                self.escort_set_run(guid, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// `galen_escort_update`: the caged periodic say
+    /// (melee itself rides the generic AI).
+    pub(crate) fn galen_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        const SAY_PERIODIC: i32 = 7124;
+        let fire = match self.galen_state_mut(guid) {
+            Some(s) => {
+                if s.periodic_say_ms < diff_ms {
+                    s.periodic_say_ms = 6_000;
+                    true
+                } else {
+                    s.periodic_say_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if fire && !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            self.do_script_text(SAY_PERIODIC, guid, None, -1);
+        }
+    }
+
+    /// `willix_waypoint_reached`.
+    pub(crate) fn willix_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        // `UNIT_NPC_FLAG_QUESTGIVER`.
+        const QUESTGIVER: u32 = 0x0000_0002;
+        const SAY_WILLIX_1: i32 = 1483;
+        const SAY_WILLIX_2: i32 = 1484;
+        const SAY_WILLIX_3: i32 = 1485;
+        const SAY_WILLIX_4: i32 = 1486;
+        const SAY_WILLIX_5: i32 = 1487;
+        const SAY_WILLIX_6: i32 = 1488;
+        const SAY_WILLIX_7: i32 = 1490;
+        const SAY_WILLIX_END: i32 = 1493;
+        let summon_boars = |this: &mut Self, first: usize| {
+            for spawn in WILLIX_BOAR_SPAWNS.iter().skip(first).take(2) {
+                this.summon_creature(
+                    WILLIX_NPC_RAGING_AGAMAR,
+                    Position {
+                        x: spawn[0],
+                        y: spawn[1],
+                        z: spawn[2],
+                        o: spawn[3],
+                    },
+                    guid,
+                    TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
+                    25_000,
+                );
+            }
+        };
+        match point {
+            2 => self.do_script_text(SAY_WILLIX_1, guid, None, -1),
+            6 => self.do_script_text(SAY_WILLIX_2, guid, None, -1),
+            9 => self.do_script_text(SAY_WILLIX_3, guid, None, -1),
+            14 => {
+                self.do_script_text(SAY_WILLIX_4, guid, None, -1);
+                summon_boars(self, 0);
+            }
+            25 => self.do_script_text(SAY_WILLIX_5, guid, None, -1),
+            33 => self.do_script_text(SAY_WILLIX_6, guid, None, -1),
+            44 => {
+                self.do_script_text(SAY_WILLIX_7, guid, None, -1);
+                summon_boars(self, 2);
+            }
+            45 => {
+                self.do_script_text(SAY_WILLIX_END, guid, None, -1);
+                let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
+                let _ = self.object_set_field(
+                    guid,
+                    u32::from(offsets::UNIT_NPC_FLAGS),
+                    flags | QUESTGIVER,
+                );
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, WILLIX_QUEST_IMPORTER, pos);
+                }
+                self.escort_set_paused(guid, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// `willix_aggro`: one of four texts, said at most
+    /// ~4/7 of the time.
+    pub(crate) fn willix_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const SAY_WILLIX_AGGRO_1: i32 = 1546;
+        const SAY_WILLIX_AGGRO_2: i32 = 1544;
+        const SAY_WILLIX_AGGRO_3: i32 = 1545;
+        const SAY_WILLIX_AGGRO_4: i32 = 1547;
+        match self.rng.urand(0, 6) {
+            0 => self.do_script_text(SAY_WILLIX_AGGRO_1, guid, Some(who), -1),
+            1 => self.do_script_text(SAY_WILLIX_AGGRO_2, guid, Some(who), -1),
+            2 => self.do_script_text(SAY_WILLIX_AGGRO_3, guid, Some(who), -1),
+            3 => self.do_script_text(SAY_WILLIX_AGGRO_4, guid, Some(who), -1),
+            _ => {}
+        }
+    }
+
+    /// `willix_just_summoned`: ambush boars attack him.
+    pub(crate) fn willix_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        self.attack_start(created, summoner);
+    }
+
+    /// `willix_just_respawned`: immune flag + base.
+    pub(crate) fn willix_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
     }
 
     /// `CreatureAI::MovementInform(POINT_MOTION_TYPE)` dispatch.
@@ -4774,6 +4994,7 @@ impl Map {
             Some(CreatureScriptAi::Gahzranka(_)) => self.gahzranka_just_respawned(guid),
             Some(CreatureScriptAi::GuardDidier(_)) => self.guard_didier_just_respawned(guid),
             Some(CreatureScriptAi::Obsidion(_)) => self.obsidion_just_respawned(guid),
+            Some(CreatureScriptAi::WillixImporter(_)) => self.willix_just_respawned(guid),
             Some(CreatureScriptAi::Kurinnaxx(_)) => self.kurinnaxx_just_respawned(guid),
             Some(CreatureScriptAi::DirtMound(_)) => self.dirt_mound_just_respawned(guid),
             Some(CreatureScriptAi::Piznik(_)) => self.piznik_just_respawned(guid),
