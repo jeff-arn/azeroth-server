@@ -169,7 +169,7 @@ pub(crate) use cai_kal_zones::{
     AnachronosAi, ArchmageTervoshAi, ArtoriusAi, CapturedFelwoodOozeAi, ColossusAi, CursedOozeAi,
     EmberstrifeAi, EmissaryRomankhanAi, EnragedFoulwealdAi, EranikusAi, GeologistLarksbaneAi,
     GrenkaBloodscreechAi, HiveRegalHunterKillerAi, KrugSkullSplitAi, LadyJainaAi, LazyPeonAi,
-    MagramiSpectreAi, MawsAi, MerokAi, MurkdeepAi, PiznikAi, PluckyJohnsonAi, PollyAi,
+    MagramiSpectreAi, MawsAi, MerokAi, MistAi, MurkdeepAi, PiznikAi, PluckyJohnsonAi, PollyAi,
     PreciousDevourerAi, SarilusFoulborneAi, ShaiAi, SimoneInconspicuousAi, SimoneSeductressAi,
     SolenorAi, SummonDebugAi, TaintedOozeAi, TrainingDummyAi, TwiggyFlatheadAi,
 };
@@ -639,6 +639,7 @@ pub(crate) enum CreatureScriptAi {
     DaphneStilwell(DaphneStilwellAi),
     WillixImporter(WillixImporterAi),
     Piznik(PiznikAi),
+    Mist(MistAi),
     Murkdeep(MurkdeepAi),
     MagramiSpectre(MagramiSpectreAi),
     ArchmageTervosh(ArchmageTervoshAi),
@@ -1105,6 +1106,7 @@ impl CreatureScriptAi {
             "npc_daphne_stilwell" => Some(Self::DaphneStilwell(DaphneStilwellAi::new())),
             "npc_willix_the_importer" => Some(Self::WillixImporter(WillixImporterAi::new())),
             "npc_piznik" => Some(Self::Piznik(PiznikAi::new())),
+            "npc_mist" => Some(Self::Mist(MistAi::new())),
             "npc_murkdeep" => Some(Self::Murkdeep(MurkdeepAi::new())),
             "npc_magrami_spetre" => Some(Self::MagramiSpectre(MagramiSpectreAi::new())),
             "npc_archmage_tervosh" => Some(Self::ArchmageTervosh(ArchmageTervoshAi::new())),
@@ -3971,53 +3973,146 @@ impl Map {
         }
     }
 
-    /// `CreatureAI::EnterEvadeMode` script pre-base + `Reset`.
+    /// `CreatureAI::EnterEvadeMode` script pre-base + `Reset`. Returns
+    /// true when the hook re-acquired a target and the base reset must
+    /// be skipped (D20: archaedas/minion/stone-keeper re-acquire).
     #[allow(clippy::too_many_lines)] // generated variant match
-    pub(crate) fn creature_script_enter_evade(&mut self, guid: ObjectGuid) {
-        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
-            Some(CreatureScriptAi::Herod(_)) => self.herod_enter_evade(guid),
-            Some(CreatureScriptAi::MalgenLongspear(_)) => self.malgen_longspear_enter_evade(guid),
-            Some(CreatureScriptAi::Nefarian(_)) => self.nefarian_enter_evade(guid),
-            Some(CreatureScriptAi::Golemagg(_)) => self.golemagg_enter_evade(guid),
-            Some(CreatureScriptAi::CannonMasterWilley(_)) => self.willey_enter_evade(guid),
-            Some(CreatureScriptAi::Gothik(_)) => self.gothik_enter_evade(guid),
-            Some(CreatureScriptAi::Loatheb(_)) => self.loatheb_enter_evade(guid),
-            Some(CreatureScriptAi::ScholomanceStudent(_)) => self.student_enter_evade(guid),
-            Some(CreatureScriptAi::Jeklik(_)) => self.jeklik_enter_evade(guid),
-            Some(CreatureScriptAi::Venoxis(_)) => self.venoxis_enter_evade(guid),
+    pub(crate) fn creature_script_enter_evade(&mut self, guid: ObjectGuid) -> bool {
+        let handled = match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::Archaedas(_)) => self.archaedas_enter_evade(guid),
             Some(CreatureScriptAi::ArchaedasMinion(_)) => self.archaedas_minion_enter_evade(guid),
             Some(CreatureScriptAi::StoneKeeper(_)) => self.stone_keeper_enter_evade(guid),
-            Some(CreatureScriptAi::Kri(_)) => self.kri_enter_evade(guid),
-            Some(CreatureScriptAi::Yauj(_)) => self.yauj_enter_evade(guid),
-            Some(CreatureScriptAi::Vem(_)) => self.vem_enter_evade(guid),
-            Some(CreatureScriptAi::Sartura(_)) => self.sartura_enter_evade(guid),
-            Some(CreatureScriptAi::VeknissGuardian(_)) => self.vekniss_guardian_enter_evade(guid),
-            Some(CreatureScriptAi::ImmolThar(_)) => self.immol_thar_enter_evade(guid),
-            Some(CreatureScriptAi::Kromcrush(_)) => self.kromcrush_enter_evade(guid),
-            Some(CreatureScriptAi::Onyxia(_)) => self.onyxia_enter_evade(guid),
-            Some(CreatureScriptAi::Eranikus(_)) => self.eranikus_enter_evade(guid),
-            Some(CreatureScriptAi::Colossus(_)) => self.colossus_enter_evade(guid),
-            Some(CreatureScriptAi::PreciousDevourer(_)) => self.precious_enter_evade(guid),
-            Some(CreatureScriptAi::Solenor(_)) => self.solenor_enter_evade(guid),
-            Some(CreatureScriptAi::Vanndar(_)) => self.vanndar_enter_evade(guid),
-            Some(CreatureScriptAi::Drekthar(_)) => self.drekthar_enter_evade(guid),
-            Some(CreatureScriptAi::DragonTaerar(_)) => self.taerar_enter_evade(guid),
-            Some(CreatureScriptAi::InjuredPatient(_)) => self.patient_enter_evade(guid),
-            Some(CreatureScriptAi::Cleaner(_)) => self.cleaner_enter_evade(guid),
+            Some(CreatureScriptAi::Herod(_)) => {
+                self.herod_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::MalgenLongspear(_)) => {
+                self.malgen_longspear_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Nefarian(_)) => {
+                self.nefarian_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Golemagg(_)) => {
+                self.golemagg_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::CannonMasterWilley(_)) => {
+                self.willey_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Gothik(_)) => {
+                self.gothik_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Loatheb(_)) => {
+                self.loatheb_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::ScholomanceStudent(_)) => {
+                self.student_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Jeklik(_)) => {
+                self.jeklik_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Venoxis(_)) => {
+                self.venoxis_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Kri(_)) => {
+                self.kri_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Yauj(_)) => {
+                self.yauj_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Vem(_)) => {
+                self.vem_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Sartura(_)) => {
+                self.sartura_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::VeknissGuardian(_)) => {
+                self.vekniss_guardian_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::ImmolThar(_)) => {
+                self.immol_thar_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Kromcrush(_)) => {
+                self.kromcrush_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Onyxia(_)) => {
+                self.onyxia_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Eranikus(_)) => {
+                self.eranikus_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Colossus(_)) => {
+                self.colossus_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::PreciousDevourer(_)) => {
+                self.precious_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Solenor(_)) => {
+                self.solenor_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Vanndar(_)) => {
+                self.vanndar_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Drekthar(_)) => {
+                self.drekthar_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::DragonTaerar(_)) => {
+                self.taerar_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::InjuredPatient(_)) => {
+                self.patient_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Cleaner(_)) => {
+                self.cleaner_enter_evade(guid);
+                false
+            }
             Some(
                 CreatureScriptAi::IronforgeInfantry(_)
                 | CreatureScriptAi::OrgrimmarInfantry(_)
                 | CreatureScriptAi::OrgrimmarRifleman(_)
                 | CreatureScriptAi::Priestess(_),
-            ) => self.infantryman_enter_evade(guid),
-            Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_enter_evade(guid),
+            ) => {
+                self.infantryman_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Saurfang(_)) => {
+                self.saurfang_enter_evade(guid);
+                false
+            }
             Some(CreatureScriptAi::CapturedSpriteDarter(_)) => {
                 self.captured_sprite_darter_enter_evade(guid);
+                false
             }
-            _ => {}
+            _ => false,
+        };
+        if !handled {
+            self.creature_script_reset(guid);
         }
-        self.creature_script_reset(guid);
+        handled
     }
 
     /// `CreatureAI::JustDied` dispatch.
@@ -4026,7 +4121,7 @@ impl Map {
     pub(crate) fn creature_script_just_died(
         &mut self,
         guid: ObjectGuid,
-        _killer: Option<ObjectGuid>,
+        killer: Option<ObjectGuid>,
     ) {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::Herod(_)) => self.herod_just_died(guid),
@@ -4121,7 +4216,9 @@ impl Map {
             Some(CreatureScriptAi::Ohgan(_)) => self.ohgan_just_died(guid),
             Some(CreatureScriptAi::Prowler(_)) => self.prowler_just_died(guid),
             Some(CreatureScriptAi::FilsHakkar(_)) => self.fils_just_died(guid),
-            Some(CreatureScriptAi::HakkariDoctor(_)) => self.hakkari_just_died(guid),
+            Some(CreatureScriptAi::HakkariDoctor(_)) => {
+                self.hakkari_just_died(guid, killer);
+            }
             Some(CreatureScriptAi::InterrogatorVishas(_)) => {
                 self.interrogator_vishas_just_died(guid);
             }
@@ -4160,7 +4257,9 @@ impl Map {
             Some(CreatureScriptAi::QirajiMindslayer(_)) => self.qiraji_mindslayer_just_died(guid),
             Some(CreatureScriptAi::AnubisathSentinel(_)) => self.anubisath_sentinel_just_died(guid),
             Some(CreatureScriptAi::ImmolThar(_)) => self.immol_thar_just_died(guid),
-            Some(CreatureScriptAi::TendrisWarpwood(_)) => self.tendris_warpwood_just_died(guid),
+            Some(CreatureScriptAi::TendrisWarpwood(_)) => {
+                self.tendris_warpwood_just_died(guid, killer);
+            }
             Some(CreatureScriptAi::Zevrim(_)) => self.zevrim_just_died(guid),
             Some(CreatureScriptAi::XorothianDreadsteed(_)) => {
                 self.xorothian_dreadsteed_just_died(guid);
@@ -5009,6 +5108,7 @@ impl Map {
                 | CreatureScriptAi::Priestess(_),
             ) => self.infantryman_just_respawned(guid),
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_just_respawned(guid),
+            Some(CreatureScriptAi::Mist(_)) => self.mist_just_respawned(guid),
             _ => {}
         }
     }
@@ -5563,6 +5663,7 @@ impl Map {
                 self.infantryman_move_in_line_of_sight(guid, who);
             }
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Mist(_)) => self.mist_move_in_line_of_sight(guid, who),
             _ => {}
         }
     }
@@ -5641,6 +5742,7 @@ impl Map {
                     | CreatureScriptAi::OrgrimmarRifleman(_)
                     | CreatureScriptAi::Priestess(_)
                     | CreatureScriptAi::Saurfang(_)
+                    | CreatureScriptAi::Mist(_)
             )
         )
     }

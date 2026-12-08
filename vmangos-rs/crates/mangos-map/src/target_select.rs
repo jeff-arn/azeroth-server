@@ -467,8 +467,8 @@ impl Map {
     /// in `enter_combat`. Guard summoning is unmodeled.
     /// Returns whether the pull fired.
     /// Staged S4 family API: no in-slice content caller yet;
-    /// kept for the S7/S8 framework and S16 encounter-tail
-    /// slices (exercised by `target_select_tests`).
+    /// kept for the S16 encounter-tail slice
+    /// (exercised by `target_select_tests`).
     #[allow(dead_code)]
     pub(crate) fn base_mlos_pull(&mut self, creature: ObjectGuid, who: ObjectGuid) -> bool {
         let victim = self.unit_victim(creature);
@@ -669,10 +669,8 @@ impl Map {
     /// per-target attack distance that is targetable,
     /// hostile, and (non-civilian when asked); LOS applies
     /// when asked. Detection is unmodeled (all visible).
-    /// Staged S4 family API: no in-slice content caller yet;
-    /// kept for the S7/S8 framework and S16 encounter-tail
-    /// slices (exercised by `target_select_tests`).
-    #[allow(dead_code)]
+    /// Consumed by the S8 D20 evade re-acquire arms
+    /// (exercised by `target_select_tests`).
     pub(crate) fn select_nearest_hostile_in_aggro_range(
         &mut self,
         creature: ObjectGuid,
@@ -717,8 +715,8 @@ impl Map {
     /// (`Object.cpp:2987`): nearest hostile player in range
     /// passing the hostile + valid-target screens.
     /// Staged S4 family API: no in-slice content caller yet;
-    /// kept for the S7/S8 framework and S16 encounter-tail
-    /// slices (exercised by `target_select_tests`).
+    /// kept for the S16 encounter-tail slice
+    /// (exercised by `target_select_tests`).
     #[allow(dead_code)]
     pub(crate) fn find_nearest_hostile_player(
         &self,

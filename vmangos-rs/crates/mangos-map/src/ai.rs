@@ -2051,7 +2051,9 @@ impl Map {
         if let Some(ai) = self.ai.get_mut(&guid) {
             ai.flee_until_ms = 0;
         }
-        self.creature_script_enter_evade(guid);
+        // A re-acquired hook (D20) replaces the base walk-home; the
+        // creature stays in combat with the new target.
+        let re_acquired = self.creature_script_enter_evade(guid);
         self.eventai_process_type(guid, event_type::EVADE, None);
         if let Some(mut master) = self.motion.remove(&guid) {
             master.clear(self, guid);
@@ -2059,7 +2061,7 @@ impl Map {
         }
         // Escorting/following creatures return to
         // their escort anchor instead of walking home.
-        if !self.escort_on_evade(guid) {
+        if !re_acquired && !self.escort_on_evade(guid) {
             self.creature_move_home(guid);
         }
     }

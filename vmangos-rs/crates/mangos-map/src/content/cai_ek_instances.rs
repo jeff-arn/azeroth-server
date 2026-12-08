@@ -3190,18 +3190,32 @@ impl Map {
         self.instance_set_data(ULD_ULDAMAN_ENCOUNTER_ARCHAEDAS, ULD_NOT_STARTED);
     }
 
-    /// `archaedas_enter_evade` (pre-base work only).
-    /// Re-acquires a nearby target and skips the base entirely when the
-    /// room still holds hostiles; the dispatcher runs reset after — the
-    /// early-return divergence is the integrator's (unresolved).
-    pub(super) fn archaedas_enter_evade(&mut self, _guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER (S7/S8 framework): re-acquire via
-        // `select_nearest_hostile_in_aggro_range(true)` + inside-room
-        // check + `AttackStart` with early-return (`boss_archaedas.cpp:223`).
-        // Blocked: `creature_script_enter_evade` runs `creature_script_reset`
-        // after every hook, so a re-acquire here would be wiped; the
-        // dispatcher needs early-return plumbing first.
+    /// `archaedas_enter_evade` (`boss_archaedas.cpp:220-231`): re-acquire
+    /// the nearest hostile in aggro range still inside the room (38yd 2D
+    /// from spawn, same shape as the update's room check) and skip the
+    /// base evade (reset + walk home) plus the FAIL write. Returns true
+    /// when re-acquired so the dispatcher skips the reset.
+    pub(super) fn archaedas_enter_evade(&mut self, guid: ObjectGuid) -> bool {
+        if let Some(target) = self.select_nearest_hostile_in_aggro_range(guid, true, false) {
+            let inside = match (
+                self.archaedas_state_mut(guid)
+                    .map(|s| (s.spawn_x, s.spawn_y)),
+                self.unit_position(target),
+            ) {
+                (Some((sx, sy)), Some(tp)) => {
+                    let dx = tp.x - sx;
+                    let dy = tp.y - sy;
+                    dx * dx + dy * dy <= 38.0 * 38.0
+                }
+                _ => false,
+            };
+            if inside {
+                self.attack_start(guid, target);
+                return true;
+            }
+        }
         self.instance_set_data(ULD_ULDAMAN_ENCOUNTER_ARCHAEDAS, ULD_FAIL);
+        false
     }
 
     /// `archaedas_just_died`.
@@ -3453,23 +3467,25 @@ impl Map {
         // arm). S7 owns any drive change.
     }
 
-    /// `archaedas_minion_enter_evade` (pre-base).
-    /// Re-acquires Archaedas's victim (or any nearby hostile) and skips
-    /// the base + `Reset` entirely when it finds one; the dispatcher runs
-    /// reset after — the early-return divergence is the integrator's.
-    pub(super) fn archaedas_minion_enter_evade(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER (S7/S8 framework): primary re-acquire via
-        // `select_nearest_hostile_in_aggro_range(true)`, falling back
-        // to Archaedas's victim, with early-return (`boss_archaedas.cpp:288`).
-        // Blocked: `creature_script_enter_evade` runs `creature_script_reset`
-        // after every hook, so a re-acquire here would be wiped; the
-        // dispatcher needs early-return plumbing first.
-        let archaedas_victim = self
-            .instance_get_data64(11)
-            .and_then(|a| self.unit_victim(a));
-        if let Some(target) = archaedas_victim {
-            self.attack_start(guid, target);
+    /// `archaedas_minion_enter_evade` (`boss_archaedas.cpp:285-298`):
+    /// primary re-acquire via the nearest hostile in aggro range,
+    /// falling back to Archaedas's victim; an acquired target replaces
+    /// the base evade (no reset, no walk home). Returns true when
+    /// re-acquired so the dispatcher skips the reset. With no target
+    /// the original skips the base too — the engine still runs the
+    /// generic reset + walk home (residual deviation, same as before).
+    pub(super) fn archaedas_minion_enter_evade(&mut self, guid: ObjectGuid) -> bool {
+        let mut target = self.select_nearest_hostile_in_aggro_range(guid, true, false);
+        if target.is_none() {
+            target = self
+                .instance_get_data64(11)
+                .and_then(|a| self.unit_victim(a));
         }
+        if let Some(target) = target {
+            self.attack_start(guid, target);
+            return true;
+        }
+        false
     }
 
     /// `archaedas_minion_join_combat`.
@@ -3802,19 +3818,20 @@ impl Map {
         }
     }
 
-    /// `stone_keeper_enter_evade` (pre-base work only).
-    /// Re-acquires a nearby hostile (skipping base + `Reset` + the
-    /// FAIL write) when one exists; the dispatcher runs reset after — the
-    /// early-return divergence is the integrator's (unresolved).
-    pub(super) fn stone_keeper_enter_evade(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER (S7/S8 framework): re-acquire via
-        // `select_nearest_hostile_in_aggro_range(true)` + `AttackStart`
-        // with early-return (`uldaman.cpp:83`). Blocked:
-        // `creature_script_enter_evade` runs `creature_script_reset`
-        // after every hook, so a re-acquire here would be wiped; the
-        // dispatcher needs early-return plumbing first.
+    /// `stone_keeper_enter_evade` (`uldaman.cpp:79-89`): re-acquire a
+    /// nearby hostile and skip `Reset` + the FAIL write (and the base
+    /// walk-home); otherwise `Reset` + FAIL. Returns true when
+    /// re-acquired so the dispatcher skips the reset. With no target
+    /// the original skips the base too — the engine still runs the
+    /// generic walk home (residual deviation, same as before).
+    pub(super) fn stone_keeper_enter_evade(&mut self, guid: ObjectGuid) -> bool {
+        if let Some(target) = self.select_nearest_hostile_in_aggro_range(guid, true, false) {
+            self.attack_start(guid, target);
+            return true;
+        }
         self.stone_keeper_reset(guid);
         self.instance_set_data(ULD_ULDAMAN_ENCOUNTER_STONE_KEEPERS, ULD_FAIL);
+        false
     }
 
     /// `stone_keeper_just_died`.

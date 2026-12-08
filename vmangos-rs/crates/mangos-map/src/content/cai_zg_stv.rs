@@ -5692,25 +5692,22 @@ impl Map {
         }
     }
 
-    /// `npc_hakkari_doctor::JustDied` (`zulgurub_trash.cpp:242`: summon the
-    /// spirit on the killer; the hook shape carries no killer, so the
-    /// current victim stands in — S5b-narrowed, owner: S7/S8 dispatch
-    /// (`JustDied` killer param)).
-    pub(super) fn hakkari_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER (S7/S8 dispatch): `summon_creature_and_attack`
-        // targets the killer, not the current victim.
-        let Some(victim) = self.unit_victim(guid) else {
+    /// `npc_hakkari_doctor::JustDied` (`zulgurub_trash.cpp:242`:
+    /// `SummonCreatureAndAttack` on the killer; the current victim
+    /// stands in only when the killer is unknown).
+    pub(super) fn hakkari_just_died(&mut self, guid: ObjectGuid, killer: Option<ObjectGuid>) {
+        let Some(target) = killer.or_else(|| self.unit_victim(guid)) else {
             return;
         };
         let summoned = self.summon_creature(
             HAKKARI_NPC_ESPRIT_VAUDOU,
-            self.unit_position(victim).unwrap_or_default(),
+            self.unit_position(target).unwrap_or_default(),
             guid,
             HAKKARI_TEMPSUMMON_CORPSE_TIMED_DESPAWN,
             0,
         );
         if let Some(summoned) = summoned {
-            self.attack_start(summoned, victim);
+            self.attack_start(summoned, target);
         }
     }
 

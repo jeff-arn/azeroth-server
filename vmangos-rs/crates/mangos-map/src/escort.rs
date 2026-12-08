@@ -34,7 +34,7 @@ use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
 
 use crate::map::Map;
-use crate::motion::{MOVE_PATHFINDING, MOVE_RUN_MODE, MOVE_WALK_MODE};
+use crate::motion::{MOVE_PATHFINDING, MOVE_RUN_MODE, MOVE_WALK_MODE, WAYPOINT_MOTION_TYPE};
 use crate::pets::{PET_FOLLOW_ANGLE, PET_FOLLOW_DIST};
 
 /// `STATE_ESCORT_ESCORTING`: escorting state.
@@ -336,6 +336,11 @@ impl Map {
         } else {
             PET_FOLLOW_DIST
         };
+        // `StartFollow` clears a waypoint generator
+        // to idle before following (`ScriptedFollowerAI.cpp:315-321`).
+        if self.motion_type_of(creature) == WAYPOINT_MOTION_TYPE {
+            self.creature_move_idle(creature);
+        }
         self.escorts.insert(
             creature,
             EscortKind::Follower(FollowerData {

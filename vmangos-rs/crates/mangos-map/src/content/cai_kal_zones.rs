@@ -121,6 +121,14 @@ const FOULWEALD_GO_KARANG_BANNER: u32 = 178_205;
 const FOULWEALD_GO_MOUND: u32 = 178_206;
 // GO_KARANG_S_LIGHT (178207): GO-AI glue only; dropped.
 
+// ---- `npc_mist` (enum) ----
+const MIST_QUEST: u32 = 938;
+const MIST_NPC_ARYNIA: u32 = 3_519;
+const MIST_SAY_AT_HOME: i32 = 1_330;
+const MIST_EMOTE_AT_HOME: i32 = 1_340;
+/// `UNIT_FLAG_IMMUNE_TO_NPC`.
+const MIST_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+
 // ---- `mob_maws` (enum) ----
 const MAWS_SPELL_DARK_WATER: u32 = 25_743;
 const MAWS_SPELL_FRENZY: u32 = 19_812;
@@ -762,6 +770,17 @@ pub(crate) struct EnragedFoulwealdAi {
 impl EnragedFoulwealdAi {
     pub(super) fn new() -> Self {
         Self { timer_ms: 0 }
+    }
+}
+
+/// `npc_mistAI` state (`FollowerAI`-derived; `Reset` is
+/// empty and the follow/credit lifecycle rides the
+/// framework in `escort.rs`).
+pub(crate) struct MistAi;
+
+impl MistAi {
+    pub(super) fn new() -> Self {
+        Self
     }
 }
 
@@ -1527,8 +1546,11 @@ impl Map {
         let _ = victim;
     }
 
-    /// `enraged_foulweald_spell_hit`.
-    /// `SetMoundGuid` is GO-glue ; the field stays EMPTY here.
+    /// `enraged_foulweald_spell_hit` (`ashenvale.cpp:611-622`):
+    /// `SPELL_DESTROY_KARANG_S_BANNER_2` ends the nearest mound-GO
+    /// event within 3yd (`EventEnded`: delete the banner + reset).
+    /// The cross-AI `SetMoundGuid` link is GO-glue write-only; the
+    /// lookup below is the same nearest-mound scan.
     pub(super) fn enraged_foulweald_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -1538,12 +1560,64 @@ impl Map {
         if spell_id != FOULWEALD_SPELL_DESTROY_BANNER_2 {
             return;
         }
-        if self
-            .nearest_gameobject_with_entry(guid, FOULWEALD_GO_MOUND, 3.0)
-            .is_some()
-        {
-            // NEEDS-MAP-HELPER: mound-GO `EventEnded`.
+        let Some(mound) = self.nearest_gameobject_with_entry(guid, FOULWEALD_GO_MOUND, 3.0) else {
+            return;
+        };
+        let Some(mut state) = self.go_ai.remove(&mound) else {
+            return;
+        };
+        if let GoAiState::FoulwealdTotemMound(s) = &mut state {
+            self.go_ai_foulweald_totem_mound_event_end(mound, s);
         }
+        if self.gameobjects.contains_key(&mound) {
+            self.go_ai.insert(mound, state);
+        }
+    }
+
+    /// `mist_move_in_line_of_sight` (`teldrassil.cpp:55-67`): with no
+    /// victim and the follow still open, reaching Arynia (entry 3519)
+    /// within 10yd credits the quest and completes the follow. The
+    /// drive fires this per nearby player (see `script_combat_drive`;
+    /// the original fires per unit), so the arm scans for Arynia
+    /// itself instead of trusting `who`.
+    pub(super) fn mist_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        let _ = who;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE) {
+            return;
+        }
+        let Some(arynia) = self.nearest_creature_with_entry(guid, MIST_NPC_ARYNIA, 10.0) else {
+            return;
+        };
+        self.do_script_text(MIST_SAY_AT_HOME, guid, Some(arynia), -1);
+        self.mist_do_complete(guid);
+    }
+
+    /// `mist_do_complete` (`teldrassil.cpp:69-81`): emote, group
+    /// credit for quest 938 at the leader, then `SetFollowComplete`
+    /// with no end event (the tick despawns the completed follower).
+    fn mist_do_complete(&mut self, guid: ObjectGuid) {
+        self.do_script_text(MIST_EMOTE_AT_HOME, guid, None, -1);
+        if let Some(leader) = self.follower_leader(guid)
+            && let Some(pos) = self.unit_position(guid)
+        {
+            self.group_event_happens(leader, MIST_QUEST, pos);
+        }
+        self.follower_set_complete(guid, false);
+    }
+
+    /// `mist_just_respawned` (`teldrassil.cpp:49-53`): immune-to-NPC
+    /// flag plus the `FollowerAI::JustRespawned` base (faction restore
+    /// + state clear; the escorts entry is already gone with death).
+    pub(super) fn mist_just_respawned(&mut self, guid: ObjectGuid) {
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            MIST_UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+        self.restore_faction(guid);
     }
 
     fn maws_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut MawsAi> {
@@ -8008,8 +8082,11 @@ impl Map {
     // (`/113`).
     // - `npc_ame01`.
     // FOLLOWER-FRAMEWORK (FollowerAI-derived; S8 owns every script
-    // below, same treatment, NOT implemented):
-    // - `npc_mist`.
+    // below — `npc_mist` is implemented, the rest are narrowed to the
+    // follower-content follow-up):
+    // - `npc_mist` -> Mist, MistAi, quest-accept/move_in_line_of_sight/
+    //   just_respawned (credit + complete + death/abandon cleanup
+    //   proven via framework tests).
     // - `npc_kerlonian` / `npc_threshwackonator` / `npc_rabid_thistle_bear`
     // (`/521/687`).
     // - `npc_tooga`.

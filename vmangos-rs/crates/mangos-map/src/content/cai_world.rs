@@ -329,7 +329,9 @@ const SI_BCT_BOLVAR_2: i32 = 12_318;
 const SI_BCT_SYLVANAS_1: i32 = 12_331;
 const SI_EVENT_MOUTH_ZONE_START: u32 = 7;
 const SI_EVENT_MOUTH_ZONE_STOP: u32 = 8;
-// Dropped (item helper NEEDS, value kept): SI_ITEM_NECROTIC_RUNE 22484.
+/// `ITEM_NECROTIC_RUNE` (`scourge_invasion.h`): destroyed 8x by the
+/// 7166 engineer arm (D26, via `destroy_player_item_count`).
+const SI_ITEM_NECROTIC_RUNE: u32 = 22_484;
 const SI_BCT_MOUTH_SPAWN_1: i32 = 13_121;
 const SI_BCT_MOUTH_SPAWN_2: i32 = 13_125;
 const SI_BCT_MOUTH_DESPAWN_1: i32 = 13_165;
@@ -5426,25 +5428,36 @@ impl Map {
         }
     }
 
-    /// `npc_cultist_engineer::OnScriptEventHappened` (824-855): the takes
-    /// `(uiEvent, uiData, pInvoker)`; `uiData`/`pInvoker` have no hook params
+    /// `npc_cultist_engineer::OnScriptEventHappened` (824-855): takes
+    /// `(uiEvent, uiData, pInvoker)`; `uiData` has no hook param
     /// (dispatcher gap, NOTE-1). Shadow arm requires `uiEvent == 7166 &&
-    /// uiData == 0` with a player invoker.
+    /// uiData == 0` with a player invoker (`ToPlayer(pInvoker)`,
+    /// `scourge_invasion.cpp:831-844`).
     /// NO-DISPATCHER-YET (unlisted virtual; see NOTE-1).
+    /// D26: the destroy runs through `destroy_player_item_count`
+    /// (Player-entity side + save persistence) when `invoker` is a
+    /// live player; `None` skips only the destroy — the summon +
+    /// suicide arms do not need the invoker, so the hook works
+    /// without one.
     #[allow(dead_code)] // wired by the shard summon path (no dispatcher yet)
-    fn cultist_engineer_on_script_event(&mut self, guid: ObjectGuid, event: u32) {
+    pub(crate) fn cultist_engineer_on_script_event(
+        &mut self,
+        guid: ObjectGuid,
+        event: u32,
+        invoker: Option<ObjectGuid>,
+    ) {
         match event {
             7166 => {
                 // `SummonCreature(SHADOW_OF_DOOM)` at the engineer
                 // (`scourge_invasion.cpp:836`, TIMED_OR_DEAD 3_600_000;
-                // kept summoner-owned: the hook carries no invoker).
+                // kept summoner-owned: the shadow summon needs no invoker).
                 // `SetFlag` IMMUNE_TO_PLAYER rides the S6 flag word
                 // (`scourge_invasion.cpp:840`); `SetFacingToObject`
-                // + shadow `OnScriptEventHappened` stay S7/S8 (no
-                // invoker param yet), `DestroyItemCount(NECROTIC_RUNE
-                // 22484, 8)` stays D26 (S7/S8 event-dispatch plumbing),
-                // player `SendSpellGo(SUMMON_BOSS)` stays S9.
-                if let Some(pos) = self.unit_position(guid) {
+                // + shadow `OnScriptEventHappened` have no invoker-free
+                // shape yet, player `SendSpellGo(SUMMON_BOSS)` stays S9.
+                // Oracle order (`scourge_invasion.cpp:831-844`): the runes
+                // burn only when the shadow summon succeeds.
+                let shadow = if let Some(pos) = self.unit_position(guid) {
                     let shadow = self.summon_creature(
                         SI_NPC_SHADOW_OF_DOOM,
                         Position::new(pos.x, pos.y, pos.z, pos.o),
@@ -5459,6 +5472,15 @@ impl Map {
                             crate::state::UNIT_FLAG_IMMUNE_TO_PLAYER,
                         );
                     }
+                    shadow
+                } else {
+                    None
+                };
+                if shadow.is_some()
+                    && invoker.is_some_and(|p| p.is_player() && self.players.contains_key(&p))
+                {
+                    let invoker = invoker.expect("player invoker");
+                    self.destroy_player_item_count(invoker, SI_ITEM_NECROTIC_RUNE, 8);
                 }
                 self.do_cast_spell_if_can(guid, SI_SPELL_QUIET_SUICIDE, CastTarget::SelfCast);
             }

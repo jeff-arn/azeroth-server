@@ -1308,9 +1308,8 @@ impl Map {
     }
 
     /// `EventStart`: latch the ritual player, resolve guids,
-    /// summon Jeevee. Called from `ProcessEventId_event_dreadsteed_ritual_start`
-    ///, which has no dispatcher (see unresolved).
-    #[allow(dead_code)] // wired by `ProcessEventId` (step 6), unwired today
+    /// summon Jeevee. Wired by `process_event_dreadsteed_ritual_start`
+    /// (`process_events.rs`).
     pub(crate) fn go_ai_pedestal_event_start(
         &mut self,
         player: ObjectGuid,
@@ -1341,10 +1340,9 @@ impl Map {
         true
     }
 
-    /// `EventSecondPartStart`: open phase 4. Called from
-    /// `ProcessEventId_event_dreadsteed_ritual_second_part`,
-    /// which has no dispatcher (see unresolved).
-    #[allow(dead_code)] // wired by `ProcessEventId` (step 6), unwired today
+    /// `EventSecondPartStart`: open phase 4. Wired by
+    /// `process_event_dreadsteed_ritual_second_part`
+    /// (`process_events.rs`).
     pub(crate) fn go_ai_pedestal_event_second_part_start(
         &mut self,
         go: ObjectGuid,
@@ -2187,9 +2185,9 @@ impl Map {
     }
 
     /// `go_ai_urok_challenge_banner_destroyed`:
-    /// called from `event_banner_destroyed` / underling `BannerDestroyed`;
-    /// no dispatcher exists yet (see unresolved).
-    #[allow(dead_code)] // wired by the banner DB event (step 6), unwired today
+    /// called from `process_event_banner_destroyed` (both the DB-event
+    /// target arm and the underling null-target arm) and from
+    /// `go_ai_summoned_creature_just_died` (underling deaths).
     pub(crate) fn go_ai_urok_challenge_banner_destroyed(
         &mut self,
         go: ObjectGuid,
@@ -2205,8 +2203,9 @@ impl Map {
     }
 
     /// `go_ai_urok_challenge_underling_died`:
-    /// called from `underling just-died`; no dispatcher
-    /// exists yet (see unresolved). `runeOrder[nbDeadUnderlings + 2]` is
+    /// called from `go_ai_summoned_creature_just_died` (kill path,
+    /// `damage.rs`), which filters to tracked summoners.
+    /// `runeOrder[nbDeadUnderlings + 2]` is
     /// bounds-safe (`nb < 8` => index <= 9).
     fn go_ai_urok_challenge_underling_died(
         &mut self,
@@ -3123,9 +3122,8 @@ impl Map {
     }
 
     /// `go_ai_foulweald_totem_mound_event_start`,
-    /// driven by `ProcessEventId_event_king_of_the_foulweald`.
-    /// No process-event dispatcher exists yet (see unresolved).
-    #[allow(dead_code)] // wired by `ProcessEventId` (step 6), unwired today
+    /// driven by `process_event_king_of_the_foulweald`
+    /// (`process_events.rs`).
     pub(crate) fn go_ai_foulweald_totem_mound_event_start(
         &mut self,
         go: ObjectGuid,
@@ -3145,8 +3143,9 @@ impl Map {
 
     /// `go_ai_foulweald_totem_mound_event_end`:
     /// delete the nearest banner within 10, then `reset()`.
-    #[allow(dead_code)] // wired by the creature spell-hit side (step 3), unwired today
-    fn go_ai_foulweald_totem_mound_event_end(
+    /// Wired by the phase-4 update arm and the enraged-foulweald
+    /// spell-hit side (`ashenvale.cpp:611-622`).
+    pub(super) fn go_ai_foulweald_totem_mound_event_end(
         &mut self,
         go: ObjectGuid,
         state: &mut FoulwealdTotemMoundGoAi,
@@ -3176,10 +3175,9 @@ impl Map {
         state.phase_timer_ms = 170_000;
     }
 
-    /// `go_ai_foulweald_totem_mound_enraged_died`
-    ///, called from
-    /// `enraged-foulweald just-died`. No creature-to-GO
-    /// AI dispatcher exists yet (see unresolved).
+    /// `go_ai_foulweald_totem_mound_enraged_died`, called from
+    /// `go_ai_summoned_creature_just_died` (kill path, `damage.rs`),
+    /// which filters to tracked summoners.
     fn go_ai_foulweald_totem_mound_enraged_died(
         &mut self,
         go: ObjectGuid,

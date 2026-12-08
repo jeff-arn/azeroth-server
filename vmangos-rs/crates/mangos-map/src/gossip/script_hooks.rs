@@ -2558,14 +2558,29 @@ impl Map {
         }
     }
 
-    /// `QuestAccept_npc_mist`.
+    /// `QuestAccept_npc_mist` (`teldrassil.cpp:95-108`): quest 938
+    /// sets the Darnassus temp faction, drops the NPC-immune flag,
+    /// and starts the follow.
     fn mist_quest_accept(&mut self, player: ObjectGuid, npc: ObjectGuid, quest_id: u32) {
         const QUEST_MIST: u32 = 938;
+        // `FACTION_DARNASSUS` (`teldrassil.cpp:40`).
+        const FACTION_DARNASSUS: u32 = 79;
+        // `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`).
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
         if quest_id == QUEST_MIST {
-            // UNMODELED: pCreature->SetFactionTemporary(FACTION_DARNASSUS = 79, TEMPFACTION_RESTORE_RESPAWN).
-            // UNMODELED: pCreature->RemoveFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_IMMUNE_TO_NPC).
-            // UNMODELED: npc_mistAI::StartFollow(player, FACTION_DARNASSUS, quest). (S8 follower framework owns this script).
-            let _ = (player, npc);
+            self.set_faction_temporary(npc, FACTION_DARNASSUS, TEMPFACTION_RESTORE_RESPAWN);
+            self.object_remove_flag(
+                npc,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                UNIT_FLAG_IMMUNE_TO_NPC,
+            );
+            self.follower_start(
+                npc,
+                player,
+                FACTION_DARNASSUS,
+                QUEST_MIST,
+                crate::pets::PET_FOLLOW_DIST,
+            );
         }
     }
 

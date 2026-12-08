@@ -43,7 +43,9 @@ use super::*;
 //   machine + spawner/GO-loot arms); go_gong -> GO kind (not implemented).
 // - npc_willix_the_importer -> WillixImporter, WillixImporterAi,
 //   aggro/waypoint_reached/just_summoned/just_respawned;
-//   npc_snufflenose_gopher -> S8 (FollowerAI-derived).
+//   npc_snufflenose_gopher -> FollowerAI-derived, narrowed to the
+//   follower-content follow-up (owner-summoned follow + tuber GO
+//   interaction + snufflenose-command spell dummy).
 // - npc_disciple_of_naralex -> follow-up escort-content slice
 //   (encounter-scale event machine + custom evade/aggro gating).
 // - npc_evolving_ectoplasm -> EvolvingEctoplasm, EvolvingEctoplasmAi,
