@@ -532,10 +532,17 @@ pub mod dmg_class {
     pub const RANGED: u32 = 3;
 }
 
-/// Aura states: the health-percent states used by target/caster
-/// aura-state gates.
+/// Aura states (`SpellDefines.h:599`, `AURA_STATE_*`): the
+/// event-driven melee states plus the health-percent states
+/// used by target/caster aura-state gates.
 pub mod aura_state {
+    /// `AURA_STATE_DEFENSE`: dodge (non-rogue), non-hunter
+    /// parry, or block opened the 4s window.
+    pub const DEFENSE: u32 = 1;
     pub const HEALTHLESS_20_PERCENT: u32 = 2;
+    /// `AURA_STATE_HUNTER_PARRY`: hunter parry opened the
+    /// 4s window (plus one combo point).
+    pub const HUNTER_PARRY: u32 = 7;
 }
 
 /// Cast-fail reasons this crate can emit. `SPELL_CAST_OK = 0xFF`

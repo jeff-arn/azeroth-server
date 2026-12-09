@@ -208,18 +208,13 @@ impl Map {
         // Converted (`spell_hunter.cpp:97`): the unit
         // target must be the caster's current
         // `REACTIVE_DEFENSE` target (dodge proc) with
-        // a live window — `GetReactiveTarget` equality
-        // on the proc-raised store, expiry read as no
-        // reactive (the oracle clears it in
-        // `UpdateReactives`).
+        // a live window — read through the shared
+        // aura-state seam (`aura_state_target`, JEF-289).
         let CastTarget::Unit(victim) = target else {
             return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
         };
-        let now = self.now_ms;
-        let ok = self.unit_base(caster).is_some_and(|u| {
-            u.reactive_defense
-                .is_some_and(|(reactive, deadline)| reactive == victim && deadline > now)
-        });
+        let ok = self.aura_state_target(caster, mangos_spells::defines::aura_state::DEFENSE)
+            == Some(victim);
         if ok {
             None
         } else {
@@ -239,15 +234,12 @@ impl Map {
         // Converted (`spell_hunter.cpp:109`): the unit
         // target must be the caster's current
         // `REACTIVE_HUNTER_PARRY` target (parry proc)
-        // with a live window, same shape as above.
+        // with a live window — same shared seam as above.
         let CastTarget::Unit(victim) = target else {
             return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
         };
-        let now = self.now_ms;
-        let ok = self.unit_base(caster).is_some_and(|u| {
-            u.reactive_hunter_parry
-                .is_some_and(|(reactive, deadline)| reactive == victim && deadline > now)
-        });
+        let ok = self.aura_state_target(caster, mangos_spells::defines::aura_state::HUNTER_PARRY)
+            == Some(victim);
         if ok {
             None
         } else {

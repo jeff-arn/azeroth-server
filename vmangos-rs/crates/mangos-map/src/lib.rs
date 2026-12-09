@@ -103,6 +103,9 @@ mod script_chase_los_tests;
 mod form_boost_tests;
 
 #[cfg(test)]
+mod form_power_tests;
+
+#[cfg(test)]
 mod spellmod_all_effects_tests;
 
 #[cfg(test)]

@@ -403,6 +403,22 @@ pub struct UnitBase {
     /// parries (plus one combo point); read by
     /// Counterattack's check-cast.
     pub reactive_hunter_parry: Option<(mangos_guid::ObjectGuid, u32)>,
+    /// Reactive overpower target + expiry on the map ms
+    /// clock (`REACTIVE_OVERPOWER`, `UnitDefines.h:804`):
+    /// set on a warrior player attacker when the victim
+    /// dodges (plus one combo point on the victim); read
+    /// by the warrior finisher gate for Overpower
+    /// (JEF-289). `None` or an expired deadline reads as
+    /// no reactive, same as the defense/parry stores.
+    pub reactive_overpower: Option<(mangos_guid::ObjectGuid, u32)>,
+    /// Pre-form base/off attack-time field snapshot
+    /// (`UNIT_FIELD_BASEATTACKTIME` pair): taken on form
+    /// entry when empty so direct form-to-form switches
+    /// keep the original regular times, restored on
+    /// unshift (`InitDataForForm` default arm,
+    /// `Player.cpp:18143`). Same snapshot discipline as
+    /// `transform_base_scale`.
+    pub shapeshift_base_attack_ms: Option<[f32; 2]>,
 }
 
 impl UnitBase {
@@ -446,6 +462,8 @@ impl UnitBase {
             totem_slots: [mangos_guid::ObjectGuid::EMPTY; 4],
             reactive_defense: None,
             reactive_hunter_parry: None,
+            reactive_overpower: None,
+            shapeshift_base_attack_ms: None,
         }
     }
 

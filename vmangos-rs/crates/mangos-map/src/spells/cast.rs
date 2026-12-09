@@ -191,9 +191,22 @@ impl Map {
                     CastTarget::Unit(g) => Some(g),
                     CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Corpse(_) => None,
                 };
-                if unit_target != Some(self.combo_target(caster)) {
-                    let class =
-                        (self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
+                let class = (self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
+                // Overpower enable (`Unit.cpp:8966` attacker
+                // arm + `Spell.cpp:7109`): a warrior's combo
+                // mark only enables the cast while the 4s
+                // dodge window on that victim is live (the
+                // oracle clears the mark on
+                // `REACTIVE_OVERPOWER` expiry). JEF-289.
+                let overpower_live = class != 1
+                    || unit_target.is_some_and(|victim| {
+                        self.unit_base(caster).is_some_and(|u| {
+                            u.reactive_overpower.is_some_and(|(reactive, deadline)| {
+                                reactive == victim && deadline > self.now_ms
+                            })
+                        })
+                    });
+                if unit_target != Some(self.combo_target(caster)) || !overpower_live {
                     return fail(
                         self,
                         if class == 1 {

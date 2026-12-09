@@ -14,7 +14,7 @@ use mangos_db::character_load::{CharacterLoad, CharacterRow};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_guid::ObjectGuid;
 use mangos_protocol::update_field_table::offsets;
-use mangos_spells::defines::{dmg_class, effect, power};
+use mangos_spells::defines::{dmg_class, effect, power, proc_ex};
 use mangos_spells::entry::SpellEffectData;
 use mangos_spells::entry::SpellEntry;
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
@@ -971,6 +971,12 @@ fn finisher_cast_clears_combo_on_hit() {
         victim,
     } = setup(7);
     map.add_combo_points(caster, victim, 3);
+    // The fixture caster is a warrior, whose finishers
+    // ride the dodge-triggered overpower window (JEF-289:
+    // `REACTIVE_OVERPOWER`): the raw mark alone does not
+    // enable the cast, so the test raises the dodge the
+    // oracle way before casting.
+    map.raise_melee_procs(caster, victim, proc_ex::DODGE, 0, false);
     let outcome = map.cast_spell(
         caster,
         FINISHER_SPELL,

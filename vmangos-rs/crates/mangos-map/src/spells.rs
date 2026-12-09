@@ -96,6 +96,62 @@ const MAX_MAP_COORD: f32 = 32.0 * 533.333_33 - 0.5;
 /// Druid forms whose apply/remove casts 9033 (form
 /// switch in the shapeshift aura handler).
 const DRUID_9033_FORMS: [u8; 7] = [1, 2, 3, 4, 5, 8, 31];
+
+/// Form ids with dedicated power arms
+/// (`ShapeshiftForm`, `SharedDefines.h:1437+`).
+const FORM_CAT: u8 = 1;
+const FORM_BEAR: u8 = 5;
+const FORM_DIREBEAR: u8 = 8;
+const FORM_BATTLESTANCE: u8 = 17;
+const FORM_DEFENSIVESTANCE: u8 = 18;
+const FORM_BERSERKERSTANCE: u8 = 19;
+/// `CLASS_DRUID` (`SharedDefines.h:92`).
+const CLASS_DRUID: u32 = 11;
+/// Furor dummy icon (`SpellIconID` 238) and its
+/// triggered energies (`SpellAuras.cpp:2395+`).
+const FUROR_ICON: u32 = 238;
+const FUROR_ENERGY_SPELL: u32 = 17099;
+const FUROR_RAGE_SPELL: u32 = 17057;
+
+/// Power type a form runs (`HandleAuraModShapeshift`
+/// apply arm, `SpellAuras.cpp:2374`): cat energy,
+/// bears and stances rage, everything else keeps its
+/// pool (`None`).
+fn form_power_type(form: u8) -> Option<u8> {
+    match form {
+        FORM_CAT => Some(3), // POWER_ENERGY
+        // Bears and stances run rage.
+        FORM_BEAR | FORM_DIREBEAR | FORM_BATTLESTANCE | FORM_DEFENSIVESTANCE
+        | FORM_BERSERKERSTANCE => Some(1), // POWER_RAGE
+        _ => None,
+    }
+}
+
+/// Tactical Mastery rage cap (`SpellAuras.cpp:2424`):
+/// the `SPELL_AURA_OVERRIDE_CLASS_SCRIPTS` aura's
+/// misc value 831-835 maps to 50-250 (×10 rage units);
+/// the first nonzero wins, none means stance entry
+/// wipes rage.
+fn tactical_mastery_cap(holders: &[mangos_entities::aura::AuraHolder]) -> u32 {
+    for holder in holders {
+        for eff in holder.effects.iter().flatten() {
+            if eff.aura_type == aura_type::OVERRIDE_CLASS_SCRIPTS {
+                let cap = match eff.misc_value {
+                    831 => 50,
+                    832 => 100,
+                    833 => 150,
+                    834 => 200,
+                    835 => 250,
+                    _ => 0,
+                };
+                if cap != 0 {
+                    return cap;
+                }
+            }
+        }
+    }
+    0
+}
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::buffer::PacketWriter;
