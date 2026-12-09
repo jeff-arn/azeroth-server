@@ -420,6 +420,13 @@ pub struct Player {
     pub guild_id: u32,
     pub guild_rank: u8,
     pub group_id: Option<u32>,
+    /// Whether `group_id` names a raid group
+    /// (`Group::isRaidGroup`): mirrored from the
+    /// actor `Group` alongside `group_id`
+    /// (`sync_entity_group`; F4 population). The
+    /// kill-credit raid gate reads it; unset reads
+    /// as a normal group.
+    pub group_is_raid: bool,
     /// Group loot settings mirrored from the actor
     /// `Group` (`sync_entity_group`): method byte
     /// (0 FFA, 1 round robin, 2 master, 3 group,
@@ -464,6 +471,52 @@ pub struct Player {
     /// it; the stashed pet's *row* round-trips through
     /// `character_pet` instead).
     pub temporary_unsummoned_pet_number: u32,
+    /// Quest share-info (`Player::m_questShareInfo`,
+    /// `QuestHandler.cpp` PUSH trio, F4): the sharer's guid
+    /// plus the offered quest id. Runtime-only, never
+    /// persisted (the oracle keeps it in a plain member;
+    /// logout clears it with the entity).
+    pub quest_share: Option<QuestShareInfo>,
+    /// Pending summon destination (`Player::m_summon_mapid/_x/_y/_z`,
+    /// `Player.cpp:19433` `SummonIfPossible`, F4): set by the
+    /// summon-request path, consumed by `CMSG_SUMMON_RESPONSE`.
+    /// Runtime-only, never persisted; an expired request
+    /// auto-declines like the oracle (`m_summon_expire`).
+    pub pending_summon: Option<PendingSummon>,
+    /// Active cinematic entry (`Player::m_currentCinematicEntry`,
+    /// `Player.cpp:1474/1485`, F4): nonzero while a camera-GO
+    /// cinematic runs; `CMSG_COMPLETE_CINEMATIC` clears it.
+    /// Runtime-only, never persisted.
+    pub cinematic_entry: u32,
+    /// Far-sight viewpoint (`Player::GetFarSightGuid`,
+    /// `MiscHandler.cpp:1237`, F4): empty while unset. Set by
+    /// the far-sight spell effect (not yet landed); the
+    /// FARSIGHT opcode arms read it. Runtime-only.
+    pub farsight: ObjectGuid,
+}
+
+/// Quest share-info: who offered which quest
+/// (`Player::QuestShareInfo`, `QuestHandler.cpp:121-172`, F4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuestShareInfo {
+    /// The sharing player.
+    pub sharer: ObjectGuid,
+    /// The offered quest id.
+    pub quest: u32,
+}
+
+/// Pending summon destination (`Player::SummonIfPossible`,
+/// `Player.cpp:19433-19460`, F4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendingSummon {
+    /// Destination map.
+    pub map_id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// Oracle `m_summon_expire`: accept on/before this
+    /// unix instant auto-declines after it.
+    pub expires_unix: u64,
 }
 
 /// Why materialization refused the character (the
@@ -742,6 +795,7 @@ impl Player {
             guild_id: 0,
             guild_rank: 0,
             group_id: load.group_id,
+            group_is_raid: false,
             group_loot_method: 3,
             group_loot_threshold: 2,
             group_loot_master_low: 0,
@@ -763,6 +817,10 @@ impl Player {
             combo_points: 0,
             combo_target: ObjectGuid::EMPTY,
             temporary_unsummoned_pet_number: 0,
+            quest_share: None,
+            pending_summon: None,
+            cinematic_entry: 0,
+            farsight: ObjectGuid::EMPTY,
             deferred: DeferredLoad {
                 auras: std::mem::take(&mut load.auras),
                 spells: std::mem::take(&mut load.spells),

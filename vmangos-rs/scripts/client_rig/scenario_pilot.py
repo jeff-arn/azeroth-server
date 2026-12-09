@@ -2,7 +2,8 @@
 """RigPilot spike: sensor-driven control instead of screenshot steering.
 
 Arranges each case character by SQL in the deterministic GM Island
-arena (JEF-271: fixed dummy/player geometry on map 1, mage 24 yd,
+arena (JEF-271: fixed dummy/player geometry on map 1, mage 19 yd
+(JEF-291 D40: 24 yd left Fire Blast outside its 20 yd range),
 warrior 3.5 yd melee; with every case spell granted and placed on
 its action slot),
 then drives the real client only at the boundaries
@@ -57,31 +58,37 @@ import server  # noqa: E402
 # within 150 yd is the stationary friendly Spirit Healer ~93 yd
 # away (faction 35); zero live Timber Wolf / Stonetusk Boar
 # map-wide (the preflight count in create_dummy enforces exactly
-# the dummy). Dummies sit 12 yd apart in y, each out of the
-# other's spell range (mage player to boar 36 yd vs 35 yd max
-# range; warrior player to wolf 8.5 yd vs 5 yd Rend), so a
-# mis-targeted cast fizzles out of range instead of PASSing on
-# the wrong target — and the segment identity gate fails loudly.
+# the dummy). Dummies sit 17 yd apart in y (JEF-291 D40: the
+# wolf moved 5 yd south along the validated ray so the mage
+# arranges 19 yd — inside Fire Blast's 20 yd range), each out of
+# the other's spell range (mage player to boar still 36 yd vs
+# 35 yd max range; warrior player to wolf 13.5 yd vs 5 yd Rend),
+# so a mis-targeted cast fizzles out of range instead of PASSing
+# on the wrong target — and the segment identity gate fails loudly.
 CHARACTERS = {
     "mage": {
         "guid": 900014,
         "row_y": 190,
         # Timber Wolf dummy (entry 69: faction 32, level 2 — same
         # faction as the retired Ragged Young Wolf source) at
-        # parsed ground 13.02 (flat +-0.15 over 6 yd). Player
-        # 24 yd south (JEF-260 initiation envelope, preserved) on
-        # a monotonic 8.81->13.02 ray with no crest; player z is
-        # dummy ground +1 (falls ~5 yd — gentle for the 10 HP
-        # death case). Facing is computed toward the dummy. The
-        # death case overrides to melee (case arrange_dist).
+        # interpolated ground 12.10 (JEF-291 D40: 5 yd south of
+        # the parsed 13.02 spot along the monotonic 8.81->13.02
+        # ray, no crest; the run's coordinate read-back validates
+        # the placement). Player 19 yd south (inside every mage
+        # spell's range, including Fire Blast's 20 yd — the S9d
+        # RED ran at 24 yd, outside it) on the same ray; player
+        # z is dummy ground +1 (falls ~5 yd — gentle for the
+        # 10 HP death case). Facing is computed toward the
+        # dummy. The death case overrides to melee (case
+        # arrange_dist).
         "map": 1,
         "dummy_guid": 990705,
         "dummy_entry": 69,
         "target": "Timber Wolf",
-        "arena_dummy": (16224.0, 16256.0, 13.02),
+        "arena_dummy": (16224.0, 16251.0, 12.10),
         "arena_ray": (0.0, -1.0),
         "dummy_respawn": (2, 3),
-        "arrange_dist": 24.0,
+        "arrange_dist": 19.0,
         "arrange_dz": 1.0,
     },
     "warrior": {
@@ -144,15 +151,18 @@ CASES = [
         "spell": "Pyroblast",
         "spell_id": 11366,
         "button": 4,
-        # ActionButton5's stock coordinate (24+38*4 = x=176)
-        # lands in its dead left edge: run 014418 held a
-        # guaranteed dummy target 60 s+ (ar=1, bands=0001,
-        # thp=100) with zero STARTs and no tooltip on stock,
-        # while button-1 coordinates STARTed 4/6 in run
-        # 012613. Brightness profiling puts B5's live content
-        # at ~184-220, so click near center; the DB slot stays
-        # 4 (sensor oracle + icon).
+        # ActionButton5's mouse coordinate is unreliable: stock
+        # 176 went silent 60 s+ in run 014418 AND the profiled
+        # 196 went silent in four December-9 runs (live yellow
+        # target, zero STARTs, zero UI errors), while /cast and
+        # keypress "5" START + kill the same spell in the same
+        # geometry — the server is proven innocent, the fault
+        # is input-side (JEF-291 D40; button-5 hitbox forensics
+        # bundled for a harness follow-up). Drive it by keybind
+        # like a player: same button, no coordinates. The DB
+        # slot stays 4 (sensor oracle + icon).
         "click_x": 196,
+        "keypress": "5",
         "min_level": 20,
         # Long-cast pacing: rank 1 casts 6 s (SpellCastTimes
         # 171), so the loop's 2 s reclick would restart it
@@ -166,14 +176,10 @@ CASES = [
         # stealing that verdict or PASSing on a wanderer.
         "no_tab": True,
     },
-    # Opt-in only (JEF-260): Scorch R1 (2948: 1.5 s, 30 yd,
-    # 50 mana, needs 22) is sensor-compatible (unit target,
-    # health-drop) but never initiated in three runs — all on
-    # the dead-B5 stock coordinate (x=176) proven in 014418,
-    # two of them also targeting live wanderers. Never honestly
-    # tested; carries click_x=196 for a future disposition run.
-    # Kept unrun here (retry budget spent on the coordinate
-    # question, not the spell).
+    # Opt-in (JEF-291 D40): Scorch R1 (2948: 1.5 s, 30 yd,
+    # 50 mana, needs 22) shares button 4 with Pyroblast, so it
+    # rides the same keybind trigger — the button-5 mouse
+    # coordinate goes silent for it too.
     {
         "key": "scorch",
         "char": "mage",
@@ -181,6 +187,7 @@ CASES = [
         "spell_id": 2948,
         "button": 4,
         "click_x": 196,
+        "keypress": "5",
         "min_level": 22,
         "opt_in": True,
     },
@@ -331,8 +338,8 @@ CASES = [
     # the victim's HP, so a timeout distinguishes a miss (no HP
     # drop) from non-retaliation (drop, no death) in the RESULT
     # detail. JEF-274: the mage arranges IN MELEE (2.5 yd, the
-    # death wire probe's approach distance) instead of the 24 yd
-    # ray — run 112428 proved the pull lands from range
+    # death wire probe's approach distance) instead of the
+    # ranged ray — run 112428 proved the pull lands from range
     # (thp 61) but the stationary movement_type-0 dummy never
     # closes 24 yd in 90 s, so the 10-HP mage waits untouched.
     # Melee-in-place retaliation needs no chase. spell_id/button
@@ -441,6 +448,89 @@ CASES = [
             {"spell": "Fireball", "spell_id": 133, "button": 0},
         ],
         "opt_in": True,
+    },
+    # Opt-in, JEF-291 D13 blocked-half proof: the Factory Door
+    # wall (WALL_GO) stands mid-ray between the mage arrange spot
+    # and the wolf dummy. Geometry is identical to the default
+    # batch (19 yd, in range), but the S1 cast LOS arm must
+    # refuse every cast through the wall. The verdict is the
+    # addon's loswatch silent-window PASS (range proven, zero
+    # STARTs, zero damage across 60 s): build 5875 never
+    # surfaces SMSG_CAST_RESULT as a UI error (out-of-range
+    # runs show none), so no positive block event exists. The
+    # wall-less default batch is the positive control (same
+    # spells land there, same click path). Stays opt-in: a
+    # negative-half proof, not a protocol gate. Never walks:
+    # stepping around the wall would invalidate the block.
+    {
+        "key": "los-wall",
+        "char": "mage",
+        "spell": "Fire Blast",
+        "spell_id": 2136,
+        "button": 3,
+        "kind": "loswall",
+        "opt_in": True,
+        "expect": "RESULT|PASS|loswatch",
+        "expect_re": r"RESULT\|PASS\|loswatch\|blocked\|.*target=Timber Wolf",
+    },
+    # Opt-in, JEF-291 D40 button-4 input control: the keybind
+    # path ("5") activates the same button without mouse
+    # coordinates. Proves the spell+server when the click
+    # coordinate goes silent (chatcast trigger below proved
+    # the server innocent first: /cast START + kill).
+    {
+        "key": "keypress-pyro",
+        "char": "mage",
+        "spell": "Pyroblast",
+        "spell_id": 11366,
+        "button": 4,
+        "kind": "damage",
+        "keypress": "5",
+        "click_interval": 10.0,
+        "no_tab": True,
+        "opt_in": True,
+        "expect": "RESULT|PASS|sensor|Pyroblast",
+        "expect_re": r"RESULT\|PASS\|sensor\|Pyroblast\|target-gone-after-band",
+    },
+    # Opt-in, JEF-291 D40 dead-click oracle: one-shot dump of
+    # action slot 5's usable/mana/range/cooldown/current state
+    # (the facts behind the stock button art) at the arranged
+    # spot with the wolf targeted. Pyroblast rides along for
+    # the grant so the slot holds the arranged spell. The
+    # verdict is post-logout: the ACTSTATE line is recorded.
+    {
+        "key": "actstate-5",
+        "char": "mage",
+        "spell": "Pyroblast",
+        "spell_id": 11366,
+        "button": 4,
+        "kind": "actstate",
+        "slot": 5,
+        "opt_in": True,
+        "expect": "ACTSTATE|slot=5",
+        # JEF-291 D40 hitbox map: hover each candidate x over
+        # the button row and screenshot the tooltip, pinning
+        # the true hitbox when clicks go silent. 24/138 are
+        # known-good controls (fireball/fire-blast tooltips must
+        # appear — proving mouse mapping and tooltip delivery).
+        "hover_xs": [24, 138, 160, 176, 196, 216],
+    },
+    # Opt-in, JEF-291 D15 area-flag proof: the addon dumps the
+    # client's resolved zone texts at the arranged arena spot
+    # (GM Island, AreaTable 876). The verdict is post-logout:
+    # the ZONE line names the pinned zone. Tavern entry and
+    # GO-interact stays manual: no rest-flagged area and no
+    # lootable/gossip GO exist on the arena (all 42 tavern
+    # triggers are map 0; arena GOs are chairs + one mailbox
+    # with no deterministic verdict path), so there is nothing
+    # to arrange into.
+    {
+        "key": "zone-read",
+        "char": "mage",
+        "spell": "zonewatch",
+        "kind": "zone",
+        "opt_in": True,
+        "expect": "ZONE|zone=GM Island",
     },
 ]
 
@@ -636,13 +726,81 @@ def create_npc(info: str, guid: int, entry: int, name: str, pos: tuple, facing: 
     return {"spawn_guid": int(guid), "entry": int(entry), "position": [x, y, z]}
 
 
+# JEF-291 D13 blocked-half fixture: a real door GO with extractor
+# collision (Factory Door entry 13965, display 394 Deadminedoor01:
+# ~1.8 x 8.9 x 7.4 yd bounds in temp_gameobject_models, .vmo
+# present) planted mid-ray between the mage arrange spot and the
+# wolf dummy. TYPE_DOOR files into the dynamic tree (not
+# losOK-excluded, not server-only) and state 1 (GO_STATE_READY)
+# marks it collision-enabled, so the S1 cast LOS arm refuses
+# casts through it while the wall-less batch (same geometry,
+# same config) stays green as the positive control. Yaw pi/2
+# lays the door's long axis across the ray.
+WALL_GO = {
+    "guid": 990708,
+    "entry": 13965,
+    "name": "Factory Door",
+    "pos": (16224.0, 16241.5, 10.3),
+    "yaw": 1.5708,
+    "map": 1,
+}
+
+
+def create_wall_go(info: str) -> dict:
+    """Insert the D13 blocking wall (pre-server-start, like dummies).
+
+    Same discipline as create_npc: INSERT, coordinate read-back,
+    unique-name preflight (exactly 1 Factory Door on map 1).
+    The caller deletes the row again in teardown."""
+    guid = int(WALL_GO["guid"])
+    entry = int(WALL_GO["entry"])
+    x, y, z = (float(v) for v in WALL_GO["pos"])
+    yaw = float(WALL_GO["yaw"])
+    server.sql(info, "mangos", f"DELETE FROM gameobject WHERE guid={guid}")
+    server.sql(
+        info,
+        "mangos",
+        "INSERT INTO gameobject (guid,id,map,position_x,position_y,"
+        "position_z,orientation,rotation0,rotation1,rotation2,rotation3,"
+        "spawntimesecsmin,spawntimesecsmax,animprogress,state,spawn_flags,"
+        "visibility_mod,patch_min,patch_max) "
+        f"VALUES ({guid},{entry},1,{x:.3f},{y:.3f},{z:.3f},{yaw:.5f},"
+        "0,0,0,0,900,900,100,1,0,0,0,10)",
+    )
+    placed = server.sql(
+        info,
+        "mangos",
+        f"SELECT position_x,position_y,position_z FROM gameobject WHERE guid={guid}",
+    )
+    try:
+        px, py, pz = (float(v) for v in placed.split("\t")[:3])
+    except ValueError:
+        raise RuntimeError(f"wall {guid} row unreadable after INSERT: {placed!r}")
+    if abs(px - x) > 0.02 or abs(py - y) > 0.02 or abs(pz - z) > 0.02:
+        raise RuntimeError(f"wall {guid} misplaced: want ({x:.3f},{y:.3f},{z:.3f}) got ({px:.3f},{py:.3f},{pz:.3f})")
+    same_name = server.sql(
+        info,
+        "mangos",
+        "SELECT COUNT(*) FROM gameobject g JOIN gameobject_template t ON t.entry=g.id "
+        f"WHERE t.name='{WALL_GO['name']}' AND g.map=1",
+    )
+    if same_name.strip() != "1":
+        raise RuntimeError(f"wall name {WALL_GO['name']!r} not unique on map 1: count={same_name!r}")
+    return {"spawn_guid": guid, "entry": entry, "position": [x, y, z]}
+
+
+def delete_wall_go(info: str, guid: int) -> None:
+    """Remove the D13 wall row so the next boot spawns clean."""
+    server.sql(info, "mangos", f"DELETE FROM gameobject WHERE guid={int(guid)}")
+
+
 def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[dict]) -> dict:
     """Place the case character (offline) at its arrange distance.
 
     The character stands its arrange distance from the dummy
-    along the arena ray (mage 24 yd, inside the JEF-260
-    initiation envelope; warrior 3.5 yd, inside Rend's ~5 yd
-    range — both preserved from the starter-zone geometry).
+    along the arena ray (mage 19 yd, inside every mage spell's
+    range per JEF-291 D40; warrior 3.5 yd, inside Rend's ~5 yd
+    range).
     Height is the dummy's parsed ground height plus the
     character's step-down (mage +1 falls ~5 yd to the ray foot;
     warrior +8 is the proven fall-to-ground shape). An explicit
@@ -656,7 +814,7 @@ def arrange_near_dummy(info: str, dummy: dict, char_key: str, run_cases: list[di
     guid_s = dummy["spawn_guid"]
     entry_s = dummy["entry"]
     # Stand the character's arrange distance from the dummy
-    # along the fixed arena ray (mage 24 yd, inside every ranged
+    # along the fixed arena ray (mage 19 yd, inside every ranged
     # spell's initiation envelope on a no-crest monotonic ray;
     # warrior 3.5 yd, inside Rend's ~5 yd range). A case-level
     # arrange_dist/arrange_dz overrides the character default
@@ -1033,7 +1191,7 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
                         time.sleep(2)
                         golden.chat(f"/target {CHARACTERS[case['char']]['target']}")
                         time.sleep(2)
-                    rig.click(click_x, 744)
+                    trigger_cast(case, click_x)
                     last_cast = time.time()
             elif final_color == "red":
                 if case.get("pulse"):
@@ -1080,6 +1238,155 @@ def run_spell_case(steps: golden.Steps, case: dict, index: int) -> dict:
     }
 
 
+def trigger_cast(case: dict, click_x: int) -> None:
+    """Fire one cast attempt: mouse click, keybind, or typed /cast.
+
+    JEF-291 D40: the typed /cast path (CastSpellByName) bypasses
+    the action button entirely, and the keybind path ("5")
+    activates the same button without mouse coordinates — so a
+    dead button coordinate cannot eat the attempt either way.
+    The sensor, strip, and segment verifier are identical for
+    all three fingers; keypress stays closest to the original
+    (same button), chatcast is the button-independent control.
+    """
+    if case.get("chatcast"):
+        golden.chat(f"/cast {case['spell']}")
+    elif case.get("keypress"):
+        rig.key(str(case["keypress"]))
+    else:
+        rig.click(click_x, 744)
+
+
+def run_loswall_case(steps: golden.Steps, case: dict, index: int) -> dict:
+    """Blocked-LOS proof: identical geometry, wall present, no cast lands.
+
+    Arms the addon's loswatch (range oracle on the spell slot),
+    targets the wolf, and clicks the instant Fire Blast steadily
+    across the watch window. Every cast must be refused
+    server-side (S1 LOS arm) with no client-visible event at
+    all — the loswatch PASS mints on the silent window (range
+    proven, zero STARTs, zero damage). Never walks: stepping
+    around the wall would invalidate the block, so a non-yellow
+    start fails fast as arrange-invalid. The strip terminal (green) is the live
+    verdict; the flushed PASS line plus zero SPELLCAST_START is
+    asserted post-logout in main().
+    """
+    key = case["key"]
+    golden.chat(f"/rig loswatch {case['spell']}")
+    time.sleep(2)
+    golden.chat(f"/target {CHARACTERS[case['char']]['target']}")
+    time.sleep(2)
+    golden.shot_checked(steps, f"{index:02d}-{key}-target")
+    initial = status_color()
+    if initial != "yellow":
+        steps.record(f"{key}-sensor-target", False, f"want yellow, got {initial}")
+        golden.chat("/rig stop loswall-not-in-range")
+        time.sleep(3)
+        golden.shot_checked(steps, f"{index:02d}-{key}-arrange-invalid")
+        print(f"PILOT-ARRANGE-INVALID ({key}): not-in-range-at-spawn")
+        return {
+            "case": key,
+            "kind": "loswall",
+            "spell": case["spell"],
+            "spell_id": case["spell_id"],
+            "initial": initial,
+            "final": status_color(),
+            "ok": False,
+            "expect": case.get("expect") or "RESULT|PASS|loswatch",
+            "expect_re": case.get("expect_re"),
+        }
+    steps.record(f"{key}-sensor-target", True, initial)
+    click_x = int(case.get("click_x", 24 + 38 * int(case.get("click_slot", case["button"]))))
+    saw_green = False
+    attempts = 0
+    # The blocked PASS mints on the addon's 60 s window; wait it
+    # out with margin, clicking steadily on yellow.
+    deadline = time.time() + 80
+    last_cast = 0.0
+    while time.time() < deadline:
+        final_color = status_color()
+        if final_color == "green":
+            saw_green = True
+            break
+        if final_color == "yellow" and time.time() - last_cast >= 3.0:
+            rig.click(click_x, 744)
+            attempts += 1
+            last_cast = time.time()
+        time.sleep(0.2)
+    steps.record(f"{key}-attempts", attempts >= 5, f"clicks sent={attempts}")
+    if not saw_green:
+        golden.chat("/rig stop loswall-no-block-error")
+        time.sleep(3)
+    golden.shot_checked(steps, f"{index:02d}-{key}-after")
+    final_color = status_color()
+    ok = final_color == "green"
+    steps.record(f"{key}-blocked", ok, f"final={final_color}")
+    return {
+        "case": key,
+        "kind": "loswall",
+        "spell": case["spell"],
+        "spell_id": case["spell_id"],
+        "initial": initial,
+        "final": final_color,
+        "ok": ok,
+        "expect": case.get("expect") or "RESULT|PASS|loswatch",
+        "expect_re": case.get("expect_re"),
+    }
+
+
+def run_actstate_case(steps: golden.Steps, case: dict, index: int) -> dict:
+    """Dead-click oracle: dump the action slot state, no cast.
+
+    Targets the wolf (so range/usable read against the live
+    target), issues one-shot /rig actstate, and screenshots.
+    The verdict is post-logout (the ACTSTATE line).
+    """
+    key = case["key"]
+    golden.chat(f"/target {CHARACTERS[case['char']]['target']}")
+    time.sleep(2)
+    golden.chat(f"/rig actstate {int(case.get('slot', 5))}")
+    time.sleep(4)
+    golden.shot_checked(steps, f"{index:02d}-{key}-actstate")
+    for hx in case.get("hover_xs") or []:
+        rig.dexec("xdotool", "mousemove", str(int(hx)), "735")
+        time.sleep(2)
+        golden.shot_checked(steps, f"{index:02d}-{key}-hover-{int(hx)}")
+    steps.record(f"{key}-dumped", True, "actstate issued")
+    return {
+        "case": key,
+        "kind": "actstate",
+        "spell": case["spell"],
+        "initial": "n/a",
+        "final": "green",
+        "ok": True,
+        "expect": case.get("expect") or "ACTSTATE|slot=",
+    }
+
+
+def run_zone_case(steps: golden.Steps, case: dict, index: int) -> dict:
+    """Area-flag read proof: dump the client's resolved zone texts.
+
+    One-shot /rig zonewatch at the arranged arena spot; the
+    verdict is post-logout (the ZONE line names the pinned
+    zone). Always live-oks: a missing line fails the flushed
+    check in main().
+    """
+    key = case["key"]
+    golden.chat("/rig zonewatch")
+    time.sleep(4)
+    golden.shot_checked(steps, f"{index:02d}-{key}-zone")
+    steps.record(f"{key}-dumped", True, "zonewatch issued")
+    return {
+        "case": key,
+        "kind": "zone",
+        "spell": case["spell"],
+        "initial": "n/a",
+        "final": "green",
+        "ok": True,
+        "expect": case.get("expect") or "ZONE|zone=",
+    }
+
+
 # Frames per visual burst (JEF-264): a pre-click negative control
 # plus frames spanning the 1.5 s Fireball cast. Each in-container
 # `import -window root` costs ~1 s, so back-to-back captures pace
@@ -1091,7 +1398,7 @@ def run_visual_castbar_case(steps: golden.Steps, case: dict, index: int) -> dict
     """Timed-cast visual gate: the stock bar must fill OVER TIME.
 
     Same proven mage geometry as the default fireball case
-    (button 0, stock coordinate, 24 yd arrange), same sensor, but
+    (button 0, stock coordinate, 19 yd arrange), same sensor, but
     between the first click and the strip terminal the host
     captures a fixed burst of full-screen frames in-container.
     The burst never steers anything — the walk/click loop below
@@ -2292,6 +2599,13 @@ def main() -> int:
                 )
                 result["npcs"]["trainer"] = npc
                 steps.record("npc-spawn-trainer", True, f"guid {npc['spawn_guid']}")
+            # JEF-291 D13: the blocking wall shares the pre-start
+            # spawn window (same boot-visibility rules as dummies).
+            result["wall"] = None
+            if any(case.get("kind") == "loswall" for case in cases):
+                wall = create_wall_go(info0)
+                result["wall"] = wall
+                steps.record("wall-spawn", True, f"guid {wall['spawn_guid']}")
         except RuntimeError as exc:
             steps.record("dummy-spawn", False, str(exc))
             return finish(ad, result, 2)
@@ -2408,6 +2722,24 @@ def main() -> int:
                 if not row["ok"]:
                     exit_code = 1
                 continue
+            if kind == "loswall":
+                row = run_loswall_case(steps, case, index)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
+            if kind == "zone":
+                row = run_zone_case(steps, case, index)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
+            if kind == "actstate":
+                row = run_actstate_case(steps, case, index)
+                result["cases"].append(row)
+                if not row["ok"]:
+                    exit_code = 1
+                continue
             if case.get("multicast"):
                 # Multi-cast: all casts run inside this world
                 # session (no relog between them); one row per
@@ -2482,6 +2814,33 @@ def main() -> int:
                 "sensor PASS in collected files" if present else "missing sensor result",
             ):
                 exit_code = 1
+        # JEF-291 post-logout asserts for the new kinds.
+        for row in result["cases"]:
+            if row.get("kind") == "loswall":
+                tag = row["case"]
+                # The block must be silent on the cast-state
+                # channel: no START may fire in a wall run (an
+                # unblocked mis-arrange would START like the
+                # batch control).
+                starts = blob.count("SPELLCAST_START")
+                if not steps.record(tag + "-no-start", starts == 0, f"SPELLCAST_START count={starts}"):
+                    exit_code = 1
+                # And no damage terminal may appear either.
+                damage = [line for line in blob.splitlines() if "target-health-drop" in line]
+                if not steps.record(tag + "-no-damage", not damage, f"health-drop lines={len(damage)}"):
+                    exit_code = 1
+            if row.get("kind") == "zone":
+                tag = row["case"]
+                zline = next((line for line in flushed.splitlines() if "ZONE|zone=" in line), "")
+                steps.record(tag + "-zone-line", bool(zline), zline[-160:] or "no ZONE line")
+                if not zline:
+                    exit_code = 1
+            if row.get("kind") == "actstate":
+                tag = row["case"]
+                aline = next((line for line in flushed.splitlines() if "ACTSTATE|slot=" in line), "")
+                steps.record(tag + "-actstate-line", bool(aline), aline[-160:] or "no ACTSTATE line")
+                if not aline:
+                    exit_code = 1
         # JEF-275 gear post-logout asserts: the client-visible
         # bag layout (bagscan grounds the Lua<->server slot
         # mapping), the sensor-API callability probe, and the
@@ -2551,7 +2910,10 @@ def main() -> int:
         needs_start = any(
             # Channels (Evocation) fire CHANNEL_START, not timed
             # SPELLCAST_START (run 024009: chan_start=1, start=0).
-            case.get("multicast") or case.get("kind", "damage") in ("damage", "xp")
+            # Instants (Fire Blast) never fire START on 5875
+            # either (021109: START=0 with a health-drop PASS), so
+            # an instant-only selection cannot satisfy this leg.
+            (case.get("multicast") or case.get("kind", "damage") in ("damage", "xp")) and not case.get("instant")
             for case in cases
         )
         if not steps.record(
@@ -2576,6 +2938,11 @@ def main() -> int:
                 delete_dummy(server.login_info(ad), int(npc["spawn_guid"]))
             except RuntimeError as exc:
                 print(f"npc cleanup failed: {exc}")
+        if result.get("wall"):
+            try:
+                delete_wall_go(server.login_info(ad), int(result["wall"]["spawn_guid"]))
+            except RuntimeError as exc:
+                print(f"wall cleanup failed: {exc}")
         if any(case.get("kind") == "gear" for case in cases):
             # Grant hygiene safety net (the runner deletes these
             # post-verdict; this covers aborted runs): the JEF-275

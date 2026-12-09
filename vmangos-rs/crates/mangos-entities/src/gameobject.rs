@@ -1,10 +1,15 @@
 //! The `GameObject` aggregate and the DB-spawn path (load from
 //! DB + create).
 //!
-//! Deferred: use/loot/trap/door logic, transport motion
-//! (transports create static here; their update is a map
-//! system), despawn/respawn ticking (state recorded),
-//! zone-script create notification.
+//! Load-complete: the DB-spawn create path (template + position +
+//! rotation + state + respawn bookkeeping) mirrors the oracle create side.
+//! Deferred interaction (recorded permanent deviation for the load lane,
+//! JEF-290): use/loot/trap/door dispatch (`GameObject::Use` in
+//! `GameObject.cpp:1352`, `UseDoorOrButton` in `:1324`, loot state in
+//! `:2174`) needs player-use + loot + map trigger systems beyond spawn
+//! load. Also deferred: transport motion (transports create static here;
+//! their update is a map system), despawn/respawn ticking (state
+//! recorded), zone-script create notification.
 
 use mangos_guid::{HighGuid, TypeId};
 use mangos_movement::movement_info::Position;

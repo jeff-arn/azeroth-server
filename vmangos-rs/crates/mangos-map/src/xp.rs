@@ -475,9 +475,9 @@ impl Map {
     }
 
     /// Quest kill credit (`KilledMonsterCredit`
-    /// distribution match the XP recipient set;
-    /// raid-group exclusion unmodeled, groups here
-    /// carry no raid flag).
+    /// distribution match the XP recipient set; the
+    /// raid-group gate lives in the shared credit
+    /// tail, kill arm only).
     pub(crate) fn quest_kill_credit(&mut self, victim: ObjectGuid, killer: Option<ObjectGuid>) {
         let Some(killer) = killer else {
             return;
@@ -537,6 +537,15 @@ impl Map {
         }
     }
 
+    /// Raid-group membership for the kill-credit
+    /// gate: reads the actor-mirrored raid flag
+    /// (F4 populates it alongside `group_id`).
+    fn player_in_raid(&self, player_guid: ObjectGuid) -> bool {
+        self.players
+            .get(&player_guid)
+            .is_some_and(|e| e.player.group_is_raid)
+    }
+
     /// One player's `KilledMonsterCredit` body.
     pub(crate) fn quest_kill_credit_one(
         &mut self,
@@ -554,7 +563,7 @@ impl Map {
     /// `exclude_exploration` adds the `TalkedToCreature`
     /// quest-level gate (exploration/event quests never
     /// advance on talk; kill credit has no such gate).
-    fn credit_creature_or_go(
+    pub(crate) fn credit_creature_or_go(
         &mut self,
         player_guid: ObjectGuid,
         guid: ObjectGuid,
@@ -562,6 +571,8 @@ impl Map {
         exclude_exploration: bool,
     ) {
         use mangos_protocol::buffer::PacketWriter;
+        // Raid-group gate (`Player.cpp:13921`), kill arm only.
+        let in_blocked_raid = !exclude_exploration && self.player_in_raid(player_guid);
         // Snapshot candidate quests first (borrow
         // discipline against the stores).
         let candidates: Vec<u32> = {
@@ -585,6 +596,9 @@ impl Map {
                 && (q.special_flags & QUEST_SPECIAL_FLAG_EXPLORATION_OR_EVENT != 0
                     || q.req_creature_or_go_ids.iter().all(|id| *id == 0))
             {
+                continue;
+            }
+            if in_blocked_raid && !q.is_allowed_in_raid() {
                 continue;
             }
             for idx in 0..4 {

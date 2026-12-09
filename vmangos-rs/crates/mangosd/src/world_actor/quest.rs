@@ -1002,7 +1002,76 @@ impl World {
                     map.scripts_start_quest_start(q.start_script, npc_guid, player);
                 }
             }
+            // Party-accept broadcast (`QuestHandler.cpp:150-172`, F4):
+            // same-map group members who can take the quest get
+            // share-info, a gossip close, and the confirm-accept
+            // packet. The `CanTakeQuest` failure notification to
+            // the member stays silent (no member invalid packet
+            // on this path).
+            self.broadcast_party_accept(id, actor_low, &q);
         }
+    }
+
+    /// Party-accept broadcast for one accepted quest
+    /// (`QuestHandler.cpp:150-172`, F4).
+    fn broadcast_party_accept(&mut self, _id: SessionId, actor_low: u32, q: &QuestTemplate) {
+        if q.quest_flags & QUEST_FLAGS_PARTY_ACCEPT == 0 {
+            return;
+        }
+        let Some(key) = self.player_group.get(&actor_low).copied() else {
+            return;
+        };
+        let member_lows: Vec<u32> = self
+            .groups
+            .get(&key)
+            .map(|group| group.members().iter().map(|slot| slot.guid_low).collect())
+            .unwrap_or_default();
+        for member_low in member_lows {
+            if member_low == actor_low {
+                continue;
+            }
+            let same_map = self.player_map.get(&member_low).copied()
+                == self.player_map.get(&actor_low).copied();
+            if !same_map {
+                continue;
+            }
+            let takeable = self
+                .player_map
+                .get(&member_low)
+                .copied()
+                .and_then(|map_key| self.maps.get(&map_key))
+                .and_then(|map| map.player(player_guid(member_low)))
+                .is_some_and(|player| {
+                    let mut reason = 0u32;
+                    quest_can_take(
+                        player,
+                        q,
+                        &self.deps.world_stores.quest_templates,
+                        false,
+                        &mut reason,
+                    )
+                });
+            if !takeable {
+                continue;
+            }
+            if let Some(member_session) = self.player_session.get(&member_low).copied() {
+                self.clear_gossip_menu(member_session);
+                self.reply_packet(
+                    member_session,
+                    confirm_accept_packet(player_guid(actor_low), q),
+                );
+            }
+            if let Some(map_key) = self.player_map.get(&member_low).copied()
+                && let Some(map) = self.maps.get_mut(&map_key)
+                && let Some(player) = map.player_mut(player_guid(member_low))
+            {
+                player.quest_share = Some(QuestShareInfo {
+                    sharer: player_guid(actor_low),
+                    quest: q.entry,
+                });
+            }
+        }
+        self.drain_map_events();
     }
 
     /// Questgiver-complete: no NPC is resolved here — the guid
@@ -1542,5 +1611,401 @@ impl World {
         };
         let reply = build_quest_query_response(q);
         self.reply_packet(id, reply);
+    }
+
+    /// Quest-share push (`QuestHandler.cpp:597`, F4): every other
+    /// group member first gets `SHARING_QUEST`, then the ladder —
+    /// too far, finished, have, can't-take, log-full, busy — and
+    /// eligible members get the details packet plus share-info.
+    /// Offline members stay silent (`GetFirstMember` null arm).
+    /// `SHARING_QUEST` mirrors the oracle even for members who
+    /// then fail a gate (the client shows sharing, then the
+    /// failure).
+    pub(super) fn on_push_quest_to_party(
+        &mut self,
+        id: SessionId,
+        actor_low: u32,
+        packet: &WorldPacket,
+    ) {
+        let Ok(quest_id) = packet.reader().read_u32_le() else {
+            return;
+        };
+        let stores = Arc::clone(&self.deps.world_stores);
+        let Some(q) = stores.quest_templates.get(quest_id).cloned() else {
+            return;
+        };
+        let Some(key) = self.player_group.get(&actor_low).copied() else {
+            return;
+        };
+        let member_lows: Vec<u32> = self
+            .groups
+            .get(&key)
+            .map(|group| group.members().iter().map(|slot| slot.guid_low).collect())
+            .unwrap_or_default();
+        let sharer_guid = player_guid(actor_low);
+        for member_low in member_lows {
+            if member_low == actor_low {
+                continue;
+            }
+            // Offline members stay silent (`GetFirstMember`
+            // null arm runs before any response).
+            if !self.player_map.contains_key(&member_low) {
+                continue;
+            }
+            self.send_push_response(id, member_low, push_msg::SHARING_QUEST);
+            if !self.push_member_eligible(id, actor_low, member_low, &q) {
+                continue;
+            }
+            if let Some(member_session) = self.player_session.get(&member_low).copied() {
+                let reply = build_quest_details(
+                    sharer_guid,
+                    &q,
+                    true,
+                    &stores.item_prototypes,
+                    self.config.rate_drop_money,
+                );
+                self.clear_gossip_menu(member_session);
+                self.reply_packet(member_session, reply);
+            }
+            if let Some(map_key) = self.player_map.get(&member_low).copied()
+                && let Some(map) = self.maps.get_mut(&map_key)
+                && let Some(player) = map.player_mut(player_guid(member_low))
+            {
+                player.quest_share = Some(QuestShareInfo {
+                    sharer: sharer_guid,
+                    quest: quest_id,
+                });
+            }
+        }
+        self.drain_map_events();
+    }
+
+    /// Push status gate (`QuestHandler.cpp:603-649` +
+    /// `SatisfyQuestStatus`, `Player.cpp:13442`, F4): `COMPLETE`
+    /// reads `FINISH_QUEST`, any other live (non-`NONE`) status
+    /// reads `HAVE_QUEST`, and `NONE`/absent passes the gate
+    /// (abandoned rows read as satisfied).
+    fn push_status_gate(status: i32) -> Option<u8> {
+        if status == QUEST_STATUS_COMPLETE {
+            return Some(push_msg::FINISH_QUEST);
+        }
+        if status != QUEST_STATUS_NONE {
+            return Some(push_msg::HAVE_QUEST);
+        }
+        None
+    }
+
+    /// Push eligibility ladder for one member, sending the
+    /// failure response to the sharer (`QuestHandler.cpp:603-649`).
+    /// Same-map 14 yd mirrors `QUEST_SHARE_DISTANCE`
+    /// (`Object.h:72`); the rewarded-quest edge rides
+    /// `quest_can_take` like `CanTakeQuest`.
+    fn push_member_eligible(
+        &mut self,
+        sharer_session: SessionId,
+        sharer_low: u32,
+        member_low: u32,
+        q: &QuestTemplate,
+    ) -> bool {
+        let member_key = self.player_map.get(&member_low).copied();
+        let sharer_key = self.player_map.get(&sharer_low).copied();
+        let (Some(member_key), Some(sharer_key)) = (member_key, sharer_key) else {
+            return false;
+        };
+        if member_key != sharer_key {
+            self.send_push_response(sharer_session, member_low, push_msg::TOO_FAR);
+            return false;
+        }
+        let in_range = self.maps.get(&member_key).is_some_and(|map| {
+            let (Some(a), Some(b)) = (
+                map.player(player_guid(sharer_low)),
+                map.player(player_guid(member_low)),
+            ) else {
+                return false;
+            };
+            let pa = a.unit.world.position();
+            let pb = b.unit.world.position();
+            let dx = pa.x - pb.x;
+            let dy = pa.y - pb.y;
+            let dz = pa.z - pb.z;
+            dx * dx + dy * dy + dz * dz <= QUEST_SHARE_DISTANCE * QUEST_SHARE_DISTANCE
+        });
+        if !in_range {
+            self.send_push_response(sharer_session, member_low, push_msg::TOO_FAR);
+            return false;
+        }
+        // `SatisfyQuestStatus` (`Player.cpp:13442`, F4): HAVE fires
+        // only for a live (non-`NONE`) status — abandoned rows read
+        // as satisfied, so a re-push proceeds to the take/log gates.
+        let (status, busy) = self
+            .maps
+            .get(&member_key)
+            .and_then(|map| map.player(player_guid(member_low)))
+            .map_or((0, false), |player| {
+                (player.quest_status(q.entry), player.quest_share.is_some())
+            });
+        if let Some(response) = Self::push_status_gate(status) {
+            self.send_push_response(sharer_session, member_low, response);
+            return false;
+        }
+        let takeable = self
+            .maps
+            .get(&member_key)
+            .and_then(|map| map.player(player_guid(member_low)))
+            .is_some_and(|player| {
+                let mut reason = 0u32;
+                quest_can_take(
+                    player,
+                    q,
+                    &self.deps.world_stores.quest_templates,
+                    false,
+                    &mut reason,
+                )
+            });
+        if !takeable {
+            self.send_push_response(sharer_session, member_low, push_msg::CANT_TAKE_QUEST);
+            return false;
+        }
+        if !self.has_free_quest_slot(member_low) {
+            self.send_push_response(sharer_session, member_low, push_msg::LOG_FULL);
+            return false;
+        }
+        if busy {
+            self.send_push_response(sharer_session, member_low, push_msg::BUSY);
+            return false;
+        }
+        true
+    }
+
+    /// Free quest-log slot (`CanAddQuest` log arm): any of the 20
+    /// slots unset.
+    fn has_free_quest_slot(&self, guid_low: u32) -> bool {
+        use mangos_protocol::update_field_table::offsets as uoff;
+        self.player_map
+            .get(&guid_low)
+            .copied()
+            .and_then(|map_key| self.maps.get(&map_key))
+            .and_then(|map| map.player(player_guid(guid_low)))
+            .is_some_and(|player| {
+                let values = player.unit.world.object.values();
+                (0..20u16).any(|slot| values.get_u32(uoff::PLAYER_QUEST_LOG_1_1 + slot * 3) == 0)
+            })
+    }
+
+    /// Quest confirm-accept (`QuestHandler.cpp:521`, F4): the
+    /// `PARTY_ACCEPT` + share-info + same-group/raid + `SHARABLE`
+    /// gates, then the quest add with no giver (nullptr, so no
+    /// duplicate DB-script run) and share-info clear. Silent on
+    /// every failed gate like the oracle.
+    pub(super) fn on_quest_confirm_accept(
+        &mut self,
+        id: SessionId,
+        actor_low: u32,
+        packet: &WorldPacket,
+    ) {
+        let Ok(quest_id) = packet.reader().read_u32_le() else {
+            return;
+        };
+        let stores = Arc::clone(&self.deps.world_stores);
+        let Some(q) = stores.quest_templates.get(quest_id).cloned() else {
+            return;
+        };
+        if q.quest_flags & QUEST_FLAGS_PARTY_ACCEPT == 0 {
+            return;
+        }
+        let Some(share) = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_key| self.maps.get(&map_key))
+            .and_then(|map| map.player(player_guid(actor_low)))
+            .and_then(|player| player.quest_share)
+        else {
+            return;
+        };
+        if share.quest != quest_id {
+            return;
+        }
+        let sharer_low = share.sharer.counter();
+        if !self.player_map.contains_key(&sharer_low) {
+            self.clear_quest_share(actor_low);
+            return;
+        }
+        let same_group = self.player_group.get(&actor_low).copied().and_then(|key| {
+            self.player_group
+                .get(&sharer_low)
+                .copied()
+                .filter(|sharer_key| *sharer_key == key)
+                .and_then(|_| self.groups.get(&key))
+        });
+        let Some(group) = same_group else {
+            return;
+        };
+        if q.is_allowed_in_raid() != group.is_raid() {
+            return;
+        }
+        if q.quest_flags & QUEST_FLAGS_SHARABLE != 0 {
+            let sharer_current = self
+                .player_map
+                .get(&sharer_low)
+                .copied()
+                .and_then(|map_key| self.maps.get(&map_key))
+                .and_then(|map| map.player(player_guid(sharer_low)))
+                .is_some_and(|player| player.quest_row(quest_id).is_some());
+            if !sharer_current {
+                return;
+            }
+        }
+        // (`QuestHandler.cpp:521`: the combined
+        // `SHARABLE|PARTY_ACCEPT` re-check is dead — `PARTY_ACCEPT`
+        // was already required above — so it is not mirrored.)
+        let takeable = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_key| self.maps.get(&map_key))
+            .and_then(|map| map.player(player_guid(actor_low)))
+            .is_some_and(|player| {
+                let mut reason = 0u32;
+                quest_can_take(player, &q, &stores.quest_templates, false, &mut reason)
+            });
+        if !takeable || !self.has_free_quest_slot(actor_low) {
+            return;
+        }
+        self.quest_add(id, actor_low, &q);
+        self.clear_quest_share(actor_low);
+    }
+
+    /// Push-result relay (`QuestHandler.cpp:657`, F4): the
+    /// member's accept/decline answer forwards to the sharer
+    /// with the member's guid, then own share-info clears
+    /// unconditionally. Silent without share-info.
+    pub(super) fn on_quest_push_result(
+        &mut self,
+        _id: SessionId,
+        actor_low: u32,
+        packet: &WorldPacket,
+    ) {
+        let mut reader = packet.reader();
+        let (Ok(_responder), Ok(msg)) = (reader.read_u64_le(), reader.read_u8()) else {
+            return;
+        };
+        let Some(share) = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_key| self.maps.get(&map_key))
+            .and_then(|map| map.player(player_guid(actor_low)))
+            .and_then(|player| player.quest_share)
+        else {
+            return;
+        };
+        let sharer_low = share.sharer.counter();
+        if let Some(sharer_session) = self.player_session.get(&sharer_low).copied() {
+            let mut writer = PacketWriter::new();
+            write_guid(&mut writer, player_guid(actor_low));
+            writer.write_u8(msg);
+            let mut reply = WorldPacket::new(opcode_id::MSG_QUEST_PUSH_RESULT);
+            reply.take_writer(writer);
+            self.reply_packet(sharer_session, reply);
+        }
+        self.clear_quest_share(actor_low);
+    }
+
+    /// Share-info clear (`Player::ClearQuestShareInfo`).
+    fn clear_quest_share(&mut self, guid_low: u32) {
+        if let Some(map_key) = self.player_map.get(&guid_low).copied()
+            && let Some(map) = self.maps.get_mut(&map_key)
+            && let Some(player) = map.player_mut(player_guid(guid_low))
+        {
+            player.quest_share = None;
+        }
+    }
+
+    /// Share-response packet to the sharer (`Player.cpp:14336`).
+    fn send_push_response(&mut self, id: SessionId, member_low: u32, msg: u8) {
+        let mut writer = PacketWriter::new();
+        write_guid(&mut writer, player_guid(member_low));
+        writer.write_u8(msg);
+        let mut reply = WorldPacket::new(opcode_id::MSG_QUEST_PUSH_RESULT);
+        reply.take_writer(writer);
+        self.reply_packet(id, reply);
+    }
+}
+
+/// `QUEST_FLAGS_PARTY_ACCEPT` (`QuestDef.h:158`, F4).
+const QUEST_FLAGS_PARTY_ACCEPT: u32 = 0x2;
+/// `QUEST_FLAGS_SHARABLE` (`QuestDef.h:160`, F4).
+const QUEST_FLAGS_SHARABLE: u32 = 0x8;
+/// `QUEST_SHARE_DISTANCE` (`Object.h:72`, F4).
+const QUEST_SHARE_DISTANCE: f32 = 14.0;
+
+/// Confirm-accept packet (`Player.cpp:14311`, F4): quest id,
+/// default-locale title (no quest-locale store on this side —
+/// same narrowing as the details arm), sharer guid.
+fn confirm_accept_packet(sharer: ObjectGuid, q: &QuestTemplate) -> WorldPacket {
+    let mut writer = PacketWriter::new();
+    writer.write_u32_le(q.entry);
+    writer.write_cstring(&q.title);
+    write_guid(&mut writer, sharer);
+    let mut packet = WorldPacket::new(opcode_id::SMSG_QUEST_CONFIRM_ACCEPT);
+    packet.take_writer(writer);
+    packet
+}
+
+/// Quest-party message codes (`QuestDef.h:62-69`, F4).
+pub mod push_msg {
+    /// `QUEST_PARTY_MSG_SHARING_QUEST`.
+    pub const SHARING_QUEST: u8 = 0;
+    /// `QUEST_PARTY_MSG_CANT_TAKE_QUEST`.
+    pub const CANT_TAKE_QUEST: u8 = 1;
+    /// `QUEST_PARTY_MSG_ACCEPT_QUEST` (client answer value,
+    /// forwarded verbatim by the relay — never constructed here).
+    #[allow(dead_code)]
+    pub const ACCEPT_QUEST: u8 = 2;
+    /// `QUEST_PARTY_MSG_DECLINE_QUEST` (client answer value,
+    /// forwarded verbatim by the relay — never constructed here).
+    #[allow(dead_code)]
+    pub const DECLINE_QUEST: u8 = 3;
+    /// `QUEST_PARTY_MSG_TOO_FAR`.
+    pub const TOO_FAR: u8 = 4;
+    /// `QUEST_PARTY_MSG_BUSY`.
+    pub const BUSY: u8 = 5;
+    /// `QUEST_PARTY_MSG_LOG_FULL`.
+    pub const LOG_FULL: u8 = 6;
+    /// `QUEST_PARTY_MSG_HAVE_QUEST`.
+    pub const HAVE_QUEST: u8 = 7;
+    /// `QUEST_PARTY_MSG_FINISH_QUEST`.
+    pub const FINISH_QUEST: u8 = 8;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::push_msg;
+    use super::{QUEST_STATUS_COMPLETE, QUEST_STATUS_NONE};
+    use crate::world_actor::World;
+
+    /// Push status gate (`SatisfyQuestStatus`, `Player.cpp:13442`):
+    /// abandoned (`NONE`) rows pass, `COMPLETE` reads `FINISH`,
+    /// every other live status reads `HAVE`.
+    #[test]
+    fn push_status_gate_honors_abandoned_rows() {
+        assert_eq!(World::push_status_gate(QUEST_STATUS_NONE), None);
+        assert_eq!(
+            World::push_status_gate(QUEST_STATUS_COMPLETE),
+            Some(push_msg::FINISH_QUEST)
+        );
+        for live in [
+            2, // `QUEST_STATUS_UNAVAILABLE`
+            3, // `QUEST_STATUS_INCOMPLETE`
+            4, // `QUEST_STATUS_AVAILABLE`
+            5, // `QUEST_STATUS_FAILED`
+        ] {
+            assert_eq!(
+                World::push_status_gate(live),
+                Some(push_msg::HAVE_QUEST),
+                "status {live} reads HAVE"
+            );
+        }
     }
 }

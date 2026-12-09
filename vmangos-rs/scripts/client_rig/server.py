@@ -149,6 +149,14 @@ def generate_confs(ad: pathlib.Path) -> dict[str, str]:
         text = set_conf(text, "WowPatch", "10")
     text = set_conf(text, "WorldServerPort", str(WORLD_PORT))
     text = set_conf(text, "BindIP", '"0.0.0.0"')
+    # JEF-291 D13: the rig server needs the LOS calc on — the
+    # bench template leaves vmap.enableLOS at its false default,
+    # and both LOS entry points fail open (clear) when disabled,
+    # so a dynamic-GO wall could never block. The wall-less
+    # default batch (same open-apron ray) is the control proving
+    # the static arena geometry stays clear with LOS on. Height
+    # stays off: the wall proof only needs the LOS raycast.
+    text = set_conf(text, "vmap.enableLOS", "1")
     text = set_conf(text, "LogsDir", f'"{logs}"')
     for key, value in parse_conf(text).items():
         if key.endswith("Database.Info"):

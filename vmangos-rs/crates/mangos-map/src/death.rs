@@ -516,11 +516,7 @@ impl Map {
         } else {
             gy.orientation
         };
-        self.events.push(MapEvent::TeleportPlayer {
-            player: guid,
-            map_id: gy.map_id,
-            position: Position::new(gy.x, gy.y, gy.z, facing),
-        });
+        self.emit_far_teleport(guid, gy.map_id, Position::new(gy.x, gy.y, gy.z, facing));
     }
 
     /// Corpse-reclaim-delay update (death-count

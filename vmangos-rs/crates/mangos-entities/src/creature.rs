@@ -12,8 +12,17 @@
 //! inputs, and the naked stat projections
 //! (stats + resistances copied from create values).
 //!
-//! Deferred: spawn auras and combat-field stat math (attack power,
-//! damage words), AI initialization, creature groups/linking and
+//! Implemented at load: spawn-aura ids land in `pending_auras` (addon list
+//! wins when present and non-empty, else the template list;
+//! `Creature.cpp:2742-2760`) and the map applies them after materialize
+//! (`map.rs` `materialize_creature` via `apply_aura_by_id`; oracle casts
+//! triggered spells in `LoadDefaultAuras`, `Creature.cpp:2704-2719`).
+//! Spawn-time combat-field stat math equals the oracle base ranges: with no
+//! mods the AP factor is 1.0 (`StatSystem.cpp:915-920`), so the field words
+//! equal the base ranges; aura-driven recompute rides
+//! `refresh_derived_stats` and the S9x3 damage lanes.
+//!
+//! Deferred: AI initialization, creature groups/linking and
 //! game-event overrides, loot-wield generation, flying
 //! ground-relocation for dead spawns (needs terrain height,
 //! supplied by the map layer), and equipment stat effects.

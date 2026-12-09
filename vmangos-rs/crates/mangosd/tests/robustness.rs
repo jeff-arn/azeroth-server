@@ -565,6 +565,10 @@ impl mangosd::world_actor::InstanceStore for FakeInstanceStore {
         Ok(())
     }
 
+    fn delete_group_bind(&self, _leader_low: u32, _instance_id: u32) -> Result<(), DbError> {
+        Ok(())
+    }
+
     fn load_instance_data(&self, _instance_id: u32) -> Result<Option<String>, DbError> {
         Ok(None)
     }

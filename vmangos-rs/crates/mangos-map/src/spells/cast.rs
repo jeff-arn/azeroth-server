@@ -189,11 +189,27 @@ impl Map {
             if explicit {
                 let unit_target = match target {
                     CastTarget::Unit(g) => Some(g),
-                    CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Corpse(_) => None,
+                    CastTarget::SelfCast
+                    | CastTarget::Dest(_)
+                    | CastTarget::Corpse(_)
+                    | CastTarget::Item(_) => None,
                 };
-                if unit_target != Some(self.combo_target(caster)) {
-                    let class =
-                        (self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
+                let class = (self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
+                // Overpower enable (`Unit.cpp:8966` attacker
+                // arm + `Spell.cpp:7109`): a warrior's combo
+                // mark only enables the cast while the 4s
+                // dodge window on that victim is live (the
+                // oracle clears the mark on
+                // `REACTIVE_OVERPOWER` expiry). JEF-289.
+                let overpower_live = class != 1
+                    || unit_target.is_some_and(|victim| {
+                        self.unit_base(caster).is_some_and(|u| {
+                            u.reactive_overpower.is_some_and(|(reactive, deadline)| {
+                                reactive == victim && deadline > self.now_ms
+                            })
+                        })
+                    });
+                if unit_target != Some(self.combo_target(caster)) || !overpower_live {
                     return fail(
                         self,
                         if class == 1 {
@@ -220,7 +236,10 @@ impl Map {
                         return fail(self, cast_result::FAILED_BAD_TARGETS);
                     }
                 }
-                CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Corpse(_) => {
+                CastTarget::SelfCast
+                | CastTarget::Dest(_)
+                | CastTarget::Corpse(_)
+                | CastTarget::Item(_) => {
                     return fail(self, cast_result::FAILED_BAD_IMPLICIT_TARGETS);
                 }
             }
@@ -977,6 +996,19 @@ impl Map {
             }
             CastTarget::Corpse(guid) => {
                 payload.write_u16_le(0x8000); // TARGET_FLAG_CORPSE_ALLY
+                payload.write_bytes(&Self::packed_guid_bytes(guid));
+            }
+            CastTarget::Item(guid) => {
+                // `SpellCastTargets::write` (`Spell.cpp:216-270`):
+                // `TARGET_FLAG_ITEM` (`SpellDefines.h:101`) is
+                // 0x10, followed by the packed item guid. Trade-item
+                // casts (0x1000) parse into the same variant and
+                // echo 0x10 — a normalization, not the oracle
+                // shape (the oracle echoes the original mask bit):
+                // no trade-window cast reaches this path in the
+                // port (the trade lane casts `SelfCast`), so the
+                // bit is unobservable here.
+                payload.write_u16_le(0x0010); // TARGET_FLAG_ITEM
                 payload.write_bytes(&Self::packed_guid_bytes(guid));
             }
         }
@@ -2568,7 +2600,9 @@ impl Map {
                 .map(|corpse| corpse.world.position())
                 .or_else(|| self.world_object_position(caster))
                 .unwrap_or_default(),
-            CastTarget::SelfCast => self.world_object_position(caster).unwrap_or_default(),
+            CastTarget::SelfCast | CastTarget::Item(_) => {
+                self.world_object_position(caster).unwrap_or_default()
+            }
         }
     }
 

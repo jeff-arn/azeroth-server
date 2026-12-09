@@ -21,7 +21,9 @@ use mangos_db::DbError;
 use mangos_db::character_load::{ActionRow, CharacterLoad, HomebindRow};
 use mangos_db::character_save::{CharacterSaveBundle, CharacterStatsRow};
 use mangos_db::characters::{CharEnumRow, NameQueryRow};
-use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeError, MaterializeInputs, Player};
+use mangos_entities::player::{
+    MAX_MONEY_AMOUNT, MaterializeError, MaterializeInputs, Player, QuestShareInfo,
+};
 use mangos_entities::unit::Team;
 use mangos_guid::ObjectGuid;
 use mangos_log::{Level, Log};
@@ -71,13 +73,14 @@ mod wnl_threat;
 
 use helpers::{
     CHAR_NAME_SUCCESS, MailReceiver, OutgoingMail, QUEST_STATUS_COMPLETE, QUEST_STATUS_INCOMPLETE,
-    QuestRewardSpace, SendMailRequest, StoreDest, build_quest_details, build_quest_list,
-    build_quest_offer_reward, build_quest_query_response, build_quest_request_items,
-    buy_failed_packet, check_player_name, default_guild_rank_names, equip_error_packet,
-    inventory_full_packet, is_action_button_data_valid, new_item_packet, plan_store_new_item,
-    quest_can_complete_repeatable, quest_can_reward, quest_can_reward_choice, quest_can_take,
-    quest_dialog_status, quest_prepare_menu, quest_rel_ends, quest_rel_starts, reputation_rank,
-    show_signatures_packet, sign_results_packet, turn_in_results_packet, write_guid,
+    QUEST_STATUS_NONE, QuestRewardSpace, SendMailRequest, StoreDest, build_quest_details,
+    build_quest_list, build_quest_offer_reward, build_quest_query_response,
+    build_quest_request_items, buy_failed_packet, check_player_name, default_guild_rank_names,
+    equip_error_packet, inventory_full_packet, is_action_button_data_valid, new_item_packet,
+    plan_store_new_item, quest_can_complete_repeatable, quest_can_reward, quest_can_reward_choice,
+    quest_can_take, quest_dialog_status, quest_prepare_menu, quest_rel_ends, quest_rel_starts,
+    reputation_rank, show_signatures_packet, sign_results_packet, turn_in_results_packet,
+    write_guid,
 };
 
 use crate::ServerConfig;
@@ -444,6 +447,13 @@ pub trait InstanceStore: Send + Sync {
         permanent: bool,
     ) -> Result<(), DbError>;
 
+    /// `Group::ResetInstances` unbind arm (F4).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn delete_group_bind(&self, leader_low: u32, instance_id: u32) -> Result<(), DbError>;
+
     /// Load one instance's persisted data blob (`None` when the row
     /// is missing or the blob is NULL — S14).
     ///
@@ -557,6 +567,27 @@ impl InstanceRuntime {
         self.char_binds
             .get_mut(&guid_low)
             .and_then(|binds| binds.remove(&map_id))
+    }
+
+    /// Live group binds for one leader, as `(map, instance,
+    /// permanent)` triples (F4 reset arm honors permanence).
+    fn group_binds_for(&self, leader_low: u32) -> Vec<(u32, u32, bool)> {
+        self.group_binds
+            .get(&leader_low)
+            .map(|binds| {
+                binds
+                    .iter()
+                    .map(|(map_id, (instance_id, permanent))| (*map_id, *instance_id, *permanent))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Drops one live group bind (F4 reset arm).
+    fn remove_group_bind(&mut self, leader_low: u32, map_id: u32) {
+        if let Some(binds) = self.group_binds.get_mut(&leader_low) {
+            binds.remove(&map_id);
+        }
     }
 }
 
@@ -1503,6 +1534,14 @@ struct World {
     bg_manager: battleground::BgManager,
     /// Invitee guid low -> group key.
     player_group_invite: HashMap<u32, u64>,
+    /// Solo LFG queue: guid low -> meetingstone area id
+    /// (`LFGMgr::AddToQueue` player arm, F4). The matchmaker
+    /// half (auto-forming groups from queued entries) is a
+    /// permanent deviation: no proposal engine exists, so
+    /// entries wait until their owner leaves or logs out.
+    lfg_queue: HashMap<u32, u32>,
+    /// Group LFG queue: group key -> meetingstone area id (F4).
+    lfg_group_queue: HashMap<u64, u32>,
     next_group_key: u64,
     /// Group id sequence.
     next_group_db_id: u32,
@@ -2002,6 +2041,8 @@ pub fn spawn_world(
         group_by_db_id,
         player_group,
         player_group_invite: HashMap::new(),
+        lfg_queue: HashMap::new(),
+        lfg_group_queue: HashMap::new(),
         next_group_key,
         next_group_db_id,
         honor_week_begin,
@@ -2792,11 +2833,17 @@ impl World {
             player.group_loot_method = method;
             player.group_loot_threshold = threshold;
             player.group_loot_master_low = master_low;
+            // F4 mirrors the raid flag the kill-credit gate reads
+            // (`Player.cpp:13921`; helper + field landed in F3).
+            player.group_is_raid = group.is_some_and(Group::is_raid);
         }
     }
 
     /// Removes a group and every index pointing at it.
     fn destroy_group(&mut self, key: u64) {
+        // Queued groups leave the meetingstone queue with the
+        // group (`LFGQueue` group removal, F4).
+        self.lfg_group_queue.remove(&key);
         let members: Vec<u32> = self
             .player_group
             .iter()
@@ -8199,6 +8246,9 @@ impl World {
         // still in its map (logout order: deserter applies before the
         // save).
         self.bg_player_logged_out(guid_low);
+        // Solo meetingstone entries leave with the player (F4); group
+        // entries stay with the group until it disbands.
+        self.lfg_queue.remove(&guid_low);
         // Logout pet removal (saved as current) while the pet is still live
         // in the map.
         if let Some(map_id) = self.player_map.get(&guid_low).copied()

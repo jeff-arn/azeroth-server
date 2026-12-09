@@ -639,18 +639,13 @@ impl Map {
     }
 
     // ===== spell_warrior_execute_dummy spells: 5308, 20658, 20660, 20661, 20662
-    // NARROWED OnCast seam: `spell_script_on_cast(caster, spell, target)`
-    // carries no victim base-points channel (the `unit_power` seam it
-    // needed has since landed in `spells/cooldown.rs`); wiring the arm
-    // needs per-cast base-point threading through the cast pipeline (no
-    // slice queued; filing candidate).
-    // fn warrior_execute_dummy_on_cast(
-    //     &mut self,
-    //     caster: ObjectGuid,
-    //     spell: &SpellEntry,
-    //     victim: ObjectGuid,
-    //     current_base_points0: i32,
-    // ) { ... } // body below
+    // (F2/D47: the `OnCast` arm lives in `hit_finish.rs`
+    // (`warrior_execute_dummy_on_cast`, wired via
+    // `spell_script_on_cast`); the victim channel is the
+    // dispatch target and the current-base-points channel
+    // is `SpellEntry::simple_value(0)`. No effect-execute
+    // arm here by design — the oracle script only
+    // implements `OnCast` (`spell_warrior.cpp:82-99`).)
 
     // ===== spell_warrior_wrath spells: 21977 (Warrior's Wrath)
 

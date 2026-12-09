@@ -654,16 +654,16 @@ impl Map {
                 entry.player.taxi_path_nodes = nodes.to_vec();
             }
             let orientation = self.unit_base(guid).map_or(0.0, |u| u.world.position().o);
-            self.events.push(MapEvent::TeleportPlayer {
-                player: guid,
-                map_id: dest_node.map_id,
-                position: Position {
+            self.emit_far_teleport(
+                guid,
+                dest_node.map_id,
+                Position {
                     x: target.x,
                     y: target.y,
                     z: target.z,
                     o: orientation,
                 },
-            });
+            );
             // Resume index rides the destinations-adjacent
             // stash: encode via a dedicated event below.
             self.events.push(MapEvent::TaxiResume {

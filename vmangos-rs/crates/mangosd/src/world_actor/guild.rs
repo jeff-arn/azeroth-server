@@ -1217,6 +1217,15 @@ impl World {
             opcode_id::CMSG_QUESTLOG_SWAP_QUEST => {
                 self.on_questlog_swap_quest(id, actor_low, packet);
             }
+            opcode_id::CMSG_PUSHQUESTTOPARTY => {
+                self.on_push_quest_to_party(id, actor_low, packet);
+            }
+            opcode_id::CMSG_QUEST_CONFIRM_ACCEPT => {
+                self.on_quest_confirm_accept(id, actor_low, packet);
+            }
+            opcode_id::MSG_QUEST_PUSH_RESULT => {
+                self.on_quest_push_result(id, actor_low, packet);
+            }
             opcode_id::CMSG_PET_ACTION => self.on_pet_action(actor_low, packet),
             opcode_id::CMSG_PET_ABANDON => self.on_pet_abandon(actor_low, packet),
             opcode_id::CMSG_PET_RENAME => self.on_pet_rename(id, actor_low, packet),

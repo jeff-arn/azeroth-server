@@ -166,6 +166,11 @@ struct FakeCharQueries {
     /// (one spent point), so the scripted free reset clears a real
     /// point through the real recount.
     spec_mode: bool,
+    /// F4 world-actor probe: Enumtest load with a readable book
+    /// (slot 24), wrapping paper (slot 20), an already-wrapped
+    /// linen (slot 25, gift-creator stamped), and a bound
+    /// Shadowfang instance (map 33) for the reset arm.
+    f4_mode: bool,
     /// Server-truth achievement rows, by guid: earned sets
     /// (`achievement -> earned unix`) shared across sessions in
     /// this process (the persistence-across-sessions model).
@@ -283,6 +288,7 @@ impl FakeCharQueries {
             fresh_mode: false,
             repair_mode: false,
             ac_mode: false,
+            f4_mode: false,
             ac_earned: Mutex::new(HashMap::new()),
             ac_progress: Mutex::new(HashMap::new()),
             ac_firsts: Mutex::new(HashMap::new()),
@@ -346,6 +352,12 @@ impl FakeCharQueries {
         q
     }
 
+    fn new_f4() -> Self {
+        let mut q = Self::new();
+        q.f4_mode = true;
+        q
+    }
+
     /// Enumtest load that knows talent rank spell 9101 (one spent
     /// point through the real recount; the 668 Common row stays).
     fn spec_load() -> CharacterLoad {
@@ -355,6 +367,57 @@ impl FakeCharQueries {
             spell: 9101,
             active: 1,
             disabled: 0,
+        });
+        load
+    }
+
+    /// F4 world-actor load: the seed inventory plus a readable
+    /// book (14001, guid 9101, slot 24), wrapping paper (14002,
+    /// guid 9102, slot 20), an already-wrapped linen (slot 25,
+    /// gift-creator stamped), and a Shadowfang bind (map 33,
+    /// instance 5) for the reset arm.
+    fn f4_load() -> CharacterLoad {
+        use mangos_db::character_load::BoundInstanceRow;
+        let mut load = Self::enumtest_load();
+        let row = |item_guid: u32, item_id: u32, slot: u8| InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 1,
+                duration: 0,
+                charges: "0 0 0 0 0 ".to_string(),
+                flags: 0,
+                enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
+                random_property_id: 0,
+                durability: 0,
+                text: 0,
+                item_guid,
+                item_id,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot,
+        };
+        load.inventory.push(row(9101, 14_001, 24));
+        load.inventory.push(row(9102, 14_002, 20));
+        load.inventory.push(row(9104, 14_004, 26));
+        let mut wrapped = row(9103, 2589, 25);
+        wrapped.item.gift_creator_guid = 7;
+        wrapped.item.flags = 0x8;
+        load.inventory.push(wrapped);
+        load.bound_instances.push(BoundInstanceRow {
+            id: Some(5),
+            permanent: 0,
+            map: Some(33),
+            reset_time: Some(1_900_000_000),
+        });
+        // Permanent bind: survives `CMSG_RESET_INSTANCES`
+        // (`Player.cpp:16977` skips `!CanReset`).
+        load.bound_instances.push(BoundInstanceRow {
+            id: Some(6),
+            permanent: 1,
+            map: Some(34),
+            reset_time: Some(1_900_000_000),
         });
         load
     }
@@ -828,6 +891,9 @@ impl CharQueries for FakeCharQueries {
     fn load_character(&self, guid_low: u32) -> Result<Option<CharacterLoad>, DbError> {
         if self.spec_mode {
             return Ok(Some(Self::spec_load()));
+        }
+        if self.f4_mode {
+            return Ok(Some(Self::f4_load()));
         }
         if self.ac_mode {
             return Ok(Some(Self::ac_load()));
@@ -1307,6 +1373,10 @@ impl mangosd::world_actor::InstanceStore for FakeInstanceStore {
         _instance_id: u32,
         _permanent: bool,
     ) -> Result<(), DbError> {
+        Ok(())
+    }
+
+    fn delete_group_bind(&self, _leader_low: u32, _instance_id: u32) -> Result<(), DbError> {
         Ok(())
     }
 
@@ -3316,6 +3386,27 @@ async fn start_server_with_queries_cfg_with_saver(
     honor_week_begin: u32,
     saver: Arc<FakeCharacterSaver>,
 ) -> u16 {
+    Box::pin(start_server_with_groups(
+        backend,
+        world_stores,
+        queries,
+        config,
+        honor_week_begin,
+        saver,
+        mangos_db::group::LoadedGroups::default(),
+    ))
+    .await
+}
+
+async fn start_server_with_groups(
+    backend: Arc<FakeBackend>,
+    world_stores: mangos_map::WorldStores,
+    queries: Arc<FakeCharQueries>,
+    config: ServerConfig,
+    honor_week_begin: u32,
+    saver: Arc<FakeCharacterSaver>,
+    initial_groups: mangos_db::group::LoadedGroups,
+) -> u16 {
     let log = Arc::new(
         Log::open(
             std::path::Path::new(""),
@@ -3344,7 +3435,7 @@ async fn start_server_with_queries_cfg_with_saver(
             character_saver: saver,
             social: Arc::new(FakeSocialStore),
             group: Arc::new(FakeGroupStore),
-            initial_groups: mangos_db::group::LoadedGroups::default(),
+            initial_groups,
             guild: Arc::new(FakeGuildStore),
             initial_guilds: loopback_guild_seed(),
             petition: Arc::new(FakePetitionStore),
@@ -6725,11 +6816,31 @@ async fn summon_object_round_trip() {
     got.extend(flush_packets(&mut client).await);
 
     // Environmental trap (GO caster): damage log for
-    // spell 9203 or a health drop on the player.
-    let env_hit = got
-        .iter()
-        .any(|(op, b)| *op == opcode_id::SMSG_SPELLNONMELEEDAMAGELOG && b.len() > 16)
-        || values_field(&got, 7, UNIT_FIELD_HEALTH).is_some_and(|hp| hp < 100);
+    // spell 9203 or a health drop on the player. The trap
+    // fires on the map tick after the player logs in already
+    // inside its radius, so under parallel load the first
+    // trigger can land after the first two flush batches (6
+    // retry-pass observations, JEF-291 D18): watch with the
+    // same bounded-retry shape the hunter half below uses
+    // instead of asserting on the first window. A genuinely
+    // dead trap still fails this — the bound only absorbs
+    // tick-scheduling jitter, and serialize/quarantine is
+    // unwarranted (no order or resource conflict, just a
+    // short window on a tick-driven trigger).
+    let saw_env_hit = |batch: &[(u16, Vec<u8>)]| {
+        batch
+            .iter()
+            .any(|(op, b)| *op == opcode_id::SMSG_SPELLNONMELEEDAMAGELOG && b.len() > 16)
+            || values_field(batch, 7, UNIT_FIELD_HEALTH).is_some_and(|hp| hp < 100)
+    };
+    let mut env_hit = saw_env_hit(&got);
+    for _ in 0..6 {
+        if env_hit {
+            break;
+        }
+        got.extend(flush_packets(&mut client).await);
+        env_hit = saw_env_hit(&got);
+    }
     assert!(
         env_hit,
         "environmental trap cast lands; got {:?} hp {:?}",
@@ -12734,6 +12845,854 @@ async fn read_want(client: &mut Client, want: u16) -> Vec<u8> {
             "unexpected opcode {op} while waiting for {want}"
         );
     }
+}
+
+/// F4 world-actor stores (JEF-290): the base fixture plus a
+/// readable book (14001), wrapping paper (14002 -> gift 14003),
+/// an innkeeper (entry 70) and a meetingstone (entry 300, area
+/// 7) beside the spawn, a Shadowfang map entry (33), and a
+/// sharable party-accept quest (900).
+/// F4 read/wrap item protos: the readable book (`14_001`), the
+/// wrapper paper (`14_002` -> gift `14_003`), and the readable but
+/// class-forbidden book (`14_004`) for the `FAILED` path.
+fn f4_item_protos() -> Vec<mangos_world_data::item_prototype::ItemPrototype> {
+    use mangos_world_data::item_prototype::ItemPrototype;
+    let book = ItemPrototype {
+        item_id: 14_001,
+        class: 0,
+        display_id: 100,
+        stackable: 1,
+        page_text: 99,
+        allowable_class: u32::MAX,
+        allowable_race: u32::MAX,
+        ..Default::default()
+    };
+    let paper = ItemPrototype {
+        item_id: 14_002,
+        class: 0,
+        display_id: 101,
+        stackable: 1,
+        flags: 0x200,
+        wrapped_gift: 14_003,
+        allowable_class: u32::MAX,
+        allowable_race: u32::MAX,
+        ..Default::default()
+    };
+    let gift = ItemPrototype {
+        item_id: 14_003,
+        class: 0,
+        display_id: 102,
+        stackable: 1,
+        allowable_class: u32::MAX,
+        allowable_race: u32::MAX,
+        ..Default::default()
+    };
+    // Readable but class-forbidden: the FAILED-packet path.
+    let forbidden = ItemPrototype {
+        item_id: 14_004,
+        class: 0,
+        display_id: 103,
+        stackable: 1,
+        page_text: 99,
+        ..Default::default()
+    };
+    vec![book, paper, gift, forbidden]
+}
+
+/// F4 binder creature + meetingstone spawns near Stormwind.
+fn f4_binder_stone_spawns() -> mangos_world_data::spawns::SpawnData {
+    use mangos_world_data::spawns::{CreatureSpawn, GameObjectSpawn, SpawnData, WorldLocation};
+    let at = |x: f32, y: f32| WorldLocation {
+        map_id: 0,
+        x,
+        y,
+        z: 83.5312,
+        o: 0.0,
+    };
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = 70;
+    spawn.position = at(-8949.0, -132.0);
+    let mut spawns = SpawnData::from_creatures_for_tests(vec![(7005, spawn)]);
+    spawns.insert_gameobject_for_tests(
+        8002,
+        GameObjectSpawn {
+            id: 300,
+            position: at(-8948.0, -131.0),
+            ..Default::default()
+        },
+    );
+    spawns
+}
+
+fn fake_f4_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::gameobject_template::{GameObjectInfo, GameObjectTemplates};
+    use mangos_world_data::map_template::{MapEntry, MapStore, map_type};
+    use mangos_world_data::quest_template::{QuestTemplate, QuestTemplates};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+
+    let mut stores = fake_world_stores();
+    for proto in f4_item_protos() {
+        stores.item_prototypes.insert_for_tests(proto);
+    }
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: 70,
+        name: "Bindertest".into(),
+        faction: 2,
+        npc_flags: 0x1184,
+        civilian: true,
+        unit_class: 1,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    }]);
+    stores.gameobject_templates =
+        GameObjectTemplates::from_entries_for_tests(vec![GameObjectInfo {
+            id: 300,
+            name: "Meeting Stone".into(),
+            go_type: 23,
+            data: [
+                0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+            ..Default::default()
+        }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 49,
+            bounding_radius: 0.3,
+            combat_reach: 1.5,
+            speed_walk: 2.5,
+            speed_run: 8.0,
+            gender: 0,
+            display_id_other_gender: 0,
+        }]);
+    stores.spawns = f4_binder_stone_spawns();
+    stores.maps = MapStore::from_entries_for_tests(vec![
+        MapEntry {
+            id: 33,
+            parent: 0,
+            map_type: map_type::INSTANCE,
+            linked_zone: 0,
+            max_players: 5,
+            reset_delay: 86_400,
+            ghost_entrance_map: -1,
+            ghost_entrance_x: 0.0,
+            ghost_entrance_y: 0.0,
+            name: "Shadowfang".into(),
+            script_name: String::new(),
+        },
+        // Second resettable instance map: hosts the permanent
+        // bind the reset arm must leave alone.
+        MapEntry {
+            id: 34,
+            parent: 0,
+            map_type: map_type::INSTANCE,
+            linked_zone: 0,
+            max_players: 5,
+            reset_delay: 86_400,
+            ghost_entrance_map: -1,
+            ghost_entrance_x: 0.0,
+            ghost_entrance_y: 0.0,
+            name: "Blackfathom".into(),
+            script_name: String::new(),
+        },
+    ]);
+    stores.quest_templates = QuestTemplates::from_entries(vec![QuestTemplate {
+        entry: 900,
+        title: "F4 Share".into(),
+        method: 2,
+        min_level: 1,
+        quest_level: 5,
+        quest_flags: 0xA,
+        ..Default::default()
+    }]);
+    stores
+}
+
+/// One-group preload: the Enumtest player (7) plus one offline
+/// member (9), with the chosen leader.
+fn f4_group(leader_low: u32) -> mangos_db::group::LoadedGroups {
+    use mangos_db::group::{LoadedMember, StoredGroup};
+    let member = |low: u32, name: &str| LoadedMember {
+        member_low: low,
+        name: name.to_string(),
+        race: 1,
+        assistant: false,
+        subgroup: 0,
+    };
+    mangos_db::group::LoadedGroups {
+        groups: vec![(
+            StoredGroup {
+                group_id: 1,
+                leader_low,
+                main_tank_low: 0,
+                main_assistant_low: 0,
+                loot_method: 0,
+                looter_low: 0,
+                loot_threshold: 2,
+                icons: [0; 8],
+                is_raid: false,
+            },
+            if leader_low == 7 {
+                "Enumtest".to_string()
+            } else {
+                "Offlinefriend".to_string()
+            },
+            vec![member(7, "Enumtest"), member(9, "Offlinefriend")],
+        )],
+        next_group_id: 2,
+    }
+}
+
+/// Backend with a muted TESTUSER (`mutetime` one hour out).
+fn f4_muted_backend() -> Arc<FakeBackend> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    let mut accounts = HashMap::new();
+    accounts.insert(
+        "TESTUSER".to_string(),
+        WorldAuthAccount {
+            id: 42,
+            security: None,
+            sessionkey_hex: SESSIONKEY_HEX.to_string(),
+            last_ip: "127.0.0.1".to_string(),
+            mutetime: 1_900_000_000,
+            locale: 0,
+            os: "Win".to_string(),
+            platform: "x86".to_string(),
+            flags: 0,
+            email: String::new(),
+            email_verif: false,
+            banned: false,
+        },
+    );
+    Arc::new(FakeBackend {
+        accounts,
+        last_ip_writes: Mutex::new(Vec::new()),
+    })
+}
+
+/// Backend with TESTUSER promoted to administrator (whois gate).
+fn f4_gm_backend() -> Arc<FakeBackend> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    let mut accounts = HashMap::new();
+    accounts.insert(
+        "TESTUSER".to_string(),
+        WorldAuthAccount {
+            id: 42,
+            security: Some(6),
+            sessionkey_hex: SESSIONKEY_HEX.to_string(),
+            last_ip: "127.0.0.1".to_string(),
+            mutetime: 0,
+            locale: 0,
+            os: "Win".to_string(),
+            platform: "x86".to_string(),
+            flags: 0,
+            email: String::new(),
+            email_verif: false,
+            banned: false,
+        },
+    );
+    Arc::new(FakeBackend {
+        accounts,
+        last_ip_writes: Mutex::new(Vec::new()),
+    })
+}
+
+/// F4 vacuous/guard arms (JEF-290): duel x2, spline-done with a
+/// junk id, time-skipped/not-active-mover with a foreign guid,
+/// complete-cinematic with no cinematic, self-res with no field,
+/// summon-response with no request, far-sight, quest push/
+/// confirm/relay without share-info, binder with a bogus guid,
+/// meetingstone join with a bogus guid, and reset with no binds
+/// are all silent on the wire.
+#[tokio::test]
+async fn f4_vacuous_packets_silent() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let junk = ObjectGuid::with_entry(HighGuid::UNIT, 100, 7001);
+    let movement = vec![0u8; 28];
+    client.send_packet(opcode_id::CMSG_DUEL_ACCEPTED, &[]).await;
+    client
+        .send_packet(opcode_id::CMSG_DUEL_CANCELLED, &[])
+        .await;
+    let mut spline = movement.clone();
+    spline.extend_from_slice(&1234u32.to_le_bytes());
+    spline.extend_from_slice(&0f32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_MOVE_SPLINE_DONE, &spline)
+        .await;
+    let mut skipped = junk.raw().to_le_bytes().to_vec();
+    skipped.extend_from_slice(&50u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_MOVE_TIME_SKIPPED, &skipped)
+        .await;
+    let mut not_active = junk.raw().to_le_bytes().to_vec();
+    not_active.extend_from_slice(&movement);
+    client
+        .send_packet(opcode_id::CMSG_MOVE_NOT_ACTIVE_MOVER, &not_active)
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_COMPLETE_CINEMATIC, &[])
+        .await;
+    client.send_packet(opcode_id::CMSG_FAR_SIGHT, &[0]).await;
+    client.send_packet(opcode_id::CMSG_SELF_RES, &[]).await;
+    client
+        .send_packet(opcode_id::CMSG_SUMMON_RESPONSE, &junk.raw().to_le_bytes())
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_PUSHQUESTTOPARTY, &900u32.to_le_bytes())
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_QUEST_CONFIRM_ACCEPT, &900u32.to_le_bytes())
+        .await;
+    let mut push_result = junk.raw().to_le_bytes().to_vec();
+    push_result.push(2);
+    client
+        .send_packet(opcode_id::MSG_QUEST_PUSH_RESULT, &push_result)
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_RESET_INSTANCES, &[])
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_BINDER_ACTIVATE, &junk.raw().to_le_bytes())
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_JOIN, &junk.raw().to_le_bytes())
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_LEAVE, &[])
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_INFO, &[])
+        .await;
+    let got = flush_packets(&mut client).await;
+    let replies = [
+        opcode_id::SMSG_READ_ITEM_OK,
+        opcode_id::SMSG_READ_ITEM_FAILED,
+        opcode_id::SMSG_INVENTORY_CHANGE_FAILURE,
+        opcode_id::MSG_QUEST_PUSH_RESULT,
+        opcode_id::SMSG_QUEST_CONFIRM_ACCEPT,
+        opcode_id::SMSG_MEETINGSTONE_SETQUEUE,
+        opcode_id::SMSG_MEETINGSTONE_JOINFAILED,
+        opcode_id::SMSG_INSTANCE_RESET,
+        opcode_id::SMSG_INSTANCE_RESET_FAILED,
+        opcode_id::SMSG_BINDPOINTUPDATE,
+        opcode_id::SMSG_WHOIS,
+        opcode_id::SMSG_NOTIFICATION,
+        opcode_id::MSG_MOVE_TIME_SKIPPED,
+        opcode_id::SMSG_DUEL_COUNTDOWN,
+    ];
+    for (op, body) in &got {
+        assert!(
+            !replies.contains(op),
+            "vacuous F4 arm replied with opcode {op}: {body:?}"
+        );
+    }
+}
+
+/// F4 mute enforcement (`ChatHandler.cpp:231`): a muted session's
+/// SAY refuses with the wait notice (empty fixture strings render
+/// an empty cstring).
+#[tokio::test]
+async fn f4_mute_say_wait_notice() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = start_server_with_queries(
+        f4_muted_backend(),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    send_say(&mut client, "hello loopback").await;
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_NOTIFICATION).await,
+        b"\0".as_slice()
+    );
+}
+
+/// F4 whois gates (`MiscHandler.cpp:1185`): non-GMs get 804, GM
+/// bad names get 807, offline names get 808 (all empty-cstring
+/// renders here), and online names stay silent while the
+/// `LoginDatabase` lookup stays deviated.
+#[tokio::test]
+async fn f4_whois_gates() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = start_server_with_queries(
+        FakeBackend::with_test_user(),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    client
+        .send_packet(opcode_id::CMSG_WHOIS, b"Enumtest\0")
+        .await;
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_NOTIFICATION).await,
+        b"\0".as_slice()
+    );
+    let port = start_server_with_queries(
+        f4_gm_backend(),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut gm = wnl_login(port).await;
+    gm.send_packet(opcode_id::CMSG_WHOIS, b"!!!\0").await;
+    assert_eq!(
+        read_want(&mut gm, opcode_id::SMSG_NOTIFICATION).await,
+        b"\0".as_slice()
+    );
+    gm.send_packet(opcode_id::CMSG_WHOIS, b"Nobodyhere\0").await;
+    assert_eq!(
+        read_want(&mut gm, opcode_id::SMSG_NOTIFICATION).await,
+        b"\0".as_slice()
+    );
+    gm.send_packet(opcode_id::CMSG_WHOIS, b"Enumtest\0").await;
+    let got = flush_packets(&mut gm).await;
+    assert!(
+        !got.iter().any(|(op, _)| *op == opcode_id::SMSG_WHOIS),
+        "online whois stays silent without the LoginDatabase seam"
+    );
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_NOTIFICATION),
+        "online whois sends no failure notice"
+    );
+}
+
+/// F4 read-item wire (`ItemHandler.cpp:441`): the readable book
+/// answers OK with the guid twice, the page-less linen and the
+/// empty slot error `ITEM_NOT_FOUND`, and the class-forbidden
+/// book answers FAILED with the guid/zero/guid shape plus the
+/// equip error.
+#[tokio::test]
+async fn f4_read_item_ok_failed_errors() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = start_server_with_queries(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new_f4()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let item = |low: u32| ObjectGuid::new(HighGuid::ITEM, low).raw();
+    client
+        .send_packet(opcode_id::CMSG_READ_ITEM, &[255, 24])
+        .await;
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&item(9101).to_le_bytes());
+    expected.extend_from_slice(&item(9101).to_le_bytes());
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_READ_ITEM_OK).await,
+        expected
+    );
+    client
+        .send_packet(opcode_id::CMSG_READ_ITEM, &[255, 23])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    assert_eq!(body[0], 23, "EQUIP_ERR_ITEM_NOT_FOUND");
+    client
+        .send_packet(opcode_id::CMSG_READ_ITEM, &[255, 30])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    assert_eq!(body[0], 23, "EQUIP_ERR_ITEM_NOT_FOUND");
+    client
+        .send_packet(opcode_id::CMSG_READ_ITEM, &[255, 26])
+        .await;
+    let mut failed = Vec::new();
+    failed.extend_from_slice(&item(9104).to_le_bytes());
+    failed.push(0);
+    failed.extend_from_slice(&item(9104).to_le_bytes());
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_READ_ITEM_FAILED).await,
+        failed
+    );
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    assert_eq!(body[0], 10, "EQUIP_ERR_CANT_EQUIP_EVER");
+}
+
+/// F4 wrap-item wire (`ItemHandler.cpp:1152`): the paper+linen
+/// wrap succeeds (update + destroy packets, no error), wrapping
+/// an already-wrapped item fails 45, and wrapping with
+/// non-paper fails `ITEM_NOT_FOUND`.
+#[tokio::test]
+async fn f4_wrap_success_and_errors() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = start_server_with_queries(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new_f4()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    // Already-wrapped first (paper still intact).
+    client
+        .send_packet(opcode_id::CMSG_WRAP_ITEM, &[255, 20, 255, 25])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    assert_eq!(body[0], 45, "EQUIP_ERR_WRAPPED_CANT_BE_WRAPPED");
+    // Non-paper gift (the equipped sword).
+    client
+        .send_packet(opcode_id::CMSG_WRAP_ITEM, &[255, 15, 255, 23])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    assert_eq!(body[0], 23, "EQUIP_ERR_ITEM_NOT_FOUND");
+    // Stackable target (the linen stacks to 20).
+    client
+        .send_packet(opcode_id::CMSG_WRAP_ITEM, &[255, 20, 255, 23])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    assert_eq!(body[0], 43, "EQUIP_ERR_STACKABLE_CANT_BE_WRAPPED");
+    // Paper + book: the update + destroy land, no error.
+    client
+        .send_packet(opcode_id::CMSG_WRAP_ITEM, &[255, 20, 255, 24])
+        .await;
+    let got = flush_packets(&mut client).await;
+    let ops: Vec<u16> = got.iter().map(|(op, _)| *op).collect();
+    assert!(
+        ops.contains(&opcode_id::SMSG_UPDATE_OBJECT),
+        "wrap emits the item update; got {ops:?}"
+    );
+    assert!(
+        ops.contains(&opcode_id::SMSG_DESTROY_OBJECT),
+        "wrap emits the wrapper destroy; got {ops:?}"
+    );
+    assert!(
+        !ops.contains(&opcode_id::SMSG_INVENTORY_CHANGE_FAILURE),
+        "successful wrap sends no equip error; got {ops:?}"
+    );
+}
+
+/// F4 solo meetingstone (`LFGHandler.cpp:40/80/95`): a bogus
+/// stone stays silent, the real join queues silently, info
+/// reports (area, JOINED), leave dequeues silently, and info
+/// stays silent again.
+#[tokio::test]
+async fn f4_meetingstone_solo_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = start_server_with_queries(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let bogus = ObjectGuid::with_entry(HighGuid::GAMEOBJECT, 300, 7999);
+    let stone = ObjectGuid::with_entry(HighGuid::GAMEOBJECT, 300, 8002);
+    client
+        .send_packet(
+            opcode_id::CMSG_MEETINGSTONE_JOIN,
+            &bogus.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_MEETINGSTONE_SETQUEUE),
+        "bogus-stone join stays silent"
+    );
+    client
+        .send_packet(
+            opcode_id::CMSG_MEETINGSTONE_JOIN,
+            &stone.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_MEETINGSTONE_SETQUEUE),
+        "successful join sends nothing"
+    );
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_INFO, &[])
+        .await;
+    let mut queued = 7u32.to_le_bytes().to_vec();
+    queued.push(1);
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_MEETINGSTONE_SETQUEUE).await,
+        queued
+    );
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_LEAVE, &[])
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_MEETINGSTONE_SETQUEUE),
+        "solo leave sends nothing"
+    );
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_INFO, &[])
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_MEETINGSTONE_SETQUEUE),
+        "unqueued solo info stays silent"
+    );
+}
+
+/// F4 grouped meetingstone, non-leader (`LFGHandler.cpp:56`):
+/// join fails `PARTYLEADER`, and info/leave answer (0, NONE).
+#[tokio::test]
+async fn f4_meetingstone_grouped_joinfail() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = Box::pin(start_server_with_groups(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        test_config(),
+        0,
+        Arc::new(FakeCharacterSaver::default()),
+        f4_group(9),
+    ))
+    .await;
+    let mut client = wnl_login(port).await;
+    let stone = ObjectGuid::with_entry(HighGuid::GAMEOBJECT, 300, 8002);
+    client
+        .send_packet(
+            opcode_id::CMSG_MEETINGSTONE_JOIN,
+            &stone.raw().to_le_bytes(),
+        )
+        .await;
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_MEETINGSTONE_JOINFAILED).await,
+        vec![1]
+    );
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_INFO, &[])
+        .await;
+    let mut none = 0u32.to_le_bytes().to_vec();
+    none.push(5);
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_MEETINGSTONE_SETQUEUE).await,
+        none
+    );
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_LEAVE, &[])
+        .await;
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_MEETINGSTONE_SETQUEUE).await,
+        none
+    );
+}
+
+/// F4 grouped meetingstone, leader: join queues silently, info
+/// reports (area, JOINED), leave dequeues silently, and info
+/// answers (0, NONE) again.
+#[tokio::test]
+async fn f4_meetingstone_leader_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = Box::pin(start_server_with_groups(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        test_config(),
+        0,
+        Arc::new(FakeCharacterSaver::default()),
+        f4_group(7),
+    ))
+    .await;
+    let mut client = wnl_login(port).await;
+    let stone = ObjectGuid::with_entry(HighGuid::GAMEOBJECT, 300, 8002);
+    client
+        .send_packet(
+            opcode_id::CMSG_MEETINGSTONE_JOIN,
+            &stone.raw().to_le_bytes(),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_MEETINGSTONE_JOINFAILED),
+        "leader join sends no failure"
+    );
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_INFO, &[])
+        .await;
+    let mut queued = 7u32.to_le_bytes().to_vec();
+    queued.push(1);
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_MEETINGSTONE_SETQUEUE).await,
+        queued
+    );
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_LEAVE, &[])
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_MEETINGSTONE_SETQUEUE),
+        "queued-leader leave sends nothing"
+    );
+    client
+        .send_packet(opcode_id::CMSG_MEETINGSTONE_INFO, &[])
+        .await;
+    let mut none = 0u32.to_le_bytes().to_vec();
+    none.push(5);
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_MEETINGSTONE_SETQUEUE).await,
+        none
+    );
+}
+
+/// F4 binder (`NPCHandler.cpp:497` + `EffectBind`,
+/// `SpellEffects.cpp:5762`): activating the innkeeper binds the
+/// *player's* position (never the binder's), then answers
+/// `SMSG_BINDPOINTUPDATE` plus `SMSG_PLAYERBOUND` (binder guid +
+/// the same area word).
+#[tokio::test]
+async fn f4_binder_sets_homebind() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = start_server_with_queries(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let binder = ObjectGuid::with_entry(HighGuid::UNIT, 70, 7005);
+    client
+        .send_packet(opcode_id::CMSG_BINDER_ACTIVATE, &binder.raw().to_le_bytes())
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_BINDPOINTUPDATE).await;
+    // Player login position, not the binder's.
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&(-8949.95f32).to_le_bytes());
+    expected.extend_from_slice(&(-132.493f32).to_le_bytes());
+    expected.extend_from_slice(&83.5312f32.to_le_bytes());
+    expected.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(&body[..16], &expected[..]);
+    let area = u32::from_le_bytes(body[16..20].try_into().expect("area word"));
+    let mut bound = Vec::new();
+    bound.extend_from_slice(&binder.raw().to_le_bytes());
+    bound.extend_from_slice(&area.to_le_bytes());
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_PLAYERBOUND).await,
+        bound
+    );
+}
+
+/// F4 reset instances (`MiscHandler.cpp:1259`): the bound
+/// Shadowfang instance resets with `SMSG_INSTANCE_RESET`, the
+/// permanent Blackfathom bind survives silently
+/// (`Player.cpp:16977` skips `!CanReset`), and a second reset
+/// stays silent (nothing resettable left bound).
+#[tokio::test]
+async fn f4_reset_instances_round_trip() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = start_server_with_queries(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new_f4()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    client
+        .send_packet(opcode_id::CMSG_RESET_INSTANCES, &[])
+        .await;
+    assert_eq!(
+        read_want(&mut client, opcode_id::SMSG_INSTANCE_RESET).await,
+        33u32.to_le_bytes()
+    );
+    // The permanent bind must not emit its own reset.
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_INSTANCE_RESET),
+        "permanent bind stays silent"
+    );
+    client
+        .send_packet(opcode_id::CMSG_RESET_INSTANCES, &[])
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_INSTANCE_RESET),
+        "second reset sends nothing"
+    );
+}
+
+/// F4 share-info offline path (`QuestHandler.cpp:597`): with no
+/// group the push stays silent, and confirm/relay without
+/// share-info stay silent. (The two-player exchange is
+/// bench-probe covered; the fake backend has a single account.)
+#[tokio::test]
+async fn f4_push_offline_silent() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = start_server_with_queries(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    client
+        .send_packet(opcode_id::CMSG_PUSHQUESTTOPARTY, &900u32.to_le_bytes())
+        .await;
+    client
+        .send_packet(opcode_id::CMSG_QUEST_CONFIRM_ACCEPT, &900u32.to_le_bytes())
+        .await;
+    let mut push_result = 7u64.to_le_bytes().to_vec();
+    push_result.push(2);
+    client
+        .send_packet(opcode_id::MSG_QUEST_PUSH_RESULT, &push_result)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::MSG_QUEST_PUSH_RESULT),
+        "share-less relay stays silent"
+    );
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUEST_CONFIRM_ACCEPT),
+        "share-less confirm stays silent"
+    );
+}
+
+/// F4 grouped push with all members offline (`QuestHandler.cpp:603`):
+/// the sharer gets no per-member response at all.
+#[tokio::test]
+async fn f4_push_grouped_offline_silent() {
+    use mangos_protocol::opcode_table::opcode_id;
+    let port = Box::pin(start_server_with_groups(
+        FakeBackend::with_test_user(),
+        fake_f4_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+        test_config(),
+        0,
+        Arc::new(FakeCharacterSaver::default()),
+        f4_group(7),
+    ))
+    .await;
+    let mut client = wnl_login(port).await;
+    client
+        .send_packet(opcode_id::CMSG_PUSHQUESTTOPARTY, &900u32.to_le_bytes())
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::MSG_QUEST_PUSH_RESULT),
+        "offline-only push sends no member responses"
+    );
 }
 
 #[tokio::test]

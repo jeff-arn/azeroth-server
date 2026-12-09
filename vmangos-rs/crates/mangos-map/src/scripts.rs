@@ -1703,6 +1703,13 @@ impl Map {
                 // Unique-limit gate (SF flags in dataint0).
                 let flags = ints[0];
                 if flags & 0x04 != 0 || flags & 0x08 != 0 {
+                    // Dead summons count toward the limit
+                    // for respawnable types
+                    // (`ScriptCommands.cpp:429`,
+                    // `IsRespawnableTempSummonType`:
+                    // timed-despawn 3, timed-out-of-combat
+                    // 4, manual-despawn 8).
+                    let count_dead = matches!(ints[3], 3 | 4 | 8);
                     let limit = if d[2] != 0 { d[2] } else { 1 };
                     let dist = if d[3] != 0 {
                         d[3] as f32
@@ -1718,7 +1725,7 @@ impl Map {
                         .values()
                         .filter(|c| {
                             c.info.entry == d[0]
-                                && c.unit.is_alive()
+                                && (c.unit.is_alive() || count_dead)
                                 && crate::visibility::dist2d(sp, c.unit.world.position()) <= dist
                                 && (flags & 0x04 != 0 || self.summons.contains_key(&c.unit.guid()))
                         })
@@ -3988,6 +3995,9 @@ impl Map {
         self.send_in_range(pp, LISTEN_RANGE_TEXTEMOTE, &packet);
         if target.is_creature() && self.creatures.contains_key(&target) {
             self.eventai_receive_emote(target, player, text_emote);
+            // F6 (JEF-290 S19e appendix): scripted `ReceiveEmote`
+            // counterpart (`ChatHandler.cpp:831`).
+            self.creature_script_receive_emote(target, player, text_emote);
         }
     }
 

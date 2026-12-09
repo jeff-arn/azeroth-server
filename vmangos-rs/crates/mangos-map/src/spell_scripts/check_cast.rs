@@ -208,18 +208,13 @@ impl Map {
         // Converted (`spell_hunter.cpp:97`): the unit
         // target must be the caster's current
         // `REACTIVE_DEFENSE` target (dodge proc) with
-        // a live window — `GetReactiveTarget` equality
-        // on the proc-raised store, expiry read as no
-        // reactive (the oracle clears it in
-        // `UpdateReactives`).
+        // a live window — read through the shared
+        // aura-state seam (`aura_state_target`, JEF-289).
         let CastTarget::Unit(victim) = target else {
             return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
         };
-        let now = self.now_ms;
-        let ok = self.unit_base(caster).is_some_and(|u| {
-            u.reactive_defense
-                .is_some_and(|(reactive, deadline)| reactive == victim && deadline > now)
-        });
+        let ok = self.aura_state_target(caster, mangos_spells::defines::aura_state::DEFENSE)
+            == Some(victim);
         if ok {
             None
         } else {
@@ -239,15 +234,12 @@ impl Map {
         // Converted (`spell_hunter.cpp:109`): the unit
         // target must be the caster's current
         // `REACTIVE_HUNTER_PARRY` target (parry proc)
-        // with a live window, same shape as above.
+        // with a live window — same shared seam as above.
         let CastTarget::Unit(victim) = target else {
             return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
         };
-        let now = self.now_ms;
-        let ok = self.unit_base(caster).is_some_and(|u| {
-            u.reactive_hunter_parry
-                .is_some_and(|(reactive, deadline)| reactive == victim && deadline > now)
-        });
+        let ok = self.aura_state_target(caster, mangos_spells::defines::aura_state::HUNTER_PARRY)
+            == Some(victim);
         if ok {
             None
         } else {
@@ -322,19 +314,42 @@ impl Map {
 
     /// `spell_heavy_armor_kit`: target
     /// item must be at least item level 15.
-    // UNMODELED body (S19f; JEF-290: `CastTarget` carries no item target and
-    // no item-proto level read; needs the cast-pipeline item-target channel).
-    #[allow(clippy::unused_self)]
+    /// (`spell_item.cpp:19-31`: the spell's item target's
+    /// proto `ItemLevel < 15` fails `SPELL_FAILED_LOWLEVEL`
+    /// (43).) The item target rides `CastTarget::Item`
+    /// (F2/D47: parsed from `TARGET_FLAG_ITEM` /
+    /// `TARGET_FLAG_TRADE_ITEM`, resolved against the
+    /// caster's live inventory + the item-proto store).
+    /// A non-item target or an unresolvable item fails
+    /// closed (`FAILED_BAD_TARGETS`): the oracle
+    /// dereferences the target blindly, which only a real
+    /// item target on the wire can satisfy.
     fn heavy_armor_kit_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
-        let _ = (caster, target);
-        // S19g follow-up JEF-290: cast-pipeline item-target channel — the check
-        // reads the spell's item target and the item proto's level
-        // (`ItemLevel < 15` -> `SPELL_FAILED_LOWLEVEL` (43)); `CastTarget`
-        // carries no item target.
+        use mangos_spells::defines::cast_result;
+        let CastTarget::Item(item_guid) = target else {
+            return Some(cast_result::FAILED_BAD_TARGETS);
+        };
+        let Some(player) = self.player(caster) else {
+            return Some(cast_result::FAILED_BAD_TARGETS);
+        };
+        let Some(row) = player
+            .deferred
+            .inventory
+            .iter()
+            .find(|row| row.item.item_guid == item_guid.counter())
+        else {
+            return Some(cast_result::FAILED_BAD_TARGETS);
+        };
+        let Some(proto) = self.stores.item_prototypes.get(row.item.item_id) else {
+            return Some(cast_result::FAILED_BAD_TARGETS);
+        };
+        if proto.item_level < 15 {
+            return Some(cast_result::FAILED_LOWLEVEL);
+        }
         None
     }
 

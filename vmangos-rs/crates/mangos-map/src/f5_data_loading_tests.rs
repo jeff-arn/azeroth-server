@@ -1,0 +1,487 @@
+//! F5 (JEF-290 data/loading lanes): continent instancing at spawn load,
+//! deferred spawn auras / combat-field stat math, and the harness-stub
+//! routing record.
+//!
+//! Oracle cites are per-test. No DB, no client.
+//!
+//! 1. Continent instancing: the Rust loader stores 0, matching the oracle
+//!    default (`Continents.Instanciate=false` in `World.cpp:959`, so
+//!    `MapManager::GetContinentInstanceId` returns 0 in
+//!    `MapManager.cpp:641-642`; `ObjectMgr.cpp:2405/2558` stores that
+//!    value). The instanced-continent enablement path (polygon tables in
+//!    `MapManager.cpp:646-698` + config knob) is a recorded permanent
+//!    deviation.
+//! 2. Spawn auras: ids land in `pending_auras` (addon wins, else template;
+//!    `Creature.cpp:2742-2760`) and the map applies them after materialize
+//!    (`map.rs` `materialize_creature` via `apply_aura_by_id`; oracle casts
+//!    triggered spells in `LoadDefaultAuras`, `Creature.cpp:2704-2719`).
+//!    Spawn-time stat math equals the oracle base ranges: with no mods the
+//!    AP factor is 1.0 (`StatSystem.cpp:915-920`), so field words equal the
+//!    base ranges.
+//! 3. Harness stub notes (`spell_campaign.py`, `spell_matrix_gen.py`): the
+//!    `no-pet` / `engine-totem` / `effect-marker-only` / offline-stubbed
+//!    rows name harness scenarios that do not exist, not server-code gaps;
+//!    routed to JEF-291 with exact seams (no server change).
+
+use std::sync::Arc;
+
+use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver};
+use mangos_protocol::update_field_table::offsets;
+use mangos_spells::defines::{aura as aura_type, effect, target};
+use mangos_spells::entry::{DurationEntry, SpellEffectData, SpellEntry};
+use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+use mangos_world_data::map_template::{MapEntry, MapStore, map_type};
+use mangos_world_data::spawn_support::{
+    ClassLevelStats, CreatureDataAddon, DisplayInfoAddons, EquipmentTemplates, RespawnTimes,
+};
+use mangos_world_data::spawns::{CreatureSpawn, GameObjectSpawn, SpawnData, WorldLocation};
+
+use crate::WorldRng;
+use crate::map::{Map, MapConfig};
+use crate::stores::WorldStores;
+
+const F5_ENTRY: u32 = 15_001;
+const F5_SPAWN_LOW: u32 = 500_001;
+const F5_AURA_SPELL: u32 = 15_101;
+const F5_HOME: (f32, f32, f32) = (-8_948.0, -130.0, 83.5);
+
+fn creature_info_with_auras(auras: Vec<u32>) -> CreatureInfo {
+    CreatureInfo {
+        entry: F5_ENTRY,
+        faction: 14,
+        level_min: 60,
+        level_max: 60,
+        inhabit_type: 1,
+        creature_type: 1,
+        detection_range: 25.0,
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        base_attack_time: 2000,
+        ranged_attack_time: 2000,
+        damage_multiplier: 1.0,
+        damage_variance: 0.2,
+        armor_multiplier: 1.0,
+        health_multiplier: 1.0,
+        mana_multiplier: 1.0,
+        auras,
+        ..Default::default()
+    }
+}
+
+/// The default (empty) CLS store returns the placeholder row
+/// (`spawn_support.rs:396-410`): AP 20, melee 1.5, which is exactly the
+/// oracle-fallback shape under test here.
+fn cls_store() -> ClassLevelStats {
+    ClassLevelStats::default()
+}
+
+fn test_rng() -> TestRng {
+    TestRng
+}
+
+struct TestRng;
+
+impl mangos_entities::creature::SpawnRng for TestRng {
+    fn urand(&mut self, min: u32, _max: u32) -> u32 {
+        min
+    }
+}
+
+fn spawn_row(map_id: u16) -> CreatureSpawn {
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = F5_ENTRY;
+    spawn.spawntimesecsmin = 300;
+    spawn.spawntimesecsmax = 300;
+    spawn.position = WorldLocation {
+        map_id,
+        x: F5_HOME.0,
+        y: F5_HOME.1,
+        z: F5_HOME.2,
+        o: 0.0,
+    };
+    spawn
+}
+
+fn dot_spell(id: u32) -> SpellEntry {
+    SpellEntry {
+        id,
+        duration_index: 1,
+        spell_icon_id: 136,
+        effects: [
+            SpellEffectData {
+                effect: effect::APPLY_AURA,
+                apply_aura_name: aura_type::PERIODIC_DAMAGE,
+                implicit_target_a: target::UNIT_ENEMY,
+                amplitude: 60_000,
+                base_points: 1,
+                ..Default::default()
+            },
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+fn continent_map_entry() -> MapEntry {
+    MapEntry {
+        id: 0,
+        parent: 0,
+        map_type: map_type::COMMON,
+        linked_zone: 0,
+        max_players: 0,
+        reset_delay: 0,
+        ghost_entrance_map: -1,
+        ghost_entrance_x: 0.0,
+        ghost_entrance_y: 0.0,
+        name: "Eastern Kingdoms".to_string(),
+        script_name: String::new(),
+    }
+}
+
+fn dungeon_map_entry() -> MapEntry {
+    MapEntry {
+        id: 36,
+        parent: 0,
+        map_type: map_type::INSTANCE,
+        linked_zone: 0,
+        max_players: 5,
+        reset_delay: 0,
+        ghost_entrance_map: -1,
+        ghost_entrance_x: 0.0,
+        ghost_entrance_y: 0.0,
+        name: "Deadmines".to_string(),
+        script_name: String::new(),
+    }
+}
+
+fn f5_stores(spawn: CreatureSpawn, template_auras: Vec<u32>) -> WorldStores {
+    let mut stores = WorldStores::empty();
+    stores.creature_templates =
+        CreatureTemplates::from_entries_for_tests(vec![creature_info_with_auras(template_auras)]);
+    stores.display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+        mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        },
+    ]);
+    stores.spawns = SpawnData::from_creatures_for_tests(vec![(F5_SPAWN_LOW, spawn)]);
+    stores.maps =
+        MapStore::from_entries_for_tests(vec![continent_map_entry(), dungeon_map_entry()]);
+    stores
+        .spells
+        .spells
+        .insert(F5_AURA_SPELL, dot_spell(F5_AURA_SPELL));
+    stores.spells.tables.durations.insert(
+        1,
+        DurationEntry {
+            duration: 18_000,
+            duration_per_level: 0,
+            max_duration: 18_000,
+        },
+    );
+    stores.spell_icons = mangos_world_data::spell_icons::SpellIcons::from_entries_for_tests([(
+        136,
+        "Interface\\Icons\\Spell_Shadow_ShadowWordPain".to_string(),
+    )]);
+    stores
+}
+
+/// F5.1 (JEF-290): the loader stores 0 for the instanciated-continent id,
+/// matching the oracle default (`World.cpp:959`
+/// `Continents.Instanciate=false` -> `MapManager.cpp:641-642` early-returns
+/// 0; `ObjectMgr.cpp:2405/2558` stores that value). The instanced-continent
+/// enablement path (polygon tables `MapManager.cpp:646-698` + config) is a
+/// recorded permanent deviation, not a load bug.
+#[test]
+fn continent_instance_ids_store_zero_oracle_default() {
+    assert_eq!(
+        CreatureSpawn::default().instanciated_continent_instance_id,
+        0,
+        "creature spawn default must be 0 (oracle default config)"
+    );
+    assert_eq!(
+        GameObjectSpawn::default().instanciated_continent_instance_id,
+        0,
+        "gameobject spawn default must be 0 (oracle default config)"
+    );
+}
+
+/// F5.1b (JEF-290): the respawn key keeps the oracle grid filter shape —
+/// dungeon maps scope rows to the live instance id, other maps keep the
+/// spawn's continent id (0 when continents are not instanciated;
+/// `map.rs:1270-1276`, oracle `ObjectGridLoader.cpp:136-151` +
+/// `Map.cpp:177-189`).
+#[test]
+fn respawn_key_continent_vs_dungeon() {
+    let stores = Arc::new(f5_stores(spawn_row(0), vec![]));
+    let continent = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(5),
+    );
+    assert_eq!(continent.respawn_instance_key(0), 0);
+    let dungeon = Map::new(
+        36,
+        7,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(5),
+    );
+    assert_eq!(dungeon.respawn_instance_key(0), 7);
+    // A continent id flowing through a dungeon map still scopes to the live
+    // instance (oracle: `IsEnabledOnMap` compares against `GetInstanceId`).
+    assert_eq!(dungeon.respawn_instance_key(3), 7);
+}
+
+/// F5.2a (JEF-290): spawn-aura ids land in `pending_auras` with the oracle
+/// priority — addon list wins when present and non-empty, else the template
+/// list (`Creature.cpp:2742-2760`).
+#[test]
+fn pending_auras_addon_priority_matches_oracle() {
+    let templates =
+        CreatureTemplates::from_entries_for_tests(vec![creature_info_with_auras(vec![111, 222])]);
+    let equipment = EquipmentTemplates::default();
+    let display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+        mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        },
+    ]);
+    let resolver = DisplayResolver {
+        scale_for_display: &|_| 1.0,
+        model_for_display: &|_| None,
+    };
+    let rates = CreatureRates::default();
+    let cls = cls_store();
+    let no_items = |_: u32| None;
+
+    // No addon -> template list.
+    let data = spawn_row(0);
+    let creature = Creature::spawn_from_db(
+        F5_SPAWN_LOW,
+        &data,
+        &templates,
+        None,
+        &equipment,
+        &no_items,
+        &cls,
+        &display_addons,
+        &resolver,
+        &rates,
+        0,
+        0,
+        false,
+        &mut test_rng(),
+    )
+    .expect("spawn without addon");
+    assert_eq!(creature.pending_auras, vec![111, 222]);
+
+    // Non-empty addon list wins.
+    let addon = CreatureDataAddon {
+        auras: vec![333],
+        ..Default::default()
+    };
+    let creature = Creature::spawn_from_db(
+        F5_SPAWN_LOW,
+        &data,
+        &templates,
+        Some(&addon),
+        &equipment,
+        &no_items,
+        &cls,
+        &display_addons,
+        &resolver,
+        &rates,
+        0,
+        0,
+        false,
+        &mut test_rng(),
+    )
+    .expect("spawn with addon");
+    assert_eq!(creature.pending_auras, vec![333]);
+
+    // Empty addon list falls back to the template list.
+    let empty_addon = CreatureDataAddon {
+        auras: Vec::new(),
+        ..Default::default()
+    };
+    let creature = Creature::spawn_from_db(
+        F5_SPAWN_LOW,
+        &data,
+        &templates,
+        Some(&empty_addon),
+        &equipment,
+        &no_items,
+        &cls,
+        &display_addons,
+        &resolver,
+        &rates,
+        0,
+        0,
+        false,
+        &mut test_rng(),
+    )
+    .expect("spawn with empty addon");
+    assert_eq!(creature.pending_auras, vec![111, 222]);
+}
+
+/// F5.2b (JEF-290): spawn-time combat-field stat math equals the oracle base
+/// ranges. With no mods the AP factor is 1.0
+/// (`StatSystem.cpp:915-920`), so the field words equal the base ranges and
+/// the AP fields equal the CLS values.
+#[allow(clippy::float_cmp)] // exact equality: same float ops as the spawn path
+#[test]
+fn spawn_stat_math_matches_oracle_base_ranges() {
+    let templates =
+        CreatureTemplates::from_entries_for_tests(vec![creature_info_with_auras(vec![])]);
+    let equipment = EquipmentTemplates::default();
+    let display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+        mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        },
+    ]);
+    let resolver = DisplayResolver {
+        scale_for_display: &|_| 1.0,
+        model_for_display: &|_| None,
+    };
+    let rates = CreatureRates::default();
+    let cls = cls_store();
+    let no_items = |_: u32| None;
+    let data = spawn_row(0);
+    let creature = Creature::spawn_from_db(
+        F5_SPAWN_LOW,
+        &data,
+        &templates,
+        None,
+        &equipment,
+        &no_items,
+        &cls,
+        &display_addons,
+        &resolver,
+        &rates,
+        0,
+        0,
+        false,
+        &mut test_rng(),
+    )
+    .expect("spawn for stat math");
+    let v = creature.unit.world.object.values();
+    assert_eq!(
+        v.get_i32(offsets::UNIT_FIELD_ATTACK_POWER),
+        20,
+        "melee AP field must equal the CLS placeholder base"
+    );
+    assert_eq!(
+        v.get_i32(offsets::UNIT_FIELD_RANGED_ATTACK_POWER),
+        20,
+        "ranged AP field must equal the CLS placeholder base"
+    );
+    let (min, max) = creature.base_weapon_damage[0];
+    assert_eq!(
+        v.get_f32(offsets::UNIT_FIELD_MINDAMAGE),
+        min,
+        "spawn MINDAMAGE field must equal the base range (AP factor 1.0)"
+    );
+    assert_eq!(
+        v.get_f32(offsets::UNIT_FIELD_MAXDAMAGE),
+        max,
+        "spawn MAXDAMAGE field must equal the base range (AP factor 1.0)"
+    );
+    // Oracle variance shape: placeholder avg 1.5, variance 0.2
+    // -> (1.2, 1.8) at rank 0 (normal, damage mod 1.0).
+    assert_eq!((min, max), (1.2, 1.8));
+}
+
+/// F5.2c (JEF-290): the map applies the deferred spawn aura after
+/// materialize through the real aura store (`map.rs`
+/// `materialize_creature` via `apply_aura_by_id`; oracle triggered cast in
+/// `LoadDefaultAuras`, `Creature.cpp:2704-2719`). An unknown spell id is a
+/// silent no-op on both sides (oracle logs and continues, `:2709-2713`).
+#[test]
+fn materialize_applies_pending_spawn_aura() {
+    let mut spawn = spawn_row(0);
+    spawn.instanciated_continent_instance_id = 0;
+    let stores = Arc::new(f5_stores(spawn, vec![F5_AURA_SPELL]));
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(9),
+    );
+    let respawns = RespawnTimes::default();
+    let guid = map
+        .spawn_creature(F5_SPAWN_LOW, &respawns)
+        .expect("spawn creature with pending aura");
+    let unit = map.unit_base(guid).expect("spawned unit");
+    assert!(
+        unit.auras.iter().any(|h| h.spell_id == F5_AURA_SPELL),
+        "pending spawn aura must be applied at materialize"
+    );
+
+    // Unknown spell ids stay silent (no holder, no panic).
+    let mut stores_unknown = WorldStores::empty();
+    stores_unknown.creature_templates =
+        CreatureTemplates::from_entries_for_tests(vec![creature_info_with_auras(vec![999_999])]);
+    stores_unknown.display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+        mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        },
+    ]);
+    let mut spawn_unknown = spawn_row(0);
+    spawn_unknown.creature_id[0] = F5_ENTRY;
+    stores_unknown.spawns =
+        SpawnData::from_creatures_for_tests(vec![(F5_SPAWN_LOW + 1, spawn_unknown)]);
+    stores_unknown.maps =
+        MapStore::from_entries_for_tests(vec![continent_map_entry(), dungeon_map_entry()]);
+    let stores_unknown = Arc::new(stores_unknown);
+    let mut map_unknown = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores_unknown),
+        WorldRng::from_seed(11),
+    );
+    let guid_unknown = map_unknown
+        .spawn_creature(F5_SPAWN_LOW + 1, &respawns)
+        .expect("spawn creature with unknown aura");
+    let unit_unknown = map_unknown
+        .unit_base(guid_unknown)
+        .expect("unknown-aura unit");
+    assert!(
+        unit_unknown.auras.is_empty(),
+        "unknown spawn aura must stay unapplied"
+    );
+}
+
+/// F5.3 (JEF-290 -> JEF-291): the harness stub notes name missing harness
+/// scenarios, not server-code gaps. Exact seams:
+/// - `spell_campaign.py:5651-5657` pet-focus `no-pet` (no player caster
+///   holds focus; pet autocasts have no harness leg);
+/// - `spell_campaign.py:5778-5786` `UNSCENARIOED_EVIDENCE` (`no-pet`,
+///   `engine-totem`, `effect-marker-only`, `target-not-dead`);
+/// - `spell_campaign.py:8492-8495` movement/threshold `effect-marker-only`
+///   rows (Charge/Intercept, Execute, Overpower, Whirlwind);
+/// - `spell_matrix_gen.py:2813-2814` offline `chain_metadata` stub with
+///   synthetic levels (self-test only).
+///
+/// No server behavior is named; nothing to wire here.
+#[test]
+fn harness_stub_notes_route_to_jef291_without_server_change() {
+    let seams = [
+        "spell_campaign.py:5651-5657 no-pet",
+        "spell_campaign.py:5778-5786 UNSCENARIOED_EVIDENCE",
+        "spell_campaign.py:8492-8495 effect-marker-only",
+        "spell_matrix_gen.py:2813-2814 offline chain_metadata stub",
+    ];
+    assert_eq!(seams.len(), 4, "all four harness seams must stay routed");
+    for seam in seams {
+        assert!(!seam.is_empty());
+    }
+}

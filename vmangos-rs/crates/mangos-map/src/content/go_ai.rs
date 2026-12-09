@@ -917,7 +917,9 @@ impl Map {
     /// skipped.
     pub(crate) fn go_ai_on_use(&mut self, user: ObjectGuid, go_guid: ObjectGuid) -> bool {
         let Some(mut state) = self.go_ai.remove(&go_guid) else {
-            return false;
+            // F6 (JEF-290 S19e appendix): stateless GOs route by entry —
+            // today only the Molten Core runes (`go_rune_MC`).
+            return self.mc_rune_hello(user, go_guid);
         };
         let handled = match &mut state {
             GoAiState::AvBeacon { .. } => {
@@ -2103,11 +2105,13 @@ impl Map {
             400_000,
         ) {
             // `SetRespawnDelay(7 * DAY)` rides `set_creature_respawn_delay`
-            // (S19e). `SendSpellGo` arrival visuals and the
-            // `DefineGoChallenge` link have no equivalent: recorded
-            // deviation (`boss_urok.cpp:84-89`).
+            // (S19e). `SendSpellGo` arrival visuals have no equivalent:
+            // recorded deviation (`boss_urok.cpp:84-89`).
             self.set_creature_respawn_delay(summoned, 7 * 24 * 3_600);
             if entry != UROK_NPC_DOOMHOWL {
+                // F6 (JEF-290 S19e appendix): `DefineGoChallenge`
+                // (`boss_urok.cpp:88`) — the mound latch on the underling.
+                self.urok_set_underling_mound(summoned, go);
                 state.current_underlings[slot] = Some(summoned);
             }
             // Attack-everyone loop (`boss_urok.cpp:92-96`, S19e): every
@@ -2421,8 +2425,8 @@ impl Map {
     }
 
     /// `go_ai_darrowshire_trigger_on_remove`.
-    /// S19e follow-up (JEF-290): needs the GO-AI `on_remove`
-    /// dispatcher in `content.rs` (no GO-removal hook calls it yet).
+    /// F6 (JEF-290 S19e appendix): wired via `despawn_gameobject_now`
+    /// (`scripts.rs`, the `OnRemoveFromWorld` counterpart).
     pub(crate) fn go_ai_darrowshire_trigger_on_remove(
         &mut self,
         go: ObjectGuid,
@@ -2458,8 +2462,8 @@ impl Map {
 
     /// `go_ai_darrowshire_trigger_just_summoned`
     /// (`eastern_plaguelands.cpp`, S19e).
-    /// S19e follow-up (JEF-290): needs the GO-AI `just_summoned`
-    /// dispatcher in `content.rs` (no summon path calls it yet).
+    /// F6 (JEF-290 S19e appendix): wired via `go_ai_just_summoned`
+    /// at the `summon_creature` tail (`map.rs`).
     /// `MoveRandom` maps to `creature_move_random`; `SetHomePosition`
     /// is a direct field write; Marduk's `ForcedDespawn(12000)` rides
     /// `despawn_creature_after` — all wired.
@@ -2515,8 +2519,8 @@ impl Map {
     }
 
     /// `go_ai_darrowshire_trigger_movement_inform`.
-    /// S19e follow-up (JEF-290): needs the GO-AI `movement_inform`
-    /// dispatcher in `content.rs` (no motion path calls it yet);
+    /// F6 (JEF-290 S19e appendix): wired via
+    /// `go_ai_summoned_movement_inform` (point-motion arrivals);
     /// the caller filters to `POINT_MOTION_TYPE` per the oracle.
     fn go_ai_darrowshire_trigger_movement_inform(
         &mut self,
@@ -2547,8 +2551,8 @@ impl Map {
     }
 
     /// `go_ai_darrowshire_trigger_died`.
-    /// S19e follow-up (JEF-290): needs the GO-AI `summoned_died`
-    /// dispatcher in `content.rs` (no death path calls it yet).
+    /// F6 (JEF-290 S19e appendix): wired via
+    /// `go_ai_summoned_creature_just_died` (kill path, `damage.rs`).
     fn go_ai_darrowshire_trigger_died(
         &mut self,
         go: ObjectGuid,
@@ -2915,25 +2919,42 @@ impl Map {
 
     // ------------------------------------------------ `go_helcular_s_grave`
 
-    /// `go_ai_helcular_s_grave_has_helcular`
-    /// (`hillsbrad_foothills.cpp:19-23`).
-    /// S19e follow-up (JEF-290): staged with the setter below; both
-    /// need the GO `QuestRewarded` dispatcher in `content.rs`.
-    #[allow(dead_code)] // quest-reward caller lands in step 5
-    fn go_ai_helcular_s_grave_has_helcular(&self, state: &HelcularsGraveGoAi) -> bool {
-        state
-            .helcular
-            .is_some_and(|h| self.creatures.contains_key(&h))
-    }
-
     /// `go_ai_helcular_s_grave_set` (`hillsbrad_foothills.cpp:26`).
-    /// S19e follow-up (JEF-290): needs the GO `QuestRewarded`
-    /// dispatcher in `content.rs` (no `pQuestRewardedGO` arm exists;
-    /// NOTE-10); the setter stays staged until then.
-    #[allow(dead_code)] // quest-reward caller lands in step 5
-    #[allow(clippy::unused_self)]
+    /// F6 (JEF-290 S19e appendix): `SetHelcularGuid` counterpart, called
+    /// from `go_helcular_s_grave_rewarded` (which rides the GO
+    /// `QuestRewarded` dispatch in `gossip.rs`).
+    #[allow(clippy::unused_self)] // setter shape matches the GO-AI family
     fn go_ai_helcular_s_grave_set(&mut self, state: &mut HelcularsGraveGoAi, creature: ObjectGuid) {
         state.helcular = Some(creature);
+    }
+
+    /// F6 (JEF-290 S19e appendix): `CheckHelcularSpawned`
+    /// (`hillsbrad_foothills.cpp:35`) over the GO-AI-stored guid: `Some`
+    /// when the stored Helcular still exists, else `None`.
+    pub(crate) fn go_ai_helcular_s_grave_helcular(&self, go: ObjectGuid) -> Option<ObjectGuid> {
+        match self.go_ai.get(&go) {
+            Some(GoAiState::HelcularsGrave(s)) => {
+                s.helcular.filter(|h| self.creatures.contains_key(h))
+            }
+            _ => None,
+        }
+    }
+
+    /// F6 (JEF-290 S19e appendix): `SetHelcularGuid` counterpart on the
+    /// live GO state (state is taken out so the caller keeps no borrow).
+    pub(crate) fn go_ai_helcular_s_grave_note_spawned(
+        &mut self,
+        go: ObjectGuid,
+        creature: ObjectGuid,
+    ) {
+        if let Some(mut state) = self.go_ai.remove(&go)
+            && let GoAiState::HelcularsGrave(s) = &mut state
+        {
+            self.go_ai_helcular_s_grave_set(s, creature);
+            if self.gameobjects.contains_key(&go) {
+                self.go_ai.insert(go, state);
+            }
+        }
     }
 
     // ------------------------------------------------ `go_dusty_rug`
@@ -3152,9 +3173,9 @@ impl Map {
     /// (shared body, `ashenvale.cpp:642`, S19e).
     /// `SetRespawnDelay` rides `set_creature_respawn_delay`; the slot
     /// is still recorded for `EnragedFoulwealdJustDied`.
-    /// S19e follow-up (JEF-290): the `SetMoundGuid` link needs a
-    /// mound latch + dispatcher (the `JustDied` cannot reach GO state),
-    /// so the mound outlives the Foulweald for now.
+    /// F6 (JEF-290 S19e appendix): the `SetMoundGuid` link is the GO slot
+    /// table itself (`current_enraged[slot]`); the death direction rides
+    /// `go_ai_summoned_creature_just_died`.
     /// Index guards on both indices.
     fn ftm_summon_enraged(
         &mut self,
@@ -3178,9 +3199,12 @@ impl Map {
             420_000,
         ) {
             // `SetRespawnDelay(425)` rides `set_creature_respawn_delay`
-            // (S19e). `DefineFoulwealdMound` link (`SetMoundGuid`,
-            // `ashenvale.cpp:642`): S19e follow-up (JEF-290) — needs a
-            // mound latch + dispatcher.
+            // (S19e). `DefineFoulwealdMound` (`SetMoundGuid`,
+            // `ashenvale.cpp:642`): F6 (JEF-290 S19e appendix) — the
+            // per-creature latch is subsumed by the GO slot table
+            // (`current_enraged[slot]` set below); the death direction
+            // rides `go_ai_summoned_creature_just_died` (summons-table
+            // dispatch), so no per-creature link is stored.
             self.set_creature_respawn_delay(summoned, 425);
             state.current_enraged[slot] = Some(summoned);
             if let Some(go_pos) = self.object_position(go) {
@@ -3512,9 +3536,8 @@ impl Map {
     /// Create-time entry fixup for corrupted plants (ctor):
     /// resolve the cleansed entry for a GO
     /// entry. Called from `go_ai_create` once the state exists.
-    /// S19e follow-up (JEF-290): needs the GO-AI create-time fixup
-    /// call in the `go_ai_create` path (the step-3 create remainder).
-    #[allow(dead_code)] // create-time caller lands with the dispatcher
+    /// F6 (JEF-290 S19e appendix): wired at the `CorruptedPlant` arm of
+    /// `go_ai_create` (the ctor-entry loop, `felwood.cpp:490-499`).
     fn corrupted_plant_cleansed_for(entry: u32) -> u32 {
         for (corrupted, cleansed) in CPL_CLEANSED_PAIRS {
             if entry == corrupted || entry == cleansed {
@@ -5850,6 +5873,11 @@ impl Map {
             packet.take_writer(writer);
             self.events
                 .push(crate::map::MapEvent::Packet { to: player, packet });
+            // Cinematic-active state (`Player::m_currentCinematicEntry`,
+            // F4): the `CMSG_COMPLETE_CINEMATIC` arm clears it.
+            if let Some(entry) = self.players.get_mut(&player) {
+                entry.player.cinematic_entry = cinematic_id;
+            }
         }
         let event_id = info.data_u32(1);
         if event_id != 0 && !self.process_event(event_id, Some(player), Some(go_guid), true) {

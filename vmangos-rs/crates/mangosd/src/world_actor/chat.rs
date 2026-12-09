@@ -98,6 +98,17 @@ impl World {
         {
             return;
         }
+        // Session mute (`ChatHandler.cpp:231`, F4): every
+        // non-whisper, non-addon line refuses with the wait
+        // notice. Whispers keep their own gate below (muted
+        // players may still whisper GMs).
+        if request.msg_type != chat_msg::WHISPER
+            && request.lang != language::ADDON
+            && let Some(remaining) = self.mute_remaining_secs(id)
+        {
+            self.send_mute_wait_notice(id, remaining);
+            return;
+        }
         let chat_tag = self.sessions.get(&id).map_or(0, |entry| entry.chat_tag);
         match request.msg_type {
             chat_msg::SAY | chat_msg::YELL | chat_msg::EMOTE => {
@@ -256,6 +267,31 @@ impl World {
         self.reply_packet(id, packet);
     }
 
+    /// Remaining session mute (`WorldSession::m_muteTime`):
+    /// seconds until speech returns, or `None` when unmuted.
+    pub(super) fn mute_remaining_secs(&self, id: SessionId) -> Option<u64> {
+        let mute = self.sessions.get(&id)?.auth.mutetime;
+        (mute > unix_now()).then(|| mute - unix_now())
+    }
+
+    /// Mute wait notice (`ChatHandler.cpp:231/486`):
+    /// `LANG_WAIT_BEFORE_SPEAKING` (705) formatted with the
+    /// `secsToTimeString` remainder (`Util.cpp:227`).
+    pub(super) fn send_mute_wait_notice(&mut self, id: SessionId, remaining: u64) {
+        const LANG_WAIT_BEFORE_SPEAKING: i32 = 705;
+        let locale = self.session_locale(id);
+        let template = self
+            .strings
+            .get(LANG_WAIT_BEFORE_SPEAKING)
+            .map_or(String::new(), |entry| entry.text(locale).to_string());
+        let text = template.replacen("%s", &secs_to_time_string(remaining), 1);
+        let mut writer = PacketWriter::new();
+        writer.write_cstring(&text);
+        let mut packet = WorldPacket::new(opcode_id::SMSG_NOTIFICATION);
+        packet.take_writer(writer);
+        self.reply_packet(id, packet);
+    }
+
     /// Ignored-chat notice (`ChatHandler.cpp` `HandleChatIgnoredOpcode`):
     /// the server looks up the ignored player by guid and delivers them a
     /// `CHAT_MSG_IGNORED` packet carrying the requester's name and guid;
@@ -369,6 +405,13 @@ impl World {
             && !target_accepts
         {
             self.reply_packet(id, build_player_not_found(&name));
+            return;
+        }
+        // Muted players may only whisper GMs (`ChatHandler.cpp:486`).
+        if target_security == security::PLAYER
+            && let Some(remaining) = self.mute_remaining_secs(id)
+        {
+            self.send_mute_wait_notice(id, remaining);
             return;
         }
         if sender_security == security::PLAYER
@@ -871,4 +914,37 @@ impl World {
         let outs = channel.say(actor, &request.text, lang, chat_tag, 0, two_side);
         self.deliver_channel_outs(outs);
     }
+}
+
+/// `secsToTimeString` (`Util.cpp:227`, long form):
+/// `3 Days 2 Hours 1 Minute 5 Seconds.` — the muted remainder
+/// the wait notice carries.
+fn secs_to_time_string(total: u64) -> String {
+    use std::fmt::Write as _;
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 3_600;
+    const DAY: u64 = 86_400;
+    let secs = total % MINUTE;
+    let minutes = total % HOUR / MINUTE;
+    let hours = total % DAY / HOUR;
+    let days = total / DAY;
+    let mut out = String::new();
+    if days != 0 {
+        let _ = write!(out, "{} Day{} ", days, if days == 1 { "" } else { "s" });
+    }
+    if hours != 0 {
+        let _ = write!(out, "{} Hour{} ", hours, if hours == 1 { "" } else { "s" });
+    }
+    if minutes != 0 {
+        let _ = write!(
+            out,
+            "{} Minute{} ",
+            minutes,
+            if minutes == 1 { "" } else { "s" }
+        );
+    }
+    if secs != 0 || (days == 0 && hours == 0 && minutes == 0) {
+        let _ = write!(out, "{} Second{}.", secs, if secs == 1 { "" } else { "s" });
+    }
+    out
 }

@@ -73,8 +73,8 @@ const OBS_NPC_DORIUS: u32 = 8_421;
 // - npc_guard_didier -> GuardDidier, GuardDidierAi, reset/
 //   just_respawned/just_died/just_reached_home/
 //   group_member_just_died(N)/damage_taken/attack_start.
-// - npc_caravan_mule -> CaravanMule, STATELESS, reset/damage_taken(N)/
-//   attack_start(N).
+// - npc_caravan_mule -> CaravanMule, STATELESS, reset/damage_taken/
+//   attack_start (F6: variant + arms wired).
 // - npc_henze_faulk -> HenzeFaulk, HenzeFaulkAi, reset/
 //   move_in_line_of_sight (explicit no-op)/spell_hit/update.
 // - npc_obsidion -> Obsidion, ObsidionAi, reset/aggro/
@@ -117,10 +117,12 @@ const OBS_NPC_DORIUS: u32 = 8_421;
 // - npc_galen_goodward -> GalenGoodward, GalenGoodwardAi,
 //   reset/aggro/waypoint_start/waypoint_reached/escort_update
 //   (+ quest-accept Start in `script_hooks`).
-// (N) = implemented, no dispatcher yet (caravan-mule hooks,
-// blomberg/sirra `reset_creature`); the rest route via the dispatchers
-// named below (didier `group_member_just_died` routes via the S17
-// `notify_creature_group_member_died` dispatch).
+// (N) = implemented, no dispatcher yet (blomberg/sirra
+// `reset_creature`); the rest route via the dispatchers named below
+// (didier `group_member_just_died` routes via the S17
+// `notify_creature_group_member_died` dispatch; caravan-mule hooks wired
+// by F6 via the `CaravanMule` variant + reset/damage_taken/attack_start
+// arms).
 
 // ---- `npc_twilight_corrupter` ----
 /// Aggro text.
@@ -453,11 +455,12 @@ const JOSEPH_MOVE_PATHFINDING: u32 = 0x001;
 /// `JosephRedpathAi` state.
 #[allow(clippy::struct_field_names)] // member-for-member
 pub(crate) struct JosephRedpathAi {
-    // Reader is `joseph_redpath_begin_event` (follow-up wired by
-    // JEF-290, S19e disposition iv).
-    event_started: bool,
-    event_step: u32,
-    event_timer_ms: u32,
+    // Reader is `joseph_redpath_begin_event` (F6: called from the
+    // redpath gossip-hello arm). Fields are `pub(super)` for the
+    // BeginEvent loopback test (escort-arming read).
+    pub(super) event_started: bool,
+    pub(super) event_step: u32,
+    pub(super) event_timer_ms: u32,
 }
 
 impl JosephRedpathAi {
@@ -2492,7 +2495,12 @@ impl Map {
     }
 
     /// `npc_joseph_redpathAI` state accessor.
-    fn joseph_redpath_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut JosephRedpathAi> {
+    /// F6 (JEF-290 S19e appendix): `pub(super)` for the `BeginEvent`
+    /// loopback test (escort-arming read).
+    pub(super) fn joseph_redpath_state_mut(
+        &mut self,
+        guid: ObjectGuid,
+    ) -> Option<&mut JosephRedpathAi> {
         match &mut self.ai.get_mut(&guid)?.script {
             Some(CreatureScriptAi::JosephRedpath(s)) => Some(s),
             _ => None,
@@ -2509,11 +2517,9 @@ impl Map {
     /// `joseph_redpath_begin_event`
     /// (`eastern_plaguelands.cpp:1679-1680` `BeginEvent`, S19e,
     /// disposition iv).
-    // S19e follow-up (JEF-290): call from
-    // `npc_joseph_redpath_gossip_hello` (gossip/script_hooks.rs:506)
-    // when the Battle of Darrowshire escort machine lands.
-    #[allow(dead_code)]
-    fn joseph_redpath_begin_event(&mut self, guid: ObjectGuid) {
+    /// F6 (JEF-290 S19e appendix): called from
+    /// `npc_joseph_redpath_gossip_hello` (`gossip/script_hooks.rs`).
+    pub(crate) fn joseph_redpath_begin_event(&mut self, guid: ObjectGuid) {
         let started = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::JosephRedpath(s)) if s.event_started),
         );
@@ -3205,11 +3211,9 @@ impl Map {
     /// `caravan_mule_reset`.
     /// STATELESS (`SetReactState(REACT_PASSIVE)` only,
     /// `eastern_plaguelands.cpp:1865`, S19e, disposition iv).
-    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
-    // `CreatureScriptAi` variant + `creature_script_reset` arm in
-    // content.rs; no variant exists today.
-    #[allow(dead_code)]
-    fn caravan_mule_reset(&mut self, guid: ObjectGuid) {
+    /// F6 (JEF-290 S19e appendix): `CaravanMule` variant registered in
+    /// `for_script`; wired via `creature_script_reset` (content.rs).
+    pub(super) fn caravan_mule_reset(&mut self, guid: ObjectGuid) {
         // Ctor + `Reset` passive react
         //.
         self.unit_set_react_state(guid, REACT_PASSIVE);
@@ -3231,11 +3235,9 @@ impl Map {
 
     /// `caravan_mule_damage_taken`
     /// (`eastern_plaguelands.cpp:1883-1890`, S19e, disposition iv).
-    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
-    // `CreatureScriptAi` variant + `creature_script_damage_taken`
-    // arm in content.rs; no variant exists today.
-    #[allow(dead_code)]
-    fn caravan_mule_damage_taken(
+    /// F6 (JEF-290 S19e appendix): `CaravanMule` variant registered in
+    /// `for_script`; wired via `creature_script_damage_taken` (content.rs).
+    pub(super) fn caravan_mule_damage_taken(
         &mut self,
         guid: ObjectGuid,
         attacker: ObjectGuid,
@@ -3250,11 +3252,9 @@ impl Map {
 
     /// `caravan_mule_attack_start`.
     /// Override (`eastern_plaguelands.cpp:1892-1908`, S19e, disposition iv).
-    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
-    // `CreatureScriptAi` variant + `creature_script_attack_start`
-    // arm in content.rs; no variant exists today.
-    #[allow(dead_code)]
-    fn caravan_mule_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
+    /// F6 (JEF-290 S19e appendix): `CaravanMule` variant registered in
+    /// `for_script`; wired via `creature_script_attack_start` (content.rs).
+    pub(super) fn caravan_mule_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         // Passive branch (`eastern_plaguelands.cpp:1892`): in-range
         // victims `EnableCombat` (then engage below); out-of-range victims
         // take `AddThreat` and return without engaging.

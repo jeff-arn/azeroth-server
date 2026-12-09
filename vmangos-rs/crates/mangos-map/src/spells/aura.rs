@@ -1088,21 +1088,11 @@ impl Map {
 
     /// Shapeshift holder-derived subset: form byte,
     /// form exclusivity, display/scale, the 9033 shift
-    /// casts, the shapeshifting-cancels strip, and the
+    /// casts, the shapeshifting-cancels strip, the
     /// 23397 (Nefarian warrior call) → 2458 removal
-    /// cast. JEF-289 owns the rest: power-type
-    /// switching, Furor (icon-238
-    /// chance → 17099/17057), tactical-mastery rage
-    /// caps (override-scripts 831-835), and
-    /// init-data-for-form (form attack times, power
-    /// types, equip spells at form change, AP/damage
-    /// recompute — `Player.cpp:18123`,
-    /// `SpellAuras.cpp:2374/2433`) need a form-driven
-    /// power/stat subsystem that does not exist yet;
-    /// power-type changes without the attack-time/AP
-    /// halves would diverge from the oracle's atomic
-    /// transition, so the whole arm waits on that
-    /// subsystem.
+    /// cast, and the form-driven power/stat transition
+    /// (`apply_form_power`, one atomic call per form
+    /// change — JEF-289).
     fn refresh_shapeshift(
         &mut self,
         guid: ObjectGuid,
@@ -1160,6 +1150,11 @@ impl Map {
                 .set_byte(offsets::UNIT_FIELD_BYTES_1, 2, new_form);
             unit.shapeshift_spell = new_spell;
         }
+        // Power/stat half of the same atomic transition
+        // (oracle `HandleAuraModShapeshift` power arms +
+        // `InitDataForForm`; runs even under transform,
+        // like the oracle — only display skips there).
+        self.apply_form_power(guid, old_form, new_form, holders);
         self.shapeshift_display_transition(guid, old_form, new_form, transformed);
         // Exclusivity.
         for spell_id in other_forms {
@@ -1221,6 +1216,172 @@ impl Map {
             );
         }
         self.apply_shapeshift_boosts(guid, old_form, new_form);
+    }
+
+    /// Form-driven power/stat transition, one atomic
+    /// call per form change (`HandleAuraModShapeshift`
+    /// power arms, `SpellAuras.cpp:2374/2433`, plus
+    /// `Player::InitDataForForm`, `Player.cpp:18123`):
+    /// power-type select + switch, Furor (icon-238
+    /// chance → 17099 cat energy / 17057 bear rage),
+    /// Tactical Mastery rage caps (override-scripts
+    /// 831-835 → 50..250), druid remove-arm power
+    /// reset, and form attack times (cat 1000, bear
+    /// 2500, else regular — `SetAttackTime` false arm,
+    /// no timer reset). Runs even under transform like
+    /// the oracle (only the display half skips there).
+    /// Recorded remainders: equip spells at form change
+    /// (`UpdateEquipSpellsAtFormChange`) have no Rust
+    /// counterpart (item equip spells are unmodeled) —
+    /// permanent deviation, refit when they land;
+    /// AP/damage recompute is a no-op (damage reads
+    /// `total_attack_power` live, form auras flow
+    /// through the aura mods); a haste aura applied
+    /// mid-form is lost by the unshift restore (the
+    /// oracle recomputes from stored base × pct).
+    fn apply_form_power(
+        &mut self,
+        guid: ObjectGuid,
+        old_form: u8,
+        new_form: u8,
+        holders: &[mangos_entities::aura::AuraHolder],
+    ) {
+        // Remove half for the abandoned form (oracle
+        // remove arm + `InitDataForForm` default arm):
+        // druids drop back to mana with an empty rage
+        // pool, and form attack times restore. Skipped
+        // when the form does not change; direct
+        // form-to-form switches remove-then-apply in
+        // this one call.
+        if old_form != 0 && old_form != new_form {
+            if self.unit_class_of(guid) == CLASS_DRUID {
+                self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_0, 3, power::MANA as u8);
+                self.unit_set_power(guid, power::RAGE, 0);
+            }
+            self.restore_form_attack_time(guid);
+        }
+        if new_form == 0 {
+            return;
+        }
+        if let Some(power) = form_power_type(new_form) {
+            // Read before the type switch: `SetPowerType`
+            // zeroes the rage/energy pool, and the bear
+            // arm restores the pre-switch value.
+            let powaa = self.unit_power(guid, u32::from(power));
+            if self.unit_power_type(guid) != power {
+                self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_0, 3, power);
+                // `SetPowerType` max-pool side effects need
+                // no write: the fields carry every pool's
+                // maximum from materialize.
+            }
+            match new_form {
+                FORM_CAT => {
+                    self.unit_set_power(guid, power::ENERGY, 0);
+                    if self.furor_roll(holders) {
+                        self.triggered_cast(guid, FUROR_ENERGY_SPELL, [None; 3]);
+                    }
+                }
+                FORM_BEAR | FORM_DIREBEAR => {
+                    self.unit_set_power(guid, power::RAGE, powaa);
+                    if self.furor_roll(holders) {
+                        self.triggered_cast(guid, FUROR_RAGE_SPELL, [None; 3]);
+                    }
+                }
+                FORM_BATTLESTANCE | FORM_DEFENSIVESTANCE | FORM_BERSERKERSTANCE => {
+                    let cap = tactical_mastery_cap(holders);
+                    if self.unit_power(guid, power::RAGE) > cap {
+                        self.unit_set_power(guid, power::RAGE, cap);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.apply_form_attack_time(guid, new_form);
+    }
+
+    /// Furor roll (`SpellAuras.cpp:2395`): the
+    /// `SPELL_AURA_DUMMY` aura with icon 238 carries
+    /// the percent chance; the first match wins like
+    /// the oracle's break. `irand(0, 99) < chance`
+    /// mirrors `irand(1, 100) <= chance`.
+    fn furor_roll(&mut self, holders: &[mangos_entities::aura::AuraHolder]) -> bool {
+        let mut chance = 0;
+        for holder in holders {
+            if self
+                .stores
+                .spells
+                .get(holder.spell_id)
+                .is_none_or(|spell| spell.spell_icon_id != FUROR_ICON)
+            {
+                continue;
+            }
+            for eff in holder.effects.iter().flatten() {
+                if eff.aura_type == aura_type::DUMMY {
+                    chance = eff.amount;
+                    break;
+                }
+            }
+            if chance != 0 {
+                break;
+            }
+        }
+        chance > 0 && self.spell_rng().irand(0, 99) < chance
+    }
+
+    /// Form attack times (`InitDataForForm` player arm,
+    /// `Player.cpp:18127`; `SetAttackTime` false arm:
+    /// field = base × haste pct, no timer reset).
+    /// Non-power forms keep the regular times the
+    /// remove half restored. The entry snapshot goes
+    /// back verbatim on unshift, matching
+    /// `transform_base_scale` snapshot discipline.
+    fn apply_form_attack_time(&mut self, guid: ObjectGuid, new_form: u8) {
+        if !guid.is_player() {
+            return;
+        }
+        let (base_ms, off_ms) = match new_form {
+            FORM_CAT => (1000.0, 1000.0),
+            FORM_BEAR | FORM_DIREBEAR => (2500.0, 2500.0),
+            _ => return,
+        };
+        let pct = self
+            .unit_base(guid)
+            .map_or([1.0; 3], |u| u.mod_attack_speed_pct);
+        if let Some(unit) = self.unit_base_mut(guid) {
+            if unit.shapeshift_base_attack_ms.is_none() {
+                unit.shapeshift_base_attack_ms = Some([
+                    unit.values().get_f32(offsets::UNIT_FIELD_BASEATTACKTIME),
+                    unit.values()
+                        .get_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1),
+                ]);
+            }
+            unit.values()
+                .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, base_ms * pct[0]);
+            unit.values()
+                .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1, off_ms * pct[1]);
+        }
+    }
+
+    /// Unshift attack-time restore (`InitDataForForm`
+    /// default arm): the entry snapshot goes back
+    /// verbatim. A haste aura applied mid-form is lost
+    /// here (recorded deviation — the oracle
+    /// recomputes from stored base × live pct).
+    fn restore_form_attack_time(&mut self, guid: ObjectGuid) {
+        if !guid.is_player() {
+            return;
+        }
+        let snapshot = self
+            .unit_base_mut(guid)
+            .and_then(|u| u.shapeshift_base_attack_ms.take());
+        if let Some([base_ms, off_ms]) = snapshot
+            && let Some(unit) = self.unit_base_mut(guid)
+        {
+            unit.values()
+                .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, base_ms);
+            unit.values()
+                .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1, off_ms);
+        }
     }
 
     /// Form-passive table: hard form number,
@@ -1855,6 +2016,12 @@ impl Map {
             && spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0
         {
             self.start_event_cooldown(caster, &spell);
+        }
+        // F6 (JEF-290 S19e appendix): the single removal funnel fans out
+        // to the AI `AuraRemoved` counterpart (`instance_dire_maul.cpp:1772`
+        // intent; every mode notifies, matching the mode-ignoring arm).
+        if let Some((_, spell_id, _)) = removed_holder {
+            self.creature_script_aura_removed(victim, spell_id);
         }
         self.refresh_display(victim);
         self.refresh_immune_state(victim);

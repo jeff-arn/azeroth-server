@@ -98,6 +98,10 @@ pub const QUEST_SPECIAL_FLAG_REPEATABLE: u32 = 0x001;
 pub const QUEST_FLAGS_HIDDEN_REWARDS: u32 = 0x0200;
 /// `QUEST_FLAGS_AUTO_REWARDED`.
 pub const QUEST_FLAGS_AUTO_REWARDED: u32 = 0x0400;
+/// `QUEST_FLAGS_RAID` (`QuestDef.h:163`).
+pub const QUEST_FLAGS_RAID: u32 = 0x0040;
+/// `QUEST_TYPE_RAID` (`QuestDef.h:145`).
+pub const QUEST_TYPE_RAID: u32 = 62;
 
 /// One full `quest_template` row: every field the questgiver
 /// accept/progress/turn-in flow and its packets read. Locale text
@@ -196,6 +200,17 @@ impl QuestTemplate {
     #[must_use]
     pub fn is_repeatable(&self) -> bool {
         self.special_flags & QUEST_SPECIAL_FLAG_REPEATABLE != 0
+    }
+
+    /// `Quest::IsAllowedInRaid` (`QuestDef.cpp:223`):
+    /// raid-type quests and raid-flagged quests
+    /// advance in raid groups. The config arm
+    /// (`Quests.IgnoreRaid`, default false) has no
+    /// Rust config counterpart, so it reads as
+    /// disabled — matching the shipped default.
+    #[must_use]
+    pub fn is_allowed_in_raid(&self) -> bool {
+        self.quest_type == QUEST_TYPE_RAID || self.quest_flags & QUEST_FLAGS_RAID != 0
     }
 
     /// `QUEST_SPECIAL_FLAG_DELIVER` (any `ReqItemId` set).

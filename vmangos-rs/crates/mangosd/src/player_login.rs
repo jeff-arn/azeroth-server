@@ -351,6 +351,19 @@ pub fn build_bindpoint_update(location: WorldLocation, area_id: u32) -> WorldPac
     packet
 }
 
+/// Player-bound packet (`Spell::EffectBind`, `SpellEffects.cpp:5762`,
+/// F4): the binder guid plus the bound area, sent right after
+/// `SMSG_BINDPOINTUPDATE`.
+#[must_use]
+pub fn build_playerbound(binder: ObjectGuid, area_id: u32) -> WorldPacket {
+    let mut writer = PacketWriter::new();
+    writer.write_u64_le(binder.raw());
+    writer.write_u32_le(area_id);
+    let mut packet = WorldPacket::new(opcode_id::SMSG_PLAYERBOUND);
+    packet.take_writer(writer);
+    packet
+}
+
 /// Time bitfields over local time: `(year-2000)<<24 | mon<<20 |
 /// (mday-1)<<14 | wday<<11 | hour<<6 | min`, with C `tm` conventions
 /// (month 0-based, Sunday-first weekday).

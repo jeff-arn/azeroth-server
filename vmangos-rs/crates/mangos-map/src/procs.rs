@@ -34,7 +34,7 @@ use mangos_entities::unit::{UNIT_STATE_CAN_NOT_REACT, UnitBase};
 use mangos_guid::ObjectGuid;
 use mangos_protocol::update_field_table::offsets;
 use mangos_spells::defines::{
-    aura as aura_type, dmg_class, effect, proc_ex, proc_flag, school, spellmod,
+    aura as aura_type, aura_state, dmg_class, effect, proc_ex, proc_flag, school, spellmod,
 };
 use mangos_spells::{ProcEventEntry, SpellEntry};
 
@@ -56,6 +56,8 @@ const ITEM_CLASS_ARMOR: i32 = 4;
 /// `REACTIVE_TIMER_START` (`UnitDefines.h:796`):
 /// reactive dodge/parry window in ms.
 const REACTIVE_TIMER_START_MS: u32 = 4000;
+/// `CLASS_WARRIOR` (`SharedDefines.h:82`).
+const CLASS_WARRIOR: u32 = 1;
 /// `CLASS_HUNTER` (`SharedDefines.h:84`).
 const CLASS_HUNTER: u32 = 3;
 /// `CLASS_ROGUE` (`SharedDefines.h:85`).
@@ -525,12 +527,13 @@ impl Map {
         // dodge (non-rogue), parry, or block starts
         // the 4s window the hunter check-casts read.
         // Skipped for cast-end events like the oracle.
-        // Not stored: the `AURA_STATE_DEFENSE` /
-        // `AURA_STATE_HUNTER_PARRY` bits (no unit
-        // aura-state storage; scan-based precedent)
-        // and the warrior Overpower attacker arm (no
-        // check-cast reader yet — JEF-289 owns its
-        // enable).
+        // The event-driven `AURA_STATE_DEFENSE` /
+        // `AURA_STATE_HUNTER_PARRY` bits live in the
+        // reactive stores (read via `aura_state_target`;
+        // separate bitfield storage would duplicate the
+        // target+deadline the readers need — JEF-289).
+        // The warrior Overpower attacker arm rides the
+        // same call (`start_reactive_windows`).
         if args.proc_ex & proc_ex::CAST_END == 0
             && args.victim_flags != 0
             && let Some(victim) = args.target
@@ -1149,6 +1152,26 @@ impl Map {
         self.raise_damage_procs(attacker, victim, None, &ctx, proc_ex_val, amount, amount);
     }
 
+    /// Aura-state reader seam (`Unit::HasAuraState` /
+    /// reactive target, `Unit.h:823` /
+    /// `Unit.cpp:9518`): the event-driven caster states
+    /// (`AURA_STATE_DEFENSE`, `AURA_STATE_HUNTER_PARRY`)
+    /// read the reactive stores with the deadline as
+    /// expiry (the oracle clears the bit when the
+    /// `REACTIVE_*` timer lapses, so a live window IS
+    /// the bit). Returns the stored target while the
+    /// window is live, `None` otherwise. Health-percent
+    /// states are computed live at their gates (no
+    /// stored bit either side); JEF-289 design.
+    pub(crate) fn aura_state_target(&self, guid: ObjectGuid, state: u32) -> Option<ObjectGuid> {
+        let (target, deadline) = self.unit_base(guid).and_then(|u| match state {
+            aura_state::DEFENSE => u.reactive_defense,
+            aura_state::HUNTER_PARRY => u.reactive_hunter_parry,
+            _ => None,
+        })?;
+        (deadline > self.now_ms).then_some(target)
+    }
+
     /// Reactive dodge/parry/block windows
     /// (`ProcSkillsAndReactives` victim arm,
     /// `Unit.cpp:8915`): dodge opens `REACTIVE_DEFENSE`
@@ -1157,7 +1180,11 @@ impl Map {
     /// awards one combo point on the attacker; other
     /// parries and all blocks open
     /// `REACTIVE_DEFENSE`. The target is the dealer
-    /// (the dodged/parried/blocked attacker).
+    /// (the dodged/parried/blocked attacker). The
+    /// attacker arm (`Unit.cpp:8966`) runs in the same
+    /// call: a dodged warrior player marks one combo
+    /// point on the dodger and opens `REACTIVE_OVERPOWER`
+    /// (read by the warrior finisher gate — JEF-289).
     fn start_reactive_windows(&mut self, dealer: ObjectGuid, victim: ObjectGuid, proc_ex: u32) {
         let class = self.unit_class_of(victim);
         let deadline = self.now_ms.saturating_add(REACTIVE_TIMER_START_MS);
@@ -1173,6 +1200,31 @@ impl Map {
         if defense {
             if let Some(unit) = self.unit_base_mut(victim) {
                 unit.reactive_defense = Some((dealer, deadline));
+            }
+        }
+        if proc_ex & proc_ex::DODGE != 0
+            && dealer.is_player()
+            && self.unit_class_of(dealer) == CLASS_WARRIOR
+        {
+            // Expiry clears the mark (`UpdateReactives`
+            // `REACTIVE_OVERPOWER` arm, `Unit.cpp:9518`):
+            // a lapsed window reads as no mark, so a
+            // re-dodge after expiry starts from 0+1, not
+            // stale+1 (t11y review observation). The
+            // sweep itself stays lazy — no per-tick
+            // reactive pass exists; every reader treats
+            // a dead deadline as absent, and this clear
+            // runs at the only producer.
+            let lapsed = self.unit_base(dealer).is_some_and(|u| {
+                u.reactive_overpower
+                    .is_some_and(|(_, window)| window <= self.now_ms)
+            });
+            if lapsed {
+                self.clear_combo_points(dealer);
+            }
+            self.add_combo_points(dealer, victim, 1);
+            if let Some(unit) = self.unit_base_mut(dealer) {
+                unit.reactive_overpower = Some((victim, deadline));
             }
         }
     }

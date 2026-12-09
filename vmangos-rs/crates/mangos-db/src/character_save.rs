@@ -646,12 +646,26 @@ pub enum LootSave {
 /// (recomposition from live fields is caller-side; items
 /// without a live-field model pass their loaded strings
 /// through).
+/// Pre-wrap originals for the `character_gifts` row
+/// (`ItemHandler.cpp:1232`, F4): the oracle INSERTs the entry
+/// and flags word from *before* `SetEntry`/`SetUInt32Value`,
+/// so unwrap-restore reads the original item back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GiftOriginals {
+    pub entry: u32,
+    pub flags: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct InventorySaveItem {
     pub row: InventoryRow,
     pub state: ItemSaveState,
     /// `ITEM_DYNFLAG_WRAPPED` snapshot (gift rows).
     pub wrapped: bool,
+    /// `Some` when the save transitions the row to wrapped
+    /// (baseline unwrapped or absent); the REPLACE then
+    /// carries these originals, never the live wrapped values.
+    pub gift_originals: Option<GiftOriginals>,
     pub has_saved_loot: bool,
     pub loot: LootSave,
 }
@@ -662,10 +676,21 @@ fn save_item_instance(
     item: &InventorySaveItem,
 ) -> Result<(), DbError> {
     let inst = &item.row.item;
-    if item.state == ItemSaveState::Changed && item.wrapped {
+    // Gift-wrap persistence (`ItemHandler.cpp:1232`, F4): a newly
+    // wrapped item has no `character_gifts` row yet, so the write
+    // is a REPLACE, not an UPDATE — it inserts the wrap row and
+    // re-keys an existing one identically. The row carries the
+    // pre-mutation originals (the oracle INSERTs before
+    // `SetEntry`), never the live wrapped entry/flags.
+    if let Some(originals) = &item.gift_originals {
         conn.exec_drop(
-            "UPDATE `character_gifts` SET `guid` = ? WHERE `item_guid` = ?",
-            (owner_low, inst.item_guid),
+            "REPLACE INTO `character_gifts` (`guid`, `item_guid`, `entry`, `flags`) VALUES (?, ?, ?, ?)",
+            (
+                owner_low,
+                inst.item_guid,
+                originals.entry,
+                originals.flags,
+            ),
         )
         .map_err(DbError::Driver)?;
     }

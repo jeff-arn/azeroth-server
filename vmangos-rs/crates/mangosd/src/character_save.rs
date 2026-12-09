@@ -7,8 +7,8 @@
 
 use mangos_db::character_load::{AuraRow, SpellCooldownRow};
 use mangos_db::character_save::{
-    CharacterSaveBundle, CharacterSaveRow, CharacterStatsRow, InventorySaveItem, ItemSaveState,
-    LootSave, diff_actions, diff_quests, diff_reputation, diff_skills, diff_spells,
+    CharacterSaveBundle, CharacterSaveRow, CharacterStatsRow, GiftOriginals, InventorySaveItem,
+    ItemSaveState, LootSave, diff_actions, diff_quests, diff_reputation, diff_skills, diff_spells,
     forgotten_to_save,
 };
 use mangos_entities::aura::{CooldownSnapshot, SavableAura};
@@ -512,10 +512,10 @@ fn diff_inventory(
 ) -> Vec<InventorySaveItem> {
     let mut out = Vec::with_capacity(live.len());
     for row in live {
-        let state = match saved
+        let baseline = saved
             .iter()
-            .find(|s| s.item.item_guid == row.item.item_guid)
-        {
+            .find(|s| s.item.item_guid == row.item.item_guid);
+        let state = match baseline {
             None => ItemSaveState::New,
             Some(old) if old == row => ItemSaveState::Unchanged,
             Some(_) => ItemSaveState::Changed,
@@ -530,10 +530,32 @@ fn diff_inventory(
             .get(&row.item.item_guid)
             .cloned()
             .unwrap_or((LootSave::Unchanged, false));
+        let wrapped = row.item.flags & ITEM_DYNFLAG_WRAPPED != 0;
+        // Pre-wrap originals (`ItemHandler.cpp:1232`, F4): a row
+        // wrapped live but unwrapped at baseline is a fresh wrap —
+        // the gifts REPLACE carries the baseline entry/flags, never
+        // the live wrapped values. A wrapped row with no baseline
+        // has no originals to recover; the live values stand in.
+        let gift_originals = if wrapped {
+            match baseline {
+                Some(old) if old.item.flags & ITEM_DYNFLAG_WRAPPED == 0 => Some(GiftOriginals {
+                    entry: old.item.item_id,
+                    flags: old.item.flags,
+                }),
+                None => Some(GiftOriginals {
+                    entry: row.item.item_id,
+                    flags: row.item.flags,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
         out.push(InventorySaveItem {
             row: row.clone(),
             state,
-            wrapped: row.item.flags & ITEM_DYNFLAG_WRAPPED != 0,
+            wrapped,
+            gift_originals,
             has_saved_loot: saved_loot || row.item.generated_loot != 0,
             loot,
         });
@@ -548,6 +570,7 @@ fn diff_inventory(
                 row: row.clone(),
                 state: ItemSaveState::Removed,
                 wrapped: row.item.flags & ITEM_DYNFLAG_WRAPPED != 0,
+                gift_originals: None,
                 has_saved_loot: saved_loot || row.item.generated_loot != 0,
                 loot,
             });

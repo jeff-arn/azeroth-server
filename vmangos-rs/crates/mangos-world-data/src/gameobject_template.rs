@@ -51,6 +51,8 @@ pub const TYPE_FISHINGNODE: u32 = 17;
 pub const TYPE_SUMMONING_RITUAL: u32 = 18;
 /// Spellcaster gameobject type.
 pub const TYPE_SPELLCASTER: u32 = 22;
+/// Meetingstone gameobject type (`GameObjectDefines.h:50`, F4).
+pub const TYPE_MEETINGSTONE: u32 = 23;
 /// Flagstand gameobject type (build > 1.5.1).
 pub const TYPE_FLAGSTAND: u32 = 24;
 /// Fishing-hole gameobject type (build > 1.6.1).

@@ -103,6 +103,15 @@ mod script_chase_los_tests;
 mod form_boost_tests;
 
 #[cfg(test)]
+mod form_power_tests;
+
+#[cfg(test)]
+mod f2_d47_spell_tests;
+
+#[cfg(test)]
+mod f3_script_pet_tests;
+
+#[cfg(test)]
 mod spellmod_all_effects_tests;
 
 #[cfg(test)]
@@ -218,6 +227,12 @@ mod s8_follower_dispatch_tests;
 
 #[cfg(test)]
 mod s8b_follower_content_tests;
+
+#[cfg(test)]
+mod f4_world_actor_tests;
+
+#[cfg(test)]
+mod f5_data_loading_tests;
 
 #[cfg(test)]
 mod s7b_kalimdor_escort_tests;

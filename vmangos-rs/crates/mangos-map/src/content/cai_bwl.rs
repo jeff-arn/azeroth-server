@@ -662,7 +662,7 @@ pub(crate) struct VictorNefariusAi {
     scepter_run_time_ms: u32,
     next_scepter_taunt_ms: u32,
     scepter_taunt_id: u32,
-    nefa_event_start: bool,
+    pub(super) nefa_event_start: bool,
     phase1: bool,
     phase2: bool,
     phase2bis: bool,
@@ -796,7 +796,10 @@ impl Map {
         })
     }
 
-    fn victor_nefarius_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut VictorNefariusAi> {
+    pub(super) fn victor_nefarius_state_mut(
+        &mut self,
+        guid: ObjectGuid,
+    ) -> Option<&mut VictorNefariusAi> {
         self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
             Some(CreatureScriptAi::VictorNefarius(s)) => Some(s),
             _ => None,

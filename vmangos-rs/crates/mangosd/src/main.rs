@@ -3858,6 +3858,12 @@ impl InstanceStore for MysqlInstanceStore {
         })
     }
 
+    fn delete_group_bind(&self, leader_low: u32, instance_id: u32) -> Result<(), DbError> {
+        self.characters
+            .actor()
+            .call(move |conn| mangos_db::instance::delete_group_bind(conn, leader_low, instance_id))
+    }
+
     fn load_instance_data(&self, instance_id: u32) -> Result<Option<String>, DbError> {
         self.characters
             .actor()

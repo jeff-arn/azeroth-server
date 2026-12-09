@@ -1598,6 +1598,32 @@ impl Map {
         }
     }
 
+    /// `SendEnergizeSpellLog` (`SpellCaster.cpp:789-806`,
+    /// live at 1.12.1: the build gate is `> 1.9.4`):
+    /// packed victim, packed caster, spell id, power
+    /// type u32, amount u32, broadcast to the set
+    /// (`broadcast_movement` is the `SendMessageToSet`
+    /// equivalent). The caller passes the signed amount
+    /// wrapping to u32 exactly like the oracle's
+    /// `uint32 Damage` parameter.
+    pub(crate) fn send_energize_spell_log(
+        &mut self,
+        caster: ObjectGuid,
+        victim: ObjectGuid,
+        spell_id: u32,
+        power_type: u32,
+        amount: u32,
+    ) {
+        let mut payload = PacketWriter::new();
+        payload.write_bytes(&Self::packed_guid_bytes(victim));
+        payload.write_bytes(&Self::packed_guid_bytes(caster));
+        payload.write_u32_le(spell_id);
+        payload.write_u32_le(power_type);
+        payload.write_u32_le(amount);
+        let packet = WorldPacket::with_body(op::SMSG_SPELLENERGIZELOG, payload.into_vec());
+        self.broadcast_movement(caster, &packet);
+    }
+
     /// Rage reward: rage from direct damage dealt, or
     /// from damage taken while surviving it. Power is
     /// stored in tenths, hence the final `* 10`
@@ -2041,18 +2067,42 @@ impl Map {
     /// Dead-by-default corpses never decay.
     pub(crate) fn update_corpse_decay(&mut self, diff_ms: u32) {
         let diff = i64::from(diff_ms);
+        // F6 (JEF-290 S19e appendix): the corpse-AI tick runs for every
+        // corpse each pass (oracle `UpdateAI_corpse`, `Creature.cpp:843`),
+        // so the guids are collected first (dispatcher takes `&mut`).
+        let corpses: Vec<ObjectGuid> = self
+            .creatures
+            .iter()
+            .filter(|(_, c)| c.unit.death_state == DeathState::Corpse && !c.is_dead_by_default)
+            .map(|(g, _)| *g)
+            .collect();
         let mut expired = Vec::new();
-        for (guid, creature) in &mut self.creatures {
-            if creature.unit.death_state != DeathState::Corpse || creature.is_dead_by_default {
-                continue;
-            }
-            if creature.corpse_decay_timer <= diff {
-                expired.push(*guid);
+        for guid in corpses {
+            // F6: `creature_script_corpse_update` dispatch.
+            self.creature_script_corpse_update(guid, diff_ms);
+            let decayed = if let Some(c) = self.creatures.get_mut(&guid) {
+                if c.corpse_decay_timer <= diff {
+                    true
+                } else {
+                    c.corpse_decay_timer -= diff;
+                    false
+                }
             } else {
-                creature.corpse_decay_timer -= diff;
+                false
+            };
+            if decayed {
+                expired.push(guid);
             }
         }
         for guid in expired {
+            // F6: `creature_script_corpse_removed` dispatch fires while
+            // the corpse still exists; an arm may despawn it outright
+            // (Timmy `DeleteLater`), so the promotion is skipped when the
+            // corpse is already gone.
+            self.creature_script_corpse_removed(guid);
+            if !self.creatures.contains_key(&guid) {
+                continue;
+            }
             if let Some(creature) = self.creatures.get_mut(&guid) {
                 creature.corpse_decay_timer = 0;
                 creature.unit.death_state = DeathState::Dead;

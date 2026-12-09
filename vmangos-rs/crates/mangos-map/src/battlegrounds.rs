@@ -1163,11 +1163,7 @@ impl Map {
         if loc.map_id == self.map_id {
             self.teleport_player_in_map(player, pos);
         } else {
-            self.events.push(MapEvent::TeleportPlayer {
-                player,
-                map_id: loc.map_id,
-                position: pos,
-            });
+            self.emit_far_teleport(player, loc.map_id, pos);
         }
     }
 

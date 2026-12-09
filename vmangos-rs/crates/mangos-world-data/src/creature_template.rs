@@ -58,6 +58,8 @@ pub const MAX_DB_MOTION_TYPE: u32 = 4;
 pub const UNIT_NPC_FLAG_TRAINER: u32 = 0x10;
 /// NPC flag: vendor.
 pub const UNIT_NPC_FLAG_VENDOR: u32 = 0x04;
+/// NPC flag: innkeeper (`UnitDefines.h:660`, F4).
+pub const UNIT_NPC_FLAG_INNKEEPER: u32 = 0x80;
 /// Playable-class mask creatures can have:
 /// warrior|paladin|rogue|mage class bits `(1 << (class - 1))`.
 pub const CLASSMASK_ALL_CREATURES: u32 = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 7);
