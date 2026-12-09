@@ -15,8 +15,14 @@
 //! - Grid membership requires not-already-present (reload),
 //!   in-patch, and event/pool ids all zero. Transport-type GOs
 //!   never grid-add; they register as elevator transports.
-//! - `instanciated_continent_instance_id` is stored as 0:
-//!   continent instancing is not implemented yet (reported at load).
+//! - `instanciated_continent_instance_id` is stored as 0, matching the
+//!   oracle default (`Continents.Instanciate=false` in `World.cpp:959`, so
+//!   `MapManager::GetContinentInstanceId` returns 0 in
+//!   `MapManager.cpp:641-642`; `ObjectMgr.cpp:2405/2558` would store that
+//!   value). The instanced-continent enablement path (polygon tables in
+//!   `MapManager.cpp:646-698` + config) is a recorded permanent deviation:
+//!   enabling it needs the full polygon port plus a config knob. Reported
+//!   at load.
 //! - Map existence comes from a caller-supplied id set; when absent,
 //!   validation is skipped and reported, and rows grid-add
 //!   unconditionally.
@@ -133,7 +139,9 @@ pub struct CreatureSpawn {
     /// event-controlled). Materialization gating
     /// lives in `mangos-map`.
     pub game_event: i16,
-    /// Non-DB field; stays 0 until continent instancing is implemented.
+    /// Non-DB field; stays 0, matching the oracle default
+    /// (`Continents.Instanciate=false`). See module docs for the
+    /// enablement-path deviation record.
     pub instanciated_continent_instance_id: u32,
 }
 
@@ -214,6 +222,7 @@ pub struct GameObjectSpawn {
     /// `game_event_gameobject.event` (signed).
     pub game_event: i16,
     /// Non-DB field; 0 (see [`CreatureSpawn`]).
+    /// Same oracle-default equivalence + enablement deviation record.
     pub instanciated_continent_instance_id: u32,
 }
 
