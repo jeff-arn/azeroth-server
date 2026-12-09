@@ -2017,6 +2017,12 @@ impl Map {
         {
             self.start_event_cooldown(caster, &spell);
         }
+        // F6 (JEF-290 S19e appendix): the single removal funnel fans out
+        // to the AI `AuraRemoved` counterpart (`instance_dire_maul.cpp:1772`
+        // intent; every mode notifies, matching the mode-ignoring arm).
+        if let Some((_, spell_id, _)) = removed_holder {
+            self.creature_script_aura_removed(victim, spell_id);
+        }
         self.refresh_display(victim);
         self.refresh_immune_state(victim);
         self.refresh_attack_speed(victim);

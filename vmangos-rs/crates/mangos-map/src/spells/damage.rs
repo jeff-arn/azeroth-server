@@ -2067,18 +2067,42 @@ impl Map {
     /// Dead-by-default corpses never decay.
     pub(crate) fn update_corpse_decay(&mut self, diff_ms: u32) {
         let diff = i64::from(diff_ms);
+        // F6 (JEF-290 S19e appendix): the corpse-AI tick runs for every
+        // corpse each pass (oracle `UpdateAI_corpse`, `Creature.cpp:843`),
+        // so the guids are collected first (dispatcher takes `&mut`).
+        let corpses: Vec<ObjectGuid> = self
+            .creatures
+            .iter()
+            .filter(|(_, c)| c.unit.death_state == DeathState::Corpse && !c.is_dead_by_default)
+            .map(|(g, _)| *g)
+            .collect();
         let mut expired = Vec::new();
-        for (guid, creature) in &mut self.creatures {
-            if creature.unit.death_state != DeathState::Corpse || creature.is_dead_by_default {
-                continue;
-            }
-            if creature.corpse_decay_timer <= diff {
-                expired.push(*guid);
+        for guid in corpses {
+            // F6: `creature_script_corpse_update` dispatch.
+            self.creature_script_corpse_update(guid, diff_ms);
+            let decayed = if let Some(c) = self.creatures.get_mut(&guid) {
+                if c.corpse_decay_timer <= diff {
+                    true
+                } else {
+                    c.corpse_decay_timer -= diff;
+                    false
+                }
             } else {
-                creature.corpse_decay_timer -= diff;
+                false
+            };
+            if decayed {
+                expired.push(guid);
             }
         }
         for guid in expired {
+            // F6: `creature_script_corpse_removed` dispatch fires while
+            // the corpse still exists; an arm may despawn it outright
+            // (Timmy `DeleteLater`), so the promotion is skipped when the
+            // corpse is already gone.
+            self.creature_script_corpse_removed(guid);
+            if !self.creatures.contains_key(&guid) {
+                continue;
+            }
             if let Some(creature) = self.creatures.get_mut(&guid) {
                 creature.corpse_decay_timer = 0;
                 creature.unit.death_state = DeathState::Dead;
