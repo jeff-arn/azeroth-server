@@ -2418,6 +2418,27 @@ impl Map {
         }
     }
 
+    /// Instance scalar `DATA_CHROM_BREATH` (`boss_chromaggus.cpp:75`):
+    /// the breath-pair roll seed. Implemented (S19d); the value rides
+    /// `blackwing_lair().chrom_breath`, not an `ObjectGuid` slot.
+    pub(crate) fn bwl_chrom_breath(&self) -> u32 {
+        self.blackwing_lair().map_or(0, |s| s.chrom_breath)
+    }
+
+    /// Instance scalar `DATA_NEF_COLOR`
+    /// (`boss_victor_nefarius.cpp:99`): the drake-pair roll seed.
+    /// Implemented (S19d).
+    pub(crate) fn bwl_nef_color(&self) -> u32 {
+        self.blackwing_lair().map_or(0, |s| s.nef_color)
+    }
+
+    /// Instance scalar `DATA_SCEPTER_RUN_TIME`
+    /// (`boss_victor_nefarius.cpp:196`): remaining scepter-run time.
+    /// Implemented (S19d).
+    pub(crate) fn bwl_scepter_run_time(&self) -> u32 {
+        self.blackwing_lair().map_or(0, |s| s.scepter_run_time)
+    }
+
     fn blackwing_lair_mut(&mut self) -> Option<&mut BlackwingLairState> {
         match &mut self.instance {
             Some(InstanceState::BlackwingLair(s)) => Some(s),
@@ -14778,6 +14799,14 @@ impl Map {
     }
 
     // ------------------------------------------------ instance: naxxramas
+
+    /// Heigan entrance-door guid (S19d, `boss_heigan.cpp:200,209,451`):
+    /// the `UpdateAutomaticBossEntranceDoor(GO_PLAG_HEIG_ENTRY_DOOR, ...)`
+    /// target. Implemented (S19d).
+    pub(crate) fn naxx_heig_entry_door(&self) -> ObjectGuid {
+        self.naxxramas()
+            .map_or(ObjectGuid::EMPTY, |s| s.heig_entry_door)
+    }
 
     pub(crate) fn naxx_encounter(&self, index: u32) -> u32 {
         self.naxxramas()

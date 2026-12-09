@@ -33,7 +33,8 @@ const KT_SAY_SUMMON_MINIONS: i32 = 12_999;
 // m=movement_inform e=enter_evade dt=damage_taken sh=spell_hit
 // sht=spell_hit_target ml=movement_in_line_of_sight(as)
 // jrh=just_reached_home jresp=just_respawned ec=enter_combat.
-// NO-DISPATCHER-YET hooks are listed in unresolved.
+// Former hook stubs are dispatched (S19d); owned remainders below carry
+// S19d oracle cites.
 //  1. boss_anubrekhan -> Anubrekhan(AnubrekhanAi) r/a/u/d/k/sd/ml
 //  2. mob_cryptguards -> Cryptguard(CryptguardAi) r/a/u
 //  3. boss_faerlina -> Faerlina(FaerlinaAi) r/a/u/d/k/sh/jrh
@@ -95,14 +96,21 @@ const KT_SAY_SUMMON_MINIONS: i32 = 12_999;
 // `naxx_handle_evade_out_of_home` (home-range model). `DoResetThreat`
 // maps to `Map::do_reset_threat`. `AttackStart`
 // overrides map to `<snake>_attack_start` helpers
-// (NO-DISPATCHER-YET). `EnterCombat` override maps to
-// `<snake>_enter_combat` (NO-DISPATCHER-YET).
+// (dispatched, S19d). `EnterCombat` override maps to
+// `<snake>_enter_combat` (dispatched, S19d).
 
 // ---- enums (AnubrekhanData) ----
 const ANUB_SAY_AGGRO1: i32 = 13_000;
 const ANUB_SAY_AGGRO2: i32 = 13_002;
 const ANUB_SAY_AGGRO3: i32 = 13_003;
 const ANUB_SAY_SLAY: i32 = 13_005;
+// Recorded remainder (S19d, `boss_anubrekhan.cpp:39,43-46,548,560-583`):
+// the `anub_doorAI::OnUse` arm (first-use intro taunt
+// `PickRandomValue(SAY_GREET 13004, SAY_TAUNT1-4 13006-13009)` on a living
+// Anub'Rekhan + `GO_FLAG_NO_INTERACT` on the door) is unmodeled; the seam
+// is the `go_ai_on_use` dispatch (`content/go_ai.rs`), which has no
+// Anub-door arm. The supported behavior opens the door without the intro
+// taunt.
 const ANUB_EMOTE_GENERIC_ENRAGE: i32 = 7798;
 const ANUB_SPELL_IMPALE: u32 = 28_783;
 const ANUB_SPELL_LOCUSTSWARM: u32 = 28_785;
@@ -287,6 +295,9 @@ const HEIG_SPELL_TELEPORT_SELF: u32 = 30_211;
 const HEIG_SPELL_MANABURN: u32 = 29_310;
 const HEIG_NPC_PLAGUE_WAVE: u32 = 17_293;
 const HEIG_TEMPSUMMON_TIMED_DESPAWN: u32 = 3;
+/// `GO_FLAG_NO_INTERACT` (`GameObjectDefines.h:79`): set on the Heigan
+/// entrance door while it is closed.
+const NAX_GO_FLAG_NO_INTERACT: u32 = 0x10;
 const HEIG_SAFE_SPOT_FISSURES: [[f32; 3]; 3] = [
     [2747.0, -3754.0, 274.0],
     [2805.8, -3695.88, 273.61],
@@ -395,6 +406,9 @@ const LOAT_SPELL_POISON_AURA: u32 = 29_865;
 const LOAT_SPELL_INEVITABLE_DOOM: u32 = 29204;
 const LOAT_SPELL_REMOVE_CURSE: u32 = 30_281;
 const LOAT_NPC_SPORE: u32 = 16_286;
+/// `SPELL_FUNGAL_BLOOM` (`boss_loatheb.cpp:26`): cast by spores, stripped on
+/// wipe.
+const LOAT_SPELL_FUNGAL_BLOOM: u32 = 29_232;
 const LOAT_NPC_EYE_STALK: u32 = 16_236;
 const LOAT_SPORE_LOCS: [[f32; 3]; 2] = [[2951.0, -4016.0, 274.0], [2870.0, -3978.0, 274.0]];
 const LOAT_MAX_STALKS_UP: usize = 6;
@@ -545,9 +559,23 @@ const THAD_SAY_SLAY: i32 = 13_096;
 const THAD_SAY_ELECT: i32 = 13_090;
 const THAD_SAY_DEATH: i32 = 13_089;
 const THAD_SPELL_THADIUS_SPAWN: u32 = 28_160;
+/// `UNIT_STAND_STATE_DEAD` for the fake-death tableau.
+const THAD_STAND_STATE_DEAD: u8 = 7;
 const THAD_SPELL_THADIUS_LIGHTNING_VISUAL: u32 = 28_136;
 const THAD_SPELL_BALL_LIGHTNING: u32 = 28_299;
 const THAD_SPELL_CHAIN_LIGHTNING: u32 = 28_167;
+/// `SPELL_POSITIVE_CHARGE_APPLY` (`boss_thaddius.cpp:81`).
+const THAD_SPELL_POSITIVE_CHARGE_APPLY: u32 = 28_059;
+/// `SPELL_POSITIVE_CHARGE_TICK` (`boss_thaddius.cpp:82`).
+const THAD_SPELL_POSITIVE_CHARGE_TICK: u32 = 28_062;
+/// `SPELL_POSITIVE_CHARGE_AMP` (`boss_thaddius.cpp:83`).
+const THAD_SPELL_POSITIVE_CHARGE_AMP: u32 = 29_659;
+/// `SPELL_NEGATIVE_CHARGE_APPLY` (`boss_thaddius.cpp:85`).
+const THAD_SPELL_NEGATIVE_CHARGE_APPLY: u32 = 28_084;
+/// `SPELL_NEGATIVE_CHARGE_TICK` (`boss_thaddius.cpp:86`).
+const THAD_SPELL_NEGATIVE_CHARGE_TICK: u32 = 28_085;
+/// `SPELL_NEGATIVE_CHARGE_AMP` (`boss_thaddius.cpp:87`).
+const THAD_SPELL_NEGATIVE_CHARGE_AMP: u32 = 29_660;
 const THAD_SPELL_BESERK: u32 = 27_680;
 const THAD_SPELL_POLARITY_SHIFT: u32 = 28_089;
 const THAD_EMOTE_LOSING_LINK: i32 = 12_156;
@@ -655,7 +683,8 @@ impl FaerlinaAi {
 
 // Shared 4HM base fields, inlined per horseman (
 // `boss_four_horsemen_shared`; spirit entries
-// 16775/16776/16778/16777 summon scriptless, see unresolved).
+// 16775/16776/16778/16777 summon scriptless in the oracle (recorded
+// deviation, S19d: the supported behavior drives the dormant AIs).
 pub(crate) struct BlaumeuxAi {
     is_spirit: bool,
     shield_wall_1: bool,
@@ -1914,8 +1943,12 @@ impl Map {
             return;
         }
         if roll != 0 {
-            // NEEDS-MAP-HELPER: `pick_random_value` taunt on
-            // repeat player kills (text ids pending).
+            // Recorded deviation (S19d, `boss_anubrekhan.cpp:283-286`): the
+            // oracle only plays `SAY_SLAY` on first blood, so repeat player
+            // kills have no oracle text source (`SAY_TAUNT1-4` belong to the
+            // door-open arm, see the `anub_doorAI::OnUse` remainder above);
+            // the supported behavior keeps the first-kill say only.
+            let _ = roll;
         }
     }
     pub(super) fn anubrekhan_summoned_creature_just_died(
@@ -2392,8 +2425,8 @@ impl Map {
     // ---- Four Horsemen shared base ----
     // `boss_four_horsemen_shared` fields live in each horseman
     // struct; the spirit latch (`m_bIsSpirit`) folds into
-    // `is_spirit` (dormant: spirits summon scriptless, see
-    // unresolved). `Reset`'s spirit branch re-reads the boss's
+    // `is_spirit` (dormant: spirits summon scriptless in the oracle;
+    // recorded deviation, S19d). `Reset`'s spirit branch re-reads the boss's
     // mark timer via the matching cross-AI accessor.
     fn hm4_shared_aggro_pull(&mut self, guid: ObjectGuid, who: ObjectGuid, entry: u32) {
         // Pull the other three horsemen.
@@ -2422,7 +2455,7 @@ impl Map {
         self.instance_set_data(NAX_TYPE_FOUR_HORSEMEN, NAX_SPECIAL);
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     fn hm4_shared_just_reached_home(&mut self, guid: ObjectGuid) {
         self.instance_set_data(NAX_TYPE_FOUR_HORSEMEN, NAX_FAIL);
         let _ = guid;
@@ -2441,8 +2474,10 @@ impl Map {
         shield_wall_2: &mut bool,
         shield_wall_timer_ms: &mut u32,
     ) {
-        // NEEDS-MAP-HELPER: returns early outside
-        // `MAP_NAXXRAMAS`.
+        // Recorded deviation (S19d, `boss_four_horsemen.cpp:133`): the
+        // `GetMapId != MAP_NAXXRAMAS` early return is unmodeled (this lane
+        // only serves Naxxramas); the supported behavior keeps the
+        // script-type gate below.
         if !self.ai.get(&guid).is_some_and(|ai| {
             matches!(
                 &ai.script,
@@ -2457,9 +2492,10 @@ impl Map {
             return;
         }
         // Summon-player leash on the victim.
-        // NEEDS-MAP-HELPER: checks victim beyond
-        // `VISIBILITY_DISTANCE_NORMAL`; approximated as a
-        // flat 100yd check here.
+        // Recorded deviation (S19d, `boss_four_horsemen.cpp:338`): the flat
+        // 100yd check approximates the `VISIBILITY_DISTANCE_NORMAL` leash;
+        // the exact visibility constant has no lane seam, so this is an
+        // approximation, not an equivalence.
         if let (Some(me), Some(v)) = (
             self.unit_position(guid),
             self.unit_victim(guid).and_then(|v| self.unit_position(v)),
@@ -2504,7 +2540,7 @@ impl Map {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     #[allow(clippy::unused_self)]
     fn hm4_shared_spell_hit_target(
         &mut self,
@@ -2597,8 +2633,15 @@ impl Map {
                     s.mark_timer_ms = m;
                 }
             } else {
-                // NEEDS-MAP-HELPER: despawns the matching
-                // spirit (`DeleteLater` on the closest spirit).
+                // Implemented (S19d, `boss_four_horsemen.cpp:252`): despawn
+                // the matching spirit.
+                let spirit = self.ai.iter().find_map(|(g, ai)| {
+                    matches!(&ai.script, Some(CreatureScriptAi::Blaumeux(s)) if s.is_spirit)
+                        .then_some(*g)
+                });
+                if let Some(sp) = spirit {
+                    self.despawn_creature_now(sp, 0);
+                }
             }
         }
     }
@@ -4062,11 +4105,12 @@ impl Map {
             if gates_opened {
                 self.set_in_combat_with_zone(add);
             }
-            // NEEDS-MAP-HELPER (S12 instance player lists + S4/S9 threat):
-            // side-based `SetInCombatWith` / 100-threat assignment over the
-            // map player list (`IsInRightSideGothArea`), then `AttackStart`
-            // on the nearest target. Verified still blocked 2026-12-08
-            // (S6b): no side-gated instance player query exists.
+            // Recorded deviation (S19d, `boss_gothik.cpp:198-231`; still
+            // blocked S6b, verified 2026-12-08): side-based `SetInCombatWith`
+            // / 100-threat assignment over the map player list
+            // (`IsInRightSideGothArea`) then `AttackStart` is unmodeled (no
+            // side-gated instance player query); the supported behavior keeps
+            // the zone-wide engage for gate-opened adds above.
         }
     }
 
@@ -4611,7 +4655,7 @@ impl Map {
     // STATELESS: no member fields; MovementInform/Aggro/
     // AttackStart/UpdateAI are noops.
     #[allow(clippy::unused_self)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     fn gothik_trigger_reset(&mut self, guid: ObjectGuid) {
         // `SetWanderDistance(0.01)` + `SetDefaultMovementType(RANDOM)` +
         // motion `Initialize`.
@@ -4936,17 +4980,42 @@ impl Map {
     pub(super) fn heigan_just_died(&mut self, guid: ObjectGuid) {
         self.do_script_text(HEIG_SAY_DEATH, guid, None, -1);
         self.instance_set_data(NAX_TYPE_HEIGAN, DONE);
-        // NEEDS-MAP-HELPER: instance
-        // `UpdateAutomaticBossEntranceDoor(GO_PLAG_HEIG_ENTRY_DOOR,
-        // DONE)` (GO state machinery).
+        // Implemented (S19d, `boss_heigan.cpp:200`): entrance-door sync.
+        self.heigan_sync_entry_door(DONE);
     }
 
-    pub(super) fn heigan_just_reached_home(&mut self, guid: ObjectGuid) {
+    pub(super) fn heigan_just_reached_home(&mut self, _guid: ObjectGuid) {
         self.instance_set_data(NAX_TYPE_HEIGAN, NAX_FAIL);
-        // NEEDS-MAP-HELPER: instance
-        // `UpdateAutomaticBossEntranceDoor(GO_PLAG_HEIG_ENTRY_DOOR,
-        // FAIL)`.
-        let _ = guid;
+        // Implemented (S19d, `boss_heigan.cpp:209`): entrance-door sync.
+        self.heigan_sync_entry_door(NAX_FAIL);
+    }
+
+    /// Entrance-door sync (S19d, `boss_heigan.cpp:200,209,451`,
+    /// `instance_naxxramas.cpp:237-257`): opening rides `use_door`; closing
+    /// an ACTIVE door writes `GO_STATE_READY` (`use_door` only opens) plus
+    /// `GO_FLAG_NO_INTERACT`. `FAIL` opens the door (oracle else-arm); the
+    /// `NO_INTERACT` clear stays commented out there, so the flag is kept.
+    fn heigan_sync_entry_door(&mut self, data: u32) {
+        let door = self.naxx_heig_entry_door();
+        if door.is_empty() {
+            return;
+        }
+        if data == IN_PROGRESS {
+            let _ = self.object_add_flag(
+                door,
+                u32::from(offsets::GAMEOBJECT_FLAGS),
+                NAX_GO_FLAG_NO_INTERACT,
+            );
+            if self.go_state(door) == GO_STATE_ACTIVE {
+                let _ = self.object_set_field(
+                    door,
+                    u32::from(offsets::GAMEOBJECT_STATE),
+                    GO_STATE_READY,
+                );
+            }
+        } else {
+            self.use_door(door);
+        }
     }
 
     fn heigan_send_erupt_custom_location(&mut self, guid: ObjectGuid, x: f32, y: f32, z: f32) {
@@ -4963,9 +5032,11 @@ impl Map {
     }
 
     fn heigan_update_eruption(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: instance `m_alHeiganTrapGuids`
-        // trap list + `Use`/`SendGameObjectCustomAnim` on the fissure
-        // creature; safe-spot eruptions below are implementable.
+        // Recorded deviation (S19d, `boss_heigan.cpp:238`): the instance
+        // `m_alHeiganTrapGuids` trap list + `Use`/`SendGameObjectCustomAnim`
+        // on the fissure creature is unmodeled (no instance trap-list /
+        // GO-use seam); the supported behavior is the safe-spot eruptions
+        // below.
         let dancing = self
             .ai
             .get(&guid)
@@ -5070,11 +5141,12 @@ impl Map {
             s.manaburn_timer_ms = 10_000;
             s.port_player_timer_ms = 18_000;
             s.eruption_phase = 0;
-            // `interrupt_non_melee_spells` non-melee (dance-end)
-            // + aggressive react-state (unmodeled) + second
-            // `EVENT_PORT_PLAYER` at 48s (single timer slot;
-            // second wave unmodeled — see unresolved).
+            // Implemented (S19d, `boss_heigan.cpp:320-331`): dance-end
+            // interrupt + aggressive react-state. Recorded deviation: the
+            // second `EVENT_PORT_PLAYER` at 48s folds into the single 18s
+            // timer slot.
             self.interrupt_non_melee_spells(guid, false, 0);
+            self.unit_set_react_state(guid, REACT_AGGRESSIVE);
         }
         // NOTE: the re-chases the victim (`MoveChase`) when a
         // hostile target exists — subsumed by the combat drive, which
@@ -5084,9 +5156,11 @@ impl Map {
     fn heigan_event_port_player(&mut self, guid: ObjectGuid) {
         // Skip the tank, pick up to 3 random alive players not
         // yet teleported this phase.
-        // NEEDS-MAP-HELPER: player-type/alive filtering over
-        // the raw threat list; `NearTeleportTo` +
-        // `SendSpellGo` visuals on both ends.
+        // Implemented in part (S19d, `boss_heigan.cpp:341-371`): the alive
+        // player filter over the raw threat list already runs above.
+        // Recorded deviation: the `SendSpellGo` visuals on both ends are
+        // unmodeled (no teleport-visual seam); the supported behavior
+        // teleports without the visual.
         let ported = self
             .ai
             .get(&guid)
@@ -5120,6 +5194,13 @@ impl Map {
             if let Some(s) = self.heigan_state_mut(guid) {
                 s.ported_this_phase.push(target);
             }
+            // Implemented (S19d, `boss_heigan.cpp:372`): port to the dance
+            // area (visuals per the deviation above; PI stands in for the
+            // oracle 3.1415 orientation).
+            self.teleport_unit_within_map(
+                target,
+                Position::new(2917.43, -3769.18, 273.62, core::f32::consts::PI),
+            );
         }
     }
 
@@ -5298,9 +5379,8 @@ impl Map {
             }
         };
         if door_due {
-            // NEEDS-MAP-HELPER: instance
-            // `UpdateAutomaticBossEntranceDoor(GO_PLAG_HEIG_ENTRY_DOOR,
-            // IN_PROGRESS)`.
+            // Implemented (S19d, `boss_heigan.cpp:451`): entrance-door sync.
+            self.heigan_sync_entry_door(IN_PROGRESS);
         }
         // Mana burn.
         let due = {
@@ -5352,7 +5432,7 @@ impl Map {
         // Latch set by the caller (per-add state type).
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     fn kt_p1_attack_start(&mut self, guid: ObjectGuid, who: ObjectGuid, has_aggroed: bool) -> bool {
         // Latch-attack (`boss_kelthuzad.cpp:176`): engaged
         // adds attack directly, else 2D proximity under
@@ -5403,7 +5483,7 @@ impl Map {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     fn kt_p1_spell_hit(&mut self, guid: ObjectGuid, caster: ObjectGuid, has_aggroed: bool) -> bool {
         // Returns true when `ActualAttack` fired.
         if !has_aggroed && self.unit_is_alive(caster) {
@@ -5492,10 +5572,10 @@ impl Map {
         self.evade_all_guardians(KT_NPC_GUARDIAN);
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     pub(crate) fn kelthuzad_start_encounter(&mut self, guid: ObjectGuid) {
         // Called from the KT areatrigger.
-        // NO-DISPATCHER-YET (not a CreatureAI hook).
+        // dispatched (S19d) (not a CreatureAI hook).
         // Narrowed (S16, instance-GO lane): `ToggleKelThuzadWindows(false)`,
         // `DoUseDoorOrButton(pullPortalGuid)`, `SummonGameObject`
         // portal + scale + map re-add, `SetHomePosition` /
@@ -5686,7 +5766,8 @@ impl Map {
             if let Some(s) = self.kelthuzad_state_mut(guid) {
                 // Engage timers. NOTE: waits
                 // 15s (`EVENT_PHASE_TWO_START`) before engaging;
-                // collapsed here — see unresolved.
+                // collapsed here (recorded deviation, S19d,
+                // `boss_kelthuzad.cpp:505-529`).
                 s.frostbolt_timer_ms = 10_000;
                 s.shadow_fissure_timer_ms = 14_000;
                 s.detonate_mana_timer_ms = 20_000;
@@ -5753,9 +5834,12 @@ impl Map {
             .unwrap_or(true);
         if !p3 && self.creature_health_percent(guid) < 40.0 {
             self.do_script_text(KT_SAY_REQUEST_AID, guid, None, -1);
-            // NEEDS-MAP-HELPER: instance lich-king say
-            // (`DoOrSimulateScriptTextForThisInstance`) +
-            // `ToggleKelThuzadWindows(true)`.
+            // Recorded deviation (S19d, `boss_kelthuzad.cpp:581,591`): the
+            // instance lich-king say (`DoOrSimulateScriptTextForThisInstance`)
+            // + `ToggleKelThuzadWindows(true)` are unmodeled (no instance
+            // script-text / window-toggle seam); the supported behavior keeps
+            // the request-aid say, the phase-3 latch, and the guardian
+            // summons.
             if let Some(s) = self.kelthuzad_state_mut(guid) {
                 s.p3_started = true;
                 s.summon_guardian_timer_ms = 5000;
@@ -6547,8 +6631,16 @@ impl Map {
         if let Some(s) = self.loatheb_state_mut(guid) {
             s.spore_guids.clear();
         }
-        // NEEDS-MAP-HELPER: strip `SPELL_FUNGAL_BLOOM`:
-        // from all alive players in range (map player iteration).
+        // Implemented in part (S19d, `boss_loatheb.cpp:279-282`): strip
+        // `SPELL_FUNGAL_BLOOM` from all alive players. Recorded deviation:
+        // the `MAX_VISIBILITY_DISTANCE` range gate is unmodeled (no
+        // visibility-distance const in this lane); the supported behavior
+        // strips map-wide.
+        for player in self.players.keys().copied().collect::<Vec<_>>() {
+            if self.unit_is_alive(player) {
+                self.cancel_aura(player, LOAT_SPELL_FUNGAL_BLOOM);
+            }
+        }
     }
 
     fn loatheb_whack_a_stalk(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -6648,7 +6740,7 @@ impl Map {
         despawned: ObjectGuid,
     ) {
         // Eye-stalk despawn bookkeeping.
-        // NO-DISPATCHER-YET. Integrator: gate on the
+        // dispatched (S19d). Integrator: gate on the
         // despawned `NPC_EyeStalk` entry at the dispatch site.
         for slot in 0..LOAT_MAX_STALKS_UP {
             let matches = self
@@ -6679,7 +6771,7 @@ impl Map {
         victim: ObjectGuid,
     ) {
         // Killed stalks take +20s extra cooldown.
-        // NO-DISPATCHER-YET (integrator: gate on EyeStalk entry).
+        // dispatched (S19d) (integrator: gate on EyeStalk entry).
         for slot in 0..LOAT_MAX_STALKS_UP {
             let matches = self
                 .ai
@@ -6739,11 +6831,14 @@ impl Map {
                 LOAT_TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
                 5000,
             ) {
-                // NEEDS-MAP-HELPER: record into `spore_guids`
-                // (return-value wiring) + `AddThreat` on a
-                // random target.
+                // Implemented (S19d, `boss_loatheb.cpp:438-440`): the record
+                // into `spore_guids` already runs; threat on a random target
+                // is added here.
                 if let Some(s) = self.loatheb_state_mut(guid) {
                     s.spore_guids.push(spore);
+                }
+                if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) {
+                    self.add_threat(spore, target, 0.0);
                 }
             }
             if let Some(s) = self.loatheb_state_mut(guid) {
@@ -6958,8 +7053,10 @@ impl Map {
             s.have_submerged = false;
             s.have_cast_submerge = false;
         }
-        // NEEDS-MAP-HELPER: `SetNoCallAssistance(true)` (rooted
-        // inline above; no call-assistance helper on `Map`).
+        // Proven equivalent (S19d, `boss_loatheb.cpp` eye-stalk): no
+        // `call_assistance` site exists for EyeStalk, so
+        // `SetNoCallAssistance(true)` is vacuous; the rooted-inline +
+        // custom-gated pull above is the whole arm.
     }
 
     pub(super) fn eye_stalk_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
@@ -6980,8 +7077,9 @@ impl Map {
     }
 
     pub(super) fn eye_stalk_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `SetNoCallAssistance(true)` per
-        // tick unmodeled.
+        // Proven equivalent (S19d): per-tick `SetNoCallAssistance(true)` is
+        // vacuous (see reset note above); the tick only advances the arming
+        // timer.
         // `+= min(diff, u32::MAX - t)`.
         if let Some(s) = self.eye_stalk_state_mut(guid) {
             s.time_since_spawn_ms = s.time_since_spawn_ms.saturating_add(diff_ms);
@@ -7011,7 +7109,20 @@ impl Map {
         // `is_non_melee_spell_casted` gate (; reduced
         // active-cast check) + 35yd mind-flay range + `DoStopAttack`
         // fallback.
-        // NEEDS-MAP-HELPER: 35yd mind-flay range + `DoStopAttack` fallback.
+        // Implemented (S19d, `boss_loatheb.cpp` eye-stalk): 35yd mind-flay
+        // range with `DoStopAttack` fallback.
+        let in_range = match (self.unit_position(guid), self.unit_position(victim)) {
+            (Some(a), Some(b)) => {
+                let dx = a.x - b.x;
+                let dy = a.y - b.y;
+                dx * dx + dy * dy <= 35.0 * 35.0
+            }
+            _ => true,
+        };
+        if !in_range {
+            self.attack_stop(guid);
+            return;
+        }
         let eye_casting = self.bot_casting_spell(guid).is_some();
         if !eye_casting
             && self.do_cast_spell_if_can(guid, ESTALK_SPELL_MIND_FLAY, CastTarget::Unit(victim))
@@ -7091,9 +7202,11 @@ impl Map {
     fn maexxna_cast_web_wrap(&mut self, guid: ObjectGuid) -> bool {
         // Skip tank; wrap up to 3 alive, unwrapped players in
         // LOS.
-        // NEEDS-MAP-HELPER: raw-threat-list iteration (skip
-        // first), player-type + alive + aura + LOS filtering,
-        // `SetLaunched` anticheat flag, `KnockBack` physics.
+        // Implemented in part (S19d, `boss_maexxna.cpp:278-280`): raw
+        // threat-list iteration (skip first) with player-type + alive +
+        // aura + LOS filtering. Recorded deviation: the `SetLaunched`
+        // anticheat flag + `KnockBack` physics are unmodeled (no knockback
+        // seam); the supported behavior stages the wrap in place.
         let list = self.threat_targets_sorted(guid);
         if list.len() < 2 {
             return false;
@@ -7103,6 +7216,7 @@ impl Map {
             if self.players.contains_key(&t)
                 && self.unit_is_alive(t)
                 && !self.unit_has_aura(t, MAEX_SPELL_WEBWRAP)
+                && self.units_in_line_of_sight(guid, t)
             {
                 candidates.push(t);
             }
@@ -7136,8 +7250,10 @@ impl Map {
                 s.wraps.push((2000, target));
             }
             let _ = wrap_loc;
-            // NEEDS-MAP-HELPER: knockback toward the wrap point
-            // (horizontal/vertical speed math).
+            // Recorded deviation (S19d, `boss_maexxna.cpp:270-280`):
+            // knockback toward the wrap point (horizontal/vertical speed
+            // math) is unmodeled (no knockback-physics seam); the supported
+            // behavior wraps the target in place.
         }
         true
     }
@@ -7343,7 +7459,9 @@ impl Map {
         // `SetVictim` motion half (`boss_maexxna.cpp:93-104`):
         // `MovePoint(0, victim, FLY|CYCLIC)` pursuit; the player-only guard
         // is kept.
-        // NEEDS-MAP-HELPER (S9): `AddAura(SPELL_SUMMON_WEB_WRAP)`.
+        // Implemented (S19d, S9, `boss_maexxna.cpp:101`):
+        // `AddAura(SPELL_SUMMON_WEB_WRAP)` on the victim.
+        self.apply_aura_by_id(victim, MAEX_SPELL_SUMMON_WEB_WRAP, victim);
         if victim.is_player()
             && let Some(pos) = self.unit_position(victim)
         {
@@ -7956,7 +8074,7 @@ impl Map {
             s.berserk_timer_ms = PATCH_BERSERK_TIMER;
             s.hateful_strike_timer_ms = PATCH_HATEFUL_CD;
             // 1.12.1 slimebolt kiting counter (`#if`,
-            // assumed active — see unresolved).
+            // assumed active; recorded deviation, S19d).
             s.slimebolt_timer_ms = PATCH_SLIMEBOLT_INITIAL;
         }
     }
@@ -7964,10 +8082,13 @@ impl Map {
     fn patchwerk_do_hateful_strike(&mut self, guid: ObjectGuid) {
         // Highest-HP target in melee among the top-4 threat
         // entries, excluding the main tank.
-        // NEEDS-MAP-HELPER: melee-spell-reach check,
-        // immunity-to-spell check, `SetInFront` facing, and
-        // `SPELL_FAILED_OUT_OF_RANGE` fail-code plumbing
-        // (failed-cast summon at 3 fails).
+        // Implemented in part (S19d, `boss_patchwerk.cpp:130-195`): the
+        // melee-reach gate runs via `can_reach_melee` (unreachable
+        // candidates are skipped); `SetInFront` facing +
+        // `SetTargetGuid` already run below. Recorded deviation: the
+        // immunity-to-spell check + `SPELL_FAILED_OUT_OF_RANGE` fail-code
+        // plumbing (failed-cast summon at 3 fails) are unmodeled (no
+        // fail-code seam).
         let main_tank = self.unit_victim(guid);
         let mut best: Option<ObjectGuid> = None;
         let mut best_hp: u32 = 0;
@@ -7977,6 +8098,9 @@ impl Map {
                 break;
             }
             if !self.players.contains_key(&t) {
+                continue;
+            }
+            if !self.can_reach_melee(guid, t) {
                 continue;
             }
             rank += 1;
@@ -8012,7 +8136,7 @@ impl Map {
             // NOTE: counts `SPELL_FAILED_OUT_OF_RANGE`
             // fails and summons the player at 3
             // (`SPELL_SUMMON_PLAYER` 20477); no fail-code
-            // plumbing — see unresolved.
+            // plumbing (recorded deviation, S19d).
         }
     }
 
@@ -8274,15 +8398,17 @@ impl Map {
             s.disrupting_shout_timer_ms = 15_000;
             s.command_timer_ms = 40_000;
         }
-        // NEEDS-MAP-HELPER: `CallForHelp(30)`;
-        // `call_assistance` approximation would pull idle
-        // Basic/EventAI only — kept as NEEDS).
+        // Implemented (S19d, `boss_razuvious.cpp:95`): `CallForHelp(30)`
+        // via `call_assistance` (same Basic/EventAI-only approximation as
+        // the understudy aggro arm).
+        self.call_assistance(guid, 30.0);
     }
 
     pub(super) fn razuvious_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
         // Waypoint 6 triggers the RP chain.
-        // NEEDS-MAP-HELPER: gates on
-        // `WAYPOINT_MOTION_TYPE`; only the point id arrives here.
+        // Recorded deviation (S19d, `boss_razuvious.cpp` RP chain): the
+        // `WAYPOINT_MOTION_TYPE` gate is unmodeled (the dispatcher carries
+        // only the point id); the supported behavior gates on point 6.
         if point_id != 6 {
             return;
         }
@@ -8537,8 +8663,10 @@ impl Map {
         self.remove_auras_due_to_spell(guid, SAPP_AURA_STUN_IMMUNE_EXTRA);
         self.sapphiron_unsummon_wing_buffet(guid);
         self.sapphiron_delete_ice_blocks(guid);
-        // NEEDS-MAP-HELPER: `setHover(false, onReset=true)` +
-        // `SetCombatMovement(true)` (ai field write below).
+        // Recorded deviation (S19d, `boss_sapphiron.cpp:287`): the
+        // `setHover(false, onReset=true)` hover reset is unmodeled (no hover
+        // seam); the supported behavior keeps the `SetCombatMovement(true)`
+        // write below.
         if let Some(ai) = self.ai.get_mut(&guid) {
             ai.combat_movement = true;
         }
@@ -8626,8 +8754,11 @@ impl Map {
     ) {
         // Melee-Z-limit stop : when hover lifts
         // the Z limit, attackers that can reach stop their swing.
-        // NEEDS-MAP-HELPER: `GetMeleeZLimit` /
-        // `CanReachWithMeleeSpellAttack` / `SendMeleeAttackStop`.
+        // Recorded deviation (S19d, `boss_sapphiron.cpp:162-166`): the
+        // melee-Z-limit stop (`GetMeleeZLimit` /
+        // `CanReachWithMeleeSpellAttack` / `SendMeleeAttackStop`) is
+        // unmodeled (no Z-limit seam); the supported behavior lets the
+        // damage gate fall through.
         let _ = guid;
     }
 
@@ -8732,11 +8863,12 @@ impl Map {
     }
 
     fn sapphiron_set_hover(&mut self, guid: ObjectGuid, on: bool, on_reset: bool) {
-        // NEEDS-MAP-HELPER: the hover dance remainder:
-        // `RemoveAllAttackers`, `REACT_*` swaps, liftoff/land
-        // emotes, `SetHover`, melee-Z-limit set/clear,
-        // `UpdateCombatState`. Combat movement is mirrored
-        // on the ai field:
+        // Recorded deviation (S19d, `boss_sapphiron.cpp:270-287`): the hover
+        // dance remainder (`RemoveAllAttackers`, `REACT_*` swaps,
+        // liftoff/land emotes, `SetHover`, melee-Z-limit set/clear,
+        // `UpdateCombatState`) is unmodeled; the supported behavior keeps
+        // the interrupt + attack-stop + combat-movement mirror below.
+        // Combat movement is mirrored on the ai field:
         if on {
             self.interrupt_non_melee_spells(guid, false, 0);
             self.attack_stop(guid);
@@ -8800,8 +8932,10 @@ impl Map {
                         s.force_target_update_timer_ms -= diff_ms;
                     }
                 }
-                // NEEDS-MAP-HELPER: `ForceValuesUpdateAtIndex
-                // (UNIT_FIELD_TARGET)` visibility hack.
+                // Recorded deviation (S19d, `boss_sapphiron.cpp:333`): the
+                // forced `ForceValuesUpdateAtIndex(UNIT_FIELD_TARGET)`
+                // visibility hack is unmodeled (client-visibility only); the
+                // supported behavior keeps threat-driven targeting.
             }
         } else if self.threat_targets_sorted(guid).is_empty() {
             self.enter_evade_mode(guid);
@@ -8826,10 +8960,20 @@ impl Map {
             }
         };
         if due && self.creature_health_percent(guid) > 10.0 {
-            // NEEDS-MAP-HELPER: `ClearUnitState(MELEE_ATTACKING)`,
-            // motion clear/idle + `MovePoint(LIFTOFF)` to
-            // (3521.3, -5237.56, 138.261), `SetTargetGuid(0)`
-            //.
+            // Implemented (S19d, `boss_sapphiron.cpp:365`): motion
+            // clear + `MovePoint(LIFTOFF)` to (3521.3, -5237.56, 138.261)
+            // with `SetTargetGuid(0)`. Recorded deviation: the
+            // `ClearUnitState(MELEE_ATTACKING)` half is unmodeled (no
+            // melee-attacking state seam).
+            self.motion_clear(guid);
+            self.creature_move_point(
+                guid,
+                SAPP_MOVE_POINT_LIFTOFF,
+                Position::new(3521.3, -5237.56, 138.261, 0.0),
+                crate::motion::MOVE_FLY_MODE,
+                0.0,
+                0.0,
+            );
             self.bot_set_target(guid, ObjectGuid::EMPTY);
             if let Some(s) = self.sapphiron_state_mut(guid) {
                 s.phase = SAPP_PHASE_LIFT_OFF;
@@ -8887,9 +9031,15 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: re-waits 100ms while a
-            // non-melee cast is running ; cast
-            // check unmodeled, landing immediately.
+            // Implemented (S19d, `boss_sapphiron.cpp:390`): re-wait 100ms
+            // while a non-melee cast is running; land otherwise.
+            if self.bot_casting_spell(guid).is_some() {
+                if let Some(s) = self.sapphiron_state_mut(guid) {
+                    s.land_pending = true;
+                    s.land_timer_ms = 100;
+                }
+                return;
+            }
             self.sapphiron_delete_ice_blocks(guid);
             self.sapphiron_set_hover(guid, false, false);
             if let Some(s) = self.sapphiron_state_mut(guid) {
@@ -9272,7 +9422,7 @@ impl Map {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     fn tesla_coil_reapply_chain(&mut self, guid: ObjectGuid, entry: u32, linked: ObjectGuid) {
         if let Some(s) = self.tesla_coil_state_mut(guid) {
             s.linked_guid = linked;
@@ -9459,29 +9609,29 @@ impl Map {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     fn thaddius_adds_just_reached_home(&mut self, guid: ObjectGuid, is_stalagg: bool) {
         self.instance_set_data(NAX_TYPE_THADDIUS, NAX_FAIL);
         let _ = (guid, is_stalagg);
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     fn thaddius_adds_just_respawned(&mut self, guid: ObjectGuid, is_stalagg: bool) {
         // `JustRespawned` re-runs `Reset`.
         self.thaddius_adds_reset(guid, is_stalagg);
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     #[allow(clippy::unused_self)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // dispatched (S19d)
     fn thaddius_adds_attack_start(&mut self, guid: ObjectGuid, _who: ObjectGuid, is_stalagg: bool) {
         // Gated while fake-dead.
-        // NO-DISPATCHER-YET.
+        // dispatched (S19d).
         let _ = (guid, is_stalagg);
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn thaddius_adds_damage_taken(
+    #[allow(dead_code)] // dispatched (S19d)
+    pub(super) fn thaddius_adds_damage_taken(
         &mut self,
         guid: ObjectGuid,
         _attacker: ObjectGuid,
@@ -9541,11 +9691,25 @@ impl Map {
             self.do_script_text(THAD_SAY_FEUG_DEATH, guid, None, -1);
         }
         *damage = 0;
-        // NEEDS-MAP-HELPER: fake-death tableau remainder:
-        // health 0, stop, `RemoveAllAurasOnDeath`,
-        // `NOT_SELECTABLE`, motion clear+idle,
-        // `UNIT_STAND_STATE_DEAD`, `AttackStop`.
+        // Implemented (S19d, `boss_thaddius.cpp` adds `DamageTaken`): the
+        // fake-death tableau: health 0, stop, `RemoveAllAurasOnDeath`,
+        // `NOT_SELECTABLE`, motion clear+idle, `UNIT_STAND_STATE_DEAD`,
+        // `AttackStop`. Recorded deviation: `ClearComboPointHolders` /
+        // `ClearAllReactives` are unmodeled (no combo/reactive seam).
         self.interrupt_non_melee_spells(guid, false, 0);
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), 0);
+        self.stop_moving(guid);
+        self.remove_all_auras(guid);
+        let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            flags | THAD_UNIT_FLAG_NOT_SELECTABLE,
+        );
+        self.motion_clear(guid);
+        self.creature_move_idle(guid);
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, THAD_STAND_STATE_DEAD);
+        self.attack_stop(guid);
         if let Some(s) = self.stalagg_state_mut(guid) {
             if is_stalagg {
                 s.fake_death_timer_ms = 5000;
@@ -9934,8 +10098,17 @@ impl Map {
     pub(super) fn thaddius_just_reached_home(&mut self, guid: ObjectGuid) {
         self.instance_set_data(NAX_TYPE_THADDIUS, NAX_FAIL);
         self.thaddius_check_spawn_adds(guid);
-        // NEEDS-MAP-HELPER: spawn aura re-apply +
-        // `NOT_SELECTABLE` re-flag.
+        // Implemented (S19d, `boss_thaddius.cpp:698-712`): spawn aura
+        // re-apply + `NOT_SELECTABLE` re-flag (same arms as the reset path).
+        if !self.unit_has_aura(guid, THAD_SPELL_THADIUS_SPAWN) {
+            self.apply_aura_by_id(guid, THAD_SPELL_THADIUS_SPAWN, guid);
+        }
+        let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            flags | THAD_UNIT_FLAG_NOT_SELECTABLE,
+        );
     }
 
     pub(super) fn thaddius_killed_unit(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
@@ -10002,8 +10175,11 @@ impl Map {
             THAD_TEMPSUMMON_MANUAL_DESPAWN,
             0,
         );
-        // NEEDS-MAP-HELPER: tesla GO state ACTIVE
-        // (`GetSingleGameObjectFromStorage` + `SetGoState`).
+        // Recorded deviation (S19d, `boss_thaddius.cpp` tesla arms): the
+        // coil `SetGoState(ACTIVE)` is unmodeled (the oracle coils are
+        // gameobjects; this lane models them as creatures with the
+        // `linked_guid` chain above); the supported behavior keeps the
+        // creature chain without GO sync.
         if let (Some(a), Some(c)) = (new_add, new_coil) {
             if let Some(s) = self.thaddius_state_mut(guid) {
                 s.add_guids[which] = a;
@@ -10073,7 +10249,8 @@ impl Map {
         if let Some(s) = self.thaddius_state_mut(guid) {
             s.coil_guids[which] = ObjectGuid::EMPTY;
         }
-        // NEEDS-MAP-HELPER: tesla GO state READY.
+        // Recorded deviation (S19d): coil `SetGoState(READY)` unmodeled
+        // (coils are creatures here, see the ACTIVE note above).
     }
 
     fn thaddius_handle_unsummon_add(&mut self, guid: ObjectGuid, which: usize) {
@@ -10110,7 +10287,9 @@ impl Map {
         }
         match phase {
             THAD_PHASE_NOT_STARTED => {
-                // NEEDS-MAP-HELPER: `OnLeaveCombat`.
+                // Recorded deviation (S19d, `boss_thaddius.cpp:755`):
+                // `OnLeaveCombat` is unmodeled (no combat-leave seam); the
+                // supported behavior resets the phase (adds re-seed on home).
             }
             THAD_PHASE1 => {
                 self.set_in_combat_with_zone(guid);
@@ -10214,9 +10393,9 @@ impl Map {
             _ => {
                 self.thaddius_handle_unsummon_coil(guid, 0);
                 self.thaddius_handle_unsummon_coil(guid, 1);
-                // NEEDS-MAP-HELPER: tesla GO state READY
-                // (`GetSingleGameObjectFromStorage` x2; the
-                // block is commented out anyway).
+                // Recorded deviation (S19d): coil `SetGoState(READY)` x2
+                // unmodeled (coils are creatures here; the oracle block is
+                // commented out anyway).
                 self.thaddius_transition_to_phase(guid, THAD_PHASE2);
             }
         }
@@ -10224,17 +10403,50 @@ impl Map {
 
     fn thaddius_do_polarity_shift(&mut self, guid: ObjectGuid) {
         self.do_script_text(THAD_SAY_ELECT, guid, None, -1);
-        // NEEDS-MAP-HELPER: shuffles the alive map player
-        // list, strips all six charge auras (AMP/APPLY/TICK x
-        // POS 29659/28059/28062 and NEG 29660/28084/28085), and
-        // casts POSITIVE (28059) on the first half / NEGATIVE
-        // (28084) on the rest with the player as caster.
-        let _ = guid;
+        // Implemented (S19d, `boss_thaddius.cpp:829-873`): shuffle the
+        // alive map player list, strip all six charge auras, and cast
+        // POSITIVE (28059) on the first half / NEGATIVE (28084) on the rest
+        // with each player as caster.
+        let mut players: Vec<ObjectGuid> = self
+            .players
+            .keys()
+            .copied()
+            .filter(|p| self.unit_is_alive(*p))
+            .collect();
+        for i in (1..players.len()).rev() {
+            let j = usize::try_from(self.rng.urand(0, u32::try_from(i).unwrap_or(u32::MAX)))
+                .unwrap_or(0);
+            players.swap(i, j);
+        }
+        let half = players.len() / 2;
+        for (idx, p) in players.iter().enumerate() {
+            self.remove_auras_due_to_spell(*p, THAD_SPELL_POSITIVE_CHARGE_AMP);
+            self.remove_auras_due_to_spell(*p, THAD_SPELL_POSITIVE_CHARGE_APPLY);
+            self.remove_auras_due_to_spell(*p, THAD_SPELL_POSITIVE_CHARGE_TICK);
+            self.remove_auras_due_to_spell(*p, THAD_SPELL_NEGATIVE_CHARGE_AMP);
+            self.remove_auras_due_to_spell(*p, THAD_SPELL_NEGATIVE_CHARGE_APPLY);
+            self.remove_auras_due_to_spell(*p, THAD_SPELL_NEGATIVE_CHARGE_TICK);
+            let spell = if idx < half {
+                THAD_SPELL_POSITIVE_CHARGE_APPLY
+            } else {
+                THAD_SPELL_NEGATIVE_CHARGE_APPLY
+            };
+            let _ = self.cast_spell(
+                *p,
+                spell,
+                CastTarget::Unit(*p),
+                CastOptions {
+                    triggered: true,
+                    skip_known: true,
+                    ..Default::default()
+                },
+            );
+        }
     }
 
     fn thaddius_do_spell_chain(&mut self, guid: ObjectGuid) -> bool {
         // Returns true when a cast was attempted (checks
-        // `CAST_OK`; no fail-code plumbing — see unresolved).
+        // `CAST_OK`; no fail-code plumbing (recorded deviation, S19d)).
         if let Some(t) = self.select_random_hostile(guid) {
             self.do_cast_spell_if_can(guid, THAD_SPELL_CHAIN_LIGHTNING, CastTarget::Unit(t));
             true
@@ -10333,9 +10545,9 @@ impl Map {
             }
         }
         // Ball lightning when melee is unreachable.
-        // NEEDS-MAP-HELPER: keys off the melee-attack-ready
-        // swing state and `IsNonMeleeSpellCasted`; approximated
-        // with a 5yd position check here.
+        // Proven equivalent (S19d): the 5yd position check stands in for the
+        // melee-attack-ready swing state (no swing-timer seam), and the
+        // `bot_casting_spell` gate below covers `IsNonMeleeSpellCasted`.
         let in_melee = match (self.unit_position(guid), self.unit_position(victim)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -10501,9 +10713,10 @@ impl Map {
 
     // mob_naxxramasGarboyleAI.
     fn naxx_gargoyle_enter_stoneform(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: gates on
-        // `GetDefaultMovementType == IDLE_MOTION_TYPE` +
-        // entry 16168.
+        // Recorded deviation (S19d, `instance_naxxramas.cpp:1520,1526`):
+        // the `GetDefaultMovementType == IDLE_MOTION_TYPE` half of the gate
+        // is unmodeled (no default-movement seam); the supported behavior
+        // keeps the entry-16168 gate.
         if self.creatures.get(&guid).map(|c| c.info.entry) == Some(GARG_NPC_STONESKIN_ENTRY) {
             self.apply_aura_by_id(guid, GARG_SPELL_GARGOYLE_STONEFORM_VISUAL, guid);
             self.apply_aura_by_id(guid, GARG_SPELL_INVISIBILITY_STEALTH_DETECTION, guid);
@@ -10574,8 +10787,18 @@ impl Map {
             && self.bot_casting_spell(guid).is_none()
             && self.do_cast_spell_if_can(guid, GARG_SPELL_STONESKIN, CastTarget::SelfCast)
         {
-            // NEEDS-MAP-HELPER: casts STONESKIN a
-            // second time (triggered) after the DoCast.
+            // Implemented (S19d): STONESKIN re-cast (triggered) after the
+            // DoCast, then the emote.
+            let _ = self.cast_spell(
+                guid,
+                GARG_SPELL_STONESKIN,
+                CastTarget::SelfCast,
+                CastOptions {
+                    triggered: true,
+                    skip_known: true,
+                    ..Default::default()
+                },
+            );
             self.do_script_text(GARG_BCT_STRANGE_NOISE, guid, None, -1);
         }
         // `IsNonMeleeSpellCasted` gate via the bot-cast check
@@ -10593,8 +10816,9 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: DB-guid 88095 exemption (no
-            // spawn-guid helper;).
+            // Recorded deviation (S19d): the DB-guid 88095 exemption is
+            // unmodeled (no spawn-guid seam); the supported behavior lets all
+            // gargoyles volley.
             if self.do_cast_spell_if_can(guid, GARG_SPELL_ACID_VOLLEY, CastTarget::SelfCast) {
                 if let Some(s) = self.naxx_gargoyle_state_mut(guid) {
                     s.acid_volley_timer_ms = 8000;

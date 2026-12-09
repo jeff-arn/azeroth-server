@@ -5713,6 +5713,13 @@ impl Map {
             Some(CreatureScriptAi::NecroticShard(_)) => {
                 self.necrotic_shard_damage_taken(guid, attacker, damage);
             }
+            // Dispatched (S19d): Thaddius adds fake-death tableau.
+            Some(CreatureScriptAi::Stalagg(_)) => {
+                self.thaddius_adds_damage_taken(guid, attacker, damage, true);
+            }
+            Some(CreatureScriptAi::Feugen(_)) => {
+                self.thaddius_adds_damage_taken(guid, attacker, damage, false);
+            }
             _ => {}
         }
     }
