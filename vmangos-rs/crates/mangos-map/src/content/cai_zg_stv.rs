@@ -1052,7 +1052,9 @@ impl Map {
 
     /// `unbagwa_reset_creature` (called from the ctor;
     /// runs as part of reset dispatch here).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// Already-equivalent (ii, S19e): the ctor chains it right after
+    /// `ResetCreature`, so dispatch runs both back-to-back.
+    #[allow(dead_code)] // NO-DISPATCHER-YET (ii, S19e)
     fn unbagwa_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.unbagwa_state_mut(guid) {
             s.start_event = false;

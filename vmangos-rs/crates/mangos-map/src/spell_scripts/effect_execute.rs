@@ -362,7 +362,7 @@ impl Map {
 
     /// `spell_paladin_hammer_of_wrath`: melee-crit attack-type override plus
     /// spell-damage bonuses on effect 0.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e; rationale below)
     fn paladin_hammer_of_wrath_on_effect_execute(
         &mut self,
         caster: ObjectGuid,
@@ -376,7 +376,7 @@ impl Map {
             return true;
         }
         // Attack type is base attack (benefits from melee crit):
-        // UNMODELED, see below. The Rust melee math keys off
+        // UNMODELED, see below (iii, S19e). The Rust melee math keys off
         // `spell.dmg_class` (`spell_meleedamage`, `spells.rs`) with no
         // per-cast attack-type override.
         // Direct-damage bonuses are subsumed by the host — `school_damage`
@@ -489,7 +489,7 @@ impl Map {
         // Every caster guid is a unit here.
         if self.bot_has_aura(caster, 28_775) {
             // Effect 0 base points become 20.
-            // UNMODELED, see below: no base-point mutation channel reaches the
+            // UNMODELED, see below (iv, S19e; JEF-290): no base-point mutation channel reaches the
             // aura-apply arms (`script_damage` only feeds SCHOOL_DAMAGE /
             // WEAPON_DAMAGE, `spells.rs`).
         }
@@ -502,7 +502,7 @@ impl Map {
 
     /// `spell_paladin_judgement_of_light_heal`: effect 0 adds the extra heal
     /// from the triggering aura's base points.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e; rationale below)
     fn paladin_judgement_of_light_heal_on_effect_execute(
         &mut self,
         caster: ObjectGuid,
@@ -515,7 +515,7 @@ impl Map {
             return true;
         }
         // Extra heal from the triggering aura's base points.
-        // UNMODELED, see below: `ActiveCast` carries only the triggering aura
+        // UNMODELED, see below (iv, S19e; JEF-290): `ActiveCast` carries only the triggering aura
         // spell id (`triggered_by_aura_spell`), not its base points, and the
         // `HEAL` arm (`spells.rs`) ignores `script_damage`, so there is no
         // channel for the addition either.
@@ -527,7 +527,7 @@ impl Map {
     // ===== spell_paladin_reckoning spells: 20178
 
     /// `spell_paladin_reckoning`: effect 0 grants an extra attack and skips the effect.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e; rationale below)
     fn paladin_reckoning_on_effect_execute(
         &mut self,
         caster: ObjectGuid,
@@ -549,7 +549,7 @@ impl Map {
         // https://www.youtube.com/watch?v=TqPQ4SNmx2c
         // `#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_4_2` live arm:
         // extra attacks below 4, then add one.
-        // UNMODELED, see below: no extra-attack counter or attack-timer reset
+        // UNMODELED, see below (iv, S19e; JEF-290): no extra-attack counter or attack-timer reset
         // in the runtime.
         // Returns false (skips the dummy effect) once the attack is
         // granted; kept as a no-op so the host skips the effect arm.
@@ -579,7 +579,7 @@ impl Map {
         // Reachable attack-power subset (base + mods; exact aura-multiplier
         // folding unmodeled, see below).
         let attack_power = u.base_attack_power + u.attack_power_mods[0] + u.attack_power_mods[1];
-        // UNMODELED: versus-creature-type attack-power modifier — the
+        // UNMODELED (iv, S19e; JEF-290): versus-creature-type attack-power modifier — the
         // versus-aura type id is unconfirmed in `mangos-spells` defines; add
         // via `total_aura_modifier(caster, ID,
         // Some(creature_type_mask(victim)))`.
@@ -837,10 +837,10 @@ impl Map {
         }
         self.remove_spells_causing_aura(victim, mangos_spells::defines::aura::MOD_ROOT);
         self.remove_spells_causing_aura(victim, mangos_spells::defines::aura::MOD_DECREASE_SPEED);
-        // UNMODELED: stalked-aura removal — no `MOD_STALKED` id in
+        // UNMODELED (iv, S19e; JEF-290): stalked-aura removal — no `MOD_STALKED` id in
         // `mangos-spells` defines; confirm the id, then add the third
         // removal here.
-        // UNMODELED: highest-stealth-rank cast — no stealth-rank seam;
+        // UNMODELED (iv, S19e; JEF-290): highest-stealth-rank cast — no stealth-rank seam;
         // players only.
         // `false`: skip the default effect handling.
         false
@@ -927,7 +927,8 @@ impl Map {
         if eff_index != 0 {
             return true;
         }
-        // UNMODELED: level scaling, cost spell mods, damage bonuses.
+        // UNMODELED (iv, S19e; JEF-290): level scaling, cost spell mods,
+        // damage bonuses need the spells.rs bonus pipeline.
         #[allow(clippy::cast_precision_loss)]
         let dmg = spell.effects[0].base_points as f32;
         let idmg = mangos_spells::dither(dmg, self.spell_rng());
@@ -971,8 +972,12 @@ impl Map {
                 },
             );
         } else {
-            // UNMODELED: fizzle cast result; `send_cast_result` is private to
-            // `spells.rs`, no lane seam.
+            // S19e (i): lethal tap fizzles (`spell_warlock.cpp` Life Tap arm).
+            self.send_cast_result(
+                caster,
+                spell.id,
+                mangos_spells::defines::cast_result::FAILED_FIZZLE,
+            );
         }
         true
     }
@@ -986,8 +991,9 @@ impl Map {
     // (`spell_warlock.cpp:162`) and compiles out at build 5875. The arm
     // stays as documentation; no dispatch is wired by design.
     /// `spell_warlock_curse_of_agony_dummy`: re-applies the Agony tick damage as 18277
-    /// with the aura caster's bonuses.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// with the aura caster's bonuses. Oracle-dead at 1.12.1 (iii, S19e):
+    /// the dummy body compiles out; no dispatch is wired by design.
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iii, S19e)
     fn warlock_curse_of_agony_dummy_on_effect_execute(
         &mut self,
         caster: ObjectGuid,
@@ -995,7 +1001,8 @@ impl Map {
         trigger_spell: &SpellEntry,
         trigger_base_points: i32,
     ) -> bool {
-        // UNMODELED at this seam: spell damage bonus (identity here).
+        // UNMODELED at this seam (iv, S19e; JEF-290): spell damage bonus
+        // (identity here); needs the spells.rs bonus pipeline.
         let damage_point = trigger_base_points;
         // Aura-holder caster, else the spell caster.
         let aura_caster = self
@@ -1451,9 +1458,9 @@ impl Map {
 
     /// `spell_meteor`: on
     /// effect 0, divide the damage across every target hit by this effect.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    #[allow(clippy::unused_self)] // UNMODELED body (iv, S19e; JEF-290: dispatcher scope)
     fn meteor_on_effect_execute(&mut self, script_damage: &mut f32) -> bool {
-        // UNMODELED: the divisor (count of per-effect targets hit by this
+        // UNMODELED (iv, S19e; JEF-290): the divisor (count of per-effect targets hit by this
         // effect) is not in the dispatcher's scope; the host must pass the
         // per-effect target count and this line becomes `*script_damage /=
         // count as f32`.
@@ -1489,8 +1496,8 @@ impl Map {
     // ===== spell_showlabel_off spells: 456
 
     /// `spell_showlabel_off`: clears the GM-chat flag on the caster player.
-    /// UNMODELED: GM-chat flags have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: GM-chat flags have no Rust runtime. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn showlabel_off_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1499,8 +1506,8 @@ impl Map {
     // ===== spell_showlabel_on spells: 2765
 
     /// `spell_showlabel_on`: sets the GM-chat flag on the caster player.
-    /// UNMODELED: GM-chat flags have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: GM-chat flags have no Rust runtime. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn showlabel_on_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1509,8 +1516,8 @@ impl Map {
     // ===== spell_gm_off spells: 1509
 
     /// `spell_gm_off`: clears the game-master flag on the caster player.
-    /// UNMODELED: game-master flags have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: game-master flags have no Rust runtime. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn gm_off_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1519,8 +1526,8 @@ impl Map {
     // ===== spell_gm_on spells: 18139
 
     /// `spell_gm_on`: sets the game-master flag on the caster player.
-    /// UNMODELED: game-master flags have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: game-master flags have no Rust runtime. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn gm_on_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1529,8 +1536,8 @@ impl Map {
     // ===== spell_invis_off spells: 6147
 
     /// `spell_invis_off`: makes the caster player GM-visible.
-    /// UNMODELED: GM-visibility flags have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: GM-visibility flags have no Rust runtime. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn invis_off_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1539,8 +1546,8 @@ impl Map {
     // ===== spell_invis_on spells: 2763
 
     /// `spell_invis_on`: makes the caster player GM-invisible.
-    /// UNMODELED: GM-visibility flags have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: GM-visibility flags have no Rust runtime. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn invis_on_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1549,8 +1556,8 @@ impl Map {
     // ===== spell_bm_off spells: 20114, 24675
 
     /// `spell_bm_off`: clears the beastmaster-cheat flag on the caster player.
-    /// UNMODELED: beastmaster-cheat flags have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: beastmaster-cheat flags have no Rust runtime. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn bm_off_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1559,8 +1566,8 @@ impl Map {
     // ===== spell_bm_on spells: 20115, 24676
 
     /// `spell_bm_on`: sets the beastmaster-cheat flag on the caster player.
-    /// UNMODELED: beastmaster-cheat flags have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: beastmaster-cheat flags have no Rust runtime. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn bm_on_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1569,8 +1576,8 @@ impl Map {
     // ===== spell_clear_all_cooldowns spells: 29313
 
     /// `spell_clear_all_cooldowns`: removes all cooldowns on the caster.
-    /// UNMODELED: cooldown storage has no Rust runtime yet.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// UNMODELED: cooldown storage has no Rust runtime yet. (iii, S19e).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn clear_all_cooldowns_on_effect_execute(&mut self, caster: ObjectGuid) -> bool {
         let _ = caster;
         true
@@ -1940,7 +1947,10 @@ impl Map {
 
     /// `spell_digging_claw`: effects 1
     /// and 2 roll 20% unless the summoned creature is already nearby.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// S19f (adopts S19e conversion; `spell_item.cpp:441-459`): misc value
+    /// as creature id + `nearest_creature_with_entry` (10.0) +
+    /// `roll_chance_i(20)`; a zero misc value falls through to `true` as in
+    /// the oracle (`if (uint32 creatureId = ...)`).
     fn digging_claw_on_effect_execute(
         &mut self,
         caster: ObjectGuid,
@@ -1948,13 +1958,18 @@ impl Map {
         victim: ObjectGuid,
         eff_index: usize,
     ) -> bool {
-        let _ = (caster, spell, victim);
+        let _ = victim;
         if eff_index == 1 || eff_index == 2 {
-            // UNMODELED: reads the effect misc value as the creature id,
-            // returns `false` when a nearest-creature search (id, 10.0) finds
-            // it, and otherwise returns `roll_chance_i(20)`; effect misc
-            // values and nearest-creature search are not in the lane runtime.
-            return true;
+            let creature_id = u32::try_from(spell.effects[eff_index].misc_value).unwrap_or(0);
+            if creature_id != 0 {
+                if self
+                    .nearest_creature_with_entry(caster, creature_id, 10.0)
+                    .is_some()
+                {
+                    return false;
+                }
+                return self.roll_chance_i(20);
+            }
         }
         true
     }
@@ -2099,7 +2114,7 @@ impl Map {
         let angle = self.spell_rng().frand01() * 2.0 * std::f32::consts::PI;
         // GetFirstCollisionPosition has no Rust
         // seam: straight-line point, caster height, facing.
-        // UNMODELED: wall/collision clamp of the landing point.
+        // UNMODELED (iii, S19e): wall/collision clamp of the landing point.
         let dest = Position::new(
             cpos.x + 5.0 * angle.cos(),
             cpos.y + 5.0 * angle.sin(),
@@ -2182,10 +2197,9 @@ impl Map {
             _ => 0.0,
         };
         let speed_z = dist / speed_xy * 0.5 * 20.0;
-        // UNMODELED: victim knockback (caster, -speedXY, speedZ):
-        // knock_back_from is private to the spells module, so this lane
-        // cannot apply it; the effect is still skipped.
-        let _ = (speed_xy, speed_z);
+        // S19e (i): victim knockback (caster, -speedXY, speedZ);
+        // `knock_back_from` widened to `pub(crate)` for this lane.
+        self.knock_back_from(victim, caster, -speed_xy, speed_z);
         false
     }
 
@@ -2462,14 +2476,15 @@ impl Map {
     /// `spell_ubrs_freeze_rookery_egg`: effect 0 with a gameobject
     /// target that is `GO_READY` triggers it (`UseDoorOrButton`); any other
     /// effect passes through (`true`).
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// GO use has no Rust runtime (iii, S19e; GO-target runtime is spell-kind, see census).
+    #[allow(clippy::unused_self)] // UNMODELED body (iii, S19e)
     fn ubrs_freeze_rookery_egg_on_effect_execute(
         &mut self,
         caster: ObjectGuid,
         victim: ObjectGuid,
     ) -> bool {
         let _ = (caster, victim);
-        // UNMODELED: GO target access, the GO-ready loot state and
+        // UNMODELED (iii, S19e): GO target access, the GO-ready loot state and
         // door/button use have no Rust runtime (spells 15748 and its
         // prototype 16028 share this script). Effect-0 gate is implemented;
         // the GO use is not.

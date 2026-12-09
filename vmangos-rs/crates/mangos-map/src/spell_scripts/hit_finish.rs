@@ -132,7 +132,10 @@ impl Map {
     // ===== spell_warrior_execute_dummy spells: 5308, 20658, 20660, 20661, 20662
 
     /// `spell_warrior_execute_dummy`: forwards rage-scaled base points into 20647.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f; D47 filing batch via JEF-290: victim
+    // base-points channel through the `OnCast` host path; narrowed — the
+    // `unit_power` seam has landed, see NARROWED note below).
+    #[allow(dead_code)]
     fn warrior_execute_dummy_on_cast(
         &mut self,
         caster: ObjectGuid,
@@ -276,8 +279,11 @@ impl Map {
     // OnSuccessfulStart seam (called on prepare success): the
     // `spell_script_on_successful_start` dispatch exists but does not wire
     // this arm (GO-target/lock-store runtime missing).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // NO-DISPATCHER-YET (S19f; JEF-290: wire into
+    // `spell_script_on_successful_start` once GO-target/lock-store (S12 GO
+    // entity) lands; seam named in the note above).
+    #[allow(dead_code)]
+    #[allow(clippy::unused_self)] // UNMODELED body (S19f; JEF-290: GO-target/lock-store/S12; rationale below)
     fn opening_battleground_banner_on_successful_start(&mut self, caster: ObjectGuid) {
         // With a valid GO target whose lock has `Index[1] ==
         // LOCKTYPE_SLOW_OPEN`, prepare a triggered visual spell 24390.

@@ -38,6 +38,8 @@ const MONSTER_TPL: u32 = 100;
 
 const NPC_NOXXION: u32 = 9803;
 const NPC_WEEGLI: u32 = 5391;
+const NPC_TWIGGY: u32 = 6248;
+const NPC_CHALLENGER: u32 = 6240;
 
 const HOME_X: f32 = -8948.0;
 const HOME_Y: f32 = -130.0;
@@ -229,6 +231,8 @@ fn s19e_stores() -> WorldStores {
     stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![
         template(NPC_NOXXION, "boss_noxxion", MONSTER_TPL),
         template(NPC_WEEGLI, "npc_weegli_blastfuse", MONSTER_TPL),
+        template(NPC_TWIGGY, "npc_twiggy_flathead", MONSTER_TPL),
+        template(NPC_CHALLENGER, "npc_affray_challenger", MONSTER_TPL),
     ]);
     stores.factions.set_templates(vec![
         faction_tpl(PLAYER_TPL, 0x1, 0, 0),
@@ -398,5 +402,33 @@ fn weegli_regen_flip_full_heals_self_once() {
         health(&fx.map, guid),
         100,
         "the regen latch holds: no second heal"
+    );
+}
+
+/// Twiggy step 0 spawns the six affray challengers (`the_barrens.cpp:308`,
+/// S19e (i)).
+#[test]
+fn twiggy_step_zero_spawns_six_challengers() {
+    let mut fx = setup(3);
+    let guid = summon(&mut fx.map, NPC_TWIGGY, (HOME_X, HOME_Y, HOME_Z), fx.player);
+    if let Some(s) = fx.map.twiggy_state_mut(guid) {
+        s.event_in_progress = true;
+        s.step = 0;
+    }
+    let _ = fx.map.creature_script_update(guid, 0);
+    let challengers = fx
+        .map
+        .creatures
+        .values()
+        .filter(|c| c.info.entry == NPC_CHALLENGER)
+        .count();
+    assert_eq!(
+        challengers, 6,
+        "step 0 `SetChallengers` summons all six challengers"
+    );
+    let stored = fx.map.twiggy_challengers(guid);
+    assert!(
+        stored.iter().all(|g| !g.is_empty()),
+        "step 0 records all six challenger guids"
     );
 }

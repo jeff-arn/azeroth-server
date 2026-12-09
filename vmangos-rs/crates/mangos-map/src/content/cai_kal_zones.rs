@@ -108,7 +108,7 @@ const KAL_CLASS_HUNTER: u32 = 3;
 //   receive_emote(N)/update.
 // - npc_grenka_bloodscreech -> GrenkaBloodscreech, GrenkaBloodscreechAi,
 //   reset/just_summoned/summoned_creature_just_died/update.
-// (N) = implemented, needs new dispatcher (see unresolved).
+// (N) = implemented, needs new dispatcher (iv, S19e; JEF-290; see unresolved register).
 // Dropped consts/fields (unused = clippy error at integration) are listed
 // in unresolved NOTE-DROPPED.
 
@@ -1440,8 +1440,10 @@ impl PollyAi {
 /// are write-only outside NEEDS arms; `m_bigWillGUID` is areatrigger glue
 /// (+); all dropped (see unresolved).
 pub(crate) struct TwiggyFlatheadAi {
-    event_in_progress: bool,
-    step: u32,
+    /// `pub(crate)` for the S19e step-0 spawn-arm loopback test.
+    pub(crate) event_in_progress: bool,
+    /// `pub(crate)` for the S19e step-0 spawn-arm loopback test.
+    pub(crate) step: u32,
     emote_timer_ms: u32,
     player_guid: ObjectGuid,
     challengers: [ObjectGuid; 6],
@@ -2506,8 +2508,8 @@ impl Map {
     }
 
     /// `maws_on_remove_from_world`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: no remove-from-world hook; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn maws_on_remove_from_world(&mut self, guid: ObjectGuid) {
         self.maws_despawn_bay_of_storms(guid);
     }
@@ -2702,8 +2704,8 @@ impl Map {
     // `reset` is empty; the ctor literals live in `new`.
 
     /// `lazy_peon_on_script_event`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: `OnScriptEventHappened`; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn lazy_peon_on_script_event(&mut self, guid: ObjectGuid, event: u32) {
         if let Some(s) = self.lazy_peon_state_mut(guid) {
             s.state = event as u8;
@@ -2945,8 +2947,8 @@ impl Map {
         }
     }
 
-    /// `piznik_start_event`: quest-accept glue.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `piznik_start_event`: quest-accept glue (iv, S19e; JEF-290: no quest-accept dispatcher).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn piznik_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         let in_event = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Piznik(s)) if s.in_event),
@@ -3538,8 +3540,8 @@ impl Map {
     }
 
     /// `magrami_spetre_update_corpse`.
-    /// NO-DISPATCHER-YET (corpse-tick virtual).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (corpse-tick virtual; iv, S19e; JEF-290: `UpdateAI_corpse`).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn magrami_spetre_update_corpse(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(s) = self.magrami_spectre_state_mut(guid) else {
@@ -4838,8 +4840,8 @@ impl Map {
     }
 
     /// `solenor_on_script_event`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: no script-event dispatcher; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn solenor_on_script_event(
         &mut self,
         guid: ObjectGuid,
@@ -8256,8 +8258,8 @@ impl Map {
     }
 
     /// `artorius_on_script_event`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: no script-event dispatcher; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn artorius_on_script_event(
         &mut self,
         guid: ObjectGuid,
@@ -8538,11 +8540,25 @@ impl Map {
         }
     }
 
-    fn twiggy_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut TwiggyFlatheadAi> {
+    /// `pub(crate)` for the S19e step-0 spawn-arm loopback test.
+    pub(crate) fn twiggy_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut TwiggyFlatheadAi> {
         self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
             Some(CreatureScriptAi::TwiggyFlathead(s)) => Some(s),
             _ => None,
         })
+    }
+
+    /// Challenger guids recorded by `twiggy_set_challengers`
+    /// (`pub(crate)` for the S19e step-0 spawn-arm loopback test).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn twiggy_challengers(&self, guid: ObjectGuid) -> [ObjectGuid; 6] {
+        self.ai
+            .get(&guid)
+            .and_then(|ai| match &ai.script {
+                Some(CreatureScriptAi::TwiggyFlathead(s)) => Some(s.challengers),
+                _ => None,
+            })
+            .unwrap_or([ObjectGuid::EMPTY; 6])
     }
 
     /// `twiggy_reset`.
@@ -8569,8 +8585,8 @@ impl Map {
         true
     }
 
-    /// `twiggy_set_challengers`: areatrigger glue (+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `twiggy_set_challengers`: step-0 spawn arm, wired from
+    /// `twiggy_update` (S19e; `the_barrens.cpp:308`).
     fn twiggy_set_challengers(&mut self, guid: ObjectGuid) {
         let loc = TWIGGY_CHALLENGER_LOCS;
         let mut spawned: [ObjectGuid; 6] = [ObjectGuid::EMPTY; 6];
@@ -8599,9 +8615,10 @@ impl Map {
         }
     }
 
-    /// `twiggy_set_challenger_ready`
-    ///.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `twiggy_set_challenger_ready` (iv, S19e; JEF-290: the SAY-gated
+    /// challenger-release arm + `ChallengerDeath_Timer` scan need the
+    /// barrens-lane reconcile; no seam here consumes it).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn twiggy_set_challenger_ready(&mut self, guid: ObjectGuid, challenger: ObjectGuid) {
         // NOTE: counts `++m_uiChallengerCount`; the count is
         // only consumed by NEEDS arms; dropped.
@@ -8675,12 +8692,17 @@ impl Map {
         match step {
             0 => {
                 self.do_script_text(TWIGGY_SAY_BIG_WILL_READY, guid, None, -1);
-                // NOTE: the cited BigWill `AttackStart(challenger[0])`
-                // has no counterpart in the current —
-                // the affray event now runs Steps 0-4 via
-                // `SetChallengers`/`ChallengerDeath_Timer`. Named
-                // remainder, owner barrens lane (reconcile against the
-                // current bodies).
+                // S19f (adopts S19e wiring; `the_barrens.cpp:308`):
+                // `SetChallengers()` spawns the six challengers and records
+                // their guids (pinned by
+                // `twiggy_step_zero_spawns_six_challengers`). Remainder,
+                // owner barrens lane (JEF-290): the `ChallengerDeath_Timer`
+                // arming stays dropped (timer fields unresolved); per-summon
+                // `FACTION_FRIENDLY` + `UNIT_FLAG_SPAWNING` + roar emote +
+                // 600 s despawn (called with delay 0 = no timer) are not
+                // applied; the `MovePoint` after each summon has no oracle
+                // counterpart.
+                self.twiggy_set_challengers(guid);
                 next_step = Some(1);
             }
             1 => {
@@ -8865,8 +8887,8 @@ impl Map {
     }
 
     /// `plucky_receive_emote`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: `ReceiveEmote`; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn plucky_receive_emote(&mut self, guid: ObjectGuid, _player: ObjectGuid, emote: u32) {
         // Gossip flag read.
         let has_gossip =
@@ -9107,7 +9129,7 @@ impl Map {
         }
     }
 
-    // ===== unresolved (integrator follow-ups) =====
+    // ===== unresolved (integrator follow-ups; iv, S19e; JEF-290) =====
     // NO-DISPATCHER-YET (implemented in the same naming shape, new dispatcher
     // needed; `script_name`):
     // - `lazy_peon_on_script_event`: `OnScriptEventHappened`.

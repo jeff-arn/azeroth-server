@@ -2512,7 +2512,7 @@ impl Map {
     /// no-op). The controller packet carries negated
     /// vertical speed, and the pending change stores
     /// the wire values.
-    fn knock_back_from(
+    pub(crate) fn knock_back_from(
         &mut self,
         victim: ObjectGuid,
         source: ObjectGuid,

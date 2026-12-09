@@ -177,7 +177,10 @@ impl Map {
     /// battleground (61) failure codes have no host constants. The combat
     /// gate belongs with unit-combat state, the dungeon-map gate with S12
     /// (instance plumbing), the BG gate with S15 (BG/PvP).
-    #[allow(clippy::unused_self)] // UNMODELED gates
+    // UNMODELED gates (S19f; JEF-290: player-selection runtime for the
+    // caster/selection/same-raid halves + host fail-code constants for
+    // combat(122)/dungeon-map(141)/BG(61); lane halves named in the doc above).
+    #[allow(clippy::unused_self)]
     fn warlock_ritual_of_summoning_on_check_cast(
         &mut self,
         caster: ObjectGuid,
@@ -319,7 +322,9 @@ impl Map {
 
     /// `spell_heavy_armor_kit`: target
     /// item must be at least item level 15.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // UNMODELED body (S19f; JEF-290: `CastTarget` carries no item target and
+    // no item-proto level read; needs the cast-pipeline item-target channel).
+    #[allow(clippy::unused_self)]
     fn heavy_armor_kit_on_check_cast(
         &mut self,
         caster: ObjectGuid,
@@ -461,7 +466,10 @@ impl Map {
 
     /// `spell_summon_black_qiraji_battle_tank` (Black Qiraji Resonating
     /// Crystal): mount-only rules, dismounting first.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // UNMODELED body (S19f; JEF-290: mounted/water/transport/map/area/form
+    // gates need the lane APIs named below; supported behavior is pass
+    // (returns `None`) — mount rules unenforced until the host wiring lands).
+    #[allow(clippy::unused_self)]
     fn summon_black_qiraji_battle_tank_on_check_cast(
         &mut self,
         caster: ObjectGuid,

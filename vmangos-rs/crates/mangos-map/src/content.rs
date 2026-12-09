@@ -1343,8 +1343,9 @@ const SUMMON_DEBUG_TEMPSUMMON_MANUAL: u32 = 8;
 // ===== integrator notes (mirror `unresolved` in the child result) =====
 // NOTE-1 (dispatchers): add `CreatureScriptAi` variants + `for_script` arms +
 //   `ai.rs` per-struct accessors + `creature_script_*` arms for every hook above.
-//   `summoned_creature_despawn` for PallidHorror is a listed hook. NO-DISPATCHER-YET
-//   (written, flagged): `spirit_guide_corpse_removed/get_data`,
+//   `summoned_creature_despawn` for PallidHorror is a listed hook.
+//   NO-DISPATCHER-YET (S19f: recorded — written + flagged set enumerated
+//   below; JEF-290 owns the dispatcher arms): `spirit_guide_corpse_removed/get_data`,
 //   `mouth_on_script_event`, `chicken_on_combat_stop/receive_emote`,
 //   `firework_is_usable` (bind helper), `doctor_begin_event` (quest entry),
 //   `kwee_reset_variables/on_remove_from_world/receive_emote`,

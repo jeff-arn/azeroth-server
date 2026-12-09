@@ -440,7 +440,10 @@ impl Map {
     /// `aura_interrupt_flags` against the DB first (if the strip never
     /// fires, this is already equivalent). No aura-system slice queued;
     /// filing candidate.
-    #[allow(dead_code, clippy::unused_self)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f; D47 filing batch via JEF-290: holder flag +
+    // strip exemption; verify 12292's `aura_interrupt_flags` vs the DB first
+    // — if the strip never fires this is already equivalent).
+    #[allow(dead_code, clippy::unused_self)]
     fn warrior_sweeping_strikes_on_holder_init(&mut self, holder: &mut AuraHolder) {
         let _ = holder;
     }
@@ -460,7 +463,11 @@ impl Map {
     /// The apply-path 23230 cast (`SpellEffects.cpp:927`, `#if > 1_8_4`,
     /// active) is already wired in `effect_dummy`.
     /// `SPELL_BLOOD_FURY_DEBUFF = 23230`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f; oracle-dead at 1.12.1: the remove path
+    // compiles out (`CLIENT_BUILD > 1_3_1 && <= 1_8_4`); the live 23230
+    // apply-path cast is already wired in `effect_dummy`; kept as
+    // documentation, no dispatch by design).
+    #[allow(dead_code)]
     fn warrior_blood_fury_on_before_apply(&mut self, victim: ObjectGuid, holder: &AuraHolder) {
         // Effect-0 gate: the holder-level equivalent is effect-0 presence
         // (checked at the arm). Kept as documentation of the dead path.
@@ -979,7 +986,10 @@ impl Map {
     /// UNMODELED: per-spell dispel immunity (`ApplySpellDispelImmunity`)
     /// has no Rust unit state (no aura-system slice queued; filing
     /// candidate).
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // UNMODELED body (S19f; JEF-290: per-spell dispel immunity
+    // (`ApplySpellDispelImmunity`) has no Rust unit state; filing candidate,
+    // see doc above).
+    #[allow(clippy::unused_self)]
     fn stoneform_on_after_apply(&mut self, victim: ObjectGuid, spell_id: u32, apply: bool) {
         let _ = (victim, spell_id, apply);
     }
@@ -1192,7 +1202,9 @@ impl Map {
 
     // ===== spell_ashbringer spells: 28282
     // (same `aura_script_on_after_apply` site: `if spell_id == 28282 { ... }`)
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // UNMODELED body (S19f; D47 filing batch via JEF-290: reputation/faction
+    // state has no lane API; same arm as the D47 ashbringer-reputation item).
+    #[allow(clippy::unused_self)]
     fn ashbringer_on_after_apply(&mut self, victim: ObjectGuid, apply: bool) {
         let _ = (victim, apply);
         // UNMODELED: the whole body is reputation/faction state (no lane
@@ -1535,9 +1547,10 @@ impl Map {
         }
         if apply {
             // Enable positive spells for charmed players (allows healing/buffing while charmed).
-            // UNMODELED (`boss_kelthuzad.cpp:1056`): `m_AI->enablePositiveSpells`
-            // has no Rust bot-AI counterpart (no charm-AI slice queued;
-            // filing candidate).
+            // Recorded deviation, S16 (D48, `boss_kelthuzad.cpp:1056`):
+            // `m_AI->enablePositiveSpells` is vacuous in Rust (no charm-AI
+            // bot runtime consumes the flag); the victim skip above is the
+            // supported behavior.
             let _ = victim;
         }
     }

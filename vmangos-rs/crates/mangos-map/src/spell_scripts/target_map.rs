@@ -362,7 +362,8 @@ impl Map {
     // OnSetTargetMap seam: calls it from target-map setup
     // . Wired via `spell_script_on_set_target_map`,
     // which lets scripts clamp `un_max_targets`.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // Modeled (S19f; `uldaman.cpp:228`): `unMaxTargets = 2`, verbatim.
+    #[allow(clippy::unused_self)]
     fn uldaman_awaken_vault_warder_on_set_target_map(&mut self, un_max_targets: &mut u32) {
         // Cap the warder awakening at 2 targets.
         *un_max_targets = 2;
@@ -376,7 +377,8 @@ impl Map {
     // . Same seam as
     // `uldaman_awaken_vault_warder_on_set_target_map` above (wired via
     // `spell_script_on_set_target_map`).
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // Modeled (S19f; `boss_shazzrah.cpp:145`): `unMaxTargets = 1`, verbatim.
+    #[allow(clippy::unused_self)]
     fn shazzrah_gate_on_set_target_map(&mut self, un_max_targets: &mut u32) {
         // Gate of Shazzrah blinks to exactly 1 target.
         *un_max_targets = 1;
@@ -391,7 +393,10 @@ impl Map {
     // ===== spell_death_from_below_cannon_fire spells: <id not stated comments>
 
     // OnCheckTarget (Unit) seam: runs at target validation. Wired via `spell_script_on_check_target` (per-target accept/reject).
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // UNMODELED body (S19f; JEF-290: charmer/owner chain — the host only
+    // splits player-vs-creature via `script_is_friendly`; kept as
+    // reject-all-hostile placeholder until owner tracking exists, see below).
+    #[allow(clippy::unused_self)]
     fn death_from_below_cannon_fire_on_check_target(&self, target: ObjectGuid) -> bool {
         // `return !target->IsCharmerOrOwnerPlayerOrPlayerItself;` — the
         // cannon fire must not hit players / player-owned units.

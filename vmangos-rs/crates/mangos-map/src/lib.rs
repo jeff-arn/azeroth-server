@@ -202,6 +202,9 @@ mod s19e_goai_misc_tests;
 mod s19e_areatrigger_tests;
 
 #[cfg(test)]
+mod s19f_stamping_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

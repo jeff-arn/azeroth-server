@@ -221,7 +221,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `archaedas_minion_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn archaedas_minion_mut(
         &mut self,
     ) -> Option<&mut crate::content::ArchaedasMinionAi> {
@@ -245,7 +247,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `blackhand_veteran_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn blackhand_veteran_mut(
         &mut self,
     ) -> Option<&mut crate::content::BlackhandVeteranAi> {
@@ -255,7 +259,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `commander_felstrom_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn commander_felstrom_mut(
         &mut self,
     ) -> Option<&mut crate::content::CommanderFelstromAi> {
@@ -293,7 +299,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `dark_touched_warrior_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn dark_touched_warrior_mut(
         &mut self,
     ) -> Option<&mut crate::content::DarkTouchedWarriorAi> {
@@ -317,7 +325,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `death_talon_captain_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn death_talon_captain_mut(
         &mut self,
     ) -> Option<&mut crate::content::DeathTalonCaptainAi> {
@@ -327,7 +337,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `death_talon_seether_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn death_talon_seether_mut(
         &mut self,
     ) -> Option<&mut crate::content::DeathTalonSeetherAi> {
@@ -337,7 +349,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `emperor_thaurissan_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn emperor_thaurissan_mut(
         &mut self,
     ) -> Option<&mut crate::content::EmperorThaurissanAi> {
@@ -347,7 +361,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `eris_peasant_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn eris_peasant_mut(
         &mut self,
     ) -> Option<&mut crate::content::ErisHavenfirePeasantAi> {
@@ -399,7 +415,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `general_angerforge_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn general_angerforge_mut(
         &mut self,
     ) -> Option<&mut crate::content::GeneralAngerforgeAi> {
@@ -409,7 +427,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `gerstahn_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn gerstahn_mut(
         &mut self,
     ) -> Option<&mut crate::content::HighInterrogatorGerstahnAi> {
@@ -419,7 +439,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `golem_lord_argelmach_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn golem_lord_argelmach_mut(
         &mut self,
     ) -> Option<&mut crate::content::GolemLordArgelmachAi> {
@@ -436,7 +458,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `gorosh_the_dervish_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn gorosh_the_dervish_mut(
         &mut self,
     ) -> Option<&mut crate::content::GoroshTheDervishAi> {
@@ -460,7 +484,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `high_inquisitor_fairbanks_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn high_inquisitor_fairbanks(
         &self,
     ) -> Option<&crate::content::HighInquisitorFairbanksAi> {
@@ -470,7 +496,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `high_inquisitor_fairbanks_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn high_inquisitor_fairbanks_mut(
         &mut self,
     ) -> Option<&mut crate::content::HighInquisitorFairbanksAi> {
@@ -480,7 +508,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `houndmaster_loksey_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn houndmaster_loksey_mut(
         &mut self,
     ) -> Option<&mut crate::content::HoundmasterLokseyAi> {
@@ -490,7 +520,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `interrogator_vishas_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn interrogator_vishas_mut(
         &mut self,
     ) -> Option<&mut crate::content::InterrogatorVishasAi> {
@@ -500,7 +532,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `jandice_illusion_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn jandice_illusion_mut(
         &mut self,
     ) -> Option<&mut crate::content::JandiceIllusionAi> {
@@ -510,7 +544,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `kt_shadow_fissure_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn kt_shadow_fissure_mut(
         &mut self,
     ) -> Option<&mut crate::content::KtShadowFissureAi> {
@@ -555,7 +591,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `malgen_longspear_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn malgen_longspear_mut(
         &mut self,
     ) -> Option<&mut crate::content::MalgenLongspearAi> {
@@ -565,7 +603,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `mistress_nagmara_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn mistress_nagmara_mut(
         &mut self,
     ) -> Option<&mut crate::content::MistressNagmaraAi> {
@@ -575,7 +615,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `moira_bronzebeard_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn moira_bronzebeard_mut(
         &mut self,
     ) -> Option<&mut crate::content::MoiraBronzebeardAi> {
@@ -585,7 +627,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `naxx_plague_slime_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn naxx_plague_slime_mut(
         &mut self,
     ) -> Option<&mut crate::content::NaxxPlagueSlimeAi> {
@@ -609,7 +653,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `overlord_wyrmthalak_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn overlord_wyrmthalak_mut(
         &mut self,
     ) -> Option<&mut crate::content::OverlordWyrmthalakAi> {
@@ -619,7 +665,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `plugger_spazzring_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn plugger_spazzring_mut(
         &mut self,
     ) -> Option<&mut crate::content::PluggerSpazzringAi> {
@@ -692,7 +740,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `sapphiron_blizzard_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn sapphiron_blizzard_mut(
         &mut self,
     ) -> Option<&mut crate::content::SapphironBlizzardAi> {
@@ -723,7 +773,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `snokh_blackspine_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn snokh_blackspine_mut(
         &mut self,
     ) -> Option<&mut crate::content::SnokhBlackspineAi> {
@@ -747,7 +799,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `spirit_of_naxxramas_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn spirit_of_naxxramas_mut(
         &mut self,
     ) -> Option<&mut crate::content::SpiritOfNaxxramasAi> {
@@ -778,7 +832,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `twilight_corrupter_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn twilight_corrupter_mut(
         &mut self,
     ) -> Option<&mut crate::content::TwilightCorrupterAi> {
@@ -788,7 +844,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `watcher_blomberg_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn watcher_blomberg_mut(
         &mut self,
     ) -> Option<&mut crate::content::WatcherBlombergAi> {
@@ -798,7 +856,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: uniform-shape spare; hooks dispatch via
+    // Map-side `watchman_doomgrip_state_mut`; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     pub(crate) fn watchman_doomgrip_mut(
         &mut self,
     ) -> Option<&mut crate::content::WatchmanDoomgripAi> {
@@ -822,7 +882,9 @@ impl CreatureAi {
         }
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: spare constructor; attach sites build the
+    // struct inline and insert it; JEF-290 cleanup candidate).
+    #[allow(dead_code)]
     fn new(kind: AiKind, owner: ObjectGuid, spells: Vec<SpellRuntime>) -> Self {
         Self {
             kind,
@@ -974,12 +1036,17 @@ impl Map {
     }
 
     /// Has a `BasicAI` combat core (Basic or `EventAI`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: classifier with no caller; kind is assigned
+    // inline at attach (`scripts.rs` Null/EventAi arms); JEF-290 route: wire
+    // into attach or delete).
+    #[allow(dead_code)]
     pub(crate) fn ai_kind_is_basic(creature: &Creature) -> bool {
         Self::ai_kind_for(creature) != AiKind::Null
     }
 
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: classifier with no caller; see
+    // `ai_kind_is_basic` above; JEF-290 route: wire into attach or delete).
+    #[allow(dead_code)]
     fn ai_kind_for(creature: &Creature) -> AiKind {
         let info = &creature.info;
         if info.ai_name == "NullAI"
@@ -998,7 +1065,9 @@ impl Map {
     /// `ReactStates` subset: 0 passive, 1 defensive,
     /// 2 aggressive (from the ctor/`UpdateEntry` arms
     /// reachable with loaded template data).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f: classifier with no caller; no react-state
+    // init at spawn; JEF-290 route: wire into attach or delete).
+    #[allow(dead_code)]
     fn react_state_for(creature: &Creature) -> u8 {
         let info = &creature.info;
         if info.creature_type == CREATURE_TYPE_TOTEM {

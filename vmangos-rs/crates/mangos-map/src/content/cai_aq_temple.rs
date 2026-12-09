@@ -1912,8 +1912,8 @@ impl Map {
             let _ = who;
         }
     }
-    // NO-DISPATCHER-YET: hatchling engaged gate and `Aggro` gate (base
-    // no-op) — no engaged-check dispatch shape.
+    // NO-DISPATCHER-YET (iv, S19e; JEF-290): hatchling engaged gate and
+    // `Aggro` gate (base no-op) — no engaged-check dispatch shape.
 
     /// `vekniss_hatchling_update` (; `<=`).
     pub(super) fn vekniss_hatchling_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -2823,9 +2823,9 @@ impl Map {
         self.bug_trio_just_died(guid);
     }
 
-    // NO-DISPATCHER-YET: `bug_trio_corpse_removed`
+    // NO-DISPATCHER-YET (iv, S19e; JEF-290): `bug_trio_corpse_removed`
     // `DoScriptText(EMOTE_DEVOUR)`) — no `corpse_removed` dispatcher.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn bug_trio_corpse_removed(&mut self, guid: ObjectGuid) {
         self.do_script_text(BUGTRIO_EMOTE_DEVOUR, guid, None, -1);
     }
@@ -4998,7 +4998,8 @@ impl Map {
 
     /// `viscidus_reset_frozen_phase` (; called from the
     /// freeze-aura-dummy spell script — spell kind, see census).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: no spell-script-to-boss hook).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     pub(crate) fn viscidus_reset_frozen_phase(&mut self, guid: ObjectGuid) {
         let phase = self
             .ai
@@ -5626,9 +5627,9 @@ impl Map {
         self.twins_damage_taken(guid, attacker, damage);
     }
 
-    // NO-DISPATCHER-YET: `twins_healed_by` twin-health mirror — no
-    // `healed_by` dispatcher.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (iv, S19e; JEF-290): `twins_healed_by`
+    // twin-health mirror — no `healed_by` dispatcher.
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn twins_healed_by(&mut self, guid: ObjectGuid, healed_amount: u32) {
         let Some(other) = self.twins_other_boss(guid) else {
             return;
