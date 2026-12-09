@@ -25,6 +25,9 @@ use crate::pets::{PET_FOLLOW_ANGLE, PET_FOLLOW_DIST, REACT_AGGRESSIVE, REACT_PAS
 use crate::scripts::MonsterSayKind;
 use crate::spells::{CastOptions, CastOutcome, CastTarget};
 
+#[cfg(test)]
+mod f6_appendix_tests;
+
 mod cai_tirisfal;
 
 pub(crate) use cai_tirisfal::{
@@ -268,10 +271,10 @@ pub(crate) use cai_states::{
     STRAT_SPECIAL, STRAT_TEMPSUMMON_DEAD_DESPAWN, STRAT_TYPE_BARON_RUN, STRAT_TYPE_BARONESS,
     STRAT_TYPE_CRISTAL_ALL_DIE, STRAT_TYPE_CRISTAL_DIE, STRAT_TYPE_NERUB, STRAT_TYPE_PALLID,
     STRAT_TYPE_POSTMASTER, STRAT_TYPE_RAMSTEIN, STRAT_TYPE_SH_AELMAR, STRAT_TYPE_SH_CATHELA,
-    STRAT_TYPE_SH_GREGOR, STRAT_TYPE_SH_NEMAS, STRAT_TYPE_SH_VICAR, STRAT_UNIT_FLAG_NOT_SELECTABLE,
-    STRAT_UNIT_FLAG_SPAWNING, TYPE_DEFIAS_ENDDOOR, ULD_FAIL, ULD_GO_FLAG_INTERACT_COND,
-    ULD_NOT_STARTED, ULD_NPC_EARTHEN_CUSTODIAN, ULD_NPC_VAULT_WARDER, ULD_SPELL_ARCHAEDAS_AWAKEN,
-    ULD_SPELL_AWAKEN_EARTHEN_DWARF, ULD_ULDAMAN_ENCOUNTER_ARCHAEDAS,
+    STRAT_TYPE_SH_GREGOR, STRAT_TYPE_SH_NEMAS, STRAT_TYPE_SH_QUEST, STRAT_TYPE_SH_VICAR,
+    STRAT_UNIT_FLAG_NOT_SELECTABLE, STRAT_UNIT_FLAG_SPAWNING, TYPE_DEFIAS_ENDDOOR, ULD_FAIL,
+    ULD_GO_FLAG_INTERACT_COND, ULD_NOT_STARTED, ULD_NPC_EARTHEN_CUSTODIAN, ULD_NPC_VAULT_WARDER,
+    ULD_SPELL_ARCHAEDAS_AWAKEN, ULD_SPELL_AWAKEN_EARTHEN_DWARF, ULD_ULDAMAN_ENCOUNTER_ARCHAEDAS,
     ULD_ULDAMAN_ENCOUNTER_IRONAYA_DOOR, ULD_ULDAMAN_ENCOUNTER_STONE_KEEPERS,
     ULD_UNIT_FLAG_IMMUNE_TO_NPC, ULD_UNIT_FLAG_IMMUNE_TO_PLAYER, ULD_UNIT_FLAG_NOT_SELECTABLE,
     ZF_ENTRY_BLY, ZF_ENTRY_MURTA, ZF_ENTRY_ORO, ZF_ENTRY_RAVEN, ZF_ENTRY_UKORZ, ZF_ENTRY_WEEGLI,
@@ -554,6 +557,9 @@ pub(crate) enum CreatureScriptAi {
     ErisHavenfire(ErisHavenfireAi),
     ErisHavenfirePeasant(ErisHavenfirePeasantAi),
     GuardDidier(GuardDidierAi),
+    // F6 (JEF-290 S19e appendix): `npc_caravan_mule`, stateless
+    // (`eastern_plaguelands.cpp:1852-1908`).
+    CaravanMule,
     HenzeFaulk(HenzeFaulkAi),
     JosephRedpath(JosephRedpathAi),
     GalenGoodward(GalenGoodwardAi),
@@ -1055,6 +1061,7 @@ impl CreatureScriptAi {
                 Some(Self::ErisHavenfirePeasant(ErisHavenfirePeasantAi::new()))
             }
             "npc_guard_didier" => Some(Self::GuardDidier(GuardDidierAi::new())),
+            "npc_caravan_mule" => Some(Self::CaravanMule),
             "npc_henze_faulk" => Some(Self::HenzeFaulk(HenzeFaulkAi::new())),
             "npc_joseph_redpath" => Some(Self::JosephRedpath(JosephRedpathAi::new())),
             "npc_galen_goodward" => Some(Self::GalenGoodward(GalenGoodwardAi::new())),
@@ -2240,6 +2247,7 @@ impl Map {
             Some(CreatureScriptAi::ErisHavenfire(_)) => self.eris_havenfire_reset(guid),
             Some(CreatureScriptAi::ErisHavenfirePeasant(_)) => self.eris_peasant_reset(guid),
             Some(CreatureScriptAi::GuardDidier(_)) => self.guard_didier_reset(guid),
+            Some(CreatureScriptAi::CaravanMule) => self.caravan_mule_reset(guid),
             Some(CreatureScriptAi::HenzeFaulk(_)) => self.henze_faulk_reset(guid),
             Some(CreatureScriptAi::JosephRedpath(_)) => self.joseph_redpath_reset(guid),
             Some(CreatureScriptAi::Sylvanas(_)) => self.sylvanas_reset(guid),
@@ -4319,7 +4327,9 @@ impl Map {
             Some(CreatureScriptAi::MalekiThePallid(_)) => self.maleki_just_died(guid),
             Some(CreatureScriptAi::Nerubenkan(_)) => self.nerubenkan_just_died(guid),
             Some(CreatureScriptAi::RamsteinTheGorger(_)) => self.ramstein_just_died(guid),
-            Some(CreatureScriptAi::SilverHandBosses(_)) => self.silver_hand_just_died(guid),
+            Some(CreatureScriptAi::SilverHandBosses(_)) => {
+                self.silver_hand_just_died(guid, killer);
+            }
             Some(CreatureScriptAi::RestlessSoul(_)) => self.restless_soul_just_died(guid),
             Some(CreatureScriptAi::CristalZiggurat(_)) => self.cristal_just_died(guid),
             Some(CreatureScriptAi::SpectralGhostlyCitizen(_)) => self.spectral_just_died(guid),
@@ -5450,6 +5460,11 @@ impl Map {
             Some(CreatureScriptAi::DiscipleOfNaralex(_)) => {
                 self.disciple_summoned_creature_just_died(summoner, victim);
             }
+            // F6 (JEF-290 S19e appendix): thug-slot clear
+            // (`stormwind_city.cpp`, S19e).
+            Some(CreatureScriptAi::DashelStonefist(_)) => {
+                self.dashel_summoned_just_died(summoner, victim);
+            }
             Some(CreatureScriptAi::Miran(_)) => {
                 self.miran_summoned_creature_just_died(summoner, victim);
             }
@@ -5675,6 +5690,9 @@ impl Map {
             }
             Some(CreatureScriptAi::GuardDidier(_)) => {
                 self.guard_didier_damage_taken(guid, attacker, damage);
+            }
+            Some(CreatureScriptAi::CaravanMule) => {
+                self.caravan_mule_damage_taken(guid, attacker, damage);
             }
             Some(CreatureScriptAi::BuruEgg) => self.buru_egg_damage_taken(guid, attacker, damage),
             Some(CreatureScriptAi::AnubisathGuardian(_)) => {
@@ -6359,6 +6377,10 @@ impl Map {
                 self.guard_didier_attack_start(guid, victim);
                 true
             }
+            Some(CreatureScriptAi::CaravanMule) => {
+                self.caravan_mule_attack_start(guid, victim);
+                true
+            }
             Some(CreatureScriptAi::SlimsFriend(_)) => {
                 self.slims_friend_attack_start(guid, victim);
                 true
@@ -6440,6 +6462,82 @@ impl Map {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// F6 (JEF-290 S19e appendix): `creature_script_aura_removed`
+    /// dispatch. The oracle arm (`boss_alzzin_the_wildshaperAI::AuraRemoved`,
+    /// `instance_dire_maul.cpp:1772`) has no base-class virtual and no
+    /// in-tree caller — the method shadows nothing and never fires there.
+    /// The funnel call below (`remove_aura_at_mode`) gives it the evident
+    /// intent: re-arming Thorns when the aura leaves the boss, in every
+    /// removal mode (the oracle arm ignores the mode too).
+    pub(crate) fn creature_script_aura_removed(&mut self, victim: ObjectGuid, spell_id: u32) {
+        if let Some(CreatureScriptAi::AlzzinTheWildshaper(_)) =
+            self.ai.get(&victim).and_then(|ai| ai.script.as_ref())
+        {
+            self.alzzin_aura_removed(victim, spell_id);
+        }
+    }
+
+    /// F6 (JEF-290 S19e appendix): `creature_script_corpse_update`
+    /// dispatch. Mirrors the oracle `UpdateAI_corpse` tick
+    /// (`Creature.cpp:843` calls `m_AI->UpdateAI_corpse(diff)` for dead
+    /// creatures); called from `update_corpse_decay` for every
+    /// `DeathState::Corpse` creature.
+    pub(crate) fn creature_script_corpse_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
+            Some(CreatureScriptAi::ReginaldWindsor(_)) => {
+                self.windsor_update_corpse(guid, diff_ms);
+            }
+            // F6 sweep (JEF-290 S19e appendix): the Desolace spectre arm
+            // shares the `UpdateAI_corpse` seam (`desolace.cpp:436`); its
+            // magnet hook stays narrowed (owner-GO glue, S12), so the arm
+            // only re-arms its delay timer.
+            Some(CreatureScriptAi::MagramiSpectre(_)) => {
+                self.magrami_spetre_update_corpse(guid, diff_ms);
+            }
+            _ => {}
+        }
+    }
+
+    /// F6 (JEF-290 S19e appendix): `creature_script_corpse_removed`
+    /// dispatch. Mirrors the oracle `CorpseRemoved` virtual
+    /// (`CreatureAI.h:147`, called from `Creature.cpp:278` when the
+    /// corpse is removed); called from the `update_corpse_decay` expiry
+    /// arm before the corpse promotes to `Dead`.
+    pub(crate) fn creature_script_corpse_removed(&mut self, guid: ObjectGuid) {
+        if let Some(CreatureScriptAi::TimmyTheCruel(_)) =
+            self.ai.get(&guid).and_then(|ai| ai.script.as_ref())
+        {
+            self.timmy_corpse_removed(guid);
+        }
+    }
+
+    /// F6 (JEF-290 S19e appendix): `creature_script_receive_emote`
+    /// dispatch. Mirrors the oracle `ReceiveEmote` virtual
+    /// (`CreatureAI.h:134`, called from `ChatHandler.cpp:831` for the
+    /// targeted creature); called from `player_text_emote` alongside the
+    /// `EventAI` hook.
+    pub(crate) fn creature_script_receive_emote(
+        &mut self,
+        guid: ObjectGuid,
+        player: ObjectGuid,
+        emote: u32,
+    ) {
+        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
+            Some(CreatureScriptAi::SpectralGhostlyCitizen(_)) => {
+                self.spectral_receive_emote(guid, player, emote);
+            }
+            Some(CreatureScriptAi::RatPestifere(_)) => {
+                self.rat_receive_emote(guid, player, emote);
+            }
+            // F6 sweep (JEF-290 S19e appendix): Plucky shares the
+            // `ReceiveEmote` seam (`ChatHandler.cpp:831`).
+            Some(CreatureScriptAi::PluckyJohnson(_)) => {
+                self.plucky_receive_emote(guid, player, emote);
+            }
+            _ => {}
         }
     }
 

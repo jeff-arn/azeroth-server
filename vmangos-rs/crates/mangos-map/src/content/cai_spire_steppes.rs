@@ -234,7 +234,9 @@ impl TheBeastAi {
 /// (member order: `timer`, `guidMound`).
 pub(crate) struct UrokEnforcerAi {
     timer_ms: u32,
-    #[allow(dead_code)] // Field; reader unmodeled (recorded deviation, S19e)
+    // F6 (JEF-290 S19e appendix): `guidMound` latch, written at spawn
+    // (`urok_spawn_at_rune`, the `DefineGoChallenge` counterpart).
+    #[allow(dead_code)] // Latch only; the hook rides the summons dispatch
     mound: ObjectGuid,
 }
 
@@ -250,7 +252,9 @@ impl UrokEnforcerAi {
 /// `urokUnderlingAI` shared state (`npc_urok_ogre_magus` copy).
 pub(crate) struct UrokOgreMagusAi {
     timer_ms: u32,
-    #[allow(dead_code)] // Field; reader unmodeled (recorded deviation, S19e)
+    // F6 (JEF-290 S19e appendix): `guidMound` latch, written at spawn
+    // (`urok_spawn_at_rune`, the `DefineGoChallenge` counterpart).
+    #[allow(dead_code)] // Latch only; the hook rides the summons dispatch
     mound: ObjectGuid,
 }
 
@@ -1090,6 +1094,35 @@ impl Map {
             .unwrap_or(0)
     }
 
+    /// F6 (JEF-290 S19e appendix): `DefineGoChallenge`
+    /// (`boss_urok.cpp:88`) — latch the challenge GO on the underling.
+    /// Called from `urok_spawn_at_rune` for non-Doomhowl spawns only,
+    /// matching the oracle `else` branch.
+    pub(super) fn urok_set_underling_mound(&mut self, guid: ObjectGuid, mound: ObjectGuid) {
+        if let Some(ai) = self.ai.get_mut(&guid) {
+            match &mut ai.script {
+                Some(CreatureScriptAi::UrokEnforcer(s)) => {
+                    s.mound = mound;
+                }
+                Some(CreatureScriptAi::UrokOgreMagus(s)) => {
+                    s.mound = mound;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// F6 (JEF-290 S19e appendix): `guidMound` read (the just-died arms
+    /// resolve their challenge link through this; the hook itself rides
+    /// the summons-table dispatch).
+    pub(super) fn urok_underling_mound(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
+        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
+            Some(CreatureScriptAi::UrokEnforcer(s)) if !s.mound.is_empty() => Some(s.mound),
+            Some(CreatureScriptAi::UrokOgreMagus(s)) if !s.mound.is_empty() => Some(s.mound),
+            _ => None,
+        }
+    }
+
     fn urok_set_underling_timer(&mut self, guid: ObjectGuid, value: u32) {
         if let Some(ai) = self.ai.get_mut(&guid) {
             match &mut ai.script {
@@ -1160,21 +1193,25 @@ impl Map {
 
     /// `urok_enforcer_just_died` (`npc_urok_enforcer` copy; routed via
     /// `creature_script_just_died`).
+    /// F6 (JEF-290 S19e appendix): the `UrokUnderlingDied` hook
+    /// (`boss_urok.cpp:199-208`) fires for this same death via
+    /// `go_ai_summoned_creature_just_died` (summons-table dispatch), so
+    /// this arm forwards nothing — a forward would double-count
+    /// `nb_dead_underlings`. The `DefineGoChallenge` half is the mound
+    /// latch, set at spawn by `urok_spawn_at_rune`; resolving it here
+    /// documents the link the oracle `JustDied` reads.
     #[allow(clippy::unused_self)]
     pub(super) fn urok_enforcer_just_died(&mut self, guid: ObjectGuid) {
-        // S19e follow-up (JEF-290): mound-link setter + the urok-challenge
-        // GO-side underling-died hook (`boss_urok.cpp:199-208`) need a GO
-        // dispatcher in `content.rs`; shrink is a no-op.
-        let _ = guid;
+        let _ = self.urok_underling_mound(guid);
     }
 
     /// `urok_ogre_magus_just_died` (`npc_urok_ogre_magus` copy; routed via
     /// `creature_script_just_died`).
+    /// F6 (JEF-290 S19e appendix): same single-fire shape as
+    /// `urok_enforcer_just_died` (`boss_urok.cpp:199-208`).
     #[allow(clippy::unused_self)]
     pub(super) fn urok_ogre_magus_just_died(&mut self, guid: ObjectGuid) {
-        // S19e follow-up (JEF-290): as `urok_enforcer_just_died`
-        // (`boss_urok.cpp:199-208`; GO dispatcher in `content.rs`).
-        let _ = guid;
+        let _ = self.urok_underling_mound(guid);
     }
 
     /// `urok_enforcer_movement_inform` (`npc_urok_enforcer`

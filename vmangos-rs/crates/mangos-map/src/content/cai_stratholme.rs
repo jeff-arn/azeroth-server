@@ -41,7 +41,7 @@ use super::*;
 // - boss_ramstein_the_gorger -> RamsteinTheGorger, RamsteinTheGorgerAi,
 //   reset/aggro/just_died/update.
 // - boss_timmy_the_cruel -> TimmyTheCruel, TimmyTheCruelAi,
-//   reset/update/corpse_removed(N).
+//   reset/update/corpse_removed.
 // - npc_crimson_guardsman -> CrimsonGuardsman, CrimsonGuardsmanAi,
 //   reset/just_died/update.
 // - mob_freed_soul -> FreedSoul, STATELESS, reset.
@@ -49,13 +49,13 @@ use super::*;
 //   reset/spell_hit/just_summoned/just_died/update.
 // - mobs_spectral_ghostly_citizen -> SpectralGhostlyCitizen,
 //   SpectralGhostlyCitizenAi,
-//   reset/spell_hit/just_died/update/receive_emote(N).
+//   reset/spell_hit/just_died/update/receive_emote.
 // - mobs_cristal_zuggurat -> CristalZiggurat, CristalZigguratAi,
 //   reset/just_died/update.
 // - mobs_rat_pestifere -> RatPestifere, RatPestifereAi,
-// reset/receive_emote(N)/update (AddSC commented out).
-// (N) = implemented, needs new dispatcher (S19e: receive-emote arms are
-// JEF-290 follow-ups; `UpdateEntry`/`MoveFollow` are wired below).
+// reset/receive_emote/update (AddSC commented out).
+// (F6: receive-emote arms dispatched via `creature_script_receive_emote`;
+// `UpdateEntry`/`MoveFollow` are wired below).
 
 // ---- `boss_baroness_anastari` ----
 const ANASTARI_SPELL_BANSHEEWAIL: u32 = 16_565;
@@ -519,7 +519,9 @@ pub(crate) struct SpectralGhostlyCitizenAi {
     die_timer_ms: u32,
     haunting_timer_ms: u32,
     tagged: bool,
-    has_evaded_once: bool,
+    // F6 (JEF-290 S19e appendix): `pub(super)` for the receive-emote
+    // loopback test (evade-flag read).
+    pub(super) has_evaded_once: bool,
 }
 
 impl SpectralGhostlyCitizenAi {
@@ -557,7 +559,9 @@ const RAT_DISPLAY_ID: u32 = 1418;
 /// `m_xDest/m_yDest/m_zDest` and `m_xOrigine/m_yOrigine/m_zOrigine` belong
 /// to the unmodeled `Deplacement` engine and are dropped.
 pub(crate) struct RatPestifereAi {
-    id_rat: u32,
+    // F6 (JEF-290 S19e appendix): `pub(super)` for the receive-emote
+    // loopback test (counter read).
+    pub(super) id_rat: u32,
     mvt_id: u32,
     mvt_timer_ms: u32,
 }
@@ -2047,15 +2051,22 @@ impl Map {
     }
 
     /// `silver_hand_just_died`
-    /// (`boss_order_of_silver_hand.cpp:107-108`, S19e).
-    pub(super) fn silver_hand_just_died(&mut self, guid: ObjectGuid) {
+    /// (`boss_order_of_silver_hand.cpp:103-111`, S19e).
+    /// F6 (JEF-290 S19e appendix): `creature_script_just_died` carries the
+    /// killer, so the `GetData(TYPE_SH_QUEST) && Killer TYPEID_PLAYER`
+    /// gate runs here (`KilledMonsterCredit(17915, guid)`).
+    pub(super) fn silver_hand_just_died(&mut self, guid: ObjectGuid, killer: Option<ObjectGuid>) {
+        const SH_QUEST_CREDIT: u32 = 17_915;
         if let Some(field) = self.object_entry(guid).and_then(Self::silver_hand_type_for) {
             self.strat_set_data(field, 2);
         }
-        // S19e follow-up (JEF-290): killer forwarding — `creature_script_just_died`
-        // carries only `guid`, so `GetData(TYPE_SH_QUEST) && Killer TYPEID_PLAYER`
-        // credit (`KilledMonsterCredit(17915, guid)`) cannot run here; seam is
-        // `quest_kill_credit_one(killer, guid, 17915)` in `content.rs`.
+        let quest_on = self
+            .strat_get_data(STRAT_TYPE_SH_QUEST)
+            .is_some_and(|v| v != 0);
+        if quest_on && killer.is_some_and(ObjectGuid::is_player) {
+            let player = killer.expect("player killer");
+            self.quest_kill_credit_one(player, guid, SH_QUEST_CREDIT);
+        }
     }
 
     /// `silver_hand_update`.
@@ -2369,11 +2380,12 @@ impl Map {
         }
     }
 
-    /// `timmy_corpse_removed`
-    /// (S19e follow-up (JEF-290): no `creature_script_corpse_removed`
-    /// dispatcher in `content.rs`; shrink is `despawn_creature_now(u32::MAX)`).
-    #[allow(dead_code)]
-    fn timmy_corpse_removed(&mut self, guid: ObjectGuid) {
+    /// `timmy_corpse_removed` (`boss_timmy_the_cruel.cpp:63`).
+    /// F6 (JEF-290 S19e appendix): wired via `creature_script_corpse_removed`
+    /// from the `update_corpse_decay` expiry arm (`CorpseRemoved`,
+    /// `CreatureAI.h:147` / `Creature.cpp:278`); `delete_later` maps to
+    /// `despawn_creature_now(u32::MAX)` (never-respawn, ZG precedent).
+    pub(super) fn timmy_corpse_removed(&mut self, guid: ObjectGuid) {
         // `delete_later`; the ZG `SetRespawnTime(never)` precedent maps
         // never-respawn to `u32::MAX` here.
         self.despawn_creature_now(guid, u32::MAX);
@@ -2617,7 +2629,12 @@ impl Map {
             s.die_timer_ms = s.die_timer_ms.saturating_sub(diff_ms);
         }
     }
-    fn spectral_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut SpectralGhostlyCitizenAi> {
+    /// F6 (JEF-290 S19e appendix): `pub(super)` for the receive-emote
+    /// loopback test (evade-flag read).
+    pub(super) fn spectral_state_mut(
+        &mut self,
+        guid: ObjectGuid,
+    ) -> Option<&mut SpectralGhostlyCitizenAi> {
         self.ai.get_mut(&guid).and_then(|ai| ai.spectral_mut())
     }
 
@@ -2730,11 +2747,15 @@ impl Map {
         }
     }
 
-    /// `spectral_receive_emote`
-    /// (S19e follow-up (JEF-290): no `creature_script_receive_emote`
-    /// dispatcher in `content.rs`).
-    #[allow(dead_code)]
-    fn spectral_receive_emote(&mut self, guid: ObjectGuid, player: ObjectGuid, emote: u32) {
+    /// `spectral_receive_emote` (`stratholme.cpp:232`).
+    /// F6 (JEF-290 S19e appendix): wired via `creature_script_receive_emote`
+    /// from `player_text_emote` (`ReceiveEmote`, `CreatureAI.h:134`).
+    pub(super) fn spectral_receive_emote(
+        &mut self,
+        guid: ObjectGuid,
+        player: ObjectGuid,
+        emote: u32,
+    ) {
         match emote {
             SPECTRAL_TEXTEMOTE_DANCE => {
                 let in_combat = self.ai_in_combat(guid);
@@ -2863,7 +2884,9 @@ impl Map {
             self.deal_damage(guid, guid, hp, false);
         }
     }
-    fn rat_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut RatPestifereAi> {
+    /// F6 (JEF-290 S19e appendix): `pub(super)` for the receive-emote
+    /// loopback test (counter read).
+    pub(super) fn rat_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut RatPestifereAi> {
         self.ai.get_mut(&guid).and_then(|ai| ai.rat_mut())
     }
 
@@ -2885,11 +2908,10 @@ impl Map {
         }
     }
 
-    /// `AI_mobs_rat_pestifere::ReceiveEmote`
-    /// (S19e follow-up (JEF-290): no `creature_script_receive_emote`
-    /// dispatcher in `content.rs`).
-    #[allow(dead_code)]
-    fn rat_receive_emote(&mut self, guid: ObjectGuid, _player: ObjectGuid, emote: u32) {
+    /// `AI_mobs_rat_pestifere::ReceiveEmote` (`stratholme.cpp:368`).
+    /// F6 (JEF-290 S19e appendix): wired via `creature_script_receive_emote`
+    /// from `player_text_emote` (`ReceiveEmote`, `CreatureAI.h:134`).
+    pub(super) fn rat_receive_emote(&mut self, guid: ObjectGuid, _player: ObjectGuid, emote: u32) {
         if emote < 1000 {
             return;
         }

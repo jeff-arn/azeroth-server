@@ -516,9 +516,9 @@ impl Map {
             // `BeginEvent` on the escort script.)
             self.quest_kill_credit_one(player, npc, NPC_JOSEPH_REDPATH);
             self.handle_emote_command(npc, EMOTE_ONESHOT_BEG);
-            // Narrowed remainder: `BeginEvent` arms the Battle of
-            // Darrowshire escort machine (the follow-up escort-content
-            // slice owns the Darrowshire port).
+            // F6 (JEF-290 S19e appendix): `BeginEvent` arms the
+            // escort-machine timers (`joseph_redpath_begin_event`).
+            self.joseph_redpath_begin_event(npc);
         }
         Some(GossipMenuData {
             text_id: 3861,
@@ -4647,12 +4647,12 @@ impl Map {
         let _ = go;
     }
 
-    /// `QuestRewarded_go_helcular_s_grave`:
-    /// summon Helcular (2433) at the grave unless already spawned. The spawn
-    /// tracks the spawn via GO-AI-stored guid; here the map-wide entry lookup
-    /// stands in (no GO AI state in this lane).
-    /// `QuestRewarded_go_helcular_s_grave` (`hillsbrad_foothills.cpp`):
-    /// always handled.
+    /// `QuestRewarded_go_helcular_s_grave`
+    /// (`hillsbrad_foothills.cpp:31-42`): summon Helcular (2433) at the
+    /// grave unless already spawned. The spawned check reads the
+    /// GO-AI-stored guid (`CheckHelcularSpawned`, cpp 35); the summon
+    /// stores it back (`SetHelcularGuid`, cpp 26/38).
+    /// Always handled.
     pub(super) fn go_helcular_s_grave_rewarded(
         &mut self,
         player: ObjectGuid,
@@ -4662,11 +4662,17 @@ impl Map {
         const NPC_HELCULAR: u32 = 2433;
         const TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
         let _ = (player, quest_id);
-        if self.find_creature_by_entry(NPC_HELCULAR).is_some() {
+        // F6 (JEF-290 S19e appendix): GO-AI-stored guid replaces the old
+        // map-wide entry lookup.
+        if self.go_ai_helcular_s_grave_helcular(go).is_some() {
             return true;
         }
         let at = Position::new(-741.982, -621.186, 18.3853, 2.05043);
-        let _ = self.summon_creature(NPC_HELCULAR, at, go, TEMPSUMMON_DEAD_DESPAWN, 0);
+        if let Some(helcular) =
+            self.summon_creature(NPC_HELCULAR, at, go, TEMPSUMMON_DEAD_DESPAWN, 0)
+        {
+            self.go_ai_helcular_s_grave_note_spawned(go, helcular);
+        }
         true
     }
 

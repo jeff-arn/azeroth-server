@@ -329,13 +329,17 @@ pub(crate) struct WindsorAi {
     begin_quest: bool,
     need_check: bool,
     guard_need: [bool; 6],
-    phase_finale: bool,
+    // F6 (JEF-290 S19e appendix): `pub(super)` for the corpse-update
+    // loopback test (finale arming).
+    pub(super) phase_finale: bool,
     the_end: bool,
     combat_just_ended: bool,
     greet_player: bool,
     quest_accepted: bool,
     rowe_knows: bool,
-    final_timer_ms: u32,
+    // F6 (JEF-290 S19e appendix): `pub(super)` for the corpse-update
+    // loopback test (finale arming).
+    pub(super) final_timer_ms: u32,
     guard_timer_ms: [u32; 6],
     despawn_timer_ms: u32,
     squire_rowe_guid: ObjectGuid,
@@ -457,7 +461,9 @@ impl BartlebyAi {
 
 /// `DashelAi` state (member order).
 pub(crate) struct DashelAi {
-    thugs: Vec<ObjectGuid>,
+    // F6 (JEF-290 S19e appendix): `pub(super)` for the summoned-died
+    // loopback test (slot stage).
+    pub(super) thugs: Vec<ObjectGuid>,
     event_phase: u32,
     dialog_started: bool,
     player_guid: ObjectGuid,
@@ -3121,7 +3127,9 @@ impl Map {
         self.enter_evade_mode(guid);
     }
 
-    fn dashel_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut DashelAi> {
+    /// F6 (JEF-290 S19e appendix): `pub(super)` for the summoned-died
+    /// loopback test (thug-slot read).
+    pub(super) fn dashel_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut DashelAi> {
         match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
             Some(CreatureScriptAi::DashelStonefist(s)) => Some(s),
             _ => None,
@@ -3516,12 +3524,9 @@ impl Map {
 
     /// `dashel_summoned_just_died` (`stormwind_city.cpp`, S19e,
     /// disposition iv).
-    // S19e follow-up (JEF-290): add a
-    // `CreatureScriptAi::DashelStonefist` arm calling this from
-    // `creature_script_summoned_creature_just_died` (content.rs); the
-    // arm is missing today.
-    #[allow(dead_code)]
-    fn dashel_summoned_just_died(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
+    // F6 (JEF-290 S19e appendix): wired via the `DashelStonefist` arm of
+    // `creature_script_summoned_creature_just_died` (content.rs).
+    pub(super) fn dashel_summoned_just_died(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         if let Some(s) = self.dashel_state_mut(guid) {
             for t in &mut s.thugs {
                 if *t == victim {
@@ -4564,11 +4569,10 @@ impl Map {
 
     /// `windsor_update_corpse` (`quest_stormwind_rendezvous.cpp`, S19e,
     /// disposition iv).
-    // S19e follow-up (JEF-290): no `creature_script_*` corpse-update
-    // hook exists (`UpdateCorpse` AI virtual unplumbed); add the hook
-    // in content.rs and call this from the corpse tick.
-    #[allow(dead_code)]
-    fn windsor_update_corpse(&mut self, guid: ObjectGuid, diff_ms: u32) {
+    // F6 (JEF-290 S19e appendix): wired via `creature_script_corpse_update`
+    // from `update_corpse_decay` (the `UpdateAI_corpse` counterpart,
+    // `Creature.cpp:843`).
+    pub(super) fn windsor_update_corpse(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if !self.windsor_state_mut(guid).is_some_and(|s| s.phase_finale) {
             return;
         }

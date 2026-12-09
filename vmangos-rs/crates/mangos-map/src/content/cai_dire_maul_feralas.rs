@@ -57,7 +57,7 @@ use super::*;
 // - boss_prince_tortheldrin -> PrinceTortheldrin, PrinceTortheldrinAi,
 //   reset/update.
 // - boss_alzzin_the_wildshaper -> AlzzinTheWildshaper, AlzzinTheWildshaperAi,
-//   reset/movement_inform/summoned_creature_just_died/aura_removed(N)/update.
+//   reset/movement_inform/summoned_creature_just_died/aura_removed/update.
 // - npc_alzzins_minion -> AlzzinsMinion, STATELESS,
 //   reset/move_in_line_of_sight.
 // - boss_ferra -> Ferra, FerraAi, reset/move_in_line_of_sight/update.
@@ -69,8 +69,8 @@ use super::*;
 //   reset/aggro/update.
 // - npc_captured_sprite_darter -> CapturedSpriteDarter, CapturedSpriteDarterAi,
 //   reset/enter_evade/just_died/update.
-// (N) = implemented, needs new dispatcher: `alzzin_aura_removed`
-// (S19e follow-up JEF-290: no aura-removed dispatcher exists).
+// `alzzin_aura_removed` is dispatched (F6: `creature_script_aura_removed`
+// from the `remove_aura_at_mode` funnel).
 // `kromcrush_go_to_fengus` (N) is dispatched (gossip-select).
 //
 // Other-kinds census (not implemented): dreadsteed_ritual.cpp
@@ -662,7 +662,9 @@ impl PrinceTortheldrinAi {
 /// `AlzzinTheWildshaperAi` state.
 pub(crate) struct AlzzinTheWildshaperAi {
     summoned: bool,
-    cast_thorns: bool,
+    // F6 (JEF-290 S19e appendix): `pub(super)` for the aura-removed
+    // loopback test (flag read).
+    pub(super) cast_thorns: bool,
     ooc_phase: u8,
     ooc_timer_ms: u32,
     ch_phase: u8,
@@ -3315,7 +3317,9 @@ impl Map {
         }
     }
 
-    fn alzzin_the_wildshaper_state_mut(
+    /// F6 (JEF-290 S19e appendix): `pub(super)` for the aura-removed
+    /// loopback test (flag read).
+    pub(super) fn alzzin_the_wildshaper_state_mut(
         &mut self,
         guid: ObjectGuid,
     ) -> Option<&mut AlzzinTheWildshaperAi> {
@@ -3411,11 +3415,11 @@ impl Map {
     }
 
     /// `alzzin_aura_removed` (`instance_dire_maul.cpp:1772`).
-    /// S19e follow-up (JEF-290): no aura-removed dispatcher exists;
-    /// needs a `creature_script_aura_removed` dispatch seam in
-    /// `content.rs` + `content` parent arms.
-    #[allow(dead_code)] // S19e follow-up (JEF-290)
-    fn alzzin_aura_removed(&mut self, guid: ObjectGuid, spell_id: u32) {
+    /// F6 (JEF-290 S19e appendix): wired via `creature_script_aura_removed`
+    /// from the `remove_aura_at_mode` funnel. Oracle caveat: the arm has no
+    /// base virtual and no in-tree caller there, so this wiring gives it the
+    /// evident intent (re-arm Thorns on removal) rather than observed calls.
+    pub(super) fn alzzin_aura_removed(&mut self, guid: ObjectGuid, spell_id: u32) {
         if spell_id == ALZZIN_SPELL_THORNS {
             if let Some(s) = self.alzzin_the_wildshaper_state_mut(guid) {
                 s.cast_thorns = true;

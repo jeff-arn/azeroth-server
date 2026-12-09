@@ -988,8 +988,9 @@ impl MurkdeepAi {
 /// `m_guidMagnet` is GO-glue write-only (`SetMagnetGuid` link has no
 /// contact/home helper); dropped (see unresolved).
 pub(crate) struct MagramiSpectreAi {
-    #[allow(dead_code)] // read by NO-DISPATCHER update_corpse
-    corpse_timer_ms: u32,
+    // F6 (JEF-290 S19e appendix): `pub(super)` for the corpse-update
+    // loopback test (timer re-arm read).
+    pub(super) corpse_timer_ms: u32,
     timer_ms: u32,
     curse_timer_ms: u32,
     is_green: bool,
@@ -3434,7 +3435,12 @@ impl Map {
         let _ = victim;
     }
 
-    fn magrami_spectre_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut MagramiSpectreAi> {
+    /// F6 (JEF-290 S19e appendix): `pub(super)` for the corpse-update
+    /// loopback test (timer re-arm read).
+    pub(super) fn magrami_spectre_state_mut(
+        &mut self,
+        guid: ObjectGuid,
+    ) -> Option<&mut MagramiSpectreAi> {
         self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
             Some(CreatureScriptAi::MagramiSpectre(s)) => Some(s),
             _ => None,
@@ -3539,10 +3545,11 @@ impl Map {
         }
     }
 
-    /// `magrami_spetre_update_corpse`.
-    /// NO-DISPATCHER-YET (corpse-tick virtual; iv, S19e; JEF-290: `UpdateAI_corpse`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
-    fn magrami_spetre_update_corpse(&mut self, guid: ObjectGuid, diff_ms: u32) {
+    /// `magrami_spetre_update_corpse` (`desolace.cpp:436` `UpdateAI_corpse`).
+    /// F6 sweep (JEF-290 S19e appendix): wired via
+    /// `creature_script_corpse_update`; the magnet hook stays narrowed
+    /// (owner-GO glue, S12), so only the delay re-arms.
+    pub(super) fn magrami_spetre_update_corpse(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(s) = self.magrami_spectre_state_mut(guid) else {
                 return;
@@ -8886,10 +8893,17 @@ impl Map {
         self.do_cast_spell_if_can(guid, PLUCKY_SPELL_CHICKEN, CastTarget::SelfCast);
     }
 
-    /// `plucky_receive_emote`.
-    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: `ReceiveEmote`; unresolved register).
-    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
-    fn plucky_receive_emote(&mut self, guid: ObjectGuid, _player: ObjectGuid, emote: u32) {
+    /// `plucky_receive_emote` (`ReceiveEmote`; iv, S19e).
+    /// F6 sweep (JEF-290 S19e appendix): routed via
+    /// `creature_script_receive_emote` (same seam as the Stratholme
+    /// arms); the quest-status gate stays approximate (quest seam, not
+    /// modeled).
+    pub(super) fn plucky_receive_emote(
+        &mut self,
+        guid: ObjectGuid,
+        _player: ObjectGuid,
+        emote: u32,
+    ) {
         // Gossip flag read.
         let has_gossip =
             self.object_get_field(guid, offsets::UNIT_NPC_FLAGS) & PLUCKY_UNIT_NPC_FLAG_GOSSIP != 0;

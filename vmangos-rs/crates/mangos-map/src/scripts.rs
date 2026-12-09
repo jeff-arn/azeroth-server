@@ -3995,6 +3995,9 @@ impl Map {
         self.send_in_range(pp, LISTEN_RANGE_TEXTEMOTE, &packet);
         if target.is_creature() && self.creatures.contains_key(&target) {
             self.eventai_receive_emote(target, player, text_emote);
+            // F6 (JEF-290 S19e appendix): scripted `ReceiveEmote`
+            // counterpart (`ChatHandler.cpp:831`).
+            self.creature_script_receive_emote(target, player, text_emote);
         }
     }
 

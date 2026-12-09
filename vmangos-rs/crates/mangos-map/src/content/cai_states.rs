@@ -644,8 +644,8 @@ impl RuinsOfAhnqirajState {
 /// `FlamewakerPriest` / `HotCoals` / 7 rune GUIDs
 /// (`instance_molten_core.cpp:26-27`) are written but never read;
 /// `m_mNpcEntryGuidStore` (`:399`) is base-class state; and
-/// `SAY_RUNES_DESTROYED` is only used by the rune GO hello (JEF-290
-/// follow-up, below).
+/// `SAY_RUNES_DESTROYED` is only used by the rune GO hello
+/// (`mc_rune_hello`, F6).
 pub(crate) struct MoltenCoreState {
     encounter: [u32; MC_INSTANCE_MC_MAX_ENCOUNTER],
     sulfuron: ObjectGuid,
@@ -715,6 +715,10 @@ pub(crate) struct BlackrockSpireState {
     stadium_mobs_alive: u32,
     bannok_spawned: bool,
     save_string: String,
+    // F6 (JEF-290 S19e appendix): one-side `DialogueHelper` runner
+    // (`ScriptedInstance.cpp:216-321`): `None` = idle.
+    dialogue_pos: Option<usize>,
+    dialogue_timer_ms: u32,
 }
 
 impl BlackrockSpireState {
@@ -749,6 +753,8 @@ impl BlackrockSpireState {
             stadium_mobs_alive: 0,
             bannok_spawned: false,
             save_string: String::new(),
+            dialogue_pos: None,
+            dialogue_timer_ms: 0,
         }
     }
 }
@@ -771,6 +777,12 @@ pub(crate) struct TempleOfAhnqirajState {
     punt_countdown_ms: u32,
     players_in_stomach: Vec<(ObjectGuid, Aq40StomachTimers)>,
     save_string: String,
+    // F6 (JEF-290 S19e appendix): one-side `DialogueHelper` runners for
+    // the twins-death and twins-intro dialogues (`None` = idle).
+    twins_dead_pos: Option<usize>,
+    twins_dead_timer_ms: u32,
+    twins_intro_pos: Option<usize>,
+    twins_intro_timer_ms: u32,
 }
 
 impl TempleOfAhnqirajState {
@@ -790,6 +802,10 @@ impl TempleOfAhnqirajState {
             punt_countdown_ms: 0,
             players_in_stomach: Vec::new(),
             save_string: String::new(),
+            twins_dead_pos: None,
+            twins_dead_timer_ms: 0,
+            twins_intro_pos: None,
+            twins_intro_timer_ms: 0,
         }
     }
 }
@@ -9042,6 +9058,130 @@ impl Map {
         }
     }
 
+    /// `GOHello_go_rune_MC` (`instance_molten_core.cpp:722-834`).
+    /// F6 (JEF-290 S19e appendix): entry-routed from `go_ai_on_use`
+    /// (rune GOs carry no GO-AI state). Per-rune `UpdateRune` arm, then
+    /// the all-runes-DONE Majordomo summon (`SAY_RUNES_DESTROYED`) or
+    /// the Ragnaros-room crash-recovery variant. The `Update` fire-anim
+    /// pass stays as the load-recovery path (idempotent with this arm).
+    /// Returns true when the used GO is a rune (handled).
+    #[allow(clippy::too_many_lines)] // one oracle arm (`:722-834`)
+    pub(super) fn mc_rune_hello(&mut self, user: ObjectGuid, go: ObjectGuid) -> bool {
+        const RUNES: [(u32, u32, u32, u32); 7] = [
+            (
+                MC_RUNE_SULFURON,
+                MC_TYPE_SULFURON,
+                MC_DATA_RUNE_ACTIVE_0,
+                178_187,
+            ),
+            (
+                MC_RUNE_GEDDON,
+                MC_TYPE_GEDDON,
+                MC_DATA_RUNE_ACTIVE_1,
+                178_188,
+            ),
+            (
+                MC_RUNE_SHAZZRAH,
+                MC_TYPE_SHAZZRAH,
+                MC_DATA_RUNE_ACTIVE_2,
+                178_189,
+            ),
+            (
+                MC_RUNE_GOLEMAGG,
+                MC_TYPE_GOLEMAGG,
+                MC_DATA_RUNE_ACTIVE_3,
+                178_190,
+            ),
+            (MC_RUNE_GARR, MC_TYPE_GARR, MC_DATA_RUNE_ACTIVE_4, 178_191),
+            (
+                MC_RUNE_MAGMADAR,
+                MC_TYPE_MAGMADAR,
+                MC_DATA_RUNE_ACTIVE_5,
+                178_192,
+            ),
+            (
+                MC_RUNE_GEHENNAS,
+                MC_TYPE_GEHENNAS,
+                MC_DATA_RUNE_ACTIVE_6,
+                178_193,
+            ),
+        ];
+        if self.molten_core().is_none() {
+            return false;
+        }
+        let Some(entry) = self.object_entry(go) else {
+            return false;
+        };
+        let Some((_, boss_type, rune_data, fire_anim)) =
+            RUNES.iter().find(|(rune, _, _, _)| *rune == entry)
+        else {
+            return false;
+        };
+        // `UpdateRune`: only a DONE boss arms its rune.
+        if self.mc_get_data(*boss_type) != Some(DONE) {
+            return true;
+        }
+        if self.mc_get_data(*rune_data) != Some(DONE) {
+            self.mc_set_data(*rune_data, DONE);
+        }
+        if let Some(fire) = self.nearest_gameobject_with_entry(go, *fire_anim, 20.0) {
+            self.despawn_gameobject_now(fire);
+        }
+        if self.mc_get_data(MC_TYPE_RAGNAROS) == Some(DONE)
+            || self.mc_get_data(MC_DATA_DOMO_SPAWNED) == Some(DONE)
+        {
+            return true;
+        }
+        for slot in 0..7u32 {
+            if self.mc_get_data(MC_DATA_RUNE_ACTIVE_0 + slot) != Some(DONE) {
+                return true;
+            }
+        }
+        self.mc_set_data(MC_DATA_DOMO_SPAWNED, DONE);
+        if self.mc_get_data(MC_TYPE_MAJORDOMO) == Some(DONE) {
+            // Server crash/shutdown during the Ragnaros encounter:
+            // Majordomo in the Ragnaros chamber with gossip to
+            // resummon Ragnaros.
+            if let Some(domo) = self.summon_creature(
+                MC_NPC_MAJORDOMO,
+                Position::new(847.103, -816.153, -229.775, 4.344),
+                user,
+                MC_TEMPSUMMON_TIMED_DESPAWN,
+                2 * 3_600_000,
+            ) {
+                let _ = self.object_set_field(
+                    domo,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    MC_DOMO_RECOVERY_FLAGS,
+                );
+                let _ = self.object_set_field(
+                    domo,
+                    u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+                    1_080,
+                );
+                self.combat_stop(domo, false);
+                let flags = self.object_get_field(domo, offsets::UNIT_NPC_FLAGS);
+                let _ = self.object_set_field(
+                    domo,
+                    u32::from(offsets::UNIT_NPC_FLAGS),
+                    flags | MC_UNIT_NPC_FLAG_GOSSIP,
+                );
+            }
+        } else {
+            // Default case: Majordomo at the rune circle + the yell.
+            if let Some(domo) = self.summon_creature(
+                MC_NPC_MAJORDOMO,
+                Position::new(758.089, -1176.71, -118.64, 3.12414),
+                user,
+                MC_TEMPSUMMON_MANUAL_DESPAWN,
+                2 * 3_600_000,
+            ) {
+                self.do_script_text(MC_SAY_RUNES_DESTROYED, domo, None, -1);
+            }
+        }
+        true
+    }
+
     /// `instance_molten_core::Update`.
     pub(super) fn mc_update(&mut self, diff_ms: u32) {
         // `m_ObjectRemoveTimer`; uses strict `<`.
@@ -9071,9 +9211,10 @@ impl Map {
         // rune DONE (`pRune->Use(pUser)` re-enters the `go_rune_MC`
         // hello, whose reachable instance effect is exactly this
         // `SetData`).
-        // S19e follow-up (JEF-290): no `GOHello_go_rune_MC`
-        // (`instance_molten_core.cpp:722`) dispatcher exists on `Map`;
-        // the `Update` pass above emulates the hello's instance effect.
+        // F6 (JEF-290 S19e appendix): the live-use path is
+        // `GOHello_go_rune_MC` (`mc_rune_hello`, entry-routed from
+        // `go_ai_on_use`); this `Update` pass stays as the load-recovery
+        // path for runes already DONE at `OnObjectCreate`.
         let queued = self
             .molten_core()
             .map_or([ObjectGuid::EMPTY; 7], |s| s.go_use_guids);
@@ -9411,9 +9552,9 @@ impl Map {
                         self.use_door(entry_door);
                     }
                     if data == IN_PROGRESS {
-                        // S19e follow-up (JEF-290):
-                        // `StartNextDialogueText(SAY_NEFARIUS_INTRO_1)`
-                        // needs a dialogue dispatcher in `content.rs`.
+                        // F6: `StartNextDialogueText(SAY_NEFARIUS_INTRO_1)`
+                        // (`instance_blackrock_spire.cpp:320`).
+                        self.brs_start_next_dialogue(BRS_SAY_NEFARIUS_INTRO_1);
                     } else if data == DONE {
                         self.brs_despawn_stadium_spectators();
                         let exit_door = self
@@ -9587,9 +9728,9 @@ impl Map {
                     return;
                 };
                 if alive == 0 {
-                    // S19e follow-up (JEF-290):
-                    // `StartNextDialogueText(SAY_NEFARIUS_VICTORY)`
-                    // needs a dialogue dispatcher in `content.rs`.
+                    // F6: `StartNextDialogueText(SAY_NEFARIUS_VICTORY)`
+                    // (gyth-arena cleared).
+                    self.brs_start_next_dialogue(BRS_SAY_NEFARIUS_VICTORY);
                 }
             }
             _ => {}
@@ -9725,8 +9866,8 @@ impl Map {
     /// `instance_blackrock_spire::Update`.
     #[allow(clippy::too_many_lines)] // one override body
     pub(super) fn brs_update(&mut self, diff_ms: u32) {
-        // S19e follow-up (JEF-290): `DialogueUpdate(diff_ms)`
-        // needs a dialogue dispatcher in `content.rs`.
+        // F6: stadium dialogue tick (`DialogueUpdate`, S19e).
+        self.brs_dialogue_update(diff_ms);
         let stadium_timer = self.blackrock_spire().map_or(0, |s| s.stadium_event_timer);
         if stadium_timer != 0 {
             if stadium_timer <= diff_ms {
@@ -9999,9 +10140,10 @@ impl Map {
                 }
             }
             core::cmp::Ordering::Equal => {
-                // S19e follow-up (JEF-290):
-                // `StartNextDialogueText(SAY_NEFARIUS_LOSE1)`
-                // needs a dialogue dispatcher in `content.rs`.
+                // F6: all waves cleared — Gyth intro
+                // (`StartNextDialogueText(SAY_NEFARIUS_LOSE1)`,
+                // `instance_blackrock_spire.cpp:562`).
+                self.brs_start_next_dialogue(BRS_SAY_NEFARIUS_LOSE1);
             }
             core::cmp::Ordering::Greater => {
                 // Send Gyth.
@@ -10098,10 +10240,114 @@ impl Map {
         self.brs_set_data(BRS_TYPE_ROOM_EVENT, IN_PROGRESS);
     }
 
+    /// BRS stadium dialogue table (`aStadiumDialogue`,
+    /// `instance_blackrock_spire.cpp:101-103`, S19e): (text, speaker, timer
+    /// ms), terminator `(0, 0, 0)`. The first field doubles as the
+    /// `JustDidDialogueStep` argument — including NPC entries (the handler
+    /// and Rend rows), matching `DialogueHelper::DoNextDialogueStep`.
+    #[allow(clippy::cast_possible_wrap)] // oracle ids fit `i32`
+    const BRS_STADIUM_DIALOGUE: [(i32, u32, u32); 11] = [
+        (BRS_NPC_LORD_VICTOR_NEFARIUS as i32, 0, 1_000),
+        (
+            BRS_SAY_NEFARIUS_INTRO_1,
+            BRS_NPC_LORD_VICTOR_NEFARIUS,
+            7_000,
+        ),
+        (
+            BRS_SAY_NEFARIUS_INTRO_2,
+            BRS_NPC_LORD_VICTOR_NEFARIUS,
+            5_000,
+        ),
+        (BRS_NPC_BLACKHAND_HANDLER as i32, 0, 0),
+        (BRS_SAY_NEFARIUS_LOSE1, BRS_NPC_LORD_VICTOR_NEFARIUS, 3_000),
+        (BRS_SAY_REND_ATTACK, BRS_NPC_REND_BLACKHAND, 2_000),
+        (
+            BRS_SAY_NEFARIUS_WARCHIEF,
+            BRS_NPC_LORD_VICTOR_NEFARIUS,
+            3_000,
+        ),
+        (BRS_SAY_NEFARIUS_PACING, BRS_NPC_LORD_VICTOR_NEFARIUS, 0),
+        (
+            BRS_SAY_NEFARIUS_VICTORY,
+            BRS_NPC_LORD_VICTOR_NEFARIUS,
+            5_000,
+        ),
+        (BRS_NPC_REND_BLACKHAND as i32, 0, 0),
+        (0, 0, 0),
+    ];
+
+    /// `DialogueHelper::StartNextDialogueText` for the BRS stadium dialogue
+    /// (`ScriptedInstance.cpp:216-253`): find the text row and step
+    /// immediately; unknown entries log nothing and stay idle (oracle
+    /// logs an error — no script logger on `Map`).
+    /// F6 (JEF-290 S19e appendix).
+    pub(super) fn brs_start_next_dialogue(&mut self, text_entry: i32) {
+        let pos = Self::BRS_STADIUM_DIALOGUE
+            .iter()
+            .position(|(text, _, _)| *text == text_entry);
+        if let Some(s) = self.blackrock_spire_mut() {
+            s.dialogue_pos = pos;
+            s.dialogue_timer_ms = 0;
+        }
+        if pos.is_some() {
+            self.brs_dialogue_step();
+        }
+    }
+
+    /// `DialogueHelper::DialogueUpdate` for the BRS stadium dialogue
+    /// (`ScriptedInstance.cpp:311-321`). Called from `brs_update`.
+    /// F6 (JEF-290 S19e appendix).
+    pub(super) fn brs_dialogue_update(&mut self, diff_ms: u32) {
+        let timer = self.blackrock_spire().map_or(0, |s| s.dialogue_timer_ms);
+        if timer == 0 {
+            return;
+        }
+        if timer <= diff_ms {
+            if let Some(s) = self.blackrock_spire_mut() {
+                s.dialogue_timer_ms = 0;
+            }
+            self.brs_dialogue_step();
+        } else if let Some(s) = self.blackrock_spire_mut() {
+            s.dialogue_timer_ms = timer - diff_ms;
+        }
+    }
+
+    /// One `DialogueHelper::DoNextDialogueStep` (`ScriptedInstance.cpp:256-309`):
+    /// say the text via the speaker, run `JustDidDialogueStep`, advance,
+    /// arm the row timer; the terminator row idles the runner.
+    fn brs_dialogue_step(&mut self) {
+        let Some(pos) = self.blackrock_spire().and_then(|s| s.dialogue_pos) else {
+            return;
+        };
+        let Some((text, speaker, timer)) = Self::BRS_STADIUM_DIALOGUE.get(pos).copied() else {
+            if let Some(s) = self.blackrock_spire_mut() {
+                s.dialogue_pos = None;
+                s.dialogue_timer_ms = 0;
+            }
+            return;
+        };
+        if text == 0 {
+            if let Some(s) = self.blackrock_spire_mut() {
+                s.dialogue_pos = None;
+                s.dialogue_timer_ms = 0;
+            }
+            return;
+        }
+        if speaker != 0 {
+            if let Some(speaker_guid) = self.brs_speaker_for_entry(speaker) {
+                self.do_script_text(text, speaker_guid, None, -1);
+            }
+        }
+        self.brs_just_did_dialogue_step(text);
+        if let Some(s) = self.blackrock_spire_mut() {
+            s.dialogue_pos = Some(pos + 1);
+            s.dialogue_timer_ms = timer;
+        }
+    }
+
     /// `instance_blackrock_spire::JustDidDialogueStep` . The
     /// `DialogueHelper` sequencing (`StartNextDialogueText`,
-    /// `DialogueUpdate`) has no `Map` equivalent, so this runs only when a
-    /// dialogue dispatcher is added (S19e follow-up, JEF-290); every
+    /// `DialogueUpdate`) runs through the F6 runner above (S19e); every
     /// reachable movement / summon op inside is implemented.
     #[allow(clippy::cast_possible_wrap)] // Dialogue entry space
     pub fn brs_just_did_dialogue_step(&mut self, entry: i32) {
@@ -10471,10 +10717,9 @@ impl Map {
                     if let Some(door) = self.find_gameobject(AQ40_GO_TWINS_EXIT_DOOR, None) {
                         self.use_door(door);
                     }
-                    // S19e follow-up (JEF-290):
-                    // `m_twinsDeadDialogue.StartNextDialogueText`
-                    // (`instance_temple_of_ahnqiraj.cpp:353`) needs a
-                    // dialogue dispatcher in `content.rs`.
+                    // F6: `m_twinsDeadDialogue.StartNextDialogueText`
+                    // (`instance_temple_of_ahnqiraj.cpp:353`).
+                    self.aq40_twins_dead_start();
                 }
             }
             AQ40_TYPE_OURO => {
@@ -10586,10 +10831,14 @@ impl Map {
     }
 
     /// `instance_temple_of_ahnqiraj::Update`.
-    /// S19e follow-up (JEF-290): the dialogue ticks
-    /// (`instance_temple_of_ahnqiraj.cpp:493-494`) need a dialogue
-    /// dispatcher in `content.rs`.
+    /// F6 (JEF-290 S19e appendix): the dialogue ticks
+    /// (`instance_temple_of_ahnqiraj.cpp:492-494`) run through the F6
+    /// dialogue runners above.
     pub(super) fn aq40_update(&mut self, diff_ms: u32) {
+        // F6: oracle `Update` order (`instance_temple_of_ahnqiraj.cpp:490`):
+        // intro dialogue, dead dialogue, whisper, stomach, ouro-restore.
+        self.aq40_twins_intro_update(diff_ms);
+        self.aq40_twins_dead_update(diff_ms);
         self.aq40_update_cthun_whisper(diff_ms);
         self.aq40_update_stomach(diff_ms);
         let timer = self
@@ -10679,21 +10928,200 @@ impl Map {
         }
     }
 
+    /// AQ40 twin NPC entries (dialogue speakers,
+    /// `temple_of_ahnqiraj.h:39-40,72`).
+    const AQ40_NPC_VEKNILASH: u32 = 15_275;
+    const AQ40_NPC_VEKLOR: u32 = 15_276;
+
+    /// Twins-death dialogue table (`twinsDeathDialogue`,
+    /// `instance_temple_of_ahnqiraj.cpp:40-42`, S19e): (text, speaker,
+    /// timer ms), terminator `(0, 0, 0)`.
+    const AQ40_TWINS_DEAD_DIALOGUE: [(i32, u32, u32); 3] = [
+        (11_454, Self::AQ40_NPC_VEKNILASH, 3_000),
+        (11_452, Self::AQ40_NPC_VEKLOR, 0),
+        (0, 0, 0),
+    ];
+
+    /// Twins-intro dialogue table (`aIntroDialogue`, `:64-68`, S19e):
+    /// (entry, speaker, timer ms). `EMOTE_EYE_INTRO` (11700) says through
+    /// `DoScriptText` like every other row; the `EVENT_*` rows (1, 2) drive
+    /// `JustDidDialogueStep` only (eye turn, emperors rise).
+    const AQ40_TWINS_INTRO_DIALOGUE: [(i32, u32, u32); 10] = [
+        (11_700, AQ40_NPC_MASTERS_EYE, 2_000),
+        (1, AQ40_NPC_MASTERS_EYE, 1_000),
+        (2, AQ40_NPC_MASTERS_EYE, 5_000),
+        (11_702, Self::AQ40_NPC_VEKLOR, 7_000),
+        (11_706, Self::AQ40_NPC_VEKNILASH, 8_000),
+        (11_707, Self::AQ40_NPC_VEKLOR, 3_000),
+        (11_708, Self::AQ40_NPC_VEKNILASH, 3_000),
+        (11_709, Self::AQ40_NPC_VEKLOR, 3_000),
+        (11_710, Self::AQ40_NPC_VEKNILASH, 0),
+        (0, 0, 0),
+    ];
+
+    /// `TwinsIntroDialogue::Start` (`:71-92`, S19e): arm the once-flag and
+    /// begin stepping from `EMOTE_EYE_INTRO`. Missing creatures skip the
+    /// dialogue (eye despawns when present), matching the oracle early-out.
+    /// F6 (JEF-290 S19e appendix).
+    pub(super) fn aq40_twins_intro_start(&mut self) {
+        if let Some(s) = self.temple_of_ahnqiraj_mut() {
+            s.twins_intro_done = true;
+        }
+        let eye = self.find_creature_by_entry(AQ40_NPC_MASTERS_EYE);
+        let vik = self.find_creature_by_entry(Self::AQ40_NPC_VEKLOR);
+        let vn = self.find_creature_by_entry(Self::AQ40_NPC_VEKNILASH);
+        if eye.is_none() || vik.is_none() || vn.is_none() {
+            if let Some(eye) = eye {
+                self.despawn_creature_after(eye, 1_000, 0);
+            }
+            return;
+        }
+        if let Some(s) = self.temple_of_ahnqiraj_mut() {
+            s.twins_intro_pos = Some(0);
+            s.twins_intro_timer_ms = 0;
+        }
+        self.aq40_twins_intro_step();
+    }
+
+    /// `TwinsIntroDialogue::JustDidDialogueStep` (`:98-126`, S19e).
+    /// Missing creatures stop this step's ops only (the advance already
+    /// ran in the stepper, matching `DoNextDialogueStep` order).
+    fn aq40_twins_intro_just_did(&mut self, entry: i32) {
+        let (Some(eye), Some(vik), Some(vn)) = (
+            self.find_creature_by_entry(AQ40_NPC_MASTERS_EYE),
+            self.find_creature_by_entry(Self::AQ40_NPC_VEKLOR),
+            self.find_creature_by_entry(Self::AQ40_NPC_VEKNILASH),
+        ) else {
+            return;
+        };
+        match entry {
+            1 => self.set_orientation(eye, 1.57),
+            2 => {
+                const STAND_STATE_STAND: u8 = 0;
+                self.set_stand_state(vik, STAND_STATE_STAND);
+                self.set_stand_state(vn, STAND_STATE_STAND);
+            }
+            11_702 => self.despawn_creature_after(eye, 1, 0),
+            _ => {}
+        }
+    }
+
+    /// One intro step: say + `JustDid` + advance + arm timer.
+    fn aq40_twins_intro_step(&mut self) {
+        let Some(pos) = self.temple_of_ahnqiraj().and_then(|s| s.twins_intro_pos) else {
+            return;
+        };
+        let Some((entry, speaker, timer)) = Self::AQ40_TWINS_INTRO_DIALOGUE.get(pos).copied()
+        else {
+            if let Some(s) = self.temple_of_ahnqiraj_mut() {
+                s.twins_intro_pos = None;
+                s.twins_intro_timer_ms = 0;
+            }
+            return;
+        };
+        if entry == 0 {
+            if let Some(s) = self.temple_of_ahnqiraj_mut() {
+                s.twins_intro_pos = None;
+                s.twins_intro_timer_ms = 0;
+            }
+            return;
+        }
+        if let Some(speaker_guid) = self.find_creature_by_entry(speaker) {
+            self.do_script_text(entry, speaker_guid, None, -1);
+        }
+        self.aq40_twins_intro_just_did(entry);
+        if let Some(s) = self.temple_of_ahnqiraj_mut() {
+            s.twins_intro_pos = Some(pos + 1);
+            s.twins_intro_timer_ms = timer;
+        }
+    }
+
+    /// Intro `DialogueUpdate` (`instance_temple_of_ahnqiraj.cpp:492`).
+    /// Called from `aq40_update`. F6 (JEF-290 S19e appendix).
+    fn aq40_twins_intro_update(&mut self, diff_ms: u32) {
+        let timer = self
+            .temple_of_ahnqiraj()
+            .map_or(0, |s| s.twins_intro_timer_ms);
+        if timer == 0 {
+            return;
+        }
+        if timer <= diff_ms {
+            if let Some(s) = self.temple_of_ahnqiraj_mut() {
+                s.twins_intro_timer_ms = 0;
+            }
+            self.aq40_twins_intro_step();
+        } else if let Some(s) = self.temple_of_ahnqiraj_mut() {
+            s.twins_intro_timer_ms = timer - diff_ms;
+        }
+    }
+
+    /// Twins-death `StartNextDialogueText(SAY_VEKNILASH_DEATH)` (`:353`,
+    /// S19e). The instance defines no `JustDidDialogueStep` override, so
+    /// steps only say. F6 (JEF-290 S19e appendix).
+    pub(super) fn aq40_twins_dead_start(&mut self) {
+        if let Some(s) = self.temple_of_ahnqiraj_mut() {
+            s.twins_dead_pos = Some(0);
+            s.twins_dead_timer_ms = 0;
+        }
+        self.aq40_twins_dead_step();
+    }
+
+    /// One twins-death step: say + advance + arm timer.
+    fn aq40_twins_dead_step(&mut self) {
+        let Some(pos) = self.temple_of_ahnqiraj().and_then(|s| s.twins_dead_pos) else {
+            return;
+        };
+        let Some((text, speaker, timer)) = Self::AQ40_TWINS_DEAD_DIALOGUE.get(pos).copied() else {
+            if let Some(s) = self.temple_of_ahnqiraj_mut() {
+                s.twins_dead_pos = None;
+                s.twins_dead_timer_ms = 0;
+            }
+            return;
+        };
+        if text == 0 {
+            if let Some(s) = self.temple_of_ahnqiraj_mut() {
+                s.twins_dead_pos = None;
+                s.twins_dead_timer_ms = 0;
+            }
+            return;
+        }
+        if let Some(speaker_guid) = self.find_creature_by_entry(speaker) {
+            self.do_script_text(text, speaker_guid, None, -1);
+        }
+        if let Some(s) = self.temple_of_ahnqiraj_mut() {
+            s.twins_dead_pos = Some(pos + 1);
+            s.twins_dead_timer_ms = timer;
+        }
+    }
+
+    /// Twins-death `DialogueUpdate` (`instance_temple_of_ahnqiraj.cpp:494`).
+    /// Called from `aq40_update`. F6 (JEF-290 S19e appendix).
+    fn aq40_twins_dead_update(&mut self, diff_ms: u32) {
+        let timer = self
+            .temple_of_ahnqiraj()
+            .map_or(0, |s| s.twins_dead_timer_ms);
+        if timer == 0 {
+            return;
+        }
+        if timer <= diff_ms {
+            if let Some(s) = self.temple_of_ahnqiraj_mut() {
+                s.twins_dead_timer_ms = 0;
+            }
+            self.aq40_twins_dead_step();
+        } else if let Some(s) = self.temple_of_ahnqiraj_mut() {
+            s.twins_dead_timer_ms = timer - diff_ms;
+        }
+    }
+
     /// `instance_temple_of_ahnqiraj::DoHandleTempleAreaTrigger`
-    /// . Called from `at_temple_ahnqiraj`;
-    /// S19e follow-up (JEF-290): no area-trigger dispatcher exists on
-    /// `Map`, so the integrator wires this with that trigger. The twins
-    /// intro dialogue `Start` (`instance_temple_of_ahnqiraj.cpp:154`)
-    /// likewise needs a dialogue dispatcher: the once-flag is set
-    /// directly.
+    /// . Called from `at_temple_ahnqiraj` (the area-trigger dispatch in
+    /// `area_triggers.rs`); the twins arm runs the intro dialogue `Start`.
+    /// F6 (JEF-290 S19e appendix).
     pub fn aq40_handle_temple_area_trigger(&mut self, trigger_id: u32) {
         if trigger_id == AQ40_AREATRIGGER_TWIN_EMPERORS
             && !self.aq40_twins_dialogue_started_or_done()
         {
-            // (see the doc note above).
-            if let Some(s) = self.temple_of_ahnqiraj_mut() {
-                s.twins_intro_done = true;
-            }
+            self.aq40_twins_intro_start();
         } else if trigger_id == AQ40_AREATRIGGER_SARTURA {
             let state = self.aq40_encounter(AQ40_TYPE_SARTURA as usize);
             if (state == AQ40_NOT_STARTED || state == AQ40_FAIL)
@@ -10798,9 +11226,11 @@ impl Map {
 
     /// `instance_temple_of_ahnqiraj::HandleStomachTriggers`
     /// . Called from `at_temple_ahnqiraj`
-    /// with the trigger's id + position (S19e follow-up, JEF-290: no
-    /// area-trigger lookup exists on `Map`); wired like the temple
-    /// handler above once that dispatcher lands.
+    /// with the trigger's id + position (the trigger row comes from the
+    /// area-trigger store, `area_triggers.rs`).
+    /// F6 (JEF-290 S19e appendix): the area-trigger dispatch
+    /// (`at_temple_ahnqiraj` in `area_triggers.rs`) is the `Map`-side
+    /// counterpart of the oracle `AreaTrigger_at_temple_ahnqiraj` script.
     pub fn aq40_handle_stomach_trigger(
         &mut self,
         player: ObjectGuid,
@@ -10880,9 +11310,10 @@ impl Map {
     }
 
     /// `instance_temple_of_ahnqiraj::UpdateStomachOfCthun`
-    /// . S19e follow-up (JEF-290): the air-trigger proximity hack
-    /// needs the area-trigger table plus launch/fall state, which no
-    /// `Map` helper owns.
+    /// . F6 (JEF-290 S19e appendix): the air-trigger proximity arm runs
+    /// here (launched/falling state on `TempleOfAhnqirajState`), fed by the
+    /// area-trigger dispatch in `area_triggers.rs`; called from
+    /// `aq40_update` in oracle `Update` order.
     #[allow(clippy::too_many_lines)]
     fn aq40_update_stomach(&mut self, diff_ms: u32) {
         let punt = self
@@ -15032,10 +15463,22 @@ impl Map {
                 }
             }
             BWL_GOSSIP_OPTION_NEFARIUS => {
-                // S19e follow-up (JEF-290): `NefariusGossipOptionClicked`
+                // F6 (JEF-290 S19e appendix):
+                // `NefariusGossipOptionClicked`
                 // (`boss_victor_nefarius.cpp:587-591`) sets the boss-AI
-                // `NefaEventStart` flag; no boss-AI flag seam exists on
-                // `Map`, so this arm stays a no-op until that seam lands.
+                // `NefaEventStart` flag; the boss guid rides the stored
+                // `nefarius` slot (`DATA_NEFARIUS_GUID` counterpart,
+                // `instance_blackwing_lair.cpp:778`).
+                // Exact missing driver (no open end): nothing writes this
+                // field yet — neither a Nefarius gossip-select route nor
+                // the scepter-run completion driver (the oracle likewise
+                // has no in-tree `SetData(GOSSIP_OPTION_NEFARIUS)` caller).
+                if let Some(nefarius) = self.blackwing_lair().map(|s| s.nefarius)
+                    && !nefarius.is_empty()
+                    && let Some(s) = self.victor_nefarius_state_mut(nefarius)
+                {
+                    s.nefa_event_start = true;
+                }
             }
             _ => return false,
         }
@@ -17751,7 +18194,11 @@ pub(crate) const BRS_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
 // Script texts referenced by implemented arms . Dropped:
 // `SAY_NEFARIUS_INTRO_1`:, `SAY_NEFARIUS_INTRO_2`:,
 // `SAY_NEFARIUS_LOSE1`:, `SAY_REND_ATTACK`: — all are only
-// `StartNextDialogueText` arguments (no dialogue helper on `Map`).
+// `StartNextDialogueText` arguments (F6 dialogue runner below).
+const BRS_SAY_NEFARIUS_INTRO_1: i32 = 5635;
+const BRS_SAY_NEFARIUS_INTRO_2: i32 = 5640;
+const BRS_SAY_NEFARIUS_LOSE1: i32 = 5709;
+const BRS_SAY_REND_ATTACK: i32 = 5722;
 const BRS_SAY_NEFARIUS_WARCHIEF: i32 = 5720;
 const BRS_SAY_NEFARIUS_PACING: i32 = 5721;
 const BRS_SAY_NEFARIUS_VICTORY: i32 = 5824;
