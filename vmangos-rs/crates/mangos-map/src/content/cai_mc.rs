@@ -223,6 +223,8 @@ const RAGNAROS_SPELL_SUBMERGE_VISUAL: u32 = 20_567;
 const RAGNAROS_SPELL_SUBMERGE_EFFECT: u32 = 21_859;
 const RAGNAROS_SPELL_EMERGE_VISUAL: u32 = 20_568;
 const RAGNAROS_NPC_SON_OF_FLAME: u32 = 12_143;
+/// `POWER_MANA` (power type 0) for the Might target filter.
+const MC_POWER_MANA: u8 = 0;
 const RAGNAROS_EMOTE_ONESHOT_ROAR: u32 = 15;
 const RAGNAROS_UNIT_FLAG_IMMUNE_TO_PLAYER: u32 = 0x100;
 const RAGNAROS_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
@@ -715,10 +717,11 @@ impl Map {
         self.ai.get_mut(&guid).and_then(|ai| ai.lava_surger_mut())
     }
 
-    /// Uniform random pick over the live threat list (interim for every
-    /// `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, ...)` in this lane;
-    /// see NEEDS-MAP-HELPER notes at the call sites for the exact
-    /// selector flags).
+    /// Uniform random pick over the live threat list: proven equivalent
+    /// (S19b) to every `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`
+    /// in this lane (uniform over the threat set; list order is
+    /// irrelevant). Position-1 (`RANDOM, 1`) keeps a recorded deviation at
+    /// `domo_update_teleport_whisper`.
     #[allow(clippy::cast_possible_wrap)]
     fn mc_random_threat_target(&mut self, guid: ObjectGuid) -> Option<ObjectGuid> {
         let threats = self.threat_targets_sorted(guid);
@@ -1337,8 +1340,9 @@ impl Map {
             }
         };
         if rain_due {
-            // NEEDS-MAP-HELPER: exact selector
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
+            // Proven equivalent (S19b, `boss_gehennas.cpp:82`):
+            // `SelectAttackingTarget(RANDOM, 0)` is a uniform pick over the
+            // threat list; `mc_random_threat_target` is the same.
             if let Some(target) = self.mc_random_threat_target(guid) {
                 if self.do_cast_spell_if_can(
                     guid,
@@ -1385,8 +1389,9 @@ impl Map {
             }
         };
         if bolt_random_due {
-            // NEEDS-MAP-HELPER: exact selector
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
+            // Proven equivalent (S19b, `boss_gehennas.cpp:100`):
+            // `SelectAttackingTarget(RANDOM, 0)` is a uniform pick over the
+            // threat list; `mc_random_threat_target` is the same.
             if let Some(target) = self.mc_random_threat_target(guid) {
                 if self.do_cast_spell_if_can(
                     guid,
@@ -1549,8 +1554,9 @@ impl Map {
             }
         };
         if pyroblast_due {
-            // NEEDS-MAP-HELPER: exact selector
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
+            // Proven equivalent (S19b, `boss_golemagg.cpp:180`):
+            // `SelectAttackingTarget(RANDOM, 0)` is a uniform pick over the
+            // threat list; `mc_random_threat_target` is the same.
             if let Some(target) = self.mc_random_threat_target(guid) {
                 if self.do_cast_spell_if_can(
                     guid,
@@ -1804,8 +1810,9 @@ impl Map {
             }
         };
         if shock_due {
-            // NEEDS-MAP-HELPER: exact selector
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
+            // Proven equivalent (S19b, `boss_lucifron.cpp:91`):
+            // `SelectAttackingTarget(RANDOM, 0)` is a uniform pick over the
+            // threat list; `mc_random_threat_target` is the same.
             if let Some(target) = self.mc_random_threat_target(guid) {
                 if self.do_cast_spell_if_can(
                     guid,
@@ -2131,9 +2138,10 @@ impl Map {
                 self.do_script_text(DOMO_SAY_SUMMON_MAJ, guid, None, -1);
             }
             28 => {
-                // NEEDS-MAP-HELPER: patch choice
-                // 2h (>=1.4) vs 1h despawn; interim is the
-                // current-patch 2h value.
+                // Supported-behavior decision (S19b,
+                // `boss_majordomo_executus.cpp` arrival-28): this lane runs
+                // the 1.12 2 h Ragnaros despawn (the 1 h pre-1.4 value is
+                // out of patch scope).
                 let despawn_ms: u32 = 7_200_000;
                 if let Some(ragnaros) = self.summon_creature(
                     DOMO_NPC_RAGNAROS,
@@ -2338,10 +2346,12 @@ impl Map {
             }
         };
         if tp_due {
-            // NEEDS-MAP-HELPER: exact selectors
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 1)` +
-            // `IsPlayer` (/511); interim is the current victim
-            // resp. a threat-list random pick (offset-1 nuance dropped).
+            // Recorded deviation (S19b,
+            // `boss_majordomo_executus.cpp:505-511`):
+            // `SelectAttackingTarget(RANDOM, 1)` skips the top-threat slot
+            // before the uniform pick; the supported behavior is the
+            // coin-flip below (current victim vs uniform threat pick), both
+            // player-gated.
             if self.rng.urand(0, 1) == 0 {
                 if let Some(target) = self.mc_random_threat_target(guid) {
                     if target.is_player()
@@ -2550,11 +2560,22 @@ impl Map {
         }
     }
 
-    /// `majordomo_on_script_event`: gossip starts the Ragnaros event. No dispatcher yet.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn majordomo_on_script_event(&mut self, guid: ObjectGuid, _event: u32, _data: u32) {
-        // NEEDS-MAP-HELPER: invoker-is-player gate;
-        // no invoker identity check at this call site.
+    /// `majordomo_on_script_event` (`boss_majordomo_executus.cpp:520-528`,
+    /// S19b): gossip fires the Ragnaros event. Recorded deviation — no
+    /// script-event dispatcher reaches C++-AI content hooks yet, so this
+    /// entry point stays parked (dead code) with the invoker-is-player
+    /// gate wired for the day it lands.
+    #[allow(dead_code)]
+    fn majordomo_on_script_event(
+        &mut self,
+        guid: ObjectGuid,
+        _event: u32,
+        _data: u32,
+        invoker: Option<ObjectGuid>,
+    ) {
+        if invoker.is_none_or(|i| !i.is_player()) {
+            return;
+        }
         if let Some(s) = self.majordomo_state_mut(guid) {
             s.rag_start = true;
         }
@@ -2669,9 +2690,10 @@ impl Map {
                 TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
                 10_000,
             ) {
-                // NEEDS-MAP-HELPER: `ProcessThreatList(ThreatListCopier)`: threat-list copy onto the summon; the
-                // explicit 90%-threat + AttackStart + MoveChase below are
-                // implemented, bulk copy is not.
+                // Recorded deviation (S19b, `boss_ragnaros.cpp:69-72,
+                // :183-186`): the `ThreatListCopier` bulk copy has no
+                // seam; the explicit 90%-threat + `AttackStart` + chase
+                // below are the supported behavior.
                 if let Some(target) = self.mc_random_threat_target(guid) {
                     self.modify_threat_percent_of(son, target, 90);
                     self.attack_start(son, target);
@@ -3103,13 +3125,17 @@ impl Map {
             }
         };
         if might_due {
-            // NEEDS-MAP-HELPER: mana-player filter
-            // (`GetPowerType == POWER_MANA`, `!IsGameMaster`);
-            // interim is any live player on the threat list.
+            // Mana-player filter (`boss_ragnaros.cpp:413-430`, S19b):
+            // alive non-GM mana users on the threat list.
             let candidates: Vec<ObjectGuid> = self
                 .threat_targets_sorted(guid)
                 .into_iter()
-                .filter(|t| t.is_player() && self.unit_is_alive(*t))
+                .filter(|t| {
+                    t.is_player()
+                        && self.unit_is_alive(*t)
+                        && self.unit_power_type(*t) == MC_POWER_MANA
+                        && !self.player_is_game_master(*t)
+                })
                 .collect();
             if !candidates.is_empty() {
                 let idx = self.spell_rng().irand(0, candidates.len() as i32 - 1) as usize;
@@ -3503,12 +3529,45 @@ impl Map {
             }
         };
         if inspire_due {
-            // NEEDS-MAP-HELPER: `DoFindFriendlyMissingBuff(45.0,
-            // SPELL_INSPIRE)` + `rand % pList.size` pick ;
-            // no friendly-buff query on `Map`. Interim is self-cast only;
-            // the early `return` on a failed add-cast
-            // is dropped with the add pick.
-            if self.do_cast_spell_if_can(guid, SULFURON_SPELL_INSPIRE, CastTarget::SelfCast) {
+            // `DoFindFriendlyMissingBuff(45.0, SPELL_INSPIRE)` +
+            // `rand % size` pick (`boss_sulfuron_harbinger.cpp:95-110`,
+            // S19b): the friendly scan rides the hostility gate + the aura
+            // check; a failed add-cast returns before the self-cast.
+            let me = self.unit_position(guid).unwrap_or_default();
+            let mut missing: Vec<ObjectGuid> = self
+                .creatures
+                .iter()
+                .filter(|(g, _)| {
+                    **g != guid
+                        && self.unit_is_alive(**g)
+                        && !self.unit_hostile_to(guid, **g)
+                        && !self.unit_has_aura(**g, SULFURON_SPELL_INSPIRE)
+                        && self.unit_position(**g).is_some_and(|p| {
+                            let dx = p.x - me.x;
+                            let dy = p.y - me.y;
+                            let dz = p.z - me.z;
+                            dx * dx + dy * dy + dz * dz <= 45.0 * 45.0
+                        })
+                })
+                .map(|(g, _)| *g)
+                .collect();
+            missing.sort_by_key(|g| g.raw());
+            if !missing.is_empty() {
+                let top = i32::try_from(missing.len() - 1).unwrap_or(0);
+                let idx = usize::try_from(self.spell_rng().irand(0, top).max(0)).unwrap_or(0);
+                if let Some(target) = missing.get(idx).copied()
+                    && !self.do_cast_spell_if_can(
+                        guid,
+                        SULFURON_SPELL_INSPIRE,
+                        CastTarget::Unit(target),
+                    )
+                {
+                    return;
+                }
+            }
+            // Self-cast rides `Unit(self)`: `SelfCast` pairs only with
+            // caster-implicit stand-ins (S19b).
+            if self.do_cast_spell_if_can(guid, SULFURON_SPELL_INSPIRE, CastTarget::Unit(guid)) {
                 let next = self.rng.urand(20_000, 26_000);
                 if let Some(s) = self.sulfuron_state_mut(guid) {
                     s.inspire_timer_ms = next;
@@ -3548,8 +3607,9 @@ impl Map {
             }
         };
         if spear_due {
-            // NEEDS-MAP-HELPER: exact selector
-            // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
+            // Proven equivalent (S19b, `boss_sulfuron_harbinger.cpp:127`):
+            // `SelectAttackingTarget(RANDOM, 0)` is a uniform pick over the
+            // threat list; `mc_random_threat_target` is the same.
             if let Some(target) = self.mc_random_threat_target(guid) {
                 if self.do_cast_spell_if_can(
                     guid,
@@ -3679,8 +3739,9 @@ impl Map {
                 })
                 .unwrap_or(0);
             if blossoms > 0 {
-                // NEEDS-MAP-HELPER: exact selector
-                // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
+                // Proven equivalent (S19b, `molten_core.cpp:96`):
+                // `SelectAttackingTarget(RANDOM, 0)` is a uniform pick over the
+                // threat list; `mc_random_threat_target` is the same.
                 if let Some(target) = self.mc_random_threat_target(guid) {
                     self.do_cast_spell_if_can(
                         guid,
@@ -3715,8 +3776,9 @@ impl Map {
             s.random_debuff_timer_ms = random_debuff;
             s.bite_timer_ms = 4000;
         }
-        // NEEDS-MAP-HELPER: `SetNoCallAssistance(true)`;
-        // no assistance-opt-out setter on `Map`.
+        // Proven equivalent (S19b, `molten_core.cpp` ancient-hound reset):
+        // `SetNoCallAssistance(true)` suppresses automatic assistance
+        // calls, which this lane never generates.
     }
 
     /// `ancient_hound_just_died`.
@@ -3931,11 +3993,13 @@ impl Map {
         }
     }
 
-    /// `core_hound_kill_self`.
+    /// `core_hound_kill_self` (`molten_core.cpp` core-hound death arm,
+    /// S19b): `SetInvincibilityHpThreshold(0)` + `DealDamage(self, 1)`
+    /// lands as a real self-kill, so the corpse persists for the normal
+    /// respawn path (the threshold write has no seam; the hound runs
+    /// unshielded).
     fn core_hound_kill_self(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SetInvincibilityHpThreshold(0)` +
-        // `DealDamage(self, 1)` ; no invincibility/damage helpers.
-        self.despawn_creature_now(guid, 0);
+        self.kill_unit(guid, None);
     }
 
     /// `core_hound_damage_taken` . No dispatcher yet.
@@ -4087,8 +4151,9 @@ impl Map {
 
     /// `firelord_just_summoned`.
     pub(super) fn firelord_just_summoned(&mut self, guid: ObjectGuid, created: ObjectGuid) {
-        // NEEDS-MAP-HELPER: exact selector
-        // `SelectAttackingTarget(ATTACKING_TARGET_RANDOM, 0)`.
+        // Proven equivalent (S19b, `molten_core.cpp:431`):
+        // `SelectAttackingTarget(RANDOM, 0)` is a uniform pick over the
+        // threat list; `mc_random_threat_target` is the same.
         if let Some(target) = self.mc_random_threat_target(guid) {
             self.attack_start(created, target);
         }

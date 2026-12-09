@@ -288,8 +288,10 @@ const BUGTRIO_NPC_KRI: u32 = 15_511;
 const BUGTRIO_NPC_YAUJ: u32 = 15_543;
 const BUGTRIO_NPC_VEM: u32 = 15_544;
 const BUGTRIO_NPC_YAUJ_BROOD: u32 = 15_621;
-// Room-center LOS point (-8590, 2138, 0;) is only read by the
-// NEEDS-MAP-HELPER LOS check (see unresolved); dropped.
+// Room-center LOS point (-8590.0, 2138.0, 0.0; `boss_bug_trio.cpp:298`):
+// only read by the room-evade LOS check. Recorded deviation (S19b): the
+// center-point geometry LOS has no seam; the supported behavior is the 2D
+// leash box in `bug_trio_update_leash`.
 
 /// Shared `boss_bug_trioAI` base fields, duplicated into each trio struct.
 pub(crate) struct BugTrioBase {
@@ -369,8 +371,10 @@ impl VemAi {
 
 // ---- `boss_sartura`: ----
 // `m_bAttackOff` (set false, never read): dropped (see unresolved).
-// `SOUND_CHARGE`: is only read by the NEEDS-MAP-HELPER distance-sound
-// call; dropped.
+// `SOUND_CHARGE` (3330, `boss_sartura.cpp:419,484`): only read by the
+// `PlayDistanceSound` call in `ImpaleAssist`. Recorded deviation (S19b):
+// distance sounds have no seam; the supported behavior is the speed +
+// point-move in `vekniss_guardian_impale_assist`.
 const SARTURA_SAY_AGGRO: i32 = 11_442;
 const SARTURA_SAY_SLAY: i32 = 11_443;
 const SARTURA_SAY_DEATH: i32 = 11_444;
@@ -387,8 +391,14 @@ const SARTURA_GUARDIAN_SPELL_FRENZY: u32 = 8599;
 const SARTURA_GUARDIAN_EMOTE_EMIT: i32 = 10_755;
 const SARTURA_GUARDIAN_EMOTE_FRENZY: i32 = 10_645;
 const SARTURA_GUARDIAN_NPC_ASSIST: u32 = 15_233;
-/// GUID-lows permitted to emote on aggro ; the GUID-low read is a
-/// NEEDS-MAP-HELPER (see `vekniss_guardian_aggro`).
+/// `NPC_BATTLEGUARD_SARTURA` (`temple_of_ahnqiraj.h:57`).
+const SARTURA_NPC_BATTLEGUARD: u32 = 15_516;
+/// `NPC_SARTURA_S_ROYAL_GUARD` (`temple_of_ahnqiraj.h:73`).
+const SARTURA_NPC_ROYAL_GUARD: u32 = 15_984;
+/// GUID-lows permitted to emote on aggro (`boss_sartura.cpp` guardian aggro
+/// gate). Recorded deviation (S19b): spawn GUID-lows have no seam (see
+/// `vekniss_guardian_aggro`); the supported behavior is that the 2500 ms
+/// emote timer never arms while aggro still fires.
 const SARTURA_GUARDIAN_EMOTE_GUIDS: [u32; 8] = [
     87_595, 87_671, 87_610, 87_611, 87_618, 87_627, 87_628, 87_641,
 ];
@@ -616,9 +626,12 @@ impl OuroScarabAi {
 }
 
 // ---- `boss_viscidus`: ----
-// `EMOTE_SLOW/FREEZE/FROZEN` (11343/11345/11695) and the slowed/freeze
-// aura consts below: only read by the NEEDS-MAP-HELPER frost-hit counter
-// ; dropped (see unresolved).
+// `EMOTE_SLOW/FREEZE/FROZEN` (11343/11345/11695) and the slowed/freeze aura
+// consts below: only read by the frost-hit counter. Recorded deviation
+// (S19b, `boss_viscidus.cpp:363-425`): frost-hit counting needs
+// `SpellEntry.School` + the attacker's wand item, neither visible here, so
+// the frozen phase is unreachable; the supported behavior is the explode
+// branch in `viscidus_spell_hit` (physical path to exploded/globs).
 const VISCIDUS_SPELL_POISON_SHOCK: u32 = 25_993;
 const VISCIDUS_SPELL_POISONBOLT_VOLLEY: u32 = 25_991;
 const VISCIDUS_SPELL_TOXIN: u32 = 26_575;
@@ -645,8 +658,9 @@ const VISCIDUS_SPELL_TELEPORT: u32 = 25_904;
 const VISCIDUS_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 const VISCIDUS_UNIT_DYNFLAG_DEAD: u32 = 0x20;
 const VISCIDUS_SPELL_GLOB_SPEED: u32 = 26_633;
-// `SPELL_WAND_SHOOT`:: only read by NEEDS-MAP-HELPER sites
-// ; dropped (see unresolved).
+// `SPELL_WAND_SHOOT` (5019, `boss_viscidus.cpp:84,369-385`): only read by
+// the frost-hit wand check. Recorded deviation (S19b): no item-proto seam;
+// the supported behavior is the explode branch in `viscidus_spell_hit`.
 /// Toxin visual for the trigger cast.
 const VISCIDUS_SPELL_TOXIN_VISUAL: u32 = 26_601;
 const VISCIDUS_NPC_GLOB: u32 = 15_667;
@@ -739,8 +753,9 @@ const TWINS_SPELL_HEAL_BROTHER: u32 = 7393;
 const TWINS_SPELL_UPPERCUT: u32 = 26_007;
 const TWINS_SPELL_UNBALANCING_STRIKE: u32 = 26_613;
 const TWINS_SPELL_MUTATE_BUG: u32 = 802;
-// `SPELL_DOUBLE_ATTACK`:: only read by the NEEDS-MAP-HELPER aura
-// gate ; dropped (see unresolved).
+// `SPELL_DOUBLE_ATTACK` (18943, `boss_twinemperors.cpp:47,961-962`):
+// upkeep cast wired in `veknilash_update_emperor` below.
+const TWINS_SPELL_DOUBLE_ATTACK: u32 = 18_943;
 const TWINS_SPELL_SHADOWBOLT: u32 = 26_006;
 const TWINS_SPELL_BLIZZARD: u32 = 26_607;
 const TWINS_SPELL_ARCANEBURST: u32 = 568;
@@ -785,8 +800,16 @@ const TWINS_ARCANE_BURST_MIN_MS: u32 = 5000;
 const TWINS_ARCANE_BURST_MAX_MS: u32 = 10_000;
 const TWINS_BLIZZARD_MIN_MS: u32 = 15_000;
 const TWINS_BLIZZARD_MAX_MS: u32 = 20_000;
-// `VEKLOR_DIST`:: only read by the NEEDS-MAP-HELPER chase-distance
-// branches ; dropped (see unresolved).
+// `VEKLOR_DIST` (20.0, `boss_twinemperors.cpp:123,654-665`): Vek'lor holds
+// position inside 20 yd; wired in `veklor_attack_start` below.
+const TWINS_VEKLOR_DIST: f32 = 20.0;
+/// `shadowboltRange` (45.0, `boss_twinemperors.cpp:611-613`): release
+/// distance for the Vek'lor chase hold; wired in `veklor_attack_start`.
+/// (`sSpellRangeStore` lookups stay unmodeled — the 45.0 literal is the
+/// 1.12 `SPELL_SHADOWBOLT` range the oracle falls back to.)
+const TWINS_SHADOWBOLT_RANGE: f32 = 45.0;
+/// `UNIT_STAND_STATE_STAND` (0) for the Vek'lor shadowbolt stand arm.
+const TWINS_STAND_STATE_STAND: u8 = 0;
 const TWINS_SHADOWBOLT_RANGED_MIN_MS: u32 = 1800;
 const TWINS_SHADOWBOLT_RANGED_MAX_MS: u32 = 2500;
 const TWINS_SHADOWBOLT_MELEE_MIN_MS: u32 = 2000;
@@ -821,9 +844,10 @@ pub(crate) struct TwinsBase {
     closest_target_after_tp: ObjectGuid,
 }
 
-/// `VeklorAi` state (base + member order; `shadowboltRange` only
-/// feeds the NEEDS-MAP-HELPER chase-distance call — dropped; `blizzardRange`
-/// keeps the 45.0 spell-range literal, see unresolved).
+/// `VeklorAi` state (base + member order; `shadowboltRange` is the
+/// `TWINS_SHADOWBOLT_RANGE` const feeding the chase hold in
+/// `veklor_attack_start`; `blizzardRange` keeps the 45.0 spell-range
+/// literal, see `veklor_update_blizzard`).
 pub(crate) struct VeklorAi {
     base: TwinsBase,
     blizzard_range: f32,
@@ -926,10 +950,15 @@ const CTHUN_SPELL_HAMSTRING: u32 = 26_141;
 const CTHUN_SPELL_MIND_FLAY: u32 = 26_143;
 const CTHUN_SPELL_GROUND_RUPTURE_NATURE: u32 = 26_478;
 const CTHUN_SPELL_CARAPACE: u32 = 26_156;
-// `SPELL_TRANSFORM`:: only read by NEEDS-MAP-HELPER aura-strip /
-// double-cast sites (1532-1534); dropped (see unresolved).
+// `SPELL_TRANSFORM` (26232, `boss_cthun.cpp:81,1342-1343,1532-1534`): the
+// transition double cast is wired in `cthun_notify_despawned`; the reset
+// strip lands in `cthun_reset` below.
 const CTHUN_SPELL_VULNERABLE: u32 = 26_235;
 const CTHUN_SPELL_MOUTH_TENTACLE: u32 = 26_332;
+/// `CANNOT_CAST_SPELL_MASK` (`boss_cthun.cpp:88`): SILENCED | PACIFIED |
+/// STUNNED | CONFUSED | FLEEING.
+const CTHUN_CANNOT_CAST_SPELL_MASK: u32 =
+    0x0000_2000 | 0x0002_0000 | 0x0004_0000 | 0x0040_0000 | 0x0080_0000;
 const CTHUN_P1_EYE_RESPAWN_MS: u32 = 45_000;
 const CTHUN_ROTATE_TRIGGER_CAST_MS: u32 = 3000;
 const CTHUN_GREEN_BEAM_PHASE_MS: u32 = 45_000;
@@ -973,8 +1002,10 @@ const CTHUN_CLAW_STATE_FEIGN: u8 = 1;
 const CTHUN_CLAW_STATE_BURIED: u8 = 2;
 /// `TEMPSUMMON_CORPSE_TIMED_DESPAWN`.
 const CTHUN_TEMPSUMMON_CORPSE_TIMED: u32 = 6;
-// `TEMPSUMMON_CORPSE_DESPAWN`:: only the eye/portal ctor spawns use it
-// (both NEEDS-MAP-HELPER); dropped (see unresolved).
+// `TEMPSUMMON_CORPSE_DESPAWN` (`boss_cthun.cpp` eye/portal ctor spawns):
+// only read by the unmodeled ctor-spawn shape. Recorded deviation (S19b):
+// the lane spawns eye/portals with live `TEMPSUMMON` kinds instead; the
+// supported behavior is the same summon-then-update flow.
 
 /// Shared `cthunPortalTentacle` fields (birth anim + one-shot ground
 /// rupture; `defaultOrientation` + ctor-spawned `portalGuid` have no helper —
@@ -1417,7 +1448,10 @@ impl Map {
             // Clears `ImageA` twice and never `ImageB` ;
             // kept as a no-op.
             s.controlled_player = ObjectGuid::EMPTY;
-            // NEEDS-MAP-HELPER: `SetMeleeZReach(74.0f)`.
+            // Recorded deviation (S19b, `boss_skeram.cpp:108`):
+            // `SetMeleeZReach(74.0f)` has no seam; melee reach is 2D
+            // (`can_reach_melee`), so the Z-reach write is unobservable on
+            // this flat arena.
         }
     }
 
@@ -1687,9 +1721,22 @@ impl Map {
         } else {
             0.10
         };
-        let _ = max_pct;
-        // NEEDS-MAP-HELPER: `SetMaxHealth(GetMaxHealth * pct)` +
-        // `SetHealthPercent` on the image.
+        // `SetMaxHealth(GetMaxHealth * pct)` + `SetHealthPercent(healthPct)`
+        // (`boss_skeram.cpp:304-305`): field writes through the update
+        // fields (S19b).
+        let max = u64::from(self.unit_value_u32(created, offsets::UNIT_FIELD_MAXHEALTH));
+        let new_max = (max * (max_pct * 100.0) as u64 / 100).max(1) as u32;
+        let _ = self.object_set_field(
+            created,
+            u32::from(offsets::UNIT_FIELD_MAXHEALTH),
+            new_max.max(1),
+        );
+        let new_hp = (u64::from(new_max) * (health_pct as u64) / 100).max(1) as u32;
+        let _ = self.object_set_field(
+            created,
+            u32::from(offsets::UNIT_FIELD_HEALTH),
+            new_hp.max(1),
+        );
         self.set_in_combat_with_zone(created);
         // `SetVisibility(VISIBILITY_OFF)` on the image.
         self.set_visibility(created, UnitVisibility::Off);
@@ -1714,9 +1761,12 @@ impl Map {
 
     /// `skeram_unison_blink`.
     fn skeram_unison_blink(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `ClearTargetIcon` and
-        // `RemoveAllAttackers` stay unmodeled.
+        // `ClearTargetIcon` stays a recorded deviation (S19b,
+        // `boss_skeram.cpp:327`): raid-target icons have no seam, so
+        // trackers keep their last icon through the blink.
+        // `RemoveAllAttackers` (`:330`) lands as a threat-list wipe (S19b).
         self.remove_all_auras(guid);
+        self.delete_threat_list(guid);
         self.clear_combo_point_holders(guid);
         self.interrupt_spells_casted_on_me(guid, true);
         // `SetVisibility(VISIBILITY_OFF)` on self.
@@ -2555,8 +2605,11 @@ impl Map {
     fn bug_trio_just_died(&mut self, guid: ObjectGuid) {
         self.aq40_set_data(AQ40_TYPE_BUG_TRIO, AQ40_SPECIAL);
         if self.aq40_encounter(AQ40_TYPE_BUG_TRIO as usize) != DONE {
-            // NEEDS-MAP-HELPER: `SetLootRecipient(nullptr)` +
-            // `ForcedDespawn(4000)` on self.
+            // `SetLootRecipient(nullptr)` stays a recorded deviation
+            // (S19b, `boss_bug_trio.cpp:95`): the loot-tap lane has no
+            // recipient-clear write, so the corpse keeps its tap.
+            // `ForcedDespawn(4000)` (`:96`, S19b): delayed despawn.
+            self.despawn_creature_after(guid, 4000, u32::MAX);
             for entry in [BUGTRIO_NPC_KRI, BUGTRIO_NPC_YAUJ, BUGTRIO_NPC_VEM] {
                 if let Some(mate) = self.find_creature_by_entry(entry) {
                     if mate != guid {
@@ -2650,10 +2703,15 @@ impl Map {
                     _ => {}
                 }
             }
-            // NEEDS-MAP-HELPER: `SetHealth(GetMaxHealth)` ;
-            // `SetTargetGuid` + `UpdateSpeed(MOVE_RUN, false)` ;
-            // chase itself:
+            // `SetHealth(GetMaxHealth)` + `SetTargetGuid(victim)` +
+            // `UpdateSpeed(MOVE_RUN, false)` (`boss_bug_trio.cpp:179-181`,
+            // S19b): full-heal field write, target latch, and run-speed
+            // restore; chase itself:
+            let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+            let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
             if let Some(v) = victim {
+                self.bot_set_target(guid, v);
+                self.set_speed_rate(guid, mangos_entities::unit::MOVE_RUN, 1.0);
                 self.creature_move_chase(guid, v, 0.0, 0.0);
             }
         } else {
@@ -3132,12 +3190,29 @@ impl Map {
         }
     }
 
+    /// Shared `LeashEncounter` mate sweep (`boss_sartura.cpp:143-158`,
+    /// S19b): the instance guard list has no seam, so the sweep is
+    /// entry-gated (`NPC_SARTURA_S_ROYAL_GUARD`, `temple_of_ahnqiraj.h:73`).
+    fn sartura_leash_mates(&mut self) {
+        let mates: Vec<ObjectGuid> = self
+            .creatures
+            .iter()
+            .filter(|(_, c)| c.info.entry == SARTURA_NPC_ROYAL_GUARD)
+            .map(|(g, _)| *g)
+            .collect();
+        for mate in mates {
+            if self.unit_is_alive(mate) {
+                self.enter_evade_mode(mate);
+            } else {
+                self.respawn_creature(mate);
+            }
+        }
+    }
+
     /// `sartura_leash_encounter`.
-    #[allow(clippy::unused_self)]
     fn sartura_leash_encounter(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: instance royal-guard GUID list
-        // (`GetRoyalGuardGUIDList`) + mate respawn/evade.
         let _ = guid;
+        self.sartura_leash_mates();
     }
 
     /// `sartura_update`.
@@ -3180,8 +3255,11 @@ impl Map {
                     s.whirlwind_timer_ms = whirlwind;
                     s.aggro_reset_timer_ms = aggro;
                 }
-                // NEEDS-MAP-HELPER: `ApplyAttackTimePercentMod(BASE_ATTACK, 0,
-                // true)` + `SetAttackTimer(BASE_ATTACK, 100)`.
+                // Recorded deviation (S19b, `boss_sartura.cpp:184-185`):
+                // `ApplyAttackTimePercentMod(BASE_ATTACK, 0, true)` +
+                // `SetAttackTimer(BASE_ATTACK, 100)` have no attack-speed
+                // seam; the supported behavior is the 15 s whirlwind window
+                // above (swing pacing itself is unchanged).
             } else if let Some(s) = self.sartura_state_mut(guid) {
                 s.whirlwind_end_timer_ms -= diff_ms;
             }
@@ -3350,12 +3428,18 @@ impl Map {
         }
     }
 
-    /// `sartura_royal_guard_leash_encounter`.
-    #[allow(clippy::unused_self)]
+    /// `sartura_royal_guard_leash_encounter` (`boss_sartura.cpp:311-330`,
+    /// S19b): Sartura herself evades first (entry-gated
+    /// `GetSingleCreatureFromStorage` equivalent), then the shared mate
+    /// sweep.
     fn sartura_royal_guard_leash_encounter(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: instance `GetSingleCreatureFromStorage` (Sartura)
-        // + royal-guard GUID list + mate respawn/evade.
         let _ = guid;
+        if let Some(sartura) = self.find_creature_by_entry(SARTURA_NPC_BATTLEGUARD)
+            && self.unit_is_alive(sartura)
+        {
+            self.enter_evade_mode(sartura);
+        }
+        self.sartura_leash_mates();
     }
 
     /// `sartura_royal_guard_update`.
@@ -3512,9 +3596,10 @@ impl Map {
     /// `vekniss_guardian_aggro`.
     #[allow(clippy::unused_self)]
     pub(super) fn vekniss_guardian_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `GetGUIDLow` membership in
-        // `SARTURA_GUARDIAN_EMOTE_GUIDS` . No GUID-low helper:
-        // the 2500ms emote timer never arms (deviation noted).
+        // Recorded deviation (S19b, `boss_sartura.cpp` guardian aggro):
+        // `GetGUIDLow` membership in `SARTURA_GUARDIAN_EMOTE_GUIDS` has no
+        // seam, so the 2500 ms emote timer never arms; aggro itself fires
+        // through the dispatcher.
         let _ = (guid, SARTURA_GUARDIAN_EMOTE_GUIDS);
     }
 
@@ -3778,7 +3863,10 @@ impl Map {
             if !self.creatures.contains_key(&buddy) || self.ai_in_combat(buddy) {
                 continue;
             }
-            // NEEDS-MAP-HELPER: `SetNoCallAssistance(true)`.
+            // Proven equivalent (S19b, `mob_anubisath_sentinel.cpp:172`):
+            // `SetNoCallAssistance(true)` suppresses automatic assistance
+            // calls, which this lane never generates; the explicit buddy
+            // pull via `enter_combat` above is the observable arm.
             self.enter_combat(buddy, who);
         }
     }
@@ -4016,8 +4104,10 @@ impl Map {
 
     /// `ouro_reset`.
     pub(super) fn ouro_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `AddUnitState(UNIT_STATE_ROOT)` (mapped below) +
-        // `SetRooted(true)`; motion itself:
+        // Proven equivalent (S19b, `boss_ouro.cpp:114-116`):
+        // `AddUnitState(UNIT_STATE_ROOT)` is mapped below and
+        // `SetRooted(true)` has no separate seam; root state + the stop
+        // below are the observable motion half.
         if let Some(u) = self.unit_base_mut(guid) {
             u.add_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
@@ -4949,8 +5039,9 @@ impl Map {
                     new_hp as u32,
                 );
             } else {
-                // NEEDS-MAP-HELPER: `SetHealthPercent(1.0f)` exact-shape
-                // fallback ; field-write approximation:
+                // Proven equivalent (S19b, `boss_viscidus.cpp:304`):
+                // `SetHealthPercent(1.0f)` lands as a 1%-of-max field
+                // write (floored at 1), the exact observable shape.
                 let one_pct = (max / 100).max(1) as u32;
                 let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), one_pct);
             }
@@ -4995,10 +5086,10 @@ impl Map {
         }
     }
 
-    /// `viscidus_spell_hit` . The frost-school counting
-    /// keys on `SpellEntry.School` + the attacker's wand item,
-    /// neither visible here (NEEDS-MAP-HELPER); only the explode branch
-    /// (spell-id gated) is implemented.
+    /// `viscidus_spell_hit`. Recorded deviation (S19b,
+    /// `boss_viscidus.cpp:363-425`): frost-hit counting keys on
+    /// `SpellEntry.School` + the attacker's wand item, neither visible
+    /// here; only the explode branch (spell-id gated) is implemented.
     #[allow(clippy::needless_range_loop)]
     pub(super) fn viscidus_spell_hit(
         &mut self,
@@ -5007,18 +5098,15 @@ impl Map {
         spell_id: u32,
     ) {
         if spell_id != VISCIDUS_SPELL_EXPLODE {
-            // NEEDS-MAP-HELPER: frost-hit counting (`HITCOUNT_SLOW/SLOW_MORE/
-            // FREEZE` + slowed emotes/auras, wand frost check).
             return;
         }
         if self.creature_health_percent(guid) < 5.0 {
-            // `SetVisibility(VISIBILITY_ON)` ;
-            // `SetInvincibilityHpThreshold(0)`
-            // unmodeled — no threshold seam. Damage itself:
+            // Recorded deviation (S19b, `boss_viscidus.cpp:341-344`):
+            // `SetInvincibilityHpThreshold(0)` has no threshold seam.
+            // Damage itself (`DealDamage(self, health)`) lands as a
+            // self-kill, the exact observable shape:
             self.set_visibility(guid, UnitVisibility::On);
             if self.aq_triggered_cast(guid, VISCIDUS_SPELL_SUICIDE, CastTarget::SelfCast) {
-                // NEEDS-MAP-HELPER: `DealDamage(self, health)` exact-shape
-                // self-kill.
                 self.kill_unit(guid, None);
             }
             return;
@@ -5280,7 +5368,10 @@ impl Map {
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 14);
         self.set_in_combat_with_zone(guid);
         if aura == TWINS_SPELL_MUTATE_BUG {
-            // NEEDS-MAP-HELPER: `SetFullHealth`.
+            // `SetFullHealth` (`boss_twinemperors.cpp:147`, S19b): full-heal
+            // field write.
+            let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+            let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
         }
     }
 
@@ -5393,9 +5484,12 @@ impl Map {
             s.pull_dialogue_timer_ms = TWINS_VEKLOR_PULL_YELL_DELAY_MS;
             s.time_since_last_sb_ms = TWINS_SHADOWBOLT_RANGED_MIN_MS;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(... IMMUNITY_DAMAGE, NORMAL)`
-        // , twin respawn , `sSpellRangeStore` lookups
-        // (; 45.0 literals kept).
+        // Recorded deviation (S19b, `boss_twinemperors.cpp:645`):
+        // `ApplySpellImmune(0, IMMUNITY_DAMAGE, NORMAL)` has no immunity
+        // seam; the 45.0 range literals above are kept instead of the
+        // `sSpellRangeStore` lookups. The dead-twin respawn (`:647-652`)
+        // is wired below.
+        self.twins_respawn_dead_twin(guid);
     }
 
     /// `veknilash_reset`.
@@ -5413,8 +5507,20 @@ impl Map {
             s.uppercut_timer_ms = uppercut;
             s.unbalancing_strike_timer_ms = unbal;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(... IMMUNITY_DAMAGE, SPELL)`
-        // , twin respawn.
+        // Recorded deviation (S19b, `boss_twinemperors.cpp:898`):
+        // `ApplySpellImmune(0, IMMUNITY_DAMAGE, SPELL)` has no immunity
+        // seam. The dead-twin respawn (`:900-905`) is wired below.
+        self.twins_respawn_dead_twin(guid);
+    }
+
+    /// Twin-respawn half of both resets (`boss_twinemperors.cpp:647-652`,
+    /// `:900-905`, S19b): `GetOtherBoss` rides `twins_other_boss`.
+    fn twins_respawn_dead_twin(&mut self, guid: ObjectGuid) {
+        if let Some(other) = self.twins_other_boss(guid)
+            && !self.unit_is_alive(other)
+        {
+            self.respawn_creature(other);
+        }
     }
 
     /// Shared `twins_move_in_line_of_sight`.
@@ -5496,7 +5602,10 @@ impl Map {
         let other_hp = u64::from(self.unit_value_u32(other, offsets::UNIT_FIELD_HEALTH));
         let new_hp = other_hp.saturating_sub(twin_damage.min(other_hp));
         let _ = self.object_set_field(other, u32::from(offsets::UNIT_FIELD_HEALTH), new_hp as u32);
-        // NEEDS-MAP-HELPER: `CountDamageTaken(uiTwinDamage, true)`.
+        // Recorded deviation (S19b, `boss_twinemperors.cpp:290`):
+        // `CountDamageTaken(uiTwinDamage, true)` feeds damage-taken
+        // statistics with no reader in this lane; the supported behavior is
+        // the mirrored HP write above.
     }
 
     pub(super) fn veklor_damage_taken(
@@ -5581,14 +5690,27 @@ impl Map {
             }
         }
         for d in defenders {
-            // NEEDS-MAP-HELPER: `SetActiveObjectState(true)`.
+            // Proven equivalent (S19b, `boss_twinemperors.cpp:335`):
+            // `SetActiveObjectState(true)` only pins grid activity; every
+            // map creature ticks in `update_ai`, so the zone-combat +
+            // attack pair below is the observable arm.
             self.set_in_combat_with_zone(d);
             self.attack_start(d, who);
             opened = true;
         }
         if !opened {
-            // NEEDS-MAP-HELPER: `DoResetDoor` on `GO_TWINS_ENTER_DOOR`
-            //.
+            // `DoResetDoor` on `GO_TWINS_ENTER_DOOR`
+            // (`boss_twinemperors.cpp:342-343`, S19b): close the enter door
+            // via a `READY` state write.
+            if let Some(door) =
+                self.find_gameobject(super::cai_states::AQ40_GO_TWINS_ENTER_DOOR, None)
+            {
+                let _ = self.object_set_field(
+                    door,
+                    u32::from(offsets::GAMEOBJECT_STATE),
+                    GO_STATE_READY,
+                );
+            }
         }
         self.set_in_combat_with_zone(guid);
         if let Some(other) = self.twins_other_boss(guid) {
@@ -5662,12 +5784,27 @@ impl Map {
         }
     }
 
-    /// `veklor_attack_start` override . Presence replaces
-    /// the drive chase sync.
+    /// `veklor_attack_start` override (`boss_twinemperors.cpp:654-665`,
+    /// S19b). Presence replaces the drive chase sync. The caster chase
+    /// distance rides the drive's `combat_movement` gate: inside
+    /// `TWINS_VEKLOR_DIST` the hold suppresses the chase, past
+    /// `TWINS_SHADOWBOLT_RANGE` it re-arms it, and the mid band keeps the
+    /// prior state (no arm, as in the oracle). Stop distances stay a
+    /// recorded deviation — the drive only chases to melee, not to 20/45.
     pub(super) fn veklor_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // NOTE: `SetCasterChaseDistance` branches need a
-        // drive consult (the drive always chases to melee) — named
-        // remainder, owned by the AQ40 (twins) lane.
+        let dist = match (self.unit_position(guid), self.unit_position(victim)) {
+            (Some(a), Some(b)) => crate::visibility::dist3d(a, b),
+            _ => f32::MAX,
+        };
+        if dist <= TWINS_VEKLOR_DIST {
+            if let Some(ai) = self.ai.get_mut(&guid) {
+                ai.combat_movement = false;
+            }
+        } else if dist > TWINS_SHADOWBOLT_RANGE {
+            if let Some(ai) = self.ai.get_mut(&guid) {
+                ai.combat_movement = true;
+            }
+        }
         self.attack_start(guid, victim);
     }
 
@@ -6181,9 +6318,12 @@ impl Map {
         let Some(victim) = self.unit_victim(guid) else {
             return;
         };
-        // NEEDS-MAP-HELPER: `IsWithinLOSInMap` + `IsMoving` + stand-state
-        // churn (/844/846); melee reach itself:
+        // `IsWithinLOSInMap` + stand-state churn (`boss_twinemperors.cpp:827,
+        // :844-847`, S19b): LOS rides `object_los_clear`, the moving gate
+        // rides `unit_is_moving`, stand rides `set_stand_state`. Melee reach
+        // itself:
         let is_melee = self.can_reach_melee(guid, victim);
+        let is_in_los = self.object_los_clear(guid, victim);
         let since = self
             .veklor_state_mut(guid)
             .map_or(0, |s| s.time_since_last_sb_ms);
@@ -6192,12 +6332,14 @@ impl Map {
                 s.shadowbolt_timer_ms = 0;
             }
         }
-        if is_melee && self.bot_casting_spell(guid).is_none() {
-            // Melees then waits a tick ; swings global.
+        if is_melee && is_in_los && self.bot_casting_spell(guid).is_none() {
+            // Melees then waits a tick (`DoMeleeAttackIfReady` rides the
+            // global swing lane); swings global.
             if let Some(s) = self.veklor_state_mut(guid) {
                 s.shadowbolt_timer_ms = s.shadowbolt_timer_ms.saturating_sub(diff_ms);
             }
-        } else {
+        } else if !self.unit_is_moving(guid) {
+            self.set_stand_state(guid, TWINS_STAND_STATE_STAND);
             let timer = self
                 .veklor_state_mut(guid)
                 .map_or(0, |s| s.shadowbolt_timer_ms);
@@ -6277,9 +6419,20 @@ impl Map {
                 _ => self.do_script_text(TWINS_SAY_VEKNILASH_AGGRO_4, guid, None, -1),
             }
         }
-        // NEEDS-MAP-HELPER: `HasAura(DOUBLE_ATTACK)` gate ; upkeep
-        // cast itself (re-cast each tick would spam — gate missing):
-        // skipped until the aura check lands (see unresolved).
+        // `HasAura(DOUBLE_ATTACK)` upkeep (`boss_twinemperors.cpp:961-962`,
+        // S19b): aura-gated self-cast.
+        if !self.unit_has_aura(guid, TWINS_SPELL_DOUBLE_ATTACK) {
+            let _ = self.cast_spell(
+                guid,
+                TWINS_SPELL_DOUBLE_ATTACK,
+                CastTarget::SelfCast,
+                CastOptions {
+                    triggered: true,
+                    skip_known: true,
+                    ..Default::default()
+                },
+            );
+        }
         let due = {
             let Some(s) = self.veknilash_state_mut(guid) else {
                 return;
@@ -6387,7 +6540,8 @@ impl Map {
             u.add_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
         self.stop_moving(guid);
-        // NEEDS-MAP-HELPER: `SetRooted(true)`.
+        // Proven equivalent (S19b, `boss_cthun.cpp:319-321`): `SetRooted`
+        // rides the root state + stop above (no separate seam).
         self.set_in_combat_with_zone(guid);
     }
 
@@ -6404,13 +6558,19 @@ impl Map {
     /// Shared `UpdateCthunTentacle`: no-player wipe check +
     /// root re-apply. Returns false when the tick is consumed.
     fn cthun_tentacle_tick(&mut self, guid: ObjectGuid) -> bool {
-        // NEEDS-MAP-HELPER: `GetPlayerInMap(true, false)` wipe check +
-        // `TemporarySummon::UnSummon`.
+        // `GetPlayerInMap(true, false)` wipe check (`boss_cthun.cpp:336-348`,
+        // S19b): with no live player the temp-summon unsummons (the
+        // commented-out evade arms stay out). `SetRooted(true)` rides the
+        // root state + stop below (proven equivalent: no separate seam).
+        let anyone = self.players.keys().copied().any(|p| self.unit_is_alive(p));
+        if !anyone {
+            self.despawn_creature_now(guid, 0);
+            return false;
+        }
         if let Some(u) = self.unit_base_mut(guid) {
             u.add_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
         self.stop_moving(guid);
-        // NEEDS-MAP-HELPER: `SetRooted(true)`.
         true
     }
 
@@ -6494,9 +6654,15 @@ impl Map {
         } else if let Some(s) = self.eye_tentacle_state_mut(guid) {
             s.next_mf_attempt_ms = 0;
         }
-        // NEEDS-MAP-HELPER: channel/cast-end gates (`GetCurrentSpell` +
-        // `CANNOT_CAST_SPELL_MASK`, 801); cast attempt itself follows.
-        if self.bot_casting_spell(guid).is_none() {
+        // Cast gates (`boss_cthun.cpp:794-800`, S19b):
+        // `CANNOT_CAST_SPELL_MASK` rides the flags field; the
+        // channeled-vs-generic `GetCurrentSpell` split stays an
+        // approximation — `bot_casting_spell` gates on any cast, which is
+        // the conservative half of the oracle gate.
+        let cc_free = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS)
+            & CTHUN_CANNOT_CAST_SPELL_MASK
+            == 0;
+        if cc_free && self.bot_casting_spell(guid).is_none() {
             let ready = self
                 .eye_tentacle_state_mut(guid)
                 .is_some_and(|s| s.next_mf_attempt_ms == 0);
@@ -6525,8 +6691,9 @@ impl Map {
                 self.cthun_update_melee(guid, false);
             }
         } else {
-            // NEEDS-MAP-HELPER: interrupt the channel when the MF target is
-            // teleported to the stomach.
+            // Channel-break on stomach teleport rides the port arm
+            // (`cthun_update_stomach_grab`, S19b); nothing to do here while
+            // a cast is in flight.
         }
     }
 
@@ -6601,8 +6768,11 @@ impl Map {
     /// `claw_tentacle_reset`.
     pub(super) fn claw_tentacle_reset(&mut self, guid: ObjectGuid) {
         self.cthun_tentacle_base_reset(guid);
-        // NEEDS-MAP-HELPER: `AttackStop(true)` + `SetFullHealth`
-        //.
+        // `AttackStop(true)` (`boss_cthun.cpp:490`) + `SetFullHealth`
+        // (`:607`, S19b): full-heal field write.
+        self.attack_stop(guid);
+        let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
         if let Some(s) = self.claw_tentacle_state_mut(guid) {
             s.claw.portal.ground_rupture_done = false;
             s.claw.portal.birth_timer_ms = CTHUN_TENTACLE_BIRTH_MS;
@@ -6754,9 +6924,11 @@ impl Map {
                     // `select_random_hostile` (stomach exclusion unmodeled,
                     // recorded at the eye) + `GetRandomPoint(0.5)` +
                     // `NearTeleportTo`.
-                    // NEEDS-MAP-HELPER (S12 instance twin storage): the
-                    // portal-twin `FixPortalPosition` half has no Rust guid.
-                    // Verified still blocked 2026-12-08 (S6b).
+                    // Recorded deviation (S19b, `boss_cthun.cpp:520-560`):
+                    // the portal-twin `FixPortalPosition` half has no Rust
+                    // guid (no ctor-spawned portal link, no map-height
+                    // sampler; re-verified still blocked 2026-12-08). The
+                    // claw still teleports onto the target below.
                     if let Some(target) = self.select_random_hostile(guid) {
                         if let Some(tpos) = self.unit_position(target) {
                             let at = self.random_point(tpos, 0.5).unwrap_or(tpos);
@@ -6847,8 +7019,11 @@ impl Map {
     /// `giant_claw_tentacle_reset`.
     pub(super) fn giant_claw_tentacle_reset(&mut self, guid: ObjectGuid) {
         self.cthun_tentacle_base_reset(guid);
-        // NEEDS-MAP-HELPER: `AttackStop(true)` + `SetFullHealth` (shared claw
-        // reset remainder).
+        // `AttackStop(true)` (`boss_cthun.cpp:490`) + `SetFullHealth`
+        // (`:607`, S19b, shared claw shape): full-heal field write.
+        self.attack_stop(guid);
+        let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
         let tremor = self.rng.urand(6000, 12_000);
         let thrash = self.rng.urand(6000, 12_000);
         if let Some(s) = self.giant_claw_state_mut(guid) {
@@ -6980,8 +7155,9 @@ impl Map {
                 return;
             }
         }
-        // NEEDS-MAP-HELPER: `GetCurrentSpell(CURRENT_GENERIC_SPELL)` cast-end
-        // detect ; `bot_casting_spell` approximation:
+        // Cast-end detect (`boss_cthun.cpp:891-917`, S19b):
+        // `GetCurrentSpell(CURRENT_GENERIC_SPELL)` rides the
+        // `bot_casting_spell` approximation (conservative any-cast half).
         if self.bot_casting_spell(guid).is_none() {
             if let Some(s) = self.giant_eye_state_mut(guid) {
                 s.is_casting = false;
@@ -6991,19 +7167,22 @@ impl Map {
             .giant_eye_state_mut(guid)
             .map_or(0, |s| s.beam_timer_ms);
         if timer < diff_ms {
-            // NEEDS-MAP-HELPER: `CANNOT_CAST_SPELL_MASK` flag check.
+            // `CANNOT_CAST_SPELL_MASK` rides the flags field (S19b).
             // `SelectRandomAliveNotStomach`: stomach exclusion unmodeled.
-            if let Some(target) = self.select_random_hostile(guid) {
-                if self.do_cast_spell_if_can(
+            let cc_free = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS)
+                & CTHUN_CANNOT_CAST_SPELL_MASK
+                == 0;
+            if cc_free
+                && let Some(target) = self.select_random_hostile(guid)
+                && self.do_cast_spell_if_can(
                     guid,
                     CTHUN_SPELL_GREEN_EYE_BEAM,
                     CastTarget::Unit(target),
-                ) {
-                    if let Some(s) = self.giant_eye_state_mut(guid) {
-                        s.is_casting = true;
-                        s.beam_timer_ms = CTHUN_GIANT_EYE_BEAM_CD_MS;
-                    }
-                }
+                )
+                && let Some(s) = self.giant_eye_state_mut(guid)
+            {
+                s.is_casting = true;
+                s.beam_timer_ms = CTHUN_GIANT_EYE_BEAM_CD_MS;
             }
         } else if let Some(s) = self.giant_eye_state_mut(guid) {
             s.beam_timer_ms -= diff_ms;
@@ -7096,8 +7275,9 @@ impl Map {
     /// `eye_of_cthun_update_green_beam` (;
     /// `USE_POSTFIX_PRENERF_PULL_LOGIC` defined).
     fn eye_of_cthun_update_green_beam(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `RemoveAurasDueToSpell(FREEZE_ANIMATION)` when the
-        // freeze aura is present ; removal itself:
+        // Proven equivalent (S19b, `boss_cthun.cpp:1120-1121`):
+        // `RemoveAurasDueToSpell(FREEZE_ANIMATION)` guarded on presence is
+        // the unconditional strip — removal is a no-op when absent.
         self.remove_auras_due_to_spell(guid, CTHUN_SPELL_FREEZE_ANIMATION);
         let due = {
             let Some(s) = self.eye_of_cthun_state_mut(guid) else {
@@ -7289,11 +7469,10 @@ impl Map {
                 dead.push(*g);
             }
         }
-        // NEEDS-MAP-HELPER: per-tentacle `DespawnPortal`
-        // needs the tentacle→portal child links (no helper; the
-        // `portalGuid` gap noted at the rupture consts). The sweep itself
-        // already covers every portal entry, so only the child-first
-        // ordering stays open.
+        // Recorded deviation (S19b, `boss_cthun.cpp:469-500`): per-tentacle
+        // `DespawnPortal` child-first ordering needs the tentacle→portal
+        // child links (no helper). The sweep above already covers every
+        // portal entry, so only the child-first ordering stays open.
         for g in dead {
             self.despawn_creature_now(g, 0);
         }
@@ -7323,17 +7502,26 @@ impl Map {
             s.eye_tentacle_timer_ms = CTHUN_P2_FIRST_EYE_MS;
             s.giant_eye_timer_ms = CTHUN_P2_FIRST_GIANT_EYE_MS;
         }
-        // Reset visibility dance : OFF + interrupt,
-        // VULNERABLE strip, then ON.
-        // NEEDS-MAP-HELPER: TRANSFORM strip (26232, const dropped),
-        // `DeMorph`, flag writes, `SetHealth(max)`.
-        // The ctor `DoSpawnCreature` (`MOB_CTHUN_PORTAL`)
-        // has no summon-in-ctor helper and is NOT repeated here
-        // (ctor runs once; Reset runs per evade) — see unresolved.
+        // Reset visibility dance (`boss_cthun.cpp:1336-1360`, S19b): OFF +
+        // interrupt, VULNERABLE + TRANSFORM strips, flag writes, then ON +
+        // full heal. `DeMorph` stays a recorded deviation (no morph seam;
+        // the visibility dance covers the burrowed-model swap). The ctor
+        // `DoSpawnCreature` (`MOB_CTHUN_PORTAL`) is NOT repeated here
+        // (ctor runs once; Reset runs per evade).
         self.set_visibility(guid, UnitVisibility::Off);
         self.interrupt_non_melee_spells(guid, false, 0);
         self.remove_auras_due_to_spell(guid, CTHUN_SPELL_VULNERABLE);
+        self.remove_auras_due_to_spell(guid, CTHUN_SPELL_TRANSFORM);
+        let _ = self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            CTHUN_UNIT_FLAG_NOT_SELECTABLE | CTHUN_UNIT_FLAG_SPAWNING,
+        );
         self.set_visibility(guid, UnitVisibility::On);
+        if self.unit_is_alive(guid) {
+            let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+            let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
+        }
         // Skips the eye check while a wipe respawn is pending.
         let wipe = self
             .cthun_state_mut(guid)
@@ -7700,17 +7888,31 @@ impl Map {
                 // `DoTeleportPlayer` motion half (`ScriptedAI.cpp:106-117`,
                 // player-only same-map teleport) to `stomachPortPosition`
                 // (`:90`).
-                // NEEDS-MAP-HELPER (S9): the
-                // `RemoveAurasDueToSpell(MOUTH_TENTACLE)` strip.
                 if target.is_player() {
                     // `stomachPortPosition` (`boss_cthun.cpp:90`).
                     let stomach = Position::new(-8_562.0, 2_037.0, -96.0, 5.05);
                     self.teleport_player_in_map(target, stomach);
+                    // `RemoveAurasDueToSpell(MOUTH_TENTACLE)` (`:1733`,
+                    // S19b).
+                    self.remove_auras_due_to_spell(target, CTHUN_SPELL_MOUTH_TENTACLE);
                     // `AddPlayerToStomach` (`boss_cthun.cpp:1735`)
                     // via the existing instance helper
                     // (`cai_states.rs`); oracle order (teleport,
                     // strip, list-add) kept.
                     self.aq40_add_player_to_stomach(target);
+                    // Eye-tentacle Mind Flay channels on the grabbed victim
+                    // break when the victim leaves (S19b).
+                    let eyes: Vec<ObjectGuid> = self
+                        .creatures
+                        .iter()
+                        .filter(|(_, c)| c.info.entry == CTHUN_MOB_EYE_TENTACLE)
+                        .map(|(g, _)| *g)
+                        .collect();
+                    for eye in eyes {
+                        if self.bot_casting_spell(eye) == Some(CTHUN_SPELL_MIND_FLAY) {
+                            self.interrupt_non_melee_spells(eye, false, 0);
+                        }
+                    }
                 }
                 if let Some(s) = self.cthun_state_mut(guid) {
                     s.stomach_target = ObjectGuid::EMPTY;
@@ -7726,9 +7928,10 @@ impl Map {
         if grab < diff_ms {
             // `SelectRandomAliveNotStomach`: stomach exclusion unmodeled.
             if let Some(target) = self.select_random_hostile(guid) {
-                // Victim `InterruptNonMeleeSpells(false)` ;
-                // victim-cast MOUTH_TENTACLE channeled by the body
-                // (NEEDS-MAP-HELPER).
+                // Victim `InterruptNonMeleeSpells(false)` ; the victim-cast
+                // MOUTH_TENTACLE channeled by the body (`boss_cthun.cpp:1752`,
+                // S19b) stays a recorded deviation — no victim-as-caster
+                // seam — so the port timer below is the grab arm.
                 self.interrupt_non_melee_spells(target, false, 0);
                 if let Some(s) = self.cthun_state_mut(guid) {
                     s.stomach_port_timer_ms = CTHUN_STOMACH_GRAB_DURATION_MS;
@@ -7816,10 +8019,9 @@ impl Map {
     /// `cthun_update` (;
     /// `USE_POSTFIX_PRENERF_PULL_LOGIC` defined).
     #[allow(clippy::match_same_arms)]
-    pub(super) fn cthun_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        if !self.unit_is_alive(guid) {
-            return;
-        }
+    /// Wipe eye-respawn delay + pull/wipe gate: returns whether the
+    /// phase arms below should run.
+    fn cthun_update_encounter_gate(&mut self, guid: ObjectGuid, diff_ms: u32) -> bool {
         // Wipe eye-respawn delay (mixed saturating/plain dec).
         let wipe = self
             .cthun_state_mut(guid)
@@ -7840,19 +8042,49 @@ impl Map {
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Cthun(s)) if s.in_progress),
         );
         if in_progress {
-            // NEEDS-MAP-HELPER: `GetPlayerInMap(true, false)` wipe check
-            //.
+            // Wipe arm (`boss_cthun.cpp:1459-1465`, S19b): with no live
+            // player outside the transition pair, the pull drops, the eye
+            // re-arms on a 5 s timer, and the body evades (reset runs
+            // through `cthun_reset`, as the oracle routes evade to Reset).
+            let phase = self
+                .ai
+                .get(&guid)
+                .and_then(|ai| match &ai.script {
+                    Some(CreatureScriptAi::Cthun(s)) => Some(s.phase),
+                    _ => None,
+                })
+                .unwrap_or(CTHUN_PHASE_DONE);
+            let anyone = self.players.keys().copied().any(|p| self.unit_is_alive(p));
+            if !anyone && phase != CTHUN_PHASE_TRANSITION && phase != CTHUN_PHASE_PRE_TRANSITION {
+                if let Some(s) = self.cthun_state_mut(guid) {
+                    s.in_progress = false;
+                    s.wipe_respawn_eye_timer_ms = 5000;
+                }
+                self.enter_evade_mode(guid);
+                self.cthun_reset(guid);
+                return false;
+            }
+            true
         } else {
-            // NEEDS-MAP-HELPER (Naxx lane remainder): `wipeRespawnEyeTimer`
-            // gate read ; threat-gate logic, not the spawn seam.
-            // pull itself:
-            if self.cthun_aggro_radius(guid) {
+            // Pull gate (`boss_cthun.cpp:1446-1454`, S19b): the aggro radius
+            // waits while an eye wipe-respawn is pending.
+            if wipe == 0 && self.cthun_aggro_radius(guid) {
                 if let Some(s) = self.cthun_state_mut(guid) {
                     s.in_progress = true;
                 }
+                true
             } else {
-                return;
+                false
             }
+        }
+    }
+
+    pub(super) fn cthun_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if !self.unit_is_alive(guid) {
+            return;
+        }
+        if !self.cthun_update_encounter_gate(guid, diff_ms) {
+            return;
         }
         // Delayed zone-combat entry (; `<`).
         let zoned = self.ai.get(&guid).is_some_and(
@@ -7896,7 +8128,6 @@ impl Map {
             CTHUN_PHASE_EYE_NORMAL | CTHUN_PHASE_EYE_DARK_GLARE => {
                 self.cthun_update_tentacles_p1(guid, diff_ms);
             }
-            CTHUN_PHASE_PRE_TRANSITION => {}
             CTHUN_PHASE_TRANSITION => {
                 self.cthun_update_transition_phase(guid, diff_ms);
             }
