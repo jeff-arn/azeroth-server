@@ -223,6 +223,8 @@ const GOTH_SPELL_TELEPORT_RIGHT: u32 = 28_026;
 const GOTH_SPELL_HARVESTSOUL: u32 = 28_679;
 const GOTH_SPELL_SHADOWBOLT: u32 = 29_317;
 const GOTH_SPELL_IMMUNE_ALL: u32 = 29_230;
+/// `TELEPORT_PACIFY_TIMER` (`boss_gothik.cpp:54`).
+const GOTH_TELEPORT_PACIFY_MS: u32 = 1200;
 const GOTH_NPC_UNREL_TRAINEE: u32 = 16_124;
 const GOTH_NPC_UNREL_DEATH_KNIGHT: u32 = 16_125;
 const GOTH_NPC_UNREL_RIDER: u32 = 16_126;
@@ -2512,9 +2514,11 @@ impl Map {
         mark_id: u32,
     ) {
         // Mark-stack detonation (`SpellHitTarget`,
-        // `boss_four_horsemen.cpp:300-325`): stacks 0-1 skip; damage
-        // 250 / 1000 / 3000 / 1000*stacks, cast triggered with the
-        // damage as base point 0.
+        // `boss_four_horsemen.cpp:300-325`, S16): stacks 0-1 skip;
+        // damage 250 / 1000 / 3000 / 1000*stacks, cast triggered
+        // with the damage as base point 0 and attributed to the
+        // mark aura (`triggeredByAura`, effect 0 — skips the power
+        // take like the oracle).
         if spell_id != mark_id {
             return;
         }
@@ -2534,6 +2538,8 @@ impl Map {
             CastTarget::Unit(target),
             CastOptions {
                 triggered: true,
+                triggered_by_aura: true,
+                triggered_by_aura_spell: mark_id,
                 custom_base_points: [Some(damage), None, None],
                 ..Default::default()
             },
@@ -4236,6 +4242,20 @@ impl Map {
         }
     }
 
+    /// Test seam (`#[cfg(test)]` only): drop Gothik straight into
+    /// the ground phase with the teleport timer due, so the
+    /// ground-phase teleport bundle (`boss_gothik.cpp:505-524`)
+    /// executes without driving 4 speeches + 18 balcony waves
+    /// (the speech gate needs 10 players per side, and each wave
+    /// needs its add templates).
+    #[cfg(test)]
+    pub(crate) fn gothik_force_ground_teleport_due(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.gothik_state_mut(guid) {
+            s.phase = GOTH_PHASE_GROUND;
+            s.teleport_timer_ms = 0;
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn gothik_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         // Aura-gated head : immune -> threat-empty
@@ -4339,7 +4359,10 @@ impl Map {
                         if let Some(s) = self.gothik_state_mut(guid) {
                             s.just_teleported = true;
                         }
-                        // NEEDS-MAP-HELPER: `SetTempPacified(1200)`.
+                        // Balcony-to-ground teleport pacify
+                        // (`boss_gothik.cpp:431`,
+                        // `TELEPORT_PACIFY_TIMER` = 1200).
+                        self.set_temp_pacified(guid, GOTH_TELEPORT_PACIFY_MS);
                         if self.gothik_has_less_players_per_side(guid, 1) {
                             self.gothik_open_the_gate(guid);
                         } else {
@@ -4392,12 +4415,6 @@ impl Map {
                     }
                     self.gothik_reset_threat_and_attack_nearest(guid);
                 }
-                // Cross-side threat wipe.
-                // Narrowed remainder (S16 encounter behavior):
-                // victim side comparison via
-                // `is_in_right_side_goth_area` is wired, but the
-                // wipe itself needs `modifyThreatPercent(-100)` +
-                // victim reselect on the threat list (no helper).
                 let gates_opened = self
                     .ai
                     .get(&guid)
@@ -4407,6 +4424,19 @@ impl Map {
                     })
                     .unwrap_or(true);
                 if !gates_opened {
+                    // Cross-side threat wipe (`boss_gothik.cpp:487-494`,
+                    // S16): a victim on the other side of the room
+                    // (DoT aggro through the gate) loses all threat
+                    // and Gothik reselects.
+                    if let Some(victim) = self.unit_victim(guid) {
+                        let gothik_right = self.is_in_right_side_goth_area(guid);
+                        if self.is_in_right_side_goth_area(victim) != gothik_right {
+                            self.modify_threat_percent_of(guid, victim, -100);
+                            if let Some(next) = self.select_attacking_target(guid, 3, 0, 0x001) {
+                                self.attack_start(guid, next);
+                            }
+                        }
+                    }
                     if self.creature_health_percent(guid) < 30.0 {
                         self.gothik_open_the_gate(guid);
                     }
@@ -4437,10 +4467,9 @@ impl Map {
                         }
                     };
                     if tp_due {
-                        // Side-dependent teleport spell
-                        // (`boss_gothik.cpp:505`); the pacify +
-                        // ClearTarget + StopMoving/Clear bundle
-                        // stays narrowed (S16: no pacify helper).
+                        // Side-dependent teleport spell with the
+                        // ClearTarget + StopMoving/Clear + pacify
+                        // bundle (`boss_gothik.cpp:505-524`, S16).
                         let teleport_spell = self
                             .ai
                             .get(&guid)
@@ -4454,6 +4483,13 @@ impl Map {
                             })
                             .unwrap_or(GOTH_SPELL_TELEPORT_LEFT);
                         if self.do_cast_spell_if_can(guid, teleport_spell, CastTarget::SelfCast) {
+                            // Teleport bundle: ClearTarget +
+                            // StopMoving + motion Clear + pacify
+                            // (`boss_gothik.cpp:518-522`).
+                            self.attack_stop(guid);
+                            self.stop_moving(guid);
+                            self.motion_clear(guid);
+                            self.set_temp_pacified(guid, GOTH_TELEPORT_PACIFY_MS);
                             let next = self.rng.urand(15_000, 20_000);
                             if let Some(s) = self.gothik_state_mut(guid) {
                                 s.teleport_timer_ms = next;
@@ -5449,8 +5485,8 @@ impl Map {
 
     pub(super) fn kelthuzad_just_reached_home(&mut self, guid: ObjectGuid) {
         self.instance_set_data(NAX_TYPE_KELTHUZAD, NAX_NOT_STARTED);
-        // NOTE: `ToggleKelThuzadWindows(false)` x2 is instance GO
-        // machinery — named remainder, owned by the Naxx (KT) lane.
+        // Narrowed (S16, instance-GO lane): `ToggleKelThuzadWindows(false)`
+        // x2 is instance GO machinery, owned by the Naxx (KT) lane.
         // `DespawnAllIntroCreatures` + `EvadeAllGuardians`.
         self.kelthuzad_despawn_all_intro_creatures(guid);
         self.evade_all_guardians(KT_NPC_GUARDIAN);
@@ -5460,7 +5496,7 @@ impl Map {
     pub(crate) fn kelthuzad_start_encounter(&mut self, guid: ObjectGuid) {
         // Called from the KT areatrigger.
         // NO-DISPATCHER-YET (not a CreatureAI hook).
-        // NEEDS-MAP-HELPER: `ToggleKelThuzadWindows(false)`,
+        // Narrowed (S16, instance-GO lane): `ToggleKelThuzadWindows(false)`,
         // `DoUseDoorOrButton(pullPortalGuid)`, `SummonGameObject`
         // portal + scale + map re-add, `SetHomePosition` /
         // `SetWanderDistance` on intro adds.
@@ -5468,9 +5504,11 @@ impl Map {
         self.do_script_text(KT_SAY_SUMMON_MINIONS, guid, None, -1);
         // `DoCastAOE(SPELL_VISUAL_CHANNEL)`.
         self.do_cast_spell_if_can(guid, KT_SPELL_VISUAL_CHANNEL, CastTarget::SelfCast);
-        // NEEDS-MAP-HELPER: p1 pre-spawn of 10 skeletons per
-        // alcove + all abom/soulweaver positions ,
-        // recorded into `p1_adds`.
+        // Narrowed (S16, encounter-data remainder): the p1 pre-spawn
+        // of 10 skeletons per alcove + abom/soulweaver positions;
+        // the wave schedules below spawn the same entries through
+        // `kelthuzad_spawn_and_send_p1_creature` and record into
+        // `p1_adds`, so the fight composition converges.
         if let Some(s) = self.kelthuzad_state_mut(guid) {
             s.p1_timer_ms = 320_000;
             s.skeleton_timer_ms = 20_000;
@@ -5498,11 +5536,15 @@ impl Map {
             KT_TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
             1000,
         ) {
-            // NEEDS-MAP-HELPER: `SetInCombatWithZone` on the
-            // add + `ActualAttack(target)` through the add's
-            // `kt_p1AddAI` latch (cross-AI; needs the add's
-            // script accessor + `add_threat`/`attack_start`).
-            let _ = add;
+            // P1-add engage (`boss_kelthuzad.cpp`, `kt_p1AddAI` latch,
+            // S16): the add zones into combat and actually attacks
+            // the wave target; the guid rides `p1_adds` for the
+            // intro-creature despawn sweep.
+            if let Some(s) = self.kelthuzad_state_mut(guid) {
+                s.p1_adds.push(add);
+            }
+            self.set_in_combat_with_zone(add);
+            self.attack_start(add, target);
             true
         } else {
             false
@@ -5564,9 +5606,8 @@ impl Map {
         }
         // `elapsed` (computed above) drives the array schedules.
         // Despawn portal (7s one-shot); has_put_in_combat (20s).
-        // NEEDS-MAP-HELPER: GO portal delete
-        // (`GetGameObject(pullPortalGuid)->Delete`); combat
-        // flag set (`SetInCombatState` + zone).
+        // Narrowed (S16, instance-GO lane): GO portal delete
+        // (`GetGameObject(pullPortalGuid)->Delete`).
         // Skeleton wave (120 cap, 3750-25*n floor 2000).
         let (num_skel, skel_due) = {
             let Some(s) = self.kelthuzad_state_mut(guid) else {

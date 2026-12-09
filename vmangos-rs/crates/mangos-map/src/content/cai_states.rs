@@ -2952,6 +2952,10 @@ impl Map {
         }
         if let Some(s) = self.shadowfang_keep_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16: `Load` must
+            // leave boot-loadable state behind).
+            let e = s.encounter;
+            s.save_string = format!("{} {} {} {} {} {}", e[0], e[1], e[2], e[3], e[4], e[5]);
         }
     }
 
@@ -3181,6 +3185,9 @@ impl Map {
         }
         if let Some(s) = self.wailing_caverns_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!("{} {} {} {} {} {}", e[0], e[1], e[2], e[3], e[4], e[5]);
         }
     }
 
@@ -3744,6 +3751,9 @@ impl Map {
         }
         if let Some(s) = self.maraudon_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!("{} {} ", e[0], e[1]);
         }
     }
 
@@ -3975,6 +3985,9 @@ impl Map {
         }
         if let Some(s) = self.scholomance_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = e.iter().fold(String::new(), |acc, v| format!("{acc}{v} "));
         }
         self.sch_summon_gandling_if_possible();
     }
@@ -4369,6 +4382,9 @@ impl Map {
         }
         if let Some(s) = self.gnomeregan_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!("{} {}", e[0], e[1]);
         }
     }
 
@@ -4740,6 +4756,8 @@ impl Map {
         }
         if let Some(s) = self.zul_farrak_mut() {
             s.end_door_encounter = value;
+            // Refresh the cached save string (S16).
+            s.save_string = format!("{value}");
         }
     }
 
@@ -4935,6 +4953,9 @@ impl Map {
         }
         if let Some(s) = self.blackfathom_deeps_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!("{} {} {}", e[0], e[1], e[2]);
         }
     }
 
@@ -6073,6 +6094,12 @@ impl Map {
             }
             // `SpawnRandomBoss` is deactivated (early return).
             s.random_boss_spawned = true;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {} {} {} {} {} {}",
+                e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9], e[10], e[11]
+            );
         }
     }
 
@@ -6951,6 +6978,9 @@ impl Map {
         }
         if let Some(s) = self.uldaman_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!("{} {} {}", e[0], e[1], e[2]);
         }
     }
 
@@ -7445,6 +7475,9 @@ impl Map {
         }
         if let Some(s) = self.sunken_temple_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!("{} {} {} {} {} {}", e[0], e[1], e[2], e[3], e[4], e[5]);
         }
     }
 
@@ -8164,6 +8197,12 @@ impl Map {
         }
         if let Some(s) = self.ruins_of_ahnqiraj_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {}",
+                e[0], e[1], e[2], e[3], e[4], e[5], e[6]
+            );
         }
     }
 
@@ -9318,6 +9357,12 @@ impl Map {
         }
         if let Some(s) = self.blackrock_spire_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {} {}",
+                e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]
+            );
         }
     }
 
@@ -10155,6 +10200,12 @@ impl Map {
         }
         if let Some(s) = self.temple_of_ahnqiraj_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {} {} {} {} ",
+                e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9]
+            );
             if s.encounter[AQ40_TYPE_TWINS as usize] == DONE {
                 s.twins_intro_done = true;
             }
@@ -11422,6 +11473,12 @@ impl Map {
         }
         if let Some(s) = self.stratholme_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {} {} {} {} {} ",
+                e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9], e[10],
+            );
         }
         if self.strat_get_data(STRAT_TYPE_RAMSTEIN_EVENT) == Some(DONE)
             && self.strat_get_data(STRAT_TYPE_RAMSTEIN) != Some(DONE)
@@ -13131,6 +13188,31 @@ impl Map {
         }
         if let Some(s) = self.blackrock_depths_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                e[0],
+                e[1],
+                e[2],
+                e[3],
+                e[4],
+                e[5],
+                e[6],
+                e[7],
+                e[8],
+                e[9],
+                e[10],
+                e[11],
+                e[12],
+                e[13],
+                e[14],
+                e[15],
+                e[16],
+                e[17],
+                e[18],
+                e[19]
+            );
         }
     }
 
@@ -13734,6 +13816,12 @@ impl Map {
                     *value = DM_NOT_STARTED;
                 }
             }
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {} {} {} {}",
+                e[1], e[2], e[3], e[4], e[6], e[7], e[8], e[9], e[10], e[11]
+            );
         }
     }
 
@@ -14666,6 +14754,26 @@ impl Map {
                     s.encounter[i] = 0; // NOT_STARTED
                 }
             }
+            // Refresh the cached save string (S16), after the
+            // scrub so no loaded IN_PROGRESS leaks into it.
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                e[0],
+                e[1],
+                e[2],
+                e[3],
+                e[4],
+                e[5],
+                e[6],
+                e[7],
+                e[8],
+                s.chrom_breath,
+                s.nef_color,
+                e[9],
+                s.scepter_run_time,
+                s.scepter_champion.raw()
+            );
         }
     }
 
@@ -16027,6 +16135,26 @@ impl Map {
         }
         if let Some(s) = self.naxxramas_mut() {
             s.encounter = loaded;
+            // Refresh the cached save string (S16).
+            let e = s.encounter;
+            s.save_string = format!(
+                "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} ",
+                e[0],
+                e[1],
+                e[2],
+                e[3],
+                e[4],
+                e[5],
+                e[6],
+                e[7],
+                e[8],
+                e[9],
+                e[10],
+                e[11],
+                e[12],
+                e[13],
+                e[14]
+            );
         }
     }
 }

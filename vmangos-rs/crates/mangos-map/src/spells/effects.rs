@@ -183,9 +183,9 @@ impl Map {
     /// it around the B center (dest for 16/31, src for
     /// 15/30, caster for the party shapes). Returns
     /// `None` when B is not an area shape, keeping the
-    /// A-side custom fill. The (6,16) B-union stays
-    /// unfilled (AI dest-centering design, deferred to
-    /// S16).
+    /// A-side custom fill. The (6,16) B-union is consumed
+    /// by the A=6 explicit-unit arm (S16); this helper
+    /// also serves the A in {0,18,17} arm.
     fn b_area_fill(
         &self,
         caster: ObjectGuid,
@@ -323,6 +323,84 @@ impl Map {
             remaining -= 1;
         }
         out
+    }
+
+    /// Explicit-target chain jumps (`FillTargetMap` explicit
+    /// arms, `Spell.cpp:2318-2419` for A=6 and `:2949-3005`
+    /// for A=45, S16): starting from the explicit `first`
+    #[allow(clippy::too_many_arguments)] // jump shape rides one call like the near-caster arm
+    /// target, nearest-first jumps within 10 yards of the
+    /// previous target, up to `max_targets` total. Enemy
+    /// jumps pass the valid-attack-target filter (the
+    /// oracle's visible-target check); friend jumps take
+    /// living friendlies, skipping the full-health ones
+    /// for chain heal (the oracle's full-health skip).
+    /// LOS-blocked candidates are skipped (same
+    /// `ATTRIBUTESEX2_IGNORE_LOS` gate as the near-caster
+    /// arm). Recorded deltas, not ridden: magnet redirect
+    /// (no magnet runtime), the melee `max_range` hack, the
+    /// `ONLY_ON_PLAYER` gate (6), caster-prepend and
+    /// `ChainHealingOrder` sort (45).
+    fn explicit_chain_jumps(
+        &mut self,
+        caster: ObjectGuid,
+        first: ObjectGuid,
+        spell: &SpellEntry,
+        _radius: f32,
+        max_targets: u32,
+        enemy: bool,
+        skip_healthy: bool,
+    ) -> Vec<ObjectGuid> {
+        const CHAIN_SPELL_JUMP_RADIUS: f32 = 10.0;
+        const ATTR_EX2_IGNORE_LOS: u32 = 0x4;
+        if self.unit_position(first).is_none() {
+            return vec![first];
+        }
+        let ignore_los = spell.attributes_ex2 & ATTR_EX2_IGNORE_LOS != 0;
+        let mut out = vec![first];
+        let mut remaining = max_targets.saturating_sub(1);
+        while remaining > 0 {
+            let Some(prev_pos) = self.unit_position(*out.last().expect("nonempty")) else {
+                break;
+            };
+            let dist2 = |a: Position, b: Position| (a.x - b.x).powi(2) + (a.y - b.y).powi(2);
+            let mut best: Option<(ObjectGuid, f32)> = None;
+            for candidate in self.units_around(caster, prev_pos, CHAIN_SPELL_JUMP_RADIUS, enemy) {
+                if out.contains(&candidate) || !self.unit_is_alive(candidate) {
+                    continue;
+                }
+                if enemy && !self.unit_valid_attack_target(caster, candidate) {
+                    continue;
+                }
+                if skip_healthy && self.unit_health_full(candidate) {
+                    continue;
+                }
+                if !ignore_los && !self.object_los_clear(*out.last().expect("nonempty"), candidate)
+                {
+                    continue;
+                }
+                let d = self
+                    .unit_position(candidate)
+                    .map_or(f32::MAX, |p| dist2(p, prev_pos));
+                if best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((candidate, d));
+                }
+            }
+            let Some((next, _)) = best else {
+                break;
+            };
+            out.push(next);
+            remaining -= 1;
+        }
+        out
+    }
+
+    /// Full-health check for the chain-heal jump skip
+    /// (`Spell.cpp:2949-3005`).
+    fn unit_health_full(&self, guid: ObjectGuid) -> bool {
+        let health = self.unit_value_u32(guid, offsets::UNIT_FIELD_HEALTH);
+        let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+        max != 0 && health >= max
     }
 
     /// Script-AoE bounds post-filter for target-map
@@ -542,15 +620,59 @@ impl Map {
             &mut select_closest,
         );
         let mut targets = match mode {
-            // Chain heal rides the unit-target fill: the
-            // single-target component is the explicit unit
-            // target; jumps are execution-time and stay
-            // unverified.
-            tgt::UNIT_ENEMY
-            | tgt::UNIT_FRIEND
-            | tgt::UNIT
-            | tgt::UNIT_FRIEND_CHAIN_HEAL
-            | tgt::UNIT_RAID => match target {
+            // Explicit-unit fill with the (6,16) B-union
+            // (`FillTargetMap` default arm, `Spell.cpp:585-596`):
+            // A=6 also fills B, and the dest center is the
+            // explicit unit's position (`SpellCastTargets::
+            // setUnitTarget` copies unit pos into dest,
+            // `Spell.cpp:73-82`, mirrored by `cast_dest`).
+            // S16: B area shapes union into the explicit target
+            // (deduped); non-area B keeps the explicit-only
+            // result. `EffectChainTarget > 1` extends the
+            // explicit target with execution-time jumps
+            // (`Spell.cpp:2318-2419`).
+            tgt::UNIT_ENEMY => {
+                let first = match target {
+                    CastTarget::Unit(g) => g,
+                    CastTarget::Corpse(g) => {
+                        self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
+                    }
+                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                };
+                let mut out = if spell.effects[eff_index].chain_target > 1 {
+                    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                    let max_targets = self
+                        .apply_spell_mod(
+                            caster,
+                            spell,
+                            spellmod::JUMP_TARGETS,
+                            spell.effects[eff_index].chain_target.max(1) as f32,
+                            false,
+                            None,
+                        )
+                        .max(1.0) as u32;
+                    self.explicit_chain_jumps(
+                        caster,
+                        first,
+                        spell,
+                        radius,
+                        max_targets,
+                        true,
+                        false,
+                    )
+                } else {
+                    vec![first]
+                };
+                if let Some(filled) = self.b_area_fill(caster, spell, eff_index, target, radius) {
+                    for g in filled {
+                        if !out.contains(&g) {
+                            out.push(g);
+                        }
+                    }
+                }
+                out
+            }
+            tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_RAID => match target {
                 CastTarget::Unit(g) => vec![g],
                 CastTarget::Corpse(g) => self
                     .corpses
@@ -559,6 +681,42 @@ impl Map {
                     .unwrap_or_default(),
                 CastTarget::SelfCast | CastTarget::Dest(_) => vec![caster],
             },
+            // Chain-heal jumps (`Spell.cpp:2949-3005`): the
+            // explicit unit target plus nearest-first jumps,
+            // skipping full-health friendlies.
+            tgt::UNIT_FRIEND_CHAIN_HEAL => {
+                let first = match target {
+                    CastTarget::Unit(g) => g,
+                    CastTarget::Corpse(g) => {
+                        self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
+                    }
+                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                };
+                if spell.effects[eff_index].chain_target > 1 {
+                    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                    let max_targets = self
+                        .apply_spell_mod(
+                            caster,
+                            spell,
+                            spellmod::JUMP_TARGETS,
+                            spell.effects[eff_index].chain_target.max(1) as f32,
+                            false,
+                            None,
+                        )
+                        .max(1.0) as u32;
+                    self.explicit_chain_jumps(
+                        caster,
+                        first,
+                        spell,
+                        radius,
+                        max_targets,
+                        false,
+                        true,
+                    )
+                } else {
+                    vec![first]
+                }
+            }
             tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC | tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC => {
                 let center = if mode == tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC {
                     self.world_object_position(caster).unwrap_or_default()

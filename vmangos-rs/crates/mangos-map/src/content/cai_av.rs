@@ -129,11 +129,14 @@ const WARRIDER_SPELL_STUN_BOMB: u32 = 21_188;
 
 // ---- commander/lieutenant/mount enum (lines 4237-4268) ----
 
-// Dropped (entry-gated NOTE-4/5, values kept for the bind step): commanders
-// RANDOLPH 13139, DARDOSH 13140, MULFORT 13153, LOUIS 13154, DUFFY 13319,
-// KARL 13320, MORTIMER 13318, MALGOR 13152; mounts KODO 14348, HORSE 14337,
-// STRIDER 6569, WOLF 14334, RAM 14577, SKELETAL_HORSE 10672, RAPTOR 14388,
-// NIGHTSABER 9991.
+// Aura-of-command commanders (`AV_CommanderAI`, six entries).
+// S16: the entry gate rides `object_entry`.
+const AV_NPC_COMMANDER_RANDOLPH: u32 = 13_139;
+const AV_NPC_COMMANDER_DARDOSH: u32 = 13_140;
+const AV_NPC_COMMANDER_MULFORT: u32 = 13_153;
+const AV_NPC_COMMANDER_LOUIS: u32 = 13_154;
+const AV_NPC_COMMANDER_DUFFY: u32 = 13_319;
+const AV_NPC_COMMANDER_KARL: u32 = 13_320;
 const AV_SPELL_GRIP_OF_COMMAND: u32 = 21_172;
 // Entry-gated dismount mounts: lieutenant/commander entry to mount display.
 const AV_NPC_LONADIN: u32 = 13_299;
@@ -654,21 +657,31 @@ impl Map {
     /// NO-DISPATCHER-YET (unlisted virtual; see NOTE-1).
     #[allow(dead_code)] // wired by the corpse-remove path (no dispatcher yet)
     fn spirit_guide_corpse_removed(&mut self, guid: ObjectGuid) {
+        // `npc_spirit_guideAI::CorpseRemoved`
+        // (`battleground.cpp:75-98`, S16): dead players within 20
+        // carrying the waiting aura (2584) repop at the graveyard.
+        // Recorded delta: the range check is 2D (map admits no 3D
+        // unit distance helper); aura-cancel opt-out rides the aura
+        // presence check exactly.
+        if self.bg.is_none() {
+            return;
+        }
         let Some(me) = self.unit_position(guid) else {
             return;
         };
-        // NEEDS-MAP-HELPER: repops dead players within 20.0 carrying the
-        // waiting aura (`RepopAtGraveyard`); no player aura/repop helpers found.
         let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
         for player in players {
             if self.unit_is_alive(player) {
+                continue;
+            }
+            if !self.unit_has_aura(player, SPIRIT_GUIDE_SPELL_WAITING_TO_RESURRECT) {
                 continue;
             }
             if let Some(pp) = self.object_position(player) {
                 let dx = pp.x - me.x;
                 let dy = pp.y - me.y;
                 if dx * dx + dy * dy <= 20.0 * 20.0 {
-                    let _ = SPIRIT_GUIDE_SPELL_WAITING_TO_RESURRECT;
+                    self.bg_repop_at_graveyard(player);
                 }
             }
         }
@@ -950,8 +963,37 @@ impl Map {
                 }
             }
         }
-        // NEEDS-MAP-HELPER: `aggro_linked_mobs_if_needed` (linked entries
-        // 13333 + 14762-14769 inherit the threat list); no threat-list-copy helper.
+        // Linked-mob aggro (`battleground_alterac.cpp:64-80`), S16.
+        self.av_aggro_linked_mobs_if_needed(
+            guid,
+            &[
+                13333, 14762, 14763, 14764, 14765, 14766, 14767, 14768, 14769,
+            ],
+        );
+    }
+
+    /// Linked-mob aggro (`npc_alterac_bossHelper::
+    /// AggroLinkedMobsIfNeeded`, `battleground_alterac.cpp:64-80`,
+    /// S16): alive, out-of-combat creatures of the linked entries
+    /// within 100 attack every unit on this creature's threat list.
+    pub(crate) fn av_aggro_linked_mobs_if_needed(&mut self, guid: ObjectGuid, entries: &[u32]) {
+        let Some(center) = self.unit_position(guid) else {
+            return;
+        };
+        let mut linked: Vec<ObjectGuid> = Vec::new();
+        for entry in entries {
+            linked.extend(self.creatures_with_entry_in_radius(*entry, center, 100.0));
+        }
+        linked.retain(|g| *g != guid && self.unit_is_alive(*g) && !self.ai_in_combat(*g));
+        if linked.is_empty() {
+            return;
+        }
+        let targets = self.threat_targets_sorted(guid);
+        for mob in linked {
+            for target in &targets {
+                self.attack_start(mob, *target);
+            }
+        }
     }
 
     /// `drekthar_fight_texts[urand(0, 5)]`.
@@ -1214,8 +1256,11 @@ impl Map {
                 }
             }
         }
-        // NEEDS-MAP-HELPER: `aggro_linked_mobs_if_needed` (linked entries
-        // 12121, 12122 + 14772-14777); no threat-list-copy helper.
+        // Linked-mob aggro (`battleground_alterac.cpp:64-80`), S16.
+        self.av_aggro_linked_mobs_if_needed(
+            guid,
+            &[12121, 12122, 14772, 14773, 14774, 14775, 14776, 14777],
+        );
     }
 
     /// `balinda_reset`.
@@ -2393,9 +2438,19 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn av_commander_reset(&mut self, _guid: ObjectGuid) {}
 
-    pub(super) fn av_commander_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: gates the aura on `GetEntry` (six commander
-        // entries AV_COMMANDER_*); no entry helper found, aura kept unconditional.
+    pub(crate) fn av_commander_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        // Aura of command rides the six commander entries only
+        // (`AV_CommanderAI`, `battleground_alterac.cpp:4276-4300`, S16).
+        let entry = self.object_entry(guid).unwrap_or(0);
+        let gated = matches!(
+            entry,
+            AV_NPC_COMMANDER_RANDOLPH
+                | AV_NPC_COMMANDER_DARDOSH
+                | AV_NPC_COMMANDER_MULFORT
+                | AV_NPC_COMMANDER_LOUIS
+                | AV_NPC_COMMANDER_DUFFY
+                | AV_NPC_COMMANDER_KARL
+        );
         let due = {
             let Some(s) = self.av_commander_state_mut(guid) else {
                 return;
@@ -2407,7 +2462,10 @@ impl Map {
                 false
             }
         };
-        if due && self.do_cast_spell_if_can(guid, AV_SPELL_GRIP_OF_COMMAND, CastTarget::SelfCast) {
+        if gated
+            && due
+            && self.do_cast_spell_if_can(guid, AV_SPELL_GRIP_OF_COMMAND, CastTarget::SelfCast)
+        {
             if let Some(s) = self.av_commander_state_mut(guid) {
                 s.grip_timer_ms = 9000;
             }
@@ -2445,9 +2503,11 @@ impl Map {
     }
 
     /// `av_dismount_update`.
-    pub(super) fn av_dismount_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: gates the aura on entries MALGOR/MORTIMER;
-        // no entry helper found, aura kept unconditional.
+    pub(crate) fn av_dismount_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        // Aura of command rides MALGOR/MORTIMER only
+        // (`AV_DismountAI`, `battleground_alterac.cpp:4356-4376`, S16).
+        let entry = self.object_entry(guid).unwrap_or(0);
+        let gated = matches!(entry, AV_NPC_MALGOR | AV_NPC_MORTIMER);
         let due = {
             let Some(s) = self.av_dismount_state_mut(guid) else {
                 return;
@@ -2459,7 +2519,10 @@ impl Map {
                 false
             }
         };
-        if due && self.do_cast_spell_if_can(guid, AV_SPELL_GRIP_OF_COMMAND, CastTarget::SelfCast) {
+        if gated
+            && due
+            && self.do_cast_spell_if_can(guid, AV_SPELL_GRIP_OF_COMMAND, CastTarget::SelfCast)
+        {
             if let Some(s) = self.av_dismount_state_mut(guid) {
                 s.grip_timer_ms = 9000;
             }
@@ -2660,13 +2723,22 @@ impl Map {
     }
 
     /// `av_mine_npc_just_respawned`: re-arm the BG landmine event.
-    /// `just_respawned` HAS a live dispatcher.
-    #[allow(clippy::unused_self)]
-    pub(super) fn av_mine_npc_just_respawned(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `BattleGroundAV::ActivateEventWithoutSpawn`
-        // for `BG_AV_LANDMINES_ALLIANCE/HORDE` by entry (13356/13357); no BG
-        // event helper found.
-        let _ = guid;
+    /// `just_respawned` HAS a live dispatcher. S16: re-arms via
+    /// `bg_activate_event` (`BattleGroundAV.h:285-286` event ids);
+    /// the `WithoutSpawn` half is vacuous here (spawning rides the
+    /// BG event-object map, not this call).
+    pub(crate) fn av_mine_npc_just_respawned(&mut self, guid: ObjectGuid) {
+        // `AV_MineNPCAI::JustRespawned`
+        // (`battleground_alterac.cpp:4597-4614`).
+        const BG_AV_LANDMINES_HORDE: u8 = 100;
+        const BG_AV_LANDMINES_ALLIANCE: u8 = 101;
+        const NPC_LANDMINES_LAYER_A2: u32 = 13356;
+        const NPC_LANDMINES_LAYER_H2: u32 = 13357;
+        match self.object_entry(guid).unwrap_or(0) {
+            NPC_LANDMINES_LAYER_A2 => self.bg_activate_event(BG_AV_LANDMINES_ALLIANCE, 0),
+            NPC_LANDMINES_LAYER_H2 => self.bg_activate_event(BG_AV_LANDMINES_HORDE, 0),
+            _ => {}
+        }
     }
 
     /// `av_mine_npc_aggro`: zone-wide pull.
@@ -2674,7 +2746,29 @@ impl Map {
         self.set_in_combat_with_zone(guid);
     }
 
+    /// No-weapon shapeshift (`Unit::IsNoWeaponShapeShift`,
+    /// `Unit.cpp:6017-6025`, S16): the unit's shapeshift form byte
+    /// carries `SHAPESHIFT_FLAG_DONT_USE_WEAPON` (0x10) in the form
+    /// store. Unknown forms read false (the oracle store always has
+    /// the row; test worlds may not).
+    fn av_no_weapon_shapeshift(&mut self, guid: ObjectGuid) -> bool {
+        const DONT_USE_WEAPON: u32 = 0x10;
+        let form = self
+            .unit_base_mut(guid)
+            .map_or(0, |u| u.values().get_byte(offsets::UNIT_FIELD_BYTES_1, 2));
+        form != 0
+            && self
+                .stores
+                .shapeshift_forms
+                .get(&u32::from(form))
+                .copied()
+                .unwrap_or(0)
+                & DONT_USE_WEAPON
+                != 0
+    }
+
     /// `av_mine_npc_update`.
+    #[allow(clippy::too_many_lines)] // flash-bomb scan + bomb arms share one update
     pub(super) fn av_mine_npc_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -2692,10 +2786,76 @@ impl Map {
             }
         };
         if flash_due {
-            // NEEDS-MAP-HELPER: scans players for `IsNoWeaponShapeShift`
-            // and their pets within 35.0; no shapeshift/pet helpers found.
+            // Flash bomb (`AV_MineNPCAI::UpdateAI`,
+            // `battleground_alterac.cpp:4637-4655`, S16): the first
+            // no-weapon-shapeshifted player within 35 (2D) takes
+            // 29419, else the first in-range pet of a scanned player.
+            // `m_bIsBombLaunched` sets on the first in-range
+            // candidate even when the cast fails; the 7500 timer
+            // re-arms only on `CAST_OK`.
+            const FLASH_BOMB: u32 = 29419;
+            let mut launched = false;
+            if let Some(me) = self.unit_position(guid) {
+                let in_range = |p: Position| {
+                    let dx = p.x - me.x;
+                    let dy = p.y - me.y;
+                    dx * dx + dy * dy <= 35.0 * 35.0
+                };
+                let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
+                for player in players {
+                    let player_pos = self.unit_position(player);
+                    if player_pos.is_none_or(|p| !in_range(p)) {
+                        // The oracle's pet arm is an `else if`: the
+                        // pet only counts when the player branch
+                        // misses (out of range or not shapeshifted).
+                        let pet = self
+                            .pets
+                            .iter()
+                            .find(|(_, st)| st.owner == player)
+                            .map(|(g, _)| *g);
+                        if let Some(pet) = pet
+                            && self.unit_position(pet).is_some_and(in_range)
+                        {
+                            if self.do_cast_spell_if_can(guid, FLASH_BOMB, CastTarget::Unit(pet))
+                                && let Some(s) = self.av_mine_npc_state_mut(guid)
+                            {
+                                s.flash_bomb_timer_ms = 7500;
+                            }
+                            launched = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    if !self.av_no_weapon_shapeshift(player) {
+                        let pet = self
+                            .pets
+                            .iter()
+                            .find(|(_, st)| st.owner == player)
+                            .map(|(g, _)| *g);
+                        if let Some(pet) = pet
+                            && self.unit_position(pet).is_some_and(in_range)
+                        {
+                            if self.do_cast_spell_if_can(guid, FLASH_BOMB, CastTarget::Unit(pet))
+                                && let Some(s) = self.av_mine_npc_state_mut(guid)
+                            {
+                                s.flash_bomb_timer_ms = 7500;
+                            }
+                            launched = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    if self.do_cast_spell_if_can(guid, FLASH_BOMB, CastTarget::Unit(player))
+                        && let Some(s) = self.av_mine_npc_state_mut(guid)
+                    {
+                        s.flash_bomb_timer_ms = 7500;
+                    }
+                    launched = true;
+                    break;
+                }
+            }
             if let Some(s) = self.av_mine_npc_state_mut(guid) {
-                s.bomb_launched = false;
+                s.bomb_launched = launched;
             }
             let _ = victim;
         }
@@ -2755,8 +2915,12 @@ impl Map {
     /// Reinforcement-level entry select
     /// (`BattleGroundAV::getReinforcementLevelGroundUnit`): feeds the
     /// entry morph in the callers below.
-    /// NEEDS-MAP-HELPER: the BG-entry table behind the select;
-    /// identity mapping kept (AV lane).
+    /// Narrowed (S16, BG-system seam): the select needs the live BG
+    /// reinforcement level per faction (resource counters with the
+    /// 500/1000/1500 thresholds, `BattleGroundAV::setReinforcement
+    /// LevelGroundUnit`), which no BG state tracks; identity mapping
+    /// kept (AV lane). The 8-row entry table (`:4719-4819`) is
+    /// recorded here for the slice that lands the level state.
     fn av_mines_select_entry(&mut self, guid: ObjectGuid) -> u32 {
         self.av_mines_state_mut(guid)
             .map_or(0, |s| s.original_entry)
@@ -2781,11 +2945,19 @@ impl Map {
 
     /// `av_trigger_for_quest` reset + `av_trigger_quest_move_in_line_of_sight`.
     /// STATELESS (no state struct; no accessor).
-    pub(super) fn av_trigger_quest_move_in_line_of_sight(
+    pub(crate) fn av_trigger_quest_move_in_line_of_sight(
         &mut self,
         guid: ObjectGuid,
         who: ObjectGuid,
     ) {
+        // `npc_av_trigger_for_questAI::MoveInLineOfSight`
+        // (`battleground_alterac.cpp:4863-4878`, S16): a player
+        // within 10 takes kill credit for the trigger's entry.
+        // `quest_kill_credit_one` is the single-recipient credit
+        // body (no group spread, matching the oracle call).
+        if !who.is_player() {
+            return;
+        }
         let near = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -2794,8 +2966,8 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: `is_player` + `KilledMonsterCredit(entry)`;
-        // no credit helper found.
-        let _ = near;
+        if near && let Some(entry) = self.object_entry(guid) {
+            self.quest_kill_credit_one(who, guid, entry);
+        }
     }
 }

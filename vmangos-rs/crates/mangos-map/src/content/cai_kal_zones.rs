@@ -6936,36 +6936,44 @@ impl Map {
         }
     }
 
-    /// `krug_complete_event`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `krug_complete_event` (`silithus.cpp:2515-2525`, S16):
+    /// event completion rides the gossip/quest system
+    /// (`QUEST_FIELD_DUTY` turn-in at `EVENT_COMPLETE` via
+    /// gossip; `GroupEventHappens` needs the quest-event
+    /// runtime — narrowed with the exact seam at the call
+    /// site note in `krug_summoned_creature_just_died`).
     fn krug_complete_event(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `GroupEventHappens(QUEST_FIELD_DUTY, ...)` /
-        // `QUEST_FIELD_DUTY_PAPERS`.
-        self.krug_reset_other_npc_positions(guid);
+        // The oracle does not move Merok/Shai back here
+        // (that is `ResetEvent`'s job via
+        // `ResetOtherNPCsPosition`); it sets the 30-minute
+        // reset timer and the questgiver flag (flag write is
+        // gossip-lane state, unmodeled — recorded).
         if let Some(s) = self.krug_state_mut(guid) {
             s.event_status = KRUG_EVENT_COMPLETE;
-            s.event_reset_timer_ms = 600_000;
+            s.event_reset_timer_ms = 1_800_000;
         }
         // `SetRespawnDelay(460)`.
         self.set_creature_respawn_delay(guid, 460);
     }
 
     /// `krug_summoned_creature_just_died`
-    ///.
+    /// (`silithus.cpp:2546-2551`, S16).
     pub(super) fn krug_summoned_creature_just_died(
         &mut self,
         guid: ObjectGuid,
         victim: ObjectGuid,
     ) {
-        // `KILLCOUNT` arm : hunter-killer kill quest credit.
-        // NEEDS-MAP-HELPER: `KilledMonsterCredit(QUEST_KILL_CREDIT)` gated on
-        // `victim == m_hunterKillerGUID`.
+        // The oracle has no kill-credit arm here: hunter-killer
+        // death completes the event (`CompleteEvent`), and the
+        // quest advance rides the gossip/quest system
+        // (`QUEST_FIELD_DUTY` turn-in at `EVENT_COMPLETE`).
         // NOTE: rearms `m_uiInitTimer = 60000` here;
         // the timer has no other reader; dropped (see unresolved).
-        if let Some(s) = self.krug_state_mut(guid) {
-            if victim == s.hunter_killer_guid {
-                s.hunter_killer_guid = ObjectGuid::EMPTY;
-            }
+        let hunter_killed = self
+            .krug_state_mut(guid)
+            .is_some_and(|s| victim == s.hunter_killer_guid);
+        if hunter_killed {
+            self.krug_complete_event(guid);
         }
         // Merok/Shai death resets the event.
         let (merok, shai) = self

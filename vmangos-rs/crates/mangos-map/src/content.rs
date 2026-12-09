@@ -1757,7 +1757,9 @@ impl Map {
         self.creature_load_equipment(guid, equip_id);
     }
 
-    fn do_cast_spell_if_can(
+    /// S16: crate-visible for the AV Vipore 5759 gossip pre-cast
+    /// (the cast itself needs no script-AI lane).
+    pub(crate) fn do_cast_spell_if_can(
         &mut self,
         guid: ObjectGuid,
         spell_id: u32,

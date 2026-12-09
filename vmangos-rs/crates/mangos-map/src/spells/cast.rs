@@ -1964,9 +1964,16 @@ impl Map {
                 .position(|e| e.effect != effect::NONE)
                 .unwrap_or(0);
             let eff = &spell.effects[eff_index];
+            // S16: the explicit-target chain arms (A=6,
+            // `Spell.cpp:2318-2419`; A=45, `:2949-3005`)
+            // ride the same falloff as the near-caster
+            // chain fills.
             let chain_fill = matches!(
                 eff.implicit_target_a,
-                tgt::UNIT_ENEMY_NEAR_CASTER | tgt::UNIT_FRIEND_NEAR_CASTER
+                tgt::UNIT_ENEMY_NEAR_CASTER
+                    | tgt::UNIT_FRIEND_NEAR_CASTER
+                    | tgt::UNIT_ENEMY
+                    | tgt::UNIT_FRIEND_CHAIN_HEAL
             );
             if chain_fill && eff.chain_target > 1 {
                 Some(self.apply_spell_mod(

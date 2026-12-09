@@ -82,6 +82,7 @@ pub(crate) const UNIT_FLAG_IMMUNE_TO_PLAYER: u32 = 0x0000_0100;
 pub(crate) const TEMPFACTION_NONE: u32 = 0x00;
 pub(crate) const TEMPFACTION_RESTORE_RESPAWN: u32 = 0x01;
 pub(crate) const TEMPFACTION_RESTORE_COMBAT_STOP: u32 = 0x02;
+pub(crate) const TEMPFACTION_RESTORE_REACH_HOME: u32 = 0x04;
 pub(crate) const TEMPFACTION_ALL: u32 = 0x05;
 /// `CONTACT_DISTANCE` (`ObjectDefines.h:23`): melee-contact range for
 /// the engineer shield-GO pick (`scourge_invasion.cpp:802`).
@@ -209,6 +210,9 @@ impl Map {
     /// `Creature::SetFactionTemporary` (`Creature.cpp:3372`):
     /// records the pre-change template plus the caller's temporary
     /// flags, then sets the template. Unknown units are a no-op.
+    /// S16 (D31): the staged flags are consumed — respawn,
+    /// combat-stop, and reach-home restore from them, so the
+    /// writes stay (verified still read, not dropped).
     /// Players are covered too (extension beyond the oracle's
     /// `Creature` method): the player arm of `restore_faction`
     /// needs a recorded original, and mind-control-style flows
@@ -226,6 +230,18 @@ impl Map {
         self.temp_faction_flags.insert(guid, flags);
         self.temp_faction_original.insert(guid, current);
         self.set_faction_template_id(guid, faction);
+    }
+
+    /// Staged temporary-faction flags (`Creature.h:519`,
+    /// `CreatureDefines.h:663-669`, S16): `TEMPFACTION_NONE`
+    /// when nothing is staged. Read by the respawn
+    /// (`Creature.cpp:2177`), combat-stop (`Unit.cpp:4839`),
+    /// and reach-home (`HomeMovementGenerator.cpp:82`) arms.
+    pub(crate) fn temp_faction_flags_of(&self, guid: ObjectGuid) -> u32 {
+        self.temp_faction_flags
+            .get(&guid)
+            .copied()
+            .unwrap_or(TEMPFACTION_NONE)
     }
 
     /// `Creature::ClearTemporaryFaction` (`Creature.cpp:3378`):

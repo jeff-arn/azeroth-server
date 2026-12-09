@@ -149,6 +149,11 @@ pub(crate) struct CreatureAi {
     pub flee_until_ms: u32,
     pub flee_from: ObjectGuid,
     pub flee_next_ms: u32,
+    /// Temporary-pacify expiry (map ms, 0 = not pacified):
+    /// `Creature::SetTempPacified` (`Creature.h:537-543`,
+    /// max-timer semantics) for the Gothik teleport bundle
+    /// (S16). Gated in `creature_attack_ready`.
+    pub pacified_until_ms: u32,
     /// Leash-extension write half (home-range model):
     /// map-ms until which the leash stays extended.
     /// The 12 s threat-area consumer is unmodeled
@@ -836,6 +841,7 @@ impl CreatureAi {
             flee_until_ms: 0,
             flee_from: ObjectGuid::EMPTY,
             flee_next_ms: 0,
+            pacified_until_ms: 0,
             leash_extended_until_ms: 0,
             invincibility_hp: 0,
             evade_check_cooldown_ms: 2500,
@@ -1175,6 +1181,26 @@ impl Map {
             }
         }
         self.ai.insert(guid, ai);
+    }
+
+    /// Temporary pacify (`Creature::SetTempPacified`,
+    /// `Creature.cpp`, S16): max-timer semantics — a shorter
+    /// timer never shortens a longer one (`Creature.h:538-542`).
+    /// Backs the Gothik teleport bundle
+    /// (`boss_gothik.cpp:431-524`); gated in
+    /// `creature_attack_ready` alongside the stun/feign gates.
+    pub(crate) fn set_temp_pacified(&mut self, guid: ObjectGuid, ms: u32) {
+        let until = self.now_ms.saturating_add(ms);
+        if let Some(ai) = self.ai.get_mut(&guid) {
+            ai.pacified_until_ms = ai.pacified_until_ms.max(until);
+        }
+    }
+
+    /// Whether the temporary-pacify timer still holds.
+    pub(crate) fn is_temp_pacified(&self, guid: ObjectGuid) -> bool {
+        self.ai
+            .get(&guid)
+            .is_some_and(|ai| ai.pacified_until_ms > self.now_ms)
     }
 
     /// Random-hostile script shorthand (default flags
@@ -1939,6 +1965,14 @@ impl Map {
             if let Some(ai) = self.ai.get_mut(&guid) {
                 ai.evading = false;
             }
+            // `TEMPFACTION_RESTORE_REACH_HOME` restores before
+            // the script hook, matching `HomeMovementGenerator::
+            // Finalize` order (`HomeMovementGenerator.cpp:82`).
+            // S16 (D31).
+            if self.temp_faction_flags_of(guid) & crate::state::TEMPFACTION_RESTORE_REACH_HOME != 0
+            {
+                self.clear_temporary_faction(guid);
+            }
             self.eventai_process_type(guid, event_type::REACHED_HOME, None);
             self.eventai_reset(guid);
             self.creature_script_just_reached_home(guid);
@@ -2129,6 +2163,14 @@ impl Map {
         // Clear the loot recipient on evade.
         self.clear_loot_tap(guid);
         self.attack_stop(guid);
+        // `TEMPFACTION_RESTORE_COMBAT_STOP`: evade runs
+        // `CombatStop(true)` in the oracle
+        // (`ScriptedAI::EnterEvadeMode`, `ScriptedAI.cpp:35`),
+        // and this path does not route through `combat_stop`.
+        // S16 (D31).
+        if self.temp_faction_flags_of(guid) & crate::state::TEMPFACTION_RESTORE_COMBAT_STOP != 0 {
+            self.clear_temporary_faction(guid);
+        }
         self.cancel_cast(guid, false);
         self.remove_all_auras(guid);
         if let Some(ai) = self.ai.get_mut(&guid) {

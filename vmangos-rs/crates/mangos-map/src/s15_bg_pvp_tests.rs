@@ -149,6 +149,7 @@ fn purge_drops_only_the_target_player() {
             flee_until_ms: 0,
             flee_from: ObjectGuid::EMPTY,
             flee_next_ms: 0,
+            pacified_until_ms: 0,
             leash_extended_until_ms: 0,
             invincibility_hp: 0,
             evade_check_cooldown_ms: 0,

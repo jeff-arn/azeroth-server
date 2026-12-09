@@ -38,8 +38,9 @@
 //!   regardless, first-in-range may differ.
 //! - `UNIT_STATE_PENDING_STUNNED` has no Rust counterpart and
 //!   is not checked in the initiate arm.
-//! - temporary pacification (`SetTempPacified`) has no Rust
-//!   state and is not checked in the initiate arm.
+//! - temporary pacification (`SetTempPacified`) rides
+//!   `CreatureAi::pacified_until_ms`, checked in
+//!   `creature_attack_ready` (S16).
 
 use mangos_entities::creature::SpawnRng;
 use mangos_entities::unit::{UNIT_STATE_FEIGN_DEATH, UNIT_STATE_STUNNED};
@@ -431,8 +432,9 @@ impl Map {
 
     /// Reduced `Creature::CanInitiateAttack`
     /// (`Creature.cpp:2517`): alive, reacting, aggressive,
-    /// and templated hostile-to-something. Pending-stun and
-    /// temporary-pacify arms are unmodeled (module docs).
+    /// templated hostile-to-something, and not
+    /// temporarily pacified (S16; pending-stun stays
+    /// unmodeled, module docs).
     pub(crate) fn creature_attack_ready(&self, creature: ObjectGuid) -> bool {
         let Some(entry) = self.creatures.get(&creature) else {
             return false;
@@ -444,6 +446,11 @@ impl Map {
             .unit
             .has_unit_state(UNIT_STATE_STUNNED | UNIT_STATE_FEIGN_DEATH)
         {
+            return false;
+        }
+        // Temporary pacify (`Creature::CanInitiateAttack`
+        // pacify arm, `Creature.cpp:2534`; S16).
+        if self.is_temp_pacified(creature) {
             return false;
         }
         let flags = self.unit_value_u32(creature, offsets::UNIT_FIELD_FLAGS);

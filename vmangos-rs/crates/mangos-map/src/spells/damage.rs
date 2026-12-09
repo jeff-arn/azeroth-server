@@ -2078,6 +2078,14 @@ impl Map {
             // spawn row, replaces the corpse in the
             // creature map and re-initializes motion.
             self.spawn_creature(guid.counter(), &RespawnTimes::default());
+            // `TEMPFACTION_RESTORE_RESPAWN` (`Creature::Respawn`,
+            // `Creature.cpp:2177`): the re-materialized template
+            // faction is already fresh, but the stale staged
+            // record must go so a later restore cannot replay it.
+            // S16 (D31).
+            if self.temp_faction_flags_of(guid) & crate::state::TEMPFACTION_RESTORE_RESPAWN != 0 {
+                self.clear_temporary_faction(guid);
+            }
             // Re-materialization replaces the corpse viewers
             // may still track: evict it so the respawn is not
             // stuck in the tracked-but-stale state where

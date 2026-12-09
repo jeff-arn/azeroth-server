@@ -3248,11 +3248,20 @@ impl Map {
                 }
             };
             if due {
-                // Brainwash wear-off scan (`boss_jindo.cpp:197-240`):
-                // first dead/aura-less entry is dropped; a live
+                // Brainwash wear-off scan (`boss_jindo.cpp:197-240`,
+                // S16): first dead/aura-less entry is dropped; a live
                 // aura-less entry gets its saved threat restored via
                 // `modifyThreatPercent(-100)` + `addThreatDirectly(saved)`.
                 // Typed `GetPlayer` lookups ride `lookup_player`.
+                // Offline guids are skipped but kept (the oracle
+                // `continue`s past null `GetPlayer` without removing).
+                // Deliberate deviation, recorded: the oracle indexes
+                // the saved-aggro list by the online-only counter
+                // `var` (`:206-232`), so an offline entry ahead of
+                // the worn-off one restores the wrong slot's aggro;
+                // here the aggro rides the entry's own list index
+                // (identical whenever no offline entry precedes,
+                // self-consistent otherwise).
                 let guids = self
                     .jindo_state_mut(guid)
                     .map(|s| s.brain_washed_guids.clone())

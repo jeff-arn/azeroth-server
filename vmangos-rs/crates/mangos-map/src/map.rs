@@ -1204,12 +1204,34 @@ impl Map {
         (data, data64)
     }
 
-    /// Seed the generic stores from a loaded `instance.data` blob
-    /// (boot path; emits nothing).
+    /// Seed persisted instance state (boot path; emits nothing).
+    /// Format dispatch (S16): the per-dungeon `Save()` encounter
+    /// string loads via `instance_load` (which scrubs `IN_PROGRESS`
+    /// like the oracle `Load`); the S14 generic `32`/`64`-triples
+    /// blob seeds the generic stores. Rows written by S14 keep
+    /// loading; S16 rows load the encounter state.
     pub fn seed_instance_data_blob(&mut self, blob: &str) {
-        let (data, data64) = Self::decode_instance_data_blob(blob);
-        self.instance_data = data;
-        self.instance_data64 = data64;
+        if blob.split_whitespace().next().is_none() {
+            return;
+        }
+        if Self::looks_like_generic_blob(blob) {
+            let (data, data64) = Self::decode_instance_data_blob(blob);
+            self.instance_data = data;
+            self.instance_data64 = data64;
+        } else {
+            self.instance_load(blob);
+        }
+    }
+
+    /// Whether `blob` is an S14 generic `32`/`64`-triples blob
+    /// rather than a per-dungeon encounter string: nonempty,
+    /// a multiple of three tokens, every third token a width
+    /// marker.
+    fn looks_like_generic_blob(blob: &str) -> bool {
+        let toks: Vec<&str> = blob.split_whitespace().collect();
+        !toks.is_empty()
+            && toks.len() % 3 == 0
+            && toks.iter().step_by(3).all(|w| *w == "32" || *w == "64")
     }
 
     /// Persist the generic stores for instanceable non-battleground
@@ -1223,7 +1245,12 @@ impl Map {
         if self.bg.is_some() || !self.stores.maps.is_instance_map(self.map_id) {
             return;
         }
-        let data = Self::encode_instance_data_blob(&self.instance_data, &self.instance_data64);
+        // S16 content: the per-dungeon `Save()` encounter string
+        // when the map kind has one (oracle-faithful: the oracle
+        // stores only that string); otherwise the generic blob.
+        let data = self.instance_save().unwrap_or_else(|| {
+            Self::encode_instance_data_blob(&self.instance_data, &self.instance_data64)
+        });
         self.events.push(MapEvent::SaveInstanceData {
             map_id: self.map_id,
             instance_id: self.instance_id,

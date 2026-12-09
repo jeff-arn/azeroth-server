@@ -166,6 +166,9 @@ mod s14_persistence_tests;
 mod s15_bg_pvp_tests;
 
 #[cfg(test)]
+mod s16_encounter_tail_tests;
+
+#[cfg(test)]
 mod s17_formation_tests;
 
 #[cfg(test)]

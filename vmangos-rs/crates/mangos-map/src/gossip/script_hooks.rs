@@ -3687,19 +3687,13 @@ impl Map {
             [3530, 0, 7918, 0, 7919],
             [8544, 0, 7920, 0, 7921],
         ];
-        // Narrowed remainder (`world_event_wareffort.cpp:211-243, 444-520`):
-        // `ObjectiveReached` (stock vs goal-table read) gates the reached
-        // branch (bow + complete text rows + questgiver-flag clear); the
-        // arm below models the not-reached branch, whose `PrepareQuestMenu`
-        // rides the script-arm quest rows (`on_gossip_hello`), and omits
-        // the per-resource world-state push. The goal-table read is the
-        // same remainder as the rewarded arm.
-        //
         // The resource mirrors the oracle assignment (`resourceItemId =
         // ReqItemId[0]` per related quest, last one wins when none
         // reached): the last nonzero turn-in/start item over this
         // collector's related quests. Unknown without quest stores, so
-        // row 0 (item 2840) is the documented fallback.
+        // row 0 (item 2840) is the documented fallback. Still
+        // narrowed: the per-resource world-state push
+        // (`SendWorldStateUpdateToPlayer`, worldstate lane).
         let entry = self.creature(npc).map_or(0, |c| c.info.entry);
         let relations = &self.stores.quest_relations;
         let templates = &self.stores.quest_templates;
@@ -3725,6 +3719,24 @@ impl Map {
         let alliance = self
             .player(player)
             .is_some_and(|p| p.team == Team::Alliance);
+        // Reached branch (`GossipHello_npc_AQwar_collector`,
+        // `world_event_wareffort.cpp:559-591`, S16): complete text
+        // rows + bow; the not-reached branch keeps the progress
+        // text with the script-arm quest rows (`on_gossip_hello`
+        // drives `PrepareQuestMenu`, as before).
+        if resource != 0 && self.war_effort_objective_reached(player, resource) {
+            // `EMOTE_ONESHOT_BOW` = 2.
+            const EMOTE_ONESHOT_BOW: u32 = 2;
+            self.handle_emote_command(npc, EMOTE_ONESHOT_BOW);
+            let mut text_id = if alliance { row[3] } else { row[4] };
+            if text_id == 0 {
+                text_id = 2;
+            }
+            return Some(GossipMenuData {
+                text_id,
+                items: Vec::new(),
+            });
+        }
         let mut text_id = if alliance { row[1] } else { row[2] };
         if text_id == 0 {
             text_id = 2;
@@ -3733,6 +3745,74 @@ impl Map {
             text_id,
             items: Vec::new(),
         })
+    }
+
+    /// War-effort resource goals (`world_event_wareffort.h`,
+    /// S16): (item, required). Shared rows ride the
+    /// `GetSharedSavedVar` stock vars; faction rows ride the
+    /// item id itself as the var. No DB table backs this —
+    /// the oracle holds the goals as static code tables, so
+    /// this `const` is the port (recorded: no migration,
+    /// no census change).
+    const WAR_EFFORT_GOALS: [[u32; 2]; 25] = [
+        // Shared.
+        [2840, 90_000],
+        [8831, 26_000],
+        [4304, 80_000],
+        [6887, 17_000],
+        [14529, 400_000],
+        // Alliance.
+        [3575, 28_000],
+        [12359, 24_000],
+        [8836, 20_000],
+        [3820, 33_000],
+        [2318, 180_000],
+        [2319, 110_000],
+        [12210, 20_000],
+        [5095, 14_000],
+        [1251, 800_000],
+        [6450, 600_000],
+        // Horde.
+        [3576, 22_000],
+        [3860, 18_000],
+        [2447, 96_000],
+        [4625, 19_000],
+        [4234, 60_000],
+        [8170, 60_000],
+        [12209, 10_000],
+        [13935, 10_000],
+        [3530, 250_000],
+        [8544, 250_000],
+    ];
+
+    /// Goal-table read (`ObjectiveReached(pQuest)` stock-vs-goal
+    /// half, `world_event_wareffort.cpp:444-500`): the stock
+    /// for `resource` (team-mapped like the rewarded arm)
+    /// meets the table goal. Unknown resources read
+    /// not-reached (oracle logs and returns false).
+    pub(crate) fn war_effort_objective_reached(&self, player: ObjectGuid, resource: u32) -> bool {
+        let goal = Self::WAR_EFFORT_GOALS
+            .iter()
+            .find(|row| row[0] == resource)
+            .map_or(0, |row| row[1]);
+        if goal == 0 {
+            return false;
+        }
+        let alliance = self
+            .player(player)
+            .is_some_and(|p| p.team == Team::Alliance);
+        let mut saved_var = resource;
+        for (i, item) in [2840, 8831, 4304, 6887, 14529].iter().enumerate() {
+            if resource == *item {
+                saved_var = if alliance {
+                    [30024, 30026, 30028, 30030, 30032][i]
+                } else {
+                    [30025, 30027, 30029, 30031, 30033][i]
+                };
+                break;
+            }
+        }
+        self.get_saved_variable(saved_var, 0) >= goal
     }
 
     /// `QuestComplete_npc_AQwar_collector` (`world_event_wareffort.cpp`):
@@ -3747,7 +3827,7 @@ impl Map {
     fn npc_aqwar_collector_quest_rewarded(
         &mut self,
         player: ObjectGuid,
-        _npc: ObjectGuid,
+        npc: ObjectGuid,
         quest_id: u32,
     ) -> bool {
         const SHARED_ITEMS: [u32; 5] = [2840, 8831, 4304, 6887, 14529];
@@ -3782,13 +3862,28 @@ impl Map {
         let stock = self.get_saved_variable(saved_var, 0);
         // Persisted at once (S14; was in-memory-only before).
         self.set_saved_variable(saved_var, stock + req_count);
-        // Narrowed remainder (`world_event_wareffort.cpp:592-634`):
-        // `ObjectiveReached` needs the war-effort goal table plus the
-        // `EVENT_WAR_EFFORT_CH_ATTACK` event gate (see `cai_world.rs`
-        // note); only then can the questgiver-flag clear + cheer
-        // (`EMOTE_ONESHOT_CHEER` = 4) fire. The return stays handled:
+        // Objective completion (`world_event_wareffort.cpp:619-634`,
+        // S16): stock-vs-goal read; on reached, clear the
+        // questgiver flag (`RemoveQuestGiverFlag`) and cheer
+        // (`EMOTE_ONESHOT_CHEER` = 4). The return stays handled:
         // the oracle returns true once the req-item/req-count gate
-        // passes, even when the objective is not reached.
+        // passes, even when the objective is not reached. Still
+        // narrowed: the `EVENT_WAR_EFFORT_CH_ATTACK` event gate
+        // (see `cai_world.rs` note) and the per-resource worldstate
+        // push (`SendWorldStateUpdateToPlayer`) ride the
+        // game-event/worldstate lanes.
+        if self.war_effort_objective_reached(player, req_item) {
+            // `UNIT_NPC_FLAG_QUESTGIVER` (`UnitDefines.h`);
+            // `EMOTE_ONESHOT_CHEER` = 4.
+            const UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x0000_0002;
+            const EMOTE_ONESHOT_CHEER: u32 = 4;
+            self.object_remove_flag(
+                npc,
+                u32::from(offsets::UNIT_NPC_FLAGS),
+                UNIT_NPC_FLAG_QUESTGIVER,
+            );
+            self.handle_emote_command(npc, EMOTE_ONESHOT_CHEER);
+        }
         true
     }
 

@@ -5,8 +5,11 @@ use super::*;
 
 // ---- Alterac Valley gossip/quest hooks: the challenge-invocation
 // consumers of the engine state in `bg_av.rs`. Escort-dependent arms
-// (troll/ram rider marches) stay UNMODELED behind the recorded
-// npc-escort framework remainder.
+// S16 rulings: the item grants (beacons, assault orders) and the
+// Vipore 5759 pre-cast are converted; the event-AI escort arms
+// (troll/ram rider marches, commanders) stay narrowed behind the
+// escort-framework remainder (need escort spawn/waypoint content),
+// and quest-menu/vendor arms behind the menu-outcome seams below.
 
 /// `AV_NPC_QUARTERMASTER_A` (Stormpike quartermaster entry).
 const AVC_NPC_QUARTERMASTER_A: u32 = 12096;
@@ -86,6 +89,26 @@ impl Map {
         self.bg.as_ref().is_some_and(|b| b.bg_type_id == 1)
     }
 
+    /// Beacon/assault-order grant (`battleground_alterac.cpp:3351-3487`,
+    /// S16): grants one of `entry` when the player holds none.
+    /// `GrantItem` rides the spell-created-item path (stack-aware plan,
+    /// silent skip when full — the `CanStoreNewItem` gate, no error
+    /// packet). Recorded delta: the oracle counts bank-held copies
+    /// too (`HasItemCount(..., true)`); here only live-inventory
+    /// copies suppress the grant.
+    fn av_grant_unheld(&mut self, player: ObjectGuid, entry: u32) {
+        let held = self
+            .player(player)
+            .is_some_and(|p| p.quest_item_count(entry) > 0);
+        if !held {
+            self.events.push(crate::map::MapEvent::GrantItem {
+                player,
+                entry,
+                count: 1,
+            });
+        }
+    }
+
     /// Blood-collector quest reward (`battleground_alterac.cpp`): the
     /// req-item/req-count gate and the challenge select run even outside
     /// a battleground; only the counter/effects need a live AV map.
@@ -140,8 +163,9 @@ impl Map {
         {
             self.av_reset_world_boss_challenge(faction_id);
             self.av_set_player_go_status(faction_id, assault::WORLDBOSS_ASSAULT, true);
-            // UNMODELED: `AV_NpcEventAI::Start` escort + flag flips on
-            // the quest giver (S16 battleground tail owns these AV event-AI escorts).
+            // Narrowed (S16): `AV_NpcEventAI::Start` escort + flag flips
+            // need the escort spawn/waypoint content in the escort
+            // framework (module header).
         }
         true
     }
@@ -184,8 +208,9 @@ impl Map {
         if quest_id == 6901 || quest_id == 6846 {
             self.av_reset_ground_challenge(faction_id);
             self.av_set_player_go_status(faction_id, assault::GROUND_ASSAULT, true);
-            // UNMODELED: `AV_npc_troops_chief_EventAI::Start` escort +
-            // flag flips + SetWalk(true) (S16 battleground tail owns these AV event-AI escorts).
+            // Narrowed (S16): `AV_npc_troops_chief_EventAI::Start` escort
+            // + flag flips + SetWalk(true) need the escort
+            // spawn/waypoint content in the escort framework.
         }
         true
     }
@@ -261,7 +286,9 @@ impl Map {
         let is_qm = entry == AVC_NPC_QUARTERMASTER_A || entry == AVC_NPC_QUARTERMASTER;
         if is_qm {
             challenge_v = challenge::NB_CHALLENGES;
-            // UNMODELED: `PrepareQuestMenu` (quest items have no menu model on Map).
+            // Narrowed (S16): `PrepareQuestMenu` needs the quest
+            // menu-item build (per-quest title/icon gated on player
+            // quest status); no NPC gossip quest-item model on Map.
             let (mut actual, mut actual2) = (0u32, 0u32);
             if self.av_is_battleground() {
                 actual = self.av_challenge_counter(faction_id, challenge::IRONDEEP_GROUND_ASSAULT);
@@ -284,7 +311,9 @@ impl Map {
 
         if entry == AVC_NPC_MURGOT || entry == AVC_NPC_REGZAR {
             challenge_v = challenge::NB_CHALLENGES;
-            // UNMODELED: `PrepareQuestMenu` (quest items have no menu model on Map).
+            // Narrowed (S16): `PrepareQuestMenu` needs the quest
+            // menu-item build (per-quest title/icon gated on player
+            // quest status); no NPC gossip quest-item model on Map.
             if self.av_is_battleground() {
                 let actual = self.av_armor_resources(faction_id);
                 if actual < 500 {
@@ -358,9 +387,10 @@ impl Map {
             let _ = self.object_set_field(npc, u32::from(offsets::UNIT_DYNAMIC_FLAGS), 0);
             let dist = self.av_distance(npc, -1338.6, -328.16, 90.8);
             if dist > 15.0 && team == Team::Horde {
-                // UNMODELED: `AV_NpcEventAI::Start` escort +
-                // faction-template flips + SPAWNING/IMMUNE/PVP
-                // field flags (S16 battleground tail owns these AV event-AI escorts).
+                // Narrowed (S16): `AV_NpcEventAI::Start` escort +
+                // faction-template flips + SPAWNING/IMMUNE/PVP field
+                // flags need the escort spawn/waypoint content in the
+                // escort framework (module header).
                 self.av_set_questgiver_flag(npc, false);
                 return None;
             }
@@ -370,8 +400,13 @@ impl Map {
         } else if matches!(entry, AVC_NPC_SLIDORE | AVC_NPC_ICHMAN | AVC_NPC_VIPORE) {
             let dist = self.av_distance(npc, 575.116, -51.90, 37.62);
             if dist > 15.0 && alliance {
-                // UNMODELED: VIPORE self-cast 5759 +
-                // `AV_NpcEventAI::Start` escort + faction/flag flips.
+                // VIPORE self-cast 5759 (`battleground_alterac.cpp:2779`,
+                // S16); the `AV_NpcEventAI::Start` escort + faction/flag
+                // flips stay narrowed behind the escort-framework
+                // remainder (module header).
+                if entry == AVC_NPC_VIPORE {
+                    let _ = self.do_cast_spell_if_can(npc, 5759, CastTarget::SelfCast);
+                }
                 self.av_set_questgiver_flag(npc, false);
                 return None;
             }
@@ -506,7 +541,9 @@ impl Map {
             // The rep gate resets to neutral here.
             let objective_min_rep: u32 = 3;
             let _ = min_rep;
-            // UNMODELED: `PrepareQuestMenu` (non-Teravaine).
+            // Narrowed (S16): `PrepareQuestMenu` needs the quest
+            // menu-item build (per-quest title/icon gated on player
+            // quest status); no NPC gossip quest-item model on Map.
             if self.av_reputation_rank(player, 729) >= objective_min_rep
                 || self.av_reputation_rank(player, 730) >= objective_min_rep
             {
@@ -576,7 +613,9 @@ impl Map {
                     DEF + challenge::BLOOD_WORLDBOSS_ASSAULT as u32 + 200 + opt,
                 ));
             }
-            // UNMODELED: `PrepareQuestMenu` (quest items have no menu model on Map).
+            // Narrowed (S16): `PrepareQuestMenu` needs the quest
+            // menu-item build (per-quest title/icon gated on player
+            // quest status); no NPC gossip quest-item model on Map.
             let text_id = self.gossip_text_id(npc);
             return Some(GossipMenuData { text_id, items });
         }
@@ -595,7 +634,9 @@ impl Map {
     ) -> GossipSelectOutcome {
         const DEF: u32 = GOSSIP_ACTION_INFO_DEF;
         if action == AVC_GOSSIP_ACTION_TRADE {
-            // UNMODELED: vendor-list send (no vendor-list outcome on Map).
+            // Narrowed (S16): vendor-list send needs a vendor-list
+            // gossip outcome + actor inventory window; `vendor_rows`
+            // covers the stock read only.
             return GossipSelectOutcome::Close;
         }
         if action < DEF + 1 {
@@ -636,24 +677,25 @@ impl Map {
                     self.av_reset_aerial_challenge(faction_id, assault::AIR_BEACON_SOLDIER);
                     self.av_set_questgiver_flag(npc, true);
                     self.av_set_player_go_status(faction_id, assault::AIR_BEACON_SOLDIER, true);
-                    // UNMODELED: beacon item grant 17324 (horde) /
-                    // 17506 (alliance) when not already held (no
-                    // item-grant helper on Map).
-                    let _ = horde;
+                    // Beacon grant 17324 (horde) / 17506 (alliance),
+                    // S16 (`battleground_alterac.cpp:3347-3364`).
+                    self.av_grant_unheld(player, if horde { 17324 } else { 17506 });
                 }
                 challenge::LIEUTENANT_AIR_ASSAULT => {
                     self.av_reset_aerial_challenge(faction_id, assault::AIR_BEACON_LIEUTENANT);
                     self.av_set_questgiver_flag(npc, true);
                     self.av_set_player_go_status(faction_id, assault::AIR_BEACON_LIEUTENANT, true);
-                    // UNMODELED: beacon item grant 17325 (horde) /
-                    // 17507 (alliance) when not already held.
+                    // Beacon grant 17325 (horde) / 17507 (alliance),
+                    // S16 (`battleground_alterac.cpp:3374-3391`).
+                    self.av_grant_unheld(player, if horde { 17325 } else { 17507 });
                 }
                 challenge::COMMANDER_AIR_ASSAULT => {
                     self.av_reset_aerial_challenge(faction_id, assault::AIR_BEACON_COMMANDER);
                     self.av_set_questgiver_flag(npc, true);
                     self.av_set_player_go_status(faction_id, assault::AIR_BEACON_COMMANDER, true);
-                    // UNMODELED: beacon item grant 17323 (horde) /
-                    // 17505 (alliance) when not already held.
+                    // Beacon grant 17323 (horde) / 17505 (alliance),
+                    // S16 (`battleground_alterac.cpp:3402-3418`).
+                    self.av_grant_unheld(player, if horde { 17323 } else { 17505 });
                 }
                 c if c == assault::AIR_GLOBAL_SOLDIER + 50 => {
                     self.av_reset_aerial_challenge(faction_id, assault::AIR_GLOBAL_SOLDIER);
@@ -674,15 +716,17 @@ impl Map {
                     self.av_reset_cavalry_challenge(faction_id);
                     self.av_set_questgiver_flag(npc, true);
                     self.av_set_player_go_status(faction_id, assault::CAVALRY_ASSAULT, true);
-                    // UNMODELED (S16 battleground tail owns these AV event-AI escorts):
-                    // `AV_NpcEventAI::Start` escort + SPAWNING/IMMUNE/PVP field-flag flips.
+                    // Narrowed (S16): `AV_NpcEventAI::Start` escort +
+                    // SPAWNING/IMMUNE/PVP field-flag flips need the
+                    // escort spawn/waypoint content (module header).
                 }
                 challenge::IRONDEEP_GROUND_ASSAULT | challenge::COLDTOOTH_GROUND_ASSAULT => {
                     self.av_reset_ground_challenge(faction_id);
                     self.av_set_questgiver_flag(npc, true);
                     self.av_set_player_go_status(faction_id, assault::GROUND_ASSAULT, true);
-                    // UNMODELED: assault-order grant 17442 (horde) /
-                    // 17353 (alliance) when not already held.
+                    // Assault-order grant 17442 (horde) / 17353 (alliance),
+                    // S16 (`battleground_alterac.cpp:3473-3490`).
+                    self.av_grant_unheld(player, if horde { 17442 } else { 17353 });
                 }
                 c if c == challenge::NB_CHALLENGES => menu_text = Some(6784),
                 c if c == challenge::NB_CHALLENGES + 1 => menu_text = Some(6780),
