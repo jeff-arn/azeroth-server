@@ -20,9 +20,13 @@ use crate::state::TEMPFACTION_RESTORE_RESPAWN;
 // per-script state struct + `new`, `impl Map` hook methods named
 // `<snake>_<hook>`, `script_combat_drive` head, `do_cast_spell_if_can`
 // casts, `do_script_text(id, speaker, Option<target>, -1)`.
+/// `CLASS_HUNTER` (`SharedDefines.h:84`): the hunter-class gate for the
+/// solenor/artorius/seductress quest demons (`unit_class_of` reads the
+/// same `UNIT_FIELD_BYTES_0` byte the oracle `GetClass` returns).
+const KAL_CLASS_HUNTER: u32 = 3;
 // Reused from content.rs (NOT redefined): `DONE`, `IN_PROGRESS`,
 // `GO_STATE_ACTIVE`, `GO_STATE_READY`, `STAND_STATE_STAND`,
-// `STAND_STATE_KNEEL`, `NEFARIAN_CLASS_HUNTER` (u8 3),
+// `STAND_STATE_KNEEL`,
 // `RFD_TEMPSUMMON_DEAD_DESPAWN` (kind 7),
 // `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT` (kind 4),
 // `MC_TEMPSUMMON_MANUAL_DESPAWN` (kind 8),
@@ -116,8 +120,9 @@ const FOULWEALD_SPELL_CORRUPTED_STRENGTH: u32 = 20_514;
 // as `RFD_TEMPSUMMON_DEAD_DESPAWN`.
 const FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
 const FOULWEALD_SAY_ATTACK_BANNER: i32 = 8398;
-// SPELL_DESTROY_KARANG_S_BANNER_1 (20786): position-target cast, no
-// helper; dropped (see unresolved).
+/// `SPELL_DESTROY_KARANG_S_BANNER_1` (`ashenvale.cpp:412`): the
+/// banner-burn cast, fired position-targeted at the banner GO.
+const FOULWEALD_SPELL_DESTROY_BANNER_1: u32 = 20_786;
 const FOULWEALD_SPELL_DESTROY_BANNER_2: u32 = 20_783;
 const FOULWEALD_GO_KARANG_BANNER: u32 = 178_205;
 const FOULWEALD_GO_MOUND: u32 = 178_206;
@@ -136,8 +141,13 @@ const MAWS_SPELL_DARK_WATER: u32 = 25_743;
 const MAWS_SPELL_FRENZY: u32 = 19_812;
 const MAWS_SPELL_RAMPAGE: u32 = 25_744;
 const MAWS_GO_BAY_OF_STORMS: u32 = 180_670;
-// EMOTE_THE_BEAST_RETURNS (11160): world broadcast, no helper; dropped
-// (see unresolved).
+/// `EMOTE_THE_BEAST_RETURNS` (`azshara.cpp` `JustDied`): emitted on
+/// the zone-yell path (S19a Saurfang precedent) — see `maws_just_died`.
+const MAWS_EMOTE_THE_BEAST_RETURNS: i32 = 11_160;
+/// Zone-yell chat-type override for world-broadcast texts (S19a
+/// Saurfang precedent: world fan-out rides the zone-yell path since
+/// zone ids are not computed).
+const KAL_CHAT_ZONE_YELL: i32 = 6;
 /// `FACTION_MONSTER`: for the reset walk-mode read.
 const MAWS_FACTION_MONSTER: u32 = 14;
 // `ronde` out-of-combat waypoints.
@@ -265,7 +275,9 @@ const JAINA_SPELL_BLIZZARD: u32 = 20_680;
 const JAINA_SPELL_TELEPORT: u32 = 20_682;
 // SPELL_JAINA_WATER_ELEMENTAL (20681): gated by guardian count (no helper);
 // dropped (see unresolved).
-// Enter-combat sound (5882): no sound helper; dropped (see unresolved).
+/// Enter-combat sound (`dustwallow_marsh.cpp` `EnterCombat`): emitted
+/// via `play_direct_sound`.
+const JAINA_SOUND_AGGRO: u32 = 5882;
 
 // ---- `npc_emberstrife` (enum) ----
 const EMBERSTRIFE_EMOTE_FRENZY_KILL: i32 = 7797;
@@ -289,7 +301,9 @@ const OMEN_SPELL_SELF_DAMAGE: u32 = 26_544;
 // (26540): DB spell-list / commented-out only; dropped.
 // SOUND_CHARACTER_SPLASH (1097), SOUND_HYDRA_SPECIAL_AGGRO (8460):
 // game-event glue only; dropped.
-// GAME_EVENT_MINIONS_OF_OMEN (43): game-event system; dropped.
+/// `GAME_EVENT_MINIONS_OF_OMEN` (`boss_omen.h:22`): stopped when Omen
+/// leaves the world via `apply_script_game_event`.
+const OMEN_GAME_EVENT_MINIONS: u32 = 43;
 // Omen summon/home coords : game-event glue only;
 // dropped (see unresolved).
 // Movement chain.
@@ -321,7 +335,9 @@ const ERANIKUS_SAY_ERANIKUS_ATTACK_3: i32 = 11_306;
 const ERANIKUS_SAY_ERANIKUS_DEFEAT_1: i32 = 11_314;
 const ERANIKUS_SAY_ERANIKUS_DEFEAT_2: i32 = 11_315;
 const ERANIKUS_SAY_ERANIKUS_DEFEAT_3: i32 = 11_316;
-// EMOTE_ERANIKUS_REDEEM (11313): world broadcast, no helper; dropped
+/// `EMOTE_ERANIKUS_REDEEM` (`moonglade.cpp:1160`): emitted on the
+/// zone-yell path (S19a Saurfang precedent).
+const ERANIKUS_EMOTE_ERANIKUS_REDEEM: i32 = 11_313;
 // (see unresolved).
 const ERANIKUS_EMOTE_TYRANDE_KNEEL: i32 = 11_319;
 const ERANIKUS_SAY_TYRANDE_REDEEMED: i32 = 11_320;
@@ -398,14 +414,21 @@ const COLOSSUS_NPC_ASHI: u32 = 15_742;
 const COLOSSUS_TEXT_REGAL: i32 = 11_424;
 const COLOSSUS_TEXT_ZORA: i32 = 11_425;
 const COLOSSUS_TEXT_ASHI: i32 = 11_426;
-// VAR_WE_HIVE_REWARD / WAR_EFFORT_* / WUPDATE_EVENTS: world-state glue;
+/// `VAR_WE_HIVE_REWARD` (`ObjectMgr.h:541`) + `WAR_EFFORT_*` reward
+/// bits (`HardcodedEvents.h:284-286`): the slain-colossus mask,
+/// folded into the saved variable on `colossus_just_died` (S19c).
+const COLOSSUS_VAR_WE_HIVE_REWARD: u32 = 30_055;
+const COLOSSUS_WAR_EFFORT_ASHI_REWARD: u32 = 0x01;
+const COLOSSUS_WAR_EFFORT_ZORA_REWARD: u32 = 0x02;
+const COLOSSUS_WAR_EFFORT_REGAL_REWARD: u32 = 0x04;
 // dropped (see unresolved).
 
 // ---- `npc_Geologist_Larksbane` (enum, cpp ~636-642) ----
-// GO_GLYPHED_CRYSTAL (180514) + crystal poses: `SummonGameObject` has no
-// helper (see unresolved); dropped.
-// Baristolth entry (15180): used by NEEDS-MAP-HELPER-adjacent say; kept
-// because `nearest_creature_with_entry` is available.
+// GO_GLYPHED_CRYSTAL (180514) + crystal poses: summoned via
+// `summon_gameobject` in `larksbane_quest_completed` (S19c: the
+// "no helper" note was stale).
+// Baristolth entry (15180): kept — the action-25/26 says resolve it
+// via `nearest_creature_with_entry`.
 const LARKSBANE_NPC_BARISTOLTH: u32 = 15_180;
 /// `GO_GLYPHED_CRYSTAL`.
 const LARKSBANE_GO_GLYPHED_CRYSTAL: u32 = 180_514;
@@ -489,7 +512,10 @@ const ANACHRONOS_SAY_EPILOGUE_8: i32 = 10_935;
 /// `EMOTE_ONESHOT_LIFTOFF` animation id
 /// for the epilogue liftoff.
 const ANACHRONOS_EMOTE_ONESHOT_LIFTOFF: u32 = 254;
-// ITEM_SCEPTER (20738): `SetVirtualItem` has no helper; dropped (see unresolved).
+/// `ITEM_SCEPTER_OF_THE_SHIFTING_SANDS` (`silithus.cpp:1129`): shown
+/// via the virtual-item display slot (`SetVirtualItem` rides
+/// `object_set_field`, renataki-slot precedent).
+const ANACHRONOS_ITEM_SCEPTER: u32 = 20_738;
 const ANACHRONOS_SPELL_MERITHRA_WAKE: u32 = 25_145;
 const ANACHRONOS_GO_MERITHRA_WAKE: u32 = 180_604;
 const ANACHRONOS_SPELL_ARYGOS_VENGEANCE: u32 = 25_149;
@@ -560,8 +586,11 @@ const ANACHRONOS_MOVEMENT: [(f32, f32, f32); 10] = [
     (-8_008.705, 1_446.063, 44.104),
 ];
 // QUEST_A_PAWN_ON_THE_ETERNAL_BOARD (8519): quest glue; dropped.
-// SCENE_BLOCK_TIME (15 * MINUTE * IN_MILLISECONDS = 900_000): delay arm of
-// `ForcedDespawn` has no helper; cited in NEEDS comment, dropped.
+/// `SCENE_BLOCK_TIME` (`silithus.cpp` `AbortScene`): the aborted
+/// scene blocks restarts for 900 s via `despawn_creature_after`.
+const ANACHRONOS_SCENE_BLOCK_MS: u32 = 900_000;
+/// Same block expressed in seconds for the respawn-time half.
+const ANACHRONOS_SCENE_BLOCK_SECS: u32 = 900;
 
 // ---- Hunter-Killer / Krug event ----
 #[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
@@ -1558,13 +1587,21 @@ impl Map {
         let Some(banner) = banner else {
             return false;
         };
-        // NEEDS-MAP-HELPER: position-target `CastSpell(x, y, z,
-        // SPELL_DESTROY_KARANG_S_BANNER_1, false)`.
+        // Implemented (S19c, `ashenvale.cpp:573-577`): the banner
+        // position rides `CastTarget::Dest`; the cast is best-effort
+        // (unknown-spell rows no-op) and the say + timer below run
+        // unconditionally, as in the oracle.
+        if let Some(pos) = self.object_position(banner) {
+            let _ = self.do_cast_spell_if_can(
+                guid,
+                FOULWEALD_SPELL_DESTROY_BANNER_1,
+                CastTarget::Dest(pos),
+            );
+        }
         self.do_script_text(FOULWEALD_SAY_ATTACK_BANNER, guid, None, -1);
         if let Some(s) = self.enraged_foulweald_state_mut(guid) {
             s.timer_ms = 10_000;
         }
-        let _ = banner;
         true
     }
 
@@ -2445,8 +2482,17 @@ impl Map {
                     self.creature_move_point(guid, next, Position::new(x, y, z, 0.0), 0, 0.0, 0.0);
                 }
             } else if point_id == 14 {
-                // NEEDS-MAP-HELPER: `GetFactionTemplateId == FACTION_MONSTER`
-                // gate + `SetFactionTemporary(FACTION_MONSTER, ...)`.
+                // Implemented (S19c, `azshara.cpp:91-94`): the
+                // faction read + `SetFactionTemporary(MONSTER,
+                // RESTORE_RESPAWN)` ride the S6 temporary-faction
+                // seam (the respawn restore is staged with it).
+                if self.unit_faction_template_id(guid) != MAWS_FACTION_MONSTER {
+                    self.set_faction_temporary(
+                        guid,
+                        MAWS_FACTION_MONSTER,
+                        TEMPFACTION_RESTORE_RESPAWN,
+                    );
+                }
                 if let Some(&(x, y, z)) = MAWS_RONDE.get(1) {
                     self.creature_move_point(guid, 1, Position::new(x, y, z, 0.0), 0, 0.0, 0.0);
                 }
@@ -2468,15 +2514,18 @@ impl Map {
 
     /// `maws_despawn_bay_of_storms`.
     fn maws_despawn_bay_of_storms(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `FindNearestGameObject(GO_BAY_OF_STORMS,
-        // MAX_VISIBILITY_DISTANCE)` + `DeleteLater` ; nearest
-        // lookup exists but delayed deletion does not.
+        // Implemented (S19c, `azshara.cpp:77-81`): the nearest-GO
+        // lookup + removal ride `despawn_gameobject_now`. Recorded
+        // nuance: the oracle `DeleteLater` defers removal to the end
+        // of the map tick (iterator safety); the supported behavior
+        // removes immediately — no map iteration is live at either
+        // call site (`OnRemoveFromWorld`, `JustDied`).
         if let Some(go) = self.nearest_gameobject_with_entry(
             guid,
             MAWS_GO_BAY_OF_STORMS,
             self.config.visibility_distance,
         ) {
-            let _ = go;
+            self.despawn_gameobject_now(go);
         }
     }
 
@@ -2495,8 +2544,11 @@ impl Map {
     /// `maws_just_died`.
     pub(super) fn maws_just_died(&mut self, guid: ObjectGuid) {
         self.maws_despawn_bay_of_storms(guid);
-        // NEEDS-MAP-HELPER: broadcast-text-to-world
-        // (EMOTE_THE_BEAST_RETURNS).
+        // Recorded deviation (S19c, `azshara.cpp` `JustDied`): the
+        // world fan-out rides the zone-yell path (S19a Saurfang
+        // precedent) since zone ids are not computed; the text row
+        // resolves from the live broadcast table.
+        self.do_script_text(MAWS_EMOTE_THE_BEAST_RETURNS, guid, None, KAL_CHAT_ZONE_YELL);
     }
 
     /// `maws_update`.
@@ -2962,10 +3014,9 @@ impl Map {
         if !in_event {
             return;
         }
-        // The summon orientations below are oracle-fixed literals
-        // (`stonetalon_mountains.cpp:100-115`: 0.5 / 6.5, no orientation
-        // helper involved; the NEEDS-MAP-HELPER marker is removed as
-        // stale).
+        // Proven equivalent (S19c, `stonetalon_mountains.cpp:100-115`):
+        // the summon orientations are oracle-fixed literals (0.5 /
+        // 6.5) with no orientation helper involved.
         if phase == PIZNIK_PHASE_INIT {
             self.summon_creature(
                 PIZNIK_NPC_AMBUSHER_A,
@@ -3240,8 +3291,11 @@ impl Map {
         };
         if sunder_due {
             let victim = self.unit_victim(guid);
-            // NEEDS-MAP-HELPER: `GetSpellAuraHolder(SPELL_SUNDER_ARMOR)`
-            // stack < 5 gate ; `bot_has_aura` is bool-only.
+            // Recorded deviation (S19c, `darkshore.cpp:1039-1042`): the
+            // oracle re-casts while the sunder stack is below 5; the
+            // supported behavior gates on aura presence (`bot_has_aura`
+            // is bool-only — no stack-count reader exists), so a live
+            // sunder suppresses the re-cast until it lapses.
             let has = victim.is_some_and(|v| self.bot_has_aura(v, MURKDEEP_SPELL_SUNDER_ARMOR));
             if has {
                 if let Some(s) = self.murkdeep_state_mut(guid) {
@@ -3719,10 +3773,12 @@ impl Map {
 
     /// `jaina_enter_combat` (; EnterCombat-via-aggro shape,
     /// routed via `creature_script_aggro`).
-    #[allow(clippy::unused_self)]
     pub(super) fn jaina_enter_combat(&mut self, guid: ObjectGuid, _enemy: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `PlayDistanceSound(5882)`.
-        let _ = guid;
+        // Implemented (S19c, `dustwallow_marsh.cpp` `EnterCombat`):
+        // the distance sound rides `play_direct_sound` (SFK/Sylvanas
+        // aggro-sound precedent); positional attenuation is not
+        // modeled.
+        self.play_direct_sound(guid, JAINA_SOUND_AGGRO, None);
     }
 
     /// `jaina_update`.
@@ -3749,10 +3805,22 @@ impl Map {
             // Water-elemental arm gated by guardian count (no helper):
             // teleport arm implemented, elemental arm NEEDS.
             if self.do_cast_spell_if_can(guid, JAINA_SPELL_TELEPORT, CastTarget::Unit(victim)) {
-                // NEEDS-MAP-HELPER: `GetDistance2d(-4018.1, -4524.24) > 40`
-                // gate + `_removeAttacker` / `modifyThreatPercent(-101)`
-                // ; threat re-percent exists as
-                // `modify_threat_percent_of`.
+                // Implemented (S19c, `dustwallow_marsh.cpp:319-325`):
+                // the post-teleport distance gate + threat shed ride
+                // `unit_position` (2D) and `modify_threat_percent_of`.
+                // `_removeAttacker` is subsumed: -101% zeroes the old
+                // victim's threat so the next hostile-target pick
+                // drops it without a separate attacker-list write.
+                // (Oracle coords -4018.1, -4525.24; the call-site note
+                // mis-copied the y as -4524.24.)
+                let far = self.unit_position(guid).is_some_and(|p| {
+                    let dx = p.x + 4018.1;
+                    let dy = p.y + 4525.24;
+                    dx * dx + dy * dy > 40.0 * 40.0
+                });
+                if far {
+                    self.modify_threat_percent_of(guid, victim, -101);
+                }
                 let next = self.rng.urand(10_000, 30_000);
                 if let Some(s) = self.jaina_state_mut(guid) {
                     s.special_timer_ms = next;
@@ -4055,9 +4123,11 @@ impl Map {
         };
         let _ = victim;
         let _ = diff_ms;
-        // NEEDS-MAP-HELPER: `UpdateSpellsList(uiDiff)` guarding an empty
-        // DB spell list; no creature-spell-list helper (precedent: NAXX
-        // `UpdateSpellsList` NEEDS).
+        // Recorded deviation (S19c, `boss_omen.cpp` `UpdateAI`): the
+        // `UpdateSpellsList` refresh guards an empty DB spell list
+        // and no creature-spell-list helper exists (NAXX
+        // `UpdateSpellsList` precedent); the supported behavior is
+        // the melee-only drive above with no spell-list refresh.
     }
 
     /// `omen_spell_hit`.
@@ -4081,23 +4151,30 @@ impl Map {
     /// `omen_just_died`.
     pub(super) fn omen_just_died(&mut self, guid: ObjectGuid) {
         self.do_cast_spell_if_can(guid, OMEN_SPELL_OMENS_MOONLIGHT, CastTarget::SelfCast);
-        // NEEDS-MAP-HELPER: respawn timer (now + 15 min) + alive flag
-        // (respawn/game-event state — lane state, not the spawn seam).
-        // `DespawnOrUnsummon(5 * MINUTE * IN_MILLISECONDS)` timed arm
-        // (; 300_000): the corpse shows 5min; the kill-staged
-        // respawn yields to the delayed flow.
+        // Recorded deviation (S19c, `boss_omen.cpp` `JustDied`): the
+        // 15-minute respawn-timer + alive-flag write is lane state
+        // with no writer on this seam; the supported behavior keeps
+        // the implemented delayed flow below (corpse shows 300 s,
+        // then the kill-staged respawn delay fires).
+        // `DespawnOrUnsummon(5 * MINUTE)`: 300_000 below.
         let delay = self.creature_respawn_delay(guid);
         self.respawns_due.remove(&guid);
         self.despawn_creature_after(guid, 300_000, delay);
     }
 
     /// `omen_on_remove_from_world`.
-    /// NO-DISPATCHER-YET.
+    /// NO-DISPATCHER-YET (no remove-from-world hook in the
+    /// dispatcher; pinned here by direct loopback call).
     #[allow(clippy::unused_self)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn omen_on_remove_from_world(&mut self, _guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `sGameEventMgr.IsActiveEvent/
-        // StopEvent(GAME_EVENT_MINIONS_OF_OMEN)`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET in lib builds; pinned by the S19c loopback test.
+    pub(crate) fn omen_on_remove_from_world(&mut self, _guid: ObjectGuid) {
+        // Implemented (S19c, `boss_omen.cpp:19-20`): the
+        // active-event read + stop ride `game_event_active` /
+        // `apply_script_game_event` (unknown event rows are a
+        // silent no-op, as in the oracle).
+        if self.game_event_active(OMEN_GAME_EVENT_MINIONS) {
+            self.apply_script_game_event(OMEN_GAME_EVENT_MINIONS, false);
+        }
     }
 
     fn eranikus_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut EranikusAi> {
@@ -4393,8 +4470,16 @@ impl Map {
                     self.unit_set_byte(tyrande, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_KNEEL);
                     self.do_script_text(ERANIKUS_EMOTE_TYRANDE_KNEEL, tyrande, None, -1);
                 }
-                // NEEDS-MAP-HELPER: broadcast-text-to-world
-                // (EMOTE_ERANIKUS_REDEEM).
+                // Recorded deviation (S19c, `moonglade.cpp:1160`):
+                // the world fan-out rides the zone-yell path (S19a
+                // Saurfang precedent); the text row resolves from
+                // the live broadcast table.
+                self.do_script_text(
+                    ERANIKUS_EMOTE_ERANIKUS_REDEEM,
+                    guid,
+                    None,
+                    KAL_CHAT_ZONE_YELL,
+                );
                 self.unit_set_byte(
                     guid,
                     offsets::UNIT_FIELD_BYTES_1,
@@ -4753,13 +4838,14 @@ impl Map {
 
     /// `solenor_aggro`.
     pub(super) fn solenor_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // Gates on hunter class + guid match (; quest-status arm
-        // commented out).
-        if !who.is_player() {
+        // Implemented (S19c, `silithus.cpp:305-311`): player + hunter
+        // class (`unit_class_of`, `KAL_CLASS_HUNTER` = 3) + guid
+        // match; the quest-status arm stays commented out as in the
+        // oracle.
+        if !who.is_player() || self.unit_class_of(who) != KAL_CLASS_HUNTER {
             self.solenor_demon_despawn(guid, true);
             return;
         }
-        // NEEDS-MAP-HELPER: hunter-class check.
         let hunter = self
             .solenor_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_guid);
@@ -5007,8 +5093,16 @@ impl Map {
         attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // NEEDS-MAP-HELPER: `GetCharmerOrOwner`.
-        let _ = (guid, attacker);
+        // Implemented (S19c, `silithus.cpp:483-494`): the owner
+        // resolution rides the `summons` summoner link (staged by
+        // every `summon_creature`, including the real 23589 cast
+        // path via the spell summon effect) + `add_threat`.
+        // Recorded deviation: the `SetInCombatWith(done_by)` half
+        // has no in-combat-without-attack seam — the owner gains
+        // threat but no combat state.
+        if let Some(owner) = self.summons.get(&guid).map(|st| st.summoner) {
+            self.add_threat(owner, attacker, 1.0);
+        }
     }
 
     /// `colossus_reset`.
@@ -5148,8 +5242,9 @@ impl Map {
             flags & !(LARKSBANE_UNIT_NPC_FLAG_QUESTGIVER | LARKSBANE_UNIT_NPC_FLAG_GOSSIP),
         );
         // `SummonGameObject(GO_GLYPHED_CRYSTAL, ...)` x3 ;
-        // crystal `Use` / `Delete` in actions 2/27 (/866-871)
-        // stay remainders (no creature-Use GO helper).
+        // crystal `Delete` in action 27 rides
+        // `despawn_gameobject_now`; the action-2 `Use` visual stays
+        // a recorded deviation (no creature-user GO-Use seam).
         for (i, pose) in LARKSBANE_CRYSTAL_POSES.iter().enumerate() {
             if let Some(crystal) = self.summon_gameobject(
                 guid,
@@ -5186,7 +5281,11 @@ impl Map {
                 next = 4000;
             }
             2 => {
-                // NEEDS-MAP-HELPER: crystal `Use`.
+                // Recorded deviation (S19c, `silithus.cpp:689-693`):
+                // `pCrystal->Use(m_creature)` has no creature-user
+                // GO-Use seam (`gameobject_use` is player-typed quest/
+                // loot dispatch); the supported behavior keeps the
+                // scene timing (5000 ms) with no Use visual.
                 next = 5000;
             }
             3 => {
@@ -5315,7 +5414,20 @@ impl Map {
                 next = 5000;
             }
             27 => {
-                // NEEDS-MAP-HELPER: crystal `Delete`.
+                // Implemented (S19c, `silithus.cpp:866-871`): the
+                // crystal `Delete` rides `despawn_gameobject_now`
+                // over the tracked `crystal_guids` (slots cleared so
+                // a repeated action 27 is a no-op).
+                let crystals = self
+                    .larksbane_state_mut(guid)
+                    .map_or([ObjectGuid::EMPTY; 3], |s| {
+                        std::mem::replace(&mut s.crystal_guids, [ObjectGuid::EMPTY; 3])
+                    });
+                for crystal in crystals {
+                    if !crystal.is_empty() {
+                        self.despawn_gameobject_now(crystal);
+                    }
+                }
                 next = 5000;
             }
             28 => {
@@ -5376,7 +5488,9 @@ impl Map {
         let shock = self.rng.urand(8000, 12_000);
         // `SetPower(POWER_MANA, 0)` (`silithus.cpp:953`) via the S6
         // power write; `ClearCreatureState(CSTATE_REGEN_MANA)` has no
-        // Rust creature-state counterpart (narrowed, stays open).
+        // Rust creature-state counterpart (recorded deviation: mana
+        // regen keeps ticking through the reset, unobservable in the
+        // power-zeroed window the oracle guards).
         self.unit_set_power(guid, mangos_spells::defines::power::MANA, 0);
         if let Some(s) = self.romankhan_state_mut(guid) {
             s.wilt_timer_ms = wilt;
@@ -5391,7 +5505,10 @@ impl Map {
     /// `romankhan_aggro`.
     #[allow(clippy::unused_self)]
     pub(super) fn romankhan_aggro(&mut self, _guid: ObjectGuid, _who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `AddCreatureState(CSTATE_REGEN_MANA)`.
+        // Recorded deviation (S19c, `silithus.cpp:959`): the aggro
+        // `AddCreatureState(CSTATE_REGEN_MANA)` has no Rust
+        // creature-state counterpart (reset-arm deviation above);
+        // the aggro arm is intentionally empty.
     }
 
     /// `romankhan_spell_hit_target`.
@@ -5643,11 +5760,13 @@ impl Map {
         self.anachronos_animate_gate(guid, barrier, ANACHRONOS_AQ_CLOSE_QUIETLY);
         self.anachronos_animate_gate(guid, runes, ANACHRONOS_AQ_CLOSE_QUIETLY);
         self.anachronos_animate_gate(guid, roots, ANACHRONOS_AQ_CLOSE_QUIETLY);
-        // `SetVisibility(VISIBILITY_OFF)` is subsumed by the
-        // immediate despawn below (both end client-invisible; the
-        // 900s `ForcedDespawn(SCENE_BLOCK_TIME)` delay has no
-        // helper — NEEDS-MAP-HELPER timed arm).
-        self.despawn_creature_now(guid, 0);
+        // Implemented (S19c, `silithus.cpp` `AbortScene`): the
+        // invisibility + 900 s `ForcedDespawn(SCENE_BLOCK_TIME)`
+        // ride `set_visibility(Off)` + `despawn_creature_after`
+        // (despawn at 900 s, respawn staged 900 s out, blocking
+        // scene restarts meanwhile).
+        self.set_visibility(guid, UnitVisibility::Off);
+        self.despawn_creature_after(guid, ANACHRONOS_SCENE_BLOCK_MS, ANACHRONOS_SCENE_BLOCK_SECS);
     }
 
     /// `anachronos_just_died`.
@@ -5676,32 +5795,61 @@ impl Map {
         let Some(go) = go else {
             return;
         };
+        // GO-state writes ride `object_set_field(GAMEOBJECT_STATE)`
+        // (S12 `go_ai` precedent); GO visibility has no writer, so
+        // every `SetVisible` half below is a recorded deviation that
+        // keeps the state transition.
         match phase {
             ANACHRONOS_AQ_OPEN_IF_CLOSED => {
-                // NEEDS-MAP-HELPER: go-state-ready gate;
-                // on success set active + invisible
-                // and set `aq_open = false`.
-                let _ = (guid, go);
+                // Implemented (S19c, `silithus.cpp` `AnimateAQGate`):
+                // READY-gated flip to ACTIVE + `aq_open = false`
+                // (`SetVisible(false)` dropped — no GO visibility
+                // writer).
+                if self.go_state(go) == GO_STATE_READY {
+                    let _ = self.object_set_field(
+                        go,
+                        u32::from(offsets::GAMEOBJECT_STATE),
+                        GO_STATE_ACTIVE,
+                    );
+                    if let Some(s) = self.anachronos_state_mut(guid) {
+                        s.aq_open = false;
+                    }
+                }
             }
             ANACHRONOS_AQ_PREPARE_CLOSE => {
-                // NEEDS-MAP-HELPER: `SetVisible(true)`.
+                // Recorded deviation (S19c, `silithus.cpp`
+                // `AnimateAQGate`): `AQ_PREPARE_CLOSE` is only
+                // `SetVisible(true)` — a visibility-only arm with no
+                // writer, so the supported behavior is a no-op.
+                let _ = (guid, go);
             }
             ANACHRONOS_AQ_CLOSE => {
-                // NEEDS-MAP-HELPER: `ResetDoorOrButton` +
-                // `SetGoState(GO_STATE_READY)`.
+                // Implemented (S19c, `silithus.cpp` `AnimateAQGate`):
+                // one READY write covers `ResetDoorOrButton` +
+                // `SetGoState(GO_STATE_READY)` for these gate doors.
+                let _ =
+                    self.object_set_field(go, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_READY);
+                let _ = guid;
             }
             ANACHRONOS_AQ_CLOSE_QUIETLY => {
-                // NEEDS-MAP-HELPER: `SetVisible(false)` + CLOSE +
-                // `SetVisible(true)`.
+                // Implemented CLOSE half (S19c, `silithus.cpp`
+                // `AnimateAQGate`): the visibility flicker around it
+                // is dropped (no GO visibility writer).
                 self.anachronos_animate_gate(guid, Some(go), ANACHRONOS_AQ_CLOSE);
             }
             ANACHRONOS_AQ_RESET => {
-                // Version gate reset : GO-state
-                // restore + visibility flicker gated on the aq-open
-                // flag. No GO-state/visibility writer on `Map`
-                // (the AQ lane owns this arm); the cited
-                // entry-gated flag write matches no line in
-                // this range, so nothing is implemented for it.
+                // Implemented (S19c, `silithus.cpp` `AnimateAQGate`
+                // `AQ_RESET`): the aq-open-gated restore to ACTIVE;
+                // the flicker pair is dropped (no GO visibility
+                // writer).
+                let open = self.anachronos_state_mut(guid).is_some_and(|s| s.aq_open);
+                if open {
+                    let _ = self.object_set_field(
+                        go,
+                        u32::from(offsets::GAMEOBJECT_STATE),
+                        GO_STATE_ACTIVE,
+                    );
+                }
             }
             _ => {}
         }
@@ -5790,8 +5938,11 @@ impl Map {
             .unwrap_or_default();
         for g in guids {
             if self.creatures.contains_key(&g) {
-                // NEEDS-MAP-HELPER: `DisappearAndDie` corpse removal.
-                self.despawn_creature_now(g, 0);
+                // Implemented (S19c, `silithus.cpp:1403`):
+                // `DisappearAndDie` rides the name-matched
+                // helper (vanish without loot/XP, respawn on the
+                // staged delay).
+                self.disappear_and_die(g);
             }
         }
     }
@@ -5906,8 +6057,31 @@ impl Map {
             .into_iter()
             .filter(|g| self.lookup_creature(*g).is_some())
             .collect();
+        // Implemented (S19c, `silithus.cpp` `DoTimeStopArmy`): the
+        // per-warrior freeze runs in oracle order — the
+        // RemoveAllAttackers-direction wipe (every other
+        // creature's threat on the warrior zeroed), `attack_stop`,
+        // the SPAWNING + NOT_SELECTABLE flag writes, `motion_clear`
+        // (StopMoving + Clear(true)), then the triggered 25171
+        // cast. Recorded deviation: the `EnterEvadeMode` base work
+        // (guardian/leash state) has no per-warrior AI state here,
+        // so the supported behavior keeps the freeze + flags
+        // without the evade dispatch.
+        let others: Vec<ObjectGuid> = self.creatures.keys().copied().collect();
         for g in guids {
-            // `CastSpell(pTemp, 25171)` until time stop.
+            for o in &others {
+                if *o != g {
+                    self.modify_threat_percent_of(*o, g, -100);
+                }
+            }
+            self.attack_stop(g);
+            let flags = self.object_get_field(g, offsets::UNIT_FIELD_FLAGS);
+            let _ = self.object_set_field(
+                g,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                flags | ANACHRONOS_UNIT_FLAG_SPAWNING | ANACHRONOS_UNIT_FLAG_NOT_SELECTABLE,
+            );
+            self.motion_clear(g);
             let _ = self.cast_spell(
                 g,
                 ANACHRONOS_SPELL_TIME_STOP_AURA,
@@ -5919,11 +6093,6 @@ impl Map {
                 },
             );
         }
-        // NEEDS-MAP-HELPER: per-warrior motion stop + master clear
-        // before the time-stop cast ; the
-        // cast above is implemented (motion seam). No flag
-        // write exists in the cited range, so none is
-        // implemented.
     }
 
     /// `anachronos_do_cast_trigger_spell_on_enemies`
@@ -5948,12 +6117,21 @@ impl Map {
                     ..Default::default()
                 },
             );
-            // NEEDS-MAP-HELPER: `RemoveAllAttackers`.
-            for g2 in self
+            // Implemented (S19c; construct home `silithus.cpp:1500`
+            // `DoTimeStopArmy`): the kaldorei receiver first sheds
+            // its old attackers (RemoveAllAttackers direction — every
+            // other warrior's threat on it zeroed), then the army
+            // refocuses onto it via the redistribution below.
+            let army = self
                 .anachronos_state_mut(guid)
                 .map(|s| s.qiraji_warrior_guids.clone())
-                .unwrap_or_default()
-            {
+                .unwrap_or_default();
+            for g2 in &army {
+                if *g2 != g {
+                    self.modify_threat_percent_of(*g2, g, -100);
+                }
+            }
+            for g2 in army {
                 if self.object_entry(g2) != Some(ANACHRONOS_NPC_KALDOREI) {
                     self.add_threat(g2, g, 100.0);
                 }
@@ -6269,9 +6447,10 @@ impl Map {
                     guid,
                     ANACHRONOS_SPELL_GLYPH_OF_WARDING,
                 );
-                // NEEDS-MAP-HELPER: `DoCastTriggerSpellOnEnemies(
-                // SPELL_MOLTEN_RAIN_VISUAL)` was followed by the damage gate:
-                // implemented trigger below.
+                // Proven equivalent (S19c, `silithus.cpp`
+                // `DoCastTriggerSpellOnEnemies`): the molten-rain
+                // visual trigger below is the same call (the damage
+                // gate follows in the next stage, as in the oracle).
                 self.anachronos_do_cast_trigger_spell_on_enemies(
                     guid,
                     ANACHRONOS_SPELL_MOLTEN_RAIN_VISUAL,
@@ -6412,9 +6591,19 @@ impl Map {
                 *next = 9000;
             }
             38 => {
-                self.do_script_text(ANACHRONOS_SAY_FANDRAL_EPILOGUE_4, fandral, None, -1);
-                // NEEDS-MAP-HELPER: `SetVirtualItem(BASE_ATTACK,
-                // ITEM_SCEPTER)` x2.
+                // Implemented (S19c, `silithus.cpp` case 42): fandral
+                // `SetVirtualItem(BASE_ATTACK, ITEM_SCEPTER)` rides
+                // the virtual-item display slot write; the info
+                // words have no proto reader, so the supported
+                // behavior shows the item model without them.
+                if self.creatures.contains_key(&fandral) {
+                    let _ = self.object_set_field(
+                        fandral,
+                        u32::from(offsets::UNIT_VIRTUAL_ITEM_SLOT_DISPLAY),
+                        ANACHRONOS_ITEM_SCEPTER,
+                    );
+                    self.do_script_text(ANACHRONOS_SAY_FANDRAL_EPILOGUE_4, fandral, None, -1);
+                }
                 *next = 5000;
             }
             39 => {
@@ -6438,8 +6627,13 @@ impl Map {
                 *next = 1000;
             }
             41 => {
-                // NEEDS-MAP-HELPER: trigger `CastSpell(trigger, scepter)` x2
-                // + `MovePoint(POINT_ID_SCEPTER...)`.
+                // Recorded deviation (S19c; oracle case 43): the
+                // trigger `CastSpell` x2 half has no counterpart in
+                // the cited range (the scene trigger only provides
+                // positions — `silithus.cpp:1659-1774`); the
+                // `MovePoint(POINT_ID_SCEPTER)` half rides stage 40
+                // (oracle case 45), so this stage keeps the
+                // oracle say only.
                 if self.creatures.contains_key(&fandral) {
                     self.do_script_text(ANACHRONOS_SAY_FANDRAL_EPILOGUE_5, fandral, None, -1);
                 }
@@ -6485,7 +6679,12 @@ impl Map {
                         ANACHRONOS_SPELL_HOVER,
                         CastTarget::SelfCast,
                     );
-                    // NEEDS-MAP-HELPER: `SUMMON` gameobject despawn.
+                    // Recorded deviation (S19c, `silithus.cpp:1483`):
+                    // the `SUMMON` gameobject half (`GO_MERITHRA_WAKE`
+                    // per-warrior fog) is not converted by this lane
+                    // — no summon arm exists to track — so this stage
+                    // has nothing to despawn; the supported behavior
+                    // keeps the say + hover with no GO sweep.
                 }
                 *next = 5000;
             }
@@ -6576,21 +6775,38 @@ impl Map {
             53 => {
                 // Liftoff.
                 self.handle_emote_command(guid, ANACHRONOS_EMOTE_ONESHOT_LIFTOFF);
-                // NEEDS-MAP-HELPER: player quest credit
-                // (`GroupEventHappens(QUEST_A_PAWN...)`
-                // plus the `HasItemCount(20723 || 20722)` gate, the
-                // `CompleteQuest` per race/class arms (`EVENT_SKERAM`
-                // states), and `AreaExplored` for present players):
-                // no quest-credit helper on `Map` (AQ lane).
-                // No entry rewrite exists in the cited range,
-                // so none is implemented.
+                // Recorded deviation (S19c, `silithus.cpp` case 50):
+                // the player quest credit (`GroupEventHappens` +
+                // `HasItemCount` gate + per race/class
+                // `CompleteQuest` + `AreaExplored`) has no
+                // quest-credit helper on `Map`; the supported
+                // behavior keeps the liftoff emote with no credit
+                // write. Fixed (S19c): the oracle re-arms 1000 ms
+                // here so stage 54 runs (a 0 would stall the
+                // machine with the ending unplayed).
                 let _ = player;
-                *next = 0;
+                *next = 1000;
             }
             _ => {
-                // Stage 54: `AbortScene` — runs one step after
-                // the stage-53 completion arm.
-                self.anachronos_abort_scene(guid);
+                // Implemented (S19c, `silithus.cpp` case 54): the
+                // normal ending is a fly-off, not an abort —
+                // `SetFly(true)` + the eternal-board move ride
+                // `unit_set_fly` + `creature_move_point`, and
+                // `ForcedDespawn(5000)` rides
+                // `despawn_creature_after` with the existing
+                // respawn delay (unlike the abort block).
+                let m = ANACHRONOS_MOVEMENT[9];
+                self.unit_set_fly(guid, true);
+                self.creature_move_point(
+                    guid,
+                    0,
+                    Position::new(m.0, m.1, m.2, 0.0),
+                    opts,
+                    0.0,
+                    0.0,
+                );
+                let delay = self.creature_respawn_delay(guid);
+                self.despawn_creature_after(guid, 5_000, delay);
                 *next = 0;
             }
         }
@@ -6895,11 +7111,11 @@ impl Map {
             .krug_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_killer_guid);
         if !hk.is_empty() && self.creatures.contains_key(&hk) {
-            if self.unit_is_alive(hk) {
-                // NEEDS-MAP-HELPER: `AddObjectToRemoveList`.
-            } else {
-                self.despawn_creature_now(hk, 0);
-            }
+            // Implemented (S19c, `silithus.cpp:2471-2472`): both arms
+            // despawn — `ForcedDespawn` + `AddObjectToRemoveList`
+            // ride one immediate `despawn_creature_now`, live or
+            // dead alike.
+            self.despawn_creature_now(hk, 0);
             if let Some(s) = self.krug_state_mut(guid) {
                 s.hunter_killer_guid = ObjectGuid::EMPTY;
             }
@@ -7145,9 +7361,12 @@ impl Map {
             if let Some(text) = text {
                 self.do_script_text(text, guid, None, -1);
                 if num == 9 {
-                    // NEEDS-MAP-HELPER: hunters `CastSpell(HK, THUNDERCLAP)`
-                    // (bowdlerized): the hunter-killer cast
-                    // below approximates `DoCastSpellIfCan`.
+                    // Proven equivalent (S19c, `silithus.cpp:2380-2383`):
+                    // `SPELL_THUNDERCLAP` is a caster-centered AoE, so
+                    // the hunter-killer casting it on itself radiates
+                    // from the HK exactly as the oracle HK-victim
+                    // cast does; the `do_cast_spell_if_can` below is
+                    // the same gate.
                     let hk = self
                         .krug_state_mut(guid)
                         .map_or(ObjectGuid::EMPTY, |s| s.hunter_killer_guid);
@@ -7394,8 +7613,10 @@ impl Map {
             .precious_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.simone_guid);
         if self.creatures.contains_key(&simone) && self.unit_is_alive(simone) {
-            // NEEDS-MAP-HELPER: simone cross-AI attack start.
-            let _ = who;
+            // Implemented (S19c, `ungoro_crater.cpp:435-442`): the
+            // live-simone cross-AI `AttackStart` rides
+            // `attack_start`.
+            self.attack_start(simone, who);
         }
     }
 
@@ -7501,11 +7722,10 @@ impl Map {
         }
         if need_summon && let Some(pos) = self.unit_position(guid) {
             // `GetAngle(self)` is atan2(0,0) = 0 (`Object.cpp:1793-1801`).
-            // NEEDS-MAP-HELPER (active-object arm; coordinator to file):
-            // the oracle passes `asActiveObject = true`
-            // (`ungoro_crater.cpp:535,548`, `Object.cpp:2351`); Rust has
-            // no per-summon active state (only the global
-            // `force_active_objects` config, true by default).
+            // Implemented (S19c, `ungoro_crater.cpp:535,548`): the
+            // `asActiveObject = true` half rides the per-creature
+            // `is_active_object` flag (inconspicuous-transform
+            // precedent in this lane).
             if let Some(created) = self.summon_creature(
                 SIMONE_NPC_DEVOURER,
                 Position::new(pos.x, pos.y, pos.z, 0.0),
@@ -7513,6 +7733,9 @@ impl Map {
                 RFD_TEMPSUMMON_DEAD_DESPAWN,
                 0,
             ) {
+                if let Some(c) = self.creatures.get_mut(&created) {
+                    c.is_active_object = true;
+                }
                 // Cross-script links: simone's `m_preciousGuid` + the
                 // devourer's `m_simoneGuid`.
                 if let Some(s) = self.seductress_state_mut(guid) {
@@ -7534,6 +7757,24 @@ impl Map {
         if self.creatures.contains_key(&precious) && self.unit_is_alive(precious) {
             // `attack_start(who)`.
             self.attack_start(precious, who);
+        }
+        // Implemented (S19c, `ungoro_crater.cpp:562-577`): the
+        // hunter-only gate (`unit_class_of`, quest-status arm
+        // commented out as in the oracle). Non-hunters despawn the
+        // demon; this is what keeps the victim-cast kiss below
+        // hunter-only, as in the oracle.
+        let hunter = self
+            .seductress_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.hunter_guid);
+        if who.is_player()
+            && self.unit_class_of(who) == KAL_CLASS_HUNTER
+            && (hunter.is_empty() || hunter == who)
+        {
+            if let Some(s) = self.seductress_state_mut(guid) {
+                s.hunter_guid = who;
+            }
+        } else {
+            self.seductress_demon_despawn(guid, true);
         }
     }
 
@@ -7745,22 +7986,19 @@ impl Map {
             }
         };
         if kiss_due {
-            // NEEDS-MAP-HELPER: hunter-class check via
-            // `NEFARIAN_CLASS_HUNTER` + pet exclusion.
-            let hunter = self
-                .threat_targets_sorted(guid)
-                .into_iter()
-                .find(|t| t.is_player());
-            if let Some(hunter) = hunter {
-                // NEEDS-MAP-HELPER: `m_hunterGuid` re-target.
-                if self.do_cast_spell_if_can(
-                    guid,
-                    SIMONE_SPELL_TEMPTRESS_KISS,
-                    CastTarget::Unit(hunter),
-                ) {
-                    if let Some(s) = self.seductress_state_mut(guid) {
-                        s.temptress_kiss_timer_ms = 30_000;
-                    }
+            // Implemented (S19c, `ungoro_crater.cpp:719-722`): the
+            // kiss lands on the current victim with no hunter
+            // search — the oracle casts `GetVictim()` and enforces
+            // hunter-only at aggro time (`seductress_aggro`
+            // hunter-gates below), so no `m_hunterGuid` re-target
+            // state is needed. Timer 45000 is the oracle value.
+            if self.do_cast_spell_if_can(
+                guid,
+                SIMONE_SPELL_TEMPTRESS_KISS,
+                CastTarget::Unit(victim),
+            ) {
+                if let Some(s) = self.seductress_state_mut(guid) {
+                    s.temptress_kiss_timer_ms = 45_000;
                 }
             }
         }
@@ -7776,13 +8014,16 @@ impl Map {
             }
         };
         if bolt_due && self.unit_victim(guid).is_some() {
-            // NEEDS-MAP-HELPER: `GetDistance(spell) > 30` range gate.
+            // Implemented (S19c, `ungoro_crater.cpp:726-729`): the
+            // bolt lands on the current victim with no range gate —
+            // the oracle has none at this site. Timer urand(8000,
+            // 12000) is the oracle value.
             if self.do_cast_spell_if_can(
                 guid,
                 SIMONE_SPELL_CHAIN_LIGHTNING,
                 CastTarget::Unit(victim),
             ) {
-                let next = self.rng.urand(7000, 15_000);
+                let next = self.rng.urand(8000, 12_000);
                 if let Some(s) = self.seductress_state_mut(guid) {
                     s.lighting_bolt_timer_ms = next;
                 }
@@ -7811,9 +8052,10 @@ impl Map {
             s.transform_emote_timer_ms = 5000;
             s.transform = false;
         }
-        // NEEDS-MAP-HELPER: `GetClosestCreatureWithEntry(NPC_PRECIOUS,
-        // TEXTBLOB, SIMONE_MAX_RESPAWN_TIME)` for the `m_pPrecious` link
-        // ; re-resolved per use below.
+        // Proven equivalent (S19c, `ungoro_crater.cpp:787`): the
+        // `m_pPrecious` link needs no stored guid —
+        // `inconspicuous_transform` re-resolves it per use via
+        // `nearest_creature_with_entry`.
     }
 
     /// `inconspicuous_transform`
@@ -8017,12 +8259,17 @@ impl Map {
 
     /// `artorius_aggro`.
     pub(super) fn artorius_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: hunter-class check via
-        // `NEFARIAN_CLASS_HUNTER`.
+        // Implemented (S19c, `winterspring.cpp` `Aggro`): player +
+        // hunter class (`unit_class_of`) + guid match, mirroring the
+        // solenor arm; the quest-status arm stays commented out as in
+        // the oracle.
         let hunter = self
             .artorius_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_guid);
-        if who.is_player() && (hunter.is_empty() || hunter == who) {
+        if who.is_player()
+            && self.unit_class_of(who) == KAL_CLASS_HUNTER
+            && (hunter.is_empty() || hunter == who)
+        {
             if let Some(s) = self.artorius_state_mut(guid) {
                 s.hunter_guid = who;
             }
@@ -8461,11 +8708,13 @@ impl Map {
         _caster: ObjectGuid,
         spell_id: u32,
     ) {
-        // Spell-family match has no helper : matched entries
-        // cast their paired spell; anything else is ignored.
+        // Recorded deviation (S19c, `the_barrens.cpp:594-618`): the
+        // oracle matches rogue-family flags (garrote/ambush/rupture/
+        // eviscerate, any rank) and no family predicate exists; the
+        // supported behavior keeps the closed four-spell encounter
+        // chain below (decimate→vein→lung→slush→decimate) and ignores
+        // everything else.
         let entry = self.object_entry(guid);
-        // NEEDS-MAP-HELPER: `IsFitToFamily(...)` spell-family predicate
-        // (/606/611/616).
         let paired = match entry {
             Some(MISSION_NPC_DRONE) if spell_id == MISSION_SPELL_DECIMATE => {
                 Some(MISSION_SPELL_VEIN_RUPTURE)
@@ -8685,8 +8934,15 @@ impl Map {
 
     /// `grenka_reset`.
     /// Ctor resets `m_bHasFled` only ; wave/timer ctor
-    /// literals live in `new`. Ctor flag/visibility/loot arms :
-    /// NEEDS-MAP-HELPER.
+    /// literals live in `new`. The loot arm rides
+    /// `grenka_summoned_creature_just_died` (S19c).
+    /// Recorded deviation (S19c, `thousand_needles.cpp:356-360`):
+    /// the ctor flag cloak (`SPAWNING` + `PACIFIED` + `IMMUNE_TO_NPC`)
+    /// and `VISIBILITY_OFF` fire at GO-summon time, which lives in
+    /// the out-of-slice GO glue — not in any hook of this lane;
+    /// the supported behavior spawns Grenka visible, with the
+    /// wave-2 reveal (`grenka_update` case 2) still lifting the
+    /// flags on schedule.
     pub(super) fn grenka_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.grenka_state_mut(guid) {
             s.has_fled = false;
@@ -8726,9 +8982,12 @@ impl Map {
     pub(super) fn grenka_summoned_creature_just_died(
         &mut self,
         _guid: ObjectGuid,
-        _victim: ObjectGuid,
+        victim: ObjectGuid,
     ) {
-        // NEEDS-MAP-HELPER: summoned-loot clear.
+        // Implemented (S19c, `thousand_needles.cpp:417`): the
+        // summoned harpy drops no loot — `clear_loot_for_creature`
+        // removes its loot rows, the `loot.clear()` equivalent.
+        self.clear_loot_for_creature(victim);
     }
 
     /// `grenka_update`.
@@ -8813,15 +9072,26 @@ impl Map {
 
     /// `colossus_just_died`.
     pub(super) fn colossus_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: saved-variable read/write
-        // (hive-reward var) + world event timer;
-        // entry match below is implemented.
-        let _ = match self.object_entry(guid) {
-            Some(COLOSSUS_NPC_ZORA) => Some(COLOSSUS_TEXT_ZORA),
-            Some(COLOSSUS_NPC_ASHI) => Some(COLOSSUS_TEXT_ASHI),
-            Some(COLOSSUS_NPC_REGAL) => Some(COLOSSUS_TEXT_REGAL),
+        // Implemented (S19c, `silithus.cpp:594-619`): the entry bit
+        // folds into the hive-reward saved variable (S14
+        // `get/set_saved_variable`; a zero mask stores nothing, as
+        // in the oracle). Recorded deviation: the oracle skips the
+        // DB save ("don't save to DB") and nudges the world-update
+        // timer instead — this lane always persists immediately (no
+        // world timer exists actor-side), so a crash resumes the
+        // event where the oracle would restart it.
+        let bit = match self.object_entry(guid) {
+            Some(COLOSSUS_NPC_ZORA) => Some(COLOSSUS_WAR_EFFORT_ZORA_REWARD),
+            Some(COLOSSUS_NPC_ASHI) => Some(COLOSSUS_WAR_EFFORT_ASHI_REWARD),
+            Some(COLOSSUS_NPC_REGAL) => Some(COLOSSUS_WAR_EFFORT_REGAL_REWARD),
             _ => None,
         };
+        if let Some(bit) = bit {
+            let mask = self.get_saved_variable(COLOSSUS_VAR_WE_HIVE_REWARD, 0) | bit;
+            if mask != 0 {
+                self.set_saved_variable(COLOSSUS_VAR_WE_HIVE_REWARD, mask);
+            }
+        }
     }
 
     // ===== unresolved (integrator follow-ups) =====
@@ -8877,11 +9147,15 @@ impl Map {
     // - `npc_ringo` -> Ringo, RingoAi, quest-accept/reset/
     //   move_in_line_of_sight/spell_hit/just_respawned/escort-update
     //   (faint/revive + Spraggle credit + end-event machine; S8b tests).
-    // NEEDS-MAP-HELPER (call-site comments carry exact positions):
-    // faction (`SetFactionTemplateId`/`RestoreFaction`, incl. fae 14/16/33/35/
-    // 495/1608/634); visibility; `GetOrientation`; `GetContactPoint`;
-    // `SetHomePosition`/`SetRespawnDelay+Time`/`SaveRespawnTime` (incl. DRSS
-    // scaling, DAY=86_400, SCENE_BLOCK_TIME=900_000);
+    // S19c disposition index (all 45 lane markers converted; call-site
+    // comments carry the exact oracle positions and per-item verdicts):
+    // faction: `set_faction_temporary` implemented (maws); `RestoreFaction`
+    // remaining sites narrowed at their call sites (in-escort restores);
+    // visibility (`set_visibility`, incl. per-summon `is_active_object`);
+    // `GetOrientation`; `GetContactPoint`;
+    // `SetHomePosition`/`SetRespawnDelay+Time`/`SaveRespawnTime` implemented
+    // (incl. DRSS scaling, DAY=86_400, `despawn_creature_after` for
+    // SCENE_BLOCK_TIME=900_000);
     // entry morphs (now `creature_update_entry`);
     // `SetDefaultMovementType`/`MoveIdle`/`MoveHome`/`MoveFollow` (incl.
     // `PET_FOLLOW_DIST`=2.0, `PET_FOLLOW_ANGLE`=pi/2) / walk mode
@@ -8890,52 +9164,75 @@ impl Map {
     // `unit_set_emote_state`/`handle_emote_command`);
     // fly mode (now `unit_set_fly`);
     // `SetStandState` (implemented where possible via `unit_set_byte`);
-    // `LoadCreatureAddon`; `SetVirtualItem`;
-    // `SetLootRecipient`/loot.clear; `RemoveAllAttackers`/`DeleteThreatList`/
-    // `CombatStop`; `AddCreatureState`/`ClearCreatureState`/`SetPower`/mana
-    // percent; `RemoveGuardians`; `UpdateLeashExtensionTime`; threat-list size
+    // `LoadCreatureAddon`; `SetVirtualItem` display-slot implemented
+    // (info words have no proto reader — recorded deviation);
+    // `SetLootRecipient` unmodeled; loot.clear implemented
+    // (`clear_loot_for_creature`); `RemoveAllAttackers` wipe-direction
+    // implemented in the anachronos arms; `DeleteThreatList`/
+    // `CombatStop` base work rides `enter_evade_mode` where routed;
+    // `AddCreatureState`/`ClearCreatureState` recorded deviations;
+    // `SetPower`/mana percent implemented; `RemoveGuardians`;
+    // `UpdateLeashExtensionTime`; threat-list size
     // read (`threat_targets_sorted(guid).len`) and `modify_threat_percent_of`
-    // ARE available and implemented; timed `DespawnOrUnsummon`/`RemoveCorpse`/
-    // `AddObjectToRemoveList`/`DisappearAndDie`/`SummonGameObject`;
-    // `GetDistance(spell)` range gates; `GetRandomPoint`; `GetSpeed` reads;
-    // mana/hp percent for Romankhan sanity; quest credit
-    // (`GroupEventHappens`/`GetQuestStatus`/`FailQuest`/`KilledMonsterCredit`/
-    // `GetPlayerForEscort`); gossip-guild npc-flag words are
-    // implemented via `object_get/set_field`; `GetCharmerOrOwner`;
-    // `GetGuardianCountWithEntry`; spell-family `IsFitToFamily`;
+    // ARE available and implemented; timed `DespawnOrUnsummon`/
+    // `AddObjectToRemoveList`/`DisappearAndDie` implemented
+    // (`despawn_creature_after`/`despawn_creature_now`/
+    // `disappear_and_die`); `SummonGameObject` implemented (larksbane
+    // crystals);
+    // `GetDistance(spell)` range gates implemented where the oracle has
+    // them (jaina teleport), dropped where it does not (simone bolt);
+    // `GetRandomPoint`; `GetSpeed` reads;
+    // mana/hp percent for Romankhan sanity; quest credit recorded
+    // deviations (`GroupEventHappens`/`GetQuestStatus`/`FailQuest`/
+    // `KilledMonsterCredit`/`GetPlayerForEscort` — no helper on `Map`);
+    // gossip-guild npc-flag words are
+    // implemented via `object_get/set_field`; `GetCharmerOrOwner`
+    // rides the `summons` summoner link (threat handoff implemented;
+    // `SetInCombatWith` has no in-combat-without-attack seam);
+    // `GetGuardianCountWithEntry` unmodeled (jaina elemental arm stays
+    // dropped); spell-family `IsFitToFamily` recorded deviation (closed
+    // encounter chains kept); hunter-class checks implemented via
+    // `unit_class_of` (solenor/artorius/seductress);
     // `GetMap->GetUnit` cross lookups (player lookups approximated via
     // `self.players`); player-summoned `SummonCreature`; cross-AI calls
     // (`AttackStart` on siblings, Remulos outro, `m_simoneGuid` link,
-    // crystalline-tear quest glue); world/game-event state (war-effort vars,
-    // `SendBroadcastTextToWorld`, `PlayDistanceSound`, game-event start/stop,
-    // `AreaExplored`); raw-string say/emote arms (now
+    // crystalline-tear quest glue); world/game-event state: war-effort
+    // saved vars implemented, `SendBroadcastTextToWorld` rides the
+    // zone-yell path (recorded deviation), `PlayDistanceSound`
+    // implemented via `play_direct_sound` (no attenuation),
+    // game-event stop implemented (`apply_script_game_event`),
+    // `AreaExplored` unmodeled; raw-string say/emote arms (now
     // `monster_say_text`, numeric ids via `do_script_text`);
-    // pheromone `IsFitToFamily`;
-    // `EMOTE_CRAWL` (undefined source); Omen firework/respawn timers;
-    // UpdateSpellsList (DB spell list); timed `ForcedDespawn` arms (delays in
-    // comments; immediate arm is `despawn_creature_now(guid, 0)`).
+    // `EMOTE_CRAWL` (undefined source); Omen firework/respawn timers
+    // recorded deviations (delayed flow implemented);
+    // UpdateSpellsList recorded deviation (DB spell list, NAXX precedent);
+    // timed `ForcedDespawn` arms implemented (`despawn_creature_after`).
     // NOTE-DROPPED (unused = clippy error at integration; kept here for the
     // record): escort-quest ids + `FACTION_ESCORTEE`/say (ashenvale);
     // `QUEST_LAZY_PEONS` + `EMOTE_WORKING` (durotar); `QUEST_GERENOS_ORDERS`
     // (stonetalon, quest glue); `NPC_MURKDEEP`/`AREATRIGGER_WANTED` (darkshore
     // areatrigger); `FACTION_NEUTRAL/ENNEMY` (desolace); quest-handler ids +
-    // `SPELL_JAINA_WATER_ELEMENTAL` + combat sound (dustwallow); `SPELL_CLEAVE`/
-    // `SPELL_STARFALL`/sounds/`GAME_EVENT_MINIONS_OF_OMEN`/OMEN coords (omen);
-    // escort spells + `NPC_ERANIKUS_TYRANT`/`NPC_REMULOS`(kept as enter-evade
-    // lookup? no — `ERANIKUS_NPC_REMULOS` kept, escort-only ids dropped) +
-    // `EMOTE_ERANIKUS_REDEEM` + outtro says (moonglade);
+    // `SPELL_JAINA_WATER_ELEMENTAL` (dustwallow; combat sound now
+    // implemented); `SPELL_CLEAVE`/`SPELL_STARFALL`/sounds/OMEN coords
+    // (omen; minions event now stopped via helper); escort spells +
+    // `NPC_ERANIKUS_TYRANT`/`NPC_REMULOS`(kept as enter-evade lookup? no —
+    // `ERANIKUS_NPC_REMULOS` kept, escort-only ids dropped) + outtro says
+    // (moonglade; redeem emote now zone-yelled);
     // `QUEST_STAVE_OF_ANCIENTS` + `SPELL_FOOLS_PLIGHT` (solenor/artorius, player
-    // cast); hive world-state vars (colossus); crystal GO + poses + guid list
-    // (larksbane); `QUEST_A_PAWN_ON_THE_ETERNAL_BOARD` + `ITEM_SCEPTER` +
-    // `POINT_ID_GATE/SCEPTER` + `EMOTE_SCEPTER` + AQ `UNIT_FLAG_*` bits
-    // (anachronos); `QUEST_FIELD_DUTY*` + Hunter-Killer dest consts (silithus);
+    // cast); hive world-state vars (colossus; now folded via saved vars);
+    // crystal GO + poses + guid list (larksbane);
+    // `QUEST_A_PAWN_ON_THE_ETERNAL_BOARD` (anachronos; scepter item now
+    // shown via virtual-item slot) + `POINT_ID_GATE/SCEPTER` +
+    // `EMOTE_SCEPTER` + AQ `UNIT_FLAG_*` bits; `QUEST_FIELD_DUTY*` +
+    // Hunter-Killer dest consts (silithus);
     // `QUEST_SCOOP` (plucky); `FACTION_*` sets (twiggy/plucky); affray/`QUEST`
     // ids + step-2 says + `NPC_BIG_WILL` (twiggy); `m_uiInitTimer` (krug);
     // `m_uiNormFaction` (plucky); `m_playerGUID` (piznik); `m_guidMagnet`
     // (magrami); `m_moundGUID` (foulweald); `m_uiFoolsPlightTimer`/
     // `m_playerGUID` (inconspicuous); Twiggy `m_uiEventTimer`/
     // `m_uiChallengerCount`/`m_uiChallengerDeath_Timer`/`m_bigWillGUID`;
-    // `SAY_*` for escort-only texts; `SPELL_DESTROY_KARANG_S_BANNER_1`;
+    // `SAY_*` for escort-only texts; banner-burn cast now
+    // position-targeted (foulweald);
     // `SPELL_ELEMENTALS`/`SPELL_FEED_PASSIVE` (sarilus gossip).
     // Other kinds in the assigned files (NOT implemented; GO/instance kinds are
     // already done — listed for census only):

@@ -178,6 +178,9 @@ mod s19a_world_content_tests;
 mod s19b_aq_mc_tests;
 
 #[cfg(test)]
+mod s19c_kal_zg_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

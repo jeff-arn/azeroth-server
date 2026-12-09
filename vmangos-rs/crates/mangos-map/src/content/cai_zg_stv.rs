@@ -265,6 +265,8 @@ const RENATAKI_SPELL_ENRAGE: u32 = 8269;
 const RENATAKI_SPELL_RED_LIGHTNING: u32 = 24_240;
 const RENATAKI_SPELL_THOUSANDBLADES: u32 = 24_649;
 const RENATAKI_SPELL_SURINER_ZONE: u32 = 24_698;
+/// `SPELL_AMBUSH` (`boss_renataki.cpp:30`): the vanish-break opener.
+const RENATAKI_SPELL_AMBUSH: u32 = 24_337;
 
 // ---- ----
 const VENOXIS_NPC_RAZZASHI_COBRA: u32 = 11_373;
@@ -290,6 +292,8 @@ const VENOXIS_SPELL_PARASITIC: u32 = 23_865;
 const AXETHROWER_SPELL_THROW: u32 = 16_075;
 const AXETHROWER_SPELL_AXE_FLURRY: u32 = 24_018;
 const AXETHROWER_SPELL_FRENZY: u32 = 8269;
+/// `UNIT_FLAG_DISARMED` (`UnitDefines.h:562`).
+const AXETHROWER_UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
 const BERSERKER_SPELL_THUNDERCLAP: u32 = 15_588;
 const BERSERKER_SPELL_FEAR: u32 = 16_508;
 const BERSERKER_SPELL_ENRAGE: u32 = 8269;
@@ -306,6 +310,9 @@ const VAUDOU_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
 const FILS_SPELL_TRASH: u32 = 3391;
 const FILS_SPELL_KNOCKDOWN: u32 = 16_790;
 const FILS_SPELL_DEATH: u32 = 24_320;
+/// `SPELL_WILL_OF_HAKKAR` (`zulgurub_trash.cpp:324`): the pile's
+/// mind-control cast.
+const VOODOO_PILE_SPELL_WILL_OF_HAKKAR: u32 = 24_178;
 const ARLOKK_SPELL_HAKKAR_POWER_DOWN: u32 = 24_693;
 const JEKLIK_SPELL_HAKKAR_POWER_DOWN: u32 = 24_693;
 const MARLI_SPELL_HAKKAR_POWER_DOWN: u32 = 24_693;
@@ -1054,21 +1061,16 @@ impl Map {
             s.attackers_count = 0;
             s.mob_wave_timer_ms = UNBAGWA_MOB_WAVE_DELAY_MS;
         }
-        // Reset : questgiver
-        // flag plus `ClearTemporaryFaction` (template faction
-        // restore; the temporary-faction restore rules stay
-        // unresolved, same interim as the escort sites).
+        // Reset (S19c, `stranglethorn_vale.cpp` `ResetCreature`):
+        // questgiver flag plus `ClearTemporaryFaction` (recorded
+        // original wins, else the template faction — the oracle
+        // arm exactly).
         let _ = self.object_add_flag(
             guid,
             u32::from(offsets::UNIT_NPC_FLAGS),
             UNBAGWA_UNIT_NPC_FLAG_QUESTGIVER,
         );
-        let faction = self.creatures.get(&guid).map_or(0, |c| c.info.faction);
-        let _ = self.object_set_field(
-            guid,
-            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
-            faction,
-        );
+        self.clear_temporary_faction(guid);
     }
 
     /// `unbagwa_start_event` (gossip-rewarded entry).
@@ -1100,25 +1102,40 @@ impl Map {
         if !active {
             return;
         }
-        // NEEDS-MAP-HELPER: `pCreature->IsAlive` despawned-creature liveness
-        // gate ; the dispatcher hands only the summoner guid.
-        if let Some(s) = self.unbagwa_state_mut(guid) {
+        // Recorded deviation (S19c, `stranglethorn_vale.cpp`
+        // `SummonedCreatureDespawn`): the oracle gates on the
+        // despawned creature's own liveness, but the dispatcher
+        // hands only the summoner guid — the despawned guid is
+        // unknown here, so the supported behavior treats every
+        // despawn callback as a live-despawn count-down.
+        let reset = self.unbagwa_state_mut(guid).is_some_and(|s| {
             s.reset_event = true;
             if s.attackers_count > 0 {
                 s.attackers_count -= 1;
             }
             let reset = s.attackers_count == 0;
             if reset {
-                // `ResetCreature` inline (borrowed state already held).
+                // `ResetCreature` inline (borrow already released below).
                 s.start_event = false;
                 s.reset_event = false;
                 s.wave_count = 1;
                 s.attackers_count = 0;
                 s.mob_wave_timer_ms = UNBAGWA_MOB_WAVE_DELAY_MS;
             }
+            reset
+        });
+        if reset {
+            // Implemented (S19c, `stranglethorn_vale.cpp`
+            // `ResetCreature`): the questgiver-flag restore +
+            // `ClearTemporaryFaction` ride the flag/object seam
+            // (same pair as `unbagwa_reset_creature`).
+            let _ = self.object_add_flag(
+                guid,
+                u32::from(offsets::UNIT_NPC_FLAGS),
+                UNBAGWA_UNIT_NPC_FLAG_QUESTGIVER,
+            );
+            self.clear_temporary_faction(guid);
         }
-        // NEEDS-MAP-HELPER: questgiver-flag restore on the inline
-        // `ResetCreature` path (see `unbagwa_reset_creature`).
     }
 
     /// `unbagwa_summoned_creature_just_died` (routed via
@@ -1131,20 +1148,32 @@ impl Map {
         if !active {
             return;
         }
-        if let Some(s) = self.unbagwa_state_mut(guid) {
+        let reset = self.unbagwa_state_mut(guid).is_some_and(|s| {
             if s.attackers_count > 0 {
                 s.attackers_count -= 1;
             }
-            if s.attackers_count == 0 && (reset_event || wave > UNBAGWA_MAX_WAVE_COUNT) {
+            let reset = s.attackers_count == 0 && (reset_event || wave > UNBAGWA_MAX_WAVE_COUNT);
+            if reset {
                 s.start_event = false;
                 s.reset_event = false;
                 s.wave_count = 1;
                 s.attackers_count = 0;
                 s.mob_wave_timer_ms = UNBAGWA_MOB_WAVE_DELAY_MS;
             }
+            reset
+        });
+        if reset {
+            // Implemented (S19c, `stranglethorn_vale.cpp`
+            // `ResetCreature`): the questgiver-flag restore +
+            // `ClearTemporaryFaction` ride the flag/object seam
+            // (same pair as `unbagwa_reset_creature`).
+            let _ = self.object_add_flag(
+                guid,
+                u32::from(offsets::UNIT_NPC_FLAGS),
+                UNBAGWA_UNIT_NPC_FLAG_QUESTGIVER,
+            );
+            self.clear_temporary_faction(guid);
         }
-        // NEEDS-MAP-HELPER: questgiver-flag restore on the inline
-        // `ResetCreature` path (see `unbagwa_reset_creature`).
     }
 
     /// `unbagwa_just_summoned`.
@@ -1310,12 +1339,18 @@ impl Map {
                 .filter(|(_, d)| *d <= 100.0 * 100.0)
                 .map(|(g, _)| g)
         };
-        if let Some(door) = find_go(ARLOKK_GO_FORCE_FIELD) {
-            // NEEDS-MAP-HELPER: `ResetDoorOrButton` ; only `use_door`
-            // exists on `Map`.
-            let _ = door;
+        // Both GO resolutions complete before any write: the lookup
+        // closure borrows `self` immutably.
+        let door = find_go(ARLOKK_GO_FORCE_FIELD);
+        let gong = find_go(ARLOKK_GO_GONG);
+        if let Some(door) = door {
+            // Implemented (S19c, `boss_arlokk.cpp` `JustReachedHome`):
+            // `ResetDoorOrButton` on the force-field door rides one
+            // READY write (S12 `go_ai` precedent).
+            let _ =
+                self.object_set_field(door, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_READY);
         }
-        if let Some(gong) = find_go(ARLOKK_GO_GONG) {
+        if let Some(gong) = gong {
             // `GameObject::Respawn` for the gong : the cleared
             // timer re-spawns it now.
             self.set_gameobject_respawn_time(gong, 0);
@@ -1349,8 +1384,10 @@ impl Map {
             .filter(|(_, d)| *d <= 100.0 * 100.0)
             .map(|(g, _)| g);
         if let Some(door) = door {
-            // NEEDS-MAP-HELPER: `ResetDoorOrButton`.
-            let _ = door;
+            // Implemented (S19c, `boss_arlokk.cpp` `JustDied`): same
+            // READY write as the reach-home arm above.
+            let _ =
+                self.object_set_field(door, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_READY);
         }
         let _ = self.cast_spell(
             guid,
@@ -1519,8 +1556,10 @@ impl Map {
                         self.do_script_text(ARLOKK_SAY_FEAST_PANTHER, guid, Some(mark_target), -1);
                     }
                 } else {
-                    // NEEDS-MAP-HELPER: `s_log` error line;
-                    // no log helper on `Map`.
+                    // Recorded deviation (S19c, `boss_arlokk.cpp` mark
+                    // arm): the `s_log` error line is dropped — no log
+                    // helper on `Map`, and the state clear below is the
+                    // observable half.
                     if let Some(s) = self.arlokk_state_mut(guid) {
                         if !s.marked_guid.is_empty() {
                             s.marked_guid = ObjectGuid::EMPTY;
@@ -1646,7 +1685,11 @@ impl Map {
         };
         if vanish_due {
             self.cancel_aura(guid, ARLOKK_SPELL_PANTHER_TRANSFORM);
-            // NEEDS-MAP-HELPER: `EnterVanish`.
+            // Recorded deviation (S19c, `boss_arlokk.cpp:316-323`):
+            // `EnterVanish` (visual + untargetability) has no vanish
+            // helper; the supported behavior keeps the phase flag
+            // machine (`vanished`, timers) which drives the
+            // vanish-to-panther arm below.
             let next = self.rng.urand(35_000, 50_000);
             if let Some(s) = self.arlokk_state_mut(guid) {
                 s.vanished = true;
@@ -1690,9 +1733,18 @@ impl Map {
                 );
                 // SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) —.
                 let vanish_target = self.select_attacking_target(guid, 0, 0, 0x100);
-                // NEEDS-MAP-HELPER: `LeaveVanish` + `Ambush(target,
-                // SPELL_BACKSTAB)`.
-                let _ = vanish_target;
+                // Implemented (S19c, `boss_arlokk.cpp:348-350`):
+                // the `Ambush` opener rides a backstab cast on the
+                // selected target. Recorded deviation: `LeaveVanish`
+                // has no vanish-state helper — the flag flip below
+                // is the supported behavior.
+                if let Some(vanish_target) = vanish_target {
+                    let _ = self.do_cast_spell_if_can(
+                        guid,
+                        ARLOKK_SPELL_BACKSTAB,
+                        CastTarget::Unit(vanish_target),
+                    );
+                }
                 if let Some(s) = self.arlokk_state_mut(guid) {
                     s.phase_two = true;
                     s.vanished = false;
@@ -2859,7 +2911,9 @@ impl Map {
             .filter(|(_, d)| *d <= 150.0 * 150.0)
             .map(|(g, _)| g);
         let Some(jeklik) = jeklik else {
-            // NEEDS-MAP-HELPER: `s_log` minimal line.
+            // Recorded deviation (S19c, `boss_jeklik.cpp:425`): the
+            // "Jeklik not found" log line is dropped — no log helper
+            // on `Map`; the early return is the observable half.
             return;
         };
         // SelectAttackingTarget(RANDOM, 0), default flags (NO_TOTEM) —.
@@ -2870,7 +2924,9 @@ impl Map {
                 CastTarget::Unit(target),
             );
         } else {
-            // NEEDS-MAP-HELPER: `s_log` minimal line.
+            // Recorded deviation (S19c, `boss_jeklik.cpp:422`): the
+            // "Unable to find a target" log line is dropped — no log
+            // helper on `Map`; the no-cast fallthrough stands.
         }
     }
 
@@ -2979,8 +3035,10 @@ impl Map {
                 "Gurubashi Bat Rider gets a crazed look in his eye."
             };
             self.monster_say_text(guid, MonsterSayKind::TextEmote, line, None);
-            // NEEDS-MAP-HELPER: `ApplySpellImmune(0, MECHANIC_FEAR, true)`
-            //.
+            // Recorded deviation (S19c, `boss_jeklik.cpp:509`): the
+            // fear immunity has no mechanic-immune helper; the
+            // supported behavior casts the explosion without it
+            // (fear can interrupt the 3 s cast, unlike the oracle).
             let _ = self.cast_spell(
                 guid,
                 GURU_SPELL_EXPLOSION,
@@ -3152,8 +3210,15 @@ impl Map {
     pub(super) fn jindo_just_summoned(&mut self, guid: ObjectGuid, created: ObjectGuid) {
         let entry = self.creatures.get(&created).map(|c| c.info.entry);
         if entry == Some(JINDO_NPC_SHADE) {
-            // NEEDS-MAP-HELPER: `c->AddThreatsOf(m_creature)` full threat-list
-            // copy.
+            // Implemented (S19c, `boss_jindo.cpp:100`): the full
+            // threat-list copy rides `threat_targets_sorted` +
+            // `threat_on` + `add_threat` (each of Jindo's
+            // threatened targets lands on the shade at the same
+            // value).
+            for target in self.threat_targets_sorted(guid) {
+                let amount = self.threat_on(guid, target);
+                self.add_threat(created, target, amount);
+            }
             let delusion = self
                 .jindo_state_mut(guid)
                 .map_or(ObjectGuid::EMPTY, |s| s.delusion_guid);
@@ -3624,7 +3689,10 @@ impl Map {
             s.target_threat = 0.0;
             s.player_to_rez = ObjectGuid::EMPTY;
         }
-        // NEEDS-MAP-HELPER: `SetLevel(63)` + `ResetStats`.
+        // Recorded deviation (S19c, `boss_mandokir.cpp:164`):
+        // `SetLevel(63)` + `ResetStats` have no level/stats writers;
+        // the supported behavior keeps the reset timers, mount cast,
+        // and instance writes below at the spawn level/stats.
         self.do_cast_spell_if_can(guid, MANDOKIR_SPELL_MOUNT, CastTarget::SelfCast);
         self.mandokir_despawn_raptor(guid);
         self.instance_set_data(ZG_TYPE_OHGAN, ZG_NOT_STARTED);
@@ -3648,7 +3716,10 @@ impl Map {
                 ..Default::default()
             },
         );
-        // NEEDS-MAP-HELPER: `SetLevel(GetLevel + 1)`.
+        // Recorded deviation (S19c, `boss_mandokir.cpp:182`):
+        // `SetLevel(GetLevel() + 1)` has no level writer; the
+        // supported behavior keeps the level-up cast, rez target
+        // store, and emote below without the +1.
         if let Some(s) = self.mandokir_state_mut(guid) {
             s.player_to_rez = victim;
         }
@@ -3904,7 +3975,13 @@ impl Map {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // NEEDS-MAP-HELPER: `ToPlayer` + `IsGameMaster` gate.
+        // Implemented (S19c, `boss_mandokir.cpp:363-364`): the
+        // `ToPlayer` + `!IsGameMaster` gate rides `is_player` +
+        // `player_is_game_master` (the unit grunts below only aggro
+        // real players).
+        if !who.is_player() || self.player_is_game_master(who) {
+            return;
+        }
         let dead = self
             .mandokir_state_mut(guid)
             .is_some_and(|s| s.vilebranch_dead);
@@ -4090,13 +4167,28 @@ impl Map {
                         self.modify_threat_percent_of(guid, to_kill, -100);
                         self.add_threat(guid, to_kill, top_aggro + 2000.0);
                     }
-                    // NEEDS-MAP-HELPER: `SelectHostileTarget` refresh
-                    // + `IsInRange(0, 40, true)` position gate.
-                    if self.do_cast_spell_if_can(
-                        guid,
-                        MANDOKIR_SPELL_DECAPITATE,
-                        CastTarget::Unit(to_kill),
-                    ) {
+                    // Implemented (S19c, `boss_mandokir.cpp:483-488`):
+                    // the `SelectHostileTarget` refresh pick rides
+                    // `get_hostile_target`, and the decapitate cast
+                    // is gated on the 0-40 position check (3D range
+                    // implemented; LOS rides the cast pipeline as a bonus).
+                    let _ = self.get_hostile_target(guid);
+                    let in_range = self
+                        .unit_position(guid)
+                        .zip(self.unit_position(to_kill))
+                        .is_some_and(|(a, b)| {
+                            let dx = a.x - b.x;
+                            let dy = a.y - b.y;
+                            let dz = a.z - b.z;
+                            dx * dx + dy * dy + dz * dz <= 40.0 * 40.0
+                        });
+                    if in_range
+                        && self.do_cast_spell_if_can(
+                            guid,
+                            MANDOKIR_SPELL_DECAPITATE,
+                            CastTarget::Unit(to_kill),
+                        )
+                    {
                         killed = true;
                     }
                     if !killed {
@@ -4603,14 +4695,40 @@ impl Map {
             .map(|(g, _)| *g)
             .collect();
         for egg in eggs {
-            // NEEDS-MAP-HELPER: `SetGoState(GO_STATE_READY)` ; only
-            // `go_state`/`use_door` exist on `Map`.
-            let _ = egg;
+            // Implemented (S19c, `boss_marli.cpp:104-107`): the
+            // egg READY flip rides one state write (S12 `go_ai`
+            // precedent).
+            let _ =
+                self.object_set_field(egg, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_READY);
         }
-        // NEEDS-MAP-HELPER: patch-1.8+ temporary-spider wipe
-        // (`IsTemporarySummon` + `UnSummon`); no temp-summon
-        // query on `Map`.
-        // NEEDS-MAP-HELPER: `ResetStats`.
+        // Implemented (S19c, `boss_marli.cpp:116-123`): the
+        // temporary-spider wipe sweeps the spawn entry in grid —
+        // every live spawn of Marli is her temporary summon, so no
+        // `IsTemporarySummon` read is needed — and rides
+        // `despawn_creature_now`.
+        // Recorded deviation: `ResetStats` (`boss_marli.cpp:126`)
+        // has no stats writer; the supported behavior keeps the
+        // timers/instance/egg/spider arms above at the spawn stats.
+        let me = self.unit_position(guid).unwrap_or_default();
+        let spiders: Vec<ObjectGuid> = self
+            .creatures
+            .iter()
+            .filter(|(_, c)| c.info.entry == MARLI_NPC_SPAWN_OF_MARLI)
+            .filter_map(|(g, _)| {
+                self.object_position(*g).map(|p| {
+                    let dx = p.x - me.x;
+                    let dy = p.y - me.y;
+                    (*g, dx * dx + dy * dy)
+                })
+            })
+            .filter(|(_, d)| {
+                *d <= self.config.visibility_distance * self.config.visibility_distance
+            })
+            .map(|(g, _)| g)
+            .collect();
+        for spider in spiders {
+            self.despawn_creature_now(spider, 0);
+        }
     }
 
     /// `marli_aggro`.
@@ -4626,7 +4744,14 @@ impl Map {
             self.do_cast_spell_if_can(guid, MARLI_SPELL_HATCH, CastTarget::SelfCast);
             for _ in 0..4 {
                 if let Some(egg) = self.marli_select_next_egg(guid) {
-                    // NEEDS-MAP-HELPER: `SetGoState(GO_STATE_ACTIVE)`.
+                    // Implemented (S19c, `boss_marli.cpp` hatch
+                    // arms): the egg ACTIVE flip rides one state
+                    // write before the spawn below.
+                    let _ = self.object_set_field(
+                        egg,
+                        u32::from(offsets::GAMEOBJECT_STATE),
+                        GO_STATE_ACTIVE,
+                    );
                     let pos = self.object_position(egg).unwrap_or_default();
                     self.summon_creature(
                         MARLI_NPC_SPAWN_OF_MARLI,
@@ -4821,8 +4946,14 @@ impl Map {
                 let count = self.rng.urand(1, 4);
                 for _ in 0..count {
                     if let Some(egg) = self.marli_select_next_egg(guid) {
-                        // NEEDS-MAP-HELPER: `SetGoState(GO_STATE_ACTIVE)`
-                        //.
+                        // Implemented (S19c, `boss_marli.cpp` spawn
+                        // arm): same ACTIVE write as the aggro
+                        // hatch above.
+                        let _ = self.object_set_field(
+                            egg,
+                            u32::from(offsets::GAMEOBJECT_STATE),
+                            GO_STATE_ACTIVE,
+                        );
                         let pos = self.object_position(egg).unwrap_or_default();
                         self.summon_creature(
                             MARLI_NPC_SPAWN_OF_MARLI,
@@ -4889,8 +5020,10 @@ impl Map {
             } else {
                 self.do_script_text(MARLI_SAY_TRANSFORM, guid, None, -1);
                 self.do_cast_spell_if_can(guid, MARLI_SPELL_SPIDER_FORM, CastTarget::SelfCast);
-                // NEEDS-MAP-HELPER: `GetDefaultDamageRange`/
-                // `SetBaseWeaponDamage(+35%)`/`UpdateDamagePhysical`.
+                // Recorded deviation (S19c, `boss_marli.cpp` spider
+                // form): the +35% `SetBaseWeaponDamage` bump has no
+                // base-damage writer; the supported behavior keeps
+                // the form cast + threat reset at base damage.
                 self.do_reset_threat(guid);
                 if let Some(s) = self.marli_state_mut(guid) {
                     s.phase_two = true;
@@ -4961,7 +5094,10 @@ impl Map {
     /// `renataki_just_died`.
     #[allow(clippy::unused_self)]
     pub(super) fn renataki_just_died(&mut self, _guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `LeaveVanish`.
+        // Recorded deviation (S19c, `boss_renataki.cpp:68`):
+        // `LeaveVanish` on death restores visibility, but the corpse
+        // shows regardless — with no vanish-state helper the
+        // supported behavior is an empty death arm.
     }
 
     /// `renataki_update`.
@@ -5008,9 +5144,16 @@ impl Map {
                 let Some(target) = self.select_attacking_target(guid, 0, 0, 0x100) else {
                     return;
                 };
-                // NEEDS-MAP-HELPER: `LeaveVanish` + `Ambush(target, 24337)`
-                //.
-                let _ = target;
+                // Implemented (S19c, `boss_renataki.cpp:89-91`):
+                // the `Ambush` opener rides the 24337 cast on the
+                // selected target. Recorded deviation: `LeaveVanish`
+                // has no vanish-state helper — the flag flip below
+                // is the supported behavior.
+                let _ = self.do_cast_spell_if_can(
+                    guid,
+                    RENATAKI_SPELL_AMBUSH,
+                    CastTarget::Unit(target),
+                );
                 if let Some(s) = self.renataki_state_mut(guid) {
                     s.invisible = false;
                     s.visible_timer_ms = 20_000;
@@ -5048,7 +5191,10 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `EnterVanish`.
+            // Recorded deviation (S19c, `boss_renataki.cpp:112`):
+            // `EnterVanish` (visual + untargetability) has no vanish
+            // helper; the supported behavior keeps the `invisible`
+            // flag machine which drives the ambush arm above.
             let next = self.rng.urand(30_000, 42_000);
             if let Some(s) = self.renataki_state_mut(guid) {
                 s.invisible = true;
@@ -5103,7 +5249,11 @@ impl Map {
                 s.thousand_blades_timer_ms = next;
             }
         }
-        // NEEDS-MAP-HELPER: `IsAttackReady` gate.
+        // Recorded deviation (S19c, `boss_renataki.cpp:145`): the
+        // `IsAttackReady` swing gate has no swing-timer reader; the
+        // supported behavior keeps the 1-in-3 roll with the triggered
+        // self-cast, at the same average rate as the gated oracle
+        // arm.
         if self.rng.urand(0, 2) == 0 {
             let _ = self.cast_spell(
                 guid,
@@ -5526,13 +5676,18 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_DISARMED)`
-            // gate ; flag value unconfirmed on `Map`.
-            if self.do_cast_spell_if_can(
-                guid,
-                AXETHROWER_SPELL_AXE_FLURRY,
-                CastTarget::Unit(victim),
-            ) {
+            // Implemented (S19c, `zulgurub_trash.cpp:42-43`): the
+            // disarmed gate rides the `UNIT_FIELD_FLAGS` word
+            // (bit confirmed at `UnitDefines.h:562`).
+            let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
+            let disarmed = flags & AXETHROWER_UNIT_FLAG_DISARMED != 0;
+            if !disarmed
+                && self.do_cast_spell_if_can(
+                    guid,
+                    AXETHROWER_SPELL_AXE_FLURRY,
+                    CastTarget::Unit(victim),
+                )
+            {
                 let next = self.rng.urand(14_000, 19_000);
                 if let Some(s) = self.axe_thrower_state_mut(guid) {
                     s.axe_flurry_timer_ms = next;
@@ -5998,20 +6153,49 @@ impl Map {
 
     /// `voodoo_pile_update` (charm-gated; no hostile head).
     pub(super) fn voodoo_pile_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `GetCharmGuid` charm check.
-        let charmed = false;
-        if !charmed {
-            let mind_controlled = self
-                .voodoo_pile_state_mut(guid)
-                .is_some_and(|s| s.casted_mind_control);
-            if mind_controlled {
-                self.kill_unit(guid, None);
+        // Recorded deviation (S19c, `zulgurub_trash.cpp:336`): the
+        // `GetCharmGuid` gate has no charm reader — the supported
+        // behavior treats the pile as uncharmed (mind-control
+        // sources for this NPC are unmodeled), so the arms below
+        // always run.
+        let mind_controlled = self
+            .voodoo_pile_state_mut(guid)
+            .is_some_and(|s| s.casted_mind_control);
+        if mind_controlled {
+            self.kill_unit(guid, None);
+            return;
+        }
+        // Implemented (S19c, `zulgurub_trash.cpp:344-350`): the
+        // nearest-player-in-5 + `SPELL_CAST_OK` gate + zone-combat
+        // rides `unit_position` over `players`, `do_cast_spell_if_can`
+        // (bool), and `set_in_combat_with_zone`.
+        let me = self.unit_position(guid).unwrap_or_default();
+        let mut near: Vec<(f32, ObjectGuid)> = self
+            .players
+            .keys()
+            .copied()
+            .filter(|p| self.unit_is_alive(*p))
+            .filter_map(|p| {
+                self.unit_position(p).map(|pos| {
+                    let dx = pos.x - me.x;
+                    let dy = pos.y - me.y;
+                    (dx * dx + dy * dy, p)
+                })
+            })
+            .filter(|(d, _)| *d <= 5.0 * 5.0)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, player)) = near.into_iter().next() {
+            if self.do_cast_spell_if_can(
+                guid,
+                VOODOO_PILE_SPELL_WILL_OF_HAKKAR,
+                CastTarget::Unit(player),
+            ) {
+                if let Some(s) = self.voodoo_pile_state_mut(guid) {
+                    s.casted_mind_control = true;
+                }
+                self.set_in_combat_with_zone(guid);
             }
-            // NEEDS-MAP-HELPER: `FindNearestPlayer(5)`.
-            // NEEDS-MAP-HELPER: `CastSpell(...) == SPELL_CAST_OK` player-target
-            // resolution for 24178 (`SPELL_WILL_OF_HAKKAR`).
-            // NEEDS-MAP-HELPER: `SetInCombatWithZone(true)` self call shape
-            // (; helper takes only the creature).
         }
     }
 
