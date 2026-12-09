@@ -266,6 +266,14 @@ pub enum CastTarget {
     /// `CORPSE_ENEMY`): resurrect spells resolve it to
     /// the corpse's owner player at fill time.
     Corpse(ObjectGuid),
+    /// Item target (`TARGET_FLAG_ITEM` 0x10 /
+    /// `TARGET_FLAG_TRADE_ITEM` 0x1000): spells whose
+    /// script reads `m_targets.getItemTarget` (Heavy
+    /// Armor Kit 2833). The guid carries the item
+    /// instance (`HighGuid::ITEM`, counter =
+    /// `item_guid`); proto reads resolve through the
+    /// caster's inventory + the item store.
+    Item(ObjectGuid),
 }
 
 /// The cast item of an item-use cast: identity needed

@@ -432,17 +432,24 @@ impl Map {
     // ===== spell_warrior_sweeping_strikes spells: 12292
 
     /// `spell_warrior_sweeping_strikes`: not removed on shapeshift.
-    /// NARROWED: the oracle has no script seam here — retention is the
-    /// generic `IsRemovedOnShapeLost` gate (`SpellAuras.cpp:5423/6527`,
-    /// false when the spell lacks `Stances` and the immunity attributes),
-    /// which the Rust strip path (interrupt-flags only) does not model.
-    /// Needs a holder flag + strip exemption; verify 12292's
-    /// `aura_interrupt_flags` against the DB first (if the strip never
-    /// fires, this is already equivalent). No aura-system slice queued;
-    /// filing candidate.
-    // NO-DISPATCHER-YET (S19f; D47 filing batch via JEF-290: holder flag +
-    // strip exemption; verify 12292's `aura_interrupt_flags` vs the DB first
-    // — if the strip never fires this is already equivalent).
+    /// PROVED-EQUIVALENT (F2/D47): the oracle retention is the
+    /// `OnHolderInit` script setting `RemovedOnShapeLost(false)`
+    /// (`spell_warrior.cpp:128-138`); that flag only exempts the
+    /// generic `IsRemovedOnShapeLost` loop (`SpellAuras.cpp:5421-5431`,
+    /// live at 1.12.1 — the `<= 1.6.1` warrior special-case above it
+    /// is compiled out). Both sides skip the interrupt-flags strip
+    /// for stance forms (oracle `SpellAuras.cpp:2416` on
+    /// `SHAPESHIFT_FLAG_STANCE`; Rust on `flags1 & 1`), and a
+    /// warrior only ever enters stances — so 12292 is retained on
+    /// both sides regardless of its cancel flag. For non-stance
+    /// shifts both sides strip exactly the flagged auras, which the
+    /// pinned test below locks (retained 12292-class + stripped
+    /// shape-cancel control, so the test is not vacuous). No holder
+    /// flag, no exemption, no dispatch by design.
+    // (F2/D47: proved equivalent — see above. Kept as documentation,
+    // no dispatch by design; the oracle seam is `OnHolderInit` but
+    // the flag it sets has no reader on the Rust strip path because
+    // the loop it gates does not exist here.)
     #[allow(dead_code, clippy::unused_self)]
     fn warrior_sweeping_strikes_on_holder_init(&mut self, holder: &mut AuraHolder) {
         let _ = holder;
@@ -887,11 +894,21 @@ impl Map {
         // pay 10 (`ModifyPower(POWER_MANA, -10)` + `SendEnergizeSpellLog`)
         // and let the trigger spell fire; else remove the aura and force
         // `spellInfo = nullptr` (return `None` here).
-        // S19g follow-up JEF-290: energize-log packet (`SendEnergizeSpellLog`
-        // wire); the mana debit + aura removal are live.
+        // (F2/D47: debit-then-log is the oracle order —
+        // `ModifyPower` runs before `SendEnergizeSpellLog`
+        // (`spell_special.cpp:350-351`). The `-10` wraps
+        // to u32 exactly like the oracle's `uint32 Damage`
+        // parameter.)
         let mana = self.unit_power(victim, mangos_spells::defines::power::MANA);
         if mana >= 10 {
             self.unit_set_power(victim, mangos_spells::defines::power::MANA, mana - 10);
+            self.send_energize_spell_log(
+                victim,
+                victim,
+                aura_spell_id,
+                mangos_spells::defines::power::MANA,
+                (-10_i32) as u32,
+            );
             Some(aura_spell_id)
         } else {
             self.remove_auras_due_to_spell(victim, aura_spell_id);
@@ -911,12 +928,18 @@ impl Map {
         victim: ObjectGuid,
         aura_spell_id: u32,
     ) -> Option<u32> {
-        // MANA_COST_PER_TICK = 10; identical body to the MG Turret.
-        // S19g follow-up JEF-290: energize-log packet (`SendEnergizeSpellLog`
-        // wire); the mana debit + aura removal are live.
+        // MANA_COST_PER_TICK = 10; identical body to the MG Turret
+        // (same debit-then-log order; see the turret arm above).
         let mana = self.unit_power(victim, mangos_spells::defines::power::MANA);
         if mana >= 10 {
             self.unit_set_power(victim, mangos_spells::defines::power::MANA, mana - 10);
+            self.send_energize_spell_log(
+                victim,
+                victim,
+                aura_spell_id,
+                mangos_spells::defines::power::MANA,
+                (-10_i32) as u32,
+            );
             Some(aura_spell_id)
         } else {
             self.remove_auras_due_to_spell(victim, aura_spell_id);
@@ -1201,17 +1224,26 @@ impl Map {
 
     // ===== spell_ashbringer spells: 28282
     // (same `aura_script_on_after_apply` site: `if spell_id == 28282 { ... }`)
-    // UNMODELED body (S19f; D47 filing batch via JEF-290: reputation/faction
-    // state has no lane API; same arm as the D47 ashbringer-reputation item).
+    // ROUTED (F2/D47 → JEF-290 follow-up: player-reputation lane).
+    // The oracle body (`spell_item.cpp:646-677`) is entirely
+    // reputation/faction state with no lane API on this side:
+    // `ReputationMgr::ApplyForceReaction(56, FRIENDLY, apply)` needs
+    // forced-reaction storage on the player (the `deferred.reputation`
+    // rows are standing-only, written map-side by nothing and read
+    // only for at-war checks in `target_select.rs`), `SendForceReactions`
+    // needs an `SMSG_SET_FORCED_REACTIONS` send, and `StopAttackFaction(56)`
+    // needs combat/attack state plus the `GetReactionTo` readers (the
+    // non-reputation arms of which are unmodeled). The map-side
+    // reaction gate (`vendor.rs`) already records the same gap:
+    // no `m_forcedReactions` / `ApplyForceReaction` counterpart.
+    // The effect-0 + player-target gates are inside the routed body
+    // (they gate the whole arm, not a partial implementation).
+    // No owning slice: F3-F7 own script/quest, pet, world-actor,
+    // data-loading, and rig lanes — none owns player reputation.
+    // Route, do not stub.
     #[allow(clippy::unused_self)]
     fn ashbringer_on_after_apply(&mut self, victim: ObjectGuid, apply: bool) {
         let _ = (victim, apply);
-        // S19g follow-up JEF-290: reputation/faction state — the whole body
-        // is reputation/faction state with no lane API; gates on
-        // effect 0 and player targets, then force-reaction 56 (Scarlet
-        // Crusade) to friendly rank 7 on apply plus reaction send, and
-        // stop-attack-faction 56 when the forced rank (apply) or the real
-        // rank (remove) is >= friendly.
     }
 
     // ===== spell_nefarian_corrupted_totems spells: 23424 -> {23419, 23420, 23422, 23423}

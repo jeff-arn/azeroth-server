@@ -637,7 +637,7 @@ impl Map {
                     CastTarget::Corpse(g) => {
                         self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
                     }
-                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                    CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Item(_) => caster,
                 };
                 let mut out = if spell.effects[eff_index].chain_target > 1 {
                     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
@@ -679,7 +679,7 @@ impl Map {
                     .get(&g)
                     .map(|corpse| vec![corpse.owner])
                     .unwrap_or_default(),
-                CastTarget::SelfCast | CastTarget::Dest(_) => vec![caster],
+                CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Item(_) => vec![caster],
             },
             // Chain-heal jumps (`Spell.cpp:2949-3005`): the
             // explicit unit target plus nearest-first jumps,
@@ -690,7 +690,7 @@ impl Map {
                     CastTarget::Corpse(g) => {
                         self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
                     }
-                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                    CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Item(_) => caster,
                 };
                 if spell.effects[eff_index].chain_target > 1 {
                     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
@@ -868,7 +868,7 @@ impl Map {
                             self.filter_script_aoe_targets(spell.id, eff_index, vec![corpse.owner])
                         })
                         .unwrap_or_default(),
-                    CastTarget::SelfCast | CastTarget::Dest(_) => self
+                    CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Item(_) => self
                         .nearest_script_target_creature(caster, spell.id, eff_index, radius)
                         .map_or_else(Vec::new, |found| vec![found]),
                 }
@@ -885,7 +885,7 @@ impl Map {
                         .get(&g)
                         .map(|corpse| vec![corpse.owner])
                         .unwrap_or_default(),
-                    CastTarget::SelfCast | CastTarget::Dest(_) => Vec::new(),
+                    CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Item(_) => Vec::new(),
                 }
             }
             tgt::LOCATION_SCRIPT_NEAR_CASTER => {
@@ -925,7 +925,7 @@ impl Map {
                     CastTarget::Corpse(g) => {
                         self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
                     }
-                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                    CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Item(_) => caster,
                 };
                 let group_id = self.player(unit_target).and_then(|p| p.group_id);
                 match group_id {
@@ -1038,7 +1038,7 @@ impl Map {
                         CastTarget::Corpse(g) => {
                             self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
                         }
-                        CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                        CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Item(_) => caster,
                     };
                     match eff.effect {
                         // Unit-target group: BIND,

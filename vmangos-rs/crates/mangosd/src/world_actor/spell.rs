@@ -8,9 +8,10 @@ impl World {
     /// Cast-spell target parse: spell id + targets (u16 mask; SELF=0 or
     /// UNIT packed guid). Unknown/unsupported target forms drop silently
     /// like the unknown-spell arm: u16 mask, unit packed GUID, then
-    /// source/destination locations in field order (GO/corpse/item GUIDs
+    /// source/destination locations in field order (GO GUIDs
     /// are skipped over; string targets are unsupported). A destination
-    /// wins over the unit target when both are present.
+    /// wins over the unit target when both are present; corpse and
+    /// item targets follow in that order.
     fn parse_cast_target(body: &[u8], offset: usize) -> Option<mangos_map::spells::CastTarget> {
         use mangos_map::spells::CastTarget;
         let mask = u16::from_le_bytes([*body.get(offset)?, *body.get(offset + 1)?]);
@@ -32,8 +33,14 @@ impl World {
         if mask & (0x0200 | 0x8000) != 0 {
             corpse = Some(read_guid(body, &mut pos)?);
         }
+        // `TARGET_FLAG_ITEM` (0x10) / `TARGET_FLAG_TRADE_ITEM`
+        // (0x1000): the spell's item target (`getItemTarget`,
+        // e.g. Heavy Armor Kit 2833). F2/D47: carried as
+        // `CastTarget::Item`, resolved against the caster's
+        // inventory at check time.
+        let mut item = None;
         if mask & (0x0010 | 0x1000) != 0 {
-            read_guid(body, &mut pos)?; // item / trade item
+            item = Some(read_guid(body, &mut pos)?);
         }
         if mask & 0x0020 != 0 {
             pos = pos.checked_add(12).filter(|p| *p <= body.len())?;
@@ -59,6 +66,8 @@ impl World {
             Some(CastTarget::Unit(guid))
         } else if let Some(guid) = corpse {
             Some(CastTarget::Corpse(guid))
+        } else if let Some(guid) = item {
+            Some(CastTarget::Item(guid))
         } else if mask == 0 {
             Some(CastTarget::SelfCast)
         } else {

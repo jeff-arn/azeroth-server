@@ -1598,6 +1598,32 @@ impl Map {
         }
     }
 
+    /// `SendEnergizeSpellLog` (`SpellCaster.cpp:789-806`,
+    /// live at 1.12.1: the build gate is `> 1.9.4`):
+    /// packed victim, packed caster, spell id, power
+    /// type u32, amount u32, broadcast to the set
+    /// (`broadcast_movement` is the `SendMessageToSet`
+    /// equivalent). The caller passes the signed amount
+    /// wrapping to u32 exactly like the oracle's
+    /// `uint32 Damage` parameter.
+    pub(crate) fn send_energize_spell_log(
+        &mut self,
+        caster: ObjectGuid,
+        victim: ObjectGuid,
+        spell_id: u32,
+        power_type: u32,
+        amount: u32,
+    ) {
+        let mut payload = PacketWriter::new();
+        payload.write_bytes(&Self::packed_guid_bytes(victim));
+        payload.write_bytes(&Self::packed_guid_bytes(caster));
+        payload.write_u32_le(spell_id);
+        payload.write_u32_le(power_type);
+        payload.write_u32_le(amount);
+        let packet = WorldPacket::with_body(op::SMSG_SPELLENERGIZELOG, payload.into_vec());
+        self.broadcast_movement(caster, &packet);
+    }
+
     /// Rage reward: rage from direct damage dealt, or
     /// from damage taken while surviving it. Power is
     /// stored in tenths, hence the final `* 10`

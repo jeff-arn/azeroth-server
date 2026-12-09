@@ -2542,7 +2542,9 @@ impl Map {
                 {
                     let script_target = match target {
                         CastTarget::Unit(g) | CastTarget::Corpse(g) => Some(g),
-                        CastTarget::SelfCast | CastTarget::Dest(_) => Some(guid),
+                        CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Item(_) => {
+                            Some(guid)
+                        }
                     };
                     self.schedule_steps(&steps, Some(guid), script_target);
                 }

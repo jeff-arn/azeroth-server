@@ -189,7 +189,10 @@ impl Map {
             if explicit {
                 let unit_target = match target {
                     CastTarget::Unit(g) => Some(g),
-                    CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Corpse(_) => None,
+                    CastTarget::SelfCast
+                    | CastTarget::Dest(_)
+                    | CastTarget::Corpse(_)
+                    | CastTarget::Item(_) => None,
                 };
                 let class = (self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
                 // Overpower enable (`Unit.cpp:8966` attacker
@@ -233,7 +236,10 @@ impl Map {
                         return fail(self, cast_result::FAILED_BAD_TARGETS);
                     }
                 }
-                CastTarget::SelfCast | CastTarget::Dest(_) | CastTarget::Corpse(_) => {
+                CastTarget::SelfCast
+                | CastTarget::Dest(_)
+                | CastTarget::Corpse(_)
+                | CastTarget::Item(_) => {
                     return fail(self, cast_result::FAILED_BAD_IMPLICIT_TARGETS);
                 }
             }
@@ -990,6 +996,19 @@ impl Map {
             }
             CastTarget::Corpse(guid) => {
                 payload.write_u16_le(0x8000); // TARGET_FLAG_CORPSE_ALLY
+                payload.write_bytes(&Self::packed_guid_bytes(guid));
+            }
+            CastTarget::Item(guid) => {
+                // `SpellCastTargets::write` (`Spell.cpp:216-270`):
+                // `TARGET_FLAG_ITEM` (`SpellDefines.h:101`) is
+                // 0x10, followed by the packed item guid. Trade-item
+                // casts (0x1000) parse into the same variant and
+                // echo 0x10 — a normalization, not the oracle
+                // shape (the oracle echoes the original mask bit):
+                // no trade-window cast reaches this path in the
+                // port (the trade lane casts `SelfCast`), so the
+                // bit is unobservable here.
+                payload.write_u16_le(0x0010); // TARGET_FLAG_ITEM
                 payload.write_bytes(&Self::packed_guid_bytes(guid));
             }
         }
@@ -2581,7 +2600,9 @@ impl Map {
                 .map(|corpse| corpse.world.position())
                 .or_else(|| self.world_object_position(caster))
                 .unwrap_or_default(),
-            CastTarget::SelfCast => self.world_object_position(caster).unwrap_or_default(),
+            CastTarget::SelfCast | CastTarget::Item(_) => {
+                self.world_object_position(caster).unwrap_or_default()
+            }
         }
     }
 

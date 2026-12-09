@@ -45,6 +45,11 @@ impl Map {
         if spell.script_name == "spell_elunes_candle" {
             self.elunes_candle_on_cast(caster, target, spell);
         }
+        // Execute ranks (5308, 20658, 20660, 20661, 20662):
+        // rage-scaled base points into 20647 (`spell_warrior.cpp:82-99`).
+        if spell.script_name == "spell_warrior_execute_dummy" {
+            self.warrior_execute_dummy_on_cast(caster, spell, target);
+        }
     }
 
     /// `spell_script_on_successful_dispel` dispatch (dispel-effect success
@@ -131,26 +136,34 @@ impl Map {
 
     // ===== spell_warrior_execute_dummy spells: 5308, 20658, 20660, 20661, 20662
 
-    /// `spell_warrior_execute_dummy`: forwards rage-scaled base points into 20647.
-    // NO-DISPATCHER-YET (S19f; D47 filing batch via JEF-290: victim
-    // base-points channel through the `OnCast` host path; narrowed — the
-    // `unit_power` seam has landed, see NARROWED note below).
-    #[allow(dead_code)]
+    /// `spell_warrior_execute_dummy` (5308, 20658, 20660, 20661, 20662):
+    /// forwards rage-scaled base points into 20647
+    /// (`spell_warrior.cpp:82-99`: `OnCast` reads `GetUnitTarget`,
+    /// `m_currentBasePoints[0]` (`CalculateSimpleValue` =
+    /// base + dice), and rage × `DmgMultiplier[0]`
+    /// dithered, then `CastCustomSpell` 20647; rage is
+    /// drained in 20647, not here). Wired via
+    /// `spell_script_on_cast` (F2/D47: the victim
+    /// channel is the dispatch target, the current-base-points
+    /// channel is `SpellEntry::simple_value(0)` — the
+    /// constructor-filled `m_currentBasePoints` equivalent
+    /// (`Spell.cpp:290`, `SpellEntry.h:1074`).
     fn warrior_execute_dummy_on_cast(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
-        victim: ObjectGuid,
-        current_base_points0: i32,
+        target: CastTarget,
     ) {
-        // NARROWED (S9d): the `unit_power` seam it needed has landed
-        // (`spells/cooldown.rs`, `pub(crate)`); wiring the arm needs the
-        // victim base-points channel through the `OnCast` host path (no
-        // cast-pipeline slice queued; filing candidate).
+        let Some(victim) = Self::script_unit_target(target) else {
+            return;
+        };
+        if self.unit_base(caster).is_none() {
+            return;
+        }
         let rage = self.unit_power(caster, mangos_spells::defines::power::RAGE);
         #[allow(clippy::cast_precision_loss)]
         let rage_f = rage as f32;
-        let base_points0 = current_base_points0
+        let base_points0 = spell.simple_value(0)
             + mangos_spells::entry::dither(
                 rage_f * spell.effects[0].dmg_multiplier,
                 self.spell_rng(),
