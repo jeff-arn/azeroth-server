@@ -1540,6 +1540,13 @@ impl Map {
         self.players.get(&guid).map_or(0, |entry| entry.zone_id)
     }
 
+    /// A player's current area id (0 when absent or not yet
+    /// refreshed), for the binder `SMSG_PLAYERBOUND` word (F4).
+    #[must_use]
+    pub fn player_area_id(&self, guid: ObjectGuid) -> u32 {
+        self.players.get(&guid).map_or(0, |entry| entry.area_id)
+    }
+
     /// Refreshes one player's zone/area and, on a zone
     /// change (or forced first entry), queues
     /// `SMSG_INIT_WORLD_STATES` and the current

@@ -46,6 +46,7 @@ pub(super) const DIALOG_STATUS_REWARD_REP: u8 = 4;
 pub(super) const DIALOG_STATUS_AVAILABLE: u8 = 5;
 pub(super) const DIALOG_STATUS_REWARD2: u8 = 7;
 
+pub(super) const QUEST_STATUS_NONE: i32 = 0;
 pub(super) const QUEST_STATUS_COMPLETE: i32 = 1;
 pub(super) const QUEST_STATUS_INCOMPLETE: i32 = 3;
 

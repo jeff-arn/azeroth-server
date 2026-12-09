@@ -140,13 +140,32 @@ impl World {
                     map.set_ammo(guid, ammo);
                 }
             }
-            // Read-item and wrap-item stay explicit deviations: readable
-            // pages need the page-text store and wrapping needs the
-            // `character_gifts` write path, neither of which exists here
-            // (data lane owns both). The oracle answers every read with
-            // OK/FAILED and every wrap failure with an error packet, so
-            // this silence is recorded, not equivalent.
-            opcode_id::CMSG_READ_ITEM | opcode_id::CMSG_WRAP_ITEM => {}
+            // Read-item and wrap-item (`ItemHandler.cpp:441/1152`,
+            // F4): map-local arms; replies and equip errors arrive
+            // as map events. The page *content* stays the query
+            // arm's missing-page deviation (data lane owns the
+            // page-text store); the wrap while-casting gate stays
+            // a recorded narrowing (no cast-state read map-side).
+            opcode_id::CMSG_READ_ITEM => {
+                let body = packet.body();
+                if body.len() < 2 {
+                    self.bad_packet(id, packet.opcode());
+                    return;
+                }
+                if let Some(map) = self.maps.get_mut(&map_key) {
+                    map.read_item(guid, body[0], body[1]);
+                }
+            }
+            opcode_id::CMSG_WRAP_ITEM => {
+                let body = packet.body();
+                if body.len() < 4 {
+                    self.bad_packet(id, packet.opcode());
+                    return;
+                }
+                if let Some(map) = self.maps.get_mut(&map_key) {
+                    map.wrap_item(guid, body[0], body[1], body[2], body[3]);
+                }
+            }
             _ => return,
         }
         self.drain_map_events();

@@ -3205,6 +3205,22 @@ impl Map {
     /// movement info + jump fields) to the set
     /// except the mover. Runs after the ack
     /// relocation, so the stored info is the ack's.
+    /// `MSG_MOVE_TIME_SKIPPED` to the mover's observers
+    /// (`MovementHandler.cpp:1050`, F4): packed mover guid
+    /// plus the lag ticks. The mover's own `ctime`/`stime`
+    /// nudge stays a recorded narrowing (client/server-time
+    /// movement model has no such counters).
+    pub fn broadcast_time_skipped_to_observers(&mut self, guid: ObjectGuid, lag: u32) {
+        let mut payload = PacketWriter::new();
+        payload.write_bytes(&Self::packed_guid_bytes(guid));
+        payload.write_u32_le(lag);
+        let packet = WorldPacket::with_body(
+            mangos_protocol::opcode_table::opcode_id::MSG_MOVE_TIME_SKIPPED,
+            payload.into_vec(),
+        );
+        self.broadcast_movement_except(guid, &packet, guid);
+    }
+
     pub fn send_knock_back_to_observers(&mut self, guid: ObjectGuid) {
         let now_ms = self.now_ms;
         let Some(info) = self.unit_base_mut(guid).map(|u| {

@@ -97,6 +97,45 @@ impl World {
         self.drain_map_events();
     }
 
+    /// Self-resurrect (`SpellHandler.cpp:508`, F4): the
+    /// `PLAYER_SELF_RES_SPELL` field casts on the player (normal
+    /// non-triggered cast like the oracle), then clears. Only
+    /// the 1.6.1+ field arm exists at this build; the setter
+    /// (soulstone-style resurrection spells) lands with the
+    /// aura/spell lane that grants it.
+    pub(super) fn on_self_res(&mut self, id: SessionId) {
+        use mangos_map::spells::{CastOptions, CastTarget};
+        use mangos_protocol::update_field_table::offsets;
+        let Some((map_key, guid)) = self.player_map_guid(id) else {
+            return;
+        };
+        let spell = self
+            .maps
+            .get(&map_key)
+            .and_then(|map| map.player(guid))
+            .map_or(0, |player| {
+                player
+                    .unit
+                    .world
+                    .object
+                    .values()
+                    .get_u32(offsets::PLAYER_SELF_RES_SPELL)
+            });
+        if spell == 0 {
+            return;
+        }
+        if let Some(map) = self.maps.get_mut(&map_key) {
+            map.cast_spell(guid, spell, CastTarget::SelfCast, CastOptions::default());
+            if let Some(player) = map.player_mut(guid) {
+                player
+                    .unit
+                    .values()
+                    .set_u32(offsets::PLAYER_SELF_RES_SPELL, 0);
+            }
+        }
+        self.drain_map_events();
+    }
+
     /// Use-item handler: gates over the inventory baseline, then every
     /// `ON_USE` prototype spell cast through the map with a cast item
     /// (first non-triggered). Recorded subsets: trade state, shapeshift

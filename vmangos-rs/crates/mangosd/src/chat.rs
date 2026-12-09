@@ -3,7 +3,10 @@
 //! leader/warning types, channels, guild/officer, ignored). Battleground
 //! types still parse but are dropped by the handler; the battleground
 //! chat service owns that follow-up (JEF-286 lane), not this module.
-//! Deviations from the handler: the antispam/mute/level-
+//! Session-mute enforcement (the wait notice on speech/whisper/emote
+//! arms) is wired (`F4`); the `LoginDB` write half (account mute flags,
+//! `CHEAT_ACTION_MUTE_PUB_CHANS`) stays the auth/data lane's.
+//! Deviations from the handler: the antispam/level-
 //! restriction/telemetry family is not modeled, and whisper
 //! delivery follows the default-config observable behavior (whisper
 //! restriction off delivers every whisper; the client filters its own

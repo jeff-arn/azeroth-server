@@ -68,6 +68,18 @@ pub const ERR_NO_EQUIPMENT_SLOT_AVAILABLE: InvResult = 9;
 pub const ERR_CANT_EQUIP_EVER: InvResult = 10;
 pub const ERR_TWOHANDED_EQUIPPED: InvResult = 13;
 pub const ERR_CANT_DUAL_WIELD: InvResult = 14;
+/// `EQUIP_ERR_STACKABLE_CANT_BE_WRAPPED` (43, `ItemDefines.h`).
+pub const ERR_STACKABLE_CANT_BE_WRAPPED: InvResult = 43;
+/// `EQUIP_ERR_EQUIPPED_CANT_BE_WRAPPED` (44).
+pub const ERR_EQUIPPED_CANT_BE_WRAPPED: InvResult = 44;
+/// `EQUIP_ERR_WRAPPED_CANT_BE_WRAPPED` (45).
+pub const ERR_WRAPPED_CANT_BE_WRAPPED: InvResult = 45;
+/// `EQUIP_ERR_BOUND_CANT_BE_WRAPPED` (46).
+pub const ERR_BOUND_CANT_BE_WRAPPED: InvResult = 46;
+/// `EQUIP_ERR_UNIQUE_CANT_BE_WRAPPED` (47).
+pub const ERR_UNIQUE_CANT_BE_WRAPPED: InvResult = 47;
+/// `EQUIP_ERR_BAGS_CANT_BE_WRAPPED` (48).
+pub const ERR_BAGS_CANT_BE_WRAPPED: InvResult = 48;
 pub const ERR_ITEM_DOESNT_GO_INTO_BAG: InvResult = 15;
 pub const ERR_ITEM_DOESNT_GO_INTO_BAG2: InvResult = 16;
 pub const ERR_CANT_CARRY_MORE_OF_THIS: InvResult = 17;
@@ -98,8 +110,22 @@ pub const ERR_TOO_MANY_SPECIAL_BAGS: InvResult = 65;
 
 const ITEM_FLAG_INDESTRUCTIBLE: u32 = 0x0000_0020;
 const ITEM_FLAG_UNIQUE_EQUIPPED: u32 = 0x0008_0000;
+/// `ITEM_FLAG_WRAPPER` (`ItemPrototype.h:73`, F4).
+const ITEM_FLAG_WRAPPER: u32 = 0x0000_0200;
 const ITEM_DYNFLAG_BINDED: u32 = 0x0000_0001;
+/// `ITEM_DYNFLAG_WRAPPED` (`ItemDefines.h:203`, F4).
+const ITEM_DYNFLAG_WRAPPED: u32 = 0x0000_0008;
+/// `INVTYPE_BAG` (`ItemPrototype.h:120`, F4).
+const INVTYPE_BAG: u8 = 18;
 const BAG_FAMILY_KEYS: i32 = 9;
+
+/// Validated `CMSG_WRAP_ITEM` targets (`ItemHandler.cpp:1152`, F4).
+struct WrapPlan {
+    gift_pos: InvPos,
+    item_pos: InvPos,
+    gift_entry: u32,
+    player_low: u32,
+}
 
 /// Packet `(bag, slot)` position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1791,6 +1817,174 @@ impl Map {
                 ammo_item,
             );
         }
+    }
+
+    /// Read-item arm (`ItemHandler.cpp:441`, F4): answered reads
+    /// need no page-text store — the oracle replies `SMSG_READ_ITEM_OK`
+    /// (guid twice) or `SMSG_READ_ITEM_FAILED` (guid, reason byte
+    /// 0, guid) plus the equip error, and anything without a
+    /// readable page errors `ITEM_NOT_FOUND`. The page *content*
+    /// stays the query arm's missing-page deviation (data lane).
+    pub fn read_item(&mut self, guid: ObjectGuid, bag: u8, slot: u8) {
+        let pos = InvPos::new(bag, slot);
+        let Some(entry) = self.players.get(&guid) else {
+            return;
+        };
+        let Some(idx) = row_index_at(&entry.player.deferred.inventory, pos) else {
+            self.send_inventory_error(
+                guid,
+                ERR_ITEM_NOT_FOUND,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                0,
+            );
+            return;
+        };
+        let row = entry.player.deferred.inventory[idx].clone();
+        let item = item_guid(row.item.item_guid);
+        let Some(proto) = self.inv_proto(row.item.item_id).cloned() else {
+            self.send_inventory_error(guid, ERR_ITEM_NOT_FOUND, item, ObjectGuid::EMPTY, 0);
+            return;
+        };
+        if proto.page_text == 0 {
+            self.send_inventory_error(guid, ERR_ITEM_NOT_FOUND, item, ObjectGuid::EMPTY, 0);
+            return;
+        }
+        let msg = self.can_use_item(&entry.player, &proto);
+        let mut writer = PacketWriter::new();
+        if msg == ERR_OK {
+            writer.write_u64_le(item.raw());
+            writer.write_u64_le(item.raw());
+            let mut packet = WorldPacket::new(opcode_id::SMSG_READ_ITEM_OK);
+            packet.take_writer(writer);
+            self.events.push(MapEvent::Packet { to: guid, packet });
+        } else {
+            writer.write_u64_le(item.raw());
+            writer.write_u8(0);
+            writer.write_u64_le(item.raw());
+            let mut packet = WorldPacket::new(opcode_id::SMSG_READ_ITEM_FAILED);
+            packet.take_writer(writer);
+            self.events.push(MapEvent::Packet { to: guid, packet });
+            self.send_inventory_error(guid, msg, item, ObjectGuid::EMPTY, 0);
+        }
+    }
+
+    /// Wrap-item arm (`ItemHandler.cpp:1152`, F4): the paper must
+    /// carry `ITEM_FLAG_WRAPPER` with a nonzero `wrapped_gift`,
+    /// and the target must be a loose, unbound, unstackable,
+    /// non-unique, non-bag item. The entry swaps to the
+    /// wrapper's gift id, the gift-creator stamps the player,
+    /// `ITEM_DYNFLAG_WRAPPED` sets, and one wrapper is
+    /// destroyed. The `character_gifts` INSERT lands through
+    /// the save diff (newly-wrapped rows REPLACE into
+    /// `character_gifts`); the while-casting gate is unmodeled
+    /// (no cast-state read on the map side) and stays a
+    /// recorded narrowing.
+    /// F4 (`ItemHandler.cpp:1152`): validate both wrap targets and
+    /// return the mutation plan, or the equip error plus the item
+    /// guid the oracle echoes in `SendEquipError`.
+    fn wrap_plan(
+        &self,
+        guid: ObjectGuid,
+        gift_bag: u8,
+        gift_slot: u8,
+        item_bag: u8,
+        item_slot: u8,
+    ) -> Result<WrapPlan, (u8, ObjectGuid)> {
+        let gift_pos = InvPos::new(gift_bag, gift_slot);
+        let item_pos = InvPos::new(item_bag, item_slot);
+        let Some(entry) = self.players.get(&guid) else {
+            return Err((ERR_ITEM_NOT_FOUND, ObjectGuid::EMPTY));
+        };
+        let rows = &entry.player.deferred.inventory;
+        let Some(gift_idx) = row_index_at(rows, gift_pos) else {
+            return Err((ERR_ITEM_NOT_FOUND, ObjectGuid::EMPTY));
+        };
+        let gift_row = rows[gift_idx].clone();
+        let gift = item_guid(gift_row.item.item_guid);
+        let Some(gift_proto) = self.inv_proto(gift_row.item.item_id).cloned() else {
+            return Err((ERR_ITEM_NOT_FOUND, gift));
+        };
+        if gift_proto.flags & ITEM_FLAG_WRAPPER == 0 || gift_proto.wrapped_gift == 0 {
+            return Err((ERR_ITEM_NOT_FOUND, gift));
+        }
+        let Some(item_idx) = row_index_at(rows, item_pos) else {
+            return Err((ERR_ITEM_NOT_FOUND, ObjectGuid::EMPTY));
+        };
+        let item_row = rows[item_idx].clone();
+        let item = item_guid(item_row.item.item_guid);
+        let Some(proto) = self.inv_proto(item_row.item.item_id).cloned() else {
+            return Err((ERR_ITEM_NOT_FOUND, item));
+        };
+        if item_row.item.item_guid == gift_row.item.item_guid {
+            return Err((ERR_WRAPPED_CANT_BE_WRAPPED, item));
+        }
+        if item_pos.is_equipment() {
+            return Err((ERR_EQUIPPED_CANT_BE_WRAPPED, item));
+        }
+        if item_row.item.gift_creator_guid != 0 {
+            return Err((ERR_WRAPPED_CANT_BE_WRAPPED, item));
+        }
+        if proto.inventory_type == u32::from(INVTYPE_BAG) {
+            return Err((ERR_BAGS_CANT_BE_WRAPPED, item));
+        }
+        if item_row.item.flags & ITEM_DYNFLAG_BINDED != 0 {
+            return Err((ERR_BOUND_CANT_BE_WRAPPED, item));
+        }
+        if proto.stackable != 1 {
+            return Err((ERR_STACKABLE_CANT_BE_WRAPPED, item));
+        }
+        if proto.max_count > 0 {
+            return Err((ERR_UNIQUE_CANT_BE_WRAPPED, item));
+        }
+        Ok(WrapPlan {
+            gift_pos,
+            item_pos,
+            gift_entry: gift_proto.wrapped_gift,
+            player_low: guid.counter(),
+        })
+    }
+
+    pub fn wrap_item(
+        &mut self,
+        guid: ObjectGuid,
+        gift_bag: u8,
+        gift_slot: u8,
+        item_bag: u8,
+        item_slot: u8,
+    ) {
+        // Unknown players stay silent, as before: the oracle only ever
+        // handles packets for a logged-in session.
+        if !self.players.contains_key(&guid) {
+            return;
+        }
+        let plan = match self.wrap_plan(guid, gift_bag, gift_slot, item_bag, item_slot) {
+            Ok(plan) => plan,
+            Err((code, item)) => {
+                self.send_inventory_error(guid, code, item, ObjectGuid::EMPTY, 0);
+                return;
+            }
+        };
+        let gift_pos = plan.gift_pos;
+        let item_pos = plan.item_pos;
+        let gift_entry = plan.gift_entry;
+        let player_low = plan.player_low;
+        let pre = self.snapshot(guid);
+        if let Some(entry) = self.players.get_mut(&guid) {
+            let Some(row) = row_index_at(&entry.player.deferred.inventory, item_pos)
+                .and_then(|i| entry.player.deferred.inventory.get_mut(i))
+            else {
+                return;
+            };
+            // `SetUInt32Value(ITEM_FIELD_FLAGS, ITEM_DYNFLAG_WRAPPED)`
+            // (`ItemHandler.cpp:1236`, F4): overwrite, not OR — the
+            // `character_gifts` row already keeps the originals.
+            row.item.item_id = gift_entry;
+            row.item.gift_creator_guid = player_low;
+            row.item.flags = ITEM_DYNFLAG_WRAPPED;
+        }
+        self.destroy_at(guid, gift_pos, 1);
+        self.sync_inventory(guid, &pre);
     }
 
     /// Swap-item arm (arbitrary positions).

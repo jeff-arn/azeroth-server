@@ -562,6 +562,9 @@ impl World {
                                 | opcode_id::CMSG_QUESTGIVER_CHOOSE_REWARD
                                 | opcode_id::CMSG_QUESTLOG_REMOVE_QUEST
                                 | opcode_id::CMSG_QUESTLOG_SWAP_QUEST
+                                | opcode_id::CMSG_PUSHQUESTTOPARTY
+                                | opcode_id::CMSG_QUEST_CONFIRM_ACCEPT
+                                | opcode_id::MSG_QUEST_PUSH_RESULT
                                 | opcode_id::CMSG_PET_ACTION
                                 | opcode_id::CMSG_PET_ABANDON
                                 | opcode_id::CMSG_PET_RENAME

@@ -5850,6 +5850,11 @@ impl Map {
             packet.take_writer(writer);
             self.events
                 .push(crate::map::MapEvent::Packet { to: player, packet });
+            // Cinematic-active state (`Player::m_currentCinematicEntry`,
+            // F4): the `CMSG_COMPLETE_CINEMATIC` arm clears it.
+            if let Some(entry) = self.players.get_mut(&player) {
+                entry.player.cinematic_entry = cinematic_id;
+            }
         }
         let event_id = info.data_u32(1);
         if event_id != 0 && !self.process_event(event_id, Some(player), Some(go_guid), true) {

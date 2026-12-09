@@ -479,4 +479,172 @@ impl World {
         }
         self.drain_map_events();
     }
+
+    /// Summon response (`MovementHandler.cpp:1009`, F4): the
+    /// client answers its summon dialog, and the oracle always
+    /// agrees (`SummonIfPossible(true)`). Dead or in-combat
+    /// players refuse; an expired or missing request declines
+    /// silently like the oracle's `m_summon_expire` arm. Accept
+    /// clears taxi and drops the battleground flag, then
+    /// teleports to the stored destination. The request state is
+    /// seeded by the summon-request path (spell lane); with no
+    /// seeder yet, the arm stays a faithful no-op until then.
+    pub(super) fn on_summon_response(&mut self, id: SessionId, packet: &WorldPacket) {
+        let body = packet.body();
+        if body.len() < 8 {
+            self.bad_packet(id, packet.opcode());
+            return;
+        }
+        let Some((map_key, guid)) = self.player_map_guid(id) else {
+            return;
+        };
+        let summon = self
+            .maps
+            .get(&map_key)
+            .and_then(|map| map.player(guid))
+            .and_then(|player| {
+                if !player.unit.is_alive() || player.unit.is_in_combat() {
+                    return None;
+                }
+                player.pending_summon
+            });
+        let Some(summon) = summon else {
+            return;
+        };
+        if summon.expires_unix < unix_now() {
+            self.clear_pending_summon(guid);
+            return;
+        }
+        self.clear_pending_summon(guid);
+        if let Some(map) = self.maps.get_mut(&map_key)
+            && let Some(player) = map.player_mut(guid)
+        {
+            if !player.taxi_path_nodes.is_empty() {
+                let _ = std::mem::take(&mut player.taxi_path_nodes);
+            }
+            map.bg_event_dropped_flag(guid);
+        }
+        let orientation = self
+            .maps
+            .get(&map_key)
+            .and_then(|map| map.player(guid))
+            .map_or(0.0, |player| player.unit.world.position().o);
+        self.teleport_player(
+            id,
+            summon.map_id,
+            mangos_movement::movement_info::Position::new(
+                summon.x,
+                summon.y,
+                summon.z,
+                orientation,
+            ),
+        );
+        self.drain_map_events();
+    }
+
+    /// Clears the pending summon (`m_summon_expire = 0`).
+    fn clear_pending_summon(&mut self, guid: ObjectGuid) {
+        if let Some(map_key) = self.player_map.get(&guid.counter()).copied()
+            && let Some(map) = self.maps.get_mut(&map_key)
+            && let Some(player) = map.player_mut(guid)
+        {
+            player.pending_summon = None;
+        }
+    }
+
+    /// Not-active-mover (`MovementHandler.cpp:922`, F4): the
+    /// guid must match the recorded client mover (else the
+    /// oracle's error log), then the mover clears. The
+    /// incorrect-mover arm is vacuous here — the server mover is
+    /// always the player (no charm/possession runtime), so the
+    /// oracle's second inequality can never fire. The
+    /// reject-time/`VerifyMovementInfo`/cheat gates stay the
+    /// anticheat lane's; relocation runs only for the player
+    /// mover (controlled-unit relocation has no runtime).
+    pub(super) fn on_move_not_active_mover(&mut self, id: SessionId, packet: &WorldPacket) {
+        let body = packet.body();
+        if body.len() < 8 {
+            self.bad_packet(id, packet.opcode());
+            return;
+        }
+        let old_mover =
+            ObjectGuid::from_raw(u64::from_le_bytes(body[..8].try_into().expect("8 bytes")));
+        let Some((map_key, guid)) = self.player_map_guid(id) else {
+            return;
+        };
+        let recorded = self
+            .sessions
+            .get(&id)
+            .and_then(|entry| entry.client_mover_guid);
+        if recorded != Some(old_mover) {
+            self.log.out(
+                Level::Error,
+                &format!(
+                    "HandleMoveNotActiveMover: Client sent guid {old_mover} but previous mover was {}",
+                    recorded.unwrap_or(ObjectGuid::EMPTY)
+                ),
+            );
+            return;
+        }
+        if let Some(entry) = self.sessions.get_mut(&id) {
+            entry.client_mover_guid = None;
+        }
+        if old_mover != guid {
+            return;
+        }
+        let (relocate, teleporting, spline_hold) = self
+            .maps
+            .get(&map_key)
+            .and_then(|map| map.player(guid))
+            .map(|player| {
+                (
+                    player.unit.world.movement_info,
+                    self.pending_teleports.contains_key(&id),
+                    player.unit.pending_spline_done || !player.unit.spline.finalized(),
+                )
+            })
+            .unwrap_or_default();
+        if teleporting || spline_hold {
+            return;
+        }
+        if let Some(map) = self.maps.get_mut(&map_key) {
+            map.relocate_from_client(guid, relocate, &self.deps.respawn_times);
+        }
+        self.drain_map_events();
+    }
+
+    /// Time-skipped (`MovementHandler.cpp:1020`, F4): the guid
+    /// must be the recorded client mover, then the skip
+    /// broadcasts to the mover's observers (`MSG_MOVE_TIME_SKIPPED`
+    /// with the packed guid + lag). The `ctime`/`stime` nudge
+    /// has no counterpart in the client/server-time movement
+    /// model, and the just-boarded transport refresh rides the
+    /// transport lane — both stay recorded narrowings.
+    pub(super) fn on_move_time_skipped(&mut self, id: SessionId, packet: &WorldPacket) {
+        let body = packet.body();
+        if body.len() < 12 {
+            self.bad_packet(id, packet.opcode());
+            return;
+        }
+        let mover =
+            ObjectGuid::from_raw(u64::from_le_bytes(body[..8].try_into().expect("8 bytes")));
+        let lag = u32::from_le_bytes(body[8..12].try_into().expect("4 bytes"));
+        let Some((map_key, guid)) = self.player_map_guid(id) else {
+            return;
+        };
+        if mover != guid {
+            return;
+        }
+        let recorded = self
+            .sessions
+            .get(&id)
+            .and_then(|entry| entry.client_mover_guid);
+        if recorded != Some(mover) {
+            return;
+        }
+        if let Some(map) = self.maps.get_mut(&map_key) {
+            map.broadcast_time_skipped_to_observers(mover, lag);
+        }
+        self.drain_map_events();
+    }
 }

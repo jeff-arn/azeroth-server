@@ -229,6 +229,24 @@ pub fn insert_group_bind(
     Ok(())
 }
 
+/// Deletes one group bind (`Group::UnbindInstance`, `Group.cpp:2216`,
+/// F4: the `leader_guid` + `instance` DELETE shape).
+///
+/// # Errors
+///
+/// Returns [`DbError`] on driver failure.
+pub fn delete_group_bind(
+    conn: &mut mysql::Conn,
+    leader_low: u32,
+    instance_id: u32,
+) -> Result<(), DbError> {
+    conn.exec_drop(
+        "DELETE FROM `group_instance` WHERE `leader_guid` = ? AND `instance` = ?",
+        (leader_low, instance_id),
+    )?;
+    Ok(())
+}
+
 /// Deletes one character bind.
 ///
 /// # Errors

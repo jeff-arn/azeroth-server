@@ -229,6 +229,9 @@ mod s8_follower_dispatch_tests;
 mod s8b_follower_content_tests;
 
 #[cfg(test)]
+mod f4_world_actor_tests;
+
+#[cfg(test)]
 mod s7b_kalimdor_escort_tests;
 
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};

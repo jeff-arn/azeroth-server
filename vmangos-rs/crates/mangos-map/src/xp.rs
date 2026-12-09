@@ -563,7 +563,7 @@ impl Map {
     /// `exclude_exploration` adds the `TalkedToCreature`
     /// quest-level gate (exploration/event quests never
     /// advance on talk; kill credit has no such gate).
-    fn credit_creature_or_go(
+    pub(crate) fn credit_creature_or_go(
         &mut self,
         player_guid: ObjectGuid,
         guid: ObjectGuid,
