@@ -420,6 +420,13 @@ pub struct Player {
     pub guild_id: u32,
     pub guild_rank: u8,
     pub group_id: Option<u32>,
+    /// Whether `group_id` names a raid group
+    /// (`Group::isRaidGroup`): mirrored from the
+    /// actor `Group` alongside `group_id`
+    /// (`sync_entity_group`; F4 population). The
+    /// kill-credit raid gate reads it; unset reads
+    /// as a normal group.
+    pub group_is_raid: bool,
     /// Group loot settings mirrored from the actor
     /// `Group` (`sync_entity_group`): method byte
     /// (0 FFA, 1 round robin, 2 master, 3 group,
@@ -742,6 +749,7 @@ impl Player {
             guild_id: 0,
             guild_rank: 0,
             group_id: load.group_id,
+            group_is_raid: false,
             group_loot_method: 3,
             group_loot_threshold: 2,
             group_loot_master_low: 0,

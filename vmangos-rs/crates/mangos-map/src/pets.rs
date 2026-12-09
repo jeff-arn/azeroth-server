@@ -325,6 +325,29 @@ impl Map {
         }
     }
 
+    /// Cross-map player transfer with the teleport-out
+    /// unsummon (`Player::TeleportTo` far arm
+    /// `:2038`, `Player::SwitchInstance` `:1802`):
+    /// `UnsummonPetTemporaryIfAny` runs at teleport
+    /// time, so the pet is stashed before the
+    /// `TeleportPlayer` event leaves the map. The
+    /// same-map near arm (`:1915`) only unsummons
+    /// out-of-range pets; that range gate has no
+    /// caller yet (near teleports keep the pet).
+    pub(crate) fn emit_far_teleport(
+        &mut self,
+        player: ObjectGuid,
+        map_id: u32,
+        position: Position,
+    ) {
+        self.unsummon_pet_temporary_if_any(player);
+        self.events.push(MapEvent::TeleportPlayer {
+            player,
+            map_id,
+            position,
+        });
+    }
+
     /// Summon-pet effect for the controlled-pet
     /// subset. Returns the pet guid on success.
     pub fn summon_pet_effect(
@@ -893,10 +916,9 @@ impl Map {
             // `Pet.cpp:1024`): the mode downgrades
             // uniformly. The hunter save-skip
             // (`Pet.cpp:433`) belongs to the direct-save
-            // path (`Player::SaveToDB`), which has no
-            // Rust counterpart yet — unmodeled
-            // follow-up, not S14 (transfer logic, not
-            // save format).
+            // path (`Player::SaveToDB`); it lives in
+            // `save_pet_direct`, which saves without
+            // unsummoning, so this arm stays untouched.
             let dominated = mode == PET_SAVE_AS_CURRENT
                 && self.players.get(&state.owner).is_some_and(|e| {
                     e.player.temporary_unsummoned_pet_number != 0
@@ -930,6 +952,64 @@ impl Map {
     pub fn unsummon_owner_pet(&mut self, owner: ObjectGuid, mode: u32) {
         if let Some(pet) = self.pet_of(owner) {
             self.unsummon_pet(pet, mode);
+        }
+    }
+
+    /// Direct pet save without unsummoning (the
+    /// `Player::SaveToDB` pet half:
+    /// `pet->SavePetToDB(PET_SAVE_AS_CURRENT)` on
+    /// the live pet). Unlike `unsummon_pet` the pet
+    /// stays in the world; the stashed-pet arms
+    /// apply in place: a *different* stashed pet
+    /// number skips hunter saves entirely
+    /// (`Pet.cpp:433`) and downgrades the rest to
+    /// not-in-slot, and a dead pet never saves as
+    /// current.
+    pub fn save_pet_direct(&mut self, owner: ObjectGuid) {
+        let Some(pet) = self.pet_of(owner) else {
+            return;
+        };
+        let Some(state) = self.pets.get(&pet).cloned() else {
+            return;
+        };
+        if !state.owner.is_player() {
+            return;
+        }
+        // Stashed-pet arms (`Pet.cpp:433`): another
+        // pet sits temp-unsummoned, so this one is
+        // not the current pet.
+        if self.players.get(&state.owner).is_some_and(|e| {
+            e.player.temporary_unsummoned_pet_number != 0
+                && e.player.temporary_unsummoned_pet_number != state.pet_number
+        }) {
+            if state.pet_type == PET_TYPE_HUNTER {
+                return;
+            }
+            if let Some(row) = self.pet_snapshot(pet, PET_SAVE_NOT_IN_SLOT) {
+                let mut row = row;
+                row.slot = PET_SAVE_NOT_IN_SLOT;
+                self.upsert_pet_row(state.owner, row.clone());
+                self.events.push(MapEvent::SavePet {
+                    row: Box::new(row),
+                    mode: PET_SAVE_NOT_IN_SLOT,
+                });
+            }
+            return;
+        }
+        if let Some(row) = self.pet_snapshot(pet, PET_SAVE_AS_CURRENT) {
+            // Dead pets never save as current.
+            let mode = if self.unit_is_alive(pet) {
+                PET_SAVE_AS_CURRENT
+            } else {
+                PET_SAVE_NOT_IN_SLOT
+            };
+            let mut row = row;
+            row.slot = mode;
+            self.upsert_pet_row(state.owner, row.clone());
+            self.events.push(MapEvent::SavePet {
+                row: Box::new(row),
+                mode,
+            });
         }
     }
 

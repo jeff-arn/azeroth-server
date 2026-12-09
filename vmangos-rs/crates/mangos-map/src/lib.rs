@@ -109,6 +109,9 @@ mod form_power_tests;
 mod f2_d47_spell_tests;
 
 #[cfg(test)]
+mod f3_script_pet_tests;
+
+#[cfg(test)]
 mod spellmod_all_effects_tests;
 
 #[cfg(test)]

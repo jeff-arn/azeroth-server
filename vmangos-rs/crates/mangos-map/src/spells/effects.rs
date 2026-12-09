@@ -2228,11 +2228,7 @@ impl Map {
         if u32::from(loc.map_id) == self.map_id {
             self.near_teleport_unit(victim, loc.position());
         } else if victim.is_player() {
-            self.events.push(MapEvent::TeleportPlayer {
-                player: victim,
-                map_id: u32::from(loc.map_id),
-                position: loc.position(),
-            });
+            self.emit_far_teleport(victim, u32::from(loc.map_id), loc.position());
         }
     }
 
