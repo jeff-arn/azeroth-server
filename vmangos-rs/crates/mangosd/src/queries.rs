@@ -1,9 +1,14 @@
 //! Static cache query replies at build 5875: name, creature, gameobject,
 //! and single-item queries.
 //!
-//! Creature and gameobject names currently use the template's base text.
-//! The localized creature/gameobject stores consulted for a non-default
-//! session locale are not wired into the world actor yet.
+//! Creature, gameobject, and item names honor the session locale via the
+//! `locales_*` sidecar maps (`mangos_world_data::locales`, loaded
+//! best-effort at boot): locale 0 or a missing/empty slot falls back to
+//! the template base text, matching the oracle's empty-cell fallback
+//! (`ItemHandler.cpp` `GetItemLocale` branch). NPC texts use the enUS
+//! broadcast store: the 1.12.1 data has no per-locale broadcast variant,
+//! and the oracle selects by gender only, so no locale applies there;
+//! name and corpse replies carry no localizable text.
 
 use mangos_db::characters::NameQueryRow;
 use mangos_guid::{HighGuid, ObjectGuid};
@@ -15,6 +20,7 @@ use mangos_spells::SpellEntry;
 use mangos_world_data::creature_template::CreatureInfo;
 use mangos_world_data::gameobject_template::GameObjectInfo;
 use mangos_world_data::item_prototype::ItemPrototype;
+use mangos_world_data::locales::{CreatureLocale, GameObjectLocale, ItemLocale, localized_name};
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 
@@ -51,20 +57,33 @@ pub fn build_name_query_response(guid_low: u32, row: &NameQueryRow) -> WorldPack
 }
 
 /// Creature-query-response packet at build 5875. A missing template
-/// sends only the entry with the not-found high bit.
+/// sends only the entry with the not-found high bit. `locale` is the
+/// session locale (0 = default); `localized` is the `locales_creature`
+/// row when one loaded, and missing/empty slots fall back to base text.
 #[must_use]
-pub fn build_creature_query_response(entry: u32, info: Option<&CreatureInfo>) -> WorldPacket {
+pub fn build_creature_query_response(
+    entry: u32,
+    info: Option<&CreatureInfo>,
+    locale: u8,
+    localized: Option<&CreatureLocale>,
+) -> WorldPacket {
     let Some(info) = info else {
         return entry_not_found(opcode_id::SMSG_CREATURE_QUERY_RESPONSE, entry);
     };
 
+    let name = localized.map_or(info.name.as_str(), |loc| {
+        localized_name(locale, &loc.names, &info.name)
+    });
+    let subname = localized.map_or(info.subname.as_str(), |loc| {
+        localized_name(locale, &loc.subnames, &info.subname)
+    });
     let mut writer = PacketWriter::new();
     writer.write_u32_le(entry);
-    writer.write_cstring(&info.name);
+    writer.write_cstring(name);
     writer.write_u8(0); // name2
     writer.write_u8(0); // name3
     writer.write_u8(0); // name4
-    writer.write_cstring(&info.subname);
+    writer.write_cstring(subname);
     writer.write_u32_le(info.type_flags());
     writer.write_u32_le(info.creature_type);
     writer.write_u32_le(info.pet_family);
@@ -78,18 +97,28 @@ pub fn build_creature_query_response(entry: u32, info: Option<&CreatureInfo>) ->
 }
 
 /// Gameobject-query-response packet at build 5875. A missing template
-/// sends only the entry with the not-found high bit.
+/// sends only the entry with the not-found high bit. `locale` is the
+/// session locale (0 = default); `localized` is the `locales_gameobject`
+/// row when one loaded, and missing/empty slots fall back to base text.
 #[must_use]
-pub fn build_gameobject_query_response(entry: u32, info: Option<&GameObjectInfo>) -> WorldPacket {
+pub fn build_gameobject_query_response(
+    entry: u32,
+    info: Option<&GameObjectInfo>,
+    locale: u8,
+    localized: Option<&GameObjectLocale>,
+) -> WorldPacket {
     let Some(info) = info else {
         return entry_not_found(opcode_id::SMSG_GAMEOBJECT_QUERY_RESPONSE, entry);
     };
 
+    let name = localized.map_or(info.name.as_str(), |loc| {
+        localized_name(locale, &loc.names, &info.name)
+    });
     let mut writer = PacketWriter::new();
     writer.write_u32_le(entry);
     writer.write_u32_le(info.go_type);
     writer.write_u32_le(info.display_id);
-    writer.write_cstring(&info.name);
+    writer.write_cstring(name);
     writer.write_u8(0); // name2
     writer.write_u8(0); // name3
     writer.write_u8(0); // name4
@@ -100,22 +129,42 @@ pub fn build_gameobject_query_response(entry: u32, info: Option<&GameObjectInfo>
     finish(opcode_id::SMSG_GAMEOBJECT_QUERY_RESPONSE, writer)
 }
 
+/// Locale-or-base item texts: the `locales_item` row when one loaded,
+/// missing/empty slots fall back to the template base text (the oracle's
+/// `GetItemLocale` fallback).
+fn localized_item_texts<'a>(
+    proto: &'a ItemPrototype,
+    locale: u8,
+    localized: Option<&'a ItemLocale>,
+) -> (&'a str, &'a str) {
+    let name = localized.map_or(proto.name.as_str(), |loc| {
+        localized_name(locale, &loc.names, &proto.name)
+    });
+    let description = localized.map_or(proto.description.as_str(), |loc| {
+        localized_name(locale, &loc.descriptions, &proto.description)
+    });
+    (name, description)
+}
+
 /// Item-query-response packet at build 5875. A missing or undiscovered
 /// prototype sends only the entry with the not-found high bit;
-/// `allow_datamined` is the caller's above-player-security test. Item
-/// names use the template's base text until localized item stores are
-/// wired into the world actor.
+/// `allow_datamined` is the caller's above-player-security test.
+/// `locale` is the session locale (0 = default); see
+/// `localized_item_texts` for the name fallback.
 #[must_use]
 pub fn build_item_query_response<S: BuildHasher>(
     entry: u32,
     proto: Option<&ItemPrototype>,
     allow_datamined: bool,
     spells: &HashMap<u32, SpellEntry, S>,
+    locale: u8,
+    localized: Option<&ItemLocale>,
 ) -> WorldPacket {
     let Some(proto) = proto.filter(|proto| proto.discovered || allow_datamined) else {
         return entry_not_found(opcode_id::SMSG_ITEM_QUERY_SINGLE_RESPONSE, entry);
     };
 
+    let (name, description) = localized_item_texts(proto, locale, localized);
     let mut writer = PacketWriter::new();
     writer.write_u32_le(proto.item_id);
     writer.write_u32_le(proto.class);
@@ -124,7 +173,7 @@ pub fn build_item_query_response<S: BuildHasher>(
     } else {
         proto.subclass
     });
-    writer.write_cstring(&proto.name);
+    writer.write_cstring(name);
     writer.write_u8(0); // name2
     writer.write_u8(0); // name3
     writer.write_u8(0); // name4
@@ -197,7 +246,7 @@ pub fn build_item_query_response<S: BuildHasher>(
     }
 
     writer.write_u32_le(proto.bonding);
-    writer.write_cstring(&proto.description);
+    writer.write_cstring(description);
     writer.write_u32_le(proto.page_text);
     writer.write_u32_le(proto.language_id);
     writer.write_u32_le(proto.page_material);
@@ -219,8 +268,8 @@ pub fn build_item_query_response<S: BuildHasher>(
 /// withholds the gossip-show update until this reply arrives, so every
 /// query is answered: an unknown text id (or an option whose broadcast
 /// text is missing) sends the default block. Texts use the enUS
-/// broadcast store; the session-locale lookup is unmodeled, as elsewhere
-/// in this module.
+/// broadcast store with the oracle's gender fallback; no session locale
+/// applies (the 1.12.1 data has no per-locale broadcast variant).
 #[must_use]
 pub fn build_npc_text_update(
     text_id: u32,
@@ -269,6 +318,48 @@ pub fn build_npc_text_update(
         }
     }
     finish(opcode_id::SMSG_NPC_TEXT_UPDATE, writer)
+}
+
+/// Query-time reply at build 5875: the server unix time
+/// (`QueryHandler.cpp` `SendQueryTimeResponse`). Every query is answered.
+#[must_use]
+pub fn build_query_time_response(now: u32) -> WorldPacket {
+    let mut writer = PacketWriter::new();
+    writer.write_u32_le(now);
+    finish(opcode_id::SMSG_QUERY_TIME_RESPONSE, writer)
+}
+
+/// Page-text reply at build 5875: one packet per chain page. There is no
+/// page-text store in this tree yet, so every page misses exactly like the
+/// oracle's missing-`PageText` arm (`"Item page missing."` + next 0,
+/// `QueryHandler.cpp` `HandlePageTextQueryOpcode`). Loading the page-text
+/// content (plus its `locales_page_text` row) is a data-lane follow-up.
+#[must_use]
+pub fn build_page_text_missing(page_id: u32) -> WorldPacket {
+    let mut writer = PacketWriter::new();
+    writer.write_u32_le(page_id);
+    writer.write_cstring("Item page missing.");
+    writer.write_u32_le(0);
+    finish(opcode_id::SMSG_PAGE_TEXT_QUERY_RESPONSE, writer)
+}
+
+/// Item-name reply at build 5875: the entry plus the locale-or-base name
+/// (`ItemHandler.cpp` `HandleItemNameQueryOpcode`: silent when the
+/// prototype is missing, `InventoryType` stays `[-ZERO]`-omitted).
+#[must_use]
+pub fn build_item_name_response(
+    proto: Option<&ItemPrototype>,
+    locale: u8,
+    localized: Option<&ItemLocale>,
+) -> Option<WorldPacket> {
+    let proto = proto?;
+    let name = localized.map_or(proto.name.as_str(), |loc| {
+        localized_name(locale, &loc.names, &proto.name)
+    });
+    let mut writer = PacketWriter::new();
+    writer.write_u32_le(proto.item_id);
+    writer.write_cstring(name);
+    Some(finish(opcode_id::SMSG_ITEM_NAME_QUERY_RESPONSE, writer))
 }
 
 /// Corpse-query reply at build 5875: `0` when the player has no
@@ -354,7 +445,7 @@ mod tests {
             ..CreatureInfo::default()
         };
 
-        let packet = build_creature_query_response(3098, Some(&info));
+        let packet = build_creature_query_response(3098, Some(&info), 0, None);
         assert_eq!(packet.opcode(), opcode_id::SMSG_CREATURE_QUERY_RESPONSE);
 
         let mut expected = Vec::new();
@@ -386,7 +477,7 @@ mod tests {
             ..GameObjectInfo::default()
         };
 
-        let packet = build_gameobject_query_response(2843, Some(&info));
+        let packet = build_gameobject_query_response(2843, Some(&info), 0, None);
         assert_eq!(packet.opcode(), opcode_id::SMSG_GAMEOBJECT_QUERY_RESPONSE);
 
         let mut expected = Vec::new();
@@ -479,7 +570,7 @@ mod tests {
             },
         );
 
-        let packet = build_item_query_response(6948, Some(&proto), false, &spells);
+        let packet = build_item_query_response(6948, Some(&proto), false, &spells, 0, None);
         assert_eq!(packet.opcode(), opcode_id::SMSG_ITEM_QUERY_SINGLE_RESPONSE);
         let body = packet.body();
         assert_eq!(body.len(), 485);
@@ -510,17 +601,18 @@ mod tests {
 
     #[test]
     fn missing_templates_send_only_the_not_found_entry() {
-        let creature = build_creature_query_response(0x4d, None);
+        let creature = build_creature_query_response(0x4d, None, 0, None);
         assert_eq!(creature.body(), (0x4du32 | 0x8000_0000).to_le_bytes());
 
-        let gameobject = build_gameobject_query_response(0x58, None);
+        let gameobject = build_gameobject_query_response(0x58, None, 0, None);
         assert_eq!(gameobject.body(), (0x58u32 | 0x8000_0000).to_le_bytes());
 
         let undiscovered = ItemPrototype {
             item_id: 0x59,
             ..ItemPrototype::default()
         };
-        let item = build_item_query_response(0x59, Some(&undiscovered), false, &HashMap::new());
+        let item =
+            build_item_query_response(0x59, Some(&undiscovered), false, &HashMap::new(), 0, None);
         assert_eq!(item.body(), (0x59u32 | 0x8000_0000).to_le_bytes());
     }
 
@@ -575,5 +667,106 @@ mod tests {
         assert_eq!(&body[..expected.len()], expected.as_slice());
         // the remaining 7 options are fork default blocks
         assert_eq!(body.len(), expected.len() + 7 * (4 + 13 + 13 + 28));
+    }
+
+    #[test]
+    fn query_time_page_text_and_item_name_shapes() {
+        let packet = build_query_time_response(1_700_000_000);
+        assert_eq!(packet.opcode(), opcode_id::SMSG_QUERY_TIME_RESPONSE);
+        assert_eq!(packet.body(), 1_700_000_000u32.to_le_bytes());
+
+        let packet = build_page_text_missing(123);
+        assert_eq!(packet.opcode(), opcode_id::SMSG_PAGE_TEXT_QUERY_RESPONSE);
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&123u32.to_le_bytes());
+        expected.extend_from_slice(b"Item page missing.\0");
+        expected.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(packet.body(), expected.as_slice());
+
+        assert!(build_item_name_response(None, 0, None).is_none());
+        let proto = ItemPrototype {
+            item_id: 2589,
+            name: "Linen".to_string(),
+            ..ItemPrototype::default()
+        };
+        let packet = build_item_name_response(Some(&proto), 0, None).expect("reply");
+        assert_eq!(packet.opcode(), opcode_id::SMSG_ITEM_NAME_QUERY_RESPONSE);
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&2589u32.to_le_bytes());
+        expected.extend_from_slice(b"Linen\0");
+        assert_eq!(packet.body(), expected.as_slice());
+    }
+
+    #[test]
+    fn locale_slots_replace_base_text() {
+        use mangos_world_data::locales::{CreatureLocale, GameObjectLocale, ItemLocale};
+        use std::collections::HashMap;
+
+        let info = CreatureInfo {
+            name: "Mottled Boar".to_string(),
+            subname: "Boar".to_string(),
+            ..CreatureInfo::default()
+        };
+        let mut loc = CreatureLocale::default();
+        loc.names[2] = Some("Sanglier tacheté".to_string());
+        // locale 0 ignores even present slots
+        let packet = build_creature_query_response(3098, Some(&info), 0, Some(&loc));
+        assert!(packet.body().windows(12).any(|w| w == b"Mottled Boar"));
+        // locale 3 (slot 2) selects the localized name; the subname slot
+        // is empty so the base subname stays
+        let packet = build_creature_query_response(3098, Some(&info), 3, Some(&loc));
+        let body = packet.body();
+        let needle = "Sanglier tacheté".as_bytes();
+        assert!(body.windows(needle.len()).any(|w| w == needle));
+        assert!(body.windows(4).any(|w| w == b"Boar"));
+        // locale without a row falls back to base text
+        let packet = build_creature_query_response(3098, Some(&info), 3, None);
+        assert!(packet.body().windows(12).any(|w| w == b"Mottled Boar"));
+
+        let go = GameObjectInfo {
+            name: "Battered Chest".to_string(),
+            ..GameObjectInfo::default()
+        };
+        let mut go_loc = GameObjectLocale::default();
+        go_loc.names[0] = Some("Coffre cabossé".to_string());
+        let packet = build_gameobject_query_response(2843, Some(&go), 1, Some(&go_loc));
+        assert!(
+            packet
+                .body()
+                .windows(15)
+                .any(|w| w == "Coffre cabossé".as_bytes())
+        );
+
+        let proto = ItemPrototype {
+            item_id: 6948,
+            name: "Hearthstone".to_string(),
+            description: "Returns you home.".to_string(),
+            discovered: true,
+            ..ItemPrototype::default()
+        };
+        let mut item_loc = ItemLocale::default();
+        item_loc.names[4] = Some("Pierre de foyer".to_string());
+        item_loc.descriptions[4] = Some("Vous renvoie chez vous.".to_string());
+        let packet = build_item_query_response(
+            6948,
+            Some(&proto),
+            false,
+            &HashMap::new(),
+            5,
+            Some(&item_loc),
+        );
+        let body = packet.body();
+        for needle in ["Pierre de foyer", "Vous renvoie chez vous."] {
+            let needle = needle.as_bytes();
+            assert!(body.windows(needle.len()).any(|w| w == needle));
+        }
+        // undiscovered + no privilege still hides, locale or not
+        let hidden = ItemPrototype {
+            discovered: false,
+            ..ItemPrototype::default()
+        };
+        let packet =
+            build_item_query_response(1, Some(&hidden), false, &HashMap::new(), 5, Some(&item_loc));
+        assert_eq!(packet.body(), (1u32 | 0x8000_0000).to_le_bytes());
     }
 }

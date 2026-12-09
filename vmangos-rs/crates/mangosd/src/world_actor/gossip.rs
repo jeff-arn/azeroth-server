@@ -382,7 +382,7 @@ impl World {
         self.reply_packet(id, reply);
     }
 
-    fn clear_gossip_menu(&mut self, id: SessionId) {
+    pub(super) fn clear_gossip_menu(&mut self, id: SessionId) {
         if let Some(entry) = self.sessions.get_mut(&id) {
             entry.gossip_menu = None;
         }

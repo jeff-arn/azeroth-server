@@ -3730,13 +3730,19 @@ async fn assert_chat_flow(client: &mut Client) {
         body
     };
 
-    // Orcish is unlearned and drops silently; the Common
-    // say after it is the first chat packet back (ordered
-    // stream proves the drop). SAY repeats the sender guid.
+    // Orcish is unlearned: the speaker gets the 806 notification and
+    // the line never sends (`ChatHandler.cpp`); the Common say after
+    // it echoes next (ordered stream proves the drop). SAY repeats the
+    // sender guid. Fixture strings are empty, so the notice is an
+    // empty cstring.
     let orcish = send_chat(0x00, 1, None, "zug zug");
     client
         .send_packet(opcode_id::CMSG_MESSAGECHAT, &orcish)
         .await;
+    assert_eq!(
+        client.read_until_opcode(opcode_id::SMSG_NOTIFICATION).await,
+        b"\0".as_slice()
+    );
     let say = send_chat(0x00, 7, None, "hello loopback");
     client.send_packet(opcode_id::CMSG_MESSAGECHAT, &say).await;
     assert_eq!(
@@ -12700,4 +12706,167 @@ async fn questgiver_accept_gm_rep_unfriendly_rejected() {
         vec!["WNL\tQM".to_string()],
         "GM accept from rep-unfriendly giver must not log quest 1001"
     );
+}
+
+// --- S18 stub-audit round trip (JEF-285) ------------------------------------
+//
+// Loopback over the real socket path for the newly routed arms:
+// query-time / page-text / item-name / friend-list / logout-cancel /
+// LFG / inspect / honor / tabard / raid-info / gossip-cancel /
+// GM-teleport refuse / bank-distance refuse / ammo-missing refuse /
+// unlearned-language notify. Silence arms (deviations, oracle-silent
+// no-ops) are covered by review + unit tests, not by negative socket
+// reads.
+//
+// Ambient-tolerant read: post-login world-state/weather/update traffic
+// (146/169/502/706/756) may interleave with the expected reply.
+async fn read_want(client: &mut Client, want: u16) -> Vec<u8> {
+    loop {
+        let (op, body) = client
+            .read_packet()
+            .await
+            .unwrap_or_else(|| panic!("timed out waiting for opcode {want}"));
+        if op == want {
+            return body;
+        }
+        assert!(
+            matches!(op, 146 | 169 | 502 | 706 | 756),
+            "unexpected opcode {op} while waiting for {want}"
+        );
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one opcode per audited arm
+async fn s18_stub_audit_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let player_guid = ObjectGuid::new(HighGuid::PLAYER, 7).raw();
+
+    client.send_packet(opcode_id::CMSG_QUERY_TIME, &[]).await;
+    let body = read_want(&mut client, opcode_id::SMSG_QUERY_TIME_RESPONSE).await;
+    let now = u32::from_le_bytes(body.as_slice().try_into().expect("u32 time"));
+    assert!(now > 1_700_000_000, "time response is a sane unix time");
+
+    let mut page = Vec::new();
+    page.extend_from_slice(&123u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_PAGE_TEXT_QUERY, &page)
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_PAGE_TEXT_QUERY_RESPONSE).await;
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&123u32.to_le_bytes());
+    expected.extend_from_slice(b"Item page missing.\0");
+    expected.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(body, expected);
+
+    let mut name = Vec::new();
+    name.extend_from_slice(&2589u32.to_le_bytes());
+    name.extend_from_slice(&0u64.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_ITEM_NAME_QUERY, &name)
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_ITEM_NAME_QUERY_RESPONSE).await;
+    assert_eq!(&body[..4], &2589u32.to_le_bytes());
+    assert_eq!(body[4..], [0], "fixture linen has no base name");
+
+    client.send_packet(opcode_id::CMSG_FRIEND_LIST, &[]).await;
+    let body = read_want(&mut client, opcode_id::SMSG_FRIEND_LIST).await;
+    assert_eq!(body[0], 1, "one seeded friend row");
+    assert_eq!(&body[1..9], &9u64.to_le_bytes());
+    assert_eq!(body[9], 0, "friend 9 is offline");
+
+    client.send_packet(opcode_id::CMSG_LOGOUT_CANCEL, &[]).await;
+    let body = read_want(&mut client, opcode_id::SMSG_LOGOUT_CANCEL_ACK).await;
+    assert!(body.is_empty());
+
+    client
+        .send_packet(opcode_id::MSG_LOOKING_FOR_GROUP, &[])
+        .await;
+    let body = read_want(&mut client, opcode_id::MSG_LOOKING_FOR_GROUP).await;
+    assert_eq!(body, 0u32.to_le_bytes());
+
+    client
+        .send_packet(opcode_id::CMSG_INSPECT, &player_guid.to_le_bytes())
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INSPECT).await;
+    assert_eq!(body, player_guid.to_le_bytes());
+
+    client
+        .send_packet(
+            opcode_id::MSG_INSPECT_HONOR_STATS,
+            &player_guid.to_le_bytes(),
+        )
+        .await;
+    let body = read_want(&mut client, opcode_id::MSG_INSPECT_HONOR_STATS).await;
+    assert_eq!(&body[..8], &player_guid.to_le_bytes());
+
+    client
+        .send_packet(opcode_id::MSG_TABARDVENDOR_ACTIVATE, &0u64.to_le_bytes())
+        .await;
+    let body = read_want(&mut client, opcode_id::MSG_TABARDVENDOR_ACTIVATE).await;
+    assert_eq!(body, 0u64.to_le_bytes(), "empty vendor guid echoes back");
+
+    client
+        .send_packet(opcode_id::CMSG_REQUEST_RAID_INFO, &[])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_RAID_INSTANCE_INFO).await;
+    assert_eq!(body, 0u32.to_le_bytes(), "no permanent binds");
+
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_CANCEL, &[])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_GOSSIP_COMPLETE).await;
+    assert!(body.is_empty());
+
+    // Non-GM world teleport refuses with a notification.
+    let mut tp = Vec::new();
+    tp.extend_from_slice(&0u32.to_le_bytes());
+    tp.extend_from_slice(&0u32.to_le_bytes());
+    for v in [-8949.95f32, -132.493, 83.5312, 1.5] {
+        tp.extend_from_slice(&v.to_le_bytes());
+    }
+    client
+        .send_packet(opcode_id::CMSG_WORLD_TELEPORT, &tp)
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_NOTIFICATION).await;
+    assert_eq!(body, b"\0".as_slice(), "fixture strings are empty");
+
+    // Auto-bank with no banker in range refuses with TOO_FAR (35);
+    // the linen sits at backpack slot 23 (bag byte 255).
+    client
+        .send_packet(opcode_id::CMSG_AUTOBANK_ITEM, &[255, 23])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    let item_guid = ObjectGuid::new(HighGuid::ITEM, 9002).raw();
+    let mut expected = vec![35u8];
+    expected.extend_from_slice(&item_guid.to_le_bytes());
+    expected.extend_from_slice(&0u64.to_le_bytes());
+    expected.push(0);
+    assert_eq!(body, expected);
+
+    // Set-ammo for an ammo entry the player does not carry refuses
+    // with ITEM_NOT_FOUND (23).
+    let mut ammo = Vec::new();
+    ammo.extend_from_slice(&999u32.to_le_bytes());
+    client.send_packet(opcode_id::CMSG_SET_AMMO, &ammo).await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    assert_eq!(body[0], 23);
+
+    // SAY in an unlearned language notifies (806) and never echoes.
+    let mut say = Vec::new();
+    say.extend_from_slice(&0u32.to_le_bytes());
+    say.extend_from_slice(&1u32.to_le_bytes());
+    say.extend_from_slice(b"zug zug\0");
+    client.send_packet(opcode_id::CMSG_MESSAGECHAT, &say).await;
+    let body = read_want(&mut client, opcode_id::SMSG_NOTIFICATION).await;
+    assert_eq!(body, b"\0".as_slice(), "fixture strings are empty");
 }

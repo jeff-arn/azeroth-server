@@ -25,6 +25,7 @@ pub mod gameobject_template;
 pub mod gossip_menus;
 pub mod item_prototype;
 pub mod load_report;
+pub mod locales;
 pub mod locks;
 pub mod loot;
 pub mod map_template;

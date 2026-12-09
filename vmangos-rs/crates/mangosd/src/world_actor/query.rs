@@ -7,7 +7,8 @@ use super::*;
 
 impl World {
     /// The static cache queries (`QueryHandler.cpp` and
-    /// the item-template query in `ItemHandler.cpp`).
+    /// the item-template query in `ItemHandler.cpp`), plus the
+    /// single-shot query-time / page-text / item-name queries.
     pub(super) fn on_query_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         match packet.opcode() {
             opcode_id::CMSG_CREATURE_QUERY => self.on_creature_query(id, packet),
@@ -16,7 +17,55 @@ impl World {
             opcode_id::CMSG_NAME_QUERY => self.on_name_query(id, packet),
             opcode_id::CMSG_NPC_TEXT_QUERY => self.on_npc_text_query(id, packet),
             opcode_id::MSG_CORPSE_QUERY => self.on_corpse_query(id),
+            opcode_id::CMSG_QUERY_TIME => self.on_query_time(id),
+            opcode_id::CMSG_PAGE_TEXT_QUERY => self.on_page_text_query(id, packet),
+            opcode_id::CMSG_ITEM_NAME_QUERY => self.on_item_name_query(id, packet),
             _ => {}
+        }
+    }
+
+    /// Query-time reply: the server unix time, always answered
+    /// (`QueryHandler.cpp` `SendQueryTimeResponse`).
+    fn on_query_time(&mut self, id: SessionId) {
+        self.reply_packet(
+            id,
+            build_query_time_response(u32::try_from(unix_now()).unwrap_or(u32::MAX)),
+        );
+    }
+
+    /// Page-text chain: the oracle walks `next_page` until 0. With no
+    /// page-text store every page misses, so a single missing-page reply
+    /// is the whole chain (`QueryHandler.cpp`). A zero page id never runs
+    /// the loop, so it stays silent there too.
+    fn on_page_text_query(&mut self, id: SessionId, packet: &WorldPacket) {
+        let mut reader = packet.reader();
+        let Ok(page_id) = reader.read_u32_le() else {
+            self.bad_packet(id, opcode_id::CMSG_PAGE_TEXT_QUERY);
+            return;
+        };
+        if page_id == 0 {
+            return;
+        }
+        self.reply_packet(id, build_page_text_missing(page_id));
+    }
+
+    /// Item-name query: entry plus locale-or-base name; silent when the
+    /// prototype is missing (`ItemHandler.cpp`). The trailing guid is
+    /// read and ignored like the oracle's `read_skip`.
+    fn on_item_name_query(&mut self, id: SessionId, packet: &WorldPacket) {
+        let mut reader = packet.reader();
+        let parsed = reader
+            .read_u32_le()
+            .and_then(|entry| reader.read_u64_le().map(|_| entry));
+        let Ok(entry) = parsed else {
+            self.bad_packet(id, opcode_id::CMSG_ITEM_NAME_QUERY);
+            return;
+        };
+        let locale = self.session_locale(id);
+        let proto = self.deps.world_stores.item_prototypes.get(entry);
+        let localized = self.deps.world_stores.item_locales.get(&entry);
+        if let Some(reply) = build_item_name_response(proto, locale, localized) {
+            self.reply_packet(id, reply);
         }
     }
 
@@ -123,7 +172,12 @@ impl World {
                 ),
             );
         }
-        self.reply_packet(id, build_creature_query_response(entry, info));
+        let locale = self.session_locale(id);
+        let localized = self.deps.world_stores.creature_locales.get(&entry);
+        self.reply_packet(
+            id,
+            build_creature_query_response(entry, info, locale, localized),
+        );
     }
 
     fn on_gameobject_query(&mut self, id: SessionId, packet: &WorldPacket) {
@@ -145,7 +199,12 @@ impl World {
                 ),
             );
         }
-        self.reply_packet(id, build_gameobject_query_response(entry, info));
+        let locale = self.session_locale(id);
+        let localized = self.deps.world_stores.gameobject_locales.get(&entry);
+        self.reply_packet(
+            id,
+            build_gameobject_query_response(entry, info, locale, localized),
+        );
     }
 
     fn on_item_query(&mut self, id: SessionId, packet: &WorldPacket) {
@@ -162,6 +221,8 @@ impl World {
             .get(&id)
             .is_some_and(|entry| entry.auth.security > security::PLAYER);
         let proto = self.deps.world_stores.item_prototypes.get(entry);
+        let locale = self.session_locale(id);
+        let localized = self.deps.world_stores.item_locales.get(&entry);
         self.reply_packet(
             id,
             build_item_query_response(
@@ -169,6 +230,8 @@ impl World {
                 proto,
                 allow_datamined,
                 &self.deps.world_stores.spells.spells,
+                locale,
+                localized,
             ),
         );
     }

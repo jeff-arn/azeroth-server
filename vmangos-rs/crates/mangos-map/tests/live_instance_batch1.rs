@@ -145,6 +145,9 @@ fn load_stores() -> Arc<WorldStores> {
                 world_map_areas: mangos_world_data::world_map_area::WorldMapAreas::default(),
                 wmo_areas: mangos_world_data::wmo_area::WmoAreaStore::default(),
                 spell_icons: mangos_world_data::spell_icons::SpellIcons::default(),
+                creature_locales: std::collections::HashMap::new(),
+                gameobject_locales: std::collections::HashMap::new(),
+                item_locales: std::collections::HashMap::new(),
                 weather_chances: mangos_world_data::weather::WeatherChanceStore::default(),
                 waypoints,
                 spells: mangos_spells::SpellStore {

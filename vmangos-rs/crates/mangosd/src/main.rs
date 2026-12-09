@@ -2737,6 +2737,51 @@ fn load_phase4_stores(
     for (what, r) in &reports {
         report(r, what);
     }
+    // `locales_*` sidecar maps for localized query replies: best-effort
+    // (a world DB without these tables still boots; replies fall back to
+    // base text, matching the oracle's empty-cell fallback).
+    let creature_locales = match databases
+        .world
+        .actor
+        .call(mangos_world_data::locales::load_creature_locales)
+    {
+        Ok(map) => map,
+        Err(e) => {
+            log.out(
+                Level::Error,
+                &format!("locales_creature load failed, base text only: {e}"),
+            );
+            std::collections::HashMap::new()
+        }
+    };
+    let gameobject_locales = match databases
+        .world
+        .actor
+        .call(mangos_world_data::locales::load_gameobject_locales)
+    {
+        Ok(map) => map,
+        Err(e) => {
+            log.out(
+                Level::Error,
+                &format!("locales_gameobject load failed, base text only: {e}"),
+            );
+            std::collections::HashMap::new()
+        }
+    };
+    let item_locales = match databases
+        .world
+        .actor
+        .call(mangos_world_data::locales::load_item_locales)
+    {
+        Ok(map) => map,
+        Err(e) => {
+            log.out(
+                Level::Error,
+                &format!("locales_item load failed, base text only: {e}"),
+            );
+            std::collections::HashMap::new()
+        }
+    };
     // Player infos need the DBC tables (display ids).
     let race_class_owned = race_class.clone();
     let map_ids_owned: HashSet<u32> = map_ids.clone();
@@ -3217,6 +3262,9 @@ fn load_phase4_stores(
         world_map_areas,
         wmo_areas,
         spell_icons,
+        creature_locales,
+        gameobject_locales,
+        item_locales,
     });
 
     // Pet-number cache seed: next free `character_pet.id`.

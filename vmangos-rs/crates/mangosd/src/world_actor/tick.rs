@@ -5,6 +5,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use mangos_protocol::opcodes::opcode_meta;
 
 impl World {
     pub(super) async fn run(mut self, mut rx: mpsc::Receiver<WorldMessage>) {
@@ -399,6 +400,9 @@ impl World {
         let mut areatrigger_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
         let mut worldport_packets: Vec<SessionId> = Vec::new();
         let mut logout_requests: Vec<SessionId> = Vec::new();
+        // S18 audited-opcode arm: every other admitted opcode lands here
+        // (see `on_stub_packet` for the per-opcode disposition).
+        let mut stub_packets: Vec<(SessionId, WorldPacket)> = Vec::new();
 
         for (id, entry) in &mut self.sessions {
             if idle_limit > 0
@@ -465,6 +469,9 @@ impl World {
                                 | opcode_id::CMSG_NAME_QUERY
                                 | opcode_id::CMSG_NPC_TEXT_QUERY
                                 | opcode_id::MSG_CORPSE_QUERY
+                                | opcode_id::CMSG_QUERY_TIME
+                                | opcode_id::CMSG_PAGE_TEXT_QUERY
+                                | opcode_id::CMSG_ITEM_NAME_QUERY
                         ) =>
                     {
                         query_packets.push((*id, packet));
@@ -476,6 +483,7 @@ impl World {
                                 | opcode_id::CMSG_DEL_FRIEND
                                 | opcode_id::CMSG_ADD_IGNORE
                                 | opcode_id::CMSG_DEL_IGNORE
+                                | opcode_id::CMSG_FRIEND_LIST
                         ) =>
                     {
                         social_packets.push((*id, packet));
@@ -717,6 +725,12 @@ impl World {
                                 | opcode_id::CMSG_AUTOEQUIP_ITEM_SLOT
                                 | opcode_id::CMSG_SPLIT_ITEM
                                 | opcode_id::CMSG_DESTROYITEM
+                                | opcode_id::CMSG_AUTOBANK_ITEM
+                                | opcode_id::CMSG_AUTOSTORE_BAG_ITEM
+                                | opcode_id::CMSG_AUTOSTORE_BANK_ITEM
+                                | opcode_id::CMSG_READ_ITEM
+                                | opcode_id::CMSG_WRAP_ITEM
+                                | opcode_id::CMSG_SET_AMMO
                         ) =>
                     {
                         item_packets.push((*id, packet));
@@ -779,7 +793,10 @@ impl World {
                     Dispatch::Execute if meta.handler_name == "HandleGameObjectUseOpcode" => {
                         gameobj_use_packets.push((*id, packet));
                     }
-                    Dispatch::Execute => execute_stub(&self.log, entry, &packet),
+                    // Every remaining admitted opcode has an audited
+                    // disposition in `on_stub_packet` (implement,
+                    // oracle-silent no-op, or explicit deferral).
+                    Dispatch::Execute => stub_packets.push((*id, packet)),
                     Dispatch::DropUnexpected(reason) => self.log.out(
                         Level::Debug,
                         &format!(
@@ -948,6 +965,9 @@ impl World {
         }
         for (id, packet) in gameobj_use_packets {
             self.on_gameobj_use(id, &packet);
+        }
+        for (id, packet) in stub_packets {
+            self.on_stub_packet(id, &packet);
         }
         for id in logout_requests {
             self.on_logout_request(id);

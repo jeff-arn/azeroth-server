@@ -29,7 +29,7 @@ use mangos_map::{Map, MapConfig, MapEvent, WorldRng, WorldStores};
 use mangos_movement::movement_info::MovementInfo;
 use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
-use mangos_protocol::opcodes::opcode_meta;
+
 use mangos_protocol::world::{WorldPacket, auth_response, opcode};
 use mangos_world_data::enum_stores::EnumStores;
 use mangos_world_data::player_info::RaceClassDbc;
@@ -123,14 +123,16 @@ use crate::player_login::{
 };
 use crate::queries::{
     build_corpse_query_response, build_creature_query_response, build_gameobject_query_response,
-    build_item_query_response, build_name_query_response, build_npc_text_update,
+    build_item_name_response, build_item_query_response, build_name_query_response,
+    build_npc_text_update, build_page_text_missing, build_query_time_response,
 };
 use crate::security;
 use crate::session_core::{Dispatch, SessionCore};
 use crate::social::{
-    FRIEND_STATUS_ONLINE, FriendOnlineInfo, FriendsResult, SOCIAL_FLAG_FRIEND, SOCIAL_FLAG_IGNORED,
-    SocialWrite, add_to_social_list, build_friend_status, early_add_result, has_flag,
-    normalize_player_name, remove_from_social_list,
+    FRIEND_STATUS_AFK, FRIEND_STATUS_DND, FRIEND_STATUS_ONLINE, FriendOnlineInfo, FriendsResult,
+    SOCIAL_FLAG_FRIEND, SOCIAL_FLAG_IGNORED, SocialWrite, add_to_social_list,
+    build_friend_list_full, build_friend_status, early_add_result, has_flag, normalize_player_name,
+    remove_from_social_list,
 };
 use crate::ticket::{TicketService, TicketWrite};
 use crate::who::{WhoCandidate, WhoViewer, build_who_response, filter_who, parse_who_request};
@@ -8606,6 +8608,12 @@ impl World {
         ))
     }
 
+    /// Session locale for localized query paths (`AcceptedAuth.locale`,
+    /// clamped at auth; 0 is the default client locale).
+    fn session_locale(&self, id: SessionId) -> u8 {
+        self.sessions.get(&id).map_or(0, |entry| entry.auth.locale)
+    }
+
     /// Bad-packet policy for handler parse failures
     /// (`ProcessPackets` `ByteBufferException` catch).
     fn bad_packet(&mut self, id: SessionId, opcode: u16) {
@@ -9183,20 +9191,6 @@ fn set_tutorial_int(flags: &mut [u32; 8], state: &mut TutorialState, index: usiz
             *state = TutorialState::Changed;
         }
     }
-}
-
-/// Unhandled-opcode stub: the opcode passed admission but no handler
-/// exists yet. Char enum is real; everything else still lands here.
-fn execute_stub(log: &Log, entry: &SessionEntry, packet: &WorldPacket) {
-    let opcode = packet.opcode();
-    let name = opcode_meta(opcode).map_or("<none>", |m| m.name);
-    log.out(
-        Level::Debug,
-        &format!(
-            "SESSION: opcode {name} (0x{opcode:04X}) from account {} reached stub",
-            entry.account_id
-        ),
-    );
 }
 
 #[cfg(test)]
