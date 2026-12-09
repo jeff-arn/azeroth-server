@@ -216,7 +216,7 @@ const MURKDEEP_NPC_COATRUNNER: u32 = 2202;
 const MURKDEEP_NPC_WARRIOR: u32 = 2205;
 const MURKDEEP_NPC_HUNTER: u32 = 2206;
 // NPC_MURKDEEP (10323): areatrigger glue only; dropped.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const MURKDEEP_GO_BONFIRE: u32 = 61_927;
 // AREATRIGGER_MURKDEEP (1966), QUEST_WANTED_MURKDEEP (4740): areatrigger
 // glue only; dropped.
@@ -242,7 +242,7 @@ const MAGRAMI_SPELL_BLUE_AURA: u32 = 17_327;
 const MAGRAMI_SPELL_GREEN_AURA: u32 = 18_951;
 /// `MOVE_PATHFINDING` ; same bit as
 /// `RFD_MOVE_PATHFINDING`, restated per-script.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const MAGRAMI_MOVE_PATHFINDING: u32 = 0x001;
 // FACTION_NEUTRAL (634), FACTION_ENNEMY (16): faction helper missing;
 // dropped (see unresolved).
@@ -593,14 +593,14 @@ const ANACHRONOS_SCENE_BLOCK_MS: u32 = 900_000;
 const ANACHRONOS_SCENE_BLOCK_SECS: u32 = 900;
 
 // ---- Hunter-Killer / Krug event ----
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const HUNTERKILLER_NPC_HUNTERKILLER: u32 = 15_620;
 const HUNTERKILLER_NPC_KRUG: u32 = 15_612;
 // NPC_MEROK_LONGSTRIDE (15613), NPC_SHADOW_PRIESTESS_SHAI (15615): raw ids
 // read in `InitOtherNPCsGuids`; kept.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const HUNTERKILLER_NPC_MEROK: u32 = 15_613;
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const HUNTERKILLER_NPC_SHAI: u32 = 15_615;
 const HUNTERKILLER_NPC_GRUNT: u32 = 15_616;
 const HUNTERKILLER_SAY_LINE_1: i32 = -1_780_131;
@@ -616,7 +616,7 @@ const HUNTERKILLER_SPELL_THUNDERCLAP: u32 = 15_588;
 const HUNTERKILLER_SPELL_CHARGE: u32 = 25_821;
 const HUNTERKILLER_SPELL_CLEAVE: u32 = 11_427;
 const HUNTERKILLER_SPELL_FEAR: u32 = 25_815;
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const HUNTERKILLER_SPAWN: (f32, f32, f32, f32) = (-7_765.0, 536.0, -43.0, 0.8);
 const HUNTERKILLER_WAYPOINTS: [(f32, f32, f32); 16] = [
     (-7_769.14, 549.365, -44.111_1),
@@ -709,7 +709,7 @@ const TWIGGY_SAY_BIG_WILL_READY: i32 = 2421;
 // SAY_BEGIN (2301) / SAY_FRAY (2318) / SAY_DOWN (2355) / SAY_OVER (2320):
 // step-2 NEEDS arms only; dropped (see unresolved).
 // NPC_TWIGGY (6248), NPC_BIG_WILL (6238): areatrigger glue only; dropped.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const TWIGGY_NPC_CHALLENGER: u32 = 6240;
 /// `UNIT_FLAG_SPAWNING` for the
 /// challenger-ready unflag.
@@ -759,17 +759,17 @@ const SARILUS_SPELL_FROSTBOLT: u32 = 20_806;
 /// unflag.
 const PLUCKY_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 // QUEST_SCOOP (1950): gossip glue; dropped.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const PLUCKY_SPELL_HUMAN: u32 = 9192;
 const PLUCKY_SPELL_CHICKEN: u32 = 9220;
 /// `TEXTEMOTE_BECKON`.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const PLUCKY_TEXTEMOTE_BECKON: u32 = 7;
 /// `TEXTEMOTE_CHICKEN`.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const PLUCKY_TEXTEMOTE_CHICKEN: u32 = 22;
 /// `EMOTE_ONESHOT_WAVE`.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const PLUCKY_EMOTE_WAVE: u32 = 3;
 // `UNIT_NPC_FLAG_GOSSIP` bit reuses the NAGMARA precedent, restated.
 const PLUCKY_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
@@ -3468,10 +3468,8 @@ impl Map {
         }
     }
 
-    /// `magrami_spetre_set_magnet` : GO
-    /// glue (`DefineMagramiMagnet`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    /// GO glue, wired by the ghost-magnet spawn path (S19e).
+    /// `magrami_spetre_set_magnet`: GO glue (`DefineMagramiMagnet`),
+    /// wired by the ghost-magnet spawn path (S19e).
     pub(crate) fn magrami_spetre_set_magnet(&mut self, guid: ObjectGuid, magnet: ObjectGuid) {
         // `GetContactPoint(magnet GO, 1)` + `SetHomePosition` ;
         // `MovePoint(2, ...)` below is implemented.
@@ -4826,8 +4824,7 @@ impl Map {
         self.solenor_reset(guid);
     }
 
-    /// `solenor_begin_event`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `solenor_begin_event` (called from `solenor_on_script_event`; S19e).
     fn solenor_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.solenor_state_mut(guid) {
             s.hunter_guid = player;
@@ -5807,9 +5804,8 @@ impl Map {
         let _ = phase;
     }
 
-    /// `anachronos_animate_gate`.
+    /// `anachronos_animate_gate` (called from the gate arms above; S19e).
     #[allow(clippy::match_same_arms)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET
     #[allow(clippy::self_only_used_in_recursion)]
     fn anachronos_animate_gate(&mut self, guid: ObjectGuid, go: Option<ObjectGuid>, phase: u32) {
         let Some(go) = go else {
@@ -7109,8 +7105,7 @@ impl Map {
             .unwrap_or(KRUG_EVENT_NOT_STARTED)
     }
 
-    /// `krug_init_other_npc_guids`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `krug_init_other_npc_guids` (called from `krug_start_event`; S19e).
     fn krug_init_other_npc_guids(&mut self, guid: ObjectGuid) {
         let merok = self.nearest_creature_with_entry(guid, HUNTERKILLER_NPC_MEROK, 250.0);
         let shai = self.nearest_creature_with_entry(guid, HUNTERKILLER_NPC_SHAI, 250.0);
@@ -8247,8 +8242,7 @@ impl Map {
         self.artorius_reset(guid);
     }
 
-    /// `artorius_begin_event`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `artorius_begin_event` (called from `artorius_on_script_event`; S19e).
     fn artorius_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.artorius_state_mut(guid) {
             s.hunter_guid = player;
@@ -8561,8 +8555,7 @@ impl Map {
         }
     }
 
-    /// `twiggy_can_start_event`: areatrigger glue (`AreaTrigger_at_twiggy_flathead`+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `twiggy_can_start_event`: areatrigger glue (`AreaTrigger_at_twiggy_flathead`+, wired S19e).
     pub(crate) fn twiggy_can_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) -> bool {
         let in_progress = self.ai.get(&guid).is_some_and(|ai| {
             matches!(&ai.script, Some(CreatureScriptAi::TwiggyFlathead(s)) if s.event_in_progress)

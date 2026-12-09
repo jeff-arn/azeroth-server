@@ -271,7 +271,7 @@ impl FankrissAi {
 }
 
 // ---- `boss_bug_trio`: ----
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const BUGTRIO_EMOTE_DEVOUR: i32 = 11_115;
 const BUGTRIO_SPELL_THRASH: u32 = 3391;
 const BUGTRIO_SPELL_CLEAVE: u32 = 19_983;
