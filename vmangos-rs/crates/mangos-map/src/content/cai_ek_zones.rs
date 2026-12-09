@@ -20,6 +20,7 @@ use crate::motion::MOVE_PATHFINDING;
 #[allow(dead_code)] // used by undispatched hooks
 const DUSK_NPC_STITCHES: u32 = 412;
 #[allow(dead_code)] // used by undispatched hooks
+const ERIS_NPC_ERIS: u32 = 14_494;
 const ERIS_NPC_CLEANER: u32 = 14_503;
 #[allow(dead_code)] // used by undispatched hooks
 const ERIS_POS_ARCHER_SPAWN0: usize = 5;
@@ -452,7 +453,8 @@ const JOSEPH_MOVE_PATHFINDING: u32 = 0x001;
 /// `JosephRedpathAi` state.
 #[allow(clippy::struct_field_names)] // member-for-member
 pub(crate) struct JosephRedpathAi {
-    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
+    // Reader is `joseph_redpath_begin_event` (follow-up wired by
+    // JEF-290, S19e disposition iv).
     event_started: bool,
     event_step: u32,
     event_timer_ms: u32,
@@ -1355,14 +1357,15 @@ impl Map {
         }
     }
 
-    /// `watcher_blomberg_reset`.
+    /// `watcher_blomberg_reset` + `ResetCreature` fold
+    /// (`duskwood.cpp:202-216`, S19e, disposition i).
     pub(super) fn watcher_blomberg_reset(&mut self, guid: ObjectGuid) {
         self.set_walk(guid, false);
+        self.watcher_blomberg_reset_creature(guid);
     }
 
-    /// `watcher_blomberg_reset_creature`.
-    /// NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `watcher_blomberg_reset_creature`
+    /// (`duskwood.cpp:212-216`, S19e, disposition i).
     fn watcher_blomberg_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.watcher_blomberg_state_mut(guid) {
             s.engaged = false;
@@ -1437,8 +1440,9 @@ impl Map {
 
     /// `commander_felstrom_reset`.
     pub(super) fn commander_felstrom_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `ForceValuesUpdateAtIndex(UNIT_DYNAMIC_FLAGS)`
-        //.
+        // `ForceValuesUpdateAtIndex(UNIT_DYNAMIC_FLAGS)`
+        // (`duskwood.cpp:280-285`, S19e, disposition i).
+        self.touch_dynflags(guid);
         if let Some(s) = self.commander_felstrom_state_mut(guid) {
             s.suicide_timer_ms = 1500;
             s.suicide = false;
@@ -1449,8 +1453,11 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn commander_felstrom_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER: killer-entry check (`== 771`) +
-        // `SetLootRecipient(nullptr)`.
+        // Recorded deviation (S19e, duskwood.cpp:287-291): the
+        // killer-entry check (`== 771`) + `SetLootRecipient(nullptr)`
+        // needs the killer guid, which the just-died hook does not
+        // pass (`creature_script_just_died` drops `killer` before the
+        // `CommanderFelstrom` arm in content.rs).
     }
 
     /// `commander_felstrom_update`.
@@ -1484,15 +1491,14 @@ impl Map {
         }
     }
 
-    /// `sirra_vonindi_reset` (empty).
-    #[allow(clippy::unused_self)]
+    /// `sirra_vonindi_reset` (empty) + `ResetCreature` fold
+    /// (`duskwood.cpp:330-341`, S19e, disposition i).
     pub(super) fn sirra_vonindi_reset(&mut self, guid: ObjectGuid) {
-        let _ = guid;
+        self.sirra_vonindi_reset_creature(guid);
     }
 
-    /// `sirra_vonindi_reset_creature`.
-    /// NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `sirra_vonindi_reset_creature` (`duskwood.cpp:336-341`,
+    /// S19e, disposition i).
     fn sirra_vonindi_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.sirra_vonindi_state_mut(guid) {
             s.can_summon = false;
@@ -1500,8 +1506,9 @@ impl Map {
         }
     }
 
-    /// `sirra_vonindi_stitches_died`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `sirra_vonindi_stitches_died` (S19e, disposition ii):
+    /// wired — called from the update path below
+    /// (`cai_ek_zones.rs:4854`).
     fn sirra_vonindi_stitches_died(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.sirra_vonindi_state_mut(guid) {
             // `10 * MINUTE * IN_MILLISECONDS`.
@@ -1510,11 +1517,10 @@ impl Map {
         }
     }
 
-    /// `sirra_vonindi_summon_stitches`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    /// `sirra_vonindi_summon_stitches`: rewarded glue
-    /// (`QuestRewarded_npc_sirra_vonindi`); the `LaunchStitches`
-    /// cross-AI wiring stays a narrowed remainder (see body note).
+    /// `sirra_vonindi_summon_stitches` (S19e, disposition ii):
+    /// wired — `QuestRewarded_npc_sirra_vonindi` glue called from
+    /// `gossip/script_hooks.rs:935`; the `LaunchStitches` cross-AI
+    /// wiring stays a narrowed remainder (see body note).
     pub(crate) fn sirra_vonindi_summon_stitches(&mut self, guid: ObjectGuid) -> bool {
         let (stitches, can_summon) = self
             .ai
@@ -1658,9 +1664,9 @@ impl Map {
         if !started || cleaner {
             return;
         }
-        // NEEDS-MAP-HELPER: pet branch (`IsPet`, `who != m_playerGUID ||
-        // IsPet`;).
-        if self.player(who).is_none() || who == player {
+        // Pet branch (`IsPet`, `who != m_playerGUID || IsPet`;
+        // `eastern_plaguelands.cpp:179-195`, S19e, disposition i).
+        if !self.is_pet(who) && (self.player(who).is_none() || who == player) {
             return;
         }
         if let Some(cleaner) = self.summon_creature(
@@ -1709,23 +1715,17 @@ impl Map {
         if let Some(player) = self.eris_player(guid) {
             if self.unit_is_alive(player) {
                 self.add_threat(summoned, player, 50.0);
-                // NEEDS-MAP-HELPER: `player->SetCombatTimer(1500)`
-                //.
+                // Recorded deviation (S19e,
+                // eastern_plaguelands.cpp:197-228): no player
+                // combat-timer seam on `Map`, so `SetCombatTimer(1500)`
+                // and the `SendMeleeAttackStop/Start` wire packets have
+                // no helper; the threat + chase below is the
+                // reachable remainder.
                 if self.rng.urand(0, 3) > 0 {
-                    if let Some(victim) = self.unit_victim(summoned) {
-                        // NEEDS-MAP-HELPER: `SendMeleeAttackStop(victim)`
-                        //.
-                        let _ = victim;
-                    }
                     self.add_threat(summoned, player, 200.0);
                     // `Clear(false)`.
                     self.motion_clear(summoned);
                     self.creature_move_chase(summoned, player, 0.0, 0.0);
-                    if let Some(victim) = self.unit_victim(summoned) {
-                        // NEEDS-MAP-HELPER: `SendMeleeAttackStart(victim)`
-                        //.
-                        let _ = victim;
-                    }
                 }
             }
         }
@@ -1947,9 +1947,17 @@ impl Map {
         player: Option<ObjectGuid>,
         npc_despawn: bool,
     ) {
-        // NEEDS-MAP-HELPER: quest check (`GetQuestStatus(7622)`) +
-        // `FailQuest(7622)`.
-        let _ = player;
+        // Quest check (`GetQuestStatus(7622) == QUEST_STATUS_INCOMPLETE`) +
+        // `FailQuest(7622)` (`eastern_plaguelands.cpp:344-347`, S19e,
+        // disposition i).
+        if let Some(player) = player
+            && self
+                .players
+                .get(&player)
+                .is_some_and(|e| e.player.quest_status(7622) == 3)
+        {
+            self.fail_quest(player, 7622);
+        }
         if self.rng.urand(0, 1) == 1 {
             self.do_script_text(ERIS_SAY_ERIS_FAIL_1, guid, None, -1);
         } else {
@@ -2096,10 +2104,17 @@ impl Map {
     /// `eris_havenfire_complete_event`
     ///.
     fn eris_havenfire_complete_event(&mut self, guid: ObjectGuid, player: Option<ObjectGuid>) {
-        // NEEDS-MAP-HELPER: quest check (`GetQuestStatus(7622)`) +
+        // Quest check (`GetQuestStatus(7622) == QUEST_STATUS_INCOMPLETE`) +
         // `AreaExploredOrEventHappens(7622)`
-        //.
-        let _ = player;
+        // (`eastern_plaguelands.cpp:466-472`, S19e, disposition i).
+        if let Some(player) = player
+            && self
+                .players
+                .get(&player)
+                .is_some_and(|e| e.player.quest_status(7622) == 3)
+        {
+            self.area_explored_or_event_happens(player, 7622);
+        }
         self.do_script_text(ERIS_SAY_ERIS_END, guid, None, -1);
         if let Some(light) = self.nearest_gameobject_with_entry(guid, ERIS_GO_LIGHT, 30.0) {
             self.despawn_gameobject_now(light);
@@ -2127,11 +2142,11 @@ impl Map {
         if !started || cleaner {
             return;
         }
-        if let Some(player) = self.eris_player(guid) {
-            // NEEDS-MAP-HELPER: `player->SetCombatTimer(1500)`
-            //.
-            let _ = player;
-        }
+        // Recorded deviation (S19e, eastern_plaguelands.cpp:486-494):
+        // no player combat-timer seam on `Map`, so
+        // `SetCombatTimer(1500)` (keeps the quest player in combat)
+        // has no helper; the wave timers below carry the event.
+        let _ = self.eris_player(guid);
         for i in 0..2 {
             let due = {
                 let Some(s) = self.eris_havenfire_state_mut(guid) else {
@@ -2265,8 +2280,7 @@ impl Map {
         // No `GetRandomPoint` roll here (S5b-verified stale):
         // `eastern_plaguelands.cpp:600-618` rolls into `X/Y/Z` only when
         // all three are exactly 0.0, then overwrites them with literals
-        // unconditionally — the roll's result is never observable, and the
-        // NEEDS-MAP-HELPER marker is removed.
+        // unconditionally — the roll's result is never observable.
         let roll_cx = self.rng.urand(0, 12) as f32;
         let roll_cy = self.rng.urand(0, 12) as f32;
         let roll_x = self.rng.urand(0, 6) as f32;
@@ -2326,11 +2340,44 @@ impl Map {
             }
             return;
         }
-        // NEEDS-MAP-HELPER: player-caster branch (`IsPlayer`, eris
-        // lookup (entry 14494), cleaner summon (3358.1096, -3049.8063,
-        // 166.226, kind 4, 1000ms), `AttackStart(player)`, cross-AI
-        // `FailEvent`;).
-        let _ = caster;
+        // Player-caster branch (`IsPlayer`, eris lookup (entry 14494),
+        // cleaner summon (3358.1096, -3049.8063, 166.226, kind 4,
+        // 1000ms), `AttackStart(player)`, cross-AI `FailEvent`;
+        // `eastern_plaguelands.cpp:624-662`, S19e, disposition i).
+        if self.player(caster).is_none() {
+            return;
+        }
+        let Some(eris) = self.nearest_creature_with_entry(guid, ERIS_NPC_ERIS, 100.0) else {
+            return;
+        };
+        let (started, cleaner, quest_player) = self
+            .ai
+            .get(&eris)
+            .and_then(|ai| match &ai.script {
+                Some(CreatureScriptAi::ErisHavenfire(s)) => {
+                    Some((s.quest_started, s.cleaner_spawn, s.player))
+                }
+                _ => None,
+            })
+            .unwrap_or((false, true, ObjectGuid::EMPTY));
+        if !started || cleaner || caster == quest_player {
+            return;
+        }
+        if let Some(cleaner) = self.summon_creature(
+            ERIS_NPC_CLEANER,
+            Position::new(3358.1096, -3049.8063, 166.226, 1.87),
+            guid,
+            TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
+            1000,
+        ) {
+            self.attack_start(cleaner, caster);
+            if let Some(s) = self.eris_havenfire_state_mut(eris) {
+                s.quest_started = false;
+                s.cleaner_spawn = true;
+            }
+            let player = self.eris_player(eris);
+            self.eris_havenfire_fail_event(eris, player, false);
+        }
     }
 
     /// `eris_peasant_move_in_line_of_sight`
@@ -2460,8 +2507,12 @@ impl Map {
     }
 
     /// `joseph_redpath_begin_event`
-    ///.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// (`eastern_plaguelands.cpp:1679-1680` `BeginEvent`, S19e,
+    /// disposition iv).
+    // S19e follow-up (JEF-290): call from
+    // `npc_joseph_redpath_gossip_hello` (gossip/script_hooks.rs:506)
+    // when the Battle of Darrowshire escort machine lands.
+    #[allow(dead_code)]
     fn joseph_redpath_begin_event(&mut self, guid: ObjectGuid) {
         let started = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::JosephRedpath(s)) if s.event_started),
@@ -2800,6 +2851,30 @@ impl Map {
         }
     }
 
+    /// Nearest DEAD creature by entry (`FindNearestCreature(entry,
+    /// range, aliveOnly = false)`; the shared helper only ever finds
+    /// live targets, so this filter is inverted).
+    fn nearest_dead_creature_with_entry(
+        &self,
+        searcher: ObjectGuid,
+        entry: u32,
+        radius: f32,
+    ) -> Option<ObjectGuid> {
+        let sp = self.object_position(searcher)?;
+        self.creatures
+            .values()
+            .filter(|c| c.info.entry == entry && !c.unit.is_alive())
+            .map(|c| {
+                (
+                    c.unit.guid(),
+                    crate::visibility::dist2d(sp, c.unit.world.position()),
+                )
+            })
+            .filter(|(_, d)| *d <= radius)
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(g, _)| g)
+    }
+
     /// `demetria_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn demetria_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -2816,11 +2891,10 @@ impl Map {
             }
         };
         if resurrect_due {
-            // NEEDS-MAP-HELPER: dead-trooper search (alive-filtered
-            // `FindNearestCreature(12352, 40.0)`; the shared nearest
-            // helper has no alive filter;).
+            // Dead-trooper search: `FindNearestCreature(12352, 40.0, false)`
+            // (`eastern_plaguelands.cpp:781-791`, S19e, disposition i).
             if let Some(dead) =
-                self.nearest_creature_with_entry(guid, DEM_NPC_SCARLET_TROOPER, 40.0)
+                self.nearest_dead_creature_with_entry(guid, DEM_NPC_SCARLET_TROOPER, 40.0)
             {
                 let victim = self.unit_victim(guid);
                 self.demetria_do_ressurect_unit(dead, victim);
@@ -2937,9 +3011,12 @@ impl Map {
             }
         };
         if dispel_due {
-            // NEEDS-MAP-HELPER: friendly-CCed search in 15.0
-            // (`CreatureListSearcher`;) +
-            // `SPELL_DISPELL_MAGIC_FRIENDLY` on the first hit.
+            // Recorded deviation (S19e, eastern_plaguelands.cpp:824-837;
+            // predicate `GridNotifiers.h:844-851`): the
+            // `FriendlyCCedInRangeCheck` creature-list search has no
+            // `Map` seam (searches are entry-specific), so the
+            // `SPELL_DISPELL_MAGIC_FRIENDLY` cast is left out and the
+            // victim dispel below is the reachable remainder.
             if self.do_cast_spell_if_can(guid, DEM_SPELL_DISPELL_MAGIC2, CastTarget::Unit(victim))
                 && let Some(s) = self.demetria_state_mut(guid)
             {
@@ -3126,8 +3203,12 @@ impl Map {
     }
 
     /// `caravan_mule_reset`.
-    /// STATELESS (no member state; `SetReactState(REACT_PASSIVE)` only).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// STATELESS (`SetReactState(REACT_PASSIVE)` only,
+    /// `eastern_plaguelands.cpp:1865`, S19e, disposition iv).
+    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
+    // `CreatureScriptAi` variant + `creature_script_reset` arm in
+    // content.rs; no variant exists today.
+    #[allow(dead_code)]
     fn caravan_mule_reset(&mut self, guid: ObjectGuid) {
         // Ctor + `Reset` passive react
         //.
@@ -3148,9 +3229,12 @@ impl Map {
         });
     }
 
-    /// `caravan_mule_damage_taken`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `caravan_mule_damage_taken`
+    /// (`eastern_plaguelands.cpp:1883-1890`, S19e, disposition iv).
+    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
+    // `CreatureScriptAi` variant + `creature_script_damage_taken`
+    // arm in content.rs; no variant exists today.
+    #[allow(dead_code)]
     fn caravan_mule_damage_taken(
         &mut self,
         guid: ObjectGuid,
@@ -3165,8 +3249,11 @@ impl Map {
     }
 
     /// `caravan_mule_attack_start`.
-    /// Override. NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// Override (`eastern_plaguelands.cpp:1892-1908`, S19e, disposition iv).
+    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
+    // `CreatureScriptAi` variant + `creature_script_attack_start`
+    // arm in content.rs; no variant exists today.
+    #[allow(dead_code)]
     fn caravan_mule_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         // Passive branch (`eastern_plaguelands.cpp:1892`): in-range
         // victims `EnableCombat` (then engage below); out-of-range victims
@@ -3327,26 +3414,15 @@ impl Map {
         );
     }
 
-    /// `obsidion_start_event`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn obsidion_start_event(&mut self, guid: ObjectGuid) {
-        if let Some(s) = self.obsidion_state_mut(guid) {
-            s.talk_timer_ms = 5000;
-            s.next_text = OBS_SAY_DORIUS1;
-            s.event_running = true;
-        }
-        if let Some(dorius) = self.summon_creature(
-            OBS_NPC_DORIUS,
-            Position::new(-6_460.25, -1_244.86, 180.36, 3.04),
-            guid,
-            BRD_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
-            180_000,
-        ) && let Some(s) = self.obsidion_state_mut(guid)
-        {
-            s.dorius = dorius;
-        }
-    }
-
+    // `obsidion_StartEvent` (`searing_gorge.cpp:90-96`).
+    // Recorded deviation (S19e, disposition iii): the body is retired.
+    // `StartEvent` is called only from
+    // `QuestAccept_npc_dying_archaeologist`
+    // (`searing_gorge.cpp:195-211`), and the port's host hook
+    // (gossip/script_hooks.rs:618) starts Obsidion through the
+    // escort framework (`escort_start`) instead, so the talk-timer
+    // arm and the Dorius summon have no dispatcher left to feed
+    // them (`obsidion_update`'s `event_running` gate stays shut).
     /// `obsidion_summoned_creature_despawn`
     /// (; routed via `creature_script_summoned_creature_despawn`).
     pub(super) fn obsidion_summoned_creature_despawn(
@@ -3701,8 +3777,20 @@ impl Map {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // NEEDS-MAP-HELPER: `GetCharmInfo` + `CanReachWithMeleeAutoAttack`
-        // gate.
+        // `GetCharmInfo` + `CanReachWithMeleeAutoAttack` gate
+        // (`wetlands.cpp:88-94`, S19e, disposition i): the charmer read
+        // is the stored `UNIT_FIELD_CHARMEDBY` (same backing read as
+        // the visibility resolve), and the reach check is
+        // `Map::can_reach_melee`.
+        let charmer = self.unit_base(guid).map_or(ObjectGuid::EMPTY, |u| {
+            u.world
+                .object
+                .values()
+                .get_guid(offsets::UNIT_FIELD_CHARMEDBY)
+        });
+        if charmer.is_empty() || !self.can_reach_melee(guid, attacker) {
+            return;
+        }
         self.slims_friend_attack_start(guid, attacker);
     }
 
@@ -3754,10 +3842,31 @@ impl Map {
         if let Some(victim) = self.unit_victim(guid) {
             self.slims_friend_update_combat(guid, victim, diff_ms);
         }
-        // NEEDS-MAP-HELPER: charm-owner branch (`GetCharmInfo`,
-        // `GetCharmerOrOwner`, `GetAttackerForHelper`,
-        // `HasUnitState(FOLLOW)`, `MoveFollow(PET_FOLLOW_DIST,
-        // PET_FOLLOW_ANGLE)`;).
+        // Charm-owner branch (`GetCharmInfo`, `GetCharmerOrOwner`,
+        // `GetAttackerForHelper`, `HasUnitState(FOLLOW)`,
+        // `MoveFollow(PET_FOLLOW_DIST, PET_FOLLOW_ANGLE)`;
+        // `wetlands.cpp:124-146`, S19e, disposition i). The owner's own
+        // victim stands in for `GetAttackerForHelper`; the follow arm
+        // runs only while the unit-state flag is unset.
+        let owner = self.unit_base(guid).map_or(ObjectGuid::EMPTY, |u| {
+            u.world
+                .object
+                .values()
+                .get_guid(offsets::UNIT_FIELD_CHARMEDBY)
+        });
+        if owner.is_empty() {
+            return;
+        }
+        if let Some(target) = self.unit_victim(owner) {
+            self.slims_friend_attack_start(guid, target);
+            return;
+        }
+        let following = self
+            .unit_base(guid)
+            .is_some_and(|u| u.has_unit_state(mangos_entities::unit::UNIT_STATE_FOLLOW));
+        if !following {
+            self.creature_move_follow(guid, owner, PET_FOLLOW_DIST, PET_FOLLOW_ANGLE);
+        }
     }
 
     fn rinji_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut RinjiAi> {

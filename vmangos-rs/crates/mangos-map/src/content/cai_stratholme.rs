@@ -54,7 +54,8 @@ use super::*;
 //   reset/just_died/update.
 // - mobs_rat_pestifere -> RatPestifere, RatPestifereAi,
 // reset/receive_emote(N)/update (AddSC commented out).
-// (N) = implemented, needs new dispatcher (see unresolved).
+// (N) = implemented, needs new dispatcher (S19e: receive-emote arms are
+// JEF-290 follow-ups; `UpdateEntry`/`MoveFollow` are wired below).
 
 // ---- `boss_baroness_anastari` ----
 const ANASTARI_SPELL_BANSHEEWAIL: u32 = 16_565;
@@ -139,8 +140,8 @@ const DATHROHAN_SPELL_MINDBLAST: u32 = 17_287;
 const DATHROHAN_SPELL_PSYCHIC_SCREAM: u32 = 13_704;
 const DATHROHAN_SPELL_SLEEP: u32 = 12_098;
 const DATHROHAN_SPELL_MINDCONTROL: u32 = 17_405;
-// `NPC_DATHROHAN`: / `NPC_BALNAZZAR`: are only
-// used by the unmodeled `UpdateEntry` arms; see the NEEDS comments.
+// `NPC_DATHROHAN`: / `NPC_BALNAZZAR`: are used by the `UpdateEntry` arms
+// (`creature_update_entry`, S19e).
 const DATHROHAN_NPC_SKEL_BERSERKER: u32 = 10_391;
 const DATHROHAN_NPC_SKEL_GUARDIAN: u32 = 10_390;
 const DATHROHAN_SAY_AGGRO: i32 = 6441;
@@ -461,13 +462,13 @@ const GUARDSMAN_TIMMY_POS: (f32, f32, f32, f32) = (3614.7, -3187.64, 131.406, 0.
 // `mob_restless_soul` (`mob_restless_soulAI`):
 const RESTLESS_SOUL_SPELL_EGAN_BLASTER: u32 = 17_368;
 const RESTLESS_SOUL_SPELL_SOUL_FREED: u32 = 17_370;
-// `QUEST_RESTLESS_SOUL`: is only used by the missing
-// quest-status gate; see the NEEDS comment in `restless_soul_spell_hit`.
+// `QUEST_RESTLESS_SOUL` (5282): used by the quest-status gate in
+// `restless_soul_spell_hit` (`stratholme.cpp:116`, S19e).
 const RESTLESS_SOUL_ENTRY_RESTLESS: u32 = 11_122;
 const RESTLESS_SOUL_ENTRY_FREED: u32 = 11_136;
 const RESTLESS_SOUL_TEMPSUMMON_TIMED_DESPAWN: u32 = 3;
-// Follow distance/angle (`2.0f`, `PI / 2.0`) are only used by the unmodeled
-// follow movement; see the NEEDS comment in `restless_soul_just_summoned`.
+// Follow distance/angle (`2.0f`, `PI / 2.0`) are used by the follow movement
+// (`creature_move_follow` in `restless_soul_just_summoned`, S19e).
 
 /// `RestlessSoulAi` state (member order).
 pub(crate) struct RestlessSoulAi {
@@ -547,15 +548,14 @@ impl CristalZigguratAi {
     }
 }
 
-// `mobs_rat_pestifere` (`AI_mobs_rat_pestifere`): the
-// `AddSC` registration is commented out , so no script name
-// ever binds this AI; implemented for completeness, marked unregistered in
-// unresolved.
+// `mobs_rat_pestifere` (`AI_mobs_rat_pestifere`): oracle-dead (S19e, D7):
+// the `AddSC` registration is commented out, so no script name ever binds
+// this AI; implemented for completeness, permanently out of scope.
 const RAT_DISPLAY_ID: u32 = 1418;
 
-/// `AI_mobs_rat_pestifere` state. `m_xDest/m_yDest/m_zDest` and
-/// `m_xOrigine/m_yOrigine/m_zOrigine` belong to the unmodeled `Deplacement`
-/// engine (see unresolved) and are dropped.
+/// `AI_mobs_rat_pestifere` state. Recorded deviation (S19e):
+/// `m_xDest/m_yDest/m_zDest` and `m_xOrigine/m_yOrigine/m_zOrigine` belong
+/// to the unmodeled `Deplacement` engine and are dropped.
 pub(crate) struct RatPestifereAi {
     id_rat: u32,
     mvt_id: u32,
@@ -636,8 +636,9 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FLAGS),
             flags & !STRAT_UNIT_FLAG_NOT_SELECTABLE,
         );
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_DAMAGE,
-        // SPELL_SCHOOL_MASK_ALL, false)` (no spell-immune helper on `Map`).
+        // Recorded deviation (S19e, `boss_baroness_anastari.cpp:85`):
+        // `ApplySpellImmune(0, IMMUNITY_DAMAGE, SPELL_SCHOOL_MASK_ALL, false)`
+        // has no immunity seam (S19b twin precedent, `boss_twinemperors.cpp:645`).
         if let Some(pos) = self.unit_position(guid) {
             if let Some(s) = self.anastari_state_mut(guid) {
                 s.old_position = Position::new(pos.x, pos.y, pos.z, 0.0);
@@ -761,7 +762,8 @@ impl Map {
         } else if let Some(s) = self.anastari_state_mut(guid) {
             s.banshee_wail_timer_ms = s.banshee_wail_timer_ms.saturating_sub(diff_ms);
         }
-        // BansheeCurse (`CF_AURA_NOT_PRESENT` unmodeled).
+        // BansheeCurse (recorded deviation, S19e): `CF_AURA_NOT_PRESENT`
+        // gate is unmodeled; the cast fires on the timer alone.
         let curse_due = self
             .ai
             .get(&guid)
@@ -864,8 +866,9 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FLAGS),
             flags & !STRAT_UNIT_FLAG_NOT_SELECTABLE,
         );
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_DAMAGE,
-        // SPELL_SCHOOL_MASK_ALL, false)`.
+        // Recorded deviation (S19e, `boss_baroness_anastari.cpp:136`):
+        // `ApplySpellImmune(0, IMMUNITY_DAMAGE, SPELL_SCHOOL_MASK_ALL, false)`
+        // has no immunity seam (S19b twin precedent).
         for i in 0..5 {
             let target = old.2[i];
             if target.is_empty() {
@@ -953,8 +956,9 @@ impl Map {
             self.teleport_creature_in_map(guid, pos);
         }
         if self.do_cast_spell_if_can(guid, ANASTARI_SPELL_POSSESS, CastTarget::Unit(target)) {
-            // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_DAMAGE,
-            // SPELL_SCHOOL_MASK_ALL, true)`.
+            // Recorded deviation (S19e, `boss_baroness_anastari.cpp:216`):
+            // `ApplySpellImmune(0, IMMUNITY_DAMAGE, SPELL_SCHOOL_MASK_ALL, true)`
+            // has no immunity seam (S19b twin precedent).
             let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
             let _ = self.object_set_field(
                 guid,
@@ -1058,7 +1062,8 @@ impl Map {
 
     /// Rifleman post `1..=9` (`ADD_*` defines; floats
     /// truncated to f32-exact, herod-coords style).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// Already wired (`willey_summon_post` called from `willey_update`,
+    /// `cai_stratholme.rs`; no separate dispatcher, S19e).
     fn willey_summon_post(post: u8) -> Position {
         match post {
             1 => Position::new(3537.2725, -2958.18, 125.001, 0.592),
@@ -1160,9 +1165,9 @@ impl Map {
         } else if let Some(s) = self.willey_state_mut(guid) {
             s.shoot_timer_ms = s.shoot_timer_ms.saturating_sub(diff_ms);
         }
-        // Melee/range dance : `IsCombatMovementEnabled`
+        // Melee/range dance (recorded deviation, S19e): `IsCombatMovementEnabled`
         // is `ai.combat_movement`; `IsWithinLOSInMap` has no helper and is
-        // folded out (distance-only; see unresolved).
+        // folded out (distance-only).
         let in_melee = self
             .ai
             .get(&guid)
@@ -1191,7 +1196,8 @@ impl Map {
             if let Some(ai) = self.ai.get_mut(&guid) {
                 ai.combat_movement = false;
             }
-            // `DoStartNoMovement(victim)` (facing the victim is unmodeled).
+            // `DoStartNoMovement(victim)` (recorded deviation, S19e: the
+            // facing arm is unmodeled; `stop_moving` only).
             self.stop_moving(guid);
             if let Some(s) = self.willey_state_mut(guid) {
                 s.in_melee = false;
@@ -1863,10 +1869,11 @@ impl Map {
         }
     }
 
-    /// `nerubenkan_raise_undead_scarab`.
-    /// `DoSpawnCreature(entry, 10.0f, ...)` scatters around the caster; the
-    /// Scatter helper is unmodeled, so the offsets use the herod
-    /// `frand` scatter precedent (square, not disc; see unresolved).
+    /// `nerubenkan_raise_undead_scarab`
+    /// (`boss_nerubenkan.cpp`, S19e): `DoSpawnCreature(entry, 10.0f, ...)`
+    /// scatters around the caster; the Scatter helper is unmodeled, so the
+    /// offsets use the herod `frand` scatter precedent (`cai_herod.rs:138`,
+    /// square, not disc).
     fn nerubenkan_raise_undead_scarab(
         &mut self,
         guid: ObjectGuid,
@@ -2015,7 +2022,8 @@ impl Map {
     }
 
     /// Instance field for this boss' entry.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// Already wired (called from `silver_hand_reset`/`silver_hand_just_died`,
+    /// `cai_stratholme.rs`; no separate dispatcher, S19e).
     fn silver_hand_type_for(entry: u32) -> Option<u32> {
         match entry {
             SILVER_HAND_ENTRY_AELMAR => Some(STRAT_TYPE_SH_AELMAR),
@@ -2038,20 +2046,16 @@ impl Map {
         }
     }
 
-    /// `silver_hand_just_died` . The killer credit
-    /// needs the killer guid, which the dispatch shape does not forward;
-    /// see unresolved.
+    /// `silver_hand_just_died`
+    /// (`boss_order_of_silver_hand.cpp:107-108`, S19e).
     pub(super) fn silver_hand_just_died(&mut self, guid: ObjectGuid) {
         if let Some(field) = self.object_entry(guid).and_then(Self::silver_hand_type_for) {
             self.strat_set_data(field, 2);
         }
-        // NEEDS-MAP-HELPER: killer forwarding — does
-        // `if (GetData(TYPE_SH_QUEST) && Killer->GetTypeId == TYPEID_PLAYER)
-        // ((Player*)Killer)->KilledMonsterCredit(SH_QUEST_CREDIT, GetGUID)`.
-        // With the killer available: `quest_kill_credit_one(killer, guid,
-        // 17915)` gated on
-        // `strat_get_data(STRAT_TYPE_SH_QUEST).is_some_and(|v| v != 0)`
-        // and `killer.is_player`.
+        // S19e follow-up (JEF-290): killer forwarding — `creature_script_just_died`
+        // carries only `guid`, so `GetData(TYPE_SH_QUEST) && Killer TYPEID_PLAYER`
+        // credit (`KilledMonsterCredit(17915, guid)`) cannot run here; seam is
+        // `quest_kill_credit_one(killer, guid, 17915)` in `content.rs`.
     }
 
     /// `silver_hand_update`.
@@ -2365,9 +2369,10 @@ impl Map {
         }
     }
 
-    /// `timmy_corpse_removed`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `timmy_corpse_removed`
+    /// (S19e follow-up (JEF-290): no `creature_script_corpse_removed`
+    /// dispatcher in `content.rs`; shrink is `despawn_creature_now(u32::MAX)`).
+    #[allow(dead_code)]
     fn timmy_corpse_removed(&mut self, guid: ObjectGuid) {
         // `delete_later`; the ZG `SetRespawnTime(never)` precedent maps
         // never-respawn to `u32::MAX` here.
@@ -2389,9 +2394,9 @@ impl Map {
         }
     }
 
-    /// `guardsman_just_died` . `pKiller` is only
+    /// `guardsman_just_died` (recorded deviation, S19e): `pKiller` is only
     /// the yell target; the dispatch shape carries no killer, so the yell
-    /// uses no target (see unresolved).
+    /// uses no target.
     pub(super) fn guardsman_just_died(&mut self, guid: ObjectGuid) {
         let is_spawner = self
             .ai
@@ -2531,10 +2536,14 @@ impl Map {
             .get(&guid)
             .and_then(|ai| ai.restless_soul())
             .is_some_and(|s| s.tagged);
-        // NEEDS-MAP-HELPER: also requires
-        // `((Player*)caster)->GetQuestStatus(QUEST_RESTLESS_SOUL) ==
-        // QUEST_STATUS_INCOMPLETE` (5282; no quest-status helper on `Map`).
-        if !tagged && spell_id == RESTLESS_SOUL_SPELL_EGAN_BLASTER && caster.is_player() {
+        // Quest gate (`stratholme.cpp:116-117`, S19e):
+        // `GetQuestStatus(5282) == QUEST_STATUS_INCOMPLETE` via
+        // `player_quest_incomplete`.
+        if !tagged
+            && spell_id == RESTLESS_SOUL_SPELL_EGAN_BLASTER
+            && caster.is_player()
+            && self.player_quest_incomplete(caster, 5282)
+        {
             if let Some(s) = self.restless_soul_state_mut(guid) {
                 s.tagged = true;
                 s.tagger = caster;
@@ -2645,9 +2654,9 @@ impl Map {
         }
     }
 
-    /// `spectral_just_died`.
-    /// `GetRandomPoint(20.0f)` scatter is approximated with the herod
-    /// `frand` offsets (square, not disc; see unresolved).
+    /// `spectral_just_died` (`stratholme.cpp`, S19e): `GetRandomPoint(20.0f)`
+    /// scatter is approximated with the herod `frand` offsets
+    /// (`cai_herod.rs:138`, square, not disc).
     pub(super) fn spectral_just_died(&mut self, guid: ObjectGuid) {
         let tagged = self
             .ai
@@ -2721,9 +2730,10 @@ impl Map {
         }
     }
 
-    /// `spectral_receive_emote`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `spectral_receive_emote`
+    /// (S19e follow-up (JEF-290): no `creature_script_receive_emote`
+    /// dispatcher in `content.rs`).
+    #[allow(dead_code)]
     fn spectral_receive_emote(&mut self, guid: ObjectGuid, player: ObjectGuid, emote: u32) {
         match emote {
             SPECTRAL_TEXTEMOTE_DANCE => {
@@ -2857,9 +2867,9 @@ impl Map {
         self.ai.get_mut(&guid).and_then(|ai| ai.rat_mut())
     }
 
-    /// `AI_mobs_rat_pestifere::Reset` . The ctor display roll
-    /// (`urand(1, 3) == 2 -> SetDisplayId(1418)`) runs here;
-    /// the does it once at create (see unresolved).
+    /// `AI_mobs_rat_pestifere::Reset` (recorded deviation, S19e): the ctor
+    /// display roll (`urand(1, 3) == 2 -> SetDisplayId(1418)`) runs here;
+    /// the create arm does it once at create.
     pub(super) fn rat_reset(&mut self, guid: ObjectGuid) {
         if self.spell_rng().irand(1, 3) == 2 {
             let _ = self.object_set_field(
@@ -2875,9 +2885,10 @@ impl Map {
         }
     }
 
-    /// `AI_mobs_rat_pestifere::ReceiveEmote`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `AI_mobs_rat_pestifere::ReceiveEmote`
+    /// (S19e follow-up (JEF-290): no `creature_script_receive_emote`
+    /// dispatcher in `content.rs`).
+    #[allow(dead_code)]
     fn rat_receive_emote(&mut self, guid: ObjectGuid, _player: ObjectGuid, emote: u32) {
         if emote < 1000 {
             return;

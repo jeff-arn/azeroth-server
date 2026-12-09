@@ -769,6 +769,9 @@ pub struct Map {
     /// Cleared with the loot/tap state on respawn and
     /// despawn.
     pub(crate) skinning_for_others: HashMap<ObjectGuid, u64>,
+    /// Per-trigger throttle (`AreaTrigger_at_scent_larkorwi` static
+    /// cooldown map, S19e): trigger id -> earliest re-fire `now_unix`.
+    pub(crate) trigger_cooldown_until: HashMap<u32, u64>,
     /// Pickpocketed creatures (
     /// `pickpocketed set`): set on first
     /// pickpocket fill, cleared by body generation
@@ -1042,6 +1045,7 @@ impl Map {
             pending_triggered: Vec::new(),
             pending_delayed: Vec::new(),
             cooldowns: HashMap::new(),
+            trigger_cooldown_until: HashMap::new(),
             pending_procs: Vec::new(),
             in_proc_cast: false,
             respawns_due: HashMap::new(),

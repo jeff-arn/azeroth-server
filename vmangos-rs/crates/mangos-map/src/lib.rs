@@ -184,6 +184,24 @@ mod s19c_kal_zg_tests;
 mod s19d_naxx_bwl_tests;
 
 #[cfg(test)]
+mod s19e_ek_tests;
+
+#[cfg(test)]
+mod s19e_strath_group_tests;
+
+#[cfg(test)]
+mod s19e_kal_dire_tests;
+
+#[cfg(test)]
+mod s19e_states_tests;
+
+#[cfg(test)]
+mod s19e_goai_misc_tests;
+
+#[cfg(test)]
+mod s19e_areatrigger_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

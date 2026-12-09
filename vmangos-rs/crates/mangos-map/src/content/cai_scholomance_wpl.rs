@@ -15,8 +15,10 @@ use super::*;
 // ===== lane cai_scholomance_wpl (consts + state) =====
 #[allow(dead_code)] // used by undispatched hooks
 const ANDORHAL_GO_BEACON_TORCH: u32 = 176_093;
-#[allow(dead_code)] // used by undispatched hooks
 const CAULDRON_NPC_FELSTONE: u32 = 11_075;
+const CAULDRON_NPC_DALSON: u32 = 11_077;
+const CAULDRON_NPC_GAHRRON: u32 = 11_078;
+const CAULDRON_NPC_WRITHING: u32 = 11_076;
 #[allow(dead_code)] // used by undispatched hooks
 const CAULDRON_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
 // Scholomance bosses + Western Plaguelands creature AI. Integration landed:
@@ -322,7 +324,7 @@ pub(crate) struct VectusAi {
     gambit_done: bool,
     gambit_started: bool,
     gambit_found: bool,
-    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
+    #[allow(dead_code)] // Field; reader unmodeled (recorded deviation, S19e)
     dialogue_started: bool,
     gambit_go: Option<ObjectGuid>,
 }
@@ -848,7 +850,10 @@ impl Map {
         );
         // `SetVisibility(VISIBILITY_ON)`.
         self.set_visibility(guid, UnitVisibility::On);
-        // NEEDS-MAP-HELPER: `sWorld.GetWowPatch >= WOW_PATCH_109` gate.
+        // Recorded deviation (S19e, `boss_jandice_barov.cpp:92`):
+        // `sWorld.GetWowPatch >= WOW_PATCH_109` is a version gate; no
+        // `Map`-side WowPatch seam exists, so the Drop Journal cast fires
+        // unconditionally below.
         let _ = self.cast_spell(
             guid,
             JANDICE_SPELL_DROP_JOURNAL,
@@ -1008,8 +1013,9 @@ impl Map {
         if let Some(s) = self.jandice_illusion_state_mut(guid) {
             s.cleave_timer_ms = roll;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_DAMAGE,
-        // SPELL_SCHOOL_MASK_MAGIC, true)` (cpp 175).
+        // Recorded deviation (S19e, `boss_jandice_barov.cpp:185`):
+        // `ApplySpellImmune(0, IMMUNITY_DAMAGE, SPELL_SCHOOL_MASK_MAGIC, true)`
+        // has no immunity seam (S19b twin precedent).
     }
 
     /// `jandice_illusion_update`.
@@ -1045,7 +1051,9 @@ impl Map {
             s.immolate_timer_ms = 7000;
             s.veil_of_shadow_timer_ms = 15_000;
         }
-        // NEEDS-MAP-HELPER: `LoadCreatureAddon(true)`.
+        // Recorded deviation (S19e, `boss_lord_alexei_barov.cpp:42`):
+        // `LoadCreatureAddon(true)` re-application is unmodeled (S5/D19
+        // precedent); reset behavior is unchanged.
     }
 
     /// `alexei_just_died`.
@@ -1858,10 +1866,10 @@ impl Map {
     /// ; the dispatcher calls reset after.
     pub(super) fn student_enter_evade(&mut self, guid: ObjectGuid) {
         self.remove_all_auras(guid);
-        // `DeleteThreatList` + `CombatStop(true)` (;
-        // `LoadCreatureAddon(true)` re-application is unmodeled — named
-        // remainder; `MoveTargetedHome` + `SetLootRecipient` run in the
-        // dispatcher base evade after this pre-base hook).
+        // `DeleteThreatList` + `CombatStop(true)`. Recorded deviation
+        // (S19e, `boss_vectus.cpp:301`): `LoadCreatureAddon(true)`
+        // re-application is unmodeled; `MoveTargetedHome` + `SetLootRecipient`
+        // run in the dispatcher base evade after this pre-base hook.
         self.delete_threat_list(guid);
         self.combat_stop(guid, true);
         let transformed = self
@@ -1905,24 +1913,32 @@ impl Map {
     /// `creature_script_move_in_line_of_sight`).
     /// Summons at explicit 0,0,0,0 (wpl/55/62/69).
     pub(super) fn cauldron_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // `who` player early-out (wpl); area `GetAreaId`
-        // switch + `GetQuestStatus` pair gates have no helpers (remainder).
+        // Area-gated choice (`western_plaguelands.cpp:44-69`, S19e): the
+        // summon entry follows `GetAreaId` + the `GetQuestStatus` pair.
         if !who.is_player() {
             return;
         }
+        let pos = self.object_position(guid).unwrap_or_default();
+        let (_, area) = self.zone_and_area_id(pos);
+        let incomplete = |q: u32| self.player_quest_incomplete(who, q);
+        let entry = match area {
+            199 if incomplete(5216) || incomplete(5229) => Some(CAULDRON_NPC_FELSTONE),
+            200 if incomplete(5219) || incomplete(5231) => Some(CAULDRON_NPC_DALSON),
+            201 if incomplete(5225) || incomplete(5235) => Some(CAULDRON_NPC_GAHRRON),
+            202 if incomplete(5222) || incomplete(5233) => Some(CAULDRON_NPC_WRITHING),
+            _ => None,
+        };
+        let Some(entry) = entry else {
+            return;
+        };
         let at = Position::new(0.0, 0.0, 0.0, 0.0);
-        // Felstone / Dalson / Gahrron / Writhing summon entry chosen by the
-        // area gate above; the four entries:
         let _ = self.summon_creature(
-            CAULDRON_NPC_FELSTONE,
+            entry,
             at,
             guid,
             CAULDRON_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
             600_000,
         );
-        // NEEDS-MAP-HELPER: area-gated choice between CAULDRON_NPC_FELSTONE
-        // (11075), CAULDRON_NPC_DALSON (11077), CAULDRON_NPC_GAHRRON,
-        // CAULDRON_NPC_WRITHING (11076) (wpl/55/62/69).
         self.cauldron_do_die(guid);
     }
 
@@ -1942,17 +1958,24 @@ impl Map {
 
     /// `andorhal_tower_move_in_line_of_sight` (wpl; routed via
     /// `creature_script_move_in_line_of_sight`).
-    #[allow(clippy::unused_self)]
     pub(super) fn andorhal_tower_move_in_line_of_sight(
         &mut self,
         guid: ObjectGuid,
         who: ObjectGuid,
     ) {
-        let _ = (guid, who);
-        // NEEDS-MAP-HELPER: `TYPEID_PLAYER` gate +
-        // `GetClosestGameObjectWithEntry(GO_BEACON_TORCH, 20.0f)` +
-        // `KilledMonsterCredit(entry, guid)` (wpl).
-        let _ = ANDORHAL_GO_BEACON_TORCH;
+        // `TYPEID_PLAYER` gate + beacon search + credit
+        // (`western_plaguelands.cpp:92-96`, S19e).
+        if !who.is_player() {
+            return;
+        }
+        if self
+            .nearest_gameobject_with_entry(guid, ANDORHAL_GO_BEACON_TORCH, 20.0)
+            .is_none()
+        {
+            return;
+        }
+        let entry = self.object_entry(guid).unwrap_or(0);
+        self.quest_kill_credit_one(who, guid, entry);
     }
 
     /// `lorik_reset` (wpl).

@@ -53,10 +53,11 @@ const WINDSOR_NPC_STORMWIND_CITY_PATROL: u32 = 1976;
 // - `mob_jadespine_basilisk` -> `JadespineBasilisk` (`JadespineAi`):
 //   reset, update.
 // - `mob_annora` -> `Annora` (`AnnoraAi`): reset, aggro (empty), update.
-// (`*` = NO-DISPATCHER-YET: no `creature_script_*` dispatcher exists yet
-// for the starred hook (`windsor_update_corpse`,
-// `dashel_summoned_creature_just_died`); the rest route via the
-// dispatchers named below.)
+// (`*` = two hooks still lack a `creature_script_*` dispatcher
+// (S19e disposition iv): `windsor_update_corpse` has no corpse-update
+// hook, and `dashel_summoned_just_died` has no `DashelStonefist` arm in
+// `creature_script_summoned_creature_just_died` (content.rs); the rest
+// route via the dispatchers named below.)
 // - `npc_blastmaster_emi_shortfuse` -> BlastmasterEmiShortfuse,
 //   BlastmasterEmiShortfuseAi, reset/waypoint_start/waypoint_reached/
 //   escort_update/just_summoned/summoned_just_died/attacked_by/
@@ -137,7 +138,8 @@ pub(crate) struct ThermapluggAi {
     activate_bomb_timer_ms: u32,
     spawn_x: f32,
     spawn_y: f32,
-    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
+    // Reader: `thermaplugg_just_summoned` targets the bomb move at
+    // `spawn_z - 2.0` (cai_ek_instances.rs, S19e disposition ii).
     spawn_z: f32,
     summoned_bombs: Vec<ObjectGuid>,
     landed_bombs: Vec<ObjectGuid>,
@@ -391,8 +393,10 @@ impl RoweAi {
 }
 
 // ---- `npc_bartleby` ----
-// `FACTION_ENEMY`: is only read by `SetFactionTemplateId`
-// (NEEDS-MAP-HELPER) and the `QuestAccept` handler (other kind); dropped.
+// `FACTION_ENEMY`: is only read by `SetFactionTemplateId` and the
+// `QuestAccept` handler (other kind); dropped here. The seam the note
+// used to miss exists: `Map::set_faction_template_id` (state.rs:204)
+// (S19e disposition ii).
 // `QUEST_BEAT`: is only read by the `QuestAccept` handler (other
 // kind); dropped here.
 /// `QUEST_BEAT` (`stormwind_city.cpp`).
@@ -408,13 +412,17 @@ const DASH_SAY_PROGRESS_5: i32 = 1715;
 // `NPC_OLD_TOWN_THUG`: + `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN`: are
 // only read by the thug summons in the `QuestAccept` handler (other kind);
 // dropped here.
-// `QUEST_MISSING_DIPLO_PT8`: is only read by quest-credit calls
-// (NEEDS-MAP-HELPER); dropped here.
+// `QUEST_MISSING_DIPLO_PT8`: is only read by quest-credit calls;
+// dropped here. The seam the note used to miss exists:
+// `Map::area_explored_or_event_happens` (xp.rs:830) (S19e
+// disposition ii).
 /// `QUEST_MISSING_DIPLO_PT8` (`stormwind_city.cpp`).
 const DASH_QUEST_MISSING_DIPLO_PT8: u32 = 1447;
 // `FACTION_NEUTRAL`: / `FACTION_IRONFORGE`: /
 // `FACTION_FRIENDLY_TO_ALL`: are only read by `SetFactionTemplateId`
-// (NEEDS-MAP-HELPER) and the `QuestAccept` handler (other kind); dropped.
+// and the `QuestAccept` handler (other kind); dropped here. The seam
+// the note used to miss exists: `Map::set_faction_template_id`
+// (state.rs:204) (S19e disposition ii).
 // `MDQP_*` phase ids (values kept: SAY3 = 4, no phase 3).
 const DASH_MDQP_NONE: u32 = 0;
 const DASH_MDQP_SAY1: u32 = 1;
@@ -519,8 +527,9 @@ const ARCH_SPELL_GROUND_TREMOR: u32 = 6524;
 const ARCH_SPELL_STONE_DWARF_AWAKEN: u32 = 10_254;
 const ARCH_SPELL_AWAKEN_EARTHEN_GUARDIAN: u32 = 10_252;
 const ARCH_SPELL_AWAKEN_VAULT_WARDER: u32 = 10_258;
-// `SetFactionTemporary(415, ...)` (/200) has no faction helper on
-// `Map` (NEEDS-MAP-HELPER); no faction const emitted.
+// `SetFactionTemporary(415, ...)` (/200) const dropped with the
+// minion-join arming site; the seam exists
+// (`Map::set_faction_temporary`, state.rs:225) (S19e disposition ii).
 // `UNIT_FLAG_IMMUNE_TO_PLAYER` / `UNIT_FLAG_IMMUNE_TO_NPC` /
 // `UNIT_FLAG_NOT_SELECTABLE` ; read-modify-write
 // through `UNIT_FIELD_FLAGS`. (`ULD_UNIT_FLAG_FROZEN` already covers the
@@ -543,7 +552,9 @@ pub(crate) struct ArchaedasAi {
     just_created: bool,
     spawn_x: f32,
     spawn_y: f32,
-    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
+    // Seeded from the spawn-home coord in `archaedas_reset`
+    // (S19e disposition i); the oracle only ever uses `spawnX`/`spawnY`
+    // (2D `UnitIsOutside`, boss_archaedas.cpp:84).
     spawn_z: f32,
 }
 
@@ -612,10 +623,10 @@ const IRON_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x200;
 
 /// `IronayaAi` state (member order).
 pub(crate) struct IronayaAi {
-    // Never initializes `Arcing_Timer` (ctor only clears the bools);
-    // 0 + explicit note so the first update tick casts immediately, same
-    // as an uninitialized-timer build in practice would eventually do
-    // only by accident — integrator decision (see unresolved).
+    // Recorded deviation (S19e, boss_archaedas.cpp:262-274): the oracle
+    // never initializes `Arcing_Timer` (UB), so the port pins it to 0
+    // and casts on the first update tick — the only deterministic
+    // reading of the uninitialized default.
     arcing_timer_ms: u32,
     casted_wstomp: bool,
     casted_knockaway: bool,
@@ -625,8 +636,9 @@ pub(crate) struct IronayaAi {
 impl IronayaAi {
     pub(super) fn new() -> Self {
         Self {
-            // Never initializes `Arcing_Timer` (UB); 0 casts on the
-            // first update tick — integrator decision (see unresolved).
+            // Recorded deviation (S19e, boss_archaedas.cpp:262-274):
+            // uninitialized in the oracle (UB); 0 casts on the first
+            // update tick — deterministic only.
             arcing_timer_ms: 0,
             casted_wstomp: false,
             casted_knockaway: false,
@@ -1048,7 +1060,7 @@ impl BlastmasterEmiShortfuseAi {
 // / `JadespineBasilisk` / `Annora` `CreatureScriptAi` variants,
 // `for_script` arms, `CreatureAi::<snake>` / `<snake>_mut` accessors
 // (mirroring `herod_mut` / `trainee_mut`), and `creature_script_*`
-// dispatch arms (unresolved).
+// dispatch arms (S19e disposition ii: all present in content.rs).
 // ---------------------------------------------------------------------------
 
 // ---- `impl Map` creature-script bodies ----
@@ -1474,12 +1486,14 @@ impl Map {
         );
     }
 
-    /// `windsor_reset` (header: `reset` is empty).
-    #[allow(clippy::unused_self)]
-    pub(super) fn windsor_reset(&mut self, _guid: ObjectGuid) {}
+    /// `windsor_reset` (empty) + `ResetCreature` fold
+    /// (`quest_stormwind_rendezvous.cpp:9-49`, S19e, disposition i).
+    pub(super) fn windsor_reset(&mut self, guid: ObjectGuid) {
+        self.windsor_reset_creature(guid);
+    }
 
-    /// `windsor_reset_creature`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `windsor_reset_creature` (`quest_stormwind_rendezvous.cpp:23-49`,
+    /// S19e, disposition i).
     fn windsor_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.windsor_state_mut(guid) {
             s.rowe_knows = false;
@@ -1530,19 +1544,50 @@ impl Map {
         }
     }
 
-    /// `windsor_complete_quest`.
-    /// NEEDS-MAP-HELPER: group quest credit (`CompleteQuest`,
-    /// `QUEST_THE_GREAT_MASQUERADE` 6403).
-    #[allow(clippy::unused_self)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn windsor_complete_quest(&mut self, _guid: ObjectGuid) {}
+    /// Test shim: run the same `windsor_complete_quest` the tick-77
+    /// case calls.
+    #[cfg(test)]
+    pub(crate) fn windsor_debug_complete_quest(&mut self, guid: ObjectGuid) {
+        self.windsor_complete_quest(guid);
+    }
+
+    /// Test shim: reads the walk-speed ETA helper directly.
+    #[cfg(test)]
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn windsor_debug_walk_eta(
+        &self,
+        guid: ObjectGuid,
+        dest: (f32, f32, f32, f32),
+    ) -> u32 {
+        self.windsor_walk_eta_ms(guid, dest)
+    }
+
+    /// `windsor_complete_quest` (`quest_stormwind_rendezvous.cpp:77-95`,
+    /// S19e, disposition i): credit 6403 to every group member (or the
+    /// solo player) whose status is `QUEST_STATUS_INCOMPLETE`, via the
+    /// status-guarded `area_explored_or_event_happens` seam (xp.rs).
+    fn windsor_complete_quest(&mut self, guid: ObjectGuid) {
+        const QUEST_THE_GREAT_MASQUERADE: u32 = 6403;
+        let Some(player) = self.windsor_state_mut(guid).and_then(|s| s.player_guid) else {
+            return;
+        };
+        for member in self.escort_group_members(player) {
+            if self
+                .players
+                .get(&member)
+                .is_some_and(|e| e.player.quest_status(QUEST_THE_GREAT_MASQUERADE) == 3)
+            {
+                self.area_explored_or_event_happens(member, QUEST_THE_GREAT_MASQUERADE);
+            }
+        }
+    }
 
     /// `windsor_end_scene`.
     fn windsor_end_scene(&mut self, guid: ObjectGuid) {
         // `SetStandState(STAND)` + home `MovePoint(0, MOVE_NONE, o)` per
         // found royal ; Onyxia aura/cast below as before.
-        // The walk-speed ETA (`GetSpeed(MOVE_WALK)`) has no
-        // getter (see the escort note); `phase_finale` still latches.
+        // The walk-speed ETA (`GetSpeed(MOVE_WALK)`) now resolves via
+        // `windsor_walk_eta_ms`; `phase_finale` still latches.
         if let Some(bolvar) =
             self.nearest_creature_with_entry(guid, WINDSOR_NPC_BOLVAR_FORDRAGON, 150.0)
         {
@@ -1665,8 +1710,20 @@ impl Map {
         spell_id: u32,
     ) {
         if spell_id == WINDSOR_SPELL_WINDSOR_DEATH {
-            // NEEDS-MAP-HELPER: `SetFeignDeath(true)`.
-            let _ = guid;
+            // `SetFeignDeath(true)` (`quest_stormwind_rendezvous.cpp:230`;
+            // body `Unit.cpp:9284-9313`, S19e, disposition i): unit
+            // state + dead dynflag + stop + combat stop.
+            if let Some(u) = self.unit_base_mut(guid) {
+                u.add_unit_state(mangos_entities::unit::UNIT_STATE_FEIGN_DEATH);
+            }
+            let flags = self.object_get_field(guid, offsets::UNIT_DYNAMIC_FLAGS);
+            let _ = self.object_set_field(
+                guid,
+                u32::from(offsets::UNIT_DYNAMIC_FLAGS),
+                flags | NARM_UNIT_DYNFLAG_DEAD,
+            );
+            self.stop_moving(guid);
+            self.combat_stop(guid, false);
         }
     }
 
@@ -1897,9 +1954,19 @@ impl Map {
     }
 
     /// `windsor_update_tick` escort-tick machine, cases
-    /// . Walk-speed ETAs need `GetSpeed(MOVE_WALK)` (no getter
-    /// on `Map`): each site keeps the `1000 +` base and marks the
-    /// distance term NEEDS-MAP-HELPER.
+    /// . Walk-speed ETAs use `move_speed_of(MOVE_WALK)` (S19e,
+    /// disposition i).
+    #[allow(clippy::cast_precision_loss)]
+    fn windsor_walk_eta_ms(&self, guid: ObjectGuid, dest: (f32, f32, f32, f32)) -> u32 {
+        let distance = self.unit_position(guid).map_or(0.0, |p| {
+            let dx = p.x - dest.0;
+            let dy = p.y - dest.1;
+            (dx * dx + dy * dy).sqrt()
+        });
+        let speed = self.move_speed_of(guid, mangos_entities::unit::MOVE_WALK);
+        (1000.0 + distance / (speed * 0.001)) as u32
+    }
+
     #[allow(clippy::too_many_lines)] // long update body
     pub(super) fn windsor_update_tick(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = match self.windsor_state_mut(guid) {
@@ -1994,10 +2061,11 @@ impl Map {
                 }
                 let w = WINDSOR_WAYPOINTS[1];
                 self.creature_move_point(guid, 0, Position::new(w.0, w.1, w.2, 0.0), 0, 0.0, 0.0);
-                // NEEDS-MAP-HELPER: `Timer = 1000 + dist /
-                // (GetSpeed(MOVE_WALK) * 0.001)`.
+                // `Timer = 1000 + dist / (GetSpeed(MOVE_WALK) * 0.001)`
+                // (`quest_stormwind_rendezvous.cpp:383`, S19e).
+                let eta = self.windsor_walk_eta_ms(guid, w);
                 if let Some(s) = self.windsor_state_mut(guid) {
-                    s.timer_ms = 1000;
+                    s.timer_ms = eta;
                 }
             }
             3 => {
@@ -2147,9 +2215,11 @@ impl Map {
                         0.0,
                         0.0,
                     );
-                    // NEEDS-MAP-HELPER: walk-speed ETA.
+                    // `Timer = 1000 + dist / (GetSpeed(MOVE_WALK) * 0.001)`
+                    // (`quest_stormwind_rendezvous.cpp:481`, S19e).
+                    let eta = self.windsor_walk_eta_ms(guid, w);
                     if let Some(s) = self.windsor_state_mut(guid) {
-                        s.timer_ms = 1000;
+                        s.timer_ms = eta;
                     }
                 } else if let Some(s) = self.windsor_state_mut(guid) {
                     s.timer_ms = 1000;
@@ -2406,9 +2476,11 @@ impl Map {
                         0.0,
                         0.0,
                     );
-                    // NEEDS-MAP-HELPER: walk-speed ETA.
+                    // `Timer = 1000 + dist / (GetSpeed(MOVE_WALK) * 0.001)`
+                    // (`quest_stormwind_rendezvous.cpp:606`, S19e).
+                    let eta = self.windsor_walk_eta_ms(guid, w);
                     if let Some(s) = self.windsor_state_mut(guid) {
-                        s.timer_ms = 1000;
+                        s.timer_ms = eta;
                     }
                 }
                 if let Some(onyxia) =
@@ -2658,8 +2730,9 @@ impl Map {
                 }
             }
             77 => {
-                // NEEDS-MAP-HELPER: group quest credit
-                // (`CompleteQuest`).
+                // `CompleteQuest()` + say (`quest_stormwind_rendezvous.cpp:722`,
+                // S19e, disposition i).
+                self.windsor_complete_quest(guid);
                 self.do_script_text(WINDSOR_SAY_WINDSOR21, guid, None, -1);
                 if let Some(s) = self.windsor_state_mut(guid) {
                     s.timer_ms = 8000;
@@ -2694,10 +2767,11 @@ impl Map {
             if let Some(guard) = self.windsor_guard(guid, id as usize) {
                 let w = WINDSOR_EVENT_MOVE[(id + 7) as usize];
                 self.creature_move_point(guard, 0, Position::new(w.0, w.1, w.2, 0.0), 0, 0.0, 0.0);
-                // NEEDS-MAP-HELPER: `GuardTimer = 1000 + dist /
-                // (GetSpeed(MOVE_WALK) * 0.001)`.
+                // `GuardTimer = 1000 + dist / (GetSpeed(MOVE_WALK) * 0.001)`
+                // (`quest_stormwind_rendezvous.cpp:742`, S19e).
+                let eta = self.windsor_walk_eta_ms(guard, w);
                 if let Some(s) = self.windsor_state_mut(guid) {
-                    s.guard_timer_ms[id as usize] = 1000;
+                    s.guard_timer_ms[id as usize] = eta;
                     s.guard_need[id as usize] = true;
                 }
             }
@@ -2709,16 +2783,20 @@ impl Map {
         if tick > 26 && tick < 44 {
             let w = WINDSOR_WAYPOINTS[(tick - 25) as usize];
             self.creature_move_point(guid, 0, Position::new(w.0, w.1, w.2, w.3), 0, 0.0, 0.0);
-            // NEEDS-MAP-HELPER: walk-speed ETA.
+            // `Timer = 1000 + dist / (GetSpeed(MOVE_WALK) * 0.001)`
+            // (`quest_stormwind_rendezvous.cpp:752`, S19e).
+            let eta = self.windsor_walk_eta_ms(guid, w);
             if let Some(s) = self.windsor_state_mut(guid) {
-                s.timer_ms = 1000;
+                s.timer_ms = eta;
             }
         } else if tick > 44 && tick < 50 {
             let w = WINDSOR_WAYPOINTS[(tick - 26) as usize];
             self.creature_move_point(guid, 0, Position::new(w.0, w.1, w.2, w.3), 0, 0.0, 0.0);
-            // NEEDS-MAP-HELPER: walk-speed ETA.
+            // `Timer = 1000 + dist / (GetSpeed(MOVE_WALK) * 0.001)`
+            // (`quest_stormwind_rendezvous.cpp:760`, S19e).
+            let eta = self.windsor_walk_eta_ms(guid, w);
             if let Some(s) = self.windsor_state_mut(guid) {
-                s.timer_ms = 1000;
+                s.timer_ms = eta;
             }
         } else if self.windsor_state_mut(guid).is_some_and(|s| s.phase_finale) {
             // Post-combat Bolvar walk-off.
@@ -2794,8 +2872,9 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn rowe_reset(&mut self, _guid: ObjectGuid) {}
 
-    /// `rowe_reset_creature`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `rowe_reset_creature` (S19e, disposition ii): wired — `PokeRowe`
+    /// calls it (`quest_stormwind_rendezvous.cpp:65-72`;
+    /// `windsor_poke_rowe`, `cai_ek_instances.rs` the kindred caller).
     fn rowe_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.rowe_state_mut(guid) {
             s.player_guid = ObjectGuid::EMPTY;
@@ -3187,8 +3266,8 @@ impl Map {
         self.despawn_creature_now(target, 0);
     }
 
-    /// `dashel_start_quest_fight` (header inline).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `dashel_start_quest_fight` (`stormwind_city.cpp:155,457`, S19e,
+    /// disposition i): called from `dashel_quest_accept` below.
     fn dashel_start_quest_fight(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.dashel_state_mut(guid) {
             s.quest_fight_started = true;
@@ -3233,8 +3312,8 @@ impl Map {
         if let Some(s) = self.dashel_state_mut(npc) {
             s.player_guid = player;
             s.thugs = thugs.to_vec();
-            s.quest_fight_started = true;
         }
+        self.dashel_start_quest_fight(npc);
     }
 
     /// `dashel_update`. The `default`
@@ -3435,9 +3514,13 @@ impl Map {
         }
     }
 
-    /// `dashel_summoned_just_died`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `dashel_summoned_just_died` (`stormwind_city.cpp`, S19e,
+    /// disposition iv).
+    // S19e follow-up (JEF-290): add a
+    // `CreatureScriptAi::DashelStonefist` arm calling this from
+    // `creature_script_summoned_creature_just_died` (content.rs); the
+    // arm is missing today.
+    #[allow(dead_code)]
     fn dashel_summoned_just_died(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         if let Some(s) = self.dashel_state_mut(guid) {
             for t in &mut s.thugs {
@@ -3472,11 +3555,18 @@ impl Map {
     /// visibility off, temple emote) while the reset dispatch also fires on
     /// evade — the integrator should gate the one-time arm at spawn.
     pub(super) fn malfurion_reset(&mut self, guid: ObjectGuid) {
+        // Ctor `m_inDungeon = GetMap()->IsDungeon()`
+        // (`sunken_temple.cpp:66`); the `MapEntry::is_dungeon`
+        // seam matches (`Map.h:94`).
+        let in_dungeon = self
+            .stores
+            .maps
+            .get(self.map_id)
+            .is_some_and(mangos_world_data::map_template::MapEntry::is_dungeon);
         if let Some(s) = self.malfurion_state_mut(guid) {
             s.say_timer_ms = 3000;
             s.speech = 0;
-            // NEEDS-MAP-HELPER: seed `in_dungeon` from `GetMap->IsDungeon`
-            // ; no map-dungeon helper.
+            s.in_dungeon = in_dungeon;
         }
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
@@ -3596,9 +3686,17 @@ impl Map {
         }
     }
 
-    /// `archaedas_reset` . Spawn coords / `just_created`
-    /// are ctor state (see `ArchaedasAi::new`); the flag arm runs here.
+    /// `archaedas_reset` . Spawn coords are seeded from the spawn-home
+    /// coord (oracle ctor `GetRespawnCoord`, `boss_archaedas.cpp:65`),
+    /// S19e disposition i; `just_created` stays ctor state (see
+    /// `ArchaedasAi::new`); the flag arm runs here.
     pub(super) fn archaedas_reset(&mut self, guid: ObjectGuid) {
+        let home = self.creatures.get(&guid).map(|c| c.home_position);
+        if let (Some(s), Some(home)) = (self.archaedas_state_mut(guid), home) {
+            s.spawn_x = home.x;
+            s.spawn_y = home.y;
+            s.spawn_z = home.z;
+        }
         if let Some(s) = self.archaedas_state_mut(guid) {
             s.tremor_timer_ms = 60_000;
             s.awaken_timer_ms = 0;
@@ -3945,8 +4043,8 @@ impl Map {
         false
     }
 
-    /// `archaedas_minion_join_combat`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `archaedas_minion_join_combat` (S19e, disposition ii): wired —
+    /// called from the update + spell-hit paths (same file).
     fn archaedas_minion_join_combat(&mut self, guid: ObjectGuid) {
         // `SetData64(1, me)` unfreezes the minion (`uld_set_data64`,
         // `ULD_UNIT_FLAG_FROZEN` handling lives in the instance implementation).
@@ -4464,9 +4562,12 @@ impl Map {
         let _ = self.script_combat_drive(guid, true);
     }
 
-    /// `windsor_update_corpse`.
-    /// NO-DISPATCHER-YET (corpse update has no `creature_script_*` hook).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `windsor_update_corpse` (`quest_stormwind_rendezvous.cpp`, S19e,
+    /// disposition iv).
+    // S19e follow-up (JEF-290): no `creature_script_*` corpse-update
+    // hook exists (`UpdateCorpse` AI virtual unplumbed); add the hook
+    // in content.rs and call this from the corpse tick.
+    #[allow(dead_code)]
     fn windsor_update_corpse(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if !self.windsor_state_mut(guid).is_some_and(|s| s.phase_finale) {
             return;

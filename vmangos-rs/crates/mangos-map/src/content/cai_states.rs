@@ -144,6 +144,7 @@ pub(crate) struct RazorfenDownsState {
     cup_fire_1: ObjectGuid,
     cup_fire_2: ObjectGuid,
     gong_waves: u8,
+    save_string: String,
 }
 
 impl RazorfenDownsState {
@@ -154,6 +155,7 @@ impl RazorfenDownsState {
             cup_fire_1: ObjectGuid::EMPTY,
             cup_fire_2: ObjectGuid::EMPTY,
             gong_waves: 0,
+            save_string: String::new(),
         }
     }
 }
@@ -560,9 +562,9 @@ impl SunkenTempleState {
 
 /// `instance_ruins_of_ahnqiraj` state (`m_auiEncounter` + GUID registry).
 /// Has `save_string` because the C++ overrides `Save`.
-/// `m_lOssirianPylons` (header line 152) is write-only and
-/// is not mirrored; `crystalIndexHistory` (header line 155) belongs to
-/// `SpawnNewCrystals` (unresolved, no helper) and is not mirrored.
+/// `m_lOssirianPylons` (`ruins_of_ahnqiraj.h:152`) is write-only in the
+/// oracle (only pushed in `OnObjectCreate`, never read): dropped.
+/// (ii, S19e).
 pub(crate) struct RuinsOfAhnqirajState {
     encounter: [u32; AQ20_MAX_ENCOUNTER],
     kurinnaxx: ObjectGuid,
@@ -581,14 +583,20 @@ pub(crate) struct RuinsOfAhnqirajState {
     rajaxx: ObjectGuid,
     kaldorei_elites: Vec<ObjectGuid>,
     /// Never populated: the enter-combat push needs a `CreatureGroup`
-    /// leader check with no `Map` helper (unresolved).
+    /// leader check with no `Map` seam.
+    /// Recorded deviation (S19e, `instance_ruins_of_ahnqiraj.cpp:138-141`):
+    /// no `CreatureGroup`-leader reader exists, so the list stays empty
+    /// and `GetData64(DATA_YEGGETH_SHIELD)` reads `None`.
     /// Kept so `GetData64(DATA_YEGGETH_SHIELD)` keeps the shape.
     yeggeth_shield: Vec<ObjectGuid>,
-    /// Only ever populated by `SpawnNewCrystals` (unresolved, no
-    /// helper); the OSSIRIAN FAIL/DONE cleanup and the `Update` prune
-    /// below still mirror the.
+    /// Live crystals from `aq20_spawn_new_crystals`
+    /// (`instance_ruins_of_ahnqiraj.cpp:662`, S19e); the OSSIRIAN
+    /// FAIL/DONE cleanup and the `Update` prune below mirror the rest.
     crystal_guids: Vec<ObjectGuid>,
     crystal_indexes: Vec<(ObjectGuid, u32)>,
+    /// Spawn-location history for `aq20_spawn_new_crystals`
+    /// (`crystalIndexHistory`, `ruins_of_ahnqiraj.h:155`; S19e).
+    crystal_index_history: Vec<u32>,
     door: ObjectGuid,
     gladiator_deaths: u32,
     rajaxx_reset_timer_ms: u32,
@@ -618,6 +626,7 @@ impl RuinsOfAhnqirajState {
             yeggeth_shield: Vec::new(),
             crystal_guids: Vec::new(),
             crystal_indexes: Vec::new(),
+            crystal_index_history: Vec::new(),
             door: ObjectGuid::EMPTY,
             gladiator_deaths: 0,
             rajaxx_reset_timer_ms: 2000,
@@ -630,12 +639,13 @@ impl RuinsOfAhnqirajState {
 // ------------------------------------------------ instance: ruins of ahnqiraj
 
 /// `instance_molten_core` state (`m_auiEncounter` + GUID registry +
-/// rune bookkeeping). Dropped members (written but never read, or
-/// base-class state with no Rust equivalent): the Lucifron /
+/// rune bookkeeping). Dropped members, all (ii, S19e): the Lucifron /
 /// Magmadar / Gehennas / Geddon / Shazzrah / Ragnaros /
-/// `FlamewakerPriest` / `HotCoals` / 7 rune GUIDs, `m_mNpcEntryGuidStore`
-/// (base-class map), and `SAY_RUNES_DESTROYED` (only used by the
-/// not implemented rune GO hello); see unresolved.
+/// `FlamewakerPriest` / `HotCoals` / 7 rune GUIDs
+/// (`instance_molten_core.cpp:26-27`) are written but never read;
+/// `m_mNpcEntryGuidStore` (`:399`) is base-class state; and
+/// `SAY_RUNES_DESTROYED` is only used by the rune GO hello (JEF-290
+/// follow-up, below).
 pub(crate) struct MoltenCoreState {
     encounter: [u32; MC_INSTANCE_MC_MAX_ENCOUNTER],
     sulfuron: ObjectGuid,
@@ -841,6 +851,8 @@ const STRAT_NPC_CRYSTAL: u32 = 10_415;
 const STRAT_NPC_BARON: u32 = 10_440;
 const STRAT_NPC_YSIDA_TRIGGER: u32 = 16_100;
 const STRAT_NPC_YSIDA: u32 = 16_031;
+// `QUEST_DEAD_MAN_PLEA` (`stratholme.h:31`).
+const STRAT_QUEST_DEAD_MAN_PLEA: u32 = 8_945;
 const STRAT_NPC_TIMMY: u32 = 10_808;
 pub(crate) const STRAT_NPC_DATHROHAN: u32 = 10_812;
 /// `NPC_BALNAZZAR` for the transform morph.
@@ -1085,6 +1097,8 @@ const BRD_NPC_SHADOWFORGE_PEASANT: u32 = 8896;
 const BRD_NPC_SHADOWFORGE_CITIZEN: u32 = 8902;
 const BRD_NPC_GRIMSTONE: u32 = 10_096;
 const BRD_NPC_THELDREN: u32 = 16_059;
+// `NPC_THELDREN_KILL_CREDIT` (`blackrock_depths.h:146`).
+const BRD_NPC_THELDREN_KILL_CREDIT: u32 = 16_166;
 
 // GO entries (only those the implemented methods use).
 const BRD_GO_ARENA1: u32 = 161_525;
@@ -1501,10 +1515,10 @@ const BWL_SPELL_FROST_IMMUNITY: u32 = 7_940;
 const BWL_SPELL_FIRE_IMMUNITY: u32 = 7_942;
 const BWL_SPELL_ARCANE_IMMUNITY: u32 = 33_020;
 
-// `m_auiData` slots. Slots 13 (`DATA_HOW_EGG`, a counter
+// `m_auiData` slots (ii, S19e). Slots 13 (`DATA_HOW_EGG`, a counter
 // never addressed by index), 14 (`DATA_CHROM_BREATH`) and 15
-// (`DATA_NEF_COLOR`) are load-order-only scalars with no index use below, so
-// they have no const here (see unresolved).
+// (`DATA_NEF_COLOR`) are load-order-only scalars with no index use below,
+// so they have no const here; the values live in the struct fields.
 pub(crate) const BWL_DATA_RAZORGORE_GUID: u32 = 0;
 const BWL_DATA_VAELASTRASZ_GUID: u32 = 1;
 const BWL_DATA_LASHLAYER_GUID: u32 = 2;
@@ -1539,6 +1553,39 @@ const BWL_GO_DOOR_CHROMAGGUS_EXIT: u32 = 179_117;
 const BWL_GO_DOOR_VAELASTRASZ: u32 = 179_364;
 const BWL_GO_DOOR_LASHLAYER: u32 = 179_365;
 const BWL_GO_BLACK_DRAGON_EGG: u32 = 177_807;
+// `EggSpawnCoords` (`instance_blackwing_lair.cpp:20-29`).
+const BWL_EGG_SPAWN: [[f32; 4]; 30] = [
+    [-7_579.49, -1_051.48, 408.157, core::f32::consts::FRAC_PI_6],
+    [-7_563.15, -1_088.71, 413.381, -0.453_786],
+    [-7_568.27, -1_097.68, 413.381, 2.792_53],
+    [-7_578.64, -1_089.95, 413.381, 2.216_57],
+    [-7_568.62, -1_086.58, 413.381, 0.855_211],
+    [-7_572.49, -1_095.03, 413.381, -2.862_34],
+    [-7_569.38, -1_079.73, 413.381, -2.687_81],
+    [-7_576.92, -1_083.69, 413.381, -2.897_25],
+    [-7_580.80, -1_067.29, 408.490, -2.984_51],
+    [-7_592.38, -1_035.68, 408.157, 1.623_16],
+    [-7_588.84, -1_053.79, 408.157, -1.727_88],
+    [-7_597.53, -1_094.54, 408.490, 2.373_65],
+    [-7_594.37, -1_102.90, 408.490, -0.907_571],
+    [-7_584.68, -1_075.84, 408.490, 3.019_42],
+    [-7_601.14, -1_077.11, 408.218, -1.274_09],
+    [-7_599.00, -1_044.77, 408.157, -1.029_74],
+    [-7_604.36, -1_060.25, 408.157, -2.775_07],
+    [-7_618.10, -1_069.33, 408.490, -1.326_45],
+    [-7_619.76, -1_058.94, 408.490, 1.815_14],
+    [-7_586.36, -1_024.43, 408.490, -2.932_15],
+    [-7_609.94, -1_035.11, 408.490, -1.937_31],
+    [-7_628.32, -1_044.57, 408.490, -0.174_533],
+    [-7_592.35, -1_010.84, 408.490, -2.548_18],
+    [-7_611.60, -1_020.32, 413.381, 3.089_23],
+    [-7_626.69, -1_011.71, 413.381, 0.226_893],
+    [-7_577.84, -1_035.97, 408.490, -1.117_01],
+    [-7_564.89, -1_058.87, 408.490, 2.286_38],
+    [-7_566.00, -1_045.93, 408.490, 3.054_33],
+    [-7_554.42, -1_061.50, 408.490, -2.286_38],
+    [-7_549.48, -1_069.96, 408.490, -core::f32::consts::FRAC_PI_6],
+];
 const BWL_GO_ORB_OF_DOMINATION: u32 = 177_808;
 const BWL_GO_SUPPRESSION_ENGINE: u32 = 179_784;
 
@@ -1618,9 +1665,10 @@ pub(crate) struct BlackwingLairState {
     door_chromaggus_side: ObjectGuid,
     door_nefarian: ObjectGuid,
     scepter_champion: ObjectGuid,
-    // No `DATA_EGG` state field: the slot is only ever read through
-    // `GetData64(DATA_EGG)`, which cannot ride `Option<ObjectGuid>` (see
-    // unresolved), and it is not part of the save stream.
+    // No `DATA_EGG` state field (ii, S19e): the slot is only ever read
+    // through `GetData64(DATA_EGG)`, which cannot ride
+    // `Option<ObjectGuid>` by type, and it is not part of the save
+    // stream. The scalar lives in `how_egg`.
     pub(crate) how_egg: u32,
     chrom_breath: u32,
     nef_color: u32,
@@ -1755,6 +1803,12 @@ const NAX_GO_CONS_GLUT_EXIT_DOOR: u32 = 181_120;
 const NAX_GO_CONS_THAD_DOOR: u32 = 181_121;
 const NAX_GO_HUB_PORTAL: u32 = 181_229;
 const NAX_GO_SAPPHIRON_SPAWN: u32 = 181_356;
+// `GO_CHEST_HORSEMEN_NORM` (`naxxramas.h:189`).
+const NAX_GO_CHEST_HORSEMEN: u32 = 181_366;
+// Heigan trap entry range + extra (`instance_naxxramas.cpp:479`).
+const NAX_GO_HEIGAN_TRAP_MIN: u32 = 181_517;
+const NAX_GO_HEIGAN_TRAP_MAX: u32 = 181_524;
+const NAX_GO_HEIGAN_TRAP_EXTRA: u32 = 181_678;
 const NAX_GO_KELTHUZAD_WATERFALL_DOOR: u32 = 181_225;
 const NAX_GO_KELTHUZAD_DOOR: u32 = 181_228;
 const NAX_GO_MILI_EYE_RAMP: u32 = 181_210;
@@ -1792,6 +1846,11 @@ const NAX_SAY_4HM_DIALOGUE_4: i32 = 13_015;
 const NAX_SAY_4HM_DIALOGUE_5: i32 = 13_102;
 const NAX_SAY_4HM_DIALOGUE_6: i32 = 13_039;
 const NAX_SAY_4HM_DIALOGUE_7: i32 = 13_059;
+// DK-wing intro taunts (`naxxramas.h:260-263`, S19e).
+pub(crate) const NAX_SAY_KORT_TAUNT1: i32 = 13_038;
+const NAX_SAY_ZELI_TAUNT3: i32 = 13_103;
+const NAX_SAY_MOG_TAUNT3: i32 = 13_060;
+const NAX_SAY_BLAU_TAUNT3: i32 = 13_016;
 
 // `GO_FLAG_NO_INTERACT` ; same
 // set/clear-through-`GAMEOBJECT_FLAGS` pattern as
@@ -1815,7 +1874,6 @@ const NAX_SAPPHIRON_POS: [f32; 4] = [3_522.56, -5_236.76, 137.626, 4.485_5];
 const NAX_SPELL_SEWAGE_SLIME_AGGRO: u32 = 28_033;
 
 // `NaxxEvents`: only events wired to implemented logic.
-// `EVENT_DKWING_INTRO_2..4` (18-20) are dropped with the area trigger.
 const NAX_EVENT_BIGGLESWORTH_DIED_YELL: u32 = 1;
 const NAX_EVENT_THADDIUS_SCREAM: u32 = 2;
 const NAX_EVENT_WINGBOSS_DEAD: u32 = 3;
@@ -1834,14 +1892,23 @@ const NAX_EVENT_4HM_DIALOGUE_5: u32 = 15;
 const NAX_EVENT_4HM_DIALOGUE_6: u32 = 16;
 const NAX_EVENT_4HM_DIALOGUE_7: u32 = 17;
 const NAX_EVENT_SPAWN_SAPPHIRON: u32 = 21;
+// `EVENT_DKWING_INTRO_2..4` (`instance_naxxramas.cpp:1343-1357`, S19e):
+// DK-wing intro chain after `SAY_KORT_TAUNT1`.
+pub(crate) const NAX_EVENT_DKWING_INTRO_2: u32 = 18;
+pub(crate) const NAX_EVENT_DKWING_INTRO_3: u32 = 19;
+pub(crate) const NAX_EVENT_DKWING_INTRO_4: u32 = 20;
+// Areagreet once-flag slots for `naxx_claim_greet` (S19e).
+pub(crate) const NAX_GREET_FAERLINA: u32 = 0;
+pub(crate) const NAX_GREET_THADDIUS: u32 = 1;
+pub(crate) const NAX_GREET_DK_WING_INTRO: u32 = 2;
 
 /// `instance_naxxramas` state (`m_auiEncounter` + GUID registry +
 /// event machine, 379-398). Only GUIDs read by the
-/// implemented methods are stored; the rest's
+/// implemented methods are stored (ii, S19e); the rest's
 /// `m_mNpcEntryGuidStore` / `m_mGoEntryGuidStore` entries are
-/// dropped (see unresolved). `m_faerlinaHaveGreeted`,
-/// `m_thaddiusHaveGreeted`, `m_haveDoneDKWingIntro` die with the
-/// area trigger (see unresolved).
+/// dropped. `m_faerlinaHaveGreeted`, `m_thaddiusHaveGreeted`,
+/// `m_haveDoneDKWingIntro` live here (S19e), set from the
+/// area-trigger dispatch (`at_naxxramas`).
 /// One classified Gothik trigger (`GothTrigger`,
 /// `naxxramas.h:274-278`): high anchors serve
 /// `GetClosestAnchorForGoth`, low triggers serve
@@ -1852,6 +1919,9 @@ pub(crate) struct GothTriggerSpot {
     pub right_side: bool,
 }
 
+/// Instance state mirrors oracle flag fields one-for-one; the bool
+/// count follows `instance_naxxramas.h`, not a design choice.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct NaxxramasState {
     encounter: [u32; NAX_MAX_ENCOUNTER],
     /// Raw trigger list (`m_lGothTriggerList`, filled in
@@ -1899,12 +1969,19 @@ pub(crate) struct NaxxramasState {
     cons_eye_boss: ObjectGuid,
     cons_portal: ObjectGuid,
     hub_portal: ObjectGuid,
+    horsemen_chest: ObjectGuid,
+    heigan_traps: Vec<ObjectGuid>,
     horsemen_death_counter: u32,
     chamber_x: f32,
     chamber_y: f32,
     events: Vec<(u32, u32)>,
     events_initialized: bool,
     save_string: String,
+    /// `m_faerlinaHaveGreeted` / `m_thaddiusHaveGreeted` /
+    /// `m_haveDoneDKWingIntro` (`instance_naxxramas.cpp:1383-1411`, S19e).
+    faerlina_greeted: bool,
+    thaddius_greeted: bool,
+    dk_wing_intro_done: bool,
 }
 
 impl NaxxramasState {
@@ -1952,12 +2029,17 @@ impl NaxxramasState {
             cons_eye_boss: ObjectGuid::EMPTY,
             cons_portal: ObjectGuid::EMPTY,
             hub_portal: ObjectGuid::EMPTY,
+            horsemen_chest: ObjectGuid::EMPTY,
+            heigan_traps: Vec::new(),
             horsemen_death_counter: 0,
             chamber_x: 0.0,
             chamber_y: 0.0,
             events: Vec::new(),
             events_initialized: false,
             save_string: String::new(),
+            faerlina_greeted: false,
+            thaddius_greeted: false,
+            dk_wing_intro_done: false,
         }
     }
 }
@@ -3383,17 +3465,30 @@ impl Map {
             if let Some(s) = self.razorfen_downs_mut() {
                 s.encounter[0] = data;
             }
-            // C++ `if (uiData == DONE) SaveToDB;` :
-            // with no `Save` override the base persists `""`, so
-            // there is nothing to refresh here (see unresolved).
+            // `if (uiData == DONE) SaveToDB`
+            // (`instance_razorfen_downs.cpp:177`, S19e).
+            if data == DONE
+                && let Some(s) = self.razorfen_downs_mut()
+            {
+                s.save_string = format!("{}", s.encounter[0]);
+            }
             return true;
         }
 
         if field == RFD_EXTINGUISH_FIRES {
-            // C++ `SetLootState(GO_JUST_DEACTIVATED)` on both cup
-            // fires : Rust has no gameobject loot
-            // state yet; the field stays owned, effect recorded
-            // in.
+            // `SetLootState(GO_JUST_DEACTIVATED)` on both cup fires
+            // (`instance_razorfen_downs.cpp:182-185`, S19e).
+            let (cup1, cup2) = self
+                .razorfen_downs()
+                .map_or((ObjectGuid::EMPTY, ObjectGuid::EMPTY), |s| {
+                    (s.cup_fire_1, s.cup_fire_2)
+                });
+            if cup1 != ObjectGuid::EMPTY {
+                self.go_set_just_deactivated(cup1);
+            }
+            if cup2 != ObjectGuid::EMPTY {
+                self.go_set_just_deactivated(cup2);
+            }
             return true;
         }
 
@@ -3492,6 +3587,11 @@ impl Map {
 
     /// `instance_razorfen_downs::Load` . The C++ null
     /// `chrIn` check has no Rust equivalent (`&str` is never null).
+    /// `instance_razorfen_downs::Save` : cached string (S19e).
+    pub(super) fn rfd_save(&self) -> Option<String> {
+        self.razorfen_downs().map(|s| s.save_string.clone())
+    }
+
     pub(super) fn rfd_load(&mut self, data: &str) {
         let mut loaded = [0u32; 1];
         for (slot, tok) in loaded.iter_mut().zip(data.split_whitespace()) {
@@ -3690,8 +3790,10 @@ impl Map {
     }
 
     /// `instance_maraudon::SpewLarva`.
-    /// `SendGameObjectCustomAnim` has no Rust equivalent (unresolved);
-    /// the spew timer/flag (the reachable part) is kept.
+    /// Recorded deviation (S19e, `instance_maraudon.cpp:167-168`):
+    /// `SendGameObjectCustomAnim` has no send seam on `Map` (the packet
+    /// itself exists, but no helper emits it); the spew timer/flag (the
+    /// reachable part) is kept.
     fn mar_spew_larva(&mut self) {
         let spewer = self
             .maraudon()
@@ -4257,16 +4359,21 @@ impl Map {
                     s.encounter[GNO_TYPE_THERMAPLUGG as usize] = data;
                 }
                 if data == IN_PROGRESS {
-                    // Make door locked : `ResetDoorOrButton`
-                    // gated on `getLootState == GO_ACTIVATED` has no
-                    // equivalent (no loot-state accessor, no door-reset
-                    // helper on `Map`) -- unresolved. The flag set is the
-                    // reachable part. Note the comment that the flag
-                    // write races `GO::Update` there.
+                    // Make door locked (`instance_gnomeregan.cpp:178-186`,
+                    // S19e): `ResetDoorOrButton` gated on
+                    // `getLootState == GO_ACTIVATED`, then `LOCKED` flag.
+                    // Note the flag write races `GO::Update` there too.
                     let door = self
                         .gnomeregan()
                         .map_or(ObjectGuid::EMPTY, |s| s.door_final_chamber);
                     if door != ObjectGuid::EMPTY {
+                        let activated = self
+                            .go_runtime
+                            .get(&door)
+                            .is_some_and(|r| r.loot_state == crate::gameobjects::GO_LOOT_ACTIVATED);
+                        if activated {
+                            self.go_set_just_deactivated(door);
+                        }
                         let flags = self.object_get_field(door, offsets::GAMEOBJECT_FLAGS);
                         let _ = self.object_set_field(
                             door,
@@ -5274,8 +5381,16 @@ impl Map {
                     if data == SM_STAGE_MOGRAINE_NOT_STARTED
                         && current == SM_STAGE_MOGRAINE_DIED_ONCE
                     {
-                        // `SetDeathState(JUST_DIED)` + `Respawn` on Whitemane
-                        // have no `Map` equivalent (unresolved).
+                        // Whitemane was on her way to revive Mograine: reset
+                        // her (`SetDeathState(JUST_DIED)` + `Respawn()`,
+                        // `instance_scarlet_monastery.cpp:234-240`, S19e).
+                        let whitemane = self
+                            .scarlet_monastery()
+                            .map_or(ObjectGuid::EMPTY, |s| s.whitemane);
+                        if whitemane != ObjectGuid::EMPTY {
+                            self.despawn_creature_now(whitemane, 0);
+                            self.respawn_creature(whitemane);
+                        }
                     }
                     if data == SM_STAGE_MOGRAINE_IN_PROGRESS {
                         // Mograine's nearby Scarlet adds join the fight
@@ -5521,8 +5636,21 @@ impl Map {
                     SM_TEMPSUMMON_TIMED_DESPAWN,
                     400_000,
                 ) {
-                    // `SetFactionTemporary`, `SetDisplayId`,
-                    // `SetObjectScale(2.0)` have no equivalent (unresolved).
+                    // `SetFactionTemporary(35)` rides the faction-template
+                    // field (fresh summons restore from DB anyway);
+                    // `SetDisplayId(16180)` + `SetObjectScale(2.0)`
+                    // (`instance_scarlet_monastery.cpp:421-424`, S19e).
+                    let _ = self.object_set_field(
+                        summoned,
+                        u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+                        35,
+                    );
+                    self.unit_set_display_id(summoned, SM_MODEL_HIGHLORD_MOGRAINE);
+                    let _ = self.object_set_float_value(
+                        summoned,
+                        u32::from(offsets::OBJECT_FIELD_SCALE_X),
+                        2.0,
+                    );
                     self.set_virtual_item_by_id(summoned, 0, 0);
                     let _ = self.cast_spell(
                         summoned,
@@ -5542,16 +5670,22 @@ impl Map {
             SM_EVENT_TALK2 => {
                 if let Some(highlord) = highlord {
                     self.stop_moving(highlord);
-                    // `SetFacingToObject` has no equivalent (unresolved).
+                    // `pHighlord->SetFacingToObject(pMograine)`
+                    // (`instance_scarlet_monastery.cpp:435`, S19e).
+                    self.set_facing_to_object(highlord, mograine);
                     self.do_script_text(SM_SAY_ASHBRINGER1, highlord, None, -1);
                 }
                 self.sm_schedule_event(SM_EVENT_STAND, 4000);
             }
             SM_EVENT_STAND => {
-                // Mograine rises ; `SetFacingToObject` unresolved.
+                // Mograine rises ; `SetFacingToObject(pHighlord)`
+                // (`instance_scarlet_monastery.cpp:443`, S19e).
                 self.unit_set_byte(mograine, offsets::UNIT_FIELD_BYTES_2, 0, SHEATH_MELEE);
                 self.handle_emote_command(mograine, SM_EMOTE_STATE_STAND);
                 self.unit_set_byte(mograine, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
+                if let Some(highlord) = highlord {
+                    self.set_facing_to_object(mograine, highlord);
+                }
                 self.sm_schedule_event(SM_EVENT_TALK3, 2000);
             }
             SM_EVENT_TALK3 => {
@@ -5565,17 +5699,27 @@ impl Map {
                 self.sm_schedule_event(SM_EVENT_SECOND_DOUBT, 4000);
             }
             SM_EVENT_SECOND_DOUBT => {
-                // `HandleEmote(EMOTE_ONESHOT_QUESTION)` has no
-                // equivalent (unresolved).
+                // `pHighlord->HandleEmote(EMOTE_ONESHOT_QUESTION)`
+                // (`instance_scarlet_monastery.cpp:457`, S19e).
+                if let Some(highlord) = highlord {
+                    self.handle_emote_command(highlord, SM_EMOTE_ONESHOT_QUESTION);
+                }
                 self.sm_schedule_event(SM_EVENT_POINT, 4000);
             }
             SM_EVENT_POINT => {
-                // `HandleEmote(EMOTE_ONESHOT_POINT)` unresolved.
+                // `pHighlord->HandleEmote(EMOTE_ONESHOT_POINT)`
+                // (`instance_scarlet_monastery.cpp:462`, S19e).
+                if let Some(highlord) = highlord {
+                    self.handle_emote_command(highlord, SM_EMOTE_ONESHOT_POINT);
+                }
                 self.sm_schedule_event(SM_EVENT_ROAR, 3000);
             }
             SM_EVENT_ROAR => {
-                // `HandleEmote(EMOTE_ONESHOT_BATTLEROAR)`
-                // unresolved.
+                // `pHighlord->HandleEmote(EMOTE_ONESHOT_BATTLEROAR)`
+                // (`instance_scarlet_monastery.cpp:467`, S19e).
+                if let Some(highlord) = highlord {
+                    self.handle_emote_command(highlord, SM_EMOTE_ONESHOT_BATTLEROAR);
+                }
                 self.sm_schedule_event(SM_EVENT_TALK5, 4000);
             }
             SM_EVENT_TALK5 => {
@@ -5940,10 +6084,12 @@ impl Map {
                         .zul_gurub()
                         .map_or(Vec::new(), |s| s.marli_trash.clone());
                     for guid in trash {
-                        // Also requires map 309 / zone 1977 /
-                        // area 3379 ; no zone/area helper
-                        // (unresolved).
-                        if self.unit_is_alive(guid) && !self.ai_in_combat(guid) {
+                        // Map 309 / zone 1977 / area 3379
+                        // (`instance_zulgurub.cpp:181`, S19e).
+                        let placed = self.object_position(guid).is_some_and(|p| {
+                            self.map_id == 309 && self.zone_area_at(p) == (1977, 3379)
+                        });
+                        if placed && self.unit_is_alive(guid) && !self.ai_in_combat(guid) {
                             self.enter_combat(guid, victim);
                         }
                     }
@@ -5988,13 +6134,27 @@ impl Map {
                 }
             }
             ZG_TYPE_RANDOM_BOSS => {
-                // `data == 0` re-rolls from
-                // `sGameEventMgr.IsActiveEvent(29..32)` ;
-                // game events have no `Map` equivalent (unresolved).
-                if data != 0 {
-                    if let Some(s) = self.zul_gurub_mut() {
-                        s.encounter[9] = data;
+                // `data == 0` re-rolls from the active edge boss event
+                // (`instance_zulgurub.cpp:209-219`, S19e).
+                if data == 0 {
+                    let pick = if self.game_event_active(29) {
+                        ZG_BOSS_GRILEK
+                    } else if self.game_event_active(30) {
+                        ZG_BOSS_HAZZARAH
+                    } else if self.game_event_active(31) {
+                        ZG_BOSS_RENATAKI
+                    } else if self.game_event_active(32) {
+                        ZG_BOSS_WUSHOOLAY
+                    } else {
+                        0
+                    };
+                    if pick != 0
+                        && let Some(s) = self.zul_gurub_mut()
+                    {
+                        s.encounter[9] = pick;
                     }
+                } else if let Some(s) = self.zul_gurub_mut() {
+                    s.encounter[9] = data;
                 }
             }
             ZG_TYPE_JINDO => {
@@ -7508,9 +7668,9 @@ impl Map {
             .sunken_temple()
             .is_some_and(|s| s.remove_timer_ms < diff_ms);
         if elapsed {
-            // NEEDS-MAP-HELPER: `instance->RemoveAllObjectsInRemoveList`
-            // (no remove-list helper on `Map`). The 5s re-arm below is
-            // the reachable part.
+            // (ii, S19e): no remove-list seam exists; every Rust
+            // removal is an immediate `despawn_*_now`, so the flush is
+            // vacuous. The 5s re-arm below is the reachable part.
             if let Some(s) = self.sunken_temple_mut() {
                 s.remove_timer_ms = 5000;
             }
@@ -7863,9 +8023,9 @@ impl Map {
             | AQ20_NPC_COLONEL_ZERRAN
             | AQ20_NPC_SWARMGUARD_NEEDLER
             | AQ20_NPC_QIRAJI_WARRIOR => {
-                // Yeggeth shield-list push : the
-                // `CreatureGroup`-leader check has no `Map` helper
-                // (unresolved), so the list stays empty.
+                // Yeggeth shield-list push: recorded deviation (S19e,
+                // `instance_ruins_of_ahnqiraj.cpp:138-141`): no
+                // `CreatureGroup`-leader reader, so the list stays empty.
                 // `sWorld.GetWowPatch >= WOW_PATCH_110` is
                 // statically true: this build is patch 1.12
                 // (progression 10 > `WOW_PATCH_110` 8).
@@ -7879,8 +8039,12 @@ impl Map {
                         .ruins_of_ahnqiraj()
                         .map_or(ObjectGuid::EMPTY, |s| s.andorov);
                     if self.creatures.contains_key(&andorov) {
-                        // `pAndorov->Respawn` : no helper
-                        // (unresolved); the script still starts.
+                        // `if (!pAndorov->IsAlive()) pAndorov->Respawn()`
+                        // (`instance_ruins_of_ahnqiraj.cpp:154`, S19e);
+                        // the script still starts.
+                        if !self.unit_is_alive(andorov) {
+                            self.respawn_creature(andorov);
+                        }
                         self.scripts_start_generic(
                             AQ20_ANDOROV_START_SCRIPT,
                             Some(andorov),
@@ -7898,6 +8062,11 @@ impl Map {
     }
 
     /// `instance_ruins_of_ahnqiraj::OnCreatureDeath`.
+    /// `NPC_RAJAXX` has no arm: recorded deviation (S19e,
+    /// `instance_ruins_of_ahnqiraj.cpp:574-645`).
+    /// `GiveRepAfterRajaxxDeath` scales Cenarion Circle rep by alive
+    /// helpers for the loot recipient + group; no flat rep-grant seam
+    /// exists on `Map`.
     pub(super) fn aq20_on_creature_death(&mut self, victim: ObjectGuid) {
         let Some(entry) = self.object_entry(victim) else {
             return;
@@ -7913,11 +8082,9 @@ impl Map {
             | AQ20_NPC_SWARMGUARD_NEEDLER
             | AQ20_NPC_QIRAJI_WARRIOR => {
                 if entry == AQ20_NPC_SWARMGUARD_NEEDLER || entry == AQ20_NPC_QIRAJI_WARRIOR {
-                    // `forced_despawn(3000)` delay has no helper
-                    // (cf. `zg_on_creature_death`); `SetRespawnTime`
-                    // rides `despawn_creature_now` here (4 real days,
-                    // not the ZG never-respawn).
-                    self.despawn_creature_now(victim, AQ20_RESPAWN_FOUR_DAYS);
+                    // `ForcedDespawn(3000)` + `SetRespawnTime(4 days)`
+                    // (`instance_ruins_of_ahnqiraj.cpp:292-295`, S19e).
+                    self.despawn_creature_after(victim, 3000, AQ20_RESPAWN_FOUR_DAYS);
                 }
             }
             // `RemoveFlag(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_GOSSIP)`
@@ -7934,10 +8101,24 @@ impl Map {
             AQ20_NPC_GENERAL_ANDOROV => {
                 let _ = victim;
             }
-            // `NPC_RAJAXX`: `GiveRepAfterRajaxxDeath`
-            // needs player reputation/group helpers (unresolved).
-            // `NPC_KALDOREI_ELITE`: respawn timing only (cpp
-            // 301-305), `SetRespawnTime` has no helper (unresolved).
+            // `NPC_KALDOREI_ELITE`: respawn timing only
+            // (`instance_ruins_of_ahnqiraj.cpp:301-305`, S19e).
+            AQ20_NPC_KALDOREI_ELITE => {
+                let kurinnaxx_done = self
+                    .ruins_of_ahnqiraj()
+                    .is_some_and(|s| s.encounter[AQ20_TYPE_KURINNAXX as usize] == DONE);
+                let rajaxx_busy = self
+                    .ruins_of_ahnqiraj()
+                    .is_some_and(|s| s.encounter[AQ20_TYPE_RAJAXX as usize] == IN_PROGRESS);
+                self.set_creature_respawn_time(
+                    victim,
+                    if kurinnaxx_done && !rajaxx_busy {
+                        AQ20_RESPAWN_15_MINUTES
+                    } else {
+                        AQ20_RESPAWN_FOUR_DAYS
+                    },
+                );
+            }
             _ => {}
         }
     }
@@ -8000,11 +8181,15 @@ impl Map {
             }
             AQ20_TYPE_GENERAL_ANDOROV => {
                 if data == AQ20_NOT_STARTED || data == AQ20_FAIL {
-                    // `SetDefaultGossipMenuId(ANDOROV_GOSSIP_NOT_STARTED)`: no gossip helper (unresolved).
+                    // Recorded deviation (S19e,
+                    // `instance_ruins_of_ahnqiraj.cpp:349`):
+                    // `SetDefaultGossipMenuId` has no gossip-menu seam on `Map`.
                 }
                 if data == IN_PROGRESS {
                     self.aq20_set_andorov_squad_immunity(false);
-                    // `SetDefaultGossipMenuId(ANDOROV_GOSSIP_IN_PROGRESS)`: no gossip helper (unresolved).
+                    // Recorded deviation (S19e,
+                    // `instance_ruins_of_ahnqiraj.cpp:356`):
+                    // `SetDefaultGossipMenuId` has no gossip-menu seam on `Map`.
                     let andorov = self
                         .ruins_of_ahnqiraj()
                         .map_or(ObjectGuid::EMPTY, |s| s.andorov);
@@ -8029,8 +8214,9 @@ impl Map {
                         .ruins_of_ahnqiraj()
                         .is_some_and(|s| s.encounter[AQ20_TYPE_KURINNAXX as usize] == DONE)
                 {
-                    // `SetAndorovSquadRespawnTime(AQ_RESPAWN_15_MINUTES)`: `SetRespawnTime` has no helper
-                    // (unresolved).
+                    // `SetAndorovSquadRespawnTime(15 min)`
+                    // (`instance_ruins_of_ahnqiraj.cpp:365-367`, S19e).
+                    self.aq20_set_andorov_squad_respawn_time(AQ20_RESPAWN_15_MINUTES);
                 }
                 if data == DONE {
                     // Patch gate `>= WOW_PATCH_110` is
@@ -8047,10 +8233,11 @@ impl Map {
                             u32::from(offsets::UNIT_NPC_FLAGS),
                             flags | AQ20_UNIT_NPC_FLAG_VENDOR,
                         );
-                        // `SetDefaultGossipMenuId(ANDOROV_GOSSIP_DONE)` +
-                        // `SetRespawnTime(AQ_RESPAWN_FOUR_DAYS)` (cpp
-                        // 379-380): no gossip/respawn helpers
-                        // (unresolved).
+                        // Recorded deviation (S19e,
+                        // `instance_ruins_of_ahnqiraj.cpp:379`):
+                        // `SetDefaultGossipMenuId` has no gossip-menu seam.
+                        // `SetRespawnTime(4 days)` (`:380`, S19e).
+                        self.set_creature_respawn_time(andorov, AQ20_RESPAWN_FOUR_DAYS);
                     }
                     self.aq20_set_andorov_squad_immunity(true);
                 }
@@ -8122,13 +8309,12 @@ impl Map {
     /// `instance_ruins_of_ahnqiraj::GetData64`.
     pub(super) fn aq20_get_data64(&self, field: u32) -> Option<ObjectGuid> {
         if field == AQ20_DATA_YEGGETH_SHIELD {
-            // Intent : random shield-list entry (the
-            // Loop as written is buggy: `||` runs `itr` past
-            // `end`). Unreachable in practice: the enter-combat push
-            // needs a `CreatureGroup`-leader check with no `Map`
-            // helper, and the pick itself needs `&mut` rng while
-            // `GetData64` is `&self` (both unresolved). The read keeps
-            // the slot shape without inventing a `&self` pick.
+            // Intent (ii, S19e): random shield-list entry (the oracle
+            // loop is buggy: `||` runs `itr` past `end`). Unreachable in
+            // practice: the enter-combat push is a recorded deviation
+            // (no `CreatureGroup` seam, above), and the pick needs `&mut`
+            // rng while `GetData64` is `&self`. The read keeps the slot
+            // shape without inventing a `&self` pick.
             let shield = self
                 .ruins_of_ahnqiraj()
                 .map_or(Vec::new(), |s| s.yeggeth_shield.clone());
@@ -8228,13 +8414,114 @@ impl Map {
     }
 
     /// `instance_ruins_of_ahnqiraj::Update`.
+    /// `SpawnNewCrystals` (`instance_ruins_of_ahnqiraj.cpp:662-739`, S19e).
+    /// Called from the Ossirian boss script with the used crystal (or
+    /// `None` on aggro); keeps two live crystals near the hint location.
+    /// `pub` for the boss-lane wire-up; the FAIL/DONE cleanup and the
+    /// `Update` prune above consume the stored guids.
+    #[allow(clippy::cast_possible_wrap)] // small index tables
+    pub fn aq20_spawn_new_crystals(&mut self, used: Option<ObjectGuid>) {
+        let mut history = self
+            .ruins_of_ahnqiraj()
+            .map_or(Vec::new(), |s| s.crystal_index_history.clone());
+        let mut live: Vec<(ObjectGuid, u32)> = self
+            .ruins_of_ahnqiraj()
+            .map_or(Vec::new(), |s| s.crystal_indexes.clone());
+        let mut used_index = 0u32;
+        if let Some(used_guid) = used
+            && let Some(pos) = live.iter().position(|(g, _)| *g == used_guid)
+        {
+            used_index = live[pos].1;
+            live.remove(pos);
+            // The oracle erases only the index map here; the guid list
+            // drains at FAIL/DONE and through the `Update` prune.
+            if let Some(s) = self.ruins_of_ahnqiraj_mut() {
+                s.crystal_indexes.remove(pos);
+            }
+        }
+        history.truncate(2);
+        history.insert(0, used_index);
+        let mut previous = AQ20_CRYSTAL_SPAWN[used_index as usize % AQ20_CRYSTAL_SPAWN.len()];
+        if let Some((_, hint)) = live.first() {
+            previous = AQ20_CRYSTAL_SPAWN[*hint as usize % AQ20_CRYSTAL_SPAWN.len()];
+            history.insert(0, *hint);
+        }
+        let mut candidates: Vec<u32> = (0..AQ20_CRYSTAL_SPAWN.len() as u32)
+            .filter(|i| !history.contains(i))
+            .collect();
+        // Fisher-Yates over the candidate indexes (oracle shuffles).
+        for i in (1..candidates.len()).rev() {
+            let j = self.spell_rng().irand(0, i as i32) as usize;
+            candidates.swap(i, j);
+        }
+        let mut attempts = 0u32;
+        let mut max_dist = 80.0f32;
+        let mut min_dist = 40.0f32;
+        if !live.is_empty() {
+            max_dist *= 0.75;
+            min_dist *= 0.75;
+        }
+        let mut spawned: Vec<(ObjectGuid, u32)> = Vec::new();
+        // The oracle re-scans the candidate list until two crystals are
+        // live (the widened band applies across passes); a single pass
+        // can strand the second spawn. The watchdog is unreachable: the
+        // band widens monotonically, so every remaining candidate
+        // eventually matches.
+        let mut pass_guard = 0u32;
+        while live.len() + spawned.len() < 2 && !candidates.is_empty() && pass_guard < 64 {
+            pass_guard += 1;
+            let mut i = 0;
+            while i < candidates.len() && live.len() + spawned.len() < 2 {
+                attempts += 1;
+                if attempts >= 5 {
+                    min_dist *= 0.9;
+                    max_dist *= 1.1;
+                }
+                let index = candidates[i];
+                let loc = AQ20_CRYSTAL_SPAWN[index as usize];
+                let dist = ((loc[0] - previous[0]).powi(2) + (loc[1] - previous[1]).powi(2)).sqrt();
+                if dist > max_dist || dist < min_dist {
+                    i += 1;
+                    continue;
+                }
+                let at = Position::new(loc[0], loc[1], loc[2], 0.0);
+                let Some(guid) =
+                    self.create_dynamic_gameobject(AQ20_GO_OSSIAN_CRYSTAL, at, [0.0; 4])
+                else {
+                    return;
+                };
+                max_dist *= 0.5;
+                min_dist *= 0.5;
+                previous = loc;
+                spawned.push((guid, index));
+                candidates.remove(i);
+            }
+        }
+        if let Some(s) = self.ruins_of_ahnqiraj_mut() {
+            for (guid, index) in spawned {
+                s.crystal_guids.push(guid);
+                s.crystal_indexes.push((guid, index));
+            }
+            s.crystal_index_history = history;
+        }
+    }
+
     pub(super) fn aq20_update(&mut self, diff_ms: u32) {
         // Patch gate `sWorld.GetWowPatch > WOW_PATCH_109`
         // is statically true (see enter-combat).
         if self.aq20_is_any_boss_in_combat() {
-            // `SummonGameObject(176149, ...)` AQ door : no
-            // free-position gameobject-summon helper (unresolved), so
-            // `door` stays empty and the removal half below is vacuous.
+            // `SummonGameObject(176149, -8526, 1507.4, 49, ...)` AQ door
+            // (`instance_ruins_of_ahnqiraj.cpp:467`, S19e).
+            if self.ruins_of_ahnqiraj().is_some_and(|s| s.door.is_empty())
+                && let Some(door) = self.create_dynamic_gameobject(
+                    AQ20_GO_AQ_DOOR,
+                    Position::new(-8_526.0, 1_507.4, 49.0, 4.206_62),
+                    [0.0, 0.0, 0.861_534, -0.507_7],
+                )
+                && let Some(s) = self.ruins_of_ahnqiraj_mut()
+            {
+                s.door = door;
+            }
         } else {
             let door = self
                 .ruins_of_ahnqiraj()
@@ -8247,10 +8534,25 @@ impl Map {
                 }
             }
         }
-        // Kurinnaxx-DONE Andorov auto-spawn :
-        // `LoadCreatureSpawnWithGroup(ANDOROV_DB_GUID)` has no
-        // spawn-by-guid helper and `MoveWaypoint` has no waypoint-path
-        // helper (unresolved).
+        // Kurinnaxx-DONE Andorov auto-spawn
+        // (`instance_ruins_of_ahnqiraj.cpp:482-490`, S19e):
+        // `LoadCreatureSpawnWithGroup(ANDOROV_DB_GUID)` rides
+        // `spawn_creature` (DB-guid row, group rows attach there);
+        // `MoveWaypoint` rides `creature_move_waypoint`. The gossip arm
+        // below is a recorded deviation (no gossip-menu seam).
+        if self.ruins_of_ahnqiraj().is_some_and(|s| {
+            s.encounter[AQ20_TYPE_KURINNAXX as usize] == DONE
+                && s.encounter[AQ20_TYPE_RAJAXX as usize] != DONE
+                && s.andorov.is_empty()
+        }) && let Some(andorov) = self.spawn_creature(
+            AQ20_ANDOROV_DB_GUID,
+            &mangos_world_data::spawn_support::RespawnTimes::default(),
+        ) {
+            if let Some(s) = self.ruins_of_ahnqiraj_mut() {
+                s.andorov = andorov;
+            }
+            self.creature_move_waypoint(andorov, 0, false);
+        }
         if self
             .ruins_of_ahnqiraj()
             .is_some_and(|s| s.rajaxx_reset_pending)
@@ -8290,6 +8592,25 @@ impl Map {
         for guid in stale {
             if let Some(s) = self.ruins_of_ahnqiraj_mut() {
                 s.crystal_indexes.retain(|(g, _)| *g != guid);
+            }
+        }
+    }
+
+    /// `SetAndorovSquadRespawnTime`
+    /// (`instance_ruins_of_ahnqiraj.cpp:536-550`, S19e): dead squad
+    /// members come back on the new delay.
+    fn aq20_set_andorov_squad_respawn_time(&mut self, secs: u32) {
+        let (andorov, elites) = self
+            .ruins_of_ahnqiraj()
+            .map_or((ObjectGuid::EMPTY, Vec::new()), |s| {
+                (s.andorov, s.kaldorei_elites.clone())
+            });
+        if andorov != ObjectGuid::EMPTY && !self.unit_is_alive(andorov) {
+            self.set_creature_respawn_time(andorov, secs);
+        }
+        for elite in elites {
+            if elite != ObjectGuid::EMPTY && !self.unit_is_alive(elite) {
+                self.set_creature_respawn_time(elite, secs);
             }
         }
     }
@@ -8417,8 +8738,9 @@ impl Map {
                     s.garr = guid;
                 }
                 // `m_mNpcEntryGuidStore[entry] = guid` is
-                // base-class state with no Rust equivalent
-                // (unresolved); the `m_uiGarrGUID` store above covers
+                // base-class state with no Rust equivalent (ii, S19e;
+                // `instance_molten_core.cpp:399`): nothing reads it back;
+                // the `m_uiGarrGUID` store above covers
                 // `GetData64(DATA_GARR)`.
             }
             MC_NPC_MAJORDOMO => {
@@ -8508,10 +8830,11 @@ impl Map {
                     self.despawn_creature_now(guid, u32::MAX);
                 }
             }
-            // `LAVA_ANNIHILATOR`/`FIRELORD`: swaps each entry
-            // for the other (`UpdateEntry` + `SetEntry` +
-            // `AIM_Initialize`, respawn twins cpp
-            // 234-253): no entry-swap/AI-reset helper (unresolved).
+            // Recorded deviation (S19e,
+            // `instance_molten_core.cpp:234-253`):
+            // `LAVA_ANNIHILATOR`/`FIRELORD` swap entries via
+            // `UpdateEntry` + `SetEntry` + `AIM_Initialize`; no
+            // entry-swap/AI-reset helper exists on `Map`.
             _ => {}
         }
     }
@@ -8583,12 +8906,14 @@ impl Map {
                     s.encounter[MC_TYPE_MAJORDOMO as usize] = data;
                 }
                 if data == DONE {
-                    // NEEDS-MAP-HELPER:
-                    // `DoRespawnGameObject(m_uiFirelordCacheGUID, HOUR)`: `respawn_gameobject(guid, 3600)`.
-                    // The cache read below keeps the stored GUID live.
-                    let _cache = self
+                    // `DoRespawnGameObject(m_uiFirelordCacheGUID, HOUR)`
+                    // (`instance_molten_core.cpp:446`, S19e).
+                    let cache = self
                         .molten_core()
                         .map_or(ObjectGuid::EMPTY, |s| s.firelord_cache);
+                    if cache != ObjectGuid::EMPTY {
+                        self.do_respawn_gameobject(cache, 3_600);
+                    }
                 }
             }
             MC_TYPE_RAGNAROS => {
@@ -8732,8 +9057,10 @@ impl Map {
             false
         };
         if flush {
-            // NEEDS-MAP-HELPER:
-            // `instance->RemoveAllObjectsInRemoveList`.
+            // (ii, S19e; `instance_molten_core.cpp:606`): no
+            // remove-list seam exists; every Rust removal is an
+            // immediate `despawn_*_now`, so the flush is vacuous and
+            // the 5s re-arm below is the reachable part.
         }
         // No players: no rune use pass.
         if self.player_count() == 0 {
@@ -8743,7 +9070,10 @@ impl Map {
         // GO, delete the nearest fire anim within 20 ft and mark the
         // rune DONE (`pRune->Use(pUser)` re-enters the `go_rune_MC`
         // hello, whose reachable instance effect is exactly this
-        // `SetData`; the hello/summon remainder is unresolved).
+        // `SetData`).
+        // S19e follow-up (JEF-290): no `GOHello_go_rune_MC`
+        // (`instance_molten_core.cpp:722`) dispatcher exists on `Map`;
+        // the `Update` pass above emulates the hello's instance effect.
         let queued = self
             .molten_core()
             .map_or([ObjectGuid::EMPTY; 7], |s| s.go_use_guids);
@@ -8820,9 +9150,11 @@ impl Map {
             BRS_NPC_FIREBRAND_GRUNT => {
                 // 14.26% chance to spawn Bannok Grimaxe (entry 9596)
                 // instead of one of his 3 placeholders.
-                // `UpdateEntry` has no `Map` equivalent (unresolved); the
-                // roll and flag are kept so the integrator sees where the
-                // swap belongs.
+                // Recorded deviation (S19e,
+                // `instance_blackrock_spire.cpp:289`): the Bannok swap
+                // needs `UpdateEntry`; no entry-swap helper exists on
+                // `Map`. The roll and flag are kept so the integrator
+                // sees where the swap belongs.
                 let low = guid.counter();
                 if low == 44_020 || low == 43_764 || low == 44_327 {
                     let already = self.blackrock_spire().is_none_or(|s| s.bannok_spawned);
@@ -9079,8 +9411,9 @@ impl Map {
                         self.use_door(entry_door);
                     }
                     if data == IN_PROGRESS {
-                        // `StartNextDialogueText(SAY_NEFARIUS_INTRO_1)`: no dialogue helper on `Map`
-                        // (unresolved).
+                        // S19e follow-up (JEF-290):
+                        // `StartNextDialogueText(SAY_NEFARIUS_INTRO_1)`
+                        // needs a dialogue dispatcher in `content.rs`.
                     } else if data == DONE {
                         self.brs_despawn_stadium_spectators();
                         let exit_door = self
@@ -9254,7 +9587,9 @@ impl Map {
                     return;
                 };
                 if alive == 0 {
-                    // `StartNextDialogueText(SAY_NEFARIUS_VICTORY)`: no dialogue helper on `Map` (unresolved).
+                    // S19e follow-up (JEF-290):
+                    // `StartNextDialogueText(SAY_NEFARIUS_VICTORY)`
+                    // needs a dialogue dispatcher in `content.rs`.
                 }
             }
             _ => {}
@@ -9390,8 +9725,8 @@ impl Map {
     /// `instance_blackrock_spire::Update`.
     #[allow(clippy::too_many_lines)] // one override body
     pub(super) fn brs_update(&mut self, diff_ms: u32) {
-        // `DialogueUpdate(diff_ms)` : no dialogue helper on `Map`
-        // (unresolved).
+        // S19e follow-up (JEF-290): `DialogueUpdate(diff_ms)`
+        // needs a dialogue dispatcher in `content.rs`.
         let stadium_timer = self.blackrock_spire().map_or(0, |s| s.stadium_event_timer);
         if stadium_timer != 0 {
             if stadium_timer <= diff_ms {
@@ -9636,8 +9971,10 @@ impl Map {
                             if first.is_none() {
                                 first = Some(mob);
                             }
-                            // `JoinCreatureGroup`: no group helper
-                            // (unresolved).
+                            // Recorded deviation (S19e,
+                            // `instance_blackrock_spire.cpp:549`):
+                            // `JoinCreatureGroup` has no group-formation
+                            // seam on `Map`; the wave mobs stay ungrouped.
                             spawned += 1;
                         }
                     }
@@ -9662,7 +9999,9 @@ impl Map {
                 }
             }
             core::cmp::Ordering::Equal => {
-                // `StartNextDialogueText(SAY_NEFARIUS_LOSE1)`: no dialogue helper on `Map` (unresolved).
+                // S19e follow-up (JEF-290):
+                // `StartNextDialogueText(SAY_NEFARIUS_LOSE1)`
+                // needs a dialogue dispatcher in `content.rs`.
             }
             core::cmp::Ordering::Greater => {
                 // Send Gyth.
@@ -9762,16 +10101,20 @@ impl Map {
     /// `instance_blackrock_spire::JustDidDialogueStep` . The
     /// `DialogueHelper` sequencing (`StartNextDialogueText`,
     /// `DialogueUpdate`) has no `Map` equivalent, so this runs only when a
-    /// dialogue dispatcher is added (unresolved); every reachable movement /
-    /// summon op inside is implemented.
+    /// dialogue dispatcher is added (S19e follow-up, JEF-290); every
+    /// reachable movement / summon op inside is implemented.
     #[allow(clippy::cast_possible_wrap)] // Dialogue entry space
     pub fn brs_just_did_dialogue_step(&mut self, entry: i32) {
         if entry == BRS_NPC_BLACKHAND_HANDLER as i32 {
             if let Some(s) = self.blackrock_spire_mut() {
                 s.stadium_event_timer = 1000;
             }
-            // `pRend->SetFacingTo(...)` : no facing helper
-            // (unresolved).
+            // `pRend->SetFacingTo(aStadiumLocs[5].o)`
+            // (`instance_blackrock_spire.cpp:469`, S19e).
+            let rend = self.blackrock_spire().map_or(ObjectGuid::EMPTY, |s| s.rend);
+            if rend != ObjectGuid::EMPTY {
+                self.set_orientation(rend, BRS_STADIUM_LOCS[5][3]);
+            }
             let nefarius = self
                 .blackrock_spire()
                 .map_or(ObjectGuid::EMPTY, |s| s.nefarius);
@@ -9799,9 +10142,12 @@ impl Map {
                         BRS_TEMPSUMMON_DEAD_DESPAWN,
                         0,
                     ) {
-                        // `SetDetectionDistance(1.0f)` /
-                        // `SetNoCallAssistance(true)` : no
-                        // helpers (unresolved).
+                        // Recorded deviation (S19e,
+                        // `instance_blackrock_spire.cpp:479-480`):
+                        // per-creature `SetDetectionDistance(1.0f)` /
+                        // `SetNoCallAssistance` have no setters on `Map`
+                        // (detection rides the template range; the AI
+                        // records no-assistance globally).
                         self.set_walk(spec, false);
                         // `SetHomePosition`: orientation copied
                         // exactly, passes it explicitly.
@@ -9930,21 +10276,20 @@ impl Map {
             }
             _ => {}
         }
-        // `QIRAJI_SLAYER` / `QIRAJI_MINDSLAYER` entry
-        // randomization needs
-        // `SetEntry`/`UpdateEntry`/`AIM_Initialize`: no
-        // `Map` helper (see unresolved notes).
+        // Recorded deviation (S19e,
+        // `instance_temple_of_ahnqiraj.cpp:271-285`): `QIRAJI_SLAYER` /
+        // `QIRAJI_MINDSLAYER` entry randomization needs
+        // `SetEntry`/`UpdateEntry`/`AIM_Initialize`; no `Map` helper
+        // exists, so trash keeps its DB entry.
         self.aq40_handle_respawn(guid);
     }
 
-    /// `instance_temple_of_ahnqiraj::OnCreatureRespawn`
-    /// . No respawn dispatcher exists on
-    /// `Map`, so only the tail call from
-    /// `OnCreatureCreate` is wired; standalone respawn
-    /// events are unwired (see unresolved notes).
-    /// Removals use `despawn_creature_now(guid, u32::MAX)`
-    /// (Zul'Gurub precedent: the re-removes on every
-    /// respawn; steady state is identical).
+    /// `instance_temple_of_ahnqiraj::OnCreatureRespawn`, with the tail
+    /// `OnCreatureCreate` call folded in (ii, S19e; molten-core /
+    /// naxxramas precedent): no distinct respawn dispatcher exists on
+    /// `Map`; DONE-gated bosses are re-removed on every create, so
+    /// steady state is identical.
+    /// Removals use `despawn_creature_now(guid, u32::MAX)`.
     fn aq40_handle_respawn(&mut self, guid: ObjectGuid) {
         let Some(entry) = self.object_entry(guid) else {
             return;
@@ -10056,6 +10401,7 @@ impl Map {
     }
 
     /// `instance_temple_of_ahnqiraj::SetData`.
+    #[allow(clippy::too_many_lines)] // one override body
     pub(super) fn aq40_set_data(&mut self, field: u32, data: u32) -> bool {
         match field {
             AQ40_TYPE_SKERAM => {
@@ -10125,16 +10471,19 @@ impl Map {
                     if let Some(door) = self.find_gameobject(AQ40_GO_TWINS_EXIT_DOOR, None) {
                         self.use_door(door);
                     }
-                    // `m_twinsDeadDialogue.StartNextDialogueText`: no dialogue helper on `Map`
-                    // (see unresolved notes).
+                    // S19e follow-up (JEF-290):
+                    // `m_twinsDeadDialogue.StartNextDialogueText`
+                    // (`instance_temple_of_ahnqiraj.cpp:353`) needs a
+                    // dialogue dispatcher in `content.rs`.
                 }
             }
             AQ40_TYPE_OURO => {
                 if data == AQ40_FAIL {
-                    // `respawn`s the Ouro spawner
-                    // : no creature-respawn
-                    // helper on `Map` (NEEDS-MAP-HELPER).
-                    let _spawner = self.find_creature_by_entry(AQ40_NPC_OURO_SPAWNER);
+                    // Respawn the Ouro spawner on fail
+                    // (`instance_temple_of_ahnqiraj.cpp:359-362`, S19e).
+                    if let Some(spawner) = self.find_creature_by_entry(AQ40_NPC_OURO_SPAWNER) {
+                        self.respawn_creature(spawner);
+                    }
                 }
                 if let Some(s) = self.temple_of_ahnqiraj_mut() {
                     s.encounter[AQ40_TYPE_OURO as usize] = data;
@@ -10237,9 +10586,9 @@ impl Map {
     }
 
     /// `instance_temple_of_ahnqiraj::Update`.
-    /// Dialogue ticks need the
-    /// `DialogueHelper`: no `Map` helper (see unresolved
-    /// notes).
+    /// S19e follow-up (JEF-290): the dialogue ticks
+    /// (`instance_temple_of_ahnqiraj.cpp:493-494`) need a dialogue
+    /// dispatcher in `content.rs`.
     pub(super) fn aq40_update(&mut self, diff_ms: u32) {
         self.aq40_update_cthun_whisper(diff_ms);
         self.aq40_update_stomach(diff_ms);
@@ -10332,16 +10681,16 @@ impl Map {
 
     /// `instance_temple_of_ahnqiraj::DoHandleTempleAreaTrigger`
     /// . Called from `at_temple_ahnqiraj`;
-    /// no area-trigger dispatcher exists on `Map`, so the
-    /// wiring is left to the integrator. The twins intro
-    /// dialogue `Start` has no helper: the
-    /// once-flag is set directly.
+    /// S19e follow-up (JEF-290): no area-trigger dispatcher exists on
+    /// `Map`, so the integrator wires this with that trigger. The twins
+    /// intro dialogue `Start` (`instance_temple_of_ahnqiraj.cpp:154`)
+    /// likewise needs a dialogue dispatcher: the once-flag is set
+    /// directly.
     pub fn aq40_handle_temple_area_trigger(&mut self, trigger_id: u32) {
         if trigger_id == AQ40_AREATRIGGER_TWIN_EMPERORS
             && !self.aq40_twins_dialogue_started_or_done()
         {
-            // `m_twinsIntroDialogue.Start` needs the
-            // `dialogue_helper` (see unresolved notes).
+            // (see the doc note above).
             if let Some(s) = self.temple_of_ahnqiraj_mut() {
                 s.twins_intro_done = true;
             }
@@ -10449,9 +10798,9 @@ impl Map {
 
     /// `instance_temple_of_ahnqiraj::HandleStomachTriggers`
     /// . Called from `at_temple_ahnqiraj`
-    /// with the trigger's id + position (no area-trigger
-    /// lookup exists on `Map`); unwired like the temple
-    /// handler above.
+    /// with the trigger's id + position (S19e follow-up, JEF-290: no
+    /// area-trigger lookup exists on `Map`); wired like the temple
+    /// handler above once that dispatcher lands.
     pub fn aq40_handle_stomach_trigger(
         &mut self,
         player: ObjectGuid,
@@ -10531,10 +10880,9 @@ impl Map {
     }
 
     /// `instance_temple_of_ahnqiraj::UpdateStomachOfCthun`
-    /// . The air-trigger proximity hack
-    /// needs the area-trigger table plus
-    /// launch/fall state: no `Map` helpers (see
-    /// unresolved notes).
+    /// . S19e follow-up (JEF-290): the air-trigger proximity hack
+    /// needs the area-trigger table plus launch/fall state, which no
+    /// `Map` helper owns.
     #[allow(clippy::too_many_lines)]
     fn aq40_update_stomach(&mut self, diff_ms: u32) {
         let punt = self
@@ -10668,14 +11016,14 @@ impl Map {
     }
 
     /// `instance_temple_of_ahnqiraj::RestoreOuroSpawnTrigger`
-    ///. The `respawn`s the spawner:
-    /// no creature-respawn helper on `Map`
-    /// (NEEDS-MAP-HELPER); home position is restored.
+    /// (`instance_temple_of_ahnqiraj.cpp:795-803`, S19e): restores the
+    /// DB home, then `Respawn`s the spawner.
     fn aq40_restore_ouro_spawn_trigger(&mut self) {
-        if let Some(spawner) = self.find_creature_by_entry(AQ40_NPC_OURO_SPAWNER)
-            && let Some(c) = self.creatures.get_mut(&spawner)
-        {
-            c.home_position = Position::new(-9188.45, 2091.56, -64.17, 6.01);
+        if let Some(spawner) = self.find_creature_by_entry(AQ40_NPC_OURO_SPAWNER) {
+            if let Some(c) = self.creatures.get_mut(&spawner) {
+                c.home_position = Position::new(-9188.45, 2091.56, -64.17, 6.01);
+            }
+            self.respawn_creature(spawner);
         }
         if let Some(s) = self.temple_of_ahnqiraj_mut() {
             s.restore_ouro_timer_ms = 0;
@@ -10774,10 +11122,10 @@ impl Map {
         }
     }
 
-    /// `instance_stratholme::DoSpawnPlaguedCritters`.
-    /// `get_random_point(x, y, z, 8)` has no `Map` helper; the
-    /// reachable part scatters spawns with `irand` square jitter around
-    /// the trap instead (see unresolved notes).
+    /// `instance_stratholme::DoSpawnPlaguedCritters`
+    /// (`instance_stratholme.cpp:993-1000`, S19e; ii): no
+    /// `GetRandomPoint` helper exists, so the port scatters spawns with
+    /// `irand` square jitter around the trap instead.
     #[allow(clippy::cast_precision_loss)] // one override body
     fn strat_spawn_plagued_critters(&mut self, gate: usize, summoner: ObjectGuid) {
         let trap = STRAT_GATE_TRAP[gate];
@@ -10846,9 +11194,9 @@ impl Map {
         }
     }
 
-    /// `TYPE_BARON` DONE cleanup : strip the four ultimatum
-    /// auras still held. Quest credit (`KilledMonsterCredit`) has no
-    /// `Map` helper (see unresolved notes).
+    /// `TYPE_BARON` DONE cleanup (`instance_stratholme.cpp:517-542`,
+    /// S19e): strip the four ultimatum auras still held, then grant
+    /// Ysida kill credit to holders of `QUEST_DEAD_MAN_PLEA` (8945).
     fn strat_strip_ultimatums(&mut self, player: ObjectGuid) {
         for spell in [
             STRAT_SPELL_BARON_ULTIMATUM_45MIN,
@@ -10863,6 +11211,10 @@ impl Map {
             {
                 self.remove_auras_due_to_spell(player, spell);
             }
+        }
+        if self.player_quest_incomplete(player, STRAT_QUEST_DEAD_MAN_PLEA) {
+            let ysida = self.stratholme().map_or(ObjectGuid::EMPTY, |s| s.ysida);
+            self.quest_kill_credit_one(player, ysida, STRAT_NPC_YSIDA);
         }
     }
 
@@ -11313,10 +11665,11 @@ impl Map {
                         let x = 3_929.6 + self.spell_rng().frand01() * 3.0;
                         let y = -3_384.3 + self.spell_rng().frand01() * 3.0;
                         // `instance->SummonCreature`: no summoner recorded.
-                        // `GetRandomPoint` / `SetHomePosition` /
-                        // `MoveRandom` have no `Map` helpers; the
-                        // reachable part is spawn + walk-off + final
-                        // `MovePoint` (see unresolved notes).
+                        // Home + wander (`instance_stratholme.cpp:481-484`,
+                        // S19e): `GetRandomPoint(4012, -3418.92, 117.294,
+                        // 10)` rides the fixed center with a random
+                        // facing (no random-point helper); `SetWalk(false)`
+                        // and the final `MovePoint(1, ...)` below are kept.
                         if let Some(undead) = self.summon_creature(
                             STRAT_NPC_MINDLESS_UNDEAD,
                             Position::new(x, y, 120.0, 4.88),
@@ -11324,6 +11677,12 @@ impl Map {
                             STRAT_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
                             1_800_000,
                         ) {
+                            let facing = self.spell_rng().frand01() * 2.0 * core::f32::consts::PI;
+                            if let Some(c) = self.creatures.get_mut(&undead) {
+                                c.home_position =
+                                    Position::new(4_012.0, -3_418.92, 117.294, facing);
+                            }
+                            self.creature_move_random(undead, false, 5.0, 0);
                             self.set_walk(undead, false);
                             let dest = Position::new(3_941.29, -3_394.84, 119.69, 0.0);
                             self.creature_move_point(
@@ -11511,12 +11870,11 @@ impl Map {
     /// `instance_stratholme::Update`.
     #[allow(clippy::too_many_lines, clippy::cast_precision_loss)] // one override body
     pub(super) fn strat_update(&mut self, diff_ms: u32) {
-        // The Unforgiven ambush : first living player
-        // within 10 yards of the trigger spot. Also requires
-        // `IsTargetableBy(nullptr)` plus GM/visibility filters, which
-        // have no `Map` readers; aliveness is the reachable gate (see
-        // unresolved notes). `instance->SummonCreature`: no
-        // summoner recorded.
+        // The Unforgiven ambush (`instance_stratholme.cpp:728-748`, S19e):
+        // first living, targetable player within 10 yards of the trigger
+        // spot. GM-gating rides `player_is_game_master`; stealth /
+        // invisibility filters have no `Map` reader (recorded remainder).
+        // `instance->SummonCreature`: no summoner recorded.
         if self.strat_get_data(STRAT_TYPE_UNFORGIVEN) == Some(STRAT_NOT_STARTED) {
             let spot = Position::new(
                 STRAT_UNFORGIVEN_SPOT[0],
@@ -11527,6 +11885,7 @@ impl Map {
             let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
             let ambushed = players.iter().any(|p| {
                 self.unit_is_alive(*p)
+                    && !self.player_is_game_master(*p)
                     && self
                         .object_position(*p)
                         .is_some_and(|pp| crate::visibility::dist3d(pp, spot) <= 10.0)
@@ -11583,14 +11942,14 @@ impl Map {
                     s.gate_trap_timers[gate][0] = dec;
                 }
             } else {
-                // Also accepts the player's pet and skips
-                // GMs / invisible GMs; pets are reachable via
-                // `pet_of`, GM state is not (see unresolved notes).
+                // Player-or-pet trip within 2D 5.5, skipping GMs
+                // (`instance_stratholme.cpp:766-777`, S19e); invisible-GM
+                // filtering has no `Map` reader (recorded remainder).
                 let trap = trap_entry;
                 let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
                 let mut tripped = false;
                 for player in players {
-                    if !self.unit_is_alive(player) {
+                    if !self.unit_is_alive(player) || self.player_is_game_master(player) {
                         continue;
                     }
                     let near = |g: ObjectGuid| {
@@ -12290,6 +12649,7 @@ impl Map {
     }
 
     /// `instance_blackrock_depths::HandleBarPatrons`.
+    #[allow(clippy::too_many_lines)] // one override body
     fn brd_handle_bar_patrons(&mut self, event: u32) {
         match event {
             BRD_PATRON_EMOTE => {
@@ -12358,8 +12718,13 @@ impl Map {
                     );
                     self.unit_set_byte(patron, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
                     self.handle_emote_command(patron, 0);
-                    // `SetDefaultMovementType(RANDOM_MOTION_TYPE)` +
-                    // `SetWanderDistance(3.0)` + `GetMotionMaster->Initialize`: no helpers (unresolved).
+                    // `SetDefaultMovementType(RANDOM)` + `SetWanderDistance(3.0)`
+                    // + `Initialize` (`instance_blackrock_depths.cpp:589-591`,
+                    // S19e): restart random movement from here.
+                    if let Some(c) = self.creatures.get_mut(&patron) {
+                        c.wander_distance = 3.0;
+                    }
+                    self.creature_move_random(patron, true, 3.0, 0);
                 }
                 // Mistress Nagmara and Private Rocknot despawn if the bar turns
                 // hostile.
@@ -12599,8 +12964,15 @@ impl Map {
                         }
                     }
                     DONE => {
-                        // `DoRespawnGameObject(m_uiSevensChestGUID, HOUR)`:
-                        // no gameobject-respawn helper (unresolved).
+                        // `DoRespawnGameObject(m_uiSevensChestGUID, HOUR *
+                        // IN_MILLISECONDS)` (`instance_blackrock_depths.cpp:811`,
+                        // S19e): the oracle scales HOUR by 1000, mirrored here.
+                        let chest = self
+                            .blackrock_depths()
+                            .map_or(ObjectGuid::EMPTY, |s| s.sevens_chest);
+                        if chest != ObjectGuid::EMPTY {
+                            self.do_respawn_gameobject(chest, 3_600_000);
+                        }
                         let exit = self
                             .blackrock_depths()
                             .map_or(ObjectGuid::EMPTY, |s| s.tomb_exit);
@@ -12641,14 +13013,18 @@ impl Map {
                     if golem_s != ObjectGuid::EMPTY {
                         self.use_door(golem_s);
                     }
-                    // `SetRespawnDelay(4 * DAY)` over the 8901 Anvilrage grid
-                    // list : no respawn-delay helper (unresolved).
-                    // Reachable part: Magmus is present and yells.
                     let magmus = self
                         .blackrock_depths()
                         .map_or(ObjectGuid::EMPTY, |s| s.magmus);
                     if self.creatures.contains_key(&magmus) {
                         self.do_script_text(BRD_YELL_MAGMUS, magmus, None, -1);
+                    }
+                    // `SetRespawnDelay(4 * DAY)` over the 8901 Anvilrage grid
+                    // list (`instance_blackrock_depths.cpp:827-833`, S19e).
+                    if let Some(center) = self.object_position(magmus) {
+                        for anvil in self.creatures_with_entry_in_radius(8901, center, 400.0) {
+                            self.set_creature_respawn_delay(anvil, 4 * 86_400);
+                        }
                     }
                 }
                 if let Some(s) = self.blackrock_depths_mut() {
@@ -12706,9 +13082,11 @@ impl Map {
                         if throne != ObjectGuid::EMPTY {
                             self.use_door(throne);
                         }
-                        // `ReplacePrincessIfPossible`: player
-                        // iteration + quest-status check + `UpdateEntry` have
-                        // no helpers (unresolved).
+                        // Recorded deviation (S19e,
+                        // `instance_blackrock_depths.cpp:743-766`):
+                        // `ReplacePrincessIfPossible` needs the quest-reward
+                        // check (`QUEST_FATE_KINGDOM` / `QUEST_ROYAL_RESCUE`)
+                        // plus `UpdateEntry`; neither seam exists on `Map`.
                     }
                     _ => {}
                 }
@@ -12825,9 +13203,22 @@ impl Map {
             }
             BRD_DATA_THELDREN => {
                 if data == DONE {
-                    // Kill-credit loop over players + `DoRespawnGameObject`
-                    // (arena spoils) : no player-iteration or
-                    // gameobject-respawn helpers (unresolved).
+                    // Kill credit (`NPC_THELDREN_KILL_CREDIT`) + arena-spoils
+                    // respawn (`instance_blackrock_depths.cpp:918-926`, S19e).
+                    let players: Vec<ObjectGuid> = self.players.keys().copied().collect();
+                    for player in players {
+                        self.quest_kill_credit_one(
+                            player,
+                            ObjectGuid::EMPTY,
+                            BRD_NPC_THELDREN_KILL_CREDIT,
+                        );
+                    }
+                    let spoils = self
+                        .blackrock_depths()
+                        .map_or(ObjectGuid::EMPTY, |s| s.arena_spoils);
+                    if spoils != ObjectGuid::EMPTY {
+                        self.do_respawn_gameobject(spoils, 60);
+                    }
                 }
                 // Stores `DATA_THELDREN`: at raw index 12.
                 if let Some(s) = self.blackrock_depths_mut() {
@@ -13164,7 +13555,9 @@ impl Map {
                                 ) {
                                     // `SetWalk(false)` = run.
                                     self.set_walk(spirit, false);
-                                    // `MoveFollow(pFlamelash, 0, 0)`: no follow helper (unresolved).
+                                    // `MoveFollow(pFlamelash, 0, 0)`
+                                    // (`instance_blackrock_depths.cpp:1257`, S19e).
+                                    self.creature_move_follow(spirit, flamelash, 0.0, 0.0);
                                     if let Some(s) = self.blackrock_depths_mut() {
                                         if !s.burning_spirits.contains(&spirit) {
                                             s.burning_spirits.push(spirit);
@@ -13561,8 +13954,9 @@ impl Map {
                                 self.do_script_text(DM_SAY_FREE_IMMOLTHAR, gardien, None, -1);
                                 has_yelled = true;
                             }
-                            // NEEDS-MAP-HELPER: `AI->AttackStart(pImmolThar)`
-                            // ; no AI-attack helper on `Map`.
+                            // `AI->AttackStart(pImmolThar)`
+                            // (`instance_dire_maul.cpp:282`, S19e).
+                            self.attack_start(gardien, immol_thar);
                         }
                     }
                 }
@@ -13928,9 +14322,9 @@ impl Map {
         })
     }
 
-    /// `instance_blackwing_lair::RespawnEggs` : the delete phase
-    /// only. `SummonGameObject(GO_BLACK_DRAGON_EGG, ...)` over
-    /// `EggSpawnCoords` has no temp-gameobject-summon helper (unresolved).
+    /// `instance_blackwing_lair::RespawnEggs`
+    /// (`instance_blackwing_lair.cpp:858-876`, S19e): delete the eggs
+    /// in 250 ft, then re-summon one per `EggSpawnCoords`.
     fn bwl_respawn_eggs(&mut self) {
         let razorgore = self
             .blackwing_lair()
@@ -13952,14 +14346,22 @@ impl Map {
         for egg in eggs {
             self.despawn_gameobject_now(egg);
         }
+        // `pCreature->SummonGameObject(GO_BLACK_DRAGON_EGG, ...)` per
+        // `EggSpawnCoords`.
+        for spot in BWL_EGG_SPAWN {
+            let at = Position::new(spot[0], spot[1], spot[2], spot[3]);
+            self.create_dynamic_gameobject(BWL_GO_BLACK_DRAGON_EGG, at, [0.0; 4]);
+        }
     }
 
     /// `instance_blackwing_lair::OnCreatureCreate`.
     /// `OnCreatureRespawn` DONE-gated removals re-enter through
     /// this hook (molten-core precedent): they match the create arms except
     /// where noted below. The whelp FAIL show/unflag arm rides
-    /// along (a no-op for fresh spawns); the orb-trigger respawn delete (cpp
-    /// 309-311) cannot (see unresolved).
+    /// along (a no-op for fresh spawns). The orb-trigger respawn delete
+    /// (`instance_blackwing_lair.cpp:310`, S19e) rides along for
+    /// duplicate creates; a same-guid respawn re-store is the folded-hook
+    /// boundary (recorded).
     #[allow(clippy::too_many_lines)] // one override body
     pub(super) fn bwl_on_creature_create(&mut self, guid: ObjectGuid) {
         // Lazy `Initialize` color roll.
@@ -14062,7 +14464,14 @@ impl Map {
                 }
             }
             BWL_NPC_ORB_OF_DOMINATION => {
-                if let Some(s) = self.blackwing_lair_mut() {
+                // Respawn delete (`instance_blackwing_lair.cpp:310`,
+                // S19e): a second live trigger is a respawn duplicate.
+                let known = self
+                    .blackwing_lair()
+                    .map_or(ObjectGuid::EMPTY, |s| s.trigger);
+                if !known.is_empty() && known != guid {
+                    self.despawn_creature_now(guid, u32::MAX);
+                } else if let Some(s) = self.blackwing_lair_mut() {
                     s.trigger = guid;
                 }
             }
@@ -14070,9 +14479,11 @@ impl Map {
             | BWL_NPC_CORRUPTED_BLUE_WHELP
             | BWL_NPC_CORRUPTED_RED_WHELP
             | BWL_NPC_CORRUPTED_BRONZE_WHELP => {
-                // `SetEntry`/`UpdateEntry` color swap + `AddAura` immunity
-                // (respawn twin 321-347) have no helper
-                // (unresolved); `RemoveAllAuras` is the reachable part.
+                // Recorded deviation (S19e,
+                // `instance_blackwing_lair.cpp:321-345`): the
+                // `SetEntry`/`UpdateEntry` color swap + `AddAura`
+                // immunity have no helper; `RemoveAllAuras` is the
+                // reachable part.
                 self.remove_all_auras(guid);
                 let lashlayer = self
                     .blackwing_lair()
@@ -14080,11 +14491,10 @@ impl Map {
                 if lashlayer == DONE {
                     self.despawn_creature_now(guid, u32::MAX);
                 } else if lashlayer == IN_PROGRESS {
-                    // Respawn IN_PROGRESS arm : hide + flags. The
-                    // create arm's `DeleteLater` is not applied
-                    // so the FAIL arm below can still recover these whelps
-                    // (see unresolved). `ForcedDespawn(1000)` has no
-                    // delayed-despawn helper.
+                    // Respawn IN_PROGRESS arm (`instance_blackwing_lair.cpp:348-354`,
+                    // S19e): hide + flags + `ForcedDespawn(1000)`. The
+                    // create arm's `DeleteLater` is not applied so the
+                    // FAIL arm below can still recover these whelps.
                     self.set_visibility(guid, UnitVisibility::Off);
                     self.bwl_set_unit_flag(
                         guid,
@@ -14092,6 +14502,7 @@ impl Map {
                             | BWL_UNIT_FLAG_SPAWNING
                             | BWL_UNIT_FLAG_IMMUNE_TO_NPC,
                     );
+                    self.despawn_creature_after(guid, 1000, u32::MAX);
                 } else if lashlayer == BWL_FAIL {
                     // Respawn FAIL arm.
                     self.set_visibility(guid, UnitVisibility::On);
@@ -14621,14 +15032,10 @@ impl Map {
                 }
             }
             BWL_GOSSIP_OPTION_NEFARIUS => {
-                // `NefariusGossipOptionClicked` (defined in
-                //): no `Map` helper (unresolved).
-                let nefarius = self
-                    .blackwing_lair()
-                    .map_or(ObjectGuid::EMPTY, |s| s.nefarius);
-                if nefarius != ObjectGuid::EMPTY && self.creatures.contains_key(&nefarius) {
-                    // NEEDS-MAP-HELPER: NefariusGossipOptionClicked(nefarius).
-                }
+                // S19e follow-up (JEF-290): `NefariusGossipOptionClicked`
+                // (`boss_victor_nefarius.cpp:587-591`) sets the boss-AI
+                // `NefaEventStart` flag; no boss-AI flag seam exists on
+                // `Map`, so this arm stays a no-op until that seam lands.
             }
             _ => return false,
         }
@@ -14672,9 +15079,9 @@ impl Map {
     }
 
     /// `instance_blackwing_lair::GetData64`. The returns 0
-    /// when unset; Rust returns `None`. Scalar slots (`DATA_EGG`,
-    /// `DATA_HOW_EGG`, breath/color, run time) cannot ride
-    /// `Option<ObjectGuid>` (see unresolved).
+    /// when unset; Rust returns `None` (ii, S19e). Scalar slots
+    /// (`DATA_EGG`, `DATA_HOW_EGG`, breath/color, run time) cannot ride
+    /// `Option<ObjectGuid>` by type; they live in the `u32` fields above.
     pub(super) fn bwl_get_data64(&self, field: u32) -> Option<ObjectGuid> {
         let s = self.blackwing_lair()?;
         match field {
@@ -14725,10 +15132,10 @@ impl Map {
             .is_some_and(|s| s.encounter[..(BWL_TYPE_VAEL_EVENT as usize)].contains(&IN_PROGRESS))
     }
 
-    /// `instance_blackwing_lair::CheckConditionCriteriaMeet`.
-    /// `player`/`source` are unused by the except for the WIN arm's
-    /// `scepterChampion == player->GetGUID`, which has no player in this
-    /// dispatcher (unresolved).
+    /// `instance_blackwing_lair::CheckConditionCriteriaMeet`
+    /// (`instance_blackwing_lair.cpp:800-826`, S19e). Recorded deviation:
+    /// the WIN arm compares `scepterChampion` to the asking player, but
+    /// this dispatcher carries no player, so WIN reads false.
     pub(super) fn bwl_check_condition(&self, _map_id: u32, condition_id: u32) -> bool {
         let Some(s) = self.blackwing_lair() else {
             return false;
@@ -14739,10 +15146,6 @@ impl Map {
         }
         match condition_id {
             BWL_CONDITION_SCEPTER_FAIL => s.encounter[BWL_TYPE_SCEPTER_RUN as usize] == BWL_FAIL,
-            // `BWL_CONDITION_SCEPTER_WIN` compares
-            // `scepter_champion` to the asking player,
-            // which this dispatcher does not carry
-            // (recorded remainder): reads false.
             _ => false,
         }
     }
@@ -14813,9 +15216,30 @@ impl Map {
             .map_or(0, |s| s.encounter.get(index as usize).copied().unwrap_or(0))
     }
 
+    /// Area-trigger once-flags (`m_faerlinaHaveGreeted` /
+    /// `m_thaddiusHaveGreeted` / `m_haveDoneDKWingIntro`,
+    /// `instance_naxxramas.cpp:1383-1411`, S19e): returns `true`
+    /// exactly once per slot (marks it), `false` once claimed.
+    pub(crate) fn naxx_claim_greet(&mut self, slot: u32) -> bool {
+        let Some(s) = self.naxxramas_mut() else {
+            return false;
+        };
+        let flag = match slot {
+            NAX_GREET_FAERLINA => &mut s.faerlina_greeted,
+            NAX_GREET_THADDIUS => &mut s.thaddius_greeted,
+            NAX_GREET_DK_WING_INTRO => &mut s.dk_wing_intro_done,
+            _ => return false,
+        };
+        if *flag {
+            return false;
+        }
+        *flag = true;
+        true
+    }
+
     /// `EventMap::ScheduleEvent` subset: at most one pending arm per
     /// event id (the re-arms each id before it can fire twice).
-    fn naxx_schedule_event(&mut self, id: u32, ms: u32) {
+    pub(crate) fn naxx_schedule_event(&mut self, id: u32, ms: u32) {
         if let Some(s) = self.naxxramas_mut() {
             s.events.retain(|(eid, _)| *eid != id);
             s.events.push((id, ms));
@@ -14963,6 +15387,7 @@ impl Map {
     /// a respawned boss whose encounter is `DONE` is removed again, plus
     /// the Gothik-trash sweep . `AddObjectToRemoveList`
     /// is the immediate `despawn_creature_now` (precedent).
+    #[allow(clippy::too_many_lines)] // one override body
     pub(super) fn naxx_on_creature_create(&mut self, guid: ObjectGuid) {
         let Some(entry) = self.object_entry(guid) else {
             return;
@@ -15000,8 +15425,9 @@ impl Map {
             }
             // Other-stored bosses (Anub'Rekhan, Faerlina, Maexxna,
             // Patchwerk, Grobbulus, Gluth, Noth, Heigan, Loatheb,
-            // Razuvious, Gothik, Sapphiron, Mr. Bigglesworth) are dropped:
-            // never read by the implemented methods (see unresolved).
+            // Razuvious, Gothik, Sapphiron, Mr. Bigglesworth) are dropped
+            // (ii, S19e): written to `m_mNpcEntryGuidStore` but never read
+            // by the implemented methods.
             // `NPC_SUB_BOSS_TRIGGER` (`instance_naxxramas.cpp:390-393`):
             // collected while Gothik is not `IN_PROGRESS`; feeds
             // `SetGothTriggers` at aggro (S12 trigger store).
@@ -15039,8 +15465,16 @@ impl Map {
             }
             _ => {}
         }
-        // 4HM dead-boss auto-respawn : `Respawn` has no
-        // helper (unresolved).
+        // 4HM dead-boss auto-respawn
+        // (`instance_naxxramas.cpp:409-415`, S19e).
+        if matches!(
+            entry,
+            NAX_NPC_MOGRAINE | NAX_NPC_ZELIEK | NAX_NPC_THANE | NAX_NPC_BLAUMEUX
+        ) && self.naxx_encounter(NAX_TYPE_FOUR_HORSEMEN) != DONE
+            && !self.unit_is_alive(guid)
+        {
+            self.respawn_creature(guid);
+        }
         let respawn_field = match entry {
             NAX_NPC_ANUB_REKHAN => Some(NAX_TYPE_ANUB_REKHAN),
             NAX_NPC_FAERLINA => Some(NAX_TYPE_FAERLINA),
@@ -15259,13 +15693,30 @@ impl Map {
                     s.hub_portal = guid;
                 }
             }
-            // `GO_CHEST_HORSEMEN_NORM`: stores it for a later
-            // `DoRespawnGameObject` which has no helper; the
-            // guid is dropped (see unresolved). `GO_PLAG_SLIME01/02_DOOR`
-            // are stored by the but never read.
-            // Heigan trap entries (`GAMEOBJECT_TYPE_TRAP`)
-            // feed `m_alHeiganTrapGuids`, read only by `boss_heigan`
-            // (see unresolved).
+            NAX_GO_CHEST_HORSEMEN => {
+                // Stored for the Four-Horsemen DONE `DoRespawnGameObject`
+                // (`instance_naxxramas.cpp:472-473,876`, S19e).
+                if let Some(s) = self.naxxramas_mut() {
+                    s.horsemen_chest = guid;
+                }
+            }
+            // `GO_PLAG_SLIME01/02_DOOR` are stored by the oracle but never
+            // read (ii, S19e); the guid is dropped.
+            NAX_GO_HEIGAN_TRAP_MIN..=NAX_GO_HEIGAN_TRAP_MAX | NAX_GO_HEIGAN_TRAP_EXTRA => {
+                // Heigan trap entries (`GAMEOBJECT_TYPE_TRAP`,
+                // `instance_naxxramas.cpp:477-480`, S19e) feed the trap
+                // list read by `boss_heigan`.
+                let is_trap = self
+                    .gameobjects
+                    .get(&guid)
+                    .is_some_and(|g| g.info.go_type == crate::gameobjects::GO_TYPE_TRAP);
+                if is_trap
+                    && let Some(s) = self.naxxramas_mut()
+                    && !s.heigan_traps.contains(&guid)
+                {
+                    s.heigan_traps.push(guid);
+                }
+            }
             _ => {}
         }
         match entry {
@@ -15431,8 +15882,10 @@ impl Map {
 
     /// `instance_naxxramas::OnCreatureDeath`.
     /// `ForcedDespawn` delays / `DeleteLater` collapse to the immediate
-    /// `despawn_creature_now` (precedent); the Bigglesworth statistics
-    /// counter has no helper (unresolved).
+    /// `despawn_creature_now` (precedent). Recorded deviation (S19e,
+    /// `instance_naxxramas.cpp:1239`): the `MR_BIGGLESWORTH_KILLS`
+    /// statistics counter has no Map seam (instance statistics are not
+    /// modeled).
     pub(super) fn naxx_on_creature_death(&mut self, victim: ObjectGuid) {
         let Some(entry) = self.object_entry(victim) else {
             return;
@@ -15601,6 +16054,30 @@ impl Map {
                 let door = self.naxxramas().map_or(ObjectGuid::EMPTY, |s| s.kel_door);
                 self.naxx_update_boss_gate(door, DONE);
             }
+            // DK-wing intro chain (`instance_naxxramas.cpp:1343-1357`,
+            // S19e): Zeliek -> Mograine -> Blaumeux taunts after
+            // `SAY_KORT_TAUNT1`, same schedule-and-speak shape as the
+            // KT/LK dialogue chain.
+            NAX_EVENT_DKWING_INTRO_2 => {
+                let zeliek = self.naxxramas().map_or(ObjectGuid::EMPTY, |s| s.zeliek);
+                if !zeliek.is_empty() {
+                    self.do_script_text(NAX_SAY_ZELI_TAUNT3, zeliek, None, -1);
+                }
+                self.naxx_schedule_event(NAX_EVENT_DKWING_INTRO_3, 5_000);
+            }
+            NAX_EVENT_DKWING_INTRO_3 => {
+                let mograine = self.naxxramas().map_or(ObjectGuid::EMPTY, |s| s.mograine);
+                if !mograine.is_empty() {
+                    self.do_script_text(NAX_SAY_MOG_TAUNT3, mograine, None, -1);
+                }
+                self.naxx_schedule_event(NAX_EVENT_DKWING_INTRO_4, 6_200);
+            }
+            NAX_EVENT_DKWING_INTRO_4 => {
+                let blaumeux = self.naxxramas().map_or(ObjectGuid::EMPTY, |s| s.blaumeux);
+                if !blaumeux.is_empty() {
+                    self.do_script_text(NAX_SAY_BLAU_TAUNT3, blaumeux, None, -1);
+                }
+            }
             NAX_EVENT_SUMMON_FROGGER_WAVE => {
                 // Living-poison wave , repeating every 6s.
                 let waves = [
@@ -15732,9 +16209,10 @@ impl Map {
         }
     }
 
-    /// `instance_naxxramas::SetData` . The `FAIL`
-    /// statistics block (`IncrementWipeCounter`) has no
-    /// helper and is dropped (see unresolved).
+    /// `instance_naxxramas::SetData` . Recorded deviation (S19e,
+    /// `instance_naxxramas.cpp:1036-1047`): the `FAIL` wipe-counter block
+    /// (`IncrementWipeCounter`, including the 4HM special case) is
+    /// dropped; instance statistics are not modeled on `Map`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn naxx_set_data(&mut self, field: u32, data: u32) -> bool {
         match field {
@@ -15924,11 +16402,30 @@ impl Map {
                     if let Some(s) = self.naxxramas_mut() {
                         s.horsemen_death_counter = 0;
                     }
-                    // Dead-boss `Respawn` loop : no
-                    // helper (unresolved).
+                    // Dead-boss `Respawn` loop
+                    // (`instance_naxxramas.cpp:866-872`, S19e).
+                    for entry in [
+                        NAX_NPC_MOGRAINE,
+                        NAX_NPC_ZELIEK,
+                        NAX_NPC_THANE,
+                        NAX_NPC_BLAUMEUX,
+                    ] {
+                        if let Some(dead) = self.find_creature_by_entry(entry)
+                            && !self.unit_is_alive(dead)
+                        {
+                            self.respawn_creature(dead);
+                        }
+                    }
                 } else if data == DONE {
-                    // `DoRespawnGameObject(m_uiHorsemenChestGUID)` (cpp
-                    // 876): no helper (unresolved).
+                    // `DoRespawnGameObject(m_uiHorsemenChestGUID)`
+                    // (`instance_naxxramas.cpp:876`, S19e; default
+                    // `MINUTE` in `ScriptedInstance.h:46`).
+                    let chest = self
+                        .naxxramas()
+                        .map_or(ObjectGuid::EMPTY, |s| s.horsemen_chest);
+                    if chest != ObjectGuid::EMPTY {
+                        self.do_respawn_gameobject(chest, 60);
+                    }
                     let zeliek = self.naxxramas().map_or(ObjectGuid::EMPTY, |s| s.zeliek);
                     if !zeliek.is_empty()
                         && let Some(center) = self.object_position(zeliek)
@@ -15949,8 +16446,10 @@ impl Map {
                             self.despawn_creature_now(spirit, u32::MAX);
                         }
                     }
-                    // Argent Dawn +100 reputation : no
-                    // helper (unresolved).
+                    // Recorded deviation (S19e,
+                    // `instance_naxxramas.cpp:883-896`): Argent Dawn +100
+                    // to every player has no flat rep-grant seam on `Map`
+                    // (`modify_reputation` is crate-private).
                 }
             }
             NAX_TYPE_PATCHWERK => {
@@ -16802,6 +17301,12 @@ const SM_TEMPSUMMON_TIMED_DESPAWN: u32 = 3;
 
 // `EMOTE_STATE_STAND` for `HandleEmoteCommand`.
 const SM_EMOTE_STATE_STAND: u32 = 26;
+// `Emote` enum (`SharedDefines.h:477,494,513`) for `HandleEmote`.
+const SM_EMOTE_ONESHOT_QUESTION: u32 = 6;
+const SM_EMOTE_ONESHOT_POINT: u32 = 25;
+const SM_EMOTE_ONESHOT_BATTLEROAR: u32 = 53;
+// `MODEL_HIGHLORD_MOGRAINE` (`instance_scarlet_monastery.cpp:63`).
+const SM_MODEL_HIGHLORD_MOGRAINE: u32 = 16_180;
 
 // Mechanical transcription of /
 // (`eastern_kingdoms/stranglethorn_vale/zulgurub/`) for `content.rs`.
@@ -16843,6 +17348,11 @@ const ZG_NPC_LORKHAN: u32 = 11_347;
 const ZG_NPC_ZATH: u32 = 11_348;
 const ZG_NPC_THEKAL: u32 = 14_509;
 const ZG_NPC_JINDO: u32 = 11_380;
+// Edge-boss rolls (`instance_zulgurub.cpp:27-30`).
+const ZG_BOSS_GRILEK: u32 = 15_082;
+const ZG_BOSS_HAZZARAH: u32 = 15_083;
+const ZG_BOSS_RENATAKI: u32 = 15_084;
+const ZG_BOSS_WUSHOOLAY: u32 = 15_085;
 const ZG_NPC_HAKKAR: u32 = 14_834;
 const ZG_NPC_VENOXIS: u32 = 14_507;
 pub(crate) const ZG_NPC_ARLOKK: u32 = 14_515;
@@ -17037,6 +17547,23 @@ const AQ20_NPC_MAJOR_YEGGETH: u32 = 15_386;
 const AQ20_NPC_QIRAJI_WARRIOR: u32 = 15_387;
 const AQ20_NPC_MAJOR_PAKKON: u32 = 15_388;
 const AQ20_NPC_CAPTAIN_DRENN: u32 = 15_389;
+const AQ20_GO_AQ_DOOR: u32 = 176_149;
+const AQ20_ANDOROV_DB_GUID: u32 = 301_311;
+const AQ20_GO_OSSIAN_CRYSTAL: u32 = 180_619;
+// `CrystalSpawn` (`ruins_of_ahnqiraj.h:101-111`; central spawn first).
+const AQ20_CRYSTAL_SPAWN: [[f32; 3]; 11] = [
+    [-9_407.164, 1_959.241, 85.559],
+    [-9_357.932, 1_930.597, 85.556_2],
+    [-9_383.113, 2_011.043, 85.556_4],
+    [-9_243.36, 1_979.04, 85.556],
+    [-9_281.68, 1_886.66, 85.555_8],
+    [-9_241.8, 1_806.39, 85.555_7],
+    [-9_366.78, 1_781.76, 85.556_1],
+    [-9_297.669, 1_747.256, 85.556_6],
+    [-9_430.37, 1_786.86, 85.557],
+    [-9_187.088, 1_940.501, 85.556_4],
+    [-9_406.73, 1_863.13, 85.555_8],
+];
 const AQ20_NPC_CAPTAIN_XURREM: u32 = 15_390;
 pub(crate) const AQ20_NPC_CAPTAIN_TUUBID: u32 = 15_392;
 const AQ20_NPC_CAPTAIN_QEEZ: u32 = 15_391;
@@ -17044,7 +17571,9 @@ const AQ20_NPC_KALDOREI_ELITE: u32 = 15_473;
 const AQ20_NPC_GENERAL_ANDOROV: u32 = 15_471;
 // `ANDOROV_START_SCRIPT`.
 const AQ20_ANDOROV_START_SCRIPT: u32 = 154_710;
-// `AQ_RESPAWN_FOUR_DAYS` (header line 190, non-`DEBUG_MODE`).
+// `AQ_RESPAWN_15_MINUTES` / `AQ_RESPAWN_FOUR_DAYS`
+// (`ruins_of_ahnqiraj.h:189-190`, non-`DEBUG_MODE`).
+const AQ20_RESPAWN_15_MINUTES: u32 = 900;
 pub(crate) const AQ20_RESPAWN_FOUR_DAYS: u32 = 345_600;
 // `EncounterState` values with no `content.rs`
 // home yet (`IN_PROGRESS`/`DONE` already exist there).
@@ -17099,9 +17628,10 @@ pub(crate) const MC_DOMO_RECOVERY_FLAGS: u32 = 0x10 | 0x100 | 0x0008_0000;
 // `UNIT_NPC_FLAG_GOSSIP`.
 pub(crate) const MC_UNIT_NPC_FLAG_GOSSIP: u32 = 0x1;
 // creatures referenced by the instance overrides.
-// (Dropped header NPCs, whose create arms only store a never-read
-// GUID: LUCIFRON 12118, MAGMADAR 11982, GEHENNAS 12259, GEDDON
-// 12056, SHAZZRAH 12264, RAGNAROS 11502; see unresolved.)
+// Dropped header NPCs (ii, S19e; `instance_molten_core.cpp:26`): their
+// create arms would only store a never-read GUID: LUCIFRON 12118,
+// MAGMADAR 11982, GEHENNAS 12259, GEDDON 12056, SHAZZRAH 12264,
+// RAGNAROS 11502.
 const MC_NPC_SULFURON: u32 = 12_098;
 const MC_NPC_GOLEMAGG: u32 = 11_988;
 const MC_NPC_GARR: u32 = 12_057;
@@ -17167,10 +17697,10 @@ const BRS_MAX_STADIUM_WAVES: u32 = 7;
 // (`IN_PROGRESS`/`DONE` already exist there).
 const BRS_NOT_STARTED: u32 = 0;
 const BRS_FAIL: u32 = 2;
-// NPC entries. `NPC_BANNOK_GRIMAXE`: and
-// `NPC_BLACKHAND_INCANCERATOR`: are dropped: the former is only an
-// `UpdateEntry` target (no helper, see unresolved) and the latter only feeds
-// `GetIncanceratorGUIDList`, which has no `Map` dispatcher and no callers.
+// NPC entries. Dropped (S19e): `NPC_BANNOK_GRIMAXE` is only an
+// `UpdateEntry` target (recorded deviation, no helper on `Map`) and
+// `NPC_BLACKHAND_INCANCERATOR` only feeds `GetIncanceratorGUIDList`,
+// which has no `Map` dispatcher and no callers (ii).
 const BRS_NPC_SCARSHIELD_INFILTRATOR: u32 = 10_299;
 const BRS_NPC_BLACKHAND_SUMMONER: u32 = 9818;
 const BRS_NPC_BLACKHAND_VETERAN: u32 = 9819;
@@ -17692,6 +18222,7 @@ impl Map {
         match self.instance_kind() {
             Some(InstanceKind::ShadowfangKeep) => self.sfk_save(),
             Some(InstanceKind::WailingCaverns) => self.wc_save(),
+            Some(InstanceKind::RazorfenDowns) => self.rfd_save(),
             Some(InstanceKind::Maraudon) => self.mar_save(),
             Some(InstanceKind::Scholomance) => self.sch_save(),
             Some(InstanceKind::Gnomeregan) => self.gno_save(),

@@ -98,8 +98,8 @@ const NOXXION_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
 /// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN`.
 const NOXXION_TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN: u32 = 2;
 // Display ids 11172 (Noxxion) / 11686 (invisible) intentionally have no
-// consts: display writes are NEEDS-MAP-HELPERs, so no method reads them
-// (vael `MODEL_INVISIBLE` precedent). Faction literals 14/35 stay inline
+// consts: the display writes ride `unit_set_display_id` (S19e;
+// vael `MODEL_INVISIBLE` precedent). Faction literals 14/35 stay inline
 // with comments (phalanx precedent).
 
 // ---- enum ----
@@ -162,8 +162,8 @@ const ONY_MOVE_PATHFINDING: u32 = 0x001;
 /// `MOVE_FLY_MODE`.
 const ONY_MOVE_FLY_MODE: u32 = 0x008;
 /// `aMoveData`: (loc id, end id, breath spell, x, y, z,
-/// ground z). Floats truncated to f32-stable digits (see unresolved
-/// NOTE-2); values kept otherwise.
+/// ground z). S19e (iii): floats truncated to f32-stable digits;
+/// values kept otherwise.
 const ONY_MOVE_DATA: [(u32, u32, u32, f32, f32, f32, f32); 8] = [
     (
         0,
@@ -1157,7 +1157,12 @@ impl Map {
 
     /// `noxxion_just_died`.
     pub(super) fn noxxion_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `DeMorph`: no display helper.
+        // `DeMorph` (`boss_noxxion.cpp:50`, S19e): restore the native
+        // display (`unit_set_display_id`, marli precedent).
+        // `DeMorph` restore: set the display word back to the native
+        // display the invisible phase never overwrote.
+        let native = self.object_get_field(guid, offsets::UNIT_FIELD_NATIVEDISPLAYID);
+        let _ = self.unit_set_display_id(guid, native);
         // `set_faction_template_id(GetCreatureInfo faction)`.
         let faction = self.creatures.get(&guid).map_or(0, |c| c.info.faction);
         let _ = self.object_set_field(
@@ -2067,9 +2072,11 @@ impl Map {
                     s.trans_timer_ms = 60_000;
                 }
             } else if trans_timer < diff_ms && trans_count == 1 {
-                // NEEDS-MAP-HELPER: `InterruptNonMeleeSpells(false)` is
-                // commented out here ; `Clear(false)` + `MoveIdle`
-                // fold into the idle call below.
+                // Recorded deviation (S19e, `boss_onyxia.cpp:588`):
+                // `InterruptNonMeleeSpells(false)` is commented out in
+                // the oracle here (oracle-dead, D7), so it stays out;
+                // `Clear(false)` + `MoveIdle` fold into the idle call
+                // below.
                 self.creature_move_idle(guid);
                 self.creature_move_point(
                     guid,
@@ -2502,16 +2509,29 @@ impl Map {
         let regen = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::WeegliBlastfuse(s)) if s.regen),
         );
-        if !regen
+        let flipped = !regen
             && self.zf_get_data(ZF_EVENT_PYRAMID) == Some(ZF_PYRAMID_KILLED_ALL_TROLLS)
-            && let Some(s) = self.weegli_blastfuse_state_mut(guid)
-        {
+            && self.weegli_blastfuse_state_mut(guid).is_some();
+        if flipped && let Some(s) = self.weegli_blastfuse_state_mut(guid) {
             s.regen = true;
         }
-        // NEEDS-MAP-HELPER: `SetHealthPercent(100.0f)` on Oro, Murta,
-        // Bly, Raven and self : no health-percent write
-        // helper on `Map` (creature guids come from
-        // `zf_get_data64(ZF_ENTRY_ORO/MURTA/BLY/RAVEN)`).
+        if flipped {
+            for entry in [ZF_ENTRY_ORO, ZF_ENTRY_MURTA, ZF_ENTRY_BLY, ZF_ENTRY_RAVEN] {
+                if let Some(ally) = self.zf_get_data64(entry)
+                    && self.unit_is_alive(ally)
+                {
+                    let max = self.unit_value_u32(ally, offsets::UNIT_FIELD_MAXHEALTH);
+                    let _ = self.object_set_field(ally, u32::from(offsets::UNIT_FIELD_HEALTH), max);
+                }
+            }
+            if self.unit_is_alive(guid) {
+                let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+                let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
+            }
+        }
+        // `SetHealthPercent(100.0f)` on Oro, Murta, Bly, Raven and
+        // self (`zulfarrak.cpp:291-306`, S19e): full-heal field write
+        // per alive target (twins/cthun precedent).
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
@@ -2544,8 +2564,9 @@ impl Map {
                 s.bomb_timer_ms = 10_000;
             }
         }
-        // Shoot-vs-melee : no `IsAttackReady` helper, so range
-        // decides here (see unresolved NOTE-3).
+        // S19e (iii): Shoot-vs-melee: no `IsAttackReady` helper, so
+        // range (`can_reach_melee`) decides here instead of the
+        // swing-timer gate.
         if self.can_reach_melee(guid, victim) {
             self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_2, 0, SHEATH_MELEE);
         } else {
@@ -2620,10 +2641,23 @@ impl Map {
                 |ai| matches!(&ai.script, Some(CreatureScriptAi::WeegliBlastfuse(s)) if s.run_away),
             );
             if run_away && point_id == 1 {
-                // NEEDS-MAP-HELPER: barrel `SetSpellId` + `UseDoorOrButton`
-                // ; `DoUseDoorOrButton(EndDoor)`.
+                // Barrel `SetSpellId(13259)` + `UseDoorOrButton`
+                // (`zulfarrak.cpp:384-385`, S19e): arm the charge
+                // through `go_set_spell_id` and fire it through the
+                // GO-use seam; the end door rides `use_door`
+                // (`DoUseDoorOrButton`, `:388`).
+                let boom = self.ai.get(&guid).and_then(|ai| match &ai.script {
+                    Some(CreatureScriptAi::WeegliBlastfuse(s)) => Some(s.explosive_guid),
+                    _ => None,
+                });
+                if let Some(boom) = boom.filter(|g| !g.is_empty()) {
+                    self.go_set_spell_id(boom, 13259);
+                    self.go_use_direct(guid, boom);
+                }
                 let end_door = self.zf_get_data64(ZF_GO_END_DOOR);
-                let _ = end_door;
+                if let Some(door) = end_door.filter(|g| !g.is_empty()) {
+                    self.use_door(door);
+                }
                 self.zf_set_data(ZF_EVENT_END_DOOR, DONE);
                 if let Some(chief) = self.zf_get_data64(ZF_ENTRY_UKORZ) {
                     self.do_script_text(WEEGLI_SAY_CHIEF_DOOR, chief, None, -1);

@@ -7,7 +7,7 @@
 use super::*;
 use mangos_world_data::gameobject_template::{
     TYPE_BUTTON, TYPE_CAMERA, TYPE_CHEST, TYPE_DOOR, TYPE_FLAGDROP, TYPE_FLAGSTAND, TYPE_GOOBER,
-    TYPE_QUESTGIVER,
+    TYPE_QUESTGIVER, TYPE_SPELLCASTER,
 };
 
 // `go_firework_rocket` has no new consts: `EVENT_ROCKET_DESPAWN` (id 1) is
@@ -111,8 +111,8 @@ pub(crate) struct PedestalOfImmolTharAi {
 impl PedestalOfImmolTharAi {
     pub(crate) fn new() -> Self {
         // `reset()` minus the ctor RNG rolls
-        // (`nodeTimer`/`nodeTimeTracker`): kept 0 here, the
-        // integrator rolls them in `go_ai_create` (see unresolved).
+        // (`nodeTimer`/`nodeTimeTracker`): kept 0 here, `go_ai_create`
+        // rolls them (S19e, `dreadsteed_ritual.cpp` ctor).
         Self {
             node_guids: [ObjectGuid::EMPTY; 3],
             node_up: [false; 3],
@@ -188,6 +188,16 @@ const DAR_SAY_DAVIL_DESPAWN: i32 = 7_227;
 const DAR_SAY_REDPATH_YELL: i32 = 7_355;
 const DAR_SAY_REDPATH_CORRUPTED: i32 = 7_357;
 const DAR_SAY_MARDUK_YELL: i32 = 7_471;
+/// `QUEST_BATTLE_DARROWSHIRE` (`eastern_plaguelands.cpp:963`).
+const DAR_QUEST_BATTLE_DARROWSHIRE: u32 = 5_721;
+/// Incomplete quest status (quest-log row status).
+const DAR_QUEST_STATUS_INCOMPLETE: i32 = 3;
+/// Horde team id (`player_team_id`).
+const DAR_TEAM_HORDE: u32 = 67;
+/// Orgrimmar faction for horde defenders (`eastern_plaguelands.cpp:1007`).
+const DAR_FACTION_ORGRIMMAR: u32 = 85;
+/// Ironforge faction for alliance defenders (`eastern_plaguelands.cpp:1009`).
+const DAR_FACTION_IRONFORGE: u32 = 57;
 
 // ---- `go_dusty_rug` ----
 /// Captured farmer herded to the keg.
@@ -230,8 +240,8 @@ impl UrokChallengeGoAi {
 /// skeleton waves, 1 = defenders, 2 = servants, 3 = disciples, 4 =
 /// bloodletters, 5 = militia, 6 = patrol), defender faction, summon list,
 /// named-creature guids. Ctor defender-faction 113 is overwritten by
-/// reset, so `new()` keeps the post-reset
-/// value; respawn-time / summon-limit have no helper (see unresolved).
+/// reset, so `new()` keeps the post-reset value; respawn-time /
+/// summon-limit ctor fields have no reader (recorded deviation, S19e).
 pub(crate) struct DarrowshireTriggerGoAi {
     cleanup_done: bool,
     initialized: bool,
@@ -520,7 +530,7 @@ impl ElementalInvasionRiftGoAi {
 // `go_cheer_speakerAI`: `EVENT_CHEER`/`EVENT_FIRE`
 // reduced to two single-shot timer fields (`None` = unscheduled).
 // `m_started`/`m_big` are set by wall-clock + game-event arms
-// (unmodeled; see unresolved) and read by the timer arms below.
+// (unmodeled, S19e; read by the timer arms below).
 pub(crate) struct CheerSpeakerGoAi {
     pub(crate) started: bool,
     pub(crate) big: bool,
@@ -1191,8 +1201,8 @@ impl Map {
     }
 
     /// `go_ai_ritual_node_update`: while the node is active,
-    /// re-arm the aura tick; the aura cast itself needs a gameobject caster
-    /// (see unresolved). Serves the wheel, candle and bell variants.
+    /// re-arm the aura tick; the aura cast rides `go_cast_spell`
+    /// (S19e). Serves the wheel, candle and bell variants.
     fn go_ai_ritual_node_update(&mut self, go: ObjectGuid, state: &mut RitualNodeAi, diff_ms: u32) {
         if self.go_state(go) != GO_STATE_ACTIVE {
             state.timer_ms = 0;
@@ -1207,15 +1217,14 @@ impl Map {
                     if self.gameobjects.contains_key(&aura) {
                         // Resolve the ritual player.
                         if let Some(target) = self.dm_get_data64(DM_DATA_DREADSTEED_RITUAL_PLAYER) {
+                            // Both arms: the cast BY a gameobject rides
+                            // `go_cast_spell` (`dreadsteed_ritual.cpp`, S19e);
+                            // candle-aura casts, else the node casts.
                             if state.spell == DREADSTEED_SPELL_CANDLE_AURA {
-                                // Candle-aura casts the triggered spell on the target.
+                                self.go_cast_spell(aura, state.spell, target);
                             } else {
-                                // The node casts the spell on the target.
+                                self.go_cast_spell(go, state.spell, target);
                             }
-                            // Both arms: cast BY a gameobject has no
-                            // GO-caster helper (NEEDS-MAP-HELPER); the target
-                            // resolution above is written, the cast is not.
-                            let _ = (aura, target);
                         }
                     }
                 }
@@ -1226,9 +1235,9 @@ impl Map {
         }
     }
 
-    /// `NodeUpped`: mark the hellooed node up. Runs against
-    /// the suggested `GoAiState::PedestalOfImmolThar` variant (integration
-    /// adds it; see unresolved).
+    /// `NodeUpped`: mark the hellooed node up. Runs against the
+    /// `GoAiState::PedestalOfImmolThar` variant (S19e): the
+    /// integration already routes here, so the old note is spent.
     pub(crate) fn go_ai_pedestal_node_upped(&mut self, pedestal: ObjectGuid, node: ObjectGuid) {
         let Some(GoAiState::PedestalOfImmolThar(state)) = self.go_ai.get_mut(&pedestal) else {
             return;
@@ -1250,8 +1259,8 @@ impl Map {
     ) {
         // Builds gameobject guids per
         // DB guid and looks each up; no guid-low
-        // constructor, so resolve by entry (first unused match), recorded in
-        // unresolved. `GOBJ_RUNE_TYPE_3 - (i % 3)` cycles 3/2/1.
+        // constructor, so resolve by entry (first unused match, S19e).
+        // `GOBJ_RUNE_TYPE_3 - (i % 3)` cycles 3/2/1.
         let rune_entries = [
             DREADSTEED_GO_RUNE_TYPE_3,
             DREADSTEED_GO_RUNE_TYPE_2,
@@ -1330,18 +1339,18 @@ impl Map {
         self.go_ai_pedestal_generate_glyph_and_node_guids(go, state);
         state.event_phase = 1;
         // Summon Jeevee at the origin, timed-or-dead, 420000 ms.
-        if self
-            .summon_creature(
-                DREADSTEED_NPC_J_EEVEE,
-                Position::new(0.0, 0.0, 0.0, 0.0),
-                go,
-                DREADSTEED_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
-                420_000,
-            )
-            .is_some()
-        {
-            // `jeeveeAI->ShoutFreedom()` + `SetPlayerGuid`: no
-            // creature-AI cross-call helper (NEEDS-MAP-HELPER, see unresolved).
+        // `jeeveeAI->ShoutFreedom()` + `SetPlayerGuid`
+        // (`dreadsteed_ritual.cpp:132-137`, S19e): the `dynamic_cast`
+        // gate rides the state-variant check inside the callees.
+        if let Some(jeevee) = self.summon_creature(
+            DREADSTEED_NPC_J_EEVEE,
+            Position::new(0.0, 0.0, 0.0, 0.0),
+            go,
+            DREADSTEED_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+            420_000,
+        ) {
+            self.jeevee_dreadsteed_shout_freedom(jeevee);
+            self.jeevee_dreadsteed_set_player(jeevee, player);
         }
         true
     }
@@ -1575,11 +1584,13 @@ impl Map {
                     state.gobj_step += 1;
                 }
                 9 | 16 => {
-                    // Last glyph: spawn-default + refresh +
-                    // `SendGameObjectCustomAnim` unmodeled.
+                    // Last glyph: spawn-default + refresh are written;
+                    // `SendGameObjectCustomAnim`
+                    // (`dreadsteed_ritual.cpp:341-343`) is a recorded
+                    // deviation (S19e): no custom-anim equivalent on `Map`.
                     if let Some(&glyph) = state.glyph_guids.get(8) {
                         if !glyph.is_empty() && self.gameobjects.contains_key(&glyph) {
-                            // Custom anim: no equivalent (unresolved).
+                            let _ = glyph;
                         }
                     }
                     state.gobj_timer_ms = 0;
@@ -2061,10 +2072,10 @@ impl Map {
     }
 
     /// `urok_spawn_at_rune`: summon at
-    /// the stored rune GO. `SetRespawnDelay`, `SendSpellGo` visuals
-    ///, `DefineGoChallenge` underling link and the
-    /// attack-everyone loop have no helper (see unresolved);
-    /// `current_underlings[i]` is still recorded for `UrokUnderlingDied`.
+    /// the stored rune GO (`boss_urok.cpp:77-98`, S19e).
+    /// `SetRespawnDelay`, the attack-everyone loop and
+    /// `current_underlings[i]` are wired; `SendSpellGo` visuals and
+    /// the `DefineGoChallenge` link are a recorded deviation.
     fn urok_spawn_at_rune(
         &mut self,
         go: ObjectGuid,
@@ -2091,12 +2102,25 @@ impl Map {
             TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
             400_000,
         ) {
-            // `SetRespawnDelay(7 * DAY)`; `SendSpellGo` visuals
-            //, `DefineGoChallenge` link and the
-            // attack-all-players loop stay remainders.
+            // `SetRespawnDelay(7 * DAY)` rides `set_creature_respawn_delay`
+            // (S19e). `SendSpellGo` arrival visuals and the
+            // `DefineGoChallenge` link have no equivalent: recorded
+            // deviation (`boss_urok.cpp:84-89`).
             self.set_creature_respawn_delay(summoned, 7 * 24 * 3_600);
             if entry != UROK_NPC_DOOMHOWL {
                 state.current_underlings[slot] = Some(summoned);
+            }
+            // Attack-everyone loop (`boss_urok.cpp:92-96`, S19e): every
+            // alive non-friendly map player.
+            let attackers: Vec<ObjectGuid> = self
+                .players
+                .iter()
+                .filter(|(_, e)| e.player.unit.is_alive())
+                .map(|(g, _)| *g)
+                .filter(|g| !self.unit_friendly_to(summoned, *g))
+                .collect();
+            for player in attackers {
+                self.attack_start(summoned, player);
             }
         }
     }
@@ -2297,36 +2321,64 @@ impl Map {
     }
 
     /// `go_ai_darrowshire_trigger_reset`.
-    /// The defender-faction scan (quest `QUEST_BATTLE_DARROWSHIRE` status,
-    /// team, GM, area, 20-range gates, cpp 993-1015) needs session-layer
-    /// helpers (see unresolved); the reachable timer/list init is kept.
-    #[allow(clippy::unused_self)]
+    /// The defender-faction scan (quest 5721 status, team, GM, area,
+    /// 20-range gates, `eastern_plaguelands.cpp:993-1015`, S19e);
+    /// the reachable timer/list init is kept.
     fn go_ai_darrowshire_trigger_reset(
         &mut self,
-        _go: ObjectGuid,
+        go: ObjectGuid,
         state: &mut DarrowshireTriggerGoAi,
     ) {
-        // NEEDS-MAP-HELPER: faction scan (`GetQuestStatus`, `GetTeam`,
-        // `IsGameMaster`, `GetAreaId`).
+        // Defender-faction scan (`eastern_plaguelands.cpp:993-1015`,
+        // S19e): the first alive non-GM player within 20.0 with quest
+        // 5721 incomplete sets the faction by team (85 Orgrimmar /
+        // 67-horde faction 85, else Ironforge 57). `GetAreaId` rides
+        // `zone_and_area_id`; `IsGameMaster` rides
+        // `player_is_game_master`.
         state.defender_faction = 0;
+        if let Some(at) = self.object_position(go) {
+            let (_, area) = self.zone_and_area_id(at);
+            if area != 0 && !self.players.is_empty() {
+                // NLL: the loop body takes `&mut self` below, so the
+                // explicit iterator keeps the immutable borrow scoped.
+                #[allow(clippy::explicit_iter_loop)]
+                for (guid, entry) in self.players.iter() {
+                    if !entry.player.unit.is_alive()
+                        || self.player_is_game_master(*guid)
+                        || crate::visibility::dist3d(at, entry.player.unit.world.position()) > 20.0
+                        || entry.player.quest_status(DAR_QUEST_BATTLE_DARROWSHIRE)
+                            != DAR_QUEST_STATUS_INCOMPLETE
+                    {
+                        continue;
+                    }
+                    state.defender_faction = if self.player_team_id(*guid) == DAR_TEAM_HORDE {
+                        DAR_FACTION_ORGRIMMAR
+                    } else {
+                        DAR_FACTION_IRONFORGE
+                    };
+                    break;
+                }
+            }
+        }
         state.phase_step = 0;
         state.phase_timer_ms = 6_000;
         state.mob_timer_ms = [15_000, 17_000, 0, 0, 0, 0, 0];
         state.summoned.clear();
     }
 
-    /// `darrow_despawn_guid`.
+    /// `darrow_despawn_guid` (`eastern_plaguelands.cpp`, S19e):
+    /// `ForcedDespawn()` immediate arm (no timed arm exists).
     fn darrow_despawn_guid(&mut self, slot: &mut Option<ObjectGuid>) {
         if let Some(creature) = slot.take() {
-            // `ForcedDespawn()` immediate arm.
             self.despawn_creature_now(creature, u32::MAX);
         }
     }
 
-    /// `go_ai_darrowshire_trigger_despawn_all`.
-    /// Per-creature `ForcedDespawn(5000)` has no timed arm; the
-    /// immediate despawn is used (see unresolved). `DeleteLater`:
-    /// DB-respawn cycling unmodeled.
+    /// `go_ai_darrowshire_trigger_despawn_all`
+    /// (`eastern_plaguelands.cpp`, S19e).
+    /// Per-creature `ForcedDespawn` runs immediate (no timed arm
+    /// exists); `DeleteLater` DB-respawn cycling is a recorded
+    /// deviation (no equivalent).
     fn go_ai_darrowshire_trigger_despawn_all(
         &mut self,
         go: ObjectGuid,
@@ -2369,7 +2421,8 @@ impl Map {
     }
 
     /// `go_ai_darrowshire_trigger_on_remove`.
-    /// No dispatcher exists yet (see unresolved).
+    /// S19e follow-up (JEF-290): needs the GO-AI `on_remove`
+    /// dispatcher in `content.rs` (no GO-removal hook calls it yet).
     pub(crate) fn go_ai_darrowshire_trigger_on_remove(
         &mut self,
         go: ObjectGuid,
@@ -2403,11 +2456,13 @@ impl Map {
         );
     }
 
-    /// `go_ai_darrowshire_trigger_just_summoned`.
-    /// No dispatcher exists yet (see unresolved). `MoveRandom`
-    /// maps to `creature_move_random`; `SetHomePosition` is
-    /// a direct field write. `ForcedDespawn(12000)` for Marduk
-    /// has no timed arm (see unresolved).
+    /// `go_ai_darrowshire_trigger_just_summoned`
+    /// (`eastern_plaguelands.cpp`, S19e).
+    /// S19e follow-up (JEF-290): needs the GO-AI `just_summoned`
+    /// dispatcher in `content.rs` (no summon path calls it yet).
+    /// `MoveRandom` maps to `creature_move_random`; `SetHomePosition`
+    /// is a direct field write; Marduk's `ForcedDespawn(12000)` rides
+    /// `despawn_creature_after` — all wired.
     fn go_ai_darrowshire_trigger_just_summoned(
         &mut self,
         _go: ObjectGuid,
@@ -2459,9 +2514,10 @@ impl Map {
         }
     }
 
-    /// `go_ai_darrowshire_trigger_movement_inform`
-    ///. Caller filters to
-    /// `POINT_MOTION_TYPE`. No dispatcher exists yet (see unresolved).
+    /// `go_ai_darrowshire_trigger_movement_inform`.
+    /// S19e follow-up (JEF-290): needs the GO-AI `movement_inform`
+    /// dispatcher in `content.rs` (no motion path calls it yet);
+    /// the caller filters to `POINT_MOTION_TYPE` per the oracle.
     fn go_ai_darrowshire_trigger_movement_inform(
         &mut self,
         _go: ObjectGuid,
@@ -2490,9 +2546,9 @@ impl Map {
         }
     }
 
-    /// `go_ai_darrowshire_trigger_died`
-    ///. No dispatcher exists yet (see
-    /// unresolved).
+    /// `go_ai_darrowshire_trigger_died`.
+    /// S19e follow-up (JEF-290): needs the GO-AI `summoned_died`
+    /// dispatcher in `content.rs` (no death path calls it yet).
     fn go_ai_darrowshire_trigger_died(
         &mut self,
         go: ObjectGuid,
@@ -2860,8 +2916,9 @@ impl Map {
     // ------------------------------------------------ `go_helcular_s_grave`
 
     /// `go_ai_helcular_s_grave_has_helcular`
-    ///. `pQuestRewardedGO` body
-    /// is step-5 owned (see unresolved).
+    /// (`hillsbrad_foothills.cpp:19-23`).
+    /// S19e follow-up (JEF-290): staged with the setter below; both
+    /// need the GO `QuestRewarded` dispatcher in `content.rs`.
     #[allow(dead_code)] // quest-reward caller lands in step 5
     fn go_ai_helcular_s_grave_has_helcular(&self, state: &HelcularsGraveGoAi) -> bool {
         state
@@ -2869,8 +2926,10 @@ impl Map {
             .is_some_and(|h| self.creatures.contains_key(&h))
     }
 
-    /// `go_ai_helcular_s_grave_set`.
-    /// No dispatcher exists yet (see unresolved).
+    /// `go_ai_helcular_s_grave_set` (`hillsbrad_foothills.cpp:26`).
+    /// S19e follow-up (JEF-290): needs the GO `QuestRewarded`
+    /// dispatcher in `content.rs` (no `pQuestRewardedGO` arm exists;
+    /// NOTE-10); the setter stays staged until then.
     #[allow(dead_code)] // quest-reward caller lands in step 5
     #[allow(clippy::unused_self)]
     fn go_ai_helcular_s_grave_set(&mut self, state: &mut HelcularsGraveGoAi, creature: ObjectGuid) {
@@ -2897,12 +2956,10 @@ impl Map {
             .map(|(guid, pos, _)| (guid, pos))
     }
 
-    /// `go_ai_dusty_rug_update`.
-    /// `GetContactPoint` has no helper: farmers walk to the keg
-    /// position (see unresolved). `SummonGameObject` smoke and
-    /// respawn-time/refresh (via `StartEvent`) have no
-    /// helper (see unresolved); the summoner-side kill uses `deal_damage`
-    /// for the lethal hit.
+    /// `go_ai_dusty_rug_update` (`hillsbrad_foothills.cpp`, S19e):
+    /// farmers walk to the keg contact point, the smoke summons, the
+    /// combat reset uses `set_gameobject_respawn_time`, and the
+    /// summoner-side kill uses `deal_damage` — all wired.
     fn go_ai_dusty_rug_update(&mut self, go: ObjectGuid, state: &mut DustyRugGoAi, diff_ms: u32) {
         if state.step == 0 {
             return;
@@ -3092,10 +3149,12 @@ impl Map {
     // ------------------------------------------------ go scripts: kalimdor a
 
     /// Summon one enraged Foulweald + walk it to the mound
-    /// (shared body).
-    /// `SetRespawnDelay` and the `DefineFoulwealdMound`
-    /// cross-AI link have no helper (see unresolved);
-    /// the slot is still recorded for `EnragedFoulwealdJustDied`.
+    /// (shared body, `ashenvale.cpp:642`, S19e).
+    /// `SetRespawnDelay` rides `set_creature_respawn_delay`; the slot
+    /// is still recorded for `EnragedFoulwealdJustDied`.
+    /// S19e follow-up (JEF-290): the `SetMoundGuid` link needs a
+    /// mound latch + dispatcher (the `JustDied` cannot reach GO state),
+    /// so the mound outlives the Foulweald for now.
     /// Index guards on both indices.
     fn ftm_summon_enraged(
         &mut self,
@@ -3118,8 +3177,10 @@ impl Map {
             FTM_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
             420_000,
         ) {
-            // `SetRespawnDelay(425)`; `DefineFoulwealdMound`
-            // link (`SetMoundGuid`, cpp 453) stays a cross-AI remainder.
+            // `SetRespawnDelay(425)` rides `set_creature_respawn_delay`
+            // (S19e). `DefineFoulwealdMound` link (`SetMoundGuid`,
+            // `ashenvale.cpp:642`): S19e follow-up (JEF-290) — needs a
+            // mound latch + dispatcher.
             self.set_creature_respawn_delay(summoned, 425);
             state.current_enraged[slot] = Some(summoned);
             if let Some(go_pos) = self.object_position(go) {
@@ -3299,8 +3360,8 @@ impl Map {
         if state.play_anim_timer_ms < diff_ms {
             // `m_playAnimTimer = urand(3000, 8000)`.
             state.play_anim_timer_ms = self.spell_rng().irand(3_000, 8_000) as u32;
-            // NEEDS-MAP-HELPER: custom-anim send;
-            // no custom-anim helper on `Map`.
+            // Recorded deviation (S19e, `azshara.cpp`): custom-anim
+            // send has no `Map` equivalent.
             if state.anim_id >= 2 {
                 state.anim_id = 0;
             } else {
@@ -3350,16 +3411,18 @@ impl Map {
             return;
         };
         let at = Position::new(at.x, at.y, at.z, 0.0);
-        // NEEDS-MAP-HELPER: `DefineMagramiMagnet` cross-AI link:
-        // contact-point home + `MovePoint(2, ...)` live in
-        // `magrami-spetre magnet-guid set`.
-        let _spectre = self.summon_creature(
+        // `DefineMagramiMagnet` (`desolace.cpp:467`, wired at the
+        // call site `desolace.cpp:363`, S19e): contact-point home +
+        // `MovePoint(2, ...)` ride `magrami_spetre_set_magnet`.
+        if let Some(spectre) = self.summon_creature(
             GM_NPC_MAGRAMI_SPECTRE,
             at,
             go,
             GM_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
             120_000,
-        );
+        ) {
+            self.magrami_spetre_set_magnet(spectre, go);
+        }
     }
 
     /// `go_ai_ghost_magnet_update`: 120s spawn
@@ -3391,8 +3454,8 @@ impl Map {
     }
 
     /// `go_ai_ghost_magnet_magrami_died`,
-    /// called from `magrami-spetre corpse update`.
-    /// No creature-to-GO AI dispatcher exists yet (see unresolved).
+    /// called from `magrami-spetre corpse update` (S19e): the corpse
+    /// path calls it directly, so no dispatcher is needed.
     fn go_ai_ghost_magnet_magrami_died(
         &mut self,
         go: ObjectGuid,
@@ -3449,7 +3512,9 @@ impl Map {
     /// Create-time entry fixup for corrupted plants (ctor):
     /// resolve the cleansed entry for a GO
     /// entry. Called from `go_ai_create` once the state exists.
-    #[allow(dead_code)] // NO-DISPATCHER-YET (step-3 remainder)
+    /// S19e follow-up (JEF-290): needs the GO-AI create-time fixup
+    /// call in the `go_ai_create` path (the step-3 create remainder).
+    #[allow(dead_code)] // create-time caller lands with the dispatcher
     fn corrupted_plant_cleansed_for(entry: u32) -> u32 {
         for (corrupted, cleansed) in CPL_CLEANSED_PAIRS {
             if entry == corrupted || entry == cleansed {
@@ -3497,9 +3562,10 @@ impl Map {
         if used {
             return true;
         }
-        // NEEDS-MAP-HELPER: instance spawn-new-crystals
-        // (not modeled — same gap as the
-        // `RuinsOfAhnqirajState` notes).
+        // Crystal rotation lives in `aq20_spawn_new_crystals`
+        // (`instance_ruins_of_ahnqiraj.cpp:662-739`, S19e states);
+        // this use-arm only fires the weakness trigger, so the old
+        // instance-function gap is closed without touching this arm.
         // Closest Ossirian within 300 (the instance-data
         // guid in the log arm has no Rust read).
         let ossirian = self
@@ -3599,10 +3665,11 @@ impl Map {
             return;
         }
         state.timer_ms = WE_RIFT_UPDATE_INTERVAL_MS;
-        // `IsActiveEvent(InvasionData[event].event)`: game events
-        // are unmodeled on `Map` (see unresolved). The tick below is the
-        // event-active path; integration must gate this call on the event
-        // system before wiring it into `go_ai_update`.
+        // Recorded deviation (S19e, `elemental_invasions.cpp`):
+        // `IsActiveEvent` rides a game-event table with no Map loader,
+        // so the tick below stays the event-active arm; integration
+        // must gate this call on the event system before wiring it
+        // into `go_ai_update`.
         self.go_ai_elemental_invasion_rift_tick(go, state);
     }
 
@@ -3619,13 +3686,11 @@ impl Map {
         if zone != Some(state.zone) {
             return;
         }
-        // `GetSavedVariable(varDeadInvaders)/GetSavedVariable(varStage)` and
-        // the stage-up/`SetSavedVariable` block: the `Map`
-        // get/set_saved_variable accessor exists (S14), but the
-        // `InvasionData[event]` row behind `varStage`/`varDeadInvaders`
-        // is unmodeled (only `event_index`/`zone` ride here), so there
-        // is no index to read. `spawn_stage` stays at its default 1,
-        // so the count below is the stage-1 minimum.
+        // Recorded deviation (S19e, `elemental_invasions.cpp`):
+        // `GetSavedVariable(varDeadInvaders/varStage)` and the stage-up
+        // block need the `InvasionData[event]` row (only
+        // `event_index`/`zone` ride here); `spawn_stage` stays at its
+        // default 1, so the count below is the stage-1 minimum.
         let spawn_count = (WE_RIFT_MIN_SPAWN + state.spawn_stage.saturating_sub(1))
             .min(WE_RIFT_MAX_SPAWN) as usize;
         // `GetCreature(m_uiInvadersGuid[i])` respawn loop,
@@ -3710,9 +3775,9 @@ impl Map {
         true
     }
 
-    /// `go_ai_cheer_speaker_update` timer arms.
+    /// `go_ai_cheer_speaker_update` timer arms (`scourge_invasion.cpp`, S19e).
     /// The wall-clock start/stop/big triggers need localtime
-    /// plus the game-event system (see unresolved); this transcribes the
+    /// plus the game-event system (recorded deviation); this transcribes the
     /// `EVENT_CHEER`/`EVENT_FIRE` handlers those triggers arm.
     fn go_ai_cheer_speaker_update(
         &mut self,
@@ -3749,11 +3814,10 @@ impl Map {
             self.play_direct_sound(go, sound, None);
         }
         if fire_due {
-            // NEEDS-MAP-HELPER: `EVENT_FIRE`: the zone-table
-            // pick (~200 spots across 10 zones, not modeled
-            // data) plus summon-gameobject with
-            // instant respawn-time-0/delete. The entry
-            // pick below is written; the summon waits on the table.
+            // Recorded deviation (S19e, `scourge_invasion.cpp`): the
+            // zone-table pick (~200 spots across 10 zones) is unmodeled
+            // data, so the firework summon stays out; the entry pick
+            // below and the 1-2s re-arm are wired.
             let _firework_entry = if state.big {
                 self.go_ai_cheer_speaker_fireworks_big_pick()
             } else {
@@ -3798,18 +3862,20 @@ impl Map {
     }
 
     /// `GoCircle` ctor: `me->CastSpell(me,
-    /// SPELL_CREATE_CRYSTAL, true)`. A cast by the gameobject itself has no
-    /// GO-caster helper on `Map` (NEEDS-MAP-HELPER, see unresolved); this is
-    /// the `go_ai_create` docking point.
+    /// SPELL_CREATE_CRYSTAL, true)` (`scourge_invasion.cpp:256-259`).
+    /// Recorded deviation (S19e): `go_cast_spell` targets units, so
+    /// the GO self-cast stays out; this remains the `go_ai_create`
+    /// docking point.
     #[allow(clippy::unused_self)]
     fn go_ai_scourge_invasion_go_circle_create(&mut self, go: ObjectGuid) {
         let _ = go;
     }
 
     /// `GoNecropolis` ctor:
-    /// `SetActiveObjectState(true)` + `SetVisibilityModifier(3000.0f)`.
-    /// Neither has a `Map` equivalent (NEEDS-MAP-HELPER, see unresolved);
-    /// this is the `go_ai_create` docking point.
+    /// `SetActiveObjectState(true)` + `SetVisibilityModifier(3000.0f)`
+    /// (`scourge_invasion.cpp:272-273`).
+    /// Recorded deviation (S19e): neither has a `Map` equivalent;
+    /// this stays the `go_ai_create` docking point.
     #[allow(clippy::unused_self)]
     fn go_ai_scourge_invasion_go_necropolis_create(&mut self, go: ObjectGuid) {
         let _ = go;
@@ -3824,6 +3890,10 @@ const CATFIG_SPELL_SUMMON_GHOST_SABER: u32 = 5_968;
 // taught, 22864 is the cast that teaches it.
 const REPAIRBOT_SPELL_TAUGHT: u32 = 22_704;
 const REPAIRBOT_SPELL_TEACH: u32 = 22_864;
+/// Engineering skill id (DBC `SkillLine` 202).
+const REPAIRBOT_SKILL_ENGINEERING: u32 = 202;
+/// Grand-master skill gate (`go_scripts.cpp:58`).
+const REPAIRBOT_SKILL_GRAND_MASTER: u32 = 300;
 
 // `go_resonite_cask`: goober type.
 const RESONITE_NPC_GOGGEROC: u32 = 11_920;
@@ -3877,6 +3947,11 @@ pub(crate) const CAGE_PYRAMID_CAGES_OPEN: u32 = 1;
 
 // `blyAndCrewFactions::FACTION_FREED`.
 pub(crate) const CAGE_FACTION_FREED: u32 = 250;
+
+/// Quest 2936 (`zulfarrak.cpp:507`).
+const THEKA_QUEST_SACRED_MALLET: u32 = 2_936;
+/// Incomplete quest status (quest-log row status).
+const THEKA_QUEST_INCOMPLETE: i32 = 3;
 
 // Shallow-grave spawns and roll bands.
 const GRAVE_ZOMBIE: u32 = 7_286;
@@ -3943,8 +4018,9 @@ pub(crate) const HL_GO_HEROD_DOOR: u32 = 101_854;
 // Dropped (creature-side only): `GO_MOUND` 178_206 (`SpellHit`),
 // `SPELL_CORRUPTED_STRENGTH` 6821, `SPELL_DESTROY_KARANG_S_BANNER_1/2`
 // 20786/20783, `SAY_ATTACK_BANNER` 8398 (all `npc_enraged_foulwealdAI`).
-// Dropped: `GO_KARANG_LIGHT` 178_207, only the summon-gameobject id
-// (no helper; see unresolved).
+// `GO_KARANG_LIGHT` 178_207 summons at the banner in the Murgut phase
+// (S19e): the `summon_gameobject` seam covers it, so the old
+// no-helper note is spent.
 
 // ---- `go_hand_of_iruxos_crystal` ----
 /// Demon spirit ambusher.
@@ -4032,6 +4108,14 @@ const PC_ENRAGED_PANTHER: u32 = 10_992;
 // `UNIT_FIELD_FLAGS` (no flag helper on `Map`).
 const PC_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 const PC_UNIT_FLAG_IMMUNE_TO_PLAYER: u32 = 0x0000_0100;
+/// `UNIT_FLAG_IMMUNE` — total damage immunity (`UnitDefines.h:572`, `0x80000000`;
+/// `CannotBeUsedUnderImmunity` gate, `GameObject.cpp:1368`).
+const UNIT_FLAG_IMMUNE: u32 = 0x8000_0000;
+/// `GAMEOBJECT_TYPE_TEXT = 9`, `GAMEOBJECT_TYPE_MAILBOX = 19`
+/// (`GameObjectDefines.h:36,46`) — both mount-rejecting GO types
+/// (`GameObject.cpp:1368`).
+const GO_TYPE_TEXT: u32 = 9;
+const GO_TYPE_MAILBOX: u32 = 19;
 
 // ---- `impl Map` GO bodies ----
 
@@ -4336,12 +4420,18 @@ impl Map {
     }
 
     /// `GOHello_go_field_repair_bot_74A`: teach spell 22704
-    /// via cast 22864. Always consumes the use (`return true`).
+    /// via cast 22864 (`go_scripts.cpp:56-60`, S19e). Always consumes
+    /// the use (`return true`).
     fn go_hello_field_repair_bot_74a(&mut self, player: ObjectGuid, go: ObjectGuid) -> bool {
         let _ = go;
-        // Engineering-skill 300 gate: no skill accessor on `Map`
-        // -- NEEDS-MAP-HELPER, see unresolved. The `!HasSpell(22704)`
-        // arm is written.
+        // Grand-master engineering gate rides `Map::skill_value`.
+        let skilled = self.players.get(&player).is_some_and(|e| {
+            Self::skill_value(&e.player, REPAIRBOT_SKILL_ENGINEERING)
+                >= REPAIRBOT_SKILL_GRAND_MASTER
+        });
+        if !skilled {
+            return true;
+        }
         if !self.player_knows_spell(player, REPAIRBOT_SPELL_TAUGHT) {
             let _ = self.cast_spell(
                 player,
@@ -4409,15 +4499,17 @@ impl Map {
                 triggered_by_spell: 0,
             },
         );
-        // Player/session log line: NEEDS-MAP-HELPER
-        // (session layer), skipped -- see unresolved.
+        // Player/session log line (`sLog` account/address, `go_scripts.cpp:88`):
+        // recorded deviation (S19e) — session layer, no `Map` equivalent.
+        // `SetLootState(GO_JUST_DEACTIVATED)` (`go_scripts.cpp:90-93`,
+        // S19e): direct `go_runtime` loot-state write;
+        // `AddObjectToRemoveList` is immediate here, not end-of-tick.
+        if let Some(r) = self.go_runtime.get_mut(&go) {
+            r.loot_state = crate::gameobjects::GO_LOOT_JUST_DEACTIVATED;
+        }
         if self.object_entry(go) == Some(SILITHYSTE_GO_TEMP_MOUND) {
-            // `SetLootState(GO_JUST_DEACTIVATED)`: no loot-state
-            // accessor on `Map` (recorded); `AddObjectToRemoveList`
-            // is immediate here, not end-of-tick.
             self.despawn_gameobject_now(go);
         }
-        // Else arm is loot-state-only; nothing transcribable.
         true
     }
 
@@ -4546,27 +4638,35 @@ impl Map {
             self.set_walk(hurley, false);
             self.creature_move_waypoint(hurley, 0, true);
             // Four cronies around Hurley.
-            for _ in 0..4 {
+            for i in 0..4u32 {
                 // `GetRandomPoint(856.087, -149.747, -49.672, 2.0f)`
                 //: no random-point helper; `irand` jitter
                 // approximates (strat precedent).
                 let jx = self.spell_rng().irand(-20, 20) as f32 / 10.0;
                 let jy = self.spell_rng().irand(-20, 20) as f32 / 10.0;
                 let at = Position::new(856.087 + jx, -149.747 + jy, -49.672, 0.059);
-                if self
-                    .summon_creature(
-                        TB_NPC_HURLEY_CRONY,
-                        at,
-                        player,
-                        BRD_TEMPSUMMON_DEAD_DESPAWN,
-                        0,
-                    )
-                    .is_some()
-                {
-                    // `JoinCreatureGroup(pHurley, 3.0, i * (M_PI_F /
-                    // 2.0f), OPTION_FORMATION_MOVE | OPTION_AGGRO_TOGETHER
-                    // | OPTION_EVADE_TOGETHER)`: no group helper
-                    // (unresolved).
+                // `JoinCreatureGroup(pHurley, 3.0, i * (M_PI_F / 2.0f),
+                // OPTION_FORMATION_MOVE | OPTION_AGGRO_TOGETHER |
+                // OPTION_EVADE_TOGETHER)` (`blackrock_depths.cpp:1228`,
+                // S19e) via the S17 group join.
+                if let Some(crony) = self.summon_creature(
+                    TB_NPC_HURLEY_CRONY,
+                    at,
+                    player,
+                    BRD_TEMPSUMMON_DEAD_DESPAWN,
+                    0,
+                ) {
+                    self.join_creature_group(
+                        crony,
+                        crony.counter(),
+                        hurley,
+                        hurley.counter(),
+                        3.0,
+                        i as f32 * (std::f32::consts::PI / 2.0),
+                        crate::creature_groups::OPTION_FORMATION_MOVE
+                            | crate::creature_groups::OPTION_AGGRO_TOGETHER
+                            | crate::creature_groups::OPTION_EVADE_TOGETHER,
+                    );
                 }
             }
         }
@@ -4599,8 +4699,9 @@ impl Map {
                 300_000,
             ) {
                 // `MonsterYell("Don't let them take the moutain hearth!",
-                // 0, pPlayer)`: literal-text yell has no helper
-                // (NEEDS-MAP-HELPER, unresolved).
+                // 0, pPlayer)` (`blackrock_depths.cpp:1262`): recorded
+                // deviation (S19e) — literal-text yells have no `Map`
+                // helper; only id-keyed `do_script_text` exists.
                 self.attack_start(ruinepoigne, player);
             }
         }
@@ -4629,19 +4730,17 @@ impl Map {
             return false;
         }
         // Mug-theft count (the instance maps the third theft
-        // SPECIAL -> IN_PROGRESS); warn/attack-thief keep yell ids
-        // 5053/5054/5055 + 5060/5267 and the temporary-faction set (54)
-        // is not modeled — NEEDS-MAP-HELPER for the yell/faction half.
-        // Their turns are written at `plugger_warn_thief` /
-        // `plugger_attack_thief`; the
-        // `AttackStart` below is the unresolved motion half (S-41G).
+        // SPECIAL -> IN_PROGRESS); warn/attack-thief ride the
+        // `plugger_warn_thief` / `plugger_attack_thief` helpers
+        // (`blackrock_depths.cpp:1700-1705`, S19e), which cover the
+        // yell ids, facing, temporary-faction set and `AttackStart`.
         self.instance_set_data(BRD_TYPE_PLUGGER, BRD_SPECIAL);
         if self.instance_get_data(BRD_TYPE_PLUGGER) == Some(IN_PROGRESS) {
             // Plugger attack-thief on the player.
-            self.attack_start(plugger, player);
+            self.plugger_attack_thief(plugger, player);
         } else {
-            // `pPluggerAI->WarnThief(pPlayer)`: yell + facing
-            // only, no combat; unmodeled (unresolved).
+            // `pPluggerAI->WarnThief(pPlayer)`: yell + facing, no combat.
+            self.plugger_warn_thief(plugger, player);
         }
         false
     }
@@ -4814,9 +4913,9 @@ impl Map {
         true
     }
 
-    /// `initBlyCrewMember`: send one freed crew
-    /// member to its stair post. Combat-start position has no
-    /// helper (unresolved); home + `MovePoint` + faction are written.
+    /// `initBlyCrewMember` (`zulfarrak.cpp:190-201`, S19e): home +
+    /// `MovePoint` + faction are written. `SetCombatStartPosition` is
+    /// a recorded deviation (no `Map` equivalent).
     fn troll_cage_move_crew(&mut self, entry: u32, x: f32, y: f32, z: f32) {
         let Some(crew) = self.instance_get_data64(entry) else {
             return;
@@ -4863,13 +4962,17 @@ impl Map {
     }
 
     /// `OnGossipHello_go_table_theka`: quest credit
-    /// plus gossip menu; always handled.
-    #[allow(clippy::unused_self)]
-    fn go_hello_table_theka(&mut self, _player: ObjectGuid, _go: ObjectGuid) -> bool {
-        // NEEDS-MAP-HELPER: quest-2936 status ==
-        // incomplete + area-explored-or-event (session/quest layer)
-        // and send-gossip-menu (no gossip helper, same gap as the AQ20
-        // default-gossip-menu precedent in `content.rs`).
+    /// plus gossip menu (`zulfarrak.cpp:504-512`, S19e); always handled.
+    fn go_hello_table_theka(&mut self, player: ObjectGuid, _go: ObjectGuid) -> bool {
+        // Quest-2936 credit rides `quest_status` +
+        // `area_explored_or_event_happens`.
+        if self.players.get(&player).is_some_and(|e| {
+            e.player.quest_status(THEKA_QUEST_SACRED_MALLET) == THEKA_QUEST_INCOMPLETE
+        }) {
+            self.area_explored_or_event_happens(player, THEKA_QUEST_SACRED_MALLET);
+        }
+        // `SEND_GOSSIP_MENU(1653)`: recorded deviation (S19e) — no
+        // `Map` send-gossip-menu seam (session layer).
         true
     }
 
@@ -5025,9 +5128,10 @@ impl Map {
         false
     }
 
-    /// `go_hello_table_madness` (hooked as `pGOHello`).
-    /// Gossip sends need the session
-    /// layer; only the guards and the menu selection are written.
+    /// `go_hello_table_madness` (hooked as `pGOHello`,
+    /// `instance_zulgurub.cpp:471-485`, S19e).
+    /// Gossip sends need the session layer (recorded deviation);
+    /// only the guards and the menu selection are written.
     fn go_hello_table_madness(&mut self, _player: ObjectGuid, go: ObjectGuid) -> bool {
         if self.zul_gurub().is_none() {
             return false;
@@ -5047,7 +5151,8 @@ impl Map {
                 } else {
                     7_643
                 };
-                // NEEDS-MAP-HELPER: `send-gossip-menu`.
+                // Recorded deviation (S19e): `SEND_GOSSIP_MENU` has no
+                // `Map` seam (session layer).
             }
             TM_TABLET_HAZZARAH => {
                 let _menu = if random_boss == TM_BOSS_HAZZARAH {
@@ -5055,7 +5160,8 @@ impl Map {
                 } else {
                     7_670
                 };
-                // NEEDS-MAP-HELPER: `send-gossip-menu`.
+                // Recorded deviation (S19e): `SEND_GOSSIP_MENU` has no
+                // `Map` seam (session layer).
             }
             TM_TABLET_RENATAKI => {
                 let _menu = if random_boss == TM_BOSS_RENATAKI {
@@ -5063,7 +5169,8 @@ impl Map {
                 } else {
                     7_672
                 };
-                // NEEDS-MAP-HELPER: `send-gossip-menu`.
+                // Recorded deviation (S19e): `SEND_GOSSIP_MENU` has no
+                // `Map` seam (session layer).
             }
             TM_TABLET_WUSHOOLAY => {
                 let _menu = if random_boss == TM_BOSS_WUSHOOLAY {
@@ -5071,7 +5178,8 @@ impl Map {
                 } else {
                     7_674
                 };
-                // NEEDS-MAP-HELPER: `send-gossip-menu`.
+                // Recorded deviation (S19e): `SEND_GOSSIP_MENU` has no
+                // `Map` seam (session layer).
             }
             _ => {}
         }
@@ -5290,8 +5398,27 @@ impl Map {
         // `FLAGDROP`, `GameObjectDefines.h:48-53`): the original
         // dispatches inside the type switch after the
         // BG-object-use check.
-        // UNMODELED in the gate: mounted/total-immune
-        // arms (no mounted/immunity runtime reads here).
+        // S19e (JEF-280/JEF-282): oracle pre-dispatch mounted/immunity
+        // gates (`GameObject::Use`, `GameObject.cpp:1353-1367`). Mounted
+        // users are never denied: GOs whose template is not mount-usable
+        // dismount first (`IsUsableMounted`, `GameObjectDefines.h:550-566`:
+        // mailbox always usable; questgiver/text/goober/spellcaster per
+        // `allowMounted` at data 8/3/17/3). Total immunity
+        // (`UNIT_FLAG_IMMUNE`, `UnitDefines.h:572`) denies only GOs whose
+        // template opts in (`CannotBeUsedUnderImmunity`,
+        // `GameObjectDefines.h:631-655`: door data3, button data4,
+        // questgiver data5, goober data11, flagstand data5, flagdrop data3;
+        // chests always deny).
+        if self.unit_value_u32(player, offsets::UNIT_FIELD_MOUNTDISPLAYID) != 0
+            && !self.go_usable_mounted(go_guid)
+        {
+            self.unit_unmount(player);
+        }
+        if self.unit_value_u32(player, offsets::UNIT_FIELD_FLAGS) & UNIT_FLAG_IMMUNE != 0
+            && self.go_blocked_under_immunity(go_guid)
+        {
+            return;
+        }
         let go_type_pre = self
             .gameobjects
             .get(&go_guid)
@@ -5557,7 +5684,7 @@ impl Map {
     }
 
     /// `GAMEOBJECT_TYPE_FISHINGHOLE` use (gameobject use):
-    /// straight into the pool window.
+    /// straight into the pool window (S19e (ii); see the body note).
     fn go_use_fishing_hole(&mut self, player: ObjectGuid, go_guid: ObjectGuid) {
         use crate::loot::LOOT_FISHINGHOLE;
         // Same opcode gates as the bobber arm.
@@ -5570,17 +5697,65 @@ impl Map {
         {
             return;
         }
+        // S19e (JEF-280/JEF-282, ii): no extra tails to wire. The oracle
+        // `FISHINGHOLE` arm (`GameObject.cpp:1798-1810`) is a one-liner into
+        // `Player::SendLoot`, whose subset already lives in
+        // `open_fishing_loot_window` (`loot.rs`): disabled-map release,
+        // release-previous-window (the oracle releases, never denies, when
+        // the player already loots), looting-cancel aura strip, and the hole
+        // distance exemption. No pool-ownership scan exists in the oracle
+        // hole arm; the bobber-side hole lookup (`LookupFishingHoleAround`)
+        // is wired in the bobber arm.
         self.open_fishing_loot_window(player, go_guid, LOOT_FISHINGHOLE);
     }
 
+    /// `GameObjectInfo::IsUsableMounted` (`GameObjectDefines.h:550-566`,
+    /// S19e): mailbox always mount-usable; questgiver/text/goober/
+    /// spellcaster per `allowMounted` (data 8/3/17/3); every other type
+    /// dismounts the user before use.
+    fn go_usable_mounted(&self, go_guid: ObjectGuid) -> bool {
+        let Some(go) = self.gameobjects.get(&go_guid) else {
+            return false;
+        };
+        match go.info.go_type {
+            mailbox if mailbox == GO_TYPE_MAILBOX => true,
+            t if t == TYPE_QUESTGIVER => go.info.data_u32(8) != 0,
+            t if t == GO_TYPE_TEXT => go.info.data_u32(3) != 0,
+            t if t == TYPE_GOOBER => go.info.data_u32(17) != 0,
+            t if t == TYPE_SPELLCASTER => go.info.data_u32(3) != 0,
+            _ => false,
+        }
+    }
+
+    /// `GameObjectInfo::CannotBeUsedUnderImmunity`
+    /// (`GameObjectDefines.h:631-655`, S19e): door/button/questgiver/
+    /// goober/flagstand/flagdrop per `noDamageImmune` (data 3/4/5/11/5/3);
+    /// chests always deny; every other type ignores immunity.
+    fn go_blocked_under_immunity(&self, go_guid: ObjectGuid) -> bool {
+        let Some(go) = self.gameobjects.get(&go_guid) else {
+            return false;
+        };
+        match go.info.go_type {
+            t if t == TYPE_DOOR => go.info.data_u32(3) != 0,
+            t if t == TYPE_BUTTON => go.info.data_u32(4) != 0,
+            t if t == TYPE_QUESTGIVER => go.info.data_u32(5) != 0,
+            t if t == TYPE_GOOBER => go.info.data_u32(11) != 0,
+            t if t == TYPE_FLAGSTAND => go.info.data_u32(5) != 0,
+            t if t == TYPE_FLAGDROP => go.info.data_u32(3) != 0,
+            t if t == TYPE_CHEST => true,
+            _ => false,
+        }
+    }
+
     /// `GAMEOBJECT_TYPE_GOOBER` use subset
-    /// (gameobject use):
-    /// page text, quest gate, process-event / DB
-    /// script start, ACTIVE state. UNMODELED tails:
-    /// GO gossip (`goober.gossipID`, no GO gossip
-    /// session plumbing), `RewardPlayerAndGroupAtCast`
-    /// GO-cast quest credit, linked trap, custom
-    /// anim, auto-close/loot-state cooldown.
+    /// (gameobject use, `GameObject.cpp:1495-1564`, S19e):
+    /// page text, double quest gate, process-event / DB
+    /// script start, ACTIVE state, `goober.spellId` cast. Recorded
+    /// deviations: GO gossip (`gossipID`, session plumbing),
+    /// `RewardPlayerAndGroupAtCast` GO quest credit (no
+    /// `CastedCreatureOrGO` equivalent; spell cast covered), custom
+    /// anim (visual-only), auto-close/loot-state cooldown. The oracle
+    /// goober path summons no linked trap.
     fn go_use_goober(&mut self, player: ObjectGuid, go_guid: ObjectGuid) {
         let Some(info) = self.gameobjects.get(&go_guid).map(|g| g.info.clone()) else {
             return;
@@ -5597,18 +5772,26 @@ impl Map {
             self.events
                 .push(crate::map::MapEvent::Packet { to: player, packet });
         }
-        // Quest gate (`goober.questId`, data1): an
-        // existing template with the player not on
-        // INCOMPLETE aborts the whole use.
-        let quest_id = info.data[1];
-        if quest_id > 0 {
-            #[allow(clippy::cast_sign_loss)]
-            let quest_id = quest_id as u32;
-            if self.stores.quest_templates.get(quest_id).is_some()
-                && !self.player_quest_incomplete(player, quest_id)
-            {
-                return;
+        // Quest gate (`goober.questId`, data1,
+        // `GameObject.cpp:1526-1530`, S19e): an existing template with
+        // the player not on INCOMPLETE aborts the whole use. Checked
+        // twice per the oracle (before the event and before the
+        // reward); scripts in between may grant credit.
+        let quest_gate = |map: &Self| {
+            let quest_id = info.data[1];
+            if quest_id > 0 {
+                #[allow(clippy::cast_sign_loss)]
+                let quest_id = quest_id as u32;
+                if map.stores.quest_templates.get(quest_id).is_some()
+                    && !map.player_quest_incomplete(player, quest_id)
+                {
+                    return true;
+                }
             }
+            false
+        };
+        if quest_gate(self) {
+            return;
         }
         // `goober.eventId` (data2): process event,
         // else the DB `event_scripts` arm; no event id
@@ -5620,6 +5803,11 @@ impl Map {
             }
         } else {
             self.scripts_start_gameobject(go_guid.counter(), player, go_guid);
+        }
+        // Second quest gate (`GameObject.cpp:1538-1542`, S19e): scripts
+        // above may have granted credit.
+        if quest_gate(self) {
+            return;
         }
         // IN_USE flag + ACTIVE state (loot-state /
         // auto-close subset as the door arm).

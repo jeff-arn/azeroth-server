@@ -3471,7 +3471,8 @@ impl Map {
     /// `magrami_spetre_set_magnet` : GO
     /// glue (`DefineMagramiMagnet`).
     #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn magrami_spetre_set_magnet(&mut self, guid: ObjectGuid, magnet: ObjectGuid) {
+    /// GO glue, wired by the ghost-magnet spawn path (S19e).
+    pub(crate) fn magrami_spetre_set_magnet(&mut self, guid: ObjectGuid, magnet: ObjectGuid) {
         // `GetContactPoint(magnet GO, 1)` + `SetHomePosition` ;
         // `MovePoint(2, ...)` below is implemented.
         if let Some(dest) = self.contact_point(guid, magnet, 1.0) {
@@ -3583,16 +3584,35 @@ impl Map {
 
     /// `tervosh_reset_despawn_delay`: areatrigger
     /// glue (`AreaTrigger_at_sentry_point`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn tervosh_reset_despawn_delay(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.tervosh_state_mut(guid) {
             s.despawn_delay_timer_ms = TERVOSH_SPAWN_DURATION_MS;
         }
     }
 
+    /// `tervosh_mark_event_started`: areatrigger
+    /// glue (`AreaTrigger_at_sentry_point`, S19e): `m_eventStarted`
+    /// set when Tervosh is first summoned.
+    pub(crate) fn tervosh_mark_event_started(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.tervosh_state_mut(guid) {
+            s.event_started = true;
+        }
+    }
+
+    /// `tervosh_begin_arrival`: areatrigger glue
+    /// (`AreaTrigger_at_sentry_point` teleport-back path, S19e):
+    /// re-summoned Tervosh starts at `MDQP_PREPARE_TO_ARRIVE`
+    /// with the 3000 ms arrive delay and the event started.
+    pub(crate) fn tervosh_begin_arrival(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.tervosh_state_mut(guid) {
+            s.event_started = true;
+            s.event_phase = TERVOSH_PHASE_PREPARE_TO_ARRIVE;
+            s.next_phase_delay_timer_ms = 3000;
+        }
+    }
+
     /// `tervosh_current_phase`: areatrigger
-    /// glue (/238).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// glue (`AreaTrigger_at_sentry_point`, S19e).
     pub(crate) fn tervosh_current_phase(&self, guid: ObjectGuid) -> u32 {
         self.ai
             .get(&guid)

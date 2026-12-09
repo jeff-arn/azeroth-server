@@ -69,7 +69,9 @@ use super::*;
 //   reset/aggro/update.
 // - npc_captured_sprite_darter -> CapturedSpriteDarter, CapturedSpriteDarterAi,
 //   reset/enter_evade/just_died/update.
-// (N) = implemented, needs new dispatcher (see unresolved).
+// (N) = implemented, needs new dispatcher: `alzzin_aura_removed`
+// (S19e follow-up JEF-290: no aura-removed dispatcher exists).
+// `kromcrush_go_to_fengus` (N) is dispatched (gossip-select).
 //
 // Other-kinds census (not implemented): dreadsteed_ritual.cpp
 // go_pedestal_of_immol_tharAI/go_ritual_nodeAI (GO, done in
@@ -212,13 +214,14 @@ const KROM_SPELL_MORTAL_CLEAVE: u32 = 22_859;
 const KROM_SPELL_INTIMIDATING_SHOUT: u32 = 19_134;
 /// `SPELL_ENRAGE` in `goToFengus` resolves to the file-scope
 /// `GordokBruteAI` enum value , not a kromcrush enum entry.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+/// Wired: read by `kromcrush_go_to_fengus` (tribute arm, called from
+/// the gossip-select dispatcher).
 const KROM_SPELL_ENRAGE: u32 = 15_716;
 const KROM_NPC_GORDOK_REAVER: u32 = 11_450;
 const KROM_EMOTE_RETALIATION: i32 = 9477;
 const KROM_SAY_AGGRO: i32 = 9418;
 const KROM_SAY_CALL_HELP: i32 = 9478;
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+/// Wired: read by `kromcrush_go_to_fengus` (tribute arm).
 const KROM_SAY_GO_FURGUS: i32 = 9416;
 const KROM_SAY_FIND_FURGUS: i32 = 9424;
 /// `EMOTE_ONESHOT_ROAR`.
@@ -229,7 +232,7 @@ const KROM_TEMPSUMMON_TIMED_OR_CORPSE: u32 = 2;
 const KROM_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 const KROM_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
 /// `UNIT_NPC_FLAG_GOSSIP`.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+/// Wired: read by `kromcrush_go_to_fengus` (tribute arm).
 const KROM_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
 // `SPELL_CALL_REAVERS`:: call commented out;
 // dropped (unresolved).
@@ -245,7 +248,7 @@ const TORTHELDRIN_SELECT_FLAG_PLAYER_MANA: u32 = 0x006;
 
 // ---- `boss_alzzin_the_wildshaperAI`: ----
 const ALZZIN_NPC_MINION: u32 = 11_460;
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+/// Wired: read by `alzzin_movement_inform` (point-0 channel).
 const ALZZIN_SPELL_DARK_CHANNELING: u32 = 21_157;
 const ALZZIN_SPELL_ENERVATE: u32 = 22_661;
 const ALZZIN_SPELL_THORNS: u32 = 22_128;
@@ -2223,8 +2226,9 @@ impl Map {
             s.blink_timer_ms = blink;
             s.chain_lightning_timer_ms = chain;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_SCHOOL,
-        // SPELL_SCHOOL_MASK_ARCANE, true)` (cpp 586).
+        // Recorded deviation (S19e, `instance_dire_maul.cpp:586`):
+        // `ApplySpellImmune(0, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_ARCANE,
+        // true)` has no immunity seam (S19b twin precedent, `boss_twinemperors.cpp:645`).
     }
 
     /// `reste_mana_just_died`.
@@ -2286,8 +2290,9 @@ impl Map {
             s.arcane_bolt_timer_ms = bolt;
             s.mana_burn_done = false;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_SCHOOL,
-        // SPELL_SCHOOL_MASK_ARCANE, true)` (cpp 649).
+        // Recorded deviation (S19e, `instance_dire_maul.cpp:649`):
+        // `ApplySpellImmune(0, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_ARCANE,
+        // true)` has no immunity seam (S19b twin precedent, `boss_twinemperors.cpp:645`).
     }
 
     /// `arcane_aberration_just_died`.
@@ -2362,8 +2367,9 @@ impl Map {
             s.arcane_blast_timer_ms = blast;
             s.arcane_bolt_timer_ms = bolt;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_SCHOOL,
-        // SPELL_SCHOOL_MASK_ARCANE, true)` (cpp 716).
+        // Recorded deviation (S19e, `instance_dire_maul.cpp:716`):
+        // `ApplySpellImmune(0, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_ARCANE,
+        // true)` has no immunity seam (S19b twin precedent, `boss_twinemperors.cpp:645`).
     }
 
     /// `residual_montruosity_just_died`.
@@ -3404,9 +3410,11 @@ impl Map {
         }
     }
 
-    /// `alzzin_aura_removed`.
-    /// NO-DISPATCHER-YET: no aura-removed dispatcher exists.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `alzzin_aura_removed` (`instance_dire_maul.cpp:1772`).
+    /// S19e follow-up (JEF-290): no aura-removed dispatcher exists;
+    /// needs a `creature_script_aura_removed` dispatch seam in
+    /// `content.rs` + `content` parent arms.
+    #[allow(dead_code)] // S19e follow-up (JEF-290)
     fn alzzin_aura_removed(&mut self, guid: ObjectGuid, spell_id: u32) {
         if spell_id == ALZZIN_SPELL_THORNS {
             if let Some(s) = self.alzzin_the_wildshaper_state_mut(guid) {
@@ -3857,7 +3865,9 @@ impl Map {
             s.charge_timer_ms = 0;
             s.maul_timer_ms = maul;
         }
-        // NEEDS-MAP-HELPER: `SetNoCallAssistance(true)`.
+        // Recorded deviation (S19e, `instance_dire_maul.cpp:2015`):
+        // `SetNoCallAssistance(true)` has no Rust state and is
+        // skipped (target_select precedent).
     }
 
     /// `ferra_move_in_line_of_sight`: 80.0 aggro that

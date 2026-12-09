@@ -915,9 +915,10 @@ impl InvaderAi {
 }
 
 /// `JeeveeDreadsteedAi` state.
-/// `guidPlayer` is written by the external `SetPlayerGuid` (NODISP, NOTE-1).
+/// `guidPlayer` is written by the external `SetPlayerGuid`
+/// (pedestal summon path, S19e).
 pub(crate) struct JeeveeDreadsteedAi {
-    player_guid: Option<ObjectGuid>,
+    pub(crate) player_guid: Option<ObjectGuid>,
     wait_timer_ms: u32,
     current_point: u8,
     waypoint_reached: bool,
@@ -3198,16 +3199,17 @@ impl Map {
     }
 
     /// `jeevee_dreadsteed_set_player` / `ShoutFreedom`:.
-    /// NO-DISPATCHER-YET (plain methods, no virtual; see NOTE-1).
-    #[allow(dead_code)] // wired by the dreadsteed summon path (no dispatcher yet)
-    fn jeevee_dreadsteed_set_player(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    /// Wired by the dreadsteed pedestal summon path (S19e,
+    /// `dreadsteed_ritual.cpp:136-137`); the plain-method
+    /// NO-DISPATCHER-YET note (NOTE-1) stays for the
+    /// dispatcher-owned virtuals only.
+    pub(crate) fn jeevee_dreadsteed_set_player(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.jeevee_dreadsteed_state_mut(guid) {
             s.player_guid = Some(player);
         }
     }
 
-    #[allow(dead_code)] // wired by the dreadsteed summon path (no dispatcher yet)
-    fn jeevee_dreadsteed_shout_freedom(&mut self, guid: ObjectGuid) {
+    pub(crate) fn jeevee_dreadsteed_shout_freedom(&mut self, guid: ObjectGuid) {
         self.do_script_text(JEEVEE_SHOUT_FREEDOM, guid, None, -1);
     }
 
