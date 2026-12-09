@@ -5016,7 +5016,7 @@ impl Map {
         }
     }
 
-    /// `daphne_waypoint_reached`. UNMODELED: the
+    /// `daphne_waypoint_reached`. Recorded deviation S19g: no
     /// attack-start override (ranged chase at
     /// 30 yd) — the engine melee `attack_start`
     /// runs instead.

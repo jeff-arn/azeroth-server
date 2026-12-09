@@ -191,7 +191,8 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
             FACTION_GUESS,
         );
-        // UNMODELED: temporary-faction restore-respawn timer.
+        // Recorded deviation S19g: no temporary-faction restore-respawn
+        // timer; evade runs without restoring the guessed faction.
         self.enter_evade_mode(target);
         true
     }
@@ -253,12 +254,12 @@ impl Map {
         }
         match spell_id {
             SPELL_A_TO_ANCHOR_1 | SPELL_B_TO_ANCHOR_1 | SPELL_C_TO_ANCHOR_1 => {
-                // UNMODELED: instance anchor pick plus triggered
+                // S19g follow-up JEF-290: instance anchor pick plus triggered
                 // casts of 27893 / 27929 / 27936 at that anchor.
                 true
             }
             SPELL_A_TO_ANCHOR_2 | SPELL_B_TO_ANCHOR_2 | SPELL_C_TO_ANCHOR_2 => {
-                // UNMODELED: instance summon-point random pick plus
+                // S19g follow-up JEF-290: instance summon-point random pick plus
                 // triggered casts of 27915 / 27931 / 27937 at the picked trigger.
                 true
             }
@@ -269,8 +270,9 @@ impl Map {
                 } else if spell_id == SPELL_C_TO_SKULL {
                     npc_entry = NPC_SPECT_RIDER;
                 }
-                // UNMODELED: single-creature-from-storage Gothik lookup;
-                // nearest live Gothik stands in via the entry lookup.
+                // Recorded deviation S19g: single-creature-from-storage Gothik
+                // lookup; nearest live Gothik stands in via the entry lookup,
+                // no storage-singleton seam exists in this lane.
                 if let Some(goth) = self.find_creature_by_entry(NPC_GOTHIK) {
                     if let Some(pos) = self.object_position(target) {
                         self.gothik_summon_add(goth, npc_entry, pos.x, pos.y, pos.z, pos.o);
@@ -463,8 +465,9 @@ impl Map {
                 // Deals the trigger's exact current health (direct damage,
                 // normal school); overkill damage stands in (no health reader).
                 self.deal_damage(found, found, u32::MAX, false);
-                // UNMODELED: respawn-gameobject fire-object map
-                // (8 npc-guid keys x 10 go guids, 180s despawn delay).
+                // Recorded deviation S19g: no respawn-gameobject fire-object
+                // map (8 npc-guid keys x 10 go guids, 180s despawn delay);
+                // no fire-object map seam exists in this lane.
             }
             self.despawn_gameobject_now(target);
             return true;

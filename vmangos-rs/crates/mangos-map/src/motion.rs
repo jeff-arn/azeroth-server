@@ -1654,7 +1654,7 @@ impl Generator {
     /// taxi state + client-control flags, then the
     /// flying spline over the remaining same-map
     /// vertices at `PLAYER_FLIGHT_SPEED` (32).
-    /// UNMODELED: hostile-ref online/offline toggle.
+    /// Recorded deviation S19g: no hostile-ref online/offline toggle.
     fn flight_reset(&mut self, map: &mut Map, guid: ObjectGuid) {
         let end = self.flight_path_at_map_end();
         let Generator::Flight { nodes, current } = self else {

@@ -21,9 +21,10 @@
 //!   within the existing [`creature_update_entry`] subset (full
 //!   stat re-init is unmodeled there).
 //!
-//! UNMODELED: pools (event-manager pool spawn/unspawn) — no pool manager
-//! exists in this module (pre-existing gap; pool spawns are excluded from
-//! the grid at load). Hardcoded world-event content is actor-side.
+//! Recorded deviation S19g: no pools (event-manager pool spawn/unspawn) —
+//! no pool manager exists in this module (pre-existing gap; pool spawns are
+//! excluded from the grid at load). Hardcoded world-event content is
+//! actor-side.
 
 use std::collections::HashSet;
 

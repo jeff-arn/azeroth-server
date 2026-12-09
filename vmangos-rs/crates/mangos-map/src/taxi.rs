@@ -5,16 +5,16 @@
 //! in `motion.rs`).
 //!
 //! Recorded remainders:
-//! - UNMODELED: trade cancellation at flight start
+//! - Recorded deviation S19g: no trade cancellation at flight start
 //!   (trade state is actor-side; the client cancels
 //!   trade when the taxi map opens).
-//! - UNMODELED: anticheat report on unknown-node
-//!   activation attempts ( logs/reports only).
-//! - UNMODELED: pet reagent return on the
+//! - Recorded deviation S19g: no anticheat report on unknown-node
+//!   activation attempts (logs/reports only).
+//! - Recorded deviation S19g: no pet reagent return on the
 //!   flight-start unsummon (`PET_SAVE_REAGENTS`
 //!   collapses to `PET_SAVE_NOT_IN_SLOT` here).
-//! - UNMODELED: landing honorless-target cast in
-//!   PvP-enforced areas and the hostile-ref
+//! - Recorded deviation S19g: no landing honorless-target cast in
+//!   PvP-enforced areas and no hostile-ref
 //!   online/offline toggle during flight.
 
 use mangos_entities::creature::{

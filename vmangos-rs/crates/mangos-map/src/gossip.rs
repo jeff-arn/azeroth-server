@@ -349,7 +349,7 @@ impl Map {
     /// Gossip-menu text id: highest-condition fitting
     /// `gossip_menu` text, else the default gossip
     /// message.
-    /// UNMODELED: the row script-id start (gossip
+    /// S19g follow-up JEF-290: the row script-id start (gossip
     /// scripts are not loaded).
     fn gossip_menu_text_id(&self, menu_id: u32, player: ObjectGuid, npc: ObjectGuid) -> u32 {
         if menu_id == 0 {
@@ -372,7 +372,7 @@ impl Map {
     /// Battlemaster-interact check subset: battlemaster
     /// entry + level access via the battleground
     /// template's level bracket.
-    /// UNMODELED: the exact by-level access bracket
+    /// Recorded deviation S19g: no exact by-level access bracket
     /// table (template min/max level used instead).
     fn can_interact_with_battle_master(&self, player: ObjectGuid, npc: ObjectGuid) -> bool {
         let Some(creature) = self.creature(npc) else {

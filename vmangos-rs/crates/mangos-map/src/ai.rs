@@ -1551,7 +1551,9 @@ impl Map {
         // quest givers) never initiate. The extra guard
         // arms (attacking a friendly, hostile-to-players)
         // are not modeled here.
-        // UNMODELED: guard line-of-sight extra arms.
+        // Recorded deviation S19g: proximity aggro without the extra
+        // guard line-of-sight arms; visibility-notifier + Z + range gates
+        // above are the supported behavior, no guard-LOS seam exists here.
         if !self.creature_hostile_to_player(creature, target) {
             return false;
         }

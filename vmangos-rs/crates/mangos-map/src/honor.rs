@@ -5,11 +5,13 @@
 //! Rank math and CP rows live in `mangos-entities::honor`; the weekly
 //! maintenance lives in `mangos-db::honor`.
 //!
-//! UNMODELED: honor log file lines (no honor log sink exists);
+//! Recorded deviation S19g (UNMODELED): honor log file lines (no honor log sink exists);
 //! the no-kill-reward state arm (state untracked, same gap as xp.rs);
 //! AV kill reputation inside the group-kill helper (battleground side
 //! records it); quest-type honor from spell effects (spell seam);
-//! GM honor commands.
+//! GM honor commands. Recorded deviation S19g: log lines, no-kill-reward
+//! state, AV reputation, quest-type honor, and GM commands are all out of
+//! this lane for the reasons named on each arm above.
 
 use mangos_entities::honor::{
     HONOR_TYPE_DISHONORABLE, HONOR_TYPE_HONORABLE, HONOR_VICTIM_PLAYER, HONOR_VICTIM_UNIT,

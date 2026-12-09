@@ -7,7 +7,7 @@
 //! only when the cast starts, matching the charge-on-`SPELL_CAST_OK` rule.
 //!
 //! Recorded remainders:
-//! - UNMODELED: greeting locales beyond the default
+//! - Recorded deviation S19g: no greeting locales beyond the default
 //!   content (session locale is always default).
 
 use mangos_entities::player::Player;

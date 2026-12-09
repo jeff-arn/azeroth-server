@@ -331,10 +331,10 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // UNMODELED: the check reads the spell's item target and the item
-        // proto's level (`ItemLevel < 15` -> `SPELL_FAILED_LOWLEVEL` (43));
-        // `CastTarget` carries no item target (cast-pipeline change, no
-        // slice queued; filing candidate).
+        // S19g follow-up JEF-290: cast-pipeline item-target channel — the check
+        // reads the spell's item target and the item proto's level
+        // (`ItemLevel < 15` -> `SPELL_FAILED_LOWLEVEL` (43)); `CastTarget`
+        // carries no item target.
         None
     }
 
@@ -476,7 +476,8 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // UNMODELED: the whole body keys off state with no lane API —
+        // S19g follow-up JEF-290: mounted/water/transport/map/area/form lane
+        // APIs — the whole body keys off state with no lane API (see above);
         // `IsMounted` (true branch also calls `RemoveSpellsCausingAura(MOUNTED)`
         // then returns `SPELL_FAILED_DONT_REPORT` (23)); `IsInWater` (+
         // `IsPlayer`/`IsInHighLiquid`) -> `SPELL_FAILED_ONLY_ABOVEWATER` (80);

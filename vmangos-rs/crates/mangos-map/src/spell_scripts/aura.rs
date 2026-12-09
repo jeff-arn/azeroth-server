@@ -564,8 +564,10 @@ impl Map {
     // The `!apply` arm below runs at holder level; it additionally gates on
     // effect 0 (single-effect aura: removal of the only effect).
     // `holder_caster` must be captured before holder removal (aura caster),
-    // and the caster must be a player (non-player casters return; see
-    // UNMODELED note).
+    // and the caster must be a player (non-player casters return, per
+    // `spell_hunter.cpp:26-28`). Recorded deviation S19g: the holder-level
+    // seam runs the body once with the eff-0 gate assumed; no per-effect
+    // dispatch exists in this lane.
     // (in `aura_script_on_after_apply`; `victim`, `spell_id`, `apply` in scope;
     // thread `holder_caster: ObjectGuid` captured pre-removal into this call):
     // if spell_id == 19386 || spell_id == 24132 || spell_id == 24133 {
@@ -885,9 +887,8 @@ impl Map {
         // pay 10 (`ModifyPower(POWER_MANA, -10)` + `SendEnergizeSpellLog`)
         // and let the trigger spell fire; else remove the aura and force
         // `spellInfo = nullptr` (return `None` here).
-        // Energize log packet UNMODELED (`SendEnergizeSpellLog` wire;
-        // no packet slice queued; filing candidate); the mana
-        // debit + aura removal are live.
+        // S19g follow-up JEF-290: energize-log packet (`SendEnergizeSpellLog`
+        // wire); the mana debit + aura removal are live.
         let mana = self.unit_power(victim, mangos_spells::defines::power::MANA);
         if mana >= 10 {
             self.unit_set_power(victim, mangos_spells::defines::power::MANA, mana - 10);
@@ -911,9 +912,8 @@ impl Map {
         aura_spell_id: u32,
     ) -> Option<u32> {
         // MANA_COST_PER_TICK = 10; identical body to the MG Turret.
-        // Energize log packet UNMODELED (`SendEnergizeSpellLog` wire;
-        // no packet slice queued; filing candidate); the mana
-        // debit + aura removal are live.
+        // S19g follow-up JEF-290: energize-log packet (`SendEnergizeSpellLog`
+        // wire); the mana debit + aura removal are live.
         let mana = self.unit_power(victim, mangos_spells::defines::power::MANA);
         if mana >= 10 {
             self.unit_set_power(victim, mangos_spells::defines::power::MANA, mana - 10);
@@ -983,9 +983,8 @@ impl Map {
     /// `spell_stoneform` (`spell_special.cpp:456`): gates on effect 0
     /// (effect 2 on `CLIENT_BUILD_1_6_1` and older) and grants Disease +
     /// Poison dispel immunity for the aura's lifetime.
-    /// UNMODELED: per-spell dispel immunity (`ApplySpellDispelImmunity`)
-    /// has no Rust unit state (no aura-system slice queued; filing
-    /// candidate).
+    /// S19g follow-up JEF-290: per-spell dispel immunity
+    /// (`ApplySpellDispelImmunity`) has no Rust unit state.
     // UNMODELED body (S19f; JEF-290: per-spell dispel immunity
     // (`ApplySpellDispelImmunity`) has no Rust unit state; filing candidate,
     // see doc above).
@@ -1207,8 +1206,8 @@ impl Map {
     #[allow(clippy::unused_self)]
     fn ashbringer_on_after_apply(&mut self, victim: ObjectGuid, apply: bool) {
         let _ = (victim, apply);
-        // UNMODELED: the whole body is reputation/faction state (no lane
-        // API, no reputation slice queued; filing candidate) — gates on
+        // S19g follow-up JEF-290: reputation/faction state — the whole body
+        // is reputation/faction state with no lane API; gates on
         // effect 0 and player targets, then force-reaction 56 (Scarlet
         // Crusade) to friendly rank 7 on apply plus reaction send, and
         // stop-attack-faction 56 when the forced rank (apply) or the real

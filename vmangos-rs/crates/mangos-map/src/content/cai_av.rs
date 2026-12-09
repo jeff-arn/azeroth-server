@@ -688,7 +688,8 @@ impl Map {
     }
 
     /// `spirit_guide_get_data`.
-    /// NO-DISPATCHER-YET (unlisted virtual; BG code reads `uiTimerRez`).
+    /// NO-DISPATCHER-YET (S19f; JEF-290: unlisted virtual, no dispatcher
+    /// registration arm; BG code reads `uiTimerRez` directly).
     #[allow(dead_code)] // read by the battleground code (no dispatcher yet)
     fn spirit_guide_get_data(&self, guid: ObjectGuid) -> u32 {
         self.ai

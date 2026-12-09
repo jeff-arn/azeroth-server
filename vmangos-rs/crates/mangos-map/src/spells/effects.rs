@@ -1025,9 +1025,9 @@ impl Map {
             // target, trigger/skill effects take the
             // caster, modifier auras take the caster,
             // dummy defaults to the unit target.
-            // UNMODELED: the remaining fills (summons,
-            // enchants, cannibalize and kin) keep the
-            // caster fallback.
+            // Recorded deviation S19g: the remaining fills (summons,
+            // enchants, cannibalize and kin) keep the caster fallback; no
+            // per-effect custom fill exists for them in this lane.
             tgt::NONE | tgt::LOCATION_CASTER_DEST | tgt::LOCATION_DATABASE => {
                 if let Some(filled) = self.b_area_fill(caster, spell, eff_index, target, radius) {
                     filled

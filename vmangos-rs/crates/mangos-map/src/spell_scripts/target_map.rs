@@ -400,9 +400,9 @@ impl Map {
     fn death_from_below_cannon_fire_on_check_target(&self, target: ObjectGuid) -> bool {
         // `return !target->IsCharmerOrOwnerPlayerOrPlayerItself;` — the
         // cannon fire must not hit players / player-owned units.
-        // UNMODELED: charmer/owner chain has no Rust runtime (host only splits
-        // player-vs-creature via `script_is_friendly`); kept as reject-all-hostile
-        // placeholder until owner tracking exists.
+        // S19g follow-up JEF-290: charmer/owner chain has no Rust runtime
+        // (host only splits player-vs-creature via `script_is_friendly`);
+        // kept as reject-all-hostile placeholder until owner tracking exists.
         // Player arm modeled; charmed/owned-by-player
         // creatures still pass (owner chain subset).
         !target.is_player()

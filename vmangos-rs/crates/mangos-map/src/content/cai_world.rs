@@ -5021,9 +5021,9 @@ impl Map {
             if due {
                 // Cure (`npcs_special.cpp:1657-1675`): entry + model by team
                 // (`SetEntry` is the field write; the aura clear below is
-                // the `RemoveAurasDueToSpell` arm). Recorded deviation: the
-                // `RewardPlayerAndGroupAtCast` salve credit rides the
-                // cast-credit seam (same UNMODELED tail as the goober lane),
+                // the `RemoveAurasDueToSpell` arm). Recorded deviation S19g:
+                // the `RewardPlayerAndGroupAtCast` salve credit rides the
+                // cast-credit seam (same tail as the goober lane),
                 // which this lane does not own; the supported behavior is the
                 // visual cure.
                 let (team, player) = self
@@ -5215,7 +5215,8 @@ impl Map {
     }
 
     /// `kwee_receive_emote` (1978-1985; kiss -> smitten).
-    /// NO-DISPATCHER-YET (unlisted virtual; `TEXTEMOTE_KISS` value NOTE-7).
+    /// Recorded deviation (S19f; JEF-290: unlisted virtual, no dispatcher
+    /// arm; wired by the emote path, `TEXTEMOTE_KISS` value NOTE-7).
     #[allow(dead_code)] // wired by the emote path (no dispatcher yet)
     fn kwee_receive_emote(&mut self, guid: ObjectGuid, player: ObjectGuid, emote: u32) {
         // Kiss reply (`npcs_special.cpp:1978-1985`): the kissed player gets

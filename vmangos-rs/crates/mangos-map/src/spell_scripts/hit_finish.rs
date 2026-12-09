@@ -241,7 +241,9 @@ impl Map {
     // `spell_script_on_successful_finish`.
     /// `spell_priest_holy_nova`.
     /// `caster` = the caster unit; the heal must reuse the original
-    /// targets (see UNMODELED note).
+    /// targets. Recorded deviation S19g: one triggered self-cast re-derives
+    /// the set; a target that left range between the nova and here is the
+    /// only divergence, no original-target channel exists in this lane.
     fn priest_holy_nova_on_successful_finish(&mut self, caster: ObjectGuid, spell_id: u32) {
         let sub = match spell_id {
             15237 => 23455, // Holy Nova, rank 1
@@ -289,10 +291,10 @@ impl Map {
         // LOCKTYPE_SLOW_OPEN`, prepare a triggered visual spell 24390.
         // (comment: `SPELL_EFFECT_OPEN_LOCK` can succeed with lockId 0,
         // so the lock check guards the visual.)
-        // UNMODELED: GO targets (`m_targets.getGOTarget`), the lock store
-        // (`sLockStore`), and `LOCKTYPE_SLOW_OPEN` are S12 (GO entity;
-        // D37(3) routes GO shapes there); the gated cast below is the
-        // reachable part.
+        // S19g follow-up JEF-290: GO-target/lock-store seam — GO targets
+        // (`m_targets.getGOTarget`), the lock store (`sLockStore`), and
+        // `LOCKTYPE_SLOW_OPEN` need the S12 GO entity (D37(3) routes GO
+        // shapes there); the gated cast below is the reachable part.
         // self.cast_spell(caster, 24390, CastTarget::Unit(caster), CastOptions {
         //     triggered: true, triggered_by_aura: false, skip_known: true,
         //     cast_item: None, custom_base_points: [None; 3],

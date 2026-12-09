@@ -158,9 +158,9 @@ impl World {
     /// day, set the marker (the recompute itself runs at next
     /// boot). Gated to a minute cadence.
     ///
-    /// UNMODELED: `AutoHonorRestart` shutdown scheduling (no
-    /// shutdown service yet); the marker + log are the
-    /// operator signal.
+    /// Recorded deviation S19g: marker + log only, no shutdown scheduling;
+    /// no shutdown service exists yet (`AutoHonorRestart` in `mangosd.conf`
+    /// only), so the operator restarts manually.
     fn check_honor_maintenance_day(&mut self) {
         if self.honor_marker_set {
             return;
@@ -203,10 +203,10 @@ impl World {
     /// Game-event update driver: first call initializes (the
     /// shutdown set was read and the table truncated at boot);
     /// afterwards the own next-check delay schedules
-    /// re-evaluation. Schedule events only — hardcoded event
-    /// content is UNMODELED, and event mails are unmodeled
-    /// (the `game_event_mail` table is empty in the
-    /// world-content database this server runs).
+    /// re-evaluation. Recorded deviation S19g: schedule events only, no
+    /// hardcoded content and no event mails; hardcoded rows are skipped and
+    /// the `game_event_mail` table is empty in the world-content database
+    /// this server runs.
     fn check_game_events(&mut self) {
         if self.game_events_initialized
             && self

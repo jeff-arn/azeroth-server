@@ -399,9 +399,10 @@ impl Map {
         _target: Option<ObjectGuid>,
         _is_start: bool,
     ) -> bool {
-        // UNMODELED: no handler body (registration commented out;
-        // the conterattack event has no script). `false`
-        // so the DB `event_scripts` arm is not suppressed.
+        // Recorded deviation S19g: no handler body — the registration is
+        // commented out in the oracle (`the_barrens.cpp:762-763`) and the
+        // conterattack event has no script. `false` so the DB
+        // `event_scripts` arm is not suppressed.
         false
     }
 

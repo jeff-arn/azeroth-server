@@ -7,10 +7,10 @@
 //! approximated by the existing use/despawn helpers (recorded at those
 //! sites); this module ticks dynamic objects fully and static traps for
 //! their trigger arm only.
-//! UNMODELED: goober just-deactivated unique-user cast (no consumer seam);
-//! pool/linked-trap respawn on static expiry (no pool seam);
-//! just-summoned GO-AI notification (creature-AI arm wired, GO-AI arm has
-//! no implemented consumer).
+//! Recorded deviation S19g (UNMODELED): goober just-deactivated
+//! unique-user cast (no consumer seam); pool/linked-trap respawn on static
+//! expiry (no pool seam); just-summoned GO-AI notification (creature-AI arm
+//! wired, GO-AI arm has no implemented consumer).
 
 use mangos_entities::gameobject::{
     GO_ANIMPROGRESS_DEFAULT, GO_STATE_ACTIVE, GO_STATE_READY, GameObject,
@@ -724,8 +724,9 @@ impl Map {
     }
 
     /// Wild object summon for the summon-object effect.
-    /// UNMODELED: the spell-focus gameobject map/orientation source and
-    /// the GO-AI just-summoned notification (no consumer seam).
+    /// Recorded deviation S19g: no spell-focus gameobject map/orientation
+    /// source and no GO-AI just-summoned notification (no consumer seam);
+    /// caster position (or client dest) is the supported placement.
     pub(crate) fn summon_object_wild_effect(
         &mut self,
         caster: ObjectGuid,

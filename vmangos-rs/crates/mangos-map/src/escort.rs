@@ -11,23 +11,18 @@
 //! and `creature_script_escort_failed`
 //! (the follower escort-failed hook).
 //!
-//! UNMODELED: combat-assist LOS assist (the
-//! engine-wide aggro scan approximates it), the
-//! default update-escort passive-aggro pull
-//! (nearest-hostile-in-aggro-range select on the
-//! escort; normal creature aggro already targets the
-//! escort), can-assist-players flag screen, exact
-//! size-adjusted in-map distance (plain
-//! 3D distance here), disappear-and-die corpse delay
-//! arm (rides `despawn_creature_now`), escort state
-//! surviving creature respawn (respawn clears it; our
-//! entry is dropped on despawn/death,
-//! same observable), delay-before-first-waypoint
-//! per-script values (ctor 2500 used; scripts calling
-//! the setter record at their site), the
-//! point-generator resume after combat (our tick
-//! re-issues the waypoint move, so waypoint-start
-//! can refire where the original silently resumes).
+//! Recorded deviation S19g: combat-assist LOS assist (engine-wide aggro scan
+//! approximates it), default update-escort passive-aggro pull
+//! (nearest-hostile-in-aggro-range select on the escort; normal creature
+//! aggro already targets the escort), can-assist-players flag screen, plain
+//! 3D distance instead of size-adjusted in-map distance,
+//! disappear-and-die corpse delay arm (rides `despawn_creature_now`),
+//! escort state cleared on respawn (entry dropped on despawn/death, same
+//! observable), 2500 ms delay-before-first-waypoint (scripts calling the
+//! setter record at their site), point-generator resume after combat (tick
+//! re-issues the waypoint move, so waypoint-start can refire where the
+//! original silently resumes); no escort motion/aggro seam exists for these
+//! arms in this tree.
 
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
@@ -120,7 +115,7 @@ pub enum EscortKind {
 
 impl Map {
     /// Plain 3D distance between two units (reduced
-    /// distance check; see module UNMODELED note).
+    /// distance check; see module Recorded deviation S19g note).
     fn escort_unit_distance(&self, a: ObjectGuid, b: ObjectGuid) -> Option<f32> {
         let pa = self.unit_position(a)?;
         let pb = self.unit_position(b)?;

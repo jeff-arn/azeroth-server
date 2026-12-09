@@ -9,7 +9,7 @@
 //! conditional fills are eager for allowed looters and lazy for later
 //! viewers through the take/view guards below.
 //!
-//! Recorded UNMODELED at this layer: AI loot-fill overrides,
+//! Recorded deviation S19g (UNMODELED) at this layer: AI loot-fill overrides,
 //! spawn pre-generation for wielded loot, actor-side round-robin
 //! looter rotation (group-rule chests fill for the whole group instead;
 //! the creature round-robin player here is the kill-time tap recipient),
@@ -540,7 +540,7 @@ impl Map {
         if !tap.recipient.is_empty() && self.pet_owner(tap.recipient) == Some(player) {
             return true;
         }
-        // BG-group arm UNMODELED (no BG group match).
+        // Recorded deviation S19g (UNMODELED): BG-group arm (no BG group match).
         match tap.group_id {
             None => false,
             Some(g) => self
@@ -575,8 +575,8 @@ impl Map {
     }
 
     /// Whether this player may loot the creature (dynflag gate). The
-    /// script-hook loot-permission arm is UNMODELED (no script-hook
-    /// surface for it yet).
+    /// script-hook loot-permission arm is a Recorded deviation S19g (no
+    /// script-hook surface for it yet).
     pub(crate) fn is_allowed_to_loot(&self, player: ObjectGuid, creature: ObjectGuid) -> bool {
         if self.unit_is_alive(creature) {
             return false;
@@ -2130,7 +2130,7 @@ impl Map {
             self.do_loot_release(player);
         }
         if !guid.is_creature() {
-            // Player/corpse arms UNMODELED (insignia);
+            // Recorded deviation S19g (UNMODELED): player/corpse arms (insignia);
             // spell windows target units only (
             //, ).
             if kind == CreatureLootKind::Corpse {
@@ -2166,8 +2166,8 @@ impl Map {
             self.send_loot_release(player, guid);
             return;
         }
-        // The AI `CanBeLooted` arm is
-        // UNMODELED: no script-hook surface for it yet.
+        // The AI `CanBeLooted` arm is a
+        // Recorded deviation S19g: no script-hook surface for it yet.
         let recipient = if kind == CreatureLootKind::Pickpocket {
             None
         } else {
@@ -2268,7 +2268,7 @@ impl Map {
                 // quest-only when the window is empty
                 // or the viewer is not the original
                 // looter. Permission is always OWNER
-                // and instance binding is UNMODELED
+                // and instance binding is a Recorded deviation S19g
                 // (; no binding state may
                 // be added under the append-only lock).
                 if !self.pickpocketed.contains(&guid) {
@@ -2320,7 +2320,7 @@ impl Map {
     // carry the internal `LOOT_SKINNING` type, so the
     // wire byte is [`LOOT_PICKPOCKETING`] and no
     // `UNIT_FLAG_LOOTING` is set.
-    // UNMODELED: `BindToInstanceOrRaid` (no binding
+    // Recorded deviation S19g: no `BindToInstanceOrRaid` (no binding
     // state may be added under the append-only lock),
     // `UpdateLooterGuid` rotation (group-rule
     // chests fill for the whole group with
@@ -3275,8 +3275,9 @@ impl Map {
     }
 
     /// `CMSG_LOOT_MONEY` creature arm: a live pickpocket victim pays its
-    /// window out solo (no group split; the rogue-class bonus is UNMODELED
-    /// here — the pickpocket mark from the spell window is the gate);
+    /// window out solo (no group split; the rogue-class bonus is a Recorded
+    /// deviation S19g here — the pickpocket mark from the spell window is
+    /// the gate);
     /// corpses take the group-split path.
     /// GO chests pay out of the stored window at the use band (gated on
     /// owner-or-interaction distance; the owner arm is fishing-only and
@@ -4256,8 +4257,8 @@ impl Map {
         }
         // `ok_loot`: live
         // victims serve takes only out of a pickpocket
-        // window (mark-gated; the 's rogue-class
-        // half is UNMODELED as in the money arm).
+        // window (mark-gated; the rogue-class
+        // half is a Recorded deviation S19g as in the money arm).
         if self.unit_is_alive(guid) && !self.pickpocketed.contains(&guid) {
             self.send_loot_error(player, guid, loot_error::DIDNT_KILL);
             return;

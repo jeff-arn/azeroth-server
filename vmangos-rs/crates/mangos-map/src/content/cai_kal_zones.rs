@@ -4183,8 +4183,8 @@ impl Map {
     }
 
     /// `omen_on_remove_from_world`.
-    /// NO-DISPATCHER-YET (no remove-from-world hook in the
-    /// dispatcher; pinned here by direct loopback call).
+    /// Recorded deviation (S19f: no remove-from-world hook in the
+    /// dispatcher — JEF-290 seam; pinned here by direct loopback call).
     #[allow(clippy::unused_self)]
     #[allow(dead_code)] // NO-DISPATCHER-YET in lib builds; pinned by the S19c loopback test.
     pub(crate) fn omen_on_remove_from_world(&mut self, _guid: ObjectGuid) {

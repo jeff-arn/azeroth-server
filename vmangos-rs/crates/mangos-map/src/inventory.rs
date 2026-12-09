@@ -866,8 +866,9 @@ impl Map {
         // Check order: stunned / combat gates, slot
         // search, use check, occupied-slot, then
         // unique-equipped.
-        // UNMODELED: the similar-items check precedes
-        // these.
+        // Recorded deviation S19g: no similar-items check before these;
+        // the slot-search/use/unique-equipped order above is the supported
+        // behavior, no similar-items seam exists in this lane.
         if player.unit.is_in_combat() && proto.class == 2 && proto.subclass == 10 {
             // Staves cannot swap in combat (quirk).
             // (Weapon-class arm below covers the rest.)
