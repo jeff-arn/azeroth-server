@@ -6,7 +6,7 @@ use super::*;
 impl Map {
     // ===== spell_warlock_inferno spells: 1122, 24670
 
-    // NEEDS-HOST: OnSummon(Creature) seam: the summon-effect path hands the
+    // OnSummon seam (wired): the summon-effect path hands the
     // freshly summoned creature (caster in scope).
     /// `spell_warlock_inferno`: binds the Infernal with a free Enslave plus
     /// its root and burn-in visuals.
@@ -72,7 +72,7 @@ impl Map {
     }
 
     // ===== spell_chained_essence_of_eranikus spells: 12766
-    // NEEDS-HOST: OnSummon seam: summon-effect path.
+    // OnSummon seam (wired): summon-effect path.
     fn chained_essence_of_eranikus_on_summon(
         &mut self,
         caster: ObjectGuid,
@@ -90,7 +90,7 @@ impl Map {
     }
 
     // ===== spell_release_umis_yeti spells: 17166
-    // NEEDS-HOST: OnSummon seam: summon-effect path.
+    // OnSummon seam (wired): summon-effect path.
     fn release_umis_yeti_on_summon(
         &mut self,
         caster: ObjectGuid,
@@ -122,7 +122,7 @@ impl Map {
     }
 
     // ===== spell_vanquished_tentacle_of_cthun spells: 26391
-    // NEEDS-HOST: OnSummon seam: summon-effect path.
+    // OnSummon seam (wired): summon-effect path.
     fn vanquished_tentacle_of_cthun_on_summon(
         &mut self,
         caster: ObjectGuid,

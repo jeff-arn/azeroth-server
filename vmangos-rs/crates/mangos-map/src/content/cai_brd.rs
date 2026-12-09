@@ -73,7 +73,7 @@ const MALGEN_SPELL_MULTI_SHOT: u32 = 20_735;
 const MALGEN_SPELL_FEIGN_DEATH: u32 = 5384;
 const MALGEN_SPELL_FROST_TRAP: u32 = 13_809;
 // `SPELL_MALGEN_LONGSPEAR_PET`: / `SPELL_MALGEN_LONGSPEAR_SHOOT`
-// (6660): never cast; dropped (see unresolved).
+// (6660): never cast; dropped (oracle-dead, S19e D7).
 const MALGEN_NPC_GNASHJAW: u32 = 16_095;
 /// `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT`.
 const MALGEN_TEMPSUMMON_TIMED_OOC: u32 = 4;
@@ -893,9 +893,9 @@ impl Map {
             }
         };
         if intercept_due {
-            // NEEDS-MAP-HELPER: `GetPlayerAtMinimumRange(8.0f)` :
-            // nearest hostile player at least 8.0 away; no helper.
-            let target: Option<ObjectGuid> = None;
+            // Intercept target (`arena_challenge_ai.cpp:75`):
+            // nearest hostile player at least 8.0 away.
+            let target = self.player_at_minimum_range(guid, 8.0);
             if let Some(target) = target {
                 if self.do_cast_spell_if_can(guid, THELDREN_SPELL_CHARGE, CastTarget::Unit(target))
                 {
@@ -1420,8 +1420,9 @@ impl Map {
             }
         };
         if aimed_due {
-            // NEEDS-MAP-HELPER: `GetPlayerAtMinimumRange(8.0f)`.
-            let target: Option<ObjectGuid> = None;
+            // Aimed-shot target (`arena_challenge_ai.cpp:439`):
+            // nearest hostile player at least 8.0 away.
+            let target = self.player_at_minimum_range(guid, 8.0);
             if let Some(target) = target {
                 if self.do_cast_spell_if_can(
                     guid,
@@ -1447,8 +1448,9 @@ impl Map {
             }
         };
         if multi_due {
-            // NEEDS-MAP-HELPER: `GetPlayerAtMinimumRange(8.0f)`.
-            let target: Option<ObjectGuid> = None;
+            // Multi-shot target (`arena_challenge_ai.cpp:449`):
+            // nearest hostile player at least 8.0 away.
+            let target = self.player_at_minimum_range(guid, 8.0);
             if let Some(target) = target {
                 if self.do_cast_spell_if_can(
                     guid,
@@ -1677,7 +1679,8 @@ impl Map {
     /// `DoPotionOfLoveIfCan`: external entry (gossip/
     /// quest); implemented as a `Map` helper.
     #[allow(dead_code)] // wired by the nagmara gossip/quest handlers
-    fn nagmara_do_potion_of_love(&mut self, guid: ObjectGuid) {
+    /// `nagmara_do_potion_of_love`: gossip select/rewarded glue.
+    pub(crate) fn nagmara_do_potion_of_love(&mut self, guid: ObjectGuid) {
         let rocknot = self
             .brd_get_data64(BRD_DATA_ROCKNOT)
             .unwrap_or(ObjectGuid::EMPTY);
@@ -2059,9 +2062,9 @@ impl Map {
     }
 
     /// `WarnThief`: external entry (ale-mug GO
-    /// handler); implemented as a `Map` helper.
-    #[allow(dead_code)] // wired by the ale-mug GO handler
-    fn plugger_warn_thief(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    /// handler); implemented as a `Map` helper
+    /// (`blackrock_depths.cpp:1578-1582`, wired S19e).
+    pub(crate) fn plugger_warn_thief(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         let yell = PLUGGER_RANDOM_YELLS[self.rng.urand(0, 2) as usize];
         self.do_script_text(yell, guid, None, -1);
         // `set_facing_to_object(pPlayer)`.
@@ -2069,9 +2072,8 @@ impl Map {
     }
 
     /// `AttackThief`: external entry; implemented as
-    /// a `Map` helper.
-    #[allow(dead_code)] // wired by the ale-mug GO handler
-    fn plugger_attack_thief(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    /// a `Map` helper (`blackrock_depths.cpp:1585-1594`, wired S19e).
+    pub(crate) fn plugger_attack_thief(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if player.is_empty() {
             return;
         }
@@ -2083,14 +2085,13 @@ impl Map {
         self.do_script_text(yell, guid, None, -1);
         // `set_facing_to_object(pPlayer)`.
         self.set_facing_to_object(guid, player);
-        // NEEDS-MAP-HELPER: `SetFactionTemporary(FACTION_DARK_IRON,
-        // TEMPFACTION_RESTORE_RESPAWN)` : no
-        // temporary-faction helper; the sticky write is the
-        // reachable part (restore semantics unresolved).
-        let _ = self.object_set_field(
+        // `SetFactionTemporary(FACTION_DARK_IRON,
+        // TEMPFACTION_RESTORE_RESPAWN)` (`blackrock_depths.cpp:1591`)
+        // via the S6 temporary-faction stage.
+        self.set_faction_temporary(
             guid,
-            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
             BRD_FACTION_DARK_IRON,
+            crate::state::TEMPFACTION_RESTORE_RESPAWN,
         );
         self.attack_start(guid, player);
     }
@@ -2248,12 +2249,13 @@ impl Map {
                 if caught {
                     self.do_script_text(PLUGGER_YELL_PICKPOCKETED, guid, None, -1);
                     // `SetFactionTemporary(FACTION_DARK_IRON,
-                    // TEMPFACTION_RESTORE_RESPAWN)` : sticky
-                    // write only (restore semantics unresolved).
-                    let _ = self.object_set_field(
+                    // TEMPFACTION_RESTORE_RESPAWN)`
+                    // (`blackrock_depths.cpp:1660`) via the S6
+                    // temporary-faction stage.
+                    self.set_faction_temporary(
                         guid,
-                        u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
                         BRD_FACTION_DARK_IRON,
+                        crate::state::TEMPFACTION_RESTORE_RESPAWN,
                     );
                     if let Some(s) = self.plugger_spazzring_state_mut(guid) {
                         s.pickpocket_timer_ms = 0;
@@ -2419,8 +2421,10 @@ impl Map {
     /// `emperor_thaurissan_aggro`.
     pub(super) fn emperor_thaurissan_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.do_script_text(EMPEROR_SAY_AGGRO, guid, None, -1);
-        // NEEDS-MAP-HELPER: `CallForHelp(VISIBLE_RANGE)` :
-        // no call-for-help helper.
+        // `CallForHelp(VISIBLE_RANGE)` (`boss_emperor_dagran_thaurissan.cpp:65`,
+        // S19e): VISIBLE_RANGE is 166.0 (`ScriptMgr.h:70`); helper is
+        // `call_assistance` (S19d Razuvious precedent).
+        self.call_assistance(guid, 166.0);
     }
 
     /// `emperor_thaurissan_just_died`.
@@ -2450,8 +2454,8 @@ impl Map {
     }
 
     /// `emperor_thaurissan_update`.
-    /// The `m_ui_ironfoe_timer` block is commented out
-    /// ; dropped (see unresolved).
+    /// Oracle-dead (S19e, D7): the `m_ui_ironfoe_timer` block is commented
+    /// out at `boss_emperor_dagran_thaurissan.cpp:119-126`; dropped.
     pub(super) fn emperor_thaurissan_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
@@ -2514,7 +2518,9 @@ impl Map {
             }
         };
         if help_due {
-            // NEEDS-MAP-HELPER: `CallForHelp(VISIBLE_RANGE)`.
+            // `CallForHelp(VISIBLE_RANGE)` (`boss_emperor_dagran_thaurissan.cpp:112`,
+            // S19e) via `call_assistance`.
+            self.call_assistance(guid, 166.0);
             if let Some(s) = self.emperor_thaurissan_state_mut(guid) {
                 s.call_for_help_timer_ms = 20_000;
             }
@@ -3003,9 +3009,8 @@ impl Map {
         }
     }
 
-    /// `doomrel_just_reached_home`.
-    /// NO-DISPATCHER-YET: no `creature_script_just_reached_home`
-    /// dispatcher exists (integrator adds dispatch).
+    /// `doomrel_just_reached_home` (already wired: dispatcher is
+    /// `creature_script_just_reached_home`, `content.rs:5979`; S19e).
     pub(super) fn doomrel_just_reached_home(&mut self, _guid: ObjectGuid) {
         self.brd_set_data(BRD_TYPE_TOMB_OF_SEVEN, BRD_FAIL);
     }

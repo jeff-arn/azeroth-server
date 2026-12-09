@@ -26,7 +26,28 @@ impl World {
             .and_then(|map_id| self.maps.get_mut(&map_id))
             .and_then(|map| map.gossip_script_on_hello(player, npc_guid));
         if let Some(menu) = menu {
-            self.send_gossip_menu(id, npc_guid, &menu);
+            // `PrepareQuestMenu` coverage: the oracle script hellos show
+            // quest rows alongside the script menu whenever the creature
+            // is a quest giver (dying archaeologist, nagmara, vael,
+            // kromcrush, windsor, Krug, AQ collectors — each cited at
+            // its gossip site). The quest rows ride the gossip message
+            // instead of a second packet, same as the default arm.
+            // `UNIT_NPC_FLAG_QUESTGIVER` (`UnitDefines.h`).
+            const UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x2;
+            let mut quests: Vec<(u32, u8)> = Vec::new();
+            if let Some(map_id) = self.player_map.get(&actor_low).copied()
+                && let Some(map) = self.maps.get(&map_id)
+                && map.creature_npc_flags(npc_guid) & UNIT_NPC_FLAG_QUESTGIVER != 0
+                && let Some(player) = map.player(player)
+                && let Some(creature) = map.creature(npc_guid)
+            {
+                let entry = creature.original_entry;
+                let stores = &self.deps.world_stores;
+                let starts = quest_rel_starts(&stores.quest_relations, entry, false);
+                let ends = quest_rel_ends(&stores.quest_relations, entry, false);
+                quests = quest_prepare_menu(player, starts, ends, &stores.quest_templates);
+            }
+            self.send_gossip_menu_with_quests(id, npc_guid, &menu, &quests);
             return;
         }
         let Some(menu) = self
@@ -297,13 +318,25 @@ impl World {
         }
     }
 
-    /// Gossip-menu wire shape (no quest items in the script
-    /// subset) + menu state store.
+    /// Gossip-menu wire shape (select follow-ups carry no quest rows —
+    /// the oracle select arms clear the menus first) + menu state store.
     fn send_gossip_menu(
         &mut self,
         id: SessionId,
         npc_guid: ObjectGuid,
         menu: &mangos_map::gossip::GossipMenuData,
+    ) {
+        self.send_gossip_menu_with_quests(id, npc_guid, menu, &[]);
+    }
+
+    /// Script-hello menu send with quest rows (`PrepareQuestMenu`
+    /// coverage — see `on_gossip_hello`).
+    fn send_gossip_menu_with_quests(
+        &mut self,
+        id: SessionId,
+        npc_guid: ObjectGuid,
+        menu: &mangos_map::gossip::GossipMenuData,
+        quests: &[(u32, u8)],
     ) {
         if let Some(entry) = self.sessions.get_mut(&id) {
             entry.gossip_menu = Some((
@@ -327,13 +360,29 @@ impl World {
             writer.write_u8(0);
             writer.write_cstring(&item.text);
         }
-        writer.write_u32_le(0);
+        let quest_rows: Vec<_> = quests
+            .iter()
+            .filter_map(|(quest_id, icon)| {
+                self.deps
+                    .world_stores
+                    .quest_templates
+                    .get(*quest_id)
+                    .map(|q| (*quest_id, *icon, q.quest_level, &q.title))
+            })
+            .collect();
+        writer.write_u32_le(u32::try_from(quest_rows.len()).unwrap_or(0));
+        for (quest_id, icon, quest_level, title) in &quest_rows {
+            writer.write_u32_le(*quest_id);
+            writer.write_u32_le(u32::from(*icon));
+            writer.write_u32_le(*quest_level);
+            writer.write_cstring(title);
+        }
         let mut reply = WorldPacket::new(opcode_id::SMSG_GOSSIP_MESSAGE);
         reply.take_writer(writer);
         self.reply_packet(id, reply);
     }
 
-    fn clear_gossip_menu(&mut self, id: SessionId) {
+    pub(super) fn clear_gossip_menu(&mut self, id: SessionId) {
         if let Some(entry) = self.sessions.get_mut(&id) {
             entry.gossip_menu = None;
         }

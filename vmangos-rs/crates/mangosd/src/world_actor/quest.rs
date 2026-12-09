@@ -318,6 +318,18 @@ impl World {
     }
 
     /// Quest-invalid reply: the reason code.
+    /// `Player::SendQuestFailedAtTaker(questId, reason)`
+    /// (`Player.cpp:14273-14280`): `SMSG_QUESTGIVER_QUEST_FAILED` with the
+    /// quest id and the `INVALIDREASON_*` code.
+    fn quest_failed_at_taker(&mut self, id: SessionId, quest_id: u32, reason: u32) {
+        let mut writer = PacketWriter::new();
+        writer.write_u32_le(quest_id);
+        writer.write_u32_le(reason);
+        let mut packet = WorldPacket::new(opcode_id::SMSG_QUESTGIVER_QUEST_FAILED);
+        packet.take_writer(writer);
+        self.reply_packet(id, packet);
+    }
+
     fn quest_invalid(&mut self, id: SessionId, reason: u32) {
         let mut writer = PacketWriter::new();
         writer.write_u32_le(reason);
@@ -965,7 +977,15 @@ impl World {
             return;
         }
         if self.quest_add(id, actor_low, &q) {
-            // Accept-script seam (runs after the quest add).
+            // Accept-script seam (runs after the quest add,
+            // `Player::AddQuest`,
+            // `vmangos/src/game/Objects/Player.cpp:12790-12806`): the
+            // `OnQuestAccept` hook fires first and its return is
+            // discarded by the oracle, then a nonzero `StartScript`
+            // starts the DB quest-start script with the giver as source
+            // and the player as target. Only creature/GO reach the seam
+            // (`quest_object`), so the oracle `ToWorldObject` arm is
+            // trivially satisfied.
             let player = player_guid(actor_low);
             if let Some(map) = self
                 .player_map
@@ -977,6 +997,9 @@ impl World {
                     map.go_quest_script_on_accept(player, npc_guid, quest_id);
                 } else {
                     map.quest_script_on_accept(player, npc_guid, quest_id);
+                }
+                if q.start_script != 0 {
+                    map.scripts_start_quest_start(q.start_script, npc_guid, player);
                 }
             }
         }
@@ -1140,21 +1163,43 @@ impl World {
         let Some(q) = stores.quest_templates.get(quest_id).cloned() else {
             return;
         };
+        // `CanRewardQuest(pQuest, reward, true)` with the full-bag check
+        // (`QuestHandler.cpp:434-449`): each failure signal goes out, then
+        // the offer is re-sent.
         let mut reason = 0u32;
-        let can_reward = self
+        let space = self
             .player_map
             .get(&actor_low)
             .copied()
             .and_then(|map_id| self.maps.get(&map_id))
             .and_then(|map| map.player(player_guid(actor_low)))
-            .is_some_and(|player| {
-                quest_can_reward(player, &q, &stores.quest_templates, &mut reason)
+            .map_or(QuestRewardSpace::Silent, |player| {
+                quest_can_reward_choice(
+                    player,
+                    &q,
+                    &stores.quest_templates,
+                    &stores.item_prototypes,
+                    choice,
+                    &mut reason,
+                )
             });
         let items = &stores.item_prototypes;
         let rate = self.config.rate_drop_money;
-        if !can_reward {
-            if reason != 0 {
-                self.quest_invalid(id, reason);
+        if space != QuestRewardSpace::Fits {
+            match space {
+                // `Fits` is excluded by the guard above; both arms
+                // re-send the offer with no error packet.
+                QuestRewardSpace::Fits | QuestRewardSpace::Silent => {}
+                QuestRewardSpace::InvalidReason(code) => self.quest_invalid(id, code),
+                QuestRewardSpace::QuestFailed(code) => {
+                    self.quest_failed_at_taker(id, quest_id, code);
+                }
+                QuestRewardSpace::EquipError(code) => {
+                    // Empty item guid mirrors the oracle NULL item
+                    // (`SendEquipError` writes zero guids for it); the
+                    // deliver-missing item has no inventory guid to send.
+                    self.reply_packet(id, equip_error_packet(code, ObjectGuid::EMPTY, 0));
+                }
             }
             let reply = build_quest_offer_reward(npc_guid, &q, true, items, rate);
             self.reply_packet(id, reply);
@@ -1327,6 +1372,26 @@ impl World {
             reply.take_writer(writer);
             self.reply_packet(id, reply);
         }
+        // Rewarded-script seam runs before the reward spell
+        // (`Player::RewardQuest`, `Player.cpp:13102-13108`): the hook
+        // return gates the `quest_end_scripts` run — unhandled (false)
+        // plus a nonzero `CompleteScript` starts the DB quest-end script
+        // with the ender as source and the player as target.
+        if let Some(map) = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_id| self.maps.get_mut(&map_id))
+        {
+            let handled = if npc_guid.is_game_object() {
+                map.go_quest_script_on_rewarded(player_guid, npc_guid, q.entry)
+            } else {
+                map.quest_script_on_rewarded(player_guid, npc_guid, q.entry)
+            };
+            if !handled && q.complete_script != 0 {
+                map.scripts_start_quest_end(q.complete_script, npc_guid, player_guid);
+            }
+        }
         // Reward spell (questgiver-cast variant when
         // RewSpellCast is set, else self-cast).
         if q.rew_spell_cast != 0 {
@@ -1372,20 +1437,6 @@ impl World {
                     triggered_by_spell: 0,
                 },
             );
-        }
-        // Rewarded-script seam (runs at the end of the reward
-        // step).
-        if let Some(map) = self
-            .player_map
-            .get(&actor_low)
-            .copied()
-            .and_then(|map_id| self.maps.get_mut(&map_id))
-        {
-            if npc_guid.is_game_object() {
-                map.go_quest_script_on_rewarded(player_guid, npc_guid, q.entry);
-            } else {
-                map.quest_script_on_rewarded(player_guid, npc_guid, q.entry);
-            }
         }
         // Next-quest chaining lives in the choose handler
         // (`GetNextQuest`).

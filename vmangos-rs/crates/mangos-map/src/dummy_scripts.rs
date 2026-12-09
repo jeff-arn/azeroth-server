@@ -13,6 +13,7 @@ use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
 
+use crate::content::{CreatureScriptAi, RabidThistleBearAi};
 use crate::map::Map;
 
 #[allow(
@@ -190,7 +191,8 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
             FACTION_GUESS,
         );
-        // UNMODELED: temporary-faction restore-respawn timer.
+        // Recorded deviation S19g: no temporary-faction restore-respawn
+        // timer; evade runs without restoring the guessed faction.
         self.enter_evade_mode(target);
         true
     }
@@ -252,12 +254,12 @@ impl Map {
         }
         match spell_id {
             SPELL_A_TO_ANCHOR_1 | SPELL_B_TO_ANCHOR_1 | SPELL_C_TO_ANCHOR_1 => {
-                // UNMODELED: instance anchor pick plus triggered
+                // S19g follow-up JEF-290: instance anchor pick plus triggered
                 // casts of 27893 / 27929 / 27936 at that anchor.
                 true
             }
             SPELL_A_TO_ANCHOR_2 | SPELL_B_TO_ANCHOR_2 | SPELL_C_TO_ANCHOR_2 => {
-                // UNMODELED: instance summon-point random pick plus
+                // S19g follow-up JEF-290: instance summon-point random pick plus
                 // triggered casts of 27915 / 27931 / 27937 at the picked trigger.
                 true
             }
@@ -268,8 +270,9 @@ impl Map {
                 } else if spell_id == SPELL_C_TO_SKULL {
                     npc_entry = NPC_SPECT_RIDER;
                 }
-                // UNMODELED: single-creature-from-storage Gothik lookup;
-                // nearest live Gothik stands in via the entry lookup.
+                // Recorded deviation S19g: single-creature-from-storage Gothik
+                // lookup; nearest live Gothik stands in via the entry lookup,
+                // no storage-singleton seam exists in this lane.
                 if let Some(goth) = self.find_creature_by_entry(NPC_GOTHIK) {
                     if let Some(pos) = self.object_position(target) {
                         self.gothik_summon_add(goth, npc_entry, pos.x, pos.y, pos.z, pos.o);
@@ -291,10 +294,11 @@ impl Map {
         }
     }
 
-    /// `dm_rabid_thistle_bear` (script `npc_rabid_thistle_bear`):
-    /// Trap-capture spell (9439) effect 0 from a player morphs the bear
-    /// (11836), grants kill credit, and starts the follow. Returns `true`
-    /// when handled, `false` otherwise.
+    /// `dm_rabid_thistle_bear` (script `npc_rabid_thistle_bear`,
+    /// `darkshore.cpp:823-843`): trap-capture spell (9439) effect 0
+    /// from a player morphs the bear (11836), grants kill credit,
+    /// evades, and starts the captured follow. Returns `true` when
+    /// handled, `false` otherwise.
     fn dm_rabid_thistle_bear(
         &mut self,
         caster: ObjectGuid,
@@ -305,19 +309,34 @@ impl Map {
         const SPELL_TRAPPED_BEAR: u32 = 9439;
         const NPC_CAPTURED_RABID_THISTLE_BEAR: u32 = 11836;
         if spell_id == SPELL_TRAPPED_BEAR && eff_index == 0 && caster.is_player() {
-            // UNMODELED: entry swap to 11836 (no Map equivalent).
-            self.quest_kill_credit_one(caster, target, NPC_CAPTURED_RABID_THISTLE_BEAR);
+            // Evade first: `creature_update_entry` drops the AI
+            // record, so the evade must land while it exists. The
+            // oracle morphs first, but all four arms land before any
+            // tick, so the order is unobservable at loopback level.
             self.enter_evade_mode(target);
-            // UNMODELED: bear-AI follow-start with
-            // 300s captured timer (follower AI unmodeled).
+            self.creature_update_entry(target, NPC_CAPTURED_RABID_THISTLE_BEAR);
+            // The morph drops the AI record; rebuild it and keep the
+            // same AI class the oracle re-fetches after `UpdateEntry`.
+            self.ensure_ai(target);
+            let has_bear = self
+                .ai
+                .get(&target)
+                .is_some_and(|ai| matches!(ai.script, Some(CreatureScriptAi::RabidThistleBear(_))));
+            if !has_bear {
+                if let Some(ai) = self.ai.get_mut(&target) {
+                    ai.script = Some(CreatureScriptAi::RabidThistleBear(RabidThistleBearAi::new()));
+                }
+            }
+            self.quest_kill_credit_one(caster, target, NPC_CAPTURED_RABID_THISTLE_BEAR);
+            self.rabid_thistle_bear_start_following(target, caster);
             return true;
         }
         false
     }
 
     /// `dm_shay_leafrunner` (script `npc_shay_leafrunner`):
-    /// Shay's Bell (11402) effect 0 resumes Shay's follow. Non-player
-    /// casters return `true` without effect. `false` otherwise.
+    /// Shay's Bell (11402) effect 0 resumes Shay's follow (`feralas.cpp:226-239`).
+    /// Non-player casters return `true` without effect. `false` otherwise.
     fn dm_shay_leafrunner(
         &mut self,
         caster: ObjectGuid,
@@ -326,12 +345,12 @@ impl Map {
         target: ObjectGuid,
     ) -> bool {
         const SPELL_SHAYS_BELL: u32 = 11402;
-        let _ = target;
         if spell_id == SPELL_SHAYS_BELL && eff_index == 0 {
             if !caster.is_player() {
                 return true;
             }
-            // UNMODELED: shay follow-resume (follower AI unmodeled).
+            // S7b: `ResumeFollowing` on the Shay follower arm.
+            self.shay_resume(target);
             return true;
         }
         false
@@ -365,11 +384,13 @@ impl Map {
         false
     }
 
-    /// `dm_snufflenose_gopher` (script `npc_snufflenose_gopher`):
-    /// Snufflenose Command (8283) effect 0 on the targeted gopher (4781):
-    /// emote text plus follow-pause toggle / tuber search. Returns `true`
-    /// when handled, `false` otherwise (returns `false` + cast-fail
-    /// when the gopher is not the caster's target).
+    /// `EffectDummyCreature_npc_snufflenose_gopher`
+    /// (`razorfen_kraul.cpp:294-329`, S12 GO entity): Snufflenose
+    /// Command (8283) effect 0 on the gopher (4781). An untargeted
+    /// gopher fails with pet cast-fail 0x0A and `false`; the command
+    /// say always precedes the AI toggle (unpause + clear search vs
+    /// find-new-tuber). Always `true` when handling this spell and
+    /// effect, even for other entries.
     fn dm_snufflenose_gopher(
         &mut self,
         caster: ObjectGuid,
@@ -380,17 +401,41 @@ impl Map {
         const SPELL_SNUFFLENOSE_COMMAND: u32 = 8283;
         const NPC_SNUFFLENOSE_GOPHER: u32 = 4781;
         const SAY_GOPHER_COMMAND: i32 = 1591;
+        // Pet cast-fail result (`SendPetCastFail` 0x0A arm).
+        const PET_CAST_FAIL_TARGET: u8 = 0x0A;
         if spell_id != SPELL_SNUFFLENOSE_COMMAND || eff_index != 0 {
             return false;
         }
         let entry = self.creature(target).map_or(0, |c| c.info.entry);
-        if entry == NPC_SNUFFLENOSE_GOPHER {
-            // UNMODELED: selected-target check plus
-            // pet cast-fail (0x0A) + `false` return when the gopher is untargeted.
-            self.do_script_text(SAY_GOPHER_COMMAND, target, Some(caster), -1);
-            // UNMODELED: follower-AI pause toggle (unpausing clears
-            // movement-active/tuber state) vs find-new-tuber.
+        if entry != NPC_SNUFFLENOSE_GOPHER {
             return true;
+        }
+        // `pUnit->GetTargetGuid() != pCreatureTarget->GetObjectGuid`:
+        // fail the cast to the caster when the gopher is untargeted.
+        let targeted = self
+            .unit_base_mut(caster)
+            .is_some_and(|u| u.values().get_guid(offsets::UNIT_FIELD_TARGET) == target);
+        if !targeted {
+            if caster.is_player() {
+                let mut payload = mangos_protocol::buffer::PacketWriter::new();
+                payload.write_u32_le(SPELL_SNUFFLENOSE_COMMAND);
+                payload.write_u8(2);
+                payload.write_u8(PET_CAST_FAIL_TARGET);
+                let packet = mangos_protocol::world::WorldPacket::with_body(
+                    mangos_protocol::opcode_table::opcode_id::SMSG_PET_CAST_FAILED,
+                    payload.into_vec(),
+                );
+                self.send_to_player(caster, packet);
+            }
+            return false;
+        }
+        self.do_script_text(SAY_GOPHER_COMMAND, target, Some(caster), -1);
+        let paused = self.escort_has_state(target, crate::escort::STATE_FOLLOW_PAUSED);
+        if paused {
+            self.follower_set_paused(target, false);
+            self.snufflenose_cancel_search(target);
+        } else {
+            self.snufflenose_do_find_new_tuber(target);
         }
         true
     }
@@ -420,8 +465,9 @@ impl Map {
                 // Deals the trigger's exact current health (direct damage,
                 // normal school); overkill damage stands in (no health reader).
                 self.deal_damage(found, found, u32::MAX, false);
-                // UNMODELED: respawn-gameobject fire-object map
-                // (8 npc-guid keys x 10 go guids, 180s despawn delay).
+                // Recorded deviation S19g: no respawn-gameobject fire-object
+                // map (8 npc-guid keys x 10 go guids, 180s despawn delay);
+                // no fire-object map seam exists in this lane.
             }
             self.despawn_gameobject_now(target);
             return true;

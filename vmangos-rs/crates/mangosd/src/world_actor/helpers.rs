@@ -393,6 +393,178 @@ pub(super) fn quest_can_reward(
     true
 }
 
+/// `Player::CanRewardQuest(pQuest, reward, msg=true)` item half
+/// (`Player.cpp:12506-12668`): stack-aware space plan per reward item
+/// over the live inventory plus the free-slot count guard. The caller
+/// sends the returned signal (`SendCanTakeQuestResponse` /
+/// `SendQuestFailedAtTaker` / `SendEquipError`) then re-sends the offer.
+/// Recorded subsets: the planner is `plan_store_new_item`'s (no keyring,
+/// no bag family, no unique-equipped); a reward item with no prototype
+/// row assumes one new stack (the grant path is prototype-tolerant, so
+/// refusing would regress).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum QuestRewardSpace {
+    /// All checks passed.
+    Fits,
+    /// Send `SMSG_QUESTGIVER_QUEST_INVALID` with this reason (money arm).
+    InvalidReason(u32),
+    /// Send `SMSG_QUESTGIVER_QUEST_FAILED` (bag-full 4 / duplicate 17).
+    QuestFailed(u32),
+    /// Send `SMSG_INVENTORY_CHANGE_FAILURE` (deliver-missing 23, final
+    /// slot guard 50).
+    EquipError(u8),
+    /// Re-send the offer with no packet (checks the oracle does not
+    /// signal, e.g. reward status).
+    Silent,
+}
+
+/// One reward item's space verdict.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SpaceVerdict {
+    /// Fits; carries the new-stack count for the slot guard.
+    Fits(u32),
+    /// `EQUIP_ERR_INVENTORY_FULL`.
+    Full,
+    /// `EQUIP_ERR_CANT_CARRY_MORE_OF_THIS`.
+    Duplicate,
+}
+
+/// `Player::CanStoreNewItem` space verdict for one reward item.
+fn quest_reward_space(
+    inv: &[mangos_db::character_load::InventoryRow],
+    prototypes: &mangos_world_data::item_prototype::ItemPrototypes,
+    item_id: u32,
+    count: u32,
+) -> SpaceVerdict {
+    let Some(proto) = prototypes.get(item_id) else {
+        // No prototype row: assume one new stack (see enum docs).
+        return SpaceVerdict::Fits(1);
+    };
+    if proto.max_count > 0 {
+        let carried: u32 = inv
+            .iter()
+            .filter(|row| row.item.item_id == item_id)
+            .map(|row| row.item.count)
+            .sum();
+        if count > proto.max_count.saturating_sub(carried) {
+            return SpaceVerdict::Duplicate;
+        }
+    }
+    if count == 0 {
+        return SpaceVerdict::Fits(0);
+    }
+    let plan = plan_store_new_item(inv, proto, count, prototypes);
+    if plan.is_empty() {
+        return SpaceVerdict::Full;
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let stacks = plan.len() as u32;
+    SpaceVerdict::Fits(stacks)
+}
+
+/// Free backpack + equipped-bag slots (`Player::CountFreeInventorySlots`;
+/// bank rows excluded). Mirrors the `plan_store_new_item` container walk.
+fn count_free_inventory_slots(
+    inv: &[mangos_db::character_load::InventoryRow],
+    prototypes: &mangos_world_data::item_prototype::ItemPrototypes,
+) -> u32 {
+    let mut free = 0u32;
+    let mut containers: Vec<(u32, Vec<u32>)> = vec![(0, (23..39).collect())];
+    for bag_slot in 19..23u8 {
+        let Some(bag_row) = inv.iter().find(|row| row.bag == 0 && row.slot == bag_slot) else {
+            continue;
+        };
+        let capacity = prototypes
+            .get(bag_row.item.item_id)
+            .map_or(0, |bag_proto| bag_proto.container_slots);
+        if capacity > 0 {
+            containers.push((bag_row.item.item_guid, (0..capacity).collect()));
+        }
+    }
+    for (bag_key, slots) in &containers {
+        for slot in slots {
+            if !inv
+                .iter()
+                .any(|row| row.bag == *bag_key && u32::from(row.slot) == *slot)
+            {
+                free += 1;
+            }
+        }
+    }
+    free
+}
+
+pub(super) fn quest_can_reward_choice(
+    player: &Player,
+    q: &QuestTemplate,
+    templates: &QuestTemplates,
+    prototypes: &mangos_world_data::item_prototype::ItemPrototypes,
+    choice: u32,
+    reason: &mut u32,
+) -> QuestRewardSpace {
+    // Deliver check with `msg=true` signaling (`Player.cpp:12539-12548`):
+    // a missing deliver item is an equip error, not an invalid reason.
+    if q.is_deliver() {
+        for i in 0..4 {
+            if q.req_item_counts[i] != 0
+                && player.quest_item_count(q.req_item_ids[i]) < q.req_item_counts[i]
+            {
+                // `EQUIP_ERR_ITEM_NOT_FOUND`.
+                return QuestRewardSpace::EquipError(23);
+            }
+        }
+    }
+    if !quest_can_reward(player, q, templates, reason) {
+        if *reason != 0 {
+            return QuestRewardSpace::InvalidReason(*reason);
+        }
+        return QuestRewardSpace::Silent;
+    }
+    let inv = &player.deferred.inventory;
+    let mut rewarded_stacks = 0u32;
+    // Choice arm (`Player.cpp:12551-12566`): one reserved slot whenever
+    // the quest has choice items, plus the chosen item's own stacks.
+    if q.rew_choice_item_ids.iter().any(|id| *id != 0) {
+        rewarded_stacks += 1;
+        if let Some(item_id) = q
+            .rew_choice_item_ids
+            .get(choice as usize)
+            .copied()
+            .filter(|id| *id != 0)
+        {
+            let count = q
+                .rew_choice_item_counts
+                .get(choice as usize)
+                .copied()
+                .unwrap_or(0);
+            match quest_reward_space(inv, prototypes, item_id, count) {
+                SpaceVerdict::Fits(stacks) => rewarded_stacks += stacks,
+                // `INVALIDREASON_QUEST_FAILED_INVENTORY_FULL`.
+                SpaceVerdict::Full => return QuestRewardSpace::QuestFailed(4),
+                // `INVALIDREASON_QUEST_FAILED_DUPLICATE_ITEM`.
+                SpaceVerdict::Duplicate => return QuestRewardSpace::QuestFailed(17),
+            }
+        }
+    }
+    // Fixed-item arms (`Player.cpp:12567-12588`).
+    for (item_id, count) in q.rew_item_ids.iter().zip(q.rew_item_counts.iter()) {
+        if *item_id == 0 {
+            continue;
+        }
+        match quest_reward_space(inv, prototypes, *item_id, *count) {
+            SpaceVerdict::Fits(stacks) => rewarded_stacks += stacks,
+            SpaceVerdict::Full => return QuestRewardSpace::QuestFailed(4),
+            SpaceVerdict::Duplicate => return QuestRewardSpace::QuestFailed(17),
+        }
+    }
+    // Free-slot count guard (`Player.cpp:12658-12666`).
+    if count_free_inventory_slots(inv, prototypes) < rewarded_stacks {
+        // `EQUIP_ERR_INVENTORY_FULL`.
+        return QuestRewardSpace::EquipError(50);
+    }
+    QuestRewardSpace::Fits
+}
+
 /// `Player::CanCompleteRepeatableQuest`.
 pub(super) fn quest_can_complete_repeatable(
     player: &Player,
@@ -1156,5 +1328,352 @@ pub(super) fn is_action_button_data_valid(
         0 => spell_exists(action), // ACTION_BUTTON_SPELL
         64 => item_exists(action), // ACTION_BUTTON_ITEM
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod s11_quest_reward_tests {
+    //! S11 quest-reward space checks (`Player::CanRewardQuest`,
+    //! `Player.cpp:12506-12668`): the deliver-missing equip error, the
+    //! money invalid reason, the choice/fixed full and duplicate quest
+    //! failures, the final free-slot guard, and the prepare-menu row
+    //! icons the script-arm hello fix serves.
+
+    use std::collections::HashMap;
+
+    use mangos_db::character_load::{
+        CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, QuestStatusRow,
+    };
+    use mangos_entities::player::{MaterializeInputs, Player, RestRates};
+    use mangos_world_data::item_prototype::{ItemPrototype, ItemPrototypes};
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+    use mangos_world_data::quest_template::{QuestTemplate, QuestTemplates};
+
+    use super::*;
+
+    const FILLER_ITEM: u32 = 999;
+
+    fn infos() -> PlayerInfos {
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: 0.0,
+                    position_y: 0.0,
+                    position_z: 0.0,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn row(quest: u32, status: i32) -> QuestStatusRow {
+        QuestStatusRow {
+            quest,
+            status,
+            rewarded: 0,
+            explored: 0,
+            timer: 0,
+            mob_count: [0; 4],
+            item_count: [0; 4],
+            reward_choice: 0,
+        }
+    }
+
+    fn inv_row(slot: u8, item_id: u32, count: u32) -> InventoryRow {
+        InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count,
+                duration: 0,
+                charges: String::new(),
+                flags: 0,
+                enchantments: String::new(),
+                random_property_id: 0,
+                durability: 0,
+                text: 0,
+                item_guid: u32::from(slot) + 1,
+                item_id,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one full CharacterRow test literal
+    fn player_with(quest_rows: Vec<QuestStatusRow>, inventory: Vec<InventoryRow>) -> Player {
+        let load = CharacterLoad {
+            row: CharacterRow {
+                guid: 7,
+                account: 42,
+                name: "S11quest".into(),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 12,
+                xp: 0,
+                money: 100,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: 0.0,
+                position_y: 0.0,
+                position_z: 0.0,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 0,
+                power2: 0,
+                power3: 0,
+                power4: 100,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 1,
+                create_time: 0,
+                instance: 0,
+                zone: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: quest_rows,
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory,
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: vec![],
+        };
+        let infos = infos();
+        let inputs = MaterializeInputs {
+            infos: &infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: mangos_entities::player::MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        Player::materialize(load, &inputs).expect("materialize")
+    }
+
+    fn quest(entry: u32) -> QuestTemplate {
+        QuestTemplate {
+            entry,
+            method: 2,
+            min_level: 1,
+            ..Default::default()
+        }
+    }
+
+    fn proto(item_id: u32, stackable: u32, max_count: u32) -> ItemPrototype {
+        ItemPrototype {
+            item_id,
+            stackable,
+            max_count,
+            ..Default::default()
+        }
+    }
+
+    fn check(
+        player: &Player,
+        q: &QuestTemplate,
+        templates: &QuestTemplates,
+        prototypes: &ItemPrototypes,
+        choice: u32,
+    ) -> QuestRewardSpace {
+        let mut reason = 0;
+        quest_can_reward_choice(player, q, templates, prototypes, choice, &mut reason)
+    }
+
+    /// No rewards on a complete quest: fits.
+    #[test]
+    fn reward_free_happy_path_fits() {
+        let q = quest(301);
+        let templates = QuestTemplates::from_entries([q.clone()]);
+        let prototypes = ItemPrototypes::from_entries_for_tests(HashMap::new());
+        let player = player_with(vec![row(301, QUEST_STATUS_COMPLETE)], vec![]);
+        assert_eq!(
+            check(&player, &q, &templates, &prototypes, 0),
+            QuestRewardSpace::Fits
+        );
+    }
+
+    /// Missing deliver items fail before any space check (`EQUIP_ERR(23)`).
+    #[test]
+    fn deliver_missing_is_equip_error() {
+        let mut q = quest(302);
+        q.req_item_ids = [601, 0, 0, 0];
+        q.req_item_counts = [3, 0, 0, 0];
+        let templates = QuestTemplates::from_entries([q.clone()]);
+        let prototypes = ItemPrototypes::from_entries_for_tests(HashMap::new());
+        let player = player_with(
+            vec![row(302, QUEST_STATUS_COMPLETE)],
+            vec![inv_row(23, 601, 1)],
+        );
+        assert_eq!(
+            check(&player, &q, &templates, &prototypes, 0),
+            QuestRewardSpace::EquipError(23)
+        );
+    }
+
+    /// Unaffordable quest cost fails with the money invalid reason (22).
+    #[test]
+    fn money_shortfall_is_invalid_reason() {
+        let mut q = quest(303);
+        q.rew_or_req_money = -500;
+        let templates = QuestTemplates::from_entries([q.clone()]);
+        let prototypes = ItemPrototypes::from_entries_for_tests(HashMap::new());
+        let player = player_with(vec![row(303, QUEST_STATUS_COMPLETE)], vec![]);
+        assert_eq!(
+            check(&player, &q, &templates, &prototypes, 0),
+            QuestRewardSpace::InvalidReason(22)
+        );
+    }
+
+    /// Full bags fail the choice arm with `QUEST_FAILED(4)`.
+    #[test]
+    fn choice_full_bags_is_quest_failed() {
+        let mut q = quest(304);
+        q.rew_choice_item_ids = [501, 0, 0, 0, 0, 0];
+        q.rew_choice_item_counts = [1, 0, 0, 0, 0, 0];
+        let templates = QuestTemplates::from_entries([q.clone()]);
+        let prototypes =
+            ItemPrototypes::from_entries_for_tests(HashMap::from([(501, proto(501, 1, 0))]));
+        let full: Vec<InventoryRow> = (23..39).map(|s| inv_row(s, FILLER_ITEM, 1)).collect();
+        let player = player_with(vec![row(304, QUEST_STATUS_COMPLETE)], full);
+        assert_eq!(
+            check(&player, &q, &templates, &prototypes, 0),
+            QuestRewardSpace::QuestFailed(4)
+        );
+    }
+
+    /// Carrying the unique-item cap fails with `QUEST_FAILED(17)`.
+    #[test]
+    fn duplicate_unique_is_quest_failed() {
+        let mut q = quest(305);
+        q.rew_choice_item_ids = [502, 0, 0, 0, 0, 0];
+        q.rew_choice_item_counts = [1, 0, 0, 0, 0, 0];
+        let templates = QuestTemplates::from_entries([q.clone()]);
+        let prototypes =
+            ItemPrototypes::from_entries_for_tests(HashMap::from([(502, proto(502, 1, 1))]));
+        let player = player_with(
+            vec![row(305, QUEST_STATUS_COMPLETE)],
+            vec![inv_row(23, 502, 1)],
+        );
+        assert_eq!(
+            check(&player, &q, &templates, &prototypes, 0),
+            QuestRewardSpace::QuestFailed(17)
+        );
+    }
+
+    /// Two one-slot fixed rewards with one free slot pass each item plan
+    /// but fail the final free-slot guard (`EQUIP_ERR(50)`).
+    #[test]
+    fn final_slot_guard_is_equip_error() {
+        let mut q = quest(306);
+        q.rew_item_ids = [503, 504, 0, 0];
+        q.rew_item_counts = [1, 1, 0, 0];
+        let templates = QuestTemplates::from_entries([q.clone()]);
+        let prototypes = ItemPrototypes::from_entries_for_tests(HashMap::from([
+            (503, proto(503, 1, 0)),
+            (504, proto(504, 1, 0)),
+        ]));
+        let nearly_full: Vec<InventoryRow> = (23..38).map(|s| inv_row(s, FILLER_ITEM, 1)).collect();
+        let player = player_with(vec![row(306, QUEST_STATUS_COMPLETE)], nearly_full);
+        assert_eq!(
+            check(&player, &q, &templates, &prototypes, 0),
+            QuestRewardSpace::EquipError(50)
+        );
+    }
+
+    /// Prepare-menu rows carry the reward/incomplete/available icons the
+    /// script-arm hello fix serves for questgiver creatures.
+    #[test]
+    fn prepare_menu_row_icons() {
+        let templates = QuestTemplates::from_entries([quest(311), quest(312), quest(313)]);
+        let prototypes = ItemPrototypes::from_entries_for_tests(HashMap::new());
+        let _ = prototypes;
+        let player = player_with(
+            vec![
+                row(311, QUEST_STATUS_COMPLETE),
+                row(312, QUEST_STATUS_INCOMPLETE),
+            ],
+            vec![],
+        );
+        let menu = quest_prepare_menu(&player, &[313], &[311, 312], &templates);
+        assert!(menu.contains(&(311, DIALOG_STATUS_REWARD_REP)));
+        assert!(menu.contains(&(312, DIALOG_STATUS_INCOMPLETE)));
+        assert!(menu.contains(&(313, DIALOG_STATUS_AVAILABLE)));
     }
 }

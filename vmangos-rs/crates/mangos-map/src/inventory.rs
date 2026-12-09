@@ -19,7 +19,7 @@ use mangos_entities::player::Player;
 use mangos_entities::update::{
     BuildEffects, ObjectView, Viewer, build_create_block, build_values_block, destroy_packet,
 };
-use mangos_guid::ObjectGuid;
+use mangos_guid::{HighGuid, ObjectGuid};
 use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::update_data::UpdateData;
@@ -866,8 +866,9 @@ impl Map {
         // Check order: stunned / combat gates, slot
         // search, use check, occupied-slot, then
         // unique-equipped.
-        // UNMODELED: the similar-items check precedes
-        // these.
+        // Recorded deviation S19g: no similar-items check before these;
+        // the slot-search/use/unique-equipped order above is the supported
+        // behavior, no similar-items seam exists in this lane.
         if player.unit.is_in_combat() && proto.class == 2 && proto.subclass == 10 {
             // Staves cannot swap in combat (quirk).
             // (Weapon-class arm below covers the rest.)
@@ -1503,6 +1504,293 @@ impl Map {
             return;
         }
         self.swap_item(guid, src, dst);
+    }
+
+    /// Auto-bank arm (`ItemHandler.cpp` `HandleAutoBankItemOpcode`):
+    /// bank-distance gate, `can_bank_auto` plan, same-slot no-op ack,
+    /// else remove + bank. Silent when the source row is missing.
+    pub fn auto_bank_item(&mut self, guid: ObjectGuid, src: InvPos) {
+        let Some(entry) = self.players.get(&guid) else {
+            return;
+        };
+        let Some(idx) = row_index_at(&entry.player.deferred.inventory, src) else {
+            return;
+        };
+        let src_row = entry.player.deferred.inventory[idx].clone();
+        let item_guid = ObjectGuid::new(HighGuid::ITEM, src_row.item.item_guid);
+        if !self.can_use_bank(&entry.player) {
+            self.send_inventory_error(
+                guid,
+                ERR_TOO_FAR_AWAY_FROM_BANK,
+                item_guid,
+                ObjectGuid::EMPTY,
+                0,
+            );
+            return;
+        }
+        let Some(proto) = self.inv_proto(src_row.item.item_id) else {
+            return;
+        };
+        let plan = match self.can_bank_auto(
+            &entry.player,
+            NULL_BAG,
+            NULL_SLOT,
+            proto,
+            src_row.item.count,
+            false,
+            Some(&src_row),
+        ) {
+            Ok(plan) => plan,
+            Err(msg) => {
+                self.send_inventory_error(guid, msg, item_guid, ObjectGuid::EMPTY, 0);
+                return;
+            }
+        };
+        if plan.len() == 1 && plan[0].pos == src {
+            self.send_inventory_error(guid, ERR_OK, item_guid, ObjectGuid::EMPTY, 0);
+            return;
+        }
+        let count = src_row.item.count;
+        self.destroy_at(guid, src, count);
+        self.store_apply(guid, &plan, &src_row);
+    }
+
+    /// Auto-store-bag arm (`ItemHandler.cpp`
+    /// `HandleAutoStoreBagItemOpcode`): destination-bag gate,
+    /// bank-side distance gate, equipped/bag-source unequip check,
+    /// plan, same-slot no-op ack, else remove + store. Silent when the
+    /// source row is missing.
+    pub fn auto_store_bag_item(&mut self, guid: ObjectGuid, src: InvPos, dst_bag: u8) {
+        let Some(entry) = self.players.get(&guid) else {
+            return;
+        };
+        let Some(idx) = row_index_at(&entry.player.deferred.inventory, src) else {
+            return;
+        };
+        if self
+            .bag_at(&entry.player.deferred.inventory, dst_bag)
+            .is_none()
+        {
+            self.send_inventory_error(
+                guid,
+                ERR_DOESNT_GO_TO_SLOT,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                0,
+            );
+            return;
+        }
+        let src_row = entry.player.deferred.inventory[idx].clone();
+        let item_guid = ObjectGuid::new(HighGuid::ITEM, src_row.item.item_guid);
+        if (src.is_bank() || (BANK_SLOT_BAG_START..BANK_SLOT_BAG_END).contains(&dst_bag))
+            && !self.can_use_bank(&entry.player)
+        {
+            self.send_inventory_error(
+                guid,
+                ERR_TOO_FAR_AWAY_FROM_BANK,
+                item_guid,
+                ObjectGuid::EMPTY,
+                0,
+            );
+            return;
+        }
+        if (src.is_equipment() || src.is_bag_slot())
+            && self.can_unequip_item(&entry.player, src.slot, !src.is_bag_slot()) != ERR_OK
+        {
+            let msg = self.can_unequip_item(&entry.player, src.slot, !src.is_bag_slot());
+            self.send_inventory_error(guid, msg, item_guid, ObjectGuid::EMPTY, 0);
+            return;
+        }
+        let Some(proto) = self.inv_proto(src_row.item.item_id) else {
+            return;
+        };
+        let plan = match self.can_store_auto(
+            &entry.player,
+            dst_bag,
+            NULL_SLOT,
+            proto,
+            src_row.item.count,
+            false,
+            Some(&src_row),
+        ) {
+            Ok(plan) => plan,
+            Err(msg) => {
+                self.send_inventory_error(guid, msg, item_guid, ObjectGuid::EMPTY, 0);
+                return;
+            }
+        };
+        if plan.len() == 1 && plan[0].pos == src {
+            self.send_inventory_error(guid, ERR_OK, item_guid, ObjectGuid::EMPTY, 0);
+            return;
+        }
+        let count = src_row.item.count;
+        self.destroy_at(guid, src, count);
+        self.store_apply(guid, &plan, &src_row);
+    }
+
+    /// Auto-store-bank arm (`ItemHandler.cpp`
+    /// `HandleAutoStoreBankItemOpcode`): bank-distance gate, then
+    /// bank-to-inventory (with the quest-check) or inventory-to-bank.
+    /// Silent when the source row is missing.
+    pub fn auto_store_bank_item(&mut self, guid: ObjectGuid, src: InvPos) {
+        let Some(entry) = self.players.get(&guid) else {
+            return;
+        };
+        let Some(idx) = row_index_at(&entry.player.deferred.inventory, src) else {
+            return;
+        };
+        let src_row = entry.player.deferred.inventory[idx].clone();
+        let item_guid = ObjectGuid::new(HighGuid::ITEM, src_row.item.item_guid);
+        if !self.can_use_bank(&entry.player) {
+            self.send_inventory_error(
+                guid,
+                ERR_TOO_FAR_AWAY_FROM_BANK,
+                item_guid,
+                ObjectGuid::EMPTY,
+                0,
+            );
+            return;
+        }
+        let Some(proto) = self.inv_proto(src_row.item.item_id) else {
+            return;
+        };
+        if src.is_bank() {
+            let plan = match self.can_store_auto(
+                &entry.player,
+                NULL_BAG,
+                NULL_SLOT,
+                proto,
+                src_row.item.count,
+                false,
+                Some(&src_row),
+            ) {
+                Ok(plan) => plan,
+                Err(msg) => {
+                    self.send_inventory_error(guid, msg, item_guid, ObjectGuid::EMPTY, 0);
+                    return;
+                }
+            };
+            let count = src_row.item.count;
+            let item_id = src_row.item.item_id;
+            self.destroy_at(guid, src, count);
+            self.store_apply(guid, &plan, &src_row);
+            self.item_added_quest_check(guid, item_id, 0);
+        } else {
+            let plan = match self.can_bank_auto(
+                &entry.player,
+                NULL_BAG,
+                NULL_SLOT,
+                proto,
+                src_row.item.count,
+                false,
+                Some(&src_row),
+            ) {
+                Ok(plan) => plan,
+                Err(msg) => {
+                    self.send_inventory_error(guid, msg, item_guid, ObjectGuid::EMPTY, 0);
+                    return;
+                }
+            };
+            let count = src_row.item.count;
+            self.destroy_at(guid, src, count);
+            self.store_apply(guid, &plan, &src_row);
+        }
+    }
+
+    /// Set-ammo arm (`ItemHandler.cpp` `HandleSetAmmoOpcode`,
+    /// `Player.cpp` `SetAmmo`/`CanUseAmmo`/`RemoveAmmo`): dead check,
+    /// count check, removal, already-set early-out, `INVTYPE_AMMO`
+    /// (24) + `CanUseItem` gates with the item id in the
+    /// required-level slot, else the `PLAYER_AMMO_ID` write. The
+    /// ammo-DPS recompute (`_ApplyAmmoBonuses`) is unmodeled (no
+    /// ammo-DPS stat yet), so ranged damage does not refresh on swap.
+    /// Silent when the player row is missing.
+    pub fn set_ammo(&mut self, guid: ObjectGuid, ammo_item: u32) {
+        let Some(entry) = self.players.get(&guid) else {
+            return;
+        };
+        if !entry.player.unit.is_alive() {
+            self.send_inventory_error(
+                guid,
+                ERR_YOU_ARE_DEAD,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                0,
+            );
+            return;
+        }
+        if ammo_item == 0 {
+            if let Some(entry) = self.players.get_mut(&guid) {
+                entry.player.unit.values().set_u32(
+                    mangos_protocol::update_field_table::offsets::PLAYER_AMMO_ID,
+                    0,
+                );
+            }
+            return;
+        }
+        if !entry
+            .player
+            .deferred
+            .inventory
+            .iter()
+            .any(|row| row.item.item_id == ammo_item)
+        {
+            self.send_inventory_error(
+                guid,
+                ERR_ITEM_NOT_FOUND,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                0,
+            );
+            return;
+        }
+        let current = entry
+            .player
+            .unit
+            .world
+            .object
+            .values()
+            .get_u32(mangos_protocol::update_field_table::offsets::PLAYER_AMMO_ID);
+        if current == ammo_item {
+            return;
+        }
+        let Some(proto) = self.inv_proto(ammo_item) else {
+            self.send_inventory_error(
+                guid,
+                ERR_ITEM_NOT_FOUND,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                0,
+            );
+            return;
+        };
+        if proto.inventory_type != 24 {
+            self.send_inventory_error(
+                guid,
+                ERR_ONLY_AMMO_CAN_GO_HERE,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                ammo_item,
+            );
+            return;
+        }
+        let usable = self.can_use_item(&entry.player, proto);
+        if usable != ERR_OK {
+            self.send_inventory_error(
+                guid,
+                usable,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                ammo_item,
+            );
+            return;
+        }
+        if let Some(entry) = self.players.get_mut(&guid) {
+            entry.player.unit.values().set_u32(
+                mangos_protocol::update_field_table::offsets::PLAYER_AMMO_ID,
+                ammo_item,
+            );
+        }
     }
 
     /// Swap-item arm (arbitrary positions).

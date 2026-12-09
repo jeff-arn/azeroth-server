@@ -305,8 +305,10 @@ impl Map {
             }
             bg.active_events.insert(BG_EVENT_GHOST_GATE, 0);
         }
-        // UNMODELED: `IsBgWeekend` (see bg_ws.rs);
-        // post-1.10 intervals on the bench patch.
+        // `IsBgWeekend` (`BattleGroundAB.cpp:470-472`): weekend
+        // honor 200 / rep 150, normal 330 / 200 (post-1.10
+        // values on the bench patch).
+        let is_weekend = self.bg_is_weekend(3);
         if let Some(ab) = self.ab_mut() {
             ab.nodes = [0; 5];
             ab.prev_nodes = [0; 5];
@@ -315,8 +317,8 @@ impl Map {
             ab.honor_score_tics = [0; 2];
             ab.reputation_score_tics = [0; 2];
             ab.informed_near_victory = false;
-            ab.honor_tics = 330;
-            ab.reputation_tics = 200;
+            ab.honor_tics = if is_weekend { 200 } else { 330 };
+            ab.reputation_tics = if is_weekend { 150 } else { 200 };
         }
         true
     }
@@ -572,11 +574,12 @@ impl Map {
     }
 
     /// End-battleground AB reward stage (the weekend
-    /// arm would reward win honor twice; weekends are
-    /// hardcoded off).
+    /// arm rewards win honor twice; the gate reads the
+    /// active game-event set).
     pub(crate) fn ab_end_battleground_rewards(&mut self, winner: Team) {
-        // UNMODELED: `IsBgWeekend` (see bg_ws.rs).
-        let is_weekend = false;
+        // `IsBgWeekend` (`BattleGroundAB.cpp:490-500`): weekend
+        // doubles the winner's match honor.
+        let is_weekend = self.bg_is_weekend(3);
         let bracket = self.bg.as_ref().map_or(0, |b| b.bracket_id) as usize;
         let honor = AB_PER_TICK_HONOR.get(bracket).copied().unwrap_or(0);
         if winner == Team::Alliance {
@@ -784,10 +787,10 @@ impl Map {
     #[must_use]
     pub fn ab_closest_graveyard(&mut self, player: ObjectGuid) -> Option<WorldSafeLoc> {
         let team = self.player(player).map_or(Team::None, |p| p.team);
-        // UNMODELED: the game-master arm of the
-        // pre-start entrance gate (no cheap GM read
-        // here); revives route as non-GM.
-        if !self.ab_in_progress() {
+        // `IsGameMaster` arm (`BattleGroundAB.cpp:511`): GMs skip
+        // the pre-start entrance gate and fall through to the
+        // node logic.
+        if !self.ab_in_progress() && !self.player_is_game_master(player) {
             let id = if team == Team::Alliance {
                 AB_ENTRANCE_GY_ALLIANCE
             } else {

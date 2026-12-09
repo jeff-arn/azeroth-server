@@ -1,0 +1,742 @@
+//! Target/hostility/accessibility/LOS-selection family tests (S4):
+//! faction-template hostility both directions, targetability,
+//! accessibility, the initiate arm, both pull shapes, and the
+//! map-scan selectors — all against fixture stores, no DB or
+//! client data.
+//!
+//! Stand-ins use REAL shape values:
+//! - player template 1 (`our_mask` 0x1, the Alliance slot)
+//! - monster template 100 (hostile mask 0x1: hostile to the
+//!   player template, not vice versa)
+//! - guard template 200 (friendly mask 0x1: friendly to the
+//!   player template)
+//! - creature entries 9001/9002 (monster faction), 9003
+//!   (civilian monster faction), 9004 (pure-water monster)
+//! - display 100 with a test addon (summon requirement)
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use mangos_db::character_load::{CharacterLoad, CharacterRow};
+use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+use mangos_entities::unit::UNIT_STATE_FEIGN_DEATH;
+use mangos_guid::ObjectGuid;
+use mangos_movement::movement_info::Position;
+use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+use mangos_world_data::reputations::FactionTemplateEntry;
+use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons, RespawnTimes};
+
+use crate::WorldRng;
+use crate::map::{Map, MapConfig};
+use crate::stores::WorldStores;
+
+/// Monster template id: hostile to the player template.
+const MONSTER_TPL: u32 = 100;
+/// Neutral template id: no masks at all.
+const NEUTRAL_TPL: u32 = 150;
+/// Guard template id: friendly to the player template.
+const GUARD_TPL: u32 = 200;
+/// Player template id under test.
+const PLAYER_TPL: u32 = 1;
+/// Hostile creature entry.
+const MONSTER_ENTRY: u32 = 9001;
+/// Second hostile creature entry.
+const MONSTER_ENTRY_B: u32 = 9002;
+/// Civilian hostile creature entry.
+const CIVILIAN_ENTRY: u32 = 9003;
+/// Pure-water hostile creature entry.
+const WATER_ENTRY: u32 = 9004;
+/// Neutral creature entry.
+const NEUTRAL_ENTRY: u32 = 9005;
+/// Summon display stand-in.
+const DISPLAY_ID: u32 = 100;
+
+fn tpl(id: u32, our: u32, friendly: u32, hostile: u32) -> FactionTemplateEntry {
+    FactionTemplateEntry {
+        id,
+        faction: id,
+        faction_flags: 0,
+        our_mask: our,
+        friendly_mask: friendly,
+        hostile_mask: hostile,
+        enemy_factions: [0; 4],
+        friend_factions: [0; 4],
+    }
+}
+
+fn info(entry: u32, template: u32) -> CreatureInfo {
+    CreatureInfo {
+        entry,
+        faction: template,
+        display_id: [DISPLAY_ID, 0, 0, 0],
+        display_probability: [DISPLAY_ID, 0, 0, 0],
+        display_total_probability: DISPLAY_ID,
+        detection_range: 25.0,
+        level_min: 60,
+        level_max: 60,
+        inhabit_type: 1,
+        ..Default::default()
+    }
+}
+
+fn tsel_stores() -> WorldStores {
+    let mut stores = WorldStores::empty();
+    let mut civilian = info(CIVILIAN_ENTRY, MONSTER_TPL);
+    civilian.civilian = true;
+    let mut water = info(WATER_ENTRY, MONSTER_TPL);
+    water.inhabit_type = 2;
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![
+        info(MONSTER_ENTRY, MONSTER_TPL),
+        info(MONSTER_ENTRY_B, MONSTER_TPL),
+        civilian,
+        water,
+        info(NEUTRAL_ENTRY, NEUTRAL_TPL),
+    ]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: DISPLAY_ID,
+            ..Default::default()
+        }]);
+    stores.factions.set_templates(vec![
+        tpl(PLAYER_TPL, 0x1, 0, 0),
+        tpl(MONSTER_TPL, 0x2, 0, 0x1),
+        tpl(GUARD_TPL, 0x4, 0x1, 0),
+        tpl(NEUTRAL_TPL, 0x8, 0, 0),
+    ]);
+    stores
+}
+
+fn test_infos() -> mangos_world_data::player_info::PlayerInfos {
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+    PlayerInfos::from_maps_for_tests(
+        60,
+        HashMap::from([(
+            (1, 1),
+            PlayerCreateInfo {
+                map_id: 0,
+                area_id: 14,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                orientation: 0.0,
+                display_id_m: 51,
+                display_id_f: 52,
+            },
+        )]),
+        HashMap::from([(
+            1,
+            vec![
+                PlayerClassLevelInfo {
+                    basehealth: 100,
+                    basemana: 100
+                };
+                60
+            ],
+        )]),
+        HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+        vec![400; 61],
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn test_load(guid: u32) -> CharacterLoad {
+    CharacterLoad {
+        row: CharacterRow {
+            guid,
+            account: 42,
+            name: format!("Tsel{guid}"),
+            race: 1,
+            class: 1,
+            gender: 0,
+            level: 60,
+            xp: 0,
+            money: 0,
+            skin: 1,
+            face: 2,
+            hair_style: 3,
+            hair_color: 4,
+            facial_hair: 5,
+            bank_bag_slots: 0,
+            character_flags: 0,
+            position_x: -8948.0,
+            position_y: -130.0,
+            position_z: 83.5,
+            map: 0,
+            orientation: 0.0,
+            known_taxi_mask: String::new(),
+            played_time_total: 60,
+            played_time_level: 60,
+            rest_bonus: 0.0,
+            logout_time: 0,
+            reset_talents_multiplier: 0,
+            reset_talents_time: 0,
+            transport_guid: 0,
+            transport_x: 0.0,
+            transport_y: 0.0,
+            transport_z: 0.0,
+            transport_o: 0.0,
+            extra_flags: 0,
+            stable_slots: 0,
+            death_expire_time: 0,
+            current_taxi_path: String::new(),
+            honor_rank_points: 0.0,
+            honor_highest_rank: 0,
+            honor_standing: 0,
+            honor_last_week_hk: 0,
+            honor_last_week_cp: 0.0,
+            honor_stored_hk: 0,
+            honor_stored_dk: 0,
+            watched_faction: -1,
+            drunk: 0,
+            health: 100,
+            power1: 100,
+            power2: 0,
+            power3: 0,
+            power4: 0,
+            power5: 0,
+            explored_zones: String::new(),
+            ammo_id: 0,
+            action_bars: 0,
+            world_phase_mask: 0xFFFF_FFFF,
+            create_time: 0,
+            instance: 0,
+            zone: 0,
+        },
+        group_id: None,
+        bound_instances: vec![],
+        auras: vec![],
+        spells: vec![],
+        quest_status: vec![],
+        honor_cp: vec![],
+        reputation: vec![],
+        inventory: vec![],
+        item_loot: vec![],
+        actions: vec![],
+        social: vec![],
+        homebind: None,
+        spell_cooldowns: vec![],
+        guild: None,
+        bg_data: None,
+        account_data: vec![],
+        skills: vec![],
+        mails: vec![],
+        mailed_items: vec![],
+        forgotten_skills: vec![],
+        pets: Vec::new(),
+    }
+}
+
+fn materialize(guid: u32, infos: &mangos_world_data::player_info::PlayerInfos) -> Player {
+    let inputs = MaterializeInputs {
+        infos,
+        race: None,
+        power_type: 1,
+        display_scale: 1.0,
+        model: None,
+        saved_map_known: true,
+        saved_map_is_instance: false,
+        max_money: MAX_MONEY_AMOUNT,
+        now_unix: 1_800_000_000,
+        rest_rates: RestRates::default(),
+        skills: None,
+        item_prototypes: None,
+        quest_templates: None,
+        taxi: None,
+    };
+    Player::materialize(test_load(guid), &inputs).expect("materialize")
+}
+
+struct Fixture {
+    map: Map,
+    monster: ObjectGuid,
+    player: ObjectGuid,
+}
+
+fn setup(seed: u64, monster_at: (f32, f32, f32), player_at: (f32, f32, f32)) -> Fixture {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(seed),
+    );
+    let monster = map
+        .summon_creature(
+            MONSTER_ENTRY,
+            Position::new(monster_at.0, monster_at.1, monster_at.2, 0.0),
+            ObjectGuid::EMPTY,
+            0,
+            0,
+        )
+        .expect("summon monster");
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    let player = map.players.keys().next().copied().expect("player added");
+    map.relocate_unit(
+        player,
+        Position::new(player_at.0, player_at.1, player_at.2, 0.0),
+    );
+    set_tpl(&mut map, player, PLAYER_TPL);
+    Fixture {
+        map,
+        monster,
+        player,
+    }
+}
+
+fn set_tpl(map: &mut Map, guid: ObjectGuid, template: u32) {
+    if let Some(u) = map.unit_base_mut(guid) {
+        u.set_faction_template(template);
+    }
+}
+
+fn summon_at(map: &mut Map, entry: u32, pos: (f32, f32, f32)) -> ObjectGuid {
+    map.summon_creature(
+        entry,
+        Position::new(pos.0, pos.1, pos.2, 0.0),
+        ObjectGuid::EMPTY,
+        0,
+        0,
+    )
+    .expect("summon")
+}
+
+/// Hostility is one-directional through the masks: the
+/// monster template is hostile to the player template, not
+/// vice versa.
+#[test]
+fn hostile_direction_follows_masks() {
+    let fx = setup(1, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert!(fx.map.unit_hostile_to(fx.monster, fx.player));
+    assert!(!fx.map.unit_hostile_to(fx.player, fx.monster));
+}
+
+/// Same-template creatures are not hostile to each other.
+#[test]
+fn same_side_creatures_not_hostile() {
+    let mut fx = setup(2, (0.0, 0.0, 0.0), (200.0, 0.0, 0.0));
+    let other = summon_at(&mut fx.map, MONSTER_ENTRY_B, (5.0, 0.0, 0.0));
+    assert!(!fx.map.unit_hostile_to(fx.monster, other));
+    assert!(!fx.map.unit_hostile_to(other, fx.monster));
+}
+
+/// Neutral pairs: `CvC` needs hostility either way (false
+/// here); `CvP` with no reputation state admits.
+#[test]
+fn neutral_pairs_follow_reaction_arms() {
+    let mut fx = setup(23, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    let neutral = summon_at(&mut fx.map, NEUTRAL_ENTRY, (5.0, 0.0, 0.0));
+    assert!(!fx.map.unit_hostile_to(fx.monster, neutral));
+    assert!(!fx.map.unit_hostile_to(neutral, fx.monster));
+    assert!(!fx.map.unit_valid_attack_target(fx.monster, neutral));
+    assert!(!fx.map.unit_valid_attack_target(neutral, fx.monster));
+    assert!(!fx.map.unit_valid_attack_target(neutral, neutral));
+    assert!(fx.map.unit_valid_attack_target(neutral, fx.player));
+}
+
+/// Friendly-mask template reads friendly both ways and
+/// never hostile.
+#[test]
+fn friendly_mask_reads_friendly() {
+    let mut fx = setup(3, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    let guard = summon_at(&mut fx.map, MONSTER_ENTRY, (5.0, 0.0, 0.0));
+    set_tpl(&mut fx.map, guard, GUARD_TPL);
+    assert!(fx.map.unit_friendly_to(guard, fx.player));
+    assert!(fx.map.unit_friendly_to(fx.player, guard));
+    assert!(!fx.map.unit_hostile_to(guard, fx.player));
+    assert!(!fx.map.unit_valid_attack_target(guard, fx.player));
+}
+
+/// Untargetable flags, GM status, and death fail the target screen.
+#[test]
+fn targetable_flags_gm_and_death() {
+    let mut fx = setup(4, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert!(fx.map.unit_targetable_by(fx.player, fx.monster));
+    assert!(fx.map.unit_valid_attack_target(fx.monster, fx.player));
+    assert!(!fx.map.unit_valid_attack_target(fx.monster, fx.monster));
+    // `UNIT_FLAG_NOT_SELECTABLE` (0x0200_0000).
+    fx.map.object_set_field(
+        fx.player,
+        u32::from(mangos_protocol::update_field_table::offsets::UNIT_FIELD_FLAGS),
+        0x0200_0000,
+    );
+    assert!(!fx.map.unit_targetable_by(fx.player, fx.monster));
+    assert!(!fx.map.unit_valid_attack_target(fx.monster, fx.player));
+    fx.map.object_set_field(
+        fx.player,
+        u32::from(mangos_protocol::update_field_table::offsets::UNIT_FIELD_FLAGS),
+        0,
+    );
+    // GM querier reads neutral (`Player.h:804`,
+    // `PLAYER_EXTRA_GM_ON` is 0x1): targetable fails.
+    if let Some(entry) = fx.map.players.get_mut(&fx.player) {
+        entry.player.extra_flags |= 0x1;
+    }
+    assert!(!fx.map.unit_targetable_by(fx.player, fx.monster));
+    if let Some(entry) = fx.map.players.get_mut(&fx.player) {
+        entry.player.extra_flags &= !0x1;
+    }
+    assert!(fx.map.unit_targetable_by(fx.player, fx.monster));
+    // Death fails the alive gate.
+    if let Some(u) = fx.map.unit_base_mut(fx.player) {
+        u.death_state = mangos_entities::unit::DeathState::Corpse;
+    }
+    assert!(!fx.map.unit_is_alive(fx.player));
+    assert!(!fx.map.unit_targetable_by(fx.player, fx.monster));
+}
+
+/// Feign death blocks creature attackers only.
+#[test]
+fn feign_death_blocks_creatures() {
+    let mut fx = setup(5, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    fx.map
+        .unit_base_mut(fx.player)
+        .expect("player base")
+        .add_unit_state(UNIT_STATE_FEIGN_DEATH);
+    assert!(fx.map.unit_feigning_death(fx.player));
+    assert!(!fx.map.unit_targetable_by(fx.player, fx.monster));
+    assert!(!fx.map.unit_feigning_death(fx.monster));
+    assert!(fx.map.unit_targetable_by(fx.monster, fx.player));
+}
+
+/// Ground walkers reach ground targets; pure swimmers do not.
+#[test]
+fn accessible_walker_vs_swimmer() {
+    let mut fx = setup(6, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert!(fx.map.unit_in_accessible_place_for(fx.monster, fx.player));
+    let swimmer = summon_at(&mut fx.map, WATER_ENTRY, (5.0, 0.0, 0.0));
+    assert!(!fx.map.unit_in_accessible_place_for(swimmer, fx.player));
+}
+
+/// Fresh aggressive creature with a hostile template can
+/// initiate; the not-selectable flag blocks it.
+#[test]
+fn initiate_arm_and_flag_gate() {
+    let mut fx = setup(7, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert!(fx.map.creature_attack_ready(fx.monster));
+    fx.map.object_set_field(
+        fx.monster,
+        u32::from(mangos_protocol::update_field_table::offsets::UNIT_FIELD_FLAGS),
+        0x0200_0000,
+    );
+    assert!(!fx.map.creature_attack_ready(fx.monster));
+}
+
+/// Custom pull fires in range on a hostile player and
+/// enters combat; out-of-range and feigning targets do not
+/// pull.
+#[test]
+fn custom_pull_range_and_feign() {
+    let mut fx = setup(8, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert!(fx.map.custom_aggro_pull(fx.monster, fx.player, 55.0, false));
+    assert!(fx.map.ai_in_combat(fx.monster));
+
+    let mut fx = setup(9, (0.0, 0.0, 0.0), (60.0, 0.0, 0.0));
+    assert!(!fx.map.custom_aggro_pull(fx.monster, fx.player, 55.0, false));
+    assert!(!fx.map.ai_in_combat(fx.monster));
+
+    let mut fx = setup(10, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    fx.map
+        .unit_base_mut(fx.player)
+        .expect("player base")
+        .add_unit_state(UNIT_STATE_FEIGN_DEATH);
+    assert!(!fx.map.custom_aggro_pull(fx.monster, fx.player, 55.0, false));
+}
+
+/// Base MLOS pull fires inside attack distance and enters
+/// combat; beyond it nothing happens.
+#[test]
+fn base_pull_inside_attack_distance() {
+    let mut fx = setup(11, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert!(fx.map.base_mlos_pull(fx.monster, fx.player));
+    assert!(fx.map.ai_in_combat(fx.monster));
+
+    let mut fx = setup(12, (0.0, 0.0, 0.0), (100.0, 0.0, 0.0));
+    assert!(!fx.map.base_mlos_pull(fx.monster, fx.player));
+    assert!(!fx.map.ai_in_combat(fx.monster));
+}
+
+/// Nearest-target scan prefers the closer hostile and
+/// honors the zero-clamp.
+#[test]
+fn nearest_target_picks_closer() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(13),
+    );
+    let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    map.add_player(materialize(8, &infos), &respawns, 1_800_000_000, 0);
+    let mut players: Vec<ObjectGuid> = map.players.keys().copied().collect();
+    players.sort_by_key(|g| g.raw());
+    map.relocate_unit(players[0], Position::new(20.0, 0.0, 0.0, 0.0));
+    map.relocate_unit(players[1], Position::new(10.0, 0.0, 0.0, 0.0));
+    for p in &players {
+        set_tpl(&mut map, *p, PLAYER_TPL);
+    }
+    assert_eq!(map.select_nearest_target(monster, 80.0), Some(players[1]));
+    assert_eq!(map.select_nearest_target(monster, 0.0), Some(players[1]));
+    assert_eq!(map.select_nearest_target(monster, 5.0), None);
+}
+
+/// Hostile-player search skips creatures.
+#[test]
+fn hostile_player_search_skips_creatures() {
+    let mut fx = setup(14, (0.0, 0.0, 0.0), (15.0, 0.0, 0.0));
+    let _near = summon_at(&mut fx.map, MONSTER_ENTRY_B, (5.0, 0.0, 0.0));
+    assert_eq!(
+        fx.map.find_nearest_hostile_player(fx.monster, 40.0),
+        Some(fx.player)
+    );
+    assert_eq!(fx.map.find_nearest_hostile_player(fx.monster, 10.0), None);
+}
+
+/// Minimum-range search keeps players at or beyond the
+/// floor (2D).
+#[test]
+fn minimum_range_keeps_distant() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(15),
+    );
+    let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    let player = map.players.keys().next().copied().expect("player");
+    map.relocate_unit(player, Position::new(50.0, 0.0, 0.0, 0.0));
+    set_tpl(&mut map, player, PLAYER_TPL);
+    assert_eq!(map.player_at_minimum_range(monster, 8.0), Some(player));
+    assert_eq!(map.player_at_minimum_range(monster, 60.0), None);
+}
+
+/// Threat-list range trio: farthest, nearest, and first in
+/// the `[8, 25]` band.
+#[test]
+fn victim_range_trio() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(16),
+    );
+    let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    map.add_player(materialize(8, &infos), &respawns, 1_800_000_000, 0);
+    let mut players: Vec<ObjectGuid> = map.players.keys().copied().collect();
+    players.sort_by_key(|g| g.raw());
+    map.relocate_unit(players[0], Position::new(10.0, 0.0, 0.0, 0.0));
+    map.relocate_unit(players[1], Position::new(20.0, 0.0, 0.0, 0.0));
+    for p in &players {
+        set_tpl(&mut map, *p, PLAYER_TPL);
+    }
+    map.add_threat(monster, players[0], 100.0);
+    map.add_threat(monster, players[1], 50.0);
+    assert_eq!(
+        map.farthest_victim_in_range(monster, 8.0, 25.0),
+        Some(players[1])
+    );
+    assert_eq!(
+        map.nearest_victim_in_range(monster, 0.0, 30.0),
+        Some(players[0])
+    );
+    assert_eq!(map.victim_in_range(monster, 8.0, 25.0), Some(players[0]));
+    assert_eq!(map.victim_in_range(monster, 21.0, 25.0), None);
+}
+
+/// Screened random-unfriendly returns the only candidate,
+/// honors `except`, and honors the front arc.
+#[test]
+fn screened_random_unfriendly_single() {
+    let mut fx = setup(17, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert_eq!(
+        fx.map
+            .select_random_unfriendly_screened(fx.monster, None, 40.0, true, false),
+        Some(fx.player)
+    );
+    assert_eq!(
+        fx.map
+            .select_random_unfriendly_screened(fx.monster, Some(fx.player), 40.0, true, false),
+        None
+    );
+    assert_eq!(
+        fx.map
+            .select_random_unfriendly_screened(fx.monster, None, 40.0, true, true),
+        Some(fx.player)
+    );
+    fx.map
+        .relocate_unit(fx.player, Position::new(-10.0, 0.0, 0.0, 0.0));
+    assert_eq!(
+        fx.map
+            .select_random_unfriendly_screened(fx.monster, None, 40.0, true, true),
+        None
+    );
+    assert_eq!(
+        fx.map
+            .select_random_unfriendly_screened(fx.monster, None, 40.0, true, false),
+        Some(fx.player)
+    );
+}
+
+/// Full-gate pull fires without a victim; with a victim on
+/// an instanced map it threat-adds instead of switching.
+#[test]
+fn gated_pull_victim_and_dungeon_arms() {
+    let mut fx = setup(21, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert!(fx.map.custom_gated_pull(fx.monster, fx.player, Some(30.0)));
+    assert!(fx.map.ai_in_combat(fx.monster));
+
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        1,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(22),
+    );
+    let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    map.add_player(materialize(8, &infos), &respawns, 1_800_000_000, 0);
+    let mut players: Vec<ObjectGuid> = map.players.keys().copied().collect();
+    players.sort_by_key(|g| g.raw());
+    map.relocate_unit(players[0], Position::new(10.0, 0.0, 0.0, 0.0));
+    map.relocate_unit(players[1], Position::new(12.0, 0.0, 0.0, 0.0));
+    for p in &players {
+        set_tpl(&mut map, *p, PLAYER_TPL);
+    }
+    map.attack_start(monster, players[0]);
+    assert!(map.custom_gated_pull(monster, players[1], Some(30.0)));
+    assert_eq!(map.unit_victim(monster), Some(players[0]));
+    assert!(map.threat_targets_sorted(monster).contains(&players[1]));
+}
+
+/// Aura-type query is empty without auras; power and
+/// faction-template getters read the unit rows.
+#[test]
+fn aura_type_power_and_template_getters() {
+    let fx = setup(20, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert!(!fx.map.unit_has_aura_type(fx.player, 66));
+    assert_eq!(fx.map.unit_power_type(fx.player), 1);
+    assert_eq!(fx.map.unit_faction_template_id(fx.player), PLAYER_TPL);
+    assert_eq!(fx.map.unit_faction_template_id(fx.monster), MONSTER_TPL);
+}
+
+/// Aggro-range scan finds the player inside attack
+/// distance and drops what lies beyond it.
+#[test]
+fn aggro_range_scan_gated_by_distance() {
+    let mut fx = setup(18, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    assert_eq!(
+        fx.map
+            .select_nearest_hostile_in_aggro_range(fx.monster, false, false),
+        Some(fx.player)
+    );
+    let mut fx = setup(19, (0.0, 0.0, 0.0), (100.0, 0.0, 0.0));
+    assert_eq!(
+        fx.map
+            .select_nearest_hostile_in_aggro_range(fx.monster, false, false),
+        None
+    );
+}
+
+/// Attack distance prefers the template detection range
+/// (the didier/mule passive split input): 25.0 plus twice
+/// the combat reach.
+#[test]
+fn attack_distance_uses_detection_range() {
+    let fx = setup(24, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    let reach = fx.map.combat_reach_of(fx.monster);
+    let got = fx.map.attack_distance(fx.monster, fx.player);
+    let want = 25.0 + 2.0 * reach;
+    assert!((got - want).abs() <= f32::EPSILON, "got {got}, want {want}");
+}
+
+/// The Burning Adrenaline pool shape (S4b vaelastrasz arm):
+/// alive players whose power type reads mana (0); rage (1)
+/// players are screened out.
+#[test]
+fn mana_pool_admits_only_mana_power_type() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(25),
+    );
+    let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    map.add_player(materialize(8, &infos), &respawns, 1_800_000_000, 0);
+    let mut players: Vec<ObjectGuid> = map.players.keys().copied().collect();
+    players.sort_by_key(|g| g.raw());
+    map.relocate_unit(players[0], Position::new(10.0, 0.0, 0.0, 0.0));
+    map.relocate_unit(players[1], Position::new(11.0, 0.0, 0.0, 0.0));
+    for p in &players {
+        set_tpl(&mut map, *p, PLAYER_TPL);
+        map.add_threat(monster, *p, 100.0);
+    }
+    // Second player reads mana (byte 3 of `UNIT_FIELD_BYTES_0`).
+    map.unit_set_byte(
+        players[1],
+        mangos_protocol::update_field_table::offsets::UNIT_FIELD_BYTES_0,
+        3,
+        0,
+    );
+    let pool: Vec<ObjectGuid> = map
+        .threat_targets_sorted(monster)
+        .into_iter()
+        .filter(|t| t.is_player() && map.unit_is_alive(*t) && map.unit_power_type(*t) == 0)
+        .collect();
+    assert_eq!(pool, vec![players[1]]);
+}
+
+/// Victim-band edges match the oracle bounds: farthest is
+/// strict (`min < dist < max`), nearest inclusive
+/// (`min <= dist <= max`).
+#[test]
+fn victim_band_edges_match_oracle() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(26),
+    );
+    let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    let player = map.players.keys().next().copied().expect("player");
+    set_tpl(&mut map, player, PLAYER_TPL);
+    map.relocate_unit(player, Position::new(8.0, 0.0, 0.0, 0.0));
+    map.add_threat(monster, player, 100.0);
+    assert_eq!(map.farthest_victim_in_range(monster, 8.0, 25.0), None);
+    assert_eq!(
+        map.nearest_victim_in_range(monster, 8.0, 25.0),
+        Some(player)
+    );
+    assert_eq!(map.victim_in_range(monster, 8.0, 25.0), Some(player));
+}

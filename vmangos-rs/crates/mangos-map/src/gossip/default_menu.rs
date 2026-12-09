@@ -18,8 +18,8 @@ impl Map {
     /// gossip-hello arm): prepare the creature's
     /// default gossip menu. `None` when interaction
     /// is not allowed.
-    /// UNMODELED: `PauseOutOfCombatMovement`, the
-    /// spirit-guide area query, and GO gossip hello
+    /// Recorded deviation S19g: no `PauseOutOfCombatMovement`, no
+    /// spirit-guide area query, and no GO gossip hello
     /// (GOs reach the quest list through `Use`).
     pub fn gossip_default_hello(
         &mut self,
@@ -195,9 +195,9 @@ impl Map {
     }
 
     /// Default-menu item select (creature arm).
-    /// UNMODELED: `SendPointOfInterest` (no
-    /// `points_of_interest` load) and the
-    /// `action_script_id` `sGossipScripts` start.
+    /// S19g follow-up JEF-290: `SendPointOfInterest` (no
+    /// `points_of_interest` load) and the `action_script_id`
+    /// `sGossipScripts` start.
     pub fn gossip_default_select(
         &mut self,
         player: ObjectGuid,
@@ -257,8 +257,8 @@ impl Map {
                 // the confirm packet is emitted map-side
                 // by the pet unlearn confirm helper when
                 // present.
-                // UNMODELED: pet-unlearn-confirm send
-                // (pet reset-cost packet not implemented).
+                // Recorded deviation S19g: no pet-unlearn-confirm send
+                // (pet reset-cost packet not implemented; close only).
                 DefaultGossipSelect::Close
             }
             GOSSIP_OPTION_TAXIVENDOR => {

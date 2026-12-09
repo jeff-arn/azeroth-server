@@ -69,7 +69,9 @@ use super::*;
 //   reset/aggro/update.
 // - npc_captured_sprite_darter -> CapturedSpriteDarter, CapturedSpriteDarterAi,
 //   reset/enter_evade/just_died/update.
-// (N) = implemented, needs new dispatcher (see unresolved).
+// (N) = implemented, needs new dispatcher: `alzzin_aura_removed`
+// (S19e follow-up JEF-290: no aura-removed dispatcher exists).
+// `kromcrush_go_to_fengus` (N) is dispatched (gossip-select).
 //
 // Other-kinds census (not implemented): dreadsteed_ritual.cpp
 // go_pedestal_of_immol_tharAI/go_ritual_nodeAI (GO, done in
@@ -112,6 +114,10 @@ const CHORUSH_MAX_SPELLS: usize = 4;
 const CHORUSH_SET_MAGE: u8 = 1;
 const CHORUSH_SET_SHAMAN: u8 = 2;
 const CHORUSH_SET_PRIEST: u8 = 3;
+// `SAY_KING_DEAD` (`dire_maul.h:50`): the king-death line Chorush says
+// 5s after the kill, via the one-shot say timer below. Armed by the
+// instance death handler (`dm_on_creature_death`, `cai_states.rs`).
+const CHORUSH_SAY_KING_DEAD: i32 = 9472;
 
 // ---- `boss_immol_thar`: ----
 const IMMOL_THAR_SPELL_TRAMPLE: u32 = 5568;
@@ -208,13 +214,14 @@ const KROM_SPELL_MORTAL_CLEAVE: u32 = 22_859;
 const KROM_SPELL_INTIMIDATING_SHOUT: u32 = 19_134;
 /// `SPELL_ENRAGE` in `goToFengus` resolves to the file-scope
 /// `GordokBruteAI` enum value , not a kromcrush enum entry.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+/// Wired: read by `kromcrush_go_to_fengus` (tribute arm, called from
+/// the gossip-select dispatcher).
 const KROM_SPELL_ENRAGE: u32 = 15_716;
 const KROM_NPC_GORDOK_REAVER: u32 = 11_450;
 const KROM_EMOTE_RETALIATION: i32 = 9477;
 const KROM_SAY_AGGRO: i32 = 9418;
 const KROM_SAY_CALL_HELP: i32 = 9478;
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+/// Wired: read by `kromcrush_go_to_fengus` (tribute arm).
 const KROM_SAY_GO_FURGUS: i32 = 9416;
 const KROM_SAY_FIND_FURGUS: i32 = 9424;
 /// `EMOTE_ONESHOT_ROAR`.
@@ -225,7 +232,7 @@ const KROM_TEMPSUMMON_TIMED_OR_CORPSE: u32 = 2;
 const KROM_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 const KROM_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
 /// `UNIT_NPC_FLAG_GOSSIP`.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+/// Wired: read by `kromcrush_go_to_fengus` (tribute arm).
 const KROM_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
 // `SPELL_CALL_REAVERS`:: call commented out;
 // dropped (unresolved).
@@ -241,7 +248,7 @@ const TORTHELDRIN_SELECT_FLAG_PLAYER_MANA: u32 = 0x006;
 
 // ---- `boss_alzzin_the_wildshaperAI`: ----
 const ALZZIN_NPC_MINION: u32 = 11_460;
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+/// Wired: read by `alzzin_movement_inform` (point-0 channel).
 const ALZZIN_SPELL_DARK_CHANNELING: u32 = 21_157;
 const ALZZIN_SPELL_ENERVATE: u32 = 22_661;
 const ALZZIN_SPELL_THORNS: u32 = 22_128;
@@ -389,6 +396,10 @@ pub(crate) struct ChoRushAi {
     spell_timers_ms: [u32; CHORUSH_MAX_SPELLS],
     in_melee: bool,
     link_check_timer_ms: u32,
+    /// One-shot `SAY_KING_DEAD` countdown armed by the instance death
+    /// handler (`dm_on_creature_death`: `AddLambdaEventAtOffset(...,
+    /// 5000)`); `None` when disarmed.
+    pub(super) king_dead_say_ms: Option<u32>,
 }
 
 impl ChoRushAi {
@@ -398,6 +409,7 @@ impl ChoRushAi {
             spell_timers_ms: [0; CHORUSH_MAX_SPELLS],
             in_melee: false,
             link_check_timer_ms: 0,
+            king_dead_say_ms: None,
         }
     }
 }
@@ -791,9 +803,28 @@ impl SkarrTheUnbreakableAi {
     }
 }
 
+/// `npc_kindal_moonweaverAI` state (`feralas.cpp:594-637`):
+/// `m_eventStarted`, saved/died sprite counters. The ctor
+/// `SetSheath(SHEATH_STATE_UNARMED)` is unported (client-visual
+/// only; no sheath writer exists on this path).
+pub(crate) struct KindalMoonweaverAi {
+    event_started: bool,
+    saved_sprite_darter: u8,
+    died_sprite_darter: u8,
+}
+
+impl KindalMoonweaverAi {
+    pub(super) fn new() -> Self {
+        Self {
+            event_started: false,
+            saved_sprite_darter: 0,
+            died_sprite_darter: 0,
+        }
+    }
+}
+
 /// `CapturedSpriteDarterAi` state. `m_uiKindalGUID` / `m_uiGateGUID`
-/// are only ever written by the unported kindal escort
-/// `BeginEvent`, so they stay empty here.
+/// are written by the kindal escort `BeginEvent` (S12 GO entity).
 pub(crate) struct CapturedSpriteDarterAi {
     run: bool,
     event_start: bool,
@@ -983,7 +1014,7 @@ impl Map {
         }
     }
 
-    fn chorush_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ChoRushAi> {
+    pub(super) fn chorush_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ChoRushAi> {
         self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
             Some(CreatureScriptAi::Chorush(s)) => Some(s),
             _ => None,
@@ -1019,6 +1050,27 @@ impl Map {
     /// `chorush_update` . The link check is
     /// statically enabled (patch 1.12 `>= WOW_PATCH_109`).
     pub(super) fn chorush_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        // King-death say (fires OOC too — it ticks ahead of the combat
+        // drive gate).
+        let say_due = {
+            let Some(s) = self.chorush_state_mut(guid) else {
+                return;
+            };
+            match s.king_dead_say_ms {
+                Some(ms) if ms <= diff_ms => true,
+                Some(ms) => {
+                    s.king_dead_say_ms = Some(ms - diff_ms);
+                    false
+                }
+                None => false,
+            }
+        };
+        if say_due {
+            if let Some(s) = self.chorush_state_mut(guid) {
+                s.king_dead_say_ms = None;
+            }
+            self.do_script_text(CHORUSH_SAY_KING_DEAD, guid, None, -1);
+        }
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
@@ -1114,8 +1166,8 @@ impl Map {
             }
         }
         // Arcane Explosion : gated on a melee attacker within
-        // 8.0. NEEDS-MAP-HELPER: attacker-set scan ; the timer
-        // below still counts down but the due branch has no live cast.
+        // 8.0 (`chorush_melee_attacker_within`, the in-tree
+        // `GetAttackers` reduction).
         let explosion_due = {
             let Some(s) = self.chorush_state_mut(guid) else {
                 return;
@@ -1128,10 +1180,26 @@ impl Map {
             }
         };
         if explosion_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-8.0 gate + cast + re-arm
-            // ; pending the helper, the spell id is only
-            // referenced below.
-            let _ = CHORUSH_SPELL_ARCANE_EXPLOSION;
+            // Arcane Explosion (`boss_gordok_king.cpp:281`): a live
+            // attacker within 2D 8.0 (`bot_attackers_of` is the
+            // in-tree `GetAttackers` reduction).
+            let melee = self.chorush_melee_attacker_within(guid, 8.0);
+            if melee {
+                let in_melee = self.chorush_state_mut(guid).is_some_and(|s| s.in_melee);
+                let hoist = if in_melee {
+                    self.rng.urand(9000, 13_000)
+                } else {
+                    self.rng.urand(15_000, 25_000)
+                };
+                if self.do_cast_spell_if_can(
+                    guid,
+                    CHORUSH_SPELL_ARCANE_EXPLOSION,
+                    CastTarget::SelfCast,
+                ) && let Some(s) = self.chorush_state_mut(guid)
+                {
+                    s.spell_timers_ms[1] = hoist;
+                }
+            }
         }
         // Frost Nova : same melee-attacker gate.
         let nova_due = {
@@ -1146,10 +1214,16 @@ impl Map {
             }
         };
         if nova_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-8.0 gate + cast + re-arm
-            // ; pending the helper, the spell id is only
-            // referenced below.
-            let _ = CHORUSH_SPELL_FROST_NOVA;
+            // Frost Nova (`boss_gordok_king.cpp:301`): a live attacker
+            // within 2D 8.0; re-arm `urand(20000, 30000)` on success.
+            if self.chorush_melee_attacker_within(guid, 8.0) {
+                let hoist = self.rng.urand(20_000, 30_000);
+                if self.do_cast_spell_if_can(guid, CHORUSH_SPELL_FROST_NOVA, CastTarget::SelfCast)
+                    && let Some(s) = self.chorush_state_mut(guid)
+                {
+                    s.spell_timers_ms[2] = hoist;
+                }
+            }
         }
         self.chorush_melee_dance(guid, victim);
     }
@@ -1170,10 +1244,20 @@ impl Map {
             }
         };
         if totem_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-6.0 gate + cast + re-arm
-            // ; pending the helper, the spell id is only
-            // referenced below.
-            let _ = CHORUSH_SPELL_EARTHGRAB_TOTEM;
+            // Earthgrab Totem (`boss_gordok_king.cpp:345`): a live
+            // attacker within 2D 6.0; re-arm `urand(20000, 30000)`
+            // on success.
+            if self.chorush_melee_attacker_within(guid, 6.0) {
+                let hoist = self.rng.urand(20_000, 30_000);
+                if self.do_cast_spell_if_can(
+                    guid,
+                    CHORUSH_SPELL_EARTHGRAB_TOTEM,
+                    CastTarget::SelfCast,
+                ) && let Some(s) = self.chorush_state_mut(guid)
+                {
+                    s.spell_timers_ms[2] = hoist;
+                }
+            }
         }
         // Healing Wave.
         let wave_due = {
@@ -1356,19 +1440,44 @@ impl Map {
             }
         };
         if scream_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-8.0 gate + cast + re-arm
-            // ; pending the helper, the spell id is only
-            // referenced below.
-            let _ = CHORUSH_SPELL_PSYCHIC_SCREAM;
+            // Psychic Scream (`boss_gordok_king.cpp:456`): a live
+            // attacker within 2D 8.0; re-arm `urand(15000, 20000)`
+            // on success.
+            if self.chorush_melee_attacker_within(guid, 8.0) {
+                let hoist = self.rng.urand(15_000, 20_000);
+                if self.do_cast_spell_if_can(
+                    guid,
+                    CHORUSH_SPELL_PSYCHIC_SCREAM,
+                    CastTarget::SelfCast,
+                ) && let Some(s) = self.chorush_state_mut(guid)
+                {
+                    s.spell_timers_ms[2] = hoist;
+                }
+            }
         }
         self.chorush_melee_dance(guid, victim);
+    }
+
+    /// Attacker-set proximity scan shared by the Cho'Rush melee-gated
+    /// casts (`boss_gordok_king.cpp:281` shape): whether a live
+    /// attacker (`bot_attackers_of`, the in-tree `GetAttackers`
+    /// reduction) sits within 2D `range`.
+    fn chorush_melee_attacker_within(&self, guid: ObjectGuid, range: f32) -> bool {
+        let Some(me) = self.unit_position(guid) else {
+            return false;
+        };
+        self.bot_attackers_of(guid).into_iter().any(|a| {
+            self.unit_position(a).is_some_and(|p| {
+                let dx = p.x - me.x;
+                let dy = p.y - me.y;
+                dx * dx + dy * dy <= range * range
+            })
+        })
     }
 
     /// Shared melee/range dance.
     /// `IsCombatMovementEnabled` is `ai.combat_movement`; `DoStartMovement`
     /// re-chases, `DoStartNoMovement` stops (facing unmodeled).
-    /// NEEDS-MAP-HELPER: the `IsWithinLOSInMap` + `GetPowerPercent(POWER_MANA)`
-    /// gates fold out (distance-only below; unresolved).
     fn chorush_melee_dance(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
         let in_melee = self.chorush_state_mut(guid).is_some_and(|s| s.in_melee);
         let combat_movement = self.ai.get(&guid).is_some_and(|ai| ai.combat_movement);
@@ -1380,8 +1489,18 @@ impl Map {
             }
             _ => 0.0,
         };
+        // Dance gates (`boss_gordok_king.cpp:313`): LOS plus 5%
+        // mana in both arms. `GetPowerPercent` has no `Map` helper;
+        // the exact rational comparison folds out of the existing
+        // power accessors inline (no division truncation, no casts).
+        let los = self.object_los_clear(guid, victim);
+        let mana_low = self.unit_base(guid).is_some_and(|u| {
+            let max = u.max_power(mangos_entities::unit::POWER_MANA);
+            max != 0
+                && u64::from(u.power(mangos_entities::unit::POWER_MANA)) * 100 < u64::from(max) * 5
+        });
         if !combat_movement {
-            if !in_melee && (dist2d < 5.0 || dist2d > 30.0) {
+            if !in_melee && (dist2d < 5.0 || dist2d > 30.0 || !los || mana_low) {
                 if let Some(ai) = self.ai.get_mut(&guid) {
                     ai.combat_movement = true;
                 }
@@ -1390,7 +1509,7 @@ impl Map {
                     s.in_melee = true;
                 }
             }
-        } else if in_melee && (5.0..=30.0).contains(&dist2d) {
+        } else if in_melee && (5.0..=30.0).contains(&dist2d) && los && !mana_low {
             if let Some(ai) = self.ai.get_mut(&guid) {
                 ai.combat_movement = false;
             }
@@ -1667,11 +1786,18 @@ impl Map {
         self.dm_set_data(DM_DATA_TENDRIS_AGGRO, IN_PROGRESS);
     }
 
-    /// `tendris_warpwood_just_died`.
-    pub(super) fn tendris_warpwood_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: the summons at the *killer* position; the
-        // hook shape carries no killer, so self position is used.
-        let at = self.unit_position(guid).unwrap_or_default();
+    /// `tendris_warpwood_just_died` (`boss_tendris_warpwood.cpp:50`:
+    /// summon the ancient equine spirit at the killer position +
+    /// orientation (self position when the killer is unknown).
+    pub(super) fn tendris_warpwood_just_died(
+        &mut self,
+        guid: ObjectGuid,
+        killer: Option<ObjectGuid>,
+    ) {
+        let at = killer
+            .and_then(|k| self.unit_position(k))
+            .or_else(|| self.unit_position(guid))
+            .unwrap_or_default();
         let _ = self.summon_creature(
             TENDRIS_NPC_ANCIENT_EQUINE_SPIRIT,
             at,
@@ -2100,8 +2226,9 @@ impl Map {
             s.blink_timer_ms = blink;
             s.chain_lightning_timer_ms = chain;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_SCHOOL,
-        // SPELL_SCHOOL_MASK_ARCANE, true)` (cpp 586).
+        // Recorded deviation (S19e, `instance_dire_maul.cpp:586`):
+        // `ApplySpellImmune(0, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_ARCANE,
+        // true)` has no immunity seam (S19b twin precedent, `boss_twinemperors.cpp:645`).
     }
 
     /// `reste_mana_just_died`.
@@ -2163,8 +2290,9 @@ impl Map {
             s.arcane_bolt_timer_ms = bolt;
             s.mana_burn_done = false;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_SCHOOL,
-        // SPELL_SCHOOL_MASK_ARCANE, true)` (cpp 649).
+        // Recorded deviation (S19e, `instance_dire_maul.cpp:649`):
+        // `ApplySpellImmune(0, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_ARCANE,
+        // true)` has no immunity seam (S19b twin precedent, `boss_twinemperors.cpp:645`).
     }
 
     /// `arcane_aberration_just_died`.
@@ -2239,8 +2367,9 @@ impl Map {
             s.arcane_blast_timer_ms = blast;
             s.arcane_bolt_timer_ms = bolt;
         }
-        // NEEDS-MAP-HELPER: `ApplySpellImmune(0, IMMUNITY_SCHOOL,
-        // SPELL_SCHOOL_MASK_ARCANE, true)` (cpp 716).
+        // Recorded deviation (S19e, `instance_dire_maul.cpp:716`):
+        // `ApplySpellImmune(0, IMMUNITY_SCHOOL, SPELL_SCHOOL_MASK_ARCANE,
+        // true)` has no immunity seam (S19b twin precedent, `boss_twinemperors.cpp:645`).
     }
 
     /// `residual_montruosity_just_died`.
@@ -2804,10 +2933,8 @@ impl Map {
         }
     }
 
-    /// `kromcrush_go_to_fengus` . NO-DISPATCHER-YET:
-    /// only the unported gossip handler calls it.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn kromcrush_go_to_fengus(&mut self, guid: ObjectGuid) {
+    /// `kromcrush_go_to_fengus` (`GossipSelect_boss_kromcrush` tribute arm).
+    pub(crate) fn kromcrush_go_to_fengus(&mut self, guid: ObjectGuid) {
         self.dm_set_data(DM_TYPE_GORDOK_OGRE_SUIT, DONE);
         self.do_script_text(KROM_SAY_GO_FURGUS, guid, None, -1);
         let _ = self.do_cast_spell_if_can(guid, KROM_SPELL_ENRAGE, CastTarget::SelfCast);
@@ -3118,10 +3245,19 @@ impl Map {
             }
         };
         if whirlwind_due {
-            // NEEDS-MAP-HELPER: `GetAttackers` in-7.0 gate + cast + re-arm
-            // ; the timer above still counts down but the due
-            // branch has no live cast.
-            let _ = TORTHELDRIN_SPELL_WHIRLWIND;
+            // Whirlwind (`instance_dire_maul.cpp:1591`): a live attacker
+            // within 2D 7.0; re-arm `urand(10000, 20000)` on success.
+            if self.chorush_melee_attacker_within(guid, 7.0) {
+                let hoist = self.rng.urand(10_000, 20_000);
+                if self.do_cast_spell_if_can(
+                    guid,
+                    TORTHELDRIN_SPELL_WHIRLWIND,
+                    CastTarget::SelfCast,
+                ) && let Some(s) = self.prince_tortheldrin_state_mut(guid)
+                {
+                    s.whirlwind_timer_ms = hoist;
+                }
+            }
         }
         // Arcane Blast : threat wipe on success.
         let blast_due = {
@@ -3274,9 +3410,11 @@ impl Map {
         }
     }
 
-    /// `alzzin_aura_removed`.
-    /// NO-DISPATCHER-YET: no aura-removed dispatcher exists.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `alzzin_aura_removed` (`instance_dire_maul.cpp:1772`).
+    /// S19e follow-up (JEF-290): no aura-removed dispatcher exists;
+    /// needs a `creature_script_aura_removed` dispatch seam in
+    /// `content.rs` + `content` parent arms.
+    #[allow(dead_code)] // S19e follow-up (JEF-290)
     fn alzzin_aura_removed(&mut self, guid: ObjectGuid, spell_id: u32) {
         if spell_id == ALZZIN_SPELL_THORNS {
             if let Some(s) = self.alzzin_the_wildshaper_state_mut(guid) {
@@ -3704,8 +3842,9 @@ impl Map {
             }
             _ => false,
         };
-        // NEEDS-MAP-HELPER: `IsTargetableBy` + `IsWithinLOSInMap`.
-        if near {
+        // Gates (`instance_dire_maul.cpp:1981`): player, targetable,
+        // in 3D 30.0, LOS-clear.
+        if near && self.unit_targetable_by(who, guid) && self.object_los_clear(guid, who) {
             // `AttackedBy(pWho)` : no attacked-by helper; the
             // nearest equivalent is entering combat on the newcomer.
             self.enter_combat(guid, who);
@@ -3726,7 +3865,9 @@ impl Map {
             s.charge_timer_ms = 0;
             s.maul_timer_ms = maul;
         }
-        // NEEDS-MAP-HELPER: `SetNoCallAssistance(true)`.
+        // Recorded deviation (S19e, `instance_dire_maul.cpp:2015`):
+        // `SetNoCallAssistance(true)` has no Rust state and is
+        // skipped (target_select precedent).
     }
 
     /// `ferra_move_in_line_of_sight`: 80.0 aggro that
@@ -3738,7 +3879,9 @@ impl Map {
         if !who.is_player() {
             return;
         }
-        // NEEDS-MAP-HELPER: `IsWithinLOSInMap` + `IsTargetableBy`.
+        // Gates (`instance_dire_maul.cpp:2022`): player, in 3D 80.0,
+        // LOS-clear, targetable, never through the floor (victim at
+        // most 10.0 below).
         let pull = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -3748,7 +3891,7 @@ impl Map {
             }
             _ => false,
         };
-        if pull {
+        if pull && self.object_los_clear(guid, who) && self.unit_targetable_by(who, guid) {
             self.attack_start(guid, who);
         }
     }
@@ -4304,17 +4447,175 @@ impl Map {
         }
     }
 
-    /// `captured_sprite_darter_just_died` . The kindal
-    /// `SpriteDied` callback targets the unported `FollowerAI` escort.
+    /// `captured_sprite_darter_just_died` (`feralas.cpp:684-693`):
+    /// the dead sprite reports to its kindal escort, then
+    /// `ForcedDespawn(10s)` : the corpse shows 10s; the
+    /// kill-staged respawn yields to the delayed flow.
     pub(super) fn captured_sprite_darter_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: kindal `SpriteDied` cross-AI call (cpp
-        // 684-691); `m_uiKindalGUID` is only written by the unported kindal
-        // `BeginEvent`.
-        // `ForcedDespawn(10s)` : the corpse shows 10s; the
-        // kill-staged respawn yields to the delayed flow.
+        let kindal = self
+            .captured_sprite_darter_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.kindal_guid);
+        if !kindal.is_empty() {
+            self.kindal_sprite_died(kindal);
+        }
         let delay = self.creature_respawn_delay(guid);
         self.respawns_due.remove(&guid);
         self.despawn_creature_after(guid, 10_000, delay);
+    }
+
+    fn kindal_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut KindalMoonweaverAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::KindalMoonweaver(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `npc_kindal_moonweaverAI::Reset` (`feralas.cpp:607-611`):
+    /// clear the event flag while not following.
+    pub(crate) fn kindal_reset(&mut self, guid: ObjectGuid) {
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS)
+            && let Some(s) = self.kindal_state_mut(guid)
+        {
+            s.event_started = false;
+        }
+    }
+
+    /// `npc_kindal_moonweaverAI::JustRespawned` (`feralas.cpp:613-617`):
+    /// re-arm `IMMUNE_TO_NPC` (the follow restart re-clears it at
+    /// accept, mirroring `FollowerAI::JustRespawned`).
+    pub(crate) fn kindal_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `npc_kindal_moonweaverAI::JustDied` (`feralas.cpp:619-624`):
+    /// the follow framework handles the quest fail; respawn in 10 s.
+    pub(crate) fn kindal_just_died(&mut self, guid: ObjectGuid) {
+        if let Some(c) = self.creatures.get_mut(&guid) {
+            c.respawn_delay = 10;
+        }
+    }
+
+    /// `npc_kindal_moonweaverAI::EnterCombat` (`feralas.cpp:632`):
+    /// random aggro yell.
+    pub(crate) fn kindal_aggro(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
+        let text = self.rng.urand(4_122, 4_124);
+        #[allow(clippy::cast_possible_wrap)]
+        self.do_script_text(text as i32, guid, Some(victim), -1);
+    }
+
+    /// `npc_kindal_moonweaverAI::BeginEvent` (`feralas.cpp:766-795`,
+    /// S12 kindal-cage GO arm): the closest cage door (143979) in
+    /// 100.0 goes `READY`; every captured sprite darter (7997) in
+    /// 40.0 of the gate resets and wires back to this kindal.
+    /// No cage in range aborts, as in the oracle.
+    pub(crate) fn kindal_begin_event(&mut self, kindal: ObjectGuid) {
+        const GO_CAGE_DOOR: u32 = 143_979;
+        const NPC_CAPTURED_SPRITE_DARTER: u32 = 7_997;
+        let Some(gate) = self.nearest_gameobject_with_entry(kindal, GO_CAGE_DOOR, 100.0) else {
+            return;
+        };
+        // Script AI materializes lazily; the accept path is the
+        // escort's first touch.
+        self.ensure_ai(kindal);
+        if let Some(s) = self.kindal_state_mut(kindal) {
+            s.saved_sprite_darter = 0;
+            s.died_sprite_darter = 0;
+            s.event_started = true;
+        }
+        let _ = self.object_set_field(gate, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_READY);
+        let gate_pos = self.object_position(gate).unwrap_or_default();
+        let sprites: Vec<ObjectGuid> = self
+            .creatures
+            .values()
+            .filter(|c| {
+                c.info.entry == NPC_CAPTURED_SPRITE_DARTER
+                    && crate::visibility::dist2d(c.unit.world.position(), gate_pos) <= 40.0
+            })
+            .map(|c| c.unit.guid())
+            .collect();
+        for sprite in sprites {
+            self.ensure_ai(sprite);
+            self.captured_sprite_darter_reset(sprite);
+            if let Some(s) = self.captured_sprite_darter_state_mut(sprite) {
+                s.kindal_guid = kindal;
+                s.gate_guid = gate;
+                s.event_start = true;
+            }
+        }
+    }
+
+    /// `npc_kindal_moonweaverAI::SpriteSaved` (`feralas.cpp:797-815`):
+    /// six saved darters complete quest 2969 at the leader.
+    pub(crate) fn kindal_sprite_saved(&mut self, kindal: ObjectGuid) {
+        const QUEST_FREEDOM_FOR_ALL_CREATURES: u32 = 2_969;
+        const REQUEST_SAVED_SPRITE_DARTER: u8 = 6;
+        const SAY_KINDAL_SUCCESS: i32 = 4_080;
+        let saved = match self.kindal_state_mut(kindal) {
+            Some(s) => {
+                s.saved_sprite_darter = s.saved_sprite_darter.saturating_add(1);
+                s.saved_sprite_darter
+            }
+            None => return,
+        };
+        if saved < REQUEST_SAVED_SPRITE_DARTER {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(kindal)
+            && self.player_quest_incomplete(leader, QUEST_FREEDOM_FOR_ALL_CREATURES)
+        {
+            let pos = self.unit_position(kindal).unwrap_or_default();
+            self.group_event_happens(leader, QUEST_FREEDOM_FOR_ALL_CREATURES, pos);
+            self.do_script_text(SAY_KINDAL_SUCCESS, kindal, Some(leader), -1);
+        }
+        self.follower_set_complete(kindal, true);
+        self.kindal_end_event(kindal);
+    }
+
+    /// `npc_kindal_moonweaverAI::SpriteDied` (`feralas.cpp:817-832`):
+    /// more than five deaths fail quest 2969 at the leader.
+    /// Dead-before-start reports drop, as in the oracle.
+    pub(crate) fn kindal_sprite_died(&mut self, kindal: ObjectGuid) {
+        const QUEST_FREEDOM_FOR_ALL_CREATURES: u32 = 2_969;
+        const SAY_KINDAL_FAIL_SPRITES: i32 = 4_081;
+        let died = match self.kindal_state_mut(kindal) {
+            Some(s) => {
+                if !s.event_started {
+                    return;
+                }
+                s.died_sprite_darter = s.died_sprite_darter.saturating_add(1);
+                s.died_sprite_darter
+            }
+            None => return,
+        };
+        if died <= 5 {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(kindal)
+            && self.player_quest_incomplete(leader, QUEST_FREEDOM_FOR_ALL_CREATURES)
+        {
+            self.fail_quest(leader, QUEST_FREEDOM_FOR_ALL_CREATURES);
+            self.do_script_text(SAY_KINDAL_FAIL_SPRITES, kindal, Some(leader), -1);
+        }
+        self.follower_set_complete(kindal, false);
+        self.kindal_end_event(kindal);
+    }
+
+    /// `npc_kindal_moonweaverAI::EndEvent` (`feralas.cpp:834-840`):
+    /// a completed follow (post-event state) closes and the
+    /// escort respawns in 10 s.
+    fn kindal_end_event(&mut self, kindal: ObjectGuid) {
+        if !self.escort_has_state(kindal, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            return;
+        }
+        self.follower_set_complete(kindal, false);
+        if let Some(c) = self.creatures.get_mut(&kindal) {
+            c.respawn_delay = 10;
+        }
     }
 
     /// `captured_sprite_darter_update` . The OOC arm
@@ -4346,9 +4647,10 @@ impl Map {
                     }
                 };
                 if due {
-                    // NEEDS-MAP-HELPER: `SetFactionTemporary(
-                    // FACTION_ESCORTEE_SPRITE=10, TEMPFACTION_RESTORE_RESPAWN)`
-                    //.
+                    // `SetFactionTemporary(FACTION_ESCORTEE_SPRITE=10,
+                    // TEMPFACTION_RESTORE_RESPAWN)` (`feralas.cpp:711`)
+                    // via the S6 temporary-faction stage.
+                    self.set_faction_temporary(guid, 10, crate::state::TEMPFACTION_RESTORE_RESPAWN);
                     if let Some(s) = self.captured_sprite_darter_state_mut(guid) {
                         s.run = true;
                     }
@@ -4395,34 +4697,41 @@ impl Map {
                         }
                     }
                     _ => {
-                        // NEEDS-MAP-HELPER: kindal `SpriteSaved` cross-AI
-                        // call.
-                        // `ForcedDespawn`: normal respawn path.
+                        // Run leg done (`feralas.cpp:733-740`): report
+                        // to the kindal escort, then `ForcedDespawn`
+                        // (normal respawn path).
+                        let kindal = self
+                            .captured_sprite_darter_state_mut(guid)
+                            .map_or(ObjectGuid::EMPTY, |s| s.kindal_guid);
+                        if !kindal.is_empty() {
+                            self.kindal_sprite_saved(kindal);
+                        }
                         self.despawn_creature_now(guid, 0);
                     }
                 }
             }
             return;
         };
-        // Mana Burn against mana users.
-        // NEEDS-MAP-HELPER: `GetPowerType == POWER_MANA` gate.
-        let burn_due = {
-            let Some(s) = self.captured_sprite_darter_state_mut(guid) else {
-                return;
+        // Mana Burn only ticks against mana victims (`feralas.cpp:751`).
+        if usize::from(self.unit_power_type(victim)) == mangos_entities::unit::POWER_MANA {
+            let burn_due = {
+                let Some(s) = self.captured_sprite_darter_state_mut(guid) else {
+                    return;
+                };
+                if s.mana_burn_timer_ms < diff_ms {
+                    true
+                } else {
+                    s.mana_burn_timer_ms -= diff_ms;
+                    false
+                }
             };
-            if s.mana_burn_timer_ms < diff_ms {
-                true
-            } else {
-                s.mana_burn_timer_ms -= diff_ms;
-                false
+            let hoist6 = self.rng.urand(7000, 10_000);
+            if burn_due
+                && self.do_cast_spell_if_can(guid, SPRITE_SPELL_MANA_BURN, CastTarget::Unit(victim))
+                && let Some(s) = self.captured_sprite_darter_state_mut(guid)
+            {
+                s.mana_burn_timer_ms = hoist6;
             }
-        };
-        let hoist6 = self.rng.urand(7000, 10_000);
-        if burn_due
-            && self.do_cast_spell_if_can(guid, SPRITE_SPELL_MANA_BURN, CastTarget::Unit(victim))
-            && let Some(s) = self.captured_sprite_darter_state_mut(guid)
-        {
-            s.mana_burn_timer_ms = hoist6;
         }
     }
 

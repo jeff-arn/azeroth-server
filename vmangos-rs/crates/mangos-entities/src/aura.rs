@@ -50,6 +50,17 @@ impl AuraEffectState {
                     | mangos_spells::defines::aura::PERIODIC_LEECH
                     // DUMMY auras also run periodic ticks.
                     | mangos_spells::defines::aura::DUMMY
+                    // S9x3 tick arms: obs-mod health/mana
+                    // share the heal/energize shapes,
+                    // health funnel shares the leech arm,
+                    // mana leech drains, power burn converts
+                    // the drain to damage
+                    // (`SpellAuras.cpp:5785-6231`).
+                    | mangos_spells::defines::aura::OBS_MOD_HEALTH
+                    | mangos_spells::defines::aura::OBS_MOD_MANA
+                    | mangos_spells::defines::aura::PERIODIC_HEALTH_FUNNEL
+                    | mangos_spells::defines::aura::PERIODIC_MANA_LEECH
+                    | mangos_spells::defines::aura::POWER_BURN_MANA
             )
     }
 }

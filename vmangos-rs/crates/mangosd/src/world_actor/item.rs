@@ -8,6 +8,7 @@ use super::*;
 impl World {
     /// Inventory slot packets (all work map-local in
     /// `mangos_map::inventory`).
+    #[allow(clippy::too_many_lines)] // one item-opcode relay
     pub(super) fn on_item_packet(&mut self, id: SessionId, packet: &WorldPacket) {
         use mangos_map::inventory::InvPos;
         let Some((map_key, guid)) = self.player_map_guid(id) else {
@@ -97,6 +98,55 @@ impl World {
                     map.destroy_item(guid, InvPos::new(bag, slot), count);
                 }
             }
+            opcode_id::CMSG_AUTOBANK_ITEM => {
+                let (Ok(src_bag), Ok(src_slot)) = (read_u8(&mut reader), read_u8(&mut reader))
+                else {
+                    self.bad_packet(id, packet.opcode());
+                    return;
+                };
+                if let Some(map) = self.maps.get_mut(&map_key) {
+                    map.auto_bank_item(guid, InvPos::new(src_bag, src_slot));
+                }
+            }
+            opcode_id::CMSG_AUTOSTORE_BAG_ITEM => {
+                let (Ok(src_bag), Ok(src_slot), Ok(dst_bag)) = (
+                    read_u8(&mut reader),
+                    read_u8(&mut reader),
+                    read_u8(&mut reader),
+                ) else {
+                    self.bad_packet(id, packet.opcode());
+                    return;
+                };
+                if let Some(map) = self.maps.get_mut(&map_key) {
+                    map.auto_store_bag_item(guid, InvPos::new(src_bag, src_slot), dst_bag);
+                }
+            }
+            opcode_id::CMSG_AUTOSTORE_BANK_ITEM => {
+                let (Ok(src_bag), Ok(src_slot)) = (read_u8(&mut reader), read_u8(&mut reader))
+                else {
+                    self.bad_packet(id, packet.opcode());
+                    return;
+                };
+                if let Some(map) = self.maps.get_mut(&map_key) {
+                    map.auto_store_bank_item(guid, InvPos::new(src_bag, src_slot));
+                }
+            }
+            opcode_id::CMSG_SET_AMMO => {
+                let Ok(ammo) = reader.read_u32_le() else {
+                    self.bad_packet(id, packet.opcode());
+                    return;
+                };
+                if let Some(map) = self.maps.get_mut(&map_key) {
+                    map.set_ammo(guid, ammo);
+                }
+            }
+            // Read-item and wrap-item stay explicit deviations: readable
+            // pages need the page-text store and wrapping needs the
+            // `character_gifts` write path, neither of which exists here
+            // (data lane owns both). The oracle answers every read with
+            // OK/FAILED and every wrap failure with an error packet, so
+            // this silence is recorded, not equivalent.
+            opcode_id::CMSG_READ_ITEM | opcode_id::CMSG_WRAP_ITEM => {}
             _ => return,
         }
         self.drain_map_events();

@@ -90,11 +90,21 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = target;
-        // UNMODELED: `ApplySpellMod(SPELLMOD_COST)` (no spell-mod owner access in
-        // lane scope) and `SpellDamageBonusDone/Taken` (identity in this slice,
-        // `mangos-spells/src/entry.rs`), so cost == base points.
+        // Health cost through the cost spellmod
+        // (`spell_warlock.cpp:112`): apply without
+        // drop — the cast-time power path owns the
+        // charge drop (`cast.rs`), and this lane
+        // carries no applied list. Damage-bonus
+        // Done/Taken on the cost stay unmodeled.
         #[allow(clippy::cast_precision_loss)]
-        let cost = spell.effects[0].base_points as f32;
+        let cost = self.apply_spell_mod(
+            caster,
+            spell,
+            mangos_spells::defines::spellmod::COST,
+            spell.effects[0].base_points as f32,
+            false,
+            None,
+        );
         let health = self
             .unit_base(caster)
             .map(mangos_entities::unit::UnitBase::health)?;
@@ -111,24 +121,66 @@ impl Map {
     /// `spell_warlock_create_healthstone`.
     /// NOTE quirk: `if (!pCaster) SPELL_CAST_OK;`
     /// is a discarded expression, not a return — a null caster falls through.
-    #[allow(clippy::unused_self)] // UNMODELED gates
+    /// `spell_warlock_create_healthstone`
+    /// (`spell_warlock.cpp:290`): bag-space gate — the
+    /// equip error rides the packet seam and the cast
+    /// fails silently. Rank lookup is modeled in the
+    /// helper above.
     fn warlock_create_healthstone_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
         target: CastTarget,
     ) -> Option<u8> {
-        let _ = (caster, spell, target);
-        // UNMODELED: player-only gate, bag-space check, equip-error +
-        // `SPELL_FAILED_DONT_REPORT` (byte 27, no
-        // host constant). Rank lookup itself is modeled in the helper above.
+        let _ = target;
+        // Non-player casters fall through in the
+        // oracle (the no-op `SPELL_CAST_OK;`,
+        // `spell_warlock.cpp:294`).
+        if !caster.is_player() {
+            return None;
+        }
+        let item_id = self.warlock_create_healthstone_item_id(caster, spell.id);
+        if item_id == 0 {
+            return None;
+        }
+        let err = {
+            let (Some(p), Some(proto)) = (
+                self.player(caster),
+                self.stores.item_prototypes.get(item_id),
+            ) else {
+                return None;
+            };
+            self.can_store_auto(
+                p,
+                crate::inventory::NULL_BAG,
+                crate::inventory::NULL_SLOT,
+                proto,
+                1,
+                false,
+                None,
+            )
+            .err()
+        };
+        if let Some(e) = err {
+            self.send_equip_error(caster, e);
+            return Some(mangos_spells::defines::cast_result::FAILED_DONT_REPORT);
+        }
         None
     }
 
     // ===== spell_warlock_ritual_of_summoning spells: 698
 
-    /// `spell_warlock_ritual_of_summoning`.
-    #[allow(clippy::unused_self)] // UNMODELED gates
+    /// `spell_warlock_ritual_of_summoning` (`spell_warlock.cpp:347`):
+    /// NARROWED per half — caster player + selection guid + same-raid
+    /// check need player-selection runtime (no slice queued; filing
+    /// candidate); target-in-combat (122), same-map-in-dungeon (141), and
+    /// battleground (61) failure codes have no host constants. The combat
+    /// gate belongs with unit-combat state, the dungeon-map gate with S12
+    /// (instance plumbing), the BG gate with S15 (BG/PvP).
+    // UNMODELED gates (S19f; JEF-290: player-selection runtime for the
+    // caster/selection/same-raid halves + host fail-code constants for
+    // combat(122)/dungeon-map(141)/BG(61); lane halves named in the doc above).
+    #[allow(clippy::unused_self)]
     fn warlock_ritual_of_summoning_on_check_cast(
         &mut self,
         caster: ObjectGuid,
@@ -136,13 +188,6 @@ impl Map {
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, spell, target);
-        // UNMODELED (no player/raid/map seams in lane scope): caster must be a
-        // player (else byte 10 BAD_TARGETS); must have a selection target
-        // (else 10); selection must be a different player in the same raid
-        // (else 10); target in combat
-        // (byte 122, no host constant); dungeon maps require the same map
-        // (byte 141, no host constant); battleground caster fails (byte
-        // 61 NOT_HERE, no host constant).
         None
     }
 
@@ -155,33 +200,59 @@ impl Map {
     // (in `spell_script_on_check_cast` match on `spell.script_name.as_str`;
     // `caster`, `target` in scope):
     /// `spell_hunter_mongoose_bite`.
-    #[allow(clippy::unused_self)] // UNMODELED reactive-target gate
     fn hunter_mongoose_bite_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
-        let _ = (caster, target);
-        // UNMODELED: `GetReactiveTarget(REACTIVE_DEFENSE)` — no reactive
-        // target store in the lane yet, so the BAD_TARGETS gate cannot
-        // be evaluated; returning None (allow) until it exists.
-        None
+        // Converted (`spell_hunter.cpp:97`): the unit
+        // target must be the caster's current
+        // `REACTIVE_DEFENSE` target (dodge proc) with
+        // a live window — `GetReactiveTarget` equality
+        // on the proc-raised store, expiry read as no
+        // reactive (the oracle clears it in
+        // `UpdateReactives`).
+        let CastTarget::Unit(victim) = target else {
+            return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
+        };
+        let now = self.now_ms;
+        let ok = self.unit_base(caster).is_some_and(|u| {
+            u.reactive_defense
+                .is_some_and(|(reactive, deadline)| reactive == victim && deadline > now)
+        });
+        if ok {
+            None
+        } else {
+            Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS)
+        }
     }
 
     // ===== spell_hunter_counterattack spells: 19306, 20909, 20910
     // `OnCheckCast`: fails with `SPELL_FAILED_BAD_TARGETS` unless the unit
     // target is the caster's current `REACTIVE_HUNTER_PARRY` target (parry proc).
     /// `spell_hunter_counterattack`.
-    #[allow(clippy::unused_self)] // UNMODELED reactive-target gate
     fn hunter_counterattack_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
-        let _ = (caster, target);
-        // UNMODELED: `GetReactiveTarget(REACTIVE_HUNTER_PARRY)` — no reactive
-        // target store in the lane yet; returning None (allow) until it exists.
-        None
+        // Converted (`spell_hunter.cpp:109`): the unit
+        // target must be the caster's current
+        // `REACTIVE_HUNTER_PARRY` target (parry proc)
+        // with a live window, same shape as above.
+        let CastTarget::Unit(victim) = target else {
+            return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
+        };
+        let now = self.now_ms;
+        let ok = self.unit_base(caster).is_some_and(|u| {
+            u.reactive_hunter_parry
+                .is_some_and(|(reactive, deadline)| reactive == victim && deadline > now)
+        });
+        if ok {
+            None
+        } else {
+            Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS)
+        }
     }
 
     // ===== spell_druid_swiftmend spells: 18562
@@ -251,17 +322,19 @@ impl Map {
 
     /// `spell_heavy_armor_kit`: target
     /// item must be at least item level 15.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // UNMODELED body (S19f; JEF-290: `CastTarget` carries no item target and
+    // no item-proto level read; needs the cast-pipeline item-target channel).
+    #[allow(clippy::unused_self)]
     fn heavy_armor_kit_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // UNMODELED: the check reads the spell's item target and the item
-        // proto's level; `CastTarget` carries no item target and item
-        // protos are not in the lane runtime. returns
-        // `SPELL_FAILED_LOWLEVEL` (43) when `ItemLevel < 15`.
+        // S19g follow-up JEF-290: cast-pipeline item-target channel — the check
+        // reads the spell's item target and the item proto's level
+        // (`ItemLevel < 15` -> `SPELL_FAILED_LOWLEVEL` (43)); `CastTarget`
+        // carries no item target.
         None
     }
 
@@ -341,21 +414,27 @@ impl Map {
 
     /// `spell_melodius_rapture`: the unit
     /// target must be a Deeprun Rat (entry 13016).
-    #[allow(clippy::unused_self)] // UNMODELED body
     fn melodius_rapture_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
         let _ = caster;
-        // Reachable part: fails with `SPELL_FAILED_BAD_TARGETS` when there is
-        // no unit target at all.
-        let Some(_victim) = Self::script_unit_target(target) else {
+        // Fails with `SPELL_FAILED_BAD_TARGETS` when
+        // there is no unit target at all or its
+        // entry is not the Deeprun Rat.
+        let Some(victim) = Self::script_unit_target(target) else {
             return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
         };
-        // UNMODELED: additionally requires `GetEntry == 13016`
-        // (NPC_DEEPRUN_RAT); target entry lookup is not in the lane runtime, so a
-        // wrong-entry unit target currently passes.
+        // `NPC_DEEPRUN_RAT`; players carry entry 0.
+        let entry = if victim.is_player() {
+            0
+        } else {
+            self.creatures.get(&victim).map_or(0, |c| c.info.entry)
+        };
+        if entry != 13016 {
+            return Some(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS);
+        }
         None
     }
 
@@ -363,19 +442,22 @@ impl Map {
 
     // ===== spell_purify_and_place_food spells: 16072 (Filled Cleansing Bowl)
 
-    /// `spell_purify_and_place_food`: quest The Blackwood Corrupted — refuse
-    /// while event 3938 already runs.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// `spell_purify_and_place_food` (`spell_item.cpp:577-589`):
+    /// quest The Blackwood Corrupted — refuse with `NOT_READY`
+    /// while scripted map-event 3938 already runs (the S12
+    /// trigger-store read of the S10b map-event store).
     fn purify_and_place_food_on_check_cast(
-        &mut self,
+        &self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
+        const MAP_EVENT_BLACKWOOD_CORRUPTED: u32 = 3_938;
         let _ = (caster, target);
-        // The spell id is readable via `spell.id` at the arm site; the
-        // map-event gate below is not in the lane runtime.
-        // UNMODELED: scripted map event 3938 read -> `SPELL_FAILED_NOT_READY`.
-        None
+        // `spell->m_caster->GetMap()->GetScriptedMapEvent(3938)`; the
+        // oracle checks the spell id at the call site, which the
+        // script-name dispatch above already guarantees (16072).
+        self.scripted_event_active(MAP_EVENT_BLACKWOOD_CORRUPTED)
+            .then_some(mangos_spells::defines::cast_result::FAILED_NOT_READY)
     }
 
     // ===== spell_summon_black_qiraji_battle_tank spells: 26656
@@ -384,14 +466,18 @@ impl Map {
 
     /// `spell_summon_black_qiraji_battle_tank` (Black Qiraji Resonating
     /// Crystal): mount-only rules, dismounting first.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // UNMODELED body (S19f; JEF-290: mounted/water/transport/map/area/form
+    // gates need the lane APIs named below; supported behavior is pass
+    // (returns `None`) — mount rules unenforced until the host wiring lands).
+    #[allow(clippy::unused_self)]
     fn summon_black_qiraji_battle_tank_on_check_cast(
         &mut self,
         caster: ObjectGuid,
         target: CastTarget,
     ) -> Option<u8> {
         let _ = (caster, target);
-        // UNMODELED: the whole body keys off state with no lane API —
+        // S19g follow-up JEF-290: mounted/water/transport/map/area/form lane
+        // APIs — the whole body keys off state with no lane API (see above);
         // `IsMounted` (true branch also calls `RemoveSpellsCausingAura(MOUNTED)`
         // then returns `SPELL_FAILED_DONT_REPORT` (23)); `IsInWater` (+
         // `IsPlayer`/`IsInHighLiquid`) -> `SPELL_FAILED_ONLY_ABOVEWATER` (80);

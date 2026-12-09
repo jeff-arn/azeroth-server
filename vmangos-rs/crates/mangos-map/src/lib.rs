@@ -17,6 +17,7 @@ pub mod bg_av;
 pub mod bg_ws;
 pub mod combo;
 pub mod content;
+pub mod creature_groups;
 pub mod customs;
 pub mod death;
 pub mod dummy_scripts;
@@ -41,8 +42,10 @@ pub mod scripts;
 pub mod spell_scripts;
 pub mod spells;
 pub mod stable;
+pub mod state;
 pub mod stores;
 pub mod talents;
+pub mod target_select;
 pub mod taxi;
 pub mod trainer;
 pub mod vendor;
@@ -53,6 +56,15 @@ pub mod xp;
 
 #[cfg(test)]
 mod insignia_tests;
+#[cfg(test)]
+mod monster_move_tests;
+#[cfg(test)]
+mod s5b_motion_remainder_tests;
+#[cfg(test)]
+mod target_select_tests;
+
+#[cfg(test)]
+mod state_tests;
 
 #[cfg(test)]
 mod fishing_tests;
@@ -79,6 +91,15 @@ mod cl_tests;
 mod cast_item_tests;
 
 #[cfg(test)]
+mod cast_los_tests;
+
+#[cfg(test)]
+mod dynamic_collision_tests;
+
+#[cfg(test)]
+mod script_chase_los_tests;
+
+#[cfg(test)]
 mod form_boost_tests;
 
 #[cfg(test)]
@@ -91,6 +112,99 @@ mod target_exemption_tests;
 mod script_target_bounds_tests;
 
 #[cfg(test)]
+mod s9a_proc_gates_tests;
+
+#[cfg(test)]
+mod s9b_melee_spellmod_tests;
+
+#[cfg(test)]
+mod s9c_shapes_projectile_tests;
+
+#[cfg(test)]
+mod s9d_spell_scripts_tests;
+
+#[cfg(test)]
+mod s9x1_custom_proc_tests;
+
+#[cfg(test)]
+mod s9x2_gap_tests;
+
+#[cfg(test)]
+mod s9x3_gap_tests;
+
+#[cfg(test)]
+mod s9x4_gap_tests;
+
+#[cfg(test)]
+mod s10_quest_script_tests;
+
+#[cfg(test)]
+mod s10b_script_remainder_tests;
+
+#[cfg(test)]
+mod s11_gossip_service_tests;
+
+#[cfg(test)]
+mod s11b_av_routing_tests;
+
+#[cfg(test)]
+mod s11b_quest_end_tests;
+
+#[cfg(test)]
+mod s11c_quest_start_tests;
+
+#[cfg(test)]
+mod s12_go_triggers_tests;
+
+#[cfg(test)]
+mod s13_pet_transfer_tests;
+
+#[cfg(test)]
+mod s14_persistence_tests;
+
+#[cfg(test)]
+mod s15_bg_pvp_tests;
+
+#[cfg(test)]
+mod s16_encounter_tail_tests;
+
+#[cfg(test)]
+mod s17_formation_tests;
+
+#[cfg(test)]
+mod s19a_world_content_tests;
+
+#[cfg(test)]
+mod s19b_aq_mc_tests;
+
+#[cfg(test)]
+mod s19c_kal_zg_tests;
+
+#[cfg(test)]
+mod s19d_naxx_bwl_tests;
+
+#[cfg(test)]
+mod s19e_ek_tests;
+
+#[cfg(test)]
+mod s19e_strath_group_tests;
+
+#[cfg(test)]
+mod s19e_kal_dire_tests;
+
+#[cfg(test)]
+mod s19e_states_tests;
+
+#[cfg(test)]
+mod s19e_goai_misc_tests;
+
+#[cfg(test)]
+mod s19e_areatrigger_tests;
+
+#[cfg(test)]
+mod s19f_stamping_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]
@@ -98,6 +212,15 @@ mod murkdeep_tests;
 
 #[cfg(test)]
 mod talent_spec_tests;
+
+#[cfg(test)]
+mod s8_follower_dispatch_tests;
+
+#[cfg(test)]
+mod s8b_follower_content_tests;
+
+#[cfg(test)]
+mod s7b_kalimdor_escort_tests;
 
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;

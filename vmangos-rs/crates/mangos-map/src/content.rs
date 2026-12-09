@@ -110,8 +110,9 @@ pub(crate) use cai_zg_stv::{
 mod cai_ek_instances;
 
 pub(crate) use cai_ek_instances::{
-    AnnoraAi, ArchaedasAi, ArchaedasMinionAi, BartlebyAi, DashelAi, IronayaAi, JadespineAi,
-    MalfurionAi, NarmFaulkAi, RoweAi, StoneKeeperAi, ThermapluggAi, WindsorAi,
+    AnnoraAi, ArchaedasAi, ArchaedasMinionAi, BartlebyAi, BlastmasterEmiShortfuseAi, DashelAi,
+    IronayaAi, JadespineAi, MalfurionAi, NarmFaulkAi, RoweAi, StoneKeeperAi, ThermapluggAi,
+    WindsorAi,
 };
 
 #[cfg(test)]
@@ -120,9 +121,12 @@ pub(crate) use cai_ek_instances::{WINDSOR_EVENT_MOVE, WINDSOR_NPC_MARCUS_JONATHA
 mod cai_ek_zones;
 
 pub(crate) use cai_ek_zones::{
-    CommanderFelstromAi, DemetriaAi, ErisHavenfireAi, ErisHavenfirePeasantAi, GuardDidierAi,
-    HenzeFaulkAi, JosephRedpathAi, ObsidionAi, SirraVonindiAi, SlimsFriendAi, SylvanasAi,
-    TwilightCorrupterAi, WatcherBlombergAi,
+    CommanderFelstromAi, DemetriaAi, ErisHavenfireAi, ErisHavenfirePeasantAi, ErlandAi,
+    GALEN_CAGE_RADIUS, GALEN_FACTION_ESCORT_ACTIVE, GALEN_GO_GALENS_CAGE,
+    GALEN_QUEST_GALENS_ESCAPE, GalenGoodwardAi, GuardDidierAi, HenzeFaulkAi, JosephRedpathAi,
+    KeeshanAi, KernobeeAi, KineloryAi, MiranAi, ObsidionAi, PhizzlethorpeAi, RinjiAi, SelkinAi,
+    ShakesAi, SirraVonindiAi, SlimsFriendAi, StitchesAi, SylvanasAi, TapokeAi, TwilightCorrupterAi,
+    WatcherBlombergAi,
 };
 
 mod cai_aq_ruins;
@@ -148,28 +152,35 @@ mod cai_dire_maul_feralas;
 
 pub(crate) use cai_dire_maul_feralas::{
     AlzzinTheWildshaperAi, ArcaneAberrationAi, CapturedSpriteDarterAi, ChoRushAi, FerraAi,
-    GordokBruteAi, GuardsAi, ImmolTharAi, KingGordokAi, KromcrushAi, LordHelNurathAi,
-    MagisterKalendrisAi, MizzleTheCraftyAi, MushgogAi, PrinceTortheldrinAi, ResidualMontruosityAi,
-    ResteManaAi, SkarrTheUnbreakableAi, TendrisWarpwoodAi, TheRazzaAi, XorothianDreadsteedAi,
-    ZevrimAi,
+    GordokBruteAi, GuardsAi, ImmolTharAi, KindalMoonweaverAi, KingGordokAi, KromcrushAi,
+    LordHelNurathAi, MagisterKalendrisAi, MizzleTheCraftyAi, MushgogAi, PrinceTortheldrinAi,
+    ResidualMontruosityAi, ResteManaAi, SkarrTheUnbreakableAi, TendrisWarpwoodAi, TheRazzaAi,
+    XorothianDreadsteedAi, ZevrimAi,
 };
 
 mod cai_kal_instances;
 
 pub(crate) use cai_kal_instances::{
-    CelebrasTheCursedAi, DaphneStilwellAi, EvolvingEctoplasmAi, LandslideAi, NoxxionAi, OnyxiaAi,
-    SergeantBlyAi, WardZumrahAi, WeegliBlastfuseAi,
+    BelnistraszAi, CelebrasSpiritAi, CelebrasTheCursedAi, DISC_GOSSIP_MENU_SPECIAL,
+    DaphneStilwellAi, DiscipleOfNaralexAi, EvolvingEctoplasmAi, LandslideAi, NoxxionAi, OnyxiaAi,
+    SergeantBlyAi, SnufflenoseGopherAi, WILLIX_BOAR_SPAWNS, WILLIX_FACTION_ESCORT_PASSIVE,
+    WILLIX_NPC_RAGING_AGAMAR, WILLIX_QUEST_IMPORTER, WardZumrahAi, WeegliBlastfuseAi,
+    WillixImporterAi,
 };
 
 mod cai_kal_zones;
 
 pub(crate) use cai_kal_zones::{
-    AnachronosAi, ArchmageTervoshAi, ArtoriusAi, CapturedFelwoodOozeAi, ColossusAi, CursedOozeAi,
-    EmberstrifeAi, EmissaryRomankhanAi, EnragedFoulwealdAi, EranikusAi, GeologistLarksbaneAi,
-    GrenkaBloodscreechAi, HiveRegalHunterKillerAi, KrugSkullSplitAi, LadyJainaAi, LazyPeonAi,
-    MagramiSpectreAi, MawsAi, MerokAi, MurkdeepAi, PiznikAi, PluckyJohnsonAi, PollyAi,
-    PreciousDevourerAi, SarilusFoulborneAi, ShaiAi, SimoneInconspicuousAi, SimoneSeductressAi,
-    SolenorAi, SummonDebugAi, TaintedOozeAi, TrainingDummyAi, TwiggyFlatheadAi,
+    AmeAi, AnachronosAi, ArchmageTervoshAi, AreiAi, ArkonarinAi, ArtoriusAi, CapturedFelwoodOozeAi,
+    ColossusAi, CursedOozeAi, DalindaAi, EmberstrifeAi, EmissaryRomankhanAi, EnragedFoulwealdAi,
+    EranikusAi, FeeroAi, GeologistLarksbaneAi, GiltharesAi, GrenkaBloodscreechAi,
+    HiveRegalHunterKillerAi, KRUG_EVENT_NOT_STARTED, KerlonianAi, KrugSkullSplitAi, LadyJainaAi,
+    LakotaAi, LazyPeonAi, MagramiSpectreAi, MawsAi, MelizzaAi, MerokAi, MistAi, MurkdeepAi,
+    PaokaAi, PiznikAi, PlainsVisionAi, PluckyJohnsonAi, PollyAi, PreciousDevourerAi,
+    RabidThistleBearAi, RemtravelAi, RemulosAi, RingoAi, RuulAi, SarilusFoulborneAi, ShaiAi,
+    ShayAi, SimoneInconspicuousAi, SimoneSeductressAi, SolenorAi, StinkyAi, SummonDebugAi,
+    TaintedOozeAi, TheryluneAi, ToogaAi, TorekAi, TrainingDummyAi, TwiggyFlatheadAi, VolcorAi,
+    WizzleAi, YehkinyaAi,
 };
 
 mod cai_av;
@@ -226,31 +237,35 @@ pub(crate) use cai_states::{
     DM_DATA_TENDRIS_AGGRO, DM_GO_RITUAL_CANDLE_AURA, DM_NPC_CHORUSH, DM_NPC_GUARD_SLIPKIK,
     DM_NPC_KING_GORDOK, DM_SPECIAL, DM_TEMPSUMMON_DEAD_DESPAWN, DM_TYPE_ALZZIN,
     DM_TYPE_BOSS_ZEVRIM, DM_TYPE_CRISTAL_EVENT, DM_TYPE_GORDOK_OGRE_SUIT, DM_TYPE_GORDOK_TRIBUTE,
-    DM_TYPE_IMMOL_THAR, DONE, GNO_FAIL, GNO_MAX_GNOME_FACES, GNO_TYPE_GRUBBIS,
-    GNO_TYPE_THERMAPLUGG, GUN_POWDER_EVENT, IN_PROGRESS, InstanceKind, InstanceState,
-    MAR_NPC_CELEBRAS_REDEEMED, MAR_TYPE_CELEBRAS, MC_DATA_DOMO_SPAWNED, MC_DATA_GARR,
-    MC_DATA_GOLEMAGG, MC_DATA_RUNE_ACTIVE_0, MC_DATA_RUNE_ACTIVE_1, MC_DATA_RUNE_ACTIVE_2,
-    MC_DATA_RUNE_ACTIVE_3, MC_DATA_RUNE_ACTIVE_4, MC_DATA_RUNE_ACTIVE_5, MC_DATA_RUNE_ACTIVE_6,
-    MC_DOMO_RECOVERY_FLAGS, MC_GO_FLAG_IN_USE, MC_NOT_STARTED, MC_NPC_CORE_HOUND,
-    MC_NPC_CORE_RAGER, MC_NPC_FIRESWORN, MC_NPC_FLAMEWAKER_ELITE, MC_NPC_FLAMEWAKER_HEALER,
-    MC_NPC_MAJORDOMO, MC_SAY_RUNES_DESTROYED, MC_TEMPSUMMON_MANUAL_DESPAWN,
-    MC_TEMPSUMMON_TIMED_DESPAWN, MC_TYPE_GARR, MC_TYPE_GEDDON, MC_TYPE_GEHENNAS, MC_TYPE_GOLEMAGG,
-    MC_TYPE_LUCIFRON, MC_TYPE_MAGMADAR, MC_TYPE_MAJORDOMO, MC_TYPE_RAGNAROS, MC_TYPE_SHAZZRAH,
-    MC_TYPE_SULFURON, MC_UNIT_NPC_FLAG_GOSSIP, NAX_FAIL, NAX_NOT_STARTED, NAX_NPC_ANUB_REKHAN,
-    NAX_NPC_BLAUMEUX, NAX_NPC_BLIZZARD, NAX_NPC_FAERLINA, NAX_NPC_GLUTH, NAX_NPC_GOTHIK,
-    NAX_NPC_GROBBULUS, NAX_NPC_HEIGAN, NAX_NPC_KELTHUZAD, NAX_NPC_LOATHEB, NAX_NPC_MOGRAINE,
-    NAX_NPC_NOTH, NAX_NPC_RAZUVIOUS, NAX_NPC_SAPPHIRON, NAX_NPC_THANE, NAX_NPC_VOID_ZONE,
-    NAX_NPC_ZELIEK, NAX_SPECIAL, NAX_TEMPSUMMON_TIMED_DESPAWN, NAX_TYPE_ANUB_REKHAN,
+    DM_TYPE_IMMOL_THAR, DONE, GNO_DATA_EXPLOSIVE_CHARGE_1, GNO_DATA_EXPLOSIVE_CHARGE_2,
+    GNO_DATA_EXPLOSIVE_CHARGE_3, GNO_DATA_EXPLOSIVE_CHARGE_4, GNO_DATA_EXPLOSIVE_CHARGE_USE,
+    GNO_FAIL, GNO_GO_CAVE_IN_NORTH, GNO_GO_CAVE_IN_SOUTH, GNO_MAX_GNOME_FACES,
+    GNO_TYPE_EXPLOSIVE_CHARGE, GNO_TYPE_GRUBBIS, GNO_TYPE_THERMAPLUGG, GUN_POWDER_EVENT,
+    GothTriggerSpot, IN_PROGRESS, InstanceKind, InstanceState, MAR_NPC_CELEBRAS_REDEEMED,
+    MAR_TYPE_CELEBRAS, MC_DATA_DOMO_SPAWNED, MC_DATA_GARR, MC_DATA_GOLEMAGG, MC_DATA_RUNE_ACTIVE_0,
+    MC_DATA_RUNE_ACTIVE_1, MC_DATA_RUNE_ACTIVE_2, MC_DATA_RUNE_ACTIVE_3, MC_DATA_RUNE_ACTIVE_4,
+    MC_DATA_RUNE_ACTIVE_5, MC_DATA_RUNE_ACTIVE_6, MC_DOMO_RECOVERY_FLAGS, MC_GO_FLAG_IN_USE,
+    MC_NOT_STARTED, MC_NPC_CORE_HOUND, MC_NPC_CORE_RAGER, MC_NPC_FIRESWORN,
+    MC_NPC_FLAMEWAKER_ELITE, MC_NPC_FLAMEWAKER_HEALER, MC_NPC_MAJORDOMO, MC_SAY_RUNES_DESTROYED,
+    MC_TEMPSUMMON_MANUAL_DESPAWN, MC_TEMPSUMMON_TIMED_DESPAWN, MC_TYPE_GARR, MC_TYPE_GEDDON,
+    MC_TYPE_GEHENNAS, MC_TYPE_GOLEMAGG, MC_TYPE_LUCIFRON, MC_TYPE_MAGMADAR, MC_TYPE_MAJORDOMO,
+    MC_TYPE_RAGNAROS, MC_TYPE_SHAZZRAH, MC_TYPE_SULFURON, MC_UNIT_NPC_FLAG_GOSSIP,
+    NAX_EVENT_DKWING_INTRO_2, NAX_FAIL, NAX_GREET_DK_WING_INTRO, NAX_GREET_FAERLINA,
+    NAX_GREET_THADDIUS, NAX_NOT_STARTED, NAX_NPC_ANUB_REKHAN, NAX_NPC_BLAUMEUX, NAX_NPC_BLIZZARD,
+    NAX_NPC_FAERLINA, NAX_NPC_GLUTH, NAX_NPC_GOTHIK, NAX_NPC_GROBBULUS, NAX_NPC_HEIGAN,
+    NAX_NPC_KELTHUZAD, NAX_NPC_LOATHEB, NAX_NPC_MOGRAINE, NAX_NPC_NOTH, NAX_NPC_RAZUVIOUS,
+    NAX_NPC_SAPPHIRON, NAX_NPC_SUB_BOSS_TRIGGER, NAX_NPC_THANE, NAX_NPC_VOID_ZONE, NAX_NPC_ZELIEK,
+    NAX_SAY_KORT_TAUNT1, NAX_SPECIAL, NAX_TEMPSUMMON_TIMED_DESPAWN, NAX_TYPE_ANUB_REKHAN,
     NAX_TYPE_FAERLINA, NAX_TYPE_FOUR_HORSEMEN, NAX_TYPE_GLUTH, NAX_TYPE_GOTHIK, NAX_TYPE_GROBBULUS,
     NAX_TYPE_HEIGAN, NAX_TYPE_KELTHUZAD, NAX_TYPE_LOATHEB, NAX_TYPE_MAEXXNA, NAX_TYPE_NOTH,
     NAX_TYPE_PATCHWERK, NAX_TYPE_RAZUVIOUS, NAX_TYPE_SAPPHIRON, NAX_TYPE_THADDIUS,
-    ONY_DATA_ONYXIA_EVENT, RFD_DATA_GONG_WAVES, RFD_TEMPSUMMON_DEAD_DESPAWN, SCH_DATA_MARDUKE,
-    SCH_DATA_VECTUS, SCH_NOT_STARTED, SCH_NPC_KIRTONOS, SCH_TEMPSUMMON_DEAD_DESPAWN,
-    SCH_TYPE_ALEXEIBAROV, SCH_TYPE_ILLUCIABAROV, SCH_TYPE_KIRTONOS, SCH_TYPE_MALICIA,
-    SCH_TYPE_POLKELT, SCH_TYPE_RAVENIAN, SCH_TYPE_THEOLEN, SCH_TYPE_VIEWING_ROOM_DOOR,
-    SM_DATA_VORREL, SM_SPELL_AB_EFFECT, STRAT_FAIL, STRAT_NOT_STARTED, STRAT_NPC_DATHROHAN,
-    STRAT_NPC_PLAGUED_INSECT, STRAT_NPC_PLAGUED_MAGGOT, STRAT_NPC_PLAGUED_RAT, STRAT_SPECIAL,
-    STRAT_TEMPSUMMON_DEAD_DESPAWN, STRAT_TYPE_BARON_RUN, STRAT_TYPE_BARONESS,
+    ONY_DATA_ONYXIA_EVENT, RFD_DATA_GONG_WAVES, RFD_EXTINGUISH_FIRES, RFD_TEMPSUMMON_DEAD_DESPAWN,
+    SCH_DATA_MARDUKE, SCH_DATA_VECTUS, SCH_NOT_STARTED, SCH_NPC_KIRTONOS,
+    SCH_TEMPSUMMON_DEAD_DESPAWN, SCH_TYPE_ALEXEIBAROV, SCH_TYPE_ILLUCIABAROV, SCH_TYPE_KIRTONOS,
+    SCH_TYPE_MALICIA, SCH_TYPE_POLKELT, SCH_TYPE_RAVENIAN, SCH_TYPE_THEOLEN,
+    SCH_TYPE_VIEWING_ROOM_DOOR, SM_DATA_VORREL, SM_SPELL_AB_EFFECT, STRAT_FAIL, STRAT_NOT_STARTED,
+    STRAT_NPC_DATHROHAN, STRAT_NPC_PLAGUED_INSECT, STRAT_NPC_PLAGUED_MAGGOT, STRAT_NPC_PLAGUED_RAT,
+    STRAT_SPECIAL, STRAT_TEMPSUMMON_DEAD_DESPAWN, STRAT_TYPE_BARON_RUN, STRAT_TYPE_BARONESS,
     STRAT_TYPE_CRISTAL_ALL_DIE, STRAT_TYPE_CRISTAL_DIE, STRAT_TYPE_NERUB, STRAT_TYPE_PALLID,
     STRAT_TYPE_POSTMASTER, STRAT_TYPE_RAMSTEIN, STRAT_TYPE_SH_AELMAR, STRAT_TYPE_SH_CATHELA,
     STRAT_TYPE_SH_GREGOR, STRAT_TYPE_SH_NEMAS, STRAT_TYPE_SH_VICAR, STRAT_UNIT_FLAG_NOT_SELECTABLE,
@@ -524,6 +539,7 @@ pub(crate) enum CreatureScriptAi {
     Ironaya(IronayaAi),
     Thermaplugg(ThermapluggAi),
     Annora(AnnoraAi),
+    BlastmasterEmiShortfuse(BlastmasterEmiShortfuseAi),
     ArchaedasMinion(ArchaedasMinionAi),
     JadespineBasilisk(JadespineAi),
     StoneKeeper(StoneKeeperAi),
@@ -540,6 +556,18 @@ pub(crate) enum CreatureScriptAi {
     GuardDidier(GuardDidierAi),
     HenzeFaulk(HenzeFaulkAi),
     JosephRedpath(JosephRedpathAi),
+    GalenGoodward(GalenGoodwardAi),
+    Rinji(RinjiAi),
+    Miran(MiranAi),
+    Keeshan(KeeshanAi),
+    Erland(ErlandAi),
+    Selkin(SelkinAi),
+    Phizzlethorpe(PhizzlethorpeAi),
+    Shakes(ShakesAi),
+    Kinelory(KineloryAi),
+    Tapoke(TapokeAi),
+    Stitches(StitchesAi),
+    Kernobee(KernobeeAi),
     Sylvanas(SylvanasAi),
     Obsidion(ObsidionAi),
     SirraVonindi(SirraVonindiAi),
@@ -621,6 +649,7 @@ pub(crate) enum CreatureScriptAi {
     TheRazza(TheRazzaAi),
     SkarrTheUnbreakable(SkarrTheUnbreakableAi),
     CapturedSpriteDarter(CapturedSpriteDarterAi),
+    KindalMoonweaver(KindalMoonweaverAi),
     CelebrasTheCursed(CelebrasTheCursedAi),
     Landslide(LandslideAi),
     Noxxion(NoxxionAi),
@@ -634,7 +663,18 @@ pub(crate) enum CreatureScriptAi {
     Maws(MawsAi),
     LazyPeon(LazyPeonAi),
     DaphneStilwell(DaphneStilwellAi),
+    CelebrasSpirit(CelebrasSpiritAi),
+    Belnistrasz(BelnistraszAi),
+    DiscipleOfNaralex(DiscipleOfNaralexAi),
+    WillixImporter(WillixImporterAi),
     Piznik(PiznikAi),
+    Mist(MistAi),
+    Kerlonian(KerlonianAi),
+    Threshwackonator,
+    RabidThistleBear(RabidThistleBearAi),
+    Tooga(ToogaAi),
+    Ringo(RingoAi),
+    SnufflenoseGopher(SnufflenoseGopherAi),
     Murkdeep(MurkdeepAi),
     MagramiSpectre(MagramiSpectreAi),
     ArchmageTervosh(ArchmageTervoshAi),
@@ -658,6 +698,26 @@ pub(crate) enum CreatureScriptAi {
     UmiYeti,
     Polly(PollyAi),
     TwiggyFlathead(TwiggyFlatheadAi),
+    Ruul(RuulAi),
+    Torek(TorekAi),
+    FeeroIronhand(FeeroAi),
+    ProspectorRemtravel(RemtravelAi),
+    Therylune(TheryluneAi),
+    Volcor(VolcorAi),
+    Melizza(MelizzaAi),
+    Dalinda(DalindaAi),
+    Stinky(StinkyAi),
+    Arei(AreiAi),
+    Arkonarin(ArkonarinAi),
+    Remulos(RemulosAi),
+    PlainsVision(PlainsVisionAi),
+    Yehkinya(YehkinyaAi),
+    Gilthares(GiltharesAi),
+    Wizzle(WizzleAi),
+    Lakota(LakotaAi),
+    Paoka(PaokaAi),
+    Ame(AmeAi),
+    Shay(ShayAi),
     MissionPossible,
     SarilusFoulborne(SarilusFoulborneAi),
     PluckyJohnson(PluckyJohnsonAi),
@@ -976,6 +1036,9 @@ impl CreatureScriptAi {
             "boss_ironaya" => Some(Self::Ironaya(IronayaAi::new())),
             "boss_thermaplugg" => Some(Self::Thermaplugg(ThermapluggAi::new())),
             "mob_annora" => Some(Self::Annora(AnnoraAi::new())),
+            "npc_blastmaster_emi_shortfuse" => Some(Self::BlastmasterEmiShortfuse(
+                BlastmasterEmiShortfuseAi::new(),
+            )),
             "mob_archaedas_minions" => Some(Self::ArchaedasMinion(ArchaedasMinionAi::new())),
             "mob_jadespine_basilisk" => Some(Self::JadespineBasilisk(JadespineAi::new())),
             "mob_stone_keeper" => Some(Self::StoneKeeper(StoneKeeperAi::new())),
@@ -994,6 +1057,18 @@ impl CreatureScriptAi {
             "npc_guard_didier" => Some(Self::GuardDidier(GuardDidierAi::new())),
             "npc_henze_faulk" => Some(Self::HenzeFaulk(HenzeFaulkAi::new())),
             "npc_joseph_redpath" => Some(Self::JosephRedpath(JosephRedpathAi::new())),
+            "npc_galen_goodward" => Some(Self::GalenGoodward(GalenGoodwardAi::new())),
+            "npc_rinji" => Some(Self::Rinji(RinjiAi::new())),
+            "npc_miran" => Some(Self::Miran(MiranAi::new())),
+            "npc_corporal_keeshan" => Some(Self::Keeshan(KeeshanAi::new())),
+            "npc_deathstalker_erland" => Some(Self::Erland(ErlandAi::new())),
+            "npc_watcher_selkin" => Some(Self::Selkin(SelkinAi::new())),
+            "npc_professor_phizzlethorpe" => Some(Self::Phizzlethorpe(PhizzlethorpeAi::new())),
+            "npc_shakes_o_breen" => Some(Self::Shakes(ShakesAi::new())),
+            "npc_kinelory" => Some(Self::Kinelory(KineloryAi::new())),
+            "npc_tapoke_slim_jahn" => Some(Self::Tapoke(TapokeAi::new())),
+            "npc_stitches" => Some(Self::Stitches(StitchesAi::new())),
+            "npc_kernobee" => Some(Self::Kernobee(KernobeeAi::new())),
             "npc_lady_sylvanas_windrunner" => Some(Self::Sylvanas(SylvanasAi::new())),
             "npc_obsidion" => Some(Self::Obsidion(ObsidionAi::new())),
             "npc_sirra_vonindi" => Some(Self::SirraVonindi(SirraVonindiAi::new())),
@@ -1085,6 +1160,7 @@ impl CreatureScriptAi {
             "npc_captured_sprite_darter" => {
                 Some(Self::CapturedSpriteDarter(CapturedSpriteDarterAi::new()))
             }
+            "npc_kindal_moonweaver" => Some(Self::KindalMoonweaver(KindalMoonweaverAi::new())),
             "celebras_the_cursed" => Some(Self::CelebrasTheCursed(CelebrasTheCursedAi::new())),
             "boss_landslide" => Some(Self::Landslide(LandslideAi::new())),
             "boss_noxxion" => Some(Self::Noxxion(NoxxionAi::new())),
@@ -1098,7 +1174,38 @@ impl CreatureScriptAi {
             "mob_maws" => Some(Self::Maws(MawsAi::new())),
             "LazyPeons" => Some(Self::LazyPeon(LazyPeonAi::new())),
             "npc_daphne_stilwell" => Some(Self::DaphneStilwell(DaphneStilwellAi::new())),
+            "celebras_spirit" => Some(Self::CelebrasSpirit(CelebrasSpiritAi::new())),
+            "npc_belnistrasz" => Some(Self::Belnistrasz(BelnistraszAi::new())),
+            "npc_disciple_of_naralex" => Some(Self::DiscipleOfNaralex(DiscipleOfNaralexAi::new())),
+            "npc_willix_the_importer" => Some(Self::WillixImporter(WillixImporterAi::new())),
             "npc_piznik" => Some(Self::Piznik(PiznikAi::new())),
+            "npc_mist" => Some(Self::Mist(MistAi::new())),
+            "npc_kerlonian" => Some(Self::Kerlonian(KerlonianAi::new())),
+            "npc_threshwackonator" => Some(Self::Threshwackonator),
+            "npc_rabid_thistle_bear" => Some(Self::RabidThistleBear(RabidThistleBearAi::new())),
+            "npc_tooga" => Some(Self::Tooga(ToogaAi::new())),
+            "npc_ringo" => Some(Self::Ringo(RingoAi::new())),
+            "npc_ruul_snowhoof" => Some(Self::Ruul(RuulAi::new())),
+            "npc_torek" => Some(Self::Torek(TorekAi::new())),
+            "npc_feero_ironhand" => Some(Self::FeeroIronhand(FeeroAi::new())),
+            "npc_prospector_remtravel" => Some(Self::ProspectorRemtravel(RemtravelAi::new())),
+            "npc_therylune" => Some(Self::Therylune(TheryluneAi::new())),
+            "npc_volcor" => Some(Self::Volcor(VolcorAi::new())),
+            "npc_melizza_brimbuzzle" => Some(Self::Melizza(MelizzaAi::new())),
+            "npc_dalinda_malem" => Some(Self::Dalinda(DalindaAi::new())),
+            "npc_stinky_ignatz" => Some(Self::Stinky(StinkyAi::new())),
+            "npc_arei" => Some(Self::Arei(AreiAi::new())),
+            "npc_captured_arkonarin" => Some(Self::Arkonarin(ArkonarinAi::new())),
+            "npc_keeper_remulos" => Some(Self::Remulos(RemulosAi::new())),
+            "npc_plains_vision" => Some(Self::PlainsVision(PlainsVisionAi::new())),
+            "npc_yehkinya" => Some(Self::Yehkinya(YehkinyaAi::new())),
+            "npc_gilthares" => Some(Self::Gilthares(GiltharesAi::new())),
+            "npc_wizzlecranks_shredder" => Some(Self::Wizzle(WizzleAi::new())),
+            "npc_lakota_windsong" => Some(Self::Lakota(LakotaAi::new())),
+            "npc_paoka_swiftmountain" => Some(Self::Paoka(PaokaAi::new())),
+            "npc_ame01" => Some(Self::Ame(AmeAi::new())),
+            "npc_shay_leafrunner" => Some(Self::Shay(ShayAi::new())),
+            "npc_snufflenose_gopher" => Some(Self::SnufflenoseGopher(SnufflenoseGopherAi::new())),
             "npc_murkdeep" => Some(Self::Murkdeep(MurkdeepAi::new())),
             "npc_magrami_spetre" => Some(Self::MagramiSpectre(MagramiSpectreAi::new())),
             "npc_archmage_tervosh" => Some(Self::ArchmageTervosh(ArchmageTervoshAi::new())),
@@ -1236,11 +1343,12 @@ const SUMMON_DEBUG_TEMPSUMMON_MANUAL: u32 = 8;
 // ===== integrator notes (mirror `unresolved` in the child result) =====
 // NOTE-1 (dispatchers): add `CreatureScriptAi` variants + `for_script` arms +
 //   `ai.rs` per-struct accessors + `creature_script_*` arms for every hook above.
-//   `summoned_creature_despawn` for PallidHorror is a listed hook. NO-DISPATCHER-YET
-//   (written, flagged): `spirit_guide_corpse_removed/get_data`,
+//   `summoned_creature_despawn` for PallidHorror is a listed hook.
+//   NO-DISPATCHER-YET (S19f: recorded — written + flagged set enumerated
+//   below; JEF-290 owns the dispatcher arms): `spirit_guide_corpse_removed/get_data`,
 //   `mouth_on_script_event`, `chicken_on_combat_stop/receive_emote`,
 //   `firework_is_usable` (bind helper), `doctor_begin_event` (quest entry),
-//   `kwee_set_variables/reset_variables/on_remove_from_world/receive_emote`,
+//   `kwee_reset_variables/on_remove_from_world/receive_emote`,
 //   `necrotic_shard_healed_by`, `cultist_engineer_on_script_event`,
 //   `scourge_minion_on_script_event`, `pallid_horror_on_remove_from_world`,
 //   `jeevee_dreadsteed_set_player/shout_freedom`,
@@ -1628,7 +1736,7 @@ impl Map {
 
     /// `sGameEventMgr.IsActiveEvent`: game events are
     /// state pushed by the world actor (B0-8).
-    fn game_event_active(&self, event_id: u32) -> bool {
+    pub(crate) fn game_event_active(&self, event_id: u32) -> bool {
         u16::try_from(event_id).is_ok_and(|id| self.active_game_events.contains(&id))
     }
 
@@ -1651,7 +1759,9 @@ impl Map {
         self.creature_load_equipment(guid, equip_id);
     }
 
-    fn do_cast_spell_if_can(
+    /// S16: crate-visible for the AV Vipore 5759 gossip pre-cast
+    /// (the cast itself needs no script-AI lane).
+    pub(crate) fn do_cast_spell_if_can(
         &mut self,
         guid: ObjectGuid,
         spell_id: u32,
@@ -1935,6 +2045,19 @@ impl Map {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::MrSmite(_)) => self.smite_reset(guid),
             Some(CreatureScriptAi::DaphneStilwell(_)) => self.daphne_reset(guid),
+            Some(CreatureScriptAi::CelebrasSpirit(_)) => self.celebras_spirit_reset(guid),
+            Some(CreatureScriptAi::Belnistrasz(_)) => self.belnistrasz_reset(guid),
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => self.disciple_reset(guid),
+            Some(CreatureScriptAi::GalenGoodward(_)) => self.galen_reset(guid),
+            Some(CreatureScriptAi::Rinji(_)) => self.rinji_reset(guid),
+            Some(CreatureScriptAi::Miran(_)) => self.miran_reset(guid),
+            Some(CreatureScriptAi::Keeshan(_)) => self.keeshan_reset(guid),
+            Some(CreatureScriptAi::Erland(_)) => self.erland_reset(guid),
+            Some(CreatureScriptAi::Selkin(_)) => self.selkin_reset(guid),
+            Some(CreatureScriptAi::Shakes(_)) => self.shakes_reset(guid),
+            Some(CreatureScriptAi::Kinelory(_)) => self.kinelory_reset(guid),
+            Some(CreatureScriptAi::Tapoke(_)) => self.tapoke_reset(guid),
+            Some(CreatureScriptAi::Stitches(_)) => self.stitches_reset(guid),
             Some(CreatureScriptAi::Herod(_)) => self.herod_reset(guid),
             Some(CreatureScriptAi::ScarletTrainee(_)) => self.trainee_reset(guid),
             Some(CreatureScriptAi::RottingMaggot(_)) => self.rotting_maggot_reset(guid),
@@ -2102,6 +2225,7 @@ impl Map {
             Some(CreatureScriptAi::Ironaya(_)) => self.ironaya_reset(guid),
             Some(CreatureScriptAi::Thermaplugg(_)) => self.thermaplugg_reset(guid),
             Some(CreatureScriptAi::Annora(_)) => self.annora_reset(guid),
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => self.blastmaster_reset(guid),
             Some(CreatureScriptAi::ArchaedasMinion(_)) => self.archaedas_minion_reset(guid),
             Some(CreatureScriptAi::JadespineBasilisk(_)) => self.jadespine_reset(guid),
             Some(CreatureScriptAi::StoneKeeper(_)) => self.stone_keeper_reset(guid),
@@ -2204,6 +2328,7 @@ impl Map {
             Some(CreatureScriptAi::CapturedSpriteDarter(_)) => {
                 self.captured_sprite_darter_reset(guid);
             }
+            Some(CreatureScriptAi::KindalMoonweaver(_)) => self.kindal_reset(guid),
             Some(CreatureScriptAi::CelebrasTheCursed(_)) => self.celebras_the_cursed_reset(guid),
             Some(CreatureScriptAi::Landslide(_)) => self.landslide_reset(guid),
             Some(CreatureScriptAi::Noxxion(_)) => self.noxxion_reset(guid),
@@ -2214,6 +2339,21 @@ impl Map {
             Some(CreatureScriptAi::EvolvingEctoplasm(_)) => self.evolving_ectoplasm_reset(guid),
             Some(CreatureScriptAi::EnragedFoulweald(_)) => self.enraged_foulweald_reset(guid),
             Some(CreatureScriptAi::Maws(_)) => self.maws_reset(guid),
+            Some(CreatureScriptAi::Kerlonian(_)) => self.kerlonian_reset(guid),
+            Some(CreatureScriptAi::RabidThistleBear(_)) => self.rabid_thistle_bear_reset(guid),
+            Some(CreatureScriptAi::Tooga(_)) => self.tooga_reset(guid),
+            Some(CreatureScriptAi::Ruul(_)) => self.ruul_reset(guid),
+            Some(CreatureScriptAi::Torek(_)) => self.torek_reset(guid),
+            Some(CreatureScriptAi::FeeroIronhand(_)) => self.feero_reset(guid),
+            Some(CreatureScriptAi::Volcor(_)) => self.volcor_reset(guid),
+            Some(CreatureScriptAi::Melizza(_)) => self.melizza_reset(guid),
+            Some(CreatureScriptAi::Arei(_)) => self.arei_reset(guid),
+            Some(CreatureScriptAi::Arkonarin(_)) => self.arkonarin_reset(guid),
+            Some(CreatureScriptAi::Remulos(_)) => self.remulos_reset(guid),
+            Some(CreatureScriptAi::Yehkinya(_)) => self.yehkinya_reset(guid),
+            Some(CreatureScriptAi::Wizzle(_)) => self.wizzle_reset(guid),
+            Some(CreatureScriptAi::Ringo(_)) => self.ringo_reset(guid),
+            Some(CreatureScriptAi::SnufflenoseGopher(_)) => self.snufflenose_reset(guid),
             Some(CreatureScriptAi::Murkdeep(_)) => self.murkdeep_reset(guid),
             Some(CreatureScriptAi::MagramiSpectre(_)) => self.magrami_spetre_reset(guid),
             Some(CreatureScriptAi::ArchmageTervosh(_)) => self.tervosh_reset(guid),
@@ -2419,6 +2559,22 @@ impl Map {
             Some(CreatureScriptAi::TwilightCorrupter(_)) => {
                 self.twilight_corrupter_aggro(guid, who);
             }
+            Some(CreatureScriptAi::GalenGoodward(_)) => self.galen_aggro(guid, who),
+            Some(CreatureScriptAi::WillixImporter(_)) => self.willix_aggro(guid, who),
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => self.disciple_aggro(guid),
+            Some(CreatureScriptAi::Rinji(_)) => self.rinji_aggro(guid, who),
+            Some(CreatureScriptAi::Erland(_)) => self.erland_aggro(guid, who),
+            Some(CreatureScriptAi::Phizzlethorpe(_)) => self.phizzlethorpe_aggro(guid),
+            Some(CreatureScriptAi::Kinelory(_)) => self.kinelory_aggro(guid, who),
+            Some(CreatureScriptAi::Tapoke(_)) => self.tapoke_aggro(guid),
+            Some(CreatureScriptAi::Stitches(_)) => self.stitches_aggro(guid),
+            Some(CreatureScriptAi::ProspectorRemtravel(_)) => self.remtravel_aggro(guid, who),
+            Some(CreatureScriptAi::Volcor(_)) => self.volcor_aggro(guid),
+            Some(CreatureScriptAi::Stinky(_)) => self.stinky_aggro(guid, who),
+            Some(CreatureScriptAi::Arei(_)) => self.arei_aggro(guid, who),
+            Some(CreatureScriptAi::Arkonarin(_)) => self.arkonarin_aggro(guid, who),
+            Some(CreatureScriptAi::Gilthares(_)) => self.gilthares_aggro(guid, who),
+            Some(CreatureScriptAi::Ame(_)) => self.ame_aggro(guid, who),
             Some(CreatureScriptAi::Ayamiss(_)) => self.ayamiss_aggro(guid, who),
             Some(CreatureScriptAi::Buru(_)) => self.buru_aggro(guid, who),
             Some(CreatureScriptAi::Kurinnaxx(_)) => self.kurinnaxx_aggro(guid, who),
@@ -2498,6 +2654,7 @@ impl Map {
             Some(CreatureScriptAi::Cleaner(_)) => self.cleaner_aggro(guid, who),
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_aggro(guid, who),
             Some(CreatureScriptAi::Priestess(_)) => self.priestess_aggro(guid, who),
+            Some(CreatureScriptAi::KindalMoonweaver(_)) => self.kindal_aggro(guid, who),
             _ => {}
         }
     }
@@ -3962,53 +4119,151 @@ impl Map {
         }
     }
 
-    /// `CreatureAI::EnterEvadeMode` script pre-base + `Reset`.
+    /// `CreatureAI::EnterEvadeMode` script pre-base + `Reset`. Returns
+    /// true when the hook re-acquired a target and the base reset must
+    /// be skipped (D20: archaedas/minion/stone-keeper re-acquire).
     #[allow(clippy::too_many_lines)] // generated variant match
-    pub(crate) fn creature_script_enter_evade(&mut self, guid: ObjectGuid) {
-        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
-            Some(CreatureScriptAi::Herod(_)) => self.herod_enter_evade(guid),
-            Some(CreatureScriptAi::MalgenLongspear(_)) => self.malgen_longspear_enter_evade(guid),
-            Some(CreatureScriptAi::Nefarian(_)) => self.nefarian_enter_evade(guid),
-            Some(CreatureScriptAi::Golemagg(_)) => self.golemagg_enter_evade(guid),
-            Some(CreatureScriptAi::CannonMasterWilley(_)) => self.willey_enter_evade(guid),
-            Some(CreatureScriptAi::Gothik(_)) => self.gothik_enter_evade(guid),
-            Some(CreatureScriptAi::Loatheb(_)) => self.loatheb_enter_evade(guid),
-            Some(CreatureScriptAi::ScholomanceStudent(_)) => self.student_enter_evade(guid),
-            Some(CreatureScriptAi::Jeklik(_)) => self.jeklik_enter_evade(guid),
-            Some(CreatureScriptAi::Venoxis(_)) => self.venoxis_enter_evade(guid),
+    pub(crate) fn creature_script_enter_evade(&mut self, guid: ObjectGuid) -> bool {
+        let handled = match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::Archaedas(_)) => self.archaedas_enter_evade(guid),
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => self.disciple_enter_evade(guid),
+            Some(CreatureScriptAi::Remulos(_)) => {
+                self.remulos_enter_evade(guid);
+                false
+            }
             Some(CreatureScriptAi::ArchaedasMinion(_)) => self.archaedas_minion_enter_evade(guid),
             Some(CreatureScriptAi::StoneKeeper(_)) => self.stone_keeper_enter_evade(guid),
-            Some(CreatureScriptAi::Kri(_)) => self.kri_enter_evade(guid),
-            Some(CreatureScriptAi::Yauj(_)) => self.yauj_enter_evade(guid),
-            Some(CreatureScriptAi::Vem(_)) => self.vem_enter_evade(guid),
-            Some(CreatureScriptAi::Sartura(_)) => self.sartura_enter_evade(guid),
-            Some(CreatureScriptAi::VeknissGuardian(_)) => self.vekniss_guardian_enter_evade(guid),
-            Some(CreatureScriptAi::ImmolThar(_)) => self.immol_thar_enter_evade(guid),
-            Some(CreatureScriptAi::Kromcrush(_)) => self.kromcrush_enter_evade(guid),
-            Some(CreatureScriptAi::Onyxia(_)) => self.onyxia_enter_evade(guid),
-            Some(CreatureScriptAi::Eranikus(_)) => self.eranikus_enter_evade(guid),
-            Some(CreatureScriptAi::Colossus(_)) => self.colossus_enter_evade(guid),
-            Some(CreatureScriptAi::PreciousDevourer(_)) => self.precious_enter_evade(guid),
-            Some(CreatureScriptAi::Solenor(_)) => self.solenor_enter_evade(guid),
-            Some(CreatureScriptAi::Vanndar(_)) => self.vanndar_enter_evade(guid),
-            Some(CreatureScriptAi::Drekthar(_)) => self.drekthar_enter_evade(guid),
-            Some(CreatureScriptAi::DragonTaerar(_)) => self.taerar_enter_evade(guid),
-            Some(CreatureScriptAi::InjuredPatient(_)) => self.patient_enter_evade(guid),
-            Some(CreatureScriptAi::Cleaner(_)) => self.cleaner_enter_evade(guid),
+            Some(CreatureScriptAi::Herod(_)) => {
+                self.herod_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::MalgenLongspear(_)) => {
+                self.malgen_longspear_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Nefarian(_)) => {
+                self.nefarian_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Golemagg(_)) => {
+                self.golemagg_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::CannonMasterWilley(_)) => {
+                self.willey_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Gothik(_)) => {
+                self.gothik_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Loatheb(_)) => {
+                self.loatheb_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::ScholomanceStudent(_)) => {
+                self.student_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Jeklik(_)) => {
+                self.jeklik_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Venoxis(_)) => {
+                self.venoxis_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Kri(_)) => {
+                self.kri_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Yauj(_)) => {
+                self.yauj_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Vem(_)) => {
+                self.vem_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Sartura(_)) => {
+                self.sartura_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::VeknissGuardian(_)) => {
+                self.vekniss_guardian_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::ImmolThar(_)) => {
+                self.immol_thar_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Kromcrush(_)) => {
+                self.kromcrush_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Onyxia(_)) => {
+                self.onyxia_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Eranikus(_)) => {
+                self.eranikus_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Colossus(_)) => {
+                self.colossus_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::PreciousDevourer(_)) => {
+                self.precious_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Solenor(_)) => {
+                self.solenor_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Vanndar(_)) => {
+                self.vanndar_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Drekthar(_)) => {
+                self.drekthar_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::DragonTaerar(_)) => {
+                self.taerar_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::InjuredPatient(_)) => {
+                self.patient_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Cleaner(_)) => {
+                self.cleaner_enter_evade(guid);
+                false
+            }
             Some(
                 CreatureScriptAi::IronforgeInfantry(_)
                 | CreatureScriptAi::OrgrimmarInfantry(_)
                 | CreatureScriptAi::OrgrimmarRifleman(_)
                 | CreatureScriptAi::Priestess(_),
-            ) => self.infantryman_enter_evade(guid),
-            Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_enter_evade(guid),
+            ) => {
+                self.infantryman_enter_evade(guid);
+                false
+            }
+            Some(CreatureScriptAi::Saurfang(_)) => {
+                self.saurfang_enter_evade(guid);
+                false
+            }
             Some(CreatureScriptAi::CapturedSpriteDarter(_)) => {
                 self.captured_sprite_darter_enter_evade(guid);
+                false
             }
-            _ => {}
+            _ => false,
+        };
+        if !handled {
+            self.creature_script_reset(guid);
         }
-        self.creature_script_reset(guid);
+        handled
     }
 
     /// `CreatureAI::JustDied` dispatch.
@@ -4017,7 +4272,7 @@ impl Map {
     pub(crate) fn creature_script_just_died(
         &mut self,
         guid: ObjectGuid,
-        _killer: Option<ObjectGuid>,
+        killer: Option<ObjectGuid>,
     ) {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::Herod(_)) => self.herod_just_died(guid),
@@ -4112,12 +4367,24 @@ impl Map {
             Some(CreatureScriptAi::Ohgan(_)) => self.ohgan_just_died(guid),
             Some(CreatureScriptAi::Prowler(_)) => self.prowler_just_died(guid),
             Some(CreatureScriptAi::FilsHakkar(_)) => self.fils_just_died(guid),
-            Some(CreatureScriptAi::HakkariDoctor(_)) => self.hakkari_just_died(guid),
+            Some(CreatureScriptAi::HakkariDoctor(_)) => {
+                self.hakkari_just_died(guid, killer);
+            }
             Some(CreatureScriptAi::InterrogatorVishas(_)) => {
                 self.interrogator_vishas_just_died(guid);
             }
             Some(CreatureScriptAi::Archaedas(_)) => self.archaedas_just_died(guid),
             Some(CreatureScriptAi::Thermaplugg(_)) => self.thermaplugg_just_died(guid),
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => self.blastmaster_just_died(guid),
+            Some(CreatureScriptAi::Tapoke(_)) => self.tapoke_just_died(guid),
+            Some(CreatureScriptAi::Stitches(_)) => self.stitches_just_died(guid),
+            Some(CreatureScriptAi::Kernobee(_)) => self.kernobee_just_died(guid),
+            Some(CreatureScriptAi::Torek(_)) => self.torek_just_died(guid),
+            Some(CreatureScriptAi::Remulos(_)) => self.remulos_just_died(guid),
+            Some(CreatureScriptAi::Ame(_)) => self.ame_just_died(guid),
+            Some(CreatureScriptAi::Shay(_)) => self.shay_just_died(guid),
+            Some(CreatureScriptAi::Belnistrasz(_)) => self.belnistrasz_just_died(guid),
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => self.disciple_just_died(guid),
             Some(CreatureScriptAi::StoneKeeper(_)) => self.stone_keeper_just_died(guid),
             Some(CreatureScriptAi::DashelStonefist(_)) => self.dashel_just_died(guid),
             Some(CreatureScriptAi::ReginaldWindsor(_)) => self.windsor_just_died(guid),
@@ -4151,7 +4418,9 @@ impl Map {
             Some(CreatureScriptAi::QirajiMindslayer(_)) => self.qiraji_mindslayer_just_died(guid),
             Some(CreatureScriptAi::AnubisathSentinel(_)) => self.anubisath_sentinel_just_died(guid),
             Some(CreatureScriptAi::ImmolThar(_)) => self.immol_thar_just_died(guid),
-            Some(CreatureScriptAi::TendrisWarpwood(_)) => self.tendris_warpwood_just_died(guid),
+            Some(CreatureScriptAi::TendrisWarpwood(_)) => {
+                self.tendris_warpwood_just_died(guid, killer);
+            }
             Some(CreatureScriptAi::Zevrim(_)) => self.zevrim_just_died(guid),
             Some(CreatureScriptAi::XorothianDreadsteed(_)) => {
                 self.xorothian_dreadsteed_just_died(guid);
@@ -4168,6 +4437,7 @@ impl Map {
             Some(CreatureScriptAi::CapturedSpriteDarter(_)) => {
                 self.captured_sprite_darter_just_died(guid);
             }
+            Some(CreatureScriptAi::KindalMoonweaver(_)) => self.kindal_just_died(guid),
             Some(CreatureScriptAi::CelebrasTheCursed(_)) => {
                 self.celebras_the_cursed_just_died(guid);
             }
@@ -4206,6 +4476,27 @@ impl Map {
                 | CreatureScriptAi::Priestess(_),
             ) => self.infantryman_just_died(guid),
             _ => {}
+        }
+        // Group death-inform dispatch (`CreatureGroup::OnMemberDied`,
+        // `CreatureGroups.cpp:53-72`, S17): the dying creature's own
+        // hook ran above; the leader/member `GroupMemberJustDied`
+        // receivers fire here.
+        self.notify_creature_group_member_died(guid);
+    }
+
+    /// `CreatureAI::GroupMemberJustDied` dispatch (receivers of the S17
+    /// group death-inform; today only didier implements the hook,
+    /// `eastern_plaguelands.cpp:1795`).
+    pub(crate) fn creature_script_group_member_just_died(
+        &mut self,
+        receiver: ObjectGuid,
+        dead: ObjectGuid,
+        is_leader: bool,
+    ) {
+        if let Some(CreatureScriptAi::GuardDidier(_)) =
+            self.ai.get(&receiver).and_then(|ai| ai.script.as_ref())
+        {
+            self.guard_didier_group_member_just_died(receiver, dead, is_leader);
         }
     }
 
@@ -4246,6 +4537,7 @@ impl Map {
             }
             Some(CreatureScriptAi::Archaedas(_)) => self.archaedas_killed_unit(guid, victim),
             Some(CreatureScriptAi::Thermaplugg(_)) => self.thermaplugg_killed_unit(guid, victim),
+            Some(CreatureScriptAi::Stitches(_)) => self.stitches_killed_unit(guid, victim),
             Some(CreatureScriptAi::ErisHavenfirePeasant(_)) => {
                 self.eris_peasant_killed_unit(guid, victim);
             }
@@ -4273,6 +4565,9 @@ impl Map {
             Some(CreatureScriptAi::Herod(_)) => self.herod_just_summoned(summoner, created),
             Some(CreatureScriptAi::DaphneStilwell(_)) => {
                 self.daphne_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::WillixImporter(_)) => {
+                self.willix_just_summoned(summoner, created);
             }
             Some(CreatureScriptAi::Doomrel(_)) => self.doomrel_just_summoned(summoner, created),
             Some(CreatureScriptAi::GeneralAngerforge(_)) => {
@@ -4303,6 +4598,57 @@ impl Map {
             }
             Some(CreatureScriptAi::Thermaplugg(_)) => {
                 self.thermaplugg_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => {
+                self.blastmaster_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Rinji(_)) => {
+                self.rinji_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Miran(_)) => {
+                self.miran_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Phizzlethorpe(_)) => {
+                self.phizzlethorpe_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Shakes(_)) => {
+                self.shakes_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Stitches(_)) => {
+                self.stitches_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Ruul(_)) => {
+                self.ruul_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Torek(_)) => {
+                self.torek_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::FeeroIronhand(_)) => {
+                self.feero_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::ProspectorRemtravel(_)) => {
+                self.remtravel_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Volcor(_)) => {
+                self.volcor_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Arei(_)) => {
+                self.arei_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Arkonarin(_)) => {
+                self.arkonarin_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Remulos(_)) => {
+                self.remulos_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Wizzle(_)) => {
+                self.wizzle_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::Belnistrasz(_)) => {
+                self.belnistrasz_just_summoned(summoner, created);
+            }
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => {
+                self.disciple_just_summoned(summoner, created);
             }
             Some(CreatureScriptAi::ErisHavenfire(_)) => {
                 self.eris_havenfire_just_summoned(summoner, created);
@@ -4345,45 +4691,282 @@ impl Map {
 
     /// `creature_script_escort_waypoint_reached` dispatch
     /// (called from `escort_movement_inform`).
+    #[allow(clippy::too_many_lines)] // generated variant match
     pub(crate) fn creature_script_escort_waypoint_reached(
         &mut self,
         guid: ObjectGuid,
         point_id: u32,
     ) {
-        if let Some(CreatureScriptAi::DaphneStilwell(_)) =
-            self.ai.get(&guid).and_then(|ai| ai.script.as_ref())
-        {
-            self.daphne_waypoint_reached(guid, point_id);
+        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
+            Some(CreatureScriptAi::DaphneStilwell(_)) => {
+                self.daphne_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::GalenGoodward(_)) => {
+                self.galen_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Rinji(_)) => {
+                self.rinji_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Ruul(_)) => {
+                self.ruul_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Torek(_)) => {
+                self.torek_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::FeeroIronhand(_)) => {
+                self.feero_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::ProspectorRemtravel(_)) => {
+                self.remtravel_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Therylune(_)) => {
+                self.therylune_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Volcor(_)) => {
+                self.volcor_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Melizza(_)) => {
+                self.melizza_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Dalinda(_)) => {
+                self.dalinda_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Stinky(_)) => {
+                self.stinky_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Arei(_)) => {
+                self.arei_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Arkonarin(_)) => {
+                self.arkonarin_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Remulos(_)) => {
+                self.remulos_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Yehkinya(_)) => {
+                self.yehkinya_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Gilthares(_)) => {
+                self.gilthares_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Wizzle(_)) => {
+                self.wizzle_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Lakota(_)) => {
+                self.lakota_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Paoka(_)) => {
+                self.paoka_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Ame(_)) => {
+                self.ame_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Miran(_)) => {
+                self.miran_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Keeshan(_)) => {
+                self.keeshan_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Erland(_)) => {
+                self.erland_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Phizzlethorpe(_)) => {
+                self.phizzlethorpe_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Kinelory(_)) => {
+                self.kinelory_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Tapoke(_)) => {
+                self.tapoke_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Stitches(_)) => {
+                self.stitches_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::WillixImporter(_)) => {
+                self.willix_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::CelebrasSpirit(_)) => {
+                self.celebras_spirit_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::Belnistrasz(_)) => {
+                self.belnistrasz_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => {
+                self.disciple_waypoint_reached(guid, point_id);
+            }
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => {
+                self.blastmaster_waypoint_reached(guid, point_id);
+            }
+            _ => {}
         }
     }
 
     /// `creature_script_escort_waypoint_start` dispatch.
-    /// NO-CALLSITE-YET arms: no escort script
-    /// overrides it yet.
-    #[allow(clippy::unused_self)] // dispatcher shape; arms land with script ports
     pub(crate) fn creature_script_escort_waypoint_start(
         &mut self,
         guid: ObjectGuid,
         point_id: u32,
     ) {
-        let _ = (guid, point_id);
+        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
+            Some(CreatureScriptAi::GalenGoodward(_)) => {
+                self.galen_waypoint_start(guid, point_id);
+            }
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => {
+                self.blastmaster_waypoint_start(guid, point_id);
+            }
+            Some(CreatureScriptAi::Keeshan(_)) => {
+                self.keeshan_waypoint_start(guid, point_id);
+            }
+            Some(CreatureScriptAi::Wizzle(_)) => {
+                self.wizzle_waypoint_start(guid, point_id);
+            }
+            _ => {}
+        }
     }
 
     /// `npc_escortAI::JustStartedEscort` dispatch.
-    /// NO-CALLSITE-YET arms.
-    #[allow(clippy::unused_self)] // dispatcher shape; arms land with script ports
     pub(crate) fn creature_script_just_started_escort(&mut self, guid: ObjectGuid) {
-        let _ = guid;
+        match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
+            Some(CreatureScriptAi::CelebrasSpirit(_)) => {
+                self.celebras_spirit_just_started_escort(guid);
+            }
+            Some(CreatureScriptAi::Tapoke(_)) => {
+                self.tapoke_just_started_escort(guid);
+            }
+            Some(CreatureScriptAi::Melizza(_)) => {
+                self.melizza_just_started_escort(guid);
+            }
+            Some(CreatureScriptAi::Dalinda(_)) => {
+                self.dalinda_just_started_escort(guid);
+            }
+            _ => {}
+        }
     }
 
     /// escort-update / follower-update
     /// override dispatch; returns true when a
     /// script override ran (the default body
     /// then does not).
+    #[allow(clippy::too_many_lines)] // generated variant match
     pub(crate) fn creature_script_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) -> bool {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::DaphneStilwell(_)) => {
                 self.daphne_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::CelebrasSpirit(_)) => {
+                self.celebras_spirit_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Belnistrasz(_)) => {
+                self.belnistrasz_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => {
+                self.disciple_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::GalenGoodward(_)) => {
+                self.galen_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Rinji(_)) => {
+                self.rinji_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Keeshan(_)) => {
+                self.keeshan_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Shakes(_)) => {
+                self.shakes_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Kinelory(_)) => {
+                self.kinelory_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Tapoke(_)) => {
+                self.tapoke_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Kernobee(_)) => {
+                self.kernobee_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Stitches(_)) => {
+                self.stitches_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Torek(_)) => {
+                self.torek_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Volcor(_)) => {
+                self.volcor_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Melizza(_)) => {
+                self.melizza_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Stinky(_)) => {
+                self.stinky_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Arei(_)) => {
+                self.arei_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Arkonarin(_)) => {
+                self.arkonarin_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Remulos(_)) => {
+                // Nightmare arm no-ops unless quest 8736 is active;
+                // the WL arm no-ops unless quest 8447 is active.
+                self.remulos_escort_update(guid, diff_ms);
+                self.remulos_wl_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::PlainsVision(_)) => {
+                self.plains_vision_escort_update(guid);
+                true
+            }
+            Some(CreatureScriptAi::Yehkinya(_)) => {
+                self.yehkinya_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Wizzle(_)) => {
+                self.wizzle_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Shay(_)) => {
+                self.shay_follower_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Kerlonian(_)) => {
+                self.kerlonian_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Tooga(_)) => {
+                self.tooga_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::Ringo(_)) => {
+                self.ringo_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::SnufflenoseGopher(_)) => {
+                self.snufflenose_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::RabidThistleBear(_)) => {
+                self.rabid_thistle_bear_escort_update(guid, diff_ms);
+                true
+            }
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => {
+                self.blastmaster_escort_update(guid, diff_ms);
                 true
             }
             _ => false,
@@ -4433,7 +5016,7 @@ impl Map {
         }
     }
 
-    /// `daphne_waypoint_reached`. UNMODELED: the
+    /// `daphne_waypoint_reached`. Recorded deviation S19g: no
     /// attack-start override (ranged chase at
     /// 30 yd) — the engine melee `attack_start`
     /// runs instead.
@@ -4535,6 +5118,202 @@ impl Map {
         }
     }
 
+    fn galen_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut GalenGoodwardAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::GalenGoodward(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `galen_reset`.
+    pub(crate) fn galen_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.galen_state_mut(guid) {
+            s.periodic_say_ms = 6_000;
+        }
+    }
+
+    /// `galen_aggro`.
+    pub(crate) fn galen_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const SAY_ATTACKED_1: i32 = 1628;
+        const SAY_ATTACKED_2: i32 = 1629;
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        let text = if self.rng.urand(0, 1) == 0 {
+            SAY_ATTACKED_1
+        } else {
+            SAY_ATTACKED_2
+        };
+        self.do_script_text(text, guid, Some(who), -1);
+    }
+
+    /// `galen_waypoint_start`.
+    pub(crate) fn galen_waypoint_start(&mut self, guid: ObjectGuid, point: u32) {
+        const EMOTE_DISAPPEAR: i32 = 1856;
+        match point {
+            0 => {
+                let cage = match self.galen_state_mut(guid).map(|s| s.cage_guid) {
+                    Some(cage) if !cage.is_empty() => {
+                        self.gameobjects.contains_key(&cage).then_some(cage)
+                    }
+                    _ => self.nearest_gameobject_with_entry(
+                        guid,
+                        GALEN_GO_GALENS_CAGE,
+                        GALEN_CAGE_RADIUS,
+                    ),
+                };
+                if let Some(cage) = cage {
+                    self.go_use_direct(guid, cage);
+                    if let Some(s) = self.galen_state_mut(guid) {
+                        s.cage_guid = cage;
+                    }
+                }
+            }
+            21 => self.do_script_text(EMOTE_DISAPPEAR, guid, None, -1),
+            _ => {}
+        }
+    }
+
+    /// `galen_waypoint_reached`.
+    pub(crate) fn galen_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        const SAY_QUEST_COMPLETE: i32 = 1855;
+        const EMOTE_WHISPER: i32 = 2076;
+        match point {
+            0 => {
+                if let Some(cage) = self.galen_state_mut(guid).map(|s| s.cage_guid)
+                    && !cage.is_empty()
+                {
+                    // `ResetDoorOrButton`: the start arm toggled
+                    // the cage open, so toggling again closes it.
+                    self.go_use_direct(guid, cage);
+                }
+            }
+            20 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.set_facing_to_object(guid, player);
+                    self.do_script_text(SAY_QUEST_COMPLETE, guid, Some(player), -1);
+                    self.do_script_text(EMOTE_WHISPER, guid, Some(player), -1);
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, GALEN_QUEST_GALENS_ESCAPE, pos);
+                }
+                self.escort_set_run(guid, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// `galen_escort_update`: the caged periodic say
+    /// (melee itself rides the generic AI).
+    pub(crate) fn galen_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        const SAY_PERIODIC: i32 = 7124;
+        let fire = match self.galen_state_mut(guid) {
+            Some(s) => {
+                if s.periodic_say_ms < diff_ms {
+                    s.periodic_say_ms = 6_000;
+                    true
+                } else {
+                    s.periodic_say_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if fire && !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            self.do_script_text(SAY_PERIODIC, guid, None, -1);
+        }
+    }
+
+    /// `willix_waypoint_reached`.
+    pub(crate) fn willix_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        // `UNIT_NPC_FLAG_QUESTGIVER`.
+        const QUESTGIVER: u32 = 0x0000_0002;
+        const SAY_WILLIX_1: i32 = 1483;
+        const SAY_WILLIX_2: i32 = 1484;
+        const SAY_WILLIX_3: i32 = 1485;
+        const SAY_WILLIX_4: i32 = 1486;
+        const SAY_WILLIX_5: i32 = 1487;
+        const SAY_WILLIX_6: i32 = 1488;
+        const SAY_WILLIX_7: i32 = 1490;
+        const SAY_WILLIX_END: i32 = 1493;
+        let summon_boars = |this: &mut Self, first: usize| {
+            for spawn in WILLIX_BOAR_SPAWNS.iter().skip(first).take(2) {
+                this.summon_creature(
+                    WILLIX_NPC_RAGING_AGAMAR,
+                    Position {
+                        x: spawn[0],
+                        y: spawn[1],
+                        z: spawn[2],
+                        o: spawn[3],
+                    },
+                    guid,
+                    TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
+                    25_000,
+                );
+            }
+        };
+        match point {
+            2 => self.do_script_text(SAY_WILLIX_1, guid, None, -1),
+            6 => self.do_script_text(SAY_WILLIX_2, guid, None, -1),
+            9 => self.do_script_text(SAY_WILLIX_3, guid, None, -1),
+            14 => {
+                self.do_script_text(SAY_WILLIX_4, guid, None, -1);
+                summon_boars(self, 0);
+            }
+            25 => self.do_script_text(SAY_WILLIX_5, guid, None, -1),
+            33 => self.do_script_text(SAY_WILLIX_6, guid, None, -1),
+            44 => {
+                self.do_script_text(SAY_WILLIX_7, guid, None, -1);
+                summon_boars(self, 2);
+            }
+            45 => {
+                self.do_script_text(SAY_WILLIX_END, guid, None, -1);
+                let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
+                let _ = self.object_set_field(
+                    guid,
+                    u32::from(offsets::UNIT_NPC_FLAGS),
+                    flags | QUESTGIVER,
+                );
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, WILLIX_QUEST_IMPORTER, pos);
+                }
+                self.escort_set_paused(guid, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// `willix_aggro`: one of four texts, said at most
+    /// ~4/7 of the time.
+    pub(crate) fn willix_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const SAY_WILLIX_AGGRO_1: i32 = 1546;
+        const SAY_WILLIX_AGGRO_2: i32 = 1544;
+        const SAY_WILLIX_AGGRO_3: i32 = 1545;
+        const SAY_WILLIX_AGGRO_4: i32 = 1547;
+        match self.rng.urand(0, 6) {
+            0 => self.do_script_text(SAY_WILLIX_AGGRO_1, guid, Some(who), -1),
+            1 => self.do_script_text(SAY_WILLIX_AGGRO_2, guid, Some(who), -1),
+            2 => self.do_script_text(SAY_WILLIX_AGGRO_3, guid, Some(who), -1),
+            3 => self.do_script_text(SAY_WILLIX_AGGRO_4, guid, Some(who), -1),
+            _ => {}
+        }
+    }
+
+    /// `willix_just_summoned`: ambush boars attack him.
+    pub(crate) fn willix_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        self.attack_start(created, summoner);
+    }
+
+    /// `willix_just_respawned`: immune flag + base.
+    pub(crate) fn willix_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
     /// `CreatureAI::MovementInform(POINT_MOTION_TYPE)` dispatch.
     #[allow(clippy::too_many_lines)] // generated variant match
     pub(crate) fn creature_script_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
@@ -4570,6 +5349,12 @@ impl Map {
             }
             Some(CreatureScriptAi::SquireRowe(_)) => self.rowe_movement_inform(guid, point_id),
             Some(CreatureScriptAi::Demetria(_)) => self.demetria_movement_inform(guid, point_id),
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => {
+                self.disciple_movement_inform(guid, point_id);
+            }
+            Some(CreatureScriptAi::Volcor(_)) => {
+                self.volcor_movement_inform(guid, point_id);
+            }
             Some(CreatureScriptAi::ErisHavenfirePeasant(_)) => {
                 self.eris_peasant_movement_inform(guid, point_id);
             }
@@ -4614,6 +5399,10 @@ impl Map {
                 self.jubjub_movement_inform(guid, point_id);
             }
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_movement_inform(guid, point_id),
+            Some(CreatureScriptAi::Tooga(_)) => self.tooga_movement_inform(guid, point_id),
+            Some(CreatureScriptAi::SnufflenoseGopher(_)) => {
+                self.snufflenose_movement_inform(guid, point_id);
+            }
             Some(CreatureScriptAi::JeeveeScholomance(_)) => {
                 self.jeevee_scholomance_movement_inform(guid, point_id);
             }
@@ -4655,6 +5444,21 @@ impl Map {
             Some(CreatureScriptAi::WitchDoctorUnbagwa(_)) => {
                 self.unbagwa_summoned_creature_just_died(summoner);
             }
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => {
+                self.blastmaster_summoned_creature_just_died(summoner, victim);
+            }
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => {
+                self.disciple_summoned_creature_just_died(summoner, victim);
+            }
+            Some(CreatureScriptAi::Miran(_)) => {
+                self.miran_summoned_creature_just_died(summoner, victim);
+            }
+            Some(CreatureScriptAi::Shakes(_)) => {
+                self.shakes_summoned_creature_just_died(summoner);
+            }
+            Some(CreatureScriptAi::Stitches(_)) => {
+                self.stitches_summoned_creature_just_died(summoner, victim);
+            }
             Some(CreatureScriptAi::ErisHavenfire(_)) => {
                 self.eris_havenfire_summoned_creature_just_died(summoner, victim);
             }
@@ -4669,6 +5473,12 @@ impl Map {
             }
             Some(CreatureScriptAi::KrugSkullSplit(_)) => {
                 self.krug_summoned_creature_just_died(summoner, victim);
+            }
+            Some(CreatureScriptAi::FeeroIronhand(_)) => {
+                self.feero_summoned_creature_just_died(summoner, victim);
+            }
+            Some(CreatureScriptAi::Arei(_)) => {
+                self.arei_summoned_creature_just_died(summoner, victim);
             }
             Some(CreatureScriptAi::GrenkaBloodscreech(_)) => {
                 self.grenka_summoned_creature_just_died(summoner, victim);
@@ -4704,6 +5514,9 @@ impl Map {
             Some(CreatureScriptAi::Thermaplugg(_)) => {
                 self.thermaplugg_summoned_movement_inform(summoner, created, point_id);
             }
+            Some(CreatureScriptAi::Shakes(_)) => {
+                self.shakes_summoned_movement_inform(summoner, created, point_id);
+            }
             Some(CreatureScriptAi::ErisHavenfire(_)) => {
                 self.eris_havenfire_summoned_movement_inform(summoner, created, point_id);
             }
@@ -4712,6 +5525,9 @@ impl Map {
             }
             Some(CreatureScriptAi::Eranikus(_)) => {
                 self.eranikus_summoned_movement_inform(summoner, created, point_id);
+            }
+            Some(CreatureScriptAi::Remulos(_)) => {
+                self.remulos_summoned_movement_inform(summoner, created, point_id);
             }
             Some(CreatureScriptAi::Anachronos(_)) => {
                 self.anachronos_summoned_movement_inform(summoner, created, point_id);
@@ -4774,6 +5590,21 @@ impl Map {
             Some(CreatureScriptAi::Gahzranka(_)) => self.gahzranka_just_respawned(guid),
             Some(CreatureScriptAi::GuardDidier(_)) => self.guard_didier_just_respawned(guid),
             Some(CreatureScriptAi::Obsidion(_)) => self.obsidion_just_respawned(guid),
+            Some(CreatureScriptAi::WillixImporter(_)) => self.willix_just_respawned(guid),
+            Some(CreatureScriptAi::Rinji(_)) => self.rinji_just_respawned(guid),
+            Some(CreatureScriptAi::Kinelory(_)) => self.kinelory_just_respawned(guid),
+            Some(CreatureScriptAi::Tapoke(_)) => self.tapoke_just_respawned(guid),
+            Some(CreatureScriptAi::Kernobee(_)) => self.kernobee_just_respawned(guid),
+            Some(CreatureScriptAi::FeeroIronhand(_)) => self.feero_just_respawned(guid),
+            Some(CreatureScriptAi::ProspectorRemtravel(_)) => self.remtravel_just_respawned(guid),
+            Some(CreatureScriptAi::Therylune(_)) => self.therylune_just_respawned(guid),
+            Some(CreatureScriptAi::Volcor(_)) => self.volcor_just_respawned(guid),
+            Some(CreatureScriptAi::Arkonarin(_)) => self.arkonarin_just_respawned(guid),
+            Some(CreatureScriptAi::Stinky(_)) => self.stinky_just_respawned(guid),
+            Some(CreatureScriptAi::Gilthares(_)) => self.gilthares_just_respawned(guid),
+            Some(CreatureScriptAi::Lakota(_)) => self.lakota_just_respawned(guid),
+            Some(CreatureScriptAi::Paoka(_)) => self.paoka_just_respawned(guid),
+            Some(CreatureScriptAi::Ame(_)) => self.ame_just_respawned(guid),
             Some(CreatureScriptAi::Kurinnaxx(_)) => self.kurinnaxx_just_respawned(guid),
             Some(CreatureScriptAi::DirtMound(_)) => self.dirt_mound_just_respawned(guid),
             Some(CreatureScriptAi::Piznik(_)) => self.piznik_just_respawned(guid),
@@ -4788,6 +5619,13 @@ impl Map {
                 | CreatureScriptAi::Priestess(_),
             ) => self.infantryman_just_respawned(guid),
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_just_respawned(guid),
+            Some(CreatureScriptAi::Mist(_)) => self.mist_just_respawned(guid),
+            Some(CreatureScriptAi::Kerlonian(_)) => self.kerlonian_just_respawned(guid),
+            Some(CreatureScriptAi::Ringo(_)) => self.ringo_just_respawned(guid),
+            Some(CreatureScriptAi::KindalMoonweaver(_)) => self.kindal_just_respawned(guid),
+            Some(CreatureScriptAi::RabidThistleBear(_)) => {
+                self.rabid_thistle_bear_just_respawned(guid);
+            }
             _ => {}
         }
     }
@@ -4803,6 +5641,9 @@ impl Map {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::Golemagg(_)) => {
                 self.golemagg_damage_taken(guid, attacker, damage);
+            }
+            Some(CreatureScriptAi::Tapoke(_)) => {
+                self.tapoke_damage_taken(guid, damage);
             }
             Some(CreatureScriptAi::CoreRager(_)) => {
                 self.core_rager_damage_taken(guid, attacker, damage);
@@ -4874,6 +5715,13 @@ impl Map {
             Some(CreatureScriptAi::NecroticShard(_)) => {
                 self.necrotic_shard_damage_taken(guid, attacker, damage);
             }
+            // Dispatched (S19d): Thaddius adds fake-death tableau.
+            Some(CreatureScriptAi::Stalagg(_)) => {
+                self.thaddius_adds_damage_taken(guid, attacker, damage, true);
+            }
+            Some(CreatureScriptAi::Feugen(_)) => {
+                self.thaddius_adds_damage_taken(guid, attacker, damage, false);
+            }
             _ => {}
         }
     }
@@ -4882,7 +5730,18 @@ impl Map {
     pub(crate) fn creature_script_attacked_by(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::Bartleby(_)) => self.bartleby_attacked_by(guid, attacker),
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => {
+                self.blastmaster_attacked_by(guid, attacker);
+            }
+            Some(CreatureScriptAi::Belnistrasz(_)) => self.belnistrasz_attacked_by(guid, attacker),
+            Some(CreatureScriptAi::DiscipleOfNaralex(_)) => {
+                self.disciple_attacked_by(guid, attacker);
+            }
+            Some(CreatureScriptAi::Tapoke(_)) => self.tapoke_attacked_by(guid, attacker),
             Some(CreatureScriptAi::DashelStonefist(_)) => self.dashel_attacked_by(guid, attacker),
+            Some(CreatureScriptAi::FeeroIronhand(_)) => {
+                self.feero_attacked_by(guid, attacker);
+            }
             Some(CreatureScriptAi::ErisHavenfire(_)) => self.eris_havenfire_attacked_by(guid),
             Some(CreatureScriptAi::SlimsFriend(_)) => self.slims_friend_attacked_by(guid, attacker),
             Some(CreatureScriptAi::VeknissHatchling(_)) => {
@@ -5026,6 +5885,10 @@ impl Map {
             Some(CreatureScriptAi::TotemGlebe) => {
                 self.totem_glebe_spell_hit(guid, caster, spell_id);
             }
+            Some(CreatureScriptAi::Kerlonian(_)) => {
+                self.kerlonian_spell_hit(guid, caster, spell_id);
+            }
+            Some(CreatureScriptAi::Ringo(_)) => self.ringo_spell_hit(guid, caster, spell_id),
             _ => {}
         }
     }
@@ -5200,6 +6063,7 @@ impl Map {
     ) {
         match self.ai.get(&guid).and_then(|ai| ai.script.as_ref()) {
             Some(CreatureScriptAi::Broodlord(_)) => self.broodlord_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Erland(_)) => self.erland_move_in_line_of_sight(guid, who),
             Some(CreatureScriptAi::Chromaggus(_)) => {
                 self.chromaggus_move_in_line_of_sight(guid, who);
             }
@@ -5342,6 +6206,17 @@ impl Map {
                 self.infantryman_move_in_line_of_sight(guid, who);
             }
             Some(CreatureScriptAi::Saurfang(_)) => self.saurfang_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Mist(_)) => self.mist_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Kerlonian(_)) => {
+                self.kerlonian_move_in_line_of_sight(guid, who);
+            }
+            Some(CreatureScriptAi::Threshwackonator) => {
+                self.threshwackonator_move_in_line_of_sight(guid, who);
+            }
+            Some(CreatureScriptAi::Tooga(_)) => self.tooga_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Ringo(_)) => self.ringo_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Shay(_)) => self.shay_move_in_line_of_sight(guid, who),
+            Some(CreatureScriptAi::Volcor(_)) => self.volcor_move_in_line_of_sight(guid, who),
             _ => {}
         }
     }
@@ -5420,6 +6295,13 @@ impl Map {
                     | CreatureScriptAi::OrgrimmarRifleman(_)
                     | CreatureScriptAi::Priestess(_)
                     | CreatureScriptAi::Saurfang(_)
+                    | CreatureScriptAi::Mist(_)
+                    | CreatureScriptAi::Kerlonian(_)
+                    | CreatureScriptAi::Threshwackonator
+                    | CreatureScriptAi::Tooga(_)
+                    | CreatureScriptAi::Ringo(_)
+                    | CreatureScriptAi::Shay(_)
+                    | CreatureScriptAi::Volcor(_)
             )
         )
     }
@@ -5533,6 +6415,10 @@ impl Map {
                 self.piznik_attack_start(guid, victim);
                 true
             }
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(_)) => {
+                self.blastmaster_attack_start(guid)
+            }
+            Some(CreatureScriptAi::Belnistrasz(_)) => self.belnistrasz_attack_start(guid),
             Some(CreatureScriptAi::SpiritGuide(_)) => {
                 self.spirit_guide_attack_start(guid, victim);
                 true
@@ -5733,6 +6619,86 @@ mod facing_windsor_tests {
         assert!(
             windsor_o.abs() < 1e-6,
             "windsor faces general (due east), got {windsor_o}"
+        );
+    }
+
+    /// S6b: tick 71 stages the combat faction on Bolvar — not on the
+    /// dragons (`quest_stormwind_rendezvous.cpp:658`). The staged
+    /// original lets the finale `ClearTemporaryFaction` restore it.
+    #[test]
+    fn windsor_tick_71_factions_bolvar_not_dragons() {
+        const ONYXIA_ENTRY: u32 = 12_756;
+        const BOLVAR_ENTRY: u32 = 1748;
+        const DRAGON_ENTRY: u32 = 12_739;
+        const BOLVAR_COMBAT_FACTION: u32 = 11;
+        let stores = Arc::new({
+            let mut stores = windsor_stores();
+            for entry in [ONYXIA_ENTRY, BOLVAR_ENTRY, DRAGON_ENTRY] {
+                stores.creature_templates = CreatureTemplates::from_entries_for_tests(
+                    stores
+                        .creature_templates
+                        .iter()
+                        .map(|(_, info)| info.clone())
+                        .chain(std::iter::once(CreatureInfo {
+                            entry,
+                            display_id: [100, 0, 0, 0],
+                            display_probability: [100, 0, 0, 0],
+                            display_total_probability: 100,
+                            faction: 100,
+                            ..Default::default()
+                        }))
+                        .collect(),
+                );
+            }
+            stores
+        });
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(42),
+        );
+        let windsor = map
+            .summon_creature(
+                WINDSOR_ENTRY,
+                Position::new(0.0, 0.0, 0.0, 3.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("summon windsor");
+        map.ensure_ai(windsor);
+        let near = Position::new(10.0, 0.0, 0.0, 0.0);
+        for entry in [ONYXIA_ENTRY, BOLVAR_ENTRY, DRAGON_ENTRY] {
+            map.summon_creature(entry, near, ObjectGuid::EMPTY, 0, 0)
+                .expect("summon case-71 actor");
+        }
+        let dragon = map
+            .creatures
+            .iter()
+            .find(|(_, c)| c.info.entry == DRAGON_ENTRY)
+            .map(|(g, _)| *g)
+            .expect("dragon summoned");
+        if let Some(s) = map.windsor_state_mut(windsor) {
+            s.drag_guids[0] = dragon;
+        }
+        arm_tick(&mut map, windsor, 71);
+        let bolvar = map
+            .creatures
+            .iter()
+            .find(|(_, c)| c.info.entry == BOLVAR_ENTRY)
+            .map(|(g, _)| *g)
+            .expect("bolvar summoned");
+        assert_eq!(
+            map.unit_faction_template_id(bolvar),
+            BOLVAR_COMBAT_FACTION,
+            "tick 71 stages faction 11 on Bolvar"
+        );
+        assert_eq!(
+            map.unit_faction_template_id(dragon),
+            100,
+            "tick 71 leaves the staged dragon on its template faction"
         );
     }
 }

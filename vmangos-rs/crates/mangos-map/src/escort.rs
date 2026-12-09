@@ -11,30 +11,25 @@
 //! and `creature_script_escort_failed`
 //! (the follower escort-failed hook).
 //!
-//! UNMODELED: combat-assist LOS assist (the
-//! engine-wide aggro scan approximates it), the
-//! default update-escort passive-aggro pull
-//! (nearest-hostile-in-aggro-range select on the
-//! escort; normal creature aggro already targets the
-//! escort), can-assist-players flag screen, exact
-//! size-adjusted in-map distance (plain
-//! 3D distance here), disappear-and-die corpse delay
-//! arm (rides `despawn_creature_now`), escort state
-//! surviving creature respawn (respawn clears it; our
-//! entry is dropped on despawn/death,
-//! same observable), delay-before-first-waypoint
-//! per-script values (ctor 2500 used; scripts calling
-//! the setter record at their site), the
-//! point-generator resume after combat (our tick
-//! re-issues the waypoint move, so waypoint-start
-//! can refire where the original silently resumes).
+//! Recorded deviation S19g: combat-assist LOS assist (engine-wide aggro scan
+//! approximates it), default update-escort passive-aggro pull
+//! (nearest-hostile-in-aggro-range select on the escort; normal creature
+//! aggro already targets the escort), can-assist-players flag screen, plain
+//! 3D distance instead of size-adjusted in-map distance,
+//! disappear-and-die corpse delay arm (rides `despawn_creature_now`),
+//! escort state cleared on respawn (entry dropped on despawn/death, same
+//! observable), 2500 ms delay-before-first-waypoint (scripts calling the
+//! setter record at their site), point-generator resume after combat (tick
+//! re-issues the waypoint move, so waypoint-start can refire where the
+//! original silently resumes); no escort motion/aggro seam exists for these
+//! arms in this tree.
 
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
 
 use crate::map::Map;
-use crate::motion::{MOVE_PATHFINDING, MOVE_RUN_MODE, MOVE_WALK_MODE};
+use crate::motion::{MOVE_PATHFINDING, MOVE_RUN_MODE, MOVE_WALK_MODE, WAYPOINT_MOTION_TYPE};
 use crate::pets::{PET_FOLLOW_ANGLE, PET_FOLLOW_DIST};
 
 /// `STATE_ESCORT_ESCORTING`: escorting state.
@@ -106,6 +101,9 @@ pub struct FollowerData {
     pub follow_distance: f32,
     pub state: u32,
     pub update_timer: u32,
+    /// Delayed unpause (`m_Events.AddLambdaEventAtOffset`, e.g. Kindal's
+    /// `SetFollowPaused(false)` 3000 ms after accept); `None` = no timer.
+    pub unpause_at_ms: Option<u64>,
 }
 
 /// Which of the two AI classes a creature runs.
@@ -117,7 +115,7 @@ pub enum EscortKind {
 
 impl Map {
     /// Plain 3D distance between two units (reduced
-    /// distance check; see module UNMODELED note).
+    /// distance check; see module Recorded deviation S19g note).
     fn escort_unit_distance(&self, a: ObjectGuid, b: ObjectGuid) -> Option<f32> {
         let pa = self.unit_position(a)?;
         let pb = self.unit_position(b)?;
@@ -159,6 +157,15 @@ impl Map {
         self.players
             .contains_key(&data.player_guid)
             .then_some(data.player_guid)
+    }
+
+    /// Active escort quest (`m_idQuestActive` in scripts that branch on
+    /// it, e.g. Volcor / Remulos): 0 when not escorting.
+    pub(crate) fn escort_quest_id(&self, creature: ObjectGuid) -> u32 {
+        match self.escorts.get(&creature) {
+            Some(EscortKind::Escort(data)) => data.quest_id,
+            _ => 0,
+        }
     }
 
     /// `HasEscortState` / `HasFollowState`.
@@ -253,6 +260,22 @@ impl Map {
         self.creature_script_just_started_escort(creature);
     }
 
+    /// `SetPathfindingEnabledBetweenWaypoints` +
+    /// `SetDelayBeforeTheFirstWaypoint` (`npc_escortAI.h`): per-escort
+    /// waypoint options (tapoke disables pathfinding and waits 750ms;
+    /// the default stays pathfinding + 2500ms).
+    pub(crate) fn escort_configure_waypoints(
+        &mut self,
+        creature: ObjectGuid,
+        pathfinding_between: bool,
+        first_delay_ms: u32,
+    ) {
+        if let Some(EscortKind::Escort(d)) = self.escorts.get_mut(&creature) {
+            d.pathfinding_between = pathfinding_between;
+            d.wp_wait_timer = first_delay_ms;
+        }
+    }
+
     /// `escort_stop`: clear the player's
     /// escorting guid and drop ESCORTING/PAUSED (the
     /// side-map entry is removed; the original keeps the AI
@@ -263,6 +286,14 @@ impl Map {
             self.escort_set_player_guid(player, ObjectGuid::EMPTY);
         }
         self.escorts.remove(&creature);
+    }
+
+    /// `SetMaxPlayerDistance` on a live escort entry
+    /// (`npc_escortAI.h`).
+    pub(crate) fn escort_set_max_distance(&mut self, creature: ObjectGuid, distance: f32) {
+        if let Some(EscortKind::Escort(d)) = self.escorts.get_mut(&creature) {
+            d.max_player_distance = distance;
+        }
     }
 
     /// `SetEscortPaused`.
@@ -336,6 +367,11 @@ impl Map {
         } else {
             PET_FOLLOW_DIST
         };
+        // `StartFollow` clears a waypoint generator
+        // to idle before following (`ScriptedFollowerAI.cpp:315-321`).
+        if self.motion_type_of(creature) == WAYPOINT_MOTION_TYPE {
+            self.creature_move_idle(creature);
+        }
         self.escorts.insert(
             creature,
             EscortKind::Follower(FollowerData {
@@ -344,6 +380,7 @@ impl Map {
                 follow_distance: dist,
                 state: STATE_FOLLOW_INPROGRESS,
                 update_timer: 300,
+                unpause_at_ms: None,
             }),
         );
         if faction != 0 {
@@ -356,6 +393,14 @@ impl Map {
         }
         let _ = self.object_set_field(creature, u32::from(offsets::UNIT_NPC_FLAGS), 0);
         self.creature_move_follow(creature, leader, dist, PET_FOLLOW_ANGLE);
+    }
+
+    /// Delayed follow unpause (`m_Events.AddLambdaEventAtOffset`):
+    /// fires in the follower tick once `now_ms` passes the deadline.
+    pub(crate) fn follower_set_unpause_in(&mut self, creature: ObjectGuid, delay_ms: u32) {
+        if let Some(EscortKind::Follower(d)) = self.escorts.get_mut(&creature) {
+            d.unpause_at_ms = Some(u64::from(self.now_ms) + u64::from(delay_ms));
+        }
     }
 
     /// `follower_set_paused`.
@@ -518,8 +563,9 @@ impl Map {
         }
     }
 
-    /// `escort_reset_escort`.
-    fn escort_reset_escort(&mut self, creature: ObjectGuid) {
+    /// `escort_reset_escort` (`npc_escortAI::ResetEscort`): questgiver
+    /// flag restore + disappear (S7b celebras timeout arm calls it).
+    pub(crate) fn escort_reset_escort(&mut self, creature: ObjectGuid) {
         let instant = match self.escorts.get(&creature) {
             Some(EscortKind::Escort(d)) => d.can_instant_respawn,
             _ => return,
@@ -656,6 +702,21 @@ impl Map {
     }
 
     fn follower_tick_one(&mut self, creature: ObjectGuid, diff_ms: u32) {
+        // Delayed unpause first (Kindal accept arms one); the oracle
+        // `UpdateFollowerAI` returns while dead, so the timer only
+        // fires on a live follower.
+        let due = match self.escorts.get(&creature) {
+            Some(EscortKind::Follower(d)) => d
+                .unpause_at_ms
+                .is_some_and(|at| u64::from(self.now_ms) >= at),
+            _ => return,
+        } && self.unit_is_alive(creature);
+        if due {
+            if let Some(EscortKind::Follower(d)) = self.escorts.get_mut(&creature) {
+                d.unpause_at_ms = None;
+            }
+            self.follower_set_paused(creature, false);
+        }
         let (state, timer, quest_id, follow_dist) = match self.escorts.get(&creature) {
             Some(EscortKind::Follower(d)) => {
                 (d.state, d.update_timer, d.quest_id, d.follow_distance)

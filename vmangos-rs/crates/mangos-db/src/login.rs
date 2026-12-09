@@ -10,7 +10,13 @@
 //! startup ban cleanup, account creation, and the migration gate.
 //! Deliberately excluded: geolock pin updates and the `geoip` country
 //! lookups — the geolock feature itself is out of scope; the columns are
-//! still read where the logon flow needs them.
+//! still read where the logon flow needs them. S14/D9 decision:
+//! permanent non-goal — the oracle's `AuthSocket::GeographicalLockCheck`
+//! (`AuthSocket.cpp:1320-1410`) needs a third-party `GeoIP` range table
+//! (no in-repo source; MaxMind-derived data goes stale and IP
+//! geolocation is privacy-sensitive), the boot gate for an enabled-but-
+//! empty `geoip` table is kept (`Main.cpp:183` shape), and the PIN
+//! unlock flow the oracle gates behind it stays unmodeled.
 
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 

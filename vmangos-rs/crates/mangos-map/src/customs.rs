@@ -118,12 +118,17 @@ impl Map {
     /// Combat-stop subset: stop attacking, optionally
     /// interrupt a non-melee cast, drop combat state.
     /// The reverse attacker cleanup has no central
-    /// registry here.
+    /// registry here. S16 (D31): `TEMPFACTION_RESTORE_COMBAT_STOP`
+    /// restores the temporary faction (`Unit::CombatStop`,
+    /// `Unit.cpp:4839`).
     pub(crate) fn combat_stop(&mut self, guid: ObjectGuid, including_cast: bool) {
         if including_cast {
             self.cancel_cast(guid, true);
         }
         self.attack_stop(guid);
+        if self.temp_faction_flags_of(guid) & crate::state::TEMPFACTION_RESTORE_COMBAT_STOP != 0 {
+            self.clear_temporary_faction(guid);
+        }
         if let Some(ai) = self.ai.get_mut(&guid) {
             ai.in_combat = false;
         }

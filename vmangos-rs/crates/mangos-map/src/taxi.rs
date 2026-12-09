@@ -5,16 +5,16 @@
 //! in `motion.rs`).
 //!
 //! Recorded remainders:
-//! - UNMODELED: trade cancellation at flight start
+//! - Recorded deviation S19g: no trade cancellation at flight start
 //!   (trade state is actor-side; the client cancels
 //!   trade when the taxi map opens).
-//! - UNMODELED: anticheat report on unknown-node
-//!   activation attempts ( logs/reports only).
-//! - UNMODELED: pet reagent return on the
+//! - Recorded deviation S19g: no anticheat report on unknown-node
+//!   activation attempts (logs/reports only).
+//! - Recorded deviation S19g: no pet reagent return on the
 //!   flight-start unsummon (`PET_SAVE_REAGENTS`
 //!   collapses to `PET_SAVE_NOT_IN_SLOT` here).
-//! - UNMODELED: landing honorless-target cast in
-//!   PvP-enforced areas and the hostile-ref
+//! - Recorded deviation S19g: no landing honorless-target cast in
+//!   PvP-enforced areas and no hostile-ref
 //!   online/offline toggle during flight.
 
 use mangos_entities::creature::{
@@ -220,9 +220,10 @@ impl Map {
         random_gender_display(&self.stores.display_addons, display, &mut self.rng)
     }
 
-    /// `Mount(display)` taxi arm: mount
-    /// display + mount-cancel aura strip + temporary
-    /// pet disable (the codebase's mount pet model).
+    /// `Mount(display)` taxi arm (`Player::Mount`
+    /// `spellId == 0`, via `TaxiHandler.cpp:113`):
+    /// mount display + mount-cancel aura strip +
+    /// unconditional temporary pet unsummon.
     fn taxi_mount(&mut self, guid: ObjectGuid, display: u32) {
         self.interrupt_spells_with_channel_flags(
             guid,
@@ -237,7 +238,7 @@ impl Map {
             unit.values()
                 .set_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID, display);
         }
-        self.pet_mount_transition(guid, true);
+        self.unsummon_pet_temporary_if_any(guid);
     }
 
     /// `send_do_flight`.
@@ -611,6 +612,11 @@ impl Map {
         if empty {
             self.stop_moving(guid);
             self.clear_taxi_destinations(guid);
+            // Arrival dismount (`WaypointMovementGenerator.cpp:356`
+            // `player.Unmount()`): re-enable a live pet,
+            // resummon a temp-unsummoned one
+            // (`Player::Unmount`, `Player.cpp:18103`).
+            self.pet_mount_transition(guid, false);
         }
     }
 

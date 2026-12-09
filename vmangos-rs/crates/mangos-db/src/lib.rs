@@ -43,6 +43,7 @@ pub mod trade;
 pub mod wnl_achievements;
 pub mod wnl_specs;
 pub mod world_auth;
+pub mod world_variables;
 
 pub use actor::DbActor;
 pub use characters::CharacterDb;

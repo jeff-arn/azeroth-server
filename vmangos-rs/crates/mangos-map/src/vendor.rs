@@ -11,16 +11,17 @@
 //! them), and client sync is the snapshot diff.
 //!
 //! Recorded remainders (not silently dropped):
-//! - UNMODELED: random-property generation for newly bought items; the same
-//!   gap exists on every Rust grant path.
-//! - UNMODELED: quest-update packets on buy/sell (deliver/quest-item
-//!   objective counts derive from live rows instead).
-//! - UNMODELED: forced reputation rank overrides and the charmed-NPC
-//!   active-player branch (no charmer-pet vendors).
-//! - UNMODELED: money-trade audit lines are not recorded.
-//! - UNMODELED: selling an item that is currently looted: looted items are
-//!   not inventory rows until taken, so the arm is unreachable in the row
-//!   model.
+//! - Recorded deviation S19g: no random-property generation for newly
+//!   bought items; the same gap exists on every Rust grant path.
+//! - Recorded deviation S19g: no quest-update packets on buy/sell;
+//!   deliver/quest-item objective counts derive from live rows instead.
+//! - Recorded deviation S19g: no forced reputation rank overrides and no
+//!   charmed-NPC active-player branch (no charmer-pet vendors).
+//! - Recorded deviation S19g: money-trade audit lines are not recorded; no
+//!   audit sink exists in this tree.
+//! - Recorded deviation S19g: selling an item that is currently looted is
+//!   rejected as unreachable: looted items are not inventory rows until
+//!   taken, so the arm cannot fire in the row model.
 
 use mangos_entities::creature::VendorItemCount;
 use mangos_entities::item::item_guid;
@@ -196,7 +197,7 @@ impl Map {
 
     /// At-war cap for the reaction gate: true when the player's stored
     /// reputation flags for `faction` carry `AtWar`.
-    fn reputation_at_war(&self, player: &Player, faction: u32) -> bool {
+    pub(crate) fn reputation_at_war(&self, player: &Player, faction: u32) -> bool {
         let Some(entry) = self.stores.factions.get(faction) else {
             return false;
         };
@@ -672,7 +673,8 @@ impl Map {
     }
 
     /// Builds one freshly created item row: full durability, proto spell
-    /// charges, proto duration; random property UNMODELED.
+    /// charges, proto duration; random property is a Recorded deviation S19g
+    /// (see module note).
     pub(crate) fn new_item_row(&self, proto: &ItemPrototype, count: u32) -> InventoryRow {
         let charges = proto
             .spells
@@ -1388,8 +1390,9 @@ impl Map {
     }
 
     /// Whether `banker` can open the bank for the player: the self-guid GM
-    /// form requires GM mode (UNMODELED: command-table security check), and
-    /// any other guid must be a reachable banker NPC.
+    /// form requires GM mode (Recorded deviation S19g: GM-flag gate stands
+    /// in for the command-table security check), and any other guid must be
+    /// a reachable banker NPC.
     pub(crate) fn check_banker(&mut self, guid: ObjectGuid, banker: ObjectGuid) -> bool {
         if banker == guid {
             return self

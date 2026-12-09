@@ -5,13 +5,13 @@
 //! primary-profession point adjust, passive-like cast on learn).
 //!
 //! Recorded remainders:
-//! - UNMODELED: non-talent spellbook supersede on learn (rank chains
-//!   learned via trainer keep every rank row; the reference deactivates
-//!   replaced ranks and sends `SMSG_SUPERCEDED_SPELL`).
-//! - UNMODELED: dependent-spell autolearn and trained-skill updates on
-//!   learn/remove (no dependent-spell store yet).
-//! - UNMODELED: pet reagent return on the reset
-//!   unsummon (as in `taxi.rs`).
+//! - Recorded deviation S19g: no non-talent spellbook supersede on learn
+//!   (rank chains learned via trainer keep every rank row; the reference
+//!   deactivates replaced ranks and sends `SMSG_SUPERCEDED_SPELL`).
+//! - S19g follow-up JEF-290: dependent-spell autolearn and trained-skill
+//!   updates on learn/remove (no dependent-spell store yet).
+//! - Recorded deviation S19g: no pet reagent return on the reset unsummon
+//!   (as in `taxi.rs`).
 
 use mangos_guid::ObjectGuid;
 use mangos_protocol::buffer::PacketWriter;

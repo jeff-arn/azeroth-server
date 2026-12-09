@@ -139,7 +139,11 @@ fn load_stores() -> Arc<WorldStores> {
                 locks: mangos_world_data::locks::LockStore::default(),
                 fishing_base_skills: mangos_world_data::fishing::FishingBaseSkills::default(),
                 world_map_areas: mangos_world_data::world_map_area::WorldMapAreas::default(),
+                wmo_areas: mangos_world_data::wmo_area::WmoAreaStore::default(),
                 spell_icons: mangos_world_data::spell_icons::SpellIcons::default(),
+                creature_locales: std::collections::HashMap::new(),
+                gameobject_locales: std::collections::HashMap::new(),
+                item_locales: std::collections::HashMap::new(),
                 weather_chances: mangos_world_data::weather::WeatherChanceStore::default(),
                 waypoints,
                 spells: mangos_spells::SpellStore {
@@ -151,6 +155,7 @@ fn load_stores() -> Arc<WorldStores> {
                     talent_spell_pos: std::collections::HashMap::new(),
                     proc_events: std::collections::HashMap::new(),
                     cones: std::collections::HashMap::new(),
+                    threats: std::collections::HashMap::new(),
                     tables: mangos_spells::load_spell_dbc_tables(std::path::Path::new(
                         &std::env::var("MANGOS_DBC_DIR").expect("MANGOS_DBC_DIR"),
                     ))

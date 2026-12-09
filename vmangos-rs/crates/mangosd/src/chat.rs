@@ -1,10 +1,10 @@
 //! Player chat core: message-chat parsing and chat packet shapes for the
 //! types routed so far (say/yell/emote/whisper/afk/dnd plus party/raid
-//! leader/warning types, channels, guild/officer). Battleground types
-//! still parse but are dropped by the handler until that service lands.
+//! leader/warning types, channels, guild/officer, ignored). Battleground
+//! types still parse but are dropped by the handler; the battleground
+//! chat service owns that follow-up (JEF-286 lane), not this module.
 //! Deviations from the handler: the antispam/mute/level-
-//! restriction/telemetry family is not modeled, the unlearned-language
-//! reply drops silently instead of sending a notification, and whisper
+//! restriction/telemetry family is not modeled, and whisper
 //! delivery follows the default-config observable behavior (whisper
 //! restriction off delivers every whisper; the client filters its own
 //! ignore list). Also unmodeled: GM-mode universal language/tag (no GM
@@ -34,6 +34,8 @@ pub mod chat_msg {
     pub const CHANNEL: u32 = 0x0E;
     pub const AFK: u32 = 0x14;
     pub const DND: u32 = 0x15;
+    /// `CHAT_MSG_IGNORED`: the ignored-notice packet (`SharedDefines.h`).
+    pub const IGNORED: u32 = 0x16;
     pub const RAID_LEADER: u32 = 0x57;
     pub const RAID_WARNING: u32 = 0x58;
 }

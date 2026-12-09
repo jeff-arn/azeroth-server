@@ -11,6 +11,8 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::motion::MOVE_PATHFINDING;
+use crate::state::TEMPFACTION_RESTORE_RESPAWN;
 
 // ===== lane cai_kal_zones (consts + state) =====
 // Kalimdor-zone creature AI bodies, one per script.
@@ -18,9 +20,13 @@ use super::*;
 // per-script state struct + `new`, `impl Map` hook methods named
 // `<snake>_<hook>`, `script_combat_drive` head, `do_cast_spell_if_can`
 // casts, `do_script_text(id, speaker, Option<target>, -1)`.
+/// `CLASS_HUNTER` (`SharedDefines.h:84`): the hunter-class gate for the
+/// solenor/artorius/seductress quest demons (`unit_class_of` reads the
+/// same `UNIT_FIELD_BYTES_0` byte the oracle `GetClass` returns).
+const KAL_CLASS_HUNTER: u32 = 3;
 // Reused from content.rs (NOT redefined): `DONE`, `IN_PROGRESS`,
 // `GO_STATE_ACTIVE`, `GO_STATE_READY`, `STAND_STATE_STAND`,
-// `STAND_STATE_KNEEL`, `NEFARIAN_CLASS_HUNTER` (u8 3),
+// `STAND_STATE_KNEEL`,
 // `RFD_TEMPSUMMON_DEAD_DESPAWN` (kind 7),
 // `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT` (kind 4),
 // `MC_TEMPSUMMON_MANUAL_DESPAWN` (kind 8),
@@ -102,7 +108,7 @@ use super::*;
 //   receive_emote(N)/update.
 // - npc_grenka_bloodscreech -> GrenkaBloodscreech, GrenkaBloodscreechAi,
 //   reset/just_summoned/summoned_creature_just_died/update.
-// (N) = implemented, needs new dispatcher (see unresolved).
+// (N) = implemented, needs new dispatcher (iv, S19e; JEF-290; see unresolved register).
 // Dropped consts/fields (unused = clippy error at integration) are listed
 // in unresolved NOTE-DROPPED.
 
@@ -114,20 +120,34 @@ const FOULWEALD_SPELL_CORRUPTED_STRENGTH: u32 = 20_514;
 // as `RFD_TEMPSUMMON_DEAD_DESPAWN`.
 const FOULWEALD_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
 const FOULWEALD_SAY_ATTACK_BANNER: i32 = 8398;
-// SPELL_DESTROY_KARANG_S_BANNER_1 (20786): position-target cast, no
-// helper; dropped (see unresolved).
+/// `SPELL_DESTROY_KARANG_S_BANNER_1` (`ashenvale.cpp:412`): the
+/// banner-burn cast, fired position-targeted at the banner GO.
+const FOULWEALD_SPELL_DESTROY_BANNER_1: u32 = 20_786;
 const FOULWEALD_SPELL_DESTROY_BANNER_2: u32 = 20_783;
 const FOULWEALD_GO_KARANG_BANNER: u32 = 178_205;
 const FOULWEALD_GO_MOUND: u32 = 178_206;
 // GO_KARANG_S_LIGHT (178207): GO-AI glue only; dropped.
+
+// ---- `npc_mist` (enum) ----
+const MIST_QUEST: u32 = 938;
+const MIST_NPC_ARYNIA: u32 = 3_519;
+const MIST_SAY_AT_HOME: i32 = 1_330;
+const MIST_EMOTE_AT_HOME: i32 = 1_340;
+/// `UNIT_FLAG_IMMUNE_TO_NPC`.
+const MIST_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
 
 // ---- `mob_maws` (enum) ----
 const MAWS_SPELL_DARK_WATER: u32 = 25_743;
 const MAWS_SPELL_FRENZY: u32 = 19_812;
 const MAWS_SPELL_RAMPAGE: u32 = 25_744;
 const MAWS_GO_BAY_OF_STORMS: u32 = 180_670;
-// EMOTE_THE_BEAST_RETURNS (11160): world broadcast, no helper; dropped
-// (see unresolved).
+/// `EMOTE_THE_BEAST_RETURNS` (`azshara.cpp` `JustDied`): emitted on
+/// the zone-yell path (S19a Saurfang precedent) — see `maws_just_died`.
+const MAWS_EMOTE_THE_BEAST_RETURNS: i32 = 11_160;
+/// Zone-yell chat-type override for world-broadcast texts (S19a
+/// Saurfang precedent: world fan-out rides the zone-yell path since
+/// zone ids are not computed).
+const KAL_CHAT_ZONE_YELL: i32 = 6;
 /// `FACTION_MONSTER`: for the reset walk-mode read.
 const MAWS_FACTION_MONSTER: u32 = 14;
 // `ronde` out-of-combat waypoints.
@@ -196,7 +216,7 @@ const MURKDEEP_NPC_COATRUNNER: u32 = 2202;
 const MURKDEEP_NPC_WARRIOR: u32 = 2205;
 const MURKDEEP_NPC_HUNTER: u32 = 2206;
 // NPC_MURKDEEP (10323): areatrigger glue only; dropped.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const MURKDEEP_GO_BONFIRE: u32 = 61_927;
 // AREATRIGGER_MURKDEEP (1966), QUEST_WANTED_MURKDEEP (4740): areatrigger
 // glue only; dropped.
@@ -222,7 +242,7 @@ const MAGRAMI_SPELL_BLUE_AURA: u32 = 17_327;
 const MAGRAMI_SPELL_GREEN_AURA: u32 = 18_951;
 /// `MOVE_PATHFINDING` ; same bit as
 /// `RFD_MOVE_PATHFINDING`, restated per-script.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const MAGRAMI_MOVE_PATHFINDING: u32 = 0x001;
 // FACTION_NEUTRAL (634), FACTION_ENNEMY (16): faction helper missing;
 // dropped (see unresolved).
@@ -255,7 +275,9 @@ const JAINA_SPELL_BLIZZARD: u32 = 20_680;
 const JAINA_SPELL_TELEPORT: u32 = 20_682;
 // SPELL_JAINA_WATER_ELEMENTAL (20681): gated by guardian count (no helper);
 // dropped (see unresolved).
-// Enter-combat sound (5882): no sound helper; dropped (see unresolved).
+/// Enter-combat sound (`dustwallow_marsh.cpp` `EnterCombat`): emitted
+/// via `play_direct_sound`.
+const JAINA_SOUND_AGGRO: u32 = 5882;
 
 // ---- `npc_emberstrife` (enum) ----
 const EMBERSTRIFE_EMOTE_FRENZY_KILL: i32 = 7797;
@@ -279,7 +301,9 @@ const OMEN_SPELL_SELF_DAMAGE: u32 = 26_544;
 // (26540): DB spell-list / commented-out only; dropped.
 // SOUND_CHARACTER_SPLASH (1097), SOUND_HYDRA_SPECIAL_AGGRO (8460):
 // game-event glue only; dropped.
-// GAME_EVENT_MINIONS_OF_OMEN (43): game-event system; dropped.
+/// `GAME_EVENT_MINIONS_OF_OMEN` (`boss_omen.h:22`): stopped when Omen
+/// leaves the world via `apply_script_game_event`.
+const OMEN_GAME_EVENT_MINIONS: u32 = 43;
 // Omen summon/home coords : game-event glue only;
 // dropped (see unresolved).
 // Movement chain.
@@ -311,7 +335,9 @@ const ERANIKUS_SAY_ERANIKUS_ATTACK_3: i32 = 11_306;
 const ERANIKUS_SAY_ERANIKUS_DEFEAT_1: i32 = 11_314;
 const ERANIKUS_SAY_ERANIKUS_DEFEAT_2: i32 = 11_315;
 const ERANIKUS_SAY_ERANIKUS_DEFEAT_3: i32 = 11_316;
-// EMOTE_ERANIKUS_REDEEM (11313): world broadcast, no helper; dropped
+/// `EMOTE_ERANIKUS_REDEEM` (`moonglade.cpp:1160`): emitted on the
+/// zone-yell path (S19a Saurfang precedent).
+const ERANIKUS_EMOTE_ERANIKUS_REDEEM: i32 = 11_313;
 // (see unresolved).
 const ERANIKUS_EMOTE_TYRANDE_KNEEL: i32 = 11_319;
 const ERANIKUS_SAY_TYRANDE_REDEEMED: i32 = 11_320;
@@ -388,14 +414,21 @@ const COLOSSUS_NPC_ASHI: u32 = 15_742;
 const COLOSSUS_TEXT_REGAL: i32 = 11_424;
 const COLOSSUS_TEXT_ZORA: i32 = 11_425;
 const COLOSSUS_TEXT_ASHI: i32 = 11_426;
-// VAR_WE_HIVE_REWARD / WAR_EFFORT_* / WUPDATE_EVENTS: world-state glue;
+/// `VAR_WE_HIVE_REWARD` (`ObjectMgr.h:541`) + `WAR_EFFORT_*` reward
+/// bits (`HardcodedEvents.h:284-286`): the slain-colossus mask,
+/// folded into the saved variable on `colossus_just_died` (S19c).
+const COLOSSUS_VAR_WE_HIVE_REWARD: u32 = 30_055;
+const COLOSSUS_WAR_EFFORT_ASHI_REWARD: u32 = 0x01;
+const COLOSSUS_WAR_EFFORT_ZORA_REWARD: u32 = 0x02;
+const COLOSSUS_WAR_EFFORT_REGAL_REWARD: u32 = 0x04;
 // dropped (see unresolved).
 
 // ---- `npc_Geologist_Larksbane` (enum, cpp ~636-642) ----
-// GO_GLYPHED_CRYSTAL (180514) + crystal poses: `SummonGameObject` has no
-// helper (see unresolved); dropped.
-// Baristolth entry (15180): used by NEEDS-MAP-HELPER-adjacent say; kept
-// because `nearest_creature_with_entry` is available.
+// GO_GLYPHED_CRYSTAL (180514) + crystal poses: summoned via
+// `summon_gameobject` in `larksbane_quest_completed` (S19c: the
+// "no helper" note was stale).
+// Baristolth entry (15180): kept — the action-25/26 says resolve it
+// via `nearest_creature_with_entry`.
 const LARKSBANE_NPC_BARISTOLTH: u32 = 15_180;
 /// `GO_GLYPHED_CRYSTAL`.
 const LARKSBANE_GO_GLYPHED_CRYSTAL: u32 = 180_514;
@@ -479,7 +512,10 @@ const ANACHRONOS_SAY_EPILOGUE_8: i32 = 10_935;
 /// `EMOTE_ONESHOT_LIFTOFF` animation id
 /// for the epilogue liftoff.
 const ANACHRONOS_EMOTE_ONESHOT_LIFTOFF: u32 = 254;
-// ITEM_SCEPTER (20738): `SetVirtualItem` has no helper; dropped (see unresolved).
+/// `ITEM_SCEPTER_OF_THE_SHIFTING_SANDS` (`silithus.cpp:1129`): shown
+/// via the virtual-item display slot (`SetVirtualItem` rides
+/// `object_set_field`, renataki-slot precedent).
+const ANACHRONOS_ITEM_SCEPTER: u32 = 20_738;
 const ANACHRONOS_SPELL_MERITHRA_WAKE: u32 = 25_145;
 const ANACHRONOS_GO_MERITHRA_WAKE: u32 = 180_604;
 const ANACHRONOS_SPELL_ARYGOS_VENGEANCE: u32 = 25_149;
@@ -550,18 +586,21 @@ const ANACHRONOS_MOVEMENT: [(f32, f32, f32); 10] = [
     (-8_008.705, 1_446.063, 44.104),
 ];
 // QUEST_A_PAWN_ON_THE_ETERNAL_BOARD (8519): quest glue; dropped.
-// SCENE_BLOCK_TIME (15 * MINUTE * IN_MILLISECONDS = 900_000): delay arm of
-// `ForcedDespawn` has no helper; cited in NEEDS comment, dropped.
+/// `SCENE_BLOCK_TIME` (`silithus.cpp` `AbortScene`): the aborted
+/// scene blocks restarts for 900 s via `despawn_creature_after`.
+const ANACHRONOS_SCENE_BLOCK_MS: u32 = 900_000;
+/// Same block expressed in seconds for the respawn-time half.
+const ANACHRONOS_SCENE_BLOCK_SECS: u32 = 900;
 
 // ---- Hunter-Killer / Krug event ----
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const HUNTERKILLER_NPC_HUNTERKILLER: u32 = 15_620;
 const HUNTERKILLER_NPC_KRUG: u32 = 15_612;
 // NPC_MEROK_LONGSTRIDE (15613), NPC_SHADOW_PRIESTESS_SHAI (15615): raw ids
 // read in `InitOtherNPCsGuids`; kept.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const HUNTERKILLER_NPC_MEROK: u32 = 15_613;
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const HUNTERKILLER_NPC_SHAI: u32 = 15_615;
 const HUNTERKILLER_NPC_GRUNT: u32 = 15_616;
 const HUNTERKILLER_SAY_LINE_1: i32 = -1_780_131;
@@ -577,7 +616,7 @@ const HUNTERKILLER_SPELL_THUNDERCLAP: u32 = 15_588;
 const HUNTERKILLER_SPELL_CHARGE: u32 = 25_821;
 const HUNTERKILLER_SPELL_CLEAVE: u32 = 11_427;
 const HUNTERKILLER_SPELL_FEAR: u32 = 25_815;
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const HUNTERKILLER_SPAWN: (f32, f32, f32, f32) = (-7_765.0, 536.0, -43.0, 0.8);
 const HUNTERKILLER_WAYPOINTS: [(f32, f32, f32); 16] = [
     (-7_769.14, 549.365, -44.111_1),
@@ -604,9 +643,10 @@ const KRUG_SHAI_SPAWN: (f32, f32, f32) = (-7_556.6, 749.007, -17.578_8);
 const KRUG_SHAI_DEST: (f32, f32, f32) = (-7_553.46, 720.924, -16.715);
 // QUEST_FIELD_DUTY (8731), QUEST_FIELD_DUTY_PAPERS (8732): gossip glue;
 // dropped. Field-duty event states.
-const KRUG_EVENT_NOT_STARTED: u8 = 0;
-const KRUG_EVENT_STARTED: u8 = 1;
-const KRUG_EVENT_COMPLETE: u8 = 2;
+pub(crate) const KRUG_EVENT_NOT_STARTED: u8 = 0;
+#[allow(dead_code)] // STARTED only gates the hello else-arm
+pub(crate) const KRUG_EVENT_STARTED: u8 = 1;
+pub(crate) const KRUG_EVENT_COMPLETE: u8 = 2;
 // `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT` kind 4 reuses the shared const.
 
 // ---- `npc_Merok` / `npc_Shai` ----
@@ -669,7 +709,7 @@ const TWIGGY_SAY_BIG_WILL_READY: i32 = 2421;
 // SAY_BEGIN (2301) / SAY_FRAY (2318) / SAY_DOWN (2355) / SAY_OVER (2320):
 // step-2 NEEDS arms only; dropped (see unresolved).
 // NPC_TWIGGY (6248), NPC_BIG_WILL (6238): areatrigger glue only; dropped.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const TWIGGY_NPC_CHALLENGER: u32 = 6240;
 /// `UNIT_FLAG_SPAWNING` for the
 /// challenger-ready unflag.
@@ -719,17 +759,17 @@ const SARILUS_SPELL_FROSTBOLT: u32 = 20_806;
 /// unflag.
 const PLUCKY_UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
 // QUEST_SCOOP (1950): gossip glue; dropped.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const PLUCKY_SPELL_HUMAN: u32 = 9192;
 const PLUCKY_SPELL_CHICKEN: u32 = 9220;
 /// `TEXTEMOTE_BECKON`.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const PLUCKY_TEXTEMOTE_BECKON: u32 = 7;
 /// `TEXTEMOTE_CHICKEN`.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const PLUCKY_TEXTEMOTE_CHICKEN: u32 = 22;
 /// `EMOTE_ONESHOT_WAVE`.
-#[allow(dead_code)] // used by NO-DISPATCHER-YET bodies
+#[allow(dead_code)] // (iv, S19e; JEF-290) kept for undispatched bodies
 const PLUCKY_EMOTE_WAVE: u32 = 3;
 // `UNIT_NPC_FLAG_GOSSIP` bit reuses the NAGMARA precedent, restated.
 const PLUCKY_UNIT_NPC_FLAG_GOSSIP: u32 = 0x01;
@@ -762,6 +802,89 @@ pub(crate) struct EnragedFoulwealdAi {
 impl EnragedFoulwealdAi {
     pub(super) fn new() -> Self {
         Self { timer_ms: 0 }
+    }
+}
+
+/// `npc_mistAI` state (`FollowerAI`-derived; `Reset` is
+/// empty and the follow/credit lifecycle rides the
+/// framework in `escort.rs`).
+pub(crate) struct MistAi;
+
+impl MistAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+/// `npc_kerlonianAI` state (`FollowerAI`-derived,
+/// `darkshore.cpp:61-177`): fall-asleep timer only; the
+/// follow/pause/complete lifecycle rides the framework.
+pub(crate) struct KerlonianAi {
+    fall_asleep_timer_ms: u32,
+}
+
+impl KerlonianAi {
+    pub(super) fn new() -> Self {
+        Self {
+            fall_asleep_timer_ms: 0,
+        }
+    }
+}
+
+/// `npc_rabid_thistle_bearAI` state (`FollowerAI`-derived,
+/// `darkshore.cpp:773-819`): capture despawn timer only (`None`
+/// is the oracle's `-1` inactive sentinel).
+pub(crate) struct RabidThistleBearAi {
+    captured_timer_ms: Option<u32>,
+}
+
+impl RabidThistleBearAi {
+    pub(crate) fn new() -> Self {
+        Self {
+            captured_timer_ms: None,
+        }
+    }
+}
+
+/// `npc_toogaAI` state (`FollowerAI`-derived,
+/// `tanaris.cpp:56-173`): random-speech timer, post-event
+/// timer/phase, and Torta's guid.
+pub(crate) struct ToogaAi {
+    check_speech_timer_ms: u32,
+    post_event_timer_ms: u32,
+    post_event_phase: u32,
+    torta_guid: ObjectGuid,
+}
+
+impl ToogaAi {
+    pub(super) fn new() -> Self {
+        Self {
+            check_speech_timer_ms: 0,
+            post_event_timer_ms: 0,
+            post_event_phase: 0,
+            torta_guid: ObjectGuid::EMPTY,
+        }
+    }
+}
+
+/// `npc_ringoAI` state (`FollowerAI`-derived,
+/// `ungoro_crater.cpp:150-306`): faint timer, end-event
+/// progress/timer, and Spraggle's unit pointer as guid.
+pub(crate) struct RingoAi {
+    faint_timer_ms: u32,
+    end_event_progress: u32,
+    end_event_timer_ms: u32,
+    spraggle_guid: ObjectGuid,
+}
+
+impl RingoAi {
+    pub(super) fn new() -> Self {
+        Self {
+            faint_timer_ms: 0,
+            end_event_progress: 0,
+            end_event_timer_ms: 0,
+            spraggle_guid: ObjectGuid::EMPTY,
+        }
     }
 }
 
@@ -1317,8 +1440,10 @@ impl PollyAi {
 /// are write-only outside NEEDS arms; `m_bigWillGUID` is areatrigger glue
 /// (+); all dropped (see unresolved).
 pub(crate) struct TwiggyFlatheadAi {
-    event_in_progress: bool,
-    step: u32,
+    /// `pub(crate)` for the S19e step-0 spawn-arm loopback test.
+    pub(crate) event_in_progress: bool,
+    /// `pub(crate)` for the S19e step-0 spawn-arm loopback test.
+    pub(crate) step: u32,
     emote_timer_ms: u32,
     player_guid: ObjectGuid,
     challengers: [ObjectGuid; 6],
@@ -1441,9 +1566,10 @@ impl Map {
 
     /// `enraged_foulweald_just_died`.
     pub(super) fn enraged_foulweald_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `GetGameObject(moundGuid)` cross-AI link
-        // (`enraged_foulweald_just_died`)
-        // plus `DespawnOrUnsummon(60000)` timed arm.
+        // `GetGameObject(moundGuid)` cross-AI link + `DespawnOrUnsummon(60000)`
+        // timed arm: narrowed, owner GO glue (S12): `m_moundGUID` stays
+        // EMPTY on `Map` (write-only `SetMoundGuid`), so the S6 typed GO
+        // lookup has no operand.
         self.despawn_creature_now(guid, 0);
     }
 
@@ -1463,13 +1589,21 @@ impl Map {
         let Some(banner) = banner else {
             return false;
         };
-        // NEEDS-MAP-HELPER: position-target `CastSpell(x, y, z,
-        // SPELL_DESTROY_KARANG_S_BANNER_1, false)`.
+        // Implemented (S19c, `ashenvale.cpp:573-577`): the banner
+        // position rides `CastTarget::Dest`; the cast is best-effort
+        // (unknown-spell rows no-op) and the say + timer below run
+        // unconditionally, as in the oracle.
+        if let Some(pos) = self.object_position(banner) {
+            let _ = self.do_cast_spell_if_can(
+                guid,
+                FOULWEALD_SPELL_DESTROY_BANNER_1,
+                CastTarget::Dest(pos),
+            );
+        }
         self.do_script_text(FOULWEALD_SAY_ATTACK_BANNER, guid, None, -1);
         if let Some(s) = self.enraged_foulweald_state_mut(guid) {
             s.timer_ms = 10_000;
         }
-        let _ = banner;
         true
     }
 
@@ -1526,8 +1660,11 @@ impl Map {
         let _ = victim;
     }
 
-    /// `enraged_foulweald_spell_hit`.
-    /// `SetMoundGuid` is GO-glue ; the field stays EMPTY here.
+    /// `enraged_foulweald_spell_hit` (`ashenvale.cpp:611-622`):
+    /// `SPELL_DESTROY_KARANG_S_BANNER_2` ends the nearest mound-GO
+    /// event within 3yd (`EventEnded`: delete the banner + reset).
+    /// The cross-AI `SetMoundGuid` link is GO-glue write-only; the
+    /// lookup below is the same nearest-mound scan.
     pub(super) fn enraged_foulweald_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -1537,11 +1674,759 @@ impl Map {
         if spell_id != FOULWEALD_SPELL_DESTROY_BANNER_2 {
             return;
         }
-        if self
-            .nearest_gameobject_with_entry(guid, FOULWEALD_GO_MOUND, 3.0)
-            .is_some()
+        let Some(mound) = self.nearest_gameobject_with_entry(guid, FOULWEALD_GO_MOUND, 3.0) else {
+            return;
+        };
+        let Some(mut state) = self.go_ai.remove(&mound) else {
+            return;
+        };
+        if let GoAiState::FoulwealdTotemMound(s) = &mut state {
+            self.go_ai_foulweald_totem_mound_event_end(mound, s);
+        }
+        if self.gameobjects.contains_key(&mound) {
+            self.go_ai.insert(mound, state);
+        }
+    }
+
+    /// `mist_move_in_line_of_sight` (`teldrassil.cpp:55-67`): with no
+    /// victim and the follow still open, reaching Arynia (entry 3519)
+    /// within 10yd credits the quest and completes the follow. The
+    /// drive fires this per nearby player (see `script_combat_drive`;
+    /// the original fires per unit), so the arm scans for Arynia
+    /// itself instead of trusting `who`.
+    pub(super) fn mist_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        let _ = who;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE) {
+            return;
+        }
+        let Some(arynia) = self.nearest_creature_with_entry(guid, MIST_NPC_ARYNIA, 10.0) else {
+            return;
+        };
+        self.do_script_text(MIST_SAY_AT_HOME, guid, Some(arynia), -1);
+        self.mist_do_complete(guid);
+    }
+
+    /// `mist_do_complete` (`teldrassil.cpp:69-81`): emote, group
+    /// credit for quest 938 at the leader, then `SetFollowComplete`
+    /// with no end event (the tick despawns the completed follower).
+    fn mist_do_complete(&mut self, guid: ObjectGuid) {
+        self.do_script_text(MIST_EMOTE_AT_HOME, guid, None, -1);
+        if let Some(leader) = self.follower_leader(guid)
+            && let Some(pos) = self.unit_position(guid)
         {
-            // NEEDS-MAP-HELPER: mound-GO `EventEnded`.
+            self.group_event_happens(leader, MIST_QUEST, pos);
+        }
+        self.follower_set_complete(guid, false);
+    }
+
+    /// `mist_just_respawned` (`teldrassil.cpp:49-53`): immune-to-NPC
+    /// flag plus the `FollowerAI::JustRespawned` base (faction restore
+    /// + state clear; the escorts entry is already gone with death).
+    pub(super) fn mist_just_respawned(&mut self, guid: ObjectGuid) {
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            MIST_UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+        self.restore_faction(guid);
+    }
+
+    // ---- `npc_kerlonian` (`darkshore.cpp:61-195`) ----
+    // `FACTION_ESCORT_A_NEUTRAL_PASSIVE` (`ScriptMgr.h:94`).
+    // `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:550`).
+    // `UNIT_STAND_STATE_SLEEP` (`UnitDefines.h:105`); stand
+    // (`UNIT_STAND_STATE_STAND` = 0) is the shared
+    // `STAND_STATE_STAND`.
+    // `EnableMoveInLosEvent` (Reset/ClearSleeping) is a unit-state
+    // flip with no motion API; the proximity scan is statically
+    // armed (D19), so both call sites are no-ops here.
+    // The TODO scripted ambush ("attackers entries unknown",
+    // `darkshore.cpp:60`) has no spawn code in the oracle — nothing
+    // to convert; melee while in combat rides the combat drive.
+    fn kerlonian_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut KerlonianAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::Kerlonian(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `kerlonian_reset` (`darkshore.cpp:67-71`).
+    pub(super) fn kerlonian_reset(&mut self, guid: ObjectGuid) {
+        let timer = self.rng.urand(10_000, 45_000);
+        if let Some(s) = self.kerlonian_state_mut(guid) {
+            s.fall_asleep_timer_ms = timer;
+        }
+    }
+
+    /// `kerlonian_just_respawned` (`darkshore.cpp:73-77`).
+    pub(super) fn kerlonian_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+        self.restore_faction(guid);
+    }
+
+    /// `kerlonian_move_in_line_of_sight` (`darkshore.cpp:79-98`):
+    /// reaching Liladris (11219) within 25yd (`INTERACTION_DISTANCE`
+    /// x 5) credits quest 5321 at the leader and completes the follow.
+    pub(super) fn kerlonian_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const NPC_LILADRIS: u32 = 11_219;
+        const QUEST_SLEEPER_AWAKENED: u32 = 5_321;
+        const SAY_KER_END: i32 = 6_643;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE) {
+            return;
+        }
+        let is_liladris = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == NPC_LILADRIS);
+        if !is_liladris {
+            return;
+        }
+        let in_range = self
+            .unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= 25.0
+            });
+        if !in_range {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(guid) {
+            if self
+                .players
+                .get(&leader)
+                .is_some_and(|e| e.player.quest_status(QUEST_SLEEPER_AWAKENED) == 3)
+                && let Some(pos) = self.unit_position(guid)
+            {
+                self.group_event_happens(leader, QUEST_SLEEPER_AWAKENED, pos);
+            }
+            // No-target broadcast (`DoScriptText(SAY_KER_END,
+            // m_creature)`, `darkshore.cpp:92`).
+            self.do_script_text(SAY_KER_END, guid, None, -1);
+        }
+        self.follower_set_complete(guid, false);
+    }
+
+    /// `kerlonian_spell_hit` (`darkshore.cpp:100-104`): Awaken
+    /// (17536) while following clears the sleep.
+    pub(super) fn kerlonian_spell_hit(
+        &mut self,
+        guid: ObjectGuid,
+        _caster: ObjectGuid,
+        spell_id: u32,
+    ) {
+        const SPELL_AWAKEN: u32 = 17_536;
+        if spell_id != SPELL_AWAKEN {
+            return;
+        }
+        let following = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS);
+        let paused = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED);
+        if following || paused {
+            self.kerlonian_clear_sleeping(guid);
+        }
+    }
+
+    /// `SetSleeping` (`darkshore.cpp:106-142`).
+    fn kerlonian_set_sleeping(&mut self, guid: ObjectGuid) {
+        const EMOTES: [i32; 3] = [6_811, 6_542, 6_541];
+        const SAYS: [i32; 4] = [6_813, 6_543, 6_544, 6_545];
+        const STAND_STATE_SLEEP: u8 = 3;
+        const SPELL_SLEEP_VISUAL: u32 = 25_148;
+        const FACTION_SLEEPING: u32 = 35;
+        self.follower_set_paused(guid, true);
+        let emote = EMOTES[self.rng.urand(0, 2) as usize];
+        self.do_script_text(emote, guid, None, -1);
+        let say = SAYS[self.rng.urand(0, 3) as usize];
+        self.do_script_text(say, guid, None, -1);
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_SLEEP);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            FACTION_SLEEPING,
+        );
+        self.do_cast_spell_if_can(guid, SPELL_SLEEP_VISUAL, CastTarget::SelfCast);
+    }
+
+    /// `ClearSleeping` (`darkshore.cpp:144-152`).
+    fn kerlonian_clear_sleeping(&mut self, guid: ObjectGuid) {
+        const SPELL_SLEEP_VISUAL: u32 = 25_148;
+        const FACTION_ESCORT_A_NEUTRAL_PASSIVE: u32 = 10;
+        const EMOTE_KER_AWAKEN: i32 = 6_612;
+        self.remove_auras_due_to_spell(guid, SPELL_SLEEP_VISUAL);
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            FACTION_ESCORT_A_NEUTRAL_PASSIVE,
+        );
+        self.do_script_text(EMOTE_KER_AWAKEN, guid, None, -1);
+        self.follower_set_paused(guid, false);
+    }
+
+    /// `kerlonian UpdateFollowerAI` (`darkshore.cpp:154-176`): the
+    /// no-victim sleep timer; combat melee rides the drive.
+    pub(super) fn kerlonian_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS) {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED) {
+            return;
+        }
+        let due = {
+            let Some(s) = self.kerlonian_state_mut(guid) else {
+                return;
+            };
+            if s.fall_asleep_timer_ms <= diff_ms {
+                true
+            } else {
+                s.fall_asleep_timer_ms -= diff_ms;
+                false
+            }
+        };
+        if due {
+            self.kerlonian_set_sleeping(guid);
+            let next = self.rng.urand(25_000, 90_000);
+            if let Some(s) = self.kerlonian_state_mut(guid) {
+                s.fall_asleep_timer_ms = next;
+            }
+        }
+    }
+
+    // ---- `npc_threshwackonator` (`darkshore.cpp:344-400`) ----
+    // `Reset` is only `EnableMoveInLosEvent` (statically armed,
+    // D19), so there is no reset arm. `GossipHello/Select` live in
+    // `script_hooks.rs`; the start-follow lands there.
+    /// `threshwackonator_move_in_line_of_sight`
+    /// (`darkshore.cpp:350-362`): reaching Gelkak (6667) within
+    /// 10yd says the line on Gelkak and ends the follow by turning
+    /// hostile (14) and attacking the leader.
+    pub(super) fn threshwackonator_move_in_line_of_sight(
+        &mut self,
+        guid: ObjectGuid,
+        who: ObjectGuid,
+    ) {
+        const NPC_GELKAK: u32 = 6_667;
+        const SAY_AT_CLOSE: i32 = 2_704;
+        const FACTION_HOSTILE: u32 = 14;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE) {
+            return;
+        }
+        let is_gelkak = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == NPC_GELKAK);
+        if !is_gelkak {
+            return;
+        }
+        let in_range = self
+            .unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= 10.0
+            });
+        if !in_range {
+            return;
+        }
+        self.do_script_text(SAY_AT_CLOSE, who, None, -1);
+        let _ = self.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            FACTION_HOSTILE,
+        );
+        if let Some(leader) = self.follower_leader(guid) {
+            self.attack_start(guid, leader);
+        }
+        self.follower_set_complete(guid, false);
+    }
+
+    // ---- `npc_rabid_thistle_bear` (`darkshore.cpp:763-843`) ----
+    // The trap-capture dummy (`EffectDummyCreature`, `:823-843`)
+    // lands in `dummy_scripts.rs`; the follow timer lives here.
+    // `UpdateSpellsList` (`:802-804`) is a no-op: the template
+    // carries no spell list in this tree, so there is nothing to
+    // refresh; melee while in combat rides the combat drive.
+    fn rabid_thistle_bear_state_mut(
+        &mut self,
+        guid: ObjectGuid,
+    ) -> Option<&mut RabidThistleBearAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::RabidThistleBear(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `rabid_thistle_bear_reset` (empty `Reset`, `:783`, plus the
+    /// ctor/JustRespawned inactive-timer arm, `:778/:814-818`).
+    pub(super) fn rabid_thistle_bear_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.rabid_thistle_bear_state_mut(guid) {
+            s.captured_timer_ms = None;
+        }
+    }
+
+    /// `rabid_thistle_bear_just_respawned` (`darkshore.cpp:814-818`).
+    pub(super) fn rabid_thistle_bear_just_respawned(&mut self, guid: ObjectGuid) {
+        self.restore_faction(guid);
+        if let Some(s) = self.rabid_thistle_bear_state_mut(guid) {
+            s.captured_timer_ms = None;
+        }
+    }
+
+    /// Start the captured follow (`darkshore.cpp:808-812`):
+    /// 300 s capture timer plus `StartFollow` with no faction or
+    /// quest (template faction kept, null quest).
+    pub(crate) fn rabid_thistle_bear_start_following(
+        &mut self,
+        guid: ObjectGuid,
+        player: ObjectGuid,
+    ) {
+        if let Some(s) = self.rabid_thistle_bear_state_mut(guid) {
+            s.captured_timer_ms = Some(300_000);
+        }
+        self.follower_start(guid, player, 0, 0, crate::pets::PET_FOLLOW_DIST);
+    }
+
+    /// `rabid_thistle_bear UpdateFollowerAI` (`darkshore.cpp:785-806`):
+    /// the capture timer despawns the bear; combat rides the drive.
+    /// The framework despawns a completed follow on its next tick,
+    /// so expiry marks complete and lets the tick do the removal
+    /// (no quest credit or fail, same observable as
+    /// `DisappearAndDie` here).
+    pub(super) fn rabid_thistle_bear_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let fire = {
+            let Some(s) = self.rabid_thistle_bear_state_mut(guid) else {
+                return;
+            };
+            match s.captured_timer_ms {
+                None => return,
+                Some(left) if left <= diff_ms => {
+                    s.captured_timer_ms = None;
+                    true
+                }
+                Some(left) => {
+                    s.captured_timer_ms = Some(left - diff_ms);
+                    false
+                }
+            }
+        };
+        if fire {
+            self.follower_set_complete(guid, false);
+        }
+    }
+
+    // ---- `npc_tooga` (`tanaris.cpp:32-186`) ----
+    // `EnableMoveInLosEvent` (`Reset`) is statically armed (D19).
+    // Combat melee rides the drive; `MovementInform` for the
+    // water point lands via the script-inform dispatcher (the
+    // follower base inform runs first and ignores it).
+    fn tooga_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ToogaAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::Tooga(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `tooga_reset` (`tanaris.cpp:66-74`).
+    pub(super) fn tooga_reset(&mut self, guid: ObjectGuid) {
+        let speech = self.rng.urand(30_000, 60_000);
+        if let Some(s) = self.tooga_state_mut(guid) {
+            s.check_speech_timer_ms = speech;
+            s.post_event_timer_ms = 1_000;
+            s.post_event_phase = 0;
+            s.torta_guid = ObjectGuid::EMPTY;
+        }
+    }
+
+    /// `tooga_move_in_line_of_sight` (`tanaris.cpp:76-94`): reaching
+    /// Torta (6015) within 5yd (`INTERACTION_DISTANCE`) credits quest
+    /// 1560 at the leader and starts the end event.
+    pub(super) fn tooga_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const NPC_TORTA: u32 = 6_015;
+        const QUEST_TOOGA: u32 = 1_560;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        let done = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE);
+        let post = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT);
+        if done || post {
+            return;
+        }
+        let is_torta = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == NPC_TORTA);
+        if !is_torta {
+            return;
+        }
+        let in_range = self
+            .unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= 5.0
+            });
+        if !in_range {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(guid) {
+            if self
+                .players
+                .get(&leader)
+                .is_some_and(|e| e.player.quest_status(QUEST_TOOGA) == 3)
+                && let Some(pos) = self.unit_position(guid)
+            {
+                self.group_event_happens(leader, QUEST_TOOGA, pos);
+            }
+            let _ = leader;
+        }
+        if let Some(s) = self.tooga_state_mut(guid) {
+            s.torta_guid = who;
+        }
+        self.follower_set_complete(guid, true);
+    }
+
+    /// `tooga MovementInform` (`tanaris.cpp:96-105`): arriving at
+    /// the water point ends the escort with no end event.
+    pub(super) fn tooga_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
+        const POINT_ID_TO_WATER: u32 = 1;
+        if point_id == POINT_ID_TO_WATER {
+            self.follower_set_complete(guid, false);
+        }
+    }
+
+    /// `tooga UpdateFollowerAI` (`tanaris.cpp:107-172`): the
+    /// no-victim post-event machine and random speech.
+    pub(super) fn tooga_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        const SAY_TOOG_POST_1: i32 = 2_137;
+        const SAY_TORT_POST_2: i32 = 2_138;
+        const SAY_TOOG_POST_3: i32 = 2_139;
+        const SAY_TORT_POST_4: i32 = 2_140;
+        const SAY_TOOG_POST_5: i32 = 2_141;
+        const SAY_TORT_POST_6: i32 = 2_145;
+        const POINT_ID_TO_WATER: u32 = 1;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            let fire = {
+                let Some(s) = self.tooga_state_mut(guid) else {
+                    return;
+                };
+                if s.post_event_timer_ms <= diff_ms {
+                    true
+                } else {
+                    s.post_event_timer_ms -= diff_ms;
+                    false
+                }
+            };
+            if !fire {
+                return;
+            }
+            // 5 s between phases (`tanaris.cpp:114-116`); the phase
+            // counter advances every firing, including phase 0.
+            if let Some(s) = self.tooga_state_mut(guid) {
+                s.post_event_timer_ms = 5_000;
+            }
+            let torta = self
+                .tooga_state_mut(guid)
+                .map_or(ObjectGuid::EMPTY, |s| s.torta_guid);
+            if torta == ObjectGuid::EMPTY || !self.unit_is_alive(torta) {
+                self.follower_set_complete(guid, false);
+                return;
+            }
+            let phase = self.tooga_state_mut(guid).map_or(0, |s| {
+                let p = s.post_event_phase;
+                s.post_event_phase += 1;
+                p
+            });
+            match phase {
+                1 => self.do_script_text(SAY_TOOG_POST_1, guid, None, -1),
+                2 => self.do_script_text(SAY_TORT_POST_2, torta, None, -1),
+                3 => self.do_script_text(SAY_TOOG_POST_3, guid, None, -1),
+                4 => self.do_script_text(SAY_TORT_POST_4, torta, None, -1),
+                5 => self.do_script_text(SAY_TOOG_POST_5, guid, None, -1),
+                6 => {
+                    self.do_script_text(SAY_TORT_POST_6, torta, None, -1);
+                    // Water literal kept-digit-exact (`tanaris.cpp:54`):
+                    // -7032.664551 rounds to a different f32 than the
+                    // lint-suggested truncation, so the digits stay.
+                    #[allow(clippy::excessive_precision)]
+                    let water = Position::new(-7_032.664_551, -4_906.199_219, -1.606_446, 0.0);
+                    self.creature_move_point(guid, POINT_ID_TO_WATER, water, 0, 0.0, 0.0);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS) {
+            return;
+        }
+        let fire = {
+            let Some(s) = self.tooga_state_mut(guid) else {
+                return;
+            };
+            if s.check_speech_timer_ms <= diff_ms {
+                true
+            } else {
+                s.check_speech_timer_ms -= diff_ms;
+                false
+            }
+        };
+        if fire {
+            let next = self.rng.urand(30_000, 60_000);
+            if let Some(s) = self.tooga_state_mut(guid) {
+                s.check_speech_timer_ms = next;
+            }
+            if let Some(leader) = self.follower_leader(guid) {
+                // Random say 2221-2228 (`tanaris.cpp:38-39`,
+                // `:157-161`).
+                const RANDOMS: [i32; 8] = [2_221, 2_222, 2_223, 2_224, 2_225, 2_226, 2_227, 2_228];
+                let text = RANDOMS[self.rng.urand(0, 7) as usize];
+                self.do_script_text(text, guid, Some(leader), -1);
+            }
+        }
+    }
+
+    // ---- `npc_ringo` (`ungoro_crater.cpp:119-321`) ----
+    // `EnableMoveInLosEvent` (`Reset`) is statically armed (D19).
+    // Combat melee rides the drive.
+    fn ringo_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut RingoAi> {
+        self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
+            Some(CreatureScriptAi::Ringo(s)) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// `ringo_reset` (`ungoro_crater.cpp:160-167`).
+    pub(super) fn ringo_reset(&mut self, guid: ObjectGuid) {
+        let faint = self.rng.urand(30_000, 60_000);
+        if let Some(s) = self.ringo_state_mut(guid) {
+            s.faint_timer_ms = faint;
+            s.end_event_progress = 0;
+            s.end_event_timer_ms = 1_000;
+            s.spraggle_guid = ObjectGuid::EMPTY;
+        }
+    }
+
+    /// `ringo_just_respawned` (`ungoro_crater.cpp:169-173`).
+    pub(super) fn ringo_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+        self.restore_faction(guid);
+    }
+
+    /// `ringo_move_in_line_of_sight` (`ungoro_crater.cpp:175-193`):
+    /// reaching Spraggle (9997) within 5yd (`INTERACTION_DISTANCE`)
+    /// credits quest 4491 at the leader and starts the end event.
+    pub(super) fn ringo_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        const NPC_SPRAGGLE: u32 = 9_997;
+        const QUEST_A_LITTLE_HELP: u32 = 4_491;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE) {
+            return;
+        }
+        let is_spraggle = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == NPC_SPRAGGLE);
+        if !is_spraggle {
+            return;
+        }
+        let in_range = self
+            .unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= 5.0
+            });
+        if !in_range {
+            return;
+        }
+        if let Some(leader) = self.follower_leader(guid) {
+            if self
+                .players
+                .get(&leader)
+                .is_some_and(|e| e.player.quest_status(QUEST_A_LITTLE_HELP) == 3)
+                && let Some(pos) = self.unit_position(guid)
+            {
+                self.group_event_happens(leader, QUEST_A_LITTLE_HELP, pos);
+            }
+        }
+        if let Some(s) = self.ringo_state_mut(guid) {
+            s.spraggle_guid = who;
+        }
+        self.follower_set_complete(guid, true);
+    }
+
+    /// `ringo_spell_hit` (`ungoro_crater.cpp:195-199`): Revive
+    /// Ringo (15591) while following wakes him.
+    pub(super) fn ringo_spell_hit(&mut self, guid: ObjectGuid, _caster: ObjectGuid, spell_id: u32) {
+        const SPELL_REVIVE_RINGO: u32 = 15_591;
+        if spell_id != SPELL_REVIVE_RINGO {
+            return;
+        }
+        let following = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS);
+        let paused = self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED);
+        if following || paused {
+            self.ringo_clear_faint(guid);
+        }
+    }
+
+    /// `SetFaint` (`ungoro_crater.cpp:201-212`): outside the end
+    /// event the follow pauses first; the sleep pose always applies.
+    fn ringo_set_faint(&mut self, guid: ObjectGuid) {
+        const FAINTS: [i32; 4] = [5_396, 5_397, 5_394, 5_395];
+        const STAND_STATE_SLEEP: u8 = 3;
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            self.follower_set_paused(guid, true);
+            let text = FAINTS[self.rng.urand(0, 3) as usize];
+            self.do_script_text(text, guid, None, -1);
+        }
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_SLEEP);
+    }
+
+    /// `ClearFaint` (`ungoro_crater.cpp:214-225`): stand up; inside
+    /// the end event that is all (no unpause, no wake line).
+    fn ringo_clear_faint(&mut self, guid: ObjectGuid) {
+        const WAKES: [i32; 4] = [5_400, 5_399, 5_398, 5_401];
+        self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_STAND);
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            return;
+        }
+        let text = WAKES[self.rng.urand(0, 3) as usize];
+        self.do_script_text(text, guid, None, -1);
+        self.follower_set_paused(guid, false);
+    }
+
+    /// `ringo UpdateFollowerAI` (`ungoro_crater.cpp:227-305`): the
+    /// no-victim end-event machine and faint timer.
+    pub(super) fn ringo_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        const SAY_RIN_END_1: i32 = 5_402;
+        const SAY_SPR_END_2: i32 = 5_405;
+        const SAY_RIN_END_3: i32 = 5_403;
+        const EMOTE_RIN_END_4: i32 = 5_393;
+        const SAY_RIN_END_6: i32 = 5_404;
+        const SAY_SPR_END_7: i32 = 5_406;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_POSTEVENT) {
+            let fire = {
+                let Some(s) = self.ringo_state_mut(guid) else {
+                    return;
+                };
+                if s.end_event_timer_ms <= diff_ms {
+                    true
+                } else {
+                    s.end_event_timer_ms -= diff_ms;
+                    false
+                }
+            };
+            if !fire {
+                return;
+            }
+            let spraggle = self
+                .ringo_state_mut(guid)
+                .map_or(ObjectGuid::EMPTY, |s| s.spraggle_guid);
+            if spraggle == ObjectGuid::EMPTY || !self.unit_is_alive(spraggle) {
+                self.follower_set_complete(guid, false);
+                return;
+            }
+            let progress = self.ringo_state_mut(guid).map_or(0, |s| {
+                let p = s.end_event_progress;
+                s.end_event_progress += 1;
+                p
+            });
+            match progress {
+                1 => {
+                    self.do_script_text(SAY_RIN_END_1, guid, None, -1);
+                    self.ringo_set_end_timer(guid, 3_000);
+                }
+                2 => {
+                    self.do_script_text(SAY_SPR_END_2, spraggle, None, -1);
+                    self.ringo_set_end_timer(guid, 5_000);
+                }
+                3 => {
+                    self.do_script_text(SAY_RIN_END_3, guid, None, -1);
+                    self.ringo_set_end_timer(guid, 1_000);
+                }
+                4 => {
+                    self.do_script_text(EMOTE_RIN_END_4, guid, None, -1);
+                    self.ringo_set_faint(guid);
+                    self.ringo_set_end_timer(guid, 9_000);
+                }
+                5 => {
+                    self.ringo_clear_faint(guid);
+                    self.ringo_set_end_timer(guid, 1_000);
+                }
+                6 => {
+                    self.do_script_text(SAY_RIN_END_6, guid, None, -1);
+                    self.ringo_set_end_timer(guid, 3_000);
+                }
+                7 => {
+                    self.do_script_text(SAY_SPR_END_7, spraggle, None, -1);
+                    self.ringo_set_end_timer(guid, 10_000);
+                }
+                8 => {
+                    self.ringo_set_end_timer(guid, 5_000);
+                }
+                9 => {
+                    self.follower_set_complete(guid, false);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS) {
+            return;
+        }
+        if self.escort_has_state(guid, crate::escort::STATE_FOLLOW_PAUSED) {
+            return;
+        }
+        let fire = {
+            let Some(s) = self.ringo_state_mut(guid) else {
+                return;
+            };
+            if s.faint_timer_ms <= diff_ms {
+                true
+            } else {
+                s.faint_timer_ms -= diff_ms;
+                false
+            }
+        };
+        if fire {
+            self.ringo_set_faint(guid);
+            let next = self.rng.urand(60_000, 120_000);
+            if let Some(s) = self.ringo_state_mut(guid) {
+                s.faint_timer_ms = next;
+            }
+        }
+    }
+
+    /// End-event phase timer write (each `case` rearms its own
+    /// delay, `ungoro_crater.cpp:241-278`).
+    fn ringo_set_end_timer(&mut self, guid: ObjectGuid, next_ms: u32) {
+        if let Some(s) = self.ringo_state_mut(guid) {
+            s.end_event_timer_ms = next_ms;
         }
     }
 
@@ -1599,8 +2484,17 @@ impl Map {
                     self.creature_move_point(guid, next, Position::new(x, y, z, 0.0), 0, 0.0, 0.0);
                 }
             } else if point_id == 14 {
-                // NEEDS-MAP-HELPER: `GetFactionTemplateId == FACTION_MONSTER`
-                // gate + `SetFactionTemporary(FACTION_MONSTER, ...)`.
+                // Implemented (S19c, `azshara.cpp:91-94`): the
+                // faction read + `SetFactionTemporary(MONSTER,
+                // RESTORE_RESPAWN)` ride the S6 temporary-faction
+                // seam (the respawn restore is staged with it).
+                if self.unit_faction_template_id(guid) != MAWS_FACTION_MONSTER {
+                    self.set_faction_temporary(
+                        guid,
+                        MAWS_FACTION_MONSTER,
+                        TEMPFACTION_RESTORE_RESPAWN,
+                    );
+                }
                 if let Some(&(x, y, z)) = MAWS_RONDE.get(1) {
                     self.creature_move_point(guid, 1, Position::new(x, y, z, 0.0), 0, 0.0, 0.0);
                 }
@@ -1614,23 +2508,26 @@ impl Map {
     }
 
     /// `maws_on_remove_from_world`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: no remove-from-world hook; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn maws_on_remove_from_world(&mut self, guid: ObjectGuid) {
         self.maws_despawn_bay_of_storms(guid);
     }
 
     /// `maws_despawn_bay_of_storms`.
     fn maws_despawn_bay_of_storms(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `FindNearestGameObject(GO_BAY_OF_STORMS,
-        // MAX_VISIBILITY_DISTANCE)` + `DeleteLater` ; nearest
-        // lookup exists but delayed deletion does not.
+        // Implemented (S19c, `azshara.cpp:77-81`): the nearest-GO
+        // lookup + removal ride `despawn_gameobject_now`. Recorded
+        // nuance: the oracle `DeleteLater` defers removal to the end
+        // of the map tick (iterator safety); the supported behavior
+        // removes immediately — no map iteration is live at either
+        // call site (`OnRemoveFromWorld`, `JustDied`).
         if let Some(go) = self.nearest_gameobject_with_entry(
             guid,
             MAWS_GO_BAY_OF_STORMS,
             self.config.visibility_distance,
         ) {
-            let _ = go;
+            self.despawn_gameobject_now(go);
         }
     }
 
@@ -1649,8 +2546,11 @@ impl Map {
     /// `maws_just_died`.
     pub(super) fn maws_just_died(&mut self, guid: ObjectGuid) {
         self.maws_despawn_bay_of_storms(guid);
-        // NEEDS-MAP-HELPER: broadcast-text-to-world
-        // (EMOTE_THE_BEAST_RETURNS).
+        // Recorded deviation (S19c, `azshara.cpp` `JustDied`): the
+        // world fan-out rides the zone-yell path (S19a Saurfang
+        // precedent) since zone ids are not computed; the text row
+        // resolves from the live broadcast table.
+        self.do_script_text(MAWS_EMOTE_THE_BEAST_RETURNS, guid, None, KAL_CHAT_ZONE_YELL);
     }
 
     /// `maws_update`.
@@ -1804,8 +2704,8 @@ impl Map {
     // `reset` is empty; the ctor literals live in `new`.
 
     /// `lazy_peon_on_script_event`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: `OnScriptEventHappened`; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn lazy_peon_on_script_event(&mut self, guid: ObjectGuid, event: u32) {
         if let Some(s) = self.lazy_peon_state_mut(guid) {
             s.state = event as u8;
@@ -2037,16 +2937,18 @@ impl Map {
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Piznik(s)) if s.in_event),
         );
         if in_event {
-            // NEEDS-MAP-HELPER: `GetPlayer(pGuid)` + `FailQuest(
-            // QUEST_GERENOS_ORDERS)`.
+            // `GetPlayer(pGuid)` + `FailQuest(QUEST_GERENOS_ORDERS)`:
+            // narrowed, owner quest-gossip glue (S10/S11): `m_playerGUID`
+            // is write-only here (no guid reaches `Map`), so the S6 typed
+            // lookup has no operand.
             if let Some(s) = self.piznik_state_mut(guid) {
                 s.in_event = false;
             }
         }
     }
 
-    /// `piznik_start_event`: quest-accept glue.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `piznik_start_event`: quest-accept glue (iv, S19e; JEF-290: no quest-accept dispatcher).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn piznik_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         let in_event = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::Piznik(s)) if s.in_event),
@@ -2114,8 +3016,9 @@ impl Map {
         if !in_event {
             return;
         }
-        // NEEDS-MAP-HELPER: orientation for the summon `o` below
-        // (fixed orientations; implemented literally).
+        // Proven equivalent (S19c, `stonetalon_mountains.cpp:100-115`):
+        // the summon orientations are oracle-fixed literals (0.5 /
+        // 6.5) with no orientation helper involved.
         if phase == PIZNIK_PHASE_INIT {
             self.summon_creature(
                 PIZNIK_NPC_AMBUSHER_A,
@@ -2311,7 +3214,11 @@ impl Map {
             self.enter_combat(summoned, player);
         } else {
             self.despawn_creature_now(summoned, 0);
-            // NEEDS-MAP-HELPER: `RemoveCorpse`.
+            // `RemoveCorpse` after `ForcedDespawn` is an oracle no-op:
+            // `ForcedDespawn` sets `JUST_DIED` first, and the corpse
+            // guard (`Creature.cpp:263`, needs `CORPSE`) never fires
+            // (`darkshore.cpp:995`). Narrowed, owner darkshore lane:
+            // a live corpse-removal helper has no caller here.
             if let Some(s) = self.murkdeep_state_mut(guid) {
                 s.event_state = false;
             }
@@ -2386,8 +3293,11 @@ impl Map {
         };
         if sunder_due {
             let victim = self.unit_victim(guid);
-            // NEEDS-MAP-HELPER: `GetSpellAuraHolder(SPELL_SUNDER_ARMOR)`
-            // stack < 5 gate ; `bot_has_aura` is bool-only.
+            // Recorded deviation (S19c, `darkshore.cpp:1039-1042`): the
+            // oracle re-casts while the sunder stack is below 5; the
+            // supported behavior gates on aura presence (`bot_has_aura`
+            // is bool-only — no stack-count reader exists), so a live
+            // sunder suppresses the re-cast until it lapses.
             let has = victim.is_some_and(|v| self.bot_has_aura(v, MURKDEEP_SPELL_SUNDER_ARMOR));
             if has {
                 if let Some(s) = self.murkdeep_state_mut(guid) {
@@ -2444,13 +3354,15 @@ impl Map {
                 .unwrap_or((0, false));
             if phase == 0 && event_state && self.get_visibility(guid) == UnitVisibility::Off {
                 self.despawn_creature_now(guid, 0);
-                // NEEDS-MAP-HELPER: `RemoveCorpse`.
+                // No-op `RemoveCorpse` per the just-summoned arm above
+                // (`darkshore.cpp:1069`): the live creature never reaches
+                // `CORPSE` (`Creature.cpp:263`).
                 return;
             }
             if phase != 0 {
                 if !event_state {
                     self.despawn_creature_now(guid, 0);
-                    // NEEDS-MAP-HELPER: `RemoveCorpse`.
+                    // No-op `RemoveCorpse`, same arm (`darkshore.cpp:1077`).
                     return;
                 }
                 let due = {
@@ -2492,7 +3404,8 @@ impl Map {
                                 self.attack_start(guid, player);
                             } else {
                                 self.despawn_creature_now(guid, 0);
-                                // NEEDS-MAP-HELPER: `RemoveCorpse`.
+                                // No-op `RemoveCorpse`, same arm
+                                // (`darkshore.cpp:1108`).
                             }
                             if let Some(s) = self.murkdeep_state_mut(guid) {
                                 s.event_phase = 0;
@@ -2557,10 +3470,9 @@ impl Map {
         }
     }
 
-    /// `magrami_spetre_set_magnet` : GO
-    /// glue (`DefineMagramiMagnet`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn magrami_spetre_set_magnet(&mut self, guid: ObjectGuid, magnet: ObjectGuid) {
+    /// `magrami_spetre_set_magnet`: GO glue (`DefineMagramiMagnet`),
+    /// wired by the ghost-magnet spawn path (S19e).
+    pub(crate) fn magrami_spetre_set_magnet(&mut self, guid: ObjectGuid, magnet: ObjectGuid) {
         // `GetContactPoint(magnet GO, 1)` + `SetHomePosition` ;
         // `MovePoint(2, ...)` below is implemented.
         if let Some(dest) = self.contact_point(guid, magnet, 1.0) {
@@ -2628,8 +3540,8 @@ impl Map {
     }
 
     /// `magrami_spetre_update_corpse`.
-    /// NO-DISPATCHER-YET (corpse-tick virtual).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (corpse-tick virtual; iv, S19e; JEF-290: `UpdateAI_corpse`).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn magrami_spetre_update_corpse(&mut self, guid: ObjectGuid, diff_ms: u32) {
         let due = {
             let Some(s) = self.magrami_spectre_state_mut(guid) else {
@@ -2643,8 +3555,10 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `GetGameObject(guidMagnet)` + ghost-magnet
-            // spectre-died hook.
+            // `GetGameObject(guidMagnet)` + ghost-magnet spectre-died hook:
+            // narrowed, owner GO glue (S12): `m_guidMagnet` is link
+            // write-only here (no guid reaches `Map`), so the S6 typed GO
+            // lookup has no operand.
             if let Some(s) = self.magrami_spectre_state_mut(guid) {
                 s.corpse_timer_ms = 150_000;
             }
@@ -2670,16 +3584,35 @@ impl Map {
 
     /// `tervosh_reset_despawn_delay`: areatrigger
     /// glue (`AreaTrigger_at_sentry_point`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
     pub(crate) fn tervosh_reset_despawn_delay(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.tervosh_state_mut(guid) {
             s.despawn_delay_timer_ms = TERVOSH_SPAWN_DURATION_MS;
         }
     }
 
+    /// `tervosh_mark_event_started`: areatrigger
+    /// glue (`AreaTrigger_at_sentry_point`, S19e): `m_eventStarted`
+    /// set when Tervosh is first summoned.
+    pub(crate) fn tervosh_mark_event_started(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.tervosh_state_mut(guid) {
+            s.event_started = true;
+        }
+    }
+
+    /// `tervosh_begin_arrival`: areatrigger glue
+    /// (`AreaTrigger_at_sentry_point` teleport-back path, S19e):
+    /// re-summoned Tervosh starts at `MDQP_PREPARE_TO_ARRIVE`
+    /// with the 3000 ms arrive delay and the event started.
+    pub(crate) fn tervosh_begin_arrival(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.tervosh_state_mut(guid) {
+            s.event_started = true;
+            s.event_phase = TERVOSH_PHASE_PREPARE_TO_ARRIVE;
+            s.next_phase_delay_timer_ms = 3000;
+        }
+    }
+
     /// `tervosh_current_phase`: areatrigger
-    /// glue (/238).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// glue (`AreaTrigger_at_sentry_point`, S19e).
     pub(crate) fn tervosh_current_phase(&self, guid: ObjectGuid) -> u32 {
         self.ai
             .get(&guid)
@@ -2860,10 +3793,12 @@ impl Map {
 
     /// `jaina_enter_combat` (; EnterCombat-via-aggro shape,
     /// routed via `creature_script_aggro`).
-    #[allow(clippy::unused_self)]
     pub(super) fn jaina_enter_combat(&mut self, guid: ObjectGuid, _enemy: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `PlayDistanceSound(5882)`.
-        let _ = guid;
+        // Implemented (S19c, `dustwallow_marsh.cpp` `EnterCombat`):
+        // the distance sound rides `play_direct_sound` (SFK/Sylvanas
+        // aggro-sound precedent); positional attenuation is not
+        // modeled.
+        self.play_direct_sound(guid, JAINA_SOUND_AGGRO, None);
     }
 
     /// `jaina_update`.
@@ -2890,10 +3825,22 @@ impl Map {
             // Water-elemental arm gated by guardian count (no helper):
             // teleport arm implemented, elemental arm NEEDS.
             if self.do_cast_spell_if_can(guid, JAINA_SPELL_TELEPORT, CastTarget::Unit(victim)) {
-                // NEEDS-MAP-HELPER: `GetDistance2d(-4018.1, -4524.24) > 40`
-                // gate + `_removeAttacker` / `modifyThreatPercent(-101)`
-                // ; threat re-percent exists as
-                // `modify_threat_percent_of`.
+                // Implemented (S19c, `dustwallow_marsh.cpp:319-325`):
+                // the post-teleport distance gate + threat shed ride
+                // `unit_position` (2D) and `modify_threat_percent_of`.
+                // `_removeAttacker` is subsumed: -101% zeroes the old
+                // victim's threat so the next hostile-target pick
+                // drops it without a separate attacker-list write.
+                // (Oracle coords -4018.1, -4525.24; the call-site note
+                // mis-copied the y as -4524.24.)
+                let far = self.unit_position(guid).is_some_and(|p| {
+                    let dx = p.x + 4018.1;
+                    let dy = p.y + 4525.24;
+                    dx * dx + dy * dy > 40.0 * 40.0
+                });
+                if far {
+                    self.modify_threat_percent_of(guid, victim, -101);
+                }
                 let next = self.rng.urand(10_000, 30_000);
                 if let Some(s) = self.jaina_state_mut(guid) {
                     s.special_timer_ms = next;
@@ -3196,9 +4143,11 @@ impl Map {
         };
         let _ = victim;
         let _ = diff_ms;
-        // NEEDS-MAP-HELPER: `UpdateSpellsList(uiDiff)` guarding an empty
-        // DB spell list; no creature-spell-list helper (precedent: NAXX
-        // `UpdateSpellsList` NEEDS).
+        // Recorded deviation (S19c, `boss_omen.cpp` `UpdateAI`): the
+        // `UpdateSpellsList` refresh guards an empty DB spell list
+        // and no creature-spell-list helper exists (NAXX
+        // `UpdateSpellsList` precedent); the supported behavior is
+        // the melee-only drive above with no spell-list refresh.
     }
 
     /// `omen_spell_hit`.
@@ -3222,23 +4171,30 @@ impl Map {
     /// `omen_just_died`.
     pub(super) fn omen_just_died(&mut self, guid: ObjectGuid) {
         self.do_cast_spell_if_can(guid, OMEN_SPELL_OMENS_MOONLIGHT, CastTarget::SelfCast);
-        // NEEDS-MAP-HELPER: respawn timer (now + 15 min) + alive flag
-        // (respawn/game-event state — lane state, not the spawn seam).
-        // `DespawnOrUnsummon(5 * MINUTE * IN_MILLISECONDS)` timed arm
-        // (; 300_000): the corpse shows 5min; the kill-staged
-        // respawn yields to the delayed flow.
+        // Recorded deviation (S19c, `boss_omen.cpp` `JustDied`): the
+        // 15-minute respawn-timer + alive-flag write is lane state
+        // with no writer on this seam; the supported behavior keeps
+        // the implemented delayed flow below (corpse shows 300 s,
+        // then the kill-staged respawn delay fires).
+        // `DespawnOrUnsummon(5 * MINUTE)`: 300_000 below.
         let delay = self.creature_respawn_delay(guid);
         self.respawns_due.remove(&guid);
         self.despawn_creature_after(guid, 300_000, delay);
     }
 
     /// `omen_on_remove_from_world`.
-    /// NO-DISPATCHER-YET.
+    /// Recorded deviation (S19f: no remove-from-world hook in the
+    /// dispatcher — JEF-290 seam; pinned here by direct loopback call).
     #[allow(clippy::unused_self)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn omen_on_remove_from_world(&mut self, _guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `sGameEventMgr.IsActiveEvent/
-        // StopEvent(GAME_EVENT_MINIONS_OF_OMEN)`.
+    #[allow(dead_code)] // NO-DISPATCHER-YET in lib builds; pinned by the S19c loopback test.
+    pub(crate) fn omen_on_remove_from_world(&mut self, _guid: ObjectGuid) {
+        // Implemented (S19c, `boss_omen.cpp:19-20`): the
+        // active-event read + stop ride `game_event_active` /
+        // `apply_script_game_event` (unknown event rows are a
+        // silent no-op, as in the oracle).
+        if self.game_event_active(OMEN_GAME_EVENT_MINIONS) {
+            self.apply_script_game_event(OMEN_GAME_EVENT_MINIONS, false);
+        }
     }
 
     fn eranikus_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut EranikusAi> {
@@ -3377,7 +4333,9 @@ impl Map {
             if let Some(s) = self.eranikus_state_mut(guid) {
                 s.priestess_guids.push(summoned);
             }
-            // NEEDS-MAP-HELPER: `SetFactionTemplateId(495)`.
+            // `pSummoned->SetFactionTemplateId(495)` (escort faction,
+            // `moonglade.cpp:1063`) via the S6 faction write.
+            self.set_faction_template_id(summoned, 495);
             let l = ERANIKUS_TYRANDE_LOCS[1];
             // `get_random_point(tyrandeLoc[1], 10.0)` start.
             let dest = self
@@ -3532,8 +4490,16 @@ impl Map {
                     self.unit_set_byte(tyrande, offsets::UNIT_FIELD_BYTES_1, 0, STAND_STATE_KNEEL);
                     self.do_script_text(ERANIKUS_EMOTE_TYRANDE_KNEEL, tyrande, None, -1);
                 }
-                // NEEDS-MAP-HELPER: broadcast-text-to-world
-                // (EMOTE_ERANIKUS_REDEEM).
+                // Recorded deviation (S19c, `moonglade.cpp:1160`):
+                // the world fan-out rides the zone-yell path (S19a
+                // Saurfang precedent); the text row resolves from
+                // the live broadcast table.
+                self.do_script_text(
+                    ERANIKUS_EMOTE_ERANIKUS_REDEEM,
+                    guid,
+                    None,
+                    KAL_CHAT_ZONE_YELL,
+                );
                 self.unit_set_byte(
                     guid,
                     offsets::UNIT_FIELD_BYTES_1,
@@ -3591,8 +4557,9 @@ impl Map {
                     self.despawn_creature_after(tyrande, 9_000, delay);
                 }
                 if self.creatures.contains_key(&remulos) {
-                    // NEEDS-MAP-HELPER: remulos outro cross-AI call
-                    // (handle-outro).
+                    // S7b: the oracle's `DoHandleOutro(m_creature)`
+                    // (`moonglade.cpp:1200-1201`).
+                    self.remulos_handle_outro(remulos, guid);
                 }
                 self.handle_emote_command(guid, ERANIKUS_EMOTE_ONESHOT_BOW);
                 // `ForcedDespawn(2000)` : same delayed shape.
@@ -3859,8 +4826,7 @@ impl Map {
         self.solenor_reset(guid);
     }
 
-    /// `solenor_begin_event`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `solenor_begin_event` (called from `solenor_on_script_event`; S19e).
     fn solenor_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.solenor_state_mut(guid) {
             s.hunter_guid = player;
@@ -3874,8 +4840,8 @@ impl Map {
     }
 
     /// `solenor_on_script_event`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: no script-event dispatcher; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn solenor_on_script_event(
         &mut self,
         guid: ObjectGuid,
@@ -3891,13 +4857,14 @@ impl Map {
 
     /// `solenor_aggro`.
     pub(super) fn solenor_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // Gates on hunter class + guid match (; quest-status arm
-        // commented out).
-        if !who.is_player() {
+        // Implemented (S19c, `silithus.cpp:305-311`): player + hunter
+        // class (`unit_class_of`, `KAL_CLASS_HUNTER` = 3) + guid
+        // match; the quest-status arm stays commented out as in the
+        // oracle.
+        if !who.is_player() || self.unit_class_of(who) != KAL_CLASS_HUNTER {
             self.solenor_demon_despawn(guid, true);
             return;
         }
-        // NEEDS-MAP-HELPER: hunter-class check.
         let hunter = self
             .solenor_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_guid);
@@ -4145,8 +5112,16 @@ impl Map {
         attacker: ObjectGuid,
         _damage: &mut u32,
     ) {
-        // NEEDS-MAP-HELPER: `GetCharmerOrOwner`.
-        let _ = (guid, attacker);
+        // Implemented (S19c, `silithus.cpp:483-494`): the owner
+        // resolution rides the `summons` summoner link (staged by
+        // every `summon_creature`, including the real 23589 cast
+        // path via the spell summon effect) + `add_threat`.
+        // Recorded deviation: the `SetInCombatWith(done_by)` half
+        // has no in-combat-without-attack seam — the owner gains
+        // threat but no combat state.
+        if let Some(owner) = self.summons.get(&guid).map(|st| st.summoner) {
+            self.add_threat(owner, attacker, 1.0);
+        }
     }
 
     /// `colossus_reset`.
@@ -4278,8 +5253,7 @@ impl Map {
     }
 
     /// `larksbane_quest_completed`: quest-reward glue (`QuestComplete_npc_Geologist_Larksbane`).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn larksbane_quest_completed(&mut self, guid: ObjectGuid) {
+    pub(crate) fn larksbane_quest_completed(&mut self, guid: ObjectGuid) {
         let flags = self.object_get_field(guid, offsets::UNIT_NPC_FLAGS);
         let _ = self.object_set_field(
             guid,
@@ -4287,8 +5261,9 @@ impl Map {
             flags & !(LARKSBANE_UNIT_NPC_FLAG_QUESTGIVER | LARKSBANE_UNIT_NPC_FLAG_GOSSIP),
         );
         // `SummonGameObject(GO_GLYPHED_CRYSTAL, ...)` x3 ;
-        // crystal `Use` / `Delete` in actions 2/27 (/866-871)
-        // stay remainders (no creature-Use GO helper).
+        // crystal `Delete` in action 27 rides
+        // `despawn_gameobject_now`; the action-2 `Use` visual stays
+        // a recorded deviation (no creature-user GO-Use seam).
         for (i, pose) in LARKSBANE_CRYSTAL_POSES.iter().enumerate() {
             if let Some(crystal) = self.summon_gameobject(
                 guid,
@@ -4325,7 +5300,11 @@ impl Map {
                 next = 4000;
             }
             2 => {
-                // NEEDS-MAP-HELPER: crystal `Use`.
+                // Recorded deviation (S19c, `silithus.cpp:689-693`):
+                // `pCrystal->Use(m_creature)` has no creature-user
+                // GO-Use seam (`gameobject_use` is player-typed quest/
+                // loot dispatch); the supported behavior keeps the
+                // scene timing (5000 ms) with no Use visual.
                 next = 5000;
             }
             3 => {
@@ -4454,7 +5433,20 @@ impl Map {
                 next = 5000;
             }
             27 => {
-                // NEEDS-MAP-HELPER: crystal `Delete`.
+                // Implemented (S19c, `silithus.cpp:866-871`): the
+                // crystal `Delete` rides `despawn_gameobject_now`
+                // over the tracked `crystal_guids` (slots cleared so
+                // a repeated action 27 is a no-op).
+                let crystals = self
+                    .larksbane_state_mut(guid)
+                    .map_or([ObjectGuid::EMPTY; 3], |s| {
+                        std::mem::replace(&mut s.crystal_guids, [ObjectGuid::EMPTY; 3])
+                    });
+                for crystal in crystals {
+                    if !crystal.is_empty() {
+                        self.despawn_gameobject_now(crystal);
+                    }
+                }
                 next = 5000;
             }
             28 => {
@@ -4513,8 +5505,12 @@ impl Map {
     pub(super) fn romankhan_reset(&mut self, guid: ObjectGuid) {
         let wilt = self.rng.urand(3000, 5000);
         let shock = self.rng.urand(8000, 12_000);
-        // NEEDS-MAP-HELPER: `ClearCreatureState(CSTATE_REGEN_MANA)` +
-        // `SetPower(POWER_MANA, 0)`.
+        // `SetPower(POWER_MANA, 0)` (`silithus.cpp:953`) via the S6
+        // power write; `ClearCreatureState(CSTATE_REGEN_MANA)` has no
+        // Rust creature-state counterpart (recorded deviation: mana
+        // regen keeps ticking through the reset, unobservable in the
+        // power-zeroed window the oracle guards).
+        self.unit_set_power(guid, mangos_spells::defines::power::MANA, 0);
         if let Some(s) = self.romankhan_state_mut(guid) {
             s.wilt_timer_ms = wilt;
             s.shock_timer_ms = shock;
@@ -4528,7 +5524,10 @@ impl Map {
     /// `romankhan_aggro`.
     #[allow(clippy::unused_self)]
     pub(super) fn romankhan_aggro(&mut self, _guid: ObjectGuid, _who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `AddCreatureState(CSTATE_REGEN_MANA)`.
+        // Recorded deviation (S19c, `silithus.cpp:959`): the aggro
+        // `AddCreatureState(CSTATE_REGEN_MANA)` has no Rust
+        // creature-state counterpart (reset-arm deviation above);
+        // the aggro arm is intentionally empty.
     }
 
     /// `romankhan_spell_hit_target`.
@@ -4619,8 +5618,9 @@ impl Map {
                 }
             }
         }
-        // Mana-gated sanity cast : mana percent and
-        // `SetPower` have no helper (see unresolved).
+        // Mana-gated sanity cast (`silithus.cpp:1016-1024`): the
+        // percent gate rides `unit_mana_percent`, the reset
+        // `SetPower` (`:953`).
         let sanity_due = {
             let Some(s) = self.romankhan_state_mut(guid) else {
                 return;
@@ -4633,18 +5633,25 @@ impl Map {
             }
         };
         if sanity_due {
-            // NEEDS-MAP-HELPER: `GetManaPercent == 100.0` gate.
-            if let Some(s) = self.romankhan_state_mut(guid) {
-                s.player_guids.fill(ObjectGuid::EMPTY);
-            }
-            if self.do_cast_spell_if_can(
-                guid,
-                ROMANKHAN_SPELL_SUFFERING_OF_SANITY,
-                CastTarget::SelfCast,
-            ) {
+            // `GetManaPercent == 100.0` gate (`silithus.cpp:1016`)
+            // via the S6 mana-percent read. Exact comparison mirrors
+            // the oracle (no epsilon); arm order mirrors it too.
+            #[allow(clippy::float_cmp)]
+            if self.unit_mana_percent(guid) == 100.0 {
                 if let Some(s) = self.romankhan_state_mut(guid) {
-                    s.sanity_timer_ms = 1000;
+                    s.player_guids.fill(ObjectGuid::EMPTY);
                 }
+                if self.do_cast_spell_if_can(
+                    guid,
+                    ROMANKHAN_SPELL_SUFFERING_OF_SANITY,
+                    CastTarget::SelfCast,
+                ) {
+                    if let Some(s) = self.romankhan_state_mut(guid) {
+                        s.sanity_timer_ms = 1000;
+                    }
+                }
+            } else if let Some(s) = self.romankhan_state_mut(guid) {
+                s.sanity_timer_ms = 1;
             }
         }
         if !self.ai.get(&guid).is_some_and(
@@ -4674,15 +5681,24 @@ impl Map {
             if tracked_guid.is_empty() {
                 continue;
             }
-            // `get_unit(guid)` : same-map
-            // typed lookup (`Map::player`, pre-existing); the tracked
-            // guids are players, so the player arm is the live one.
-            if self.player(tracked_guid).is_none() {
+            // `GetMap()->GetUnit(guid)` (`silithus.cpp:1043`) via
+            // the S6 typed lookup; the tracked guids are players,
+            // so the player arm is the live one.
+            if self.lookup_unit(tracked_guid).is_none() {
                 continue;
             }
             self.enter_combat(tracked_guid, guid);
             if !self.unit_is_alive(tracked_guid) {
-                // NEEDS-MAP-HELPER: +2% mana per death.
+                // +2% mana per death, capped at max
+                // (`silithus.cpp:1050-1052`); f64 keeps the 2%
+                // exact where f32 would round.
+                let curr = f64::from(self.unit_power(guid, mangos_spells::defines::power::MANA));
+                let max = f64::from(self.unit_max_power(guid, mangos_spells::defines::power::MANA));
+                self.unit_set_power(
+                    guid,
+                    mangos_spells::defines::power::MANA,
+                    (curr + max * 0.02).min(max) as u32,
+                );
                 if let Some(s) = self.romankhan_state_mut(guid) {
                     if let Some(slot) = s.player_guids.iter_mut().find(|g| **g == tracked_guid) {
                         *slot = ObjectGuid::EMPTY;
@@ -4728,9 +5744,9 @@ impl Map {
     }
 
     /// `anachronos_begin_scene`: quest glue (`QuestAcceptGO_crystalline_tear`+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn anachronos_begin_scene(&mut self, guid: ObjectGuid) {
+    pub(crate) fn anachronos_begin_scene(&mut self, player: ObjectGuid, guid: ObjectGuid) {
         if let Some(s) = self.anachronos_state_mut(guid) {
+            s.player_guid = player;
             s.event_timer_ms = 100;
         }
     }
@@ -4763,11 +5779,13 @@ impl Map {
         self.anachronos_animate_gate(guid, barrier, ANACHRONOS_AQ_CLOSE_QUIETLY);
         self.anachronos_animate_gate(guid, runes, ANACHRONOS_AQ_CLOSE_QUIETLY);
         self.anachronos_animate_gate(guid, roots, ANACHRONOS_AQ_CLOSE_QUIETLY);
-        // `SetVisibility(VISIBILITY_OFF)` is subsumed by the
-        // immediate despawn below (both end client-invisible; the
-        // 900s `ForcedDespawn(SCENE_BLOCK_TIME)` delay has no
-        // helper — NEEDS-MAP-HELPER timed arm).
-        self.despawn_creature_now(guid, 0);
+        // Implemented (S19c, `silithus.cpp` `AbortScene`): the
+        // invisibility + 900 s `ForcedDespawn(SCENE_BLOCK_TIME)`
+        // ride `set_visibility(Off)` + `despawn_creature_after`
+        // (despawn at 900 s, respawn staged 900 s out, blocking
+        // scene restarts meanwhile).
+        self.set_visibility(guid, UnitVisibility::Off);
+        self.despawn_creature_after(guid, ANACHRONOS_SCENE_BLOCK_MS, ANACHRONOS_SCENE_BLOCK_SECS);
     }
 
     /// `anachronos_just_died`.
@@ -4788,40 +5806,68 @@ impl Map {
         let _ = phase;
     }
 
-    /// `anachronos_animate_gate`.
+    /// `anachronos_animate_gate` (called from the gate arms above; S19e).
     #[allow(clippy::match_same_arms)]
-    #[allow(dead_code)] // NO-DISPATCHER-YET
     #[allow(clippy::self_only_used_in_recursion)]
     fn anachronos_animate_gate(&mut self, guid: ObjectGuid, go: Option<ObjectGuid>, phase: u32) {
         let Some(go) = go else {
             return;
         };
+        // GO-state writes ride `object_set_field(GAMEOBJECT_STATE)`
+        // (S12 `go_ai` precedent); GO visibility has no writer, so
+        // every `SetVisible` half below is a recorded deviation that
+        // keeps the state transition.
         match phase {
             ANACHRONOS_AQ_OPEN_IF_CLOSED => {
-                // NEEDS-MAP-HELPER: go-state-ready gate;
-                // on success set active + invisible
-                // and set `aq_open = false`.
-                let _ = (guid, go);
+                // Implemented (S19c, `silithus.cpp` `AnimateAQGate`):
+                // READY-gated flip to ACTIVE + `aq_open = false`
+                // (`SetVisible(false)` dropped — no GO visibility
+                // writer).
+                if self.go_state(go) == GO_STATE_READY {
+                    let _ = self.object_set_field(
+                        go,
+                        u32::from(offsets::GAMEOBJECT_STATE),
+                        GO_STATE_ACTIVE,
+                    );
+                    if let Some(s) = self.anachronos_state_mut(guid) {
+                        s.aq_open = false;
+                    }
+                }
             }
             ANACHRONOS_AQ_PREPARE_CLOSE => {
-                // NEEDS-MAP-HELPER: `SetVisible(true)`.
+                // Recorded deviation (S19c, `silithus.cpp`
+                // `AnimateAQGate`): `AQ_PREPARE_CLOSE` is only
+                // `SetVisible(true)` — a visibility-only arm with no
+                // writer, so the supported behavior is a no-op.
+                let _ = (guid, go);
             }
             ANACHRONOS_AQ_CLOSE => {
-                // NEEDS-MAP-HELPER: `ResetDoorOrButton` +
-                // `SetGoState(GO_STATE_READY)`.
+                // Implemented (S19c, `silithus.cpp` `AnimateAQGate`):
+                // one READY write covers `ResetDoorOrButton` +
+                // `SetGoState(GO_STATE_READY)` for these gate doors.
+                let _ =
+                    self.object_set_field(go, u32::from(offsets::GAMEOBJECT_STATE), GO_STATE_READY);
+                let _ = guid;
             }
             ANACHRONOS_AQ_CLOSE_QUIETLY => {
-                // NEEDS-MAP-HELPER: `SetVisible(false)` + CLOSE +
-                // `SetVisible(true)`.
+                // Implemented CLOSE half (S19c, `silithus.cpp`
+                // `AnimateAQGate`): the visibility flicker around it
+                // is dropped (no GO visibility writer).
                 self.anachronos_animate_gate(guid, Some(go), ANACHRONOS_AQ_CLOSE);
             }
             ANACHRONOS_AQ_RESET => {
-                // Version gate reset : GO-state
-                // restore + visibility flicker gated on the aq-open
-                // flag. No GO-state/visibility writer on `Map`
-                // (the AQ lane owns this arm); the cited
-                // entry-gated flag write matches no line in
-                // this range, so nothing is implemented for it.
+                // Implemented (S19c, `silithus.cpp` `AnimateAQGate`
+                // `AQ_RESET`): the aq-open-gated restore to ACTIVE;
+                // the flicker pair is dropped (no GO visibility
+                // writer).
+                let open = self.anachronos_state_mut(guid).is_some_and(|s| s.aq_open);
+                if open {
+                    let _ = self.object_set_field(
+                        go,
+                        u32::from(offsets::GAMEOBJECT_STATE),
+                        GO_STATE_ACTIVE,
+                    );
+                }
             }
             _ => {}
         }
@@ -4910,8 +5956,11 @@ impl Map {
             .unwrap_or_default();
         for g in guids {
             if self.creatures.contains_key(&g) {
-                // NEEDS-MAP-HELPER: `DisappearAndDie` corpse removal.
-                self.despawn_creature_now(g, 0);
+                // Implemented (S19c, `silithus.cpp:1403`):
+                // `DisappearAndDie` rides the name-matched
+                // helper (vanish without loot/XP, respawn on the
+                // staged delay).
+                self.disappear_and_die(g);
             }
         }
     }
@@ -5020,11 +6069,37 @@ impl Map {
             .anachronos_state_mut(guid)
             .map(|s| s.qiraji_warrior_guids.clone())
             .unwrap_or_default();
-        // NEEDS-MAP-HELPER: map unit lookup for the explicit
-        // iterator type; the tracked list below is the
-        // implemented source.
+        // `GetMap()->GetCreature(guid)` null-skip (`silithus.cpp:1496`):
+        // the kind gate rides the S6 typed lookup.
+        let guids: Vec<ObjectGuid> = guids
+            .into_iter()
+            .filter(|g| self.lookup_creature(*g).is_some())
+            .collect();
+        // Implemented (S19c, `silithus.cpp` `DoTimeStopArmy`): the
+        // per-warrior freeze runs in oracle order — the
+        // RemoveAllAttackers-direction wipe (every other
+        // creature's threat on the warrior zeroed), `attack_stop`,
+        // the SPAWNING + NOT_SELECTABLE flag writes, `motion_clear`
+        // (StopMoving + Clear(true)), then the triggered 25171
+        // cast. Recorded deviation: the `EnterEvadeMode` base work
+        // (guardian/leash state) has no per-warrior AI state here,
+        // so the supported behavior keeps the freeze + flags
+        // without the evade dispatch.
+        let others: Vec<ObjectGuid> = self.creatures.keys().copied().collect();
         for g in guids {
-            // `CastSpell(pTemp, 25171)` until time stop.
+            for o in &others {
+                if *o != g {
+                    self.modify_threat_percent_of(*o, g, -100);
+                }
+            }
+            self.attack_stop(g);
+            let flags = self.object_get_field(g, offsets::UNIT_FIELD_FLAGS);
+            let _ = self.object_set_field(
+                g,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                flags | ANACHRONOS_UNIT_FLAG_SPAWNING | ANACHRONOS_UNIT_FLAG_NOT_SELECTABLE,
+            );
+            self.motion_clear(g);
             let _ = self.cast_spell(
                 g,
                 ANACHRONOS_SPELL_TIME_STOP_AURA,
@@ -5036,11 +6111,6 @@ impl Map {
                 },
             );
         }
-        // NEEDS-MAP-HELPER: per-warrior motion stop + master clear
-        // before the time-stop cast ; the
-        // cast above is implemented (motion seam). No flag
-        // write exists in the cited range, so none is
-        // implemented.
     }
 
     /// `anachronos_do_cast_trigger_spell_on_enemies`
@@ -5065,12 +6135,21 @@ impl Map {
                     ..Default::default()
                 },
             );
-            // NEEDS-MAP-HELPER: `RemoveAllAttackers`.
-            for g2 in self
+            // Implemented (S19c; construct home `silithus.cpp:1500`
+            // `DoTimeStopArmy`): the kaldorei receiver first sheds
+            // its old attackers (RemoveAllAttackers direction — every
+            // other warrior's threat on it zeroed), then the army
+            // refocuses onto it via the redistribution below.
+            let army = self
                 .anachronos_state_mut(guid)
                 .map(|s| s.qiraji_warrior_guids.clone())
-                .unwrap_or_default()
-            {
+                .unwrap_or_default();
+            for g2 in &army {
+                if *g2 != g {
+                    self.modify_threat_percent_of(*g2, g, -100);
+                }
+            }
+            for g2 in army {
                 if self.object_entry(g2) != Some(ANACHRONOS_NPC_KALDOREI) {
                     self.add_threat(g2, g, 100.0);
                 }
@@ -5386,9 +6465,10 @@ impl Map {
                     guid,
                     ANACHRONOS_SPELL_GLYPH_OF_WARDING,
                 );
-                // NEEDS-MAP-HELPER: `DoCastTriggerSpellOnEnemies(
-                // SPELL_MOLTEN_RAIN_VISUAL)` was followed by the damage gate:
-                // implemented trigger below.
+                // Proven equivalent (S19c, `silithus.cpp`
+                // `DoCastTriggerSpellOnEnemies`): the molten-rain
+                // visual trigger below is the same call (the damage
+                // gate follows in the next stage, as in the oracle).
                 self.anachronos_do_cast_trigger_spell_on_enemies(
                     guid,
                     ANACHRONOS_SPELL_MOLTEN_RAIN_VISUAL,
@@ -5529,9 +6609,19 @@ impl Map {
                 *next = 9000;
             }
             38 => {
-                self.do_script_text(ANACHRONOS_SAY_FANDRAL_EPILOGUE_4, fandral, None, -1);
-                // NEEDS-MAP-HELPER: `SetVirtualItem(BASE_ATTACK,
-                // ITEM_SCEPTER)` x2.
+                // Implemented (S19c, `silithus.cpp` case 42): fandral
+                // `SetVirtualItem(BASE_ATTACK, ITEM_SCEPTER)` rides
+                // the virtual-item display slot write; the info
+                // words have no proto reader, so the supported
+                // behavior shows the item model without them.
+                if self.creatures.contains_key(&fandral) {
+                    let _ = self.object_set_field(
+                        fandral,
+                        u32::from(offsets::UNIT_VIRTUAL_ITEM_SLOT_DISPLAY),
+                        ANACHRONOS_ITEM_SCEPTER,
+                    );
+                    self.do_script_text(ANACHRONOS_SAY_FANDRAL_EPILOGUE_4, fandral, None, -1);
+                }
                 *next = 5000;
             }
             39 => {
@@ -5555,8 +6645,13 @@ impl Map {
                 *next = 1000;
             }
             41 => {
-                // NEEDS-MAP-HELPER: trigger `CastSpell(trigger, scepter)` x2
-                // + `MovePoint(POINT_ID_SCEPTER...)`.
+                // Recorded deviation (S19c; oracle case 43): the
+                // trigger `CastSpell` x2 half has no counterpart in
+                // the cited range (the scene trigger only provides
+                // positions — `silithus.cpp:1659-1774`); the
+                // `MovePoint(POINT_ID_SCEPTER)` half rides stage 40
+                // (oracle case 45), so this stage keeps the
+                // oracle say only.
                 if self.creatures.contains_key(&fandral) {
                     self.do_script_text(ANACHRONOS_SAY_FANDRAL_EPILOGUE_5, fandral, None, -1);
                 }
@@ -5602,7 +6697,12 @@ impl Map {
                         ANACHRONOS_SPELL_HOVER,
                         CastTarget::SelfCast,
                     );
-                    // NEEDS-MAP-HELPER: `SUMMON` gameobject despawn.
+                    // Recorded deviation (S19c, `silithus.cpp:1483`):
+                    // the `SUMMON` gameobject half (`GO_MERITHRA_WAKE`
+                    // per-warrior fog) is not converted by this lane
+                    // — no summon arm exists to track — so this stage
+                    // has nothing to despawn; the supported behavior
+                    // keeps the say + hover with no GO sweep.
                 }
                 *next = 5000;
             }
@@ -5693,21 +6793,38 @@ impl Map {
             53 => {
                 // Liftoff.
                 self.handle_emote_command(guid, ANACHRONOS_EMOTE_ONESHOT_LIFTOFF);
-                // NEEDS-MAP-HELPER: player quest credit
-                // (`GroupEventHappens(QUEST_A_PAWN...)`
-                // plus the `HasItemCount(20723 || 20722)` gate, the
-                // `CompleteQuest` per race/class arms (`EVENT_SKERAM`
-                // states), and `AreaExplored` for present players):
-                // no quest-credit helper on `Map` (AQ lane).
-                // No entry rewrite exists in the cited range,
-                // so none is implemented.
+                // Recorded deviation (S19c, `silithus.cpp` case 50):
+                // the player quest credit (`GroupEventHappens` +
+                // `HasItemCount` gate + per race/class
+                // `CompleteQuest` + `AreaExplored`) has no
+                // quest-credit helper on `Map`; the supported
+                // behavior keeps the liftoff emote with no credit
+                // write. Fixed (S19c): the oracle re-arms 1000 ms
+                // here so stage 54 runs (a 0 would stall the
+                // machine with the ending unplayed).
                 let _ = player;
-                *next = 0;
+                *next = 1000;
             }
             _ => {
-                // Stage 54: `AbortScene` — runs one step after
-                // the stage-53 completion arm.
-                self.anachronos_abort_scene(guid);
+                // Implemented (S19c, `silithus.cpp` case 54): the
+                // normal ending is a fly-off, not an abort —
+                // `SetFly(true)` + the eternal-board move ride
+                // `unit_set_fly` + `creature_move_point`, and
+                // `ForcedDespawn(5000)` rides
+                // `despawn_creature_after` with the existing
+                // respawn delay (unlike the abort block).
+                let m = ANACHRONOS_MOVEMENT[9];
+                self.unit_set_fly(guid, true);
+                self.creature_move_point(
+                    guid,
+                    0,
+                    Position::new(m.0, m.1, m.2, 0.0),
+                    opts,
+                    0.0,
+                    0.0,
+                );
+                let delay = self.creature_respawn_delay(guid);
+                self.despawn_creature_after(guid, 5_000, delay);
                 *next = 0;
             }
         }
@@ -5947,8 +7064,7 @@ impl Map {
     }
 
     /// `krug_start_event`: gossip glue (`GossipSelect_npc_Krug_SkullSplit`+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn krug_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    pub(crate) fn krug_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         self.krug_init_other_npc_guids(guid);
         self.krug_reset_event(guid);
         let hk = HUNTERKILLER_SPAWN;
@@ -5981,8 +7097,7 @@ impl Map {
     }
 
     /// `krug_event_status`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn krug_event_status(&self, guid: ObjectGuid) -> u8 {
+    pub(crate) fn krug_event_status(&self, guid: ObjectGuid) -> u8 {
         self.ai
             .get(&guid)
             .and_then(|ai| match &ai.script {
@@ -5992,8 +7107,7 @@ impl Map {
             .unwrap_or(KRUG_EVENT_NOT_STARTED)
     }
 
-    /// `krug_init_other_npc_guids`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `krug_init_other_npc_guids` (called from `krug_start_event`; S19e).
     fn krug_init_other_npc_guids(&mut self, guid: ObjectGuid) {
         let merok = self.nearest_creature_with_entry(guid, HUNTERKILLER_NPC_MEROK, 250.0);
         let shai = self.nearest_creature_with_entry(guid, HUNTERKILLER_NPC_SHAI, 250.0);
@@ -6014,11 +7128,11 @@ impl Map {
             .krug_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_killer_guid);
         if !hk.is_empty() && self.creatures.contains_key(&hk) {
-            if self.unit_is_alive(hk) {
-                // NEEDS-MAP-HELPER: `AddObjectToRemoveList`.
-            } else {
-                self.despawn_creature_now(hk, 0);
-            }
+            // Implemented (S19c, `silithus.cpp:2471-2472`): both arms
+            // despawn — `ForcedDespawn` + `AddObjectToRemoveList`
+            // ride one immediate `despawn_creature_now`, live or
+            // dead alike.
+            self.despawn_creature_now(hk, 0);
             if let Some(s) = self.krug_state_mut(guid) {
                 s.hunter_killer_guid = ObjectGuid::EMPTY;
             }
@@ -6055,36 +7169,44 @@ impl Map {
         }
     }
 
-    /// `krug_complete_event`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `krug_complete_event` (`silithus.cpp:2515-2525`, S16):
+    /// event completion rides the gossip/quest system
+    /// (`QUEST_FIELD_DUTY` turn-in at `EVENT_COMPLETE` via
+    /// gossip; `GroupEventHappens` needs the quest-event
+    /// runtime — narrowed with the exact seam at the call
+    /// site note in `krug_summoned_creature_just_died`).
     fn krug_complete_event(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `GroupEventHappens(QUEST_FIELD_DUTY, ...)` /
-        // `QUEST_FIELD_DUTY_PAPERS`.
-        self.krug_reset_other_npc_positions(guid);
+        // The oracle does not move Merok/Shai back here
+        // (that is `ResetEvent`'s job via
+        // `ResetOtherNPCsPosition`); it sets the 30-minute
+        // reset timer and the questgiver flag (flag write is
+        // gossip-lane state, unmodeled — recorded).
         if let Some(s) = self.krug_state_mut(guid) {
             s.event_status = KRUG_EVENT_COMPLETE;
-            s.event_reset_timer_ms = 600_000;
+            s.event_reset_timer_ms = 1_800_000;
         }
         // `SetRespawnDelay(460)`.
         self.set_creature_respawn_delay(guid, 460);
     }
 
     /// `krug_summoned_creature_just_died`
-    ///.
+    /// (`silithus.cpp:2546-2551`, S16).
     pub(super) fn krug_summoned_creature_just_died(
         &mut self,
         guid: ObjectGuid,
         victim: ObjectGuid,
     ) {
-        // `KILLCOUNT` arm : hunter-killer kill quest credit.
-        // NEEDS-MAP-HELPER: `KilledMonsterCredit(QUEST_KILL_CREDIT)` gated on
-        // `victim == m_hunterKillerGUID`.
+        // The oracle has no kill-credit arm here: hunter-killer
+        // death completes the event (`CompleteEvent`), and the
+        // quest advance rides the gossip/quest system
+        // (`QUEST_FIELD_DUTY` turn-in at `EVENT_COMPLETE`).
         // NOTE: rearms `m_uiInitTimer = 60000` here;
         // the timer has no other reader; dropped (see unresolved).
-        if let Some(s) = self.krug_state_mut(guid) {
-            if victim == s.hunter_killer_guid {
-                s.hunter_killer_guid = ObjectGuid::EMPTY;
-            }
+        let hunter_killed = self
+            .krug_state_mut(guid)
+            .is_some_and(|s| victim == s.hunter_killer_guid);
+        if hunter_killed {
+            self.krug_complete_event(guid);
         }
         // Merok/Shai death resets the event.
         let (merok, shai) = self
@@ -6256,9 +7378,12 @@ impl Map {
             if let Some(text) = text {
                 self.do_script_text(text, guid, None, -1);
                 if num == 9 {
-                    // NEEDS-MAP-HELPER: hunters `CastSpell(HK, THUNDERCLAP)`
-                    // (bowdlerized): the hunter-killer cast
-                    // below approximates `DoCastSpellIfCan`.
+                    // Proven equivalent (S19c, `silithus.cpp:2380-2383`):
+                    // `SPELL_THUNDERCLAP` is a caster-centered AoE, so
+                    // the hunter-killer casting it on itself radiates
+                    // from the HK exactly as the oracle HK-victim
+                    // cast does; the `do_cast_spell_if_can` below is
+                    // the same gate.
                     let hk = self
                         .krug_state_mut(guid)
                         .map_or(ObjectGuid::EMPTY, |s| s.hunter_killer_guid);
@@ -6505,8 +7630,10 @@ impl Map {
             .precious_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.simone_guid);
         if self.creatures.contains_key(&simone) && self.unit_is_alive(simone) {
-            // NEEDS-MAP-HELPER: simone cross-AI attack start.
-            let _ = who;
+            // Implemented (S19c, `ungoro_crater.cpp:435-442`): the
+            // live-simone cross-AI `AttackStart` rides
+            // `attack_start`.
+            self.attack_start(simone, who);
         }
     }
 
@@ -6595,13 +7722,48 @@ impl Map {
         self.set_visibility(guid, UnitVisibility::On);
     }
 
-    /// `seductress_just_reached_home`.
-    #[allow(clippy::unused_self)]
+    /// `seductress_just_reached_home` (`ungoro_crater.cpp:528-560`):
+    /// Precious re-summon on reaching home, with the cross-script links.
+    /// (`SetRespawnDelay/Time` + `SaveRespawnTime` live in `JustDied` /
+    /// `DemonDespawn`, already converted there.)
     pub(super) fn seductress_just_reached_home(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `SummonCreature(NPC_PRECIOUS_THE_DEVOURER, ...)`
-        // with cross-script `m_simoneGuid` link + `SetRespawnDelay/Time(0)` /
-        // `SaveRespawnTime`.
-        let _ = guid;
+        // `GetCreature(m_preciousGuid)` miss (empty guid) takes the
+        // re-summon arm, like a dead Precious.
+        let precious = self
+            .seductress_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.precious_guid);
+        let need_summon = precious.is_empty() || !self.unit_is_alive(precious);
+        if !precious.is_empty() && !self.unit_is_alive(precious) {
+            // Dead Precious is force-despawned before the re-summon.
+            self.despawn_creature_now(precious, self.creature_respawn_delay(precious));
+        }
+        if need_summon && let Some(pos) = self.unit_position(guid) {
+            // `GetAngle(self)` is atan2(0,0) = 0 (`Object.cpp:1793-1801`).
+            // Implemented (S19c, `ungoro_crater.cpp:535,548`): the
+            // `asActiveObject = true` half rides the per-creature
+            // `is_active_object` flag (inconspicuous-transform
+            // precedent in this lane).
+            if let Some(created) = self.summon_creature(
+                SIMONE_NPC_DEVOURER,
+                Position::new(pos.x, pos.y, pos.z, 0.0),
+                guid,
+                RFD_TEMPSUMMON_DEAD_DESPAWN,
+                0,
+            ) {
+                if let Some(c) = self.creatures.get_mut(&created) {
+                    c.is_active_object = true;
+                }
+                // Cross-script links: simone's `m_preciousGuid` + the
+                // devourer's `m_simoneGuid`.
+                if let Some(s) = self.seductress_state_mut(guid) {
+                    s.precious_guid = created;
+                }
+                if let Some(s) = self.precious_state_mut(created) {
+                    s.simone_guid = guid;
+                }
+            }
+        }
+        self.seductress_reset(guid);
     }
 
     /// `seductress_aggro`.
@@ -6612,6 +7774,24 @@ impl Map {
         if self.creatures.contains_key(&precious) && self.unit_is_alive(precious) {
             // `attack_start(who)`.
             self.attack_start(precious, who);
+        }
+        // Implemented (S19c, `ungoro_crater.cpp:562-577`): the
+        // hunter-only gate (`unit_class_of`, quest-status arm
+        // commented out as in the oracle). Non-hunters despawn the
+        // demon; this is what keeps the victim-cast kiss below
+        // hunter-only, as in the oracle.
+        let hunter = self
+            .seductress_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.hunter_guid);
+        if who.is_player()
+            && self.unit_class_of(who) == KAL_CLASS_HUNTER
+            && (hunter.is_empty() || hunter == who)
+        {
+            if let Some(s) = self.seductress_state_mut(guid) {
+                s.hunter_guid = who;
+            }
+        } else {
+            self.seductress_demon_despawn(guid, true);
         }
     }
 
@@ -6823,22 +8003,19 @@ impl Map {
             }
         };
         if kiss_due {
-            // NEEDS-MAP-HELPER: hunter-class check via
-            // `NEFARIAN_CLASS_HUNTER` + pet exclusion.
-            let hunter = self
-                .threat_targets_sorted(guid)
-                .into_iter()
-                .find(|t| t.is_player());
-            if let Some(hunter) = hunter {
-                // NEEDS-MAP-HELPER: `m_hunterGuid` re-target.
-                if self.do_cast_spell_if_can(
-                    guid,
-                    SIMONE_SPELL_TEMPTRESS_KISS,
-                    CastTarget::Unit(hunter),
-                ) {
-                    if let Some(s) = self.seductress_state_mut(guid) {
-                        s.temptress_kiss_timer_ms = 30_000;
-                    }
+            // Implemented (S19c, `ungoro_crater.cpp:719-722`): the
+            // kiss lands on the current victim with no hunter
+            // search — the oracle casts `GetVictim()` and enforces
+            // hunter-only at aggro time (`seductress_aggro`
+            // hunter-gates below), so no `m_hunterGuid` re-target
+            // state is needed. Timer 45000 is the oracle value.
+            if self.do_cast_spell_if_can(
+                guid,
+                SIMONE_SPELL_TEMPTRESS_KISS,
+                CastTarget::Unit(victim),
+            ) {
+                if let Some(s) = self.seductress_state_mut(guid) {
+                    s.temptress_kiss_timer_ms = 45_000;
                 }
             }
         }
@@ -6854,13 +8031,16 @@ impl Map {
             }
         };
         if bolt_due && self.unit_victim(guid).is_some() {
-            // NEEDS-MAP-HELPER: `GetDistance(spell) > 30` range gate.
+            // Implemented (S19c, `ungoro_crater.cpp:726-729`): the
+            // bolt lands on the current victim with no range gate —
+            // the oracle has none at this site. Timer urand(8000,
+            // 12000) is the oracle value.
             if self.do_cast_spell_if_can(
                 guid,
                 SIMONE_SPELL_CHAIN_LIGHTNING,
                 CastTarget::Unit(victim),
             ) {
-                let next = self.rng.urand(7000, 15_000);
+                let next = self.rng.urand(8000, 12_000);
                 if let Some(s) = self.seductress_state_mut(guid) {
                     s.lighting_bolt_timer_ms = next;
                 }
@@ -6889,9 +8069,10 @@ impl Map {
             s.transform_emote_timer_ms = 5000;
             s.transform = false;
         }
-        // NEEDS-MAP-HELPER: `GetClosestCreatureWithEntry(NPC_PRECIOUS,
-        // TEXTBLOB, SIMONE_MAX_RESPAWN_TIME)` for the `m_pPrecious` link
-        // ; re-resolved per use below.
+        // Proven equivalent (S19c, `ungoro_crater.cpp:787`): the
+        // `m_pPrecious` link needs no stored guid —
+        // `inconspicuous_transform` re-resolves it per use via
+        // `nearest_creature_with_entry`.
     }
 
     /// `inconspicuous_transform`
@@ -6952,8 +8133,7 @@ impl Map {
 
     /// `inconspicuous_begin_event`: gossip glue
     /// (`GossipSelect_npc_simone_the_inconspicuous`+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn inconspicuous_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    pub(crate) fn inconspicuous_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         // NOTE: stores `m_playerGUID` (gossip glue, never read); dropped.
         let _ = player;
         // `SetUInt32Value(UNIT_NPC_FLAGS, UNIT_NPC_FLAG_NONE)`: read-modify-write through `UNIT_NPC_FLAGS`.
@@ -7064,8 +8244,7 @@ impl Map {
         self.artorius_reset(guid);
     }
 
-    /// `artorius_begin_event`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `artorius_begin_event` (called from `artorius_on_script_event`; S19e).
     fn artorius_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.artorius_state_mut(guid) {
             s.hunter_guid = player;
@@ -7079,8 +8258,8 @@ impl Map {
     }
 
     /// `artorius_on_script_event`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: no script-event dispatcher; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn artorius_on_script_event(
         &mut self,
         guid: ObjectGuid,
@@ -7096,12 +8275,17 @@ impl Map {
 
     /// `artorius_aggro`.
     pub(super) fn artorius_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // NEEDS-MAP-HELPER: hunter-class check via
-        // `NEFARIAN_CLASS_HUNTER`.
+        // Implemented (S19c, `winterspring.cpp` `Aggro`): player +
+        // hunter class (`unit_class_of`) + guid match, mirroring the
+        // solenor arm; the quest-status arm stays commented out as in
+        // the oracle.
         let hunter = self
             .artorius_state_mut(guid)
             .map_or(ObjectGuid::EMPTY, |s| s.hunter_guid);
-        if who.is_player() && (hunter.is_empty() || hunter == who) {
+        if who.is_player()
+            && self.unit_class_of(who) == KAL_CLASS_HUNTER
+            && (hunter.is_empty() || hunter == who)
+        {
             if let Some(s) = self.artorius_state_mut(guid) {
                 s.hunter_guid = who;
             }
@@ -7356,11 +8540,25 @@ impl Map {
         }
     }
 
-    fn twiggy_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut TwiggyFlatheadAi> {
+    /// `pub(crate)` for the S19e step-0 spawn-arm loopback test.
+    pub(crate) fn twiggy_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut TwiggyFlatheadAi> {
         self.ai.get_mut(&guid).and_then(|ai| match &mut ai.script {
             Some(CreatureScriptAi::TwiggyFlathead(s)) => Some(s),
             _ => None,
         })
+    }
+
+    /// Challenger guids recorded by `twiggy_set_challengers`
+    /// (`pub(crate)` for the S19e step-0 spawn-arm loopback test).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn twiggy_challengers(&self, guid: ObjectGuid) -> [ObjectGuid; 6] {
+        self.ai
+            .get(&guid)
+            .and_then(|ai| match &ai.script {
+                Some(CreatureScriptAi::TwiggyFlathead(s)) => Some(s.challengers),
+                _ => None,
+            })
+            .unwrap_or([ObjectGuid::EMPTY; 6])
     }
 
     /// `twiggy_reset`.
@@ -7373,8 +8571,7 @@ impl Map {
         }
     }
 
-    /// `twiggy_can_start_event`: areatrigger glue (`AreaTrigger_at_twiggy_flathead`+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `twiggy_can_start_event`: areatrigger glue (`AreaTrigger_at_twiggy_flathead`+, wired S19e).
     pub(crate) fn twiggy_can_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) -> bool {
         let in_progress = self.ai.get(&guid).is_some_and(|ai| {
             matches!(&ai.script, Some(CreatureScriptAi::TwiggyFlathead(s)) if s.event_in_progress)
@@ -7388,8 +8585,8 @@ impl Map {
         true
     }
 
-    /// `twiggy_set_challengers`: areatrigger glue (+).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `twiggy_set_challengers`: step-0 spawn arm, wired from
+    /// `twiggy_update` (S19e; `the_barrens.cpp:308`).
     fn twiggy_set_challengers(&mut self, guid: ObjectGuid) {
         let loc = TWIGGY_CHALLENGER_LOCS;
         let mut spawned: [ObjectGuid; 6] = [ObjectGuid::EMPTY; 6];
@@ -7418,9 +8615,10 @@ impl Map {
         }
     }
 
-    /// `twiggy_set_challenger_ready`
-    ///.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `twiggy_set_challenger_ready` (iv, S19e; JEF-290: the SAY-gated
+    /// challenger-release arm + `ChallengerDeath_Timer` scan need the
+    /// barrens-lane reconcile; no seam here consumes it).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn twiggy_set_challenger_ready(&mut self, guid: ObjectGuid, challenger: ObjectGuid) {
         // NOTE: counts `++m_uiChallengerCount`; the count is
         // only consumed by NEEDS arms; dropped.
@@ -7494,12 +8692,17 @@ impl Map {
         match step {
             0 => {
                 self.do_script_text(TWIGGY_SAY_BIG_WILL_READY, guid, None, -1);
-                // NOTE: the cited BigWill `AttackStart(challenger[0])`
-                // has no counterpart in the current —
-                // the affray event now runs Steps 0-4 via
-                // `SetChallengers`/`ChallengerDeath_Timer`. Named
-                // remainder, owner barrens lane (reconcile against the
-                // current bodies).
+                // S19f (adopts S19e wiring; `the_barrens.cpp:308`):
+                // `SetChallengers()` spawns the six challengers and records
+                // their guids (pinned by
+                // `twiggy_step_zero_spawns_six_challengers`). Remainder,
+                // owner barrens lane (JEF-290): the `ChallengerDeath_Timer`
+                // arming stays dropped (timer fields unresolved); per-summon
+                // `FACTION_FRIENDLY` + `UNIT_FLAG_SPAWNING` + roar emote +
+                // 600 s despawn (called with delay 0 = no timer) are not
+                // applied; the `MovePoint` after each summon has no oracle
+                // counterpart.
+                self.twiggy_set_challengers(guid);
                 next_step = Some(1);
             }
             1 => {
@@ -7540,11 +8743,13 @@ impl Map {
         _caster: ObjectGuid,
         spell_id: u32,
     ) {
-        // Spell-family match has no helper : matched entries
-        // cast their paired spell; anything else is ignored.
+        // Recorded deviation (S19c, `the_barrens.cpp:594-618`): the
+        // oracle matches rogue-family flags (garrote/ambush/rupture/
+        // eviscerate, any rank) and no family predicate exists; the
+        // supported behavior keeps the closed four-spell encounter
+        // chain below (decimate→vein→lung→slush→decimate) and ignores
+        // everything else.
         let entry = self.object_entry(guid);
-        // NEEDS-MAP-HELPER: `IsFitToFamily(...)` spell-family predicate
-        // (/606/611/616).
         let paired = match entry {
             Some(MISSION_NPC_DRONE) if spell_id == MISSION_SPELL_DECIMATE => {
                 Some(MISSION_SPELL_VEIN_RUPTURE)
@@ -7682,8 +8887,8 @@ impl Map {
     }
 
     /// `plucky_receive_emote`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// NO-DISPATCHER-YET (iv, S19e; JEF-290: `ReceiveEmote`; unresolved register).
+    #[allow(dead_code)] // NO-DISPATCHER-YET (iv, S19e; JEF-290)
     fn plucky_receive_emote(&mut self, guid: ObjectGuid, _player: ObjectGuid, emote: u32) {
         // Gossip flag read.
         let has_gossip =
@@ -7764,8 +8969,15 @@ impl Map {
 
     /// `grenka_reset`.
     /// Ctor resets `m_bHasFled` only ; wave/timer ctor
-    /// literals live in `new`. Ctor flag/visibility/loot arms :
-    /// NEEDS-MAP-HELPER.
+    /// literals live in `new`. The loot arm rides
+    /// `grenka_summoned_creature_just_died` (S19c).
+    /// Recorded deviation (S19c, `thousand_needles.cpp:356-360`):
+    /// the ctor flag cloak (`SPAWNING` + `PACIFIED` + `IMMUNE_TO_NPC`)
+    /// and `VISIBILITY_OFF` fire at GO-summon time, which lives in
+    /// the out-of-slice GO glue — not in any hook of this lane;
+    /// the supported behavior spawns Grenka visible, with the
+    /// wave-2 reveal (`grenka_update` case 2) still lifting the
+    /// flags on schedule.
     pub(super) fn grenka_reset(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.grenka_state_mut(guid) {
             s.has_fled = false;
@@ -7805,9 +9017,12 @@ impl Map {
     pub(super) fn grenka_summoned_creature_just_died(
         &mut self,
         _guid: ObjectGuid,
-        _victim: ObjectGuid,
+        victim: ObjectGuid,
     ) {
-        // NEEDS-MAP-HELPER: summoned-loot clear.
+        // Implemented (S19c, `thousand_needles.cpp:417`): the
+        // summoned harpy drops no loot — `clear_loot_for_creature`
+        // removes its loot rows, the `loot.clear()` equivalent.
+        self.clear_loot_for_creature(victim);
     }
 
     /// `grenka_update`.
@@ -7892,18 +9107,29 @@ impl Map {
 
     /// `colossus_just_died`.
     pub(super) fn colossus_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: saved-variable read/write
-        // (hive-reward var) + world event timer;
-        // entry match below is implemented.
-        let _ = match self.object_entry(guid) {
-            Some(COLOSSUS_NPC_ZORA) => Some(COLOSSUS_TEXT_ZORA),
-            Some(COLOSSUS_NPC_ASHI) => Some(COLOSSUS_TEXT_ASHI),
-            Some(COLOSSUS_NPC_REGAL) => Some(COLOSSUS_TEXT_REGAL),
+        // Implemented (S19c, `silithus.cpp:594-619`): the entry bit
+        // folds into the hive-reward saved variable (S14
+        // `get/set_saved_variable`; a zero mask stores nothing, as
+        // in the oracle). Recorded deviation: the oracle skips the
+        // DB save ("don't save to DB") and nudges the world-update
+        // timer instead — this lane always persists immediately (no
+        // world timer exists actor-side), so a crash resumes the
+        // event where the oracle would restart it.
+        let bit = match self.object_entry(guid) {
+            Some(COLOSSUS_NPC_ZORA) => Some(COLOSSUS_WAR_EFFORT_ZORA_REWARD),
+            Some(COLOSSUS_NPC_ASHI) => Some(COLOSSUS_WAR_EFFORT_ASHI_REWARD),
+            Some(COLOSSUS_NPC_REGAL) => Some(COLOSSUS_WAR_EFFORT_REGAL_REWARD),
             _ => None,
         };
+        if let Some(bit) = bit {
+            let mask = self.get_saved_variable(COLOSSUS_VAR_WE_HIVE_REWARD, 0) | bit;
+            if mask != 0 {
+                self.set_saved_variable(COLOSSUS_VAR_WE_HIVE_REWARD, mask);
+            }
+        }
     }
 
-    // ===== unresolved (integrator follow-ups) =====
+    // ===== unresolved (integrator follow-ups; iv, S19e; JEF-290) =====
     // NO-DISPATCHER-YET (implemented in the same naming shape, new dispatcher
     // needed; `script_name`):
     // - `lazy_peon_on_script_event`: `OnScriptEventHappened`.
@@ -7919,7 +9145,8 @@ impl Map {
     //   override suppressing proximity aggro; implemented as a no-op hook.
     // - `piznik_just_respawned`: empty base
     //   chain; implemented as a NEEDS-only hook.
-    // ESCORT-FRAMEWORK:
+    // ESCORT-FRAMEWORK (follow-up escort-content slice owns every
+    // script below; S7 proved the pattern with Galen/Willix):
     // - `npc_ruul_snowhoof` , `npc_torek`
     // , `npc_feero_ironhand`.
     // - `npc_plains_vision`.
@@ -7935,17 +9162,35 @@ impl Map {
     // - `npc_lakota_windsong` / `npc_paoka_swiftmountain`
     // (`/113`).
     // - `npc_ame01`.
-    // FOLLOWER-FRAMEWORK (FollowerAI-derived; same treatment, NOT implemented):
-    // - `npc_mist`.
-    // - `npc_kerlonian` / `npc_threshwackonator` / `npc_rabid_thistle_bear`
-    // (`/521/687`).
-    // - `npc_tooga`.
-    // - `npc_ringo`.
-    // NEEDS-MAP-HELPER (call-site comments carry exact positions):
-    // faction (`SetFactionTemplateId`/`RestoreFaction`, incl. fae 14/16/33/35/
-    // 495/1608/634); visibility; `GetOrientation`; `GetContactPoint`;
-    // `SetHomePosition`/`SetRespawnDelay+Time`/`SaveRespawnTime` (incl. DRSS
-    // scaling, DAY=86_400, SCENE_BLOCK_TIME=900_000);
+    // FOLLOWER-FRAMEWORK (FollowerAI-derived; S8 owns the framework,
+    // S8b converted every script below except the snufflenose GO-use
+    // remainder, which is narrowed to the GO-entity slice S12):
+    // - `npc_mist` -> Mist, MistAi, quest-accept/move_in_line_of_sight/
+    //   just_respawned (credit + complete + death/abandon cleanup
+    //   proven via framework tests).
+    // - `npc_kerlonian` -> Kerlonian, KerlonianAi, quest-accept/reset/
+    //   move_in_line_of_sight/spell_hit/just_respawned/escort-update
+    //   (sleep timer + Liladris credit + Awaken wake; S8b tests).
+    // - `npc_threshwackonator` -> no state, gossip-select/move_in_line_of_sight
+    //   (Gelkak credit + hostile turn + leader attack; S8b tests).
+    // - `npc_rabid_thistle_bear` -> RabidThistleBear, RabidThistleBearAi,
+    //   trap dummy + escort-update/just_respawned (morph + captured
+    //   follow + 300 s timer; S8b tests).
+    // - `npc_tooga` -> Tooga, ToogaAi, quest-accept/reset/
+    //   move_in_line_of_sight/movement_inform/escort-update (Torta
+    //   credit + post-event machine + water-point complete; S8b tests).
+    // - `npc_ringo` -> Ringo, RingoAi, quest-accept/reset/
+    //   move_in_line_of_sight/spell_hit/just_respawned/escort-update
+    //   (faint/revive + Spraggle credit + end-event machine; S8b tests).
+    // S19c disposition index (all 45 lane markers converted; call-site
+    // comments carry the exact oracle positions and per-item verdicts):
+    // faction: `set_faction_temporary` implemented (maws); `RestoreFaction`
+    // remaining sites narrowed at their call sites (in-escort restores);
+    // visibility (`set_visibility`, incl. per-summon `is_active_object`);
+    // `GetOrientation`; `GetContactPoint`;
+    // `SetHomePosition`/`SetRespawnDelay+Time`/`SaveRespawnTime` implemented
+    // (incl. DRSS scaling, DAY=86_400, `despawn_creature_after` for
+    // SCENE_BLOCK_TIME=900_000);
     // entry morphs (now `creature_update_entry`);
     // `SetDefaultMovementType`/`MoveIdle`/`MoveHome`/`MoveFollow` (incl.
     // `PET_FOLLOW_DIST`=2.0, `PET_FOLLOW_ANGLE`=pi/2) / walk mode
@@ -7954,52 +9199,75 @@ impl Map {
     // `unit_set_emote_state`/`handle_emote_command`);
     // fly mode (now `unit_set_fly`);
     // `SetStandState` (implemented where possible via `unit_set_byte`);
-    // `LoadCreatureAddon`; `SetVirtualItem`;
-    // `SetLootRecipient`/loot.clear; `RemoveAllAttackers`/`DeleteThreatList`/
-    // `CombatStop`; `AddCreatureState`/`ClearCreatureState`/`SetPower`/mana
-    // percent; `RemoveGuardians`; `UpdateLeashExtensionTime`; threat-list size
+    // `LoadCreatureAddon`; `SetVirtualItem` display-slot implemented
+    // (info words have no proto reader — recorded deviation);
+    // `SetLootRecipient` unmodeled; loot.clear implemented
+    // (`clear_loot_for_creature`); `RemoveAllAttackers` wipe-direction
+    // implemented in the anachronos arms; `DeleteThreatList`/
+    // `CombatStop` base work rides `enter_evade_mode` where routed;
+    // `AddCreatureState`/`ClearCreatureState` recorded deviations;
+    // `SetPower`/mana percent implemented; `RemoveGuardians`;
+    // `UpdateLeashExtensionTime`; threat-list size
     // read (`threat_targets_sorted(guid).len`) and `modify_threat_percent_of`
-    // ARE available and implemented; timed `DespawnOrUnsummon`/`RemoveCorpse`/
-    // `AddObjectToRemoveList`/`DisappearAndDie`/`SummonGameObject`;
-    // `GetDistance(spell)` range gates; `GetRandomPoint`; `GetSpeed` reads;
-    // mana/hp percent for Romankhan sanity; quest credit
-    // (`GroupEventHappens`/`GetQuestStatus`/`FailQuest`/`KilledMonsterCredit`/
-    // `GetPlayerForEscort`); gossip-guild npc-flag words are
-    // implemented via `object_get/set_field`; `GetCharmerOrOwner`;
-    // `GetGuardianCountWithEntry`; spell-family `IsFitToFamily`;
+    // ARE available and implemented; timed `DespawnOrUnsummon`/
+    // `AddObjectToRemoveList`/`DisappearAndDie` implemented
+    // (`despawn_creature_after`/`despawn_creature_now`/
+    // `disappear_and_die`); `SummonGameObject` implemented (larksbane
+    // crystals);
+    // `GetDistance(spell)` range gates implemented where the oracle has
+    // them (jaina teleport), dropped where it does not (simone bolt);
+    // `GetRandomPoint`; `GetSpeed` reads;
+    // mana/hp percent for Romankhan sanity; quest credit recorded
+    // deviations (`GroupEventHappens`/`GetQuestStatus`/`FailQuest`/
+    // `KilledMonsterCredit`/`GetPlayerForEscort` — no helper on `Map`);
+    // gossip-guild npc-flag words are
+    // implemented via `object_get/set_field`; `GetCharmerOrOwner`
+    // rides the `summons` summoner link (threat handoff implemented;
+    // `SetInCombatWith` has no in-combat-without-attack seam);
+    // `GetGuardianCountWithEntry` unmodeled (jaina elemental arm stays
+    // dropped); spell-family `IsFitToFamily` recorded deviation (closed
+    // encounter chains kept); hunter-class checks implemented via
+    // `unit_class_of` (solenor/artorius/seductress);
     // `GetMap->GetUnit` cross lookups (player lookups approximated via
     // `self.players`); player-summoned `SummonCreature`; cross-AI calls
     // (`AttackStart` on siblings, Remulos outro, `m_simoneGuid` link,
-    // crystalline-tear quest glue); world/game-event state (war-effort vars,
-    // `SendBroadcastTextToWorld`, `PlayDistanceSound`, game-event start/stop,
-    // `AreaExplored`); raw-string say/emote arms (now
+    // crystalline-tear quest glue); world/game-event state: war-effort
+    // saved vars implemented, `SendBroadcastTextToWorld` rides the
+    // zone-yell path (recorded deviation), `PlayDistanceSound`
+    // implemented via `play_direct_sound` (no attenuation),
+    // game-event stop implemented (`apply_script_game_event`),
+    // `AreaExplored` unmodeled; raw-string say/emote arms (now
     // `monster_say_text`, numeric ids via `do_script_text`);
-    // pheromone `IsFitToFamily`;
-    // `EMOTE_CRAWL` (undefined source); Omen firework/respawn timers;
-    // UpdateSpellsList (DB spell list); timed `ForcedDespawn` arms (delays in
-    // comments; immediate arm is `despawn_creature_now(guid, 0)`).
+    // `EMOTE_CRAWL` (undefined source); Omen firework/respawn timers
+    // recorded deviations (delayed flow implemented);
+    // UpdateSpellsList recorded deviation (DB spell list, NAXX precedent);
+    // timed `ForcedDespawn` arms implemented (`despawn_creature_after`).
     // NOTE-DROPPED (unused = clippy error at integration; kept here for the
     // record): escort-quest ids + `FACTION_ESCORTEE`/say (ashenvale);
     // `QUEST_LAZY_PEONS` + `EMOTE_WORKING` (durotar); `QUEST_GERENOS_ORDERS`
     // (stonetalon, quest glue); `NPC_MURKDEEP`/`AREATRIGGER_WANTED` (darkshore
     // areatrigger); `FACTION_NEUTRAL/ENNEMY` (desolace); quest-handler ids +
-    // `SPELL_JAINA_WATER_ELEMENTAL` + combat sound (dustwallow); `SPELL_CLEAVE`/
-    // `SPELL_STARFALL`/sounds/`GAME_EVENT_MINIONS_OF_OMEN`/OMEN coords (omen);
-    // escort spells + `NPC_ERANIKUS_TYRANT`/`NPC_REMULOS`(kept as enter-evade
-    // lookup? no — `ERANIKUS_NPC_REMULOS` kept, escort-only ids dropped) +
-    // `EMOTE_ERANIKUS_REDEEM` + outtro says (moonglade);
+    // `SPELL_JAINA_WATER_ELEMENTAL` (dustwallow; combat sound now
+    // implemented); `SPELL_CLEAVE`/`SPELL_STARFALL`/sounds/OMEN coords
+    // (omen; minions event now stopped via helper); escort spells +
+    // `NPC_ERANIKUS_TYRANT`/`NPC_REMULOS`(kept as enter-evade lookup? no —
+    // `ERANIKUS_NPC_REMULOS` kept, escort-only ids dropped) + outtro says
+    // (moonglade; redeem emote now zone-yelled);
     // `QUEST_STAVE_OF_ANCIENTS` + `SPELL_FOOLS_PLIGHT` (solenor/artorius, player
-    // cast); hive world-state vars (colossus); crystal GO + poses + guid list
-    // (larksbane); `QUEST_A_PAWN_ON_THE_ETERNAL_BOARD` + `ITEM_SCEPTER` +
-    // `POINT_ID_GATE/SCEPTER` + `EMOTE_SCEPTER` + AQ `UNIT_FLAG_*` bits
-    // (anachronos); `QUEST_FIELD_DUTY*` + Hunter-Killer dest consts (silithus);
+    // cast); hive world-state vars (colossus; now folded via saved vars);
+    // crystal GO + poses + guid list (larksbane);
+    // `QUEST_A_PAWN_ON_THE_ETERNAL_BOARD` (anachronos; scepter item now
+    // shown via virtual-item slot) + `POINT_ID_GATE/SCEPTER` +
+    // `EMOTE_SCEPTER` + AQ `UNIT_FLAG_*` bits; `QUEST_FIELD_DUTY*` +
+    // Hunter-Killer dest consts (silithus);
     // `QUEST_SCOOP` (plucky); `FACTION_*` sets (twiggy/plucky); affray/`QUEST`
     // ids + step-2 says + `NPC_BIG_WILL` (twiggy); `m_uiInitTimer` (krug);
     // `m_uiNormFaction` (plucky); `m_playerGUID` (piznik); `m_guidMagnet`
     // (magrami); `m_moundGUID` (foulweald); `m_uiFoolsPlightTimer`/
     // `m_playerGUID` (inconspicuous); Twiggy `m_uiEventTimer`/
     // `m_uiChallengerCount`/`m_uiChallengerDeath_Timer`/`m_bigWillGUID`;
-    // `SAY_*` for escort-only texts; `SPELL_DESTROY_KARANG_S_BANNER_1`;
+    // `SAY_*` for escort-only texts; banner-burn cast now
+    // position-targeted (foulweald);
     // `SPELL_ELEMENTALS`/`SPELL_FEED_PASSIVE` (sarilus gossip).
     // Other kinds in the assigned files (NOT implemented; GO/instance kinds are
     // already done — listed for census only):
@@ -8153,9 +9421,10 @@ impl Map {
             .map(|s| std::mem::take(&mut s.summons))
             .unwrap_or_default();
         for summon in summons {
-            // NEEDS-MAP-HELPER: temporary-summon unsummon; approximated
-            // with an immediate despawn.
-            self.despawn_creature_now(summon, 0);
+            // `TemporarySummon::UnSummon()` (`TemporarySummon.cpp:245-260`):
+            // combat-stop + inform summoner + remove, with no respawn
+            // staging; the `u32::MAX` arm is the faithful equivalent.
+            self.despawn_creature_now(summon, u32::MAX);
         }
         if let Some(s) = self.summon_debug_state_mut(guid) {
             s.summon_count = 0;
@@ -8191,6 +9460,3828 @@ impl Map {
                     s.summons.push(created);
                 }
             }
+        }
+    }
+}
+
+// ---- S7b kal escort batch (`ashenvale.cpp`, `darkshore.cpp`) ----
+// Per-script consts + state + `Map` bodies. Accept arms live in
+// `gossip/script_hooks.rs`; dispatch arms land in `content.rs`.
+
+impl Map {
+    /// Player quest status for the batch (`QUEST_STATUS_INCOMPLETE`
+    /// is 3; unknown players read as -1, never equal).
+    fn kal_player_quest_status(&self, player: ObjectGuid, quest_id: u32) -> i32 {
+        self.player(player).map_or(-1, |p| p.quest_status(quest_id))
+    }
+
+    /// `GetCreatureListWithEntryInGrid` (3D) for the batch: all
+    /// creatures of `entry` within `radius` of `guid`.
+    fn kal_escort_creatures_near(
+        &self,
+        guid: ObjectGuid,
+        entry: u32,
+        radius: f32,
+    ) -> Vec<ObjectGuid> {
+        let Some(me) = self.unit_position(guid) else {
+            return Vec::new();
+        };
+        self.creatures
+            .iter()
+            .filter(|(_, c)| c.info.entry == entry)
+            .filter_map(|(g, _)| self.unit_position(*g).map(|p| (*g, p)))
+            .filter(|(_, p)| {
+                let dx = p.x - me.x;
+                let dy = p.y - me.y;
+                let dz = p.z - me.z;
+                (dx * dx + dy * dy + dz * dz).sqrt() <= radius
+            })
+            .map(|(g, _)| g)
+            .collect()
+    }
+}
+
+/// `npc_ruul_snowhoof` (`ashenvale.cpp:36-45`).
+pub(crate) const RUUL_QUEST_FREEDOM: u32 = 6482;
+pub(crate) const RUUL_NPC_TOTEMIC: u32 = 3922;
+pub(crate) const RUUL_NPC_URSA: u32 = 3921;
+pub(crate) const RUUL_NPC_PATHFINDER: u32 = 3926;
+pub(crate) const RUUL_SAY_END: i32 = 8265;
+pub(crate) const RUUL_BEAR_AURA: u32 = 20514;
+// `FACTION_ESCORTEE` (33) lives in the `script_hooks` accept arm.
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`).
+pub(crate) const RUUL_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
+pub(crate) const RUUL_AMBUSH_SPOTS: [[f32; 4]; 2] = [
+    [3_449.218, -587.825_1, 174.978_87, 4.714_445],
+    [3_508.344_5, -492.024_26, 186.929_03, 4.145_029],
+];
+pub(crate) const RUUL_AMBUSH_SPOTS_B: [[f32; 4]; 2] = [
+    [3_446.384_5, -587.830_9, 175.186_28, 4.714_445],
+    [3_506.265_6, -490.531, 186.740_13, 4.239_277],
+];
+pub(crate) const RUUL_AMBUSH_SPOTS_C: [[f32; 4]; 2] = [
+    [3_444.219, -587.835_3, 175.380_6, 4.714_445],
+    [3_503.682_4, -489.393_8, 186.629_68, 4.349_232],
+];
+
+/// `npc_ruul_snowhoofAI`: stateless (aura on reset only).
+pub(crate) struct RuulAi;
+impl RuulAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+impl Map {
+    /// `Reset` (`:51`): re-apply the bear aura.
+    pub(crate) fn ruul_reset(&mut self, guid: ObjectGuid) {
+        let _ = self.cast_spell(
+            guid,
+            RUUL_BEAR_AURA,
+            CastTarget::SelfCast,
+            CastOptions {
+                triggered: true,
+                skip_known: true,
+                ..Default::default()
+            },
+        );
+    }
+
+    /// `WaypointReached` (`:53-76`): two 3-add ambushes, then aura
+    /// off + say + `GroupEventHappens`.
+    pub(crate) fn ruul_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            13 | 19 => {
+                let row = usize::from(point == 19);
+                for (entry, spots) in [
+                    (RUUL_NPC_TOTEMIC, RUUL_AMBUSH_SPOTS),
+                    (RUUL_NPC_URSA, RUUL_AMBUSH_SPOTS_B),
+                    (RUUL_NPC_PATHFINDER, RUUL_AMBUSH_SPOTS_C),
+                ] {
+                    let p = spots[row];
+                    self.summon_creature(
+                        entry,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        RUUL_TEMPSUMMON_TIMED_OR_DEAD,
+                        25_000,
+                    );
+                }
+            }
+            25 => {
+                // `RemoveAurasDueToSpell` (self-cast only).
+                self.remove_auras_by_caster_spell(guid, RUUL_BEAR_AURA, guid);
+                self.do_script_text(RUUL_SAY_END, guid, None, -1);
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, RUUL_QUEST_FREEDOM, pos);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `JustSummoned` (`:78`): adds attack Ruul.
+    pub(crate) fn ruul_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        self.attack_start(created, summoner);
+    }
+}
+
+/// `npc_torek` (`ashenvale.cpp:100-119`).
+pub(crate) const TOREK_SAY_MOVE: i32 = 8278;
+pub(crate) const TOREK_SAY_PREPARE: i32 = 8282;
+pub(crate) const TOREK_SAY_WIN: i32 = 8280;
+pub(crate) const TOREK_SAY_END: i32 = 8281;
+pub(crate) const TOREK_SPELL_REND: u32 = 11977;
+pub(crate) const TOREK_SPELL_THUNDERCLAP: u32 = 8078;
+pub(crate) const TOREK_QUEST_ASSAULT: u32 = 6544;
+pub(crate) const TOREK_NPC_DURIEL: u32 = 12860;
+pub(crate) const TOREK_NPC_SENTINEL: u32 = 12896;
+pub(crate) const TOREK_NPC_WARRIOR: u32 = 12897;
+pub(crate) const TOREK_NPC_RAIDER: u32 = 12859;
+pub(crate) const TOREK_RAIDER_DESPAWN_RADIUS: f32 = 40.0;
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`).
+pub(crate) const TOREK_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
+pub(crate) const TOREK_AMBUSH: [[f32; 4]; 3] = [
+    [1776.73, -2049.06, 109.83, 1.54],
+    [1774.64, -2049.41, 109.83, 1.40],
+    [1778.73, -2049.50, 109.83, 1.67],
+];
+
+/// `npc_torekAI` state (`:125-126`): rend/thunderclap timers.
+pub(crate) struct TorekAi {
+    pub(super) rend_ms: u32,
+    pub(super) thunderclap_ms: u32,
+}
+impl TorekAi {
+    pub(super) fn new() -> Self {
+        Self {
+            rend_ms: 5000,
+            thunderclap_ms: 8000,
+        }
+    }
+}
+
+impl Map {
+    fn torek_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut TorekAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Torek(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Reset` (`:128-132`).
+    pub(crate) fn torek_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.torek_state_mut(guid) {
+            s.rend_ms = 5000;
+            s.thunderclap_ms = 8000;
+        }
+    }
+
+    /// `JustDied` (`:135-141`): raiders in 40 die + base (framework
+    /// fails the escort quest).
+    pub(crate) fn torek_just_died(&mut self, guid: ObjectGuid) {
+        let raiders =
+            self.kal_escort_creatures_near(guid, TOREK_NPC_RAIDER, TOREK_RAIDER_DESPAWN_RADIUS);
+        for raider in raiders {
+            self.disappear_and_die(raider);
+        }
+    }
+
+    /// `WaypointReached` (`:143-178`).
+    pub(crate) fn torek_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            1 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(TOREK_SAY_MOVE, guid, Some(player), -1);
+                }
+            }
+            8 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(TOREK_SAY_PREPARE, guid, Some(player), -1);
+                }
+            }
+            19 => {
+                // `TODO: verify location and creatures amount` (`:159`).
+                for (entry, p) in [
+                    (TOREK_NPC_DURIEL, TOREK_AMBUSH[0]),
+                    (TOREK_NPC_SENTINEL, TOREK_AMBUSH[1]),
+                    (TOREK_NPC_WARRIOR, TOREK_AMBUSH[2]),
+                ] {
+                    self.summon_creature(
+                        entry,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        TOREK_TEMPSUMMON_TIMED_OR_DEAD,
+                        25_000,
+                    );
+                }
+            }
+            20 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(TOREK_SAY_WIN, guid, Some(player), -1);
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, TOREK_QUEST_ASSAULT, pos);
+                }
+            }
+            21 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(TOREK_SAY_END, guid, Some(player), -1);
+                }
+            }
+            22 => {
+                let raiders = self.kal_escort_creatures_near(
+                    guid,
+                    TOREK_NPC_RAIDER,
+                    TOREK_RAIDER_DESPAWN_RADIUS,
+                );
+                for raider in raiders {
+                    self.disappear_and_die(raider);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `JustSummoned` (`:180`): adds attack Torek.
+    pub(crate) fn torek_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        self.attack_start(created, summoner);
+    }
+
+    /// `UpdateEscortAI` (`:182-204`): rend (victim, 20s) +
+    /// thunderclap (self, 30s); melee rides the generic AI.
+    pub(crate) fn torek_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let Some(victim) = self.current_victim(guid) else {
+            return;
+        };
+        let rend_due = match self.torek_state_mut(guid) {
+            Some(s) => {
+                if s.rend_ms < diff_ms {
+                    true
+                } else {
+                    s.rend_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if rend_due {
+            let _ = self.do_cast_spell_if_can(guid, TOREK_SPELL_REND, CastTarget::Unit(victim));
+            if let Some(s) = self.torek_state_mut(guid) {
+                s.rend_ms = 20_000;
+            }
+        }
+        let clap_due = match self.torek_state_mut(guid) {
+            Some(s) => {
+                if s.thunderclap_ms < diff_ms {
+                    true
+                } else {
+                    s.thunderclap_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if clap_due {
+            let _ = self.do_cast_spell_if_can(guid, TOREK_SPELL_THUNDERCLAP, CastTarget::SelfCast);
+            if let Some(s) = self.torek_state_mut(guid) {
+                s.thunderclap_ms = 30_000;
+            }
+        }
+    }
+}
+
+/// `npc_feero_ironhand` (`ashenvale.cpp:234-254`).
+pub(crate) const FEERO_QUEST_SUPPLIES: u32 = 976;
+// `SAY_START` (1292) lives in the `script_hooks` accept arm.
+pub(crate) const FEERO_SAY_AMBUSH_1: i32 = 1372;
+pub(crate) const FEERO_SAY_AMBUSH_1_END: i32 = 1294;
+pub(crate) const FEERO_SAY_AMBUSH_2: i32 = 1373;
+pub(crate) const FEERO_SAY_SCOUT: i32 = 1309;
+pub(crate) const FEERO_SAY_AMBUSH_2_END: i32 = 1310;
+pub(crate) const FEERO_SAY_FINAL: i32 = 1374;
+pub(crate) const FEERO_SAY_BALIZAR: i32 = 1313;
+pub(crate) const FEERO_SAY_FINAL_ATTACK: i32 = 1499;
+pub(crate) const FEERO_SAY_END: i32 = 1315;
+pub(crate) const FEERO_NPC_ASSASSIN: u32 = 3879;
+pub(crate) const FEERO_NPC_SCOUT: u32 = 3893;
+pub(crate) const FEERO_NPC_ALIGAR: u32 = 3898;
+pub(crate) const FEERO_NPC_BALIZAR: u32 = 3899;
+pub(crate) const FEERO_NPC_CAEDAKAR: u32 = 3900;
+// `FACTION_ESCORT_A_NEUTRAL_PASSIVE` (10) lives in the accept arm.
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`).
+pub(crate) const FEERO_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
+pub(crate) const FEERO_AMBUSH_1_DIST: f32 = 30.0;
+pub(crate) const FEERO_AMBUSH_1_ANGLE: f32 = 1.25;
+pub(crate) const FEERO_AMBUSH_2_DIST: f32 = 15.0;
+pub(crate) const FEERO_AMBUSH_2_ANGLE: f32 = 0.95;
+pub(crate) const FEERO_ELITE_SPOTS: [[f32; 4]; 3] = [
+    [4243.12, 108.22, 38.12, 3.62],
+    [4240.95, 114.04, 38.35, 3.56],
+    [4235.78, 118.09, 38.08, 4.12],
+];
+
+/// `npc_feero_ironhandAI` state (`:273-274`): live-add count +
+/// first-attack latch. `Reset` only clears while not escorting.
+pub(crate) struct FeeroAi {
+    pub(super) creatures: u8,
+    pub(super) attacked: bool,
+}
+impl FeeroAi {
+    pub(super) fn new() -> Self {
+        Self {
+            creatures: 0,
+            attacked: false,
+        }
+    }
+}
+
+impl Map {
+    fn feero_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut FeeroAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::FeeroIronhand(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Reset` (`:276-283`).
+    pub(crate) fn feero_reset(&mut self, guid: ObjectGuid) {
+        if self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        if let Some(s) = self.feero_state_mut(guid) {
+            s.creatures = 0;
+            s.attacked = false;
+        }
+    }
+
+    /// `JustRespawned` (`:285-289`): NPC-immune (base rides the framework).
+    pub(crate) fn feero_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// Near-point spawn (`DoSpawnMob`, `:336-342`): `GetNearPoint`
+    /// at facing + angle, facing 0.
+    fn feero_spawn_near(&mut self, guid: ObjectGuid, entry: u32, dist: f32, angle: f32) {
+        let Some(me) = self.unit_position(guid) else {
+            return;
+        };
+        let a = me.o + angle;
+        self.summon_creature(
+            entry,
+            Position::new(me.x + dist * a.cos(), me.y + dist * a.sin(), me.z, 0.0),
+            guid,
+            FEERO_TEMPSUMMON_TIMED_OR_DEAD,
+            20_000,
+        );
+    }
+
+    /// `WaypointReached` (`:291-320`): three ambushes, then quest credit.
+    // Ambush loop counters (0-3) convert losslessly to `f32`.
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn feero_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            14 => {
+                self.do_script_text(FEERO_SAY_AMBUSH_1, guid, None, -1);
+                for i in 0..4u32 {
+                    // `M_PI_F / 4 * i` (`:299`).
+                    self.feero_spawn_near(
+                        guid,
+                        FEERO_NPC_ASSASSIN,
+                        FEERO_AMBUSH_1_DIST,
+                        FEERO_AMBUSH_1_ANGLE - core::f32::consts::PI / 4.0 * (i as f32),
+                    );
+                }
+            }
+            20 => {
+                self.do_script_text(FEERO_SAY_AMBUSH_2, guid, None, -1);
+                for i in 0..3u32 {
+                    // `M_PI_F / 3 * i` (`:305`).
+                    self.feero_spawn_near(
+                        guid,
+                        FEERO_NPC_SCOUT,
+                        FEERO_AMBUSH_2_DIST,
+                        FEERO_AMBUSH_2_ANGLE - core::f32::consts::PI / 3.0 * (i as f32),
+                    );
+                }
+            }
+            29 => {
+                self.do_script_text(FEERO_SAY_FINAL, guid, None, -1);
+                for (entry, p) in [
+                    (FEERO_NPC_BALIZAR, FEERO_ELITE_SPOTS[0]),
+                    (FEERO_NPC_ALIGAR, FEERO_ELITE_SPOTS[1]),
+                    (FEERO_NPC_CAEDAKAR, FEERO_ELITE_SPOTS[2]),
+                ] {
+                    self.summon_creature(
+                        entry,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        FEERO_TEMPSUMMON_TIMED_OR_DEAD,
+                        20_000,
+                    );
+                }
+            }
+            30 => {
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, FEERO_QUEST_SUPPLIES, pos);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `AttackedBy` (`:322-333`): first Balizar hit only.
+    pub(crate) fn feero_attacked_by(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        let is_balizar = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == FEERO_NPC_BALIZAR);
+        if !is_balizar || self.feero_state_mut(guid).is_none_or(|s| s.attacked) {
+            return;
+        }
+        self.do_script_text(FEERO_SAY_FINAL_ATTACK, guid, None, -1);
+        if let Some(s) = self.feero_state_mut(guid) {
+            s.attacked = true;
+        }
+    }
+
+    /// `SummonedCreatureJustDied` (`:344-365`): count down, say per
+    /// pack when the last of a pack dies.
+    pub(crate) fn feero_summoned_creature_just_died(
+        &mut self,
+        guid: ObjectGuid,
+        victim: ObjectGuid,
+    ) {
+        let entry = self.creature(victim).map_or(0, |c| c.info.entry);
+        let last = match self.feero_state_mut(guid) {
+            Some(s) => {
+                s.creatures = s.creatures.saturating_sub(1);
+                s.creatures == 0
+            }
+            None => return,
+        };
+        if !last {
+            return;
+        }
+        match entry {
+            FEERO_NPC_ASSASSIN => self.do_script_text(FEERO_SAY_AMBUSH_1_END, guid, None, -1),
+            FEERO_NPC_SCOUT => self.do_script_text(FEERO_SAY_AMBUSH_2_END, guid, None, -1),
+            FEERO_NPC_ALIGAR | FEERO_NPC_BALIZAR | FEERO_NPC_CAEDAKAR => {
+                self.do_script_text(FEERO_SAY_END, guid, None, -1);
+            }
+            _ => {}
+        }
+    }
+
+    /// `JustSummoned` (`:367-381`): second scout yells, Balizar
+    /// yells, count up, adds attack the player.
+    pub(crate) fn feero_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        let entry = self.creature(created).map_or(0, |c| c.info.entry);
+        let count = self.feero_state_mut(summoner).map_or(0, |s| s.creatures);
+        if entry == FEERO_NPC_SCOUT && count == 1 {
+            self.do_script_text(FEERO_SAY_SCOUT, created, Some(summoner), -1);
+        } else if entry == FEERO_NPC_BALIZAR {
+            self.do_script_text(FEERO_SAY_BALIZAR, created, None, -1);
+        }
+        if let Some(s) = self.feero_state_mut(summoner) {
+            s.creatures = s.creatures.saturating_add(1);
+        }
+        if let Some(player) = self.escort_player(summoner) {
+            self.attack_start(created, player);
+        }
+    }
+}
+
+/// `npc_prospector_remtravel` (`darkshore.cpp:201-222`).
+pub(crate) const REM_QUEST_ABSENT: u32 = 731;
+// `SAY_START` (925) lives in the `script_hooks` accept arm.
+pub(crate) const REM_SAY_AGGRO: i32 = 941;
+pub(crate) const REM_SAY_RAMP1_1: i32 = 926;
+pub(crate) const REM_SAY_RAMP1_2: i32 = 927;
+pub(crate) const REM_SAY_BOOK: i32 = 928;
+pub(crate) const REM_SAY_TENT1_1: i32 = 929;
+pub(crate) const REM_SAY_TENT1_2: i32 = 930;
+pub(crate) const REM_SAY_MOSS: i32 = 931;
+pub(crate) const REM_EMOTE_MOSS: i32 = 932;
+pub(crate) const REM_SAY_MOSS_PROGRESS: i32 = 933;
+pub(crate) const REM_SAY_PROGRESS: i32 = 935;
+pub(crate) const REM_SAY_REMEMBER: i32 = 936;
+pub(crate) const REM_EMOTE_END: i32 = 937;
+pub(crate) const REM_NPC_SCOUT: u32 = 2158;
+pub(crate) const REM_NPC_BONE: u32 = 2159;
+pub(crate) const REM_NPC_GEO: u32 = 2160;
+/// `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT` (`ObjectDefines.h`).
+pub(crate) const REM_TEMPSUMMON_OUT_OF_COMBAT: u32 = 4;
+pub(crate) const REM_SCOUT_SPOT: [f32; 4] = [4639.86, 631.96, 7.48, 4.7];
+pub(crate) const REM_BONE_SPOT: [f32; 4] = [4564.11, 553.67, 5.21, 2.26];
+pub(crate) const REM_GEO_SPOT: [f32; 4] = [4569.33, 549.43, 5.61, 2.4];
+/// `EMOTE_ONESHOT_*` (`SharedDefines.h:471-477`).
+pub(crate) const REM_EMOTE_QUESTION: u32 = 6;
+pub(crate) const REM_EMOTE_TALK: u32 = 1;
+
+/// `npc_prospector_remtravelAI`: stateless.
+pub(crate) struct RemtravelAi;
+impl RemtravelAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+impl Map {
+    /// `JustRespawned` (`:228-232`): NPC-immune (base rides the framework).
+    pub(crate) fn remtravel_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// Relative summon (`DoSpawnCreature(id, dx, dy, dz, o)` at
+    /// `ScriptedAI.cpp:94`): spawn at the escort's position + offsets.
+    fn remtravel_spawn_offset(
+        &mut self,
+        guid: ObjectGuid,
+        entry: u32,
+        dx: f32,
+        dy: f32,
+        dz: f32,
+        o: f32,
+    ) {
+        let Some(me) = self.unit_position(guid) else {
+            return;
+        };
+        self.summon_creature(
+            entry,
+            Position::new(me.x + dx, me.y + dy, me.z + dz, o),
+            guid,
+            REM_TEMPSUMMON_OUT_OF_COMBAT,
+            30_000,
+        );
+    }
+
+    /// `WaypointReached` (`:234-292`).
+    pub(crate) fn remtravel_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        let player = self.escort_player(guid);
+        let Some(player) = player else { return };
+        match point {
+            5 => self.do_script_text(REM_SAY_RAMP1_1, guid, Some(player), -1),
+            9 => {
+                self.do_script_text(REM_SAY_RAMP1_2, guid, Some(player), -1);
+                self.handle_emote_command(guid, REM_EMOTE_QUESTION);
+            }
+            10 => {
+                let p = REM_SCOUT_SPOT;
+                self.summon_creature(
+                    REM_NPC_SCOUT,
+                    Position::new(p[0], p[1], p[2], p[3]),
+                    guid,
+                    REM_TEMPSUMMON_OUT_OF_COMBAT,
+                    30_000,
+                );
+            }
+            13 => {
+                self.do_script_text(REM_SAY_BOOK, guid, Some(player), -1);
+                self.handle_emote_command(guid, REM_EMOTE_QUESTION);
+            }
+            18 => self.do_script_text(REM_SAY_TENT1_1, guid, Some(player), -1),
+            19 => {
+                self.do_script_text(REM_SAY_TENT1_2, guid, Some(player), -1);
+                self.handle_emote_command(guid, REM_EMOTE_QUESTION);
+            }
+            20 => {
+                self.remtravel_spawn_offset(guid, REM_NPC_SCOUT, -10.0, 5.0, 0.0, 0.0);
+                self.remtravel_spawn_offset(guid, REM_NPC_SCOUT, -10.0, 7.0, 0.0, 0.0);
+            }
+            30 => {
+                self.do_script_text(REM_SAY_MOSS, guid, Some(player), -1);
+                self.do_script_text(REM_EMOTE_MOSS, guid, Some(player), -1);
+            }
+            31 => self.do_script_text(REM_SAY_MOSS_PROGRESS, guid, Some(player), -1),
+            36 => {
+                self.do_script_text(REM_SAY_PROGRESS, guid, Some(player), -1);
+                self.handle_emote_command(guid, REM_EMOTE_QUESTION);
+            }
+            37 => {
+                for (entry, p) in [(REM_NPC_BONE, REM_BONE_SPOT), (REM_NPC_GEO, REM_GEO_SPOT)] {
+                    self.summon_creature(
+                        entry,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        REM_TEMPSUMMON_OUT_OF_COMBAT,
+                        30_000,
+                    );
+                }
+            }
+            47 => {
+                self.do_script_text(REM_SAY_REMEMBER, guid, Some(player), -1);
+                self.handle_emote_command(guid, REM_EMOTE_TALK);
+            }
+            48 => {
+                self.do_script_text(REM_EMOTE_END, guid, Some(player), -1);
+                let pos = self.unit_position(guid).unwrap_or_default();
+                self.group_event_happens(player, REM_QUEST_ABSENT, pos);
+            }
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`:296-300`): 1-in-2 yell at the attacker.
+    pub(crate) fn remtravel_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if self.rng.urand(0, 1) == 0 {
+            return;
+        }
+        self.do_script_text(REM_SAY_AGGRO, guid, Some(who), -1);
+    }
+
+    /// `JustSummoned` (`:302-306`): adds attack the player.
+    pub(crate) fn remtravel_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        if let Some(player) = self.escort_player(summoner) {
+            self.attack_start(created, player);
+        }
+    }
+}
+
+/// `npc_therylune` (`darkshore.cpp:406-414`).
+pub(crate) const THERYLUNE_QUEST_ESCAPE: u32 = 945;
+// `SAY_START` (1189) lives in the `script_hooks` accept arm.
+pub(crate) const THERYLUNE_SAY_FINISH: i32 = 1188;
+/// `npc_theryluneAI`: stateless.
+pub(crate) struct TheryluneAi;
+impl TheryluneAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+impl Map {
+    /// `JustRespawned` (`:422-426`): NPC-immune (base rides the framework).
+    pub(crate) fn therylune_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `WaypointReached` (`:428-442`): credit at 17, finish say + run at 19.
+    pub(crate) fn therylune_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            17 => {
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, THERYLUNE_QUEST_ESCAPE, pos);
+                }
+            }
+            19 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(THERYLUNE_SAY_FINISH, guid, Some(player), -1);
+                }
+                // `SetRun()` (`:439`).
+                self.set_walk(guid, false);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `npc_volcor` (`darkshore.cpp:467-503`).
+pub(crate) const VOLCOR_QUEST_FORCE: u32 = 994;
+pub(crate) const VOLCOR_QUEST_STEALTH: u32 = 995;
+pub(crate) const VOLCOR_QUEST_INCOMPLETE: i32 = 3;
+pub(crate) const VOLCOR_SAY_START: i32 = 1237;
+pub(crate) const VOLCOR_SAY_END: i32 = 1243;
+pub(crate) const VOLCOR_SAY_FIRST_AMBUSH: i32 = 1250;
+pub(crate) const VOLCOR_SAY_AGGRO_1: i32 = 1251;
+pub(crate) const VOLCOR_SAY_AGGRO_2: i32 = 1252;
+pub(crate) const VOLCOR_SAY_AGGRO_3: i32 = 1253;
+pub(crate) const VOLCOR_SAY_END_2: i32 = 1241;
+pub(crate) const VOLCOR_SAY_END_3: i32 = 1244;
+pub(crate) const VOLCOR_SAY_ESCAPE: i32 = 1236;
+pub(crate) const VOLCOR_NPC_SHAMAN: u32 = 2171;
+pub(crate) const VOLCOR_NPC_URSA: u32 = 2170;
+pub(crate) const VOLCOR_NPC_GRIMCLAW: u32 = 3695;
+pub(crate) const VOLCOR_SPELL_MOONSTALKER: u32 = 10849;
+// `FACTION_FRIENDLY` (35) lives in the `script_hooks` accept arm.
+/// `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT` (`ObjectDefines.h`).
+pub(crate) const VOLCOR_TEMPSUMMON_OUT_OF_COMBAT: u32 = 4;
+pub(crate) const VOLCOR_SPAWNS: [[f32; 4]; 6] = [
+    [4630.2, 22.6, 70.1, 2.4],
+    [4603.8, 53.5, 70.4, 5.4],
+    [4627.5, 100.4, 62.7, 5.8],
+    [4692.8, 75.8, 56.7, 3.1],
+    [4747.8, 152.8, 54.6, 2.4],
+    [4711.7, 109.1, 53.5, 2.4],
+];
+pub(crate) const VOLCOR_STEALTH_PATH: [[f32; 3]; 6] = [
+    [4604.54, -5.17, 69.51],
+    [4604.26, -2.02, 69.42],
+    [4607.75, 3.79, 70.13],
+    [4607.75, 3.79, 70.13],
+    [4619.77, 27.47, 70.40],
+    [4640.33, 33.74, 68.22],
+];
+/// `EMOTE_ONESHOT_BOW` (`SharedDefines.h:473`).
+pub(crate) const VOLCOR_EMOTE_BOW: u32 = 2;
+pub(crate) const VOLCOR_GRIMCLAW_RANGE: f32 = 40.0;
+
+/// `npc_volcorAI` state (`:509-526`): the active quest id rides the
+/// escort entry (`escort_quest_id`; the oracle keeps `m_uiQuestId`).
+pub(crate) struct VolcorAi {
+    pub(super) escort_finished: bool,
+    pub(super) stealth_step: u16,
+    pub(super) stealth_timer_ms: u32,
+    pub(super) force_step: u16,
+    pub(super) force_timer_ms: u32,
+}
+impl VolcorAi {
+    pub(super) fn new() -> Self {
+        Self {
+            escort_finished: false,
+            stealth_step: 0,
+            stealth_timer_ms: 0,
+            force_step: 0,
+            force_timer_ms: 0,
+        }
+    }
+}
+
+impl Map {
+    fn volcor_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut VolcorAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Volcor(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Reset` (`:512-521`): clear dialogue state while not escorting
+    /// (`EnableMoveInLosEvent` is a recorded S5/D19 deviation: the
+    /// drive arms MLOS statically per script type).
+    pub(crate) fn volcor_reset(&mut self, guid: ObjectGuid) {
+        if self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        if let Some(s) = self.volcor_state_mut(guid) {
+            s.escort_finished = false;
+            s.stealth_step = 0;
+            s.stealth_timer_ms = 0;
+        }
+    }
+
+    /// `JustRespawned` (`:545-552`): NPC-immune + questgiver/gossip
+    /// flags + home reset (base rides the framework).
+    pub(crate) fn volcor_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        const UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x0000_0002;
+        const UNIT_NPC_FLAG_GOSSIP: u32 = 0x0000_0001;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_NPC_FLAGS),
+            UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_GOSSIP,
+        );
+        if let Some(pos) = self.unit_position(guid) {
+            self.creature_set_home_position(guid, Position::new(pos.x, pos.y, pos.z, 0.0));
+        }
+    }
+
+    /// `Aggro` (`:528-543`): 3-in-5 yell.
+    pub(crate) fn volcor_aggro(&mut self, guid: ObjectGuid) {
+        match self.rng.urand(0, 4) {
+            0 => self.do_script_text(VOLCOR_SAY_AGGRO_1, guid, None, -1),
+            1 => self.do_script_text(VOLCOR_SAY_AGGRO_2, guid, None, -1),
+            2 => self.do_script_text(VOLCOR_SAY_AGGRO_3, guid, None, -1),
+            _ => {}
+        }
+    }
+
+    /// `JustSummoned` (`:563`): adds attack Volcor.
+    pub(crate) fn volcor_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        self.attack_start(created, summoner);
+    }
+
+    /// `MoveInLineOfSight` (`:552-562`): the stealth quest suppresses
+    /// all combat (`if (m_uiQuestId == QUEST_ID_STEALTH) return`); the
+    /// force quest delegates to `npc_escortAI::MoveInLineOfSight`
+    /// (player assist + basic), whose proximity assist has no lane
+    /// equivalent — engagement still flows through victims, so the
+    /// arm is a no-op in both branches.
+    // No-op by design; `self` stays so the dispatch shape matches siblings.
+    #[allow(clippy::unused_self)]
+    pub(crate) fn volcor_move_in_line_of_sight(&mut self, _guid: ObjectGuid, _who: ObjectGuid) {}
+
+    /// `MovementInform` (`:564-584`, stealth chain): chain the next
+    /// `MovePoint` while the stealth quest is incomplete, else credit
+    /// + `DisappearAndDie` at the last point.
+    pub(crate) fn volcor_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
+        if self.escort_quest_id(guid) != VOLCOR_QUEST_STEALTH {
+            return;
+        }
+        let player = self.escort_player(guid);
+        let Some(player) = player else { return };
+        if self.kal_player_quest_status(player, VOLCOR_QUEST_STEALTH) != VOLCOR_QUEST_INCOMPLETE {
+            return;
+        }
+        if point_id < 5 {
+            let next = (point_id + 1) as usize;
+            if let Some(p) = VOLCOR_STEALTH_PATH.get(next) {
+                self.creature_move_point(
+                    guid,
+                    point_id + 1,
+                    Position::new(p[0], p[1], p[2], 0.0),
+                    MOVE_PATHFINDING,
+                    0.0,
+                    0.0,
+                );
+            }
+        } else if point_id == 5 {
+            let pos = self.unit_position(guid).unwrap_or_default();
+            self.group_event_happens(player, VOLCOR_QUEST_STEALTH, pos);
+            self.disappear_and_die(guid);
+        }
+    }
+
+    /// `WaypointReached` (`:611-645`; stealth quest returns early).
+    pub(crate) fn volcor_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        if self.escort_quest_id(guid) == VOLCOR_QUEST_STEALTH {
+            return;
+        }
+        match point {
+            2 => self.do_script_text(VOLCOR_SAY_START, guid, None, -1),
+            5 => {
+                for (entry, p) in [
+                    (VOLCOR_NPC_SHAMAN, VOLCOR_SPAWNS[0]),
+                    (VOLCOR_NPC_URSA, VOLCOR_SPAWNS[1]),
+                ] {
+                    self.summon_creature(
+                        entry,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        VOLCOR_TEMPSUMMON_OUT_OF_COMBAT,
+                        20_000,
+                    );
+                }
+            }
+            6 => self.do_script_text(VOLCOR_SAY_FIRST_AMBUSH, guid, None, -1),
+            11 => {
+                for (entry, p) in [
+                    (VOLCOR_NPC_SHAMAN, VOLCOR_SPAWNS[2]),
+                    (VOLCOR_NPC_URSA, VOLCOR_SPAWNS[3]),
+                ] {
+                    self.summon_creature(
+                        entry,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        VOLCOR_TEMPSUMMON_OUT_OF_COMBAT,
+                        20_000,
+                    );
+                }
+                // `case 11` falls through to 13 (`:631-632`).
+                for p in [VOLCOR_SPAWNS[4], VOLCOR_SPAWNS[5]] {
+                    self.summon_creature(
+                        VOLCOR_NPC_URSA,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        VOLCOR_TEMPSUMMON_OUT_OF_COMBAT,
+                        20_000,
+                    );
+                }
+            }
+            13 => {
+                for p in [VOLCOR_SPAWNS[4], VOLCOR_SPAWNS[5]] {
+                    self.summon_creature(
+                        VOLCOR_NPC_URSA,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        VOLCOR_TEMPSUMMON_OUT_OF_COMBAT,
+                        20_000,
+                    );
+                }
+            }
+            15 => {
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, VOLCOR_QUEST_FORCE, pos);
+                }
+                self.escort_set_paused(guid, true);
+                if let Some(s) = self.volcor_state_mut(guid) {
+                    s.force_step = 0;
+                    s.force_timer_ms = 3000;
+                    s.escort_finished = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `UpdateAI` stealth + force dialogue machines (`:647-746`); the
+    /// tail `npc_escortAI::UpdateAI` rides the escort tick.
+    pub(crate) fn volcor_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let player = self.escort_player(guid);
+        let Some(player) = player else { return };
+        let quest = self.escort_quest_id(guid);
+        let incomplete =
+            self.kal_player_quest_status(player, VOLCOR_QUEST_STEALTH) == VOLCOR_QUEST_INCOMPLETE;
+        let (step, timer, finished) = self.volcor_state_mut(guid).map_or((0, 0, false), |s| {
+            (s.stealth_step, s.stealth_timer_ms, s.escort_finished)
+        });
+        if step < 4 && quest == VOLCOR_QUEST_STEALTH && incomplete {
+            if timer < diff_ms {
+                match step {
+                    0 => {
+                        self.handle_emote_command(guid, VOLCOR_EMOTE_BOW);
+                        self.volcor_arm_stealth(guid, 1, 1000);
+                    }
+                    1 => {
+                        self.do_script_text(VOLCOR_SAY_ESCAPE, guid, Some(player), -1);
+                        self.volcor_arm_stealth(guid, 2, 4000);
+                    }
+                    2 => {
+                        let _ = self.do_cast_spell_if_can(
+                            guid,
+                            VOLCOR_SPELL_MOONSTALKER,
+                            CastTarget::SelfCast,
+                        );
+                        self.volcor_arm_stealth(guid, 3, 4000);
+                    }
+                    _ => {
+                        if let Some(p) = VOLCOR_STEALTH_PATH.first() {
+                            // Chain moves walk (`MovePoint(..., true)`);
+                            // the walk bit rides the motion state.
+                            self.set_walk(guid, true);
+                            self.creature_move_point(
+                                guid,
+                                0,
+                                Position::new(p[0], p[1], p[2], 0.0),
+                                MOVE_PATHFINDING,
+                                0.0,
+                                0.0,
+                            );
+                        }
+                        self.volcor_arm_stealth(guid, 4, 30_000);
+                    }
+                }
+            } else if let Some(s) = self.volcor_state_mut(guid) {
+                s.stealth_timer_ms -= diff_ms;
+            }
+        } else if finished && quest == VOLCOR_QUEST_FORCE {
+            self.volcor_force_update(guid, diff_ms);
+        }
+    }
+
+    fn volcor_arm_stealth(&mut self, guid: ObjectGuid, step: u16, timer: u32) {
+        if let Some(s) = self.volcor_state_mut(guid) {
+            s.stealth_step = step;
+            s.stealth_timer_ms = timer;
+        }
+    }
+
+    /// Missing-Grimclaw abort (`:702-706`, `:717-722`): finale off,
+    /// `ForcedDespawn`, questgiver/gossip flags back on.
+    fn volcor_force_abort(&mut self, guid: ObjectGuid) {
+        const UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x0000_0002;
+        const UNIT_NPC_FLAG_GOSSIP: u32 = 0x0000_0001;
+        if let Some(s) = self.volcor_state_mut(guid) {
+            s.escort_finished = false;
+        }
+        self.disappear_and_die(guid);
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_NPC_FLAGS),
+            UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_GOSSIP,
+        );
+    }
+
+    /// Force-quest finale dialogue (`:683-741`).
+    fn volcor_force_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let (step, timer) = self
+            .volcor_state_mut(guid)
+            .map_or((0, 0), |s| (s.force_step, s.force_timer_ms));
+        if timer >= diff_ms {
+            if let Some(s) = self.volcor_state_mut(guid) {
+                s.force_timer_ms -= diff_ms;
+            }
+            return;
+        }
+        let grimclaw =
+            self.nearest_creature_with_entry(guid, VOLCOR_NPC_GRIMCLAW, VOLCOR_GRIMCLAW_RANGE);
+        match step {
+            0 => {
+                self.do_script_text(VOLCOR_SAY_END, guid, None, -1);
+                if let Some(s) = self.volcor_state_mut(guid) {
+                    s.force_step = 1;
+                    s.force_timer_ms = 1000;
+                }
+            }
+            1 => {
+                if let Some(grimclaw) = grimclaw {
+                    self.set_facing_to_object(grimclaw, guid);
+                    if let Some(s) = self.volcor_state_mut(guid) {
+                        s.force_step = 2;
+                        s.force_timer_ms = 3000;
+                    }
+                } else {
+                    self.volcor_force_abort(guid);
+                }
+            }
+            2 => {
+                if let Some(grimclaw) = grimclaw {
+                    self.set_walk(grimclaw, false);
+                    if let Some(me) = self.unit_position(guid) {
+                        self.creature_move_point(
+                            grimclaw,
+                            0,
+                            Position::new(me.x + 3.0, me.y + 2.0, me.z, 0.0),
+                            MOVE_PATHFINDING,
+                            0.0,
+                            0.0,
+                        );
+                    }
+                    self.do_script_text(VOLCOR_SAY_END_2, grimclaw, None, -1);
+                    if let Some(s) = self.volcor_state_mut(guid) {
+                        s.force_step = 3;
+                        s.force_timer_ms = 4000;
+                    }
+                } else {
+                    self.volcor_force_abort(guid);
+                }
+            }
+            3 => {
+                self.do_script_text(VOLCOR_SAY_END_3, guid, None, -1);
+                if let Some(s) = self.volcor_state_mut(guid) {
+                    s.force_step = 4;
+                    s.force_timer_ms = 5000;
+                }
+            }
+            _ => {
+                if let Some(grimclaw) = grimclaw {
+                    self.disappear_and_die(grimclaw);
+                }
+                self.volcor_force_abort(guid);
+            }
+        }
+    }
+}
+
+/// `npc_melizza_brimbuzzle` (`desolace.cpp:53-80`).
+pub(crate) const MEL_QUEST_GET_ME_OUT: u32 = 6132;
+pub(crate) const MEL_GO_CAGE: u32 = 177_706;
+pub(crate) const MEL_SAY_START: i32 = 7540;
+pub(crate) const MEL_SAY_FINISH: i32 = 7544;
+pub(crate) const MEL_SAY_1: i32 = 7550;
+pub(crate) const MEL_SAY_2: i32 = 7551;
+pub(crate) const MEL_SAY_3: i32 = 7552;
+pub(crate) const MEL_NPC_MARAUDER: u32 = 4659;
+pub(crate) const MEL_NPC_BONEPAW: u32 = 4660;
+pub(crate) const MEL_NPC_WRANGLER: u32 = 4655;
+pub(crate) const MEL_NPC_HORNIZ: u32 = 6019;
+pub(crate) const MEL_FACTION_NEUTRAL: u32 = 250;
+pub(crate) const MEL_MAX_MARAUDERS: u32 = 2;
+pub(crate) const MEL_MAX_WRANGLERS: u32 = 3;
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`).
+pub(crate) const MEL_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
+pub(crate) const MEL_MARAUDER_SPOTS: [[f32; 3]; 2] = [
+    [-1291.492, 2_644.65, 111.556],
+    [-1_306.73, 2675.163, 111.561],
+];
+pub(crate) const MEL_WRANGLER_SPOT: [f32; 3] = [-1393.194, 2429.465, 88.689];
+pub(crate) const MEL_CAGE_RADIUS: f32 = 5.0;
+pub(crate) const MEL_HORNIZ_RANGE: f32 = 30.0;
+pub(crate) const MEL_MAX_PLAYER_DISTANCE: f32 = 100.0;
+
+/// `npc_melizza_brimbuzzleAI` state (`:107-114`): dialogue machine.
+/// `Reset` arms step 20 (idle, `> 6`) while not escorting; 6/19 arm
+/// from waypoints.
+pub(crate) struct MelizzaAi {
+    pub(super) dialogue_step: u16,
+    pub(super) dialogue_ms: u32,
+}
+impl MelizzaAi {
+    pub(super) fn new() -> Self {
+        Self {
+            dialogue_step: 20,
+            dialogue_ms: 0,
+        }
+    }
+}
+
+impl Map {
+    fn melizza_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut MelizzaAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Melizza(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Reset` (`:98-105`).
+    pub(crate) fn melizza_reset(&mut self, guid: ObjectGuid) {
+        if self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        if let Some(s) = self.melizza_state_mut(guid) {
+            s.dialogue_step = 20;
+            s.dialogue_ms = 0;
+        }
+    }
+
+    /// `JustStartedEscort` (`:107-112`): open the cage.
+    pub(crate) fn melizza_just_started_escort(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.melizza_state_mut(guid) {
+            s.dialogue_step = 20;
+        }
+        if let Some(cage) = self.nearest_gameobject_with_entry(guid, MEL_GO_CAGE, MEL_CAGE_RADIUS) {
+            self.go_use_direct(guid, cage);
+        }
+    }
+
+    fn melizza_spawn_scatter(
+        &mut self,
+        guid: ObjectGuid,
+        entry: u32,
+        cx: f32,
+        cy: f32,
+        cz: f32,
+        radius: f32,
+    ) {
+        if let Some(p) = self.random_point(Position::new(cx, cy, cz, 0.0), radius) {
+            self.summon_creature(
+                entry,
+                Position::new(p.x, p.y, p.z, 0.0),
+                guid,
+                MEL_TEMPSUMMON_TIMED_OR_DEAD,
+                25_000,
+            );
+        }
+    }
+
+    /// `WaypointReached` (`:116-162`).
+    pub(crate) fn melizza_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            1 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(MEL_SAY_START, guid, Some(player), -1);
+                }
+                self.set_faction_temporary(guid, MEL_FACTION_NEUTRAL, TEMPFACTION_RESTORE_RESPAWN);
+            }
+            4 => {
+                for spot in MEL_MARAUDER_SPOTS {
+                    for _ in 0..MEL_MAX_MARAUDERS {
+                        // Two Marauders per point (`:129-131`).
+                        self.melizza_spawn_scatter(
+                            guid,
+                            MEL_NPC_MARAUDER,
+                            spot[0],
+                            spot[1],
+                            spot[2],
+                            7.0,
+                        );
+                    }
+                }
+            }
+            9 => {
+                for _ in 0..MEL_MAX_WRANGLERS {
+                    let w = MEL_WRANGLER_SPOT;
+                    self.melizza_spawn_scatter(guid, MEL_NPC_BONEPAW, w[0], w[1], w[2], 10.0);
+                    self.melizza_spawn_scatter(guid, MEL_NPC_WRANGLER, w[0], w[1], w[2], 10.0);
+                }
+            }
+            12 => {
+                if let Some(s) = self.melizza_state_mut(guid) {
+                    s.dialogue_step = 6;
+                    s.dialogue_ms = 200;
+                }
+                self.escort_set_paused(guid, true);
+                self.escort_set_max_distance(guid, MEL_MAX_PLAYER_DISTANCE);
+                if let Some(player) = self.escort_player(guid) {
+                    self.set_facing_to_object(guid, player);
+                }
+            }
+            19 => {
+                if let Some(s) = self.melizza_state_mut(guid) {
+                    s.dialogue_step = 0;
+                }
+                self.escort_set_paused(guid, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// `Dialogue` (`:163-210`).
+    fn melizza_dialogue(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let (step, timer) = self
+            .melizza_state_mut(guid)
+            .map_or((99, 0), |s| (s.dialogue_step, s.dialogue_ms));
+        if step > 6 {
+            return;
+        }
+        if timer >= diff_ms {
+            if let Some(s) = self.melizza_state_mut(guid) {
+                s.dialogue_ms -= diff_ms;
+            }
+            return;
+        }
+        match step {
+            0 => {
+                if let Some(horniz) =
+                    self.nearest_creature_with_entry(guid, MEL_NPC_HORNIZ, MEL_HORNIZ_RANGE)
+                {
+                    self.set_facing_to_object(guid, horniz);
+                }
+                self.do_script_text(MEL_SAY_1, guid, None, -1);
+                if let Some(s) = self.melizza_state_mut(guid) {
+                    s.dialogue_ms = 4000;
+                    s.dialogue_step = 1;
+                }
+            }
+            1 => {
+                self.do_script_text(MEL_SAY_2, guid, None, -1);
+                if let Some(s) = self.melizza_state_mut(guid) {
+                    s.dialogue_ms = 5000;
+                    s.dialogue_step = 2;
+                }
+            }
+            2 => {
+                self.do_script_text(MEL_SAY_3, guid, None, -1);
+                if let Some(s) = self.melizza_state_mut(guid) {
+                    s.dialogue_ms = 4000;
+                    s.dialogue_step = 3;
+                }
+            }
+            3 => {
+                self.escort_set_paused(guid, false);
+                if let Some(s) = self.melizza_state_mut(guid) {
+                    s.dialogue_ms = 0;
+                    s.dialogue_step = 4;
+                }
+            }
+            6 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(MEL_SAY_FINISH, guid, Some(player), -1);
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, MEL_QUEST_GET_ME_OUT, pos);
+                }
+                if let Some(s) = self.melizza_state_mut(guid) {
+                    s.dialogue_ms = 2000;
+                    s.dialogue_step = 7;
+                }
+                self.clear_temporary_faction(guid);
+                self.escort_set_run(guid, true);
+                self.escort_set_paused(guid, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// `UpdateAI` (`:212-220`): dialogue, escort tick, melee.
+    pub(crate) fn melizza_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        self.melizza_dialogue(guid, diff_ms);
+    }
+}
+
+/// `npc_dalinda_malem` (`desolace.cpp:245-267`): quest 1440 credits at
+/// waypoint 18. `JustStartedEscort` stands her; faction/immune handled
+/// by the accept stub.
+pub(crate) const DALINDA_QUEST_RETURN: u32 = 1440;
+
+/// `npc_dalinda_malemAI`: stateless.
+pub(crate) struct DalindaAi;
+impl DalindaAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+impl Map {
+    /// `JustStartedEscort` (`:257`): stand.
+    pub(crate) fn dalinda_just_started_escort(&mut self, guid: ObjectGuid) {
+        self.set_stand_state(guid, STAND_STATE_STAND);
+    }
+
+    /// `WaypointReached` (`:259-266`).
+    pub(crate) fn dalinda_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        if point == 18 {
+            if let Some(player) = self.escort_player(guid) {
+                let pos = self.unit_position(guid).unwrap_or_default();
+                self.group_event_happens(player, DALINDA_QUEST_RETURN, pos);
+            }
+        }
+    }
+}
+
+/// `npc_stinky_ignatz` (`dustwallow_marsh.cpp:434-448`).
+pub(crate) const STINKY_QUEST_A: u32 = 1222;
+pub(crate) const STINKY_QUEST_H: u32 = 1270;
+pub(crate) const STINKY_QUEST_INCOMPLETE: i32 = 3;
+pub(crate) const STINKY_SAY_START: i32 = 1610;
+pub(crate) const STINKY_SAY_0: i32 = 1611;
+pub(crate) const STINKY_SAY_1: i32 = 1612;
+pub(crate) const STINKY_SAY_2: i32 = 1614;
+pub(crate) const STINKY_SAY_3: i32 = 1615;
+pub(crate) const STINKY_SAY_4: i32 = 1617;
+pub(crate) const STINKY_SAY_END: i32 = 1618;
+pub(crate) const STINKY_SAY_AGGRO_1: i32 = 1630;
+pub(crate) const STINKY_SAY_AGGRO_2: i32 = 1631;
+pub(crate) const STINKY_GO_BOGBEAN: u32 = 20939;
+pub(crate) const STINKY_PLANT_SEARCH: f32 = 40.0;
+pub(crate) const STINKY_PLANT_GRAB: f32 = 10.0;
+
+/// `npc_stinky_ignatzAI` state (`:468-469`): mirrored waypoint + timer.
+/// Ctor/respawn arm 21000 (`:454-456`, `:461-466`).
+pub(crate) struct StinkyAi {
+    pub(super) waypoint: u32,
+    pub(super) timer_ms: u32,
+}
+impl StinkyAi {
+    pub(super) fn new() -> Self {
+        Self {
+            waypoint: 0,
+            timer_ms: 21_000,
+        }
+    }
+}
+
+impl Map {
+    fn stinky_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut StinkyAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Stinky(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `JustRespawned` (`:461-466`): mirror + 21000 (base rides the
+    /// framework).
+    pub(crate) fn stinky_just_respawned(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.stinky_state_mut(guid) {
+            s.waypoint = 0;
+            s.timer_ms = 21_000;
+        }
+    }
+
+    /// `WaypointReached` (`:471-508`).
+    pub(crate) fn stinky_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        if let Some(s) = self.stinky_state_mut(guid) {
+            s.waypoint = point;
+        }
+        match point {
+            0 => self.do_script_text(STINKY_SAY_START, guid, None, -1),
+            4 => self.do_script_text(STINKY_SAY_0, guid, None, -1),
+            8 => self.do_script_text(STINKY_SAY_1, guid, None, -1),
+            16 => {
+                if let Some(s) = self.stinky_state_mut(guid) {
+                    s.timer_ms = 4000;
+                }
+                if let Some(plant) =
+                    self.nearest_gameobject_with_entry(guid, STINKY_GO_BOGBEAN, STINKY_PLANT_SEARCH)
+                {
+                    // `!pGo->isSpawned()` → `Respawn()`; the helper
+                    // no-ops on spawned GOs, matching the guard.
+                    self.do_respawn_gameobject(plant, 0);
+                }
+            }
+            18 => {
+                // `UNIT_STAND_STATE_KNEEL` (`UnitDefines.h:110`).
+                const STAND_STATE_KNEEL: u8 = 8;
+                if let Some(s) = self.stinky_state_mut(guid) {
+                    s.timer_ms = 2000;
+                }
+                self.set_stand_state(guid, STAND_STATE_KNEEL);
+            }
+            24 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(STINKY_SAY_END, guid, Some(player), -1);
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    if self.kal_player_quest_status(player, STINKY_QUEST_A)
+                        == STINKY_QUEST_INCOMPLETE
+                    {
+                        self.group_event_happens(player, STINKY_QUEST_A, pos);
+                    } else if self.kal_player_quest_status(player, STINKY_QUEST_H)
+                        == STINKY_QUEST_INCOMPLETE
+                    {
+                        self.group_event_happens(player, STINKY_QUEST_H, pos);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`:510-524`): 1-in-3 yell, side depends on waypoint.
+    pub(crate) fn stinky_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if self.rng.urand(0, 2) != 0 {
+            return;
+        }
+        let waypoint = self.stinky_state_mut(guid).map_or(0, |s| s.waypoint);
+        if waypoint < 15 {
+            self.do_script_text(STINKY_SAY_AGGRO_1, guid, Some(who), -1);
+        } else {
+            self.do_script_text(STINKY_SAY_AGGRO_2, guid, Some(who), -1);
+        }
+    }
+
+    /// `UpdateAI` plant/kneel machine (`:526-570`): runs while the
+    /// escort has no victim and the timer is armed (`< 20000`).
+    pub(crate) fn stinky_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        let (waypoint, timer) = self
+            .stinky_state_mut(guid)
+            .map_or((0, 21_000), |s| (s.waypoint, s.timer_ms));
+        if timer >= 20_000 {
+            return;
+        }
+        match waypoint {
+            16 => {
+                if timer < diff_ms {
+                    if let Some(player) = self.escort_player(guid) {
+                        self.do_script_text(STINKY_SAY_3, guid, Some(player), -1);
+                    }
+                    if let Some(s) = self.stinky_state_mut(guid) {
+                        s.timer_ms = 21_000;
+                    }
+                } else {
+                    // Crossing 1000 on the way down plays `SAY_IGNATZ_2`.
+                    if timer >= 1000 && timer < 1000 + diff_ms {
+                        self.do_script_text(STINKY_SAY_2, guid, None, -1);
+                    }
+                    if let Some(s) = self.stinky_state_mut(guid) {
+                        s.timer_ms -= diff_ms;
+                    }
+                }
+            }
+            18 => {
+                if timer < diff_ms {
+                    self.do_script_text(STINKY_SAY_4, guid, None, -1);
+                    if let Some(s) = self.stinky_state_mut(guid) {
+                        s.timer_ms = 21_000;
+                    }
+                } else {
+                    // Crossing 1000 on the way down despawns the plant
+                    // and stands Stinky back up.
+                    if timer >= 1000 && timer < 1000 + diff_ms {
+                        if let Some(plant) = self.nearest_gameobject_with_entry(
+                            guid,
+                            STINKY_GO_BOGBEAN,
+                            STINKY_PLANT_GRAB,
+                        ) {
+                            self.despawn_gameobject_now(plant);
+                        }
+                        self.set_stand_state(guid, STAND_STATE_STAND);
+                    }
+                    if let Some(s) = self.stinky_state_mut(guid) {
+                        s.timer_ms -= diff_ms;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `npc_arei` (`felwood.cpp:297-317`).
+pub(crate) const AREI_QUEST_ANCIENT_SPIRIT: u32 = 4261;
+// `SAY_START` (5004) lives in the `script_hooks` accept arm.
+pub(crate) const AREI_SAY_ATTACK_IRON: i32 = 5474;
+pub(crate) const AREI_SAY_ATTACK_HORROR: i32 = 5005;
+pub(crate) const AREI_SAY_EXIT_WOODS: i32 = 5473;
+pub(crate) const AREI_SAY_CLEAR_PATH: i32 = 5008;
+pub(crate) const AREI_SAY_ASHENVALE: i32 = 5023;
+pub(crate) const AREI_SAY_TRANSFORM: i32 = 5026;
+pub(crate) const AREI_SAY_LIFT_CURSE: i32 = 5029;
+pub(crate) const AREI_SAY_COMPLETE: i32 = 5036;
+pub(crate) const AREI_SPELL_WITHER_STRIKE: u32 = 5337;
+pub(crate) const AREI_SPELL_TRANSFORM: u32 = 14888;
+pub(crate) const AREI_NPC_STOMPER: u32 = 7139;
+pub(crate) const AREI_NPC_WANDERER: u32 = 7138;
+pub(crate) const AREI_NPC_HORROR: u32 = 7132;
+// `FACTION_ESCORT_A_NEUTRAL_PASSIVE` (10) lives in the accept arm.
+/// `TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT` (`ObjectDefines.h`).
+pub(crate) const AREI_TEMPSUMMON_OUT_OF_COMBAT: u32 = 4;
+pub(crate) const AREI_AMBUSH: [[f32; 4]; 3] = [
+    [6573.321, -1195.213, 442.489, 0.0],
+    [6_573.24, -1213.475, 443.643, 0.0],
+    [6583.354, -1209.811, 444.769, 0.0],
+];
+
+/// `npc_areiAI` state (`:328-337`): wither timer, one-shot aggro
+/// latches, dialogue machine, live-add list. `Reset` re-arms the
+/// timer and, while not escorting, parks the dialogue at 6 (`:347`).
+pub(crate) struct AreiAi {
+    pub(super) wither_ms: u32,
+    pub(super) aggro_iron: bool,
+    pub(super) aggro_horror: bool,
+    pub(super) dialogue_step: u16,
+    pub(super) dialogue_ms: u32,
+    pub(super) summons: Vec<ObjectGuid>,
+}
+impl AreiAi {
+    pub(super) fn new() -> Self {
+        Self {
+            wither_ms: 1000,
+            aggro_iron: false,
+            aggro_horror: false,
+            dialogue_step: 6,
+            dialogue_ms: 4000,
+            summons: Vec::new(),
+        }
+    }
+}
+
+impl Map {
+    fn arei_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut AreiAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Arei(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Reset` (`:339-347`).
+    pub(crate) fn arei_reset(&mut self, guid: ObjectGuid) {
+        let escorting = self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING);
+        let wither = self.rng.urand(1000, 4000);
+        if let Some(s) = self.arei_state_mut(guid) {
+            s.wither_ms = wither;
+            if !escorting {
+                s.dialogue_step = 6;
+                s.dialogue_ms = 4000;
+            }
+        }
+    }
+
+    /// `Aggro` (`:349-362`): one-shot per attacker family.
+    pub(crate) fn arei_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        let entry = self.creature(who).map_or(0, |c| c.info.entry);
+        if (entry == AREI_NPC_WANDERER || entry == AREI_NPC_STOMPER)
+            && self.arei_state_mut(guid).is_none_or(|s| !s.aggro_iron)
+        {
+            self.do_script_text(AREI_SAY_ATTACK_IRON, guid, None, -1);
+            if let Some(s) = self.arei_state_mut(guid) {
+                s.aggro_iron = true;
+            }
+        } else if entry == AREI_NPC_HORROR
+            && self.arei_state_mut(guid).is_none_or(|s| !s.aggro_horror)
+        {
+            if let Some(player) = self.escort_player(guid) {
+                self.do_script_text(AREI_SAY_ATTACK_HORROR, guid, Some(player), -1);
+            }
+            if let Some(s) = self.arei_state_mut(guid) {
+                s.aggro_horror = true;
+            }
+        }
+    }
+
+    /// `Dialogue` (`:363-404`); `GetSpeakerByEntry` (`:442-448`) only
+    /// ever resolves Arei himself, so the speaker is direct.
+    fn arei_dialogue(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let (step, timer) = self
+            .arei_state_mut(guid)
+            .map_or((99, 0), |s| (s.dialogue_step, s.dialogue_ms));
+        if step > 5 {
+            return;
+        }
+        if timer >= diff_ms {
+            if let Some(s) = self.arei_state_mut(guid) {
+                s.dialogue_ms -= diff_ms;
+            }
+            return;
+        }
+        match step {
+            1 => {
+                let mut cast_ok = false;
+                if let Some(victim) = self.current_victim(guid) {
+                    cast_ok = self.do_cast_spell_if_can(
+                        guid,
+                        AREI_SPELL_WITHER_STRIKE,
+                        CastTarget::Unit(victim),
+                    );
+                }
+                if cast_ok {
+                    if let Some(player) = self.escort_player(guid) {
+                        self.do_script_text(AREI_SAY_ASHENVALE, guid, Some(player), -1);
+                    }
+                    if let Some(s) = self.arei_state_mut(guid) {
+                        s.dialogue_ms = 3000;
+                    }
+                }
+            }
+            2 => {
+                self.do_script_text(AREI_SAY_TRANSFORM, guid, None, -1);
+                if let Some(s) = self.arei_state_mut(guid) {
+                    s.dialogue_ms = 7000;
+                }
+            }
+            3 => {
+                if self.do_cast_spell_if_can(guid, AREI_SPELL_TRANSFORM, CastTarget::SelfCast) {
+                    if let Some(player) = self.escort_player(guid) {
+                        self.do_script_text(AREI_SAY_LIFT_CURSE, guid, Some(player), -1);
+                    }
+                }
+                if let Some(s) = self.arei_state_mut(guid) {
+                    s.dialogue_ms = 5000;
+                }
+            }
+            4 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(AREI_SAY_COMPLETE, guid, Some(player), -1);
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, AREI_QUEST_ANCIENT_SPIRIT, pos);
+                    self.escort_set_paused(guid, false);
+                }
+            }
+            _ => {}
+        }
+        if let Some(s) = self.arei_state_mut(guid) {
+            s.dialogue_step += 1;
+        }
+    }
+
+    /// `JustSummoned` (`:405-417`): stomper's yell falls through to
+    /// the wanderer arm (attack Arei + track).
+    pub(crate) fn arei_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        let entry = self.creature(created).map_or(0, |c| c.info.entry);
+        if entry == AREI_NPC_STOMPER {
+            self.do_script_text(AREI_SAY_EXIT_WOODS, summoner, Some(created), -1);
+        }
+        if entry == AREI_NPC_STOMPER || entry == AREI_NPC_WANDERER {
+            self.attack_start(created, summoner);
+            if let Some(s) = self.arei_state_mut(summoner) {
+                s.summons.push(created);
+            }
+        }
+    }
+
+    /// `SummonedCreatureJustDied` (`:419-427`): last add down opens
+    /// the dialogue at step 1.
+    pub(crate) fn arei_summoned_creature_just_died(
+        &mut self,
+        guid: ObjectGuid,
+        victim: ObjectGuid,
+    ) {
+        let entry = self.creature(victim).map_or(0, |c| c.info.entry);
+        if entry != AREI_NPC_STOMPER && entry != AREI_NPC_WANDERER {
+            return;
+        }
+        let empty = match self.arei_state_mut(guid) {
+            Some(s) => {
+                s.summons.retain(|g| *g != victim);
+                s.summons.is_empty()
+            }
+            None => return,
+        };
+        if empty {
+            if let Some(s) = self.arei_state_mut(guid) {
+                s.dialogue_step = 1;
+            }
+        }
+    }
+
+    /// `WaypointReached` (`:429-440`): WP36 ambush + pause.
+    pub(crate) fn arei_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        if point == 36 {
+            self.escort_set_paused(guid, true);
+            for (i, p) in AREI_AMBUSH.iter().enumerate() {
+                let entry = if i == 0 {
+                    AREI_NPC_STOMPER
+                } else {
+                    AREI_NPC_WANDERER
+                };
+                self.summon_creature(
+                    entry,
+                    Position::new(p[0], p[1], p[2], p[3]),
+                    guid,
+                    AREI_TEMPSUMMON_OUT_OF_COMBAT,
+                    60_000,
+                );
+            }
+            self.do_script_text(AREI_SAY_CLEAR_PATH, guid, None, -1);
+        }
+    }
+
+    /// `UpdateAI` (`:450-466`): dialogue + wither-strike recast; melee
+    /// rides the generic AI.
+    pub(crate) fn arei_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        self.arei_dialogue(guid, diff_ms);
+        let Some(victim) = self.current_victim(guid) else {
+            return;
+        };
+        let due = match self.arei_state_mut(guid) {
+            Some(s) => {
+                if s.wither_ms < diff_ms {
+                    true
+                } else {
+                    s.wither_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if due
+            && self.do_cast_spell_if_can(guid, AREI_SPELL_WITHER_STRIKE, CastTarget::Unit(victim))
+        {
+            let wither = self.rng.urand(3000, 6000);
+            if let Some(s) = self.arei_state_mut(guid) {
+                s.wither_ms = wither;
+            }
+        }
+    }
+}
+
+/// `npc_captured_arkonarin` (`felwood.cpp:106-131`).
+pub(crate) const ARK_QUEST_RESCUE: u32 = 5203;
+pub(crate) const ARK_SAY_ESCORT_START: i32 = 6433;
+pub(crate) const ARK_SAY_FIRST_STOP: i32 = 6456;
+pub(crate) const ARK_SAY_SECOND_STOP: i32 = 6457;
+pub(crate) const ARK_SAY_AGGRO: i32 = 6801;
+pub(crate) const ARK_SAY_FOUND_EQUIPMENT: i32 = 6458;
+pub(crate) const ARK_SAY_ESCAPE_DEMONS: i32 = 6460;
+pub(crate) const ARK_SAY_FRESH_AIR: i32 = 6461;
+pub(crate) const ARK_SAY_TREY_BETRAYER: i32 = 6466;
+pub(crate) const ARK_SAY_TREY: i32 = 6463;
+pub(crate) const ARK_SAY_TREY_ATTACK: i32 = 6802;
+pub(crate) const ARK_SAY_COMPLETE: i32 = 6468;
+pub(crate) const ARK_SPELL_STRENGTH: u32 = 18163;
+pub(crate) const ARK_SPELL_MORTAL_STRIKE: u32 = 16856;
+pub(crate) const ARK_SPELL_CLEAVE: u32 = 15496;
+pub(crate) const ARK_NPC_LEGIONNAIRE: u32 = 9862;
+pub(crate) const ARK_NPC_TREY: u32 = 11141;
+pub(crate) const ARK_NPC_ARO_NARIN: u32 = 11018;
+pub(crate) const ARK_GO_CHEST: u32 = 176_225;
+pub(crate) const ARK_FACTION_ACTIVE: u32 = 495;
+pub(crate) const ARK_CHEST_RADIUS: f32 = 5.0;
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`);
+/// 2 minutes (`2 * MINUTE * IN_MILLISECONDS`).
+pub(crate) const ARK_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
+pub(crate) const ARK_LEGIONNAIRE_SPOTS: [[f32; 4]; 3] = [
+    [5082.068, -490.084, 296.856, 5.15],
+    [5084.135, -489.187, 296.832, 5.15],
+    [5085.676, -488.518, 296.824, 5.15],
+];
+pub(crate) const ARK_TREY_SPOT: [f32; 4] = [4844.839, -395.763, 350.603, 6.25];
+/// `EMOTE_ONESHOT_KNEEL` (`SharedDefines.h:485`).
+pub(crate) const ARK_EMOTE_KNEEL: u32 = 16;
+
+/// `npc_captured_arkonarinAI` state (`:137-142`).
+pub(crate) struct ArkonarinAi {
+    pub(super) trey: ObjectGuid,
+    pub(super) can_attack: bool,
+    pub(super) mortal_ms: u32,
+    pub(super) cleave_ms: u32,
+}
+impl ArkonarinAi {
+    pub(super) fn new() -> Self {
+        Self {
+            trey: ObjectGuid::EMPTY,
+            can_attack: false,
+            mortal_ms: 0,
+            cleave_ms: 0,
+        }
+    }
+}
+
+impl Map {
+    fn arkonarin_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ArkonarinAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Arkonarin(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Reset` (`:144-151`): timers re-roll every reset; the attack
+    /// latch only clears while not escorting.
+    pub(crate) fn arkonarin_reset(&mut self, guid: ObjectGuid) {
+        let mortal = self.rng.urand(5000, 7000);
+        let cleave = self.rng.urand(1000, 4000);
+        let escorting = self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING);
+        if let Some(s) = self.arkonarin_state_mut(guid) {
+            if !escorting {
+                s.can_attack = false;
+            }
+            s.mortal_ms = mortal;
+            s.cleave_ms = cleave;
+        }
+    }
+
+    /// `JustRespawned` (`:153-157`): NPC-immune (base rides the framework).
+    pub(crate) fn arkonarin_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `Aggro` (`:159-165`): Trey always yells; others 1-in-4.
+    pub(crate) fn arkonarin_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == ARK_NPC_TREY)
+        {
+            self.do_script_text(ARK_SAY_TREY_ATTACK, guid, None, -1);
+        } else if self.rng.urand(0, 99) < 25 {
+            self.do_script_text(ARK_SAY_AGGRO, guid, Some(who), -1);
+        }
+    }
+
+    /// `JustSummoned` (`:167-176`): legionnaires attack Arkonarin,
+    /// Trey's betrayal yell + guid capture.
+    pub(crate) fn arkonarin_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        match self.creature(created).map_or(0, |c| c.info.entry) {
+            ARK_NPC_LEGIONNAIRE => self.attack_start(created, summoner),
+            ARK_NPC_TREY => {
+                self.do_script_text(ARK_SAY_TREY_BETRAYER, created, None, -1);
+                if let Some(s) = self.arkonarin_state_mut(summoner) {
+                    s.trey = created;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `WaypointReached` (`:178-242`).
+    #[allow(clippy::too_many_lines)] // waypoint transcription
+    pub(crate) fn arkonarin_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            0 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(ARK_SAY_ESCORT_START, guid, Some(player), -1);
+                }
+            }
+            14 => self.do_script_text(ARK_SAY_FIRST_STOP, guid, None, -1),
+            34 => {
+                self.do_script_text(ARK_SAY_SECOND_STOP, guid, None, -1);
+                // `SetRun()` (`:191`).
+                self.set_walk(guid, false);
+            }
+            38 => {
+                if let Some(chest) =
+                    self.nearest_gameobject_with_entry(guid, ARK_GO_CHEST, ARK_CHEST_RADIUS)
+                {
+                    // `pChest->Use(m_creature)` (`:195`).
+                    self.go_use_direct(guid, chest);
+                }
+                self.handle_emote_command(guid, ARK_EMOTE_KNEEL);
+            }
+            39 => {
+                let _ = self.do_cast_spell_if_can(guid, ARK_SPELL_STRENGTH, CastTarget::SelfCast);
+            }
+            40 => {
+                const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+                if let Some(player) = self.escort_player(guid) {
+                    self.set_facing_to_object(guid, player);
+                }
+                if let Some(s) = self.arkonarin_state_mut(guid) {
+                    s.can_attack = true;
+                }
+                self.do_script_text(ARK_SAY_FOUND_EQUIPMENT, guid, None, -1);
+                // `UpdateEntry(NPC_ARKO_NARIN)` (`:206`): `InitEntry`
+                // never recreates the AI (`Creature.cpp`, verified by
+                // brace-matched read — no `AIM_Initialize`/`m_AI`), so
+                // the oracle keeps trey/latch/timers. The lane morph
+                // drops the AI record (rabid thistle bear precedent,
+                // `dummy_scripts.rs:317`), so snapshot and restore it.
+                let preserved = self
+                    .arkonarin_state_mut(guid)
+                    .map(|s| (s.trey, s.mortal_ms, s.cleave_ms));
+                self.creature_update_entry(guid, ARK_NPC_ARO_NARIN);
+                self.ensure_ai(guid);
+                if let Some((trey, mortal, cleave)) = preserved {
+                    if let Some(ai) = self.ai.get_mut(&guid) {
+                        ai.script = Some(CreatureScriptAi::Arkonarin(ArkonarinAi {
+                            trey,
+                            can_attack: true,
+                            mortal_ms: mortal,
+                            cleave_ms: cleave,
+                        }));
+                    }
+                }
+                self.set_faction_temporary(guid, ARK_FACTION_ACTIVE, TEMPFACTION_RESTORE_RESPAWN);
+                self.object_remove_flag(
+                    guid,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    UNIT_FLAG_IMMUNE_TO_NPC,
+                );
+            }
+            41 => {
+                self.do_script_text(ARK_SAY_ESCAPE_DEMONS, guid, None, -1);
+                for p in ARK_LEGIONNAIRE_SPOTS {
+                    self.summon_creature(
+                        ARK_NPC_LEGIONNAIRE,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        ARK_TEMPSUMMON_TIMED_OR_DEAD,
+                        120_000,
+                    );
+                }
+            }
+            43 => {
+                // `SetRun(false)` (`:217`): walk.
+                self.set_walk(guid, true);
+            }
+            104 => self.do_script_text(ARK_SAY_FRESH_AIR, guid, None, -1),
+            105 => {
+                let p = ARK_TREY_SPOT;
+                self.summon_creature(
+                    ARK_NPC_TREY,
+                    Position::new(p[0], p[1], p[2], p[3]),
+                    guid,
+                    ARK_TEMPSUMMON_TIMED_OR_DEAD,
+                    120_000,
+                );
+            }
+            106 => self.do_script_text(ARK_SAY_TREY, guid, None, -1),
+            107 => {
+                let trey = self
+                    .arkonarin_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.trey);
+                if !trey.is_empty() {
+                    // `AttackStart(pTrey)` (`:230`).
+                    self.attack_start(guid, trey);
+                }
+            }
+            108 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.set_facing_to_object(guid, player);
+                }
+                self.do_script_text(ARK_SAY_COMPLETE, guid, None, -1);
+            }
+            109 => {
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, ARK_QUEST_RESCUE, pos);
+                }
+                // `SetRun()` (`:240`).
+                self.set_walk(guid, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// `UpdateEscortAI` (`:245-270`): mortal/cleave while the attack
+    /// latch holds and a victim exists; melee rides the generic AI.
+    pub(crate) fn arkonarin_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let Some(victim) = self.current_victim(guid) else {
+            return;
+        };
+        let can_attack = self.arkonarin_state_mut(guid).is_some_and(|s| s.can_attack);
+        if !can_attack {
+            return;
+        }
+        let mortal_due = match self.arkonarin_state_mut(guid) {
+            Some(s) => {
+                if s.mortal_ms < diff_ms {
+                    true
+                } else {
+                    s.mortal_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if mortal_due
+            && self.do_cast_spell_if_can(guid, ARK_SPELL_MORTAL_STRIKE, CastTarget::Unit(victim))
+        {
+            let mortal = self.rng.urand(7000, 10_000);
+            if let Some(s) = self.arkonarin_state_mut(guid) {
+                s.mortal_ms = mortal;
+            }
+        }
+        let cleave_due = match self.arkonarin_state_mut(guid) {
+            Some(s) => {
+                if s.cleave_ms < diff_ms {
+                    true
+                } else {
+                    s.cleave_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if cleave_due && self.do_cast_spell_if_can(guid, ARK_SPELL_CLEAVE, CastTarget::Unit(victim))
+        {
+            let cleave = self.rng.urand(3000, 6000);
+            if let Some(s) = self.arkonarin_state_mut(guid) {
+                s.cleave_ms = cleave;
+            }
+        }
+    }
+}
+
+/// `npc_keeper_remulos` (`moonglade.cpp:30-111` consts).
+pub(crate) const REMU_QUEST_NIGHTMARE: u32 = 8736;
+pub(crate) const REMU_QUEST_WAKING: u32 = 8447;
+pub(crate) const REMU_QUEST_INCOMPLETE: i32 = 3;
+pub(crate) const REMU_SPELL_CONJURE_RIFT: u32 = 25813;
+pub(crate) const REMU_SPELL_HEALING_TOUCH: u32 = 23381;
+pub(crate) const REMU_SPELL_REGROWTH: u32 = 20665;
+pub(crate) const REMU_SPELL_REJUVENATION: u32 = 20664;
+pub(crate) const REMU_SPELL_STARFIRE: u32 = 21668;
+pub(crate) const REMU_SPELL_THROW_OBJECT: u32 = 25004;
+pub(crate) const REMU_NPC_ERANIKUS: u32 = 15491;
+pub(crate) const REMU_NPC_PHANTASM: u32 = 15629;
+pub(crate) const REMU_NPC_MALFURION: u32 = 15362;
+pub(crate) const REMU_AURA_HOVER: u32 = 17131;
+pub(crate) const REMU_AURA_MALFURION_1: u32 = 10665;
+pub(crate) const REMU_AURA_MALFURION_2: u32 = 24999;
+pub(crate) const REMU_FACTION_CENARION: u32 = 1254;
+pub(crate) const REMU_MAX_SHADOWS: u32 = 4;
+pub(crate) const REMU_MAX_SUMMON_TURNS: u32 = 10;
+pub(crate) const REMU_POINT_FLIGHT: u32 = 0;
+pub(crate) const REMU_POINT_COMBAT: u32 = 1;
+pub(crate) const REMU_HEAL_RADIUS: f32 = 100.0;
+pub(crate) const REMU_FOLLOW_RANGE: f32 = 200.0;
+pub(crate) const REMU_WALK_SPEED: f32 = 2.2;
+pub(crate) const REMU_UNIT_FLAG_PVP: u32 = 0x0000_1000;
+// Says: intro/taunt/defend/shadows/attack/outro + WL dialogue.
+pub(crate) const REMU_SAY_INTRO_1: i32 = 11282;
+pub(crate) const REMU_SAY_INTRO_2: i32 = 11283;
+pub(crate) const REMU_SAY_INTRO_3: i32 = 11290;
+pub(crate) const REMU_SAY_INTRO_4: i32 = 11291;
+pub(crate) const REMU_SAY_INTRO_5: i32 = 11292;
+pub(crate) const REMU_SAY_ERANIKUS_SPAWN: i32 = 11030;
+pub(crate) const REMU_SAY_TAUNT_1: i32 = 11293;
+pub(crate) const REMU_SAY_ERANIKUS_TAUNT_2: i32 = 11294;
+pub(crate) const REMU_SAY_TAUNT_3: i32 = 11295;
+pub(crate) const REMU_SAY_ERANIKUS_TAUNT_4: i32 = 11297;
+pub(crate) const REMU_EMOTE_LAUGH: i32 = 11296;
+pub(crate) const REMU_EMOTE_ATTACK: i32 = 11298;
+/// `EMOTE_ONESHOT_LAND` (`SharedDefines.h:541`).
+pub(crate) const REMU_EMOTE_LAND: u32 = 293;
+pub(crate) const REMU_SAY_DEFEND_1: i32 = 11300;
+pub(crate) const REMU_SAY_DEFEND_2: i32 = 11301;
+pub(crate) const REMU_SAY_DEFEND_3: i32 = 11302;
+pub(crate) const REMU_SAY_ERANIKUS_SHADOWS: i32 = 11299;
+pub(crate) const REMU_SAY_ERANIKUS_ATTACK_1: i32 = 11304;
+pub(crate) const REMU_SAY_ERANIKUS_ATTACK_2: i32 = 11305;
+pub(crate) const REMU_SAY_OUTRO_1: i32 = 11303;
+pub(crate) const REMU_SAY_OUTRO_2: i32 = 11329;
+pub(crate) const REMU_SAY_1: i32 = 10866;
+pub(crate) const REMU_SAY_2: i32 = 10867;
+pub(crate) const REMU_SAY_3: i32 = 10868;
+pub(crate) const REMU_SAY_4: i32 = 10870;
+pub(crate) const REMU_SAY_5: i32 = 10872;
+pub(crate) const REMU_SAY_6: i32 = 10874;
+pub(crate) const REMU_SAY_7: i32 = 10877;
+pub(crate) const REMU_SAY_8: i32 = 10879;
+pub(crate) const REMU_SAY_MALF_1: i32 = 10869;
+pub(crate) const REMU_SAY_MALF_2: i32 = 10871;
+pub(crate) const REMU_SAY_MALF_3: i32 = 10873;
+pub(crate) const REMU_SAY_MALF_4: i32 = 10876;
+pub(crate) const REMU_SAY_MALF_5: i32 = 10878;
+/// `TEMPSUMMON_*` (`ObjectDefines.h:61-67`).
+pub(crate) const REMU_SUMMON_DEAD_DESPAWN: u32 = 7;
+pub(crate) const REMU_SUMMON_TIMED_OUT_OF_COMBAT: u32 = 4;
+pub(crate) const REMU_SUMMON_TIMED_DESPAWN: u32 = 3;
+pub(crate) const REMU_WL_PATH: [[f32; 3]; 6] = [
+    [7_828.177_2, -2_246.51, 463.565_98],
+    [7_817.906, -2_303.467_5, 456.028_32],
+    [7_772.034_7, -2_325.162_4, 454.414_55],
+    [7_753.641, -2_305.022, 456.996_15],
+    [7_749.482, -2_304.861_3, 455.891_17],
+    [7_848.3, -2_216.35, 470.888],
+];
+pub(crate) const REMU_ERANIKUS_LOCS: [[f32; 4]; 3] = [
+    [7881.72, -2651.23, 493.29, 0.40],
+    [7929.86, -2574.88, 505.35, 0.0],
+    [7912.98, -2568.99, 488.71, 0.0],
+];
+pub(crate) const REMU_SHADOW_LOCS: [[f32; 3]; 6] = [
+    [7832.78, -2604.57, 489.29],
+    [7826.68, -2538.46, 489.30],
+    [7811.48, -2573.20, 488.49],
+    [7888.32, -2566.25, 487.02],
+    [7946.12, -2577.10, 489.97],
+    [7963.00, -2492.03, 487.84],
+];
+pub(crate) const REMU_MALFURION_SPOT: [f32; 4] = [7_734.575_7, -2_312.118_7, 452.679_5, 0.068_726];
+
+/// `npc_keeper_remulosAI` state (`:161-185`). The oracle's file-global
+/// `m_idQuestActive` (`:156`) is per-escort state here, read from the
+/// escort entry (`escort_quest_id`).
+pub(crate) struct RemulosAi {
+    pub(super) outro_ms: u32,
+    pub(super) outro_phase: u8,
+    pub(super) summon_count: u32,
+    pub(super) eranikus: ObjectGuid,
+    pub(super) shade_ms: u32,
+    pub(super) heal_ms: u32,
+    pub(super) starfire_ms: u32,
+    pub(super) first_wave: bool,
+    pub(super) transition_ms: u32,
+    pub(super) wl_started: bool,
+    pub(super) saying_ms: u32,
+    pub(super) move_ms: [u32; 5],
+    pub(super) cast_ms: u32,
+    pub(super) malfurion_ms: u32,
+    pub(super) dialogs_ms: [u32; 10],
+    pub(super) return_initial: bool,
+    pub(super) initial_ms: u32,
+    pub(super) quest_complete_ms: u32,
+    pub(super) malfurion: ObjectGuid,
+}
+// NOTE-DROPPED: `m_uiDispawnTimer` / `m_bEventWLFinished` are
+// write-only in the oracle (Reset only, `:212-213`) — never read, so
+// no lane fields.
+impl RemulosAi {
+    pub(super) fn new() -> Self {
+        Self {
+            outro_ms: 0,
+            outro_phase: 0,
+            summon_count: 0,
+            eranikus: ObjectGuid::EMPTY,
+            shade_ms: 0,
+            heal_ms: 10_000,
+            starfire_ms: 25_000,
+            first_wave: true,
+            transition_ms: 0,
+            wl_started: false,
+            saying_ms: 0,
+            move_ms: [0; 5],
+            cast_ms: 0,
+            malfurion_ms: 0,
+            dialogs_ms: [0; 10],
+            return_initial: false,
+            initial_ms: 0,
+            quest_complete_ms: 0,
+            malfurion: ObjectGuid::EMPTY,
+        }
+    }
+}
+
+impl Map {
+    fn remulos_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut RemulosAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Remulos(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Reset` (`:187-222`): full clear while not escorting.
+    pub(crate) fn remulos_reset(&mut self, guid: ObjectGuid) {
+        if self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        if let Some(s) = self.remulos_state_mut(guid) {
+            *s = RemulosAi::new();
+        }
+    }
+
+    /// Apply a DB aura spell if present (`AddAura`); missing spell
+    /// rows are a silent no-op.
+    fn remulos_add_aura(&mut self, target: ObjectGuid, spell_id: u32) {
+        let entry = self.stores.spells.get(spell_id).cloned();
+        if let Some(entry) = entry {
+            self.apply_spell_aura(target, &entry, target, None, [None; 3]);
+        }
+    }
+
+    /// `EnterEvadeMode` (`:225-236`): re-follow the player while the
+    /// Nightmare escort runs past the first wave (base evade rides the
+    /// dispatcher).
+    pub(crate) fn remulos_enter_evade(&mut self, guid: ObjectGuid) {
+        if self.escort_quest_id(guid) == REMU_QUEST_NIGHTMARE
+            && let Some(s) = self.remulos_state_mut(guid)
+            && !s.first_wave
+            && let Some(player) = self.escort_player(guid)
+            && let Some(ppos) = self.unit_position(player)
+            && let Some(me) = self.unit_position(guid)
+        {
+            let dx = ppos.x - me.x;
+            let dy = ppos.y - me.y;
+            let dz = ppos.z - me.z;
+            if (dx * dx + dy * dy + dz * dz).sqrt() <= REMU_FOLLOW_RANGE {
+                self.creature_move_follow(
+                    guid,
+                    player,
+                    crate::pets::PET_FOLLOW_DIST,
+                    crate::pets::PET_FOLLOW_ANGLE,
+                );
+            }
+        }
+    }
+
+    /// `JustSummoned` (`:238-261`).
+    pub(crate) fn remulos_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        match self.creature(created).map_or(0, |c| c.info.entry) {
+            REMU_NPC_ERANIKUS => {
+                // `UNIT_FLAG_SPAWNING` (`UnitDefines.h:542`).
+                const UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
+                if let Some(s) = self.remulos_state_mut(summoner) {
+                    s.eranikus = created;
+                }
+                // Hover + fly + opening glide (`:245-247`); `SetFly`
+                // is a movement flag with no lane bit, so the glide
+                // `MovePoint` below is the observable arm.
+                self.remulos_add_aura(created, REMU_AURA_HOVER);
+                if let Some(p) = REMU_ERANIKUS_LOCS.first() {
+                    self.teleport_creature_in_map(created, Position::new(p[0], p[1], p[2], p[3]));
+                }
+                self.object_add_flag(
+                    created,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    UNIT_FLAG_SPAWNING,
+                );
+                // `SetRespawnDelay(DAY)` has no lane setter (S12 GO
+                // entity owns respawn timing); the 600s summon expiry
+                // from `dm_conjure_rift` governs instead.
+            }
+            REMU_NPC_PHANTASM => {
+                self.attack_start(created, summoner);
+            }
+            REMU_NPC_MALFURION => {
+                if let Some(s) = self.remulos_state_mut(summoner) {
+                    s.malfurion = created;
+                }
+                self.remulos_add_aura(created, REMU_AURA_MALFURION_1);
+                self.remulos_add_aura(created, REMU_AURA_MALFURION_2);
+            }
+            _ => {}
+        }
+    }
+
+    /// `SummonedMovementInform` (`:263-285`): Eranikus flight/combat
+    /// arrivals face him down and start the transition timer.
+    pub(crate) fn remulos_summoned_movement_inform(
+        &mut self,
+        guid: ObjectGuid,
+        summoned: ObjectGuid,
+        point_id: u32,
+    ) {
+        if self.escort_quest_id(guid) != REMU_QUEST_NIGHTMARE {
+            return;
+        }
+        if self.creature(summoned).map_or(0, |c| c.info.entry) != REMU_NPC_ERANIKUS {
+            return;
+        }
+        match point_id {
+            REMU_POINT_FLIGHT => self.set_facing_to_object(summoned, guid),
+            REMU_POINT_COMBAT => {
+                self.set_walk(summoned, false);
+                self.handle_emote_command(summoned, REMU_EMOTE_LAND);
+                self.do_script_text(REMU_SAY_ERANIKUS_ATTACK_2, summoned, None, -1);
+                if let Some(s) = self.remulos_state_mut(guid) {
+                    s.transition_ms = 1000;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `JustDied` (`:287-310`): fail the active quest, settle Eranikus
+    /// (evade), clear the `PvP` flag.
+    pub(crate) fn remulos_just_died(&mut self, guid: ObjectGuid) {
+        let quest = self.escort_quest_id(guid);
+        if quest == REMU_QUEST_NIGHTMARE || quest == REMU_QUEST_WAKING {
+            if let Some(player) = self.escort_player(guid) {
+                self.fail_quest(player, quest);
+            }
+            if quest == REMU_QUEST_NIGHTMARE {
+                let eranikus = self
+                    .remulos_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.eranikus);
+                if !eranikus.is_empty() {
+                    self.enter_evade_mode(eranikus);
+                }
+            }
+        }
+        self.object_remove_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            REMU_UNIT_FLAG_PVP,
+        );
+    }
+
+    /// Nightmare `WaypointReached` chain (`:314-403`).
+    #[allow(clippy::too_many_lines)] // waypoint transcription
+    pub(crate) fn remulos_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        if self.escort_quest_id(guid) != REMU_QUEST_NIGHTMARE {
+            return;
+        }
+        let eranikus = self
+            .remulos_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.eranikus);
+        match point {
+            0 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(REMU_SAY_INTRO_1, guid, Some(player), -1);
+                }
+                self.object_add_flag(
+                    guid,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    REMU_UNIT_FLAG_PVP,
+                );
+                self.set_speed_rate(guid, mangos_entities::unit::MOVE_WALK, REMU_WALK_SPEED);
+                self.set_walk(guid, true);
+            }
+            1 => {
+                self.set_faction_template_id(guid, REMU_FACTION_CENARION);
+                self.do_script_text(REMU_SAY_INTRO_2, guid, None, -1);
+            }
+            13 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(REMU_SAY_INTRO_3, guid, Some(player), -1);
+                }
+            }
+            14 => self.do_script_text(REMU_SAY_INTRO_4, guid, None, -1),
+            15 => self.do_script_text(REMU_SAY_INTRO_5, guid, None, -1),
+            16 => {
+                let _ =
+                    self.do_cast_spell_if_can(guid, REMU_SPELL_CONJURE_RIFT, CastTarget::SelfCast);
+            }
+            17 => {
+                if !eranikus.is_empty() {
+                    self.do_script_text(REMU_SAY_ERANIKUS_SPAWN, eranikus, None, -1);
+                }
+            }
+            18 => self.do_script_text(REMU_SAY_TAUNT_1, guid, None, -1),
+            19 => {
+                if !eranikus.is_empty() {
+                    self.do_script_text(REMU_EMOTE_LAUGH, eranikus, None, -1);
+                }
+            }
+            20 => {
+                if !eranikus.is_empty() {
+                    self.do_script_text(REMU_SAY_ERANIKUS_TAUNT_2, eranikus, None, -1);
+                }
+            }
+            21 => self.do_script_text(REMU_SAY_TAUNT_3, guid, None, -1),
+            22 => {
+                if !eranikus.is_empty() {
+                    self.do_script_text(REMU_SAY_ERANIKUS_TAUNT_4, eranikus, None, -1);
+                }
+            }
+            23 => {
+                if !eranikus.is_empty() {
+                    self.do_script_text(REMU_EMOTE_ATTACK, eranikus, None, -1);
+                }
+            }
+            24 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(REMU_SAY_DEFEND_1, guid, Some(player), -1);
+                }
+                if !eranikus.is_empty() {
+                    if let Some(p) = REMU_ERANIKUS_LOCS.get(1) {
+                        self.creature_move_point(
+                            eranikus,
+                            REMU_POINT_FLIGHT,
+                            Position::new(p[0], p[1], p[2], p[3]),
+                            MOVE_PATHFINDING,
+                            0.0,
+                            0.0,
+                        );
+                    }
+                }
+            }
+            28 => {
+                self.do_script_text(REMU_SAY_DEFEND_2, guid, None, -1);
+                if !eranikus.is_empty() {
+                    self.set_facing_to_object(guid, eranikus);
+                    self.set_facing_to_object(eranikus, guid);
+                }
+            }
+            29 => {
+                if !eranikus.is_empty() {
+                    self.do_script_text(REMU_SAY_ERANIKUS_SHADOWS, eranikus, None, -1);
+                }
+            }
+            30 => {
+                self.do_script_text(REMU_SAY_DEFEND_3, guid, None, -1);
+                self.escort_set_paused(guid, true);
+                if let Some(s) = self.remulos_state_mut(guid) {
+                    s.shade_ms = 5000;
+                }
+                if !eranikus.is_empty() {
+                    self.set_facing_to_object(guid, eranikus);
+                }
+            }
+            31 => self.escort_set_paused(guid, true),
+            _ => {}
+        }
+    }
+
+    /// `DoHandleOutro` (`:407-416`): quest credit + outro timer.
+    pub(crate) fn remulos_handle_outro(&mut self, guid: ObjectGuid, target: ObjectGuid) {
+        if let Some(player) = self.escort_player(guid) {
+            let pos = self.unit_position(target).unwrap_or_default();
+            self.group_event_happens(player, REMU_QUEST_NIGHTMARE, pos);
+        }
+        self.object_remove_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            REMU_UNIT_FLAG_PVP,
+        );
+        if let Some(s) = self.remulos_state_mut(guid) {
+            s.outro_ms = 3000;
+        }
+    }
+
+    /// Nightmare `UpdateEscortAI` (`:418-584`): outro, shade waves,
+    /// transition, heal/starfire; melee rides the generic AI.
+    #[allow(clippy::too_many_lines)] // fork UpdateAI transcription
+    pub(crate) fn remulos_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.escort_quest_id(guid) != REMU_QUEST_NIGHTMARE {
+            return;
+        }
+        // Outro (`:422-448`).
+        let outro_due = match self.remulos_state_mut(guid) {
+            Some(s) => {
+                if s.outro_ms == 0 {
+                    false
+                } else if s.outro_ms < diff_ms {
+                    true
+                } else {
+                    s.outro_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if outro_due {
+            let phase = self.remulos_state_mut(guid).map_or(0, |s| s.outro_phase);
+            if phase == 0 {
+                self.do_script_text(REMU_SAY_OUTRO_1, guid, None, -1);
+                if let Some(s) = self.remulos_state_mut(guid) {
+                    s.outro_ms = 3000;
+                }
+            } else {
+                self.do_script_text(REMU_SAY_OUTRO_2, guid, None, -1);
+                // Commented `ForcedDespawn(3000)` stays dropped;
+                // `NearTeleportTo(home)` + `ForcedDespawn()` land
+                // (`:439-440`).
+                if let Some(home) = self.creature(guid).map(|c| c.home_position) {
+                    self.teleport_creature_in_map(guid, home);
+                }
+                self.disappear_and_die(guid);
+                if let Some(s) = self.remulos_state_mut(guid) {
+                    s.outro_ms = 0;
+                }
+            }
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.outro_phase += 1;
+            }
+        }
+        // Shade waves (`:450-526`).
+        let shade_due = match self.remulos_state_mut(guid) {
+            Some(s) => {
+                if s.shade_ms == 0 {
+                    false
+                } else if s.shade_ms < diff_ms {
+                    true
+                } else {
+                    s.shade_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if shade_due {
+            self.remulos_shade_wave(guid);
+        }
+        // Transition (`:528-543`).
+        let transition_due = match self.remulos_state_mut(guid) {
+            Some(s) => {
+                if s.transition_ms == 0 {
+                    false
+                } else if s.transition_ms < diff_ms {
+                    true
+                } else {
+                    s.transition_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if transition_due {
+            const UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
+            let eranikus = self
+                .remulos_state_mut(guid)
+                .map_or(ObjectGuid::EMPTY, |s| s.eranikus);
+            if !eranikus.is_empty() {
+                if let Some(s) = self.remulos_state_mut(guid) {
+                    s.transition_ms = 0;
+                }
+                self.set_walk(eranikus, true);
+                self.object_remove_flag(
+                    eranikus,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    UNIT_FLAG_SPAWNING,
+                );
+                self.attack_start(eranikus, guid);
+            }
+        }
+        // Combat gate (`:546-547`).
+        if self.current_victim(guid).is_none() {
+            return;
+        }
+        // Heal rotation (`:549-570`): lowest-hp friendly in 100,
+        // always re-arms 10000.
+        let heal_due = match self.remulos_state_mut(guid) {
+            Some(s) => {
+                if s.heal_ms < diff_ms {
+                    true
+                } else {
+                    s.heal_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if heal_due {
+            if let Some(target) = self.lowest_hp_friendly(guid, REMU_HEAL_RADIUS, 0, None) {
+                match self.rng.urand(0, 2) {
+                    0 => {
+                        let _ = self.do_cast_spell_if_can(
+                            guid,
+                            REMU_SPELL_HEALING_TOUCH,
+                            CastTarget::Unit(target),
+                        );
+                    }
+                    1 => {
+                        let _ = self.do_cast_spell_if_can(
+                            guid,
+                            REMU_SPELL_REJUVENATION,
+                            CastTarget::Unit(target),
+                        );
+                    }
+                    _ => {
+                        let _ = self.do_cast_spell_if_can(
+                            guid,
+                            REMU_SPELL_REGROWTH,
+                            CastTarget::Unit(target),
+                        );
+                    }
+                }
+            }
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.heal_ms = 10_000;
+            }
+        }
+        // Starfire (`:571-580`): random target, CAST_OK re-arms 20000.
+        let star_due = match self.remulos_state_mut(guid) {
+            Some(s) => {
+                if s.starfire_ms < diff_ms {
+                    true
+                } else {
+                    s.starfire_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if star_due {
+            const ATTACKING_TARGET_RANDOM: u32 = 0;
+            if let Some(target) = self.select_attacking_target(guid, ATTACKING_TARGET_RANDOM, 0, 0)
+                && self.do_cast_spell_if_can(guid, REMU_SPELL_STARFIRE, CastTarget::Unit(target))
+                && let Some(s) = self.remulos_state_mut(guid)
+            {
+                s.starfire_ms = 20_000;
+            }
+        }
+    }
+
+    /// Shade wave tick (`:453-525`).
+    fn remulos_shade_wave(&mut self, guid: ObjectGuid) {
+        let first_wave = self.remulos_state_mut(guid).is_some_and(|s| s.first_wave);
+        let eranikus = self
+            .remulos_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.eranikus);
+        if first_wave {
+            // First wave: 4 inside-the-house shades, dead-despawn.
+            for p in REMU_SHADOW_LOCS.iter().take(REMU_MAX_SHADOWS as usize) {
+                self.summon_creature(
+                    REMU_NPC_PHANTASM,
+                    Position::new(p[0], p[1], p[2], 0.0),
+                    guid,
+                    REMU_SUMMON_DEAD_DESPAWN,
+                    0,
+                );
+            }
+            if !eranikus.is_empty() {
+                self.do_script_text(REMU_SAY_ERANIKUS_ATTACK_1, eranikus, None, -1);
+            }
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.summon_count += 1;
+                s.first_wave = false;
+            }
+            self.escort_set_paused(guid, false);
+        }
+        let summon_count = self.remulos_state_mut(guid).map_or(0, |s| s.summon_count);
+        if summon_count < REMU_MAX_SUMMON_TURNS {
+            let n = self.rng.urand(3, REMU_MAX_SHADOWS);
+            if summon_count % 2 == 0 {
+                if let Some(player) = self.escort_player(guid) {
+                    if let Some(ppos) = self.unit_position(player) {
+                        for _ in 0..n {
+                            // `+ 2` Z (`:493`).
+                            if let Some(p) = self.random_point(
+                                Position::new(ppos.x, ppos.y, ppos.z + 2.0, 0.0),
+                                20.0,
+                            ) {
+                                self.summon_creature(
+                                    REMU_NPC_PHANTASM,
+                                    Position::new(p.x, p.y, p.z, 0.0),
+                                    guid,
+                                    REMU_SUMMON_TIMED_OUT_OF_COMBAT,
+                                    30_000,
+                                );
+                            }
+                        }
+                    }
+                }
+            } else {
+                let spot = self.rng.urand(3, 5) as usize;
+                if let Some(base) = REMU_SHADOW_LOCS.get(spot) {
+                    for _ in 0..n {
+                        if let Some(p) =
+                            self.random_point(Position::new(base[0], base[1], base[2], 0.0), 10.0)
+                        {
+                            self.summon_creature(
+                                REMU_NPC_PHANTASM,
+                                Position::new(p.x, p.y, p.z, 0.0),
+                                guid,
+                                REMU_SUMMON_TIMED_OUT_OF_COMBAT,
+                                50_000,
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.summon_count += 1;
+            }
+        }
+        let summon_count = self.remulos_state_mut(guid).map_or(0, |s| s.summon_count);
+        if summon_count == REMU_MAX_SUMMON_TURNS {
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.shade_ms = 0;
+            }
+            if !eranikus.is_empty() {
+                if let Some(p) = REMU_ERANIKUS_LOCS.get(2) {
+                    self.creature_move_point(
+                        eranikus,
+                        REMU_POINT_COMBAT,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        MOVE_PATHFINDING,
+                        0.0,
+                        0.0,
+                    );
+                }
+                self.remove_auras_by_caster_spell(eranikus, REMU_AURA_HOVER, eranikus);
+            }
+        } else {
+            let shade = self.rng.urand(20_000, 30_000);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.shade_ms = shade;
+            }
+        }
+    }
+
+    /// Waking Legends `UpdateAI` (`:586-890`): the move/say/cast
+    /// dialogue machine. Steps 0-4 walk the lake path; step 5 is the
+    /// Malfurion dialogue chain; the tail teleports home, credits the
+    /// quest, and respawns.
+    #[allow(clippy::too_many_lines)] // fork UpdateAI transcription
+    pub(crate) fn remulos_wl_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.escort_quest_id(guid) != REMU_QUEST_WAKING {
+            return;
+        }
+        let Some(player) = self.escort_player(guid) else {
+            return;
+        };
+        if self.kal_player_quest_status(player, REMU_QUEST_WAKING) != REMU_QUEST_INCOMPLETE {
+            return;
+        }
+        let started = self.remulos_state_mut(guid).is_some_and(|s| s.wl_started);
+        if !started {
+            self.escort_set_paused(guid, true);
+            self.do_script_text(REMU_SAY_1, guid, Some(player), -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.saying_ms = 3000;
+                s.wl_started = true;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.saying_ms) {
+            if let Some(p) = REMU_WL_PATH.first() {
+                self.creature_move_point(
+                    guid,
+                    0,
+                    Position::new(p[0], p[1], p[2], 0.0),
+                    MOVE_PATHFINDING,
+                    0.0,
+                    0.0,
+                );
+            }
+            let back = self
+                .remulos_state_mut(guid)
+                .is_some_and(|s| s.return_initial);
+            if !back {
+                if let Some(s) = self.remulos_state_mut(guid) {
+                    s.move_ms[0] = 7000;
+                }
+            } else if let Some(s) = self.remulos_state_mut(guid) {
+                s.initial_ms = 6000;
+            }
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.saying_ms = 0;
+            }
+        }
+        for i in 0..4 {
+            let fired = self.remulos_tick_once(guid, diff_ms, |s| &mut s.move_ms[i]);
+            if !fired {
+                continue;
+            }
+            let back = self
+                .remulos_state_mut(guid)
+                .is_some_and(|s| s.return_initial);
+            let dest_id = (i + 1) as u32;
+            if let Some(p) = REMU_WL_PATH.get(i + 1) {
+                self.creature_move_point(
+                    guid,
+                    dest_id,
+                    Position::new(p[0], p[1], p[2], 0.0),
+                    MOVE_PATHFINDING,
+                    0.0,
+                    0.0,
+                );
+            }
+            if back {
+                let arm: Option<(usize, u32)> = match i {
+                    1 => Some((0, 8000)),
+                    2 => Some((1, 1000)),
+                    // `0` and the default both idle.
+                    _ => None,
+                };
+                if i == 0 {
+                    if let Some(s) = self.remulos_state_mut(guid) {
+                        s.saying_ms = 7000;
+                    }
+                } else if let Some((slot, timer)) = arm {
+                    if let Some(s) = self.remulos_state_mut(guid) {
+                        s.move_ms[slot] = timer;
+                    }
+                }
+            } else {
+                let arm = [(1, 9000), (2, 8000), (3, 5000), (4, 4000)][i];
+                if let Some(s) = self.remulos_state_mut(guid) {
+                    s.move_ms[arm.0] = arm.1;
+                }
+            }
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.move_ms[i] = 0;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.move_ms[4]) {
+            self.do_script_text(REMU_SAY_2, guid, Some(player), -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.cast_ms = 7000;
+                s.move_ms[4] = 0;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.cast_ms) {
+            // `DoCast` (`:692`): unconditional; the if-can gate is the
+            // lane's nearest equivalent.
+            let _ = self.do_cast_spell_if_can(guid, REMU_SPELL_THROW_OBJECT, CastTarget::SelfCast);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.malfurion_ms = 8000;
+                s.cast_ms = 0;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.malfurion_ms) {
+            let p = REMU_MALFURION_SPOT;
+            self.summon_creature(
+                REMU_NPC_MALFURION,
+                Position::new(p[0], p[1], p[2], p[3]),
+                guid,
+                REMU_SUMMON_TIMED_DESPAWN,
+                96_000,
+            );
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.malfurion_ms = 0;
+                s.dialogs_ms[0] = 3000;
+            }
+        }
+        // Dialogue chain (`:712-858`), including the oracle's doubled
+        // `TabDialogsTimer[5]` check: the first block re-arms `[6]`
+        // while the second decrements the same slot each tick and can
+        // never fire its `REMU_SAY_6` (`:793-803`).
+        self.remulos_wl_dialogs(guid, diff_ms);
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.initial_ms) {
+            if let Some(p) = REMU_WL_PATH.get(5) {
+                self.creature_move_point(
+                    guid,
+                    5,
+                    Position::new(p[0], p[1], p[2], 0.0),
+                    MOVE_PATHFINDING,
+                    0.0,
+                    0.0,
+                );
+            }
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.initial_ms = 0;
+                s.quest_complete_ms = 11_000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.quest_complete_ms) {
+            const UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x0000_0002;
+            if let Some(home) = self.creature(guid).map(|c| c.home_position) {
+                self.teleport_creature_in_map(guid, home);
+            }
+            let pos = self.unit_position(guid).unwrap_or_default();
+            if self.kal_player_quest_status(player, REMU_QUEST_WAKING) == REMU_QUEST_INCOMPLETE {
+                self.group_event_happens(player, REMU_QUEST_WAKING, pos);
+            }
+            self.object_add_flag(
+                guid,
+                u32::from(offsets::UNIT_NPC_FLAGS),
+                UNIT_NPC_FLAG_QUESTGIVER,
+            );
+            self.disappear_and_die(guid);
+            self.respawn_creature(guid);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.quest_complete_ms = 0;
+            }
+        }
+    }
+
+    /// Single countdown cell: true when it elapses this tick.
+    /// A zero cell never fires (every WL cell is armed before use).
+    fn remulos_tick_once(
+        &mut self,
+        guid: ObjectGuid,
+        diff_ms: u32,
+        cell: impl FnOnce(&mut RemulosAi) -> &mut u32,
+    ) -> bool {
+        let Some(s) = self.remulos_state_mut(guid) else {
+            return false;
+        };
+        let slot = cell(s);
+        if *slot == 0 {
+            return false;
+        }
+        if *slot < diff_ms {
+            *slot = 0;
+            return true;
+        }
+        *slot -= diff_ms;
+        false
+    }
+
+    /// WL dialogue chain (`:712-858`). The oracle checks
+    /// `TabDialogsTimer[5]` twice in a row: the first block says
+    /// `MALF_3` and clears the slot, so the second block (which would
+    /// say `SAY_6`) only double-decrements it and never fires. Both
+    /// blocks land verbatim.
+    fn remulos_wl_dialogs(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let malfurion = self
+            .remulos_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.malfurion);
+        let malfurion_live = !malfurion.is_empty() && self.creatures.contains_key(&malfurion);
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[0]) {
+            self.do_script_text(REMU_SAY_3, guid, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[1] = 3000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[1]) && malfurion_live {
+            self.do_script_text(REMU_SAY_MALF_1, malfurion, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[2] = 8000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[2]) {
+            self.do_script_text(REMU_SAY_4, guid, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[3] = 13_000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[3]) && malfurion_live {
+            self.do_script_text(REMU_SAY_MALF_2, malfurion, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[4] = 16_000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[4]) {
+            self.do_script_text(REMU_SAY_5, guid, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[5] = 10_000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[5]) && malfurion_live {
+            self.do_script_text(REMU_SAY_MALF_3, malfurion, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[6] = 11_000;
+            }
+        }
+        // Second `[5]` check (`:793-803`): dead while the first fires,
+        // double-decrement otherwise.
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[5]) {
+            self.do_script_text(REMU_SAY_6, guid, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[6] = 15_000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[6]) && malfurion_live {
+            self.do_script_text(REMU_SAY_MALF_4, malfurion, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[7] = 21_000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[7]) && malfurion_live {
+            self.do_script_text(REMU_SAY_MALF_5, malfurion, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[8] = 12_000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[8]) {
+            self.do_script_text(REMU_SAY_7, guid, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.dialogs_ms[9] = 9000;
+            }
+        }
+        if self.remulos_tick_once(guid, diff_ms, |s| &mut s.dialogs_ms[9]) {
+            self.do_script_text(REMU_SAY_8, guid, None, -1);
+            if let Some(s) = self.remulos_state_mut(guid) {
+                s.return_initial = true;
+                s.move_ms[2] = 7000;
+            }
+        }
+    }
+}
+
+/// `npc_plains_vision` (`mulgore.cpp:31-56`): playerless self-starting
+/// escort with no waypoints; melee rides the generic AI. Quest id 0
+/// means no fail arm (framework skips fail on quest 0).
+pub(crate) struct PlainsVisionAi {
+    pub(super) engaged: bool,
+}
+impl PlainsVisionAi {
+    pub(super) fn new() -> Self {
+        Self { engaged: false }
+    }
+}
+
+impl Map {
+    fn plains_vision_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut PlainsVisionAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::PlainsVision(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `UpdateEscortAI` (`:44-54`): first tick starts the escort, then
+    /// melee (which rides the generic AI loop).
+    pub(crate) fn plains_vision_escort_update(&mut self, guid: ObjectGuid) {
+        let engaged = self
+            .plains_vision_state_mut(guid)
+            .is_some_and(|s| s.engaged);
+        if !engaged {
+            if let Some(s) = self.plains_vision_state_mut(guid) {
+                s.engaged = true;
+            }
+            // `Start(false, 0, nullptr, false)` (`:47`).
+            self.escort_start(guid, false, None, 0, false, false);
+        }
+    }
+}
+
+/// `npc_yehkinya` (`tanaris.cpp:293-301`).
+pub(crate) const YEH_SAY_EVENT_2: i32 = 10457;
+pub(crate) const YEH_SPELL_TRANSFORM_VISUAL: u32 = 24085;
+// `QUEST_HAKKAR` (8181) + `SAY_EVENT_1` (10456) live in the rewarded arm.
+pub(crate) const YEH_DISPLAY_TROLL: u32 = 7902;
+pub(crate) const YEH_DISPLAY_BAT: u32 = 1336;
+pub(crate) const YEH_EQUIPMENT_GOSSIP: u32 = 1315;
+pub(crate) const YEH_VIRTUAL_SLOT_0: u16 = 0;
+/// `npc_yehkinyaAI` state (`:307-309`).
+pub(crate) struct YehkinyaAi {
+    pub(super) event_ms: u32,
+    pub(super) event_started: bool,
+}
+impl YehkinyaAi {
+    pub(super) fn new() -> Self {
+        Self {
+            event_ms: 0,
+            event_started: false,
+        }
+    }
+}
+
+impl Map {
+    fn yehkinya_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut YehkinyaAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Yehkinya(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Display swap helper (`SetDisplayId`): writes display + native
+    /// display, mirroring `creature_update_entry` (`customs.rs:170`).
+    fn kal_set_display_id(&mut self, guid: ObjectGuid, display_id: u32) {
+        if let Some(u) = self.unit_base_mut(guid) {
+            u.values()
+                .set_u32(offsets::UNIT_FIELD_DISPLAYID, display_id);
+            u.values()
+                .set_u32(offsets::UNIT_FIELD_NATIVEDISPLAYID, display_id);
+        }
+    }
+
+    /// `Reset` (`:311-319`): gossip equipment + troll display, walk,
+    /// grounded (`SetFly(false)` is a movement flag with no lane bit).
+    pub(crate) fn yehkinya_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.yehkinya_state_mut(guid) {
+            s.event_started = false;
+            s.event_ms = 0;
+        }
+        self.set_virtual_item_by_id(guid, YEH_VIRTUAL_SLOT_0, YEH_EQUIPMENT_GOSSIP);
+        self.kal_set_display_id(guid, YEH_DISPLAY_TROLL);
+        self.set_walk(guid, false);
+    }
+
+    /// `WaypointReached` (`:321-338`): point 1 opens the transform event.
+    pub(crate) fn yehkinya_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        if point == 1 {
+            self.set_walk(guid, false);
+            if let Some(s) = self.yehkinya_state_mut(guid) {
+                s.event_started = true;
+                s.event_ms = 3000;
+            }
+            self.set_virtual_item_by_id(guid, YEH_VIRTUAL_SLOT_0, 0);
+            let _ =
+                self.do_cast_spell_if_can(guid, YEH_SPELL_TRANSFORM_VISUAL, CastTarget::SelfCast);
+            self.kal_set_display_id(guid, YEH_DISPLAY_BAT);
+            self.escort_set_paused(guid, true);
+        }
+    }
+
+    /// `UpdateEscortAI` (`:340-356`): unpause + say every 15s while
+    /// the event runs (the re-arm means the say repeats).
+    pub(crate) fn yehkinya_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let (started, timer) = self
+            .yehkinya_state_mut(guid)
+            .map_or((false, 0), |s| (s.event_started, s.event_ms));
+        if !started {
+            return;
+        }
+        if timer >= diff_ms {
+            if let Some(s) = self.yehkinya_state_mut(guid) {
+                s.event_ms -= diff_ms;
+            }
+            return;
+        }
+        self.escort_set_paused(guid, false);
+        self.do_script_text(YEH_SAY_EVENT_2, guid, None, -1);
+        self.set_walk(guid, false);
+        if let Some(s) = self.yehkinya_state_mut(guid) {
+            s.event_ms = 15_000;
+        }
+    }
+}
+
+/// `npc_gilthares` (`the_barrens.cpp:68-84`).
+pub(crate) const GIL_QUEST_FREE: u32 = 898;
+pub(crate) const GIL_AREA_MERCHANT_COAST: u32 = 391;
+pub(crate) const GIL_SAY_AT_LAST: i32 = 1066;
+pub(crate) const GIL_SAY_PROCEED: i32 = 1067;
+pub(crate) const GIL_SAY_FREEBOOTERS: i32 = 1068;
+pub(crate) const GIL_SAY_AGGRO_1: i32 = 1074;
+pub(crate) const GIL_SAY_AGGRO_2: i32 = 1075;
+pub(crate) const GIL_SAY_AGGRO_3: i32 = 1072;
+pub(crate) const GIL_SAY_AGGRO_4: i32 = 1073;
+pub(crate) const GIL_SAY_ALMOST: i32 = 1069;
+pub(crate) const GIL_SAY_SWEET: i32 = 1070;
+pub(crate) const GIL_SAY_FREED: i32 = 1071;
+/// `FACTION_ESCORT_H_NEUTRAL_ACTIVE` (`ScriptMgr.h:99`).
+// `FACTION_ESCORT_H_NEUTRAL_ACTIVE` (232) lives in the accept arm.
+/// `npc_giltharesAI`: stateless (`SAY_GIL_START` 1065 lives in the
+/// `script_hooks` accept arm).
+pub(crate) struct GiltharesAi;
+impl GiltharesAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+impl Map {
+    /// `JustRespawned` (`:92-96`): NPC-immune (base rides the framework).
+    pub(crate) fn gilthares_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `WaypointReached` (`:98-127`).
+    pub(crate) fn gilthares_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        let Some(player) = self.escort_player(guid) else {
+            return;
+        };
+        match point {
+            16 => self.do_script_text(GIL_SAY_AT_LAST, guid, Some(player), -1),
+            17 => self.do_script_text(GIL_SAY_PROCEED, guid, Some(player), -1),
+            18 => self.do_script_text(GIL_SAY_FREEBOOTERS, guid, Some(player), -1),
+            37 => self.do_script_text(GIL_SAY_ALMOST, guid, Some(player), -1),
+            47 => self.do_script_text(GIL_SAY_SWEET, guid, Some(player), -1),
+            53 => {
+                self.do_script_text(GIL_SAY_FREED, guid, Some(player), -1);
+                let pos = self.unit_position(guid).unwrap_or_default();
+                self.group_event_happens(player, GIL_QUEST_FREE, pos);
+            }
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`:129-155`): 1-in-4, non-player attackers in area 391 only.
+    pub(crate) fn gilthares_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if self.rng.urand(0, 3) != 0 {
+            return;
+        }
+        if self.player(who).is_some() {
+            return;
+        }
+        let area = self
+            .unit_position(guid)
+            .map_or(0, |p| self.zone_and_area_id(p).1);
+        if area != GIL_AREA_MERCHANT_COAST {
+            return;
+        }
+        match self.rng.urand(0, 3) {
+            0 => self.do_script_text(GIL_SAY_AGGRO_1, guid, Some(who), -1),
+            1 => self.do_script_text(GIL_SAY_AGGRO_2, guid, Some(who), -1),
+            2 => self.do_script_text(GIL_SAY_AGGRO_3, guid, Some(who), -1),
+            _ => self.do_script_text(GIL_SAY_AGGRO_4, guid, Some(who), -1),
+        }
+    }
+}
+
+/// `npc_wizzlecranks_shredder` (`the_barrens.cpp:412-427`).
+pub(crate) const WIZ_QUEST_ESCAPE: u32 = 863;
+pub(crate) const WIZ_SAY_STARTUP_1: i32 = 1039;
+pub(crate) const WIZ_SAY_STARTUP_2: i32 = 1032;
+pub(crate) const WIZ_SAY_MERCENARY: i32 = 1040;
+pub(crate) const WIZ_SAY_PROGRESS_1: i32 = 1033;
+pub(crate) const WIZ_SAY_PROGRESS_2: i32 = 1043;
+pub(crate) const WIZ_SAY_PROGRESS_3: i32 = 1041;
+pub(crate) const WIZ_SAY_END: i32 = 1044;
+// `FACTION_RATCHET` (637) lives in the `script_hooks` accept arm.
+pub(crate) const WIZ_NPC_PILOT: u32 = 3451;
+pub(crate) const WIZ_NPC_MERCENARY: u32 = 3282;
+// `SAY_START` (1031) lives in the `script_hooks` accept arm.
+pub(crate) const WIZ_MERC_SPOTS: [[f32; 4]; 2] = [
+    [1128.489, -3037.611, 92.701, 1.472],
+    [1160.172, -2980.168, 97.313, 3.690],
+];
+/// `TEMPSUMMON_*` (`ObjectDefines.h:61-67`).
+pub(crate) const WIZ_SUMMON_OUT_OF_COMBAT: u32 = 4;
+pub(crate) const WIZ_SUMMON_TIMED_DESPAWN: u32 = 3;
+
+/// `npc_wizzlecranks_shredderAI` state (`:429-441`): post-event machine.
+/// Fresh state arms timer 1000; `Reset` re-arms while not escorting
+/// (and stands a dead shredder back up, `:446-448`).
+pub(crate) struct WizzleAi {
+    pub(super) armed: bool,
+    pub(super) timer_ms: u32,
+    pub(super) step: u32,
+}
+impl WizzleAi {
+    pub(super) fn new() -> Self {
+        Self {
+            armed: false,
+            timer_ms: 1000,
+            step: 0,
+        }
+    }
+}
+
+impl Map {
+    fn wizzle_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut WizzleAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Wizzle(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `Reset` (`:443-454`).
+    pub(crate) fn wizzle_reset(&mut self, guid: ObjectGuid) {
+        if self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        // `isDead()` (`:446`): a dead shredder stands back up.
+        if self.creature(guid).is_some_and(|c| !c.unit.is_alive()) {
+            self.set_stand_state(guid, STAND_STATE_STAND);
+        }
+        if let Some(s) = self.wizzle_state_mut(guid) {
+            s.armed = false;
+            s.timer_ms = 1000;
+            s.step = 0;
+        }
+    }
+
+    /// `WaypointReached` (`:456-479`).
+    pub(crate) fn wizzle_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            0 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(WIZ_SAY_STARTUP_1, guid, Some(player), -1);
+                }
+            }
+            9 => {
+                // `SetRun(false)` (`:465`): walk.
+                self.set_walk(guid, true);
+            }
+            17 => {
+                if let Some(merc) = self.summon_creature(
+                    WIZ_NPC_MERCENARY,
+                    Position::new(
+                        WIZ_MERC_SPOTS[0][0],
+                        WIZ_MERC_SPOTS[0][1],
+                        WIZ_MERC_SPOTS[0][2],
+                        WIZ_MERC_SPOTS[0][3],
+                    ),
+                    guid,
+                    WIZ_SUMMON_OUT_OF_COMBAT,
+                    120_000,
+                ) {
+                    self.do_script_text(WIZ_SAY_MERCENARY, merc, None, -1);
+                    let p = WIZ_MERC_SPOTS[1];
+                    self.summon_creature(
+                        WIZ_NPC_MERCENARY,
+                        Position::new(p[0], p[1], p[2], p[3]),
+                        guid,
+                        WIZ_SUMMON_OUT_OF_COMBAT,
+                        120_000,
+                    );
+                }
+            }
+            24 => {
+                if let Some(s) = self.wizzle_state_mut(guid) {
+                    s.armed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `WaypointStart` (`:480-494`).
+    pub(crate) fn wizzle_waypoint_start(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            9 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(WIZ_SAY_STARTUP_2, guid, Some(player), -1);
+                }
+            }
+            18 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(WIZ_SAY_PROGRESS_1, guid, Some(player), -1);
+                }
+                // `SetRun()` (`:491`).
+                self.set_walk(guid, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// `JustSummoned` (`:496-506`): Pilot Wizz lays the shredder out
+    /// (dead + faction restore); mercenaries attack the shredder.
+    pub(crate) fn wizzle_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        match self.creature(created).map_or(0, |c| c.info.entry) {
+            WIZ_NPC_PILOT => {
+                const STAND_STATE_DEAD: u8 = 7;
+                self.set_stand_state(summoner, STAND_STATE_DEAD);
+                // `RestoreFaction` (`:501`): back to the template
+                // faction (the accept set 637 directly, no temp record).
+                self.clear_temporary_faction(summoner);
+            }
+            WIZ_NPC_MERCENARY => self.attack_start(created, summoner),
+            _ => {}
+        }
+    }
+
+    /// `UpdateEscortAI` post-event (`:508-544`): out-of-combat says,
+    /// quest credit, Pilot Wizz summon at 0,0,0, home reset.
+    pub(crate) fn wizzle_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        let post = self.wizzle_state_mut(guid).is_some_and(|s| s.armed);
+        if !post {
+            return;
+        }
+        let (timer, count) = self
+            .wizzle_state_mut(guid)
+            .map_or((0, 0), |s| (s.timer_ms, s.step));
+        if timer >= diff_ms {
+            if let Some(s) = self.wizzle_state_mut(guid) {
+                s.timer_ms -= diff_ms;
+            }
+            return;
+        }
+        match count {
+            0 => self.do_script_text(WIZ_SAY_PROGRESS_2, guid, None, -1),
+            1 => self.do_script_text(WIZ_SAY_PROGRESS_3, guid, None, -1),
+            2 => self.do_script_text(WIZ_SAY_END, guid, None, -1),
+            _ => {
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, WIZ_QUEST_ESCAPE, pos);
+                }
+                // Literal 0,0,0,0 summon (`:530`).
+                self.summon_creature(
+                    WIZ_NPC_PILOT,
+                    Position::new(0.0, 0.0, 0.0, 0.0),
+                    guid,
+                    WIZ_SUMMON_TIMED_DESPAWN,
+                    180_000,
+                );
+                // `ResetHomePosition()` (`:535`) restores the DB/summon
+                // home (`Creature.cpp:3438-3444`); nothing in the
+                // escort alters home, so this is a no-op.
+            }
+        }
+        if let Some(s) = self.wizzle_state_mut(guid) {
+            s.step += 1;
+            s.timer_ms = 5000;
+        }
+    }
+}
+
+/// `npc_lakota_windsong` (`thousand_needles.cpp:37-55`).
+// `SAY_LAKO_START` (5926) lives in the `script_hooks` accept arm.
+pub(crate) const LAKOTA_SAY_LOOK_OUT: i32 = 5927;
+pub(crate) const LAKOTA_SAY_HERE_COME: i32 = 5928;
+pub(crate) const LAKOTA_SAY_MORE: i32 = 5929;
+pub(crate) const LAKOTA_SAY_END: i32 = 5930;
+pub(crate) const LAKOTA_QUEST_FREE_AT_LAST: u32 = 4904;
+pub(crate) const LAKOTA_NPC_GRIM_BANDIT: u32 = 10758;
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`).
+pub(crate) const LAKOTA_SUMMON_TIMED_OR_DEAD: u32 = 1;
+pub(crate) const LAKOTA_BANDIT_LOCS: [[f32; 3]; 6] = [
+    [-4_905.479_5, -2_062.732_7, 84.352],
+    [-4_915.201, -2_073.528_3, 84.733],
+    [-4_878.883_3, -1_986.947_9, 91.966],
+    [-4_877.504, -1_966.113_4, 91.859],
+    [-4_767.985_4, -1_873.169_2, 90.192],
+    [-4_788.861_3, -1_888.007_8, 89.888],
+];
+/// `npc_lakota_windsongAI`: stateless (Reset is empty `:60`;
+/// `SAY_LAKO_START` lives in the `script_hooks` accept arm).
+pub(crate) struct LakotaAi;
+impl LakotaAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+impl Map {
+    /// `JustRespawned` (`:88-91`): NPC-immune (base rides the framework).
+    pub(crate) fn lakota_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `DoSpawnBandits` (`:94-98`): two bandits per ambush id.
+    fn lakota_spawn_bandits(&mut self, guid: ObjectGuid, ambush_id: usize) {
+        for p in LAKOTA_BANDIT_LOCS.iter().skip(ambush_id).take(2) {
+            self.summon_creature(
+                LAKOTA_NPC_GRIM_BANDIT,
+                Position::new(p[0], p[1], p[2], 0.0),
+                guid,
+                LAKOTA_SUMMON_TIMED_OR_DEAD,
+                20_000,
+            );
+        }
+    }
+
+    /// `WaypointReached` (`:62-86`).
+    pub(crate) fn lakota_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            8 => {
+                self.do_script_text(LAKOTA_SAY_LOOK_OUT, guid, None, -1);
+                self.lakota_spawn_bandits(guid, 0);
+            }
+            14 => {
+                self.do_script_text(LAKOTA_SAY_HERE_COME, guid, None, -1);
+                self.lakota_spawn_bandits(guid, 2);
+            }
+            21 => {
+                self.do_script_text(LAKOTA_SAY_MORE, guid, None, -1);
+                self.lakota_spawn_bandits(guid, 4);
+            }
+            45 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(LAKOTA_SAY_END, guid, None, -1);
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, LAKOTA_QUEST_FREE_AT_LAST, pos);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `npc_paoka_swiftmountain` (`thousand_needles.cpp:122-132`).
+// `SAY_START` (5648) lives in the `script_hooks` accept arm.
+pub(crate) const PAOKA_SAY_WYVERN: i32 = 5654;
+pub(crate) const PAOKA_SAY_COMPLETE: i32 = 5683;
+pub(crate) const PAOKA_QUEST_HOMEWARD: u32 = 4770;
+pub(crate) const PAOKA_NPC_WYVERN: u32 = 4107;
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (`ObjectDefines.h:61`).
+pub(crate) const PAOKA_SUMMON_TIMED_OR_DEAD: u32 = 1;
+pub(crate) const PAOKA_WYVERN_LOCS: [[f32; 3]; 3] = [
+    [-4990.606, -906.057, -5.343],
+    [-4970.241, -927.378, -4.951],
+    [-4985.364, -952.528, -5.199],
+];
+/// `npc_paoka_swiftmountainAI`: stateless (Reset is empty `:138`;
+/// `SAY_START` lives in the `script_hooks` accept arm).
+pub(crate) struct PaokaAi;
+impl PaokaAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+impl Map {
+    /// `JustRespawned` (`:158-162`): NPC-immune (base rides the framework).
+    pub(crate) fn paoka_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `DoSpawnWyvern` (`:164-168`).
+    fn paoka_spawn_wyverns(&mut self, guid: ObjectGuid) {
+        for p in PAOKA_WYVERN_LOCS {
+            self.summon_creature(
+                PAOKA_NPC_WYVERN,
+                Position::new(p[0], p[1], p[2], 0.0),
+                guid,
+                PAOKA_SUMMON_TIMED_OR_DEAD,
+                20_000,
+            );
+        }
+    }
+
+    /// `WaypointReached` (`:140-156`).
+    pub(crate) fn paoka_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            15 => {
+                self.do_script_text(PAOKA_SAY_WYVERN, guid, None, -1);
+                self.paoka_spawn_wyverns(guid);
+            }
+            26 => self.do_script_text(PAOKA_SAY_COMPLETE, guid, None, -1),
+            27 => {
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, PAOKA_QUEST_HOMEWARD, pos);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `npc_a_me_01` (`ungoro_crater.cpp:27-36`).
+pub(crate) const AME_QUEST_CHIP: u32 = 4245;
+pub(crate) const AME_NPC_ROBOT: u32 = 9624;
+pub(crate) const AME_SAY_START: i32 = 1309;
+pub(crate) const AME_SAY_AGGRO_1: i32 = 1308;
+pub(crate) const AME_SAY_AGGRO_2: i32 = 1371;
+pub(crate) const AME_SAY_AGGRO_3: i32 = 1370;
+pub(crate) const AME_SAY_COMPLETE: i32 = 1315;
+/// `npc_a_me_01AI`: stateless.
+pub(crate) struct AmeAi;
+impl AmeAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+impl Map {
+    /// `JustRespawned` (`:52-57`): walk speed + NPC-immune (base rides
+    /// the framework).
+    pub(crate) fn ame_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+        self.set_walk(guid, true);
+    }
+
+    /// `WaypointReached` (`:59-99`).
+    pub(crate) fn ame_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            0 => {
+                self.set_walk(guid, true);
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(AME_SAY_START, guid, Some(player), -1);
+                }
+            }
+            38 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(AME_SAY_COMPLETE, guid, Some(player), -1);
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, AME_QUEST_CHIP, pos);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`:101-119`): non-robot, non-player attackers get a
+    /// 1-in-3 yell; `Player*` and robot (`9624`) attackers are silent.
+    pub(crate) fn ame_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if self.player(who).is_some() {
+            return;
+        }
+        let is_robot = self
+            .creature(who)
+            .is_some_and(|c| c.info.entry == AME_NPC_ROBOT);
+        if is_robot {
+            return;
+        }
+        if self.rng.urand(0, 2) != 0 {
+            return;
+        }
+        match self.rng.urand(0, 2) {
+            0 => self.do_script_text(AME_SAY_AGGRO_1, guid, Some(who), -1),
+            1 => self.do_script_text(AME_SAY_AGGRO_2, guid, Some(who), -1),
+            _ => self.do_script_text(AME_SAY_AGGRO_3, guid, Some(who), -1),
+        }
+    }
+
+    /// `JustDied` (`:121-126`): nothing beyond the framework escort fail.
+    // No-op by design; `self` stays so the dispatch shape matches siblings.
+    #[allow(clippy::unused_self)]
+    pub(crate) fn ame_just_died(&mut self, _guid: ObjectGuid) {}
+}
+
+/// `npc_shay_leafrunner` (`feralas.cpp:42-59`).
+pub(crate) const SHAY_QUEST_WANDERING: u32 = 2845;
+pub(crate) const SHAY_QUEST_INCOMPLETE: i32 = 3;
+// `SAY_ESCORT_START` (3921) lives in the `script_hooks` accept arm.
+pub(crate) const SHAY_SAY_WANDER_1: i32 = 3912;
+pub(crate) const SHAY_SAY_WANDER_2: i32 = 3907;
+pub(crate) const SHAY_SAY_WANDER_3: i32 = 3909;
+pub(crate) const SHAY_SAY_WANDER_4: i32 = 3911;
+pub(crate) const SHAY_SAY_WANDER_DONE_1: i32 = 3914;
+pub(crate) const SHAY_SAY_WANDER_DONE_2: i32 = 3913;
+pub(crate) const SHAY_SAY_WANDER_DONE_3: i32 = 3916;
+pub(crate) const SHAY_EMOTE_WANDER: i32 = 3918;
+pub(crate) const SHAY_SAY_EVENT_COMPLETE_1: i32 = 3917;
+pub(crate) const SHAY_SAY_EVENT_COMPLETE_2: i32 = 3922;
+// `SPELL_SHAYS_BELL` (11402) is matched in `dummy_scripts.rs`.
+pub(crate) const SHAY_NPC_ROCKBITER: u32 = 7765;
+// Follow faction (10) + distance (5.0) live in the accept arm.
+pub(crate) const SHAY_ROCKBITER_RANGE: f32 = 20.0;
+/// `INTERACTION_DISTANCE` (`ObjectDefines.h:24`).
+pub(crate) const SHAY_INTERACTION_DISTANCE: f32 = 5.0;
+/// `npc_shay_leafrunnerAI` state (`:67-81`): recalled + complete
+/// latches, wander + despawn timers.
+pub(crate) struct ShayAi {
+    pub(super) recalled: bool,
+    pub(super) complete: bool,
+    pub(super) wander_ms: u32,
+    pub(super) despawn_ms: u32,
+}
+impl ShayAi {
+    pub(super) fn new() -> Self {
+        Self {
+            recalled: false,
+            complete: false,
+            wander_ms: 0,
+            despawn_ms: 0,
+        }
+    }
+}
+
+impl Map {
+    fn shay_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ShayAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Shay(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `BeforeStartFollow` (`:141-146`): follow at distance 5 (in the
+    /// accept stub), 30s wander check, 910s bell decay.
+    pub(crate) fn shay_on_quest_accept(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.shay_state_mut(guid) {
+            s.wander_ms = 30_000;
+            s.despawn_ms = 910_000;
+        }
+    }
+
+    /// `ResumeFollowing` (`:148-153`, via Shay's Bell): recalled, run
+    /// (`SetWalk(false)`), unpause.
+    pub(crate) fn shay_resume(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.shay_state_mut(guid) {
+            s.recalled = true;
+        }
+        self.set_walk(guid, false);
+        self.follower_set_paused(guid, false);
+    }
+
+    /// `JustDied` (`:134-139`): zero both timers (base fail rides the
+    /// dispatcher).
+    pub(crate) fn shay_just_died(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.shay_state_mut(guid) {
+            s.wander_ms = 0;
+            s.despawn_ms = 0;
+        }
+    }
+
+    fn shay_leader_incomplete(&mut self, guid: ObjectGuid) -> Option<ObjectGuid> {
+        let leader = self.follower_leader(guid)?;
+        (self.kal_player_quest_status(leader, SHAY_QUEST_WANDERING) == SHAY_QUEST_INCOMPLETE)
+            .then_some(leader)
+    }
+
+    /// `UpdateFollowerAI` (`:155-208`): bell decay (always armed),
+    /// wander when unengaged and the timer is armed.
+    pub(crate) fn shay_follower_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let decay_due = match self.shay_state_mut(guid) {
+            Some(s) => {
+                if s.despawn_ms == 0 {
+                    false
+                } else if s.despawn_ms < diff_ms {
+                    true
+                } else {
+                    s.despawn_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if decay_due {
+            self.disappear_and_die(guid);
+            if let Some(s) = self.shay_state_mut(guid) {
+                s.wander_ms = 0;
+                s.despawn_ms = 0;
+            }
+            return;
+        }
+        if self.shay_leader_incomplete(guid).is_none() || self.current_victim(guid).is_some() {
+            return;
+        }
+        let wander_due = match self.shay_state_mut(guid) {
+            Some(s) => {
+                if s.wander_ms == 0 {
+                    false
+                } else if s.wander_ms < diff_ms {
+                    true
+                } else {
+                    s.wander_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if wander_due {
+            self.shay_wander(guid);
+        }
+    }
+
+    /// Wander off (`:174-203`): recalled followers resume instead;
+    /// otherwise pause, emote, random say, and walk to a near point.
+    /// Arrival fires no handler (no `MovementInform` in the oracle).
+    fn shay_wander(&mut self, guid: ObjectGuid) {
+        let recalled = self.shay_state_mut(guid).is_some_and(|s| s.recalled);
+        if recalled {
+            // `ResumeFollowing()` (`:176`): unpause (the lane's
+            // `shay_resume_following`).
+            self.shay_resume_following(guid);
+            return;
+        }
+        // `SetFollowPaused(true)` + `EMOTE_WANDER` (`:176-178`).
+        self.follower_set_paused(guid, true);
+        self.do_script_text(SHAY_EMOTE_WANDER, guid, None, -1);
+        if let Some(s) = self.shay_state_mut(guid) {
+            s.wander_ms = 0;
+        }
+        match self.rng.urand(0, 3) {
+            0 => self.do_script_text(SHAY_SAY_WANDER_1, guid, None, -1),
+            1 => self.do_script_text(SHAY_SAY_WANDER_2, guid, None, -1),
+            2 => self.do_script_text(SHAY_SAY_WANDER_3, guid, None, -1),
+            _ => self.do_script_text(SHAY_SAY_WANDER_4, guid, None, -1),
+        }
+        // `GetNearPoint(self, 0, frand(25, 40), frand(0, 2pi))`
+        // (`:198`), `MovePoint(1, PATHFINDING)` (`:199`).
+        let Some(me) = self.unit_position(guid) else {
+            return;
+        };
+        let dist = self.rng.frand(25.0, 40.0);
+        let angle = self.rng.frand(0.0, 2.0 * core::f32::consts::PI);
+        let target = Position::new(
+            me.x + dist * angle.cos(),
+            me.y + dist * angle.sin(),
+            me.z,
+            0.0,
+        );
+        self.set_walk(guid, true);
+        self.creature_move_point(guid, 1, target, MOVE_PATHFINDING, 0.0, 0.0);
+    }
+
+    /// `ResumeFollowing` (`:148-153`): pause off.
+    fn shay_resume_following(&mut self, guid: ObjectGuid) {
+        self.follower_set_paused(guid, false);
+    }
+
+    /// `MoveInLineOfSight` (`:86-133`): Rockbiter completion when the
+    /// quest is done and Rockbiter is near (`IsWithinDistInMap` 20);
+    /// recalled-player approach within `INTERACTION_DISTANCE`
+    /// re-arms the wander timer with a random farewell say.
+    pub(crate) fn shay_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        let complete = self.shay_state_mut(guid).is_some_and(|s| s.complete);
+        if !complete
+            && self
+                .creature(who)
+                .is_some_and(|c| c.info.entry == SHAY_NPC_ROCKBITER)
+        {
+            let near = self.shay_within(guid, who, SHAY_ROCKBITER_RANGE);
+            if near {
+                self.shay_rockbiter_complete(guid, who);
+                return;
+            }
+        }
+        let recalled = self.shay_state_mut(guid).is_some_and(|s| s.recalled);
+        if !recalled || self.player(who).is_none() {
+            return;
+        }
+        if !self.shay_within(guid, who, SHAY_INTERACTION_DISTANCE) {
+            return;
+        }
+        if self.shay_leader_incomplete(guid).is_some() {
+            if let Some(s) = self.shay_state_mut(guid) {
+                s.wander_ms = 60_000;
+            }
+        }
+        if let Some(s) = self.shay_state_mut(guid) {
+            s.recalled = false;
+        }
+        match self.rng.urand(0, 2) {
+            0 => self.do_script_text(SHAY_SAY_WANDER_DONE_1, guid, None, -1),
+            1 => self.do_script_text(SHAY_SAY_WANDER_DONE_2, guid, None, -1),
+            _ => self.do_script_text(SHAY_SAY_WANDER_DONE_3, guid, None, -1),
+        }
+    }
+
+    fn shay_within(&self, guid: ObjectGuid, who: ObjectGuid, range: f32) -> bool {
+        self.unit_position(guid)
+            .zip(self.unit_position(who))
+            .is_some_and(|(a, b)| {
+                let dx = a.x - b.x;
+                let dy = a.y - b.y;
+                let dz = a.z - b.z;
+                (dx * dx + dy * dy + dz * dz).sqrt() <= range
+            })
+    }
+
+    /// Rockbiter completion (`:100-111`): quest credit, complete latch,
+    /// timers off, farewell says, walk to Rockbiter's contact point.
+    /// `ForcedDespawn(30000)` has no lane helper; the complete latch
+    /// gates `MoveInLineOfSight` re-entry and the `follower_set_complete`
+    /// farewell keeps the visible behavior.
+    fn shay_rockbiter_complete(&mut self, guid: ObjectGuid, rockbiter: ObjectGuid) {
+        if let Some(leader) = self.follower_leader(guid) {
+            let pos = self.unit_position(guid).unwrap_or_default();
+            self.group_event_happens(leader, SHAY_QUEST_WANDERING, pos);
+        }
+        if let Some(s) = self.shay_state_mut(guid) {
+            s.complete = true;
+            s.wander_ms = 0;
+            // `ForcedDespawn(30000)` (`:103`): the decay arm below
+            // despawns him when this elapses.
+            s.despawn_ms = 30_000;
+        }
+        self.follower_set_complete(guid, true);
+        self.do_script_text(SHAY_SAY_EVENT_COMPLETE_1, guid, None, -1);
+        // `DoScriptText(SAY_EVENT_COMPLETE_2, pWho)` (`:98`): Rockbiter
+        // speaks the second line.
+        self.do_script_text(SHAY_SAY_EVENT_COMPLETE_2, rockbiter, None, -1);
+        if let Some(dest) = self.contact_point(rockbiter, guid, SHAY_INTERACTION_DISTANCE) {
+            self.creature_move_point(guid, 0, dest, MOVE_PATHFINDING, 0.0, 0.0);
         }
     }
 }

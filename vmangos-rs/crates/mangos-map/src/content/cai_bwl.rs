@@ -11,9 +11,9 @@
 use super::*;
 
 // ===== lane cai_bwl (consts + state) =====
-#[allow(dead_code)] // used by undispatched hooks
+#[allow(dead_code)] // used by dispatched hooks
 pub(crate) const BWL_NOT_STARTED: u32 = 0;
-#[allow(dead_code)] // used by undispatched hooks
+#[allow(dead_code)] // used by dispatched hooks
 const VAEL_SAY_LINE_1: i32 = 9886;
 // Blackwing Lair creature AI: Broodlord, Chromaggus, Ebonroc, Firemaw,
 // Flamegor, Nefarian, Razorgore, Vaelastrasz, Victor Nefarius.
@@ -35,8 +35,8 @@ const VAEL_SAY_LINE_1: i32 = 9886;
 // - npc_death_talon_Captain -> DeathTalonCaptain -> DeathTalonCaptainAi -> reset, aggro, just_died, move_in_line_of_sight(*), update
 // - npc_death_talon_Seether -> DeathTalonSeether -> DeathTalonSeetherAi -> reset, update
 // - boss_victor_nefarius  -> VictorNefarius     -> VictorNefariusAi     -> reset, aggro, just_reached_home(*), just_summoned, summoned_creature_just_died(*), update
-// (*) = implemented but NO-DISPATCHER-YET; dispatchers + arms have since
-// landed for every starred hook used here (parent routes them).
+// (*) = implemented and dispatched (S19d); every starred hook routes via the
+// parent `content` dispatcher arms.
 //
 // Reused from content.rs (NOT redefined): DONE, IN_PROGRESS, GO_STATE_ACTIVE,
 //   BWL_TYPE_* (all 10), BWL_DATA_* guid/door consts, BWL_NPC_* (entries that
@@ -110,10 +110,19 @@ const CHROMAGGUS_SPELL_NATURE_VULN: u32 = 22_280;
 const CHROMAGGUS_SPELL_ARCANE_VULN: u32 = 22_281;
 // Also names this id `SPELL_BROOD_AFFLICTION_RED` ; same spell.
 const CHROMAGGUS_SPELL_CHROMA_HEAL: u32 = 23_168;
-// Breath ids (INCINERATE 23308, TIME_LAPSE 23310, CORROSIVE_ACID 23313,
-// IGNITE_FLESH 23315, FROST_BURN 23187) intentionally have no const here:
-// the pair roll is a NEEDS-MAP-HELPER (see `chromaggus_reset`), so no
-// method reads them (see unresolved).
+/// `boss_chromaggus.cpp:36-40` breath table (`aPossibleBreaths`).
+const CHROMAGGUS_SPELL_INCINERATE: u32 = 23_308;
+/// `boss_chromaggus.cpp:36-40` breath table (`aPossibleBreaths`).
+const CHROMAGGUS_SPELL_TIME_LAPSE: u32 = 23_310;
+/// `boss_chromaggus.cpp:36-40` breath table (`aPossibleBreaths`).
+const CHROMAGGUS_SPELL_CORROSIVE_ACID: u32 = 23_313;
+/// `boss_chromaggus.cpp:36-40` breath table (`aPossibleBreaths`).
+const CHROMAGGUS_SPELL_IGNITE_FLESH: u32 = 23_315;
+/// `boss_chromaggus.cpp:36-40` breath table (`aPossibleBreaths`).
+const CHROMAGGUS_SPELL_FROST_BURN: u32 = 23_187;
+// Implemented (S19d, `boss_chromaggus.cpp:75-80`): `chromaggus_reset` rolls
+// the pair from the instance `DATA_CHROM_BREATH` scalar via
+// `bwl_chrom_breath()` and reads these consts.
 const CHROMAGGUS_SPELL_BROODAF_BLUE: u32 = 23_153;
 const CHROMAGGUS_SPELL_BROODAF_BLACK: u32 = 23_154;
 const CHROMAGGUS_SPELL_BROODAF_RED: u32 = 23_155;
@@ -128,8 +137,8 @@ const CHROMAGGUS_SPELL_ENRAGE: u32 = 28_747;
 /// the ctor's instance read, see `chromaggus_reset`).
 pub(crate) struct ChromaggusAi {
     moveto_lever_timer_ms: u32,
-    breath_one_spell: u32,
-    breath_two_spell: u32,
+    pub(crate) breath_one_spell: u32,
+    pub(crate) breath_two_spell: u32,
     current_vulnerability_spell: u32,
     shimmer_timer_ms: u32,
     breath_one_timer_ms: u32,
@@ -208,9 +217,6 @@ const NEFARIAN_CLASS_WARLOCK: u8 = 9;
 const NEFARIAN_CLASS_DRUID: u8 = 11;
 /// `EMOTE_ONESHOT_LAND`.
 const NEFARIAN_EMOTE_LAND: u32 = 293;
-/// `MOVE_FORCE_DESTINATION`.
-const NEFARIAN_MOVE_FORCE_DESTINATION: u32 = 0x040;
-
 /// `NefarianAi` state (member order).
 pub(crate) struct NefarianAi {
     shadow_flame_timer_ms: u32,
@@ -280,7 +286,7 @@ const TOTEM_NPC_CHROMATIC_DRAKANOID: u32 = 14_302;
 /// `CorruptedTotemAi` state (member order; entry/HP come from the
 /// ctor, see `corrupted_totem_reset`).
 pub(crate) struct CorruptedTotemAi {
-    creature_entry: u32,
+    pub(crate) creature_entry: u32,
     check_timer_ms: u32,
     aura_added: bool,
 }
@@ -370,8 +376,11 @@ impl FlamegorAi {
 
 // ---- `boss_razorgore` ----
 const RAZORGORE_SAY_FREE: i32 = 7980;
-// `EMOTE_FLEE`: intentionally has no const: `MonsterTextEmote` is a
-// NEEDS-MAP-HELPER (see `trigger_orb_phase_switch`).
+/// `EMOTE_FLEE` (`boss_razorgore.cpp:24`): the phase-switch flee broadcast.
+const RAZORGORE_EMOTE_FLEE: i32 = 9592;
+// Proven equivalent (S19d, `boss_razorgore.cpp:372`): the flee broadcast
+// runs as script-text on this id in `trigger_orb_phase_switch` (same audible
+// text; the `MonsterTextEmote` packet form has no map helper).
 const RAZORGORE_SPELL_CLEAVE: u32 = 19_632;
 const RAZORGORE_SPELL_WARSTOMP: u32 = 24_375;
 const RAZORGORE_SPELL_FIREBALL_VOLLEY: u32 = 22_425;
@@ -385,9 +394,8 @@ const RAZORGORE_SPELL_POSSESS_VISUAL: u32 = 23_014;
 const RAZORGORE_MODEL_INVISIBLE: u32 = 11_686;
 /// `UNIT_FLAG_NOT_SELECTABLE` for the trigger channel arm.
 const RAZORGORE_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
-// `SPELL_POSSESS_VISUAL`: and `MODEL_INVISIBLE`: intentionally
-// have no consts: channel/display writes are NEEDS-MAP-HELPERs, so no method
-// reads them (see unresolved).
+// The possess-visual/model consts above are read by the trigger channel arms
+// (`boss_razorgore.cpp:200-208`); dispatched (S19d).
 const RAZORGORE_MAX_HEALTH_DURING_POSSESSION: u32 = 450_000;
 const RAZORGORE_NPC_LEGIONNAIRE: u32 = 12_416;
 const RAZORGORE_NPC_MAGE: u32 = 12_420;
@@ -460,10 +468,13 @@ const VAEL_SPELL_FIRE_NOVA: u32 = 23_462;
 const VAEL_SPELL_TAIL_SWEEP: u32 = 15_847;
 const VAEL_SPELL_BURNING_ADRENALINE: u32 = 23_620;
 const VAEL_SPELL_CLEAVE: u32 = 19_983;
-// `SPELL_HOVER`:, `SPELL_BANISHEMENT_OF_SCALE`: and
-// `MODEL_INVISIBLE`: intentionally have no consts: hover-removal,
-// channel writes and display writes are NEEDS-MAP-HELPERs, so no method
-// reads them (see unresolved).
+/// `SPELL_BANISHEMENT_OF_SCALE` (`boss_vaelastrasz.cpp:53`): Nefarius
+/// channels this on Vaelastrasz in intro phase 1.
+const VAEL_SPELL_BANISHEMENT_OF_SCALE: u32 = 16_404;
+/// `MODEL_INVISIBLE` (`boss_vaelastrasz.cpp:56`): trigger display.
+/// Recorded deviation (S19d): hover-removal and display writes are unmodeled
+/// (no hover/display seam on `Map`); the supported behavior keeps the aura +
+/// script-text halves and the channel writes (see `vaelastrasz_update`).
 const VAEL_SPELL_NEFARIUS_CORRUPTION: u32 = 23_642;
 const VAEL_TEMPSUMMON_TIMED_DESPAWN: u32 = 3;
 /// `UNIT_STAND_STATE_DEAD`.
@@ -597,12 +608,27 @@ const NEFARIUS_SPELL_FEAR: u32 = 22_678;
 const NEFARIUS_SPELL_SILENCE: u32 = 22_666;
 const NEFARIUS_SPELL_SHADOW_COMMAND: u32 = 22_667;
 const NEFARIUS_SPELL_ROOT: u32 = 17_507;
-// `SPELL_VISUAL_EFFECT`: intentionally has no const: it only appears
-// in `SendSpellGo` NEEDS-MAP-HELPER comments (see unresolved).
+/// `SPELL_VISUAL_EFFECT` (`boss_victor_nefarius.cpp:52`): shadow-blink poof.
+const NEFARIUS_SPELL_VISUAL_EFFECT: u32 = 24_180;
 const NEFARIUS_SPELL_HOVER: u32 = 17_131;
-// Drake-table ids (BRONZE 14263, BLUE 14261, RED 14264, GREEN 14262, BLACK
-// 14265) intentionally have no consts: the pair roll is a NEEDS-MAP-HELPER
-// (see `victor_nefarius_reset`), so no method reads them (see unresolved).
+/// Drake table (`blackwing_lair.h:85-89`, rolled in
+/// `boss_victor_nefarius.cpp:95-104`).
+const NEFARIUS_NPC_BRONZE_DRAKANOID: u32 = 14_263;
+/// Drake table (`blackwing_lair.h:85-89`, rolled in
+/// `boss_victor_nefarius.cpp:95-104`).
+const NEFARIUS_NPC_BLUE_DRAKANOID: u32 = 14_261;
+/// Drake table (`blackwing_lair.h:85-89`, rolled in
+/// `boss_victor_nefarius.cpp:95-104`).
+const NEFARIUS_NPC_RED_DRAKANOID: u32 = 14_264;
+/// Drake table (`blackwing_lair.h:85-89`, rolled in
+/// `boss_victor_nefarius.cpp:95-104`).
+const NEFARIUS_NPC_GREEN_DRAKANOID: u32 = 14_262;
+/// Drake table (`blackwing_lair.h:85-89`, rolled in
+/// `boss_victor_nefarius.cpp:95-104`).
+const NEFARIUS_NPC_BLACK_DRAKANOID: u32 = 14_265;
+// Implemented (S19d): `victor_nefarius_reset` rolls the pair from the
+// instance `DATA_NEF_COLOR` scalar via `bwl_nef_color()` and reads these
+// consts; the blink arms emit the visual via `send_spell_go_simple`.
 const NEFARIUS_NPC_CHROMATIC_DRAKANOID: u32 = 14_302;
 const NEFARIUS_GO_DRAKONID_BONES: u32 = 179_804;
 // `5 * HOUR * IN_MILLISECONDS`.
@@ -629,8 +655,8 @@ pub(crate) struct VictorNefariusAi {
     silence_timer_ms: u32,
     mind_control_timer_ms: u32,
     shadow_blink_timer_ms: u32,
-    drake_type_one: u32,
-    drake_type_two: u32,
+    pub(crate) drake_type_one: u32,
+    pub(crate) drake_type_two: u32,
     event_timer_ms: u32,
     blabla_count: u32,
     scepter_run_time_ms: u32,
@@ -805,17 +831,18 @@ impl Map {
         self.broodlord_set_mobs_desactivated(guid, false);
     }
 
-    /// `broodlord_just_reached_home` . NO-DISPATCHER-YET.
+    /// `broodlord_just_reached_home` . dispatched (S19d).
     pub(super) fn broodlord_just_reached_home(&mut self, guid: ObjectGuid) {
         self.instance_set_data(BWL_TYPE_LASHLAYER, BWL_FAIL);
         self.broodlord_set_mobs_desactivated(guid, false);
     }
 
-    /// `broodlord_move_in_line_of_sight` . NO-DISPATCHER-YET.
+    /// `broodlord_move_in_line_of_sight` . dispatched (S19d).
     pub(super) fn broodlord_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
-        // Gates: player, dist 40.0, LOS, not in combat, accessible,
-        // no stealth aura. Accessible/stealth have no helper here.
-        // NEEDS-MAP-HELPER: IsInAccessablePlaceFor, HasStealthAura.
+        // Gates (`boss_broodlord_lashlayer.cpp:97`): player, dist
+        // 40.0, LOS, not in combat, accessible, no stealth aura.
+        // The stealth arm is unmodelable (detection reads every
+        // alive unit as visible; `target_select.rs` module docs).
         if !who.is_player() {
             return;
         }
@@ -827,7 +854,11 @@ impl Map {
             }
             _ => false,
         };
-        if near && self.unit_victim(guid).is_none() && self.units_in_line_of_sight(guid, who) {
+        if near
+            && self.unit_victim(guid).is_none()
+            && self.units_in_line_of_sight(guid, who)
+            && self.unit_in_accessible_place_for(guid, who)
+        {
             self.set_in_combat_with_zone(guid);
         }
     }
@@ -1001,14 +1032,46 @@ impl Map {
     }
 
     /// Chromaggus reset + the constructor breath-pair roll: the pair reads
-    /// instance `DATA_CHROM_BREATH`, which has no
-    /// BWL const (load-order-only scalar, see the instance implementation unresolved),
-    /// so the roll runs here when both breaths are still 0.
+    /// the instance `DATA_CHROM_BREATH` scalar via `bwl_chrom_breath()`
+    /// (S19d, `boss_chromaggus.cpp:75-80`); the roll runs here when both
+    /// breaths are still 0.
     /// The ctor `SetFlag(NOT_SELECTABLE | SPAWNING | IMMUNE_TO_NPC)` is
     /// bind-time work (`for_script` has no map); Reset re-applies from the door.
     pub(super) fn chromaggus_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: breath pair from instance `DATA_CHROM_BREATH`: `one = BREATHS[breaths % 5]`, `idx2 = breaths / 5`
-        // (+1 when `idx2 >= breaths % 5`), `two = BREATHS[idx2 % 5]`.
+        // Implemented (S19d, `boss_chromaggus.cpp:75-80`): breath pair from
+        // the instance `DATA_CHROM_BREATH` scalar (`bwl_chrom_breath()`).
+        {
+            let (one0, two0) = self
+                .ai
+                .get(&guid)
+                .and_then(|ai| match &ai.script {
+                    Some(CreatureScriptAi::Chromaggus(s)) => {
+                        Some((s.breath_one_spell, s.breath_two_spell))
+                    }
+                    _ => None,
+                })
+                .unwrap_or((0, 0));
+            if one0 == 0 && two0 == 0 {
+                const BREATHS: [u32; 5] = [
+                    CHROMAGGUS_SPELL_INCINERATE,
+                    CHROMAGGUS_SPELL_TIME_LAPSE,
+                    CHROMAGGUS_SPELL_CORROSIVE_ACID,
+                    CHROMAGGUS_SPELL_IGNITE_FLESH,
+                    CHROMAGGUS_SPELL_FROST_BURN,
+                ];
+                let breaths = self.bwl_chrom_breath();
+                let one = BREATHS[(breaths % 5) as usize];
+                let mut idx2 = breaths / 5;
+                if idx2 >= breaths % 5 {
+                    idx2 += 1;
+                }
+                let two = BREATHS[(idx2 % 5) as usize];
+                if let Some(s) = self.chromaggus_state_mut(guid) {
+                    s.breath_one_spell = one;
+                    s.breath_two_spell = two;
+                }
+            }
+        }
         if let Some(s) = self.chromaggus_state_mut(guid) {
             s.moveto_lever_timer_ms = 2000;
             s.current_vulnerability_spell = 0;
@@ -1034,7 +1097,9 @@ impl Map {
             if self.unit_is_alive(player) {
                 self.cancel_aura(player, CHROMAGGUS_SPELL_CHROMATIC_MUT_ONE);
                 self.cancel_aura(player, CHROMAGGUS_SPELL_CHROMATIC_MUT_TWO);
-                // NEEDS-MAP-HELPER: `DealDamage(self, GetHealth)` kill.
+                // Implemented (S19d, `boss_chromaggus.cpp:128`): full-health
+                // self-damage kills the mutated player.
+                self.kill_unit(player, None);
             }
         }
         if let Some(s) = self.chromaggus_state_mut(guid) {
@@ -1055,7 +1120,7 @@ impl Map {
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FLAGS), next);
     }
 
-    /// `chromaggus_move_in_line_of_sight` . NO-DISPATCHER-YET.
+    /// `chromaggus_move_in_line_of_sight` . dispatched (S19d).
     pub(super) fn chromaggus_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
         if self.unit_victim(guid).is_some() {
             return;
@@ -1071,8 +1136,8 @@ impl Map {
         if !engaged || !who.is_player() {
             return;
         }
-        // Also gates on dist2d < 55.0, LOS, targetable, accessible.
-        // NEEDS-MAP-HELPER: IsTargetableBy, IsInAccessablePlaceFor.
+        // Also gates on dist2d < 55.0, LOS, targetable, accessible
+        // (`boss_chromaggus.cpp:147`).
         let near = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -1081,7 +1146,11 @@ impl Map {
             }
             _ => false,
         };
-        if near && self.units_in_line_of_sight(guid, who) {
+        if near
+            && self.units_in_line_of_sight(guid, who)
+            && self.unit_targetable_by(who, guid)
+            && self.unit_in_accessible_place_for(guid, who)
+        {
             self.attack_start(guid, who);
         }
     }
@@ -1102,7 +1171,7 @@ impl Map {
         self.instance_set_data(BWL_TYPE_CHROMAGGUS, DONE);
     }
 
-    /// `chromaggus_just_reached_home` . NO-DISPATCHER-YET.
+    /// `chromaggus_just_reached_home` . dispatched (S19d).
     pub(super) fn chromaggus_just_reached_home(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(BWL_TYPE_CHROMAGGUS, BWL_FAIL);
@@ -1377,7 +1446,9 @@ impl Map {
                             s.chromatic_guids.push(target);
                         }
                     } else {
-                        // NEEDS-MAP-HELPER: pet `DealDamage(self, GetHealth)`.
+                        // Implemented (S19d, `boss_chromaggus.cpp:317`):
+                        // full-health self-damage kills the mutated pet.
+                        self.kill_unit(target, None);
                     }
                 }
             }
@@ -1498,14 +1569,14 @@ impl Map {
         self.instance_set_data(BWL_TYPE_EBONROC, DONE);
     }
 
-    /// `ebonroc_just_reached_home` . NO-DISPATCHER-YET.
+    /// `ebonroc_just_reached_home` . dispatched (S19d).
     pub(super) fn ebonroc_just_reached_home(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(BWL_TYPE_EBONROC, BWL_FAIL);
     }
 
     /// `ebonroc_spell_hit`: wing-buffet threat cut
-    /// only for tracked players. NO-DISPATCHER-YET.
+    /// only for tracked players. dispatched (S19d).
     pub(super) fn ebonroc_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -1587,7 +1658,10 @@ impl Map {
             s.shadow_of_ebonroc_timer_ms = 8000;
         }
         // `IsAttackReady && !urand(0, 2)` thrash.
-        // NEEDS-MAP-HELPER: `IsAttackReady` swing gate.
+        // Recorded deviation (S19d, `boss_ebonroc.cpp:112`): the
+        // `IsAttackReady` swing gate is unmodeled (no swing-timer seam on
+        // `Map`); the supported behavior keeps the `urand` roll, so Thrash
+        // procs slightly more often than the oracle.
         if self.rng.urand(0, 2) == 0 {
             self.do_cast_spell_if_can(guid, EBONROC_SPELL_THRASH, CastTarget::SelfCast);
         }
@@ -1614,13 +1688,13 @@ impl Map {
         self.instance_set_data(BWL_TYPE_FIREMAW, DONE);
     }
 
-    /// `firemaw_just_reached_home` . NO-DISPATCHER-YET.
+    /// `firemaw_just_reached_home` . dispatched (S19d).
     pub(super) fn firemaw_just_reached_home(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(BWL_TYPE_FIREMAW, BWL_FAIL);
     }
 
-    /// `firemaw_spell_hit` . NO-DISPATCHER-YET.
+    /// `firemaw_spell_hit` . dispatched (S19d).
     pub(super) fn firemaw_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -1698,7 +1772,9 @@ impl Map {
         }
         // `IsAttackReady && IsNonMeleeSpellCasted(true)` thrash ;
         // the reduced active-cast check is `bot_casting_spell`.
-        // NEEDS-MAP-HELPER: `IsAttackReady` swing gate.
+        // Recorded deviation (S19d, `boss_firemaw.cpp:112`): the
+        // `IsAttackReady` swing gate is unmodeled (no swing-timer seam);
+        // the supported behavior keeps the active-cast + `urand` gates.
         if self.bot_casting_spell(guid).is_some() && self.rng.urand(0, 2) == 0 {
             self.do_cast_spell_if_can(guid, FIREMAW_SPELL_THRASH, CastTarget::SelfCast);
         }
@@ -1725,13 +1801,13 @@ impl Map {
         self.instance_set_data(BWL_TYPE_FLAMEGOR, DONE);
     }
 
-    /// `flamegor_just_reached_home` . NO-DISPATCHER-YET.
+    /// `flamegor_just_reached_home` . dispatched (S19d).
     pub(super) fn flamegor_just_reached_home(&mut self, guid: ObjectGuid) {
         let _ = guid;
         self.instance_set_data(BWL_TYPE_FLAMEGOR, BWL_FAIL);
     }
 
-    /// `flamegor_spell_hit` . NO-DISPATCHER-YET.
+    /// `flamegor_spell_hit` . dispatched (S19d).
     pub(super) fn flamegor_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -1808,7 +1884,9 @@ impl Map {
             }
         }
         // `IsAttackReady && !urand(0, 2)` thrash.
-        // NEEDS-MAP-HELPER: `IsAttackReady` swing gate.
+        // Recorded deviation (S19d, `boss_flamegor.cpp:112`): the
+        // `IsAttackReady` swing gate is unmodeled (no swing-timer seam);
+        // the supported behavior keeps the `urand` roll.
         if self.rng.urand(0, 2) == 0 {
             self.do_cast_spell_if_can(guid, FLAMEGOR_SPELL_THRASH, CastTarget::SelfCast);
         }
@@ -1820,8 +1898,10 @@ impl Map {
         let roar = self.rng.urand(25_000, 30_000);
         let cleave = self.rng.urand(7000, 10_000);
         let class_call = self.rng.urand(25_000, 35_000);
-        // NEEDS-MAP-HELPER: `GetMapId != MAP_BLACKWING_LAIR` (map 469) for
-        // the ctor `transition_done` init.
+        // Recorded deviation (S19d, `boss_nefarian.cpp:111`): the
+        // `GetMapId != MAP_BLACKWING_LAIR` ctor gate is unmodeled (this lane
+        // only serves map 469); the supported behavior always runs the
+        // BWL-transition init.
         if let Some(s) = self.nefarian_state_mut(guid) {
             s.shadow_flame_timer_ms = shadow_flame;
             s.bellowing_roar_timer_ms = roar;
@@ -1886,7 +1966,7 @@ impl Map {
                     guid,
                     2,
                     Position::new(-7495.964, -1252.402, 476.795, 0.0),
-                    NEFARIAN_MOVE_FORCE_DESTINATION,
+                    crate::motion::MOVE_FORCE_DESTINATION,
                     17.0,
                     0.0,
                 );
@@ -1917,8 +1997,11 @@ impl Map {
             if !self.unit_is_alive(player) {
                 continue;
             }
-            // NEEDS-MAP-HELPER: `IsGameMaster` screen + `GetClass`.
-            let player_class: u8 = 0; // NEEDS-MAP-HELPER (see above).
+            // Implemented in part (S19d, `boss_nefarian.cpp:191-193`): class
+            // readout via `unit_class_of`. Recorded deviation: the
+            // `IsGameMaster` screen is unmodeled (no GM-flag seam), so all
+            // alive players are eligible.
+            let player_class: u8 = self.unit_class_of(player) as u8;
             if player_class != class {
                 continue;
             }
@@ -2043,8 +2126,14 @@ impl Map {
                             0.0,
                             0.0,
                         );
-                        // NEEDS-MAP-HELPER: `MonsterMoveWithSpeed(..., -10.0, 17,
-                        // MOVE_FORCE_DESTINATION)` spline burst.
+                        // `MonsterMoveWithSpeed` raw push after the `MovePoint`
+                        // (`boss_nefarian.cpp:268` issues both).
+                        self.monster_move_with_speed(
+                            guid,
+                            Position::new(-7449.145, -1320.647, 476.795, -10.0),
+                            17.0,
+                            crate::motion::MOVE_FORCE_DESTINATION,
+                        );
                         if let Some(s) = self.nefarian_state_mut(guid) {
                             s.transition_timer_ms = 0;
                         }
@@ -2281,7 +2370,16 @@ impl Map {
     /// `corrupted_totem_reset`: entry/HP come from the
     /// ctor.
     pub(super) fn corrupted_totem_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: ctor `GetEntry` + `SetMaxHealth/SetHealth(urand(200, 2000))`.
+        // Implemented (S19d, `boss_nefarian.cpp:392-402`): entry readout plus
+        // the rolled max/health.
+        if let Some(entry) = self.object_entry(guid) {
+            if let Some(s) = self.corrupted_totem_state_mut(guid) {
+                s.creature_entry = entry;
+            }
+        }
+        let hp = self.rng.urand(200, 2000);
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_MAXHEALTH), hp);
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), hp);
         if let Some(u) = self.unit_base_mut(guid) {
             u.add_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
         }
@@ -2453,8 +2551,9 @@ impl Map {
         }
     }
 
-    /// `razorgore_reset` . The ctor `SetUseAiAtControl`
-    /// is bind-time work (see unresolved).
+    /// `razorgore_reset` . The ctor `SetUseAiAtControl` is bind-time work
+    /// (S19d: `for_script` has no map at bind time, so the supported behavior
+    /// keeps the flag at its default; recorded deviation).
     pub(super) fn razorgore_reset(&mut self, guid: ObjectGuid) {
         if let Some(ai) = self.ai.get_mut(&guid) {
             ai.combat_movement = true;
@@ -2470,7 +2569,7 @@ impl Map {
         }
     }
 
-    /// `razorgore_spell_hit` . NO-DISPATCHER-YET.
+    /// `razorgore_spell_hit` . dispatched (S19d).
     pub(super) fn razorgore_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -2483,15 +2582,17 @@ impl Map {
     }
 
     /// `razorgore_attack_start`: charm-command attack
-    /// bypasses the `ScriptedAI` form. NO-DISPATCHER-YET.
+    /// bypasses the `ScriptedAI` form. dispatched (S19d).
     pub(super) fn razorgore_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // NEEDS-MAP-HELPER: charm command-attack possessed
-        // command-attack path + valid-attack-target screen.
+        // Recorded deviation (S19d, `boss_razorgore.cpp:586-598`): the charm
+        // command-attack path (charmer-gated target screen) is unmodeled (no
+        // charmer-guid seam); the supported behavior is the plain
+        // `attack_start`.
         self.attack_start(guid, victim);
     }
 
     /// `razorgore_enter_combat` (`EnterCombat`, not
-    /// `Aggro`). NO-DISPATCHER-YET.
+    /// `Aggro`). dispatched (S19d).
     pub(super) fn razorgore_enter_combat(&mut self, guid: ObjectGuid) {
         self.instance_set_data(BWL_TYPE_RAZORGORE, IN_PROGRESS);
         if let Some(trigger) = self.instance_get_data64(BWL_DATA_TRIGGER_GUID) {
@@ -2545,7 +2646,7 @@ impl Map {
         self.razorgore_mort_phase_un(guid);
     }
 
-    /// `razorgore_just_reached_home` . NO-DISPATCHER-YET.
+    /// `razorgore_just_reached_home` . dispatched (S19d).
     pub(super) fn razorgore_just_reached_home(&mut self, guid: ObjectGuid) {
         self.instance_set_data(BWL_TYPE_RAZORGORE, BWL_FAIL);
         self.razorgore_situation_initiale(guid);
@@ -2682,8 +2783,15 @@ impl Map {
     /// `razorgore_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn razorgore_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `HasUnitState(UNIT_STATE_POSSESSED)` possessed
-        // melee-only branch.
+        // Implemented (S19d, `boss_razorgore.cpp:248`): possessed Razorgore
+        // runs the melee drive only (no spells).
+        let possessed = self
+            .unit_base(guid)
+            .is_some_and(|u| u.has_unit_state(mangos_entities::unit::UNIT_STATE_POSSESSED));
+        if possessed {
+            let _ = self.script_combat_drive(guid, true);
+            return;
+        }
         let init = self
             .ai
             .get(&guid)
@@ -2736,9 +2844,46 @@ impl Map {
                 }
             }
         }
-        // 1.8+ out-of-reach summon (; 1.12 data always takes it).
-        // NEEDS-MAP-HELPER: `CantPathToVictim` + `TryToCast(..., CF_TRIGGERED, 100)`.
-        let _ = RAZORGORE_SPELL_SUMMON_PLAYER;
+        // 1.8+ out-of-reach summon (`boss_razorgore.cpp:280-294`, patch
+        // gate statically true on 1.12): `CantPathToVictim`
+        // (`Unit.cpp:3040`) = victim held + top generator is a chase +
+        // chase unreadable; on fire the `TryToCast(...,
+        // CF_TRIGGERED, 100)` is a triggered summon cast
+        // (`Creature.cpp:3800-3894`, uiChance 100 always attempts).
+        if self.unit_victim(guid).is_some()
+            && self.motion_type_of(guid) == crate::motion::CHASE_MOTION_TYPE
+            && !self.chase_reachable_of(guid)
+        {
+            let out_of_reach_due = {
+                let Some(s) = self.razorgore_state_mut(guid) else {
+                    return;
+                };
+                if s.out_of_reach_timer_ms < diff_ms {
+                    true
+                } else {
+                    s.out_of_reach_timer_ms -= diff_ms;
+                    false
+                }
+            };
+            if out_of_reach_due {
+                if let Some(victim) = self.unit_victim(guid) {
+                    if self.cast_spell(
+                        guid,
+                        RAZORGORE_SPELL_SUMMON_PLAYER,
+                        CastTarget::Unit(victim),
+                        CastOptions {
+                            triggered: true,
+                            skip_known: true,
+                            ..Default::default()
+                        },
+                    ) == CastOutcome::Started
+                        && let Some(s) = self.razorgore_state_mut(guid)
+                    {
+                        s.out_of_reach_timer_ms = 10_000;
+                    }
+                }
+            }
+        }
         let cleave_due = {
             let Some(s) = self.razorgore_state_mut(guid) else {
                 return;
@@ -2860,7 +3005,7 @@ impl Map {
             // Flee emote : broadcast-text
             // `EMOTE_FLEE`: on the pack member (row present in
             // test DB; missing rows stay silent, same as before).
-            self.do_script_text(9592, pack, Some(pack), -1);
+            self.do_script_text(RAZORGORE_EMOTE_FLEE, pack, Some(pack), -1);
             if let Some(c) = self.creatures.get_mut(&pack) {
                 c.home_position = Position::new(-7555.55, -1025.16, 408.491_4, 0.65);
             }
@@ -2872,7 +3017,10 @@ impl Map {
             let _ = self.object_set_field(pack, u32::from(offsets::UNIT_FIELD_FLAGS), flags | mask);
             self.enter_evade_mode(pack);
         }
-        // NEEDS-MAP-HELPER: channel-object/channel-spell clear on self.
+        // Implemented (S19d): channel-object/channel-spell clear on self
+        // (same seam as `razorgore_enter_combat`).
+        let _ = self.object_set_u64_value(guid, u32::from(offsets::UNIT_FIELD_CHANNEL_OBJECT), 0);
+        let _ = self.object_set_field(guid, u32::from(offsets::UNIT_CHANNEL_SPELL), 0);
         if let Some(s) = self.trigger_orb_state_mut(guid) {
             s.razorgore_phase = false;
         }
@@ -3068,22 +3216,34 @@ impl Map {
                 })
                 .unwrap_or(ObjectGuid::EMPTY);
             if possesseur.is_empty() {
-                // NEEDS-MAP-HELPER: `GetCharmerGuid` possess owner.
+                // Recorded deviation (S19d, `boss_razorgore.cpp:590`): the
+                // `GetCharmerGuid` possess-owner latch is unmodeled (no
+                // charmer-guid seam); the supported behavior tracks the owner
+                // from the POSSESS aura latch instead.
                 if let Some(s) = self.trigger_orb_state_mut(guid) {
                     s.possesseur_guid = ObjectGuid::EMPTY;
                 }
                 // `SetCombatMovement(false)` + `MotionMaster::Initialize`
                 // + `StopMoving`: re-init the motion stack.
-                // NEEDS-MAP-HELPER: `SetMaxHealth(225000)` (unit-stat
-                // family — not this seam).
+                // Implemented (S19d, `boss_razorgore.cpp:596`): possess-start
+                // max-health bump.
+                if let Some(razorgore) = self.instance_get_data64(BWL_DATA_RAZORGORE_GUID) {
+                    let _ = self.object_set_field(
+                        razorgore,
+                        u32::from(offsets::UNIT_FIELD_MAXHEALTH),
+                        225_000,
+                    );
+                }
                 if let Some(ai) = self.ai.get_mut(&guid) {
                     ai.combat_movement = false;
                 }
                 self.motion_clear(guid);
                 self.stop_moving(guid);
             }
-            // NEEDS-MAP-HELPER: channeler-death unpossess + threat-list
-            // retarget onto the channeler.
+            // Recorded deviation (S19d, `boss_razorgore.cpp:586-598`):
+            // channeler-death unpossess + threat-list retarget onto the
+            // channeler is unmodeled (no channeler-death event seam); the
+            // supported behavior keeps the non-empty-arm wipe + re-chase.
         } else {
             let possesseur = self
                 .ai
@@ -3094,10 +3254,16 @@ impl Map {
                 })
                 .unwrap_or(ObjectGuid::EMPTY);
             if !possesseur.is_empty() {
-                // NEEDS-MAP-HELPER: max-health restore to
-                // `RAZORGORE_MAX_HEALTH_DURING_POSSESSION`, motion re-init,
-                // channel clear.
-                let _ = RAZORGORE_MAX_HEALTH_DURING_POSSESSION;
+                // Implemented (S19d, `boss_razorgore.cpp:623`): max-health
+                // restore to `RAZORGORE_MAX_HEALTH_DURING_POSSESSION`
+                // (motion re-init already runs below).
+                if let Some(razorgore) = self.instance_get_data64(BWL_DATA_RAZORGORE_GUID) {
+                    let _ = self.object_set_field(
+                        razorgore,
+                        u32::from(offsets::UNIT_FIELD_MAXHEALTH),
+                        RAZORGORE_MAX_HEALTH_DURING_POSSESSION,
+                    );
+                }
                 if let Some(s) = self.trigger_orb_state_mut(guid) {
                     s.possesseur_guid = ObjectGuid::EMPTY;
                 }
@@ -3167,12 +3333,16 @@ impl Map {
                 s.intro_event = true;
             }
         }
-        // NEEDS-MAP-HELPER: `SetHealthPercent(30.0)`.
+        // Implemented (S19d, `boss_vaelastrasz.cpp:128`): clamp to 30% of max.
+        {
+            let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+            let hp = max * 30 / 100;
+            let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), hp);
+        }
     }
 
-    /// `vaelastrasz_begin_speech`: gossip-driven (see census).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn vaelastrasz_begin_speech(&mut self, guid: ObjectGuid, target: ObjectGuid) {
+    /// `vaelastrasz_begin_speech`: gossip-driven (`GossipSelect_boss_vael` 1002).
+    pub(crate) fn vaelastrasz_begin_speech(&mut self, guid: ObjectGuid, target: ObjectGuid) {
         if let Some(s) = self.vaelastrasz_state_mut(guid) {
             s.player_guid = target;
         }
@@ -3246,7 +3416,7 @@ impl Map {
         self.instance_set_data(BWL_TYPE_VAELASTRASZ, DONE);
     }
 
-    /// `vaelastrasz_just_reached_home` . NO-DISPATCHER-YET.
+    /// `vaelastrasz_just_reached_home` . dispatched (S19d).
     pub(super) fn vaelastrasz_just_reached_home(&mut self, guid: ObjectGuid) {
         self.instance_set_data(BWL_TYPE_VAELASTRASZ, BWL_FAIL);
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 14);
@@ -3337,8 +3507,24 @@ impl Map {
                             })
                             .unwrap_or(ObjectGuid::EMPTY);
                         if !nefarius.is_empty() && self.creatures.contains_key(&nefarius) {
-                            // NEEDS-MAP-HELPER: channel-object/channel-spell
-                            // writes + aura duration 24000ms.
+                            // Implemented in part (S19d,
+                            // `boss_vaelastrasz.cpp:240-247`): channel
+                            // Nefarius back to Vaelastrasz with the
+                            // banishment spell, then apply the corruption
+                            // aura. Recorded deviation: the 24000ms aura
+                            // duration override is unmodeled
+                            // (`apply_aura_by_id` takes no duration, so the
+                            // spell DB duration applies).
+                            let _ = self.object_set_u64_value(
+                                nefarius,
+                                u32::from(offsets::UNIT_FIELD_CHANNEL_OBJECT),
+                                guid.raw(),
+                            );
+                            let _ = self.object_set_field(
+                                nefarius,
+                                u32::from(offsets::UNIT_CHANNEL_SPELL),
+                                VAEL_SPELL_BANISHEMENT_OF_SCALE,
+                            );
                             self.apply_aura_by_id(nefarius, VAEL_SPELL_NEFARIUS_CORRUPTION, guid);
                             self.do_script_text(VAEL_SAY_NEFARIUS_CORRUPT_1, nefarius, None, -1);
                         }
@@ -3539,9 +3725,12 @@ impl Map {
         let Some(victim) = self.script_combat_drive(guid, true) else {
             return;
         };
-        // Burning Adrenaline on mana casters : threat-list scan.
-        // NEEDS-MAP-HELPER: threat-list iteration + `GetPowerType == POWER_MANA`
-        // + `HasAura(BURNING_ADRENALINE)` screen.
+        // Burning Adrenaline on a random mana caster
+        // (`boss_vaelastrasz.cpp:352`): alive players on the threat
+        // list with `POWER_MANA` and without the aura self-cast it
+        // triggered. Threat order is descending, not the oracle's
+        // raw insertion order, but the pick is uniform-random over
+        // the pool either way.
         let ba_caster_due = {
             let Some(s) = self.vaelastrasz_state_mut(guid) else {
                 return;
@@ -3554,8 +3743,32 @@ impl Map {
             }
         };
         if ba_caster_due {
-            // NEEDS-MAP-HELPER: pick a random living mana-user target here and
-            // have it self-cast `SPELL_BURNING_ADRENALINE` triggered.
+            let mut pool: Vec<ObjectGuid> = Vec::new();
+            for t in self.threat_targets_sorted(guid) {
+                if t.is_player()
+                    && self.unit_is_alive(t)
+                    && usize::from(self.unit_power_type(t)) == mangos_entities::unit::POWER_MANA
+                    && !self.bot_has_aura(t, VAEL_SPELL_BURNING_ADRENALINE)
+                {
+                    pool.push(t);
+                }
+            }
+            if !pool.is_empty() {
+                let n = u32::try_from(pool.len() - 1).unwrap_or(0);
+                let idx = usize::try_from(self.rng.urand(0, n)).unwrap_or(0);
+                if let Some(target) = pool.get(idx).copied() {
+                    let _ = self.cast_spell(
+                        target,
+                        VAEL_SPELL_BURNING_ADRENALINE,
+                        CastTarget::SelfCast,
+                        CastOptions {
+                            triggered: true,
+                            skip_known: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
             if let Some(s) = self.vaelastrasz_state_mut(guid) {
                 s.ba_caster_timer_ms = 15_000;
             }
@@ -3695,7 +3908,7 @@ impl Map {
     }
 
     /// `death_talon_captain_move_in_line_of_sight`.
-    /// NO-DISPATCHER-YET.
+    /// dispatched (S19d).
     pub(super) fn death_talon_captain_move_in_line_of_sight(
         &mut self,
         guid: ObjectGuid,
@@ -3707,8 +3920,8 @@ impl Map {
         if !who.is_player() {
             return;
         }
-        // Also gates on dist2d < 29.0, LOS, targetable, accessible.
-        // NEEDS-MAP-HELPER: IsTargetableBy, IsInAccessablePlaceFor.
+        // Also gates on dist2d < 29.0, LOS, targetable, accessible
+        // (`boss_vaelastrasz.cpp:548`, death-talon-captain arm).
         let near = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -3717,7 +3930,11 @@ impl Map {
             }
             _ => false,
         };
-        if near && self.units_in_line_of_sight(guid, who) {
+        if near
+            && self.units_in_line_of_sight(guid, who)
+            && self.unit_targetable_by(who, guid)
+            && self.unit_in_accessible_place_for(guid, who)
+        {
             self.attack_start(guid, who);
         }
     }
@@ -3960,13 +4177,45 @@ impl Map {
         }
     }
 
-    /// `victor_nefarius_reset` + the ctor drake-pair
-    /// roll : the pair reads instance `DATA_NEF_COLOR`, which has
-    /// no BWL const (load-order-only scalar), so the roll runs here when both
-    /// drakes are still 0. Ends with `LoadScepterRun`.
+    /// `victor_nefarius_reset` + the ctor drake-pair roll (S19d,
+    /// `boss_victor_nefarius.cpp:95-104`): the pair reads the instance
+    /// `DATA_NEF_COLOR` scalar via `bwl_nef_color()`; the roll runs here when
+    /// both drakes are still 0. Ends with `LoadScepterRun`.
     pub(super) fn victor_nefarius_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: drake pair from instance `DATA_NEF_COLOR`: `one = DRAKES[color % 5]`, `idx2 = color / 5`
-        // (+1 when `idx2 == color % 5`), `two = DRAKES[idx2 % 5]`.
+        // Implemented (S19d, `boss_victor_nefarius.cpp:95-104`): drake pair
+        // from the instance `DATA_NEF_COLOR` scalar (`bwl_nef_color()`).
+        {
+            let (one0, two0) = self
+                .ai
+                .get(&guid)
+                .and_then(|ai| match &ai.script {
+                    Some(CreatureScriptAi::VictorNefarius(s)) => {
+                        Some((s.drake_type_one, s.drake_type_two))
+                    }
+                    _ => None,
+                })
+                .unwrap_or((0, 0));
+            if one0 == 0 && two0 == 0 {
+                const DRAKES: [u32; 5] = [
+                    NEFARIUS_NPC_BRONZE_DRAKANOID,
+                    NEFARIUS_NPC_BLUE_DRAKANOID,
+                    NEFARIUS_NPC_RED_DRAKANOID,
+                    NEFARIUS_NPC_GREEN_DRAKANOID,
+                    NEFARIUS_NPC_BLACK_DRAKANOID,
+                ];
+                let color = self.bwl_nef_color();
+                let one = DRAKES[(color % 5) as usize];
+                let mut idx2 = color / 5;
+                if idx2 == color % 5 {
+                    idx2 += 1;
+                }
+                let two = DRAKES[(idx2 % 5) as usize];
+                if let Some(s) = self.victor_nefarius_state_mut(guid) {
+                    s.drake_type_one = one;
+                    s.drake_type_two = two;
+                }
+            }
+        }
         let chroma = self.rng.urand(7000, 9000);
         if let Some(s) = self.victor_nefarius_state_mut(guid) {
             s.killed_adds = 0;
@@ -4022,13 +4271,14 @@ impl Map {
             s.watch_scepter_run = true;
         }
         if self.instance_get_data(BWL_TYPE_SCEPTER_RUN) == Some(IN_PROGRESS) {
-            // NEEDS-MAP-HELPER: `DATA_SCEPTER_RUN_TIME` scalar read;
-            // the slot cannot ride `Option<ObjectGuid>`, same class as
-            // `DATA_EGG`; see the instance implementation unresolved).
+            // Implemented (S19d, `boss_victor_nefarius.cpp:193-205`): the
+            // `DATA_SCEPTER_RUN_TIME` scalar rides `bwl_scepter_run_time()`
+            // (same class as `DATA_EGG`, which rides `how_egg`).
+            let run_time = self.bwl_scepter_run_time();
             if let Some(s) = self.victor_nefarius_state_mut(guid) {
                 s.scepter_run = true;
                 let elapsed = NEFARIUS_SCEPTER_RUN_TIME
-                    .saturating_sub(s.scepter_run_time_ms)
+                    .saturating_sub(run_time)
                     .saturating_add(NEFARIUS_SCEPTER_TAUNT_OFFSET);
                 s.scepter_taunt_id = elapsed / NEFARIUS_SCEPTER_TAUNT_INTERVAL;
                 s.next_scepter_taunt_ms =
@@ -4056,7 +4306,7 @@ impl Map {
     }
 
     /// `victor_nefarius_just_reached_home`.
-    /// NO-DISPATCHER-YET.
+    /// dispatched (S19d).
     pub(super) fn victor_nefarius_just_reached_home(&mut self, guid: ObjectGuid) {
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE), 35);
         let flags = self.object_get_field(guid, offsets::UNIT_FIELD_FLAGS);
@@ -4066,9 +4316,11 @@ impl Map {
             flags & !BWL_UNIT_FLAG_NOT_SELECTABLE,
         );
         self.instance_set_data(BWL_TYPE_NEFARIAN, BWL_FAIL);
-        // NEEDS-MAP-HELPER: `GetGameObjectListWithEntryInGrid(GO_DRAKONID_BONES,
-        // 250.0)` + `DeleteLater` each (; GO-grid scan, not
-        // the creature-respawn family).
+        // Recorded deviation (S19d, `boss_victor_nefarius.cpp:241`): the
+        // `GetGameObjectListWithEntryInGrid(GO_DRAKONID_BONES, 250.0)` sweep +
+        // `DeleteLater` is unmodeled (no GO-grid iteration seam; only the
+        // creature-respawn family exists); the supported behavior leaves the
+        // bones in place.
         let _ = NEFARIUS_GO_DRAKONID_BONES;
         // `SetRespawnDelay(10)` + `DisappearAndDie`.
         self.set_creature_respawn_delay(guid, 10);
@@ -4087,7 +4339,7 @@ impl Map {
     }
 
     /// `victor_nefarius_summoned_creature_just_died`.
-    /// NO-DISPATCHER-YET.
+    /// dispatched (S19d).
     /// (dispatcher wired in step-3 batch)
     pub(super) fn victor_nefarius_summoned_creature_just_died(
         &mut self,
@@ -4103,9 +4355,10 @@ impl Map {
                     _ => None,
                 })
                 .unwrap_or(false);
-            // NEEDS-MAP-HELPER: when `run` and the `DATA_SCEPTER_CHAMPION`
-            // player still has `QUEST_NEFARIUS_CORRUPTION` incomplete
-            // , the result below is `DONE`, not `FAIL`.
+            // Recorded deviation (S19d, `boss_victor_nefarius.cpp:276-277`):
+            // the `QUEST_NEFARIUS_CORRUPTION` incomplete-check on the
+            // `DATA_SCEPTER_CHAMPION` player is unmodeled (no quest-status
+            // seam); the supported behavior always takes the `FAIL` path here.
             let _ = (run, BWL_DATA_SCEPTER_CHAMPION);
             self.instance_set_data(BWL_TYPE_SCEPTER_RUN, BWL_FAIL);
             // `SetRespawnDelay(7 * DAY)` + `ForcedDespawn`:
@@ -4582,7 +4835,9 @@ impl Map {
                             Position::new(pos.x + ox, pos.y + oy, pos.z, o),
                         );
                     }
-                    // NEEDS-MAP-HELPER: `SendSpellGo(VISUAL_EFFECT)`.
+                    // Implemented (S19d, `boss_victor_nefarius.cpp:461,468`):
+                    // blink visual via the bare GO send.
+                    self.send_spell_go_simple(guid, NEFARIUS_SPELL_VISUAL_EFFECT, target);
                     self.attack_start(guid, target);
                     self.set_in_combat_with_zone(guid);
                     let _ = self.cast_spell(
@@ -4605,7 +4860,9 @@ impl Map {
                 }
             } else {
                 // `InterruptNonMeleeSpells(false)`
-                // + `SendSpellGo(VISUAL_EFFECT)` (unmodeled).
+                // + `SendSpellGo(VISUAL_EFFECT)` (S19d,
+                // `boss_victor_nefarius.cpp:461`: bare GO send).
+                self.send_spell_go_simple(guid, NEFARIUS_SPELL_VISUAL_EFFECT, guid);
                 self.interrupt_non_melee_spells(guid, false, 0);
                 if let Some(s) = self.victor_nefarius_state_mut(guid) {
                     s.shadow_blink_timer_ms = 1000;

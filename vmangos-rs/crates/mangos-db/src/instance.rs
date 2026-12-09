@@ -1,8 +1,8 @@
 //! Instance binding persistence (`instance`,
 //! `character_instance`, `group_instance`): the entry-critical
-//! bind writes with exact statements. Reset scheduling,
-//! per-instance respawn persistence, and instance data blobs land
-//! with the actor wiring.
+//! bind writes with exact statements, plus the instance `data` blob
+//! load/save pair (`InstanceData::SaveToDB` shape). Reset scheduling
+//! and per-instance respawn persistence land with the actor wiring.
 
 use mysql::prelude::Queryable;
 
@@ -125,6 +125,44 @@ pub fn insert_instance(
     conn.exec_drop(
         "INSERT INTO `instance` (`id`, `map`, `reset_time`, `data`) VALUES (?, ?, ?, ?)",
         (instance_id, map_id, reset_time, data),
+    )?;
+    Ok(())
+}
+
+/// Load one instance's persisted data blob (`InstanceData::SaveToDB`
+/// counterpart: `SELECT data FROM instance WHERE id`; `None` when the
+/// row is missing or the blob is NULL).
+///
+/// # Errors
+///
+/// Returns [`DbError`] on driver failure.
+pub fn load_instance_data(
+    conn: &mut mysql::Conn,
+    instance_id: u32,
+) -> Result<Option<String>, DbError> {
+    let row: Option<(Option<String>,)> = conn.exec_first(
+        "SELECT `data` FROM `instance` WHERE `id` = ?",
+        (instance_id,),
+    )?;
+    Ok(row.and_then(|(data,)| data))
+}
+
+/// Persist one instance's data blob for instanceable maps
+/// (`InstanceData::SaveToDB`: `UPDATE instance SET data WHERE id`;
+/// battleground maps never reach this — the map layer skips them
+/// like the oracle's `IsBattleGround` early return).
+///
+/// # Errors
+///
+/// Returns [`DbError`] on driver failure.
+pub fn update_instance_data(
+    conn: &mut mysql::Conn,
+    instance_id: u32,
+    data: &str,
+) -> Result<(), DbError> {
+    conn.exec_drop(
+        "UPDATE `instance` SET `data` = ? WHERE `id` = ?",
+        (data, instance_id),
     )?;
     Ok(())
 }

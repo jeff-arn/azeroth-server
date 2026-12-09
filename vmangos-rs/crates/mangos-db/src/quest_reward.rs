@@ -28,9 +28,11 @@ fn plain_enchantments() -> String {
 /// caller-chosen inventory position (`bag` is the container item
 /// guid, 0 for the backpack). Slot selection lives in the world
 /// actor over its in-memory inventory baseline; the reward-space
-/// check is not implemented yet, so when every bag is full the
-/// caller drops the reward, matching the quest handler's
-/// failed-space-check path.
+/// gate runs before this in the world actor
+/// (`quest_can_reward_choice`, mirroring `Player::CanRewardQuest`),
+/// so reaching here with no free slot only happens when the bag
+/// filled between check and payout — the caller then drops the
+/// reward, matching the quest handler's failed-payout path.
 ///
 /// Highest persisted item instance guid (boot seed
 /// for the runtime item-guid generator).

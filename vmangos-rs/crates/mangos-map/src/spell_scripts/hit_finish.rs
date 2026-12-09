@@ -132,7 +132,10 @@ impl Map {
     // ===== spell_warrior_execute_dummy spells: 5308, 20658, 20660, 20661, 20662
 
     /// `spell_warrior_execute_dummy`: forwards rage-scaled base points into 20647.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f; D47 filing batch via JEF-290: victim
+    // base-points channel through the `OnCast` host path; narrowed — the
+    // `unit_power` seam has landed, see NARROWED note below).
+    #[allow(dead_code)]
     fn warrior_execute_dummy_on_cast(
         &mut self,
         caster: ObjectGuid,
@@ -140,8 +143,10 @@ impl Map {
         victim: ObjectGuid,
         current_base_points0: i32,
     ) {
-        // UNMODELED: rage read — `unit_power` (spells.rs) is private at
-        // lane time; expose a `pub(crate)` seam for rage power reads.
+        // NARROWED (S9d): the `unit_power` seam it needed has landed
+        // (`spells/cooldown.rs`, `pub(crate)`); wiring the arm needs the
+        // victim base-points channel through the `OnCast` host path (no
+        // cast-pipeline slice queued; filing candidate).
         let rage = self.unit_power(caster, mangos_spells::defines::power::RAGE);
         #[allow(clippy::cast_precision_loss)]
         let rage_f = rage as f32;
@@ -158,7 +163,7 @@ impl Map {
 
     // ===== spell_warlock_devour_magic spells: 19505, 19731, 19734, 19736
 
-    // NEEDS-HOST: OnSuccessfulDispel seam: dispel-effect success path
+    // OnSuccessfulDispel seam (wired): dispel-effect success path
     // (caster unit + spell id in scope).
     /// `spell_warlock_devour_magic`: a dispelled debuff heals the felhunter.
     fn warlock_devour_magic_on_successful_dispel(
@@ -236,7 +241,9 @@ impl Map {
     // `spell_script_on_successful_finish`.
     /// `spell_priest_holy_nova`.
     /// `caster` = the caster unit; the heal must reuse the original
-    /// targets (see UNMODELED note).
+    /// targets. Recorded deviation S19g: one triggered self-cast re-derives
+    /// the set; a target that left range between the nova and here is the
+    /// only divergence, no original-target channel exists in this lane.
     fn priest_holy_nova_on_successful_finish(&mut self, caster: ObjectGuid, spell_id: u32) {
         let sub = match spell_id {
             15237 => 23455, // Holy Nova, rank 1
@@ -274,16 +281,20 @@ impl Map {
     // OnSuccessfulStart seam (called on prepare success): the
     // `spell_script_on_successful_start` dispatch exists but does not wire
     // this arm (GO-target/lock-store runtime missing).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // NO-DISPATCHER-YET (S19f; JEF-290: wire into
+    // `spell_script_on_successful_start` once GO-target/lock-store (S12 GO
+    // entity) lands; seam named in the note above).
+    #[allow(dead_code)]
+    #[allow(clippy::unused_self)] // UNMODELED body (S19f; JEF-290: GO-target/lock-store/S12; rationale below)
     fn opening_battleground_banner_on_successful_start(&mut self, caster: ObjectGuid) {
         // With a valid GO target whose lock has `Index[1] ==
         // LOCKTYPE_SLOW_OPEN`, prepare a triggered visual spell 24390.
         // (comment: `SPELL_EFFECT_OPEN_LOCK` can succeed with lockId 0,
         // so the lock check guards the visual.)
-        // UNMODELED: GO targets (`m_targets.getGOTarget`), the lock store
-        // (`sLockStore`), and `LOCKTYPE_SLOW_OPEN` have no Rust runtime;
-        // the gated cast below is the reachable part.
+        // S19g follow-up JEF-290: GO-target/lock-store seam — GO targets
+        // (`m_targets.getGOTarget`), the lock store (`sLockStore`), and
+        // `LOCKTYPE_SLOW_OPEN` need the S12 GO entity (D37(3) routes GO
+        // shapes there); the gated cast below is the reachable part.
         // self.cast_spell(caster, 24390, CastTarget::Unit(caster), CastOptions {
         //     triggered: true, triggered_by_aura: false, skip_known: true,
         //     cast_item: None, custom_base_points: [None; 3],

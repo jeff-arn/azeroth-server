@@ -43,8 +43,12 @@ pub const TYPE_AREADAMAGE: u32 = 12;
 pub const TYPE_CAMERA: u32 = 13;
 /// MO-transport gameobject type.
 pub const TYPE_MO_TRANSPORT: u32 = 15;
+/// Guard-post gameobject type.
+pub const TYPE_GUARDPOST: u32 = 21;
 /// Fishing-node gameobject type (build > 1.5.1).
 pub const TYPE_FISHINGNODE: u32 = 17;
+/// Summoning-ritual gameobject type.
+pub const TYPE_SUMMONING_RITUAL: u32 = 18;
 /// Spellcaster gameobject type.
 pub const TYPE_SPELLCASTER: u32 = 22;
 /// Flagstand gameobject type (build > 1.5.1).
@@ -53,6 +57,8 @@ pub const TYPE_FLAGSTAND: u32 = 24;
 pub const TYPE_FISHINGHOLE: u32 = 25;
 /// Flag-drop gameobject type (build > 1.7.1).
 pub const TYPE_FLAGDROP: u32 = 26;
+/// `GAMEOBJECT_TYPE_AURA_GENERATOR` (30).
+pub const TYPE_AURA_GENERATOR: u32 = 30;
 /// Maximum gameobject type at build 5875.
 pub const TYPE_MAX: u32 = 31;
 
@@ -95,6 +101,39 @@ impl GameObjectInfo {
     #[must_use]
     pub fn is_despawn_at_action(&self) -> bool {
         matches!(self.go_type, TYPE_CHEST | TYPE_GOOBER) && self.data_u32(3) != 0
+    }
+
+    /// `GameObjectModel::construct` exclusion: a button or goober
+    /// whose template sets `losOK` never collides (`button.losOK`
+    /// is data8, `goober.losOK` is data16).
+    #[must_use]
+    pub fn los_ok_excluded(&self) -> bool {
+        match self.go_type {
+            TYPE_BUTTON => self.data_u32(8) != 0,
+            TYPE_GOOBER => self.data_u32(16) != 0,
+            _ => false,
+        }
+    }
+
+    /// `GameObjectInfo::IsServerOnly`: generic data2, trap data8,
+    /// spell-focus data3, aura-generator data6. Server-only objects
+    /// never build a collision model.
+    #[must_use]
+    pub fn is_server_only(&self) -> bool {
+        match self.go_type {
+            TYPE_GENERIC => self.data_u32(2) != 0,
+            TYPE_TRAP => self.data_u32(8) != 0,
+            TYPE_SPELL_FOCUS => self.data_u32(3) != 0,
+            TYPE_AURA_GENERATOR => self.data_u32(6) != 0,
+            _ => false,
+        }
+    }
+
+    /// `GameObjectInfo::CanAlwaysBreakLoS`: doors and generics keep
+    /// the `.m2` collision flag off (their meshes never block as M2).
+    #[must_use]
+    pub fn can_always_break_los(&self) -> bool {
+        matches!(self.go_type, TYPE_DOOR | TYPE_GENERIC)
     }
 }
 

@@ -713,6 +713,18 @@ impl Map {
         // present effect) runs before the apply
         // handlers.
         self.aura_script_on_before_apply(victim, &mut holder, true, AuraRemoveMode::Default);
+        // Total-threat effects fan out on real adds
+        // (`Aura::HandleAuraModTotalThreat`,
+        // `SpellAuras.cpp:3810`); captured before the
+        // holder moves into the unit.
+        #[allow(clippy::cast_precision_loss)]
+        let total_threat: Vec<(ObjectGuid, f32)> = holder
+            .effects
+            .iter()
+            .flatten()
+            .filter(|e| e.aura_type == aura_type::MOD_TOTAL_THREAT)
+            .map(|e| (holder.caster, e.amount as f32))
+            .collect();
         // Snapshot the (possibly arm-adjusted) script state:
         // the holder moves into the unit below.
         let applied_state = holder.script_state;
@@ -740,6 +752,9 @@ impl Map {
             // starts (design §7.4 cadence). Positive auras and other
             // casters are filtered at snapshot time, not here.
             self.vs_dirty.insert(victim);
+            for (caster, amount) in total_threat {
+                self.total_threat_aura_fanout(victim, caster, amount, true);
+            }
         }
         if has_stat || has_health_energy {
             self.refresh_derived_stats(victim);
@@ -908,10 +923,18 @@ impl Map {
     /// the transform winner simulates precedence over
     /// holders in apply order, which equals
     /// removal-time last-negative-else-last re-apply).
-    /// Pet disable/unsummon-at-mount, extra-attack
-    /// reset, shapeshift-display fallback, and the
-    /// channel mount-interrupt are unmodeled (no
-    /// backing state).
+    /// Mount/dismount interrupt live channeled casts
+    /// by channel flags, and transform removal falls
+    /// back to the form display when shapeshifted
+    /// (both converted). Mount pet halves are live:
+    /// default-config disable/enable plus the
+    /// config-true temporary-unsummon/resummon pair
+    /// (`pet_mount_transition`). The
+    /// extra-attack reset is a
+    /// permanent deviation: no `m_extraAttacks`
+    /// runtime exists (same missing state as the
+    /// `ADD_EXTRA_ATTACKS` permanent).
+    #[allow(clippy::too_many_lines)] // mount/dismount/transform/form recompute arms
     pub(crate) fn refresh_display(&mut self, guid: ObjectGuid) {
         use mangos_entities::creature::{
             DisplayResolver, choose_display_id_for_template, random_gender_display,
@@ -949,6 +972,9 @@ impl Map {
                         unit.values()
                             .set_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID, display);
                     }
+                    // Channel interrupt before the aura
+                    // strip (`Unit::Mount`, `Unit.cpp:5975`).
+                    self.interrupt_channeled_with_flags(guid, aura_interrupt_flag::MOUNT_CANCELS);
                     self.remove_auras_with_interrupt_flags(
                         guid,
                         aura_interrupt_flag::MOUNT_CANCELS,
@@ -962,6 +988,9 @@ impl Map {
                 if let Some(unit) = self.unit_base_mut(guid) {
                     unit.values().set_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID, 0);
                 }
+                // Channel interrupt before the aura
+                // strip (`Unit::Unmount`, `Unit.cpp:5993`).
+                self.interrupt_channeled_with_flags(guid, aura_interrupt_flag::DISMOUNT_CANCELS);
                 self.remove_auras_with_interrupt_flags(
                     guid,
                     aura_interrupt_flag::DISMOUNT_CANCELS,
@@ -997,9 +1026,6 @@ impl Map {
                 let model = self.stores.model_for_display(native);
                 if let Some(unit) = self.unit_base_mut(guid) {
                     unit.transform_spell = 0;
-                    // Restores native here even while
-                    // shapeshifted; the form display is
-                    // gone until re-shift.
                     unit.shapeshift_display_id = 0;
                     if native != 0 {
                         unit.set_display_id(native, model);
@@ -1011,6 +1037,18 @@ impl Map {
                 if let Some(equip) = self.creatures.get(&guid).map(|c| c.info.equipment_id) {
                     self.creature_load_equipment(guid, equip);
                 }
+                // Transform-removal fallback
+                // (`HandleAuraTransform` remove arm): with
+                // no transform left, a shapeshifted unit
+                // shows its form display — not native —
+                // through the shapeshift display
+                // transition.
+                #[allow(clippy::cast_possible_truncation)] // masked to one byte
+                let form =
+                    ((self.unit_value_u32(guid, offsets::UNIT_FIELD_BYTES_1) >> 16) & 0xFF) as u8;
+                if form != 0 {
+                    self.shapeshift_display_transition(guid, 0, form, false);
+                }
             }
             Some((spell_id, misc, _)) if spell_id != current_spell => {
                 self.apply_transform_display(guid, spell_id, misc);
@@ -1021,17 +1059,30 @@ impl Map {
         self.refresh_shapeshift(guid, &holders);
     }
 
-    /// Mount/unmount pet halves: aura mount disables
-    /// the pet, unmount re-enables it (default
-    /// pet-unsummon-at-mount=false config). The
-    /// config-true temporary-unsummon/resummon arms
-    /// have no temporary-pet state yet — recorded
-    /// remainder.
+    /// Mount/unmount pet halves: the mount-aura arm
+    /// of `Player::Mount` / `Player::Unmount`
+    /// (`Player.cpp:18056/18103`). Mounting
+    /// temp-unsummons permanent pets only with
+    /// `PetUnsummonAtMount` set and just disables
+    /// the rest; dismount re-enables a live pet and
+    /// resummons a temp-unsummoned one.
     pub(crate) fn pet_mount_transition(&mut self, guid: ObjectGuid, mounting: bool) {
-        if guid.is_player() {
-            if let Some(pet) = self.pet_of(guid) {
-                self.set_pet_enabled(pet, !mounting);
+        if !guid.is_player() {
+            return;
+        }
+        if mounting {
+            if self.config.pet_unsummon_at_mount
+                && let Some(pet) = self.pet_of(guid)
+                && self.is_permanent_pet_for(guid, pet)
+            {
+                self.unsummon_pet_temporary_if_any(guid);
+            } else if let Some(pet) = self.pet_of(guid) {
+                self.set_pet_enabled(pet, false);
             }
+        } else if let Some(pet) = self.pet_of(guid) {
+            self.set_pet_enabled(pet, true);
+        } else {
+            self.resummon_pet_temporary_unsummoned_if_any(guid);
         }
     }
 
@@ -1039,11 +1090,19 @@ impl Map {
     /// form exclusivity, display/scale, the 9033 shift
     /// casts, the shapeshifting-cancels strip, and the
     /// 23397 (Nefarian warrior call) → 2458 removal
-    /// cast. Power-type switching, Furor,
-    /// tactical-mastery rage caps, shapeshift boosts,
-    /// and init-data-for-form are recorded remainder
-    /// (form-driven stat recompute does not exist
-    /// yet).
+    /// cast. JEF-289 owns the rest: power-type
+    /// switching, Furor (icon-238
+    /// chance → 17099/17057), tactical-mastery rage
+    /// caps (override-scripts 831-835), and
+    /// init-data-for-form (form attack times, power
+    /// types, equip spells at form change, AP/damage
+    /// recompute — `Player.cpp:18123`,
+    /// `SpellAuras.cpp:2374/2433`) need a form-driven
+    /// power/stat subsystem that does not exist yet;
+    /// power-type changes without the attack-time/AP
+    /// halves would diverge from the oracle's atomic
+    /// transition, so the whole arm waits on that
+    /// subsystem.
     fn refresh_shapeshift(
         &mut self,
         guid: ObjectGuid,
@@ -1718,6 +1777,20 @@ impl Map {
         } else {
             None
         };
+        // Total-threat effects captured before the
+        // holder moves out of `extracted` below.
+        #[allow(clippy::cast_precision_loss)]
+        let total_threat_remove: Vec<(ObjectGuid, f32)> = extracted
+            .as_ref()
+            .map(|h| {
+                h.effects
+                    .iter()
+                    .flatten()
+                    .filter(|e| e.aura_type == aura_type::MOD_TOTAL_THREAT)
+                    .map(|e| (h.caster, e.amount as f32))
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(mut holder) = extracted {
             removed_holder = Some((holder.caster, holder.spell_id, holder.script_state));
             has_ap = holder
@@ -1745,6 +1818,11 @@ impl Map {
                 removed_state,
             );
             self.aura_dummy_for_spell(victim, removed_spell_id, false);
+        }
+        // Total-threat effects reset on removal (same
+        // gates as the apply arm).
+        for (caster, amount) in total_threat_remove {
+            self.total_threat_aura_fanout(victim, caster, amount, false);
         }
         if has_stat || has_health_energy {
             self.refresh_derived_stats(victim);
@@ -1884,6 +1962,11 @@ impl Map {
                         | aura_type::PERIODIC_LEECH
                         | aura_type::PERIODIC_TRIGGER_SPELL
                         | aura_type::PERIODIC_ENERGIZE
+                        | aura_type::OBS_MOD_HEALTH
+                        | aura_type::OBS_MOD_MANA
+                        | aura_type::PERIODIC_HEALTH_FUNNEL
+                        | aura_type::PERIODIC_MANA_LEECH
+                        | aura_type::POWER_BURN_MANA
                 )
         })
     }
@@ -1922,13 +2005,10 @@ impl Map {
         const ATTR_EX3_DOT_STACKING_RULE: u32 = 0x0000_0080;
         const CUSTOM_ALLOW_STACK_BETWEEN_CASTER: u32 = 0x001;
         const CUSTOM_SEPARATE_AURA_PER_CASTER: u32 = 0x1000;
-        // Aura ids absent from the slice defines (local
-        // stand-ins).
-        const OBS_MOD_HEALTH: u32 = 20;
-        const OBS_MOD_MANA: u32 = 21;
-        const PERIODIC_MANA_LEECH: u32 = 64;
+        // Death-item channel aura (86) has no slice
+        // define; the obs-mod/leech/burn ids ride
+        // `defines::aura` now.
         const CHANNEL_DEATH_ITEM: u32 = 86;
-        const POWER_BURN_MANA: u32 = 162;
 
         let new_spec = spell.spell_specific();
         let new_triggers: Vec<u32> = spell
@@ -1942,7 +2022,7 @@ impl Map {
         let new_has_hot = spell.effects.iter().any(|eff| {
             eff.effect == effect::APPLY_AURA
                 && (eff.apply_aura_name == aura_type::PERIODIC_HEAL
-                    || eff.apply_aura_name == OBS_MOD_HEALTH)
+                    || eff.apply_aura_name == aura_type::OBS_MOD_HEALTH)
         });
         let same_chain = |a: u32, b: u32| -> bool {
             if a == b {
@@ -2004,10 +2084,10 @@ impl Map {
                         | aura_type::PERIODIC_HEAL
                         | aura_type::PERIODIC_LEECH
                         | aura_type::PERIODIC_TRIGGER_SPELL
-                        | OBS_MOD_HEALTH
-                        | OBS_MOD_MANA
-                        | PERIODIC_MANA_LEECH
-                        | POWER_BURN_MANA
+                        | aura_type::OBS_MOD_HEALTH
+                        | aura_type::OBS_MOD_MANA
+                        | aura_type::PERIODIC_MANA_LEECH
+                        | aura_type::POWER_BURN_MANA
                         | CHANNEL_DEATH_ITEM => {}
                         aura_type::PERIODIC_ENERGIZE => {
                             if spell.attributes_ex3 & ATTR_EX3_DOT_STACKING_RULE == 0 {
@@ -2245,9 +2325,24 @@ impl Map {
             positive,
             cancelable,
         );
-        #[allow(clippy::cast_possible_wrap)]
+        // Holder proc charges through the charges
+        // spellmod (`SpellAuras.cpp:6548`; no drop at
+        // aura-apply time — `DropModCharge` returns
+        // early on a null spell).
+        #[allow(
+            clippy::cast_possible_wrap,
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss
+        )]
         {
-            holder.proc_charges = spell.proc_charges as i32;
+            holder.proc_charges = self.apply_spell_mod(
+                caster,
+                spell,
+                spellmod::CHARGES,
+                spell.proc_charges as f32,
+                false,
+                None,
+            ) as i32;
         }
         for i in 0..3 {
             let eff = spell.effects[i];
@@ -2278,7 +2373,13 @@ impl Map {
             // melee-bonus elsewhere — recorded exclusion.
             if !spell_meleedamage(spell.dmg_class) {
                 match eff.apply_aura_name {
-                    aura_type::PERIODIC_DAMAGE | aura_type::PERIODIC_LEECH => {
+                    // Health funnel pre-snapshots Done at
+                    // apply (`HandlePeriodicHealthFunnel`,
+                    // `SpellAuras.cpp:4343`), like the
+                    // leech arm.
+                    aura_type::PERIODIC_DAMAGE
+                    | aura_type::PERIODIC_LEECH
+                    | aura_type::PERIODIC_HEALTH_FUNNEL => {
                         value = self.spell_damage_bonus_done(
                             caster,
                             victim,
@@ -2316,7 +2417,30 @@ impl Map {
                 }
             }
             #[allow(clippy::cast_possible_truncation)]
-            let amount = value as i32;
+            let mut amount = value as i32;
+            // Attack-power aura amounts through the
+            // attack-power spellmod
+            // (`HandleAuraModAttackPower`,
+            // `SpellAuras.cpp:5022`; no drop — same
+            // null-spell rule). Ranged-AP and AP-percent
+            // arms stay unmodeled (subset records).
+            if eff.apply_aura_name == aura_type::MOD_ATTACK_POWER {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    clippy::cast_possible_wrap
+                )]
+                {
+                    amount = self.apply_spell_mod(
+                        caster,
+                        spell,
+                        spellmod::ATTACK_POWER,
+                        amount as f32,
+                        false,
+                        None,
+                    ) as i32;
+                }
+            }
             // spell_haunting_spirits AuraScript
             // OnBeforeApply: SetPeriodicTimer(5s)
             // (sets isPeriodic + period + timer).
@@ -2330,11 +2454,29 @@ impl Map {
                         | aura_type::PERIODIC_TRIGGER_SPELL
                         | aura_type::PERIODIC_DAMAGE_PERCENT
                         | aura_type::PERIODIC_LEECH
+                        | aura_type::OBS_MOD_HEALTH
+                        | aura_type::OBS_MOD_MANA
+                        | aura_type::PERIODIC_HEALTH_FUNNEL
+                        | aura_type::PERIODIC_MANA_LEECH
+                        | aura_type::POWER_BURN_MANA
                 );
+            // Periodic interval through the activation-time
+            // spellmod (`SpellAuras.cpp:7913`; no drop —
+            // same null-spell rule as charges above).
             let period_ms = if haunt {
                 5000
             } else if periodic {
-                eff.amplitude
+                #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                {
+                    self.apply_spell_mod(
+                        caster,
+                        spell,
+                        spellmod::ACTIVATION_TIME,
+                        eff.amplitude as f32,
+                        false,
+                        None,
+                    ) as u32
+                }
             } else {
                 0
             };
@@ -2680,8 +2822,17 @@ impl Map {
                         },
                     );
                 }
-                aura_type::PERIODIC_DAMAGE | aura_type::PERIODIC_LEECH => {
-                    let is_leech = tick.aura_type == aura_type::PERIODIC_LEECH;
+                // Health funnel ticks through the leech
+                // arm (`SpellAuras.cpp:5786`); the
+                // apply-time Done snapshot is already the
+                // Rust periodic shape (no per-tick Done).
+                aura_type::PERIODIC_DAMAGE
+                | aura_type::PERIODIC_LEECH
+                | aura_type::PERIODIC_HEALTH_FUNNEL => {
+                    let is_leech = matches!(
+                        tick.aura_type,
+                        aura_type::PERIODIC_LEECH | aura_type::PERIODIC_HEALTH_FUNNEL
+                    );
                     let Some(spell) = self.stores.spells.get(tick.spell_id).cloned() else {
                         continue;
                     };
@@ -2779,15 +2930,64 @@ impl Map {
                             )]
                             let heal = (dealt as f32 * multiplier) as u32;
                             if heal > 0 {
+                                // Leech-tick assist runs on the
+                                // caster's own haters
+                                // (`SpellAuras.cpp:5870`).
+                                let current =
+                                    self.unit_value_u32(tick.caster, offsets::UNIT_FIELD_HEALTH);
+                                let max =
+                                    self.unit_value_u32(tick.caster, offsets::UNIT_FIELD_MAXHEALTH);
+                                let gain = heal.min(max.saturating_sub(current));
                                 self.heal_unit(tick.caster, heal);
+                                if gain > 0 {
+                                    #[allow(clippy::cast_precision_loss)]
+                                    self.periodic_tick_threat_assist(
+                                        tick.caster,
+                                        tick.caster,
+                                        gain as f32,
+                                        &spell,
+                                    );
+                                }
                             }
                         }
                     }
                 }
-                aura_type::PERIODIC_HEAL => {
+                // Obs-mod health shares the heal tick arm
+                // (`SpellAuras.cpp:5873`): percent-of-max
+                // instead of the flat amount, then the
+                // same Taken/threat shape. A dead caster
+                // ends a SpellVisual 163 stream before
+                // immunity and healing
+                // (`SpellAuras.cpp:5891`); the 163 tail
+                // charges the per-second cost
+                // (`SpellAuras.cpp:5944-5968`), except
+                // the warlock health-funnel mask whose
+                // cost rides the channel itself.
+                aura_type::PERIODIC_HEAL | aura_type::OBS_MOD_HEALTH => {
+                    const VISUAL_CHANNELED_HEAL: u32 = 163;
+                    const FAMILY_WARLOCK: u32 = 5;
+                    const CF_WARLOCK_HEALTH_FUNNEL: u64 = 0x0100_0000;
+                    if tick.target != tick.caster
+                        && self
+                            .stores
+                            .spells
+                            .get(tick.spell_id)
+                            .is_some_and(|s| s.spell_visual == VISUAL_CHANNELED_HEAL)
+                        && !self.unit_is_alive(tick.caster)
+                    {
+                        continue;
+                    }
                     if tick.amount > 0 {
                         // Done snapshotted at apply;
                         // taken-bonus per tick, then ditheru.
+                        #[allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
+                        let base = if tick.aura_type == aura_type::OBS_MOD_HEALTH {
+                            let max =
+                                self.unit_value_u32(tick.target, offsets::UNIT_FIELD_MAXHEALTH);
+                            (u64::from(max) * tick.amount as u64 / 100) as f32
+                        } else {
+                            tick.amount as f32
+                        };
                         #[allow(clippy::cast_precision_loss)]
                         let amount = match self.stores.spells.get(tick.spell_id).cloned() {
                             Some(spell)
@@ -2816,43 +3016,117 @@ impl Map {
                                     tick.target,
                                     &spell,
                                     tick.effect_index as usize,
-                                    tick.amount as f32,
+                                    base,
                                     true,
                                     stack,
                                     None,
                                 )
                             }
-                            None => tick.amount as f32,
+                            None => base,
                         };
                         if amount > 0.0 {
                             let amount = mangos_spells::ditheru(amount, self.spell_rng());
+                            // Actual gain (overheal excluded)
+                            // drives the tick assist below.
+                            let current =
+                                self.unit_value_u32(tick.target, offsets::UNIT_FIELD_HEALTH);
+                            let max =
+                                self.unit_value_u32(tick.target, offsets::UNIT_FIELD_MAXHEALTH);
+                            let gain = amount.min(max.saturating_sub(current));
                             self.heal_unit(tick.target, amount);
+                            let spell = self.stores.spells.get(tick.spell_id).cloned();
+                            if let Some(spell) = spell.clone()
+                                && gain > 0
+                            {
+                                #[allow(clippy::cast_precision_loss)]
+                                self.periodic_tick_threat_assist(
+                                    tick.caster,
+                                    tick.target,
+                                    gain as f32,
+                                    &spell,
+                                );
+                            }
+                            // Channeled-heal caster cost
+                            // (`SpellAuras.cpp:5944-5968`):
+                            // a caster who cannot pay the
+                            // per-second cost (players)
+                            // loses the aura and finishes
+                            // current spells; otherwise the
+                            // caster takes the gain.
+                            if let Some(spell) = spell
+                                && tick.target != tick.caster
+                                && spell.spell_visual == VISUAL_CHANNELED_HEAL
+                                && !(spell.spell_family_name == FAMILY_WARLOCK
+                                    && spell.spell_family_flags & CF_WARLOCK_HEALTH_FUNNEL != 0)
+                            {
+                                let cost = spell.mana_per_second;
+                                let caster_hp =
+                                    self.unit_value_u32(tick.caster, offsets::UNIT_FIELD_HEALTH);
+                                if caster_hp <= cost && tick.caster.is_player() {
+                                    self.remove_auras_due_to_spell(tick.target, tick.spell_id);
+                                    self.cancel_cast(tick.caster, true);
+                                } else {
+                                    self.deal_damage(tick.caster, tick.caster, gain, true);
+                                }
+                            }
                         }
                     }
                 }
                 // Periodic-energize: gain capped at max
-                // power. The periodic aura log packet and
-                // 0.5x threat assist ride the same deferral
-                // as periodic heal's here.
-                aura_type::PERIODIC_ENERGIZE => {
+                // power, with the non-mana 0.5x threat
+                // assist (`SpellAuras.cpp:6109`; mana
+                // ticks never assist, 1.9 rule). Obs-mod
+                // mana shares the shape with a
+                // percent-of-max-mana amount and DOES
+                // assist (`SpellAuras.cpp:6130`). The
+                // periodic aura log packet rides a later
+                // deferral.
+                aura_type::PERIODIC_ENERGIZE | aura_type::OBS_MOD_MANA => {
                     if tick.amount <= 0 {
                         continue;
                     }
+                    let is_obs_mana = tick.aura_type == aura_type::OBS_MOD_MANA;
                     let Ok(power_type) = u32::try_from(tick.misc_value) else {
                         continue;
                     };
-                    if power_type >= 5 {
+                    if power_type >= 5 && !is_obs_mana {
                         continue;
                     }
+                    // Obs-mod mana always restores mana,
+                    // ignoring the misc power.
+                    let power_type = if is_obs_mana { power::MANA } else { power_type };
                     let max_power = self.unit_max_power(tick.target, power_type);
                     if max_power == 0 {
                         continue;
                     }
+                    #[allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
+                    let flat = if is_obs_mana {
+                        // Stochastic rounding
+                        // (`SpellAuras.cpp:6140`).
+                        mangos_spells::ditheru(
+                            max_power as f32 * tick.amount as f32 / 100.0,
+                            self.spell_rng(),
+                        )
+                    } else {
+                        tick.amount as u32
+                    };
                     let current = self.unit_power(tick.target, power_type);
-                    #[allow(clippy::cast_sign_loss)]
-                    let gain = (tick.amount as u32).min(max_power - current);
+                    let gain = flat.min(max_power - current);
                     if gain > 0 {
                         self.unit_set_power(tick.target, power_type, current + gain);
+                        // Mana (and happiness) ticks never
+                        // assist — except obs-mod mana.
+                        if (is_obs_mana || (power_type != power::MANA && power_type != power::MAX))
+                            && let Some(spell) = self.stores.spells.get(tick.spell_id).cloned()
+                        {
+                            #[allow(clippy::cast_precision_loss)]
+                            self.periodic_tick_threat_assist(
+                                tick.caster,
+                                tick.target,
+                                gain as f32,
+                                &spell,
+                            );
+                        }
                     }
                 }
                 aura_type::PERIODIC_DAMAGE_PERCENT => {
@@ -2874,6 +3148,238 @@ impl Map {
                         amount,
                         tick.effect_index,
                         Some(tick.spell_id),
+                        None,
+                        Some(&ProcRaiseCtx {
+                            attacker_flags: proc_flag::DEAL_HARMFUL_PERIODIC,
+                            victim_flags: proc_flag::TAKE_HARMFUL_PERIODIC,
+                            can_trigger: true,
+                            triggered_by_aura: false,
+                            att_type: 0,
+                            applied_mods: Vec::new(),
+                        }),
+                    );
+                }
+                // Periodic mana leech
+                // (`SpellAuras.cpp:5960`): drain the
+                // victim's power capped at current (the
+                // power type must still match — the
+                // shapeshift rule), gain the drained
+                // amount times the modded multiple value
+                // (0 reads as 1), threat-rated at half on
+                // the victim's own list. Mark of Kazzak
+                // (21056) explodes when the victim hits
+                // zero power; Improved Drain Mana auras
+                // (17864/18393) pay bonus damage ticks;
+                // damage-cancel auras fall off the victim.
+                // The persistent-area hit roll shares the
+                // leech seam (unmodeled there too).
+                aura_type::PERIODIC_MANA_LEECH => {
+                    const MARK_OF_KAZZAK: u32 = 21056;
+                    const KAZZAK_BLAST: u32 = 21058;
+                    let Some(spell) = self.stores.spells.get(tick.spell_id).cloned() else {
+                        continue;
+                    };
+                    let Ok(power) = u32::try_from(tick.misc_value) else {
+                        continue;
+                    };
+                    if power >= 5 {
+                        continue;
+                    }
+                    if !self.unit_is_alive(tick.caster) {
+                        continue;
+                    }
+                    if u32::from(self.unit_power_type(tick.target)) != power {
+                        continue;
+                    }
+                    if tick.amount <= 0 {
+                        continue;
+                    }
+                    #[allow(clippy::cast_sign_loss)]
+                    let drain = self.unit_power(tick.target, power).min(tick.amount as u32);
+                    if drain == 0 {
+                        continue;
+                    }
+                    let current = self.unit_power(tick.target, power);
+                    self.unit_set_power(tick.target, power, current - drain);
+                    let caster_max = self.unit_max_power(tick.caster, power);
+                    if caster_max > 0 {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let mut multiplier =
+                            spell.effects[tick.effect_index as usize].multiple_value;
+                        if multiplier <= 0.0 {
+                            multiplier = 1.0;
+                        }
+                        multiplier = self.apply_spell_mod(
+                            tick.caster,
+                            &spell,
+                            spellmod::MULTIPLE_VALUE,
+                            multiplier,
+                            false,
+                            None,
+                        );
+                        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                        let gain = (drain as f32 * multiplier) as u32;
+                        if gain > 0 {
+                            let caster_current = self.unit_power(tick.caster, power);
+                            let capped = caster_current.saturating_add(gain).min(caster_max);
+                            #[allow(clippy::cast_precision_loss)]
+                            let actual = capped.saturating_sub(caster_current) as f32;
+                            self.unit_set_power(tick.caster, power, capped);
+                            // Half-threat on the victim's own
+                            // list (`SpellAuras.cpp:6010`).
+                            if tick.target.is_creature() && actual > 0.0 {
+                                let threat = actual * 0.5 * self.spell_threat_multiplier(spell.id);
+                                if threat > 0.0 {
+                                    let facts = Self::threat_spell_for(&spell);
+                                    self.add_threat_full(
+                                        tick.target,
+                                        tick.caster,
+                                        threat,
+                                        false,
+                                        facts.school_mask,
+                                        &facts,
+                                        false,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    // Improved Drain Mana bonus damage
+                    // (`SpellAuras.cpp:6024`): rank 2 pays
+                    // 30%, else rank 1 pays 15%, through
+                    // the periodic damage shape.
+                    let caster_holders = self.aura_holders(tick.caster);
+                    let rank2 = caster_holders.iter().any(|h| h.spell_id == 18393);
+                    let rank1 = caster_holders.iter().any(|h| h.spell_id == 17864);
+                    let pct = if rank2 {
+                        0.3
+                    } else if rank1 {
+                        0.15
+                    } else {
+                        0.0
+                    };
+                    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                    let bonus = (drain as f32 * pct) as u32;
+                    if bonus > 0 {
+                        #[allow(clippy::cast_possible_wrap)]
+                        let bonus = bonus as i32;
+                        self.school_damage(
+                            tick.caster,
+                            &spell,
+                            tick.target,
+                            bonus,
+                            tick.effect_index,
+                            Some(tick.spell_id),
+                            None,
+                            Some(&ProcRaiseCtx {
+                                attacker_flags: proc_flag::DEAL_HARMFUL_PERIODIC,
+                                victim_flags: proc_flag::TAKE_HARMFUL_PERIODIC,
+                                can_trigger: true,
+                                triggered_by_aura: false,
+                                att_type: 0,
+                                applied_mods: Vec::new(),
+                            }),
+                        );
+                    }
+                    // Mark of Kazzak explodes at zero power
+                    // (`SpellAuras.cpp:6015`): the holder
+                    // fades and the blast casts triggered.
+                    if self.unit_power(tick.target, power) == 0 && spell.id == MARK_OF_KAZZAK {
+                        self.remove_auras_due_to_spell(tick.target, tick.spell_id);
+                        self.cast_spell(
+                            tick.target,
+                            KAZZAK_BLAST,
+                            CastTarget::Unit(tick.target),
+                            CastOptions {
+                                triggered: true,
+                                triggered_by_aura: true,
+                                skip_known: true,
+                                cast_item: None,
+                                custom_base_points: [None; 3],
+                                triggered_by_aura_spell: tick.spell_id,
+                                triggered_by_spell: 0,
+                            },
+                        );
+                    }
+                    self.remove_auras_with_interrupt_flags(
+                        tick.target,
+                        aura_interrupt_flag::DAMAGE_CANCELS,
+                        0,
+                    );
+                }
+                // Periodic power burn
+                // (`SpellAuras.cpp:6153`): drain the power,
+                // convert the drained amount times the
+                // modded multiple value to spell damage
+                // through the full bonus pipeline (same
+                // shape as the immediate `POWER_BURN`
+                // effect arm).
+                aura_type::POWER_BURN_MANA => {
+                    let Some(spell) = self.stores.spells.get(tick.spell_id).cloned() else {
+                        continue;
+                    };
+                    let Ok(power) = u32::try_from(tick.misc_value) else {
+                        continue;
+                    };
+                    if power >= 5 {
+                        continue;
+                    }
+                    // The caster must exist, but need not
+                    // be alive (`SpellAuras.cpp:6156`
+                    // checks null only — unlike the leech
+                    // arm's alive gate).
+                    if self.unit_position(tick.caster).is_none() {
+                        continue;
+                    }
+                    if u32::from(self.unit_power_type(tick.target)) != power {
+                        continue;
+                    }
+                    if tick.amount <= 0 {
+                        continue;
+                    }
+                    #[allow(clippy::cast_possible_wrap)]
+                    if self.is_immune_to_damage(tick.target, 1i32 << spell.school, Some(&spell)) {
+                        self.send_spell_or_damage_immune(tick.caster, tick.target, tick.spell_id);
+                        continue;
+                    }
+                    // The drain dither
+                    // (`SpellAuras.cpp:6169`) is identity
+                    // here: tick amounts are already
+                    // integers (truncated at apply).
+                    #[allow(clippy::cast_sign_loss)]
+                    let burn = self.unit_power(tick.target, power).min(tick.amount as u32);
+                    if burn == 0 {
+                        continue;
+                    }
+                    let current = self.unit_power(tick.target, power);
+                    self.unit_set_power(tick.target, power, current - burn);
+                    #[allow(clippy::cast_possible_truncation)]
+                    let mut multiplier = spell.effects[tick.effect_index as usize].multiple_value;
+                    if multiplier <= 0.0 {
+                        multiplier = 1.0;
+                    }
+                    multiplier = self.apply_spell_mod(
+                        tick.caster,
+                        &spell,
+                        spellmod::MULTIPLE_VALUE,
+                        multiplier,
+                        false,
+                        None,
+                    );
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        clippy::cast_possible_wrap,
+                        clippy::cast_sign_loss
+                    )]
+                    let damage =
+                        mangos_spells::ditheru(burn as f32 * multiplier, self.spell_rng()) as i32;
+                    self.school_damage(
+                        tick.caster,
+                        &spell,
+                        tick.target,
+                        damage,
+                        tick.effect_index,
+                        None,
                         None,
                         Some(&ProcRaiseCtx {
                             attacker_flags: proc_flag::DEAL_HARMFUL_PERIODIC,

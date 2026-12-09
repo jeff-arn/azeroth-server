@@ -11,14 +11,29 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::creature_groups::{
+    OPTION_AGGRO_TOGETHER, OPTION_ESCORT_FORMATION, OPTION_EVADE_TOGETHER, OPTION_FORMATION_MOVE,
+};
+use crate::motion::MOVE_PATHFINDING;
 
 // ===== lane cai_ek_zones (consts + state) =====
 #[allow(dead_code)] // used by undispatched hooks
 const DUSK_NPC_STITCHES: u32 = 412;
 #[allow(dead_code)] // used by undispatched hooks
+const ERIS_NPC_ERIS: u32 = 14_494;
 const ERIS_NPC_CLEANER: u32 = 14_503;
 #[allow(dead_code)] // used by undispatched hooks
 const ERIS_POS_ARCHER_SPAWN0: usize = 5;
+/// `POS_PEASANT_SPAWN` (`eastern_plaguelands.cpp:78`).
+const ERIS_POS_PEASANT_SPAWN: usize = 0;
+/// `SAY_PEASANT_SPAWN_1..4` (`:66-69`).
+const ERIS_SAY_PEASANT_SPAWN_1: i32 = 9_712;
+/// `SAY_PEASANT_SPAWN_2`.
+const ERIS_SAY_PEASANT_SPAWN_2: i32 = 9_713;
+/// `SAY_PEASANT_SPAWN_3`.
+const ERIS_SAY_PEASANT_SPAWN_3: i32 = 9_714;
+/// `SAY_PEASANT_SPAWN_4`.
+const ERIS_SAY_PEASANT_SPAWN_4: i32 = 9_715;
 #[allow(dead_code)] // used by undispatched hooks
 const ERIS_POS_END: usize = 13;
 #[allow(dead_code)] // used by undispatched hooks
@@ -68,13 +83,44 @@ const OBS_NPC_DORIUS: u32 = 8_421;
 //   reset/enter_combat/update.
 // - npc_slims_friend -> SlimsFriend, SlimsFriendAi, reset/
 //   attacked_by/attack_start/update.
-// - npc_professor_phizzlethorpe, npc_shakes_o_breen, npc_kinelory,
-//   npc_watcher_selkin, npc_stitches, npc_rinji, npc_miran,
-//   npc_corporal_keeshan, npc_deathstalker_erland, npc_tapoke_slim_jahn:
-//   all `npc_escortAI`-derived -> ESCORT-FRAMEWORK (see unresolved).
+// - npc_professor_phizzlethorpe -> Phizzlethorpe, PhizzlethorpeAi,
+//   waypoint_reached/aggro/just_summoned.
+// - npc_shakes_o_breen -> Shakes, ShakesAi,
+//   reset/just_summoned/summoned_just_died/summoned_movement_inform/
+//   escort_update.
+// - npc_kinelory -> Kinelory, KineloryAi,
+//   reset/just_respawned/waypoint_reached/aggro/escort_update.
+// - npc_watcher_selkin -> Selkin, SelkinAi, reset (walk-off).
+// - npc_stitches -> Stitches, StitchesAi,
+//   reset/just_died/killed_unit/just_summoned/summoned_just_died/
+//   waypoint_reached (+ `LaunchStitches` wired into the converted
+//   Sirra summon path).
+// - npc_rinji -> Rinji, RinjiAi,
+//   reset/just_respawned/just_summoned/waypoint_reached/escort_update/aggro.
+// - npc_miran -> Miran, MiranAi,
+//   reset/just_summoned/summoned_just_died/waypoint_reached.
+// - npc_corporal_keeshan -> Keeshan, KeeshanAi,
+//   reset/waypoint_start/waypoint_reached/escort_update.
+// - npc_deathstalker_erland -> Erland, ErlandAi,
+//   reset/move_in_line_of_sight/waypoint_reached/aggro.
+// - npc_tapoke_slim_jahn -> Tapoke, TapokeAi,
+//   reset/just_died/just_respawned/waypoint_reached/aggro/attacked_by/
+//   just_started_escort/damage_taken/escort_update (+ friend despawn in
+//   the Mikhail accept arm).
+// - npc_kernobee -> Kernobee, KernobeeAi,
+//   just_respawned/just_died/escort_update (follower machine; the
+//   `StartQuest` front half stays wired in `script_hooks`).
+// Narrowed to the S16 encounter tail (encounter-scale, not waypoint
+// escorts): `npc_grark_lorkrub` outro machine (fake death + self-kill)
+// and the Darrowshire `BeginEvent` GO machine (`eastern_plaguelands.cpp`;
+// GO-AI encounter choreography).
+// - npc_galen_goodward -> GalenGoodward, GalenGoodwardAi,
+//   reset/aggro/waypoint_start/waypoint_reached/escort_update
+//   (+ quest-accept Start in `script_hooks`).
 // (N) = implemented, no dispatcher yet (caravan-mule hooks,
-// didier `group_member_just_died`, blomberg/sirra `reset_creature`);
-// the rest route via the dispatchers named below.
+// blomberg/sirra `reset_creature`); the rest route via the dispatchers
+// named below (didier `group_member_just_died` routes via the S17
+// `notify_creature_group_member_died` dispatch).
 
 // ---- `npc_twilight_corrupter` ----
 /// Aggro text.
@@ -407,7 +453,8 @@ const JOSEPH_MOVE_PATHFINDING: u32 = 0x001;
 /// `JosephRedpathAi` state.
 #[allow(clippy::struct_field_names)] // member-for-member
 pub(crate) struct JosephRedpathAi {
-    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
+    // Reader is `joseph_redpath_begin_event` (follow-up wired by
+    // JEF-290, S19e disposition iv).
     event_started: bool,
     event_step: u32,
     event_timer_ms: u32,
@@ -625,6 +672,439 @@ impl SlimsFriendAi {
         Self {
             slowing_poison_ms: 0,
             backstab_ms: 0,
+        }
+    }
+}
+
+// ---- `npc_rinji` (S7b escort-content) ----
+/// Says (`hinterlands.cpp:37-43`).
+pub(crate) const RINJI_SAY_FREE: i32 = 3787;
+pub(crate) const RINJI_SAY_BY_OUTRUNNER: i32 = 3827;
+pub(crate) const RINJI_SAY_HELP_1: i32 = 3862;
+pub(crate) const RINJI_SAY_HELP_2: i32 = 3861;
+pub(crate) const RINJI_SAY_COMPLETE: i32 = 3790;
+pub(crate) const RINJI_SAY_PROGRESS_1: i32 = 3817;
+pub(crate) const RINJI_SAY_PROGRESS_2: i32 = 3818;
+/// `QUEST_RINJI_TRAPPED`.
+pub(crate) const RINJI_QUEST_TRAPPED: u32 = 2742;
+/// Ambush entries (`:46-47`).
+pub(crate) const RINJI_NPC_RANGER: u32 = 2694;
+pub(crate) const RINJI_NPC_OUTRUNNER: u32 = 2691;
+/// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN` (= 2), 60s.
+pub(crate) const RINJI_TEMPSUMMON_AMBUSH: u32 = 2;
+/// Ambush spawn/move spots (`:57-59`).
+pub(crate) const RINJI_AMBUSH_SPAWN: [[f32; 3]; 2] = [
+    [191.296_2, -2_839.329_3, 107.388],
+    [70.972_466, -2_848.674_8, 109.459],
+];
+pub(crate) const RINJI_AMBUSH_MOVETO: [[f32; 3]; 2] = [
+    [166.630_38, -2_824.780_3, 108.153],
+    [70.886_59, -2_874.335_4, 116.675],
+];
+
+/// `npc_rinjiAI` state (`:70-73`): outrunner latch, post-event
+/// counter + timer, ambush spawn id.
+pub(crate) struct RinjiAi {
+    pub(super) by_outrunner: bool,
+    pub(super) post_event_count: u32,
+    pub(super) post_event_timer_ms: u32,
+    pub(super) spawn_id: usize,
+}
+
+impl RinjiAi {
+    pub(super) fn new() -> Self {
+        Self {
+            by_outrunner: false,
+            post_event_count: 0,
+            post_event_timer_ms: 3000,
+            spawn_id: 0,
+        }
+    }
+}
+
+// ---- `npc_miran` (S7b escort-content) ----
+/// Says (`loch_modan.cpp:38-41`).
+pub(crate) const MIRAN_SAY_1: i32 = 510;
+pub(crate) const MIRAN_SAY_2: i32 = 511;
+pub(crate) const MIRAN_SAY_3: i32 = 498;
+pub(crate) const MIRAN_SAY_DARK_IRON_DWARF: i32 = 1936;
+/// `QUEST_PROTECTING_THE_SHIPMENT`, raider entry.
+pub(crate) const MIRAN_QUEST_PROTECTING: u32 = 309;
+pub(crate) const MIRAN_NPC_RAIDER: u32 = 2149;
+/// Ambush spawn spots (`loch_modan.cpp:46`).
+pub(crate) const MIRAN_AMBUSH_SPAWN: [[f32; 4]; 2] = [
+    [-5691.93, -3745.91, 319.159, 2.21],
+    [-5706.98, -3745.39, 318.728, 1.04],
+];
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (= 1), 25s.
+pub(crate) const MIRAN_TEMPSUMMON_RAIDER: u32 = 1;
+
+/// `npc_miranAI` state (`:52`): live-raider count.
+pub(crate) struct MiranAi {
+    pub(super) dwarves: u8,
+}
+
+impl MiranAi {
+    pub(super) fn new() -> Self {
+        Self { dwarves: 0 }
+    }
+}
+
+// ---- `npc_corporal_keeshan` (S7b escort-content) ----
+/// Says (`redridge_mountains.cpp:43-47`; `SAY_1` lives in the
+/// `script_hooks` accept arm).
+pub(crate) const KEESHAN_SAY_2: i32 = 26;
+pub(crate) const KEESHAN_SAY_3: i32 = 27;
+pub(crate) const KEESHAN_SAY_4: i32 = 29;
+pub(crate) const KEESHAN_SAY_5: i32 = 30;
+/// `QUEST_MISSING_IN_ACTION`.
+pub(crate) const KEESHAN_QUEST_MISSING: u32 = 219;
+/// Spells (`:40-41`).
+pub(crate) const KEESHAN_SPELL_MOCKING_BLOW: u32 = 21_008;
+pub(crate) const KEESHAN_SPELL_SHIELD_BASH: u32 = 11_972;
+/// `UNIT_STAND_STATE_SIT` (== 1) / `STAND` (== 0).
+pub(crate) const KEESHAN_STAND_SIT: u8 = 1;
+pub(crate) const KEESHAN_STAND_STAND: u8 = 0;
+
+/// `npc_corporal_keeshan_escortAI` state (`:54-55`): combat timers.
+pub(crate) struct KeeshanAi {
+    pub(super) mocking_blow_timer_ms: u32,
+    pub(super) shield_bash_timer_ms: u32,
+}
+
+impl KeeshanAi {
+    pub(super) fn new() -> Self {
+        Self {
+            // `Reset` (also the ctor path): 5000 / 8000.
+            mocking_blow_timer_ms: 5000,
+            shield_bash_timer_ms: 8000,
+        }
+    }
+}
+
+// ---- `npc_deathstalker_erland` (S7b escort-content) ----
+/// Says (`silverpine_forest.cpp:48-60`; `SAY_START_1`/faction live in
+/// the `script_hooks` accept arm).
+pub(crate) const ERLAND_SAY_START_2: i32 = 482;
+pub(crate) const ERLAND_SAY_AGGRO_1: i32 = 543;
+pub(crate) const ERLAND_SAY_AGGRO_2: i32 = 544;
+pub(crate) const ERLAND_SAY_AGGRO_3: i32 = 541;
+pub(crate) const ERLAND_SAY_END: i32 = 484;
+pub(crate) const ERLAND_SAY_RANE: i32 = 534;
+pub(crate) const ERLAND_SAY_RANE_REPLY: i32 = 535;
+pub(crate) const ERLAND_SAY_CHECK_NEXT: i32 = 536;
+pub(crate) const ERLAND_SAY_QUINN: i32 = 537;
+pub(crate) const ERLAND_SAY_QUINN_REPLY: i32 = 539;
+pub(crate) const ERLAND_SAY_BYE: i32 = 538;
+/// `QUEST_ERLAND`, entries, escort faction.
+pub(crate) const ERLAND_QUEST_ERLAND: u32 = 435;
+pub(crate) const ERLAND_NPC_RANE: u32 = 1950;
+pub(crate) const ERLAND_NPC_QUINN: u32 = 1951;
+
+/// `npc_deathstalker_erlandAI` state (`:77-78`): tracked Rane/Quinn.
+pub(crate) struct ErlandAi {
+    pub(super) rane_guid: ObjectGuid,
+    pub(super) quinn_guid: ObjectGuid,
+}
+
+impl ErlandAi {
+    pub(super) fn new() -> Self {
+        Self {
+            rane_guid: ObjectGuid::EMPTY,
+            quinn_guid: ObjectGuid::EMPTY,
+        }
+    }
+}
+
+// ---- `npc_watcher_selkin` (S7b escort-content) ----
+/// `watcher_selkinAI` (`duskwood.cpp:254-266`): walk-off escort, no
+/// hooks. Stateless.
+pub(crate) struct SelkinAi;
+
+impl SelkinAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+// ---- `npc_professor_phizzlethorpe` (S7b escort-content) ----
+/// Says (`arathi_highlands.cpp:32-43`; `SAY_1` lives in the
+/// `script_hooks` accept arm).
+pub(crate) const PHIZ_SAY_2: i32 = 846;
+pub(crate) const PHIZ_SAY_3: i32 = 847;
+pub(crate) const PHIZ_EMOTE_4: i32 = 848;
+pub(crate) const PHIZ_SAY_AGGRO: i32 = 859;
+pub(crate) const PHIZ_SAY_5: i32 = 849;
+pub(crate) const PHIZ_SAY_6: i32 = 850;
+pub(crate) const PHIZ_SAY_7: i32 = 851;
+pub(crate) const PHIZ_EMOTE_8: i32 = 889;
+pub(crate) const PHIZ_SAY_9: i32 = 890;
+/// `QUEST_SUNKEN_TREASURE`, surge entry.
+pub(crate) const PHIZ_QUEST_SUNKEN: u32 = 665;
+pub(crate) const PHIZ_NPC_VENGEFUL_SURGE: u32 = 2776;
+/// `TEMPSUMMON_TIMED_OR_CORPSE_DESPAWN` (= 2), 600s.
+pub(crate) const PHIZ_TEMPSUMMON_SURGE: u32 = 2;
+
+/// `npc_professor_phizzlethorpeAI` (`:51-58`): stateless.
+pub(crate) struct PhizzlethorpeAi;
+
+impl PhizzlethorpeAi {
+    pub(super) fn new() -> Self {
+        Self
+    }
+}
+
+// ---- `npc_shakes_o_breen` (S7b escort-content) ----
+/// Says (`arathi_highlands.cpp:123-129`; `YELL_1` lives in the
+/// `script_hooks` accept arm).
+pub(crate) const SHAKES_NAGA_YELL_1: i32 = 854;
+pub(crate) const SHAKES_SAY_2: i32 = 863;
+/// `QUEST_DEATH_FROM_BELOW`, naga entries.
+pub(crate) const SHAKES_QUEST_DEATH: u32 = 667;
+pub(crate) const SHAKES_NPC_RAIDER: u32 = 2595;
+pub(crate) const SHAKES_NPC_SORCERESS: u32 = 2596;
+/// Naga coords (`:131-136`).
+pub(crate) const SHAKES_NAGA_COORDS: [[f32; 4]; 4] = [
+    [-2154.049, -1969.738, 15.371, 5.54],
+    [-2157.606, -1972.53, 15.552, 5.54],
+    [-2157.533, -1968.904, 15.41, 5.54],
+    [-2109.839, -2017.029, 6.008, 5.54],
+];
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (= 1), 60s (`:185`).
+pub(crate) const SHAKES_TEMPSUMMON_NAGA: u32 = 1;
+
+/// `npc_shakes_o_breenAI` state (`:144-148`).
+pub(crate) struct ShakesAi {
+    pub(super) wave: u8,
+    pub(super) naga_alive: u8,
+    pub(super) event_timer_ms: u32,
+    pub(super) player_check_timer_ms: u32,
+}
+
+impl ShakesAi {
+    pub(super) fn new() -> Self {
+        Self {
+            wave: 0,
+            naga_alive: 0,
+            event_timer_ms: 20_000,
+            player_check_timer_ms: 3000,
+        }
+    }
+}
+
+// ---- `npc_kinelory` (S7b escort-content) ----
+/// Says/emotes (`arathi_highlands.cpp:297-308`; `SAY_START` lives in
+/// the `script_hooks` accept arm).
+pub(crate) const KIN_SAY_REACH_BOTTOM: i32 = 817;
+pub(crate) const KIN_SAY_AGGRO_KINELORY: i32 = 897;
+pub(crate) const KIN_SAY_AGGRO_JORELL: i32 = 896;
+pub(crate) const KIN_SAY_WATCH_BACK: i32 = 818;
+pub(crate) const KIN_EMOTE_BELONGINGS: i32 = 819;
+pub(crate) const KIN_SAY_DATA_FOUND: i32 = 821;
+pub(crate) const KIN_SAY_ESCAPE: i32 = 822;
+pub(crate) const KIN_SAY_FINISH: i32 = 892;
+pub(crate) const KIN_EMOTE_HAND_PACK: i32 = 891;
+/// Spells, entries, quest (`:310-317`).
+pub(crate) const KIN_SPELL_REJUVENATION: u32 = 3627;
+pub(crate) const KIN_SPELL_BEAR_FORM: u32 = 4948;
+pub(crate) const KIN_NPC_JORELL: u32 = 2733;
+pub(crate) const KIN_NPC_QUAE: u32 = 2712;
+pub(crate) const KIN_QUEST_HINTS: u32 = 660;
+
+/// `npc_kineloryAI` state (`:321-324`): bear/heal timers.
+pub(crate) struct KineloryAi {
+    pub(super) bear_form_timer_ms: u32,
+    pub(super) heal_timer_ms: u32,
+}
+
+impl KineloryAi {
+    pub(super) fn new() -> Self {
+        Self {
+            bear_form_timer_ms: 5000,
+            heal_timer_ms: 2000,
+        }
+    }
+}
+
+// ---- `npc_tapoke_slim_jahn` (S7b escort-content) ----
+/// Says (`wetlands.cpp:39-43`).
+pub(crate) const TAP_SAY_PROGRESS_1: i32 = 5827;
+pub(crate) const TAP_SAY_FRIEND_2: i32 = 5828;
+pub(crate) const TAP_SAY_PROGRESS_3: i32 = 1743;
+pub(crate) const TAP_SAY_PROGRESS_4: i32 = 1744;
+pub(crate) const TAP_SAY_MIKHAIL_5: i32 = 4169;
+/// `QUEST_MISSING_DIPLOMAT_PART11`.
+pub(crate) const TAP_QUEST_MISSING: u32 = 1249;
+/// `NPC_MIKHAIL`, `NPC_SLIMS_FRIEND`.
+pub(crate) const TAP_NPC_MIKHAIL: u32 = 4963;
+pub(crate) const TAP_NPC_SLIMS_FRIEND: u32 = 4971;
+/// Factions (`:47-51`).
+pub(crate) const TAP_FACTION_FRIENDLY: u32 = 11;
+pub(crate) const TAP_FACTION_FRIENDLY_TO_ALL: u32 = 35;
+pub(crate) const TAP_FACTION_NEUTRAL: u32 = 189;
+/// Spells (`:53-55`).
+pub(crate) const TAP_SPELL_CALL_FRIENDS: u32 = 16_457;
+pub(crate) const TAP_SPELL_PUMMEL: u32 = 12_555;
+pub(crate) const TAP_SPELL_STEALTH: u32 = 6634;
+/// Waypoints (`:65-66`).
+pub(crate) const TAP_WP_MAILBOX: u32 = 3;
+pub(crate) const TAP_WP_GATE: u32 = 9;
+/// `EMOTE_ONESHOT_BEG` (= 20), `TALK` (= 53).
+pub(crate) const TAP_EMOTE_BEG: u32 = 20;
+pub(crate) const TAP_EMOTE_TALK: u32 = 53;
+
+/// `npc_tapoke_slim_jahnAI` state (`:70-82`).
+pub(crate) struct TapokeAi {
+    pub(super) beaten: bool,
+    pub(super) next_phase_delay_ms: u32,
+    pub(super) dialog_phase: u8,
+    pub(super) pummel_timer_ms: u32,
+    pub(super) just_created: bool,
+}
+
+impl TapokeAi {
+    pub(super) fn new() -> Self {
+        Self {
+            beaten: false,
+            next_phase_delay_ms: 0,
+            dialog_phase: 0,
+            pummel_timer_ms: 1400,
+            just_created: true,
+        }
+    }
+}
+
+// ---- `npc_stitches` (S7b escort-content) ----
+/// Says/yells (`duskwood.cpp:375-386`).
+pub(crate) const STIT_STITCHES_YELL_1: i32 = 277;
+pub(crate) const STIT_STITCHES_YELL_2: i32 = 278;
+pub(crate) const STIT_TOWNCRIER_YELL_1: i32 = 89;
+pub(crate) const STIT_TOWNCRIER_YELL_2: i32 = 90;
+pub(crate) const STIT_TOWNCRIER_YELL_3: i32 = 91;
+pub(crate) const STIT_TOWNCRIER_YELL_4: i32 = 92;
+pub(crate) const STIT_TOWNCRIER_YELL_5: i32 = 93;
+/// `CUTFORD_YELL` (276) has no call site in the oracle.
+/// Entries (`duskwood.cpp:374-382`; Dodds/Paige ride the Blomberg AI).
+pub(crate) const STIT_NPC_TOWN_CRIER: u32 = 468;
+pub(crate) const STIT_NPC_CUTFORD: u32 = 1436;
+pub(crate) const STIT_NPC_HUTCHINS: u32 = 1001;
+pub(crate) const STIT_NPC_BLOMBERG_ENTRY: u32 = 1000;
+pub(crate) const STIT_NPC_SELKIN_ENTRY: u32 = 1100;
+pub(crate) const STIT_SPELL_AURA_OF_ROT: u32 = 3106;
+/// Watchman summon table (`:392-397`): entry, x, y, z, o.
+pub(crate) const STIT_WATCHMAN: [(u32, f32, f32, f32, f32); 9] = [
+    (1001, -10_912.09, -394.11, 41.11, 5.93),
+    (1000, -10_909.53, -397.48, 41.14, 5.93),
+    (1436, -10_910.27, -519.03, 52.99, 5.93),
+    (1100, -10_618.22, -1185.36, 28.58, 5.93),
+    (1099, -10_618.9, -1182.15, 28.57, 5.93),
+    (1098, -10_616.64, -1181.67, 28.49, 5.93),
+    (1101, -10_615.99, -1184.56, 28.46, 5.93),
+    (1203, -10_574.31, -1179.06, 28.03, 3.05),
+    (1204, -10_575.13, -1170.07, 28.25, 3.61),
+];
+/// Hutches/blomberg/catford staging points (`:501-533`).
+pub(crate) const STIT_HUTCHINS_STAGE: [f32; 4] = [-10_905.52, -374.1, 39.88, 0.0];
+/// Oracle literals keep f32 rounding bit-for-bit.
+#[allow(clippy::excessive_precision)]
+pub(crate) const STIT_BLOMBERG_STAGE: [f32; 4] = [-10_902.212, -375.488_5, 40.000_954, 0.0];
+/// Oracle literals keep f32 rounding bit-for-bit.
+#[allow(clippy::excessive_precision)]
+pub(crate) const STIT_CUTFORD_STAGE: [f32; 3] = [-10_904.632, -425.087, 42.189_217];
+
+/// `npc_stitchesAI` state (`:414-419`): watchman guids, coupled NPC
+/// guids, aura/launch timers + latch.
+pub(crate) struct StitchesAi {
+    pub(super) watchmen: Vec<ObjectGuid>,
+    pub(super) town_crier: ObjectGuid,
+    pub(super) dodds: ObjectGuid,
+    pub(super) paige: ObjectGuid,
+    pub(super) sirra: ObjectGuid,
+    pub(super) aura_of_rot_timer_ms: u32,
+    pub(super) launch_timer_ms: u32,
+    pub(super) launch_checked: bool,
+}
+
+impl StitchesAi {
+    pub(super) fn new() -> Self {
+        Self {
+            watchmen: Vec::new(),
+            town_crier: ObjectGuid::EMPTY,
+            dodds: ObjectGuid::EMPTY,
+            paige: ObjectGuid::EMPTY,
+            sirra: ObjectGuid::EMPTY,
+            aura_of_rot_timer_ms: 0,
+            launch_timer_ms: 10_000,
+            launch_checked: false,
+        }
+    }
+}
+
+// ---- `npc_kernobee` (S7b escort-content; follower half) ----
+/// Says (`gnomeregan.cpp:650-654`; `SAY_KERNOBEE_START` 3881 and
+/// `SAY_BOMB_START` 3927 live in the `script_hooks` accept arm).
+pub(crate) const KERN_SAY_BOMB_SEE_END: i32 = 3949;
+pub(crate) const KERN_SAY_SEE_END: i32 = 3948;
+pub(crate) const KERN_SAY_END: i32 = 3929;
+/// `QUEST_A_FINE_MESS`, bomb entry, explosion spell, end positions
+/// (`:645-661`).
+pub(crate) const KERN_QUEST_FINE_MESS: u32 = 2904;
+pub(crate) const KERN_NPC_BOMB: u32 = 7897;
+pub(crate) const KERN_SPELL_EXPLOSION: u32 = 27_745;
+pub(crate) const KERN_POS_SEE_END: [f32; 3] = [-390.82, 42.34, -154.795];
+pub(crate) const KERN_POS_END: [f32; 3] = [-330.92, -3.03, -152.85];
+/// `UNIT_STAND_STATE_DEAD` (= 7).
+pub(crate) const KERN_STAND_DEAD: u8 = 7;
+
+/// `npc_kernobeeAI` state (`:692-704`): next-step machine + timers,
+/// can-see-end latch, bomb guid.
+pub(crate) struct KernobeeAi {
+    pub(super) next_step: u8,
+    pub(super) timer_ms: u32,
+    pub(super) end_pos_timer_ms: u32,
+    pub(super) can_see_end: bool,
+    pub(super) bomb: ObjectGuid,
+}
+
+impl KernobeeAi {
+    pub(super) fn new() -> Self {
+        // The oracle ctor runs `QuestReset` (`:837-840`): step timer
+        // 2000, end-pos timer 10000.
+        Self {
+            next_step: 0,
+            timer_ms: 2000,
+            end_pos_timer_ms: 10_000,
+            can_see_end: false,
+            bomb: ObjectGuid::EMPTY,
+        }
+    }
+}
+
+// ---- `npc_galen_goodward` ----
+/// `QUEST_GALENS_ESCAPE` (`swamp_of_sorrows.cpp:37`).
+pub(crate) const GALEN_QUEST_GALENS_ESCAPE: u32 = 1_393;
+/// `GO_GALENS_CAGE` (`:39`).
+pub(crate) const GALEN_GO_GALENS_CAGE: u32 = 37_118;
+/// `FACTION_ESCORT_N_NEUTRAL_ACTIVE` (`QuestAccept`
+/// sets 495 via `SetFactionTemporary`; the commented
+/// `SetFactionTemplateId` arm is not applied).
+pub(crate) const GALEN_FACTION_ESCORT_ACTIVE: u32 = 495;
+/// Caged-door lookup radius (`INTERACTION_DISTANCE`).
+pub(crate) const GALEN_CAGE_RADIUS: f32 = 5.0;
+
+/// `GalenGoodwardAi` state (`swamp_of_sorrows.cpp:49-60`):
+/// caged-door guid + periodic-say timer. The escort
+/// state itself lives in `Map::escorts`.
+pub(crate) struct GalenGoodwardAi {
+    pub(super) cage_guid: ObjectGuid,
+    pub(super) periodic_say_ms: u32,
+}
+
+impl GalenGoodwardAi {
+    pub(super) fn new() -> Self {
+        Self {
+            cage_guid: ObjectGuid::EMPTY,
+            periodic_say_ms: 6_000,
         }
     }
 }
@@ -877,14 +1357,15 @@ impl Map {
         }
     }
 
-    /// `watcher_blomberg_reset`.
+    /// `watcher_blomberg_reset` + `ResetCreature` fold
+    /// (`duskwood.cpp:202-216`, S19e, disposition i).
     pub(super) fn watcher_blomberg_reset(&mut self, guid: ObjectGuid) {
         self.set_walk(guid, false);
+        self.watcher_blomberg_reset_creature(guid);
     }
 
-    /// `watcher_blomberg_reset_creature`.
-    /// NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `watcher_blomberg_reset_creature`
+    /// (`duskwood.cpp:212-216`, S19e, disposition i).
     fn watcher_blomberg_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.watcher_blomberg_state_mut(guid) {
             s.engaged = false;
@@ -959,8 +1440,9 @@ impl Map {
 
     /// `commander_felstrom_reset`.
     pub(super) fn commander_felstrom_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `ForceValuesUpdateAtIndex(UNIT_DYNAMIC_FLAGS)`
-        //.
+        // `ForceValuesUpdateAtIndex(UNIT_DYNAMIC_FLAGS)`
+        // (`duskwood.cpp:280-285`, S19e, disposition i).
+        self.touch_dynflags(guid);
         if let Some(s) = self.commander_felstrom_state_mut(guid) {
             s.suicide_timer_ms = 1500;
             s.suicide = false;
@@ -971,8 +1453,11 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn commander_felstrom_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER: killer-entry check (`== 771`) +
-        // `SetLootRecipient(nullptr)`.
+        // Recorded deviation (S19e, duskwood.cpp:287-291): the
+        // killer-entry check (`== 771`) + `SetLootRecipient(nullptr)`
+        // needs the killer guid, which the just-died hook does not
+        // pass (`creature_script_just_died` drops `killer` before the
+        // `CommanderFelstrom` arm in content.rs).
     }
 
     /// `commander_felstrom_update`.
@@ -1006,15 +1491,14 @@ impl Map {
         }
     }
 
-    /// `sirra_vonindi_reset` (empty).
-    #[allow(clippy::unused_self)]
+    /// `sirra_vonindi_reset` (empty) + `ResetCreature` fold
+    /// (`duskwood.cpp:330-341`, S19e, disposition i).
     pub(super) fn sirra_vonindi_reset(&mut self, guid: ObjectGuid) {
-        let _ = guid;
+        self.sirra_vonindi_reset_creature(guid);
     }
 
-    /// `sirra_vonindi_reset_creature`.
-    /// NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `sirra_vonindi_reset_creature` (`duskwood.cpp:336-341`,
+    /// S19e, disposition i).
     fn sirra_vonindi_reset_creature(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.sirra_vonindi_state_mut(guid) {
             s.can_summon = false;
@@ -1022,8 +1506,9 @@ impl Map {
         }
     }
 
-    /// `sirra_vonindi_stitches_died`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `sirra_vonindi_stitches_died` (S19e, disposition ii):
+    /// wired — called from the update path below
+    /// (`cai_ek_zones.rs:4854`).
     fn sirra_vonindi_stitches_died(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.sirra_vonindi_state_mut(guid) {
             // `10 * MINUTE * IN_MILLISECONDS`.
@@ -1032,9 +1517,11 @@ impl Map {
         }
     }
 
-    /// `sirra_vonindi_summon_stitches`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn sirra_vonindi_summon_stitches(&mut self, guid: ObjectGuid) -> bool {
+    /// `sirra_vonindi_summon_stitches` (S19e, disposition ii):
+    /// wired — `QuestRewarded_npc_sirra_vonindi` glue called from
+    /// `gossip/script_hooks.rs:935`; the `LaunchStitches` cross-AI
+    /// wiring stays a narrowed remainder (see body note).
+    pub(crate) fn sirra_vonindi_summon_stitches(&mut self, guid: ObjectGuid) -> bool {
         let (stitches, can_summon) = self
             .ai
             .get(&guid)
@@ -1066,9 +1553,8 @@ impl Map {
                 s.can_summon = false;
                 s.stitches = created;
             }
-            // NEEDS-MAP-HELPER: `LaunchStitches` cross-AI wiring
-            // (`m_townCrierGuid`, `m_sirraVonIndiGuide`, `Start`;
-            //).
+            // `LaunchStitches` (`duskwood.cpp:648-661`; S7b).
+            self.stitches_launch(created, guid);
             return true;
         }
         false
@@ -1141,8 +1627,14 @@ impl Map {
             s.villager_guids = [ObjectGuid::EMPTY; 50];
             s.death_post_guids = [ObjectGuid::EMPTY; 14];
         }
-        // NEEDS-MAP-HELPER: `EnableMoveInLosEvent`
-        //.
+        // S5/D19 recorded deviation (open marker closed):
+        // `EnableMoveInLosEvent` (`Creature.h:507`) only flips
+        // unit states (`UnitDefines.h:430-432`), not a
+        // motion-master arm. Rust models none of those states
+        // and arms MLOS statically per script type;
+        // `ErisHavenfire` is in
+        // `creature_script_has_move_in_line_of_sight`, so the
+        // drive already delivers it. S7 owns any drive change.
     }
 
     /// `eris_havenfire_attacked_by`
@@ -1172,9 +1664,9 @@ impl Map {
         if !started || cleaner {
             return;
         }
-        // NEEDS-MAP-HELPER: pet branch (`IsPet`, `who != m_playerGUID ||
-        // IsPet`;).
-        if self.player(who).is_none() || who == player {
+        // Pet branch (`IsPet`, `who != m_playerGUID || IsPet`;
+        // `eastern_plaguelands.cpp:179-195`, S19e, disposition i).
+        if !self.is_pet(who) && (self.player(who).is_none() || who == player) {
             return;
         }
         if let Some(cleaner) = self.summon_creature(
@@ -1223,23 +1715,17 @@ impl Map {
         if let Some(player) = self.eris_player(guid) {
             if self.unit_is_alive(player) {
                 self.add_threat(summoned, player, 50.0);
-                // NEEDS-MAP-HELPER: `player->SetCombatTimer(1500)`
-                //.
+                // Recorded deviation (S19e,
+                // eastern_plaguelands.cpp:197-228): no player
+                // combat-timer seam on `Map`, so `SetCombatTimer(1500)`
+                // and the `SendMeleeAttackStop/Start` wire packets have
+                // no helper; the threat + chase below is the
+                // reachable remainder.
                 if self.rng.urand(0, 3) > 0 {
-                    if let Some(victim) = self.unit_victim(summoned) {
-                        // NEEDS-MAP-HELPER: `SendMeleeAttackStop(victim)`
-                        //.
-                        let _ = victim;
-                    }
                     self.add_threat(summoned, player, 200.0);
                     // `Clear(false)`.
                     self.motion_clear(summoned);
                     self.creature_move_chase(summoned, player, 0.0, 0.0);
-                    if let Some(victim) = self.unit_victim(summoned) {
-                        // NEEDS-MAP-HELPER: `SendMeleeAttackStart(victim)`
-                        //.
-                        let _ = victim;
-                    }
                 }
             }
         }
@@ -1461,9 +1947,17 @@ impl Map {
         player: Option<ObjectGuid>,
         npc_despawn: bool,
     ) {
-        // NEEDS-MAP-HELPER: quest check (`GetQuestStatus(7622)`) +
-        // `FailQuest(7622)`.
-        let _ = player;
+        // Quest check (`GetQuestStatus(7622) == QUEST_STATUS_INCOMPLETE`) +
+        // `FailQuest(7622)` (`eastern_plaguelands.cpp:344-347`, S19e,
+        // disposition i).
+        if let Some(player) = player
+            && self
+                .players
+                .get(&player)
+                .is_some_and(|e| e.player.quest_status(7622) == 3)
+        {
+            self.fail_quest(player, 7622);
+        }
         if self.rng.urand(0, 1) == 1 {
             self.do_script_text(ERIS_SAY_ERIS_FAIL_1, guid, None, -1);
         } else {
@@ -1485,10 +1979,8 @@ impl Map {
         }
     }
 
-    /// `eris_havenfire_begin_event`
-    ///.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn eris_havenfire_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    /// `eris_havenfire_begin_event` (quest-accept entry).
+    pub(crate) fn eris_havenfire_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         if let Some(s) = self.eris_havenfire_state_mut(guid) {
             s.wave = 0;
             s.villager_died = 0;
@@ -1564,21 +2056,65 @@ impl Map {
     fn eris_havenfire_new_wave(&mut self, guid: ObjectGuid, peasants: bool) {
         let count = self.eris_havenfire_generate_wave_number(guid, peasants);
         let rnd = self.rng.urand(1, 4);
-        // NEEDS-MAP-HELPER: wave summon loop (`GetRandomPoint` around
-        // `ERIS_EVENT[POS_PEASANT_SPAWN]` / warrior anchors 2..=4 +
-        // `SummonCreature` warrior/peasant + first-peasant
-        // `SAY_PEASANT_SPAWN_*` + `m_wave` increment;
-        //).
-        let _ = (count, rnd, peasants);
+        // `NewWave` (`eastern_plaguelands.cpp:397-444`): per-head
+        // `GetRandomPoint` (6.0 around `POS_PEASANT_SPAWN` / 5.0 around
+        // warrior anchors 2..=4) + `SummonCreature`
+        // (`TEMPSUMMON_DEAD_DESPAWN`, 0); the first summoned peasant bumps
+        // `m_wave` and yells one of `SAY_PEASANT_SPAWN_*`.
+        let mut yell = false;
+        for i in 0..count {
+            let (entry, radius, anchor) = if peasants {
+                let entry = if i >= rnd {
+                    ERIS_NPC_PEASANT_0
+                } else {
+                    ERIS_NPC_PEASANT_1
+                };
+                (entry, 6.0, ERIS_EVENT[ERIS_POS_PEASANT_SPAWN])
+            } else {
+                #[allow(clippy::cast_possible_truncation)] // `urand(2, 4)` fits
+                let w = self.rng.urand(2, 4) as usize;
+                (ERIS_NPC_WARRIOR, 5.0, ERIS_EVENT[w])
+            };
+            let center = Position::new(anchor[0], anchor[1], anchor[2], anchor[3]);
+            let at = self.random_point(center, radius).unwrap_or(center);
+            if let Some(created) = self.summon_creature(
+                entry,
+                Position::new(at.x, at.y, at.z, 0.0),
+                guid,
+                RFD_TEMPSUMMON_DEAD_DESPAWN,
+                0,
+            ) {
+                if peasants && !yell {
+                    yell = true;
+                    if let Some(s) = self.eris_havenfire_state_mut(guid) {
+                        s.wave += 1;
+                    }
+                    let say = match self.rng.urand(0, 3) {
+                        0 => ERIS_SAY_PEASANT_SPAWN_1,
+                        1 => ERIS_SAY_PEASANT_SPAWN_2,
+                        2 => ERIS_SAY_PEASANT_SPAWN_3,
+                        _ => ERIS_SAY_PEASANT_SPAWN_4,
+                    };
+                    self.do_script_text(say, created, None, -1);
+                }
+            }
+        }
     }
 
     /// `eris_havenfire_complete_event`
     ///.
     fn eris_havenfire_complete_event(&mut self, guid: ObjectGuid, player: Option<ObjectGuid>) {
-        // NEEDS-MAP-HELPER: quest check (`GetQuestStatus(7622)`) +
+        // Quest check (`GetQuestStatus(7622) == QUEST_STATUS_INCOMPLETE`) +
         // `AreaExploredOrEventHappens(7622)`
-        //.
-        let _ = player;
+        // (`eastern_plaguelands.cpp:466-472`, S19e, disposition i).
+        if let Some(player) = player
+            && self
+                .players
+                .get(&player)
+                .is_some_and(|e| e.player.quest_status(7622) == 3)
+        {
+            self.area_explored_or_event_happens(player, 7622);
+        }
         self.do_script_text(ERIS_SAY_ERIS_END, guid, None, -1);
         if let Some(light) = self.nearest_gameobject_with_entry(guid, ERIS_GO_LIGHT, 30.0) {
             self.despawn_gameobject_now(light);
@@ -1606,11 +2142,11 @@ impl Map {
         if !started || cleaner {
             return;
         }
-        if let Some(player) = self.eris_player(guid) {
-            // NEEDS-MAP-HELPER: `player->SetCombatTimer(1500)`
-            //.
-            let _ = player;
-        }
+        // Recorded deviation (S19e, eastern_plaguelands.cpp:486-494):
+        // no player combat-timer seam on `Map`, so
+        // `SetCombatTimer(1500)` (keeps the quest player in combat)
+        // has no helper; the wave timers below carry the event.
+        let _ = self.eris_player(guid);
         for i in 0..2 {
             let due = {
                 let Some(s) = self.eris_havenfire_state_mut(guid) else {
@@ -1741,9 +2277,10 @@ impl Map {
     #[allow(clippy::similar_names)]
     #[allow(clippy::cast_precision_loss)]
     pub(super) fn eris_peasant_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: the guarded `GetRandomPoint(dest, 5.0)` roll
-        // ; its result is immediately
-        // overwritten by the literals below.
+        // No `GetRandomPoint` roll here (S5b-verified stale):
+        // `eastern_plaguelands.cpp:600-618` rolls into `X/Y/Z` only when
+        // all three are exactly 0.0, then overwrites them with literals
+        // unconditionally — the roll's result is never observable.
         let roll_cx = self.rng.urand(0, 12) as f32;
         let roll_cy = self.rng.urand(0, 12) as f32;
         let roll_x = self.rng.urand(0, 6) as f32;
@@ -1803,11 +2340,44 @@ impl Map {
             }
             return;
         }
-        // NEEDS-MAP-HELPER: player-caster branch (`IsPlayer`, eris
-        // lookup (entry 14494), cleaner summon (3358.1096, -3049.8063,
-        // 166.226, kind 4, 1000ms), `AttackStart(player)`, cross-AI
-        // `FailEvent`;).
-        let _ = caster;
+        // Player-caster branch (`IsPlayer`, eris lookup (entry 14494),
+        // cleaner summon (3358.1096, -3049.8063, 166.226, kind 4,
+        // 1000ms), `AttackStart(player)`, cross-AI `FailEvent`;
+        // `eastern_plaguelands.cpp:624-662`, S19e, disposition i).
+        if self.player(caster).is_none() {
+            return;
+        }
+        let Some(eris) = self.nearest_creature_with_entry(guid, ERIS_NPC_ERIS, 100.0) else {
+            return;
+        };
+        let (started, cleaner, quest_player) = self
+            .ai
+            .get(&eris)
+            .and_then(|ai| match &ai.script {
+                Some(CreatureScriptAi::ErisHavenfire(s)) => {
+                    Some((s.quest_started, s.cleaner_spawn, s.player))
+                }
+                _ => None,
+            })
+            .unwrap_or((false, true, ObjectGuid::EMPTY));
+        if !started || cleaner || caster == quest_player {
+            return;
+        }
+        if let Some(cleaner) = self.summon_creature(
+            ERIS_NPC_CLEANER,
+            Position::new(3358.1096, -3049.8063, 166.226, 1.87),
+            guid,
+            TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT,
+            1000,
+        ) {
+            self.attack_start(cleaner, caster);
+            if let Some(s) = self.eris_havenfire_state_mut(eris) {
+                s.quest_started = false;
+                s.cleaner_spawn = true;
+            }
+            let player = self.eris_player(eris);
+            self.eris_havenfire_fail_event(eris, player, false);
+        }
     }
 
     /// `eris_peasant_move_in_line_of_sight`
@@ -1937,8 +2507,12 @@ impl Map {
     }
 
     /// `joseph_redpath_begin_event`
-    ///.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// (`eastern_plaguelands.cpp:1679-1680` `BeginEvent`, S19e,
+    /// disposition iv).
+    // S19e follow-up (JEF-290): call from
+    // `npc_joseph_redpath_gossip_hello` (gossip/script_hooks.rs:506)
+    // when the Battle of Darrowshire escort machine lands.
+    #[allow(dead_code)]
     fn joseph_redpath_begin_event(&mut self, guid: ObjectGuid) {
         let started = self.ai.get(&guid).is_some_and(
             |ai| matches!(&ai.script, Some(CreatureScriptAi::JosephRedpath(s)) if s.event_started),
@@ -2195,11 +2769,23 @@ impl Map {
                 self.despawn_creature_now(guid, 0);
                 return;
             }
-            // NEEDS-MAP-HELPER: `JoinCreatureGroup` formation ring
-            // + per-trooper
-            // `JoinCreatureGroup`.
+            // Formation joins (`eastern_plaguelands.cpp:738-748`, S17):
+            // Demetria self-joins (leader, dist 0), then each
+            // trooper joins with dist 3.0 and the relative angle
+            // (`FORMATION_MOVE|AGGRO_TOGETHER|EVADE_TOGETHER`).
+            // The trooper guids stay recorded too (the despawn
+            // arm reads them, mirroring `guidScarletTrooper`).
             let me = self.unit_position(guid).unwrap_or_default();
             let o = me.o;
+            self.join_creature_group(
+                guid,
+                guid.counter(),
+                guid,
+                guid.counter(),
+                0.0,
+                0.0,
+                OPTION_ESCORT_FORMATION,
+            );
             for i in 1..=9u32 {
                 let angle = i as f32 * 2.0 * core::f32::consts::PI / 9.0;
                 let x = me.x + 3.0 * angle.cos();
@@ -2211,10 +2797,19 @@ impl Map {
                     MC_TEMPSUMMON_MANUAL_DESPAWN,
                     0,
                 );
-                if let Some(created) = created
-                    && let Some(s) = self.demetria_state_mut(guid)
-                {
-                    s.trooper_guids[(i - 1) as usize] = created;
+                if let Some(created) = created {
+                    self.join_creature_group(
+                        created,
+                        created.counter(),
+                        guid,
+                        guid.counter(),
+                        3.0,
+                        angle - o,
+                        OPTION_ESCORT_FORMATION,
+                    );
+                    if let Some(s) = self.demetria_state_mut(guid) {
+                        s.trooper_guids[(i - 1) as usize] = created;
+                    }
                 }
             }
             return;
@@ -2256,6 +2851,30 @@ impl Map {
         }
     }
 
+    /// Nearest DEAD creature by entry (`FindNearestCreature(entry,
+    /// range, aliveOnly = false)`; the shared helper only ever finds
+    /// live targets, so this filter is inverted).
+    fn nearest_dead_creature_with_entry(
+        &self,
+        searcher: ObjectGuid,
+        entry: u32,
+        radius: f32,
+    ) -> Option<ObjectGuid> {
+        let sp = self.object_position(searcher)?;
+        self.creatures
+            .values()
+            .filter(|c| c.info.entry == entry && !c.unit.is_alive())
+            .map(|c| {
+                (
+                    c.unit.guid(),
+                    crate::visibility::dist2d(sp, c.unit.world.position()),
+                )
+            })
+            .filter(|(_, d)| *d <= radius)
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(g, _)| g)
+    }
+
     /// `demetria_update`.
     #[allow(clippy::too_many_lines)]
     pub(super) fn demetria_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -2272,11 +2891,10 @@ impl Map {
             }
         };
         if resurrect_due {
-            // NEEDS-MAP-HELPER: dead-trooper search (alive-filtered
-            // `FindNearestCreature(12352, 40.0)`; the shared nearest
-            // helper has no alive filter;).
+            // Dead-trooper search: `FindNearestCreature(12352, 40.0, false)`
+            // (`eastern_plaguelands.cpp:781-791`, S19e, disposition i).
             if let Some(dead) =
-                self.nearest_creature_with_entry(guid, DEM_NPC_SCARLET_TROOPER, 40.0)
+                self.nearest_dead_creature_with_entry(guid, DEM_NPC_SCARLET_TROOPER, 40.0)
             {
                 let victim = self.unit_victim(guid);
                 self.demetria_do_ressurect_unit(dead, victim);
@@ -2393,9 +3011,12 @@ impl Map {
             }
         };
         if dispel_due {
-            // NEEDS-MAP-HELPER: friendly-CCed search in 15.0
-            // (`CreatureListSearcher`;) +
-            // `SPELL_DISPELL_MAGIC_FRIENDLY` on the first hit.
+            // Recorded deviation (S19e, eastern_plaguelands.cpp:824-837;
+            // predicate `GridNotifiers.h:844-851`): the
+            // `FriendlyCCedInRangeCheck` creature-list search has no
+            // `Map` seam (searches are entry-specific), so the
+            // `SPELL_DISPELL_MAGIC_FRIENDLY` cast is left out and the
+            // victim dispel below is the reachable remainder.
             if self.do_cast_spell_if_can(guid, DEM_SPELL_DISPELL_MAGIC2, CastTarget::Unit(victim))
                 && let Some(s) = self.demetria_state_mut(guid)
             {
@@ -2447,16 +3068,19 @@ impl Map {
         }
     }
 
-    /// `guard_didier_just_died`.
+    /// `guard_didier_just_died` (`eastern_plaguelands.cpp:1762-1773`).
     pub(super) fn guard_didier_just_died(&mut self, guid: ObjectGuid) {
         if let Some(s) = self.guard_didier_state_mut(guid) {
             s.mule_died = false;
         }
-        // NEEDS-MAP-HELPER: group-wide `DespawnOrUnsummon(1)` over
-        // `GetCreatureGroup` members.
-        // The formation-group seam (`JoinCreatureGroup` membership) has no
-        // Rust counterpart (see unresolved); the timed single-despawn arm
-        // itself exists as `despawn_creature_after`.
+        // Group-wide `DespawnOrUnsummon(1)` over `GetCreatureGroup`
+        // members (S17 formation store): alive members despawn via the
+        // same immediate arm Didier's own flow uses.
+        self.do_for_creature_group_members(guid, |map, member| {
+            if map.unit_is_alive(member) {
+                map.despawn_creature_now(member, 0);
+            }
+        });
     }
 
     /// `guard_didier_just_reached_home`
@@ -2485,10 +3109,15 @@ impl Map {
                 u32::from(offsets::UNIT_NPC_FLAGS),
                 flags | DID_UNIT_NPC_FLAG_GOSSIP,
             );
-            // NEEDS-MAP-HELPER: group aura-strip
-            // (`RemoveAurasDueToSpell(28114)`) + `DespawnOrUnsummon(90s)`
-            // over `GetCreatureGroup` members
-            //.
+            // Group aura-strip (`RemoveAurasDueToSpell(28114)`) +
+            // `DespawnOrUnsummon(90s)` over `GetCreatureGroup` members
+            // (S17 formation store; same arm as Didier's own below).
+            self.do_for_creature_group_members(guid, |map, member| {
+                if map.unit_is_alive(member) {
+                    map.cancel_aura(member, DID_SPELL_MARK_OF_DIDIER);
+                    map.despawn_creature_now(member, 90);
+                }
+            });
             // `despawn_or_unsummon(90 * IN_MILLISECONDS)`
             //.
             self.despawn_creature_now(guid, 90);
@@ -2499,23 +3128,33 @@ impl Map {
     }
 
     /// `guard_didier_group_member_just_died`
-    /// . NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn guard_didier_group_member_just_died(&mut self, guid: ObjectGuid) {
+    /// (`eastern_plaguelands.cpp:1795`; routed via
+    /// `notify_creature_group_member_died`). The oracle ignores which
+    /// member died and just arms the mule-died latch.
+    pub(super) fn guard_didier_group_member_just_died(
+        &mut self,
+        guid: ObjectGuid,
+        _dead: ObjectGuid,
+        _is_leader: bool,
+    ) {
         if let Some(s) = self.guard_didier_state_mut(guid) {
             s.mule_died = true;
         }
     }
 
     /// `guard_didier_enable_combat`
-    ///.
+    /// (`eastern_plaguelands.cpp:1803-1812`).
     fn guard_didier_enable_combat(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
-        // Self-aggressive first ;
-        // the escort-group fan-out stays: no creature-group helper
-        // (formation seam). The attack itself rides the caller's
-        // `AttackStart` dispatch.
+        // Self-aggressive first, then the escort-group fan-out over
+        // `GetCreatureGroup` members (S17 formation store). The attack
+        // itself rides the caller's `AttackStart` dispatch.
         self.unit_set_react_state(guid, REACT_AGGRESSIVE);
-        let _ = attacker;
+        self.do_for_creature_group_members(guid, |map, member| {
+            if map.unit_is_alive(member) && map.react_state_of(member) != REACT_AGGRESSIVE {
+                map.unit_set_react_state(member, REACT_AGGRESSIVE);
+                map.attack_start(member, attacker);
+            }
+        });
     }
 
     /// `guard_didier_damage_taken`
@@ -2537,39 +3176,65 @@ impl Map {
     /// . Override.
     /// Routed via `creature_script_attack_start`.
     pub(super) fn guard_didier_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // Passive branch : in-range
+        // Passive branch (`eastern_plaguelands.cpp:1837`): in-range
         // victims `EnableCombat` (then engage below); out-of-range victims
         // take `AddThreat` and return without engaging.
         if self.react_state_of(guid) == REACT_PASSIVE {
-            // NEEDS-MAP-HELPER: `IsWithinDistInMap(GetAttackDistance)`
-            // range split + out-of-range `AddThreat`-and-return; no
-            // attack-distance helper on `Map`.
-            self.guard_didier_enable_combat(guid, victim);
+            let limit = self.attack_distance(guid, victim);
+            let in_range = match (self.unit_position(guid), self.unit_position(victim)) {
+                (Some(a), Some(b)) => {
+                    let dx = a.x - b.x;
+                    let dy = a.y - b.y;
+                    let dz = a.z - b.z;
+                    dx * dx + dy * dy + dz * dz <= limit * limit
+                }
+                _ => false,
+            };
+            if in_range {
+                self.guard_didier_enable_combat(guid, victim);
+            } else {
+                // Always add threat even when passive, to avoid
+                // constantly evading (oracle comment).
+                self.add_threat(guid, victim, 0.0);
+                return;
+            }
         }
         self.attack_start(guid, victim);
     }
 
     /// `caravan_mule_reset`.
-    /// STATELESS (no member state; `SetReactState(REACT_PASSIVE)` only).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// STATELESS (`SetReactState(REACT_PASSIVE)` only,
+    /// `eastern_plaguelands.cpp:1865`, S19e, disposition iv).
+    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
+    // `CreatureScriptAi` variant + `creature_script_reset` arm in
+    // content.rs; no variant exists today.
+    #[allow(dead_code)]
     fn caravan_mule_reset(&mut self, guid: ObjectGuid) {
         // Ctor + `Reset` passive react
         //.
         self.unit_set_react_state(guid, REACT_PASSIVE);
     }
 
-    /// `caravan_mule_enable_combat`.
+    /// `caravan_mule_enable_combat`
+    /// (`eastern_plaguelands.cpp:1855-1866`, same fan-out as Didier's).
     fn caravan_mule_enable_combat(&mut self, guid: ObjectGuid, attacker: ObjectGuid) {
-        // Self-aggressive first ;
-        // the escort-group fan-out stays: no creature-group helper
-        // (formation seam).
+        // Self-aggressive first, then the escort-group fan-out over
+        // `GetCreatureGroup` members (S17 formation store).
         self.unit_set_react_state(guid, REACT_AGGRESSIVE);
-        let _ = attacker;
+        self.do_for_creature_group_members(guid, |map, member| {
+            if map.unit_is_alive(member) && map.react_state_of(member) != REACT_AGGRESSIVE {
+                map.unit_set_react_state(member, REACT_AGGRESSIVE);
+                map.attack_start(member, attacker);
+            }
+        });
     }
 
-    /// `caravan_mule_damage_taken`.
-    /// NO-DISPATCHER-YET.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// `caravan_mule_damage_taken`
+    /// (`eastern_plaguelands.cpp:1883-1890`, S19e, disposition iv).
+    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
+    // `CreatureScriptAi` variant + `creature_script_damage_taken`
+    // arm in content.rs; no variant exists today.
+    #[allow(dead_code)]
     fn caravan_mule_damage_taken(
         &mut self,
         guid: ObjectGuid,
@@ -2584,17 +3249,34 @@ impl Map {
     }
 
     /// `caravan_mule_attack_start`.
-    /// Override. NO-DISPATCHER-YET (see unresolved).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    /// Override (`eastern_plaguelands.cpp:1892-1908`, S19e, disposition iv).
+    // S19e follow-up (JEF-290): register a `npc_caravan_mule`
+    // `CreatureScriptAi` variant + `creature_script_attack_start`
+    // arm in content.rs; no variant exists today.
+    #[allow(dead_code)]
     fn caravan_mule_attack_start(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
-        // Passive branch : in-range
+        // Passive branch (`eastern_plaguelands.cpp:1892`): in-range
         // victims `EnableCombat` (then engage below); out-of-range victims
         // take `AddThreat` and return without engaging.
         if self.react_state_of(guid) == REACT_PASSIVE {
-            // NEEDS-MAP-HELPER: `IsWithinDistInMap(GetAttackDistance)`
-            // range split + out-of-range `AddThreat`-and-return; no
-            // attack-distance helper on `Map`.
-            self.caravan_mule_enable_combat(guid, victim);
+            let limit = self.attack_distance(guid, victim);
+            let in_range = match (self.unit_position(guid), self.unit_position(victim)) {
+                (Some(a), Some(b)) => {
+                    let dx = a.x - b.x;
+                    let dy = a.y - b.y;
+                    let dz = a.z - b.z;
+                    dx * dx + dy * dy + dz * dz <= limit * limit
+                }
+                _ => false,
+            };
+            if in_range {
+                self.caravan_mule_enable_combat(guid, victim);
+            } else {
+                // Always add threat even when passive, to avoid
+                // constantly evading (oracle comment).
+                self.add_threat(guid, victim, 0.0);
+                return;
+            }
         }
         self.attack_start(guid, victim);
     }
@@ -2732,26 +3414,15 @@ impl Map {
         );
     }
 
-    /// `obsidion_start_event`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn obsidion_start_event(&mut self, guid: ObjectGuid) {
-        if let Some(s) = self.obsidion_state_mut(guid) {
-            s.talk_timer_ms = 5000;
-            s.next_text = OBS_SAY_DORIUS1;
-            s.event_running = true;
-        }
-        if let Some(dorius) = self.summon_creature(
-            OBS_NPC_DORIUS,
-            Position::new(-6_460.25, -1_244.86, 180.36, 3.04),
-            guid,
-            BRD_TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
-            180_000,
-        ) && let Some(s) = self.obsidion_state_mut(guid)
-        {
-            s.dorius = dorius;
-        }
-    }
-
+    // `obsidion_StartEvent` (`searing_gorge.cpp:90-96`).
+    // Recorded deviation (S19e, disposition iii): the body is retired.
+    // `StartEvent` is called only from
+    // `QuestAccept_npc_dying_archaeologist`
+    // (`searing_gorge.cpp:195-211`), and the port's host hook
+    // (gossip/script_hooks.rs:618) starts Obsidion through the
+    // escort framework (`escort_start`) instead, so the talk-timer
+    // arm and the Dorius summon have no dispatcher left to feed
+    // them (`obsidion_update`'s `event_running` gate stays shut).
     /// `obsidion_summoned_creature_despawn`
     /// (; routed via `creature_script_summoned_creature_despawn`).
     pub(super) fn obsidion_summoned_creature_despawn(
@@ -3106,8 +3777,20 @@ impl Map {
         if self.unit_victim(guid).is_some() {
             return;
         }
-        // NEEDS-MAP-HELPER: `GetCharmInfo` + `CanReachWithMeleeAutoAttack`
-        // gate.
+        // `GetCharmInfo` + `CanReachWithMeleeAutoAttack` gate
+        // (`wetlands.cpp:88-94`, S19e, disposition i): the charmer read
+        // is the stored `UNIT_FIELD_CHARMEDBY` (same backing read as
+        // the visibility resolve), and the reach check is
+        // `Map::can_reach_melee`.
+        let charmer = self.unit_base(guid).map_or(ObjectGuid::EMPTY, |u| {
+            u.world
+                .object
+                .values()
+                .get_guid(offsets::UNIT_FIELD_CHARMEDBY)
+        });
+        if charmer.is_empty() || !self.can_reach_melee(guid, attacker) {
+            return;
+        }
         self.slims_friend_attack_start(guid, attacker);
     }
 
@@ -3159,9 +3842,1732 @@ impl Map {
         if let Some(victim) = self.unit_victim(guid) {
             self.slims_friend_update_combat(guid, victim, diff_ms);
         }
-        // NEEDS-MAP-HELPER: charm-owner branch (`GetCharmInfo`,
-        // `GetCharmerOrOwner`, `GetAttackerForHelper`,
-        // `HasUnitState(FOLLOW)`, `MoveFollow(PET_FOLLOW_DIST,
-        // PET_FOLLOW_ANGLE)`;).
+        // Charm-owner branch (`GetCharmInfo`, `GetCharmerOrOwner`,
+        // `GetAttackerForHelper`, `HasUnitState(FOLLOW)`,
+        // `MoveFollow(PET_FOLLOW_DIST, PET_FOLLOW_ANGLE)`;
+        // `wetlands.cpp:124-146`, S19e, disposition i). The owner's own
+        // victim stands in for `GetAttackerForHelper`; the follow arm
+        // runs only while the unit-state flag is unset.
+        let owner = self.unit_base(guid).map_or(ObjectGuid::EMPTY, |u| {
+            u.world
+                .object
+                .values()
+                .get_guid(offsets::UNIT_FIELD_CHARMEDBY)
+        });
+        if owner.is_empty() {
+            return;
+        }
+        if let Some(target) = self.unit_victim(owner) {
+            self.slims_friend_attack_start(guid, target);
+            return;
+        }
+        let following = self
+            .unit_base(guid)
+            .is_some_and(|u| u.has_unit_state(mangos_entities::unit::UNIT_STATE_FOLLOW));
+        if !following {
+            self.creature_move_follow(guid, owner, PET_FOLLOW_DIST, PET_FOLLOW_ANGLE);
+        }
+    }
+
+    fn rinji_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut RinjiAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Rinji(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_rinjiAI::Reset` (`:75-79`).
+    pub(crate) fn rinji_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.rinji_state_mut(guid) {
+            s.post_event_count = 0;
+            s.post_event_timer_ms = 3000;
+        }
+    }
+
+    /// `npc_rinjiAI::JustRespawned` (`:81-87`): latch reset +
+    /// `UNIT_FLAG_IMMUNE_TO_NPC` restore (base respawn rides the
+    /// framework).
+    pub(crate) fn rinji_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        if let Some(s) = self.rinji_state_mut(guid) {
+            s.by_outrunner = false;
+            s.spawn_id = 0;
+        }
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `DoSpawnAmbush` (`:107-118`).
+    fn rinji_spawn_ambush(&mut self, guid: ObjectGuid, first: bool) {
+        let id = match self.rinji_state_mut(guid) {
+            Some(s) => {
+                if !first {
+                    s.spawn_id = 1;
+                }
+                s.spawn_id.min(1)
+            }
+            None => return,
+        };
+        let spawn = RINJI_AMBUSH_SPAWN[id];
+        self.summon_creature(
+            RINJI_NPC_RANGER,
+            Position::new(spawn[0], spawn[1], spawn[2], 0.0),
+            guid,
+            RINJI_TEMPSUMMON_AMBUSH,
+            60_000,
+        );
+        for _ in 0..2 {
+            self.summon_creature(
+                RINJI_NPC_OUTRUNNER,
+                Position::new(spawn[0], spawn[1], spawn[2], 0.0),
+                guid,
+                RINJI_TEMPSUMMON_AMBUSH,
+                60_000,
+            );
+        }
+    }
+
+    /// `npc_rinjiAI::JustSummoned` (`:120-124`).
+    pub(crate) fn rinji_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        let id = self
+            .rinji_state_mut(summoner)
+            .map_or(0, |s| s.spawn_id.min(1));
+        let dest = RINJI_AMBUSH_MOVETO[id];
+        self.set_walk(created, false);
+        self.creature_move_point(
+            created,
+            0,
+            Position::new(dest[0], dest[1], dest[2], 0.0),
+            MOVE_PATHFINDING,
+            0.0,
+            0.0,
+        );
+    }
+
+    /// `npc_rinjiAI::WaypointReached` (`:126-151`).
+    pub(crate) fn rinji_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        let Some(player) = self.escort_player(guid) else {
+            return;
+        };
+        let pos = self.unit_position(guid).unwrap_or_default();
+        match point {
+            1 => self.do_script_text(RINJI_SAY_FREE, guid, Some(player), -1),
+            7 => self.rinji_spawn_ambush(guid, true),
+            13 => self.rinji_spawn_ambush(guid, false),
+            17 => {
+                self.do_script_text(RINJI_SAY_COMPLETE, guid, Some(player), -1);
+                self.group_event_happens(player, RINJI_QUEST_TRAPPED, pos);
+                self.escort_set_run(guid, true);
+                if let Some(s) = self.rinji_state_mut(guid) {
+                    s.post_event_count = 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `npc_rinjiAI::UpdateEscortAI` (`:153-192`): the victim gate is
+    /// `SelectHostileTarget || GetVictim` (framework victim read);
+    /// melee rides the generic AI.
+    pub(crate) fn rinji_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        let (count, timer) = self
+            .rinji_state_mut(guid)
+            .map_or((0, 0), |s| (s.post_event_count, s.post_event_timer_ms));
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) || count == 0 {
+            return;
+        }
+        if timer > diff_ms {
+            if let Some(s) = self.rinji_state_mut(guid) {
+                s.post_event_timer_ms -= diff_ms;
+            }
+            return;
+        }
+        if let Some(s) = self.rinji_state_mut(guid) {
+            s.post_event_timer_ms = 3000;
+        }
+        let Some(player) = self.escort_player(guid) else {
+            // Player gone: despawn (the `ForcedDespawn` arm).
+            self.despawn_creature_now(guid, 0);
+            return;
+        };
+        match count {
+            1 => {
+                self.do_script_text(RINJI_SAY_PROGRESS_1, guid, Some(player), -1);
+                if let Some(s) = self.rinji_state_mut(guid) {
+                    s.post_event_count = 2;
+                }
+            }
+            2 => {
+                self.do_script_text(RINJI_SAY_PROGRESS_2, guid, Some(player), -1);
+                if let Some(s) = self.rinji_state_mut(guid) {
+                    s.post_event_count = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `npc_rinjiAI::Aggro` (`:89-105`): outrunner latch, then 3-in-4
+    /// help yell.
+    pub(crate) fn rinji_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        if self.creature(who).map_or(0, |c| c.info.entry) == RINJI_NPC_OUTRUNNER {
+            let fresh = match self.rinji_state_mut(guid) {
+                Some(s) => {
+                    if s.by_outrunner {
+                        false
+                    } else {
+                        s.by_outrunner = true;
+                        true
+                    }
+                }
+                None => return,
+            };
+            if fresh {
+                self.do_script_text(RINJI_SAY_BY_OUTRUNNER, who, None, -1);
+            }
+        }
+        if self.rng.urand(0, 3) != 0 {
+            let text = if self.rng.urand(0, 1) == 0 {
+                RINJI_SAY_HELP_1
+            } else {
+                RINJI_SAY_HELP_2
+            };
+            self.do_script_text(text, guid, None, -1);
+        }
+    }
+
+    fn miran_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut MiranAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Miran(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_miranAI::Reset` (`:54-58`): count clears off-escort.
+    pub(crate) fn miran_reset(&mut self, guid: ObjectGuid) {
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING)
+            && let Some(s) = self.miran_state_mut(guid)
+        {
+            s.dwarves = 0;
+        }
+    }
+
+    /// `JustSummoned` (`:87-96`): entry-gated; raiders attack Miran.
+    pub(crate) fn miran_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        if self.creature(created).map_or(0, |c| c.info.entry) != MIRAN_NPC_RAIDER {
+            return;
+        }
+        let first = match self.miran_state_mut(summoner) {
+            Some(s) => {
+                let first = s.dwarves == 0;
+                s.dwarves = s.dwarves.saturating_add(1);
+                first
+            }
+            None => return,
+        };
+        if first {
+            self.do_script_text(MIRAN_SAY_DARK_IRON_DWARF, created, None, -1);
+        }
+        self.attack_start(created, summoner);
+    }
+
+    /// `SummonedCreatureJustDied` (`:77-85`): entry-gated decrement.
+    pub(crate) fn miran_summoned_creature_just_died(
+        &mut self,
+        summoner: ObjectGuid,
+        victim: ObjectGuid,
+    ) {
+        if self.creature(victim).map_or(0, |c| c.info.entry) != MIRAN_NPC_RAIDER {
+            return;
+        }
+        if let Some(s) = self.miran_state_mut(summoner) {
+            s.dwarves = s.dwarves.wrapping_sub(1);
+            if s.dwarves == 0 {
+                self.do_script_text(MIRAN_SAY_2, summoner, None, -1);
+            }
+        }
+    }
+
+    /// `WaypointReached` (`:60-75`): ambush at 19, credit at 23.
+    /// No update machine exists; melee rides the generic AI.
+    pub(crate) fn miran_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            19 => {
+                self.do_script_text(MIRAN_SAY_1, guid, None, -1);
+                for s in MIRAN_AMBUSH_SPAWN {
+                    self.summon_creature(
+                        MIRAN_NPC_RAIDER,
+                        Position::new(s[0], s[1], s[2], s[3]),
+                        guid,
+                        MIRAN_TEMPSUMMON_RAIDER,
+                        25_000,
+                    );
+                }
+            }
+            23 => {
+                self.do_script_text(MIRAN_SAY_3, guid, None, -1);
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, MIRAN_QUEST_PROTECTING, pos);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn keeshan_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut KeeshanAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Keeshan(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_corporal_keeshan_escortAI::Reset` (`:57-61`).
+    pub(crate) fn keeshan_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.keeshan_state_mut(guid) {
+            s.mocking_blow_timer_ms = 5000;
+            s.shield_bash_timer_ms = 8000;
+        }
+    }
+
+    /// `WaypointStart` (`:63-77`).
+    pub(crate) fn keeshan_waypoint_start(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            27 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(KEESHAN_SAY_3, guid, Some(player), -1);
+                }
+                self.set_stand_state(guid, KEESHAN_STAND_STAND);
+            }
+            54 => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(KEESHAN_SAY_5, guid, Some(player), -1);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `WaypointReached` (`:79-94`).
+    pub(crate) fn keeshan_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            26 => {
+                self.set_stand_state(guid, KEESHAN_STAND_SIT);
+                if let Some(player) = self.escort_player(guid) {
+                    self.do_script_text(KEESHAN_SAY_2, guid, Some(player), -1);
+                }
+            }
+            53 => {
+                self.do_script_text(KEESHAN_SAY_4, guid, None, -1);
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, KEESHAN_QUEST_MISSING, pos);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `UpdateEscortAI` (`:96-119`): fixed-period combat timers
+    /// (melee rides the generic AI).
+    pub(crate) fn keeshan_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let Some(victim) = self.current_victim(guid) else {
+            return;
+        };
+        let mock_due = match self.keeshan_state_mut(guid) {
+            Some(s) => {
+                if s.mocking_blow_timer_ms < diff_ms {
+                    s.mocking_blow_timer_ms = 5000;
+                    true
+                } else {
+                    s.mocking_blow_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if mock_due {
+            self.do_cast_spell_if_can(guid, KEESHAN_SPELL_MOCKING_BLOW, CastTarget::Unit(victim));
+        }
+        let bash_due = match self.keeshan_state_mut(guid) {
+            Some(s) => {
+                if s.shield_bash_timer_ms < diff_ms {
+                    s.shield_bash_timer_ms = 8000;
+                    true
+                } else {
+                    s.shield_bash_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if bash_due {
+            self.do_cast_spell_if_can(guid, KEESHAN_SPELL_SHIELD_BASH, CastTarget::Unit(victim));
+        }
+    }
+
+    /// `npc_watcher_selkinAI::Reset` (`duskwood.cpp:261`): walk off.
+    pub(crate) fn selkin_reset(&mut self, guid: ObjectGuid) {
+        self.set_walk(guid, false);
+    }
+
+    fn erland_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ErlandAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Erland(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_deathstalker_erlandAI::Reset` (`:138-145`): tracked pair
+    /// clears off-escort.
+    pub(crate) fn erland_reset(&mut self, guid: ObjectGuid) {
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING)
+            && let Some(s) = self.erland_state_mut(guid)
+        {
+            s.rane_guid = ObjectGuid::EMPTY;
+            s.quinn_guid = ObjectGuid::EMPTY;
+        }
+    }
+
+    /// `MoveInLineOfSight` (`:80-97`): latch Rane/Quinn once within
+    /// 30yd (map distance); the base call rides the framework (no MLOS
+    /// dispatcher arm exists for escorts, matching galen/willix).
+    pub(crate) fn erland_move_in_line_of_sight(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        let entry = self.creature(who).map_or(0, |c| c.info.entry);
+        if entry != ERLAND_NPC_RANE && entry != ERLAND_NPC_QUINN {
+            return;
+        }
+        let near = match (self.unit_position(guid), self.unit_position(who)) {
+            (Some(m), Some(p)) => crate::visibility::dist3d(m, p) < 30.0,
+            _ => false,
+        };
+        if !near {
+            return;
+        }
+        if let Some(s) = self.erland_state_mut(guid) {
+            if entry == ERLAND_NPC_RANE && s.rane_guid.is_empty() {
+                s.rane_guid = who;
+            }
+            if entry == ERLAND_NPC_QUINN && s.quinn_guid.is_empty() {
+                s.quinn_guid = who;
+            }
+        }
+    }
+
+    /// `WaypointReached` (`:99-136`): player-gated dialogue + credit.
+    pub(crate) fn erland_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        let Some(player) = self.escort_player(guid) else {
+            return;
+        };
+        let pos = self.unit_position(guid).unwrap_or_default();
+        match point {
+            0 => self.do_script_text(ERLAND_SAY_START_2, guid, Some(player), -1),
+            13 => {
+                self.do_script_text(ERLAND_SAY_END, guid, Some(player), -1);
+                self.group_event_happens(player, ERLAND_QUEST_ERLAND, pos);
+            }
+            14 => {
+                let rane = self
+                    .erland_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.rane_guid);
+                if !rane.is_empty() {
+                    self.do_script_text(ERLAND_SAY_RANE, rane, Some(guid), -1);
+                }
+            }
+            15 => self.do_script_text(ERLAND_SAY_RANE_REPLY, guid, None, -1),
+            16 => self.do_script_text(ERLAND_SAY_CHECK_NEXT, guid, None, -1),
+            24 => self.do_script_text(ERLAND_SAY_QUINN, guid, None, -1),
+            25 => {
+                let quinn = self
+                    .erland_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.quinn_guid);
+                if !quinn.is_empty() {
+                    self.do_script_text(ERLAND_SAY_QUINN_REPLY, quinn, Some(guid), -1);
+                }
+            }
+            26 => self.do_script_text(ERLAND_SAY_BYE, guid, None, -1),
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`:147-161`): always yells one of three.
+    pub(crate) fn erland_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        let roll = self.rng.urand(0, 2);
+        let text = match roll {
+            0 => ERLAND_SAY_AGGRO_1,
+            1 => ERLAND_SAY_AGGRO_2,
+            _ => ERLAND_SAY_AGGRO_3,
+        };
+        self.do_script_text(text, guid, Some(who), -1);
+    }
+
+    /// `npc_professor_phizzlethorpeAI::WaypointReached` (`:57-95`):
+    /// player-gated dialogue + surge summons + credit.
+    pub(crate) fn phizzlethorpe_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        let Some(player) = self.escort_player(guid) else {
+            return;
+        };
+        let pos = self.unit_position(guid).unwrap_or_default();
+        match point {
+            4 => self.do_script_text(PHIZ_SAY_2, guid, Some(player), -1),
+            5 => self.do_script_text(PHIZ_SAY_3, guid, Some(player), -1),
+            8 => self.do_script_text(PHIZ_EMOTE_4, guid, None, -1),
+            9 => {
+                for s in [
+                    [-2056.41, -2144.01, 20.59, 5.70],
+                    [-2050.17, -2140.02, 19.54, 5.17],
+                ] {
+                    self.summon_creature(
+                        PHIZ_NPC_VENGEFUL_SURGE,
+                        Position::new(s[0], s[1], s[2], s[3]),
+                        guid,
+                        PHIZ_TEMPSUMMON_SURGE,
+                        600_000,
+                    );
+                }
+            }
+            10 => self.do_script_text(PHIZ_SAY_5, guid, Some(player), -1),
+            11 => {
+                self.do_script_text(PHIZ_SAY_6, guid, Some(player), -1);
+                self.escort_set_run(guid, true);
+            }
+            19 => self.do_script_text(PHIZ_SAY_7, guid, Some(player), -1),
+            20 => {
+                self.do_script_text(PHIZ_EMOTE_8, guid, None, -1);
+                self.do_script_text(PHIZ_SAY_9, guid, Some(player), -1);
+                self.group_event_happens(player, PHIZ_QUEST_SUNKEN, pos);
+            }
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`:97`): yell (target is always self in the oracle).
+    pub(crate) fn phizzlethorpe_aggro(&mut self, guid: ObjectGuid) {
+        self.do_script_text(PHIZ_SAY_AGGRO, guid, None, -1);
+    }
+
+    /// `JustSummoned` (`:99`): surges attack Phizzlethorpe.
+    pub(crate) fn phizzlethorpe_just_summoned(
+        &mut self,
+        summoner: ObjectGuid,
+        created: ObjectGuid,
+    ) {
+        self.attack_start(created, summoner);
+    }
+
+    fn shakes_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut ShakesAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Shakes(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_shakes_o_breenAI::Reset` (`:154-164`): wave state clears
+    /// off-escort; the event timer always re-arms.
+    pub(crate) fn shakes_reset(&mut self, guid: ObjectGuid) {
+        const UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x0000_0002;
+        let escorting = self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING);
+        if let Some(s) = self.shakes_state_mut(guid) {
+            s.event_timer_ms = 20_000;
+            if !escorting {
+                s.wave = 0;
+                s.naga_alive = 0;
+            }
+        }
+        if !escorting {
+            self.object_add_flag(
+                guid,
+                u32::from(offsets::UNIT_NPC_FLAGS),
+                UNIT_NPC_FLAG_QUESTGIVER,
+            );
+        }
+    }
+
+    /// `DoSummon` (`:168`): 60s naga at a table coord.
+    fn shakes_summon(&mut self, guid: ObjectGuid, entry: u32, index: usize) {
+        let c = SHAKES_NAGA_COORDS[index.min(3)];
+        self.summon_creature(
+            entry,
+            Position::new(c[0], c[1], c[2], c[3]),
+            guid,
+            SHAKES_TEMPSUMMON_NAGA,
+            60_000,
+        );
+    }
+
+    /// `DoWaveSummon` (`:170-190`).
+    fn shakes_wave_summon(&mut self, guid: ObjectGuid) {
+        let wave = match self.shakes_state_mut(guid) {
+            Some(s) => {
+                s.wave = s.wave.saturating_add(1);
+                s.wave
+            }
+            None => return,
+        };
+        if wave == 3 {
+            self.do_script_text(SHAKES_SAY_2, guid, None, -1);
+        }
+        match wave {
+            1 | 3 => {
+                self.shakes_summon(guid, SHAKES_NPC_RAIDER, 0);
+                self.shakes_summon(guid, SHAKES_NPC_RAIDER, 1);
+                self.shakes_summon(guid, SHAKES_NPC_SORCERESS, 2);
+            }
+            2 => {
+                self.shakes_summon(guid, SHAKES_NPC_RAIDER, 0);
+                self.shakes_summon(guid, SHAKES_NPC_RAIDER, 1);
+            }
+            _ => {}
+        }
+    }
+
+    /// `FinishEvent` (`:192-207`): credit + state clear + reset, or
+    /// disappear on failure.
+    fn shakes_finish_event(&mut self, guid: ObjectGuid, success: bool) {
+        if success {
+            if let Some(player) = self.escort_player(guid) {
+                let pos = self.unit_position(guid).unwrap_or_default();
+                self.group_event_happens(player, SHAKES_QUEST_DEATH, pos);
+            }
+            self.escort_stop(guid);
+            self.shakes_reset(guid);
+        } else {
+            self.disappear_and_die(guid);
+        }
+    }
+
+    /// `JustSummoned` (`:209-220`): first-wave raider yells once;
+    /// naga walk to the beach point (`SetNoXP` unmodeled: XP flags
+    /// live in DB static flags).
+    pub(crate) fn shakes_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        let created_entry = self.creature(created).map_or(0, |c| c.info.entry);
+        let yell = match self.shakes_state_mut(summoner) {
+            Some(s) => {
+                let yell = s.wave == 1 && created_entry == SHAKES_NPC_RAIDER && s.naga_alive == 0;
+                s.naga_alive = s.naga_alive.saturating_add(1);
+                yell
+            }
+            None => return,
+        };
+        if yell {
+            self.do_script_text(SHAKES_NAGA_YELL_1, created, None, -1);
+        }
+        let dest = SHAKES_NAGA_COORDS[3];
+        self.set_walk(created, false);
+        self.creature_move_point(
+            created,
+            0,
+            Position::new(dest[0], dest[1], dest[2], 0.0),
+            MOVE_PATHFINDING,
+            0.0,
+            0.0,
+        );
+    }
+
+    /// `SummonedCreatureJustDied` (`:222-226`): count down (`loot`
+    /// is unmodeled in the port).
+    pub(crate) fn shakes_summoned_creature_just_died(&mut self, summoner: ObjectGuid) {
+        if let Some(s) = self.shakes_state_mut(summoner) {
+            s.naga_alive = s.naga_alive.wrapping_sub(1);
+        }
+    }
+
+    /// `SummonedMovementInform` (`:228-235`): arrival trades threat.
+    pub(crate) fn shakes_summoned_movement_inform(
+        &mut self,
+        summoner: ObjectGuid,
+        created: ObjectGuid,
+        point_id: u32,
+    ) {
+        if point_id == 0 {
+            self.add_threat(summoner, created, 10.0);
+            self.add_threat(created, summoner, 10.0);
+        }
+    }
+
+    /// `UpdateEscortAI` (`:237-272`): 150yd player check + 20s waves;
+    /// the base call rides the framework tick.
+    pub(crate) fn shakes_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        let check_due = match self.shakes_state_mut(guid) {
+            Some(s) => {
+                if s.player_check_timer_ms < diff_ms {
+                    s.player_check_timer_ms = 3000;
+                    true
+                } else {
+                    s.player_check_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if check_due {
+            let in_range = match (self.escort_player(guid), self.unit_position(guid)) {
+                (Some(p), Some(m)) => self
+                    .unit_position(p)
+                    .is_some_and(|q| crate::visibility::dist3d(m, q) < 150.0),
+                _ => false,
+            };
+            if !in_range {
+                self.shakes_finish_event(guid, false);
+                return;
+            }
+        }
+        let wave_due = match self.shakes_state_mut(guid) {
+            Some(s) => {
+                if s.event_timer_ms < diff_ms {
+                    true
+                } else {
+                    s.event_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if !wave_due {
+            return;
+        }
+        let (wave, alive) = self
+            .shakes_state_mut(guid)
+            .map_or((0, 0), |s| (s.wave, s.naga_alive));
+        if wave < 3 {
+            self.shakes_wave_summon(guid);
+            if let Some(s) = self.shakes_state_mut(guid) {
+                s.event_timer_ms = 20_000;
+            }
+        } else if alive > 0 {
+            if let Some(s) = self.shakes_state_mut(guid) {
+                s.event_timer_ms = 1000;
+            }
+        } else {
+            self.shakes_finish_event(guid, true);
+        }
+    }
+
+    fn kinelory_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut KineloryAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Kinelory(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_kineloryAI::Reset` (`:326-330`): rolled combat timers.
+    pub(crate) fn kinelory_reset(&mut self, guid: ObjectGuid) {
+        let bear = self.rng.urand(5000, 7000);
+        let heal = self.rng.urand(2000, 5000);
+        if let Some(s) = self.kinelory_state_mut(guid) {
+            s.bear_form_timer_ms = bear;
+            s.heal_timer_ms = heal;
+        }
+    }
+
+    /// `JustRespawned` (`:332-336`): immune flag (base rides the
+    /// framework).
+    pub(crate) fn kinelory_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `WaypointReached` (`:338-371`).
+    pub(crate) fn kinelory_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            9 => self.do_script_text(KIN_SAY_REACH_BOTTOM, guid, None, -1),
+            16 => {
+                self.do_script_text(KIN_SAY_WATCH_BACK, guid, None, -1);
+                self.do_script_text(KIN_EMOTE_BELONGINGS, guid, None, -1);
+            }
+            17 => self.do_script_text(KIN_SAY_DATA_FOUND, guid, None, -1),
+            18 => {
+                self.do_script_text(KIN_SAY_ESCAPE, guid, None, -1);
+                if let Some(player) = self.escort_player(guid) {
+                    self.set_facing_to_object(guid, player);
+                }
+                self.escort_set_run(guid, true);
+            }
+            33 => {
+                self.do_script_text(KIN_SAY_FINISH, guid, None, -1);
+                if let Some(quae) = self.nearest_creature_with_entry(guid, KIN_NPC_QUAE, 10.0) {
+                    self.do_script_text(KIN_EMOTE_HAND_PACK, guid, Some(quae), -1);
+                    self.set_facing_to_object(guid, quae);
+                }
+            }
+            34 => {
+                if let Some(player) = self.escort_player(guid) {
+                    let pos = self.unit_position(guid).unwrap_or_default();
+                    self.group_event_happens(player, KIN_QUEST_HINTS, pos);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`:373-379`): Jorell gets his own text, else a 1-in-10
+    /// yell.
+    pub(crate) fn kinelory_aggro(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if self.creature(who).map_or(0, |c| c.info.entry) == KIN_NPC_JORELL {
+            self.do_script_text(KIN_SAY_AGGRO_JORELL, who, Some(guid), -1);
+        } else if self.rng.urand(0, 9) == 0 {
+            self.do_script_text(KIN_SAY_AGGRO_KINELORY, guid, None, -1);
+        }
+    }
+
+    /// `UpdateEscortAI` (`:381-406`): bear/heal timers gated on the
+    /// victim (melee rides the generic AI). Re-arms are `CAST_OK`
+    /// gated: a failed cast retries next tick.
+    pub(crate) fn kinelory_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.current_victim(guid).is_none() {
+            return;
+        }
+        let bear_roll = self.rng.urand(25_000, 30_000);
+        let bear_due = self
+            .kinelory_state_mut(guid)
+            .is_some_and(|s| s.bear_form_timer_ms < diff_ms);
+        if bear_due {
+            if self.do_cast_spell_if_can(guid, KIN_SPELL_BEAR_FORM, CastTarget::SelfCast)
+                && let Some(s) = self.kinelory_state_mut(guid)
+            {
+                s.bear_form_timer_ms = bear_roll;
+            }
+        } else if let Some(s) = self.kinelory_state_mut(guid) {
+            s.bear_form_timer_ms -= diff_ms;
+        }
+        let heal_roll = self.rng.urand(15_000, 25_000);
+        let heal_ready = self
+            .kinelory_state_mut(guid)
+            .is_some_and(|s| s.heal_timer_ms < diff_ms)
+            && self.creature_health_percent(guid) < 0.8;
+        if heal_ready {
+            if self.do_cast_spell_if_can(guid, KIN_SPELL_REJUVENATION, CastTarget::SelfCast)
+                && let Some(s) = self.kinelory_state_mut(guid)
+            {
+                s.heal_timer_ms = heal_roll;
+            }
+        } else if let Some(s) = self.kinelory_state_mut(guid) {
+            if s.heal_timer_ms >= diff_ms {
+                s.heal_timer_ms -= diff_ms;
+            }
+        }
+    }
+
+    fn tapoke_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut TapokeAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Tapoke(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Slim's guardian friend, if present.
+    fn tapoke_find_friend(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
+        self.pets
+            .iter()
+            .find(|(pet, st)| {
+                st.owner == guid
+                    && self
+                        .creatures
+                        .get(*pet)
+                        .is_some_and(|c| c.info.entry == TAP_NPC_SLIMS_FRIEND)
+            })
+            .map(|(pet, _)| *pet)
+    }
+
+    /// `DespawnFriendIfExists` (`:406-410`): unsummon-delete the pet.
+    pub(crate) fn tapoke_despawn_friend(&mut self, guid: ObjectGuid) {
+        if let Some(friend) = self.tapoke_find_friend(guid) {
+            // `Unsummon(PET_SAVE_AS_DELETED)`: permanent removal.
+            self.despawn_creature_now(friend, 0);
+        }
+    }
+
+    /// `npc_tapoke_slim_jahnAI::Reset` (`:196-202`): rolled pummel.
+    pub(crate) fn tapoke_reset(&mut self, guid: ObjectGuid) {
+        let pummel = self.rng.urand(1400, 2700);
+        if let Some(s) = self.tapoke_state_mut(guid) {
+            s.next_phase_delay_ms = 0;
+            s.dialog_phase = 0;
+            s.beaten = false;
+            s.pummel_timer_ms = pummel;
+        }
+    }
+
+    /// `JustDied` (`:205-210`): friend cleanup; the quest-fail rides
+    /// the framework (matches the `npc_escortAI::JustDied` base call).
+    pub(crate) fn tapoke_just_died(&mut self, guid: ObjectGuid) {
+        self.tapoke_despawn_friend(guid);
+    }
+
+    /// `JustRespawned` (`:212-226`): faction restore + Mikhail
+    /// announce (respawn-delay backup/restore has no helper; the
+    /// respawn system owns the delay).
+    pub(crate) fn tapoke_just_respawned(&mut self, guid: ObjectGuid) {
+        self.set_faction_template_id(guid, TAP_FACTION_FRIENDLY);
+        if let Some(mikhail) = self.nearest_creature_with_entry(guid, TAP_NPC_MIKHAIL, 20.0) {
+            self.do_script_text(TAP_SAY_MIKHAIL_5, mikhail, None, -1);
+        }
+    }
+
+    /// `WaypointReached` (`:228-250`): run + attackable at the
+    /// mailbox; fail + cleanup at the gate.
+    pub(crate) fn tapoke_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            TAP_WP_MAILBOX => {
+                self.escort_set_run(guid, true);
+                self.set_faction_template_id(guid, TAP_FACTION_NEUTRAL);
+            }
+            TAP_WP_GATE => {
+                if let Some(player) = self.escort_player(guid) {
+                    self.group_event_fail_happens(player, TAP_QUEST_MISSING);
+                }
+                self.tapoke_despawn_friend(guid);
+            }
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`:252-263`): call the friend once (`CAST_OK` gated);
+    /// the say only fires while escorting.
+    pub(crate) fn tapoke_aggro(&mut self, guid: ObjectGuid) {
+        if self.tapoke_find_friend(guid).is_some() {
+            return;
+        }
+        if self.do_cast_spell_if_can(guid, TAP_SPELL_CALL_FRIENDS, CastTarget::SelfCast)
+            && self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING)
+        {
+            self.do_script_text(TAP_SAY_PROGRESS_1, guid, None, -1);
+        }
+    }
+
+    /// `AttackedBy` (`:265-271`): engage when victim-less and not
+    /// friendly to the attacker.
+    pub(crate) fn tapoke_attacked_by(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if who.is_empty() || self.current_victim(guid).is_some() {
+            return;
+        }
+        // `IsFriendlyTo` has no helper; the faction-189 neutral shape
+        // engages (recorded approximation).
+        self.attack_start(guid, who);
+    }
+
+    /// `JustStartedEscort` (`:368-372`): stealth + waypoint options
+    /// (no pathfinding, 750ms first delay).
+    pub(crate) fn tapoke_just_started_escort(&mut self, guid: ObjectGuid) {
+        self.do_cast_spell_if_can(guid, TAP_SPELL_STEALTH, CastTarget::SelfCast);
+        self.escort_configure_waypoints(guid, false, 750);
+    }
+
+    /// `DamageTaken` (`:374-404`): zero the killing blow, play beaten.
+    pub(crate) fn tapoke_damage_taken(&mut self, guid: ObjectGuid, damage: &mut u32) {
+        const UNIT_FLAG_SPAWNING: u32 = 0x0000_0002;
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        let hp = self.creatures.get(&guid).map_or(0, |c| c.unit.health());
+        let pct = self.creature_health_percent(guid);
+        if *damage <= hp && pct >= 0.2 {
+            return;
+        }
+        *damage = 0;
+        if let Some(s) = self.tapoke_state_mut(guid) {
+            s.beaten = true;
+        }
+        if let Some(friend) = self.tapoke_find_friend(guid) {
+            self.combat_stop(friend, true);
+            self.remove_all_auras(friend);
+            self.delete_threat_list(friend);
+            self.object_add_flag(
+                friend,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                UNIT_FLAG_SPAWNING | UNIT_FLAG_IMMUNE_TO_NPC,
+            );
+            self.do_script_text(TAP_SAY_FRIEND_2, friend, None, -1);
+        }
+        self.escort_set_paused(guid, true);
+        self.set_faction_template_id(guid, TAP_FACTION_FRIENDLY_TO_ALL);
+        self.remove_all_auras(guid);
+        self.delete_threat_list(guid);
+        self.combat_stop(guid, true);
+        self.escort_set_run(guid, false);
+    }
+
+    /// `UpdateEscortAI` (`:273-366`): beaten dialog machine, else
+    /// CAST_OK-gated pummel (melee rides the generic AI).
+    pub(crate) fn tapoke_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.tapoke_state_mut(guid).is_some_and(|s| s.just_created) {
+            if let Some(s) = self.tapoke_state_mut(guid) {
+                s.just_created = false;
+            }
+            self.tapoke_just_respawned(guid);
+        }
+        let beaten = self.tapoke_state_mut(guid).is_some_and(|s| s.beaten);
+        if beaten {
+            let fire = match self.tapoke_state_mut(guid) {
+                Some(s) => {
+                    if s.next_phase_delay_ms < diff_ms {
+                        true
+                    } else {
+                        s.next_phase_delay_ms -= diff_ms;
+                        false
+                    }
+                }
+                None => return,
+            };
+            if !fire {
+                return;
+            }
+            let phase = self.tapoke_state_mut(guid).map_or(0, |s| s.dialog_phase);
+            match phase {
+                0 => {
+                    if let Some(player) = self.escort_player(guid) {
+                        self.set_facing_to_object(guid, player);
+                        if let Some(friend) = self.tapoke_find_friend(guid) {
+                            self.set_facing_to_object(friend, player);
+                        }
+                    }
+                    if let Some(s) = self.tapoke_state_mut(guid) {
+                        s.next_phase_delay_ms = 2000;
+                    }
+                }
+                1 => {
+                    self.tapoke_despawn_friend(guid);
+                    self.handle_emote_command(guid, TAP_EMOTE_BEG);
+                    self.do_script_text(TAP_SAY_PROGRESS_3, guid, None, -1);
+                    if let Some(s) = self.tapoke_state_mut(guid) {
+                        s.next_phase_delay_ms = 4000;
+                    }
+                }
+                2 => {
+                    self.handle_emote_command(guid, TAP_EMOTE_TALK);
+                    self.do_script_text(TAP_SAY_PROGRESS_4, guid, None, -1);
+                    if let Some(s) = self.tapoke_state_mut(guid) {
+                        s.next_phase_delay_ms = 6000;
+                    }
+                }
+                3 => {
+                    if let Some(player) = self.escort_player(guid) {
+                        let pos = self.unit_position(guid).unwrap_or_default();
+                        self.group_event_happens(player, TAP_QUEST_MISSING, pos);
+                    }
+                    self.escort_stop(guid);
+                    // `ForcedDespawn(1000)` + 2s respawn: the respawn
+                    // delay restore (`SetRespawnDelay`) has no helper.
+                    self.despawn_creature_now(guid, 2);
+                    if let Some(s) = self.tapoke_state_mut(guid) {
+                        s.next_phase_delay_ms = 0;
+                        s.dialog_phase = 0;
+                        s.beaten = false;
+                    }
+                    return;
+                }
+                _ => {}
+            }
+            if let Some(s) = self.tapoke_state_mut(guid) {
+                s.dialog_phase = s.dialog_phase.saturating_add(1);
+            }
+            return;
+        }
+        let Some(victim) = self.current_victim(guid) else {
+            return;
+        };
+        let pummel_roll = self.rng.urand(7300, 15_000);
+        let pummel_due = self
+            .tapoke_state_mut(guid)
+            .is_some_and(|s| s.pummel_timer_ms < diff_ms);
+        if pummel_due {
+            if self.do_cast_spell_if_can(guid, TAP_SPELL_PUMMEL, CastTarget::Unit(victim))
+                && let Some(s) = self.tapoke_state_mut(guid)
+            {
+                s.pummel_timer_ms = pummel_roll;
+            }
+        } else if let Some(s) = self.tapoke_state_mut(guid) {
+            s.pummel_timer_ms -= diff_ms;
+        }
+    }
+
+    fn stitches_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut StitchesAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Stitches(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_stitchesAI::Reset` (`:421-426`).
+    pub(crate) fn stitches_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.stitches_state_mut(guid) {
+            s.aura_of_rot_timer_ms = 0;
+            s.launch_timer_ms = 10_000;
+            s.launch_checked = false;
+        }
+    }
+
+    /// `DespawnWatcher` (`:459-469`).
+    fn stitches_despawn_watchers(&mut self, guid: ObjectGuid) {
+        let watchers = self
+            .stitches_state_mut(guid)
+            .map_or(Vec::new(), |s| s.watchmen.clone());
+        for w in watchers {
+            if self.creatures.get(&w).is_some_and(|c| c.unit.is_alive()) {
+                self.disappear_and_die(w);
+            }
+            if let Some(s) = self.stitches_state_mut(guid) {
+                s.watchmen.retain(|x| *x != w);
+            }
+        }
+    }
+
+    /// `npc_stitchesAI::JustDied` (`:428-447`): town-crier yell,
+    /// watcher cleanup, Dodds/Paige home, Sirra's `StitchesDied`.
+    pub(crate) fn stitches_just_died(&mut self, guid: ObjectGuid) {
+        let (crier, dodds, paige, sirra) = self.stitches_state_mut(guid).map_or(
+            (
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+                ObjectGuid::EMPTY,
+            ),
+            |s| (s.town_crier, s.dodds, s.paige, s.sirra),
+        );
+        if !crier.is_empty()
+            && self
+                .creatures
+                .get(&crier)
+                .is_some_and(|c| c.unit.is_alive())
+        {
+            self.do_script_text(STIT_TOWNCRIER_YELL_5, crier, None, -1);
+        }
+        self.stitches_despawn_watchers(guid);
+        if !dodds.is_empty() {
+            self.creature_move_home(dodds);
+        }
+        if !paige.is_empty() {
+            self.creature_move_home(paige);
+        }
+        if !sirra.is_empty() {
+            self.sirra_vonindi_stitches_died(sirra);
+        }
+    }
+
+    /// `KilledUnit` (`:449-457`): Selkin's death pages the crier.
+    pub(crate) fn stitches_killed_unit(&mut self, guid: ObjectGuid, victim: ObjectGuid) {
+        if victim.is_empty()
+            || self.creature(victim).map_or(0, |c| c.info.entry) != STIT_NPC_SELKIN_ENTRY
+        {
+            return;
+        }
+        let crier = self
+            .stitches_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.town_crier);
+        if !crier.is_empty()
+            && self
+                .creatures
+                .get(&crier)
+                .is_some_and(|c| c.unit.is_alive())
+        {
+            self.do_script_text(STIT_TOWNCRIER_YELL_3, crier, None, -1);
+        }
+    }
+
+    /// `SummonWatchman` (`:471`): 10s temp summon.
+    fn stitches_summon_watchman(&mut self, guid: ObjectGuid, index: usize) -> Option<ObjectGuid> {
+        // `TEMPSUMMON_DEAD_DESPAWN` (= 7).
+        const DEAD_DESPAWN: u32 = 7;
+        let w = STIT_WATCHMAN[index.min(STIT_WATCHMAN.len() - 1)];
+        self.summon_creature(
+            w.0,
+            Position::new(w.1, w.2, w.3, w.4),
+            guid,
+            DEAD_DESPAWN,
+            10_000,
+        )
+    }
+
+    /// `AddToFormation` (`:473-479`): 4yd, MOVE | AGGRO | EVADE.
+    fn stitches_add_to_formation(&mut self, leader: ObjectGuid, member: ObjectGuid) {
+        if leader.is_empty() || member.is_empty() {
+            return;
+        }
+        let (mx, my) = self
+            .unit_position(member)
+            .map_or((0.0, 0.0), |p| (p.x, p.y));
+        let (lx, ly, lo) = self
+            .unit_position(leader)
+            .map_or((0.0, 0.0, 0.0), |p| (p.x, p.y, p.o));
+        // `GetAngle` minus orientation, wrapped (matches the
+        // blastmaster chomper join).
+        let angle = (my - ly).atan2(mx - lx) - lo + 2.0 * core::f32::consts::PI;
+        self.join_creature_group(
+            member,
+            member.counter(),
+            leader,
+            leader.counter(),
+            4.0,
+            angle,
+            OPTION_FORMATION_MOVE | OPTION_AGGRO_TOGETHER | OPTION_EVADE_TOGETHER,
+        );
+    }
+
+    /// `JustSummoned` (`:481-509`): watchman staging + Selkin start.
+    /// `SetCombatStartPosition` has no helper (home covers respawn).
+    pub(crate) fn stitches_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        if let Some(s) = self.stitches_state_mut(summoner) {
+            s.watchmen.push(created);
+        }
+        match self.creature(created).map_or(0, |c| c.info.entry) {
+            STIT_NPC_HUTCHINS => {
+                self.set_walk(created, false);
+                let p = STIT_HUTCHINS_STAGE;
+                self.creature_move_point(
+                    created,
+                    0,
+                    Position::new(p[0], p[1], p[2], 0.0),
+                    MOVE_PATHFINDING,
+                    0.0,
+                    0.0,
+                );
+                self.creature_set_home_position(created, Position::new(p[0], p[1], p[2], p[3]));
+            }
+            STIT_NPC_BLOMBERG_ENTRY => {
+                self.set_walk(created, false);
+                let p = STIT_BLOMBERG_STAGE;
+                self.creature_move_point(
+                    created,
+                    0,
+                    Position::new(p[0], p[1], p[2], 0.0),
+                    MOVE_PATHFINDING,
+                    0.0,
+                    0.0,
+                );
+                self.creature_set_home_position(created, Position::new(p[0], p[1], p[2], p[3]));
+                // Dodds/Paige guids ride the converted Blomberg AI
+                // (`watcher_blomberg.cpp`: `DoddsGuid`/`PaigeGuid`).
+                if let Some(CreatureScriptAi::WatcherBlomberg(b)) =
+                    self.ai.get(&created).and_then(|ai| ai.script.as_ref())
+                {
+                    let (dodds, paige) = (b.dodds, b.paige);
+                    if let Some(s) = self.stitches_state_mut(summoner) {
+                        s.dodds = dodds;
+                        s.paige = paige;
+                    }
+                }
+            }
+            STIT_NPC_SELKIN_ENTRY => {
+                // `pSummonedAI->Start(true)`: walk-off escort, no
+                // player/quest binding.
+                self.escort_start(created, true, None, 0, false, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// `SummonedCreatureJustDied` (`:511`).
+    pub(crate) fn stitches_summoned_creature_just_died(
+        &mut self,
+        summoner: ObjectGuid,
+        victim: ObjectGuid,
+    ) {
+        if let Some(s) = self.stitches_state_mut(summoner) {
+            s.watchmen.retain(|g| *g != victim);
+        }
+    }
+
+    /// `LaunchStitches` (`duskwood.cpp:648-661`): town-crier capture
+    /// (400yd) + sirra guid + default `Start()` (run, no player/quest),
+    /// from the converted Sirra summon path.
+    pub(crate) fn stitches_launch(&mut self, stitches: ObjectGuid, sirra: ObjectGuid) {
+        if let Some(crier) = self.nearest_creature_with_entry(stitches, STIT_NPC_TOWN_CRIER, 400.0)
+        {
+            if let Some(s) = self.stitches_state_mut(stitches) {
+                s.town_crier = crier;
+            }
+        }
+        if let Some(s) = self.stitches_state_mut(stitches) {
+            s.sirra = sirra;
+        }
+        self.escort_start(stitches, true, None, 0, false, false);
+    }
+
+    /// `WaypointReached` (`:513-~600`).
+    #[allow(clippy::too_many_lines)] // waypoint transcription
+    pub(crate) fn stitches_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            10 | 29 => self.do_script_text(STIT_STITCHES_YELL_1, guid, None, -1),
+            30 => {
+                let crier = self
+                    .stitches_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.town_crier);
+                if !crier.is_empty()
+                    && self
+                        .creatures
+                        .get(&crier)
+                        .is_some_and(|c| c.unit.is_alive())
+                {
+                    self.do_script_text(STIT_TOWNCRIER_YELL_1, crier, None, -1);
+                }
+            }
+            31 => {
+                self.stitches_summon_watchman(guid, 0);
+                self.stitches_summon_watchman(guid, 1);
+            }
+            34 => {
+                if let Some(cutford) =
+                    self.nearest_creature_with_entry(guid, STIT_NPC_CUTFORD, 300.0)
+                {
+                    if let Some(s) = self.stitches_state_mut(guid) {
+                        s.watchmen.push(cutford);
+                    }
+                    self.set_walk(cutford, false);
+                    // `GetDistance2d(40.0)` (2D read).
+                    let near = match (self.unit_position(guid), self.unit_position(cutford)) {
+                        (Some(m), Some(p)) => {
+                            let dx = m.x - p.x;
+                            let dy = m.y - p.y;
+                            (dx * dx + dy * dy).sqrt() <= 40.0
+                        }
+                        _ => false,
+                    };
+                    if near {
+                        self.attack_start(cutford, guid);
+                    } else {
+                        let p = STIT_CUTFORD_STAGE;
+                        self.creature_move_point(
+                            cutford,
+                            0,
+                            Position::new(p[0], p[1], p[2], 0.0),
+                            MOVE_PATHFINDING,
+                            0.0,
+                            0.0,
+                        );
+                        self.creature_set_home_position(
+                            cutford,
+                            Position::new(p[0], p[1], p[2], 0.0),
+                        );
+                    }
+                }
+            }
+            35 => {
+                let crier = self
+                    .stitches_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.town_crier);
+                if !crier.is_empty()
+                    && self
+                        .creatures
+                        .get(&crier)
+                        .is_some_and(|c| c.unit.is_alive())
+                {
+                    self.do_script_text(STIT_TOWNCRIER_YELL_2, crier, None, -1);
+                }
+            }
+            39 => {
+                let leader = self.stitches_summon_watchman(guid, 3);
+                let m4 = self.stitches_summon_watchman(guid, 4);
+                let m5 = self.stitches_summon_watchman(guid, 5);
+                let m6 = self.stitches_summon_watchman(guid, 6);
+                if let (Some(l), Some(a), Some(b), Some(c)) = (leader, m4, m5, m6) {
+                    self.stitches_add_to_formation(l, a);
+                    self.stitches_add_to_formation(l, b);
+                    self.stitches_add_to_formation(l, c);
+                    self.set_walk(l, false);
+                }
+            }
+            61 => {
+                self.do_script_text(STIT_STITCHES_YELL_1, guid, None, -1);
+                self.stitches_summon_watchman(guid, 7);
+                self.stitches_summon_watchman(guid, 8);
+                let crier = self
+                    .stitches_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.town_crier);
+                if !crier.is_empty()
+                    && self
+                        .creatures
+                        .get(&crier)
+                        .is_some_and(|c| c.unit.is_alive())
+                {
+                    self.do_script_text(STIT_TOWNCRIER_YELL_4, crier, None, -1);
+                }
+            }
+            65 => {
+                if let Some(pos) = self.unit_position(guid) {
+                    self.creature_set_home_position(guid, Position::new(pos.x, pos.y, pos.z, 1.64));
+                }
+                self.escort_stop(guid);
+                self.creature_move_random(guid, true, 0.0, 0);
+            }
+            _ => {}
+        }
+    }
+
+    /// `Aggro` (`duskwood.cpp:581-585`): 1-in-4 yell.
+    pub(crate) fn stitches_aggro(&mut self, guid: ObjectGuid) {
+        if self.rng.urand(0, 3) == 0 {
+            self.do_script_text(STIT_STITCHES_YELL_2, guid, None, -1);
+        }
+    }
+
+    /// `UpdateEscortAI` (`:587-618`): 10s emergency launch when never
+    /// started, then a 3s victim-targeted Aura of Rot recast in combat
+    /// (melee rides the generic AI tick).
+    pub(crate) fn stitches_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let launch_due = match self.stitches_state_mut(guid) {
+            Some(s) if !s.launch_checked => {
+                if s.launch_timer_ms < diff_ms {
+                    true
+                } else {
+                    s.launch_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            Some(_) | None => false,
+        };
+        if launch_due {
+            // `Start()` with defaults (run, no player/quest `:596,657`).
+            if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+                self.escort_start(guid, true, None, 0, false, false);
+            }
+            if let Some(s) = self.stitches_state_mut(guid) {
+                s.launch_checked = true;
+            }
+        }
+        let Some(victim) = self.current_victim(guid) else {
+            return;
+        };
+        let aura_due = match self.stitches_state_mut(guid) {
+            Some(s) => {
+                if s.aura_of_rot_timer_ms < diff_ms {
+                    true
+                } else {
+                    s.aura_of_rot_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        // `DoCastSpellIfCan(victim, SPELL_AURA_OF_ROT) == CAST_OK`
+        // re-arms 3000 (`:608-616`); a failed cast retries next tick.
+        if aura_due
+            && self.do_cast_spell_if_can(guid, STIT_SPELL_AURA_OF_ROT, CastTarget::Unit(victim))
+            && let Some(s) = self.stitches_state_mut(guid)
+        {
+            s.aura_of_rot_timer_ms = 3000;
+        }
+    }
+
+    fn kernobee_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut KernobeeAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Kernobee(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `JustRespawned` (`:679-683`): immune flag (base rides the
+    /// framework).
+    pub(crate) fn kernobee_just_respawned(&mut self, guid: ObjectGuid) {
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0000_0200;
+        self.object_add_flag(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FLAGS),
+            UNIT_FLAG_IMMUNE_TO_NPC,
+        );
+    }
+
+    /// `StartQuest` tail (`:848-870`): the `script_hooks` accept arm
+    /// already says/stands/unflags/follows the bomb half; this stores
+    /// the bomb and arms step 1.
+    pub(crate) fn kernobee_on_quest_accept(&mut self, guid: ObjectGuid, bomb: ObjectGuid) {
+        if let Some(s) = self.kernobee_state_mut(guid) {
+            s.bomb = bomb;
+            s.next_step = 1;
+            // `StartQuest` (`:859`) leaves the step timer at the
+            // `QuestReset` value (2000); step 1 re-arms it to 500 only
+            // on a miss.
+            s.timer_ms = 2000;
+        }
+    }
+
+    /// `QuestReset` (`:834-840`): dead-stand + timers + step reset
+    /// (ctor calls it once; the pre-quest lying visual on first spawn
+    /// is DB data).
+    fn kernobee_quest_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.kernobee_state_mut(guid) {
+            s.next_step = 0;
+            s.timer_ms = 2000;
+            s.end_pos_timer_ms = 10_000;
+            s.can_see_end = false;
+        }
+        self.set_stand_state(guid, KERN_STAND_DEAD);
+    }
+
+    /// `npc_kernobeeAI::JustDied` (`:827-833`): base (the framework
+    /// fails the quest) + `QuestReset` + bomb cleanup.
+    pub(crate) fn kernobee_just_died(&mut self, guid: ObjectGuid) {
+        let bomb = self
+            .kernobee_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.bomb);
+        if !bomb.is_empty() && self.creatures.contains_key(&bomb) {
+            self.disappear_and_die(bomb);
+        }
+        self.kernobee_quest_reset(guid);
+    }
+
+    /// `npc_kernobeeAI::UpdateFollowerAI` (`:685-825`): steps 5/6 run
+    /// pre-gate; the rest of the next-step/end-pos machine runs
+    /// off-combat while following (combat rides the generic follower
+    /// tick; melee rides the generic AI).
+    #[allow(clippy::too_many_lines)] // fork UpdateAI transcription
+    pub(crate) fn kernobee_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let bomb = self
+            .kernobee_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.bomb);
+        let next = self.kernobee_state_mut(guid).map_or(0, |s| s.next_step);
+        // Steps 5/6 (complete-state machine) run before the combat gate.
+        if next == 5 || next == 6 {
+            let due = match self.kernobee_state_mut(guid) {
+                Some(s) => {
+                    if s.timer_ms < diff_ms {
+                        true
+                    } else {
+                        s.timer_ms -= diff_ms;
+                        false
+                    }
+                }
+                None => return,
+            };
+            if !due {
+                return;
+            }
+            if next == 5 {
+                // `CastSpell(creature, SPELL_EXPLOSION, true)` (`:694`):
+                // triggered. A missing bomb leaves the timer elapsed so
+                // the step retries, as the oracle does.
+                if self.creatures.contains_key(&bomb) {
+                    let _ = self.cast_spell(
+                        bomb,
+                        KERN_SPELL_EXPLOSION,
+                        CastTarget::SelfCast,
+                        CastOptions {
+                            triggered: true,
+                            skip_known: true,
+                            ..Default::default()
+                        },
+                    );
+                    if let Some(s) = self.kernobee_state_mut(guid) {
+                        s.next_step = 6;
+                        s.timer_ms = 200;
+                    }
+                }
+            } else if !bomb.is_empty() && self.creatures.contains_key(&bomb) {
+                if let Some(s) = self.kernobee_state_mut(guid) {
+                    s.next_step = 0;
+                }
+                self.disappear_and_die(bomb);
+                self.disappear_and_die(guid);
+            } else if let Some(s) = self.kernobee_state_mut(guid) {
+                s.timer_ms = 200;
+            }
+            return;
+        }
+        if self.current_victim(guid).is_some()
+            || !self.escort_has_state(guid, crate::escort::STATE_FOLLOW_INPROGRESS)
+            || self.escort_has_state(guid, crate::escort::STATE_FOLLOW_COMPLETE)
+        {
+            return;
+        }
+        if bomb.is_empty() || next == 0 {
+            return;
+        }
+        if next == 1 {
+            let due = match self.kernobee_state_mut(guid) {
+                Some(s) => {
+                    if s.timer_ms < diff_ms {
+                        true
+                    } else {
+                        s.timer_ms -= diff_ms;
+                        false
+                    }
+                }
+                None => return,
+            };
+            if !due {
+                return;
+            }
+            // `FindNearestCreature(NPC_ALARM_A_BOMB_2600, 10.0)`.
+            let near = self
+                .nearest_creature_with_entry(guid, KERN_NPC_BOMB, 10.0)
+                .is_some();
+            if near {
+                // `SetWalk(true)`: speed influences follower speed.
+                self.set_walk(guid, true);
+                self.follower_set_paused(guid, false);
+                if let Some(s) = self.kernobee_state_mut(guid) {
+                    // 5 minutes.
+                    s.timer_ms = 300_000;
+                    s.next_step = 2;
+                }
+            } else if let Some(s) = self.kernobee_state_mut(guid) {
+                s.timer_ms = 500;
+            }
+            return;
+        }
+        if next == 2 {
+            let due = match self.kernobee_state_mut(guid) {
+                Some(s) => {
+                    if s.timer_ms < diff_ms {
+                        true
+                    } else {
+                        s.timer_ms -= diff_ms;
+                        false
+                    }
+                }
+                None => return,
+            };
+            if due && self.creatures.contains_key(&bomb) {
+                // Triggered (`:746`).
+                let _ = self.cast_spell(
+                    bomb,
+                    KERN_SPELL_EXPLOSION,
+                    CastTarget::SelfCast,
+                    CastOptions {
+                        triggered: true,
+                        skip_known: true,
+                        ..Default::default()
+                    },
+                );
+                if let Some(s) = self.kernobee_state_mut(guid) {
+                    // Skip to they both die.
+                    s.next_step = 6;
+                    s.timer_ms = 200;
+                }
+            }
+            // Falls through to the end-pos check below on the same tick.
+        }
+        let end_due = match self.kernobee_state_mut(guid) {
+            Some(s) => {
+                if s.end_pos_timer_ms < diff_ms {
+                    s.end_pos_timer_ms = 200;
+                    true
+                } else {
+                    s.end_pos_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if !end_due {
+            return;
+        }
+        let (step, seen) = self
+            .kernobee_state_mut(guid)
+            .map_or((0, false), |s| (s.next_step, s.can_see_end));
+        // `IsWithinDist3d(..., 2 * INTERACTION_DISTANCE)` (`:760-779`):
+        // 3D within 10.0 of the see-end / end positions.
+        let near = |me: Option<Position>, pos: [f32; 3]| {
+            me.is_some_and(|m| {
+                let dx = m.x - pos[0];
+                let dy = m.y - pos[1];
+                let dz = m.z - pos[2];
+                (dx * dx + dy * dy + dz * dz).sqrt() < 10.0
+            })
+        };
+        let bomb_at_end = near(self.unit_position(bomb), KERN_POS_SEE_END);
+        let me_at_see_end = near(self.unit_position(guid), KERN_POS_SEE_END);
+        let me_at_end = near(self.unit_position(guid), KERN_POS_END);
+        if step == 2 && bomb_at_end {
+            if let Some(s) = self.kernobee_state_mut(guid) {
+                s.next_step = 3;
+                s.timer_ms = 20_000;
+            }
+            self.do_script_text(KERN_SAY_BOMB_SEE_END, bomb, None, -1);
+        }
+        if !seen && me_at_see_end {
+            self.do_script_text(KERN_SAY_SEE_END, guid, None, -1);
+            if let Some(s) = self.kernobee_state_mut(guid) {
+                s.can_see_end = true;
+            }
+        } else if seen && me_at_end {
+            self.do_script_text(KERN_SAY_END, guid, None, -1);
+            if let Some(s) = self.kernobee_state_mut(guid) {
+                s.next_step = 5;
+                s.timer_ms = 2500;
+            }
+            self.follower_set_complete(guid, true);
+            if let Some(player) = self.follower_leader(guid) {
+                let pos = self.unit_position(guid).unwrap_or_default();
+                self.group_event_happens(player, KERN_QUEST_FINE_MESS, pos);
+            }
+            // The commented `MovePoint`/`ForcedDespawn` arms stay dropped.
+        }
+        if step == 3 {
+            let due = match self.kernobee_state_mut(guid) {
+                Some(s) => {
+                    if s.timer_ms < diff_ms {
+                        true
+                    } else {
+                        s.timer_ms -= diff_ms;
+                        false
+                    }
+                }
+                None => return,
+            };
+            if due && self.creatures.contains_key(&bomb) {
+                // Triggered self-detonation plus mutual full-health
+                // damage (`:801-803`).
+                let _ = self.cast_spell(
+                    bomb,
+                    KERN_SPELL_EXPLOSION,
+                    CastTarget::SelfCast,
+                    CastOptions {
+                        triggered: true,
+                        skip_known: true,
+                        ..Default::default()
+                    },
+                );
+                let hp = self.creatures.get(&guid).map_or(0, |c| c.unit.health());
+                self.deal_damage(bomb, guid, hp.max(1), false);
+                let bhp = self.creatures.get(&bomb).map_or(0, |c| c.unit.health());
+                self.deal_damage(bomb, bomb, bhp.max(1), false);
+                if let Some(s) = self.kernobee_state_mut(guid) {
+                    s.next_step = 4;
+                    s.timer_ms = 200;
+                }
+            }
+        }
+        if step == 4 {
+            let due = match self.kernobee_state_mut(guid) {
+                Some(s) => {
+                    if s.timer_ms < diff_ms {
+                        true
+                    } else {
+                        s.timer_ms -= diff_ms;
+                        false
+                    }
+                }
+                None => return,
+            };
+            if due && self.creatures.contains_key(&bomb) {
+                let bhp = self.creatures.get(&bomb).map_or(0, |c| c.unit.health());
+                self.deal_damage(bomb, bomb, bhp.max(1), false);
+                if let Some(s) = self.kernobee_state_mut(guid) {
+                    s.next_step = 0;
+                }
+                let hp = self.creatures.get(&guid).map_or(0, |c| c.unit.health());
+                self.deal_damage(bomb, guid, hp.max(1), false);
+            }
+        }
     }
 }

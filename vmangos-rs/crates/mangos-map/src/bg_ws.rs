@@ -276,11 +276,9 @@ impl Map {
             bg.active_events.insert(BG_EVENT_GHOST_GATE, 0);
             bg.team_scores = [0, 0];
         }
-        // UNMODELED: `IsBgWeekend` (holiday check) — no game
-        // event manager (`game_event_active` is a
-        // recorded false stub), so the non-weekend
-        // values hold.
-        let is_weekend = false;
+        // `IsBgWeekend` (`BattleGroundMgr.cpp:1583`): the active
+        // game-event set carries the Call-to-Arms holidays.
+        let is_weekend = self.bg_is_weekend(2);
         if let Some(ws) = self.ws_mut() {
             ws.dropped_flag_guid = [ObjectGuid::EMPTY; 2];
             ws.flag_keepers = [ObjectGuid::EMPTY; 2];
@@ -549,8 +547,8 @@ impl Map {
     /// End-battleground WS reward stage (runs before
     /// the base ending; subclass order).
     pub(crate) fn ws_end_battleground_rewards(&mut self, winner: Team) {
-        // UNMODELED: `IsBgWeekend` (see `ws_setup`).
-        let is_weekend = false;
+        // `IsBgWeekend` (see `ws_setup`).
+        let is_weekend = self.bg_is_weekend(2);
         let bracket = self.bg.as_ref().map_or(0, |b| b.bracket_id) as usize;
         if is_weekend {
             let honor = WSG_HONOR_BONUS_COMPLETE_HOLIDAYS

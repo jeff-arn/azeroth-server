@@ -234,7 +234,7 @@ impl TheBeastAi {
 /// (member order: `timer`, `guidMound`).
 pub(crate) struct UrokEnforcerAi {
     timer_ms: u32,
-    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
+    #[allow(dead_code)] // Field; reader unmodeled (recorded deviation, S19e)
     mound: ObjectGuid,
 }
 
@@ -250,7 +250,7 @@ impl UrokEnforcerAi {
 /// `urokUnderlingAI` shared state (`npc_urok_ogre_magus` copy).
 pub(crate) struct UrokOgreMagusAi {
     timer_ms: u32,
-    #[allow(dead_code)] // Field; reader unmodeled (see lane unresolved)
+    #[allow(dead_code)] // Field; reader unmodeled (recorded deviation, S19e)
     mound: ObjectGuid,
 }
 
@@ -1162,9 +1162,9 @@ impl Map {
     /// `creature_script_just_died`).
     #[allow(clippy::unused_self)]
     pub(super) fn urok_enforcer_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: mound-link setter has no dispatcher, and the
-        // urok-challenge underling-died GO-side hook has no `Map`
-        // dispatcher.
+        // S19e follow-up (JEF-290): mound-link setter + the urok-challenge
+        // GO-side underling-died hook (`boss_urok.cpp:199-208`) need a GO
+        // dispatcher in `content.rs`; shrink is a no-op.
         let _ = guid;
     }
 
@@ -1172,7 +1172,8 @@ impl Map {
     /// `creature_script_just_died`).
     #[allow(clippy::unused_self)]
     pub(super) fn urok_ogre_magus_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: as `urok_enforcer_just_died`.
+        // S19e follow-up (JEF-290): as `urok_enforcer_just_died`
+        // (`boss_urok.cpp:199-208`; GO dispatcher in `content.rs`).
         let _ = guid;
     }
 
@@ -1527,12 +1528,11 @@ impl Map {
         }
     }
 
-    /// `klinfran_begin_event` (gossip-select entry; no dispatcher yet).
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    fn klinfran_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+    /// `klinfran_begin_event` (gossip-select entry).
+    pub(crate) fn klinfran_begin_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
         // Event start: motion stop + idle plus npc-flags clear
-        // (implemented below); the motion stop and the gossip-select
-        // dispatch stay (motion seam + unmodeled dispatcher).
+        // (implemented below); the motion stop stays (motion seam) and the
+        // gossip-select dispatch stays (recorded deviation, S19e).
         let _ = self.object_set_field(guid, u32::from(offsets::UNIT_NPC_FLAGS), 0);
         if let Some(s) = self.klinfran_state_mut(guid) {
             s.hunter = player;

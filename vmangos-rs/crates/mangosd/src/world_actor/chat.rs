@@ -57,6 +57,9 @@ impl World {
             && request.lang != language::ADDON
             && !self.knows_language(map_key, guid, request.lang)
         {
+            // `ChatHandler.cpp`: the speaker gets
+            // `LANG_NOT_LEARNED_LANGUAGE`, the line never sends.
+            self.send_lang_notification(id, 806);
             return;
         }
         let mut lang = request.lang;
@@ -235,6 +238,57 @@ impl World {
                 u32::from(player.unit.class()),
             )
             .contains(&spell)
+    }
+
+    /// `SendNotification` with a localized `MangosString` id
+    /// (the `LANG_*` notification family: 804 permission,
+    /// 806 unlearned language, 807-809 whois failures).
+    pub(super) fn send_lang_notification(&mut self, id: SessionId, string_id: i32) {
+        let locale = self.session_locale(id);
+        let text = self
+            .strings
+            .get(string_id)
+            .map_or("", |entry| entry.text(locale));
+        let mut writer = PacketWriter::new();
+        writer.write_cstring(text);
+        let mut packet = WorldPacket::new(opcode_id::SMSG_NOTIFICATION);
+        packet.take_writer(writer);
+        self.reply_packet(id, packet);
+    }
+
+    /// Ignored-chat notice (`ChatHandler.cpp` `HandleChatIgnoredOpcode`):
+    /// the server looks up the ignored player by guid and delivers them a
+    /// `CHAT_MSG_IGNORED` packet carrying the requester's name and guid;
+    /// nothing goes back to the sender, and an offline guid stays silent.
+    pub(super) fn on_chat_ignored(&mut self, id: SessionId, packet: &WorldPacket) {
+        let mut reader = packet.reader();
+        let Ok(raw_guid) = reader.read_u64_le() else {
+            self.bad_packet(id, opcode_id::CMSG_CHAT_IGNORED);
+            return;
+        };
+        let ignored_low = ObjectGuid::from_raw(raw_guid).counter();
+        let Some(&target_session) = self.player_session.get(&ignored_low) else {
+            return;
+        };
+        let Some((map_key, sender_guid)) = self.player_map_guid(id) else {
+            return;
+        };
+        let Some(name) = self
+            .maps
+            .get(&map_key)
+            .and_then(|map| map.player(sender_guid))
+            .map(|player| player.unit.world.name.clone())
+        else {
+            return;
+        };
+        let notice = build_chat_packet(
+            chat_msg::IGNORED,
+            &name,
+            language::UNIVERSAL,
+            0,
+            sender_guid,
+        );
+        self.reply_packet(target_session, notice);
     }
 
     /// `ObjectAccessor::FindMasterPlayer`: online lookup

@@ -21,9 +21,10 @@
 //!   within the existing [`creature_update_entry`] subset (full
 //!   stat re-init is unmodeled there).
 //!
-//! UNMODELED: pools (event-manager pool spawn/unspawn) — no pool manager
-//! exists in this module (pre-existing gap; pool spawns are excluded from
-//! the grid at load). Hardcoded world-event content is actor-side.
+//! Recorded deviation S19g: no pools (event-manager pool spawn/unspawn) —
+//! no pool manager exists in this module (pre-existing gap; pool spawns are
+//! excluded from the grid at load). Hardcoded world-event content is
+//! actor-side.
 
 use std::collections::HashSet;
 
@@ -56,6 +57,32 @@ impl Map {
     /// delta to live spawns and creature data
     /// ( `ApplyNewEvent`/`UnApplyEvent` map
     /// halves).
+    /// `GameEventMgr::StartEvent`/`StopEvent` map half for
+    /// DB-script command 53: toggles one event in the active
+    /// set and runs the spawn/data halves on transition.
+    /// Unknown ids are a silent no-op (the oracle logs and
+    /// returns false, never aborts). The `overwrite` schedule
+    /// rewrite lives actor-side with the event manager and is
+    /// not modeled here (recorded deviation).
+    pub(crate) fn apply_script_game_event(&mut self, event: u32, start: bool) {
+        let Ok(id) = u16::try_from(event) else {
+            return;
+        };
+        if self.stores.game_events.get(id).is_none() {
+            return;
+        }
+        let respawns = RespawnTimes::default();
+        if start {
+            if self.active_game_events.insert(id) {
+                self.game_event_spawn_set(id, true, &respawns);
+                self.game_event_creature_data_toggle(id, true);
+            }
+        } else if self.active_game_events.remove(&id) {
+            self.game_event_spawn_set(id, false, &respawns);
+            self.game_event_creature_data_toggle(id, false);
+        }
+    }
+
     pub fn set_active_game_events(&mut self, active: HashSet<u16>, respawns: &RespawnTimes) {
         let started: Vec<u16> = active
             .difference(&self.active_game_events)

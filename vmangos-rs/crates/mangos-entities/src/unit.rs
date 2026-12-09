@@ -390,6 +390,19 @@ pub struct UnitBase {
     /// Summoned totem guids by slot (runtime-only;
     /// `EMPTY` = no totem in the slot).
     pub totem_slots: [mangos_guid::ObjectGuid; 4],
+    /// Reactive dodge target + expiry on the map ms
+    /// clock (`REACTIVE_DEFENSE`, `UnitDefines.h:800`):
+    /// set when this unit dodges (non-rogues),
+    /// parries (non-hunters), or blocks; read by
+    /// Mongoose Bite's check-cast. `None` or an
+    /// expired deadline reads as no reactive.
+    pub reactive_defense: Option<(mangos_guid::ObjectGuid, u32)>,
+    /// Reactive parry target + expiry on the map ms
+    /// clock (`REACTIVE_HUNTER_PARRY`,
+    /// `UnitDefines.h:801`): set when a hunter
+    /// parries (plus one combo point); read by
+    /// Counterattack's check-cast.
+    pub reactive_hunter_parry: Option<(mangos_guid::ObjectGuid, u32)>,
 }
 
 impl UnitBase {
@@ -431,6 +444,8 @@ impl UnitBase {
             base_weapon_damage: [(1.0, 2.0); 3],
             visibility: UnitVisibility::On,
             totem_slots: [mangos_guid::ObjectGuid::EMPTY; 4],
+            reactive_defense: None,
+            reactive_hunter_parry: None,
         }
     }
 

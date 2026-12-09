@@ -21,9 +21,14 @@ pub const FRIEND_LIMIT: usize = 50;
 /// Ignore list limit (checked max for 1.12.1).
 pub const IGNORE_LIMIT: usize = 25;
 
-/// Online friend status. AFK/DND statuses have no Rust session
-/// state yet, so an online friend always reports plain online.
+/// Online friend status.
 pub const FRIEND_STATUS_ONLINE: u8 = 1;
+/// AFK friend status (session `chat_tag` 1).
+pub const FRIEND_STATUS_AFK: u8 = 2;
+/// DND friend status (session `chat_tag` 2).
+pub const FRIEND_STATUS_DND: u8 = 4;
+/// Offline friend status.
+pub const FRIEND_STATUS_OFFLINE: u8 = 0;
 
 /// Max internal player name length.
 const MAX_INTERNAL_PLAYER_NAME: usize = 15;
@@ -95,6 +100,33 @@ pub struct FriendOnlineInfo {
     pub area: u32,
     pub level: u32,
     pub class: u32,
+}
+
+/// Full friend-list packet: count plus per-friend guid, status byte,
+/// and the online tail (area/level/class) when the friend is online
+/// (`SocialMgr.cpp` `PlayerSocial::SendFriendList`). Offline friends send
+/// guid + zero status only.
+#[must_use]
+pub fn build_friend_list_full(friends: &[(u32, Option<FriendOnlineInfo>)]) -> WorldPacket {
+    let mut writer = PacketWriter::new();
+    writer.write_u8(friends.len() as u8);
+    for (friend_low, online) in friends {
+        writer.write_u64_le(ObjectGuid::new(HighGuid::PLAYER, *friend_low).raw());
+        match online {
+            Some(info) => {
+                writer.write_u8(info.status);
+                writer.write_u32_le(info.area);
+                writer.write_u32_le(info.level);
+                writer.write_u32_le(info.class);
+            }
+            None => {
+                writer.write_u8(FRIEND_STATUS_OFFLINE);
+            }
+        }
+    }
+    let mut packet = WorldPacket::new(opcode_id::SMSG_FRIEND_LIST);
+    packet.take_writer(writer);
+    packet
 }
 
 /// Friend-status packet: result byte, friend guid, and for the online

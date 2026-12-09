@@ -1825,8 +1825,11 @@ impl World {
     /// `CheckFreeSlots`.
     fn bg_check_free_slots(&mut self, queue_type_id: u32, bg_type_id: u32, bracket_id: u32) {
         if self.config.battleground.randomize_queues {
-            // UNMODELED: chrono-seeded shuffle of the normal
-            // queues (nondeterministic; order-only effect).
+            // Recorded deviation (permanent, S15): no chrono-seeded
+            // shuffle of the normal queues (`BattleGroundMgr.cpp:678-679`).
+            // Order-only and nondeterministic by construction — the
+            // unshuffled order is one valid draw, so no observable
+            // match outcome differs.
         }
         let mut full: Vec<u32> = Vec::new();
         let instances: Vec<u32> = self.bg_manager.free_slots[bg_type_id as usize]
@@ -1920,7 +1923,10 @@ impl World {
                     return false;
                 }
             }
-            // UNMODELED: AV queue shuffle (order-only).
+            // Recorded deviation (permanent, S15): no AV queue shuffle
+            // (`BattleGroundMgr.cpp:765-766`; the oracle itself marks
+            // the missing `randomize_queues` gate TODO). Order-only
+            // and nondeterministic — same rationale as above.
         }
         if bg_type_id == 1
             && self.config.battleground.av_init_max_players != 0
@@ -2153,9 +2159,11 @@ impl World {
         };
         // `GetNPCIfCanInteractWith(guid, UNIT_NPC_FLAG_BATTLEMASTER)`
         // subset: creature present, battlemaster flag,
-        // within interact distance.
-        // UNMODELED: alive/faction react gates of the generic
-        // can-interact helper.
+        // within interact distance. Recorded deviation
+        // (permanent, S15): no alive/faction react gates —
+        // the generic can-interact helper has no counterpart,
+        // and the join-time re-check above is recorded
+        // separately.
         let bg_type_id = {
             let Some(map) = self.maps.get(&key) else {
                 return;
@@ -2211,9 +2219,10 @@ impl World {
         desired_client_instance: u32,
         as_group: bool,
     ) {
-        // UNMODELED gates with no systems yet (same recorded
-        // gaps as elsewhere in the actor): taxi
-        // flight, duel, trial restrictions.
+        // Recorded deviation (permanent, S15): taxi-flight,
+        // duel and trial gates have no systems anywhere in the
+        // Rust tree (same recorded gaps as elsewhere in the
+        // actor), so there is nothing to gate on.
         let (in_bg, alive, has_free_slot, team, level) = {
             let Some(p) = self.bg_player(actor_low) else {
                 return;
@@ -2406,8 +2415,13 @@ impl World {
         if bg_type_id == 0 {
             return;
         }
-        // UNMODELED: battlemaster proximity re-check — hello
-        // already gated list display.
+        // Recorded deviation (permanent, S15): no join-time
+        // battlemaster proximity re-check (the oracle re-checks
+        // `GetNPCIfCanInteractWith` / the 50yd portal entry point,
+        // `BattleGroundHandler.cpp:125-151`). The hello handler
+        // already gates list display within interact distance, and
+        // the re-check is anticheat hardening with no Rust
+        // counterpart (no `ProcessAnticheatAction` system).
         self.bg_join_queue(actor_low, bg_type_id, instance_id, as_group);
     }
 

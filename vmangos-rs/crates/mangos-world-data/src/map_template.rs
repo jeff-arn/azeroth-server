@@ -103,6 +103,14 @@ impl MapStore {
         self.get(map_id).is_some_and(MapEntry::instanceable)
     }
 
+    /// Test-fixture constructor from full entries (no fixups).
+    #[must_use]
+    pub fn from_entries_for_tests(entries: Vec<MapEntry>) -> Self {
+        Self {
+            entries: entries.into_iter().map(|e| (e.id, e)).collect(),
+        }
+    }
+
     fn from_entries(entries: impl IntoIterator<Item = MapEntry>, reset_rate: f32) -> Self {
         let mut by_id: HashMap<u32, MapEntry> = entries.into_iter().map(|e| (e.id, e)).collect();
         // Fixups: invalid or continent parents on dungeons are cleared.

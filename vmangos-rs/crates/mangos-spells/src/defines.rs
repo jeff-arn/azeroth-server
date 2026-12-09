@@ -12,6 +12,8 @@ pub mod effect {
     pub const DISPEL: u32 = 38;
     pub const LEARN_SPELL: u32 = 36;
     pub const SUMMON_PET: u32 = 56;
+    pub const SUMMON: u32 = 28;
+    pub const SUMMON_WILD: u32 = 41;
     pub const LEARN_PET_SPELL: u32 = 57;
     pub const CREATE_ITEM: u32 = 24;
     pub const TELEPORT_UNITS: u32 = 5;
@@ -129,6 +131,55 @@ pub mod aura {
     pub const PERIODIC_ENERGIZE: u32 = 24;
     pub const MOD_TAUNT: u32 = 11;
     pub const MOD_STUN: u32 = 12;
+    /// `SPELL_AURA_MOD_THREAT` (`SpellAuraDefines.h:84`):
+    /// threat percent by school; the misc bit mask
+    /// selects schools (`Aura::HandleModThreat`,
+    /// `SpellAuras.cpp:3777`).
+    pub const MOD_THREAT: u32 = 10;
+    /// `SPELL_AURA_MOD_TOTAL_THREAT`
+    /// (`SpellAuraDefines.h:241`): temp threat on the
+    /// target's haters
+    /// (`Aura::HandleAuraModTotalThreat`,
+    /// `SpellAuras.cpp:3810`).
+    pub const MOD_TOTAL_THREAT: u32 = 103;
+    /// `SPELL_AURA_MOD_CRITICAL_THREAT`
+    /// (`SpellAuraDefines.h:321`): crit-only threat
+    /// multiplier by school mask, read in
+    /// `ThreatCalcHelper::CalcThreat`
+    /// (`ThreatManager.cpp:35`).
+    pub const MOD_CRITICAL_THREAT: u32 = 183;
+    /// `SPELL_AURA_OBS_MOD_HEALTH` (20,
+    /// `SpellAuraDefines.h:133`): percent-of-max
+    /// periodic heal, sharing the heal tick arm
+    /// (`SpellAuras.cpp:5873`).
+    pub const OBS_MOD_HEALTH: u32 = 20;
+    /// `SPELL_AURA_OBS_MOD_MANA` (21,
+    /// `SpellAuraDefines.h:134`): percent-of-max
+    /// periodic mana, sharing the energize shape
+    /// (`SpellAuras.cpp:6130`).
+    pub const OBS_MOD_MANA: u32 = 21;
+    /// `SPELL_AURA_PERIODIC_HEALTH_FUNNEL` (62,
+    /// `SpellAuraDefines.h:200`): ticks through the
+    /// leech arm (`SpellAuras.cpp:5786`); the apply
+    /// handler pre-snapshots Done
+    /// (`HandlePeriodicHealthFunnel`,
+    /// `SpellAuras.cpp:4343`, already the Rust
+    /// apply-time snapshot shape).
+    pub const PERIODIC_HEALTH_FUNNEL: u32 = 62;
+    /// `SPELL_AURA_PERIODIC_MANA_FUNNEL` (63): oracle-dead
+    /// (`HandleUnused`, `SpellAuras.cpp:127`, marked
+    /// obsolete there); never ticks, never applies.
+    pub const PERIODIC_MANA_FUNNEL: u32 = 63;
+    /// `SPELL_AURA_PERIODIC_MANA_LEECH` (64,
+    /// `SpellAuraDefines.h:202`): power drain capped at
+    /// current, gain times multiple value
+    /// (`SpellAuras.cpp:5960`).
+    pub const PERIODIC_MANA_LEECH: u32 = 64;
+    /// `SPELL_AURA_POWER_BURN_MANA` (162,
+    /// `SpellAuraDefines.h:300`): drain converted to
+    /// spell damage through the bonus pipeline
+    /// (`SpellAuras.cpp:6153`).
+    pub const POWER_BURN_MANA: u32 = 162;
     pub const MOD_ROOT: u32 = 26;
     pub const MOD_STAT: u32 = 29;
     pub const PROC_TRIGGER_SPELL: u32 = 42;
@@ -165,6 +216,22 @@ pub mod aura {
     pub const PERIODIC_DAMAGE_PERCENT: u32 = 89;
     pub const INTERRUPT_REGEN: u32 = 94;
     pub const MOD_ATTACK_POWER: u32 = 99;
+    /// `SPELL_AURA_MOD_MELEE_ATTACK_POWER_VERSUS`
+    /// (`SpellAuraDefines.h:240`): caster-side AP bonus
+    /// for melee spells by victim creature type.
+    pub const MOD_MELEE_ATTACK_POWER_VERSUS: u32 = 102;
+    /// `SPELL_AURA_MOD_RANGED_ATTACK_POWER_VERSUS`
+    /// (`SpellAuraDefines.h:269`): caster-side AP bonus
+    /// for ranged spells by victim creature type.
+    pub const MOD_RANGED_ATTACK_POWER_VERSUS: u32 = 131;
+    /// `SPELL_AURA_RANGED_ATTACK_POWER_ATTACKER_BONUS`
+    /// (`SpellAuraDefines.h:265`): victim-side AP bonus
+    /// for incoming ranged spells.
+    pub const RANGED_ATTACK_POWER_ATTACKER_BONUS: u32 = 127;
+    /// `SPELL_AURA_MELEE_ATTACK_POWER_ATTACKER_BONUS`
+    /// (`SpellAuraDefines.h:303`): victim-side AP bonus
+    /// for incoming melee spells.
+    pub const MELEE_ATTACK_POWER_ATTACKER_BONUS: u32 = 165;
     pub const ADD_FLAT_MODIFIER: u32 = 107;
     pub const ADD_PCT_MODIFIER: u32 = 108;
     pub const MOD_POWER_REGEN_PERCENT: u32 = 110;
@@ -186,6 +253,41 @@ pub mod aura {
     pub const REFLECT_SPELLS_SCHOOL: u32 = 74;
     pub const ADD_TARGET_TRIGGER: u32 = 109;
     pub const MOD_MECHANIC_RESISTANCE: u32 = 117;
+    /// `SPELL_AURA_MOD_DODGE_PERCENT`
+    /// (`SpellAuraDefines.h:187`).
+    pub const MOD_DODGE_PERCENT: u32 = 49;
+    /// `SPELL_AURA_MOD_HIT_CHANCE` (`SpellAuraDefines.h:192`):
+    /// weapon-based hit bonus (the oracle filters by
+    /// equipped-weapon fit; wired on the melee-spell
+    /// roll and the white-swing miss chance, per
+    /// swinging hand).
+    pub const MOD_HIT_CHANCE: u32 = 54;
+    /// `SPELL_AURA_MOD_ATTACKER_MELEE_HIT_CHANCE`
+    /// (`SpellAuraDefines.h:322`).
+    pub const MOD_ATTACKER_MELEE_HIT_CHANCE: u32 = 184;
+    /// `SPELL_AURA_MOD_ATTACKER_RANGED_HIT_CHANCE`
+    /// (`SpellAuraDefines.h:323`).
+    pub const MOD_ATTACKER_RANGED_HIT_CHANCE: u32 = 185;
+    /// `SPELL_AURA_MOD_SPELL_HIT_CHANCE`
+    /// (`SpellAuraDefines.h:193`): attacker flat spell-hit
+    /// bonus, summed in `MagicSpellHitChance`
+    /// (`SpellCaster.cpp:597`).
+    pub const MOD_SPELL_HIT_CHANCE: u32 = 55;
+    /// `SPELL_AURA_MOD_AOE_AVOIDANCE`
+    /// (`SpellAuraDefines.h:298`): victim area-spell
+    /// hit cut, applied to area spells in
+    /// `MagicSpellHitChance` (`SpellCaster.cpp:588`).
+    pub const MOD_AOE_AVOIDANCE: u32 = 160;
+    /// `SPELL_AURA_MOD_DEBUFF_RESISTANCE`
+    /// (`SpellAuraDefines.h:316`): victim resist by dispel
+    /// type in `MagicSpellHitChance`
+    /// (`SpellCaster.cpp:606`).
+    pub const MOD_DEBUFF_RESISTANCE: u32 = 178;
+    /// `SPELL_AURA_MOD_ATTACKER_SPELL_HIT_CHANCE`
+    /// (`SpellAuraDefines.h:324`): victim aura raising
+    /// the attacker's spell-hit chance by school mask,
+    /// in `MagicSpellHitChance` (`SpellCaster.cpp:583`).
+    pub const MOD_ATTACKER_SPELL_HIT_CHANCE: u32 = 186;
     /// True for the periodic family whose zero amplitude
     /// defaults to 5000 at load.
     #[must_use]
@@ -258,9 +360,17 @@ pub mod proc_ex {
 }
 
 /// Spell mod ops, subset (wired in the map spell engine).
+/// Full `SpellModOp` list (`SpellDefines.h:565`); ops
+/// without a wire site name it on the constant.
 pub mod spellmod {
     pub const DAMAGE: u32 = 0;
     pub const DURATION: u32 = 1;
+    /// Wired at the damage/heal/bonus-threat call
+    /// sites (`ThreatManager.cpp:35`); the in-crate
+    /// manager hook stays identity.
+    pub const THREAT: u32 = 2;
+    pub const ATTACK_POWER: u32 = 3;
+    pub const CHARGES: u32 = 4;
     pub const RANGE: u32 = 5;
     pub const RADIUS: u32 = 6;
     pub const CRITICAL_CHANCE: u32 = 7;
@@ -268,14 +378,30 @@ pub mod spellmod {
     pub const NOT_LOSE_CASTING_TIME: u32 = 9;
     pub const CASTING_TIME: u32 = 10;
     pub const COOLDOWN: u32 = 11;
+    pub const SPEED: u32 = 12;
     pub const COST: u32 = 14;
     pub const CHANCE_OF_SUCCESS: u32 = 18;
     pub const CRIT_DAMAGE_BONUS: u32 = 15;
+    /// Wired in the melee/magic hit rolls; the
+    /// `MOD_HIT_CHANCE` weapon-fit filter rides the
+    /// melee-spell roll and the white-swing miss
+    /// chance (per swinging hand).
+    pub const RESIST_MISS_CHANCE: u32 = 16;
+    /// Jump-count wire site: the 2/3 near-caster
+    /// chain fill (`Spell.cpp:2153`); explicit-target
+    /// (6/45) jumps stay S16.
+    pub const JUMP_TARGETS: u32 = 17;
+    pub const ACTIVATION_TIME: u32 = 19;
+    /// Falloff wire site: per-jump `DmgMultiplier`
+    /// powers for 2/3 chain-fill hits
+    /// (`Spell.cpp:2015`, `SpellEntry.cpp:687`).
+    pub const EFFECT_PAST_FIRST: u32 = 20;
     pub const GLOBAL_COOLDOWN: u32 = 21;
     pub const DOT: u32 = 22;
     pub const HASTE: u32 = 23;
     pub const SPELL_BONUS_DAMAGE: u32 = 24;
     pub const MULTIPLE_VALUE: u32 = 27;
+    pub const RESIST_DISPEL_CHANCE: u32 = 28;
     pub const MAX: u32 = 29;
 }
 
@@ -296,11 +422,24 @@ pub mod aura_interrupt_flag {
 pub mod target {
     pub const NONE: u32 = 0;
     pub const UNIT_CASTER: u32 = 1;
+    /// Chain-jump enemy select (`Spell.cpp:2183`, S9x1).
+    pub const UNIT_ENEMY_NEAR_CASTER: u32 = 2;
+    /// Chain-jump friend select (`Spell.cpp:2245`, S9x1).
+    pub const UNIT_FRIEND_NEAR_CASTER: u32 = 3;
+    /// No-fill shape: the oracle has no `FillTargetMap`
+    /// case, so it pushes no units (S9x1).
+    pub const UNIT_NEAR_CASTER: u32 = 4;
     pub const UNIT_CASTER_PET: u32 = 5;
     pub const UNIT_ENEMY: u32 = 6;
     pub const UNIT_CASTER_MASTER: u32 = 27;
     pub const ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE: u32 = 20;
     pub const ENUM_UNITS_ENEMY_IN_CONE: u32 = 24;
+    /// Second cone size (`Spell.cpp:2710`); the eight
+    /// Shadow Bolt Whirl slices (`:2721-2774`) ride the
+    /// data cone instead (recorded deviation).
+    pub const ENUM_UNITS_ENEMY_IN_CONE_54: u32 = 54;
+    /// Hostile units around the caster (`Spell.cpp:2647`).
+    pub const ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE: u32 = 36;
     pub const UNIT_FRIEND: u32 = 21;
     pub const UNIT: u32 = 25;
     pub const UNIT_PARTY: u32 = 35;
@@ -349,6 +488,13 @@ pub mod target {
     pub const LOCATION_CASTER_TARGET_POSITION: u32 = 53;
     pub const UNIT_RAID: u32 = 57;
     pub const UNIT_RAID_AND_CLASS: u32 = 61;
+    /// No-fill shapes: the oracle has no `FillTargetMap`
+    /// case for these, so they push no units (S9c).
+    pub const PLAYER_RAID_NYI: u32 = 62;
+    pub const TARGET_UNK_19: u32 = 19;
+    pub const UNIT_RAID_NEAR_CASTER: u32 = 58;
+    pub const ENUM_UNITS_FRIEND_IN_CONE: u32 = 59;
+    pub const LOCATION_UNIT_POSITION: u32 = 63;
 }
 
 /// Power types.
@@ -401,11 +547,11 @@ pub mod cast_result {
     pub const FAILED_FIZZLE: u8 = 29;
     pub const FAILED_CASTER_DEAD: u8 = 19;
     pub const FAILED_IMMUNE: u8 = 34;
-    /// `SPELL_FAILED_ITEM_GONE` (37): the totem-item arm.
-    pub const FAILED_ITEM_GONE: u8 = 37;
-    /// `SPELL_FAILED_ITEM_NOT_READY` (39): the reagent arm
+    /// `SPELL_FAILED_ITEM_GONE` (38): the totem-item arm.
+    pub const FAILED_ITEM_GONE: u8 = 38;
+    /// `SPELL_FAILED_ITEM_NOT_READY` (40): the reagent arm
     /// (`SPELL_FAILED_REAGENTS` is never emitted server-side).
-    pub const FAILED_ITEM_NOT_READY: u8 = 39;
+    pub const FAILED_ITEM_NOT_READY: u8 = 40;
     /// `SPELL_FAILED_TARGET_IS_PLAYER` (109): the
     /// creature-type gate's player arm.
     pub const FAILED_TARGET_IS_PLAYER: u8 = 109;
@@ -447,6 +593,39 @@ pub mod cast_result {
     /// `SPELL_FAILED_NOT_FISHABLE` (52): the bobber missed
     /// fishable water.
     pub const FAILED_NOT_FISHABLE: u8 = 52;
+    /// `SPELL_FAILED_NOT_INFRONT` (54): the 1.12.1
+    /// target-must-face-caster shape
+    /// (`Spell.cpp:5780`, `Attributes == 0x150010`).
+    pub const FAILED_NOT_INFRONT: u8 = 54;
     pub const FAILED_UNKNOWN: u8 = 145;
     pub const FAILED_UNIT_NOT_INFRONT: u8 = 124;
+    /// `SPELL_FAILED_NO_PET` (76): the pet-target
+    /// presence arm (`Spell.cpp:5679`).
+    pub const FAILED_NO_PET: u8 = 76;
+    /// `SPELL_FAILED_DONT_REPORT` (23): silent fail
+    /// for aura-triggered pet-missing casts
+    /// (`Spell.cpp:5679`).
+    pub const FAILED_DONT_REPORT: u8 = 23;
+}
+
+#[cfg(test)]
+mod cast_result_tests {
+    use super::cast_result;
+
+    #[test]
+    fn item_fail_codes_match_oracle_enum() {
+        // `SpellDefines.h` order under the 1.12.1 build flags (every
+        // `SUPPORTED_CLIENT_BUILD` gate true, so
+        // `SPELL_FAILED_CANT_BE_PROSPECTED` sits at 13 and shifts
+        // the tail by one): `ITEM_GONE` is 38, `ITEM_NOT_FOUND`
+        // 39, `ITEM_NOT_READY` 40. The pre-existing 37/39 values
+        // missed that shift; neighbors (e.g. `FIZZLE` 29,
+        // `LINE_OF_SIGHT` 42, `TRY_AGAIN` 122) already matched,
+        // so only this pair moves.
+        assert_eq!(cast_result::FAILED_ITEM_GONE, 38);
+        assert_eq!(cast_result::FAILED_ITEM_NOT_READY, 40);
+        assert_eq!(cast_result::FAILED_FIZZLE, 29);
+        assert_eq!(cast_result::FAILED_LINE_OF_SIGHT, 42);
+        assert_eq!(cast_result::FAILED_TRY_AGAIN, 122);
+    }
 }

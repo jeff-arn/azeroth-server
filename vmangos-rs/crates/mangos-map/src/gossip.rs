@@ -30,11 +30,14 @@ use crate::bg_av::{assault, challenge};
 use crate::content::{
     BRD_NOT_STARTED, BRD_SPECIAL, BRD_TYPE_QUEST_JAIL_BREAK, BRD_TYPE_ROCKNOT,
     BWL_DATA_SCEPTER_CHAMPION, BWL_NOT_STARTED, BWL_SPECIAL, BWL_TYPE_RAZORGORE,
-    BWL_TYPE_SCEPTER_RUN, DM_TYPE_GORDOK_TRIBUTE, DONE, GNO_FAIL, GNO_TYPE_GRUBBIS, IN_PROGRESS,
-    ZF_EVENT_PYRAMID, ZF_PYRAMID_KILLED_ALL_TROLLS, ZF_PYRAMID_NOT_STARTED,
+    BWL_TYPE_SCEPTER_RUN, DISC_GOSSIP_MENU_SPECIAL, DM_TYPE_GORDOK_TRIBUTE, DONE,
+    GALEN_FACTION_ESCORT_ACTIVE, GNO_FAIL, GNO_TYPE_GRUBBIS, IN_PROGRESS,
+    WILLIX_FACTION_ESCORT_PASSIVE, ZF_EVENT_PYRAMID, ZF_PYRAMID_KILLED_ALL_TROLLS,
+    ZF_PYRAMID_NOT_STARTED,
 };
 use crate::map::Map;
 use crate::spells::CastTarget;
+use crate::state::TEMPFACTION_RESTORE_RESPAWN;
 
 mod alterac_valley;
 mod default_menu;
@@ -195,7 +198,9 @@ const EKB_GOSSIP_ROWE_NOTHING: u32 = 9063;
 const EKB_WINDSOR_GOSSIP_TEXT: u32 = 5633;
 /// Windsor gossip item broadcast text.
 const EKB_WINDSOR_GOSSIP_ITEM_TEXT: u32 = 8256;
-/// Windsor yell broadcast text id.
+/// Windsor yell broadcast text id (8208; the select arm cites the id
+/// inline via the content dispatcher).
+#[allow(dead_code)]
 const EKB_SAY_WINDSOR12: u32 = 8208;
 /// Beat quest id.
 const EKB_QUEST_BEAT: u32 = 1640;
@@ -205,10 +210,11 @@ const EKB_FACTION_ENEMY: u32 = 168;
 const EKB_QUEST_MISSING_DIPLO_PT8: u32 = 1447;
 /// Das progress yell broadcast text.
 #[allow(dead_code)]
-const EKB_SAY_PROGRESS_1_DAS: u32 = 1961;
+const EKB_SAY_PROGRESS_1_DAS: i32 = 1961;
 /// Neutral faction id.
 const EKB_FACTION_NEUTRAL: u32 = 189;
-/// Old Town thug npc entry.
+/// Old Town thug npc entry (4969; the dashel dispatcher cites it inline).
+#[allow(dead_code)]
 const EKB_NPC_OLD_TOWN_THUG: u32 = 4969;
 /// Galen's escape quest id.
 const EKB_QUEST_GALENS_ESCAPE: u32 = 1393;
@@ -283,14 +289,17 @@ impl Map {
     }
 
     /// GO quest-reward dispatch.
+    /// Returns the oracle `pQuestRewardedGO` value: true suppresses
+    /// the `quest_end_scripts` run (`Player::RewardQuest`), false lets
+    /// the `CompleteScript` DB script take over.
     pub fn go_quest_script_on_rewarded(
         &mut self,
         player: ObjectGuid,
         go: ObjectGuid,
         quest_id: u32,
-    ) {
+    ) -> bool {
         let Some(name) = self.go_script_name(go) else {
-            return;
+            return false;
         };
         match name.as_str() {
             "go_helcular_s_grave" => self.go_helcular_s_grave_rewarded(player, go, quest_id),
@@ -298,9 +307,8 @@ impl Map {
             "go_corrupted_plant" => self.go_corrupted_plant_rewarded(player, go, quest_id),
             "go_broken_trap" => self.go_broken_trap_rewarded(player, go, quest_id),
             "go_scarab_gong" => self.go_scarab_gong_rewarded(player, go, quest_id),
-            _ => {}
+            _ => false,
         }
-        let _ = (player, quest_id);
     }
 
     fn gossip_script_name(&self, npc: ObjectGuid) -> Option<String> {
@@ -341,7 +349,7 @@ impl Map {
     /// Gossip-menu text id: highest-condition fitting
     /// `gossip_menu` text, else the default gossip
     /// message.
-    /// UNMODELED: the row script-id start (gossip
+    /// S19g follow-up JEF-290: the row script-id start (gossip
     /// scripts are not loaded).
     fn gossip_menu_text_id(&self, menu_id: u32, player: ObjectGuid, npc: ObjectGuid) -> u32 {
         if menu_id == 0 {
@@ -364,7 +372,7 @@ impl Map {
     /// Battlemaster-interact check subset: battlemaster
     /// entry + level access via the battleground
     /// template's level bracket.
-    /// UNMODELED: the exact by-level access bracket
+    /// Recorded deviation S19g: no exact by-level access bracket
     /// table (template min/max level used instead).
     fn can_interact_with_battle_master(&self, player: ObjectGuid, npc: ObjectGuid) -> bool {
         let Some(creature) = self.creature(npc) else {

@@ -6,23 +6,76 @@
 //! death, and respawn scheduling.
 //!
 //! Recorded subset deviations: projectile delay is
-//! implemented per target (dealer values computed at
-//! landing rather than snapshotted at launch, and the
-//! player spell-batching delay for instant spells is
-//! not modeled), spell mods are implemented
+//! implemented per target (the hit condition is
+//! decided at launch; landing revalidates immunity,
+//! evade, and creature-type per `CheckAtDelay`, and
+//! single-reflected projectiles take the 1.5x return
+//! flight; dealer values compute at landing rather
+//! than snapshotted at launch, and the player
+//! spell-batching delay for instant spells is not
+//! modeled — the tick applies same-tick casts
+//! synchronously), spell mods are implemented
 //! for the wired ops (damage/dot, duration, range,
-//! crit chance/bonus, casting time, cost, cooldown,
-//! GCD, pushback resist, spell bonus damage; remaining
-//! ops pending), spell bonus Done/Taken implemented
-//! for magic-class damage/heals (melee-bonus audit,
-//! totem delegation, wand equipped gates pending), no
-//! dodge/parry/block on melee spells, no
-//! LOS/facing checks (vmaps not wired), cast pushback
+//! radius, crit chance/bonus, casting time, cost,
+//! cooldown, GCD, pushback resist, spell bonus damage,
+//! multiple value, haste, chance of success, resist
+//! miss chance, charges, activation time, attack
+//! power, speed, resist dispel chance, jump targets,
+//! effect-past-first, spell-threat; spell-threat
+//! rows scale damage/heal threat and drive bonus-threat
+//! spells (`HandleThreatSpells`), chain jumps ride the
+//! 2/3 near-caster fills with modded jump counts and
+//! per-jump falloff (mode-6/45 jumps stay S16),
+//! drain/burn/leech effects carry their modded
+//! multiple values (mana-shield stays an aura-side
+//! subset), non-party area-aura
+//! variants and their radii ride unmodeled (only
+//! `APPLY_AREA_AURA_PARTY` applies), spell bonus
+//! Done/Taken implemented for magic-class
+//! damage/heals (totem casters delegate to their
+//! owner) and melee-class direct damage (AP
+//! conversion with normalization, weapon-fit gates,
+//! hunter-pet happiness, pet-melee flat proven zero,
+//! the ranged-AP subset; weapon-based spells inherit
+//! the school-gated flat/pct unscaled through the
+//! weapon-school double gate while non-weapon spells
+//! scale them through the implicit coeffs;
+//! off-hand spells never occur
+//! so the off-hand halving arm is vacuous; white
+//! off-hand swings ride the AI swing path; ranged ammo
+//! is consumed with the wand deviation noted and
+//! thrown durability decremented at `take_ammo`),
+//! melee spells roll dodge/parry/block
+//! (player block stays shut: no shield detection);
+//! cast-time
+//! unit/dest/corpse LOS and facing ride the static
+//! vmap tree (script-condition and chase in-reach LOS
+//! ride it too — S2 — no dynamic-GO LOS — S3 — and
+//! pet-target presence/vitality/LOS rides the
+//! check-time arm (`Spell.cpp:5679`, S9d; the charm
+//! fallback stays unmodeled), cast pushback
 //! and single-target channeling (with
 //! `DelayedChannel`) are implemented
 //! (persistent-area/dynamic-object channels pending),
-//! no combos/area/container targets, and creature
-//! corpses stay until respawn (no decay).
+//! target shapes cover the unit, area (src/dest/cone/
+//! party/raid/self-range/script-AoE, incl. the A/B
+//! combos), and single-select (38/53) fills —
+//! remaining: GO/item container shapes (no GO-target
+//! plumbing; open-lock/activate effects unmodeled),
+//! chain jumps from an explicit target (modes 6/45
+//! with `EffectChainTarget` > 1, S16),
+//! the (6,16) B-union (AI dest-centering design, S16),
+//! row entry-match validation for 38, and
+//! dest-from-entry for 46 — and creature corpses
+//! decay on rank-based timers (accelerated when
+//! looted; the skinned-to-zero arm stays deferred
+//! per the loot comment). Recorded S9c minors:
+//! landing revalidation converts the whole hit
+//! (the per-effect immunity-mask strip,
+//! `Spell.cpp:1162-1173`, is unmodeled); the group
+//! fill keeps only alive, non-hostile members; the
+//! looted acceleration skips the oracle's
+//! respawn-time guards (`Creature.cpp:3223-3241`).
 
 use mangos_entities::aura::{
     AuraEffectState, AuraHolder, AuraScriptState, MAX_AURAS, MAX_POSITIVE_AURAS, NULL_AURA_SLOT,
@@ -69,7 +122,8 @@ use mangos_spells::defines::{
 };
 
 use crate::procs::{ProcArgs, ProcRaiseCtx, att_type as proc_att_type};
-use mangos_spells::{SpellEntry, spell_mod_apply};
+use mangos_spells::{SpellEntry, entry::SpellThreatEntry, spell_mod_apply};
+use mangos_threat::ThreatSpell;
 
 use mangos_world_data::spawn_support::RespawnTimes;
 
@@ -99,13 +153,25 @@ pub(crate) const SPELL_MISS_NONE: u8 = 0;
 /// the only miss condition whose `SMSG_SPELL_GO` entry carries a
 /// trailing `reflectResult` byte (`Spell.cpp:4773-4774`).
 pub(crate) const SPELL_MISS_REFLECT: u8 = 11;
+/// Melee-spell miss bytes (`SpellMissInfo`,
+/// `SpellDefines.h:163-168`).
+pub(crate) const SPELL_MISS_MISS: u8 = 1;
+pub(crate) const SPELL_MISS_RESIST: u8 = 2;
+pub(crate) const SPELL_MISS_DODGE: u8 = 3;
+pub(crate) const SPELL_MISS_PARRY: u8 = 4;
+pub(crate) const SPELL_MISS_BLOCK: u8 = 5;
 /// `SPELL_ATTR_USES_RANGED_SLOT` (`SpellEntry::IsRangedSpell`):
 /// all ranged abilities carry this attributes bit.
 const SPELL_ATTR_USES_RANGED_SLOT: u32 = 0x0000_0002;
 /// Crit bit for the damage log (u32 hit info).
 const SPELL_HIT_TYPE_CRIT: u32 = 0x02;
 /// `SPELL_ATTR_EX3_ALWAYS_HIT`.
-const ATTR_EX3_ALWAYS_HIT: u32 = 0x0004_0000;
+pub(crate) const ATTR_EX3_ALWAYS_HIT: u32 = 0x0004_0000;
+/// `SPELL_ATTR_EX3_REQUIRES_OFFHAND_WEAPON`
+/// (`SpellDefines.h:919`): melee spell cast from the
+/// off hand (`GetWeaponAttackType`,
+/// `SpellEntry.cpp:431`).
+pub(crate) const ATTR_EX3_REQUIRES_OFFHAND_WEAPON: u32 = 0x0100_0000;
 /// `SPELL_ATTR_EX4_IGNORE_RESISTANCES`.
 const ATTR_EX4_IGNORE_RESISTANCES: u32 = 0x0000_0001;
 /// `SPELL_ATTR_NO_AURA_CANCEL` (Attributes bit 31).
@@ -266,6 +332,10 @@ pub(crate) struct DelayedSpellHit {
     /// A non-caster target missed at cast time, so a
     /// finishing-move spell keeps its combo points.
     pub missed_non_caster: bool,
+    /// Chain-jump damage falloff (`Spell.cpp:2015`):
+    /// the modded `DmgMultiplier` to this jump's power
+    /// (1.0 for non-chain hits).
+    pub damage_multiplier: f32,
 }
 
 /// Why a cast did not start (for the actor's logging;

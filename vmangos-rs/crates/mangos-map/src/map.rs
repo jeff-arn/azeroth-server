@@ -290,6 +290,11 @@ pub struct MapConfig {
     /// Maintenancer `GetWeekBeginDay()` at boot
     /// (last maintenance game day).
     pub honor_week_begin_day: u32,
+    /// `PetUnsummonAtMount` (`World.cpp:801`,
+    /// default false): with it set, mounting
+    /// temp-unsummons permanent pets instead of
+    /// just disabling them.
+    pub pet_unsummon_at_mount: bool,
 }
 
 /// Player regeneration rates.
@@ -383,6 +388,7 @@ impl Default for MapConfig {
             enable_dk: true,
             time_zone_offset_secs: 0,
             honor_week_begin_day: 0,
+            pet_unsummon_at_mount: false,
         }
     }
 }
@@ -435,6 +441,15 @@ pub enum MapEvent {
     /// changed (`AddToBGFreeSlotQueue` /
     /// `RemoveFromBGFreeSlotQueue`).
     BgFreeSlotQueue { present: bool },
+    /// Map-lane item grant (`QuestAcceptGO_beached_sea`, omarian
+    /// no-craftsman arm): the actor stores the item through the
+    /// spell-created-item path (stack-aware plan, silent skip when
+    /// full — exactly the `CanStoreNewItem` gate, no error packet).
+    GrantItem {
+        player: ObjectGuid,
+        entry: u32,
+        count: u32,
+    },
     /// `RemovePlayerAtLeave` transport arm: the actor
     /// far-teleports this player to their stored BG
     /// entry point (the battleground entry-point transfer). Map-side
@@ -607,6 +622,20 @@ pub enum MapEvent {
     /// Delete a player's persisted corpse rows
     /// (`DeleteFromDB`; bones never persist).
     CorpseDelete { player_low: u32 },
+    /// Persist one world-DB saved variable
+    /// (`ObjectMgr::_SaveVariable` row write; the map already
+    /// holds the live value — S14).
+    SaveVariable { index: u32, value: u32 },
+    /// Persist one instance's data blob for instanceable
+    /// non-battleground maps (`InstanceData::SaveToDB`:
+    /// `UPDATE instance SET data WHERE id` — S14; battleground
+    /// maps never emit this, like the oracle's `IsBattleGround`
+    /// early return).
+    SaveInstanceData {
+        map_id: u32,
+        instance_id: u32,
+        data: String,
+    },
 }
 
 pub(crate) struct PlayerEntry {
@@ -695,9 +724,21 @@ pub struct Map {
     /// escort/follower AI state
     /// (`npc_escortAI` / `FollowerAI` members).
     pub(crate) escorts: HashMap<ObjectGuid, crate::escort::EscortKind>,
+    /// Creature-group (formation) membership: group shells by original
+    /// leader DB guid-low (`CreatureGroupsManager::m_groups`) plus the
+    /// per-creature membership link (the oracle `m_creatureGroup`
+    /// pointer). Seeded at spawn time from `creature_groups` rows and
+    /// joined at runtime (`JoinCreatureGroup`); see `creature_groups.rs`.
+    pub(crate) creature_groups: HashMap<u32, crate::creature_groups::CreatureGroup>,
+    pub(crate) creature_group_of: HashMap<ObjectGuid, u32>,
     /// Active game events on this map; pushed
     /// by the world actor's the event manager.
     pub(crate) active_game_events: std::collections::HashSet<u16>,
+    /// Scripted map events (`m_mScriptedEvents`):
+    /// id -> live event state. D33/S12 keep the
+    /// instance/GO trigger stores; this map serves
+    /// the DB-script commands 61-66/69 only.
+    pub(crate) scripted_events: HashMap<u32, crate::scripts::ScriptedEvent>,
     /// Creature corpse loot by creature guid (,
     /// `loot`).
     pub(crate) loots: HashMap<ObjectGuid, crate::loot::LootState>,
@@ -728,6 +769,9 @@ pub struct Map {
     /// Cleared with the loot/tap state on respawn and
     /// despawn.
     pub(crate) skinning_for_others: HashMap<ObjectGuid, u64>,
+    /// Per-trigger throttle (`AreaTrigger_at_scent_larkorwi` static
+    /// cooldown map, S19e): trigger id -> earliest re-fire `now_unix`.
+    pub(crate) trigger_cooldown_until: HashMap<u32, u64>,
     /// Pickpocketed creatures (
     /// `pickpocketed set`): set on first
     /// pickpocket fill, cleared by body generation
@@ -829,10 +873,11 @@ pub struct Map {
     pub(crate) script_schedule:
         std::collections::BTreeMap<(u64, u64), crate::scripts::ScheduledScript>,
     pub(crate) script_seq: u64,
-    /// Server variables (`SetSavedVariable` store),
-    /// in-memory only — persists them, which would
-    /// be a new DB write (recorded; not in the write
-    /// register).
+    /// Server variables (`ObjectMgr::m_SavedVariables` store):
+    /// the live copy of the world-DB `variables` table. Every
+    /// mutation runs through `set_saved_variable`, which persists
+    /// the row immediately (`MapEvent::SaveVariable` — S14); boot
+    /// seeds the copy via `seed_saved_variables`.
     pub(crate) saved_variables: HashMap<u32, u32>,
     /// `InstanceData` field stores (present on instanced
     /// maps only, match `GetInstanceData` null on
@@ -844,6 +889,23 @@ pub struct Map {
     /// guid -> (despawn-at map ms, respawn delay sec;
     /// `u32::MAX` = never respawn).
     pub(crate) despawns_due: HashMap<ObjectGuid, (u64, u32)>,
+    /// Delayed pet unsummons (`Pet::DelayedUnsummon`,
+    /// S6 state family): guid -> (unsummon-at map ms, pet-save mode).
+    pub(crate) pet_unsummons_due: HashMap<ObjectGuid, (u64, u32)>,
+    /// Staged temporary-faction flags
+    /// (`Creature::SetFactionTemporary`, S6 state family):
+    /// guid -> flags. The pre-change template rides alongside in
+    /// `temp_faction_original` so `RestoreFaction` can restore it.
+    /// Readers are staged S6 API (see `state.rs`); the allow lapses
+    /// when the faction remainder lands.
+    #[allow(dead_code)]
+    pub(crate) temp_faction_flags: HashMap<ObjectGuid, u32>,
+    /// Pre-temporary-faction templates staged by
+    /// `set_faction_temporary` (S6 state family): guid -> template.
+    /// Readers are staged S6 API (see `state.rs`); the allow lapses
+    /// when the faction remainder lands.
+    #[allow(dead_code)]
+    pub(crate) temp_faction_original: HashMap<ObjectGuid, u32>,
     /// Temporary summons (the current scope): guid -> lifecycle.
     pub(crate) summons: HashMap<ObjectGuid, SummonState>,
     /// Live totems: totem guid -> lifecycle/AI state
@@ -945,7 +1007,10 @@ impl Map {
             go_ai: HashMap::new(),
             go_runtime: HashMap::new(),
             escorts: HashMap::new(),
+            creature_groups: HashMap::new(),
+            creature_group_of: HashMap::new(),
             active_game_events: std::collections::HashSet::new(),
+            scripted_events: HashMap::new(),
             loots: HashMap::new(),
             item_loots: HashMap::new(),
             loot_taps: HashMap::new(),
@@ -980,6 +1045,7 @@ impl Map {
             pending_triggered: Vec::new(),
             pending_delayed: Vec::new(),
             cooldowns: HashMap::new(),
+            trigger_cooldown_until: HashMap::new(),
             pending_procs: Vec::new(),
             in_proc_cast: false,
             respawns_due: HashMap::new(),
@@ -989,6 +1055,9 @@ impl Map {
             instance_data: HashMap::new(),
             instance_data64: HashMap::new(),
             despawns_due: HashMap::new(),
+            pet_unsummons_due: HashMap::new(),
+            temp_faction_flags: HashMap::new(),
+            temp_faction_original: HashMap::new(),
             summons: HashMap::new(),
             totems: HashMap::new(),
             outdoor_si: SiState::default(),
@@ -1029,6 +1098,168 @@ impl Map {
     #[must_use]
     pub fn instance_id(&self) -> u32 {
         self.instance_id
+    }
+
+    /// `ObjectMgr::GetSavedVariable(index, default)`: the live
+    /// value, or `default` when the index was never set (S14).
+    #[must_use]
+    pub fn get_saved_variable(&self, index: u32, default: u32) -> u32 {
+        self.saved_variables.get(&index).copied().unwrap_or(default)
+    }
+
+    /// `ObjectMgr::SetSavedVariable(index, value)`: update the live
+    /// copy and persist the row at once (`MapEvent::SaveVariable`).
+    /// Unchanged values emit nothing (the oracle returns early on
+    /// no-change too — `ObjectMgr.cpp:585`). Recorded deviation:
+    /// the oracle defaults to `autoSave=false` with a periodic
+    /// `WUPDATE_SAVE_VAR` flush; this always persists immediately
+    /// (no world timer exists actor-side; see
+    /// `mangos_db::world_variables`).
+    pub fn set_saved_variable(&mut self, index: u32, value: u32) {
+        if self.saved_variables.get(&index).copied() == Some(value) {
+            return;
+        }
+        self.saved_variables.insert(index, value);
+        self.events.push(MapEvent::SaveVariable { index, value });
+    }
+
+    /// `ObjectMgr::InitSavedVariable(index, value)`: insert only
+    /// when absent (persisting the fresh row), otherwise leave the
+    /// loaded value alone (S14).
+    pub fn init_saved_variable(&mut self, index: u32, value: u32) {
+        if self.saved_variables.contains_key(&index) {
+            return;
+        }
+        self.saved_variables.insert(index, value);
+        self.events.push(MapEvent::SaveVariable { index, value });
+    }
+
+    /// Boot seed from the world-DB `variables` load: replaces the
+    /// live copy wholesale, emitting nothing (nothing changed yet —
+    /// the rows are already in the DB). Silithus max-resources rides
+    /// along (`OutdoorPvPSI::SetupZoneScript`,
+    /// `OutdoorPvPSI.cpp:69`: max from 2317, default 200, gathered
+    /// reset to 0 — the default already holds, S15).
+    pub fn seed_saved_variables(&mut self, rows: &HashMap<u32, u32>) {
+        self.saved_variables.clone_from(rows);
+        self.outdoor_si.max_resources = rows
+            .get(&crate::outdoor_pvp_si::SI_WS_SILITHYST_MAX)
+            .copied()
+            .unwrap_or(crate::outdoor_pvp_si::SI_MAX_DEFAULT);
+    }
+
+    /// Encode the generic `SET_INST_DATA` stores into one blob:
+    /// whitespace-separated `32 <index> <value>` / `64 <index>
+    /// <value>` triples sorted by (width, index). Only this generic
+    /// store round-trips here — the per-dungeon `InstanceState`
+    /// structs keep their own fields (encounter-state serialization
+    /// is S16's, not S14's).
+    #[must_use]
+    pub fn encode_instance_data_blob(
+        data: &HashMap<u32, u32>,
+        data64: &HashMap<u32, u64>,
+    ) -> String {
+        let mut out = String::new();
+        let mut keys: Vec<u32> = data.keys().copied().collect();
+        keys.sort_unstable();
+        for key in keys {
+            out.push_str("32 ");
+            out.push_str(&key.to_string());
+            out.push(' ');
+            out.push_str(&data[&key].to_string());
+            out.push(' ');
+        }
+        let mut keys64: Vec<u32> = data64.keys().copied().collect();
+        keys64.sort_unstable();
+        for key in keys64 {
+            out.push_str("64 ");
+            out.push_str(&key.to_string());
+            out.push(' ');
+            out.push_str(&data64[&key].to_string());
+            out.push(' ');
+        }
+        out
+    }
+
+    /// Parse a blob from [`Map::encode_instance_data_blob`]; a
+    /// truncated tail or a malformed triple is dropped (never
+    /// half-applied), and unknown widths are skipped.
+    #[must_use]
+    pub fn decode_instance_data_blob(blob: &str) -> (HashMap<u32, u32>, HashMap<u32, u64>) {
+        let mut data = HashMap::new();
+        let mut data64 = HashMap::new();
+        let mut tokens = blob.split_whitespace();
+        while let (Some(width), Some(index), Some(value)) =
+            (tokens.next(), tokens.next(), tokens.next())
+        {
+            let (Ok(index), Ok(value)) = (index.parse::<u32>(), value.parse::<u64>()) else {
+                continue;
+            };
+            match width {
+                "32" => {
+                    data.insert(index, value as u32);
+                }
+                "64" => {
+                    data64.insert(index, value);
+                }
+                _ => {}
+            }
+        }
+        (data, data64)
+    }
+
+    /// Seed persisted instance state (boot path; emits nothing).
+    /// Format dispatch (S16): the per-dungeon `Save()` encounter
+    /// string loads via `instance_load` (which scrubs `IN_PROGRESS`
+    /// like the oracle `Load`); the S14 generic `32`/`64`-triples
+    /// blob seeds the generic stores. Rows written by S14 keep
+    /// loading; S16 rows load the encounter state.
+    pub fn seed_instance_data_blob(&mut self, blob: &str) {
+        if blob.split_whitespace().next().is_none() {
+            return;
+        }
+        if Self::looks_like_generic_blob(blob) {
+            let (data, data64) = Self::decode_instance_data_blob(blob);
+            self.instance_data = data;
+            self.instance_data64 = data64;
+        } else {
+            self.instance_load(blob);
+        }
+    }
+
+    /// Whether `blob` is an S14 generic `32`/`64`-triples blob
+    /// rather than a per-dungeon encounter string: nonempty,
+    /// a multiple of three tokens, every third token a width
+    /// marker.
+    fn looks_like_generic_blob(blob: &str) -> bool {
+        let toks: Vec<&str> = blob.split_whitespace().collect();
+        !toks.is_empty()
+            && toks.len() % 3 == 0
+            && toks.iter().step_by(3).all(|w| *w == "32" || *w == "64")
+    }
+
+    /// Persist the generic stores for instanceable non-battleground
+    /// maps (`InstanceData::SaveToDB` shape, `UPDATE instance SET
+    /// data` — S14). Battleground maps emit nothing (the oracle's
+    /// `IsBattleGround` early return). Non-instanceable maps have no
+    /// writers (`SET_INST_DATA*` gates on `instance_id != 0`), so
+    /// the oracle's `UPDATE world SET data` route stays unwired —
+    /// narrowing, not a drop: nothing can populate it.
+    pub fn save_instance_data(&mut self) {
+        if self.bg.is_some() || !self.stores.maps.is_instance_map(self.map_id) {
+            return;
+        }
+        // S16 content: the per-dungeon `Save()` encounter string
+        // when the map kind has one (oracle-faithful: the oracle
+        // stores only that string); otherwise the generic blob.
+        let data = self.instance_save().unwrap_or_else(|| {
+            Self::encode_instance_data_blob(&self.instance_data, &self.instance_data64)
+        });
+        self.events.push(MapEvent::SaveInstanceData {
+            map_id: self.map_id,
+            instance_id: self.instance_id,
+            data,
+        });
     }
 
     /// Persistent-state instance key for respawn rows
@@ -1185,6 +1416,9 @@ impl Map {
         self.update_player_zone(guid, true);
         // `OnPlayerEnter` (instance binding).
         self.instance_on_player_enter(guid);
+        // `Player::AddToMap` tail (`Player.cpp:1841`):
+        // a temp-unsummoned pet reloads on map entry.
+        self.resummon_pet_temporary_unsummoned_if_any(guid);
         // Pending group-loot roll prompts (`Group::
         // SendLootStartRollsForPlayer`): gates
         // this on `SendLootRollUponReconnect` for an
@@ -1241,16 +1475,12 @@ impl Map {
         Some(player)
     }
 
-    /// `GetAreaFlag` over the `GridMap`
-    /// area flags. `VMap` WMO area overrides are deferred
-    /// with the rest of the vmap port; a missing grid tile
-    /// falls back to the map's linked-area flag
-    /// (the map-linked area fallback), as does.
+    /// `TerrainInfo::GetAreaFlag`: vmap WMO area overrides,
+    /// then the grid area flag, then the map-linked area
+    /// fallback (the `Heights` half owns the query order).
     pub(crate) fn area_flag_at(&mut self, position: Position) -> u16 {
-        match self.heights.grid(position.x, position.y) {
-            Some(grid) => grid.area(position.x, position.y),
-            None => self.stores.areas.flag_by_map_id(self.map_id) as u16,
-        }
+        self.heights
+            .area_flag_at(position.x, position.y, position.z, &self.stores)
     }
 
     /// `GetZoneAndAreaId`.
@@ -1318,11 +1548,11 @@ impl Map {
     /// zone that is not PvP-enforced for this player puts
     /// them in `REST_TYPE_IN_CITY`; any other zone change
     /// clears rest unless they are inn-resting (tavern
-    /// exit is the areatrigger box check, still not implemented here —
-    /// tavern rest therefore survives zone changes exactly
-    /// as in the, but is not cleared on foot within
-    /// the zone). PvP/duel side effects of `UpdateZone`
-    /// remain with their own systems.
+    /// exit is the relocation-time areatrigger box check in
+    /// `check_tavern_exit`, so in-tavern rest survives zone
+    /// changes exactly as in the oracle but clears on foot
+    /// outside the inn box). PvP/duel side effects of
+    /// `UpdateZone` remain with their own systems.
     pub fn update_player_zone(&mut self, guid: ObjectGuid, force: bool) {
         let Some(position) = self
             .players
@@ -1559,6 +1789,12 @@ impl Map {
             .map_or(0, |e| e.respawn_time);
         let addon = self.stores.creature_addons.get(guid_low).cloned();
         let guid = self.materialize_creature(guid_low, &data, addon.as_ref(), respawn_time)?;
+        // Spawn-time group creation (`Creature::AddToWorld`,
+        // `Creature.cpp:220-228`): DB-spawned members attach to their
+        // `creature_groups` rows. Temp summons skip this (synthetic
+        // rows carry no group rows; scripted joins use
+        // `join_creature_group` directly).
+        self.attach_db_creature_group(guid, guid_low);
         // Respawn re-materialization drops any stale
         // corpse loot/tap for the guid (
         // `SetDeathState(JUST_ALIVED)` clears the tap;
@@ -1828,6 +2064,9 @@ impl Map {
         let cell = Self::cell_of(go.world.position());
         self.cells.entry(cell).or_default().gameobjects.insert(guid);
         self.gameobjects.insert(guid, go);
+        // Dynamic collision filing (`AddToWorld` →
+        // `InsertGameObjectModel`).
+        self.insert_dynamic_go_for(guid);
         self.instance_on_object_create(guid);
         self.go_ai_create(guid);
         // BG event registration (`OnObjectDBLoad`).
@@ -2465,6 +2704,9 @@ impl Map {
             // (discovery arm; delays only under a
             // nonzero `Movement.RelocationVmapsCheckDelay`).
             self.check_area_explore(guid);
+            // Tavern rest exit box (`CheckAreaExploreAndOutdoor`
+            // outdoor arm).
+            self.check_tavern_exit(guid);
         }
         if relocation_due {
             if let Some(entry) = self.players.get_mut(&guid) {
@@ -2624,7 +2866,11 @@ impl Map {
         // the current scope: due generic script steps
         // (`ScriptsProcess` inside `Update`).
         self.scripts_process();
+        // Scripted map-event expiry/condition checks
+        // (`UpdateScriptedEvents` inside `Update`).
+        self.update_scripted_events();
         self.process_despawns_due();
+        self.process_pet_unsummons_due();
         self.update_summons();
         self.update_totems(diff_ms);
         self.instance_update(diff_ms);
@@ -2637,6 +2883,9 @@ impl Map {
         // dynamic GO lifetime + trap
         // triggers (`Update`).
         self.update_gameobjects();
+        // Dynamic-tree enable refresh + orphan reconcile
+        // (`m_dynamicTree.update`).
+        self.reconcile_dynamic_tree();
         // escort/follower AI
         // (`npc_escortAI`/`UpdateAI`).
         self.update_escorts(diff_ms);

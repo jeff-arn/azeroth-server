@@ -46,7 +46,7 @@ use mangosd::world_actor::{
     AhBotStore, AuctionStore, CharacterSaver, GroupStore, GuildBotStore, GuildStore, InitialAhBot,
     InstanceStore, MailStore, PetStore, PetitionStore, PlayerbotStore, PresenceWriter,
     QuestRewardStore, RealmPublisher, SessionId, SocialStore, TicketStore, TradeStore, WorldDeps,
-    spawn_world,
+    WorldVariableStore, spawn_world,
 };
 use mangosd::{ERROR_EXIT_CODE, RESTART_EXIT_CODE, SHUTDOWN_EXIT_CODE, ServerConfig};
 
@@ -1627,6 +1627,8 @@ struct InitialWorldSettings {
     initial_ah_bot: InitialAhBot,
     /// Boot-loaded instances + binds.
     initial_instances: mangos_db::instance::LoadedInstances,
+    /// Boot-loaded world-DB saved variables (`variables` table — S14).
+    initial_saved_vars: std::collections::HashMap<u32, u32>,
     /// Honor maintenance boot outcome.
     initial_honor: InitialHonor,
     shutdown_events: Vec<u16>,
@@ -1773,6 +1775,7 @@ fn load_initial_world_settings(
         initial_guild_bots: load_initial_guild_bots(&databases.characters, server_config, log),
         initial_ah_bot: load_initial_ah_bot(databases, server_config, log),
         initial_instances: load_initial_instances(&databases.characters, log),
+        initial_saved_vars: load_initial_saved_vars(&databases.world, log),
         initial_honor: load_initial_honor(databases, server_config, log),
         // Game-event character-DB half: read active-at-shutdown, truncate.
         shutdown_events: match databases
@@ -1830,6 +1833,10 @@ struct DbcTables {
     /// bars; empty when the file is absent — icon-less records are
     /// skipped rather than guessed).
     spell_icons: mangos_world_data::spell_icons::SpellIcons,
+    /// `WMOAreaTable.dbc` triple to area id (vmap WMO area-flag
+    /// overrides; empty when the file is absent — the grid area
+    /// flag stands rather than guessed).
+    wmo_areas: mangos_world_data::wmo_area::WmoAreaStore,
 }
 
 #[allow(clippy::too_many_lines)] // flat per-store DBC assembly, one block per table
@@ -2073,6 +2080,35 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
         );
         mangos_world_data::spell_icons::SpellIcons::default()
     };
+    // Produced fields of `niiixxxxxiixxxxxxxxx`: 0 id, 1 root
+    // (`m_WMOID`), 2 adt (`m_NameSetID`), 3 group
+    // (`m_WMOGroupID`), 4 flags, 5 area (`m_AreaTableID`).
+    // Triple ids stay signed (`as i32`), matching the C++
+    // `int32` columns. An absent file is a warning, not a boot
+    // error: area flags fall back to the grid flag rather than
+    // guessing. A present-but-unparsable file stays a boot
+    // error like the rest.
+    // DBC int32 columns read as u32 bits, like the file's other signed words.
+    #[allow(clippy::cast_possible_wrap)]
+    let wmo_areas = if dbc_dir.join(formats::WMO_AREA_TABLE.file).exists() {
+        mangos_world_data::wmo_area::WmoAreaStore::from_entries(
+            read_store(formats::WMO_AREA_TABLE)?
+                .iter()
+                .map(|row| mangos_world_data::wmo_area::WmoAreaEntry {
+                    root_id: uint(row, 1) as i32,
+                    adt_id: uint(row, 2) as i32,
+                    group_id: uint(row, 3) as i32,
+                    area_id: uint(row, 5),
+                })
+                .collect(),
+        )
+    } else {
+        log.out(
+            Level::Basic,
+            "WMOAreaTable.dbc absent: vmap WMO area-flag overrides will fall back to grid flags",
+        );
+        mangos_world_data::wmo_area::WmoAreaStore::default()
+    };
     let world_map_areas = if dbc_dir.join(formats::WORLD_MAP_AREA.file).exists() {
         mangos_world_data::world_map_area::WorldMapAreas::from_entries(
             read_store(formats::WORLD_MAP_AREA)?.iter().map(|row| {
@@ -2099,6 +2135,7 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
         chat_channels,
         auction_houses,
         world_map_areas,
+        wmo_areas,
         spell_icons,
         locks,
         durability,
@@ -2331,6 +2368,9 @@ fn load_world_db_stores(
         let mut spawns = SpawnData::new();
         let r3 =
             spawns.load_creatures(conn, wow_patch, &creature_templates, Some(&map_ids), false)?;
+        // Creature-group rows for the S17 formation store (spawn-time
+        // creation attaches them per spawn; `CreatureGroupsManager::Load`).
+        let r_groups = spawns.load_creature_groups(conn)?;
         let r4 = spawns.load_gameobjects(
             conn,
             wow_patch,
@@ -2428,6 +2468,7 @@ fn load_world_db_stores(
         reports_all.extend([
             ("gameobject_template", r2),
             ("creature spawns", r3),
+            ("creature groups", r_groups),
             ("gameobject spawns", r4),
             ("creature_addon", r5),
             ("creature_equip_template", r6),
@@ -2625,6 +2666,7 @@ fn load_phase4_stores(
         chat_channels,
         auction_houses,
         world_map_areas,
+        wmo_areas,
         spell_icons,
         locks,
         durability,
@@ -2695,6 +2737,51 @@ fn load_phase4_stores(
     for (what, r) in &reports {
         report(r, what);
     }
+    // `locales_*` sidecar maps for localized query replies: best-effort
+    // (a world DB without these tables still boots; replies fall back to
+    // base text, matching the oracle's empty-cell fallback).
+    let creature_locales = match databases
+        .world
+        .actor
+        .call(mangos_world_data::locales::load_creature_locales)
+    {
+        Ok(map) => map,
+        Err(e) => {
+            log.out(
+                Level::Error,
+                &format!("locales_creature load failed, base text only: {e}"),
+            );
+            std::collections::HashMap::new()
+        }
+    };
+    let gameobject_locales = match databases
+        .world
+        .actor
+        .call(mangos_world_data::locales::load_gameobject_locales)
+    {
+        Ok(map) => map,
+        Err(e) => {
+            log.out(
+                Level::Error,
+                &format!("locales_gameobject load failed, base text only: {e}"),
+            );
+            std::collections::HashMap::new()
+        }
+    };
+    let item_locales = match databases
+        .world
+        .actor
+        .call(mangos_world_data::locales::load_item_locales)
+    {
+        Ok(map) => map,
+        Err(e) => {
+            log.out(
+                Level::Error,
+                &format!("locales_item load failed, base text only: {e}"),
+            );
+            std::collections::HashMap::new()
+        }
+    };
     // Player infos need the DBC tables (display ids).
     let race_class_owned = race_class.clone();
     let map_ids_owned: HashSet<u32> = map_ids.clone();
@@ -2736,6 +2823,17 @@ fn load_phase4_stores(
         Ok(v) => v,
         Err(e) => {
             log.out(Level::Error, &format!("spell cone load failed: {e}"));
+            return Err(ExitCode::from(ERROR_EXIT_CODE));
+        }
+    };
+    let threats = match databases
+        .world
+        .actor
+        .call(mangos_world_data::spell_threat::load_spell_threats)
+    {
+        Ok(v) => v,
+        Err(e) => {
+            log.out(Level::Error, &format!("spell threat load failed: {e}"));
             return Err(ExitCode::from(ERROR_EXIT_CODE));
         }
     };
@@ -2989,6 +3087,7 @@ fn load_phase4_stores(
         talent_spell_pos,
         proc_events,
         cones,
+        threats,
     };
     let trainer_templates = creature_templates.clone();
     let trainer_skills = skill_dbc.clone();
@@ -3161,7 +3260,11 @@ fn load_phase4_stores(
         loot: loot_stores,
         fishing_base_skills,
         world_map_areas,
+        wmo_areas,
         spell_icons,
+        creature_locales,
+        gameobject_locales,
+        item_locales,
     });
 
     // Pet-number cache seed: next free `character_pet.id`.
@@ -3659,6 +3762,10 @@ fn build_world_deps(
             characters: Arc::clone(&databases.characters),
         }),
         initial_instances: std::mem::take(&mut initial.initial_instances),
+        world_vars: Arc::new(MysqlWorldVariableStore {
+            world: Arc::clone(&databases.world),
+        }),
+        initial_saved_vars: std::mem::take(&mut initial.initial_saved_vars),
         initial_honor_week_begin: initial.initial_honor.week_begin_day,
         initial_shutdown_events: initial.shutdown_events.clone(),
         game_event_status: Arc::new(MysqlGameEventStatusStore {
@@ -3749,6 +3856,60 @@ impl InstanceStore for MysqlInstanceStore {
         self.characters.actor().call(move |conn| {
             mangos_db::instance::insert_group_bind(conn, leader_low, instance_id, permanent)
         })
+    }
+
+    fn load_instance_data(&self, instance_id: u32) -> Result<Option<String>, DbError> {
+        self.characters
+            .actor()
+            .call(move |conn| mangos_db::instance::load_instance_data(conn, instance_id))
+    }
+
+    fn update_instance_data(&self, instance_id: u32, data: String) -> Result<(), DbError> {
+        self.characters
+            .actor()
+            .call(move |conn| mangos_db::instance::update_instance_data(conn, instance_id, &data))
+    }
+}
+
+struct MysqlWorldVariableStore {
+    world: Arc<StartedDb>,
+}
+
+impl WorldVariableStore for MysqlWorldVariableStore {
+    fn load_saved_variables(
+        &self,
+    ) -> Result<Vec<mangos_db::world_variables::SavedVariable>, DbError> {
+        self.world
+            .actor
+            .call(mangos_db::world_variables::load_saved_variables)
+    }
+
+    fn save_saved_variable(&self, index: u32, value: u32) -> Result<(), DbError> {
+        self.world
+            .actor
+            .call(move |conn| mangos_db::world_variables::save_saved_variable(conn, index, value))
+    }
+}
+
+/// Saved-variable boot load (`ObjectMgr::LoadSavedVariable` — S14:
+/// `SELECT index, value FROM variables`, folded first-row-wins).
+fn load_initial_saved_vars(world: &StartedDb, log: &Log) -> std::collections::HashMap<u32, u32> {
+    match world
+        .actor
+        .call(mangos_db::world_variables::load_saved_variables)
+    {
+        Ok(rows) => {
+            let folded = mangos_db::world_variables::fold_saved_variables(&rows);
+            log.out(
+                Level::Minimal,
+                &format!(">> Loaded {} saved variables", folded.len()),
+            );
+            folded
+        }
+        Err(e) => {
+            log.out(Level::Error, &format!("saved variables load failed: {e}"));
+            std::collections::HashMap::new()
+        }
     }
 }
 

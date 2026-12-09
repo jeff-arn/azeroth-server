@@ -7,14 +7,20 @@
 //! regardless (several scripts act and still return
 //! `false`).
 
-use mangos_entities::unit::UnitVisibility;
+use mangos_entities::unit::{UnitBase, UnitVisibility};
 use mangos_guid::ObjectGuid;
 use mangos_protocol::update_field_table::offsets;
 
-use crate::content::{DONE, IN_PROGRESS};
+use crate::content::{
+    DONE, IN_PROGRESS, NAX_EVENT_DKWING_INTRO_2, NAX_GREET_DK_WING_INTRO, NAX_GREET_FAERLINA,
+    NAX_GREET_THADDIUS, NAX_SAY_KORT_TAUNT1,
+};
 use mangos_movement::movement_info::Position;
 
+use crate::escort::STATE_ESCORT_ESCORTING;
 use crate::map::Map;
+use crate::motion::{MOVE_PATHFINDING, MOVE_RUN_MODE};
+use crate::scripts::MonsterSayKind;
 
 /// Extra GM-on flag.
 const PLAYER_EXTRA_GM_ON: u32 = 0x0001;
@@ -153,7 +159,12 @@ impl Map {
             || self.brd_get_data(TYPE_RING_OF_LAW) == Some(DONE)
         {
             if let Some(grimstone) = self.brd_get_data64(NPC_GRIMSTONE) {
-                // UNMODELED: grimstone-arena entry (no Map helper).
+                // S19e (iii): `PlayerEnteredArena` (`blackrock_depths.cpp:526-543`)
+                // is a wipe-recovery re-entry arm (re-close the jail gate +
+                // re-engage the ring boss). It keys off `GroupIsWiped` /
+                // `RingBossGUID` tracking the BRD lane doesn't own, so the
+                // re-entry call stays unwired; the trigger still gates the
+                // event start above.
                 let _ = grimstone;
                 let _ = player;
             }
@@ -197,8 +208,14 @@ impl Map {
             TEMPSUMMON_DEAD_DESPAWN,
             0,
         ) {
-            // UNMODELED: SetWalk(false) + MoveWaypoint + GetContactPoint /
-            // MovePoint(1) (no movement model).
+            // S19e (i): `SetWalk(false)` + `MoveWaypoint()` defaults
+            // (start 0, repeat; `MotionMaster.h:137`) +
+            // `DoScriptText` (`blackrock_depths.cpp:1455-1484`).
+            // S19e (iii): the `GetContactPoint` + `MovePoint(1, ...)`
+            // leg stays unwired (no contact-point helper); the
+            // waypoint path carries the guard's walk.
+            self.set_walk(master, false);
+            self.creature_move_waypoint(master, 0, true);
             self.do_script_text(SAY_GUARD_AGGRO, master, None, -1);
             if let Some(slave) = self.summon_creature(
                 NPC_ANVILRAGE_GUARDMAN,
@@ -207,8 +224,8 @@ impl Map {
                 TEMPSUMMON_DEAD_DESPAWN,
                 0,
             ) {
-                // UNMODELED: MoveFollow(master, 2.0) (no movement model).
-                let _ = slave;
+                // S19e (i): `MoveFollow(master, 2.0f, 0)`.
+                self.creature_move_follow(slave, master, 2.0, 0.0);
             }
         }
         self.brd_set_data(TYPE_BRIDGE, DONE);
@@ -242,13 +259,22 @@ impl Map {
                 }
             }
             AREATRIGGER_STADIUM => {
+                const NPC_LORD_VICTOR_NEFARIUS: u32 = 10_162;
+                const NPC_REND_BLACKHAND: u32 = 10_429;
                 if self.brs_encounter(TYPE_STADIUM as usize) == IN_PROGRESS
                     || self.brs_encounter(TYPE_STADIUM as usize) == DONE
                 {
                     return false;
                 }
-                // UNMODELED: Nefarius (10162) / Rend (10429) Respawn()
-                // when not alive (no creature-respawn helper).
+                // S19e (i): Respawn Nefarius and Rend for the dialogue
+                // event when not alive (`instance_blackrock_spire.cpp:814-852`;
+                // `respawn_creature` no-ops on the living, matching the
+                // `IsAlive` guard).
+                for npc in [NPC_LORD_VICTOR_NEFARIUS, NPC_REND_BLACKHAND] {
+                    if let Some(guide) = self.brs_get_data64(npc) {
+                        let _ = self.respawn_creature(guide);
+                    }
+                }
                 self.brs_set_data(TYPE_STADIUM, IN_PROGRESS);
             }
             _ => {}
@@ -283,8 +309,11 @@ impl Map {
         if trigger_id != AT_ORB_OF_COMMAND {
             return false;
         }
-        // UNMODELED: GetCorpse + corpse map check (no corpse model);
-        // ResurrectPlayer(0.5) + SpawnCorpseBones (no resurrect helper).
+        // S19e (iii): `GetCorpse` + corpse map check
+        // (`instance_blackwing_lair.cpp:1042-1053`) need a corpse model
+        // the port doesn't own, and `ResurrectPlayer(0.5)` /
+        // `SpawnCorpseBones` have no resurrect helper; the dead
+        // rewarded carrier is relocated to the orb instead.
         let rewarded = self
             .player(player)
             .and_then(|p| p.quest_row(QUEST_BLACKHANDS_COMMAND))
@@ -334,7 +363,6 @@ impl Map {
         const NPC_KELTHUZAD: u32 = 15_990;
         const SAY_FAERLINA_GREET: i32 = 12_852;
         const SAY_THADDIUS_GREET: i32 = 13_091;
-        const SAY_KORT_TAUNT1: i32 = 13_038;
         if !self.unit_is_alive(player) {
             return false;
         }
@@ -360,8 +388,11 @@ impl Map {
                 }
             }
             AREATRIGGER_FAERLINA => {
-                // UNMODELED: Faerlina-greeted once-flag (no
-                // Naxxramas-state field; greet repeats per entry).
+                // S19e (i): `m_faerlinaHaveGreeted`
+                // (`instance_naxxramas.cpp:1383-1391`).
+                if !self.naxx_claim_greet(NAX_GREET_FAERLINA) {
+                    return false;
+                }
                 if let Some(faerlina) = self.find_creature_by_entry(NPC_FAERLINA) {
                     if self.unit_is_alive(faerlina) {
                         self.do_script_text(SAY_FAERLINA_GREET, faerlina, None, -1);
@@ -369,8 +400,11 @@ impl Map {
                 }
             }
             AREATRIGGER_THADDIUS_ENTRANCE => {
-                // UNMODELED: Thaddius-greeted once-flag (no
-                // Naxxramas-state field; greet repeats per entry).
+                // S19e (i): `m_thaddiusHaveGreeted`
+                // (`instance_naxxramas.cpp:1392-1400`).
+                if !self.naxx_claim_greet(NAX_GREET_THADDIUS) {
+                    return false;
+                }
                 if let Some(thaddius) = self.find_creature_by_entry(NPC_THADDIUS) {
                     if self.unit_is_alive(thaddius) {
                         self.do_script_text(SAY_THADDIUS_GREET, thaddius, None, -1);
@@ -378,13 +412,16 @@ impl Map {
                 }
             }
             AREATRIGGER_START_DK_WING
-                // UNMODELED: done-DK-wing-intro once-flag (no
-                // Naxxramas-state field) + intro-2 chain
-                // (ids dropped with the area trigger).
+                // S19e (i): `m_haveDoneDKWingIntro` + intro-2 chain
+                // (`instance_naxxramas.cpp:1401-1411,1343-1357`).
                 if self.naxx_encounter(TYPE_FOUR_HORSEMEN) != DONE => {
-                    if let Some(thane) = self.find_creature_by_entry(NPC_THANE) {
-                        self.do_script_text(SAY_KORT_TAUNT1, thane, None, -1);
+                    if !self.naxx_claim_greet(NAX_GREET_DK_WING_INTRO) {
+                        return false;
                     }
+                    if let Some(thane) = self.find_creature_by_entry(NPC_THANE) {
+                        self.do_script_text(NAX_SAY_KORT_TAUNT1, thane, None, -1);
+                    }
+                    self.naxx_schedule_event(NAX_EVENT_DKWING_INTRO_2, 5_500);
                 }
             _ => {}
         }
@@ -428,12 +465,19 @@ impl Map {
         {
             return true;
         }
-        // UNMODELED: trigger x/y/z (dispatcher passes
-        // only trigger_id); summons at (x, y - 15, z, 1.52).
+        // S19e (i): summon at the trigger's (x, y - 15, z, 1.52)
+        // (`sunken_temple.cpp:143-166`); the dispatcher passes only
+        // the id, so the row comes from `areatrigger_template` via
+        // the trigger store, falling back to the player's position.
+        let at = self.stores.area_triggers.get(trigger_id).cloned();
+        let base = at.map_or_else(
+            || self.unit_position(player).unwrap_or_default(),
+            |row| Position::new(row.x, row.y, row.z, 1.52),
+        );
         if self
             .summon_creature(
                 NPC_MALFURION,
-                Position::new(0.0, -15.0, 0.0, 1.52),
+                Position::new(base.x, base.y - 15.0, base.z, 1.52),
                 player,
                 TEMPSUMMON_CORPSE_DESPAWN,
                 0,
@@ -500,17 +544,23 @@ impl Map {
         const AREATRIGGER_TWIN_EMPERORS: u32 = 4047;
         const AREATRIGGER_SARTURA: u32 = 4052;
         // Stomach arms (4033 ground / 4034 air / 4036 knockback) ride the
-        // same trigger; positions come from the entry (see UNMODELED).
+        // same trigger.
         if trigger_id == AREATRIGGER_TWIN_EMPERORS || trigger_id == AREATRIGGER_SARTURA {
             if self.player_is_game_master(player) || !self.unit_is_alive(player) {
                 return false;
             }
             self.aq40_handle_temple_area_trigger(trigger_id);
         }
-        // UNMODELED: trigger x/y/z (dispatcher passes
-        // only trigger_id); the stomach-ground punt
-        // summon needs them.
-        self.aq40_handle_stomach_trigger(player, trigger_id, 0.0, 0.0, 0.0);
+        // S19e (i): the stomach-ground punt summon needs the trigger's
+        // x/y/z (`instance_temple_of_ahnqiraj.cpp:606-638`); the
+        // dispatcher passes only the id, so the row comes from
+        // `areatrigger_template` via the trigger store.
+        let (px, py, pz) = self
+            .stores
+            .area_triggers
+            .get(trigger_id)
+            .map_or((0.0, 0.0, 0.0), |row| (row.x, row.y, row.z));
+        self.aq40_handle_stomach_trigger(player, trigger_id, px, py, pz);
         false
     }
 
@@ -556,6 +606,13 @@ impl Map {
         const EVENT_ANTUSUL: u32 = 5;
         const NOT_STARTED: u32 = 0;
         const SAY_ANTUSUL_TRIGGER: i32 = 4166;
+        const NPC_SULITHUZ_BROODLING: u32 = 8138;
+        const BROODLING_POINTS: [(f32, f32, f32, f32); 4] = [
+            (1823.415161, 748.297485, 20.794931, 3.944444),
+            (1786.019165, 743.399048, 15.481779, 6.108652),
+            (1827.460571, 738.032410, 19.131363, 3.385939),
+            (1810.196533, 749.873220, 17.597878, 4.555309),
+        ];
         let _ = trigger_id;
         let Some(antusul) = self.nearest_creature_with_entry(player, NPC_ANTUSUL, 100.0) else {
             return false;
@@ -568,10 +625,30 @@ impl Map {
         }
         self.zf_set_data(EVENT_ANTUSUL, IN_PROGRESS);
         self.do_script_text(SAY_ANTUSUL_TRIGGER, antusul, None, -1);
-        // UNMODELED: 3x batching-interval delayed spawn
-        // (no timer model): 4x Sul'lithuz Broodling (8138)
-        // summons at fixed points + Antusul move to
-        // (1805.133667, 740.349304, 14.763382).
+        // S19e (i): 4x Sul'lithuz Broodling summons at the fixed
+        // points with zone combat + Antusul's `MovePoint(0, ...)`
+        // (`zulfarrak.cpp:591-630`). Timing deviation: the oracle
+        // delays the lambda `BATCHING_INTERVAL * 3` (no trigger-side
+        // timer exists), so the ambush fires on entry here.
+        for brood in BROODLING_POINTS {
+            if let Some(summoned) = self.summon_creature(
+                NPC_SULITHUZ_BROODLING,
+                Position::new(brood.0, brood.1, brood.2, brood.3),
+                antusul,
+                TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
+                0,
+            ) {
+                self.set_in_combat_with_zone(summoned);
+            }
+        }
+        self.creature_move_point(
+            antusul,
+            0,
+            Position::new(1805.133667, 740.349304, 14.763382, 0.0),
+            MOVE_PATHFINDING | MOVE_RUN_MODE,
+            0.0,
+            -10.0,
+        );
         true
     }
 
@@ -614,8 +691,9 @@ impl Map {
             .nearest_creature_with_entry(player, NPC_TWILIGHT_CORRUPTER, 350.0)
             .is_none()
         {
-            // UNMODELED: log error when the summon fails.
-            self.summon_creature(
+            // S19e (iii): the summon-failure error log (`duskwood.cpp:45`)
+            // stays dropped (no log seam on the trigger path).
+            if let Some(corrupter) = self.summon_creature(
                 NPC_TWILIGHT_CORRUPTER,
                 Position {
                     x: -10335.9,
@@ -626,9 +704,15 @@ impl Map {
                 player,
                 TEMPSUMMON_DEAD_DESPAWN,
                 0,
-            );
-            // UNMODELED: corrupter whisper ("Come, %s. See
-            // what the Nightmare brings...").
+            ) {
+                // S19e (i): `MonsterWhisper` (`duskwood.cpp:49-52`).
+                let name = self
+                    .player(player)
+                    .map(|p| p.unit.world.name.clone())
+                    .unwrap_or_default();
+                let text = format!("Come, {name}. See what the Nightmare brings...");
+                self.monster_say_text(corrupter, MonsterSayKind::Whisper, &text, Some(player));
+            }
         }
         false
     }
@@ -650,14 +734,15 @@ impl Map {
         const FACTION_HOSTILE: u32 = 54;
         const TEMPSUMMON_TIMED_OR_DEAD_DESPAWN: u32 = 1;
         let _ = trigger_id;
-        let _ = FACTION_HOSTILE;
         if !self.unit_is_alive(player)
+            || self.player_is_game_master(player)
             || !self.player_quest_incomplete(player, QUEST_RESUPPLYING_THE_EXCAVATION)
         {
             return false;
         }
-        // UNMODELED: quest-complete + send-quest-complete-event for
-        // 273 (no Map equivalent).
+        // S19e (i): `CompleteQuest` + `SendQuestCompleteEvent`
+        // (`loch_modan.cpp:132-139`, GM gate included).
+        self.trigger_complete_quest(player, QUEST_RESUPPLYING_THE_EXCAVATION);
         let Some(huldar) = self.nearest_creature_with_entry(player, NPC_HULDAR, 60.0) else {
             return false;
         };
@@ -670,14 +755,21 @@ impl Map {
         if !self.unit_is_alive(miran) {
             return false;
         }
-        // UNMODELED: Miran escort-state screen (no
-        // escort-state helper).
+        // S19e (i): escort collision screen — Miran on the
+        // Protecting-the-Shipment escort skips the ambush
+        // (`loch_modan.cpp:157-166`).
+        if self.escort_has_state(miran, STATE_ESCORT_ESCORTING) {
+            return false;
+        }
         if self.ai_in_combat(miran) || self.ai_in_combat(huldar) {
             return true;
         }
         if let Some(saean) = self.nearest_creature_with_entry(player, NPC_SAEAN, 60.0) {
             if self.unit_is_alive(saean) {
-                // UNMODELED: temporary hostile faction for Saean.
+                // S19e (i): `SetFactionTemporary(FACTION_HOSTILE,
+                // TEMPFACTION_RESTORE_RESPAWN)` (`loch_modan.cpp:173-174`).
+                const TEMPFACTION_RESTORE_RESPAWN: u32 = 0x01;
+                self.set_faction_temporary(saean, FACTION_HOSTILE, TEMPFACTION_RESTORE_RESPAWN);
                 if self
                     .nearest_creature_with_entry(saean, NPC_DARK_IRON_AMBUSHER, 100.0)
                     .is_none()
@@ -706,7 +798,9 @@ impl Map {
                         TEMPSUMMON_TIMED_OR_DEAD_DESPAWN,
                         25_000,
                     );
-                    // UNMODELED: Saean attacks Miran.
+                    // S19e (i): Saean focuses Miran
+                    // (`loch_modan.cpp:184`).
+                    self.attack_start(saean, miran);
                 } else {
                     return false;
                 }
@@ -725,8 +819,18 @@ impl Map {
         const TEMPSUMMON_MANUAL_DESPAWN: u32 = 8;
         let _ = trigger_id;
         let _ = QUEST_STORMWIND_RENDEZVOUS;
-        // UNMODELED: patch/config early-out for
-        // accurate-PvE-events.
+        // S19e (iii): this whole body is the pre-1.12 Windsor-spawn path
+        // (`quest_stormwind_rendezvous.cpp`, `AreaTrigger_at_stormwind_gates`):
+        // upstream it early-outs when `GetWowPatch() >= WOW_PATCH_112 &&
+        // ACCURATE_PVE_EVENTS`, and this port targets 1.12.1 with no
+        // accurate-PvE-events knob (`map.rs` carries `wow_patch` but no
+        // such toggle). The quest gate (`IsCurrentQuest(6402)` or
+        // rewarded-6402-without-6403), the 15-minute global-spawn
+        // cooldown, and the AI wiring below (player/squire guids, mount,
+        // walk, run speed, `MovePoint(0)`, questgiver-flag removal) stay
+        // unwired with it; the live post-1.12 Windsor quest lane in
+        // `cai_ek_instances.rs` is the supported path, and this lenient
+        // spawn is kept as-is.
         // `player_is_game_master` is private in area_triggers.rs; inlined here.
         if !self.unit_is_alive(player)
             || self
@@ -735,9 +839,6 @@ impl Map {
         {
             return false;
         }
-        // UNMODELED: quest gate (current-quest/reward-status for
-        // 6402/6403; no Map equivalent).
-        // UNMODELED: Windsor spawn cooldown gate (15 min).
         if self
             .nearest_creature_with_entry(player, NPC_REGINALD_WINDSOR, 200.0)
             .is_some()
@@ -759,9 +860,7 @@ impl Map {
             )
             .is_some()
         {
-            // UNMODELED: Windsor AI wiring (player/squire guids), mount,
-            // walk, speed, move to waypoint 0, questgiver-flag removal and
-            // the cooldown store.
+            // (S19e (iii): pre-1.12 wiring, see the function-head note.)
             return true;
         }
         false
@@ -778,6 +877,10 @@ impl Map {
         const MDQP_WAITING: u32 = 4;
         const MDQP_TELEPORT_BACK: u32 = 5;
         const MDQP_PREPARE_TO_ARRIVE: u32 = 0;
+        /// `UNIT_FLAG_NOT_ATTACKABLE_1` (`UnitDefines.h:548`).
+        const UNIT_FLAG_NOT_ATTACKABLE_1: u32 = 0x80;
+        /// `UNIT_FLAG_IMMUNE_TO_NPC` (`UnitDefines.h:572`).
+        const UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0200;
         let _ = trigger_id;
         let _ = MDQP_PREPARE_TO_ARRIVE;
         if !self.unit_is_alive(player)
@@ -788,8 +891,9 @@ impl Map {
         {
             return false;
         }
-        // UNMODELED: quest-complete + send-quest-complete-event for
-        // 1265.
+        // S19e (i): `CompleteQuest` + `SendQuestCompleteEvent`
+        // (`dustwallow_marsh.cpp:205-215`).
+        self.trigger_complete_quest(player, QUEST_MISSING_DIPLO_PT14);
         match self.nearest_creature_with_entry(player, NPC_TERVOSH, 15.0) {
             None => {
                 let Some(tervosh) = self.summon_creature(
@@ -806,10 +910,16 @@ impl Map {
                 ) else {
                     return false;
                 };
-                // UNMODELED: not-attackable + immune-to-NPC flags.
-                // UNMODELED: Tervosh event-started flag (no begin-event
-                // helper; `tervosh_reset` only clears it).
-                let _ = tervosh;
+                // S19e (i): `UNIT_FLAG_NOT_ATTACKABLE_1 |
+                // UNIT_FLAG_IMMUNE_TO_NPC` + `m_eventStarted`
+                // (`dustwallow_marsh.cpp:224-228`).
+                let flags = self.object_get_field(tervosh, offsets::UNIT_FIELD_FLAGS);
+                let _ = self.object_set_field(
+                    tervosh,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    flags | UNIT_FLAG_NOT_ATTACKABLE_1 | UNIT_FLAG_IMMUNE_TO_NPC,
+                );
+                self.tervosh_mark_event_started(tervosh);
             }
             Some(tervosh) => {
                 let phase = self.tervosh_current_phase(tervosh);
@@ -830,9 +940,17 @@ impl Map {
                     ) else {
                         return false;
                     };
-                    // UNMODELED: flags + 3000 ms phase-delay timer,
-                    // prepare-to-arrive phase, event-started flag (no
-                    // begin-event helper).
+                    // S19e (i): same flags as the first summon +
+                    // `MDQP_PREPARE_TO_ARRIVE` with the 3000 ms arrive
+                    // delay and the event started
+                    // (`dustwallow_marsh.cpp:243-254`).
+                    let flags = self.object_get_field(new_tervosh, offsets::UNIT_FIELD_FLAGS);
+                    let _ = self.object_set_field(
+                        new_tervosh,
+                        u32::from(offsets::UNIT_FIELD_FLAGS),
+                        flags | UNIT_FLAG_NOT_ATTACKABLE_1 | UNIT_FLAG_IMMUNE_TO_NPC,
+                    );
+                    self.tervosh_begin_arrival(new_tervosh);
                     self.set_visibility(new_tervosh, UnitVisibility::Off);
                 }
             }
@@ -845,6 +963,8 @@ impl Map {
     // (14524/14525/14526) unless Hastat is already near.
     // Returns `true` on the summon arm, `false` otherwise.
     fn at_irontree_wood(&mut self, player: ObjectGuid, trigger_id: u32) -> bool {
+        /// `CLASS_HUNTER` (u8 3; lane-local class const).
+        const AT_CLASS_HUNTER: u8 = 3;
         const AT_IRONTREE_WOOD: u32 = 3587;
         const QUEST_THE_ANCIENT_LEAF: u32 = 7632;
         const NPC_VARTRUS_THE_ANCIENT: u32 = 14524;
@@ -854,11 +974,12 @@ impl Map {
         if trigger_id != AT_IRONTREE_WOOD {
             return false;
         }
-        // UNMODELED: hunter-class check (no class
-        // helper; cf. NEEDS-MAP-HELPER precedent in content.rs).
-        if self
-            .player(player)
-            .is_some_and(|p| p.quest_status(QUEST_THE_ANCIENT_LEAF) == 1)
+        // S19e (i): hunter-class gate (`felwood.cpp:558-577`).
+        let is_hunter = self.unit_base(player).map_or(0, UnitBase::class) == AT_CLASS_HUNTER;
+        if is_hunter
+            && self
+                .player(player)
+                .is_some_and(|p| p.quest_status(QUEST_THE_ANCIENT_LEAF) == 1)
         {
             if self
                 .nearest_creature_with_entry(player, NPC_HASTAT_THE_ANCIENT, 100.0)
@@ -942,11 +1063,25 @@ impl Map {
                 .nearest_creature_with_entry(player, NPC_LARKORWI_MATE, 25.0)
                 .is_none()
         {
-            // UNMODELED: static per-trigger 60 s cooldown map.
-            // UNMODELED: trigger x/y/z (summons at the trigger facing
-            // 3.3); the dispatcher passes only trigger_id, so summon at the
-            // triggering player instead.
-            let at = self.object_position(player).unwrap_or_default();
+            // S19e (i): static per-trigger 60 s cooldown map
+            // (`ungoro_crater.cpp:333-344`).
+            let next_allowed = self
+                .trigger_cooldown_until
+                .get(&trigger_id)
+                .copied()
+                .unwrap_or(0);
+            if self.now_unix < next_allowed {
+                return false;
+            }
+            self.trigger_cooldown_until
+                .insert(trigger_id, self.now_unix + 60);
+            // S19e (i): summon at the trigger's (x, y, z) facing 3.3;
+            // the row comes from `areatrigger_template` via the
+            // trigger store, falling back to the triggering player.
+            let at = self.stores.area_triggers.get(trigger_id).map_or_else(
+                || self.object_position(player).unwrap_or_default(),
+                |row| Position::new(row.x, row.y, row.z, 3.3),
+            );
             self.summon_creature(
                 NPC_LARKORWI_MATE,
                 Position {
@@ -978,10 +1113,13 @@ impl Map {
         let _ = player;
         for row in TRIGGER_ORPHAN_SPELL {
             if trigger_id == row[0] {
-                // UNMODELED: minipet entry check (no minipet model; cf.
-                // customs.rs precedent, treated as absent).
-                // UNMODELED: area-explored-or-event check (no Map equivalent;
-                // NEEDS-MAP-HELPER precedent in content.rs).
+                // S19e (iii): `GetMiniPet()->GetEntry()` has no minipet
+                // model (`areatrigger_scripts.cpp:43-53`); treated as
+                // absent per the `customs/effect_dummy.rs:326` precedent,
+                // so the credit arm can never fire. The
+                // `AreaExploredOrEventHappens` call rides the dead minipet
+                // check and stays unwired with it (calling it
+                // unconditionally would wrongly credit).
                 break;
             }
         }
@@ -1000,5 +1138,27 @@ impl Map {
             self.quest_kill_credit_one(player, ObjectGuid::EMPTY, NPC_RAVENHOLDT);
         }
         false
+    }
+
+    /// `Player::CompleteQuest` + `SendQuestCompleteEvent` subset for
+    /// area triggers (S19e): mark the quest complete and emit
+    /// `SMSG_QUESTUPDATE_COMPLETE` (same packet shape as the
+    /// `area_explored_or_event_happens` completion tail).
+    fn trigger_complete_quest(&mut self, player: ObjectGuid, quest_id: u32) {
+        use mangos_protocol::buffer::PacketWriter;
+        use mangos_protocol::world::WorldPacket;
+        let done = self
+            .player_mut(player)
+            .is_some_and(|p| p.complete_quest(quest_id));
+        if done {
+            let mut writer = PacketWriter::new();
+            writer.write_u32_le(quest_id);
+            let mut packet = WorldPacket::new(
+                mangos_protocol::opcode_table::opcode_id::SMSG_QUESTUPDATE_COMPLETE,
+            );
+            packet.take_writer(writer);
+            self.events
+                .push(crate::map::MapEvent::Packet { to: player, packet });
+        }
     }
 }

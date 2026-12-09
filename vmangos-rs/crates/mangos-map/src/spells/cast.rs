@@ -3,6 +3,19 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// `SPELL_RANGE_IDX_COMBAT` (`SpellDefines.h:205`,
+/// melee combat range): drives the facing gate.
+const SPELL_RANGE_IDX_COMBAT: u32 = 2;
+/// `SPELL_CUSTOM_FACE_TARGET` (`SpellDefines.h:955`):
+/// the custom-bit half of the facing gate.
+const SPELL_CUSTOM_FACE_TARGET: u32 = 0x080;
+/// `SPELL_ATTR_ON_NEXT_SWING` (`SpellDefines.h:787`,
+/// D5): next-swing spells skip the range/facing tail.
+const SPELL_ATTR_ON_NEXT_SWING: u32 = 0x0000_0400;
+/// `SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE`
+/// (`SpellDefines.h:779`, D5).
+const SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE: u32 = 0x0000_0004;
+
 impl Map {
     #[allow(clippy::too_many_lines)] // one prepare path
     pub fn cast_spell(
@@ -243,11 +256,23 @@ impl Map {
                 }
             }
         }
+        // Target-faces-caster gate (`Spell.cpp:5780`):
+        // the exact-attribute shape (`Attributes ==
+        // 0x150010`) fails `SPELL_FAILED_NOT_INFRONT`
+        // unless the unit target has the caster in its
+        // front arc. Orientation only, like the behind
+        // gate above; it runs inside `check_target`
+        // (after the immunity gate, as in the oracle).
         // Target validation (subset of CheckCast target
         // rules driven by effect 0's implicit target).
-        if let CastOutcome::Failed(reason) =
-            self.check_target(caster, &spell, target, &mut applied_mods, options.triggered)
-        {
+        if let CastOutcome::Failed(reason) = self.check_target(
+            caster,
+            &spell,
+            target,
+            &mut applied_mods,
+            options.triggered,
+            options.triggered_by_aura,
+        ) {
             return fail(self, reason);
         }
         // Auto-downrank miss: no chain rank qualifies
@@ -293,7 +318,13 @@ impl Map {
         let position = self.unit_position(caster).unwrap_or_default();
         let from_proc = self.in_proc_cast;
         let (proc_attacker_flags, proc_victim_flags, can_trigger_procs) =
-            crate::procs::spell_proc_context(&spell, options.triggered, from_proc);
+            crate::procs::spell_proc_context(
+                &spell,
+                options.triggered,
+                from_proc,
+                options.cast_item.is_some(),
+                original_caster.is_some_and(ObjectGuid::is_game_object),
+            );
         let cast = ActiveCast {
             spell_id,
             target,
@@ -471,13 +502,48 @@ impl Map {
     }
 
     #[allow(clippy::too_many_lines)] // one check-target path
-    fn check_target(
+    /// Pet-target arm (`Spell.cpp:5679-5700`, D1):
+    /// `Some(failure)` fails the cast, `None` passes.
+    /// The charm fallback has no Rust runtime
+    /// (recorded deviation).
+    fn check_caster_pet_target(
+        &mut self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        triggered_by_aura: bool,
+    ) -> Option<CastOutcome> {
+        let silent = || {
+            CastOutcome::Failed(if triggered_by_aura {
+                cast_result::FAILED_DONT_REPORT
+            } else {
+                cast_result::FAILED_NO_PET
+            })
+        };
+        let Some(pet) = self.pet_of(caster) else {
+            return Some(silent());
+        };
+        if !self.unit_is_alive(pet) {
+            return Some(if triggered_by_aura {
+                CastOutcome::Failed(cast_result::FAILED_DONT_REPORT)
+            } else {
+                CastOutcome::Failed(cast_result::FAILED_TARGETS_DEAD)
+            });
+        }
+        if !spell.ignore_line_of_sight() && !self.unit_los_clear(pet, caster) {
+            return Some(CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT));
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_lines)] // one target-validation path
+    pub(crate) fn check_target(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
         target: CastTarget,
         applied_mods: &mut Vec<(u32, u8)>,
         triggered: bool,
+        triggered_by_aura: bool,
     ) -> CastOutcome {
         if let Some(outcome) =
             self.check_spell_loot_target(caster, spell, target, applied_mods, triggered)
@@ -486,7 +552,7 @@ impl Map {
         }
         // Resurrect corpse arm: a corpse target must
         // resolve to a corpse on this map (range to the
-        // corpse; LOS is unwired in this module).
+        // corpse plus the `Spell.cpp:5916` LOS arm).
         // Unit/self shapes keep the generic arms below
         // (the effect itself no-ops on living targets).
         if spell
@@ -514,7 +580,28 @@ impl Map {
             if range > 0.0 && dist > range {
                 return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
             }
+            // Resurrect-corpse LOS (`Spell.cpp:5916`):
+            // the corpse must be in LOS of the caster
+            // unless the spell ignores LOS.
+            if !spell.ignore_line_of_sight() && !self.corpse_los_clear(corpse_guid, caster) {
+                return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
+            }
             return CastOutcome::Started;
+        }
+        // Pet-target presence/vitality/LOS (`Spell.cpp:5679-5700`,
+        // D1): any effect aimed at the caster's pet needs a
+        // living pet in LOS unless the spell ignores LOS. The
+        // charm fallback (`GetCharm`) has no Rust runtime
+        // (recorded deviation). Aura-triggered casts fail
+        // silently (`DONT_REPORT`), like the oracle.
+        if spell
+            .effects
+            .iter()
+            .any(|e| e.implicit_target_a == tgt::UNIT_CASTER_PET)
+            && let Some(pet_outcome) =
+                self.check_caster_pet_target(caster, spell, triggered_by_aura)
+        {
+            return pet_outcome;
         }
         let mode = spell
             .effects
@@ -564,7 +651,29 @@ impl Map {
             // Script AoE at the caster: no explicit
             // target is required; victim selection runs
             // at fill time under script-target bounds.
-            | tgt::ENEMY_AOE_AT_SRC_LOC_SCRIPT => CastOutcome::Started,
+            | tgt::ENEMY_AOE_AT_SRC_LOC_SCRIPT
+            // S9c shapes: the 54 cone shares the 24
+            // check; party/raid/self-range shapes are
+            // caster-centered; the oracle-empty shapes
+            // (11/19/58/59/62/63) start with no
+            // victims.
+            | tgt::ENUM_UNITS_ENEMY_IN_CONE_54
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
+            | tgt::ENUM_UNITS_RAID_WITHIN_CASTER_RANGE
+            | tgt::ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE
+            // Chain near-caster selects (S9x1): the
+            // initial target is picked server-side, so
+            // no explicit target is required; mode 4 has
+            // no fill case and lands on nobody.
+            | tgt::UNIT_ENEMY_NEAR_CASTER
+            | tgt::UNIT_FRIEND_NEAR_CASTER
+            | tgt::UNIT_NEAR_CASTER
+            | tgt::UNIT_RAID_NEAR_CASTER
+            | tgt::ENUM_UNITS_FRIEND_IN_CONE
+            | tgt::PLAYER_RAID_NYI
+            | tgt::TARGET_UNK_19
+            | tgt::LOCATION_UNIT_POSITION => CastOutcome::Started,
             // Ground enumerations: destination comes
             // from the client (or the caster for
             // scripted casts); range gates to the
@@ -580,6 +689,12 @@ impl Map {
             | tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_DYNOBJ_LOCATION
             | tgt::ENUM_UNITS_FRIEND_AOE_AT_DYNOBJ_LOCATION
+            // S9c: the dest script AoE (8) and the
+            // database-dest B-combos (17) range-gate a
+            // client dest the same way; other targets
+            // start and center server-side.
+            | tgt::ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC
+            | tgt::LOCATION_DATABASE
             | tgt::LOCATION_CASTER_FISHING_SPOT => {
                 if let CastTarget::Dest(pos) = target {
                     let range = self.apply_spell_mod(
@@ -597,10 +712,56 @@ impl Map {
                     if dist > range {
                         return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
                     }
+                    // Ground-destination LOS
+                    // (`Spell.cpp:5797`): player casts
+                    // check the destination unless the
+                    // spell ignores LOS. Applies to
+                    // triggered casts too, as in the
+                    // oracle. D6: the oracle skips the
+                    // dest range arm for unset (0,0,0)
+                    // dests (`Spell.cpp:7017`); the Rust
+                    // `Dest` always carries client
+                    // coords (no unset shape), so the
+                    // guard has no counterpart —
+                    // recorded permanent deviation.
+                    if caster.is_player()
+                        && !spell.ignore_line_of_sight()
+                        && !self.point_los_clear(caster, pos.x, pos.y, pos.z + 2.0)
+                    {
+                        return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
+                    }
                 }
                 CastOutcome::Started
             }
-            tgt::UNIT_ENEMY | tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_FRIEND_CHAIN_HEAL | tgt::UNIT_RAID | tgt::UNIT_RAID_AND_CLASS => {
+            // Script-near-caster shapes (46, D37(1); 40, S12 GO
+            // entity, D37(3)): rowless casts fail closed
+            // (`CheckScriptTargeting`, `Spell.cpp:650-665`,
+            // cast fails `:2936-2943`); with rows the cast starts
+            // and the fill resolves the nearest row (creature rows
+            // ride the unit victims; GO rows resolve via
+            // `nearest_script_target_go` — GO victims cannot ride
+            // the unit victim list, see the narrowed remainder at
+            // the victim fill).
+            tgt::LOCATION_SCRIPT_NEAR_CASTER | tgt::GAMEOBJECT_SCRIPT_NEAR_CASTER => {
+                if self.stores.spell_script_targets.get(spell.id).is_empty() {
+                    return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                }
+                CastOutcome::Started
+            }
+            // S9c single-select shapes (38/53) ride the
+            // explicit-unit arm: without a unit target
+            // the cast fails instead of hitting the
+            // caster. The 38 shape additionally fails
+            // closed with no script rows
+            // (`CheckScriptTargeting`, `Spell.cpp:650-665`,
+            // cast fails `:2936-2943`); the fill
+            // validates the row entry match (S9d).
+            tgt::UNIT_ENEMY | tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_FRIEND_CHAIN_HEAL | tgt::UNIT_RAID | tgt::UNIT_RAID_AND_CLASS | tgt::UNIT_SCRIPT_NEAR_CASTER | tgt::LOCATION_CASTER_TARGET_POSITION => {
+                if mode == tgt::UNIT_SCRIPT_NEAR_CASTER
+                    && self.stores.spell_script_targets.get(spell.id).is_empty()
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                }
                 let CastTarget::Unit(victim) = target else {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_IMPLICIT_TARGETS);
                 };
@@ -617,6 +778,25 @@ impl Map {
                         .is_some_and(|p| p.player.unit.is_alive());
                 if !alive {
                     return CastOutcome::Failed(cast_result::FAILED_TARGETS_DEAD);
+                }
+                // Unit LOS gate (`Spell.cpp:5621`): a
+                // non-triggered cast on another unit
+                // needs static-tree LOS unless the spell
+                // ignores LOS. Self casts skip, as in the
+                // oracle (`non_caster_target`; D5: the
+                // `IsSpellWithCasterSourceTargetsOnly`
+                // exemption (`SpellEntry.h:296`) needs no
+                // counterpart — none of this arm's modes
+                // (enemy/friendly/unit/chain/raid/38/53)
+                // is a caster-source mode, so the
+                // exemption can never fire here; proved
+                // equivalent).
+                if !triggered
+                    && victim != caster
+                    && !spell.ignore_line_of_sight()
+                    && !self.unit_los_clear(caster, victim)
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
                 }
                 // Creature-type gate: explicit non-caster
                 // targets only; players get the dedicated
@@ -640,6 +820,18 @@ impl Map {
                         ))
                 {
                     return CastOutcome::Failed(cast_result::FAILED_TARGET_AURASTATE);
+                }
+                // Target-faces-caster gate
+                // (`Spell.cpp:5780`): the exact-attribute
+                // shape (`Attributes == 0x150010`) fails
+                // `SPELL_FAILED_NOT_INFRONT` unless the
+                // unit target has the caster in its front
+                // arc. Orientation only.
+                if victim != caster
+                    && spell.attributes == 0x0015_0010
+                    && !self.has_in_arc(victim, caster, std::f32::consts::PI)
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_NOT_INFRONT);
                 }
                 if mode == tgt::UNIT_ENEMY && !Self::is_hostile_pair(caster, victim) {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
@@ -671,19 +863,60 @@ impl Map {
                     return CastOutcome::Failed(cast_result::FAILED_AURA_BOUNCED);
                 }
                 let cpos = self.unit_position(caster).unwrap_or_default();
+                // Next-swing spells skip the range/facing
+                // tail (`Spell.cpp:6957`, D5).
+                let next_swing = spell.attributes
+                    & (SPELL_ATTR_ON_NEXT_SWING | SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE)
+                    != 0;
+                // Facing gate (`CheckRange`,
+                // `Spell.cpp:6936-7013`, reached only
+                // when `!m_IsTriggeredSpell` per
+                // `Spell.cpp:5833`): melee combat-range
+                // spells (any caster) and
+                // face-target-custom player casts need
+                // the caster facing the target. Pure
+                // orientation math (`is_facing_target`,
+                // the `IsFacingTarget` parity) — never
+                // conflated with vmap LOS.
+                let need_face = !triggered
+                    && (spell.range_index == SPELL_RANGE_IDX_COMBAT
+                        || (caster.is_player()
+                            && spell.custom & SPELL_CUSTOM_FACE_TARGET != 0));
+                // D4: combat-range facing fails before
+                // range (`Spell.cpp:6961` precedes
+                // `:7017`); non-combat keeps the
+                // oracle's range-then-face order.
+                if !next_swing
+                    && victim != caster
+                    && spell.range_index == SPELL_RANGE_IDX_COMBAT
+                    && need_face
+                    && !self.is_facing_target(caster, victim)
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_UNIT_NOT_INFRONT);
+                }
                 // Range mod (range checks never drop charges).
-                let range = self.apply_spell_mod(
-                    caster,
-                    spell,
-                    spellmod::RANGE,
-                    spell.range_max(&self.stores.spells.tables),
-                    false,
-                    Some(applied_mods),
-                ) + self.bounding_radius_of(caster)
-                    + self.bounding_radius_of(victim);
-                let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();
-                if dist > range {
-                    return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
+                if !next_swing {
+                    let range = self.apply_spell_mod(
+                        caster,
+                        spell,
+                        spellmod::RANGE,
+                        spell.range_max(&self.stores.spells.tables),
+                        false,
+                        Some(applied_mods),
+                    ) + self.bounding_radius_of(caster)
+                        + self.bounding_radius_of(victim);
+                    let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();
+                    if dist > range {
+                        return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
+                    }
+                }
+                if !next_swing
+                    && victim != caster
+                    && spell.range_index != SPELL_RANGE_IDX_COMBAT
+                    && need_face
+                    && !self.is_facing_target(caster, victim)
+                {
+                    return CastOutcome::Failed(cast_result::FAILED_UNIT_NOT_INFRONT);
                 }
                 CastOutcome::Started
             }
@@ -924,6 +1157,28 @@ impl Map {
             .is_some_and(|cast| cast.channeling && !cast.triggered);
         if live {
             self.cancel_cast(caster, true);
+        }
+    }
+
+    /// Channel-flag interrupt
+    /// (`InterruptSpellsWithChannelFlags`,
+    /// `SpellCaster.cpp:1775`): interrupts the caster's
+    /// live channeled cast when its
+    /// `ChannelInterruptFlags` carry `flags`
+    /// (mount/dismount arms). Only the channeled slot
+    /// is read — preparing casts are untouched like
+    /// the oracle.
+    pub(crate) fn interrupt_channeled_with_flags(&mut self, caster: ObjectGuid, flags: u32) {
+        let hit = self.casts.get(&caster).is_some_and(|cast| {
+            cast.channeling
+                && self
+                    .stores
+                    .spells
+                    .get(cast.spell_id)
+                    .is_some_and(|spell| spell.channel_interrupt_flags & flags != 0)
+        });
+        if hit {
+            self.end_channel(caster, true);
         }
     }
 
@@ -1254,7 +1509,21 @@ impl Map {
         if self.unit_base(hit.caster).is_none() && !self.gameobjects.contains_key(&hit.caster) {
             return;
         }
-        if self.unit_base(hit.victim).is_some() {
+        // Landing revalidation (`CheckAtDelay`,
+        // `Spell.cpp:1158-1181`): immunity gained
+        // mid-flight, an evading victim, or a failed
+        // creature-type gate converts the hit to a
+        // miss. The finish tail still runs; no second
+        // GO packet is sent.
+        let hostile = !spell_is_positive_for_target(&spell);
+        #[allow(clippy::cast_possible_wrap)]
+        let school_mask = 1i32 << spell.school;
+        let delayed_miss = hit.victim != hit.caster
+            && (self.is_immune_to_spell(hit.victim, &spell, false)
+                || (hostile && self.is_immune_to_damage(hit.victim, school_mask, Some(&spell)))
+                || !self.check_target_creature_type(&spell, hit.victim))
+            || (hit.victim.is_creature() && self.is_in_evade_mode(hit.victim));
+        if !delayed_miss && self.unit_base(hit.victim).is_some() {
             // Delayed hits never carry the aborting
             // arm (channeled casts land immediately),
             // so the flag is dropped here.
@@ -1276,6 +1545,7 @@ impl Map {
                 hit.triggered_by_aura_spell,
                 hit.triggered_by_spell,
                 hit.script_effect_pick,
+                hit.damage_multiplier,
             );
         }
         if hit.finish {
@@ -1345,6 +1615,79 @@ impl Map {
         None
     }
 
+    /// Cast-time LOS helpers (`Map::isInLineOfSight`
+    /// static half, `Map.cpp:3041`; the dynamic-tree
+    /// half is S3 and fails open here, exactly like a
+    /// missing tile). Heights follow the oracle:
+    /// caster collision height (`GetCollisionHeight`),
+    /// unit/corpse target +1.0 (`GetLosCheckPosition`),
+    /// ground destination +2.0 (the `IsWithinLOS`
+    /// default). M2 models count (`ignoreM2Model`
+    /// defaults true at the oracle seam). Vmap-wide
+    /// gating is the helper's own fail-open
+    /// (`vmap.enableLOS` off or no tiles → clear).
+    /// Caster collision height (model height x scale;
+    /// 1.0 for non-unit casters, as in
+    /// `IsWithinLOSAtPosition`).
+    fn los_caster_height(&self, caster: ObjectGuid) -> f32 {
+        self.unit_base(caster)
+            .map_or(1.0, |u| u.model_collision_height)
+    }
+
+    /// Unit-target LOS (`Spell.cpp:5621`).
+    fn unit_los_clear(&mut self, caster: ObjectGuid, victim: ObjectGuid) -> bool {
+        let (Some(cpos), Some(vpos)) = (self.unit_position(caster), self.unit_position(victim))
+        else {
+            return false;
+        };
+        self.is_in_line_of_sight(
+            cpos.x,
+            cpos.y,
+            cpos.z + self.los_caster_height(caster),
+            vpos.x,
+            vpos.y,
+            vpos.z + 1.0,
+            true,
+        )
+    }
+
+    /// Ground-destination LOS (`Spell.cpp:5797`).
+    fn point_los_clear(&mut self, caster: ObjectGuid, x: f32, y: f32, z: f32) -> bool {
+        let Some(cpos) = self.unit_position(caster) else {
+            return false;
+        };
+        self.is_in_line_of_sight(
+            cpos.x,
+            cpos.y,
+            cpos.z + self.los_caster_height(caster),
+            x,
+            y,
+            z,
+            true,
+        )
+    }
+
+    /// Resurrect-corpse LOS (`Spell.cpp:5916`):
+    /// corpse check position to caster check
+    /// position, both +1.0.
+    fn corpse_los_clear(&mut self, corpse: ObjectGuid, caster: ObjectGuid) -> bool {
+        let (Some(corpse_pos), Some(caster_pos)) = (
+            self.corpses.get(&corpse).map(|c| c.world.position()),
+            self.unit_position(caster),
+        ) else {
+            return false;
+        };
+        self.is_in_line_of_sight(
+            corpse_pos.x,
+            corpse_pos.y,
+            corpse_pos.z + 1.0,
+            caster_pos.x,
+            caster_pos.y,
+            caster_pos.z + 1.0,
+            true,
+        )
+    }
+
     /// Check-target-creature-type: aura 8179 exempts
     /// the target; Curse of Doom (603) refuses
     /// player-owned targets outright and widens to
@@ -1402,6 +1745,112 @@ impl Map {
             }
             if let Some(player) = self.player_mut(caster) {
                 changes.extend(player.destroy_item_count(*reagent as u32, spell.reagent_counts[i]));
+            }
+        }
+        if !changes.is_empty() {
+            self.events.push(MapEvent::ItemCountsChanged {
+                player: caster,
+                changes,
+            });
+        }
+    }
+
+    /// Ammo consumption (`Spell.cpp:5304`, S9x1):
+    /// player-only, exempt ids (Blind 2094, Net-o-Matic
+    /// 13099/13119, Expose Weakness 23577), ranged
+    /// attacks only. The ranged gate mirrors
+    /// `GetWeaponAttackType` (`SpellEntry.cpp:431`):
+    /// ranged damage class, or auto-repeat (wands) —
+    /// never the uses-ranged-slot packet attribute.
+    /// Wands take no ammo (the oracle early-returns —
+    /// closes the D36 wand item). Stackable thrown
+    /// loses one equipped round and pouch ammo is
+    /// destroyed via the inventory. Non-stackable
+    /// thrown loses 1 durability point on the equipped
+    /// row (`Player.cpp:4933`, S9x2; zero-durability
+    /// mod-stripping stays unmodeled).
+    pub(crate) fn take_ammo(&mut self, caster: ObjectGuid, spell: &SpellEntry) {
+        const EQUIPMENT_SLOT_RANGED: u8 = 17;
+        const INVTYPE_THROWN: u32 = 25;
+        const ITEM_CLASS_WEAPON: u32 = 2;
+        const SUBCLASS_WAND: u32 = 19;
+        // `SPELL_ATTR_EX2_AUTO_REPEAT` (wands),
+        // `SpellDefines.h:858`.
+        const ATTR_EX2_AUTO_REPEAT: u32 = 0x20;
+        // Ranged-attack gate: `GetWeaponAttackType`
+        // (`SpellEntry.cpp:431`) reads ranged for the
+        // ranged damage class and for auto-repeat
+        // (wands); everything else is main/off-hand.
+        let ranged = spell.dmg_class == dmg_class::RANGED
+            || spell.attributes_ex2 & ATTR_EX2_AUTO_REPEAT != 0;
+        if !caster.is_player() || !ranged {
+            return;
+        }
+        if matches!(spell.id, 2094 | 13099 | 13119 | 23577) {
+            return;
+        }
+        let ranged_id = self.player(caster).and_then(|p| {
+            p.deferred
+                .inventory
+                .iter()
+                .find(|row| row.bag == 0 && row.slot == EQUIPMENT_SLOT_RANGED)
+                .map(|row| row.item.item_id)
+        });
+        let Some(ranged_id) = ranged_id else {
+            return;
+        };
+        let Some(weapon) = self.stores.item_prototypes.get(ranged_id) else {
+            return;
+        };
+        // Wands don't have ammo.
+        if weapon.class == ITEM_CLASS_WEAPON && weapon.subclass == SUBCLASS_WAND {
+            return;
+        }
+        let mut changes: Vec<(u32, u32)> = Vec::new();
+        if weapon.inventory_type == INVTYPE_THROWN {
+            // Equipped-row mutation (the shared destroy
+            // helper only scans carried slots): stackable
+            // thrown loses one round; non-stackable
+            // thrown loses 1 durability point
+            // (`Player.cpp:4933`). Zero-durability
+            // mod-stripping stays unmodeled (no
+            // item-mod application runtime).
+            if weapon.stackable > 1
+                && let Some(player) = self.player_mut(caster)
+            {
+                let mut consumed = None;
+                for rows in [&mut player.deferred.inventory, &mut player.saved.inventory] {
+                    if let Some(row) = rows.iter_mut().find(|r| {
+                        r.bag == 0 && r.slot == EQUIPMENT_SLOT_RANGED && r.item.item_id == ranged_id
+                    }) && row.item.count > 0
+                    {
+                        row.item.count -= 1;
+                        consumed = Some((row.item.item_guid, row.item.count));
+                    }
+                }
+                if let Some(change) = consumed {
+                    changes.push(change);
+                }
+                player.deferred.inventory.retain(|r| r.item.count != 0);
+                player.saved.inventory.retain(|r| r.item.count != 0);
+            } else if let Some(player) = self.player_mut(caster) {
+                // `DurabilityPointLossForEquipSlot`:
+                // 1 point off the equipped row,
+                // clamped at zero.
+                for rows in [&mut player.deferred.inventory, &mut player.saved.inventory] {
+                    if let Some(row) = rows.iter_mut().find(|r| {
+                        r.bag == 0 && r.slot == EQUIPMENT_SLOT_RANGED && r.item.item_id == ranged_id
+                    }) {
+                        row.item.durability = row.item.durability.saturating_sub(1);
+                    }
+                }
+            }
+        } else {
+            let ammo_id = self.unit_value_u32(caster, offsets::PLAYER_AMMO_ID);
+            if ammo_id != 0
+                && let Some(player) = self.player_mut(caster)
+            {
+                changes.extend(player.destroy_item_count(ammo_id, 1));
             }
         }
         if !changes.is_empty() {
@@ -1491,10 +1940,54 @@ impl Map {
         // Take reagents (before handle-effects so a
         // crafted item can land in the freed slot).
         self.take_reagents(caster, &spell, &cast);
+        // Take ammo after reagents (oracle order).
+        self.take_ammo(caster, &spell);
         // Script on-cast hook (after power/reagents).
         self.spell_script_on_cast(caster, &spell, cast.target);
 
         let victims = self.collect_targets(caster, &spell, cast.target);
+        // Bonus-threat spells (immediate phase before
+        // effects, `Spell.cpp:4044`).
+        self.handle_threat_spells(caster, &spell, &victims);
+        // Chain-jump falloff base (`Spell.cpp:2015`,
+        // `SpellEntry.cpp:687`): the `DmgMultiplier`
+        // through the EFFECT_PAST_FIRST spellmod,
+        // adjusted once per cast so charge consumption
+        // composes with the effect-value mods. Each
+        // chain-fill hit takes this to its jump-index
+        // power (`m_damageMultipliers` accumulation);
+        // single-target fills stay at x1.0.
+        let chain_falloff: Option<f32> = {
+            let eff_index = spell
+                .effects
+                .iter()
+                .position(|e| e.effect != effect::NONE)
+                .unwrap_or(0);
+            let eff = &spell.effects[eff_index];
+            // S16: the explicit-target chain arms (A=6,
+            // `Spell.cpp:2318-2419`; A=45, `:2949-3005`)
+            // ride the same falloff as the near-caster
+            // chain fills.
+            let chain_fill = matches!(
+                eff.implicit_target_a,
+                tgt::UNIT_ENEMY_NEAR_CASTER
+                    | tgt::UNIT_FRIEND_NEAR_CASTER
+                    | tgt::UNIT_ENEMY
+                    | tgt::UNIT_FRIEND_CHAIN_HEAL
+            );
+            if chain_fill && eff.chain_target > 1 {
+                Some(self.apply_spell_mod(
+                    caster,
+                    &spell,
+                    spellmod::EFFECT_PAST_FIRST,
+                    eff.dmg_multiplier,
+                    true,
+                    Some(&mut cast.applied_mods),
+                ))
+            } else {
+                None
+            }
+        };
         // Persistent area aura runs once per cast at
         // the destination (executed from the location
         // target list, not per unit victim).
@@ -1566,20 +2059,29 @@ impl Map {
                 }
             }
             if spell_meleedamage(spell.dmg_class) {
-                // DoMeleeAttackIfReady-style hit roll.
-                let hit_chance = self.melee_spell_hit_chance(caster, *victim, &spell);
-                let roll = self.spell_rng().frand01() * 100.0;
-                if roll < hit_chance {
-                    hits.push(*victim);
-                    hit_victims.push(*victim);
-                } else {
-                    misses.push((*victim, 1, None)); // miss
+                // `MeleeSpellHitResult`
+                // (`SpellCaster.cpp:375`): miss,
+                // mechanic resist, dodge, parry, block.
+                match self.melee_spell_hit_result(
+                    caster,
+                    *victim,
+                    &spell,
+                    Some(&mut cast.applied_mods),
+                ) {
+                    SPELL_MISS_NONE => {
+                        hits.push(*victim);
+                        hit_victims.push(*victim);
+                    }
+                    miss => {
+                        misses.push((*victim, miss, None));
+                    }
                 }
             } else if spell_is_positive_for_target(&spell) {
                 hits.push(*victim);
                 hit_victims.push(*victim);
             } else {
-                let hit_chance = self.magic_hit_chance(caster, *victim, &spell);
+                let hit_chance =
+                    self.magic_hit_chance(caster, *victim, &spell, Some(&mut cast.applied_mods));
                 let roll = self.spell_rng().frand01() * 100.0;
                 if roll < hit_chance {
                     hits.push(*victim);
@@ -1620,6 +2122,21 @@ impl Map {
         {
             self.take_cast_item(caster, item);
         }
+        // Weapon attack type (`GetWeaponAttackType`,
+        // `SpellEntry.cpp:431`): ranged spells raise as
+        // ranged; melee spells needing the off hand
+        // raise as off hand; everything else is main
+        // hand. Off-hand *swings* stay unmodeled (base
+        // attack only, recorded).
+        let cast_att_type = if spell.dmg_class == dmg_class::RANGED {
+            proc_att_type::RANGED
+        } else if spell.dmg_class == dmg_class::MELEE
+            && spell.attributes_ex3 & ATTR_EX3_REQUIRES_OFFHAND_WEAPON != 0
+        {
+            proc_att_type::OFF
+        } else {
+            proc_att_type::BASE
+        };
         // Cast-end proc raise (raised before effect
         // application).
         if cast.can_trigger_procs {
@@ -1636,11 +2153,7 @@ impl Map {
                 proc_ex: ex,
                 amount: 1,
                 original_amount: 1,
-                att_type: if spell.dmg_class == dmg_class::RANGED {
-                    proc_att_type::RANGED
-                } else {
-                    proc_att_type::BASE
-                },
+                att_type: cast_att_type,
                 proc_spell_id: Some(spell.id),
                 triggered_by_aura: cast.from_proc,
                 proc_time_ms: self.now_ms,
@@ -1653,11 +2166,7 @@ impl Map {
             victim_flags: cast.proc_victim_flags,
             can_trigger: cast.can_trigger_procs,
             triggered_by_aura: cast.from_proc,
-            att_type: if spell.dmg_class == dmg_class::RANGED {
-                proc_att_type::RANGED
-            } else {
-                proc_att_type::BASE
-            },
+            att_type: cast_att_type,
             applied_mods: cast.applied_mods.clone(),
         };
         // Projectile delay: hits with a flight time are
@@ -1668,10 +2177,43 @@ impl Map {
         // Drop-flag input for the finisher tail: any
         // non-caster miss keeps the combo points.
         let missed_non_caster = misses.iter().any(|(missed, ..)| *missed != caster);
+        // Single-reflect return flight
+        // (`Spell.cpp:1140-1141`): the reflected
+        // projectile flies back, adding half the
+        // outbound flight again. Multi-reflect casts
+        // (and a coexisting self-hit) keep the
+        // immediate landing (recorded).
+        let reflect_source = if hit_victims.iter().filter(|v| **v == caster).count() == 1 {
+            misses
+                .iter()
+                .filter(|m| m.1 == SPELL_MISS_REFLECT)
+                .map(|m| m.0)
+                .next()
+                .filter(|orig| *orig != caster)
+        } else {
+            None
+        };
         let mut delayed: Vec<DelayedSpellHit> = Vec::new();
+        // Chain-hit index in hit order (misses never
+        // advance the oracle multiplier, so delayed and
+        // immediate hits share one counter).
+        let mut jump_index: u32 = 0;
         for victim in hit_victims {
+            let falloff = chain_falloff.map_or(1.0, |base| {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                let power = jump_index as i32;
+                base.powi(power)
+            });
+            if chain_falloff.is_some() {
+                jump_index += 1;
+            }
             let delay = if cast.channeled {
                 0
+            } else if victim == caster
+                && let Some(orig) = reflect_source
+            {
+                let outbound = self.projectile_delay_ms(caster, orig, spell.speed);
+                outbound + outbound / 2
             } else {
                 self.projectile_delay_ms(caster, victim, spell.speed)
             };
@@ -1693,6 +2235,7 @@ impl Map {
                     remaining_ms: delay,
                     finish: false,
                     missed_non_caster,
+                    damage_multiplier: falloff,
                 });
                 continue;
             }
@@ -1714,6 +2257,7 @@ impl Map {
                 cast.triggered_by_aura_spell,
                 cast.triggered_by_spell,
                 cast.script_effect_pick,
+                falloff,
             ) {
                 // Finish inside an effect (the fishing
                 // water gate): the arm already sent the
@@ -1828,16 +2372,30 @@ impl Map {
         if let CastTarget::Unit(victim) = target
             && victim != caster
         {
+            // Unlimited-range channels skip the range
+            // re-check (`SPELL_CUSTOM_CHAN_NO_DIST_LIMIT`,
+            // `SpellDefines.h:952`).
+            const CHAN_NO_DIST_LIMIT: u32 = 0x008;
             if !self.unit_is_alive(victim) || self.unit_position(victim).is_none() {
                 self.end_channel(caster, true);
                 return;
             }
+            if spell.custom & CHAN_NO_DIST_LIMIT != 0 {
+                return;
+            }
+            // Tolerance first, spellmod second
+            // (`SpellAuras.cpp:7206`; flat mods sit
+            // outside the hostile x1.33). No drop, no
+            // spell — the cast-time roll already
+            // consumed charges.
             let mut max_range = spell.range_max(&self.stores.spells.tables);
             if Self::is_hostile_pair(caster, victim) {
                 max_range *= 1.33;
             } else {
                 max_range += 1.25;
             }
+            max_range =
+                self.apply_spell_mod(caster, &spell, spellmod::RANGE, max_range, false, None);
             let cpos = self.unit_position(caster).unwrap_or_default();
             let vpos = self.unit_position(victim).unwrap_or_default();
             let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();
@@ -1984,6 +2542,19 @@ impl Map {
             && u32::from(loc.map_id) == self.map_id
         {
             return loc.position();
+        }
+        // Script-near-caster dest-from-entry (46,
+        // D37(1), `Spell.cpp:778-789`): the nearest
+        // row creature's position, for non-teleport
+        // dest users (teleports read it in their own
+        // arm below).
+        if let Some((i, _)) = spell.effects.iter().enumerate().find(|(_, e)| {
+            e.implicit_target_a == tgt::LOCATION_SCRIPT_NEAR_CASTER
+                || e.implicit_target_b == tgt::LOCATION_SCRIPT_NEAR_CASTER
+        }) && let Some(dest) =
+            self.script_near_caster_dest(caster, spell, i, self.effect_radius(spell, i))
+        {
+            return dest;
         }
         match target {
             CastTarget::Dest(pos) => pos,

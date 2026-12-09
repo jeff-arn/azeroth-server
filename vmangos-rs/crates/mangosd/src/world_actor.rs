@@ -29,7 +29,7 @@ use mangos_map::{Map, MapConfig, MapEvent, WorldRng, WorldStores};
 use mangos_movement::movement_info::MovementInfo;
 use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
-use mangos_protocol::opcodes::opcode_meta;
+
 use mangos_protocol::world::{WorldPacket, auth_response, opcode};
 use mangos_world_data::enum_stores::EnumStores;
 use mangos_world_data::player_info::RaceClassDbc;
@@ -71,13 +71,13 @@ mod wnl_threat;
 
 use helpers::{
     CHAR_NAME_SUCCESS, MailReceiver, OutgoingMail, QUEST_STATUS_COMPLETE, QUEST_STATUS_INCOMPLETE,
-    SendMailRequest, StoreDest, build_quest_details, build_quest_list, build_quest_offer_reward,
-    build_quest_query_response, build_quest_request_items, buy_failed_packet, check_player_name,
-    default_guild_rank_names, equip_error_packet, inventory_full_packet,
-    is_action_button_data_valid, new_item_packet, plan_store_new_item,
-    quest_can_complete_repeatable, quest_can_reward, quest_can_take, quest_dialog_status,
-    quest_prepare_menu, quest_rel_ends, quest_rel_starts, reputation_rank, show_signatures_packet,
-    sign_results_packet, turn_in_results_packet, write_guid,
+    QuestRewardSpace, SendMailRequest, StoreDest, build_quest_details, build_quest_list,
+    build_quest_offer_reward, build_quest_query_response, build_quest_request_items,
+    buy_failed_packet, check_player_name, default_guild_rank_names, equip_error_packet,
+    inventory_full_packet, is_action_button_data_valid, new_item_packet, plan_store_new_item,
+    quest_can_complete_repeatable, quest_can_reward, quest_can_reward_choice, quest_can_take,
+    quest_dialog_status, quest_prepare_menu, quest_rel_ends, quest_rel_starts, reputation_rank,
+    show_signatures_packet, sign_results_packet, turn_in_results_packet, write_guid,
 };
 
 use crate::ServerConfig;
@@ -123,14 +123,16 @@ use crate::player_login::{
 };
 use crate::queries::{
     build_corpse_query_response, build_creature_query_response, build_gameobject_query_response,
-    build_item_query_response, build_name_query_response, build_npc_text_update,
+    build_item_name_response, build_item_query_response, build_name_query_response,
+    build_npc_text_update, build_page_text_missing, build_query_time_response,
 };
 use crate::security;
 use crate::session_core::{Dispatch, SessionCore};
 use crate::social::{
-    FRIEND_STATUS_ONLINE, FriendOnlineInfo, FriendsResult, SOCIAL_FLAG_FRIEND, SOCIAL_FLAG_IGNORED,
-    SocialWrite, add_to_social_list, build_friend_status, early_add_result, has_flag,
-    normalize_player_name, remove_from_social_list,
+    FRIEND_STATUS_AFK, FRIEND_STATUS_DND, FRIEND_STATUS_ONLINE, FriendOnlineInfo, FriendsResult,
+    SOCIAL_FLAG_FRIEND, SOCIAL_FLAG_IGNORED, SocialWrite, add_to_social_list,
+    build_friend_list_full, build_friend_status, early_add_result, has_flag, normalize_player_name,
+    remove_from_social_list,
 };
 use crate::ticket::{TicketService, TicketWrite};
 use crate::who::{WhoCandidate, WhoViewer, build_who_response, filter_who, parse_who_request};
@@ -348,6 +350,11 @@ pub struct WorldDeps {
     pub initial_shutdown_events: Vec<u16>,
     /// `game_event_status` writer.
     pub game_event_status: Arc<dyn GameEventStatusStore>,
+    /// World-DB saved-variable persistence (`variables` table).
+    pub world_vars: Arc<dyn WorldVariableStore>,
+    /// Boot-loaded saved variables, seeded into every map at
+    /// creation (`ObjectMgr::LoadSavedVariable` counterpart — S14).
+    pub initial_saved_vars: std::collections::HashMap<u32, u32>,
 }
 
 /// Boot-loaded AH bot rows (`AuctionHouseBotMgr::Load`
@@ -436,6 +443,22 @@ pub trait InstanceStore: Send + Sync {
         instance_id: u32,
         permanent: bool,
     ) -> Result<(), DbError>;
+
+    /// Load one instance's persisted data blob (`None` when the row
+    /// is missing or the blob is NULL — S14).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn load_instance_data(&self, instance_id: u32) -> Result<Option<String>, DbError>;
+
+    /// Persist one instance's data blob (`InstanceData::SaveToDB`
+    /// shape — S14).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn update_instance_data(&self, instance_id: u32, data: String) -> Result<(), DbError>;
 }
 
 /// `(instance_id, permanent)` bind by map.
@@ -1013,6 +1036,26 @@ pub trait GameEventStatusStore: Send + Sync {
     ///
     /// Returns [`DbError`] on driver failure.
     fn game_event_ended(&self, event: u16) -> Result<(), DbError>;
+}
+
+/// World-DB saved-variable persistence (`variables` table,
+/// `ObjectMgr::LoadSavedVariable` / `_SaveVariable` — S14).
+pub trait WorldVariableStore: Send + Sync {
+    /// Boot load of every saved variable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn load_saved_variables(
+        &self,
+    ) -> Result<Vec<mangos_db::world_variables::SavedVariable>, DbError>;
+
+    /// Persist one saved variable (`DELETE` + `INSERT`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError`] on driver failure.
+    fn save_saved_variable(&self, index: u32, value: u32) -> Result<(), DbError>;
 }
 
 pub trait CharacterSaver: Send + Sync {
@@ -8074,6 +8117,20 @@ impl World {
             map.set_vmaps_dir(vmaps_dir, vmap_los, vmap_height);
             // Install the current event set.
             map.set_active_game_events(self.game_events_active.clone(), &RespawnTimes::default());
+            // S14: seed the world-DB saved variables (global copy,
+            // like `ObjectMgr::LoadSavedVariable`) and the
+            // instance's persisted data blob, if any.
+            map.seed_saved_variables(&self.deps.initial_saved_vars);
+            if map_key.instance_id != 0 {
+                match self.deps.instance.load_instance_data(map_key.instance_id) {
+                    Ok(Some(blob)) => map.seed_instance_data_blob(&blob),
+                    Ok(None) => {}
+                    Err(e) => self.log.out(
+                        Level::Error,
+                        &format!("instance data load failed for {}: {e}", map_key.instance_id),
+                    ),
+                }
+            }
             self.maps.insert(map_key, map);
         }
         self.seed_map_corpses(map_key);
@@ -8204,6 +8261,13 @@ impl World {
                 MapEvent::PlayerLeveled { player, new_level } => {
                     self.bg_on_player_leveled(player.counter(), new_level);
                     self.ac_sync_player(player.counter());
+                }
+                MapEvent::GrantItem {
+                    player,
+                    entry,
+                    count,
+                } => {
+                    self.store_created_item(player.counter(), entry, count);
                 }
                 MapEvent::BgScheduleQueueUpdate {
                     queue_type_id,
@@ -8372,6 +8436,32 @@ impl World {
                         self.log.out(Level::Error, &format!("pet save failed: {e}"));
                     }
                 }
+                MapEvent::SaveVariable { index, value } => {
+                    // S14: world-DB `variables` row write
+                    // (`ObjectMgr::_SaveVariable` shape).
+                    if let Err(e) = self.deps.world_vars.save_saved_variable(index, value) {
+                        self.log.out(
+                            Level::Error,
+                            &format!("saved variable save failed for {index}: {e}"),
+                        );
+                    }
+                }
+                MapEvent::SaveInstanceData {
+                    map_id,
+                    instance_id,
+                    data,
+                } => {
+                    // S14: instance `data` blob write
+                    // (`InstanceData::SaveToDB` shape).
+                    if let Err(e) = self.deps.instance.update_instance_data(instance_id, data) {
+                        self.log.out(
+                            Level::Error,
+                            &format!(
+                                "instance data save failed for map {map_id} instance {instance_id}: {e}"
+                            ),
+                        );
+                    }
+                }
                 MapEvent::CorpseSave(row) => {
                     let row = mangos_db::corpse::CorpseRow {
                         guid: row.guid,
@@ -8516,6 +8606,12 @@ impl World {
             map_id,
             ObjectGuid::with_entry(mangos_guid::HighGuid::PLAYER, 0, guid_low),
         ))
+    }
+
+    /// Session locale for localized query paths (`AcceptedAuth.locale`,
+    /// clamped at auth; 0 is the default client locale).
+    fn session_locale(&self, id: SessionId) -> u8 {
+        self.sessions.get(&id).map_or(0, |entry| entry.auth.locale)
     }
 
     /// Bad-packet policy for handler parse failures
@@ -9095,20 +9191,6 @@ fn set_tutorial_int(flags: &mut [u32; 8], state: &mut TutorialState, index: usiz
             *state = TutorialState::Changed;
         }
     }
-}
-
-/// Unhandled-opcode stub: the opcode passed admission but no handler
-/// exists yet. Char enum is real; everything else still lands here.
-fn execute_stub(log: &Log, entry: &SessionEntry, packet: &WorldPacket) {
-    let opcode = packet.opcode();
-    let name = opcode_meta(opcode).map_or("<none>", |m| m.name);
-    log.out(
-        Level::Debug,
-        &format!(
-            "SESSION: opcode {name} (0x{opcode:04X}) from account {} reached stub",
-            entry.account_id
-        ),
-    );
 }
 
 #[cfg(test)]

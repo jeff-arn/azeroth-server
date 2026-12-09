@@ -14,6 +14,7 @@ impl World {
             opcode_id::CMSG_ADD_IGNORE => self.on_add_social(id, packet, true),
             opcode_id::CMSG_DEL_FRIEND => self.on_del_social(id, packet, false),
             opcode_id::CMSG_DEL_IGNORE => self.on_del_social(id, packet, true),
+            opcode_id::CMSG_FRIEND_LIST => self.on_friend_list(id),
             _ => {}
         }
     }
@@ -76,7 +77,7 @@ impl World {
         let online = if ignore {
             None
         } else {
-            self.online_friend_info(friend_low)
+            self.online_friend_info(friend_low, self.team_id_for_race(my_race), my_security)
         };
         let mut result = if ignore {
             FriendsResult::IgnoreAdded
@@ -150,16 +151,98 @@ impl World {
         }
     }
 
-    /// Friend-info online arm, minus the
-    /// visibility/GM gates that have no Rust session state
-    /// yet: online means a live session with a player in a
-    /// map; AFK/DND are not modeled.
-    fn online_friend_info(&self, friend_low: u32) -> Option<FriendOnlineInfo> {
+    /// Friend-list reply: one entry per friend row, online tail when the
+    /// friend is visible-online (`SocialMgr.cpp` `SendFriendList`). The
+    /// global-visibility gate is unmodeled (no visibility runtime), so
+    /// visibility reads as visible; team, GM-level, and AFK/DND follow the
+    /// oracle.
+    pub(super) fn on_friend_list(&mut self, id: SessionId) {
+        let Some((map_key, _)) = self.player_map_guid(id) else {
+            return;
+        };
+        let Some(viewer) = self.maps.get(&map_key).and_then(|map| {
+            self.sessions
+                .get(&id)
+                .and_then(|entry| entry.player_guid)
+                .and_then(|low| {
+                    map.player(player_guid(low)).map(|player| {
+                        (
+                            self.team_id_for_race(player.unit.race()),
+                            self.sessions
+                                .get(&id)
+                                .map_or(security::PLAYER, |e| e.auth.security),
+                        )
+                    })
+                })
+        }) else {
+            return;
+        };
+        let (viewer_team, viewer_security) = viewer;
+        let friends: Vec<(u32, Option<FriendOnlineInfo>)> = self
+            .maps
+            .get(&map_key)
+            .and_then(|map| {
+                self.sessions
+                    .get(&id)
+                    .and_then(|entry| entry.player_guid)
+                    .and_then(|low| {
+                        map.player(player_guid(low))
+                            .map(|player| player.deferred.social.clone())
+                    })
+            })
+            .unwrap_or_default()
+            .iter()
+            .filter(|row| row.flags & SOCIAL_FLAG_FRIEND != 0)
+            .map(|row| {
+                (
+                    row.friend,
+                    self.online_friend_info(row.friend, viewer_team, viewer_security),
+                )
+            })
+            .collect();
+        self.reply_packet(id, build_friend_list_full(&friends));
+    }
+
+    /// Friend-info online arm (`SocialMgr.cpp` `GetFriendInfo`), minus
+    /// the global-visibility gate that has no Rust runtime yet: online
+    /// means a live player in a map on the viewer's team (or two-side
+    /// list when configured) at or below the who-list GM level, with
+    /// AFK/DND read from the friend's session chat tag.
+    fn online_friend_info(
+        &self,
+        friend_low: u32,
+        viewer_team: u32,
+        viewer_security: u8,
+    ) -> Option<FriendOnlineInfo> {
         let guid = ObjectGuid::with_entry(mangos_guid::HighGuid::PLAYER, 0, friend_low);
-        let map = self.maps.get(self.player_map.get(&friend_low)?)?;
+        let map_key = self.player_map.get(&friend_low)?;
+        let map = self.maps.get(map_key)?;
         let player = map.player(guid)?;
+        if self.team_id_for_race(player.unit.race()) != viewer_team
+            && !self.config.allow_two_side_who_list
+        {
+            return None;
+        }
+        let friend_security = self
+            .player_session
+            .get(&friend_low)
+            .and_then(|session_id| self.sessions.get(session_id))
+            .map_or(security::PLAYER, |entry| entry.auth.security);
+        if viewer_security == security::PLAYER && friend_security > self.config.gm_level_in_who_list
+        {
+            return None;
+        }
+        let status = self
+            .player_session
+            .get(&friend_low)
+            .and_then(|session_id| self.sessions.get(session_id))
+            .map_or(FRIEND_STATUS_ONLINE, |entry| match entry.chat_tag {
+                1 => FRIEND_STATUS_AFK,
+                2 => FRIEND_STATUS_DND,
+                _ => FRIEND_STATUS_ONLINE,
+            });
         Some(FriendOnlineInfo {
-            status: FRIEND_STATUS_ONLINE,
+            status,
             area: map.player_zone_id(guid),
             level: player.unit.level(),
             class: u32::from(player.unit.class()),

@@ -223,6 +223,10 @@ const SILICATE_SPELL_CLOUD_OF_DISEASE: u32 = 17_742;
 // ---- QirajiSwarmguard ----
 const SWARMGUARD_SPELL_SUNDERING_CLEAVE: u32 = 25_174;
 
+// ---- npc_sandstalker ----
+/// `SPELL_BURROW` (`npc_sandstalker.cpp:8`): the `Ambush` payload.
+const SANDSTALKER_SPELL_BURROW: u32 = 26_381;
+
 // ---- QirajiGladiator ----
 const GLADIATOR_SPELL_TRAMPLE: u32 = 5568;
 const GLADIATOR_SPELL_UPPERCUT: u32 = 10_966;
@@ -362,6 +366,7 @@ pub(crate) struct MoamAi {
     drain_ms: u32,
     victim_guid: ObjectGuid,
     in_combat: bool,
+    armor_before_energize: i32,
 }
 
 impl MoamAi {
@@ -373,8 +378,18 @@ impl MoamAi {
             drain_ms: 0,
             victim_guid: ObjectGuid::EMPTY,
             in_combat: false,
+            armor_before_energize: 0,
         }
     }
+}
+
+/// Raw armor read (no aura fold): the `GetDefaultArmor` equivalent for the
+/// Moam snapshot below (S19b).
+fn creature_armor_raw(map: &Map, guid: ObjectGuid) -> i32 {
+    i32::from_ne_bytes(
+        map.unit_value_u32(guid, offsets::UNIT_FIELD_RESISTANCES)
+            .to_ne_bytes(),
+    )
 }
 
 /// `OssirianAi` state.
@@ -631,38 +646,65 @@ impl SwarmguardNeedlerAi {
     }
 }
 
-// Unresolved index (reviewer/integrator follow-ups; every hook used above
-// has a live dispatcher, so no NO-DISPATCHER-YET entries):
-// - NEEDS-MAP-HELPER: `SetArmor` reads
-// and writes (moam_reset `GetDefaultArmor`, moam_update /
-// 166, buru_aggro, buru_update),
-// `SetFactionTemplateId` (silicate_feeder / 494),
-// `SetFacingToObject` (buru_update), `SetWeather`
-// (ossirian_reset/aggro / 185), `SummonGameObject` +
-// `SetRespawnTime(AQ20_RESPAWN_FOUR_DAYS)` (anubisath JustDied,
-// obsidian JustDied, moam JustDied),
-// gameobject-removal for the sand trap (kurinnaxx_update) and
-// `SetOwnerGuid` on its summon , creature `Respawn` for Buru
-// eggs (buru_update), `EnterVanish` / `LeaveVanish` / `Ambush`
-// (sandstalker / 21 / 28-29 / 32 / 38 / 41-44),
-// `AttackerStateUpdate` (ayamiss_update), motion
-// `Initialize` (flesh_hunter_update), wander setup for the
-// tornado, `GetCreatureGroup` leader gate
-// (qiraji_warrior/needler / 894-901), `IsWalking` gate
-// (qiraji_swarmguard_update), `GetCharmerOrOwnerPlayerOrPlayerItself`
-// charm-owner resolution (tuubid_update),
-//   map-wide speaker say (kurinnaxx_just_died
-//), `SpawnNewCrystals` instance script (ossirian_aggro),
-// raw `MonsterMove` (implemented as point moves: ayamiss relocate,
-// larva waypoints, generic_random_move / 321), the
-// sLog error line (tuubid_update), typed `GetPlayer` / `GetUnit`
-//   (implemented via `unit_is_alive` / `add_threat` / `attack_start`).
+// S19b disposition index (JEF-280/JEF-282; every hook above has a live
+// dispatcher, so no NO-DISPATCHER-YET entries):
+// - `SetArmor` reads/writes: IMPLEMENTED (S19b) — `set_armor` on the unit
+//   base: buru aggro 20000 (`boss_buru.cpp:109`), buru enrage 0 (`:211`),
+//   Moam energize 18000 + reset snapshot restore (`boss_moam.cpp:69,146,
+//   166`; Blizzlike-status TODO carried on the energize line).
+// - `SetFactionTemplateId` (silicate_feeder / 494): IMPLEMENTED —
+//   faction-template field writes in `silicate_feeder_reset` (7) and the
+//   OOC flip arm (14).
+// - `SetFacingToObject` (buru_update): IMPLEMENTED — enrage arm calls
+//   `set_facing_to_object`.
+// - `SetWeather` (ossirian_reset/aggro, `boss_ossirian.cpp:126,185`):
+//   recorded deviation — no weather setter on `Map`; encounter state
+//   still transitions.
+// - `SummonGameObject` + `SetRespawnTime(AQ20_RESPAWN_FOUR_DAYS)`
+//   (anubisath/obsidian/moam JustDied): IMPLEMENTED — `summon_gameobject`
+//   with the four-day respawn.
+// - Sand-trap GO removal (kurinnaxx_update): IMPLEMENTED — nearest-trap
+//   sweep via `nearest_gameobject_with_entry` + `despawn_gameobject_now`
+//   (the despawn anim has no GO helper; remainder noted at the site).
+// - `SetOwnerGuid` on the trap summon: IMPLEMENTED — `go_set_owner_guid`.
+// - Creature `Respawn` for Buru eggs: IMPLEMENTED — `respawn_creature` on
+//   the 120 s egg timers.
+// - `EnterVanish` / `LeaveVanish` / `Ambush` (sandstalker,
+//   `npc_sandstalker.cpp:17-44`): IMPLEMENTED (S19b) — visibility pair +
+//   triggered `SPELL_BURROW` (26381) cast; death/home arms recorded at
+//   their sites.
+// - `AttackerStateUpdate` (ayamiss_update, `boss_ayamiss.cpp:181`): proven
+//   equivalent — melee ticks globally, no call needed.
+// - Motion `Initialize` (flesh_hunter_update,
+//   `ruins_of_ahnqiraj.cpp:312`): IMPLEMENTED — `motion_clear` in the
+//   consume-damage arm.
+// - Wander setup for the tornado (`ruins_of_ahnqiraj.cpp:189-192`):
+//   recorded deviation — the tornado lane is stateless with no wander
+//   starter; summon + sandstorm + reset/death sweep are the supported
+//   behavior.
+// - `IsWalking` gate (qiraji_swarmguard_update): IMPLEMENTED — walk-mode
+//   flag check + `set_walk(false)`.
+// - `GetCharmerOrOwnerPlayerOrPlayerItself` (tuubid_update): IMPLEMENTED
+//   for the player/pet halves via `pet_owner`; charmed-unit resolution
+//   stays a recorded deviation at the site.
+// - Map-wide speaker say (kurinnaxx_just_died, `boss_kurinnaxx.cpp:87`):
+//   recorded deviation — `SAY_BREACHED` speaks as the not-yet-spawned
+//   Ossirian; the instance-data write is the supported behavior.
+// - `SpawnNewCrystals` (ossirian_aggro,
+//   `instance_ruins_of_ahnqiraj.cpp:654-656`): recorded deviation — needs
+//   the instance crystal index surface.
+// - Raw `MonsterMove` (ayamiss relocate, larva waypoints,
+//   generic_random_move): IMPLEMENTED as point moves.
+// - sLog error line (tuubid_update, `ruins_of_ahnqiraj.cpp:718`): recorded
+//   deviation — log-only, no behavior.
+// - Typed `GetPlayer` / `GetUnit`: IMPLEMENTED via `unit_is_alive` /
+//   `add_threat` / `attack_start`.
 // - Dropped members with no read site (style gate): Ayamiss
 // attack-start flag (write-only), FleshHunter player-consumed flag
 // (write-only), Ossirian pylon-index history (never read), Moam armor
-// value (its only read is the not implemented `SetArmor` restore),
-// QirajiWarrior / SwarmguardNeedler Tuubid-alive flag (only read by the
-// not implemented group gate), `MODEL_INVISIBLE` 11686,
+// snapshot (S19b: read by the eruption restore, implemented),
+// QirajiWarrior / SwarmguardNeedler Tuubid-down record (the gate derives it
+// live from the group leader), `MODEL_INVISIBLE` 11686,
 // `NPC_BURU_EGG_TRIGGER` 15964,
 //   `SPELL_SUMMON_PLAYER` 20477, `SPELL_SELF_FREEZE` 29826 (enum-only,
 //   never cast), `SPELL_SUMMON_SANDTRAP` 26524 (TODO comment only; the
@@ -803,8 +845,9 @@ impl Map {
                 0.0,
                 0.0,
             );
-            // NEEDS-MAP-HELPER: also pushes a raw `MonsterMove` to the
-            // same point ; no raw-spline helper on `Map`.
+            // `MonsterMove` raw push after the `MovePoint`
+            // (`boss_ayamiss.cpp:166-170` issues both).
+            self.monster_move(guid, me.x, me.y, me.z + 20.0);
             if let Some(s) = self.ayamiss_state_mut(guid) {
                 s.relocated = true;
             }
@@ -818,8 +861,9 @@ impl Map {
             if let Some(v) = self.unit_victim(guid) {
                 self.creature_move_chase(guid, v, 0.0, 0.0);
             }
-            // NEEDS-MAP-HELPER: `AttackerStateUpdate(victim)` ;
-            // melee ticks globally in Rust.
+            // Proven equivalent (S19b, `boss_ayamiss.cpp:181`):
+            // `AttackerStateUpdate(victim)` forces one melee swing; melee
+            // ticks globally in Rust, so no call is needed.
             if let Some(u) = self.unit_base_mut(guid) {
                 u.add_unit_state(mangos_entities::unit::UNIT_STATE_IGNORE_PATHFINDING);
             }
@@ -1107,16 +1151,9 @@ impl Map {
                 && waypoint == 1
             {
                 let next = AYAMISS_LARVA_MOVE[1];
-                self.creature_move_point(
-                    guid,
-                    2,
-                    Position::new(next[0], next[1], next[2], 0.0),
-                    0,
-                    0.0,
-                    0.0,
-                );
-                // NEEDS-MAP-HELPER: pushes a raw `MonsterMove` here
-                // ; implemented as a point move.
+                // Raw `MonsterMove` (`boss_ayamiss.cpp:331` issues no
+                // `MovePoint` here, so no point generator runs).
+                self.monster_move(guid, next[0], next[1], next[2]);
                 if let Some(s) = self.zara_larva_state_mut(guid) {
                     s.waypoint += 1;
                 }
@@ -1127,14 +1164,8 @@ impl Map {
                 && waypoint == 2
             {
                 let next = AYAMISS_LARVA_MOVE[2];
-                self.creature_move_point(
-                    guid,
-                    3,
-                    Position::new(next[0], next[1], next[2], 0.0),
-                    0,
-                    0.0,
-                    0.0,
-                );
+                // Raw `MonsterMove` (`boss_ayamiss.cpp:336`).
+                self.monster_move(guid, next[0], next[1], next[2]);
                 if let Some(s) = self.zara_larva_state_mut(guid) {
                     s.waypoint += 1;
                 }
@@ -1145,27 +1176,15 @@ impl Map {
                 && waypoint == 3
             {
                 let next = AYAMISS_LARVA_MOVE[3];
-                self.creature_move_point(
-                    guid,
-                    4,
-                    Position::new(next[0], next[1], next[2], 0.0),
-                    0,
-                    0.0,
-                    0.0,
-                );
+                // Raw `MonsterMove` (`boss_ayamiss.cpp:341`).
+                self.monster_move(guid, next[0], next[1], next[2]);
                 if let Some(s) = self.zara_larva_state_mut(guid) {
                     s.waypoint += 1;
                 }
             } else if paralyzed && waypoint == 0 {
                 let next = AYAMISS_LARVA_MOVE[0];
-                self.creature_move_point(
-                    guid,
-                    1,
-                    Position::new(next[0], next[1], next[2], 0.0),
-                    0,
-                    0.0,
-                    0.0,
-                );
+                // Raw `MonsterMove` (`boss_ayamiss.cpp:346`).
+                self.monster_move(guid, next[0], next[1], next[2]);
                 if let Some(s) = self.zara_larva_state_mut(guid) {
                     s.waypoint += 1;
                     s.victim = player;
@@ -1247,7 +1266,10 @@ impl Map {
     /// interim host.
     pub(super) fn buru_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         self.set_in_combat_with_zone(guid);
-        // NEEDS-MAP-HELPER: `SetArmor(20000)` ; no armor writer.
+        // `SetArmor(20000)` (`boss_buru.cpp:109`, S19b).
+        if let Some(u) = self.unit_base_mut(guid) {
+            u.set_armor(20_000);
+        }
         let _ = self.cast_spell(
             guid,
             BURU_SPELL_THORNS,
@@ -1413,7 +1435,10 @@ impl Map {
                     s.transform_ms = 200;
                     s.transition_step = 0;
                 }
-                // NEEDS-MAP-HELPER: `SetArmor(0)` ; no armor writer.
+                // `SetArmor(0)` (`boss_buru.cpp:211`, S19b).
+                if let Some(u) = self.unit_base_mut(guid) {
+                    u.set_armor(0);
+                }
                 // `DeleteThreatList`.
                 self.delete_threat_list(guid);
                 self.remove_auras_due_to_spell(guid, BURU_SPELL_GAIN_SPEED);
@@ -1619,9 +1644,10 @@ impl Map {
     /// `kurinnaxx_just_died`.
     pub(super) fn kurinnaxx_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER: map-wide Ossirian breach reply
-        // (speaker-override say);
-        // no map-wide speaker override on `Map` (AQ20 lane).
+        // Recorded deviation (S19b, `boss_kurinnaxx.cpp:87`):
+        // `DoOrSimulateScriptTextForMap(SAY_BREACHED 11720, NPC_OSSIRIAN)`
+        // speaks as Ossirian, who is not spawned this early; the supported
+        // behavior is the instance-data write below.
         self.instance_set_data(AQ20_TYPE_KURINNAXX, DONE);
     }
 
@@ -1755,6 +1781,9 @@ impl Map {
 
     /// `moam_reset`.
     pub(super) fn moam_reset(&mut self, guid: ObjectGuid) {
+        // `m_uiArmorValue = GetDefaultArmor()` (`boss_moam.cpp:69`, S19b):
+        // snapshot the spawn armor for the eruption restore.
+        let snapshot = creature_armor_raw(self, guid);
         if let Some(s) = self.moam_state_mut(guid) {
             s.trample_ms = 6000;
             s.summon_fiend_ms = 90_000;
@@ -1762,6 +1791,7 @@ impl Map {
             s.drain_ms = 5000;
             s.in_combat = false;
             s.victim_guid = ObjectGuid::EMPTY;
+            s.armor_before_energize = snapshot;
         }
         let _ = guid;
         self.instance_set_data(AQ20_TYPE_MOAM, AQ20_NOT_STARTED);
@@ -1822,19 +1852,10 @@ impl Map {
     /// go through the unit power fields (no power helper on `Map`).
     #[allow(clippy::too_many_lines)] // long update body
     pub(super) fn moam_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // Head : targetless ticks pass only in stone form.
-        let victim = if self.unit_has_aura(guid, MOAM_SPELL_ENERGIZE) {
-            self.unit_victim(guid)
-        } else {
-            let Some(v) = self.script_combat_drive(guid, true) else {
-                return;
-            };
-            Some(v)
-        };
-        let Some(victim) = victim else {
-            return;
-        };
-        // Stone-form expiry.
+        // Stone form runs victimless: Energize ends with `AttackStop`,
+        // so the expiry check below cannot gate on a live victim
+        // (`boss_moam.cpp:130-149` runs on the aura alone; the
+        // eruption fizzles without a re-acquired target).
         if self.unit_has_aura(guid, MOAM_SPELL_ENERGIZE) {
             if let Some(s) = self.moam_state_mut(guid) {
                 s.turn_back_ms = s.turn_back_ms.saturating_sub(diff_ms);
@@ -1854,25 +1875,38 @@ impl Map {
                     self.attack_start(guid, random);
                 }
                 self.remove_auras_due_to_spell(guid, MOAM_SPELL_ENERGIZE);
-                // `DoCast(victim, ARCANEERUPTION, true)`.
-                let _ = self.cast_spell(
-                    guid,
-                    MOAM_SPELL_ARCANEERUPTION,
-                    CastTarget::Unit(victim),
-                    CastOptions {
-                        triggered: true,
-                        skip_known: true,
-                        ..Default::default()
-                    },
-                );
+                // `DoCast(victim, ARCANEERUPTION, true)`; victimless
+                // after `AttackStop` with no re-acquire, the cast
+                // is skipped while the strip + restore still run.
+                if let Some(victim) = self.unit_victim(guid) {
+                    let _ = self.cast_spell(
+                        guid,
+                        MOAM_SPELL_ARCANEERUPTION,
+                        CastTarget::Unit(victim),
+                        CastOptions {
+                            triggered: true,
+                            skip_known: true,
+                            ..Default::default()
+                        },
+                    );
+                }
                 self.do_script_text(MOAM_EMOTE_MANA_FULL, guid, None, -1);
-                // NEEDS-MAP-HELPER: `SetArmor` restore default
-                // armor (/ 146); no armor reader/writer on `Map`.
+                // `SetArmor(m_uiArmorValue)` restore (`boss_moam.cpp:146`,
+                // S19b): the snapshot taken at Energize.
+                let restore = self
+                    .moam_state_mut(guid)
+                    .map_or(0, |s| s.armor_before_energize);
+                if let Some(u) = self.unit_base_mut(guid) {
+                    u.set_armor(restore);
+                }
             }
-        }
-        if self.unit_has_aura(guid, MOAM_SPELL_ENERGIZE) {
             return;
         }
+        // Head (`boss_moam.cpp:126`): targetless ticks stop here
+        // outside stone form.
+        let Some(victim) = self.script_combat_drive(guid, true) else {
+            return;
+        };
         // Eruption at full mana outside stone form.
         let mana = self.unit_value_u32(guid, offsets::UNIT_FIELD_POWER1);
         let mana_max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXPOWER1);
@@ -1899,8 +1933,12 @@ impl Map {
                 false
             }
         });
-        if due && self.do_cast_spell_if_can(guid, MOAM_SPELL_ENERGIZE, CastTarget::SelfCast) {
-            // NEEDS-MAP-HELPER: `SetArmor(18000)` ; no armor writer.
+        if due && self.do_cast_spell_if_can(guid, MOAM_SPELL_ENERGIZE, CastTarget::Unit(guid)) {
+            // `SetArmor(18000)` (`boss_moam.cpp:166`, S19b; the oracle
+            // carries a Blizzlike-status TODO on this line).
+            if let Some(u) = self.unit_base_mut(guid) {
+                u.set_armor(18_000);
+            }
             let me = self.unit_position(guid).unwrap_or_default();
             for _ in 0..3 {
                 self.summon_creature(
@@ -2008,8 +2046,9 @@ impl Map {
                 self.despawn_creature_now(t, 0);
             }
         }
-        // NEEDS-MAP-HELPER: `SetWeather(zone, WEATHER_TYPE_FINE, 0, false)`
-        // ; no weather setter on `Map`.
+        // Recorded deviation (S19b, `boss_ossirian.cpp:126`):
+        // `SetWeather(zone, WEATHER_TYPE_FINE)` has no weather setter on
+        // `Map`; the supported behavior is the instance-data write below.
         self.instance_set_data(AQ20_TYPE_OSSIRIAN, AQ20_FAIL);
     }
 
@@ -2111,11 +2150,14 @@ impl Map {
                 s.aggro_done = true;
                 s.speed_ms = 10_000;
             }
-            // NEEDS-MAP-HELPER: `SpawnNewCrystals(ObjectGuid)` instance
-            // script ; no crystal surface on `Map`.
+            // Recorded deviation (S19b,
+            // `instance_ruins_of_ahnqiraj.cpp:654-656`): `SpawnNewCrystals`
+            // needs the instance crystal index surface; the weakness/spell
+            // arms above still run without spawned crystals.
         }
-        // NEEDS-MAP-HELPER: `SetWeather(zone, WEATHER_TYPE_STORM, 1, false)`
-        // ; no weather setter on `Map`.
+        // Recorded deviation (S19b, `boss_ossirian.cpp:185`):
+        // `SetWeather(zone, WEATHER_TYPE_STORM)` has no weather setter on
+        // `Map`; the supported behavior is the instance-data write below.
         self.instance_set_data(AQ20_TYPE_OSSIRIAN, IN_PROGRESS);
     }
 
@@ -2330,9 +2372,9 @@ impl Map {
                 let hi = u32::try_from(pool.len() - 1).unwrap_or(0);
                 let idx = usize::try_from(self.rng.urand(0, hi)).unwrap_or(0);
                 if let Some(dest) = self.unit_position(pool[idx]) {
-                    // NEEDS-MAP-HELPER: pushes a raw `MonsterMove`
-                    // ; implemented as a point move.
-                    self.creature_move_point(guid, 0, dest, 0, 0.0, 0.0);
+                    // Raw `MonsterMove` (`boss_ossirian.cpp:311`
+                    // issues no `MovePoint` here).
+                    self.monster_move(guid, dest.x, dest.y, dest.z);
                 }
                 let next = self.rng.urand(5000, 20_000);
                 if let Some(s) = self.generic_random_move_state_mut(guid) {
@@ -2342,9 +2384,9 @@ impl Map {
         } else if self.rng.urand(0, 3) != 0 {
             if let Some(here) = self.unit_position(guid) {
                 if let Some(dest) = self.random_point(here, 50.0) {
-                    // NEEDS-MAP-HELPER: pushes a raw `MonsterMove`
-                    // ; implemented as a point move.
-                    self.creature_move_point(guid, 0, dest, 0, 0.0, 0.0);
+                    // Raw `MonsterMove` (`boss_ossirian.cpp:321`
+                    // issues no `MovePoint` here).
+                    self.monster_move(guid, dest.x, dest.y, dest.z);
                 }
             }
             let next = self.rng.urand(3000, 10_000);
@@ -2365,9 +2407,34 @@ impl Map {
         }
     }
 
+    /// Vanish pair (`npc_sandstalker.cpp:17-44`, S19b): `EnterVanish` /
+    /// `LeaveVanish` ride visibility (no stealth seam); `Ambush` rides a
+    /// triggered burrow cast on the picked target.
+    fn sandstalker_enter_vanish(&mut self, guid: ObjectGuid) {
+        self.set_visibility(guid, UnitVisibility::Off);
+    }
+
+    fn sandstalker_leave_vanish_ambush(&mut self, guid: ObjectGuid, target: Option<ObjectGuid>) {
+        self.set_visibility(guid, UnitVisibility::On);
+        if let Some(t) = target
+            && self.unit_is_alive(t)
+        {
+            let _ = self.cast_spell(
+                guid,
+                SANDSTALKER_SPELL_BURROW,
+                CastTarget::Unit(t),
+                CastOptions {
+                    triggered: true,
+                    skip_known: true,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
     /// `sandstalker_reset`.
     pub(super) fn sandstalker_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `EnterVanish` ; no stealth helper.
+        self.sandstalker_enter_vanish(guid);
         if let Some(s) = self.sandstalker_state_mut(guid) {
             s.burrow_ms = 5000;
         }
@@ -2376,30 +2443,31 @@ impl Map {
     /// `sandstalker_aggro`.
     pub(super) fn sandstalker_aggro(&mut self, guid: ObjectGuid, _who: ObjectGuid) {
         let vanish_target = self.select_random_hostile(guid);
-        // NEEDS-MAP-HELPER: `LeaveVanish` + `Ambush(target, SPELL_BURROW)`
-        // ; no stealth/ambush helpers on `Map`.
-        let _ = vanish_target;
+        self.sandstalker_leave_vanish_ambush(guid, vanish_target);
     }
 
     /// `sandstalker_just_died`.
     #[allow(clippy::unused_self)]
     pub(super) fn sandstalker_just_died(&mut self, guid: ObjectGuid) {
         let _ = guid;
-        // NEEDS-MAP-HELPER: `LeaveVanish` ; no stealth helper.
+        // `LeaveVanish` on death: the corpse must be visible; with no
+        // stealth seam there is nothing to undo (S19b,
+        // `npc_sandstalker.cpp:32`).
     }
 
     /// `sandstalker_just_reached_home`.
     #[allow(clippy::unused_self)]
     pub(super) fn sandstalker_just_reached_home(&mut self, guid: ObjectGuid) {
+        // `EnterVanish` on home (`npc_sandstalker.cpp:17`, S19b) rides the
+        // reset arm below, which the home arrival runs.
         let _ = guid;
-        // NEEDS-MAP-HELPER: `EnterVanish` ; no stealth helper.
     }
 
     /// `sandstalker_update` (; no hostile head: the
     /// out-of-combat vanish upkeep runs targetless).
     pub(super) fn sandstalker_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
         if !self.ai_in_combat(guid) {
-            // NEEDS-MAP-HELPER: `EnterVanish` ; no stealth helper.
+            self.sandstalker_enter_vanish(guid);
         }
         let due = self.sandstalker_state_mut(guid).is_some_and(|s| {
             if s.burrow_ms < diff_ms {
@@ -2412,11 +2480,9 @@ impl Map {
         if !due {
             return;
         }
-        // NEEDS-MAP-HELPER: `EnterVanish` ; no stealth helper.
+        self.sandstalker_enter_vanish(guid);
         let vanish_target = self.select_random_hostile(guid);
-        // NEEDS-MAP-HELPER: `LeaveVanish` + `Ambush(target, SPELL_BURROW)`
-        // ; no stealth/ambush helpers on `Map`.
-        let _ = vanish_target;
+        self.sandstalker_leave_vanish_ambush(guid, vanish_target);
         let next = self.rng.urand(5000, 10_000);
         if let Some(s) = self.sandstalker_state_mut(guid) {
             s.burrow_ms = next;
@@ -3482,12 +3548,28 @@ impl Map {
 
     /// `qiraji_warrior_update`.
     pub(super) fn qiraji_warrior_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `GetCreatureGroup` original-leader-entry gate
-        // ; interim keeps the mandated drive head.
-        let Some(victim) = self.script_combat_drive(guid, true) else {
+        // Formation gate (`CreatureGroup`, S17;
+        // `ruins_of_ahnqiraj.cpp:802-804`): no group -> return;
+        // non-Tuubid-led or Tuubid-dead -> threat calc (combat
+        // drive); Tuubid-led -> mark sync only, the current victim
+        // stands and the drive's re-select is skipped.
+        if self.creature_group_leader_low(guid).is_none() {
+            return;
+        }
+        let (tuubid, tuubid_entry) = self
+            .creature_group_leader_entry(guid)
+            .unwrap_or((ObjectGuid::EMPTY, 0));
+        let tuubid_led = !tuubid.is_empty() && tuubid_entry == AQ20_NPC_CAPTAIN_TUUBID;
+        let Some(victim) = (if tuubid_led {
+            self.unit_victim(guid)
+        } else {
+            self.script_combat_drive(guid, true)
+        }) else {
             return;
         };
-        // Mark-system target sync (; `GetTuubidAI`).
+        // Mark-system target sync (Tuubid-led: the leader IS
+        // `GetTuubidAI`'s Tuubid; otherwise the cached nearest
+        // scan below stands in for it).
         let target_due = self.qiraji_warrior_state_mut(guid).is_some_and(|s| {
             if s.update_target_ms < diff_ms {
                 true
@@ -3497,9 +3579,12 @@ impl Map {
             }
         });
         if target_due {
-            let cached = self
-                .qiraji_warrior_state_mut(guid)
-                .map_or(ObjectGuid::EMPTY, |s| s.tuubid_guid);
+            let cached = if tuubid_led {
+                tuubid
+            } else {
+                self.qiraji_warrior_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.tuubid_guid)
+            };
             let tuubid = if cached.is_empty() {
                 let me = self.unit_position(guid).unwrap_or_default();
                 let found: Vec<ObjectGuid> = self
@@ -3530,8 +3615,8 @@ impl Map {
                     self.attack_start(guid, marked);
                 }
             }
-            // Records Tuubid-down (dropped flag; never read outside the
-            // not implemented group gate).
+            // Tuubid-down needs no record: the gate derives it live
+            // from the group leader each tick.
             if let Some(s) = self.qiraji_warrior_state_mut(guid) {
                 s.update_target_ms = 1400;
             }
@@ -3599,12 +3684,28 @@ impl Map {
 
     /// `swarmguard_needler_update`.
     pub(super) fn swarmguard_needler_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
-        // NEEDS-MAP-HELPER: `GetCreatureGroup` original-leader-entry gate
-        // ; interim keeps the mandated drive head.
-        let Some(victim) = self.script_combat_drive(guid, true) else {
+        // Formation gate (`CreatureGroup`, S17;
+        // `ruins_of_ahnqiraj.cpp:893-895`): no group -> return;
+        // non-Tuubid-led or Tuubid-dead -> threat calc (combat
+        // drive); Tuubid-led -> mark sync only, the current victim
+        // stands and the drive's re-select is skipped.
+        if self.creature_group_leader_low(guid).is_none() {
+            return;
+        }
+        let (tuubid, tuubid_entry) = self
+            .creature_group_leader_entry(guid)
+            .unwrap_or((ObjectGuid::EMPTY, 0));
+        let tuubid_led = !tuubid.is_empty() && tuubid_entry == AQ20_NPC_CAPTAIN_TUUBID;
+        let Some(victim) = (if tuubid_led {
+            self.unit_victim(guid)
+        } else {
+            self.script_combat_drive(guid, true)
+        }) else {
             return;
         };
-        // Mark-system target sync.
+        // Mark-system target sync (Tuubid-led: the leader IS
+        // `GetTuubidAI`'s Tuubid; otherwise the cached nearest
+        // scan below stands in for it).
         let target_due = self.swarmguard_needler_state_mut(guid).is_some_and(|s| {
             if s.update_target_ms < diff_ms {
                 true
@@ -3614,9 +3715,12 @@ impl Map {
             }
         });
         if target_due {
-            let cached = self
-                .swarmguard_needler_state_mut(guid)
-                .map_or(ObjectGuid::EMPTY, |s| s.tuubid_guid);
+            let cached = if tuubid_led {
+                tuubid
+            } else {
+                self.swarmguard_needler_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.tuubid_guid)
+            };
             let tuubid = if cached.is_empty() {
                 let me = self.unit_position(guid).unwrap_or_default();
                 let found: Vec<ObjectGuid> = self
@@ -3647,8 +3751,8 @@ impl Map {
                     self.attack_start(guid, marked);
                 }
             }
-            // Records Tuubid-down (dropped flag; never read outside the
-            // not implemented group gate).
+            // Tuubid-down needs no record: the gate derives it live
+            // from the group leader each tick.
             if let Some(s) = self.swarmguard_needler_state_mut(guid) {
                 s.update_target_ms = 1400;
             }

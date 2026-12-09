@@ -11,10 +11,17 @@ fn is_area_target_mode(mode: u32) -> bool {
     matches!(
         mode,
         tgt::ENEMY_AOE_AT_SRC_LOC_SCRIPT
+            | tgt::ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC
             | tgt::ENUM_UNITS_ENEMY_IN_CONE
+            | tgt::ENUM_UNITS_ENEMY_IN_CONE_54
             | tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
+            | tgt::ENUM_UNITS_RAID_WITHIN_CASTER_RANGE
+            | tgt::ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE
+            | tgt::UNIT_FRIEND_AND_PARTY
             | tgt::LOCATION_CASTER_SRC
             | tgt::ENUM_UNITS_ENEMY_AOE_AT_DYNOBJ_LOCATION
             | tgt::ENUM_UNITS_FRIEND_AOE_AT_DYNOBJ_LOCATION
@@ -74,6 +81,328 @@ impl Map {
         out
     }
 
+    /// Party/raid fill (`FillRaidOrPartyTargets`,
+    /// `Spell.cpp:8215`): group members (and their pets
+    /// when `with_pets`) sharing the anchor's group
+    /// within `radius` of the caster. The anchor is the
+    /// caster for players, the player owner for
+    /// pets/charms. Ungrouped anchors resolve to
+    /// themselves (plus pet). `with_caster` carries the
+    /// oracle's `withcaster` flag: only the raid
+    /// shape (56, `Spell.cpp:2631`) excludes an
+    /// out-of-radius caster (and an ungrouped one).
+    /// Recorded deviations: no subgroup split (flat
+    /// `group_id`), no duel/enemy-control arm beyond
+    /// the pair hostility check.
+    pub(crate) fn group_fill_targets(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        radius: f32,
+        raid: bool,
+        with_pets: bool,
+        with_caster: bool,
+    ) -> Vec<ObjectGuid> {
+        let anchor = if caster.is_player() {
+            caster
+        } else {
+            self.pet_owner(caster)
+                .filter(|o| o.is_player())
+                .unwrap_or(caster)
+        };
+        let group_id = self.player(anchor).and_then(|p| p.group_id);
+        let mut out = Vec::new();
+        // Dead members take no buffs (same convention
+        // as `units_around` and the raid-class arm).
+        let usable =
+            |guid: ObjectGuid| self.unit_is_alive(guid) && !Self::is_hostile_pair(caster, guid);
+        let in_radius = |map: &Self, guid: ObjectGuid| {
+            if guid == caster {
+                // `withcaster` (`Spell.cpp:8243`): the
+                // caster rides only when the shape keeps
+                // it (every shape but the 56 raid one).
+                return with_caster;
+            }
+            map.unit_position(guid)
+                .zip(map.unit_position(caster))
+                .is_some_and(|(p, c)| (p.x - c.x).powi(2) + (p.y - c.y).powi(2) <= radius * radius)
+        };
+        // Spell-level gate (`target level + 10 >=
+        // spellLevel`, `Spell.cpp:8235`); pets ride
+        // without it, like the oracle.
+        let level_ok =
+            |map: &Self, guid: ObjectGuid| map.unit_level(guid) + 10 >= spell.spell_level;
+        let push_pet = |map: &Self, out: &mut Vec<ObjectGuid>, member: ObjectGuid| {
+            if with_pets
+                && let Some(pet) = map.pet_of(member)
+                && usable(pet)
+                && in_radius(map, pet)
+                && !out.contains(&pet)
+            {
+                out.push(pet);
+            }
+        };
+        if let Some(group_id) = group_id {
+            // Raid and party both scan the whole group:
+            // subgroups are unmodeled, so `raid` only
+            // documents the call site.
+            let _ = raid;
+            for guid in self.players.keys().copied().collect::<Vec<_>>() {
+                if self.player(guid).and_then(|p| p.group_id) != Some(group_id) {
+                    continue;
+                }
+                if !usable(guid) || !level_ok(self, guid) || !in_radius(self, guid) {
+                    continue;
+                }
+                if !out.contains(&guid) {
+                    out.push(guid);
+                }
+                let member = guid;
+                push_pet(self, &mut out, member);
+            }
+            if out.is_empty() && with_caster {
+                out.push(caster);
+            }
+            return out;
+        }
+        if usable(anchor) && in_radius(self, anchor) {
+            out.push(anchor);
+        } else if with_caster {
+            // Dead-or-far anchors keep the old
+            // caster-only fallback.
+            out.push(caster);
+        }
+        let member = anchor;
+        push_pet(self, &mut out, member);
+        out
+    }
+
+    /// B-side area fill for the A/B target combos
+    /// (`FillTargetMap`, `Spell.cpp:438-588`): when the
+    /// first nonzero effect's B is an area shape, fill
+    /// it around the B center (dest for 16/31, src for
+    /// 15/30, caster for the party shapes). Returns
+    /// `None` when B is not an area shape, keeping the
+    /// A-side custom fill. The (6,16) B-union is consumed
+    /// by the A=6 explicit-unit arm (S16); this helper
+    /// also serves the A in {0,18,17} arm.
+    fn b_area_fill(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        eff_index: usize,
+        target: CastTarget,
+        radius: f32,
+    ) -> Option<Vec<ObjectGuid>> {
+        let b = spell.effects[eff_index].implicit_target_b;
+        match b {
+            tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC => {
+                let center = self.world_object_position(caster).unwrap_or_default();
+                Some(self.units_around(caster, center, radius, true))
+            }
+            tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC => {
+                let center = self.world_object_position(caster).unwrap_or_default();
+                Some(self.units_around(caster, center, radius, false))
+            }
+            tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC => {
+                let center = self.cast_dest(caster, spell, target);
+                Some(self.units_around(caster, center, radius, true))
+            }
+            tgt::ENUM_UNITS_FRIEND_AOE_AT_DEST_LOC => {
+                let center = self.cast_dest(caster, spell, target);
+                Some(self.units_around(caster, center, radius, false))
+            }
+            tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC => {
+                Some(self.group_fill_targets(caster, spell, radius, false, true, true))
+            }
+            _ => None,
+        }
+    }
+
+    /// Chain-jump target fill (`FillTargetMap`,
+    /// `Spell.cpp:2183-2301`): candidates around the
+    /// caster within `radius + jumps * 10`, a random
+    /// initial target from those inside `radius`, then
+    /// nearest-first jumps within 10 yards of the
+    /// previous target. Out-of-range breaks the chain;
+    /// LOS-blocked candidates are skipped (the
+    /// `ONLY_ON_PLAYER` gate lives only in the
+    /// explicit-target arm, `:2318-2378`, never in the
+    /// near-caster arms — verified by grep, so no such
+    /// gate here). Enemy candidates pass the
+    /// valid-attack-target filter (the oracle's
+    /// visible-target check); friend candidates take
+    /// every living unit of matching hostility, caster
+    /// included. Distances are 2D, like `units_around`.
+    fn chain_jump_targets(
+        &mut self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        radius: f32,
+        max_targets: u32,
+        enemy: bool,
+    ) -> Vec<ObjectGuid> {
+        const CHAIN_SPELL_JUMP_RADIUS: f32 = 10.0;
+        const ATTR_EX2_IGNORE_LOS: u32 = 0x4;
+        let Some(origin) = self.world_object_position(caster) else {
+            return Vec::new();
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let max_range = radius + max_targets as f32 * CHAIN_SPELL_JUMP_RADIUS;
+        let dist2 = |a: Position, b: Position| (a.x - b.x).powi(2) + (a.y - b.y).powi(2);
+        let mut pool: Vec<ObjectGuid> = self
+            .units_around(caster, origin, max_range, enemy)
+            .into_iter()
+            .filter(|g| {
+                if enemy {
+                    self.unit_valid_attack_target(caster, *g)
+                } else {
+                    true
+                }
+            })
+            .collect();
+        // Initial target: random among those inside
+        // the effect radius (`rand() % t`).
+        let mut near: Vec<ObjectGuid> = pool
+            .iter()
+            .copied()
+            .filter(|g| {
+                self.unit_position(*g)
+                    .is_some_and(|p| dist2(p, origin) <= radius * radius)
+            })
+            .collect();
+        if near.is_empty() {
+            return Vec::new();
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_possible_wrap
+        )]
+        let first = near.remove(self.spell_rng().irand(0, near.len() as i32 - 1) as usize);
+        pool.retain(|g| *g != first);
+        let mut out = vec![first];
+        let ignore_los = spell.attributes_ex2 & ATTR_EX2_IGNORE_LOS != 0;
+        let mut remaining = max_targets.saturating_sub(1);
+        while remaining > 0 {
+            let Some(prev_pos) = self.unit_position(*out.last().expect("nonempty")) else {
+                break;
+            };
+            pool.sort_by(|a, b| {
+                let da = self
+                    .unit_position(*a)
+                    .map_or(f32::MAX, |p| dist2(p, prev_pos));
+                let db = self
+                    .unit_position(*b)
+                    .map_or(f32::MAX, |p| dist2(p, prev_pos));
+                da.total_cmp(&db)
+            });
+            let mut advanced = false;
+            let mut i = 0;
+            while i < pool.len() {
+                let guid = pool[i];
+                let Some(pos) = self.unit_position(guid) else {
+                    pool.remove(i);
+                    continue;
+                };
+                if dist2(pos, prev_pos) > CHAIN_SPELL_JUMP_RADIUS * CHAIN_SPELL_JUMP_RADIUS {
+                    break;
+                }
+                if !ignore_los && !self.object_los_clear(*out.last().expect("nonempty"), guid) {
+                    i += 1;
+                    continue;
+                }
+                pool.remove(i);
+                out.push(guid);
+                advanced = true;
+                break;
+            }
+            if !advanced {
+                break;
+            }
+            remaining -= 1;
+        }
+        out
+    }
+
+    /// Explicit-target chain jumps (`FillTargetMap` explicit
+    /// arms, `Spell.cpp:2318-2419` for A=6 and `:2949-3005`
+    /// for A=45, S16): starting from the explicit `first`
+    #[allow(clippy::too_many_arguments)] // jump shape rides one call like the near-caster arm
+    /// target, nearest-first jumps within 10 yards of the
+    /// previous target, up to `max_targets` total. Enemy
+    /// jumps pass the valid-attack-target filter (the
+    /// oracle's visible-target check); friend jumps take
+    /// living friendlies, skipping the full-health ones
+    /// for chain heal (the oracle's full-health skip).
+    /// LOS-blocked candidates are skipped (same
+    /// `ATTRIBUTESEX2_IGNORE_LOS` gate as the near-caster
+    /// arm). Recorded deltas, not ridden: magnet redirect
+    /// (no magnet runtime), the melee `max_range` hack, the
+    /// `ONLY_ON_PLAYER` gate (6), caster-prepend and
+    /// `ChainHealingOrder` sort (45).
+    fn explicit_chain_jumps(
+        &mut self,
+        caster: ObjectGuid,
+        first: ObjectGuid,
+        spell: &SpellEntry,
+        _radius: f32,
+        max_targets: u32,
+        enemy: bool,
+        skip_healthy: bool,
+    ) -> Vec<ObjectGuid> {
+        const CHAIN_SPELL_JUMP_RADIUS: f32 = 10.0;
+        const ATTR_EX2_IGNORE_LOS: u32 = 0x4;
+        if self.unit_position(first).is_none() {
+            return vec![first];
+        }
+        let ignore_los = spell.attributes_ex2 & ATTR_EX2_IGNORE_LOS != 0;
+        let mut out = vec![first];
+        let mut remaining = max_targets.saturating_sub(1);
+        while remaining > 0 {
+            let Some(prev_pos) = self.unit_position(*out.last().expect("nonempty")) else {
+                break;
+            };
+            let dist2 = |a: Position, b: Position| (a.x - b.x).powi(2) + (a.y - b.y).powi(2);
+            let mut best: Option<(ObjectGuid, f32)> = None;
+            for candidate in self.units_around(caster, prev_pos, CHAIN_SPELL_JUMP_RADIUS, enemy) {
+                if out.contains(&candidate) || !self.unit_is_alive(candidate) {
+                    continue;
+                }
+                if enemy && !self.unit_valid_attack_target(caster, candidate) {
+                    continue;
+                }
+                if skip_healthy && self.unit_health_full(candidate) {
+                    continue;
+                }
+                if !ignore_los && !self.object_los_clear(*out.last().expect("nonempty"), candidate)
+                {
+                    continue;
+                }
+                let d = self
+                    .unit_position(candidate)
+                    .map_or(f32::MAX, |p| dist2(p, prev_pos));
+                if best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((candidate, d));
+                }
+            }
+            let Some((next, _)) = best else {
+                break;
+            };
+            out.push(next);
+            remaining -= 1;
+        }
+        out
+    }
+
+    /// Full-health check for the chain-heal jump skip
+    /// (`Spell.cpp:2949-3005`).
+    fn unit_health_full(&self, guid: ObjectGuid) -> bool {
+        let health = self.unit_value_u32(guid, offsets::UNIT_FIELD_HEALTH);
+        let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+        max != 0 && health >= max
+    }
+
     /// Script-AoE bounds post-filter for target-map
     /// build (shared by the src/dest/cone script-AoE
     /// arms): when the spell has `spell_script_target`
@@ -121,13 +450,116 @@ impl Map {
             .collect()
     }
 
+    /// Nearest script-target creature for the
+    /// single-select shapes (`CheckScriptTargeting`,
+    /// `Spell.cpp:650-665`, D37(1)): nearest living
+    /// creature whose entry matches a row for
+    /// `spell_id` with the effect mask open. GO rows
+    /// resolve via `nearest_script_target_go` (S12 GO
+    /// entity, D37(3): GO search; the unit victim list
+    /// still carries no GO victims — the GO containers
+    /// 23/26/40/51/52 need a `CastTarget::GameObject`
+    /// pipeline lane, follow-up outside S12);
+    /// player/dead rows have no search runtime
+    /// (recorded). Distance is 3D (the oracle ranks by
+    /// `GetDistance`); admission rides the lane
+    /// 2D-radius helper, and bounding radii plus
+    /// `conditionId` are unmodeled (recorded).
+    /// Nearest `GAMEOBJECT`-row `spell_script_target` entry in radius
+    /// (S12 GO entity, D37(3)): the GO twin of
+    /// `nearest_script_target_creature`, for the 40/51/52 container
+    /// shapes. GO victims cannot ride the unit victim list, so this
+    /// serves the check path and direct GO-target arms only (see the
+    /// narrowed remainder at the victim fill).
+    pub(crate) fn nearest_script_target_go(
+        &self,
+        caster: ObjectGuid,
+        spell_id: u32,
+        eff_index: usize,
+        radius: f32,
+    ) -> Option<ObjectGuid> {
+        use mangos_world_data::spell_script_target::target_type;
+        let bounds = self.stores.spell_script_targets.get(spell_id);
+        if bounds.is_empty() {
+            return None;
+        }
+        bounds
+            .iter()
+            .filter(|row| !row.masked_out(eff_index) && row.target_type == target_type::GAMEOBJECT)
+            .filter_map(|row| {
+                self.nearest_gameobject_with_entry(caster, row.target_entry, radius)
+                    .and_then(|found| {
+                        self.object_position(found).map(|pos| {
+                            let origin = self.object_position(caster).unwrap_or_default();
+                            let d = (pos.x - origin.x).powi(2)
+                                + (pos.y - origin.y).powi(2)
+                                + (pos.z - origin.z).powi(2);
+                            (found, d)
+                        })
+                    })
+            })
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(found, _)| found)
+    }
+
+    pub(super) fn nearest_script_target_creature(
+        &self,
+        caster: ObjectGuid,
+        spell_id: u32,
+        eff_index: usize,
+        radius: f32,
+    ) -> Option<ObjectGuid> {
+        use mangos_world_data::spell_script_target::target_type;
+        let bounds = self.stores.spell_script_targets.get(spell_id);
+        if bounds.is_empty() {
+            return None;
+        }
+        bounds
+            .iter()
+            .filter(|row| !row.masked_out(eff_index) && row.target_type == target_type::CREATURE)
+            .filter_map(|row| {
+                self.nearest_creature_with_entry(caster, row.target_entry, radius)
+                    .and_then(|found| {
+                        self.unit_position(found).map(|pos| {
+                            let origin = self.unit_position(caster).unwrap_or_default();
+                            let d = (pos.x - origin.x).powi(2)
+                                + (pos.y - origin.y).powi(2)
+                                + (pos.z - origin.z).powi(2);
+                            (found, d)
+                        })
+                    })
+            })
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(found, _)| found)
+    }
+
+    /// Script-near-caster dest (`Spell.cpp:778-789`, D37(1) +
+    /// S12 GO entity): the nearest script-target creature's
+    /// position, falling back to the nearest GO row (`else if
+    /// (goScriptTarget)`), for the 46 dest-from-entry shapes.
+    pub(crate) fn script_near_caster_dest(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        eff_index: usize,
+        radius: f32,
+    ) -> Option<Position> {
+        if let Some(found) =
+            self.nearest_script_target_creature(caster, spell.id, eff_index, radius)
+        {
+            return self.unit_position(found);
+        }
+        let found = self.nearest_script_target_go(caster, spell.id, eff_index, radius)?;
+        self.object_position(found)
+    }
+
     #[allow(
         clippy::too_many_lines,
         clippy::cast_possible_wrap,
         clippy::cast_sign_loss,
         clippy::cast_possible_truncation
     )] // one target-map path
-    pub(super) fn collect_targets(
+    pub(crate) fn collect_targets(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
@@ -165,7 +597,17 @@ impl Map {
         // before this seam (the max-range fallback for
         // radius_index 0 is a pre-existing subset gap).
         // The cone arm keeps its own radius computation.
-        let mut radius = self.effect_radius(spell, 0);
+        // Radius spellmod at target build
+        // (`Spell.cpp:2149`, `SetTargetMap`): shapes
+        // collect over the modded radius.
+        let mut radius = self.apply_spell_mod(
+            caster,
+            spell,
+            spellmod::RADIUS,
+            self.effect_radius(spell, 0),
+            false,
+            None,
+        );
         let mut max_targets = spell.max_affected_targets;
         let mut select_closest = false;
         self.spell_script_on_set_target_map(
@@ -178,15 +620,59 @@ impl Map {
             &mut select_closest,
         );
         let mut targets = match mode {
-            // Chain heal rides the unit-target fill: the
-            // single-target component is the explicit unit
-            // target; jumps are execution-time and stay
-            // unverified.
-            tgt::UNIT_ENEMY
-            | tgt::UNIT_FRIEND
-            | tgt::UNIT
-            | tgt::UNIT_FRIEND_CHAIN_HEAL
-            | tgt::UNIT_RAID => match target {
+            // Explicit-unit fill with the (6,16) B-union
+            // (`FillTargetMap` default arm, `Spell.cpp:585-596`):
+            // A=6 also fills B, and the dest center is the
+            // explicit unit's position (`SpellCastTargets::
+            // setUnitTarget` copies unit pos into dest,
+            // `Spell.cpp:73-82`, mirrored by `cast_dest`).
+            // S16: B area shapes union into the explicit target
+            // (deduped); non-area B keeps the explicit-only
+            // result. `EffectChainTarget > 1` extends the
+            // explicit target with execution-time jumps
+            // (`Spell.cpp:2318-2419`).
+            tgt::UNIT_ENEMY => {
+                let first = match target {
+                    CastTarget::Unit(g) => g,
+                    CastTarget::Corpse(g) => {
+                        self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
+                    }
+                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                };
+                let mut out = if spell.effects[eff_index].chain_target > 1 {
+                    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                    let max_targets = self
+                        .apply_spell_mod(
+                            caster,
+                            spell,
+                            spellmod::JUMP_TARGETS,
+                            spell.effects[eff_index].chain_target.max(1) as f32,
+                            false,
+                            None,
+                        )
+                        .max(1.0) as u32;
+                    self.explicit_chain_jumps(
+                        caster,
+                        first,
+                        spell,
+                        radius,
+                        max_targets,
+                        true,
+                        false,
+                    )
+                } else {
+                    vec![first]
+                };
+                if let Some(filled) = self.b_area_fill(caster, spell, eff_index, target, radius) {
+                    for g in filled {
+                        if !out.contains(&g) {
+                            out.push(g);
+                        }
+                    }
+                }
+                out
+            }
+            tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_RAID => match target {
                 CastTarget::Unit(g) => vec![g],
                 CastTarget::Corpse(g) => self
                     .corpses
@@ -195,6 +681,42 @@ impl Map {
                     .unwrap_or_default(),
                 CastTarget::SelfCast | CastTarget::Dest(_) => vec![caster],
             },
+            // Chain-heal jumps (`Spell.cpp:2949-3005`): the
+            // explicit unit target plus nearest-first jumps,
+            // skipping full-health friendlies.
+            tgt::UNIT_FRIEND_CHAIN_HEAL => {
+                let first = match target {
+                    CastTarget::Unit(g) => g,
+                    CastTarget::Corpse(g) => {
+                        self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
+                    }
+                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                };
+                if spell.effects[eff_index].chain_target > 1 {
+                    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                    let max_targets = self
+                        .apply_spell_mod(
+                            caster,
+                            spell,
+                            spellmod::JUMP_TARGETS,
+                            spell.effects[eff_index].chain_target.max(1) as f32,
+                            false,
+                            None,
+                        )
+                        .max(1.0) as u32;
+                    self.explicit_chain_jumps(
+                        caster,
+                        first,
+                        spell,
+                        radius,
+                        max_targets,
+                        false,
+                        true,
+                    )
+                } else {
+                    vec![first]
+                }
+            }
             tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC | tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC => {
                 let center = if mode == tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC {
                     self.world_object_position(caster).unwrap_or_default()
@@ -203,11 +725,14 @@ impl Map {
                 };
                 self.units_around(caster, center, radius, true)
             }
-            tgt::ENUM_UNITS_ENEMY_IN_CONE => {
-                // Cone fill: enemies within radius (effect
-                // radius, else max range) inside the
-                // spell's cone arc (negative arc =
-                // back cone).
+            tgt::ENUM_UNITS_ENEMY_IN_CONE | tgt::ENUM_UNITS_ENEMY_IN_CONE_54 => {
+                // Cone fill (`Spell.cpp:2710` covers 24;
+                // 54 shares the shape, with the eight
+                // Shadow Bolt Whirl slice arcs recorded
+                // as a deviation on the target const):
+                // enemies within radius (effect radius,
+                // else max range) inside the spell's
+                // cone arc (negative arc = back cone).
                 let center = self.world_object_position(caster).unwrap_or_default();
                 let radius = if spell.effects[0].radius_index != 0 {
                     self.effect_radius(spell, 0)
@@ -261,11 +786,131 @@ impl Map {
                     _ => vec![caster],
                 }
             }
-            tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE | tgt::UNIT_FRIEND_AND_PARTY => {
-                // Party system not built: caster only
-                // (Battle Shout self-buff evidence).
-                vec![caster]
+            tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE
+            | tgt::UNIT_FRIEND_AND_PARTY
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+            | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC => {
+                // Party shapes (`Spell.cpp:2625`): group
+                // members (and pets) around the caster.
+                // Ungrouped casts keep the old
+                // caster-only result (Battle Shout
+                // self-buff evidence).
+                self.group_fill_targets(caster, spell, radius, false, true, true)
             }
+            tgt::ENUM_UNITS_RAID_WITHIN_CASTER_RANGE => {
+                // Raid shape (`Spell.cpp:2631`): like the
+                // party shapes, but the caster rides only
+                // inside the radius (raid damage such as
+                // the Plague Effect spells must not hit
+                // their own caster).
+                self.group_fill_targets(caster, spell, radius, true, true, false)
+            }
+            tgt::ENUM_UNITS_ENEMY_WITHIN_CASTER_RANGE => {
+                // Hostiles around the caster
+                // (`Spell.cpp:2647`).
+                let center = self.world_object_position(caster).unwrap_or_default();
+                self.units_around(caster, center, radius, true)
+            }
+            tgt::UNIT_ENEMY_NEAR_CASTER | tgt::UNIT_FRIEND_NEAR_CASTER => {
+                // Chain-jump select (`Spell.cpp:2183` /
+                // `:2245`, S9x1): a random initial
+                // target inside the effect radius, then
+                // nearest-first jumps within 10 yards.
+                // The jump count rides the JUMP_TARGETS
+                // spellmod (`Spell.cpp:2153`,
+                // `SetTargetMap`).
+                let enemy = mode == tgt::UNIT_ENEMY_NEAR_CASTER;
+                #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                let max_targets = self
+                    .apply_spell_mod(
+                        caster,
+                        spell,
+                        spellmod::JUMP_TARGETS,
+                        spell.effects[eff_index].chain_target.max(1) as f32,
+                        false,
+                        None,
+                    )
+                    .max(1.0) as u32;
+                self.chain_jump_targets(caster, spell, radius, max_targets, enemy)
+            }
+            tgt::UNIT_SCRIPT_NEAR_CASTER => {
+                // Single-unit script shape (`Spell.cpp:2932`,
+                // D37(1)): the explicit unit target when
+                // its entry matches a row (effect mask
+                // open) and it is inside the effect
+                // radius, else no victims; a targetless
+                // cast takes the nearest row creature.
+                // Rowless casts never reach the fill
+                // (the check fails closed). Area-B
+                // combos on 38 stay unmodeled
+                // (S16, same owner as D38).
+                match target {
+                    CastTarget::Unit(g) => {
+                        // 3D radius (`IsWithinDistInMap`, default
+                        // `is3D`; S9d review).
+                        let in_radius = self.unit_position(g).is_some_and(|pos| {
+                            let origin = self.unit_position(caster).unwrap_or_default();
+                            (pos.x - origin.x).powi(2)
+                                + (pos.y - origin.y).powi(2)
+                                + (pos.z - origin.z).powi(2)
+                                <= radius * radius
+                        });
+                        if in_radius {
+                            self.filter_script_aoe_targets(spell.id, eff_index, vec![g])
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    CastTarget::Corpse(g) => self
+                        .corpses
+                        .get(&g)
+                        .map(|corpse| {
+                            self.filter_script_aoe_targets(spell.id, eff_index, vec![corpse.owner])
+                        })
+                        .unwrap_or_default(),
+                    CastTarget::SelfCast | CastTarget::Dest(_) => self
+                        .nearest_script_target_creature(caster, spell.id, eff_index, radius)
+                        .map_or_else(Vec::new, |found| vec![found]),
+                }
+            }
+            tgt::LOCATION_CASTER_TARGET_POSITION => {
+                // Single-unit dest shape (`Spell.cpp:3013`):
+                // the explicit unit target, or no
+                // victims — never the caster, and no
+                // row validation by design.
+                match target {
+                    CastTarget::Unit(g) => vec![g],
+                    CastTarget::Corpse(g) => self
+                        .corpses
+                        .get(&g)
+                        .map(|corpse| vec![corpse.owner])
+                        .unwrap_or_default(),
+                    CastTarget::SelfCast | CastTarget::Dest(_) => Vec::new(),
+                }
+            }
+            tgt::LOCATION_SCRIPT_NEAR_CASTER => {
+                // Script-near-caster shape
+                // (`Spell.cpp:2932-2943`, D37(1)): the
+                // nearest row creature becomes the unit
+                // victim (its position is the dest, via
+                // `cast_dest`); GO rows need GO-target
+                // runtime (S12). Area-B combos stay
+                // unmodeled (S16, same owner as D38).
+                self.nearest_script_target_creature(caster, spell.id, eff_index, radius)
+                    .map_or_else(Vec::new, |found| vec![found])
+            }
+            // No-fill shapes: the oracle pushes no units
+            // for these (`FillTargetMap` has no case for
+            // 4/11/19/58/59/62; mode 4 is S9x1 — the old
+            // caster fallback wrongly self-hit) or sets
+            // only the dest (63, `Spell.cpp:2619`); the
+            // old caster fallback hit the wrong unit.
+            tgt::UNIT_NEAR_CASTER
+            | tgt::UNIT_RAID_NEAR_CASTER
+            | tgt::ENUM_UNITS_FRIEND_IN_CONE
+            | tgt::PLAYER_RAID_NYI
+            | tgt::TARGET_UNK_19
+            | tgt::LOCATION_UNIT_POSITION => Vec::new(),
             tgt::UNIT_RAID_AND_CLASS => {
                 // Greater Blessings: the explicit unit
                 // target, expanded to
@@ -333,88 +978,129 @@ impl Map {
                     self.units_around(caster, center, radius, true)
                 } else if target_b == tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC {
                     self.units_around(caster, center, radius, false)
+                } else if target_b == tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
+                    || target_b == tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
+                {
+                    // Party B-combos (`Spell.cpp:516-534`
+                    // default arm): the party fill around
+                    // the caster.
+                    self.group_fill_targets(caster, spell, radius, false, true, true)
                 } else {
                     vec![caster]
                 }
             }
-            // No-target (A=0,B=0 routes here too)
-            // and caster-dest: the per-effect custom
-            // fill. Modeled groups: the learn/create/
+            tgt::ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC => {
+                // Dest-center script AoE (`Spell.cpp:2495`,
+                // S9c): like the src arm but around the
+                // dest. The summon effects keep the
+                // caster and persistent-area auras fill
+                // no units; without script rows the area
+                // list passes through (the oracle's
+                // targetable+alive filter is unmodeled
+                // there, same as the src arm).
+                let eff = &spell.effects[eff_index];
+                if eff.effect == effect::PERSISTENT_AREA_AURA {
+                    Vec::new()
+                } else if eff.effect == effect::SUMMON
+                    || eff.effect == effect::SUMMON_WILD
+                    || eff.effect == effect::SUMMON_OBJECT_WILD
+                {
+                    vec![caster]
+                } else {
+                    let center = self.cast_dest(caster, spell, target);
+                    let mut all = self.units_around(caster, center, radius, true);
+                    all.extend(self.units_around(caster, center, radius, false));
+                    all.retain(|g| *g != caster);
+                    self.filter_script_aoe_targets(spell.id, eff_index, all)
+                }
+            }
+            // No-target (A=0,B=0 routes here too),
+            // caster-dest, and database-dest: the
+            // per-effect custom fill. A/B combos whose B
+            // is an area shape (Hellfire Effect 5857:
+            // A=18/B=16) fill the B shape around its
+            // center instead (`Spell.cpp:479-498`,
+            // S9c). Modeled groups: the learn/create/
             // resurrect family takes the explicit unit
             // target, trigger/skill effects take the
             // caster, modifier auras take the caster,
             // dummy defaults to the unit target.
-            // UNMODELED: the remaining fills (summons,
-            // enchants, cannibalize and kin) keep the
-            // caster fallback.
-            tgt::NONE | tgt::LOCATION_CASTER_DEST => {
-                let eff = &spell.effects[eff_index];
-                let unit_target = match target {
-                    CastTarget::Unit(g) => g,
-                    CastTarget::Corpse(g) => {
-                        self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
-                    }
-                    CastTarget::SelfCast | CastTarget::Dest(_) => caster,
-                };
-                match eff.effect {
-                    // Unit-target group: BIND,
-                    // PARRY, BLOCK, CREATE_ITEM,
-                    // TRIGGER_MISSILE, LEARN_SPELL,
-                    // SKILL_STEP, ADD_HONOR,
-                    // PROFICIENCY, SUMMON_POSSESSED,
-                    // SUMMON_OBJECT_WILD,
-                    // SELF_RESURRECT, REPUTATION,
-                    // SEND_TAXI, plus SUMMON_PLAYER,
-                    // RESURRECT and DUMMY's default.
-                    11
-                    | 22
-                    | 23
-                    | 24
-                    | 32
-                    | 36
-                    | 44
-                    | 45
-                    | 60
-                    | 73
-                    | 76
-                    | 85
-                    | 94
-                    | 103
-                    | 123
-                    | effect::DUMMY
-                    | effect::RESURRECT
-                    | effect::RESURRECT_NEW => {
-                        vec![unit_target]
-                    }
-                    // Caster group: TRIGGER_SPELL
-                    // (in the unit-target group but
-                    // self-cast), SUMMON_CHANGE_ITEM,
-                    // SUMMON_GUARDIAN, ADD_FARSIGHT,
-                    // STUCK, DESTROY_ALL_TOTEMS,
-                    // CREATE_HOUSE, SKILL.
-                    34 | 42 | 72 | 81 | 84 | 110 | effect::TRIGGER_SPELL | effect::SKILL => {
-                        vec![caster]
-                    }
-                    effect::APPLY_AURA => {
-                        // Flat/pct spell-modifier auras
-                        // land on the caster; other
-                        // auras take the unit target.
-                        if eff.apply_aura_name == aura_type::ADD_FLAT_MODIFIER
-                            || eff.apply_aura_name == aura_type::ADD_PCT_MODIFIER
-                        {
-                            vec![caster]
-                        } else {
+            // Recorded deviation S19g: the remaining fills (summons,
+            // enchants, cannibalize and kin) keep the caster fallback; no
+            // per-effect custom fill exists for them in this lane.
+            tgt::NONE | tgt::LOCATION_CASTER_DEST | tgt::LOCATION_DATABASE => {
+                if let Some(filled) = self.b_area_fill(caster, spell, eff_index, target, radius) {
+                    filled
+                } else {
+                    let eff = &spell.effects[eff_index];
+                    let unit_target = match target {
+                        CastTarget::Unit(g) => g,
+                        CastTarget::Corpse(g) => {
+                            self.corpses.get(&g).map_or(caster, |corpse| corpse.owner)
+                        }
+                        CastTarget::SelfCast | CastTarget::Dest(_) => caster,
+                    };
+                    match eff.effect {
+                        // Unit-target group: BIND,
+                        // PARRY, BLOCK, CREATE_ITEM,
+                        // TRIGGER_MISSILE, LEARN_SPELL,
+                        // SKILL_STEP, ADD_HONOR,
+                        // PROFICIENCY, SUMMON_POSSESSED,
+                        // SUMMON_OBJECT_WILD,
+                        // SELF_RESURRECT, REPUTATION,
+                        // SEND_TAXI, plus SUMMON_PLAYER,
+                        // RESURRECT and DUMMY's default.
+                        11
+                        | 22
+                        | 23
+                        | 24
+                        | 32
+                        | 36
+                        | 44
+                        | 45
+                        | 60
+                        | 73
+                        | 76
+                        | 85
+                        | 94
+                        | 103
+                        | 123
+                        | effect::DUMMY
+                        | effect::RESURRECT
+                        | effect::RESURRECT_NEW => {
                             vec![unit_target]
                         }
+                        // Caster group: TRIGGER_SPELL
+                        // (in the unit-target group but
+                        // self-cast), SUMMON_CHANGE_ITEM,
+                        // SUMMON_GUARDIAN, ADD_FARSIGHT,
+                        // STUCK, DESTROY_ALL_TOTEMS,
+                        // CREATE_HOUSE, SKILL.
+                        34 | 42 | 72 | 81 | 84 | 110 | effect::TRIGGER_SPELL | effect::SKILL => {
+                            vec![caster]
+                        }
+                        effect::APPLY_AURA => {
+                            // Flat/pct spell-modifier auras
+                            // land on the caster; other
+                            // auras take the unit target.
+                            if eff.apply_aura_name == aura_type::ADD_FLAT_MODIFIER
+                                || eff.apply_aura_name == aura_type::ADD_PCT_MODIFIER
+                            {
+                                vec![caster]
+                            } else {
+                                vec![unit_target]
+                            }
+                        }
+                        // Direct damage on a dest target with no
+                        // area B has no fill (dest-switch
+                        // default breaks with no targets).
+                        // The caster fallback would wrongly
+                        // self-hit.
+                        effect::SCHOOL_DAMAGE if matches!(target, CastTarget::Dest(_)) => {
+                            Vec::new()
+                        }
+                        _ => vec![caster],
                     }
-                    // Direct damage on a dest target has no
-                    // fill (dest-switch default breaks with
-                    // no targets): the tick appliers
-                    // (Hellfire Effect) only carry victims
-                    // on trigger casts. The caster fallback
-                    // would wrongly self-hit.
-                    effect::SCHOOL_DAMAGE if matches!(target, CastTarget::Dest(_)) => Vec::new(),
-                    _ => vec![caster],
                 }
             }
             // The caster's pet or nothing: pet, else
@@ -493,7 +1179,7 @@ impl Map {
 
     #[allow(clippy::cast_possible_truncation)]
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one effect-application path
-    pub(super) fn apply_effects(
+    pub(crate) fn apply_effects(
         &mut self,
         caster: ObjectGuid,
         affective_caster: ObjectGuid,
@@ -509,6 +1195,7 @@ impl Map {
         triggered_by_aura_spell: u32,
         triggered_by_spell: u32,
         script_effect_pick: Option<u32>,
+        damage_multiplier: f32,
     ) -> bool {
         // EventAI SpellHit hooks, once per hit target.
         if victim.is_creature() && victim != caster {
@@ -620,9 +1307,9 @@ impl Map {
                 // for MAGIC/POISON, positive auras stay
                 // on friendly targets and negative on
                 // hostile. Removes up to the effect value
-                // (picks randomly with a level-based
-                // resist roll elsewhere; stored order +
-                // no resist here, recorded).
+                // (per-aura resist roll below; stored
+                // order, not random, and no fail log —
+                // recorded).
                 effect::DISPEL => {
                     let dispel_mask: u32 = if eff.misc_value < 0 || eff.misc_value == 7 {
                         0x3FE
@@ -648,13 +1335,32 @@ impl Map {
                             if remove.len() >= count {
                                 break;
                             }
-                            let Some(entry) = self.stores.spells.get(holder.spell_id) else {
+                            let Some(entry) = self.stores.spells.get(holder.spell_id).cloned()
+                            else {
                                 continue;
                             };
                             if entry.dispel >= 32 || (1u32 << entry.dispel) & dispel_mask == 0 {
                                 continue;
                             }
                             if matches!(entry.dispel, 1 | 4) && holder.positive == friendly {
+                                continue;
+                            }
+                            // Dispel resist
+                            // (`SpellEffects.cpp:2477`): the aura
+                            // caster's resist-dispel spellmod over
+                            // a zero base; a won roll keeps the
+                            // aura. (Stored order, not random, and
+                            // no fail log — recorded.)
+                            let resist = self.apply_spell_mod(
+                                holder.caster,
+                                &entry,
+                                spellmod::RESIST_DISPEL_CHANCE,
+                                0.0,
+                                false,
+                                None,
+                            );
+                            #[allow(clippy::cast_precision_loss)]
+                            if resist > 0.0 && self.spell_rng().frand01() * 100.0 < resist {
                                 continue;
                             }
                             remove.push(idx);
@@ -736,9 +1442,15 @@ impl Map {
                         Some(caster),
                         applied_mods.as_deref_mut(),
                     );
+                    // Chain-jump falloff: the effect's
+                    // damage scales by the jump-index
+                    // power before bonuses
+                    // (`Spell.cpp:2019`).
                     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-                    let base =
-                        mangos_spells::ditheru(value + script_damage, self.spell_rng()) as i32;
+                    let base = mangos_spells::ditheru(
+                        (value + script_damage) * damage_multiplier,
+                        self.spell_rng(),
+                    ) as i32;
                     self.school_damage(
                         caster,
                         spell,
@@ -828,15 +1540,18 @@ impl Map {
                 effect::HEAL => {
                     // Script `spell->damage` adjustment
                     // (e.g. Swiftmend) rides the same
-                    // additive channel as SCHOOL_DAMAGE.
-                    let value = self.effect_value_bp(
+                    // additive channel as SCHOOL_DAMAGE,
+                    // scaled by the chain-jump falloff
+                    // like damage (`Spell.cpp:2019`).
+                    let value = (self.effect_value_bp(
                         spell,
                         i,
                         caster_level,
                         bp[i],
                         Some(caster),
                         applied_mods.as_deref_mut(),
-                    ) + script_damage;
+                    ) + script_damage)
+                        * damage_multiplier;
                     // Heal: done bonus (coefficient on the
                     // advertised benefit, spellmod tail)
                     // then taken bonus.
@@ -877,7 +1592,22 @@ impl Map {
                             }
                         }
                         let amount = mangos_spells::ditheru(value, self.spell_rng());
+                        // Heal threat (`Spell.cpp:1515`): the
+                        // actual gain (overheal excluded, as
+                        // `DealHeal` returns) times the class
+                        // modifier and spell-threat
+                        // multiplier, assisted over the
+                        // victim's haters.
+                        #[allow(clippy::cast_precision_loss)]
+                        let gain = if amount > 0 {
+                            let current = self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+                            let max = self.unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH);
+                            amount.min(max.saturating_sub(current)) as f32
+                        } else {
+                            0.0
+                        };
                         self.heal_unit(victim, amount);
+                        self.heal_threat_assist(caster, victim, gain, spell);
                         // Deal-heal sends the heal log when the
                         // caster or the victim is a player; the
                         // log carries the applied amount even
@@ -956,6 +1686,262 @@ impl Map {
                         }
                     }
                 }
+                // Power Drain (`SpellEffects.cpp:1634`):
+                // drain the victim's power through the
+                // direct-damage bonus pipeline, then
+                // restore the caster's mana by the drained
+                // amount times the modded multiple value
+                // (0 reads as 1). Happiness drains only
+                // pets (`POWER_HAPPINESS` is never a main
+                // power); self-drains restore nothing.
+                effect::POWER_DRAIN => {
+                    if let Ok(drain_power) = u32::try_from(eff.misc_value)
+                        && drain_power < 5
+                        && self.unit_is_alive(victim)
+                    {
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        ) * damage_multiplier;
+                        if value >= 0.0
+                            && (drain_power != 4
+                                || victim.is_creature() && self.pets.contains_key(&victim)
+                                || self.unit_power_type(victim) == 4)
+                            && (drain_power == 4
+                                || u32::from(self.unit_power_type(victim)) == drain_power)
+                        {
+                            let done = self.spell_damage_bonus_done(
+                                caster,
+                                victim,
+                                spell,
+                                i,
+                                value,
+                                false,
+                                1,
+                                applied_mods.as_deref_mut(),
+                            );
+                            let bonussed = self.spell_damage_bonus_taken(
+                                victim,
+                                spell,
+                                i,
+                                done,
+                                false,
+                                1,
+                                applied_mods.as_deref_mut(),
+                            );
+                            #[allow(clippy::cast_possible_truncation)]
+                            let drain = self
+                                .unit_power(victim, drain_power)
+                                .min(bonussed.max(0.0) as u32);
+                            if drain > 0 {
+                                let current = self.unit_power(victim, drain_power);
+                                self.unit_set_power(
+                                    victim,
+                                    drain_power,
+                                    current.saturating_sub(drain),
+                                );
+                                if drain_power == power::MANA && caster != victim {
+                                    let mut multiplier = eff.multiple_value;
+                                    if multiplier <= 0.0 {
+                                        multiplier = 1.0;
+                                    }
+                                    multiplier = self.apply_spell_mod(
+                                        caster,
+                                        spell,
+                                        spellmod::MULTIPLE_VALUE,
+                                        multiplier,
+                                        false,
+                                        None,
+                                    );
+                                    #[allow(
+                                        clippy::cast_possible_truncation,
+                                        clippy::cast_precision_loss
+                                    )]
+                                    let gain = (drain as f32 * multiplier) as u32;
+                                    if gain > 0 {
+                                        let caster_current = self.unit_power(caster, power::MANA);
+                                        let caster_max = self.unit_max_power(caster, power::MANA);
+                                        if caster_max > 0 {
+                                            self.unit_set_power(
+                                                caster,
+                                                power::MANA,
+                                                (caster_current + gain).min(caster_max),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Power Burn (`SpellEffects.cpp:1727`): burn
+                // the victim's power, then deal the burned
+                // amount times the modded multiple value
+                // (0 reads as 1) as spell damage through
+                // the full bonus pipeline (a bonus-effect
+                // spell, `SpellEntry.h:516`).
+                effect::POWER_BURN => {
+                    if let Ok(power_type) = u32::try_from(eff.misc_value)
+                        && power_type < 5
+                        && self.unit_is_alive(victim)
+                        && u32::from(self.unit_power_type(victim)) == power_type
+                    {
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        ) * damage_multiplier;
+                        if value >= 0.0 {
+                            #[allow(clippy::cast_possible_truncation)]
+                            let burn = self
+                                .unit_power(victim, power_type)
+                                .min(value.max(0.0) as u32);
+                            if burn > 0 {
+                                let current = self.unit_power(victim, power_type);
+                                self.unit_set_power(
+                                    victim,
+                                    power_type,
+                                    current.saturating_sub(burn),
+                                );
+                                let mut multiplier = eff.multiple_value;
+                                if multiplier <= 0.0 {
+                                    multiplier = 1.0;
+                                }
+                                multiplier = self.apply_spell_mod(
+                                    caster,
+                                    spell,
+                                    spellmod::MULTIPLE_VALUE,
+                                    multiplier,
+                                    false,
+                                    None,
+                                );
+                                #[allow(
+                                    clippy::cast_possible_truncation,
+                                    clippy::cast_possible_wrap,
+                                    clippy::cast_precision_loss
+                                )]
+                                let damage = mangos_spells::ditheru(
+                                    burn as f32 * multiplier,
+                                    self.spell_rng(),
+                                ) as i32;
+                                self.school_damage(
+                                    caster,
+                                    spell,
+                                    victim,
+                                    damage,
+                                    i as u32,
+                                    None,
+                                    applied_mods.as_deref_mut(),
+                                    proc_ctx,
+                                );
+                            }
+                        }
+                    }
+                }
+                // Health Leech (`SpellEffects.cpp:1796`):
+                // the bonussed damage capped by the
+                // victim's health heals the caster times
+                // the modded multiple value (0 reads as
+                // 1); the dealt damage is the unbonussed
+                // base (`initialDamage` when instant),
+                // logged and threat-rated like direct
+                // damage.
+                effect::HEALTH_LEECH => {
+                    if self.unit_is_alive(victim) {
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        ) * damage_multiplier;
+                        if value >= 0.0 {
+                            let done = self.spell_damage_bonus_done(
+                                caster,
+                                victim,
+                                spell,
+                                i,
+                                value,
+                                false,
+                                1,
+                                applied_mods.as_deref_mut(),
+                            );
+                            let bonussed = self.spell_damage_bonus_taken(
+                                victim,
+                                spell,
+                                i,
+                                done,
+                                false,
+                                1,
+                                applied_mods.as_deref_mut(),
+                            );
+                            let hp = self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+                            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                            let capped = bonussed.max(0.0).min(hp as f32);
+                            let mut multiplier = eff.multiple_value;
+                            if multiplier <= 0.0 {
+                                multiplier = 1.0;
+                            }
+                            multiplier = self.apply_spell_mod(
+                                caster,
+                                spell,
+                                spellmod::MULTIPLE_VALUE,
+                                multiplier,
+                                false,
+                                None,
+                            );
+                            #[allow(clippy::cast_possible_truncation)]
+                            let heal = (capped * multiplier) as u32;
+                            if heal > 0 && self.unit_is_alive(caster) {
+                                self.heal_unit(caster, heal);
+                                if caster.is_player() {
+                                    self.send_heal_log(caster, caster, spell, heal, false);
+                                }
+                            }
+                            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                            let dealt = mangos_spells::ditheru(value, self.spell_rng()) as i32;
+                            if dealt > 0 {
+                                self.send_damage_log(
+                                    caster,
+                                    victim,
+                                    spell,
+                                    dealt as u32,
+                                    0,
+                                    false,
+                                    None,
+                                );
+                                let facts = Self::spell_threat_facts(spell, false);
+                                self.deal_damage_school(
+                                    caster,
+                                    victim,
+                                    dealt as u32,
+                                    false,
+                                    spell.school,
+                                    Some(facts),
+                                );
+                                if let Some(ctx) = proc_ctx {
+                                    self.raise_damage_procs(
+                                        caster,
+                                        victim,
+                                        Some(spell.id),
+                                        ctx,
+                                        proc_ex::NORMAL_HIT,
+                                        dealt as u32,
+                                        dealt as u32,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 // Trigger-spell: cast the triggered spell
                 // at the effect's victim through the
                 // triggered pipeline (no cost, GCD,
@@ -981,12 +1967,14 @@ impl Map {
                     }
                 }
                 effect::APPLY_AURA | effect::APPLY_AREA_AURA_PARTY => {
-                    // Dynobj-location aura effects (28/29)
-                    // are delivered by the dynamic object
-                    // updater, never directly at cast time.
-                    // All aura effects ride one holder
-                    // (built once); later non-aura effects
-                    // still execute.
+                    // Dynobj-location aura effects (28/29,
+                    // either implicit target slot) are
+                    // delivered by the dynamic object
+                    // updater (`dynobject_affect`), never
+                    // directly at cast time. All aura
+                    // effects ride one holder (built
+                    // once); later non-aura effects still
+                    // execute.
                     if !holder_applied
                         && eff.implicit_target_a != tgt::ENUM_UNITS_ENEMY_AOE_AT_DYNOBJ_LOCATION
                         && eff.implicit_target_a != tgt::ENUM_UNITS_FRIEND_AOE_AT_DYNOBJ_LOCATION
@@ -1347,7 +2335,19 @@ impl Map {
                 self.near_teleport_unit(caster, dest);
             }
             _ => {
-                let Some(mut dest) = client_dest else {
+                // 46 dest-from-entry (D37(1),
+                // `Spell.cpp:778-789`): script-near-caster
+                // teleports resolve the dest from the
+                // nearest row creature; otherwise the
+                // client dest.
+                let dest = if spell.effects[i].implicit_target_a == tgt::LOCATION_SCRIPT_NEAR_CASTER
+                    || spell.effects[i].implicit_target_b == tgt::LOCATION_SCRIPT_NEAR_CASTER
+                {
+                    self.script_near_caster_dest(caster, spell, i, self.effect_radius(spell, i))
+                } else {
+                    client_dest
+                };
+                let Some(mut dest) = dest else {
                     return;
                 };
                 if let Some(victim_pos) = self.unit_position(victim) {
@@ -1378,8 +2378,8 @@ impl Map {
     /// toward `from + dist·angle` (back point wins),
     /// allowed-position Z, the two vmap line-of-sight
     /// trims at collision-height offsets (−1.0
-    /// horizontal, −0.5 vertical; static tree only —
-    /// the dynamic gameobject half is not modeled),
+    /// horizontal, −0.5 vertical; static tree plus the
+    /// dynamic gameobject half via `get_los_hit_position`),
     /// then the 10-step Z-safety walkback and
     /// coordinate normalization. The water-surface arm
     /// rides the same `ground_z` approximation as the
@@ -1512,10 +2512,37 @@ impl Map {
     /// no-op). The controller packet carries negated
     /// vertical speed, and the pending change stores
     /// the wire values.
-    fn knock_back_from(
+    pub(crate) fn knock_back_from(
         &mut self,
         victim: ObjectGuid,
         source: ObjectGuid,
+        horizontal_speed: f32,
+        vertical_speed: f32,
+    ) {
+        let Some(victim_pos) = self.unit_position(victim) else {
+            return;
+        };
+        let angle = if victim == source {
+            victim_pos.o + std::f32::consts::PI
+        } else {
+            let Some(source_pos) = self.unit_position(source) else {
+                return;
+            };
+            (victim_pos.y - source_pos.y).atan2(victim_pos.x - source_pos.x)
+        };
+        self.knock_back_along(victim, angle, horizontal_speed, vertical_speed);
+    }
+
+    /// Angle-explicit knockback (`S9d`): the launch
+    /// half of `knock_back_from` for arms whose travel
+    /// is point-directed rather than away-from-source
+    /// (Maexxna's web pulls toward the caster). The
+    /// anticheat-immune launched flag has no Rust
+    /// runtime (recorded deviation).
+    pub(crate) fn knock_back_along(
+        &mut self,
+        victim: ObjectGuid,
+        angle: f32,
         horizontal_speed: f32,
         vertical_speed: f32,
     ) {
@@ -1523,9 +2550,9 @@ impl Map {
             KnockbackInfo, MOVEMENT_CHANGE_KNOCK_BACK, PendingMovementChange, UNIT_STATE_ROOT,
             UNIT_STATE_STUNNED,
         };
-        let Some(victim_pos) = self.unit_position(victim) else {
+        if self.unit_position(victim).is_none() {
             return;
-        };
+        }
         let blocked = self.unit_base_mut(victim).is_some_and(|unit| {
             unit.has_unit_state(UNIT_STATE_STUNNED | UNIT_STATE_ROOT) || !unit.spline.finalized()
         });
@@ -1538,14 +2565,6 @@ impl Map {
         if !victim.is_player() {
             return;
         }
-        let angle = if victim == source {
-            victim_pos.o + std::f32::consts::PI
-        } else {
-            let Some(source_pos) = self.unit_position(source) else {
-                return;
-            };
-            (victim_pos.y - source_pos.y).atan2(victim_pos.x - source_pos.x)
-        };
         let info = KnockbackInfo {
             vcos: angle.cos(),
             vsin: angle.sin(),
@@ -1583,7 +2602,7 @@ impl Map {
 
     /// Equip-error send (result byte, two empty item
     /// GUIDs, zero byte).
-    fn send_equip_error(&mut self, player: ObjectGuid, result: u8) {
+    pub(crate) fn send_equip_error(&mut self, player: ObjectGuid, result: u8) {
         let mut payload = PacketWriter::new();
         payload.write_u8(result);
         payload.write_u64_le(0);

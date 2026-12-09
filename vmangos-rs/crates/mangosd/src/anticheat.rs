@@ -3,14 +3,37 @@
 //! checks, cheat counting with the 4 s finalize tick, and reject
 //! semantics.
 //!
-//! Not implemented (recorded): pending-ack-delay (no pending-change
-//! timeout/resend runtime exists, so the trigger cannot occur — the
-//! config row is still read); packet log/sniff dump; ban/IP-ban/mute
-//! action writes (kick and log are wired; ban bits degrade to disconnect
-//! in the actor's sanction processing, gated on player sessions);
-//! wall-climb mid-slope vmap arm (no static-vs-vmap height split in the
-//! terrain layer); spline/transport extrapolation arms (no player
-//! transport runtime yet); Warden module loading (owner-held, waived).
+//! Oracle-gap decisions (S18 audit; each names the supported behavior,
+//! never an open gap):
+//! * pending-ack-delay: PERMANENT DEVIATION. The oracle fires through
+//!   `Unit::CheckPendingMovementChanges` on ack timeout
+//!   (`Unit.cpp:6790`, `MovementAnticheat.cpp:500`); no pending-change
+//!   timeout/resend runtime exists here, so the trigger cannot occur.
+//!   The config row is still read; supported behavior: acks are never
+//!   delay-flagged.
+//! * packet log/sniff dump: PERMANENT DEVIATION. The oracle keeps a
+//!   capped per-session packet ring and dumps `movement_log_*` on
+//!   kick/ban finalize (`MovementAnticheat.h:158`,
+//!   `WorldSession.cpp:257`). No capture hook exists here; supported
+//!   behavior: kicks/bans carry no packet dump.
+//! * ban/IP-ban/mute sanction writes: DEFERRED TO THE AUTH/DATA LANE.
+//!   The oracle applies them in `WorldSession::ProcessAnticheatAction`
+//!   (`SEC_PLAYER`-gated `sWorld.BanAccount` + `account` mute flags,
+//!   `WorldSession.cpp:1088`). Kick and log are wired; ban bits degrade
+//!   to disconnect in the actor's sanction processing. Supported
+//!   behavior: a banned cheat disconnects instead of persisting a ban.
+//! * wall-climb mid-slope vmap arm: PERMANENT DEVIATION. The oracle
+//!   splits static-vs-vmap height in the mid band
+//!   (`MovementAnticheat.cpp:1062`). The terrain layer has no
+//!   static/vmap split, so the single-slope arm stands; supported
+//!   behavior: mid-band climbs are judged by the single slope only.
+//! * spline/transport extrapolation arms: DEFERRED TO THE MOVEMENT
+//!   LANE. The oracle extrapolates `MoveSpline::ComputePositionAfterTime`
+//!   and gates transport travel by speed/timeFactor with
+//!   `CMSG_MOVE_SPLINE_DONE`/teleport early-outs (no spline runtime
+//!   exists here). Supported behavior: spline-done packets hit the
+//!   non-spline arm; transport travel is judged by the transport arm.
+//! * Warden module loading: owner-held, waived (D8).
 
 use mangos_config::Config;
 use mangos_movement::movement_info::{JumpInfo, MovementFlags, MovementInfo};

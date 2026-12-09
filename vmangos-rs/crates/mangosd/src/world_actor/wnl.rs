@@ -215,12 +215,12 @@ impl World {
                 self.on_wnl_gm(id, account_id, security, rest);
             }
             codec::WnlCmd::Family(verb, args) => {
-                // Known verb: proves the suite (§6). `qz`/`qm`/`np`
-                // are answered by S3/S10 (JEF-214/JEF-221), `lg`
-                // by S5 (JEF-216), `ac` by S7 (JEF-218),
-                // `specs`/`respec`/`spec`/`specname` by S8 (JEF-219);
-                // `qundo` stays silent (no snapshots); every other
-                // family verb silent-drops until its slice lands.
+                // Known verb: proves the suite (§6). `qz`/`qm`/`np`,
+                // `lg`, `ac`, `specs`/`respec`/`spec`/`specname` are
+                // answered by their handlers; `qundo` stays silent (no
+                // snapshots). Every suite has landed, so the catchall
+                // below only fires for unknown verbs, which silent-drop
+                // (the addon shows no answer for an unknown verb).
                 self.promote_implied(id);
                 let actor_low = self.sessions.get(&id).and_then(|entry| entry.player_guid);
                 match (verb, actor_low) {
@@ -282,8 +282,10 @@ impl World {
                 }
             }
             "roster" | "bugs" => {
-                // Payloads deferred to S2; the gate is re-checked here,
-                // on every command, not once at hello.
+                // No roster/bugs payload runtime exists: granted
+                // requests stay silent (supported behavior), denied
+                // ones log denied. The gate is re-checked here, on
+                // every command, not once at hello.
                 let granted = self
                     .sessions
                     .get(&id)

@@ -1309,6 +1309,14 @@ impl mangosd::world_actor::InstanceStore for FakeInstanceStore {
     ) -> Result<(), DbError> {
         Ok(())
     }
+
+    fn load_instance_data(&self, _instance_id: u32) -> Result<Option<String>, DbError> {
+        Ok(None)
+    }
+
+    fn update_instance_data(&self, _instance_id: u32, _data: String) -> Result<(), DbError> {
+        Ok(())
+    }
 }
 
 struct FakeAhBotStore;
@@ -1813,6 +1821,20 @@ impl mangosd::world_actor::GameEventStatusStore for FakeGameEventStatus {
     }
 
     fn game_event_ended(&self, _event: u16) -> Result<(), DbError> {
+        Ok(())
+    }
+}
+
+struct FakeWorldVariableStore;
+
+impl mangosd::world_actor::WorldVariableStore for FakeWorldVariableStore {
+    fn load_saved_variables(
+        &self,
+    ) -> Result<Vec<mangos_db::world_variables::SavedVariable>, DbError> {
+        Ok(Vec::new())
+    }
+
+    fn save_saved_variable(&self, _index: u32, _value: u32) -> Result<(), DbError> {
         Ok(())
     }
 }
@@ -3348,6 +3370,8 @@ async fn start_server_with_queries_cfg_with_saver(
             honor_marker: Arc::new(FakeHonorMarker),
             initial_shutdown_events: Vec::new(),
             game_event_status: Arc::new(FakeGameEventStatus),
+            world_vars: Arc::new(FakeWorldVariableStore),
+            initial_saved_vars: std::collections::HashMap::new(),
             initial_guild_bots: mangos_db::guild_bots::LoadedGuildBots::default(),
         },
     );
@@ -3706,13 +3730,19 @@ async fn assert_chat_flow(client: &mut Client) {
         body
     };
 
-    // Orcish is unlearned and drops silently; the Common
-    // say after it is the first chat packet back (ordered
-    // stream proves the drop). SAY repeats the sender guid.
+    // Orcish is unlearned: the speaker gets the 806 notification and
+    // the line never sends (`ChatHandler.cpp`); the Common say after
+    // it echoes next (ordered stream proves the drop). SAY repeats the
+    // sender guid. Fixture strings are empty, so the notice is an
+    // empty cstring.
     let orcish = send_chat(0x00, 1, None, "zug zug");
     client
         .send_packet(opcode_id::CMSG_MESSAGECHAT, &orcish)
         .await;
+    assert_eq!(
+        client.read_until_opcode(opcode_id::SMSG_NOTIFICATION).await,
+        b"\0".as_slice()
+    );
     let say = send_chat(0x00, 7, None, "hello loopback");
     client.send_packet(opcode_id::CMSG_MESSAGECHAT, &say).await;
     assert_eq!(
@@ -7037,6 +7067,554 @@ async fn escort_round_trip() {
     );
 }
 
+/// Quest-start onset fixture (S11c): giver entry 9211 ("Onsettest")
+/// one yard from the seed player, quest 9311 with `StartScript` 931
+/// (kill objective unmet, mirroring the escort quest shape) whose
+/// `quest_start_scripts` row grants item 9399, and quest 9312 with a
+/// zero `StartScript` (skip arm).
+fn fake_quest_start_world_stores() -> mangos_map::WorldStores {
+    use mangos_scripts_engine::{ScriptInfo, command};
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::item_prototype::ItemPrototype;
+    use mangos_world_data::quest_template::{QuestRelations, QuestTemplate, QuestTemplates};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+    use mangos_world_data::spawns::{CreatureSpawn, SpawnData, WorldLocation};
+
+    let mut stores = fake_world_stores();
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: 9211,
+        name: "Onsettest".into(),
+        faction: 35,
+        npc_flags: 0x2, // QUESTGIVER
+        civilian: true,
+        unit_class: 1,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 49,
+            bounding_radius: 0.3,
+            combat_reach: 1.5,
+            speed_walk: 2.5,
+            speed_run: 8.0,
+            gender: 0,
+            display_id_other_gender: 0,
+        }]);
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = 9211;
+    spawn.position = WorldLocation {
+        map_id: 0,
+        x: -8948.95,
+        y: -132.493,
+        z: 83.5312,
+        o: 0.0,
+    };
+    stores.spawns = SpawnData::from_creatures_for_tests(vec![(4251, spawn)]);
+    let shape = |entry: u32, start_script: u32| QuestTemplate {
+        entry,
+        method: 2,
+        quest_level: 12,
+        start_script,
+        req_creature_or_go_ids: [9207, 0, 0, 0],
+        req_creature_or_go_counts: [1, 0, 0, 0],
+        ..Default::default()
+    };
+    stores.quest_templates = QuestTemplates::from_entries([shape(9311, 931), shape(9312, 0)]);
+    stores.quest_relations =
+        QuestRelations::from_creature_starts_for_tests(vec![(9211, vec![9311, 9312])]);
+    stores.scripts.quest_start_scripts.insert(
+        931,
+        vec![ScriptInfo {
+            id: 931,
+            delay: 0,
+            command: command::CREATE_ITEM,
+            condition_id: 0,
+            datalong: [9399, 2, 0, 0],
+            data_flags: 0,
+            dataint: [0; 4],
+            target_type: 0,
+            target_param1: 0,
+            target_param2: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            o: 0.0,
+        }],
+    );
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 9399,
+        stackable: 20,
+        buy_count: 1,
+        ..Default::default()
+    });
+    stores
+}
+
+/// Quest-start onset round trip (S11c): accepting quest 9311 (nonzero
+/// `StartScript`) fires its `quest_start_scripts` row through the real
+/// accept path — the grant surfaces as `SMSG_ITEM_PUSH_RESULT` — while
+/// accepting quest 9312 (zero `StartScript`) grants nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quest_start_onset_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_start_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let giver = ObjectGuid::with_entry(HighGuid::UNIT, 9211, 4251);
+    let accept_body = |quest: u32| {
+        let mut body = giver.raw().to_le_bytes().to_vec();
+        body.extend_from_slice(&quest.to_le_bytes());
+        body
+    };
+    // `SMSG_ITEM_PUSH_RESULT` layout (`helpers::new_item_packet`):
+    // player guid (8) + received/created/chat (12) + bag (1) +
+    // slot (4), then the item id.
+    let push_of = |batch: &[(u16, Vec<u8>)], item: u32| {
+        batch.iter().any(|(op, b)| {
+            *op == opcode_id::SMSG_ITEM_PUSH_RESULT
+                && b.len() >= 29
+                && u32::from_le_bytes(b[25..29].try_into().expect("item id")) == item
+        })
+    };
+
+    // Nonzero `StartScript`: the onset script fires through accept.
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &accept_body(9311))
+        .await;
+    let mut fired = false;
+    for _ in 0..40 {
+        let batch = flush_packets(&mut client).await;
+        assert!(
+            !batch
+                .iter()
+                .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+            "onset quest accepted"
+        );
+        fired |= push_of(&batch, 9399);
+        if fired {
+            break;
+        }
+    }
+    assert!(
+        fired,
+        "quest_start_scripts row 931 granted item 9399 on accept"
+    );
+
+    // Zero `StartScript`: no onset grant.
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &accept_body(9312))
+        .await;
+    for _ in 0..10 {
+        let batch = flush_packets(&mut client).await;
+        assert!(!push_of(&batch, 9399), "zero StartScript grants nothing");
+    }
+}
+
+/// Galen fixture: Goodward (entry 2350, spawn 4249) one
+/// yard from the seed player, quest 1393 starting at
+/// him, his cage GO (37118) beside him, and a short
+/// two-point `script_waypoint` path staying inside the
+/// escort leash — plus the one-shot kill spell (9210)
+/// so the test can prove death cleanup.
+#[allow(clippy::too_many_lines)] // one fixture assembly
+fn fake_galen_world_stores() -> mangos_map::WorldStores {
+    use mangos_spells::entry::{SpellEffectData, SpellEntry};
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::gameobject_template::{GameObjectInfo, GameObjectTemplates};
+    use mangos_world_data::quest_template::{QuestRelations, QuestTemplate, QuestTemplates};
+    use mangos_world_data::script_waypoints::{ScriptWaypoint, ScriptWaypointStore};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+    use mangos_world_data::spawns::{CreatureSpawn, GameObjectSpawn, SpawnData, WorldLocation};
+
+    let mut stores = fake_world_stores();
+    let galen = CreatureInfo {
+        entry: 2350,
+        name: "Galentest".into(),
+        faction: 35,
+        npc_flags: 0x2, // QUESTGIVER
+        civilian: true,
+        unit_class: 1,
+        script_name: "npc_galen_goodward".into(),
+        speed_walk: 4.0,
+        speed_run: 4.0,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    };
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![galen]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 49,
+            bounding_radius: 0.3,
+            combat_reach: 1.5,
+            speed_walk: 2.5,
+            speed_run: 8.0,
+            gender: 0,
+            display_id_other_gender: 0,
+        }]);
+    let cage = GameObjectInfo {
+        id: 37118,
+        go_type: 1,
+        display_id: 49,
+        name: "Cagetest".into(),
+        faction: 35,
+        size: 1.0,
+        ..Default::default()
+    };
+    stores.gameobject_templates = GameObjectTemplates::from_entries_for_tests(vec![cage]);
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = 2350;
+    spawn.position = WorldLocation {
+        map_id: 0,
+        x: -8948.95,
+        y: -132.493,
+        z: 83.5312,
+        o: 0.0,
+    };
+    let mut spawns = SpawnData::from_creatures_for_tests(vec![(4249, spawn)]);
+    spawns.insert_gameobject_for_tests(
+        4250,
+        GameObjectSpawn {
+            id: 37118,
+            position: WorldLocation {
+                map_id: 0,
+                x: -8948.0,
+                y: -132.493,
+                z: 83.5312,
+                o: 0.0,
+            },
+            spawntimesecsmin: 25,
+            spawntimesecsmax: 25,
+            ..Default::default()
+        },
+    );
+    stores.spawns = spawns;
+    stores.quest_templates = QuestTemplates::from_entries([QuestTemplate {
+        entry: 1393,
+        method: 2,
+        quest_level: 12,
+        req_creature_or_go_ids: [9207, 0, 0, 0],
+        req_creature_or_go_counts: [1, 0, 0, 0],
+        ..Default::default()
+    }]);
+    stores.quest_relations =
+        QuestRelations::from_creature_starts_for_tests(vec![(2350, vec![1393])]);
+    stores.script_waypoints = ScriptWaypointStore::from_entries_for_tests(vec![(
+        2350,
+        vec![
+            ScriptWaypoint {
+                point_id: 0,
+                x: -8940.0,
+                y: -132.493,
+                z: 83.5312,
+                wait_time_ms: 0,
+            },
+            // Far end past the leash: the kill below must
+            // interrupt the escort, never the finish arm.
+            ScriptWaypoint {
+                point_id: 20,
+                x: -8830.0,
+                y: -132.493,
+                z: 83.5312,
+                wait_time_ms: 0,
+            },
+        ],
+    )]);
+    stores.spells.tables.ranges.insert(
+        9001,
+        mangos_spells::entry::RangeEntry {
+            min: 0.0,
+            max: 100.0,
+        },
+    );
+    stores.spells.spells.insert(
+        9210,
+        SpellEntry {
+            id: 9210,
+            range_index: 9001,
+            // Always-hit: the fixture documents a
+            // one-shot kill, so the ~1% magic miss
+            // roll must not apply (D18-family flake).
+            attributes_ex3: 0x0004_0000,
+            effects: [
+                SpellEffectData {
+                    effect: 2, // SCHOOL_DAMAGE
+                    base_points: 10_000,
+                    die_sides: 1,
+                    base_dice: 1,
+                    implicit_target_a: 6, // UNIT_ENEMY
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    stores
+}
+
+/// Willix fixture: the importer (entry 4507, spawn 4251)
+/// one yard from the seed player, quest 1144 starting
+/// at him, and a two-point `script_waypoint` path
+/// running 120 yards east — past the 100-yard escort
+/// leash, so the range check must fail the quest while
+/// the player stands still.
+fn fake_willix_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::quest_template::{QuestRelations, QuestTemplate, QuestTemplates};
+    use mangos_world_data::script_waypoints::{ScriptWaypoint, ScriptWaypointStore};
+    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+    use mangos_world_data::spawns::{CreatureSpawn, SpawnData, WorldLocation};
+
+    let mut stores = fake_world_stores();
+    let willix = CreatureInfo {
+        entry: 4507,
+        name: "Willixtest".into(),
+        faction: 35,
+        npc_flags: 0x2, // QUESTGIVER
+        civilian: true,
+        unit_class: 1,
+        script_name: "npc_willix_the_importer".into(),
+        speed_walk: 4.0,
+        speed_run: 4.0,
+        display_id: [49, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    };
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![willix]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 49,
+            bounding_radius: 0.3,
+            combat_reach: 1.5,
+            speed_walk: 2.5,
+            speed_run: 8.0,
+            gender: 0,
+            display_id_other_gender: 0,
+        }]);
+    let mut spawn = CreatureSpawn::default();
+    spawn.creature_id[0] = 4507;
+    spawn.position = WorldLocation {
+        map_id: 0,
+        x: -8948.95,
+        y: -132.493,
+        z: 83.5312,
+        o: 0.0,
+    };
+    stores.spawns = SpawnData::from_creatures_for_tests(vec![(4251, spawn)]);
+    stores.quest_templates = QuestTemplates::from_entries([QuestTemplate {
+        entry: 1144,
+        method: 2,
+        quest_level: 12,
+        req_creature_or_go_ids: [9207, 0, 0, 0],
+        req_creature_or_go_counts: [1, 0, 0, 0],
+        ..Default::default()
+    }]);
+    stores.quest_relations =
+        QuestRelations::from_creature_starts_for_tests(vec![(4507, vec![1144])]);
+    stores.script_waypoints = ScriptWaypointStore::from_entries_for_tests(vec![(
+        4507,
+        vec![
+            ScriptWaypoint {
+                point_id: 2,
+                x: -8930.0,
+                y: -132.493,
+                z: 83.5312,
+                wait_time_ms: 0,
+            },
+            ScriptWaypoint {
+                point_id: 45,
+                x: -8830.0,
+                y: -132.493,
+                z: 83.5312,
+                wait_time_ms: 0,
+            },
+        ],
+    )]);
+    stores
+}
+
+/// Galen round trip. Accepting quest 1393 at Galen
+/// starts his escort (faction flip + cage-door arm on
+/// the framework side): he spline-moves, and killing
+/// him fails the quest (`SMSG_QUESTUPDATE_FAILED`) via
+/// the escort death cleanup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn galen_escort_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_galen_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    // Accept the escort quest.
+    let npc = ObjectGuid::with_entry(HighGuid::UNIT, 2350, 4249);
+    let mut body = npc.raw().to_le_bytes().to_vec();
+    body.extend_from_slice(&1393u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &body)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+        "escort quest accepted; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // He walks the waypoints after the first-waypoint delay.
+    let mut saw_move = false;
+    for _round in 0..60 {
+        let batch = flush_packets(&mut client).await;
+        if batch
+            .iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_MONSTER_MOVE)
+        {
+            saw_move = true;
+            break;
+        }
+    }
+    assert!(saw_move, "escort NPC spline-moves after quest accept");
+
+    // Killing him fails the quest through escort death cleanup.
+    al_cast_kill(&mut client, npc.raw()).await;
+    let mut failed_quest: Option<u32> = None;
+    for _round in 0..160 {
+        let batch = flush_packets(&mut client).await;
+        for (op, b) in &batch {
+            if *op == opcode_id::SMSG_QUESTUPDATE_FAILED && b.len() >= 4 {
+                failed_quest = Some(u32::from_le_bytes(b[0..4].try_into().expect("quest id")));
+            }
+        }
+        if failed_quest.is_some() {
+            break;
+        }
+    }
+    assert_eq!(failed_quest, Some(1393), "dead escort fails quest 1393");
+}
+
+/// Willix round trip. Accepting quest 1144 at Willix
+/// starts his escort: he spline-moves along the script
+/// waypoints, and once he is more than 100 yards from
+/// the stationary player the range check fails the quest
+/// (`SMSG_QUESTUPDATE_FAILED`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn willix_escort_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_willix_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    // Accept the escort quest.
+    let npc = ObjectGuid::with_entry(HighGuid::UNIT, 4507, 4251);
+    let mut body = npc.raw().to_le_bytes().to_vec();
+    body.extend_from_slice(&1144u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST, &body)
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        !got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_QUEST_INVALID),
+        "escort quest accepted; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // He walks east along the waypoints; past the
+    // 100-yard leash the quest must fail.
+    let mut saw_move = false;
+    let mut failed_quest: Option<u32> = None;
+    for _round in 0..160 {
+        let batch = flush_packets(&mut client).await;
+        for (op, b) in &batch {
+            if *op == opcode_id::SMSG_MONSTER_MOVE {
+                saw_move = true;
+            }
+            if *op == opcode_id::SMSG_QUESTUPDATE_FAILED && b.len() >= 4 {
+                failed_quest = Some(u32::from_le_bytes(b[0..4].try_into().expect("quest id")));
+            }
+        }
+        if failed_quest.is_some() {
+            break;
+        }
+    }
+    assert!(saw_move, "escort NPC spline-moves after quest accept");
+    assert_eq!(
+        failed_quest,
+        Some(1144),
+        "out-of-range escort fails quest 1144"
+    );
+}
+
 /// Skip a create block's object-type byte +
 /// movement section. False = bail (truncated or
 /// spline-carrying).
@@ -7929,6 +8507,10 @@ fn fake_loot_world_stores() -> mangos_map::WorldStores {
         SpellEntry {
             id: 9210,
             range_index: 9001,
+            // Always-hit: the fixture documents a
+            // one-shot kill, so the ~1% magic miss
+            // roll must not apply (D18-family flake).
+            attributes_ex3: 0x0004_0000,
             effects: [
                 SpellEffectData {
                     effect: 2, // SCHOOL_DAMAGE
@@ -12124,4 +12706,167 @@ async fn questgiver_accept_gm_rep_unfriendly_rejected() {
         vec!["WNL\tQM".to_string()],
         "GM accept from rep-unfriendly giver must not log quest 1001"
     );
+}
+
+// --- S18 stub-audit round trip (JEF-285) ------------------------------------
+//
+// Loopback over the real socket path for the newly routed arms:
+// query-time / page-text / item-name / friend-list / logout-cancel /
+// LFG / inspect / honor / tabard / raid-info / gossip-cancel /
+// GM-teleport refuse / bank-distance refuse / ammo-missing refuse /
+// unlearned-language notify. Silence arms (deviations, oracle-silent
+// no-ops) are covered by review + unit tests, not by negative socket
+// reads.
+//
+// Ambient-tolerant read: post-login world-state/weather/update traffic
+// (146/169/502/706/756) may interleave with the expected reply.
+async fn read_want(client: &mut Client, want: u16) -> Vec<u8> {
+    loop {
+        let (op, body) = client
+            .read_packet()
+            .await
+            .unwrap_or_else(|| panic!("timed out waiting for opcode {want}"));
+        if op == want {
+            return body;
+        }
+        assert!(
+            matches!(op, 146 | 169 | 502 | 706 | 756),
+            "unexpected opcode {op} while waiting for {want}"
+        );
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one opcode per audited arm
+async fn s18_stub_audit_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        Arc::clone(&backend),
+        fake_world_stores(),
+        Arc::new(FakeCharQueries::new()),
+    )
+    .await;
+    let mut client = wnl_login(port).await;
+    let player_guid = ObjectGuid::new(HighGuid::PLAYER, 7).raw();
+
+    client.send_packet(opcode_id::CMSG_QUERY_TIME, &[]).await;
+    let body = read_want(&mut client, opcode_id::SMSG_QUERY_TIME_RESPONSE).await;
+    let now = u32::from_le_bytes(body.as_slice().try_into().expect("u32 time"));
+    assert!(now > 1_700_000_000, "time response is a sane unix time");
+
+    let mut page = Vec::new();
+    page.extend_from_slice(&123u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_PAGE_TEXT_QUERY, &page)
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_PAGE_TEXT_QUERY_RESPONSE).await;
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&123u32.to_le_bytes());
+    expected.extend_from_slice(b"Item page missing.\0");
+    expected.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(body, expected);
+
+    let mut name = Vec::new();
+    name.extend_from_slice(&2589u32.to_le_bytes());
+    name.extend_from_slice(&0u64.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_ITEM_NAME_QUERY, &name)
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_ITEM_NAME_QUERY_RESPONSE).await;
+    assert_eq!(&body[..4], &2589u32.to_le_bytes());
+    assert_eq!(body[4..], [0], "fixture linen has no base name");
+
+    client.send_packet(opcode_id::CMSG_FRIEND_LIST, &[]).await;
+    let body = read_want(&mut client, opcode_id::SMSG_FRIEND_LIST).await;
+    assert_eq!(body[0], 1, "one seeded friend row");
+    assert_eq!(&body[1..9], &9u64.to_le_bytes());
+    assert_eq!(body[9], 0, "friend 9 is offline");
+
+    client.send_packet(opcode_id::CMSG_LOGOUT_CANCEL, &[]).await;
+    let body = read_want(&mut client, opcode_id::SMSG_LOGOUT_CANCEL_ACK).await;
+    assert!(body.is_empty());
+
+    client
+        .send_packet(opcode_id::MSG_LOOKING_FOR_GROUP, &[])
+        .await;
+    let body = read_want(&mut client, opcode_id::MSG_LOOKING_FOR_GROUP).await;
+    assert_eq!(body, 0u32.to_le_bytes());
+
+    client
+        .send_packet(opcode_id::CMSG_INSPECT, &player_guid.to_le_bytes())
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INSPECT).await;
+    assert_eq!(body, player_guid.to_le_bytes());
+
+    client
+        .send_packet(
+            opcode_id::MSG_INSPECT_HONOR_STATS,
+            &player_guid.to_le_bytes(),
+        )
+        .await;
+    let body = read_want(&mut client, opcode_id::MSG_INSPECT_HONOR_STATS).await;
+    assert_eq!(&body[..8], &player_guid.to_le_bytes());
+
+    client
+        .send_packet(opcode_id::MSG_TABARDVENDOR_ACTIVATE, &0u64.to_le_bytes())
+        .await;
+    let body = read_want(&mut client, opcode_id::MSG_TABARDVENDOR_ACTIVATE).await;
+    assert_eq!(body, 0u64.to_le_bytes(), "empty vendor guid echoes back");
+
+    client
+        .send_packet(opcode_id::CMSG_REQUEST_RAID_INFO, &[])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_RAID_INSTANCE_INFO).await;
+    assert_eq!(body, 0u32.to_le_bytes(), "no permanent binds");
+
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_CANCEL, &[])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_GOSSIP_COMPLETE).await;
+    assert!(body.is_empty());
+
+    // Non-GM world teleport refuses with a notification.
+    let mut tp = Vec::new();
+    tp.extend_from_slice(&0u32.to_le_bytes());
+    tp.extend_from_slice(&0u32.to_le_bytes());
+    for v in [-8949.95f32, -132.493, 83.5312, 1.5] {
+        tp.extend_from_slice(&v.to_le_bytes());
+    }
+    client
+        .send_packet(opcode_id::CMSG_WORLD_TELEPORT, &tp)
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_NOTIFICATION).await;
+    assert_eq!(body, b"\0".as_slice(), "fixture strings are empty");
+
+    // Auto-bank with no banker in range refuses with TOO_FAR (35);
+    // the linen sits at backpack slot 23 (bag byte 255).
+    client
+        .send_packet(opcode_id::CMSG_AUTOBANK_ITEM, &[255, 23])
+        .await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    let item_guid = ObjectGuid::new(HighGuid::ITEM, 9002).raw();
+    let mut expected = vec![35u8];
+    expected.extend_from_slice(&item_guid.to_le_bytes());
+    expected.extend_from_slice(&0u64.to_le_bytes());
+    expected.push(0);
+    assert_eq!(body, expected);
+
+    // Set-ammo for an ammo entry the player does not carry refuses
+    // with ITEM_NOT_FOUND (23).
+    let mut ammo = Vec::new();
+    ammo.extend_from_slice(&999u32.to_le_bytes());
+    client.send_packet(opcode_id::CMSG_SET_AMMO, &ammo).await;
+    let body = read_want(&mut client, opcode_id::SMSG_INVENTORY_CHANGE_FAILURE).await;
+    assert_eq!(body[0], 23);
+
+    // SAY in an unlearned language notifies (806) and never echoes.
+    let mut say = Vec::new();
+    say.extend_from_slice(&0u32.to_le_bytes());
+    say.extend_from_slice(&1u32.to_le_bytes());
+    say.extend_from_slice(b"zug zug\0");
+    client.send_packet(opcode_id::CMSG_MESSAGECHAT, &say).await;
+    let body = read_want(&mut client, opcode_id::SMSG_NOTIFICATION).await;
+    assert_eq!(body, b"\0".as_slice(), "fixture strings are empty");
 }

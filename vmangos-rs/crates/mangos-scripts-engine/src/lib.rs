@@ -9,8 +9,10 @@
 
 use std::collections::HashMap;
 
-/// DB script command ids. Only the implemented subset is named;
-/// unknown ids are logged and skipped by the executor.
+/// DB script command ids. All named ids have an
+/// executor arm in `mangos-map`; unhandled ids (unknown)
+/// skip the step, aborting the script only when the row
+/// sets `SF_GENERAL_ABORT_ON_FAILURE`.
 pub mod command {
     pub const TALK: u32 = 0;
     pub const EMOTE: u32 = 1;
@@ -19,6 +21,9 @@ pub mod command {
     pub const MODIFY_FLAGS: u32 = 4;
     pub const INTERRUPT_CASTS: u32 = 5;
     pub const TELEPORT_TO: u32 = 6;
+    pub const QUEST_EXPLORED: u32 = 7;
+    pub const KILL_CREDIT: u32 = 8;
+    pub const CREATE_ITEM: u32 = 17;
     pub const RESPAWN_GAMEOBJECT: u32 = 9;
     pub const TEMP_SUMMON: u32 = 10;
     pub const OPEN_DOOR: u32 = 11;
@@ -39,14 +44,17 @@ pub mod command {
     pub const UPDATE_ENTRY: u32 = 27;
     pub const STAND_STATE: u32 = 28;
     pub const MODIFY_THREAT: u32 = 29;
+    pub const SEND_TAXI_PATH: u32 = 30;
     pub const TERMINATE_SCRIPT: u32 = 31;
     pub const TERMINATE_CONDITION: u32 = 32;
     pub const ENTER_EVADE_MODE: u32 = 33;
     pub const SET_HOME_POSITION: u32 = 34;
     pub const TURN_TO: u32 = 35;
+    pub const MEETINGSTONE: u32 = 36;
     pub const SET_INST_DATA: u32 = 37;
     pub const SET_INST_DATA64: u32 = 38;
     pub const START_SCRIPT: u32 = 39;
+    pub const REMOVE_ITEM: u32 = 40;
     pub const REMOVE_OBJECT: u32 = 41;
     pub const SET_MELEE_ATTACK: u32 = 42;
     pub const SET_COMBAT_MOVEMENT: u32 = 43;
@@ -59,28 +67,46 @@ pub mod command {
     pub const CALL_FOR_HELP: u32 = 50;
     pub const SET_SHEATH: u32 = 51;
     pub const INVINCIBILITY: u32 = 52;
+    pub const GAME_EVENT: u32 = 53;
     pub const SET_SERVER_VARIABLE: u32 = 54;
     pub const CREATURE_SPELLS: u32 = 55;
+    pub const REMOVE_GUARDIANS: u32 = 56;
     pub const ADD_SPELL_COOLDOWN: u32 = 57;
     pub const REMOVE_SPELL_COOLDOWN: u32 = 58;
     pub const SET_REACT_STATE: u32 = 59;
     pub const START_WAYPOINTS: u32 = 60;
+    pub const START_MAP_EVENT: u32 = 61;
+    pub const END_MAP_EVENT: u32 = 62;
+    pub const ADD_MAP_EVENT_TARGET: u32 = 63;
+    pub const REMOVE_MAP_EVENT_TARGET: u32 = 64;
+    pub const SET_MAP_EVENT_DATA: u32 = 65;
+    pub const SEND_MAP_EVENT: u32 = 66;
     pub const SET_DEFAULT_MOVEMENT: u32 = 67;
+    pub const START_SCRIPT_FOR_ALL: u32 = 68;
+    pub const EDIT_MAP_EVENT: u32 = 69;
+    pub const FAIL_QUEST: u32 = 70;
     pub const RESPAWN_CREATURE: u32 = 71;
     pub const ASSIST_UNIT: u32 = 72;
     pub const COMBAT_STOP: u32 = 73;
     pub const ADD_AURA: u32 = 74;
     pub const ADD_THREAT: u32 = 75;
+    pub const SUMMON_OBJECT: u32 = 76;
+    pub const SET_FLY: u32 = 77;
+    pub const JOIN_CREATURE_GROUP: u32 = 78;
+    pub const LEAVE_CREATURE_GROUP: u32 = 79;
     pub const SET_GO_STATE: u32 = 80;
     pub const DESPAWN_GAMEOBJECT: u32 = 81;
     pub const LOAD_GAMEOBJECT_SPAWN: u32 = 82;
+    pub const QUEST_CREDIT: u32 = 83;
     pub const SET_GOSSIP_MENU: u32 = 84;
     pub const SEND_SCRIPT_EVENT: u32 = 85;
     pub const SET_PVP: u32 = 86;
     pub const RESET_DOOR_OR_BUTTON: u32 = 87;
     pub const SET_COMMAND_STATE: u32 = 88;
     pub const PLAY_CUSTOM_ANIM: u32 = 89;
+    pub const START_SCRIPT_ON_GROUP: u32 = 90;
     pub const LOAD_CREATURE_SPAWN: u32 = 91;
+    pub const START_SCRIPT_ON_ZONE: u32 = 92;
     /// Loader-disabled action id (never executed).
     pub const DISABLED: u32 = 9999;
 }
@@ -348,6 +374,18 @@ pub struct ScriptStores {
     pub event_scripts: ScriptMapMap,
     /// `gameobject_scripts` DB scripts, keyed by spawn guid low.
     pub gameobject_scripts: ScriptMapMap,
+    /// `quest_end_scripts` DB scripts, keyed by the
+    /// `quest_template.CompleteScript` id (`ScriptMgr::
+    /// LoadQuestEndScripts`). Runs when the rewarded-script hook
+    /// returns false (`Player::RewardQuest`).
+    pub quest_end_scripts: ScriptMapMap,
+    /// `quest_start_scripts` DB scripts, keyed by the
+    /// `quest_template.StartScript` id (`ScriptMgr::
+    /// LoadQuestStartScripts`). Runs unconditionally after the
+    /// accept-script hook when the id is nonzero
+    /// (`Player::AddQuest`: the hook's return is discarded, unlike
+    /// the rewarded-script gate).
+    pub quest_start_scripts: ScriptMapMap,
     /// `scripted_event_id`: event id → script name.
     pub scripted_event_ids: HashMap<u32, String>,
 }

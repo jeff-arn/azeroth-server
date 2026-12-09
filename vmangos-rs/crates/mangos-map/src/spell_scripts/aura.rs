@@ -6,6 +6,27 @@ use super::*;
 use mangos_entities::aura::AuraScriptState;
 
 impl Map {
+    /// `aura_script_on_check_proc` dispatch (check-proc
+    /// script protocol, `ScriptMgr.h:189`):
+    /// `Some(true)` = `PROC_OK`, `Some(false)` =
+    /// `PROC_FAILED`, `None` = default handler. No
+    /// oracle spell script overrides it, so the table
+    /// is empty; the seam's position (after the
+    /// version-gated customs, before the Fear Ward
+    /// custom and the event-flag path) is the whole
+    /// point. The oracle hook also takes the attack
+    /// type and holder side; they arrive with the first
+    /// overriding arm.
+    // `&self` is the dispatch protocol (future arms take
+    // `&mut self`); the table is empty today.
+    #[allow(clippy::unused_self)]
+    pub(crate) fn aura_script_on_check_proc(&self, ctx: &ProcHandlerCtx) -> Option<bool> {
+        let _ = ctx;
+        // Script-name table: no oracle script overrides
+        // `OnCheckProc`, so every name falls to `None`.
+        None
+    }
+
     /// `aura_script_on_proc` dispatch (proc script protocol):
     /// `Some(true)` = `PROC_OK`, `Some(false)` =
     /// `PROC_FAILED`, `None` = default handler.
@@ -68,6 +89,16 @@ impl Map {
                 tick.target,
                 tick.spell_id,
                 &holder,
+            );
+        }
+        // 20578 Cannibalize Aura (`spell_special.cpp:254`):
+        // hold the emote while the bearer is alive and
+        // its power type matches the aura misc value.
+        if script_name == "spell_cannibalize_aura" {
+            self.cannibalize_aura_on_periodic_tick_end(
+                tick.target,
+                tick.misc_value,
+                self.unit_is_alive(tick.target),
             );
         }
     }
@@ -333,8 +364,8 @@ impl Map {
             *trigger = None;
         }
         // 13810 Frost Trap Aura: caster proc hook
-        // (Entrapment; proc pipeline UNMODELED in
-        // the helper).
+        // (Entrapment roots via the S9a proc
+        // pipeline, S9d).
         if spell.script_name == "spell_hunter_frost_trap_aura" {
             self.hunter_frost_trap_aura_on_periodic_trigger(
                 tick.caster,
@@ -401,11 +432,19 @@ impl Map {
     // ===== spell_warrior_sweeping_strikes spells: 12292
 
     /// `spell_warrior_sweeping_strikes`: not removed on shapeshift.
-    #[allow(dead_code, clippy::unused_self)] // NO-DISPATCHER-YET
+    /// NARROWED: the oracle has no script seam here — retention is the
+    /// generic `IsRemovedOnShapeLost` gate (`SpellAuras.cpp:5423/6527`,
+    /// false when the spell lacks `Stances` and the immunity attributes),
+    /// which the Rust strip path (interrupt-flags only) does not model.
+    /// Needs a holder flag + strip exemption; verify 12292's
+    /// `aura_interrupt_flags` against the DB first (if the strip never
+    /// fires, this is already equivalent). No aura-system slice queued;
+    /// filing candidate.
+    // NO-DISPATCHER-YET (S19f; D47 filing batch via JEF-290: holder flag +
+    // strip exemption; verify 12292's `aura_interrupt_flags` vs the DB first
+    // — if the strip never fires this is already equivalent).
+    #[allow(dead_code, clippy::unused_self)]
     fn warrior_sweeping_strikes_on_holder_init(&mut self, holder: &mut AuraHolder) {
-        // Sweeping Strikes should not be removed on shapeshift.
-        // UNMODELED: `AuraHolder` has no removed-on-shape-lost field;
-        // add one (default true) and set it false here.
         let _ = holder;
     }
 
@@ -416,22 +455,22 @@ impl Map {
 
     // ===== spell_warrior_blood_fury spells: 23234
 
-    /// `spell_warrior_blood_fury`: on cancel/expire, debit 25% of
-    /// AP via 23230.
-    /// Body is inside `#if (SUPPORTED_CLIENT_BUILD > 1_3_1)
-    /// && (<= 1_8_4)`: compiled OUT for a 1.12.1 target — kept for
-    /// completeness, gate before wiring.
+    /// `spell_warrior_blood_fury`: on remove (!apply) by cancel/expire,
+    /// debit 25% of AP via 23230 (`spell_warrior.cpp:141-166`).
+    /// ORACLE-DEAD at the 1.12.1 target: the remove path is inside
+    /// `#if (SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_3_1)
+    /// && (<= CLIENT_BUILD_1_8_4)` and compiles out at build 5875.
+    /// The apply-path 23230 cast (`SpellEffects.cpp:927`, `#if > 1_8_4`,
+    /// active) is already wired in `effect_dummy`.
     /// `SPELL_BLOOD_FURY_DEBUFF = 23230`.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
+    // NO-DISPATCHER-YET (S19f; oracle-dead at 1.12.1: the remove path
+    // compiles out (`CLIENT_BUILD > 1_3_1 && <= 1_8_4`); the live 23230
+    // apply-path cast is already wired in `effect_dummy`; kept as
+    // documentation, no dispatch by design).
+    #[allow(dead_code)]
     fn warrior_blood_fury_on_before_apply(&mut self, victim: ObjectGuid, holder: &AuraHolder) {
         // Effect-0 gate: the holder-level equivalent is effect-0 presence
-        // (checked at the arm).
-        // UNMODELED: remove-mode gate (`AURA_REMOVE_BY_CANCEL ||
-        // AURA_REMOVE_BY_EXPIRE`) — holders carry no remove mode; thread
-        // the `get_remove_mode` through `remove_aura_at`.
-        // UNMODELED: defers 1ms via `m_Events.AddLambdaEventAtOffset`
-        // (ExclusiveAuraUnapply workaround); no delayed-event seam, so the
-        // debit below lands immediately.
+        // (checked at the arm). Kept as documentation of the dead path.
         let Some(u) = self.unit_base(victim) else {
             return;
         };
@@ -480,7 +519,7 @@ impl Map {
 
     // ===== spell_warlock_curse_of_idiocy spells: 1010
 
-    // NEEDS-HOST: OnPeriodicTrigger seam: periodic-trigger dispatch hands the
+    // OnPeriodicTrigger seam (wired): the dispatch hands the
     // aura's pending spell info by mutable reference so the script can
     // suppress it (cleared to null). Host helper returns true = suppress.
     /// `spell_warlock_curse_of_idiocy`: stops the intellect/spirit drain once each
@@ -525,8 +564,10 @@ impl Map {
     // The `!apply` arm below runs at holder level; it additionally gates on
     // effect 0 (single-effect aura: removal of the only effect).
     // `holder_caster` must be captured before holder removal (aura caster),
-    // and the caster must be a player (non-player casters return; see
-    // UNMODELED note).
+    // and the caster must be a player (non-player casters return, per
+    // `spell_hunter.cpp:26-28`). Recorded deviation S19g: the holder-level
+    // seam runs the body once with the eff-0 gate assumed; no per-effect
+    // dispatch exists in this lane.
     // (in `aura_script_on_after_apply`; `victim`, `spell_id`, `apply` in scope;
     // thread `holder_caster: ObjectGuid` captured pre-removal into this call):
     // if spell_id == 19386 || spell_id == 24132 || spell_id == 24133 {
@@ -566,23 +607,41 @@ impl Map {
 
     // ===== spell_hunter_frost_trap_aura spells: 13810
     // `OnPeriodicTrigger`: the trap's caster procs off the entering target
-    // (talent `Entrapment` root chance lives in the proc system).
-    // UNMODELED: trap-activation proc call — no proc pipeline in the lane yet.
+    // (talent `Entrapment` root chance lives in the S9a proc system, S9d).
     // OnPeriodicTrigger seam: runs from the periodic-trigger dispatch.
     // Wired via `aura_script_on_periodic_trigger`.
-    /// `spell_hunter_frost_trap_aura`.
+    /// `spell_hunter_frost_trap_aura`
+    /// (`spell_hunter.cpp:122`): the trap's caster
+    /// procs off the entering target (talent
+    /// `Entrapment` root chance lives in the proc
+    /// system, S9a).
     /// `caster` = aura holder caster (may be gone -> return),
     /// `target` = the unit that triggered the trap.
     fn hunter_frost_trap_aura_on_periodic_trigger(
         &mut self,
         caster: ObjectGuid,
-        _target: ObjectGuid,
+        target: ObjectGuid,
         spell_id: u32,
     ) {
-        let _ = spell_id; // `spell_id` would feed the proc spell
-        if !self.unit_is_alive(caster) {}
-        // UNMODELED: `ProcDamageAndSpell` with PROC_FLAG_ON_TRAP_ACTIVATION —
-        // no proc pipeline in the lane yet (this is where Entrapment roots).
+        use crate::procs::{ProcArgs, att_type as proc_att_type};
+        use mangos_spells::defines::{proc_ex, proc_flag};
+        let Some(_) = self.unit_base(caster) else {
+            return;
+        };
+        let args = ProcArgs {
+            target: Some(target),
+            attacker_flags: proc_flag::ON_TRAP_ACTIVATION,
+            victim_flags: proc_flag::NONE,
+            proc_ex: proc_ex::NORMAL_HIT,
+            amount: 1,
+            original_amount: 1,
+            att_type: proc_att_type::BASE,
+            proc_spell_id: Some(spell_id),
+            triggered_by_aura: true,
+            proc_time_ms: self.now_ms,
+            applied_mods: &[],
+        };
+        self.proc_damage_and_spell(caster, args);
     }
 
     // ===== spell_mage_ignite spells: 11119, 11120, 12846, 12847, 12848
@@ -783,23 +842,21 @@ impl Map {
 
     // ===== spell_cannibalize_aura spells: 20578
 
-    // NEEDS-HOST: OnPeriodicTickEnd seam: no `aura_script_on_periodic_tick_end`
-    // dispatch exists in the Rust host (the host calls it at the end of the
-    // periodic tick). Wire a post-tick hook in the periodic-tick completion
-    // path.
-    #[allow(dead_code)] // NO-DISPATCHER-YET
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // `spell_cannibalize_aura` (`spell_special.cpp:254`):
+    // while alive, if the target's power type equals
+    // the aura misc value, hold the cannibalize emote
+    // via the `SMSG_EMOTE` broadcast.
     fn cannibalize_aura_on_periodic_tick_end(
         &mut self,
         victim: ObjectGuid,
         misc_value: i32,
         target_alive: bool,
     ) {
-        // While alive, if the target's power type equals the aura misc
-        // value, hold the cannibalize emote (`EMOTE_STATE_CANNIBALIZE`).
-        // UNMODELED: `HandleEmoteCommand` and the power-type accessor have no
-        // Rust runtime; the alive + misc gate above is the reachable part.
-        let _ = (victim, misc_value, target_alive);
+        if !target_alive || i32::from(self.unit_power_type(victim)) != misc_value {
+            return;
+        }
+        // `EMOTE_STATE_CANNIBALIZE` (398).
+        self.handle_emote_command(victim, 398);
     }
 
     // ===== spell_shadowmeld spells: 20580
@@ -830,8 +887,8 @@ impl Map {
         // pay 10 (`ModifyPower(POWER_MANA, -10)` + `SendEnergizeSpellLog`)
         // and let the trigger spell fire; else remove the aura and force
         // `spellInfo = nullptr` (return `None` here).
-        // Energize log packet UNMODELED; the mana
-        // debit + aura removal are live.
+        // S19g follow-up JEF-290: energize-log packet (`SendEnergizeSpellLog`
+        // wire); the mana debit + aura removal are live.
         let mana = self.unit_power(victim, mangos_spells::defines::power::MANA);
         if mana >= 10 {
             self.unit_set_power(victim, mangos_spells::defines::power::MANA, mana - 10);
@@ -855,8 +912,8 @@ impl Map {
         aura_spell_id: u32,
     ) -> Option<u32> {
         // MANA_COST_PER_TICK = 10; identical body to the MG Turret.
-        // Energize log packet UNMODELED; the mana
-        // debit + aura removal are live.
+        // S19g follow-up JEF-290: energize-log packet (`SendEnergizeSpellLog`
+        // wire); the mana debit + aura removal are live.
         let mana = self.unit_power(victim, mangos_spells::defines::power::MANA);
         if mana >= 10 {
             self.unit_set_power(victim, mangos_spells::defines::power::MANA, mana - 10);
@@ -877,12 +934,16 @@ impl Map {
 
     // ===== spell_cannibalize_aura spells: 20578
 
-    /// `spell_cannibalize_aura`: gates on effect 0; on removal clears the
-    /// cannibalize emote.
-    /// UNMODELED: emote commands have no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// `spell_cannibalize_aura` (`spell_special.cpp:254`):
+    /// gates on effect 0; on removal clears the
+    /// cannibalize emote via the `SMSG_EMOTE` broadcast
+    /// (`HandleEmoteCommand`, `SharedDefines.h:499`).
     fn cannibalize_aura_on_after_apply(&mut self, victim: ObjectGuid, spell_id: u32, apply: bool) {
-        let _ = (victim, spell_id, apply);
+        let _ = spell_id;
+        if !apply {
+            // `EMOTE_STATE_NONE` (30).
+            self.handle_emote_command(victim, 30);
+        }
     }
 
     // ===== spell_shadowmeld spells: 20580
@@ -919,11 +980,15 @@ impl Map {
 
     // ===== spell_stoneform spells: 20594
 
-    /// `spell_stoneform`: gates on effect 0 (effect 2 on `CLIENT_BUILD_1_6_1`
-    /// and older) and grants Disease + Poison dispel immunity for the
-    /// aura's lifetime.
-    /// UNMODELED: spell-dispel immunity has no Rust runtime.
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// `spell_stoneform` (`spell_special.cpp:456`): gates on effect 0
+    /// (effect 2 on `CLIENT_BUILD_1_6_1` and older) and grants Disease +
+    /// Poison dispel immunity for the aura's lifetime.
+    /// S19g follow-up JEF-290: per-spell dispel immunity
+    /// (`ApplySpellDispelImmunity`) has no Rust unit state.
+    // UNMODELED body (S19f; JEF-290: per-spell dispel immunity
+    // (`ApplySpellDispelImmunity`) has no Rust unit state; filing candidate,
+    // see doc above).
+    #[allow(clippy::unused_self)]
     fn stoneform_on_after_apply(&mut self, victim: ObjectGuid, spell_id: u32, apply: bool) {
         let _ = (victim, spell_id, apply);
     }
@@ -951,15 +1016,18 @@ impl Map {
     /// `spell_controlling_steam_tonk`: gates on removal + effect 0 with a
     /// player caster; casts Damaged Tonk 27771 on the tonk, 3s Stun 9179
     /// on the player, removes Unroot 24935, then resets the Tonk Control
-    /// Console (GO 180524: ready state, loot state, clear in-use flag).
-    /// UNMODELED: gameobject lookup/state has no Rust runtime; the three
-    /// spell casts below are the reachable part.
+    /// Console (GO 180524: ready state, loot state, clear in-use flag;
+    /// S12 GO entity, D37(3)).
     fn controlling_steam_tonk_on_after_apply(
         &mut self,
         victim: ObjectGuid,
         spell_id: u32,
         apply: bool,
     ) {
+        const GO_TONK_CONTROL_CONSOLE: u32 = 180_524;
+        const GO_FLAG_IN_USE: u32 = 0x01;
+        // `INTERACTION_DISTANCE` (`ObjectDefines.h:24`).
+        const INTERACTION_DISTANCE: f32 = 5.0;
         if apply {
             return;
         }
@@ -1018,7 +1086,32 @@ impl Map {
             );
             self.remove_auras_due_to_spell(caster, 24935);
         }
-        // UNMODELED: Tonk Control Console (GO 180524) reset.
+        // Tonk Control Console reset (`spell_special.cpp:399-404`,
+        // S12 GO entity): the nearest console (180524) within
+        // `INTERACTION_DISTANCE` of the player goes `READY`, loot
+        // `READY`, in-use flag cleared. Out of range leaves it. The
+        // whole arm (casts included) is player-caster only, as in
+        // the oracle early return.
+        if caster.is_player()
+            && let Some(console) = self.nearest_gameobject_with_entry(
+                caster,
+                GO_TONK_CONTROL_CONSOLE,
+                INTERACTION_DISTANCE,
+            )
+        {
+            let _ = self.object_set_field(
+                console,
+                u32::from(offsets::GAMEOBJECT_STATE),
+                mangos_entities::gameobject::GO_STATE_READY,
+            );
+            self.go_runtime.entry(console).or_default().loot_state =
+                crate::gameobjects::GO_LOOT_READY;
+            self.object_remove_flag(
+                console,
+                u32::from(offsets::GAMEOBJECT_FLAGS),
+                GO_FLAG_IN_USE,
+            );
+        }
     }
 
     // ===== spell_heavy_armor_kit spells: 2833
@@ -1095,27 +1188,29 @@ impl Map {
     // ===== spell_discombobulate spells: 4060 (Discombobulator Ray)
     // (the lane `aura_script_on_after_apply(victim, spell_id, apply)` has no arms
     // yet — first user; add `if spell_id == 4060 { self.discombobulate_on_after_apply(victim, apply); }`)
-    #[allow(clippy::unused_self)] // UNMODELED body
+    /// `spell_discombobulate` (`spell_item.cpp:626`):
+    /// on apply (effect 0) removes mount auras.
     fn discombobulate_on_after_apply(&mut self, victim: ObjectGuid, apply: bool) {
         if !apply {
             return;
         }
         // Additionally gates on effect 0; the lane seam is holder-level, so
-        // the per-effect gate cannot be evaluated here.
-        // UNMODELED: mount-aura removal — discombobulate removes mount auras
-        // on apply; the lane has no remove-aura-by-type API yet.
-        let _ = victim;
+        // the per-effect gate cannot be evaluated here (recorded).
+        self.remove_spells_causing_aura(victim, mangos_spells::defines::aura::MOUNTED);
     }
 
     // ===== spell_ashbringer spells: 28282
     // (same `aura_script_on_after_apply` site: `if spell_id == 28282 { ... }`)
-    #[allow(clippy::unused_self)] // UNMODELED body
+    // UNMODELED body (S19f; D47 filing batch via JEF-290: reputation/faction
+    // state has no lane API; same arm as the D47 ashbringer-reputation item).
+    #[allow(clippy::unused_self)]
     fn ashbringer_on_after_apply(&mut self, victim: ObjectGuid, apply: bool) {
         let _ = (victim, apply);
-        // UNMODELED: the whole body is reputation/faction state with no lane
-        // API — gates on effect 0 and player targets, then force-reaction 56
-        // (Scarlet Crusade) to friendly rank 7 on apply plus reaction send,
-        // and stop-attack-faction 56 when the forced rank (apply) or the real
+        // S19g follow-up JEF-290: reputation/faction state — the whole body
+        // is reputation/faction state with no lane API; gates on
+        // effect 0 and player targets, then force-reaction 56 (Scarlet
+        // Crusade) to friendly rank 7 on apply plus reaction send, and
+        // stop-attack-faction 56 when the forced rank (apply) or the real
         // rank (remove) is >= friendly.
     }
 
@@ -1136,24 +1231,29 @@ impl Map {
 
     // ===== spell_nefarian_class_call_mage spells: 23410 (aura, 5s ticker)
     // Wild Magic: the aura ticks every 5s and forces a random raid member
-    // polymorph (see NEEDS-HOST tick-end below).
+    // polymorph (tick-end dispatch above).
 
     // ===== spell_nefarian_polymorph spells: 23603 (aura, transform display)
 
     // ===== spell_nefarian_polymorph spells: 23603 (aura, transform display)
 
-    /// `spell_nefarian_polymorph`: on apply only (: effect 1;
-    /// the holder-level seam carries no effect index, so this runs
-    /// once per application); random transform display 1060/4473/7898
-    /// plus `SetTransformScale(1.0)`.
+    /// `spell_nefarian_polymorph` (`boss_nefarian.cpp:715`):
+    /// on apply only (: effect 1; the holder-level seam
+    /// carries no effect index, so this runs once per
+    /// application); random transform display
+    /// 1060/4473/7898 plus scale 1.0.
     fn nefarian_polymorph_on_after_apply(&mut self, victim: ObjectGuid) {
-        let _ = victim;
         // urand(0, 2) display table.
         let table = [1060_u32, 4473, 7898];
         let display_id = table[self.spell_rng().irand(0, 2) as usize];
-        let _ = display_id;
-        // UNMODELED: SetDisplayId + SetTransformScale: the Rust runtime
-        // has no display-id seam, so the roll above is dropped.
+        if display_id != 0 {
+            self.unit_set_display_id(victim, display_id);
+            self.object_set_float_value(
+                victim,
+                u32::from(mangos_protocol::update_field_table::offsets::OBJECT_FIELD_SCALE_X),
+                1.0,
+            );
+        }
     }
 
     // ===== spell_nefarian_class_call_mage spells: 23410 (aura, 5s ticker)
@@ -1371,7 +1471,7 @@ impl Map {
     /// `spell_grobbulus_mutating_injection`: remove path only. The bearer
     /// casts Poison Cloud 28240 on itself, triggered by the injection
     /// aura; the caster casts Mutagen Explosion 28206 on the bearer
-    /// (see NEEDS-HOST below).
+    /// (the explosion arm is wired in the effect dispatch).
     fn grobbulus_mutating_injection_on_before_apply(
         &mut self,
         victim: ObjectGuid,
@@ -1446,9 +1546,10 @@ impl Map {
         }
         if apply {
             // Enable positive spells for charmed players (allows healing/buffing while charmed).
-            // UNMODELED: charm positive-spell override — the Rust AI state
-            // has no such field; thread one through the charm handling,
-            // then set it here.
+            // Recorded deviation, S16 (D48, `boss_kelthuzad.cpp:1056`):
+            // `m_AI->enablePositiveSpells` is vacuous in Rust (no charm-AI
+            // bot runtime consumes the flag); the victim skip above is the
+            // supported behavior.
             let _ = victim;
         }
     }
@@ -1603,11 +1704,32 @@ impl Map {
         if !self.unit_is_alive(caster) || !self.ai_in_combat(caster) {
             return;
         }
-        // UNMODELED: `GetCreatureListWithEntryInGrid(11672, 30.0f)` — the host
-        // has no nearby-creature-by-entry query; each found rager would get:
-        // `cast_spell(caster, 20553, Unit(rager), triggered + triggered_by_aura,
-        // triggered_by_aura_spell = aura_spell)`.
-        let _ = aura_spell;
+        // `GetCreatureListWithEntryInGrid(11672, 30.0)`: every living Core
+        // Rager near the caster gets the Trust buff, triggered by this aura.
+        let Some(center) = self.unit_position(caster) else {
+            return;
+        };
+        let mut ragers = self.units_around(caster, center, 30.0, true);
+        ragers.extend(self.units_around(caster, center, 30.0, false));
+        ragers.retain(|g| {
+            !g.is_player() && self.creatures.get(g).is_some_and(|c| c.info.entry == 11672)
+        });
+        for rager in ragers {
+            self.cast_spell(
+                caster,
+                20553,
+                CastTarget::Unit(rager),
+                CastOptions {
+                    triggered: true,
+                    triggered_by_aura: true,
+                    skip_known: true,
+                    cast_item: None,
+                    custom_base_points: [None; 3],
+                    triggered_by_aura_spell: aura_spell,
+                    triggered_by_spell: 0,
+                },
+            );
+        }
     }
 }
 

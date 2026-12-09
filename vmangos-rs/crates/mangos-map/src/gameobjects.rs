@@ -7,10 +7,10 @@
 //! approximated by the existing use/despawn helpers (recorded at those
 //! sites); this module ticks dynamic objects fully and static traps for
 //! their trigger arm only.
-//! UNMODELED: goober just-deactivated unique-user cast (no consumer seam);
-//! pool/linked-trap respawn on static expiry (no pool seam);
-//! just-summoned GO-AI notification (creature-AI arm wired, GO-AI arm has
-//! no implemented consumer).
+//! Recorded deviation S19g (UNMODELED): goober just-deactivated
+//! unique-user cast (no consumer seam); pool/linked-trap respawn on static
+//! expiry (no pool seam); just-summoned GO-AI notification (creature-AI arm
+//! wired, GO-AI arm has no implemented consumer).
 
 use mangos_entities::gameobject::{
     GO_ANIMPROGRESS_DEFAULT, GO_STATE_ACTIVE, GO_STATE_READY, GameObject,
@@ -21,25 +21,30 @@ use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::update_field_table::offsets;
 use mangos_protocol::world::WorldPacket;
-use mangos_world_data::gameobject_template::GameObjectInfo;
+use mangos_world_data::gameobject_template::{
+    GameObjectInfo, TYPE_BUTTON, TYPE_CHEST, TYPE_DOOR, TYPE_FISHINGHOLE, TYPE_FISHINGNODE,
+    TYPE_FLAGDROP, TYPE_GENERIC, TYPE_GOOBER, TYPE_GUARDPOST, TYPE_SPELL_FOCUS, TYPE_SPELLCASTER,
+    TYPE_SUMMONING_RITUAL, TYPE_TRAP,
+};
 
 use crate::map::Map;
 
-/// `GAMEOBJECT_TYPE_TRAP`.
-pub const GO_TYPE_TRAP: u32 = 6;
+/// `GAMEOBJECT_TYPE_TRAP` (`GameObjectDefines.h:33`).
+pub const GO_TYPE_TRAP: u32 = TYPE_TRAP;
 /// `GAMEOBJECT_TYPE_FLAGDROP`.
-const GO_TYPE_FLAGDROP: u32 = 26;
+const GO_TYPE_FLAGDROP: u32 = TYPE_FLAGDROP;
 /// `GAMEOBJECT_TYPE_FISHINGNODE`.
-const GO_TYPE_FISHINGNODE: u32 = 17;
+const GO_TYPE_FISHINGNODE: u32 = TYPE_FISHINGNODE;
 /// `GAMEOBJECT_TYPE_CHEST`.
-const GO_TYPE_CHEST: u32 = 3;
+const GO_TYPE_CHEST: u32 = TYPE_CHEST;
 /// `GAMEOBJECT_TYPE_SUMMONING_RITUAL`.
-const GO_TYPE_SUMMONING_RITUAL: u32 = 18;
+const GO_TYPE_SUMMONING_RITUAL: u32 = TYPE_SUMMONING_RITUAL;
 /// `GAMEOBJECT_TYPE_DOOR` / `GAMEOBJECT_TYPE_BUTTON`
+/// (`GameObjectDefines.h:27-28`, 0/1 — not 1/2)
 /// excluded from the
 /// `DoRespawnGameObject` arm.
-const GO_TYPE_DOOR: u32 = 1;
-const GO_TYPE_BUTTON: u32 = 2;
+const GO_TYPE_DOOR: u32 = TYPE_DOOR;
+const GO_TYPE_BUTTON: u32 = TYPE_BUTTON;
 /// `SPELL_ATTR_COOLDOWN_ON_EVENT`
 ///.
 const ATTR_COOLDOWN_ON_EVENT: u32 = 0x0200_0000;
@@ -208,6 +213,9 @@ impl Map {
         self.cells.entry(cell).or_default().gameobjects.insert(guid);
         self.gameobjects.insert(guid, go);
         self.go_runtime.insert(guid, GoRuntime::default());
+        // Dynamic collision filing (`AddToWorld` →
+        // `InsertGameObjectModel`).
+        self.insert_dynamic_go_for(guid);
         // `Add` grid notification: nearby players
         // re-scan so the create reaches stationary
         // viewers (dynobject precedent).
@@ -576,7 +584,15 @@ impl Map {
                         // Chests and pools consume their
                         // respawn timers in their own
                         // loot-state arms below.
-                        && !matches!(go_type, 0 | 1 | 3 | 8 | 10 | 25)
+                        && !matches!(
+                            go_type,
+                            TYPE_DOOR
+                                | TYPE_BUTTON
+                                | TYPE_CHEST
+                                | TYPE_SPELL_FOCUS
+                                | TYPE_GOOBER
+                                | TYPE_FISHINGHOLE
+                        )
                 });
                 if due && let Some(g) = self.gameobjects.get_mut(&guid) {
                     g.respawn_time = 0;
@@ -708,8 +724,9 @@ impl Map {
     }
 
     /// Wild object summon for the summon-object effect.
-    /// UNMODELED: the spell-focus gameobject map/orientation source and
-    /// the GO-AI just-summoned notification (no consumer seam).
+    /// Recorded deviation S19g: no spell-focus gameobject map/orientation
+    /// source and no GO-AI just-summoned notification (no consumer seam);
+    /// caster position (or client dest) is the supported placement.
     pub(crate) fn summon_object_wild_effect(
         &mut self,
         caster: ObjectGuid,
@@ -891,8 +908,10 @@ impl Map {
             return;
         };
         let cast_time = spell.cast_time_ms(&self.stores.spells.tables);
+        // Gameobject casters never trigger (oracle
+        // `prepareDataForTriggerSystem` Lightwell arm).
         let (proc_attacker_flags, proc_victim_flags, can_trigger_procs) =
-            crate::procs::spell_proc_context(&spell, true, false);
+            crate::procs::spell_proc_context(&spell, true, false, false, true);
         let cast = crate::spells::ActiveCast {
             spell_id,
             target: crate::spells::CastTarget::Unit(victim),
@@ -1183,7 +1202,10 @@ impl Map {
         let Some(info) = self.gameobjects.get(&go_guid).map(|g| g.info.clone()) else {
             return;
         };
-        if user.is_player() && self.go_ai_on_use(user, go_guid) {
+        // GO-AI intercept runs for any unit user (`GameObject::Use`,
+        // `GameObject.cpp:1360`, no player gate — the landmine arm
+        // treats creature users as hostile).
+        if self.go_ai_on_use(user, go_guid) {
             return;
         }
         let now = self.now_unix;
@@ -1191,7 +1213,7 @@ impl Map {
         // data6).
         let cooldown = match info.go_type {
             GO_TYPE_TRAP => info.data_u32(5),
-            10 => info.data_u32(6),
+            TYPE_GOOBER => info.data_u32(6),
             _ => 0,
         };
         if cooldown > 0 {
@@ -1246,7 +1268,15 @@ impl Map {
                     r.uses += 1;
                 }
             }
-            0 | 1 => {
+            TYPE_DOOR | TYPE_BUTTON => {
+                // Lever objects (display 295) additionally require
+                // LOS (`GameObject.cpp:1395-1399`).
+                if info.go_type == TYPE_BUTTON
+                    && info.display_id == 295
+                    && !self.object_los_clear(user, go_guid)
+                {
+                    return;
+                }
                 // `UseDoorOrButton` toggle subset (as
                 // the opcode path) + DB script start.
                 let state = self.gameobjects.get(&go_guid).map_or(0, |g| {
@@ -1260,20 +1290,20 @@ impl Map {
                         .set_u32(offsets::GAMEOBJECT_STATE, next);
                 }
                 self.scripts_start_gameobject(go_guid.counter(), user, go_guid);
-                if info.go_type == 1 {
+                if info.go_type == TYPE_BUTTON {
                     self.go_trigger_linked(user, go_guid);
                 }
             }
-            3 | 8 => {
-                if info.go_type == 3 {
+            TYPE_CHEST | TYPE_SPELL_FOCUS => {
+                if info.go_type == TYPE_CHEST {
                     self.scripts_start_gameobject(go_guid.counter(), user, go_guid);
                 }
                 self.go_trigger_linked(user, go_guid);
             }
-            5 => {
+            TYPE_GENERIC => {
                 self.go_set_just_deactivated(go_guid);
             }
-            22 => {
+            TYPE_SPELLCASTER => {
                 // SPELLCASTER: lock flags, count the
                 // use, tail-cast on the user.
                 if let Some(g) = self.gameobjects.get_mut(&go_guid) {
@@ -1312,7 +1342,8 @@ fn go_has_custom_anim(display_id: u32) -> bool {
 pub fn go_max_charges(info: &GameObjectInfo) -> u32 {
     match info.go_type {
         GO_TYPE_TRAP => info.data_u32(4),
-        21 | 22 => info.data_u32(1), // guardpost / spellcaster charges
+        // guardpost / spellcaster charges
+        TYPE_GUARDPOST | TYPE_SPELLCASTER => info.data_u32(1),
         _ => 0,
     }
 }
@@ -1571,6 +1602,74 @@ impl Map {
             }
         }
         best.map(|(guid, _)| guid)
+    }
+
+    /// `GameObject::UpdateCollisionState`: chests collide only at
+    /// loot `GO_READY`, everything else at `GO_STATE_READY`.
+    /// Read live, never cached: loot/state writes land through
+    /// many arms, so the map tick refreshes the filed flag from
+    /// this helper instead of hooking every write.
+    pub(crate) fn dynamic_go_enabled(&self, guid: ObjectGuid) -> bool {
+        let Some(go) = self.gameobjects.get(&guid) else {
+            return false;
+        };
+        if go.info.go_type == GO_TYPE_CHEST {
+            self.go_runtime
+                .get(&guid)
+                .is_some_and(|r| r.loot_state == GO_LOOT_READY)
+        } else {
+            go.world.object.values().get_u32(offsets::GAMEOBJECT_STATE) == GO_STATE_READY
+        }
+    }
+
+    /// File a fresh gameobject into the dynamic collision tree
+    /// (`AddToWorld` → `InsertGameObjectModel` +
+    /// `UpdateCollisionState`). Scale rides the live object
+    /// scale (`GetObjectScale`); yaw rides the world
+    /// orientation (`GetOrientation`).
+    pub(crate) fn insert_dynamic_go_for(&mut self, guid: ObjectGuid) {
+        let Some(go) = self.gameobjects.get(&guid) else {
+            return;
+        };
+        let pos = go.world.position();
+        let scale = go.world.object.object_scale();
+        let info = go.info.clone();
+        let enabled = self.dynamic_go_enabled(guid);
+        self.heights
+            .vmaps()
+            .insert_dynamic_go(guid, &info, pos.x, pos.y, pos.z, pos.o, scale, enabled);
+    }
+
+    /// Relocate a filed gameobject (`GameObjectModel::Relocate` +
+    /// re-insert): the S12 transport seam calls this when a
+    /// colliding gameobject moves, and no in-tree caller moves a
+    /// GO yet (transports are static until S12).
+    pub fn relocate_dynamic_go_for(&mut self, guid: ObjectGuid) {
+        let Some(go) = self.gameobjects.get(&guid) else {
+            return;
+        };
+        let pos = go.world.position();
+        let scale = go.world.object.object_scale();
+        let info = go.info.clone();
+        self.heights
+            .vmaps()
+            .relocate_dynamic_go(guid, &info, pos.x, pos.y, pos.z, pos.o, scale);
+    }
+
+    /// `Map::Update` dynamic-tree arm (`m_dynamicTree.update`):
+    /// refresh enable flags from live GO state and drop entries
+    /// whose GO is gone (despawn files removal directly; this
+    /// closes respawn/despawn races instead of trusting every
+    /// write site).
+    pub(crate) fn reconcile_dynamic_tree(&mut self) {
+        for guid in self.heights.vmaps().dynamic_guids() {
+            if self.gameobjects.contains_key(&guid) {
+                let enabled = self.dynamic_go_enabled(guid);
+                self.heights.vmaps().refresh_dynamic_go(guid, enabled);
+            } else {
+                self.heights.vmaps().remove_dynamic_go(guid);
+            }
+        }
     }
 
     /// The `FISHINGNODE` splash broadcast (

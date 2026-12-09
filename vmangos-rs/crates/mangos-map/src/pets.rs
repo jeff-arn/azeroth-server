@@ -190,6 +190,141 @@ impl Map {
         self.pets.get(&guid).map(|st| st.owner)
     }
 
+    /// `CLASS_WARLOCK` (`SharedDefines.h:90`).
+    const CLASS_WARLOCK: u8 = 9;
+
+    /// `Pet::IsPermanentPetFor` (`Pet.cpp:2165`):
+    /// hunter pets always; warlock demons (summon
+    /// type + warlock owner + demon template) too.
+    /// Permanent pets are the ones the mount arm
+    /// temp-unsummons; the rest just disable.
+    #[must_use]
+    pub(crate) fn is_permanent_pet_for(&self, owner: ObjectGuid, pet: ObjectGuid) -> bool {
+        let Some(state) = self.pets.get(&pet) else {
+            return false;
+        };
+        if state.pet_type == PET_TYPE_HUNTER {
+            return true;
+        }
+        if state.pet_type != PET_TYPE_SUMMON {
+            return false;
+        }
+        if self
+            .players
+            .get(&owner)
+            .is_none_or(|e| e.player.unit.class() != Self::CLASS_WARLOCK)
+        {
+            return false;
+        }
+        self.creatures.get(&pet).is_some_and(|c| {
+            self.stores
+                .creature_templates
+                .get(c.original_entry)
+                .is_some_and(|t| {
+                    t.creature_type == mangos_world_data::creature_template::CREATURE_TYPE_DEMON
+                })
+        })
+    }
+
+    /// Whether the pet spell behind `created_by_spell`
+    /// has a duration: the `IsTemporarySummoned`
+    /// (`m_duration > 0`, `Pet.h:154`) half of the
+    /// stash condition. Unknown/zero spells count as
+    /// permanent.
+    #[must_use]
+    fn pet_spell_is_temporary(&self, created_by_spell: u32) -> bool {
+        self.stores
+            .spells
+            .get(created_by_spell)
+            .is_some_and(|s| s.calculate_duration_ms(&self.stores.spells.tables) > 0)
+    }
+
+    /// `Player::IsPetNeedBeTemporaryUnsummoned`
+    /// (`Player.cpp:20685`): not in world, dead, or
+    /// taxi-flying always; mounted only with
+    /// `PetUnsummonAtMount`. Unknown owners fail
+    /// closed.
+    #[must_use]
+    pub(crate) fn is_pet_need_be_temporary_unsummoned(&self, owner: ObjectGuid) -> bool {
+        let Some(entry) = self.players.get(&owner) else {
+            return true;
+        };
+        let unit = &entry.player.unit;
+        if !unit.world.object.is_in_world() || !unit.is_alive() {
+            return true;
+        }
+        if self.unit_value_u32(owner, offsets::UNIT_FIELD_FLAGS)
+            & crate::motion::UNIT_FLAG_TAXI_FLIGHT
+            != 0
+        {
+            return true;
+        }
+        if self.unit_value_u32(owner, offsets::UNIT_FIELD_MOUNTDISPLAYID) != 0
+            && self.config.pet_unsummon_at_mount
+        {
+            return true;
+        }
+        false
+    }
+
+    /// `Player::UnsummonPetTemporaryIfAny`
+    /// (`Player.cpp:20654`): stashes the pet number
+    /// (first stash wins; controlled non-temporary
+    /// pets only), then unsummons as current so the
+    /// resummon site can reload it.
+    pub(crate) fn unsummon_pet_temporary_if_any(&mut self, owner: ObjectGuid) {
+        if !owner.is_player() {
+            return;
+        }
+        let Some(pet) = self.pet_of(owner) else {
+            return;
+        };
+        let (pet_number, controlled, temporary) =
+            self.pets.get(&pet).map_or((0, false, true), |st| {
+                (
+                    st.pet_number,
+                    st.pet_type == PET_TYPE_HUNTER || st.pet_type == PET_TYPE_SUMMON,
+                    self.pet_spell_is_temporary(st.created_by_spell),
+                )
+            });
+        if controlled
+            && !temporary
+            && let Some(entry) = self.players.get_mut(&owner)
+            && entry.player.temporary_unsummoned_pet_number == 0
+        {
+            entry.player.temporary_unsummoned_pet_number = pet_number;
+        }
+        self.unsummon_pet(pet, PET_SAVE_AS_CURRENT);
+    }
+
+    /// `Player::ResummonPetTemporaryUnSummonedIfAny`
+    /// (`Player.cpp:20666`): no-op without a stash,
+    /// while the gate holds, or with a pet already
+    /// out; otherwise reloads by stashed number and
+    /// clears the stash even on load failure.
+    pub(crate) fn resummon_pet_temporary_unsummoned_if_any(&mut self, owner: ObjectGuid) {
+        if !owner.is_player() {
+            return;
+        }
+        let stashed = self
+            .players
+            .get(&owner)
+            .map_or(0, |e| e.player.temporary_unsummoned_pet_number);
+        if stashed == 0 {
+            return;
+        }
+        if self.is_pet_need_be_temporary_unsummoned(owner) {
+            return;
+        }
+        if self.pet_of(owner).is_some() {
+            return;
+        }
+        let _ = self.load_pet_by_number(owner, stashed);
+        if let Some(entry) = self.players.get_mut(&owner) {
+            entry.player.temporary_unsummoned_pet_number = 0;
+        }
+    }
+
     /// Summon-pet effect for the controlled-pet
     /// subset. Returns the pet guid on success.
     pub fn summon_pet_effect(
@@ -384,6 +519,16 @@ impl Map {
         kind: PetLoadKind,
     ) -> Option<ObjectGuid> {
         self.stores.observe_pet_number(row.id);
+        // Current-load while the gate holds (mounted,
+        // flying, dead, off-world): stash the number
+        // and refuse, so the resummon site owns the
+        // load (`Pet.cpp:197`).
+        if kind == PetLoadKind::Current && self.is_pet_need_be_temporary_unsummoned(owner) {
+            if let Some(entry) = self.players.get_mut(&owner) {
+                entry.player.temporary_unsummoned_pet_number = row.id;
+            }
+            return None;
+        }
         let template = self.stores.creature_templates.get(row.entry)?.clone();
         // Temporary summoned pets never load as current.
         if kind == PetLoadKind::Current
@@ -741,21 +886,39 @@ impl Map {
                     .pets
                     .retain(|r| r.id != state.pet_number);
             }
-        } else if let Some(row) = self.pet_snapshot(guid, mode) {
-            // Dead pets never save as current.
-            let mode = if mode == PET_SAVE_AS_CURRENT && !self.unit_is_alive(guid) {
-                PET_SAVE_NOT_IN_SLOT
-            } else {
-                mode
-            };
-            let mut row = row;
-            row.slot = mode;
-            if state.owner.is_player() {
-                self.upsert_pet_row(state.owner, row.clone());
-                self.events.push(MapEvent::SavePet {
-                    row: Box::new(row),
-                    mode,
+        } else {
+            // Saving as current while a *different* pet
+            // sits temp-unsummoned must not clobber its
+            // current row (`Pet::Unsummon`,
+            // `Pet.cpp:1024`): the mode downgrades
+            // uniformly. The hunter save-skip
+            // (`Pet.cpp:433`) belongs to the direct-save
+            // path (`Player::SaveToDB`), which has no
+            // Rust counterpart yet — unmodeled
+            // follow-up, not S14 (transfer logic, not
+            // save format).
+            let dominated = mode == PET_SAVE_AS_CURRENT
+                && self.players.get(&state.owner).is_some_and(|e| {
+                    e.player.temporary_unsummoned_pet_number != 0
+                        && e.player.temporary_unsummoned_pet_number != state.pet_number
                 });
+            if let Some(row) = self.pet_snapshot(guid, mode) {
+                // Dead pets never save as current.
+                let mode =
+                    if mode == PET_SAVE_AS_CURRENT && (!self.unit_is_alive(guid) || dominated) {
+                        PET_SAVE_NOT_IN_SLOT
+                    } else {
+                        mode
+                    };
+                let mut row = row;
+                row.slot = mode;
+                if state.owner.is_player() {
+                    self.upsert_pet_row(state.owner, row.clone());
+                    self.events.push(MapEvent::SavePet {
+                        row: Box::new(row),
+                        mode,
+                    });
+                }
             }
         }
         self.unregister_pet(guid);

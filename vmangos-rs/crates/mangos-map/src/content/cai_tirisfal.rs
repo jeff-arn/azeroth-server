@@ -24,8 +24,8 @@ use super::*;
 // - mob_scarlet_trainee -> ScarletTrainee -> ScarletTraineeAi (in
 //   `cai_herod`): hooks reset / update / movement_inform.
 // - boss_high_inquisitor_fairbanks -> HighInquisitorFairbanks ->
-//   HighInquisitorFairbanksAi, hooks: reset / spell_hit (NO-DISPATCHER-YET) /
-//   update.
+//   HighInquisitorFairbanksAi, hooks: reset / spell_hit (routed via
+//   `creature_script_spell_hit`, `content.rs:5808`; S19e) / update.
 // - boss_houndmaster_loksey -> HoundmasterLoksey -> HoundmasterLokseyAi,
 //   hooks: reset / aggro / update.
 // - boss_interrogator_vishas -> InterrogatorVishas -> InterrogatorVishasAi,
@@ -40,15 +40,14 @@ use super::*;
 //   do_cast_spell_if_can, do_script_text, cast_spell, instance_get_data64,
 //   unit_victim, unit_is_alive, unit_position, object_position,
 //   object_get_field, object_set_field, unit_set_byte, bot_has_aura,
-//   bot_casting_spell, do_flee, select_random_hostile (lane convention;
-//   NOT yet defined in-tree: NEEDS-MAP-HELPER, integrator adds).
+//   bot_casting_spell, do_flee, `select_random_hostile` (`ai.rs:1209`, S19e).
 //
 // Dropped (no const/field emitted; unused = clippy error at integration):
 // - GO_HEROD_DOOR (101854): already HL_GO_HEROD_DOOR in content.rs.
 // - vishas instance member: instance access is map-level
 //   (`instance_get_data64`); no per-script field.
-// - fairbanks line-of-sight gate and facing: no Map helper; kept as
-// NEEDS-MAP-HELPER comments at the gate position.
+// - fairbanks line-of-sight gate: `object_los_clear` (S19e); facing:
+//   `set_facing_to_object`.
 
 // ---- `boss_arcanist_doan` (enum) ----
 const DOAN_SAY_AGGRO: i32 = 6199;
@@ -340,8 +339,8 @@ impl Map {
         }
     }
 
-    /// `high_inquisitor_fairbanks_spell_hit`.
-    /// NO-DISPATCHER-YET (no `SpellHit` dispatcher in content.rs).
+    /// `high_inquisitor_fairbanks_spell_hit` (routed via
+    /// `creature_script_spell_hit`, `content.rs:5808`; S19e).
     pub(super) fn high_inquisitor_fairbanks_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -362,10 +361,13 @@ impl Map {
         if ashbringer || caster.is_empty() {
             return;
         }
-        // NEEDS-MAP-HELPER: `is_within_los_in_map(pCaster)` :
-        // no LOS helper on Map.
+        // LOS gate (`boss_high_inquisitor_fairbanks.cpp:63`): the
+        // transform only fires with the caster in line of sight.
         // `SetSheath(SHEATH_STATE_UNARMED)` via the worn-bytes helper
         // (smite equip precedent).
+        if !self.object_los_clear(guid, caster) {
+            return;
+        }
         self.unit_set_byte(guid, offsets::UNIT_FIELD_BYTES_2, 0, SHEATH_UNARMED);
         // `CastSpell(me, 28443, true)`: triggered self cast.
         let _ = self.cast_spell(
@@ -603,10 +605,11 @@ impl Map {
         let Some(vorrel) = self.instance_get_data64(SM_DATA_VORREL) else {
             return;
         };
-        // `GetMap->GetUnit` (`interrogator_vishas`):
-        // any unit type; Vorrel is `SM_NPC_VORREL_SENGUTZ`, so the
-        // creature arm is the live one (players never carry his guid).
-        if !self.is_unit(vorrel) {
+        // `GetMap->GetUnit` (`interrogator_vishas`, `GetUnit` any-type
+        // arm): Vorrel is `SM_NPC_VORREL_SENGUTZ`, so the creature arm is
+        // the live one (players never carry his guid) via the S6 typed
+        // lookup.
+        if self.lookup_creature(vorrel).is_none() {
             return;
         }
         self.do_script_text(VISHAS_SAY_TRIGGER_VORREL, vorrel, None, -1);

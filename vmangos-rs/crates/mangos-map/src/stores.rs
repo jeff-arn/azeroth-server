@@ -130,10 +130,21 @@ pub struct WorldStores {
     /// CP quest-pin family; empty when the DBC is absent, in which
     /// case quest pins degrade to empty rather than guessing).
     pub world_map_areas: mangos_world_data::world_map_area::WorldMapAreas,
+    /// `WMOAreaTable.dbc` triple to area id (vmap WMO area-flag
+    /// overrides; empty when the DBC is absent, in which case the
+    /// grid area flag stands rather than guessed).
+    pub wmo_areas: mangos_world_data::wmo_area::WmoAreaStore,
     /// `SpellIcon.dbc` texture paths (VS nameplate timers + CL cast
     /// bars; empty when the DBC is absent, in which case icon-less
     /// records are skipped rather than guessed).
     pub spell_icons: mangos_world_data::spell_icons::SpellIcons,
+    /// `locales_creature` rows by entry (empty when the table is absent
+    /// or unreadable; query replies fall back to base text).
+    pub creature_locales: HashMap<u32, mangos_world_data::locales::CreatureLocale>,
+    /// `locales_gameobject` rows by entry (same empty fallback).
+    pub gameobject_locales: HashMap<u32, mangos_world_data::locales::GameObjectLocale>,
+    /// `locales_item` rows by entry (same empty fallback).
+    pub item_locales: HashMap<u32, mangos_world_data::locales::ItemLocale>,
 }
 
 impl WorldStores {
@@ -198,7 +209,11 @@ impl WorldStores {
             locks: mangos_world_data::locks::LockStore::default(),
             fishing_base_skills: mangos_world_data::fishing::FishingBaseSkills::default(),
             world_map_areas: mangos_world_data::world_map_area::WorldMapAreas::default(),
+            wmo_areas: mangos_world_data::wmo_area::WmoAreaStore::default(),
             spell_icons: mangos_world_data::spell_icons::SpellIcons::default(),
+            creature_locales: HashMap::new(),
+            gameobject_locales: HashMap::new(),
+            item_locales: HashMap::new(),
         }
     }
 
