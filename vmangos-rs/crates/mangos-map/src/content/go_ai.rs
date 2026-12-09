@@ -5148,9 +5148,9 @@ impl Map {
                 .filter(|(_, d)| *d <= 40.0)
                 .map(|(g, _)| g)
                 .collect();
-            for _spirit in celebras {
-                // NEEDS-MAP-HELPER: `celebras-spirit book read`;
-                // no escort-phase dispatcher exists yet.
+            for spirit in celebras {
+                // `celebrasSpiritAI::BookRead` (S7b escort-content).
+                self.celebras_spirit_book_read(spirit);
             }
         }
         true

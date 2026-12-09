@@ -12,6 +12,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::motion::{MOVE_FLY_MODE, MOVE_PATHFINDING, MOVE_RUN_MODE, MOVE_WALK_MODE};
 
 // ===== lane cai_kal_instances (consts + state) =====
 // Integration landed: `CreatureScriptAi` variants + `for_script` arms +
@@ -21,9 +22,12 @@ use super::*;
 // Per script {script_name, variant, state struct, hooks}:
 // - celebras_the_cursed -> CelebrasTheCursed, CelebrasTheCursedAi,
 // reset/just_died/update.
-// - celebras_spirit -> follow-up escort-content slice (GO
-//   summon/state/delete + home-position + gossip-credit arms; quest-accept
-//   Start already wired in `script_hooks`).
+// - celebras_spirit -> CelebrasSpirit, CelebrasSpiritAi,
+//   reset/just_started_escort/waypoint_reached/escort_update/book_read
+//   (+ quest-accept Start + `go_book_celebras` hello in `script_hooks`/
+//   `go_ai`; forced gossip-menu show narrows to flags).
+// - go_book_celebras -> GO hello arm (S12 GO entity) now calls
+//   `celebras_spirit_book_read`.
 // - go_book_celebras -> GO kind, not implemented.
 // - boss_landslide -> Landslide, LandslideAi, reset/update.
 // - boss_noxxion -> Noxxion, NoxxionAi, reset/just_died/update +
@@ -39,8 +43,12 @@ use super::*;
 // - ward_zumrah -> WardZumrah, WardZumrahAi, reset/update.
 // - go_shallow_grave / go_troll_cage / go_table_theka -> GO kinds;
 //   at_zumrah / at_antusul -> areatrigger kinds (not implemented).
-// - npc_belnistrasz -> follow-up escort-content slice (ritual phase
-//   machine + spawner/GO-loot arms); go_gong -> GO kind (not implemented).
+// - npc_belnistrasz -> Belnistrasz, BelnistraszAi,
+//   reset/attacked_by/attack_start(gated)/just_summoned/just_died/
+//   waypoint_reached/escort_update (+ quest-accept Start in
+//   `script_hooks`; `go_gong` hello already wired in `go_ai`).
+// - go_gong -> GO hello arm (S12 GO entity; basic support matches the
+//   oracle's not-blizzlike stub).
 // - npc_willix_the_importer -> WillixImporter, WillixImporterAi,
 //   aggro/waypoint_reached/just_summoned/just_respawned;
 //   npc_snufflenose_gopher -> FollowerAI-derived (`SnufflenoseGopherAi`,
@@ -50,8 +58,12 @@ use super::*;
 //   (`gameobjects_with_entry_in_radius`), `contact_point`,
 //   `set_gameobject_respawn_time` (Refresh arm) and
 //   `object_remove_flag(INTERACT_COND)`.
-// - npc_disciple_of_naralex -> follow-up escort-content slice
-//   (encounter-scale event machine + custom evade/aggro gating).
+// - npc_disciple_of_naralex -> DiscipleOfNaralex, DiscipleOfNaralexAi,
+//   reset/script-event start/enter_evade(custom)/aggro(custom)/
+//   waypoint_reached/movement_inform(fly chain)/just_summoned/just_died/
+//   summoned_just_died/attacked_by/escort_update (+ gossip hello/select
+//   in `script_hooks`; quest 7944 completion stays with unported
+//   Naralex).
 // - npc_evolving_ectoplasm -> EvolvingEctoplasm, EvolvingEctoplasmAi,
 // reset/spell_hit/update.
 //
@@ -341,6 +353,212 @@ impl SnufflenoseGopherAi {
             found_tubers: Vec::new(),
             follow_paused_timer_ms: 3_000,
         }
+    }
+}
+
+/// `celebrasSpiritAI` says (`boss_celebras_the_cursed.cpp:37-47`).
+pub(crate) const CELEB_SAY_WP_1: i32 = 8953;
+pub(crate) const CELEB_SAY_WP_3: i32 = 8954;
+pub(crate) const CELEB_SAY_WP_5: i32 = 8949;
+pub(crate) const CELEB_SAY_WP_6: i32 = 8955;
+pub(crate) const CELEB_SAY_PRE_READ: i32 = 8950;
+pub(crate) const CELEB_SAY_POST_READ: i32 = 8948;
+pub(crate) const CELEB_EMOTE_CHANNEL: i32 = 8951;
+/// `SPELL_CHANNEL` 21916 is never cast (commented out `:246`).
+/// GO ids (`boss_celebras_the_cursed.cpp:31-33`).
+pub(crate) const CELEB_GO_AURA: u32 = 178_964;
+pub(crate) const CELEB_GO_CREATOR: u32 = 178_560;
+pub(crate) const CELEB_GO_TOME: u32 = 178_965;
+/// `QUEST_SCEPTER` (also in `script_hooks` accept arm).
+pub(crate) const CELEB_QUEST_SCEPTER: u32 = 7046;
+/// `NPC_CELEBRAS_REDEEMED` reuses `MAR_NPC_CELEBRAS_REDEEMED` (13716).
+/// `MINUTE` (6 * MINUTE aura respawn).
+pub(crate) const CELEB_MINUTE_SECS: u32 = 60;
+/// `UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_GOSSIP` (`:266`).
+pub(crate) const CELEB_NPC_FLAGS_END: u32 = 0x03;
+
+/// `celebrasSpiritAI` state (`:131-143`): escort phase + event timer,
+/// aura GO, book-read latch. The escort state itself lives in
+/// `Map::escorts`.
+pub(crate) struct CelebrasSpiritAi {
+    pub(super) phase: u8,
+    pub(super) event_timer_ms: u32,
+    pub(super) aura_guid: ObjectGuid,
+    pub(super) book_read: bool,
+}
+
+impl CelebrasSpiritAi {
+    pub(super) fn new() -> Self {
+        Self {
+            phase: 0,
+            event_timer_ms: 0,
+            aura_guid: ObjectGuid::EMPTY,
+            book_read: false,
+        }
+    }
+}
+
+// ---- `npc_belnistrasz` (S7b escort-content) ----
+/// Says (`razorfen_downs.cpp:37-47`; `SAY_READY` lives in the
+/// `script_hooks` accept arm).
+pub(crate) const BELN_SAY_START_RIT: i32 = 4501;
+pub(crate) const BELN_SAY_AGGRO_1: i32 = 9008;
+pub(crate) const BELN_SAY_AGGRO_2: i32 = 9007;
+pub(crate) const BELN_SAY_3_MIN: i32 = 4504;
+pub(crate) const BELN_SAY_2_MIN: i32 = 4505;
+pub(crate) const BELN_SAY_1_MIN: i32 = 4506;
+pub(crate) const BELN_SAY_FINISH: i32 = 4507;
+/// Summon entries (`:48-51`).
+pub(crate) const BELN_NPC_SPAWNER: u32 = 8611;
+pub(crate) const BELN_NPC_BOAR: u32 = 7333;
+pub(crate) const BELN_NPC_QUILGUARD: u32 = 7329;
+pub(crate) const BELN_NPC_GEOMANCER: u32 = 7335;
+pub(crate) const BELN_NPC_PLAGUEMAW: u32 = 7356;
+/// GO ids (`:54-56`); oven/mouth fires deactivate at the finish.
+pub(crate) const BELN_GO_BRAZIER: u32 = 152_097;
+pub(crate) const BELN_GO_OVEN_FIRE: u32 = 151_951;
+pub(crate) const BELN_GO_MOUTH_FIRE: u32 = 151_973;
+/// `QUEST_EXTINGUISHING_THE_IDOL` (also in `script_hooks` accept arm).
+pub(crate) const BELN_QUEST_EXTINGUISHING: u32 = 3525;
+/// Spells (`:58-63`).
+pub(crate) const BELN_SPELL_FIREBALL: u32 = 9053;
+pub(crate) const BELN_SPELL_FROST_NOVA: u32 = 11_831;
+pub(crate) const BELN_SPELL_IDOL_SHUTDOWN: u32 = 12_774;
+/// Spawner coords (`m_fSpawnerCoord`).
+pub(crate) const BELN_SPAWNER_COORDS: [[f32; 4]; 3] = [
+    [2582.79, 954.392, 52.4821, 3.78736],
+    [2569.42, 956.380, 52.2732, 5.42797],
+    [2570.62, 942.393, 53.7433, 0.71558],
+];
+/// Brazier summon pos (`:231`).
+pub(crate) const BELN_BRAZIER_POS: [f32; 4] = [2577.196, 947.0781, 53.16757, 2.356_195];
+/// `TEMPSUMMON_TIMED_OR_DEAD_DESPAWN` (= 2) for spawner/plaguemaw
+/// summons (`:129,153,162`).
+pub(crate) const BELN_TEMPSUMMON_TIMED_OR_DEAD: u32 = 2;
+
+/// `npc_belnistraszAI` state (`:71-97`): ritual phase + timer,
+/// aggro-text latch, combat timers. `pInstance` reads go through
+/// the RFD instance dispatchers.
+pub(crate) struct BelnistraszAi {
+    pub(super) ritual_phase: u8,
+    pub(super) ritual_timer_ms: u32,
+    pub(super) aggro_said: bool,
+    pub(super) fireball_timer_ms: u32,
+    pub(super) frost_nova_timer_ms: u32,
+}
+
+impl BelnistraszAi {
+    pub(super) fn new() -> Self {
+        Self {
+            ritual_phase: 0,
+            ritual_timer_ms: 1000,
+            aggro_said: false,
+            fireball_timer_ms: 1000,
+            frost_nova_timer_ms: 6000,
+        }
+    }
+}
+
+// ---- `npc_disciple_of_naralex` (S7b escort-content) ----
+/// Says/emotes (`wailing_caverns.cpp:40-64`).
+pub(crate) const DISC_SAY_CAST_MARK: i32 = 1255;
+pub(crate) const DISC_SAY_1ST_WP: i32 = 1256;
+pub(crate) const DISC_SAY_AFTER_1ST_TRASH: i32 = 1257;
+pub(crate) const DISC_SAY_BEFORE_CIRCLE: i32 = 1258;
+pub(crate) const DISC_SAY_AFTER_CIRCLE: i32 = 1259;
+pub(crate) const DISC_SAY_BEFORE_CHAMBER: i32 = 1263;
+pub(crate) const DISC_SAY_BEFORE_RITUAL: i32 = 1264;
+pub(crate) const DISC_EMOTE_1: i32 = 1265;
+pub(crate) const DISC_EMOTE_NARALEX_1: i32 = 1268;
+pub(crate) const DISC_SAY_ATTACKED: i32 = 1273;
+pub(crate) const DISC_EMOTE_NARALEX_2: i32 = 1269;
+pub(crate) const DISC_SAY_MUTANUS_SPAWNED: i32 = 1276;
+pub(crate) const DISC_SAY_NARALEX_AWAKEN: i32 = 1271;
+pub(crate) const DISC_SAY_DISCIPLE_FINAL: i32 = 1267;
+pub(crate) const DISC_SAY_NARALEX_FINAL1: i32 = 1272;
+pub(crate) const DISC_SAY_NARALEX_FINAL2: i32 = 2103;
+/// Spells (`:37-44`).
+pub(crate) const DISC_SPELL_SLEEP: u32 = 1090;
+pub(crate) const DISC_SPELL_POTION: u32 = 8141;
+pub(crate) const DISC_SPELL_CLEANSING: u32 = 6270;
+pub(crate) const DISC_SPELL_AWAKENING: u32 = 6271;
+pub(crate) const DISC_SPELL_SHAPESHIFT: u32 = 8153;
+/// `SPELL_MARK` (`:37`).
+pub(crate) const DISC_SPELL_MARK: u32 = 5232;
+/// Trash summon entries (`:56-60`).
+pub(crate) const DISC_NPC_RAPTOR: u32 = 3636;
+pub(crate) const DISC_NPC_VIPER: u32 = 5755;
+pub(crate) const DISC_NPC_MOCCASIN: u32 = 5762;
+pub(crate) const DISC_NPC_ECTOPLASM: u32 = 5763;
+pub(crate) const DISC_NPC_MUTANUS: u32 = 3654;
+/// Trash summon positions (`Position[10]`).
+pub(crate) const DISC_SUMMON_POS: [[f32; 3]; 10] = [
+    [-52.9, 269.8, -92.8],
+    [-58.5, 279.8, -92.8],
+    [-49.6, 278.2, -92.8],
+    [142.7, 254.0, -102.2],
+    [140.5, 219.8, -102.4],
+    [92.2, 261.9, -101.5],
+    [100.3, 268.6, -102.2],
+    [123.8, 271.9, -102.4],
+    [151.9, 234.3, -102.5],
+    [127.6, 200.8, -101.8],
+];
+/// WC instance fields (`def_wailing_caverns.h`).
+pub(crate) const DISC_TYPE_DISCIPLE: u32 = 4;
+pub(crate) const DISC_TYPE_MUTANUS: u32 = 5;
+pub(crate) const DISC_DATA_NARALEX: u32 = 6;
+pub(crate) const DISC_SPECIAL: u32 = 4;
+pub(crate) const DISC_GOSSIP_MENU_SPECIAL: u32 = 202;
+/// `FACTION_ESCORT_N_NEUTRAL_ACTIVE` (`ScriptMgr.h:100`).
+pub(crate) const DISC_FACTION_ACTIVE: u32 = 250;
+/// `TEMPSUMMON_DEAD_DESPAWN` (trash summons `:278`).
+pub(crate) const DISC_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
+/// Fly-out chain (`:546-547`, `:202-244`): point ids + speed.
+pub(crate) const DISC_FLY_SPEED: f32 = 35.0;
+
+/// `npc_disciple_of_naralexAI` state (`:74-94`): event/sleep/potion/
+/// cleansing timers, waypoint point + subevent phase, yell/aggro
+/// latches, escort player, live summons. The escort state itself
+/// lives in `Map::escorts`.
+pub(crate) struct DiscipleOfNaralexAi {
+    pub(super) event_timer_ms: u32,
+    pub(super) sleep_timer_ms: u32,
+    pub(super) potion_timer_ms: u32,
+    pub(super) cleansing_timer_ms: u32,
+    pub(super) point: u32,
+    pub(super) subevent_phase: i8,
+    pub(super) yelled: bool,
+    pub(super) is_aggro: bool,
+    pub(super) player_guid: ObjectGuid,
+    pub(super) summoned: Vec<ObjectGuid>,
+}
+
+impl DiscipleOfNaralexAi {
+    pub(super) fn new() -> Self {
+        Self {
+            event_timer_ms: 0,
+            sleep_timer_ms: 5000,
+            potion_timer_ms: 5000,
+            cleansing_timer_ms: 0,
+            point: 0,
+            subevent_phase: 0,
+            yelled: false,
+            is_aggro: false,
+            player_guid: ObjectGuid::EMPTY,
+            summoned: Vec::new(),
+        }
+    }
+
+    /// `OnCastWaypoint` (`:97-100`).
+    pub(super) fn on_cast_waypoint(&self) -> bool {
+        self.point == 30
+            || (self.point == 15 && (self.subevent_phase == 2 || self.subevent_phase == 3))
+    }
+
+    /// `OnFightWaypoint` (`:103-106`).
+    pub(super) fn on_fight_waypoint(&self) -> bool {
+        self.point == 7
     }
 }
 
@@ -2541,5 +2759,1089 @@ impl Map {
         let Some(_victim) = self.script_combat_drive(guid, true) else {
             return;
         };
+    }
+
+    fn celebras_spirit_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut CelebrasSpiritAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::CelebrasSpirit(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `celebrasSpiritAI::Reset` (`:137-143`).
+    pub(crate) fn celebras_spirit_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.celebras_spirit_state_mut(guid) {
+            s.phase = 0;
+            s.event_timer_ms = 0;
+            s.aura_guid = ObjectGuid::EMPTY;
+            s.book_read = false;
+        }
+    }
+
+    /// `celebrasSpiritAI::JustStartedEscort` (`:210-215`).
+    pub(crate) fn celebras_spirit_just_started_escort(&mut self, guid: ObjectGuid) {
+        self.escort_set_paused(guid, true);
+        if let Some(s) = self.celebras_spirit_state_mut(guid) {
+            s.event_timer_ms = 5000;
+            s.phase = 1;
+        }
+    }
+
+    /// `celebrasSpiritAI::WaypointReached` (`:145-201`).
+    pub(crate) fn celebras_spirit_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            0 => {
+                self.set_orientation(guid, 5.342_044);
+                if let Some(mut pos) = self.unit_position(guid) {
+                    pos.o = 5.342_044;
+                    self.creature_set_home_position(guid, pos);
+                }
+            }
+            1 => {
+                self.do_script_text(CELEB_SAY_WP_1, guid, None, -1);
+                self.escort_set_run(guid, false);
+            }
+            3 => {
+                let player = self.escort_player(guid);
+                self.do_script_text(CELEB_SAY_WP_3, guid, player, -1);
+                if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                    s.event_timer_ms = 4000;
+                }
+            }
+            4 => {
+                self.set_orientation(guid, 3.009_412);
+                self.escort_set_paused(guid, true);
+            }
+            5 => {
+                if let Some(aura) = self.nearest_gameobject_with_entry(guid, CELEB_GO_AURA, 250.0) {
+                    self.set_gameobject_respawn_time(aura, 6 * CELEB_MINUTE_SECS);
+                }
+                self.do_script_text(CELEB_SAY_WP_5, guid, None, -1);
+                if let Some(aura) = self.summon_gameobject(
+                    guid,
+                    CELEB_GO_AURA,
+                    Position::new(652.463, 74.085_1, -85.335_3, 3.054_616),
+                    [0.0; 4],
+                    u32::MAX,
+                    false,
+                ) {
+                    if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                        s.aura_guid = aura;
+                    }
+                }
+            }
+            6 => {
+                self.do_script_text(CELEB_SAY_WP_6, guid, None, -1);
+                let scepters = self.gameobjects_with_entry_in_radius(guid, CELEB_GO_CREATOR, 40.0);
+                for go in scepters {
+                    let _ = self.object_set_field(
+                        go,
+                        u32::from(offsets::GAMEOBJECT_STATE),
+                        mangos_entities::gameobject::GO_STATE_ACTIVE,
+                    );
+                }
+            }
+            9 => {
+                let aura = self
+                    .celebras_spirit_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.aura_guid);
+                if !aura.is_empty() {
+                    // `pAura->Delete()` (dynamic summon; no DB cycle).
+                    self.despawn_gameobject_now(aura);
+                    if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                        s.aura_guid = ObjectGuid::EMPTY;
+                    }
+                }
+            }
+            13 => {
+                self.escort_stop(guid);
+                if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                    s.event_timer_ms = 3000;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `celebrasSpiritAI::BookRead` (`:217-222`, via `go_book_celebras`).
+    pub(crate) fn celebras_spirit_book_read(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.celebras_spirit_state_mut(guid) {
+            s.book_read = true;
+            if s.event_timer_ms > 1000 {
+                s.event_timer_ms = 1000;
+            }
+        }
+    }
+
+    /// `celebrasSpiritAI::UpdateEscortAI` (`:224-289`): the book-read
+    /// pause machine. `SPELL_CHANNEL` stays uncast (commented `:246`);
+    /// melee rides the generic AI.
+    pub(crate) fn celebras_spirit_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        let timer = self
+            .celebras_spirit_state_mut(guid)
+            .map_or(0, |s| s.event_timer_ms);
+        if timer == 0 {
+            return;
+        }
+        if timer > diff_ms {
+            if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                s.event_timer_ms -= diff_ms;
+            }
+            return;
+        }
+        if let Some(s) = self.celebras_spirit_state_mut(guid) {
+            s.event_timer_ms = 0;
+        }
+        let phase = self.celebras_spirit_state_mut(guid).map_or(0, |s| s.phase);
+        match phase {
+            // Oracle phases 1/6 share the unpause body; merged.
+            1 | 6 => {
+                self.escort_set_paused(guid, false);
+            }
+            2 => {
+                self.do_script_text(CELEB_SAY_PRE_READ, guid, None, -1);
+                if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                    s.event_timer_ms = 1000;
+                }
+            }
+            3 => {
+                self.summon_gameobject(
+                    guid,
+                    CELEB_GO_TOME,
+                    Position::new(652.431, 74.708_7, -85.335_5, 6.161_01),
+                    [0.0, 0.0, -0.061_048_5, 0.998_135],
+                    u32::MAX,
+                    false,
+                );
+                if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                    s.event_timer_ms = 1000;
+                }
+            }
+            4 => {
+                // `CastSpell(SPELL_CHANNEL)` commented out; the emote
+                // text still fires.
+                self.do_script_text(CELEB_EMOTE_CHANNEL, guid, None, -1);
+                self.escort_set_paused(guid, true);
+                let wait = self
+                    .celebras_spirit_state_mut(guid)
+                    .is_some_and(|s| s.book_read);
+                if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                    s.event_timer_ms = if wait { 1000 } else { 30_000 };
+                }
+            }
+            5 => {
+                let read = self
+                    .celebras_spirit_state_mut(guid)
+                    .is_some_and(|s| s.book_read);
+                if !read {
+                    self.escort_reset_escort(guid);
+                    return;
+                }
+                self.do_script_text(CELEB_SAY_POST_READ, guid, None, -1);
+                if let Some(s) = self.celebras_spirit_state_mut(guid) {
+                    s.event_timer_ms = 1000;
+                }
+            }
+            7 => {
+                self.object_add_flag(
+                    guid,
+                    u32::from(offsets::UNIT_NPC_FLAGS),
+                    CELEB_NPC_FLAGS_END,
+                );
+                if let Some(player) = self.escort_player(guid) {
+                    self.area_explored_or_event_happens(player, CELEB_QUEST_SCEPTER);
+                    // `PrepareGossipMenu + SendPreparedGossip`: no
+                    // forced-menu helper; the flags above let the
+                    // player open the menu (recorded deviation).
+                }
+            }
+            _ => {}
+        }
+        if let Some(s) = self.celebras_spirit_state_mut(guid) {
+            s.phase = s.phase.saturating_add(1);
+        }
+    }
+
+    fn belnistrasz_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut BelnistraszAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::Belnistrasz(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_belnistraszAI::Reset` (`:87-92`).
+    pub(crate) fn belnistrasz_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.belnistrasz_state_mut(guid) {
+            s.fireball_timer_ms = 1000;
+            s.frost_nova_timer_ms = 6000;
+        }
+    }
+
+    /// `npc_belnistraszAI::JustDied` (`:99-105`): ritual vars reset;
+    /// the framework fails/removes the escort (matches the
+    /// `npc_escortAI::JustDied` base call).
+    pub(crate) fn belnistrasz_just_died(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.belnistrasz_state_mut(guid) {
+            s.ritual_phase = 0;
+            s.ritual_timer_ms = 1000;
+            s.aggro_said = false;
+        }
+    }
+
+    /// `npc_belnistraszAI::AttackedBy` (`:107-115`).
+    pub(crate) fn belnistrasz_attacked_by(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if !self.escort_has_state(guid, crate::escort::STATE_ESCORT_PAUSED) {
+            return;
+        }
+        let fire = match self.belnistrasz_state_mut(guid) {
+            Some(s) => {
+                if s.aggro_said {
+                    false
+                } else {
+                    s.aggro_said = true;
+                    true
+                }
+            }
+            None => return,
+        };
+        if fire {
+            let text = if self.rng.urand(0, 1) == 0 {
+                BELN_SAY_AGGRO_1
+            } else {
+                BELN_SAY_AGGRO_2
+            };
+            self.do_script_text(text, guid, Some(who), -1);
+        }
+    }
+
+    /// `npc_belnistraszAI::AttackStart` (`:117-123`): suppressed while
+    /// the ritual runs paused.
+    pub(crate) fn belnistrasz_attack_start(&mut self, guid: ObjectGuid) -> bool {
+        self.escort_has_state(guid, crate::escort::STATE_ESCORT_PAUSED)
+            && self
+                .belnistrasz_state_mut(guid)
+                .is_some_and(|s| s.ritual_phase > 0)
+    }
+
+    /// `SpawnerSummon` (`:125-155`).
+    fn belnistrasz_spawner_summon(&mut self, guid: ObjectGuid, spawner: ObjectGuid) {
+        let phase = self
+            .belnistrasz_state_mut(guid)
+            .map_or(0, |s| s.ritual_phase);
+        let Some(spos) = self.unit_position(spawner) else {
+            return;
+        };
+        if phase > 7 {
+            self.summon_creature(
+                BELN_NPC_PLAGUEMAW,
+                Position::new(spos.x, spos.y, spos.z, spos.o),
+                spawner,
+                BELN_TEMPSUMMON_TIMED_OR_DEAD,
+                60_000,
+            );
+            return;
+        }
+        for i in 0..4 {
+            let entry = match i {
+                0 | 1 => BELN_NPC_BOAR,
+                2 => BELN_NPC_QUILGUARD,
+                _ => BELN_NPC_GEOMANCER,
+            };
+            // `GetClosePoint(..., 2.0, angle)` around the spawner.
+            let angle = self.rng.frand(0.0, 2.0 * core::f32::consts::PI);
+            self.summon_creature(
+                entry,
+                Position::new(
+                    spos.x + 2.0 * angle.cos(),
+                    spos.y + 2.0 * angle.sin(),
+                    spos.z,
+                    0.0,
+                ),
+                spawner,
+                BELN_TEMPSUMMON_TIMED_OR_DEAD,
+                60_000,
+            );
+        }
+    }
+
+    /// `npc_belnistraszAI::JustSummoned` (`:157`).
+    pub(crate) fn belnistrasz_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        self.belnistrasz_spawner_summon(summoner, created);
+    }
+
+    /// `DoSummonRandom` (`:159-163`).
+    fn belnistrasz_summon_random(&mut self, guid: ObjectGuid) {
+        // `TEMPSUMMON_TIMED_COMBAT_OR_DEAD_DESPAWN` (= 9).
+        const TIMED_COMBAT_OR_DEAD: u32 = 9;
+        let pick = self.rng.urand(0, 2) as usize;
+        let c = BELN_SPAWNER_COORDS[pick.min(2)];
+        self.summon_creature(
+            BELN_NPC_SPAWNER,
+            Position::new(c[0], c[1], c[2], c[3]),
+            guid,
+            TIMED_COMBAT_OR_DEAD,
+            10_000,
+        );
+    }
+
+    /// `npc_belnistraszAI::WaypointReached` (`:165-172`).
+    pub(crate) fn belnistrasz_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        if point == 24 {
+            self.do_script_text(BELN_SAY_START_RIT, guid, None, -1);
+            self.escort_set_paused(guid, true);
+        }
+    }
+
+    /// `npc_belnistraszAI::UpdateEscortAI` (`:174-270`): the ritual
+    /// phase machine while paused, else fireball/frost-nova combat
+    /// (melee rides the generic AI).
+    #[allow(clippy::too_many_lines)] // fork UpdateAI transcription
+    pub(crate) fn belnistrasz_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        if self.escort_has_state(guid, crate::escort::STATE_ESCORT_PAUSED) {
+            let timer = self
+                .belnistrasz_state_mut(guid)
+                .map_or(0, |s| s.ritual_timer_ms);
+            if timer > diff_ms {
+                if let Some(s) = self.belnistrasz_state_mut(guid) {
+                    s.ritual_timer_ms -= diff_ms;
+                }
+                return;
+            }
+            let phase = self
+                .belnistrasz_state_mut(guid)
+                .map_or(0, |s| s.ritual_phase);
+            match phase {
+                0 => {
+                    if let Some(ai) = self.ai.get_mut(&guid) {
+                        ai.combat_movement = false;
+                    }
+                    self.do_cast_spell_if_can(guid, BELN_SPELL_IDOL_SHUTDOWN, CastTarget::SelfCast);
+                    if let Some(s) = self.belnistrasz_state_mut(guid) {
+                        s.ritual_timer_ms = 1000;
+                    }
+                }
+                1 => {
+                    self.belnistrasz_summon_random(guid);
+                    if let Some(s) = self.belnistrasz_state_mut(guid) {
+                        s.ritual_timer_ms = 39_000;
+                    }
+                }
+                // Oracle phases 2/6/8 share the summon body; merged.
+                2 | 6 | 8 => {
+                    self.belnistrasz_summon_random(guid);
+                    if let Some(s) = self.belnistrasz_state_mut(guid) {
+                        s.ritual_timer_ms = 20_000;
+                    }
+                }
+                3 => {
+                    self.do_script_text(BELN_SAY_3_MIN, guid, Some(guid), -1);
+                    if let Some(s) = self.belnistrasz_state_mut(guid) {
+                        s.ritual_timer_ms = 20_000;
+                    }
+                }
+                4 => {
+                    self.belnistrasz_summon_random(guid);
+                    if let Some(s) = self.belnistrasz_state_mut(guid) {
+                        s.ritual_timer_ms = 40_000;
+                    }
+                }
+                5 => {
+                    self.belnistrasz_summon_random(guid);
+                    self.do_script_text(BELN_SAY_2_MIN, guid, Some(guid), -1);
+                    if let Some(s) = self.belnistrasz_state_mut(guid) {
+                        s.ritual_timer_ms = 40_000;
+                    }
+                }
+                7 => {
+                    self.do_script_text(BELN_SAY_1_MIN, guid, Some(guid), -1);
+                    if let Some(s) = self.belnistrasz_state_mut(guid) {
+                        s.ritual_timer_ms = 40_000;
+                    }
+                }
+                9 => {
+                    self.do_script_text(BELN_SAY_FINISH, guid, Some(guid), -1);
+                    if let Some(s) = self.belnistrasz_state_mut(guid) {
+                        s.ritual_timer_ms = 3000;
+                    }
+                }
+                10 => {
+                    if let Some(player) = self.escort_player(guid) {
+                        let pos = self.unit_position(guid).unwrap_or_default();
+                        self.group_event_happens(player, BELN_QUEST_EXTINGUISHING, pos);
+                    }
+                    self.remove_auras_due_to_spell(guid, BELN_SPELL_IDOL_SHUTDOWN);
+                    self.summon_gameobject(
+                        guid,
+                        BELN_GO_BRAZIER,
+                        Position::new(
+                            BELN_BRAZIER_POS[0],
+                            BELN_BRAZIER_POS[1],
+                            BELN_BRAZIER_POS[2],
+                            BELN_BRAZIER_POS[3],
+                        ),
+                        [0.0, 0.0, 0.923_879_6, 0.382_683_2],
+                        3600,
+                        false,
+                    );
+                    if let Some(fire) =
+                        self.nearest_gameobject_with_entry(guid, BELN_GO_OVEN_FIRE, 50.0)
+                    {
+                        self.go_set_just_deactivated(fire);
+                    }
+                    if let Some(fire) =
+                        self.nearest_gameobject_with_entry(guid, BELN_GO_MOUTH_FIRE, 50.0)
+                    {
+                        self.go_set_just_deactivated(fire);
+                    }
+                    self.instance_set_data(RFD_EXTINGUISH_FIRES, 0);
+                    self.escort_set_paused(guid, false);
+                }
+                _ => {}
+            }
+            if let Some(s) = self.belnistrasz_state_mut(guid) {
+                s.ritual_phase = s.ritual_phase.saturating_add(1);
+            }
+            return;
+        }
+        let Some(victim) = self.current_victim(guid) else {
+            return;
+        };
+        let fireball_roll = self.rng.urand(2000, 3000);
+        let fireball_due = match self.belnistrasz_state_mut(guid) {
+            Some(s) => {
+                if s.fireball_timer_ms < diff_ms {
+                    s.fireball_timer_ms = fireball_roll;
+                    true
+                } else {
+                    s.fireball_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if fireball_due {
+            self.do_cast_spell_if_can(guid, BELN_SPELL_FIREBALL, CastTarget::Unit(victim));
+        }
+        let nova_roll = self.rng.urand(10_000, 15_000);
+        let nova_due = match self.belnistrasz_state_mut(guid) {
+            Some(s) => {
+                if s.frost_nova_timer_ms < diff_ms {
+                    s.frost_nova_timer_ms = nova_roll;
+                    true
+                } else {
+                    s.frost_nova_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if nova_due {
+            self.do_cast_spell_if_can(guid, BELN_SPELL_FROST_NOVA, CastTarget::Unit(victim));
+        }
+    }
+
+    fn disciple_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut DiscipleOfNaralexAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::DiscipleOfNaralex(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_disciple_of_naralexAI::Reset` (`:96-110` in spirit; timers
+    /// and gates; the player guid and summon list survive).
+    pub(crate) fn disciple_reset(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.disciple_state_mut(guid) {
+            s.event_timer_ms = 0;
+            s.sleep_timer_ms = 5000;
+            s.potion_timer_ms = 5000;
+            s.cleansing_timer_ms = 0;
+            s.point = 0;
+            s.subevent_phase = 0;
+            s.yelled = false;
+            s.is_aggro = false;
+        }
+    }
+
+    /// `OnScriptEventHappened` (`:587-601`): `TYPE_DISCIPLE == SPECIAL`
+    /// starts the escort with a null player guid (no range check) and
+    /// faction 250.
+    pub(crate) fn disciple_on_script_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+        if self.instance_get_data(DISC_TYPE_DISCIPLE) != Some(DISC_SPECIAL) {
+            return;
+        }
+        if !player.is_empty() {
+            self.escort_start(guid, false, None, 0, false, false);
+            if let Some(s) = self.disciple_state_mut(guid) {
+                s.player_guid = player;
+            }
+            self.set_faction_template_id(guid, DISC_FACTION_ACTIVE);
+        }
+    }
+
+    /// `EnterEvadeMode` (`:112-125`): threat/combat stop, return home
+    /// when aggroed, cast/fight waypoints stay paused, else resume.
+    pub(crate) fn disciple_enter_evade(&mut self, guid: ObjectGuid) -> bool {
+        self.delete_threat_list(guid);
+        self.combat_stop(guid, true);
+        let is_aggro = self.disciple_state_mut(guid).is_some_and(|s| s.is_aggro);
+        if is_aggro {
+            self.creature_move_home(guid);
+            if let Some(s) = self.disciple_state_mut(guid) {
+                s.is_aggro = false;
+                s.yelled = false;
+            }
+        }
+        let gated = self
+            .disciple_state_mut(guid)
+            .is_some_and(|s| s.on_cast_waypoint() || s.on_fight_waypoint());
+        if gated {
+            return true;
+        }
+        self.escort_set_paused(guid, false);
+        true
+    }
+
+    /// `Aggro` (`:127-134`).
+    pub(crate) fn disciple_aggro(&mut self, guid: ObjectGuid) {
+        if let Some(s) = self.disciple_state_mut(guid) {
+            s.is_aggro = true;
+            if s.on_cast_waypoint() || s.on_fight_waypoint() {
+                return;
+            }
+        }
+        self.escort_set_paused(guid, true);
+    }
+
+    /// `WaypointReached` (`:147-201`).
+    pub(crate) fn disciple_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        // `EMOTE_ONESHOT_TALK` = 53 (`SharedDefines.h`).
+        const EMOTE_ONESHOT_TALK: u32 = 53;
+        match point {
+            0 => {
+                self.do_script_text(DISC_SAY_CAST_MARK, guid, None, -1);
+                self.handle_emote_command(guid, EMOTE_ONESHOT_TALK);
+                self.escort_set_paused(guid, true);
+                if let Some(s) = self.disciple_state_mut(guid) {
+                    s.event_timer_ms = 5000;
+                    s.point = 0;
+                }
+            }
+            7 => {
+                self.do_script_text(DISC_SAY_1ST_WP, guid, None, -1);
+                self.handle_emote_command(guid, EMOTE_ONESHOT_TALK);
+                if let Some(s) = self.disciple_state_mut(guid) {
+                    s.event_timer_ms = 6000;
+                    s.point = 7;
+                    s.subevent_phase = 0;
+                }
+                self.escort_set_paused(guid, true);
+            }
+            15 => {
+                if let Some(s) = self.disciple_state_mut(guid) {
+                    s.subevent_phase = 0;
+                    s.event_timer_ms = 2000;
+                    s.point = 15;
+                }
+                self.escort_set_paused(guid, true);
+            }
+            26 => {
+                if let Some(s) = self.disciple_state_mut(guid) {
+                    s.event_timer_ms = 2000;
+                    s.point = 26;
+                }
+                self.escort_set_paused(guid, true);
+                self.set_orientation(guid, 6.24);
+                self.do_script_text(DISC_SAY_BEFORE_CHAMBER, guid, None, -1);
+                // `EMOTE_ONESHOT_POINT` = 25.
+                self.handle_emote_command(guid, 25);
+            }
+            30 => {
+                if let Some(naralex) = self.instance_get_data64(DISC_DATA_NARALEX) {
+                    self.set_facing_to_object(guid, naralex);
+                }
+                self.instance_set_data(DISC_TYPE_DISCIPLE, IN_PROGRESS);
+                if let Some(s) = self.disciple_state_mut(guid) {
+                    s.event_timer_ms = 1000;
+                    s.subevent_phase = 0;
+                    s.point = 30;
+                }
+                self.escort_set_paused(guid, true);
+            }
+            _ => {
+                if let Some(s) = self.disciple_state_mut(guid) {
+                    s.point = point;
+                }
+            }
+        }
+    }
+
+    /// `MovementInform` fly chain (`:202-244`): points 34-38 move the
+    /// disciple and Naralex together; 38 despawns both (12h respawn +
+    /// invisibility narrow to plain despawn).
+    pub(crate) fn disciple_movement_inform(&mut self, guid: ObjectGuid, point_id: u32) {
+        let Some(naralex) = self.instance_get_data64(DISC_DATA_NARALEX) else {
+            return;
+        };
+        let legs: [(u32, [f32; 3], [f32; 3]); 5] = [
+            (34, [91.9, 233.6, -88.7], [91.9, 233.6, -85.2]),
+            (35, [84.4, 218.1, -85.3], [84.4, 218.1, -80.8]),
+            (36, [77.4, 208.2, -83.1], [77.4, 208.2, -77.6]),
+            (37, [63.3, 205.4, -79.9], [63.3, 205.4, -74.4]),
+            (38, [33.3, 201.4, -70.3], [33.3, 201.4, -65.8]),
+        ];
+        for (id, mine, theirs) in legs {
+            if point_id + 1 != id {
+                continue;
+            }
+            self.creature_move_point(
+                guid,
+                id,
+                Position::new(mine[0], mine[1], mine[2], 0.0),
+                MOVE_FLY_MODE,
+                DISC_FLY_SPEED,
+                3.5,
+            );
+            self.creature_move_point(
+                naralex,
+                id,
+                Position::new(theirs[0], theirs[1], theirs[2], 0.0),
+                MOVE_FLY_MODE,
+                DISC_FLY_SPEED,
+                3.5,
+            );
+        }
+        if point_id == 38 {
+            // `SetRespawnTime(12 * HOUR)` + `SetVisibility(VISIBILITY_OFF)`
+            // have no helpers; the despawn is the modeled half.
+            self.despawn_creature_now(guid, 0);
+            self.despawn_creature_now(naralex, 0);
+        }
+    }
+
+    /// `JustSummoned` (`:247-253`): idle + track.
+    pub(crate) fn disciple_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        self.creature_move_idle(created);
+        if let Some(s) = self.disciple_state_mut(summoner) {
+            s.summoned.push(created);
+        }
+    }
+
+    /// `JustDied` (`:256-266`): despawn live summons (no
+    /// `npc_escortAI::JustDied` base call, so no quest fail; the
+    /// quest-id-0 escort entry is already removed by the framework).
+    pub(crate) fn disciple_just_died(&mut self, guid: ObjectGuid) {
+        let summoned = self
+            .disciple_state_mut(guid)
+            .map_or(Vec::new(), |s| s.summoned.clone());
+        for g in summoned {
+            if self.creatures.get(&g).is_some_and(|c| c.unit.is_alive()) {
+                self.despawn_creature_now(g, 0);
+            }
+            if let Some(s) = self.disciple_state_mut(guid) {
+                s.summoned.retain(|x| *x != g);
+            }
+        }
+    }
+
+    /// `SummonedCreatureJustDied` (`:269-276`).
+    pub(crate) fn disciple_summoned_creature_just_died(
+        &mut self,
+        summoner: ObjectGuid,
+        victim: ObjectGuid,
+    ) {
+        if let Some(s) = self.disciple_state_mut(summoner) {
+            s.summoned.retain(|g| *g != victim);
+        }
+    }
+
+    /// `AttackedBy` (`:295-309`): no reaction while casting the
+    /// cleansing spell; no aggro past point 30; yell once.
+    pub(crate) fn disciple_attacked_by(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        if self.bot_casting_spell(guid) == Some(DISC_SPELL_CLEANSING) {
+            return;
+        }
+        let point = self.disciple_state_mut(guid).map_or(0, |s| s.point);
+        if point == 30 {
+            return;
+        }
+        let fire = match self.disciple_state_mut(guid) {
+            Some(s) => {
+                if s.yelled {
+                    false
+                } else {
+                    s.yelled = true;
+                    true
+                }
+            }
+            None => return,
+        };
+        if fire {
+            self.do_script_text(DISC_SAY_ATTACKED, guid, Some(who), -1);
+        }
+    }
+
+    /// `SummonAttacker` (`:278`) / `SendAttackerToMe` (`:280-293`).
+    fn disciple_summon_attacker(&mut self, guid: ObjectGuid, entry: u32, x: f32, y: f32, z: f32) {
+        self.summon_creature(
+            entry,
+            Position::new(x, y, z, 0.0),
+            guid,
+            DISC_TEMPSUMMON_DEAD_DESPAWN,
+            0,
+        );
+    }
+
+    /// ` npc` escort shepherding (`:320-334`): live summons with no
+    /// victim close on the disciple (attack) or get sent to him.
+    fn disciple_shepherd_summons(&mut self, guid: ObjectGuid) {
+        // `ATTACK_DISTANCE` (8.0, `CreatureDefines`).
+        const ATTACK_DISTANCE: f32 = 8.0;
+        let summoned = self
+            .disciple_state_mut(guid)
+            .map_or(Vec::new(), |s| s.summoned.clone());
+        let me = self.unit_position(guid);
+        for g in summoned {
+            let victim = self.current_victim(g);
+            let alive = self.creatures.get(&guid).is_some_and(|c| c.unit.is_alive());
+            if victim.is_some() || !alive {
+                continue;
+            }
+            let close = match (me, self.unit_position(g)) {
+                (Some(m), Some(p)) => {
+                    let dx = m.x - p.x;
+                    let dy = m.y - p.y;
+                    (dx * dx + dy * dy).sqrt() < ATTACK_DISTANCE
+                }
+                _ => false,
+            };
+            if close {
+                self.attack_start(g, guid);
+            } else {
+                // `HasUnitMovementFlag(MASK_MOVING_OR_TURN)` has no
+                // helper; send idle summons over (the moving ones
+                // re-path harmlessly).
+                if let Some(m) = me {
+                    let run = if self.creature(g).map_or(0, |c| c.info.entry) == DISC_NPC_RAPTOR
+                        || self.creature(g).map_or(0, |c| c.info.entry) == DISC_NPC_VIPER
+                    {
+                        MOVE_RUN_MODE
+                    } else {
+                        MOVE_WALK_MODE
+                    };
+                    self.creature_move_point(
+                        g,
+                        0,
+                        Position::new(m.x, m.y, m.z, 0.0),
+                        MOVE_PATHFINDING | run,
+                        0.0,
+                        0.0,
+                    );
+                }
+            }
+        }
+    }
+
+    /// `UpdateEscortAI` (`:311-585`): shepherding + event machine +
+    /// potion + sleep (melee rides the generic AI; cast/fight waypoint
+    /// gates suppress combat).
+    pub(crate) fn disciple_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        // `EMOTE_ONESHOT_TALK` = 53, `EMOTE_ONESHOT_POINT` = 25.
+        const EMOTE_ONESHOT_TALK: u32 = 53;
+        const EMOTE_ONESHOT_POINT: u32 = 25;
+        let Some(naralex) = self.instance_get_data64(DISC_DATA_NARALEX) else {
+            return;
+        };
+        self.disciple_shepherd_summons(guid);
+        let timer = self
+            .disciple_state_mut(guid)
+            .map_or(0, |s| s.event_timer_ms);
+        if timer != 0 {
+            if timer > diff_ms {
+                if let Some(s) = self.disciple_state_mut(guid) {
+                    s.event_timer_ms -= diff_ms;
+                }
+            } else {
+                // `!IsWalking` gate has no helper; the escort walks
+                // throughout (`Start` run=false), so re-assert walk.
+                self.set_walk(guid, true);
+                if let Some(s) = self.disciple_state_mut(guid) {
+                    s.event_timer_ms = 0;
+                }
+                self.disciple_fire_event(guid, naralex, EMOTE_ONESHOT_TALK, EMOTE_ONESHOT_POINT);
+            }
+        }
+        let potion_due = match self.disciple_state_mut(guid) {
+            Some(s) => {
+                if s.potion_timer_ms < diff_ms {
+                    s.potion_timer_ms = 45_000;
+                    true
+                } else {
+                    s.potion_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if potion_due && self.creature_health_percent(guid) < 0.8 {
+            self.do_cast_spell_if_can(guid, DISC_SPELL_POTION, CastTarget::SelfCast);
+        }
+        let gated = self
+            .disciple_state_mut(guid)
+            .is_some_and(|s| s.on_cast_waypoint());
+        if gated {
+            return;
+        }
+        if self.current_victim(guid).is_none() {
+            return;
+        }
+        let sleep_due = match self.disciple_state_mut(guid) {
+            Some(s) => {
+                if s.sleep_timer_ms < diff_ms {
+                    s.sleep_timer_ms = 30_000;
+                    true
+                } else {
+                    s.sleep_timer_ms -= diff_ms;
+                    false
+                }
+            }
+            None => return,
+        };
+        if sleep_due && let Some(target) = self.select_attacking_target(guid, 0, 1, 0) {
+            self.do_cast_spell_if_can(guid, DISC_SPELL_SLEEP, CastTarget::Unit(target));
+        }
+    }
+
+    /// Event-machine body for `disciple_escort_update` (oracle
+    /// `switch (Point)` arms).
+    #[allow(clippy::too_many_lines)]
+    fn disciple_fire_event(
+        &mut self,
+        guid: ObjectGuid,
+        naralex: ObjectGuid,
+        emote_talk: u32,
+        emote_point: u32,
+    ) {
+        // `STAND_SIT` (== 1) / `STAND_STAND` (== 0).
+        const STAND_SIT: u8 = 1;
+        const STAND_STAND: u8 = 0;
+        let (point, sub) = self
+            .disciple_state_mut(guid)
+            .map_or((0, 0), |s| (s.point, s.subevent_phase));
+        let set = |this: &mut Self, ms: u32, next: i8| {
+            if let Some(s) = this.disciple_state_mut(guid) {
+                s.event_timer_ms = ms;
+                s.subevent_phase = next;
+            }
+        };
+        match (point, sub) {
+            (0, _) => {
+                // `Map::IsDungeon` + 30yd alive-player MARK sweep.
+                if self.creatures.contains_key(&guid) {
+                    let me = self.unit_position(guid);
+                    let targets: Vec<ObjectGuid> = self
+                        .players
+                        .iter()
+                        .filter(|(_, p)| p.player.unit.is_alive())
+                        .filter(|(_, p)| {
+                            me.is_some_and(|m| {
+                                self.unit_position(p.player.unit.guid()).is_some_and(|q| {
+                                    let dx = m.x - q.x;
+                                    let dy = m.y - q.y;
+                                    let dz = m.z - q.z;
+                                    (dx * dx + dy * dy + dz * dz).sqrt() < 30.0
+                                })
+                            })
+                        })
+                        .map(|(g, _)| *g)
+                        .collect();
+                    for t in targets {
+                        self.do_cast_spell_if_can(guid, DISC_SPELL_MARK, CastTarget::Unit(t));
+                    }
+                }
+                self.escort_set_paused(guid, false);
+            }
+            (7, 0) => {
+                self.set_orientation(guid, 5.86);
+                self.disciple_summon_attacker(guid, DISC_NPC_RAPTOR, -67.851_2, 214.383_1, -93.499);
+                self.disciple_summon_attacker(
+                    guid,
+                    DISC_NPC_RAPTOR,
+                    -69.769_71,
+                    211.342_8,
+                    -93.450_74,
+                );
+                set(self, 2000, 1);
+            }
+            (7, 1) => {
+                let empty = self
+                    .disciple_state_mut(guid)
+                    .is_some_and(|s| s.summoned.is_empty());
+                if empty {
+                    self.do_script_text(DISC_SAY_AFTER_1ST_TRASH, guid, None, -1);
+                    self.handle_emote_command(guid, emote_point);
+                    set(self, 5000, 2);
+                } else {
+                    set(self, 1000, 1);
+                }
+            }
+            // Oracle sub-steps (7,2)/(15,5)/(26,*) share the
+            // unpause body; merged.
+            (7, 2) | (15, 5) | (26, _) => {
+                self.escort_set_paused(guid, false);
+            }
+            (15, 0) => {
+                self.do_script_text(DISC_SAY_BEFORE_CIRCLE, guid, None, -1);
+                self.handle_emote_command(guid, emote_talk);
+                set(self, 2000, 1);
+            }
+            (15, 1) => {
+                self.do_cast_spell_if_can(guid, DISC_SPELL_CLEANSING, CastTarget::SelfCast);
+                if let Some(u) = self.unit_base_mut(guid) {
+                    u.add_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
+                }
+                set(self, 15_000, 2);
+            }
+            (15, 2) => {
+                for p in DISC_SUMMON_POS.iter().take(3) {
+                    self.disciple_summon_attacker(guid, DISC_NPC_VIPER, p[0], p[1], p[2]);
+                }
+                set(self, 1000, 3);
+            }
+            (15, 3) => {
+                if self.bot_casting_spell(guid).is_none() {
+                    if let Some(u) = self.unit_base_mut(guid) {
+                        u.clear_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
+                    }
+                    set(self, 1000, 4);
+                } else {
+                    set(self, 1000, 3);
+                }
+            }
+            (15, 4) => {
+                let starter = self
+                    .disciple_state_mut(guid)
+                    .map_or(ObjectGuid::EMPTY, |s| s.player_guid);
+                let starter_in_combat = self.current_victim(starter).is_some();
+                if self.current_victim(guid).is_none() && !starter_in_combat {
+                    self.do_script_text(DISC_SAY_AFTER_CIRCLE, guid, None, -1);
+                    self.handle_emote_command(guid, emote_talk);
+                    set(self, 2000, 5);
+                } else {
+                    set(self, 2000, 4);
+                }
+            }
+            (30, 0) => {
+                self.set_facing_to_object(guid, naralex);
+                self.do_script_text(DISC_SAY_BEFORE_RITUAL, guid, None, -1);
+                self.handle_emote_command(guid, emote_talk);
+                set(self, 2000, 1);
+            }
+            (30, 1) => {
+                self.do_cast_spell_if_can(guid, DISC_SPELL_AWAKENING, CastTarget::SelfCast);
+                self.do_script_text(DISC_EMOTE_1, guid, None, -1);
+                self.handle_emote_command(guid, emote_talk);
+                set(self, 4000, 2);
+            }
+            (30, 2) => {
+                self.do_script_text(DISC_EMOTE_NARALEX_1, naralex, None, -1);
+                self.handle_emote_command(naralex, emote_talk);
+                set(self, 5000, 3);
+            }
+            (30, 3) => {
+                for p in DISC_SUMMON_POS.iter().skip(7).take(3) {
+                    self.disciple_summon_attacker(guid, DISC_NPC_MOCCASIN, p[0], p[1], p[2]);
+                }
+                set(self, 40_000, 4);
+            }
+            (30, 4) => {
+                for p in DISC_SUMMON_POS.iter().skip(3).take(7) {
+                    self.disciple_summon_attacker(guid, DISC_NPC_ECTOPLASM, p[0], p[1], p[2]);
+                }
+                set(self, 40_000, 5);
+            }
+            (30, 5) => {
+                self.do_script_text(DISC_EMOTE_NARALEX_2, naralex, None, -1);
+                self.handle_emote_command(naralex, emote_talk);
+                self.handle_emote_command(guid, emote_talk);
+                set(self, 10_000, 6);
+            }
+            (30, 6) => {
+                let p = DISC_SUMMON_POS[3];
+                self.disciple_summon_attacker(guid, DISC_NPC_MUTANUS, p[0], p[1], p[2]);
+                set(self, 2000, 7);
+            }
+            (30, 7) => {
+                set(self, 2000, 8);
+                if let Some(mutanus) =
+                    self.nearest_creature_with_entry(naralex, DISC_NPC_MUTANUS, 100.0)
+                {
+                    self.do_script_text(DISC_SAY_MUTANUS_SPAWNED, guid, Some(mutanus), -1);
+                }
+            }
+            (30, 8) => {
+                if self.instance_get_data(DISC_TYPE_MUTANUS) == Some(DONE) {
+                    self.set_stand_state(naralex, STAND_SIT);
+                    self.do_script_text(DISC_SAY_NARALEX_AWAKEN, naralex, None, -1);
+                    self.handle_emote_command(naralex, emote_talk);
+                    self.combat_stop(guid, false);
+                    self.remove_auras_due_to_spell(guid, DISC_SPELL_AWAKENING);
+                    self.instance_set_data(DISC_TYPE_DISCIPLE, DONE);
+                    set(self, 2000, 9);
+                } else {
+                    set(self, 2000, 8);
+                }
+            }
+            (30, 9) => {
+                if self.creatures.get(&guid).is_some_and(|c| c.unit.is_alive())
+                    && self.current_victim(guid).is_none()
+                {
+                    self.delete_threat_list(guid);
+                    self.combat_stop(guid, true);
+                    self.do_script_text(DISC_SAY_DISCIPLE_FINAL, guid, None, -1);
+                    self.handle_emote_command(guid, emote_talk);
+                    set(self, 5000, 10);
+                } else {
+                    set(self, 2000, 9);
+                }
+            }
+            (30, 10) => {
+                self.do_script_text(DISC_SAY_NARALEX_FINAL1, naralex, None, -1);
+                self.handle_emote_command(naralex, emote_talk);
+                self.set_stand_state(naralex, STAND_STAND);
+                set(self, 8000, 11);
+            }
+            (30, 11) => {
+                self.do_script_text(DISC_SAY_NARALEX_FINAL2, naralex, None, -1);
+                self.handle_emote_command(naralex, emote_talk);
+                self.do_cast_spell_if_can(guid, DISC_SPELL_SHAPESHIFT, CastTarget::SelfCast);
+                self.do_cast_spell_if_can(naralex, DISC_SPELL_SHAPESHIFT, CastTarget::SelfCast);
+                set(self, 8000, 12);
+            }
+            (30, 12) => {
+                self.unit_set_fly(guid, true);
+                self.unit_set_fly(naralex, true);
+                self.creature_move_point(
+                    guid,
+                    33,
+                    Position::new(101.0, 239.2, -91.2, 0.0),
+                    MOVE_FLY_MODE,
+                    DISC_FLY_SPEED,
+                    3.5,
+                );
+                self.creature_move_point(
+                    naralex,
+                    0,
+                    Position::new(101.0, 239.2, -90.7, 0.0),
+                    MOVE_FLY_MODE,
+                    DISC_FLY_SPEED,
+                    3.5,
+                );
+                self.escort_stop(guid);
+            }
+            _ => {}
+        }
     }
 }

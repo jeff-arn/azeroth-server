@@ -16112,7 +16112,7 @@ const RFD_BOSS_TUTEN_KASH: u32 = 0;
 /// `eData::DATA_GONG_WAVES`.
 pub(crate) const RFD_DATA_GONG_WAVES: u32 = 1;
 /// `eData::EXTINGUISH_FIRES`.
-const RFD_EXTINGUISH_FIRES: u32 = 2;
+pub(crate) const RFD_EXTINGUISH_FIRES: u32 = 2;
 /// `eData64::DATA_GONG`.
 const RFD_DATA_GONG: u32 = 0;
 /// `eGameObject::GO_GONG`.
@@ -16200,17 +16200,17 @@ pub(crate) const GNO_MAX_GNOME_FACES: usize = 6;
 const GNO_MAX_EXPLOSIVES_PER_SIDE: usize = 2;
 pub(crate) const GNO_TYPE_GRUBBIS: u32 = 0;
 pub(crate) const GNO_TYPE_THERMAPLUGG: u32 = 1;
-const GNO_TYPE_EXPLOSIVE_CHARGE: u32 = 2;
-const GNO_DATA_EXPLOSIVE_CHARGE_1: u32 = 1;
-const GNO_DATA_EXPLOSIVE_CHARGE_2: u32 = 2;
-const GNO_DATA_EXPLOSIVE_CHARGE_3: u32 = 3;
-const GNO_DATA_EXPLOSIVE_CHARGE_4: u32 = 4;
-const GNO_DATA_EXPLOSIVE_CHARGE_USE: u32 = 5;
+pub(crate) const GNO_TYPE_EXPLOSIVE_CHARGE: u32 = 2;
+pub(crate) const GNO_DATA_EXPLOSIVE_CHARGE_1: u32 = 1;
+pub(crate) const GNO_DATA_EXPLOSIVE_CHARGE_2: u32 = 2;
+pub(crate) const GNO_DATA_EXPLOSIVE_CHARGE_3: u32 = 3;
+pub(crate) const GNO_DATA_EXPLOSIVE_CHARGE_4: u32 = 4;
+pub(crate) const GNO_DATA_EXPLOSIVE_CHARGE_USE: u32 = 5;
 const GNO_NPC_BLASTMASTER_SHORTFUSE: u32 = 7998;
 const GNO_NPC_ALARM_A_BOMB_2600: u32 = 7897;
 const GNO_GO_RED_ROCKET: u32 = 103_820;
-const GNO_GO_CAVE_IN_NORTH: u32 = 146_085;
-const GNO_GO_CAVE_IN_SOUTH: u32 = 146_086;
+pub(crate) const GNO_GO_CAVE_IN_NORTH: u32 = 146_085;
+pub(crate) const GNO_GO_CAVE_IN_SOUTH: u32 = 146_086;
 const GNO_GO_EXPLOSIVE_CHARGE: u32 = 144_065;
 const GNO_GO_THE_FINAL_CHAMBER: u32 = 142_207;
 const GNO_GO_GNOME_FACE_1: u32 = 142_211;

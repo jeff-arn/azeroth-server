@@ -38,6 +38,7 @@ impl Map {
             "npc_knot_thimblejack" => self.npc_knot_thimblejack_gossip_hello(player, npc),
             "boss_kromcrush" => self.boss_kromcrush_gossip_hello(player, npc),
             "npc_sergeant_bly" => self.npc_sergeant_bly_gossip_hello(player, npc),
+            "npc_disciple_of_naralex" => self.npc_disciple_of_naralex_gossip_hello(player, npc),
             "npc_weegli_blastfuse" => self.npc_weegli_blastfuse_gossip_hello(player, npc),
             "npc_threshwackonator" => self.npc_threshwackonator_gossip_hello(player, npc),
             "npc_lady_jaina_proudmoore" => self.npc_lady_jaina_proudmoore_gossip_hello(player, npc),
@@ -92,6 +93,9 @@ impl Map {
             }
             "boss_kromcrush" => self.boss_kromcrush_gossip_select(player, npc, sender, action),
             "npc_sergeant_bly" => self.npc_sergeant_bly_gossip_select(player, npc, sender, action),
+            "npc_disciple_of_naralex" => {
+                self.npc_disciple_of_naralex_gossip_select(player, npc, sender, action)
+            }
             "npc_weegli_blastfuse" => {
                 self.npc_weegli_blastfuse_gossip_select(player, npc, sender, action)
             }
@@ -858,9 +862,10 @@ impl Map {
         // `NPC_TAPOKE_SLIM_JAHN` (`wetlands.cpp:63`).
         const NPC_TAPOKE_SLIM_JAHN: u32 = 4962;
         if quest_id == EKB_QUEST_MISSING_DIPLOMAT_PART11 {
-            // Slim lookup (20.0f); Slim's friend despawn lives in the
-            // unconverted Tapoke escort AI (narrowed remainder).
+            // Slim lookup (20.0f); `DespawnFriendIfExists` then start
+            // (S7b escort-content).
             if let Some(slim) = self.nearest_creature_with_entry(npc, NPC_TAPOKE_SLIM_JAHN, 20.0) {
+                self.tapoke_despawn_friend(slim);
                 self.escort_start(slim, false, Some(player), quest_id, false, false);
             }
             // Oracle returns false when Slim is missing (blocks the
@@ -924,12 +929,10 @@ impl Map {
                 )
             });
             if has_ai {
-                // (`western_plaguelands.cpp` sirra rewarded:
-                // `SummonStitches` at (-10277.63, 54.27, 42.2, 4.22),
-                // scale 2.0.)
+                // (`duskwood.cpp` sirra rewarded: `SummonStitches` at
+                // (-10277.63, 54.27, 42.2, 4.22), scale 2.0, then
+                // `LaunchStitches` inside the summon path; S7b.)
                 let summoned = self.sirra_vonindi_summon_stitches(npc);
-                // Narrowed remainder: `LaunchStitches` (town-crier escort
-                // start) needs the cross-AI wiring.
                 let _ = (EKB_NPC_STITCHES, EKB_NPC_TOWN_CRIER);
                 return !summoned;
             }
@@ -1227,8 +1230,9 @@ impl Map {
         if action == GOSSIP_ACTION_INFO_DEF + 1 {
             let grubbis = self.gno_get_data(GNO_TYPE_GRUBBIS);
             if grubbis == Some(GQI_NOT_STARTED) || grubbis == Some(GNO_FAIL) {
-                // Narrowed remainder: `npc_blastmaster_emi_shortfuseAI::StartEvent(player)`
-                // escort (owner: follow-up escort-content slice).
+                // `npc_blastmaster_emi_shortfuseAI::StartEvent(player)`
+                // (`gnomeregan.cpp:258-268`; S7b escort-content).
+                self.blastmaster_start_event(npc, player);
             }
         }
         Some(GossipSelectOutcome::Close)
@@ -1258,10 +1262,13 @@ impl Map {
             );
             self.follower_start(npc, player, 0, quest_id, crate::pets::PET_FOLLOW_DIST);
             // Bomb arm (`gnomeregan.cpp:848-858`): pause the follow and
-            // send the bomb after Kernobee when the instance knows it.
+            // send the bomb after Kernobee when the instance knows it;
+            // then arm the follower machine (S7b escort-content).
             if let Some(bomb) = self.instance_get_data64(NPC_ALARM_A_BOMB_2600) {
                 self.follower_set_paused(npc, true);
-                self.set_walk(bomb, false);
+                // (`gnomeregan.cpp:853-854`: the bomb `SetWalk` stays
+                // commented out; the walk change lands on Kernobee.)
+                self.set_walk(npc, false);
                 self.creature_move_follow(
                     bomb,
                     npc,
@@ -1269,6 +1276,7 @@ impl Map {
                     crate::pets::PET_FOLLOW_ANGLE,
                 );
                 self.do_script_text(SAY_BOMB_START, bomb, None, -1);
+                self.kernobee_on_quest_accept(npc, bomb);
             }
         }
     }
@@ -1969,6 +1977,40 @@ impl Map {
         Some(GossipSelectOutcome::Close)
     }
 
+    /// `GossipHello_npc_disciple_of_naralex`: the instance `SPECIAL`
+    /// arm sets menu 202 (`instance_wailing_caverns.cpp:163-168`); the
+    /// menu option row itself lives in world DB, so the hello mirrors
+    /// the menu id with no hardcoded item, and the select below starts
+    /// the escort.
+    fn npc_disciple_of_naralex_gossip_hello(
+        &mut self,
+        player: ObjectGuid,
+        npc: ObjectGuid,
+    ) -> Option<GossipMenuData> {
+        let _ = (player, npc);
+        Some(GossipMenuData {
+            text_id: DISC_GOSSIP_MENU_SPECIAL,
+            items: Vec::new(),
+        })
+    }
+
+    /// `GossipSelect_npc_disciple_of_naralex`: action 1001 fires the
+    /// script event (`wailing_caverns.cpp:587-601`: `TYPE_DISCIPLE ==
+    /// SPECIAL` starts the escort), then always closes.
+    fn npc_disciple_of_naralex_gossip_select(
+        &mut self,
+        player: ObjectGuid,
+        npc: ObjectGuid,
+        sender: u32,
+        action: u32,
+    ) -> Option<GossipSelectOutcome> {
+        let _ = sender;
+        if action == GOSSIP_ACTION_INFO_DEF + 1 {
+            self.disciple_on_script_event(npc, player);
+        }
+        Some(GossipSelectOutcome::Close)
+    }
+
     /// `OnGossipHello_npc_weegli_blastfuse`: pyramid
     /// `KILLED_ALL_TROLLS` offers the blow-the-door item (menu 1514);
     /// `NOT_STARTED` shows 1511; otherwise 1513. Unhandled without
@@ -2656,13 +2698,11 @@ impl Map {
             u32::from(offsets::UNIT_FIELD_FLAGS),
             UNIT_FLAG_IMMUNE_TO_NPC,
         );
-        self.follower_start(
-            npc,
-            player,
-            FACTION_ESCORT_A_NEUTRAL_PASSIVE,
-            quest_id,
-            crate::pets::PET_FOLLOW_DIST,
-        );
+        // `StartFollow(pPlayer, faction, pQuest, 5)` (`feralas.cpp:221`):
+        // follow distance 5, not the pet default.
+        self.follower_start(npc, player, FACTION_ESCORT_A_NEUTRAL_PASSIVE, quest_id, 5.0);
+        // `BeforeStartFollow` timer arming (`:141-146`).
+        self.shay_on_quest_accept(npc);
     }
 
     /// `QuestAccept_npc_kindal_moonweaver` (`feralas.cpp:852-880`):

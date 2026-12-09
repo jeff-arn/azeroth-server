@@ -333,8 +333,8 @@ impl Map {
     }
 
     /// `dm_shay_leafrunner` (script `npc_shay_leafrunner`):
-    /// Shay's Bell (11402) effect 0 resumes Shay's follow. Non-player
-    /// casters return `true` without effect. `false` otherwise.
+    /// Shay's Bell (11402) effect 0 resumes Shay's follow (`feralas.cpp:226-239`).
+    /// Non-player casters return `true` without effect. `false` otherwise.
     fn dm_shay_leafrunner(
         &mut self,
         caster: ObjectGuid,
@@ -343,12 +343,12 @@ impl Map {
         target: ObjectGuid,
     ) -> bool {
         const SPELL_SHAYS_BELL: u32 = 11402;
-        let _ = target;
         if spell_id == SPELL_SHAYS_BELL && eff_index == 0 {
             if !caster.is_player() {
                 return true;
             }
-            // UNMODELED: shay follow-resume (follower AI unmodeled).
+            // S7b: `ResumeFollowing` on the Shay follower arm.
+            self.shay_resume(target);
             return true;
         }
         false

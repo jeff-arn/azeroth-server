@@ -164,6 +164,15 @@ impl Map {
             .then_some(data.player_guid)
     }
 
+    /// Active escort quest (`m_idQuestActive` in scripts that branch on
+    /// it, e.g. Volcor / Remulos): 0 when not escorting.
+    pub(crate) fn escort_quest_id(&self, creature: ObjectGuid) -> u32 {
+        match self.escorts.get(&creature) {
+            Some(EscortKind::Escort(data)) => data.quest_id,
+            _ => 0,
+        }
+    }
+
     /// `HasEscortState` / `HasFollowState`.
     pub(crate) fn escort_has_state(&self, creature: ObjectGuid, flag: u32) -> bool {
         match self.escorts.get(&creature) {
@@ -254,6 +263,22 @@ impl Map {
             self.escort_set_player_guid(player, creature);
         }
         self.creature_script_just_started_escort(creature);
+    }
+
+    /// `SetPathfindingEnabledBetweenWaypoints` +
+    /// `SetDelayBeforeTheFirstWaypoint` (`npc_escortAI.h`): per-escort
+    /// waypoint options (tapoke disables pathfinding and waits 750ms;
+    /// the default stays pathfinding + 2500ms).
+    pub(crate) fn escort_configure_waypoints(
+        &mut self,
+        creature: ObjectGuid,
+        pathfinding_between: bool,
+        first_delay_ms: u32,
+    ) {
+        if let Some(EscortKind::Escort(d)) = self.escorts.get_mut(&creature) {
+            d.pathfinding_between = pathfinding_between;
+            d.wp_wait_timer = first_delay_ms;
+        }
     }
 
     /// `escort_stop`: clear the player's
@@ -543,8 +568,9 @@ impl Map {
         }
     }
 
-    /// `escort_reset_escort`.
-    fn escort_reset_escort(&mut self, creature: ObjectGuid) {
+    /// `escort_reset_escort` (`npc_escortAI::ResetEscort`): questgiver
+    /// flag restore + disappear (S7b celebras timeout arm calls it).
+    pub(crate) fn escort_reset_escort(&mut self, creature: ObjectGuid) {
         let instant = match self.escorts.get(&creature) {
             Some(EscortKind::Escort(d)) => d.can_instant_respawn,
             _ => return,

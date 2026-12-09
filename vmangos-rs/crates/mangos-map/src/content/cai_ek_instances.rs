@@ -10,6 +10,8 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::creature_groups::OPTION_ESCORT_FORMATION;
+use crate::motion::MOVE_PATHFINDING;
 
 // ===== lane cai_ek_instances (consts + state) =====
 #[allow(dead_code)] // used by undispatched hooks
@@ -54,11 +56,14 @@ const WINDSOR_NPC_STORMWIND_CITY_PATROL: u32 = 1976;
 // (`*` = NO-DISPATCHER-YET: no `creature_script_*` dispatcher exists yet
 // for the starred hook (`windsor_update_corpse`,
 // `dashel_summoned_creature_just_died`); the rest route via the
-// dispatchers named below. None of this file's scripts derive from
-// `npc_escortAI` / `FollowerAI` (oracle: all `ScriptedAI`), so no
-// escort batch remains here; the Gnomeregan escort
-// (`npc_blastmaster_emi_shortfuseAI`) is tracked at its gossip site in
-// `script_hooks` and owned by the follow-up escort-content slice.)
+// dispatchers named below.)
+// - `npc_blastmaster_emi_shortfuse` -> BlastmasterEmiShortfuse,
+//   BlastmasterEmiShortfuseAi, reset/waypoint_start/waypoint_reached/
+//   escort_update/just_summoned/summoned_just_died/attacked_by/
+//   attack_start(gated)/just_died (+ `StartEvent` in `script_hooks`;
+//   `MoveInLineOfSight` is a gate-only no-op: the generic escort
+//   handling rides the framework, matching galen/willix which carry
+//   no MLOS arms).
 //
 // Reused from `content.rs` (NOT redefined here): `DONE`, `IN_PROGRESS`,
 // `GO_STATE_ACTIVE`, `GO_STATE_READY`, `GNO_TYPE_THERMAPLUGG`, `GNO_FAIL`,
@@ -688,6 +693,351 @@ impl AnnoraAi {
             scorpion_count: 0,
             spawned: false,
         }
+    }
+}
+
+// ---- `npc_blastmaster_emi_shortfuse` (S7b escort-content) ----
+/// Says (`gnomeregan.cpp:36-64`; `SAY_BLOW_2` reuses 4137).
+pub(crate) const BLAST_SAY_START: i32 = 4050;
+pub(crate) const BLAST_SAY_INTRO_1: i32 = 4051;
+pub(crate) const BLAST_SAY_INTRO_2: i32 = 4052;
+pub(crate) const BLAST_SAY_INTRO_3: i32 = 4129;
+pub(crate) const BLAST_SAY_INTRO_4: i32 = 4130;
+pub(crate) const BLAST_SAY_LOOK_1: i32 = 4131;
+pub(crate) const BLAST_SAY_HEAR_1: i32 = 4132;
+pub(crate) const BLAST_SAY_AGGRO_1: i32 = 5161;
+pub(crate) const BLAST_SAY_CHARGE_1: i32 = 4133;
+pub(crate) const BLAST_SAY_CHARGE_2: i32 = 4134;
+pub(crate) const BLAST_SAY_BLOW_1_10: i32 = 4135;
+pub(crate) const BLAST_SAY_BLOW_1_5: i32 = 4136;
+pub(crate) const BLAST_SAY_BLOW_1: i32 = 4137;
+/// `SAY_BLOW_2` reuses 4137 (`:59`).
+pub(crate) const BLAST_SAY_BLOW_2: i32 = 4137;
+pub(crate) const BLAST_SAY_FINISH_1: i32 = 4206;
+pub(crate) const BLAST_SAY_LOOK_2: i32 = 4207;
+pub(crate) const BLAST_SAY_HEAR_2: i32 = 4208;
+pub(crate) const BLAST_SAY_CHARGE_3: i32 = 4209;
+pub(crate) const BLAST_SAY_CHARGE_4: i32 = 4325;
+pub(crate) const BLAST_SAY_BLOW_2_10: i32 = 4326;
+pub(crate) const BLAST_SAY_BLOW_2_5: i32 = 4327;
+pub(crate) const BLAST_SAY_BLOW_SOON: i32 = 4329;
+pub(crate) const BLAST_SAY_FINISH_2: i32 = 4446;
+pub(crate) const BLAST_SAY_AGGRO_2: i32 = 5164;
+pub(crate) const BLAST_SAY_GRUBBIS_SPAWN: i32 = 4328;
+/// Spells (`:68-70`).
+pub(crate) const BLAST_SPELL_EXPLOSION_NORTH: u32 = 12_158;
+pub(crate) const BLAST_SPELL_EXPLOSION_SOUTH: u32 = 12_159;
+pub(crate) const BLAST_SPELL_FIREWORKS_RED: u32 = 11_542;
+/// Summon entries (`:76-79`).
+pub(crate) const BLAST_NPC_GRUBBIS: u32 = 7_361;
+pub(crate) const BLAST_NPC_CHOMPER: u32 = 6_215;
+pub(crate) const BLAST_NPC_CAVERNDEEP_BURROWER: u32 = 6_206;
+pub(crate) const BLAST_NPC_CAVERNDEEP_AMBUSHER: u32 = 6_207;
+/// `TEMPSUMMON_DEAD_DESPAWN` (oracle `DoSummonPack`).
+pub(crate) const BLAST_TEMPSUMMON_DEAD_DESPAWN: u32 = 7;
+/// Phases that prepare an explosive charge (`IsPreparingExplosiveCharge`,
+/// `:207`): MLOS/attack stay suppressed on these.
+pub(crate) const BLAST_PREPARING_PHASES: [u8; 4] = [11, 13, 26, 28];
+/// `asSummonInfo` (`:88-126`): pack index, entry, x, y, z, o.
+/// Entries stay sorted by pack (the oracle breaks past `uiIndex`).
+pub(crate) const BLAST_SUMMON_INFO: [(u8, u32, f32, f32, f32, f32); 33] = [
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -566.8114,
+        -111.7036,
+        -151.1891,
+        5.986_479,
+    ),
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -568.5875,
+        -113.7559,
+        -151.1869,
+        0.069_813_17,
+    ),
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -570.2333,
+        -116.8126,
+        -151.2272,
+        0.296_706,
+    ),
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -550.6331,
+        -108.7592,
+        -153.965,
+        0.890_117_9,
+    ),
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -558.9717,
+        -115.0669,
+        -151.8799,
+        // Oracle orientation `0.5235988` (= pi/6 to f32).
+        core::f32::consts::FRAC_PI_6,
+    ),
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -556.6719,
+        -112.0526,
+        -152.8255,
+        0.488_692_2,
+    ),
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -552.6419,
+        -113.4385,
+        -153.0727,
+        0.802_851_4,
+    ),
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -549.1248,
+        -112.1469,
+        -153.7987,
+        0.750_491_6,
+    ),
+    (
+        1,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -546.7435,
+        -112.3051,
+        -154.2225,
+        0.925_024_5,
+    ),
+    (
+        2,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -571.4071,
+        -108.7721,
+        -150.6547,
+        5.480_334,
+    ),
+    (
+        2,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -573.797,
+        -106.5265,
+        -150.4106,
+        5.550_147,
+    ),
+    (
+        2,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -576.3784,
+        -108.0483,
+        -150.4227,
+        5.585_053,
+    ),
+    (
+        2,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -576.697,
+        -111.7413,
+        -150.6484,
+        5.759_586,
+    ),
+    (
+        3,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -571.3161,
+        -114.4412,
+        -151.0931,
+        6.021_386,
+    ),
+    (
+        3,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -570.3127,
+        -111.7964,
+        -151.04,
+        2.042_035,
+    ),
+    (
+        4,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -474.5954,
+        -104.074,
+        -146.0483,
+        2.338_741,
+    ),
+    (
+        4,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -477.9396,
+        -108.6563,
+        -145.7394,
+        1.553_343,
+    ),
+    (
+        4,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -475.6625,
+        -97.12168,
+        -146.5959,
+        1.291_544,
+    ),
+    (
+        4,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -480.5234,
+        -88.40702,
+        -146.3772,
+        3.001_966,
+    ),
+    (
+        5,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -474.2943,
+        -105.2212,
+        -145.9749,
+        2.251_475,
+    ),
+    (
+        5,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -481.1831,
+        -101.4225,
+        -146.377,
+        2.146_755,
+    ),
+    (
+        5,
+        BLAST_NPC_CAVERNDEEP_BURROWER,
+        -475.0871,
+        -100.016,
+        -146.4382,
+        2.303_835,
+    ),
+    (
+        5,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -478.8562,
+        -106.9321,
+        -145.8533,
+        1.658_063,
+    ),
+    (
+        6,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -473.8762,
+        -107.4022,
+        -145.838,
+        2.024_582,
+    ),
+    (
+        6,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -490.5134,
+        -92.72843,
+        -148.0954,
+        3.054_326,
+    ),
+    (
+        6,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -491.401,
+        -88.25341,
+        -148.0358,
+        3.560_472,
+    ),
+    (
+        6,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -479.1431,
+        -106.227,
+        -145.9097,
+        1.727_876,
+    ),
+    (
+        6,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -475.3185,
+        -101.4804,
+        -146.2717,
+        2.234_021,
+    ),
+    (
+        6,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -485.1559,
+        -89.57419,
+        -146.9299,
+        3.071_779,
+    ),
+    (
+        6,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -482.2516,
+        -96.80614,
+        -146.659,
+        2.303_835,
+    ),
+    (
+        6,
+        BLAST_NPC_CAVERNDEEP_AMBUSHER,
+        -477.9874,
+        -92.82047,
+        -146.6944,
+        3.124_139,
+    ),
+    (
+        7,
+        BLAST_NPC_GRUBBIS,
+        -476.3761,
+        -108.1901,
+        -145.7763,
+        1.919_862,
+    ),
+    (
+        7,
+        BLAST_NPC_CHOMPER,
+        -473.1326,
+        -103.0901,
+        -146.1155,
+        2.042_035,
+    ),
+];
+
+/// `npc_blastmaster_emi_shortfuseAI` state (`gnomeregan.cpp:128-146`):
+/// phase machine + timer, escort player, aggro-text latch, door latches,
+/// summoned guids. The escort state itself lives in `Map::escorts`;
+/// the commented `GO_EXPLOSIVE_CHARGE` summon and `MoveInLineOfSight`
+/// random-point arm stay dropped (oracle dead/commented code).
+pub(crate) struct BlastmasterEmiShortfuseAi {
+    pub(super) phase: u8,
+    pub(super) phase_timer_ms: u32,
+    pub(super) player_guid: ObjectGuid,
+    pub(super) did_aggro_text: bool,
+    pub(super) southern_opened: bool,
+    pub(super) northern_opened: bool,
+    pub(super) summoned: Vec<ObjectGuid>,
+}
+
+impl BlastmasterEmiShortfuseAi {
+    pub(super) fn new() -> Self {
+        Self {
+            phase: 0,
+            phase_timer_ms: 0,
+            player_guid: ObjectGuid::EMPTY,
+            did_aggro_text: false,
+            southern_opened: false,
+            northern_opened: false,
+            summoned: Vec::new(),
+        }
+    }
+
+    pub(super) fn preparing_charge(&self) -> bool {
+        BLAST_PREPARING_PHASES.contains(&self.phase)
     }
 }
 
@@ -4181,6 +4531,579 @@ impl Map {
             if let Some(s) = self.windsor_state_mut(guid) {
                 s.the_end = false;
             }
+        }
+    }
+
+    fn blastmaster_state_mut(
+        &mut self,
+        guid: ObjectGuid,
+    ) -> Option<&mut BlastmasterEmiShortfuseAi> {
+        match self.ai.get_mut(&guid).and_then(|ai| ai.script.as_mut()) {
+            Some(CreatureScriptAi::BlastmasterEmiShortfuse(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `npc_blastmaster_emi_shortfuseAI::Reset` (`gnomeregan.cpp:147-160`).
+    pub(crate) fn blastmaster_reset(&mut self, guid: ObjectGuid) {
+        if self.escort_has_state(guid, crate::escort::STATE_ESCORT_ESCORTING) {
+            return;
+        }
+        if let Some(s) = self.blastmaster_state_mut(guid) {
+            s.phase = 0;
+            s.phase_timer_ms = 0;
+            s.southern_opened = false;
+            s.northern_opened = false;
+            s.summoned.clear();
+        }
+        // `EnableMoveInLosEvent`: the static arm below is always on
+        // (S5 predicate-verified), so no call is needed.
+    }
+
+    /// `npc_blastmaster_emi_shortfuseAI::StartEvent` (`:258-268`).
+    pub(crate) fn blastmaster_start_event(&mut self, guid: ObjectGuid, player: ObjectGuid) {
+        self.instance_set_data(GNO_TYPE_GRUBBIS, IN_PROGRESS);
+        if let Some(s) = self.blastmaster_state_mut(guid) {
+            s.phase = 1;
+            s.phase_timer_ms = 1000;
+            s.player_guid = player;
+        }
+    }
+
+    /// `DoSummonPack` (`:162-172`).
+    fn blastmaster_summon_pack(&mut self, guid: ObjectGuid, index: u8) {
+        for (pack, entry, x, y, z, o) in BLAST_SUMMON_INFO {
+            if pack > index {
+                break;
+            }
+            if pack == index {
+                self.summon_creature(
+                    entry,
+                    Position::new(x, y, z, o),
+                    guid,
+                    BLAST_TEMPSUMMON_DEAD_DESPAWN,
+                    0,
+                );
+            }
+        }
+    }
+
+    /// `npc_blastmaster_emi_shortfuseAI::WaypointStart` (`:270-296`).
+    pub(crate) fn blastmaster_waypoint_start(&mut self, guid: ObjectGuid, point: u32) {
+        match point {
+            10 => {
+                if self
+                    .blastmaster_state_mut(guid)
+                    .is_some_and(|s| !s.southern_opened)
+                    && let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_SOUTH)
+                {
+                    self.go_use_direct(guid, door);
+                    if let Some(s) = self.blastmaster_state_mut(guid) {
+                        s.southern_opened = true;
+                    }
+                }
+            }
+            12 => self.do_script_text(BLAST_SAY_CHARGE_1, guid, None, -1),
+            16 => {
+                self.do_script_text(BLAST_SAY_CHARGE_3, guid, None, -1);
+                if self
+                    .blastmaster_state_mut(guid)
+                    .is_some_and(|s| !s.northern_opened)
+                    && let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_NORTH)
+                {
+                    self.go_use_direct(guid, door);
+                    if let Some(s) = self.blastmaster_state_mut(guid) {
+                        s.northern_opened = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `npc_blastmaster_emi_shortfuseAI::WaypointReached` (`:298-339`).
+    pub(crate) fn blastmaster_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
+        // `EMOTE_STATE_USESTANDING` (`SharedDefines.h:521`).
+        const EMOTE_STATE_USESTANDING: u32 = 69;
+        let arm_timer = |this: &mut Self, ms: u32| {
+            if let Some(s) = this.blastmaster_state_mut(guid) {
+                s.phase_timer_ms = ms;
+            }
+        };
+        match point {
+            4 => arm_timer(self, 1000),
+            9 => arm_timer(self, 2000),
+            // Oracle cases 11/16 and 13/17 share bodies; merged.
+            11 | 16 => {
+                let _ = self.unit_set_emote_state(guid, EMOTE_STATE_USESTANDING);
+                arm_timer(self, 15_000);
+            }
+            13 | 17 => {
+                let _ = self.unit_set_emote_state(guid, EMOTE_STATE_USESTANDING);
+                arm_timer(self, 10_000);
+            }
+            15 => {
+                self.escort_set_paused(guid, true);
+                if let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_SOUTH) {
+                    self.set_facing_to_object(guid, door);
+                }
+                self.do_script_text(BLAST_SAY_BLOW_1_10, guid, None, -1);
+                arm_timer(self, 5000);
+            }
+            19 => {
+                arm_timer(self, 2000);
+                // "And keep paused from now on!"
+                self.escort_set_paused(guid, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// `npc_blastmaster_emi_shortfuseAI::UpdateEscortAI` phase machine
+    /// (`:341-603`): OOC phases gated on no victim, `++m_uiPhase` after
+    /// each fired arm. `DoMeleeAttackIfReady` rides the generic AI.
+    #[allow(clippy::too_many_lines)] // fork UpdateAI transcription
+    pub(crate) fn blastmaster_escort_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        // `EMOTE_ONESHOT_CHEER` = 4, `EMOTE_ONESHOT_POINT` = 25
+        // (`SharedDefines.h:475`+); state clears write 0 (lane precedent).
+        const EMOTE_ONESHOT_CHEER: u32 = 4;
+        const EMOTE_ONESHOT_POINT: u32 = 25;
+        // `FACTION_ESCORT_N_NEUTRAL_PASSIVE` (`ScriptMgr.h:96`).
+        const FACTION_ESCORT_NEUTRAL_PASSIVE: u32 = 113;
+        if self.current_victim(guid).is_some() {
+            return;
+        }
+        let timer = self
+            .blastmaster_state_mut(guid)
+            .map_or(0, |s| s.phase_timer_ms);
+        if timer == 0 {
+            return;
+        }
+        if timer > diff_ms {
+            if let Some(s) = self.blastmaster_state_mut(guid) {
+                s.phase_timer_ms -= diff_ms;
+            }
+            return;
+        }
+        let phase = self.blastmaster_state_mut(guid).map_or(0, |s| s.phase);
+        let player = self
+            .blastmaster_state_mut(guid)
+            .map_or(ObjectGuid::EMPTY, |s| s.player_guid);
+        match phase {
+            1 => {
+                self.do_script_text(BLAST_SAY_START, guid, None, -1);
+                self.set_faction_temporary(
+                    guid,
+                    FACTION_ESCORT_NEUTRAL_PASSIVE,
+                    crate::state::TEMPFACTION_RESTORE_RESPAWN,
+                );
+                let _ = self.object_set_field(guid, u32::from(offsets::UNIT_NPC_FLAGS), 0);
+                let _ = self.object_set_field(guid, u32::from(offsets::UNIT_DYNAMIC_FLAGS), 0);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 5000;
+                }
+            }
+            2 => {
+                self.do_script_text(BLAST_SAY_INTRO_1, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    // 6s delay, but 2500ms for escortstarting.
+                    s.phase_timer_ms = 3500;
+                }
+            }
+            3 => {
+                self.escort_start(guid, false, Some(player), 0, false, false);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+            4 => {
+                self.do_script_text(BLAST_SAY_INTRO_2, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+            5 => {
+                self.do_script_text(BLAST_SAY_INTRO_3, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 6000;
+                }
+            }
+            6 => {
+                self.do_script_text(BLAST_SAY_INTRO_4, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 9000;
+                }
+            }
+            7 => {
+                if let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_SOUTH) {
+                    self.set_facing_to_object(guid, door);
+                }
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 2000;
+                }
+            }
+            8 => {
+                self.do_script_text(BLAST_SAY_LOOK_1, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 5000;
+                }
+            }
+            9 => {
+                self.do_script_text(BLAST_SAY_HEAR_1, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 2000;
+                }
+            }
+            10 => {
+                self.blastmaster_summon_pack(guid, 1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+            11 => {
+                self.blastmaster_summon_pack(guid, 2);
+                self.instance_set_data(GNO_TYPE_EXPLOSIVE_CHARGE, GNO_DATA_EXPLOSIVE_CHARGE_1);
+                let _ = self.unit_set_emote_state(guid, 0);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 1;
+                }
+            }
+            // Oracle phases 12/27 share the default timer-clear
+            // body; covered by the trailing merged arm.
+            13 => {
+                self.blastmaster_summon_pack(guid, 3);
+                self.instance_set_data(GNO_TYPE_EXPLOSIVE_CHARGE, GNO_DATA_EXPLOSIVE_CHARGE_2);
+                let _ = self.unit_set_emote_state(guid, 0);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 11_000;
+                }
+            }
+            // Oracle phases 14/29 share the timer-arm body; merged.
+            14 | 29 => {
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 1;
+                }
+            }
+            15 => {
+                if !player.is_empty() {
+                    self.set_facing_to_object(guid, player);
+                }
+                self.do_script_text(BLAST_SAY_CHARGE_2, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+            16 => {
+                self.do_script_text(BLAST_SAY_BLOW_1_5, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 5000;
+                }
+            }
+            17 => {
+                self.do_script_text(BLAST_SAY_BLOW_1, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 1000;
+                }
+            }
+            18 => {
+                self.do_cast_spell_if_can(guid, BLAST_SPELL_EXPLOSION_SOUTH, CastTarget::SelfCast);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 500;
+                }
+            }
+            19 => {
+                if let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_SOUTH) {
+                    self.go_use_direct(guid, door);
+                }
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.southern_opened = false;
+                }
+                self.instance_set_data(GNO_TYPE_EXPLOSIVE_CHARGE, GNO_DATA_EXPLOSIVE_CHARGE_USE);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 5000;
+                }
+            }
+            20 => {
+                self.handle_emote_command(guid, EMOTE_ONESHOT_CHEER);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 6000;
+                }
+            }
+            21 => {
+                self.do_script_text(BLAST_SAY_FINISH_1, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 6000;
+                }
+            }
+            22 => {
+                self.do_script_text(BLAST_SAY_LOOK_2, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 3000;
+                }
+            }
+            23 => {
+                if let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_NORTH) {
+                    self.set_facing_to_object(guid, door);
+                }
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 3000;
+                }
+            }
+            24 => {
+                self.do_script_text(BLAST_SAY_HEAR_2, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 8000;
+                }
+            }
+            25 => {
+                self.escort_set_paused(guid, false);
+                self.blastmaster_summon_pack(guid, 4);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+            26 => {
+                self.blastmaster_summon_pack(guid, 5);
+                self.instance_set_data(GNO_TYPE_EXPLOSIVE_CHARGE, GNO_DATA_EXPLOSIVE_CHARGE_3);
+                let _ = self.unit_set_emote_state(guid, 0);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 1;
+                }
+            }
+            28 => {
+                self.blastmaster_summon_pack(guid, 6);
+                self.instance_set_data(GNO_TYPE_EXPLOSIVE_CHARGE, GNO_DATA_EXPLOSIVE_CHARGE_4);
+                let _ = self.unit_set_emote_state(guid, 0);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 10_000;
+                }
+            }
+            30 => {
+                self.do_script_text(BLAST_SAY_CHARGE_4, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+            31 => {
+                if let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_NORTH) {
+                    self.set_facing_to_object(guid, door);
+                }
+                self.do_script_text(BLAST_SAY_BLOW_2_10, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 5000;
+                }
+            }
+            32 => {
+                self.do_script_text(BLAST_SAY_BLOW_2_5, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 1000;
+                }
+            }
+            33 => {
+                self.blastmaster_summon_pack(guid, 7);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 1000;
+                }
+            }
+            34 => {
+                if let Some(grubbis) =
+                    self.nearest_creature_with_entry(guid, BLAST_NPC_GRUBBIS, 100.0)
+                {
+                    self.do_script_text(BLAST_SAY_GRUBBIS_SPAWN, grubbis, None, -1);
+                }
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+            35 => {
+                if let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_NORTH) {
+                    self.set_facing_to_object(guid, door);
+                }
+                self.handle_emote_command(guid, EMOTE_ONESHOT_CHEER);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 5000;
+                }
+            }
+            36 => {
+                self.do_script_text(BLAST_SAY_BLOW_SOON, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 5000;
+                }
+            }
+            37 => {
+                self.do_script_text(BLAST_SAY_BLOW_2, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 2000;
+                }
+            }
+            38 => {
+                self.handle_emote_command(guid, EMOTE_ONESHOT_POINT);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 1000;
+                }
+            }
+            39 => {
+                self.do_cast_spell_if_can(guid, BLAST_SPELL_EXPLOSION_NORTH, CastTarget::SelfCast);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 500;
+                }
+            }
+            40 => {
+                if let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_NORTH) {
+                    self.go_use_direct(guid, door);
+                }
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.northern_opened = false;
+                }
+                self.instance_set_data(GNO_TYPE_EXPLOSIVE_CHARGE, GNO_DATA_EXPLOSIVE_CHARGE_USE);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 8000;
+                }
+            }
+            41 => {
+                self.do_cast_spell_if_can(guid, BLAST_SPELL_FIREWORKS_RED, CastTarget::SelfCast);
+                self.do_script_text(BLAST_SAY_FINISH_2, guid, None, -1);
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+            // Oracle phases 12/27 share the default timer-clear
+            // body; merged into the default arm.
+            _ => {
+                if let Some(s) = self.blastmaster_state_mut(guid) {
+                    s.phase_timer_ms = 0;
+                }
+            }
+        }
+        if let Some(s) = self.blastmaster_state_mut(guid) {
+            s.phase = s.phase.saturating_add(1);
+        }
+    }
+
+    /// `npc_blastmaster_emi_shortfuseAI::JustSummoned` (`:174-194`).
+    pub(crate) fn blastmaster_just_summoned(&mut self, summoner: ObjectGuid, created: ObjectGuid) {
+        let entry = self.creature(created).map_or(0, |c| c.info.entry);
+        match entry {
+            BLAST_NPC_CAVERNDEEP_BURROWER | BLAST_NPC_CAVERNDEEP_AMBUSHER => {
+                let door_field = if self
+                    .blastmaster_state_mut(summoner)
+                    .is_some_and(|s| s.phase > 20)
+                {
+                    GNO_GO_CAVE_IN_NORTH
+                } else {
+                    GNO_GO_CAVE_IN_SOUTH
+                };
+                if let Some(door) = self.instance_get_data64(door_field)
+                    && let Some(dest) = self.contact_point(created, door, 2.0)
+                {
+                    self.creature_move_point(created, 1, dest, MOVE_PATHFINDING, 0.0, 0.0);
+                }
+            }
+            BLAST_NPC_CHOMPER => {
+                // `JoinCreatureGroup(grubbis, 3, angle, FORMATION|AGGRO)`
+                // (`:190`; S17 formation seam). Angle mirrors
+                // `GetAngle(blastmaster) - orientation + 2pi`.
+                if let Some(grubbis) =
+                    self.nearest_creature_with_entry(summoner, BLAST_NPC_GRUBBIS, 10.0)
+                {
+                    let (cx, cy) = self
+                        .unit_position(created)
+                        .map_or((0.0, 0.0), |p| (p.x, p.y));
+                    let (bx, by, bo) = self
+                        .unit_position(summoner)
+                        .map_or((0.0, 0.0, 0.0), |p| (p.x, p.y, p.o));
+                    let angle = (by - cy).atan2(bx - cx) - bo + 2.0 * core::f32::consts::PI;
+                    self.join_creature_group(
+                        created,
+                        created.counter(),
+                        grubbis,
+                        grubbis.counter(),
+                        3.0,
+                        angle,
+                        OPTION_ESCORT_FORMATION,
+                    );
+                }
+            }
+            _ => {}
+        }
+        if let Some(s) = self.blastmaster_state_mut(summoner) {
+            s.summoned.push(created);
+        }
+    }
+
+    /// `SummonedCreatureJustDied` (`:196-205`): grubbis death completes
+    /// the instance and re-arms the phase timer.
+    pub(crate) fn blastmaster_summoned_creature_just_died(
+        &mut self,
+        summoner: ObjectGuid,
+        victim: ObjectGuid,
+    ) {
+        if self.creature(victim).map_or(0, |c| c.info.entry) == BLAST_NPC_GRUBBIS {
+            self.instance_set_data(GNO_TYPE_GRUBBIS, DONE);
+            if let Some(s) = self.blastmaster_state_mut(summoner) {
+                s.phase_timer_ms = 1000;
+            }
+        }
+        if let Some(s) = self.blastmaster_state_mut(summoner) {
+            s.summoned.retain(|g| *g != victim);
+        }
+    }
+
+    /// `MoveInLineOfSight` (`:209-216`): charge preparation would
+    /// suppress the aggro scan, but no MLOS dispatcher arm exists for
+    /// escorts — the generic escort handling rides the framework
+    /// (matching galen/willix, which carry no MLOS arms either).
+    /// `AttackStart` (`:218-225`): true (handled = suppressed) while
+    /// preparing a charge, false (generic attack) otherwise.
+    pub(crate) fn blastmaster_attack_start(&mut self, guid: ObjectGuid) -> bool {
+        self.blastmaster_state_mut(guid)
+            .is_some_and(|s| s.preparing_charge())
+    }
+
+    /// `AttackedBy` (`:227-237`): aggro text once per combat.
+    pub(crate) fn blastmaster_attacked_by(&mut self, guid: ObjectGuid, who: ObjectGuid) {
+        let fire = match self.blastmaster_state_mut(guid) {
+            Some(s) => {
+                if s.did_aggro_text {
+                    false
+                } else {
+                    s.did_aggro_text = true;
+                    true
+                }
+            }
+            None => return,
+        };
+        if fire && self.rng.urand(0, 2) == 0 {
+            let text = if self.rng.urand(0, 1) == 0 {
+                BLAST_SAY_AGGRO_1
+            } else {
+                BLAST_SAY_AGGRO_2
+            };
+            self.do_script_text(text, guid, Some(who), -1);
+        }
+    }
+
+    /// `JustDied` (`:239-256`): fail the instance, close opened
+    /// cave-ins, despawn the pack.
+    pub(crate) fn blastmaster_just_died(&mut self, guid: ObjectGuid) {
+        self.instance_set_data(GNO_TYPE_GRUBBIS, GNO_FAIL);
+        let southern = self
+            .blastmaster_state_mut(guid)
+            .is_some_and(|s| s.southern_opened);
+        let northern = self
+            .blastmaster_state_mut(guid)
+            .is_some_and(|s| s.northern_opened);
+        if southern && let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_SOUTH) {
+            self.go_use_direct(guid, door);
+        }
+        if northern && let Some(door) = self.instance_get_data64(GNO_GO_CAVE_IN_NORTH) {
+            self.go_use_direct(guid, door);
+        }
+        let summoned = self
+            .blastmaster_state_mut(guid)
+            .map_or(Vec::new(), |s| s.summoned.clone());
+        for g in summoned {
+            self.despawn_creature_now(g, 0);
         }
     }
 }

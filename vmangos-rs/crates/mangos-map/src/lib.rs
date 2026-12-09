@@ -183,6 +183,9 @@ mod s8_follower_dispatch_tests;
 #[cfg(test)]
 mod s8b_follower_content_tests;
 
+#[cfg(test)]
+mod s7b_kalimdor_escort_tests;
+
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;
 
