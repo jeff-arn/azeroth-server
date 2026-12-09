@@ -6816,11 +6816,31 @@ async fn summon_object_round_trip() {
     got.extend(flush_packets(&mut client).await);
 
     // Environmental trap (GO caster): damage log for
-    // spell 9203 or a health drop on the player.
-    let env_hit = got
-        .iter()
-        .any(|(op, b)| *op == opcode_id::SMSG_SPELLNONMELEEDAMAGELOG && b.len() > 16)
-        || values_field(&got, 7, UNIT_FIELD_HEALTH).is_some_and(|hp| hp < 100);
+    // spell 9203 or a health drop on the player. The trap
+    // fires on the map tick after the player logs in already
+    // inside its radius, so under parallel load the first
+    // trigger can land after the first two flush batches (6
+    // retry-pass observations, JEF-291 D18): watch with the
+    // same bounded-retry shape the hunter half below uses
+    // instead of asserting on the first window. A genuinely
+    // dead trap still fails this — the bound only absorbs
+    // tick-scheduling jitter, and serialize/quarantine is
+    // unwarranted (no order or resource conflict, just a
+    // short window on a tick-driven trigger).
+    let saw_env_hit = |batch: &[(u16, Vec<u8>)]| {
+        batch
+            .iter()
+            .any(|(op, b)| *op == opcode_id::SMSG_SPELLNONMELEEDAMAGELOG && b.len() > 16)
+            || values_field(batch, 7, UNIT_FIELD_HEALTH).is_some_and(|hp| hp < 100)
+    };
+    let mut env_hit = saw_env_hit(&got);
+    for _ in 0..6 {
+        if env_hit {
+            break;
+        }
+        got.extend(flush_packets(&mut client).await);
+        env_hit = saw_env_hit(&got);
+    }
     assert!(
         env_hit,
         "environmental trap cast lands; got {:?} hp {:?}",
