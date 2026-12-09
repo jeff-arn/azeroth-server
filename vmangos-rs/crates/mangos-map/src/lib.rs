@@ -172,6 +172,9 @@ mod s16_encounter_tail_tests;
 mod s17_formation_tests;
 
 #[cfg(test)]
+mod s19a_world_content_tests;
+
+#[cfg(test)]
 mod loot_holes_tests;
 
 #[cfg(test)]

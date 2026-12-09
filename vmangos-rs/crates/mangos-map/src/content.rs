@@ -1346,7 +1346,7 @@ const SUMMON_DEBUG_TEMPSUMMON_MANUAL: u32 = 8;
 //   (written, flagged): `spirit_guide_corpse_removed/get_data`,
 //   `mouth_on_script_event`, `chicken_on_combat_stop/receive_emote`,
 //   `firework_is_usable` (bind helper), `doctor_begin_event` (quest entry),
-//   `kwee_set_variables/reset_variables/on_remove_from_world/receive_emote`,
+//   `kwee_reset_variables/on_remove_from_world/receive_emote`,
 //   `necrotic_shard_healed_by`, `cultist_engineer_on_script_event`,
 //   `scourge_minion_on_script_event`, `pallid_horror_on_remove_from_world`,
 //   `jeevee_dreadsteed_set_player/shout_freedom`,

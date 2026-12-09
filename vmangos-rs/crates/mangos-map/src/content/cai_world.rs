@@ -119,7 +119,9 @@ const TAERAR_SPELL_SELF_STUN: u32 = 24_883;
 const TAERAR_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
 const TAERAR_SPELL_ACID_BREATH: u32 = 24_839;
 const TAERAR_SPELL_POISON_CLOUD: u32 = 24_840;
-// Dropped (entry gate, value kept): TAERAR_NPC_SHADE 15302.
+/// `NPC_SHADE_OF_TAERAR` (`boss_taerar.cpp:25`): the only summon
+/// whose death counts toward the unbanish.
+const TAERAR_NPC_SHADE_OF_TAERAR: u32 = 15_302;
 
 // ---- enum ----
 
@@ -141,6 +143,16 @@ const INVADER_EVENT_FIRE: u32 = 0;
 const INVADER_EVENT_AIR: u32 = 1;
 const INVADER_EVENT_EARTH: u32 = 2;
 const INVADER_EVENT_WATER: u32 = 3;
+/// Game events per element (`elemental_invasions.cpp:33`).
+const INVADER_GAME_EVENT_FIRE: u32 = 68;
+const INVADER_GAME_EVENT_AIR: u32 = 69;
+const INVADER_GAME_EVENT_EARTH: u32 = 70;
+const INVADER_GAME_EVENT_WATER: u32 = 71;
+/// Kill-counter saved variables per element (`ObjectMgr.h:499-503`).
+const INVADER_VAR_KILLS_FIRE: u32 = 30_012;
+const INVADER_VAR_KILLS_WATER: u32 = 30_013;
+const INVADER_VAR_KILLS_EARTH: u32 = 30_014;
+const INVADER_VAR_KILLS_AIR: u32 = 30_015;
 const INVADER_SPELL_CHILLED: u32 = 20_005;
 const INVADER_SPELL_FROST_SHOCK: u32 = 19_133;
 const INVADER_SPELL_KNOCKDOWN: u32 = 11_428;
@@ -163,6 +175,8 @@ const JEEVEE_SAY_SCHOLOMANCE_1: i32 = 9769;
 const JEEVEE_SAY_SCHOLOMANCE_2: i32 = 9770;
 const JEEVEE_SAY_SCHOLOMANCE_3: i32 = 9771;
 const JEEVEE_SAY_SCHOLOMANCE_4: i32 = 9742;
+/// Waypoint-12 kill-credit entry (`npc_j_eevee.cpp:215`).
+const JEEVEE_QUEST_CREDIT_ENTRY: u32 = 14_500;
 
 // ---- chicken enum (lines 43-51) ----
 
@@ -183,6 +197,9 @@ const TRIAGE_UNIT_FLAG_PVP: u32 = 0x0000_1000;
 
 // ---- triage enum (lines 128-141) ----
 
+/// Triage quests (`npcs_special.cpp:134-135`): Alliance first, Horde second.
+const TRIAGE_QUEST_A: u32 = 6624;
+const TRIAGE_QUEST_H: u32 = 6622;
 const TRIAGE_SAY_DOC1: i32 = 8355;
 const TRIAGE_SAY_DOC2: i32 = 8359;
 const TRIAGE_SAY_DOC3: i32 = 8361;
@@ -190,10 +207,12 @@ const TRIAGE_SAY_DOC3: i32 = 8361;
 const TRIAGE_SPELL_TRIAGE: u32 = 20_804;
 const TRIAGE_TEMPSUMMON_TIMED_OR_CORPSE: u32 = 2;
 /// `UNIT_FLAG_NOT_SELECTABLE` / `UNIT_FLAG_IN_COMBAT`
-/// (`/566`); `UNIT_STAND_STATE_DEAD`
+/// (`/566`); `UNIT_DYNFLAG_DEAD` (`0x20`, same bit the dummy-script
+/// lane sets); `UNIT_STAND_STATE_DEAD`
 ///.
 const TRIAGE_UNIT_FLAG_NOT_SELECTABLE: u32 = 0x0200_0000;
 const TRIAGE_UNIT_FLAG_IN_COMBAT: u32 = 0x0008_0000;
+const TRIAGE_UNIT_DYNFLAG_DEAD: u32 = 0x20;
 const TRIAGE_STAND_STATE_DEAD: u8 = 7;
 /// Triage run-to points.
 const TRIAGE_H_RUNTO: (f32, f32, f32) = (-1016.44, -3508.48, 62.96);
@@ -202,7 +221,8 @@ const TRIAGE_A_RUNTO: (f32, f32, f32) = (-3742.96, -4531.52, 11.91);
 // ---- tonk enum (lines 515-516, 566) ----
 
 const TONK_SPELL_MINE_DETONATE: u32 = 25_099;
-// Dropped (entry gate, value kept): TONK_NPC_STEAM_TONK 15328.
+/// `NPC_DARKMOON_STEAM_TONK` (`npcs_special.cpp:516`): the mine's only fuse.
+const TONK_NPC_STEAM_TONK: u32 = 15_328;
 const TONK_SPELL_MORTAR_EXPLOSION: u32 = 27_745;
 
 // ---- pet enums ----
@@ -216,10 +236,67 @@ const PET_SPELL_ACID_SPIT: u32 = 9591;
 const PET_SPELL_CANNON_FIRE: u32 = 17_501;
 const CLEANER_SPELL_IMMUNITY: u32 = 29_230;
 const CLEANER_SAY_AGGRO: i32 = 9726;
-// Dropped (delayed-event NOTE-6, value kept): FIREWORK_SPELL_LUNAR_FORTUNE 26522.
+/// `SPELL_LUNAR_FORTUNE` (`npcs_special.cpp:945`): the lucky-rocket
+/// follow-up, cast 3 s after the show via the fortune timer below.
+const FIREWORK_SPELL_LUNAR_FORTUNE: u32 = 26_522;
 const FIREWORK_NPC_ELUNE: u32 = 15_918;
 const FIREWORK_NPC_CREDIT: u32 = 15_893;
 const FIREWORK_NPC_CLUSTER_CREDIT: u32 = 15_894;
+/// `GO_OMEN_CLUSTER_LAUNCHER` (`npcs_special.cpp:943`): fireworks within
+/// `INTERACTION_DISTANCE` of this GO feed the Omen summon counter.
+const FIREWORK_GO_OMEN_CLUSTER_LAUNCHER: u32 = 180_874;
+/// `INTERACTION_DISTANCE` (`ObjectDefines.h:24`): the Omen-launcher proximity.
+const FIREWORK_OMEN_PROXIMITY: f32 = 5.0;
+
+// ---- riggle enum (`npcs_special.cpp:1175-1184`) ----
+
+/// `EVENT_TOURNAMENT` (15): the Stranglethorn fishing extravaganza.
+const RIGGLE_EVENT_TOURNAMENT: u32 = 15;
+/// Tournament saved variables (`ObjectMgr.h:519-520`, gossip lane pins
+/// 30021/30056 for the win-time/winner pair).
+const RIGGLE_VAR_PREV_WIN_TIME: u32 = 30_021;
+const RIGGLE_VAR_HAS_WINNER: u32 = 30_056;
+const RIGGLE_VAR_ANNOUNCE_BEGIN: u32 = 30_022;
+const RIGGLE_VAR_ANNOUNCE_DESPAN: u32 = 30_023;
+const RIGGLE_YELL_BEGIN: i32 = 10_608;
+// Winner yell 10610 belongs to `QuestRewarded` (NOTE-10 quest lane).
+const RIGGLE_YELL_OVER: i32 = 10_609;
+/// `UNIT_NPC_FLAG_QUESTGIVER` for the tournament flag flips.
+const RIGGLE_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02;
+/// One day in seconds for the ctor win-staleness check.
+const RIGGLE_WIN_STALE_SECS: u64 = 86_400;
+
+// ---- kwee enum (`npcs_special.cpp:1820-1840`) ----
+
+/// `EVENT_LOVE_IS_IN_THE_AIR` (8): Kwee's quest-giver flag lives here.
+const KWEE_EVENT_LOVE: u32 = 8;
+/// Love-contest winner events, Darnassus..Undercity 110..115.
+const KWEE_EVENT_WINNER_FIRST: u32 = 110;
+const KWEE_EVENT_WINNER_LAST: u32 = 115;
+/// `VAR_KWEE_*` vote counters, Thrall..Horde 2200..2207.
+const KWEE_VAR_THRALL: u32 = 2200;
+const KWEE_VAR_BOLVAR: u32 = 2203;
+const KWEE_VAR_ALLIANCE: u32 = 2206;
+const KWEE_VAR_HORDE: u32 = 2207;
+/// Vote cities in boss-var order (`CityZones`).
+const KWEE_CITY_ZONES: [u32; 6] = [1637, 1638, 1497, 1519, 1537, 1657];
+/// Zone -> winner event for the remove-from-world arm.
+fn kwee_winner_event(zone: u32) -> Option<u32> {
+    match zone {
+        1637 => Some(113),
+        1638 => Some(114),
+        1497 => Some(115),
+        1519 => Some(112),
+        1537 => Some(111),
+        1657 => Some(110),
+        _ => None,
+    }
+}
+/// `UNIT_NPC_FLAG_QUESTGIVER` for the winner-summoned flag strip.
+const KWEE_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02;
+/// `TEXTEMOTE_KISS` (58, `SharedDefines.h:352`) + `SPELL_SMITTEN` (27572).
+const KWEE_TEXTEMOTE_KISS: u32 = 58;
+const KWEE_SPELL_SMITTEN: u32 = 27_572;
 
 // ---- target dummy enums ----
 
@@ -246,7 +323,9 @@ const SHAHRAM_SPELL_WILL: u32 = 16_598;
 const GLM_SPELL_DETONATION: u32 = 4043;
 const SICKLY_SPELL_APPLY_SALVE: u32 = 19_512;
 const SICKLY_SPELL_AURA: u32 = 19_502;
-// Dropped (entry gate, values kept): SICKLY_NPC_DEER 12298, GAZELLE 12296.
+/// Sick-critter entries (`npcs_special.cpp:1608`): deer 12298, gazelle 12296.
+const SICKLY_NPC_DEER: u32 = 12_298;
+const SICKLY_NPC_GAZELLE: u32 = 12_296;
 const SICKLY_NPC_CURED_DEER: u32 = 12_299;
 const SICKLY_NPC_CURED_GAZELLE: u32 = 12_297;
 const SICKLY_MODEL_CURED_DEER: u32 = 347;
@@ -255,7 +334,8 @@ const BOMBDISP_SPELL_EXPLOSION: u32 = 13_259;
 const BOMBDISP_SPELL_PASSIVE: u32 = 13_260;
 const SHEEP_SPELL_PASSIVE: u32 = 4051;
 const SHEEP_SPELL_EXPLOSION: u32 = 4050;
-// Dropped (GO helper NOTE-5, value kept): JUBJUB_OBJECT_MUG 165578.
+/// `OBJECT_DARK_IRON_MUG` (`npcs_special.cpp:2046`): the guzzled mug.
+const JUBJUB_OBJECT_MUG: u32 = 165_578;
 const JUBJUB_SPELL_MUG: u32 = 14_813;
 const JUBJUB_EMOTE_GUZZLE_ALE: i32 = 10_167;
 // Dropped (emote path, value kept): KWEE_SPELL_SMITTEN 27572.
@@ -307,7 +387,10 @@ const SI_SPELL_CRACKED_CRYSTAL: u32 = 28_424;
 const SI_NPC_NECROPOLIS: u32 = 16_401;
 const SI_NPC_NECROPOLIS_HEALTH: u32 = 16_421;
 const SI_NPC_NECROPOLIS_RELAY: u32 = 16_386;
-// Dropped (entry gate, value kept): SI_NPC_NECROTIC_SHARD 16136.
+/// `NPC_NECROPOLIS_PROXY` (`scourge_invasion.h:193`).
+const SI_NPC_NECROPOLIS_PROXY: u32 = 16_398;
+/// `NPC_NECROTIC_SHARD` (`scourge_invasion.h`): the undamaged shard entry.
+const SI_NPC_NECROTIC_SHARD: u32 = 16_136;
 const SI_NPC_DAMAGED_SHARD: u32 = 16_172;
 const SI_NPC_CULTIST_ENGINEER: u32 = 16_230;
 const SI_NPC_SHADOW_OF_DOOM: u32 = 16_143;
@@ -324,6 +407,71 @@ const SI_NPC_BOLVAR: u32 = 1748;
 const SI_NPC_SYLVANAS: u32 = 10_181;
 /// `GOBJ_SUMMONER_SHIELD` (`scourge_invasion.h:263`).
 const SI_GOBJ_SUMMONER_SHIELD: u32 = 181_142;
+/// `GOBJ_SUMMON_CIRCLE` (`scourge_invasion.h:262`): anchors the cultist ring.
+const SI_GOBJ_SUMMON_CIRCLE: u32 = 181_136;
+/// Event doodads (`scourge_invasion.cpp:131`): cleared around a dead shard.
+const SI_GOBJ_EVENT_DOODADS: [u32; 8] = [
+    181_136, 181_173, 181_174, 181_191, 181_192, 181_193, 181_194, 181_142,
+];
+/// `NPC_SCOURGE_INVASION_MINION_FINDER` (`scourge_invasion.h:185`).
+const SI_NPC_FINDER: u32 = 16_356;
+/// Minion-spawner entries (`scourge_invasion.h:186-188`).
+const SI_NPC_SPAWNER_GHOST_GHOUL: u32 = 16_306;
+const SI_NPC_SPAWNER_GHOST_SKELETON: u32 = 16_336;
+const SI_NPC_SPAWNER_GHOUL_SKELETON: u32 = 16_338;
+/// Camp-minion entries for the `HasMinion` scan (`scourge_invasion.cpp:207`).
+const SI_MINION_ENTRIES: [u32; 6] = [
+    SI_NPC_SKELETAL_SHOCKTROOPER,
+    SI_NPC_GHOUL_BERSERKER,
+    SI_NPC_SPECTRAL_SOLDIER,
+    SI_NPC_LUMBERING_HORROR,
+    SI_NPC_BONE_WITCH,
+    SI_NPC_SPIRIT_OF_DAMNED,
+];
+/// Rare-minion entries for the uncommon-spawner gate (`:232-235`).
+const SI_RARE_MINION_ENTRIES: [u32; 3] = [
+    SI_NPC_LUMBERING_HORROR,
+    SI_NPC_BONE_WITCH,
+    SI_NPC_SPIRIT_OF_DAMNED,
+];
+/// Scan radii: finder/minion 60.0, uncommon 100.0, relay/shadow 200.0,
+/// cultist ring `INSPECT_DISTANCE` 10.0 (`ObjectDefines.h:26` + `scourge_invasion`).
+const SI_FINDER_SCAN_RADIUS: f32 = 60.0;
+const SI_UNCOMMON_SCAN_RADIUS: f32 = 100.0;
+const SI_RELAY_SCAN_RADIUS: f32 = 200.0;
+const SI_SHADOW_SCAN_RADIUS: f32 = 200.0;
+const SI_CULTIST_RING_RADIUS: f32 = 10.0;
+/// Necropolis GO ring (`scourge_invasion.h:272-276`): despawned around the
+/// answered necropolis on the death handshake.
+const SI_GOBJ_NECROPOLIS_ALL: [u32; 5] = [181_154, 181_373, 181_374, 181_215, 181_223];
+/// `ATTACK_DISTANCE` (5.0, same radius the spell lanes use): the GO-ring
+/// scan radius for the necropolis death handshake.
+const SI_GO_DESPAWN_RADIUS: f32 = 5.0;
+/// City-attack timers (`scourge_invasion.h:362-363`): `17 * 10_000 + zone`.
+const SI_VAR_UNDERCITY_TIME: u32 = 171_497;
+const SI_VAR_STORMWIND_TIME: u32 = 171_519;
+/// Next city-attack window, 45-60 min (`scourge_invasion.h:282-283`).
+const SI_CITY_ATTACK_MIN_SECS: u32 = 2700;
+const SI_CITY_ATTACK_MAX_SECS: u32 = 3600;
+/// `SPELL_SUMMON_FAINT_NECROTIC_CRYSTAL` (`scourge_invasion.h:147`, Horde).
+const SI_SPELL_SUMMON_FAINT_NECROTIC_CRYSTAL: u32 = 28_699;
+/// Attack-zone saved variables (`scourge_invasion.h:365-370`):
+/// `17_000 + zone event id`.
+const SI_VAR_WINTERSPRING_REMAINING: u32 = 17_090;
+const SI_VAR_TANARIS_REMAINING: u32 = 17_091;
+const SI_VAR_AZSHARA_REMAINING: u32 = 17_092;
+const SI_VAR_BLASTED_LANDS_REMAINING: u32 = 17_093;
+const SI_VAR_EPL_REMAINING: u32 = 17_094;
+const SI_VAR_BURNING_STEPPES_REMAINING: u32 = 17_095;
+/// Attack zones (`scourge_invasion.h:285-290`): Undercity 1497 (anything
+/// else counts as Stormwind 1519, the oracle ternary).
+const SI_ZONE_UNDERCITY: u32 = 1497;
+const SI_ZONE_TANARIS: u32 = 440;
+const SI_ZONE_BLASTED_LANDS: u32 = 4;
+const SI_ZONE_EPL: u32 = 139;
+const SI_ZONE_BURNING_STEPPES: u32 = 46;
+const SI_ZONE_WINTERSPRING: u32 = 618;
+const SI_ZONE_AZSHARA: u32 = 16;
 const SI_TEMPSUMMON_TIMED_OR_DEAD: u32 = 1;
 const SI_BCT_BOLVAR_2: i32 = 12_318;
 const SI_BCT_SYLVANAS_1: i32 = 12_331;
@@ -352,8 +500,130 @@ const SI_BCT_PALLID_YELL8: i32 = 12_325;
 // `CHAT_TYPE_ZONE_YELL` for zone-yell overrides.
 const SI_CHAT_ZONE_YELL: i32 = 6;
 
+// ---- war-effort collector enum (`world_event_wareffort.h`) ----
+
+/// Collector teams (`GOWarEffort.faction`): Alliance 0, Horde 1.
+const WE_TEAM_ALLIANCE: u32 = 0;
+const WE_TEAM_HORDE: u32 = 1;
+/// Alliance faction templates (`world_event_wareffort.cpp:284-293`).
+const WE_ALLIANCE_FACTIONS: [u32; 4] = [12, 55, 80, 875];
+/// Resource types (`WarEffortItemType`).
+const WE_TYPE_BAR: u32 = 0;
+const WE_TYPE_HERBS: u32 = 1;
+const WE_TYPE_SKINS: u32 = 2;
+const WE_TYPE_COOKING: u32 = 3;
+const WE_TYPE_BANDAGES: u32 = 4;
+/// Transport events, DAY1..DAY5 (`world_event_wareffort.h:42-46`); the
+/// gathering phase is everything else (`TERMINATOR`).
+const WE_TRANSPORT_EVENTS: [u32; 5] = [54, 55, 56, 57, 58];
+/// Shared objectives: (item, required, horde var, alliance var, type).
+const WE_SHARED_OBJECTIVES: [(u32, u32, u32, u32, u32); 5] = [
+    (2840, 90_000, 30_025, 30_024, WE_TYPE_BAR),
+    (8831, 26_000, 30_027, 30_026, WE_TYPE_HERBS),
+    (4304, 80_000, 30_029, 30_028, WE_TYPE_SKINS),
+    (6887, 17_000, 30_031, 30_030, WE_TYPE_COOKING),
+    (14529, 400_000, 30_033, 30_032, WE_TYPE_BANDAGES),
+];
+/// Faction objectives: (item, required, type); the stock var is the item id.
+const WE_ALLIANCE_OBJECTIVES: [(u32, u32, u32); 10] = [
+    (3575, 28_000, WE_TYPE_BAR),
+    (12359, 24_000, WE_TYPE_BAR),
+    (8836, 20_000, WE_TYPE_HERBS),
+    (3820, 33_000, WE_TYPE_HERBS),
+    (2318, 180_000, WE_TYPE_SKINS),
+    (2319, 110_000, WE_TYPE_SKINS),
+    (12210, 20_000, WE_TYPE_COOKING),
+    (5095, 14_000, WE_TYPE_COOKING),
+    (1251, 800_000, WE_TYPE_BANDAGES),
+    (6450, 600_000, WE_TYPE_BANDAGES),
+];
+const WE_HORDE_OBJECTIVES: [(u32, u32, u32); 10] = [
+    (3576, 22_000, WE_TYPE_BAR),
+    (3860, 18_000, WE_TYPE_BAR),
+    (2447, 96_000, WE_TYPE_HERBS),
+    (4625, 19_000, WE_TYPE_HERBS),
+    (4234, 60_000, WE_TYPE_SKINS),
+    (8170, 60_000, WE_TYPE_SKINS),
+    (12209, 10_000, WE_TYPE_COOKING),
+    (13935, 10_000, WE_TYPE_COOKING),
+    (3530, 250_000, WE_TYPE_BANDAGES),
+    (8544, 250_000, WE_TYPE_BANDAGES),
+];
+/// Supply tiers: (tier, GO entry, faction), Alliance first.
+const WE_GO_BARS: [(u32, u32, u32); 10] = [
+    (1, 180_780, 0),
+    (2, 180_781, 0),
+    (3, 180_782, 0),
+    (4, 180_783, 0),
+    (5, 180_784, 0),
+    (1, 180_839, 1),
+    (2, 180_840, 1),
+    (3, 180_841, 1),
+    (4, 180_842, 1),
+    (5, 180_843, 1),
+];
+const WE_GO_HERBS: [(u32, u32, u32); 10] = [
+    (1, 180_801, 0),
+    (2, 180_802, 0),
+    (3, 180_803, 0),
+    (4, 180_804, 0),
+    (5, 180_805, 0),
+    (1, 180_819, 1),
+    (2, 180_820, 1),
+    (3, 180_821, 1),
+    (4, 180_822, 1),
+    (5, 180_823, 1),
+];
+const WE_GO_SKINS: [(u32, u32, u32); 10] = [
+    (1, 180_692, 0),
+    (2, 180_693, 0),
+    (3, 180_694, 0),
+    (4, 180_695, 0),
+    (5, 180_696, 0),
+    (1, 180_813, 1),
+    (2, 180_814, 1),
+    (3, 180_815, 1),
+    (4, 180_816, 1),
+    (5, 180_817, 1),
+];
+const WE_GO_COOKING: [(u32, u32, u32); 10] = [
+    (1, 180_800, 0),
+    (2, 180_806, 0),
+    (3, 180_807, 0),
+    (4, 180_808, 0),
+    (5, 180_809, 0),
+    (1, 180_833, 1),
+    (2, 180_834, 1),
+    (3, 180_835, 1),
+    (4, 180_836, 1),
+    (5, 180_837, 1),
+];
+const WE_GO_BANDAGES: [(u32, u32, u32); 10] = [
+    (1, 180_674, 0),
+    (2, 180_675, 0),
+    (3, 180_676, 0),
+    (4, 180_677, 0),
+    (5, 180_678, 0),
+    (1, 180_827, 1),
+    (2, 180_828, 1),
+    (3, 180_829, 1),
+    (4, 180_830, 1),
+    (5, 180_831, 1),
+];
+/// `UNIT_NPC_FLAG_QUESTGIVER` for the objective-done strip.
+const WE_UNIT_NPC_FLAG_QUESTGIVER: u32 = 0x02;
+/// `UNIT_FLAG_IMMUNE_TO_NPC` (0x200, `UnitDefines.h:550`): the final battle
+/// pairs it with the player immunity.
+const WE_UNIT_FLAG_IMMUNE_TO_NPC: u32 = 0x0200;
+/// Supply scan radius (`HandleSupplyObjectSpawn`, 50.0) + show-respawn
+/// window (14 days, `SetRespawnTime(1209600)`).
+const WE_SUPPLY_SCAN_RADIUS: f32 = 50.0;
+const WE_SUPPLY_RESPAWN_SECS: u32 = 1_209_600;
+
 // ---- resonating crystal enum ----
 
+/// Mage spell family (3, same classify the regen lane pins).
+const RESON_SPELLFAMILY_MAGE: u32 = 3;
 const RESON_SPELL_WHISPER_0: u32 = 26_259;
 const RESON_SPELL_WHISPER_1: u32 = 26_258;
 const RESON_SPELL_WHISPER_2: u32 = 26_195;
@@ -869,6 +1139,7 @@ pub(crate) struct FireworkGuyAi {
     is_lucky: bool,
     done: bool,
     index: u8,
+    fortune_timer_ms: Option<u32>,
 }
 
 impl FireworkGuyAi {
@@ -878,6 +1149,7 @@ impl FireworkGuyAi {
             is_lucky: false,
             done: false,
             index: 0,
+            fortune_timer_ms: None,
         }
     }
 }
@@ -1010,8 +1282,8 @@ impl ExplosiveSheepAi {
 }
 
 /// `npc_kwee_peddlefeetAI`:: STATELESS.
-/// `m_winningFaction`/`m_winningZone` feed saved-var/event helpers only
-/// (dropped; see `kwee_set_variables`); hooks below carry no state.
+/// `m_winningFaction`/`m_winningZone` recompute on demand through
+/// `kwee_winning`; hooks below carry no state.
 /// `OozelingJubjubAi` state.
 pub(crate) struct OozelingJubjubAi {
     return_timer_ms: u32,
@@ -1847,8 +2119,14 @@ impl Map {
         point_id: u32,
     ) {
         let _ = point_id;
-        // NEEDS-MAP-HELPER: gates on entry (SPIRIT_SHADE) + `uiMotionType ==
-        // FOLLOW_MOTION_TYPE`; no entry/motion-type helpers found.
+        // Entry gate (`boss_lethon.cpp:64-68`): only the spirit shade
+        // delivers the dark offering. Recorded deviation: the oracle
+        // also gates on `uiMotionType == FOLLOW_MOTION_TYPE`, but the
+        // `creature_script_summoned_movement_inform` dispatcher carries
+        // point arrivals only, so the FOLLOW half has no carrier here.
+        if self.object_entry(created).unwrap_or(0) != LETHON_NPC_SPIRIT_SHADE {
+            return;
+        }
         self.do_cast_spell_if_can(created, LETHON_SPELL_DARK_OFFERING, CastTarget::Unit(guid));
     }
 
@@ -1959,8 +2237,10 @@ impl Map {
         guid: ObjectGuid,
         victim: ObjectGuid,
     ) {
-        // NEEDS-MAP-HELPER: gates on entry (SHADE_OF_TAERAR); no entry
-        // helper found, every summoned death counts.
+        // Entry gate (`boss_taerar.cpp:79-91`): only shade deaths count.
+        if self.object_entry(victim).unwrap_or(0) != TAERAR_NPC_SHADE_OF_TAERAR {
+            return;
+        }
         let dead = {
             let Some(s) = self.taerar_state_mut(guid) else {
                 return;
@@ -2105,8 +2385,10 @@ impl Map {
 
     /// `ysondre_just_summoned`: druids join the fight.
     pub(super) fn ysondre_just_summoned(&mut self, guid: ObjectGuid, summoned: ObjectGuid) {
-        // NEEDS-MAP-HELPER: gates on entry (DRUID_SPIRIT); no entry helper
-        // found, every summon engages.
+        // Entry gate (`boss_ysondre.cpp:45-52`): only druid spirits engage.
+        if self.object_entry(summoned).unwrap_or(0) != YSONDRE_NPC_DRUID_SPIRIT {
+            return;
+        }
         if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x200) {
             self.enter_combat(summoned, target);
         }
@@ -2229,12 +2511,19 @@ impl Map {
 
     /// `dream_fog_change_target`:.
     fn dream_fog_change_target(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: reads the OWNER (`GetOwner`) and selects a
-        // random player from the owner's threat list; no owner helper found.
-        // Falls back to the fog's own threat list (`ATTACKING_TARGET_RANDOM` = 0,
-        // `SELECT_FLAG_PLAYER_NOT_GM` = 0x200).
+        // Owner threat list (`boss_dragon_of_nightmare.cpp:143-158`):
+        // the fog picks from its owner's list, never its own; without a
+        // creature owner there is no pick (`GetNextTarget` returns null).
+        let owner = self
+            .summons
+            .get(&guid)
+            .map(|st| st.summoner)
+            .filter(|o| self.creatures.contains_key(o));
+        let Some(owner) = owner else {
+            return;
+        };
         let current = self.unit_victim(guid);
-        if let Some(target) = self.select_attacking_target(guid, 0, 0, 0x200) {
+        if let Some(target) = self.select_attacking_target(owner, 0, 0, 0x200) {
             if Some(target) != current {
                 // The old victim drops to zero threat before the switch.
                 if let Some(victim) = current {
@@ -2538,11 +2827,22 @@ impl Map {
     }
 
     /// `invader_just_died`: feed the kill counter.
-    #[allow(clippy::unused_self)]
     pub(super) fn invader_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: gates on the invasion game event and bumps the
-        // per-element `VAR_*_KILLS` saved variable; no event/saved-var helpers found.
-        let _ = guid;
+        // Kill counter (`elemental_invasions.cpp:180-188`): only while the
+        // element's invasion event runs; bumps its `VAR_*_KILLS` variable.
+        let index = self.invader_state_mut(guid).map_or(99, |s| s.event_index);
+        let (event, var) = match index {
+            INVADER_EVENT_FIRE => (INVADER_GAME_EVENT_FIRE, INVADER_VAR_KILLS_FIRE),
+            INVADER_EVENT_AIR => (INVADER_GAME_EVENT_AIR, INVADER_VAR_KILLS_AIR),
+            INVADER_EVENT_EARTH => (INVADER_GAME_EVENT_EARTH, INVADER_VAR_KILLS_EARTH),
+            INVADER_EVENT_WATER => (INVADER_GAME_EVENT_WATER, INVADER_VAR_KILLS_WATER),
+            _ => return,
+        };
+        if !self.game_event_active(event) {
+            return;
+        }
+        let kills = self.get_saved_variable(var, 0);
+        self.set_saved_variable(var, kills + 1);
     }
 
     /// Distance helper for the `is_in_range(victim, 0.0, range)` gates.
@@ -3012,11 +3312,18 @@ impl Map {
                             }
                             12 => {
                                 self.do_script_text(JEEVEE_SAY_SCHOLOMANCE_4, guid, None, -1);
-                                // NEEDS-MAP-HELPER: `killed_monster_credit(14500)`
-                                // for the summoner (`player_guid` below); none found.
-                                let _summoner = self
+                                // Waypoint credit (`npc_j_eevee.cpp:210-216`):
+                                // the ritual player gets the 14500 kill credit.
+                                if let Some(summoner) = self
                                     .jeevee_scholomance_state_mut(guid)
-                                    .and_then(|s| s.player_guid);
+                                    .and_then(|s| s.player_guid)
+                                {
+                                    self.quest_kill_credit_one(
+                                        summoner,
+                                        guid,
+                                        JEEVEE_QUEST_CREDIT_ENTRY,
+                                    );
+                                }
                             }
                             _ => {}
                         }
@@ -3133,8 +3440,10 @@ impl Map {
     /// `just_respawned` HAS a live dispatcher; combat-stop does not (NOTE-1).
     pub(super) fn chicken_just_respawned(&mut self, guid: ObjectGuid) {
         self.chicken_reset(guid);
-        // NEEDS-MAP-HELPER: base just-respawned; critter base not modeled
-        // (NOTE-9).
+        // Recorded deviation: the `CritterAI::JustRespawned` base half has
+        // no carrier (critter base classes are not modeled, NOTE-9); the
+        // supported behavior is the reset above, which restores faction,
+        // flags, and stand state.
     }
 
     /// `chicken_on_combat_stop`.
@@ -3224,9 +3533,26 @@ impl Map {
 
     /// `doctor_end_event`.
     fn doctor_end_event(&mut self, guid: ObjectGuid, success: bool) {
-        // NEEDS-MAP-HELPER: `group_event_happens`/`FailQuest` for quests
-        // 6622/6624 on the event player; no quest helpers found.
-        let _ = success;
+        // Triage credit (`npcs_special.cpp:364-382`): the event player
+        // completes whichever triage quest is incomplete (Alliance first),
+        // or fails it when the event fails.
+        if let Some(player) = self
+            .doctor_state_mut(guid)
+            .and_then(|s| s.player_guid)
+            .filter(|p| self.players.contains_key(p))
+        {
+            let pos = self.unit_position(guid).unwrap_or_default();
+            for quest in [TRIAGE_QUEST_A, TRIAGE_QUEST_H] {
+                if self.player_quest_incomplete(player, quest) {
+                    if success {
+                        self.group_event_happens(player, quest, pos);
+                    } else {
+                        self.fail_quest(player, quest);
+                    }
+                    break;
+                }
+            }
+        }
         let patients = self
             .doctor_state_mut(guid)
             .map(|s| std::mem::take(&mut s.patient_guids))
@@ -3476,10 +3802,15 @@ impl Map {
         if spell_id != TRIAGE_SPELL_TRIAGE || !self.unit_is_alive(guid) {
             return;
         }
-        // NOTE: gates on caster `TYPEID_PLAYER` + triage quest
-        // (6622/6624) `QUEST_STATUS_INCOMPLETE` — no player/quest-status
-        // helper on `Map` (named remainder); the doctor link below is kept.
-        if let Some(doctor) = self.patient_state_mut(guid).and_then(|s| s.doctor_guid) {
+        // Salve gate (`npcs_special.cpp:269-275`): player caster; only a
+        // caster with an incomplete triage quest counts as a save.
+        if !caster.is_player() {
+            return;
+        }
+        if (self.player_quest_incomplete(caster, TRIAGE_QUEST_A)
+            || self.player_quest_incomplete(caster, TRIAGE_QUEST_H))
+            && let Some(doctor) = self.patient_state_mut(guid).and_then(|s| s.doctor_guid)
+        {
             self.doctor_patient_saved(doctor, guid, caster);
         }
         // Flag/stand/walk writes + `MovePoint(0, run-to)`
@@ -3533,8 +3864,28 @@ impl Map {
             self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), cur - lose);
         }
         if self.unit_is_alive(guid) && cur <= 1 + lose {
-            // NEEDS-MAP-HELPER: flag writes + `SetDeathState(JUST_DIED)` +
-            // `UNIT_DYNFLAG_DEAD`; no death-state/dynflag helpers found.
+            // Scripted collapse (`npcs_special.cpp:332-341`): clear combat,
+            // mark unselectable + dead, then notify the doctor. This is the
+            // scripted fake-death, not the kill flow (no corpse, loot, or
+            // quest fan-out — the doctor despawns the body at event end).
+            let _ = self.object_remove_flag(
+                guid,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                TRIAGE_UNIT_FLAG_IN_COMBAT,
+            );
+            let _ = self.object_add_flag(
+                guid,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                TRIAGE_UNIT_FLAG_NOT_SELECTABLE,
+            );
+            if let Some(u) = self.unit_base_mut(guid) {
+                u.death_state = mangos_entities::unit::DeathState::JustDied;
+            }
+            let _ = self.object_add_flag(
+                guid,
+                u32::from(offsets::UNIT_DYNAMIC_FLAGS),
+                TRIAGE_UNIT_DYNFLAG_DEAD,
+            );
             if let Some(doctor) = self.patient_state_mut(guid).and_then(|s| s.doctor_guid) {
                 self.doctor_patient_died(doctor, guid);
             }
@@ -3564,8 +3915,11 @@ impl Map {
         if !armed {
             return;
         }
-        // NEEDS-MAP-HELPER: gates on entry == 15328; no entry
-        // helper found, range-only here.
+        // Entry gate (`npcs_special.cpp:539`): only the steam tonk trips
+        // the mine.
+        if self.object_entry(who).unwrap_or(0) != TONK_NPC_STEAM_TONK {
+            return;
+        }
         let near = match (self.unit_position(guid), self.unit_position(who)) {
             (Some(a), Some(b)) => {
                 let dx = a.x - b.x;
@@ -3668,9 +4022,24 @@ impl Map {
             }
         };
         if due {
-            // NEEDS-MAP-HELPER: `get_charmer` + `DealDamage(self, maxhealth)`;
-            // no charmer/damage helpers found.
+            // Unpossessed check (`npcs_special.cpp:618-622`): an
+            // uncharmed tonk destroys itself with a lethal self-hit.
+            if self.unit_charmer_guid(guid).is_empty() {
+                let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+                self.deal_damage(guid, guid, max, false);
+            }
         }
+    }
+
+    /// `GetCharmerGuid` read through the stored `UNIT_FIELD_CHARMEDBY`
+    /// value (same backing read the visibility viewer resolve uses).
+    fn unit_charmer_guid(&self, guid: ObjectGuid) -> ObjectGuid {
+        self.unit_base(guid).map_or(ObjectGuid::EMPTY, |u| {
+            u.world
+                .object
+                .values()
+                .get_guid(offsets::UNIT_FIELD_CHARMEDBY)
+        })
     }
 
     fn felhounds_state_mut(&mut self, guid: ObjectGuid) -> Option<&mut FelhoundMinionAi> {
@@ -4049,19 +4418,20 @@ impl Map {
     /// `firework_reset` (empty) + `ResetCreature` fold
     /// + `IsUsable` (1009-1021; entry -> table index).
     pub(super) fn firework_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: reads `GetEntry`; no entry helper found, so
-        // `IsUsable` runs here against entry 0 (no match) and the bind step must
-        // re-run it once the entry is known (same as NOTE-4).
         if let Some(s) = self.firework_state_mut(guid) {
             s.exists = false;
             s.is_lucky = false;
             s.done = false;
             s.index = 0;
+            s.fortune_timer_ms = None;
         }
+        // `IsUsable` (`npcs_special.cpp:991+1009-1021`): the ctor runs it
+        // against the spawn entry, which is readable here — no bind re-run.
+        let entry = self.creatures.get(&guid).map_or(0, |c| c.info.entry);
+        self.firework_is_usable(guid, entry);
     }
 
     /// `firework_is_usable` for a known entry.
-    #[allow(dead_code)] // wired by the bind step once the entry is known (NOTE-4)
     fn firework_is_usable(&mut self, guid: ObjectGuid, entry: u32) {
         for (i, known) in FIREWORK_ENTRIES.iter().enumerate() {
             if *known == entry {
@@ -4075,8 +4445,30 @@ impl Map {
         }
     }
 
-    /// `firework_update` ( `diff` unused).
-    pub(super) fn firework_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
+    /// `firework_update`: the show arm plus the lucky-rocket fortune timer.
+    pub(super) fn firework_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        // Fortune timer (`npcs_special.cpp:1122-1126`): the 3 s delayed
+        // lunar-fortune cast rides AI state — the scripted lambda-event
+        // queue has no carrier here.
+        let fortune_due = {
+            let Some(s) = self.firework_state_mut(guid) else {
+                return;
+            };
+            match s.fortune_timer_ms {
+                None => false,
+                Some(left) if left <= diff_ms => {
+                    s.fortune_timer_ms = None;
+                    true
+                }
+                Some(left) => {
+                    s.fortune_timer_ms = Some(left - diff_ms);
+                    false
+                }
+            }
+        };
+        if fortune_due {
+            self.do_cast_spell_if_can(guid, FIREWORK_SPELL_LUNAR_FORTUNE, CastTarget::SelfCast);
+        }
         let (exists, done, index, lucky) =
             self.ai
                 .get(&guid)
@@ -4114,11 +4506,39 @@ impl Map {
             self.teleport_creature_in_map(guid, Position::new(pos.x, pos.y, pos.z + 3.0, 0.0));
             self.do_cast_spell_if_can(guid, FIREWORK_SPELLS[index][0], CastTarget::SelfCast);
         }
-        // NEEDS-MAP-HELPER: lunar-fortune 3s delayed event
-        // (`m_Events.AddLambdaEventAtOffset`), summoner `KilledMonsterCredit`
-        // (cluster? 15894 : 15893), and the omen firework-launch hook on the
-        // omen launcher; none found.
-        let _ = (pos, lucky, FIREWORK_NPC_CREDIT, FIREWORK_NPC_CLUSTER_CREDIT);
+        // Lucky-rocket follow-up (`npcs_special.cpp:1122-1126`): the fortune
+        // cast lands 3 s later through the AI timer armed below.
+        if lucky {
+            if let Some(s) = self.firework_state_mut(guid) {
+                s.fortune_timer_ms = Some(3000);
+            }
+        }
+        // Summoner credit (`npcs_special.cpp:1128-1133`): a temporary
+        // summon's player summoner gets the marker kill credit
+        // (`KilledMonster` folds into `KilledMonsterCredit`, `Player.cpp`).
+        if let Some(summoner) = self
+            .summons
+            .get(&guid)
+            .map(|st| st.summoner)
+            .filter(|p| p.is_player() && self.players.contains_key(p))
+        {
+            let marker = if FIREWORK_CLUSTER[index] {
+                FIREWORK_NPC_CLUSTER_CREDIT
+            } else {
+                FIREWORK_NPC_CREDIT
+            };
+            self.quest_kill_credit_one(summoner, guid, marker);
+        }
+        // Recorded deviation: the Omen-launcher proximity hook
+        // (`npcs_special.cpp:1135-1136`, `OnFireworkLaunch`) is owned by the
+        // kal_zones Omen lane (firework counter + `MINIONS_OF_OMEN` start +
+        // Omen summon); this lane keeps the launcher GO entry above as the
+        // documented trigger point but advances no Omen state here.
+        let _ = (
+            pos,
+            FIREWORK_GO_OMEN_CLUSTER_LAUNCHER,
+            FIREWORK_OMEN_PROXIMITY,
+        );
         if let Some(s) = self.firework_state_mut(guid) {
             s.done = true;
         }
@@ -4129,25 +4549,69 @@ impl Map {
     #[allow(clippy::unused_self)]
     pub(super) fn summon_possessed_reset(&mut self, _guid: ObjectGuid) {}
 
-    #[allow(clippy::unused_self)]
     pub(super) fn summon_possessed_just_died(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: charmer-to-player +
-        // `remove_auras_due_to_spell` (unit-created-by-spell); no charmer/aura-value
-        // helpers found.
-        let _ = guid;
+        // Possession cleanup (`npcs_special.cpp:1154-1166`): the charming
+        // player's aura from the creating spell is removed.
+        let charmer = self.unit_charmer_guid(guid);
+        if !charmer.is_player() || !self.players.contains_key(&charmer) {
+            return;
+        }
+        let spell = self.unit_value_u32(guid, offsets::UNIT_CREATED_BY_SPELL);
+        if spell != 0 {
+            self.cancel_aura(charmer, spell);
+        }
     }
 
     /// `riggle_reset` (empty; ctor day-reset NOTE-6) + `UpdateAI`.
-    #[allow(clippy::unused_self)]
-    pub(super) fn riggle_reset(&mut self, _guid: ObjectGuid) {}
+    pub(super) fn riggle_reset(&mut self, guid: ObjectGuid) {
+        // Ctor day-reset (`npcs_special.cpp:1189-1200`): a win older than a
+        // day re-arms the announcement cycle. `QuestRewarded` (8193) is
+        // owned by the quest/gossip lane (NOTE-10), not this check.
+        let prev = self.get_saved_variable(RIGGLE_VAR_PREV_WIN_TIME, 0);
+        if self.now_unix.saturating_sub(u64::from(prev)) > RIGGLE_WIN_STALE_SECS {
+            self.set_saved_variable(RIGGLE_VAR_ANNOUNCE_BEGIN, 1);
+            self.set_saved_variable(RIGGLE_VAR_ANNOUNCE_DESPAN, 0);
+            self.set_saved_variable(RIGGLE_VAR_HAS_WINNER, 0);
+        }
+        let _ = guid;
+    }
 
     /// `riggle_check_tournament`.
-    #[allow(clippy::unused_self)]
     fn riggle_check_tournament(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: game-event reads (`EVENT_TOURNAMENT` 15),
-        // saved variables (`VAR_STV_FISHING_*`), questgiver flag writes and
-        // `MonsterYellToZone` (10608/10610/10609); none found.
-        let _ = guid;
+        // Tournament state (`npcs_special.cpp:1206-1235`): while the event
+        // runs with no winner, Riggle is a quest giver and yells the begin
+        // call once; after the event (or with a winner) the flag drops and
+        // the over call yells once pools despawn.
+        if self.game_event_active(RIGGLE_EVENT_TOURNAMENT)
+            && self.get_saved_variable(RIGGLE_VAR_HAS_WINNER, 0) == 0
+        {
+            if self.creature_npc_flags(guid) & RIGGLE_UNIT_NPC_FLAG_QUESTGIVER == 0 {
+                let _ = self.object_add_flag(
+                    guid,
+                    u32::from(offsets::UNIT_NPC_FLAGS),
+                    RIGGLE_UNIT_NPC_FLAG_QUESTGIVER,
+                );
+            }
+            if self.get_saved_variable(RIGGLE_VAR_ANNOUNCE_BEGIN, 0) != 0 {
+                self.do_script_text(RIGGLE_YELL_BEGIN, guid, None, SI_CHAT_ZONE_YELL);
+                self.set_saved_variable(RIGGLE_VAR_ANNOUNCE_BEGIN, 0);
+                self.set_saved_variable(RIGGLE_VAR_ANNOUNCE_DESPAN, 1);
+            }
+        } else {
+            if self.creature_npc_flags(guid) & RIGGLE_UNIT_NPC_FLAG_QUESTGIVER != 0 {
+                let _ = self.object_remove_flag(
+                    guid,
+                    u32::from(offsets::UNIT_NPC_FLAGS),
+                    RIGGLE_UNIT_NPC_FLAG_QUESTGIVER,
+                );
+            }
+            if !self.game_event_active(RIGGLE_EVENT_TOURNAMENT)
+                && self.get_saved_variable(RIGGLE_VAR_ANNOUNCE_DESPAN, 0) != 0
+            {
+                self.do_script_text(RIGGLE_YELL_OVER, guid, None, SI_CHAT_ZONE_YELL);
+                self.set_saved_variable(RIGGLE_VAR_ANNOUNCE_DESPAN, 0);
+            }
+        }
     }
 
     pub(super) fn riggle_update(&mut self, guid: ObjectGuid, diff_ms: u32) {
@@ -4251,9 +4715,13 @@ impl Map {
     pub(super) fn shahram_reset(&mut self, _guid: ObjectGuid) {}
 
     fn shahram_despawn(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `unsummon(PET_SAVE_AS_DELETED)`; no pet
-        // helper found, immediate despawn approximated.
-        self.despawn_creature_now(guid, 0);
+        // `DespawnShahram` (`npcs_special.cpp:1481`): the pet unsummons
+        // deleted; anything not pet-tracked falls back to despawn.
+        if self.pets.contains_key(&guid) {
+            self.unsummon_pet(guid, crate::pets::PET_SAVE_AS_DELETED_MODE);
+        } else {
+            self.despawn_creature_now(guid, 0);
+        }
     }
 
     /// `shahram_update`: pet-base arm (1408-1467; pet base first, NOTE-9)
@@ -4462,9 +4930,15 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: owner-guardian removal +
-                // remove-from-world (no corpse); owner/guardian helpers missing.
-                self.despawn_creature_now(guid, 0);
+                // Owner-guardian removal + remove-from-world, no corpse
+                // (`npcs_special.cpp:1578-1587`): a pet-tracked mine
+                // unsummons deleted (the guardian row included); otherwise a
+                // plain despawn drops the summons link either way.
+                if self.pets.contains_key(&guid) {
+                    self.unsummon_pet(guid, crate::pets::PET_SAVE_AS_DELETED_MODE);
+                } else {
+                    self.despawn_creature_now(guid, 0);
+                }
             }
         }
     }
@@ -4486,7 +4960,8 @@ impl Map {
     /// `sickly_spell_hit`:: salve turns the critter.
     pub(super) fn sickly_spell_hit(&mut self, guid: ObjectGuid, caster: ObjectGuid, spell_id: u32) {
         if spell_id != SICKLY_SPELL_APPLY_SALVE {
-            // NEEDS-MAP-HELPER: base spell-hit; critter base NOTE-9.
+            // Recorded deviation: the `CritterAI::SpellHit` base half has no
+            // carrier (critter base classes are not modeled, NOTE-9).
             return;
         }
         let hit = self.ai.get(&guid).is_some_and(
@@ -4495,18 +4970,30 @@ impl Map {
         if hit {
             return;
         }
-        // NEEDS-MAP-HELPER: `to_player` + entry gate (12298/12296) +
-        // `GetTeam`; no player/entry helpers found. Records the cure.
+        // Salve cure (`npcs_special.cpp:1635-1651`): a player caster on a
+        // sick deer/gazelle; the cure records the player's team.
+        if !caster.is_player() || !self.players.contains_key(&caster) {
+            return;
+        }
+        let entry = self.object_entry(guid).unwrap_or(0);
+        if entry != SICKLY_NPC_DEER && entry != SICKLY_NPC_GAZELLE {
+            return;
+        }
+        let team = match self.player_team_of(caster) {
+            Some(mangos_entities::unit::Team::Horde) => 1,
+            _ => 0,
+        };
         if let Some(s) = self.sickly_state_mut(guid) {
             s.player_guid = Some(caster);
-            s.team = 0;
+            s.team = team;
             s.modify = true;
             s.is_hit = true;
         }
-        // NEEDS-MAP-HELPER (motion follow-up): `MoveFleeing(player)` has
-        // no from-arbitrary-unit starter (`do_flee` only flees from the
-        // current victim); flee dropped.
-        // `ForcedDespawn(10 * IN_MILLISECONDS)` (`npcs_special.cpp:58`):
+        // Recorded deviation (`npcs_special.cpp:1650`): `MoveFleeing(player)`
+        // has no from-arbitrary-unit starter (`do_flee` flees from the current
+        // victim only); the supported behavior keeps the 10 s despawn and
+        // drops the flee, which the update cure does not depend on.
+        // `ForcedDespawn(10 * IN_MILLISECONDS)` (`npcs_special.cpp:1652`):
         // despawn after 10 s on the normal respawn delay.
         let respawn = self.creature_respawn_delay(guid);
         self.despawn_creature_after(guid, 10_000, respawn);
@@ -4530,11 +5017,13 @@ impl Map {
                 }
             };
             if due {
-                // Cure : entry + model
-                // by team (`SetEntry` is the field write only; the
-                // aura clear below is already implemented). The
-                // player/group salve reward stays: no quest-reward
-                // helper on `Map`.
+                // Cure (`npcs_special.cpp:1657-1675`): entry + model by team
+                // (`SetEntry` is the field write; the aura clear below is
+                // the `RemoveAurasDueToSpell` arm). Recorded deviation: the
+                // `RewardPlayerAndGroupAtCast` salve credit rides the
+                // cast-credit seam (same UNMODELED tail as the goober lane),
+                // which this lane does not own; the supported behavior is the
+                // visual cure.
                 let (team, player) = self
                     .sickly_state_mut(guid)
                     .map_or((0, None), |s| (s.team, s.player_guid));
@@ -4648,45 +5137,94 @@ impl Map {
     }
 
     /// `kwee_reset` (empty; ctor event/flag work NOTE-4/5).
-    #[allow(clippy::unused_self)]
-    pub(super) fn kwee_reset(&mut self, _guid: ObjectGuid) {}
+    pub(super) fn kwee_reset(&mut self, guid: ObjectGuid) {
+        // Ctor gate (`npcs_special.cpp:1864-1870`): without the Love event
+        // Kwee is winner-summoned and loses the quest-giver flag. The vote
+        // read recomputes on demand (`kwee_winning`); no state is stored.
+        if !self.game_event_active(KWEE_EVENT_LOVE) {
+            let _ = self.object_remove_flag(
+                guid,
+                u32::from(offsets::UNIT_NPC_FLAGS),
+                KWEE_UNIT_NPC_FLAG_QUESTGIVER,
+            );
+        }
+    }
 
-    /// `kwee_set_variables` (1878-1909; saved vars NOTE-6).
-    #[allow(dead_code)] // wired by the bind step (saved vars, NOTE-6)
-    #[allow(clippy::unused_self)]
-    fn kwee_set_variables(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: saved-variable reads for
-        // `VAR_KWEE_*`; no saved-var helper found.
-        let _ = guid;
+    /// Kwee vote read (`npcs_special.cpp:1878-1909`): the winning faction
+    /// var plus the winning city zone from the `VAR_KWEE_*` counters;
+    /// `(0, 0)` while no votes are in.
+    fn kwee_winning(&self) -> (u32, u32) {
+        let horde = self.get_saved_variable(KWEE_VAR_HORDE, 0);
+        let alliance = self.get_saved_variable(KWEE_VAR_ALLIANCE, 0);
+        let (winning_faction, first_boss) = match horde.cmp(&alliance) {
+            std::cmp::Ordering::Greater => (KWEE_VAR_HORDE, KWEE_VAR_THRALL),
+            std::cmp::Ordering::Less => (KWEE_VAR_ALLIANCE, KWEE_VAR_BOLVAR),
+            std::cmp::Ordering::Equal => return (0, 0),
+        };
+        let mut winning_zone = 0;
+        let mut count = 0;
+        for offset in 0..3 {
+            let var = first_boss + offset;
+            let saved = self.get_saved_variable(var, 0);
+            if saved > count {
+                count = saved;
+                winning_zone = KWEE_CITY_ZONES[(var - KWEE_VAR_THRALL) as usize];
+            }
+        }
+        (winning_faction, winning_zone)
     }
 
     /// `kwee_reset_variables`.
     #[allow(dead_code)] // wired by the remove path (no dispatcher yet)
-    #[allow(clippy::unused_self)]
-    fn kwee_reset_variables(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: saved-var resets + `EnableEvent(i, false)` for
-        // winner events 110-115; none found.
-        let _ = guid;
+    fn kwee_reset_variables(&mut self) {
+        // Vote reset + winner-event shutdown
+        // (`npcs_special.cpp:1911-1925`; the oracle stops before 115).
+        for var in KWEE_VAR_THRALL..=KWEE_VAR_HORDE {
+            if self.get_saved_variable(var, 0) != 0 {
+                self.set_saved_variable(var, 0);
+            }
+        }
+        for event in KWEE_EVENT_WINNER_FIRST..KWEE_EVENT_WINNER_LAST {
+            self.apply_script_game_event(event, false);
+        }
     }
 
     /// `kwee_on_remove_from_world`.
     /// NO-DISPATCHER-YET (unlisted virtual; see NOTE-1).
     #[allow(dead_code)] // wired by the remove path (no dispatcher yet)
-    #[allow(clippy::unused_self)]
     fn kwee_on_remove_from_world(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: questgiver-flag read, zone-id read, winner event
-        // enabling (110-115) by zone (1637/1638/1497/1519/1537/1657); none found.
-        let _ = guid;
+        // Winner handoff (`npcs_special.cpp:1927-1975`): a flagless Kwee
+        // resets the vote for next year; a flagged Kwee in the winning zone
+        // starts that city's winner event.
+        let (_faction, winning_zone) = self.kwee_winning();
+        if self.creature_npc_flags(guid) & KWEE_UNIT_NPC_FLAG_QUESTGIVER == 0 {
+            self.kwee_reset_variables();
+            return;
+        }
+        let zone = self
+            .unit_position(guid)
+            .map_or(0, |pos| self.zone_and_area_id(pos).0);
+        if zone != winning_zone || winning_zone == 0 {
+            return;
+        }
+        if let Some(event) = kwee_winner_event(zone) {
+            self.apply_script_game_event(event, true);
+        }
     }
 
     /// `kwee_receive_emote` (1978-1985; kiss -> smitten).
     /// NO-DISPATCHER-YET (unlisted virtual; `TEXTEMOTE_KISS` value NOTE-7).
     #[allow(dead_code)] // wired by the emote path (no dispatcher yet)
-    #[allow(clippy::unused_self)]
     fn kwee_receive_emote(&mut self, guid: ObjectGuid, player: ObjectGuid, emote: u32) {
-        // NEEDS-MAP-HELPER: `TEXTEMOTE_KISS` gate + `CastSpell(player,
-        // SMITTEN)`; emote-table/player-cast helpers missing.
-        let _ = (guid, player, emote);
+        // Kiss reply (`npcs_special.cpp:1978-1985`): the kissed player gets
+        // smitten, cast by Kwee.
+        if emote != KWEE_TEXTEMOTE_KISS {
+            return;
+        }
+        if !player.is_player() || !self.players.contains_key(&player) {
+            return;
+        }
+        self.do_cast_spell_if_can(guid, KWEE_SPELL_SMITTEN, CastTarget::Unit(player));
     }
 
     /// `jubjub_reset` + `SpellHit`.
@@ -4747,9 +5285,15 @@ impl Map {
                 if let Some(u) = self.unit_base_mut(guid) {
                     u.clear_unit_state(mangos_entities::unit::UNIT_STATE_ROOT);
                 }
-                // NEEDS-MAP-HELPER: deactivates the nearest mug GO
-                // within 1.0 (`SetLootState` + `AddObjectToRemoveList`); no GO
-                // helpers found.
+                // Mug pickup (`npcs_special.cpp:2080-2085`): the nearest mug
+                // within 1.0 leaves the world. The despawn subsumes the
+                // `SetLootState(GO_JUST_DEACTIVATED)` + remove-list pair
+                // (loot-state tracking stays with the GO lane).
+                if let Some(pos) = self.unit_position(guid)
+                    && let Some(mug) = self.nearest_gameobject_by_entry(JUBJUB_OBJECT_MUG, pos, 1.0)
+                {
+                    self.despawn_gameobject_now(mug);
+                }
             }
         }
     }
@@ -4827,8 +5371,11 @@ impl Map {
     /// NO-DISPATCHER-YET (unlisted virtual; see NOTE-1).
     #[allow(dead_code)] // wired by the world-script event bus (no dispatcher yet)
     fn mouth_on_script_event(&mut self, guid: ObjectGuid, event: u32) {
-        // NEEDS-MAP-HELPER: `change_zone_event_status` + `SetWeather` (storm on
-        // start, rain off on stop); none found.
+        // Zone fanfare (`scourge_invasion.cpp:294-315`): yells fire through
+        // the zone-yell path and the stop arm removes the mouth. Recorded
+        // deviations: `ChangeZoneEventStatus` has no zone-script carrier,
+        // and scripted `SetWeather` overrides have no weather seam (ambient
+        // weather is untouched) — storm/rain staging is not modeled.
         match event {
             SI_EVENT_MOUTH_ZONE_START => {
                 let text = if self.rng.urand(0, 1) == 0 {
@@ -4883,16 +5430,17 @@ impl Map {
         _caster: ObjectGuid,
         spell_id: u32,
     ) {
-        if spell_id != SI_SPELL_COMMUNIQUE_TIMER_NECROPOLIS {
+        // Communique latch (`scourge_invasion.cpp:348-356`): the proxy's
+        // communique raises the timer aura once; repeats are ignored while
+        // it is held. (`TO_PROXIES` has no emitter in the oracle — the proxy
+        // arm below answers it when DB scripts inject it.)
+        if spell_id != SI_SPELL_COMMUNIQUE_PROXY_TO_NECROPOLIS {
             return;
         }
-        // NEEDS-MAP-HELPER: `has_aura(COMMUNIQUE_NECROPOLIS_TO_PROXIES)`; no
-        // has-aura helper found, re-cast kept unconditional.
-        self.do_cast_spell_if_can(
-            guid,
-            SI_SPELL_COMMUNIQUE_NECROPOLIS_TO_PROXIES,
-            CastTarget::SelfCast,
-        );
+        if self.unit_has_aura(guid, SI_SPELL_COMMUNIQUE_TIMER_NECROPOLIS) {
+            return;
+        }
+        self.apply_aura_by_id(guid, SI_SPELL_COMMUNIQUE_TIMER_NECROPOLIS, guid);
     }
 
     /// `necropolis_health_reset` (empty).
@@ -4911,20 +5459,17 @@ impl Map {
                 self.do_cast_spell_if_can(guid, SI_SPELL_ZAP_NECROPOLIS, CastTarget::SelfCast);
             }
             SI_SPELL_ZAP_NECROPOLIS => {
-                // NEEDS-MAP-HELPER: `deal_damage(self, 666)`; approximated with
-                // the zap counter only (7th zap kills via `ZAP_CRYSTAL_CORPSE`).
+                // Zap kill (`scourge_invasion.cpp:382-387`, `3 = death`):
+                // the third zap kills the health anchor outright, which
+                // drives the death handshake below.
                 if let Some(s) = self.necropolis_health_state_mut(guid) {
                     s.zapped += 1;
                 }
                 let zapped = self
                     .necropolis_health_state_mut(guid)
                     .map_or(0, |s| s.zapped);
-                if zapped >= 7 {
-                    self.do_cast_spell_if_can(
-                        guid,
-                        SI_SPELL_ZAP_CRYSTAL_CORPSE,
-                        CastTarget::SelfCast,
-                    );
+                if zapped >= 3 {
+                    self.kill_unit(guid, None);
                 }
             }
             _ => {}
@@ -4951,9 +5496,27 @@ impl Map {
         if let Some(necropolis) = necropolis {
             self.do_cast_spell_if_can(guid, SI_SPELL_DESPAWNER_OTHER, CastTarget::Unit(necropolis));
         }
-        // NEEDS-MAP-HELPER: decrements the zone `VAR_Z_*` saved variable by
-        // zone id (1421/1377/3428/139/3429/28 -> VAR_Z_EPL/WPL/DUSKWOOD/etc.);
-        // no zone/saved-var helpers found.
+        // Zone kill-counter (`scourge_invasion.cpp:393-418`): the zone's
+        // `VARIABLE_SI_*_REMAINING` saved variable drops by one, floored at
+        // zero. (Zone ids are the oracle `ZONEID_*` values.)
+        let zone = self
+            .unit_position(guid)
+            .map_or(0, |pos| self.zone_and_area_id(pos).0);
+        let var = match zone {
+            SI_ZONE_TANARIS => Some(SI_VAR_TANARIS_REMAINING),
+            SI_ZONE_BLASTED_LANDS => Some(SI_VAR_BLASTED_LANDS_REMAINING),
+            SI_ZONE_EPL => Some(SI_VAR_EPL_REMAINING),
+            SI_ZONE_BURNING_STEPPES => Some(SI_VAR_BURNING_STEPPES_REMAINING),
+            SI_ZONE_WINTERSPRING => Some(SI_VAR_WINTERSPRING_REMAINING),
+            SI_ZONE_AZSHARA => Some(SI_VAR_AZSHARA_REMAINING),
+            _ => None,
+        };
+        if let Some(var) = var {
+            let remaining = self.get_saved_variable(var, 0);
+            if remaining > 0 {
+                self.set_saved_variable(var, remaining - 1);
+            }
+        }
     }
 
     /// `necropolis_health_spell_hit_target`: necropolis answers death.
@@ -4967,10 +5530,29 @@ impl Map {
         if spell_id != SI_SPELL_DESPAWNER_OTHER {
             return;
         }
-        // NEEDS-MAP-HELPER: gates on target entry (NECROPOLIS) and despawns
-        // the necropolis GOs (179186-179191) in its zone + `RemoveFromWorld`
-        // both; no entry/GO-despawn helpers found.
-        let _ = (guid, target);
+        // Death handshake (`scourge_invasion.cpp:421-428`): the answering
+        // necropolis sheds its GO ring, then both creatures leave the world.
+        if self.object_entry(target).unwrap_or(0) != SI_NPC_NECROPOLIS {
+            return;
+        }
+        let center = self.unit_position(target).unwrap_or_default();
+        let mut dead_ring: Vec<ObjectGuid> = Vec::new();
+        for (go, info) in &self.gameobjects {
+            if !SI_GOBJ_NECROPOLIS_ALL.contains(&info.info.id) {
+                continue;
+            }
+            let near = self
+                .object_position(*go)
+                .is_some_and(|pos| crate::visibility::dist3d(center, pos) <= SI_GO_DESPAWN_RADIUS);
+            if near {
+                dead_ring.push(*go);
+            }
+        }
+        for go in dead_ring {
+            self.despawn_gameobject_now(go);
+        }
+        self.despawn_creature_now(target, 0);
+        self.despawn_creature_now(guid, 0);
     }
 
     /// `necropolis_proxy_spell_hit`. STATELESS.
@@ -4982,21 +5564,26 @@ impl Map {
     ) {
         match spell_id {
             SI_SPELL_COMMUNIQUE_NECROPOLIS_TO_PROXIES => {
-                self.do_cast_spell_if_can(
-                    guid,
-                    SI_SPELL_COMMUNIQUE_PROXY_TO_NECROPOLIS,
-                    CastTarget::SelfCast,
-                );
-            }
-            SI_SPELL_COMMUNIQUE_RELAY_TO_PROXY => {
+                // (`scourge_invasion.cpp:454-455`): the necropolis ping
+                // fans out through the relay, not back to the necropolis.
                 self.do_cast_spell_if_can(
                     guid,
                     SI_SPELL_COMMUNIQUE_PROXY_TO_RELAY,
                     CastTarget::SelfCast,
                 );
             }
+            SI_SPELL_COMMUNIQUE_RELAY_TO_PROXY => {
+                // (`scourge_invasion.cpp:457-458`): the relay ping answers
+                // the necropolis, it does not loop back to the relay.
+                self.do_cast_spell_if_can(
+                    guid,
+                    SI_SPELL_COMMUNIQUE_PROXY_TO_NECROPOLIS,
+                    CastTarget::SelfCast,
+                );
+            }
             SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY_DEATH => {
-                // Nearest necropolis-health relays the death communique.
+                // Nearest necropolis-health within 200 relays the death
+                // communique (`scourge_invasion.cpp:460-463`).
                 let me = self.unit_position(guid).unwrap_or_default();
                 let health = self
                     .creatures
@@ -5008,6 +5595,7 @@ impl Map {
                         let dy = p.y - me.y;
                         (c.unit.guid(), dx * dx + dy * dy)
                     })
+                    .filter(|(_, d)| *d <= 200.0 * 200.0)
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(g, _)| g);
                 if let Some(health) = health {
@@ -5030,13 +5618,15 @@ impl Map {
         spell_id: u32,
     ) {
         if spell_id == SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY_DEATH {
-            // NEEDS-MAP-HELPER: `remove_from_world`; approximated with an
-            // immediate despawn.
+            // Recorded deviation (`scourge_invasion.cpp:467-472`):
+            // `RemoveFromWorld` is an immediate despawn here (no corpse, no
+            // respawn) — the supported behavior once the death communique
+            // lands.
             self.despawn_creature_now(guid, 0);
         }
     }
 
-    /// `necropolis_relay_spell_hit`. STATELESS.
+    /// `necropolis_relay_spell_hit` (`scourge_invasion.cpp:497-505`).
     pub(super) fn necropolis_relay_spell_hit(
         &mut self,
         guid: ObjectGuid,
@@ -5045,18 +5635,47 @@ impl Map {
     ) {
         match spell_id {
             SI_SPELL_COMMUNIQUE_PROXY_TO_RELAY => {
+                // The proxy ping fans out to the camp, it does not echo
+                // back to the proxy.
+                self.do_cast_spell_if_can(
+                    guid,
+                    SI_SPELL_COMMUNIQUE_RELAY_TO_CAMP,
+                    CastTarget::SelfCast,
+                );
+            }
+            SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY => {
+                // The camp ping answers through the proxy, not the camp.
                 self.do_cast_spell_if_can(
                     guid,
                     SI_SPELL_COMMUNIQUE_RELAY_TO_PROXY,
                     CastTarget::SelfCast,
                 );
             }
-            SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY | SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY_DEATH => {
-                self.do_cast_spell_if_can(
-                    guid,
-                    SI_SPELL_COMMUNIQUE_RELAY_TO_CAMP,
-                    CastTarget::SelfCast,
-                );
+            SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY_DEATH => {
+                // Death forward (`:503-505`): the nearest proxy within 200
+                // carries the death communique onward; without one in range
+                // the relay stays silent.
+                let me = self.unit_position(guid).unwrap_or_default();
+                let proxy = self
+                    .creatures
+                    .values()
+                    .filter(|c| c.info.entry == SI_NPC_NECROPOLIS_PROXY && c.unit.is_alive())
+                    .map(|c| {
+                        let p = c.unit.world.position();
+                        let dx = p.x - me.x;
+                        let dy = p.y - me.y;
+                        (c.unit.guid(), dx * dx + dy * dy)
+                    })
+                    .filter(|(_, d)| *d <= 200.0 * 200.0)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(g, _)| g);
+                if let Some(proxy) = proxy {
+                    self.do_cast_spell_if_can(
+                        guid,
+                        SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY_DEATH,
+                        CastTarget::Unit(proxy),
+                    );
+                }
             }
             _ => {}
         }
@@ -5070,19 +5689,184 @@ impl Map {
         spell_id: u32,
     ) {
         if spell_id == SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY_DEATH {
-            // NEEDS-MAP-HELPER: `remove_from_world`; approximated with an
-            // immediate despawn.
+            // Recorded deviation (`scourge_invasion.cpp:510-515`):
+            // `RemoveFromWorld` is an immediate despawn here (no corpse, no
+            // respawn) — the supported behavior once the death communique
+            // lands.
             self.despawn_creature_now(guid, 0);
+        }
+    }
+
+    /// `GetFindersAmount` (`scourge_invasion.cpp:241-250`): finders within
+    /// 60.0 of the shard, nearest first.
+    fn si_finders_near(&self, guid: ObjectGuid) -> Vec<ObjectGuid> {
+        let center = self.unit_position(guid).unwrap_or_default();
+        let mut out =
+            self.creatures_with_entry_in_radius(SI_NPC_FINDER, center, SI_FINDER_SCAN_RADIUS);
+        out.sort_by(|a, b| {
+            let da = self.unit_position(*a).map_or(f32::MAX, |p| {
+                let dx = p.x - center.x;
+                let dy = p.y - center.y;
+                dx * dx + dy * dy
+            });
+            let db = self.unit_position(*b).map_or(f32::MAX, |p| {
+                let dx = p.x - center.x;
+                let dy = p.y - center.y;
+                dx * dx + dy * dy
+            });
+            da.total_cmp(&db)
+        });
+        out
+    }
+
+    /// `HasMinion` (`scourge_invasion.cpp:204-216`): alive camp minions
+    /// within `ATTACK_DISTANCE` (5.0; the oracle ignores its range param too).
+    fn si_minions_near(&self, guid: ObjectGuid) -> u32 {
+        let center = self.unit_position(guid).unwrap_or_default();
+        let mut count = 0;
+        for entry in SI_MINION_ENTRIES {
+            for minion in self.creatures_with_entry_in_radius(entry, center, SI_GO_DESPAWN_RADIUS) {
+                if self.unit_is_alive(minion) {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    /// `DespawnCultists` (`scourge_invasion.cpp:180-190`): engineers within
+    /// `INSPECT_DISTANCE` (10.0) despawn.
+    fn si_despawn_cultists(&mut self, guid: ObjectGuid) {
+        let center = self.unit_position(guid).unwrap_or_default();
+        let cultists = self.creatures_with_entry_in_radius(
+            SI_NPC_CULTIST_ENGINEER,
+            center,
+            SI_CULTIST_RING_RADIUS,
+        );
+        for cultist in cultists {
+            self.despawn_creature_now(cultist, 0);
+        }
+    }
+
+    /// `DespawnShadowsOfDoom` (`scourge_invasion.cpp:192-200`): shadows
+    /// within 200.0 that are alive and out of combat despawn.
+    fn si_despawn_shadows(&mut self, guid: ObjectGuid) {
+        let center = self.unit_position(guid).unwrap_or_default();
+        let shadows = self.creatures_with_entry_in_radius(
+            SI_NPC_SHADOW_OF_DOOM,
+            center,
+            SI_SHADOW_SCAN_RADIUS,
+        );
+        for shadow in shadows {
+            let fighting = self.unit_victim(shadow).is_some()
+                || !self.threat_targets_sorted(shadow).is_empty();
+            if self.unit_is_alive(shadow) && !fighting {
+                self.despawn_creature_now(shadow, 0);
+            }
+        }
+    }
+
+    /// Camp pick (`scourge_invasion.cpp:586-597`): what the last `CHOOSE`
+    /// cast stored, or 0 while the shard is camp-less.
+    fn si_camp_type_of(&self, guid: ObjectGuid) -> u32 {
+        self.ai.get(&guid).map_or(0, |ai| match &ai.script {
+            Some(CreatureScriptAi::NecroticShard(s)) => s.camp_type,
+            _ => 0,
+        })
+    }
+
+    /// `DespawnEventDoodads` (`scourge_invasion.cpp:127-141`): the event
+    /// doodad GOs within 60.0 plus nearby finders leave the world.
+    fn si_despawn_event_doodads(&mut self, guid: ObjectGuid) {
+        let mut dead_ring: Vec<ObjectGuid> = Vec::new();
+        for entry in SI_GOBJ_EVENT_DOODADS {
+            dead_ring.extend(self.gameobjects_with_entry_in_radius(
+                guid,
+                entry,
+                SI_FINDER_SCAN_RADIUS,
+            ));
+        }
+        for go in dead_ring {
+            self.despawn_gameobject_now(go);
+        }
+        for finder in self.si_finders_near(guid) {
+            self.despawn_creature_now(finder, 0);
+        }
+    }
+
+    /// `SummonCultists` (`scourge_invasion.cpp:154-178`): the shield GOs
+    /// within `INSPECT_DISTANCE` (10.0) fall, then the nearest summon
+    /// circle anchors four fresh engineers that start channeling through
+    /// the 16230 script event.
+    #[allow(clippy::cast_precision_loss)] // ring counter runs 0..4: exact
+    fn si_summon_cultists(&mut self, guid: ObjectGuid) {
+        let shields = self.gameobjects_with_entry_in_radius(
+            guid,
+            SI_GOBJ_SUMMONER_SHIELD,
+            SI_CULTIST_RING_RADIUS,
+        );
+        for shield in shields {
+            self.despawn_gameobject_now(shield);
+        }
+        let Some(center) = self.unit_position(guid) else {
+            return;
+        };
+        let Some(circle) = self.nearest_gameobject_by_entry(
+            SI_GOBJ_SUMMON_CIRCLE,
+            center,
+            crate::state::CONTACT_DISTANCE,
+        ) else {
+            return;
+        };
+        let Some(anchor) = self.object_position(circle) else {
+            return;
+        };
+        for i in 0..4 {
+            let angle = std::f32::consts::PI * 2.0 * (i as f32) / 4.0;
+            let x = anchor.x + 6.95 * angle.cos();
+            let y = anchor.y + 6.75 * angle.sin();
+            let z = self.ground_z(x, y, anchor.z + 5.0);
+            let Some(engineer) = self.summon_creature(
+                SI_NPC_CULTIST_ENGINEER,
+                Position::new(x, y, z, angle - std::f32::consts::PI),
+                guid,
+                SI_TEMPSUMMON_TIMED_OR_DEAD,
+                3_600_000,
+            ) else {
+                continue;
+            };
+            self.cultist_engineer_on_script_event(engineer, SI_NPC_CULTIST_ENGINEER, None);
         }
     }
 
     /// `NecroticShard::Reset` (empty).
     /// NOTE-4: the ctor is entry-gated (damaged 16172 schedules both spawner
-    /// events with `GetFindersAmount`; normal removes nearby shards) and must
-    /// set `finders`/`spawner_*` at bind; no entry helper found.
-    /// NEEDS-MAP-HELPER: `get_finders_amount` (FINDER within 60.0).
-    #[allow(clippy::unused_self)]
-    pub(super) fn necrotic_shard_reset(&mut self, _guid: ObjectGuid) {}
+    /// events; normal clears nearby duplicate shards, skipping itself).
+    pub(super) fn necrotic_shard_reset(&mut self, guid: ObjectGuid) {
+        if self.object_entry(guid).unwrap_or(0) == SI_NPC_DAMAGED_SHARD {
+            if let Some(s) = self.necrotic_shard_state_mut(guid) {
+                s.spawner_small_timer_ms = 0;
+                s.spawner_small_on = true;
+                s.spawner_buttress_timer_ms = 0;
+                s.spawner_buttress_on = true;
+            }
+            return;
+        }
+        // Duplicate-clear (`scourge_invasion.cpp:538-544`): nearby shards of
+        // either entry leave, except this one — a shard never clears itself.
+        let center = self.unit_position(guid).unwrap_or_default();
+        let mut dupes: Vec<ObjectGuid> = Vec::new();
+        for entry in [SI_NPC_NECROTIC_SHARD, SI_NPC_DAMAGED_SHARD] {
+            dupes.extend(
+                self.creatures_with_entry_in_radius(entry, center, crate::state::CONTACT_DISTANCE)
+                    .into_iter()
+                    .filter(|g| *g != guid),
+            );
+        }
+        for dupe in dupes {
+            self.despawn_creature_now(dupe, 0);
+        }
+    }
 
     /// `NecroticShard::SpellHit`.
     #[allow(clippy::match_same_arms)]
@@ -5094,8 +5878,10 @@ impl Map {
     ) {
         match spell_id {
             SI_SPELL_ZAP_CRYSTAL_CORPSE => {
-                // NEEDS-MAP-HELPER: `deal_damage(self, maxhealth / 4)`;
-                // damage dropped.
+                // Crystal zap (`scourge_invasion.cpp:522`): the zap lands
+                // for a quarter of max health on the shard.
+                let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+                self.deal_damage(guid, guid, max / 4, false);
             }
             SI_SPELL_COMMUNIQUE_RELAY_TO_CAMP => {
                 self.do_cast_spell_if_can(
@@ -5105,6 +5891,11 @@ impl Map {
                 );
             }
             SI_SPELL_CHOOSE_CAMP_TYPE => {
+                // Camp roll (`scourge_invasion.cpp:574-582`): undamaged
+                // shards only.
+                if self.object_entry(guid).unwrap_or(0) != SI_NPC_NECROTIC_SHARD {
+                    return;
+                }
                 let pick = match self.rng.urand(0, 2) {
                     0 => SI_SPELL_CAMP_GHOUL_SKELETON,
                     1 => SI_SPELL_CAMP_GHOST_GHOUL,
@@ -5116,9 +5907,17 @@ impl Map {
                 self.do_cast_spell_if_can(guid, pick, CastTarget::SelfCast);
             }
             SI_SPELL_CAMP_RECEIVES_COMMUNIQUE => {
-                // NEEDS-MAP-HELPER: gates on `!GetCampType` + own entry
-                // (NECROTIC_SHARD); no aura/entry helpers found, arm kept.
-                // NEEDS-MAP-HELPER: `get_finders_amount`; count stays 0.
+                // Camp communique (`scourge_invasion.cpp:584-589`): a
+                // camp-less undamaged shard rolls its camp and starts the
+                // small-spawner pulse. (The finder count feeds the
+                // `FIND_CAMP_TYPE` gate below, which reads it live.)
+                if self.object_entry(guid).unwrap_or(0) != SI_NPC_NECROTIC_SHARD
+                    || self.unit_has_aura(guid, SI_SPELL_CAMP_GHOST_SKELETON)
+                    || self.unit_has_aura(guid, SI_SPELL_CAMP_GHOST_GHOUL)
+                    || self.unit_has_aura(guid, SI_SPELL_CAMP_GHOUL_SKELETON)
+                {
+                    return;
+                }
                 self.do_cast_spell_if_can(guid, SI_SPELL_CHOOSE_CAMP_TYPE, CastTarget::SelfCast);
                 if let Some(s) = self.necrotic_shard_state_mut(guid) {
                     s.spawner_small_timer_ms = 0;
@@ -5126,24 +5925,36 @@ impl Map {
                 }
             }
             SI_SPELL_FIND_CAMP_TYPE => {
-                // NEEDS-MAP-HELPER: returns when `m_finders < HasMinion(self,
-                // 60)`; no minion-scan helper found, trap arm kept unconditional.
-                // The finder (caster) lays the camp trap by the shard's aura.
-                let camp = self
-                    .necrotic_shard_state_mut(guid)
-                    .map_or(0, |s| s.camp_type);
-                let trap = match camp {
-                    SI_SPELL_CAMP_GHOST_SKELETON => SI_SPELL_SUMMON_MINION_GHOST_SKELETON,
-                    SI_SPELL_CAMP_GHOST_GHOUL => SI_SPELL_SUMMON_MINION_GHOST_GHOUL,
-                    SI_SPELL_CAMP_GHOUL_SKELETON => SI_SPELL_SUMMON_MINION_GHOUL_SKELETON,
-                    _ => 0,
+                // Camp scout (`scourge_invasion.cpp:590-600`): the finders
+                // must outnumber the camp's minions, or the scout reports
+                // nothing. The finder (caster) lays the camp trap by the
+                // shard's aura, falling back to the last camp pick.
+                let finders = self.si_finders_near(guid).len() as u32;
+                if finders < self.si_minions_near(guid) {
+                    return;
+                }
+                let trap = if self.unit_has_aura(guid, SI_SPELL_CAMP_GHOST_SKELETON) {
+                    SI_SPELL_SUMMON_MINION_GHOST_SKELETON
+                } else if self.unit_has_aura(guid, SI_SPELL_CAMP_GHOST_GHOUL) {
+                    SI_SPELL_SUMMON_MINION_GHOST_GHOUL
+                } else if self.unit_has_aura(guid, SI_SPELL_CAMP_GHOUL_SKELETON) {
+                    SI_SPELL_SUMMON_MINION_GHOUL_SKELETON
+                } else {
+                    match self.si_camp_type_of(guid) {
+                        SI_SPELL_CAMP_GHOST_SKELETON => SI_SPELL_SUMMON_MINION_GHOST_SKELETON,
+                        SI_SPELL_CAMP_GHOST_GHOUL => SI_SPELL_SUMMON_MINION_GHOST_GHOUL,
+                        SI_SPELL_CAMP_GHOUL_SKELETON => SI_SPELL_SUMMON_MINION_GHOUL_SKELETON,
+                        _ => 0,
+                    }
                 };
                 if trap != 0 {
                     self.do_cast_spell_if_can(caster, trap, CastTarget::Unit(caster));
                 }
             }
             SI_SPELL_ZAP_NECROPOLIS => {
-                // NEEDS-MAP-HELPER: `deal_damage(self, 1332)`; damage dropped.
+                // Necropolis zap (`scourge_invasion.cpp:608-613`): the zap
+                // lands for 1332, then the shard answers on its own crystal.
+                self.deal_damage(guid, guid, 1332, false);
                 self.do_cast_spell_if_can(guid, SI_SPELL_ZAP_CRYSTAL_CORPSE, CastTarget::SelfCast);
             }
             SI_SPELL_CREATE_SUMMONER_SHIELD => {
@@ -5165,8 +5976,11 @@ impl Map {
         spell_id: u32,
     ) {
         if spell_id == SI_SPELL_COMMUNIQUE_CAMP_TO_RELAY_DEATH {
-            // NEEDS-MAP-HELPER: gates on own entry (NECROTIC_SHARD) and
-            // `RemoveFromWorld`s self; no entry helper found.
+            // Damaged-shard answer (`scourge_invasion.cpp:603-607`): the
+            // damaged shard leaves the world once its death is reported.
+            if self.object_entry(guid).unwrap_or(0) != SI_NPC_DAMAGED_SHARD {
+                return;
+            }
             self.despawn_creature_now(guid, 0);
         }
     }
@@ -5204,11 +6018,11 @@ impl Map {
     }
 
     /// `NecroticShard::JustDied` (621-649), entry-switched.
-    /// NEEDS-MAP-HELPER: switches on own entry (16136 normal vs 16172
-    /// damaged); no entry helper found. The normal arm runs below; set
-    /// `damaged = true` at bind for the damaged arm once the helper lands.
     pub(super) fn necrotic_shard_just_died(&mut self, guid: ObjectGuid) {
-        let damaged = false;
+        // Life-cycle switch (`scourge_invasion.cpp:622-649`): a dead normal
+        // shard becomes a damaged one; a dead damaged shard buffs players,
+        // bolts the relay, and clears the camp.
+        let damaged = self.object_entry(guid).unwrap_or(0) == SI_NPC_DAMAGED_SHARD;
         if damaged {
             // Damaged arm: buff players, death-bolt the nearest relay,
             // then cultist/doodad cleanup.
@@ -5224,7 +6038,7 @@ impl Map {
                     let dy = p.y - me.y;
                     (c.unit.guid(), dx * dx + dy * dy)
                 })
-                .filter(|(_, d)| *d <= 200.0 * 200.0)
+                .filter(|(_, d)| *d <= SI_RELAY_SCAN_RADIUS * SI_RELAY_SCAN_RADIUS)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(g, _)| g);
             if let Some(relay) = relay {
@@ -5234,8 +6048,10 @@ impl Map {
                     CastTarget::Unit(relay),
                 );
             }
-            // NEEDS-MAP-HELPER: `despawn_cultists` + `DespawnEventDoodads`;
-            // none found.
+            // Camp teardown (`scourge_invasion.cpp:635-646`): the engineers
+            // and the event doodads leave with the shard.
+            self.si_despawn_cultists(guid);
+            self.si_despawn_event_doodads(guid);
         } else {
             // Normal arm: summon the damaged shard at self, hand it the camp
             // type (or `CHOOSE_CAMP_TYPE` when none), then self `RemoveFromWorld`.
@@ -5286,10 +6102,29 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: `find_nearest_finders` (FINDER sorted by
-                // distance), each finder casts `FIND_CAMP_TYPE` + `SetRespawnDelay
-                // (FINDER_RESPAWN_TIME)` + `DisappearAndDie`; finder iteration
-                // and respawn-delay writes missing.
+                // Camp scout pulse (`scourge_invasion.cpp:679-706`): up to
+                // three live finders, nearest first and skipping guarded
+                // ones, report the camp, then vanish on a 150-200 s respawn.
+                let mut sent = 0;
+                for finder in self.si_finders_near(guid) {
+                    if sent >= 3 {
+                        break;
+                    }
+                    if !self.unit_is_alive(finder) || self.si_minions_near(finder) > 0 {
+                        continue;
+                    }
+                    self.do_cast_spell_if_can(
+                        finder,
+                        SI_SPELL_FIND_CAMP_TYPE,
+                        CastTarget::Unit(guid),
+                    );
+                    let delay = self.rng.urand(150, 200);
+                    if let Some(c) = self.creatures.get_mut(&finder) {
+                        c.respawn_delay = delay;
+                    }
+                    self.disappear_and_die(finder);
+                    sent += 1;
+                }
                 if let Some(s) = self.necrotic_shard_state_mut(guid) {
                     s.spawner_small_timer_ms = 1500;
                 }
@@ -5311,9 +6146,13 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: `set_full_health` + `DespawnShadows`
-                // + `SummonCultists` (4 engineers on a 3.5 circle +
-                // `OnScriptEventHappened(7166)`); none found.
+                // Buttress pulse (`scourge_invasion.cpp:707-723`): the
+                // shard heals to full, idle shadows withdraw, and a fresh
+                // cultist ring is summoned to resume channeling.
+                let max = self.unit_value_u32(guid, offsets::UNIT_FIELD_MAXHEALTH);
+                let _ = self.object_set_field(guid, u32::from(offsets::UNIT_FIELD_HEALTH), max);
+                self.si_despawn_shadows(guid);
+                self.si_summon_cultists(guid);
                 if let Some(s) = self.necrotic_shard_state_mut(guid) {
                     s.spawner_buttress_timer_ms = 3000;
                 }
@@ -5348,21 +6187,35 @@ impl Map {
         if !due {
             return;
         }
-        // NEEDS-MAP-HELPER: gates on spawner entry (16306/16336/16338) and
-        // `UncommonMinionspawner` (1/217 roll + no rares within 150); no entry
-        // helper found. Rare/common pick kept as a 1/217 roll.
-        let rare = self.rng.urand(0, 216) == 0;
-        let entry = if rare {
-            match self.rng.urand(0, 4) {
-                0 => SI_NPC_GHOUL_BERSERKER,
-                1 => SI_NPC_SPECTRAL_SOLDIER,
-                2 => SI_NPC_SKELETAL_SHOCKTROOPER,
-                3 => SI_NPC_LUMBERING_HORROR,
-                _ => SI_NPC_BONE_WITCH,
-            }
-        } else {
-            SI_NPC_SPIRIT_OF_DAMNED
+        // Spawner table (`scourge_invasion.cpp:740-792`): each spawner entry
+        // has its own uncommon/common pair; uncommon spawns need no rares
+        // within 100.0 plus the 1/217 roll.
+        let (uncommon, common) = match self.object_entry(guid).unwrap_or(0) {
+            SI_NPC_SPAWNER_GHOST_GHOUL => (
+                [SI_NPC_SPIRIT_OF_DAMNED, SI_NPC_LUMBERING_HORROR],
+                [SI_NPC_SPECTRAL_SOLDIER, SI_NPC_GHOUL_BERSERKER],
+            ),
+            SI_NPC_SPAWNER_GHOST_SKELETON => (
+                [SI_NPC_SPIRIT_OF_DAMNED, SI_NPC_BONE_WITCH],
+                [SI_NPC_SPECTRAL_SOLDIER, SI_NPC_SKELETAL_SHOCKTROOPER],
+            ),
+            SI_NPC_SPAWNER_GHOUL_SKELETON => (
+                [SI_NPC_LUMBERING_HORROR, SI_NPC_BONE_WITCH],
+                [SI_NPC_GHOUL_BERSERKER, SI_NPC_SKELETAL_SHOCKTROOPER],
+            ),
+            _ => return,
         };
+        let center = self.unit_position(guid).unwrap_or_default();
+        let rares_clear = SI_RARE_MINION_ENTRIES.iter().all(|entry| {
+            self.creatures_with_entry_in_radius(*entry, center, SI_UNCOMMON_SCAN_RADIUS)
+                .is_empty()
+        });
+        let pair = if rares_clear && self.rng.urand(1, 217) == 1 {
+            uncommon
+        } else {
+            common
+        };
+        let entry = pair[usize::try_from(self.rng.urand(0, 1)).unwrap_or(0)];
         if let Some(pos) = self.unit_position(guid) {
             let created = self.summon_creature(
                 entry,
@@ -5372,10 +6225,10 @@ impl Map {
                 3_600_000,
             );
             if let Some(minion) = created {
-                // `SetWanderDistance(10)` (minion spawner); `SendSpellGo`
+                // `SetWanderDistance(1.0)` (`:779`, "very low"); `SendSpellGo`
                 // is unmodeled — named remainder.
                 if let Some(c) = self.creatures.get_mut(&minion) {
-                    c.wander_distance = 10.0;
+                    c.wander_distance = 1.0;
                 }
                 self.do_cast_spell_if_can(minion, SI_SPELL_MINION_SPAWN_IN, CastTarget::SelfCast);
             }
@@ -5409,8 +6262,8 @@ impl Map {
         if let Some(shard) = shard {
             self.do_cast_spell_if_can(guid, SI_SPELL_DAMAGE_CRYSTAL, CastTarget::Unit(shard));
             self.cancel_aura(shard, SI_SPELL_BUTTRESS_CHANNEL);
-            // NEEDS-MAP-HELPER: resets the shard channeling spell id
-            // (`SetChannelingSpellId(0)`); none found.
+            // `SetChannelingSpellId(0)` (`scourge_invasion.cpp:800`).
+            let _ = self.object_set_field(shard, u32::from(offsets::UNIT_CHANNEL_SPELL), 0);
         }
         // `FindNearestGameObject(GOBJ_SUMMONER_SHIELD,
         // CONTACT_DISTANCE)` + `Delete`
@@ -5539,8 +6392,24 @@ impl Map {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(g, _)| g);
             if let Some(shard) = shard {
-                // NEEDS-MAP-HELPER: `UNIT_CHANNEL_SPELL` /
-                // `UNIT_CHANNEL_OBJECT` field writes (both sides); none found.
+                // Buttress channel (`scourge_invasion.cpp:810-820`): the
+                // channel-spell id lands on both sides, the channel object
+                // on the engineer, then the shard gains the aura (all four
+                // cultists channeling is what the aura means).
+                let _ = self.object_set_field(
+                    guid,
+                    u32::from(offsets::UNIT_CHANNEL_SPELL),
+                    SI_SPELL_BUTTRESS_CHANNEL,
+                );
+                if let Some(u) = self.unit_base_mut(guid) {
+                    u.values()
+                        .set_guid(offsets::UNIT_FIELD_CHANNEL_OBJECT, shard);
+                }
+                let _ = self.object_set_field(
+                    shard,
+                    u32::from(offsets::UNIT_CHANNEL_SPELL),
+                    SI_SPELL_BUTTRESS_CHANNEL,
+                );
                 self.apply_aura_by_id(shard, SI_SPELL_BUTTRESS_CHANNEL, shard);
             }
             if let Some(s) = self.cultist_engineer_state_mut(guid) {
@@ -5550,12 +6419,22 @@ impl Map {
     }
 
     /// `ScourgeMinion::Reset` (887-896; entry-gated arms, NOTE-4).
-    #[allow(clippy::unused_self)]
     pub(super) fn scourge_minion_reset(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: gates on entry (SHADOW_OF_DOOM schedules
-        // mindflay/fear 2000, FLAMESHOCKER schedules touch 2000); no entry
-        // helper found, bind must arm the matching pair.
-        let _ = guid;
+        // Entry-gated arming (`scourge_invasion.cpp:871-884`): the doom
+        // schedules mindflay + fear, the flameshocker its touch.
+        let entry = self.object_entry(guid).unwrap_or(0);
+        let Some(s) = self.scourge_minion_state_mut(guid) else {
+            return;
+        };
+        if entry == SI_NPC_SHADOW_OF_DOOM {
+            s.mindflay_timer_ms = 2000;
+            s.mindflay_on = true;
+            s.fear_timer_ms = 2000;
+            s.fear_on = true;
+        } else if entry == SI_NPC_FLAMESHOCKER {
+            s.touch_timer_ms = 2000;
+            s.touch_on = true;
+        }
     }
 
     /// `ScourgeMinion::OnScriptEventHappened`.
@@ -5587,22 +6466,16 @@ impl Map {
     }
 
     /// `ScourgeMinion::JustDied` (914-925), entry-switched.
-    /// NEEDS-MAP-HELPER: gates on entry (`SHADOW_OF_DOOM` vs FLAMESHOCKER);
-    /// no entry helper found. The doom arm runs below; set `flameshocker = true`
-    /// at bind for the revenge arm once the helper lands.
     pub(super) fn scourge_minion_just_died(&mut self, guid: ObjectGuid) {
-        let flameshocker = false;
-        if flameshocker {
+        // Death casts (`scourge_invasion.cpp:908-918`): the doom answers with
+        // a crystal corpse zap, the flameshocker with its revenge.
+        // (Supersedes the earlier trap-summon draft: the oracle casts here,
+        // it does not summon camp traps — those belong to FIND_CAMP_TYPE.)
+        let entry = self.object_entry(guid).unwrap_or(0);
+        if entry == SI_NPC_SHADOW_OF_DOOM {
+            self.do_cast_spell_if_can(guid, SI_SPELL_ZAP_CRYSTAL_CORPSE, CastTarget::SelfCast);
+        } else if entry == SI_NPC_FLAMESHOCKER {
             self.do_cast_spell_if_can(guid, SI_SPELL_FLAMESHOCKERS_REVENGE, CastTarget::SelfCast);
-        } else {
-            // Doom arm: camp-aura trap summon.
-            // NEEDS-MAP-HELPER: picks the trap by `HasAura(CAMP_TYPE_*)`;
-            // none found, ghost-ghoul trap kept as the default.
-            self.do_cast_spell_if_can(
-                guid,
-                SI_SPELL_SUMMON_MINION_GHOST_GHOUL,
-                CastTarget::SelfCast,
-            );
         }
     }
 
@@ -5624,12 +6497,16 @@ impl Map {
         guid: ObjectGuid,
         who: ObjectGuid,
     ) {
-        // NEEDS-MAP-HELPER: gates the bait arm on own entry (FLAMESHOCKER);
-        // no entry helper found. Guard/boss check kept via `si_is_guard_or_boss`.
+        // Flameshocker bait (`scourge_invasion.cpp:937-945`): only the
+        // flameshocker baits, and only guards/bosses take it. Guard/boss
+        // check rides `si_is_guard_or_boss`; the drive owns the base
+        // proximity pull.
+        if self.object_entry(guid).unwrap_or(0) != SI_NPC_FLAMESHOCKER {
+            return;
+        }
         if self.si_is_guard_or_boss_entry_of(who) {
             self.attack_start(who, guid);
         }
-        // Base base `move_in_line_of_sight` proximity pull is drive-owned.
     }
 
     /// `ScourgeMinion::IsGuardOrBoss` (988-1000) for a known entry.
@@ -5691,8 +6568,15 @@ impl Map {
                 }
             };
             if due {
-                // NEEDS-MAP-HELPER: clears `IMMUNE_TO_PLAYER` + the summoner
-                // `SetInCombatWithZone`; no unit-flag helper found.
+                // Start-attack (`scourge_invasion.cpp:957-973`): the doom
+                // drops player immunity and the summoner joins the zone
+                // fight. (The summoner-side join rides the existing
+                // zone-combat call; the doom's own combat drive runs below.)
+                let _ = self.object_remove_flag(
+                    guid,
+                    u32::from(offsets::UNIT_FIELD_FLAGS),
+                    crate::state::UNIT_FLAG_IMMUNE_TO_PLAYER,
+                );
                 self.set_in_combat_with_zone(guid);
                 if let Some(s) = self.scourge_minion_state_mut(guid) {
                     s.start_attack_on = false;
@@ -5876,26 +6760,42 @@ impl Map {
             };
             self.do_script_text(text, warlord, None, SI_CHAT_ZONE_YELL);
         }
-        // NEEDS-MAP-HELPER: `do_kill_unit` on every flameshocker in
-        // `m_lFlameshockers`; no damage helper found, despawn approximated.
+        // Death pyre (`scourge_invasion.cpp:1203-1216`): every tracked
+        // flameshocker is killed (`kill_unit` no-ops on the already dead,
+        // the `IsAlive` guard), then the zone's crystal is summoned.
         let flames = self
             .pallid_horror_state_mut(guid)
             .map(|s| std::mem::take(&mut s.flameshockers))
             .unwrap_or_default();
         for flame in flames {
-            self.despawn_creature_now(flame, 0);
+            self.kill_unit(flame, None);
         }
-        // NEEDS-MAP-HELPER: picks the FAINT (28699, Undercity) vs CRACKED
-        // summon spell by `GetZoneId == ZONEID_UNDERCITY` + sets the zone-time
-        // saved var; no zone/saved-var helpers found.
-        let undercity = false;
+        // Crystal + next-attack timer (`:1218-1227`): Undercity raises the
+        // faint crystal, Stormwind the cracked one, and the zone's attack
+        // timer is pushed 45-60 min out.
+        let zone = self
+            .unit_position(guid)
+            .map_or(0, |pos| self.zone_and_area_id(pos).0);
+        let undercity = zone == SI_ZONE_UNDERCITY;
         let crystal = if undercity {
-            28_699
+            SI_SPELL_SUMMON_FAINT_NECROTIC_CRYSTAL
         } else {
             SI_SPELL_CRACKED_CRYSTAL
         };
         self.do_cast_spell_if_can(guid, crystal, CastTarget::SelfCast);
         self.cancel_aura(guid, SI_SPELL_AURA_OF_FEAR);
+        let attack_in = self
+            .rng
+            .urand(SI_CITY_ATTACK_MIN_SECS, SI_CITY_ATTACK_MAX_SECS);
+        let var = if undercity {
+            SI_VAR_UNDERCITY_TIME
+        } else {
+            SI_VAR_STORMWIND_TIME
+        };
+        self.set_saved_variable(
+            var,
+            self.now_unix.saturating_add(u64::from(attack_in)) as u32,
+        );
     }
 
     /// `pallid_horror_summoned_creature_just_died`.
@@ -5925,9 +6825,68 @@ impl Map {
     #[allow(dead_code)] // wired by the remove path (no dispatcher yet)
     #[allow(clippy::unused_self)]
     fn pallid_horror_on_remove_from_world(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: `do_kill_unit` on live flameshockers outside combat;
-        // no damage helper found, despawn approximated in `just_died`.
-        let _ = guid;
+        // Abandoned-pyro cleanup (`scourge_invasion.cpp:1244-1251`): live
+        // tracked flameshockers outside combat are killed, not despawned.
+        let flames = self
+            .pallid_horror_state_mut(guid)
+            .map(|s| std::mem::take(&mut s.flameshockers))
+            .unwrap_or_default();
+        for flame in flames {
+            let fighting =
+                self.unit_victim(flame).is_some() || !self.threat_targets_sorted(flame).is_empty();
+            if self.unit_is_alive(flame) && !fighting {
+                self.kill_unit(flame, None);
+            }
+        }
+    }
+
+    /// Flameshocker spawn pick (`scourge_invasion.cpp:26-56`): an unfriendly
+    /// creature in 533.0 that is LOS-clear, a valid target, in-zone, and
+    /// flameshocker-free, chosen at random. Recorded deviation: the
+    /// `CanSummonGuards` template screen has no carrier (creature templates
+    /// carry no guard-summon flag), so guard-shaped callers are not filtered.
+    fn pallid_flameshocker_spawn_target(&mut self, guid: ObjectGuid) -> Option<ObjectGuid> {
+        let me = self.unit_position(guid)?;
+        let zone = self.zone_and_area_id(me).0;
+        let cands: Vec<(ObjectGuid, Position)> = self
+            .creatures
+            .values()
+            .filter(|c| c.unit.guid() != guid && c.unit.is_alive())
+            .map(|c| (c.unit.guid(), c.unit.world.position()))
+            .collect();
+        let mut pool: Vec<ObjectGuid> = Vec::new();
+        for (cand, p) in cands {
+            let dx = p.x - me.x;
+            let dy = p.y - me.y;
+            let dz = p.z - me.z;
+            if dx * dx + dy * dy + dz * dz > 533.0 * 533.0 {
+                continue;
+            }
+            if self.unit_friendly_to(guid, cand) {
+                continue;
+            }
+            if !self.object_los_clear(guid, cand) {
+                continue;
+            }
+            if !self.unit_valid_attack_target(guid, cand) {
+                continue;
+            }
+            if self.zone_and_area_id(p).0 != zone {
+                continue;
+            }
+            if !self
+                .creatures_with_entry_in_radius(SI_NPC_FLAMESHOCKER, p, 25.0)
+                .is_empty()
+            {
+                continue;
+            }
+            pool.push(cand);
+        }
+        if pool.is_empty() {
+            return None;
+        }
+        let hi = u32::try_from(pool.len() - 1).unwrap_or(0);
+        pool.get(self.rng.urand(0, hi) as usize).copied()
     }
 
     /// `pallid_horror_update` (1285-1288 + events 1291-1357).
@@ -5986,10 +6945,42 @@ impl Map {
             }
         };
         if summon_due {
-            // NEEDS-MAP-HELPER: `select_random_flameshocker_spawn_target`
-            // (guard/boss or victim position) + `GetNearPoint` + summon +
-            // `OnScriptEventHappened(40)` on the spawn; none found. Records the
-            // re-arm only.
+            // Flameshocker muster (`scourge_invasion.cpp:1262-1280`): while the
+            // ring stays under thirty, a spawn target anchors a fresh
+            // flameshocker that starts the 60 s touch/despawn arm (the 40
+            // event is the lane's id for the oracle's `NPC_FLAMESHOCKER`
+            // event).
+            let count = self
+                .pallid_horror_state_mut(guid)
+                .map_or(0, |s| s.flameshockers.len());
+            if count < 30
+                && let Some(target) = self.pallid_flameshocker_spawn_target(guid)
+                && let Some(anchor) = self.unit_position(target)
+            {
+                // `GetNearPoint(5.0, 5.0)` (`:1267`): 5 yd out at angle 5.0.
+                let x = anchor.x + 5.0 * 5.0f32.cos();
+                let y = anchor.y + 5.0 * 5.0f32.sin();
+                let z = self.ground_z(x, y, anchor.z);
+                if let Some(spawn) = self.summon_creature(
+                    SI_NPC_FLAMESHOCKER,
+                    Position::new(x, y, z, anchor.o),
+                    guid,
+                    SI_TEMPSUMMON_TIMED_OR_DEAD,
+                    3_600_000,
+                ) {
+                    self.do_cast_spell_if_can(
+                        spawn,
+                        SI_SPELL_MINION_SPAWN_IN,
+                        CastTarget::SelfCast,
+                    );
+                    self.scourge_minion_on_script_event(spawn, 40);
+                    if let Some(s) = self.pallid_horror_state_mut(guid)
+                        && !s.flameshockers.contains(&spawn)
+                    {
+                        s.flameshockers.push(spawn);
+                    }
+                }
+            }
             if let Some(s) = self.pallid_horror_state_mut(guid) {
                 s.summon_timer_ms = 30_000;
             }
@@ -6041,42 +7032,201 @@ impl Map {
         })
     }
 
-    /// `aq_collector_objective_done`.
-    /// NEEDS-MAP-HELPER: quest-objective read; none found.
-    #[allow(dead_code)] // wired by the quest-objective path (no helper yet)
-    #[allow(clippy::unused_self)]
+    /// Collector team (`world_event_wareffort.cpp:284-293`): the Alliance
+    /// faction templates serve Alliance, everything else Horde.
+    fn aq_collector_team_of(&self, guid: ObjectGuid) -> u32 {
+        let faction = self.unit_faction_template_id(guid);
+        if WE_ALLIANCE_FACTIONS.contains(&faction) {
+            WE_TEAM_ALLIANCE
+        } else {
+            WE_TEAM_HORDE
+        }
+    }
+
+    /// `GetTeamStock` (`world_event_wareffort.cpp:209`): the shared stock
+    /// var for the team, or the item-id var for faction rows.
+    fn aq_collector_stock(&self, item: u32, team: u32) -> u32 {
+        for (shared, _, horde_var, alliance_var, _) in WE_SHARED_OBJECTIVES {
+            if shared == item {
+                let var = if team == WE_TEAM_HORDE {
+                    horde_var
+                } else {
+                    alliance_var
+                };
+                return self.get_saved_variable(var, 0);
+            }
+        }
+        self.get_saved_variable(item, 0)
+    }
+
+    /// `GetActiveTransportEvent` (`world_event_wareffort.cpp:258-270`): the
+    /// highest active DAY1..DAY5, else the gathering terminator.
+    fn aq_collector_transport_event(&self) -> u32 {
+        for event in WE_TRANSPORT_EVENTS.into_iter().rev() {
+            if self.game_event_active(event) {
+                return event;
+            }
+        }
+        87
+    }
+
+    /// `ObjectiveReached(pQuest)` (`world_event_wareffort.cpp:444-500`):
+    /// the quest's first requested item against the shared + faction
+    /// tables; records the resource item/type on a table hit.
     fn aq_collector_objective_quest_done(&mut self, guid: ObjectGuid, quest_id: u32) -> bool {
-        let _ = (guid, quest_id);
+        let team = self.aq_collector_team_of(guid);
+        let Some(item) = self
+            .stores
+            .quest_templates
+            .get(quest_id)
+            .and_then(|q| q.req_item_ids.first().copied())
+        else {
+            return false;
+        };
+        if item == 0 {
+            return false;
+        }
+        for (shared, required, _, _, rtype) in WE_SHARED_OBJECTIVES {
+            if shared == item {
+                if let Some(s) = self.aq_collector_state_mut(guid) {
+                    s.resource_item = item;
+                    s.resource_type = rtype;
+                    s.team = team;
+                }
+                return self.aq_collector_stock(item, team) >= required;
+            }
+        }
+        let table = if team == WE_TEAM_HORDE {
+            WE_HORDE_OBJECTIVES
+        } else {
+            WE_ALLIANCE_OBJECTIVES
+        };
+        for (faction_item, required, rtype) in table {
+            if faction_item == item {
+                if let Some(s) = self.aq_collector_state_mut(guid) {
+                    s.resource_item = item;
+                    s.resource_type = rtype;
+                    s.team = team;
+                }
+                return self.aq_collector_stock(item, team) >= required;
+            }
+        }
         false
     }
 
-    /// `aq_collector_objective_done`.
+    /// `ObjectiveReached()` (`world_event_wareffort.cpp:502-518`): any of
+    /// the collector's quests (starts + ends) whose objective is reached.
     fn aq_collector_objective_done(&mut self, guid: ObjectGuid) -> bool {
-        // NEEDS-MAP-HELPER: reads the per-item/per-team quest relations
-        // (`WarEffortQuest`-objective table) + `ObjectiveReached(pQuest)`; none
-        // found. Fields read so the wiring stays live.
-        let (_item, _rtype, _team) = self
-            .aq_collector_state_mut(guid)
-            .map_or((0, 0, 0), |s| (s.resource_item, s.resource_type, s.team));
+        let entry = self.object_entry(guid).unwrap_or(0);
+        let mut quests: Vec<u32> = self.stores.quest_relations.creature_starts(entry).to_vec();
+        quests.extend(
+            self.stores
+                .quest_relations
+                .creature_ends(entry)
+                .iter()
+                .copied(),
+        );
+        for quest_id in quests {
+            if self.stores.quest_templates.get(quest_id).is_none() {
+                continue;
+            }
+            if self.aq_collector_objective_quest_done(guid, quest_id) {
+                return true;
+            }
+        }
         false
     }
 
-    /// `aq_collector_remove_questgiver`.
-    #[allow(clippy::unused_self)]
+    /// `RemoveQuestGiverFlag` (`world_event_wareffort.cpp:309-310`).
     fn aq_collector_remove_questgiver(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: clears `UNIT_NPC_FLAG_QUESTGIVER`; none found.
-        let _ = guid;
+        let _ = self.object_remove_flag(
+            guid,
+            u32::from(offsets::UNIT_NPC_FLAGS),
+            WE_UNIT_NPC_FLAG_QUESTGIVER,
+        );
     }
 
-    /// `aq_collector_send_world_state` + `StoreData`
-    /// (431-488) + `HandleWarEffortGameObject`:.
+    /// `HandleSupplyObjectSpawn` (`world_event_wareffort.cpp:405-419`):
+    /// the nearest tier GO within 50.0 spawns (14-day respawn) or despawns.
+    /// (`SaveToDB` persistence has no carrier; the world state is enough.)
+    fn aq_collector_supply_spawn(&mut self, guid: ObjectGuid, entry: u32, spawn: bool) {
+        let Some(center) = self.unit_position(guid) else {
+            return;
+        };
+        let Some(go) = self.nearest_gameobject_by_entry(entry, center, WE_SUPPLY_SCAN_RADIUS)
+        else {
+            return;
+        };
+        if spawn {
+            self.do_respawn_gameobject(go, WE_SUPPLY_RESPAWN_SECS);
+        } else {
+            self.despawn_gameobject_now(go);
+        }
+    }
+
+    /// `HandleWarEffortGameObject` (`world_event_wareffort.cpp:345-403`):
+    /// while gathering, each tier shows by progress; once the transports
+    /// run, the active day pins the shown tier.
     fn aq_collector_send_world_state(&mut self, guid: ObjectGuid) {
-        // NEEDS-MAP-HELPER: world-state pushes + saved-var stores +
-        // `HandleWarEffortGameObject` (GO spawn/despawn by progress); none found.
-        // Fields read so the wiring stays live.
-        let (_item, _rtype, _team) = self
+        // The world-state pushes ride the NOTE-10 gossip path (the AI only
+        // stages the supply GOs); the stock stores ride the QuestComplete
+        // path (NOTE-3 census).
+        let (rtype, team) = self
             .aq_collector_state_mut(guid)
-            .map_or((0, 0, 0), |s| (s.resource_item, s.resource_type, s.team));
+            .map_or((WE_TYPE_BAR, WE_TEAM_HORDE), |s| (s.resource_type, s.team));
+        let table = match rtype {
+            WE_TYPE_HERBS => WE_GO_HERBS,
+            WE_TYPE_SKINS => WE_GO_SKINS,
+            WE_TYPE_COOKING => WE_GO_COOKING,
+            WE_TYPE_BANDAGES => WE_GO_BANDAGES,
+            _ => WE_GO_BARS,
+        };
+        if self.aq_collector_transport_event() == 87 {
+            let mut objective = 0;
+            let mut current = 0;
+            for (item, required, _, _, itype) in WE_SHARED_OBJECTIVES {
+                if itype != rtype {
+                    continue;
+                }
+                objective += required;
+                current += self.aq_collector_stock(item, team);
+            }
+            let faction_table = if team == WE_TEAM_HORDE {
+                WE_HORDE_OBJECTIVES
+            } else {
+                WE_ALLIANCE_OBJECTIVES
+            };
+            for (item, required, itype) in faction_table {
+                if itype != rtype {
+                    continue;
+                }
+                objective += required;
+                current += self.aq_collector_stock(item, team);
+            }
+            let mut remaining = objective;
+            for j in (0..table.len()).rev() {
+                let (_, entry, faction) = table[j];
+                if faction != team {
+                    continue;
+                }
+                self.aq_collector_supply_spawn(guid, entry, current >= remaining);
+                remaining = remaining.saturating_sub(objective / 5);
+            }
+        } else {
+            let tier = match self.aq_collector_transport_event() {
+                54 => 5,
+                55 => 4,
+                56 => 3,
+                57 => 2,
+                _ => 1,
+            };
+            for (go_tier, entry, faction) in table {
+                if faction != team {
+                    continue;
+                }
+                self.aq_collector_supply_spawn(guid, entry, tier >= go_tier);
+            }
+        }
     }
 
     /// `aq_collector_gathering`.
@@ -6248,9 +7398,11 @@ impl Map {
                 false
             }
         };
-        if due {
-            // NEEDS-MAP-HELPER: skips targets charmed by the crystal
-            // (`GetCharmGuid`) via `SELECT_FLAG_POLYMORPHED`; none found.
+        // Whisperings (`world_event_wareffort.cpp:793-806`): the 20 s crowd
+        // whisper, fired at once when the charmed unit is polymorphed.
+        // (Supersedes the earlier target-skip draft: the oracle bypasses the
+        // timer on a polymorphed charm, it does not filter the pick.)
+        if due || self.resonating_charm_polymorphed(guid) {
             if let Some(target) = self.select_random_hostile(guid) {
                 let whisper = self
                     .resonating_state_mut(guid)
@@ -6261,6 +7413,37 @@ impl Map {
                 s.whisperings_timer_ms = 20_000;
             }
         }
+    }
+
+    /// Polymorphed-charm bypass (`world_event_wareffort.cpp:797-803`): the
+    /// crystal's `UNIT_FIELD_CHARM` unit carrying a mage-polymorph
+    /// `TRANSFORM` holder fires the whisper at once (same classify as the
+    /// regen lane's polymorph check).
+    fn resonating_charm_polymorphed(&self, guid: ObjectGuid) -> bool {
+        let charm = self.unit_base(guid).map_or(ObjectGuid::EMPTY, |u| {
+            u.world.object.values().get_guid(offsets::UNIT_FIELD_CHARM)
+        });
+        if charm.is_empty() {
+            return false;
+        }
+        self.aura_holders(charm).iter().any(|holder| {
+            let transforms = holder
+                .effects
+                .iter()
+                .flatten()
+                .any(|e| e.aura_type == mangos_spells::defines::aura::TRANSFORM);
+            if !transforms {
+                return false;
+            }
+            self.stores
+                .spells
+                .get(holder.spell_id)
+                .is_some_and(|spell| {
+                    spell.spell_family_name == RESON_SPELLFAMILY_MAGE
+                        && spell.effects[0].apply_aura_name
+                            == mangos_spells::defines::aura::MOD_CONFUSE
+                })
+        })
     }
 
     /// `infantryman_reset` (empty) + `infantryman_reset`.
@@ -6556,9 +7739,9 @@ impl Map {
 
     /// `infantryman_update`: event-gated march + base combat.
     pub(super) fn infantryman_update(&mut self, guid: ObjectGuid, _diff_ms: u32) {
-        // NEEDS-MAP-HELPER: gates on `EVENT_WAR_EFFORT_CH_ATTACK`: /
-        // `FINALBATTLE`:; no game-event helper found, arms run unconditionally.
-        let _ = (WE_EVENT_CH_ATTACK, WE_EVENT_FINALBATTLE);
+        // Wave/final-battle gates (`world_event_wareffort.cpp:918-936`):
+        // the CH attack moves troops into position; the final battle starts
+        // the Saurfang follow (re-seating home first on a fresh start).
         let moved = self.ai.get(&guid).is_some_and(|ai| {
             matches!(
                 &ai.script,
@@ -6570,17 +7753,46 @@ impl Map {
                 ) if s.moved_into_position
             )
         });
-        if !moved {
+        if !moved && self.game_event_active(WE_EVENT_CH_ATTACK) {
             self.infantryman_move_to_wave(guid);
         }
-        // Final-battle arm latches `following` then follows every tick.
-        if let Some(s) = self.infantryman_state_mut(guid) {
-            s.following_saurfang = true;
+        let following = self
+            .infantryman_state_mut(guid)
+            .is_some_and(|s| s.following_saurfang);
+        if !following && self.game_event_active(WE_EVENT_FINALBATTLE) {
+            if !moved {
+                self.infantryman_move_to_wave(guid);
+            }
+            if let Some(s) = self.infantryman_state_mut(guid) {
+                s.following_saurfang = true;
+            }
         }
-        self.infantryman_follow_saurfang(guid);
+        let following = self
+            .infantryman_state_mut(guid)
+            .is_some_and(|s| s.following_saurfang);
+        if following {
+            self.infantryman_follow_saurfang(guid);
+        }
         let Some(_victim) = self.script_combat_drive(guid, true) else {
             return;
         };
+    }
+
+    /// `MoveToWaveBattlePosition` (`world_event_wareffort.cpp:1411-1415`):
+    /// home to the wave-incoming point, then walk it.
+    fn saurfang_move_to_wave(&mut self, guid: ObjectGuid) {
+        self.creature_set_home_position(
+            guid,
+            Position::new(
+                WE_SAURFANG_WAVE_HOME.0,
+                WE_SAURFANG_WAVE_HOME.1,
+                WE_SAURFANG_WAVE_HOME.2,
+                2.6,
+            ),
+        );
+        if self.unit_is_alive(guid) {
+            self.creature_move_home(guid);
+        }
     }
 
     /// Saurfang gate waypoints 0..11.
@@ -6751,8 +7963,10 @@ impl Map {
             };
             if due {
                 let step = self.saurfang_state_mut(guid).map_or(99, |s| s.speech_step);
-                // NEEDS-MAP-HELPER: `broadcast_text_to_zone`; kept as
-                // `do_script_text` zone yell (reviewer to confirm routing).
+                // Recorded deviation: the final-battle speech
+                // (`SendBroadcastTextToWorld`) rides the zone-yell path —
+                // the same map-wide fan-out the `do_script_text` lane
+                // records, since zone ids are not computed.
                 self.do_script_text(
                     Self::saurfang_speech_text(step),
                     guid,
@@ -6769,12 +7983,41 @@ impl Map {
                 }
             }
         }
-        // NEEDS-MAP-HELPER: `EVENT_GATES` / final-battle / cenarion-warn
-        // game-event gates (`DoScriptText(FINAL_BATTLE)`, `SetImmuneToPlayer`,
-        // `MoveToWaveBattlePosition`); none found. Fields read to stay live.
-        let (_warn, _final) = self
+        // Cenarion-hold warn + final battle
+        // (`world_event_wareffort.cpp:1305-1326`): the CH attack seats
+        // Saurfang at the wave position; the final battle immunes, mounts,
+        // and starts the gate speech (re-seating first on a fresh start).
+        let warned = self
             .saurfang_state_mut(guid)
-            .map_or((false, false), |s| (s.cenarion_warn, s.final_battle));
+            .is_some_and(|s| s.cenarion_warn);
+        if !warned && self.game_event_active(WE_EVENT_CH_ATTACK) {
+            self.saurfang_move_to_wave(guid);
+            if let Some(s) = self.saurfang_state_mut(guid) {
+                s.cenarion_warn = true;
+            }
+            return;
+        }
+        let final_battle = self
+            .saurfang_state_mut(guid)
+            .is_some_and(|s| s.final_battle);
+        if !final_battle && self.game_event_active(WE_EVENT_FINALBATTLE) {
+            let _ = self.object_add_flag(
+                guid,
+                u32::from(offsets::UNIT_FIELD_FLAGS),
+                crate::state::UNIT_FLAG_IMMUNE_TO_PLAYER | WE_UNIT_FLAG_IMMUNE_TO_NPC,
+            );
+            if let Some(s) = self.saurfang_state_mut(guid) {
+                s.in_speech = true;
+                s.final_battle = true;
+            }
+            self.unit_mount(guid, 10_278);
+            if !warned {
+                self.saurfang_move_to_wave(guid);
+                if let Some(s) = self.saurfang_state_mut(guid) {
+                    s.cenarion_warn = true;
+                }
+            }
+        }
         // Gate march (1235-1254 region): chain `MovePoint`s while unpaused.
         let marching = self.ai.get(&guid).is_some_and(|ai| {
             matches!(&ai.script, Some(CreatureScriptAi::Saurfang(s)) if s.moving_to_gate && s.move_point_reached && !s.movement_paused)
@@ -6921,8 +8164,9 @@ impl Map {
         if wave > max {
             return;
         }
-        // NEEDS-MAP-HELPER: checks `BATTLE_HAS_BEGUN` + target-zone player
-        // presence; none found, waves run unconditionally.
+        // Waves run unconditionally by design: the oracle
+        // (`cenarionhold_attackAI::UpdateAI`) has no `BATTLE_HAS_BEGUN` or
+        // player-presence gate — the timer alone drives the waves.
         let Some(me) = self.unit_position(guid) else {
             return;
         };
@@ -6968,8 +8212,27 @@ impl Map {
             s.wave_count += 1;
             s.time_until_wave_ms = 60_000;
             if s.wave_count > s.max_wave_count {
-                // NEEDS-MAP-HELPER: writes `m_lastWave` on the saurfang AI;
-                // cross-AI write needs the Saurfang accessor (integrator, NOTE-1).
+                // Last wave (`world_event_wareffort.cpp:1489-1495`): the
+                // nearest Saurfang (533.0) learns the final wave is out.
+                let me = self.unit_position(guid).unwrap_or_default();
+                let saurfang = self
+                    .creatures
+                    .values()
+                    .filter(|c| c.info.entry == WE_NPC_SAURFANG)
+                    .map(|c| {
+                        let p = c.unit.world.position();
+                        let dx = p.x - me.x;
+                        let dy = p.y - me.y;
+                        (c.unit.guid(), dx * dx + dy * dy)
+                    })
+                    .filter(|(_, d)| *d <= 533.0 * 533.0)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(g, _)| g);
+                if let Some(saurfang) = saurfang
+                    && let Some(s) = self.saurfang_state_mut(saurfang)
+                {
+                    s.last_wave = true;
+                }
             }
         }
     }
