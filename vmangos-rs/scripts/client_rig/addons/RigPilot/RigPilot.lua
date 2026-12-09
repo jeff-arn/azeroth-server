@@ -12,6 +12,13 @@
 --   /rig probe                 report which candidate APIs exist
 --   /rig chatlog               enable chat logging, say RIGREADY
 --   /rig sensor <spell> [band] range/health watcher for host casts
+--   /rig loswatch <spell>  same arming, but PASS only on the
+--     line-of-sight UI error (blocked-half proof, JEF-291 D13)
+--   /rig zonewatch          one-shot zone/subzone/minimap/rest
+--     dump (area-flag read proof, JEF-291 D15)
+--   /rig actstate <slot>    one-shot action-button state dump
+--     (usable/mana/range/cooldown/current — the dead-click
+--     oracle, JEF-291 D40 pyroblast)
 --   /rig resetwatch <spell>   readiness gate between cases (JEF-262)
 --   /rig release              SpellStopCasting + ClearTarget (JEF-262)
 --   /rig buffwatch [texture]   self-buff gain watcher (aura family);
@@ -130,8 +137,9 @@ local PROBE_APIS = {
     "FollowUnit", "CastSpellByName", "CastSpell", "TargetNearestEnemy",
     "TargetByName", "CheckInteractDistance", "IsActionInRange",
     "IsSpellInRange", "GetSpellName", "GetSpellCooldown",
-    "GetSpellTexture", "GetActionTexture",
-    "IsCurrentAction", "UnitCastingInfo", "ClearTarget",
+    "GetSpellTexture", "GetActionTexture", "HasAction",
+    "IsCurrentAction", "IsUsableAction", "GetActionCooldown",
+    "UnitCastingInfo", "ClearTarget",
     "SpellStopCasting", "SpellIsTargeting", "TargetLastEnemy",
     "UnitExists", "UnitHealth", "UnitHealthMax", "UnitMana",
     "UnitManaMax", "UnitRage", "UnitEnergy",
@@ -142,7 +150,9 @@ local PROBE_APIS = {
     "GetNumLootItems", "GetLootSlotInfo",
     "GetCorpseMapPosition", "RepopMe", "RetrieveCorpse", "AcceptQuest",
     "GetPlayerFacing", "GetPlayerMapPosition", "SetMapToCurrentZone",
-    "GetZoneText", "LoggingChat", "SendChatMessage",
+    "GetZoneText", "GetSubZoneText", "GetMinimapZoneText",
+    "GetRestState", "IsResting",
+    "LoggingChat", "SendChatMessage",
 }
 
 local function probe()
@@ -533,6 +543,106 @@ local function startSensor(spell, band)
         "JOB|SENSOR|" .. spell .. "|band=" .. tostring(job.band) ..
         "|slot=" .. tostring(job.slot)
     )
+end
+
+-- Loswatch (JEF-291 D13 blocked-LOS family): same arming as the
+-- sensor (target held, exact range oracle on the spell's slot)
+-- but the terminal is a SILENT window, never damage. The 5875
+-- client never surfaces SMSG_CAST_RESULT (the out-of-range
+-- Fire Blast runs show zero UI errors), so a wall block has no
+-- positive client event: the blocked proof is range proven
+-- (sawRange) plus no START plus no damage across the window.
+-- A dead click path or buried spawn cannot mint it either —
+-- those never arm sawRange — and any START or damage fails
+-- fast (unblocked arms below). The timeout mints the blocked
+-- PASS only on silence.
+local function startLoswatch(spell)
+    job = {
+        mode = "loswatch",
+        spell = spell,
+        slot = findActionSlot(spell),
+        deadline = GetTime() + 60,
+        castAt = 0,
+        nextState = 0,
+    }
+    setStatus(0, 0, 0)
+    emit("JOB|LOSWATCH|" .. spell .. "|slot=" .. tostring(job.slot))
+end
+
+-- Zonewatch (JEF-291 D15 area-flag family): one-shot dump of the
+-- client's resolved zone texts at the arranged spot. No job, no
+-- verdict — the host pins the expected zone text post-logout.
+-- All calls go through callGlobal + pcall, so a missing API on
+-- build 5875 degrades to "?" instead of erroring the handler.
+local function dumpZone()
+    local zone, sub, mini, rest = "?", "?", "?", "?"
+    local zf = callGlobal("GetZoneText")
+    if zf then
+        local ok, v = pcall(zf)
+        if ok and v then zone = tostring(v) end
+    end
+    local sf = callGlobal("GetSubZoneText")
+    if sf then
+        local ok, v = pcall(sf)
+        if ok and v then sub = tostring(v) end
+    end
+    local mf = callGlobal("GetMinimapZoneText")
+    if mf then
+        local ok, v = pcall(mf)
+        if ok and v then mini = tostring(v) end
+    end
+    local rf = callGlobal("GetRestState")
+    if rf then
+        local ok, v = pcall(rf)
+        if ok and v then rest = tostring(v) end
+    else
+        local ir = callGlobal("IsResting")
+        if ir then
+            local ok, v = pcall(ir)
+            if ok then rest = tostring(v) end
+        end
+    end
+    emit("ZONE|zone=" .. zone .. "|sub=" .. sub .. "|mini=" .. mini .. "|rest=" .. rest)
+end
+
+-- Actstate (JEF-291 D40 dead-click oracle): one-shot dump of the
+-- action button state for a 1-based action slot — the same
+-- facts the stock button art summarizes. No job, no verdict.
+-- All calls go through callGlobal + pcall, so a missing API on
+-- build 5875 degrades to "?" instead of erroring the handler.
+local function dumpActstate(slot)
+    slot = tonumber(slot)
+    local usable, nomana, rng, cd, cur = "?", "?", "?", "?", "?"
+    local hasAction = callGlobal("HasAction")
+    if hasAction and slot then
+        local ok, v = pcall(hasAction, slot)
+        if ok then usable = tostring(v) end
+    end
+    local isUsable = callGlobal("IsUsableAction")
+    if isUsable and slot then
+        local ok, u, m = pcall(isUsable, slot)
+        if ok then
+            usable = tostring(u)
+            nomana = tostring(m)
+        end
+    end
+    local inRange = callGlobal("IsActionInRange")
+    if inRange and slot then
+        local ok, v = pcall(inRange, slot)
+        if ok then rng = tostring(v) end
+    end
+    local getCd = callGlobal("GetActionCooldown")
+    if getCd and slot then
+        local ok, s, d, e = pcall(getCd, slot)
+        if ok then cd = tostring(s) .. "/" .. tostring(d) .. "/" .. tostring(e) end
+    end
+    local current = callGlobal("IsCurrentAction")
+    if current and slot then
+        local ok, v = pcall(current, slot)
+        if ok then cur = tostring(v) end
+    end
+    emit("ACTSTATE|slot=" .. tostring(slot) .. "|usable=" .. usable ..
+        "|nomana=" .. nomana .. "|range=" .. rng .. "|cd=" .. cd .. "|current=" .. cur)
 end
 
 -- Buffwatch (JEF-261 aura family, self side; JEF-272 gates the
@@ -1058,6 +1168,13 @@ local function sensorTick()
             finish(true, "sensor|" .. job.spell .. "|target-gone-after-band")
             return
         end
+        -- Loswatch: Fire Blast cannot one-shot the 100-HP
+        -- dummy, so a clearing target means the fixture moved
+        -- under us — fail, never pass.
+        if job.mode == "loswatch" then
+            finish(false, "loswatch|target-cleared|spell=" .. tostring(job.spell))
+            return
+        end
         -- Xpwatch: a clearing kill starts the XP grace window
         -- instead of passing — the verdict needs the XP rise —
         -- and records the kill credit the rise must tie to.
@@ -1081,6 +1198,15 @@ local function sensorTick()
     else
         setStatus(1, 0, 0)
     end
+    -- Loswatch unblocked arms (JEF-291 D13): any START or any
+    -- damage means the wall did NOT block — fail fast with
+    -- the evidence. The silent-window PASS can only mint on
+    -- the timeout below.
+    if job.mode == "loswatch" and job.sawStart then
+        finish(false, "loswatch|unblocked-start|spell=" .. tostring(job.spell) ..
+            "|target=" .. targetName())
+        return
+    end
     -- Damage terminals belong to sensor mode only: xpwatch
     -- must not pass on a health drop or a clearing kill without
     -- the XP rise (checked above).
@@ -1090,7 +1216,7 @@ local function sensorTick()
     end
     -- Instant abilities may not fire SPELLCAST_* in 1.12, so a
     -- target health drop is an independent success signal.
-    if job.mode == "sensor" and hasTarget then
+    if (job.mode == "sensor" or job.mode == "loswatch") and hasTarget then
         local healthFn = callGlobal("UnitHealth")
         local deadFn = callGlobal("UnitIsDead")
         local health = healthFn and healthFn("target") or nil
@@ -1099,6 +1225,12 @@ local function sensorTick()
         end
         if (deadFn and deadFn("target"))
             or (health and job.baseHealth and health < job.baseHealth) then
+            if job.mode == "loswatch" then
+                job.sawDamage = true
+                finish(false, "loswatch|unblocked-damage|spell=" .. tostring(job.spell) ..
+                    "|target=" .. targetName())
+                return
+            end
             finish(true, "sensor|" .. job.spell .. "|target-health-drop")
             return
         end
@@ -1340,6 +1472,12 @@ frame:SetScript("OnEvent", function()
         emit("EVENT|" .. ev .. "|" .. tostring(arg1 or ""))
         if job and ev == "SPELLCAST_START" then
             job.castAt = GetTime()
+            -- Loswatch unblocked arm (JEF-291 D13): any START
+            -- fails the blocked proof — the sensorTick arm
+            -- below re-checks every tick as backstop.
+            if job.mode == "loswatch" then
+                job.sawStart = true
+            end
         end
         -- Channel flag + cost anchor for manawatch (Evocation):
         -- the PASS needs both, so both are captured here.
@@ -1367,6 +1505,19 @@ frame:SetScript("OnEvent", function()
         emit("EVENT|UI_ERROR|" .. tostring(arg1 or ""))
         if job and job.mode == "castself" and job.castAt and job.castAt > 0 then
             finish(false, "castself|" .. job.spell .. "|" .. tostring(arg1 or "ui-error"))
+        end
+        -- JEF-291 D13, opportunistic only: some clients render
+        -- SMSG_CAST_RESULT as a UI error, but build 5875 does
+        -- NOT (out-of-range runs show zero UI errors) — the
+        -- timeout verdict below is the real blocked proof on
+        -- this build. Kept so a surfacing client fast-passes
+        -- instead of waiting out the window.
+        if job and job.mode == "loswatch" and job.sawRange then
+            local msg = string.lower(tostring(arg1 or ""))
+            if string.find(msg, "line of sight", 1, true) then
+                finish(true, "loswatch|los-blocked|spell=" .. tostring(job.spell) ..
+                    "|target=" .. targetName() .. "|error=" .. tostring(arg1 or ""))
+            end
         end
     elseif ev == "PLAYER_TARGET_CHANGED" then
         local nameFn = callGlobal("UnitName")
@@ -1399,6 +1550,22 @@ frame:SetScript("OnUpdate", function()
         return
     end
     if GetTime() > job.deadline then
+        -- Loswatch silent-window verdict (JEF-291 D13): range
+        -- proven plus no START plus no damage across the whole
+        -- window is the blocked proof — the 5875 client offers
+        -- no positive block event. Anything else fails loud.
+        if job.mode == "loswatch" then
+            if job.sawRange and not job.sawStart and not job.sawDamage then
+                finish(true, "loswatch|blocked|spell=" .. tostring(job.spell) ..
+                    "|target=" .. targetName())
+            else
+                finish(false, "loswatch|silent-window-broken|spell=" .. tostring(job.spell) ..
+                    "|sawRange=" .. tostring(job.sawRange) ..
+                    "|sawStart=" .. tostring(job.sawStart) ..
+                    "|sawDamage=" .. tostring(job.sawDamage))
+            end
+            return
+        end
         finish(false, (job.mode or "?") .. "|" .. (job.spell or "") .. "|timeout")
         return
     end
@@ -1406,7 +1573,7 @@ frame:SetScript("OnUpdate", function()
         approachTick()
     elseif job.mode == "resetwatch" then
         resetwatchTick()
-    elseif job.mode == "sensor" or job.mode == "xpwatch" then
+    elseif job.mode == "sensor" or job.mode == "xpwatch" or job.mode == "loswatch" then
         sensorTick()
     elseif job.mode == "buffwatch" then
         buffwatchTick()
@@ -1440,6 +1607,15 @@ SlashCmdList["RIGPILOT"] = function(msg)
             startSensor(spell, tonumber(band))
         else
             startSensor(rest)
+        end
+    elseif cmd == "loswatch" and rest ~= "" then
+        startLoswatch(rest)
+    elseif cmd == "zonewatch" then
+        dumpZone()
+    elseif cmd == "actstate" and rest ~= "" then
+        local _, _, slot = string.find(rest, "^(%d+)")
+        if slot then
+            dumpActstate(slot)
         end
     elseif cmd == "resetwatch" and rest ~= "" then
         local spell = string.gsub(rest, "%s+target$", "")
