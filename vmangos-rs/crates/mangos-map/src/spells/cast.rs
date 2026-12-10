@@ -2140,6 +2140,15 @@ impl Map {
             }
         }
 
+        // Success `SMSG_CAST_RESULT` (`Spell.cpp:3823`): spell id +
+        // status 0, ahead of `SMSG_SPELL_GO`. Player casters only
+        // (`send_to_player` drops non-players); never for triggered
+        // casts. The stock client needs this to close the cast bar
+        // (`SPELLCAST_STOP`); without it the bar holds full and the
+        // next cast fails locally (JEF-299).
+        if !cast.triggered {
+            self.send_cast_result(caster, spell.id, 0);
+        }
         self.send_spell_go(caster, &cast, &spell, &hits, &misses);
         // Script on-hit miss path.
         if cast.can_trigger_procs {

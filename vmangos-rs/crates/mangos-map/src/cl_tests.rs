@@ -962,6 +962,60 @@ fn go_rest_after_misses(rest: &[u8], misses: usize) -> &[u8] {
     cur
 }
 
+/// JEF-299: a successful timed cast sends success `SMSG_CAST_RESULT`
+/// (spell id + status 0, `Spell.cpp:3823`) ahead of `SMSG_SPELL_GO`.
+/// The stock client needs it to fire `SPELLCAST_STOP` and clear the
+/// cast bar; without it the bar holds full and the next cast fails
+/// locally with zero client-to-server bytes.
+#[test]
+fn successful_cast_sends_cast_result_before_go() {
+    use mangos_protocol::opcode_table::opcode_id;
+
+    use crate::map::MapEvent;
+
+    let Fight {
+        mut map,
+        caster,
+        hogger,
+        ..
+    } = setup();
+
+    start_fireball(&mut map, caster, hogger);
+    let _ = map.drain_events();
+    let mut order: Vec<(u16, Vec<u8>)> = Vec::new();
+    for _ in 0..200 {
+        let now_ms = map.now_ms + 50;
+        map.tick(50, now_ms, 1_800_000_000);
+        for event in map.drain_events() {
+            if let MapEvent::Packet { packet, .. } = event {
+                let op = packet.opcode();
+                if op == opcode_id::SMSG_CAST_RESULT || op == opcode_id::SMSG_SPELL_GO {
+                    order.push((op, packet.body().to_vec()));
+                }
+            }
+        }
+        if order.iter().any(|(op, _)| *op == opcode_id::SMSG_SPELL_GO) {
+            break;
+        }
+    }
+    let go_pos = order
+        .iter()
+        .position(|(op, _)| *op == opcode_id::SMSG_SPELL_GO)
+        .expect("finished cast emits SMSG_SPELL_GO");
+    let (result_pos, result_body) = order
+        .iter()
+        .enumerate()
+        .find_map(|(i, (op, body))| (*op == opcode_id::SMSG_CAST_RESULT).then_some((i, body)))
+        .expect("finished cast emits success SMSG_CAST_RESULT");
+    let mut expected = FIREBALL_SPELL.to_le_bytes().to_vec();
+    expected.push(0);
+    assert_eq!(
+        result_body, &expected,
+        "success CAST_RESULT is spell id + status 0"
+    );
+    assert!(result_pos < go_pos, "CAST_RESULT must precede SPELL_GO");
+}
+
 /// JEF-232: the stock 1.12.1 client parses `SMSG_SPELL_START` /
 /// `SMSG_SPELL_GO` at fixed offsets (`Spell::SendSpellStart` /
 /// `SendSpellGo` + `WriteSpellGoTargets`): item-or-caster guid,
