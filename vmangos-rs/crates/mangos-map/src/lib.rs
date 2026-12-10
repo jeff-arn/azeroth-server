@@ -223,6 +223,9 @@ mod murkdeep_tests;
 mod talent_spec_tests;
 
 #[cfg(test)]
+mod skill_train_tests;
+
+#[cfg(test)]
 mod s8_follower_dispatch_tests;
 
 #[cfg(test)]

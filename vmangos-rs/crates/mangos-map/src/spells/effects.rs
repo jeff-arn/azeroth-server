@@ -187,7 +187,7 @@ impl Map {
     /// by the A=6 explicit-unit arm (S16); this helper
     /// also serves the A in {0,18,17} arm.
     fn b_area_fill(
-        &self,
+        &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
         eff_index: usize,
@@ -198,25 +198,53 @@ impl Map {
         match b {
             tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC => {
                 let center = self.world_object_position(caster).unwrap_or_default();
-                Some(self.units_around(caster, center, radius, true))
+                let mut found = self.units_around(caster, center, radius, true);
+                self.retain_aoe_los_visible(caster, spell, &mut found);
+                Some(found)
             }
             tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC => {
                 let center = self.world_object_position(caster).unwrap_or_default();
-                Some(self.units_around(caster, center, radius, false))
+                let mut found = self.units_around(caster, center, radius, false);
+                self.retain_aoe_los_visible(caster, spell, &mut found);
+                Some(found)
             }
             tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC => {
                 let center = self.cast_dest(caster, spell, target);
-                Some(self.units_around(caster, center, radius, true))
+                let mut found = self.units_around(caster, center, radius, true);
+                self.retain_aoe_los_visible(caster, spell, &mut found);
+                Some(found)
             }
             tgt::ENUM_UNITS_FRIEND_AOE_AT_DEST_LOC => {
                 let center = self.cast_dest(caster, spell, target);
-                Some(self.units_around(caster, center, radius, false))
+                let mut found = self.units_around(caster, center, radius, false);
+                self.retain_aoe_los_visible(caster, spell, &mut found);
+                Some(found)
             }
             tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC | tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC => {
                 Some(self.group_fill_targets(caster, spell, radius, false, true, true))
             }
             _ => None,
         }
+    }
+
+    /// AoE-fill LOS skip (`FillAreaTargets`,
+    /// `Spell.cpp:8208-8212`, via the notifier gate at
+    /// `:7977/:7994` and the `:8152` skip): drops
+    /// candidates the affective caster cannot see, unless
+    /// the spell ignores LOS. Party/raid fills ride
+    /// `FillRaidOrPartyTargets` (`:8215`), which has no
+    /// such gate, and stay unfiltered — as do the
+    /// chain-jump arms, which gate LOS per jump.
+    fn retain_aoe_los_visible(
+        &mut self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        targets: &mut Vec<ObjectGuid>,
+    ) {
+        if spell.ignore_line_of_sight() {
+            return;
+        }
+        targets.retain(|candidate| self.object_los_clear(caster, *candidate));
     }
 
     /// Chain-jump target fill (`FillTargetMap`,
@@ -723,7 +751,9 @@ impl Map {
                 } else {
                     self.cast_dest(caster, spell, target)
                 };
-                self.units_around(caster, center, radius, true)
+                let mut found = self.units_around(caster, center, radius, true);
+                self.retain_aoe_los_visible(caster, spell, &mut found);
+                found
             }
             tgt::ENUM_UNITS_ENEMY_IN_CONE | tgt::ENUM_UNITS_ENEMY_IN_CONE_54 => {
                 // Cone fill (`Spell.cpp:2710` covers 24;
@@ -740,7 +770,8 @@ impl Map {
                     spell.range_max(&self.stores.spells.tables)
                 };
                 let angle = self.stores.spells.cone_angle(spell.id);
-                self.units_around(caster, center, radius, true)
+                let mut found = self
+                    .units_around(caster, center, radius, true)
                     .into_iter()
                     .filter(|g| {
                         if angle > 0.0 {
@@ -751,7 +782,9 @@ impl Map {
                             false
                         }
                     })
-                    .collect()
+                    .collect::<Vec<_>>();
+                self.retain_aoe_los_visible(caster, spell, &mut found);
+                found
             }
             tgt::ENUM_UNITS_FRIEND_AOE_AT_DEST_LOC | tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC => {
                 let center = if mode == tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC {
@@ -759,7 +792,9 @@ impl Map {
                 } else {
                     self.cast_dest(caster, spell, target)
                 };
-                self.units_around(caster, center, radius, false)
+                let mut found = self.units_around(caster, center, radius, false);
+                self.retain_aoe_los_visible(caster, spell, &mut found);
+                found
             }
             // Unit-party: the explicit unit target when it
             // shares the caster's group — never the caster
@@ -809,7 +844,9 @@ impl Map {
                 // Hostiles around the caster
                 // (`Spell.cpp:2647`).
                 let center = self.world_object_position(caster).unwrap_or_default();
-                self.units_around(caster, center, radius, true)
+                let mut found = self.units_around(caster, center, radius, true);
+                self.retain_aoe_los_visible(caster, spell, &mut found);
+                found
             }
             tgt::UNIT_ENEMY_NEAR_CASTER | tgt::UNIT_FRIEND_NEAR_CASTER => {
                 // Chain-jump select (`Spell.cpp:2183` /
@@ -973,11 +1010,16 @@ impl Map {
                     let mut all = self.units_around(caster, center, radius, true);
                     all.extend(self.units_around(caster, center, radius, false));
                     all.retain(|g| *g != caster);
+                    self.retain_aoe_los_visible(caster, spell, &mut all);
                     self.filter_script_aoe_targets(spell.id, eff_index, all)
                 } else if target_b == tgt::ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC {
-                    self.units_around(caster, center, radius, true)
+                    let mut found = self.units_around(caster, center, radius, true);
+                    self.retain_aoe_los_visible(caster, spell, &mut found);
+                    found
                 } else if target_b == tgt::ENUM_UNITS_FRIEND_AOE_AT_SRC_LOC {
-                    self.units_around(caster, center, radius, false)
+                    let mut found = self.units_around(caster, center, radius, false);
+                    self.retain_aoe_los_visible(caster, spell, &mut found);
+                    found
                 } else if target_b == tgt::ENUM_UNITS_PARTY_AOE_AT_SRC_LOC
                     || target_b == tgt::ENUM_UNITS_PARTY_AOE_AT_DEST_LOC
                 {
@@ -1011,6 +1053,7 @@ impl Map {
                     let mut all = self.units_around(caster, center, radius, true);
                     all.extend(self.units_around(caster, center, radius, false));
                     all.retain(|g| *g != caster);
+                    self.retain_aoe_los_visible(caster, spell, &mut all);
                     self.filter_script_aoe_targets(spell.id, eff_index, all)
                 }
             }
@@ -1380,6 +1423,8 @@ impl Map {
                 // `deferred.spells`, which the save diff
                 // persists as `character_spell` inserts;
                 // pet branch unmodeled (no pet runtime).
+                // The taught spell also grants its trained
+                // skills (`UpdateSpellTrainedSkills`).
                 effect::LEARN_SPELL => {
                     if victim.is_player() && eff.trigger_spell != 0 {
                         let learned = eff.trigger_spell;
@@ -1388,11 +1433,45 @@ impl Map {
                             .get_mut(&victim)
                             .is_some_and(|entry| entry.player.learn_spell(learned));
                         if fresh {
+                            if let Some(entry) = self.players.get_mut(&victim) {
+                                entry.player.update_spell_trained_skills(
+                                    learned,
+                                    true,
+                                    &self.stores.spells,
+                                    Some(&self.stores.skills),
+                                );
+                            }
                             let mut payload = PacketWriter::new();
                             payload.write_u32_le(learned);
                             let packet =
                                 WorldPacket::with_body(op::SMSG_LEARNED_SPELL, payload.into_vec());
                             self.send_to_player(victim, packet);
+                        }
+                    }
+                }
+                // Skill-step (`EffectLearnSkill`): the misc value
+                // names the skill, the effect value the step;
+                // negative values teach nothing.
+                effect::SKILL_STEP => {
+                    if victim.is_player() {
+                        let skill = u32::try_from(eff.misc_value).unwrap_or(0);
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        ) as i32;
+                        if value >= 0
+                            && let Some(entry) = self.players.get_mut(&victim)
+                        {
+                            entry.player.apply_skill_step(
+                                skill,
+                                value as u32,
+                                Some(&self.stores.skills),
+                            );
                         }
                     }
                 }

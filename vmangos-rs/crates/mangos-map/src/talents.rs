@@ -8,8 +8,10 @@
 //! - Recorded deviation S19g: no non-talent spellbook supersede on learn
 //!   (rank chains learned via trainer keep every rank row; the reference
 //!   deactivates replaced ranks and sends `SMSG_SUPERCEDED_SPELL`).
-//! - S19g follow-up JEF-290: dependent-spell autolearn and trained-skill
-//!   updates on learn/remove (no dependent-spell store yet).
+//! - S19g follow-up JEF-290, trained-skill half done (JEF-269):
+//!   learn/remove run `UpdateSpellTrainedSkills` and the cast-time
+//!   learn/skill-step effects grant skills; dependent-spell
+//!   autolearn is still open (no dependent-spell store yet).
 //! - Recorded deviation S19g: no pet reagent return on the reset unsummon
 //!   (as in `taxi.rs`).
 
@@ -26,6 +28,8 @@ use crate::spells::{CastOptions, CastTarget};
 
 /// `GOLD` (10000 copper).
 const GOLD: u64 = 10_000;
+/// `SKILL_CATEGORY_WEAPON`.
+const SKILL_CATEGORY_WEAPON: i32 = 6;
 /// `MONTH` in seconds.
 const MONTH_SECS: u64 = 30 * 24 * 60 * 60;
 /// `SPELL_ATTR_PASSIVE`.
@@ -182,6 +186,17 @@ impl Map {
         if !fresh {
             return false;
         }
+        // Trained skills of the new spell (`UpdateSpellTrainedSkills`
+        // apply arm), e.g. the first rank of a weapon or armor
+        // proficiency.
+        if let Some(entry) = self.players.get_mut(&guid) {
+            entry.player.update_spell_trained_skills(
+                spell_id,
+                true,
+                &self.stores.spells,
+                Some(&self.stores.skills),
+            );
+        }
         let mut writer = PacketWriter::new();
         writer.write_u32_le(spell_id);
         let packet = WorldPacket::with_body(opcode_id::SMSG_LEARNED_SPELL, writer.into_vec());
@@ -206,7 +221,7 @@ impl Map {
             .stores
             .spells
             .get(spell_id)
-            .is_some_and(|s| s.effects.iter().any(|e| e.effect == 44));
+            .is_some_and(|s| s.effects.iter().any(|e| e.effect == effect::SKILL_STEP));
         if has_learn_effect || has_skill_step || self.need_cast_passive_at_learn(spell_id) {
             let _ = self.cast_spell(
                 guid,
@@ -236,6 +251,47 @@ impl Map {
         });
         if !removed {
             return false;
+        }
+        // Trained skills of the removed spell (`UpdateSpellTrainedSkills`
+        // unapply arm): race/class skills drop, weapon values are
+        // remembered for the re-grant. Losing a weapon skill drops
+        // newly-unusable weapons (`AutoUnequipWeaponsIfNeed`).
+        let weapon_skills_before: Vec<u32> = self
+            .players
+            .get(&guid)
+            .map(|entry| {
+                entry
+                    .player
+                    .deferred
+                    .skills
+                    .iter()
+                    .filter(|row| {
+                        self.stores.skills.category(row.skill) == Some(SKILL_CATEGORY_WEAPON)
+                    })
+                    .map(|row| row.skill)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(entry) = self.players.get_mut(&guid) {
+            entry.player.update_spell_trained_skills(
+                spell_id,
+                false,
+                &self.stores.spells,
+                Some(&self.stores.skills),
+            );
+        }
+        let lost_weapon_skill = self.players.get(&guid).is_some_and(|entry| {
+            weapon_skills_before.iter().any(|skill| {
+                !entry
+                    .player
+                    .deferred
+                    .skills
+                    .iter()
+                    .any(|row| row.skill == *skill)
+            })
+        });
+        if lost_weapon_skill {
+            self.auto_unequip_weapons_if_need(guid);
         }
         self.remove_auras_due_to_spell(guid, spell_id);
         let talent_cost = self.stores.spells.talent_spell_cost(spell_id);

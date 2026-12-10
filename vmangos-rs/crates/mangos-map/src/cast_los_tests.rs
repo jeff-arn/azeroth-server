@@ -4,16 +4,23 @@
 //! opt-out), ground-destination LOS (`:5797`, player casters),
 //! resurrect-corpse LOS (`:5916`), the `CheckRange` facing gate
 //! (combat range any caster, face-target custom player-only,
-//! `UNIT_NOT_INFRONT`), and the `Attributes == 0x150010`
-//! target-faces-caster shape (`NOT_INFRONT`).
+//! `UNIT_NOT_INFRONT`), the `Attributes == 0x150010`
+//! target-faces-caster shape (`NOT_INFRONT`), the `CheckRange`
+//! minimum-range gate (`TOO_CLOSE`), and the `FillAreaTargets`
+//! LOS skip (`:8152`) with its `IGNORE_LINE_OF_SIGHT` opt-out.
 //!
 //! Behavior pins: open rays start; a synthetic wall (one
 //! triangle pair in a hand-built `.vmtree`/`.vmtile`/`.vmo`
 //! set, internal coords via the same `INTERNAL_MID` formula)
 //! blocks unit, dest, and corpse rays with
-//! `FAILED_LINE_OF_SIGHT`; missing tiles and disabled calc
-//! fail open; triggered/self/ignore-attribute casts skip the
-//! unit gate; creature dest casts skip the player-only gate.
+//! `FAILED_LINE_OF_SIGHT`; a summoned dynamic-GO wall with no
+//! static tree blocks the unit ray the same way (S3 half);
+//! missing tiles and disabled calc fail open;
+//! triggered/self/ignore-attribute casts skip the unit gate;
+//! creature dest casts skip the player-only gate; inside-min
+//! victims fail `TOO_CLOSE` (max, then min, then face; self
+//! casts exempt; bounding radii widen the min); `AoE` fills
+//! drop LOS-blocked candidates unless the spell ignores LOS.
 //! No DB, no extracted client data (fixture stores only).
 
 use std::collections::HashMap;
@@ -25,9 +32,11 @@ use mangos_entities::corpse::{Corpse, CorpseAppearance, CorpseType};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
+use mangos_protocol::update_field_table::offsets;
 use mangos_spells::defines::{cast_result, effect, target as tgt};
 use mangos_spells::entry::{RangeEntry, SpellEffectData, SpellEntry};
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+use mangos_world_data::gameobject_template::{GameObjectInfo, GameObjectTemplates};
 use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons, RespawnTimes};
 
 use crate::WorldRng;
@@ -50,12 +59,27 @@ const LOS_FACE_SPELL: u32 = 92_005;
 const LOS_ATTR_SPELL: u32 = 92_006;
 /// Creature template entry for victims/casters.
 const LOS_VICTIM_ENTRY: u32 = 92_010;
+/// Stand-in min-range unit spell (face-target-custom,
+/// so the min-before-face order pins).
+const LOS_MIN_SPELL: u32 = 92_011;
+/// Stand-in dest-AoE spell (effect radius row
+/// `LOS_AOE_RADIUS`).
+const LOS_AOE_SPELL: u32 = 92_012;
+/// `IGNORE_LINE_OF_SIGHT` twin of the dest-AoE spell.
+const LOS_AOE_IGNORE_SPELL: u32 = 92_013;
 /// Stand-in pet-target spell (first-effect A = PET).
 const LOS_PET_SPELL: u32 = 92_007;
 /// Stand-in next-swing combat spell.
 const LOS_SWING_SPELL: u32 = 92_008;
 /// Spell range row shared by the fixtures.
 const LOS_RANGE: u32 = 77;
+/// Min-range row (5-yard min, 30-yard max).
+const LOS_MIN_RANGE: u32 = 78;
+/// Effect radius row for the dest-AoE fixtures.
+const LOS_AOE_RADIUS: u32 = 9;
+/// Wall gameobject entry/display for the dynamic half.
+const LOS_WALL_GO_ENTRY: u32 = 92_020;
+const LOS_WALL_DISPLAY: u32 = 2000;
 
 fn w_u8(v: &mut Vec<u8>, x: u8) {
     v.push(x);
@@ -181,6 +205,68 @@ fn write_wall_vmaps(dir: &Path) {
     std::fs::write(dir.join("wall.vmo"), &vmo).expect("vmo");
 }
 
+/// Dynamic-only vmaps dir: the same wall quad under the
+/// `go_wall` dynamic name plus its model-list row, with
+/// no static tree — so a blocked ray proves the
+/// dynamic half alone (S3).
+fn dyn_wall_dir(tag: &str) -> PathBuf {
+    let mut dir = std::env::temp_dir();
+    dir.push(format!("cast_los_dyn_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dyn wall dir");
+    let mut vmo = Vec::new();
+    vmo.extend_from_slice(b"VMAP_7.0");
+    vmo.extend_from_slice(b"WMOD");
+    w_u32(&mut vmo, 4);
+    w_u32(&mut vmo, 7); // root_wmo_id
+    vmo.extend_from_slice(b"GMOD");
+    w_u32(&mut vmo, 1);
+    w_aabox(&mut vmo, (0.0, -5.0, -25.0), (0.0, 5.0, 25.0));
+    w_u32(&mut vmo, 0); // mogp_flags
+    w_u32(&mut vmo, 0); // group_wmo_id
+    vmo.extend_from_slice(b"VERT");
+    w_u32(&mut vmo, 16);
+    w_u32(&mut vmo, 4);
+    w_vec3(&mut vmo, 0.0, -5.0, -25.0);
+    w_vec3(&mut vmo, 0.0, 5.0, -25.0);
+    w_vec3(&mut vmo, 0.0, 5.0, 25.0);
+    w_vec3(&mut vmo, 0.0, -5.0, 25.0);
+    vmo.extend_from_slice(b"TRIM");
+    w_u32(&mut vmo, 24);
+    w_u32(&mut vmo, 2);
+    for idx in [0u32, 1, 2, 0, 2, 3] {
+        w_u32(&mut vmo, idx);
+    }
+    vmo.extend_from_slice(b"MBIH");
+    w_bih(
+        &mut vmo,
+        (0.0, -5.0, -25.0),
+        (0.0, 5.0, 25.0),
+        &[3 << 30, 2, 0],
+        &[0, 1],
+    );
+    vmo.extend_from_slice(b"LIQU");
+    w_u32(&mut vmo, 0);
+    vmo.extend_from_slice(b"GBIH");
+    w_bih(
+        &mut vmo,
+        (0.0, 0.0, 0.0),
+        (0.0, 0.0, 0.0),
+        &[3 << 30, 0, 0],
+        &[],
+    );
+    std::fs::write(dir.join("go_wall.vmo"), &vmo).expect("vmo");
+    let mut list = Vec::new();
+    w_u32(&mut list, LOS_WALL_DISPLAY);
+    let name = b"go_wall";
+    w_u32(&mut list, name.len() as u32);
+    list.extend_from_slice(name);
+    w_vec3(&mut list, 0.0, -5.0, -25.0);
+    w_vec3(&mut list, 0.0, 5.0, 25.0);
+    std::fs::write(dir.join("temp_gameobject_models"), &list).expect("model list");
+    dir
+}
+
 fn unit_effect(effect_id: u32, target: u32) -> SpellEffectData {
     SpellEffectData {
         effect: effect_id,
@@ -218,6 +304,30 @@ fn los_stores() -> WorldStores {
             max: 30.0,
         },
     );
+    stores.spells.tables.ranges.insert(
+        LOS_MIN_RANGE,
+        RangeEntry {
+            min: 5.0,
+            max: 30.0,
+        },
+    );
+    stores.spells.tables.radii.insert(LOS_AOE_RADIUS, 25.0);
+    stores.gameobject_templates =
+        GameObjectTemplates::from_entries_for_tests(vec![GameObjectInfo {
+            id: LOS_WALL_GO_ENTRY,
+            go_type: 0,
+            display_id: LOS_WALL_DISPLAY,
+            name: format!("loswall{LOS_WALL_GO_ENTRY}"),
+            icon: String::new(),
+            faction: 0,
+            flags: 0,
+            size: 1.0,
+            data: [0i32; 24],
+            min_money_loot: 0,
+            max_money_loot: 0,
+            script_name: String::new(),
+            script_id: 0,
+        }]);
     let mut unit_spell = SpellEntry {
         id: LOS_SPELL,
         range_index: LOS_RANGE,
@@ -257,6 +367,46 @@ fn los_stores() -> WorldStores {
     unit_spell.custom = 0;
     unit_spell.attributes = 0x0015_0010;
     stores.spells.spells.insert(LOS_ATTR_SPELL, unit_spell);
+    // Min-range face-target-custom twin (non-combat
+    // range with a 5-yard min).
+    stores.spells.spells.insert(
+        LOS_MIN_SPELL,
+        SpellEntry {
+            id: LOS_MIN_SPELL,
+            range_index: LOS_MIN_RANGE,
+            custom: 0x080,
+            effects: [
+                unit_effect(effect::SCHOOL_DAMAGE, tgt::UNIT),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Dest-AoE twin plus its `IGNORE_LINE_OF_SIGHT`
+    // opt-out (effect radius row `LOS_AOE_RADIUS`).
+    let mut aoe_spell = SpellEntry {
+        id: LOS_AOE_SPELL,
+        range_index: LOS_RANGE,
+        effects: [
+            SpellEffectData {
+                effect: effect::SCHOOL_DAMAGE,
+                implicit_target_a: tgt::ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC,
+                radius_index: LOS_AOE_RADIUS,
+                ..Default::default()
+            },
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ],
+        ..Default::default()
+    };
+    stores
+        .spells
+        .spells
+        .insert(LOS_AOE_SPELL, aoe_spell.clone());
+    aoe_spell.id = LOS_AOE_IGNORE_SPELL;
+    aoe_spell.attributes_ex2 = 0x0000_0004;
+    stores.spells.spells.insert(LOS_AOE_IGNORE_SPELL, aoe_spell);
     // Pet-target twin (first-effect A = PET).
     stores.spells.spells.insert(
         LOS_PET_SPELL,
@@ -1117,4 +1267,209 @@ fn next_swing_skips_range() {
         false,
     );
     assert_eq!(outcome, CastOutcome::Started);
+}
+
+/// S3: a summoned dynamic-GO wall between caster and
+/// victim fails the unit cast with
+/// `FAILED_LINE_OF_SIGHT` — the dynamic half rides the
+/// cast-time gate (the dir holds no static tree, so
+/// only the dynamic tree can block).
+#[test]
+fn unit_los_dynamic_go_wall_blocks() {
+    let mut fx = setup_pair(41);
+    fx.map
+        .set_vmaps_dir(Some(dyn_wall_dir("unit")), true, false);
+    fx.map
+        .summon_gameobject(
+            fx.caster,
+            LOS_WALL_GO_ENTRY,
+            Position::new(10.0, 0.0, 10.0, 0.0),
+            [0.0; 4],
+            3600,
+            false,
+        )
+        .expect("summon wall");
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT)
+    );
+}
+
+/// Minimum range (`CheckRange`, `Spell.cpp:7010`): a
+/// victim inside the 5-yard DBC min fails `TOO_CLOSE`.
+#[test]
+fn min_range_too_close_fails() {
+    let mut fx = setup_pair(42);
+    fx.map
+        .relocate_unit(fx.victim, Position::new(2.0, 0.0, 10.0, 0.0));
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_MIN_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE));
+}
+
+/// A victim past the min but inside the max starts.
+#[test]
+fn min_range_open_band_starts() {
+    let mut fx = setup_pair(43);
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_MIN_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Started);
+}
+
+/// Self casts skip the min gate (`target != m_caster`).
+#[test]
+fn min_range_self_cast_exempt() {
+    let mut fx = setup_pair(44);
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_MIN_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.caster),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Started);
+}
+
+/// Oracle order (max, then min, then face): a close
+/// victim behind a player caster reports `TOO_CLOSE`,
+/// not `NOT_INFRONT`.
+#[test]
+fn min_range_fails_before_face() {
+    let (mut map, stores, caster, victim) = setup_player_caster(45, 73, std::f32::consts::PI);
+    map.relocate_unit(victim, Position::new(2.0, 0.0, 10.0, 0.0));
+    let outcome = check(
+        &mut map,
+        &stores,
+        LOS_MIN_SPELL,
+        caster,
+        CastTarget::Unit(victim),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE));
+}
+
+/// Bounding radii widen the min gate (the
+/// combat-distance mirror of the max arm): at 6 yards
+/// with 2-yard radii the raw 5-yard min still fails;
+/// with zero radii the same geometry starts.
+#[test]
+fn min_range_counts_bounding_radii() {
+    let mut fx = setup_pair(46);
+    fx.map
+        .relocate_unit(fx.victim, Position::new(6.0, 0.0, 10.0, 0.0));
+    for guid in [fx.caster, fx.victim] {
+        fx.map
+            .creatures
+            .get_mut(&guid)
+            .expect("creature")
+            .unit
+            .world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 2.0);
+    }
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_MIN_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE));
+    for guid in [fx.caster, fx.victim] {
+        fx.map
+            .creatures
+            .get_mut(&guid)
+            .expect("creature")
+            .unit
+            .world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 0.0);
+    }
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_MIN_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Started);
+}
+
+/// `AoE` fill skips LOS-blocked candidates
+/// (`Spell.cpp:8152`): the dest past the wall keeps the
+/// clear-side victim and drops the blocked one.
+#[test]
+fn aoe_fill_skips_los_blocked() {
+    let (mut map, stores, caster, _victim) = setup_player_caster(47, 74, 0.0);
+    map.set_vmaps_dir(Some(wall_dir("aoefill")), true, false);
+    let clear = map
+        .summon_creature(
+            LOS_VICTIM_ENTRY,
+            Position::new(5.0, 0.0, 10.0, 0.0),
+            ObjectGuid::EMPTY,
+            0,
+            0,
+        )
+        .expect("summon clear-side victim");
+    let spell = stores.spells.get(LOS_AOE_SPELL).cloned().expect("spell");
+    let found = map.collect_targets(
+        caster,
+        &spell,
+        CastTarget::Dest(Position::new(15.0, 0.0, 10.0, 0.0)),
+    );
+    assert_eq!(found, vec![clear]);
+}
+
+/// `IGNORE_LINE_OF_SIGHT` opts the `AoE` fill out: the
+/// blocked victim rides along with the clear one.
+#[test]
+fn aoe_fill_ignore_los_keeps_blocked() {
+    let (mut map, stores, caster, victim) = setup_player_caster(48, 75, 0.0);
+    map.set_vmaps_dir(Some(wall_dir("aoeignore")), true, false);
+    let clear = map
+        .summon_creature(
+            LOS_VICTIM_ENTRY,
+            Position::new(5.0, 0.0, 10.0, 0.0),
+            ObjectGuid::EMPTY,
+            0,
+            0,
+        )
+        .expect("summon clear-side victim");
+    let spell = stores
+        .spells
+        .get(LOS_AOE_IGNORE_SPELL)
+        .cloned()
+        .expect("spell");
+    let found = map.collect_targets(
+        caster,
+        &spell,
+        CastTarget::Dest(Position::new(15.0, 0.0, 10.0, 0.0)),
+    );
+    assert_eq!(found.len(), 2);
+    assert!(found.contains(&victim) && found.contains(&clear));
 }

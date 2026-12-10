@@ -928,6 +928,22 @@ impl Map {
                     if dist > range {
                         return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
                     }
+                    // Minimum range (`CheckRange`,
+                    // `Spell.cpp:7010-7011`): max, then
+                    // min, then the facing gate below —
+                    // the raw DBC min plus both bounding
+                    // radii (the combat-distance mirror
+                    // of the max arm), skipped for self
+                    // casts (`target != m_caster`).
+                    let raw_min = spell.range_min(&self.stores.spells.tables);
+                    if victim != caster
+                        && raw_min > 0.0
+                        && dist
+                            < raw_min + self.bounding_radius_of(caster)
+                                + self.bounding_radius_of(victim)
+                    {
+                        return CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE);
+                    }
                 }
                 if !next_swing
                     && victim != caster

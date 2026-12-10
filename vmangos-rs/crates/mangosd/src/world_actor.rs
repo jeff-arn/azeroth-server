@@ -7307,7 +7307,22 @@ impl World {
             taxi: Some(&self.deps.world_stores.taxi),
             rest_rates: self.config.rest_rates,
         };
-        Player::materialize(load, &inputs)
+        let mut player = Player::materialize(load, &inputs)?;
+        // Skill backfill for characters created before starting
+        // skills were seeded (`LearnDefaultSpells` shape): merge
+        // the trained-skill grants of the default spells. Owned
+        // rows are skipped and existing values only merge upward,
+        // so this is a no-op for already-seeded characters; the
+        // save diff persists the merged rows.
+        let stores = &self.deps.world_stores;
+        let default_spells = stores.player_infos.default_spells(
+            u32::from(player.unit.race()),
+            u32::from(player.unit.class()),
+        );
+        for &spell in default_spells {
+            player.update_spell_trained_skills(spell, true, &stores.spells, Some(&stores.skills));
+        }
+        Ok(player)
     }
 
     /// Group leader guid low for a player (boot groups

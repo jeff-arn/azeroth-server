@@ -105,8 +105,8 @@ pub struct NameQueryRow {
 /// Everything a fresh character needs, precomputed by the world
 /// actor from the create-info stores (position, base
 /// health/power, taxi mask, equipment cache, starter
-/// actions). Starting *items* are not rows yet: they materialize
-/// at first login.
+/// actions, starting skills). Starting *items* are not rows yet:
+/// they materialize at first login.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewCharacter {
     pub account_id: u32,
@@ -142,6 +142,10 @@ pub struct NewCharacter {
     /// `playercreateinfo_action` rows, written to
     /// `character_action`.
     pub actions: Vec<(u8, u32, u8)>,
+    /// Starting `(skill, value, max)` rows, written to
+    /// `character_skills` (the spell-driven trained-skill grants
+    /// of the default spells).
+    pub skills: Vec<(u32, u32, u32)>,
     /// `create_time`/`logout_time` stamp.
     pub now: u64,
 }
@@ -479,7 +483,8 @@ impl CharacterDb {
     }
 
     /// Character creation: one transaction with the `characters`
-    /// REPLACE and the starter `character_action` inserts. Returns
+    /// REPLACE and the starter `character_action` +
+    /// `character_skills` inserts. Returns
     /// the allocated low guid (the id generator is seeded past
     /// `MAX(guid)` at boot and this actor is the only writer, so
     /// `MAX+1` inside the transaction is the allocation).
@@ -642,6 +647,14 @@ fn create_character_txn(conn: &mut mysql::Conn, new: &NewCharacter) -> Result<u3
             "INSERT INTO `character_action` (`guid`, `button`, `action`, `type`) \
              VALUES (?, ?, ?, ?)",
             (guid, button, action, action_type),
+        )
+        .map_err(DbError::Driver)?;
+    }
+    for &(skill, value, max) in &new.skills {
+        conn.exec_drop(
+            "INSERT INTO `character_skills` (`guid`, `skill`, `value`, `max`) \
+             VALUES (?, ?, ?, ?)",
+            (guid, skill, value, max),
         )
         .map_err(DbError::Driver)?;
     }
