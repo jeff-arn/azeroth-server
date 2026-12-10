@@ -1554,6 +1554,33 @@ impl Map {
         payload.into_vec()
     }
 
+    /// Periodic damage log body (`Unit.cpp:4373-4384`):
+    /// packed target, packed caster, spell, count=1,
+    /// aura type, damage, school, absorb, resisted.
+    /// The school field is the raw `School` index
+    /// (`uint32(aura->GetSpellProto()->School)`), not
+    /// the bitmask.
+    fn periodic_damage_body(
+        victim_packed: &[u8],
+        caster_packed: &[u8],
+        spell_id: u32,
+        damage: u32,
+        school: u32,
+        resisted: u32,
+    ) -> Vec<u8> {
+        let mut payload = PacketWriter::new();
+        payload.write_bytes(victim_packed);
+        payload.write_bytes(caster_packed);
+        payload.write_u32_le(spell_id);
+        payload.write_u32_le(1);
+        payload.write_u32_le(aura_type::PERIODIC_DAMAGE);
+        payload.write_u32_le(damage);
+        payload.write_u32_le(school);
+        payload.write_u32_le(0); // absorb
+        payload.write_u32_le(resisted);
+        payload.into_vec()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_damage_log(
         &mut self,
@@ -1565,21 +1592,18 @@ impl Map {
         crit: bool,
         aura_holder: Option<u32>,
     ) {
-        let mut payload = PacketWriter::new();
         if let Some(_holder) = aura_holder {
-            // SMSG_PERIODICAURALOG:
-            // packed(target) packed(caster) spellid
-            // count=1 auraType amount school absorb resisted
-            payload.write_bytes(&Self::packed_guid_bytes(victim));
-            payload.write_bytes(&Self::packed_guid_bytes(caster));
-            payload.write_u32_le(spell.id);
-            payload.write_u32_le(1);
-            payload.write_u32_le(aura_type::PERIODIC_DAMAGE);
-            payload.write_u32_le(damage);
-            payload.write_u32_le(school::mask(spell.school));
-            payload.write_u32_le(0); // absorb
-            payload.write_u32_le(resisted);
-            let packet = WorldPacket::with_body(op::SMSG_PERIODICAURALOG, payload.into_vec());
+            // SMSG_PERIODICAURALOG rides the body above;
+            // the school is the raw index, never the mask.
+            let body = Self::periodic_damage_body(
+                &Self::packed_guid_bytes(victim),
+                &Self::packed_guid_bytes(caster),
+                spell.id,
+                damage,
+                spell.school,
+                resisted,
+            );
+            let packet = WorldPacket::with_body(op::SMSG_PERIODICAURALOG, body);
             self.broadcast_movement(caster, &packet);
         } else {
             #[allow(clippy::cast_possible_truncation)]
@@ -2576,5 +2600,33 @@ mod damage_log_tests {
         let hit_info = u32::from_le_bytes(body[body.len() - 5..body.len() - 1].try_into().unwrap());
         assert_eq!(hit_info, 0);
         assert_eq!(body[body.len() - 1], 0, "extend flag stays 0");
+    }
+
+    /// Periodic log school field (wire layout): packed
+    /// target, packed caster, spell u32, count u32, aura
+    /// u32, damage u32, school u32, absorb u32,
+    /// resisted u32. The oracle (`Unit.cpp:4381`)
+    /// writes the raw `School` index, so a Fire
+    /// periodic encodes 2 — never the mask 4, which
+    /// the 1.12.1 client would read as Frost.
+    fn periodic_school(body: &[u8], victim_len: usize, caster_len: usize) -> u32 {
+        let off = victim_len + caster_len + 4 + 4 + 4 + 4;
+        u32::from_le_bytes(body[off..off + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn periodic_damage_body_encodes_raw_school_index() {
+        let fire = Map::periodic_damage_body(&[0x01, 0x02], &[0x03], 133, 46, 2, 0);
+        assert_eq!(
+            periodic_school(&fire, 2, 1),
+            2,
+            "Fire periodic must encode raw index 2, not mask 4"
+        );
+        let frost = Map::periodic_damage_body(&[0x01, 0x02], &[0x03], 133, 46, 4, 0);
+        assert_eq!(
+            periodic_school(&frost, 2, 1),
+            4,
+            "Frost periodic must encode raw index 4, not mask 16"
+        );
     }
 }
