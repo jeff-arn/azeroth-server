@@ -50,8 +50,9 @@
 //! cast-time
 //! unit/dest/corpse LOS and facing ride the static
 //! vmap tree (script-condition and chase in-reach LOS
-//! ride it too — S2 — no dynamic-GO LOS — S3 — and
-//! pet-target presence/vitality/LOS rides the
+//! ride it too — S2 — and the dynamic-GO half rides
+//! alongside it — S3 — and pet-target
+//! presence/vitality/LOS rides the
 //! check-time arm (`Spell.cpp:5679`, S9d; the charm
 //! fallback stays unmodeled), cast pushback
 //! and single-target channeling (with

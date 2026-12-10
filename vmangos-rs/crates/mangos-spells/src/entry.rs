@@ -551,6 +551,14 @@ impl SpellEntry {
         tables.ranges.get(&self.range_index).map_or(0.0, |r| r.max)
     }
 
+    /// Min range from `SpellRange.dbc` (0 when the row is
+    /// missing; the oracle skips the min gate then,
+    /// `Spell.cpp:7010`).
+    #[must_use]
+    pub fn range_min(&self, tables: &SpellDbcTables) -> f32 {
+        tables.ranges.get(&self.range_index).map_or(0.0, |r| r.min)
+    }
+
     /// Power cost subset: flat + per-level (rank 0) + percentage
     /// arm on create mana for mana, create health for health, max
     /// power for the rest. No spell mods or cost auras. The

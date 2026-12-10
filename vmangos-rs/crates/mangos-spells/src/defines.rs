@@ -578,6 +578,9 @@ pub mod cast_result {
     pub const FAILED_NO_POWER: u8 = 77;
     pub const FAILED_ONLY_SHAPESHIFT: u8 = 86;
     pub const FAILED_OUT_OF_RANGE: u8 = 89;
+    /// `SPELL_FAILED_TOO_CLOSE` (118): target inside the
+    /// spell's minimum range (`Spell.cpp:7011`).
+    pub const FAILED_TOO_CLOSE: u8 = 118;
     pub const FAILED_SILENCED: u8 = 96;
     pub const FAILED_CONFUSED: u8 = 22;
     pub const FAILED_FLEEING: u8 = 30;
@@ -636,6 +639,8 @@ mod cast_result_tests {
         assert_eq!(cast_result::FAILED_ITEM_NOT_READY, 40);
         assert_eq!(cast_result::FAILED_FIZZLE, 29);
         assert_eq!(cast_result::FAILED_LINE_OF_SIGHT, 42);
+        assert_eq!(cast_result::FAILED_OUT_OF_RANGE, 89);
+        assert_eq!(cast_result::FAILED_TOO_CLOSE, 118);
         assert_eq!(cast_result::FAILED_TRY_AGAIN, 122);
     }
 }
