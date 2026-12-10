@@ -2833,7 +2833,7 @@ impl Map {
         victim: ObjectGuid,
         offhand: bool,
     ) -> u32 {
-        // Field range roll, dithered, then armor.
+        // Field range roll, then armor, then dither.
         let (min_field, max_field) = if offhand {
             (
                 offsets::UNIT_FIELD_MINOFFHANDDAMAGE,
@@ -2849,20 +2849,18 @@ impl Map {
         } else {
             (min_dmg, max_dmg)
         };
-        let rolled = mangos_spells::ditheru(
-            self.rng
-                .frand(lo.max(0.0), if hi == 0.0 { 5.0 } else { hi }),
-            self.spell_rng(),
-        );
+        // Float range roll, armor, then ditheru
+        // (`Unit.cpp:1344`): stochastic rounding after
+        // armor. Dithering before armor plus a
+        // truncating cast collapsed every sub-2.0 roll
+        // to 1 (JEF-268).
+        let rolled = self
+            .rng
+            .frand(lo.max(0.0), if hi == 0.0 { 5.0 } else { hi });
         let victim_armor = self.unit_resistance(victim, 0);
-        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-        {
-            mangos_spells::armor_reduced_damage(
-                rolled as f32,
-                victim_armor,
-                self.unit_level(attacker),
-            ) as u32
-        }
+        let reduced =
+            mangos_spells::armor_reduced_damage(rolled, victim_armor, self.unit_level(attacker));
+        mangos_spells::ditheru(reduced, self.spell_rng())
     }
 
     #[allow(

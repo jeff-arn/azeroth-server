@@ -1512,6 +1512,56 @@ fn offhand_swing_uses_offhand_fields() {
     );
 }
 
+/// JEF-268: post-armor stochastic rounding in
+/// `melee_base_damage` (`Unit.cpp:1344`). The old
+/// dither-before-armor plus truncating `as u32`
+/// collapsed every sub-2.0 roll to exactly 1; a
+/// pinned 1.9 roll against L1-scale armor must show
+/// 2s again.
+#[test]
+fn melee_base_damage_dithers_after_armor() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(268, 1, Vec::new());
+    if let Some(u) = map.unit_base_mut(caster) {
+        u.world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.9);
+        u.world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.9);
+        u.world
+            .object
+            .values_mut()
+            .set_u32(offsets::UNIT_FIELD_LEVEL, 1);
+    }
+    if let Some(creature) = map.creatures.get_mut(&victim) {
+        creature
+            .unit
+            .world
+            .object
+            .values_mut()
+            .set_u32(offsets::UNIT_FIELD_RESISTANCES, 100);
+    }
+    // 1.9 against armor 100 at attacker level 1
+    // reduces to ~1.58, so post-armor dither lands 2
+    // ~58% of the time (old code: always 1).
+    let mut twos = 0u32;
+    for _ in 0..500 {
+        if map.melee_base_damage(caster, victim, false) == 2 {
+            twos += 1;
+        }
+    }
+    assert!(
+        twos >= 75,
+        "post-armor dither must show 2s (got {twos}/500)"
+    );
+}
+
 #[test]
 fn dual_wield_adds_white_miss_penalty() {
     // Identical pairs; only the off-hand differs, so the
