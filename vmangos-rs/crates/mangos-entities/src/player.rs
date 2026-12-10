@@ -37,6 +37,8 @@ use mangos_movement::movement_info::{Position, is_valid_map_coord};
 use mangos_protocol::update_data::ObjectUpdateFlags;
 use mangos_protocol::update_field_table::{PLAYER_END, offsets};
 use mangos_protocol::update_fields::TypeMask;
+use mangos_spells::defines::effect;
+use mangos_spells::entry::{SkillLineAbilityEntry, SpellStore};
 use mangos_world_data::item_prototype::ItemPrototypes;
 use mangos_world_data::player_info::{PlayerInfos, RaceDbc};
 use mangos_world_data::quest_template::{QuestTemplate, QuestTemplates};
@@ -86,8 +88,26 @@ const PLAYER_FLAGS_PARTIAL_PLAY_TIME: u32 = 0x0000_1000;
 const PLAYER_FLAGS_NO_PLAY_TIME: u32 = 0x0000_2000;
 /// Always-max-value skill flag.
 const SKILL_FLAG_ALWAYS_MAX_VALUE: u32 = 0x10;
+/// Mono-value skill flag (value fixed at 1, client display flag).
+const SKILL_FLAG_MONO_VALUE: u32 = 0x400;
 /// Default skill cap.
 const MAX_SKILL_VALUE: u32 = 300;
+/// Skill categories (`SharedDefines.h` mirrors).
+const SKILL_CATEGORY_WEAPON: i32 = 6;
+const SKILL_CATEGORY_CLASS: i32 = 7;
+const SKILL_CATEGORY_SECONDARY: i32 = 9;
+const SKILL_CATEGORY_PROFESSION: i32 = 11;
+/// Ability auto-learn kind: granted with the race/class skill.
+const ABILITY_LEARNED_ON_GET_RACE_OR_CLASS_SKILL: u32 = 2;
+/// Riding skill (step-scaled, not flat 1).
+const SKILL_RIDING: u32 = 762;
+/// Poison / lockpicking special cases.
+const SKILL_POISONS: u32 = 40;
+const SKILL_LOCKPICKING: u32 = 633;
+/// Profession skills that survive an unlearn (`IsProfessionSkill`).
+const SKILL_FISHING: u32 = 356;
+const SKILL_COOKING: u32 = 185;
+const SKILL_FIRST_AID: u32 = 129;
 const PLAYER_FLAGS_PVP_DESIRED: u32 = 0x0000_0200;
 const PLAYER_FLAGS_HIDE_HELM: u32 = 0x0000_0400;
 const PLAYER_FLAGS_HIDE_CLOAK: u32 = 0x0000_0800;
@@ -987,8 +1007,10 @@ impl Player {
     /// spell set (`deferred.spells`, persisted by the save
     /// diff as a `character_spell` insert).
     /// Returns true when newly learned. Dependent
-    /// spells (lower ranks, skill abilities) are
-    /// not expanded here.
+    /// spells (lower ranks) and trained skills are
+    /// expanded by the caller (`learn_spell_full` /
+    /// cast-time learn effects run
+    /// [`Player::update_spell_trained_skills`]).
     pub fn learn_spell(&mut self, spell_id: u32) -> bool {
         if self.deferred.spells.iter().any(|r| r.spell == spell_id) {
             return false;
@@ -999,6 +1021,408 @@ impl Player {
             disabled: 0,
         });
         true
+    }
+
+    /// Current pure value of a skill, 0 when unknown.
+    fn skill_value(&self, skill: u32) -> u32 {
+        self.deferred
+            .skills
+            .iter()
+            .find(|row| row.skill == skill)
+            .map_or(0, |row| row.value)
+    }
+
+    /// Current max of a skill, 0 when unknown.
+    fn skill_max(&self, skill: u32) -> u32 {
+        self.deferred
+            .skills
+            .iter()
+            .find(|row| row.skill == skill)
+            .map_or(0, |row| row.max)
+    }
+
+    /// Level cap for skill max (`GetSkillMaxForLevel`).
+    fn skill_max_for_level(&self) -> u32 {
+        self.unit.level() * 5
+    }
+
+    /// Oracle `Player::SetSkill` subset: insert, update, or erase
+    /// a deferred skill row, then re-project the skill fields. A
+    /// zero value erases the row (the save diff then emits the
+    /// delete). New rows past the 127-slot client cap are
+    /// skipped.
+    fn set_skill(&mut self, skill: u32, value: u32, max: u32, skills: Option<&SkillDbc>) {
+        if skill == 0 {
+            return;
+        }
+        if value == 0 {
+            self.deferred.skills.retain(|row| row.skill != skill);
+        } else if let Some(row) = self
+            .deferred
+            .skills
+            .iter_mut()
+            .find(|row| row.skill == skill)
+        {
+            row.value = value;
+            row.max = max;
+        } else {
+            if self.deferred.skills.len() >= PLAYER_MAX_SKILLS {
+                return;
+            }
+            self.deferred.skills.push(SkillRow { skill, value, max });
+        }
+        self.write_skill_fields(skills);
+    }
+
+    /// Remembered weapon-skill value (`m_forgottenSkills`): the
+    /// pre-unlearn value restored when the skill is re-granted.
+    fn forgotten_skill_value(&self, skill: u32) -> u32 {
+        self.deferred
+            .forgotten_skills
+            .iter()
+            .find(|row| row.skill == skill)
+            .map_or(0, |row| row.value)
+    }
+
+    /// Store a remembered weapon-skill value, keeping the larger
+    /// of the stored and incoming values.
+    fn remember_skill_value(&mut self, skill: u32, value: u32) {
+        if value == 0 {
+            return;
+        }
+        if let Some(row) = self
+            .deferred
+            .forgotten_skills
+            .iter_mut()
+            .find(|row| row.skill == skill)
+        {
+            row.value = row.value.max(value);
+        } else {
+            self.deferred
+                .forgotten_skills
+                .push(ForgottenSkillRow { skill, value });
+        }
+    }
+
+    /// Race/class masks for the ability fit checks.
+    fn ability_masks(&self) -> (u32, u32) {
+        let race = u32::from(self.unit.race());
+        let class = u32::from(self.unit.class());
+        (
+            1u32 << race.saturating_sub(1).min(30),
+            1u32 << class.saturating_sub(1).min(30),
+        )
+    }
+
+    /// Skill and step taught by a spell's `SKILL` effect, if any
+    /// (`SpellMgr::GetSpellLearnSkill` DBC subset: the first
+    /// effect carrying the skill id in its misc value; the step
+    /// is the simple value, saturating).
+    fn spell_learn_skill(spell: &mangos_spells::entry::SpellEntry) -> Option<(u32, u32)> {
+        spell.effects.iter().enumerate().find_map(|(i, eff)| {
+            if eff.effect != effect::SKILL {
+                return None;
+            }
+            let skill = u32::try_from(eff.misc_value)
+                .ok()
+                .filter(|skill| *skill != 0)?;
+            let step = u32::try_from(spell.simple_value(i)).unwrap_or(0);
+            Some((skill, step))
+        })
+    }
+
+    /// Oracle `Player::UpdateSpellTrainedSkills(spellId, apply)`:
+    /// grant or revoke the skills a spell trains. The DBC `SKILL`
+    /// -effect branch sets the profession-style value/max; the
+    /// `SkillLineAbility` branch grants race/class skills by
+    /// range type and revokes them on unlearn (remembering
+    /// weapon values for the re-grant). Existing rows are never
+    /// duplicated: grants merge with `max` against the current
+    /// row, and owned skills are skipped.
+    pub fn update_spell_trained_skills(
+        &mut self,
+        spell_id: u32,
+        apply: bool,
+        spells: &SpellStore,
+        skills: Option<&SkillDbc>,
+    ) {
+        let Some(entry) = spells.get(spell_id) else {
+            return;
+        };
+        if let Some((skill, step)) = Self::spell_learn_skill(entry) {
+            self.apply_skill_effect_grant(spell_id, skill, step, apply, spells, skills);
+            return;
+        }
+        let Some(dbc) = skills else {
+            return;
+        };
+        let race = u32::from(self.unit.race());
+        let class = u32::from(self.unit.class());
+        let level_max = self.skill_max_for_level();
+        let (race_mask, class_mask) = self.ability_masks();
+        for ability in spells.abilities_for_spell(spell_id) {
+            if apply {
+                self.grant_ability_skill(ability, race, class, level_max, dbc, skills);
+            } else {
+                self.revoke_ability_skill(ability, race_mask, class_mask, dbc, skills);
+            }
+        }
+    }
+
+    /// The `SKILL`-effect half of
+    /// [`Player::update_spell_trained_skills`]: profession-style
+    /// value/max on learn, rank-chain fallback on unlearn.
+    fn apply_skill_effect_grant(
+        &mut self,
+        spell_id: u32,
+        skill: u32,
+        step: u32,
+        apply: bool,
+        spells: &SpellStore,
+        skills: Option<&SkillDbc>,
+    ) {
+        let level_max = self.skill_max_for_level();
+        let scaled = |step: u32| {
+            if skill == SKILL_RIDING {
+                step.saturating_mul(75)
+            } else {
+                1
+            }
+        };
+        if apply {
+            let max_value = step.saturating_mul(75);
+            let level_cap = if max_value == 0 { level_max } else { max_value };
+            self.set_skill(
+                skill,
+                scaled(step).max(self.skill_value(skill)),
+                level_cap.max(self.skill_max(skill)),
+                skills,
+            );
+            return;
+        }
+        // Fall back along the rank chain to the previous skill
+        // setting; without one the skill is gone.
+        let mut cursor = spells.chain_node(spell_id).map_or(0, |node| node.prev);
+        let mut fallback: Option<(u32, u32)> = spells.get(cursor).and_then(Self::spell_learn_skill);
+        while fallback.is_none() && cursor != 0 {
+            cursor = spells.chain_node(cursor).map_or(0, |node| node.prev);
+            let first = spells.chain_node(cursor).map_or(cursor, |node| node.first);
+            let probe = if first == 0 { cursor } else { first };
+            fallback = spells.get(probe).and_then(Self::spell_learn_skill);
+        }
+        match fallback {
+            Some((_, prev_step)) => {
+                let prev_max = prev_step.saturating_mul(75);
+                let level_cap = if prev_max == 0 { level_max } else { prev_max };
+                self.set_skill(
+                    skill,
+                    scaled(prev_step).min(self.skill_value(skill)),
+                    level_cap.min(self.skill_max(skill)),
+                    skills,
+                );
+            }
+            None => self.set_skill(skill, 0, 0, skills),
+        }
+    }
+
+    /// The apply half of the ability branch of
+    /// [`Player::update_spell_trained_skills`]: grant the
+    /// race/class skill by range type. Owned skills are skipped.
+    fn grant_ability_skill(
+        &mut self,
+        ability: &SkillLineAbilityEntry,
+        race: u32,
+        class: u32,
+        level_max: u32,
+        dbc: &SkillDbc,
+        skills: Option<&SkillDbc>,
+    ) {
+        let skill = ability.skill_id;
+        let Some(category) = dbc.category(skill) else {
+            return;
+        };
+        if self.skill_value(skill) != 0 || self.skill_max(skill) != 0 {
+            return;
+        }
+        let Some(rc) = dbc.race_class_info(skill, race, class) else {
+            return;
+        };
+        let trainable = ability.learn_on_get_skill == ABILITY_LEARNED_ON_GET_RACE_OR_CLASS_SKILL
+            || rc.flags == (SKILL_FLAG_ALWAYS_MAX_VALUE | SKILL_FLAG_MONO_VALUE)
+            || ((skill == SKILL_POISONS || skill == SKILL_LOCKPICKING) && ability.max_value == 0);
+        if !trainable {
+            return;
+        }
+        match dbc.range_type(category, rc) {
+            SkillRange::Language => self.set_skill(skill, 300, 300, skills),
+            SkillRange::Level => {
+                let mut value = if rc.flags & SKILL_FLAG_ALWAYS_MAX_VALUE != 0 {
+                    level_max
+                } else {
+                    1
+                };
+                if category == SKILL_CATEGORY_WEAPON {
+                    let saved = self.forgotten_skill_value(skill);
+                    if saved != 0 && saved <= level_max {
+                        value = saved;
+                    }
+                }
+                self.set_skill(skill, value, level_max, skills);
+            }
+            SkillRange::Mono => self.set_skill(skill, 1, 1, skills),
+            SkillRange::Rank => {}
+        }
+    }
+
+    /// The unapply half of the ability branch of
+    /// [`Player::update_spell_trained_skills`]: revoke the
+    /// race/class skill, remembering weapon values for the
+    /// re-grant.
+    fn revoke_ability_skill(
+        &mut self,
+        ability: &SkillLineAbilityEntry,
+        race_mask: u32,
+        class_mask: u32,
+        dbc: &SkillDbc,
+        skills: Option<&SkillDbc>,
+    ) {
+        let skill = ability.skill_id;
+        let Some(category) = dbc.category(skill) else {
+            return;
+        };
+        let removable = (ability.learn_on_get_skill == ABILITY_LEARNED_ON_GET_RACE_OR_CLASS_SKILL
+            && category != SKILL_CATEGORY_CLASS)
+            || ((skill == SKILL_POISONS || skill == SKILL_LOCKPICKING) && ability.max_value == 0);
+        if !removable {
+            return;
+        }
+        if (category == SKILL_CATEGORY_SECONDARY || category == SKILL_CATEGORY_PROFESSION)
+            && (category == SKILL_CATEGORY_PROFESSION
+                || skill == SKILL_FISHING
+                || skill == SKILL_COOKING
+                || skill == SKILL_FIRST_AID
+                || ability.race_mask != 0)
+        {
+            return;
+        }
+        if ability.race_mask != 0 && ability.race_mask & race_mask == 0 {
+            return;
+        }
+        if ability.class_mask != 0 && ability.class_mask & class_mask == 0 {
+            return;
+        }
+        if category == SKILL_CATEGORY_WEAPON {
+            self.remember_skill_value(skill, self.skill_value(skill));
+        }
+        self.set_skill(skill, 0, 0, skills);
+    }
+
+    /// Cast-time skill-step grant (`Spell::EffectLearnSkill`):
+    /// teach the misc-value skill at `step * 75` max, keeping the
+    /// higher of the current and incoming values (the field
+    /// projection still applies the range fixups).
+    pub fn apply_skill_step(&mut self, skill: u32, step: u32, skills: Option<&SkillDbc>) {
+        if skill == 0 {
+            return;
+        }
+        self.set_skill(
+            skill,
+            1.max(self.skill_value(skill)),
+            step.saturating_mul(75),
+            skills,
+        );
+    }
+
+    /// Starting skill rows for a spell list (`LearnDefaultSpells`
+    /// shape): the trained-skill grants of learning each spell in
+    /// order from an empty set. Used at creation to seed
+    /// `character_skills`.
+    #[must_use]
+    pub fn starting_skill_rows(
+        spell_ids: &[u32],
+        race: u32,
+        class: u32,
+        level: u32,
+        spells: &SpellStore,
+        skills: Option<&SkillDbc>,
+    ) -> Vec<SkillRow> {
+        let level_max = level * 5;
+        let mut rows: Vec<SkillRow> = Vec::new();
+        for &spell_id in spell_ids {
+            Self::apply_starting_spell(&mut rows, spell_id, race, class, level_max, spells, skills);
+        }
+        rows
+    }
+
+    /// One grant step of [`Player::starting_skill_rows`]: the
+    /// apply half of
+    /// [`Player::update_spell_trained_skills`] over scratch rows.
+    fn apply_starting_spell(
+        rows: &mut Vec<SkillRow>,
+        spell_id: u32,
+        race: u32,
+        class: u32,
+        level_max: u32,
+        spells: &SpellStore,
+        skills: Option<&SkillDbc>,
+    ) {
+        let Some(entry) = spells.get(spell_id) else {
+            return;
+        };
+        if let Some((skill, step)) = Self::spell_learn_skill(entry) {
+            if rows.iter().any(|row| row.skill == skill) {
+                return;
+            }
+            let value = if skill == SKILL_RIDING {
+                step.saturating_mul(75)
+            } else {
+                1
+            };
+            let max_value = step.saturating_mul(75);
+            rows.push(SkillRow {
+                skill,
+                value,
+                max: if max_value == 0 { level_max } else { max_value },
+            });
+            return;
+        }
+        let Some(dbc) = skills else {
+            return;
+        };
+        for ability in spells.abilities_for_spell(spell_id) {
+            let skill = ability.skill_id;
+            if skill == 0 || rows.iter().any(|row| row.skill == skill) {
+                continue;
+            }
+            let Some(category) = dbc.category(skill) else {
+                continue;
+            };
+            let Some(rc) = dbc.race_class_info(skill, race, class) else {
+                continue;
+            };
+            let trainable = ability.learn_on_get_skill
+                == ABILITY_LEARNED_ON_GET_RACE_OR_CLASS_SKILL
+                || rc.flags == (SKILL_FLAG_ALWAYS_MAX_VALUE | SKILL_FLAG_MONO_VALUE)
+                || ((skill == SKILL_POISONS || skill == SKILL_LOCKPICKING)
+                    && ability.max_value == 0);
+            if !trainable {
+                continue;
+            }
+            let (value, max) = match dbc.range_type(category, rc) {
+                SkillRange::Language => (300, 300),
+                SkillRange::Level => (
+                    if rc.flags & SKILL_FLAG_ALWAYS_MAX_VALUE != 0 {
+                        level_max
+                    } else {
+                        1
+                    },
+                    level_max,
+                ),
+                SkillRange::Mono => (1, 1),
+                SkillRange::Rank => continue,
+            };
+            rows.push(SkillRow { skill, value, max });
+        }
     }
 
     /// Skill field population: `PLAYER_SKILL_INFO_1_1` triplets

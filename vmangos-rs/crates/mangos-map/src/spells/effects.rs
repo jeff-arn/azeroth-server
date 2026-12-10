@@ -1380,6 +1380,8 @@ impl Map {
                 // `deferred.spells`, which the save diff
                 // persists as `character_spell` inserts;
                 // pet branch unmodeled (no pet runtime).
+                // The taught spell also grants its trained
+                // skills (`UpdateSpellTrainedSkills`).
                 effect::LEARN_SPELL => {
                     if victim.is_player() && eff.trigger_spell != 0 {
                         let learned = eff.trigger_spell;
@@ -1388,11 +1390,45 @@ impl Map {
                             .get_mut(&victim)
                             .is_some_and(|entry| entry.player.learn_spell(learned));
                         if fresh {
+                            if let Some(entry) = self.players.get_mut(&victim) {
+                                entry.player.update_spell_trained_skills(
+                                    learned,
+                                    true,
+                                    &self.stores.spells,
+                                    Some(&self.stores.skills),
+                                );
+                            }
                             let mut payload = PacketWriter::new();
                             payload.write_u32_le(learned);
                             let packet =
                                 WorldPacket::with_body(op::SMSG_LEARNED_SPELL, payload.into_vec());
                             self.send_to_player(victim, packet);
+                        }
+                    }
+                }
+                // Skill-step (`EffectLearnSkill`): the misc value
+                // names the skill, the effect value the step;
+                // negative values teach nothing.
+                effect::SKILL_STEP => {
+                    if victim.is_player() {
+                        let skill = u32::try_from(eff.misc_value).unwrap_or(0);
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let value = self.effect_value_bp(
+                            spell,
+                            i,
+                            caster_level,
+                            bp[i],
+                            Some(caster),
+                            applied_mods.as_deref_mut(),
+                        ) as i32;
+                        if value >= 0
+                            && let Some(entry) = self.players.get_mut(&victim)
+                        {
+                            entry.player.apply_skill_step(
+                                skill,
+                                value as u32,
+                                Some(&self.stores.skills),
+                            );
                         }
                     }
                 }

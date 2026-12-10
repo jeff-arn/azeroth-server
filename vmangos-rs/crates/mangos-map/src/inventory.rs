@@ -1171,6 +1171,65 @@ impl Map {
         true
     }
 
+    /// Oracle `Player::AutoUnequipWeaponsIfNeed`: after a
+    /// weapon-skill removal, every equipped main/off/ranged
+    /// weapon that no longer passes the use gate moves back to
+    /// the bags. Mail fallback unmodeled like the offhand
+    /// helper: full bags leave the weapon equipped.
+    pub(crate) fn auto_unequip_weapons_if_need(&mut self, guid: ObjectGuid) {
+        let pre = self.snapshot(guid);
+        let mut moved = false;
+        for slot in [SLOT_MAIN_HAND, SLOT_OFF_HAND, SLOT_RANGED] {
+            let Some(row) = self.players.get(&guid).and_then(|entry| {
+                entry
+                    .player
+                    .deferred
+                    .inventory
+                    .iter()
+                    .find(|row| row.bag == 0 && row.slot == slot)
+                    .cloned()
+            }) else {
+                continue;
+            };
+            let Some(proto) = self.inv_proto(row.item.item_id).cloned() else {
+                continue;
+            };
+            let usable = self
+                .players
+                .get(&guid)
+                .map_or(ERR_OK, |entry| self.can_use_item(&entry.player, &proto));
+            if usable == ERR_OK {
+                continue;
+            }
+            let unequippable = self.players.get(&guid).map_or(ERR_OK, |entry| {
+                self.can_unequip_item(&entry.player, slot, false)
+            });
+            if unequippable != ERR_OK {
+                continue;
+            }
+            let dest = self.players.get(&guid).and_then(|entry| {
+                self.can_store_auto(
+                    &entry.player,
+                    NULL_BAG,
+                    NULL_SLOT,
+                    &proto,
+                    row.item.count,
+                    false,
+                    Some(&row),
+                )
+                .ok()
+            });
+            let Some(dest) = dest else {
+                continue;
+            };
+            self.store_apply(guid, &dest, &row);
+            moved = true;
+        }
+        if moved {
+            self.sync_inventory(guid, &pre);
+        }
+    }
+
     /// Auto-unequip offhand if needed (+ mail
     /// fallback unmodeled: full inventory leaves the
     /// offhand equipped and the caller errs).

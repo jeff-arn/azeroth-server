@@ -84,6 +84,7 @@ fn sample_new_character(name: &str) -> NewCharacter {
         equipment_cache: "0 0 ".repeat(20),
         ammo_id: 0,
         actions: vec![(0, 6603, 0), (1, 78, 0)],
+        skills: Vec::new(),
         now: 1_700_000_000,
     }
 }

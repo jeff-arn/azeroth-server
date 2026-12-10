@@ -11,6 +11,9 @@ pub mod effect {
     pub const PICKPOCKET: u32 = 71;
     pub const DISPEL: u32 = 38;
     pub const LEARN_SPELL: u32 = 36;
+    /// Skill-step grant (`Spell::EffectLearnSkill`): the misc
+    /// value names the skill, the effect value the step.
+    pub const SKILL_STEP: u32 = 44;
     pub const SUMMON_PET: u32 = 56;
     pub const SUMMON: u32 = 28;
     pub const SUMMON_WILD: u32 = 41;

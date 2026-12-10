@@ -418,6 +418,22 @@ impl World {
             }
             text
         };
+        // Starting skills: the trained-skill grants of learning
+        // the race/class default spells (`LearnDefaultSpells` /
+        // `UpdateSpellTrainedSkills` shape), written to
+        // `character_skills` in the create transaction.
+        let stores = &self.deps.world_stores;
+        let skills = mangos_entities::player::Player::starting_skill_rows(
+            infos.default_spells(u32::from(race), u32::from(class)),
+            u32::from(race),
+            u32::from(class),
+            level,
+            &stores.spells,
+            Some(&stores.skills),
+        )
+        .into_iter()
+        .map(|row| (row.skill, row.value, row.max))
+        .collect();
         let new = NewCharacter {
             account_id,
             name,
@@ -447,6 +463,7 @@ impl World {
             equipment_cache,
             ammo_id,
             actions,
+            skills,
             now: unix_now(),
         };
         match self.deps.char_queries.create_character(&new) {
