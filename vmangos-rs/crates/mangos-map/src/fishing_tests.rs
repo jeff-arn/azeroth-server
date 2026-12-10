@@ -436,10 +436,16 @@ fn fishing_cast_without_water_fails_not_fishable() {
     assert_eq!(outcome, CastOutcome::Started);
     let events = fx.map.drain_events();
     let results = packets_to(&events, fx.caster, opcode_id::SMSG_CAST_RESULT);
-    assert_eq!(results.len(), 1, "one cast result");
+    // Oracle order (`Spell.cpp:3823`, then the water gate in
+    // `SpellEffects.cpp:5602`): success result + GO first, then the
+    // `NOT_FISHABLE` failure from inside the summon effect (JEF-299).
+    assert_eq!(results.len(), 2, "success then failure cast results");
+    let mut expected_ok = FISHING_SPELL.to_le_bytes().to_vec();
+    expected_ok.push(0);
+    assert_eq!(results[0], expected_ok, "success result precedes GO");
     let mut expected = FISHING_SPELL.to_le_bytes().to_vec();
     expected.push(cast_result::FAILED_NOT_FISHABLE);
-    assert_eq!(results[0], expected, "NOT_FISHABLE for dry land");
+    assert_eq!(results[1], expected, "NOT_FISHABLE for dry land");
     assert!(
         fx.map.gameobjects.is_empty(),
         "no bobber on failed water gate"
