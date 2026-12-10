@@ -21,7 +21,9 @@ then the main checkout). realmd.conf is always generated from
 vmangos/run/etc/realmd.conf.example with the same login DB info.
 
 Env:
-  RIG_SERVER_BIN   dir holding mangosd/realmd
+  RIG_FLAVOR       rust (default) or cpp (C++ oracle in
+                   vmangos/build/src/mangosd + .../realmd)
+  RIG_SERVER_BIN   dir holding mangosd/realmd (rust flavor only)
                    (default <repo>/vmangos-rs/target/debug)
   RIG_WORLD_PORT   default 18099 (bench convention)
   RIG_REALMD_PORT  default 3724 (stock client default)
@@ -54,6 +56,25 @@ WORLD_PORT = int(os.environ.get("RIG_WORLD_PORT", "18099"))
 
 def bin_dir() -> pathlib.Path:
     return pathlib.Path(os.environ.get("RIG_SERVER_BIN", REPO_ROOT / "vmangos-rs/target/debug")).expanduser()
+
+
+CPP_MANGOSD = REPO_ROOT / "vmangos/build/src/mangosd/mangosd"
+CPP_REALMD = REPO_ROOT / "vmangos/build/src/realmd/realmd"
+
+
+def flavor() -> str:
+    value = os.environ.get("RIG_FLAVOR", "rust").lower()
+    if value not in ("rust", "cpp"):
+        raise RuntimeError(f'unknown RIG_FLAVOR "{value}" (want rust|cpp)')
+    return value
+
+
+def server_bins() -> tuple[pathlib.Path, pathlib.Path]:
+    """Return (mangosd, realmd) binaries for the active flavor."""
+    if flavor() == "cpp":
+        return CPP_MANGOSD, CPP_REALMD
+    bins = bin_dir()
+    return bins / "mangosd", bins / "realmd"
 
 
 def main_checkout() -> pathlib.Path:
@@ -125,12 +146,18 @@ def db_info(db: str, values: dict[str, str]) -> str:
     return f"127.0.0.1;3306;mangos;{password};{db}"
 
 
-def generate_confs(ad: pathlib.Path) -> dict[str, str]:
-    """Write mangosd.conf/realmd.conf into the run dir; return DB infos."""
+def generate_confs(ad: pathlib.Path, active_flavor: str = "rust") -> dict[str, str]:
+    """Write mangosd.conf/realmd.conf into the run dir; return DB infos.
+
+    The rust path is byte-identical to before; the cpp leg additionally
+    injects ConfVersion + WaitAtStartupError=0 and forces
+    vmap.enableHeight OFF to mirror the Rust leg (A/B validity).
+    """
     logs = ad / "server-logs"
     logs.mkdir(parents=True, exist_ok=True)
     template, bench = mangosd_template()
     values = env_test_values()
+    conf_source = str(template) if template is not None else "synthesised-from-example"
 
     if template is not None:
         text = template.read_text()
@@ -157,6 +184,14 @@ def generate_confs(ad: pathlib.Path) -> dict[str, str]:
     # the static arena geometry stays clear with LOS on. Height
     # stays off: the wall proof only needs the LOS raycast.
     text = set_conf(text, "vmap.enableLOS", "1")
+    if active_flavor == "cpp":
+        # C++ oracle leg only: ConfVersion gates boot (refuses to start
+        # on mismatch), WaitAtStartupError=5 stalls 5s, and the C++
+        # dist default vmap.enableHeight=1 differs from the Rust
+        # default (false) — force OFF for A/B validity.
+        text = set_conf(text, "ConfVersion", "2025040601")
+        text = set_conf(text, "WaitAtStartupError", "0")
+        text = set_conf(text, "vmap.enableHeight", "0")
     text = set_conf(text, "LogsDir", f'"{logs}"')
     for key, value in parse_conf(text).items():
         if key.endswith("Database.Info"):
@@ -173,8 +208,10 @@ def generate_confs(ad: pathlib.Path) -> dict[str, str]:
     realmd = set_conf(realmd, "RealmServerPort", str(rig.realmd_port()))
     realmd = set_conf(realmd, "BindIP", '"0.0.0.0"')
     realmd = set_conf(realmd, "WaitAtStartupError", "0")
+    if active_flavor == "cpp":
+        realmd = set_conf(realmd, "ConfVersion", "2024091701")
     (ad / "realmd.conf").write_text(realmd)
-    return {"login": login_info}
+    return {"login": login_info, "mangosd_conf_source": conf_source}
 
 
 def split_info(info: str) -> tuple[str, str, str, str, str]:
@@ -347,7 +384,7 @@ def login_info(ad: pathlib.Path) -> str:
         info = parse_conf(conf.read_text()).get("LoginDatabase.Info", "")
         if info:
             return info
-    return generate_confs(ad)["login"]
+    return generate_confs(ad, flavor())["login"]
 
 
 def char_online(info: str, account_id: int) -> list[int]:
@@ -392,16 +429,22 @@ def pids_file(ad: pathlib.Path) -> pathlib.Path:
 
 def start() -> dict:
     ad = run_dir()
-    bins = bin_dir()
-    mangosd, realmd_bin = bins / "mangosd", bins / "realmd"
+    active_flavor = flavor()
+    if active_flavor == "cpp":
+        bins = CPP_MANGOSD.parent.parent
+    else:
+        bins = bin_dir()
+    mangosd, realmd_bin = server_bins()
     for binary in (mangosd, realmd_bin):
         if not binary.exists():
+            if active_flavor == "cpp":
+                raise RuntimeError(f"missing C++ oracle binary {binary}")
             raise RuntimeError(
                 f"missing {binary}; build first: "
                 "cargo build --manifest-path vmangos-rs/Cargo.toml "
                 "-p mangosd -p mangos-auth (or set RIG_SERVER_BIN)"
             )
-    infos = generate_confs(ad)
+    infos = generate_confs(ad, active_flavor)
     summary = fixture_check(infos["login"], reset=True)
     for port, label in [(rig.realmd_port(), "realmd"), (WORLD_PORT, "mangosd")]:
         if port_listening(port):
@@ -417,8 +460,24 @@ def start() -> dict:
         ]:
             log = (ad / f"{label}.stdout.log").open("ab")
             handles.append(log)
+            # C++ mangosd quits on stdin EOF (CliRunnable: feof ->
+            # StopNow), and a headless harness gives it EOF
+            # immediately — feed it a pipe that never EOFs while the
+            # server lives. realmd has no CLI thread; both Rust
+            # daemons ignore stdin, so their argv stays as before.
+            if active_flavor == "cpp" and label == "mangosd":
+                argv: list[str] = [
+                    "/bin/sh",
+                    "-c",
+                    'exec tail -f /dev/null 2>/dev/null | exec "$0" "$@"',
+                    str(binary),
+                    "-c",
+                    str(conf),
+                ]
+            else:
+                argv = [str(binary), "-c", str(conf)]
             proc = subprocess.Popen(
-                [str(binary), "-c", str(conf)],
+                argv,
                 cwd=ad,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -438,7 +497,10 @@ def start() -> dict:
 
     record = {
         "pids": {k: v.pid for k, v in procs.items()},
+        "flavor": active_flavor,
         "bin_dir": str(bins),
+        "binaries": {"mangosd": str(mangosd), "realmd": str(realmd_bin)},
+        "mangosd_conf_source": infos.get("mangosd_conf_source", ""),
         "mangosd_sha256": file_hash(mangosd),
         "realmd_sha256": file_hash(realmd_bin),
         "world_port": WORLD_PORT,
