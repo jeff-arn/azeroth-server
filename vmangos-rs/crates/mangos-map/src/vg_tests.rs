@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use mangos_db::character_load::{CharacterLoad, CharacterRow};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+use mangos_entities::unit::UnitBase;
 use mangos_guid::ObjectGuid;
+use mangos_protocol::update_field_table::offsets;
 use mangos_protocol::wnl as codec;
 use mangos_spells::defines::{dmg_class, effect};
 use mangos_spells::entry::{SpellEffectData, SpellEntry};
@@ -488,4 +490,127 @@ fn victim_change_moves_the_tank_flag() {
 fn hide_body_hides_every_window() {
     assert!(client_bars(codec::VG_HIDE, "Combo7").is_none());
     assert!(client_bars("", "Combo7").is_none());
+}
+
+/// JEF-288: arena-dummy retaliation — a Basic aggressive creature
+/// answers landed spell damage with melee through the full chain:
+/// damage-hook combat entry + threat, per-tick victim selection,
+/// attack-start (melee victim), then swings until the puller dies
+/// (the deathwatch analog). Guards the triage concern that the
+/// dummy "never retaliates after landed pull damage".
+#[test]
+fn basic_creature_retaliates_after_spell_pull() {
+    let Fight {
+        mut map,
+        tank,
+        hogger,
+        ..
+    } = setup();
+    // Lethal-but-fair swings (the 10-HP death-mage analog): one
+    // landed swing one-shots, so the test stays short; the pull
+    // itself must not kill (100k pool).
+    if let Some(u) = map.unit_base_mut(hogger) {
+        u.world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 50.0);
+        u.world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 50.0);
+    }
+    if let Some(u) = map.unit_base_mut(tank) {
+        u.set_health(10);
+    }
+    // Pull through the real spell pipeline (10 hits, 100 threat).
+    cast_hits(&mut map, tank, hogger, 10);
+    // Damage-hook layer: combat entry + threat, synchronously.
+    assert!(map.ai_in_combat(hogger), "pull engages combat");
+    assert!(map.threat_on(hogger, tank) > 0.0, "pull adds threat");
+    assert_ne!(
+        map.unit_value_u32(hogger, offsets::UNIT_FIELD_FLAGS) & 0x0008_0000,
+        0,
+        "UNIT_FLAG_IN_COMBAT set on entry"
+    );
+    // Per-tick layers: victim selection + attack-start. One tick:
+    // selection and attack-start run in the creature loop before
+    // the same tick's melee loop can land the killing swing.
+    tick(&mut map, 1);
+    let snap = map.vg_threat_snapshot(hogger).expect("snapshot");
+    assert_eq!(snap.victim, Some(tank), "victim selected");
+    assert_eq!(
+        map.unit_base(hogger).and_then(|u| u.melee_victim),
+        Some(tank),
+        "attack-start sets melee victim"
+    );
+    // Swing-delivery layer: the 10-HP puller dies to retaliation.
+    // Bound covers long miss/dodge streaks; a live puller here
+    // means swings never fired (the JEF-288 symptom).
+    let mut dead = false;
+    for _ in 0..50 {
+        tick(&mut map, 40);
+        if !map.unit_is_alive(tank) {
+            dead = true;
+            break;
+        }
+    }
+    assert!(dead, "retaliation kills the puller");
+}
+
+/// JEF-288 follow-up: re-pull on an already-engaged creature (the
+/// triage state — the death pull landed on a wolf the earlier
+/// fireball case had already damaged and engaged). Engagement,
+/// victim selection, and swings must survive the second pull.
+#[test]
+fn basic_creature_retaliation_survives_repull() {
+    let Fight {
+        mut map,
+        tank,
+        hogger,
+        ..
+    } = setup();
+    // Gentle swings: several land before the 100-HP puller dies,
+    // so the test observes sustained retaliation, not one lucky hit.
+    if let Some(u) = map.unit_base_mut(hogger) {
+        u.world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 10.0);
+        u.world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 10.0);
+    }
+    // First pull: engages and starts retaliation.
+    cast_hits(&mut map, tank, hogger, 5);
+    assert!(map.ai_in_combat(hogger), "first pull engages combat");
+    tick(&mut map, 41);
+    assert_eq!(
+        map.vg_threat_snapshot(hogger).expect("snapshot").victim,
+        Some(tank),
+        "victim selected after first pull"
+    );
+    let hp_after_first = map.unit_base(tank).map_or(0, UnitBase::health);
+    // Second pull on the engaged creature (triage state).
+    cast_hits(&mut map, tank, hogger, 5);
+    assert!(map.ai_in_combat(hogger), "re-pull keeps combat");
+    assert_eq!(
+        map.vg_threat_snapshot(hogger).expect("snapshot").victim,
+        Some(tank),
+        "victim survives re-pull"
+    );
+    // Swings keep landing until the puller dies.
+    let mut dead = false;
+    for _ in 0..100 {
+        tick(&mut map, 40);
+        if !map.unit_is_alive(tank) {
+            dead = true;
+            break;
+        }
+    }
+    assert!(dead, "retaliation continues after re-pull");
+    assert!(
+        map.unit_base(tank).map_or(0, UnitBase::health) < hp_after_first,
+        "second engagement deals damage"
+    );
 }
