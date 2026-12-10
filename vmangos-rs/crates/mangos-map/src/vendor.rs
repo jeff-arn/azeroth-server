@@ -755,10 +755,27 @@ impl Map {
         self.store_apply(guid, dests, template);
         self.sync_inventory(guid, &pre);
         // Deliver-quest counters advance live once the gained item is in
-        // inventory.
-        let gained: u32 = dests.iter().map(|d| d.count).sum();
+        // inventory. Merge destinations record post-store stack totals, not
+        // granted deltas, so sum the placed totals would double-credit a
+        // merge take (JEF-267); diff the item count pre/post instead.
+        let item_id = template.item.item_id;
+        let pre_total: u32 = pre
+            .iter()
+            .filter(|r| r.item.item_id == item_id)
+            .map(|r| r.item.count)
+            .sum();
+        let post_total: u32 = self.players.get(&guid).map_or(0, |e| {
+            e.player
+                .deferred
+                .inventory
+                .iter()
+                .filter(|r| r.item.item_id == item_id)
+                .map(|r| r.item.count)
+                .sum()
+        });
+        let gained: u32 = post_total.saturating_sub(pre_total);
         if gained > 0 {
-            self.item_added_quest_check(guid, template.item.item_id, gained);
+            self.item_added_quest_check(guid, item_id, gained);
         }
         let last = dests.last()?;
         let entry = self.players.get(&guid)?;
@@ -1592,5 +1609,383 @@ impl Map {
             }
         }
         self.sync_inventory(guid, &pre);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! JEF-267: quest-loot count text doubled (6/8 at true 3/8).
+    //!
+    //! Root cause: merge destinations record post-store stack totals, and
+    //! `store_new_item` summed those totals as the granted delta feeding
+    //! `item_added_quest_check` + `SMSG_QUESTUPDATE_ADD_ITEM`. Each merge
+    //! take credited old+new instead of new, while `player.rs` recounted
+    //! the row from inventory afterwards, so the row stayed right and only
+    //! the emitted packet ran ahead (deltas 1,2,3.. capped at required).
+    //! The fix diffs the granted item's inventory count pre/post store.
+    //!
+    //! Shape: 8 sequential single-count grants through the real autostore
+    //! grant tail (`grant_loot_item`, the same tail every map-side
+    //! autostore/roll-win/vendor/script grant funnels through), asserting
+    //! per-take `ADD_ITEM` delta == granted count and quest row == inventory
+    //! truth; plus the at-cap (no `ADD_ITEM`, row pinned) and full-bags
+    //! (failed grant, no credit) arms. Re-take needs no store assertion:
+    //! the autostore arms resolve the slot first and return `ALREADY_LOOTED`
+    //! before any grant, so no store call happens.
+    //!
+    //! Residual (not fixed here): the item path never mirrors the oracle's
+    //! per-batch `SetQuestSlotCounter` (only the kill path does), so
+    //! quest-log update fields can go stale for item objectives.
+
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use mangos_db::character_load::{CharacterLoad, CharacterRow};
+    use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+    use mangos_guid::ObjectGuid;
+    use mangos_protocol::opcode_table::opcode_id;
+    use mangos_protocol::update_field_table::offsets;
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+    use mangos_world_data::quest_template::{QuestTemplate, QuestTemplates};
+    use mangos_world_data::spawn_support::RespawnTimes;
+
+    use crate::WorldRng;
+    use crate::map::{Map, MapConfig, MapEvent};
+    use crate::stores::WorldStores;
+
+    const MEAT: u32 = 750;
+    const QUEST: u32 = 33;
+    const REQUIRED: u32 = 8;
+
+    fn test_infos() -> PlayerInfos {
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn test_load(guid: u32) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid,
+                account: 42,
+                name: format!("Jef267{guid}"),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 60,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 0,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 0,
+                create_time: 0,
+                instance: 0,
+                zone: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    fn materialize(guid: u32, infos: &PlayerInfos) -> Player {
+        let inputs = MaterializeInputs {
+            infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        Player::materialize(test_load(guid), &inputs).expect("materialize")
+    }
+
+    fn quest_stores(extra_items: &[(u32, u32)]) -> WorldStores {
+        let mut stores = WorldStores::empty();
+        stores
+            .item_prototypes
+            .insert_for_tests(mangos_world_data::item_prototype::ItemPrototype {
+                item_id: MEAT,
+                stackable: 20,
+                ..Default::default()
+            });
+        for (id, stackable) in extra_items {
+            stores.item_prototypes.insert_for_tests(
+                mangos_world_data::item_prototype::ItemPrototype {
+                    item_id: *id,
+                    stackable: *stackable,
+                    ..Default::default()
+                },
+            );
+        }
+        stores.quest_templates = QuestTemplates::from_entries(vec![QuestTemplate {
+            entry: QUEST,
+            method: 2,
+            req_item_ids: [MEAT, 0, 0, 0],
+            req_item_counts: [REQUIRED, 0, 0, 0],
+            ..Default::default()
+        }]);
+        stores
+    }
+
+    fn setup(extra_items: &[(u32, u32)]) -> (Map, ObjectGuid) {
+        let infos = test_infos();
+        let stores = Arc::new(quest_stores(extra_items));
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(267),
+        );
+        let guid = materialize(71, &infos).unit.guid();
+        map.add_player(
+            materialize(71, &infos),
+            &RespawnTimes::default(),
+            1_800_000_000,
+            0,
+        );
+        // Incomplete row plus the first free log slot (quest-accept subset).
+        let slot = {
+            let entry = map.players.get(&guid).expect("player");
+            (0..20u16)
+                .find(|&s| {
+                    entry
+                        .player
+                        .unit
+                        .world
+                        .object
+                        .values()
+                        .get_u32(offsets::PLAYER_QUEST_LOG_1_1 + s * 3)
+                        == 0
+                })
+                .expect("free quest slot")
+        };
+        let entry = map.players.get_mut(&guid).expect("player");
+        entry.player.set_quest_status(QUEST, 3);
+        entry.player.set_quest_slot(slot, QUEST, 0);
+        let _ = map.drain_events();
+        (map, guid)
+    }
+
+    /// `(item_id, batch)` for every `SMSG_QUESTUPDATE_ADD_ITEM` to `to`.
+    fn add_item_packets(events: &[MapEvent], to: ObjectGuid) -> Vec<(u32, u32)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                MapEvent::Packet { to: dest, packet }
+                    if *dest == to && packet.opcode() == opcode_id::SMSG_QUESTUPDATE_ADD_ITEM =>
+                {
+                    let body = packet.body();
+                    if body.len() >= 8 {
+                        let item = u32::from_le_bytes(body[0..4].try_into().unwrap_or([0; 4]));
+                        let batch = u32::from_le_bytes(body[4..8].try_into().unwrap_or([0; 4]));
+                        Some((item, batch))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn quest_row_count(map: &Map, player: ObjectGuid) -> u32 {
+        map.players
+            .get(&player)
+            .expect("player")
+            .player
+            .quest_row(QUEST)
+            .expect("quest row")
+            .item_count[0]
+    }
+
+    fn inventory_count(map: &Map, player: ObjectGuid) -> u32 {
+        map.player(player).expect("player").quest_item_count(MEAT)
+    }
+
+    #[test]
+    fn quest_loot_takes_credit_granted_delta_not_merge_total() {
+        let (mut map, player) = setup(&[]);
+        let proto = map
+            .stores
+            .item_prototypes
+            .get(MEAT)
+            .cloned()
+            .expect("meat proto");
+        // Eight sequential single-count takes: the pre-fix code credited
+        // merge totals here (packet deltas 1,2,3.. capped at 8, displaying
+        // 6/8 at true 3/8); the row recount masked it afterwards.
+        for take in 1..=REQUIRED {
+            map.grant_loot_item(player, &proto, 1).expect("grant fits");
+            let events = map.drain_events();
+            let batches = add_item_packets(&events, player);
+            assert_eq!(
+                batches,
+                vec![(MEAT, 1)],
+                "take {take}: one ADD_ITEM batch of the granted count"
+            );
+            assert_eq!(
+                inventory_count(&map, player),
+                take,
+                "take {take}: inventory truth"
+            );
+            assert_eq!(
+                quest_row_count(&map, player),
+                take,
+                "take {take}: quest row matches inventory, not a running total"
+            );
+        }
+        // At-cap: the item still lands in bags, but no ADD_ITEM goes out
+        // and the pinned row stays at the requirement.
+        map.grant_loot_item(player, &proto, 1)
+            .expect("over-grant fits");
+        let events = map.drain_events();
+        assert!(
+            add_item_packets(&events, player).is_empty(),
+            "at-cap: no ADD_ITEM once the objective is complete"
+        );
+        assert_eq!(inventory_count(&map, player), REQUIRED + 1);
+        assert_eq!(quest_row_count(&map, player), REQUIRED);
+    }
+
+    #[test]
+    fn full_bags_grant_fails_without_quest_credit() {
+        // Fifteen junk stacks plus the meat stack fill all 16 backpack
+        // slots; the final distinct grant has nowhere to land.
+        let junk: Vec<(u32, u32)> = (0..16u32).map(|i| (9_000 + i, 1)).collect();
+        let (mut map, player) = setup(&junk);
+        let meat = map
+            .stores
+            .item_prototypes
+            .get(MEAT)
+            .cloned()
+            .expect("meat proto");
+        map.grant_loot_item(player, &meat, 1).expect("meat lands");
+        for (id, _) in &junk[..15] {
+            let proto = map
+                .stores
+                .item_prototypes
+                .get(*id)
+                .cloned()
+                .expect("junk proto");
+            map.grant_loot_item(player, &proto, 1)
+                .expect("junk fills a free slot");
+        }
+        let _ = map.drain_events();
+        let extra = map
+            .stores
+            .item_prototypes
+            .get(junk[15].0)
+            .cloned()
+            .expect("extra proto");
+        assert!(
+            map.grant_loot_item(player, &extra, 1).is_err(),
+            "full bags refuse the grant"
+        );
+        let events = map.drain_events();
+        assert!(
+            add_item_packets(&events, player).is_empty(),
+            "failed grant credits nothing"
+        );
+        assert_eq!(inventory_count(&map, player), 1, "meat stack untouched");
+        assert_eq!(quest_row_count(&map, player), 1, "quest row untouched");
     }
 }
