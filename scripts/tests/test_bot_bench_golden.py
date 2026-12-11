@@ -7,6 +7,7 @@ schemas and is skipped when no local MySQL is reachable.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -93,12 +94,18 @@ FAKE_TABLES = {
 
 
 def test_copy_statements_only_write_target():
-    statements = build_copy_statements("characters", "characters_bench", 43, FAKE_TABLES, FAKE_TABLES)
-    verify_no_writes_to_source(statements, "characters")
-    writes = [s for s in statements if s.split(" ", 1)[0] in ("DELETE", "INSERT")]
-    assert writes and all(
-        "`characters_bench`" in s.split(" FROM ")[0] or " INTO `characters_bench`" in s for s in writes
-    )
+    source_db = "characters"
+    target_db = "characters_bench"
+    statements = build_copy_statements(source_db, target_db, 43, FAKE_TABLES, FAKE_TABLES)
+    assert statements
+    verify_no_writes_to_source(statements, source_db)
+    write_re = re.compile(r"^\s*(INSERT INTO|REPLACE INTO|UPDATE|DELETE FROM)\s+`([^`]+)`", re.IGNORECASE)
+    for statement in statements:
+        match = write_re.match(statement)
+        assert match is not None, f"unrecognized write shape: {statement[:120]}"
+        assert match.group(2) == target_db, (
+            f"write targets {match.group(2)!r}, expected {target_db!r}: {statement[:120]}"
+        )
 
 
 def test_copy_statements_skip_missing_tables():
