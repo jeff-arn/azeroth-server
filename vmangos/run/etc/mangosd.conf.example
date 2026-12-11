@@ -3373,6 +3373,20 @@ MinPetitionSigns = 0
 #        timeout in seconds. Global only, never per-zone.
 #        Defaults: 10.0 / 300.0
 #
+#    BotTuning.QuestAdminSecondsPerItem
+#        Hub skills (JEF-97): seconds per accept/turn-in, scaling the
+#        QuestAdmin timeout with the batch size (floored at the default
+#        skill budget so mid-stop chains fit). Global only, never per-zone.
+#        Default: 2.0
+#
+#    BotTuning.TownTripBagFullPct / BotTuning.TownTripRepairBelowDurability
+#    BotTuning.TownTripRestockBelowStock / BotTuning.TownTripTimeout
+#        Hub skills (JEF-97): bag-fullness fraction triggering the vendor
+#        step, worst-piece durability fraction triggering repair,
+#        consumable-stock fraction triggering restock, and the TownTrip
+#        invocation timeout in seconds. Global only, never per-zone.
+#        Defaults: 0.85 / 0.4 / 0.3 / 90.0
+#
 #    PartyBot.MaxBots
 #        Maximum number of party bots that normal players are allowed to summon.
 #        Default: 0 (no limit)

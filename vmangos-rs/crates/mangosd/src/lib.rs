@@ -1035,7 +1035,34 @@ fn bot_tuning_config(cfg: &Config) -> mangos_bots::BotTuning {
         ..base.clone()
     };
     apply_objective_tuning(cfg, &base, &mut tune);
+    apply_hub_tuning(cfg, &base, &mut tune);
     tune
+}
+
+/// Hub-loop skill keys (JEF-97). Split from [`bot_tuning_config`] like the
+/// objective phase: same global-only, never-per-zone rule, one field per
+/// key.
+fn apply_hub_tuning(
+    cfg: &Config,
+    base: &mangos_bots::BotTuning,
+    tune: &mut mangos_bots::BotTuning,
+) {
+    tune.quest_admin_seconds_per_item = cfg.float_default(
+        "BotTuning.QuestAdminSecondsPerItem",
+        base.quest_admin_seconds_per_item,
+    );
+    tune.towntrip_bag_full_pct =
+        cfg.float_default("BotTuning.TownTripBagFullPct", base.towntrip_bag_full_pct);
+    tune.towntrip_repair_below_durability = cfg.float_default(
+        "BotTuning.TownTripRepairBelowDurability",
+        base.towntrip_repair_below_durability,
+    );
+    tune.towntrip_restock_below_stock = cfg.float_default(
+        "BotTuning.TownTripRestockBelowStock",
+        base.towntrip_restock_below_stock,
+    );
+    tune.towntrip_timeout_s =
+        cfg.float_default("BotTuning.TownTripTimeout", base.towntrip_timeout_s);
 }
 
 /// Objective-skill keys (JEF-96). Split from [`bot_tuning_config`] when the
@@ -1186,6 +1213,22 @@ mod tests {
         assert_eq!(s.bot_tuning.recover_eat_below_health, 0.6);
         assert_eq!(s.bot_tuning.recover_rate_pct_per_s, 0.05);
         assert_eq!(s.bot_tuning.death_max_corpse_attempts, 1);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact config values
+    fn bot_tuning_hub_skill_overrides() {
+        let s = ServerConfig::from_config(&cfg("RealmID = 1\n\
+             BotTuning.QuestAdminSecondsPerItem = 3\n\
+             BotTuning.TownTripBagFullPct = 0.9\n\
+             BotTuning.TownTripRepairBelowDurability = 0.5\n\
+             BotTuning.TownTripRestockBelowStock = 0.2\n\
+             BotTuning.TownTripTimeout = 120\n"));
+        assert_eq!(s.bot_tuning.quest_admin_seconds_per_item, 3.0);
+        assert_eq!(s.bot_tuning.towntrip_bag_full_pct, 0.9);
+        assert_eq!(s.bot_tuning.towntrip_repair_below_durability, 0.5);
+        assert_eq!(s.bot_tuning.towntrip_restock_below_stock, 0.2);
+        assert_eq!(s.bot_tuning.towntrip_timeout_s, 120.0);
     }
 
     #[test]

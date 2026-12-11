@@ -189,6 +189,31 @@ pub struct BotTuning {
     /// Escort invocation timeout in seconds (escort walks run for minutes;
     /// the default skill budget is far too short). Global. Default 300.0.
     pub escort_timeout_s: f32,
+    // === Hub-loop skills (JEF-97) ===
+    // All global, never per-zone (Decision 1). The bag trigger mirrors the
+    // oracle (`bags_towntrip_pct` in `scripts/bot_sim.py`); repair, restock,
+    // and the per-item admin budget are fresh bench estimates (the oracle
+    // has no repair or consumable model, and its `town_trip` is one flat
+    // 20s vendor step). Quest-log pressure (vanilla cap 20) stays out of the
+    // skill: the JEF-97 brief assigns it to planner filters (JEF-98).
+    /// Seconds per hub admin item (accept or turn-in, mirroring the oracle's
+    /// 2.0s per `accept_quest`/`turn_in`). Scales the `QuestAdmin` timeout
+    /// with the batch size, floored at the default skill budget so chains
+    /// offered mid-stop fit. Global. Default 2.0.
+    pub quest_admin_seconds_per_item: f32,
+    /// Bag fullness fraction at/above which `TownTrip` vendors (oracle
+    /// `bags_towntrip_pct`). Global. Default 0.85.
+    pub towntrip_bag_full_pct: f32,
+    /// Worst-piece durability fraction at/below which `TownTrip` repairs.
+    /// Global. Default 0.4.
+    pub towntrip_repair_below_durability: f32,
+    /// Consumable stock fraction at/below which `TownTrip` restocks
+    /// food/water/ammo/reagents. Global. Default 0.3.
+    pub towntrip_restock_below_stock: f32,
+    /// `TownTrip` invocation timeout in seconds (vendor + repair + restock +
+    /// train runs longer than the default skill budget). Global.
+    /// Default 90.0.
+    pub towntrip_timeout_s: f32,
 }
 
 impl Default for BotTuning {
@@ -242,6 +267,11 @@ impl Default for BotTuning {
             objective_drop_stuck_kills: 8,
             escort_follow_within_yd: 10.0,
             escort_timeout_s: 300.0,
+            quest_admin_seconds_per_item: 2.0,
+            towntrip_bag_full_pct: 0.85,
+            towntrip_repair_below_durability: 0.4,
+            towntrip_restock_below_stock: 0.3,
+            towntrip_timeout_s: 90.0,
         }
     }
 }
@@ -288,7 +318,10 @@ impl BotTuning {
              \"hunter_mana_reserve\":{},\"priest_mana_reserve\":{},\
              \"objective_roam_radius_yd\":{},\"objective_empty_stuck_ticks\":{},\
              \"objective_seconds_per_count\":{},\"objective_drop_stuck_kills\":{},\
-             \"escort_follow_within_yd\":{},\"escort_timeout_s\":{}}}",
+             \"escort_follow_within_yd\":{},\"escort_timeout_s\":{},\
+             \"quest_admin_seconds_per_item\":{},\"towntrip_bag_full_pct\":{},\
+             \"towntrip_repair_below_durability\":{},\"towntrip_restock_below_stock\":{},\
+             \"towntrip_timeout_s\":{}}}",
             self.preserve_below,
             self.preserve_base,
             self.preserve_slope,
@@ -337,6 +370,11 @@ impl BotTuning {
             self.objective_drop_stuck_kills,
             self.escort_follow_within_yd,
             self.escort_timeout_s,
+            self.quest_admin_seconds_per_item,
+            self.towntrip_bag_full_pct,
+            self.towntrip_repair_below_durability,
+            self.towntrip_restock_below_stock,
+            self.towntrip_timeout_s,
         )
     }
 }
@@ -389,6 +427,11 @@ mod tests {
         assert_eq!(tune.objective_drop_stuck_kills, 8);
         assert_eq!(tune.escort_follow_within_yd, 10.0);
         assert_eq!(tune.escort_timeout_s, 300.0);
+        assert_eq!(tune.quest_admin_seconds_per_item, 2.0);
+        assert_eq!(tune.towntrip_bag_full_pct, 0.85);
+        assert_eq!(tune.towntrip_repair_below_durability, 0.4);
+        assert_eq!(tune.towntrip_restock_below_stock, 0.3);
+        assert_eq!(tune.towntrip_timeout_s, 90.0);
     }
 
     #[test]
@@ -452,7 +495,10 @@ mod tests {
              \"hunter_mana_reserve\":0.15,\"priest_mana_reserve\":0.25,\
              \"objective_roam_radius_yd\":40,\"objective_empty_stuck_ticks\":6,\
              \"objective_seconds_per_count\":45,\"objective_drop_stuck_kills\":8,\
-             \"escort_follow_within_yd\":10,\"escort_timeout_s\":300}"
+             \"escort_follow_within_yd\":10,\"escort_timeout_s\":300,\
+             \"quest_admin_seconds_per_item\":2,\"towntrip_bag_full_pct\":0.85,\
+             \"towntrip_repair_below_durability\":0.4,\"towntrip_restock_below_stock\":0.3,\
+             \"towntrip_timeout_s\":90}"
         );
     }
 }

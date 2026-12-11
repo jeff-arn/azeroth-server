@@ -31,6 +31,7 @@ pub mod role_config;
 pub mod services;
 pub mod skill;
 pub mod skills_combat;
+pub mod skills_hub;
 pub mod skills_objectives;
 pub mod skills_survival;
 pub mod spell_kit;
@@ -56,6 +57,7 @@ pub use skill::{
     SkillStep,
 };
 pub use skills_combat::{Combat, Engage};
+pub use skills_hub::{QuestAdmin, TownTrip};
 pub use skills_objectives::{
     CollectObjectiveDrops, CollectObjectiveObjects, EscortObjective, InteractObjective,
     KillObjective,

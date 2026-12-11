@@ -146,6 +146,30 @@ pub struct SituationContext {
     /// Distance to the escort NPC in yards (follow/stuck detection).
     pub escort_distance_yd: f32,
 
+    // === Hub-loop snapshot (JEF-97) ===
+    // The planner's current hub stop, observed by QuestAdmin/TownTrip.
+    // Skills observe it; the world (bench driver, later the planner host)
+    // moves the bot between hubs and advances the quest/vendor/train steps,
+    // so a skill never mutates progress itself.
+    /// Within interacting range of the hub's quest NPCs and vendors.
+    pub at_hub: bool,
+    /// Held quests ready to turn in at this hub (batch head, then chains).
+    pub hub_quest_turnins: u32,
+    /// New quests on offer at this hub's NPCs (batch tail).
+    pub hub_quest_accepts: u32,
+    /// Chained next-steps offered free by the same NPC at the turn-in
+    /// moment (the design's greedy chain point; the driver adds these as
+    /// turn-ins complete, and the skill keeps batching until none remain).
+    pub hub_chained_followups: u32,
+    /// Bags used, 0..100 scale like the other `_pct` snapshot fields.
+    pub bag_full_pct: f32,
+    /// Worst equipped-piece durability, 0..100 scale.
+    pub gear_durability_pct: f32,
+    /// Consumable stock (food/water/ammo/reagents), 0..100 scale.
+    pub consumable_stock_pct: f32,
+    /// Leveled since last training and a trainer serves this hub.
+    pub needs_train: bool,
+
     // Active external tunable set this snapshot is scored under. The
     // trace records the set in `run_start`, so scores stay reproducible
     // from the JSONL alone; tuning is snapshot-carried, never per-zone.
@@ -230,6 +254,14 @@ impl Default for SituationContext {
             escort_alive: false,
             escort_at_destination: false,
             escort_distance_yd: 0.0,
+            at_hub: false,
+            hub_quest_turnins: 0,
+            hub_quest_accepts: 0,
+            hub_chained_followups: 0,
+            bag_full_pct: 0.0,
+            gear_durability_pct: 100.0,
+            consumable_stock_pct: 100.0,
+            needs_train: false,
             tune: BotTuning::default(),
         }
     }
