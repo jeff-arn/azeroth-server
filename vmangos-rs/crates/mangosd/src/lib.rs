@@ -468,6 +468,35 @@ pub struct ServerConfig {
     /// `BenchTrace.KillTarget` (default 10): kills after which the tracer
     /// emits `run_end`.
     pub bench_trace_kill_target: u32,
+    /// `BenchSkill.Enable` (default false): run one named skill live for
+    /// the configured bench bot through a `SkillRunner` in the bot tick,
+    /// emitting `skill_start`/`skill_end` into the `BenchTrace` file.
+    /// Bench-only leveling-bench wiring; production ships it off, and an
+    /// unconfigured server behaves exactly as before.
+    pub bench_skill_enable: bool,
+    /// `BenchSkill.Bot` (default empty = no bot): character name of the
+    /// bench bot that executes the skill (normally the `BenchTrace.Bot`).
+    pub bench_skill_bot: String,
+    /// `BenchSkill.Skill` (default empty = none): one of the
+    /// `SKILL_NAMES` (e.g. `Travel`, `Combat`, `KillObjective`).
+    pub bench_skill_skill: String,
+    /// `BenchSkill.Hotspot` (default empty = none): `x,y,z` yards naming
+    /// the episode hotspot (Travel destination, objective cluster).
+    pub bench_skill_hotspot: String,
+    /// `BenchSkill.Needed` (default 0): counted objective amount
+    /// (kills, drops, objects, uses) for the objective skills.
+    pub bench_skill_needed: u32,
+    /// `BenchSkill.AtHub` (default false): the episode starts within
+    /// interacting range of the hub (hub skills only).
+    pub bench_skill_at_hub: bool,
+    /// `BenchSkill.HubTurnins` / `BenchSkill.HubAccepts` (default 0):
+    /// arranged hub batch for the `QuestAdmin` leg.
+    pub bench_skill_hub_turnins: u32,
+    /// `BenchSkill.HubAccepts` (default 0): arranged accepts, see above.
+    pub bench_skill_hub_accepts: u32,
+    /// `BenchSkill.NeedsTrain` (default false): arranged training need
+    /// for the `TownTrip` leg.
+    pub bench_skill_needs_train: bool,
     /// `BotTuning.*`: the external tunable set for the leveling
     /// hill-climb (global or per-class weights only, never per-zone).
     /// Every default reproduces the pre-tuning literal, so an unconfigured
@@ -911,6 +940,15 @@ impl ServerConfig {
             bench_trace_bot: cfg.string_default("BenchTrace.Bot", ""),
             bench_trace_path: cfg.string_default("BenchTrace.Path", "bench-trace.jsonl"),
             bench_trace_kill_target: to_u32(cfg.int_default("BenchTrace.KillTarget", 10)),
+            bench_skill_enable: cfg.bool_default("BenchSkill.Enable", false),
+            bench_skill_bot: cfg.string_default("BenchSkill.Bot", ""),
+            bench_skill_skill: cfg.string_default("BenchSkill.Skill", ""),
+            bench_skill_hotspot: cfg.string_default("BenchSkill.Hotspot", ""),
+            bench_skill_needed: to_u32(cfg.int_default("BenchSkill.Needed", 0)),
+            bench_skill_at_hub: cfg.bool_default("BenchSkill.AtHub", false),
+            bench_skill_hub_turnins: to_u32(cfg.int_default("BenchSkill.HubTurnins", 0)),
+            bench_skill_hub_accepts: to_u32(cfg.int_default("BenchSkill.HubAccepts", 0)),
+            bench_skill_needs_train: cfg.bool_default("BenchSkill.NeedsTrain", false),
             bot_tuning: bot_tuning_config(cfg),
             battleground: bg_config(cfg, to_u32(cfg.int_default("WowPatch", 0)).min(10)),
             ra_enable: cfg.bool_default("Ra.Enable", false),

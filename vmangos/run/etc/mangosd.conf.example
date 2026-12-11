@@ -3275,6 +3275,49 @@ MinPetitionSigns = 0
 #        Kill count that ends the traced run with a run_end event.
 #        Default: 10
 #
+#    BenchSkill.Enable
+#        Runs one named skill live for the configured bench bot through a
+#        SkillRunner in the bot tick, emitting skill_start/skill_end into
+#        the BenchTrace file. Bench-only leveling-bench wiring; production
+#        ships it off.
+#        Default: 0 - off
+#                 1 - on
+#
+#    BenchSkill.Bot
+#        Character name of the bench bot that executes the skill (normally
+#        the BenchTrace.Bot).
+#        Default: "" (empty)
+#
+#    BenchSkill.Skill
+#        One of the skill names (Travel, Engage, Combat, Recover,
+#        KillObjective, CollectObjectiveDrops, CollectObjectiveObjects,
+#        InteractObjective, EscortObjective, QuestAdmin, TownTrip,
+#        DeathRecovery, Disengage).
+#        Default: "" (empty = none)
+#
+#    BenchSkill.Hotspot
+#        "x,y,z" yards naming the episode hotspot (Travel destination,
+#        objective cluster). Empty = no hotspot.
+#        Default: "" (empty)
+#
+#    BenchSkill.Needed
+#        Counted objective amount (kills, drops, objects, uses).
+#        Default: 0
+#
+#    BenchSkill.AtHub
+#        The episode starts within interacting range of the hub (hub skills).
+#        Default: 0 - off
+#                 1 - on
+#
+#    BenchSkill.HubTurnins / BenchSkill.HubAccepts
+#        Arranged hub batch for the QuestAdmin leg.
+#        Default: 0
+#
+#    BenchSkill.NeedsTrain
+#        Arranged training need for the TownTrip leg.
+#        Default: 0 - off
+#                 1 - on
+#
 #    BotTuning.* (leveling hill-climb tunable set; global or per-class
 #        weights only, never per-zone). Every default reproduces the
 #        pre-tuning literal, so an unconfigured server behaves exactly as

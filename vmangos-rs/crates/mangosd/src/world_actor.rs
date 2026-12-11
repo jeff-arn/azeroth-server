@@ -41,6 +41,7 @@ use mangos_world_data::strings::MangosStrings;
 
 mod auction;
 mod battleground;
+mod bench_skill;
 mod char;
 mod chat;
 mod gossip;
@@ -1347,6 +1348,10 @@ struct BotState {
     in_world: bool,
     /// Bench decision trace (only for the configured `BenchTrace.Bot`).
     bench: Option<BenchTrace>,
+    /// Bench-only live skill episode (only for the configured
+    /// `BenchSkill.Bot`; `None` unless `BenchSkill.Enable` names a known
+    /// skill). Production bots never carry one.
+    bench_skill: Option<bench_skill::BenchSkillEpisode>,
 }
 
 /// Process-wide bench run sequence backing trace `run_id`s
@@ -3801,6 +3806,7 @@ impl World {
                 wander_at: None,
                 in_world: false,
                 bench: None,
+                bench_skill: None,
             },
         );
         self.begin_player_login(id, guid_low);
@@ -4275,6 +4281,7 @@ impl World {
                 }
             }
             self.emit_bench_tick(guid_low, &ctx, report.as_ref(), in_combat_set);
+            self.update_bench_skill(guid_low, &ctx);
             for line in lines {
                 self.log.out(Level::Debug, &line);
             }
