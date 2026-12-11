@@ -771,7 +771,7 @@ impl World {
     /// Quest-add: script hooks, announce, and group-share arms
     /// unmodeled.
     #[allow(clippy::too_many_lines)] // one quest-add block
-    fn quest_add(&mut self, id: SessionId, actor_low: u32, q: &QuestTemplate) -> bool {
+    pub(super) fn quest_add(&mut self, id: SessionId, actor_low: u32, q: &QuestTemplate) -> bool {
         use mangos_protocol::update_field_table::offsets as uoff;
         let stores_templates = &self.deps.world_stores.quest_templates;
         // Free log slot first (CanAddQuest).
@@ -1297,7 +1297,7 @@ impl World {
     /// `announce` follows the flag: the quest-complete packet
     /// is suppressed for the `AUTO_REWARDED` completion path.
     #[allow(clippy::too_many_lines)]
-    fn quest_reward(
+    pub(super) fn quest_reward(
         &mut self,
         id: SessionId,
         actor_low: u32,

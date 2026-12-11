@@ -53,6 +53,10 @@ def build_skill_conf(
     turnins: int,
     accepts: int,
     needs_train: bool,
+    quest: int = 0,
+    giver: str = "",
+    turnin: str = "",
+    quest_timeout_min: float = 20.0,
 ) -> str:
     """Return a live-skill mangosd.conf derived from the bench template."""
     lines: list[str] = []
@@ -90,6 +94,17 @@ def build_skill_conf(
     set_or_append("BenchSkill.HubTurnins", str(turnins))
     set_or_append("BenchSkill.HubAccepts", str(accepts))
     set_or_append("BenchSkill.NeedsTrain", "1" if needs_train else "0")
+    set_or_append("BenchSkill.Quest", str(quest))
+    set_or_append("BenchSkill.QuestGiver", f'"{giver}"')
+    set_or_append("BenchSkill.QuestTurnin", f'"{turnin}"')
+    set_or_append("BenchSkill.QuestTimeout", str(int(quest_timeout_min * 60.0)))
+    if quest != 0:
+        # Quest episodes chain across boots (478 needs 477 done), so
+        # progression must reach the bench DB: allow bot saves and save
+        # often. Single-skill legs keep the no-save default. The driver
+        # waits one interval after a successful episode before stopping.
+        set_or_append("PlayerBot.AllowSaving", "1")
+        set_or_append("PlayerSave.Interval", "15000")
     return "\n".join(lines) + "\n"
 
 
@@ -129,6 +144,26 @@ def wait_for_skill_end(trace_path: Path, timeout_s: float, terminal: bool, poll_
         if not terminal and ends:
             return seen
         if terminal and any(e.get("outcome") != "interrupted" for e in ends):
+            return seen
+        time.sleep(poll_s)
+    new_events, _ = read_new_events(trace_path, offset)
+    seen.extend(new_events)
+    return seen
+
+
+def wait_for_quest_episode(trace_path: Path, timeout_s: float, poll_s: float = 5.0) -> list[dict]:
+    """Poll until a quest_episode outcome line appears or the timeout expires.
+
+    The pilot emits exactly one terminal quest_episode event per boot, so
+    the first one is the verdict (no restart filtering needed).
+    """
+    seen: list[dict] = []
+    offset = 0
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        new_events, offset = read_new_events(trace_path, offset)
+        seen.extend(new_events)
+        if any(e.get("event") == "quest_episode" for e in seen):
             return seen
         time.sleep(poll_s)
     new_events, _ = read_new_events(trace_path, offset)
@@ -192,6 +227,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--accepts", type=int, default=0)
     parser.add_argument("--needs-train", action="store_true")
     parser.add_argument("--kills", type=int, default=30)
+    parser.add_argument("--quest", type=int, default=0)
+    parser.add_argument("--giver", default="")
+    parser.add_argument("--turnin", default="")
+    parser.add_argument("--quest-timeout-min", type=float, default=20.0)
+    parser.add_argument(
+        "--quest-mode",
+        action="store_true",
+        help="wait for the quest_episode outcome (JEF-103 pilot) instead of skill_end",
+    )
     parser.add_argument(
         "--terminal",
         action="store_true",
@@ -227,6 +271,10 @@ def main(argv: list[str] | None = None) -> int:
         args.turnins,
         args.accepts,
         args.needs_train,
+        args.quest,
+        args.giver,
+        args.turnin,
+        args.quest_timeout_min,
     )
     with tempfile.NamedTemporaryFile("w", prefix="liveskill-mangosd-", suffix=".conf", delete=False) as handle:
         handle.write(skill_text)
@@ -283,7 +331,10 @@ def main(argv: list[str] | None = None) -> int:
         run_dir = server.run_dir()
         trace_path = run_dir / "bench-trace.jsonl"
         print(f"[live-skill] run dir: {run_dir}", flush=True)
-        events = wait_for_skill_end(trace_path, args.timeout_min * 60.0, args.terminal)
+        if args.quest_mode:
+            events = wait_for_quest_episode(trace_path, args.quest_timeout_min * 60.0)
+        else:
+            events = wait_for_skill_end(trace_path, args.timeout_min * 60.0, args.terminal)
     finally:
         try:
             server.stop()
@@ -314,6 +365,27 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[live-skill] bench restore failed: {exc}")
 
     print(f"[live-skill] events={len(events)}", flush=True)
+    if args.quest_mode:
+        episodes = [e for e in events if e.get("event") == "quest_episode"]
+        if not episodes:
+            print("QUEST-NOEPISODE")
+            print(f"evidence: {trace_path}")
+            return 1
+        ep = episodes[-1]
+        pos = ep.get("pos") or []
+        pos_s = ",".join(str(v) for v in pos)
+        print(
+            f"QUEST-RESULT {ep.get('outcome')} {ep.get('reason')} "
+            f"quest={ep.get('quest')} elapsed_s={ep.get('elapsed_s')} "
+            f"deaths={ep.get('deaths')} kills={ep.get('kills')} level={ep.get('level')} "
+            f"pos=[{pos_s}]"
+        )
+        print(f"evidence: {trace_path}")
+        if ep.get("outcome") == "success":
+            # Let one save interval pass so the turn-in reaches the
+            # bench DB before the server stops (chains read it).
+            time.sleep(25.0)
+        return 0
     errors = validate_skill_pair(events, args.bot, args.skill)
     ends = [e for e in events if e.get("event") == "skill_end" and e.get("skill") == args.skill]
     outcome = ends[-1].get("outcome") if ends else "none"

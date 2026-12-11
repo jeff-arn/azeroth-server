@@ -3318,6 +3318,23 @@ MinPetitionSigns = 0
 #        Default: 0 - off
 #                 1 - on
 #
+#    BenchSkill.Quest
+#        Quest-episode mode (JEF-103 minimum quest pilot): a nonzero quest
+#        id runs an accept-to-turn-in episode through the real quest gates
+#        instead of the single-skill episode above. Per-leg keys:
+#        BenchSkill.QuestGiver / BenchSkill.QuestTurnin (accept/turn-in
+#        points) plus BenchSkill.Hotspot for kill objectives.
+#        Default: 0 - off
+#
+#    BenchSkill.QuestGiver / BenchSkill.QuestTurnin
+#        "x,y,z" yards naming the arranged accept / turn-in points
+#        (zone-data giver/ender spawns, passed by the bench driver).
+#        Default: "" (empty)
+#
+#    BenchSkill.QuestTimeout
+#        Quest-episode budget in seconds from episode start.
+#        Default: 1200
+#
 #    BotTuning.* (leveling hill-climb tunable set; global or per-class
 #        weights only, never per-zone). Every default reproduces the
 #        pre-tuning literal, so an unconfigured server behaves exactly as

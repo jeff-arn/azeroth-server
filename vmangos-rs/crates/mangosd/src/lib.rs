@@ -497,6 +497,21 @@ pub struct ServerConfig {
     /// `BenchSkill.NeedsTrain` (default false): arranged training need
     /// for the `TownTrip` leg.
     pub bench_skill_needs_train: bool,
+    /// `BenchSkill.Quest` (default 0 = off): quest-episode mode for the
+    /// leveling bench. A nonzero quest id runs the minimum quest pilot
+    /// (accept to turn-in through the real quest gates) instead of the
+    /// single-skill episode above. Bench-only; production ships it off.
+    pub bench_skill_quest: u32,
+    /// `BenchSkill.QuestGiver` / `BenchSkill.QuestTurnin` (default empty):
+    /// `x,y,z` yards of the arranged accept / turn-in points (zone-data
+    /// giver/ender spawns, passed by the bench driver).
+    pub bench_skill_quest_giver: String,
+    /// `BenchSkill.QuestTurnin` (default empty): see above.
+    pub bench_skill_quest_turnin: String,
+    /// `BenchSkill.QuestTimeout` (default 1200): quest-episode budget in
+    /// seconds from episode start. Episodes covering cross-zone travel
+    /// plus objective work need minutes, not the single-skill default.
+    pub bench_skill_quest_timeout_s: f32,
     /// `BotTuning.*`: the external tunable set for the leveling
     /// hill-climb (global or per-class weights only, never per-zone).
     /// Every default reproduces the pre-tuning literal, so an unconfigured
@@ -949,6 +964,12 @@ impl ServerConfig {
             bench_skill_hub_turnins: to_u32(cfg.int_default("BenchSkill.HubTurnins", 0)),
             bench_skill_hub_accepts: to_u32(cfg.int_default("BenchSkill.HubAccepts", 0)),
             bench_skill_needs_train: cfg.bool_default("BenchSkill.NeedsTrain", false),
+            bench_skill_quest: to_u32(cfg.int_default("BenchSkill.Quest", 0)),
+            bench_skill_quest_giver: cfg.string_default("BenchSkill.QuestGiver", ""),
+            bench_skill_quest_turnin: cfg.string_default("BenchSkill.QuestTurnin", ""),
+            bench_skill_quest_timeout_s: cfg
+                .float_default("BenchSkill.QuestTimeout", 1200.0)
+                .max(60.0),
             bot_tuning: bot_tuning_config(cfg),
             battleground: bg_config(cfg, to_u32(cfg.int_default("WowPatch", 0)).min(10)),
             ra_enable: cfg.bool_default("Ra.Enable", false),

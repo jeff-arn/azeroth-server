@@ -1352,6 +1352,10 @@ struct BotState {
     /// `BenchSkill.Bot`; `None` unless `BenchSkill.Enable` names a known
     /// skill). Production bots never carry one.
     bench_skill: Option<bench_skill::BenchSkillEpisode>,
+    /// Bench-only quest episode (only for the configured `BenchSkill.Bot`
+    /// when `BenchSkill.Quest` names a quest; the JEF-103 minimum quest
+    /// pilot). Production bots never carry one.
+    bench_quest: Option<bench_skill::BenchQuestEpisode>,
 }
 
 /// Process-wide bench run sequence backing trace `run_id`s
@@ -3807,6 +3811,7 @@ impl World {
                 in_world: false,
                 bench: None,
                 bench_skill: None,
+                bench_quest: None,
             },
         );
         self.begin_player_login(id, guid_low);

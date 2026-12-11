@@ -68,6 +68,10 @@
 //! behavior layers already running that tick (solo self-defense aggro,
 //! natural regen); the skill observes.
 
+use super::helpers::{
+    QUEST_STATUS_COMPLETE, QUEST_STATUS_INCOMPLETE, QuestRewardSpace, quest_can_reward_choice,
+    quest_can_take, quest_rewarded, quest_satisfy_prev,
+};
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -114,6 +118,117 @@ pub(crate) fn bench_skill_known(name: &str) -> bool {
     mangos_bots::skill::SKILL_NAMES.contains(&name)
 }
 
+/// Whether the bench tick runs a quest episode instead of a single skill:
+/// `BenchSkill.Quest` names the quest, and the same enable/bot gate as the
+/// single-skill path applies. Default-off is structural either way: quest
+/// id 0 selects the single-skill path (or nothing, for unknown skills).
+#[must_use]
+pub(crate) fn bench_quest_active(
+    enable: bool,
+    configured_bot: &str,
+    bot_name: &str,
+    quest: u32,
+) -> bool {
+    enable && quest != 0 && !configured_bot.is_empty() && configured_bot == bot_name
+}
+
+/// Quest-episode objective kinds, classified from the template at episode
+/// open (data-driven: no per-quest code anywhere in the pilot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuestEpisodeKind {
+    /// Creature/GO kill credit: run a live `KillObjective` and verify the
+    /// real quest-log credit afterwards.
+    Kill,
+    /// Accept-completable (deliver with source item, talk with no
+    /// requirements): travel plus the real accept/turn-in gates, no
+    /// combat needed.
+    NoCombat,
+    /// Item requirements without a source item (drops, gathers): no live
+    /// loot/gather pilot exists, so the episode can only record the block.
+    Unsupported,
+}
+
+/// Pure classifier over template facts: any kill requirements name
+/// [`QuestEpisodeKind::Kill`]; otherwise item requirements the accept
+/// does not source (drops/gathers the live server cannot observe without
+/// a loot pilot) are [`QuestEpisodeKind::Unsupported`]; courier quests
+/// (`ReqItemId == SrcItemId`, the accept grants the item) and talk
+/// quests needing nothing are [`QuestEpisodeKind::NoCombat`].
+#[must_use]
+pub(crate) fn quest_episode_kind(
+    has_kill_reqs: bool,
+    has_unsourced_item_reqs: bool,
+) -> QuestEpisodeKind {
+    if has_kill_reqs {
+        QuestEpisodeKind::Kill
+    } else if has_unsourced_item_reqs {
+        QuestEpisodeKind::Unsupported
+    } else {
+        QuestEpisodeKind::NoCombat
+    }
+}
+
+/// Interaction reach for the pilot's accept/turn-in gates: the arranged
+/// giver/turn-in point must be this close (3D yards), mirroring the 10 yd
+/// hardening in `quest_object`.
+const BENCH_QUEST_INTERACT_YD: f32 = 10.0;
+
+/// Kill-credit verification restarts before the episode names `stuck`: the
+/// skill may count kills the quest does not credit (wrong mobs), so each
+/// restart re-baselines and the budget bounds the loop.
+const BENCH_QUEST_KILL_RESTARTS: u32 = 3;
+
+/// One accept-to-turn-in quest episode for the bench bot. The pilot owns
+/// the phase machine and the travel steering; objective work runs through
+/// real skills (`KillObjective` for kills, `QuestAdmin` recording pairs
+/// around the driver-performed accept/turn-in verbs, per that skill's
+/// driver-observes contract), and every gate is the real quest gate
+/// (`quest_can_take`, relation membership, `can_complete_quest`,
+/// reward-space check).
+pub(crate) struct BenchQuestEpisode {
+    quest_id: u32,
+    phase: QuestPhase,
+    kind: Option<QuestEpisodeKind>,
+    kill_needed: u32,
+    kill_runner: mangos_bots::SkillRunner,
+    kill_started: bool,
+    kill_restarts: u32,
+    baseline_kills: u32,
+    start_deaths: u32,
+    start_s: f64,
+    last_x: f32,
+    last_y: f32,
+    last_z: f32,
+    last_pos_emit_s: f64,
+    done: bool,
+}
+
+/// Episode phases: travel to the giver, work the objective, travel to the
+/// turn-in. Accept and turn-in fire on arrival; `Done` only marks the
+/// terminal outcome already emitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuestPhase {
+    ToGiver,
+    Objective,
+    ToTurnin,
+    Done,
+}
+
+/// Accept-gate verdict: the quest is already held, takeable (with the
+/// packet-path invalid-reason code, 0 when clear), or blocked with a
+/// static reason.
+enum AcceptGate {
+    Held,
+    Take { reason: u32 },
+    Blocked(&'static str),
+}
+
+/// Turn-in-gate verdict: ready, or blocked with a static reason.
+enum TurninGate {
+    Ready,
+    Blocked(&'static str),
+}
+
 /// Whether the episode restarts the skill after a combat interrupt (the
 /// objective quartet plus the hub pair, whose counting/batching logic
 /// would otherwise never run in a hot camp). A planner re-plan for one
@@ -129,6 +244,42 @@ pub(crate) fn bench_skill_restartable(name: &str) -> bool {
             | "QuestAdmin"
             | "TownTrip"
     )
+}
+
+/// 3D distance from the supplemented snapshot position to an arranged
+/// point, in yards.
+fn dist_yd(ctx: &mangos_bots::SituationContext, x: f32, y: f32, z: f32) -> f32 {
+    ((ctx.pos_x - x).powi(2) + (ctx.pos_y - y).powi(2) + (ctx.pos_z - z).powi(2)).sqrt()
+}
+
+/// Human name for a `quest_can_take` invalid-reason code (the numeric
+/// `INVALIDREASON_*` arms the packet path reports; the pilot records the
+/// name so the trace reads without a header lookup).
+fn take_reason_name(reason: u32) -> &'static str {
+    match reason {
+        2 => "blocked: quest failed (chain/level/log)",
+        6 => "blocked: wrong race",
+        13 => "blocked: already on quest",
+        _ => "blocked: take rejected",
+    }
+}
+
+/// Human name for a non-success skill outcome (the named failure reasons
+/// are the stable bench vocabulary; interrupts name their preemptor).
+fn skill_reason_name(outcome: &mangos_bots::SkillOutcome) -> &'static str {
+    match outcome {
+        mangos_bots::SkillOutcome::Success => "success",
+        mangos_bots::SkillOutcome::Failed(reason) => match reason {
+            mangos_bots::SkillFailure::PreconditionFailed => "precondition failed",
+            mangos_bots::SkillFailure::Timeout => "timeout",
+            mangos_bots::SkillFailure::Stuck => "stuck",
+            mangos_bots::SkillFailure::TargetLost => "target lost",
+        },
+        mangos_bots::SkillOutcome::Interrupted { by } => match *by {
+            "Combat" => "interrupted by combat",
+            _ => "interrupted",
+        },
+    }
 }
 
 /// Parses a `BenchSkill.Hotspot` value (`"x,y,z"` yards). `None` is empty
@@ -224,6 +375,18 @@ impl World {
             .get(&guid_low)
             .is_some_and(|bot| bot.bench.is_some());
         if !trace_active {
+            return;
+        }
+        // Quest-episode mode (JEF-103 minimum quest pilot) takes over the
+        // tick when `BenchSkill.Quest` names a quest; otherwise the
+        // single-skill episode below runs.
+        if bench_quest_active(
+            self.config.bench_skill_enable,
+            &configured_bot,
+            &bot_name,
+            self.config.bench_skill_quest,
+        ) {
+            self.update_bench_quest(guid_low, ctx);
             return;
         }
         let skill_name = self.config.bench_skill_skill.clone();
@@ -482,11 +645,23 @@ impl World {
             .get(&guid_low)
             .and_then(|bot| bot.bench.as_ref())
             .map_or(0, |bench| bench.kills);
+        // Quest-episode mode counts from its own baseline (the
+        // single-skill episode is absent there); otherwise the legacy
+        // single-skill baseline applies.
         let baseline = self
             .bots
             .get(&guid_low)
-            .and_then(|bot| bot.bench_skill.as_ref())
-            .map_or(kills, |episode| episode.baseline_kills);
+            .and_then(|bot| {
+                bot.bench_quest.as_ref().map_or_else(
+                    || {
+                        bot.bench_skill
+                            .as_ref()
+                            .map(|episode| episode.baseline_kills)
+                    },
+                    |quest| Some(quest.baseline_kills),
+                )
+            })
+            .unwrap_or(kills);
         let kills_since = kills.saturating_sub(baseline);
         let hotspot = parse_hotspot(&self.config.bench_skill_hotspot);
         supp.has_objective_hotspot = hotspot.is_some();
@@ -584,6 +759,813 @@ impl World {
         }
     }
 
+    /// Quest-episode tick (JEF-103 minimum quest pilot): one forced
+    /// accept-to-turn-in episode for the bench bot, driven by the
+    /// `BenchSkill.Quest*` keys. The pilot owns the phase machine and the
+    /// travel steering; objective work runs through real skills (a live
+    /// `KillObjective` for kill credit, `QuestAdmin` recording pairs
+    /// around the driver-performed accept/turn-in verbs); every gate is
+    /// the real quest gate. Default-off with the quest key: quest id 0
+    /// never reaches here (the caller branches first).
+    fn update_bench_quest(&mut self, guid_low: u32, ctx: &mangos_bots::SituationContext) {
+        let quest_id = self.config.bench_skill_quest;
+        let timeout_s = f64::from(self.config.bench_skill_quest_timeout_s);
+        let now_s = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench.as_ref())
+            .map_or(0.0, super::BenchTrace::elapsed_s);
+        self.bench_quest_ensure(guid_low, quest_id, now_s);
+        let done = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .is_none_or(|episode| episode.done);
+        if done {
+            return;
+        }
+        // Classify once from the template (data-driven; no per-quest
+        // code). Unknown templates and drop/gather objectives resolve the
+        // episode immediately with a blocked outcome and no log pollution.
+        let kind = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .and_then(|episode| episode.kind);
+        if kind.is_none() {
+            self.bench_quest_open(guid_low, now_s);
+            let still_open = self
+                .bots
+                .get(&guid_low)
+                .and_then(|bot| bot.bench_quest.as_ref())
+                .is_some_and(|episode| !episode.done && episode.kind.is_some());
+            if !still_open {
+                return;
+            }
+        }
+        let supp = self.bench_skill_snapshot(guid_low, ctx);
+        // Last-known live position, for the outcome line's stall evidence.
+        if let Some(bot) = self.bots.get_mut(&guid_low) {
+            if let Some(episode) = bot.bench_quest.as_mut() {
+                episode.last_x = supp.pos_x;
+                episode.last_y = supp.pos_y;
+                episode.last_z = supp.pos_z;
+            }
+        }
+        // Death ends the episode fast with evidence: the live
+        // `DeathRecovery` is a stub (JEF-102 finding), so a dead bot
+        // cannot continue the episode on its merits.
+        if supp.is_dead || supp.is_ghost {
+            self.bench_quest_finish(guid_low, "failed", "died", now_s);
+            return;
+        }
+        let expired = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .is_some_and(|episode| now_s - episode.start_s >= timeout_s);
+        if expired {
+            self.bench_quest_finish(guid_low, "failed", "timeout", now_s);
+            return;
+        }
+        let phase = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .map_or(QuestPhase::Done, |episode| episode.phase);
+        match phase {
+            QuestPhase::ToGiver => {
+                let giver = parse_hotspot(&self.config.bench_skill_quest_giver);
+                let Some([gx, gy, gz]) = giver else {
+                    self.bench_quest_finish(guid_low, "failed", "no giver arranged", now_s);
+                    return;
+                };
+                self.bench_quest_steer(guid_low, gx, gy, gz);
+                self.bench_quest_telemetry(guid_low, &supp, "to_giver", [gx, gy, gz], now_s);
+                if dist_yd(&supp, gx, gy, gz) <= BENCH_QUEST_INTERACT_YD {
+                    self.bench_quest_accept(guid_low, now_s);
+                }
+            }
+            QuestPhase::Objective => self.bench_quest_objective(guid_low, &supp, now_s),
+            QuestPhase::ToTurnin => {
+                let turnin = parse_hotspot(&self.config.bench_skill_quest_turnin);
+                let Some([tx, ty, tz]) = turnin else {
+                    self.bench_quest_finish(guid_low, "failed", "no turnin arranged", now_s);
+                    return;
+                };
+                self.bench_quest_steer(guid_low, tx, ty, tz);
+                self.bench_quest_telemetry(guid_low, &supp, "to_turnin", [tx, ty, tz], now_s);
+                if dist_yd(&supp, tx, ty, tz) <= BENCH_QUEST_INTERACT_YD {
+                    self.bench_quest_turnin(guid_low, now_s);
+                }
+            }
+            QuestPhase::Done => {}
+        }
+    }
+
+    /// Episode creation on the first tick: baselines come from the live
+    /// bench counters so travel before the objective never counts.
+    fn bench_quest_ensure(&mut self, guid_low: u32, quest_id: u32, now_s: f64) {
+        if self
+            .bots
+            .get(&guid_low)
+            .is_none_or(|bot| bot.bench_quest.is_none())
+        {
+            let (baseline_kills, start_deaths) = self
+                .bots
+                .get(&guid_low)
+                .and_then(|bot| bot.bench.as_ref())
+                .map_or((0, 0), |bench| (bench.kills, bench.deaths));
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                bot.bench_quest = Some(BenchQuestEpisode {
+                    quest_id,
+                    phase: QuestPhase::ToGiver,
+                    kind: None,
+                    kill_needed: 0,
+                    kill_runner: mangos_bots::SkillRunner::new(),
+                    kill_started: false,
+                    kill_restarts: 0,
+                    baseline_kills,
+                    start_deaths,
+                    start_s: now_s,
+                    last_x: 0.0,
+                    last_y: 0.0,
+                    last_z: 0.0,
+                    last_pos_emit_s: now_s,
+                    done: false,
+                });
+            }
+        }
+    }
+
+    /// Episode open: resolve the template and classify the objective. Sets
+    /// the kind (and the kill count) or finishes blocked when the live
+    /// server cannot run the objective on its merits.
+    fn bench_quest_open(&mut self, guid_low: u32, now_s: f64) {
+        let quest_id = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .map_or(0, |episode| episode.quest_id);
+        let template = self
+            .deps
+            .world_stores
+            .quest_templates
+            .get(quest_id)
+            .cloned();
+        let Some(q) = template else {
+            self.bench_quest_finish(guid_low, "blocked", "unknown quest", now_s);
+            return;
+        };
+        let has_kill = q
+            .req_creature_or_go_ids
+            .iter()
+            .zip(q.req_creature_or_go_counts.iter())
+            .any(|(id, count)| *id != 0 && *count != 0);
+        // Sourced items (courier quests: the accept grants `SrcItemId`,
+        // covering the same requirement) need no loot pilot.
+        let has_unsourced_item = q
+            .req_item_ids
+            .iter()
+            .zip(q.req_item_counts.iter())
+            .any(|(id, count)| *id != 0 && *count != 0 && *id != q.src_item_id);
+        let kind = quest_episode_kind(has_kill, has_unsourced_item);
+        let kill_needed: u32 = q
+            .req_creature_or_go_ids
+            .iter()
+            .zip(q.req_creature_or_go_counts.iter())
+            .filter(|(id, _)| **id != 0)
+            .map(|(_, count)| *count)
+            .sum();
+        if kind == QuestEpisodeKind::Unsupported {
+            self.bench_quest_finish(guid_low, "blocked", "no live loot/gather pilot", now_s);
+            return;
+        }
+        if let Some(bot) = self.bots.get_mut(&guid_low) {
+            if let Some(episode) = bot.bench_quest.as_mut() {
+                episode.kind = Some(kind);
+                episode.kill_needed = kill_needed;
+            }
+        }
+    }
+
+    /// Accept on arrival at the giver: real takeability gates, then the
+    /// real `quest_add`. Already-held quests skip the verb; already-done
+    /// quests resolve blocked fast.
+    fn bench_quest_accept(&mut self, guid_low: u32, now_s: f64) {
+        let quest_id = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .map_or(0, |episode| episode.quest_id);
+        let session = self.player_session.get(&guid_low).copied();
+        let starters_empty = self
+            .deps
+            .world_stores
+            .quest_relations
+            .starters_of(quest_id)
+            .is_empty();
+        if starters_empty {
+            self.bench_quest_finish(guid_low, "blocked", "no starter relation", now_s);
+            return;
+        }
+        let takeable = self
+            .deps
+            .world_stores
+            .game_events
+            .quest_takeable(quest_id, &self.game_events_active);
+        if !takeable {
+            self.bench_quest_finish(guid_low, "blocked", "event inactive", now_s);
+            return;
+        }
+        // Read-only player checks first (status, chain, level); the
+        // mutation below runs only once they all pass.
+        match self.bench_quest_accept_gate(guid_low, quest_id) {
+            AcceptGate::Blocked(reason) => {
+                self.bench_quest_finish(guid_low, "blocked", reason, now_s);
+            }
+            AcceptGate::Held => {
+                self.bench_quest_to_objective(guid_low);
+            }
+            AcceptGate::Take { reason } => {
+                if reason != 0 {
+                    self.bench_quest_finish(guid_low, "blocked", take_reason_name(reason), now_s);
+                    return;
+                }
+                let Some(session) = session else {
+                    self.bench_quest_finish(guid_low, "failed", "no session", now_s);
+                    return;
+                };
+                let template = self
+                    .deps
+                    .world_stores
+                    .quest_templates
+                    .get(quest_id)
+                    .cloned();
+                let Some(q) = template else {
+                    self.bench_quest_finish(guid_low, "blocked", "unknown quest", now_s);
+                    return;
+                };
+                if !self.quest_add(session, guid_low, &q) {
+                    self.bench_quest_finish(guid_low, "failed", "accept rejected", now_s);
+                    return;
+                }
+                self.bench_quest_record_admin(guid_low, 0, 1, now_s);
+                self.bench_quest_to_objective(guid_low);
+            }
+        }
+    }
+
+    /// Read-only accept gates (status, chain, level): the take verb runs
+    /// only once these all pass.
+    fn bench_quest_accept_gate(&self, guid_low: u32, quest_id: u32) -> AcceptGate {
+        self.player_map
+            .get(&guid_low)
+            .copied()
+            .and_then(|map_id| self.maps.get(&map_id))
+            .and_then(|map| map.player(player_guid(guid_low)))
+            .map_or(AcceptGate::Blocked("no player"), |player| {
+                if quest_rewarded(player, quest_id) {
+                    return AcceptGate::Blocked("already rewarded");
+                }
+                if player.quest_status(quest_id) == QUEST_STATUS_INCOMPLETE {
+                    return AcceptGate::Held;
+                }
+                let stores = &self.deps.world_stores;
+                let Some(q) = stores.quest_templates.get(quest_id) else {
+                    return AcceptGate::Blocked("unknown quest");
+                };
+                if !quest_satisfy_prev(player, q, &stores.quest_templates) {
+                    return AcceptGate::Blocked("prev quest incomplete");
+                }
+                let mut reason = 0u32;
+                if !quest_can_take(player, q, &stores.quest_templates, false, &mut reason) {
+                    return AcceptGate::Take { reason };
+                }
+                AcceptGate::Take { reason: 0 }
+            })
+    }
+
+    /// Objective phase: kill quests run a live `KillObjective` through a
+    /// real `SkillRunner` (verified against the quest log afterwards);
+    /// accept-completable quests advance as soon as the log agrees.
+    fn bench_quest_objective(
+        &mut self,
+        guid_low: u32,
+        supp: &mangos_bots::SituationContext,
+        now_s: f64,
+    ) {
+        let kind = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .and_then(|episode| episode.kind);
+        if kind == Some(QuestEpisodeKind::NoCombat) {
+            if self.bench_quest_log_complete(guid_low) {
+                self.bench_quest_to_turnin(guid_low);
+            } else {
+                self.bench_quest_finish(guid_low, "failed", "incomplete after accept", now_s);
+            }
+            return;
+        }
+        self.bench_quest_kill_tick(guid_low, supp, now_s);
+    }
+
+    /// Kill arm: steer at the arranged hotspot while a real
+    /// `KillObjective` counts live kills through the supplemented
+    /// snapshot (kill credit itself is the server's real
+    /// `quest_kill_credit` path).
+    fn bench_quest_kill_tick(
+        &mut self,
+        guid_low: u32,
+        supp: &mangos_bots::SituationContext,
+        now_s: f64,
+    ) {
+        let hotspot = parse_hotspot(&self.config.bench_skill_hotspot);
+        let Some([hx, hy, hz]) = hotspot else {
+            self.bench_quest_finish(guid_low, "failed", "no hotspot arranged", now_s);
+            return;
+        };
+        self.bench_quest_steer(guid_low, hx, hy, hz);
+        self.bench_quest_telemetry(guid_low, supp, "to_hotspot", [hx, hy, hz], now_s);
+        let tune = self.config.bot_tuning.clone();
+        let started = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .is_some_and(|episode| episode.kill_started);
+        if !started {
+            let needed = self
+                .bots
+                .get(&guid_low)
+                .and_then(|bot| bot.bench_quest.as_ref())
+                .map_or(0, |episode| episode.kill_needed);
+            let skill = mangos_bots::KillObjective::new([hx, hy, hz], needed, &tune);
+            let timeout_s = mangos_bots::BotSkill::timeout_s(&skill, &tune);
+            let current_kills = self
+                .bots
+                .get(&guid_low)
+                .and_then(|bot| bot.bench.as_ref())
+                .map_or(0, |bench| bench.kills);
+            let start_ok = self
+                .bots
+                .get_mut(&guid_low)
+                .and_then(|bot| bot.bench_quest.as_mut())
+                .is_some_and(|episode| {
+                    // Re-baseline at each invocation start so travel kills
+                    // never count toward the objective need.
+                    episode.baseline_kills = current_kills;
+                    episode
+                        .kill_runner
+                        .start(Box::new(skill), supp, &tune, now_s)
+                        .is_ok()
+                });
+            if !start_ok {
+                self.bench_quest_finish(guid_low, "failed", "objective start refused", now_s);
+                return;
+            }
+            self.bench_quest_emit_start(guid_low, "KillObjective", timeout_s, now_s);
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(episode) = bot.bench_quest.as_mut() {
+                    episode.kill_started = true;
+                }
+            }
+        }
+        let done_record = self
+            .bots
+            .get_mut(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_mut())
+            .and_then(|episode| episode.kill_runner.tick(supp, &tune, now_s));
+        let Some(done_record) = done_record else {
+            return;
+        };
+        let interrupted_by_combat = matches!(
+            done_record.outcome,
+            mangos_bots::SkillOutcome::Interrupted { by: "Combat" }
+        );
+        self.bench_quest_emit_end(guid_low, "KillObjective", done_record, now_s);
+        if interrupted_by_combat {
+            // Planner re-plan: back to the start gate with the episode
+            // kill baseline kept, so the next quiet tick restarts.
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(episode) = bot.bench_quest.as_mut() {
+                    episode.kill_started = false;
+                }
+            }
+            return;
+        }
+        if !matches!(done_record.outcome, mangos_bots::SkillOutcome::Success) {
+            let reason = skill_reason_name(&done_record.outcome);
+            self.bench_quest_finish(guid_low, "failed", reason, now_s);
+            return;
+        }
+        // The skill counted kills; only quest-log credit advances the
+        // episode. Wrong-mob kills restart against a fresh baseline, and
+        // the restart budget bounds the loop.
+        if self.bench_quest_log_complete(guid_low) {
+            self.bench_quest_to_turnin(guid_low);
+            return;
+        }
+        let restarts = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .map_or(0, |episode| episode.kill_restarts);
+        if restarts >= BENCH_QUEST_KILL_RESTARTS {
+            self.bench_quest_finish(guid_low, "failed", "stuck: no quest credit", now_s);
+            return;
+        }
+        let current_kills = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench.as_ref())
+            .map_or(0, |bench| bench.kills);
+        if let Some(bot) = self.bots.get_mut(&guid_low) {
+            if let Some(episode) = bot.bench_quest.as_mut() {
+                episode.kill_started = false;
+                episode.kill_restarts = restarts + 1;
+                episode.baseline_kills = current_kills;
+            }
+        }
+    }
+
+    /// Turn-in on arrival: real completion and reward-space gates, then
+    /// the real `quest_reward` payout (XP, money, items are all live).
+    fn bench_quest_turnin(&mut self, guid_low: u32, now_s: f64) {
+        let quest_id = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .map_or(0, |episode| episode.quest_id);
+        let session = self.player_session.get(&guid_low).copied();
+        let enders_empty = self
+            .deps
+            .world_stores
+            .quest_relations
+            .enders_of(quest_id)
+            .is_empty();
+        if enders_empty {
+            self.bench_quest_finish(guid_low, "blocked", "no ender relation", now_s);
+            return;
+        }
+        if let TurninGate::Blocked(reason) = self.bench_quest_turnin_gate(guid_low, quest_id) {
+            self.bench_quest_finish(guid_low, "failed", reason, now_s);
+            return;
+        }
+        let Some(session) = session else {
+            self.bench_quest_finish(guid_low, "failed", "no session", now_s);
+            return;
+        };
+        let template = self
+            .deps
+            .world_stores
+            .quest_templates
+            .get(quest_id)
+            .cloned();
+        let Some(q) = template else {
+            self.bench_quest_finish(guid_low, "blocked", "unknown quest", now_s);
+            return;
+        };
+        // No NPC guid is resolvable bench-side (no creature enumeration
+        // on the map API); the empty guid skips only the AV hook and the
+        // script seams keyed on the ender, which never fire for
+        // Silverpine episode quests. Distance to the arranged turn-in
+        // point plus the relation check above is the ender gate.
+        self.quest_reward(session, guid_low, ObjectGuid::EMPTY, &q, 0, true);
+        self.bench_quest_record_admin(guid_low, 1, 0, now_s);
+        self.bench_quest_emit_turned_in(guid_low, quest_id, now_s);
+        self.bench_quest_finish(guid_low, "success", "turned in", now_s);
+    }
+
+    /// Read-only turn-in gates (relation, completion, reward space): the
+    /// payout verb runs only once these all pass. An already-`COMPLETE`
+    /// log (the server flips it at accept/kill completion) skips the
+    /// transition check and goes straight to the reward-space gate.
+    fn bench_quest_turnin_gate(&mut self, guid_low: u32, quest_id: u32) -> TurninGate {
+        if !self.bench_quest_log_complete(guid_low) {
+            return TurninGate::Blocked("incomplete at turnin");
+        }
+        self.player_map
+            .get(&guid_low)
+            .copied()
+            .and_then(|map_id| self.maps.get_mut(&map_id))
+            .and_then(|map| map.player_mut(player_guid(guid_low)))
+            .map_or(TurninGate::Blocked("no player"), |player| {
+                let stores = &self.deps.world_stores;
+                let Some(q) = stores.quest_templates.get(quest_id) else {
+                    return TurninGate::Blocked("unknown quest");
+                };
+                let mut reason = 0u32;
+                if !matches!(
+                    quest_can_reward_choice(
+                        player,
+                        q,
+                        &stores.quest_templates,
+                        &stores.item_prototypes,
+                        0,
+                        &mut reason,
+                    ),
+                    QuestRewardSpace::Fits
+                ) {
+                    return TurninGate::Blocked("reward blocked");
+                }
+                TurninGate::Ready
+            })
+    }
+
+    /// Position telemetry for the pilot's travel legs: one `quest_pos`
+    /// line every 30 s with the live position, phase, and distance to the
+    /// phase target, so a stalled traversal names where it wedged. Bench
+    /// volume is bounded (two lines per minute per leg).
+    fn bench_quest_telemetry(
+        &mut self,
+        guid_low: u32,
+        supp: &mangos_bots::SituationContext,
+        phase: &str,
+        target: [f32; 3],
+        now_s: f64,
+    ) {
+        let [tx, ty, tz] = target;
+        let due = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .is_some_and(|episode| now_s - episode.last_pos_emit_s >= 30.0);
+        if !due {
+            return;
+        }
+        let line = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench.as_ref())
+            .map(|bench| {
+                format!(
+                    "{{\"t\":{now_s:.1},\"run_id\":\"{}\",\"bot\":\"{}\",\"event\":\"quest_pos\",\"level\":{},\"quest\":{},\"phase\":\"{phase}\",\"x\":{:.1},\"y\":{:.1},\"z\":{:.1},\"dist\":{:.1}}}",
+                    mangos_bots::bench_trace::esc(&bench.run_id.clone()),
+                    mangos_bots::bench_trace::esc(&bench.bot_name.clone()),
+                    bench.level,
+                    self.bots
+                        .get(&guid_low)
+                        .and_then(|bot| bot.bench_quest.as_ref())
+                        .map_or(0, |episode| episode.quest_id),
+                    supp.pos_x,
+                    supp.pos_y,
+                    supp.pos_z,
+                    dist_yd(supp, tx, ty, tz),
+                )
+            });
+        if let Some(line) = line {
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(bench) = bot.bench.as_mut() {
+                    bench.write_line(&self.log, &line);
+                }
+                if let Some(episode) = bot.bench_quest.as_mut() {
+                    episode.last_pos_emit_s = now_s;
+                }
+            }
+        }
+    }
+
+    /// Pilot steering (driver verb, like the single-skill `Travel` verb):
+    /// point the bot at the phase target each tick. Combat and recovery
+    /// run through the behavior layers already ticking; the skill
+    /// observes.
+    fn bench_quest_steer(&mut self, guid_low: u32, x: f32, y: f32, z: f32) {
+        let mut host = ActorBotHost {
+            world: self,
+            bot_low: guid_low,
+        };
+        <ActorBotHost<'_> as mangos_bots::BotHost>::move_point(&mut host, x, y, z);
+    }
+
+    /// Whether the quest log agrees the objective is complete: the
+    /// server flips accept- and kill-completed quests to `COMPLETE`
+    /// itself (`quest_add` and the kill-credit tail), so an already-
+    /// `COMPLETE` log counts alongside the real `can_complete_quest`
+    /// transition check. Read-only here.
+    fn bench_quest_log_complete(&mut self, guid_low: u32) -> bool {
+        let quest_id = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .map_or(0, |episode| episode.quest_id);
+        let status = self
+            .player_map
+            .get(&guid_low)
+            .copied()
+            .and_then(|map_id| self.maps.get(&map_id))
+            .and_then(|map| map.player(player_guid(guid_low)))
+            .map_or(0, |player| player.quest_status(quest_id));
+        if status == QUEST_STATUS_COMPLETE {
+            return true;
+        }
+        self.player_map
+            .get(&guid_low)
+            .copied()
+            .and_then(|map_id| self.maps.get_mut(&map_id))
+            .and_then(|map| map.player_mut(player_guid(guid_low)))
+            .and_then(|player| {
+                let stores = &self.deps.world_stores;
+                stores
+                    .quest_templates
+                    .get(quest_id)
+                    .map(|q| player.can_complete_quest(q))
+            })
+            .unwrap_or(false)
+    }
+
+    /// Advance to the objective phase (accept done or quest already held).
+    fn bench_quest_to_objective(&mut self, guid_low: u32) {
+        if let Some(bot) = self.bots.get_mut(&guid_low) {
+            if let Some(episode) = bot.bench_quest.as_mut() {
+                episode.phase = QuestPhase::Objective;
+            }
+        }
+    }
+
+    /// Advance to the turn-in phase (objective verified complete).
+    fn bench_quest_to_turnin(&mut self, guid_low: u32) {
+        if let Some(bot) = self.bots.get_mut(&guid_low) {
+            if let Some(episode) = bot.bench_quest.as_mut() {
+                episode.phase = QuestPhase::ToTurnin;
+            }
+        }
+    }
+
+    /// `QuestAdmin` recording pair around a driver-performed verb (accept
+    /// or turn-in): the verb ran this tick through the real quest gates,
+    /// and the skill pair attests it in the canonical vocabulary, per the
+    /// skill's driver-performs contract. Preconditions hold by
+    /// construction (alive at the arranged hub point, batch just drained).
+    fn bench_quest_record_admin(&mut self, guid_low: u32, turnins: u32, accepts: u32, now_s: f64) {
+        let timeout_s = self.config.bot_tuning.skill_default_timeout_s;
+        self.bench_quest_emit_start(guid_low, "QuestAdmin", timeout_s, now_s);
+        // The batch the driver just performed.
+        let _ = (turnins, accepts);
+        self.bench_quest_emit_end(
+            guid_low,
+            "QuestAdmin",
+            mangos_bots::SkillDone {
+                skill: "QuestAdmin",
+                outcome: mangos_bots::SkillOutcome::Success,
+                elapsed_s: 0.0,
+                by: None,
+            },
+            now_s,
+        );
+    }
+
+    /// `skill_start` for a quest-pilot sub-skill (mirrors
+    /// `bench_skill_mark_started`, which flips the single-skill episode
+    /// flags the quest pilot does not carry).
+    fn bench_quest_emit_start(
+        &mut self,
+        guid_low: u32,
+        skill_name: &str,
+        timeout_s: f32,
+        now_s: f64,
+    ) {
+        let line = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench.as_ref())
+            .map(|bench| {
+                mangos_bots::bench_trace::skill_start(
+                    now_s,
+                    &bench.run_id.clone(),
+                    &bench.bot_name.clone(),
+                    bench.level,
+                    skill_name,
+                    timeout_s,
+                )
+            });
+        if let Some(line) = line {
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(bench) = bot.bench.as_mut() {
+                    bench.write_line(&self.log, &line);
+                }
+            }
+        }
+    }
+
+    /// `skill_end` for a quest-pilot sub-skill (mirrors
+    /// `bench_skill_emit_end` without the single-skill episode flags).
+    fn bench_quest_emit_end(
+        &mut self,
+        guid_low: u32,
+        skill_name: &str,
+        done: mangos_bots::SkillDone,
+        now_s: f64,
+    ) {
+        let line = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench.as_ref())
+            .map(|bench| {
+                mangos_bots::bench_trace::skill_end(
+                    now_s,
+                    &bench.run_id.clone(),
+                    &bench.bot_name.clone(),
+                    bench.level,
+                    skill_name,
+                    done,
+                )
+            });
+        if let Some(line) = line {
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(bench) = bot.bench.as_mut() {
+                    bench.write_line(&self.log, &line);
+                }
+            }
+        }
+    }
+
+    /// `quest_turned_in` line for a live turn-in (oracle vocabulary; the
+    /// payout XP is the live `reward_quest_xp` amount when readable).
+    fn bench_quest_emit_turned_in(&mut self, guid_low: u32, quest_id: u32, now_s: f64) {
+        let line = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench.as_ref())
+            .map(|bench| {
+                mangos_bots::bench_trace::quest_turned_in(
+                    now_s,
+                    &bench.run_id.clone(),
+                    &bench.bot_name.clone(),
+                    bench.level,
+                    quest_id,
+                    0,
+                )
+            });
+        if let Some(line) = line {
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(bench) = bot.bench.as_mut() {
+                    bench.write_line(&self.log, &line);
+                }
+            }
+        }
+    }
+
+    /// Terminal `quest_episode` outcome line: per-quest completion time,
+    /// deaths, and kill count in the shape the learned-cost loop
+    /// consumes (JEF-105), then the episode closes.
+    fn bench_quest_finish(&mut self, guid_low: u32, outcome: &str, reason: &str, now_s: f64) {
+        let record = self.bots.get(&guid_low).and_then(|bot| {
+            bot.bench.as_ref().map(|bench| {
+                let start_s = bot
+                    .bench_quest
+                    .as_ref()
+                    .map_or(now_s, |episode| episode.start_s);
+                let quest_id = bot
+                    .bench_quest
+                    .as_ref()
+                    .map_or(0, |episode| episode.quest_id);
+                let (start_deaths, lx, ly, lz) =
+                    bot.bench_quest
+                        .as_ref()
+                        .map_or((bench.deaths, 0.0, 0.0, 0.0), |episode| {
+                            (
+                                episode.start_deaths,
+                                episode.last_x,
+                                episode.last_y,
+                                episode.last_z,
+                            )
+                        });
+                (
+                    bench.run_id.clone(),
+                    bench.bot_name.clone(),
+                    bench.level,
+                    quest_id,
+                    bench.deaths.saturating_sub(start_deaths),
+                    bench.kills,
+                    now_s - start_s,
+                    lx,
+                    ly,
+                    lz,
+                )
+            })
+        });
+        if let Some((run_id, bot_name, level, quest_id, deaths, kills, elapsed_s, lx, ly, lz)) =
+            record
+        {
+            let line = format!(
+                "{{\"t\":{now_s:.1},\"run_id\":\"{}\",\"bot\":\"{}\",\"event\":\"quest_episode\",\"level\":{level},\"quest\":{quest_id},\"outcome\":\"{outcome}\",\"reason\":\"{}\",\"elapsed_s\":{elapsed_s:.1},\"deaths\":{deaths},\"kills\":{kills},\"pos\":[{lx:.1},{ly:.1},{lz:.1}]}}",
+                mangos_bots::bench_trace::esc(&run_id),
+                mangos_bots::bench_trace::esc(&bot_name),
+                mangos_bots::bench_trace::esc(reason),
+            );
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(bench) = bot.bench.as_mut() {
+                    bench.write_line(&self.log, &line);
+                }
+                if let Some(episode) = bot.bench_quest.as_mut() {
+                    episode.done = true;
+                    episode.phase = QuestPhase::Done;
+                }
+            }
+        }
+    }
+
     /// Start-window expiry: the skill never met its preconditions live.
     /// Emits a `skill_start` + `skill_end(failed/precondition_failed)`
     /// pair so the leg still leaves a real-server episode, then closes.
@@ -621,8 +1603,9 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::{
+        BENCH_QUEST_INTERACT_YD, BENCH_QUEST_KILL_RESTARTS, QuestEpisodeKind, bench_quest_active,
         bench_skill_for, bench_skill_gated, bench_skill_known, bench_skill_restartable,
-        parse_hotspot,
+        parse_hotspot, quest_episode_kind,
     };
 
     #[test]
@@ -686,6 +1669,36 @@ mod tests {
         }) {
             assert!(!bench_skill_restartable(name), "{name} must not restart");
         }
+    }
+
+    #[test]
+    fn quest_mode_needs_quest_id_and_bot_match() {
+        assert!(!bench_quest_active(false, "Brannock", "Brannock", 421));
+        assert!(!bench_quest_active(true, "", "Brannock", 421));
+        assert!(!bench_quest_active(true, "Brannock", "Selvara", 421));
+        assert!(!bench_quest_active(true, "Brannock", "Brannock", 0));
+        assert!(bench_quest_active(true, "Brannock", "Brannock", 421));
+    }
+
+    #[test]
+    fn quest_kind_classifies_from_template_facts() {
+        // Kill requirements (even with item arms) run the kill pilot.
+        assert_eq!(quest_episode_kind(true, false), QuestEpisodeKind::Kill);
+        assert_eq!(quest_episode_kind(true, true), QuestEpisodeKind::Kill);
+        // Unsourced item-only requirements need the missing loot/gather pilot.
+        assert_eq!(
+            quest_episode_kind(false, true),
+            QuestEpisodeKind::Unsupported
+        );
+        // Sourced (courier) and talk quests need no objective work.
+        assert_eq!(quest_episode_kind(false, false), QuestEpisodeKind::NoCombat);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact decimal-literal round-trip
+    fn quest_interact_reach_is_ten_yards() {
+        assert_eq!(BENCH_QUEST_INTERACT_YD, 10.0);
+        assert_eq!(BENCH_QUEST_KILL_RESTARTS, 3);
     }
 
     #[test]
