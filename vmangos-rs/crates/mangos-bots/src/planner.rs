@@ -190,8 +190,18 @@ pub struct BotPlanState {
     pub log: Vec<HeldQuest>,
     /// Abandon blacklist with absolute-deadline cooldowns (guardrail 2):
     /// quest id plus the run-relative second at which it becomes eligible
-    /// again. Never a countdown, per `.agents/rules/bots.md`.
+    /// again. Never a countdown, per `.agents/rules/bots.md`. Entries are
+    /// pruned when reports arrive (see [`prune_blacklist`]); the driver
+    /// owns pruning on the plan path, which only reads.
     pub blacklisted_until: Vec<(u32, f64)>,
+    /// Consecutive non-death skill failures per quest (JEF-99 fail-N defer
+    /// then abandon): quest id plus the count since the last success.
+    /// Deaths are tracked on [`HeldQuest::deaths`] and stuck is
+    /// terminal on its own; this counts the `SkillFailed` reports that
+    /// neither kills nor wedges the bot. The driver reads these counts for
+    /// the learned-cost loop (JEF-105): they are the bench-visible signal
+    /// that raises per-quest risk without code changes.
+    pub quest_failures: Vec<(u32, u32)>,
     /// Grind circuit state (oracle `grind_cap_offset` /
     /// `grind_failures_at_floor`): mobs are ground at `level + offset`.
     pub grind_cap_offset: i32,
@@ -905,12 +915,99 @@ pub fn plan(
 
 // === Skill-report handling ===
 
+/// What a quest execution report did to the quest (JEF-99 named failures).
+/// Both terminal variants use the same mechanics — leave the log, join the
+/// blacklist cooldown, retryable after it expires — and differ only in the
+/// named reason the driver logs (see [`crate::bench_trace`): a deferred
+/// quest hit a transient failure budget, an abandoned one was given up on
+/// for this pass. Terminal abandon policy beyond the cooldown (never
+/// re-accept this zone pass) belongs to the driver (JEF-100 vertical
+/// slice), which reads the reason and the failure counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestOutcome {
+    /// Progress kept (and the failure count reset): the keep-bonus still
+    /// applies on the next plan.
+    Kept,
+    /// Left the log onto the blacklist cooldown; retryable after expiry.
+    Deferred { reason: &'static str },
+    /// Given up on for this pass; same cooldown mechanics, terminal name.
+    Abandoned { reason: &'static str },
+}
+
+impl QuestOutcome {
+    /// True for either terminal variant (deferred or abandoned).
+    #[must_use]
+    pub const fn terminal(self) -> bool {
+        match self {
+            QuestOutcome::Kept => false,
+            QuestOutcome::Deferred { .. } | QuestOutcome::Abandoned { .. } => true,
+        }
+    }
+
+    /// The named failure reason, if terminal (the bench log records this).
+    #[must_use]
+    pub const fn reason(self) -> Option<&'static str> {
+        match self {
+            QuestOutcome::Kept => None,
+            QuestOutcome::Deferred { reason } | QuestOutcome::Abandoned { reason } => Some(reason),
+        }
+    }
+}
+
+/// Whether a quest is on the blacklist cooldown right now (guardrail 2
+/// lifecycle query). Expired entries do not count; they are dropped by
+/// [`prune_blacklist`].
+#[must_use]
+pub fn is_blacklisted(state: &BotPlanState, quest_id: u32, now_s: f64) -> bool {
+    state
+        .blacklisted_until
+        .iter()
+        .any(|(id, until)| *id == quest_id && now_s < *until)
+}
+
+/// Drop expired blacklist entries (guardrail 2 lifecycle). Report paths
+/// call this so the list stays bounded; the driver owns calling it on the
+/// read-only plan path, which never mutates.
+pub fn prune_blacklist(state: &mut BotPlanState, now_s: f64) {
+    state.blacklisted_until.retain(|(_, until)| now_s < *until);
+}
+
+/// Consecutive non-death failures recorded for a quest (fail-N input).
+#[must_use]
+pub fn quest_failure_count(state: &BotPlanState, quest_id: u32) -> u32 {
+    state
+        .quest_failures
+        .iter()
+        .find(|(id, _)| *id == quest_id)
+        .map_or(0, |(_, count)| *count)
+}
+
+/// Clear a quest's failure count and blacklist entry (the driver calls this
+/// on turn-in: a completed quest re-enters later passes with a clean
+/// record, and the learned-cost loop reads completed-vs-failed counts).
+pub fn note_quest_completed(state: &mut BotPlanState, quest_id: u32) {
+    state.quest_failures.retain(|(id, _)| *id != quest_id);
+    state.blacklisted_until.retain(|(id, _)| *id != quest_id);
+}
+
+/// Move a quest off the log and onto the blacklist cooldown (shared defer /
+/// abandon mechanics). Failure counts are kept so a re-accepted quest
+/// resumes its escalation instead of restarting it.
+fn blacklist_quest(state: &mut BotPlanState, quest_id: u32, tune: &BotTuning, now_s: f64) {
+    prune_blacklist(state, now_s);
+    state.log.retain(|held| held.quest_id != quest_id);
+    state.blacklisted_until.retain(|(id, _)| *id != quest_id);
+    state
+        .blacklisted_until
+        .push((quest_id, now_s + f64::from(tune.planner_abandon_cooldown_s)));
+}
+
 /// Fold a quest execution report into the planner state (design: re-plan on
 /// every skill report). `stuck` mirrors the oracle `"stuck"` outcome;
 /// `quest_deaths` is the held quest's death count. A stuck quest, or one at
-/// the abandon threshold, goes on the blacklist cooldown and leaves the log
-/// (guardrail 2); anything else keeps its progress for the keep-bonus.
-/// Returns true when the quest was abandoned.
+/// the death threshold, is abandoned with its named reason (guardrail 2);
+/// anything else keeps its progress for the keep-bonus and resets the
+/// fail-N count. Returns the named outcome for the trace.
 pub fn report_quest_outcome(
     state: &mut BotPlanState,
     quest_id: u32,
@@ -918,16 +1015,61 @@ pub fn report_quest_outcome(
     quest_deaths: u32,
     tune: &BotTuning,
     now_s: f64,
-) -> bool {
-    if !stuck && quest_deaths < u32::from(tune.planner_abandon_after_deaths) {
-        return false;
+) -> QuestOutcome {
+    if stuck {
+        blacklist_quest(state, quest_id, tune, now_s);
+        return QuestOutcome::Abandoned { reason: "stuck" };
     }
-    state.log.retain(|held| held.quest_id != quest_id);
-    state.blacklisted_until.retain(|(id, _)| *id != quest_id);
-    state
-        .blacklisted_until
-        .push((quest_id, now_s + f64::from(tune.planner_abandon_cooldown_s)));
-    true
+    if quest_deaths >= u32::from(tune.planner_abandon_after_deaths) {
+        blacklist_quest(state, quest_id, tune, now_s);
+        return QuestOutcome::Abandoned {
+            reason: "too many deaths",
+        };
+    }
+    state.quest_failures.retain(|(id, _)| *id != quest_id);
+    prune_blacklist(state, now_s);
+    QuestOutcome::Kept
+}
+
+/// Fold a non-death skill failure into the fail-N escalation (design: a
+/// quest that fails N times is deferred, then abandoned). The first
+/// failures keep progress for the keep-bonus; at the defer threshold the
+/// quest leaves the log for the blacklist cooldown; at the abandon
+/// threshold it is abandoned with its terminal name. Counts survive the
+/// cooldown so re-accepted quests escalate instead of looping forever.
+/// Returns the named outcome for the trace.
+pub fn report_quest_failure(
+    state: &mut BotPlanState,
+    quest_id: u32,
+    tune: &BotTuning,
+    now_s: f64,
+) -> QuestOutcome {
+    let count = quest_failure_count(state, quest_id) + 1;
+    if let Some(entry) = state
+        .quest_failures
+        .iter_mut()
+        .find(|(id, _)| *id == quest_id)
+    {
+        entry.1 = count;
+    } else {
+        state.quest_failures.push((quest_id, count));
+    }
+    // Abandon-first so a misconfiguration (abandon <= defer) still
+    // abandons instead of deferring forever.
+    if count >= u32::from(tune.planner_abandon_after_failures) {
+        blacklist_quest(state, quest_id, tune, now_s);
+        return QuestOutcome::Abandoned {
+            reason: "too many failures",
+        };
+    }
+    if count >= u32::from(tune.planner_defer_after_failures) {
+        blacklist_quest(state, quest_id, tune, now_s);
+        return QuestOutcome::Deferred {
+            reason: "failures deferred",
+        };
+    }
+    prune_blacklist(state, now_s);
+    QuestOutcome::Kept
 }
 
 /// Grind circuit aftermath (oracle `run_bot` grind branch).
@@ -1024,6 +1166,7 @@ mod tests {
                 completed: HashSet::new(),
                 log: Vec::new(),
                 blacklisted_until: Vec::new(),
+                quest_failures: Vec::new(),
                 grind_cap_offset: 1,
                 grind_failures_at_floor: 0,
                 needs_town_trip: false,
@@ -1331,18 +1474,142 @@ mod tests {
             counts: vec![3],
             deaths: 0,
         });
-        // Below the abandon threshold, a report keeps progress.
-        assert!(!report_quest_outcome(&mut bot, 1, false, 2, &tune, 0.0));
+        // Below the abandon threshold, a report keeps progress and names
+        // nothing.
+        let kept = report_quest_outcome(&mut bot, 1, false, 2, &tune, 0.0);
+        assert_eq!(kept, QuestOutcome::Kept);
+        assert_eq!(kept.reason(), None);
         assert_eq!(bot.log.len(), 1);
-        // A stuck outcome abandons onto the cooldown.
-        assert!(report_quest_outcome(&mut bot, 1, true, 0, &tune, 100.0));
+        // A stuck outcome abandons onto the cooldown with its named reason.
+        let abandoned = report_quest_outcome(&mut bot, 1, true, 0, &tune, 100.0);
+        assert_eq!(abandoned, QuestOutcome::Abandoned { reason: "stuck" });
+        assert!(abandoned.terminal());
         assert!(bot.log.is_empty());
+        assert!(is_blacklisted(&bot, 1, 200.0));
         assert!(seed_of(&plan(&bot, &zone, &quests, &[], &tune, 200.0)).is_none());
         // Past the cooldown the quest is eligible again (guardrail 2).
+        assert!(!is_blacklisted(&bot, 1, 2000.0));
         assert_eq!(
             seed_of(&plan(&bot, &zone, &quests, &[], &tune, 2000.0)),
             Some(1)
         );
+        // Deaths at the threshold abandon with the death reason.
+        bot.log.push(HeldQuest {
+            quest_id: 1,
+            counts: vec![3],
+            deaths: 3,
+        });
+        assert_eq!(
+            report_quest_outcome(&mut bot, 1, false, 3, &tune, 2100.0),
+            QuestOutcome::Abandoned {
+                reason: "too many deaths"
+            }
+        );
+    }
+
+    #[test]
+    fn fail_n_defers_then_abandons_with_named_reasons() {
+        let (mut bot, tune) = state();
+        bot.log.push(HeldQuest {
+            quest_id: 1,
+            counts: vec![3],
+            deaths: 0,
+        });
+        // First failure keeps progress for the keep-bonus (defaults: defer
+        // at 2, abandon at 3).
+        assert_eq!(
+            report_quest_failure(&mut bot, 1, &tune, 0.0),
+            QuestOutcome::Kept
+        );
+        assert_eq!(bot.log.len(), 1);
+        assert_eq!(quest_failure_count(&bot, 1), 1);
+        // Second failure defers onto the cooldown with its named reason.
+        assert_eq!(
+            report_quest_failure(&mut bot, 1, &tune, 10.0),
+            QuestOutcome::Deferred {
+                reason: "failures deferred"
+            }
+        );
+        assert!(bot.log.is_empty());
+        // The count survives the cooldown, so a re-accepted quest escalates
+        // instead of looping accept-fail forever: the third failure
+        // abandons with the terminal name.
+        bot.log.push(HeldQuest {
+            quest_id: 1,
+            counts: vec![0],
+            deaths: 0,
+        });
+        assert_eq!(
+            report_quest_failure(&mut bot, 1, &tune, 2000.0),
+            QuestOutcome::Abandoned {
+                reason: "too many failures"
+            }
+        );
+        // A success clears the count: the next failure starts over.
+        note_quest_completed(&mut bot, 1);
+        assert_eq!(quest_failure_count(&bot, 1), 0);
+        assert!(!is_blacklisted(&bot, 1, 2100.0));
+        assert_eq!(
+            report_quest_failure(&mut bot, 1, &tune, 2200.0),
+            QuestOutcome::Kept
+        );
+    }
+
+    #[test]
+    fn abandon_first_when_thresholds_are_misordered() {
+        let (mut bot, mut tune) = state();
+        tune.planner_defer_after_failures = 5;
+        tune.planner_abandon_after_failures = 1;
+        // Abandon is checked first, so a misconfiguration still abandons
+        // instead of deferring forever.
+        assert_eq!(
+            report_quest_failure(&mut bot, 1, &tune, 0.0),
+            QuestOutcome::Abandoned {
+                reason: "too many failures"
+            }
+        );
+    }
+
+    #[test]
+    fn prune_blacklist_drops_only_expired_entries() {
+        let (mut bot, _) = state();
+        bot.blacklisted_until.push((1, 100.0));
+        bot.blacklisted_until.push((2, 3000.0));
+        prune_blacklist(&mut bot, 500.0);
+        assert!(!is_blacklisted(&bot, 1, 500.0));
+        assert!(is_blacklisted(&bot, 2, 500.0));
+        assert_eq!(bot.blacklisted_until, vec![(2, 3000.0)]);
+    }
+
+    #[test]
+    fn thin_progress_does_not_hold_against_a_better_score() {
+        let (mut bot, tune) = state();
+        let zone = zone();
+        let quests = vec![kill_quest(1, 70.0, 1000), kill_quest(2, 70.0, 1200)];
+        bot.log.push(HeldQuest {
+            quest_id: 1,
+            counts: vec![1],
+            deaths: 0,
+        });
+        // 1/10 done: 1.05x keep-bonus cannot beat the 1.2x richer quest, so
+        // the bonus only prevents churn on real progress (8/10 case above).
+        let planned = plan(&bot, &zone, &quests, &[], &tune, 0.0);
+        assert_eq!(seed_of(&planned), Some(2));
+    }
+
+    #[test]
+    fn travel_speed_tunable_drives_honest_costing() {
+        let (bot, mut tune) = state();
+        let zone = zone();
+        let quests = vec![kill_quest(1, 70.0, 1000), kill_quest(2, 700.0, 1200)];
+        // At the honest run speed the near quest wins on XP per minute.
+        let planned = plan(&bot, &zone, &quests, &[], &tune, 0.0);
+        assert_eq!(seed_of(&planned), Some(1));
+        // Near-instant travel removes the time cost, so the richer far quest
+        // wins: the outcome is driven by the travel-time term, not raw XP.
+        tune.planner_travel_speed_yps = 700.0;
+        let planned = plan(&bot, &zone, &quests, &[], &tune, 0.0);
+        assert_eq!(seed_of(&planned), Some(2));
     }
 
     #[test]

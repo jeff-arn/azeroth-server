@@ -250,6 +250,46 @@ pub fn quest_plan(
     line
 }
 
+/// `quest_deferred`: a quest left the log for the blacklist cooldown after
+/// repeated failures (JEF-99 fail-N defer). Mirrors the reference
+/// `quest_abandoned` fields (`quest`, `reason`); the event name tells the
+/// bench the quest is retryable after the cooldown, not given up on.
+#[must_use]
+pub fn quest_deferred(
+    t: f64,
+    run_id: &str,
+    bot: &str,
+    level: u32,
+    quest: u32,
+    reason: &str,
+) -> String {
+    format!(
+        "{},\"quest\":{quest},\"reason\":\"{}\"}}",
+        head(t, run_id, bot, "quest_deferred", level),
+        esc(reason)
+    )
+}
+
+/// `quest_abandoned`: a quest was given up on for this pass (JEF-99 fail-N
+/// abandon, oracle `stuck` / deaths-threshold abandon). Same fields as
+/// `quest_deferred`; the driver treats the terminal name as the
+/// do-not-re-accept signal for this zone pass.
+#[must_use]
+pub fn quest_abandoned(
+    t: f64,
+    run_id: &str,
+    bot: &str,
+    level: u32,
+    quest: u32,
+    reason: &str,
+) -> String {
+    format!(
+        "{},\"quest\":{quest},\"reason\":\"{}\"}}",
+        head(t, run_id, bot, "quest_abandoned", level),
+        esc(reason)
+    )
+}
+
 /// `skill_start`: the planner invoked a skill (JEF-93 contract emission
 /// point). `timeout_s` records the absolute-deadline budget so a later
 /// `skill_end` with `reason: "timeout"` is attributable.
@@ -414,6 +454,20 @@ mod tests {
         );
         let empty = quest_plan(1.0, "Brannock-1", "Brannock", 11, None, false, 0.0, &[]);
         assert!(empty.contains("\"chosen\":null"), "{empty}");
+    }
+
+    #[test]
+    fn quest_defer_and_abandon_shapes() {
+        assert_eq!(
+            quest_deferred(824.5, "run-1", "Brannock", 14, 42, "failures deferred"),
+            "{\"t\":824.5,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"quest_deferred\",\"level\":14,\
+             \"quest\":42,\"reason\":\"failures deferred\"}"
+        );
+        assert_eq!(
+            quest_abandoned(900.0, "run-1", "Brannock", 14, 42, "stuck"),
+            "{\"t\":900.0,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"quest_abandoned\",\"level\":14,\
+             \"quest\":42,\"reason\":\"stuck\"}"
+        );
     }
 
     #[test]

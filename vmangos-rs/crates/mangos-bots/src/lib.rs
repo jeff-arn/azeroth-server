@@ -54,8 +54,9 @@ pub use host::{
 pub use patterns::{LearnedPattern, PatternResponse, PatternStore};
 pub use planner::{
     BotPlanState, GrindAftermath, GrindSpotDatum, HeldQuest, ObjectiveDatum, ObjectiveKind,
-    QUEST_LOG_CAP, QuestDatum, ReplanEvent, ScoredQuest, TripAction, TripPlan, ZoneDatum,
-    note_grind_outcome, plan, replan_due, report_quest_outcome,
+    QUEST_LOG_CAP, QuestDatum, QuestOutcome, ReplanEvent, ScoredQuest, TripAction, TripPlan,
+    ZoneDatum, is_blacklisted, note_grind_outcome, note_quest_completed, plan, prune_blacklist,
+    quest_failure_count, replan_due, report_quest_failure, report_quest_outcome,
 };
 pub use role::{BotNiche, BotRole, auto_assign_role};
 pub use skill::{

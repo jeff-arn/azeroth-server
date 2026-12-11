@@ -3402,6 +3402,13 @@ MinPetitionSigns = 0
 #        Defaults: 2 / 3 / 0.08 / 300.0 / 0.0 / 1 / 0.5 / 1800.0 /
 #        7.0 / 0.1 / 0.25 / 50.0
 #
+#    BotTuning.PlannerDeferAfterFailures
+#    BotTuning.PlannerAbandonAfterFailures
+#        Greedy trip planner (JEF-99): consecutive non-death skill failures
+#        before a quest defers onto the blacklist cooldown, then before it is
+#        abandoned with its terminal name. Global only, never per-zone.
+#        Defaults: 2 / 3
+#
 #    BotTuning.PlannerOverlevelPenaltyWarrior
 #    BotTuning.PlannerOverlevelPenaltyHunter
 #    BotTuning.PlannerOverlevelPenaltyPriest

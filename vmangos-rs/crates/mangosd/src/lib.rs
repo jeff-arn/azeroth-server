@@ -1118,6 +1118,16 @@ fn apply_planner_tuning(
         i32::from(base.planner_abandon_after_deaths),
     ))
     .min(255) as u8;
+    tune.planner_defer_after_failures = to_u32(cfg.int_default(
+        "BotTuning.PlannerDeferAfterFailures",
+        i32::from(base.planner_defer_after_failures),
+    ))
+    .min(255) as u8;
+    tune.planner_abandon_after_failures = to_u32(cfg.int_default(
+        "BotTuning.PlannerAbandonAfterFailures",
+        i32::from(base.planner_abandon_after_failures),
+    ))
+    .min(255) as u8;
     tune.planner_overlap_bonus_per_quest = cfg.float_default(
         "BotTuning.PlannerOverlapBonusPerQuest",
         base.planner_overlap_bonus_per_quest,
@@ -1306,6 +1316,8 @@ mod tests {
         let s = ServerConfig::from_config(&cfg("RealmID = 1\n\
              BotTuning.PlannerLevelWindowAbove = 3\n\
              BotTuning.PlannerAbandonAfterDeaths = 2\n\
+             BotTuning.PlannerDeferAfterFailures = 1\n\
+             BotTuning.PlannerAbandonAfterFailures = 2\n\
              BotTuning.PlannerOverlapBonusPerQuest = 0.1\n\
              BotTuning.PlannerOverlapRadiusYd = 200\n\
              BotTuning.PlannerGrindScoreFloor = 50\n\
@@ -1321,6 +1333,8 @@ mod tests {
              BotTuning.PlannerOverlevelPenaltyPriest = 0.15\n"));
         assert_eq!(s.bot_tuning.planner_level_window_above, 3);
         assert_eq!(s.bot_tuning.planner_abandon_after_deaths, 2);
+        assert_eq!(s.bot_tuning.planner_defer_after_failures, 1);
+        assert_eq!(s.bot_tuning.planner_abandon_after_failures, 2);
         assert_eq!(s.bot_tuning.planner_overlap_bonus_per_quest, 0.1);
         assert_eq!(s.bot_tuning.planner_overlap_radius_yd, 200.0);
         assert_eq!(s.bot_tuning.planner_grind_score_floor, 50.0);

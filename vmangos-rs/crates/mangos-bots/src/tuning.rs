@@ -226,6 +226,15 @@ pub struct BotTuning {
     /// Deaths on one quest before it is abandoned onto the blacklist
     /// cooldown (oracle `abandon_after_deaths`). Global. Default 3.
     pub planner_abandon_after_deaths: u8,
+    /// Consecutive non-death skill failures on one quest before it defers
+    /// onto the blacklist cooldown (design: fail-N defer then abandon).
+    /// Global. Default 2.
+    pub planner_defer_after_failures: u8,
+    /// Consecutive non-death skill failures on one quest before it is
+    /// abandoned (design: fail-N defer then abandon). Must exceed the defer
+    /// threshold or the defer stage never runs; checked abandon-first so a
+    /// misconfiguration still abandons. Global. Default 3.
+    pub planner_abandon_after_failures: u8,
     /// Score multiplier per same-hotspot neighbour (oracle
     /// `overlap_bonus_per_quest`). Global. Default 0.08.
     pub planner_overlap_bonus_per_quest: f32,
@@ -329,6 +338,8 @@ impl Default for BotTuning {
             towntrip_timeout_s: 90.0,
             planner_level_window_above: 2,
             planner_abandon_after_deaths: 3,
+            planner_defer_after_failures: 2,
+            planner_abandon_after_failures: 3,
             planner_overlap_bonus_per_quest: 0.08,
             planner_overlap_radius_yd: 300.0,
             planner_grind_score_floor: 0.0,
@@ -368,6 +379,7 @@ impl BotTuning {
     fn planner_json_tail(&self) -> String {
         format!(
             "\"planner_level_window_above\":{},\"planner_abandon_after_deaths\":{},\
+             \"planner_defer_after_failures\":{},\"planner_abandon_after_failures\":{},\
              \"planner_overlap_bonus_per_quest\":{},\"planner_overlap_radius_yd\":{},\
              \"planner_grind_score_floor\":{},\"planner_grind_when_empty\":{},\
              \"planner_keep_bonus\":{},\"planner_abandon_cooldown_s\":{},\
@@ -377,6 +389,8 @@ impl BotTuning {
              \"planner_overlevel_penalty_priest\":{}",
             self.planner_level_window_above,
             self.planner_abandon_after_deaths,
+            self.planner_defer_after_failures,
+            self.planner_abandon_after_failures,
             self.planner_overlap_bonus_per_quest,
             self.planner_overlap_radius_yd,
             self.planner_grind_score_floor,
@@ -537,6 +551,8 @@ mod tests {
         assert_eq!(tune.towntrip_timeout_s, 90.0);
         assert_eq!(tune.planner_level_window_above, 2);
         assert_eq!(tune.planner_abandon_after_deaths, 3);
+        assert_eq!(tune.planner_defer_after_failures, 2);
+        assert_eq!(tune.planner_abandon_after_failures, 3);
         assert_eq!(tune.planner_overlap_bonus_per_quest, 0.08);
         assert_eq!(tune.planner_overlap_radius_yd, 300.0);
         assert_eq!(tune.planner_grind_score_floor, 0.0);
@@ -618,6 +634,7 @@ mod tests {
              \"towntrip_repair_below_durability\":0.4,\"towntrip_restock_below_stock\":0.3,\
              \"towntrip_timeout_s\":90,\
              \"planner_level_window_above\":2,\"planner_abandon_after_deaths\":3,\
+             \"planner_defer_after_failures\":2,\"planner_abandon_after_failures\":3,\
              \"planner_overlap_bonus_per_quest\":0.08,\"planner_overlap_radius_yd\":300,\
              \"planner_grind_score_floor\":0,\"planner_grind_when_empty\":true,\
              \"planner_keep_bonus\":0.5,\"planner_abandon_cooldown_s\":1800,\
