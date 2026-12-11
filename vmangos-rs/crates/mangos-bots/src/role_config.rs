@@ -5,6 +5,7 @@ use crate::behavior::BehaviorSet;
 use crate::behaviors_class as class;
 use crate::behaviors_shared as shared;
 use crate::role::BotRole;
+use crate::tuning::{BotTuning, role_group};
 
 /// Picks the weight for a role from the four class slots.
 fn weight(role: BotRole, tank: f32, healer: f32, melee: f32, ranged: f32) -> f32 {
@@ -23,17 +24,13 @@ pub fn build_behavior_set(
     role: BotRole,
     in_combat: bool,
     is_party: bool,
+    tune: &BotTuning,
 ) -> BehaviorSet {
     let mut set = BehaviorSet::new();
+    let group = role_group(role);
     if in_combat {
-        set.add(
-            Box::new(shared::SelfPreserve),
-            weight(role, 1.0, 1.2, 1.0, 1.0),
-        );
-        set.add(
-            Box::new(shared::Interrupt),
-            weight(role, 1.0, 0.8, 1.0, 1.0),
-        );
+        set.add(Box::new(shared::SelfPreserve), tune.w_self_preserve[group]);
+        set.add(Box::new(shared::Interrupt), tune.w_interrupt[group]);
         if is_party {
             set.add(Box::new(shared::Taunt), weight(role, 1.5, 0.0, 0.0, 0.0));
             set.add(
@@ -59,22 +56,10 @@ pub fn build_behavior_set(
             Box::new(shared::ThreatDump),
             weight(role, 0.0, 1.0, 1.2, 1.2),
         );
-        set.add(
-            Box::new(shared::ExecuteTarget),
-            weight(role, 1.0, 0.0, 1.2, 1.0),
-        );
-        set.add(
-            Box::new(shared::ApplyDots),
-            weight(role, 0.3, 0.0, 0.8, 1.0),
-        );
-        set.add(
-            Box::new(shared::AoeDamage),
-            weight(role, 0.5, 0.0, 1.0, 1.0),
-        );
-        set.add(
-            Box::new(shared::DirectDamage),
-            weight(role, 0.5, 0.2, 1.0, 1.0),
-        );
+        set.add(Box::new(shared::ExecuteTarget), tune.w_execute[group]);
+        set.add(Box::new(shared::ApplyDots), tune.w_dots[group]);
+        set.add(Box::new(shared::AoeDamage), tune.w_aoe[group]);
+        set.add(Box::new(shared::DirectDamage), tune.w_direct[group]);
         set.add(Box::new(shared::SelfBuff), weight(role, 0.8, 0.8, 0.8, 0.8));
         set.add(Box::new(shared::Position), weight(role, 0.8, 0.8, 0.8, 1.0));
         if is_party {
@@ -83,7 +68,7 @@ pub fn build_behavior_set(
                 weight(role, 0.0, 1.0, 0.0, 0.0),
             );
         }
-        add_class_combat(&mut set, class_id, role);
+        add_class_combat(&mut set, class_id, tune);
     } else {
         set.add(Box::new(shared::SelfBuff), 1.0);
         set.add(Box::new(shared::PartyBuff), 1.0);
@@ -95,13 +80,13 @@ pub fn build_behavior_set(
         if is_party {
             set.add(Box::new(shared::Dispel), 1.0);
         }
-        add_class_ooc(&mut set, class_id, role);
+        add_class_ooc(&mut set, class_id, role, tune);
     }
     set
 }
 
 /// Class combat behaviours with per-class weights.
-fn add_class_combat(set: &mut BehaviorSet, class_id: u8, _role: BotRole) {
+fn add_class_combat(set: &mut BehaviorSet, class_id: u8, tune: &BotTuning) {
     match class_id {
         1 => {
             set.add(Box::new(class::WarriorStanceDance), 1.1);
@@ -113,7 +98,7 @@ fn add_class_combat(set: &mut BehaviorSet, class_id: u8, _role: BotRole) {
         }
         3 => {
             set.add(Box::new(class::HunterDeadZone), 1.2);
-            set.add(Box::new(class::HunterPetManage), 1.0);
+            set.add(Box::new(class::HunterPetManage), tune.w_hunter_pet);
             set.add(Box::new(class::HunterAspectSwap), 0.5);
         }
         2 => {
@@ -141,7 +126,7 @@ fn add_class_combat(set: &mut BehaviorSet, class_id: u8, _role: BotRole) {
 }
 
 /// Class out-of-combat behaviours.
-fn add_class_ooc(set: &mut BehaviorSet, class_id: u8, role: BotRole) {
+fn add_class_ooc(set: &mut BehaviorSet, class_id: u8, role: BotRole, tune: &BotTuning) {
     match class_id {
         2 => {
             set.add(Box::new(class::PaladinBlessing), 1.0);
@@ -151,7 +136,7 @@ fn add_class_ooc(set: &mut BehaviorSet, class_id: u8, role: BotRole) {
             set.add(Box::new(class::RogueStealth), 1.0);
         }
         3 => {
-            set.add(Box::new(class::HunterPetManage), 1.0);
+            set.add(Box::new(class::HunterPetManage), tune.w_hunter_pet_ooc);
         }
         9 => {
             set.add(Box::new(class::WarlockPetSummon), 1.0);

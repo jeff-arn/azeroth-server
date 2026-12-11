@@ -1345,6 +1345,44 @@ struct BotState {
     wander_at: Option<Instant>,
     /// Set once the player is in a map.
     in_world: bool,
+    /// Bench decision trace (only for the configured `BenchTrace.Bot`).
+    bench: Option<BenchTrace>,
+}
+
+/// Process-wide bench run sequence backing trace `run_id`s
+/// (`<bot>-<seq>`). Monotonic per boot; unique per traced run.
+static BENCH_RUN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Bench decision-trace state for one bot: an append-only JSONL file in
+/// the `bot_sim.py` event shape plus run-relative counters. Tracer
+/// scaffolding for the leveling bench (JEF-101 owns the permanent
+/// logging design); all writes are best-effort and never fail the tick.
+struct BenchTrace {
+    file: std::fs::File,
+    run_id: String,
+    bot_name: String,
+    tunables: String,
+    started: Instant,
+    level: u32,
+    kills: u32,
+    deaths: u32,
+    target: u32,
+    finished: bool,
+    last_combat_tick: Option<Instant>,
+    was_full_hp_ooc: bool,
+}
+
+impl BenchTrace {
+    fn elapsed_s(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    fn write_line(&mut self, log: &Log, line: &str) {
+        use std::io::Write as _;
+        if let Err(e) = writeln!(self.file, "{line}") {
+            log.out(Level::Error, &format!("bench trace write failed: {e}"));
+        }
+    }
 }
 
 /// One stored gossip menu item for select dispatch: script menus carry
@@ -3762,6 +3800,7 @@ impl World {
                 pull_chat_until: None,
                 wander_at: None,
                 in_world: false,
+                bench: None,
             },
         );
         self.begin_player_login(id, guid_low);
@@ -3840,9 +3879,16 @@ impl World {
                     0,
                 );
                 bot.class_id = class_id;
-                Self::bot_build_sets(bot);
+                Self::bot_build_sets(bot, &self.config.bot_tuning);
             }
         }
+        let entry_level = self
+            .player_map
+            .get(&guid_low)
+            .and_then(|key| self.maps.get(key))
+            .and_then(|map| map.player(player_guid(guid_low)))
+            .map_or(0, |player| player.unit.level());
+        self.emit_bench_run_start(guid_low, entry_level);
         self.apply_raid_attach(guid_low);
         self.apply_party_attach(guid_low);
     }
@@ -4041,13 +4087,23 @@ impl World {
 
     /// Registers the exemplar behaviour (formation follow of `master_low`)
     /// on a bot. (Re)builds both behaviour sets for a bot (combat + OOC;
-    /// party when a leader is assigned).
-    fn bot_build_sets(bot: &mut BotState) {
+    /// party when a leader is assigned) under the active tuning set.
+    fn bot_build_sets(bot: &mut BotState, tune: &mangos_bots::BotTuning) {
         let is_party = bot.leader_low.is_some();
-        bot.combat_behaviors =
-            mangos_bots::role_config::build_behavior_set(bot.class_id, bot.role, true, is_party);
-        bot.ooc_behaviors =
-            mangos_bots::role_config::build_behavior_set(bot.class_id, bot.role, false, is_party);
+        bot.combat_behaviors = mangos_bots::role_config::build_behavior_set(
+            bot.class_id,
+            bot.role,
+            true,
+            is_party,
+            tune,
+        );
+        bot.ooc_behaviors = mangos_bots::role_config::build_behavior_set(
+            bot.class_id,
+            bot.role,
+            false,
+            is_party,
+            tune,
+        );
     }
 
     /// `.goname <leader>` catch-up: returns true when a teleport was
@@ -4108,7 +4164,7 @@ impl World {
     fn bot_follow_master(&mut self, guid_low: u32, master_low: u32) {
         if let Some(bot) = self.bots.get_mut(&guid_low) {
             bot.leader_low = Some(master_low);
-            Self::bot_build_sets(bot);
+            Self::bot_build_sets(bot, &self.config.bot_tuning);
         }
     }
 
@@ -4182,6 +4238,7 @@ impl World {
                 .player_name_race_of(guid_low)
                 .map_or_else(|| format!("Bot{guid_low}"), |(name, _)| name);
             let mut lines: Vec<String> = Vec::new();
+            let mut report: Option<mangos_bots::RunReport> = None;
             {
                 let mut host = ActorBotHost {
                     world: self,
@@ -4200,7 +4257,14 @@ impl World {
                     mangos_bots::behaviors_shared::check_for_dispel_targets(&ctx, &kit, &mut host);
                 if !dispelled && !opener_blocked {
                     let mut sink = VecDebug(&mut lines);
-                    behaviors.run(&bot_name, &ctx, &kit, &mut host, &mut sink, debug_enabled);
+                    report = Some(behaviors.run(
+                        &bot_name,
+                        &ctx,
+                        &kit,
+                        &mut host,
+                        &mut sink,
+                        debug_enabled,
+                    ));
                 }
             }
             if let Some(bot) = self.bots.get_mut(&guid_low) {
@@ -4210,6 +4274,7 @@ impl World {
                     bot.ooc_behaviors = behaviors;
                 }
             }
+            self.emit_bench_tick(guid_low, &ctx, report.as_ref(), in_combat_set);
             for line in lines {
                 self.log.out(Level::Debug, &line);
             }
@@ -4249,15 +4314,21 @@ impl World {
         if role == mangos_bots::BotRole::Healer {
             return;
         }
-        let Some(leader_low) = leader_low.or_else(|| {
+        let leader_low = leader_low.or_else(|| {
             self.player_group
                 .get(&guid_low)
                 .and_then(|key| self.groups.get(key))
                 .map(Group::leader_low)
-        }) else {
+        });
+        let me = player_guid(guid_low);
+        let Some(leader_low) = leader_low else {
+            // Tracer solo self-defense: a leaderless, groupless bot still
+            // fights back against its own attackers, so a bench golden can
+            // prove the aggro -> engage -> kill loop with no party. The
+            // JEF-101 planner replaces this with real Engage skill logic.
+            self.bot_solo_defend(guid_low);
             return;
         };
-        let me = player_guid(guid_low);
         let Some(map_key) = self.player_map.get(&guid_low).copied() else {
             return;
         };
@@ -4288,6 +4359,344 @@ impl World {
                 self.bot_attack_start(guid_low, target);
             }
         }
+    }
+
+    /// Tracer solo self-defense (see `bot_acquire_target`): keep fighting
+    /// a valid current victim, otherwise retaliate against the first
+    /// valid hostile attacker. No proactive pulling — that is the
+    /// JEF-101 Engage skill.
+    fn bot_solo_defend(&mut self, guid_low: u32) {
+        let me = player_guid(guid_low);
+        let Some(map_key) = self.player_map.get(&guid_low).copied() else {
+            return;
+        };
+        let current_valid = self
+            .maps
+            .get(&map_key)
+            .and_then(|map| map.player(me).and_then(|p| p.unit.melee_victim))
+            .is_some_and(|victim| {
+                self.maps
+                    .get(&map_key)
+                    .is_some_and(|map| self.bot_valid_hostile(map, me, victim))
+            });
+        if current_valid {
+            return;
+        }
+        let attacker = self.maps.get(&map_key).and_then(|map| {
+            map.bot_attackers_of(me)
+                .into_iter()
+                .find(|attacker| self.bot_valid_hostile(map, me, *attacker))
+        });
+        if let Some(target) = attacker {
+            self.bot_attack_start(guid_low, target);
+        }
+    }
+
+    /// Bench decision-trace tick: `plan` on combat ticks (or ticks where a
+    /// behaviour scored) plus `recover` when the bot returns to full
+    /// health out of combat. No-op unless this bot is the configured
+    /// trace target.
+    fn emit_bench_tick(
+        &mut self,
+        guid_low: u32,
+        ctx: &mangos_bots::SituationContext,
+        report: Option<&mangos_bots::RunReport>,
+        in_combat: bool,
+    ) {
+        let Some(report) = report else {
+            return;
+        };
+        if self
+            .bots
+            .get(&guid_low)
+            .is_none_or(|bot| bot.bench.is_none())
+        {
+            return;
+        }
+        let me = player_guid(guid_low);
+        let level = self
+            .player_map
+            .get(&guid_low)
+            .and_then(|key| self.maps.get(key))
+            .and_then(|map| map.player(me))
+            .map_or(0, |player| player.unit.level());
+        let Some(bot) = self.bots.get_mut(&guid_low) else {
+            return;
+        };
+        let Some(bench) = bot.bench.as_mut() else {
+            return;
+        };
+        if bench.finished {
+            return;
+        }
+        bench.level = level;
+        let t = bench.elapsed_s();
+        if in_combat {
+            bench.last_combat_tick = Some(Instant::now());
+            bench.was_full_hp_ooc = false;
+        } else if ctx.health_pct >= 0.999 && !bench.was_full_hp_ooc {
+            bench.was_full_hp_ooc = true;
+            let seconds = bench
+                .last_combat_tick
+                .map_or(0.0, |at| at.elapsed().as_secs_f32());
+            let line = mangos_bots::bench_trace::recover(
+                t,
+                &bench.run_id.clone(),
+                &bench.bot_name.clone(),
+                level,
+                "post-combat",
+                seconds,
+            );
+            bench.write_line(&self.log, &line);
+        } else if ctx.health_pct < 0.999 {
+            bench.was_full_hp_ooc = false;
+        }
+        if in_combat || !report.candidates.is_empty() {
+            let (chosen, score) = report
+                .attempts
+                .iter()
+                .find(|attempt| attempt.ok)
+                .map_or((None, 0.0), |attempt| (Some(attempt.name), attempt.score));
+            let line = mangos_bots::bench_trace::plan(
+                t,
+                &bench.run_id.clone(),
+                &bench.bot_name.clone(),
+                level,
+                chosen,
+                ctx.current_target.is_some(),
+                score,
+                &report.candidates,
+                &report.attempts,
+            );
+            bench.write_line(&self.log, &line);
+        }
+    }
+
+    /// Bench decision-trace start: open the trace file and emit
+    /// `run_start` when the configured bot enters the world.
+    fn emit_bench_run_start(&mut self, guid_low: u32, level: u32) {
+        if !self.config.bench_trace_enable || self.config.bench_trace_bot.is_empty() {
+            return;
+        }
+        let bot_name = self
+            .player_name_race_of(guid_low)
+            .map_or_else(|| format!("Bot{guid_low}"), |(name, _)| name);
+        if bot_name != self.config.bench_trace_bot {
+            return;
+        }
+        let path = self.config.bench_trace_path.clone();
+        let target = self.config.bench_trace_kill_target;
+        match std::fs::File::create(&path) {
+            Ok(file) => {
+                self.log.out(
+                    Level::Minimal,
+                    &format!("[BenchTrace] tracing {bot_name} -> {path} (target {target} kills)"),
+                );
+                if let Some(bot) = self.bots.get_mut(&guid_low) {
+                    let mut bench = BenchTrace {
+                        file,
+                        run_id: format!(
+                            "{bot_name}-{}",
+                            BENCH_RUN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        ),
+                        bot_name: bot_name.clone(),
+                        tunables: self.config.bot_tuning.to_json(),
+                        started: Instant::now(),
+                        level,
+                        kills: 0,
+                        deaths: 0,
+                        target,
+                        finished: false,
+                        last_combat_tick: None,
+                        was_full_hp_ooc: true,
+                    };
+                    let line = mangos_bots::bench_trace::run_start(
+                        0.0,
+                        &bench.run_id,
+                        &bench.bot_name,
+                        level,
+                        level,
+                        target,
+                        &bench.tunables,
+                    );
+                    bench.write_line(&self.log, &line);
+                    bot.bench = Some(bench);
+                }
+            }
+            Err(e) => {
+                self.log.out(
+                    Level::Error,
+                    &format!("[BenchTrace] cannot open {path}: {e}"),
+                );
+            }
+        }
+    }
+
+    /// Bench decision-trace for a unit death: `kill` when the configured
+    /// bot landed it (`run_end` at the kill target), `death` plus
+    /// `run_stalled` when the configured bot died.
+    fn emit_bench_unit_died(
+        &mut self,
+        map_key: MapKey,
+        victim: ObjectGuid,
+        killer: Option<ObjectGuid>,
+    ) {
+        let low_of = |guid: ObjectGuid| guid.is_player().then(|| guid.counter());
+        let killer_low = killer.and_then(low_of);
+        let victim_low = low_of(victim);
+        let traced_low = self
+            .bots
+            .iter()
+            .find(|(_, bot)| bot.bench.is_some())
+            .map(|(low, _)| *low);
+        let Some(traced_low) = traced_low else {
+            return;
+        };
+        if killer_low.is_some_and(|low| low == traced_low) {
+            let victim_name = self
+                .maps
+                .get(&map_key)
+                .map_or_else(String::new, |map| map.object_name(victim));
+            let Some(bot) = self.bots.get_mut(&traced_low) else {
+                return;
+            };
+            let Some(bench) = bot.bench.as_mut() else {
+                return;
+            };
+            if bench.finished {
+                return;
+            }
+            bench.kills += 1;
+            let line = mangos_bots::bench_trace::kill(
+                bench.elapsed_s(),
+                &bench.run_id.clone(),
+                &bench.bot_name.clone(),
+                bench.level,
+                victim.raw(),
+                &victim_name,
+                bench.kills,
+            );
+            bench.write_line(&self.log, &line);
+            if bench.kills >= bench.target {
+                bench.finished = true;
+                let line = mangos_bots::bench_trace::run_end(
+                    bench.elapsed_s(),
+                    &bench.run_id.clone(),
+                    &bench.bot_name.clone(),
+                    bench.level,
+                    bench.deaths,
+                    bench.kills,
+                    "target_reached",
+                );
+                bench.write_line(&self.log, &line);
+                self.log.out(
+                    Level::Minimal,
+                    &format!(
+                        "[BenchTrace] {} reached {} kills",
+                        bench.bot_name, bench.kills,
+                    ),
+                );
+            }
+        }
+        if victim_low.is_some_and(|low| low == traced_low) {
+            let (killer_name, mob_level) =
+                self.maps
+                    .get(&map_key)
+                    .map_or((String::new(), None), |map| {
+                        let name = map.object_name(killer.unwrap_or(ObjectGuid::EMPTY));
+                        let level = killer
+                            .and_then(|k| map.creature(k))
+                            .map(|creature| creature.unit.level());
+                        (name, level)
+                    });
+            let Some(bot) = self.bots.get_mut(&traced_low) else {
+                return;
+            };
+            let Some(bench) = bot.bench.as_mut() else {
+                return;
+            };
+            if bench.finished {
+                return;
+            }
+            bench.deaths += 1;
+            bench.finished = true;
+            let killer_raw = killer.map_or(0, ObjectGuid::raw);
+            let line = mangos_bots::bench_trace::death(
+                bench.elapsed_s(),
+                &bench.run_id.clone(),
+                &bench.bot_name.clone(),
+                bench.level,
+                mob_level,
+                killer_raw,
+                &killer_name,
+            );
+            bench.write_line(&self.log, &line);
+            let reason = format!("bot died with {} kills", bench.kills);
+            let line = mangos_bots::bench_trace::run_stalled(
+                bench.elapsed_s(),
+                &bench.run_id.clone(),
+                &bench.bot_name.clone(),
+                bench.level,
+                &reason,
+            );
+            bench.write_line(&self.log, &line);
+        }
+    }
+
+    /// Bench decision-trace for an attack start: `engage` plus the
+    /// `travel` leg toward the target. No-op unless traced.
+    fn emit_bench_engage(&mut self, guid_low: u32, map_key: MapKey, target: ObjectGuid) {
+        if self
+            .bots
+            .get(&guid_low)
+            .is_none_or(|bot| bot.bench.is_none())
+        {
+            return;
+        }
+        let (to_x, to_y, target_name) =
+            self.maps
+                .get(&map_key)
+                .map_or((0.0, 0.0, String::new()), |map| {
+                    let pos = map
+                        .creature(target)
+                        .map(|creature| creature.unit.world.position())
+                        .or_else(|| {
+                            map.player(target)
+                                .map(|player| player.unit.world.position())
+                        });
+                    let (x, y) = pos.map_or((0.0, 0.0), |p| (p.x, p.y));
+                    (x, y, map.object_name(target))
+                });
+        let Some(bot) = self.bots.get_mut(&guid_low) else {
+            return;
+        };
+        let Some(bench) = bot.bench.as_mut() else {
+            return;
+        };
+        if bench.finished {
+            return;
+        }
+        let level = bench.level;
+        let line = mangos_bots::bench_trace::engage(
+            bench.elapsed_s(),
+            &bench.run_id.clone(),
+            &bench.bot_name.clone(),
+            level,
+            target.raw(),
+            &target_name,
+        );
+        bench.write_line(&self.log, &line);
+        let line = mangos_bots::bench_trace::travel(
+            bench.elapsed_s(),
+            &bench.run_id.clone(),
+            &bench.bot_name.clone(),
+            level,
+            "engage",
+            0.0,
+            to_x,
+            to_y,
+        );
+        bench.write_line(&self.log, &line);
     }
 
     /// `SelectAttackTarget` body.
@@ -4423,6 +4832,7 @@ impl World {
             map.creature_move_chase(me, target, dist, angle);
             (role, was)
         };
+        self.emit_bench_engage(guid_low, map_key, target);
         self.drain_map_events();
         // Tank pull announce (15s internal cooldown).
         if role == mangos_bots::BotRole::Tank && !was_in_combat {
@@ -4865,6 +5275,7 @@ impl World {
     fn evaluate_bot_situation(&self, guid_low: u32) -> mangos_bots::SituationContext {
         let mut ctx = mangos_bots::SituationContext {
             me: player_guid(guid_low),
+            tune: self.config.bot_tuning.clone(),
             ..Default::default()
         };
         let Some(map) = self
@@ -5642,7 +6053,7 @@ impl World {
         if let Some(bot) = self.bots.get_mut(&bot_low) {
             bot.role = role;
             bot.role_locked = true;
-            Self::bot_build_sets(bot);
+            Self::bot_build_sets(bot, &self.config.bot_tuning);
         }
         self.bot_follow_master(bot_low, leader_low);
         self.bot_join_leader_group(bot_low, leader_low);
@@ -6160,7 +6571,7 @@ impl World {
         };
         bot.role = role;
         bot.role_locked = true;
-        Self::bot_build_sets(bot);
+        Self::bot_build_sets(bot, &self.config.bot_tuning);
         let name = self
             .player_name_race_of(target_low)
             .map(|(name, _)| name)
@@ -8453,6 +8864,7 @@ impl World {
                             killer.map_or(0, ObjectGuid::raw)
                         ),
                     );
+                    self.emit_bench_unit_died(source_key, guid, killer);
                 }
                 // AI/script consumers land in Slices 6-7;
                 // until then these are observable only.

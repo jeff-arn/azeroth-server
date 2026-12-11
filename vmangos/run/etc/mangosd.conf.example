@@ -3257,6 +3257,122 @@ MinPetitionSigns = 0
 #        Default: 0 - off
 #                 1 - on
 #
+#    BenchTrace.Enable
+#        Appends bot_sim-shaped JSONL decision-trace events for one named
+#        bot to BenchTrace.Path. Leveling-bench tracer scaffolding.
+#        Default: 0 - off
+#                 1 - on
+#
+#    BenchTrace.Bot
+#        Character name of the bot to trace (empty = none).
+#        Default: "" (empty)
+#
+#    BenchTrace.Path
+#        Trace file path, relative to the server working directory.
+#        Default: bench-trace.jsonl
+#
+#    BenchTrace.KillTarget
+#        Kill count that ends the traced run with a run_end event.
+#        Default: 10
+#
+#    BotTuning.* (leveling hill-climb tunable set; global or per-class
+#        weights only, never per-zone). Every default reproduces the
+#        pre-tuning literal, so an unconfigured server behaves exactly as
+#        before; the bench driver sets overrides per episode. Bench-only:
+#        production configs ship no overrides.
+#
+#    BotTuning.PreserveBelow / PreserveBase / PreserveSlope
+#        SelfPreserve trigger health, base score, urgency slope.
+#        Default: 20.0 / 90.0 / 0.25
+#
+#    BotTuning.InterruptPattern / InterruptBase
+#        Interrupt score on a patterned cast, and the base score.
+#        Default: 90.0 / 85.0
+#
+#    BotTuning.ExecuteBelow / ExecuteScore
+#        ExecuteTarget target-health gate and score.
+#        Default: 20.0 / 65.0
+#
+#    BotTuning.DotsAbove / DotsScore
+#        ApplyDots target-health gate and score.
+#        Default: 30.0 / 55.0
+#
+#    BotTuning.AoeMinEnemies / AoeRadius / AoeScore
+#        AoeDamage enemy count, search radius (yards), and score.
+#        Default: 3 / 10.0 / 55.0
+#
+#    BotTuning.DirectScore
+#        DirectDamage score. Default: 45.0
+#
+#    BotTuning.WSelfPreserve / WInterrupt / WExecute
+#    BotTuning.WDots / WAoe / WDirect
+#        Role weights as "tank,healer,melee,ranged". Malformed rows fall
+#        back to the default. Defaults: WSelfPreserve 1.0,1.2,1.0,1.0;
+#        WInterrupt 1.0,0.8,1.0,1.0; WExecute 1.0,0.0,1.2,1.0;
+#        WDots 0.3,0.0,0.8,1.0; WAoe 0.5,0.0,1.0,1.0; WDirect 0.5,0.2,1.0,1.0
+#
+#    BotTuning.HunterPetScore / WHunterPet / WHunterPetOoc
+#        Per-class exemplar: hunter pet-manage score, combat weight,
+#        out-of-combat weight. Default: 55.0 / 1.0 / 1.0
+#
+#    BotTuning.SkillDefaultTimeout
+#        Skill contract framework (JEF-93): default skill timeout in
+#        seconds. Global only, never per-zone. Default: 30.0
+#
+#    BotTuning.TravelMountWithinYd / TravelFlightAboveYd
+#    BotTuning.TravelStuckTicks / TravelArriveWithinYd
+#        Survival skills (JEF-94): Travel mode thresholds (yards),
+#        still-ticks before stuck, arrival radius. Global only, never
+#        per-zone. Defaults: 60.0 / 800.0 / 3 / 3.0
+#
+#    BotTuning.RecoverDrinkBelowMana / RecoverEatBelowHealth
+#    BotTuning.RecoverRatePctPerS
+#        Survival skills (JEF-94): Recover drink/eat trigger fractions
+#        and regen rate (fraction/s, sizes the Recover timeout). Global
+#        only, never per-zone. Defaults: 0.35 / 0.55 / 0.045
+#
+#    BotTuning.DeathMaxCorpseAttempts
+#        Survival skills (JEF-94): failed corpse runs before the spirit
+#        healer. Global only, never per-zone. Default: 2
+#
+#    BotTuning.EngageMinHealth / BotTuning.EngageMinMana
+#    BotTuning.EngageMaxAdds
+#        Engage skill (JEF-95): health/mana fractions below which the pull
+#        is refused (warriors/rogues skip the mana gate), and adds tolerated
+#        before refusing. Global only, never per-zone. Defaults: 0.65 /
+#        0.45 / 1
+#
+#    BotTuning.EngagePullWithinYd / BotTuning.EngagePullBackYd
+#        Engage skill (JEF-95): max target range to start the pull, and the
+#        fallback distance for ranged classes inside the dead zone. Global
+#        only, never per-zone. Defaults: 30.0 / 25.0
+#
+#    BotTuning.WarriorRageDumpAt
+#        Combat skill (JEF-95): rage percent at which the warrior rotation
+#        dumps. Per-class. Default: 50.0
+#
+#    BotTuning.WarriorInterruptPrio / BotTuning.HunterInterruptPrio
+#    BotTuning.PriestInterruptPrio
+#        Combat skill (JEF-95): rotation score of the Interrupt step when the
+#        target casts. Per-class. Defaults: 85.0 / 40.0 / 70.0
+#
+#    BotTuning.HunterManaReserve / BotTuning.PriestManaReserve
+#        Combat skill (JEF-95): mana fraction below which the rotation
+#        conserves (mana-free filler). Per-class. Defaults: 0.15 / 0.25
+#
+#    BotTuning.ObjectiveRoamRadiusYd / BotTuning.ObjectiveEmptyStuckTicks
+#    BotTuning.ObjectiveSecondsPerCount / BotTuning.ObjectiveDropStuckKills
+#        Objective skills (JEF-96): roam radius around the hotspot (yards),
+#        empty-hotspot ticks before Kill/CollectObjects fails stuck,
+#        timeout seconds per remaining count, dry kills before
+#        CollectObjectiveDrops fails stuck. Global only, never per-zone.
+#        Defaults: 40.0 / 6 / 45.0 / 8
+#
+#    BotTuning.EscortFollowWithinYd / BotTuning.EscortTimeout
+#        Escort skill (JEF-96): follow radius (yards) and invocation
+#        timeout in seconds. Global only, never per-zone.
+#        Defaults: 10.0 / 300.0
+#
 #    PartyBot.MaxBots
 #        Maximum number of party bots that normal players are allowed to summon.
 #        Default: 0 (no limit)

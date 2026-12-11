@@ -10,6 +10,7 @@ pub mod ah_bot;
 pub mod behavior;
 pub mod behaviors_class;
 pub mod behaviors_shared;
+pub mod bench_trace;
 pub mod breadcrumb;
 pub mod chat;
 pub mod chat_pools;
@@ -28,11 +29,16 @@ pub mod population;
 pub mod role;
 pub mod role_config;
 pub mod services;
+pub mod skill;
+pub mod skills_combat;
+pub mod skills_objectives;
+pub mod skills_survival;
 pub mod spell_kit;
 pub mod talent_builds;
 pub mod talents;
+pub mod tuning;
 
-pub use behavior::{BehaviorDebug, BehaviorSet, BotBehavior};
+pub use behavior::{Attempt, BehaviorDebug, BehaviorSet, BotBehavior, RunReport, ScoredCandidate};
 pub use breadcrumb::{BreadcrumbPoint, BreadcrumbTrail};
 pub use class_spells::{ClassSpells, HealSpell, KnownSpellInfo, resolve_class_spells};
 pub use combat_events::{CombatEvent, CombatEventBuffer, CombatEventType};
@@ -45,9 +51,22 @@ pub use host::{
 };
 pub use patterns::{LearnedPattern, PatternResponse, PatternStore};
 pub use role::{BotNiche, BotRole, auto_assign_role};
+pub use skill::{
+    BotSkill, SKILL_NAMES, SkillDone, SkillFailure, SkillHandoff, SkillOutcome, SkillRunner,
+    SkillStep,
+};
+pub use skills_combat::{Combat, Engage};
+pub use skills_objectives::{
+    CollectObjectiveDrops, CollectObjectiveObjects, EscortObjective, InteractObjective,
+    KillObjective,
+};
+pub use skills_survival::{
+    DeathRecovery, DeathRecoveryMode, Disengage, Recover, Travel, TravelMode,
+};
 pub use spell_kit::SpellKit;
 pub use talent_builds::TALENT_BUILDS;
 pub use talents::TalentBuild;
+pub use tuning::{BotTuning, parse_weights, role_group};
 
 impl From<BotRole> for Role {
     fn from(role: BotRole) -> Self {

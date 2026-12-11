@@ -6,6 +6,7 @@ use mangos_guid::ObjectGuid;
 
 use crate::patterns::LearnedPattern;
 use crate::role::BotRole;
+use crate::tuning::BotTuning;
 
 /// Defaults match a fresh tick: full health/mana/energy, everything else
 /// clear.
@@ -89,6 +90,66 @@ pub struct SituationContext {
 
     // In-combat flag, used by the debug line.
     pub in_combat: bool,
+
+    // === Survival-skill snapshot (JEF-94) ===
+    // Self position in world yards. Skills observe it; the world moves the
+    // bot between ticks, so a skill never mutates position itself.
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub pos_z: f32,
+    // Death state. `corpse_recoverable` is false for a live bot (no corpse)
+    // and when the corpse is unreachable; DeathRecovery spirit-heals then.
+    pub is_dead: bool,
+    pub is_ghost: bool,
+    pub corpse_recoverable: bool,
+    // Consumables on hand for Recover.
+    pub has_food: bool,
+    pub has_water: bool,
+    pub has_bandages: bool,
+    // Class buffs (rebuff step of Recover) have lapsed.
+    pub buffs_expired: bool,
+    // Hunter-pet steps of Recover (ignored for non-pet classes).
+    pub pet_needs_summon: bool,
+    pub pet_needs_feed: bool,
+    // Hearthstone off cooldown (one Travel mode).
+    pub hearth_ready: bool,
+
+    // === Objective-skill snapshot (JEF-96) ===
+    // The planner's current objective, observed by Kill/Collect/Interact/
+    // Escort. Skills observe it; the world (bench driver, later the planner
+    // host) moves the bot and advances the counters between ticks, so a
+    // skill never mutates progress itself.
+    /// The objective has a hotspot (clustered spawn/ground-object point).
+    pub has_objective_hotspot: bool,
+    /// Current hotspot center in world yards (roam radius around it).
+    pub objective_hotspot_x: f32,
+    pub objective_hotspot_y: f32,
+    pub objective_hotspot_z: f32,
+    /// Counted progress toward the objective (kills, drops, objects, uses).
+    pub objective_done_count: u32,
+    /// Progress that completes the objective.
+    pub objective_needed_count: u32,
+    /// Every spawn at the hotspot is on respawn (mirrors the oracle's
+    /// `pick_hotspot` returning `None`, which emits `wait_respawn`).
+    pub objective_hotspot_empty: bool,
+    /// Kills since the last counted drop (`CollectObjectiveDrops` only:
+    /// drop-rate variance is its dominant failure mode).
+    pub objective_kills_since_drop: u32,
+    /// In range of the interactable object/NPC (`InteractObjective` only).
+    pub objective_interact_ready: bool,
+    /// The escort NPC exists and is being followed (`EscortObjective` only).
+    pub has_escort: bool,
+    /// The escort NPC is alive. Death is `TargetLost`, not completion.
+    pub escort_alive: bool,
+    /// The escort NPC reached its destination (success condition).
+    pub escort_at_destination: bool,
+    /// Distance to the escort NPC in yards (follow/stuck detection).
+    pub escort_distance_yd: f32,
+
+    // Active external tunable set this snapshot is scored under. The
+    // trace records the set in `run_start`, so scores stay reproducible
+    // from the JSONL alone; tuning is snapshot-carried, never per-zone.
+    pub tune: BotTuning,
 }
 
 impl Default for SituationContext {
@@ -143,6 +204,33 @@ impl Default for SituationContext {
             flee_target_z: 0.0,
             has_flee_target: false,
             in_combat: false,
+            pos_x: 0.0,
+            pos_y: 0.0,
+            pos_z: 0.0,
+            is_dead: false,
+            is_ghost: false,
+            corpse_recoverable: false,
+            has_food: false,
+            has_water: false,
+            has_bandages: false,
+            buffs_expired: false,
+            pet_needs_summon: false,
+            pet_needs_feed: false,
+            hearth_ready: false,
+            has_objective_hotspot: false,
+            objective_hotspot_x: 0.0,
+            objective_hotspot_y: 0.0,
+            objective_hotspot_z: 0.0,
+            objective_done_count: 0,
+            objective_needed_count: 0,
+            objective_hotspot_empty: false,
+            objective_kills_since_drop: 0,
+            objective_interact_ready: false,
+            has_escort: false,
+            escort_alive: false,
+            escort_at_destination: false,
+            escort_distance_yd: 0.0,
+            tune: BotTuning::default(),
         }
     }
 }

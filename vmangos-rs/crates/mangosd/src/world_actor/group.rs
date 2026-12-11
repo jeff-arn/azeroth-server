@@ -154,7 +154,7 @@ impl World {
             if let Some(bot) = self.bots.get_mut(&target_low) {
                 bot.role = role;
                 bot.role_locked = true;
-                Self::bot_build_sets(bot);
+                Self::bot_build_sets(bot, &self.config.bot_tuning);
             }
             let leader_name = self
                 .player_name_race_of(actor_low)

@@ -43,6 +43,39 @@ struct Entry {
     role_weight: f32,
 }
 
+/// One behaviour considered this tick, with its role-weighted score.
+#[derive(Clone, Copy, Debug)]
+pub struct ScoredCandidate {
+    /// Behaviour debug label.
+    pub name: &'static str,
+    /// `score * role_weight`, the sort key.
+    pub score: f32,
+}
+
+/// One execution attempt this tick, in try order.
+#[derive(Clone, Copy, Debug)]
+pub struct Attempt {
+    /// Behaviour debug label.
+    pub name: &'static str,
+    /// Role-weighted score it was tried with.
+    pub score: f32,
+    /// Whether `execute` consumed the tick.
+    pub ok: bool,
+}
+
+/// What `run` considered and tried: the decision-trace input the bench
+/// `plan` event serialises. The free-text `[BotAI]` lines stay the
+/// human-readable form; this is the structured one.
+#[derive(Clone, Debug, Default)]
+pub struct RunReport {
+    /// Whether any behaviour consumed the tick.
+    pub acted: bool,
+    /// Every scoring behaviour, best first.
+    pub candidates: Vec<ScoredCandidate>,
+    /// Every execution attempt, in try order.
+    pub attempts: Vec<Attempt>,
+}
+
 /// The per-AI behaviour registry.
 #[derive(Default)]
 pub struct BehaviorSet {
@@ -76,7 +109,8 @@ impl BehaviorSet {
     }
 
     /// Scores every behaviour and runs the best first, falling through on
-    /// failure.
+    /// failure. The returned report carries the scored candidates and
+    /// every attempt for the bench decision trace.
     pub fn run(
         &mut self,
         bot_name: &str,
@@ -85,7 +119,8 @@ impl BehaviorSet {
         host: &mut dyn BotHost,
         debug: &mut dyn BehaviorDebug,
         debug_enabled: bool,
-    ) -> bool {
+    ) -> RunReport {
+        let mut report = RunReport::default();
         let mut candidates: Vec<(usize, f32)> = Vec::new();
         for (index, entry) in self.entries.iter().enumerate() {
             if entry.role_weight <= 0.0 {
@@ -117,10 +152,16 @@ impl BehaviorSet {
                     u8::from(ctx.in_combat),
                 ));
             }
-            return false;
+            return report;
         }
 
         candidates.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        for (index, score) in &candidates {
+            report.candidates.push(ScoredCandidate {
+                name: self.entries[*index].behavior.name(),
+                score: *score,
+            });
+        }
 
         for (index, score) in candidates {
             let name = self.entries[index].behavior.name();
@@ -131,11 +172,17 @@ impl BehaviorSet {
                     if result { "OK" } else { "FAILED" },
                 ));
             }
+            report.attempts.push(Attempt {
+                name,
+                score,
+                ok: result,
+            });
             if result {
-                return true;
+                report.acted = true;
+                return report;
             }
         }
-        false
+        report
     }
 }
 
@@ -305,7 +352,7 @@ mod tests {
             1.0,
         );
         let mut lines = Lines(Vec::new());
-        let acted = set.run(
+        let report = set.run(
             "Testbot",
             &SituationContext::default(),
             &SpellKit::default(),
@@ -313,7 +360,7 @@ mod tests {
             &mut lines,
             true,
         );
-        assert!(acted);
+        assert!(report.acted);
         assert!(
             lines
                 .0
@@ -344,14 +391,17 @@ mod tests {
             0.0,
         );
         let mut lines = Lines(Vec::new());
-        assert!(!set.run(
-            "Testbot",
-            &SituationContext::default(),
-            &SpellKit::default(),
-            &mut FakeHost,
-            &mut lines,
-            true
-        ));
+        assert!(
+            !set.run(
+                "Testbot",
+                &SituationContext::default(),
+                &SpellKit::default(),
+                &mut FakeHost,
+                &mut lines,
+                true
+            )
+            .acted
+        );
         assert!(
             lines.0.iter().any(|l| l.contains("NO BEHAVIOR SCORED")),
             "{:?}",

@@ -58,10 +58,11 @@ impl BotBehavior for SelfPreserve {
         self.nm()
     }
     fn score(&self, ctx: &SituationContext, _host: &dyn BotHost) -> f32 {
-        if ctx.health_pct > 20.0 {
+        if ctx.health_pct > ctx.tune.preserve_below {
             return 0.0;
         }
-        90.0 + (20.0 - ctx.health_pct) * 0.25
+        ctx.tune.preserve_base
+            + (ctx.tune.preserve_below - ctx.health_pct) * ctx.tune.preserve_slope
     }
     fn execute(&mut self, _ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool {
         let me = host.me();
@@ -83,10 +84,10 @@ impl BotBehavior for Interrupt {
         }
         if let Some(pattern) = &ctx.active_pattern {
             if pattern.response_type == PatternResponse::Interrupt {
-                return 90.0;
+                return ctx.tune.interrupt_pattern;
             }
         }
-        85.0
+        ctx.tune.interrupt_base
     }
     fn execute(&mut self, ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool {
         let Some(target) = ctx.current_target else {
@@ -459,13 +460,16 @@ impl BotBehavior for ExecuteTarget {
         self.nm()
     }
     fn score(&self, ctx: &SituationContext, _host: &dyn BotHost) -> f32 {
-        if ctx.current_target.is_none() || ctx.target_health_pct > 20.0 || ctx.should_throttle {
+        if ctx.current_target.is_none()
+            || ctx.target_health_pct > ctx.tune.execute_below
+            || ctx.should_throttle
+        {
             return 0.0;
         }
         if !matches!(ctx.player_class, 1 | 9 | 2) {
             return 0.0;
         }
-        65.0
+        ctx.tune.execute_score
     }
     fn execute(&mut self, ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool {
         cast_ok(host, ctx.current_target, kit.execute_ability)
@@ -481,13 +485,16 @@ impl BotBehavior for ApplyDots {
         self.nm()
     }
     fn score(&self, ctx: &SituationContext, _host: &dyn BotHost) -> f32 {
-        if ctx.current_target.is_none() || ctx.target_health_pct < 30.0 || ctx.should_throttle {
+        if ctx.current_target.is_none()
+            || ctx.target_health_pct < ctx.tune.dots_above
+            || ctx.should_throttle
+        {
             return 0.0;
         }
         if !matches!(ctx.player_class, 9 | 5 | 11 | 3 | 7 | 4 | 1) {
             return 0.0;
         }
-        55.0
+        ctx.tune.dots_score
     }
     fn execute(&mut self, ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool {
         for dot in &kit.dot_spells {
@@ -525,18 +532,18 @@ impl BotBehavior for AoeDamage {
                                 + (m.position.1 - v.position.1).powi(2)
                                 + (m.position.2 - v.position.2).powi(2))
                             .sqrt()
-                                <= 10.0
+                                <= ctx.tune.aoe_radius
                         })
                     })
                 })
                 .count(),
         )
         .unwrap_or(u8::MAX);
-        let enemy_count = around_me.max(host.hostile_count_around(target, 10.0));
-        if enemy_count < 3 {
+        let enemy_count = around_me.max(host.hostile_count_around(target, ctx.tune.aoe_radius));
+        if enemy_count < ctx.tune.aoe_min_enemies {
             return 0.0;
         }
-        55.0
+        ctx.tune.aoe_score
     }
     fn execute(&mut self, ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool {
         cast_ok(host, ctx.current_target, kit.aoe_spell)
@@ -555,7 +562,7 @@ impl BotBehavior for DirectDamage {
         if ctx.current_target.is_none() || ctx.should_throttle {
             return 0.0;
         }
-        45.0
+        ctx.tune.direct_score
     }
     fn execute(&mut self, ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool {
         cast_ok(host, ctx.current_target, kit.filler)

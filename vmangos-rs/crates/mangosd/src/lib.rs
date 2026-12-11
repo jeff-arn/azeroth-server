@@ -455,6 +455,25 @@ pub struct ServerConfig {
     pub player_save_stats_only_on_logout: bool,
     /// `PlayerBot.AllowSaving` (default false).
     pub player_bot_allow_saving: bool,
+    /// `BenchTrace.Enable` (default false): append bot_sim-shaped JSONL
+    /// decision-trace events for one named bot to `BenchTrace.Path`.
+    /// Tracer scaffolding for the leveling bench; the JEF-101 planner
+    /// owns the permanent logging design.
+    pub bench_trace_enable: bool,
+    /// `BenchTrace.Bot` (default empty = no bot traced).
+    pub bench_trace_bot: String,
+    /// `BenchTrace.Path` (default `bench-trace.jsonl`, relative to the
+    /// server working directory).
+    pub bench_trace_path: String,
+    /// `BenchTrace.KillTarget` (default 10): kills after which the tracer
+    /// emits `run_end`.
+    pub bench_trace_kill_target: u32,
+    /// `BotTuning.*`: the external tunable set for the leveling
+    /// hill-climb (global or per-class weights only, never per-zone).
+    /// Every default reproduces the pre-tuning literal, so an unconfigured
+    /// server behaves exactly as before; the bench driver sets overrides
+    /// per episode. The active set is recorded in the trace `run_start`.
+    pub bot_tuning: mangos_bots::BotTuning,
     /// `Battleground.*` / `BattleGround.*` / `Alterac.*`
     /// battleground tuning.
     pub battleground: BgConfig,
@@ -888,6 +907,11 @@ impl ServerConfig {
             player_save_stats_only_on_logout: cfg
                 .bool_default("PlayerSave.Stats.SaveOnlyOnLogout", true),
             player_bot_allow_saving: cfg.bool_default("PlayerBot.AllowSaving", false),
+            bench_trace_enable: cfg.bool_default("BenchTrace.Enable", false),
+            bench_trace_bot: cfg.string_default("BenchTrace.Bot", ""),
+            bench_trace_path: cfg.string_default("BenchTrace.Path", "bench-trace.jsonl"),
+            bench_trace_kill_target: to_u32(cfg.int_default("BenchTrace.KillTarget", 10)),
+            bot_tuning: bot_tuning_config(cfg),
             battleground: bg_config(cfg, to_u32(cfg.int_default("WowPatch", 0)).min(10)),
             ra_enable: cfg.bool_default("Ra.Enable", false),
             ra_bind_ip: cfg
@@ -917,6 +941,135 @@ impl ServerConfig {
 /// negative values wrap. Centralised so the cast is reviewed once.
 pub(crate) const fn to_u32(value: i32) -> u32 {
     value as u32
+}
+
+/// Parses the external tunable set (`BotTuning.*`). Absent keys yield the
+/// pre-tuning literals via `BotTuning::default`; malformed values fall back
+/// the same way. Bench-only surface: production configs ship no overrides.
+fn bot_tuning_config(cfg: &Config) -> mangos_bots::BotTuning {
+    use mangos_bots::{BotTuning, parse_weights};
+    let base = BotTuning::default();
+    let row = |key: &str, fallback: [f32; 4]| parse_weights(&cfg.string_default(key, ""), fallback);
+    let mut tune = BotTuning {
+        preserve_below: cfg.float_default("BotTuning.PreserveBelow", base.preserve_below),
+        preserve_base: cfg.float_default("BotTuning.PreserveBase", base.preserve_base),
+        preserve_slope: cfg.float_default("BotTuning.PreserveSlope", base.preserve_slope),
+        interrupt_pattern: cfg.float_default("BotTuning.InterruptPattern", base.interrupt_pattern),
+        interrupt_base: cfg.float_default("BotTuning.InterruptBase", base.interrupt_base),
+        execute_below: cfg.float_default("BotTuning.ExecuteBelow", base.execute_below),
+        execute_score: cfg.float_default("BotTuning.ExecuteScore", base.execute_score),
+        dots_above: cfg.float_default("BotTuning.DotsAbove", base.dots_above),
+        dots_score: cfg.float_default("BotTuning.DotsScore", base.dots_score),
+        aoe_min_enemies: to_u32(
+            cfg.int_default("BotTuning.AoeMinEnemies", i32::from(base.aoe_min_enemies)),
+        )
+        .min(255) as u8,
+        aoe_radius: cfg.float_default("BotTuning.AoeRadius", base.aoe_radius),
+        aoe_score: cfg.float_default("BotTuning.AoeScore", base.aoe_score),
+        direct_score: cfg.float_default("BotTuning.DirectScore", base.direct_score),
+        w_self_preserve: row("BotTuning.WSelfPreserve", base.w_self_preserve),
+        w_interrupt: row("BotTuning.WInterrupt", base.w_interrupt),
+        w_execute: row("BotTuning.WExecute", base.w_execute),
+        w_dots: row("BotTuning.WDots", base.w_dots),
+        w_aoe: row("BotTuning.WAoe", base.w_aoe),
+        w_direct: row("BotTuning.WDirect", base.w_direct),
+        hunter_pet_score: cfg.float_default("BotTuning.HunterPetScore", base.hunter_pet_score),
+        w_hunter_pet: cfg.float_default("BotTuning.WHunterPet", base.w_hunter_pet),
+        w_hunter_pet_ooc: cfg.float_default("BotTuning.WHunterPetOoc", base.w_hunter_pet_ooc),
+        skill_default_timeout_s: cfg.float_default(
+            "BotTuning.SkillDefaultTimeout",
+            base.skill_default_timeout_s,
+        ),
+        travel_mount_within_yd: cfg
+            .float_default("BotTuning.TravelMountWithinYd", base.travel_mount_within_yd),
+        travel_flight_above_yd: cfg
+            .float_default("BotTuning.TravelFlightAboveYd", base.travel_flight_above_yd),
+        travel_stuck_ticks: to_u32(cfg.int_default(
+            "BotTuning.TravelStuckTicks",
+            i32::from(base.travel_stuck_ticks),
+        ))
+        .min(255) as u8,
+        travel_arrive_within_yd: cfg.float_default(
+            "BotTuning.TravelArriveWithinYd",
+            base.travel_arrive_within_yd,
+        ),
+        recover_drink_below_mana: cfg.float_default(
+            "BotTuning.RecoverDrinkBelowMana",
+            base.recover_drink_below_mana,
+        ),
+        recover_eat_below_health: cfg.float_default(
+            "BotTuning.RecoverEatBelowHealth",
+            base.recover_eat_below_health,
+        ),
+        recover_rate_pct_per_s: cfg
+            .float_default("BotTuning.RecoverRatePctPerS", base.recover_rate_pct_per_s),
+        death_max_corpse_attempts: to_u32(cfg.int_default(
+            "BotTuning.DeathMaxCorpseAttempts",
+            i32::from(base.death_max_corpse_attempts),
+        ))
+        .min(255) as u8,
+        engage_min_health: cfg.float_default("BotTuning.EngageMinHealth", base.engage_min_health),
+        engage_min_mana: cfg.float_default("BotTuning.EngageMinMana", base.engage_min_mana),
+        engage_max_adds: to_u32(
+            cfg.int_default("BotTuning.EngageMaxAdds", i32::from(base.engage_max_adds)),
+        )
+        .min(255) as u8,
+        engage_pull_within_yd: cfg
+            .float_default("BotTuning.EngagePullWithinYd", base.engage_pull_within_yd),
+        engage_pull_back_yd: cfg
+            .float_default("BotTuning.EngagePullBackYd", base.engage_pull_back_yd),
+        warrior_rage_dump_at: cfg
+            .float_default("BotTuning.WarriorRageDumpAt", base.warrior_rage_dump_at),
+        warrior_interrupt_prio: cfg.float_default(
+            "BotTuning.WarriorInterruptPrio",
+            base.warrior_interrupt_prio,
+        ),
+        hunter_interrupt_prio: cfg
+            .float_default("BotTuning.HunterInterruptPrio", base.hunter_interrupt_prio),
+        priest_interrupt_prio: cfg
+            .float_default("BotTuning.PriestInterruptPrio", base.priest_interrupt_prio),
+        hunter_mana_reserve: cfg
+            .float_default("BotTuning.HunterManaReserve", base.hunter_mana_reserve),
+        priest_mana_reserve: cfg
+            .float_default("BotTuning.PriestManaReserve", base.priest_mana_reserve),
+        ..base.clone()
+    };
+    apply_objective_tuning(cfg, &base, &mut tune);
+    tune
+}
+
+/// Objective-skill keys (JEF-96). Split from [`bot_tuning_config`] when the
+/// shared constructor outgrew the line-count lint; the split is by skill
+/// phase only, and every key still maps one field, global-only, never
+/// per-zone.
+fn apply_objective_tuning(
+    cfg: &Config,
+    base: &mangos_bots::BotTuning,
+    tune: &mut mangos_bots::BotTuning,
+) {
+    tune.objective_roam_radius_yd = cfg.float_default(
+        "BotTuning.ObjectiveRoamRadiusYd",
+        base.objective_roam_radius_yd,
+    );
+    tune.objective_empty_stuck_ticks = to_u32(cfg.int_default(
+        "BotTuning.ObjectiveEmptyStuckTicks",
+        i32::from(base.objective_empty_stuck_ticks),
+    ))
+    .min(255) as u8;
+    tune.objective_seconds_per_count = cfg.float_default(
+        "BotTuning.ObjectiveSecondsPerCount",
+        base.objective_seconds_per_count,
+    );
+    tune.objective_drop_stuck_kills = to_u32(cfg.int_default(
+        "BotTuning.ObjectiveDropStuckKills",
+        i32::from(base.objective_drop_stuck_kills),
+    ))
+    .min(255) as u8;
+    tune.escort_follow_within_yd = cfg.float_default(
+        "BotTuning.EscortFollowWithinYd",
+        base.escort_follow_within_yd,
+    );
+    tune.escort_timeout_s = cfg.float_default("BotTuning.EscortTimeout", base.escort_timeout_s);
 }
 
 #[cfg(test)]
@@ -988,6 +1141,51 @@ mod tests {
         assert_eq!(s.rest_rates.in_game, 6.0);
         assert_eq!(s.rest_rates.offline_in_tavern_or_city, 7.0);
         assert_eq!(s.rest_rates.offline_in_wilderness, 8.0);
+    }
+
+    #[test]
+    fn bot_tuning_defaults_reproduce_pre_tuning_literals() {
+        let s = ServerConfig::from_config(&cfg("RealmID = 1\n"));
+        assert_eq!(s.bot_tuning, mangos_bots::BotTuning::default());
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact config values
+    fn bot_tuning_overrides_and_malformed_fallback() {
+        let s = ServerConfig::from_config(&cfg("RealmID = 1\n\
+             BotTuning.DirectScore = 60\n\
+             BotTuning.AoeMinEnemies = 5\n\
+             BotTuning.WDirect = 0.9,0.4,1.1,1.0\n\
+             BotTuning.WAoe = bogus\n\
+             BotTuning.PreserveBelow = bogus\n"));
+        assert_eq!(s.bot_tuning.direct_score, 60.0);
+        assert_eq!(s.bot_tuning.aoe_min_enemies, 5);
+        assert_eq!(s.bot_tuning.w_direct, [0.9, 0.4, 1.1, 1.0]);
+        // Malformed values fall back to the pre-tuning literals.
+        assert_eq!(s.bot_tuning.w_aoe, [0.5, 0.0, 1.0, 1.0]);
+        assert_eq!(s.bot_tuning.preserve_below, 20.0);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact config values
+    fn bot_tuning_survival_skill_overrides() {
+        let s = ServerConfig::from_config(&cfg("RealmID = 1\n\
+             BotTuning.TravelMountWithinYd = 100\n\
+             BotTuning.TravelFlightAboveYd = 1200\n\
+             BotTuning.TravelStuckTicks = 5\n\
+             BotTuning.TravelArriveWithinYd = 5\n\
+             BotTuning.RecoverDrinkBelowMana = 0.4\n\
+             BotTuning.RecoverEatBelowHealth = 0.6\n\
+             BotTuning.RecoverRatePctPerS = 0.05\n\
+             BotTuning.DeathMaxCorpseAttempts = 1\n"));
+        assert_eq!(s.bot_tuning.travel_mount_within_yd, 100.0);
+        assert_eq!(s.bot_tuning.travel_flight_above_yd, 1200.0);
+        assert_eq!(s.bot_tuning.travel_stuck_ticks, 5);
+        assert_eq!(s.bot_tuning.travel_arrive_within_yd, 5.0);
+        assert_eq!(s.bot_tuning.recover_drink_below_mana, 0.4);
+        assert_eq!(s.bot_tuning.recover_eat_below_health, 0.6);
+        assert_eq!(s.bot_tuning.recover_rate_pct_per_s, 0.05);
+        assert_eq!(s.bot_tuning.death_max_corpse_attempts, 1);
     }
 
     #[test]

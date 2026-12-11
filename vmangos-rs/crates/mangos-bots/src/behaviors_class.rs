@@ -295,10 +295,10 @@ impl BotBehavior for HunterPetManage {
             return 0.0;
         }
         match host.pet() {
-            None => 55.0,
+            None => ctx.tune.hunter_pet_score,
             Some(pet) => {
                 if ctx.current_target.is_some() && host.unit(pet).and_then(|v| v.victim).is_none() {
-                    55.0
+                    ctx.tune.hunter_pet_score
                 } else {
                     0.0
                 }
