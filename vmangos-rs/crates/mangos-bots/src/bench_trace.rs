@@ -212,14 +212,106 @@ pub fn run_stalled(t: f64, run_id: &str, bot: &str, level: u32, reason: &str) ->
     )
 }
 
+/// `level_up`: the bot gained a level (oracle `gain_xp` emission point).
+/// `level` is the new level; `source` names what granted the final XP
+/// (`"quest <id>"` or `"kill"`).
+#[must_use]
+pub fn level_up(t: f64, run_id: &str, bot: &str, level: u32, source: &str) -> String {
+    format!(
+        "{},\"source\":\"{}\"}}",
+        head(t, run_id, bot, "level_up", level),
+        esc(source)
+    )
+}
+
+/// `quest_turned_in`: the bot turned a quest in (oracle `turn_in`
+/// emission point). `xp` is the scaled reward actually granted. Accepts
+/// live at the hub; the matching `QuestAdmin` skill pair brackets the stop.
+#[must_use]
+pub fn quest_turned_in(t: f64, run_id: &str, bot: &str, level: u32, quest: u32, xp: u32) -> String {
+    format!(
+        "{},\"quest\":{quest},\"xp\":{xp}}}",
+        head(t, run_id, bot, "quest_turned_in", level),
+    )
+}
+
+/// `grind_start`: the bot started a grind session (JEF-100 driver emission
+/// point). Mirrors the reference `grind_start` event (`mob_level`, `spawns`).
+#[must_use]
+pub fn grind_start(
+    t: f64,
+    run_id: &str,
+    bot: &str,
+    level: u32,
+    mob_level: u32,
+    spawns: u32,
+) -> String {
+    format!(
+        "{},\"mob_level\":{mob_level},\"spawns\":{spawns}}}",
+        head(t, run_id, bot, "grind_start", level),
+    )
+}
+
+/// `grind_step_down`: the grind circuit stepped the mob cap down after
+/// deaths (oracle `run_bot` grind branch). Mirrors the reference
+/// `grind_step_down` event (`new_cap_offset`).
+#[must_use]
+pub fn grind_step_down(t: f64, run_id: &str, bot: &str, level: u32, new_cap_offset: i32) -> String {
+    format!(
+        "{},\"new_cap_offset\":{new_cap_offset}}}",
+        head(t, run_id, bot, "grind_step_down", level),
+    )
+}
+
+/// `grind_aborted`: the grind session gave up after repeated deaths
+/// (oracle `run_bot` abort rule). Mirrors the reference `grind_aborted`
+/// event (`mob_level`, `deaths`).
+#[must_use]
+pub fn grind_aborted(
+    t: f64,
+    run_id: &str,
+    bot: &str,
+    level: u32,
+    mob_level: u32,
+    deaths: u32,
+) -> String {
+    format!(
+        "{},\"mob_level\":{mob_level},\"deaths\":{deaths}}}",
+        head(t, run_id, bot, "grind_aborted", level),
+    )
+}
+
+/// `grind_no_spot`: no grind spot covers the current mob cap (oracle
+/// `run_bot` grind branch). Mirrors the reference `grind_no_spot` event
+/// (`mob_level_cap`).
+#[must_use]
+pub fn grind_no_spot(t: f64, run_id: &str, bot: &str, level: u32, mob_level_cap: i32) -> String {
+    format!(
+        "{},\"mob_level_cap\":{mob_level_cap}}}",
+        head(t, run_id, bot, "grind_no_spot", level),
+    )
+}
+
+/// `zone_exit`: the planner picked the zone-exit candidate (design: exit is
+/// just a candidate, not a special case). The matching `quest_plan` event
+/// carries `chosen: null` with the zone-exit score; this marker names the
+/// decision so bench comparison can count exits without re-deriving scores.
+#[must_use]
+pub fn zone_exit(t: f64, run_id: &str, bot: &str, level: u32, exit_level: u32) -> String {
+    format!(
+        "{},\"exit_level\":{exit_level}}}",
+        head(t, run_id, bot, "zone_exit", level),
+    )
+}
+
 /// `plan` for a quest trip (JEF-98 trip-planner emission point): mirrors
 /// the reference `plan` event in `scripts/bot_sim.py` (`chosen`, `held`,
 /// `score`, `candidates`), with quest ids in place of behaviour names.
 /// `chosen` is the batch seed, `held` whether it was already held,
 /// `candidates` the top-scored quest ids. Grind, exit, and stall trips
-/// carry no quest scores; the driver logs those through the existing
-/// `run_stalled` / `travel` vocabulary with the [`TripPlan`](crate::planner::TripPlan)
-/// debug shape.
+/// carry `chosen: null` with the winning candidate's score; the driver
+/// additionally logs those through [`grind_start`], [`zone_exit`], and
+/// [`run_stalled`] so the trip kind is explicit in the trace.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -454,6 +546,49 @@ mod tests {
         );
         let empty = quest_plan(1.0, "Brannock-1", "Brannock", 11, None, false, 0.0, &[]);
         assert!(empty.contains("\"chosen\":null"), "{empty}");
+    }
+
+    #[test]
+    fn grind_and_exit_shapes_match_reference_contract() {
+        assert_eq!(
+            grind_start(100.0, "run-1", "Brannock", 12, 13, 60),
+            "{\"t\":100.0,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"grind_start\",\"level\":12,\
+             \"mob_level\":13,\"spawns\":60}"
+        );
+        assert_eq!(
+            grind_step_down(200.0, "run-1", "Brannock", 12, 0),
+            "{\"t\":200.0,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"grind_step_down\",\"level\":12,\
+             \"new_cap_offset\":0}"
+        );
+        assert_eq!(
+            grind_aborted(300.0, "run-1", "Brannock", 12, 8, 2),
+            "{\"t\":300.0,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"grind_aborted\",\"level\":12,\
+             \"mob_level\":8,\"deaths\":2}"
+        );
+        assert_eq!(
+            grind_no_spot(400.0, "run-1", "Brannock", 12, 8),
+            "{\"t\":400.0,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"grind_no_spot\",\"level\":12,\
+             \"mob_level_cap\":8}"
+        );
+        assert_eq!(
+            zone_exit(500.0, "run-1", "Brannock", 24, 24),
+            "{\"t\":500.0,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"zone_exit\",\"level\":24,\
+             \"exit_level\":24}"
+        );
+    }
+
+    #[test]
+    fn level_up_and_turn_in_shapes() {
+        assert_eq!(
+            level_up(50.0, "run-1", "Brannock", 12, "quest 421"),
+            "{\"t\":50.0,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"level_up\",\"level\":12,\
+             \"source\":\"quest 421\"}"
+        );
+        assert_eq!(
+            quest_turned_in(60.0, "run-1", "Brannock", 12, 421, 840),
+            "{\"t\":60.0,\"run_id\":\"run-1\",\"bot\":\"Brannock\",\"event\":\"quest_turned_in\",\"level\":12,\
+             \"quest\":421,\"xp\":840}"
+        );
     }
 
     #[test]

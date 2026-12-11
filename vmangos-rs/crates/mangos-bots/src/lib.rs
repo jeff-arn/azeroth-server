@@ -39,6 +39,7 @@ pub mod spell_kit;
 pub mod talent_builds;
 pub mod talents;
 pub mod tuning;
+pub mod zone_data;
 
 pub use behavior::{Attempt, BehaviorDebug, BehaviorSet, BotBehavior, RunReport, ScoredCandidate};
 pub use breadcrumb::{BreadcrumbPoint, BreadcrumbTrail};

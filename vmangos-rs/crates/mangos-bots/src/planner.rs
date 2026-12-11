@@ -41,10 +41,11 @@
 //! chance) stay hardcoded here with the oracle cited, so the climb cannot
 //! spend parameters on physics.
 //!
-//! Two oracle gaps the driver (later slice) must close, not this module:
-//! `exclusive_group` quests (2 in the Barrens) have no datum field yet, and
+//! One oracle gap the driver (JEF-100 slice) closes, not this module:
 //! `required_classes_mask` is checked here but is zero in all current zone
-//! data — the check is a cheap correctness gate the oracle lacks.
+//! data — the check is a cheap correctness gate the oracle lacks. The
+//! `exclusive_group` datum field and its accept filter shipped with the
+//! driver (Silverpine carries none; the Barrens carries two).
 
 use std::collections::HashSet;
 
@@ -96,6 +97,8 @@ pub enum ObjectiveKind {
 /// nearest hotspot to the bot (oracle `Zone.objective_point`) and resolves
 /// the mob level (oracle `objective_mob_level`: `creature_level[1]`, else
 /// the quest level as the standard stand-in) before handing the datum over.
+/// `Deliver` and `Talk` objectives carry the turn-in point, matching the
+/// oracle's work-point rule; only `Explore` carries no point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ObjectiveDatum {
     pub kind: ObjectiveKind,
@@ -103,6 +106,9 @@ pub struct ObjectiveDatum {
     pub count: u32,
     /// Work point in world yards, if the objective has one.
     pub hotspot: Option<[f32; 2]>,
+    /// Cluster size behind the hotspot (bench respawn model input; the
+    /// planner ignores it — scoring reads density through grind spots).
+    pub spawn_count: u32,
     /// Mob level for kill XP and risk on `Kill` / `CollectDrop`.
     pub mob_level: u32,
     /// Expected survival of one pull, 0..1 (oracle `estimate_quest`
@@ -133,6 +139,11 @@ pub struct QuestDatum {
     /// Chain prerequisite (oracle `prev_quest` semantics): positive needs
     /// the quest completed, negative needs it completed OR in the log.
     pub prev_quest: i32,
+    /// Exclusive group (oracle `exclusive_group`): zero means no group.
+    /// Quests sharing a nonzero group are mutually exclusive — accepting
+    /// one while another is held or completed is rejected by the hard
+    /// filters. Silverpine has none; the Barrens has two.
+    pub exclusive_group: u32,
     /// Extraction implementability flag (design: bespoke mechanics the
     /// skills cannot cover are skipped, never wedged on).
     pub implementable: bool,
@@ -370,11 +381,12 @@ fn progress_fraction(held: &HeldQuest, quest: &QuestDatum) -> f32 {
 }
 
 /// Hard filters, first (design; oracle `quest_available` plus the faction,
-/// class, unsoloable, and quest-log gates the brief assigns here).
-/// `for_accept` is false for already-held quests: the log cap and the
-/// blacklist never evict work in progress.
+/// class, unsoloable, exclusive-group, and quest-log gates the brief assigns
+/// here). `for_accept` is false for already-held quests: the log cap, the
+/// blacklist, and the exclusive group never evict work in progress.
 fn passes_filters(
     quest: &QuestDatum,
+    quests: &[QuestDatum],
     state: &BotPlanState,
     tune: &BotTuning,
     now_s: f64,
@@ -422,6 +434,16 @@ fn passes_filters(
         if state.log.len() >= QUEST_LOG_CAP {
             return false;
         }
+        if quest.exclusive_group != 0
+            && quests.iter().any(|other| {
+                other.quest_id != quest.quest_id
+                    && other.exclusive_group == quest.exclusive_group
+                    && (state.completed.contains(&other.quest_id)
+                        || state.log.iter().any(|held| held.quest_id == other.quest_id))
+            })
+        {
+            return false;
+        }
         if state
             .blacklisted_until
             .iter()
@@ -435,9 +457,9 @@ fn passes_filters(
 
 // === Scoring ===
 
-/// Work point: the first objective hotspot, like the oracle (only `Kill`,
-/// `CollectDrop`, `CollectObject`, and `InteractGo` objectives carry one;
-/// the driver leaves the rest `None`).
+/// Work point: the first objective hotspot, like the oracle (`Deliver` and
+/// `Talk` objectives carry the turn-in point as their hotspot, so travel to
+/// the turn-in is costed honestly; only `Explore` objectives carry none).
 fn work_point(quest: &QuestDatum) -> Option<[f32; 2]> {
     quest
         .objectives
@@ -650,7 +672,7 @@ fn collect_scored<'q>(
         let Some(quest) = quests.iter().find(|quest| quest.quest_id == held.quest_id) else {
             continue;
         };
-        if is_finished(held, quest) || !passes_filters(quest, state, tune, now_s, false) {
+        if is_finished(held, quest) || !passes_filters(quest, quests, state, tune, now_s, false) {
             continue;
         }
         if let Some((score, point)) = score_quest(quest, Some(held), state, tune, 0) {
@@ -662,7 +684,7 @@ fn collect_scored<'q>(
         if held_ids.contains(&quest.quest_id) {
             continue;
         }
-        if !passes_filters(quest, state, tune, now_s, true) {
+        if !passes_filters(quest, quests, state, tune, now_s, true) {
             continue;
         }
         if let Some((score, point)) = score_quest(quest, None, state, tune, 0) {
@@ -850,7 +872,8 @@ fn log_jammed(
     let mut room = state.clone();
     room.log.truncate(QUEST_LOG_CAP - 1);
     quests.iter().any(|quest| {
-        !held_ids.contains(&quest.quest_id) && passes_filters(quest, &room, tune, now_s, true)
+        !held_ids.contains(&quest.quest_id)
+            && passes_filters(quest, quests, &room, tune, now_s, true)
     })
 }
 
@@ -1120,6 +1143,7 @@ mod tests {
             required_races_mask: 0,
             required_classes_mask: 0,
             prev_quest: 0,
+            exclusive_group: 0,
             implementable: true,
             unsoloable: false,
             reward_xp: reward,
@@ -1128,6 +1152,7 @@ mod tests {
                 kind: ObjectiveKind::Kill,
                 count: 10,
                 hotspot: Some([x, 0.0]),
+                spawn_count: 5,
                 mob_level: 10,
                 survival: 1.0,
             }],
@@ -1142,6 +1167,7 @@ mod tests {
             required_races_mask: 0,
             required_classes_mask: 0,
             prev_quest: 0,
+            exclusive_group: 0,
             implementable: true,
             unsoloable: false,
             reward_xp: 500,
@@ -1150,6 +1176,7 @@ mod tests {
                 kind: ObjectiveKind::Talk,
                 count: 1,
                 hotspot: Some([70.0, 0.0]),
+                spawn_count: 0,
                 mob_level: 10,
                 survival: 1.0,
             }],
@@ -1261,6 +1288,38 @@ mod tests {
         );
         quests[0].required_classes_mask = 0b100;
         assert!(seed_of(&plan(&bot, &zone, &quests, &[], &tune, 0.0)).is_none());
+    }
+
+    #[test]
+    fn exclusive_group_blocks_only_sibling_accepts() {
+        let (mut bot, tune) = state();
+        let zone = zone();
+        let mut quests = vec![kill_quest(1, 70.0, 1000), kill_quest(2, 80.0, 1000)];
+        quests[0].exclusive_group = 235;
+        quests[1].exclusive_group = 235;
+        // Sibling held: quest 1 is no longer acceptable, quest 2 still is.
+        bot.log.push(HeldQuest {
+            quest_id: 2,
+            counts: vec![0],
+            deaths: 0,
+        });
+        let trip = plan(&bot, &zone, &quests, &[], &tune, 0.0);
+        assert_eq!(seed_of(&trip), Some(2));
+        // Sibling completed: quest 1 stays rejected even with room.
+        bot.log.clear();
+        bot.completed.insert(2);
+        assert!(seed_of(&plan(&bot, &zone, &quests, &[], &tune, 0.0)).is_none());
+        // Held work itself is never evicted by the group gate.
+        bot.completed.clear();
+        bot.log.push(HeldQuest {
+            quest_id: 1,
+            counts: vec![0],
+            deaths: 0,
+        });
+        assert_eq!(
+            seed_of(&plan(&bot, &zone, &quests, &[], &tune, 0.0)),
+            Some(1)
+        );
     }
 
     #[test]

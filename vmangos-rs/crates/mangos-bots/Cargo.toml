@@ -9,6 +9,7 @@ description = "Bot islands extractable without the Host API: formation math, com
 [dependencies]
 mangos-guid = { path = "../mangos-guid" }
 mangos-movement = { path = "../mangos-movement" }
+serde_json.workspace = true
 
 [lints]
 workspace = true
