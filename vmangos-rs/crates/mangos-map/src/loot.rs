@@ -4312,6 +4312,98 @@ impl Map {
         self.apply_loot_take_marks(player, guid, slot, &resolved);
     }
 
+    /// Bench-only live loot/gather sweep for the quest pilot (substrate
+    /// slice 1). Default-off by call-site: only the bench quest episode
+    /// calls this, so production loot flow is untouched.
+    ///
+    /// For each dead creature near `player` the bot may loot, opens the
+    /// real corpse window and autostores slots holding `want_items`; for
+    /// each spawned gameobject of `go_entries` in use range, opens the
+    /// real GO window and autostores `want_items` the same way. Every
+    /// take travels the real `handle_autostore_loot_item` path
+    /// (permission, quest-eligibility, inventory-space gates intact), and
+    /// granted quest items advance the quest log through the existing
+    /// `store_new_item` quest hook. Returns the taken `(item_id, count)`
+    /// pairs as take evidence.
+    pub fn bench_collect_sweep(
+        &mut self,
+        player: ObjectGuid,
+        want_items: &[u32],
+        go_entries: &[u32],
+    ) -> Vec<(u32, u32)> {
+        if want_items.is_empty() {
+            return Vec::new();
+        }
+        let mut taken = Vec::new();
+        // Creature corpses: snapshot the candidates first (window opens
+        // mutate loot state).
+        let corpses: Vec<ObjectGuid> = self
+            .creatures
+            .keys()
+            .copied()
+            .filter(|guid| !self.unit_is_alive(*guid))
+            .collect();
+        for corpse in corpses {
+            if !self.within_loot_range(player, corpse) {
+                continue;
+            }
+            self.open_creature_loot_window(player, corpse, CreatureLootKind::Corpse);
+            self.bench_take_wanted(player, corpse, want_items, &mut taken);
+        }
+        if !go_entries.is_empty() {
+            let gos: Vec<ObjectGuid> = self
+                .gameobjects
+                .iter()
+                .filter(|(_, go)| go_entries.contains(&go.info.id))
+                .map(|(guid, _)| *guid)
+                .collect();
+            for go in gos {
+                let spawned = self
+                    .gameobjects
+                    .get(&go)
+                    .is_some_and(mangos_entities::gameobject::GameObject::is_spawned);
+                if !spawned || !self.go_within_use_range(player, go) {
+                    continue;
+                }
+                self.open_go_loot_window(player, go);
+                self.bench_take_wanted(player, go, want_items, &mut taken);
+            }
+        }
+        if self.player_loot_guid.contains_key(&player) {
+            self.handle_loot_release(player);
+        }
+        taken
+    }
+
+    /// Autostore loop behind [`Map::bench_collect_sweep`]: resolve each
+    /// slot through the real eligibility view, take wanted items through
+    /// the real autostore arm, and record takes the slot view confirms
+    /// (a full-bag grant leaves the slot present, so only confirmed
+    /// takes count as evidence).
+    fn bench_take_wanted(
+        &mut self,
+        player: ObjectGuid,
+        guid: ObjectGuid,
+        want_items: &[u32],
+        taken: &mut Vec<(u32, u32)>,
+    ) {
+        for slot in 0..64u8 {
+            let Some(resolved) = self.loot_item_in_slot(guid, slot, player) else {
+                continue;
+            };
+            if !want_items.contains(&resolved.item.itemid) {
+                continue;
+            }
+            let count = u32::from(resolved.item.count);
+            self.handle_autostore_loot_item(player, slot);
+            // Confirm before recording: a refused grant (full bags,
+            // ineligible) leaves the slot resolvable.
+            if self.loot_item_in_slot(guid, slot, player).is_none() {
+                taken.push((resolved.item.itemid, count));
+            }
+        }
+    }
+
     /// Master-loot steal guard for the creature
     /// autostore arm:
     /// over-threshold plain/conditional takes are

@@ -55,6 +55,8 @@ pub mod weather;
 pub mod xp;
 
 #[cfg(test)]
+mod bench_collect_tests;
+#[cfg(test)]
 mod insignia_tests;
 #[cfg(test)]
 mod monster_move_tests;

@@ -30,13 +30,13 @@
 //!   `Stuck` instead of demonstrating the channel. Follow-on if a leg
 //!   needs the regen path: arrange consumables, then re-run.
 //! - `objective_done_count`: live kill credit (`bench.kills` since episode
-//!   start) for `KillObjective` only. `CollectObjectiveDrops` never
-//!   observes a live drop, so its count stays 0 and the dry kill streak
-//!   (`objective_kills_since_drop`) grows with live kills until the
-//!   `Stuck` limit names it. `CollectObjectiveObjects` /
-//!   `InteractObjective` have no live gather/channel pipeline, so their
-//!   counts stay 0 and the timeout bounds them. `EscortObjective` never
-//!   sees a live escort (`has_escort` stays false), so it never starts.
+//!   start) for `KillObjective` only. The quest-pilot collect arms do not
+//!   run a `SkillRunner` (the driver steers and the loot pilot takes real
+//!   loot; quest-log credit is the verifier), so `CollectObjectiveDrops`
+//!   / `CollectObjectiveObjects` never observe through this snapshot.
+//!   `InteractObjective` has no live channel pipeline, so its count stays
+//!   0 and the timeout bounds it. `EscortObjective` never sees a live
+//!   escort (`has_escort` stays false), so it never starts.
 //! - `objective_hotspot_empty`: always false — the server has no live
 //!   respawn knowledge to report, so an empty hotspot resolves by
 //!   timeout, not by a stuck claim the snapshot cannot support.
@@ -143,29 +143,60 @@ pub(crate) enum QuestEpisodeKind {
     /// requirements): travel plus the real accept/turn-in gates, no
     /// combat needed.
     NoCombat,
-    /// Item requirements without a source item (drops, gathers): no live
-    /// loot/gather pilot exists, so the episode can only record the block.
-    Unsupported,
+    /// Unsourced item requirements farmed from live kills: steer at the
+    /// hotspot, take quest items out of real corpse loot, and verify the
+    /// real quest-log credit afterwards (substrate slice 1 loot pilot).
+    CollectDrops,
+    /// Unsourced item requirements gathered from live gameobjects: steer
+    /// at the hotspot, take quest items out of real GO loot, and verify
+    /// the real quest-log credit afterwards (substrate slice 1 gather
+    /// pilot; arranged `BenchSkill.GatherEntries` name the GO entries).
+    CollectObjects,
 }
 
-/// Pure classifier over template facts: any kill requirements name
-/// [`QuestEpisodeKind::Kill`]; otherwise item requirements the accept
-/// does not source (drops/gathers the live server cannot observe without
-/// a loot pilot) are [`QuestEpisodeKind::Unsupported`]; courier quests
-/// (`ReqItemId == SrcItemId`, the accept grants the item) and talk
-/// quests needing nothing are [`QuestEpisodeKind::NoCombat`].
+/// Pure classifier over template facts plus the gather arrangement: any
+/// kill requirements name [`QuestEpisodeKind::Kill`]; otherwise unsourced
+/// item requirements (the accept does not grant them) run the loot pilot
+/// ([`QuestEpisodeKind::CollectDrops`]), or the gather pilot when the
+/// driver arranged GO entries ([`QuestEpisodeKind::CollectObjects`]);
+/// courier quests (`ReqItemId == SrcItemId`, the accept grants the item)
+/// and talk quests needing nothing are [`QuestEpisodeKind::NoCombat`].
 #[must_use]
 pub(crate) fn quest_episode_kind(
     has_kill_reqs: bool,
     has_unsourced_item_reqs: bool,
+    gather_arranged: bool,
 ) -> QuestEpisodeKind {
     if has_kill_reqs {
         QuestEpisodeKind::Kill
     } else if has_unsourced_item_reqs {
-        QuestEpisodeKind::Unsupported
+        if gather_arranged {
+            QuestEpisodeKind::CollectObjects
+        } else {
+            QuestEpisodeKind::CollectDrops
+        }
     } else {
         QuestEpisodeKind::NoCombat
     }
+}
+
+/// Parses a `BenchSkill.GatherEntries` value (`"1571,1696"`): the
+/// arranged gather GO entries. `None` is empty or malformed.
+#[must_use]
+pub(crate) fn parse_gather_entries(raw: &str) -> Option<Vec<u32>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut entries = Vec::new();
+    for part in trimmed.split(',') {
+        let entry: u32 = part.trim().parse().ok()?;
+        entries.push(entry);
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    Some(entries)
 }
 
 /// Interaction reach for the pilot's accept/turn-in gates: the arranged
@@ -193,6 +224,12 @@ pub(crate) struct BenchQuestEpisode {
     kill_runner: mangos_bots::SkillRunner,
     kill_started: bool,
     kill_restarts: u32,
+    /// Whether the collect/gather `skill_start` pair was emitted (once
+    /// per episode; the arm has no runner, so the pair attests the
+    /// driver-performed loot work in the canonical vocabulary).
+    collect_started: bool,
+    /// Quest-item takes confirmed by the loot pilot this episode.
+    collect_taken: u32,
     baseline_kills: u32,
     start_deaths: u32,
     start_s: f64,
@@ -885,6 +922,8 @@ impl World {
                     kill_runner: mangos_bots::SkillRunner::new(),
                     kill_started: false,
                     kill_restarts: 0,
+                    collect_started: false,
+                    collect_taken: 0,
                     baseline_kills,
                     start_deaths,
                     start_s: now_s,
@@ -929,7 +968,9 @@ impl World {
             .iter()
             .zip(q.req_item_counts.iter())
             .any(|(id, count)| *id != 0 && *count != 0 && *id != q.src_item_id);
-        let kind = quest_episode_kind(has_kill, has_unsourced_item);
+        let gather_arranged = parse_gather_entries(&self.config.bench_skill_gather_entries)
+            .is_some_and(|entries| !entries.is_empty());
+        let kind = quest_episode_kind(has_kill, has_unsourced_item, gather_arranged);
         let kill_needed: u32 = q
             .req_creature_or_go_ids
             .iter()
@@ -937,10 +978,6 @@ impl World {
             .filter(|(id, _)| **id != 0)
             .map(|(_, count)| *count)
             .sum();
-        if kind == QuestEpisodeKind::Unsupported {
-            self.bench_quest_finish(guid_low, "blocked", "no live loot/gather pilot", now_s);
-            return;
-        }
         if let Some(bot) = self.bots.get_mut(&guid_low) {
             if let Some(episode) = bot.bench_quest.as_mut() {
                 episode.kind = Some(kind);
@@ -1048,7 +1085,10 @@ impl World {
 
     /// Objective phase: kill quests run a live `KillObjective` through a
     /// real `SkillRunner` (verified against the quest log afterwards);
-    /// accept-completable quests advance as soon as the log agrees.
+    /// collect quests steer at the arranged hotspot while the loot pilot
+    /// takes quest items out of real corpse/GO loot (verified against the
+    /// quest log afterwards); accept-completable quests advance as soon
+    /// as the log agrees.
     fn bench_quest_objective(
         &mut self,
         guid_low: u32,
@@ -1068,7 +1108,130 @@ impl World {
             }
             return;
         }
+        if matches!(
+            kind,
+            Some(QuestEpisodeKind::CollectDrops | QuestEpisodeKind::CollectObjects)
+        ) {
+            self.bench_quest_collect_tick(guid_low, supp, now_s);
+            return;
+        }
         self.bench_quest_kill_tick(guid_low, supp, now_s);
+    }
+
+    /// Collect arm (loot + gather pilots): steer at the arranged
+    /// hotspot while kills happen through the behavior layers, sweep
+    /// real corpse/GO loot for the quest's items every tick, and advance
+    /// as soon as the quest log agrees. Combat and recovery run through
+    /// the behavior layers already ticking; the pilot observes.
+    fn bench_quest_collect_tick(
+        &mut self,
+        guid_low: u32,
+        supp: &mangos_bots::SituationContext,
+        now_s: f64,
+    ) {
+        let hotspot = parse_hotspot(&self.config.bench_skill_hotspot);
+        let Some([hx, hy, hz]) = hotspot else {
+            self.bench_quest_finish(guid_low, "failed", "no hotspot arranged", now_s);
+            return;
+        };
+        self.bench_quest_steer(guid_low, hx, hy, hz);
+        self.bench_quest_telemetry(guid_low, supp, "to_hotspot", [hx, hy, hz], now_s);
+        let kind = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .and_then(|episode| episode.kind);
+        let skill_name = if kind == Some(QuestEpisodeKind::CollectObjects) {
+            "CollectObjectiveObjects"
+        } else {
+            "CollectObjectiveDrops"
+        };
+        let started = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .is_some_and(|episode| episode.collect_started);
+        if !started {
+            let timeout_s = self.config.bot_tuning.skill_default_timeout_s;
+            self.bench_quest_emit_start(guid_low, skill_name, timeout_s, now_s);
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(episode) = bot.bench_quest.as_mut() {
+                    episode.collect_started = true;
+                }
+            }
+        }
+        // The loot pilot: real corpse/GO takes into the live inventory
+        // through the real autostore path; granted quest items advance the
+        // quest log through the existing store hook.
+        let taken = self.bench_quest_sweep(guid_low);
+        if taken > 0 {
+            if let Some(bot) = self.bots.get_mut(&guid_low) {
+                if let Some(episode) = bot.bench_quest.as_mut() {
+                    episode.collect_taken = episode.collect_taken.saturating_add(taken);
+                }
+            }
+        }
+        if self.bench_quest_log_complete(guid_low) {
+            let done = mangos_bots::SkillDone {
+                skill: skill_name,
+                outcome: mangos_bots::SkillOutcome::Success,
+                elapsed_s: 0.0,
+                by: None,
+            };
+            self.bench_quest_emit_end(guid_low, skill_name, done, now_s);
+            self.bench_quest_to_turnin(guid_low);
+        }
+    }
+
+    /// One loot/gather sweep for the collect arm: the quest's unsourced
+    /// item ids against live corpse loot (plus the arranged GO entries
+    /// for the gather arm) through the real loot path. Returns the
+    /// confirmed take count this tick.
+    fn bench_quest_sweep(&mut self, guid_low: u32) -> u32 {
+        let quest_id = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .map_or(0, |episode| episode.quest_id);
+        let kind = self
+            .bots
+            .get(&guid_low)
+            .and_then(|bot| bot.bench_quest.as_ref())
+            .and_then(|episode| episode.kind);
+        let want_items =
+            self.deps
+                .world_stores
+                .quest_templates
+                .get(quest_id)
+                .map_or(Vec::new(), |q| {
+                    q.req_item_ids
+                        .iter()
+                        .zip(q.req_item_counts.iter())
+                        .filter(|(id, count)| **id != 0 && **count != 0 && **id != q.src_item_id)
+                        .map(|(id, _)| *id)
+                        .collect()
+                });
+        if want_items.is_empty() {
+            return 0;
+        }
+        let go_entries: Vec<u32> = if kind == Some(QuestEpisodeKind::CollectObjects) {
+            parse_gather_entries(&self.config.bench_skill_gather_entries).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let map_key = self.player_map.get(&guid_low).copied();
+        let player = player_guid(guid_low);
+        let Some(map_key) = map_key else {
+            return 0;
+        };
+        let Some(map) = self.maps.get_mut(&map_key) else {
+            return 0;
+        };
+        u32::try_from(
+            map.bench_collect_sweep(player, &want_items, &go_entries)
+                .len(),
+        )
+        .unwrap_or(u32::MAX)
     }
 
     /// Kill arm: steer at the arranged hotspot while a real
@@ -1508,8 +1671,46 @@ impl World {
 
     /// Terminal `quest_episode` outcome line: per-quest completion time,
     /// deaths, and kill count in the shape the learned-cost loop
-    /// consumes (JEF-105), then the episode closes.
+    /// consumes (JEF-105), then the episode closes. A started collect
+    /// arm closes its `skill_start` here with the terminal reason, so
+    /// every collect pair in the trace has an end.
     fn bench_quest_finish(&mut self, guid_low: u32, outcome: &str, reason: &str, now_s: f64) {
+        // The success path already emitted its end alongside the
+        // turn-in advance; only terminal-fail paths close the pair here.
+        let collect_open = if outcome == "success" {
+            None
+        } else {
+            self.bots.get(&guid_low).and_then(|bot| {
+                bot.bench_quest.as_ref().and_then(|episode| {
+                    if !episode.collect_started || episode.done {
+                        return None;
+                    }
+                    match episode.kind {
+                        Some(QuestEpisodeKind::CollectDrops) => Some("CollectObjectiveDrops"),
+                        Some(QuestEpisodeKind::CollectObjects) => Some("CollectObjectiveObjects"),
+                        _ => None,
+                    }
+                })
+            })
+        };
+        if let Some(skill_name) = collect_open {
+            let failure = if reason == "timeout" {
+                mangos_bots::SkillFailure::Timeout
+            } else {
+                mangos_bots::SkillFailure::Stuck
+            };
+            self.bench_quest_emit_end(
+                guid_low,
+                skill_name,
+                mangos_bots::SkillDone {
+                    skill: skill_name,
+                    outcome: mangos_bots::SkillOutcome::Failed(failure),
+                    elapsed_s: 0.0,
+                    by: None,
+                },
+                now_s,
+            );
+        }
         let record = self.bots.get(&guid_low).and_then(|bot| {
             bot.bench.as_ref().map(|bench| {
                 let start_s = bot
@@ -1605,7 +1806,7 @@ mod tests {
     use super::{
         BENCH_QUEST_INTERACT_YD, BENCH_QUEST_KILL_RESTARTS, QuestEpisodeKind, bench_quest_active,
         bench_skill_for, bench_skill_gated, bench_skill_known, bench_skill_restartable,
-        parse_hotspot, quest_episode_kind,
+        parse_gather_entries, parse_hotspot, quest_episode_kind,
     };
 
     #[test]
@@ -1683,15 +1884,43 @@ mod tests {
     #[test]
     fn quest_kind_classifies_from_template_facts() {
         // Kill requirements (even with item arms) run the kill pilot.
-        assert_eq!(quest_episode_kind(true, false), QuestEpisodeKind::Kill);
-        assert_eq!(quest_episode_kind(true, true), QuestEpisodeKind::Kill);
-        // Unsourced item-only requirements need the missing loot/gather pilot.
         assert_eq!(
-            quest_episode_kind(false, true),
-            QuestEpisodeKind::Unsupported
+            quest_episode_kind(true, false, false),
+            QuestEpisodeKind::Kill
+        );
+        assert_eq!(quest_episode_kind(true, true, true), QuestEpisodeKind::Kill);
+        // Unsourced item-only requirements run the loot pilot, or the
+        // gather pilot when GO entries are arranged.
+        assert_eq!(
+            quest_episode_kind(false, true, false),
+            QuestEpisodeKind::CollectDrops
+        );
+        assert_eq!(
+            quest_episode_kind(false, true, true),
+            QuestEpisodeKind::CollectObjects
         );
         // Sourced (courier) and talk quests need no objective work.
-        assert_eq!(quest_episode_kind(false, false), QuestEpisodeKind::NoCombat);
+        assert_eq!(
+            quest_episode_kind(false, false, false),
+            QuestEpisodeKind::NoCombat
+        );
+        assert_eq!(
+            quest_episode_kind(false, false, true),
+            QuestEpisodeKind::NoCombat
+        );
+    }
+
+    #[test]
+    fn gather_entries_parse_comma_ids_only() {
+        assert_eq!(parse_gather_entries(""), None);
+        assert_eq!(parse_gather_entries("  "), None);
+        assert_eq!(parse_gather_entries("1571,1696"), Some(vec![1571, 1696]));
+        assert_eq!(
+            parse_gather_entries(" 1571 , 1696 "),
+            Some(vec![1571, 1696])
+        );
+        assert_eq!(parse_gather_entries("1571,x"), None);
+        assert_eq!(parse_gather_entries("1571,"), None);
     }
 
     #[test]

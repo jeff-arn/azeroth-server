@@ -57,6 +57,7 @@ def build_skill_conf(
     giver: str = "",
     turnin: str = "",
     quest_timeout_min: float = 20.0,
+    gather_entries: str = "",
 ) -> str:
     """Return a live-skill mangosd.conf derived from the bench template."""
     lines: list[str] = []
@@ -98,6 +99,7 @@ def build_skill_conf(
     set_or_append("BenchSkill.QuestGiver", f'"{giver}"')
     set_or_append("BenchSkill.QuestTurnin", f'"{turnin}"')
     set_or_append("BenchSkill.QuestTimeout", str(int(quest_timeout_min * 60.0)))
+    set_or_append("BenchSkill.GatherEntries", f'"{gather_entries}"')
     if quest != 0:
         # Quest episodes chain across boots (478 needs 477 done), so
         # progression must reach the bench DB: allow bot saves and save
@@ -230,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quest", type=int, default=0)
     parser.add_argument("--giver", default="")
     parser.add_argument("--turnin", default="")
+    parser.add_argument("--gather-entries", default="")
     parser.add_argument("--quest-timeout-min", type=float, default=20.0)
     parser.add_argument(
         "--quest-mode",
@@ -275,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
         args.giver,
         args.turnin,
         args.quest_timeout_min,
+        args.gather_entries,
     )
     with tempfile.NamedTemporaryFile("w", prefix="liveskill-mangosd-", suffix=".conf", delete=False) as handle:
         handle.write(skill_text)

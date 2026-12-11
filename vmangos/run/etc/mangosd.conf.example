@@ -3335,6 +3335,12 @@ MinPetitionSigns = 0
 #        Quest-episode budget in seconds from episode start.
 #        Default: 1200
 #
+#    BenchSkill.GatherEntries
+#        Comma "id" list of the arranged gather gameobject entries for the
+#        quest-pilot gather arm (zone-data source GOs, passed by the bench
+#        driver). Empty selects the corpse-loot arm. Bench-only.
+#        Default: "" (empty)
+#
 #    BotTuning.* (leveling hill-climb tunable set; global or per-class
 #        weights only, never per-zone). Every default reproduces the
 #        pre-tuning literal, so an unconfigured server behaves exactly as

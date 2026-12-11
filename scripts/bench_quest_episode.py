@@ -65,27 +65,35 @@ def fmt_pt(pt: tuple[float, float, float]) -> str:
     return f"{pt[0]},{pt[1]},{pt[2]}"
 
 
-def episode_args(quest: dict) -> tuple[str, str, str]:
-    """Return (giver, turnin, hotspot) coord strings for one quest episode.
+def episode_args(quest: dict) -> tuple[str, str, str, str]:
+    """Return (giver, turnin, hotspot, gather_entries) for one quest episode.
 
-    The kill hotspot is the cluster nearest the giver spawn: every listed
-    cluster holds the same objective mobs, so the nearest is the honest
-    live pick (less cross-country travel, same real kills).
+    The hotspot is the cluster nearest the giver spawn across kill,
+    collect_drop, and collect_object objectives: every listed cluster
+    holds the same objective mobs or nodes, so the nearest is the honest
+    live pick (less cross-country travel, same real kills/loot). Gather
+    entries come from the collect_object source gameobjects (data-driven,
+    no per-quest code).
     """
     giver = fmt_pt(spawn_of(quest["start"]))
     turnin = fmt_pt(spawn_of(quest["end"]))
     gx, gy, _ = (float(v) for v in giver.split(","))
     hotspot = ""
     best = float("inf")
+    gather_entries: list[str] = []
     for obj in quest.get("objectives", []):
-        if obj.get("kind") != "kill":
+        if obj.get("kind") not in ("kill", "collect_drop", "collect_object"):
             continue
+        if obj.get("kind") == "collect_object":
+            for entry in obj.get("source_gameobjects", []):
+                if str(entry) not in gather_entries:
+                    gather_entries.append(str(entry))
         for h in obj.get("hotspots", []):
             dist = ((h["x"] - gx) ** 2 + (h["y"] - gy) ** 2) ** 0.5
             if dist < best:
                 best = dist
                 hotspot = f"{h['x']},{h['y']},{h['z']}"
-    return giver, turnin, hotspot
+    return giver, turnin, hotspot, ",".join(gather_entries)
 
 
 def run_leg(
@@ -98,7 +106,7 @@ def run_leg(
     outcomes: Path,
 ) -> int:
     quest = quests[quest_id]
-    giver, turnin, hotspot = episode_args(quest)
+    giver, turnin, hotspot, gather_entries = episode_args(quest)
     title = quest.get("title", "?")
     print(f"[episode] {bot} quest={quest_id} {title!r}", flush=True)
     print(f"[episode]   giver={giver} turnin={turnin} hotspot={hotspot or '-'}", flush=True)
@@ -122,6 +130,8 @@ def run_leg(
     ]
     if hotspot:
         cmd += [f"--hotspot={hotspot}"]
+    if gather_entries:
+        cmd += [f"--gather-entries={gather_entries}"]
     wall_start = time.time()
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO_ROOT)
     wall_s = time.time() - wall_start

@@ -508,6 +508,11 @@ pub struct ServerConfig {
     pub bench_skill_quest_giver: String,
     /// `BenchSkill.QuestTurnin` (default empty): see above.
     pub bench_skill_quest_turnin: String,
+    /// `BenchSkill.GatherEntries` (default empty = loot arm): comma
+    /// `id` list of the arranged gather gameobject entries for the
+    /// quest-pilot gather arm (zone-data source GOs, passed by the bench
+    /// driver). Empty selects the corpse-loot arm. Bench-only.
+    pub bench_skill_gather_entries: String,
     /// `BenchSkill.QuestTimeout` (default 1200): quest-episode budget in
     /// seconds from episode start. Episodes covering cross-zone travel
     /// plus objective work need minutes, not the single-skill default.
@@ -967,6 +972,7 @@ impl ServerConfig {
             bench_skill_quest: to_u32(cfg.int_default("BenchSkill.Quest", 0)),
             bench_skill_quest_giver: cfg.string_default("BenchSkill.QuestGiver", ""),
             bench_skill_quest_turnin: cfg.string_default("BenchSkill.QuestTurnin", ""),
+            bench_skill_gather_entries: cfg.string_default("BenchSkill.GatherEntries", ""),
             bench_skill_quest_timeout_s: cfg
                 .float_default("BenchSkill.QuestTimeout", 1200.0)
                 .max(60.0),
