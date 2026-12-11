@@ -214,6 +214,61 @@ pub struct BotTuning {
     /// train runs longer than the default skill budget). Global.
     /// Default 90.0.
     pub towntrip_timeout_s: f32,
+    // === Greedy trip planner (JEF-98) ===
+    // All global or per-class, never per-zone (Decision 1). Oracle mirrors
+    // (`scripts/bot_sim.py` `Params` / `run_bot` / `estimate_quest`) are
+    // noted; the rest are fresh bench estimates for the design's guardrails
+    // (anti-churn keep-bonus, abandon cooldown, congestion, zone exit) and
+    // its per-class level fit.
+    /// Quest levels above `level + window` are hard-filtered (oracle
+    /// `quest_level_window_above`). Global. Default 2.
+    pub planner_level_window_above: u8,
+    /// Deaths on one quest before it is abandoned onto the blacklist
+    /// cooldown (oracle `abandon_after_deaths`). Global. Default 3.
+    pub planner_abandon_after_deaths: u8,
+    /// Score multiplier per same-hotspot neighbour (oracle
+    /// `overlap_bonus_per_quest`). Global. Default 0.08.
+    pub planner_overlap_bonus_per_quest: f32,
+    /// Hotspot sharing radius in yards (oracle `overlap_radius_yards`).
+    /// Global. Default 300.0.
+    pub planner_overlap_radius_yd: f32,
+    /// Quest scores below this floor lose to the grind filler (design:
+    /// first-class grind when nothing scores). Zero reproduces the oracle,
+    /// which grinds only on an empty board. Global. Default 0.0.
+    pub planner_grind_score_floor: f32,
+    /// Grind when nothing scores (oracle `grind_when_no_quest`). Disabling
+    /// stalls the run instead. Global. Default true.
+    pub planner_grind_when_empty: bool,
+    /// Keep-bonus per progress fraction on held quests (design guardrail 1:
+    /// abandoning 8/10 kills to chase a better score is the classic greedy
+    /// failure). Global. Default 0.5.
+    pub planner_keep_bonus: f32,
+    /// Abandon blacklist cooldown in seconds (design guardrail 2: a dropped
+    /// quest goes on cooldown, not away forever). Absolute deadline, never
+    /// a countdown. Global. Default 1800.0.
+    pub planner_abandon_cooldown_s: f32,
+    /// Travel speed in yards per second for honest travel costing (oracle
+    /// `RUN_SPEED_YPS`; greedy ping-ponging is mostly a travel-weight
+    /// problem). Global. Default 7.0.
+    pub planner_travel_speed_yps: f32,
+    /// Score divisor per friendly bot on the same hotspot (design
+    /// congestion penalty, tuned in population evals only). Zero bots
+    /// targeting means zero effect. Global. Default 0.1.
+    pub planner_congestion_penalty: f32,
+    /// Expected-survival floor below which a quest defers until the bot
+    /// levels (oracle 0.25 rule; talk/deliver quests keep survival 1.0 and
+    /// are never deferred). Global. Default 0.25.
+    pub planner_survival_floor: f32,
+    /// Zone-exit score per level at/above the exit level (design: exit is
+    /// just a candidate whose score rises until it wins). Global.
+    /// Default 50.0.
+    pub planner_zone_exit_ramp: f32,
+    /// Score multiplier per quest level over the bot's level (design: level
+    /// fit is legitimately per-class — a +2 quest is poor for a warrior,
+    /// fine for a hunter). Per-class. Defaults 0.15 / 0.05 / 0.12.
+    pub planner_overlevel_penalty_warrior: f32,
+    pub planner_overlevel_penalty_hunter: f32,
+    pub planner_overlevel_penalty_priest: f32,
 }
 
 impl Default for BotTuning {
@@ -272,6 +327,21 @@ impl Default for BotTuning {
             towntrip_repair_below_durability: 0.4,
             towntrip_restock_below_stock: 0.3,
             towntrip_timeout_s: 90.0,
+            planner_level_window_above: 2,
+            planner_abandon_after_deaths: 3,
+            planner_overlap_bonus_per_quest: 0.08,
+            planner_overlap_radius_yd: 300.0,
+            planner_grind_score_floor: 0.0,
+            planner_grind_when_empty: true,
+            planner_keep_bonus: 0.5,
+            planner_abandon_cooldown_s: 1800.0,
+            planner_travel_speed_yps: 7.0,
+            planner_congestion_penalty: 0.1,
+            planner_survival_floor: 0.25,
+            planner_zone_exit_ramp: 50.0,
+            planner_overlevel_penalty_warrior: 0.15,
+            planner_overlevel_penalty_hunter: 0.05,
+            planner_overlevel_penalty_priest: 0.12,
         }
     }
 }
@@ -289,6 +359,38 @@ impl BotTuning {
             _ => self.w_direct,
         };
         row[role_group(role)]
+    }
+
+    /// Planner tail of the stable JSON object (JEF-98 fields), split from
+    /// [`BotTuning::to_json`] to stay under the line-count lint; field
+    /// order still matches declaration order.
+    #[must_use]
+    fn planner_json_tail(&self) -> String {
+        format!(
+            "\"planner_level_window_above\":{},\"planner_abandon_after_deaths\":{},\
+             \"planner_overlap_bonus_per_quest\":{},\"planner_overlap_radius_yd\":{},\
+             \"planner_grind_score_floor\":{},\"planner_grind_when_empty\":{},\
+             \"planner_keep_bonus\":{},\"planner_abandon_cooldown_s\":{},\
+             \"planner_travel_speed_yps\":{},\"planner_congestion_penalty\":{},\
+             \"planner_survival_floor\":{},\"planner_zone_exit_ramp\":{},\
+             \"planner_overlevel_penalty_warrior\":{},\"planner_overlevel_penalty_hunter\":{},\
+             \"planner_overlevel_penalty_priest\":{}",
+            self.planner_level_window_above,
+            self.planner_abandon_after_deaths,
+            self.planner_overlap_bonus_per_quest,
+            self.planner_overlap_radius_yd,
+            self.planner_grind_score_floor,
+            self.planner_grind_when_empty,
+            self.planner_keep_bonus,
+            self.planner_abandon_cooldown_s,
+            self.planner_travel_speed_yps,
+            self.planner_congestion_penalty,
+            self.planner_survival_floor,
+            self.planner_zone_exit_ramp,
+            self.planner_overlevel_penalty_warrior,
+            self.planner_overlevel_penalty_hunter,
+            self.planner_overlevel_penalty_priest,
+        )
     }
 
     /// Stable JSON object for the trace `run_start` event. Field order
@@ -321,7 +423,7 @@ impl BotTuning {
              \"escort_follow_within_yd\":{},\"escort_timeout_s\":{},\
              \"quest_admin_seconds_per_item\":{},\"towntrip_bag_full_pct\":{},\
              \"towntrip_repair_below_durability\":{},\"towntrip_restock_below_stock\":{},\
-             \"towntrip_timeout_s\":{}}}",
+             \"towntrip_timeout_s\":{},{}}}",
             self.preserve_below,
             self.preserve_base,
             self.preserve_slope,
@@ -375,6 +477,7 @@ impl BotTuning {
             self.towntrip_repair_below_durability,
             self.towntrip_restock_below_stock,
             self.towntrip_timeout_s,
+            self.planner_json_tail(),
         )
     }
 }
@@ -432,6 +535,21 @@ mod tests {
         assert_eq!(tune.towntrip_repair_below_durability, 0.4);
         assert_eq!(tune.towntrip_restock_below_stock, 0.3);
         assert_eq!(tune.towntrip_timeout_s, 90.0);
+        assert_eq!(tune.planner_level_window_above, 2);
+        assert_eq!(tune.planner_abandon_after_deaths, 3);
+        assert_eq!(tune.planner_overlap_bonus_per_quest, 0.08);
+        assert_eq!(tune.planner_overlap_radius_yd, 300.0);
+        assert_eq!(tune.planner_grind_score_floor, 0.0);
+        assert!(tune.planner_grind_when_empty);
+        assert_eq!(tune.planner_keep_bonus, 0.5);
+        assert_eq!(tune.planner_abandon_cooldown_s, 1800.0);
+        assert_eq!(tune.planner_travel_speed_yps, 7.0);
+        assert_eq!(tune.planner_congestion_penalty, 0.1);
+        assert_eq!(tune.planner_survival_floor, 0.25);
+        assert_eq!(tune.planner_zone_exit_ramp, 50.0);
+        assert_eq!(tune.planner_overlevel_penalty_warrior, 0.15);
+        assert_eq!(tune.planner_overlevel_penalty_hunter, 0.05);
+        assert_eq!(tune.planner_overlevel_penalty_priest, 0.12);
     }
 
     #[test]
@@ -498,7 +616,15 @@ mod tests {
              \"escort_follow_within_yd\":10,\"escort_timeout_s\":300,\
              \"quest_admin_seconds_per_item\":2,\"towntrip_bag_full_pct\":0.85,\
              \"towntrip_repair_below_durability\":0.4,\"towntrip_restock_below_stock\":0.3,\
-             \"towntrip_timeout_s\":90}"
+             \"towntrip_timeout_s\":90,\
+             \"planner_level_window_above\":2,\"planner_abandon_after_deaths\":3,\
+             \"planner_overlap_bonus_per_quest\":0.08,\"planner_overlap_radius_yd\":300,\
+             \"planner_grind_score_floor\":0,\"planner_grind_when_empty\":true,\
+             \"planner_keep_bonus\":0.5,\"planner_abandon_cooldown_s\":1800,\
+             \"planner_travel_speed_yps\":7,\"planner_congestion_penalty\":0.1,\
+             \"planner_survival_floor\":0.25,\"planner_zone_exit_ramp\":50,\
+             \"planner_overlevel_penalty_warrior\":0.15,\"planner_overlevel_penalty_hunter\":0.05,\
+             \"planner_overlevel_penalty_priest\":0.12}"
         );
     }
 }

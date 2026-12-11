@@ -25,6 +25,7 @@ pub mod guild_bots;
 pub mod healing;
 pub mod host;
 pub mod patterns;
+pub mod planner;
 pub mod population;
 pub mod role;
 pub mod role_config;
@@ -51,6 +52,11 @@ pub use host::{
     CastOutcome, MotionKind, UnitView,
 };
 pub use patterns::{LearnedPattern, PatternResponse, PatternStore};
+pub use planner::{
+    BotPlanState, GrindAftermath, GrindSpotDatum, HeldQuest, ObjectiveDatum, ObjectiveKind,
+    QUEST_LOG_CAP, QuestDatum, ReplanEvent, ScoredQuest, TripAction, TripPlan, ZoneDatum,
+    note_grind_outcome, plan, replan_due, report_quest_outcome,
+};
 pub use role::{BotNiche, BotRole, auto_assign_role};
 pub use skill::{
     BotSkill, SKILL_NAMES, SkillDone, SkillFailure, SkillHandoff, SkillOutcome, SkillRunner,

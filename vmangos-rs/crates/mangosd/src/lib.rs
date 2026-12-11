@@ -1036,6 +1036,7 @@ fn bot_tuning_config(cfg: &Config) -> mangos_bots::BotTuning {
     };
     apply_objective_tuning(cfg, &base, &mut tune);
     apply_hub_tuning(cfg, &base, &mut tune);
+    apply_planner_tuning(cfg, &base, &mut tune);
     tune
 }
 
@@ -1097,6 +1098,74 @@ fn apply_objective_tuning(
         base.escort_follow_within_yd,
     );
     tune.escort_timeout_s = cfg.float_default("BotTuning.EscortTimeout", base.escort_timeout_s);
+}
+
+/// Trip-planner keys (JEF-98). Split from [`bot_tuning_config`] like the
+/// skill phases: same global-or-per-class-only rule, one field per key.
+/// The grind switch is the only bool in the tunable set.
+fn apply_planner_tuning(
+    cfg: &Config,
+    base: &mangos_bots::BotTuning,
+    tune: &mut mangos_bots::BotTuning,
+) {
+    tune.planner_level_window_above = to_u32(cfg.int_default(
+        "BotTuning.PlannerLevelWindowAbove",
+        i32::from(base.planner_level_window_above),
+    ))
+    .min(255) as u8;
+    tune.planner_abandon_after_deaths = to_u32(cfg.int_default(
+        "BotTuning.PlannerAbandonAfterDeaths",
+        i32::from(base.planner_abandon_after_deaths),
+    ))
+    .min(255) as u8;
+    tune.planner_overlap_bonus_per_quest = cfg.float_default(
+        "BotTuning.PlannerOverlapBonusPerQuest",
+        base.planner_overlap_bonus_per_quest,
+    );
+    tune.planner_overlap_radius_yd = cfg.float_default(
+        "BotTuning.PlannerOverlapRadiusYd",
+        base.planner_overlap_radius_yd,
+    );
+    tune.planner_grind_score_floor = cfg.float_default(
+        "BotTuning.PlannerGrindScoreFloor",
+        base.planner_grind_score_floor,
+    );
+    tune.planner_grind_when_empty = cfg.bool_default(
+        "BotTuning.PlannerGrindWhenEmpty",
+        base.planner_grind_when_empty,
+    );
+    tune.planner_keep_bonus =
+        cfg.float_default("BotTuning.PlannerKeepBonus", base.planner_keep_bonus);
+    tune.planner_abandon_cooldown_s = cfg.float_default(
+        "BotTuning.PlannerAbandonCooldown",
+        base.planner_abandon_cooldown_s,
+    );
+    tune.planner_travel_speed_yps = cfg.float_default(
+        "BotTuning.PlannerTravelSpeedYps",
+        base.planner_travel_speed_yps,
+    );
+    tune.planner_congestion_penalty = cfg.float_default(
+        "BotTuning.PlannerCongestionPenalty",
+        base.planner_congestion_penalty,
+    );
+    tune.planner_survival_floor = cfg.float_default(
+        "BotTuning.PlannerSurvivalFloor",
+        base.planner_survival_floor,
+    );
+    tune.planner_zone_exit_ramp =
+        cfg.float_default("BotTuning.PlannerZoneExitRamp", base.planner_zone_exit_ramp);
+    tune.planner_overlevel_penalty_warrior = cfg.float_default(
+        "BotTuning.PlannerOverlevelPenaltyWarrior",
+        base.planner_overlevel_penalty_warrior,
+    );
+    tune.planner_overlevel_penalty_hunter = cfg.float_default(
+        "BotTuning.PlannerOverlevelPenaltyHunter",
+        base.planner_overlevel_penalty_hunter,
+    );
+    tune.planner_overlevel_penalty_priest = cfg.float_default(
+        "BotTuning.PlannerOverlevelPenaltyPriest",
+        base.planner_overlevel_penalty_priest,
+    );
 }
 
 #[cfg(test)]
@@ -1229,6 +1298,46 @@ mod tests {
         assert_eq!(s.bot_tuning.towntrip_repair_below_durability, 0.5);
         assert_eq!(s.bot_tuning.towntrip_restock_below_stock, 0.2);
         assert_eq!(s.bot_tuning.towntrip_timeout_s, 120.0);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact config values
+    fn bot_tuning_planner_overrides() {
+        let s = ServerConfig::from_config(&cfg("RealmID = 1\n\
+             BotTuning.PlannerLevelWindowAbove = 3\n\
+             BotTuning.PlannerAbandonAfterDeaths = 2\n\
+             BotTuning.PlannerOverlapBonusPerQuest = 0.1\n\
+             BotTuning.PlannerOverlapRadiusYd = 200\n\
+             BotTuning.PlannerGrindScoreFloor = 50\n\
+             BotTuning.PlannerGrindWhenEmpty = 0\n\
+             BotTuning.PlannerKeepBonus = 0.7\n\
+             BotTuning.PlannerAbandonCooldown = 900\n\
+             BotTuning.PlannerTravelSpeedYps = 8\n\
+             BotTuning.PlannerCongestionPenalty = 0.2\n\
+             BotTuning.PlannerSurvivalFloor = 0.3\n\
+             BotTuning.PlannerZoneExitRamp = 60\n\
+             BotTuning.PlannerOverlevelPenaltyWarrior = 0.2\n\
+             BotTuning.PlannerOverlevelPenaltyHunter = 0.1\n\
+             BotTuning.PlannerOverlevelPenaltyPriest = 0.15\n"));
+        assert_eq!(s.bot_tuning.planner_level_window_above, 3);
+        assert_eq!(s.bot_tuning.planner_abandon_after_deaths, 2);
+        assert_eq!(s.bot_tuning.planner_overlap_bonus_per_quest, 0.1);
+        assert_eq!(s.bot_tuning.planner_overlap_radius_yd, 200.0);
+        assert_eq!(s.bot_tuning.planner_grind_score_floor, 50.0);
+        assert!(!s.bot_tuning.planner_grind_when_empty);
+        assert_eq!(s.bot_tuning.planner_keep_bonus, 0.7);
+        assert_eq!(s.bot_tuning.planner_abandon_cooldown_s, 900.0);
+        assert_eq!(s.bot_tuning.planner_travel_speed_yps, 8.0);
+        assert_eq!(s.bot_tuning.planner_congestion_penalty, 0.2);
+        assert_eq!(s.bot_tuning.planner_survival_floor, 0.3);
+        assert_eq!(s.bot_tuning.planner_zone_exit_ramp, 60.0);
+        assert_eq!(s.bot_tuning.planner_overlevel_penalty_warrior, 0.2);
+        assert_eq!(s.bot_tuning.planner_overlevel_penalty_hunter, 0.1);
+        assert_eq!(s.bot_tuning.planner_overlevel_penalty_priest, 0.15);
+        // Absent keys fall back to the shared defaults.
+        let s = ServerConfig::from_config(&cfg("RealmID = 1\n"));
+        assert_eq!(s.bot_tuning.planner_level_window_above, 2);
+        assert!(s.bot_tuning.planner_grind_when_empty);
     }
 
     #[test]

@@ -212,6 +212,44 @@ pub fn run_stalled(t: f64, run_id: &str, bot: &str, level: u32, reason: &str) ->
     )
 }
 
+/// `plan` for a quest trip (JEF-98 trip-planner emission point): mirrors
+/// the reference `plan` event in `scripts/bot_sim.py` (`chosen`, `held`,
+/// `score`, `candidates`), with quest ids in place of behaviour names.
+/// `chosen` is the batch seed, `held` whether it was already held,
+/// `candidates` the top-scored quest ids. Grind, exit, and stall trips
+/// carry no quest scores; the driver logs those through the existing
+/// `run_stalled` / `travel` vocabulary with the [`TripPlan`](crate::planner::TripPlan)
+/// debug shape.
+#[must_use]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors the reference plan event's eight fields"
+)]
+pub fn quest_plan(
+    t: f64,
+    run_id: &str,
+    bot: &str,
+    level: u32,
+    chosen: Option<u32>,
+    held: bool,
+    score: f32,
+    candidates: &[(u32, f32)],
+) -> String {
+    let mut line = format!(
+        "{},\"chosen\":{},\"held\":{held},\"score\":{score:.1},\"candidates\":[",
+        head(t, run_id, bot, "plan", level),
+        chosen.map_or_else(|| "null".to_owned(), |id| id.to_string()),
+    );
+    for (index, (quest_id, quest_score)) in candidates.iter().enumerate() {
+        if index > 0 {
+            line.push(',');
+        }
+        let _ = write!(line, "[{quest_id},{quest_score:.1}]");
+    }
+    line.push_str("]}");
+    line
+}
+
 /// `skill_start`: the planner invoked a skill (JEF-93 contract emission
 /// point). `timeout_s` records the absolute-deadline budget so a later
 /// `skill_end` with `reason: "timeout"` is attributable.
@@ -354,6 +392,28 @@ mod tests {
             "{\"t\":1.0,\"run_id\":\"Brannock-1\",\"bot\":\"Brannock\",\"event\":\"plan\",\"level\":11,\
              \"chosen\":null,\"held\":false,\"score\":0.0,\"candidates\":[],\"attempts\":[]}"
         );
+    }
+
+    #[test]
+    fn quest_plan_shape_matches_reference_contract() {
+        let line = quest_plan(
+            12.34,
+            "Brannock-1",
+            "Brannock",
+            11,
+            Some(42),
+            false,
+            485.2,
+            &[(42, 485.2), (43, 120.5)],
+        );
+        assert_eq!(
+            line,
+            "{\"t\":12.3,\"run_id\":\"Brannock-1\",\"bot\":\"Brannock\",\"event\":\"plan\",\"level\":11,\
+             \"chosen\":42,\"held\":false,\"score\":485.2,\
+             \"candidates\":[[42,485.2],[43,120.5]]}"
+        );
+        let empty = quest_plan(1.0, "Brannock-1", "Brannock", 11, None, false, 0.0, &[]);
+        assert!(empty.contains("\"chosen\":null"), "{empty}");
     }
 
     #[test]
