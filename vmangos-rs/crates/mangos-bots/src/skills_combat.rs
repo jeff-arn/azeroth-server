@@ -327,8 +327,9 @@ impl Combat {
             5 => {
                 // Priest (Shadow leveling): form, healer-shield, conserve.
                 // Shadowform state is not in the snapshot; the layer no-ops
-                // when already shifted, same as its behavior.
-                if ctx.role != BotRole::Healer {
+                // when already shifted, same as its behavior. Grouped
+                // healers heal; solo healers (no party) DPS like shadow.
+                if ctx.role != BotRole::Healer || !ctx.has_party {
                     return Some("PriestShadowformToggle");
                 }
                 if ctx.critical_heal_needed || ctx.tank_needs_heal {
@@ -589,12 +590,20 @@ mod tests {
             Some("PriestShadowformToggle")
         );
         ctx.role = BotRole::Healer;
+        ctx.has_party = true; // grouped healer: shield the party
         ctx.critical_heal_needed = true;
         assert_eq!(probe.select_step(&ctx, &tune), Some("PriestShieldLogic"));
         ctx.critical_heal_needed = false;
         ctx.tank_needs_heal = false;
         ctx.mana_pct = 10.0;
         assert_eq!(probe.select_step(&ctx, &tune), Some("WandFiller"));
+        // Solo healer (no party): no tank owns the pull, DPS like shadow.
+        ctx.has_party = false;
+        ctx.mana_pct = 100.0;
+        assert_eq!(
+            probe.select_step(&ctx, &tune),
+            Some("PriestShadowformToggle")
+        );
     }
 
     #[test]

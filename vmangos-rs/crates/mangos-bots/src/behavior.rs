@@ -380,6 +380,23 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::float_cmp)] // exact literal scores from the behavior
+    fn solo_healer_scores_shadowform_like_shadow() {
+        use crate::behaviors_class::PriestShadowformToggle;
+
+        let mut ctx = SituationContext {
+            player_class: 5,
+            role: crate::role::BotRole::Healer,
+            ..SituationContext::default()
+        };
+        // Solo (no party): no tank to heal for, so the healer DPSes.
+        assert_eq!(PriestShadowformToggle.score(&ctx, &FakeHost), 65.0);
+        // Grouped: healers never shadow.
+        ctx.has_party = true;
+        assert_eq!(PriestShadowformToggle.score(&ctx, &FakeHost), 0.0);
+    }
+
+    #[test]
     fn zero_weight_disables() {
         let mut set = BehaviorSet::new();
         set.add(

@@ -471,7 +471,9 @@ impl BotBehavior for PriestShadowformToggle {
         self.nm()
     }
     fn score(&self, ctx: &SituationContext, _host: &dyn BotHost) -> f32 {
-        if ctx.player_class != 5 || ctx.role == BotRole::Healer {
+        // Grouped healers never shadow (they heal the party); solo healers
+        // have no party tank to heal for and DPS like shadow.
+        if ctx.player_class != 5 || (ctx.role == BotRole::Healer && ctx.has_party) {
             return 0.0;
         }
         65.0

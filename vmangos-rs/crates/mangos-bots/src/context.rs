@@ -51,6 +51,9 @@ pub struct SituationContext {
     pub target_is_player: bool,
 
     // === Party ===
+    /// Following a leader or in a group. Solo healers DPS (no party tank
+    /// owns pulling); grouped healers heal. Defaults to solo.
+    pub has_party: bool,
     pub tank_health_pct: f32,
     pub tank_is_alive: bool,
     pub has_tank: bool,
@@ -202,6 +205,7 @@ impl Default for SituationContext {
             target_cast_spell_id: 0,
             target_creature_entry: 0,
             target_is_player: false,
+            has_party: false,
             tank_health_pct: 100.0,
             tank_is_alive: false,
             has_tank: false,

@@ -1325,6 +1325,12 @@ impl Map {
         self.creatures.get(&guid)
     }
 
+    /// All live creature GUIDs on the map (bot solo-pull scan).
+    #[must_use]
+    pub fn creature_guids(&self) -> Vec<ObjectGuid> {
+        self.creatures.keys().copied().collect()
+    }
+
     /// GUIDs currently visible to a player (tests/tools).
     #[must_use]
     pub fn visible_to(&self, guid: ObjectGuid) -> Option<&HashSet<ObjectGuid>> {

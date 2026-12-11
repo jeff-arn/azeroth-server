@@ -3971,6 +3971,13 @@ impl World {
         guid_low: u32,
         pct: &dyn Fn(u32, u32) -> f32,
     ) {
+        // Solo means no leader and no group: no party tank owns pulling,
+        // so solo acquisition (including solo-healer DPS) applies.
+        ctx.has_party = self
+            .bots
+            .get(&guid_low)
+            .is_some_and(|bot| bot.leader_low.is_some())
+            || self.player_group.contains_key(&guid_low);
         ctx.tank_health_pct = 0.0;
         let tank_low = self.find_party_tank(guid_low);
         if let Some(tank_low) = tank_low {
@@ -4314,18 +4321,16 @@ impl World {
         false
     }
 
-    /// `SelectAttackTarget` + `AttackStart` switch
-    /// (non-healer party bots with a leader). The
-    /// fleeing-attacker step has no Rust motion type
+    /// `SelectAttackTarget` + `AttackStart` switch. Solo (leaderless,
+    /// groupless) bots of every role — healers included — acquire through
+    /// `bot_solo_acquire`; grouped healers never pull, so the party tank
+    /// keeps the pull. The fleeing-attacker step has no Rust motion type
     /// to detect yet and is skipped.
     fn bot_acquire_target(&mut self, guid_low: u32) {
         let (role, leader_low, focus_marks) = match self.bots.get(&guid_low) {
             Some(bot) => (bot.role, bot.leader_low, bot.focus_marks.clone()),
             None => return,
         };
-        if role == mangos_bots::BotRole::Healer {
-            return;
-        }
         let leader_low = leader_low.or_else(|| {
             self.player_group
                 .get(&guid_low)
@@ -4334,13 +4339,16 @@ impl World {
         });
         let me = player_guid(guid_low);
         let Some(leader_low) = leader_low else {
-            // Tracer solo self-defense: a leaderless, groupless bot still
-            // fights back against its own attackers, so a bench golden can
-            // prove the aggro -> engage -> kill loop with no party. The
-            // JEF-101 planner replaces this with real Engage skill logic.
-            self.bot_solo_defend(guid_low);
+            // Solo (leaderless, groupless): every role acquires — healers
+            // included, since no party tank owns pulling out here. Retaliate
+            // first, then pull on the bot's own terms (see
+            // `bot_solo_acquire`). Grouped healers still never pull (below).
+            self.bot_solo_acquire(guid_low);
             return;
         };
+        if role == mangos_bots::BotRole::Healer {
+            return;
+        }
         let Some(map_key) = self.player_map.get(&guid_low).copied() else {
             return;
         };
@@ -4373,11 +4381,15 @@ impl World {
         }
     }
 
-    /// Tracer solo self-defense (see `bot_acquire_target`): keep fighting
-    /// a valid current victim, otherwise retaliate against the first
-    /// valid hostile attacker. No proactive pulling — that is the
-    /// JEF-101 Engage skill.
-    fn bot_solo_defend(&mut self, guid_low: u32) {
+    /// Solo acquisition (see `bot_acquire_target`): keep fighting a valid
+    /// current victim, otherwise retaliate against the first valid hostile
+    /// attacker, otherwise pull the nearest hostile creature on the bot's
+    /// own terms. The pull mirrors the `Engage` skill's terms (bars above
+    /// the oracle minima, adds tolerated, target in pull range); when the
+    /// terms fail the bot holds (recovers or disengages via the behavior
+    /// layer) instead of pulling. Solo-only: grouped bots acquire through
+    /// `bot_best_target`, and grouped healers never pull.
+    fn bot_solo_acquire(&mut self, guid_low: u32) {
         let me = player_guid(guid_low);
         let Some(map_key) = self.player_map.get(&guid_low).copied() else {
             return;
@@ -4401,7 +4413,76 @@ impl World {
         });
         if let Some(target) = attacker {
             self.bot_attack_start(guid_low, target);
+            return;
         }
+        if let Some(target) = self.bot_solo_pull_target(guid_low, map_key) {
+            self.bot_attack_start(guid_low, target);
+        }
+    }
+
+    /// Solo pull candidate: the nearest hostile-to-the-bot creature within
+    /// `engage_pull_within_yd`, or `None` when the pull terms fail (low
+    /// bars, too many adds) or nothing is in range. Reaction-hostile only —
+    /// town guards, quest givers, and neutral critters are never pulled.
+    /// Player enemies are never pulled (no solo `PvP` pulls).
+    fn bot_solo_pull_target(&self, guid_low: u32, map_key: MapKey) -> Option<ObjectGuid> {
+        let me = player_guid(guid_low);
+        let map = self.maps.get(&map_key)?;
+        let player = map.player(me)?;
+        if !player.unit.is_alive() {
+            return None;
+        }
+        let tune = &self.config.bot_tuning;
+        let pct = |cur: u32, max: u32| {
+            if max == 0 {
+                0.0
+            } else {
+                f64::from(cur) * 100.0 / f64::from(max)
+            }
+        };
+        if pct(player.unit.health(), player.unit.max_health())
+            < f64::from(tune.engage_min_health * 100.0)
+        {
+            return None;
+        }
+        // Warriors (1) and rogues (4) spend rage/energy; every other class
+        // drinks, mirroring the `Engage` skill's mana gate.
+        if !matches!(player.unit.class(), 1 | 4)
+            && pct(player.unit.power(0), player.unit.max_power(0))
+                < f64::from(tune.engage_min_mana * 100.0)
+        {
+            return None;
+        }
+        let my_pos = player.unit.world.position();
+        if Self::bot_melee_attackers(map, me, my_pos) > tune.engage_max_adds {
+            return None;
+        }
+        let range = tune.engage_pull_within_yd;
+        let mut best: Option<(f32, ObjectGuid)> = None;
+        // Creature keys only (never player GUIDs); each resolves through
+        // the public accessor.
+        for guid in map.creature_guids() {
+            if !self.bot_valid_hostile(map, me, guid) {
+                continue;
+            }
+            if !map.creature_hostile_to_player(guid, me) {
+                continue;
+            }
+            let Some(pos) = map.creature(guid).map(|c| c.unit.world.position()) else {
+                continue;
+            };
+            let dist = ((pos.x - my_pos.x).powi(2)
+                + (pos.y - my_pos.y).powi(2)
+                + (pos.z - my_pos.z).powi(2))
+            .sqrt();
+            if dist > range {
+                continue;
+            }
+            if best.is_none_or(|(d, _)| dist < d) {
+                best = Some((dist, guid));
+            }
+        }
+        best.map(|(_, guid)| guid)
     }
 
     /// Bench decision-trace tick: `plan` on combat ticks (or ticks where a
