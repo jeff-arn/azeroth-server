@@ -64,9 +64,10 @@
 //! Driver verbs (the HOW the skill observes, via the existing [`BotHost`]
 //! surface): `Travel` steers the bot at its destination with `move_point`
 //! each tick; `Engage` issues the real pull (`bot_attack_start`) when
-//! [`Engage::ready_to_pull`] turns true. Everything else acts through the
-//! behavior layers already running that tick (solo self-defense aggro,
-//! natural regen); the skill observes.
+//! [`Engage::ready_to_pull`] turns true; `Combat` orders a live hunter
+//! pet onto the bot's target through the production `pet_command` path.
+//! Everything else acts through the behavior layers already running that
+//! tick (solo self-defense aggro, natural regen); the skill observes.
 
 use super::helpers::{
     QUEST_STATUS_COMPLETE, QUEST_STATUS_INCOMPLETE, QuestRewardSpace, quest_can_reward_choice,
@@ -445,8 +446,11 @@ impl World {
 
     /// Issues the per-tick driver verbs while the episode runs: `Travel`
     /// steers at the hotspot, `Engage` pulls when
-    /// [`Engage::ready_to_pull`] turns true. Everything else acts through
-    /// the behavior layers; the skill observes.
+    /// [`Engage::ready_to_pull`] turns true, `Combat` orders a live
+    /// hunter pet onto the bot's current target (the headless bench
+    /// has no client to send the pet-attack order; the order itself
+    /// runs the production `pet_command` path). Everything else acts
+    /// through the behavior layers; the skill observes.
     fn bench_skill_drive(
         &mut self,
         guid_low: u32,
@@ -477,6 +481,51 @@ impl World {
             "Engage" if mangos_bots::Engage::ready_to_pull(ctx, tune) => {
                 if let Some(target) = ctx.current_target {
                     self.bot_attack_start(guid_low, target);
+                }
+            }
+            // Hunter Combat with a live pet: order the pet onto the
+            // bot's current target through the production pet-command
+            // path (same function the client opcode handler calls).
+            // Bench-only and default-off with the episode; skipped when
+            // the pet already has this victim so no order (or its
+            // reaction packet) repeats every tick. Each issued order
+            // leaves a `pet_attack` line so the trace shows the pet
+            // acting, not just present.
+            "Combat" if ctx.player_class == 3 => {
+                if let Some(target) = ctx.current_target {
+                    let me = player_guid(guid_low);
+                    let mut ordered_name: Option<String> = None;
+                    if let Some(map_key) = self.player_map.get(&guid_low).copied()
+                        && let Some(map) = self.maps.get_mut(&map_key)
+                        && let Some(pet) = map.pet_of(me)
+                        && map.pet_commanded_victim(pet) != Some(target)
+                    {
+                        map.pet_command(me, pet, mangos_map::pets::COMMAND_ATTACK, Some(target));
+                        ordered_name = Some(map.object_name(target));
+                    }
+                    if let Some(target_name) = ordered_name {
+                        self.drain_map_events();
+                        let line = self
+                            .bots
+                            .get(&guid_low)
+                            .and_then(|bot| bot.bench.as_ref())
+                            .map(|bench| {
+                                mangos_bots::bench_trace::pet_attack(
+                                    bench.elapsed_s(),
+                                    &bench.run_id.clone(),
+                                    &bench.bot_name.clone(),
+                                    bench.level,
+                                    target.raw(),
+                                    &target_name,
+                                )
+                            });
+                        if let Some(line) = line
+                            && let Some(bot) = self.bots.get_mut(&guid_low)
+                            && let Some(bench) = bot.bench.as_mut()
+                        {
+                            bench.write_line(&self.log, &line);
+                        }
+                    }
                 }
             }
             _ => {}

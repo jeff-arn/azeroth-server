@@ -190,6 +190,14 @@ impl Map {
         self.pets.get(&guid).map(|st| st.owner)
     }
 
+    /// Commanded victim of a controlled pet, if any. The bench
+    /// Combat driver reads it to avoid re-issuing attack orders
+    /// every tick; production command flow is unchanged.
+    #[must_use]
+    pub fn pet_commanded_victim(&self, pet: ObjectGuid) -> Option<ObjectGuid> {
+        self.pets.get(&pet).and_then(|st| st.commanded_victim)
+    }
+
     /// `CLASS_WARLOCK` (`SharedDefines.h:90`).
     const CLASS_WARLOCK: u8 = 9;
 

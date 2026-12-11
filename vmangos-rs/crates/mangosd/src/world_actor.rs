@@ -4550,6 +4550,13 @@ impl World {
                 .iter()
                 .find(|attempt| attempt.ok)
                 .map_or((None, 0.0), |attempt| (Some(attempt.name), attempt.score));
+            // Live pet presence for the pet slice (JEF-85): the hunter
+            // bench legs must show the arranged pet actually loaded.
+            let has_pet = self
+                .player_map
+                .get(&guid_low)
+                .and_then(|key| self.maps.get(key))
+                .is_some_and(|map| map.pet_of(player_guid(guid_low)).is_some());
             let line = mangos_bots::bench_trace::plan(
                 t,
                 &bench.run_id.clone(),
@@ -4560,6 +4567,7 @@ impl World {
                 score,
                 &report.candidates,
                 &report.attempts,
+                has_pet,
             );
             bench.write_line(&self.log, &line);
         }
@@ -4625,6 +4633,89 @@ impl World {
         }
     }
 
+    /// Killer attribution for the bench trace: players credit
+    /// themselves; a pet's killing blow credits its player owner (the
+    /// pet acts for the hunter — XP already attributes this owner
+    /// chain in `xp.rs`; the trace was the only place pet blows went
+    /// unrecorded). Returns the credited low guid plus whether the
+    /// blow was the pet's (the `by_pet` trace marker).
+    fn bench_kill_attribution(
+        &self,
+        map_key: MapKey,
+        killer: Option<ObjectGuid>,
+    ) -> (Option<u32>, bool) {
+        match killer {
+            Some(k) if k.is_player() => (Some(k.counter()), false),
+            Some(k) => {
+                let owner_low = self
+                    .maps
+                    .get(&map_key)
+                    .and_then(|map| map.pet_owner(k))
+                    .filter(|owner| ObjectGuid::is_player(*owner))
+                    .map(ObjectGuid::counter);
+                (owner_low, owner_low.is_some())
+            }
+            None => (None, false),
+        }
+    }
+
+    /// Traced-bot kill credit: bump the counter, emit the `kill` line
+    /// (with the `by_pet` marker when the pet struck the blow), and
+    /// close the run at the kill target.
+    fn bench_credit_kill(
+        &mut self,
+        map_key: MapKey,
+        traced_low: u32,
+        victim: ObjectGuid,
+        killer_is_pet: bool,
+    ) {
+        let victim_name = self
+            .maps
+            .get(&map_key)
+            .map_or_else(String::new, |map| map.object_name(victim));
+        let Some(bot) = self.bots.get_mut(&traced_low) else {
+            return;
+        };
+        let Some(bench) = bot.bench.as_mut() else {
+            return;
+        };
+        if bench.finished {
+            return;
+        }
+        bench.kills += 1;
+        let line = mangos_bots::bench_trace::kill(
+            bench.elapsed_s(),
+            &bench.run_id.clone(),
+            &bench.bot_name.clone(),
+            bench.level,
+            victim.raw(),
+            &victim_name,
+            bench.kills,
+            killer_is_pet,
+        );
+        bench.write_line(&self.log, &line);
+        if bench.kills >= bench.target {
+            bench.finished = true;
+            let line = mangos_bots::bench_trace::run_end(
+                bench.elapsed_s(),
+                &bench.run_id.clone(),
+                &bench.bot_name.clone(),
+                bench.level,
+                bench.deaths,
+                bench.kills,
+                "target_reached",
+            );
+            bench.write_line(&self.log, &line);
+            self.log.out(
+                Level::Minimal,
+                &format!(
+                    "[BenchTrace] {} reached {} kills",
+                    bench.bot_name, bench.kills,
+                ),
+            );
+        }
+    }
+
     /// Bench decision-trace for a unit death: `kill` when the configured
     /// bot landed it (`run_end` at the kill target), `death` plus
     /// `run_stalled` when the configured bot died.
@@ -4635,7 +4726,7 @@ impl World {
         killer: Option<ObjectGuid>,
     ) {
         let low_of = |guid: ObjectGuid| guid.is_player().then(|| guid.counter());
-        let killer_low = killer.and_then(low_of);
+        let (killer_low, killer_is_pet) = self.bench_kill_attribution(map_key, killer);
         let victim_low = low_of(victim);
         let traced_low = self
             .bots
@@ -4646,50 +4737,7 @@ impl World {
             return;
         };
         if killer_low.is_some_and(|low| low == traced_low) {
-            let victim_name = self
-                .maps
-                .get(&map_key)
-                .map_or_else(String::new, |map| map.object_name(victim));
-            let Some(bot) = self.bots.get_mut(&traced_low) else {
-                return;
-            };
-            let Some(bench) = bot.bench.as_mut() else {
-                return;
-            };
-            if bench.finished {
-                return;
-            }
-            bench.kills += 1;
-            let line = mangos_bots::bench_trace::kill(
-                bench.elapsed_s(),
-                &bench.run_id.clone(),
-                &bench.bot_name.clone(),
-                bench.level,
-                victim.raw(),
-                &victim_name,
-                bench.kills,
-            );
-            bench.write_line(&self.log, &line);
-            if bench.kills >= bench.target {
-                bench.finished = true;
-                let line = mangos_bots::bench_trace::run_end(
-                    bench.elapsed_s(),
-                    &bench.run_id.clone(),
-                    &bench.bot_name.clone(),
-                    bench.level,
-                    bench.deaths,
-                    bench.kills,
-                    "target_reached",
-                );
-                bench.write_line(&self.log, &line);
-                self.log.out(
-                    Level::Minimal,
-                    &format!(
-                        "[BenchTrace] {} reached {} kills",
-                        bench.bot_name, bench.kills,
-                    ),
-                );
-            }
+            self.bench_credit_kill(map_key, traced_low, victim, killer_is_pet);
         }
         if victim_low.is_some_and(|low| low == traced_low) {
             let (killer_name, mob_level) =

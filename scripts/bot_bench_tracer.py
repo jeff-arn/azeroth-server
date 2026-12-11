@@ -43,9 +43,12 @@ REQUIRED_ENVELOPE = ("t", "run_id", "bot", "event", "level")
 # counts kills in run_end); `death` carries the reference's mob_level.
 # JEF-101 additions: every event carries a run_id; run_start records the
 # active tunable set; plan records every fallthrough attempt.
+# JEF-85 addition: `pet_attack` records a bench-driver pet order onto a
+# target (hunter legs only; the tracer's own runs never emit it).
 REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "run_start": ("start_level", "target_kills", "tunables"),
     "plan": ("chosen", "held", "score", "candidates", "attempts"),
+    "pet_attack": ("target", "target_name"),
     "engage": ("target", "target_name"),
     "travel": ("why", "seconds", "to"),
     "recover": ("why", "seconds"),

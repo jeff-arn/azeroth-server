@@ -201,6 +201,77 @@ def validate_skill_pair(events: list[dict], bot: str, skill: str) -> list[str]:
 DOCKER_HOST_ALIASES = {"host.docker.internal", "host.containers.internal", "gateway.docker.internal"}
 
 
+# Arranged hunter-pet row (substrate slice 3, JEF-85): the Rust port has
+# no tame effect and the bench hunter is spell-less (JEF-84), so no
+# production path can create the pet headless. The row below is the only
+# arranged part; everything after it (login load via `load_current_pet`,
+# pet AI, save) is production code. Values mirror a fresh level-11 tame
+# of a Worg (entry 1765, Silverpine, level 10-11, tameable):
+# slot 0 (current), defensive, loyalty 1 (fresh-tame floor; the port does
+# not tick loyalty), happiness 500000 (content band: full damage),
+# health/mana 999999 (clamped to max at load = full bars, mirroring the
+# oracle's SetHealth(GetMaxHealth)), created_by_spell 0 (recording Tame
+# Beast 1515 risks the login path's temporary-summon guard; the spell was
+# never cast in this build), no pet_spell rows (wolves teach nothing at
+# create in this build's data).
+PET_ARRANGE_DEFAULTS = {
+    "react_state": 1,
+    "loyalty_points": 0,
+    "loyalty": 1,
+    "training_points": 0,
+    "display_id": 0,
+    "xp": 0,
+    "name": "Worg",
+    "renamed": 0,
+    "health": 999999,
+    "mana": 999999,
+    "happiness": 500000,
+    "action_bar": "7 2 7 1 7 0 0 0 0 0 0 0 0 0 6 2 6 1 6 0 ",
+    "teach_spells": "0 0 0 0 0 0 0 0 ",
+    "created_by_spell": 0,
+    "pet_type": 1,
+}
+
+
+def arrange_pet(info: str, bench_db: str, bot: str, entry: int, level: int) -> None:
+    """Insert the arranged hunter-pet row for one bench leg."""
+    import time as _time
+
+    guid_row = sql(info, bench_db, f"SELECT guid FROM characters WHERE name = '{bot}' LIMIT 1")
+    if not guid_row.strip().isdigit():
+        raise RuntimeError(f"arrange_pet: unknown bot {bot!r}")
+    guid = guid_row.strip()
+    clear_pet(info, bench_db, guid)
+    next_id = sql(info, bench_db, "SELECT COALESCE(MAX(`id`), 0) + 1 FROM character_pet").strip()
+    d = PET_ARRANGE_DEFAULTS
+    sql(
+        info,
+        bench_db,
+        "INSERT INTO `character_pet` (`id`, `entry`, `owner_guid`, `display_id`, `level`, "
+        "`xp`, `react_state`, `loyalty_points`, `loyalty`, `training_points`, `slot`, "
+        "`name`, `renamed`, `current_health`, `current_mana`, `current_happiness`, "
+        "`action_bar_data`, `teach_spell_data`, `save_time`, `reset_talents_cost`, "
+        "`reset_talents_time`, `created_by_spell`, `pet_type`) VALUES "
+        f"({next_id}, {entry}, {guid}, {d['display_id']}, {level}, {d['xp']}, "
+        f"{d['react_state']}, {d['loyalty_points']}, {d['loyalty']}, {d['training_points']}, "
+        f"0, '{d['name']}', {d['renamed']}, {d['health']}, {d['mana']}, {d['happiness']}, "
+        f"'{d['action_bar']}', '{d['teach_spells']}', {int(_time.time())}, 0, 0, "
+        f"{d['created_by_spell']}, {d['pet_type']})",
+    )
+    print(f"[live-skill] arranged pet entry={entry} level={level} for {bot} (guid {guid})", flush=True)
+
+
+def clear_pet(info: str, bench_db: str, guid: str) -> None:
+    """Delete every pet row (and its spell/aura/cooldown rows) for one owner."""
+    ids = sql(info, bench_db, f"SELECT `id` FROM `character_pet` WHERE `owner_guid` = {guid}")
+    id_list = [line.strip() for line in ids.splitlines() if line.strip().isdigit()]
+    if id_list:
+        in_list = ",".join(id_list)
+        for table in ("pet_spell", "pet_aura", "pet_spell_cooldown"):
+            sql(info, bench_db, f"DELETE FROM `{table}` WHERE `guid` IN ({in_list})")
+    sql(info, bench_db, f"DELETE FROM `character_pet` WHERE `owner_guid` = {guid}")
+
+
 def sql(info: str, db: str, stmt: str) -> str:
     import subprocess
 
@@ -245,6 +316,12 @@ def main(argv: list[str] | None = None) -> int:
         help="wait for a non-interrupted skill_end (restartable objective legs)",
     )
     parser.add_argument("--timeout-min", type=float, default=12.0)
+    parser.add_argument(
+        "--pet-arrange",
+        default="",
+        help="arrange a hunter pet row pre-boot, e.g. 1765,11 (entry,level); "
+        "cleared post-stop. Bench-only; production pet flow untouched.",
+    )
     parser.add_argument("--only-bot-chance", default="", help="guid:chance override, e.g. 45:100")
     parser.add_argument("--stage", default="", help="guid,map,x,y,z to stage before boot")
     parser.add_argument(
@@ -308,7 +385,13 @@ def main(argv: list[str] | None = None) -> int:
     info = f"{host};{port};{user};{password};x"
     as_found_chances = sql(info, args.bench_db, "SELECT char_guid, chance FROM playerbot")
     staged: dict[str, str] = {}
+    pet_guid = ""
     try:
+        if args.pet_arrange:
+            entry, level = args.pet_arrange.split(",")
+            arrange_pet(info, args.bench_db, args.bot, int(entry), int(level))
+            guid_row = sql(info, args.bench_db, f"SELECT guid FROM characters WHERE name = '{args.bot}' LIMIT 1")
+            pet_guid = guid_row.strip()
         if args.only_bot_chance:
             sql(info, args.bench_db, "UPDATE playerbot SET chance = 0")
             guid, chance = args.only_bot_chance.split(":")
@@ -365,6 +448,8 @@ def main(argv: list[str] | None = None) -> int:
             guid_row = sql(info, args.bench_db, f"SELECT guid FROM characters WHERE name = '{args.bot}' LIMIT 1")
             if guid_row.strip().isdigit():
                 sql(info, args.bench_db, f"DELETE FROM corpse WHERE player_guid = {guid_row.strip()}")
+            if pet_guid.strip().isdigit():
+                clear_pet(info, args.bench_db, pet_guid.strip())
         except Exception as exc:  # noqa: BLE001 - report, do not mask
             print(f"[live-skill] bench restore failed: {exc}")
 

@@ -72,6 +72,9 @@ pub fn run_start(
 /// the winner's role-weighted score, or 0 when nothing scored. `attempts`
 /// records every fallthrough try (`[name, score, ok]`), so a regression
 /// trace shows which behaviour was tried and failed, not just what won.
+/// `has_pet` marks a live pet on the traced bot (hunter bench legs); the
+/// marker is emitted only when true, so pet-less traces keep the exact
+/// historical shape.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn plan(
@@ -84,6 +87,7 @@ pub fn plan(
     score: f32,
     candidates: &[ScoredCandidate],
     attempts: &[Attempt],
+    has_pet: bool,
 ) -> String {
     let mut line = format!(
         "{},\"chosen\":{},\"held\":{held},\"score\":{score:.1},\"candidates\":[",
@@ -109,8 +113,32 @@ pub fn plan(
             attempt.ok
         );
     }
-    line.push_str("]}");
+    line.push(']');
+    if has_pet {
+        line.push_str(",\"pet\":true");
+    }
+    line.push('}');
     line
+}
+
+/// `pet_attack`: the bench driver ordered the traced hunter's live pet
+/// onto a target through the production `pet_command` path (the headless
+/// bench has no client to send the order). Emitted once per victim: the
+/// driver skips the order while the pet already holds this victim.
+#[must_use]
+pub fn pet_attack(
+    t: f64,
+    run_id: &str,
+    bot: &str,
+    level: u32,
+    target_raw: u64,
+    target_name: &str,
+) -> String {
+    format!(
+        "{},\"target\":{target_raw},\"target_name\":\"{}\"}}",
+        head(t, run_id, bot, "pet_attack", level),
+        esc(target_name)
+    )
 }
 
 /// `engage`: the bot started an attack (the Engage skill invocation).
@@ -162,6 +190,9 @@ pub fn recover(t: f64, run_id: &str, bot: &str, level: u32, why: &str, seconds: 
 }
 
 /// `kill`: kill credit for the traced bot (tracer additive event).
+/// `by_pet` marks the killing blow as the traced bot's pet's (hunter
+/// bench legs): the marker is emitted only when true, so owner kills
+/// keep the exact historical shape.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn kill(
@@ -172,11 +203,13 @@ pub fn kill(
     victim_raw: u64,
     victim_name: &str,
     kills_total: u32,
+    by_pet: bool,
 ) -> String {
     format!(
-        "{},\"victim\":{victim_raw},\"victim_name\":\"{}\",\"kills_total\":{kills_total}}}",
+        "{},\"victim\":{victim_raw},\"victim_name\":\"{}\",\"kills_total\":{kills_total}{}}}",
         head(t, run_id, bot, "kill", level),
-        esc(victim_name)
+        esc(victim_name),
+        if by_pet { ",\"by_pet\":true" } else { "" },
     )
 }
 
@@ -496,6 +529,7 @@ mod tests {
             12.5,
             &candidates,
             &attempts,
+            false,
         );
         assert_eq!(
             line,
@@ -503,6 +537,24 @@ mod tests {
              \"chosen\":\"DirectDamage\",\"held\":true,\"score\":12.5,\
              \"candidates\":[[\"ExecuteTarget\",88.0],[\"DirectDamage\",12.5]],\
              \"attempts\":[[\"ExecuteTarget\",88.0,false],[\"DirectDamage\",12.5,true]]}"
+        );
+        let pet_line = plan(
+            12.34,
+            "Selvara-1",
+            "Selvara",
+            11,
+            Some("HunterPetManage"),
+            true,
+            55.0,
+            &[],
+            &[],
+            true,
+        );
+        assert_eq!(
+            pet_line,
+            "{\"t\":12.3,\"run_id\":\"Selvara-1\",\"bot\":\"Selvara\",\"event\":\"plan\",\"level\":11,\
+             \"chosen\":\"HunterPetManage\",\"held\":true,\"score\":55.0,\
+             \"candidates\":[],\"attempts\":[],\"pet\":true}"
         );
     }
 
@@ -518,6 +570,7 @@ mod tests {
             0.0,
             &[],
             &[],
+            false,
         );
         assert_eq!(
             line,
@@ -662,11 +715,34 @@ mod tests {
     }
 
     #[test]
+    fn pet_attack_shape() {
+        assert_eq!(
+            pet_attack(5.0, "Selvara-1", "Selvara", 11, 1234, "Moonrage Whitescalp"),
+            "{\"t\":5.0,\"run_id\":\"Selvara-1\",\"bot\":\"Selvara\",\"event\":\"pet_attack\",\"level\":11,\
+             \"target\":1234,\"target_name\":\"Moonrage Whitescalp\"}"
+        );
+    }
+
+    #[test]
     fn kill_death_stalled_shapes() {
         assert_eq!(
-            kill(10.0, "Brannock-1", "Brannock", 11, 1234, "Rotting Dead", 3),
+            kill(
+                10.0,
+                "Brannock-1",
+                "Brannock",
+                11,
+                1234,
+                "Rotting Dead",
+                3,
+                false
+            ),
             "{\"t\":10.0,\"run_id\":\"Brannock-1\",\"bot\":\"Brannock\",\"event\":\"kill\",\"level\":11,\
              \"victim\":1234,\"victim_name\":\"Rotting Dead\",\"kills_total\":3}"
+        );
+        assert_eq!(
+            kill(11.0, "Selvara-1", "Selvara", 11, 1235, "Worg", 1, true),
+            "{\"t\":11.0,\"run_id\":\"Selvara-1\",\"bot\":\"Selvara\",\"event\":\"kill\",\"level\":11,\
+             \"victim\":1235,\"victim_name\":\"Worg\",\"kills_total\":1,\"by_pet\":true}"
         );
         assert_eq!(
             death(

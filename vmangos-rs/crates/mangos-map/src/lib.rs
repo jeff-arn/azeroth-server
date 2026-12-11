@@ -57,6 +57,8 @@ pub mod xp;
 #[cfg(test)]
 mod bench_collect_tests;
 #[cfg(test)]
+mod bench_pet_tests;
+#[cfg(test)]
 mod insignia_tests;
 #[cfg(test)]
 mod monster_move_tests;
