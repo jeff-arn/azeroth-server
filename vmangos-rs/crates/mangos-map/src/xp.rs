@@ -118,6 +118,10 @@ fn is_elite(info: &CreatureInfo) -> bool {
 
 /// `Gain` for a player gainer (pet gainers join
 /// the pet runtime): 0 for gray/no-XP victims.
+///
+/// `victim_is_pet` is the runtime `IsPet` condition
+/// (`Map::is_pet` at the call sites): pet victims scale
+/// by 0.75 after the elite step, in C++ order.
 #[must_use]
 pub fn creature_xp_gain(
     gainer_level: u32,
@@ -125,6 +129,7 @@ pub fn creature_xp_gain(
     info: &CreatureInfo,
     created_by_spell: bool,
     non_raid_dungeon: bool,
+    victim_is_pet: bool,
     rates: crate::map::XpRates,
 ) -> u32 {
     if created_by_spell
@@ -145,6 +150,11 @@ pub fn creature_xp_gain(
     if is_elite(info) {
         xp_gain *= if non_raid_dungeon { 2.5 } else { 2.0 };
         xp_gain *= rates.kill_elite;
+    }
+    // Victim-`IsPet` 0.75 (`Formulas.h:165-166`), after the
+    // elite step and before the multipliers, in C++ order.
+    if victim_is_pet {
+        xp_gain *= 0.75;
     }
     xp_gain *= info.xp_multiplier;
     xp_gain *= rates.kill;
@@ -337,6 +347,7 @@ impl Map {
                 &info,
                 created_by_spell,
                 non_raid_dungeon,
+                self.is_pet(victim),
                 self.config.xp_rates,
             );
             // `RewardHonor` precedes XP in
@@ -354,6 +365,7 @@ impl Map {
                     &info,
                     created_by_spell,
                     non_raid_dungeon,
+                    self.is_pet(victim),
                     self.config.xp_rates,
                 );
                 self.give_pet_xp(pet, pet_xp);
@@ -429,6 +441,7 @@ impl Map {
             info,
             created_by_spell,
             non_raid_dungeon,
+            self.is_pet(victim),
             self.config.xp_rates,
         );
         let group_rate = xp_in_group_rate(count);
@@ -1265,9 +1278,20 @@ mod tests {
             explore: 1.4,
         };
         // Same level: base 95; production rate -> 133.
-        assert_eq!(creature_xp_gain(10, 10, &info, false, false, prod), 133);
         assert_eq!(
-            creature_xp_gain(10, 10, &info, false, false, crate::map::XpRates::default()),
+            creature_xp_gain(10, 10, &info, false, false, false, prod),
+            133
+        );
+        assert_eq!(
+            creature_xp_gain(
+                10,
+                10,
+                &info,
+                false,
+                false,
+                false,
+                crate::map::XpRates::default()
+            ),
             95
         );
         // Elite (rank 1) outdoors: 95 * 2 * elite_rate,
@@ -1283,13 +1307,34 @@ mod tests {
             explore: 1.0,
         };
         assert_eq!(
-            creature_xp_gain(10, 10, &elite, false, false, elite_rates),
+            creature_xp_gain(10, 10, &elite, false, false, false, elite_rates),
             532
         );
         // In a non-raid dungeon the elite factor is 2.5.
         assert_eq!(
-            creature_xp_gain(10, 10, &elite, false, true, elite_rates),
+            creature_xp_gain(10, 10, &elite, false, true, false, elite_rates),
             665
+        );
+    }
+
+    #[test]
+    fn victim_pet_factor_applies_only_for_pets() {
+        let info = CreatureInfo {
+            creature_type: 1,
+            xp_multiplier: 1.0,
+            health_multiplier: 1.0,
+            ..CreatureInfo::default()
+        };
+        let rates = crate::map::XpRates::default();
+        // Non-pet baseline: bare base gain 95.
+        assert_eq!(
+            creature_xp_gain(10, 10, &info, false, false, false, rates),
+            95
+        );
+        // Pet victim in C++ order: 95 * 0.75 = 71.25 -> 71.
+        assert_eq!(
+            creature_xp_gain(10, 10, &info, false, false, true, rates),
+            71
         );
     }
 

@@ -198,8 +198,9 @@ def groupPayloads : List (String × String × String) :=
     ("xp_in_group_rate", jObj [("count", toString n)],
       jRat (xpInGroupRate n))
 
-/-- One XP-6 case: levels, creature record, flags, rates. Float fields
-are `F32Input` so both sides share identical bits. -/
+/-- One XP-6 case: levels, creature record, flags, the victim-pet
+flag (EXC-1 closure, W2a), rates. Float fields are `F32Input` so both
+sides share identical bits. -/
 structure Xp6Case where
   gainer : Nat
   mob : Nat
@@ -210,6 +211,7 @@ structure Xp6Case where
   xpm : F32Input
   spell : Bool
   dungeon : Bool
+  pet : Bool
   kill : F32Input
   killElite : F32Input
 
@@ -222,7 +224,8 @@ of truth stays `AzerothSpec.Xp`; the Rust shim checks
 this mirror and the model fails loudly instead of silently changing
 goldens. -/
 def creaturePreRound (gainerLevel mobLevel : Nat) (info : CreatureInfo)
-    (createdBySpell nonRaidDungeon : Bool) (rates : XpRates) : Rat :=
+    (createdBySpell nonRaidDungeon victimIsPet : Bool)
+    (rates : XpRates) : Rat :=
   if createdBySpell ∧ (info.creatureType = creatureTypeCritter
       ∨ info.creatureType = creatureTypeNotSpecified
       ∨ info.creatureType = creatureTypeTotem
@@ -236,22 +239,26 @@ def creaturePreRound (gainerLevel mobLevel : Nat) (info : CreatureInfo)
         if isElite info then
           base * (if nonRaidDungeon then (5 / 2 : Rat) else 2) * rates.killElite
         else base
-      afterElite * info.xpMultiplier * rates.kill
+      let afterPet :=
+        if victimIsPet then afterElite * exc1PetVictimFactor else afterElite
+      afterPet * info.xpMultiplier * rates.kill
 
 def xp6Payload (c : Xp6Case) : (String × String × String) :=
   let info : CreatureInfo :=
     ⟨c.ctype, c.rank, c.flags, f32ToRat c.health.bits,
       f32ToRat c.xpm.bits⟩
   let rates : XpRates := ⟨f32ToRat c.kill.bits, f32ToRat c.killElite.bits⟩
-  let pre := creaturePreRound c.gainer c.mob info c.spell c.dungeon rates
-  let out := creatureXpGain c.gainer c.mob info c.spell c.dungeon rates
+  let pre :=
+    creaturePreRound c.gainer c.mob info c.spell c.dungeon c.pet rates
+  let out :=
+    creatureXpGain c.gainer c.mob info c.spell c.dungeon c.pet rates
   ("creature_xp_gain",
     jObj [("gainer", toString c.gainer), ("mob", toString c.mob),
       ("ctype", toString c.ctype), ("rank", toString c.rank),
       ("flags", toString c.flags), ("health", jFloat c.health),
       ("xpm", jFloat c.xpm), ("spell", jBool c.spell),
-      ("dungeon", jBool c.dungeon), ("kill", jFloat c.kill),
-      ("kill_elite", jFloat c.killElite)],
+      ("dungeon", jBool c.dungeon), ("pet", jBool c.pet),
+      ("kill", jFloat c.kill), ("kill_elite", jFloat c.killElite)],
     jObj [("u32", toString out), ("rat", jRat pre)])
 
 /-- Core matrix: level pairs × xp multipliers × rank × dungeon. Holds
@@ -264,57 +271,77 @@ def xp6Core : List Xp6Case :=
     [f1_0, f0_5, f1_4].flatMap fun x =>
       [0, 1].flatMap fun r =>
         [false, true].map fun d =>
-          ⟨g, m, 1, r, 0, f1_0, x, false, d, f1_0, f1_0⟩
+          ⟨g, m, 1, r, 0, f1_0, x, false, d, false, f1_0, f1_0⟩
 
 /-- Spell early-out probes: each disjunct true, the 0.1-boundary trio
 (IDEAL-1 lives here), and both false paths. -/
 def xp6Spell : List Xp6Case :=
-  [⟨10, 10, 8, 0, 0, f1_0, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 10, 0, 0, f1_0, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 11, 0, 0, f1_0, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 0, f0_1, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 0, f0_1below, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 0, f0_1above, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 0, f0_09, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 0, f0_11, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 0, f1_0, f1_0, true, false, f1_0, f1_0⟩,
-    ⟨10, 10, 8, 0, 0, f1_0, f1_0, false, false, f1_0, f1_0⟩,
-    ⟨10, 10, 0, 0, 0, f0_09, f1_0, false, false, f1_0, f1_0⟩]
+  [⟨10, 10, 8, 0, 0, f1_0, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 10, 0, 0, f1_0, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 11, 0, 0, f1_0, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f0_1, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f0_1below, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f0_1above, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f0_09, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f0_11, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f1_0, f1_0, true, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 8, 0, 0, f1_0, f1_0, false, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 0, 0, 0, f0_09, f1_0, false, false, false, f1_0, f1_0⟩]
 
 /-- Static-flag probes: NO_XP set (alone / with another bit) and a
 nonzero flag word WITHOUT the bit. -/
 def xp6Flags : List Xp6Case :=
-  [⟨10, 10, 1, 0, 2, f1_0, f1_0, false, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 3, f1_0, f1_0, false, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 1, f1_0, f1_0, false, false, f1_0, f1_0⟩]
+  [⟨10, 10, 1, 0, 2, f1_0, f1_0, false, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 3, f1_0, f1_0, false, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 1, f1_0, f1_0, false, false, false, f1_0, f1_0⟩]
 
 /-- Rank probes: rare (non-elite), worldboss + rank 2 (elite). -/
 def xp6Ranks : List Xp6Case :=
-  [⟨10, 10, 1, 4, 0, f1_0, f1_0, false, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 3, 0, f1_0, f1_0, false, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 2, 0, f1_0, f1_0, false, false, f1_0, f1_0⟩]
+  [⟨10, 10, 1, 4, 0, f1_0, f1_0, false, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 3, 0, f1_0, f1_0, false, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 2, 0, f1_0, f1_0, false, false, false, f1_0, f1_0⟩]
 
 /-- Rate probes: production kill 1.4, elite rate 2.0 (the Rust
 unit-test 532/665 mirrors), zero kill, and the negative-rate
 saturation pin. -/
 def xp6Rates : List Xp6Case :=
-  [⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, f1_4, f1_0⟩,
-    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, false, f1_4, f1_0⟩,
-    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, false, f1_0, f2_0⟩,
-    ⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, f0_0, f1_0⟩,
-    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, false, f1_4, f2_0⟩,
-    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, true, f1_4, f2_0⟩,
-    ⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, fneg1_0, f1_0⟩]
+  [⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, false, f1_4, f1_0⟩,
+    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, false, false, f1_4, f1_0⟩,
+    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, false, false, f1_0, f2_0⟩,
+    ⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, false, f0_0, f1_0⟩,
+    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, false, false, f1_4, f2_0⟩,
+    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, true, false, f1_4, f2_0⟩,
+    ⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, false, fneg1_0, f1_0⟩]
 
 /-- Multiplier variety at the baseline kill. -/
 def xp6Mults : List Xp6Case :=
-  [⟨10, 10, 1, 0, 0, f1_0, f0_75, false, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 0, f1_0, f1_25, false, false, f1_0, f1_0⟩,
-    ⟨10, 10, 1, 0, 0, f1_0, f2_0, false, false, f1_0, f1_0⟩]
+  [⟨10, 10, 1, 0, 0, f1_0, f0_75, false, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f1_0, f1_25, false, false, false, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f1_0, f2_0, false, false, false, f1_0, f1_0⟩]
+
+/-- Victim-pet probes (EXC-1 closure, W2a): pet victims scale by
+`exc1PetVictimFactor` (`0.75`) after the elite step, in C++ order
+(baseline `71.25 → 71`, elite-outdoor exact tie `142.5 → 142`,
+elite-dungeon `178.125 → 178`, above-level `85.5 → 86`, half-xpm
+`35.625 → 36`, production-rate `~99.75 → 100`, and the three zero
+cases with the flag set). The elite+pet vectors pin the COMPOSED
+behavior — rank-only elite scaling times `0.75` — which still
+diverges from C++ `IsElite` (false for pets, Creature.h:197-204);
+that residual is named in `docs/spec-mapping.md`, not closed here. -/
+def xp6Pet : List Xp6Case :=
+  [⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, true, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, false, true, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, true, true, f1_0, f1_0⟩,
+    ⟨10, 14, 1, 0, 0, f1_0, f1_0, false, false, true, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f1_0, f0_5, false, false, true, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, true, f1_4, f1_0⟩,
+    ⟨10, 4, 1, 0, 0, f1_0, f1_0, false, false, true, f1_0, f1_0⟩,
+    ⟨10, 10, 8, 0, 0, f1_0, f1_0, true, false, true, f1_0, f1_0⟩,
+    ⟨10, 10, 1, 0, 2, f1_0, f1_0, false, false, true, f1_0, f1_0⟩]
 
 def xp6Payloads : List (String × String × String) :=
   (xp6Core ++ xp6Spell ++ xp6Flags ++ xp6Ranks ++ xp6Rates
-    ++ xp6Mults).map xp6Payload
+    ++ xp6Mults ++ xp6Pet).map xp6Payload
 
 /-- One XP-7 case. `area` stays non-negative (area levels from the DB
 are); the `Int` shape is the model's, shared with Rust's `i32`

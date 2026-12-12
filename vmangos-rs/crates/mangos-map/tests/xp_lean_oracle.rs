@@ -43,7 +43,7 @@
 //!     correctly from their own pre-round values (Lean's exact `E`
 //!     ties-even to `lean`, the replicated chain `P` ties-even to
 //!     `rust`) and `E` sits within 8 ulps of `P` (the chain holds at
-//!     most 6 roundings).
+//!     most 7 roundings: 6 without the victim-pet step).
 //!
 //! Branch coverage: every feasible branch of the seven T1 functions is
 //! inventoried with its `xp.rs` line pin and must be hit by at least
@@ -73,7 +73,7 @@ use std::process::Command;
 /// the byte-stability leg pins the file to the emitter, and this
 /// pins the checked-in file against truncation/hand-edits when the
 /// emitter is absent.
-const EXPECTED_VECTORS: u32 = 267;
+const EXPECTED_VECTORS: u32 = 276;
 
 /// Relative tolerance for the three `f32`-returning functions (see
 /// module docs for the rounding-count justification).
@@ -816,6 +816,7 @@ struct CreatureVec {
     xpm: f32,
     spell: bool,
     dungeon: bool,
+    pet: bool,
     kill: f32,
     kill_elite: f32,
     expect: u32,
@@ -848,6 +849,7 @@ fn get_creature(
         xpm: get_f32(inputs, "xpm").map_err(|err| creature_tag(id, &err))?,
         spell: get_bool(inputs, "spell").map_err(|err| creature_tag(id, &err))?,
         dungeon: get_bool(inputs, "dungeon").map_err(|err| creature_tag(id, &err))?,
+        pet: get_bool(inputs, "pet").map_err(|err| creature_tag(id, &err))?,
         kill: get_f32(inputs, "kill").map_err(|err| creature_tag(id, &err))?,
         kill_elite: get_f32(inputs, "kill_elite").map_err(|err| creature_tag(id, &err))?,
         expect: lean_u32(lean).map_err(|err| creature_tag(id, &err))?,
@@ -858,7 +860,7 @@ fn get_creature(
 /// `(spell_early_out, flag_early_out, base_zero, elite)`.
 #[allow(clippy::float_cmp)]
 fn cover_creature(ctx: &mut Ctx, c: &CreatureVec) -> (bool, bool, bool, bool) {
-    // Spell early-out disjuncts in `f32`, mirroring xp.rs:130-136
+    // Spell early-out disjuncts in `f32`, mirroring xp.rs:135-141
     // (Rust short-circuits on `spell`, so disjuncts only count then).
     let health_low = c.health <= 0.1;
     let mut any = false;
@@ -900,11 +902,18 @@ fn cover_creature(ctx: &mut Ctx, c: &CreatureVec) -> (bool, bool, bool, bool) {
         (true, false) => ctx.hit("elite.10"),
         (true, true) => ctx.hit("elite.11"),
     }
+    // Victim-pet arm (xp.rs:156-158), counted on inputs like elite.
+    if c.pet {
+        ctx.hit("pet.true");
+    } else {
+        ctx.hit("pet.false");
+    }
     (c.spell && any, flag_hit, base_zero, elite)
 }
 
-/// Bit-exact replication of the xp.rs:141-150 `f32` chain (the factor
-/// comes from the real `xp::base_gain_level_factor`). `None` on
+/// Bit-exact replication of the xp.rs:146-160 `f32` chain (the factor
+/// comes from the real `xp::base_gain_level_factor`), including the
+/// victim-pet 0.75 in C++ order (xp.rs:156-158). `None` on
 /// out-of-range integer inputs, which golden levels never trigger.
 /// The `as f32` cast mirrors xp.rs:97 over golden-range values (far
 /// below `2^24`, hence exact).
@@ -917,6 +926,9 @@ fn pre_round_f32(c: &CreatureVec, elite: bool) -> Option<f32> {
         pre *= if c.dungeon { 2.5 } else { 2.0 };
         pre *= c.kill_elite;
     }
+    if c.pet {
+        pre *= 0.75;
+    }
     pre *= c.xpm;
     pre *= c.kill;
     Some(pre)
@@ -926,9 +938,10 @@ fn pre_round_f32(c: &CreatureVec, elite: bool) -> Option<f32> {
 /// sides rounded correctly from their own pre-round values — Lean's
 /// exact `E = num/den` ties-even to `lean_out`, the replicated Rust
 /// chain `P` ties-even to `rust_out` — while `E` sits within 8 ulps
-/// of `P`. The chain holds at most 6 roundings, so genuine `f32`
-/// noise never exceeds this; any real formula bug moves results
-/// macroscopically and fails the straddle check.
+/// of `P`. The chain holds at most 7 roundings (6 without the
+/// victim-pet step), so genuine `f32` noise never exceeds this; any
+/// real formula bug moves results macroscopically and fails the
+/// straddle check.
 #[allow(clippy::float_cmp)]
 fn is_ideal3(num: i128, den: i128, pre: f32, lean_out: u32, rust_out: u32) -> bool {
     if lean_out == rust_out {
@@ -1005,7 +1018,7 @@ fn check_creature(
         quest: 1.0,
         explore: 1.0,
     };
-    let rust = xp::creature_xp_gain(c.gainer, c.mob, &info, c.spell, c.dungeon, rates);
+    let rust = xp::creature_xp_gain(c.gainer, c.mob, &info, c.spell, c.dungeon, c.pet, rates);
     let early_out = spell_hit || flag_hit || base_zero;
     let pre = if early_out {
         None
@@ -1042,9 +1055,17 @@ fn check_creature(
         }
     }
     ctx.fail(format!(
-        "creature_xp_gain id {id}: g {} m {} type {} rank {} flags {:#x} spell {} dungeon {}: \
+        "creature_xp_gain id {id}: g {} m {} type {} rank {} flags {:#x} spell {} dungeon {} pet {}: \
          lean {}, rust {rust}",
-        c.gainer, c.mob, c.ctype, c.rank, c.flags, c.spell, c.dungeon, c.expect
+        c.gainer,
+        c.mob,
+        c.ctype,
+        c.rank,
+        c.flags,
+        c.spell,
+        c.dungeon,
+        c.pet,
+        c.expect
     ));
 }
 
@@ -1052,7 +1073,7 @@ fn check_creature(
 /// verified rate bits and check the full truncation-carry chain.
 /// True only when `rust == trunc(exact) + 1` with Rust's `f32` exactly
 /// the correctly-rounded value of `exact` and integral. The `as f32`
-/// casts below mirror xp.rs:177-182 over golden-range values (all far
+/// casts below mirror xp.rs:187-192 over golden-range values (all far
 /// below `2^24`, hence exact).
 #[allow(clippy::cast_precision_loss, clippy::float_cmp)]
 fn is_ideal2(level: u32, area: i32, base_area: u32, base_plus5: u32, rate: f32, rust: u32) -> bool {
@@ -1094,7 +1115,7 @@ fn is_ideal2(level: u32, area: i32, base_area: u32, base_plus5: u32, rate: f32, 
     if i128::from(rust) != num.div_euclid(den) + 1 {
         return false;
     }
-    // Recompute Rust's pre-truncation `f32` exactly as xp.rs:177-182.
+    // Recompute Rust's pre-truncation `f32` exactly as xp.rs:187-192.
     let pre = if diff < -5 {
         (base_plus5 as f32) * rate
     } else if diff > 5 {
@@ -1156,7 +1177,7 @@ fn check_explore(
         ));
     };
     let rust = xp::exploration_xp(level, area_i32, base_area, base_plus5, rate);
-    // `diff` in `i64` mirrors xp.rs:175 over the golden range.
+    // `diff` in `i64` mirrors xp.rs:185 over the golden range.
     let diff = i64::from(level_i32) - i64::from(area_i32);
     if diff < -5 {
         ctx.hit("xpl.below");
@@ -1245,25 +1266,27 @@ const BRANCHES: &[(&str, &str)] = &[
     ("group.tail", "group count>=6 (:110)"),
     ("group.unclamped", "group tail above floor (:110)"),
     ("group.clamped", "group tail clamped (:110)"),
-    ("spell.critter", "spell+critter (:130-136)"),
-    ("spell.unspec", "spell+unspecified (:130-136)"),
-    ("spell.totem", "spell+totem (:130-136)"),
-    ("spell.health", "spell+low-health (:134)"),
-    ("spell.false", "not spell-created (:130)"),
-    ("spell.allfalse", "spell, no disjunct (:130-136)"),
-    ("flag.set", "NO_XP set (:138-140)"),
-    ("flag.clear", "NO_XP clear (:138-140)"),
-    ("base.zero", "base==0 (:141-144)"),
-    ("base.nonzero", "base!=0 (:141-144)"),
-    ("elite.00", "non-elite outdoor (:145-148)"),
-    ("elite.01", "non-elite dungeon (:145-148)"),
-    ("elite.10", "elite outdoor (:145-148)"),
-    ("elite.11", "elite dungeon (:145-148)"),
-    ("xpl.below", "diff<-5 (:176-177)"),
-    ("xpl.mid", "|diff|<=5 (:181-183)"),
-    ("xpl.above", "diff>5 (:178-180)"),
-    ("xpl.pass", "percent passthrough (:179)"),
-    ("xpl.clamp0", "percent clamped 0 (:179)"),
+    ("spell.critter", "spell+critter (:135-141)"),
+    ("spell.unspec", "spell+unspecified (:135-141)"),
+    ("spell.totem", "spell+totem (:135-141)"),
+    ("spell.health", "spell+low-health (:139)"),
+    ("spell.false", "not spell-created (:135)"),
+    ("spell.allfalse", "spell, no disjunct (:135-141)"),
+    ("flag.set", "NO_XP set (:143-145)"),
+    ("flag.clear", "NO_XP clear (:143-145)"),
+    ("base.zero", "base==0 (:146-149)"),
+    ("base.nonzero", "base!=0 (:146-149)"),
+    ("elite.00", "non-elite outdoor (:150-153)"),
+    ("elite.01", "non-elite dungeon (:150-153)"),
+    ("elite.10", "elite outdoor (:150-153)"),
+    ("elite.11", "elite dungeon (:150-153)"),
+    ("pet.false", "non-pet victim (:156-158)"),
+    ("pet.true", "pet victim 0.75 (:156-158)"),
+    ("xpl.below", "diff<-5 (:186-187)"),
+    ("xpl.mid", "|diff|<=5 (:191-193)"),
+    ("xpl.above", "diff>5 (:188-190)"),
+    ("xpl.pass", "percent passthrough (:189)"),
+    ("xpl.clamp0", "percent clamped 0 (:189)"),
 ];
 
 fn print_report(ctx: &Ctx, count: u32) {

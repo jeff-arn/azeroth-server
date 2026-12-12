@@ -20,8 +20,8 @@ cites a different path — the repo wins, content re-validated 2026-12-12).
 | XP-3 | `base_gain_level_factor`:81 | `BaseGainLevelFactor` Formulas.h:94 | `AzerothSpec.Xp.baseGainLevelFactor` (`lean/AzerothSpec/Xp.lean`) | `baseGainLevelFactor_*` (branch equations, above bounds [1,6/5] + cap, mid positivity & <1, non-negativity, gray-cutoff iff, victim monotonicity; client-range `pl<61` where needed) | clean (`XpAxiomAudit.lean`) | slice 5 |
 | XP-4 | `base_gain`:96 | `BaseGain` Formulas.h:115 | `AzerothSpec.Xp.baseGain` (`lean/AzerothSpec/Xp.lean`) | `baseGain_*` (gray zero, equal-level prefactor, non-negativity, mob monotonicity, above ≤6/5·prefactor) | clean (`XpAxiomAudit.lean`) | slice 5 |
 | XP-5 | `xp_in_group_rate`:104 | `xp_in_group_rate` Formulas.h:175 | `AzerothSpec.Xp.xpInGroupRate` (`lean/AzerothSpec/Xp.lean`) | `xpInGroupRate_*` (values 0--5, tail equation, bounds [1/100,7/5], floor at ≥20, small-range monotonicity, tail antitonicity) | clean (`XpAxiomAudit.lean`) | slice 5 |
-| XP-6 | `creature_xp_gain`:122 | `Gain` Formulas.h:121 (PARTIAL, see exceptions) | `AzerothSpec.Xp.creatureXpGain` (`lean/AzerothSpec/Xp.lean`) | `creatureXpGain_*` (spell/flag/gray zero cases, Rust baseline pin 95 = EXC-1 point, elite-dungeon rounding pin 238) + `roundTiesEven_ties` | clean (`XpAxiomAudit.lean`) | slice 5 |
-| XP-7 | `exploration_xp`:168 | `Player::CheckAreaExploreAndOutdoor` Player.cpp:6271-6290 (NOT in Formulas.h; Rust matches incl. arg-split of the two GetBaseXP reads) | `AzerothSpec.Xp.explorationXp` (`lean/AzerothSpec/Xp.lean`) | `explorationXp_*` (far-below/mid branch equations, rate-0 collapse, 25-above cutoff, branch pins) | clean (`XpAxiomAudit.lean`) | slice 5 |
+| XP-6 | `creature_xp_gain`:126 | `Gain` Formulas.h:121 (PARTIAL: gaps (a)-(d) below; EXC-1 closed by W2a) | `AzerothSpec.Xp.creatureXpGain` (`lean/AzerothSpec/Xp.lean`) | `creatureXpGain_*` (pet-parametric spell/flag/gray zero cases, non-pet baseline pin 95, elite-dungeon rounding pin 238, pet pins 71/142/178 + pet-gray 0) + `roundTiesEven_ties` | clean (`XpAxiomAudit.lean`) | slice 5 + W2a (276 vectors, 48/48 branches) |
+| XP-7 | `exploration_xp`:178 | `Player::CheckAreaExploreAndOutdoor` Player.cpp:6271-6290 (NOT in Formulas.h; Rust matches incl. arg-split of the two GetBaseXP reads) | `AzerothSpec.Xp.explorationXp` (`lean/AzerothSpec/Xp.lean`) | `explorationXp_*` (far-below/mid branch equations, rate-0 collapse, 25-above cutoff, branch pins) | clean (`XpAxiomAudit.lean`) | slice 5 + W2a (ids shifted +9, outputs unchanged) |
 
 Slice 4 (XP theorems) landed 63 theorems in `lean/AzerothSpec/XpTheorems.lean`,
 zero `sorry`, `lake build` green. Axiom audit
@@ -34,11 +34,18 @@ holds for `p < 61` and fails at `p = 100`, so XP-3 positivity/cutoff/
 monotonicity carry `pl < 61`. EXC-1 stays named and unclosed (baseline pin
 asserts the Rust value only).
 
+W2a (JEF-314) closed EXC-1: `victim_is_pet` threaded through every
+`creature_xp_gain` caller via `Map::is_pet`, `0.75` applied after the
+elite step in C++ order (xp.rs:154-158); model + 9 pet goldens
+(xp.jsonl ids 243-251) + 4 new theorems (`creatureXpGain_pet_*`, 67
+total, axiom audit clean); DRT 276 vectors / 48-48 branches green, no
+new knife-edges. XP-6 stays PARTIAL on gaps (a)-(d).
+
 XP-1..XP-5 verified exact, branch-for-branch (JEF-303).
 
-`reward_quest_xp`:1084 is OUT of T1 formula scope: it is a
+`reward_quest_xp`:1097 is OUT of T1 formula scope: it is a
 `GiveXP(xp, nullptr)` call-site from `RewardQuest` (Player.cpp:13049-13052),
-not a formula. Rust `rested=false` (:1092) matches C++ `restedBonusXP`
+not a formula. Rust `rested=false` (:1105) matches C++ `restedBonusXP`
 (Player.cpp:3074).
 
 ## GCD + cooldown counters (CD seam)
@@ -130,14 +137,22 @@ Unresolved (JEF-308, U-series): U1 cooldown packet emission (SMSG 308/309 define
 
 ## Named exceptions
 
-- EXC-1 (unmodeled drift): victim-IsPet 0.75 factor (Formulas.h:165-166) has
-  NO Rust counterpart in xp.rs. Slices 3-6 must name this, never silently
-  match one side.
+- EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
+  (Formulas.h:165-166) is now threaded as `victim_is_pet`
+  (`Map::is_pet` at every `creature_xp_gain` call site, xp.rs:126)
+  and applied after the elite step in C++ order (xp.rs:154-158).
+  Proven pin: `creatureXpGain_pet_baseline` (= 71) + pet goldens
+  (xp.jsonl ids 243-251) + 48/48 DRT. History kept via the
+  `exc1PetVictimFactor` name in `Xp.lean`/`XpTheorems.lean`.
 - `Gain` partial gaps (documented in Rust xp.rs:5-9): (a) NO_KILL_REWARD state
   (Formulas.h:126) never set in Rust; (b) damage-origin modifier
   (Formulas.h:169) hardcoded 1.0; (c) pet-gainer owner/unit split +
   WOW_PATCH_107 gate (Formulas.h:134-149) unmodeled, Rust passes gainer level
-  twice (:141).
+  twice (:146); (d) C++ `IsElite` is false for pets (Creature.h:197-204)
+  while Rust `is_elite` (xp.rs:115) is rank-only, so elite-rank pet
+  victims earn elite scaling x 0.75 (composed behavior pinned by
+  `creatureXpGain_pet_elite_tie`/`_dungeon` + goldens 244-245;
+  residual for coordinator adjudication, out of W2a scope).
 - Rounding equivalence assumed: Rust `round_ties_even` (:152-155) ==
   C++ `nearbyint` (:172) under default mode (slice 5 to confirm via goldens).
 - Extra: `GetColorCode` (Formulas.h:53) has no Rust counterpart in xp.rs.

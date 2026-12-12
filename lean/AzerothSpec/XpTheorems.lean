@@ -21,11 +21,13 @@ capped at 17. The Rust/C++ formulas extrapolate the same way, so the
 model keeps the unrestricted definitions and the theorems carry the
 client-range hypothesis where (and only where) truth needs it.
 
-EXC-1 (victim-IsPet `0.75` factor, Formulas.h:165-166, no Rust
-counterpart) stays named and unapplied: no theorem here closes that
-drift. `creatureXpGain_baseline_equal_level` pins the Rust value at
-the exact step where C++ would differ, with the gap stated in its doc
-comment.
+Former EXC-1 (victim-IsPet `0.75` factor, Formulas.h:165-166),
+closed by W2a (JEF-314): the factor is now a model argument and these
+theorems pin it. `creatureXpGain_baseline_equal_level` pins the
+non-pet value; `creatureXpGain_pet_*` pins the pet-victim values,
+including the elite+pet composed behavior whose C++ divergence
+(rank-only elite vs `IsElite` false for pets) stays named in
+`docs/spec-mapping.md` as a residual, out of W2a scope.
 
 Proof methods are decidable/Nat automation (`decide`, `omega`,
 `split_ifs`) plus `norm_num`/`linarith` for the `Rat` arithmetic that
@@ -458,9 +460,10 @@ theorem roundTiesEven_ties :
 
 /-! ## XP-6 `creatureXpGain` -/
 
-/-- EXC-1 stays exactly the named `3/4` constant (Formulas.h:165-166).
-It is recorded here and in `Xp.lean`, and deliberately never applied
-or resolved by any theorem in this file. -/
+/-- Former EXC-1 factor stays exactly the named `3/4` constant
+(Formulas.h:165-166). It is recorded here and in `Xp.lean`, and —
+since W2a closed EXC-1 — applied by `creatureXpGain` for pet
+victims; the `exc1` name stays as history. -/
 theorem exc1PetVictimFactor_eq : exc1PetVictimFactor = 3 / 4 := rfl
 
 /-- Normal-rank victims are not elite. -/
@@ -478,36 +481,36 @@ theorem isElite_eq_false_of_rank_rare {info : CreatureInfo}
 spell-created critter/unspecified/totem victims and
 `health_multiplier ≤ 0.1` victims give no XP. -/
 theorem creatureXpGain_eq_zero_of_spell_condition
-    {g mob : Nat} {info : CreatureInfo} {c d : Bool} {r : XpRates}
+    {g mob : Nat} {info : CreatureInfo} {c d p : Bool} {r : XpRates}
     (h : c = true ∧ (info.creatureType = creatureTypeCritter ∨
       info.creatureType = creatureTypeNotSpecified ∨
         info.creatureType = creatureTypeTotem ∨
           info.healthMultiplier ≤ (1 / 10 : Rat))) :
-    creatureXpGain g mob info c d r = 0 := by
+    creatureXpGain g mob info c d p r = 0 := by
   unfold creatureXpGain
   rw [ite_eq_left h]
 
 /-- XP-6 early-out corollary: a spell-created critter gives no XP. -/
 theorem creatureXpGain_eq_zero_of_spell_critter
-    {g mob : Nat} {info : CreatureInfo} {d : Bool} {r : XpRates}
+    {g mob : Nat} {info : CreatureInfo} {d p : Bool} {r : XpRates}
     (h : info.creatureType = creatureTypeCritter) :
-    creatureXpGain g mob info true d r = 0 :=
+    creatureXpGain g mob info true d p r = 0 :=
   creatureXpGain_eq_zero_of_spell_condition ⟨rfl, Or.inl h⟩
 
 /-- XP-6 early-out corollary: a spell-created victim with
 `health_multiplier ≤ 0.1` gives no XP. -/
 theorem creatureXpGain_eq_zero_of_spell_low_health
-    {g mob : Nat} {info : CreatureInfo} {d : Bool} {r : XpRates}
+    {g mob : Nat} {info : CreatureInfo} {d p : Bool} {r : XpRates}
     (h : info.healthMultiplier ≤ (1 / 10 : Rat)) :
-    creatureXpGain g mob info true d r = 0 :=
+    creatureXpGain g mob info true d p r = 0 :=
   creatureXpGain_eq_zero_of_spell_condition ⟨rfl, Or.inr (Or.inr (Or.inr h))⟩
 
 /-- XP-6 second early-out: the `CREATURE_STATIC_FLAG_NO_XP` bit gives
 no XP, regardless of the first branch. -/
 theorem creatureXpGain_eq_zero_of_no_xp_flag
-    {g mob : Nat} {info : CreatureInfo} {c d : Bool} {r : XpRates}
+    {g mob : Nat} {info : CreatureInfo} {c d p : Bool} {r : XpRates}
     (h : info.staticFlags1 &&& staticFlagNoXp ≠ 0) :
-    creatureXpGain g mob info c d r = 0 := by
+    creatureXpGain g mob info c d p r = 0 := by
   unfold creatureXpGain
   dsimp only
   split_ifs <;> simp_all
@@ -516,42 +519,83 @@ theorem creatureXpGain_eq_zero_of_no_xp_flag
 record, flag state, and rate pair (it follows from `baseGain = 0`,
 Formulas.h:151-153, not from either early-out). -/
 theorem creatureXpGain_eq_zero_of_gray
-    {g mob : Nat} {info : CreatureInfo} {c d : Bool} {r : XpRates}
+    {g mob : Nat} {info : CreatureInfo} {c d p : Bool} {r : XpRates}
     (h1 : mob < g) (h2 : mob ≤ grayLevel g) :
-    creatureXpGain g mob info c d r = 0 := by
+    creatureXpGain g mob info c d p r = 0 := by
   have hbase : baseGain g g mob = 0 := baseGain_eq_zero_of_gray h1 h2
   unfold creatureXpGain
   dsimp only
   split_ifs <;> simp_all
 
-/-- XP-6/EXC-1 baseline pin: an equal-level, normal-rank kill at
+/-- XP-6 baseline pin: an equal-level, normal-rank, non-pet kill at
 unit multipliers and unit rates gives exactly the bare base gain
-`10 * 5 + 45 = 95`. This is the Rust value at the exact step where
-C++ would multiply a pet victim by `exc1PetVictimFactor` (`0.75`,
-giving `round(71.25) = 71`): the model follows Rust for every victim,
-so EXC-1 remains a named, unclosed drift — this theorem pins the
-modeled (Rust) side and does not assert C++ parity for pet victims. -/
+`10 * 5 + 45 = 95`. -/
 theorem creatureXpGain_baseline_equal_level :
-    creatureXpGain 10 10 ⟨1, 0, 0, 1, 1⟩ false false ⟨1, 1⟩ = 95 := by
+    creatureXpGain 10 10 ⟨1, 0, 0, 1, 1⟩ false false false ⟨1, 1⟩
+      = 95 := by
   norm_num [creatureXpGain, baseGain, baseGainLevelFactor, grayLevel,
     zeroDifference, isElite, rankNormal, rankRare, staticFlagNoXp,
-    roundTiesEvenToNat, roundTiesEven, ratFloor]
+    exc1PetVictimFactor, roundTiesEvenToNat, roundTiesEven, ratFloor]
 
-/-- XP-6 elite/dungeon/rounding pin: the same kill against an elite
-(rank 1) in a non-raid dungeon scales by `5/2` to `237.5`, which
-rounds half-to-even to 238. -/
+/-- XP-6 elite/dungeon/rounding pin: the same non-pet kill against an
+elite (rank 1) in a non-raid dungeon scales by `5/2` to `237.5`,
+which rounds half-to-even to 238. -/
 theorem creatureXpGain_elite_dungeon_rounding :
-    creatureXpGain 10 10 ⟨1, 1, 0, 1, 1⟩ false true ⟨1, 1⟩ = 238 := by
+    creatureXpGain 10 10 ⟨1, 1, 0, 1, 1⟩ false true false ⟨1, 1⟩
+      = 238 := by
   norm_num [creatureXpGain, baseGain, baseGainLevelFactor, grayLevel,
     zeroDifference, isElite, rankNormal, rankRare, staticFlagNoXp,
-    roundTiesEvenToNat, roundTiesEven, ratFloor]
+    exc1PetVictimFactor, roundTiesEvenToNat, roundTiesEven, ratFloor]
 
 /-- XP-6 gray pin by composition: level 4 is gray for a level-10
 gainer (`grayLevel 10 = 4`), so the gain is 0 via
 `creatureXpGain_eq_zero_of_gray`, with no computation of the rest of
 the formula. -/
 theorem creatureXpGain_gray_pin :
-    creatureXpGain 10 4 ⟨1, 0, 0, 1, 1⟩ false false ⟨1, 1⟩ = 0 :=
+    creatureXpGain 10 4 ⟨1, 0, 0, 1, 1⟩ false false false ⟨1, 1⟩
+      = 0 :=
+  creatureXpGain_eq_zero_of_gray (by norm_num) (by decide)
+
+/-- XP-6 pet-victim pin (former EXC-1, closed by W2a): the baseline
+kill against a pet victim scales by `exc1PetVictimFactor` (`0.75`)
+after the elite step, in C++ order: `95 * 0.75 = 71.25`, which
+rounds to 71. -/
+theorem creatureXpGain_pet_baseline :
+    creatureXpGain 10 10 ⟨1, 0, 0, 1, 1⟩ false false true ⟨1, 1⟩
+      = 71 := by
+  norm_num [creatureXpGain, baseGain, baseGainLevelFactor, grayLevel,
+    zeroDifference, isElite, rankNormal, rankRare, staticFlagNoXp,
+    exc1PetVictimFactor, roundTiesEvenToNat, roundTiesEven, ratFloor]
+
+/-- XP-6 pet-victim exact-tie pin: an elite pet victim outdoors scales
+by `2` then `0.75` to the exact tie `142.5`, which rounds half-to-even
+to 142. This pins the COMPOSED behavior (rank-only elite scaling
+times `0.75`); C++ `IsElite` is false for pets, and that residual
+divergence is named in `docs/spec-mapping.md`, not closed here. -/
+theorem creatureXpGain_pet_elite_tie :
+    creatureXpGain 10 10 ⟨1, 1, 0, 1, 1⟩ false false true ⟨1, 1⟩
+      = 142 := by
+  norm_num [creatureXpGain, baseGain, baseGainLevelFactor, grayLevel,
+    zeroDifference, isElite, rankNormal, rankRare, staticFlagNoXp,
+    exc1PetVictimFactor, roundTiesEvenToNat, roundTiesEven, ratFloor]
+
+/-- XP-6 pet-victim elite/dungeon pin: an elite pet victim in a
+non-raid dungeon scales by `5/2` then `0.75` to `178.125`, which
+rounds to 178. Same composed-behavior caveat as
+`creatureXpGain_pet_elite_tie`. -/
+theorem creatureXpGain_pet_elite_dungeon :
+    creatureXpGain 10 10 ⟨1, 1, 0, 1, 1⟩ false true true ⟨1, 1⟩
+      = 178 := by
+  norm_num [creatureXpGain, baseGain, baseGainLevelFactor, grayLevel,
+    zeroDifference, isElite, rankNormal, rankRare, staticFlagNoXp,
+    exc1PetVictimFactor, roundTiesEvenToNat, roundTiesEven, ratFloor]
+
+/-- XP-6 pet-victim gray pin by composition: the pet flag does not
+resurrect a gray kill — level 4 is gray for a level-10 gainer, so
+the gain is 0 via `creatureXpGain_eq_zero_of_gray`. -/
+theorem creatureXpGain_pet_gray_pin :
+    creatureXpGain 10 4 ⟨1, 0, 0, 1, 1⟩ false false true ⟨1, 1⟩
+      = 0 :=
   creatureXpGain_eq_zero_of_gray (by norm_num) (by decide)
 
 /-! ## XP-7 `explorationXp` -/
