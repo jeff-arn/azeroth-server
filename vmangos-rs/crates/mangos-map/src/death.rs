@@ -765,6 +765,31 @@ impl Map {
         (crate::visibility::dist3d(player_pos, npc_pos) <= 50.0).then_some(npc_pos)
     }
 
+    /// Nearest spirit-healer NPC to a position (bench corpse-recovery
+    /// fallback steering; gossip discovery rides the talked-to NPC
+    /// instead). The flag test mirrors `spirit_healer_position`.
+    #[must_use]
+    pub fn nearest_spirit_healer(&self, pos: Position) -> Option<(ObjectGuid, Position)> {
+        let mut best: Option<(ObjectGuid, mangos_movement::movement_info::Position, f32)> = None;
+        for (guid, creature) in &self.creatures {
+            let flags = creature
+                .unit
+                .world
+                .object
+                .values()
+                .get_u32(offsets::UNIT_NPC_FLAGS);
+            if flags & NPC_FLAG_SPIRIT_HEALER == 0 {
+                continue;
+            }
+            let npc_pos = creature.unit.world.position();
+            let d = crate::visibility::dist3d(pos, npc_pos);
+            if best.is_none_or(|(_, _, bd)| d < bd) {
+                best = Some((*guid, npc_pos, d));
+            }
+        }
+        best.map(|(guid, npc_pos, _)| (guid, npc_pos))
+    }
+
     /// Spirit-resurrect player-local arm: 50%
     /// resurrect with sickness + 25% durability loss
     /// including inventory. Bones and the graveyard

@@ -492,6 +492,12 @@ impl World {
             // reaction packet) repeats every tick. Each issued order
             // leaves a `pet_attack` line so the trace shows the pet
             // acting, not just present.
+            // DeathRecovery: give the waiting skill a real resurrection
+            // move (see `bench_skill_drive_death_recovery`). Bench-only:
+            // the arm runs only inside bench legs.
+            "DeathRecovery" => {
+                self.bench_skill_drive_death_recovery(guid_low, ctx);
+            }
             "Combat" if ctx.player_class == 3 => {
                 if let Some(target) = ctx.current_target {
                     let me = player_guid(guid_low);
@@ -530,6 +536,96 @@ impl World {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// `DeathRecovery` resurrection move: release first (corpse-state dead
+    /// becomes a graveyard ghost; no-op once released), then keep both
+    /// recoveries armed while the ghost steers at the nearer goal. The
+    /// corpse run reclaims near the corpse past the delay and the healer
+    /// path rezzes through the NPC-talk path's range gate plus bones
+    /// conversion (both map calls no-op until their conditions hold).
+    fn bench_skill_drive_death_recovery(
+        &mut self,
+        guid_low: u32,
+        ctx: &mangos_bots::SituationContext,
+    ) {
+        if !ctx.is_dead && !ctx.is_ghost {
+            return;
+        }
+        let me = player_guid(guid_low);
+        if let Some(map_key) = self.player_map.get(&guid_low).copied()
+            && let Some(map) = self.maps.get_mut(&map_key)
+        {
+            map.repop_request(me);
+        }
+        // Destination first (owned values), so the steer host and the
+        // verb borrows below never overlap. Both recoveries stay armed
+        // every tick and the ghost steers at the nearer goal: a healer
+        // next to the graveyard spawn rezzes in seconds, while a lone
+        // corpse gets the full run. The skill completes on any rez.
+        let mut dest: Option<(f32, f32, f32)> = None;
+        let mut corpse: Option<ObjectGuid> = None;
+        let mut healer: Option<ObjectGuid> = None;
+        if ctx.is_ghost {
+            let mut corpse_pos: Option<(f32, f32, f32)> = None;
+            let mut healer_pos: Option<(f32, f32, f32)> = None;
+            if ctx.corpse_recoverable
+                && let Some(map_key) = self.player_map.get(&guid_low).copied()
+                && let Some(map) = self.maps.get_mut(&map_key)
+            {
+                if let Some((pos, _, _)) = map.corpse_location_for(me) {
+                    corpse_pos = Some((pos.x, pos.y, pos.z));
+                }
+                corpse = map.corpse_for_player(me);
+            }
+            if let Some(map_key) = self.player_map.get(&guid_low).copied()
+                && let Some(map) = self.maps.get(&map_key)
+            {
+                let ghost = mangos_movement::movement_info::Position {
+                    x: ctx.pos_x,
+                    y: ctx.pos_y,
+                    z: ctx.pos_z,
+                    o: 0.0,
+                };
+                if let Some((npc, npos)) = map.nearest_spirit_healer(ghost) {
+                    healer_pos = Some((npos.x, npos.y, npos.z));
+                    healer = Some(npc);
+                }
+            }
+            let dist_sq = |p: (f32, f32, f32)| {
+                let dx = p.0 - ctx.pos_x;
+                let dy = p.1 - ctx.pos_y;
+                let dz = p.2 - ctx.pos_z;
+                dx * dx + dy * dy + dz * dz
+            };
+            dest = match (corpse_pos, healer_pos) {
+                (Some(c), Some(h)) => Some(if dist_sq(h) <= dist_sq(c) { h } else { c }),
+                (Some(c), None) => Some(c),
+                (None, Some(h)) => Some(h),
+                (None, None) => None,
+            };
+        }
+        if let Some((x, y, z)) = dest {
+            let mut host = ActorBotHost {
+                world: self,
+                bot_low: guid_low,
+            };
+            <ActorBotHost<'_> as mangos_bots::BotHost>::move_point(&mut host, x, y, z);
+        }
+        if (corpse.is_some() || healer.is_some())
+            && let Some(map_key) = self.player_map.get(&guid_low).copied()
+            && let Some(map) = self.maps.get_mut(&map_key)
+        {
+            if let Some(corpse_guid) = corpse {
+                map.reclaim_corpse(me, corpse_guid);
+            }
+            if let Some(npc) = healer
+                && map.spirit_healer_position(me, npc).is_some()
+            {
+                map.spirit_healer_resurrect(me);
+                map.spawn_corpse_bones_for(me);
+            }
         }
     }
 
@@ -673,7 +769,10 @@ impl World {
             self.config.bench_skill_hub_turnins,
             self.config.bench_skill_hub_accepts,
             ctx.player_class,
-            ctx.corpse_recoverable,
+            // A fresh corpse has no corpse object until release spawns
+            // one, so budget the corpse run it deterministically becomes;
+            // a ghost with no corpse left takes the healer.
+            ctx.corpse_recoverable || (ctx.is_dead && !ctx.is_ghost),
             tune,
         )
     }
