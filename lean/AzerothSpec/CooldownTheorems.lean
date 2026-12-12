@@ -1,0 +1,1290 @@
+import Mathlib.Tactic
+import AzerothSpec.Cooldown
+
+/-!
+CD cooldown/GCD theorems (CD seam, slice CD3) — proven properties of
+the model in `AzerothSpec.Cooldown` (reqs GCD-1..GCD-5, CD-1..CD-9,
+`docs/spec-mapping.md`).
+
+Every theorem here is about the Lean model only. No result assumes
+anything about Rust or C++ code: fidelity of the model to
+`cooldown.rs`/`cast.rs` is established by the slice-CD4 golden-trace
+diff, not by extra assumptions in this file. The axiom audit for
+every theorem below lives in `AzerothSpec.CooldownAxiomAudit`
+(`#print axioms`); this file contains zero stub proofs.
+
+Scope note (`Nat` time): the model counts time in unbounded `Nat`
+milliseconds and agrees with the Rust `u32` clock while every
+`now + duration` stays below `u32Span` (see the model file header).
+The boundary and monotonicity results below are `Nat` statements
+and hold without restriction inside the model; reading them as Rust
+statements needs that scope bound, which CD4 traces enforce.
+
+Named exceptions stay named, never closed. Where Rust and the C++
+oracle diverge, the theorems pin the modeled (Rust) side only and
+say so: `armGcd_of_startRecoveryTime_zero` (EXC-GCD-6),
+`addCooldowns_plain_cat_double_mod_pin` (EXC-CD-8),
+`moddedDuration_floor_zero_pin` (EXC-CD-9),
+`castGate_ne_some_excGate7` (EXC-GATE-7), and the
+`onCastExecuted` shape theorems (EXC-GCD-1: execution-time arming).
+EXC-GCD-2/3/4, EXC-CD-5/10, and EXC-GATE-11 describe behavior with
+no Rust counterpart to state a theorem against; they remain
+recorded at their model definitions.
+
+Proof methods follow `AzerothSpec.XpTheorems`: `unfold`/`simp` with
+`omega` for `Nat` ordering, `norm_num` for the `Rat` arithmetic in
+spell-mod composition (which kernel reduction cannot evaluate),
+and `decide` only on `Nat`/`Bool` computations. The model file
+stays import-free; only this proofs file depends on Mathlib tactics.
+-/
+namespace AzerothSpec.Cooldown
+
+/-- Fixture: a Stealth-shaped cooldown-on-event spell (CD-6) with
+zero spell recovery and a positive category recovery, so both add
+paths take the category-only permanent hold. Attributes carry the
+cooldown-on-event bit and not the passive bit. -/
+def holdSpell : SpellCooldownInfo where
+  id := 100
+  category := 7
+  attributes := 0x0200_0000
+  attributesEx3 := 0
+  recoveryTime := 0
+  categoryRecoveryTime := 1000
+  startRecoveryCategory := 0
+  startRecoveryTime := 1500
+
+/-- Fixture: an ordinary timed spell with both recoveries positive,
+no passive bit, no cooldown-on-event bit. -/
+def plainSpell : SpellCooldownInfo where
+  id := 101
+  category := 7
+  attributes := 0
+  attributesEx3 := 0
+  recoveryTime := 2000
+  categoryRecoveryTime := 3000
+  startRecoveryCategory := 0
+  startRecoveryTime := 1500
+
+/-- Fixture: an ordinary timed spell with no category, so the
+two-key check (CD-2) reads the spell key alone. -/
+def noCatSpell : SpellCooldownInfo where
+  id := 102
+  category := 0
+  attributes := 0
+  attributesEx3 := 0
+  recoveryTime := 2000
+  categoryRecoveryTime := 0
+  startRecoveryCategory := 0
+  startRecoveryTime := 1500
+
+/-- Fixture: a passive spell (CD-4), for the forced-add bypass. -/
+def passiveSpell : SpellCooldownInfo where
+  id := 103
+  category := 0
+  attributes := 0x40
+  attributesEx3 := 0
+  recoveryTime := 2000
+  categoryRecoveryTime := 0
+  startRecoveryCategory := 0
+  startRecoveryTime := 0
+
+/-! ## Recorded constants -/
+
+/-- The gate failure code stays exactly `FAILED_NOT_READY = 60`
+(GCD-5). -/
+theorem failedNotReady_eq : failedNotReady = 60 := rfl
+
+/-- EXC-GATE-7 stays exactly the named `FAILED_DONT_REPORT = 23`
+record. It is recorded here and in the model, and deliberately
+never unified with the gate result by any theorem in this file
+(`castGate_ne_some_excGate7` pins the Rust side only). -/
+theorem excGate7FailedDontReport_eq : excGate7FailedDontReport = 23 := rfl
+
+/-- The two spell-mod op ids (GCD-2): COOLDOWN 11 and
+GLOBAL_COOLDOWN 21. -/
+theorem spellmod_ids :
+    spellmodCooldown = 11 ∧ spellmodGlobalCooldown = 21 := ⟨rfl, rfl⟩
+
+/-- The `Nat`-time scope bound is 2^32 milliseconds. -/
+theorem u32Span_eq : u32Span = 2 ^ 32 := by norm_num [u32Span]
+
+/-- The category key tag is the high bit. -/
+theorem categoryKeyTag_eq : categoryKeyTag = 0x8000_0000 := rfl
+
+/-- A plain timed entry is never permanent and records no item,
+category, or spell (Rust `CooldownEntry::timed`). -/
+theorem timedEntry_fields (expiry : Nat) :
+    timedEntry expiry = ⟨expiry, 0, false, 0, 0⟩ := rfl
+
+/-! ## Store algebra (`lookup`/`insert`/`remove`) -/
+
+/-- Lookup in the empty store finds nothing. -/
+theorem lookup_emptyStore (c k : Nat) : lookup emptyStore c k = none := by
+  simp [lookup, emptyStore]
+
+/-- Lookup at the just-inserted key returns the inserted entry
+(`HashMap::insert` then `get`). -/
+theorem lookup_insert_self (s : Store) (c k : Nat) (e : Entry) :
+    lookup (insert s c k e) c k = some e := by
+  simp [lookup, insert]
+
+/-- After removal the key is gone. -/
+theorem lookup_remove_self (s : Store) (c k : Nat) :
+    lookup (remove s c k) c k = none := by
+  simp only [lookup, remove, Option.map_eq_none_iff, List.find?_eq_none,
+    List.mem_filter]
+  intro a ha hmatch
+  simp_all
+
+/-- Removal at one key does not change lookup at any other key:
+the filter only drops the removed key, which the other lookup
+never matches. -/
+theorem lookup_remove_other (s : Store) (c k c' k' : Nat)
+    (h : ¬(c' = c ∧ k' = k)) :
+    lookup (remove s c k) c' k' = lookup s c' k' := by
+  induction s with
+  | nil => rfl
+  | cons a t ih =>
+      by_cases hrem : (a.1 == c && a.2.1 == k) = true
+      · have hremP : a.1 = c ∧ a.2.1 = k := by simpa using hrem
+        have hfindP : ¬(a.1 = c' ∧ a.2.1 = k') := by
+          rintro ⟨h1, h2⟩
+          exact h ⟨by rw [← h1, hremP.1], by rw [← h2, hremP.2]⟩
+        have hfind : (a.1 == c' && a.2.1 == k') = false := by
+          simpa using hfindP
+        simp only [remove, List.filter_cons, hrem, Bool.not_true,
+          lookup, List.find?_cons, hfind]
+        exact ih
+      · have hremF : (a.1 == c && a.2.1 == k) = false := by simp_all
+        by_cases hfind : (a.1 == c' && a.2.1 == k') = true
+        · simp only [remove, List.filter_cons, hremF, Bool.not_false,
+            ite_true, lookup, List.find?_cons, hfind]
+        · have hfindF : (a.1 == c' && a.2.1 == k') = false := by simp_all
+          simp only [remove, List.filter_cons, hremF, Bool.not_false,
+            ite_true, lookup, List.find?_cons, hfindF]
+          exact ih
+
+/-- Insertion at one key does not change lookup at any other key. -/
+theorem lookup_insert_other (s : Store) (c k c' k' : Nat) (e : Entry)
+    (h : ¬(c' = c ∧ k' = k)) :
+    lookup (insert s c k e) c' k' = lookup s c' k' := by
+  have hheadP : ¬(c = c' ∧ k = k') := by
+    rintro ⟨h1, h2⟩
+    exact h ⟨h1.symm, h2.symm⟩
+  have hhead : (c == c' && k == k') = false := by simpa using hheadP
+  simp only [insert, lookup, List.find?_cons, hhead]
+  exact lookup_remove_other s c k c' k' h
+
+/-- Overwrite, not max (store level): inserting twice at one key
+keeps the second entry exactly, whatever expiries say. -/
+theorem lookup_insert_insert (s : Store) (c k : Nat) (e1 e2 : Entry) :
+    lookup (insert (insert s c k e1) c k e2) c k = some e2 :=
+  lookup_insert_self _ _ _ _
+
+/-- Login seeding drops the caster wholesale: no key of that caster
+survives `dropCaster`. -/
+theorem lookup_dropCaster (s : Store) (c k : Nat) :
+    lookup (dropCaster s c) c k = none := by
+  simp only [dropCaster, lookup, Option.map_eq_none_iff,
+    List.find?_eq_none, List.mem_filter]
+  intro a ha hmatch
+  simp_all
+
+/-- Every category key carries the high-bit tag, so it is at least
+the tag value. -/
+theorem categoryKeyTag_le_categoryKey (cat : Nat) :
+    categoryKeyTag ≤ categoryKey cat := by
+  simp only [categoryKey]
+  exact Nat.right_le_or
+
+/-- A spell id below the tag never collides with a category key.
+Every 1.12.1 spell id satisfies this by a wide margin; the add-path
+lookup theorems take the resulting disequality as a hypothesis. -/
+theorem ne_categoryKey_of_lt_tag {id cat : Nat}
+    (h : id < categoryKeyTag) : id ≠ categoryKey cat := by
+  intro heq
+  have hge := categoryKeyTag_le_categoryKey cat
+  omega
+
+/-! ## CD-1 boundary strictness: `entryActive` -/
+
+/-- CD-1 characterization: active exactly when permanent or the
+clock is still strictly before expiry. -/
+theorem entryActive_eq_true_iff (now : Nat) (e : Entry) :
+    entryActive now e = true ↔ e.permanent = true ∨ now < e.expiryMs := by
+  simp [entryActive]
+
+/-- CD-1 characterization, inactive side: not permanent and the
+clock has reached expiry. -/
+theorem entryActive_eq_false_iff (now : Nat) (e : Entry) :
+    entryActive now e = false ↔
+      e.permanent = false ∧ e.expiryMs ≤ now := by
+  simp [entryActive]
+
+/-- Permanent entries are always active, at every clock value,
+in particular arbitrarily far past their recorded expiry (CD-1,
+CD-6 holds). -/
+theorem entryActive_of_permanent (now : Nat) (e : Entry)
+    (h : e.permanent = true) : entryActive now e = true := by
+  simp [entryActive, h]
+
+/-- Before expiry every entry blocks, permanent or not. -/
+theorem entryActive_of_lt_expiry {now : Nat} {e : Entry}
+    (h : now < e.expiryMs) : entryActive now e = true := by
+  simp [entryActive, h]
+
+/-- At its own expiry instant an entry blocks exactly when it is
+permanent: the timed half has already switched off. -/
+theorem entryActive_at_own_expiry (e : Entry) :
+    entryActive e.expiryMs e = e.permanent := by
+  simp [entryActive]
+
+/-- Boundary DENIED (timed entry): one millisecond before expiry
+the entry still blocks. -/
+theorem entryActive_expiry_sub_one {e : Entry}
+    (hp : e.permanent = false) (he : 1 ≤ e.expiryMs) :
+    entryActive (e.expiryMs - 1) e = true := by
+  simp [entryActive, hp]
+  omega
+
+/-- Boundary ALLOWED (timed entry): at the expiry instant the
+entry no longer blocks (strict `>`, CD-1). -/
+theorem entryActive_at_expiry_of_not_permanent {e : Entry}
+    (hp : e.permanent = false) :
+    entryActive e.expiryMs e = false := by
+  simp [entryActive, hp]
+
+/-- Boundary pair for plain timed entries, stated on the entry
+constructor CD4 traces step: expiry − 1 blocks, expiry does not. -/
+theorem timedEntry_boundary (expiry : Nat) (h : 1 ≤ expiry) :
+    entryActive (expiry - 1) (timedEntry expiry) = true ∧
+      entryActive expiry (timedEntry expiry) = false := by
+  constructor
+  · simp [entryActive, timedEntry]
+    omega
+  · simp [entryActive, timedEntry]
+
+/-- A missing entry never blocks (either lookup key). -/
+theorem optionActive_none (now : Nat) : optionActive now none = false :=
+  rfl
+
+/-- A present permanent entry blocks through the lookup form, at
+every clock value. -/
+theorem optionActive_of_permanent (now : Nat) (e : Entry)
+    (h : e.permanent = true) : optionActive now (some e) = true :=
+  entryActive_of_permanent now e h
+
+/-- Activity is antitone in the clock: an entry active at a later
+time was active at every earlier time. -/
+theorem entryActive_antitone_now {n1 n2 : Nat} (h : n1 ≤ n2) (e : Entry)
+    (ht : entryActive n2 e = true) : entryActive n1 e = true := by
+  rcases (entryActive_eq_true_iff n2 e).mp ht with hp | he
+  · exact (entryActive_eq_true_iff n1 e).mpr (Or.inl hp)
+  · exact (entryActive_eq_true_iff n1 e).mpr (Or.inr (by omega))
+
+/-- Once inactive, forever inactive (same entry, clock only moves
+forward): expiry is terminal. Contrapositive of antitonicity. -/
+theorem entryActive_eq_false_mono_now {n1 n2 : Nat} (h : n1 ≤ n2)
+    (e : Entry) (hf : entryActive n1 e = false) :
+    entryActive n2 e = false := by
+  cases h2 : entryActive n2 e with
+  | false => rfl
+  | true =>
+      have h1 := entryActive_antitone_now h e h2
+      rw [hf] at h1
+      simp at h1
+
+/-- Lookup-form antitonicity in the clock. -/
+theorem optionActive_antitone_now {n1 n2 : Nat} (h : n1 ≤ n2)
+    (o : Option Entry) (ht : optionActive n2 o = true) :
+    optionActive n1 o = true := by
+  cases o with
+  | none => simp [optionActive] at ht
+  | some e => exact entryActive_antitone_now h e ht
+
+/-- Lookup-form terminal expiry. -/
+theorem optionActive_eq_false_mono_now {n1 n2 : Nat} (h : n1 ≤ n2)
+    (o : Option Entry) (hf : optionActive n1 o = false) :
+    optionActive n2 o = false := by
+  cases h2 : optionActive n2 o with
+  | false => rfl
+  | true =>
+      have h1 := optionActive_antitone_now h o h2
+      rw [hf] at h1
+      simp at h1
+
+/-- Activity is monotone in the expiry (same permanent flag):
+pushing expiry later never unblocks a blocked attempt. -/
+theorem entryActive_mono_expiry {n : Nat} {e1 e2 : Entry}
+    (hp : e1.permanent = e2.permanent) (he : e1.expiryMs ≤ e2.expiryMs)
+    (ht : entryActive n e1 = true) : entryActive n e2 = true := by
+  rcases (entryActive_eq_true_iff n e1).mp ht with hp1 | he1
+  · exact (entryActive_eq_true_iff n e2).mpr
+      (Or.inl (by rw [← hp]; exact hp1))
+  · exact (entryActive_eq_true_iff n e2).mpr (Or.inr (by omega))
+
+/-! ## GCD counter boundary: `gcdActive` -/
+
+/-- The GCD gate characterization: blocking exactly while the
+clock is strictly before `gcd_until`. -/
+theorem gcdActive_eq_true_iff (u now : Nat) :
+    gcdActive u now = true ↔ now < u := by
+  simp [gcdActive]
+
+/-- Boundary ALLOWED for `gcd_until`: at `now = gcd_until` the
+cast is allowed (strict `>`, `cast.rs:124-127`). -/
+theorem gcdActive_self (u : Nat) : gcdActive u u = false := by
+  simp [gcdActive]
+
+/-- Boundary DENIED for `gcd_until`: one millisecond before, the
+GCD still blocks. -/
+theorem gcdActive_sub_one {u : Nat} (h : 1 ≤ u) :
+    gcdActive u (u - 1) = true := by
+  simp [gcdActive]
+  omega
+
+/-- At or past `gcd_until` the GCD never blocks. -/
+theorem gcdActive_eq_false_of_le {u now : Nat} (h : u ≤ now) :
+    gcdActive u now = false := by
+  simp [gcdActive, h]
+
+/-- The never-armed counter (`0`, the Rust default) never blocks. -/
+theorem gcdActive_zero (now : Nat) : gcdActive 0 now = false := by
+  simp [gcdActive]
+
+/-- GCD blocking is antitone in the clock. -/
+theorem gcdActive_antitone_now {n1 n2 u : Nat} (h : n1 ≤ n2)
+    (ht : gcdActive u n2 = true) : gcdActive u n1 = true := by
+  simp [gcdActive] at ht ⊢
+  omega
+
+/-- Once the GCD has lapsed it stays lapsed (fixed counter). -/
+theorem gcdActive_eq_false_mono_now {n1 n2 u : Nat} (h : n1 ≤ n2)
+    (hf : gcdActive u n1 = false) : gcdActive u n2 = false := by
+  cases h2 : gcdActive u n2 with
+  | false => rfl
+  | true =>
+      have h1 := gcdActive_antitone_now h h2
+      rw [hf] at h1
+      simp at h1
+
+/-- GCD blocking is monotone in the counter: a later `gcd_until`
+blocks whenever an earlier one does. -/
+theorem gcdActive_mono_until {u1 u2 n : Nat} (h : u1 ≤ u2)
+    (ht : gcdActive u1 n = true) : gcdActive u2 n = true := by
+  simp [gcdActive] at ht ⊢
+  omega
+
+/-! ## GCD-2/GCD-4 spell-mod arithmetic: `moddedDuration` -/
+
+/-- Spell-mod composition factors: flat adds first, then the
+percent scales the shifted base, `(base + flat) * (1 + pct/100)`
+(Rust `spell_mod_apply`). No monotonicity in `raw` is claimed from
+this: at `pct < -100` the factor is negative, so a larger raw
+duration can mod down further; only `now`-monotonicity of the
+resulting expiries holds in general. -/
+theorem spellModApply_factor (base : Rat) (flat pct : Int) :
+    spellModApply base flat pct =
+      (base + (flat : Rat)) * (1 + (pct : Rat) / 100) := by
+  unfold spellModApply
+  ring
+
+/-- The truncating cast of a natural value is itself. -/
+theorem truncToNat_natCast (n : Nat) : truncToNat (n : Rat) = n := by
+  simp [truncToNat, ratFloor]
+
+/-- GCD-4: a non-player caster gets the raw duration back, whatever
+sums the caller collected. -/
+theorem moddedDuration_of_not_player (sp : SpellCooldownInfo)
+    (mods : SpellModSums) (raw : Nat) :
+    moddedDuration false sp mods raw = raw := by
+  simp [moddedDuration, truncToNat, ratFloor]
+
+/-- The ignore-caster-modifiers bit also returns the raw duration,
+for either caster kind. -/
+theorem moddedDuration_of_ignoresCasterMods (sp : SpellCooldownInfo)
+    (mods : SpellModSums) (raw : Nat) (ip : Bool)
+    (h : ignoresCasterMods sp = true) :
+    moddedDuration ip sp mods raw = raw := by
+  simp [moddedDuration, h, truncToNat, ratFloor]
+
+/-- Zero collected sums leave a player duration unchanged. -/
+theorem moddedDuration_of_zero_mods (sp : SpellCooldownInfo) (raw : Nat) :
+    moddedDuration true sp ⟨0, 0⟩ raw = raw := by
+  simp [moddedDuration, spellModApply, truncToNat, ratFloor]
+
+/-- Flat-mod pin by computation: `+100` flat on a 1000 ms raw value
+gives 1100 for a player caster. This is the mod the hold asymmetry
+pins below distinguish between applied and unapplied. -/
+theorem moddedDuration_flat_pin :
+    moddedDuration true holdSpell ⟨100, 0⟩ 1000 = 1100 := by
+  norm_num [moddedDuration, holdSpell, ignoresCasterMods, spellModApply,
+    truncToNat, ratFloor, attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-9 pin (Rust side only): a flat sum that drives the value
+negative floors to `0` through the Rust-only `.max(0.0)` tail. C++
+has no such floor on the cooldown path; this theorem asserts the
+modeled Rust value and does not close that gap. -/
+theorem moddedDuration_floor_zero_pin :
+    moddedDuration true plainSpell ⟨-3000, 0⟩ 2000 = 0 := by
+  norm_num [moddedDuration, plainSpell, ignoresCasterMods, spellModApply,
+    truncToNat, ratFloor, attrEx3IgnoreCasterModifiers]
+
+/-- GCD-2 for non-players: the GCD duration is the raw
+`start_recovery_time`. -/
+theorem gcdDuration_of_not_player (sp : SpellCooldownInfo)
+    (mods : SpellModSums) :
+    gcdDuration false sp mods = sp.startRecoveryTime :=
+  moddedDuration_of_not_player sp mods sp.startRecoveryTime
+
+/-! ## GCD-1/GCD-3 arming: `armGcd`, ordering and overwrite -/
+
+/-- GCD-1: triggered casts skip the GCD entirely — the counter is
+returned unchanged, whatever the spell would have armed. -/
+theorem armGcd_of_triggered (g now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums) :
+    armGcd g now true ip sp mods = g := by
+  simp [armGcd]
+
+/-- EXC-GCD-6 pin (Rust side only): a spell with
+`start_recovery_time = 0` arms nothing, even untriggered, so a
+`+flat` GCD mod on such a spell is discarded by this gate. C++
+records a GCD whenever the category is nonzero; the gap stays
+named at `armGcd` and is not closed here. -/
+theorem armGcd_of_startRecoveryTime_zero (g now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (h : sp.startRecoveryTime = 0) :
+    armGcd g now false ip sp mods = g := by
+  simp [armGcd, h]
+
+/-- GCD-1/GCD-3 armed value: `now + gcd`, exactly, with no reference
+to the previous counter. -/
+theorem armGcd_armed (g now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (h : sp.startRecoveryTime ≠ 0) :
+    armGcd g now false ip sp mods = now + gcdDuration ip sp mods := by
+  simp [armGcd, h]
+
+/-- Monotonicity of expiry in `now` (GCD counter): arming the same
+cast later never gives an earlier `gcd_until`. The triggered and
+zero-time branches are constant; the armed branch adds a duration
+that does not depend on `now`. -/
+theorem armGcd_mono_now (g : Nat) (tr ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums) {n1 n2 : Nat}
+    (h : n1 ≤ n2) :
+    armGcd g n1 tr ip sp mods ≤ armGcd g n2 tr ip sp mods := by
+  unfold armGcd
+  split_ifs <;> omega
+
+/-- Ordering: an armed `gcd_until` is never before the arming
+instant. -/
+theorem now_le_armGcd_armed (g now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (h : sp.startRecoveryTime ≠ 0) :
+    now ≤ armGcd g now false ip sp mods := by
+  rw [armGcd_armed g now ip sp mods h]
+  omega
+
+/-- Ordering boundary: the armed counter equals the arming instant
+exactly when the duration modded down to `0` — the cast is then
+immediately re-castable (GCD-3 floor outcome). -/
+theorem armGcd_armed_eq_now_iff (g now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (h : sp.startRecoveryTime ≠ 0) :
+    armGcd g now false ip sp mods = now ↔ gcdDuration ip sp mods = 0 := by
+  rw [armGcd_armed g now ip sp mods h]
+  omega
+
+/-- With a positive modded duration, the just-armed GCD blocks an
+immediate recast at the same instant. -/
+theorem gcdActive_armGcd_of_pos (g now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (hs : sp.startRecoveryTime ≠ 0) (h : 0 < gcdDuration ip sp mods) :
+    gcdActive (armGcd g now false ip sp mods) now = true := by
+  rw [armGcd_armed g now ip sp mods hs]
+  simp [gcdActive]
+  omega
+
+/-- With a zero modded duration, the overwrite still happens and
+leaves `gcd_until = now`, which the strict gate reads as ready. -/
+theorem gcdActive_armGcd_of_zero (g now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (hs : sp.startRecoveryTime ≠ 0) (h : gcdDuration ip sp mods = 0) :
+    gcdActive (armGcd g now false ip sp mods) now = false := by
+  rw [armGcd_armed g now ip sp mods hs, h]
+  simp [gcdActive]
+
+/-- Overwrite, not max (GCD counter): the armed value does not
+depend on the previous counter at all. -/
+theorem armGcd_armed_independent (g1 g2 now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (h : sp.startRecoveryTime ≠ 0) :
+    armGcd g1 now false ip sp mods = armGcd g2 now false ip sp mods := by
+  rw [armGcd_armed g1 now ip sp mods h, armGcd_armed g2 now ip sp mods h]
+
+/-- Overwrite-not-max pin by computation: a counter at 10000 is
+overwritten *down* to `100 + 1500 = 1600` by a fresh cast (never
+maxed with the old value). -/
+theorem armGcd_shrink_pin :
+    armGcd 10000 100 false false holdSpell ⟨0, 0⟩ = 1600 := by
+  norm_num [armGcd, gcdDuration, moddedDuration, holdSpell, truncToNat,
+    ratFloor]
+
+/-- Zero-duration overwrite pin: a `-1500` flat GCD mod on a 1500 ms
+base arms `gcd_until = now`, shrinking a 9999 counter to ready. -/
+theorem armGcd_zero_duration_pin :
+    armGcd 9999 5000 false true plainSpell ⟨-1500, 0⟩ = 5000 := by
+  norm_num [armGcd, gcdDuration, moddedDuration, plainSpell, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers]
+
+/-! ## CD-2 two-key check: `hasCooldown` -/
+
+/-- The empty store blocks nothing, through either key. -/
+theorem hasCooldown_emptyStore (now c : Nat) (sp : SpellCooldownInfo)
+    (ie : Option Nat) (rows : List ItemSpellRow) :
+    hasCooldown emptyStore now c sp ie rows = false := by
+  simp [hasCooldown, optionActive, lookup, emptyStore]
+
+/-- An active spell-key entry blocks, whatever the category key
+says. -/
+theorem hasCooldown_of_spell_active (s : Store) (now c : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (ht : optionActive now (lookup s c sp.id) = true) :
+    hasCooldown s now c sp ie rows = true := by
+  simp [hasCooldown, ht]
+
+/-- An active entry under a nonzero effective category blocks,
+whatever the spell key says. The effective category is the CD-3
+picked one. -/
+theorem hasCooldown_of_category_active (s : Store) (now c : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (hcat : (cooldownDurations sp ie rows).category ≠ 0)
+    (ht : optionActive now
+      (lookup s c (categoryKey (cooldownDurations sp ie rows).category)) =
+        true) :
+    hasCooldown s now c sp ie rows = true := by
+  simp [hasCooldown, ht, hcat]
+
+/-- Both keys inactive (or no effective category) means no block. -/
+theorem hasCooldown_eq_false_of_inactive (s : Store) (now c : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (h1 : optionActive now (lookup s c sp.id) = false)
+    (h2 : (cooldownDurations sp ie rows).category = 0 ∨
+      optionActive now
+        (lookup s c (categoryKey (cooldownDurations sp ie rows).category)) =
+          false) :
+    hasCooldown s now c sp ie rows = false := by
+  rcases h2 with hc | hc <;> simp [hasCooldown, h1, hc]
+
+/-- The two-key check is antitone in the clock for a fixed store:
+blocking later implies blocking earlier, through whichever key
+blocked. -/
+theorem hasCooldown_antitone_now {n1 n2 : Nat} (h : n1 ≤ n2)
+    (s : Store) (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+    (rows : List ItemSpellRow)
+    (ht : hasCooldown s n2 c sp ie rows = true) :
+    hasCooldown s n1 c sp ie rows = true := by
+  simp only [hasCooldown] at ht ⊢
+  cases hsp : optionActive n2 (lookup s c sp.id) with
+  | true =>
+      have h1 := optionActive_antitone_now h (lookup s c sp.id) hsp
+      simp [h1]
+  | false =>
+      simp only [hsp, Bool.false_or, Bool.and_eq_true] at ht
+      obtain ⟨hcat, hact⟩ := ht
+      have hcatP : (cooldownDurations sp ie rows).category ≠ 0 :=
+        of_decide_eq_true hcat
+      have h1 := optionActive_antitone_now h _ hact
+      simp [hcatP, h1]
+
+/-- Once the two-key check passes for a fixed store, it keeps
+passing as the clock advances. -/
+theorem hasCooldown_eq_false_mono_now {n1 n2 : Nat} (h : n1 ≤ n2)
+    (s : Store) (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+    (rows : List ItemSpellRow)
+    (hf : hasCooldown s n1 c sp ie rows = false) :
+    hasCooldown s n2 c sp ie rows = false := by
+  cases h2 : hasCooldown s n2 c sp ie rows with
+  | false => rfl
+  | true =>
+      have h1 := hasCooldown_antitone_now h s c sp ie rows h2
+      rw [hf] at h1
+      simp at h1
+
+/-- A permanent entry at the spell key blocks at every clock
+value: the permanent half of CD-1 lifted through CD-2. -/
+theorem hasCooldown_insert_permanent (s : Store) (now c : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (e : Entry) (hp : e.permanent = true) :
+    hasCooldown (insert s c sp.id e) now c sp ie rows = true := by
+  apply hasCooldown_of_spell_active
+  rw [lookup_insert_self]
+  exact optionActive_of_permanent now e hp
+
+/-! ## GCD-5 cast gate: `castGate` -/
+
+/-- Triggered casts bypass the gate entirely, whatever both
+counters say. -/
+theorem castGate_of_triggered (gu now : Nat) (s : Store) (c : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow) :
+    castGate gu now true s c sp ie rows = none := by
+  simp [castGate]
+
+/-- An active GCD alone denies a non-triggered cast with
+`FAILED_NOT_READY`. -/
+theorem castGate_denied_of_gcd (gu now : Nat) (s : Store) (c : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (h : now < gu) :
+    castGate gu now false s c sp ie rows = some failedNotReady := by
+  simp [castGate, gcdActive, h]
+
+/-- An active cooldown alone denies a non-triggered cast with
+`FAILED_NOT_READY`. -/
+theorem castGate_denied_of_cooldown (gu now : Nat) (s : Store) (c : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (h : hasCooldown s now c sp ie rows = true) :
+    castGate gu now false s c sp ie rows = some failedNotReady := by
+  simp [castGate, h]
+
+/-- Both halves inactive means the gate passes (`none`; other cast
+gates are outside the seam). -/
+theorem castGate_allowed_of_inactive (gu now : Nat) (s : Store) (c : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (hg : gcdActive gu now = false)
+    (hc : hasCooldown s now c sp ie rows = false) :
+    castGate gu now false s c sp ie rows = none := by
+  simp [castGate, hg, hc]
+
+/-- GCD-5 single-code property: any denial this gate produces is
+`FAILED_NOT_READY` and no other code. -/
+theorem castGate_some_code (gu now : Nat) (tr : Bool) (s : Store) (c x : Nat)
+    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (h : castGate gu now tr s c sp ie rows = some x) :
+    x = failedNotReady := by
+  by_cases hc : (!tr && (gcdActive gu now ||
+      hasCooldown s now c sp ie rows)) = true
+  · simp [castGate, hc] at h
+    exact h.symm
+  · simp [castGate, hc] at h
+
+/-- EXC-GATE-7 pin (Rust side only): the gate never returns
+`FAILED_DONT_REPORT` (23). C++ returns it for cooldown-on-event
+spells at this gate; the Rust code exists but is unused there. The
+gap stays named and unclosed. -/
+theorem castGate_ne_some_excGate7 (gu now : Nat) (tr : Bool) (s : Store)
+    (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+    (rows : List ItemSpellRow) :
+    castGate gu now tr s c sp ie rows ≠ some excGate7FailedDontReport := by
+  intro h
+  have hc := castGate_some_code gu now tr s c excGate7FailedDontReport sp ie
+    rows h
+  simp [failedNotReady, excGate7FailedDontReport] at hc
+
+/-- Gate boundary DENIED on `gcd_until` alone (empty store): at
+`expiry - 1` the cast fails. This is the trace step CD4 checks. -/
+theorem castGate_gcd_boundary_denied (e c : Nat) (sp : SpellCooldownInfo)
+    (ie : Option Nat) (rows : List ItemSpellRow) (he : 1 ≤ e) :
+    castGate e (e - 1) false emptyStore c sp ie rows =
+      some failedNotReady := by
+  simp [castGate, gcdActive]
+  omega
+
+/-- Gate boundary ALLOWED on `gcd_until` alone (empty store): at
+`expiry` the cast passes this gate. -/
+theorem castGate_gcd_boundary_allowed (e c : Nat) (sp : SpellCooldownInfo)
+    (ie : Option Nat) (rows : List ItemSpellRow) :
+    castGate e e false emptyStore c sp ie rows = none := by
+  simp [castGate, gcdActive, hasCooldown, optionActive, lookup, emptyStore]
+
+/-- Gate boundary DENIED on a timed entry: with `gcd_until = 0` and
+one timed spell-key entry, an attempt at `expiry - 1` fails. -/
+theorem castGate_entry_boundary_denied (expiry : Nat) (h : 1 ≤ expiry) :
+    castGate 0 (expiry - 1) false
+        (insert emptyStore 42 102 (timedEntry expiry)) 42 noCatSpell none
+        [] = some failedNotReady := by
+  simp [castGate, gcdActive, hasCooldown, optionActive, entryActive,
+    timedEntry, cooldownDurations, noCatSpell, lookup, insert, remove,
+    emptyStore]
+  omega
+
+/-- Gate boundary ALLOWED on a timed entry: the same attempt at
+`expiry` passes this gate (strict CD-1 inequality, end to end). -/
+theorem castGate_entry_boundary_allowed (expiry : Nat) :
+    castGate 0 expiry false
+        (insert emptyStore 42 102 (timedEntry expiry)) 42 noCatSpell none
+        [] = none := by
+  simp [castGate, gcdActive, hasCooldown, optionActive, entryActive,
+    timedEntry, cooldownDurations, noCatSpell, lookup, insert, remove,
+    emptyStore]
+
+/-! ## CD-5 unexpired guard: no refresh -/
+
+/-- With no spell-key entry the guard never blocks. -/
+theorem unexpiredGuardBlocks_of_none (s : Store) (now c sid : Nat)
+    (h : lookup s c sid = none) :
+    unexpiredGuardBlocks s now c sid = false := by
+  simp [unexpiredGuardBlocks, h]
+
+/-- A non-permanent spell-key entry whose own expiry is still in
+the future blocks the add (CD-5, spell half). -/
+theorem unexpiredGuardBlocks_of_unexpired (s : Store) (now c sid : Nat)
+    (e : Entry) (h : lookup s c sid = some e) (hp : e.permanent = false)
+    (he : now < e.expiryMs) :
+    unexpiredGuardBlocks s now c sid = true := by
+  simp [unexpiredGuardBlocks, h, hp, he]
+
+/-- A non-permanent spell-key entry whose recorded category is
+still active blocks the add (CD-5, category half, full CD-1 test). -/
+theorem unexpiredGuardBlocks_of_category_active (s : Store) (now c sid : Nat)
+    (e : Entry) (h : lookup s c sid = some e) (hp : e.permanent = false)
+    (hc : e.category ≠ 0)
+    (ha : optionActive now (lookup s c (categoryKey e.category)) = true) :
+    unexpiredGuardBlocks s now c sid = true := by
+  simp [unexpiredGuardBlocks, h, hp, hc, ha]
+
+/-- A permanent spell-key hold never blocks the add: the guard only
+protects running timed entries. -/
+theorem unexpiredGuardBlocks_of_permanent (s : Store) (now c sid : Nat)
+    (e : Entry) (h : lookup s c sid = some e) (hp : e.permanent = true) :
+    unexpiredGuardBlocks s now c sid = false := by
+  simp [unexpiredGuardBlocks, h, hp]
+
+/-- An expired spell-key entry with no live recorded category does
+not block: the add may proceed and overwrite. -/
+theorem unexpiredGuardBlocks_of_expired (s : Store) (now c sid : Nat)
+    (e : Entry) (h : lookup s c sid = some e) (hp : e.permanent = false)
+    (he : e.expiryMs ≤ now)
+    (h2 : e.category = 0 ∨
+      optionActive now (lookup s c (categoryKey e.category)) = false) :
+    unexpiredGuardBlocks s now c sid = false := by
+  rcases h2 with hc | hc <;> simp [unexpiredGuardBlocks, h, hp, he, hc]
+
+/-- Guard no-refresh, plain path: when the guard blocks, the add
+returns the store untouched (for any forced value; the passive
+branch returns `s` too). A triggered recast therefore never
+refreshes its own running cooldown. -/
+theorem addCooldowns_eq_self_of_guard (s : Store) (now c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (cm : SpellModSums) (f : Option Nat)
+    (h : unexpiredGuardBlocks s now c sp.id = true) :
+    addCooldowns s now c ip sp cm f = s := by
+  unfold addCooldowns
+  split_ifs <;> simp_all
+
+/-- Guard no-refresh, item path. -/
+theorem addCooldownsItem_eq_self_of_guard (s : Store) (now c : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (ie : Nat)
+    (rows : List ItemSpellRow) (cm : SpellModSums)
+    (h : unexpiredGuardBlocks s now c sp.id = true) :
+    addCooldownsItem s now c ip sp ie rows cm = s := by
+  unfold addCooldownsItem
+  split_ifs <;> simp_all
+
+/-- No-refresh made concrete at the guarded key: the running entry
+(and thus its expiry) is identical after the blocked add attempt. -/
+theorem lookup_addCooldowns_of_guard (s : Store) (now c c' k : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (f : Option Nat) (h : unexpiredGuardBlocks s now c sp.id = true) :
+    lookup (addCooldowns s now c ip sp cm f) c' k = lookup s c' k := by
+  rw [addCooldowns_eq_self_of_guard s now c ip sp cm f h]
+
+/-- CD-4: an unforced add of a passive spell records nothing. -/
+theorem addCooldowns_eq_self_of_passive (s : Store) (now c : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (h : isPassive sp = true) :
+    addCooldowns s now c ip sp cm none = s := by
+  simp [addCooldowns, h]
+
+/-- CD-4: the item add of a passive spell records nothing. -/
+theorem addCooldownsItem_eq_self_of_passive (s : Store) (now c : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (ie : Nat)
+    (rows : List ItemSpellRow) (cm : SpellModSums)
+    (h : isPassive sp = true) :
+    addCooldownsItem s now c ip sp ie rows cm = s := by
+  simp [addCooldownsItem, h]
+
+/-- CD-4 forced bypass pin: a forced add of a passive spell does
+record, timed (`permanent = false`) with the forced recovery in
+place of the spell's own. -/
+theorem addCooldowns_forced_passive_pin :
+    lookup (addCooldowns emptyStore 5000 42 false passiveSpell ⟨0, 0⟩
+        (some 4000)) 42 103 = some ⟨9000, 0, false, 0, 103⟩ := by
+  norm_num [addCooldowns, passiveSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- The same passive spell unforced records nothing at all. -/
+theorem addCooldowns_passive_pin :
+    addCooldowns emptyStore 5000 42 false passiveSpell ⟨0, 0⟩ none =
+      emptyStore := by
+  norm_num [addCooldowns, passiveSpell, isPassive, attrPassive]
+
+/-! ## CD-3 duration pick: `cooldownDurations` -/
+
+/-- With no cast item the pick is exactly the spell's own fields,
+item id `0`. -/
+theorem cooldownDurations_of_none (sp : SpellCooldownInfo)
+    (rows : List ItemSpellRow) :
+    cooldownDurations sp none rows =
+      ⟨sp.recoveryTime, sp.category, sp.categoryRecoveryTime, 0⟩ := by
+  simp [cooldownDurations]
+
+/-- With a cast item but no matching item-spell row, the pick falls
+through to the spell's own fields and discards the item id too. -/
+theorem cooldownDurations_of_no_row (sp : SpellCooldownInfo) (ie : Nat)
+    (rows : List ItemSpellRow) (h : pickItemSpellRow rows sp.id = none) :
+    cooldownDurations sp (some ie) rows =
+      ⟨sp.recoveryTime, sp.category, sp.categoryRecoveryTime, 0⟩ := by
+  simp [cooldownDurations, h]
+
+/-- Item overrides pin: nonnegative item cooldown and category
+cooldown and a nonzero item category all override the spell. -/
+theorem cooldownDurations_item_pin :
+    cooldownDurations plainSpell (some 999) [⟨101, 500, 9, 600⟩] =
+      ⟨500, 9, 600, 999⟩ := by
+  norm_num [cooldownDurations, pickItemSpellRow, plainSpell]
+
+/-- No-override sentinels pin: negative item cooldowns and a zero
+item category leave the spell fields in place (item id kept). -/
+theorem cooldownDurations_item_sentinels_pin :
+    cooldownDurations plainSpell (some 999) [⟨101, -1, 0, -1⟩] =
+      ⟨2000, 7, 3000, 999⟩ := by
+  norm_num [cooldownDurations, pickItemSpellRow, plainSpell]
+
+/-- A row for a different spell does not match: full fall-through,
+item id discarded. -/
+theorem cooldownDurations_other_row_pin :
+    cooldownDurations plainSpell (some 999) [⟨55, 500, 9, 600⟩] =
+      ⟨2000, 7, 3000, 0⟩ := by
+  norm_num [cooldownDurations, pickItemSpellRow, plainSpell]
+
+/-! ## Add-path expiries: `expiry = now + duration` -/
+
+/-- Plain add, spell entry: with the add not blocked and both the
+raw and modded recoveries positive, the spell key holds exactly
+`now + moddedDuration recovery` afterwards, permanent exactly for
+cooldown-on-event spells. In particular the written expiry is
+`now` plus a `now`-independent duration — the `now`-monotonicity
+of written expiries. The key disequality hypothesis keeps the
+later category insert off the spell key. -/
+theorem addCooldowns_spell_lookup (s : Store) (now c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (hpass : isPassive sp = false)
+    (hguard : unexpiredGuardBlocks s now c sp.id = false)
+    (hrec : 0 < sp.recoveryTime)
+    (hmod : 0 < moddedDuration ip sp cm sp.recoveryTime)
+    (hkey : sp.id ≠ categoryKey sp.category) :
+    lookup (addCooldowns s now c ip sp cm none) c sp.id =
+      some ⟨now + moddedDuration ip sp cm sp.recoveryTime, 0,
+        cooldownOnEvent sp, sp.category, sp.id⟩ := by
+  unfold addCooldowns
+  split_ifs with h1 h2
+  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
+      Bool.false_eq_true]
+  · simp_all only [Bool.true_eq_false]
+  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
+      Bool.false_eq_true, not_false_eq_true, Bool.not_eq_true, decide_not,
+      gt_iff_lt, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+      decide_eq_false_iff_not, decide_eq_true_eq, decide_true, Bool.and_self,
+      ↓reduceIte, Bool.true_and, Bool.and_true]
+    split_ifs
+    all_goals
+      have hne' : ¬(c = c ∧ sp.id = categoryKey sp.category) :=
+        fun hh => hkey hh.2
+    all_goals
+      first
+        | rw [lookup_insert_other _ _ _ _ _ _ hne', lookup_insert_self]
+        | exact lookup_insert_self _ _ _ _
+
+/-- Plain add, category entry: the category insert runs last, so
+the tagged key holds `now + moddedDuration categoryRecovery` with
+no item and no recorded category. No key hypothesis is needed. -/
+theorem addCooldowns_category_lookup (s : Store) (now c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (hpass : isPassive sp = false)
+    (hguard : unexpiredGuardBlocks s now c sp.id = false)
+    (hcat : sp.category ≠ 0) (hcatrec : 0 < sp.categoryRecoveryTime)
+    (hmod : 0 < moddedDuration ip sp cm sp.categoryRecoveryTime) :
+    lookup (addCooldowns s now c ip sp cm none) c (categoryKey sp.category) =
+      some ⟨now + moddedDuration ip sp cm sp.categoryRecoveryTime, 0,
+        cooldownOnEvent sp, 0, sp.id⟩ := by
+  unfold addCooldowns
+  split_ifs with h1 h2
+  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
+      Bool.false_eq_true]
+  · simp_all only [Bool.true_eq_false]
+  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
+      Bool.false_eq_true, not_false_eq_true, Bool.not_eq_true, decide_true,
+      gt_iff_lt, Bool.and_self, ↓reduceIte, Bool.and_eq_true,
+      decide_eq_true_eq, Bool.true_and, Bool.and_true]
+    exact lookup_insert_self _ _ _ _
+
+/-- Monotonicity of the written spell expiry in `now`: the same
+unblocked plain add at a later clock writes a no-earlier spell
+expiry. Both sides instantiate `addCooldowns_spell_lookup`; the
+guard hypothesis is per-clock because guard state is. -/
+theorem addCooldowns_spell_expiry_mono_now (s : Store) (c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (cm : SpellModSums) {n1 n2 : Nat}
+    (hn : n1 ≤ n2)
+    (hpass : isPassive sp = false)
+    (hguard1 : unexpiredGuardBlocks s n1 c sp.id = false)
+    (hguard2 : unexpiredGuardBlocks s n2 c sp.id = false)
+    (hrec : 0 < sp.recoveryTime)
+    (hmod : 0 < moddedDuration ip sp cm sp.recoveryTime)
+    (hkey : sp.id ≠ categoryKey sp.category) :
+    ∃ e1 e2 : Entry,
+      lookup (addCooldowns s n1 c ip sp cm none) c sp.id = some e1 ∧
+        lookup (addCooldowns s n2 c ip sp cm none) c sp.id = some e2 ∧
+          e1.expiryMs ≤ e2.expiryMs := by
+  refine ⟨_, _,
+    addCooldowns_spell_lookup s n1 c ip sp cm hpass hguard1 hrec hmod hkey,
+    addCooldowns_spell_lookup s n2 c ip sp cm hpass hguard2 hrec hmod hkey,
+    Nat.add_le_add_right hn _⟩
+
+/-! ## CD-6 category-only holds: the kept asymmetry
+
+The two hold theorems are stated side by side on purpose. The
+plain path records the *unmodded* category recovery as the hold's
+would-be expiry; the item path records the *post-selection* value,
+which in this zero-recovery case is the category-modded recovery.
+They diverge whenever the mod moves the category recovery. This
+is pinned, not smoothed: the numerical pins below assert both
+values at identical inputs. -/
+
+/-- Plain category-only hold: permanent, with expiry
+`now + categoryRecoveryTime` — the raw category recovery, spell
+mods NOT applied, even though the same add mods the category entry
+itself (`addCooldowns_category_lookup`). -/
+theorem addCooldowns_hold_lookup (s : Store) (now c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (hpass : isPassive sp = false)
+    (hguard : unexpiredGuardBlocks s now c sp.id = false)
+    (hperm : cooldownOnEvent sp = true)
+    (hrec : sp.recoveryTime = 0) (hcatrec : 0 < sp.categoryRecoveryTime)
+    (hkey : sp.id ≠ categoryKey sp.category) :
+    lookup (addCooldowns s now c ip sp cm none) c sp.id =
+      some ⟨now + sp.categoryRecoveryTime, 0, true, sp.category, sp.id⟩ := by
+  unfold addCooldowns
+  split_ifs with h1 h2
+  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
+      Bool.false_eq_true]
+  · simp_all only [Bool.true_eq_false]
+  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
+      Bool.false_eq_true, not_false_eq_true, Bool.not_eq_true, decide_not,
+      gt_iff_lt, decide_true, Bool.and_true, Bool.and_eq_true,
+      Bool.not_eq_eq_eq_not, Bool.not_true, decide_eq_false_iff_not,
+      decide_eq_true_eq, lt_self_iff_false, decide_false, Bool.false_and,
+      ↓reduceIte, Bool.and_self]
+    split_ifs
+    all_goals
+      have hne' : ¬(c = c ∧ sp.id = categoryKey sp.category) :=
+        fun hh => hkey hh.2
+    all_goals
+      first
+        | rw [lookup_insert_other _ _ _ _ _ _ hne', lookup_insert_self]
+        | exact lookup_insert_self _ _ _ _
+
+/-- Item category-only hold: permanent, with expiry
+`now + moddedDuration pickedCategoryRecovery` — the post-selection
+(CD-8) value. In this branch the picked spell recovery is `0`, so
+the single allowed mod lands on the category recovery, and the
+hold inherits the modded value. Compare
+`addCooldowns_hold_lookup`. -/
+theorem addCooldownsItem_hold_lookup (s : Store) (now c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (ie : Nat) (rows : List ItemSpellRow)
+    (cm : SpellModSums)
+    (hpass : isPassive sp = false)
+    (hguard : unexpiredGuardBlocks s now c sp.id = false)
+    (hperm : cooldownOnEvent sp = true)
+    (hrec : (cooldownDurations sp (some ie) rows).recovery = 0)
+    (hcat : (cooldownDurations sp (some ie) rows).category ≠ 0)
+    (hcatrec : 0 < (cooldownDurations sp (some ie) rows).categoryRecovery)
+    (hmod : 0 < moddedDuration ip sp cm
+      (cooldownDurations sp (some ie) rows).categoryRecovery)
+    (hkey : sp.id ≠
+      categoryKey (cooldownDurations sp (some ie) rows).category) :
+    lookup (addCooldownsItem s now c ip sp ie rows cm) c sp.id =
+      some ⟨now + moddedDuration ip sp cm
+          (cooldownDurations sp (some ie) rows).categoryRecovery,
+        (cooldownDurations sp (some ie) rows).itemId, true,
+        (cooldownDurations sp (some ie) rows).category, sp.id⟩ := by
+  unfold addCooldownsItem
+  split_ifs with h1 h2
+  · simp_all only [Bool.true_eq_false]
+  · simp_all only [Bool.true_eq_false]
+  · simp_all only [ne_eq, Bool.not_eq_true, not_false_eq_true, decide_true,
+      gt_iff_lt, lt_self_iff_false, ↓reduceIte, Bool.and_self]
+    have hne' : ¬(c = c ∧ sp.id =
+        categoryKey (cooldownDurations sp (some ie) rows).category) :=
+      fun hh => hkey hh.2
+    rw [lookup_insert_other _ _ _ _ _ _ hne', lookup_insert_self]
+
+/-! ## Add-path pins by computation -/
+
+/-- Baseline plain add pin (non-player, so raw durations): spell
+expiry `5000 + 2000`, timed, effective category recorded. -/
+theorem addCooldowns_plain_spell_pin :
+    lookup (addCooldowns emptyStore 5000 42 false plainSpell ⟨0, 0⟩ none)
+        42 101 = some ⟨7000, 0, false, 7, 101⟩ := by
+  norm_num [addCooldowns, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- Baseline plain add pin, category key: `5000 + 3000`, timed. -/
+theorem addCooldowns_plain_category_pin :
+    lookup (addCooldowns emptyStore 5000 42 false plainSpell ⟨0, 0⟩ none)
+        42 (categoryKey 7) = some ⟨8000, 0, false, 0, 101⟩ := by
+  norm_num [addCooldowns, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-8 pin, plain path spell key: with `+100` flat for a
+player, the plain add mods the spell recovery (`2000 → 2100`). -/
+theorem addCooldowns_plain_spell_mod_pin :
+    lookup (addCooldowns emptyStore 5000 42 true plainSpell ⟨100, 0⟩ none)
+        42 101 = some ⟨7100, 0, false, 7, 101⟩ := by
+  norm_num [addCooldowns, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-8 pin (Rust side only), plain path category key: the
+plain add *also* mods the category recovery (`3000 → 3100`), so
+both durations move. C++ mods exactly one of the pair on every
+path, as the item path does just below. The divergence bites
+exactly when both raw recoveries are nonzero; it stays named at
+`addCooldowns` and is not closed here. -/
+theorem addCooldowns_plain_category_double_mod_pin :
+    lookup (addCooldowns emptyStore 5000 42 true plainSpell ⟨100, 0⟩ none)
+        42 (categoryKey 7) = some ⟨8100, 0, false, 0, 101⟩ := by
+  norm_num [addCooldowns, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- CD-8 item selection pin, spell key: identical inputs on the
+item path give the same modded spell expiry (`2000 → 2100`). -/
+theorem addCooldownsItem_spell_mod_pin :
+    lookup (addCooldownsItem emptyStore 5000 42 true plainSpell 999 []
+        ⟨100, 0⟩) 42 101 = some ⟨7100, 0, false, 7, 101⟩ := by
+  norm_num [addCooldownsItem, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, cooldownDurations,
+    pickItemSpellRow, moddedDuration, spellModApply, truncToNat, ratFloor,
+    ignoresCasterMods, insert, remove, categoryKey, categoryKeyTag,
+    attrPassive, attrCooldownOnEvent, attrEx3IgnoreCasterModifiers]
+
+/-- CD-8 item selection pin, category key: because the spell
+recovery is nonzero, the single allowed mod is spent there and the
+category recovery stays raw (`3000`, expiry 8000, not 8100). This
+side matches the C++ single-mod shape. -/
+theorem addCooldownsItem_category_raw_pin :
+    lookup (addCooldownsItem emptyStore 5000 42 true plainSpell 999 []
+        ⟨100, 0⟩) 42 (categoryKey 7) = some ⟨8000, 0, false, 0, 101⟩ := by
+  norm_num [addCooldownsItem, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, cooldownDurations,
+    pickItemSpellRow, moddedDuration, spellModApply, truncToNat, ratFloor,
+    ignoresCasterMods, insert, remove, categoryKey, categoryKeyTag,
+    attrPassive, attrCooldownOnEvent, attrEx3IgnoreCasterModifiers]
+
+/-- A duration modded down to `0` inserts nothing at the spell
+key: `-3000` flat erases the 2000 ms recovery entirely. -/
+theorem addCooldowns_modded_zero_pin :
+    lookup (addCooldowns emptyStore 5000 42 true plainSpell ⟨-3000, 0⟩ none)
+      42 101 = none := by
+  norm_num [addCooldowns, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- Hold asymmetry pin, plain spell key: expiry `5000 + 1000` —
+the raw category recovery, `+100` flat NOT applied, permanent. -/
+theorem addCooldowns_hold_plain_pin :
+    lookup (addCooldowns emptyStore 5000 42 true holdSpell ⟨100, 0⟩ none)
+        42 100 = some ⟨6000, 0, true, 7, 100⟩ := by
+  norm_num [addCooldowns, holdSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- The plain hold equation at a variable clock and caster: expiry
+is `now + 1000` for every `now` (unmodded, hence monotone). -/
+theorem addCooldowns_hold_plain_var (now c : Nat) :
+    lookup (addCooldowns emptyStore now c true holdSpell ⟨100, 0⟩ none)
+        c 100 = some ⟨now + 1000, 0, true, 7, 100⟩ := by
+  norm_num [addCooldowns, holdSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- Hold contrast inside the same plain add: the category entry
+written alongside the hold IS modded (`5000 + 1100`, permanent), so
+the plain hold expiry and its own category expiry differ. -/
+theorem addCooldowns_hold_category_pin :
+    lookup (addCooldowns emptyStore 5000 42 true holdSpell ⟨100, 0⟩ none)
+        42 (categoryKey 7) = some ⟨6100, 0, true, 0, 100⟩ := by
+  norm_num [addCooldowns, holdSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- Hold asymmetry pin, item spell key: at identical spell, clock,
+caster and sums, the item path writes `5000 + 1100` — the
+post-selection category-modded value. -/
+theorem addCooldownsItem_hold_modded_pin :
+    lookup (addCooldownsItem emptyStore 5000 42 true holdSpell 999 []
+        ⟨100, 0⟩) 42 100 = some ⟨6100, 0, true, 7, 100⟩ := by
+  norm_num [addCooldownsItem, holdSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, cooldownDurations,
+    pickItemSpellRow, moddedDuration, spellModApply, truncToNat, ratFloor,
+    ignoresCasterMods, insert, remove, categoryKey, categoryKeyTag,
+    attrPassive, attrCooldownOnEvent, attrEx3IgnoreCasterModifiers]
+
+/-- The asymmetry as a disequality: the two hold entries at
+identical inputs are different entries (6000 vs 6100). Smoothing
+either side to match the other would falsify the model. -/
+theorem hold_asymmetry_ne :
+    lookup (addCooldowns emptyStore 5000 42 true holdSpell ⟨100, 0⟩ none)
+        42 100 ≠
+      lookup (addCooldownsItem emptyStore 5000 42 true holdSpell 999 []
+        ⟨100, 0⟩) 42 100 := by
+  rw [addCooldowns_hold_plain_pin, addCooldownsItem_hold_modded_pin]
+  norm_num
+
+/-! ## CD-7 one cast execution: `onCastExecuted`
+
+EXC-GCD-1 is recorded, not closed, by these shape theorems: the
+modeled order is arm-then-add at (modeled) cast execution, which is
+the Rust site. C++ arms at cast start; no theorem here asserts
+start-time behavior. -/
+
+/-- The GCD half of a cast execution is exactly `armGcd`: no add
+path touches the counter (also the EXC-CD-5 absence — no category
+route back into the GCD exists in the model). -/
+theorem onCastExecuted_fst (gu now : Nat) (s : Store) (c : Nat) (tr ip : Bool)
+    (sp : SpellCooldownInfo) (gm cm : SpellModSums) (ci : Option Nat)
+    (rows : List ItemSpellRow) :
+    (onCastExecuted gu now s c tr ip sp gm cm ci rows).1 =
+      armGcd gu now tr ip sp gm := by
+  simp [onCastExecuted]
+
+/-- Without a cast item, the store half is the plain unforced add,
+for either `triggered` value. -/
+theorem onCastExecuted_snd_none (gu now : Nat) (s : Store) (c : Nat)
+    (tr ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
+    (rows : List ItemSpellRow) :
+    (onCastExecuted gu now s c tr ip sp gm cm none rows).2 =
+      addCooldowns s now c ip sp cm none := by
+  simp [onCastExecuted]
+
+/-- With a cast item, the store half is the item add. -/
+theorem onCastExecuted_snd_some (gu now : Nat) (s : Store) (c : Nat)
+    (tr ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
+    (ie : Nat) (rows : List ItemSpellRow) :
+    (onCastExecuted gu now s c tr ip sp gm cm (some ie) rows).2 =
+      addCooldownsItem s now c ip sp ie rows cm := by
+  simp [onCastExecuted]
+
+/-- CD-7 ordering against the triggered skip: a triggered cast
+leaves `gcd_until` unchanged while its store half is still the
+add (previous theorem) — cooldowns are added for triggered casts,
+only the GCD arm skips. -/
+theorem onCastExecuted_triggered_fst (gu now : Nat) (s : Store) (c : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
+    (ci : Option Nat) (rows : List ItemSpellRow) :
+    (onCastExecuted gu now s c true ip sp gm cm ci rows).1 = gu := by
+  rw [onCastExecuted_fst]
+  exact armGcd_of_triggered gu now ip sp gm
+
+/-! ## CD-9 aura-fade conversion: `startEventCooldown` -/
+
+/-- With no spell-key hold at all, conversion is a no-op. -/
+theorem startEventCooldown_of_none (s : Store) (now c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (rows : List ItemSpellRow) (h : lookup s c sp.id = none) :
+    startEventCooldown s now c ip sp cm rows = s := by
+  simp [startEventCooldown, h]
+
+/-- On the empty store, conversion is a no-op. -/
+theorem startEventCooldown_emptyStore (now c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (rows : List ItemSpellRow) :
+    startEventCooldown emptyStore now c ip sp cm rows = emptyStore := by
+  simp [startEventCooldown, lookup, emptyStore]
+
+/-- With only a timed (non-permanent) spell entry present,
+conversion is a no-op: only permanent holds convert. -/
+theorem startEventCooldown_of_not_permanent (s : Store) (now c : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (rows : List ItemSpellRow) (e : Entry)
+    (h : lookup s c sp.id = some e) (hp : e.permanent = false) :
+    startEventCooldown s now c ip sp cm rows = s := by
+  simp [startEventCooldown, h, hp]
+
+/-- Conversion pin, category side: fading the aura behind the
+category-only hold starts the timed category cooldown from the
+fade instant (`8000 + 1000`, permanent cleared, no item). -/
+theorem startEventCooldown_conversion_category_pin :
+    lookup (startEventCooldown
+        (insert emptyStore 42 100 ⟨6000, 0, true, 7, 100⟩) 8000 42 false
+        holdSpell ⟨0, 0⟩ []) 42 (categoryKey 7) =
+      some ⟨9000, 0, false, 0, 100⟩ := by
+  norm_num [startEventCooldown, holdSpell, lookup, insert, remove, emptyStore,
+    cooldownDurations, pickItemSpellRow, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, categoryKey, categoryKeyTag,
+    timedEntry, attrEx3IgnoreCasterModifiers]
+
+/-- Conversion pin, spell side: the permanent hold itself is gone
+after conversion, and no timed spell entry replaces it (the
+re-picked spell recovery is `0` for this spell). -/
+theorem startEventCooldown_conversion_spell_pin :
+    lookup (startEventCooldown
+        (insert emptyStore 42 100 ⟨6000, 0, true, 7, 100⟩) 8000 42 false
+        holdSpell ⟨0, 0⟩ []) 42 100 = none := by
+  norm_num [startEventCooldown, holdSpell, lookup, insert, remove, emptyStore,
+    cooldownDurations, pickItemSpellRow, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, categoryKey, categoryKeyTag,
+    timedEntry, attrEx3IgnoreCasterModifiers]
+
+/-! ## Login seeding: `seedCooldowns` -/
+
+/-- Seeding with no rows is exactly the wholesale caster drop. -/
+theorem seedCooldowns_nil (s : Store) (now c : Nat) :
+    seedCooldowns s now c [] = dropCaster s c := by
+  simp [seedCooldowns]
+
+/-- Seeded spell expiry pin: `now + spell_remaining`, timed, with
+the row's item and category recorded. -/
+theorem seedCooldowns_spell_pin :
+    lookup (seedCooldowns emptyStore 5000 42 [⟨101, 55, 7, 2000, 3000⟩])
+        42 101 = some ⟨7000, 55, false, 7, 101⟩ := by
+  norm_num [seedCooldowns, dropCaster, lookup, insert, remove, emptyStore,
+    categoryKey, categoryKeyTag, timedEntry]
+
+/-- Seeded category expiry pin: `now + category_remaining`, timed,
+carrying the row's spell. -/
+theorem seedCooldowns_category_pin :
+    lookup (seedCooldowns emptyStore 5000 42 [⟨101, 55, 7, 2000, 3000⟩])
+        42 (categoryKey 7) = some ⟨8000, 0, false, 0, 101⟩ := by
+  norm_num [seedCooldowns, dropCaster, lookup, insert, remove, emptyStore,
+    categoryKey, categoryKeyTag, timedEntry]
+
+/-- The reload is authoritative pin: seeding (even with no rows)
+erases a pre-existing entry of the same caster. -/
+theorem seedCooldowns_drops_existing_pin (now : Nat) :
+    lookup (seedCooldowns (insert emptyStore 7 55 ⟨9000, 0, false, 0, 55⟩)
+      now 7 []) 7 55 = none := by
+  simp [seedCooldowns, dropCaster, lookup, insert, remove, emptyStore]
+
+end AzerothSpec.Cooldown
