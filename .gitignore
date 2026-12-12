@@ -44,6 +44,7 @@ docs/*
 !docs/BOT_LEVELING_DESIGN.md
 !docs/DEPLOY.md
 !docs/RUST_MIGRATION_ARCHITECTURE.md
+!docs/spec-mapping.md
 !docs/open-vanilla-hook/
 !docs/open-vanilla-hook/**
 
