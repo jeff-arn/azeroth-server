@@ -21,6 +21,16 @@
 //!   synchronous execution for the instant stand-ins) and require
 //!   the exact outcome (`Started` vs `Failed(code)`, code parsed
 //!   from the golden `deny:NN` verdict).
+//! * `start` steps call the real [`Map::cast_spell`] and require the
+//!   exact outcome; a timed start must leave the cast preparing in
+//!   the slot (arm only — the post-state diff requires an empty
+//!   store), while an instant start on a cooldown-free probe
+//!   executes synchronously and adds nothing, so its post-state
+//!   coincides with arm-only.
+//! * `finish` steps tick the real slot cast to completion at the
+//!   scripted finish `now_ms` (the pending cast must exist) and
+//!   require the GCD untouched; `interrupt` steps call the real
+//!   [`Map::cancel_cast`] (the pending cast must exist).
 //! * `proc` steps call the real [`Map::add_cooldowns`] with the
 //!   golden forced recovery (the proc/gameobject forced-add path,
 //!   which no cast reaches).
@@ -38,8 +48,10 @@
 //! Named divergence pins (one exact predicate each, hit lists
 //! asserted non-empty at the end; the Lean model matches the Rust
 //! side of every EXC, so these pin behavior, not divergence):
-//! EXC-GCD-1 (arm uses execution-time `now`), EXC-GCD-2 (shared
-//! counter across start categories), EXC-GCD-3 (no haste clamp),
+//! EXC-GCD-1 is CLOSED (W2b): the GCD arms at cast start, pinned by
+//! `gcd-start-arm` (unmodded allows stamp start-`now` + base),
+//! `gcd-window-deny`, `gcd-finish-split`, and `gcd-interrupt-reset`.
+//! EXC-GCD-2 (shared counter across start categories), EXC-GCD-3 (no haste clamp),
 //! EXC-GCD-4 (absolute `until`, deny changes nothing), EXC-CD-5
 //! (category cooldown arms no GCD), EXC-GCD-6 (zero-base +flat never
 //! arms), EXC-GATE-7 (on-event denies carry code 60, never 23),
@@ -69,7 +81,7 @@ use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_guid::ObjectGuid;
 use mangos_spells::defines::{aura as aura_type, spellmod};
-use mangos_spells::entry::SpellEntry;
+use mangos_spells::entry::{CastTimeEntry, SpellEntry};
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
 use mangos_world_data::item_prototype::{ItemPrototype, ItemSpell, MAX_ITEM_PROTO_SPELLS};
 use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
@@ -80,7 +92,7 @@ use crate::spells::{CastItemCtx, CastOptions, CastOutcome, CastTarget};
 use crate::stores::WorldStores;
 
 /// Expected golden-step count. Bump together with the generator.
-const EXPECTED_STEPS: u32 = 75;
+const EXPECTED_STEPS: u32 = 82;
 
 /// Category-key high-bit tag (`cooldown.rs`, `categoryKeyTag`).
 const CATEGORY_TAG: u32 = 0x8000_0000;
@@ -358,6 +370,12 @@ const S10: u32 = 9510;
 const S11: u32 = 9511;
 /// Item-path probe.
 const S12: u32 = 9512;
+/// Timed probe (W2b): S4's 8 cooldown fields with a 500 ms cast
+/// time, so GCD start time and execution time differ while the GCD
+/// outlives the cast.
+const S13: u32 = 9513;
+/// `SpellCastTimes` index for the 500 ms fixture cast time.
+const CAST_500MS: u32 = 501;
 
 /// Full-override item. Row: S12 -> (3000, cat 6, 12000).
 const I1: u32 = 9601;
@@ -457,6 +475,18 @@ fn trace_stores() -> WorldStores {
     ] {
         stores.spells.spells.insert(spell.id, spell);
     }
+    // W2b timed probe: S4's cooldown shape with a real 500 ms cast.
+    stores.spells.tables.cast_times.insert(
+        CAST_500MS,
+        CastTimeEntry {
+            cast_time: 500,
+            cast_time_per_level: 0,
+            min_cast_time: 0,
+        },
+    );
+    let mut timed = cd_spell(S13, 7, 0, 0, 8000, 20000, 2, 1500);
+    timed.casting_time_index = CAST_500MS;
+    stores.spells.spells.insert(timed.id, timed);
     // Every spell cast on a mod-carrying trace joins the rogue
     // family so the real `apply_spell_mod` scan matches the
     // installed holders (family matching is caller-side input to
@@ -1128,7 +1158,7 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
         return ctx.fail(format!("{}: spell {} missing", here, step.spell));
     };
     match step.action.as_str() {
-        "cast" => {
+        "cast" | "start" => {
             let options = CastOptions {
                 triggered: step.triggered,
                 skip_known: true,
@@ -1158,7 +1188,22 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
                     ctx.fail(format!("{here}: golden deny:{want}, rust {outcome:?}"));
                 }
             } else {
-                ctx.fail(format!("{here}: bad gate '{}' for cast", step.gate));
+                ctx.fail(format!(
+                    "{here}: bad gate '{}' for {}",
+                    step.gate, step.action
+                ));
+            }
+            // Slot shape on allow: a timed `start` stays preparing
+            // (arm only — the post-state diff proves no execution);
+            // every `cast` step and every instant `start` executes
+            // synchronously and leaves no slot.
+            if step.gate == "allow" {
+                let timed =
+                    step.action == "start" && spell.cast_time_ms(&fix.stores.spells.tables) > 0;
+                let pending = fix.map.casts.contains_key(&guid);
+                if timed != pending {
+                    ctx.fail(format!("{here}: start timed={timed} pending={pending}"));
+                }
             }
             // Triggered casts skip the GCD arm (GCD-1): the counter
             // is unchanged no matter what the adds did.
@@ -1172,7 +1217,9 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
                 }
                 ctx.hit("triggered-gcd-skip", step);
             }
-            // EXC-GCD-1: unmodded arms stamp execution-time `now`.
+            // GCD start-time arm (EXC-GCD-1 closed): unmodded allows
+            // stamp start-`now` + base, for full `cast` steps (start
+            // == execution) and `start` steps alike.
             if step.gate == "allow"
                 && !step.triggered
                 && step.fields[7] > 0
@@ -1182,11 +1229,11 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
                 let post_gcd = fix.map.unit_base(guid).map_or(u32::MAX, |u| u.gcd_until_ms);
                 if post_gcd != step.now + step.fields[7] {
                     ctx.fail(format!(
-                        "{here}: EXC-GCD-1: gcd {post_gcd} != now {} + {}",
+                        "{here}: gcd-start-arm: gcd {post_gcd} != start {} + {}",
                         step.now, step.fields[7]
                     ));
                 }
-                ctx.hit("exc-gcd-1", step);
+                ctx.hit("gcd-start-arm", step);
             }
             // EXC-GATE-7: on-event denies carry 60, never 23.
             if step.gate.starts_with("deny:") && step.fields[2] & ATTR_COOLDOWN_ON_EVENT != 0 {
@@ -1203,6 +1250,51 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
                     Ok(_) => ctx.fail(format!("{here}: deny step mutated state")),
                     Err(err) => ctx.fail(format!("{here}: post snapshot: {err}")),
                 }
+            }
+        }
+        "finish" => {
+            if step.gate != "na" {
+                ctx.fail(format!("{here}: finish gate '{}'", step.gate));
+            }
+            // The pending cast must exist: a mispaired script fails
+            // here instead of ticking nothing into a confusing diff.
+            let Some(cast) = fix.map.casts.get(&guid) else {
+                ctx.fail(format!("{here}: finish with no pending cast"));
+                return;
+            };
+            if cast.spell_id != step.spell {
+                ctx.fail(format!(
+                    "{here}: finish spell {} != pending {}",
+                    step.spell, cast.spell_id
+                ));
+            }
+            let pre_gcd = fix.map.unit_base(guid).map_or(u32::MAX, |u| u.gcd_until_ms);
+            // Tick exactly the remaining cast time: the scripted
+            // `now_ms` (set above) stamps the cooldowns, the tick
+            // only runs the real execution.
+            let tick = u32::try_from(cast.remaining_ms).unwrap_or(0);
+            fix.map.update_casts(tick);
+            if fix.map.casts.contains_key(&guid) {
+                ctx.fail(format!("{here}: finish left a pending cast"));
+            }
+            // Execution never re-arms (EXC-GCD-1 closed).
+            let post_gcd = fix.map.unit_base(guid).map_or(u32::MAX, |u| u.gcd_until_ms);
+            if post_gcd != pre_gcd {
+                ctx.fail(format!("{here}: finish moved gcd {pre_gcd} -> {post_gcd}"));
+            }
+            ctx.hit("gcd-finish-split", step);
+        }
+        "interrupt" => {
+            if step.gate != "na" {
+                ctx.fail(format!("{here}: interrupt gate '{}'", step.gate));
+            }
+            if !fix.map.casts.contains_key(&guid) {
+                ctx.fail(format!("{here}: interrupt with no pending cast"));
+                return;
+            }
+            fix.map.cancel_cast(guid, true);
+            if fix.map.casts.contains_key(&guid) {
+                ctx.fail(format!("{here}: interrupt left a pending cast"));
             }
         }
         "proc" => {
@@ -1264,6 +1356,7 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
 }
 
 /// Named exact-predicate pins over the post-step state.
+#[allow(clippy::too_many_lines)]
 fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineState) {
     let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
     let post_gcd = if step.caster == 0 { post.0 } else { post.1 };
@@ -1328,7 +1421,7 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
     // EXC-CD-10: no keys outside the spell/category shapes (the full
     // store diff already pins absence of stray writes; this names it).
     let known_cats = [38u32, 7, 9, 5, 6];
-    let known_spells = [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12];
+    let known_spells = [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13];
     for entry in &post.2 {
         if entry.1 < CATEGORY_TAG {
             if !known_spells.contains(&entry.1) {
@@ -1354,6 +1447,51 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         }
         ctx.hit("guard-no-refresh", step);
     }
+    // Timed start (EXC-GCD-1 closed): the start stamps start-`now`
+    // + base with an empty store — nothing executed yet.
+    if step.trace == "gcd-timed-start" && step.idx == 0 {
+        if post_gcd != 1500 || !post.2.is_empty() {
+            ctx.fail(format!(
+                "{here}: gcd-timed-start arm: gcd {post_gcd}, store {:?}",
+                post.2
+            ));
+        }
+        ctx.hit("gcd-timed-start-arm", step);
+    }
+    // Finish stamps cooldowns at finish-`now` while the GCD keeps
+    // its start stamp (execution-arming would stamp 2000).
+    if step.trace == "gcd-timed-start" && step.idx == 1 {
+        let spell_ok = post.2.iter().any(|e| e.1 == S13 && e.2 == 8500);
+        let cat_ok = post.2.iter().any(|e| e.1 == cat_key(7) && e.2 == 20500);
+        if post_gcd != 1500 || !spell_ok || !cat_ok {
+            ctx.fail(format!(
+                "{here}: gcd-finish-split: gcd {post_gcd}, store {:?}",
+                post.2
+            ));
+        }
+        ctx.hit("gcd-finish-split", step);
+    }
+    // The in-window deny reads the START stamp through the modeled
+    // gate (stamp 1500 denies at 1000; the window runs from start).
+    if step.trace == "gcd-timed-start" && step.idx == 2 {
+        if step.gate != "deny:60" || post_gcd != 1500 {
+            ctx.fail(format!(
+                "{here}: gcd-window-deny: gate {} gcd {post_gcd}",
+                step.gate
+            ));
+        }
+        ctx.hit("gcd-window-deny", step);
+    }
+    // Interrupt clears the armed GCD; the store stays empty.
+    if step.trace == "gcd-interrupt" && step.idx == 1 {
+        if post_gcd != 0 || !post.2.is_empty() {
+            ctx.fail(format!(
+                "{here}: gcd-interrupt-reset: gcd {post_gcd}, store {:?}",
+                post.2
+            ));
+        }
+        ctx.hit("gcd-interrupt-reset", step);
+    }
 }
 
 fn print_report(ctx: &Ctx, count: u32) {
@@ -1362,7 +1500,11 @@ fn print_report(ctx: &Ctx, count: u32) {
         println!("  {trace}: {n}");
     }
     for pin in [
-        "exc-gcd-1",
+        "gcd-start-arm",
+        "gcd-timed-start-arm",
+        "gcd-window-deny",
+        "gcd-finish-split",
+        "gcd-interrupt-reset",
         "exc-gcd-2",
         "exc-gcd-3",
         "exc-gcd-4",
@@ -1495,7 +1637,11 @@ fn lean_cooldown_traces_match_rust() {
         ));
     }
     for pin in [
-        "exc-gcd-1",
+        "gcd-start-arm",
+        "gcd-timed-start-arm",
+        "gcd-window-deny",
+        "gcd-finish-split",
+        "gcd-interrupt-reset",
         "exc-gcd-2",
         "exc-gcd-3",
         "exc-gcd-4",
@@ -1521,4 +1667,105 @@ fn lean_cooldown_traces_match_rust() {
         ctx.fails.len(),
         ctx.fails.join("\n")
     );
+}
+
+/// W2b EXC-GCD-1 discrimination: the GCD arms at cast START, not at
+/// execution (C++ `Spell::prepare`, `Spell.cpp:3593`). A 500 ms cast
+/// stamps `start_now + gcd` the moment `cast_spell` returns
+/// `Started`; finishing the cast later leaves the stamp untouched
+/// while spell/category cooldowns stamp finish time. Fails on the
+/// execution-arming code (start-time GCD reads 0, finish re-stamps).
+#[test]
+fn gcd_arms_at_cast_start_not_execution() {
+    let mut fix = setup("gcd-timed-start", 999);
+    let caster = fix.guids[0];
+    fix.map.now_ms = 0;
+    let outcome = fix.map.cast_spell(
+        caster,
+        S13,
+        CastTarget::SelfCast,
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started);
+    // Still preparing: the slot holds the cast, nothing executed yet.
+    assert!(fix.map.casts.contains_key(&caster));
+    assert!(fix.map.cooldowns.is_empty());
+    let gcd = fix.map.unit_base(caster).expect("caster base").gcd_until_ms;
+    assert_eq!(gcd, 1500, "gcd stamps start time, not finish time");
+    // Finish the 500 ms cast: cooldowns stamp finish now, gcd untouched.
+    fix.map.now_ms = 500;
+    fix.map.update_casts(500);
+    assert!(!fix.map.casts.contains_key(&caster));
+    let gcd = fix.map.unit_base(caster).expect("caster base").gcd_until_ms;
+    assert_eq!(gcd, 1500, "execution must not re-arm the gcd");
+    let spell_cd = fix
+        .map
+        .cooldowns
+        .get(&(caster, S13))
+        .expect("spell cooldown stamped at finish");
+    assert_eq!(spell_cd.expiry_ms, 500 + 8000);
+    let cat_cd = fix
+        .map
+        .cooldowns
+        .get(&(caster, cat_key(7)))
+        .expect("category cooldown stamped at finish");
+    assert_eq!(cat_cd.expiry_ms, 500 + 20000);
+    // The GCD window runs from start: still armed past the finish.
+    let outcome = fix.map.cast_spell(
+        caster,
+        S1,
+        CastTarget::SelfCast,
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Failed(60));
+}
+
+/// W2b interrupt half: canceling a preparing cast clears the GCD it
+/// armed at start (C++ `cancel()` in `PREPARING`,
+/// `Spell.cpp:3632`), and the gate reads ready immediately after.
+#[test]
+fn gcd_resets_when_preparing_cast_interrupted() {
+    let mut fix = setup("gcd-interrupt", 1000);
+    let caster = fix.guids[0];
+    fix.map.now_ms = 0;
+    let outcome = fix.map.cast_spell(
+        caster,
+        S13,
+        CastTarget::SelfCast,
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started);
+    assert_eq!(
+        fix.map.unit_base(caster).expect("caster base").gcd_until_ms,
+        1500
+    );
+    fix.map.now_ms = 250;
+    fix.map.cancel_cast(caster, true);
+    assert!(!fix.map.casts.contains_key(&caster));
+    assert_eq!(
+        fix.map.unit_base(caster).expect("caster base").gcd_until_ms,
+        0,
+        "interrupted preparing cast clears its gcd"
+    );
+    assert!(fix.map.cooldowns.is_empty());
+    // The gate reads ready: an instant cast starts into the freed GCD.
+    let outcome = fix.map.cast_spell(
+        caster,
+        S1,
+        CastTarget::SelfCast,
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started);
 }

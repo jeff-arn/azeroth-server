@@ -51,7 +51,7 @@ not a formula. Rust `rested=false` (:1105) matches C++ `restedBonusXP`
 ## GCD + cooldown counters (CD seam)
 
 Rust sources: `vmangos-rs/crates/mangos-map/src/spells/cast.rs`
-(GCD block :1966-1982, gate :123-130),
+(GCD arm at start :380-396, interrupt reset :1188-1199, gate :123-130),
 `vmangos-rs/crates/mangos-map/src/spells/cooldown.rs`
 (entries/add/active/conversion :135-447, mods :564-576),
 `vmangos-rs/crates/mangos-map/src/spells/map.rs:663-690`,
@@ -64,7 +64,7 @@ C++ oracle: `vmangos/src/game/Spells/Spell.cpp`,
 
 | Req | Rust | C++ oracle | Lean def | Theorems | Axioms | DRT |
 |-----|------|------------|----------|----------|--------|-----|
-| GCD-1 | triggered skip + `start_recovery_time > 0` gate, cast.rs:1966 | `!m_IsTriggeredSpell` Spell.cpp:3587-3594 | `AzerothSpec.Cooldown.armGcd` (`lean/AzerothSpec/Cooldown.lean`) | `armGcd_*` in `lean/AzerothSpec/CooldownTheorems.lean` (triggered skip, armed equation, `now`-monotonicity, overwrite independence + shrink pins) | clean (`CooldownAxiomAudit.lean`) | CD4 green (triggered-skip pin + execution-time arm equation on 20 unmodded arms) |
+| GCD-1 | triggered skip + `start_recovery_time > 0` gate + interrupt reset, cast.rs:380-396/:1188-1199 | `!m_IsTriggeredSpell` Spell.cpp:3587-3594 (arm) + `ResetGCD` :3632 (PREPARING reset) | `AzerothSpec.Cooldown.armGcd` + `resetGcd` (`lean/AzerothSpec/Cooldown.lean`) | `armGcd_*` + `resetGcd_*` in `lean/AzerothSpec/CooldownTheorems.lean` (triggered skip, armed equation, `now`-monotonicity, overwrite independence + shrink pins, reset-to-0 + triggered/zero-base no-ops) | clean (`CooldownAxiomAudit.lean`) | CD4 green + W2b (triggered-skip pin + start-time arm equation on 24 unmodded allows — 20 `cast`, 4 `start`; `gcd-timed-start` in-window deny + boundary allow; `gcd-interrupt` reset) |
 | GCD-2 | GLOBAL_COOLDOWN mod (21), COOLDOWN (11), cast.rs:1972; defines.rs:383,402 | SPELLMOD_GLOBAL_COOLDOWN=21 SpellDefines.h:586; COOLDOWN=11 :577 | `gcdDuration`, `moddedDuration`, `spellmodGlobalCooldown`/`spellmodCooldown` (`lean/AzerothSpec/Cooldown.lean`) | `spellmod_ids`, `spellModApply_factor`, `moddedDuration_*` pins, `gcdDuration_*` (`CooldownTheorems.lean`) | clean (`CooldownAxiomAudit.lean`) | CD4 green (op 11/21 routing; shared counter across startcat 1/2, EXC-GCD-2 pin) |
 | GCD-3 | `.max(0.0)` floor + `until = now + gcd`, cast.rs:1977-1980 | `if (gcdDuration < 1) return` Player.cpp:21853-21854 (same observable outcome) | `moddedDuration` floor, `armGcd` (`now + gcd`, overwrite) (`lean/AzerothSpec/Cooldown.lean`) | `armGcd_armed*`, `now_le_armGcd_armed`, `gcdActive_armGcd_*` (positive blocks, zero-duration ready), `moddedDuration_floor_zero_pin` (`CooldownTheorems.lean`) | clean (`CooldownAxiomAudit.lean`) | CD4 green (no-clamp 900 pin; re-arm equations at every allow) |
 | GCD-4 | players-only mods (cooldown.rs:574-576 early-return) | mod only in `Player::AddGCD` :21839; creature `SpellCaster::AddGCD` has no mod (SpellCaster.cpp:2111-2118) | `moddedDuration.isPlayer` gate (+ `ignoresCasterMods`) (`lean/AzerothSpec/Cooldown.lean`) | `moddedDuration_of_not_player`, `moddedDuration_of_ignoresCasterMods`, `gcdDuration_of_not_player` (`CooldownTheorems.lean`) | clean (`CooldownAxiomAudit.lean`) | CD4 green (ignore-bit + creature-caster traces fully unmodded) |
@@ -75,11 +75,22 @@ C++ oracle: `vmangos/src/game/Spells/Spell.cpp`,
 | CD-4 | passive gate ATTR 0x40 (:219-222) | `SendSpellCooldown` PASSIVE return Spell.cpp:4090-4092 | `isPassive` gate in `addCooldowns`/`addCooldownsItem` (forced bypass) (`lean/AzerothSpec/Cooldown.lean`) | `addCooldowns*_eq_self_of_passive` + forced/passive pins (`CooldownTheorems.lean`) | clean (`CooldownAxiomAudit.lean`) | CD4 green (passive casts arm GCD but record nothing; forced proc adds) |
 | CD-5 | unexpired guard silent return (:228-240, :323-334) | log-error + return Player.cpp:21902-21915 | `unexpiredGuardBlocks` (`lean/AzerothSpec/Cooldown.lean`) | `unexpiredGuardBlocks_*`, `addCooldowns*_eq_self_of_guard`, `lookup_addCooldowns_of_guard` (`CooldownTheorems.lean`: guard cases both ways, blocked add = store unchanged, no refresh) | clean (`CooldownAxiomAudit.lean`) | CD4 green (guard-no-refresh pin: triggered recast leaves store untouched) |
 | CD-6 | permanent-on-event (cooldown.rs:247) | `AddCooldown(..., COOLDOWN_ON_EVENT)` Spell.cpp:4098 | `cooldownOnEvent` permanent flag in `addCooldowns`/`addCooldownsItem` incl. category-only holds (`lean/AzerothSpec/Cooldown.lean`) | `addCooldowns_hold_lookup` (plain hold expiry UNMODDED `now+catRec`) vs `addCooldownsItem_hold_lookup` (item hold `now+` post-selection modded catRec) + 6000/6100 pins & `hold_asymmetry_ne` (`CooldownTheorems.lean`; asymmetry pinned, not smoothed) | clean (`CooldownAxiomAudit.lean`) | CD4 green (holds deny past would-be expiry; category-only hold shape) |
-| CD-7 | cooldowns added for every cast incl. triggered (cast.rs:1983-1987) | `SendSpellCooldown()` inside `cast()` after `!triggered` block Spell.cpp:3778,3798 | `onCastExecuted` (GCD arm then add, triggered still adds) (`lean/AzerothSpec/Cooldown.lean`) | `onCastExecuted_*` (`CooldownTheorems.lean`: `.1 = armGcd` exactly, triggered leaves `gcd_until` unchanged while store half still adds; EXC-GCD-1 timing recorded, not closed) | clean (`CooldownAxiomAudit.lean`) | CD4 green (triggered attempts Started and add while GCD stays skipped) |
+| CD-7 | cooldowns added for every cast incl. triggered (cast.rs:2010-2014) | `SendSpellCooldown()` inside `cast()` after `!triggered` block Spell.cpp:3778,3798 | `onCastExecuted` (instant arm-then-add) + `onCastFinished` (finish adds, GCD passthrough) (`lean/AzerothSpec/Cooldown.lean`) | `onCastExecuted_*` + `onCastFinished_*` + `start_finish_*` (`CooldownTheorems.lean`: `.1 = armGcd` exactly, triggered leaves `gcd_until` unchanged while store half still adds; finish passes GCD through; start+finish at one `now` = instant step — EXC-GCD-1 closed) | clean (`CooldownAxiomAudit.lean`) | CD4 green + W2b (triggered attempts Started and add while GCD stays skipped; `gcd-timed-start` finish stamps 8500/20500 with GCD kept at 1500) |
 | CD-8 | item-path mod selection (:337-349) | `if (recTime) mod rec; else if (cat&&catRec) mod cat` Player.cpp:21933-21937 | `addCooldownsItem` single-mod selection (EXC-CD-8 double-mod kept in `addCooldowns`) (`lean/AzerothSpec/Cooldown.lean`) | EXC-CD-8 pins (`CooldownTheorems.lean`: plain mods both 7100/8100 vs item single-mod 7100/8000 at identical inputs; kept, not closed) + `addCooldowns_spell/category_lookup` expiry equations | clean (`CooldownAxiomAudit.lean`) | CD4 green (7100/8100 plain double-mod vs 3100/12000 item single-mod pins) |
 | CD-9 | aura-fade -> event cooldown (:398-447; aura.rs:2014-2019) | SpellAuras.cpp:6752-6758 + SMSG_COOLDOWN_EVENT Player.cpp:21950-21971 (packet coupling differs, see U1) | `startEventCooldown` (`lean/AzerothSpec/Cooldown.lean`) | `startEventCooldown_*` (`CooldownTheorems.lean`: missing/non-permanent no-ops, conversion pins: hold→timed category `fade+1000`, spell hold gone) + `seedCooldowns_*` login pins | clean (`CooldownAxiomAudit.lean`) | CD4 green (fade converts hold to timed via the real removal funnel) |
 | DBC-1 | `SELECT *` loader (spell_template.rs:29-33) | identical PQuery SpellMgr.cpp:3550 | `SpellCooldownInfo` inputs (`lean/AzerothSpec/Cooldown.lean`) | — | — | CD4 n/a (trace inputs mirror loader columns verbatim; loader SQL untested by design) |
 | DBC-2 | fields 20/21/133/134 (:148-149, :179-180) | fields[20]/[21] (SpellMgr.cpp:3651-3652), fields[133]/[134] (:3766-3767); DBC+1 offset from leading `entry` col (SpellEntry.h:602-603,662-663) | `SpellCooldownInfo` fields (`recoveryTime` 20, `categoryRecoveryTime` 21, `startRecoveryCategory` 133, `startRecoveryTime` 134) (`lean/AzerothSpec/Cooldown.lean`) | — | — | CD4 n/a (trace inputs carry cols 20/21/133/134 verbatim; loader SQL untested by design) |
+
+W2b (JEF-315) closed EXC-GCD-1: the GCD arm moved from
+`execute_cast` to successful cast start (cast.rs:380-396, single arm
+for instants, triggered still skipped) with `gcd_until_ms = 0` reset
+when a preparing cast is interrupted (:1188-1199; channeling casts
+keep their GCD via `end_channel`). Model split into start
+(`armGcd`, unchanged equation, start-time doc) + finish
+(`onCastFinished`, GCD passthrough) + `resetGcd`, with 8 new
+theorems (129 total, axiom audit clean) and 2 new traces
+(`gcd-timed-start`, `gcd-interrupt`; 82 steps). Timed casts now
+stamp GCD at start and cooldowns at finish; interrupts clear.
 
 Slice CD3 (cooldown theorems) landed 121 theorems in
 `lean/AzerothSpec/CooldownTheorems.lean`, zero sorry, `lake build` green
@@ -120,8 +131,15 @@ any step. Production Rust/C++ unchanged (one `#[cfg(test)]` mod line;
 the `Main.lean` `trace` mode keeps the default/`gen` emission
 byte-identical).
 
-GCD/CD named exceptions (JEF-308, E-series; never silent drift):
-- EXC-GCD-1 (E1 timing): C++ adds GCD at cast START (Spell.cpp:3593); Rust at EXECUTION (cast.rs:1966). Diverges by cast duration for non-instants.
+GCD/CD named exceptions (JEF-308, E-series; never silent drift;
+EXC-GCD-1 closed by W2b, see below):
+- EXC-GCD-1 CLOSED by W2b (JEF-315): GCD arming moved from cast
+  execution to successful cast start (cast.rs:380-396) with reset on
+  interrupting a preparing cast (:1188-1199), matching C++
+  (Spell.cpp:3593, :3632). Proven pin: `start_finish_eq_onCastExecuted`
+  (start+finish at one `now` = instant step) + `start_finish_gcd_uses_start`
+  (stamp uses start time) + `resetGcd_armed` + `gcd-timed-start` /
+  `gcd-interrupt` goldens (82 steps, all EXC pins non-empty).
 - EXC-GCD-2 (E2 per-category collapse): C++ GCD map keyed by StartRecoveryCategory; Rust single `gcd_until_ms`, `start_recovery_category` has zero uses in mangos-map.
 - EXC-GCD-3 (E3 haste clamp absent): C++ 1500ms clamp [1000,1500] (Player.cpp:21842-21851); no Rust counterpart.
 - EXC-GCD-4 (E4 map-update subtraction): C++ `gcd -= interval`, min 1 (Player.cpp:21856-21860); Rust records full duration.

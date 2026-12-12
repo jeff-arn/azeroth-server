@@ -20,16 +20,18 @@ The boundary and monotonicity results below are `Nat` statements
 and hold without restriction inside the model; reading them as Rust
 statements needs that scope bound, which CD4 traces enforce.
 
-Named exceptions stay named, never closed. Where Rust and the C++
-oracle diverge, the theorems pin the modeled (Rust) side only and
-say so: `armGcd_of_startRecoveryTime_zero` (EXC-GCD-6),
+Named exceptions stay named, never silently closed. Where Rust and
+the C++ oracle diverge, the theorems pin the modeled (Rust) side
+only and say so: `armGcd_of_startRecoveryTime_zero` (EXC-GCD-6),
 `addCooldowns_plain_cat_double_mod_pin` (EXC-CD-8),
-`moddedDuration_floor_zero_pin` (EXC-CD-9),
-`castGate_ne_some_excGate7` (EXC-GATE-7), and the
-`onCastExecuted` shape theorems (EXC-GCD-1: execution-time arming).
-EXC-GCD-2/3/4, EXC-CD-5/10, and EXC-GATE-11 describe behavior with
-no Rust counterpart to state a theorem against; they remain
-recorded at their model definitions.
+`moddedDuration_floor_zero_pin` (EXC-CD-9), and
+`castGate_ne_some_excGate7` (EXC-GATE-7). EXC-GCD-2/3/4,
+EXC-CD-5/10, and EXC-GATE-11 describe behavior with no Rust
+counterpart to state a theorem against; they remain recorded at
+their model definitions. EXC-GCD-1 is closed (W2b): both sides
+arm the GCD at cast start, pinned by the `onCastExecuted` shape
+theorems together with the split-phase pins below
+(`onCastFinished_*`, `resetGcd_*`, `start_finish_*`).
 
 Proof methods follow `AzerothSpec.XpTheorems`: `unfold`/`simp` with
 `omega` for `Nat` ordering, `norm_num` for the `Rat` arithmetic in
@@ -1164,10 +1166,10 @@ theorem hold_asymmetry_ne :
 
 /-! ## CD-7 one cast execution: `onCastExecuted`
 
-EXC-GCD-1 is recorded, not closed, by these shape theorems: the
-modeled order is arm-then-add at (modeled) cast execution, which is
-the Rust site. C++ arms at cast start; no theorem here asserts
-start-time behavior. -/
+EXC-GCD-1 is CLOSED by these shape theorems together with the
+split-phase pins below: the GCD arms at cast start on both sides,
+and the instant combined step is exactly start-then-finish at one
+`now` (`start_finish_eq_onCastExecuted`). -/
 
 /-- The GCD half of a cast execution is exactly `armGcd`: no add
 path touches the counter (also the EXC-CD-5 absence — no category
@@ -1206,6 +1208,73 @@ theorem onCastExecuted_triggered_fst (gu now : Nat) (s : Store) (c : Nat)
     (onCastExecuted gu now s c true ip sp gm cm ci rows).1 = gu := by
   rw [onCastExecuted_fst]
   exact armGcd_of_triggered gu now ip sp gm
+
+/-! ## W2b split-phase pins: `onCastFinished`, `resetGcd`, start/finish bridge
+
+The finish half passes the GCD counter through untouched, the
+interrupt half clears it to never-armed, and start-then-finish at
+one `now` is exactly the instant combined step. -/
+
+/-- The finish half never touches the GCD counter. -/
+theorem onCastFinished_fst (gu now : Nat) (s : Store) (c : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (ci : Option Nat) (rows : List ItemSpellRow) :
+    (onCastFinished gu now s c ip sp cm ci rows).1 = gu := by
+  simp [onCastFinished]
+
+/-- Without a cast item, the finish store half is the plain unforced add. -/
+theorem onCastFinished_snd_none (gu now : Nat) (s : Store) (c : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (rows : List ItemSpellRow) :
+    (onCastFinished gu now s c ip sp cm none rows).2 =
+      addCooldowns s now c ip sp cm none := by
+  simp [onCastFinished]
+
+/-- With a cast item, the finish store half is the item add. -/
+theorem onCastFinished_snd_some (gu now : Nat) (s : Store) (c : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (ie : Nat) (rows : List ItemSpellRow) :
+    (onCastFinished gu now s c ip sp cm (some ie) rows).2 =
+      addCooldownsItem s now c ip sp ie rows cm := by
+  simp [onCastFinished]
+
+/-- Interrupting a preparing non-triggered cast with a GCD base
+clears the counter to never-armed. -/
+theorem resetGcd_armed (gu : Nat) (sp : SpellCooldownInfo)
+    (h : sp.startRecoveryTime > 0) :
+    resetGcd gu false sp = 0 := by
+  simp [resetGcd, h]
+
+/-- A triggered cast armed nothing, so interrupting it clears nothing. -/
+theorem resetGcd_of_triggered (gu : Nat) (sp : SpellCooldownInfo) :
+    resetGcd gu true sp = gu := by
+  simp [resetGcd]
+
+/-- A zero-base spell armed nothing, so interrupting it clears nothing. -/
+theorem resetGcd_of_startRecoveryTime_zero (gu : Nat)
+    (sp : SpellCooldownInfo) (h : sp.startRecoveryTime = 0) :
+    resetGcd gu false sp = gu := by
+  simp [resetGcd, h]
+
+/-- Start-then-finish at one `now` is exactly the instant combined
+step: the proven pin closing EXC-GCD-1. -/
+theorem start_finish_eq_onCastExecuted (gu now : Nat) (s : Store)
+    (c : Nat) (tr ip : Bool) (sp : SpellCooldownInfo)
+    (gm cm : SpellModSums) (ci : Option Nat)
+    (rows : List ItemSpellRow) :
+    onCastFinished (armGcd gu now tr ip sp gm) now s c ip sp cm ci rows =
+      onCastExecuted gu now s c tr ip sp gm cm ci rows := by
+  simp [onCastFinished, onCastExecuted]
+
+/-- The GCD half of a start/finish pair uses START time only: the
+finish instant cannot move the stamp, however late it lands. -/
+theorem start_finish_gcd_uses_start (gu n1 n2 : Nat) (s : Store)
+    (c : Nat) (tr ip : Bool) (sp : SpellCooldownInfo)
+    (gm cm : SpellModSums) (ci : Option Nat)
+    (rows : List ItemSpellRow) :
+    (onCastFinished (armGcd gu n1 tr ip sp gm) n2 s c ip sp cm ci rows).1 =
+      armGcd gu n1 tr ip sp gm := by
+  simp [onCastFinished]
 
 /-! ## CD-9 aura-fade conversion: `startEventCooldown` -/
 
