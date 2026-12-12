@@ -19,7 +19,10 @@ this shape; keep the two in sync):
   `caster` (fixture caster index: 0 = player, 1 = creature),
   `isplayer`, `action` (`cast` = full `cast_spell` gate+execute,
   `proc` = forced `add_cooldowns` directly, `fade` = aura-fade
-  conversion via the real removal funnel), `spell` (spell-table id),
+  conversion via the real removal funnel, `start` = gate + GCD arm
+  only, `finish` = cooldown adds at finish time with the GCD
+  untouched, `interrupt` = GCD reset with the store untouched),
+  `spell` (spell-table id),
   `fields` (the 8 `SpellCooldownInfo` inputs: `id`, `cat`, `attr`,
   `ex3`, `rec`, `catrec`, `startcat`, `startrec`), `triggered`,
   `item` (always an object: `{"entry":E,"rows":[...]}` with `E = 0`
@@ -41,19 +44,21 @@ this shape; keep the two in sync):
 * Every other value is a non-negative integer, bool, or string over
   the same safe alphabet as `AzerothSpec.Gen` (no escaping needed).
 
-Branch intent: the 20 traces below step every modeled behavior with
+Branch intent: the 22 traces below step every modeled behavior with
 its boundaries (expiry-1 DENIED / expiry ALLOWED for spell entries,
 category entries, and `gcd_until`), permanent holds past their
 would-be expiry, aura-fade conversion, triggered-cast GCD skip with
 guard no-refresh, overwrite after expiry, forced proc adds (passive
 bypass, permanent overwrite), the item duration pick (override /
 fall-through / sentinel arms), single- vs double-mod selection, the
-players-only mod gate, decoy-holder ignoring, and two-caster
-isolation. Each named EXC-* divergence (see `docs/spec-mapping.md`)
-has at least one pinning step asserting the modeled Rust side; the
-Rust test records a hit per EXC and fails on an empty list. Time
-stays far below `u32Span` on every step (the `Nat`-time
-idealization's scope bound); wrap behavior is out of scope.
+players-only mod gate, decoy-holder ignoring, two-caster
+isolation, and (W2b) the start/finish split: GCD armed at start,
+cooldowns stamped at finish, reset on interrupt. Each named EXC-*
+divergence (see `docs/spec-mapping.md`) has at least one pinning
+step asserting the modeled Rust side; the Rust test records a hit
+per EXC and fails on an empty list. Time stays far below `u32Span`
+on every step (the `Nat`-time idealization's scope bound); wrap
+behavior is out of scope.
 -/
 
 import AzerothSpec.Cooldown
@@ -90,6 +95,10 @@ def s10 : SpellCooldownInfo := ⟨9510, 0, 0, 0, 0, 0, 0, 0⟩
 def s11 : SpellCooldownInfo := ⟨9511, 0, 0, 0x2000_0000, 7000, 0, 1, 1500⟩
 /-- Item-path probe. -/
 def s12 : SpellCooldownInfo := ⟨9512, 5, 0, 0, 5000, 9000, 0, 0⟩
+/-- Timed probe (W2b): S4's cooldown shape with a real 500 ms cast
+on the Rust side (the Lean fold scripts start/finish times
+directly; cast timers themselves are W3 scope). -/
+def s13 : SpellCooldownInfo := ⟨9513, 7, 0, 0, 8000, 20000, 2, 1500⟩
 
 def spellById : Nat → SpellCooldownInfo
   | 9501 => s1
@@ -104,6 +113,7 @@ def spellById : Nat → SpellCooldownInfo
   | 9510 => s10
   | 9511 => s11
   | 9512 => s12
+  | 9513 => s13
   | _ => s1
 
 /-! ## Item table (shared with the Rust fixture by entry) -/
@@ -118,17 +128,29 @@ def itemRows : Nat → List ItemSpellRow
 
 /-- Step actions: `cast` runs gate then (on allow) execute; `proc`
 runs a forced plain add with no gate; `fade` runs aura-fade
-conversion with no gate. -/
+conversion with no gate; `start` runs gate then (on allow) the GCD
+arm only; `finish` runs the cooldown adds at finish time with the
+GCD untouched; `interrupt` runs the GCD reset with the store
+untouched. Start/finish/interrupt steps pair by script order —
+the fold keeps no pending-cast state (cast timers are W3 scope);
+the Rust replay holds the real slot, so a mispaired script fails
+the post-state diff. -/
 inductive StepAction where
   | cast
   | proc
   | fade
+  | start
+  | finish
+  | interrupt
 deriving DecidableEq
 
 def actionName : StepAction → String
   | .cast => "cast"
   | .proc => "proc"
   | .fade => "fade"
+  | .start => "start"
+  | .finish => "finish"
+  | .interrupt => "interrupt"
 
 structure StepDef where
   now : Nat
@@ -243,6 +265,24 @@ def traces : List TraceDef :=
   , { name := "cdfloor", casters := [(0, true)],
       gcdMods := noMods, cdMods := ⟨-8000, 0⟩,
       steps := [pc 0 9508, pc 1500 9508] }
+  , { name := "gcd-timed-start", casters := [(0, true)],
+      gcdMods := noMods, cdMods := noMods,
+      -- The 500 ms cast finishes inside its start-stamped GCD
+      -- window: the deny at 1000 and the boundary allow at 1500
+      -- both read the START stamp through the modeled gate (a
+      -- second start mid-cast would hit the unmodeled slot gate,
+      -- W3 scope, so the trace never scripts one).
+      steps :=
+        [ ⟨0, 0, true, .start, 9513, false, none, 0⟩
+        , ⟨500, 0, true, .finish, 9513, false, none, 0⟩
+        , ⟨1000, 0, true, .start, 9501, false, none, 0⟩
+        , ⟨1500, 0, true, .start, 9501, false, none, 0⟩ ] }
+  , { name := "gcd-interrupt", casters := [(0, true)],
+      gcdMods := noMods, cdMods := noMods,
+      steps :=
+        [ ⟨0, 0, true, .start, 9513, false, none, 0⟩
+        , ⟨1000, 0, true, .interrupt, 9513, false, none, 0⟩
+        , ⟨1000, 0, true, .start, 9501, false, none, 0⟩ ] }
   ]
 
 /-! ## Fold + JSONL rendering -/
@@ -303,6 +343,24 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
           let (g', store') := onCastExecuted g s.now st.store s.caster
             s.triggered s.isPlayer info t.gcdMods t.cdMods s.item rows
           ("allow", ⟨setGcd st.gcd s.caster g', store'⟩)
+  | .start =>
+      let rows := match s.item with | some e => itemRows e | none => []
+      let g := getGcd st.gcd s.caster
+      match castGate g s.now s.triggered st.store s.caster info s.item rows with
+      | some code => (s!"deny:{code}", st)
+      | none =>
+          let g' := armGcd g s.now s.triggered s.isPlayer info t.gcdMods
+          ("allow", ⟨setGcd st.gcd s.caster g', st.store⟩)
+  | .finish =>
+      let rows := match s.item with | some e => itemRows e | none => []
+      let g := getGcd st.gcd s.caster
+      let (g', store') := onCastFinished g s.now st.store s.caster
+        s.isPlayer info t.cdMods s.item rows
+      ("na", ⟨setGcd st.gcd s.caster g', store'⟩)
+  | .interrupt =>
+      let g := getGcd st.gcd s.caster
+      let g' := resetGcd g s.triggered info
+      ("na", ⟨setGcd st.gcd s.caster g', st.store⟩)
   | .proc =>
       let store' := addCooldowns st.store s.now s.caster s.isPlayer info
         t.cdMods (some s.forced)

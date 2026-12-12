@@ -344,7 +344,7 @@ impl Map {
                 options.cast_item.is_some(),
                 original_caster.is_some_and(ObjectGuid::is_game_object),
             );
-        let cast = ActiveCast {
+        let mut cast = ActiveCast {
             spell_id,
             target,
             remaining_ms: i32::try_from(cast_time).unwrap_or(i32::MAX),
@@ -370,6 +370,29 @@ impl Map {
         };
         if cast_time > 0 && !options.triggered {
             self.send_spell_start(caster, &cast, &spell);
+        }
+        // GCD at successful start (`Spell::prepare`,
+        // `Spell.cpp:3593`: `SendSpellStart` then `AddGCD`
+        // for every non-triggered cast). All failure gates
+        // returned above, so reaching here arms exactly
+        // once per cast — instants included — and
+        // `execute_cast` no longer arms (EXC-GCD-1).
+        if !options.triggered && spell.start_recovery_time > 0 {
+            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+            let gcd = self
+                .apply_spell_mod(
+                    caster,
+                    &spell,
+                    spellmod::GLOBAL_COOLDOWN,
+                    spell.start_recovery_time as f32,
+                    true,
+                    Some(&mut cast.applied_mods),
+                )
+                .max(0.0) as u32;
+            let until = self.now_ms + gcd;
+            if let Some(u) = self.unit_base_mut(caster) {
+                u.gcd_until_ms = until;
+            }
         }
         // Slot placement: a triggered non-channeled
         // cast never occupies the current-cast slot —
@@ -1154,6 +1177,26 @@ impl Map {
         let Some(cast) = self.casts.remove(&caster) else {
             return;
         };
+        // C++ `cancel()` in `PREPARING` resets the GCD
+        // (`Spell.cpp:3632`; a channeling cast returned
+        // above — C++ `CASTING` keeps it). Only a
+        // preparing non-triggered cast with a GCD base
+        // armed anything, so only that shape clears the
+        // counter back to never-armed (the single-counter
+        // collapse of `ResetGCD`'s per-category erase,
+        // `SpellCaster.cpp:2273`; see EXC-GCD-2).
+        if cast.total_ms > 0 && !cast.triggered {
+            let armed = self
+                .stores
+                .spells
+                .get(cast.spell_id)
+                .is_some_and(|spell| spell.start_recovery_time > 0);
+            if armed {
+                if let Some(u) = self.unit_base_mut(caster) {
+                    u.gcd_until_ms = 0;
+                }
+            }
+        }
         if cast.total_ms == 0 {
             return;
         }
@@ -1191,9 +1234,9 @@ impl Map {
     /// melee slot (hunter auto-shot lives elsewhere);
     /// channeled casts close via `end_channel` with no
     /// failed-other send (consistent with the existing
-    /// channel convention); no GCD is reset (the GCD
-    /// is added at execution, so a preparing cast has
-    /// none to clear).
+    /// channel convention); a preparing cast's GCD is
+    /// reset on interrupt (`Spell.cpp:3632`) while a
+    /// channeling cast keeps its own (C++ `CASTING`).
     /// Cancel-channeling handler: interrupt the current
     /// channeled spell (spell id in the packet is
     /// unused); triggered channels are immune. The
@@ -1921,13 +1964,14 @@ impl Map {
             return;
         }
 
-        // Power + GCD + cooldowns at execution, split:
+        // Power + cooldowns at execution, split:
         // power-take early-returns only for cast-item
         // and aura-triggered casts (a plain triggered
-        // cast still pays, unchecked); GCD is added
-        // only for non-triggered casts; the cooldown
-        // send adds the spell/category cooldown for
-        // every cast.
+        // cast still pays, unchecked); the GCD was
+        // already armed once at cast start
+        // (`Spell::prepare`, `Spell.cpp:3593`) and is
+        // never re-armed here; the cooldown send adds
+        // the spell/category cooldown for every cast.
         if cast.cast_item.is_none()
             && !cast.triggered_by_aura
             && (caster.is_player() || caster.is_creature_or_pet())
@@ -1961,23 +2005,6 @@ impl Map {
                 && let Some(u) = self.unit_base_mut(caster)
             {
                 u.set_last_mana_use(spell.id);
-            }
-        }
-        if !cast.triggered && spell.start_recovery_time > 0 {
-            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-            let gcd = self
-                .apply_spell_mod(
-                    caster,
-                    &spell,
-                    spellmod::GLOBAL_COOLDOWN,
-                    spell.start_recovery_time as f32,
-                    true,
-                    Some(&mut cast.applied_mods),
-                )
-                .max(0.0) as u32;
-            let until = self.now_ms + gcd;
-            if let Some(u) = self.unit_base_mut(caster) {
-                u.gcd_until_ms = until;
             }
         }
         if let Some(item) = cast.cast_item {

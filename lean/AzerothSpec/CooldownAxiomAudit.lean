@@ -151,6 +151,16 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.onCastExecuted_snd_some
 #print axioms AzerothSpec.Cooldown.onCastExecuted_triggered_fst
 
+/-! ## W2b split-phase pins -/
+#print axioms AzerothSpec.Cooldown.onCastFinished_fst
+#print axioms AzerothSpec.Cooldown.onCastFinished_snd_none
+#print axioms AzerothSpec.Cooldown.onCastFinished_snd_some
+#print axioms AzerothSpec.Cooldown.resetGcd_armed
+#print axioms AzerothSpec.Cooldown.resetGcd_of_triggered
+#print axioms AzerothSpec.Cooldown.resetGcd_of_startRecoveryTime_zero
+#print axioms AzerothSpec.Cooldown.start_finish_eq_onCastExecuted
+#print axioms AzerothSpec.Cooldown.start_finish_gcd_uses_start
+
 /-! ## CD-9 `startEventCooldown` -/
 #print axioms AzerothSpec.Cooldown.startEventCooldown_of_none
 #print axioms AzerothSpec.Cooldown.startEventCooldown_emptyStore

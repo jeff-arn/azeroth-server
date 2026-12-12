@@ -5,11 +5,13 @@ Pins: each definition is pinned in its doc comment to the Rust source
 and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
 `docs/spec-mapping.md`, reqs GCD-1..GCD-5, CD-1..CD-9, DBC-1..DBC-2).
 This file models the RUST behavior branch-for-branch. Where Rust and
-C++ diverge, the divergence stays a named exception (EXC-GCD-1..6,
+C++ diverge, the divergence stays a named exception (EXC-GCD-2..6,
 EXC-CD-5/8/9/10, EXC-GATE-7/11) recorded at the exact definition it
-touches; no exception is silently matched to either side. Theorems
-over this model are slice CD3; the golden-trace comparison against
-Rust is slice CD4.
+touches; no exception is silently matched to either side. (EXC-GCD-1,
+GCD arming at execution instead of start, was closed by W2b: both
+sides now arm at cast start.) Theorems over this model are slice CD3
+plus the W2b split-phase pins; the golden-trace comparison against
+Rust is slice CD4 plus the W2b start/finish/interrupt traces.
 
 Rust sources:
 * GCD arm: `vmangos-rs/crates/mangos-map/src/spells/cast.rs:1966-1982`
@@ -255,18 +257,19 @@ def gcdDuration (isPlayer : Bool) (spell : SpellCooldownInfo)
     (gcdMods : SpellModSums) : Nat :=
   moddedDuration isPlayer spell gcdMods spell.startRecoveryTime
 
-/-- GCD-1 + GCD-3: arming the GCD counter at cast execution (Rust
-`cast.rs:1966-1982`). Triggered casts skip the GCD entirely, and so
-do spells with `start_recovery_time = 0`; otherwise the counter is
-overwritten with `now + gcd` (never maxed with the old value). A
-duration modded down to `0` still overwrites, leaving
-`gcd_until = now`, which the strict gate reads as ready.
+/-- GCD-1 + GCD-3: arming the GCD counter at successful cast start
+(Rust `cast_spell`, `cast.rs:380-396`, reached only after every
+failure gate returns; C++ `Spell::prepare`, `Spell.cpp:3593`,
+inside the `!m_IsTriggeredSpell` block :3587-3594 that GCD-1 pins
+for the triggered skip). Triggered casts skip the GCD entirely,
+and so do spells with `start_recovery_time = 0`; otherwise the
+counter is overwritten with `start_now + gcd` (never maxed with
+the old value). A duration modded down to `0` still overwrites,
+leaving `gcd_until = start_now`, which the strict gate reads as
+ready. EXC-GCD-1 (execution-time arming) is CLOSED: both sides
+arm at start, exactly once per cast — instants arm here and
+`execute_cast` never re-arms.
 Named divergences from C++ kept, not matched:
-* EXC-GCD-1 (timing): C++ arms the GCD at cast START
-  (`Spell.cpp:3593`, inside the `!m_IsTriggeredSpell` block
-  :3587-3594 that GCD-1 pins for the triggered skip); Rust arms at
-  EXECUTION, as modeled. The two differ by the cast duration for
-  non-instant spells.
 * EXC-GCD-6 (zero-base edge): C++ records a GCD whenever the start
   recovery category is nonzero, even at time `0`; Rust requires
   `start_recovery_time > 0`, so a `+flat` GCD mod on a zero-time
@@ -283,6 +286,21 @@ def armGcd (gcdUntil now : Nat) (triggered isPlayer : Bool)
     (spell : SpellCooldownInfo) (gcdMods : SpellModSums) : Nat :=
   if triggered || spell.startRecoveryTime = 0 then gcdUntil
   else now + gcdDuration isPlayer spell gcdMods
+
+/-- GCD reset on interrupting a preparing cast (Rust `cancel_cast`,
+`cast.rs:1188-1199`; C++ `Spell::cancel()` in `SPELL_STATE_PREPARING`,
+`Spell.cpp:3632`, via `SpellCaster::ResetGCD`,
+`SpellCaster.cpp:2273`). Only a preparing non-triggered cast with a
+GCD base armed anything, so only that shape clears the counter —
+back to never-armed `0`, the single-counter collapse of C++'s
+per-category erase (EXC-GCD-2 interaction, kept not closed).
+Channeling casts never reach this (Rust returns through
+`end_channel` first; C++ `SPELL_STATE_CASTING` keeps the GCD), and
+already-executed instants never sit in the slot — so
+preparing-ness is a call-site precondition, not an argument. -/
+def resetGcd (gcdUntil : Nat) (triggered : Bool)
+    (spell : SpellCooldownInfo) : Nat :=
+  if !triggered && spell.startRecoveryTime > 0 then 0 else gcdUntil
 
 /-- The GCD half of the cast gate: strictly `gcd_until_ms > now`
 (Rust `cast.rs:124-127`; at `now = gcd_until` the cast is allowed). -/
@@ -650,15 +668,33 @@ def seedCooldowns (s : Store) (now caster : Nat)
           spellId := row.spell }
     else acc1) (dropCaster s caster)
 
-/-- The full cooldown side of one cast execution (Rust
-`cast.rs:1966-1987`): arm the GCD first, then add cooldowns — the
-item add when the cast used an item, the plain unforced add
-otherwise. CD-7: cooldowns are added for every cast including
-triggered ones (C++ `SendSpellCooldown()` inside `cast()`,
-`Spell.cpp:3778`, :3798); only the GCD arm checks `triggered`.
-Returns the new GCD counter together with the new store. GCD and
-cooldown mods are separate ops (21 vs 11), so their collected
-sums are separate inputs. -/
+/-- The finish half of one cast (Rust `execute_cast`,
+`cast.rs:2010-2014`): add cooldowns only — the item add when the
+cast used an item, the plain unforced add otherwise — stamping
+FINISH time. The GCD counter passes through untouched: it was
+armed once at cast start and execution never re-arms (EXC-GCD-1
+closed). Takes the GCD value as an opaque input so the
+start/finish split is explicit in traces. -/
+def onCastFinished (gcdUntil now : Nat) (s : Store) (caster : Nat)
+    (isPlayer : Bool) (spell : SpellCooldownInfo)
+    (cooldownMods : SpellModSums)
+    (castItem : Option Nat) (itemRows : List ItemSpellRow) : Nat × Store :=
+  let s' := match castItem with
+    | some itemEntry =>
+        addCooldownsItem s now caster isPlayer spell itemEntry itemRows
+          cooldownMods
+    | none => addCooldowns s now caster isPlayer spell cooldownMods none
+  (gcdUntil, s')
+
+/-- The instant-cast combined step: start and finish share one `now`,
+so arm-then-add in one fold. This is exactly
+`onCastFinished (armGcd …) …` at the same `now` (see
+`start_finish_eq_onCastExecuted`); CD-7: cooldowns are added for
+every cast including triggered ones (C++ `SendSpellCooldown()`
+inside `cast()`, `Spell.cpp:3778`, :3798); only the GCD arm
+checks `triggered`. Returns the new GCD counter together with
+the new store. GCD and cooldown mods are separate ops (21 vs 11),
+so their collected sums are separate inputs. -/
 def onCastExecuted (gcdUntil now : Nat) (s : Store) (caster : Nat)
     (triggered isPlayer : Bool) (spell : SpellCooldownInfo)
     (gcdMods cooldownMods : SpellModSums)
