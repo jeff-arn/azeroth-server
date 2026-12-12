@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Lean verification CI gate (Phase 0, slice 6 — JEF-307; CD seam extension —
-# slice CD5, JEF-312).
+# slice CD5, JEF-312; timer seam extension — slice W3-s5, JEF-320).
 #
-# Four legs:
+# Five legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
 #         `sorry` present, so grep for whole-word `sorry`, `admit`, and
 #         `native_decide`, plus any `axiom` declaration. Word matching
@@ -12,10 +12,15 @@
 #         (vendored Mathlib legitimately contains `sorry`). The scan is a
 #         `find` over all project *.lean, so the CD-seam files
 #         (Cooldown.lean, CooldownTheorems.lean, CooldownAxiomAudit.lean,
-#         CooldownGen.lean) are covered with no per-file list to rot.
+#         CooldownGen.lean) and the timer-seam files (Timer.lean,
+#         Swing.lean, Cast.lean, Aura.lean, the four *Theorems.lean,
+#         TimerAxiomAudit.lean, TimerGen.lean) are covered with no
+#         per-file list to rot.
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
-#         `AzerothSpec/CooldownAxiomAudit.lean`, 129 theorems) is
+#         `AzerothSpec/CooldownAxiomAudit.lean`, 129 theorems;
+#         `AzerothSpec/TimerAxiomAudit.lean`, 322 theorems over five
+#         theorems files and four namespaces) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long
 #         Cooldown names wrap `depends on axioms:` across lines), and
@@ -25,9 +30,11 @@
 #         Joining only merges indented continuations, so a forbidden
 #         axiom on a wrapped line still lands in its merged entry and
 #         still fails. Completeness is enforced both ways per model:
-#         every theorem/lemma in the *Theorems.lean must have a
-#         `#print axioms` entry in the *AxiomAudit.lean and vice versa,
-#         and the captured audit must report exactly that many theorems.
+#         every theorem/lemma in the model's theorems file(s) must have
+#         a `#print axioms` entry in the *AxiomAudit.lean and vice versa
+#         (compared as fully-qualified names, so a `#print` under the
+#         wrong namespace fails), and the captured audit must report
+#         exactly that many theorems.
 #   leg3  Oracle DRT: `lake build oracle`, then the Rust differential
 #         test in required-oracle mode. The test itself pins the goldens
 #         (EXPECTED_VECTORS, sequential ids, byte-stability of a fresh
@@ -39,11 +46,20 @@
 #         full machine-state diff, byte-stability of a fresh `trace`
 #         re-emission over pipes, fixture cross-checks, non-empty EXC
 #         pin hit lists).
+#   leg5  Timer trace DRT: `lake build oracle`, then `lake exe oracle
+#         timer-trace` byte-compared against `goldens/tmr.jsonl`, then
+#         the Rust timer trace differential test in required-oracle
+#         mode. The test itself pins the goldens (EXPECTED_STEPS,
+#         per-step full machine-state diff, byte-stability of a fresh
+#         `timer-trace` re-emission over pipes, non-empty EXC-TMR pin
+#         hit lists).
 #
 # Residual-warning disposition (leg 2): `lake build` currently emits
 # pre-existing scaffold warnings — the Mathlib module-system note and the
 # copyright-header linter on XpTheorems.lean / XpAxiomAudit.lean /
-# CooldownTheorems.lean / CooldownAxiomAudit.lean. They are pinned below:
+# CooldownTheorems.lean / CooldownAxiomAudit.lean / TimerTheorems.lean /
+# SwingTheorems.lean / CastTheorems.lean / AuraTheorems.lean /
+# TimerAxiomAudit.lean. They are pinned below:
 # any warning outside the pin fails the gate, and a pinned warning that
 # stops appearing also fails (stale pin — fix the script in the same diff
 # that fixes the warning).
@@ -52,7 +68,7 @@
 # job on every PR and main push, and .githooks/pre-commit runs it for
 # Lean-affecting staged paths.
 #
-# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|all]   (default: all)
+# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|all]   (default: all)
 set -euo pipefail
 
 LEAN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -83,11 +99,19 @@ leg1_sorry_grep() {
     pass leg1 "no sorry/admit/native_decide/axiom in ${#files[@]} project .lean files"
 }
 
-# Audit one (theorems-file, audit-file, namespace) unit; appends one result
-# line "$tag audited=<n> thms=<m>" to $5. Fails the gate (never returns) on
-# any mismatch. Shared build log is $6 (warning-pin context on failure).
+# Audit one audit file over one or more theorems files; appends one result
+# line "$tag audited=<n> thms=<m>" to $3. Fails the gate (never returns) on
+# any mismatch. Shared build log is $4 (warning-pin context on failure).
+# Remaining args are one or more "thms_rel:ns" pairs: every theorem/lemma
+# at line start in each theorems file must have a `#print axioms ns.name`
+# entry in the audit file and vice versa, compared as fully-qualified
+# names (so a `#print` under the wrong namespace fails). Multi-pair units
+# (the timer seam: five theorems files sharing one audit file across four
+# namespaces) elaborate the audit file once and check the union; a
+# single-pair unit behaves exactly as before.
 audit_one() {
-    local tag="$1" thms_rel="$2" audit_rel="$3" ns="$4" results="$5" log="$6"
+    local tag="$1" audit_rel="$2" results="$3" log="$4"; shift 4
+    [ "$#" -ge 1 ] || fail leg2 "$tag: no theorems files given" "$log"
     local audit; audit="$(log_of leg2-audit-"$tag")"
     (cd "$LEAN_DIR" && lake env lean "$audit_rel" >"$audit" 2>&1) \
         || fail leg2 "'lake env lean' on $audit_rel failed" "$audit"
@@ -103,13 +127,31 @@ audit_one() {
          END { if (started) printf "\n" }' "$audit" >"$joined"
 
     # --- completeness: theorem set == audited set, both == reported count ---
-    local thms prints
-    thms="$(grep -cE '^(theorem|lemma) ' "$LEAN_DIR/$thms_rel" || true)"
+    local thms=0 prints
     prints="$(grep -c '^#print axioms ' "$LEAN_DIR/$audit_rel" || true)"
     local thm_names audit_names
     thm_names="$(log_of leg2-thms-"$tag")"; audit_names="$(log_of leg2-names-"$tag")"
-    grep -oE '^(theorem|lemma) [A-Za-z0-9_]+' "$LEAN_DIR/$thms_rel" | awk '{print $2}' | sort >"$thm_names"
-    grep -oE "#print axioms $ns\\.[A-Za-z0-9_]+" "$LEAN_DIR/$audit_rel" | sed "s/#print axioms $ns\\.//" | sort >"$audit_names"
+    : >"$thm_names"; : >"$audit_names"
+    local pair thms_rel ns count seen_ns=""
+    for pair in "$@"; do
+        thms_rel="${pair%%:*}"; ns="${pair#*:}"
+        count="$(grep -cE '^(theorem|lemma) ' "$LEAN_DIR/$thms_rel" || true)"
+        thms=$((thms + ${count:-0}))
+        grep -oE '^(theorem|lemma) [A-Za-z0-9_]+' "$LEAN_DIR/$thms_rel" \
+            | awk -v ns="$ns" '{print ns "." $2}' >>"$thm_names" || true
+        # Audit-side extraction is per namespace, not per file: pairs
+        # sharing a namespace (Timer.lean + TimerTheorems.lean) must not
+        # double-list its `#print` entries.
+        case " $seen_ns " in
+            *" $ns "*) ;;
+            *)
+                grep -oE "#print axioms $ns\\.[A-Za-z0-9_]+" "$LEAN_DIR/$audit_rel" \
+                    | sed 's/#print axioms //' >>"$audit_names" || true
+                seen_ns="$seen_ns $ns" ;;
+        esac
+    done
+    sort -o "$thm_names" "$thm_names"
+    sort -o "$audit_names" "$audit_names"
     if ! diff -u "$thm_names" "$audit_names" >>"$log" 2>&1; then
         fail leg2 "$tag: theorem set != audited set" "$log"
     fi
@@ -148,10 +190,10 @@ leg2_axiom_audit() {
         || fail leg2 "'lake build' failed" "$log"
 
     # --- residual-warning pin (fail-closed both directions) ---
-    local pin_alt='Mathlib\.Tactic.*module system|XpTheorems\.lean:1:1:|XpAxiomAudit\.lean:1:1:|CooldownTheorems\.lean:1:1:|CooldownAxiomAudit\.lean:1:1:'
+    local pin_alt='Mathlib\.Tactic.*module system|XpTheorems\.lean:1:1:|XpAxiomAudit\.lean:1:1:|CooldownTheorems\.lean:1:1:|CooldownAxiomAudit\.lean:1:1:|TimerTheorems\.lean:1:1:|SwingTheorems\.lean:1:1:|CastTheorems\.lean:1:1:|AuraTheorems\.lean:1:1:|TimerAxiomAudit\.lean:1:1:'
     local warnlog; warnlog="$(log_of leg2-warnings)"
     grep '^warning:' "$log" | sort -u >"$warnlog" || true
-    local pins=( 'Mathlib\.Tactic.*module system' 'XpTheorems\.lean:1:1:' 'XpAxiomAudit\.lean:1:1:' 'CooldownTheorems\.lean:1:1:' 'CooldownAxiomAudit\.lean:1:1:' )
+    local pins=( 'Mathlib\.Tactic.*module system' 'XpTheorems\.lean:1:1:' 'XpAxiomAudit\.lean:1:1:' 'CooldownTheorems\.lean:1:1:' 'CooldownAxiomAudit\.lean:1:1:' 'TimerTheorems\.lean:1:1:' 'SwingTheorems\.lean:1:1:' 'CastTheorems\.lean:1:1:' 'AuraTheorems\.lean:1:1:' 'TimerAxiomAudit\.lean:1:1:' )
     local pin unmatched=0
     for pin in "${pins[@]}"; do
         grep -qE "$pin" "$warnlog" \
@@ -168,8 +210,16 @@ leg2_axiom_audit() {
     [ "$unmatched" -eq 0 ] || fail leg2 "warning pin mismatch" "$log"
 
     # --- per-model audits (each fail-closed; see audit_one) ---
-    audit_one Xp AzerothSpec/XpTheorems.lean AzerothSpec/XpAxiomAudit.lean 'AzerothSpec.Xp' "$results" "$log"
-    audit_one Cooldown AzerothSpec/CooldownTheorems.lean AzerothSpec/CooldownAxiomAudit.lean 'AzerothSpec.Cooldown' "$results" "$log"
+    audit_one Xp AzerothSpec/XpAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/XpTheorems.lean:AzerothSpec.Xp
+    audit_one Cooldown AzerothSpec/CooldownAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/CooldownTheorems.lean:AzerothSpec.Cooldown
+    audit_one Timer AzerothSpec/TimerAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/Timer.lean:AzerothSpec.Timer \
+        AzerothSpec/TimerTheorems.lean:AzerothSpec.Timer \
+        AzerothSpec/SwingTheorems.lean:AzerothSpec.Swing \
+        AzerothSpec/CastTheorems.lean:AzerothSpec.Cast \
+        AzerothSpec/AuraTheorems.lean:AzerothSpec.Aura
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"
@@ -207,11 +257,34 @@ leg4_trace_drt() {
     pass leg4 "cooldown trace DRT green (${summary:-see log})"
 }
 
+leg5_timer_trace_drt() {
+    local log; log="$(log_of leg5)"
+    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+        || fail leg5 "'lake build oracle' failed" "$log"
+    # Oracle timer-trace mode byte-stability vs the checked-in goldens (the
+    # Rust test re-checks this exe-over-pipes; this step pins the mode
+    # directly).
+    local fresh; fresh="$(log_of leg5-trace)"
+    (cd "$LEAN_DIR" && lake exe oracle timer-trace >"$fresh" 2>>"$log") \
+        || fail leg5 "'lake exe oracle timer-trace' failed" "$log"
+    if ! cmp -s "$fresh" "$LEAN_DIR/goldens/tmr.jsonl"; then
+        echo "timer-trace emission differs from goldens/tmr.jsonl (first diff):" >>"$log"
+        diff "$fresh" "$LEAN_DIR/goldens/tmr.jsonl" | head -20 >>"$log" || true
+        fail leg5 "oracle timer-trace emission differs from goldens/tmr.jsonl" "$log"
+    fi
+    (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangos-map --lib timer_trace >>"$log" 2>&1) \
+        || fail leg5 "timer trace DRT failed" "$log"
+    local summary
+    summary="$(grep -E 'test result|running 1 test' "$log" | tr '\n' ' ')"
+    pass leg5 "timer trace DRT green (${summary:-see log})"
+}
+
 case "${1:-all}" in
     leg1) leg1_sorry_grep ;;
     leg2) leg2_axiom_audit ;;
     leg3) leg3_oracle_drt ;;
     leg4) leg4_trace_drt ;;
-    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt ;;
-    *) echo "usage: $0 [leg1|leg2|leg3|leg4|all]" >&2; exit 2 ;;
+    leg5) leg5_timer_trace_drt ;;
+    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt ;;
+    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|all]" >&2; exit 2 ;;
 esac
