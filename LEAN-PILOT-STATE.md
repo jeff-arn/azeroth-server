@@ -161,3 +161,27 @@ revision pinned by Mathlib v4.36 ("no outputs found in 100 revisions from
 HEAD"). Reproduced in /tmp/lean-fresh. Fix: use the downstream `lake exe
 cache get`, which exits 0 and `lake build` then completes. Workflow step +
 comment corrected in the same commit; no other workflow or gate changes.
+
+## Post-merge rebase onto 8ecbf0f4 (2026-12-12, coordinator)
+
+Owner merged PR 50. Branch rebased onto origin/main 8ecbf0f4: all 21 local
+commits dropped as already applied, HEAD == origin/main, tree clean.
+Recovery ref refs/tbh/recovery/before-discard/20261212T202645Z-18931 and
+backup lean-verification-pre-main-update at 1511fdb0 (never push/delete).
+lean/ci.sh 5x PASS on merged content. Force-pushed with lease expecting
+1511fdb0; ls-remote == local HEAD. Do not push again — parent pushes at
+milestones.
+
+## Expansion queue (owner-approved 2026-12-12, P-JEF-11)
+
+Order: JEF-321, JEF-322, JEF-323 serially (own self-contained commits each),
+then JEF-324..335 one seam at a time in priority order. JEF-324 slices filed
+as JEF-336 (inventory, evidence-slice, may overlap JEF-321), JEF-337 (model,
+wonder-full max), JEF-338 (theorems, wonder-full max), JEF-339 (DRT,
+design-impl), JEF-340 (gate, design-impl). New parity gaps get filed
+immediately + named in spec-mapping; fixed in own commits, never smoothed.
+
+## Outstanding children
+
+- t178 lean-p321-offhand (JEF-321, design-impl): spawned live, first_message sent, last-seen turn 0. Next: await report; done = failing-then-passing off-hand test, pin closed, full gates green. (State rebase record rides in this slice's commit. JEF-322, JEF-323, combat writers after.)
+- t179 lean-cbt-inv (JEF-336, evidence-slice read-only): spawned live, first_message sent, last-seen turn 0. Next: await inventory; then land CBT rows before combat model.

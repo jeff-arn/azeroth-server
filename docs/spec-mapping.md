@@ -160,7 +160,7 @@ Rust sources: swing timers `vmangos-rs/crates/mangos-map/src/ai.rs` (attack_time
 | Req | Rust | C++ oracle | Lean def | Theorems | Axioms | DRT |
 |-----|------|------------|----------|----------|--------|-----|
 | SW-1 | decrement saturating_sub both timers (ai.rs:2097-2099) | Unit.cpp:303-310 conditional subtract (3 timers) | `AzerothSpec.Swing.tickTimers` over `Timer.tickNat` (`lean/AzerothSpec/Swing.lean`) | `tickTimers_*` + `mainReady/offReady_tickTimers_iff` in `lean/AzerothSpec/SwingTheorems.lean` (component equations, composition, exact/pred schedule boundaries, pair monotonicity; core `Timer.tickNat_*`) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (swing-decrement 1999→1→0 + saturation; decrement verified on every tick step) |
-| SW-2 | reset from BASEATTACKTIME, 0→2000 (ai.rs:2847-2857) | Unit.h:421 field nets; 2000 default (UnitDefines.h:73) | `AzerothSpec.Swing.swingTimeMs` + `updateMelee` resets (`lean/AzerothSpec/Swing.lean`) | `swingTimeMs_*`, `updateMelee_*`, `updateAiStep_exact/pred_schedule` in `SwingTheorems.lean` (default/truncation, reset values, both-ready same-tick EXC-TMR-2 pin, off-hand-gated-by-main parity pin) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (swing-basic reset + 1999/1 boundary; swing-offhand both-ready same-tick EXC-TMR-2; swing-trunc 1999.5→1999 + 0→2000; swing-reach out-of-range idle; swing-entry zero-main/keep-off EXC-TMR-5; JEF-321 off-gated-by-main pin) |
+| SW-2 | reset from BASEATTACKTIME, 0→2000 (ai.rs:2847-2857) | Unit.h:421 field nets; 2000 default (UnitDefines.h:73) | `AzerothSpec.Swing.swingTimeMs` + `updateMelee` resets (`lean/AzerothSpec/Swing.lean`) | `swingTimeMs_*`, `updateMelee_*`, `updateAiStep_exact/pred_schedule` in `SwingTheorems.lean` (default/truncation, reset values, both-ready same-tick EXC-TMR-2 pin, JEF-321 `updateMelee_offhand_independent` + both-unready/unarmed idle pins) | clean (`TimerAxiomAudit.lean`, 324 timer theorems) | W3-s4 green + JEF-321 (swing-basic reset + 1999/1 boundary; swing-offhand both-ready same-tick EXC-TMR-2 + off-only/main-only independence steps; swing-trunc 1999.5→1999 + 0→2000; swing-reach out-of-range idle; swing-entry zero-main/keep-off EXC-TMR-5; PIN-321 independence pin) |
 | SW-3 | haste rescale recompute pct (immunity.rs:503-523) | ApplyAttackTimePercentMod Unit.cpp:9740-9762 | `AzerothSpec.Swing.hasteFactor`, `hastePcts`, `refreshAttackTimes` (`lean/AzerothSpec/Swing.lean`) | `hasteFactor_*`, `hastePcts_*`, `hasteStep_*`, `rescaleSlot_*`, `refreshAttackTimes_*` in `SwingTheorems.lean` (factor bounds (0,1)/>1, positivity, antitonicity in amount, slot routing/skips) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (haste-basic/routing/slow/ranged/zero exact-binary pct+field match; haste-apply-remove recompute-from-scratch; no-drift) |
 | SW-4 | swing blocked while casts slot occupied (ai.rs:2805-2808) | IsNonMeleeSpellCasted Unit.cpp:392 (+SpellCaster.cpp:1727-1745) | `AzerothSpec.Swing.updateMelee` (`castOccupied` gate) (`lean/AzerothSpec/Swing.lean`) | `updateMelee_of_castOccupied` + all `updateMelee_*` gate branches in `SwingTheorems.lean` (cast slot blocks, timers untouched by the step) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (swing-blocked-cast: occupied blocks, timers tick underneath; swing-stop death clears victim; creature AI-toggle/flee arm: theorems + code pin ai.rs:2811-2818 only) |
 | CS-1 | remaining=total=cast_time init (cast.rs:347-351) | ReSetTimer Spell.h:423 + prepare Spell.cpp:3532,3541 | `AzerothSpec.Cast.newCast` (+ `dbcCastTime`, `moddedCastTime`) (`lean/AzerothSpec/Cast.lean`) | `dbcCastTime_*`, `moddedCastTime_*`, `newCast_fields` in `lean/AzerothSpec/CastTheorems.lean` (min floor branches, raw-cast-time monotonicity, init fields) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-init-tick/perlevel: total==row incl. 2000+100 per-level term; EXC-TMR-9/10/14 unscaled + ranged-haste-independent) |
@@ -247,6 +247,24 @@ smoothed): on shortened-to-zero the model keeps shortened holders
 while Rust `end_channel(interrupted=true)` removes them
 (cast.rs:1461-1467 → :2577-2584); the DRT pins the holder-free end
 only. Gate extension is W3-s5.
+
+JEF-321 closed the W3-s2 off-hand gating parity candidate: Rust
+`update_melee_attacking` (ai.rs:2758) now arms `main_ready` and
+`off_ready` independently and idles only when both hands are
+unready or the victim is out of reach, matching C++
+`Unit.cpp:395-428`; the redundant second reach check in the
+off-hand arm folded into the single upfront check. Lean
+`updateMelee` models the fixed shape (divergence history kept in
+its doc comment); the `updateMelee_offhand_gated_by_main` pin was
+replaced by `updateMelee_offhand_independent` (off-only swing
+resets the off timer, leaves main untouched) plus
+`updateMelee_of_both_unready` and
+`updateMelee_of_unarmed_off_ready` idle pins (324 timer theorems,
+axiom audit clean). Goldens: only `swing-offhand` steps 1-2
+changed (off-only [500,1500], then main-only [2000,1000]; 151
+steps total). DRT PIN-321 now proves independence, and the
+focused `offhand_swings_while_main_on_cooldown` test fails
+before / passes after. JEF-322 stays a modeled pin.
 
 ## Named exceptions
 

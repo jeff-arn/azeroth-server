@@ -290,14 +290,15 @@ exactly as Rust:
   Timers keep ticking underneath (SW-1 is unconditional), so a
   swing held by a cast fires on the first tick after it ends.
 * Script toggle / fleeing: idle.
-* Main timer not ready, or victim out of reach: idle. EXC-TMR-6:
+* Both hands unready, or victim out of reach: idle. EXC-TMR-6:
   C++ pushes a ready timer out by a batching delay when out of
   range (`DelayAutoAttacks`, `Unit.cpp:378-386`, called at :433);
   Rust leaves it at `0` and retries next tick.
-* Otherwise the main timer resets to `swingTimeMs mainField` and
-  the main swing fires. Only then, with an off-hand weapon, an
-  off-hand timer still at `0`, and reach re-checked, the
-  off-hand timer resets and swings too.
+* Otherwise each ready hand resets to its own field interval
+  and swings, independently: a ready main hand swings even
+  when the off-hand is on cooldown or no off-hand weapon is
+  equipped, and a ready off-hand (weapon equipped) swings
+  even when the main hand is on cooldown.
 
 Kept divergences on this step: EXC-TMR-2 (no 200 ms separation —
 both-ready swings share the tick), EXC-TMR-3 (no parry haste:
@@ -308,33 +309,32 @@ by 40% of its swing interval, floored at 20% remaining,
 C++ drains queued extra attacks before the decrement,
 `Unit.cpp:284-301`; Rust procs have no swing-timer hook).
 
-PARITY CANDIDATE (found in W3-s2, reported for its own issue,
-modeled as-is): the off-hand can only swing on a tick where the
-main hand also swung, because the whole step returns early when
-the main timer is nonzero (`ai.rs:2819-2824`). C++ admits an
-off-hand-only swing — its early-out needs both timers unready
+Divergence history: W3-s2 found the off-hand gated on the main
+hand — the whole step returned early when the main timer was
+nonzero (`ai.rs:2819-2824`), so the off-hand could only swing
+on a main-swing tick and its period was quantized to main-hand
+ticks with unequal weapon speeds. C++ admits an off-hand-only
+swing: its early-out needs both timers unready
 (`Unit.cpp:395-396`) and each hand then fires independently
-(:408-428). With unequal weapon speeds the Rust off-hand period
-is therefore quantized to main-hand swing ticks. -/
+(:408-428). JEF-321 fixed Rust to the C++ shape (independent
+`main_ready` / `off_ready` arms); this definition models the
+fixed behavior, proven at `updateMelee_offhand_independent`. -/
 def updateMelee (s : SwingTimers) (inp : MeleeInputs) : MeleeOutcome :=
   if !inp.hasVictim then meleeIdle s
   else if !inp.attackerAlive || !inp.victimAlive then
     { meleeIdle s with stopped := true }
   else if inp.castOccupied then meleeIdle s
   else if inp.meleeBlocked then meleeIdle s
-  else if !mainReady s || !inp.canReach then meleeIdle s
+  else if (!mainReady s && !(inp.haveOffhand && offReady s)) ||
+      !inp.canReach then meleeIdle s
   else
-    let s1 := { s with main := swingTimeMs inp.mainField }
-    if inp.haveOffhand && offReady s && inp.canReach then
-      { timers := { s1 with off := swingTimeMs inp.offField }
-        mainSwung := true
-        offSwung := true
-        stopped := false }
-    else
-      { timers := s1
-        mainSwung := true
-        offSwung := false
-        stopped := false }
+    { timers :=
+        { main := if mainReady s then swingTimeMs inp.mainField else s.main
+          off := if inp.haveOffhand && offReady s then swingTimeMs inp.offField
+            else s.off }
+      mainSwung := mainReady s
+      offSwung := inp.haveOffhand && offReady s
+      stopped := false }
 
 /-- One full AI timer tick for a unit: decrement first, then the
 melee step (Rust `update_ai`, `ai.rs:2085-2111` — timers for all

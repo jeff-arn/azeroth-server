@@ -2752,9 +2752,9 @@ impl Map {
         }
     }
 
-    /// Melee attacking state (base attack only; the
-    /// swing itself is in the reach check of
-    /// `melee_swing`).
+    /// Melee attacking state: each ready hand
+    /// swings on its own timer (`Unit.cpp:395-428`
+    /// independent hands; JEF-321).
     pub(crate) fn update_melee_attacking(&mut self, attacker: ObjectGuid) {
         let Some(victim) = self.unit_base_mut(attacker).and_then(|u| u.melee_victim) else {
             return;
@@ -2777,26 +2777,28 @@ impl Map {
         {
             return;
         }
-        let timer_ready = self
-            .unit_base_mut(attacker)
+        let main_ready = self
+            .unit_base(attacker)
             .is_some_and(|u| u.attack_timers[0] == 0);
-        if !timer_ready || !self.can_reach_melee(attacker, victim) {
-            return;
-        }
-        let swing_ms = self.swing_time_ms(attacker);
-        if let Some(u) = self.unit_base_mut(attacker) {
-            u.attack_timers[0] = swing_ms;
-        }
-        self.melee_swing(attacker, victim, false);
-        // Off-hand swing (`Unit.cpp:419-427`): same
-        // victim and reach check, off-hand timer and
-        // damage, when dual-wielding.
-        if self.have_offhand_weapon(attacker)
+        let off_ready = self.have_offhand_weapon(attacker)
             && self
                 .unit_base(attacker)
-                .is_some_and(|u| u.attack_timers[1] == 0)
-            && self.can_reach_melee(attacker, victim)
-        {
+                .is_some_and(|u| u.attack_timers[1] == 0);
+        if (!main_ready && !off_ready) || !self.can_reach_melee(attacker, victim) {
+            return;
+        }
+        if main_ready {
+            let swing_ms = self.swing_time_ms(attacker);
+            if let Some(u) = self.unit_base_mut(attacker) {
+                u.attack_timers[0] = swing_ms;
+            }
+            self.melee_swing(attacker, victim, false);
+        }
+        // Off-hand swing (`Unit.cpp:419-427`): same
+        // victim and reach check, off-hand timer and
+        // damage, when dual-wielding — independent of
+        // the main hand (JEF-321).
+        if off_ready {
             let off_ms = self.offhand_swing_time_ms(attacker);
             if let Some(u) = self.unit_base_mut(attacker) {
                 u.attack_timers[1] = off_ms;

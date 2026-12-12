@@ -13,14 +13,14 @@ established by the slice-W3-s4 golden traces, not by extra
 assumptions in this file. The audit for every theorem below lives
 in `AzerothSpec.TimerAxiomAudit` (`#print axioms`).
 
-Named exceptions stay named, never closed. Two theorems here pin
-modeled divergences deliberately: both timers at zero swing on one
-tick with no 200 ms separation (EXC-TMR-2, at
-`updateMelee_both_swing`), and the off-hand cannot swing unless
-the main hand did (the off-hand gating parity candidate found in
-W3-s2, filed as its own issue, at
-`updateMelee_offhand_gated_by_main`). EXC-TMR-5 is pinned at
-`attackStart`.
+Named exceptions stay named, never closed. One theorem here pins
+a modeled divergence deliberately: both timers at zero swing on
+one tick with no 200 ms separation (EXC-TMR-2, at
+`updateMelee_both_swing`). EXC-TMR-5 is pinned at `attackStart`.
+The W3-s2 off-hand gating parity candidate (the off-hand could
+only swing on a main-swing tick) was fixed by JEF-321: Rust now
+fires the hands independently like C++, proven at
+`updateMelee_offhand_independent` below.
 -/
 namespace AzerothSpec.Swing
 
@@ -328,23 +328,59 @@ theorem updateMelee_of_not_canReach {s : SwingTimers}
     updateMelee s inp = meleeIdle s := by
   simp [updateMelee, hv, ha, hva, hc, hb, hr]
 
-/-- PARITY CANDIDATE (found in W3-s2, own issue JEF-321, modeled
-as-is and proven here, not smoothed): with the main timer unready
-the whole step idles even when the off-hand timer is at zero, an
-off-hand weapon is present, and the victim is in reach — the
-off-hand can only swing on a main-swing tick. C++ fires the hands
-independently. -/
-theorem updateMelee_offhand_gated_by_main {s : SwingTimers}
+/-- JEF-321 (closed): the off-hand swings on its own while the
+main hand is on cooldown — with the main timer unready, an
+off-hand weapon present, the off-hand timer at zero, and the
+victim in reach, the off-hand resets to its own field interval
+and reports, and the main timer is left untouched. C++ fires
+the hands independently (`Unit.cpp:395-428`); the pre-fix gated
+behavior is history in `updateMelee`'s doc comment. -/
+theorem updateMelee_offhand_independent {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hre : inp.canReach = true) (_hof : inp.haveOffhand = true)
-    (hm : s.main ≠ 0) (_ho : s.off = 0) :
-    updateMelee s inp = meleeIdle s ∧
-      (updateMelee s inp).offSwung = false := by
+    (hre : inp.canReach = true) (hof : inp.haveOffhand = true)
+    (hm : s.main ≠ 0) (ho : s.off = 0) :
+    (updateMelee s inp).offSwung = true ∧
+      (updateMelee s inp).mainSwung = false ∧
+      (updateMelee s inp).timers.off = swingTimeMs inp.offField ∧
+      (updateMelee s inp).timers.main = s.main := by
   have hmr : mainReady s = false := by
     simp [mainReady, Timer.readyNat, hm]
-  simp [updateMelee, meleeIdle, hv, ha, hva, hc, hb, hre, hmr]
+  have hor : offReady s = true := by
+    simp [offReady, Timer.readyNat, ho]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
+
+/-- Both hands unready with the victim in reach: idle, timers
+untouched (the C++ `Unit.cpp:395-396` early-out shape). -/
+theorem updateMelee_of_both_unready {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true)
+    (hm : s.main ≠ 0) (ho : s.off ≠ 0) :
+    updateMelee s inp = meleeIdle s := by
+  have hmr : mainReady s = false := by
+    simp [mainReady, Timer.readyNat, hm]
+  have hor : offReady s = false := by
+    simp [offReady, Timer.readyNat, ho]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hmr, hor]
+
+/-- A ready off-hand with no weapon equipped never swings alone:
+main on cooldown, off timer at zero, unarmed, victim in reach —
+idle. -/
+theorem updateMelee_of_unarmed_off_ready {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true) (hof : inp.haveOffhand = false)
+    (hm : s.main ≠ 0) (ho : s.off = 0) :
+    updateMelee s inp = meleeIdle s := by
+  have hmr : mainReady s = false := by
+    simp [mainReady, Timer.readyNat, hm]
+  have hor : offReady s = true := by
+    simp [offReady, Timer.readyNat, ho]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
 
 /-- Main swing: with every gate open and the main timer ready, the
 main timer resets to the field interval and the swing reports. -/
@@ -426,14 +462,17 @@ theorem updateAiStep_exact_schedule (s : SwingTimers) :
     (inp := readyInputs) rfl rfl rfl rfl rfl rfl hm0
   exact h.1
 
-/-- One millisecond short end to end: no swing, and the main timer
-sits at exactly one. -/
+/-- One millisecond short end to end: the main hand does not
+swing, and the main timer sits at exactly one (the off-hand may
+swing on its own — JEF-321 — which never touches the main
+timer). -/
 theorem updateAiStep_pred_schedule {s : SwingTimers}
     (h : 0 < s.main) :
     (updateAiStep s (s.main - 1) readyInputs).mainSwung = false ∧
       (updateAiStep s (s.main - 1) readyInputs).timers.main = 1 := by
   have hp := tickTimers_pred_main h
-  simp [updateAiStep, updateMelee, readyInputs, hp.2, hp.1,
-    meleeIdle]
+  cases hor : offReady (tickTimers s (s.main - 1)) <;>
+    simp [updateAiStep, updateMelee, readyInputs, hp.2, hp.1, hor,
+      meleeIdle]
 
 end AzerothSpec.Swing

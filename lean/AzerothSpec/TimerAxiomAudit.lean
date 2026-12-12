@@ -160,7 +160,9 @@ audit on every build.
 #print axioms AzerothSpec.Swing.updateMelee_of_castOccupied
 #print axioms AzerothSpec.Swing.updateMelee_of_meleeBlocked
 #print axioms AzerothSpec.Swing.updateMelee_of_not_canReach
-#print axioms AzerothSpec.Swing.updateMelee_offhand_gated_by_main
+#print axioms AzerothSpec.Swing.updateMelee_offhand_independent
+#print axioms AzerothSpec.Swing.updateMelee_of_both_unready
+#print axioms AzerothSpec.Swing.updateMelee_of_unarmed_off_ready
 #print axioms AzerothSpec.Swing.updateMelee_main_swing
 #print axioms AzerothSpec.Swing.updateMelee_both_swing
 #print axioms AzerothSpec.Swing.updateMelee_no_offhand

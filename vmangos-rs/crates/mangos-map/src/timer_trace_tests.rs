@@ -70,9 +70,10 @@
 //! term needs chain data), -13 (charge drop on zero-base),
 //! -16 (field-reset visibility), -17 (duration read point),
 //! -22/-27 (combo state), -23 (heartbeat absence), -24-over-strip
-//! are code pins only, noted in `docs/spec-mapping.md`. The two
-//! W3-s2 parity candidates are proven as modeled pins: JEF-321
-//! (off-hand gated by main) and JEF-322 (unlimited-range freeze).
+//! are code pins only, noted in `docs/spec-mapping.md`. Of the two
+//! W3-s2 parity candidates, JEF-321 is closed (off-hand swings
+//! independently, proven by PIN-321) and JEF-322 stays a modeled
+//! pin (unlimited-range freeze).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/tmr.jsonl` beside the workspace root, located via
@@ -1759,9 +1760,10 @@ fn replay_swing(steps: &[SwingStep], hits: &mut Hits, seed: u64) -> Result<(), S
             hit(hits, "EXC-TMR-2", &trace, step.idx);
         }
         if trace == "swing-offhand" && step.idx == 1 {
-            // JEF-321: off-hand ready (0) but gated by the main hand.
-            if post_timers.1 != 0 || step.main_swung || step.off_swung {
-                return Err(step_tag(step.id, "JEF-321 gate shape broken"));
+            // JEF-321 (closed): off-hand swings alone while the
+            // main hand is on cooldown.
+            if post_timers != (500, 1500) || step.main_swung || !step.off_swung {
+                return Err(step_tag(step.id, "JEF-321 independence shape broken"));
             }
             hit(hits, "PIN-321", &trace, step.idx);
         }
@@ -3454,4 +3456,48 @@ fn timer_trace_drt() {
         assert!(!list.is_empty(), "{key} never fired");
         eprintln!("{key}: {} hits", list.len());
     }
+}
+
+/// JEF-321: the off-hand swings while the main hand is on
+/// cooldown — C++ fires the hands independently
+/// (`Unit.cpp:395-396` early-out needs both timers unready,
+/// `:408-428` each hand then swings on its own).
+#[test]
+fn offhand_swings_while_main_on_cooldown() {
+    let mut fix = setup(false, false, true, 321);
+    let atk = fix.guids[0];
+    let victim = fix.guids[1];
+    fix.map
+        .players
+        .get_mut(&atk)
+        .expect("attacker player")
+        .player
+        .has_offhand_weapon = true;
+    {
+        let unit = fix.map.unit_base_mut(atk).expect("attacker base");
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1, 1500.0);
+    }
+    fix.map.attack_start(atk, victim);
+    fix.map
+        .unit_base_mut(atk)
+        .expect("attacker base")
+        .attack_timers = [500, 0];
+    assert!(
+        fix.map.can_reach_melee(atk, victim),
+        "victim must be in reach"
+    );
+    assert!(
+        !fix.map.casts.contains_key(&atk),
+        "no cast may block the swing"
+    );
+    fix.map.update_melee_attacking(atk);
+    let timers = fix.map.unit_base(atk).expect("attacker base").attack_timers;
+    assert_eq!(timers[0], 500, "main hand on cooldown must not swing");
+    assert_eq!(
+        timers[1], 1500,
+        "off-hand must swing while the main hand is on cooldown"
+    );
 }
