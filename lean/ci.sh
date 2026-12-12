@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Lean verification CI gate (Phase 0, slice 6 — JEF-307; CD seam extension —
-# slice CD5, JEF-312; timer seam extension — slice W3-s5, JEF-320).
+# slice CD5, JEF-312; timer seam extension — slice W3-s5, JEF-320; combat
+# seam extension — slice t17k, JEF-340).
 #
-# Five legs:
+# Six legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
 #         `sorry` present, so grep for whole-word `sorry`, `admit`, and
 #         `native_decide`, plus any `axiom` declaration. Word matching
@@ -12,15 +13,18 @@
 #         (vendored Mathlib legitimately contains `sorry`). The scan is a
 #         `find` over all project *.lean, so the CD-seam files
 #         (Cooldown.lean, CooldownTheorems.lean, CooldownAxiomAudit.lean,
-#         CooldownGen.lean) and the timer-seam files (Timer.lean,
+#         CooldownGen.lean), the timer-seam files (Timer.lean,
 #         Swing.lean, Cast.lean, Aura.lean, the four *Theorems.lean,
-#         TimerAxiomAudit.lean, TimerGen.lean) are covered with no
+#         TimerAxiomAudit.lean, TimerGen.lean), and the combat-seam
+#         files (Combat.lean, CombatTheorems.lean,
+#         CombatAxiomAudit.lean, CombatGen.lean) are covered with no
 #         per-file list to rot.
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
 #         `AzerothSpec/CooldownAxiomAudit.lean`, 129 theorems;
 #         `AzerothSpec/TimerAxiomAudit.lean`, 332 theorems over five
-#         theorems files and four namespaces) is
+#         theorems files and four namespaces;
+#         `AzerothSpec/CombatAxiomAudit.lean`, 210 theorems) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long
 #         Cooldown names wrap `depends on axioms:` across lines), and
@@ -53,6 +57,13 @@
 #         per-step full machine-state diff, byte-stability of a fresh
 #         `timer-trace` re-emission over pipes, non-empty EXC-TMR pin
 #         hit lists).
+#   leg6  Combat trace DRT: `lake build oracle`, then `lake exe oracle
+#         combat` byte-compared against `goldens/combat.jsonl`, then
+#         the Rust combat vector differential test in required-oracle
+#         mode. The test itself pins the goldens (EXPECTED_VECTORS,
+#         per-vector verdict diff, byte-stability of a fresh `combat`
+#         re-emission over pipes, fixture cross-checks, non-empty pin
+#         hit lists).
 #
 # Residual-warning disposition (leg 2): `lake build` currently emits
 # pre-existing scaffold warnings — the Mathlib module-system note and the
@@ -69,7 +80,7 @@
 # job on every PR and main push, and .githooks/pre-commit runs it for
 # Lean-affecting staged paths.
 #
-# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|all]   (default: all)
+# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|all]   (default: all)
 set -euo pipefail
 
 LEAN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -221,6 +232,8 @@ leg2_axiom_audit() {
         AzerothSpec/SwingTheorems.lean:AzerothSpec.Swing \
         AzerothSpec/CastTheorems.lean:AzerothSpec.Cast \
         AzerothSpec/AuraTheorems.lean:AzerothSpec.Aura
+    audit_one Combat AzerothSpec/CombatAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/CombatTheorems.lean:AzerothSpec.Combat
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"
@@ -280,12 +293,35 @@ leg5_timer_trace_drt() {
     pass leg5 "timer trace DRT green (${summary:-see log})"
 }
 
+leg6_combat_trace_drt() {
+    local log; log="$(log_of leg6)"
+    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+        || fail leg6 "'lake build oracle' failed" "$log"
+    # Oracle combat mode byte-stability vs the checked-in goldens (the
+    # Rust test re-checks this exe-over-pipes; this step pins the mode
+    # directly).
+    local fresh; fresh="$(log_of leg6-trace)"
+    (cd "$LEAN_DIR" && lake exe oracle combat >"$fresh" 2>>"$log") \
+        || fail leg6 "'lake exe oracle combat' failed" "$log"
+    if ! cmp -s "$fresh" "$LEAN_DIR/goldens/combat.jsonl"; then
+        echo "combat emission differs from goldens/combat.jsonl (first diff):" >>"$log"
+        diff "$fresh" "$LEAN_DIR/goldens/combat.jsonl" | head -20 >>"$log" || true
+        fail leg6 "oracle combat emission differs from goldens/combat.jsonl" "$log"
+    fi
+    (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangos-map --lib combat_oracle >>"$log" 2>&1) \
+        || fail leg6 "combat trace DRT failed" "$log"
+    local summary
+    summary="$(grep -E 'test result|running 1 test' "$log" | tr '\n' ' ')"
+    pass leg6 "combat trace DRT green (${summary:-see log})"
+}
+
 case "${1:-all}" in
     leg1) leg1_sorry_grep ;;
     leg2) leg2_axiom_audit ;;
     leg3) leg3_oracle_drt ;;
     leg4) leg4_trace_drt ;;
     leg5) leg5_timer_trace_drt ;;
-    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt ;;
-    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|all]" >&2; exit 2 ;;
+    leg6) leg6_combat_trace_drt ;;
+    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt ;;
+    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|all]" >&2; exit 2 ;;
 esac
