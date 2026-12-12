@@ -417,3 +417,222 @@ def test_login_post_bad_credentials_re_renders_form(client):
         resp = client.post("/login", data={"username": "nobody", "password": "wrong"})
     assert resp.status_code == 200
     assert b"Invalid" in resp.data
+
+
+# ---- GET /api/hill-climb + GET /hill-climb -------------------------------
+
+
+def _write_hill_climb_ledger(path, rows):
+    import json
+
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+
+
+def _hill_climb_fixture_ledger(path):
+    def score(reward):
+        return {
+            "complete": True,
+            "kills": 2,
+            "deaths": 0,
+            "xp": 0,
+            "elapsed": 30.0,
+            "reward": reward,
+        }
+
+    _write_hill_climb_ledger(
+        path,
+        [
+            {
+                "type": "run",
+                "run_id": "r1",
+                "started_at": "2026-12-12T00:00:00+00:00",
+                "bot": "Brannock",
+                "bot_class": "Warrior",
+                "baseline_tunables": {},
+                "battery": [],
+                "heldout": [],
+                "candidates": [{"name": "C1", "key": "K", "value": "V", "scope": "global"}],
+                "note": "",
+            },
+            {
+                "type": "leg",
+                "run_id": "r1",
+                "phase": "battery",
+                "candidate": "C1",
+                "key": "K",
+                "value": "V",
+                "arm": "base",
+                "rep": 1,
+                "attempt": 1,
+                "episode": "combat",
+                "kind": "skill",
+                "bot": "Brannock",
+                "bot_class": "Warrior",
+                "status": "valid",
+                "reason": "",
+                "score": score(100.0),
+                "laws": [],
+                "trace": "/tmp/x/bench-trace.jsonl",
+                "exit": 0,
+                "wall_ts": "2026-12-12T00:01:00+00:00",
+                "prior_run": False,
+            },
+            {
+                "type": "leg",
+                "run_id": "r1",
+                "phase": "battery",
+                "candidate": "C1",
+                "key": "K",
+                "value": "V",
+                "arm": "cand",
+                "rep": 1,
+                "attempt": 1,
+                "episode": "combat",
+                "kind": "skill",
+                "bot": "Brannock",
+                "bot_class": "Warrior",
+                "status": "valid",
+                "reason": "",
+                "score": score(200.0),
+                "laws": [],
+                "trace": "/tmp/y/bench-trace.jsonl",
+                "exit": 0,
+                "wall_ts": "2026-12-12T00:02:00+00:00",
+                "prior_run": False,
+            },
+            {
+                "type": "verdict",
+                "run_id": "r1",
+                "candidate": "C1",
+                "key": "K",
+                "value": "V",
+                "verdict": "ACCEPT",
+                "reason": "wins",
+                "table": {},
+                "quarantined": [],
+                "wall_ts": "2026-12-12T00:03:00+00:00",
+            },
+            {
+                "type": "tuning",
+                "run_id": "r1",
+                "final_tuning": {"K": "V"},
+                "defect_stop": False,
+                "wall_ts": "2026-12-12T00:03:00+00:00",
+            },
+        ],
+    )
+
+
+def test_hill_climb_no_data_when_ledger_missing(client, tmp_path, monkeypatch):
+    import dashboard_app
+
+    monkeypatch.setattr(dashboard_app, "HILL_CLIMB_DATA_DIR", tmp_path)
+    resp = client.get("/api/hill-climb")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert_keys(
+        body,
+        {
+            "status",
+            "degraded",
+            "ledger_path",
+            "report_present",
+            "runs",
+            "weights",
+            "candidates",
+            "trend",
+            "subsegments",
+            "defect_stops",
+            "legs",
+            "updated_at",
+        },
+    )
+    assert body["status"] == "no-data"
+    assert body["legs"] == [] and body["candidates"] == []
+    assert body["degraded"] != []
+
+
+def test_hill_climb_api_carries_verdicts_and_legs(client, tmp_path, monkeypatch):
+    import dashboard_app
+
+    _hill_climb_fixture_ledger(tmp_path / "hillclimb-ledger.jsonl")
+    monkeypatch.setattr(dashboard_app, "HILL_CLIMB_DATA_DIR", tmp_path)
+    resp = client.get("/api/hill-climb")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["status"] == "ok"
+    assert body["candidates"][0]["verdict"] == "ACCEPT"
+    assert body["candidates"][0]["per_episode"]["combat"]["base_mean"] == 100.0
+    assert body["candidates"][0]["per_episode"]["combat"]["cand_mean"] == 200.0
+    assert body["weights"] == [
+        {"key": "K", "scope": "global", "candidate": "C1", "baseline": None, "current": "V", "verdict": "ACCEPT"}
+    ]
+    assert [p["mean"] for p in body["trend"]["points"]] == [100.0, 200.0]
+    assert body["subsegments"][0]["episode"] == "combat"
+    assert body["subsegments"][0]["mean_components"]["kill"] == 20.0
+    assert [leg["arm"] for leg in body["legs"]] == ["base", "cand"]
+    assert body["legs"][0]["trace_short"] == "x"
+
+
+def test_hill_climb_api_lists_defect_stops(client, tmp_path, monkeypatch):
+    import dashboard_app
+
+    _write_hill_climb_ledger(
+        tmp_path / "hillclimb-ledger.jsonl",
+        [
+            {"type": "run", "run_id": "r1", "baseline_tunables": {}, "candidates": []},
+            {
+                "type": "leg",
+                "run_id": "r1",
+                "phase": "battery",
+                "candidate": "C1",
+                "episode": "combat",
+                "arm": "base",
+                "rep": 1,
+                "status": "law-violation",
+                "score": None,
+                "laws": ["L1: success at 0 kills"],
+                "trace": "",
+                "prior_run": False,
+            },
+            {
+                "type": "verdict",
+                "run_id": "r1",
+                "candidate": "C1",
+                "key": "K",
+                "value": "V",
+                "verdict": "DEFECT-STOP",
+                "reason": "law violation",
+                "table": {},
+                "quarantined": [],
+            },
+        ],
+    )
+    monkeypatch.setattr(dashboard_app, "HILL_CLIMB_DATA_DIR", tmp_path)
+    body = client.get("/api/hill-climb").get_json()
+    assert body["status"] == "ok"
+    assert len(body["defect_stops"]) == 2
+    assert body["defect_stops"][0]["source"] == "verdict"
+    assert "L1" in body["defect_stops"][1]["detail"]
+
+
+def test_hill_climb_page_renders_rows(client, tmp_path, monkeypatch):
+    import dashboard_app
+
+    _hill_climb_fixture_ledger(tmp_path / "hillclimb-ledger.jsonl")
+    monkeypatch.setattr(dashboard_app, "HILL_CLIMB_DATA_DIR", tmp_path)
+    resp = client.get("/hill-climb")
+    assert resp.status_code == 200
+    html = resp.data.decode()
+    assert "C1" in html and "ACCEPT" in html and "combat" in html
+    assert "<svg" in html and "200.0" in html
+    assert "No hill-climb data" not in html
+
+
+def test_hill_climb_page_no_data_state(client, tmp_path, monkeypatch):
+    import dashboard_app
+
+    monkeypatch.setattr(dashboard_app, "HILL_CLIMB_DATA_DIR", tmp_path)
+    resp = client.get("/hill-climb")
+    assert resp.status_code == 200
+    assert "No hill-climb data published yet" in resp.data.decode()

@@ -9,6 +9,7 @@ import re
 import secrets
 import subprocess
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import mysql.connector
@@ -44,6 +45,21 @@ CLIENT_REPORTS_DIR = Path(
     )
 )
 CLIENT_REPORT_MAX_BYTES = int(os.environ.get("CLIENT_REPORT_MAX_BYTES", str(10 * 1024 * 1024)))
+HILL_CLIMB_DATA_DIR = Path(
+    os.environ.get(
+        "HILL_CLIMB_DATA_DIR",
+        os.path.join(os.path.dirname(__file__), "hill_climb_data"),
+    )
+)
+HILL_CLIMB_LEDGER_NAME = "hillclimb-ledger.jsonl"
+HILL_CLIMB_REPORT_NAME = "hillclimb-report.json"
+# Composite reward weights, mirroring scripts/hill_climb.py (the ledger is
+# the contract; these only decompose recorded rewards for display).
+_HC_W_COMPLETE = 1000.0
+_HC_W_KILL = 10.0
+_HC_W_DEATH = 200.0
+_HC_W_XP = 0.01
+_HC_W_TIME = 1.0 / 60.0
 logger = logging.getLogger(__name__)
 
 DB_CONFIG = {
@@ -421,6 +437,392 @@ def api_bots():
         return jsonify({"total_online": total, "by_zone": by_zone})
     except Exception:
         return jsonify({"total_online": 0, "by_zone": []})
+
+
+# ============================================================================
+# Hill-climb (JEF-301) — reads the incremental JSONL ledger written by
+# scripts/hill_climb.py (never stdout). scripts/ is not deployed to the
+# droplet, so the row parser below mirrors hill_climb.read_ledger by
+# contract rather than by import. Missing/unparsable data degrades to an
+# honest no-data state — never zeros presented as success.
+# ============================================================================
+
+
+def _read_hill_climb_ledger(path):
+    grouped = {"runs": [], "legs": [], "verdicts": [], "holdouts": [], "tunings": [], "errors": []}
+    buckets = {"run": "runs", "leg": "legs", "verdict": "verdicts", "holdout": "holdouts", "tuning": "tunings"}
+    try:
+        handle = open(path)
+    except OSError as exc:
+        grouped["errors"].append({"line": 0, "error": f"{type(exc).__name__}: {exc}"})
+        return grouped
+    with handle:
+        for lineno, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError as exc:
+                grouped["errors"].append({"line": lineno, "error": f"{type(exc).__name__}: {exc}"})
+                continue
+            bucket = buckets.get(row.get("type") if isinstance(row, dict) else None)
+            if bucket is None:
+                grouped["errors"].append({"line": lineno, "error": "unknown or missing row type"})
+                continue
+            grouped[bucket].append(row)
+    return grouped
+
+
+def _hc_mean(values):
+    return round(sum(values) / len(values), 2) if values else None
+
+
+def _hc_valid_legs(legs, run_id=None, candidate=None, final_run_only=True):
+    out = []
+    for leg in legs:
+        if leg.get("status") != "valid" or not isinstance(leg.get("score"), dict):
+            continue
+        if final_run_only and leg.get("prior_run"):
+            continue
+        if run_id is not None and leg.get("run_id") != run_id:
+            continue
+        if candidate is not None and leg.get("candidate") != candidate:
+            continue
+        out.append(leg)
+    return out
+
+
+def _hc_weights(grouped):
+    """Incumbent-vs-baseline weights: one row per candidate key.
+
+    Baseline values come from the run header (null = server default, the
+    climb starts from an empty tuning). Current values walk the verdicts
+    in ledger order: ACCEPT adopts the candidate value.
+    """
+    ordered = []
+    seen = set()
+    for run in grouped["runs"]:
+        for cand in run.get("candidates", []):
+            if cand.get("key") not in seen:
+                seen.add(cand.get("key"))
+                ordered.append(cand)
+    baseline = {}
+    for run in grouped["runs"]:
+        baseline.update(run.get("baseline_tunables") or {})
+    incumbent = dict(baseline)
+    verdict_by_name = {v.get("candidate"): v for v in grouped["verdicts"]}
+    rows = []
+    for cand in ordered:
+        verdict = verdict_by_name.get(cand.get("name"), {})
+        if verdict.get("verdict") == "ACCEPT":
+            incumbent[cand["key"]] = cand.get("value")
+        rows.append(
+            {
+                "key": cand.get("key"),
+                "scope": cand.get("scope"),
+                "candidate": cand.get("name"),
+                "baseline": baseline.get(cand.get("key")),
+                "current": incumbent.get(cand.get("key")),
+                "verdict": verdict.get("verdict"),
+            }
+        )
+    return rows
+
+
+def _hc_candidates(grouped):
+    """Candidate history: verdict + reason + mean reward base vs cand per episode."""
+    out = []
+    for verdict in grouped["verdicts"]:
+        name = verdict.get("candidate")
+        legs = [leg for leg in grouped["legs"] if leg.get("candidate") == name and not leg.get("prior_run")]
+        episodes = sorted({leg.get("episode") for leg in legs})
+        per_episode = {}
+        for episode in episodes:
+            base = [
+                leg["score"]["reward"]
+                for leg in legs
+                if leg.get("episode") == episode
+                and leg.get("arm") == "base"
+                and leg.get("status") == "valid"
+                and isinstance(leg.get("score"), dict)
+            ]
+            cand = [
+                leg["score"]["reward"]
+                for leg in legs
+                if leg.get("episode") == episode
+                and leg.get("arm") == "cand"
+                and leg.get("status") == "valid"
+                and isinstance(leg.get("score"), dict)
+            ]
+            per_episode[episode] = {
+                "base_n": len(base),
+                "base_mean": _hc_mean(base),
+                "cand_n": len(cand),
+                "cand_mean": _hc_mean(cand),
+            }
+        out.append(
+            {
+                "name": name,
+                "key": verdict.get("key"),
+                "value": verdict.get("value"),
+                "verdict": verdict.get("verdict"),
+                "reason": verdict.get("reason"),
+                "per_episode": per_episode,
+            }
+        )
+    return out
+
+
+def _hc_trend(grouped):
+    """Incumbent mean valid-leg reward after each candidate verdict.
+
+    The start point is the base arm of the first candidate; each later
+    point is the arm the verdict left as incumbent (cand on ACCEPT, base
+    otherwise). Prior-run legs are excluded: they belong to no verdict.
+    """
+    verdicts = grouped["verdicts"]
+    if not verdicts:
+        return {"definition": "", "points": []}
+    first = verdicts[0].get("candidate")
+    start = [
+        leg["score"]["reward"] for leg in _hc_valid_legs(grouped["legs"], candidate=first) if leg.get("arm") == "base"
+    ]
+    points = [{"label": "start (baseline)", "mean": _hc_mean(start)}]
+    for verdict in verdicts:
+        arm = "cand" if verdict.get("verdict") == "ACCEPT" else "base"
+        rewards = [
+            leg["score"]["reward"]
+            for leg in _hc_valid_legs(grouped["legs"], candidate=verdict.get("candidate"))
+            if leg.get("arm") == arm
+        ]
+        points.append(
+            {"label": f"after {verdict.get('candidate')} ({verdict.get('verdict')})", "mean": _hc_mean(rewards)}
+        )
+    return {
+        "definition": "Mean valid-leg reward of the incumbent arm after each candidate verdict; "
+        "start = base arm of the first candidate. Prior-run legs excluded.",
+        "points": points,
+    }
+
+
+def _hc_subsegments(grouped):
+    """Per episode x class aggregates over final-run valid legs, with mean
+    reward-component breakdown (complete/kill/death/xp/time terms)."""
+    cells = {}
+    for leg in _hc_valid_legs(grouped["legs"]):
+        score = leg["score"]
+        key = (leg.get("episode"), leg.get("bot_class") or "unknown")
+        cell = cells.setdefault(
+            key,
+            {"n": 0, "completions": 0, "kills": 0, "deaths": 0, "rewards": [], "components": []},
+        )
+        cell["n"] += 1
+        cell["completions"] += 1 if score.get("complete") else 0
+        cell["kills"] += score.get("kills", 0) or 0
+        cell["deaths"] += score.get("deaths", 0) or 0
+        cell["rewards"].append(score.get("reward", 0.0) or 0.0)
+        cell["components"].append(
+            {
+                "complete": _HC_W_COMPLETE * (1.0 if score.get("complete") else 0.0),
+                "kill": _HC_W_KILL * (score.get("kills", 0) or 0),
+                "death": -_HC_W_DEATH * (score.get("deaths", 0) or 0),
+                "xp": _HC_W_XP * (score.get("xp", 0) or 0),
+                "time": -_HC_W_TIME * (score.get("elapsed", 0.0) or 0.0),
+            }
+        )
+    out = []
+    for (episode, bot_class), cell in sorted(cells.items()):
+        comps = cell["components"]
+        out.append(
+            {
+                "episode": episode,
+                "class": bot_class,
+                "n": cell["n"],
+                "completions": cell["completions"],
+                "kills": cell["kills"],
+                "deaths": cell["deaths"],
+                "mean_reward": _hc_mean(cell["rewards"]),
+                "mean_components": {
+                    name: round(sum(c[name] for c in comps) / len(comps), 2)
+                    for name in ("complete", "kill", "death", "xp", "time")
+                },
+            }
+        )
+    return out
+
+
+def _hc_defect_stops(grouped):
+    stops = []
+    for verdict in grouped["verdicts"]:
+        if verdict.get("verdict") == "DEFECT-STOP":
+            stops.append(
+                {
+                    "source": "verdict",
+                    "candidate": verdict.get("candidate"),
+                    "episode": (verdict.get("leg") or {}).get("episode"),
+                    "arm": (verdict.get("leg") or {}).get("arm"),
+                    "rep": (verdict.get("leg") or {}).get("rep"),
+                    "detail": verdict.get("reason"),
+                    "trace": (verdict.get("leg") or {}).get("trace", ""),
+                }
+            )
+    for leg in grouped["legs"]:
+        if leg.get("status") == "law-violation":
+            stops.append(
+                {
+                    "source": "leg",
+                    "candidate": leg.get("candidate"),
+                    "episode": leg.get("episode"),
+                    "arm": leg.get("arm"),
+                    "rep": leg.get("rep"),
+                    "detail": "; ".join(leg.get("laws", [])),
+                    "trace": leg.get("trace", ""),
+                }
+            )
+    return stops
+
+
+def _hc_trace_short(trace):
+    if not trace:
+        return ""
+    parts = trace.rstrip("/").split("/")
+    if len(parts) >= 2 and parts[-1] == "bench-trace.jsonl":
+        return parts[-2]
+    return parts[-1]
+
+
+def hill_climb_view():
+    """Build the /hill-climb view model from the ledger on disk."""
+    ledger_path = HILL_CLIMB_DATA_DIR / HILL_CLIMB_LEDGER_NAME
+    report_path = HILL_CLIMB_DATA_DIR / HILL_CLIMB_REPORT_NAME
+    degraded = []
+    if not ledger_path.exists():
+        return {
+            "status": "no-data",
+            "degraded": [f"No ledger at {ledger_path} (set HILL_CLIMB_DATA_DIR or publish one)."],
+            "ledger_path": str(ledger_path),
+            "report_present": report_path.exists(),
+            "runs": [],
+            "weights": [],
+            "candidates": [],
+            "trend": {"definition": "", "points": []},
+            "subsegments": [],
+            "defect_stops": [],
+            "legs": [],
+            "updated_at": None,
+        }
+    grouped = _read_hill_climb_ledger(ledger_path)
+    if grouped["errors"]:
+        degraded.append(f"{len(grouped['errors'])} ledger line(s) failed to parse; shown data excludes them.")
+    if not report_path.exists():
+        degraded.append("Final JSON report not published alongside the ledger.")
+    legs = []
+    for order, leg in enumerate(grouped["legs"]):
+        score = leg.get("score") or {}
+        legs.append(
+            {
+                "order": order,
+                "run_id": leg.get("run_id"),
+                "phase": leg.get("phase"),
+                "candidate": leg.get("candidate"),
+                "episode": leg.get("episode"),
+                "arm": leg.get("arm"),
+                "rep": leg.get("rep"),
+                "attempt": leg.get("attempt"),
+                "status": leg.get("status"),
+                "reason": leg.get("reason", ""),
+                "reward": score.get("reward"),
+                "complete": score.get("complete"),
+                "kills": score.get("kills"),
+                "deaths": score.get("deaths"),
+                "trace": leg.get("trace", ""),
+                "trace_short": _hc_trace_short(leg.get("trace", "")),
+                "wall_ts": leg.get("wall_ts"),
+                "prior_run": bool(leg.get("prior_run")),
+            }
+        )
+    try:
+        updated_at = datetime.fromtimestamp(ledger_path.stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
+    except OSError:
+        updated_at = None
+    runs = []
+    for run in grouped["runs"]:
+        runs.append(
+            {
+                "run_id": run.get("run_id"),
+                "started_at": run.get("started_at"),
+                "bot": run.get("bot"),
+                "bot_class": run.get("bot_class"),
+                "baseline_tunables": run.get("baseline_tunables", {}),
+                "candidates": run.get("candidates", []),
+                "note": run.get("note", ""),
+                "n_legs": sum(1 for leg in grouped["legs"] if leg.get("run_id") == run.get("run_id")),
+            }
+        )
+    return {
+        "status": "ok",
+        "degraded": degraded,
+        "ledger_path": str(ledger_path),
+        "report_present": report_path.exists(),
+        "runs": runs,
+        "weights": _hc_weights(grouped),
+        "candidates": _hc_candidates(grouped),
+        "trend": _hc_trend(grouped),
+        "subsegments": _hc_subsegments(grouped),
+        "defect_stops": _hc_defect_stops(grouped),
+        "legs": legs,
+        "updated_at": updated_at,
+    }
+
+
+def hill_climb_trend_svg(trend, width=640, height=240):
+    """Inline SVG line chart for the incumbent-mean-reward trend."""
+    points = [(p["label"], p["mean"]) for p in trend.get("points", []) if p.get("mean") is not None]
+    if not points:
+        return '<svg viewBox="0 0 640 240" role="img" aria-label="no trend data"><text x="20" y="30" fill="#8b8878">No trend data yet.</text></svg>'
+    values = [v for _, v in points]
+    lo, hi = min(values), max(values)
+    if lo == hi:
+        lo, hi = lo - 1.0, hi + 1.0
+    pad_l, pad_r, pad_t, pad_b = 70, 20, 20, 60
+
+    def xy(i, v):
+        x = pad_l + (i * (width - pad_l - pad_r) / max(len(points) - 1, 1))
+        y = pad_t + (1 - (v - lo) / (hi - lo)) * (height - pad_t - pad_b)
+        return round(x, 1), round(y, 1)
+
+    coords = [xy(i, v) for i, (_, v) in enumerate(points)]
+    dots = "".join(f'<circle cx="{x}" cy="{y}" r="4" fill="#ffd100"/>' for x, y in coords)
+    labels = "".join(
+        f'<text x="{x}" y="{y - 10}" fill="#e0d8c8" font-size="11" text-anchor="middle">{v}</text>'
+        f'<text x="{x}" y="{height - 10}" fill="#8b8878" font-size="10" text-anchor="middle">'
+        f"{label.replace(' (', '&#10;(')}</text>"
+        for (x, y), (label, v) in zip(coords, points)
+    )
+    axis = (
+        f'<text x="10" y="{pad_t + 4}" fill="#8b8878" font-size="11">{hi}</text>'
+        f'<text x="10" y="{height - pad_b + 4}" fill="#8b8878" font-size="11">{lo}</text>'
+        f'<line x1="{pad_l}" y1="{pad_t}" x2="{pad_l}" y2="{height - pad_b}" stroke="#8b8878"/>'
+        f'<line x1="{pad_l}" y1="{height - pad_b}" x2="{width - pad_r}" y2="{height - pad_b}" stroke="#8b8878"/>'
+    )
+    if len(coords) == 1:
+        line = ""
+    else:
+        line = '<polyline points="{}" fill="none" stroke="#ffd100" stroke-width="2"/>'.format(
+            " ".join(f"{x},{y}" for x, y in coords)
+        )
+    return f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="incumbent mean reward trend">{axis}{line}{dots}{labels}</svg>'
+
+
+@app.route("/api/hill-climb")
+def api_hill_climb():
+    return jsonify(hill_climb_view())
+
+
+@app.route("/hill-climb")
+def hill_climb_page():
+    view = hill_climb_view()
+    return render_template("hill_climb.html", view=view, trend_svg=hill_climb_trend_svg(view["trend"]))
 
 
 # ============================================================================

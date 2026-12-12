@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hill-Climb — Azeroth Server Dashboard</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+    background: #1a1a2e;
+    color: #e0d8c8;
+    font-family: 'Segoe UI', Tahoma, Geneva, sans-serif;
+    min-height: 100vh;
+}
+
+.container {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 20px;
+}
+
+.header {
+    text-align: center;
+    padding: 24px 0 16px;
+    border-bottom: 2px solid #c9aa71;
+    margin-bottom: 24px;
+}
+
+.header h1 {
+    color: #ffd100;
+    font-size: 28px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    margin-bottom: 12px;
+}
+
+.status-line {
+    font-size: 14px;
+    color: #8b8878;
+}
+
+.status-line .ok { color: #00ff00; }
+.status-line .bad { color: #ff8c00; }
+
+.section {
+    background: #23233b;
+    border: 1px solid #3a3a5c;
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin-bottom: 20px;
+}
+
+.section h2 {
+    color: #ffd100;
+    font-size: 18px;
+    margin-bottom: 4px;
+}
+
+.section .caption {
+    font-size: 12px;
+    color: #8b8878;
+    margin-bottom: 12px;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+th, td {
+    padding: 6px 8px;
+    text-align: left;
+    border-bottom: 1px solid #3a3a5c;
+    vertical-align: top;
+}
+
+th {
+    color: #c9aa71;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+tr.prior td { color: #8b8878; font-style: italic; }
+.verdict-REJECT { color: #ff6b6b; font-weight: 700; }
+.verdict-ACCEPT { color: #00ff00; font-weight: 700; }
+.verdict-DEFECT-STOP { color: #ff8c00; font-weight: 700; }
+.status-valid { color: #00ff00; }
+.status-blocked { color: #ff8c00; }
+.status-driver-fail, .status-unparsable, .status-law-violation { color: #ff6b6b; }
+.arm-base { color: #3fc7eb; }
+.arm-cand, .arm-final { color: #ffd100; }
+
+.empty {
+    padding: 24px;
+    text-align: center;
+    color: #8b8878;
+    font-size: 15px;
+}
+
+.empty strong { color: #ff8c00; }
+
+.degraded {
+    background: #3b2f1a;
+    border: 1px solid #ff8c00;
+    border-radius: 8px;
+    padding: 10px 16px;
+    margin-bottom: 20px;
+    font-size: 13px;
+    color: #ffcf99;
+}
+
+svg { max-width: 100%; height: auto; }
+
+code { font-size: 12px; color: #c9aa71; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>Bot Leveling Hill-Climb</h1>
+    <div class="status-line" id="freshness">
+      {% if view.status == "ok" %}
+      <span class="ok">● ledger loaded</span>
+      &nbsp;·&nbsp; {{ view.legs|length }} legs, {{ view.candidates|length }} candidates
+      {% if view.updated_at %}&nbsp;·&nbsp; updated {{ view.updated_at }}{% endif %}
+      {% else %}
+      <span class="bad">● no data</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% for warning in view.degraded %}
+  <div class="degraded">Degraded: {{ warning }}</div>
+  {% endfor %}
+
+  {% if view.status == "no-data" %}
+  <div class="section">
+    <div class="empty">
+      <strong>No hill-climb data published yet.</strong><br><br>
+      The ledger has not been published to this dashboard. Run the climb (which appends
+      <code>hillclimb-ledger.jsonl</code>) or publish a backfilled ledger — this page
+      shows nothing rather than zeros that could be mistaken for results.
+    </div>
+  </div>
+  {% else %}
+
+  <div class="section">
+    <h2>Runs</h2>
+    <div class="caption">Ledger runs, newest last. Prior-run rows come from stopped loops whose reports were overwritten.</div>
+    <table>
+      <tr><th>Run</th><th>Started</th><th>Bot</th><th>Class</th><th>Legs</th><th>Note</th></tr>
+      {% for run in view.runs %}
+      <tr>
+        <td><code>{{ run.run_id }}</code></td>
+        <td>{{ run.started_at or "—" }}</td>
+        <td>{{ run.bot or "—" }}</td>
+        <td>{{ run.bot_class or "—" }}</td>
+        <td>{{ run.n_legs }}</td>
+        <td>{{ run.note or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Incumbent vs Baseline Weights</h2>
+    <div class="caption">One row per candidate key. Baseline “—” means server default (the climb starts from an empty tuning).</div>
+    <table>
+      <tr><th>Key</th><th>Scope</th><th>Baseline</th><th>Current</th><th>Verdict</th></tr>
+      {% for w in view.weights %}
+      <tr>
+        <td><code>{{ w.key }}</code></td>
+        <td>{{ w.scope or "—" }}</td>
+        <td>{{ w.baseline if w.baseline is not none else "— (default)" }}</td>
+        <td>{{ w.current if w.current is not none else "— (default)" }}</td>
+        <td class="verdict-{{ w.verdict }}">{{ w.verdict or "no verdict" }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">No candidate keys recorded yet.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Candidate History</h2>
+    <div class="caption">Verdict + reason, with mean reward of base vs candidate arm per episode (n = valid legs).</div>
+    {% for c in view.candidates %}
+    <h3 style="font-size:15px;margin:12px 0 6px;"><code>{{ c.name }}</code> <span class="verdict-{{ c.verdict }}">{{ c.verdict }}</span> — {{ c.reason }}</h3>
+    <table>
+      <tr><th>Episode</th><th>Base mean (n)</th><th>Cand mean (n)</th></tr>
+      {% for episode, row in c.per_episode.items() %}
+      <tr>
+        <td>{{ episode }}</td>
+        <td>{{ row.base_mean if row.base_mean is not none else "—" }} ({{ row.base_n }})</td>
+        <td>{{ row.cand_mean if row.cand_mean is not none else "—" }} ({{ row.cand_n }})</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <div class="empty">No candidate verdicts recorded yet.</div>
+    {% endfor %}
+  </div>
+
+  <div class="section">
+    <h2>Incumbent Mean Reward</h2>
+    <div class="caption">{{ view.trend.definition or "No trend yet." }}</div>
+    {{ trend_svg|safe }}
+  </div>
+
+  <div class="section">
+    <h2>Subsegments: Episode × Class</h2>
+    <div class="caption">Final-run valid legs only. Mean components decompose the mean reward: complete (+1000), kill (+10 each), death (−200 each), xp (+0.01 each), time (−elapsed/60).</div>
+    <table>
+      <tr><th>Episode</th><th>Class</th><th>n</th><th>Compl.</th><th>Kills</th><th>Deaths</th><th>Mean reward</th><th>complete</th><th>kill</th><th>death</th><th>xp</th><th>time</th></tr>
+      {% for s in view.subsegments %}
+      <tr>
+        <td>{{ s.episode }}</td>
+        <td>{{ s.class }}</td>
+        <td>{{ s.n }}</td>
+        <td>{{ s.completions }}</td>
+        <td>{{ s.kills }}</td>
+        <td>{{ s.deaths }}</td>
+        <td>{{ s.mean_reward if s.mean_reward is not none else "—" }}</td>
+        <td>{{ s.mean_components.complete }}</td>
+        <td>{{ s.mean_components.kill }}</td>
+        <td>{{ s.mean_components.death }}</td>
+        <td>{{ s.mean_components.xp }}</td>
+        <td>{{ s.mean_components.time }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="12">No valid legs recorded yet.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Defect Stops</h2>
+    <div class="caption">DEFECT-STOP verdicts and law-violation legs, listed plainly. Empty means none were recorded — not that the check was skipped.</div>
+    {% if view.defect_stops %}
+    <table>
+      <tr><th>Source</th><th>Candidate</th><th>Episode</th><th>Arm</th><th>Rep</th><th>Detail</th><th>Trace</th></tr>
+      {% for d in view.defect_stops %}
+      <tr>
+        <td>{{ d.source }}</td>
+        <td>{{ d.candidate or "—" }}</td>
+        <td>{{ d.episode or "—" }}</td>
+        <td>{{ d.arm or "—" }}</td>
+        <td>{{ d.rep if d.rep is not none else "—" }}</td>
+        <td>{{ d.detail }}</td>
+        <td><code>{{ d.trace }}</code></td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <div class="empty">None recorded.</div>
+    {% endif %}
+  </div>
+
+  <div class="section">
+    <h2>Per-Leg Table</h2>
+    <div class="caption">Ledger order. Base legs run first within each episode × repeat pair, so read base/cand adjacency as the pairing — not as independent samples. <em>Italic rows are prior-run reconstructions.</em></div>
+    <table>
+      <tr><th>#</th><th>Candidate</th><th>Phase</th><th>Episode</th><th>Arm</th><th>Rep</th><th>Att.</th><th>Status</th><th>Reward</th><th>C/K/D</th><th>Trace</th><th>Wall time</th></tr>
+      {% for leg in view.legs %}
+      <tr{% if leg.prior_run %} class="prior"{% endif %}>
+        <td>{{ leg.order }}</td>
+        <td>{{ leg.candidate or "—" }}</td>
+        <td>{{ leg.phase or "—" }}</td>
+        <td>{{ leg.episode }}</td>
+        <td class="arm-{{ leg.arm }}">{{ leg.arm }}</td>
+        <td>{{ leg.rep if leg.rep is not none else "—" }}</td>
+        <td>{{ leg.attempt if leg.attempt is not none else "—" }}</td>
+        <td class="status-{{ leg.status }}" title="{{ leg.reason }}">{{ leg.status }}</td>
+        <td>{{ leg.reward if leg.reward is not none else "—" }}</td>
+        <td>{% if leg.complete is not none %}{{ 1 if leg.complete else 0 }}/{{ leg.kills }}/{{ leg.deaths }}{% else %}—{% endif %}</td>
+        <td><code>{{ leg.trace_short }}</code></td>
+        <td>{{ leg.wall_ts or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  {% endif %}
+</div>
+<script>
+// Progressive enhancement only: the tables above are server-rendered, so
+// this page is complete without JS. This refreshes the freshness line
+// from the live API (and keeps it honest if the ledger updates mid-view).
+(function () {
+  async function refresh() {
+    try {
+      var resp = await fetch("/api/hill-climb");
+      if (!resp.ok) return;
+      var data = await resp.json();
+      var el = document.getElementById("freshness");
+      if (!el || data.status !== "ok") return;
+      el.innerHTML = '<span class="ok">● ledger loaded</span>'
+        + " &nbsp;·&nbsp; " + data.legs.length + " legs, " + data.candidates.length + " candidates"
+        + (data.updated_at ? " &nbsp;·&nbsp; updated " + data.updated_at : "");
+    } catch (e) { /* stale header beats a broken page */ }
+  }
+  setInterval(refresh, 60000);
+})();
+</script>
+</body>
+</html>

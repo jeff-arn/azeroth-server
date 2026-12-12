@@ -334,7 +334,7 @@ Lightweight "scenery" bots that stand around city hotspots and inns to make the 
 
 ## Dashboard API
 
-Routes are defined in `dashboard/dashboard.py` (35 `@app.route` registrations). Auth markers: *(login)* = `login_required`, *(admin)* = `admin_required` (gmlevel ≥ 2).
+Routes are defined in `dashboard/dashboard.py` (37 `@app.route` registrations). Auth markers: *(login)* = `login_required`, *(admin)* = `admin_required` (gmlevel ≥ 2).
 
 | Endpoint | Description |
 |----------|-------------|
@@ -373,6 +373,8 @@ Routes are defined in `dashboard/dashboard.py` (35 `@app.route` registrations). 
 | `GET /api/client-reports` | List client reports *(admin)* |
 | `GET /api/client-reports/<report_id>` | Client report detail (JSON) *(admin)* |
 | `POST /api/client-reports/<report_id>/status` | Change report status (JSON) *(admin)* |
+| `GET /hill-climb` | Hill-climb ledger views (weights, candidates, trend, legs) |
+| `GET /api/hill-climb` | Hill-climb ledger as JSON (`no-data` status when unpublished) |
 
 Development phase: shapes may change, but this table and `dashboard/tests/test_api_shapes.py` must be updated in the same commit as any route change.
 
