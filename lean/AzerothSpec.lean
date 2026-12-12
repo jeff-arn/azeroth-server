@@ -17,3 +17,5 @@ import AzerothSpec.AuraTheorems
 import AzerothSpec.TimerAxiomAudit
 import AzerothSpec.TimerGen
 import AzerothSpec.Combat
+import AzerothSpec.CombatTheorems
+import AzerothSpec.CombatAxiomAudit

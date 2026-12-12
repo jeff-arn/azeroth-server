@@ -1026,9 +1026,10 @@ deriving DecidableEq
 /-- CBT-9 partial-resist table: the 31 rows for resistance
 `0, 10, ..., 300` (Rust `RESIST_VALUES`, `spells.rs:547-580`;
 C++ `resistValues`, `Objects/Unit.cpp:1799-1831` — identical).
-Row `7` (resistance `70`) sums to `89`, not `100` — kept as-is,
-as both implementations keep it; interpolation in
-`partialResistOutcome` inherits the dip. Indexes past `30`
+Rows `2, 7, 9, 11, 13, 21, 22, 23, 28` sum to
+`101/89/103/99/101/99/99/101/101`, not `100` — kept as-is, as both
+implementations keep them (proven in `partialResistRow_sum_eq_100_iff`);
+interpolation in `partialResistOutcome` inherits the dips. Indexes past `30`
 return the last row; `partialResistIndex` never produces them. -/
 def partialResistRow (i : Nat) : ResistRow :=
   match i with
