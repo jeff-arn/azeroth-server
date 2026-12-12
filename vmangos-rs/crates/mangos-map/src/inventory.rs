@@ -1019,7 +1019,14 @@ impl Map {
     /// Also recomputes visible equipment and, when
     /// an equipment slot changed hands, derived
     /// stats + weapon fields.
-    pub(crate) fn sync_inventory(&mut self, guid: ObjectGuid, pre: &[InventoryRow]) {
+    ///
+    /// Public so the world actor can sync its own
+    /// row mutations (quest reward destroy/grant,
+    /// spell-created-item store): snapshot with
+    /// [`Map::snapshot`] before mutating, then call
+    /// this after. Outbound packets queue as map
+    /// events for the normal drain.
+    pub fn sync_inventory(&mut self, guid: ObjectGuid, pre: &[InventoryRow]) {
         let Some(entry) = self.players.get(&guid) else {
             return;
         };
@@ -1284,7 +1291,12 @@ impl Map {
         }
     }
 
-    pub(crate) fn snapshot(&self, guid: ObjectGuid) -> Vec<InventoryRow> {
+    /// Pre-mutation inventory snapshot for
+    /// [`Map::sync_inventory`]: the caller's
+    /// before-image over the live rows (empty when
+    /// the player is not on this map).
+    #[must_use]
+    pub fn snapshot(&self, guid: ObjectGuid) -> Vec<InventoryRow> {
         self.players
             .get(&guid)
             .map(|e| e.player.deferred.inventory.clone())

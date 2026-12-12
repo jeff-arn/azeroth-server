@@ -138,6 +138,11 @@ struct FakeCharQueries {
     /// COMPLETE), so selling one linen drops it back to
     /// INCOMPLETE through the removed-quest hook.
     quest_sell_mode: bool,
+    /// Quest-reward-sync probe (JEF-300): Enumtest load with
+    /// the 2 turn-in linen in the pack (guid 9002, slot 23)
+    /// and no quest rows, so the scripted accept completes
+    /// 1001 at once and the turn-in destroys the stack.
+    quest_reward_sync_mode: bool,
     /// Reputation-hostility probe (JEF-242): Enumtest load with
     /// a Hated standing for reputation faction 100, so the
     /// mask-neutral giver of that faction reads hostile.
@@ -283,6 +288,7 @@ impl FakeCharQueries {
             gift_mode: false,
             quest_mode: false,
             quest_sell_mode: false,
+            quest_reward_sync_mode: false,
             quest_rep_hostile_mode: false,
             quest_rep_hostile_gm_mode: false,
             fresh_mode: false,
@@ -307,6 +313,12 @@ impl FakeCharQueries {
     fn new_quest_sell() -> Self {
         let mut q = Self::new();
         q.quest_sell_mode = true;
+        q
+    }
+
+    fn new_quest_reward_sync() -> Self {
+        let mut q = Self::new();
+        q.quest_reward_sync_mode = true;
         q
     }
 
@@ -466,6 +478,36 @@ impl FakeCharQueries {
             mob_count: [0; 4],
             item_count: [2, 0, 0, 0],
             reward_choice: 0,
+        }];
+        load
+    }
+
+    /// Enumtest for the quest-reward-sync probe (JEF-300):
+    /// the 2 turn-in linen in the pack (guid 9002, slot 23,
+    /// one stack of 2) with no quest rows, so accepting
+    /// 1001 completes it immediately from the carried
+    /// linen and the turn-in destroys the whole stack.
+    fn quest_reward_sync_load() -> CharacterLoad {
+        use mangos_db::character_load::{InventoryRow, ItemInstanceRow};
+        let mut load = Self::enumtest_load();
+        load.inventory = vec![InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 2,
+                duration: 0,
+                charges: "0 0 0 0 0 ".to_string(),
+                flags: 0,
+                enchantments: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0".to_string(),
+                random_property_id: 0,
+                durability: 0,
+                text: 0,
+                item_guid: 9002,
+                item_id: 2589,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot: 23,
         }];
         load
     }
@@ -906,6 +948,9 @@ impl CharQueries for FakeCharQueries {
         }
         if self.quest_sell_mode {
             return Ok(Some(Self::quest_sell_load()));
+        }
+        if self.quest_reward_sync_mode {
+            return Ok(Some(Self::quest_reward_sync_load()));
         }
         if self.quest_rep_hostile_mode {
             return Ok(Some(Self::quest_rep_hostile_load()));
@@ -2394,6 +2439,29 @@ fn fake_quest_world_stores() -> mangos_map::WorldStores {
     };
     factions.set_templates([tpl(1, 0x1, 0), tpl(2, 0x2, 0), tpl(3, 0x4, 0x1)]);
     stores.factions = factions;
+    stores
+}
+
+/// Quest-reward-sync stores (JEF-300): the quest fixture with a
+/// fixed sword (25 x1) reward on 1001 "Linen Charm", so the
+/// scripted turn-in destroys the 2 linen AND grants a real
+/// item (the shared fixture pays no items).
+fn fake_quest_reward_sync_world_stores() -> mangos_map::WorldStores {
+    use mangos_world_data::quest_template::QuestTemplates;
+    let mut stores = fake_quest_world_stores();
+    let patched: Vec<_> = stores
+        .quest_templates
+        .iter()
+        .cloned()
+        .map(|mut q| {
+            if q.entry == 1001 {
+                q.rew_item_ids = [25, 0, 0, 0];
+                q.rew_item_counts = [1, 0, 0, 0];
+            }
+            q
+        })
+        .collect();
+    stores.quest_templates = QuestTemplates::from_entries(patched);
     stores
 }
 
@@ -5327,6 +5395,129 @@ fn new_item_guid(bodies: &[(u16, Vec<u8>)]) -> Option<u64> {
     None
 }
 
+/// Item creates in update bodies as (guid, entry) pairs (JEF-300):
+/// walks `SMSG_UPDATE_OBJECT` blocks, skipping values blocks via the
+/// mask walk and reading `OBJECT_FIELD_ENTRY` (index 3) from item
+/// create blocks. Any other block type ends that body's scan (the
+/// turn-in window carries no other creates); an item create with
+/// movement flags beyond `SELF|ALL` fails loudly, since the fixed
+/// skip below would misparse anything else.
+#[allow(clippy::too_many_lines)] // update-block walk, one arm per block kind
+fn item_create_entries(bodies: &[(u16, Vec<u8>)]) -> Vec<(u64, u32)> {
+    fn packed_guid(body: &[u8], pos: &mut usize) -> Option<u64> {
+        let mask = *body.get(*pos)?;
+        *pos += 1;
+        let mut raw = 0u64;
+        for byte in 0..8 {
+            if mask & (1 << byte) != 0 {
+                raw |= u64::from(*body.get(*pos)?) << (8 * byte);
+                *pos += 1;
+            }
+        }
+        Some(raw)
+    }
+    /// Skips one values block at `pos` (just past the packed guid).
+    fn skip_values(body: &[u8], pos: &mut usize) -> bool {
+        let Some(words) = body.get(*pos).copied() else {
+            return false;
+        };
+        *pos += 1;
+        let words = usize::from(words);
+        let mut set_bits = 0usize;
+        for w in 0..words {
+            let Some(slice) = body.get(*pos + 4 * w..*pos + 4 * w + 4) else {
+                return false;
+            };
+            let Ok(chunk): Result<[u8; 4], _> = slice.try_into() else {
+                return false;
+            };
+            set_bits += u32::from_le_bytes(chunk).count_ones() as usize;
+        }
+        *pos += 4 * words + 4 * set_bits;
+        *pos <= body.len()
+    }
+    /// Entry word of one item create block at `pos` (just past the
+    /// packed guid): type byte, movement flags + `ALL` word, then the
+    /// mask walk to `OBJECT_FIELD_ENTRY` (index 3).
+    fn item_create_entry(body: &[u8], pos: &mut usize) -> Option<u32> {
+        const OBJECT_FIELD_ENTRY: u16 = 3;
+        const SELF: u8 = 0x01;
+        const ALL: u8 = 0x10;
+        body.get(*pos)?;
+        *pos += 1;
+        let flags = *body.get(*pos)?;
+        *pos += 1;
+        assert!(
+            flags & !(SELF | ALL) == 0,
+            "item create with movement flags {flags:#x}: parser only skips SELF|ALL"
+        );
+        if flags & ALL != 0 {
+            body.get(*pos..*pos + 4)?;
+            *pos += 4;
+        }
+        let words = usize::from(*body.get(*pos)?);
+        *pos += 1;
+        let mut mask: Vec<u32> = Vec::with_capacity(words);
+        for w in 0..words {
+            let word =
+                u32::from_le_bytes(body.get(*pos + 4 * w..*pos + 4 * w + 4)?.try_into().ok()?);
+            mask.push(word);
+        }
+        *pos += 4 * words;
+        let mut entry = None;
+        let mut index = 0u16;
+        for word in mask {
+            for bit in 0..32 {
+                if word & (1 << bit) != 0 {
+                    let value = u32::from_le_bytes(body.get(*pos..*pos + 4)?.try_into().ok()?);
+                    if index == OBJECT_FIELD_ENTRY {
+                        entry = Some(value);
+                    }
+                    *pos += 4;
+                }
+                index += 1;
+            }
+        }
+        entry
+    }
+    let mut out = Vec::new();
+    for (_, body) in bodies
+        .iter()
+        .filter(|(op, _)| *op == mangos_protocol::opcode_table::opcode_id::SMSG_UPDATE_OBJECT)
+    {
+        if body.len() < 7 {
+            continue;
+        }
+        let Ok(prefix): Result<[u8; 4], _> = body[0..4].try_into() else {
+            continue;
+        };
+        let count = u32::from_le_bytes(prefix);
+        let mut pos = 5usize;
+        for _ in 0..count {
+            let Some(block_type) = body.get(pos).copied() else {
+                break;
+            };
+            pos += 1;
+            let Some(raw) = packed_guid(body, &mut pos) else {
+                break;
+            };
+            if block_type == 0 {
+                if !skip_values(body, &mut pos) {
+                    break;
+                }
+            } else if (block_type == 2 || block_type == 3) && raw >> 48 == 0x4000 {
+                let Some(entry) = item_create_entry(body, &mut pos) else {
+                    break;
+                };
+                out.push((raw, entry));
+            } else {
+                break;
+            }
+        }
+    }
+    out
+}
+
 #[tokio::test]
 async fn inventory_slot_ops_round_trip() {
     use mangos_protocol::opcode_table::opcode_id;
@@ -6141,6 +6332,135 @@ async fn sell_item_quest_credit_removed() {
         Some(110),
         "coinage after quest-item sale; ops {:?}",
         got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+}
+
+/// Quest-reward client sync (JEF-300): turning in 1001 destroys the
+/// 2 turn-in linen AND grants the sword reward, and the live client
+/// sees both sides — a destroy-object for the linen stack plus an
+/// update-object create carrying the sword's entry — alongside the
+/// quest-complete and push-result packets. (The pre-fix actor sent
+/// only the push-result, so the grant never reached the client.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // scripted packet sequence
+async fn quest_reward_client_sync_round_trip() {
+    use mangos_guid::{HighGuid, ObjectGuid};
+    use mangos_protocol::opcode_table::opcode_id;
+
+    let backend = FakeBackend::with_test_user();
+    let port = start_server_with_queries(
+        backend,
+        fake_quest_reward_sync_world_stores(),
+        Arc::new(FakeCharQueries::new_quest_reward_sync()),
+    )
+    .await;
+    let (mut client, seed) = Client::connect(port).await;
+
+    client.send_auth(seed, "TESTUSER", good_digest(seed)).await;
+    client.crypt.init(SESSIONKEY_HEX);
+    let (op, _) = client.read_packet().await.expect("auth ok");
+    assert_eq!(op, opcode::SMSG_AUTH_RESPONSE);
+    client.send_packet(opcode::CMSG_CHAR_ENUM, &[]).await;
+    let _ = client.read_until_opcode(opcode::SMSG_CHAR_ENUM).await;
+    client
+        .send_packet(opcode::CMSG_PLAYER_LOGIN, &7u64.to_le_bytes())
+        .await;
+    let _ = client
+        .read_until_opcode(opcode_id::SMSG_LOGIN_VERIFY_WORLD)
+        .await;
+    let _ = flush_packets(&mut client).await;
+
+    let npc = |entry: u32, low: u32| ObjectGuid::with_entry(HighGuid::UNIT, entry, low);
+    let giver50 = npc(50, 7002);
+    let ender51 = npc(51, 7003);
+    let quest_packet = |npc_guid: ObjectGuid, quest: u32| {
+        let mut body = npc_guid.raw().to_le_bytes().to_vec();
+        body.extend_from_slice(&quest.to_le_bytes());
+        body
+    };
+
+    // Accept 1001 with the 2 linen carried: completes at accept.
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_ACCEPT_QUEST,
+            &quest_packet(giver50, 1001),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTUPDATE_COMPLETE),
+        "accept completes from carried linen; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Complete-quest + request-reward: the ender offers the reward.
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_COMPLETE_QUEST,
+            &quest_packet(ender51, 1001),
+        )
+        .await;
+    let _ = flush_packets(&mut client).await;
+    client
+        .send_packet(
+            opcode_id::CMSG_QUESTGIVER_REQUEST_REWARD,
+            &quest_packet(ender51, 1001),
+        )
+        .await;
+    let got = flush_packets(&mut client).await;
+    assert!(
+        got.iter()
+            .any(|(op, _)| *op == opcode_id::SMSG_QUESTGIVER_OFFER_REWARD),
+        "ender offers the reward; got {:?}",
+        got.iter().map(|(op, _)| *op).collect::<Vec<_>>()
+    );
+
+    // Choose the reward: quest-complete, push-result for the sword,
+    // destroy for the linen stack, create for the granted sword.
+    let mut choose = quest_packet(ender51, 1001);
+    choose.extend_from_slice(&0u32.to_le_bytes());
+    client
+        .send_packet(opcode_id::CMSG_QUESTGIVER_CHOOSE_REWARD, &choose)
+        .await;
+    let got = flush_packets(&mut client).await;
+    let ops: Vec<u16> = got.iter().map(|(op, _)| *op).collect();
+    assert!(
+        ops.contains(&opcode_id::SMSG_QUESTGIVER_QUEST_COMPLETE),
+        "reward paid; got {ops:?}"
+    );
+    let Some((_, push)) = got
+        .iter()
+        .find(|(op, _)| *op == opcode_id::SMSG_ITEM_PUSH_RESULT)
+    else {
+        panic!("push-result for the grant; got {ops:?}");
+    };
+    assert!(
+        push.len() >= 29,
+        "push-result carries the item id; len {}",
+        push.len()
+    );
+    assert_eq!(
+        u32::from_le_bytes(push[25..29].try_into().expect("item id")),
+        25,
+        "push-result names the sword reward"
+    );
+    let linen_raw = ObjectGuid::with_entry(HighGuid::ITEM, 0, 9002).raw();
+    assert!(
+        got.iter()
+            .any(|(op, body)| *op == opcode_id::SMSG_DESTROY_OBJECT
+                && body.as_slice() == linen_raw.to_le_bytes()),
+        "destroy-object for the turn-in linen; got {:?}",
+        got.iter().map(|(op, b)| (*op, b.len())).collect::<Vec<_>>()
+    );
+    let creates = item_create_entries(&got);
+    assert!(
+        creates.iter().any(|(_, entry)| *entry == 25),
+        "update-object create for the granted sword; creates {creates:?}; ops {ops:?}"
+    );
+    assert!(
+        creates.iter().all(|(raw, _)| raw & 0xffff_ffff != 9002),
+        "no create reuses the destroyed stack guid; creates {creates:?}"
     );
 }
 

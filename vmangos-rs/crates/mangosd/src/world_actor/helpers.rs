@@ -523,8 +523,10 @@ pub(super) fn quest_can_reward_choice(
     }
     let inv = &player.deferred.inventory;
     let mut rewarded_stacks = 0u32;
-    // Choice arm (`Player.cpp:12551-12566`): one reserved slot whenever
-    // the quest has choice items, plus the chosen item's own stacks.
+    // Choice arm (`Player.cpp:12661-12680`): choice existence counts
+    // as 1 total — the chosen item's own stacks are NOT added (the
+    // oracle checks `CanStoreNewItem` for the verdict but never adds
+    // its `dest.size()`), so a one-stack choice fits one free slot.
     if q.rew_choice_item_ids.iter().any(|id| *id != 0) {
         rewarded_stacks += 1;
         if let Some(item_id) = q
@@ -539,7 +541,7 @@ pub(super) fn quest_can_reward_choice(
                 .copied()
                 .unwrap_or(0);
             match quest_reward_space(inv, prototypes, item_id, count) {
-                SpaceVerdict::Fits(stacks) => rewarded_stacks += stacks,
+                SpaceVerdict::Fits(_) => {}
                 // `INVALIDREASON_QUEST_FAILED_INVENTORY_FULL`.
                 SpaceVerdict::Full => return QuestRewardSpace::QuestFailed(4),
                 // `INVALIDREASON_QUEST_FAILED_DUPLICATE_ITEM`.
@@ -1655,6 +1657,25 @@ mod s11_quest_reward_tests {
         assert_eq!(
             check(&player, &q, &templates, &prototypes, 0),
             QuestRewardSpace::EquipError(50)
+        );
+    }
+
+    /// A one-stack choice reward fits exactly one free slot: choice
+    /// existence counts as 1 total (`Player.cpp:12661-12680`), not 1
+    /// plus the chosen item's stacks.
+    #[test]
+    fn choice_reward_fits_single_free_slot() {
+        let mut q = quest(307);
+        q.rew_choice_item_ids = [505, 0, 0, 0, 0, 0];
+        q.rew_choice_item_counts = [1, 0, 0, 0, 0, 0];
+        let templates = QuestTemplates::from_entries([q.clone()]);
+        let prototypes =
+            ItemPrototypes::from_entries_for_tests(HashMap::from([(505, proto(505, 1, 0))]));
+        let nearly_full: Vec<InventoryRow> = (23..38).map(|s| inv_row(s, FILLER_ITEM, 1)).collect();
+        let player = player_with(vec![row(307, QUEST_STATUS_COMPLETE)], nearly_full);
+        assert_eq!(
+            check(&player, &q, &templates, &prototypes, 0),
+            QuestRewardSpace::Fits
         );
     }
 

@@ -660,6 +660,17 @@ impl World {
             player.deferred.inventory.extend(new_rows.iter().cloned());
             player.saved.inventory.extend(new_rows);
         }
+        // Client-sync diff against the planning
+        // snapshot (the pre-mutation rows): emits the
+        // create/values blocks for the stored stacks.
+        if let Some(map) = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_id| self.maps.get_mut(&map_id))
+        {
+            map.sync_inventory(player_guid(actor_low), &snapshot);
+        }
         // The real slot is written only when the first
         // destination item holds the whole grant.
         let (bag_slot, slot_field) = match (first, plan.first()) {
@@ -1306,6 +1317,19 @@ impl World {
         choice: u32,
         announce: bool,
     ) {
+        // Client-sync pre-image: the destroys and
+        // grants below mutate the live rows, and the
+        // diff sync after the grants emits the
+        // matching create/values/destroy blocks (the
+        // push-result alone leaves the live client
+        // stale).
+        let pre = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_id| self.maps.get(&map_id))
+            .map(|map| map.snapshot(player_guid(actor_low)))
+            .unwrap_or_default();
         // Destroy required items.
         for i in 0..4 {
             if q.req_item_ids[i] != 0 && q.req_item_counts[i] != 0 {
@@ -1337,6 +1361,14 @@ impl World {
             if q.rew_item_ids[i] != 0 {
                 self.quest_grant_item(actor_low, q.rew_item_ids[i], q.rew_item_counts[i].max(1));
             }
+        }
+        if let Some(map) = self
+            .player_map
+            .get(&actor_low)
+            .copied()
+            .and_then(|map_id| self.maps.get_mut(&map_id))
+        {
+            map.sync_inventory(player_guid(actor_low), &pre);
         }
         let player_guid = player_guid(actor_low);
         let mut xp_shown = 0u32;
