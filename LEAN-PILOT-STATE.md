@@ -152,3 +152,12 @@ branch lean-verification-pre-rebase held at fca6c21b (do not push or delete).
 Merge-base with origin/main is deb5bf92; branch holds exactly the 19 Lean
 commits, no hill-climb subjects. Both gates green on the rebased tip:
 vmangos-rs/ci.sh exit 0; lean/ci.sh 5x PASS. No fallout fixes needed.
+
+## PR 50 Lean job failure (2026-12-12, coordinator)
+
+Step "Fetch Mathlib dependencies and build cache" failed: `lake cache get`
+(Lake 5 built-in) queries Reservoir, which has no outputs for the Cli
+revision pinned by Mathlib v4.36 ("no outputs found in 100 revisions from
+HEAD"). Reproduced in /tmp/lean-fresh. Fix: use the downstream `lake exe
+cache get`, which exits 0 and `lake build` then completes. Workflow step +
+comment corrected in the same commit; no other workflow or gate changes.
