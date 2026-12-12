@@ -45,11 +45,26 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LIB_RS = REPO_ROOT / "vmangos-rs" / "crates" / "mangosd" / "src" / "lib.rs"
 TEMPLATE = Path.home() / "azeroth-dev-fixtures" / "boot-test" / "release-test.conf"
+FIXTURES = REPO_ROOT / "scripts" / "bot_bench_fixtures.json"
+
+# Incremental JSONL ledger (JEF-301): appended as the climb runs so the
+# dashboard can follow a live run and so a killed loop still leaves
+# evidence. One JSON object per line, discriminated by `type`:
+#   run     — run header (baseline tunables, battery, candidates)
+#   leg     — one row per leg (arm/rep/attempt, status, score, laws, trace)
+#   verdict — one row per candidate verdict
+#   holdout — held-out verdict row
+#   tuning  — final tuning row
+# The dashboard reads this ledger (never stdout). The final JSON report
+# is kept as the archival artifact.
+LEDGER_VERSION = 1
+BOT_NAME = "Brannock"
 
 # Composite reward weights: completions dominate, deaths penalized hard,
 # XP a tiebreaker, elapsed a small tiebreaker so faster equal legs win.
@@ -478,6 +493,253 @@ def check_laws(spec: dict, trace: list[dict]) -> list[str]:
     return violations
 
 
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def resolve_bot_class(bot: str, fixtures_path: Path = FIXTURES) -> str | None:
+    """Map a bench bot name to its class via the bench fixtures file.
+
+    Returns None when the fixtures file is missing or names no such bot —
+    the ledger records the null honestly rather than guessing.
+    """
+    try:
+        fixtures = json.loads(fixtures_path.read_text())
+    except (OSError, ValueError):
+        return None
+    for fixture in fixtures.get("fixtures", []):
+        if fixture.get("name") == bot:
+            return fixture.get("class_name")
+    return None
+
+
+class Ledger:
+    """Incremental JSONL ledger writer. Each `append_*` call writes one
+    line and flushes, so a killed loop keeps every row up to the kill."""
+
+    def __init__(self, path: str | Path | None):
+        self.path = Path(path) if path else None
+        self._handle = None
+
+    def open(self) -> "Ledger":
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._handle = open(self.path, "a")
+        return self
+
+    def close(self) -> None:
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+
+    def __enter__(self) -> "Ledger":
+        return self.open()
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _write(self, row: dict) -> None:
+        if self._handle is None:
+            return
+        self._handle.write(json.dumps(row) + "\n")
+        self._handle.flush()
+
+    def append_run(
+        self,
+        run_id: str,
+        baseline_tunables: dict,
+        battery: list[dict],
+        heldout: list[dict],
+        candidates: list[dict],
+        bot: str = BOT_NAME,
+        bot_class: str | None = None,
+        note: str = "",
+        started_at: str | None = None,
+    ) -> None:
+        self._write(
+            {
+                "type": "run",
+                "ledger_version": LEDGER_VERSION,
+                "run_id": run_id,
+                "started_at": started_at or utc_now(),
+                "bot": bot,
+                "bot_class": bot_class,
+                "baseline_tunables": dict(baseline_tunables),
+                "battery": battery,
+                "heldout": heldout,
+                "candidates": candidates,
+                "note": note,
+            }
+        )
+
+    def append_leg(
+        self,
+        run_id: str,
+        phase: str,
+        candidate: str | None,
+        key: str | None,
+        value: str | None,
+        arm: str,
+        rep: int | None,
+        attempt: int | None,
+        episode: str,
+        kind: str,
+        bot: str,
+        bot_class: str | None,
+        status: str,
+        score: dict | None,
+        laws: list[str],
+        trace: str,
+        exit_code: int | None = None,
+        reason: str = "",
+        prior_run: bool = False,
+        wall_ts: str | None = None,
+    ) -> None:
+        self._write(
+            {
+                "type": "leg",
+                "run_id": run_id,
+                "phase": phase,
+                "candidate": candidate,
+                "key": key,
+                "value": value,
+                "arm": arm,
+                "rep": rep,
+                "attempt": attempt,
+                "episode": episode,
+                "kind": kind,
+                "bot": bot,
+                "bot_class": bot_class,
+                "status": status,
+                "reason": reason,
+                "score": score,
+                "laws": list(laws),
+                "trace": trace,
+                "exit": exit_code,
+                "wall_ts": wall_ts or utc_now(),
+                "prior_run": prior_run,
+            }
+        )
+
+    def append_verdict(
+        self,
+        run_id: str,
+        candidate: str,
+        key: str,
+        value: str,
+        verdict: str,
+        reason: str,
+        table: dict,
+        quarantined: list,
+        wall_ts: str | None = None,
+    ) -> None:
+        self._write(
+            {
+                "type": "verdict",
+                "run_id": run_id,
+                "candidate": candidate,
+                "key": key,
+                "value": value,
+                "verdict": verdict,
+                "reason": reason,
+                "table": table,
+                "quarantined": quarantined,
+                "wall_ts": wall_ts or utc_now(),
+            }
+        )
+
+    def append_holdout(self, run_id: str, verdict: str, table: dict, wall_ts: str | None = None) -> None:
+        self._write(
+            {
+                "type": "holdout",
+                "run_id": run_id,
+                "verdict": verdict,
+                "table": table,
+                "wall_ts": wall_ts or utc_now(),
+            }
+        )
+
+    def append_tuning(self, run_id: str, final_tuning: dict, defect_stop: bool, wall_ts: str | None = None) -> None:
+        self._write(
+            {
+                "type": "tuning",
+                "run_id": run_id,
+                "final_tuning": dict(final_tuning),
+                "defect_stop": defect_stop,
+                "wall_ts": wall_ts or utc_now(),
+            }
+        )
+
+
+def read_ledger(path: str | Path) -> dict[str, list]:
+    """Read a ledger file into rows grouped by type.
+
+    Bad lines do not raise: they are collected under `errors` (with the
+    1-based line number) so readers can degrade honestly instead of
+    showing a truncated run as complete.
+    """
+    grouped: dict[str, list] = {
+        "runs": [],
+        "legs": [],
+        "verdicts": [],
+        "holdouts": [],
+        "tunings": [],
+        "errors": [],
+    }
+    with open(path) as handle:
+        for lineno, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError as exc:
+                grouped["errors"].append({"line": lineno, "error": f"{type(exc).__name__}: {exc}"})
+                continue
+            bucket = {
+                "run": "runs",
+                "leg": "legs",
+                "verdict": "verdicts",
+                "holdout": "holdouts",
+                "tuning": "tunings",
+            }.get(row.get("type") if isinstance(row, dict) else None)
+            if bucket is None:
+                grouped["errors"].append({"line": lineno, "error": "unknown or missing row type"})
+                continue
+            grouped[bucket].append(row)
+    return grouped
+
+
+def log_leg_record(
+    ledger: Ledger,
+    run_id: str,
+    bot_class: str | None,
+    phase: str,
+    candidate: dict | None,
+    record: dict,
+) -> None:
+    """Append one ledger leg row for a finalized leg record."""
+    ledger.append_leg(
+        run_id,
+        phase,
+        candidate["name"] if candidate else None,
+        candidate["key"] if candidate else None,
+        candidate["value"] if candidate else None,
+        record["arm"],
+        record.get("rep"),
+        record.get("attempt"),
+        record["episode"],
+        record["kind"],
+        BOT_NAME,
+        bot_class,
+        record.get("status", "unknown"),
+        record.get("score"),
+        record.get("laws", []),
+        record.get("trace", ""),
+        exit_code=record.get("exit"),
+        reason=record.get("reason", ""),
+    )
+
+
 def summarize(legs: list[dict]) -> dict:
     valid = [leg for leg in legs if leg.get("status") == "valid"]
     rewards = [leg["score"]["reward"] for leg in valid]
@@ -556,10 +818,16 @@ def verdict_candidate(name: str, base_legs: list[dict], cand_legs: list[dict]) -
     }
 
 
+def default_run_id() -> str:
+    return datetime.now().strftime("climb-%Y%m%d-%H%M%S")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bench-db", default="characters_bench")
     parser.add_argument("--report", default="/tmp/hillclimb-report.json")
+    parser.add_argument("--ledger", default="/tmp/hillclimb-ledger.jsonl")
+    parser.add_argument("--run-id", default=None)
     parser.add_argument("--heldout-repeats", type=int, default=2)
     args = parser.parse_args(argv)
 
@@ -567,9 +835,16 @@ def main(argv: list[str] | None = None) -> int:
     for candidate in CANDIDATES:
         validate_candidate(candidate, allowed)
 
+    run_id = args.run_id or default_run_id()
+    bot_class = resolve_bot_class(BOT_NAME)
+    # Explicit open/close (not `with`): every append flushes, so a kill
+    # loses at most the in-flight row; close is hygiene.
+    ledger = Ledger(args.ledger).open()
+
     report: dict = {"candidates": [], "defect_stop": None, "baseline": {}, "final_tuning": {}}
     current: dict[str, str] = {}
     stopped = False
+    ledger.append_run(run_id, current, BATTERY, HELDOUT, CANDIDATES, bot=BOT_NAME, bot_class=bot_class)
 
     for candidate in CANDIDATES:
         if stopped:
@@ -602,11 +877,22 @@ def main(argv: list[str] | None = None) -> int:
                                 record["status"] = "valid"
                     record["arm"] = arm
                     record["rep"] = rep
+                    log_leg_record(ledger, run_id, bot_class, "battery", candidate, record)
                     (base_legs if arm == "base" else cand_legs).append(record)
         result = verdict_candidate(candidate["name"], base_legs, cand_legs)
         result["candidate"] = candidate
         result["legs"] = base_legs + cand_legs
         report["candidates"].append(result)
+        ledger.append_verdict(
+            run_id,
+            candidate["name"],
+            candidate["key"],
+            candidate["value"],
+            result["verdict"],
+            result["reason"],
+            result.get("table", {}),
+            result.get("quarantined", []),
+        )
         print(f"CANDIDATE-VERDICT {candidate['name']} {result['verdict']}: {result['reason']}", flush=True)
         if result["verdict"] == "DEFECT-STOP":
             report["defect_stop"] = result
@@ -640,6 +926,7 @@ def main(argv: list[str] | None = None) -> int:
                                 record["status"] = "valid"
                     record["arm"] = arm
                     record["rep"] = rep
+                    log_leg_record(ledger, run_id, bot_class, "heldout", None, record)
                     (held_base if arm == "base" else held_final).append(record)
         held_table = {}
         for spec in HELDOUT:
@@ -661,8 +948,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             held_verdict = f"HELDOUT-OK: deaths final={deaths_final} vs base={deaths_base} (non-regression holds)"
         report["heldout"] = {"table": held_table, "verdict": held_verdict, "legs": held_base + held_final}
+        ledger.append_holdout(run_id, held_verdict, held_table)
         print(f"HOLDOUT-VERDICT {held_verdict}", flush=True)
 
+    ledger.append_tuning(run_id, current, stopped)
+    ledger.close()
     Path(args.report).write_text(json.dumps(report, indent=1))
     print(f"evidence: {args.report}", flush=True)
     return 0 if not stopped else 3

@@ -8,9 +8,16 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hill_climb import (  # noqa: E402
+    BATTERY,
     CANDIDATES,
+    HELDOUT,
+    LEDGER_VERSION,
+    Ledger,
     allowed_tuning_keys,
     check_laws,
+    log_leg_record,
+    read_ledger,
+    resolve_bot_class,
     score_leg,
     validate_candidate,
     verdict_candidate,
@@ -360,3 +367,163 @@ def test_validate_rejects_unknown_and_zone_keys():
         validate_candidate({"key": "NotARealKey", "scope": "global"}, allowed)
     with pytest.raises(ValueError):
         validate_candidate({"key": "SilverpinePullRange", "scope": "global"}, allowed | {"SilverpinePullRange"})
+
+
+SCORE = {"complete": True, "kills": 2, "deaths": 0, "xp": 0, "elapsed": 30.0, "reward": 1019.5}
+
+
+def test_ledger_round_trip(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+    with Ledger(path) as ledger:
+        ledger.append_run("r1", {}, BATTERY, HELDOUT, CANDIDATES, bot="Brannock", bot_class="Warrior")
+        ledger.append_leg(
+            "r1",
+            "battery",
+            "C1",
+            "EngageMinHealth",
+            "0.55",
+            "base",
+            1,
+            1,
+            "combat",
+            "skill",
+            "Brannock",
+            "Warrior",
+            "valid",
+            SCORE,
+            [],
+            "/tmp/t.jsonl",
+            exit_code=0,
+        )
+        ledger.append_leg(
+            "r1",
+            "battery",
+            "C1",
+            "EngageMinHealth",
+            "0.55",
+            "cand",
+            1,
+            2,
+            "combat",
+            "skill",
+            "Brannock",
+            "Warrior",
+            "driver-fail",
+            None,
+            [],
+            "",
+            exit_code=1,
+            reason="driver timeout",
+        )
+        ledger.append_verdict("r1", "C1", "EngageMinHealth", "0.55", "REJECT", "loses", {}, [])
+        ledger.append_holdout("r1", "HELDOUT-OK", {})
+        ledger.append_tuning("r1", {}, False)
+    grouped = read_ledger(path)
+    assert grouped["errors"] == []
+    assert len(grouped["runs"]) == 1
+    run = grouped["runs"][0]
+    assert run["ledger_version"] == LEDGER_VERSION
+    assert run["run_id"] == "r1" and run["bot_class"] == "Warrior"
+    assert run["baseline_tunables"] == {}
+    assert len(grouped["legs"]) == 2
+    leg = grouped["legs"][0]
+    assert leg["score"] == SCORE and leg["status"] == "valid" and leg["prior_run"] is False
+    assert grouped["legs"][1]["status"] == "driver-fail"
+    assert grouped["legs"][1]["score"] is None
+    assert grouped["verdicts"][0]["verdict"] == "REJECT"
+    assert grouped["holdouts"][0]["verdict"] == "HELDOUT-OK"
+    assert grouped["tunings"][0] == {
+        "type": "tuning",
+        "run_id": "r1",
+        "final_tuning": {},
+        "defect_stop": False,
+        "wall_ts": grouped["tunings"][0]["wall_ts"],
+    }
+
+
+def test_ledger_readable_mid_run(tmp_path):
+    # The dashboard follows a live run: rows appended so far must read
+    # back before the run finishes.
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger(path).open()
+    ledger.append_run("r1", {}, BATTERY, HELDOUT, CANDIDATES)
+    assert len(read_ledger(path)["runs"]) == 1
+    ledger.append_leg(
+        "r1",
+        "battery",
+        "C1",
+        "K",
+        "V",
+        "base",
+        1,
+        1,
+        "combat",
+        "skill",
+        "Brannock",
+        None,
+        "blocked",
+        None,
+        [],
+        "/tmp/t.jsonl",
+        reason="empty camp",
+    )
+    grouped = read_ledger(path)
+    assert len(grouped["legs"]) == 1
+    assert grouped["legs"][0]["bot_class"] is None
+    ledger.close()
+
+
+def test_ledger_bad_lines_collected_not_raised(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+    path.write_text(
+        '{"type": "run", "run_id": "r1"}\n'
+        "\n"
+        "not json at all\n"
+        '{"type": "mystery", "run_id": "r1"}\n'
+        '{"type": "tuning", "run_id": "r1", "final_tuning": {}, "defect_stop": false}\n'
+    )
+    grouped = read_ledger(path)
+    assert len(grouped["runs"]) == 1 and len(grouped["tunings"]) == 1
+    assert [e["line"] for e in grouped["errors"]] == [3, 4]
+
+
+def test_ledger_none_path_is_noop():
+    ledger = Ledger(None).open()
+    ledger.append_run("r1", {}, [], [], [])
+    ledger.append_tuning("r1", {}, False)
+    ledger.close()
+
+
+def test_log_leg_record_carries_record_fields(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+    record = {
+        "episode": "q422",
+        "kind": "quest",
+        "attempt": 1,
+        "exit": 0,
+        "trace": "/tmp/q.jsonl",
+        "status": "law-violation",
+        "score": SCORE,
+        "laws": ["L3: ..."],
+        "arm": "cand",
+        "rep": 2,
+    }
+    with Ledger(path) as ledger:
+        log_leg_record(ledger, "r1", "Warrior", "battery", CANDIDATES[0], record)
+    leg = read_ledger(path)["legs"][0]
+    assert leg["candidate"] == CANDIDATES[0]["name"]
+    assert leg["key"] == CANDIDATES[0]["key"] and leg["value"] == CANDIDATES[0]["value"]
+    assert (leg["arm"], leg["rep"], leg["attempt"]) == ("cand", 2, 1)
+    assert leg["status"] == "law-violation" and leg["laws"] == ["L3: ..."]
+
+
+def test_resolve_bot_class(tmp_path):
+    fixtures = tmp_path / "fixtures.json"
+    fixtures.write_text('{"fixtures": [{"name": "Brannock", "class_name": "Warrior"}]}')
+    assert resolve_bot_class("Brannock", fixtures) == "Warrior"
+    assert resolve_bot_class("Nobody", fixtures) is None
+    assert resolve_bot_class("Brannock", tmp_path / "missing.json") is None
+
+
+def test_resolve_bot_class_real_fixtures():
+    assert resolve_bot_class("Brannock") == "Warrior"
