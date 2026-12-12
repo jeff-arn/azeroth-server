@@ -246,6 +246,9 @@ mod cooldown_trace_tests;
 #[cfg(test)]
 mod timer_trace_tests;
 
+#[cfg(test)]
+mod combat_oracle_tests;
+
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;
 

@@ -17,12 +17,18 @@ checked-in copy lives at `lean/goldens/cd.jsonl`.
 (`vmangos-rs/crates/mangos-map/src/timer_trace_tests.rs`); the
 checked-in copy lives at `lean/goldens/tmr.jsonl`.
 
+`lake exe oracle combat` prints the combat golden vectors (one JSON
+object per line) for the Rust combat DRT
+(`vmangos-rs/crates/mangos-map/src/combat_oracle_tests.rs`); the
+checked-in copy lives at `lean/goldens/combat.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
 import AzerothSpec.Gen
 import AzerothSpec.CooldownGen
 import AzerothSpec.TimerGen
+import AzerothSpec.CombatGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -30,7 +36,8 @@ def main (args : List String) : IO Unit := do
   | ["gen"] => emitGen
   | ["trace"] => emitTrace
   | ["timer-trace"] => emitTimerTrace
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace]")
+  | ["combat"] => emitCombat
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -40,4 +47,7 @@ where
       IO.println line
   emitTimerTrace : IO Unit := do
     for line in AzerothSpec.TimerGen.timerGoldenLines do
+      IO.println line
+  emitCombat : IO Unit := do
+    for line in AzerothSpec.CombatGen.combatGoldenLines do
       IO.println line

@@ -323,25 +323,25 @@ pushback), `spells.rs`, `ai.rs` (white swing), `spells/cooldown.rs` + entry
 
 | Req | Rust | C++ oracle | Lean def | Theorems | Axioms | DRT |
 |-----|------|------------|----------|----------|--------|-----|
-| CBT-1 | weapon hit chance D:587-622, fit gate D:468-500 | StatSystem.cpp:473-496 (player) / :949-968 (creature), Item.cpp:939-967, Player.cpp:8464-8493 | `equippedWeaponFits`, `attackSlot`, `weaponHitChance` | combat thms | combat audit | combat DRT |
-| CBT-2 | white-swing hit A:2589-2621 | Unit.cpp:2613-2689 | `meleeMissChance` | combat thms | combat audit | combat DRT |
-| CBT-3 | melee-spell miss D:2466-2517 | SpellCaster.cpp:321-372 | `meleeSpellMiss`, `meleeSpellHitChance` | combat thms | combat audit | combat DRT |
-| CBT-4 | melee-spell outcome A:3161-3304 | SpellCaster.cpp:375-491 + Unit.cpp:2515-2533 | `meleeSpellOutcome`, `spellBlockChance100` | combat thms | combat audit | combat DRT |
-| CBT-5 | magic hit D:2373-2450 | SpellCaster.cpp:516-601 | `magicHitChance100`, `magicOutcome` | combat thms | combat audit | combat DRT |
-| CBT-6 | binary S:519-542 | SpellMgr.cpp:3173-3226 | `spellIsBinary` | combat thms | combat audit | combat DRT |
-| CBT-7 | AoE ids E:357-362 | SpellEntry.h:374-398 + SpellDefines.h | `isAreaEffectTarget`, `isAreaOfEffectSpell` | combat thms | combat audit | combat DRT |
-| CBT-8 | resist D:2216-2245 | SpellCaster.cpp:603-646 | `spellResistChance` | combat thms | combat audit | combat DRT |
-| CBT-9 | partial table S:547-621 (31 rows) | Unit.cpp:1789-1831 + :2536-2598 | `partialResistRow`, `partialResistOutcome` | combat thms | combat audit | combat DRT |
-| CBT-10 | resistance D:2247-2254 | Unit.h:393 + StatSystem.cpp:116-125 | `unitResistance` | combat thms | combat audit | combat DRT |
-| CBT-11 | crit intellect D:2529-2549 | Unit.cpp:2831-2864 | `critData`, `spellCritFromIntellect`, `rustSpellCritPercent` | combat thms | combat audit | combat DRT |
-| CBT-12 | spellmod E:743-745 + cooldown.rs:564-681 | Player.cpp:22149-22199 + :17493-17509 + :17641-17657 | `ModSums`, `spellModApply`, `moddedValue` | combat thms | combat audit | combat DRT |
-| CBT-13 | reflect C:2109-2119 | SpellCaster.cpp:198-211 + Spell.cpp:1118-1146 | `isReflectableSpell`, `reflectChance`, `reflectOutcome` | combat thms | combat audit | combat DRT |
-| CBT-14 | pushback C:1334-1366 | Spell.cpp:7535-7584 | `pushbackResistChance`, `pushbackResisted` | combat thms | combat audit | combat DRT |
-| CBT-15 | white bands A:2871-2970 | Unit.cpp:2206-2414 | `whiteOutcome` (+ band widths) | combat thms | combat audit | combat DRT |
-| CBT-16 | m_modSpellHitChance live-sum | SpellAuras.cpp:4907 + Unit.cpp:142 | `magicHitChance100` (attackerSpellHit input) | combat thms | combat audit | combat DRT |
-| CBT-17 | standing UEnt:912-914 | Unit.cpp:9351-9355 | `isStandingUp` | combat thms | combat audit | combat DRT |
-| CBT-18 | arc P:2087-2101 | Object.cpp:1803-1828 | extraction `fromBehind` Bool (`MeleeSpellInputs`) | combat thms | combat audit | combat DRT |
-| CBT-19 | ALWAYS_HIT D:2473-2475/D:2380 | SpellCaster.cpp:391 + :518-519 | `meleeSpellHitChance`, `magicHitChance100` (alwaysHit) | combat thms | combat audit | combat DRT |
+| CBT-1 | weapon hit chance D:587-622, fit gate D:468-500 | StatSystem.cpp:473-496 (player) / :949-968 (creature), Item.cpp:939-967, Player.cpp:8464-8493 | `equippedWeaponFits`, `attackSlot`, `weaponHitChance` | combat thms | combat audit | JEF-339 green: `swing_hit` (12: fits/unfits/empty/creature/offhand/decoy/multi/negative) + `weapon_fit` (13: slots, class/sub/inv, noitem, creature) |
+| CBT-2 | white-swing hit A:2589-2621 | Unit.cpp:2613-2689 | `meleeMissChance` | combat thms | combat audit | JEF-339 green: `melee_miss` (24: clamp-hi/lo, deep/shallow + 10/15 boundaries, dual, lowlevel, bonus auras incl. neg184, player-arm, uphill) |
+| CBT-3 | melee-spell miss D:2466-2517 | SpellCaster.cpp:321-372 | `meleeSpellMiss`, `meleeSpellHitChance` | combat thms | combat audit | JEF-339 green: `melee_spell_hit` (30: always, clamp-hi/lo, deep + 10/15 boundaries, sitting/stand7, weapon fit/nofit, aura184/185 ±ignored, decoy, mods, ignore-mods, creature) |
+| CBT-4 | melee-spell outcome A:3161-3304 | SpellCaster.cpp:375-491 + Unit.cpp:2515-2533 | `meleeSpellOutcome`, `spellBlockChance100` | combat thms | combat audit | JEF-339 green: `melee_spell_outcome` (124: band edges incl. cb-edges, behind pve/pvp/creature, canparry/canblock + flag gates, ranged ±behind, sitting, mech ±mismatch, coins, composed) |
+| CBT-5 | magic hit D:2373-2450 | SpellCaster.cpp:516-601 | `magicHitChance100`, `magicOutcome` | combat thms | combat audit | JEF-339 green: `magic_hit` (59: always, clamp-hi/lo, kink3, diff0/1/2, floor22, steep, mech ±mismatch, debuff ±mismatch, mods, ignore-mods, creature, vic186 ±unmasked, aoe-*) |
+| CBT-6 | binary S:519-542 | SpellMgr.cpp:3173-3226 | `spellIsBinary` | combat thms | combat audit | JEF-339 green: `mag-binary-*` (26 pins in `magic_hit`: auras 7/12/14/22/25/26/27/33/67, clamphi/lo, id/id2, interrupt, knockback, melee, phys, pvp, scales, vuln, zerores) + `rd-binary-skip/vuln` |
+| CBT-7 | AoE ids E:357-362 | SpellEntry.h:374-398 + SpellDefines.h | `isAreaEffectTarget`, `isAreaOfEffectSpell` | combat thms | combat audit | JEF-339 green: `area_target` (74: all 15 true ids 7/8/15/16/20/24/28/30/31/33/34/37/52/56/61 + false incl. 100/255/1000) |
+| CBT-8 | resist D:2216-2245 | SpellCaster.cpp:603-646 | `spellResistChance` | combat thms | combat audit | JEF-339 green: `resist_damage` (20: buckets, interp, clamp-hi, vuln ±clamp, innate hi/neg/zero, masked22, player-noinnate, zero, ex4-skip, dot-exempt/tenth, binary-skip/vuln) |
+| CBT-9 | partial table S:547-621 (31 rows) | Unit.cpp:1789-1831 + :2536-2598 | `partialResistRow`, `partialResistOutcome` | combat thms | combat audit | JEF-339 green: partial rows via `resist_damage` buckets (`rd-bucket-0/25/50/75`) + interp (`rd-interp-0/75`) |
+| CBT-10 | resistance D:2247-2254 | Unit.h:393 + StatSystem.cpp:116-125 | `unitResistance` | combat thms | combat audit | JEF-339 green: `resist_read` (6: armor, field-only, masked/unmasked, multi, decoy, negative) |
+| CBT-11 | crit intellect D:2529-2549 | Unit.cpp:2831-2864 | `critData`, `spellCritFromIntellect`, `rustSpellCritPercent` | combat thms | combat audit | JEF-339 green: `spell_crit_pct` (26: classes 0-11 + clamp12/255, creature ±modsskip, level1/60, floors, mods, aura52, negfinal) + `damage_crit` (14: gates, rolls, 52, mods7, creature, level1) + `heal_crit` (11: gates, noclassgate, rolls, 52, mods7, creature, level1) |
+| CBT-12 | spellmod E:743-745 + cooldown.rs:564-681 | Player.cpp:22149-22199 + :17493-17509 + :17641-17657 | `ModSums`, `spellModApply`, `moddedValue` | combat thms | combat audit | JEF-339 green: `mod_apply` (13: zero/flat/pct/composed incl. negatives) + `spell_mod` (4: nosource, twoflat, twopct, combined) + per-vector mod scans (decoy-op, nomatch-fam/mask, ignores, creature) |
+| CBT-13 | reflect C:2109-2119 | SpellCaster.cpp:198-211 + Spell.cpp:1118-1146 | `isReflectableSpell`, `reflectChance`, `reflectOutcome` | combat thms | combat audit | JEF-339 green: `dispatch` reflect arms (reflect-yes/no, melee-noreflect, reflectability gates via immune/noimm/positive/melee/ranged/none) |
+| CBT-14 | pushback C:1334-1366 | Spell.cpp:7535-7584 | `pushbackResistChance`, `pushbackResisted` | combat thms | combat audit | JEF-339 green: `pushback` (14: base/flat/pct delay + resist, always, ignore, cancel + cancel-order, trunc, creature, nopush, pb-149-*) |
+| CBT-15 | white bands A:2871-2970 | Unit.cpp:2206-2414 | `whiteOutcome` (+ band widths) | combat thms | combat audit | JEF-339 green: `white_outcome` (244: crush ±edge/zero, glance ±cap/pvp/zero, block player/small/no-block, miss clamp/zero, crit-field, evade, casting ±player, dual, totem, lowlevel, player-vic) |
+| CBT-16 | m_modSpellHitChance live-sum | SpellAuras.cpp:4907 + Unit.cpp:142 | `magicHitChance100` (attackerSpellHit input) | combat thms | combat audit | JEF-339 green: `mag-att55/att55-neg/clamp-hi` in `magic_hit` (aura-55 live-sum +6/-3/+10 into clamp) |
+| CBT-17 | standing UEnt:912-914 | Unit.cpp:9351-9355 | `isStandingUp` | combat thms | combat audit | JEF-339 green: `standing` (10: down, up-0, up-7) |
+| CBT-18 | arc P:2087-2101 | Object.cpp:1803-1828 | extraction `fromBehind` Bool (`MeleeSpellInputs`) | combat thms | combat audit | NOT diffed (honest gap): no Lean arc model; facing fixture-asserted (front) in `melee_spell_hit/outcome` + nested melee of `dispatch`/`heal_crit` |
+| CBT-19 | ALWAYS_HIT D:2473-2475/D:2380 | SpellCaster.cpp:391 + :518-519 | `meleeSpellHitChance`, `magicHitChance100` (alwaysHit) | combat thms | combat audit | JEF-339 green: `hit-always` (`melee_spell_hit`) + `mag-always` (`magic_hit`) + `pb-always` (`pushback`) |
 
 Combat named exceptions (JEF-336; never silent drift): EXC-CBT-1 no skill
 system (level*5 always); -2 no boss +3; -3 white sitting missing; -4 white
