@@ -44,7 +44,7 @@ const BUY_ERR_NOT_ENOUGHT_MONEY: u8 = 1;
 pub const CHARACTER_FLAG_RESET_TALENTS_ON_LOGIN: u32 = 0x0000_0100;
 
 impl Map {
-    fn free_talent_points(&self, guid: ObjectGuid) -> u32 {
+    pub(crate) fn free_talent_points(&self, guid: ObjectGuid) -> u32 {
         self.unit_base(guid).map_or(0, |u| {
             u.world
                 .object

@@ -57,7 +57,19 @@ pub fn build_behavior_set(
             weight(role, 0.0, 1.0, 1.2, 1.2),
         );
         set.add(Box::new(shared::ExecuteTarget), tune.w_execute[group]);
-        set.add(Box::new(shared::ApplyDots), tune.w_dots[group]);
+        // Solo healers DOT like ranged DPS: with no tank holding
+        // aggro the instant, unpushable Shadow Word: Pain is the
+        // survival-neutral damage that lets a solo priest outpace a
+        // same-level mob. Grouped healers keep the zero healer weight
+        // (heal, don't DPS), so the grouped path is untouched.
+        if !is_party && role == BotRole::Healer {
+            set.add(
+                Box::new(shared::ApplyDots),
+                tune.w_dots[role_group(BotRole::RangeDps)],
+            );
+        } else {
+            set.add(Box::new(shared::ApplyDots), tune.w_dots[group]);
+        }
         set.add(Box::new(shared::AoeDamage), tune.w_aoe[group]);
         set.add(Box::new(shared::DirectDamage), tune.w_direct[group]);
         set.add(Box::new(shared::SelfBuff), weight(role, 0.8, 0.8, 0.8, 0.8));

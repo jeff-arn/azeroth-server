@@ -3844,21 +3844,37 @@ impl World {
         // morphed spells on the first tick. Additive-only and
         // idempotent: a bot that already knows its spells and holds
         // weapons morphs to a no-op.
-        let morph = self
+        let mut morph = self
             .maps
             .get_mut(&map_key)
-            .map(|map| map.morph_bot_at_login(guid));
-        if let Some(morph) = morph {
+            .map(|map| map.morph_bot_at_login(guid))
+            .unwrap_or_default();
+        let resolved = self.maps.get(&map_key).and_then(|map| {
+            let player = map.player(guid)?;
+            let class_id = player.unit.class();
+            let level = player.unit.level();
+            let known = self.bot_known_spells(map, guid);
+            Some((class_id, level, known))
+        });
+        // Talents-after-role (R2S1): the premade build is role-matched,
+        // and signature talents (Shadowform, Shield Slam) flip
+        // `auto_assign_role`, so the build resolves from the pre-talent
+        // role exactly as the login block below assigns it. The
+        // spellbook resolves after, so talent-taught actives join the
+        // kit on this same login.
+        self.bot_login_talents(guid_low, guid, map_key, &mut morph, resolved.as_ref());
+        if morph.level > 0 {
             // Minimal: one line per bot login, matching the `bots
             // loaded` precedent; Detail file logs would drop it on
             // bench configs, and this line is the login-morph evidence.
             self.log.out(
                 Level::Minimal,
                 &format!(
-                    "[BotMorph] bot {guid_low} level {} spells_learned={} gear_granted={:?}",
+                    "[BotMorph] bot {guid_low} level {} spells_learned={} gear_granted={:?} talents_learned={}",
                     morph.level,
                     morph.spells_learned.len(),
                     morph.gear_granted,
+                    morph.talents_learned.len(),
                 ),
             );
         }
@@ -3911,6 +3927,7 @@ impl World {
                 bot.kit = mangos_bots::SpellKit::resolve(
                     &bot.spells,
                     bot.role == mangos_bots::BotRole::Tank,
+                    bot.role == mangos_bots::BotRole::Healer,
                     0,
                 );
                 bot.class_id = class_id;
@@ -3926,6 +3943,38 @@ impl World {
         self.emit_bench_run_start(guid_low, entry_level);
         self.apply_raid_attach(guid_low);
         self.apply_party_attach(guid_low);
+    }
+
+    /// Role-matched premade-build talents for one bot login (R2S1 slice
+    /// of `on_bot_entered_world`). Runs after the pre-talent role
+    /// resolution and before the spellbook resolves, mirroring the
+    /// oracle order (role assigned at spawn, then
+    /// `LearnPremadeSpecForClass`, then `LearnClassSpellsForLevel`).
+    fn bot_login_talents(
+        &mut self,
+        guid_low: u32,
+        guid: ObjectGuid,
+        map_key: MapKey,
+        morph: &mut mangos_map::morph::BotMorphOutcome,
+        resolved: Option<&(u8, u32, Vec<mangos_bots::KnownSpellInfo>)>,
+    ) {
+        if let Some((class_id, _, known)) = resolved {
+            let role_no = self.bots.get(&guid_low).map(|bot| {
+                if bot.role_locked {
+                    bot.role.as_u8()
+                } else {
+                    mangos_bots::auto_assign_role(*class_id, &|spell| {
+                        known.iter().any(|info| info.id == spell)
+                    })
+                    .as_u8()
+                }
+            });
+            if let Some(role_no) = role_no
+                && let Some(map) = self.maps.get_mut(&map_key)
+            {
+                morph.talents_learned = map.morph_bot_talents(guid, *class_id, role_no);
+            }
+        }
     }
 
     /// Formation section of `EvaluateSituation`.
@@ -4286,15 +4335,22 @@ impl World {
                     world: self,
                     bot_low: guid_low,
                 };
-                // Dispatcher pre-steps: caster attack-stop (free), dispel
-                // scan (consumes the tick).
-                if mangos_bots::behaviors_shared::is_caster_role(
-                    ctx.role,
-                    ctx.player_class,
-                    ctx.current_form,
-                ) {
-                    <ActorBotHost<'_> as mangos_bots::BotHost>::attack_stop(&mut host);
-                }
+                // Dispatcher pre-steps: dispel scan (consumes the tick).
+                // No per-tick caster attack-stop (R2S1): the oracle's
+                // `BehaviorCasterAttackStop` runs in the C++ dispatcher,
+                // but there the MotionMaster absorbs the per-tick chase
+                // re-issue that follows the victim clear, so the bot
+                // stands still and timed casts complete. The Rust chase
+                // restarts motion on every re-issue, so stop-then-rechase
+                // kept casters in perpetual motion and the
+                // move-cancels-cast rule fizzled every timed cast (live
+                // proof: 62 same-target re-engages, zero damage, all
+                // Smite/Mind Blast attempts `SPELL_IN_PROGRESS`/GCD
+                // churn). The melee victim is the fight latch (pilot
+                // `current_valid`, `in_combat`, `current_target` all key
+                // off it); victimless casters re-engaged every tick.
+                // Casters out of melee range never swing, and in melee
+                // range staff swings are oracle-normal.
                 let dispelled =
                     mangos_bots::behaviors_shared::check_for_dispel_targets(&ctx, &kit, &mut host);
                 if !dispelled && !opener_blocked {

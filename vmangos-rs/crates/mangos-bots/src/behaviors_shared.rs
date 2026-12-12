@@ -498,6 +498,16 @@ impl BotBehavior for ApplyDots {
     }
     fn execute(&mut self, ctx: &SituationContext, kit: &SpellKit, host: &mut dyn BotHost) -> bool {
         for dot in &kit.dot_spells {
+            // Never refresh a live dot: re-applying a fresh Shadow
+            // Word: Pain every tick OOMs the caster for zero gain
+            // (R2S1: 9 SW:P applications in one 30s fight starved every
+            // Smite and heal). The dot falls off, then re-applies.
+            if ctx
+                .current_target
+                .is_some_and(|target| host.has_aura(target, *dot))
+            {
+                continue;
+            }
             if cast_ok(host, ctx.current_target, Some(*dot)) {
                 return true;
             }

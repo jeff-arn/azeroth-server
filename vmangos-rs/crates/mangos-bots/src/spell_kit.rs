@@ -47,6 +47,7 @@ impl SpellKit {
     pub fn resolve(
         spells: &std::sync::Arc<crate::class_spells::ClassSpells>,
         is_tank: bool,
+        is_healer: bool,
         form: u8,
     ) -> Self {
         let g = |f: &str| spells.get(f);
@@ -75,6 +76,11 @@ impl SpellKit {
             4 => first(&["pBackstab", "pSinisterStrike"]),
             3 => first(&["pAimedShot", "pArcaneShot"]),
             8 => first(&["pFrostbolt", "pFireball", "pScorch"]),
+            // Healers (holy) spam Smite; shadow burns Flay/Blast
+            // with Smite as the fallback. A cooldown-gated nuke as the
+            // filler starves throughput (R2S1: Mind Blast's 5.5s CD
+            // held a level-11 priest to ~5 DPS and timed out).
+            5 if is_healer => first(&["pSmite", "pMindBlast"]),
             5 => first(&["pMindFlay", "pMindBlast", "pSmite"]),
             9 => g("pShadowBolt"),
             2 if is_tank => first(&["pHolyShield", "pConsecration"]),
