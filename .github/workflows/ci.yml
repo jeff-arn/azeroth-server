@@ -31,8 +31,9 @@ defaults:
   run:
     shell: bash
 
-# Routine CI covers the production Rust server and the Python services.
-# The deprecated C++ tree is intentionally manual-only; see legacy-cpp below.
+# Routine CI covers the production Rust server, the Python services, and the
+# Lean verification gate. The deprecated C++ tree is intentionally manual-only;
+# see legacy-cpp below.
 jobs:
   rust:
     name: Rust (fmt, clippy, build, test)
@@ -67,6 +68,75 @@ jobs:
       # the script prints each skipped suite explicitly.
       - name: Run Rust gate
         working-directory: vmangos-rs
+        run: ./ci.sh
+
+  # No path filter, no manual-only mode: every pull request and main push
+  # proves the Lean proofs, their axiom audits, and both oracle DRTs.
+  lean:
+    name: Lean verification (sorry-grep, axiom audit, oracle DRTs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Legs 3-4 of the Lean gate run Rust differential tests, so this job
+      # needs the same Rust toolchain and native build dependencies as the
+      # rust job (plus a C compiler for Lean's C backend, via build-essential).
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rust-src-dir: vmangos-rs
+          rustflags: ""
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config zlib1g-dev
+
+      # The single source of truth for the Lean pin is lean/lean-toolchain
+      # (currently leanprover/lean4:v4.36.0); read it instead of duplicating
+      # the version here so the two cannot drift.
+      - name: Read pinned Lean toolchain
+        id: lean-toolchain
+        run: |
+          echo "toolchain=$(tr -d '[:space:]' < lean/lean-toolchain)" >> "$GITHUB_OUTPUT"
+
+      # Exact-match key only (no restore-keys): a pin change must never reuse
+      # build artifacts from a different toolchain or manifest.
+      - name: Restore elan and lake caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json') }}
+
+      - name: Install elan
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Lean toolchain
+        run: elan toolchain install "${{ steps.lean-toolchain.outputs.toolchain }}"
+
+      # Loads the workspace (materializing exactly the lake-manifest.json
+      # revisions — never `lake update`, which would float transitive pins)
+      # and downloads prebuilt Mathlib oleans from Reservoir, so the gate
+      # builds only project files instead of all of Mathlib from source.
+      - name: Fetch Mathlib dependencies and build cache
+        working-directory: lean
+        run: lake cache get
+
+      # This is the same entry point developers run locally (and the
+      # pre-commit hook runs for Lean-affecting changes): leg1 sorry-grep,
+      # leg2 axiom audit, leg3 XP oracle DRT, leg4 cooldown trace DRT.
+      - name: Run Lean gate
+        working-directory: lean
         run: ./ci.sh
 
   python:

@@ -48,8 +48,9 @@
 # stops appearing also fails (stale pin — fix the script in the same diff
 # that fixes the warning).
 #
-# NOT wired into repo CI: no workflow or script calls this file yet.
-# Wiring needs coordinator review of this diff first.
+# Wired into repo CI: .github/workflows/ci.yml runs this script as the `lean`
+# job on every PR and main push, and .githooks/pre-commit runs it for
+# Lean-affecting staged paths.
 #
 # Usage: lean/ci.sh [leg1|leg2|leg3|leg4|all]   (default: all)
 set -euo pipefail

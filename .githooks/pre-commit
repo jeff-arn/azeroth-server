@@ -15,6 +15,9 @@
 #      pinned clang-format check (build/CTest stay manual via CI dispatch)
 #   5. Rig Lua, when staged client-addon Lua files exist:
 #      stdlib-only balanced-block check (no luac on nautilus by design)
+#   6. Lean verification, when staged paths can affect the Lean proofs or
+#      their oracles: the full lean/ci.sh gate (sorry-grep, axiom audit,
+#      XP oracle DRT, cooldown trace DRT)
 #
 # Formatters run in check mode. This hook never rewrites files or the index;
 # fix the reported files, re-stage them, and commit again.
@@ -106,10 +109,21 @@ is_rig_lua_relevant() {
     return 1
 }
 
+is_lean_relevant() {
+    case "$1" in
+        lean/*|docs/spec-mapping.md|\
+        *xp_lean_oracle*|*cooldown_trace*|\
+        .github/workflows/*|.githooks/*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 is_gate_relevant() {
     is_rust_relevant "$1" || is_python_relevant "$1" || \
         is_python_test_relevant "$1" || is_legacy_cpp_relevant "$1" || \
-        is_rig_lua_relevant "$1"
+        is_rig_lua_relevant "$1" || is_lean_relevant "$1"
 }
 
 RUST_RELEVANT=0
@@ -118,6 +132,7 @@ PYTHON_TEST_RELEVANT=0
 PYTHON_CONFIG_RELEVANT=0
 LEGACY_CPP_RELEVANT=0
 RIG_LUA_RELEVANT=0
+LEAN_RELEVANT=0
 
 if [ -n "$STAGED_ALL" ]; then
     while IFS= read -r file; do
@@ -127,6 +142,7 @@ if [ -n "$STAGED_ALL" ]; then
         is_python_test_relevant "$file" && PYTHON_TEST_RELEVANT=1
         is_legacy_cpp_relevant "$file" && LEGACY_CPP_RELEVANT=1
         is_rig_lua_relevant "$file" && RIG_LUA_RELEVANT=1
+        is_lean_relevant "$file" && LEAN_RELEVANT=1
         case "$file" in
             pyproject.toml|ruff.toml)
                 PYTHON_CONFIG_RELEVANT=1
@@ -426,6 +442,26 @@ if [ "$RIG_LUA_RELEVANT" -eq 1 ] && [ -n "$STAGED_LUA" ]; then
         "$LUA_PYTHON" vmangos-rs/scripts/client_rig/check_rig_lua.py "$file" || LUA_FAIL=1
     done <<< "$STAGED_LUA"
     [ "$LUA_FAIL" -eq 0 ] || fail "Rig Lua check failed. Fix the unbalanced blocks above, then re-stage."
+fi
+
+# ----------------------------------------------------------------------------
+# 6) Lean verification gate (sorry-grep, axiom audit, oracle DRTs)
+# ----------------------------------------------------------------------------
+if [ "$LEAN_RELEVANT" -eq 1 ]; then
+    # git exports GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE to hooks. lake shells
+    # out to git with -C for each dependency, but $GIT_DIR overrides -C, so
+    # lake would resolve every package checkout against this repo and try to
+    # check out mathlib's revision here. Scrub them before invoking lake.
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+    LAKE_BIN=$(executable_path lake)
+    [ -n "$LAKE_BIN" ] || fail "lake not found. Install elan (https://github.com/leanprover/elan); the toolchain pinned in lean/lean-toolchain installs on first use."
+    CARGO_BIN=$(executable_path cargo)
+    [ -n "$CARGO_BIN" ] || fail "cargo not found. Legs 3-4 of the Lean gate run Rust differential tests; install the Rust toolchain pinned in vmangos-rs/rust-toolchain.toml."
+
+    echo "pre-commit: running Lean verification gate..."
+    if ! bash lean/ci.sh; then
+        fail "Lean verification gate failed. Fix the failures above, then re-stage."
+    fi
 fi
 
 echo "pre-commit: all checks passed."

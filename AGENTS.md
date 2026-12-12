@@ -116,6 +116,7 @@ Pinned tool versions in CI (`.github/workflows/ci.yml`): Rust from `vmangos-rs/r
 A change is done when:
 
 - Rust changes: `vmangos-rs/ci.sh` passes (fmt, clippy `-D warnings`, build, tests)
+- Lean verification changes (`lean/`, `docs/spec-mapping.md`, oracle-linked Rust tests): `lean/ci.sh` passes all four legs (sorry-grep, axiom audit, XP oracle DRT, cooldown trace DRT)
 - Python changes: `ruff check`, `ruff format --check`, and `pytest -q -m "not integration"` pass
 - Schema changes: base SQL (or migration file) and the `mangos-db` census agree; DB rebuilt/reset where needed
 - Dashboard API changes: `docs/ARCHITECTURE.md` endpoint table and `dashboard/tests/test_api_shapes.py` updated in the same change
