@@ -4,7 +4,7 @@ This project has real gates. "Tested" means the gate for the layer you touched i
 
 ## Pre-commit gates
 
-`.githooks/pre-commit` (wire with `git config core.hooksPath .githooks`) always runs the staged `gitleaks` scan, then trigger-based local gates: Rust-affecting staged paths run format, Clippy, and the full workspace unit tests; Python-affecting staged paths run Ruff on staged files and the pytest unit suite; legacy-C++ staged sources run only the pinned format check. Formatters are check-only and never rewrite the index. The hook refuses gate-relevant partially staged files and hard-fails on missing/wrong-version tools for a triggered stack. It does not run DB/fixture-gated Rust suites, Python integration tests, legacy C++ builds/CTest, or in-game smoke — CI and the layer gates below still own those.
+`.githooks/pre-commit` (wire with `git config core.hooksPath .githooks`) always runs the staged `gitleaks` scan, then trigger-based local gates: Rust-affecting staged paths run format, Clippy, and the full workspace unit tests; Python-affecting staged paths run Ruff on staged files and the pytest unit suite; legacy-C++ staged sources run only the pinned format check; Lean-affecting staged paths run the full `lean/ci.sh` gate. Formatters are check-only and never rewrite the index. The hook refuses gate-relevant partially staged files and hard-fails on missing/wrong-version tools for a triggered stack. It does not run DB/fixture-gated Rust suites, Python integration tests, legacy C++ builds/CTest, or in-game smoke — CI and the layer gates below still own those.
 
 ## Gates by layer
 
@@ -18,6 +18,16 @@ vmangos-rs/ci.sh   # cargo fmt --check, clippy -D warnings, build, test
 - Live-DB and production-fixture suites are `#[ignore]`d and env-gated (`TEST_MYSQL_URL*`, `MANGOS_*_DIR`, oracle fixtures). GitHub does not provide those fixtures, so its run explicitly skips them. Run the relevant ones locally when you touch DB, asset, spell, map, or save code; if the env isn't available, say which suites you did **not** run.
 - Scripted oracle/driver harnesses live in `vmangos-rs/scripts/` (wire probes, `scripted_driver.py`, `*_oracle_gen.py`). Prefer extending those for protocol/behavior proofs over ad hoc manual checks.
 - The DB migration census test in `mangos-db` fails if schema files and census disagree — see `.agents/rules/database.md`.
+
+### Lean verification (`lean/`)
+
+```bash
+lean/ci.sh   # leg1 sorry-grep, leg2 axiom audit, leg3 XP oracle DRT, leg4 cooldown trace DRT
+```
+
+- GitHub runs this same script as the `lean` job in `.github/workflows/ci.yml` — no path filter, no manual-only mode — so every PR and main push proves the checked-in gate. The job pins Lean from `lean/lean-toolchain`, materializes Mathlib from `lean/lake-manifest.json` (never `lake update`, which would float transitive pins), fetches Reservoir oleans via `lake cache get`, and installs the Rust toolchain plus native build deps for legs 3-4.
+- The pre-commit hook runs the same script when staged paths touch `lean/`, `docs/spec-mapping.md`, the oracle-linked Rust tests (`xp_lean_oracle`, `cooldown_trace`), or CI/hook config (`.github/workflows/`, `.githooks/`).
+- Leg 1 greps project `.lean` for `sorry`/`admit`/`native_decide`/`axiom` via `find`, so files a later slice adds are covered with no list to update. Leg 2 fails closed on the axiom allowlist (`propext`, `Classical.choice`, `Quot.sound` only) and on residual-warning pins. Legs 3-4 run the Rust differential tests in required-oracle mode (`AZEROTH_ORACLE_REQUIRED=1`).
 
 ### Python services & scripts
 
