@@ -1,0 +1,165 @@
+import AzerothSpec.CooldownTheorems
+
+/-!
+Axiom audit for the CD3 cooldown/GCD theorems (CD seam, slice CD3).
+
+Every theorem in `AzerothSpec.CooldownTheorems` is listed below
+with `#print axioms`. A clean audit prints, per theorem, either
+"does not depend on any axioms" or a dependency list drawn only
+from `propext`, `Classical.choice`, and `Quot.sound`. Any other
+entry (a stub-proof axiom, or the native-code axiom
+`Lean.ofReduceBool`) fails the gate that slice CD5 wires from this
+list. This file is imported by the library root so `lake build`
+prints the full audit on every build.
+-/
+
+/-! ## Recorded constants -/
+#print axioms AzerothSpec.Cooldown.failedNotReady_eq
+#print axioms AzerothSpec.Cooldown.excGate7FailedDontReport_eq
+#print axioms AzerothSpec.Cooldown.spellmod_ids
+#print axioms AzerothSpec.Cooldown.u32Span_eq
+#print axioms AzerothSpec.Cooldown.categoryKeyTag_eq
+#print axioms AzerothSpec.Cooldown.timedEntry_fields
+
+/-! ## Store algebra -/
+#print axioms AzerothSpec.Cooldown.lookup_emptyStore
+#print axioms AzerothSpec.Cooldown.lookup_insert_self
+#print axioms AzerothSpec.Cooldown.lookup_remove_self
+#print axioms AzerothSpec.Cooldown.lookup_remove_other
+#print axioms AzerothSpec.Cooldown.lookup_insert_other
+#print axioms AzerothSpec.Cooldown.lookup_insert_insert
+#print axioms AzerothSpec.Cooldown.lookup_dropCaster
+#print axioms AzerothSpec.Cooldown.categoryKeyTag_le_categoryKey
+#print axioms AzerothSpec.Cooldown.ne_categoryKey_of_lt_tag
+
+/-! ## CD-1 `entryActive` -/
+#print axioms AzerothSpec.Cooldown.entryActive_eq_true_iff
+#print axioms AzerothSpec.Cooldown.entryActive_eq_false_iff
+#print axioms AzerothSpec.Cooldown.entryActive_of_permanent
+#print axioms AzerothSpec.Cooldown.entryActive_of_lt_expiry
+#print axioms AzerothSpec.Cooldown.entryActive_at_own_expiry
+#print axioms AzerothSpec.Cooldown.entryActive_expiry_sub_one
+#print axioms AzerothSpec.Cooldown.entryActive_at_expiry_of_not_permanent
+#print axioms AzerothSpec.Cooldown.timedEntry_boundary
+#print axioms AzerothSpec.Cooldown.optionActive_none
+#print axioms AzerothSpec.Cooldown.optionActive_of_permanent
+#print axioms AzerothSpec.Cooldown.entryActive_antitone_now
+#print axioms AzerothSpec.Cooldown.entryActive_eq_false_mono_now
+#print axioms AzerothSpec.Cooldown.optionActive_antitone_now
+#print axioms AzerothSpec.Cooldown.optionActive_eq_false_mono_now
+#print axioms AzerothSpec.Cooldown.entryActive_mono_expiry
+
+/-! ## GCD counter `gcdActive` -/
+#print axioms AzerothSpec.Cooldown.gcdActive_eq_true_iff
+#print axioms AzerothSpec.Cooldown.gcdActive_self
+#print axioms AzerothSpec.Cooldown.gcdActive_sub_one
+#print axioms AzerothSpec.Cooldown.gcdActive_eq_false_of_le
+#print axioms AzerothSpec.Cooldown.gcdActive_zero
+#print axioms AzerothSpec.Cooldown.gcdActive_antitone_now
+#print axioms AzerothSpec.Cooldown.gcdActive_eq_false_mono_now
+#print axioms AzerothSpec.Cooldown.gcdActive_mono_until
+
+/-! ## GCD-2/GCD-4 `moddedDuration` -/
+#print axioms AzerothSpec.Cooldown.spellModApply_factor
+#print axioms AzerothSpec.Cooldown.truncToNat_natCast
+#print axioms AzerothSpec.Cooldown.moddedDuration_of_not_player
+#print axioms AzerothSpec.Cooldown.moddedDuration_of_ignoresCasterMods
+#print axioms AzerothSpec.Cooldown.moddedDuration_of_zero_mods
+#print axioms AzerothSpec.Cooldown.moddedDuration_flat_pin
+#print axioms AzerothSpec.Cooldown.moddedDuration_floor_zero_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_of_not_player
+
+/-! ## GCD-1/GCD-3 `armGcd` -/
+#print axioms AzerothSpec.Cooldown.armGcd_of_triggered
+#print axioms AzerothSpec.Cooldown.armGcd_of_startRecoveryTime_zero
+#print axioms AzerothSpec.Cooldown.armGcd_armed
+#print axioms AzerothSpec.Cooldown.armGcd_mono_now
+#print axioms AzerothSpec.Cooldown.now_le_armGcd_armed
+#print axioms AzerothSpec.Cooldown.armGcd_armed_eq_now_iff
+#print axioms AzerothSpec.Cooldown.gcdActive_armGcd_of_pos
+#print axioms AzerothSpec.Cooldown.gcdActive_armGcd_of_zero
+#print axioms AzerothSpec.Cooldown.armGcd_armed_independent
+#print axioms AzerothSpec.Cooldown.armGcd_shrink_pin
+#print axioms AzerothSpec.Cooldown.armGcd_zero_duration_pin
+
+/-! ## CD-2 `hasCooldown` -/
+#print axioms AzerothSpec.Cooldown.hasCooldown_emptyStore
+#print axioms AzerothSpec.Cooldown.hasCooldown_of_spell_active
+#print axioms AzerothSpec.Cooldown.hasCooldown_of_category_active
+#print axioms AzerothSpec.Cooldown.hasCooldown_eq_false_of_inactive
+#print axioms AzerothSpec.Cooldown.hasCooldown_antitone_now
+#print axioms AzerothSpec.Cooldown.hasCooldown_eq_false_mono_now
+#print axioms AzerothSpec.Cooldown.hasCooldown_insert_permanent
+
+/-! ## GCD-5 `castGate` (EXC-GATE-7 named, not closed) -/
+#print axioms AzerothSpec.Cooldown.castGate_of_triggered
+#print axioms AzerothSpec.Cooldown.castGate_denied_of_gcd
+#print axioms AzerothSpec.Cooldown.castGate_denied_of_cooldown
+#print axioms AzerothSpec.Cooldown.castGate_allowed_of_inactive
+#print axioms AzerothSpec.Cooldown.castGate_some_code
+#print axioms AzerothSpec.Cooldown.castGate_ne_some_excGate7
+#print axioms AzerothSpec.Cooldown.castGate_gcd_boundary_denied
+#print axioms AzerothSpec.Cooldown.castGate_gcd_boundary_allowed
+#print axioms AzerothSpec.Cooldown.castGate_entry_boundary_denied
+#print axioms AzerothSpec.Cooldown.castGate_entry_boundary_allowed
+
+/-! ## CD-5 guard and CD-4 passive -/
+#print axioms AzerothSpec.Cooldown.unexpiredGuardBlocks_of_none
+#print axioms AzerothSpec.Cooldown.unexpiredGuardBlocks_of_unexpired
+#print axioms AzerothSpec.Cooldown.unexpiredGuardBlocks_of_category_active
+#print axioms AzerothSpec.Cooldown.unexpiredGuardBlocks_of_permanent
+#print axioms AzerothSpec.Cooldown.unexpiredGuardBlocks_of_expired
+#print axioms AzerothSpec.Cooldown.addCooldowns_eq_self_of_guard
+#print axioms AzerothSpec.Cooldown.addCooldownsItem_eq_self_of_guard
+#print axioms AzerothSpec.Cooldown.lookup_addCooldowns_of_guard
+#print axioms AzerothSpec.Cooldown.addCooldowns_eq_self_of_passive
+#print axioms AzerothSpec.Cooldown.addCooldownsItem_eq_self_of_passive
+#print axioms AzerothSpec.Cooldown.addCooldowns_forced_passive_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_passive_pin
+
+/-! ## CD-3 `cooldownDurations` -/
+#print axioms AzerothSpec.Cooldown.cooldownDurations_of_none
+#print axioms AzerothSpec.Cooldown.cooldownDurations_of_no_row
+#print axioms AzerothSpec.Cooldown.cooldownDurations_item_pin
+#print axioms AzerothSpec.Cooldown.cooldownDurations_item_sentinels_pin
+#print axioms AzerothSpec.Cooldown.cooldownDurations_other_row_pin
+
+/-! ## Add-path expiries and CD-6 holds -/
+#print axioms AzerothSpec.Cooldown.addCooldowns_spell_lookup
+#print axioms AzerothSpec.Cooldown.addCooldowns_category_lookup
+#print axioms AzerothSpec.Cooldown.addCooldowns_spell_expiry_mono_now
+#print axioms AzerothSpec.Cooldown.addCooldowns_hold_lookup
+#print axioms AzerothSpec.Cooldown.addCooldownsItem_hold_lookup
+
+/-! ## Add-path pins (EXC-CD-8 named, not closed) -/
+#print axioms AzerothSpec.Cooldown.addCooldowns_plain_spell_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_plain_category_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_plain_spell_mod_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_plain_category_double_mod_pin
+#print axioms AzerothSpec.Cooldown.addCooldownsItem_spell_mod_pin
+#print axioms AzerothSpec.Cooldown.addCooldownsItem_category_raw_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_modded_zero_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_hold_plain_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_hold_plain_var
+#print axioms AzerothSpec.Cooldown.addCooldowns_hold_category_pin
+#print axioms AzerothSpec.Cooldown.addCooldownsItem_hold_modded_pin
+#print axioms AzerothSpec.Cooldown.hold_asymmetry_ne
+
+/-! ## CD-7 `onCastExecuted` -/
+#print axioms AzerothSpec.Cooldown.onCastExecuted_fst
+#print axioms AzerothSpec.Cooldown.onCastExecuted_snd_none
+#print axioms AzerothSpec.Cooldown.onCastExecuted_snd_some
+#print axioms AzerothSpec.Cooldown.onCastExecuted_triggered_fst
+
+/-! ## CD-9 `startEventCooldown` -/
+#print axioms AzerothSpec.Cooldown.startEventCooldown_of_none
+#print axioms AzerothSpec.Cooldown.startEventCooldown_emptyStore
+#print axioms AzerothSpec.Cooldown.startEventCooldown_of_not_permanent
+#print axioms AzerothSpec.Cooldown.startEventCooldown_conversion_category_pin
+#print axioms AzerothSpec.Cooldown.startEventCooldown_conversion_spell_pin
+
+/-! ## Login seeding -/
+#print axioms AzerothSpec.Cooldown.seedCooldowns_nil
+#print axioms AzerothSpec.Cooldown.seedCooldowns_spell_pin
+#print axioms AzerothSpec.Cooldown.seedCooldowns_category_pin
+#print axioms AzerothSpec.Cooldown.seedCooldowns_drops_existing_pin
