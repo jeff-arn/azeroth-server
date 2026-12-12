@@ -12,22 +12,32 @@ object per line) for the Rust trace DRT
 (`vmangos-rs/crates/mangos-map/src/cooldown_trace_tests.rs`); the
 checked-in copy lives at `lean/goldens/cd.jsonl`.
 
+`lake exe oracle timer-trace` prints the timer golden-trace steps
+(one JSON object per line) for the Rust timer trace DRT
+(`vmangos-rs/crates/mangos-map/src/timer_trace_tests.rs`); the
+checked-in copy lives at `lean/goldens/tmr.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
 import AzerothSpec.Gen
 import AzerothSpec.CooldownGen
+import AzerothSpec.TimerGen
 
 def main (args : List String) : IO Unit := do
   match args with
   | [] => emitGen
   | ["gen"] => emitGen
   | ["trace"] => emitTrace
-  | _ => throw (IO.userError "usage: oracle [gen|trace]")
+  | ["timer-trace"] => emitTimerTrace
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
       IO.println line
   emitTrace : IO Unit := do
     for line in AzerothSpec.CooldownGen.traceGoldenLines do
+      IO.println line
+  emitTimerTrace : IO Unit := do
+    for line in AzerothSpec.TimerGen.timerGoldenLines do
       IO.println line
