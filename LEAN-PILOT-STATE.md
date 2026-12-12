@@ -142,3 +142,13 @@ CD SEAM COMPLETE (2026-12-12): CD1-CD5 all meet done criteria. Open follow-ups: 
   exploration_xp:168 oracle is Player.cpp:6271-6290 (not Formulas.h); Rust matches.
   reward_quest_xp:1084 OUT of T1 formula scope (GiveXP call-site from RewardQuest Player.cpp:13049-13052).
   Extra: GetColorCode (Formulas.h:53) has no Rust counterpart. Next: coordinator lands pins in docs/spec-mapping.md before slice 3.
+
+## Rebase onto origin/main (2026-12-12, coordinator)
+
+Lean-only branch: 19 commits ddff5cae..fca6c21b replayed onto origin/main
+deb5bf92 with zero conflicts (hooks disabled for the mechanical replay only).
+Old tip fca6c21b; new tip 82e68f78073d9e3a5f0af6503431b0d66f562a32; backup
+branch lean-verification-pre-rebase held at fca6c21b (do not push or delete).
+Merge-base with origin/main is deb5bf92; branch holds exactly the 19 Lean
+commits, no hill-climb subjects. Both gates green on the rebased tip:
+vmangos-rs/ci.sh exit 0; lean/ci.sh 5x PASS. No fallout fixes needed.
