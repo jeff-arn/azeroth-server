@@ -243,6 +243,9 @@ mod s7b_kalimdor_escort_tests;
 #[cfg(test)]
 mod cooldown_trace_tests;
 
+#[cfg(test)]
+mod timer_trace_tests;
+
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;
 
