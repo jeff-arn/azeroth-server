@@ -153,6 +153,101 @@ EXC-GCD-1 closed by W2b, see below):
 
 Unresolved (JEF-308, U-series): U1 cooldown packet emission (SMSG 308/309 defined, zero send sites in vmangos-rs — presumably unimplemented session-side; needs CD2+ adjudication); U2 swing/cast/aura timers out of scope; U3 real-data check for E8; U4 cooldown.rs:624-935 unread (outside slice behaviors).
 
+## Timers seam (W3)
+
+Rust sources: swing timers `vmangos-rs/crates/mangos-map/src/ai.rs` (attack_timers [u32;2], :1985-1988, :2097-2099, :2773-2825, :2847-2857, spells/immunity.rs:503-523), cast timers `spells/cast.rs` (init :347-351, pushback :1377+:1420-1428, channel :1416+:1461-1467, tick :1500+:1543-1568, interrupt :1188-1199, range :2432+:2454-2490, drain :2464+:2491-2529), aura timers `spells/aura.rs` (tick :2863-2878, gate :2892-2893, refresh :2448-2463, sweep :2900-2905). C++ oracle: `vmangos/src/game/Objects/Unit.cpp`, `Spells/Spell.cpp`, `Spells/SpellAuras.cpp`, `Spells/SpellEntry.cpp` (JEF-316; paths corrected in W3-s2 to the files read).
+
+| Req | Rust | C++ oracle | Lean def | Theorems | Axioms | DRT |
+|-----|------|------------|----------|----------|--------|-----|
+| SW-1 | decrement saturating_sub both timers (ai.rs:2097-2099) | Unit.cpp:303-310 conditional subtract (3 timers) | `AzerothSpec.Swing.tickTimers` over `Timer.tickNat` (`lean/AzerothSpec/Swing.lean`) | `tickTimers_*` + `mainReady/offReady_tickTimers_iff` in `lean/AzerothSpec/SwingTheorems.lean` (component equations, composition, exact/pred schedule boundaries, pair monotonicity; core `Timer.tickNat_*`) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (swing-decrement 1999→1→0 + saturation; decrement verified on every tick step) |
+| SW-2 | reset from BASEATTACKTIME, 0→2000 (ai.rs:2847-2857) | Unit.h:421 field nets; 2000 default (UnitDefines.h:73) | `AzerothSpec.Swing.swingTimeMs` + `updateMelee` resets (`lean/AzerothSpec/Swing.lean`) | `swingTimeMs_*`, `updateMelee_*`, `updateAiStep_exact/pred_schedule` in `SwingTheorems.lean` (default/truncation, reset values, both-ready same-tick EXC-TMR-2 pin, off-hand-gated-by-main parity pin) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (swing-basic reset + 1999/1 boundary; swing-offhand both-ready same-tick EXC-TMR-2; swing-trunc 1999.5→1999 + 0→2000; swing-reach out-of-range idle; swing-entry zero-main/keep-off EXC-TMR-5; JEF-321 off-gated-by-main pin) |
+| SW-3 | haste rescale recompute pct (immunity.rs:503-523) | ApplyAttackTimePercentMod Unit.cpp:9740-9762 | `AzerothSpec.Swing.hasteFactor`, `hastePcts`, `refreshAttackTimes` (`lean/AzerothSpec/Swing.lean`) | `hasteFactor_*`, `hastePcts_*`, `hasteStep_*`, `rescaleSlot_*`, `refreshAttackTimes_*` in `SwingTheorems.lean` (factor bounds (0,1)/>1, positivity, antitonicity in amount, slot routing/skips) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (haste-basic/routing/slow/ranged/zero exact-binary pct+field match; haste-apply-remove recompute-from-scratch; no-drift) |
+| SW-4 | swing blocked while casts slot occupied (ai.rs:2805-2808) | IsNonMeleeSpellCasted Unit.cpp:392 (+SpellCaster.cpp:1727-1745) | `AzerothSpec.Swing.updateMelee` (`castOccupied` gate) (`lean/AzerothSpec/Swing.lean`) | `updateMelee_of_castOccupied` + all `updateMelee_*` gate branches in `SwingTheorems.lean` (cast slot blocks, timers untouched by the step) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (swing-blocked-cast: occupied blocks, timers tick underneath; swing-stop death clears victim; creature AI-toggle/flee arm: theorems + code pin ai.rs:2811-2818 only) |
+| CS-1 | remaining=total=cast_time init (cast.rs:347-351) | ReSetTimer Spell.h:423 + prepare Spell.cpp:3532,3541 | `AzerothSpec.Cast.newCast` (+ `dbcCastTime`, `moddedCastTime`) (`lean/AzerothSpec/Cast.lean`) | `dbcCastTime_*`, `moddedCastTime_*`, `newCast_fields` in `lean/AzerothSpec/CastTheorems.lean` (min floor branches, raw-cast-time monotonicity, init fields) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-init-tick/perlevel: total==row incl. 2000+100 per-level term; EXC-TMR-9/10/14 unscaled + ranged-haste-independent) |
+| CS-2 | delay schedule 1000/800/600/400/200, count<5 (spells.rs:440-448) | Spell.h:525-526 | `AzerothSpec.Cast.nextDelay` (`lean/AzerothSpec/Cast.lean`) | `nextDelay_*` in `CastTheorems.lean` (1000/800/600/400/200 pins, delay bounds [200,1000], counter cap, 200 ms step-down) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-schedule full 1000/800/600/400/200 + capped 6th push at count 5) |
+| CS-3 | pushback extend-to-total (cast.rs:1420-1428) | Spell.cpp:7554-7562 | `AzerothSpec.Cast.pushbackPreparing` over `Timer.extendCapped` (`lean/AzerothSpec/Cast.lean`) | `pushbackPreparing_*` + `delayAtDamage_preparing_*` in `CastTheorems.lean` over `Timer.extendCapped_*` (cap at total, effective delay = gain, full-remaining zero, first-hit/clamped pins) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-pushback-clamp: +1000 clamped at total eff 500, at-full zero-delay push) |
+| CS-4 | channel shorten-to-zero (cast.rs:1461-1467) | Spell.cpp:7586-7594 | `AzerothSpec.Cast.shortenChannelCast` over `Timer.shortenFloored` (`lean/AzerothSpec/Cast.lean`) | `shortenChannelCast_*` + `delayAtDamage_channel_shortened*` in `CastTheorems.lean` over `Timer.shortenFloored_*` (floor at zero, cut = loss, to-zero boundary, pins) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-channel-shorten 3000→2000→1200; cast-channel-shorten-zero floors to shortened-ended holder-free; with-holders removal gap reported as own issue) |
+| CS-5 | resist roll modded+RESIST_PUSHBACK-100 > irand(0,99) (cast.rs:1348-1367) | Spell.cpp:7547-7552 + Util.h:110 roll_chance_i | `AzerothSpec.Cast.pushbackResistChance`, `pushbackResisted` (`lean/AzerothSpec/Cast.lean`) | `pushbackResistChance_identity`, `pushbackResisted_*` + resisted dispatch arms in `CastTheorems.lean` (strict boundary, chance ≤0 never / ≥100 always over the draw range, monotonicity) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-resist: no-flag / resist-100 / creature-caster ignored arms; roll-independent extremes only, middle chances by theorems + cast.rs:1366) |
+| CS-6 | preparing tick decrement, fire at ≤0 (cast.rs:1543-1568) | Spell.cpp:4179-4208 | `AzerothSpec.Cast.tickPreparing` over `Timer.tickInt` (`lean/AzerothSpec/Cast.lean`) | `tickPreparing_*` in `CastTheorems.lean` (execute iff, exact-at/zero-left and one-short/one-left boundaries, zero-tick arms, execution monotonicity in diff) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-init-tick 1999→1→executed + empty-tick; cast-twophase prepare→execute) |
+| CS-7 | triggered off-slot ticking (:2749-2771) | Spell.cpp:3605-3607 | `AzerothSpec.Cast.placement`, `updatePendingTriggered` (`lean/AzerothSpec/Cast.lean`) | `placement_*`, `updatePendingTriggered_*`, `delayedHitStep_*` in `CastTheorems.lean` (slot placement, absent-drop, due/casting singles) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-pending: triggered→pending, 999→1→executed, instant-triggered executeNow; EXC-TMR-11; absent-owner drop by theorems only) |
+| CS-8 | channel timer = duration (:2402-2408) | Spell.cpp:5093 | `AzerothSpec.Cast.startChannel` (`lean/AzerothSpec/Cast.lean`) | `startChannel_*` in `CastTheorems.lean` (nonpositive/dead none, entry fields, counter carries over) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (instant channels enter at start; cast-twophase timed→channel→natural; dead-caster/nonpositive arms by theorems only) |
+| CS-9 | holder shorten + modulo realign (:1498-1539) | Unit.cpp:4196-4217 + SpellAuras.cpp:7236-7248,503-519 | `AzerothSpec.Cast.shortenTargets` + `AzerothSpec.Aura.delayAuraHolders` over `Timer.realignTimer` (`lean/AzerothSpec/Cast.lean`, `Aura.lean`) | `shortenTargets_*` in `CastTheorems.lean` + `shortenHolder_*`, `delayAuraHolders_*` in `lean/AzerothSpec/AuraTheorems.lean` over `Timer.realignTimer_*` (routing order, realign residue/bounds, permanent skip) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-channel-shorten: victim+caster shortened + modulo realign, decoy untouched EXC-TMR-15) |
+| CS-10 | per-second drain, health never pays last, fizzle (:2491-2529) | SpellAuras.cpp:7146-7176 (ctor 6501) | `AzerothSpec.Cast.drainAmount`, `canPayDrain`, `updateChannel` over `Timer.perSecondStep` (`lean/AzerothSpec/Cast.lean`) | `drainAmount_*`, `canPayDrain_*`, `updateChannel_*` in `CastTheorems.lean` over `Timer.perSecondStep_*` (health strict/exact vs non-health exact/one-short, paid/fizzle/zero-drain pins, drain-before-decrement order) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-channel-drain 999/1 clock boundary, pay-10, fizzle at 0; drain-health strict 10-vs-10 fizzle) |
+| CS-11 | channel range hostile x1.33 / else +1.25 (:2454-2490) | SpellAuras.cpp:7199-7218 | `AzerothSpec.Cast.channelToleranceRange`, `moddedChannelRange`, `updateChannel` (`lean/AzerothSpec/Cast.lean`) | `channelToleranceRange_*`, `moddedChannelRange_*`, `updateChannel_range/out` in `CastTheorems.lean` (x1.33/+1.25 branches, base monotonicity, at-range survives strict test, frozen noDistLimit parity pin) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (cast-channel-range 11-in/12-out; range-exact 11.25-at survives/11.5-out; hostile 39/40 margin; freeze JEF-322; dead-target interrupt) |
+| AU-1 | periodic fire at ≤0 + anti-drift, ticks+=1 (aura.rs:2869-2878) | Aura::Update SpellAuras.cpp:528-546 | `AzerothSpec.Aura.tickEffect` over `Timer.periodicStep` (`lean/AzerothSpec/Aura.lean`) | `tickEffect_*` in `AuraTheorems.lean` over `Timer.periodicStep_*`/`periodicRun_*` (ticked iff, fresh exact/pred, at-most-one +1, deep-overshoot clamp, modulo anti-drift) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (aura-periodic 1999/1 boundary + rearm; aura-overshoot within-period + deep clamp; inert non-periodic/dummy never tick) |
+| AU-2 | duration gate above 0 only (:2892-2893) | SpellAuras.cpp:7140-7142 | `AzerothSpec.Aura.tickHolder` over `Timer.gatedTickInt` (`lean/AzerothSpec/Aura.lean`) | `tickHolder_*` in `AuraTheorems.lean` over `Timer.gatedTickInt_*` (expired iff, fixture 99/100 boundary pair, permanent freeze, expiry mono/anti) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (aura-expiry 499→1→expired; aura-expire-tick + aura-short-duration tick-and-expire via heal delta; aura-permanent raw-0 and raw--1 freeze) |
+| AU-3 | ACTIVATION_TIME then period (:2630-2651) | SpellAuras.cpp:7909-7914 + 7939 | `AzerothSpec.Aura.newEffectState` (`lean/AzerothSpec/Aura.lean`) | `newEffectState_*` + periodicity pins in `AuraTheorems.lean` (haunt/periodic/inert arms, full-period start) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (aura-apply-shapes: haunt-5000, periodic, non-periodic-0, dummy-0, ACTIVATION-modded 2500, suppressed A12 EXC-TMR-25, timer-0-listed 8145 EXC-TMR-26) |
+| AU-4 | ticks then back-to-front Expire sweep (:2900-2905) | Unit.cpp:2909-2936 | `AzerothSpec.Aura.updateUnitAuras`, `updateAuras` (`lean/AzerothSpec/Aura.lean`) | `tickHolder_expires_and_ticks_pin`, `updateUnitAuras_*`, `orphanSweep_*`, `sweepOrder_*`, `updateAuras_*` in `AuraTheorems.lean` (ticks before sweep, back-to-front [1,0], perm/length/mem + pairwise-descending, removal count sum) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (aura-sweep expired set + survivors; orphan pre-pass removes before tick; expired/orphan sets compared, order by theorems + code order; aura-channeled-pass EXC-TMR-18) |
+| AU-5 | refresh duration only (:2452-2454) | RefreshHolder SpellAuras.cpp:7223-7227 (duration half) | `AzerothSpec.Aura.refreshHolder`, `refreshFirst` (`lean/AzerothSpec/Aura.lean`) | `refreshHolder_*`, `refreshFirst_*` in `AuraTheorems.lean` (duration-only restore, effects/phase preserved EXC-TMR-21 pin, first-match only, length preserved) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (aura-refresh duration restored, timer phase kept EXC-TMR-21) |
+| AU-6 | ticks order casts-then-auras (map.rs:2877/2905) | _UpdateSpells Unit.cpp:2894-2936 | `AzerothSpec.Aura.mapTickPhaseOrder` (`lean/AzerothSpec/Aura.lean`) | `mapTickPhaseOrder_eq` in `AuraTheorems.lean` (swing < casts < auras) | clean (`TimerAxiomAudit.lean`) | W3-s4 green (phase-order via full Map::tick: executing cast blocks its tick's swing, applied aura ticks same tick) |
+
+Cast pins revalidated post-W2b (revalidation child): all P-CS-1..11 CONFIRMED unchanged (line shifts only); PROVISIONAL lifted. Deltas D1-D7 (start ordering, slot-gate-before-GCD-gate, interrupt funnel, death-path GCD residue, charge-at-start timing, logout/despawn, TMR no-change) alter no pin statement.
+
+Slice W3-s2 (timer model) landed the shared countdown core
+`lean/AzerothSpec/Timer.lean` (unsigned saturating and signed
+overshooting decrements, extend/shorten clamps, periodic
+anti-drift rearm, per-second drain clock, gated duration step,
+modulo realign; 21 core lemmas, audit in
+`TimerAxiomAudit.lean` — 16 on [propext, Quot.sound], 5 on the
+full set, zero forbidden axioms) plus total family definitions
+for all 21 rows in `Swing.lean` / `Cast.lean` / `Aura.lean`, no
+Mathlib imports. Timing inputs that Rust computes through
+spell-mod scans, RNG, positions, or hash-map iteration arrive as
+explicit arguments (collected sums, resist roll, distance,
+unit list order), as in the cooldown seam. Two parity candidates
+found while modeling, kept as-is for their own issues: (1) the
+off-hand swing is gated on main-hand readiness (ai.rs:2819-2824
+against Unit.cpp:395-428 independent hands); (2) an
+unlimited-range channel on another unit freezes — the
+no-distance-limit branch returns before drain and decrement
+(cast.rs:2467-2469 against SpellAuras.cpp:7199-7201). Family
+theorems W3-s3, traces W3-s4, gate extension W3-s5.
+
+Slice W3-s3 (timer theorems) landed 301 theorems over that model
+in `TimerTheorems.lean` (74: exact/pred scheduling for `tickNat`
+and `tickInt`, extend/shorten clamp algebra, periodic anti-drift
+including the modulo-period congruence and the iterated
+`periodicRun` exact schedule, drain-clock and gated-duration
+boundaries), `SwingTheorems.lean` (48), `CastTheorems.lean`
+(101), and `AuraTheorems.lean` (78) — the full build prints 322
+audited timer theorems including the 21 W3-s2 core lemmas.
+Axiom audit (`TimerAxiomAudit.lean`, `#print axioms` for all
+322): 92 on the full set [propext, Classical.choice, Quot.sound],
+113 on [propext, Quot.sound], 72 on [propext], 45 on none. No
+theorem assumes anything about unverified Rust/C++ code; all
+`EXC-TMR-*` stay named and unclosed. The two W3-s2 parity
+candidates are proven as modeled, not smoothed:
+`updateMelee_offhand_gated_by_main` (off-hand needs a main swing)
+and `updateChannel_frozen_noDistLimit` (unlimited-range channel
+never drains or finishes). No new parity candidates surfaced
+while proving. Traces are W3-s4, gate extension W3-s5.
+
+Timer named exceptions (JEF-316; never silent drift): EXC-TMR-1 no ranged timer/auto-shot; -2 no 200ms main/off separation; -3 no parry haste; -4 no extra-attack queue; -5 offhand arming inverted on combat entry; -6 no DelayAutoAttacks; -7 no facing gate; -8 creature offhand dead; -9 no UNIT_MOD_CAST_SPEED; -10 no ranged-slot +500ms; -11 triggered keeps DBC cast time; -12 no rank cast-time term; -13 flat mods consume charges on zero-base casts; -14 no ranged-haste scaling; -15 channel pushback single-target + no dynobj; -16 immediate channel-field reset; -17 channel duration at execute vs prepare; -18 channeled holders in general pass; -19 zero-duration gives permanent; -20 no sub-200ms→300ms clamp; -21 refresh keeps periodic timers; -22 no combo duration scaling; -23 no heartbeat break; -24 death over-strip + corpse freeze; -25 modded duration at ≤0 suppresses; -26 totem/trap passive timer-0 exception missing; -27 expire-mode combo removal missing.
+
+Unresolved: U4 movement-interrupt path; U5 next-melee-swing queue; U6 totem pulse ownership; U7 non-channeled manaPerSecond DBC scan; U8 equip-time reset; U-R1 C++ death-cancel GCD; U-R2 C++ GCD-mod charge timing. Parity-bug candidates for own issues: TMR-1,3,4,5,6,19,21,22,24.
+
+Slice W3-s4 (timer traces) landed 151 golden steps
+(`lean/goldens/tmr.jsonl` via `oracle timer-trace`) over
+`swing_step` / `haste_step` / `cast_step` / `aura_step` /
+`phase_step`, replayed green at every step including boundaries
+by `vmangos-rs/crates/mangos-map/src/timer_trace_tests.rs`
+(in-crate, production unchanged). Behavioral pins: EXC-TMR-1/2/5/6/7
+(swing structure, same-tick, entry, no push-out, victim behind),
+-9/10/14 (cast time unscaled), -11 (triggered pending), -15
+(shorten routing + decoy), -18/19/20/21/25/26 (aura arms),
+schedule purity (-3/-4), corpse freeze (-24); JEF-321/322 proven as
+pins. Compared as sets (order by theorems): sweep/orphan removal
+order. By theorems + code pins only: resist middle chances (RNG),
+pending absent-owner drop, dead-caster/nonpositive channel entry,
+creature AI-toggle melee block, rank cast-time term (no chain
+data), zero-base charge drop, duration read point, combo arms,
+heartbeat absence, channel field-reset visibility, death over-strip
+(death seam). New finding for its own issue (not fixed, not
+smoothed): on shortened-to-zero the model keeps shortened holders
+while Rust `end_channel(interrupted=true)` removes them
+(cast.rs:1461-1467 → :2577-2584); the DRT pins the holder-free end
+only. Gate extension is W3-s5.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
