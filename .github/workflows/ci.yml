@@ -126,11 +126,14 @@ jobs:
 
       # Loads the workspace (materializing exactly the lake-manifest.json
       # revisions — never `lake update`, which would float transitive pins)
-      # and downloads prebuilt Mathlib oleans from Reservoir, so the gate
-      # builds only project files instead of all of Mathlib from source.
+      # and downloads the Mathlib build cache, so the gate builds only
+      # project files instead of all of Mathlib from source. Uses the
+      # downstream `cache get` executable: the Lake 5 built-in `lake cache
+      # get` queries Reservoir, which has no outputs for the Cli revision
+      # pinned by Mathlib v4.36 and fails the step.
       - name: Fetch Mathlib dependencies and build cache
         working-directory: lean
-        run: lake cache get
+        run: lake exe cache get
 
       # This is the same entry point developers run locally (and the
       # pre-commit hook runs for Lean-affecting changes): leg1 sorry-grep,
