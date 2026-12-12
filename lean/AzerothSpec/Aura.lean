@@ -507,6 +507,25 @@ def delayAuraHolders (holders : List Holder) (spellId caster : Nat)
       then h
     else shortenHolder h delay)
 
+/-- CS-4 (removal half): drop every holder of `spellId` from
+`caster` on one unit (Rust `remove_auras_by_caster_spell`,
+`spells/cast.rs:2549-2564`): the `end_channel(interrupted =
+true)` tail that runs after a shorten-to-zero
+(`cast.rs:1479-1480`). Survivors keep unit order — Rust removes
+back-to-front by repeated `rposition`, which preserves the order
+of what stays. C++ is `Unit::RemoveAurasByCasterSpell`
+(`Objects/Unit.cpp:3817-3831`), reached from `DelayedChannel`
+through `InterruptSpell` → `cancel` (`Spell.cpp:7618`,
+`Objects/SpellCaster.cpp:1798-1821`, `Spell.cpp:3646-3658`).
+JEF-323 closed the W3-s4 finding that the model kept shortened
+holders here: on the ending cut the caller shortens first
+(`delayAuraHolders`), then removes with this on the same
+`shortenTargets` units. -/
+def removeHoldersByCasterSpell (holders : List Holder)
+    (spellId caster : Nat) : List Holder :=
+  holders.filter (fun h =>
+    !decide (h.spellId = spellId ∧ h.caster = caster))
+
 /-- Timer families in map-tick phase order (AU-6 record). -/
 inductive TickPhase where
   /-- Swing decrement + melee (`update_ai`). -/

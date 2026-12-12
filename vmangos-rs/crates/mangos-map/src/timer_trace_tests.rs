@@ -74,7 +74,9 @@
 //! W3-s2 parity candidates, JEF-321 is closed (off-hand swings
 //! independently, proven by PIN-321) and JEF-322 is closed
 //! (unlimited-range channels drain and decrement, proven by
-//! PIN-322).
+//! PIN-322). The W3-s4 with-holders finding JEF-323 is closed
+//! too (shortened-to-zero removes the matching holders, decoy
+//! survives, proven by PIN-323).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/tmr.jsonl` beside the workspace root, located via
@@ -109,7 +111,7 @@ use crate::spells::{CastOptions, CastOutcome, CastTarget};
 use crate::stores::WorldStores;
 
 /// Expected golden-step count. Bump together with the generator.
-const EXPECTED_STEPS: u32 = 152;
+const EXPECTED_STEPS: u32 = 155;
 
 /// Caster level in the fixture (matches `MaterializeInputs` level 60
 /// and the Lean `casterLevel := 60`).
@@ -2602,6 +2604,32 @@ fn replay_cast(steps: &[CastStep], hits: &mut Hits, seed: u64) -> Result<(), Str
             // (spell 9000) untouched.
             hit(hits, "EXC-TMR-15", &trace, step.idx);
         }
+        if trace == "cast-channel-shorten-zero"
+            && step.action == "push"
+            && step.outcome == "shortened-ended"
+        {
+            // JEF-323: the ending cut shortens first, then the
+            // interrupted channel end removes the matching holders
+            // on both units; the decoy (spell 9000) survives.
+            for holders in [&holders0, &holders1] {
+                if holders
+                    .iter()
+                    .any(|h| h.spell == T5 && h.caster == caster_idx)
+                {
+                    return Err(step_tag(
+                        step.id,
+                        "JEF-323 matching holder survived shorten-to-zero",
+                    ));
+                }
+            }
+            if !holders1.iter().any(|h| h.spell == 9000) {
+                return Err(step_tag(
+                    step.id,
+                    "JEF-323 decoy must survive shorten-to-zero",
+                ));
+            }
+            hit(hits, "PIN-323", &trace, step.idx);
+        }
         if trace == "cast-channel-nodist" && step.action == "tick" {
             // JEF-322: the unlimited-range channel ticks — the slot
             // stays occupied, the remaining time decrements by
@@ -3459,6 +3487,7 @@ fn timer_trace_drt() {
         "EXC-TMR-26",
         "PIN-321",
         "PIN-322",
+        "PIN-323",
         "PIN-PHASE",
     ] {
         let list = hits.get(key).cloned().unwrap_or_default();
@@ -3562,5 +3591,84 @@ fn nodist_channel_drains_and_decrements() {
         fix.map.unit_power(caster, power::MANA),
         90,
         "unlimited-range channel must drain"
+    );
+}
+
+/// JEF-323: a channel shortened to zero ends interrupted and its
+/// holders are removed — C++ shortens the holders in
+/// `DelayedChannel` then interrupts (`Spell.cpp:7598-7618`), and
+/// `cancel()` strips the hit targets' auras (`Spell.cpp:3646-3658`
+/// plus `SendChannelUpdate(0, true)`).
+#[test]
+fn shortened_channel_to_zero_removes_holders() {
+    let mut fix = setup(true, false, false, 323);
+    let caster = fix.guids[0];
+    let victim = fix.guids[1];
+    // T5 is the channeled 3000 ms stand-in with the
+    // channel-duration pushback flag in the shared fixture.
+    let out = fix.map.cast_spell(
+        caster,
+        T5,
+        CastTarget::Unit(victim),
+        CastOptions {
+            triggered: false,
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(out, CastOutcome::Started, "T5 channel must start");
+    assert!(
+        fix.map.casts.get(&caster).is_some_and(|c| c.channeling),
+        "instant T5 cast must enter channeling"
+    );
+    // One matching holder per unit plus a decoy of another spell
+    // on the victim (mirrors cs9Holder/cs9Decoy).
+    let holder = || LeanHolder {
+        spell: T5,
+        caster: 0,
+        duration: 5000,
+        max_duration: 5000,
+        effects: vec![
+            Some(LeanEffect {
+                aura_type: 3,
+                amount: 10,
+                misc: 0,
+                period: 2000,
+                timer: 2000,
+                ticks: 0,
+            }),
+            None,
+            None,
+        ],
+    };
+    push_fabricated(&mut fix.map, &fix.guids, 1, &holder(), 323).expect("fab victim holder");
+    push_fabricated(&mut fix.map, &fix.guids, 0, &holder(), 323).expect("fab caster holder");
+    let decoy = LeanHolder {
+        spell: 9000,
+        ..holder()
+    };
+    push_fabricated(&mut fix.map, &fix.guids, 1, &decoy, 323).expect("fab decoy");
+    // Five pushbacks total exactly the 3000 ms channel
+    // (1000+800+600+400+200), ending it shortened-to-zero.
+    for _ in 0..5 {
+        fix.map.deal_damage(victim, caster, 1, false);
+    }
+    assert!(
+        !fix.map.casts.contains_key(&caster),
+        "shortened-to-zero channel must end"
+    );
+    for (idx, guid) in [victim, caster].iter().enumerate() {
+        let base = fix.map.unit_base(*guid).expect("unit base");
+        assert!(
+            base.auras
+                .iter()
+                .all(|h| !(h.spell_id == T5 && h.caster == caster)),
+            "matching holders must be removed from unit {idx}"
+        );
+    }
+    let victim_base = fix.map.unit_base(victim).expect("victim base");
+    assert!(
+        victim_base.auras.iter().any(|h| h.spell_id == 9000),
+        "decoy holder of another spell must survive"
     );
 }

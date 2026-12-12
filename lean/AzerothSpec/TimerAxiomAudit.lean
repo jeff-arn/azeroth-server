@@ -356,3 +356,10 @@ audit on every build.
 #print axioms AzerothSpec.Aura.delayAuraHolders_of_no_match
 #print axioms AzerothSpec.Aura.delayAuraHolders_match_single
 #print axioms AzerothSpec.Aura.delayAuraHolders_permanent_skipped
+#print axioms AzerothSpec.Aura.removeHoldersByCasterSpell_mem
+#print axioms AzerothSpec.Aura.removeHoldersByCasterSpell_length_le
+#print axioms AzerothSpec.Aura.removeHoldersByCasterSpell_nil
+#print axioms AzerothSpec.Aura.removeHoldersByCasterSpell_of_no_match
+#print axioms AzerothSpec.Aura.removeHoldersByCasterSpell_single_match
+#print axioms AzerothSpec.Aura.removeHoldersByCasterSpell_keeps_nonmatching
+#print axioms AzerothSpec.Aura.shortenThenRemove_ended_pin

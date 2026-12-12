@@ -42,6 +42,24 @@ def expiringHolder : Holder where
   maxDurationMs := 1000
   effects := [some periodicEffect]
 
+/-- Fixture: a channel holder of spell 9815 from caster 0 (the
+JEF-323 removal target; mirrors `cs9Holder`). -/
+def chanHolder : Holder :=
+  ⟨9815, 0, 5000, 5000,
+    [some ⟨3, 10, 0, 2000, 2000, 0⟩, none, none]⟩
+
+/-- Fixture: same caster, different spell — a channel-end
+removal must leave it untouched (mirrors `cs9Decoy`). -/
+def chanDecoy : Holder :=
+  ⟨9000, 0, 5000, 5000,
+    [some ⟨3, 10, 0, 2000, 2000, 0⟩, none, none]⟩
+
+/-- Fixture: same spell, different caster — survives removal
+too. -/
+def chanOtherCaster : Holder :=
+  ⟨9815, 1, 5000, 5000,
+    [some ⟨3, 10, 0, 2000, 2000, 0⟩, none, none]⟩
+
 /-! ## Recorded constants -/
 
 /-- The periodic aura-type ids and spell-mod op ids. -/
@@ -861,5 +879,61 @@ theorem delayAuraHolders_permanent_skipped (delay : Int) :
   simp only [List.mem_singleton] at hx
   subst hx
   exact Or.inr (Or.inr (by decide))
+
+/-! ## CS-4 interrupted-end removal (`removeHoldersByCasterSpell`) -/
+
+/-- Membership characterization: exactly the non-matching
+holders survive. -/
+theorem removeHoldersByCasterSpell_mem {hs : List Holder}
+    {sid caster : Nat} {h : Holder} :
+    h ∈ removeHoldersByCasterSpell hs sid caster ↔
+      h ∈ hs ∧ ¬(h.spellId = sid ∧ h.caster = caster) := by
+  unfold removeHoldersByCasterSpell
+  rw [List.mem_filter]
+  by_cases hm : h.spellId = sid ∧ h.caster = caster
+  · simp [hm]
+  · simp [hm]
+
+/-- Removal never adds holders. -/
+theorem removeHoldersByCasterSpell_length_le (hs : List Holder)
+    (sid caster : Nat) :
+    (removeHoldersByCasterSpell hs sid caster).length ≤ hs.length := by
+  unfold removeHoldersByCasterSpell
+  exact List.length_filter_le _ _
+
+/-- Removing from the empty unit is empty. -/
+theorem removeHoldersByCasterSpell_nil (sid caster : Nat) :
+    removeHoldersByCasterSpell [] sid caster = [] := rfl
+
+/-- With no matching holder the unit is unchanged. -/
+theorem removeHoldersByCasterSpell_of_no_match {hs : List Holder}
+    {sid caster : Nat}
+    (hmatch : ∀ x ∈ hs, ¬(x.spellId = sid ∧ x.caster = caster)) :
+    removeHoldersByCasterSpell hs sid caster = hs := by
+  rw [removeHoldersByCasterSpell, List.filter_eq_self]
+  intro x hx
+  simp [hmatch x hx]
+
+/-- Pin: the matching holder is removed. -/
+theorem removeHoldersByCasterSpell_single_match :
+    removeHoldersByCasterSpell [chanHolder] 9815 0 = [] := by
+  decide
+
+/-- Pin: the decoy (other spell) and the other-caster holder
+survive, in unit order. -/
+theorem removeHoldersByCasterSpell_keeps_nonmatching :
+    removeHoldersByCasterSpell
+        [chanHolder, chanDecoy, chanOtherCaster] 9815 0 =
+      [chanDecoy, chanOtherCaster] := by
+  decide
+
+/-- End-to-end pin: shorten-then-remove on the ending cut. The
+matching holder shortens first (5000 → 4000) and is then
+removed; the decoy passes both steps untouched. -/
+theorem shortenThenRemove_ended_pin :
+    removeHoldersByCasterSpell
+        (delayAuraHolders [chanHolder, chanDecoy] 9815 0 1000)
+        9815 0 = [chanDecoy] := by
+  decide
 
 end AzerothSpec.Aura

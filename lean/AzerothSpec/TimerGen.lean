@@ -504,7 +504,8 @@ def castTraces : List CastTrace :=
         csStart 9815 false 1 0, csPush, csPush] }
   , { name := "cast-channel-shorten-zero", caster := 0, initMana := 100,
       initHealth := 100,
-      steps := [csStart 9815 false 1 0, csPush, csPush, csPush, csPush,
+      steps := [csFab 1 cs9Holder, csFab 0 cs9Holder, csFab 1 cs9Decoy,
+        csStart 9815 false 1 0, csPush, csPush, csPush, csPush,
         csPush] }
   , { name := "cast-channel-cancel", caster := 0, initMana := 100,
       initHealth := 100,
@@ -707,7 +708,21 @@ def castPush (t : CastTrace) (st : CastFold) (s : CastStep) : CastOut :=
       if u == 0 then { acc with holders0 := shorten acc.holders0 }
       else if u == 1 then { acc with holders1 := shorten acc.holders1 }
       else acc) st
-    ⟨{ st1 with slot := out.cast }, damageOutcomeName out.outcome,
+    -- JEF-323: a shorten-to-zero ends interrupted, and the
+    -- interrupted channel end removes the matching holders on
+    -- the same target units after shortening them (Rust
+    -- `end_channel`, `cast.rs:2582-2589`).
+    let remove := fun (hs : List Holder) =>
+      removeHoldersByCasterSpell hs c.spellId t.caster
+    let st2 := match out.outcome with
+      | .shortenedEnded =>
+        out.targets.foldl (fun (acc : CastFold) (u : Nat) =>
+          if u == 0 then { acc with holders0 := remove acc.holders0 }
+          else if u == 1 then
+            { acc with holders1 := remove acc.holders1 }
+          else acc) st1
+      | _ => st1
+    ⟨{ st2 with slot := out.cast }, damageOutcomeName out.outcome,
       out.delayMs, 0⟩
 
 def castCancel (st : CastFold) : CastOut :=

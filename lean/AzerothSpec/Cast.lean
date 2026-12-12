@@ -315,8 +315,10 @@ inductive DamageOutcome where
   | pushed
   /-- Channel shortened, still running (CS-4). -/
   | shortened
-  /-- Channel shortened to zero and ended; holders were still
-  shortened first (CS-4 + CS-9 order). -/
+  /-- Channel shortened to zero and ended; holders were
+  still shortened first, then removed by the interrupted
+  channel end (CS-4 + CS-9 order, JEF-323:
+  `AzerothSpec.Aura.removeHoldersByCasterSpell` on `targets`). -/
   | shortenedEnded
   /-- Channel ended by the cancels flag. -/
   | channelCancelled
@@ -343,7 +345,12 @@ the slotted cast (Rust `delay_spell_at_damage` + `delay_channel`,
 * Channeling: with the duration flag, shorten — but never for
   self-damage and never for a creature owner, and not when
   resisted; the holders shorten even when the cut ends the
-  channel (Rust shortens before testing `remaining ≤ 0`).
+  channel (Rust shortens before testing `remaining ≤ 0`), and
+  on the ending cut the interrupted channel end then removes
+  the matching holders on the `targets` units (JEF-323; Rust
+  `end_channel`, `cast.rs:2574-2589`, modeled by
+  `AzerothSpec.Aura.removeHoldersByCasterSpell`, applied by the
+  caller after the CS-9 shortening).
   Without the duration flag but with the cancels flag, the
   channel ends unconditionally (no player or self test on that
   arm). Otherwise ignored.
