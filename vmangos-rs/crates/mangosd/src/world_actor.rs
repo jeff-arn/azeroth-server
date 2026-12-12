@@ -4389,7 +4389,16 @@ impl World {
             return false;
         }
         if let Some(creature) = map.creature(target) {
-            return creature.unit.is_alive();
+            if !creature.unit.is_alive() {
+                return false;
+            }
+            // Evading victims never clear on their own (leash reset
+            // keeps them alive but unfightable) and latch `in_combat`
+            // forever, interrupt-looping every objective skill (R2S1:
+            // 1795 instant Combat-interrupts wedged one 421 leg). Drop
+            // them so the pilot re-acquires the reset mob or idles
+            // clean; the evade itself is the oracle's `EnterEvadeMode`.
+            return !map.creature_is_evading(target);
         }
         if let Some(player) = map.player(target) {
             if !player.unit.is_alive() {
@@ -4474,17 +4483,27 @@ impl World {
         let Some(map_key) = self.player_map.get(&guid_low).copied() else {
             return;
         };
-        let current_valid = self
+        let current = self
             .maps
             .get(&map_key)
-            .and_then(|map| map.player(me).and_then(|p| p.unit.melee_victim))
-            .is_some_and(|victim| {
-                self.maps
-                    .get(&map_key)
-                    .is_some_and(|map| self.bot_valid_hostile(map, me, victim))
-            });
+            .and_then(|map| map.player(me).and_then(|p| p.unit.melee_victim));
+        let current_valid = current.is_some_and(|victim| {
+            self.maps
+                .get(&map_key)
+                .is_some_and(|map| self.bot_valid_hostile(map, me, victim))
+        });
         if current_valid {
             return;
+        }
+        // Drop a dead/evaded victim the death path never cleared
+        // (leash resets keep the creature alive, so the alive check
+        // passes and `melee_victim` latches `in_combat` forever —
+        // R2S2: one evade wedged a whole 421 leg in 0.0s
+        // Combat-interrupts). Mirrors the grouped acquire path.
+        if current.is_some() {
+            if let Some(map) = self.maps.get_mut(&map_key) {
+                map.attack_stop(me);
+            }
         }
         let attacker = self.maps.get(&map_key).and_then(|map| {
             map.bot_attackers_of(me)

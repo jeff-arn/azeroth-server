@@ -339,6 +339,88 @@ fn sweep_ignores_unwanted_items() {
 }
 
 #[test]
+fn unswept_corpse_targets_out_of_range_dead() {
+    use mangos_movement::movement_info::Position;
+
+    let (mut map, owner) = beast_fixture();
+    // Corpse at the owner's feet is sweep-covered: no approach target.
+    assert!(map.bench_nearest_unswept_corpse(owner, 30.0).is_none());
+    let beast = *map.creatures.keys().next().expect("beast");
+    // Drag it 20y out: the pilot must walk to it.
+    let far = Position::new(PX + 20.0, PY, PZ, 0.0);
+    map.teleport_creature_in_map(beast, far);
+    let hit = map
+        .bench_nearest_unswept_corpse(owner, 30.0)
+        .expect("far corpse");
+    assert!((hit.0 - (PX + 20.0)).abs() < 0.01);
+    // Beyond the pilot's walk-out: left to hotspot steering.
+    assert!(map.bench_nearest_unswept_corpse(owner, 10.0).is_none());
+}
+
+#[test]
+fn evade_force_stops_attackers_oracle_remove_all_attackers() {
+    let (mut map, owner) = beast_fixture();
+    let beast = *map.creatures.keys().next().expect("beast");
+    // Resurrect the fixture beast: a live evader with the player on
+    // its victim tail, the R2S2 421 latch shape.
+    map.creatures
+        .get_mut(&beast)
+        .expect("beast")
+        .unit
+        .death_state = DeathState::Alive;
+    map.players
+        .get_mut(&owner)
+        .expect("owner")
+        .player
+        .unit
+        .melee_victim = Some(beast);
+    map.enter_evade_mode(beast);
+    // The oracle's `RemoveAllAttackers`: no attacker keeps the evader
+    // as its victim, so nobody's `in_combat` latches.
+    assert_eq!(
+        map.players
+            .get(&owner)
+            .expect("owner")
+            .player
+            .unit
+            .melee_victim,
+        None
+    );
+    assert_eq!(
+        map.creatures.get(&beast).expect("beast").unit.melee_victim,
+        None
+    );
+}
+
+#[test]
+fn kill_unit_force_stops_attackers_oracle_combat_stop() {
+    let (mut map, owner) = beast_fixture();
+    let beast = *map.creatures.keys().next().expect("beast");
+    map.creatures
+        .get_mut(&beast)
+        .expect("beast")
+        .unit
+        .death_state = DeathState::Alive;
+    map.players
+        .get_mut(&owner)
+        .expect("owner")
+        .player
+        .unit
+        .melee_victim = Some(beast);
+    map.kill_unit(beast, Some(owner));
+    // The killer keeps no corpse victim: `in_combat` drops.
+    assert_eq!(
+        map.players
+            .get(&owner)
+            .expect("owner")
+            .player
+            .unit
+            .melee_victim,
+        None
+    );
+}
+
+#[test]
 fn chest_arm_takes_quest_item_and_credits_quest() {
     let mut stores = stores_with(false, true);
     stores.spawns = SpawnData::from_gameobjects_for_tests(vec![(

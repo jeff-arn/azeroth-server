@@ -4375,6 +4375,36 @@ impl Map {
         taken
     }
 
+    /// Nearest dead creature beyond sweep range but within `max_dist`
+    /// yards of the player: the corpse-approach target for the collect
+    /// pilot. Corpses the sweep already covers are skipped; loot
+    /// generates when the sweep opens the window on arrival, so no
+    /// item check happens here. Positions only.
+    #[must_use]
+    pub fn bench_nearest_unswept_corpse(
+        &self,
+        player: ObjectGuid,
+        max_dist: f32,
+    ) -> Option<(f32, f32, f32)> {
+        let origin = self.unit_position(player)?;
+        let mut best: Option<(f32, (f32, f32, f32))> = None;
+        for guid in self.creatures.keys().copied() {
+            if self.unit_is_alive(guid) || self.within_loot_range(player, guid) {
+                continue;
+            }
+            let Some(pos) = self.unit_position(guid) else {
+                continue;
+            };
+            let dx = origin.x - pos.x;
+            let dy = origin.y - pos.y;
+            let d2 = dx * dx + dy * dy;
+            if d2 < max_dist * max_dist && best.is_none_or(|(bd2, _)| d2 < bd2) {
+                best = Some((d2, (pos.x, pos.y, pos.z)));
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+
     /// Autostore loop behind [`Map::bench_collect_sweep`]: resolve each
     /// slot through the real eligibility view, take wanted items through
     /// the real autostore arm, and record takes the slot view confirms

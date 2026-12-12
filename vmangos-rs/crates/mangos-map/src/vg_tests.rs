@@ -538,11 +538,23 @@ fn basic_creature_retaliates_after_spell_pull() {
     tick(&mut map, 1);
     let snap = map.vg_threat_snapshot(hogger).expect("snapshot");
     assert_eq!(snap.victim, Some(tank), "victim selected");
-    assert_eq!(
-        map.unit_base(hogger).and_then(|u| u.melee_victim),
-        Some(tank),
-        "attack-start sets melee victim"
-    );
+    // The 10-HP puller may already be dead to the first landed swing
+    // in this same tick: a live puller holds the retaliator's melee
+    // victim, while a dead one force-stops it (oracle `SetDeathState`
+    // runs `CombatStop`, i.e. `RemoveAllAttackers` — no corpse latch).
+    if map.unit_is_alive(tank) {
+        assert_eq!(
+            map.unit_base(hogger).and_then(|u| u.melee_victim),
+            Some(tank),
+            "attack-start sets melee victim"
+        );
+    } else {
+        assert_eq!(
+            map.unit_base(hogger).and_then(|u| u.melee_victim),
+            None,
+            "death force-stops the killer's victim"
+        );
+    }
     // Swing-delivery layer: the 10-HP puller dies to retaliation.
     // Bound covers long miss/dodge streaks; a live puller here
     // means swings never fired (the JEF-288 symptom).

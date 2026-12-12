@@ -283,6 +283,9 @@ impl Map {
         } else {
             values.set_byte_flag(offsets::PLAYER_FIELD_BYTES, 0, 0x08);
         }
+        // Oracle `SetDeathState` runs `CombatStop` (`RemoveAllAttackers`)
+        // for every non-alive state: nobody keeps the corpse as victim.
+        self.remove_all_attackers(victim);
         self.update_corpse_reclaim_delay(victim);
     }
 

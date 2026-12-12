@@ -257,6 +257,7 @@ enum QuestPhase {
 /// static reason.
 enum AcceptGate {
     Held,
+    Turnin,
     Take { reason: u32 },
     Blocked(&'static str),
 }
@@ -1073,6 +1074,9 @@ impl World {
             AcceptGate::Held => {
                 self.bench_quest_to_objective(guid_low);
             }
+            AcceptGate::Turnin => {
+                self.bench_quest_to_turnin(guid_low);
+            }
             AcceptGate::Take { reason } => {
                 if reason != 0 {
                     self.bench_quest_finish(guid_low, "blocked", take_reason_name(reason), now_s);
@@ -1116,6 +1120,12 @@ impl World {
                 }
                 if player.quest_status(quest_id) == QUEST_STATUS_INCOMPLETE {
                     return AcceptGate::Held;
+                }
+                // Resume: log-complete but unrewarded (banked across an
+                // earlier leg that died before turn-in) goes straight to
+                // turn-in; a fresh accept would reject 13 either way.
+                if player.quest_status(quest_id) == QUEST_STATUS_COMPLETE {
+                    return AcceptGate::Turnin;
                 }
                 let stores = &self.deps.world_stores;
                 let Some(q) = stores.quest_templates.get(quest_id) else {
@@ -1218,6 +1228,24 @@ impl World {
                 if let Some(episode) = bot.bench_quest.as_mut() {
                     episode.collect_taken = episode.collect_taken.saturating_add(taken);
                 }
+            }
+        }
+        // Corpse approach (drops arm only): ranged kills land outside
+        // sweep range and nothing walks the bot to them — hunter/priest
+        // 429 legs killed at 25y and banked nothing (R2S1). Out of
+        // combat, steer at the nearest unswept corpse instead of idling
+        // at the hotspot; the next sweep opens it on arrival. This
+        // pilot never runs outside bench legs.
+        if taken == 0 && kind == Some(QuestEpisodeKind::CollectDrops) && !supp.in_combat {
+            let player = player_guid(guid_low);
+            let corpse = self.player_map.get(&guid_low).copied().and_then(|key| {
+                self.maps
+                    .get(&key)
+                    .and_then(|map| map.bench_nearest_unswept_corpse(player, 30.0))
+            });
+            if let Some((cx, cy, cz)) = corpse {
+                self.bench_quest_steer(guid_low, cx, cy, cz);
+                self.bench_quest_telemetry(guid_low, supp, "to_corpse", [cx, cy, cz], now_s);
             }
         }
         if self.bench_quest_log_complete(guid_low) {

@@ -1997,6 +1997,35 @@ impl Map {
         self.broadcast_movement(attacker, &packet);
     }
 
+    /// Oracle `RemoveAllAttackers` (`Unit::CombatStop`): force-stop
+    /// every unit holding `victim` as its melee victim, plus pets
+    /// holding it as a commanded victim. Without this, attackers keep
+    /// a dead/evaded unit as their victim and their `in_combat` latches
+    /// forever (R2S2 wedged two 421 legs in 0.0s Combat-interrupts).
+    pub fn remove_all_attackers(&mut self, victim: ObjectGuid) {
+        let mut attackers = Vec::new();
+        for (attacker, creature) in &self.creatures {
+            if creature.unit.melee_victim == Some(victim) {
+                attackers.push(*attacker);
+            }
+        }
+        for (attacker, entry) in &self.players {
+            if entry.player.unit.melee_victim == Some(victim) {
+                attackers.push(*attacker);
+            }
+        }
+        for attacker in attackers {
+            self.attack_stop(attacker);
+        }
+        // Pets holding a commanded (not yet melee) victim latch the
+        // same way through the pet combat arm.
+        for state in self.pets.values_mut() {
+            if state.commanded_victim == Some(victim) {
+                state.commanded_victim = None;
+            }
+        }
+    }
+
     /// Melee attack stop + `SMSG_ATTACKSTOP` (packed
     /// guids + trailing 0).
     pub fn attack_stop(&mut self, attacker: ObjectGuid) {
@@ -2234,6 +2263,7 @@ impl Map {
         // Clear the loot recipient on evade.
         self.clear_loot_tap(guid);
         self.attack_stop(guid);
+        self.remove_all_attackers(guid);
         // `TEMPFACTION_RESTORE_COMBAT_STOP`: evade runs
         // `CombatStop(true)` in the oracle
         // (`ScriptedAI::EnterEvadeMode`, `ScriptedAI.cpp:35`),
@@ -2292,6 +2322,15 @@ impl Map {
             return true;
         }
         self.motion_type_of(guid) == HOME_MOTION_TYPE
+    }
+
+    /// Cross-crate read of the script evade flag: the bot pilot must
+    /// drop evading victims (leash reset keeps them alive but
+    /// unfightable, so the alive check never clears them and
+    /// `in_combat` latches forever).
+    #[must_use]
+    pub fn creature_is_evading(&self, guid: ObjectGuid) -> bool {
+        self.is_in_evade_mode(guid)
     }
 
     /// Combat-start re-seat: re-seat the leash

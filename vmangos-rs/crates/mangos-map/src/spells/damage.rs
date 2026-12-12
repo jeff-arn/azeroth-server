@@ -2041,6 +2041,10 @@ impl Map {
             }
         }
         self.attack_stop(victim);
+        // Oracle `SetDeathState(JUST_DIED)` runs `CombatStop`, which
+        // force-stops every attacker; without it a killer keeps the
+        // corpse as its victim and `in_combat` latches (R2S2 421).
+        self.remove_all_attackers(victim);
         self.ai.remove(&victim);
         self.remove_all_auras(victim);
         self.stop_moving(victim);
