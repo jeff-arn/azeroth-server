@@ -1,0 +1,674 @@
+/-
+GCD + cooldown timing counters — Lean 4 model (CD seam, slice CD2).
+
+Pins: each definition is pinned in its doc comment to the Rust source
+and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
+`docs/spec-mapping.md`, reqs GCD-1..GCD-5, CD-1..CD-9, DBC-1..DBC-2).
+This file models the RUST behavior branch-for-branch. Where Rust and
+C++ diverge, the divergence stays a named exception (EXC-GCD-1..6,
+EXC-CD-5/8/9/10, EXC-GATE-7/11) recorded at the exact definition it
+touches; no exception is silently matched to either side. Theorems
+over this model are slice CD3; the golden-trace comparison against
+Rust is slice CD4.
+
+Rust sources:
+* GCD arm: `vmangos-rs/crates/mangos-map/src/spells/cast.rs:1966-1982`
+* GCD/cooldown cast gate: `cast.rs:123-130`
+* Entries, duration pick, adds, event conversion, login seeding:
+  `vmangos-rs/crates/mangos-map/src/spells/cooldown.rs:135-483`
+* Spell-mod application (players-only gate):
+  `cooldown.rs:564-680`; composition
+  `vmangos-rs/crates/mangos-spells/src/entry.rs:743`
+* Entry record: `vmangos-rs/crates/mangos-map/src/map.rs:663-690`;
+  the cooldown map itself is `map.rs:854-857`
+* Spell constants: `vmangos-rs/crates/mangos-spells/src/defines.rs`
+  (`spellmod::COOLDOWN` :383, `spellmod::GLOBAL_COOLDOWN` :402,
+  `cast_result::FAILED_NOT_READY` :571, `FAILED_DONT_REPORT` :618-621)
+* DBC inputs: `vmangos-rs/crates/mangos-world-data/src/`
+  `spell_template.rs` (:29-33 query, :148-149 fields 20/21,
+  :179-180 fields 133/134)
+
+Idealizations, uniform across the file:
+
+* Time: the Rust clock is `Map.now_ms`, a `u32` millisecond counter
+  (set per tick, `map.rs:2839`), and every expiry in this seam is a
+  plain `u32` sum `now_ms + duration` with no saturating or wrapping
+  guard. Here time and durations are unbounded `Nat`. The model
+  agrees with the Rust arithmetic exactly while every sum stays
+  below `u32Span` (2^32). Wrap behavior is explicitly OUT of scope:
+  past the wrap a wrapped `u32` expiry compares as instantly expired
+  (and a debug build would panic on the overflowing sum), while the
+  model keeps counting. Traces and theorems must keep
+  `now + duration < u32Span`.
+* `f32` spell-mod arithmetic is exact `Rat` (as in `AzerothSpec.Xp`):
+  the `u32 as f32` precision loss above 2^24 and binary rounding are
+  not modeled, and the `f32 as u32` casts truncate through
+  `truncToNat` (negative values reach it only after the `.max(0.0)`
+  floor, so truncation is the floor). Mod amounts themselves are
+  `i32` integers in Rust and are `Int` here.
+* Caster GUIDs are opaque `Nat` keys. Unit existence is caller-side:
+  the Rust GCD write and gate go through `unit_base_mut`, so a caster
+  with no unit record silently keeps no GCD counter; the model takes
+  the counter value itself (`0` = never armed, the Rust default,
+  `mangos-entities` `unit.rs:359`, :450).
+* The cooldown map (`HashMap<(ObjectGuid, u32), CooldownEntry>`) is
+  an association-list `Store` with at most one entry per key
+  (`insert` replaces, as `HashMap::insert` does). Spell keys and
+  category keys share one key space through the high-bit tag, as in
+  Rust; the two spaces are disjoint while spell ids stay below the
+  tag, which every 1.12.1 spell id does by a wide margin.
+
+Explicitly OUT of this model (U2): swing timers, cast timers, aura
+periodic ticks, and cooldown packet emission (U1). The aura-holder
+scan that collects spell-mod sums (family/mask filtering, charge
+drops) is also outside: sums arrive as `SpellModSums` inputs, the
+same way `AzerothSpec.Xp.explorationXp` takes its table reads as
+arguments. Direct map writes outside the add paths (proc-event
+cooldown rows, script commands) are plain `insert` on the `Store`.
+-/
+
+namespace AzerothSpec.Cooldown
+
+/-- Scope bound for the `Nat` time idealization: the model agrees
+with the Rust `u32` clock while all times and expiries stay below
+2^32 milliseconds. -/
+def u32Span : Nat := 4294967296
+
+/-- `spellmod::COOLDOWN` op id (Rust
+`mangos-spells/src/defines.rs:383`) — C++ `SPELLMOD_COOLDOWN = 11`
+(`vmangos/src/game/Spells/SpellDefines.h:577`, pin GCD-2). Recorded
+for trace fidelity; the model receives the collected sums per op, so
+the id itself drives no branch here. -/
+def spellmodCooldown : Nat := 11
+
+/-- `spellmod::GLOBAL_COOLDOWN` op id (Rust
+`mangos-spells/src/defines.rs:402`) — C++
+`SPELLMOD_GLOBAL_COOLDOWN = 21` (`SpellDefines.h:586`, pin GCD-2). -/
+def spellmodGlobalCooldown : Nat := 21
+
+/-- `SPELL_ATTR_PASSIVE` bit tested by the add paths (Rust
+`cooldown.rs:219`, :318; pin CD-4). -/
+def attrPassive : Nat := 0x40
+
+/-- `SPELL_ATTR_COOLDOWN_ON_EVENT`, Attributes bit 25 (Rust
+`spells.rs:236-237`); drives the permanent hold (CD-6) and its
+aura-fade conversion (CD-9). -/
+def attrCooldownOnEvent : Nat := 0x0200_0000
+
+/-- `SPELL_ATTR_EX3_IGNORE_CASTER_MODIFIERS` bit: with it set,
+`apply_spell_mod` returns the base value untouched (Rust
+`cooldown.rs:574-576`). -/
+def attrEx3IgnoreCasterModifiers : Nat := 0x2000_0000
+
+/-- High-bit tag separating category keys from spell keys in the one
+cooldown map (Rust `category | 0x8000_0000`, `cooldown.rs:204` and
+every category insert; `map.rs:854-857`). -/
+def categoryKeyTag : Nat := 0x8000_0000
+
+/-- `cast_result::FAILED_NOT_READY` (Rust
+`mangos-spells/src/defines.rs:571`): the single failure code the
+GCD/cooldown gate produces (pin GCD-5). -/
+def failedNotReady : Nat := 60
+
+/-- EXC-GATE-7 record (named exception, `docs/spec-mapping.md`):
+C++ returns `SPELL_FAILED_DONT_REPORT` for cooldown-on-event spells
+failing the GCD/CD gate (`vmangos/src/game/Spells/Spell.cpp:5485`,
+:5502). The Rust code exists (`FAILED_DONT_REPORT = 23`,
+`defines.rs:618-621`) but the Rust gate never returns it, so neither
+does `castGate` below; the value is recorded here only. -/
+def excGate7FailedDontReport : Nat := 23
+
+/-- The `SpellEntry` fields the GCD/cooldown machine reads, with DBC
+column indices from the `SELECT *` loader (DBC-1: Rust
+`spell_template.rs:29-33`, identical query in C++
+`vmangos/src/game/Spells/SpellMgr.cpp:3550`). DBC-2: the four timing
+fields are columns 20/21/133/134 (Rust `spell_template.rs:148-149`,
+:179-180; C++ `SpellMgr.cpp:3651-3652`, :3766-3767, the `+1` offset
+coming from the leading `entry` column). Every field is a `u32` in
+Rust (`mangos-spells/src/entry.rs:70-185`), hence `Nat` here. -/
+structure SpellCooldownInfo where
+  /-- `id`, fields[0] (`entry`). -/
+  id : Nat
+  /-- `category`, fields[3]. -/
+  category : Nat
+  /-- `attributes`, fields[7] (passive and cooldown-on-event bits). -/
+  attributes : Nat
+  /-- `attributes_ex3`, fields[10] (ignore-caster-modifiers bit). -/
+  attributesEx3 : Nat
+  /-- `recovery_time`, fields[20]. -/
+  recoveryTime : Nat
+  /-- `category_recovery_time`, fields[21]. -/
+  categoryRecoveryTime : Nat
+  /-- `start_recovery_category`, fields[133]. EXC-GCD-2: C++ keys its
+  GCD map by this category (`GCDMap`, `SpellCaster.h`), but Rust has
+  a single per-unit GCD counter and never reads the field in
+  `mangos-map`. It is carried as an input so the collapse is visible
+  in the model; no definition below branches on it. -/
+  startRecoveryCategory : Nat
+  /-- `start_recovery_time`, fields[134]: the base GCD duration. -/
+  startRecoveryTime : Nat
+deriving DecidableEq
+
+/-- One item-spell row, the `ItemSpell` fields the duration pick
+reads (Rust `mangos-world-data/src/item_prototype.rs:117-125`).
+`cooldown` and `category_cooldown` are `i32` in Rust, hence `Int`;
+a negative value means "no override" (pin CD-3). -/
+structure ItemSpellRow where
+  /-- `spell_id`: the spell this row belongs to. -/
+  spellId : Nat
+  /-- `cooldown`: spell-cooldown override when `≥ 0`. -/
+  cooldown : Int
+  /-- `category`: category override when nonzero. -/
+  category : Nat
+  /-- `category_cooldown`: category-cooldown override when `≥ 0`. -/
+  categoryCooldown : Int
+deriving DecidableEq
+
+/-- The result of the duration pick (Rust `cooldown_durations`
+return tuple, `cooldown.rs:135-169`): effective recovery, effective
+category, effective category recovery, and the item id recorded on
+spell-key entries (`0` when no item row matched). -/
+structure Durations where
+  recovery : Nat
+  category : Nat
+  categoryRecovery : Nat
+  itemId : Nat
+deriving DecidableEq
+
+/-- Collected spell-mod sums for one op: `total_flat`/`total_pct` at
+the end of the `apply_spell_mod` holder scan (Rust
+`cooldown.rs:564-680`). The scan itself (same family name, affect
+mask nonzero, exhausted-mod gate, once-per-cast charge drops) is
+caller-side state and stays outside the model. Collection rules the
+caller has already applied, recorded because they shape valid
+inputs: percent effects contribute nothing when the base value is
+`0` (`cooldown.rs:629-631`), so a faithful `totalPct` for a zero
+base is `0`; the casting-time special cases in the scan never fire
+for ops 11/21. Amounts are `i32` in Rust, hence `Int`. -/
+structure SpellModSums where
+  totalFlat : Int
+  totalPct : Int
+deriving DecidableEq
+
+/-- Floor of a rational (same definition as `AzerothSpec.Xp`); the
+denominator is always positive. -/
+def ratFloor (q : Rat) : Int :=
+  q.num / (q.den : Int)
+
+/-- The Rust `f32 as u32` truncating cast: truncate toward zero,
+negatives saturate to `0`. On non-negative `q` this is the floor;
+every cooldown use reaches it after the `.max(0.0)` floor. -/
+def truncToNat (q : Rat) : Nat :=
+  (ratFloor q).toNat
+
+/-- Spell-mod composition (Rust `spell_mod_apply`,
+`mangos-spells/src/entry.rs:743`): flat sums add to the base, then
+the percent sum scales the sum —
+`base + ((base + flat) * pct / 100 + flat)`. Exact over `Rat`. -/
+def spellModApply (base : Rat) (flat pct : Int) : Rat :=
+  base + ((base + (flat : Rat)) * (pct : Rat) / 100 + (flat : Rat))
+
+/-- Passivity test (Rust `spell.attributes & 0x40 != 0`,
+`cooldown.rs:220`, :319; pin CD-4). -/
+def isPassive (spell : SpellCooldownInfo) : Bool :=
+  spell.attributes &&& attrPassive != 0
+
+/-- Cooldown-on-event test (Rust
+`spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0`,
+`cooldown.rs:247`, :350; pin CD-6). -/
+def cooldownOnEvent (spell : SpellCooldownInfo) : Bool :=
+  spell.attributes &&& attrCooldownOnEvent != 0
+
+/-- Ignore-caster-modifiers test (Rust
+`spell.attributes_ex3 & 0x2000_0000 != 0`, `cooldown.rs:575`). -/
+def ignoresCasterMods (spell : SpellCooldownInfo) : Bool :=
+  spell.attributesEx3 &&& attrEx3IgnoreCasterModifiers != 0
+
+/-- One modded duration: the value half of `apply_spell_mod`
+(`cooldown.rs:564-680`) composed with the `.max(0.0) as u32` tail
+shared by `modded_cooldown` (`cooldown.rs:172-184`) and the GCD arm
+(`cast.rs:1967-1977`). Spell mods are players-only (GCD-4): a
+non-player caster, or a spell with the ignore-caster-modifiers bit,
+gets the raw duration back (`cooldown.rs:574-576`); C++ likewise
+applies the GCD mod only in `Player::AddGCD`
+(`vmangos/src/game/Objects/Player.cpp:21839`) while creature
+`SpellCaster::AddGCD` (`SpellCaster.cpp:2111-2118`) has none.
+EXC-CD-9: the `.max(0.0)` floor on the cooldown path is Rust-only —
+C++ has none there — and is modeled because Rust is the behavior
+under verification. The GCD site reaches the same floor through its
+own `.max(0.0)`; C++ instead returns early on `gcdDuration < 1`
+(`Player.cpp:21853-21854`), the same observable outcome (GCD-3). -/
+def moddedDuration (isPlayer : Bool) (spell : SpellCooldownInfo)
+    (mods : SpellModSums) (raw : Nat) : Nat :=
+  let value : Rat :=
+    if isPlayer && !ignoresCasterMods spell then
+      spellModApply (raw : Rat) mods.totalFlat mods.totalPct
+    else (raw : Rat)
+  truncToNat (max value 0)
+
+/-- GCD-2: the GCD duration for one cast — `start_recovery_time`
+through the GLOBAL_COOLDOWN (21) mod with the `0` floor (Rust
+`cast.rs:1968-1977`). EXC-GCD-3: C++ clamps a 1500 ms base into
+`[1000, 1500]` under haste (`Player.cpp:21842-21851`); Rust has no
+clamp anywhere in this path, and none is applied here. -/
+def gcdDuration (isPlayer : Bool) (spell : SpellCooldownInfo)
+    (gcdMods : SpellModSums) : Nat :=
+  moddedDuration isPlayer spell gcdMods spell.startRecoveryTime
+
+/-- GCD-1 + GCD-3: arming the GCD counter at cast execution (Rust
+`cast.rs:1966-1982`). Triggered casts skip the GCD entirely, and so
+do spells with `start_recovery_time = 0`; otherwise the counter is
+overwritten with `now + gcd` (never maxed with the old value). A
+duration modded down to `0` still overwrites, leaving
+`gcd_until = now`, which the strict gate reads as ready.
+Named divergences from C++ kept, not matched:
+* EXC-GCD-1 (timing): C++ arms the GCD at cast START
+  (`Spell.cpp:3593`, inside the `!m_IsTriggeredSpell` block
+  :3587-3594 that GCD-1 pins for the triggered skip); Rust arms at
+  EXECUTION, as modeled. The two differ by the cast duration for
+  non-instant spells.
+* EXC-GCD-6 (zero-base edge): C++ records a GCD whenever the start
+  recovery category is nonzero, even at time `0`; Rust requires
+  `start_recovery_time > 0`, so a `+flat` GCD mod on a zero-time
+  spell never arms anything. `gcdDuration` alone would return that
+  flat value — this gate is what discards it.
+* EXC-GCD-4 (no tick subtraction): C++ stores a remaining duration
+  and subtracts the map update interval, minimum 1
+  (`Player.cpp:21856-21860`); Rust stores the absolute `until`
+  modeled here, so passage of time is just `now` advancing.
+* EXC-CD-5: C++ category cooldowns flagged global re-arm the GCD
+  (`Player.cpp:21974-21984`); nothing in Rust does, and no add
+  definition below touches the GCD counter. -/
+def armGcd (gcdUntil now : Nat) (triggered isPlayer : Bool)
+    (spell : SpellCooldownInfo) (gcdMods : SpellModSums) : Nat :=
+  if triggered || spell.startRecoveryTime = 0 then gcdUntil
+  else now + gcdDuration isPlayer spell gcdMods
+
+/-- The GCD half of the cast gate: strictly `gcd_until_ms > now`
+(Rust `cast.rs:124-127`; at `now = gcd_until` the cast is allowed). -/
+def gcdActive (gcdUntil now : Nat) : Bool :=
+  gcdUntil > now
+
+/-- One cooldown entry (Rust `CooldownEntry`, `map.rs:663-682`): the
+expiry on the map millisecond clock, the item that created it (`0`
+for spell casts), the permanent cooldown-on-event hold, the
+effective category recorded at add time (meaningful on spell-key
+entries), and the originating spell. -/
+structure Entry where
+  expiryMs : Nat
+  itemId : Nat
+  permanent : Bool
+  category : Nat
+  spellId : Nat
+deriving DecidableEq
+
+/-- `CooldownEntry::timed` (Rust `map.rs:684-690`): a plain timed
+entry with no item, no category, no recorded spell. -/
+def timedEntry (expiryMs : Nat) : Entry where
+  expiryMs := expiryMs
+  itemId := 0
+  permanent := false
+  category := 0
+  spellId := 0
+
+/-- CD-1: the active predicate, `permanent || expiry_ms > now`,
+STRICT (Rust `cooldown.rs:196`; the same test is inlined at :236,
+:330). At `now = expiry_ms` the entry no longer blocks. This is the
+negation of the C++ expiry tests `IsSpellCDExpired` /
+`IsCatCDExpired` (`vmangos/src/game/Objects/SpellCaster.h:123-143`: permanent
+never expires, otherwise expired once `now ≥ expireTime`). -/
+def entryActive (now : Nat) (e : Entry) : Bool :=
+  e.permanent || e.expiryMs > now
+
+/-- Activity of a lookup result (Rust `Option::is_some_and(active)`):
+a missing entry never blocks. -/
+def optionActive (now : Nat) : Option Entry → Bool
+  | some e => entryActive now e
+  | none => false
+
+/-- The category key in the shared cooldown map:
+`category | 0x8000_0000` (Rust `cooldown.rs:204`, :290, and every
+category site). On `Nat` the bitwise or agrees with the `u32` or
+while the category is a `u32` value, as every DBC category is. -/
+def categoryKey (category : Nat) : Nat :=
+  category ||| categoryKeyTag
+
+/-- The cooldown store: Rust `HashMap<(ObjectGuid, u32), Entry>`
+(`map.rs:854-857`) as an association list of
+`(caster, key, entry)`. Invariant kept by `insert`: at most one
+entry per `(caster, key)`, matching `HashMap` replacement. -/
+abbrev Store := List (Nat × Nat × Entry)
+
+/-- The empty store. -/
+def emptyStore : Store := []
+
+/-- Map lookup (Rust `cooldowns.get(&(caster, key))`). -/
+def lookup (s : Store) (caster key : Nat) : Option Entry :=
+  (s.find? fun p => p.1 == caster && p.2.1 == key).map fun p => p.2.2
+
+/-- Map removal (Rust `cooldowns.remove(&(caster, key))`). -/
+def remove (s : Store) (caster key : Nat) : Store :=
+  s.filter fun p => !(p.1 == caster && p.2.1 == key)
+
+/-- Map insertion with replacement (Rust `cooldowns.insert`). -/
+def insert (s : Store) (caster key : Nat) (e : Entry) : Store :=
+  (caster, key, e) :: remove s caster key
+
+/-- First item-spell row for a spell (Rust `item_spell_row`,
+`cooldown.rs:116-128`: linear `find` over the prototype's rows by
+`spell_id`). The prototype store lookup that yields the row list is
+caller-side; an unknown item contributes the empty list. -/
+def pickItemSpellRow (rows : List ItemSpellRow) (spellId : Nat) :
+    Option ItemSpellRow :=
+  rows.find? fun row => row.spellId == spellId
+
+/-- CD-3: the duration pick (Rust `cooldown_durations`,
+`cooldown.rs:135-169`) — C++ `pickCooldowns`
+(`Player.cpp:21878-21894`). With a cast item whose prototype has a
+row for this spell: the item cooldown overrides the spell recovery
+when `≥ 0`, the item category overrides the spell category when
+nonzero, the item category cooldown overrides when `≥ 0`, and the
+item entry is the recorded item id. In every other case — no cast
+item, or no matching row — the spell's own fields apply and the
+item id is `0` (the Rust fall-through discards the item entry too). -/
+def cooldownDurations (spell : SpellCooldownInfo)
+    (itemEntry : Option Nat) (itemRows : List ItemSpellRow) : Durations :=
+  match itemEntry, pickItemSpellRow itemRows spell.id with
+  | some entry, some row =>
+      { recovery := if row.cooldown ≥ 0 then row.cooldown.toNat
+                    else spell.recoveryTime
+        category := if row.category ≠ 0 then row.category
+                    else spell.category
+        categoryRecovery := if row.categoryCooldown ≥ 0 then
+                              row.categoryCooldown.toNat
+                            else spell.categoryRecoveryTime
+        itemId := entry }
+  | _, _ =>
+      { recovery := spell.recoveryTime
+        category := spell.category
+        categoryRecovery := spell.categoryRecoveryTime
+        itemId := 0 }
+
+/-- CD-2: the two-key cooldown check (Rust `has_cooldown`,
+`cooldown.rs:186-207`) — C++ `FindBySpellId` plus `FindByCategory`
+with the item override (`SpellCaster.cpp:2202-2229`). The spell key
+is checked directly; the category key only when the effective
+category (after the item pick) is nonzero. Both use the strict
+CD-1 predicate. -/
+def hasCooldown (s : Store) (now caster : Nat) (spell : SpellCooldownInfo)
+    (itemEntry : Option Nat) (itemRows : List ItemSpellRow) : Bool :=
+  let spellCd := optionActive now (lookup s caster spell.id)
+  let category := (cooldownDurations spell itemEntry itemRows).category
+  let catCd := category ≠ 0
+    && optionActive now (lookup s caster (categoryKey category))
+  spellCd || catCd
+
+/-- GCD-5: the cast gate (Rust `cast.rs:123-130`): for a
+non-triggered cast, an active GCD counter or an active cooldown
+fails the cast with `FAILED_NOT_READY`; `none` means the cast
+passes this gate (other gates are outside the seam). C++ fails
+through `CheckCast`'s `HasGCD` test (`Spell.cpp:5497-5502`).
+EXC-GATE-11 (scoping): the C++ cooldown gate is player-only and
+exempts autorepeat; the Rust gate keys any caster, so the model
+takes an opaque caster and checks player-ness nowhere (it gates
+spell mods only, GCD-4). EXC-GATE-7: the failure code is always
+`failedNotReady`, never `excGate7FailedDontReport`. -/
+def castGate (gcdUntil now : Nat) (triggered : Bool) (s : Store)
+    (caster : Nat) (spell : SpellCooldownInfo)
+    (itemEntry : Option Nat) (itemRows : List ItemSpellRow) : Option Nat :=
+  if !triggered && (gcdActive gcdUntil now
+      || hasCooldown s now caster spell itemEntry itemRows) then
+    some failedNotReady
+  else none
+
+/-- CD-5: the already-existing guard shared by both add paths (Rust
+`cooldown.rs:228-240`, duplicated at :322-334; factored here once).
+When a non-permanent spell-key entry exists and is still running —
+its own expiry is in the future, or the category recorded on it is
+active — the add is blocked and the store is left untouched: a
+triggered recast executes but does not refresh its own cooldown.
+C++ logs an error and returns at the same point
+(`Player.cpp:21902-21915`); the Rust return is silent, and the log
+is not modeled. Note the asymmetry kept from Rust: the spell entry
+is tested by raw expiry (it is already known non-permanent), the
+category entry by the full CD-1 predicate. -/
+def unexpiredGuardBlocks (s : Store) (now caster spellId : Nat) : Bool :=
+  match lookup s caster spellId with
+  | some e =>
+      !e.permanent && (e.expiryMs > now || (e.category ≠ 0
+        && optionActive now (lookup s caster (categoryKey e.category))))
+  | none => false
+
+/-- The plain (non-item) add (Rust `add_cooldowns`,
+`cooldown.rs:209-301`). Step order, branch-for-branch:
+
+* CD-4: passive spells record nothing — unless the add is forced
+  (the proc/gameobject forced adds pass `forced = some _` and stay
+  ungated). C++: the PASSIVE early return in `SendSpellCooldown`
+  (`Spell.cpp:4090-4092`).
+* CD-5: the unexpired guard returns with the store untouched.
+* CD-6: a cooldown-on-event spell (unforced) enters a permanent
+  hold — C++ `AddCooldown(..., COOLDOWN_ON_EVENT)`
+  (`Spell.cpp:4098`). A forced add is never permanent; its recovery
+  replaces the spell's own `recovery_time` (category fields still
+  come from the spell).
+* Category-only hold: when permanent with zero spell recovery but a
+  positive category recovery (Stealth), a spell-key permanent entry
+  is recorded with the UNMODDED category recovery as its would-be
+  expiry — the aura-fade conversion keys off this entry.
+* The spell entry: `now + recovery` for the COOLDOWN-modded (11)
+  recovery, inserted only when both the raw and the modded values
+  are positive. A recovery modded to `0` inserts nothing.
+* The category entry likewise, under the tagged key.
+
+EXC-CD-8 (double-mod): both recoveries are modded independently
+here, each from the same collected sums. C++ mods exactly one of
+the pair on every path (`Player.cpp:21933-21937` shape), as the
+item path below does. The divergence bites only when both raw
+recoveries are nonzero (U3: unchecked against real spell data).
+EXC-CD-10: C++ also starts a ranged-attack-time cooldown for
+ranged-slot spells at this site; Rust has no such write in the
+cooldown path, and the model has none. The modded values are pure,
+so computing them before the branch tests changes no result; Rust
+calls the mod inside each positive branch (charge drops from those
+calls are holder state, outside the model). -/
+def addCooldowns (s : Store) (now caster : Nat) (isPlayer : Bool)
+    (spell : SpellCooldownInfo) (cooldownMods : SpellModSums)
+    (forced : Option Nat) : Store :=
+  if forced.isNone && isPassive spell then s
+  else if unexpiredGuardBlocks s now caster spell.id then s
+  else
+    let permanent := forced.isNone && cooldownOnEvent spell
+    let baseRecovery := match forced with
+      | some f => f
+      | none => spell.recoveryTime
+    let spellRecovery :=
+      moddedDuration isPlayer spell cooldownMods baseRecovery
+    let categoryRecovery :=
+      moddedDuration isPlayer spell cooldownMods spell.categoryRecoveryTime
+    let s1 :=
+      if permanent && baseRecovery = 0 && spell.categoryRecoveryTime > 0 then
+        insert s caster spell.id
+          { expiryMs := now + spell.categoryRecoveryTime, itemId := 0,
+            permanent := true, category := spell.category,
+            spellId := spell.id }
+      else s
+    let s2 :=
+      if baseRecovery > 0 && spellRecovery > 0 then
+        insert s1 caster spell.id
+          { expiryMs := now + spellRecovery, itemId := 0,
+            permanent := permanent, category := spell.category,
+            spellId := spell.id }
+      else s1
+    if spell.category ≠ 0 && spell.categoryRecoveryTime > 0
+        && categoryRecovery > 0 then
+      insert s2 caster (categoryKey spell.category)
+        { expiryMs := now + categoryRecovery, itemId := 0,
+          permanent := permanent, category := 0, spellId := spell.id }
+    else s2
+
+/-- The item add (Rust `add_cooldowns_item`, `cooldown.rs:309-390`).
+Same passive gate (always on: this path has no forced variant) and
+same unexpired guard, then the CD-3 pick and CD-8 mod selection:
+the COOLDOWN mod (11) applies to the spell recovery when it is
+nonzero, else to the category recovery when a category and its
+recovery are present, else to neither (C++
+`Player.cpp:21933-21937`). Entries then mirror the plain path
+with the picked values: the spell-key entry records the item id
+and the effective category; the category-key entry records no
+item. One kept asymmetry against the plain path: the
+category-only permanent hold here uses the post-selection
+(category-modded) recovery as its would-be expiry, while the
+plain path uses the raw category recovery. The `CastItemCtx`
+item-instance guid plays no part in cooldown arithmetic; only the
+item template entry does. -/
+def addCooldownsItem (s : Store) (now caster : Nat) (isPlayer : Bool)
+    (spell : SpellCooldownInfo) (itemEntry : Nat)
+    (itemRows : List ItemSpellRow) (cooldownMods : SpellModSums) : Store :=
+  if isPassive spell then s
+  else if unexpiredGuardBlocks s now caster spell.id then s
+  else
+    let picked := cooldownDurations spell (some itemEntry) itemRows
+    let moddedRecovery :=
+      moddedDuration isPlayer spell cooldownMods picked.recovery
+    let moddedCategoryRecovery :=
+      moddedDuration isPlayer spell cooldownMods picked.categoryRecovery
+    let (rec, catRec) :=
+      if picked.recovery > 0 then (moddedRecovery, picked.categoryRecovery)
+      else if picked.category ≠ 0 && picked.categoryRecovery > 0 then
+        (picked.recovery, moddedCategoryRecovery)
+      else (picked.recovery, picked.categoryRecovery)
+    let permanent := cooldownOnEvent spell
+    let s1 :=
+      if permanent && rec = 0 && catRec > 0 then
+        insert s caster spell.id
+          { expiryMs := now + catRec, itemId := picked.itemId,
+            permanent := true, category := picked.category,
+            spellId := spell.id }
+      else s
+    let s2 :=
+      if rec > 0 then
+        insert s1 caster spell.id
+          { expiryMs := now + rec, itemId := picked.itemId,
+            permanent := permanent, category := picked.category,
+            spellId := spell.id }
+      else s1
+    if picked.category ≠ 0 && catRec > 0 then
+      insert s2 caster (categoryKey picked.category)
+        { expiryMs := now + catRec, itemId := 0,
+          permanent := permanent, category := 0, spellId := spell.id }
+    else s2
+
+/-- CD-9: aura-fade conversion of a permanent hold into the timed
+cooldown (Rust `start_event_cooldown`, `cooldown.rs:398-447`,
+called from holder removal at `spells/aura.rs:2014-2019`; C++
+`SpellAuras.cpp:6752-6758`). With no permanent spell-key hold the
+store is untouched. Otherwise the held spell entry and its
+category entry (held category if recorded, else the freshly
+picked one) are removed and fresh timed entries start from `now`:
+durations are re-picked from the held entry's item when it has one
+(`heldItemRows` are that item's rows), and both recoveries take
+the COOLDOWN mod — the spell recovery unconditionally, so a
+`+flat` mod can create a timed entry from a zero raw recovery,
+subject to the zero-base collection rule in `SpellModSums`. The
+Rust mod calls here pass no charge-drop list (value applies, no
+charge drops, exhausted gate ignored); that is sum-collection
+behavior, already folded into the `cooldownMods` input. The
+packet side of the C++ conversion (`Player.cpp:21950-21971`) has
+no Rust send site and is not modeled (U1). The aura-holder
+plumbing that decides when this runs stays outside the seam. -/
+def startEventCooldown (s : Store) (now caster : Nat) (isPlayer : Bool)
+    (spell : SpellCooldownInfo) (cooldownMods : SpellModSums)
+    (heldItemRows : List ItemSpellRow) : Store :=
+  match lookup s caster spell.id with
+  | some held =>
+      if !held.permanent then s
+      else
+        let picked := cooldownDurations spell
+          (if held.itemId ≠ 0 then some held.itemId else none) heldItemRows
+        let heldCategory :=
+          if held.category ≠ 0 then held.category else picked.category
+        let s1 := remove s caster spell.id
+        let s2 :=
+          if heldCategory ≠ 0 then remove s1 caster (categoryKey heldCategory)
+          else s1
+        let recovery :=
+          moddedDuration isPlayer spell cooldownMods picked.recovery
+        let s3 :=
+          if recovery > 0 then
+            insert s2 caster spell.id
+              { expiryMs := now + recovery, itemId := picked.itemId,
+                permanent := false, category := picked.category,
+                spellId := spell.id }
+          else s2
+        let catRecovery :=
+          moddedDuration isPlayer spell cooldownMods picked.categoryRecovery
+        if picked.category ≠ 0 && picked.categoryRecovery > 0
+            && catRecovery > 0 then
+          insert s3 caster (categoryKey picked.category)
+            { timedEntry (now + catRecovery) with spellId := spell.id }
+        else s3
+  | none => s
+
+/-- One loaded login row in remaining-time form (Rust
+`LoadedCooldown`, `map.rs` loaded-row record read by
+`seed_cooldowns`). -/
+structure LoadedRow where
+  spell : Nat
+  itemId : Nat
+  category : Nat
+  spellRemainingMs : Nat
+  categoryRemainingMs : Nat
+deriving DecidableEq
+
+/-- The store with every entry of one caster dropped (Rust
+`cooldowns.retain(|(guid, _), _| *guid != caster)`,
+`cooldown.rs:459`). -/
+def dropCaster (s : Store) (caster : Nat) : Store :=
+  s.filter fun p => !(p.1 == caster)
+
+/-- Login seeding (Rust `seed_cooldowns`, `cooldown.rs:453-483`):
+the caster's existing entries are dropped wholesale — the login
+reload is authoritative — then each row seeds a timed spell entry
+(`now + spell_remaining`, recording the row's item and category)
+and, for a nonzero category with time remaining, a timed category
+entry carrying the row's spell. Seeded entries are never
+permanent. -/
+def seedCooldowns (s : Store) (now caster : Nat)
+    (rows : List LoadedRow) : Store :=
+  rows.foldl (fun acc row =>
+    let acc1 :=
+      if row.spellRemainingMs > 0 then
+        insert acc caster row.spell
+          { expiryMs := now + row.spellRemainingMs, itemId := row.itemId,
+            permanent := false, category := row.category,
+            spellId := row.spell }
+      else acc
+    if row.category ≠ 0 && row.categoryRemainingMs > 0 then
+      insert acc1 caster (categoryKey row.category)
+        { timedEntry (now + row.categoryRemainingMs) with
+          spellId := row.spell }
+    else acc1) (dropCaster s caster)
+
+/-- The full cooldown side of one cast execution (Rust
+`cast.rs:1966-1987`): arm the GCD first, then add cooldowns — the
+item add when the cast used an item, the plain unforced add
+otherwise. CD-7: cooldowns are added for every cast including
+triggered ones (C++ `SendSpellCooldown()` inside `cast()`,
+`Spell.cpp:3778`, :3798); only the GCD arm checks `triggered`.
+Returns the new GCD counter together with the new store. GCD and
+cooldown mods are separate ops (21 vs 11), so their collected
+sums are separate inputs. -/
+def onCastExecuted (gcdUntil now : Nat) (s : Store) (caster : Nat)
+    (triggered isPlayer : Bool) (spell : SpellCooldownInfo)
+    (gcdMods cooldownMods : SpellModSums)
+    (castItem : Option Nat) (itemRows : List ItemSpellRow) : Nat × Store :=
+  let gcdUntil' := armGcd gcdUntil now triggered isPlayer spell gcdMods
+  let s' := match castItem with
+    | some itemEntry =>
+        addCooldownsItem s now caster isPlayer spell itemEntry itemRows
+          cooldownMods
+    | none => addCooldowns s now caster isPlayer spell cooldownMods none
+  (gcdUntil', s')
+
+end AzerothSpec.Cooldown
