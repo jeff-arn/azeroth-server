@@ -41,6 +41,93 @@ XP-1..XP-5 verified exact, branch-for-branch (JEF-303).
 not a formula. Rust `rested=false` (:1092) matches C++ `restedBonusXP`
 (Player.cpp:3074).
 
+## GCD + cooldown counters (CD seam)
+
+Rust sources: `vmangos-rs/crates/mangos-map/src/spells/cast.rs`
+(GCD block :1966-1982, gate :123-130),
+`vmangos-rs/crates/mangos-map/src/spells/cooldown.rs`
+(entries/add/active/conversion :135-447, mods :564-576),
+`vmangos-rs/crates/mangos-map/src/spells/map.rs:663-690`,
+DBC loader `vmangos-rs/crates/mangos-world-data/src/spell_template.rs`
+(:29-33 query, :148-149 fields 20/21, :179-180 fields 133/134).
+C++ oracle: `vmangos/src/game/Spells/Spell.cpp`,
+`SpellCaster.cpp`, `Objects/SpellCaster.h`, `Spells/SpellDefines.h`,
+`Spells/SpellEntry.h`, `game/Objects/Player.cpp`, `game/Spells/SpellMgr.cpp`,
+`game/Spells/SpellAuras.cpp` (exact lines per pin below; JEF-308).
+
+| Req | Rust | C++ oracle | Lean def | Theorems | Axioms | DRT |
+|-----|------|------------|----------|----------|--------|-----|
+| GCD-1 | triggered skip + `start_recovery_time > 0` gate, cast.rs:1966 | `!m_IsTriggeredSpell` Spell.cpp:3587-3594 | `AzerothSpec.Cooldown.armGcd` (`lean/AzerothSpec/Cooldown.lean`) | `armGcd_*` in `lean/AzerothSpec/CooldownTheorems.lean` (triggered skip, armed equation, `now`-monotonicity, overwrite independence + shrink pins) | clean (`CooldownAxiomAudit.lean`) | CD4 green (triggered-skip pin + execution-time arm equation on 20 unmodded arms) |
+| GCD-2 | GLOBAL_COOLDOWN mod (21), COOLDOWN (11), cast.rs:1972; defines.rs:383,402 | SPELLMOD_GLOBAL_COOLDOWN=21 SpellDefines.h:586; COOLDOWN=11 :577 | `gcdDuration`, `moddedDuration`, `spellmodGlobalCooldown`/`spellmodCooldown` (`lean/AzerothSpec/Cooldown.lean`) | `spellmod_ids`, `spellModApply_factor`, `moddedDuration_*` pins, `gcdDuration_*` (`CooldownTheorems.lean`) | clean (`CooldownAxiomAudit.lean`) | CD4 green (op 11/21 routing; shared counter across startcat 1/2, EXC-GCD-2 pin) |
+| GCD-3 | `.max(0.0)` floor + `until = now + gcd`, cast.rs:1977-1980 | `if (gcdDuration < 1) return` Player.cpp:21853-21854 (same observable outcome) | `moddedDuration` floor, `armGcd` (`now + gcd`, overwrite) (`lean/AzerothSpec/Cooldown.lean`) | `armGcd_armed*`, `now_le_armGcd_armed`, `gcdActive_armGcd_*` (positive blocks, zero-duration ready), `moddedDuration_floor_zero_pin` (`CooldownTheorems.lean`) | clean (`CooldownAxiomAudit.lean`) | CD4 green (no-clamp 900 pin; re-arm equations at every allow) |
+| GCD-4 | players-only mods (cooldown.rs:574-576 early-return) | mod only in `Player::AddGCD` :21839; creature `SpellCaster::AddGCD` has no mod (SpellCaster.cpp:2111-2118) | `moddedDuration.isPlayer` gate (+ `ignoresCasterMods`) (`lean/AzerothSpec/Cooldown.lean`) | `moddedDuration_of_not_player`, `moddedDuration_of_ignoresCasterMods`, `gcdDuration_of_not_player` (`CooldownTheorems.lean`) | clean (`CooldownAxiomAudit.lean`) | CD4 green (ignore-bit + creature-caster traces fully unmodded) |
+| GCD-5 | gate FAILED_NOT_READY (cast.rs:123-130) | CheckCast `HasGCD` -> NOT_READY Spell.cpp:5497-5502 (modulo E2/E7) | `castGate`, `gcdActive`, `failedNotReady` (`lean/AzerothSpec/Cooldown.lean`) | `gcdActive_*` + `castGate_*` (`CooldownTheorems.lean`: strict boundary pairs at expiry−1/expiry for both `gcd_until` and entries, triggered bypass, single-code, EXC-GATE-7 pin) | clean (`CooldownAxiomAudit.lean`) | CD4 green (gcd 1499 deny / 1500 allow; every deny carries code 60) |
+| CD-1 | active `permanent \|\| expiry_ms > now` strict (cooldown.rs:196 + :232-237 + :326-331) | `IsSpellCDExpired` / `IsCatCDExpired` (SpellCaster.h:123-143) | `entryActive` (strict), `optionActive` (`lean/AzerothSpec/Cooldown.lean`) | `entryActive_*`, `optionActive_*`, `timedEntry_boundary` (`CooldownTheorems.lean`: =true/=false iffs, expiry−1 DENIED / expiry ALLOWED, permanent always active, clock antitonicity + terminal expiry) | clean (`CooldownAxiomAudit.lean`) | CD4 green (spell/cat/gcd expiry-1 deny + expiry allow; permanent always denies) |
+| CD-2 | spell + category two-key check (:197-206) | `FindBySpellId` + `FindByCategory` w/ item override (SpellCaster.cpp:2202-2229) | `hasCooldown`, `categoryKey`, `lookup` (`lean/AzerothSpec/Cooldown.lean`) | `lookup_*` store algebra + `hasCooldown_*` (`CooldownTheorems.lean`: spell/category sufficiency, both-inactive, clock antitonicity, permanent insert; category keys ≥ tag, no collision below tag) | clean (`CooldownAxiomAudit.lean`) | CD4 green (two-key checks incl. cat-key blocks past spell expiry) |
+| CD-3 | item overrides (:135-169) | `pickCooldowns` lambda Player.cpp:21878-21894 | `cooldownDurations`, `pickItemSpellRow`, `ItemSpellRow` (`lean/AzerothSpec/Cooldown.lean`) | `cooldownDurations_*` (`CooldownTheorems.lean`: none/no-row fall-through discarding item id, override + sentinel pins) | clean (`CooldownAxiomAudit.lean`) | CD4 green (item override / fall-through / sentinel arms + recorded item ids) |
+| CD-4 | passive gate ATTR 0x40 (:219-222) | `SendSpellCooldown` PASSIVE return Spell.cpp:4090-4092 | `isPassive` gate in `addCooldowns`/`addCooldownsItem` (forced bypass) (`lean/AzerothSpec/Cooldown.lean`) | `addCooldowns*_eq_self_of_passive` + forced/passive pins (`CooldownTheorems.lean`) | clean (`CooldownAxiomAudit.lean`) | CD4 green (passive casts arm GCD but record nothing; forced proc adds) |
+| CD-5 | unexpired guard silent return (:228-240, :323-334) | log-error + return Player.cpp:21902-21915 | `unexpiredGuardBlocks` (`lean/AzerothSpec/Cooldown.lean`) | `unexpiredGuardBlocks_*`, `addCooldowns*_eq_self_of_guard`, `lookup_addCooldowns_of_guard` (`CooldownTheorems.lean`: guard cases both ways, blocked add = store unchanged, no refresh) | clean (`CooldownAxiomAudit.lean`) | CD4 green (guard-no-refresh pin: triggered recast leaves store untouched) |
+| CD-6 | permanent-on-event (cooldown.rs:247) | `AddCooldown(..., COOLDOWN_ON_EVENT)` Spell.cpp:4098 | `cooldownOnEvent` permanent flag in `addCooldowns`/`addCooldownsItem` incl. category-only holds (`lean/AzerothSpec/Cooldown.lean`) | `addCooldowns_hold_lookup` (plain hold expiry UNMODDED `now+catRec`) vs `addCooldownsItem_hold_lookup` (item hold `now+` post-selection modded catRec) + 6000/6100 pins & `hold_asymmetry_ne` (`CooldownTheorems.lean`; asymmetry pinned, not smoothed) | clean (`CooldownAxiomAudit.lean`) | CD4 green (holds deny past would-be expiry; category-only hold shape) |
+| CD-7 | cooldowns added for every cast incl. triggered (cast.rs:1983-1987) | `SendSpellCooldown()` inside `cast()` after `!triggered` block Spell.cpp:3778,3798 | `onCastExecuted` (GCD arm then add, triggered still adds) (`lean/AzerothSpec/Cooldown.lean`) | `onCastExecuted_*` (`CooldownTheorems.lean`: `.1 = armGcd` exactly, triggered leaves `gcd_until` unchanged while store half still adds; EXC-GCD-1 timing recorded, not closed) | clean (`CooldownAxiomAudit.lean`) | CD4 green (triggered attempts Started and add while GCD stays skipped) |
+| CD-8 | item-path mod selection (:337-349) | `if (recTime) mod rec; else if (cat&&catRec) mod cat` Player.cpp:21933-21937 | `addCooldownsItem` single-mod selection (EXC-CD-8 double-mod kept in `addCooldowns`) (`lean/AzerothSpec/Cooldown.lean`) | EXC-CD-8 pins (`CooldownTheorems.lean`: plain mods both 7100/8100 vs item single-mod 7100/8000 at identical inputs; kept, not closed) + `addCooldowns_spell/category_lookup` expiry equations | clean (`CooldownAxiomAudit.lean`) | CD4 green (7100/8100 plain double-mod vs 3100/12000 item single-mod pins) |
+| CD-9 | aura-fade -> event cooldown (:398-447; aura.rs:2014-2019) | SpellAuras.cpp:6752-6758 + SMSG_COOLDOWN_EVENT Player.cpp:21950-21971 (packet coupling differs, see U1) | `startEventCooldown` (`lean/AzerothSpec/Cooldown.lean`) | `startEventCooldown_*` (`CooldownTheorems.lean`: missing/non-permanent no-ops, conversion pins: hold→timed category `fade+1000`, spell hold gone) + `seedCooldowns_*` login pins | clean (`CooldownAxiomAudit.lean`) | CD4 green (fade converts hold to timed via the real removal funnel) |
+| DBC-1 | `SELECT *` loader (spell_template.rs:29-33) | identical PQuery SpellMgr.cpp:3550 | `SpellCooldownInfo` inputs (`lean/AzerothSpec/Cooldown.lean`) | — | — | CD4 n/a (trace inputs mirror loader columns verbatim; loader SQL untested by design) |
+| DBC-2 | fields 20/21/133/134 (:148-149, :179-180) | fields[20]/[21] (SpellMgr.cpp:3651-3652), fields[133]/[134] (:3766-3767); DBC+1 offset from leading `entry` col (SpellEntry.h:602-603,662-663) | `SpellCooldownInfo` fields (`recoveryTime` 20, `categoryRecoveryTime` 21, `startRecoveryCategory` 133, `startRecoveryTime` 134) (`lean/AzerothSpec/Cooldown.lean`) | — | — | CD4 n/a (trace inputs carry cols 20/21/133/134 verbatim; loader SQL untested by design) |
+
+Slice CD3 (cooldown theorems) landed 121 theorems in
+`lean/AzerothSpec/CooldownTheorems.lean`, zero sorry, `lake build` green
+(6386 jobs). Axiom audit (`lean/AzerothSpec/CooldownAxiomAudit.lean`,
+`#print axioms` for all 121): every theorem depends only on
+`propext`/`Classical.choice`/`Quot.sound` (70), a subset of those (45:
+31 with `propext` alone, 14 with `propext`/`Quot.sound`), or no axioms
+(6). Boundary strictness is proven end to end (attempt at `expiry-1`
+DENIED, at `expiry` ALLOWED, for both entries and `gcd_until`, through
+`entryActive`/`gcdActive`, `hasCooldown`, and `castGate`), as are
+expiry `now`-monotonicity (`armGcd_mono_now`, `expiry = now + duration`
+add equations), permanent-always-active, triggered-skip ordering,
+overwrite-not-max, and guard no-refresh. The CD2-flagged hold asymmetry
+is pinned, not smoothed: the plain category-only hold expiry is the
+UNMODDED category recovery (`addCooldowns_hold_lookup`, 6000 pin) while
+the item-path hold is the post-selection modded value
+(`addCooldownsItem_hold_lookup`, 6100 pin, `hold_asymmetry_ne`). All
+EXC-* stay named and unclosed; divergence theorems assert the modeled
+Rust side only. No theorem assumes anything about unverified Rust/C++
+code; model fidelity is slice CD4's trace DRT.
+
+Slice CD4 (trace oracle + Rust trace-diff) landed 20 scripted traces
+(75 steps) in `lean/AzerothSpec/CooldownGen.lean`, emitted by
+`lake exe oracle trace` and checked in at `lean/goldens/cd.jsonl`.
+The Rust side (`vmangos-rs/crates/mangos-map/src/cooldown_trace_tests.rs`,
+in-crate `#[cfg(test)]` since the machine state has no public
+getters) replays every step through the real machine — `cast_spell`
+for attempts, `add_cooldowns` for forced proc adds, `remove_aura_at`
+for aura-fade conversion — with scripted `now_ms`, and diffs the
+verdict plus the FULL post-step state (both casters' `gcd_until_ms`
+and the whole cooldown map) at every step: 75/75 agree, oracle
+re-emission byte-identical. All 11 EXC-* pins assert the modeled Rust
+side with exact predicates and non-empty hit lists (25 deny-state
+pins for EXC-GCD-4, 20 execution-time arm equations for EXC-GCD-1 —
+full start-vs-execution discrimination needs cast timers, out of
+scope). No Lean-vs-Rust divergence was found, so no allowlist excuses
+any step. Production Rust/C++ unchanged (one `#[cfg(test)]` mod line;
+the `Main.lean` `trace` mode keeps the default/`gen` emission
+byte-identical).
+
+GCD/CD named exceptions (JEF-308, E-series; never silent drift):
+- EXC-GCD-1 (E1 timing): C++ adds GCD at cast START (Spell.cpp:3593); Rust at EXECUTION (cast.rs:1966). Diverges by cast duration for non-instants.
+- EXC-GCD-2 (E2 per-category collapse): C++ GCD map keyed by StartRecoveryCategory; Rust single `gcd_until_ms`, `start_recovery_category` has zero uses in mangos-map.
+- EXC-GCD-3 (E3 haste clamp absent): C++ 1500ms clamp [1000,1500] (Player.cpp:21842-21851); no Rust counterpart.
+- EXC-GCD-4 (E4 map-update subtraction): C++ `gcd -= interval`, min 1 (Player.cpp:21856-21860); Rust records full duration.
+- EXC-CD-5 (E5 category=>GCD route): C++ SCF_COOLDOWN_IS_GLOBAL re-arms GCD (Player.cpp:21974-21984); zero uses in Rust.
+- EXC-GCD-6 (E6 zero-base edge): C++ records when category != 0 even if time == 0; Rust requires `start_recovery_time > 0`. Bites only with +flat GCD mods on time-0 spells.
+- EXC-GATE-7 (E7 DONT_REPORT): C++ returns DONT_REPORT for on-event spells on GCD/CD fail (Spell.cpp:5485,5502); Rust always FAILED_NOT_READY though FAILED_DONT_REPORT=23 exists.
+- EXC-CD-8 (E8 double-mod): C++ mods exactly one of (rec,catRec) on all paths; Rust plain `add_cooldowns` mods both independently. Bites only when both nonzero (U3: unchecked against real spell data).
+- EXC-CD-9 (E9 post-mod floor): Rust `.max(0.0)` on cooldown path (cooldown.rs:182); C++ has none there. Rust strictly safer.
+- EXC-CD-10 (E10 ranged-slot): C++ adds RANGEDATTACKTIME for USES_RANGED_SLOT spells; absent in Rust spells/cooldown path.
+- EXC-GATE-11 (E11 scoping): C++ CD gate player-only + autorepeat-exempt; Rust gate keys any caster guid.
+
+Unresolved (JEF-308, U-series): U1 cooldown packet emission (SMSG 308/309 defined, zero send sites in vmangos-rs — presumably unimplemented session-side; needs CD2+ adjudication); U2 swing/cast/aura timers out of scope; U3 real-data check for E8; U4 cooldown.rs:624-935 unread (outside slice behaviors).
+
 ## Named exceptions
 
 - EXC-1 (unmodeled drift): victim-IsPet 0.75 factor (Formulas.h:165-166) has
