@@ -14,7 +14,7 @@
 #         (Cooldown.lean, CooldownTheorems.lean, CooldownAxiomAudit.lean,
 #         CooldownGen.lean) are covered with no per-file list to rot.
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
-#         (`AzerothSpec/XpAxiomAudit.lean`, 63 theorems;
+#         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
 #         `AzerothSpec/CooldownAxiomAudit.lean`, 121 theorems) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long

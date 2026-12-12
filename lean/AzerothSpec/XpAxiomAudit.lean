@@ -73,7 +73,7 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Xp.truncToNat_zero
 #print axioms AzerothSpec.Xp.roundTiesEven_ties
 
-/-! ## XP-6 `creatureXpGain` (EXC-1 named, not closed) -/
+/-! ## XP-6 `creatureXpGain` (EXC-1 closed by W2a) -/
 #print axioms AzerothSpec.Xp.exc1PetVictimFactor_eq
 #print axioms AzerothSpec.Xp.isElite_eq_false_of_rank_normal
 #print axioms AzerothSpec.Xp.isElite_eq_false_of_rank_rare
@@ -85,6 +85,10 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Xp.creatureXpGain_baseline_equal_level
 #print axioms AzerothSpec.Xp.creatureXpGain_elite_dungeon_rounding
 #print axioms AzerothSpec.Xp.creatureXpGain_gray_pin
+#print axioms AzerothSpec.Xp.creatureXpGain_pet_baseline
+#print axioms AzerothSpec.Xp.creatureXpGain_pet_elite_tie
+#print axioms AzerothSpec.Xp.creatureXpGain_pet_elite_dungeon
+#print axioms AzerothSpec.Xp.creatureXpGain_pet_gray_pin
 
 /-! ## XP-7 `explorationXp` -/
 #print axioms AzerothSpec.Xp.explorationXp_far_below

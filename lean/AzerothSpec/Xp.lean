@@ -25,12 +25,13 @@ Explicitly OUT of this model:
 
 * `OnBaseGainCalculation` script hooks: no hook point is modeled; the
   formulas are the un-hooked C++/Rust computation.
-* `reward_quest_xp` (Rust xp.rs:1084) is a `GiveXP` call site, not a
+* `reward_quest_xp` (Rust xp.rs:1097) is a `GiveXP` call site, not a
   formula; it stays out of T1 scope (`docs/spec-mapping.md`).
-* EXC-1, the victim-IsPet `0.75` factor (Formulas.h:165-166), is NOT
-  applied: Rust has no counterpart. It is recorded as the named constant
-  `exc1PetVictimFactor` and at the omission point in `creatureXpGain`,
-  never silently matched to either side.
+* Former EXC-1 (closed by W2a, JEF-314): the victim-IsPet `0.75`
+  factor (Formulas.h:165-166) was unapplied while Rust had no
+  counterpart; it is now threaded as `victimIsPet` and applied here.
+  The named constant `exc1PetVictimFactor` keeps its EXC-1 name as
+  history.
 -/
 
 namespace AzerothSpec.Xp
@@ -85,7 +86,7 @@ is always positive). -/
 def ratFloor (q : Rat) : Int :=
   q.num / (q.den : Int)
 
-/-- Round half to even: Rust `f32::round_ties_even` (xp.rs:152-154) and
+/-- Round half to even: Rust `f32::round_ties_even` (xp.rs:162-164) and
 C++ `std::nearbyint` under the default rounding mode (Formulas.h:172).
 The equivalence of the two is a named assumption in
 `docs/spec-mapping.md`; this is the single definition both are modeled
@@ -160,7 +161,7 @@ def baseGainLevelFactor (plLevel victimLevel : Nat) : Rat :=
 /-- XP-4 `base_gain` (Rust xp.rs:96) — C++ `BaseGain`
 (`vmangos/src/game/Formulas.h:115`): `(ownerLevel * 5 + 45)` times the
 level factor. The owner/unit split is kept (it is the caller, Rust
-xp.rs:141, that passes the gainer level for both; see `creatureXpGain`).
+xp.rs:146, that passes the gainer level for both; see `creatureXpGain`).
 The `u32` multiply-then-cast shape is mirrored. No
 `OnBaseGainCalculation` hook is modeled. -/
 def baseGain (ownerLevel unitLevel mobLevel : Nat) : Rat :=
@@ -186,15 +187,15 @@ normal and rare. -/
 def isElite (info : CreatureInfo) : Bool :=
   info.rank != rankNormal && info.rank != rankRare
 
-/-- EXC-1 record (named exception, `docs/spec-mapping.md`): C++ `Gain`
-multiplies by `0.75` when the victim is a pet
-(`vmangos/src/game/Formulas.h:165-166`). Rust `creature_xp_gain` has NO
-counterpart, and `creatureXpGain` below follows Rust: this factor is
-recorded here so the drift is named in code, but it is deliberately NOT
-applied anywhere in this model. -/
+/-- Former EXC-1 factor (named exception, closed by W2a, JEF-314;
+history in `docs/spec-mapping.md`): C++ `Gain` multiplies by `0.75`
+when the victim is a pet (`vmangos/src/game/Formulas.h:165-166`).
+Rust `creature_xp_gain` now threads `victim_is_pet`, and
+`creatureXpGain` below applies this factor for pet victims. The
+`exc1` name stays so the closure stays traceable. -/
 def exc1PetVictimFactor : Rat := 3 / 4
 
-/-- XP-6 `creature_xp_gain` (Rust xp.rs:122) — C++ `Gain`
+/-- XP-6 `creature_xp_gain` (Rust xp.rs:126) — C++ `Gain`
 (`vmangos/src/game/Formulas.h:121`), PARTIAL pin. This is the Rust
 player-gainer behavior, branch-for-branch:
 
@@ -204,25 +205,31 @@ player-gainer behavior, branch-for-branch:
 * The `CREATURE_STATIC_FLAG_NO_XP` bit gives `0` (Formulas.h:129-130).
 * A gray victim gives `0` through `baseGain = 0` (Formulas.h:151-153).
 * Elites scale by `5/2` in a non-raid dungeon, else `2`, then by the
-  elite kill rate (Formulas.h:155-163); then the creature
+  elite kill rate (Formulas.h:155-163); pet victims then scale by
+  `exc1PetVictimFactor` (`0.75`, Formulas.h:165-166 —
+  formerly EXC-1, closed by W2a); then the creature
   `xp_multiplier` and the kill rate apply (Formulas.h:168,170), and the
   result rounds half to even (Formulas.h:172; see `roundTiesEvenToNat`).
+  Rust takes the runtime `IsPet` test as the `victimIsPet` argument
+  (`Map::is_pet` at every call site).
 
 Named gaps against the C++ oracle, all inherited from Rust (see
 `docs/spec-mapping.md`); none is silently resolved here:
 
-* EXC-1: the victim-IsPet `0.75` factor (Formulas.h:165-166) is NOT
-  applied — Rust has no counterpart. It would sit between the elite
-  scaling and the `xp_multiplier` step; see `exc1PetVictimFactor`.
+* C++ `IsElite` is false for pets (Creature.h:197-204) while the
+  elite step here is rank-only, so an elite-rank pet victim earns the
+  elite scaling times `0.75` (composed behavior, pinned in goldens;
+  residual named in `docs/spec-mapping.md`, out of W2a scope).
 * The `UNIT_STATE_NO_KILL_REWARD` early-out (Formulas.h:126-127) has no
   Rust state and no argument here.
 * The damage-origin modifier (Formulas.h:169) is hardcoded `1` in Rust
   and is the identity here.
 * The pet-gainer owner/unit level split and its `WOW_PATCH_107` gate
-  (Formulas.h:134-149) are unmodeled: as at Rust xp.rs:141, the gainer
+  (Formulas.h:134-149) are unmodeled: as at Rust xp.rs:146, the gainer
   level is passed to `baseGain` for both owner and unit. -/
 def creatureXpGain (gainerLevel mobLevel : Nat) (info : CreatureInfo)
-    (createdBySpell nonRaidDungeon : Bool) (rates : XpRates) : Nat :=
+    (createdBySpell nonRaidDungeon victimIsPet : Bool)
+    (rates : XpRates) : Nat :=
   if createdBySpell ∧ (info.creatureType = creatureTypeCritter
       ∨ info.creatureType = creatureTypeNotSpecified
       ∨ info.creatureType = creatureTypeTotem
@@ -236,12 +243,15 @@ def creatureXpGain (gainerLevel mobLevel : Nat) (info : CreatureInfo)
         if isElite info then
           base * (if nonRaidDungeon then (5 / 2 : Rat) else 2) * rates.killElite
         else base
-      -- EXC-1 omission point: C++ multiplies by `exc1PetVictimFactor`
-      -- (`0.75`) here when the victim is a pet (Formulas.h:165-166).
-      -- Rust has no counterpart, so neither does this model.
-      roundTiesEvenToNat (afterElite * info.xpMultiplier * rates.kill)
+      -- Former EXC-1 point (closed by W2a): C++ multiplies by
+      -- `exc1PetVictimFactor` (`0.75`) here when the victim is a pet
+      -- (Formulas.h:165-166); Rust threads `victim_is_pet` and so
+      -- does this model, in the same order.
+      let afterPet :=
+        if victimIsPet then afterElite * exc1PetVictimFactor else afterElite
+      roundTiesEvenToNat (afterPet * info.xpMultiplier * rates.kill)
 
-/-- XP-7 `exploration_xp` (Rust xp.rs:168) — C++ discovery XP in
+/-- XP-7 `exploration_xp` (Rust xp.rs:178) — C++ discovery XP in
 `Player::CheckAreaExploreAndOutdoor`
 (`vmangos/src/game/Objects/Player.cpp:6271-6290`; not in Formulas.h).
 The two `GetBaseXP` reads are arguments, mirroring the Rust split:
