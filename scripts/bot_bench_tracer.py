@@ -59,7 +59,27 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def build_tracer_conf(template_text: str, bench_db: str, trace_bot: str, kill_target: int) -> str:
+def parse_tuning(raw: str) -> dict[str, str]:
+    """Parse ``KEY=VAL,...`` tuning overrides (KEY without the BotTuning prefix)."""
+    out: dict[str, str] = {}
+    for chunk in raw.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        key, sep, value = chunk.partition("=")
+        if not sep or not key.strip() or not value.strip():
+            raise ValueError(f"bad --tuning chunk: {chunk!r} (want KEY=VAL)")
+        out[key.strip()] = value.strip()
+    return out
+
+
+def build_tracer_conf(
+    template_text: str,
+    bench_db: str,
+    trace_bot: str,
+    kill_target: int,
+    tuning: dict[str, str] | None = None,
+) -> str:
     """Return a tracer mangosd.conf derived from the bench template text."""
     lines: list[str] = []
     seen: set[str] = set()
@@ -90,6 +110,8 @@ def build_tracer_conf(template_text: str, bench_db: str, trace_bot: str, kill_ta
     set_or_append("BenchTrace.Bot", f'"{trace_bot}"')
     set_or_append("BenchTrace.Path", '"bench-trace.jsonl"')
     set_or_append("BenchTrace.KillTarget", str(kill_target))
+    for key, value in (tuning or {}).items():
+        set_or_append(f"BotTuning.{key}", value)
     return "\n".join(lines) + "\n"
 
 
@@ -195,6 +217,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bench-db", default="characters_bench")
     parser.add_argument("--bot", default="Brannock")
     parser.add_argument("--kills", type=int, default=10)
+    parser.add_argument(
+        "--tuning",
+        default="",
+        help="BotTuning overrides KEY=VAL,... e.g. EngageMinHealth=0.55; "
+        "bench-only, absent keys keep compiled defaults.",
+    )
     parser.add_argument("--timeout-min", type=float, default=50.0)
     parser.add_argument(
         "--template",
@@ -211,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"TRACER-ERROR: template {args.template} not found")
         return 2
     template_text = args.template.read_text()
-    tracer_text = build_tracer_conf(template_text, args.bench_db, args.bot, args.kills)
+    tracer_text = build_tracer_conf(template_text, args.bench_db, args.bot, args.kills, parse_tuning(args.tuning))
     with tempfile.NamedTemporaryFile("w", prefix="tracer-mangosd-", suffix=".conf", delete=False) as handle:
         handle.write(tracer_text)
         conf_path = handle.name

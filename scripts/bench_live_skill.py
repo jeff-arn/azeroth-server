@@ -41,6 +41,20 @@ def parse_db_info(value: str) -> tuple[str, str, str, str, str]:
     return parts[0], parts[1], parts[2], parts[3], parts[4]
 
 
+def parse_tuning(raw: str) -> dict[str, str]:
+    """Parse ``KEY=VAL,...`` tuning overrides (KEY without the BotTuning prefix)."""
+    out: dict[str, str] = {}
+    for chunk in raw.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        key, sep, value = chunk.partition("=")
+        if not sep or not key.strip() or not value.strip():
+            raise ValueError(f"bad --tuning chunk: {chunk!r} (want KEY=VAL)")
+        out[key.strip()] = value.strip()
+    return out
+
+
 def build_skill_conf(
     template_text: str,
     bench_db: str,
@@ -58,6 +72,7 @@ def build_skill_conf(
     turnin: str = "",
     quest_timeout_min: float = 20.0,
     gather_entries: str = "",
+    tuning: dict[str, str] | None = None,
 ) -> str:
     """Return a live-skill mangosd.conf derived from the bench template."""
     lines: list[str] = []
@@ -100,6 +115,8 @@ def build_skill_conf(
     set_or_append("BenchSkill.QuestTurnin", f'"{turnin}"')
     set_or_append("BenchSkill.QuestTimeout", str(int(quest_timeout_min * 60.0)))
     set_or_append("BenchSkill.GatherEntries", f'"{gather_entries}"')
+    for key, value in (tuning or {}).items():
+        set_or_append(f"BotTuning.{key}", value)
     if quest != 0:
         # Quest episodes chain across boots (478 needs 477 done), so
         # progression must reach the bench DB: allow bot saves and save
@@ -315,6 +332,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="wait for a non-interrupted skill_end (restartable objective legs)",
     )
+    parser.add_argument(
+        "--tuning",
+        default="",
+        help="BotTuning overrides KEY=VAL,... e.g. EngageMinHealth=0.55; "
+        "bench-only, absent keys keep compiled defaults.",
+    )
     parser.add_argument("--timeout-min", type=float, default=12.0)
     parser.add_argument(
         "--pet-arrange",
@@ -356,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
         args.turnin,
         args.quest_timeout_min,
         args.gather_entries,
+        parse_tuning(args.tuning),
     )
     with tempfile.NamedTemporaryFile("w", prefix="liveskill-mangosd-", suffix=".conf", delete=False) as handle:
         handle.write(skill_text)
