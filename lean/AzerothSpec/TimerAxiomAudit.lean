@@ -262,7 +262,8 @@ audit on every build.
 #print axioms AzerothSpec.Cast.canPayDrain_nonhealth_of_nonpos
 #print axioms AzerothSpec.Cast.updateChannel_unknown_spell
 #print axioms AzerothSpec.Cast.updateChannel_dead_target
-#print axioms AzerothSpec.Cast.updateChannel_frozen_noDistLimit
+#print axioms AzerothSpec.Cast.updateChannel_noDistLimit_ticks
+#print axioms AzerothSpec.Cast.updateChannel_noDistLimit_ignores_distance
 #print axioms AzerothSpec.Cast.updateChannel_out_of_range
 #print axioms AzerothSpec.Cast.updateChannel_range_exact_survives
 #print axioms AzerothSpec.Cast.updateChannel_boundary_at

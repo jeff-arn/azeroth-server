@@ -14,11 +14,12 @@ assumptions in this file. The audit for every theorem below lives
 in `AzerothSpec.TimerAxiomAudit` (`#print axioms`).
 
 Named exceptions `EXC-TMR-9..17` stay named at their model
-definitions and are never closed here. One theorem pins a modeled
-divergence deliberately: an unlimited-range channel on another
-unit freezes before drain and decrement (the parity candidate
-found in W3-s2, filed as its own issue JEF-322, at
-`updateChannel_frozen_noDistLimit`).
+definitions and are never closed here. JEF-322 closed the W3-s2
+parity candidate an earlier revision pinned here (an
+unlimited-range channel on another unit used to freeze before
+drain and decrement); `updateChannel_noDistLimit_ticks` and
+`updateChannel_noDistLimit_ignores_distance` prove the fixed
+shape instead.
 -/
 namespace AzerothSpec.Cast
 
@@ -40,6 +41,12 @@ def chanInputs : ChannelInputs where
   powerType := 0
   currentPower := 1000
 
+/-- Fixture: `chanInputs` with the unlimited-range bit set
+and a 10-mana per-second cost (the JEF-322 nodist drain
+shape). -/
+def nodistDrainInputs : ChannelInputs :=
+  { chanInputs with noDistLimit := true, manaPerSecond := 10 }
+
 /-- Fixture: a channeling cast on no unit target with a full
 second on both its remaining time and its cost clock. -/
 def chanCast : ActiveCast where
@@ -52,6 +59,17 @@ def chanCast : ActiveCast where
   channeling := true
   delayCount := 0
   channelCostMs := 1000
+
+/-- Fixture: `chanCast` retargeted onto another unit with 5000
+ms left (the JEF-322 nodist pre-tick shape). -/
+def nodistChanCast (t : Nat) : ActiveCast :=
+  { chanCast with targetUnit := some t, remainingMs := 5000 }
+
+/-- Fixture: `nodistChanCast` after a 1500 ms tick with a due
+drain — decremented to 3500, cost clock back to a full
+second. -/
+def nodistCastDrained (t : Nat) : ActiveCast :=
+  { nodistChanCast t with remainingMs := 3500, channelCostMs := Timer.channelCostPeriod }
 
 /-! ## Recorded constants -/
 
@@ -906,23 +924,37 @@ theorem updateChannel_dead_target {caster t : Nat}
         some ChannelEnd.interrupted := by
   simp [updateChannel, chanInputs, channelEnded, hc, ht]
 
-/-- PARITY CANDIDATE (found in W3-s2, own issue JEF-322, modeled
-as-is and proven here, not smoothed): the unlimited-range branch
-returns from the whole tick — the cast is untouched, nothing
-drains, the remaining time never decrements, so such a channel on
-another unit never finishes by timer. -/
-theorem updateChannel_frozen_noDistLimit {caster t : Nat}
-    {c : ActiveCast} (hc : c.targetUnit = some t) (ht : t ≠ caster)
-    (d : Nat) :
-    (updateChannel caster c d
-      { chanInputs with noDistLimit := true }).frozen = true ∧
-    (updateChannel caster c d
-      { chanInputs with noDistLimit := true }).cast = some c ∧
-    (updateChannel caster c d
-      { chanInputs with noDistLimit := true }).drained = false ∧
-    (updateChannel caster c d
-      { chanInputs with noDistLimit := true }).ending = none := by
-  simp [updateChannel, chanInputs, hc, ht]
+/-- JEF-322 (fixed shape): the unlimited-range bit skips
+only the distance test — a due drain still pays and the
+remaining time still decrements on another unit's channel. -/
+theorem updateChannel_noDistLimit_ticks (caster t : Nat)
+    (ht : t ≠ caster) :
+    (updateChannel caster (nodistChanCast t)
+      1500 nodistDrainInputs).frozen = false ∧
+    (updateChannel caster (nodistChanCast t)
+      1500 nodistDrainInputs).drained = true ∧
+    (updateChannel caster (nodistChanCast t)
+      1500 nodistDrainInputs).power = 990 ∧
+    (updateChannel caster (nodistChanCast t)
+      1500 nodistDrainInputs).cast = some (nodistCastDrained t) ∧
+    (updateChannel caster (nodistChanCast t)
+      1500 nodistDrainInputs).ending = none := by
+  simp [updateChannel, nodistDrainInputs, nodistChanCast,
+    nodistCastDrained, chanInputs, chanCast, ht,
+    Timer.perSecondStep, Timer.tickInt, drainAmount, canPayDrain,
+    Timer.channelCostPeriod]
+
+/-- JEF-322 (fixed shape): under the unlimited-range bit the
+tick ignores distance entirely — a target a thousand yards out
+steps exactly like one beside the caster. -/
+theorem updateChannel_noDistLimit_ignores_distance (caster t : Nat)
+    (ht : t ≠ caster) :
+    updateChannel caster (nodistChanCast t)
+      100 { chanInputs with noDistLimit := true, distance := 1000 } =
+    updateChannel caster (nodistChanCast t)
+      100 { chanInputs with noDistLimit := true, distance := 0 } := by
+  simp [updateChannel, nodistChanCast, chanInputs, chanCast, ht,
+    Timer.perSecondStep, Timer.tickInt, drainAmount]
 
 /-- Past the tolerated range the channel ends interrupted. -/
 theorem updateChannel_out_of_range {caster t : Nat}

@@ -576,8 +576,10 @@ structure ChannelStep where
   power : Nat
   /-- A drain was due and paid on this tick. -/
   drained : Bool
-  /-- The tick returned before drain and decrement (see the
-  freeze candidate at `updateChannel`). -/
+  /-- The tick returned before drain and decrement. Always
+  `false` since JEF-322 closed the unlimited-range freeze
+  (kept so the trace oracle still emits a `frozen` outcome if
+  a freeze ever regresses). -/
   frozen : Bool
   /-- Ending, when the channel finished on this tick. -/
   ending : Option ChannelEnd
@@ -597,8 +599,8 @@ def channelEnded (power : Nat) (ending : ChannelEnd) : ChannelStep where
 * Missing spell: end interrupted.
 * Unit-target range block (only for a unit target other than
   the caster — self and destination channels skip it entirely):
-  dead or unpositioned target ends interrupted; then the
-  no-distance-limit early return; then `distance` strictly past
+  dead or unpositioned target ends interrupted; then, unless
+  the no-distance-limit bit is set, `distance` strictly past
   `moddedChannelRange` ends interrupted (at exactly max range
   the channel survives).
 * Drain clock: at most one due drain per tick, overshoot
@@ -617,14 +619,16 @@ all three into the cast with one cost clock per channel, which
 is why multi-holder per-target costs (and the C++
 no-target-per-second-cost gate) have no counterpart here.
 
-PARITY CANDIDATE (found in W3-s2, reported for its own issue,
-modeled as-is): the no-distance-limit branch returns from the
+JEF-322 CLOSED the W3-s2 parity candidate modeled here
+before: the no-distance-limit branch used to return from the
 whole tick (`cast.rs:2467-2469`), skipping the drain and the
-remaining-time decrement — an unlimited-range channel on another
-unit never drains and never finishes by timer. C++ skips only
-the distance test and keeps updating (`SpellAuras.cpp:7199-7201`,
+remaining-time decrement, so an unlimited-range channel on
+another unit never drained and never finished by timer
+(`frozen` with the cast untouched). C++ skips only the
+distance test and keeps updating (`SpellAuras.cpp:7199-7201`,
 inside a holder update that already decremented duration and
-drain clock). Modeled as `frozen` with the cast untouched. -/
+drain clock), and Rust now matches: the bit gates just the
+distance test. -/
 def updateChannel (caster : Nat) (c : ActiveCast) (diff : Nat)
     (inp : ChannelInputs) : ChannelStep :=
   if !inp.spellKnown then channelEnded inp.currentPower ChannelEnd.interrupted
@@ -634,10 +638,7 @@ def updateChannel (caster : Nat) (c : ActiveCast) (diff : Nat)
       | none => false
     if rangeBlock && !inp.victimAliveAndPresent then
       channelEnded inp.currentPower ChannelEnd.interrupted
-    else if rangeBlock && inp.noDistLimit then
-      { cast := some c, power := inp.currentPower, drained := false,
-        frozen := true, ending := none }
-    else if rangeBlock && inp.distance > moddedChannelRange
+    else if rangeBlock && !inp.noDistLimit && inp.distance > moddedChannelRange
         inp.rangeModIsPlayer inp.rangeModIgnores inp.rangeMods
         inp.baseRange inp.hostile then
       channelEnded inp.currentPower ChannelEnd.interrupted

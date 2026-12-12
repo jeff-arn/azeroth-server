@@ -2457,35 +2457,40 @@ impl Map {
             && victim != caster
         {
             // Unlimited-range channels skip the range
-            // re-check (`SPELL_CUSTOM_CHAN_NO_DIST_LIMIT`,
-            // `SpellDefines.h:952`).
+            // re-check only (`SPELL_CUSTOM_CHAN_NO_DIST_LIMIT`,
+            // `SpellDefines.h:952`) — the drain and the
+            // remaining-time decrement below still run. C++
+            // decrements duration + drain clock first
+            // (`SpellAuras.cpp:7140-7176`) and the
+            // `:7199-7201` unlimited-range return skips just
+            // the distance test (JEF-322; the old whole-tick
+            // early return froze the channel).
             const CHAN_NO_DIST_LIMIT: u32 = 0x008;
             if !self.unit_is_alive(victim) || self.unit_position(victim).is_none() {
                 self.end_channel(caster, true);
                 return;
             }
-            if spell.custom & CHAN_NO_DIST_LIMIT != 0 {
-                return;
-            }
-            // Tolerance first, spellmod second
-            // (`SpellAuras.cpp:7206`; flat mods sit
-            // outside the hostile x1.33). No drop, no
-            // spell — the cast-time roll already
-            // consumed charges.
-            let mut max_range = spell.range_max(&self.stores.spells.tables);
-            if Self::is_hostile_pair(caster, victim) {
-                max_range *= 1.33;
-            } else {
-                max_range += 1.25;
-            }
-            max_range =
-                self.apply_spell_mod(caster, &spell, spellmod::RANGE, max_range, false, None);
-            let cpos = self.unit_position(caster).unwrap_or_default();
-            let vpos = self.unit_position(victim).unwrap_or_default();
-            let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();
-            if dist > max_range {
-                self.end_channel(caster, true);
-                return;
+            if spell.custom & CHAN_NO_DIST_LIMIT == 0 {
+                // Tolerance first, spellmod second
+                // (`SpellAuras.cpp:7206`; flat mods sit
+                // outside the hostile x1.33). No drop, no
+                // spell — the cast-time roll already
+                // consumed charges.
+                let mut max_range = spell.range_max(&self.stores.spells.tables);
+                if Self::is_hostile_pair(caster, victim) {
+                    max_range *= 1.33;
+                } else {
+                    max_range += 1.25;
+                }
+                max_range =
+                    self.apply_spell_mod(caster, &spell, spellmod::RANGE, max_range, false, None);
+                let cpos = self.unit_position(caster).unwrap_or_default();
+                let vpos = self.unit_position(victim).unwrap_or_default();
+                let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();
+                if dist > max_range {
+                    self.end_channel(caster, true);
+                    return;
+                }
             }
         }
         // Per-second drain (holder `m_timeCla`).

@@ -355,9 +355,12 @@ def fxT10 : CastFixture :=
 def fxT11 : CastFixture :=
   ⟨9821, true, 0, 0, 1, 0, false, false, false, false, true,
     5000, 0, 0, 0, 1106247680, "30.0", false⟩
+/-- No-dist-limit stand-in: JEF-322 gave it a 10-mana
+per-second cost so the nodist trace proves drain as well as
+decrement. -/
 def fxT12 : CastFixture :=
   ⟨9822, true, 0, 0, 1, 0, false, false, false, false, true,
-    5000, 0, 0, 0, 0, "0.0", true⟩
+    5000, 10, 0, 0, 0, "0.0", true⟩
 def fxT13 : CastFixture :=
   ⟨9823, false, 1000, 0, 1, 0, false, false, false, false, false,
     0, 0, 0, 0, 0, "0.0", false⟩
@@ -527,9 +530,9 @@ def castTraces : List CastTrace :=
   , { name := "cast-channel-range-hostile", caster := 0, initMana := 100,
       initHealth := 100,
       steps := [csStart 9821 false 2 0, csTick 100 39, csTick 0 40] }
-  , { name := "cast-channel-freeze", caster := 0, initMana := 100,
+  , { name := "cast-channel-nodist", caster := 0, initMana := 100,
       initHealth := 100,
-      steps := [csStart 9822 false 1 0, csTick 1500 0] }
+      steps := [csStart 9822 false 1 0, csTick 1500 0, csTick 100 100] }
   , { name := "cast-pending", caster := 0, initMana := 100,
       initHealth := 100,
       steps := [csStart 9823 true 0 0, csTick 999 0, csTick 1 0,

@@ -19,7 +19,7 @@
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
 #         `AzerothSpec/CooldownAxiomAudit.lean`, 129 theorems;
-#         `AzerothSpec/TimerAxiomAudit.lean`, 324 theorems over five
+#         `AzerothSpec/TimerAxiomAudit.lean`, 325 theorems over five
 #         theorems files and four namespaces) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long

@@ -72,8 +72,9 @@
 //! -22/-27 (combo state), -23 (heartbeat absence), -24-over-strip
 //! are code pins only, noted in `docs/spec-mapping.md`. Of the two
 //! W3-s2 parity candidates, JEF-321 is closed (off-hand swings
-//! independently, proven by PIN-321) and JEF-322 stays a modeled
-//! pin (unlimited-range freeze).
+//! independently, proven by PIN-321) and JEF-322 is closed
+//! (unlimited-range channels drain and decrement, proven by
+//! PIN-322).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/tmr.jsonl` beside the workspace root, located via
@@ -108,7 +109,7 @@ use crate::spells::{CastOptions, CastOutcome, CastTarget};
 use crate::stores::WorldStores;
 
 /// Expected golden-step count. Bump together with the generator.
-const EXPECTED_STEPS: u32 = 151;
+const EXPECTED_STEPS: u32 = 152;
 
 /// Caster level in the fixture (matches `MaterializeInputs` level 60
 /// and the Lean `casterLevel := 60`).
@@ -677,6 +678,10 @@ fn trace_stores() -> WorldStores {
         spells.push(t11);
         let mut t12 = chan(T12, DUR_5000, 0);
         t12.custom = CHAN_NO_DIST_LIMIT;
+        // JEF-322: a 10-mana per-second cost so the nodist trace
+        // proves drain as well as decrement (matches `fxT12`).
+        t12.mana_per_second = 10;
+        t12.power_type = power::MANA;
         spells.push(t12);
     }
     {
@@ -2597,21 +2602,23 @@ fn replay_cast(steps: &[CastStep], hits: &mut Hits, seed: u64) -> Result<(), Str
             // (spell 9000) untouched.
             hit(hits, "EXC-TMR-15", &trace, step.idx);
         }
-        if trace == "cast-channel-freeze" && step.outcome == "frozen" {
-            if pre_slot
-                != post_slot.map(|c| RustCast {
-                    spell: c.spell,
-                    target: c.target,
-                    remaining: c.remaining,
-                    total: c.total,
-                    triggered: c.triggered,
-                    channeled: c.channeled,
-                    channeling: c.channeling,
-                    delay_count: c.delay_count,
-                    cost: c.cost,
-                })
-            {
-                return Err(step_tag(step.id, "JEF-322 freeze shape broken"));
+        if trace == "cast-channel-nodist" && step.action == "tick" {
+            // JEF-322: the unlimited-range channel ticks — the slot
+            // stays occupied, the remaining time decrements by
+            // exactly the tick, and a due per-second drain pays
+            // (T12 costs 10 mana; the far step proves the distance
+            // test is skipped, not merely passed).
+            let (Some(pre), Some(post)) = (pre_slot.as_ref(), post_slot.as_ref()) else {
+                return Err(step_tag(step.id, "JEF-322 nodist slot must stay occupied"));
+            };
+            let diff = i32::try_from(step.diff).unwrap_or(i32::MAX);
+            if post.remaining != pre.remaining - diff {
+                return Err(step_tag(step.id, "JEF-322 nodist decrement broken"));
+            }
+            let due = i64::from(pre.cost) <= i64::from(step.diff);
+            let want_mana = if due { pre_mana - 10 } else { pre_mana };
+            if post_mana != want_mana {
+                return Err(step_tag(step.id, "JEF-322 nodist drain broken"));
             }
             hit(hits, "PIN-322", &trace, step.idx);
         }
@@ -2634,10 +2641,12 @@ fn push_delay(count: u32) -> i32 {
 /// Derive the step outcome + effective delay from pre/post numbers
 /// (see the module docs for the soundness argument of each arm).
 /// The channel-ending rule is sound for these traces: interrupted
-/// ticks all have drain amount 0 (T10/T11/T12/dead-target) and drain
-/// ticks never interrupt, so due+unpaid names fizzle, paid+reached
-/// names natural, and the rest is interruption. Any behavior change
-/// fails against the golden loudly.
+/// ticks all have drain amount 0 (T10/T11/dead-target) and drain
+/// ticks never interrupt (T8/T9 self-channels skip the range
+/// block; T12 nodist skips the distance test), so due+unpaid names
+/// fizzle, paid+reached names natural, and the rest is
+/// interruption. Any behavior change fails against the golden
+/// loudly.
 #[allow(clippy::too_many_lines)]
 fn derive_cast_outcome(
     step: &CastStep,
@@ -3499,5 +3508,59 @@ fn offhand_swings_while_main_on_cooldown() {
     assert_eq!(
         timers[1], 1500,
         "off-hand must swing while the main hand is on cooldown"
+    );
+}
+
+/// JEF-322: an unlimited-range channel on another unit still
+/// drains and decrements — C++ decrements duration + drain clock
+/// at `SpellAuras.cpp:7140-7176` before the `:7199-7201`
+/// unlimited-range return, which skips only the distance test.
+#[test]
+fn nodist_channel_drains_and_decrements() {
+    let mut fix = setup(true, false, false, 322);
+    let caster = fix.guids[0];
+    let victim = fix.guids[1];
+    // T12 is the no-dist-limit stand-in with a 10-mana
+    // per-second cost in the shared fixture.
+    fix.map.unit_set_power(caster, power::MANA, 100);
+    let out = fix.map.cast_spell(
+        caster,
+        T12,
+        CastTarget::Unit(victim),
+        CastOptions {
+            triggered: false,
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(out, CastOutcome::Started, "nodist channel must start");
+    assert!(
+        fix.map.casts.get(&caster).is_some_and(|c| c.channeling),
+        "instant nodist cast must enter channeling"
+    );
+    // Park the victim far past the friendly 1.25 tolerance: the
+    // channel must neither interrupt (range skipped) nor freeze
+    // (drain + decrement still run).
+    let cpos = fix.map.unit_position(caster).expect("caster positioned");
+    let far = mangos_movement::movement_info::Position::new(cpos.x + 100.0, cpos.y, cpos.z, 0.0);
+    fix.map.teleport_unit_within_map(victim, far);
+    fix.map.update_casts(1500);
+    let cast = fix
+        .map
+        .casts
+        .get(&caster)
+        .expect("unlimited-range channel must survive far away");
+    assert_eq!(
+        cast.remaining_ms, 3500,
+        "unlimited-range channel must decrement"
+    );
+    assert_eq!(
+        cast.channel_cost_ms, 1000,
+        "due drain must reset the cost clock"
+    );
+    assert_eq!(
+        fix.map.unit_power(caster, power::MANA),
+        90,
+        "unlimited-range channel must drain"
     );
 }
