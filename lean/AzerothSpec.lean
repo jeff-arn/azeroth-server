@@ -2,3 +2,7 @@ import AzerothSpec.Xp
 import AzerothSpec.XpTheorems
 import AzerothSpec.XpAxiomAudit
 import AzerothSpec.Gen
+import AzerothSpec.Cooldown
+import AzerothSpec.CooldownTheorems
+import AzerothSpec.CooldownAxiomAudit
+import AzerothSpec.CooldownGen
