@@ -312,6 +312,55 @@ test locks the Rust side (it passes throughout — Rust was
 already right; the DRT trace extension is the
 fails-before/passes-after leg).
 
+## Combat chance formulas (JEF-324)
+
+Rust sources: `vmangos-rs/crates/mangos-map/src/spells/damage.rs`
+(hit/crit/resist), `spells/cast.rs` (resist roll, reflect, melee dispatch,
+pushback), `spells.rs`, `ai.rs` (white swing), `spells/cooldown.rs` + entry
+(spellmods), `procs.rs`. C++ oracle: `StatSystem.cpp`, `Unit.cpp`,
+`SpellCaster.cpp`, `Spell.cpp`, `SpellAuras.cpp`, `SpellMgr.cpp`
+(JEF-336; key below).
+
+| Req | Rust | C++ oracle | Lean def | Theorems | Axioms | DRT |
+|-----|------|------------|----------|----------|--------|-----|
+| CBT-1 | weapon hit chance D:587-622, fit gate D:468-500 | StatSystem.cpp:473-496 (player) / :949-968 (creature), Item.cpp:939-967, Player.cpp:8464-8493 | `equippedWeaponFits`, `attackSlot`, `weaponHitChance` | combat thms | combat audit | combat DRT |
+| CBT-2 | white-swing hit A:2589-2621 | Unit.cpp:2613-2689 | `meleeMissChance` | combat thms | combat audit | combat DRT |
+| CBT-3 | melee-spell miss D:2466-2517 | SpellCaster.cpp:321-372 | `meleeSpellMiss`, `meleeSpellHitChance` | combat thms | combat audit | combat DRT |
+| CBT-4 | melee-spell outcome A:3161-3304 | SpellCaster.cpp:375-491 + Unit.cpp:2515-2533 | `meleeSpellOutcome`, `spellBlockChance100` | combat thms | combat audit | combat DRT |
+| CBT-5 | magic hit D:2373-2450 | SpellCaster.cpp:516-601 | `magicHitChance100`, `magicOutcome` | combat thms | combat audit | combat DRT |
+| CBT-6 | binary S:519-542 | SpellMgr.cpp:3173-3226 | `spellIsBinary` | combat thms | combat audit | combat DRT |
+| CBT-7 | AoE ids E:357-362 | SpellEntry.h:374-398 + SpellDefines.h | `isAreaEffectTarget`, `isAreaOfEffectSpell` | combat thms | combat audit | combat DRT |
+| CBT-8 | resist D:2216-2245 | SpellCaster.cpp:603-646 | `spellResistChance` | combat thms | combat audit | combat DRT |
+| CBT-9 | partial table S:547-621 (31 rows) | Unit.cpp:1789-1831 + :2536-2598 | `partialResistRow`, `partialResistOutcome` | combat thms | combat audit | combat DRT |
+| CBT-10 | resistance D:2247-2254 | Unit.h:393 + StatSystem.cpp:116-125 | `unitResistance` | combat thms | combat audit | combat DRT |
+| CBT-11 | crit intellect D:2529-2549 | Unit.cpp:2831-2864 | `critData`, `spellCritFromIntellect`, `rustSpellCritPercent` | combat thms | combat audit | combat DRT |
+| CBT-12 | spellmod E:743-745 + cooldown.rs:564-681 | Player.cpp:22149-22199 + :17493-17509 + :17641-17657 | `ModSums`, `spellModApply`, `moddedValue` | combat thms | combat audit | combat DRT |
+| CBT-13 | reflect C:2109-2119 | SpellCaster.cpp:198-211 + Spell.cpp:1118-1146 | `isReflectableSpell`, `reflectChance`, `reflectOutcome` | combat thms | combat audit | combat DRT |
+| CBT-14 | pushback C:1334-1366 | Spell.cpp:7535-7584 | `pushbackResistChance`, `pushbackResisted` | combat thms | combat audit | combat DRT |
+| CBT-15 | white bands A:2871-2970 | Unit.cpp:2206-2414 | `whiteOutcome` (+ band widths) | combat thms | combat audit | combat DRT |
+| CBT-16 | m_modSpellHitChance live-sum | SpellAuras.cpp:4907 + Unit.cpp:142 | `magicHitChance100` (attackerSpellHit input) | combat thms | combat audit | combat DRT |
+| CBT-17 | standing UEnt:912-914 | Unit.cpp:9351-9355 | `isStandingUp` | combat thms | combat audit | combat DRT |
+| CBT-18 | arc P:2087-2101 | Object.cpp:1803-1828 | extraction `fromBehind` Bool (`MeleeSpellInputs`) | combat thms | combat audit | combat DRT |
+| CBT-19 | ALWAYS_HIT D:2473-2475/D:2380 | SpellCaster.cpp:391 + :518-519 | `meleeSpellHitChance`, `magicHitChance100` (alwaysHit) | combat thms | combat audit | combat DRT |
+
+Combat named exceptions (JEF-336; never silent drift): EXC-CBT-1 no skill
+system (level*5 always); -2 no boss +3; -3 white sitting missing; -4 white
+behind missing; -5 spell crit wrong aura + missing terms; -6 no penetration
+aura 123; -7 melee-spell crit absent; -8 magic auto-hit gates absent;
+-9 spell EVADE gate absent; -10 creature avoidances ignore auras+stun;
+-11 melee crit omits victim auras; -12 elemental mob melee blockable;
+-13 crushing flags (pets crush, no ALWAYS/NO_CRUSHING); -14 target-agnostic
+positivity; -15 GO-caster reflect hits caster; -16 float edges (f32
+hundredths, band order, block coin domain — model ints in Lean); -17 holy
+resist forced 0 in C++ + unmodeled base/pct aura slots; -18 missing
+per-effect mechanic roll; -19 attackerWeaponSkill gate unmodeled;
+-20 creature virtual-item weapon fit unmodeled.
+
+Unresolved: U1 AoE-victim liveness; U2 NORMAL-school MAGIC spell in DBC; U3
+creature MOD_HIT_CHANCE with EquippedItemClass; U4 BLOCK_CRIT reachability;
+U5 percentage field maintenance; U6 resistance aura DBC usage; U7 level-0
+caster reachability.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor

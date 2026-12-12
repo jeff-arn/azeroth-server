@@ -16,3 +16,4 @@ import AzerothSpec.CastTheorems
 import AzerothSpec.AuraTheorems
 import AzerothSpec.TimerAxiomAudit
 import AzerothSpec.TimerGen
+import AzerothSpec.Combat
