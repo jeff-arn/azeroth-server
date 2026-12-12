@@ -6,3 +6,13 @@ import AzerothSpec.Cooldown
 import AzerothSpec.CooldownTheorems
 import AzerothSpec.CooldownAxiomAudit
 import AzerothSpec.CooldownGen
+import AzerothSpec.Timer
+import AzerothSpec.Swing
+import AzerothSpec.Cast
+import AzerothSpec.Aura
+import AzerothSpec.TimerTheorems
+import AzerothSpec.SwingTheorems
+import AzerothSpec.CastTheorems
+import AzerothSpec.AuraTheorems
+import AzerothSpec.TimerAxiomAudit
+import AzerothSpec.TimerGen

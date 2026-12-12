@@ -1,39 +1,37 @@
 import AzerothSpec.Timer
+import AzerothSpec.TimerTheorems
+import AzerothSpec.SwingTheorems
+import AzerothSpec.CastTheorems
+import AzerothSpec.AuraTheorems
 
 /-!
-Axiom audit for the shared countdown core lemmas (timers seam,
-slice W3-s2).
+Axiom audit for the timers seam (slices W3-s2 and W3-s3).
 
-Every theorem in `AzerothSpec.Timer` is listed below with
+Every theorem of the shared countdown core (21) and of
+the four W3-s3 theorem files is listed below with
 `#print axioms`. A clean audit prints, per theorem, either "does
 not depend on any axioms" or a dependency list drawn only from
-`propext`, `Classical.choice`, and `Quot.sound`. Family theorem
-audits join this pattern in slice W3-s3, and the gate leg that
-enforces all of them is extended in slice W3-s5. This file is
+`propext`, `Classical.choice`, and `Quot.sound`. The gate leg
+that enforces this file is extended in slice W3-s5. This file is
 imported by the library root so `lake build` prints the full
 audit on every build.
 -/
 
-/-! ## Unsigned decrement -/
+/-! ## Shared core lemmas (W3-s2, `AzerothSpec.Timer`) -/
+
 #print axioms AzerothSpec.Timer.tickNat_le
 #print axioms AzerothSpec.Timer.tickNat_eq_zero_iff
 #print axioms AzerothSpec.Timer.tickNat_zero_diff
 #print axioms AzerothSpec.Timer.tickNat_add
 #print axioms AzerothSpec.Timer.tickNat_anti_diff
-
-/-! ## Signed decrement -/
 #print axioms AzerothSpec.Timer.tickInt_le_self
 #print axioms AzerothSpec.Timer.tickInt_nonpos_iff
 #print axioms AzerothSpec.Timer.tickInt_add
 #print axioms AzerothSpec.Timer.tickInt_anti_diff
-
-/-! ## Clamps -/
 #print axioms AzerothSpec.Timer.extendCapped_le_total
 #print axioms AzerothSpec.Timer.extendCapped_ge
 #print axioms AzerothSpec.Timer.shortenFloored_nonneg
 #print axioms AzerothSpec.Timer.shortenFloored_le
-
-/-! ## Periodic, drain, gated, and realign steps -/
 #print axioms AzerothSpec.Timer.periodicStep_ticked_iff
 #print axioms AzerothSpec.Timer.periodicStep_bounds_of_fired
 #print axioms AzerothSpec.Timer.periodicStep_eq_of_not_fired
@@ -42,3 +40,316 @@ audit on every build.
 #print axioms AzerothSpec.Timer.gatedTickInt_of_nonpos
 #print axioms AzerothSpec.Timer.gatedTickInt_expired_iff
 #print axioms AzerothSpec.Timer.realignTimer_bounds
+
+/-! ## Timer core theorems (W3-s3, `AzerothSpec.TimerTheorems`) -/
+
+#print axioms AzerothSpec.Timer.channelCostPeriod_eq
+#print axioms AzerothSpec.Timer.diffScope_eq
+#print axioms AzerothSpec.Timer.tickNat_self
+#print axioms AzerothSpec.Timer.tickNat_pred
+#print axioms AzerothSpec.Timer.tickNat_pos_iff
+#print axioms AzerothSpec.Timer.tickNat_add_diff_eq_of_le
+#print axioms AzerothSpec.Timer.readyNat_eq_true_iff
+#print axioms AzerothSpec.Timer.readyNat_tickNat_iff
+#print axioms AzerothSpec.Timer.tickNat_mono_t
+#print axioms AzerothSpec.Timer.tickNat_eq_zero_mono_diff
+#print axioms AzerothSpec.Timer.firedInt_eq_true_iff
+#print axioms AzerothSpec.Timer.tickInt_self_of_nat
+#print axioms AzerothSpec.Timer.tickInt_pred_of_nat
+#print axioms AzerothSpec.Timer.tickInt_pos_iff
+#print axioms AzerothSpec.Timer.tickInt_add_diff
+#print axioms AzerothSpec.Timer.tickInt_mono_t
+#print axioms AzerothSpec.Timer.tickInt_nonpos_mono_diff
+#print axioms AzerothSpec.Timer.tickInt_pos_mono_t
+#print axioms AzerothSpec.Timer.tickInt_nonpos_anti_t
+#print axioms AzerothSpec.Timer.extendCapped_of_le
+#print axioms AzerothSpec.Timer.extendCapped_of_gt
+#print axioms AzerothSpec.Timer.extendCapped_fst_eq_min
+#print axioms AzerothSpec.Timer.extendCapped_snd_eq_fst_sub
+#print axioms AzerothSpec.Timer.extendCapped_fst_eq_add_snd
+#print axioms AzerothSpec.Timer.extendCapped_snd_le_delay
+#print axioms AzerothSpec.Timer.extendCapped_snd_nonneg
+#print axioms AzerothSpec.Timer.extendCapped_mono_delay
+#print axioms AzerothSpec.Timer.extendCapped_mono_total
+#print axioms AzerothSpec.Timer.extendCapped_at_total
+#print axioms AzerothSpec.Timer.extendCapped_zero_delay
+#print axioms AzerothSpec.Timer.shortenFloored_of_lt
+#print axioms AzerothSpec.Timer.shortenFloored_of_ge
+#print axioms AzerothSpec.Timer.shortenFloored_fst_eq_max
+#print axioms AzerothSpec.Timer.shortenFloored_fst_add_snd
+#print axioms AzerothSpec.Timer.shortenFloored_snd_le_delay
+#print axioms AzerothSpec.Timer.shortenFloored_anti_delay
+#print axioms AzerothSpec.Timer.shortenFloored_mono_remaining
+#print axioms AzerothSpec.Timer.shortenFloored_self_delay
+#print axioms AzerothSpec.Timer.shortenFloored_pred_delay
+#print axioms AzerothSpec.Timer.periodicRearm_of_deep
+#print axioms AzerothSpec.Timer.periodicRearm_of_not_deep
+#print axioms AzerothSpec.Timer.periodicRearm_zero
+#print axioms AzerothSpec.Timer.periodicRearm_phase
+#print axioms AzerothSpec.Timer.periodicStep_fst_of_moderate
+#print axioms AzerothSpec.Timer.periodicStep_of_deep
+#print axioms AzerothSpec.Timer.periodicStep_exact_schedule
+#print axioms AzerothSpec.Timer.periodicStep_pred_schedule
+#print axioms AzerothSpec.Timer.periodicStep_ticked_mono_diff
+#print axioms AzerothSpec.Timer.periodicStep_not_ticked_mono_diff
+#print axioms AzerothSpec.Timer.periodicStep_mod_period
+#print axioms AzerothSpec.Timer.periodicRun_exact_schedule
+#print axioms AzerothSpec.Timer.periodicRun_exact_ticked
+#print axioms AzerothSpec.Timer.perSecondStep_of_not_due
+#print axioms AzerothSpec.Timer.perSecondStep_exact_schedule
+#print axioms AzerothSpec.Timer.perSecondStep_pred_schedule
+#print axioms AzerothSpec.Timer.perSecondStep_overshoot_discarded
+#print axioms AzerothSpec.Timer.perSecondStep_due_mono_diff
+#print axioms AzerothSpec.Timer.gatedTickInt_fst_of_pos
+#print axioms AzerothSpec.Timer.gatedTickInt_boundary_at
+#print axioms AzerothSpec.Timer.gatedTickInt_boundary_pred
+#print axioms AzerothSpec.Timer.gatedTickInt_permanent
+#print axioms AzerothSpec.Timer.gatedTickInt_expired_mono_diff
+#print axioms AzerothSpec.Timer.gatedTickInt_expired_anti_duration
+#print axioms AzerothSpec.Timer.gatedTickInt_fst_mono_of_pos
+#print axioms AzerothSpec.Timer.realignTimer_zero_duration
+#print axioms AzerothSpec.Timer.realignTimer_eq_of_le
+#print axioms AzerothSpec.Timer.realignTimer_eq_period_of_mod_zero
+#print axioms AzerothSpec.Timer.realignTimer_eq_mod_of_gt
+#print axioms AzerothSpec.Timer.realignTimer_mod_period
+#print axioms AzerothSpec.Timer.realignTimer_le_duration
+#print axioms AzerothSpec.Timer.spellModApply_zero_mods
+#print axioms AzerothSpec.Timer.moddedValue_of_not_player
+#print axioms AzerothSpec.Timer.moddedValue_of_ignores
+#print axioms AzerothSpec.Timer.moddedValue_of_player
+
+/-! ## Swing theorems, SW-1..SW-4 (`AzerothSpec.SwingTheorems`) -/
+
+#print axioms AzerothSpec.Swing.defaultAttackTimeMs_eq
+#print axioms AzerothSpec.Swing.excTmr2AttackDisplayDelayMs_eq
+#print axioms AzerothSpec.Swing.haste_ids
+#print axioms AzerothSpec.Swing.tickTimers_main
+#print axioms AzerothSpec.Swing.tickTimers_off
+#print axioms AzerothSpec.Swing.tickTimers_zero_diff
+#print axioms AzerothSpec.Swing.tickTimers_add
+#print axioms AzerothSpec.Swing.tickTimers_le
+#print axioms AzerothSpec.Swing.mainReady_tickTimers_iff
+#print axioms AzerothSpec.Swing.offReady_tickTimers_iff
+#print axioms AzerothSpec.Swing.tickTimers_exact_main
+#print axioms AzerothSpec.Swing.tickTimers_pred_main
+#print axioms AzerothSpec.Swing.tickTimers_mono
+#print axioms AzerothSpec.Swing.attackStart_of_hadVictim
+#print axioms AzerothSpec.Swing.attackStart_of_noVictim
+#print axioms AzerothSpec.Swing.swingTimeMs_of_nonpos
+#print axioms AzerothSpec.Swing.swingTimeMs_of_pos
+#print axioms AzerothSpec.Swing.swingTimeMs_pins
+#print axioms AzerothSpec.Swing.hasteFactor_zero
+#print axioms AzerothSpec.Swing.hasteFactor_of_pos
+#print axioms AzerothSpec.Swing.hasteFactor_of_neg
+#print axioms AzerothSpec.Swing.hasteFactor_pos_bounds
+#print axioms AzerothSpec.Swing.hasteFactor_neg_gt_one
+#print axioms AzerothSpec.Swing.hasteFactor_pos
+#print axioms AzerothSpec.Swing.hasteFactor_anti_of_pos
+#print axioms AzerothSpec.Swing.hastePcts_nil
+#print axioms AzerothSpec.Swing.hastePcts_single_attackSpeed
+#print axioms AzerothSpec.Swing.hasteStep_melee_ranged
+#print axioms AzerothSpec.Swing.hasteStep_of_unrouted
+#print axioms AzerothSpec.Swing.neutralPct_fields
+#print axioms AzerothSpec.Swing.rescaleSlot_skips
+#print axioms AzerothSpec.Swing.rescaleSlot_of_active
+#print axioms AzerothSpec.Swing.refreshAttackTimes_of_eq
+#print axioms AzerothSpec.Swing.refreshAttackTimes_main
+#print axioms AzerothSpec.Swing.meleeIdle_fields
+#print axioms AzerothSpec.Swing.updateMelee_of_noVictim
+#print axioms AzerothSpec.Swing.updateMelee_of_dead
+#print axioms AzerothSpec.Swing.updateMelee_of_castOccupied
+#print axioms AzerothSpec.Swing.updateMelee_of_meleeBlocked
+#print axioms AzerothSpec.Swing.updateMelee_of_not_canReach
+#print axioms AzerothSpec.Swing.updateMelee_offhand_gated_by_main
+#print axioms AzerothSpec.Swing.updateMelee_main_swing
+#print axioms AzerothSpec.Swing.updateMelee_both_swing
+#print axioms AzerothSpec.Swing.updateMelee_no_offhand
+#print axioms AzerothSpec.Swing.updateMelee_off_not_ready
+#print axioms AzerothSpec.Swing.updateAiStep_eq
+#print axioms AzerothSpec.Swing.updateAiStep_exact_schedule
+#print axioms AzerothSpec.Swing.updateAiStep_pred_schedule
+
+/-! ## Cast theorems, CS-1..CS-11 (`AzerothSpec.CastTheorems`) -/
+
+#print axioms AzerothSpec.Cast.cast_ids
+#print axioms AzerothSpec.Cast.powerHealth_eq
+#print axioms AzerothSpec.Cast.dbcCastTime_of_le_min
+#print axioms AzerothSpec.Cast.dbcCastTime_of_ge_min
+#print axioms AzerothSpec.Cast.dbcCastTime_mono_castTime
+#print axioms AzerothSpec.Cast.moddedCastTime_of_nonpos
+#print axioms AzerothSpec.Cast.moddedCastTime_of_nonneg
+#print axioms AzerothSpec.Cast.newCast_fields
+#print axioms AzerothSpec.Cast.nextDelay_pins
+#print axioms AzerothSpec.Cast.nextDelay_of_lt_five
+#print axioms AzerothSpec.Cast.nextDelay_of_ge_five
+#print axioms AzerothSpec.Cast.nextDelay_delay_bounds
+#print axioms AzerothSpec.Cast.nextDelay_count_bounds
+#print axioms AzerothSpec.Cast.nextDelay_step_down
+#print axioms AzerothSpec.Cast.pushbackPreparing_le_total
+#print axioms AzerothSpec.Cast.pushbackPreparing_ge_of_le
+#print axioms AzerothSpec.Cast.pushbackPreparing_delay_eq
+#print axioms AzerothSpec.Cast.pushbackPreparing_delay_bounds
+#print axioms AzerothSpec.Cast.pushbackPreparing_delayCount
+#print axioms AzerothSpec.Cast.pushbackPreparing_at_full
+#print axioms AzerothSpec.Cast.pushbackPreparing_first_hit_pins
+#print axioms AzerothSpec.Cast.shortenChannelCast_nonneg
+#print axioms AzerothSpec.Cast.shortenChannelCast_le_of_nonneg
+#print axioms AzerothSpec.Cast.shortenChannelCast_cut_eq
+#print axioms AzerothSpec.Cast.shortenChannelCast_cut_bounds
+#print axioms AzerothSpec.Cast.shortenChannelCast_to_zero
+#print axioms AzerothSpec.Cast.shortenChannelCast_delayCount
+#print axioms AzerothSpec.Cast.shortenChannelCast_first_hit_pins
+#print axioms AzerothSpec.Cast.shortenTargets_of_none
+#print axioms AzerothSpec.Cast.shortenTargets_of_self
+#print axioms AzerothSpec.Cast.shortenTargets_of_other
+#print axioms AzerothSpec.Cast.shortenTargets_caster_mem
+#print axioms AzerothSpec.Cast.pushbackResistChance_identity
+#print axioms AzerothSpec.Cast.pushbackResisted_iff
+#print axioms AzerothSpec.Cast.pushbackResisted_boundary
+#print axioms AzerothSpec.Cast.pushbackResisted_of_chance_le_zero
+#print axioms AzerothSpec.Cast.pushbackResisted_of_chance_ge_100
+#print axioms AzerothSpec.Cast.pushbackResisted_mono
+#print axioms AzerothSpec.Cast.delayAtDamage_channel_self
+#print axioms AzerothSpec.Cast.delayAtDamage_channel_creature
+#print axioms AzerothSpec.Cast.delayAtDamage_channel_resisted
+#print axioms AzerothSpec.Cast.delayAtDamage_channel_cancelled
+#print axioms AzerothSpec.Cast.delayAtDamage_channel_no_flags
+#print axioms AzerothSpec.Cast.delayAtDamage_preparing_creature
+#print axioms AzerothSpec.Cast.delayAtDamage_preparing_cancels_precedence
+#print axioms AzerothSpec.Cast.delayAtDamage_preparing_no_flag
+#print axioms AzerothSpec.Cast.delayAtDamage_preparing_resisted
+#print axioms AzerothSpec.Cast.delayAtDamage_preparing_pushed
+#print axioms AzerothSpec.Cast.delayAtDamage_channel_shortened
+#print axioms AzerothSpec.Cast.delayAtDamage_channel_shortenedEnded
+#print axioms AzerothSpec.Cast.tickPreparing_of_gt
+#print axioms AzerothSpec.Cast.tickPreparing_of_le
+#print axioms AzerothSpec.Cast.tickPreparing_execute_iff
+#print axioms AzerothSpec.Cast.tickPreparing_boundary_at
+#print axioms AzerothSpec.Cast.tickPreparing_boundary_pred
+#print axioms AzerothSpec.Cast.tickPreparing_zero_diff_of_pos
+#print axioms AzerothSpec.Cast.tickPreparing_zero_diff_of_nonpos
+#print axioms AzerothSpec.Cast.tickPreparing_execute_mono_diff
+#print axioms AzerothSpec.Cast.tickPreparing_remaining_le
+#print axioms AzerothSpec.Cast.placement_triggered_zero
+#print axioms AzerothSpec.Cast.placement_triggered_pos
+#print axioms AzerothSpec.Cast.placement_triggered_channeled
+#print axioms AzerothSpec.Cast.placement_of_not_triggered
+#print axioms AzerothSpec.Cast.tickTriggered_eq
+#print axioms AzerothSpec.Cast.updatePendingTriggered_nil
+#print axioms AzerothSpec.Cast.updatePendingTriggered_absent
+#print axioms AzerothSpec.Cast.updatePendingTriggered_due
+#print axioms AzerothSpec.Cast.updatePendingTriggered_casting
+#print axioms AzerothSpec.Cast.delayedHitStep_eq
+#print axioms AzerothSpec.Cast.delayedHitStep_boundaries
+#print axioms AzerothSpec.Cast.startChannel_of_nonpos
+#print axioms AzerothSpec.Cast.startChannel_of_dead
+#print axioms AzerothSpec.Cast.startChannel_of_pos
+#print axioms AzerothSpec.Cast.channelToleranceRange_hostile
+#print axioms AzerothSpec.Cast.channelToleranceRange_friendly
+#print axioms AzerothSpec.Cast.channelToleranceRange_mono
+#print axioms AzerothSpec.Cast.channelToleranceRange_pos
+#print axioms AzerothSpec.Cast.moddedChannelRange_of_not_player
+#print axioms AzerothSpec.Cast.moddedChannelRange_chanInputs
+#print axioms AzerothSpec.Cast.drainAmount_level_zero
+#print axioms AzerothSpec.Cast.drainAmount_succ
+#print axioms AzerothSpec.Cast.drainAmount_mono_level
+#print axioms AzerothSpec.Cast.canPayDrain_health_exact
+#print axioms AzerothSpec.Cast.canPayDrain_health_succ
+#print axioms AzerothSpec.Cast.canPayDrain_nonhealth_exact
+#print axioms AzerothSpec.Cast.canPayDrain_nonhealth_short
+#print axioms AzerothSpec.Cast.canPayDrain_nonhealth_of_nonpos
+#print axioms AzerothSpec.Cast.updateChannel_unknown_spell
+#print axioms AzerothSpec.Cast.updateChannel_dead_target
+#print axioms AzerothSpec.Cast.updateChannel_frozen_noDistLimit
+#print axioms AzerothSpec.Cast.updateChannel_out_of_range
+#print axioms AzerothSpec.Cast.updateChannel_range_exact_survives
+#print axioms AzerothSpec.Cast.updateChannel_boundary_at
+#print axioms AzerothSpec.Cast.updateChannel_boundary_pred
+#print axioms AzerothSpec.Cast.updateChannel_fizzle_before_natural
+#print axioms AzerothSpec.Cast.updateChannel_paid_drain
+#print axioms AzerothSpec.Cast.updateChannel_zero_drain_no_fizzle
+#print axioms AzerothSpec.Cast.updateCast_preparing
+#print axioms AzerothSpec.Cast.updateCast_channeling
+#print axioms AzerothSpec.Cast.cancelCast_channeling
+#print axioms AzerothSpec.Cast.cancelCast_preparing
+
+/-! ## Aura theorems, AU-1..AU-6 + CS-9 holder half (`AzerothSpec.AuraTheorems`) -/
+
+#print axioms AzerothSpec.Aura.aura_ids
+#print axioms AzerothSpec.Aura.excTmr26_record
+#print axioms AzerothSpec.Aura.enumerate_go_length
+#print axioms AzerothSpec.Aura.enumerate_length
+#print axioms AzerothSpec.Aura.enumerate_go_fst_bounds
+#print axioms AzerothSpec.Aura.enumerate_fst_lt
+#print axioms AzerothSpec.Aura.periodic_type_pins
+#print axioms AzerothSpec.Aura.isPeriodic_iff
+#print axioms AzerothSpec.Aura.isPeriodic_of_period_zero
+#print axioms AzerothSpec.Aura.periodicEffect_isPeriodic
+#print axioms AzerothSpec.Aura.newEffectState_haunt
+#print axioms AzerothSpec.Aura.newEffectState_periodic
+#print axioms AzerothSpec.Aura.newEffectState_inert
+#print axioms AzerothSpec.Aura.newEffectState_timer_eq_period
+#print axioms AzerothSpec.Aura.initialDuration_zero_raw
+#print axioms AzerothSpec.Aura.initialDuration_neg_raw
+#print axioms AzerothSpec.Aura.initialDuration_suppressed
+#print axioms AzerothSpec.Aura.initialDuration_modded
+#print axioms AzerothSpec.Aura.newHolder_of_none
+#print axioms AzerothSpec.Aura.newHolder_of_all_none
+#print axioms AzerothSpec.Aura.newHolder_of_some
+#print axioms AzerothSpec.Aura.refreshHolder_duration
+#print axioms AzerothSpec.Aura.refreshHolder_effects
+#print axioms AzerothSpec.Aura.refreshHolder_idem
+#print axioms AzerothSpec.Aura.refreshHolder_ge_of_le
+#print axioms AzerothSpec.Aura.refreshFirst_nil
+#print axioms AzerothSpec.Aura.refreshFirst_head_match
+#print axioms AzerothSpec.Aura.refreshFirst_head_no_match
+#print axioms AzerothSpec.Aura.refreshFirst_none_of_no_match
+#print axioms AzerothSpec.Aura.refreshFirst_length
+#print axioms AzerothSpec.Aura.refreshFirst_first_only_pin
+#print axioms AzerothSpec.Aura.tickEffect_of_not_periodic
+#print axioms AzerothSpec.Aura.tickEffect_ticked_iff
+#print axioms AzerothSpec.Aura.tickEffect_of_fired
+#print axioms AzerothSpec.Aura.tickEffect_of_not_fired
+#print axioms AzerothSpec.Aura.tickEffect_ticks_le_succ
+#print axioms AzerothSpec.Aura.tickEffect_fresh_exact
+#print axioms AzerothSpec.Aura.tickEffect_fresh_pred
+#print axioms AzerothSpec.Aura.tickEffect_deep_overshoot
+#print axioms AzerothSpec.Aura.tickHolder_duration
+#print axioms AzerothSpec.Aura.tickHolder_expired_iff
+#print axioms AzerothSpec.Aura.tickHolder_fixture_boundaries
+#print axioms AzerothSpec.Aura.tickHolder_permanent
+#print axioms AzerothSpec.Aura.tickHolder_expired_mono_diff
+#print axioms AzerothSpec.Aura.tickHolder_expired_anti_duration
+#print axioms AzerothSpec.Aura.tickHolder_preserves
+#print axioms AzerothSpec.Aura.tickHolder_ticks_length_le
+#print axioms AzerothSpec.Aura.tickHolder_expires_and_ticks_pin
+#print axioms AzerothSpec.Aura.updateUnitAuras_dead
+#print axioms AzerothSpec.Aura.updateUnitAuras_nil
+#print axioms AzerothSpec.Aura.updateUnitAuras_fixture_boundaries
+#print axioms AzerothSpec.Aura.updateUnitAuras_removal_back_to_front_pin
+#print axioms AzerothSpec.Aura.updateUnitAuras_ticks_before_sweep_pin
+#print axioms AzerothSpec.Aura.updateUnitAuras_survivors_pin
+#print axioms AzerothSpec.Aura.orphanSweep_nil
+#print axioms AzerothSpec.Aura.orphanSweep_pins
+#print axioms AzerothSpec.Aura.sweepOrder_perm
+#print axioms AzerothSpec.Aura.sweepOrder_length
+#print axioms AzerothSpec.Aura.sweepOrder_mem_iff
+#print axioms AzerothSpec.Aura.sweepOrder_pairwise_desc
+#print axioms AzerothSpec.Aura.sweepOrder_pins
+#print axioms AzerothSpec.Aura.updateAuras_nil
+#print axioms AzerothSpec.Aura.updateAuras_dead_unit
+#print axioms AzerothSpec.Aura.updateAuras_removals_length
+#print axioms AzerothSpec.Aura.updateAuras_two_units_pin
+#print axioms AzerothSpec.Aura.mapTickPhaseOrder_eq
+#print axioms AzerothSpec.Aura.shortenHolder_duration
+#print axioms AzerothSpec.Aura.shortenHolder_preserves
+#print axioms AzerothSpec.Aura.shortenHolder_duration_nonneg
+#print axioms AzerothSpec.Aura.shortenHolder_duration_anti_delay
+#print axioms AzerothSpec.Aura.shortenHolder_duration_le
+#print axioms AzerothSpec.Aura.shortenHolder_nonperiodic_single
+#print axioms AzerothSpec.Aura.shortenHolder_periodic_single
+#print axioms AzerothSpec.Aura.shortenHolder_to_zero_periodic_timer
+#print axioms AzerothSpec.Aura.delayAuraHolders_length
+#print axioms AzerothSpec.Aura.delayAuraHolders_of_no_match
+#print axioms AzerothSpec.Aura.delayAuraHolders_match_single
+#print axioms AzerothSpec.Aura.delayAuraHolders_permanent_skipped

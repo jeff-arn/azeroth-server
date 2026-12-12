@@ -1,0 +1,439 @@
+import Mathlib.Tactic
+import AzerothSpec.Swing
+import AzerothSpec.TimerTheorems
+
+/-!
+Swing timer theorems (timers seam, slice W3-s3) — proven
+properties of the model in `AzerothSpec.Swing` (reqs SW-1..SW-4,
+`docs/spec-mapping.md`).
+
+Every theorem here is about the Lean model only. No result assumes
+anything about Rust or C++ code: fidelity of the model is
+established by the slice-W3-s4 golden traces, not by extra
+assumptions in this file. The audit for every theorem below lives
+in `AzerothSpec.TimerAxiomAudit` (`#print axioms`).
+
+Named exceptions stay named, never closed. Two theorems here pin
+modeled divergences deliberately: both timers at zero swing on one
+tick with no 200 ms separation (EXC-TMR-2, at
+`updateMelee_both_swing`), and the off-hand cannot swing unless
+the main hand did (the off-hand gating parity candidate found in
+W3-s2, filed as its own issue, at
+`updateMelee_offhand_gated_by_main`). EXC-TMR-5 is pinned at
+`attackStart`.
+-/
+namespace AzerothSpec.Swing
+
+/-- Fixture: every melee gate passes, dual-wielding, with distinct
+main/off attack-time fields. Branch theorems specialize it by
+flipping one field. -/
+def readyInputs : MeleeInputs where
+  hasVictim := true
+  attackerAlive := true
+  victimAlive := true
+  castOccupied := false
+  meleeBlocked := false
+  canReach := true
+  haveOffhand := true
+  mainField := 2000
+  offField := 1500
+
+/-! ## Recorded constants -/
+
+/-- The default swing interval stays 2000 ms. -/
+theorem defaultAttackTimeMs_eq : defaultAttackTimeMs = 2000 := rfl
+
+/-- The EXC-TMR-2 separation value stays exactly the named 200 ms
+record (C++ only; never applied by the model). -/
+theorem excTmr2AttackDisplayDelayMs_eq :
+    excTmr2AttackDisplayDelayMs = 200 := rfl
+
+/-- The four haste aura-type ids and the HASTE spell-mod op id. -/
+theorem haste_ids :
+    auraModAttackSpeed = 9 ∧ auraModMeleeHaste = 138 ∧
+      auraModRangedHaste = 140 ∧ auraModRangedAmmoHaste = 141 ∧
+      spellmodHaste = 23 := ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-! ## SW-1 decrement (`tickTimers`) -/
+
+/-- SW-1 main component: the saturating decrement. -/
+theorem tickTimers_main (s : SwingTimers) (d : Nat) :
+    (tickTimers s d).main = Timer.tickNat s.main d := rfl
+
+/-- SW-1 off component. -/
+theorem tickTimers_off (s : SwingTimers) (d : Nat) :
+    (tickTimers s d).off = Timer.tickNat s.off d := rfl
+
+/-- A zero-length tick changes neither timer. -/
+theorem tickTimers_zero_diff (s : SwingTimers) :
+    tickTimers s 0 = s := by
+  cases s
+  rfl
+
+/-- Successive ticks compose into one tick of the summed length,
+for both timers at once. -/
+theorem tickTimers_add (s : SwingTimers) (a b : Nat) :
+    tickTimers (tickTimers s a) b = tickTimers s (a + b) := by
+  cases s
+  simp [tickTimers, Timer.tickNat_add]
+
+/-- Neither timer ever grows under a tick. -/
+theorem tickTimers_le (s : SwingTimers) (d : Nat) :
+    (tickTimers s d).main ≤ s.main ∧ (tickTimers s d).off ≤ s.off :=
+  ⟨Timer.tickNat_le _ _, Timer.tickNat_le _ _⟩
+
+/-- Main readiness after a tick is exactly the boundary test. -/
+theorem mainReady_tickTimers_iff {s : SwingTimers} {d : Nat} :
+    mainReady (tickTimers s d) = true ↔ s.main ≤ d := by
+  simp only [mainReady, tickTimers_main, Timer.readyNat_tickNat_iff]
+
+/-- Off readiness after a tick is exactly the boundary test. -/
+theorem offReady_tickTimers_iff {s : SwingTimers} {d : Nat} :
+    offReady (tickTimers s d) = true ↔ s.off ≤ d := by
+  simp only [offReady, tickTimers_off, Timer.readyNat_tickNat_iff]
+
+/-- Exact schedule: ticking by exactly the main remainder makes
+the main hand ready on this tick. -/
+theorem tickTimers_exact_main (s : SwingTimers) :
+    mainReady (tickTimers s s.main) = true := by
+  rw [mainReady_tickTimers_iff]
+
+/-- One millisecond short of the main schedule leaves exactly one
+millisecond and no readiness. -/
+theorem tickTimers_pred_main {s : SwingTimers} (h : 0 < s.main) :
+    (tickTimers s (s.main - 1)).main = 1 ∧
+      mainReady (tickTimers s (s.main - 1)) = false := by
+  have hm1 : (tickTimers s (s.main - 1)).main = 1 :=
+    Timer.tickNat_pred h
+  exact ⟨hm1, by simp [mainReady, Timer.readyNat, hm1]⟩
+
+/-- Duration monotonicity across the pair: componentwise longer
+timers stay componentwise longer under the same tick. -/
+theorem tickTimers_mono {s t : SwingTimers} {d : Nat}
+    (hm : s.main ≤ t.main) (ho : s.off ≤ t.off) :
+    (tickTimers s d).main ≤ (tickTimers t d).main ∧
+      (tickTimers s d).off ≤ (tickTimers t d).off :=
+  ⟨Timer.tickNat_mono_t hm, Timer.tickNat_mono_t ho⟩
+
+/-! ## Combat entry (`attackStart`, EXC-TMR-5) -/
+
+/-- Switching victims keeps both timers. -/
+theorem attackStart_of_hadVictim (s : SwingTimers) :
+    attackStart s true = s := by
+  simp [attackStart]
+
+/-- Entering combat from no victim zeroes the main timer and
+leaves the off timer alone (EXC-TMR-5 pin: C++ instead delays the
+off-hand; the modeled Rust side is what is proven here). -/
+theorem attackStart_of_noVictim (s : SwingTimers) :
+    attackStart s false = { s with main := 0 } ∧
+      (attackStart s false).off = s.off := by
+  simp [attackStart]
+
+/-! ## SW-2 swing interval (`swingTimeMs`) -/
+
+/-- A non-positive attack-time field takes the 2000 ms default. -/
+theorem swingTimeMs_of_nonpos {field : Rat} (h : field ≤ 0) :
+    swingTimeMs field = defaultAttackTimeMs := by
+  unfold swingTimeMs
+  rw [ite_eq_right (by linarith)]
+
+/-- A positive field truncates to whole milliseconds. -/
+theorem swingTimeMs_of_pos {field : Rat} (h : 0 < field) :
+    swingTimeMs field = Timer.truncToNat field := by
+  unfold swingTimeMs
+  rw [ite_eq_left h]
+
+/-- Pins: the default itself, a zero field, and truncation of a
+fractional field. -/
+theorem swingTimeMs_pins :
+    swingTimeMs 2000 = 2000 ∧ swingTimeMs 0 = 2000 ∧
+      swingTimeMs (3 / 2 : Rat) = 1 := by
+  refine ⟨?_, ?_, ?_⟩ <;>
+    norm_num [swingTimeMs, Timer.truncToNat, Timer.ratFloor,
+      defaultAttackTimeMs]
+
+/-! ## SW-3 haste (`hasteFactor`, `hastePcts`, `refreshAttackTimes`) -/
+
+/-- A zero haste amount is neutral. -/
+theorem hasteFactor_zero : hasteFactor 0 = 1 := by
+  simp [hasteFactor]
+
+/-- Positive branch equation. -/
+theorem hasteFactor_of_pos {amt : Int} (h : 0 < amt) :
+    hasteFactor amt = 100 / (100 + (amt : Rat)) := by
+  unfold hasteFactor
+  rw [ite_eq_left h]
+
+/-- Negative branch equation. -/
+theorem hasteFactor_of_neg {amt : Int} (h : amt < 0) :
+    hasteFactor amt = (100 - (amt : Rat)) / 100 := by
+  unfold hasteFactor
+  rw [ite_eq_right (by omega), ite_eq_left h]
+
+/-- Haste speeds swings up: a positive amount gives a multiplier
+strictly inside `(0, 1)`. -/
+theorem hasteFactor_pos_bounds {amt : Int} (h : 0 < amt) :
+    0 < hasteFactor amt ∧ hasteFactor amt < 1 := by
+  rw [hasteFactor_of_pos h]
+  have hamt : (0 : Rat) < (amt : Rat) := by exact_mod_cast h
+  have hden : (0 : Rat) < 100 + (amt : Rat) := by linarith
+  constructor
+  · positivity
+  · rw [div_lt_one hden]
+    linarith
+
+/-- A negative amount is a slow: the multiplier is strictly above
+`1`. -/
+theorem hasteFactor_neg_gt_one {amt : Int} (h : amt < 0) :
+    1 < hasteFactor amt := by
+  rw [hasteFactor_of_neg h]
+  have hamt : ((amt : Rat)) < 0 := by exact_mod_cast h
+  rw [one_lt_div (by norm_num : (0 : Rat) < 100)]
+  linarith
+
+/-- The multiplier is positive at every amount, so folding haste
+effects can never zero or negate a swing interval through the pct
+triple. -/
+theorem hasteFactor_pos (amt : Int) : 0 < hasteFactor amt := by
+  rcases lt_trichotomy amt 0 with h | h | h
+  · have h1 := hasteFactor_neg_gt_one h
+    linarith
+  · subst h
+    rw [hasteFactor_zero]
+    norm_num
+  · exact (hasteFactor_pos_bounds h).1
+
+/-- More haste is monotone the right way on the positive branch: a
+larger positive amount gives a smaller (faster) multiplier. -/
+theorem hasteFactor_anti_of_pos {a b : Int} (ha : 0 < a)
+    (hab : a ≤ b) : hasteFactor b ≤ hasteFactor a := by
+  have hb : 0 < b := by omega
+  rw [hasteFactor_of_pos ha, hasteFactor_of_pos hb]
+  have haR : (0 : Rat) < 100 + (a : Rat) := by
+    have : (0 : Rat) < (a : Rat) := by exact_mod_cast ha
+    linarith
+  have hbR : (0 : Rat) < 100 + (b : Rat) := by
+    have : (0 : Rat) < (b : Rat) := by exact_mod_cast hb
+    linarith
+  have hle : (a : Rat) ≤ (b : Rat) := by exact_mod_cast hab
+  gcongr
+
+/-- No held effects means the neutral pct triple. -/
+theorem hastePcts_nil : hastePcts [] = neutralPct := rfl
+
+/-- One attack-speed effect hastes all three slots by its factor. -/
+theorem hastePcts_single_attackSpeed (amt : Int) :
+    hastePcts [(auraModAttackSpeed, amt)] =
+      { main := hasteFactor amt, off := hasteFactor amt,
+        ranged := hasteFactor amt } := by
+  simp [hastePcts, hasteStep, neutralPct, auraModAttackSpeed,
+    auraModMeleeHaste, auraModRangedHaste, auraModRangedAmmoHaste]
+
+/-- Melee haste never touches the ranged slot. -/
+theorem hasteStep_melee_ranged (p : AttackSpeedPct) (amt : Int) :
+    (hasteStep p auraModMeleeHaste amt).ranged = p.ranged := by
+  simp [hasteStep, auraModAttackSpeed, auraModMeleeHaste,
+    auraModRangedHaste, auraModRangedAmmoHaste]
+
+/-- An aura type routed nowhere leaves the triple untouched. -/
+theorem hasteStep_of_unrouted {p : AttackSpeedPct} {t : Nat}
+    (amt : Int)
+    (h9 : t ≠ auraModAttackSpeed) (h138 : t ≠ auraModMeleeHaste)
+    (h140 : t ≠ auraModRangedHaste) (h141 : t ≠ auraModRangedAmmoHaste) :
+    hasteStep p t amt = p := by
+  cases p
+  simp [hasteStep, h9, h138, h140, h141]
+
+/-- The neutral triple really is all ones. -/
+theorem neutralPct_fields :
+    neutralPct.main = 1 ∧ neutralPct.off = 1 ∧ neutralPct.ranged = 1 :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- Rescale skips: equal pcts, a zero old pct, and a zero field
+each leave the slot alone. -/
+theorem rescaleSlot_skips (cur old new : Rat) :
+    rescaleSlot cur old old = cur ∧ rescaleSlot cur 0 new = cur ∧
+      rescaleSlot 0 old new = 0 := by
+  simp [rescaleSlot]
+
+/-- Rescale active branch: the old-to-new ratio. -/
+theorem rescaleSlot_of_active {cur old new : Rat}
+    (h1 : old ≠ 0) (h2 : old ≠ new) (h3 : cur ≠ 0) :
+    rescaleSlot cur old new = cur / old * new := by
+  unfold rescaleSlot
+  simp [h1, h2, h3]
+
+/-- An unchanged pct triple leaves every attack-time field alone. -/
+theorem refreshAttackTimes_of_eq (fields : AttackTimeFields)
+    (p : AttackSpeedPct) : refreshAttackTimes fields p p = fields := by
+  simp [refreshAttackTimes]
+
+/-- A changed triple rescales the main field through the slot
+ratio. -/
+theorem refreshAttackTimes_main {fields : AttackTimeFields}
+    {old new : AttackSpeedPct} (h : old ≠ new) :
+    (refreshAttackTimes fields old new).main =
+      rescaleSlot fields.main old.main new.main := by
+  simp [refreshAttackTimes, h]
+
+/-! ## SW-2 + SW-4 melee step (`updateMelee`) -/
+
+/-- The idle outcome keeps the timers and reports nothing. -/
+theorem meleeIdle_fields (s : SwingTimers) :
+    (meleeIdle s).timers = s ∧ (meleeIdle s).mainSwung = false ∧
+      (meleeIdle s).offSwung = false ∧ (meleeIdle s).stopped = false :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- No victim: idle, timers untouched. -/
+theorem updateMelee_of_noVictim {s : SwingTimers}
+    {inp : MeleeInputs} (h : inp.hasVictim = false) :
+    updateMelee s inp = meleeIdle s := by
+  simp [updateMelee, h]
+
+/-- Either side dead: stopped, and the timers are untouched
+(`attack_stop` never writes them). -/
+theorem updateMelee_of_dead {s : SwingTimers} {inp : MeleeInputs}
+    (hv : inp.hasVictim = true)
+    (hd : inp.attackerAlive = false ∨ inp.victimAlive = false) :
+    updateMelee s inp = { meleeIdle s with stopped := true } := by
+  rcases hd with h | h <;> simp [updateMelee, hv, h]
+
+/-- SW-4: a cast in the current-cast slot blocks every swing, and
+the step itself writes no timer (SW-1 keeps ticking underneath, so
+the held swing is due the tick the cast ends). -/
+theorem updateMelee_of_castOccupied {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = true) :
+    updateMelee s inp = meleeIdle s := by
+  simp [updateMelee, hv, ha, hva, hc]
+
+/-- The script/fleeing block is likewise a pure idle. -/
+theorem updateMelee_of_meleeBlocked {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = true) :
+    updateMelee s inp = meleeIdle s := by
+  simp [updateMelee, hv, ha, hva, hc, hb]
+
+/-- Out of reach with a ready main timer: idle, and the ready
+timer is left at zero for the next tick (EXC-TMR-6 pin: no
+`DelayAutoAttacks` push-out in the modeled Rust side). -/
+theorem updateMelee_of_not_canReach {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hr : inp.canReach = false) :
+    updateMelee s inp = meleeIdle s := by
+  simp [updateMelee, hv, ha, hva, hc, hb, hr]
+
+/-- PARITY CANDIDATE (found in W3-s2, own issue JEF-321, modeled
+as-is and proven here, not smoothed): with the main timer unready
+the whole step idles even when the off-hand timer is at zero, an
+off-hand weapon is present, and the victim is in reach — the
+off-hand can only swing on a main-swing tick. C++ fires the hands
+independently. -/
+theorem updateMelee_offhand_gated_by_main {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true) (_hof : inp.haveOffhand = true)
+    (hm : s.main ≠ 0) (_ho : s.off = 0) :
+    updateMelee s inp = meleeIdle s ∧
+      (updateMelee s inp).offSwung = false := by
+  have hmr : mainReady s = false := by
+    simp [mainReady, Timer.readyNat, hm]
+  simp [updateMelee, meleeIdle, hv, ha, hva, hc, hb, hre, hmr]
+
+/-- Main swing: with every gate open and the main timer ready, the
+main timer resets to the field interval and the swing reports. -/
+theorem updateMelee_main_swing {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true) (hm : s.main = 0) :
+    (updateMelee s inp).mainSwung = true ∧
+      (updateMelee s inp).timers.main = swingTimeMs inp.mainField ∧
+      (updateMelee s inp).stopped = false := by
+  have hmr : mainReady s = true := by
+    simp [mainReady, Timer.readyNat, hm]
+  cases hofh : inp.haveOffhand <;> cases hor : offReady s <;>
+    simp [updateMelee, hv, ha, hva, hc, hb, hre, hmr, hofh, hor]
+
+/-- Both-ready: the off-hand swings on the same tick and resets
+to its own field interval (EXC-TMR-2 pin: no separation push on
+the modeled Rust side). -/
+theorem updateMelee_both_swing {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true) (hof : inp.haveOffhand = true)
+    (hm : s.main = 0) (ho : s.off = 0) :
+    (updateMelee s inp).mainSwung = true ∧
+      (updateMelee s inp).offSwung = true ∧
+      (updateMelee s inp).timers.main = swingTimeMs inp.mainField ∧
+      (updateMelee s inp).timers.off = swingTimeMs inp.offField := by
+  have hmr : mainReady s = true := by
+    simp [mainReady, Timer.readyNat, hm]
+  have hor : offReady s = true := by
+    simp [offReady, Timer.readyNat, ho]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
+
+/-- Without an off-hand weapon the off timer is never reset by a
+main swing and never reports. -/
+theorem updateMelee_no_offhand {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true) (hof : inp.haveOffhand = false)
+    (hm : s.main = 0) :
+    (updateMelee s inp).offSwung = false ∧
+      (updateMelee s inp).timers.off = s.off := by
+  have hmr : mainReady s = true := by
+    simp [mainReady, Timer.readyNat, hm]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr]
+
+/-- An unready off timer likewise stays untouched on a main
+swing. -/
+theorem updateMelee_off_not_ready {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true) (hof : inp.haveOffhand = true)
+    (hm : s.main = 0) (ho : s.off ≠ 0) :
+    (updateMelee s inp).offSwung = false ∧
+      (updateMelee s inp).timers.off = s.off := by
+  have hmr : mainReady s = true := by
+    simp [mainReady, Timer.readyNat, hm]
+  have hor : offReady s = false := by
+    simp [offReady, Timer.readyNat, ho]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
+
+/-! ## Full AI tick (`updateAiStep`): scheduling exactness -/
+
+/-- The full tick is decrement-then-melee by definition. -/
+theorem updateAiStep_eq (s : SwingTimers) (d : Nat)
+    (inp : MeleeInputs) :
+    updateAiStep s d inp = updateMelee (tickTimers s d) inp := rfl
+
+/-- Exact schedule end to end: a tick of exactly the main
+remainder decrements to zero and swings on that same tick. -/
+theorem updateAiStep_exact_schedule (s : SwingTimers) :
+    (updateAiStep s s.main readyInputs).mainSwung = true := by
+  have hm0 : (tickTimers s s.main).main = 0 := Timer.tickNat_self _
+  have h := updateMelee_main_swing (s := tickTimers s s.main)
+    (inp := readyInputs) rfl rfl rfl rfl rfl rfl hm0
+  exact h.1
+
+/-- One millisecond short end to end: no swing, and the main timer
+sits at exactly one. -/
+theorem updateAiStep_pred_schedule {s : SwingTimers}
+    (h : 0 < s.main) :
+    (updateAiStep s (s.main - 1) readyInputs).mainSwung = false ∧
+      (updateAiStep s (s.main - 1) readyInputs).timers.main = 1 := by
+  have hp := tickTimers_pred_main h
+  simp [updateAiStep, updateMelee, readyInputs, hp.2, hp.1,
+    meleeIdle]
+
+end AzerothSpec.Swing
