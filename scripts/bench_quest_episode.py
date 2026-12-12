@@ -104,6 +104,7 @@ def run_leg(
     tag: str,
     quest_timeout_min: float,
     outcomes: Path,
+    pet_arrange: str = "",
 ) -> int:
     quest = quests[quest_id]
     giver, turnin, hotspot, gather_entries = episode_args(quest)
@@ -132,6 +133,8 @@ def run_leg(
         cmd += [f"--hotspot={hotspot}"]
     if gather_entries:
         cmd += [f"--gather-entries={gather_entries}"]
+    if pet_arrange:
+        cmd += [f"--pet-arrange={pet_arrange}"]
     wall_start = time.time()
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO_ROOT)
     wall_s = time.time() - wall_start
@@ -193,6 +196,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="print the episode set and exit")
     parser.add_argument("--quest-timeout-min", type=float, default=20.0)
     parser.add_argument("--outcomes", default="", help="outcomes JSONL path")
+    parser.add_argument(
+        "--pet-arrange",
+        default="",
+        help="hunter pet row pre-boot, e.g. 1765,11 (entry,level); cleared post-stop",
+    )
     args = parser.parse_args(argv)
 
     quests = load_zone()
@@ -215,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     tag = f"q103-{args.cls}"
     failures = 0
     for qid in quest_ids:
-        code = run_leg(bot, guid, qid, quests, tag, args.quest_timeout_min, outcomes)
+        code = run_leg(bot, guid, qid, quests, tag, args.quest_timeout_min, outcomes, args.pet_arrange)
         if code != 0:
             failures += 1
     print(f"[episode] done: {len(quest_ids)} legs, {failures} nonzero exits")

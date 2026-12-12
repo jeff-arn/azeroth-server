@@ -3838,6 +3838,30 @@ impl World {
             return;
         }
         let guid = player_guid(guid_low);
+        // JEF-84 runtime morph: complete the bot's level-dependent
+        // state (trainer spells by level, level-banded weapon fills)
+        // before the spellbook resolves below, so the kit reflects
+        // morphed spells on the first tick. Additive-only and
+        // idempotent: a bot that already knows its spells and holds
+        // weapons morphs to a no-op.
+        let morph = self
+            .maps
+            .get_mut(&map_key)
+            .map(|map| map.morph_bot_at_login(guid));
+        if let Some(morph) = morph {
+            // Minimal: one line per bot login, matching the `bots
+            // loaded` precedent; Detail file logs would drop it on
+            // bench configs, and this line is the login-morph evidence.
+            self.log.out(
+                Level::Minimal,
+                &format!(
+                    "[BotMorph] bot {guid_low} level {} spells_learned={} gear_granted={:?}",
+                    morph.level,
+                    morph.spells_learned.len(),
+                    morph.gear_granted,
+                ),
+            );
+        }
         let resolved = self.maps.get(&map_key).and_then(|map| {
             let player = map.player(guid)?;
             let class_id = player.unit.class();

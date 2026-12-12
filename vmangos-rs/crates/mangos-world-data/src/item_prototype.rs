@@ -229,6 +229,12 @@ impl ItemPrototypes {
         self.by_entry.get(&entry)
     }
 
+    /// Full-prototype scan for the bot login morph (JEF-84):
+    /// level-banded gear picks need the whole pool, not one entry.
+    pub fn iter(&self) -> impl Iterator<Item = &ItemPrototype> {
+        self.by_entry.values()
+    }
+
     /// Test fixture mutation (mirrors
     /// `from_entries_for_tests` for single rows).
     pub fn insert_for_tests(&mut self, proto: ItemPrototype) {

@@ -383,6 +383,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     host, port, user, password, _ = char_info
     info = f"{host};{port};{user};{password};x"
+    # Leg independence: quest-leg saves persist mid-fight wounds (and
+    # death), so a later boot can spawn at 0 HP and die to the first
+    # hit. Heal the trio pre-boot (values clamp to max at login);
+    # same category as position staging, bench-only.
+    sql(
+        info,
+        args.bench_db,
+        "UPDATE characters SET health = 10000, power1 = 10000, power2 = 10000, "
+        "power3 = 10000, power4 = 10000, power5 = 10000 "
+        "WHERE name IN ('Brannock', 'Selvara', 'Morwyn')",
+    )
     as_found_chances = sql(info, args.bench_db, "SELECT char_guid, chance FROM playerbot")
     staged: dict[str, str] = {}
     pet_guid = ""
@@ -448,6 +459,16 @@ def main(argv: list[str] | None = None) -> int:
             guid_row = sql(info, args.bench_db, f"SELECT guid FROM characters WHERE name = '{args.bot}' LIMIT 1")
             if guid_row.strip().isdigit():
                 sql(info, args.bench_db, f"DELETE FROM corpse WHERE player_guid = {guid_row.strip()}")
+            # A stopped server can leave a bot flagged online; the next
+            # leg must boot fresh, and the end-state check requires
+            # online=0 (slice 4 bench-clean rule). Clear the whole trio:
+            # the bench boots one bot at a time, and a mis-scoped leg
+            # can leave a different bot flagged than --bot names.
+            sql(
+                info,
+                args.bench_db,
+                "UPDATE characters SET online = 0 WHERE name IN ('Brannock', 'Selvara', 'Morwyn')",
+            )
             if pet_guid.strip().isdigit():
                 clear_pet(info, args.bench_db, pet_guid.strip())
         except Exception as exc:  # noqa: BLE001 - report, do not mask

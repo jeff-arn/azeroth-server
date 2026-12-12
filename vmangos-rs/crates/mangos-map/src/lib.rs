@@ -30,6 +30,7 @@ pub mod honor;
 pub mod inventory;
 pub mod loot;
 pub mod map;
+pub mod morph;
 pub mod motion;
 pub mod outdoor_pvp_ep;
 pub mod outdoor_pvp_si;

@@ -61,7 +61,9 @@ fn skill_value_base(player: &Player, skill: u32) -> u32 {
 impl Map {
     /// `IsSpellFitByClassAndRace(spellId)` in its
     /// check-availability form (`pReqlevel == nullptr`).
-    fn is_spell_fit_by_class_and_race(&self, player: &Player, spell_id: u32) -> bool {
+    /// Shared with the bot login morph (JEF-84), which learns
+    /// through the same fit gate the trainer list shows.
+    pub(crate) fn is_spell_fit_by_class_and_race(&self, player: &Player, spell_id: u32) -> bool {
         let race_mask = 1u32 << u32::from(player.unit.race().saturating_sub(1));
         let class_mask = 1u32 << u32::from(player.unit.class().saturating_sub(1));
         let mut any_ability = false;
