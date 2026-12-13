@@ -22,3 +22,6 @@ import AzerothSpec.CombatAxiomAudit
 import AzerothSpec.CombatGen
 import AzerothSpec.StackGate
 import AzerothSpec.RemovalFunnel
+import AzerothSpec.StackGateTheorems
+import AzerothSpec.RemovalFunnelTheorems
+import AzerothSpec.AuraStackAxiomAudit

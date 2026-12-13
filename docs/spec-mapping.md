@@ -368,22 +368,22 @@ Verdict: submodels (StackGate verdict pipeline + mode-indexed RemovalFunnel;
 DoseStack only if EXC-AUR-1 is later fixed). R = aura.rs unless noted.
 
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
-| P-AUR-1 | same-spell diff-caster channeled skip :2233-2235 | Unit.cpp:3378-3380 | `AzerothSpec.StackGate.scanOne` (same-spell arm) via `stackGate`/`gateStep` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-2 | SEPARATE_AURA_PER_CASTER skip :2236-2241 | Unit.cpp:3382-3383 | `AzerothSpec.StackGate.scanOne` + `customSeparateAuraPerCaster` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-3 | same-spell DoT-stack list + ENERGIZE/ex3 gate :2247-2266 | Unit.cpp:3396-3415 | `AzerothSpec.StackGate.sameSpellReplaces` + `dotStackAuras` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-4 | trigger-link mutual skip :2277-2288 | Unit.cpp:3632-3644 | `AzerothSpec.StackGate.scanOne` + `triggersOf` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-5 | passive per-caster rank gate :2291-2302 | Unit.cpp:3647-3666 | `AzerothSpec.StackGate.scanOne` (passive gate, `BlockReason.passiveRank`) + `compareAuraRanks` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-6 | spec per-target/per-caster displace + tables entry.rs:1501-1597 | SpellEntry.h:109-172, SpellEntry.cpp:171-218 | `AzerothSpec.StackGate.isSingleFromPerTarget`, `isSingleFromPerTargetPerCaster`, `compareSpellSpecificAuras`, `scanOne` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-7 | cross-caster rank strongest-wins :2325-2333 | Unit.cpp:3741-3760 | `AzerothSpec.StackGate.isSingleRanksPerTarget` + `scanOne` (`BlockReason.crossRank`) (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-8 | cross-caster buff-rank replace :2369-2405 | Unit.cpp:3769-3786 via SpellMgr.cpp:1203-1207 | `AzerothSpec.StackGate.chainRankCompare` + `isRankReplacementShaped` + `displaceSpells` in `gateStep` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-9 | HoT-per-target promotion :2189-2193+2304 | Unit.cpp:3594-3599+3713-3714 | `AzerothSpec.StackGate.hasHot` promotion in `scanOne` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-10 | dmg-DoT cross-caster coexist (no gate fires) | Unit.cpp:3762-3766 | `AzerothSpec.StackGate.stackGate` = `Verdict.fresh` (no `scanOne` arm fires; `sameSpellReplaces` false) (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-11 | remove-by-(caster,spell) :2344-2361 | Unit.cpp:3817-3831 | `AzerothSpec.RemovalFunnel.removeByCasterSpell` (`lean/AzerothSpec/RemovalFunnel.lean`); survivors `AzerothSpec.Aura.removeHoldersByCasterSpell` (CS-4) | | | |
-| P-AUR-12 | remove-all-by-spell loop :2069-2079 | Unit.cpp:3914-3928 | `AzerothSpec.RemovalFunnel.removeAllBySpell` (`lean/AzerothSpec/RemovalFunnel.lean`) | | | |
-| P-AUR-13 | funnel shape :1848-2033 | Unit.cpp:4023-4084 | `AzerothSpec.RemovalFunnel.removeAtMode`/`removeAt` + `removeCore` + `eventConversions` (CD-9, consumer `AzerothSpec.Cooldown.startEventCooldown`) (`lean/AzerothSpec/RemovalFunnel.lean`) | | | |
-| P-AUR-14 | slot ranges 0..32/32..48 :662-667 | SpellAuras.cpp:6607-6620 | `AzerothSpec.StackGate.slotRange` + `allocSlot` + `freshHeld` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-15 | spec classification entry.rs:1308-1456 | SpellEntry.cpp:13-169 | `AzerothSpec.StackGate.spellSpecific` + `specificByFamily` + `SpellSpecific`/`specificCode` (`lean/AzerothSpec/StackGate.lean`) | | | |
-| P-AUR-16 | single-target save filter :150-207 | Unit.cpp:3974-3988 | `AzerothSpec.RemovalFunnel.savable`/`savableRows` + `singleTargetShape` + `effectMaskOf` (`lean/AzerothSpec/RemovalFunnel.lean`) | | | |
+| P-AUR-1 | same-spell diff-caster channeled skip :2233-2235 | Unit.cpp:3378-3380 | `AzerothSpec.StackGate.scanOne` (same-spell arm) via `stackGate`/`gateStep` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_same_spell_channeled` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-2 | SEPARATE_AURA_PER_CASTER skip :2236-2241 | Unit.cpp:3382-3383 | `AzerothSpec.StackGate.scanOne` + `customSeparateAuraPerCaster` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_same_spell_separate`, `scanOne_same_spell_separate_bits` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-3 | same-spell DoT-stack list + ENERGIZE/ex3 gate :2247-2266 | Unit.cpp:3396-3415 | `AzerothSpec.StackGate.sameSpellReplaces` + `dotStackAuras` (`lean/AzerothSpec/StackGate.lean`) | `sameSpellReplaces_*`, `dotStackAuras_record`, `scanOne_same_spell_replaces`/`_stacks` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-4 | trigger-link mutual skip :2277-2288 | Unit.cpp:3632-3644 | `AzerothSpec.StackGate.scanOne` + `triggersOf` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_trigger_new_to_held`, `scanOne_trigger_held_to_new`, `triggersOf_pin` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-5 | passive per-caster rank gate :2291-2302 | Unit.cpp:3647-3666 | `AzerothSpec.StackGate.scanOne` (passive gate, `BlockReason.passiveRank`) + `compareAuraRanks` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_passive_diff_caster`/`_unchained`/`_weaker_blocks`, `compareAuraRanks_*` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-6 | spec per-target/per-caster displace + tables entry.rs:1501-1597 | SpellEntry.h:109-172, SpellEntry.cpp:171-218 | `AzerothSpec.StackGate.isSingleFromPerTarget`, `isSingleFromPerTargetPerCaster`, `compareSpellSpecificAuras`, `scanOne` (`lean/AzerothSpec/StackGate.lean`) | `isSingleFromPerTarget_*`, `isSingleFromPerTargetPerCaster_*`, `compareSpellSpecificAuras_*`, `scanOne_seal_displaces_pin`, `scanOne_blessing_pins`, `scanOne_snare_pins`, `scanOne_specRank_pin` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-7 | cross-caster rank strongest-wins :2325-2333 | Unit.cpp:3741-3760 | `AzerothSpec.StackGate.isSingleRanksPerTarget` + `scanOne` (`BlockReason.crossRank`) (`lean/AzerothSpec/StackGate.lean`) | `isSingleRanksPerTarget_*`, `scanOne_crossRank_pins` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-8 | cross-caster buff-rank replace :2369-2405 | Unit.cpp:3769-3786 via SpellMgr.cpp:1203-1207 | `AzerothSpec.StackGate.chainRankCompare` + `isRankReplacementShaped` + `displaceSpells` in `gateStep` (`lean/AzerothSpec/StackGate.lean`) | `chainRankCompare_*`, `isRankReplacementShaped_*`, `gateStep_of_buff_block`, `gateStep_block_after_strip_pin` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-9 | HoT-per-target promotion :2189-2193+2304 | Unit.cpp:3594-3599+3713-3714 | `AzerothSpec.StackGate.hasHot` promotion in `scanOne` (`lean/AzerothSpec/StackGate.lean`) | `hasHot_pins`, `scanOne_hot_promotion_pins` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-10 | dmg-DoT cross-caster coexist (no gate fires) | Unit.cpp:3762-3766 | `AzerothSpec.StackGate.stackGate` = `Verdict.fresh` (no `scanOne` arm fires; `sameSpellReplaces` false) (`lean/AzerothSpec/StackGate.lean`) | `scanOne_dot_coexists_pins`, `stackGate_coexist_pins`, `gateStep_landed_no_conflict`, `applyAura_landed_no_conflict`/`_pair_unique` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-11 | remove-by-(caster,spell) :2344-2361 | Unit.cpp:3817-3831 | `AzerothSpec.RemovalFunnel.removeByCasterSpell` (`lean/AzerothSpec/RemovalFunnel.lean`); survivors `AzerothSpec.Aura.removeHoldersByCasterSpell` (CS-4) | `removeByCasterSpell_mem`, `removeByCasterSpell_survivors_base` (cross-model CS-4 agreement) (`RemovalFunnelTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-12 | remove-all-by-spell loop :2069-2079 | Unit.cpp:3914-3928 | `AzerothSpec.RemovalFunnel.removeAllBySpell` (`lean/AzerothSpec/RemovalFunnel.lean`) | `removeAllBySpell_mem`, `displacement_pins` (`RemovalFunnelTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-13 | funnel shape :1848-2033 | Unit.cpp:4023-4084 | `AzerothSpec.RemovalFunnel.removeAtMode`/`removeAt` + `removeCore` + `eventConversions` (CD-9, consumer `AzerothSpec.Cooldown.startEventCooldown`) (`lean/AzerothSpec/RemovalFunnel.lean`) | `removeAtMode_*` (take/drop + singleton removed), `removeCore_fields`, `removeCore_mode_blind`, `funnel_conversions_all`, `eventConversions_*` (`RemovalFunnelTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-14 | slot ranges 0..32/32..48 :662-667 | SpellAuras.cpp:6607-6620 | `AzerothSpec.StackGate.slotRange` + `allocSlot` + `freshHeld` (`lean/AzerothSpec/StackGate.lean`) | `slotRange_pins`, `allocSlot_eq`/`_spec`/`_full_pins`, `freshHeld_fields` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-15 | spec classification entry.rs:1308-1456 | SpellEntry.cpp:13-169 | `AzerothSpec.StackGate.spellSpecific` + `specificByFamily` + `SpellSpecific`/`specificCode` (`lean/AzerothSpec/StackGate.lean`) | `spellSpecific_*_pins`, `specificByFamily_ne_elixir`, `spellSpecific_ne_elixir`, `specificCode_injective` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
+| P-AUR-16 | single-target save filter :150-207 | Unit.cpp:3974-3988 | `AzerothSpec.RemovalFunnel.savable`/`savableRows` + `singleTargetShape` + `effectMaskOf` (`lean/AzerothSpec/RemovalFunnel.lean`) | `savable_eq`, `savable_*_pins`, `savableRows_*`, `singleTargetShape_iff`, `effectMaskOf_*` (`RemovalFunnelTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | |
 
 Aura named exceptions (JEF-345; never silent drift): EXC-AUR-1 no
 stack-on-self/dose (refresh always, stack=1); -2 refresh ignores
@@ -408,6 +408,33 @@ Unresolved: U-AUR-1 server-side cancelable enforcement point; U-AUR-2
 victim-liveness gating upstream of apply; U-AUR-3 seal/elemental-shield
 bodies uncompared; U-AUR-4 C++ EffectDispel count/order unread; U-AUR-5
 Creature.cpp:3807 AURA_BOUNCED context unread.
+
+Slice JEF-347 (aura theorems) landed 259 theorems over that model in
+`StackGateTheorems.lean` (173) and `RemovalFunnelTheorems.lean` (86).
+Holder-set centerpieces: `scanOne_allows_shape` (an allowing scan
+displaces nothing or exactly the scanned pair), `gateStep_landed_shape`,
+and the exclusivity corollaries `gateStep_landed_no_conflict` /
+`gateStep_landed_no_same_pair` / `applyAura_landed_no_conflict` /
+`applyAura_landed_pair_unique` (after a landed application every other
+holder is non-conflicting under `scanOne`, and exactly one holder
+carries the application's pair). Strongest-wins is pinned at
+`compareSpellSpecificAuras_*`, `scanOne_snare_pins`,
+`scanOne_crossRank_pins`, and `stackGate_strongest_wins_pins`, including
+the block-after-strip case (`gateStep_block_after_strip_pin`: the chain
+lower stays removed under a later snare block). Removal totality:
+`removeAtMode_survivors`/`_removed` (take/drop split + singleton),
+index-sweep and predicate characterizations, whole-holder dispel
+(EXC-AUR-21), the mode-blind funnel result (EXC-AUR-22), and CD-9
+totality `funnel_conversions_all` (every public removal's conversions
+are exactly the event fades of its own removed list). Save filter:
+`savable_eq` conjunct form plus veto pins, including the
+DO_NOT_DISPLAY gate-vs-save contrast (EXC-AUR-25). EXC-AUR-1..26 stay
+named at their model definitions; none is closed here.
+Axiom audit (`AuraStackAxiomAudit.lean`, `#print axioms` for all 259):
+149 on [propext], 28 on [propext, Quot.sound], 32 on the full set
+[propext, Classical.choice, Quot.sound], 50 on no axioms; zero
+forbidden axioms. DRT traces and the gate leg are the following slices
+(JEF-348, JEF-349).
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
