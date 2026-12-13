@@ -3,9 +3,10 @@
 # slice CD5, JEF-312; timer seam extension — slice W3-s5, JEF-320; combat
 # seam extension — slice t17k, JEF-340; aura seam extension — slice t17r,
 # JEF-349; loot seam extension — slice t17x, JEF-354; SRP seam
-# extension — slice t18g, JEF-367).
+# extension — slice t18g, JEF-367; opcode seam
+# extension — slice t18l, JEF-379).
 #
-# Nine legs:
+# Ten legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
 #         `sorry` present, so grep for whole-word `sorry`, `admit`, and
 #         `native_decide`, plus any `axiom` declaration. Word matching
@@ -27,7 +28,9 @@
 #         LootRights.lean, LootWindow.lean, LootTheorems.lean,
 #         LootAxiomAudit.lean, LootGen.lean, LootTraceGen.lean),
 #         and the SRP-seam files (Srp.lean, SrpTheorems.lean,
-#         SrpAxiomAudit.lean, SrpGen.lean)
+#         SrpAxiomAudit.lean, SrpGen.lean),
+#         and the opcode-seam files (Opcode.lean, OpcodeTheorems.lean,
+#         OpcodeAxiomAudit.lean, OpcodeGen.lean)
 #         are covered with no per-file list to rot.
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
@@ -38,7 +41,8 @@
 #         `AzerothSpec/AuraStackAxiomAudit.lean`, 259 theorems over
 #         two theorems files and two namespaces;
 #         `AzerothSpec/LootAxiomAudit.lean`, 254 theorems;
-#         `AzerothSpec/SrpAxiomAudit.lean`, 191 theorems) is
+#         `AzerothSpec/SrpAxiomAudit.lean`, 191 theorems;
+#         `AzerothSpec/OpcodeAxiomAudit.lean`, 230 theorems) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long
 #         Cooldown names wrap `depends on axioms:` across lines), and
@@ -100,6 +104,13 @@
 #         (EXPECTED_VECTORS, per-vector verdict diff, byte-stability
 #         of a fresh `srp` re-emission over pipes, non-empty pin hit
 #         lists).
+#   leg10 Opcode table DRT: `lake build oracle`, then `lake exe oracle
+#         opcode` byte-compared against `goldens/opcode.jsonl`, then
+#         the Rust opcode table differential test in required-oracle
+#         mode. The test itself pins the goldens (EXPECTED_VECTORS,
+#         per-vector row/admission/verdict diff, byte-stability of a
+#         fresh `opcode` re-emission over pipes, non-empty pin hit
+#         lists).
 #
 # Residual-warning disposition (leg 2): `lake build` currently emits
 # pre-existing scaffold warnings — the Mathlib module-system note and the
@@ -120,7 +131,7 @@
 # job on every PR and main push, and .githooks/pre-commit runs it for
 # Lean-affecting staged paths.
 #
-# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|all]   (default: all)
+# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|all]   (default: all)
 set -euo pipefail
 
 LEAN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -281,6 +292,8 @@ leg2_axiom_audit() {
         AzerothSpec/LootTheorems.lean:AzerothSpec.Loot
     audit_one Srp AzerothSpec/SrpAxiomAudit.lean "$results" "$log" \
         AzerothSpec/SrpTheorems.lean:AzerothSpec.Srp
+    audit_one Opcode AzerothSpec/OpcodeAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/OpcodeTheorems.lean:AzerothSpec.Opcode
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"
@@ -430,6 +443,28 @@ leg9_srp_vector_drt() {
     pass leg9 "SRP vector DRT green (${summary:-see log})"
 }
 
+leg10_opcode_table_drt() {
+    local log; log="$(log_of leg10)"
+    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+        || fail leg10 "'lake build oracle' failed" "$log"
+    # Oracle opcode mode byte-stability vs the checked-in goldens (the
+    # Rust test re-checks this exe-over-pipes; this step pins the mode
+    # directly).
+    local fresh; fresh="$(log_of leg10-vectors)"
+    (cd "$LEAN_DIR" && lake exe oracle opcode >"$fresh" 2>>"$log") \
+        || fail leg10 "'lake exe oracle opcode' failed" "$log"
+    if ! cmp -s "$fresh" "$LEAN_DIR/goldens/opcode.jsonl"; then
+        echo "opcode emission differs from goldens/opcode.jsonl (first diff):" >>"$log"
+        diff "$fresh" "$LEAN_DIR/goldens/opcode.jsonl" | head -20 >>"$log" || true
+        fail leg10 "oracle opcode emission differs from goldens/opcode.jsonl" "$log"
+    fi
+    (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangosd --lib opcode_table >>"$log" 2>&1) \
+        || fail leg10 "opcode table DRT failed" "$log"
+    local summary
+    summary="$(grep -E 'test result|running 1 test' "$log" | tr '\n' ' ')"
+    pass leg10 "opcode table DRT green (${summary:-see log})"
+}
+
 case "${1:-all}" in
     leg1) leg1_sorry_grep ;;
     leg2) leg2_axiom_audit ;;
@@ -440,6 +475,7 @@ case "${1:-all}" in
     leg7) leg7_aura_stack_trace_drt ;;
     leg8) leg8_loot_trace_drt ;;
     leg9) leg9_srp_vector_drt ;;
-    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt ;;
-    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|all]" >&2; exit 2 ;;
+    leg10) leg10_opcode_table_drt ;;
+    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt; leg10_opcode_table_drt ;;
+    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|all]" >&2; exit 2 ;;
 esac
