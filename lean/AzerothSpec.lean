@@ -33,3 +33,4 @@ import AzerothSpec.LootRolls
 import AzerothSpec.LootWindow
 import AzerothSpec.LootTheorems
 import AzerothSpec.LootAxiomAudit
+import AzerothSpec.LootTraceGen

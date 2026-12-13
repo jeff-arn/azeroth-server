@@ -252,6 +252,9 @@ mod combat_oracle_tests;
 #[cfg(test)]
 mod aura_stack_tests;
 
+#[cfg(test)]
+mod loot_trace_tests;
+
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;
 

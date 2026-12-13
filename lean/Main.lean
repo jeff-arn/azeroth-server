@@ -35,6 +35,7 @@ import AzerothSpec.CooldownGen
 import AzerothSpec.TimerGen
 import AzerothSpec.CombatGen
 import AzerothSpec.AuraStackGen
+import AzerothSpec.LootTraceGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -44,7 +45,8 @@ def main (args : List String) : IO Unit := do
   | ["timer-trace"] => emitTimerTrace
   | ["combat"] => emitCombat
   | ["aura-stack"] => emitAuraStack
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack]")
+  | ["loot"] => emitLoot
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -60,4 +62,7 @@ where
       IO.println line
   emitAuraStack : IO Unit := do
     for line in AzerothSpec.AuraStackGen.auraStackGoldenLines do
+      IO.println line
+  emitLoot : IO Unit := do
+    for line in AzerothSpec.LootTraceGen.lootGoldenLines do
       IO.println line
