@@ -37,3 +37,4 @@ import AzerothSpec.LootTraceGen
 import AzerothSpec.Srp
 import AzerothSpec.SrpTheorems
 import AzerothSpec.SrpAxiomAudit
+import AzerothSpec.SrpGen

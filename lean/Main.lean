@@ -27,6 +27,17 @@ steps (one JSON object per line) for the Rust aura stacking DRT
 (`vmangos-rs/crates/mangos-map/src/aura_stack_tests.rs`); the
 checked-in copy lives at `lean/goldens/aura_stack.jsonl`.
 
+`lake exe oracle loot` prints the loot golden-trace steps (one JSON
+object per line) for the Rust loot trace DRT
+(`vmangos-rs/crates/mangos-map/src/loot_trace_tests.rs`); the
+checked-in copy lives at `lean/goldens/loot.jsonl`.
+
+`lake exe oracle srp` prints the SRP6 handshake golden vectors (one
+JSON object per line) for the Rust SRP vector DRTs
+(`vmangos-rs/crates/mangos-protocol/tests/srp_lean_oracle.rs` and
+`vmangos-rs/crates/mangosd/tests/srp_ra_lean_oracle.rs`); the
+checked-in copy lives at `lean/goldens/srp.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
@@ -36,6 +47,7 @@ import AzerothSpec.TimerGen
 import AzerothSpec.CombatGen
 import AzerothSpec.AuraStackGen
 import AzerothSpec.LootTraceGen
+import AzerothSpec.SrpGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -46,7 +58,8 @@ def main (args : List String) : IO Unit := do
   | ["combat"] => emitCombat
   | ["aura-stack"] => emitAuraStack
   | ["loot"] => emitLoot
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot]")
+  | ["srp"] => emitSrp
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -65,4 +78,7 @@ where
       IO.println line
   emitLoot : IO Unit := do
     for line in AzerothSpec.LootTraceGen.lootGoldenLines do
+      IO.println line
+  emitSrp : IO Unit := do
+    for line in AzerothSpec.SrpGen.srpGoldenLines do
       IO.println line
