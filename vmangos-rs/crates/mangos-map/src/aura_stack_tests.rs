@@ -1,0 +1,2836 @@
+//! Aura stacking differential test (DRT): the Lean stacking model
+//! (`lean/AzerothSpec/StackGate.lean`,
+//! `lean/AzerothSpec/RemovalFunnel.lean`, emitted by
+//! `lean/AzerothSpec/AuraStackGen.lean` as `aura-stack`) replays
+//! holder-set transitions through the real `Map` apply/remove paths,
+//! and every verdict plus the full post-step holder list must agree.
+//!
+//! What is reconstructed, and from what:
+//! * `sync` steps carry the full fixture spell table plus the
+//!   rank-chain table. Every row is cross-checked field-by-field
+//!   against the installed `SpellEntry` (plus `duration_ms` against
+//!   the real DBC read and the chain map for exact equality), so
+//!   fixture drift fails loudly instead of silently.
+//! * `apply` steps run the real [`Map::apply_spell_aura`] (which
+//!   returns `()`), so the verdict is INFERRED from before/after
+//!   holder lists plus pure helpers: the computed duration
+//!   (`calculate_duration_ms` + the real `apply_spell_mod` DURATION
+//!   scan), the real [`Map::chain_rank_compare`] (buff-block arm),
+//!   and the entry's buildable-effect shape (construct guard). Block
+//!   REASONS for scan-level arms ride single-candidate fixtures:
+//!   the exact post-holder match plus a `chain_rank_compare` false
+//!   cross-check pins the scripted arm.
+//! * Removal steps run the real funnel paths (`remove_aura_at_mode`
+//!   per mode, `remove_auras_due_to_spell`, `remove_all_auras`,
+//!   `cancel_aura`, the dispel effect via `apply_effects`,
+//!   `remove_auras_with_interrupt_flags`,
+//!   `remove_spells_causing_aura`, `set_aura_stack_amount`, the
+//!   expiry sweep via `update_auras`, death via `kill_unit`, and
+//!   the channel-end twin `remove_auras_by_caster_spell`).
+//!   Survivors, removed holders (funnel order), CD-9 conversions,
+//!   and the full cooldown store are all diffed.
+//! * `save` steps diff [`Map::player_savable_auras`] rows.
+//!
+//! Diff surface (deliberately integral — the golden carries no
+//! floats): holder `(spell, caster, slot, positive, cancelable,
+//! stack, duration, max)` plus per-slot presence/`(aura, misc)`.
+//! Computed amounts, periods, and periodic timers are AU-seam
+//! state (timer DRT scope), not stacking state. Float-touching
+//! paths stay deterministic by construction: dispel counts via
+//! `bp` override with zeroed die fields, durations exact for small
+//! ints, resist thresholds at 0/200 far from any edge.
+//!
+//! Failing policy: named exclusions (EXC-AUR-*) stay named — a
+//! mismatch panics with the trace/step identity, like the
+//! cooldown/timer/combat DRTs.
+
+use crate::WorldRng;
+use crate::map::{Map, MapConfig};
+use crate::spells::{AuraRemoveMode, CastOptions, CastOutcome, CastTarget};
+use crate::stores::WorldStores;
+use mangos_db::character_load::{CharacterLoad, CharacterRow};
+use mangos_entities::aura::{AuraEffectState, AuraHolder};
+use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+use mangos_entities::unit::UnitBase;
+use mangos_guid::ObjectGuid;
+use mangos_spells::defines::{aura as aura_type, effect, spellmod, target};
+use mangos_spells::entry::{DurationEntry, SpellChainNode, SpellEffectData, SpellEntry};
+use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+use mangos_world_data::player_info::{
+    PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+};
+use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+
+// ---------------------------------------------------------------------------
+// Minimal JSON parser (JSONL goldens; mirrors the cooldown DRT).
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum Json {
+    Null,
+    Bool(bool),
+    Int(i128),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(BTreeMap<String, Json>),
+}
+
+fn parse_json(text: &str) -> Result<Json, String> {
+    let bytes = text.as_bytes();
+    let mut pos = 0usize;
+    skip_ws(bytes, &mut pos);
+    let value = parse_value(bytes, &mut pos)?;
+    skip_ws(bytes, &mut pos);
+    if pos != bytes.len() {
+        return Err(format!("trailing bytes at {pos}"));
+    }
+    Ok(value)
+}
+
+fn skip_ws(bytes: &[u8], pos: &mut usize) {
+    while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+}
+
+fn parse_value(bytes: &[u8], pos: &mut usize) -> Result<Json, String> {
+    skip_ws(bytes, pos);
+    if *pos >= bytes.len() {
+        return Err("unexpected end".to_string());
+    }
+    match bytes[*pos] {
+        b'{' => parse_obj(bytes, pos),
+        b'[' => parse_arr(bytes, pos),
+        b'"' => Ok(Json::Str(parse_string(bytes, pos)?)),
+        b't' => {
+            expect(bytes, pos, "true")?;
+            Ok(Json::Bool(true))
+        }
+        b'f' => {
+            expect(bytes, pos, "false")?;
+            Ok(Json::Bool(false))
+        }
+        b'n' => {
+            expect(bytes, pos, "null")?;
+            Ok(Json::Null)
+        }
+        b'-' | b'0'..=b'9' => parse_int(bytes, pos).map(Json::Int),
+        other => Err(format!("unexpected byte {other} at {pos}")),
+    }
+}
+
+fn expect(bytes: &[u8], pos: &mut usize, word: &str) -> Result<(), String> {
+    if bytes[*pos..].starts_with(word.as_bytes()) {
+        *pos += word.len();
+        Ok(())
+    } else {
+        Err(format!("expected {word} at {pos}"))
+    }
+}
+
+fn parse_obj(bytes: &[u8], pos: &mut usize) -> Result<Json, String> {
+    *pos += 1;
+    let mut map = BTreeMap::new();
+    skip_ws(bytes, pos);
+    if *pos < bytes.len() && bytes[*pos] == b'}' {
+        *pos += 1;
+        return Ok(Json::Obj(map));
+    }
+    loop {
+        skip_ws(bytes, pos);
+        let key = parse_string(bytes, pos)?;
+        skip_ws(bytes, pos);
+        if *pos >= bytes.len() || bytes[*pos] != b':' {
+            return Err(format!("expected ':' at {pos}"));
+        }
+        *pos += 1;
+        let value = parse_value(bytes, pos)?;
+        map.insert(key, value);
+        skip_ws(bytes, pos);
+        if *pos >= bytes.len() {
+            return Err("unterminated object".to_string());
+        }
+        match bytes[*pos] {
+            b',' => *pos += 1,
+            b'}' => {
+                *pos += 1;
+                return Ok(Json::Obj(map));
+            }
+            other => return Err(format!("unexpected byte {other} at {pos}")),
+        }
+    }
+}
+
+fn parse_arr(bytes: &[u8], pos: &mut usize) -> Result<Json, String> {
+    *pos += 1;
+    let mut items = Vec::new();
+    skip_ws(bytes, pos);
+    if *pos < bytes.len() && bytes[*pos] == b']' {
+        *pos += 1;
+        return Ok(Json::Arr(items));
+    }
+    loop {
+        items.push(parse_value(bytes, pos)?);
+        skip_ws(bytes, pos);
+        if *pos >= bytes.len() {
+            return Err("unterminated array".to_string());
+        }
+        match bytes[*pos] {
+            b',' => *pos += 1,
+            b']' => {
+                *pos += 1;
+                return Ok(Json::Arr(items));
+            }
+            other => return Err(format!("unexpected byte {other} at {pos}")),
+        }
+    }
+}
+
+fn parse_string(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
+    *pos += 1;
+    let mut out = String::new();
+    loop {
+        if *pos >= bytes.len() {
+            return Err("unterminated string".to_string());
+        }
+        match bytes[*pos] {
+            b'"' => {
+                *pos += 1;
+                return Ok(out);
+            }
+            b'\\' => {
+                *pos += 1;
+                if *pos >= bytes.len() {
+                    return Err("unterminated escape".to_string());
+                }
+                let escaped = match bytes[*pos] {
+                    b'"' => '"',
+                    b'\\' => '\\',
+                    b'/' => '/',
+                    b'n' => '\n',
+                    b't' => '\t',
+                    b'r' => '\r',
+                    other => return Err(format!("bad escape {other} at {pos}")),
+                };
+                out.push(escaped);
+                *pos += 1;
+            }
+            other => {
+                out.push(other as char);
+                *pos += 1;
+            }
+        }
+    }
+}
+
+fn parse_int(bytes: &[u8], pos: &mut usize) -> Result<i128, String> {
+    let start = *pos;
+    if bytes[*pos] == b'-' {
+        *pos += 1;
+    }
+    while *pos < bytes.len() && bytes[*pos].is_ascii_digit() {
+        *pos += 1;
+    }
+    std::str::from_utf8(&bytes[start..*pos])
+        .map_err(|err| err.to_string())?
+        .parse::<i128>()
+        .map_err(|err| err.to_string())
+}
+
+fn parse_lines(text: &str) -> Result<Vec<Json>, String> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(parse_json)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Golden shapes.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct EffectRow {
+    effect: u32,
+    aura: u32,
+    bp: i32,
+    dice: u32,
+    ta: u32,
+    tb: u32,
+    trig: u32,
+}
+
+#[derive(Debug, Clone)]
+struct SpellRow {
+    id: u32,
+    dispel: u32,
+    attr: u32,
+    ex: u32,
+    ex2: u32,
+    ex3: u32,
+    intr: u32,
+    auraintr: u32,
+    proc_charges: u32,
+    base: u32,
+    stackamt: u32,
+    fx: Vec<EffectRow>,
+    visual: u32,
+    icon: u32,
+    activeicon: u32,
+    fam: u32,
+    famflags: u64,
+    prev: u32,
+    custom: u32,
+    durms: i32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ChainRow {
+    spell: u32,
+    first: u32,
+    rank: u32,
+}
+
+#[derive(Debug, Clone)]
+struct HolderExp {
+    spell: u32,
+    caster: usize,
+    slot: u8,
+    pos: bool,
+    can: bool,
+    stack: u32,
+    dur: i32,
+    max: i32,
+    fx: [Option<(u32, i32)>; 3],
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SaveExp {
+    caster: usize,
+    spell: u32,
+    stack: i32,
+    mask: u8,
+    dur: i32,
+    max: i32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct StoreExp {
+    caster: usize,
+    key: u32,
+    expiry: u32,
+    item: u32,
+    perm: bool,
+    cat: u32,
+    spell: u32,
+}
+
+#[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
+struct Step {
+    id: usize,
+    trace: String,
+    idx: usize,
+    victim: usize,
+    action: String,
+    caster: usize,
+    spell: u32,
+    dur: i32,
+    maxdur: i32,
+    supp: bool,
+    slot: u8,
+    pos: bool,
+    can: bool,
+    stack: u32,
+    fx: Vec<Option<(u32, i32)>>,
+    index: usize,
+    mode: String,
+    misc: i32,
+    count: u32,
+    friendly: bool,
+    resisted: Vec<bool>,
+    flags: u32,
+    except: u32,
+    kind: u32,
+    diff: u32,
+    now: u32,
+    moddur: i32,
+    modop: u32,
+    modamt: i32,
+    modflat: bool,
+    spells: Vec<SpellRow>,
+    chains: Vec<ChainRow>,
+    verdict: String,
+    landed: bool,
+    holders: Vec<HolderExp>,
+    removed: Vec<HolderExp>,
+    conversions: Vec<(usize, u32)>,
+    save: Vec<SaveExp>,
+    store: Vec<StoreExp>,
+    chain_higher: bool,
+    chain_lowers: Vec<u32>,
+}
+
+fn get<'a>(obj: &'a BTreeMap<String, Json>, key: &str) -> Result<&'a Json, String> {
+    obj.get(key).ok_or_else(|| format!("missing key {key}"))
+}
+
+fn as_int(value: &Json) -> Result<i128, String> {
+    match value {
+        Json::Int(n) => Ok(*n),
+        other => Err(format!("expected int, got {other:?}")),
+    }
+}
+
+fn as_bool(value: &Json) -> Result<bool, String> {
+    match value {
+        Json::Bool(b) => Ok(*b),
+        other => Err(format!("expected bool, got {other:?}")),
+    }
+}
+
+fn as_str(value: &Json) -> Result<String, String> {
+    match value {
+        Json::Str(s) => Ok(s.clone()),
+        other => Err(format!("expected string, got {other:?}")),
+    }
+}
+
+fn as_arr(value: &Json) -> Result<&Vec<Json>, String> {
+    match value {
+        Json::Arr(items) => Ok(items),
+        other => Err(format!("expected array, got {other:?}")),
+    }
+}
+
+fn as_obj(value: &Json) -> Result<&BTreeMap<String, Json>, String> {
+    match value {
+        Json::Obj(map) => Ok(map),
+        other => Err(format!("expected object, got {other:?}")),
+    }
+}
+
+fn parse_fx_slot(value: &Json) -> Result<Option<(u32, i32)>, String> {
+    match value {
+        Json::Null => Ok(None),
+        Json::Obj(map) => {
+            let aura = as_int(get(map, "aura")?)? as u32;
+            let misc = as_int(get(map, "misc")?)? as i32;
+            Ok(Some((aura, misc)))
+        }
+        other => Err(format!("expected fx slot, got {other:?}")),
+    }
+}
+
+fn parse_holder(value: &Json) -> Result<HolderExp, String> {
+    let map = as_obj(value)?;
+    let fx_items = as_arr(get(map, "fx")?)?;
+    if fx_items.len() != 3 {
+        return Err(format!(
+            "holder fx must have 3 slots, got {}",
+            fx_items.len()
+        ));
+    }
+    let mut fx = [None; 3];
+    for (slot, item) in fx_items.iter().enumerate() {
+        fx[slot] = parse_fx_slot(item)?;
+    }
+    Ok(HolderExp {
+        spell: as_int(get(map, "spell")?)? as u32,
+        caster: as_int(get(map, "caster")?)? as usize,
+        slot: as_int(get(map, "slot")?)? as u8,
+        pos: as_bool(get(map, "pos")?)?,
+        can: as_bool(get(map, "can")?)?,
+        stack: as_int(get(map, "stack")?)? as u32,
+        dur: as_int(get(map, "dur")?)? as i32,
+        max: as_int(get(map, "max")?)? as i32,
+        fx,
+    })
+}
+
+#[allow(clippy::too_many_lines)]
+fn parse_step(value: &Json) -> Result<Step, String> {
+    let top = as_obj(value)?;
+    let id = as_int(get(top, "id")?)? as usize;
+    let fun = as_str(get(top, "fn")?)?;
+    if fun != "aura_stack_step" {
+        return Err(format!("bad fn {fun}"));
+    }
+    let inj = as_obj(get(top, "in")?)?;
+    let outj = as_obj(get(top, "lean")?)?;
+    let mut spells = Vec::new();
+    if let Ok(raw) = get(inj, "spells") {
+        for item in as_arr(raw)? {
+            let m = as_obj(item)?;
+            let mut fx = Vec::new();
+            for slot in as_arr(get(m, "fx")?)? {
+                let e = as_obj(slot)?;
+                fx.push(EffectRow {
+                    effect: as_int(get(e, "effect")?)? as u32,
+                    aura: as_int(get(e, "aura")?)? as u32,
+                    bp: as_int(get(e, "bp")?)? as i32,
+                    dice: as_int(get(e, "dice")?)? as u32,
+                    ta: as_int(get(e, "ta")?)? as u32,
+                    tb: as_int(get(e, "tb")?)? as u32,
+                    trig: as_int(get(e, "trig")?)? as u32,
+                });
+            }
+            spells.push(SpellRow {
+                id: as_int(get(m, "id")?)? as u32,
+                dispel: as_int(get(m, "dispel")?)? as u32,
+                attr: as_int(get(m, "attr")?)? as u32,
+                ex: as_int(get(m, "ex")?)? as u32,
+                ex2: as_int(get(m, "ex2")?)? as u32,
+                ex3: as_int(get(m, "ex3")?)? as u32,
+                intr: as_int(get(m, "intr")?)? as u32,
+                auraintr: as_int(get(m, "auraintr")?)? as u32,
+                proc_charges: as_int(get(m, "proc")?)? as u32,
+                base: as_int(get(m, "base")?)? as u32,
+                stackamt: as_int(get(m, "stackamt")?)? as u32,
+                fx,
+                visual: as_int(get(m, "visual")?)? as u32,
+                icon: as_int(get(m, "icon")?)? as u32,
+                activeicon: as_int(get(m, "activeicon")?)? as u32,
+                fam: as_int(get(m, "fam")?)? as u32,
+                famflags: as_int(get(m, "famflags")?)? as u64,
+                prev: as_int(get(m, "prev")?)? as u32,
+                custom: as_int(get(m, "custom")?)? as u32,
+                durms: as_int(get(m, "durms")?)? as i32,
+            });
+        }
+    }
+    let mut chains = Vec::new();
+    if let Ok(raw) = get(inj, "chains") {
+        for item in as_arr(raw)? {
+            let m = as_obj(item)?;
+            chains.push(ChainRow {
+                spell: as_int(get(m, "spell")?)? as u32,
+                first: as_int(get(m, "first")?)? as u32,
+                rank: as_int(get(m, "rank")?)? as u32,
+            });
+        }
+    }
+    let mut fx_in = Vec::new();
+    for item in as_arr(get(inj, "fx")?)? {
+        fx_in.push(parse_fx_slot(item)?);
+    }
+    let mut resisted = Vec::new();
+    for item in as_arr(get(inj, "resisted")?)? {
+        resisted.push(as_bool(item)?);
+    }
+    let mut holders = Vec::new();
+    for item in as_arr(get(outj, "holders")?)? {
+        holders.push(parse_holder(item)?);
+    }
+    let mut removed = Vec::new();
+    for item in as_arr(get(outj, "removed")?)? {
+        removed.push(parse_holder(item)?);
+    }
+    let mut conversions = Vec::new();
+    for item in as_arr(get(outj, "conversions")?)? {
+        let m = as_obj(item)?;
+        conversions.push((
+            as_int(get(m, "caster")?)? as usize,
+            as_int(get(m, "spell")?)? as u32,
+        ));
+    }
+    let mut save = Vec::new();
+    for item in as_arr(get(outj, "save")?)? {
+        let m = as_obj(item)?;
+        save.push(SaveExp {
+            caster: as_int(get(m, "caster")?)? as usize,
+            spell: as_int(get(m, "spell")?)? as u32,
+            stack: as_int(get(m, "stack")?)? as i32,
+            mask: as_int(get(m, "mask")?)? as u8,
+            dur: as_int(get(m, "dur")?)? as i32,
+            max: as_int(get(m, "max")?)? as i32,
+        });
+    }
+    let mut store = Vec::new();
+    for item in as_arr(get(outj, "store")?)? {
+        let m = as_obj(item)?;
+        store.push(StoreExp {
+            caster: as_int(get(m, "caster")?)? as usize,
+            key: as_int(get(m, "key")?)? as u32,
+            expiry: as_int(get(m, "expiry")?)? as u32,
+            item: as_int(get(m, "item")?)? as u32,
+            perm: as_bool(get(m, "perm")?)?,
+            cat: as_int(get(m, "cat")?)? as u32,
+            spell: as_int(get(m, "spell")?)? as u32,
+        });
+    }
+    let chain = as_obj(get(outj, "chain")?)?;
+    let mut lowers = Vec::new();
+    for item in as_arr(get(chain, "lowers")?)? {
+        lowers.push(as_int(item)? as u32);
+    }
+    Ok(Step {
+        id,
+        trace: as_str(get(inj, "trace")?)?,
+        idx: as_int(get(inj, "step")?)? as usize,
+        victim: as_int(get(inj, "victim")?)? as usize,
+        action: as_str(get(inj, "action")?)?,
+        caster: as_int(get(inj, "caster")?)? as usize,
+        spell: as_int(get(inj, "spell")?)? as u32,
+        dur: as_int(get(inj, "dur")?)? as i32,
+        maxdur: as_int(get(inj, "maxdur")?)? as i32,
+        supp: as_bool(get(inj, "supp")?)?,
+        slot: as_int(get(inj, "slot")?)? as u8,
+        pos: as_bool(get(inj, "pos")?)?,
+        can: as_bool(get(inj, "can")?)?,
+        stack: as_int(get(inj, "stack")?)? as u32,
+        fx: fx_in,
+        index: as_int(get(inj, "index")?)? as usize,
+        mode: as_str(get(inj, "mode")?)?,
+        misc: as_int(get(inj, "misc")?)? as i32,
+        count: as_int(get(inj, "count")?)? as u32,
+        friendly: as_bool(get(inj, "friendly")?)?,
+        resisted,
+        flags: as_int(get(inj, "flags")?)? as u32,
+        except: as_int(get(inj, "except")?)? as u32,
+        kind: as_int(get(inj, "kind")?)? as u32,
+        diff: as_int(get(inj, "diff")?)? as u32,
+        now: as_int(get(inj, "now")?)? as u32,
+        moddur: as_int(get(inj, "moddur")?)? as i32,
+        modop: as_int(get(inj, "modop")?)? as u32,
+        modamt: as_int(get(inj, "modamt")?)? as i32,
+        modflat: as_bool(get(inj, "modflat")?)?,
+        spells,
+        chains,
+        verdict: as_str(get(outj, "verdict")?)?,
+        landed: as_bool(get(outj, "landed")?)?,
+        holders,
+        removed,
+        conversions,
+        save,
+        store,
+        chain_higher: as_bool(get(chain, "higher")?)?,
+        chain_lowers: lowers,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Fixture: ids mirror `AuraStackGen` exactly (cross-checked by `sync`).
+// ---------------------------------------------------------------------------
+
+const B1: u32 = 9301;
+const B2: u32 = 9302;
+const B3: u32 = 9303;
+const D1: u32 = 9310;
+const D2: u32 = 9311;
+const H1: u32 = 9320;
+const H2: u32 = 9321;
+const H3: u32 = 9322;
+const SN_W: u32 = 9330;
+const SN_S: u32 = 9331;
+const SN_E1: u32 = 9332;
+const SN_E2: u32 = 9333;
+const CSN_LO: u32 = 9334;
+const CSN_NEW: u32 = 9335;
+const SEAL1: u32 = 9340;
+const SEAL2: u32 = 9341;
+const BL1: u32 = 9350;
+const BL2: u32 = 9351;
+const BLH: u32 = 9352;
+const CU_LO: u32 = 9354;
+const CU_HI: u32 = 9355;
+const CH1: u32 = 9360;
+const SP1: u32 = 9361;
+const AS1: u32 = 9362;
+const EN1: u32 = 9363;
+const EN2: u32 = 9364;
+const TR1: u32 = 9370;
+const TR2: u32 = 9371;
+const PA_HI: u32 = 9380;
+const PA_LO: u32 = 9382;
+const PA_DND: u32 = 9383;
+const PA_DOT: u32 = 9384;
+const FOOD: u32 = 9390;
+const DRINK: u32 = 9391;
+const FD: u32 = 9392;
+const WELLFED: u32 = 9393;
+const EL1: u32 = 9394;
+const EL2: u32 = 9395;
+const DI1: u32 = 9396;
+const ST1: u32 = 9397;
+const ST2: u32 = 9398;
+const CU1: u32 = 9399;
+const ASP1: u32 = 9400;
+const SH1: u32 = 9401;
+const JU1: u32 = 9402;
+const AURA1: u32 = 9403;
+const TRK1: u32 = 9404;
+const TRK2: u32 = 9405;
+const WA1: u32 = 9406;
+const WA2: u32 = 9407;
+const MA1: u32 = 9408;
+const MA2: u32 = 9409;
+const ES1: u32 = 9410;
+const ES2: u32 = 9411;
+const PO1: u32 = 9412;
+const PO2: u32 = 9413;
+const NH_W: u32 = 9414;
+const NH_S: u32 = 9415;
+const SEAL_NB: u32 = 9416;
+const DIS_ALL: u32 = 9420;
+const DIS_MAGIC: u32 = 9421;
+const DIS_POI: u32 = 9422;
+const DIS_7: u32 = 9423;
+const DIS_31: u32 = 9424;
+const DIS_30: u32 = 9425;
+const DSP32: u32 = 9426;
+const RMOD: u32 = 9430;
+const DMOD: u32 = 9431;
+const SUPP: u32 = 9432;
+const WF2: u32 = 9433;
+const CE_SPELL: u32 = 9440;
+const CE_CAT: u32 = 9441;
+const IF1: u32 = 9442;
+const IF2: u32 = 9443;
+const IF_NONE: u32 = 9444;
+const SIGHT: u32 = 9445;
+const CHCAST: u32 = 9460;
+const POS_BASE: u32 = 9470;
+const POS_X: u32 = 9502;
+const NEG_BASE: u32 = 9510;
+const NEG_X: u32 = 9526;
+// NOTE: unknown spell id 9999 appears only in golden inputs (never
+// installed); no fixture constant needed.
+
+const ATTR_PASSIVE: u32 = 0x40;
+const ATTR_DND: u32 = 0x80;
+const ATTR_COOLDOWN_ON_EVENT: u32 = 0x0200_0000;
+const ATTR_EX_CHANNELED: u32 = 0x0000_0004;
+const ATTR_EX_NO_AUTOCAST_AI: u32 = 0x0002_0000;
+const ATTR_EX2_RETAIN_ITEM_CAST: u32 = 0x8000_0000;
+const ATTR_EX3_DOT_STACKING: u32 = 0x0000_0080;
+const CUSTOM_SEPARATE_PER_CASTER: u32 = 0x1000;
+const CUSTOM_ALLOW_STACK: u32 = 0x1;
+const AURA_INTR_STANDING_CANCELS: u32 = 0x0004_0000;
+const FAMILY_WARRIOR: u32 = 4;
+const FAMILY_WARLOCK: u32 = 5;
+const FAMILY_HUNTER: u32 = 9;
+const FAMILY_PALADIN: u32 = 10;
+const FAMILY_SHAMAN: u32 = 11;
+const FAMILY_MAGE: u32 = 3;
+
+fn aura_slot(aura: u32, bp: i32, target: u32) -> SpellEffectData {
+    SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: aura,
+        base_points: bp,
+        implicit_target_a: target,
+        ..Default::default()
+    }
+}
+
+fn base_entry(id: u32, dur_idx: u32) -> SpellEntry {
+    SpellEntry {
+        id,
+        dispel: 1,
+        duration_index: dur_idx,
+        ..Default::default()
+    }
+}
+
+/// Duration-index assignment (mirrors the golden `durms`).
+fn dur_idx(durms: i32) -> u32 {
+    match durms {
+        0 => 0,
+        1000 => 1,
+        2000 => 2,
+        3000 => 3,
+        30000 => 4,
+        60000 => 5,
+        other => panic!("no duration row for {other}"),
+    }
+}
+
+fn buff_entry(id: u32, bp: i32, durms: i32) -> SpellEntry {
+    let mut entry = base_entry(id, dur_idx(durms));
+    entry.effects[0] = aura_slot(aura_type::MOD_STAT, bp, target::UNIT_CASTER);
+    entry
+}
+
+fn dot_entry(id: u32, aura: u32, bp: i32, durms: i32) -> SpellEntry {
+    let mut entry = base_entry(id, dur_idx(durms));
+    entry.effects[0] = aura_slot(aura, bp, target::UNIT_ENEMY);
+    entry
+}
+
+#[allow(clippy::too_many_lines)]
+fn fixture_spells() -> Vec<SpellEntry> {
+    let mut spells = Vec::new();
+    let mut push = |entry: SpellEntry| spells.push(entry);
+
+    push(buff_entry(B1, 10, 1000));
+    push(buff_entry(B2, 20, 1000));
+    let mut b3 = buff_entry(B3, 10, 1000);
+    b3.proc_charges = 3;
+    b3.stack_amount = 5;
+    push(b3);
+    let mut d1 = dot_entry(D1, aura_type::PERIODIC_DAMAGE, 10, 3000);
+    d1.spell_family_flags = 0x1;
+    push(d1);
+    push(dot_entry(D2, aura_type::PERIODIC_DAMAGE, 20, 3000));
+    let mut h1 = buff_entry(H1, 10, 3000);
+    h1.effects[0].apply_aura_name = aura_type::PERIODIC_HEAL;
+    push(h1);
+    let mut h2 = buff_entry(H2, 20, 3000);
+    h2.effects[0].apply_aura_name = aura_type::PERIODIC_HEAL;
+    push(h2);
+    let mut h3 = buff_entry(H3, 15, 3000);
+    h3.effects[0].apply_aura_name = aura_type::PERIODIC_HEAL;
+    push(h3);
+    let mut sn_w = dot_entry(SN_W, aura_type::MOD_DECREASE_SPEED, -30, 1000);
+    sn_w.dispel = 4;
+    // Family mask plumbing for the dispel-resist pin (RMOD match);
+    // generic classification ignores family flags.
+    sn_w.spell_family_flags = 0x1;
+    push(sn_w);
+    let mut sn_s = dot_entry(SN_S, aura_type::MOD_DECREASE_SPEED, -50, 1000);
+    sn_s.dispel = 4;
+    push(sn_s);
+    push(dot_entry(SN_E1, aura_type::MOD_DECREASE_SPEED, -30, 1000));
+    push(dot_entry(SN_E2, aura_type::MOD_DECREASE_SPEED, -30, 2000));
+    let mut csn_lo = buff_entry(CSN_LO, -30, 1000);
+    csn_lo.effects[0].apply_aura_name = aura_type::MOD_DECREASE_SPEED;
+    push(csn_lo);
+    let mut csn_new = buff_entry(CSN_NEW, -10, 1000);
+    csn_new.effects[0].apply_aura_name = aura_type::MOD_DECREASE_SPEED;
+    push(csn_new);
+    for id in [SEAL1, SEAL2] {
+        let mut seal = buff_entry(id, 0, 30000);
+        seal.effects[0].apply_aura_name = aura_type::DUMMY;
+        seal.spell_family_name = FAMILY_PALADIN;
+        seal.spell_family_flags = 0x200;
+        push(seal);
+    }
+    for (id, bp) in [(BL1, 10), (BL2, 10), (BLH, 20)] {
+        let mut blessing = buff_entry(id, bp, 60000);
+        blessing.spell_family_name = FAMILY_PALADIN;
+        blessing.spell_family_flags = 0x1000_0100;
+        push(blessing);
+    }
+    let mut cu_lo = dot_entry(CU_LO, aura_type::PERIODIC_DAMAGE, 10, 3000);
+    cu_lo.spell_family_name = FAMILY_WARLOCK;
+    cu_lo.dispel = 2;
+    push(cu_lo);
+    let mut cu_hi = dot_entry(CU_HI, aura_type::PERIODIC_DAMAGE, 20, 3000);
+    cu_hi.spell_family_name = FAMILY_WARLOCK;
+    cu_hi.dispel = 2;
+    push(cu_hi);
+    let mut ch1 = dot_entry(CH1, aura_type::PERIODIC_DAMAGE, 10, 3000);
+    ch1.attributes_ex = ATTR_EX_CHANNELED;
+    push(ch1);
+    let mut sp1 = buff_entry(SP1, 10, 60000);
+    sp1.custom = CUSTOM_SEPARATE_PER_CASTER;
+    push(sp1);
+    let mut allow_stack = buff_entry(AS1, 10, 60000);
+    allow_stack.custom = CUSTOM_ALLOW_STACK;
+    push(allow_stack);
+    push(dot_entry(EN1, aura_type::PERIODIC_ENERGIZE, 10, 3000));
+    let mut en2 = dot_entry(EN2, aura_type::PERIODIC_ENERGIZE, 10, 3000);
+    en2.attributes_ex3 = ATTR_EX3_DOT_STACKING;
+    push(en2);
+    let mut tr1 = buff_entry(TR1, 10, 60000);
+    tr1.effects[0].trigger_spell = TR2;
+    push(tr1);
+    push(buff_entry(TR2, 10, 60000));
+    let mut pa_lo = buff_entry(PA_LO, 10, 60000);
+    pa_lo.attributes = ATTR_PASSIVE;
+    push(pa_lo);
+    let mut pa_hi = buff_entry(PA_HI, 20, 60000);
+    pa_hi.attributes = ATTR_PASSIVE;
+    push(pa_hi);
+    let mut pa_dnd = buff_entry(PA_DND, 10, 60000);
+    pa_dnd.attributes = ATTR_DND;
+    push(pa_dnd);
+    let mut pa_dot = dot_entry(PA_DOT, aura_type::PERIODIC_DAMAGE, 10, 3000);
+    pa_dot.attributes = ATTR_PASSIVE;
+    push(pa_dot);
+    let mut food = buff_entry(FOOD, 0, 60000);
+    food.effects[0].apply_aura_name = aura_type::MOD_REGEN;
+    food.aura_interrupt_flags = AURA_INTR_STANDING_CANCELS;
+    push(food);
+    let mut drink = buff_entry(DRINK, 0, 60000);
+    drink.effects[0].apply_aura_name = aura_type::MOD_POWER_REGEN;
+    drink.aura_interrupt_flags = AURA_INTR_STANDING_CANCELS;
+    push(drink);
+    let mut fd = base_entry(FD, dur_idx(60000));
+    fd.effects[0] = aura_slot(aura_type::MOD_REGEN, 0, target::UNIT_CASTER);
+    fd.effects[1] = aura_slot(aura_type::MOD_POWER_REGEN, 0, target::UNIT_CASTER);
+    fd.aura_interrupt_flags = AURA_INTR_STANDING_CANCELS;
+    push(fd);
+    let mut wellfed = buff_entry(WELLFED, 10, 60000);
+    wellfed.attributes_ex2 = ATTR_EX2_RETAIN_ITEM_CAST;
+    push(wellfed);
+    let mut wf2 = buff_entry(WF2, 10, 60000);
+    wf2.attributes_ex2 = ATTR_EX2_RETAIN_ITEM_CAST;
+    push(wf2);
+    push(buff_entry(EL1, 10, 60000));
+    push(buff_entry(EL2, 10, 60000));
+    push(dot_entry(DI1, 86, 10, 3000));
+    for id in [ST1, ST2] {
+        let mut sting = dot_entry(id, aura_type::MOD_STAT, 10, 30000);
+        sting.spell_family_name = FAMILY_HUNTER;
+        sting.dispel = 4;
+        push(sting);
+    }
+    let mut cu1 = dot_entry(CU1, aura_type::MOD_STAT, 10, 30000);
+    cu1.spell_family_name = FAMILY_WARLOCK;
+    cu1.dispel = 2;
+    push(cu1);
+    let mut asp1 = buff_entry(ASP1, 10, 60000);
+    asp1.spell_family_name = FAMILY_HUNTER;
+    asp1.active_icon_id = 122;
+    push(asp1);
+    let mut sh1 = buff_entry(SH1, 10, 60000);
+    sh1.spell_family_name = FAMILY_WARRIOR;
+    sh1.spell_family_flags = 0x80_0001_0000;
+    push(sh1);
+    let mut ju1 = buff_entry(JU1, 10, 60000);
+    ju1.spell_family_name = FAMILY_PALADIN;
+    ju1.spell_family_flags = 0x2018_0400;
+    ju1.base_level = 1;
+    push(ju1);
+    let mut aura1 = base_entry(AURA1, dur_idx(60000));
+    aura1.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AREA_AURA_PARTY,
+        apply_aura_name: aura_type::DUMMY,
+        implicit_target_a: target::UNIT_CASTER,
+        ..Default::default()
+    };
+    aura1.spell_family_name = FAMILY_PALADIN;
+    push(aura1);
+    for id in [TRK1, TRK2] {
+        let mut tracker = buff_entry(id, 0, 60000);
+        tracker.effects[0].apply_aura_name = 44;
+        tracker.spell_family_name = 1;
+        tracker.attributes_ex = ATTR_EX_NO_AUTOCAST_AI;
+        push(tracker);
+    }
+    for id in [WA1, WA2] {
+        let mut armor = buff_entry(id, 10, 60000);
+        armor.spell_family_name = 1;
+        armor.spell_visual = 130;
+        armor.spell_icon_id = 89;
+        push(armor);
+    }
+    for id in [MA1, MA2] {
+        let mut armor = buff_entry(id, 10, 60000);
+        armor.spell_family_name = FAMILY_MAGE;
+        armor.spell_family_flags = 0x1200_0000;
+        push(armor);
+    }
+    for id in [ES1, ES2] {
+        let mut shield = buff_entry(id, 10, 60000);
+        shield.spell_family_name = FAMILY_SHAMAN;
+        shield.spell_family_flags = 0x142;
+        push(shield);
+    }
+    for id in [PO1, PO2] {
+        let mut poly = buff_entry(id, 0, 60000);
+        poly.effects[0].apply_aura_name = aura_type::MOD_CONFUSE;
+        poly.spell_family_name = FAMILY_MAGE;
+        poly.prevention_type = 1;
+        push(poly);
+    }
+    push(dot_entry(NH_W, aura_type::MOD_MELEE_HASTE, -10, 30000));
+    push(dot_entry(NH_S, aura_type::MOD_MELEE_HASTE, -20, 30000));
+    let mut seal_nb = base_entry(SEAL_NB, dur_idx(30000));
+    seal_nb.effects[0] = SpellEffectData {
+        effect: effect::HEAL,
+        implicit_target_a: target::UNIT_CASTER,
+        ..Default::default()
+    };
+    seal_nb.spell_family_name = FAMILY_PALADIN;
+    seal_nb.spell_family_flags = 0x200;
+    push(seal_nb);
+    // Dispel spells: misc/count pinned per dispel step (count via
+    // the `bp` override, so `base_points` stays 0 here).
+    for (id, misc) in [
+        (DIS_ALL, -1),
+        (DIS_MAGIC, 1),
+        (DIS_POI, 4),
+        (DIS_7, 7),
+        (DIS_31, 31),
+        (DIS_30, 30),
+    ] {
+        let mut dispel = base_entry(id, dur_idx(0));
+        dispel.effects[0] = SpellEffectData {
+            effect: effect::DISPEL,
+            misc_value: misc,
+            // Non-caster mode: `apply_effects` retargets
+            // caster-mode effects to the caster, which would
+            // dispel the wrong unit's holders.
+            implicit_target_a: target::UNIT_ENEMY,
+            ..Default::default()
+        };
+        push(dispel);
+    }
+    let mut dsp32 = buff_entry(DSP32, 10, 60000);
+    dsp32.dispel = 33;
+    push(dsp32);
+    let mut rmod = base_entry(RMOD, dur_idx(0));
+    rmod.effects[0] = aura_slot(aura_type::MOD_STAT, 0, target::UNIT_CASTER);
+    rmod.effects[0].item_type = 0x1;
+    rmod.spell_family_flags = 0x1;
+    push(rmod);
+    let mut dmod = base_entry(DMOD, dur_idx(0));
+    dmod.effects[0] = aura_slot(aura_type::MOD_STAT, 0, target::UNIT_CASTER);
+    dmod.effects[0].item_type = 0x1;
+    dmod.spell_family_name = 8;
+    dmod.spell_family_flags = 0x1;
+    push(dmod);
+    let mut supp = buff_entry(SUPP, 10, 1000);
+    supp.spell_family_name = 8;
+    supp.spell_family_flags = 0x1;
+    push(supp);
+    let mut ce_spell = buff_entry(CE_SPELL, 10, 60000);
+    ce_spell.attributes = ATTR_COOLDOWN_ON_EVENT;
+    ce_spell.recovery_time = 6000;
+    push(ce_spell);
+    let mut ce_cat = buff_entry(CE_CAT, 10, 60000);
+    ce_cat.attributes = ATTR_COOLDOWN_ON_EVENT;
+    ce_cat.category = 38;
+    ce_cat.category_recovery_time = 10000;
+    push(ce_cat);
+    let mut if1 = buff_entry(IF1, 10, 60000);
+    if1.aura_interrupt_flags = 0x4;
+    push(if1);
+    let mut if2 = buff_entry(IF2, 10, 60000);
+    if2.aura_interrupt_flags = 0x4;
+    push(if2);
+    push(buff_entry(IF_NONE, 10, 60000));
+    let mut sight = buff_entry(SIGHT, 0, 60000);
+    sight.effects[0].apply_aura_name = 6;
+    push(sight);
+    let mut chcast = dot_entry(CHCAST, aura_type::PERIODIC_DAMAGE, 10, 3000);
+    chcast.attributes_ex = ATTR_EX_CHANNELED;
+    chcast.channel_interrupt_flags = 0xFFFF;
+    push(chcast);
+    for k in 0..32 {
+        push(buff_entry(POS_BASE + k, 10, 60000));
+    }
+    push(buff_entry(POS_X, 10, 60000));
+    for k in 0..16 {
+        let mut neg = base_entry(NEG_BASE + k, dur_idx(60000));
+        neg.effects[0] = aura_slot(aura_type::MOD_STAT, 10, target::UNIT_ENEMY);
+        push(neg);
+    }
+    let mut neg_x = base_entry(NEG_X, dur_idx(60000));
+    neg_x.effects[0] = aura_slot(aura_type::MOD_STAT, 10, target::UNIT_ENEMY);
+    push(neg_x);
+    spells
+}
+
+fn fixture_chains() -> Vec<(u32, SpellChainNode)> {
+    let mut chains = Vec::new();
+    let mut row = |spell: u32, first: u32, rank: u32| {
+        chains.push((
+            spell,
+            SpellChainNode {
+                prev: 0,
+                first,
+                rank,
+                req: 0,
+            },
+        ));
+    };
+    row(B1, B1, 1);
+    row(B2, B1, 2);
+    row(D1, D1, 1);
+    row(D2, D1, 2);
+    row(H1, H1, 1);
+    row(H2, H1, 2);
+    row(BL1, BL1, 1);
+    row(BLH, BL1, 2);
+    row(PA_LO, PA_LO, 1);
+    row(PA_HI, PA_LO, 2);
+    row(CSN_LO, CSN_LO, 1);
+    row(CSN_NEW, CSN_LO, 2);
+    row(PA_DOT, PA_LO, 1);
+    row(CU_LO, CU_LO, 1);
+    row(CU_HI, CU_LO, 2);
+    chains
+}
+
+// ---------------------------------------------------------------------------
+// Stores, units, harness.
+// ---------------------------------------------------------------------------
+
+const CREATURE_ENTRY: u32 = 9100;
+
+fn trace_stores() -> WorldStores {
+    let mut stores = WorldStores::empty();
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: CREATURE_ENTRY,
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
+    for (idx, dur) in [
+        (1u32, 1000i32),
+        (2, 2000),
+        (3, 3000),
+        (4, 30000),
+        (5, 60000),
+    ] {
+        stores.spells.tables.durations.insert(
+            idx,
+            DurationEntry {
+                duration: dur,
+                duration_per_level: 0,
+                max_duration: dur,
+            },
+        );
+    }
+    for entry in fixture_spells() {
+        stores.spells.spells.insert(entry.id, entry);
+    }
+    for (spell, node) in fixture_chains() {
+        stores.spells.spell_chains.insert(spell, node);
+    }
+    stores
+}
+
+fn test_infos() -> PlayerInfos {
+    PlayerInfos::from_maps_for_tests(
+        60,
+        HashMap::from([(
+            (1, 1),
+            PlayerCreateInfo {
+                map_id: 0,
+                area_id: 14,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                orientation: 0.0,
+                display_id_m: 51,
+                display_id_f: 52,
+            },
+        )]),
+        HashMap::from([(
+            1,
+            vec![
+                PlayerClassLevelInfo {
+                    basehealth: 100,
+                    basemana: 100
+                };
+                60
+            ],
+        )]),
+        HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+        vec![400; 61],
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn test_load(guid: u32) -> CharacterLoad {
+    CharacterLoad {
+        row: CharacterRow {
+            guid,
+            account: 42,
+            name: format!("Au{guid}"),
+            race: 1,
+            class: 1,
+            gender: 0,
+            level: 60,
+            xp: 0,
+            money: 0,
+            skin: 1,
+            face: 2,
+            hair_style: 3,
+            hair_color: 4,
+            facial_hair: 5,
+            bank_bag_slots: 0,
+            character_flags: 0,
+            position_x: -8948.0,
+            position_y: -130.0,
+            position_z: 83.5,
+            map: 0,
+            orientation: 0.0,
+            known_taxi_mask: String::new(),
+            played_time_total: 60,
+            played_time_level: 60,
+            rest_bonus: 0.0,
+            logout_time: 0,
+            reset_talents_multiplier: 0,
+            reset_talents_time: 0,
+            transport_guid: 0,
+            transport_x: 0.0,
+            transport_y: 0.0,
+            transport_z: 0.0,
+            transport_o: 0.0,
+            extra_flags: 0,
+            stable_slots: 0,
+            death_expire_time: 0,
+            current_taxi_path: String::new(),
+            honor_rank_points: 0.0,
+            honor_highest_rank: 0,
+            honor_standing: 0,
+            honor_last_week_hk: 0,
+            honor_last_week_cp: 0.0,
+            honor_stored_hk: 0,
+            honor_stored_dk: 0,
+            watched_faction: -1,
+            drunk: 0,
+            health: 100,
+            power1: 100,
+            power2: 0,
+            power3: 0,
+            power4: 0,
+            power5: 0,
+            explored_zones: String::new(),
+            ammo_id: 0,
+            action_bars: 0,
+            world_phase_mask: 0xFFFF_FFFF,
+            create_time: 0,
+            instance: 0,
+            zone: 0,
+        },
+        group_id: None,
+        bound_instances: vec![],
+        auras: vec![],
+        spells: vec![],
+        quest_status: vec![],
+        honor_cp: vec![],
+        reputation: vec![],
+        inventory: vec![],
+        item_loot: vec![],
+        actions: vec![],
+        social: vec![],
+        homebind: None,
+        spell_cooldowns: vec![],
+        guild: None,
+        bg_data: None,
+        account_data: vec![],
+        skills: vec![],
+        mails: vec![],
+        mailed_items: vec![],
+        forgotten_skills: vec![],
+        pets: Vec::new(),
+    }
+}
+
+fn materialize(guid: u32, infos: &PlayerInfos) -> Player {
+    let inputs = MaterializeInputs {
+        infos,
+        race: None,
+        power_type: 1,
+        display_scale: 1.0,
+        model: None,
+        saved_map_known: true,
+        saved_map_is_instance: false,
+        max_money: MAX_MONEY_AMOUNT,
+        now_unix: 1_800_000_000,
+        rest_rates: RestRates::default(),
+        skills: None,
+        item_prototypes: None,
+        quest_templates: None,
+        taxi: None,
+    };
+    Player::materialize(test_load(guid), &inputs).expect("materialize")
+}
+
+struct Fixture {
+    map: Map,
+    /// Unit index: 0 = victim player, 1 = creature, 2 = caster B,
+    /// 3 = caster C.
+    guids: Vec<ObjectGuid>,
+}
+
+/// Fresh map per trace: all players co-located (distance 0).
+fn setup() -> Fixture {
+    let infos = test_infos();
+    let stores = Arc::new(trace_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(7),
+    );
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 0, 0);
+    map.add_player(materialize(8, &infos), &respawns, 0, 0);
+    map.add_player(materialize(9, &infos), &respawns, 0, 0);
+    let p0 = materialize(7, &infos).unit.guid();
+    let p1 = materialize(8, &infos).unit.guid();
+    let p2 = materialize(9, &infos).unit.guid();
+    assert!(p0.is_player() && p1.is_player() && p2.is_player());
+    let base = map.unit_position(p0).expect("victim positioned");
+    for guid in [p1, p2] {
+        map.teleport_unit_within_map(
+            guid,
+            mangos_movement::movement_info::Position::new(base.x, base.y, base.z, 0.0),
+        );
+    }
+    let creature = map
+        .summon_creature(CREATURE_ENTRY, base, p0, 0, 0)
+        .expect("summon creature");
+    let _ = map.drain_events();
+    Fixture {
+        map,
+        guids: vec![p0, creature, p1, p2],
+    }
+}
+
+/// Failure collector: records every mismatch with trace/step
+/// identity, then panics once with the full list.
+struct Ctx {
+    failures: Vec<String>,
+    pins: BTreeMap<&'static str, Vec<String>>,
+}
+
+impl Ctx {
+    fn new() -> Self {
+        Self {
+            failures: Vec::new(),
+            pins: BTreeMap::new(),
+        }
+    }
+
+    fn fail(&mut self, message: String) {
+        self.failures.push(message);
+    }
+
+    fn pin(&mut self, name: &'static str, step: &Step) {
+        let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+        self.pins.entry(name).or_default().push(here);
+    }
+
+    fn finish(self) {
+        assert!(
+            self.failures.is_empty(),
+            "aura stacking DRT failures:\n{}",
+            self.failures.join("\n")
+        );
+    }
+}
+
+/// Stacking projection of one live holder (the diff surface).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HolderSeen {
+    spell: u32,
+    caster: usize,
+    slot: u8,
+    pos: bool,
+    can: bool,
+    stack: u32,
+    dur: i32,
+    max: i32,
+    fx: [Option<(u32, i32)>; 3],
+}
+
+fn project_holder(
+    ctx: &mut Ctx,
+    fix: &Fixture,
+    here: &str,
+    holder: &AuraHolder,
+) -> Option<HolderSeen> {
+    let Some(caster) = fix.guids.iter().position(|g| *g == holder.caster) else {
+        ctx.fail(format!(
+            "{here}: holder of unknown caster {:?}",
+            holder.caster
+        ));
+        return None;
+    };
+    let mut fx = [None; 3];
+    for (slot, state) in holder.effects.iter().enumerate() {
+        fx[slot] = state.as_ref().map(|s| (s.aura_type, s.misc_value));
+    }
+    Some(HolderSeen {
+        spell: holder.spell_id,
+        caster,
+        slot: holder.slot,
+        pos: holder.positive,
+        can: holder.cancelable,
+        stack: holder.stack,
+        dur: holder.duration_ms,
+        max: holder.max_duration_ms,
+        fx,
+    })
+}
+
+fn holders_of(fix: &Fixture, victim: ObjectGuid) -> Vec<AuraHolder> {
+    fix.map
+        .unit_base(victim)
+        .map(|unit| unit.auras.clone())
+        .unwrap_or_default()
+}
+
+fn check_holder_list(
+    ctx: &mut Ctx,
+    fix: &Fixture,
+    step: &Step,
+    seen: &[AuraHolder],
+    expected: &[HolderExp],
+    label: &str,
+) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if seen.len() != expected.len() {
+        ctx.fail(format!(
+            "{here}: {label} count {} != golden {}",
+            seen.len(),
+            expected.len()
+        ));
+        return;
+    }
+    for (pos, (live, exp)) in seen.iter().zip(expected.iter()).enumerate() {
+        let Some(proj) = project_holder(ctx, fix, &format!("{here}:{label}[{pos}]"), live) else {
+            continue;
+        };
+        let want = HolderSeen {
+            spell: exp.spell,
+            caster: exp.caster,
+            slot: exp.slot,
+            pos: exp.pos,
+            can: exp.can,
+            stack: exp.stack,
+            dur: exp.dur,
+            max: exp.max,
+            fx: exp.fx,
+        };
+        if proj != want {
+            ctx.fail(format!(
+                "{here}: {label}[{pos}] mismatch:\n  seen {proj:?}\n  want {want:?}"
+            ));
+        }
+    }
+}
+
+fn check_store(ctx: &mut Ctx, fix: &Fixture, step: &Step) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    let mut seen = Vec::new();
+    let mut leaked = false;
+    for ((guid, key), entry) in &fix.map.cooldowns {
+        let Some(caster) = fix.guids.iter().position(|g| g == guid) else {
+            ctx.fail(format!(
+                "{here}: cooldown entry leaked to unknown guid {guid:?}"
+            ));
+            leaked = true;
+            continue;
+        };
+        seen.push(StoreExp {
+            caster,
+            key: *key,
+            expiry: entry.expiry_ms,
+            item: entry.item_id,
+            perm: entry.permanent,
+            cat: entry.category,
+            spell: entry.spell_id,
+        });
+    }
+    if leaked {
+        return;
+    }
+    let mut want: Vec<StoreExp> = step.store.clone();
+    seen.sort_by_key(|e| (e.caster, e.key));
+    want.sort_by_key(|e| (e.caster, e.key));
+    if seen.len() != want.len() {
+        ctx.fail(format!(
+            "{here}: cooldown store count {} != golden {} (seen {seen:?}, want {want:?})",
+            seen.len(),
+            want.len()
+        ));
+        return;
+    }
+    for (pos, (got, exp)) in seen.iter().zip(want.iter()).enumerate() {
+        if got.caster != exp.caster
+            || got.key != exp.key
+            || got.expiry != exp.expiry
+            || got.item != exp.item
+            || got.perm != exp.perm
+            || got.cat != exp.cat
+            || got.spell != exp.spell
+        {
+            ctx.fail(format!(
+                "{here}: cooldown store[{pos}] mismatch: seen {got:?}, want {exp:?}"
+            ));
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_sync(ctx: &mut Ctx, fix: &Fixture, step: &Step) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    let stores = &fix.map.stores;
+    for row in &step.spells {
+        let Some(entry) = stores.spells.get(row.id) else {
+            ctx.fail(format!("{here}: spell {} missing from fixture", row.id));
+            continue;
+        };
+        let mut field = |name: &str, seen: u64, want: u64| {
+            if seen != want {
+                ctx.fail(format!(
+                    "{here}: spell {} field {name}: fixture {seen} != golden {want}",
+                    row.id
+                ));
+            }
+        };
+        field("dispel", u64::from(entry.dispel), u64::from(row.dispel));
+        field("attr", u64::from(entry.attributes), u64::from(row.attr));
+        field("ex", u64::from(entry.attributes_ex), u64::from(row.ex));
+        field("ex2", u64::from(entry.attributes_ex2), u64::from(row.ex2));
+        field("ex3", u64::from(entry.attributes_ex3), u64::from(row.ex3));
+        field(
+            "intr",
+            u64::from(entry.interrupt_flags),
+            u64::from(row.intr),
+        );
+        field(
+            "auraintr",
+            u64::from(entry.aura_interrupt_flags),
+            u64::from(row.auraintr),
+        );
+        field(
+            "proc",
+            u64::from(entry.proc_charges),
+            u64::from(row.proc_charges),
+        );
+        field("base", u64::from(entry.base_level), u64::from(row.base));
+        field(
+            "stackamt",
+            u64::from(entry.stack_amount),
+            u64::from(row.stackamt),
+        );
+        field(
+            "visual",
+            u64::from(entry.spell_visual),
+            u64::from(row.visual),
+        );
+        field("icon", u64::from(entry.spell_icon_id), u64::from(row.icon));
+        field(
+            "activeicon",
+            u64::from(entry.active_icon_id),
+            u64::from(row.activeicon),
+        );
+        field(
+            "fam",
+            u64::from(entry.spell_family_name),
+            u64::from(row.fam),
+        );
+        field("famflags", entry.spell_family_flags, row.famflags);
+        field(
+            "prev",
+            u64::from(entry.prevention_type),
+            u64::from(row.prev),
+        );
+        field("custom", u64::from(entry.custom), u64::from(row.custom));
+        for (slot, fx) in row.fx.iter().enumerate() {
+            let eff = &entry.effects[slot];
+            field(
+                &format!("fx{slot}.effect"),
+                u64::from(eff.effect),
+                u64::from(fx.effect),
+            );
+            field(
+                &format!("fx{slot}.aura"),
+                u64::from(eff.apply_aura_name),
+                u64::from(fx.aura),
+            );
+            field(
+                &format!("fx{slot}.bp"),
+                eff.base_points as u64,
+                fx.bp as u64,
+            );
+            field(
+                &format!("fx{slot}.dice"),
+                u64::from(eff.base_dice),
+                u64::from(fx.dice),
+            );
+            field(
+                &format!("fx{slot}.ta"),
+                u64::from(eff.implicit_target_a),
+                u64::from(fx.ta),
+            );
+            field(
+                &format!("fx{slot}.tb"),
+                u64::from(eff.implicit_target_b),
+                u64::from(fx.tb),
+            );
+            field(
+                &format!("fx{slot}.trig"),
+                u64::from(eff.trigger_spell),
+                u64::from(fx.trig),
+            );
+        }
+        // Trailing slots are the zero slot on both sides.
+        for (slot, eff) in entry.effects.iter().enumerate().skip(row.fx.len()) {
+            if *eff != SpellEffectData::default() {
+                ctx.fail(format!(
+                    "{here}: spell {} trailing slot {slot} is not the zero slot",
+                    row.id
+                ));
+            }
+        }
+        let durms = entry.duration_ms(&stores.spells.tables);
+        if durms != row.durms {
+            ctx.fail(format!(
+                "{here}: spell {} duration_ms {durms} != golden {}",
+                row.id, row.durms
+            ));
+        }
+    }
+    // Chain table: exact equality both directions.
+    let mut want_chains = BTreeSet::new();
+    for chain in &step.chains {
+        want_chains.insert((chain.spell, chain.first, chain.rank));
+        match stores.spells.spell_chains.get(&chain.spell) {
+            Some(node) if node.first == chain.first && node.rank == chain.rank => {}
+            other => ctx.fail(format!(
+                "{here}: chain row {:?} != fixture {other:?}",
+                (chain.spell, chain.first, chain.rank)
+            )),
+        }
+    }
+    for (spell, node) in &stores.spells.spell_chains {
+        if !want_chains.contains(&(*spell, node.first, node.rank)) {
+            ctx.fail(format!(
+                "{here}: fixture has extra chain row for spell {spell}"
+            ));
+        }
+    }
+}
+
+/// The apply-pipeline duration head, recomputed through the real
+/// DBC read plus the real spellmod scan (mirrors
+/// `apply_spell_aura`'s own decision; any divergence there fails
+/// the verdict inference below just as loudly).
+fn computed_duration(fix: &mut Fixture, caster: ObjectGuid, entry: &SpellEntry) -> Option<i32> {
+    let raw = entry.calculate_duration_ms(&fix.map.stores.spells.tables);
+    match raw {
+        0 => Some(-1),
+        raw if raw < 0 => Some(raw),
+        _ => {
+            // Small fixture durations are exactly representable;
+            // the modded cast mirrors the apply path.
+            #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
+            let modded =
+                fix.map
+                    .apply_spell_mod(caster, entry, spellmod::DURATION, raw as f32, true, None)
+                    as i32;
+            if modded <= 0 { None } else { Some(modded) }
+        }
+    }
+}
+
+fn has_buildable_effect(entry: &SpellEntry) -> bool {
+    entry.effects.iter().any(|eff| {
+        matches!(
+            eff.effect,
+            x if x == effect::APPLY_AURA
+                || x == effect::APPLY_AREA_AURA_PARTY
+                || x == effect::PERSISTENT_AREA_AURA
+        ) && eff.apply_aura_name != 0
+    })
+}
+
+fn push_fabricated(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if step.caster > 3 {
+        ctx.fail(format!("{here}: caster index {} out of range", step.caster));
+        return;
+    }
+    if step.fx.len() != 3 {
+        ctx.fail(format!(
+            "{here}: fab fx must have 3 slots, got {}",
+            step.fx.len()
+        ));
+        return;
+    }
+    let caster = fix.guids[step.caster];
+    let level = fix.map.unit_level(caster);
+    let mut holder = AuraHolder::new(step.spell, caster, level, step.dur, step.pos, step.can);
+    holder.max_duration_ms = step.maxdur;
+    holder.slot = step.slot;
+    holder.stack = step.stack;
+    for (slot, fx) in step.fx.iter().enumerate() {
+        holder.effects[slot] = fx.map(|(aura, misc)| AuraEffectState {
+            aura_type: aura,
+            amount: 0,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: misc,
+            mod_charges: 0,
+        });
+    }
+    let Some(unit) = fix.map.unit_base_mut(victim) else {
+        ctx.fail(format!("{here}: victim missing"));
+        return;
+    };
+    unit.auras.push(holder);
+}
+
+/// Multiset difference of holder pairs: pre minus post (in pre
+/// order), used to reconstruct removals through the `()`-returning
+/// apply path and to verify golden `removed` lists.
+fn removed_pairs(pre: &[AuraHolder], post: &[AuraHolder]) -> Vec<(u32, ObjectGuid)> {
+    let mut pool: Vec<(u32, ObjectGuid)> = post.iter().map(|h| (h.spell_id, h.caster)).collect();
+    let mut removed = Vec::new();
+    for holder in pre {
+        let pair = (holder.spell_id, holder.caster);
+        if let Some(pos) = pool.iter().position(|p| *p == pair) {
+            pool.remove(pos);
+        } else {
+            removed.push(pair);
+        }
+    }
+    removed
+}
+
+/// Verdict inference for `apply` steps. `apply_spell_aura` returns
+/// `()`, so the verdict is derived from (a) the computed duration,
+/// (b) before/after holder lists, (c) the real `chain_rank_compare`,
+/// and (d) the entry's buildable-effect shape. The golden reason is
+/// trusted ONLY for which scan-level arm fired, on
+/// single-candidate fixtures whose exact post-holder match plus a
+/// chain-compare-false cross-check pins the arm.
+#[allow(clippy::too_many_lines)]
+fn check_apply(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid, via_cast: bool) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if step.caster > 3 {
+        ctx.fail(format!("{here}: caster index {} out of range", step.caster));
+        return;
+    }
+    let caster_guid = fix.guids[step.caster];
+    let stores = Arc::clone(&fix.map.stores);
+    let Some(entry) = stores.spells.get(step.spell).cloned() else {
+        ctx.fail(format!("{here}: spell {} missing from fixture", step.spell));
+        return;
+    };
+    // Extraction cross-checks: the computed duration must equal the
+    // scripted one, and applied effects use misc 0 (Lean dummy).
+    let dur_opt = computed_duration(fix, caster_guid, &entry);
+    if dur_opt.is_none() != step.supp {
+        ctx.fail(format!(
+            "{here}: computed duration {dur_opt:?} disagrees with scripted supp={}",
+            step.supp
+        ));
+        return;
+    }
+    if let Some(dur) = dur_opt {
+        if dur != step.dur {
+            ctx.fail(format!(
+                "{here}: computed duration {dur} != scripted {}",
+                step.dur
+            ));
+            return;
+        }
+    } else if step.moddur > 0 {
+        ctx.fail(format!(
+            "{here}: scripted modded duration {} must be <= 0",
+            step.moddur
+        ));
+        return;
+    }
+    if !via_cast {
+        for (slot, eff) in entry.effects.iter().enumerate() {
+            let buildable = matches!(
+                eff.effect,
+                x if x == effect::APPLY_AURA
+                    || x == effect::APPLY_AREA_AURA_PARTY
+                    || x == effect::PERSISTENT_AREA_AURA
+            ) && eff.apply_aura_name != 0;
+            if buildable && eff.misc_value != 0 {
+                ctx.fail(format!(
+                    "{here}: applied effect slot {slot} has misc {} != 0",
+                    eff.misc_value
+                ));
+                return;
+            }
+        }
+    }
+    let pre = holders_of(fix, victim);
+    let pair_held = pre
+        .iter()
+        .any(|h| h.spell_id == step.spell && h.caster == caster_guid);
+    let (chain_higher, chain_lowers) = fix.map.chain_rank_compare(victim, &entry);
+    if via_cast {
+        // Instant channeled cast: executes synchronously and
+        // leaves the channel open (slot stays, channeling set).
+        let outcome = fix.map.cast_spell(
+            caster_guid,
+            step.spell,
+            CastTarget::Unit(victim),
+            CastOptions {
+                skip_known: true,
+                ..Default::default()
+            },
+        );
+        if outcome != CastOutcome::Started {
+            ctx.fail(format!("{here}: channel cast did not start: {outcome:?}"));
+            return;
+        }
+        let channeling = fix
+            .map
+            .casts
+            .get(&caster_guid)
+            .is_some_and(|cast| cast.channeling);
+        if !channeling {
+            ctx.fail(format!("{here}: channel cast left no open channel"));
+            return;
+        }
+    } else {
+        fix.map
+            .apply_spell_aura(caster_guid, &entry, victim, None, [None, None, None]);
+    }
+    let post = holders_of(fix, victim);
+    // Landed: the new pair count grew by exactly one.
+    let pre_count = pre
+        .iter()
+        .filter(|h| h.spell_id == step.spell && h.caster == caster_guid)
+        .count();
+    let post_count = post
+        .iter()
+        .filter(|h| h.spell_id == step.spell && h.caster == caster_guid)
+        .count();
+    let landed = post_count == pre_count + 1;
+    if landed != step.landed {
+        ctx.fail(format!(
+            "{here}: inferred landed={landed} != golden {} (pre {pre_count}, post {post_count})",
+            step.landed
+        ));
+    }
+    // Refresh: pair held, count unchanged, duration restored.
+    let refreshed = !landed
+        && pair_held
+        && post.len() == pre.len()
+        && post.iter().any(|h| {
+            h.spell_id == step.spell
+                && h.caster == caster_guid
+                && h.duration_ms == h.max_duration_ms
+        });
+    let removed = removed_pairs(&pre, &post);
+    // Chain lowers are exactly the pre holders whose spell is a
+    // reported lower; anything beyond them means the exclusivity
+    // pairs ran (construct suppression, since nothing landed).
+    let lower_spells: BTreeSet<u32> = chain_lowers.iter().copied().collect();
+    let lower_pairs: Vec<(u32, ObjectGuid)> = pre
+        .iter()
+        .filter(|h| lower_spells.contains(&h.spell_id))
+        .map(|h| (h.spell_id, h.caster))
+        .collect();
+    let golden = step.verdict.as_str();
+    let verdict_ok = if dur_opt.is_none() {
+        golden == "suppressed" && !landed && !refreshed && removed.is_empty()
+    } else if refreshed {
+        golden == "refresh"
+    } else if landed {
+        golden == "fresh" && removed.is_empty() || golden == "displace" && !removed.is_empty()
+    } else if pair_held {
+        // A held pair with a computed duration always refreshes;
+        // anything else here is impossible.
+        ctx.fail(format!(
+            "{here}: pair held but neither refreshed nor landed"
+        ));
+        false
+    } else if chain_higher {
+        golden == "block:buffRank" && removed == lower_pairs
+    } else if removed == lower_pairs {
+        // Scan block (golden names the arm; the chain-false
+        // cross-check plus the exact holder diff pins it) or
+        // construct suppression with no exclusivity removals.
+        golden.starts_with("block:") && golden != "block:buffRank"
+            || (golden == "fresh" || golden == "displace")
+                && !step.landed
+                && !has_buildable_effect(&entry)
+    } else {
+        // Exclusivity ran but nothing landed: unlanded displace.
+        golden == "displace" && !step.landed && !has_buildable_effect(&entry)
+    };
+    if !verdict_ok {
+        ctx.fail(format!(
+            "{here}: observation disagrees with golden {golden} (landed={landed} refreshed={refreshed} removed={removed:?} chain higher={chain_higher} lowers={chain_lowers:?})"
+        ));
+    }
+    // Suppression is a full no-op; blocks keep chain lowers only.
+    if step.verdict == "suppressed" && (landed || refreshed || !removed.is_empty()) {
+        ctx.fail(format!("{here}: suppressed step mutated holders"));
+    }
+    check_holder_list(ctx, fix, step, &post, &step.holders, "holders");
+    // Golden `removed` must match the reconstructed pairs in order.
+    let mut want_pairs = Vec::new();
+    for exp in &step.removed {
+        if exp.caster > 3 {
+            ctx.fail(format!("{here}: removed caster index out of range"));
+            return;
+        }
+        want_pairs.push((exp.spell, fix.guids[exp.caster]));
+    }
+    if removed != want_pairs {
+        ctx.fail(format!(
+            "{here}: reconstructed removed {removed:?} != golden {want_pairs:?}"
+        ));
+    }
+    // New holders land with stack 1 (EXC-AUR-1 dose pin).
+    if step.landed {
+        let fresh = post.iter().find(|h| {
+            h.spell_id == step.spell
+                && h.caster == caster_guid
+                && !pre
+                    .iter()
+                    .any(|p| p.spell_id == h.spell_id && p.caster == h.caster && p.slot == h.slot)
+        });
+        match fresh {
+            Some(holder) if holder.stack == 1 => {}
+            Some(holder) => ctx.fail(format!("{here}: fresh holder stack {} != 1", holder.stack)),
+            None => ctx.fail(format!("{here}: landed but no fresh holder found")),
+        }
+    }
+}
+
+fn parse_mode(ctx: &mut Ctx, step: &Step) -> Option<AuraRemoveMode> {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    match step.mode.as_str() {
+        "default" => Some(AuraRemoveMode::Default),
+        "cancel" => Some(AuraRemoveMode::Cancel),
+        "dispel" => Some(AuraRemoveMode::Dispel),
+        "expire" => Some(AuraRemoveMode::Expire),
+        other => {
+            ctx.fail(format!("{here}: unknown remove mode {other}"));
+            None
+        }
+    }
+}
+
+/// Diff one funnel step: survivors in order, removed pre-images in
+/// funnel order, conversions in order, then the full store.
+fn check_removal_outcome(
+    ctx: &mut Ctx,
+    fix: &Fixture,
+    step: &Step,
+    victim: ObjectGuid,
+    pre: &[AuraHolder],
+    removed_seen: &[AuraHolder],
+) {
+    let post = holders_of(fix, victim);
+    check_holder_list(ctx, fix, step, &post, &step.holders, "holders");
+    check_holder_list(ctx, fix, step, removed_seen, &step.removed, "removed");
+    // Removed pre-images must come from the pre-step list.
+    let mut pool: Vec<(u32, ObjectGuid, u8)> =
+        pre.iter().map(|h| (h.spell_id, h.caster, h.slot)).collect();
+    for holder in removed_seen {
+        let key = (holder.spell_id, holder.caster, holder.slot);
+        if let Some(pos) = pool.iter().position(|p| *p == key) {
+            pool.remove(pos);
+        } else {
+            let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+            ctx.fail(format!("{here}: removed holder {key:?} was not held"));
+        }
+    }
+    check_store(ctx, fix, step);
+}
+
+/// Conversions are observed through the cooldown store diff (the
+/// golden `conversions` list is cross-checked against the store
+/// transition instead of re-derived): every conversion pair must
+/// name a removed holder, and the full store must match.
+fn check_conversions(ctx: &mut Ctx, fix: &Fixture, step: &Step, removed_seen: &[AuraHolder]) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    for (caster, spell) in &step.conversions {
+        if *caster > 3 {
+            ctx.fail(format!("{here}: conversion caster index out of range"));
+            continue;
+        }
+        let guid = fix.guids[*caster];
+        if !removed_seen
+            .iter()
+            .any(|h| h.spell_id == *spell && h.caster == guid)
+        {
+            ctx.fail(format!(
+                "{here}: conversion ({caster}, {spell}) names no removed holder"
+            ));
+        }
+        // The faded spell is cooldown-on-event in the store.
+        let on_event = fix
+            .map
+            .stores
+            .spells
+            .get(*spell)
+            .is_some_and(|entry| entry.attributes & ATTR_COOLDOWN_ON_EVENT != 0);
+        if !on_event {
+            ctx.fail(format!(
+                "{here}: conversion spell {spell} lacks the on-event bit"
+            ));
+        }
+    }
+    // No conversion may name a SURVIVING holder (fades fire for
+    // removals only).
+    let victim = fix.guids[step.victim];
+    let post = holders_of(fix, victim);
+    for (caster, spell) in &step.conversions {
+        if *caster > 3 {
+            continue;
+        }
+        let guid = fix.guids[*caster];
+        if post
+            .iter()
+            .any(|h| h.spell_id == *spell && h.caster == guid)
+        {
+            ctx.fail(format!(
+                "{here}: conversion ({caster}, {spell}) names a surviving holder"
+            ));
+        }
+    }
+}
+
+fn snapshot_at(fix: &Fixture, victim: ObjectGuid, index: usize) -> Option<AuraHolder> {
+    holders_of(fix, victim).get(index).cloned()
+}
+
+fn check_remove_at(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    let Some(mode) = parse_mode(ctx, step) else {
+        return;
+    };
+    fix.map.now_ms = step.now;
+    let pre = holders_of(fix, victim);
+    let removed_seen = snapshot_at(fix, victim, step.index)
+        .into_iter()
+        .collect::<Vec<_>>();
+    fix.map.remove_aura_at_mode(victim, step.index, mode);
+    check_removal_outcome(ctx, fix, step, victim, &pre, &removed_seen);
+    check_conversions(ctx, fix, step, &removed_seen);
+}
+
+fn check_remove_spell(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    fix.map.now_ms = step.now;
+    let pre = holders_of(fix, victim);
+    let removed_seen: Vec<AuraHolder> = pre
+        .iter()
+        .filter(|h| h.spell_id == step.spell)
+        .cloned()
+        .collect();
+    fix.map.remove_auras_due_to_spell(victim, step.spell);
+    check_removal_outcome(ctx, fix, step, victim, &pre, &removed_seen);
+    check_conversions(ctx, fix, step, &removed_seen);
+}
+
+fn check_remove_all(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    fix.map.now_ms = step.now;
+    let pre = holders_of(fix, victim);
+    let mut removed_seen = pre.clone();
+    removed_seen.reverse();
+    fix.map.remove_all_auras(victim);
+    check_removal_outcome(ctx, fix, step, victim, &pre, &removed_seen);
+    check_conversions(ctx, fix, step, &removed_seen);
+}
+
+fn check_remove_pair_twin(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if step.caster > 3 {
+        ctx.fail(format!("{here}: caster index {} out of range", step.caster));
+        return;
+    }
+    fix.map.now_ms = step.now;
+    let caster = fix.guids[step.caster];
+    let pre = holders_of(fix, victim);
+    // The cast.rs twin removes back-to-front via `rposition`.
+    let mut removed_seen: Vec<AuraHolder> = pre
+        .iter()
+        .filter(|h| h.spell_id == step.spell && h.caster == caster)
+        .cloned()
+        .collect();
+    removed_seen.reverse();
+    fix.map
+        .remove_auras_by_caster_spell(victim, step.spell, caster);
+    check_removal_outcome(ctx, fix, step, victim, &pre, &removed_seen);
+    check_conversions(ctx, fix, step, &removed_seen);
+}
+
+fn check_cancel(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    fix.map.now_ms = step.now;
+    let pre = holders_of(fix, victim);
+    let removed_seen: Vec<AuraHolder> = pre
+        .iter()
+        .filter(|h| h.spell_id == step.spell && h.cancelable)
+        .cloned()
+        .collect();
+    fix.map.cancel_aura(victim, step.spell);
+    check_removal_outcome(ctx, fix, step, victim, &pre, &removed_seen);
+    check_conversions(ctx, fix, step, &removed_seen);
+}
+
+#[allow(clippy::too_many_lines, clippy::float_cmp)]
+fn check_dispel(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if step.caster > 3 {
+        ctx.fail(format!("{here}: caster index {} out of range", step.caster));
+        return;
+    }
+    let caster_guid = fix.guids[step.caster];
+    let stores = Arc::clone(&fix.map.stores);
+    let Some(entry) = stores.spells.get(step.spell).cloned() else {
+        ctx.fail(format!("{here}: spell {} missing from fixture", step.spell));
+        return;
+    };
+    // Extraction cross-checks: misc/count/friendly, plus the
+    // zeroed die fields that make the `bp` count exact.
+    let eff = &entry.effects[0];
+    if eff.effect != effect::DISPEL {
+        ctx.fail(format!("{here}: spell {} is not a dispel", step.spell));
+        return;
+    }
+    if eff.misc_value != step.misc {
+        ctx.fail(format!(
+            "{here}: dispel misc {} != scripted {}",
+            eff.misc_value, step.misc
+        ));
+        return;
+    }
+    if eff.base_dice != 0
+        || eff.die_sides != 0
+        || eff.dice_per_level != 0.0
+        || eff.real_points_per_level != 0.0
+        || eff.points_per_combo_point != 0.0
+    {
+        ctx.fail(format!("{here}: dispel die fields not zeroed"));
+        return;
+    }
+    if entry.attributes & 0x0008_0000 != 0 {
+        ctx.fail(format!("{here}: dispel spell scales with creature level"));
+        return;
+    }
+    #[allow(clippy::cast_possible_wrap)]
+    if step.count as i64 > i32::MAX as i64 {
+        ctx.fail(format!("{here}: dispel count out of range"));
+        return;
+    }
+    let hostile = Map::is_hostile_pair(caster_guid, victim);
+    if hostile == step.friendly {
+        ctx.fail(format!(
+            "{here}: hostile={hostile} disagrees with scripted friendly={}",
+            step.friendly
+        ));
+        return;
+    }
+    let pre = holders_of(fix, victim);
+    if step.resisted.len() != pre.len() {
+        ctx.fail(format!(
+            "{here}: resisted list {} != holder count {}",
+            step.resisted.len(),
+            pre.len()
+        ));
+        return;
+    }
+    // Resist mechanism cross-check: scripted-resisted candidates
+    // must compute chance 200, removed candidates chance 0. Only
+    // candidates roll; non-candidates are never consulted.
+    let mut want_removed_pairs = BTreeSet::new();
+    for exp in &step.removed {
+        want_removed_pairs.insert((exp.spell, exp.caster));
+    }
+    for (pos, holder) in pre.iter().enumerate() {
+        let Some(caster_idx) = fix.guids.iter().position(|g| *g == holder.caster) else {
+            continue;
+        };
+        let is_removed = want_removed_pairs.contains(&(holder.spell_id, caster_idx));
+        if step.resisted[pos] || is_removed {
+            let Some(held_entry) = stores.spells.get(holder.spell_id).cloned() else {
+                ctx.fail(format!("{here}: held spell {} missing", holder.spell_id));
+                return;
+            };
+            let chance = fix.map.apply_spell_mod(
+                holder.caster,
+                &held_entry,
+                spellmod::RESIST_DISPEL_CHANCE,
+                0.0,
+                false,
+                None,
+            );
+            let want = if step.resisted[pos] { 200.0 } else { 0.0 };
+            // Exact by construction: flat sums of 0/200 over no
+            // other modifiers (fn-level float_cmp allow).
+            if chance != want {
+                ctx.fail(format!(
+                    "{here}: holder[{pos}] resist chance {chance} != scripted {want}"
+                ));
+                return;
+            }
+        }
+    }
+    fix.map.now_ms = step.now;
+    let level = fix.map.unit_level(caster_guid);
+    #[allow(clippy::cast_possible_wrap)]
+    let bp = [Some(step.count as i32), None, None];
+    let _ = fix.map.apply_effects(
+        caster_guid,
+        caster_guid,
+        level,
+        &entry,
+        victim,
+        None,
+        None,
+        None,
+        None,
+        bp,
+        None,
+        0,
+        0,
+        None,
+        1.0,
+    );
+    let post = holders_of(fix, victim);
+    check_holder_list(ctx, fix, step, &post, &step.holders, "holders");
+    // Removed = pre minus post as a MULTISET in pre order; the
+    // golden order is back-to-front, so compare sorted-by-position
+    // reversed: reconstruct funnel order from pre positions.
+    let removed_pairs_seen = removed_pairs(&pre, &post);
+    let mut want_pairs = Vec::new();
+    for exp in &step.removed {
+        if exp.caster > 3 {
+            ctx.fail(format!("{here}: removed caster index out of range"));
+            return;
+        }
+        want_pairs.push((exp.spell, fix.guids[exp.caster]));
+    }
+    let mut want_sorted = want_pairs.clone();
+    let mut seen_sorted = removed_pairs_seen.clone();
+    want_sorted.sort();
+    seen_sorted.sort();
+    if seen_sorted != want_sorted {
+        ctx.fail(format!(
+            "{here}: dispel removed multiset {seen_sorted:?} != golden {want_sorted:?}"
+        ));
+    }
+    // Funnel order: golden `removed` must be a subsequence of pre
+    // in REVERSE pre order (back-to-front removal).
+    let mut positions = Vec::new();
+    for pair in &want_pairs {
+        if let Some(pos) = pre.iter().position(|h| (h.spell_id, h.caster) == *pair) {
+            positions.push(pos);
+        } else {
+            ctx.fail(format!("{here}: golden removed {pair:?} was not held"));
+            return;
+        }
+    }
+    let mut ordered = positions.clone();
+    ordered.sort_unstable_by(|a, b| b.cmp(a));
+    if positions != ordered {
+        ctx.fail(format!("{here}: golden removed not in back-to-front order"));
+    }
+    // Full removed snapshots in funnel order.
+    let mut removed_seen = Vec::new();
+    for pair in &want_pairs {
+        if let Some(holder) = pre.iter().find(|h| (h.spell_id, h.caster) == *pair) {
+            removed_seen.push(holder.clone());
+        }
+    }
+    check_holder_list(ctx, fix, step, &removed_seen, &step.removed, "removed");
+    check_conversions(ctx, fix, step, &removed_seen);
+    check_store(ctx, fix, step);
+}
+
+fn check_interrupt_strip(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    fix.map.now_ms = step.now;
+    let pre = holders_of(fix, victim);
+    let mut removed_seen: Vec<AuraHolder> = pre
+        .iter()
+        .filter(|h| {
+            h.spell_id != step.except
+                && fix
+                    .map
+                    .stores
+                    .spells
+                    .get(h.spell_id)
+                    .is_some_and(|entry| entry.aura_interrupt_flags & step.flags != 0)
+        })
+        .cloned()
+        .collect();
+    removed_seen.reverse();
+    fix.map
+        .remove_auras_with_interrupt_flags(victim, step.flags, step.except);
+    check_removal_outcome(ctx, fix, step, victim, &pre, &removed_seen);
+    check_conversions(ctx, fix, step, &removed_seen);
+}
+
+fn check_causing_aura(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    fix.map.now_ms = step.now;
+    let pre = holders_of(fix, victim);
+    let mut removed_seen: Vec<AuraHolder> = pre
+        .iter()
+        .filter(|h| {
+            h.effects
+                .iter()
+                .flatten()
+                .any(|state| state.aura_type == step.kind)
+        })
+        .cloned()
+        .collect();
+    removed_seen.reverse();
+    fix.map.remove_spells_causing_aura(victim, step.kind);
+    check_removal_outcome(ctx, fix, step, victim, &pre, &removed_seen);
+    check_conversions(ctx, fix, step, &removed_seen);
+}
+
+fn check_set_stack(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    fix.map
+        .set_aura_stack_amount(victim, step.spell, step.stack);
+    let post = holders_of(fix, victim);
+    check_holder_list(ctx, fix, step, &post, &step.holders, "holders");
+    check_store(ctx, fix, step);
+}
+
+fn check_save(ctx: &mut Ctx, fix: &Fixture, step: &Step, victim: ObjectGuid) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    let rows = fix.map.player_savable_auras(victim);
+    if rows.len() != step.save.len() {
+        ctx.fail(format!(
+            "{here}: save row count {} != golden {}",
+            rows.len(),
+            step.save.len()
+        ));
+        return;
+    }
+    for (pos, (row, exp)) in rows.iter().zip(step.save.iter()).enumerate() {
+        if exp.caster > 3 {
+            ctx.fail(format!("{here}: save caster index out of range"));
+            return;
+        }
+        let want_guid = fix.guids[exp.caster];
+        if row.caster_guid != want_guid.raw() {
+            ctx.fail(format!(
+                "{here}: save[{pos}] caster {} != golden unit {}",
+                row.caster_guid, exp.caster
+            ));
+        }
+        if row.spell != exp.spell
+            || row.stacks != exp.stack
+            || row.effect_index_mask != exp.mask
+            || row.duration != exp.dur
+            || row.max_duration != exp.max
+        {
+            ctx.fail(format!(
+                "{here}: save[{pos}] mismatch: seen (spell {} stack {} mask {} dur {} max {}) != golden {exp:?}",
+                row.spell, row.stacks, row.effect_index_mask, row.duration, row.max_duration
+            ));
+        }
+        // EXC-AUR-19: weapon-buff item links and charges never
+        // persist (constant 0 on the save path).
+        if row.item_guid != 0 || row.charges != 0 {
+            ctx.fail(format!(
+                "{here}: save[{pos}] item {} charges {} != 0",
+                row.item_guid, row.charges
+            ));
+        }
+    }
+}
+
+fn check_chain_cmp(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    let stores = Arc::clone(&fix.map.stores);
+    let Some(entry) = stores.spells.get(step.spell).cloned() else {
+        ctx.fail(format!("{here}: spell {} missing from fixture", step.spell));
+        return;
+    };
+    let (higher, lowers) = fix.map.chain_rank_compare(victim, &entry);
+    if higher != step.chain_higher || lowers != step.chain_lowers {
+        ctx.fail(format!(
+            "{here}: chain compare ({higher}, {lowers:?}) != golden ({}, {:?})",
+            step.chain_higher, step.chain_lowers
+        ));
+    }
+}
+
+fn check_seed_hold(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if step.caster > 3 {
+        ctx.fail(format!("{here}: caster index {} out of range", step.caster));
+        return;
+    }
+    let caster = fix.guids[step.caster];
+    let stores = Arc::clone(&fix.map.stores);
+    let Some(entry) = stores.spells.get(step.spell).cloned() else {
+        ctx.fail(format!("{here}: spell {} missing from fixture", step.spell));
+        return;
+    };
+    // The seed twins the Lean `seedInfo` recovery fields; drift
+    // fails here with the field named, not in the store diff.
+    let (rec, catrec, cat) = match step.spell {
+        CE_SPELL => (6000, 0, 0),
+        CE_CAT => (0, 10000, 38),
+        other => {
+            ctx.fail(format!("{here}: seed_hold for non-seed spell {other}"));
+            return;
+        }
+    };
+    if entry.recovery_time != rec
+        || entry.category_recovery_time != catrec
+        || entry.category != cat
+        || entry.attributes & ATTR_COOLDOWN_ON_EVENT == 0
+    {
+        ctx.fail(format!("{here}: seed entry recovery fields drifted"));
+        return;
+    }
+    fix.map.now_ms = step.now;
+    fix.map.add_cooldowns(caster, &entry, &mut Vec::new(), None);
+    check_store(ctx, fix, step);
+}
+
+fn check_expire_tick(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    let alive = fix.map.unit_base(victim).is_some_and(UnitBase::is_alive);
+    if !alive {
+        ctx.fail(format!("{here}: expire tick on a dead victim"));
+        return;
+    }
+    fix.map.now_ms = step.now;
+    let pre = holders_of(fix, victim);
+    fix.map.update_auras(step.diff);
+    let post = holders_of(fix, victim);
+    check_holder_list(ctx, fix, step, &post, &step.holders, "holders");
+    // Removed pre-images in funnel (back-to-front) order.
+    let removed_pairs_seen = removed_pairs(&pre, &post);
+    let mut want_pairs = Vec::new();
+    for exp in &step.removed {
+        if exp.caster > 3 {
+            ctx.fail(format!("{here}: removed caster index out of range"));
+            return;
+        }
+        want_pairs.push((exp.spell, fix.guids[exp.caster]));
+    }
+    let mut want_sorted = want_pairs.clone();
+    let mut seen_sorted = removed_pairs_seen.clone();
+    want_sorted.sort();
+    seen_sorted.sort();
+    if seen_sorted != want_sorted {
+        ctx.fail(format!(
+            "{here}: expire removed multiset {seen_sorted:?} != golden {want_sorted:?}"
+        ));
+    }
+    check_conversions(
+        ctx,
+        fix,
+        step,
+        &want_pairs
+            .iter()
+            .filter_map(|pair| {
+                pre.iter()
+                    .find(|h| (h.spell_id, h.caster) == *pair)
+                    .cloned()
+            })
+            .collect::<Vec<_>>(),
+    );
+    check_store(ctx, fix, step);
+}
+
+fn check_death(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    let alive = fix.map.unit_base(victim).is_some_and(UnitBase::is_alive);
+    if !alive {
+        ctx.fail(format!("{here}: death step on a dead victim"));
+        return;
+    }
+    fix.map.now_ms = step.now;
+    let pre = holders_of(fix, victim);
+    let mut removed_seen = pre.clone();
+    removed_seen.reverse();
+    fix.map.kill_unit(victim, None);
+    check_removal_outcome(ctx, fix, step, victim, &pre, &removed_seen);
+    check_conversions(ctx, fix, step, &removed_seen);
+}
+
+fn check_mod_on(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if step.caster > 3 {
+        ctx.fail(format!("{here}: caster index {} out of range", step.caster));
+        return;
+    }
+    let caster = fix.guids[step.caster];
+    if !caster.is_player() {
+        ctx.fail(format!("{here}: mod holders only scan on players"));
+        return;
+    }
+    let stores = Arc::clone(&fix.map.stores);
+    let Some(source) = stores.spells.get(step.spell).cloned() else {
+        ctx.fail(format!("{here}: mod source {} missing", step.spell));
+        return;
+    };
+    if source.effects[0].item_type == 0 {
+        ctx.fail(format!(
+            "{here}: mod source {} has no family mask",
+            step.spell
+        ));
+        return;
+    }
+    let level = fix.map.unit_level(caster);
+    let mut holder = AuraHolder::new(step.spell, caster, level, -1, true, false);
+    let aura = if step.modflat {
+        aura_type::ADD_FLAT_MODIFIER
+    } else {
+        aura_type::ADD_PCT_MODIFIER
+    };
+    let misc = i32::try_from(step.modop).unwrap_or(0);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura,
+        amount: step.modamt,
+        base_points: step.modamt,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: misc,
+        mod_charges: 0,
+    });
+    let Some(unit) = fix.map.unit_base_mut(caster) else {
+        ctx.fail(format!("{here}: caster unit missing"));
+        return;
+    };
+    unit.auras.push(holder);
+}
+
+/// `spellmod::DURATION` as the holder misc value (small const fits).
+#[allow(clippy::cast_possible_wrap)]
+fn duration_op() -> i32 {
+    spellmod::DURATION as i32
+}
+
+fn check_mod_off(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if step.caster > 3 {
+        ctx.fail(format!("{here}: caster index {} out of range", step.caster));
+        return;
+    }
+    let caster = fix.guids[step.caster];
+    let Some(unit) = fix.map.unit_base_mut(caster) else {
+        ctx.fail(format!("{here}: caster unit missing"));
+        return;
+    };
+    unit.auras.retain(|holder| holder.spell_id != step.spell);
+}
+
+// ---------------------------------------------------------------------------
+// Pins: every P-AUR resolution and every EXC-AUR divergence needs a
+// non-empty hit list, or the test fails naming the gap.
+// ---------------------------------------------------------------------------
+
+// One explicit arm per pinned step (grep-able pin table); shared
+// bodies are intentional, not mergeable (cross-trace OR patterns
+// would pin wrong steps).
+#[allow(clippy::too_many_lines, clippy::match_same_arms)]
+fn record_pins(ctx: &mut Ctx, step: &Step) {
+    let t = step.trace.as_str();
+    let s = step.idx;
+    let v = step.verdict.as_str();
+    // Every apply verdict lands in the closed modeled set (absence
+    // pins for EXC-AUR-11/12/16/18: no NoStack, group, reentrancy,
+    // or exclusive-aura branch exists to produce anything else).
+    if step.action == "apply" || step.action == "channel_cast" {
+        for pin in ["EXC-AUR-11", "EXC-AUR-12", "EXC-AUR-16", "EXC-AUR-18"] {
+            ctx.pin(pin, step);
+        }
+    }
+    match (t, s) {
+        ("apply-channeled", 2) => ctx.pin("P-AUR-1", step),
+        ("apply-separate", 2) => ctx.pin("P-AUR-2", step),
+        ("apply-separate", 4) => ctx.pin("EXC-AUR-3", step),
+        ("apply-samespell-replace", 2) => {
+            ctx.pin("P-AUR-3", step);
+            ctx.pin("P-AUR-11", step);
+        }
+        ("apply-dot-coexist", 3) => {
+            ctx.pin("P-AUR-3", step);
+            ctx.pin("P-AUR-10", step);
+        }
+        ("apply-energize", 2) => ctx.pin("P-AUR-3", step),
+        ("apply-energize", 4) => ctx.pin("P-AUR-3", step),
+        ("apply-trigger", 2) => ctx.pin("P-AUR-4", step),
+        ("apply-trigger", 3) => ctx.pin("P-AUR-4", step),
+        ("apply-passive", 2) => ctx.pin("P-AUR-5", step),
+        ("apply-passive", 4) => ctx.pin("P-AUR-5", step),
+        ("apply-passive", 5) => ctx.pin("EXC-AUR-14", step),
+        ("apply-seal", 2) => ctx.pin("P-AUR-6", step),
+        ("apply-seal", 4) => ctx.pin("P-AUR-6", step),
+        ("apply-snare", 2) => ctx.pin("P-AUR-6", step),
+        ("apply-snare", 4) => ctx.pin("P-AUR-6", step),
+        ("apply-snare-tiebreak", 2) => ctx.pin("P-AUR-6", step),
+        ("apply-snare-tiebreak", 3) => ctx.pin("P-AUR-6", step),
+        ("apply-blessing", 2) => {
+            ctx.pin("P-AUR-6", step);
+            ctx.pin("EXC-AUR-10", step);
+        }
+        ("apply-blessing", 3) => ctx.pin("EXC-AUR-8", step),
+        ("apply-specranks", 5) => ctx.pin("P-AUR-7", step),
+        ("apply-specranks", 6) => ctx.pin("P-AUR-7", step),
+        ("apply-specranks", 7) => ctx.pin("P-AUR-7", step),
+        ("apply-buffrank-block", 2) => ctx.pin("P-AUR-8", step),
+        ("apply-buffrank-displace", 2) => ctx.pin("P-AUR-8", step),
+        ("apply-strip-block", 3) => ctx.pin("P-AUR-8", step),
+        ("chain-cmp", 2) => ctx.pin("P-AUR-8", step),
+        ("chain-cmp", 4) => ctx.pin("P-AUR-8", step),
+        ("apply-hot", 2) => ctx.pin("P-AUR-9", step),
+        ("apply-hot", 3) => ctx.pin("P-AUR-9", step),
+        ("apply-hot-samespell", 2) => ctx.pin("EXC-AUR-9", step),
+        ("apply-single-target", 2) => ctx.pin("EXC-AUR-25", step),
+        ("apply-single-target", 4) => ctx.pin("EXC-AUR-17", step),
+        ("apply-dot-coexist", 2) => ctx.pin("P-AUR-10", step),
+        ("remove-pair-twin", 4) => ctx.pin("P-AUR-11", step),
+        ("remove-spell", 4) => ctx.pin("P-AUR-12", step),
+        ("remove-all", 3) => ctx.pin("P-AUR-13", step),
+        ("remove-modes", 3) => {
+            ctx.pin("P-AUR-13", step);
+            ctx.pin("EXC-AUR-20", step);
+        }
+        ("remove-modes", 5) => ctx.pin("P-AUR-13", step),
+        ("remove-modes", 7) => ctx.pin("P-AUR-13", step),
+        ("remove-modes", 10) => ctx.pin("P-AUR-13", step),
+        ("expire-tick", 4) => ctx.pin("P-AUR-13", step),
+        ("death", 3) => ctx.pin("P-AUR-13", step),
+        ("cd9-default", 6) => ctx.pin("P-AUR-13", step),
+        ("cd9-modes", 3) => ctx.pin("P-AUR-13", step),
+        ("cd9-modes", 6) => ctx.pin("P-AUR-13", step),
+        ("cd9-modes", 9) => ctx.pin("P-AUR-13", step),
+        ("remove-cancel", 4) => ctx.pin("P-AUR-13", step),
+        ("dispel-order", 3) => {
+            ctx.pin("P-AUR-13", step);
+            ctx.pin("EXC-AUR-21", step);
+        }
+        ("apply-slots-pos", 33) => {
+            ctx.pin("P-AUR-14", step);
+            ctx.pin("EXC-AUR-23", step);
+        }
+        ("apply-slots-neg", 17) => ctx.pin("P-AUR-14", step),
+        ("apply-slots-neg", 18) => ctx.pin("P-AUR-14", step),
+        ("apply-classes", 2) => ctx.pin("P-AUR-15", step),
+        ("apply-classes", 12) => ctx.pin("P-AUR-15", step),
+        ("apply-classes", 18) => ctx.pin("P-AUR-15", step),
+        ("save-rows", 10) => {
+            ctx.pin("P-AUR-16", step);
+            ctx.pin("EXC-AUR-19", step);
+            ctx.pin("EXC-AUR-25", step);
+        }
+        ("apply-refresh", 1) => ctx.pin("EXC-AUR-1", step),
+        ("apply-refresh", 3) => ctx.pin("EXC-AUR-1", step),
+        ("apply-refresh-fab", 2) => {
+            ctx.pin("EXC-AUR-1", step);
+            ctx.pin("EXC-AUR-5", step);
+        }
+        ("apply-refresh-fab", 4) => ctx.pin("EXC-AUR-2", step),
+        ("apply-partial", 2) => ctx.pin("EXC-AUR-4", step),
+        ("apply-food", 5) => ctx.pin("EXC-AUR-6", step),
+        ("apply-food", 8) => ctx.pin("EXC-AUR-13", step),
+        ("apply-nonbuff-ranks", 2) => ctx.pin("EXC-AUR-7", step),
+        ("apply-area-refresh", 3) => ctx.pin("EXC-AUR-15", step),
+        ("remove-modes", 9) => ctx.pin("EXC-AUR-22", step),
+        ("channel-funnel", 2) => ctx.pin("EXC-AUR-24", step),
+        ("interrupt-strip", 4) => ctx.pin("EXC-AUR-26", step),
+        ("interrupt-strip", 5) => ctx.pin("EXC-AUR-26", step),
+        _ => {}
+    }
+    // Verdict-shape pins that hold wherever they appear.
+    if v == "refresh" {
+        ctx.pin("refresh-shape", step);
+    }
+    if v == "suppressed" {
+        ctx.pin("suppressed-shape", step);
+    }
+    if v == "displace" {
+        ctx.pin("displace-shape", step);
+    }
+    if v == "fresh" {
+        ctx.pin("fresh-shape", step);
+    }
+    if v.starts_with("block:") {
+        ctx.pin("block-shape", step);
+    }
+}
+
+fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
+    let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
+    if step.victim > 1 {
+        ctx.fail(format!("{here}: victim index {} out of range", step.victim));
+        return;
+    }
+    let victim = fix.guids[step.victim];
+    match step.action.as_str() {
+        "sync" => check_sync(ctx, fix, step),
+        "apply" => check_apply(ctx, fix, step, victim, false),
+        "channel_cast" => check_apply(ctx, fix, step, victim, true),
+        "fab" => {
+            push_fabricated(ctx, fix, step, victim);
+            let post = holders_of(fix, victim);
+            check_holder_list(ctx, fix, step, &post, &step.holders, "holders");
+            check_store(ctx, fix, step);
+        }
+        "remove_at" => check_remove_at(ctx, fix, step, victim),
+        "remove_spell" => check_remove_spell(ctx, fix, step, victim),
+        "remove_all" => check_remove_all(ctx, fix, step, victim),
+        "remove_pair_twin" => check_remove_pair_twin(ctx, fix, step, victim),
+        "cancel" => check_cancel(ctx, fix, step, victim),
+        "dispel" => check_dispel(ctx, fix, step, victim),
+        "interrupt_strip" => check_interrupt_strip(ctx, fix, step, victim),
+        "causing_aura" => check_causing_aura(ctx, fix, step, victim),
+        "set_stack" => check_set_stack(ctx, fix, step, victim),
+        "save" => {
+            check_save(ctx, fix, step, victim);
+            check_store(ctx, fix, step);
+        }
+        "chain_cmp" => {
+            check_chain_cmp(ctx, fix, step, victim);
+            check_store(ctx, fix, step);
+        }
+        "seed_hold" => check_seed_hold(ctx, fix, step),
+        "expire_tick" => check_expire_tick(ctx, fix, step, victim),
+        "death" => check_death(ctx, fix, step, victim),
+        "mod_on" => {
+            check_mod_on(ctx, fix, step);
+            let post = holders_of(fix, victim);
+            check_holder_list(ctx, fix, step, &post, &step.holders, "holders");
+        }
+        "mod_off" => {
+            check_mod_off(ctx, fix, step);
+            let post = holders_of(fix, victim);
+            check_holder_list(ctx, fix, step, &post, &step.holders, "holders");
+        }
+        other => ctx.fail(format!("{here}: unknown action {other}")),
+    }
+    record_pins(ctx, step);
+}
+
+fn golden_path() -> PathBuf {
+    if let Ok(path) = std::env::var("AZEROTH_GOLDENS") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../lean/goldens/aura_stack.jsonl")
+}
+
+fn oracle_path() -> PathBuf {
+    if let Ok(path) = std::env::var("AZEROTH_ORACLE_BIN") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../lean/.lake/build/bin/oracle")
+}
+
+fn load_steps() -> Vec<Step> {
+    let text = std::fs::read_to_string(golden_path()).expect("read aura_stack.jsonl");
+    let lines = parse_lines(&text).expect("parse aura_stack.jsonl");
+    lines
+        .iter()
+        .map(|line| parse_step(line).expect("step shape"))
+        .collect()
+}
+
+const EXPECTED_STEPS: usize = 319;
+
+#[test]
+fn aura_stacking_trace_diff() {
+    let steps = load_steps();
+    assert_eq!(steps.len(), EXPECTED_STEPS, "golden step count drifted");
+    let mut ctx = Ctx::new();
+    let mut current_trace = String::new();
+    let mut fix = setup();
+    for step in &steps {
+        if step.trace != current_trace {
+            current_trace = step.trace.clone();
+            fix = setup();
+            if current_trace == "apply-suppressed" {
+                // DURATION mod (-200%) on both casters for the
+                // whole trace: every apply suppresses.
+                for caster in [2usize, 3usize] {
+                    let guid = fix.guids[caster];
+                    let level = fix.map.unit_level(guid);
+                    let mut holder = AuraHolder::new(DMOD, guid, level, -1, true, false);
+                    holder.effects[0] = Some(AuraEffectState {
+                        aura_type: aura_type::ADD_PCT_MODIFIER,
+                        amount: -200,
+                        base_points: -200,
+                        period_ms: 0,
+                        periodic_timer: 0,
+                        periodic_ticks: 0,
+                        misc_value: duration_op(),
+                        mod_charges: 0,
+                    });
+                    fix.map
+                        .unit_base_mut(guid)
+                        .expect("caster unit")
+                        .auras
+                        .push(holder);
+                }
+            }
+        }
+        check_step(&mut ctx, &mut fix, step);
+    }
+    // Every pin must have fired at least once.
+    for pin in [
+        "P-AUR-1",
+        "P-AUR-2",
+        "P-AUR-3",
+        "P-AUR-4",
+        "P-AUR-5",
+        "P-AUR-6",
+        "P-AUR-7",
+        "P-AUR-8",
+        "P-AUR-9",
+        "P-AUR-10",
+        "P-AUR-11",
+        "P-AUR-12",
+        "P-AUR-13",
+        "P-AUR-14",
+        "P-AUR-15",
+        "P-AUR-16",
+        "EXC-AUR-1",
+        "EXC-AUR-2",
+        "EXC-AUR-3",
+        "EXC-AUR-4",
+        "EXC-AUR-5",
+        "EXC-AUR-6",
+        "EXC-AUR-7",
+        "EXC-AUR-8",
+        "EXC-AUR-9",
+        "EXC-AUR-10",
+        "EXC-AUR-11",
+        "EXC-AUR-12",
+        "EXC-AUR-13",
+        "EXC-AUR-14",
+        "EXC-AUR-15",
+        "EXC-AUR-16",
+        "EXC-AUR-17",
+        "EXC-AUR-18",
+        "EXC-AUR-19",
+        "EXC-AUR-20",
+        "EXC-AUR-21",
+        "EXC-AUR-22",
+        "EXC-AUR-23",
+        "EXC-AUR-24",
+        "EXC-AUR-25",
+        "EXC-AUR-26",
+        "refresh-shape",
+        "suppressed-shape",
+        "displace-shape",
+        "fresh-shape",
+        "block-shape",
+    ] {
+        let hits = ctx.pins.get(pin).map_or(0, Vec::len);
+        if hits == 0 {
+            ctx.fail(format!("pin {pin} never fired"));
+        }
+    }
+    ctx.finish();
+}
+
+#[test]
+fn aura_stacking_golden_byte_stable() {
+    let bin = oracle_path();
+    let output = Command::new(&bin)
+        .arg("aura-stack")
+        .output()
+        .expect("re-emit aura-stack goldens");
+    assert!(output.status.success(), "oracle aura-stack failed");
+    let checked_in = std::fs::read(golden_path()).expect("read checked-in golden");
+    assert_eq!(
+        output.stdout, checked_in,
+        "aura_stack.jsonl is not byte-stable"
+    );
+}

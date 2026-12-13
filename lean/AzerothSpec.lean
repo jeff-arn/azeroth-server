@@ -25,3 +25,4 @@ import AzerothSpec.RemovalFunnel
 import AzerothSpec.StackGateTheorems
 import AzerothSpec.RemovalFunnelTheorems
 import AzerothSpec.AuraStackAxiomAudit
+import AzerothSpec.AuraStackGen

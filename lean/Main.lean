@@ -22,6 +22,11 @@ object per line) for the Rust combat DRT
 (`vmangos-rs/crates/mangos-map/src/combat_oracle_tests.rs`); the
 checked-in copy lives at `lean/goldens/combat.jsonl`.
 
+`lake exe oracle aura-stack` prints the aura stacking golden-trace
+steps (one JSON object per line) for the Rust aura stacking DRT
+(`vmangos-rs/crates/mangos-map/src/aura_stack_tests.rs`); the
+checked-in copy lives at `lean/goldens/aura_stack.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
@@ -29,6 +34,7 @@ import AzerothSpec.Gen
 import AzerothSpec.CooldownGen
 import AzerothSpec.TimerGen
 import AzerothSpec.CombatGen
+import AzerothSpec.AuraStackGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -37,7 +43,8 @@ def main (args : List String) : IO Unit := do
   | ["trace"] => emitTrace
   | ["timer-trace"] => emitTimerTrace
   | ["combat"] => emitCombat
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat]")
+  | ["aura-stack"] => emitAuraStack
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -50,4 +57,7 @@ where
       IO.println line
   emitCombat : IO Unit := do
     for line in AzerothSpec.CombatGen.combatGoldenLines do
+      IO.println line
+  emitAuraStack : IO Unit := do
+    for line in AzerothSpec.AuraStackGen.auraStackGoldenLines do
       IO.println line
