@@ -29,4 +29,8 @@ paths = [
 
     # Generated Rust parity fixtures contain SHA-256 digests, not credentials
     '''vmangos-rs/crates/.*/tests/.*_oracle\.json$''',
+
+    # Generated Lean golden vectors contain deterministic test digests
+    # (e.g. SRP SHA-1/session-key hex), not credentials
+    '''lean/goldens/.*\.jsonl$''',
 ]
