@@ -425,6 +425,67 @@ victim-liveness gating upstream of apply; U-AUR-3 seal/elemental-shield
 bodies uncompared; U-AUR-4 C++ EffectDispel count/order unread; U-AUR-5
 Creature.cpp:3807 AURA_BOUNCED context unread.
 
+## Loot generation, rights, and rolls (JEF-326)
+
+Inventory JEF-350 (t17s): 32 pins P-LOT-1..32, 17 divergences EXC-LOT-1..17
+(EXC-LOT-1/2 already FIXED under JEF-203 per JEF-52 verdict, pinned by
+loot_holes_tests.rs:320-412). Verdict: submodels over shared LootCore —
+LootGen (pure template/group/ref/money expansion), LootRights
+(predicates), LootRolls (vote machine + resolve), Window machine
+(open/take/release/master-give/money). R = loot.rs unless noted; core =
+corpse + GO group paths + rolls + money + solo windows. OUT: area loot
+(custom WNL), item-container deep arms (U1), disenchant (U2),
+skill-ups/binding/anticheat.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-LOT-1 | tap :408-446 | Unit.cpp:773-794 + Creature.cpp:1485-1514 | `AzerothSpec.LootRights.tapStep`, `affectingPlayer`, `isTappedBy` (`lean/AzerothSpec/LootRights.lean`) | | | |
+| P-LOT-2 | recipient :556-575 | Creature.cpp:1456-1480 | `AzerothSpec.LootRights.lootRecipientPlayer`, `resolveBodyLooter` (`lean/AzerothSpec/LootRights.lean`) | | | |
+| P-LOT-3 | body gen :798-945 | Creature.cpp:1537-1553 + LootMgr.cpp:489-537 | `AzerothSpec.LootRights.bodyLootGenerated` + `AzerothSpec.LootWindow.freshWindowState`/`fillFromGenerated`/`lootAddItem` over `AzerothSpec.LootGen.generateLoot` | | | |
+| P-LOT-4 | lootable-at-death :821-823 | Unit.cpp:1185-1187 | `AzerothSpec.LootRights.setsLootableFlag` | | | |
+| P-LOT-5 | money gen world-data/loot.rs:481-493 | LootMgr.cpp:736-747 | `AzerothSpec.LootGen.generateMoney` (`lean/AzerothSpec/LootGen.lean`) | | | |
+| P-LOT-6 | template/group/ref world-data/loot.rs:337-456 | LootMgr.cpp:258-271,1090-1127,1240-1274 | `AzerothSpec.LootGen.processTemplate`, `groupRoll`/`explicitWalk`, `itemRoll`/`rollChance`, `addItem`, `buildTemplate`/`templateAddEntry`, `hasQuestDrop`, `allowedForTeam` (EXC-LOT-12) (`lean/AzerothSpec/LootGen.lean`) | | | |
+| P-LOT-7 | dependent fills :1623-1700 | LootMgr.cpp:550-663 | `AzerothSpec.LootWindow.fillDependent`, `fillQuestPart` (`lean/AzerothSpec/LootWindow.lean`) | | | |
+| P-LOT-8 | ladder :693-730 | Player.cpp:8005-8033 (Group.h:64-70) | `AzerothSpec.LootRights.lootPermission` | | | |
+| P-LOT-9 | open :2114-2247+:2257-2308 | Player.cpp:7872-8035 + :8049-8081 | `AzerothSpec.LootWindow.handleLootRoute` (EXC-LOT-15), `openCreatureGate`, `bodyBlock`, `joinWindow` (`lean/AzerothSpec/LootWindow.lean`) | | | |
+| P-LOT-10 | view :1914-2002 + :1807-1911 | LootMgr.cpp:841-1013 + :435-452 | `AzerothSpec.LootWindow.viewPlan`, `sharedPlan`, `personalPlan`, `sharedSlotType` | | | |
+| P-LOT-11 | slot resolve :4000-4065 | LootMgr.cpp:749-810 | `AzerothSpec.LootWindow.slotResolve` (+ `itemSlotIn` container form) | | | |
+| P-LOT-12 | take marks :4070-4134 | LootHandler.cpp:200-232 | `AzerothSpec.LootWindow.applyTakeMarks` (+ `markItemSlotTaken`) | | | |
+| P-LOT-13 | autostore :4203-4313 | LootHandler.cpp:42-184 | `AzerothSpec.LootWindow.creatureTakeVerdictFull`, `autostoreCreaturePermitted` (EXC-LOT-1 fixed), `masterBlocked` (EXC-LOT-6), `goTakeVerdict` (EXC-LOT-5a), `bonesTakeVerdict`, `itemTakeVerdict` | | | |
+| P-LOT-14 | release :3148-3275 | LootHandler.cpp:398-622 | `AzerothSpec.LootWindow.creatureRelease`, `bonesRelease` (EXC-LOT-16) | | | |
+| P-LOT-15 | money :3285-3367 | LootHandler.cpp:239-341 | `AzerothSpec.LootWindow.moneyAllowed`, `takeMoney` | | | |
+| P-LOT-16 | roll start :4544-4654 | Group.cpp:817-861 + :959-1004 | `AzerothSpec.LootRolls.planRollStarts`/`classifySlot`, `selectVoters`, `startOneRoll` (`lean/AzerothSpec/LootRolls.lean`) | | | |
+| P-LOT-17 | single-voter :4638-4645 | Group.cpp:1056-1085 | `AzerothSpec.LootRolls.startOneRoll` (`singleWin` arm, forced need at 100) | | | |
+| P-LOT-18 | resolve :4707-4764 | Group.cpp:1087-1203 | `AzerothSpec.LootRolls.resolveOutcome`, `pickWinner` (EXC-LOT-3), `applyResolve`, `awardRollItem` | | | |
+| P-LOT-19 | vote :4774-4845 | GroupHandler.cpp:410-436 + Group.cpp:896-957 | `AzerothSpec.LootRolls.castVote` (EXC-LOT-2 fixed), `findRollAtSlot` | | | |
+| P-LOT-20 | timeout :4850-4868 | Group.cpp:1042-1054 (60s, Group.cpp:67) | `AzerothSpec.LootRolls.rollsDue`, `takeAllRolls` (+ `resolveOutcome` per roll) | | | |
+| P-LOT-21 | resend :4873-4896 | Group.cpp:1006-1039 | `AzerothSpec.LootRolls.pendingForPlayer` | | | |
+| P-LOT-22 | master give :4334-4439 | LootHandler.cpp:624-756 | `AzerothSpec.LootWindow.masterGiveVerdict` (EXC-LOT-4, EXC-LOT-10), `applyMasterGive` | | | |
+| P-LOT-23 | pickpocket :991-1064 | Player.cpp:7904-7938 | `AzerothSpec.LootWindow.pickpocketAction`, `replaceWithFill` (+ `AzerothSpec.LootGen.pickpocketExtraMoney`) | | | |
+| P-LOT-24 | skinning :954-980 | Player.cpp:7985-8001 | `AzerothSpec.LootWindow.skinningFillNeeded`, `skinningBodyState`, `replaceWithFill`; `AzerothSpec.LootRights.isSkinnableBy` | | | |
+| P-LOT-25 | GO open :2430-2606 | Player.cpp:7726-7793 | `AzerothSpec.LootWindow.openGoAction` (EXC-LOT-13), `goAllowed` (EXC-LOT-5b, EXC-LOT-17), `goStateAfterOpen` | | | |
+| P-LOT-26 | GO release+vein :2622-2811 | LootHandler.cpp:416-522 | `AzerothSpec.LootWindow.goRelease`, `veinReleaseState`, `goHoleRelease`, `goScheduleDeactivation` | | | |
+| P-LOT-27 | fish :2877-2948 | GameObject.cpp:848-863 | `AzerothSpec.LootWindow.fishChoice`, `openFishingAction` | | | |
+| P-LOT-28 | bones :1464-1529 | Player.cpp:7837-7870 | `AzerothSpec.LootWindow.openBones`, `bonesRelease`; `AzerothSpec.LootGen.insigniaGold` | | | |
+| P-LOT-29 | may-loot :580-624 | Player.cpp:15144-15200 | `AzerothSpec.LootRights.isAllowedToLoot` over `AzerothSpec.LootCore.hasItemFor` (EXC-LOT-7)/`hasOverThresholdItem`/`isAllowedLooter` (EXC-LOT-8, EXC-LOT-14) | | | |
+| P-LOT-30 | AllowedForPlayer :655-690 | LootMgr.cpp:370-400 | `AzerothSpec.LootRights.allowedForPlayer`, `hasQuestForItem` | | | |
+| P-LOT-31 | RR release :3232-3243 | LootHandler.cpp:593-609 | `AzerothSpec.LootWindow.creatureRelease` (`rrCleared` arm, EXC-LOT-11) | | | |
+| P-LOT-32 | distances :751-763 + xp.rs:264-284 | Object.cpp:1396-1417 + Player.cpp:19787-19803 | `AzerothSpec.LootRights.withinLootRange` (EXC-LOT-9), `withinLootXpDist`, `atGroupRewardDistance` | | | |
+
+Loot named exceptions (JEF-350; never silent drift): EXC-LOT-1/2 JEF-52
+FIXED (NONE-take refusal; vote dedup; loot_holes_tests.rs:320-412);
+-3 roll order/ties (C++ hash-order nondeterministic, Rust BTreeMap
+lowest-low wins); -4 GO master-give rejected (JEF-355); -5a GO take gate
+added (JEF-356); -5b GO allowed set unfiltered (JEF-357); -6 cond master
+takes blocked (JEF-358); -7 has_item_for marks-only (JEF-359); -8 personal
+arm shadowed; -9 ghost-corpse live-pos; -10 MASTER_LIST never sent; -11 RR
+SendLooter missing; -12 gen team gate narrowed; -13 GO lazy fill added;
+-14 play-time absent; -15 CMSG_LOOT on GO accepted; -16 full-loot release
+representationally equivalent; -17 GO RR rotation skipped.
+
+Unresolved: U1 item-container window bodies unread; U2 disenchant unmapped;
+U3 extraction inputs unverified (take as model inputs); U4 loot-range
+reach (take in-range input); U5 RNG distributions (irrelevant, explicit
+inputs); U6 no C++ execution, static reads only.
 Slice JEF-347 (aura theorems) landed 259 theorems over that model in
 `StackGateTheorems.lean` (173) and `RemovalFunnelTheorems.lean` (86).
 Holder-set centerpieces: `scanOne_allows_shape` (an allowing scan

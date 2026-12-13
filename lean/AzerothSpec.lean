@@ -26,3 +26,8 @@ import AzerothSpec.StackGateTheorems
 import AzerothSpec.RemovalFunnelTheorems
 import AzerothSpec.AuraStackAxiomAudit
 import AzerothSpec.AuraStackGen
+import AzerothSpec.LootCore
+import AzerothSpec.LootGen
+import AzerothSpec.LootRights
+import AzerothSpec.LootRolls
+import AzerothSpec.LootWindow
