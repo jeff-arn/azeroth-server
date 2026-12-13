@@ -371,3 +371,9 @@ mod tests {
         );
     }
 }
+
+// Lean opcode table DRT (JEF-378): a child module so the flag
+// state (no public getters by design) diffs directly.
+#[cfg(test)]
+#[path = "opcode_table_tests.rs"]
+mod opcode_table_tests;

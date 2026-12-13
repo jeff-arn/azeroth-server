@@ -38,6 +38,12 @@ JSON object per line) for the Rust SRP vector DRTs
 `vmangos-rs/crates/mangosd/tests/srp_ra_lean_oracle.rs`); the
 checked-in copy lives at `lean/goldens/srp.jsonl`.
 
+`lake exe oracle opcode` prints the opcode dispatch golden vectors
+(one JSON object per line: all 828 table slots plus the status,
+chat, header, and flood families) for the Rust table DRT
+(`vmangos-rs/crates/mangosd/src/opcode_table_tests.rs`); the
+checked-in copy lives at `lean/goldens/opcode.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
@@ -48,6 +54,7 @@ import AzerothSpec.CombatGen
 import AzerothSpec.AuraStackGen
 import AzerothSpec.LootTraceGen
 import AzerothSpec.SrpGen
+import AzerothSpec.OpcodeGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -59,7 +66,8 @@ def main (args : List String) : IO Unit := do
   | ["aura-stack"] => emitAuraStack
   | ["loot"] => emitLoot
   | ["srp"] => emitSrp
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp]")
+  | ["opcode"] => emitOpcode
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -81,4 +89,7 @@ where
       IO.println line
   emitSrp : IO Unit := do
     for line in AzerothSpec.SrpGen.srpGoldenLines do
+      IO.println line
+  emitOpcode : IO Unit := do
+    for line in AzerothSpec.OpcodeGen.opcodeGoldenLines do
       IO.println line
