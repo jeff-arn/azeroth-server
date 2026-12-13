@@ -1,0 +1,1360 @@
+/-
+Aura stacking gate — Lean 4 model (aura seam JEF-325, slice JEF-346).
+
+Pins: each definition is pinned in its doc comment to the Rust
+source and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
+`docs/spec-mapping.md`, reqs P-AUR-1..P-AUR-10 plus the
+classification row P-AUR-15 and the slot row P-AUR-14). This file
+models the RUST behavior branch-for-branch. Where Rust and C++
+diverge, the divergence stays a named exception
+(EXC-AUR-1..19, 23, 25 in this file) recorded at the exact
+definition it touches; nothing is smoothed toward either side.
+Theorems over this model and the golden-trace comparison against
+Rust are the following slices.
+
+The gate answers one application: given the victim's live
+holders, does a new `(caster, spell)` application refresh in
+place, get blocked, displace held auras and land, or land fresh
+coexisting with everything held? (`Verdict`.) The pipeline order
+is Rust's `apply_spell_aura` order: duration suppression
+(`AzerothSpec.Aura.initialDuration`, AU seam) first, then the
+same-caster refresh, then the buff-shaped chain-rank compare,
+then the exclusivity scan. Removal mechanics for the displaced
+holders live in `AzerothSpec.RemovalFunnel`; the pairs named
+here are removed there with remove-mode Default (EXC-AUR-22).
+
+Rust sources:
+* Apply pipeline, same-family exclusivity, chain-rank compare,
+  refresh, holder construction:
+  `vmangos-rs/crates/mangos-map/src/spells/aura.rs`
+  (:2120-2342 gate, :2344-2361 pair removal, :2369-2405 rank
+  compare, :2425-2710 apply + refresh + construct,
+  :660-667 slot allocation, :2051-2067 set-stack)
+* Spell rows, exclusivity classification, spec tables, rank and
+  strength compares, positivity, chain nodes:
+  `vmangos-rs/crates/mangos-spells/src/entry.rs`
+  (:22-56 effect row, :286 duration, :694 simple value,
+  :781-888 positivity + channeled, :961-966 chain node,
+  :1127 chain lookup, :1267-1456 classification,
+  :1501-1597 compares + tables)
+* Effect/aura/target ids:
+  `vmangos-rs/crates/mangos-spells/src/defines.rs`
+* Holder record + apply-time stack 1 + slot bounds:
+  `vmangos-rs/crates/mangos-entities/src/aura.rs`
+  (:9-12 bounds, :85-165 holder)
+
+C++ oracle: `Objects/Unit.cpp` apply/exclusivity spine
+(:3378-3415 same-spell, :3594-3599 HoT promotion, :3632-3666
+trigger links + passives, :3713-3714 HoT per-target,
+:3741-3786 rank gates), `Spells/SpellEntry.cpp:13-169` +
+`Spells/SpellEntry.h:109-172` (classification + tables),
+`Spells/SpellMgr.cpp:1203-1207` (buff rank chain),
+`Spells/SpellAuras.cpp:6607-6620` (slots), :7223-7227 (refresh
+duration). All under `vmangos/src/game/`.
+
+Idealizations, uniform across the file:
+
+* Spell ids, caster GUIDs, attribute words, and the `u64`
+  family-flags word are unbounded `Nat`; bit tests are `&&&`
+  (see `hasBit`). Base points and durations are exact `Int`
+  (Rust `i32`): no wraparound. The model agrees wherever the
+  fixed-width arithmetic does not overflow.
+* A spell row is the `SpellInfo` extraction record: exactly the
+  `SpellEntry` fields the gate, the classification, and the
+  compares read. `durationMs` is the precomputed
+  `duration_ms(tables)` value (missing row 0, DBC -1 kept,
+  otherwise the absolute column; entry.rs:286-292) — the DBC
+  duration table itself stays caller-side, as in the cooldown
+  seam. Effect slots arrive as a `List EffectInfo` in slot
+  order; Rust's fixed three slots are read through `effectAt`
+  with the zero slot past the end, matching the zero-filled
+  DBC row. Apply-time computed amounts and modded periods for
+  the fresh holder arrive as `AzerothSpec.Aura.EffectState`
+  inputs built by `AzerothSpec.Aura.newEffectState` (AU-3).
+* The spell store is an association list (`List SpellInfo`,
+  first match by id, as in `AzerothSpec.Cooldown.Store`); the
+  rank-chain table is a `List ChainNode`. Hash-map iteration
+  order never enters: every scan here is over the victim's
+  holder list in slot-append order, which Rust also uses.
+* A held aura is `Held`: the timer seam's `Aura.Holder` (spell,
+  caster, durations, effects) plus the stacking fields the
+  timer model omits (slot, positivity, cancelable, stack).
+  Refresh and fresh construction reuse `Aura.refreshHolder`
+  and `Aura.newHolder` on the embedded holder verbatim.
+
+DoseStack is deliberately absent: EXC-AUR-1 (no stack-on-self)
+is not fixed, so a same-caster reapply always refreshes and a
+fresh holder always starts at stack 1. If EXC-AUR-1 is ever
+fixed, the dose model is its own slice.
+-/
+
+import AzerothSpec.Aura
+
+namespace AzerothSpec.StackGate
+
+/-- Bit test on a flags word (Rust `flags & mask != 0`). -/
+def hasBit (flags mask : Nat) : Bool :=
+  flags &&& mask != 0
+
+/-- `effect::APPLY_AURA` (defines.rs `effect` module). -/
+def effectApplyAura : Nat := 6
+
+/-- `effect::HEAL`. -/
+def effectHeal : Nat := 10
+
+/-- `effect::PERSISTENT_AREA_AURA`: builds a holder effect at
+construct like `APPLY_AURA` (aura.rs:2530-2537). -/
+def effectPersistentAreaAura : Nat := 27
+
+/-- `effect::APPLY_AREA_AURA_PARTY`: builds a holder effect,
+and its presence classifies a paladin spell as `Aura`
+(entry.rs:1418-1424). -/
+def effectApplyAreaAuraParty : Nat := 35
+
+/-- `aura::DUMMY`. -/
+def auraDummy : Nat := 4
+
+/-- `aura::MOD_CONFUSE` (mage polymorph test). -/
+def auraModConfuse : Nat := 5
+
+/-- `aura::MOD_STUN` (single-stun positivity arm). -/
+def auraModStun : Nat := 12
+
+/-- `aura::OBS_MOD_HEALTH`. -/
+def auraObsModHealth : Nat := 20
+
+/-- `aura::OBS_MOD_MANA`. -/
+def auraObsModMana : Nat := 21
+
+/-- `aura::MOD_ROOT`. -/
+def auraModRoot : Nat := 26
+
+/-- `aura::MOD_STAT`. -/
+def auraModStat : Nat := 29
+
+/-- `aura::MOD_DECREASE_SPEED` (snare test). -/
+def auraModDecreaseSpeed : Nat := 33
+
+/-- `aura::MOD_INCREASE_HEALTH`. -/
+def auraModIncreaseHealth : Nat := 34
+
+/-- `aura::MOD_REGEN` (food test). -/
+def auraModRegen : Nat := 84
+
+/-- `aura::MOD_POWER_REGEN` (drink test). -/
+def auraModPowerRegen : Nat := 85
+
+/-- Channel-death-item aura id 86: named only inside
+`exclusivity_allows` (`CHANNEL_DEATH_ITEM`, aura.rs:2180); no
+`defines::aura` entry exists. -/
+def auraChannelDeathItem : Nat := 86
+
+/-- `aura::PERIODIC_DAMAGE_PERCENT`. -/
+def auraPeriodicDamagePercent : Nat := 89
+
+/-- `aura::MOD_MELEE_HASTE` (negative-haste test). -/
+def auraModMeleeHaste : Nat := 138
+
+/-- Tracker aura ids named only inside `spell_specific`
+(entry.rs:1331-1333). -/
+def auraTrackCreatures : Nat := 44
+
+/-- See `auraTrackCreatures`. -/
+def auraTrackResources : Nat := 45
+
+/-- See `auraTrackCreatures`. -/
+def auraTrackStealthed : Nat := 151
+
+/-- `SPELL_ATTR_PASSIVE` (Attributes bit 6). -/
+def attrPassive : Nat := 0x40
+
+/-- `SPELL_ATTR_DO_NOT_DISPLAY` (Attributes bit 7): counted as
+passive for the held-side gate only (aura.rs:2176, :2220),
+not by the save filter. -/
+def attrDoNotDisplay : Nat := 0x80
+
+/-- `SPELL_ATTR_ALLOW_WHILE_MOUNTED` (tracker test). -/
+def attrAllowWhileMounted : Nat := 0x01000000
+
+/-- `SPELL_ATTR_AURA_IS_DEBUFF` (positivity veto). -/
+def attrAuraIsDebuff : Nat := 0x04000000
+
+/-- `SPELL_ATTR_ALLOW_WHILE_SITTING` (priest food test). -/
+def attrAllowWhileSitting : Nat := 0x08000000
+
+/-- `SPELL_ATTR_NO_AURA_CANCEL` (Attributes bit 31,
+spells.rs:234-235): a positive holder is cancelable exactly
+when this is clear (aura.rs:2485). -/
+def attrNoAuraCancel : Nat := 0x80000000
+
+/-- `SPELL_ATTR_EX_PREVENTS_ANIM` (snare veto). -/
+def attrExPreventsAnim : Nat := 0x4000
+
+/-- `SPELL_ATTR_EX_NO_AUTOCAST_AI` (tracker test). -/
+def attrExNoAutocastAi : Nat := 0x20000
+
+/-- `SPELL_ATTR_EX2_RETAIN_ITEM_CAST` (generic WellFed test). -/
+def attrEx2RetainItemCast : Nat := 0x80000000
+
+/-- `ATTR_EX3_DOT_STACKING_RULE` (AttributesEx3 bit 7,
+aura.rs:2175): with the bit set, a same-spell PERIODIC_ENERGIZE
+application from another caster stacks instead of replacing
+(P-AUR-3). -/
+def attrEx3DotStackingRule : Nat := 0x80
+
+/-- `SPELL_CUSTOM_ALLOW_STACK_BETWEEN_CASTER` (customFlags
+bit 0, aura.rs:2177). EXC-AUR-3 (kept): Rust treats this like
+the separate-per-caster bit below — each caster's application
+is an independent holder — where C++ ALLOW_STACK stacks doses
+on one holder. There is no dose state to stack onto
+(EXC-AUR-1), so both bits take the same skip in
+`exclusivityScan`. -/
+def customAllowStackBetweenCaster : Nat := 0x1
+
+/-- `SPELL_CUSTOM_SEPARATE_AURA_PER_CASTER` (customFlags
+bit 12, aura.rs:2178; P-AUR-2). -/
+def customSeparateAuraPerCaster : Nat := 0x1000
+
+/-- Custom positivity overrides (entry.rs:828-834). -/
+def customNegative : Nat := 0x2
+
+/-- See `customNegative`. -/
+def customPositive : Nat := 0x4
+
+/-- `AuraInterruptFlags` standing-cancels bit (food/drink
+test, entry.rs:1324). -/
+def auraInterruptStandingCancels : Nat := 0x40000
+
+/-- `SPELL_INTERRUPT_FLAG_COMBAT` (priest food test). -/
+def interruptFlagCombat : Nat := 0x8
+
+/-- `target::UNIT_CASTER` (defines.rs:427); also the save
+filter's single-target heuristic value (P-AUR-16, in
+`RemovalFunnel`). -/
+def targetUnitCaster : Nat := 1
+
+/-- `target::UNIT_ENEMY` (defines.rs:436). -/
+def targetUnitEnemy : Nat := 6
+
+/-- Spell family ids read by `spellSpecific`
+(entry.rs:1311-1318). -/
+def familyGeneric : Nat := 0
+
+/-- See `familyGeneric`. -/
+def familyMage : Nat := 3
+
+/-- See `familyGeneric`. -/
+def familyWarrior : Nat := 4
+
+/-- See `familyGeneric`. -/
+def familyWarlock : Nat := 5
+
+/-- See `familyGeneric`. -/
+def familyPriest : Nat := 6
+
+/-- See `familyGeneric`. -/
+def familyHunter : Nat := 9
+
+/-- See `familyGeneric`. -/
+def familyPaladin : Nat := 10
+
+/-- See `familyGeneric`. -/
+def familyShaman : Nat := 11
+
+/-- `MAX_POSITIVE_AURAS` (mangos-entities aura.rs:10):
+positive holders take slots `0..32` (P-AUR-14). -/
+def maxPositiveAuras : Nat := 32
+
+/-- `MAX_AURAS` (mangos-entities aura.rs:9): negative holders
+take slots `32..48` (P-AUR-14). -/
+def maxAuras : Nat := 48
+
+/-- `NULL_AURA_SLOT` (mangos-entities aura.rs:12): the slot a
+holder keeps when its range is full — the holder still lands
+(EXC-AUR-23 at `allocSlot`). -/
+def nullAuraSlot : Nat := 0xFF
+
+/-- Aura-family exclusivity classes (Rust `SpellSpecific`,
+entry.rs:1267-1293). Only the classes the stacking rules name
+are reachable from `spellSpecific`; everything else is
+`normal`. The elixir classes are declared but unreachable
+(EXC-AUR-13 at `spellSpecific`). -/
+inductive SpellSpecific where
+  /-- Default class: no spec gate applies. -/
+  | normal
+  /-- Paladin seals: one per target. -/
+  | seal
+  /-- Paladin blessings: one per caster, one rank chain. -/
+  | blessing
+  /-- Paladin party auras. -/
+  | aura
+  /-- Hunter stings. -/
+  | sting
+  /-- Warlock curses. -/
+  | curse
+  /-- Hunter aspects. -/
+  | aspect
+  /-- Tracking spells: one per target. -/
+  | tracker
+  /-- Warlock armors (visual/icon pair). -/
+  | warlockArmor
+  /-- Mage armors. -/
+  | mageArmor
+  /-- Shaman elemental shields. -/
+  | elementalShield
+  /-- Mage polymorph shape. -/
+  | magePolymorph
+  /-- Warrior shouts. -/
+  | positiveShout
+  /-- Paladin judgements. -/
+  | judgement
+  /-- Battle elixirs (unreachable, EXC-AUR-13). -/
+  | battleElixir
+  /-- Guardian elixirs (unreachable, EXC-AUR-13). -/
+  | guardianElixir
+  /-- Flask elixirs (unreachable, EXC-AUR-13). -/
+  | flaskElixir
+  /-- Well-fed food buffs (no spec gate reads it, EXC-AUR-6). -/
+  | wellFed
+  /-- Eating. -/
+  | food
+  /-- Drinking. -/
+  | drink
+  /-- Eating and drinking in one spell. -/
+  | foodAndDrink
+  /-- Single negative melee-haste aura: strongest wins. -/
+  | negativeHaste
+  /-- Single decrease-speed aura: strongest wins. -/
+  | snare
+deriving DecidableEq
+
+/-- Rust discriminant of each class (entry.rs:1270-1292),
+recorded for trace emission. -/
+def specificCode : SpellSpecific → Nat
+  | .normal => 0
+  | .seal => 1
+  | .blessing => 2
+  | .aura => 3
+  | .sting => 4
+  | .curse => 5
+  | .aspect => 6
+  | .tracker => 7
+  | .warlockArmor => 8
+  | .mageArmor => 9
+  | .elementalShield => 10
+  | .magePolymorph => 11
+  | .positiveShout => 12
+  | .judgement => 13
+  | .battleElixir => 14
+  | .guardianElixir => 15
+  | .flaskElixir => 16
+  | .wellFed => 19
+  | .food => 20
+  | .drink => 21
+  | .foodAndDrink => 22
+  | .negativeHaste => 23
+  | .snare => 24
+
+/-- One effect slot, gate-relevant fields of Rust
+`SpellEffectData` (entry.rs:22-56). Dice/level/amplitude
+fields never enter the gate and are omitted; the apply-time
+amount snapshot is AU-seam state (`Aura.EffectState`). -/
+structure EffectInfo where
+  /-- `Effect[]` id (0 = empty slot). -/
+  effect : Nat
+  /-- `EffectApplyAuraName[]` aura type id. -/
+  applyAuraName : Nat
+  /-- `EffectBasePoints[]`. -/
+  basePoints : Int
+  /-- `EffectBaseDice[]` (the `simpleValue` addend). -/
+  baseDice : Nat
+  /-- `EffectImplicitTargetA[]`. -/
+  implicitTargetA : Nat
+  /-- `EffectImplicitTargetB[]`. -/
+  implicitTargetB : Nat
+  /-- `EffectTriggerSpell[]` (0 = none). -/
+  triggerSpell : Nat
+deriving DecidableEq
+
+/-- The empty effect slot (DBC zero fill). -/
+def zeroEffect : EffectInfo where
+  effect := 0
+  applyAuraName := 0
+  basePoints := 0
+  baseDice := 0
+  implicitTargetA := 0
+  implicitTargetB := 0
+  triggerSpell := 0
+
+/-- One spell row, gate-relevant fields of Rust `SpellEntry`
+(entry.rs:58-184). `stackAmount` and `procCharges` are carried
+so their omission from the refresh path stays visible
+(EXC-AUR-2 at `refreshHeld`); no gate definition reads them. -/
+structure SpellInfo where
+  /-- Spell id. -/
+  id : Nat
+  /-- Dispel type (fields[5]). -/
+  dispel : Nat
+  /-- Attributes word. -/
+  attributes : Nat
+  /-- AttributesEx word. -/
+  attributesEx : Nat
+  /-- AttributesEx2 word. -/
+  attributesEx2 : Nat
+  /-- AttributesEx3 word. -/
+  attributesEx3 : Nat
+  /-- Spell interrupt flags (priest food test). -/
+  interruptFlags : Nat
+  /-- Aura interrupt flags (food test; strip in
+  `RemovalFunnel`). -/
+  auraInterruptFlags : Nat
+  /-- Proc charges DBC value (unread by the gate, EXC-AUR-2). -/
+  procCharges : Nat
+  /-- Base level (judgement test reads `≠ 0`). -/
+  baseLevel : Nat
+  /-- Stack amount DBC value (unread by the gate, EXC-AUR-2). -/
+  stackAmount : Nat
+  /-- Effect slots in slot order (Rust fixed three). -/
+  effects : List EffectInfo
+  /-- Spell visual id (warlock-armor + old-judgement tests). -/
+  spellVisual : Nat
+  /-- Spell icon id. -/
+  spellIconId : Nat
+  /-- Active icon id (hunter-aspect test keys on 122). -/
+  activeIconId : Nat
+  /-- Spell family name id. -/
+  spellFamilyName : Nat
+  /-- Spell family flags (`u64` in Rust). -/
+  spellFamilyFlags : Nat
+  /-- Prevention type (polymorph test reads `= 1`). -/
+  preventionType : Nat
+  /-- customFlags word (stack bits + positivity overrides). -/
+  custom : Nat
+  /-- Precomputed `duration_ms(tables)` (entry.rs:286-292):
+  the snare strength tiebreak input. -/
+  durationMs : Int
+deriving DecidableEq
+
+/-- Effect slot read with the zero slot past the end (Rust
+indexes the fixed `[SpellEffectData; 3]` array). -/
+def effectAt (spell : SpellInfo) (i : Nat) : EffectInfo :=
+  (spell.effects[i]?).getD zeroEffect
+
+/-- Spell-store lookup by id, first match (Rust
+`stores.spells.get`, a hash map with unique ids). -/
+def lookupSpell (store : List SpellInfo) (spellId : Nat) :
+    Option SpellInfo :=
+  store.find? (fun s => s.id = spellId)
+
+/-- Enemy-shaped implicit targets (entry.rs:785-787:
+`UNIT_ENEMY` plus the enemy AoE location modes 15/16/24/28/53). -/
+def isEnemyTarget (targetA : Nat) : Bool :=
+  targetA = targetUnitEnemy || targetA = 15 || targetA = 16
+    || targetA = 24 || targetA = 28 || targetA = 53
+
+/-- Positive-target test (Rust `is_positive_target`,
+entry.rs:781-796): enemy A modes are negative; mode 22
+(LOCATION_CASTER_SRC) is positive only for party/friend/script
+B modes 33/30/7; a nonzero B recurses once as `(B, 0)` —
+unfolded here, since the recursive call sees B `0` and answers
+by the same two tests. -/
+def isPositiveTarget (targetA targetB : Nat) : Bool :=
+  if isEnemyTarget targetA then false
+  else if targetA = 22 then
+    (targetB = 33 || targetB = 30 || targetB = 7)
+  else if targetB ≠ 0 then
+    (!isEnemyTarget targetB && targetB ≠ 22)
+  else true
+
+/-- Simple value: base points + base dice (Rust
+`simple_value`, entry.rs:694-701; the dice addend is the
+`u32 as i32` cast, exact while it stays in `i32` range). -/
+def simpleValue (spell : SpellInfo) (i : Nat) : Int :=
+  let eff := effectAt spell i
+  eff.basePoints + (eff.baseDice : Int)
+
+/-- Per-effect positivity subset (Rust `is_positive_effect`,
+entry.rs:826-874): custom-bit overrides, then the aura-type
+arms, then the positive-target fallback and the debuff
+attribute veto. The Rust doc records the unmodeled oracle arms
+(family/dummy/script/trigger recursion) as a permanent subset
+deviation from C++ `IsPositiveEffect`
+(`SpellEntry.cpp:795`); the subset is ported as-is. -/
+def isPositiveEffect (spell : SpellInfo) (i : Nat) : Bool :=
+  if hasBit spell.custom customPositive then true
+  else if hasBit spell.custom customNegative then false
+  else
+    let eff := effectAt spell i
+    let early : Option Bool :=
+      if eff.effect = effectHeal then some true
+      else if eff.effect = effectApplyAura then
+        if eff.applyAuraName = auraModStat then
+          (if simpleValue spell i < 0 then some false else none)
+        else if eff.applyAuraName = auraModIncreaseHealth then
+          some true
+        else if eff.applyAuraName = auraModStun then
+          (if i = 0 && (effectAt spell 1).effect = 0
+              && (effectAt spell 2).effect = 0
+            then some false else none)
+        else if eff.applyAuraName = auraModRoot
+            || eff.applyAuraName = auraPeriodicDamagePercent then
+          some false
+        else if eff.applyAuraName = Aura.auraPeriodicDamage
+            && eff.implicitTargetA = targetUnitCaster then
+          some false
+        else none
+      else none
+    match early with
+    | some b => b
+    | none =>
+      if !isPositiveTarget eff.implicitTargetA eff.implicitTargetB
+        then false
+      else if hasBit spell.attributes attrAuraIsDebuff then false
+      else true
+
+/-- Holder positivity (Rust `is_positive_spell`,
+entry.rs:877-879): every nonempty effect slot positive. Drives
+the slot range (`allocSlot`) and cancelability (`freshHeld`). -/
+def isPositiveSpell (spell : SpellInfo) : Bool :=
+  [0, 1, 2].all (fun i =>
+    (effectAt spell i).effect = 0 || isPositiveEffect spell i)
+
+/-- Channeled shape (Rust `is_channeled`, entry.rs:884-886):
+either channeled AttributesEx bit (0x04 or 0x40). Read by
+P-AUR-1 and by the save filter. -/
+def isChanneled (spell : SpellInfo) : Bool :=
+  hasBit spell.attributesEx (0x4 ||| 0x40)
+
+/-- Any effect slot carries this aura type (Rust `has_aura`,
+entry.rs:1493-1495): tests the aura name alone, whatever the
+effect kind. -/
+def hasAuraType (spell : SpellInfo) (auraType : Nat) : Bool :=
+  spell.effects.any (fun eff => eff.applyAuraName = auraType)
+
+/-- Exactly one aura shape present (Rust `has_single_aura`,
+entry.rs:1497-1508): some slot carries the type and no other
+`APPLY_AURA` slot carries a different type. -/
+def hasSingleAura (spell : SpellInfo) (auraType : Nat) : Bool :=
+  spell.effects.any (fun eff => eff.applyAuraName = auraType)
+    && spell.effects.all (fun eff =>
+      eff.applyAuraName = auraType || eff.effect ≠ effectApplyAura)
+
+/-- Seal shape (Rust `is_seal_spell`, entry.rs:1460-1466):
+paladin family with any seal family flag (Crusader 0x200,
+Command 0x2000000, generic seals 0x8000000). U-AUR-3: the
+seal/elemental-shield bodies were not compared against C++
+in the inventory; the Rust shape is modeled. -/
+def isSealSpell (spell : SpellInfo) : Bool :=
+  spell.spellFamilyName = familyPaladin
+    && hasBit spell.spellFamilyFlags
+      (0x200 ||| 0x2000000 ||| 0x8000000)
+
+/-- Elemental-shield shape (Rust `is_elemental_shield`,
+entry.rs:1468-1477): the T2 proc shield 23552, or shaman
+family with the Lightning Shield mask 0x142. See U-AUR-3 at
+`isSealSpell`. -/
+def isElementalShield (spell : SpellInfo) : Bool :=
+  spell.id = 23552
+    || (spell.spellFamilyName = familyShaman
+      && hasBit spell.spellFamilyFlags 0x142)
+
+/-- Family-arm half of the classification (Rust
+`spell_specific` match, entry.rs:1336-1430): `none` falls
+through to the family-blind tail tests in `spellSpecific`,
+exactly like a Rust arm that returns nothing. -/
+def specificByFamily (spell : SpellInfo) : Option SpellSpecific :=
+  if spell.spellFamilyName = familyGeneric then
+    -- Aspect of the Beast rides the generic family.
+    if spell.id = 13161 then some .aspect
+    else if hasBit spell.auraInterruptFlags
+        auraInterruptStandingCancels then
+      let food := spell.effects.any (fun eff =>
+        eff.applyAuraName = auraModRegen
+          || eff.applyAuraName = auraObsModHealth)
+      let drink := spell.effects.any (fun eff =>
+        eff.applyAuraName = auraModPowerRegen
+          || eff.applyAuraName = auraObsModMana)
+      if food && drink then some .foodAndDrink
+      else if food then some .food
+      else if drink then some .drink
+      else none
+    else if hasBit spell.attributesEx2 attrEx2RetainItemCast then
+      some .wellFed
+    else none
+  else if spell.spellFamilyName = familyMage then
+    if hasBit spell.spellFamilyFlags 0x12000000 then
+      some .mageArmor
+    else if (effectAt spell 0).applyAuraName = auraModConfuse
+        && spell.preventionType = 1 then
+      some .magePolymorph
+    else none
+  else if spell.spellFamilyName = familyWarrior then
+    if hasBit spell.spellFamilyFlags 0x8000010000 then
+      some .positiveShout
+    else none
+  else if spell.spellFamilyName = familyWarlock then
+    if spell.dispel = 2 then some .curse else none
+  else if spell.spellFamilyName = familyPriest then
+    if hasBit spell.attributes attrAllowWhileSitting
+        && hasBit spell.interruptFlags interruptFlagCombat
+        && (spell.spellIconId = 52 || spell.spellIconId = 79) then
+      some .wellFed
+    else none
+  else if spell.spellFamilyName = familyHunter then
+    if spell.dispel = 4 then some .sting
+    else if spell.activeIconId = 122 && spell.id ≠ 75 then
+      some .aspect
+    else none
+  else if spell.spellFamilyName = familyPaladin then
+    if isSealSpell spell then some .seal
+    else if hasBit spell.spellFamilyFlags 0x10000100 then
+      some .blessing
+    else if hasBit spell.spellFamilyFlags 0x20180400
+        && spell.baseLevel ≠ 0 then
+      some .judgement
+    else if spell.spellIconId = 561 && spell.spellVisual = 5652 then
+      some .judgement
+    else if spell.effects.any
+        (fun eff => eff.effect = effectApplyAreaAuraParty) then
+      some .aura
+    else none
+  else if spell.spellFamilyName = familyShaman
+      && isElementalShield spell then
+    some .elementalShield
+  else none
+
+/-- P-AUR-15: exclusivity classification (Rust
+`spell_specific`, entry.rs:1308-1456; C++
+`GetSpellSpecific`, SpellEntry.cpp:13-169): the family arms
+(`specificByFamily`), then the warlock-armor visual pair,
+trackers, single negative-haste, and single snare tests, else
+`normal`.
+
+EXC-AUR-13 (kept, recorded in the Rust doc at
+entry.rs:1300-1307): potion/elixir specifics need the
+`spell_elixir` table, which is never loaded, so battle,
+guardian, and flask elixirs all stay `normal` here and the
+elixir arms of `isSingleFromPerTarget` are unreachable.
+EXC-AUR-10 (kept): no Blessing-of-Light spell list exists in
+Rust; blessings ride the generic `blessing` class and tables
+only, with no per-spell carve-out anywhere in the gate. -/
+def spellSpecific (spell : SpellInfo) : SpellSpecific :=
+  match specificByFamily spell with
+  | some spec => spec
+  | none =>
+    if spell.spellVisual = 130 && spell.spellIconId = 89 then
+      .warlockArmor
+    else if (hasAuraType spell auraTrackCreatures
+        || hasAuraType spell auraTrackResources
+        || hasAuraType spell auraTrackStealthed)
+        && (hasBit spell.attributesEx attrExNoAutocastAi
+          || hasBit spell.attributes attrAllowWhileMounted) then
+      .tracker
+    else if hasSingleAura spell auraModMeleeHaste
+        && spell.effects.any (fun eff =>
+          eff.applyAuraName = auraModMeleeHaste
+            && eff.basePoints < 0) then
+      .negativeHaste
+    else if hasSingleAura spell auraModDecreaseSpeed
+        && !hasBit spell.attributesEx attrExPreventsAnim then
+      .snare
+    else .normal
+
+/-- P-AUR-6 (table): one aura per target across casters
+(Rust `is_single_from_per_target`, entry.rs:1573-1597; C++
+SpellEntry.h:109-172). EXC-AUR-6 (kept): `wellFed` has no arm
+— well-fed buffs never displace each other through this
+table. The elixir arms are unreachable (EXC-AUR-13) but
+ported, since the table is also the C++ shape. -/
+def isSingleFromPerTarget (a b : SpellSpecific) : Bool :=
+  match a with
+  | .seal | .tracker | .warlockArmor | .mageArmor
+  | .elementalShield | .magePolymorph | .negativeHaste
+  | .snare => a = b
+  | .battleElixir => b = .battleElixir || b = .flaskElixir
+  | .guardianElixir => b = .guardianElixir || b = .flaskElixir
+  | .flaskElixir =>
+    b = .battleElixir || b = .guardianElixir || b = .flaskElixir
+  | .food => b = .food || b = .foodAndDrink
+  | .drink => b = .drink || b = .foodAndDrink
+  | .foodAndDrink =>
+    b = .food || b = .drink || b = .foodAndDrink
+  | _ => false
+
+/-- P-AUR-6 (table): one aura per caster per target (Rust
+`is_single_from_per_target_per_caster`, entry.rs:1552-1560):
+same class, and the class must be one of blessing, aura,
+sting, curse, aspect, positiveShout, judgement. The caller
+adds the same-caster conjunct. -/
+def isSingleFromPerTargetPerCaster (a b : SpellSpecific) : Bool :=
+  match a with
+  | .blessing | .aura | .sting | .curse | .aspect
+  | .positiveShout | .judgement => a = b
+  | _ => false
+
+/-- P-AUR-7 (table): one rank chain per target across casters,
+strongest wins (Rust `is_single_ranks_per_target`,
+entry.rs:1563-1568): same class among blessing, aura, curse,
+aspect, judgement. The caller adds cross-caster + chained. -/
+def isSingleRanksPerTarget (a b : SpellSpecific) : Bool :=
+  match a with
+  | .blessing | .aura | .curse | .aspect | .judgement => a = b
+  | _ => false
+
+/-- First-slot rank difference scan for `compareAuraRanks`
+over the fixed slot indices. -/
+def rankDiffAt (newSpell held : SpellInfo) : List Nat → Option Int
+  | [] => none
+  | i :: rest =>
+    let a := effectAt newSpell i
+    let b := effectAt held i
+    if a.effect ≠ 0 && a.effect = b.effect then
+      let diff := a.basePoints - b.basePoints
+      some (if simpleValue newSpell i < 0
+          && simpleValue held i < 0 then -diff else diff)
+    else rankDiffAt newSpell held rest
+
+/-- Aura-rank compare (Rust `compare_aura_ranks`,
+entry.rs:1501-1519): negative when the new spell is the weaker
+rank, positive when stronger, 0 for the same spell or no
+shared nonempty effect slot. Only the FIRST slot whose effect
+ids agree decides; when both simple values there are negative
+(debuff ranks) the difference flips sign, so a more negative
+base reads stronger. Read by P-AUR-5, P-AUR-6, P-AUR-7. -/
+def compareAuraRanks (newSpell held : SpellInfo) : Int :=
+  if newSpell.id = held.id then 0
+  else (rankDiffAt newSpell held [0, 1, 2]).getD 0
+
+/-- Snare/haste strength compare (Rust
+`compare_spell_specific_auras`, entry.rs:1522-1548): true when
+some shared `APPLY_AURA` aura type has the new spell strictly
+stronger (more negative against a negative held base, larger
+against a nonnegative one), or equal with at least the held
+duration. The same spell never qualifies. Durations are the
+`durationMs` extraction fields, as Rust passes
+`duration_ms(tables)` for both sides (aura.rs:2313-2317). -/
+def compareSpellSpecificAuras (newSpell held : SpellInfo) : Bool :=
+  if newSpell.id = held.id then false
+  else newSpell.effects.any (fun a =>
+    held.effects.any (fun b =>
+      a.effect = effectApplyAura && a.effect = b.effect
+        && a.applyAuraName = b.applyAuraName
+        && ((a.basePoints < b.basePoints && b.basePoints < 0)
+          || (a.basePoints > b.basePoints && b.basePoints ≥ 0)
+          || (a.basePoints = b.basePoints
+            && newSpell.durationMs ≥ held.durationMs))))
+
+/-- One rank-chain row (Rust `SpellChainNode`,
+entry.rs:961-966): the chain head and this spell's rank.
+`prev`/`req` never enter the gate and are omitted. -/
+structure ChainNode where
+  /-- Chained spell id (the table key). -/
+  spellId : Nat
+  /-- First spell of the chain (`first`). -/
+  first : Nat
+  /-- Rank within the chain. -/
+  rank : Nat
+deriving DecidableEq
+
+/-- Chain lookup by spell id, first match (Rust
+`chain_node`, entry.rs:1127). -/
+def chainNode (chains : List ChainNode) (spellId : Nat) :
+    Option ChainNode :=
+  chains.find? (fun n => n.spellId = spellId)
+
+/-- Same-chain test (Rust `same_chain` closure,
+aura.rs:2195-2205): identical ids are chained outright;
+otherwise both spells need chain rows with equal heads.
+EXC-AUR-8 (kept): the relation is chain-table only — two
+ranks with no loaded chain rows are unrelated here however
+their DBC rows look, so every rank gate below silently
+passes them by. -/
+def sameChain (chains : List ChainNode) (a b : Nat) : Bool :=
+  if a = b then true
+  else match chainNode chains a, chainNode chains b with
+    | some x, some y => x.first = y.first
+    | _, _ => false
+
+/-- Periodic aura types excluded from the buff rank shape
+(Rust `is_rank_replacement_shaped` match, aura.rs:2126-2138):
+the eleven periodic types. A spell whose positive aura
+effects are all periodic is not buff-shaped, so its rank
+chain never enters `chainRankCompare`. -/
+def rankShapePeriodicAuras : List Nat :=
+  [Aura.auraPeriodicDamage, auraPeriodicDamagePercent,
+   Aura.auraPeriodicHeal, Aura.auraPeriodicLeech,
+   Aura.auraPeriodicTriggerSpell, Aura.auraPeriodicEnergize,
+   auraObsModHealth, auraObsModMana,
+   Aura.auraPeriodicHealthFunnel, Aura.auraPeriodicManaLeech,
+   Aura.auraPowerBurnMana]
+
+/-- P-AUR-8 (shape): buff-shaped for rank replacement (Rust
+`is_rank_replacement_shaped`, aura.rs:2120-2140): at least one
+positive, non-periodic `APPLY_AURA` effect. Whole-spell
+positivity is deliberately not used — a buff carrying a
+hostile DUMMY leg still qualifies. -/
+def isRankReplacementShaped (spell : SpellInfo) : Bool :=
+  [0, 1, 2].any (fun i =>
+    let eff := effectAt spell i
+    eff.effect = effectApplyAura && isPositiveEffect spell i
+      && !rankShapePeriodicAuras.contains eff.applyAuraName)
+
+/-- Same-spell cross-caster stacking types (Rust same-spell
+arm match, aura.rs:2247-2258): an `APPLY_AURA` effect with one
+of these aura types never makes the new application replace
+the other caster's holder. PERIODIC_ENERGIZE is the twelfth
+arm, gated on AttributesEx3 in `sameSpellReplaces`. -/
+def dotStackAuras : List Nat :=
+  [auraDummy, Aura.auraPeriodicDamage, auraPeriodicDamagePercent,
+   Aura.auraPeriodicHeal, Aura.auraPeriodicLeech,
+   Aura.auraPeriodicTriggerSpell, auraObsModHealth,
+   auraObsModMana, Aura.auraPeriodicManaLeech,
+   Aura.auraPowerBurnMana, auraChannelDeathItem]
+
+/-- P-AUR-3: same-spell different-caster replace test (Rust
+aura.rs:2242-2267; C++ Unit.cpp:3396-3415): the new spell
+replaces the held holder exactly when some `APPLY_AURA`
+effect falls outside the stacking list — non-periodic buff
+and debuff shapes replace, damage-over-time shapes stack per
+caster (P-AUR-10 is this test returning false with no other
+gate firing). PERIODIC_ENERGIZE replaces only while the
+AttributesEx3 DoT-stacking bit is clear.
+
+EXC-AUR-4 (kept): only the NEW spell's effects are scanned;
+C++ also requires the held holder to actually carry the
+effect, a presence test Rust drops — a held holder whose
+matching effect is absent (partial holder) is still replaced
+here. EXC-AUR-9 (kept): PERIODIC_HEAL is on the stacking
+list, so a same-spell HoT from another caster coexists even
+though the 1.x HoT-per-target promotion (`hasHot`) governs
+chained different-spell HoTs. EXC-AUR-17 (kept): the
+channel-death-item skip tests the NEW spell's effects only;
+there is no held-side skip for a held death-item aura. -/
+def sameSpellReplaces (spell : SpellInfo) : Bool :=
+  spell.effects.any (fun eff =>
+    if eff.effect ≠ effectApplyAura then false
+    else if dotStackAuras.contains eff.applyAuraName then false
+    else if eff.applyAuraName = Aura.auraPeriodicEnergize then
+      !hasBit spell.attributesEx3 attrEx3DotStackingRule
+    else true)
+
+/-- Nonzero trigger spells of a spell, in slot order (Rust
+`new_triggers`, aura.rs:2183-2188). -/
+def triggersOf (spell : SpellInfo) : List Nat :=
+  spell.effects.filterMap (fun eff =>
+    if eff.triggerSpell ≠ 0 then some eff.triggerSpell else none)
+
+/-- P-AUR-9 (shape): heal-over-time presence (Rust
+`new_has_hot`, aura.rs:2189-2193): an `APPLY_AURA`
+PERIODIC_HEAL or OBS_MOD_HEALTH effect. Promotes a chained
+pair into the per-target gate in `exclusivityScan`
+(aura.rs:2304; C++ Unit.cpp:3594-3599 + :3713-3714). -/
+def hasHot (spell : SpellInfo) : Bool :=
+  spell.effects.any (fun eff =>
+    eff.effect = effectApplyAura
+      && (eff.applyAuraName = Aura.auraPeriodicHeal
+        || eff.applyAuraName = auraObsModHealth))
+
+/-- One live aura application as the gate sees it: the timer
+seam's `Aura.Holder` plus the stacking fields (Rust
+`AuraHolder`, mangos-entities aura.rs:85-116). `casterLevel`,
+proc charges, apply time, dynobject link, and script state
+never enter stacking and stay out. -/
+structure Held where
+  /-- Timer-seam holder (spell, caster, durations, effects). -/
+  base : Aura.Holder
+  /-- Visible slot, `nullAuraSlot` when the range was full. -/
+  slot : Nat
+  /-- Holder positivity at apply (`isPositiveSpell`). -/
+  positive : Bool
+  /-- Cancelable at apply (positive, no NO_AURA_CANCEL). -/
+  cancelable : Bool
+  /-- Stack count: 1 at apply (EXC-AUR-1); only
+  `setStackAmount` rewrites it. -/
+  stack : Nat
+deriving DecidableEq
+
+/-- Held spell id (projection into the timer holder). -/
+def heldSpell (h : Held) : Nat := h.base.spellId
+
+/-- Held caster guid. -/
+def heldCaster (h : Held) : Nat := h.base.caster
+
+/-- The `(spell, caster)` identity every gate and removal
+keys on. -/
+def heldPair (h : Held) : Nat × Nat := (h.base.spellId, h.base.caster)
+
+/-- Refresh in place (Rust aura.rs:2448-2463): the remaining
+duration restores to the holder's OWN max duration through
+`Aura.refreshHolder`, and nothing else changes — slot,
+positivity, cancelability, stack, effect amounts, and
+periodic phase all ride along.
+
+EXC-AUR-1 (kept): this is the whole same-caster reapply
+behavior. C++ stack-on-self would instead raise the stack up
+to StackAmount before refreshing; Rust has no dose state, so
+stack stays 1 (pinned at `freshHeld`) and no DoseStack model
+exists while this stands. EXC-AUR-2 (kept): StackAmount and
+proc-charges gates that C++ checks before stacking are never
+consulted — `SpellInfo.stackAmount` and `procCharges` are
+carried only to keep the omission visible. EXC-AUR-5 (kept):
+the reapply's freshly computed duration, amounts, and max
+duration are discarded; a holder applied under a stronger
+mod keeps its original values. EXC-AUR-14 (kept): passive
+and persistent spells get no self-stack exception here; they
+refresh like everything else. -/
+def refreshHeld (h : Held) : Held :=
+  { h with base := Aura.refreshHolder h.base }
+
+/-- Refresh routing (Rust `iter_mut().find`, aura.rs:2448):
+refresh the FIRST holder matching `(spell, caster)`. `none`
+means no match — the gate continues. Mirrors
+`Aura.refreshFirst` over the `Held` wrapper. -/
+def refreshFirstHeld (holders : List Held) (spellId caster : Nat) :
+    Option (List Held) :=
+  match holders with
+  | [] => none
+  | h :: rest =>
+    if h.base.spellId = spellId && h.base.caster = caster then
+      some (refreshHeld h :: rest)
+    else (refreshFirstHeld rest spellId caster).map
+      (fun tail => h :: tail)
+
+/-- P-AUR-14 (ranges): the slot window a holder of this
+positivity draws from (Rust aura.rs:662-667; C++
+SpellAuras.cpp:6607-6620): positive `0..32`, negative
+`32..48`, as `(first, lastExclusive)`. -/
+def slotRange (positive : Bool) : Nat × Nat :=
+  if positive then (0, maxPositiveAuras)
+  else (maxPositiveAuras, maxAuras)
+
+/-- P-AUR-14: first free slot in range (Rust
+`add_aura_holder` scan, aura.rs:660-680). Rust tests the
+update-field mirror for a zero spell id; the model tests the
+occupied slot list, which agrees while slot bookkeeping is
+faithful (two holders may share `nullAuraSlot`, which is in
+no range and so never blocks allocation). EXC-AUR-23 (kept):
+a full range evicts nobody — there is no debuff-limit
+displacement; the new holder lands with `nullAuraSlot` and
+simply has no visible slot. -/
+def allocSlot (positive : Bool) (occupied : List Nat) : Nat :=
+  let range := slotRange positive
+  let candidates :=
+    (List.range range.2).filter (fun s => range.1 ≤ s)
+  (candidates.find? (fun s => !occupied.contains s)).getD
+    nullAuraSlot
+
+/-- Which of the new spell's effect slots build holder
+effects (Rust construct loop filter, aura.rs:2530-2545):
+APPLY_AURA, APPLY_AREA_AURA_PARTY, and PERSISTENT_AREA_AURA
+slots with a nonzero aura type, as a slot-index list. The
+amounts inside those effects are AU-seam snapshot state; the
+gate needs only which slots are present (the all-absent
+suppression in `Aura.newHolder`). -/
+def presentEffectSlots (spell : SpellInfo) : List Nat :=
+  [0, 1, 2].filter (fun i =>
+    let eff := effectAt spell i
+    (eff.effect = effectApplyAura
+      || eff.effect = effectApplyAreaAuraParty
+      || eff.effect = effectPersistentAreaAura)
+      && eff.applyAuraName ≠ 0)
+
+/-- Fresh holder construction (Rust `AuraHolder::new` via
+`apply_spell_aura`, aura.rs:2484-2494 + construct loop;
+mangos-entities aura.rs:122-140): positivity is
+`isPositiveSpell`, cancelable adds the NO_AURA_CANCEL test,
+the slot comes from `allocSlot` over the survivors' slots,
+and the timer holder is `Aura.newHolder` — so a suppressed
+duration or an all-absent effect list builds nothing.
+`freshEffects` are the AU-seam effect states for the present
+slots (`Aura.newEffectState` outputs, in slot order with
+`none` gaps); `duration` is the `Aura.initialDuration`
+result.
+
+Stack pin (EXC-AUR-1): `stack` is 1, unconditionally — Rust
+`AuraHolder::new` writes `stack: 1` and no apply path raises
+it. EXC-AUR-19 (kept): there is no cast-item guid input and
+no weapon-buff coexistence rule; a weapon-buff application
+is an ordinary holder here, and its save row writes item
+guid 0 (`RemovalFunnel.savableRows`). -/
+def freshHeld (holders : List Held) (caster : Nat)
+    (spell : SpellInfo) (duration : Option Int)
+    (freshEffects : List (Option Aura.EffectState)) :
+    Option Held :=
+  match Aura.newHolder spell.id caster duration freshEffects with
+  | none => none
+  | some base =>
+    let positive := isPositiveSpell spell
+    some
+      { base := base
+        slot := allocSlot positive (holders.map (fun h => h.slot))
+        positive := positive
+        cancelable :=
+          positive && !hasBit spell.attributes attrNoAuraCancel
+        stack := 1 }
+
+/-- Set-stack-amount (Rust `set_aura_stack_amount`,
+aura.rs:2051-2067): the FIRST holder of the spell takes
+`max stack 1`; no match leaves the list unchanged. This
+script-facing write is the only way `stack` leaves 1, and
+modifier magnitude does not scale with it (the Rust doc
+records that gap at the same site); EXC-AUR-1 still pins
+every apply-built holder to stack 1. -/
+def setStackAmount (holders : List Held) (spellId stack : Nat) :
+    List Held :=
+  match holders with
+  | [] => []
+  | h :: rest =>
+    if h.base.spellId = spellId then
+      { h with stack := max stack 1 } :: rest
+    else h :: setStackAmount rest spellId stack
+
+/-- Split holders by a keep predicate, removed in holder
+order: `(survivors, removed)`. The displacement steps below
+are all this split under different predicates; removal
+orders per Rust loop are pinned in `RemovalFunnel`. -/
+def splitRemove (holders : List Held) (gone : Held → Bool) :
+    List Held × List Held :=
+  (holders.filter (fun h => !gone h), holders.filter gone)
+
+/-- Remove every holder of one spell, any caster (Rust
+`remove_auras_due_to_spell` shape, aura.rs:2069-2079): the
+chain-lower displacement step. Removed keep holder order
+(the position-loop order; see `RemovalFunnel`). -/
+def removeAllOfSpell (holders : List Held) (spellId : Nat) :
+    List Held × List Held :=
+  splitRemove holders (fun h => h.base.spellId = spellId)
+
+/-- Remove every holder of one `(spell, caster)` pair (Rust
+`remove_aura_by_caster_spell` shape, aura.rs:2344-2361):
+the exclusivity displacement step. -/
+def removePair (holders : List Held) (spellId caster : Nat) :
+    List Held × List Held :=
+  splitRemove holders (fun h =>
+    h.base.spellId = spellId && h.base.caster = caster)
+
+/-- Holder scan body of `chainRankCompare`: accumulates
+`(higherHeld, lowerIds)` in holder order. -/
+def chainScan (store : List SpellInfo) (chains : List ChainNode)
+    (node : ChainNode) (newSpell : SpellInfo) :
+    List Held → Bool × List Nat
+  | [] => (false, [])
+  | h :: rest =>
+    let tail := chainScan store chains node newSpell rest
+    if h.base.spellId = newSpell.id then tail
+    else match chainNode chains h.base.spellId with
+      | none => tail
+      | some hnode =>
+        if hnode.first ≠ node.first then tail
+        else match lookupSpell store h.base.spellId with
+          | none => tail
+          | some held =>
+            if !isRankReplacementShaped held then tail
+            else if hnode.rank > node.rank then (true, tail.2)
+            else if hnode.rank < node.rank
+                && !tail.2.contains h.base.spellId then
+              (tail.1, h.base.spellId :: tail.2)
+            else tail
+
+/- Order note on `chainScan`: Rust pushes lower ids in
+holder order; the right fold above conses them in that same
+order, and the duplicate test mirrors the Rust `contains`
+check against the ids collected so far. -/
+
+/-- P-AUR-8: same-chain buff rank compare (Rust
+`chain_rank_compare`, aura.rs:2369-2405; C++
+Unit.cpp:3769-3786 via SpellMgr.cpp:1203-1207): for a
+buff-shaped new spell in a rank chain, `(higherHeld,
+lowerIds)` over the victim's holders of the same chain —
+any caster. Unchained or non-buff-shaped new spells, and
+unchained or non-buff-shaped held spells, never participate.
+The same spell is skipped: it rides the refresh path.
+
+EXC-AUR-7 (kept): rank chains of non-buff shape coexist
+freely, including from the same caster — a caster's rank 1
+and rank 2 periodic debuffs stack as separate holders,
+because both this compare and the P-AUR-7 cross-caster gate
+require shapes/spec classes they do not have. -/
+def chainRankCompare (store : List SpellInfo)
+    (chains : List ChainNode) (holders : List Held)
+    (newSpell : SpellInfo) : Bool × List Nat :=
+  match chainNode chains newSpell.id with
+  | none => (false, [])
+  | some node =>
+    if !isRankReplacementShaped newSpell then (false, [])
+    else chainScan store chains node newSpell holders
+
+/-- Which gate blocked an application, for trace fidelity.
+Each constructor is one Rust early return; the blocking
+holder is the first one in holder order that fires it. -/
+inductive BlockReason where
+  /-- A higher buff rank is held (P-AUR-8). -/
+  | buffRank
+  /-- A same-caster passive of higher chain rank (P-AUR-5). -/
+  | passiveRank
+  /-- A held snare/haste is at least as strong (P-AUR-6). -/
+  | snareStrength
+  /-- A higher chain rank in the per-target gate (P-AUR-6). -/
+  | specRank
+  /-- A higher chain rank across casters (P-AUR-7). -/
+  | crossRank
+deriving DecidableEq
+
+/-- The gate verdict for one application. `removed` lists the
+`(spell, caster)` pairs actually displaced, in funnel order
+(chain lowers first, then exclusivity displacements). A
+`block` may still carry removals: Rust strips chain lowers
+BEFORE the exclusivity scan can block (aura.rs:2466-2480),
+and those holders stay removed. Exclusivity displacements
+collected before a block are discarded, as in Rust (the
+remove loop never runs on the `false` return). -/
+inductive Verdict where
+  /-- Blocked: nothing lands; `removed` already happened. -/
+  | block (reason : BlockReason) (removed : List (Nat × Nat))
+  /-- Lands, displacing the listed pairs. -/
+  | displace (removed : List (Nat × Nat))
+  /-- Same `(spell, caster)` held: refreshed in place. -/
+  | refresh
+  /-- Lands displacing nothing (coexistence, incl. P-AUR-10). -/
+  | fresh
+deriving DecidableEq
+
+/-- Outcome of the exclusivity scan (`exclusivityScan`). -/
+inductive ScanResult where
+  /-- First blocking holder's reason; removals discarded. -/
+  | blockedBy (reason : BlockReason)
+  /-- Allowed; `(spell, caster)` pairs to displace, in the
+  order the scan collected them. -/
+  | allows (remove : List (Nat × Nat))
+deriving DecidableEq
+
+/-- One held holder against the new application (Rust
+`exclusivity_allows` loop body, aura.rs:2228-2338). Returns a
+block, or allows with at most one displaced pair.
+
+Same spell (another caster — same-caster refreshed earlier):
+P-AUR-1 a channeled new spell never displaces (C++
+Unit.cpp:3378-3380); P-AUR-2 the separate-per-caster custom
+bits skip (Unit.cpp:3382-3383, EXC-AUR-3 for the allow-stack
+bit); P-AUR-3 otherwise `sameSpellReplaces` decides.
+
+Different spell: P-AUR-4 trigger-linked pairs never displace
+each other in either direction (Unit.cpp:3632-3644);
+P-AUR-5 a held passive (PASSIVE or DO_NOT_DISPLAY) is only in
+play for the same caster, and then only when chained, where
+a weaker new rank blocks (Unit.cpp:3647-3666) — a passive
+that passes falls through to the spec gates below, it is not
+skipped; P-AUR-6 the per-target / per-target-per-caster spec
+gates displace, with the snare strength test and the chain
+rank test blocking first (SpellEntry.h:109-172 tables);
+P-AUR-9 a HoT-shaped new spell promotes any chained pair
+into the per-target gate (Unit.cpp:3713-3714); P-AUR-7 the
+ranks-per-target gate displaces across casters on a chain,
+strongest wins (Unit.cpp:3741-3760). P-AUR-10 is this whole
+step allowing with no pair: no gate fires for a
+damage-over-time application beside another caster's
+(Unit.cpp:3762-3766). -/
+def scanOne (store : List SpellInfo) (chains : List ChainNode)
+    (caster : Nat) (newSpell : SpellInfo) (h : Held) :
+    ScanResult :=
+  let heldId := h.base.spellId
+  let heldCaster := h.base.caster
+  if heldId = newSpell.id then
+    if heldCaster = caster then .allows []
+    else if isChanneled newSpell then .allows []
+    else if hasBit newSpell.custom
+        (customAllowStackBetweenCaster
+          ||| customSeparateAuraPerCaster) then .allows []
+    else if sameSpellReplaces newSpell then
+      .allows [(newSpell.id, heldCaster)]
+    else .allows []
+  else match lookupSpell store heldId with
+    | none => .allows []
+    | some proto =>
+      if (triggersOf newSpell).contains heldId then .allows []
+      else if proto.effects.any
+          (fun eff => eff.triggerSpell = newSpell.id) then
+        .allows []
+      else
+        let heldPassive := hasBit proto.attributes
+          (attrPassive ||| attrDoNotDisplay)
+        let chained := sameChain chains newSpell.id heldId
+        let passiveGate : Option ScanResult :=
+          if !heldPassive then none
+          else if heldCaster ≠ caster then some (.allows [])
+          else if chained then
+            (if compareAuraRanks newSpell proto < 0
+              then some (.blockedBy .passiveRank) else none)
+          else some (.allows [])
+        match passiveGate with
+        | some r => r
+        | none =>
+          let newSpec := spellSpecific newSpell
+          let heldSpec := spellSpecific proto
+          let perTarget :=
+            isSingleFromPerTarget newSpec heldSpec
+              || (hasHot newSpell && chained)
+          if perTarget
+              || (isSingleFromPerTargetPerCaster newSpec heldSpec
+                && heldCaster = caster) then
+            if (newSpec = .snare || newSpec = .negativeHaste)
+                && !compareSpellSpecificAuras newSpell proto then
+              .blockedBy .snareStrength
+            else if chained
+                && compareAuraRanks newSpell proto < 0 then
+              .blockedBy .specRank
+            else .allows [(heldId, heldCaster)]
+          else if isSingleRanksPerTarget newSpec heldSpec
+              && heldCaster ≠ caster && chained then
+            if compareAuraRanks newSpell proto < 0 then
+              .blockedBy .crossRank
+            else .allows [(heldId, heldCaster)]
+          else .allows []
+
+/-- The exclusivity scan over all held holders in holder
+order (Rust `exclusivity_allows`, aura.rs:2158-2342): the
+first blocking holder decides, and pairs collected before it
+are discarded. Rust snapshots `(spell, caster, passive)`
+before the loop because displacements mutate through
+`&mut self` afterwards; the pure scan reads the same fields
+from the list it is given, which the caller has already
+stripped of chain lowers — matching Rust, whose snapshot is
+taken after those removals. -/
+def exclusivityScan (store : List SpellInfo)
+    (chains : List ChainNode) (caster : Nat)
+    (newSpell : SpellInfo) : List Held → ScanResult
+  | [] => .allows []
+  | h :: rest =>
+    match scanOne store chains caster newSpell h with
+    | .blockedBy r => .blockedBy r
+    | .allows pushed =>
+      match exclusivityScan store chains caster newSpell rest with
+      | .blockedBy r => .blockedBy r
+      | .allows more => .allows (pushed ++ more)
+
+/-- Execute displacement pairs in scan order (Rust remove
+loop, aura.rs:2339-2341): each pair strips every matching
+holder still present; returns survivors and the pairs
+actually removed, in removal order. -/
+def displacePairs (holders : List Held) :
+    List (Nat × Nat) → List Held × List (Nat × Nat)
+  | [] => (holders, [])
+  | (spellId, caster) :: rest =>
+    let step := removePair holders spellId caster
+    let tail := displacePairs step.1 rest
+    (tail.1, (step.2.map heldPair) ++ tail.2)
+
+/-- Execute chain-lower spell ids in compare order (Rust
+aura.rs:2471-2473): each id strips every holder of that
+spell, any caster. -/
+def displaceSpells (holders : List Held) :
+    List Nat → List Held × List (Nat × Nat)
+  | [] => (holders, [])
+  | spellId :: rest =>
+    let step := removeAllOfSpell holders spellId
+    let tail := displaceSpells step.1 rest
+    (tail.1, (step.2.map heldPair) ++ tail.2)
+
+/-- The full gate step: verdict plus the holder list after
+refresh/displacement, before any fresh holder lands (Rust
+`apply_spell_aura` from the refresh test through the
+exclusivity removals, aura.rs:2448-2480 + :2158-2342 +
+:2369-2405). Duration suppression is upstream
+(`Aura.initialDuration`): this step runs only for an
+application that survived it, exactly as Rust reaches the
+refresh test only after normalizing.
+
+Order is load-bearing: refresh first (a same-caster reapply
+never blocks and never displaces), then the buff chain
+compare (a higher held rank blocks with nothing removed;
+lowers are stripped immediately), then the exclusivity scan
+over what remains (a block there leaves the stripped lowers
+removed — see `Verdict.block`).
+
+Named absences, all kept: EXC-AUR-11 there is no IsNoStack
+branch anywhere in this pipeline — a spell C++ would refuse
+to stack at all coexists or displaces by the ordinary rules;
+EXC-AUR-12 no spell-group, less-powerful, or more-powerful
+lists and no BOUNCED gates are consulted (U-AUR-5: the C++
+bounced context was not read in the inventory);
+EXC-AUR-15 no area-aura caster exception — an area aura
+from the same caster refreshes/displaces like any other;
+EXC-AUR-16 no in-use parent-aura skip — a holder whose aura
+is mid-apply is an ordinary scan entry; EXC-AUR-18 no
+exclusive-aura system beyond the spec tables; EXC-AUR-25 no
+single-target apply displacement — the only single-target
+logic in Rust is the save-filter heuristic
+(`RemovalFunnel.savableRows`). -/
+def gateStep (store : List SpellInfo) (chains : List ChainNode)
+    (holders : List Held) (caster : Nat)
+    (newSpell : SpellInfo) : Verdict × List Held :=
+  match refreshFirstHeld holders newSpell.id caster with
+  | some refreshed => (.refresh, refreshed)
+  | none =>
+    let cmp := chainRankCompare store chains holders newSpell
+    if cmp.1 then (.block .buffRank [], holders)
+    else
+      let low := displaceSpells holders cmp.2
+      match exclusivityScan store chains caster newSpell low.1 with
+      | .blockedBy r => (.block r low.2, low.1)
+      | .allows pairs =>
+        let disp := displacePairs low.1 pairs
+        let removed := low.2 ++ disp.2
+        if removed.isEmpty then (.fresh, disp.1)
+        else (.displace removed, disp.1)
+
+/-- The verdict alone (`gateStep` first projection): the
+P-AUR-1..P-AUR-10 decision surface. -/
+def stackGate (store : List SpellInfo) (chains : List ChainNode)
+    (holders : List Held) (caster : Nat)
+    (newSpell : SpellInfo) : Verdict :=
+  (gateStep store chains holders caster newSpell).1
+
+/-- Result of one full application (`applyAura`). -/
+structure ApplyResult where
+  /-- Gate verdict. -/
+  verdict : Verdict
+  /-- Holders after the application (fresh holder appended
+  last when it landed, as Rust pushes it). -/
+  holders : List Held
+  /-- A fresh holder landed: false on refresh/block, and on
+  the all-absent-effects construction suppression, where the
+  displacements still happened (aura.rs:2683-2685 runs after
+  both removal steps). -/
+  landed : Bool
+deriving DecidableEq
+
+/-- One full aura application (Rust `apply_spell_aura`,
+aura.rs:2425-2710, stacking-relevant spine): `none` is the
+duration suppression (`duration = none`, EXC-TMR-25 in the
+AU seam — Rust returns before even the refresh test);
+otherwise the gate runs and, on displace/fresh, the fresh
+holder is built by `freshHeld` and appended. Amount
+snapshots, spell-mod charges, script inits, immunity purges,
+and event hooks inside the construct loop never change
+which holders exist and stay out; `freshEffects` carries
+their timer-seam result. Victim liveness is upstream of
+apply in Rust and stays caller-side (U-AUR-2). -/
+def applyAura (store : List SpellInfo) (chains : List ChainNode)
+    (holders : List Held) (caster : Nat) (newSpell : SpellInfo)
+    (duration : Option Int)
+    (freshEffects : List (Option Aura.EffectState)) :
+    Option ApplyResult :=
+  match duration with
+  | none => none
+  | some _ =>
+    let step := gateStep store chains holders caster newSpell
+    match step.1 with
+    | .block _ _ | .refresh =>
+      some { verdict := step.1, holders := step.2, landed := false }
+    | .displace _ | .fresh =>
+      match freshHeld step.2 caster newSpell duration
+          freshEffects with
+      | none =>
+        some { verdict := step.1, holders := step.2, landed := false }
+      | some held =>
+        some
+          { verdict := step.1, holders := step.2 ++ [held],
+            landed := true }
+
+end AzerothSpec.StackGate

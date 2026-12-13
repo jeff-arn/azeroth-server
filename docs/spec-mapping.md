@@ -361,6 +361,53 @@ creature MOD_HIT_CHANCE with EquippedItemClass; U4 BLOCK_CRIT reachability;
 U5 percentage field maintenance; U6 resistance aura DBC usage; U7 level-0
 caster reachability.
 
+## Aura stacking and exclusivity (JEF-325)
+
+Inventory JEF-345 (t17m): 16 pins P-AUR-1..16, 26 divergences EXC-AUR-1..26.
+Verdict: submodels (StackGate verdict pipeline + mode-indexed RemovalFunnel;
+DoseStack only if EXC-AUR-1 is later fixed). R = aura.rs unless noted.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-AUR-1 | same-spell diff-caster channeled skip :2233-2235 | Unit.cpp:3378-3380 | `AzerothSpec.StackGate.scanOne` (same-spell arm) via `stackGate`/`gateStep` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-2 | SEPARATE_AURA_PER_CASTER skip :2236-2241 | Unit.cpp:3382-3383 | `AzerothSpec.StackGate.scanOne` + `customSeparateAuraPerCaster` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-3 | same-spell DoT-stack list + ENERGIZE/ex3 gate :2247-2266 | Unit.cpp:3396-3415 | `AzerothSpec.StackGate.sameSpellReplaces` + `dotStackAuras` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-4 | trigger-link mutual skip :2277-2288 | Unit.cpp:3632-3644 | `AzerothSpec.StackGate.scanOne` + `triggersOf` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-5 | passive per-caster rank gate :2291-2302 | Unit.cpp:3647-3666 | `AzerothSpec.StackGate.scanOne` (passive gate, `BlockReason.passiveRank`) + `compareAuraRanks` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-6 | spec per-target/per-caster displace + tables entry.rs:1501-1597 | SpellEntry.h:109-172, SpellEntry.cpp:171-218 | `AzerothSpec.StackGate.isSingleFromPerTarget`, `isSingleFromPerTargetPerCaster`, `compareSpellSpecificAuras`, `scanOne` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-7 | cross-caster rank strongest-wins :2325-2333 | Unit.cpp:3741-3760 | `AzerothSpec.StackGate.isSingleRanksPerTarget` + `scanOne` (`BlockReason.crossRank`) (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-8 | cross-caster buff-rank replace :2369-2405 | Unit.cpp:3769-3786 via SpellMgr.cpp:1203-1207 | `AzerothSpec.StackGate.chainRankCompare` + `isRankReplacementShaped` + `displaceSpells` in `gateStep` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-9 | HoT-per-target promotion :2189-2193+2304 | Unit.cpp:3594-3599+3713-3714 | `AzerothSpec.StackGate.hasHot` promotion in `scanOne` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-10 | dmg-DoT cross-caster coexist (no gate fires) | Unit.cpp:3762-3766 | `AzerothSpec.StackGate.stackGate` = `Verdict.fresh` (no `scanOne` arm fires; `sameSpellReplaces` false) (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-11 | remove-by-(caster,spell) :2344-2361 | Unit.cpp:3817-3831 | `AzerothSpec.RemovalFunnel.removeByCasterSpell` (`lean/AzerothSpec/RemovalFunnel.lean`); survivors `AzerothSpec.Aura.removeHoldersByCasterSpell` (CS-4) | | | |
+| P-AUR-12 | remove-all-by-spell loop :2069-2079 | Unit.cpp:3914-3928 | `AzerothSpec.RemovalFunnel.removeAllBySpell` (`lean/AzerothSpec/RemovalFunnel.lean`) | | | |
+| P-AUR-13 | funnel shape :1848-2033 | Unit.cpp:4023-4084 | `AzerothSpec.RemovalFunnel.removeAtMode`/`removeAt` + `removeCore` + `eventConversions` (CD-9, consumer `AzerothSpec.Cooldown.startEventCooldown`) (`lean/AzerothSpec/RemovalFunnel.lean`) | | | |
+| P-AUR-14 | slot ranges 0..32/32..48 :662-667 | SpellAuras.cpp:6607-6620 | `AzerothSpec.StackGate.slotRange` + `allocSlot` + `freshHeld` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-15 | spec classification entry.rs:1308-1456 | SpellEntry.cpp:13-169 | `AzerothSpec.StackGate.spellSpecific` + `specificByFamily` + `SpellSpecific`/`specificCode` (`lean/AzerothSpec/StackGate.lean`) | | | |
+| P-AUR-16 | single-target save filter :150-207 | Unit.cpp:3974-3988 | `AzerothSpec.RemovalFunnel.savable`/`savableRows` + `singleTargetShape` + `effectMaskOf` (`lean/AzerothSpec/RemovalFunnel.lean`) | | | |
+
+Aura named exceptions (JEF-345; never silent drift): EXC-AUR-1 no
+stack-on-self/dose (refresh always, stack=1); -2 refresh ignores
+StackAmount/procCharges gates; -3 ALLOW_STACK treated as separate holders;
+-4 same-spell check drops held-effect presence test; -5 refresh keeps old
+amounts/max; -6 WellFed omitted from per-target gate; -7 same-caster
+non-buff rank chains coexist; -8 chain relation chain-table-only; -9
+same-spell HoT cross-caster coexists; -10 Blessing of Light list absent;
+-11 no IsNoStack branch at all; -12 no spell-group/less-/more-powerful
+lists, no BOUNCED gates; -13 elixir specifics stay Normal; -14
+passive/persistent self-stack exception absent; -15 area-aura caster
+exception absent; -16 in-use parent-aura skip absent; -17 held-side
+CHANNEL_DEATH_ITEM skip absent; -18 exclusive-aura system absent; -19
+weapon-buff coexistence + cast-item guid absent; -20 whole-holder-only
+removal; -21 dispel removes whole holder; -22 mode vocabulary 4 vs 11,
+displacements use Default not STACK; -23 no slot/debuff-limit eviction;
+-24 removal lacks channel-interrupt + triggered cleanup; -25 single-target
+apply displacement absent (save filter heuristic); -26 interrupt-strip
+drops proc/stealth/invis guards.
+
+Unresolved: U-AUR-1 server-side cancelable enforcement point; U-AUR-2
+victim-liveness gating upstream of apply; U-AUR-3 seal/elemental-shield
+bodies uncompared; U-AUR-4 C++ EffectDispel count/order unread; U-AUR-5
+Creature.cpp:3807 AURA_BOUNCED context unread.
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
