@@ -536,6 +536,71 @@ fixtures (Rust returns `bool`); cancel runs without a live channel
 mid-range dispel-resist RNG is untested by construction (thresholds
 0/200); landed-holder amounts/periods and kill/periodic side
 effects are AU-seam scope, not diffed here. No new divergence.
+
+## SRP6 logon handshake (JEF-327)
+
+Inventory JEF-363 (t17y): 23 pins P-SRP-1..23, 6 divergences EXC-SRP-1..6.
+Verdict: ONE model `lean/AzerothSpec/Srp.lean` — a single linear pipeline
+over one `Nat`/bytes substrate with SHA-1 as an explicit oracle input;
+uppercase and RNG bytes also enter as inputs and are never modeled.
+Sections Encode/Verifier/Ephemeral/SessionKey/Proofs/Reconnect. Byte order
+is explicit everywhere: integers feed and travel minimal little-endian
+(P-SRP-1), wire fields pad little-endian (P-SRP-2), hex is big-endian text
+(P-SRP-4), digests feed raw. SRP = `mangos-protocol/src/srp.rs`,
+AUTH = `mangos-auth/src/main.rs`, PKT = `mangos-protocol/src/auth.rs`
+unless noted. Theorems JEF-365, vector DRT JEF-366, gate JEF-367.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-SRP-1 | minimal-LE feed SRP:31-33 + :73-75 | `AsByteArray()` reverse BigNumber.cpp:138-158 via SHA1.cpp:47-51 | `AzerothSpec.Srp.toBytesLe` + `feed` (`lean/AzerothSpec/Srp.lean`) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-2 | padded-LE SRP:38-44 | `AsByteArray(minSize)` BigNumber.cpp:138-158 | `AzerothSpec.Srp.toBytesLePadded` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-3 | LE decode SRP:48-50 | `SetBinary` BigNumber.cpp:45-51 | `AzerothSpec.Srp.fromBytesLe` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-4 | hex out/in SRP:54-63 | `AsHexStr`/`SetHexStr` BigNumber.cpp:160-166/:53 | `AzerothSpec.Srp.toHexNibbles`, `fromHexNibbles`, `parseHex` (U-SRP-2 qualifier) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-5 | N SRP:13, g SRP:15 | SRP6.cpp:31-32 | `AzerothSpec.Srp.primeN`, `generatorG` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-6 | `sha_pass_hash` SRP:80-92 | `CalculateShaPassHash` AccountMgr.cpp:296-304 (+ :282-294, Util.cpp:512-529) | `AzerothSpec.Srp.shaPassHash` (uppercased inputs; EXC-SRP-1) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-7 | `calculate_verifier` SRP:111-124 | `CalculateVerifier` SRP6.cpp:97-125 | `AzerothSpec.Srp.mDigestOf`, `verifierX`, `calculateVerifier` (EXC-SRP-2) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-8 | `B=(3v+g^b)%N` SRP:154-157 | SRP6.cpp:37-39 | `AzerothSpec.Srp.hostPublicB`, `hostEphemeralWithB`/`hostEphemeral`, `publicBBytes32`, `saltWireBytes` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-9 | `generate_salt` SRP:97-103 | `SetRand(256)` SRP6.cpp:92-93 | `AzerothSpec.Srp.generateSalt` over `forcedRandomValue` (EXC-SRP-6) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-10 | A-guard SRP:183-188 | SRP6.cpp:69-78 | `AzerothSpec.Srp.aAccepted` (+ `calculateSessionKey`) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-11 | `u=SHA1(A‖B)` SRP:189-191 | SRP6.cpp:80-83 | `AzerothSpec.Srp.scramblerU` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-12 | `S=(A·v^u)^b%N` SRP:192 | SRP6.cpp:85 | `AzerothSpec.Srp.sessionValueS` over `modPow` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-13 | K interleave SRP:250-266; key hex SRP:242-244 | SRP6.cpp:127-154; AuthSocket.cpp:704 | `AzerothSpec.Srp.hashSessionKey`, `sessionKeyHex` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-14 | M1 SRP:198-215 | SRP6.cpp:44-67 | `AzerothSpec.Srp.proofT3`, `expectedProofM`, `calculateProof` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-15 | `proof_matches` SRP:219-221 + AUTH:1401 | `Proof` SRP6.cpp:156-164 (false-on-match) + AuthSocket.cpp:639 | `AzerothSpec.Srp.proofMatches` (characterized trap, observable identical) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-16 | M2 SRP:225-231 | `Finalize` SRP6.cpp:168-175 | `AzerothSpec.Srp.serverProofM2` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-17 | reconnect value + wire AUTH:1119-1125 (helper :932-942) | AuthSocket.cpp:874-876 | `AzerothSpec.Srp.randomBiguint`, `reconnectChallenge` (EXC-SRP-6 class) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-18 | reconnect proof SRP:271-286; guards AUTH:1566-1574 | AuthSocket.cpp:901-914 | `AzerothSpec.Srp.reconnectGuard`, `verifyReconnectProof`, `reconnectProofStep` (EXC-SRP-4 at version arm) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-19 | challenge layout PKT:189-216 | AuthSocket.cpp:405-440 | `AzerothSpec.Srp.logonChallengeSuccess`, `challengeFailure`, `versionChallenge` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-20 | proof success PKT:237-252 | AuthSocket.cpp:156-195 | `AzerothSpec.Srp.logonProofSuccess`, `u32Le`/`u16Le` | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-21 | wrong-password reply AUTH:1499-1503 | AuthSocket.cpp:761-769 | `AzerothSpec.Srp.wrongPasswordReply` (+ `logonProofStep`) | JEF-365 | JEF-365 | JEF-366 |
+| P-SRP-22 | version `SHA1(A‖integrity)` AUTH:889-921 | AuthSocket.cpp:1390-1426 | OUT (adjacent; result enters `logonProofStep`/`reconnectProofStep` as a `Bool`) | — | — | — |
+| P-SRP-23 | broken DB v/s AUTH:1205-1214 | AuthSocket.cpp:367-372 | `AzerothSpec.Srp.parseNonzeroHex`, `dbGate` (none → `challengeFailure wowFailFailNoaccess`) | JEF-365 | JEF-365 | JEF-366 |
+
+SRP named exceptions (JEF-363; never silent drift; parity issues
+JEF-368..373, all Backlog): EXC-SRP-1 Unicode uppercase (Rust full
+`to_uppercase` SRP:83-84 vs C++ ASCII-only, Util.h:182-189,351); EXC-SRP-2
+verifier zero/garbage-salt compute-through (SRP:112 vs SRP6.cpp:99-100
+false-return; logon path recovered by P-SRP-23); EXC-SRP-3 `A`-reject close
+(AUTH:1348-1357) vs C++ silent hang (AuthSocket.cpp:592-596); EXC-SRP-4
+reconnect version-mismatch close (AUTH:1595-1601) vs C++ dead-packet hang
+(AuthSocket.cpp:916-922); EXC-SRP-5 RA/SOAP integer compare with
+garbage→0 (remote_admin.rs:105-110, soap.rs:112-119) vs C++ gated
+exact-string compare (AccountMgr.cpp:271-273, SRP6.cpp:166) — diverges on
+non-canonical DB hex only; EXC-SRP-6 randomness top-bit forcing
+(SRP:100-101,146-147; AUTH:935-940) vs `BN_rand(·,0,1)`
+(SRP6.cpp:37,92; AuthSocket.cpp:430,874) — observable impact gated on
+U-SRP-1, production evidence favors agreement.
+
+Unresolved: U-SRP-1 `BN_rand(top=0)` MSB semantics against deployed
+OpenSSL (no version pin in repo); U-SRP-2 `BN_hex2bn` garbage/empty +
+`BN_bn2hex` leading-zero padding (DRT on canonical rows only); U-SRP-3 no
+C++ execution, static reads only (srp_golden computes both sides in Rust).
+
+Slice JEF-364 (SRP model) landed `lean/AzerothSpec/Srp.lean`: total
+definitions for all 22 in-model pins over a `Nat`/byte-list substrate with
+SHA-1, uppercase, and random bytes as explicit inputs. EXC-SRP-1..6 stay
+named at their exact definitions; P-SRP-22 stays OUT as an input. Theorems
+(JEF-365), vector DRT (JEF-366), and the gate leg (JEF-367) follow.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
