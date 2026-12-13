@@ -29,14 +29,18 @@ pub fn prime_n() -> BigUint {
 /// Minimal little-endian encoding, empty for zero.
 #[must_use]
 pub fn bn_as_byte_array(value: &BigUint) -> Vec<u8> {
-    value.to_bytes_le()
+    if value == &BigUint::ZERO {
+        Vec::new()
+    } else {
+        value.to_bytes_le()
+    }
 }
 
 /// Little-endian encoding, zero-extended at the high end to at least
 /// `min_size` bytes.
 #[must_use]
 pub fn bn_as_byte_array_padded(value: &BigUint, min_size: usize) -> Vec<u8> {
-    let mut bytes = value.to_bytes_le();
+    let mut bytes = bn_as_byte_array(value);
     if bytes.len() < min_size {
         bytes.resize(min_size, 0);
     }
@@ -283,4 +287,28 @@ pub fn verify_reconnect_proof(
         &feed(strong_key),
     ]);
     &digest == r2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Zero feeds zero bytes (C++ `AsByteArray()` with default minimum
+    /// size, `BigNumber.cpp:138-158`; Lean P-SRP-1 `toBytesLe 0 = []`).
+    /// `num-bigint` 0.4.8 `to_bytes_le(0)` is `[0]`, so this pins the
+    /// normalization rather than the library default.
+    #[test]
+    fn bn_zero_feeds_empty() {
+        assert!(bn_as_byte_array(&BigUint::ZERO).is_empty());
+        assert!(bn_as_byte_array_padded(&BigUint::ZERO, 0).is_empty());
+        // Nonzero encodings are untouched, and an explicit minimum width
+        // still pads (C++ `AsByteArray(32)` for zero is 32 zeros).
+        assert_eq!(bn_as_byte_array(&BigUint::from(1u32)), vec![1]);
+        assert_eq!(bn_as_byte_array(&BigUint::from(256u32)), vec![0, 1]);
+        assert_eq!(
+            bn_as_byte_array_padded(&BigUint::from(1u32), 4),
+            vec![1, 0, 0, 0]
+        );
+        assert_eq!(bn_as_byte_array_padded(&BigUint::ZERO, 32), vec![0; 32]);
+    }
 }
