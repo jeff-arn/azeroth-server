@@ -39,3 +39,5 @@ import AzerothSpec.SrpTheorems
 import AzerothSpec.SrpAxiomAudit
 import AzerothSpec.SrpGen
 import AzerothSpec.Opcode
+import AzerothSpec.OpcodeTheorems
+import AzerothSpec.OpcodeAxiomAudit
