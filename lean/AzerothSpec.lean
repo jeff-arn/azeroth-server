@@ -31,3 +31,5 @@ import AzerothSpec.LootGen
 import AzerothSpec.LootRights
 import AzerothSpec.LootRolls
 import AzerothSpec.LootWindow
+import AzerothSpec.LootTheorems
+import AzerothSpec.LootAxiomAudit
