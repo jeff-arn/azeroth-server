@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Lean verification CI gate (Phase 0, slice 6 — JEF-307; CD seam extension —
 # slice CD5, JEF-312; timer seam extension — slice W3-s5, JEF-320; combat
-# seam extension — slice t17k, JEF-340).
+# seam extension — slice t17k, JEF-340; aura seam extension — slice t17r,
+# JEF-349).
 #
-# Six legs:
+# Seven legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
 #         `sorry` present, so grep for whole-word `sorry`, `admit`, and
 #         `native_decide`, plus any `axiom` declaration. Word matching
@@ -15,16 +16,21 @@
 #         (Cooldown.lean, CooldownTheorems.lean, CooldownAxiomAudit.lean,
 #         CooldownGen.lean), the timer-seam files (Timer.lean,
 #         Swing.lean, Cast.lean, Aura.lean, the four *Theorems.lean,
-#         TimerAxiomAudit.lean, TimerGen.lean), and the combat-seam
+#         TimerAxiomAudit.lean, TimerGen.lean), the combat-seam
 #         files (Combat.lean, CombatTheorems.lean,
-#         CombatAxiomAudit.lean, CombatGen.lean) are covered with no
-#         per-file list to rot.
+#         CombatAxiomAudit.lean, CombatGen.lean), and the aura-seam
+#         files (StackGate.lean, RemovalFunnel.lean,
+#         StackGateTheorems.lean, RemovalFunnelTheorems.lean,
+#         AuraStackAxiomAudit.lean, AuraStackGen.lean) are covered
+#         with no per-file list to rot.
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
 #         `AzerothSpec/CooldownAxiomAudit.lean`, 129 theorems;
 #         `AzerothSpec/TimerAxiomAudit.lean`, 332 theorems over five
 #         theorems files and four namespaces;
-#         `AzerothSpec/CombatAxiomAudit.lean`, 210 theorems) is
+#         `AzerothSpec/CombatAxiomAudit.lean`, 210 theorems;
+#         `AzerothSpec/AuraStackAxiomAudit.lean`, 259 theorems over
+#         two theorems files and two namespaces) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long
 #         Cooldown names wrap `depends on axioms:` across lines), and
@@ -64,6 +70,14 @@
 #         per-vector verdict diff, byte-stability of a fresh `combat`
 #         re-emission over pipes, fixture cross-checks, non-empty pin
 #         hit lists).
+#   leg7  Aura-stack trace DRT: `lake build oracle`, then `lake exe
+#         oracle aura-stack` byte-compared against
+#         `goldens/aura_stack.jsonl`, then the Rust aura stacking
+#         trace differential tests in required-oracle mode. The tests
+#         themselves pin the goldens (EXPECTED_STEPS, per-step
+#         verdict + full holder-list diff, byte-stability of a fresh
+#         `aura-stack` re-emission over pipes, fixture cross-checks,
+#         non-empty pin hit lists).
 #
 # Residual-warning disposition (leg 2): `lake build` currently emits
 # pre-existing scaffold warnings — the Mathlib module-system note and the
@@ -81,7 +95,7 @@
 # job on every PR and main push, and .githooks/pre-commit runs it for
 # Lean-affecting staged paths.
 #
-# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|all]   (default: all)
+# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|all]   (default: all)
 set -euo pipefail
 
 LEAN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -235,6 +249,9 @@ leg2_axiom_audit() {
         AzerothSpec/AuraTheorems.lean:AzerothSpec.Aura
     audit_one Combat AzerothSpec/CombatAxiomAudit.lean "$results" "$log" \
         AzerothSpec/CombatTheorems.lean:AzerothSpec.Combat
+    audit_one AuraStack AzerothSpec/AuraStackAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/StackGateTheorems.lean:AzerothSpec.StackGate \
+        AzerothSpec/RemovalFunnelTheorems.lean:AzerothSpec.RemovalFunnel
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"
@@ -316,6 +333,28 @@ leg6_combat_trace_drt() {
     pass leg6 "combat trace DRT green (${summary:-see log})"
 }
 
+leg7_aura_stack_trace_drt() {
+    local log; log="$(log_of leg7)"
+    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+        || fail leg7 "'lake build oracle' failed" "$log"
+    # Oracle aura-stack mode byte-stability vs the checked-in goldens (the
+    # Rust test re-checks this exe-over-pipes; this step pins the mode
+    # directly).
+    local fresh; fresh="$(log_of leg7-trace)"
+    (cd "$LEAN_DIR" && lake exe oracle aura-stack >"$fresh" 2>>"$log") \
+        || fail leg7 "'lake exe oracle aura-stack' failed" "$log"
+    if ! cmp -s "$fresh" "$LEAN_DIR/goldens/aura_stack.jsonl"; then
+        echo "aura-stack emission differs from goldens/aura_stack.jsonl (first diff):" >>"$log"
+        diff "$fresh" "$LEAN_DIR/goldens/aura_stack.jsonl" | head -20 >>"$log" || true
+        fail leg7 "oracle aura-stack emission differs from goldens/aura_stack.jsonl" "$log"
+    fi
+    (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangos-map --lib aura_stacking >>"$log" 2>&1) \
+        || fail leg7 "aura-stack trace DRT failed" "$log"
+    local summary
+    summary="$(grep -E 'test result|running 1 test' "$log" | tr '\n' ' ')"
+    pass leg7 "aura-stack trace DRT green (${summary:-see log})"
+}
+
 case "${1:-all}" in
     leg1) leg1_sorry_grep ;;
     leg2) leg2_axiom_audit ;;
@@ -323,6 +362,7 @@ case "${1:-all}" in
     leg4) leg4_trace_drt ;;
     leg5) leg5_timer_trace_drt ;;
     leg6) leg6_combat_trace_drt ;;
-    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt ;;
-    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|all]" >&2; exit 2 ;;
+    leg7) leg7_aura_stack_trace_drt ;;
+    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt ;;
+    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|all]" >&2; exit 2 ;;
 esac
