@@ -601,6 +601,71 @@ SHA-1, uppercase, and random bytes as explicit inputs. EXC-SRP-1..6 stay
 named at their exact definitions; P-SRP-22 stays OUT as an input. Theorems
 (JEF-365), vector DRT (JEF-366), and the gate leg (JEF-367) follow.
 
+## Opcode dispatch totality (JEF-328)
+
+Inventory JEF-375 (t185): 10 pins P-OPC-1..10, 4 silent-drop arms
+EXC-OPC-1..4, 3 divergences D1/D2/D3 (filed JEF-380..382, Backlog).
+Verdict: ONE enumeration `lean/AzerothSpec/Opcode.lean` — a single
+linear pure pipeline over one table substrate: header range check,
+socket bypass, queue admission (chat type as extraction input),
+flood gate, status filter (flood before status, as both codebases
+order it), into a disposition enum (`execute`, logged/silent drop,
+close, socket-handled). The table is DATA: pipeline steps take the
+slot row as input and `opcodeTable` carries all 828 slots in
+dispatch projection (status, processing, registered; names and
+handlers OUT with handler behavior) for the slot-by-slot DRT.
+Coverage and classification only; handler behavior stays OUT.
+Table = `mangos-protocol/src/opcode_table.rs`, REG =
+`mangos-protocol/src/opcodes.rs`, WIRE =
+`mangos-protocol/src/world.rs`, CORE =
+`mangosd/src/session_core.rs`, SOCK = `mangosd/src/socket.rs`,
+TICK = `mangosd/src/world_actor/tick.rs` unless noted. Totality
+theorems JEF-377, table DRT JEF-378, gate JEF-379.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-OPC-1 | census 828/826/525/276: WIRE:17, Table:841, census test REG:56-74; split Never 525 (521 maxType + 87/129/458/493), LoggedIn 290 (112 maxType), Authed 8, Transfer 1 (220), LROLO 2 (284/523), Unhandled 2 (512 Table:4427, 826 Table:6625) | `NUM_MSG_TYPES=828` Opcodes_1_12_1.h:830, gap 825→827 :828-829, 512 enum-only :515, registrations Opcodes.cpp, fallback Opcodes.h:190-196 + Opcodes.cpp:31 | `AzerothSpec.Opcode.opcodeTable`, `numMsgTypes`, `SessionStatus`/`statusCode`/`statusOfCode`, `PacketProcessing`/`processingCode`/`processingOfCode` + aliases, `OpcodeMeta`, `emptyOpcodeMeta`, `opcodeMeta`, `lookupOpcode` (`lean/AzerothSpec/Opcode.lean`) | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-2 | socket bypass ping/auth SOCK:250-261 | WorldSocket.cpp:161-170 | `AzerothSpec.Opcode.cmsgPing`, `cmsgAuthSession`, `socketRoute`, `SocketRoute`, `inboundPacket` | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-3 | unauthed close SOCK:263-271 (+ re-auth close :253-259) | WorldSocket.cpp:171-175 (+ :164-168) | `AzerothSpec.Opcode.socketRoute` (`closeUnauthed`/`closeReauth`), `CloseReason`, `inboundPacket` close arms | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-4 | malformed predicate WIRE:287-304, log+close SOCK:186-197 | WorldSocket.cpp:105-108 (same predicate/text, D1 disposition) | `AzerothSpec.Opcode.headerCheck`, `MalformedHeader`, `malformedSize`, `malformedOpcode`, `maxClientPacketSize`, `payloadLen` (D1 at `inboundPacket`) | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-5 | queue admission + chat reroute CORE:27-49, Continue SOCK:273-274 | WorldSession.cpp:220-282; chat values SharedDefines.h:1207-1228,1301-1309 | `AzerothSpec.Opcode.queueAdmission`, `QueueAdmission`, `chatProcessing`, `chatTypeFromBytes`, `cmsgMessageChat` (EXC-OPC-1 at maxType arm) | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-6 | status filter + log map CORE:179-226, TICK:803-831 | WorldSession.cpp:470-523 + :285 | `AzerothSpec.Opcode.statusStep`, `SessionFlags`, `Dispatch`, `UnexpectedReason`, `logLevelOfDispatch`, `dispositionOfDispatch`, `processPacket`, `Disposition`, `LogLevel` | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-7 | authed clears recently-logged-out CORE:215-222 | WorldSession.cpp:500-512 (clear :510) | `AzerothSpec.Opcode.statusStep` authed arm | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-8 | flood exempt10/very-slow11/slow5, 2/8/300, reset CORE:81-157,138-140, TICK:425; break consumes popped CORE:67-70, TICK:832-850 | WorldSession.cpp:1167-1231, :373-374, break :463-464 (D3 log/sanction) | `AzerothSpec.Opcode.allowPacket`, `FloodCounters`, `floodExemptList`/`floodVerySlowList`/`floodSlowList` + tests, `floodVerySlowLimit`/`floodSlowLimit`/`floodTotalLimit`, `floodKicks`, `SessionState`, `processPacket`, `drainFrom`, `drainPackets` (D3 at `allowPacket`/`floodKicks`) | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-9 | dead arms: wrong-status never built CORE:66/TICK:825; unhandled unreachable (maxType rows); tick none-arm TICK:428; vacuous test CORE:319-324 | no registered `STATUS_UNHANDLED` row (Opcodes.cpp:31 only); nonexistent-opcode arm dead WorldSocket.cpp:146-150 | `AzerothSpec.Opcode.statusStepByCode`, `drainFrom` none arm + `DrainResult.skippedUnknown` (EXC-OPC-4), `emptyOpcodeMeta` | JEF-377 | JEF-377 | JEF-378 |
+| P-OPC-10 | single-FIFO fan-in: class discarded SOCK:275, push world_actor.rs:2186-2189, drain TICK:426 | 5 queues WorldSession.h:784, passes World.cpp:1954-1955/:2751, Maps/Map.cpp:865-866 (D2) | `AzerothSpec.Opcode.enqueuePacket`, `drainFrom`, `SocketStage` (D2 at `enqueuePacket`/`inboundPacket`) | JEF-377 | JEF-377 | JEF-378 |
+
+Opcode named exceptions (JEF-375; never silent drift; faithful/dead,
+named not filed): EXC-OPC-1 maxType queue skip, 524 slots silent
+(CORE:32-34 → SOCK:274; C++ log commented out
+WorldSession.cpp:270-278); EXC-OPC-2 logged-in/no-player/
+recently-logged-out silent drop (CORE:186-187 → TICK:810;
+WorldSession.cpp:474-479); EXC-OPC-3 logged-in/in-player/
+not-in-world silent drop (CORE:191-195 → TICK:810;
+WorldSession.cpp:480-484); EXC-OPC-4 tick lookup-none silent
+continue, unreachable, no C++ counterpart (TICK:428-429).
+Divergences filed as parity issues: D1 malformed-header close vs
+C++ bare-return stall (JEF-380); D2 queue-class collapse to one
+FIFO (JEF-381); D3 flood log/sanction shape, counts identical
+(JEF-382). All Backlog; modeled as Rust behaves.
+
+Unresolved: U-OPC-1 C++ antiflood sanction default vs Rust
+`Antiflood.Sanction` default 8 (lib.rs:601) — anticheat sanction
+mapping not chased (low impact, D3 shape already diverged);
+U-OPC-2 C++ malformed-stall aftermath (no close/re-arm on the
+WorldSocket.cpp:105 path; socket lifetime not traced further);
+U-OPC-3 per-combo census counts (verified read-only by two
+methods in JEF-375 and by full 828-slot parse-back in JEF-376;
+repo census test itself still for the DRT slice to execute).
+
+Slice JEF-376 (opcode model) landed `lean/AzerothSpec/Opcode.lean`:
+the 828-slot table in dispatch projection plus total definitions
+for the full pipeline — header check, socket route, queue
+admission with the chat extraction input, flood gate, status
+filter, dispositions, and the one-update drain. EXC-OPC-1..4 and
+D1/D2/D3 stay named at their exact definitions; handler behavior
+stays OUT. Totality theorems (JEF-377), table DRT (JEF-378), and
+the gate leg (JEF-379) follow.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor

@@ -38,3 +38,4 @@ import AzerothSpec.Srp
 import AzerothSpec.SrpTheorems
 import AzerothSpec.SrpAxiomAudit
 import AzerothSpec.SrpGen
+import AzerothSpec.Opcode
