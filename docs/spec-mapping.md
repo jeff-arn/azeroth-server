@@ -759,8 +759,11 @@ amounts as inputs, taunt as events. Ad-hoc axiom audit of every def
 (116 printed): 61 on no axioms, 49 on [propext, Classical.choice,
 Quot.sound], 6 on [propext, Quot.sound]; zero forbidden axioms.
 EXC-THR-1..18 stay named at their exact definitions; none is closed
-here. Theorems (JEF-385), untimed trace DRT (JEF-386), and the gate
-leg (JEF-387) follow.
+here. JEF-335 JEF-470 adds EXC-THR-19 (NaN threat ordering/clamp
+unmodeled: clamps pass NaN through identically, sort diverges only
+under NaN, no in-crate NaN source, `Rat` cannot form one — verdict
+only, no fix and no issue). Theorems (JEF-385), untimed trace DRT
+(JEF-386), and the gate leg (JEF-387) follow.
 
 ## Spell cast gating (JEF-330)
 
