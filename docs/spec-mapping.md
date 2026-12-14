@@ -356,10 +356,10 @@ resist forced 0 in C++ + unmodeled base/pct aura slots; -18 missing
 per-effect mechanic roll; -19 attackerWeaponSkill gate unmodeled;
 -20 creature virtual-item weapon fit unmodeled.
 
-Unresolved: U1 AoE-victim liveness; U2 NORMAL-school MAGIC spell in DBC; U3
-creature MOD_HIT_CHANCE with EquippedItemClass; U4 BLOCK_CRIT reachability;
-U5 percentage field maintenance; U6 resistance aura DBC usage; U7 level-0
-caster reachability.
+Unresolved: U1 AoE-victim liveness [JEF-335 verdict JEF-468: SPLIT — execute-time/fill/script-row pins; party/raid dead-member gap filed JEF-478]; U2 NORMAL-school MAGIC spell in DBC [verdict: open-data, mechanism PIN, no issue]; U3
+creature MOD_HIT_CHANCE with EquippedItemClass [verdict: open-data, EXC-CBT-20 owns]; U4 BLOCK_CRIT reachability [verdict: PIN dead-arm parity];
+U5 percentage field maintenance [verdict: SPLIT — materialization PIN, writers gap filed JEF-479]; U6 resistance aura DBC usage [verdict: open-data, EXC-CBT-17 owns]; U7 level-0
+caster reachability [verdict: PIN unreachable-by-construction].
 
 ## Aura stacking and exclusivity (JEF-325)
 
