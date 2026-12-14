@@ -7,9 +7,10 @@
 # extension — slice t18l, JEF-379; threat seam
 # extension — slice t18s, JEF-387; gating seam
 # extension — slice t18q, JEF-404; honor seam
-# extension — slice t18w, JEF-422).
+# extension — slice t18w, JEF-422; coeff seam
+# extension — slice JEF-429 gate).
 #
-# Thirteen legs:
+# Fourteen legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
 #         `sorry` present, so grep for whole-word `sorry`, `admit`, and
 #         `native_decide`, plus any `axiom` declaration. Word matching
@@ -40,7 +41,11 @@
 #         GateAxiomAudit.lean, GateGen.lean),
 #         and the honor-seam files (HonorCore.lean, HonorGain.lean,
 #         RankBands.lean, WeeklyScores.lean, HonorTheorems.lean,
-#         HonorAxiomAudit.lean, HonorGen.lean)
+#         HonorAxiomAudit.lean, HonorGen.lean),
+#         and the coeff-seam files (CoeffCore.lean,
+#         BonusCombine.lean, ProcChance.lean,
+#         CoeffTheorems.lean, CoeffAxiomAudit.lean,
+#         CoeffGen.lean)
 #         are covered with no per-file list to rot.
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
@@ -55,7 +60,8 @@
 #         `AzerothSpec/OpcodeAxiomAudit.lean`, 230 theorems;
 #         `AzerothSpec/ThreatAxiomAudit.lean`, 221 theorems;
 #         `AzerothSpec/GateAxiomAudit.lean`, 351 theorems;
-#         `AzerothSpec/HonorAxiomAudit.lean`, 353 theorems) is
+#         `AzerothSpec/HonorAxiomAudit.lean`, 353 theorems;
+#         `AzerothSpec/CoeffAxiomAudit.lean`, 287 theorems) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long
 #         Cooldown names wrap `depends on axioms:` across lines), and
@@ -146,6 +152,14 @@
 #         EXPECTED_TOTAL_VECTORS, per-vector verdict diff,
 #         byte-stability of a fresh `honor` re-emission over pipes,
 #         non-empty pin hit lists).
+#   leg14 Coeff vector DRT: `lake build oracle`, then `lake exe oracle
+#         coeff` byte-compared against `goldens/coeff.jsonl`, then the
+#         Rust coeff vector differential tests (spells + map) in
+#         required-oracle mode. The tests themselves pin the goldens
+#         (EXPECTED_SPELLS_VECTORS / EXPECTED_VECTORS (map) /
+#         EXPECTED_TOTAL_VECTORS, per-vector verdict diff,
+#         byte-stability of a fresh `coeff` re-emission over pipes,
+#         non-empty pin hit lists).
 #
 # Residual-warning disposition (leg 2): `lake build` currently emits
 # pre-existing scaffold warnings — the Mathlib module-system note and the
@@ -168,7 +182,7 @@
 # job on every PR and main push, and .githooks/pre-commit runs it for
 # Lean-affecting staged paths.
 #
-# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|all]   (default: all)
+# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|all]   (default: all)
 set -euo pipefail
 
 LEAN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -337,6 +351,8 @@ leg2_axiom_audit() {
         AzerothSpec/GateTheorems.lean:AzerothSpec.Gate
     audit_one Honor AzerothSpec/HonorAxiomAudit.lean "$results" "$log" \
         AzerothSpec/HonorTheorems.lean:AzerothSpec.Honor
+    audit_one Coeff AzerothSpec/CoeffAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/CoeffTheorems.lean:AzerothSpec.Coeff
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"
@@ -578,6 +594,30 @@ leg13_honor_vector_drt() {
     pass leg13 "honor vector DRT green (${summary:-see log})"
 }
 
+leg14_coeff_vector_drt() {
+    local log; log="$(log_of leg14)"
+    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+        || fail leg14 "'lake build oracle' failed" "$log"
+    # Oracle coeff mode byte-stability vs the checked-in goldens (the
+    # Rust tests re-check this exe-over-pipes; this step pins the mode
+    # directly).
+    local fresh; fresh="$(log_of leg14-vectors)"
+    (cd "$LEAN_DIR" && lake exe oracle coeff >"$fresh" 2>>"$log") \
+        || fail leg14 "'lake exe oracle coeff' failed" "$log"
+    if ! cmp -s "$fresh" "$LEAN_DIR/goldens/coeff.jsonl"; then
+        echo "coeff emission differs from goldens/coeff.jsonl (first diff):" >>"$log"
+        diff "$fresh" "$LEAN_DIR/goldens/coeff.jsonl" | head -20 >>"$log" || true
+        fail leg14 "oracle coeff emission differs from goldens/coeff.jsonl" "$log"
+    fi
+    (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangos-spells --test coeff_lean_oracle >>"$log" 2>&1) \
+        || fail leg14 "coeff spells vector DRT failed" "$log"
+    (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangos-map --lib coeff_oracle >>"$log" 2>&1) \
+        || fail leg14 "coeff map vector DRT failed" "$log"
+    local summary
+    summary="$(grep -E 'test result|running 1 test' "$log" | tr '\n' ' ')"
+    pass leg14 "coeff vector DRT green (${summary:-see log})"
+}
+
 case "${1:-all}" in
     leg1) leg1_sorry_grep ;;
     leg2) leg2_axiom_audit ;;
@@ -592,6 +632,7 @@ case "${1:-all}" in
     leg11) leg11_threat_trace_drt ;;
     leg12) leg12_gate_trace_drt ;;
     leg13) leg13_honor_vector_drt ;;
-    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt; leg10_opcode_table_drt; leg11_threat_trace_drt; leg12_gate_trace_drt; leg13_honor_vector_drt ;;
-    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|all]" >&2; exit 2 ;;
+    leg14) leg14_coeff_vector_drt ;;
+    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt; leg10_opcode_table_drt; leg11_threat_trace_drt; leg12_gate_trace_drt; leg13_honor_vector_drt; leg14_coeff_vector_drt ;;
+    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|all]" >&2; exit 2 ;;
 esac
