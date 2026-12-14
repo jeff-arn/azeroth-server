@@ -420,10 +420,10 @@ s3; -21 `dispel-order` s3; -22 `remove-modes` s3/s5/s7/s10; -23
 `apply-single-target` s2 + `save-rows` s10; -26 `interrupt-strip`
 s4-5. Finding: all match.
 
-Unresolved: U-AUR-1 server-side cancelable enforcement point; U-AUR-2
-victim-liveness gating upstream of apply; U-AUR-3 seal/elemental-shield
-bodies uncompared; U-AUR-4 C++ EffectDispel count/order unread; U-AUR-5
-Creature.cpp:3807 AURA_BOUNCED context unread.
+Unresolved: U-AUR-1 server-side cancelable enforcement [JEF-335 verdict JEF-469: SPLIT — enforcement core PIN, gates filed JEF-480]; U-AUR-2
+victim-liveness gating upstream of apply [verdict: routed to JEF-478; execute-time backstop filed separately JEF-486]; U-AUR-3 seal/elemental-shield
+bodies [verdict: SPLIT — seal PIN, elemshield mask filed JEF-481]; U-AUR-4 C++ EffectDispel count/order [verdict: SPLIT — mask/faction/resist/count pins, order named EXC-AUR-27, count gaps filed JEF-482]; U-AUR-5
+Creature.cpp:3807 AURA_BOUNCED context [verdict: confirmed PIN].
 
 ## Loot generation, rights, and rolls (JEF-326)
 
@@ -482,9 +482,9 @@ SendLooter missing; -12 gen team gate narrowed; -13 GO lazy fill added;
 -14 play-time absent; -15 CMSG_LOOT on GO accepted; -16 full-loot release
 representationally equivalent; -17 GO RR rotation skipped.
 
-Unresolved: U1 item-container window bodies unread; U2 disenchant unmapped;
-U3 extraction inputs unverified (take as model inputs); U4 loot-range
-reach (take in-range input); U5 RNG distributions (irrelevant, explicit
+Unresolved: U1 item-container window [JEF-335 verdict JEF-469: SPLIT — open/errors/gift/serve/release/view/money pins, remainder-preserve named EXC-LOT-18, takes gaps filed JEF-483]; U2 disenchant [verdict: unimplemented, filed JEF-484];
+U3 extraction inputs [verdict: reconciled-close, JEF-467 CD-U4 precedent]; U4 loot-range
+reach [verdict: SPLIT — composition pins, floor filed JEF-485]; U5 RNG distributions (irrelevant, explicit
 inputs) [JEF-335 verdict: closed, mechanistically irrelevant — rolls are explicit model inputs]; U6 no C++ execution, static reads only [JEF-335 verdict: standing methodological caveat].
 
 Slice JEF-347 (aura theorems) landed 259 theorems over that model in
