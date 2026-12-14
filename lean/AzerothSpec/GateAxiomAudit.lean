@@ -1,0 +1,427 @@
+import AzerothSpec.GateTheorems
+
+/-!
+Axiom audit for the spell cast gating precedence theorems
+(gating seam JEF-330, slice JEF-402).
+
+Every theorem in `AzerothSpec.GateTheorems` is listed
+below with `#print axioms`. A clean audit prints, per
+theorem, either "does not depend on any axioms" or a
+dependency list drawn only from `propext`,
+`Classical.choice`, and `Quot.sound`. Any other entry (a
+stub-proof axiom, or the native-code axiom
+`Lean.ofReduceBool`) fails the CI gate. This file is
+imported by the library root so `lake build` prints the
+full audit on every build.
+-/
+
+/-! ## Failure-code values (GAT-29 census) -/
+#print axioms AzerothSpec.Gate.failedAuraBounced_eq
+#print axioms AzerothSpec.Gate.failedBadImplicitTargets_eq
+#print axioms AzerothSpec.Gate.failedBadTargets_eq
+#print axioms AzerothSpec.Gate.failedCasterDead_eq
+#print axioms AzerothSpec.Gate.failedConfused_eq
+#print axioms AzerothSpec.Gate.failedFleeing_eq
+#print axioms AzerothSpec.Gate.failedItemGone_eq
+#print axioms AzerothSpec.Gate.failedItemNotReady_eq
+#print axioms AzerothSpec.Gate.failedLineOfSight_eq
+#print axioms AzerothSpec.Gate.failedLowlevel_eq
+#print axioms AzerothSpec.Gate.failedLowCastlevel_eq
+#print axioms AzerothSpec.Gate.failedAvRustLiteral_eq
+#print axioms AzerothSpec.Gate.failedNotBehind_eq
+#print axioms AzerothSpec.Gate.failedNotInfront_eq
+#print axioms AzerothSpec.Gate.failedNotKnown_eq
+#print axioms AzerothSpec.Gate.failedNotReadyCode_eq
+#print axioms AzerothSpec.Gate.failedNotShapeshift_eq
+#print axioms AzerothSpec.Gate.failedNoComboPoints_eq
+#print axioms AzerothSpec.Gate.failedNoPet_eq
+#print axioms AzerothSpec.Gate.failedNoPower_eq
+#print axioms AzerothSpec.Gate.failedOnlyShapeshift_eq
+#print axioms AzerothSpec.Gate.failedOutOfRange_eq
+#print axioms AzerothSpec.Gate.failedPacified_eq
+#print axioms AzerothSpec.Gate.failedSilenced_eq
+#print axioms AzerothSpec.Gate.failedSpellInProgress_eq
+#print axioms AzerothSpec.Gate.excGat28FailedSpellUnavailable_eq
+#print axioms AzerothSpec.Gate.failedStunned_eq
+#print axioms AzerothSpec.Gate.failedTargetsDead_eq
+#print axioms AzerothSpec.Gate.failedTargetAurastate_eq
+#print axioms AzerothSpec.Gate.failedTargetIsPlayer_eq
+#print axioms AzerothSpec.Gate.failedTargetNotLooted_eq
+#print axioms AzerothSpec.Gate.failedTargetNoPockets_eq
+#print axioms AzerothSpec.Gate.failedTargetUnskinnable_eq
+#print axioms AzerothSpec.Gate.failedTooClose_eq
+#print axioms AzerothSpec.Gate.failedTryAgain_eq
+#print axioms AzerothSpec.Gate.failedUnitNotInfront_eq
+#print axioms AzerothSpec.Gate.failedUnknown_eq
+#print axioms AzerothSpec.Gate.failedLowCastlevel_ne_failedLowlevel
+#print axioms AzerothSpec.Gate.failedNotInfront_ne_failedUnitNotInfront
+#print axioms AzerothSpec.Gate.failedAvRustLiteral_ne_unavailable
+#print axioms AzerothSpec.Gate.failedNotKnown_ne_failedUnknown
+
+/-! ## Gate vocabulary and `hasBit` -/
+#print axioms AzerothSpec.Gate.unit_flag_values
+#print axioms AzerothSpec.Gate.unit_flags_pairwise_ne
+#print axioms AzerothSpec.Gate.prevention_values
+#print axioms AzerothSpec.Gate.attribute_bit_values
+#print axioms AzerothSpec.Gate.effect_id_values
+#print axioms AzerothSpec.Gate.misc_id_values
+#print axioms AzerothSpec.Gate.shredder_id_values
+#print axioms AzerothSpec.Gate.target_id_values
+#print axioms AzerothSpec.Gate.hasBit_eq
+#print axioms AzerothSpec.Gate.hasBit_zero_flags
+#print axioms AzerothSpec.Gate.hasBit_zero_mask
+#print axioms AzerothSpec.Gate.hasBit_self
+#print axioms AzerothSpec.Gate.hasBit_eq_true_iff
+#print axioms AzerothSpec.Gate.hasBit_control_pins
+#print axioms AzerothSpec.Gate.hasBit_stance_pins
+
+/-! ## Substrate records and lookups -/
+#print axioms AzerothSpec.Gate.casterAlive_eq
+#print axioms AzerothSpec.Gate.casterAlive_of_not_present
+#print axioms AzerothSpec.Gate.casterAlive_fx
+#print axioms AzerothSpec.Gate.cooldownInfo_fields
+#print axioms AzerothSpec.Gate.unitTargetOf_unit
+#print axioms AzerothSpec.Gate.unitTargetOf_non_unit
+#print axioms AzerothSpec.Gate.effectAt_empty
+#print axioms AzerothSpec.Gate.zeroEffect_fields
+#print axioms AzerothSpec.Gate.hasEffect_fxSpell
+#print axioms AzerothSpec.Gate.hasTargetA_fxSpell
+#print axioms AzerothSpec.Gate.hasEffect_fxUnitSpell
+#print axioms AzerothSpec.Gate.lookupSpell_nil
+#print axioms AzerothSpec.Gate.lookupSpell_first
+#print axioms AzerothSpec.Gate.chainNodeOf_nil
+#print axioms AzerothSpec.Gate.spellRankOf_nil
+#print axioms AzerothSpec.Gate.spellRankOf_first
+#print axioms AzerothSpec.Gate.itemCount_nil
+#print axioms AzerothSpec.Gate.itemCount_first
+#print axioms AzerothSpec.Gate.listGetD_pins
+
+/-! ## Spell-shape helpers -/
+#print axioms AzerothSpec.Gate.needsComboPoints_eq
+#print axioms AzerothSpec.Gate.needsComboPoints_fx
+#print axioms AzerothSpec.Gate.needsComboPoints_bits
+#print axioms AzerothSpec.Gate.isFromBehindOnly_eq
+#print axioms AzerothSpec.Gate.isFromBehindOnly_attr_pin
+#print axioms AzerothSpec.Gate.isFromBehindOnly_half_pins
+#print axioms AzerothSpec.Gate.isFromBehindOnly_custom_pin
+#print axioms AzerothSpec.Gate.ignoreLineOfSight_eq
+#print axioms AzerothSpec.Gate.ignoreLineOfSight_pins
+#print axioms AzerothSpec.Gate.isAreaEffectTarget_true_ids
+#print axioms AzerothSpec.Gate.isAreaEffectTarget_false_pins
+#print axioms AzerothSpec.Gate.isExplicitPositiveTarget_census
+#print axioms AzerothSpec.Gate.isAreaPositiveTarget_census
+#print axioms AzerothSpec.Gate.isExplicitComboTarget_census
+#print axioms AzerothSpec.Gate.isHostilePair_table
+#print axioms AzerothSpec.Gate.isHostilePair_comm
+#print axioms AzerothSpec.Gate.creatureTypeMask_pins
+#print axioms AzerothSpec.Gate.creatureTypeMask_zero
+#print axioms AzerothSpec.Gate.checkTargetCreatureType_of_aura8179
+#print axioms AzerothSpec.Gate.checkTargetCreatureType_603_owned_pin
+#print axioms AzerothSpec.Gate.checkTargetCreatureType_zero_mask_pin
+#print axioms AzerothSpec.Gate.checkTargetCreatureType_dismiss_pin
+#print axioms AzerothSpec.Gate.checkTargetCreatureType_mask_pins
+
+/-! ## Power cost (P-GAT-9 body) -/
+#print axioms AzerothSpec.Gate.powerCost_flat_eq
+#print axioms AzerothSpec.Gate.powerCost_use_all_health_pin
+#print axioms AzerothSpec.Gate.powerCost_use_all_pool_pin
+#print axioms AzerothSpec.Gate.powerCost_fx_zero
+#print axioms AzerothSpec.Gate.powerCost_flat_pin
+#print axioms AzerothSpec.Gate.powerCost_per_level_pin
+#print axioms AzerothSpec.Gate.powerCost_floor_pin
+#print axioms AzerothSpec.Gate.powerCost_pct_mana_pin
+#print axioms AzerothSpec.Gate.powerCost_pct_health_pin
+#print axioms AzerothSpec.Gate.powerCost_pct_other_pin
+#print axioms AzerothSpec.Gate.powerCost_flat_plus_pct_pin
+
+/-! ## Shapeshift body (P-GAT-8) -/
+#print axioms AzerothSpec.Gate.shapeshiftCastError_code_set
+#print axioms AzerothSpec.Gate.shapeshiftCastError_talent_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_stancesNot_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_stances_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_form3_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_unknown_form_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_shifted_not_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_shifted_only_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_stance_only_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_stance_ex2_pin
+#print axioms AzerothSpec.Gate.shapeshiftCastError_unshifted_pin
+
+/-! ## Rank selection (P-GAT-5) -/
+#print axioms AzerothSpec.Gate.rankShaped_fx
+#print axioms AzerothSpec.Gate.rankShaped_of_not_positive
+#print axioms AzerothSpec.Gate.rankShaped_area_pin
+#print axioms AzerothSpec.Gate.rankShaped_enemy_pin
+#print axioms AzerothSpec.Gate.selectRankWalk_zero
+#print axioms AzerothSpec.Gate.selectRankWalk_missing_pin
+#print axioms AzerothSpec.Gate.selectRankWalk_qualify_pin
+#print axioms AzerothSpec.Gate.selectRankWalk_step_pin
+#print axioms AzerothSpec.Gate.selectRankWalk_end_pin
+#print axioms AzerothSpec.Gate.selectAuraRankForLevel_fast_pin
+#print axioms AzerothSpec.Gate.selectAuraRankForLevel_down_pin
+#print axioms AzerothSpec.Gate.selectAuraRankForLevel_none_pin
+#print axioms AzerothSpec.Gate.selectAuraRankForLevel_missing_pin
+#print axioms AzerothSpec.Gate.selectAuraRankForLevel_passive_pin
+#print axioms AzerothSpec.Gate.selectAuraRankForLevel_unranked_pin
+#print axioms AzerothSpec.Gate.selectAuraRankForLevel_unshaped_pin
+
+/-! ## P-GAT-1 unknown spell and GAT-29 packet emission -/
+#print axioms AzerothSpec.Gate.gateUnknownSpell_none
+#print axioms AzerothSpec.Gate.gateUnknownSpell_some
+#print axioms AzerothSpec.Gate.gateUnknownSpell_iff
+#print axioms AzerothSpec.Gate.emitsFailurePacket_iff
+#print axioms AzerothSpec.Gate.emitsFailurePacket_triggered_pin
+
+/-! ## P-GAT-2 dead caster -/
+#print axioms AzerothSpec.Gate.gateDeadCaster_of_dead
+#print axioms AzerothSpec.Gate.gateDeadCaster_of_alive
+#print axioms AzerothSpec.Gate.gateDeadCaster_of_triggered
+#print axioms AzerothSpec.Gate.gateDeadCaster_eq_some_iff
+#print axioms AzerothSpec.Gate.gateDeadCaster_pins
+
+/-! ## P-GAT-3 loss of control -/
+#print axioms AzerothSpec.Gate.gateLossOfControl_of_stunned
+#print axioms AzerothSpec.Gate.gateLossOfControl_stun_first_pin
+#print axioms AzerothSpec.Gate.gateLossOfControl_confuse_pin
+#print axioms AzerothSpec.Gate.gateLossOfControl_flee_pin
+#print axioms AzerothSpec.Gate.gateLossOfControl_silence_pin
+#print axioms AzerothSpec.Gate.gateLossOfControl_silence_type_pin
+#print axioms AzerothSpec.Gate.gateLossOfControl_pacify_pin
+#print axioms AzerothSpec.Gate.gateLossOfControl_clean_pin
+#print axioms AzerothSpec.Gate.gateLossOfControl_code_set
+
+/-! ## P-GAT-4 known spell -/
+#print axioms AzerothSpec.Gate.gateKnownSpell_of_unknown
+#print axioms AzerothSpec.Gate.gateKnownSpell_of_skip
+#print axioms AzerothSpec.Gate.gateKnownSpell_of_item
+#print axioms AzerothSpec.Gate.gateKnownSpell_of_known
+#print axioms AzerothSpec.Gate.gateKnownSpell_ne_notKnown
+
+/-! ## P-GAT-5 downrank resolution -/
+#print axioms AzerothSpec.Gate.resolveDownrank_of_not_player
+#print axioms AzerothSpec.Gate.resolveDownrank_of_triggered
+#print axioms AzerothSpec.Gate.resolveDownrank_self_pin
+#print axioms AzerothSpec.Gate.resolveDownrank_allow_low_pin
+#print axioms AzerothSpec.Gate.resolveDownrank_swap_pin
+#print axioms AzerothSpec.Gate.resolveDownrank_pending_pin
+
+/-! ## P-GAT-6 cast slot -/
+#print axioms AzerothSpec.Gate.gateCastSlot_of_occupied
+#print axioms AzerothSpec.Gate.gateCastSlot_of_triggered
+#print axioms AzerothSpec.Gate.gateCastSlot_of_free
+
+/-! ## P-GAT-7 GCD plus cooldown (composition) -/
+#print axioms AzerothSpec.Gate.gateGcdCooldown_eq_castGate
+#print axioms AzerothSpec.Gate.gateGcdCooldown_missing_unit
+#print axioms AzerothSpec.Gate.gateGcdCooldown_some_code
+#print axioms AzerothSpec.Gate.gateGcdCooldown_ne_dontReport
+#print axioms AzerothSpec.Gate.gateGcdCooldown_of_triggered
+#print axioms AzerothSpec.Gate.gateGcdCooldown_boundary_pin
+#print axioms AzerothSpec.Gate.gateGcdCooldown_before_boundary_pin
+#print axioms AzerothSpec.Gate.gateGcdCooldown_creature_pin
+#print axioms AzerothSpec.Gate.gateGcdCooldown_passive_pin
+
+/-! ## P-GAT-8 shapeshift call-site gate -/
+#print axioms AzerothSpec.Gate.gateShapeshift_of_triggered
+#print axioms AzerothSpec.Gate.gateShapeshift_of_not_triggered
+
+/-! ## P-GAT-9 power gate -/
+#print axioms AzerothSpec.Gate.gatePower_of_triggered
+#print axioms AzerothSpec.Gate.gatePower_of_item
+#print axioms AzerothSpec.Gate.gatePower_some_code
+#print axioms AzerothSpec.Gate.gatePower_enough_pin
+#print axioms AzerothSpec.Gate.gatePower_short_pin
+#print axioms AzerothSpec.Gate.gatePower_health_exact_pin
+#print axioms AzerothSpec.Gate.gatePower_health_short_pin
+
+/-! ## P-GAT-10 reagents and totems -/
+#print axioms AzerothSpec.Gate.ignoreItemRequirements_of_not_triggered
+#print axioms AzerothSpec.Gate.ignoreItemRequirements_no_master_pin
+#print axioms AzerothSpec.Gate.ignoreItemRequirements_pays_own_pin
+#print axioms AzerothSpec.Gate.ignoreItemRequirements_missing_master_pin
+#print axioms AzerothSpec.Gate.gateReagents_of_passive
+#print axioms AzerothSpec.Gate.gateReagents_of_no_record
+#print axioms AzerothSpec.Gate.gateReagents_missing_pin
+#print axioms AzerothSpec.Gate.gateReagents_stocked_pin
+#print axioms AzerothSpec.Gate.gateReagents_nonpos_pin
+#print axioms AzerothSpec.Gate.gateReagents_totem_pin
+#print axioms AzerothSpec.Gate.gateReagents_empty_pin
+#print axioms AzerothSpec.Gate.gateReagents_code_set
+
+/-! ## P-GAT-11 combo points -/
+#print axioms AzerothSpec.Gate.overpowerLive_of_not_warrior
+#print axioms AzerothSpec.Gate.overpowerLive_warrior_pins
+#print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin
+#print axioms AzerothSpec.Gate.gateCombo_of_no_need_pin
+#print axioms AzerothSpec.Gate.gateCombo_of_nonexplicit_pin
+#print axioms AzerothSpec.Gate.gateCombo_wrong_victim_pin
+#print axioms AzerothSpec.Gate.gateCombo_warrior_pin
+#print axioms AzerothSpec.Gate.gateCombo_right_victim_pin
+#print axioms AzerothSpec.Gate.gateCombo_warrior_dead_window_pin
+
+/-! ## P-GAT-12 aura-state 20% -/
+#print axioms AzerothSpec.Gate.below20Pct_iff
+#print axioms AzerothSpec.Gate.below20Pct_pins
+#print axioms AzerothSpec.Gate.gateAuraState20_of_other_state_pin
+#print axioms AzerothSpec.Gate.gateAuraState20_below_pin
+#print axioms AzerothSpec.Gate.gateAuraState20_at_pin
+#print axioms AzerothSpec.Gate.gateAuraState20_nonunit_pin
+
+/-! ## P-GAT-13 behind-only -/
+#print axioms AzerothSpec.Gate.isBehind_facing_pin
+#print axioms AzerothSpec.Gate.isBehind_casting_pin
+#print axioms AzerothSpec.Gate.isBehind_arc_pin
+#print axioms AzerothSpec.Gate.isBehind_incapacitated_pin
+#print axioms AzerothSpec.Gate.gateBehind_of_not_behind
+#print axioms AzerothSpec.Gate.gateBehind_behind_pin
+#print axioms AzerothSpec.Gate.gateBehind_front_pin
+#print axioms AzerothSpec.Gate.gateBehind_nonunit_pin
+
+/-! ## P-GAT-15 spell-loot arms -/
+#print axioms AzerothSpec.Gate.skinningRequired_pins
+#print axioms AzerothSpec.Gate.skinningTryAgainFails_pins
+#print axioms AzerothSpec.Gate.skinningCastError_not_player_pin
+#print axioms AzerothSpec.Gate.skinningCastError_unskinnable_pin
+#print axioms AzerothSpec.Gate.skinningCastError_not_by_pin
+#print axioms AzerothSpec.Gate.skinningCastError_low_skill_pin
+#print axioms AzerothSpec.Gate.skinningCastError_unlooted_pin
+#print axioms AzerothSpec.Gate.skinningCastError_critter_pin
+#print axioms AzerothSpec.Gate.skinningCastError_try_again_pin
+#print axioms AzerothSpec.Gate.skinningCastError_pass_pin
+#print axioms AzerothSpec.Gate.pickpocketCastError_pass_pin
+#print axioms AzerothSpec.Gate.pickpocketCastError_no_creature_pin
+#print axioms AzerothSpec.Gate.pickpocketCastError_owned_pin
+#print axioms AzerothSpec.Gate.pickpocketCastError_no_pockets_pin
+#print axioms AzerothSpec.Gate.pickpocketCastError_types_pin
+#print axioms AzerothSpec.Gate.checkInsigniaTarget_fallthrough_pin
+#print axioms AzerothSpec.Gate.checkInsigniaTarget_started_pin
+#print axioms AzerothSpec.Gate.checkInsigniaTarget_nonunit_pin
+#print axioms AzerothSpec.Gate.checkPickpocketTarget_fallthrough_pin
+#print axioms AzerothSpec.Gate.checkPickpocketTarget_failed_pin
+#print axioms AzerothSpec.Gate.checkPickpocketTarget_nonunit_pin
+#print axioms AzerothSpec.Gate.checkSkinningTarget_unpositioned_pin
+#print axioms AzerothSpec.Gate.checkSkinningTarget_range_pin
+#print axioms AzerothSpec.Gate.checkSkinningTarget_started_pin
+#print axioms AzerothSpec.Gate.checkSpellLootTarget_insignia_first_pin
+#print axioms AzerothSpec.Gate.checkSpellLootTarget_fallthrough_pin
+
+/-! ## P-GAT-16 resurrect corpse arm -/
+#print axioms AzerothSpec.Gate.gateResurrectCorpse_na_pin
+#print axioms AzerothSpec.Gate.gateResurrectCorpse_missing_pin
+#print axioms AzerothSpec.Gate.gateResurrectCorpse_range_pin
+#print axioms AzerothSpec.Gate.gateResurrectCorpse_los_pin
+#print axioms AzerothSpec.Gate.gateResurrectCorpse_pass_pin
+#print axioms AzerothSpec.Gate.gateResurrectCorpse_unit_pin
+
+/-! ## P-GAT-17 pet presence -/
+#print axioms AzerothSpec.Gate.gatePetTarget_skip_pin
+#print axioms AzerothSpec.Gate.gatePetTarget_no_pet_pin
+#print axioms AzerothSpec.Gate.gatePetTarget_no_pet_aura_pin
+#print axioms AzerothSpec.Gate.gatePetTarget_dead_pin
+#print axioms AzerothSpec.Gate.gatePetTarget_los_pin
+#print axioms AzerothSpec.Gate.gatePetTarget_pass_pin
+
+/-! ## P-GAT-14 mode dispatch census -/
+#print axioms AzerothSpec.Gate.spellMode_empty_pin
+#print axioms AzerothSpec.Gate.spellMode_first_live_pin
+#print axioms AzerothSpec.Gate.spellMode_all_none_pin
+#print axioms AzerothSpec.Gate.spellMode_collapse_pin
+#print axioms AzerothSpec.Gate.casterModes_length
+#print axioms AzerothSpec.Gate.destModes_length
+#print axioms AzerothSpec.Gate.explicitUnitModes_length
+#print axioms AzerothSpec.Gate.mode_counts_sum
+#print axioms AzerothSpec.Gate.mode_lists_nodup
+#print axioms AzerothSpec.Gate.inModes_iff_mem
+#print axioms AzerothSpec.Gate.mode_lists_disjoint
+#print axioms AzerothSpec.Gate.isScriptNearMode_iff
+#print axioms AzerothSpec.Gate.scriptNear_not_listed
+#print axioms AzerothSpec.Gate.mode_total
+
+/-! ## P-GAT-18 destination arm -/
+#print axioms AzerothSpec.Gate.gateDest_non_dest_pin
+#print axioms AzerothSpec.Gate.gateDest_range_pin
+#print axioms AzerothSpec.Gate.gateDest_los_pin
+#print axioms AzerothSpec.Gate.gateDest_creature_los_pin
+#print axioms AzerothSpec.Gate.gateDest_ignore_los_pin
+
+/-! ## P-GAT-14 explicit-unit arm (written order) -/
+#print axioms AzerothSpec.Gate.checkExplicitUnit_pass_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_script38_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_nonunit_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_unpositioned_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_dead_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_los_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_self_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_ctype_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_ctype_player_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_immune_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_damage_immune_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_faces_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_enemy_friendly_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_friend_hostile_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_triggered_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_combat_face_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_range_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_combat_range_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_too_close_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_custom_face_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_next_swing_pin
+
+/-! ## Whole target validation (dispatch arms) -/
+#print axioms AzerothSpec.Gate.checkTarget_loot_started_pin
+#print axioms AzerothSpec.Gate.checkTarget_loot_failed_pin
+#print axioms AzerothSpec.Gate.checkTarget_caster_mode_pin
+#print axioms AzerothSpec.Gate.checkTarget_dest_mode_pin
+#print axioms AzerothSpec.Gate.checkTarget_script_near_pin
+#print axioms AzerothSpec.Gate.checkTarget_script_rows_pin
+#print axioms AzerothSpec.Gate.checkTarget_explicit_pin
+#print axioms AzerothSpec.Gate.checkTarget_unknown_mode_pin
+#print axioms AzerothSpec.Gate.checkTarget_of_loot_started
+#print axioms AzerothSpec.Gate.checkTarget_of_loot_failed
+
+/-! ## Post-target gates (P-GAT-19..P-GAT-21) -/
+#print axioms AzerothSpec.Gate.gateLowlevel_pins
+#print axioms AzerothSpec.Gate.scriptCheckCastNames_length
+#print axioms AzerothSpec.Gate.gateScriptHook_eq
+#print axioms AzerothSpec.Gate.avTeamIndex_pins
+#print axioms AzerothSpec.Gate.avAllowed_of_not_shredder
+#print axioms AzerothSpec.Gate.avAllowed_no_owner_pin
+#print axioms AzerothSpec.Gate.avAllowed_blocked_pin
+#print axioms AzerothSpec.Gate.avAllowed_creature_pin
+#print axioms AzerothSpec.Gate.avStampedOwner_pins
+#print axioms AzerothSpec.Gate.gateBattleground_of_not_bg
+#print axioms AzerothSpec.Gate.gateBattleground_blocked_pin
+#print axioms AzerothSpec.Gate.gateBattleground_ne_unavailable
+
+/-! ## Composed pipeline: first-failure order -/
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_gcd
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_shapeshift
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_power
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_reagents
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_combo
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_aura20
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_behind
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_target
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_lowlevel
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_script
+#print axioms AzerothSpec.Gate.gatesAfterSlot_last_battleground
+#print axioms AzerothSpec.Gate.gatesAfterSlot_none_iff
+
+/-! ## Composed pipeline: `checkCast` totality -/
+#print axioms AzerothSpec.Gate.checkCast_unknown_iff
+#print axioms AzerothSpec.Gate.checkCast_failed_of_dead
+#print axioms AzerothSpec.Gate.checkCast_failed_of_control
+#print axioms AzerothSpec.Gate.checkCast_failed_of_known
+#print axioms AzerothSpec.Gate.checkCast_failed_of_slot
+#print axioms AzerothSpec.Gate.checkCast_failed_of_tail
+#print axioms AzerothSpec.Gate.checkCast_started_iff
+#print axioms AzerothSpec.Gate.checkCast_started_all_gates
+#print axioms AzerothSpec.Gate.checkCast_cases
+#print axioms AzerothSpec.Gate.checkCast_disjoint
+#print axioms AzerothSpec.Gate.checkCast_exactly_one
+#print axioms AzerothSpec.Gate.checkCast_failed_iff
+#print axioms AzerothSpec.Gate.checkCast_started_pin
+#print axioms AzerothSpec.Gate.checkCast_dead_first_pin
+#print axioms AzerothSpec.Gate.checkCast_control_before_known_pin
+#print axioms AzerothSpec.Gate.checkCast_reagents_before_target_pin

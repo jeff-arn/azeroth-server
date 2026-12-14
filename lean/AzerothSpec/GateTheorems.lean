@@ -1,0 +1,2984 @@
+import Mathlib.Tactic
+import AzerothSpec.Gate
+import AzerothSpec.CooldownTheorems
+
+/-!
+Spell cast gating precedence theorems (gating seam JEF-330,
+slice JEF-402) — proven properties of the model in
+`AzerothSpec.Gate` (reqs P-GAT-1..P-GAT-21,
+`docs/spec-mapping.md`).
+
+Every theorem here is about the Lean model only. No result
+assumes anything about Rust or C++ code: fidelity of the
+model to `cast_spell`/`check_target` is established by the
+timed trace DRT (a later slice), not by extra assumptions in
+this file. The axiom audit for every theorem below lives in
+`AzerothSpec.GateAxiomAudit` (`#print axioms`); this file
+contains zero stub proofs.
+
+Centerpiece, precedence totality: every input combination
+yields exactly one recorded verdict. `checkCast_cases`
+states the trichotomy (`started`, one `failed` code, or
+`unknownSpell`) with pairwise disjointness at
+`checkCast_disjoint`; `checkCast_unknown_iff`,
+`checkCast_started_iff`, and `checkCast_failed_iff`
+characterize each verdict by the gate outcomes that produce
+it, and `gatesAfterSlot_none_iff` plus the ten
+`gatesAfterSlot_first_*` lemmas pin first-failure-wins order
+gate by gate, so no second verdict can hide behind the
+first. The same discipline covers the target body: the
+dispatch census (`casterModes_length`, `destModes_length`,
+`explicitUnitModes_length`, `mode_lists_disjoint`,
+`mode_total`) behind the `checkTarget` branch lemmas, and
+the explicit-unit arm pinned step by step in written order
+(`checkExplicitUnit_*_pin`).
+
+Per-gate verdict characterizations fill the middle of the
+file: for each prepare-chain and target gate, the exact
+condition under which it fails, the single code (or code
+set) it can return, and its triggered-cast behavior. The
+GCD/cooldown gate is proven by composition with the
+cooldown seam (`gateGcdCooldown_eq_castGate` and its
+corollaries reuse `AzerothSpec.CooldownTheorems` verbatim);
+nothing about the proven GCD/cooldown machine is remodeled.
+
+Named exceptions stay named, never closed. Where Rust and
+the C++ oracle diverge (EXC-GAT-1..EXC-GAT-34 plus the
+cooldown-seam pair EXC-GATE-7/11), the theorems pin the
+modeled Rust side only and say so at the theorem: triggered
+control flags (EXC-GAT-1), dead/control/power precedence
+(EXC-GAT-2/3/4), triggered combo (EXC-GAT-5), the overpower
+window (EXC-GAT-6), the live-20% predicate (EXC-GAT-7),
+behind position (EXC-GAT-8), dead bypasses (EXC-GAT-9), the
+known-spell code (EXC-GAT-10), LOWLEVEL deferral
+(EXC-GAT-11), slot shape (EXC-GAT-12), readiness shape
+(EXC-GAT-13), power-cost rank (EXC-GAT-14), power arms
+(EXC-GAT-15), the CheckItems remainder (EXC-GAT-16),
+explicit-unit arms (EXC-GAT-17..EXC-GAT-23), the dest arm
+(EXC-GAT-24), added range gates (EXC-GAT-25), insignia
+(EXC-GAT-26), the charm fallback (EXC-GAT-27), the AV code
+(EXC-GAT-28), packet suppression and code values
+(EXC-GAT-29), the unmodeled C++ arms and landing re-check
+(EXC-GAT-30/31/32/33, named at the totality theorems: the
+pipeline starts exactly when the modeled gates pass, so no
+hidden arm can fire), and single-mode collapse
+(EXC-GAT-34). Unresolved U-GAT-1..U-GAT-5 stay open at
+their model definitions; no theorem here settles them.
+
+Proof methods follow the earlier seams: `decide` only on
+`Nat`/`Bool` computations, `simp`/`unfold` with `omega` for
+gate characterizations, and `norm_num` for the exact-`Rat`
+spell-mod composition reached through `gatePower` (kernel
+reduction stalls there, so concrete power pins carry zero
+mod sums and evaluate through `norm_num`). The model file
+stays import-free; only this proofs file depends on Mathlib
+tactics.
+-/
+
+namespace AzerothSpec.Gate
+
+open AzerothSpec.Cooldown
+
+/-! ## Fixtures (theorem-side records)
+
+One quiet baseline per record (every gate passes), varied
+with structure updates. Concrete pins evaluate against
+these; general characterizations quantify over all records. -/
+
+/-- Baseline spell: id 100, no flags, no effects, no cost. -/
+def fxSpell : SpellInfo where
+  id := 100
+  category := 0
+  attributes := 0
+  attributesEx := 0
+  attributesEx2 := 0
+  attributesEx3 := 0
+  custom := 0
+  preventionType := 0
+  stances := 0
+  stancesNot := 0
+  targetAuraState := 0
+  powerType := 0
+  manaCost := 0
+  manaCostPerLevel := 0
+  baseLevel := 0
+  manaCostPercentage := 0
+  rangeIndex := 0
+  targetCreatureType := 0
+  recoveryTime := 0
+  categoryRecoveryTime := 0
+  startRecoveryCategory := 0
+  startRecoveryTime := 0
+  spellLevel := 0
+  talentCost := 0
+  rangeMinPositive := false
+  isPositive := false
+  effects := []
+  reagents := []
+  totems := []
+
+/-- Baseline caster: alive player, knows the spell, no
+flags, free slot, no GCD, full power, combo victim 2. -/
+def fxCaster : CasterInfo where
+  guid := 1
+  isPlayerGuid := true
+  hasPlayerRecord := true
+  unitPresent := true
+  unitAlive := true
+  unitFlags := 0
+  knowsRequested := true
+  slotOccupied := false
+  gcdUntil := 0
+  form := 0
+  formFlags1 := none
+  powerForSpell := 100
+  maxPowerForSpell := 100
+  health := 100
+  createMana := 100
+  createHealth := 100
+  costMods := ⟨0, 0⟩
+  classId := 0
+  comboTarget := 2
+  reactiveVictim := none
+  reactiveDeadline := 0
+  itemCounts := []
+
+/-- Baseline victim: positioned, alive creature, in arc, in
+LOS, faced, in range. -/
+def fxVictim : UnitTargetInfo where
+  positioned := true
+  alive := true
+  isPlayer := false
+  isCreatureRecord := true
+  level := 10
+  health := 100
+  maxHealth := 100
+  flags := 0
+  cannotReact := false
+  meleeVictim := none
+  casting := false
+  inArcCaster := true
+  losClear := true
+  hasAura8179 := false
+  playerOwned := false
+  creatureType := 7
+  spellImmune := false
+  damageImmune := false
+  chainHigherHeld := false
+  casterFacingVictim := true
+  rangeExceeded := false
+  distBelowMin := false
+
+/-- Baseline options: plain non-triggered player cast. -/
+def fxOpts : CastOptions where
+  triggered := false
+  triggeredByAura := false
+  skipKnown := false
+  castItemEntry := none
+  castItemRows := []
+  triggeredByAuraSpell := 0
+  triggeredBySpell := 0
+
+/-- Baseline context: empty stores, every arm quiet. -/
+def fxCtx : GateContext where
+  spellTable := []
+  chainTable := []
+  pet := none
+  petAlive := false
+  petLosClear := true
+  corpseExists := false
+  corpseLosClear := true
+  corpseRangePositive := false
+  corpseDistExceeds := false
+  destDistExceeds := false
+  destLosClear := true
+  scriptRowsEmpty := true
+  skinVictimIsCreature := true
+  skinIsSkinnableBy := true
+  skinningSkill := 0
+  maxSkill := 0
+  skinSkinned := false
+  skinLooted := true
+  skinTryAgainRoll := 0
+  skinDistExceeds := false
+  pickCreatureExists := true
+  pickVictimPlayerOwnedPet := false
+  pickLootId := 1
+  pickCreatureType := 7
+  scriptVerdict := none
+  inAlteracBG := false
+  avOwners := []
+  avOwnerPetEntries := []
+
+/-- One live enemy-targeted effect (mode 6). -/
+def fxEnemyEffect : EffectInfo where
+  effect := 2
+  implicitTargetA := 6
+  implicitTargetB := 0
+  positive := false
+
+/-- Baseline spell with one enemy-targeted effect. -/
+def fxUnitSpell : SpellInfo :=
+  { fxSpell with effects := [fxEnemyEffect] }
+
+/-! ## Failure-code values (GAT-29 census)
+
+Each pin records the enum-counted 1.12.1 value the model
+carries; the values themselves are the recorded verdicts the
+totality theorems quantify over. -/
+
+/-- `SPELL_FAILED_AURA_BOUNCED = 7`. -/
+theorem failedAuraBounced_eq : failedAuraBounced = 7 := rfl
+
+/-- `SPELL_FAILED_BAD_IMPLICIT_TARGETS = 9`. -/
+theorem failedBadImplicitTargets_eq :
+    failedBadImplicitTargets = 9 := rfl
+
+/-- `SPELL_FAILED_BAD_TARGETS = 10`. -/
+theorem failedBadTargets_eq : failedBadTargets = 10 := rfl
+
+/-- `SPELL_FAILED_CASTER_DEAD = 19`. -/
+theorem failedCasterDead_eq : failedCasterDead = 19 := rfl
+
+/-- `SPELL_FAILED_CONFUSED = 22`. -/
+theorem failedConfused_eq : failedConfused = 22 := rfl
+
+/-- `SPELL_FAILED_FLEEING = 30`. -/
+theorem failedFleeing_eq : failedFleeing = 30 := rfl
+
+/-- `SPELL_FAILED_ITEM_GONE = 38`. -/
+theorem failedItemGone_eq : failedItemGone = 38 := rfl
+
+/-- `SPELL_FAILED_ITEM_NOT_READY = 40`. -/
+theorem failedItemNotReady_eq : failedItemNotReady = 40 := rfl
+
+/-- `SPELL_FAILED_LINE_OF_SIGHT = 42`. -/
+theorem failedLineOfSight_eq : failedLineOfSight = 42 := rfl
+
+/-- `SPELL_FAILED_LOWLEVEL = 43`. -/
+theorem failedLowlevel_eq : failedLowlevel = 43 := rfl
+
+/-- `SPELL_FAILED_LOW_CASTLEVEL = 44`. -/
+theorem failedLowCastlevel_eq : failedLowCastlevel = 44 := rfl
+
+/-- EXC-GAT-28 (named at `failedAvRustLiteral`): the Rust AV
+literal stays `0x2F = 47`. Pinned as Rust behaves; the C++
+code is recorded separately and never unified. -/
+theorem failedAvRustLiteral_eq : failedAvRustLiteral = 47 := rfl
+
+/-- `SPELL_FAILED_NOT_BEHIND = 51`. -/
+theorem failedNotBehind_eq : failedNotBehind = 51 := rfl
+
+/-- `SPELL_FAILED_NOT_INFRONT = 54`. -/
+theorem failedNotInfront_eq : failedNotInfront = 54 := rfl
+
+/-- `SPELL_FAILED_NOT_KNOWN = 56`, the recorded-but-unused
+code (GAT-10: the known-spell gate sends `failedUnknown`). -/
+theorem failedNotKnown_eq : failedNotKnown = 56 := rfl
+
+/-- The P-GAT-7 code is the cooldown seam's
+`FAILED_NOT_READY = 60` verbatim. -/
+theorem failedNotReadyCode_eq : failedNotReadyCode = 60 := rfl
+
+/-- `SPELL_FAILED_NOT_SHAPESHIFT = 61`. -/
+theorem failedNotShapeshift_eq : failedNotShapeshift = 61 := rfl
+
+/-- `SPELL_FAILED_NO_COMBO_POINTS = 70`. -/
+theorem failedNoComboPoints_eq : failedNoComboPoints = 70 := rfl
+
+/-- `SPELL_FAILED_NO_PET = 76`. -/
+theorem failedNoPet_eq : failedNoPet = 76 := rfl
+
+/-- `SPELL_FAILED_NO_POWER = 77`. -/
+theorem failedNoPower_eq : failedNoPower = 77 := rfl
+
+/-- `SPELL_FAILED_ONLY_SHAPESHIFT = 86`. -/
+theorem failedOnlyShapeshift_eq : failedOnlyShapeshift = 86 := rfl
+
+/-- `SPELL_FAILED_OUT_OF_RANGE = 89`. -/
+theorem failedOutOfRange_eq : failedOutOfRange = 89 := rfl
+
+/-- `SPELL_FAILED_PACIFIED = 90`. -/
+theorem failedPacified_eq : failedPacified = 90 := rfl
+
+/-- `SPELL_FAILED_SILENCED = 96`. -/
+theorem failedSilenced_eq : failedSilenced = 96 := rfl
+
+/-- `SPELL_FAILED_SPELL_IN_PROGRESS = 97`. -/
+theorem failedSpellInProgress_eq :
+    failedSpellInProgress = 97 := rfl
+
+/-- EXC-GAT-28 record: `SPELL_FAILED_SPELL_UNAVAILABLE = 99`
+stays exactly the recorded C++ value. No gate returns it. -/
+theorem excGat28FailedSpellUnavailable_eq :
+    excGat28FailedSpellUnavailable = 99 := rfl
+
+/-- `SPELL_FAILED_STUNNED = 100`. -/
+theorem failedStunned_eq : failedStunned = 100 := rfl
+
+/-- `SPELL_FAILED_TARGETS_DEAD = 101`. -/
+theorem failedTargetsDead_eq : failedTargetsDead = 101 := rfl
+
+/-- `SPELL_FAILED_TARGET_AURASTATE = 103`. -/
+theorem failedTargetAurastate_eq :
+    failedTargetAurastate = 103 := rfl
+
+/-- `SPELL_FAILED_TARGET_IS_PLAYER = 109`. -/
+theorem failedTargetIsPlayer_eq : failedTargetIsPlayer = 109 := rfl
+
+/-- `SPELL_FAILED_TARGET_NOT_LOOTED = 112`. -/
+theorem failedTargetNotLooted_eq :
+    failedTargetNotLooted = 112 := rfl
+
+/-- `SPELL_FAILED_TARGET_NO_POCKETS = 114`. -/
+theorem failedTargetNoPockets_eq :
+    failedTargetNoPockets = 114 := rfl
+
+/-- `SPELL_FAILED_TARGET_UNSKINNABLE = 116`. -/
+theorem failedTargetUnskinnable_eq :
+    failedTargetUnskinnable = 116 := rfl
+
+/-- `SPELL_FAILED_TOO_CLOSE = 118`. -/
+theorem failedTooClose_eq : failedTooClose = 118 := rfl
+
+/-- `SPELL_FAILED_TRY_AGAIN = 122`. -/
+theorem failedTryAgain_eq : failedTryAgain = 122 := rfl
+
+/-- `SPELL_FAILED_UNIT_NOT_INFRONT = 124`. -/
+theorem failedUnitNotInfront_eq : failedUnitNotInfront = 124 := rfl
+
+/-- `SPELL_FAILED_UNKNOWN = 145`. -/
+theorem failedUnknown_eq : failedUnknown = 145 := rfl
+
+/-- The skinning skill code and the downrank code are
+distinct recorded verdicts (44 against 43). -/
+theorem failedLowCastlevel_ne_failedLowlevel :
+    failedLowCastlevel ≠ failedLowlevel := by decide
+
+/-- The target-faces-caster code and the caster-facing code
+are distinct recorded verdicts (54 against 124). -/
+theorem failedNotInfront_ne_failedUnitNotInfront :
+    failedNotInfront ≠ failedUnitNotInfront := by decide
+
+/-- EXC-GAT-28 stays open: the Rust AV literal is not the
+recorded C++ code. -/
+theorem failedAvRustLiteral_ne_unavailable :
+    failedAvRustLiteral ≠ excGat28FailedSpellUnavailable := by
+  decide
+
+/-- EXC-GAT-10 substrate: the recorded `NOT_KNOWN` value is
+not the `UNKNOWN` value the gate sends. -/
+theorem failedNotKnown_ne_failedUnknown :
+    failedNotKnown ≠ failedUnknown := by decide
+
+/-! ## Gate vocabulary and `hasBit` -/
+
+/-- Unit-flag bits the loss-of-control and behind gates read. -/
+theorem unit_flag_values :
+    unitFlagSilenced = 0x0000_2000
+      ∧ unitFlagPacified = 0x0002_0000
+      ∧ unitFlagStunned = 0x0004_0000
+      ∧ unitFlagConfused = 0x0040_0000
+      ∧ unitFlagFleeing = 0x0080_0000
+      ∧ unitFlagPossessed = 0x0100_0000
+      ∧ unitFlagSkinnable = 0x0400_0000 :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The seven unit flags are pairwise distinct bits. -/
+theorem unit_flags_pairwise_ne :
+    unitFlagStunned ≠ unitFlagConfused
+      ∧ unitFlagStunned ≠ unitFlagFleeing
+      ∧ unitFlagStunned ≠ unitFlagSilenced
+      ∧ unitFlagStunned ≠ unitFlagPacified
+      ∧ unitFlagConfused ≠ unitFlagFleeing
+      ∧ unitFlagSilenced ≠ unitFlagPacified := by decide
+
+/-- Prevention types: silence 1, pacify 2, and distinct. -/
+theorem prevention_values :
+    preventionSilence = 1 ∧ preventionPacify = 2
+      ∧ preventionSilence ≠ preventionPacify := by decide
+
+/-- Attribute and custom bits the chain branches on. -/
+theorem attribute_bit_values :
+    attrNotShapeshift = 0x0001_0000
+      ∧ attrOnNextSwing = 0x0000_0400
+      ∧ attrOnNextSwingNoDamage = 0x0000_0004
+      ∧ attrExUseAllMana = 0x0000_0002
+      ∧ attrExNeedsComboMask = 0x0050_0000
+      ∧ attrExBehindBit = 0x0000_0200
+      ∧ attrEx2BehindExact = 0x0010_0000
+      ∧ attrEx2AllowLowLevelBuff = 0x0000_0008
+      ∧ attrEx2IgnoreLineOfSight = 0x0000_0004
+      ∧ attrEx2AllowWhileNotShapeshifted = 0x0008_0000
+      ∧ customBehindTarget = 0x040
+      ∧ customFaceTarget = 0x080
+      ∧ shapeshiftFlagStance = 0x0000_0001
+      ∧ spellRangeIdxCombat = 2
+      ∧ facesCasterAttributes = 0x0015_0010 := by decide
+
+/-- Effect ids the chain branches on. -/
+theorem effect_id_values :
+    effectNone = 0 ∧ effectApplyAura = 6
+      ∧ effectLearnSpell = 36 ∧ effectApplyAreaAuraParty = 35
+      ∧ effectResurrect = 18 ∧ effectResurrectNew = 113
+      ∧ effectSkinning = 95 ∧ effectPickpocket = 71
+      ∧ effectSkinPlayerCorpse = 116 := by decide
+
+/-- Power, aura-state, class, skill, and creature-type ids. -/
+theorem misc_id_values :
+    powerMana = 0 ∧ auraStateHealthless20 = 2
+      ∧ classWarrior = 1 ∧ skillSkinning = 393
+      ∧ creatureTypeUndead = 6 ∧ creatureTypeHumanoid = 7
+      ∧ creatureTypeCritter = 8 := by decide
+
+/-- Shredder spell and NPC ids (P-GAT-21). -/
+theorem shredder_id_values :
+    spellSummonShredderH2 = 21544
+      ∧ spellSummonShredderA2 = 21565
+      ∧ npcShredderA2 = 13416 ∧ npcShredderH2 = 13378
+      ∧ spellSummonShredderA2 ≠ spellSummonShredderH2 := by decide
+
+/-- Target-vocabulary ids the discharge branches on. -/
+theorem target_id_values :
+    tgtNone = 0 ∧ tgtUnitCaster = 1 ∧ tgtUnitCasterPet = 5
+      ∧ tgtUnitEnemy = 6 ∧ tgtUnitFriend = 21 ∧ tgtUnit = 25
+      ∧ tgtUnitPartyId = 35 ∧ tgtUnitScriptNearCaster = 38
+      ∧ tgtGameobjectScriptNearCaster = 40
+      ∧ tgtUnitFriendChainHeal = 45
+      ∧ tgtLocationScriptNearCaster = 46
+      ∧ tgtLocationCasterTargetPosition = 53
+      ∧ tgtUnitRaid = 57 ∧ tgtUnitRaidAndClass = 61 := by decide
+
+/-- `hasBit` unfolds to the Rust `flags & mask != 0` test. -/
+theorem hasBit_eq (flags mask : Nat) :
+    hasBit flags mask = (flags &&& mask != 0) := rfl
+
+/-- No bit of the zero word is set. -/
+theorem hasBit_zero_flags (mask : Nat) :
+    hasBit 0 mask = false := by simp [hasBit]
+
+/-- The zero mask is never set. -/
+theorem hasBit_zero_mask (flags : Nat) :
+    hasBit flags 0 = false := by simp [hasBit]
+
+/-- A nonzero word carries its own bit. -/
+theorem hasBit_self {m : Nat} (hm : m ≠ 0) :
+    hasBit m m = true := by
+  simp [hasBit, Nat.and_self, hm]
+
+/-- `hasBit` holds exactly when the masked word is nonzero. -/
+theorem hasBit_eq_true_iff (flags mask : Nat) :
+    hasBit flags mask = true ↔ flags &&& mask ≠ 0 := by
+  simp [hasBit]
+
+/-- Concrete control-flag pins: each flag word tests set for
+itself and clear for the next flag. -/
+theorem hasBit_control_pins :
+    hasBit unitFlagStunned unitFlagStunned = true
+      ∧ hasBit unitFlagStunned unitFlagConfused = false
+      ∧ hasBit unitFlagConfused unitFlagFleeing = false
+      ∧ hasBit unitFlagSilenced unitFlagPacified = false
+      ∧ hasBit (unitFlagStunned ||| unitFlagConfused)
+          unitFlagConfused = true := by decide
+
+/-- Concrete shapeshift-flag pins. -/
+theorem hasBit_stance_pins :
+    hasBit shapeshiftFlagStance shapeshiftFlagStance = true
+      ∧ hasBit 0 shapeshiftFlagStance = false
+      ∧ hasBit 0x0000_0002 shapeshiftFlagStance = false := by decide
+
+/-! ## Substrate records and lookups -/
+
+/-- Caster liveness is present-and-alive. -/
+theorem casterAlive_eq (c : CasterInfo) :
+    casterAlive c = (c.unitPresent && c.unitAlive) := rfl
+
+/-- A missing unit record is dead, whatever the alive flag. -/
+theorem casterAlive_of_not_present {c : CasterInfo}
+    (h : c.unitPresent = false) : casterAlive c = false := by
+  simp [casterAlive, h]
+
+/-- Baseline caster lives. -/
+theorem casterAlive_fx : casterAlive fxCaster = true := rfl
+
+/-- The cooldown composition copies the same spell row. -/
+theorem cooldownInfo_fields (s : SpellInfo) :
+    (cooldownInfo s).id = s.id
+      ∧ (cooldownInfo s).category = s.category
+      ∧ (cooldownInfo s).attributes = s.attributes
+      ∧ (cooldownInfo s).attributesEx3 = s.attributesEx3
+      ∧ (cooldownInfo s).recoveryTime = s.recoveryTime
+      ∧ (cooldownInfo s).categoryRecoveryTime
+          = s.categoryRecoveryTime
+      ∧ (cooldownInfo s).startRecoveryCategory
+          = s.startRecoveryCategory
+      ∧ (cooldownInfo s).startRecoveryTime
+          = s.startRecoveryTime :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Only the unit target carries a unit guid. -/
+theorem unitTargetOf_unit (g : Nat) :
+    unitTargetOf (.unit g) = some g := rfl
+
+/-- Non-unit targets carry no unit guid. -/
+theorem unitTargetOf_non_unit :
+    unitTargetOf .selfCast = none
+      ∧ unitTargetOf (.dest 0 0 0) = none
+      ∧ unitTargetOf (.corpse 7) = none
+      ∧ unitTargetOf (.item 7) = none :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Past the end, effect slots read as the zero slot. -/
+theorem effectAt_empty (i : Nat) :
+    effectAt fxSpell i = zeroEffect := by
+  simp [effectAt, fxSpell]
+
+/-- The zero slot is effect 0, targets 0, positive. -/
+theorem zeroEffect_fields :
+    zeroEffect.effect = 0 ∧ zeroEffect.implicitTargetA = 0
+      ∧ zeroEffect.implicitTargetB = 0
+      ∧ zeroEffect.positive = true :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Effect-presence tests on the empty spell. -/
+theorem hasEffect_fxSpell (e : Nat) :
+    hasEffect fxSpell e = false := by simp [hasEffect, fxSpell]
+
+/-- Target-presence tests on the empty spell. -/
+theorem hasTargetA_fxSpell (t : Nat) :
+    hasTargetA fxSpell t = false := by
+  simp [hasTargetA, fxSpell]
+
+/-- Presence pins on the enemy-effect fixture. -/
+theorem hasEffect_fxUnitSpell :
+    hasEffect fxUnitSpell 2 = true
+      ∧ hasTargetA fxUnitSpell 6 = true
+      ∧ hasEffect fxUnitSpell 6 = false := by
+  simp [hasEffect, hasTargetA, fxUnitSpell, fxEnemyEffect,
+    fxSpell]
+
+/-- Empty-store lookups miss. -/
+theorem lookupSpell_nil (id : Nat) :
+    lookupSpell [] id = none := rfl
+
+/-- First match wins in the spell store. -/
+theorem lookupSpell_first (a b : SpellInfo) (id : Nat)
+    (h : a.id = id) : lookupSpell [a, b] id = some a := by
+  simp [lookupSpell, h]
+
+/-- Empty-chain lookups miss. -/
+theorem chainNodeOf_nil (id : Nat) :
+    chainNodeOf [] id = none := rfl
+
+/-- Unranked spells read rank 0. -/
+theorem spellRankOf_nil (id : Nat) :
+    spellRankOf [] id = 0 := by simp [spellRankOf, chainNodeOf]
+
+/-- Rank reads the first matching chain node. -/
+theorem spellRankOf_first (n m : ChainNode) (id : Nat) :
+    spellRankOf [(id, n), (id, m)] id = n.rank := by
+  simp [spellRankOf, chainNodeOf]
+
+/-- Absent items count zero. -/
+theorem itemCount_nil (item : Nat) :
+    itemCount [] item = 0 := by simp [itemCount]
+
+/-- First match wins for item counts. -/
+theorem itemCount_first (item k1 k2 : Nat) :
+    itemCount [(item, k1), (item, k2)] item = k1 := by
+  simp [itemCount]
+
+/-- Bounded list reads: head hit and past-end default. -/
+theorem listGetD_pins :
+    listGetD [7, 8] 0 99 = 7 ∧ listGetD [7, 8] 5 99 = 99
+      ∧ listGetD ([] : List Nat) 0 99 = 99 := by decide
+
+/-! ## Spell-shape helpers -/
+
+/-- Combo need is the finishing-move mask test. -/
+theorem needsComboPoints_eq (s : SpellInfo) :
+    needsComboPoints s
+      = hasBit s.attributesEx attrExNeedsComboMask := rfl
+
+/-- Baseline spell needs no combo. -/
+theorem needsComboPoints_fx :
+    needsComboPoints fxSpell = false := by
+  simp [needsComboPoints, fxSpell, hasBit]
+
+/-- Either finishing-move bit alone needs combo. -/
+theorem needsComboPoints_bits :
+    needsComboPoints
+        { fxSpell with attributesEx := 0x0010_0000 } = true
+      ∧ needsComboPoints
+          { fxSpell with attributesEx := 0x0040_0000 } = true
+      ∧ needsComboPoints
+          { fxSpell with attributesEx := 0x0000_0001 } = false := by
+  decide
+
+/-- Behind-only: exact-ex2-plus-bit shape, or the custom flag. -/
+theorem isFromBehindOnly_eq (s : SpellInfo) :
+    isFromBehindOnly s
+      = ((s.attributesEx2 == attrEx2BehindExact
+          && hasBit s.attributesEx attrExBehindBit)
+        || hasBit s.custom customBehindTarget) := rfl
+
+/-- Behind-only attribute arm fires on the exact shape. -/
+theorem isFromBehindOnly_attr_pin :
+    isFromBehindOnly { fxSpell with
+      attributesEx2 := 0x0010_0000,
+      attributesEx := 0x0000_0200 } = true := by decide
+
+/-- Behind-only needs both attribute halves. -/
+theorem isFromBehindOnly_half_pins :
+    isFromBehindOnly { fxSpell with
+        attributesEx2 := 0x0010_0000 } = false
+      ∧ isFromBehindOnly { fxSpell with
+          attributesEx := 0x0000_0200 } = false := by decide
+
+/-- Behind-only custom arm fires alone. -/
+theorem isFromBehindOnly_custom_pin :
+    isFromBehindOnly { fxSpell with custom := 0x040 } = true := by
+  decide
+
+/-- LOS ignore is the ex2 bit test. -/
+theorem ignoreLineOfSight_eq (s : SpellInfo) :
+    ignoreLineOfSight s
+      = hasBit s.attributesEx2 attrEx2IgnoreLineOfSight := rfl
+
+/-- LOS-ignore pins. -/
+theorem ignoreLineOfSight_pins :
+    ignoreLineOfSight fxSpell = false
+      ∧ ignoreLineOfSight
+          { fxSpell with attributesEx2 := 0x0000_0004 } = true := by
+  decide
+
+/-- The fifteen area-effect target ids all test true. -/
+theorem isAreaEffectTarget_true_ids :
+    isAreaEffectTarget 7 = true ∧ isAreaEffectTarget 8 = true
+      ∧ isAreaEffectTarget 15 = true
+      ∧ isAreaEffectTarget 16 = true
+      ∧ isAreaEffectTarget 20 = true
+      ∧ isAreaEffectTarget 24 = true
+      ∧ isAreaEffectTarget 28 = true
+      ∧ isAreaEffectTarget 30 = true
+      ∧ isAreaEffectTarget 31 = true
+      ∧ isAreaEffectTarget 33 = true
+      ∧ isAreaEffectTarget 34 = true
+      ∧ isAreaEffectTarget 37 = true
+      ∧ isAreaEffectTarget 52 = true
+      ∧ isAreaEffectTarget 56 = true
+      ∧ isAreaEffectTarget 61 = true := by decide
+
+/-- Neighboring ids are not area-effect targets. -/
+theorem isAreaEffectTarget_false_pins :
+    isAreaEffectTarget 0 = false ∧ isAreaEffectTarget 6 = false
+      ∧ isAreaEffectTarget 25 = false
+      ∧ isAreaEffectTarget 62 = false
+      ∧ isAreaEffectTarget 1000 = false := by decide
+
+/-- Explicit-positive census: 21/35/45/57/61. -/
+theorem isExplicitPositiveTarget_census :
+    isExplicitPositiveTarget 21 = true
+      ∧ isExplicitPositiveTarget 35 = true
+      ∧ isExplicitPositiveTarget 45 = true
+      ∧ isExplicitPositiveTarget 57 = true
+      ∧ isExplicitPositiveTarget 61 = true
+      ∧ isExplicitPositiveTarget 6 = false
+      ∧ isExplicitPositiveTarget 25 = false := by decide
+
+/-- Area-positive census: 20/30/31/33/34/37/56/61. -/
+theorem isAreaPositiveTarget_census :
+    isAreaPositiveTarget 20 = true
+      ∧ isAreaPositiveTarget 30 = true
+      ∧ isAreaPositiveTarget 31 = true
+      ∧ isAreaPositiveTarget 33 = true
+      ∧ isAreaPositiveTarget 34 = true
+      ∧ isAreaPositiveTarget 37 = true
+      ∧ isAreaPositiveTarget 56 = true
+      ∧ isAreaPositiveTarget 61 = true
+      ∧ isAreaPositiveTarget 21 = false
+      ∧ isAreaPositiveTarget 7 = false := by decide
+
+/-- Explicit-combo census (P-GAT-11): 6/21/25/35/45/53/57/61. -/
+theorem isExplicitComboTarget_census :
+    isExplicitComboTarget 6 = true
+      ∧ isExplicitComboTarget 21 = true
+      ∧ isExplicitComboTarget 25 = true
+      ∧ isExplicitComboTarget 35 = true
+      ∧ isExplicitComboTarget 45 = true
+      ∧ isExplicitComboTarget 53 = true
+      ∧ isExplicitComboTarget 57 = true
+      ∧ isExplicitComboTarget 61 = true
+      ∧ isExplicitComboTarget 1 = false
+      ∧ isExplicitComboTarget 38 = false := by decide
+
+/-- Hostile pair is player-versus-creature xor
+(EXC-GAT-20 substrate; the gate pins live at
+`checkExplicitUnit`). -/
+theorem isHostilePair_table :
+    isHostilePair true false = true
+      ∧ isHostilePair false true = true
+      ∧ isHostilePair true true = false
+      ∧ isHostilePair false false = false :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- The hostile test is symmetric. -/
+theorem isHostilePair_comm (a b : Bool) :
+    isHostilePair a b = isHostilePair b a := by
+  cases a <;> cases b <;> rfl
+
+/-- Creature-type masks: players read humanoid, type 0 zero. -/
+theorem creatureTypeMask_pins :
+    creatureTypeMask true 0 = 64
+      ∧ creatureTypeMask false 0 = 0
+      ∧ creatureTypeMask false 1 = 1
+      ∧ creatureTypeMask false 7 = 64
+      ∧ creatureTypeMask false 6 = 32 := by decide
+
+/-- Type-0 victims always read mask 0 off the player path. -/
+theorem creatureTypeMask_zero :
+    creatureTypeMask false 0 = 0 := rfl
+
+/-- Creature-type gate: aura 8179 always exempts. -/
+theorem checkTargetCreatureType_of_aura8179
+    (s : SpellInfo) (v : UnitTargetInfo)
+    (h : v.hasAura8179 = true) :
+    checkTargetCreatureType s v = true := by
+  simp [checkTargetCreatureType, h]
+
+/-- Creature-type gate: spell 603 refuses player-owned. -/
+theorem checkTargetCreatureType_603_owned_pin :
+    checkTargetCreatureType { fxSpell with id := 603 }
+      { fxVictim with playerOwned := true } = false := by decide
+
+/-- Creature-type gate: zero spell mask passes. -/
+theorem checkTargetCreatureType_zero_mask_pin :
+    checkTargetCreatureType fxSpell fxVictim = true := by decide
+
+/-- Creature-type gate: Dismiss Pet clears the mask. -/
+theorem checkTargetCreatureType_dismiss_pin :
+    checkTargetCreatureType
+      { fxSpell with id := 2641, targetCreatureType := 1 }
+      { fxVictim with creatureType := 7 } = true := by decide
+
+/-- Creature-type gate: matching mask passes, missing fails. -/
+theorem checkTargetCreatureType_mask_pins :
+    checkTargetCreatureType
+        { fxSpell with targetCreatureType := 64 } fxVictim = true
+      ∧ checkTargetCreatureType
+          { fxSpell with targetCreatureType := 1 } fxVictim
+          = false := by decide
+
+/-! ## Power cost (P-GAT-9 body) -/
+
+/-- EXC-GAT-14 (named at `powerCost`): the flat arm is the
+rank-0 form `manaCost + manaCostPerLevel * (-baseLevel)`.
+No rank input exists in the signature; this pins the exact
+equation on the non-use-all-mana, no-percentage branch. -/
+theorem powerCost_flat_eq (s : SpellInfo) (c : CasterInfo)
+    (hall : hasBit s.attributesEx attrExUseAllMana = false)
+    (hpct : s.manaCostPercentage = 0) :
+    powerCost s c
+      = (if (s.manaCost : Int)
+            + (s.manaCostPerLevel : Int) * (-(s.baseLevel : Int))
+            < 0 then 0
+          else ((s.manaCost : Int)
+            + (s.manaCostPerLevel : Int)
+              * (-(s.baseLevel : Int))).toNat) := by
+  unfold powerCost
+  simp [hall, hpct]
+
+/-- Use-all-mana on health power drains the health value. -/
+theorem powerCost_use_all_health_pin :
+    powerCost { fxSpell with
+      attributesEx := 0x0000_0002,
+      powerType := AzerothSpec.Cast.powerHealth } fxCaster
+      = 100 := by decide
+
+/-- Use-all-mana off health drains the current pool. -/
+theorem powerCost_use_all_pool_pin :
+    powerCost { fxSpell with attributesEx := 0x0000_0002 }
+      { fxCaster with powerForSpell := 77 } = 77 := by decide
+
+/-- Baseline cost is zero. -/
+theorem powerCost_fx_zero : powerCost fxSpell fxCaster = 0 := by
+  decide
+
+/-- Flat cost passes through at base level 0. -/
+theorem powerCost_flat_pin :
+    powerCost { fxSpell with manaCost := 50 } fxCaster = 50 := by
+  decide
+
+/-- EXC-GAT-14 pin: per-level term at base level 10,
+`100 + 5 * (-10) = 50`. -/
+theorem powerCost_per_level_pin :
+    powerCost { fxSpell with
+      manaCost := 100, manaCostPerLevel := 5,
+      baseLevel := 10 } fxCaster = 50 := by decide
+
+/-- Negative totals floor at zero. -/
+theorem powerCost_floor_pin :
+    powerCost { fxSpell with
+      manaCost := 10, manaCostPerLevel := 5,
+      baseLevel := 10 } fxCaster = 0 := by decide
+
+/-- Percentage arm on mana reads create mana (`200*25/100`). -/
+theorem powerCost_pct_mana_pin :
+    powerCost { fxSpell with manaCostPercentage := 25 }
+      { fxCaster with createMana := 200 } = 50 := by decide
+
+/-- Percentage arm on health reads create health. -/
+theorem powerCost_pct_health_pin :
+    powerCost { fxSpell with
+      manaCostPercentage := 10,
+      powerType := AzerothSpec.Cast.powerHealth }
+      { fxCaster with createHealth := 300 } = 30 := by decide
+
+/-- Percentage arm off mana/health reads max power. -/
+theorem powerCost_pct_other_pin :
+    powerCost { fxSpell with
+      manaCostPercentage := 50, powerType := 3 }
+      { fxCaster with maxPowerForSpell := 80 } = 40 := by decide
+
+/-- Flat and percentage arms add (`5 + 100*10/100 = 15`). -/
+theorem powerCost_flat_plus_pct_pin :
+    powerCost { fxSpell with
+      manaCost := 5, manaCostPercentage := 10 } fxCaster
+      = 15 := by decide
+
+/-! ## Shapeshift body (P-GAT-8) -/
+
+/-- Shapeshift verdicts stay inside pass / 61 / 86. -/
+theorem shapeshiftCastError_code_set (c : CasterInfo)
+    (s : SpellInfo) :
+    shapeshiftCastError c s = none
+      ∨ shapeshiftCastError c s = some failedNotShapeshift
+      ∨ shapeshiftCastError c s = some failedOnlyShapeshift := by
+  have hgen : ∀ v : Option Nat, shapeshiftCastError c s = v →
+      v = none ∨ v = some failedNotShapeshift
+        ∨ v = some failedOnlyShapeshift := by
+    intro v hv
+    unfold shapeshiftCastError at hv
+    cases hff : c.formFlags1 <;> rw [hff] at hv <;>
+      dsimp only at hv <;> split_ifs at hv <;> simp_all
+  exact hgen _ rfl
+
+/-- Learn-spell effect fixture (talent bypass arm). -/
+def fxLearnEffect : EffectInfo where
+  effect := 36
+  implicitTargetA := 0
+  implicitTargetB := 0
+  positive := false
+
+/-- Talent-learn bypass passes even in a forbidden form. -/
+theorem shapeshiftCastError_talent_pin :
+    shapeshiftCastError { fxCaster with form := 1 }
+      { fxSpell with
+        talentCost := 1, stancesNot := 1,
+        effects := [fxLearnEffect] } = none := by decide
+
+/-- Forbidden stance fails `NOT_SHAPESHIFT` (form 1 vs mask 1). -/
+theorem shapeshiftCastError_stancesNot_pin :
+    shapeshiftCastError { fxCaster with form := 1 }
+      { fxSpell with stancesNot := 1 }
+      = some failedNotShapeshift := by decide
+
+/-- Required stance passes (form 1 vs mask 1). -/
+theorem shapeshiftCastError_stances_pin :
+    shapeshiftCastError { fxCaster with form := 1 }
+      { fxSpell with stances := 1 } = none := by decide
+
+/-- Stance mask scales with the form byte (form 3, mask 4). -/
+theorem shapeshiftCastError_form3_pin :
+    shapeshiftCastError { fxCaster with form := 3 }
+      { fxSpell with stancesNot := 4 }
+      = some failedNotShapeshift := by decide
+
+/-- Unknown form row passes. -/
+theorem shapeshiftCastError_unknown_form_pin :
+    shapeshiftCastError { fxCaster with form := 2 } fxSpell
+      = none := by decide
+
+/-- Act-as-shifted with `NOT_SHAPESHIFT` fails 61. -/
+theorem shapeshiftCastError_shifted_not_pin :
+    shapeshiftCastError
+      { fxCaster with form := 2, formFlags1 := some 0 }
+      { fxSpell with attributes := 0x0001_0000 }
+      = some failedNotShapeshift := by decide
+
+/-- Act-as-shifted with stance requirement fails 86. -/
+theorem shapeshiftCastError_shifted_only_pin :
+    shapeshiftCastError
+      { fxCaster with form := 2, formFlags1 := some 0 }
+      { fxSpell with stances := 1 }
+      = some failedOnlyShapeshift := by decide
+
+/-- Stance form without the ex2 pass bit fails 86. -/
+theorem shapeshiftCastError_stance_only_pin :
+    shapeshiftCastError
+      { fxCaster with form := 2, formFlags1 := some 1 }
+      { fxSpell with stances := 1 }
+      = some failedOnlyShapeshift := by decide
+
+/-- The ex2 pass bit clears the stance requirement. -/
+theorem shapeshiftCastError_stance_ex2_pin :
+    shapeshiftCastError
+      { fxCaster with form := 2, formFlags1 := some 1 }
+      { fxSpell with
+        stances := 1, attributesEx2 := 0x0008_0000 }
+      = none := by decide
+
+/-- Unshifted caster, stance spell, no ex2 bit: 86. -/
+theorem shapeshiftCastError_unshifted_pin :
+    shapeshiftCastError fxCaster { fxSpell with stances := 1 }
+      = some failedOnlyShapeshift := by decide
+
+/-! ## Rank selection (P-GAT-5) -/
+
+/-- Rank-shaped effect fixture: apply-aura, friend target,
+positive. -/
+def fxRankEffect : EffectInfo where
+  effect := 6
+  implicitTargetA := 21
+  implicitTargetB := 0
+  positive := true
+
+/-- Two-rank chain fixture: 100 (level 50) over 90 (level 20). -/
+def fxRankSpells : List SpellInfo :=
+  [{ fxSpell with
+     id := 100, spellLevel := 50, effects := [fxRankEffect] },
+   { fxSpell with
+     id := 90, spellLevel := 20, effects := [fxRankEffect] }]
+
+/-- Chain fixture: 100 prev 90 rank 2; 90 first rank 1. -/
+def fxRankChains : List (Nat × ChainNode) :=
+  [(100, ⟨90, 90, 2, 0⟩), (90, ⟨0, 90, 1, 0⟩)]
+
+/-- Rank shape fires on apply-aura positive friend effect. -/
+theorem rankShaped_fx : rankShaped fxRankEffect = true := by
+  decide
+
+/-- Non-positive effects are never rank-shaped. -/
+theorem rankShaped_of_not_positive (e : EffectInfo)
+    (h : e.positive = false) : rankShaped e = false := by
+  simp [rankShaped, h]
+
+/-- Area-aura-party effect fixture (rank shape). -/
+def fxAreaEffect : EffectInfo where
+  effect := 35
+  implicitTargetA := 0
+  implicitTargetB := 0
+  positive := true
+
+/-- Area-aura-party effects are rank-shaped when positive. -/
+theorem rankShaped_area_pin :
+    rankShaped fxAreaEffect = true := by decide
+
+/-- Enemy-targeted apply-aura is not rank-shaped. -/
+theorem rankShaped_enemy_pin :
+    rankShaped { fxRankEffect with implicitTargetA := 6 }
+      = false := by decide
+
+/-- Zero fuel walks nowhere. -/
+theorem selectRankWalk_zero (spells : List SpellInfo)
+    (chains : List (Nat × ChainNode)) (lvl cur : Nat) :
+    selectRankWalk spells chains lvl 0 cur = none := rfl
+
+/-- A missing cursor row ends the walk with `none`. -/
+theorem selectRankWalk_missing_pin :
+    selectRankWalk [] fxRankChains 60 3 100 = none := by decide
+
+/-- The walk qualifies the cursor at `level + 10 ≥ spellLevel`
+(boundary included: 40 + 10 = 50). -/
+theorem selectRankWalk_qualify_pin :
+    selectRankWalk fxRankSpells fxRankChains 40 3 100
+      = some 100 := by decide
+
+/-- The walk steps to `prev` and qualifies there
+(10 + 10 = 20). -/
+theorem selectRankWalk_step_pin :
+    selectRankWalk fxRankSpells fxRankChains 10 3 100
+      = some 90 := by decide
+
+/-- The walk ends `none` past the chain head (9 + 10 < 20). -/
+theorem selectRankWalk_end_pin :
+    selectRankWalk fxRankSpells fxRankChains 9 3 100
+      = none := by decide
+
+/-- Fast case keeps the requested rank. -/
+theorem selectAuraRankForLevel_fast_pin :
+    selectAuraRankForLevel fxRankSpells fxRankChains 100 40
+      = some 100 := by decide
+
+/-- Downrank picks the lower qualifying rank. -/
+theorem selectAuraRankForLevel_down_pin :
+    selectAuraRankForLevel fxRankSpells fxRankChains 100 10
+      = some 90 := by decide
+
+/-- No qualifying rank reads `none` (arms P-GAT-19). -/
+theorem selectAuraRankForLevel_none_pin :
+    selectAuraRankForLevel fxRankSpells fxRankChains 100 9
+      = none := by decide
+
+/-- Missing requested row reads `none`. -/
+theorem selectAuraRankForLevel_missing_pin :
+    selectAuraRankForLevel fxRankSpells fxRankChains 777 60
+      = none := by decide
+
+/-- Passive spells keep their rank at any target level. -/
+theorem selectAuraRankForLevel_passive_pin :
+    selectAuraRankForLevel
+      [{ fxSpell with
+         id := 100, spellLevel := 50,
+         attributes := attrPassive,
+         effects := [fxRankEffect] }] fxRankChains 100 0
+      = some 100 := by decide
+
+/-- Unranked spells (rank 0) keep their rank. -/
+theorem selectAuraRankForLevel_unranked_pin :
+    selectAuraRankForLevel fxRankSpells [] 100 0 = some 100 := by
+  decide
+
+/-- Unshaped spells keep their rank. -/
+theorem selectAuraRankForLevel_unshaped_pin :
+    selectAuraRankForLevel
+      [{ fxSpell with id := 100, spellLevel := 50 }]
+      fxRankChains 100 0 = some 100 := by decide
+
+/-! ## P-GAT-1 unknown spell and GAT-29 packet emission -/
+
+/-- P-GAT-1: a missing row is the unknown-spell drop. -/
+theorem gateUnknownSpell_none :
+    gateUnknownSpell none = true := rfl
+
+/-- P-GAT-1: a resolved row passes. -/
+theorem gateUnknownSpell_some (s : SpellInfo) :
+    gateUnknownSpell (some s) = false := rfl
+
+/-- P-GAT-1 characterization: unknown exactly on `none`. -/
+theorem gateUnknownSpell_iff (r : Option SpellInfo) :
+    gateUnknownSpell r = true ↔ r = none := by
+  cases r <;> simp [gateUnknownSpell]
+
+/-- EXC-GAT-29 (named at `emitsFailurePacket`): failure
+packets are emitted exactly for non-triggered casts. The
+triggered-suppression divergence stays named, never closed. -/
+theorem emitsFailurePacket_iff (o : CastOptions) :
+    emitsFailurePacket o = true ↔ o.triggered = false := by
+  simp [emitsFailurePacket]
+
+/-- EXC-GAT-29 pin: triggered failures send no packet. -/
+theorem emitsFailurePacket_triggered_pin :
+    emitsFailurePacket { fxOpts with triggered := true }
+      = false := rfl
+
+/-! ## P-GAT-2 dead caster -/
+
+/-- P-GAT-2: dead and non-triggered fails `CASTER_DEAD`. -/
+theorem gateDeadCaster_of_dead (c : CasterInfo)
+    (o : CastOptions) (h1 : casterAlive c = false)
+    (h2 : o.triggered = false) :
+    gateDeadCaster c o = some failedCasterDead := by
+  simp [gateDeadCaster, h1, h2]
+
+/-- P-GAT-2: a living caster passes. -/
+theorem gateDeadCaster_of_alive (c : CasterInfo)
+    (o : CastOptions) (h : casterAlive c = true) :
+    gateDeadCaster c o = none := by
+  simp [gateDeadCaster, h]
+
+/-- EXC-GAT-9 (named at `gateDeadCaster`): a dead triggered
+cast proceeds past this gate. Pinned as Rust behaves. -/
+theorem gateDeadCaster_of_triggered (c : CasterInfo)
+    (o : CastOptions) (h : o.triggered = true) :
+    gateDeadCaster c o = none := by
+  simp [gateDeadCaster, h]
+
+/-- P-GAT-2 characterization: the gate fails exactly on
+dead-and-non-triggered, with the single code 19. -/
+theorem gateDeadCaster_eq_some_iff (c : CasterInfo)
+    (o : CastOptions) :
+    gateDeadCaster c o = some failedCasterDead
+      ↔ (casterAlive c = false ∧ o.triggered = false) := by
+  unfold gateDeadCaster
+  split_ifs with h <;> simp_all
+
+/-- P-GAT-2 concrete pin: dead baseline fails, alive passes. -/
+theorem gateDeadCaster_pins :
+    gateDeadCaster { fxCaster with unitAlive := false } fxOpts
+        = some failedCasterDead
+      ∧ gateDeadCaster fxCaster fxOpts = none := by decide
+
+/-! ## P-GAT-3 loss of control -/
+
+/-- P-GAT-3: stun dominates every later flag. EXC-GAT-1
+(named at `gateLossOfControl`): there is no triggered guard
+in the signature, so this holds for triggered casts too. -/
+theorem gateLossOfControl_of_stunned (c : CasterInfo)
+    (s : SpellInfo)
+    (h : hasBit c.unitFlags unitFlagStunned = true) :
+    gateLossOfControl c s = some failedStunned := by
+  simp [gateLossOfControl, h]
+
+/-- P-GAT-3 order pin: stun beats confuse and flee. -/
+theorem gateLossOfControl_stun_first_pin :
+    gateLossOfControl
+      { fxCaster with
+        unitFlags := 0x0004_0000 ||| 0x0040_0000 ||| 0x0080_0000 }
+      fxSpell = some failedStunned := by decide
+
+/-- P-GAT-3 order pin: confuse beats flee. -/
+theorem gateLossOfControl_confuse_pin :
+    gateLossOfControl
+      { fxCaster with
+        unitFlags := 0x0040_0000 ||| 0x0080_0000 } fxSpell
+      = some failedConfused := by decide
+
+/-- P-GAT-3: flee alone fails `FLEEING`. -/
+theorem gateLossOfControl_flee_pin :
+    gateLossOfControl
+      { fxCaster with unitFlags := 0x0080_0000 } fxSpell
+      = some failedFleeing := by decide
+
+/-- P-GAT-3: silence needs prevention type 1 and the flag. -/
+theorem gateLossOfControl_silence_pin :
+    gateLossOfControl
+      { fxCaster with unitFlags := 0x0000_2000 }
+      { fxSpell with preventionType := 1 }
+      = some failedSilenced := by decide
+
+/-- P-GAT-3: the silence flag alone (wrong type) passes. -/
+theorem gateLossOfControl_silence_type_pin :
+    gateLossOfControl
+      { fxCaster with unitFlags := 0x0000_2000 } fxSpell
+      = none := by decide
+
+/-- P-GAT-3: pacify needs prevention type 2 and the flag. -/
+theorem gateLossOfControl_pacify_pin :
+    gateLossOfControl
+      { fxCaster with unitFlags := 0x0002_0000 }
+      { fxSpell with preventionType := 2 }
+      = some failedPacified := by decide
+
+/-- P-GAT-3: flag-free casters pass. -/
+theorem gateLossOfControl_clean_pin :
+    gateLossOfControl fxCaster
+      { fxSpell with preventionType := 1 } = none := by decide
+
+/-- P-GAT-3 code set: only 100/22/30/96/90 or pass. -/
+theorem gateLossOfControl_code_set (c : CasterInfo)
+    (s : SpellInfo) :
+    gateLossOfControl c s = none
+      ∨ gateLossOfControl c s = some failedStunned
+      ∨ gateLossOfControl c s = some failedConfused
+      ∨ gateLossOfControl c s = some failedFleeing
+      ∨ gateLossOfControl c s = some failedSilenced
+      ∨ gateLossOfControl c s = some failedPacified := by
+  unfold gateLossOfControl
+  split_ifs <;> simp_all
+
+/-! ## P-GAT-4 known spell -/
+
+/-- EXC-GAT-10 (named at `gateKnownSpell`): unknown spells
+fail with `failedUnknown` (145) through the normal packet. -/
+theorem gateKnownSpell_of_unknown (c : CasterInfo)
+    (o : CastOptions) (h1 : o.skipKnown = false)
+    (h2 : o.castItemEntry = none)
+    (h3 : c.knowsRequested = false) :
+    gateKnownSpell c o = some failedUnknown := by
+  simp [gateKnownSpell, h1, h2, h3]
+
+/-- P-GAT-4: `skip_known` passes. -/
+theorem gateKnownSpell_of_skip (c : CasterInfo)
+    (o : CastOptions) (h : o.skipKnown = true) :
+    gateKnownSpell c o = none := by
+  simp [gateKnownSpell, h]
+
+/-- P-GAT-4: item casts pass. -/
+theorem gateKnownSpell_of_item (c : CasterInfo)
+    (o : CastOptions) (e : Nat)
+    (h : o.castItemEntry = some e) :
+    gateKnownSpell c o = none := by
+  simp [gateKnownSpell, h]
+
+/-- P-GAT-4: known spells pass. -/
+theorem gateKnownSpell_of_known (c : CasterInfo)
+    (o : CastOptions) (h : c.knowsRequested = true) :
+    gateKnownSpell c o = none := by
+  simp [gateKnownSpell, h]
+
+/-- EXC-GAT-10 stays open: the gate never returns the
+recorded `NOT_KNOWN` code. -/
+theorem gateKnownSpell_ne_notKnown (c : CasterInfo)
+    (o : CastOptions) :
+    gateKnownSpell c o ≠ some failedNotKnown := by
+  unfold gateKnownSpell
+  split_ifs <;> simp [failedUnknown, failedNotKnown]
+
+/-! ## P-GAT-5 downrank resolution -/
+
+/-- P-GAT-5: non-player casters keep the requested row. -/
+theorem resolveDownrank_of_not_player (ctx : GateContext)
+    (c : CasterInfo) (o : CastOptions) (t : CastTarget)
+    (lvl : Nat) (r : SpellInfo) (h : c.isPlayerGuid = false) :
+    resolveDownrank ctx c o t lvl r = (r, false) := by
+  simp [resolveDownrank, h]
+
+/-- P-GAT-5: triggered casts keep the requested row. -/
+theorem resolveDownrank_of_triggered (ctx : GateContext)
+    (c : CasterInfo) (o : CastOptions) (t : CastTarget)
+    (lvl : Nat) (r : SpellInfo) (h : o.triggered = true) :
+    resolveDownrank ctx c o t lvl r = (r, false) := by
+  simp [resolveDownrank, h]
+
+/-- P-GAT-5: non-unit targets keep the requested row. -/
+theorem resolveDownrank_self_pin :
+    resolveDownrank fxCtx fxCaster fxOpts .selfCast 10 fxSpell
+      = (fxSpell, false) := by decide
+
+/-- P-GAT-5: the allow-low-level bit keeps the requested row. -/
+theorem resolveDownrank_allow_low_pin :
+    resolveDownrank fxCtx fxCaster fxOpts (.unit 2) 0
+      { fxSpell with attributesEx2 := 0x0000_0008 }
+      = ({ fxSpell with attributesEx2 := 0x0000_0008 }, false) := by
+  decide
+
+/-- P-GAT-5: a qualifying lower rank swaps the effective row. -/
+theorem resolveDownrank_swap_pin :
+    (resolveDownrank
+      { fxCtx with
+        spellTable := fxRankSpells, chainTable := fxRankChains }
+      fxCaster fxOpts (.unit 2) 10
+      { fxSpell with
+        id := 100, spellLevel := 50,
+        effects := [fxRankEffect] }).1.id = 90 := by decide
+
+/-- P-GAT-5 + P-GAT-19: no qualifying rank keeps the row and
+arms the deferred flag (EXC-GAT-11 deferral substrate). -/
+theorem resolveDownrank_pending_pin :
+    (resolveDownrank
+      { fxCtx with
+        spellTable := fxRankSpells, chainTable := fxRankChains }
+      fxCaster fxOpts (.unit 2) 9
+      { fxSpell with
+        id := 100, spellLevel := 50,
+        effects := [fxRankEffect] }).2 = true := by decide
+
+/-! ## P-GAT-6 cast slot -/
+
+/-- EXC-GAT-12 (named at `gateCastSlot`): occupancy alone
+fails a non-triggered cast with `SPELL_IN_PROGRESS`. -/
+theorem gateCastSlot_of_occupied (c : CasterInfo)
+    (o : CastOptions) (h1 : o.triggered = false)
+    (h2 : c.slotOccupied = true) :
+    gateCastSlot c o = some failedSpellInProgress := by
+  simp [gateCastSlot, h1, h2]
+
+/-- P-GAT-6: triggered casts ignore the slot. -/
+theorem gateCastSlot_of_triggered (c : CasterInfo)
+    (o : CastOptions) (h : o.triggered = true) :
+    gateCastSlot c o = none := by
+  simp [gateCastSlot, h]
+
+/-- P-GAT-6: a free slot passes. -/
+theorem gateCastSlot_of_free (c : CasterInfo)
+    (o : CastOptions) (h : c.slotOccupied = false) :
+    gateCastSlot c o = none := by
+  simp [gateCastSlot, h]
+
+/-! ## P-GAT-7 GCD plus cooldown (composition) -/
+
+/-- P-GAT-7 is exactly the cooldown seam's `castGate` over
+`cooldownInfo`, with a missing unit record reading GCD 0. -/
+theorem gateGcdCooldown_eq_castGate (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store) :
+    gateGcdCooldown c s o now store
+      = castGate (if c.unitPresent then c.gcdUntil else 0) now
+          o.triggered store c.guid (cooldownInfo s)
+          o.castItemEntry o.castItemRows := rfl
+
+/-- P-GAT-7: a missing unit record reads the GCD as ready. -/
+theorem gateGcdCooldown_missing_unit (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (h : c.unitPresent = false) :
+    gateGcdCooldown c s o now store
+      = castGate 0 now o.triggered store c.guid
+          (cooldownInfo s) o.castItemEntry o.castItemRows := by
+  simp [gateGcdCooldown, h]
+
+/-- P-GAT-7 single code, by composition: any denial is
+`FAILED_NOT_READY` (cooldown seam `castGate_some_code`). -/
+theorem gateGcdCooldown_some_code (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (x : Nat)
+    (h : gateGcdCooldown c s o now store = some x) :
+    x = failedNotReady := by
+  rw [gateGcdCooldown_eq_castGate] at h
+  exact castGate_some_code _ _ _ _ _ _ _ _ _ h
+
+/-- EXC-GATE-7 (cooldown seam, named at `gateGcdCooldown`):
+P-GAT-7 never returns `DONT_REPORT`. Stays named, unclosed. -/
+theorem gateGcdCooldown_ne_dontReport (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store) :
+    gateGcdCooldown c s o now store
+      ≠ some excGate7FailedDontReport := by
+  rw [gateGcdCooldown_eq_castGate]
+  exact castGate_ne_some_excGate7 _ _ _ _ _ _ _ _
+
+/-- P-GAT-7: triggered casts bypass, by composition. -/
+theorem gateGcdCooldown_of_triggered (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (h : o.triggered = true) :
+    gateGcdCooldown c s o now store = none := by
+  rw [gateGcdCooldown_eq_castGate, h]
+  exact castGate_of_triggered _ _ _ _ _ _ _
+
+/-- P-GAT-7 boundary, by composition: `now = gcd_until`
+passes on an empty store (strict CD-1). -/
+theorem gateGcdCooldown_boundary_pin :
+    gateGcdCooldown { fxCaster with gcdUntil := 1500 } fxSpell
+      fxOpts 1500 emptyStore = none := by decide
+
+/-- P-GAT-7 boundary, by composition: `now = gcd_until - 1`
+fails with code 60. -/
+theorem gateGcdCooldown_before_boundary_pin :
+    gateGcdCooldown { fxCaster with gcdUntil := 1500 } fxSpell
+      fxOpts 1499 emptyStore = some failedNotReady := by decide
+
+/-- EXC-GATE-11 (cooldown seam, named at `gateGcdCooldown`):
+creature casters are gated too (no player-only scoping). -/
+theorem gateGcdCooldown_creature_pin :
+    gateGcdCooldown
+      { fxCaster with
+        isPlayerGuid := false, gcdUntil := 1500 } fxSpell fxOpts
+      1499 emptyStore = some failedNotReady := by decide
+
+/-- EXC-GAT-13 (named at `gateGcdCooldown`): passive spells
+get no readiness exemption at this gate. -/
+theorem gateGcdCooldown_passive_pin :
+    gateGcdCooldown { fxCaster with gcdUntil := 1500 }
+      { fxSpell with attributes := attrPassive } fxOpts 1499
+      emptyStore = some failedNotReady := by decide
+
+/-! ## P-GAT-8 shapeshift call-site gate -/
+
+/-- P-GAT-8: triggered casts skip the shapeshift gate. -/
+theorem gateShapeshift_of_triggered (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (h : o.triggered = true) :
+    gateShapeshift c s o = none := by
+  simp [gateShapeshift, h]
+
+/-- P-GAT-8: non-triggered casts run the body verbatim. -/
+theorem gateShapeshift_of_not_triggered (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions)
+    (h : o.triggered = false) :
+    gateShapeshift c s o = shapeshiftCastError c s := by
+  simp [gateShapeshift, h]
+
+/-! ## P-GAT-9 power gate -/
+
+/-- P-GAT-9: triggered casts skip the power check. -/
+theorem gatePower_of_triggered (c : CasterInfo) (s : SpellInfo)
+    (o : CastOptions) (h : o.triggered = true) :
+    gatePower c s o = none := by
+  simp [gatePower, h]
+
+/-- P-GAT-9: item casts are free. -/
+theorem gatePower_of_item (c : CasterInfo) (s : SpellInfo)
+    (o : CastOptions) (e : Nat) (h : o.castItemEntry = some e) :
+    gatePower c s o = none := by
+  simp [gatePower, h]
+
+/-- P-GAT-9 single code: any denial is `NO_POWER`. -/
+theorem gatePower_some_code (c : CasterInfo) (s : SpellInfo)
+    (o : CastOptions) (x : Nat)
+    (h : gatePower c s o = some x) : x = failedNoPower := by
+  unfold gatePower at h
+  split_ifs at h; simp_all
+
+/-- P-GAT-9 pin: pool above cost passes (100 vs 50, zero mods
+through the cooldown seam's exact composition). -/
+theorem gatePower_enough_pin :
+    gatePower fxCaster { fxSpell with manaCost := 50 } fxOpts
+      = none := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    fxCaster, fxSpell, fxOpts]
+
+/-- P-GAT-9 pin: pool below cost fails `NO_POWER` (49 vs 50). -/
+theorem gatePower_short_pin :
+    gatePower { fxCaster with powerForSpell := 49 }
+      { fxSpell with manaCost := 50 } fxOpts
+      = some failedNoPower := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 (named at `gatePower`): health-power casts use
+the same strict `<` as every pool, so pool equal to cost
+passes (C++ fails `CASTER_AURASTATE` on `≤`). -/
+theorem gatePower_health_exact_pin :
+    gatePower { fxCaster with powerForSpell := 50 }
+      { fxSpell with
+        manaCost := 50,
+        powerType := AzerothSpec.Cast.powerHealth } fxOpts
+      = none := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 pin: health-power one short fails `NO_POWER`,
+never a distinct health code. -/
+theorem gatePower_health_short_pin :
+    gatePower { fxCaster with powerForSpell := 49 }
+      { fxSpell with
+        manaCost := 50,
+        powerType := AzerothSpec.Cast.powerHealth } fxOpts
+      = some failedNoPower := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    fxCaster, fxSpell, fxOpts]
+
+/-! ## P-GAT-10 reagents and totems -/
+
+/-- Non-triggered casts never ignore item requirements. -/
+theorem ignoreItemRequirements_of_not_triggered
+    (spells : List SpellInfo) (o : CastOptions)
+    (h : o.triggered = false) :
+    ignoreItemRequirements spells o = false := by
+  simp [ignoreItemRequirements, h]
+
+/-- Triggered with no master spell ignores requirements. -/
+theorem ignoreItemRequirements_no_master_pin :
+    ignoreItemRequirements []
+      { fxOpts with triggered := true } = true := by decide
+
+/-- Triggered by a master with an empty first reagent slot
+pays its own (does not ignore). -/
+theorem ignoreItemRequirements_pays_own_pin :
+    ignoreItemRequirements
+      [{ fxSpell with id := 7, reagents := [(0, 1)] }]
+      { fxOpts with triggered := true, triggeredBySpell := 7 }
+      = false := by decide
+
+/-- Triggered by a missing master still ignores. -/
+theorem ignoreItemRequirements_missing_master_pin :
+    ignoreItemRequirements []
+      { fxOpts with triggered := true, triggeredBySpell := 7 }
+      = true := by decide
+
+/-- P-GAT-10: passive spells skip the reagent gate. -/
+theorem gateReagents_of_passive (spells : List SpellInfo)
+    (c : CasterInfo) (s : SpellInfo) (o : CastOptions)
+    (h : hasBit s.attributes attrPassiveBit = true) :
+    gateReagents spells c s o = none := by
+  simp [gateReagents, h]
+
+/-- P-GAT-10: non-player casters skip the reagent gate. -/
+theorem gateReagents_of_no_record (spells : List SpellInfo)
+    (c : CasterInfo) (s : SpellInfo) (o : CastOptions)
+    (h : c.hasPlayerRecord = false) :
+    gateReagents spells c s o = none := by
+  unfold gateReagents
+  split_ifs <;> simp_all
+
+/-- P-GAT-10 pin: a missing reagent fails `ITEM_NOT_READY`. -/
+theorem gateReagents_missing_pin :
+    gateReagents [] fxCaster
+      { fxSpell with reagents := [(5, 2)] } fxOpts
+      = some failedItemNotReady := by decide
+
+/-- P-GAT-10 pin: stocked reagents pass. -/
+theorem gateReagents_stocked_pin :
+    gateReagents []
+      { fxCaster with itemCounts := [(5, 2)] }
+      { fxSpell with reagents := [(5, 2)] } fxOpts
+      = none := by decide
+
+/-- P-GAT-10 pin: non-positive reagent slots are skipped. -/
+theorem gateReagents_nonpos_pin :
+    gateReagents [] fxCaster
+      { fxSpell with reagents := [(0, 5), (-3, 5)] } fxOpts
+      = none := by decide
+
+/-- P-GAT-10 pin: a missing totem fails `ITEM_GONE`. -/
+theorem gateReagents_totem_pin :
+    gateReagents [] fxCaster
+      { fxSpell with totems := [9] } fxOpts
+      = some failedItemGone := by decide
+
+/-- EXC-GAT-16 (named at `gateReagents`): only reagents and
+totems are consulted — an otherwise-armed cast with neither
+passes, item cast or not. The rest of `CheckItems` has no
+arm here. -/
+theorem gateReagents_empty_pin :
+    gateReagents [] fxCaster fxSpell
+      { fxOpts with castItemEntry := some 3 } = none := by decide
+
+/-- P-GAT-10 code set: only 40, 38, or pass. -/
+theorem gateReagents_code_set (spells : List SpellInfo)
+    (c : CasterInfo) (s : SpellInfo) (o : CastOptions) :
+    gateReagents spells c s o = none
+      ∨ gateReagents spells c s o = some failedItemNotReady
+      ∨ gateReagents spells c s o = some failedItemGone := by
+  unfold gateReagents
+  split_ifs <;> simp_all
+
+/-! ## P-GAT-11 combo points -/
+
+/-- EXC-GAT-6 (named at `overpowerLive`): non-warriors are
+always live; no C++ window check is modeled. -/
+theorem overpowerLive_of_not_warrior (c : CasterInfo)
+    (t : Option Nat) (now : Nat) (h : c.classId ≠ classWarrior) :
+    overpowerLive c t now = true := by
+  simp [overpowerLive, h]
+
+/-- EXC-GAT-6 pin: warrior mark live strictly before deadline. -/
+theorem overpowerLive_warrior_pins :
+    overpowerLive
+        { fxCaster with
+          classId := 1, reactiveVictim := some 2,
+          reactiveDeadline := 100 } (some 2) 99 = true
+      ∧ overpowerLive
+          { fxCaster with
+            classId := 1, reactiveVictim := some 2,
+            reactiveDeadline := 100 } (some 2) 100 = false
+      ∧ overpowerLive
+          { fxCaster with
+            classId := 1, reactiveVictim := some 2,
+            reactiveDeadline := 100 } (some 3) 50 = false
+      ∧ overpowerLive
+          { fxCaster with classId := 1 } (some 2) 50 = false := by
+  decide
+
+/-- Combo spell fixture: enemy effect, finishing-move bit. -/
+def fxComboSpell : SpellInfo :=
+  { fxUnitSpell with attributesEx := 0x0010_0000 }
+
+/-- P-GAT-11: non-player casters skip the combo gate. -/
+theorem gateCombo_of_not_player_pin :
+    gateCombo { fxCaster with isPlayerGuid := false }
+      fxComboSpell (.unit 3) 0 = none := by decide
+
+/-- P-GAT-11: spells without the combo mask skip. -/
+theorem gateCombo_of_no_need_pin :
+    gateCombo fxCaster fxUnitSpell (.unit 3) 0 = none := by decide
+
+/-- P-GAT-11: non-explicit first targets skip (effect 0 only). -/
+theorem gateCombo_of_nonexplicit_pin :
+    gateCombo fxCaster
+      { fxComboSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 1 }] } (.unit 3) 0 = none := by decide
+
+/-- EXC-GAT-5 (named at `gateCombo`): the gate takes no
+options at all, so a wrong combo victim fails for every
+cast, triggered included: `NO_COMBO_POINTS` off-warrior. -/
+theorem gateCombo_wrong_victim_pin :
+    gateCombo fxCaster fxComboSpell (.unit 3) 0
+      = some failedNoComboPoints := by decide
+
+/-- P-GAT-11: warriors get `BAD_TARGETS` on the same miss. -/
+theorem gateCombo_warrior_pin :
+    gateCombo { fxCaster with classId := 1 } fxComboSpell
+      (.unit 3) 0 = some failedBadTargets := by decide
+
+/-- P-GAT-11: the combo victim with a live window passes. -/
+theorem gateCombo_right_victim_pin :
+    gateCombo fxCaster fxComboSpell (.unit 2) 0 = none := by
+  decide
+
+/-- EXC-GAT-6 at the gate: a warrior on his combo victim
+without a live reactive mark still fails `BAD_TARGETS`. -/
+theorem gateCombo_warrior_dead_window_pin :
+    gateCombo { fxCaster with classId := 1 } fxComboSpell
+      (.unit 2) 0 = some failedBadTargets := by decide
+
+/-! ## P-GAT-12 aura-state 20% -/
+
+/-- Below-20% is the exact strict integer test. -/
+theorem below20Pct_iff (v : UnitTargetInfo) :
+    below20Pct v = true
+      ↔ (0 < v.maxHealth ∧ v.health * 5 < v.maxHealth) := by
+  simp [below20Pct]
+
+/-- Below-20% boundary pins: 19/100 in, 20/100 out, 0-max out
+(EXC-GAT-7 live predicate substrate). -/
+theorem below20Pct_pins :
+    below20Pct { fxVictim with health := 19 } = true
+      ∧ below20Pct { fxVictim with health := 20 } = false
+      ∧ below20Pct
+          { fxVictim with health := 0, maxHealth := 0 } = false
+      ∧ below20Pct fxVictim = false := by decide
+
+/-- P-GAT-12: spells without the aura-state skip. -/
+theorem gateAuraState20_of_other_state_pin :
+    gateAuraState20 fxSpell .selfCast fxVictim = none := by decide
+
+/-- EXC-GAT-7 (named at `gateAuraState20`): the live health
+values decide — a unit victim at 19% passes. -/
+theorem gateAuraState20_below_pin :
+    gateAuraState20 { fxSpell with targetAuraState := 2 }
+      (.unit 2) { fxVictim with health := 19 } = none := by decide
+
+/-- P-GAT-12: a unit victim at 20% fails `BAD_TARGETS`. -/
+theorem gateAuraState20_at_pin :
+    gateAuraState20 { fxSpell with targetAuraState := 2 }
+      (.unit 2) { fxVictim with health := 20 }
+      = some failedBadTargets := by decide
+
+/-- P-GAT-12: non-unit targets fail `BAD_IMPLICIT_TARGETS`. -/
+theorem gateAuraState20_nonunit_pin :
+    gateAuraState20 { fxSpell with targetAuraState := 2 }
+      .selfCast fxVictim = some failedBadImplicitTargets := by
+  decide
+
+/-! ## P-GAT-13 behind-only -/
+
+/-- A creature meleeing the caster faces it (not behind). -/
+theorem isBehind_facing_pin :
+    isBehind 1 { fxVictim with meleeVictim := some 1 }
+      = false := by decide
+
+/-- Casting victims do not count as facing; arc decides. -/
+theorem isBehind_casting_pin :
+    isBehind 1
+      { fxVictim with
+        meleeVictim := some 1, casting := true } = false := by
+  decide
+
+/-- Out of arc with no facing rule is behind. -/
+theorem isBehind_arc_pin :
+    isBehind 1 { fxVictim with inArcCaster := false } = true := by
+  decide
+
+/-- Incapacitation drops the facing rule; arc decides. -/
+theorem isBehind_incapacitated_pin :
+    isBehind 1
+      { fxVictim with
+        meleeVictim := some 1, flags := 0x0004_0000,
+        inArcCaster := false } = true := by decide
+
+/-- P-GAT-13: non-behind spells skip. -/
+theorem gateBehind_of_not_behind (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (h : isFromBehindOnly s = false) :
+    gateBehind c s t v = none := by
+  simp [gateBehind, h]
+
+/-- Behind-only spell fixture (custom flag arm). -/
+def fxBehindSpell : SpellInfo :=
+  { fxSpell with custom := 0x040 }
+
+/-- P-GAT-13 pin: behind the victim passes. -/
+theorem gateBehind_behind_pin :
+    gateBehind fxCaster fxBehindSpell (.unit 2)
+      { fxVictim with inArcCaster := false } = none := by decide
+
+/-- P-GAT-13 pin: in front fails `NOT_BEHIND`. -/
+theorem gateBehind_front_pin :
+    gateBehind fxCaster fxBehindSpell (.unit 2) fxVictim
+      = some failedNotBehind := by decide
+
+/-- P-GAT-13 pin: non-unit targets pass silently. -/
+theorem gateBehind_nonunit_pin :
+    gateBehind fxCaster fxBehindSpell .selfCast fxVictim
+      = none := by decide
+
+/-! ## P-GAT-15 spell-loot arms -/
+
+/-- Skinning requirement: low-skill and high-skill formulas. -/
+theorem skinningRequired_pins :
+    skinningRequired 50 20 = 100 ∧ skinningRequired 150 20 = 100
+      ∧ skinningRequired 50 5 = -50
+      ∧ skinningRequired 100 10 = 50 := by decide
+
+/-- Orange attempt fails exactly when the clamped
+requirement beats the roll (ties pass). -/
+theorem skinningTryAgainFails_pins :
+    skinningTryAgainFails 10 5 = true
+      ∧ skinningTryAgainFails 10 10 = false
+      ∧ skinningTryAgainFails (-5) (-1) = true
+      ∧ skinningTryAgainFails (-5) 0 = false := by decide
+
+/-- Skinnable-flag victim fixture. -/
+def fxSkinVictim : UnitTargetInfo :=
+  { fxVictim with flags := 0x0400_0000 }
+
+/-- Skinning: non-player casters fail `BAD_TARGETS`. -/
+theorem skinningCastError_not_player_pin :
+    skinningCastError fxCtx
+      { fxCaster with isPlayerGuid := false } fxSkinVictim false
+      = some failedBadTargets := by decide
+
+/-- Skinning: no skinnable flag fails `UNSKINNABLE`. -/
+theorem skinningCastError_unskinnable_pin :
+    skinningCastError fxCtx fxCaster fxVictim false
+      = some failedTargetUnskinnable := by decide
+
+/-- Skinning: not skinnable-by fails `TARGET_NOT_LOOTED`. -/
+theorem skinningCastError_not_by_pin :
+    skinningCastError { fxCtx with skinIsSkinnableBy := false }
+      fxCaster fxSkinVictim false
+      = some failedTargetNotLooted := by decide
+
+/-- Skinning: short skill fails `LOW_CASTLEVEL`. -/
+theorem skinningCastError_low_skill_pin :
+    skinningCastError { fxCtx with skinningSkill := 50 }
+      fxCaster { fxSkinVictim with level := 20 } false
+      = some failedLowCastlevel := by decide
+
+/-- Skinning: unlooted non-critter body fails `NOT_LOOTED`. -/
+theorem skinningCastError_unlooted_pin :
+    skinningCastError
+      { fxCtx with
+        skinningSkill := 300, maxSkill := 300,
+        skinLooted := false } fxCaster fxSkinVictim false
+      = some failedTargetNotLooted := by decide
+
+/-- Skinning: critters bypass the looted test. -/
+theorem skinningCastError_critter_pin :
+    skinningCastError
+      { fxCtx with
+        skinningSkill := 300, maxSkill := 300,
+        skinLooted := false } fxCaster
+      { fxSkinVictim with creatureType := 8 } false
+      = none := by decide
+
+/-- Skinning: a lost orange roll fails `TRY_AGAIN`. -/
+theorem skinningCastError_try_again_pin :
+    skinningCastError
+      { fxCtx with
+        skinningSkill := 100, maxSkill := 200,
+        skinTryAgainRoll := 10 } fxCaster fxSkinVictim false
+      = some failedTryAgain := by decide
+
+/-- Skinning: a won orange roll passes. -/
+theorem skinningCastError_pass_pin :
+    skinningCastError
+      { fxCtx with
+        skinningSkill := 100, maxSkill := 200,
+        skinTryAgainRoll := 60 } fxCaster fxSkinVictim false
+      = none := by decide
+
+/-- Pickpocket: baseline victim passes. -/
+theorem pickpocketCastError_pass_pin :
+    pickpocketCastError fxCtx = none := by decide
+
+/-- Pickpocket: no creature record fails `BAD_TARGETS`. -/
+theorem pickpocketCastError_no_creature_pin :
+    pickpocketCastError { fxCtx with pickCreatureExists := false }
+      = some failedBadTargets := by decide
+
+/-- Pickpocket: player-owned pets fail `BAD_TARGETS`. -/
+theorem pickpocketCastError_owned_pin :
+    pickpocketCastError
+      { fxCtx with pickVictimPlayerOwnedPet := true }
+      = some failedBadTargets := by decide
+
+/-- Pickpocket: pocketless types fail `NO_POCKETS`. -/
+theorem pickpocketCastError_no_pockets_pin :
+    pickpocketCastError
+      { fxCtx with pickLootId := 0, pickCreatureType := 1 }
+      = some failedTargetNoPockets := by decide
+
+/-- Pickpocket: humanoids and undead always have pockets. -/
+theorem pickpocketCastError_types_pin :
+    pickpocketCastError
+        { fxCtx with pickLootId := 0, pickCreatureType := 7 }
+        = none
+      ∧ pickpocketCastError
+          { fxCtx with pickLootId := 0, pickCreatureType := 6 }
+          = none := by decide
+
+/-- Insignia spell fixture (skin-player-corpse effect). -/
+def fxInsigniaSpell : SpellInfo :=
+  { fxSpell with
+    effects := [{ fxEnemyEffect with effect := 116 }] }
+
+/-- Pickpocket spell fixture. -/
+def fxPickSpell : SpellInfo :=
+  { fxSpell with
+    effects := [{ fxEnemyEffect with effect := 71 }] }
+
+/-- Skinning spell fixture. -/
+def fxSkinSpell : SpellInfo :=
+  { fxSpell with
+    effects := [{ fxEnemyEffect with effect := 95 }] }
+
+/-- Insignia: no corpse-skin effect falls through. -/
+theorem checkInsigniaTarget_fallthrough_pin :
+    checkInsigniaTarget fxSpell (.unit 2) = .fallthrough := by
+  decide
+
+/-- EXC-GAT-26 (named at `checkInsigniaTarget`): any unit
+target starts the cast, skipping every generic gate. -/
+theorem checkInsigniaTarget_started_pin :
+    checkInsigniaTarget fxInsigniaSpell (.unit 2)
+      = .started := by decide
+
+/-- Insignia: non-unit targets fail `BAD_TARGETS`. -/
+theorem checkInsigniaTarget_nonunit_pin :
+    checkInsigniaTarget fxInsigniaSpell .selfCast
+      = .failed failedBadTargets := by decide
+
+/-- Pickpocket branch: passing victims fall through. -/
+theorem checkPickpocketTarget_fallthrough_pin :
+    checkPickpocketTarget fxCtx fxPickSpell (.unit 2)
+      = .fallthrough := by decide
+
+/-- Pickpocket branch: failing victims fail here. -/
+theorem checkPickpocketTarget_failed_pin :
+    checkPickpocketTarget
+      { fxCtx with pickCreatureExists := false } fxPickSpell
+      (.unit 2) = .failed failedBadTargets := by decide
+
+/-- Pickpocket branch: non-unit targets fail `BAD_TARGETS`. -/
+theorem checkPickpocketTarget_nonunit_pin :
+    checkPickpocketTarget fxCtx fxPickSpell .selfCast
+      = .failed failedBadTargets := by decide
+
+/-- Skinning branch: unpositioned victims fail `BAD_TARGETS`. -/
+theorem checkSkinningTarget_unpositioned_pin :
+    checkSkinningTarget fxCtx fxCaster fxSkinSpell (.unit 2)
+      { fxSkinVictim with positioned := false } false
+      = .failed failedBadTargets := by decide
+
+/-- EXC-GAT-25 (named at `checkSkinningTarget`): the
+Rust-added range arm fails `OUT_OF_RANGE`. -/
+theorem checkSkinningTarget_range_pin :
+    checkSkinningTarget { fxCtx with skinDistExceeds := true }
+      fxCaster fxSkinSpell (.unit 2) fxSkinVictim false
+      = .failed failedOutOfRange := by decide
+
+/-- Skinning branch: a passing victim starts outright. -/
+theorem checkSkinningTarget_started_pin :
+    checkSkinningTarget
+      { fxCtx with skinningSkill := 100, maxSkill := 100 }
+      fxCaster fxSkinSpell (.unit 2) fxSkinVictim false
+      = .started := by decide
+
+/-- P-GAT-15 precedence: insignia beats pickpocket failure. -/
+theorem checkSpellLootTarget_insignia_first_pin :
+    checkSpellLootTarget
+      { fxCtx with pickCreatureExists := false } fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with effect := 116 },
+          { fxEnemyEffect with effect := 71 }] }
+      (.unit 2) fxVictim false = .started := by decide
+
+/-- P-GAT-15 precedence: pickpocket pass falls to skinning,
+which falls through without its effect. -/
+theorem checkSpellLootTarget_fallthrough_pin :
+    checkSpellLootTarget fxCtx fxCaster fxPickSpell (.unit 2)
+      fxVictim false = .fallthrough := by decide
+
+/-! ## P-GAT-16 resurrect corpse arm -/
+
+/-- Resurrect spell fixture. -/
+def fxResSpell : SpellInfo :=
+  { fxSpell with
+    effects := [{ fxEnemyEffect with effect := 18 }] }
+
+/-- P-GAT-16: no resurrect effect, arm does not apply. -/
+theorem gateResurrectCorpse_na_pin :
+    gateResurrectCorpse fxCtx fxSpell (.corpse 9) = none := by
+  decide
+
+/-- P-GAT-16: missing corpse fails `BAD_TARGETS`. -/
+theorem gateResurrectCorpse_missing_pin :
+    gateResurrectCorpse fxCtx fxResSpell (.corpse 9)
+      = some (some failedBadTargets) := by decide
+
+/-- EXC-GAT-25 (named at `gateResurrectCorpse`): the
+Rust-added range arm fails `OUT_OF_RANGE`. -/
+theorem gateResurrectCorpse_range_pin :
+    gateResurrectCorpse
+      { fxCtx with
+        corpseExists := true, corpseRangePositive := true,
+        corpseDistExceeds := true } fxResSpell (.corpse 9)
+      = some (some failedOutOfRange) := by decide
+
+/-- P-GAT-16: blocked LOS fails `LINE_OF_SIGHT`. -/
+theorem gateResurrectCorpse_los_pin :
+    gateResurrectCorpse
+      { fxCtx with
+        corpseExists := true, corpseLosClear := false }
+      fxResSpell (.corpse 9)
+      = some (some failedLineOfSight) := by decide
+
+/-- P-GAT-16: clear corpse passes the arm (`some none`). -/
+theorem gateResurrectCorpse_pass_pin :
+    gateResurrectCorpse { fxCtx with corpseExists := true }
+      fxResSpell (.corpse 9) = some none := by decide
+
+/-- P-GAT-16: unit targets keep the generic arms. -/
+theorem gateResurrectCorpse_unit_pin :
+    gateResurrectCorpse fxCtx fxResSpell (.unit 2) = none := by
+  decide
+
+/-! ## P-GAT-17 pet presence -/
+
+/-- Pet-target spell fixture (`UNIT_CASTER_PET` mode). -/
+def fxPetSpell : SpellInfo :=
+  { fxSpell with
+    effects := [{ fxEnemyEffect with implicitTargetA := 5 }] }
+
+/-- P-GAT-17: non-pet spells skip. -/
+theorem gatePetTarget_skip_pin :
+    gatePetTarget fxCtx fxSpell fxOpts = none := by decide
+
+/-- EXC-GAT-27 (named at `gatePetTarget`): no pet fails
+`NO_PET`; no charm fallback input exists to consult. -/
+theorem gatePetTarget_no_pet_pin :
+    gatePetTarget fxCtx fxPetSpell fxOpts
+      = some failedNoPet := by decide
+
+/-- P-GAT-17: aura-triggered no-pet is `DONT_REPORT` here
+(the one arm where Rust does send it). -/
+theorem gatePetTarget_no_pet_aura_pin :
+    gatePetTarget fxCtx fxPetSpell
+      { fxOpts with triggeredByAura := true }
+      = some excGate7FailedDontReport := by decide
+
+/-- P-GAT-17: a dead pet fails `TARGETS_DEAD`. -/
+theorem gatePetTarget_dead_pin :
+    gatePetTarget { fxCtx with pet := some 7 } fxPetSpell fxOpts
+      = some failedTargetsDead := by decide
+
+/-- P-GAT-17: blocked pet LOS fails `LINE_OF_SIGHT`. -/
+theorem gatePetTarget_los_pin :
+    gatePetTarget
+      { fxCtx with
+        pet := some 7, petAlive := true, petLosClear := false }
+      fxPetSpell fxOpts = some failedLineOfSight := by decide
+
+/-- P-GAT-17: a live pet in LOS passes. -/
+theorem gatePetTarget_pass_pin :
+    gatePetTarget
+      { fxCtx with pet := some 7, petAlive := true } fxPetSpell
+      fxOpts = none := by decide
+
+/-! ## P-GAT-14 mode dispatch census -/
+
+/-- Effect-free spells read the caster mode. -/
+theorem spellMode_empty_pin : spellMode fxSpell = 1 := by decide
+
+/-- The first live effect supplies the mode (zero slots skip). -/
+theorem spellMode_first_live_pin :
+    spellMode
+      { fxSpell with effects := [zeroEffect, fxEnemyEffect] }
+      = 6 := by decide
+
+/-- All-NONE effect lists read the caster mode. -/
+theorem spellMode_all_none_pin :
+    spellMode { fxSpell with effects := [zeroEffect] } = 1 := by
+  decide
+
+/-- EXC-GAT-34 (named at `spellMode`): a caster-mode first
+effect hides a later unit-mode effect — the mode is 1 and
+no later effect is consulted. -/
+theorem spellMode_collapse_pin :
+    spellMode
+      { fxSpell with
+        effects := [{ fxEnemyEffect with implicitTargetA := 1 },
+          fxEnemyEffect] } = 1 := by decide
+
+/-- Dispatch census: 34 caster modes. -/
+theorem casterModes_length : casterModes.length = 34 := rfl
+
+/-- Dispatch census: 9 destination modes. -/
+theorem destModes_length : destModes.length = 9 := rfl
+
+/-- Dispatch census: 8 explicit-unit modes. -/
+theorem explicitUnitModes_length :
+    explicitUnitModes.length = 8 := rfl
+
+/-- Dispatch census sums to 51 listed modes. -/
+theorem mode_counts_sum :
+    casterModes.length + destModes.length
+      + explicitUnitModes.length = 51 := rfl
+
+/-- No dispatch list repeats a mode. -/
+theorem mode_lists_nodup :
+    casterModes.Nodup ∧ destModes.Nodup
+      ∧ explicitUnitModes.Nodup := by decide
+
+/-- Dispatch membership is list membership. -/
+theorem inModes_iff_mem (l : List Nat) (m : Nat) :
+    inModes l m = true ↔ m ∈ l := by
+  simp [inModes, List.any_eq_true]
+
+/-- The three dispatch lists are pairwise disjoint. -/
+theorem mode_lists_disjoint :
+    (∀ m ∈ casterModes, m ∉ destModes)
+      ∧ (∀ m ∈ casterModes, m ∉ explicitUnitModes)
+      ∧ (∀ m ∈ destModes, m ∉ explicitUnitModes) := by decide
+
+/-- Script-near modes are exactly 40 and 46. -/
+theorem isScriptNearMode_iff (m : Nat) :
+    isScriptNearMode m = true
+      ↔ (m = tgtLocationScriptNearCaster
+        ∨ m = tgtGameobjectScriptNearCaster) := by
+  simp [isScriptNearMode]
+
+/-- Script-near modes sit in no dispatch list. -/
+theorem scriptNear_not_listed :
+    inModes casterModes 46 = false
+      ∧ inModes casterModes 40 = false
+      ∧ inModes destModes 46 = false
+      ∧ inModes explicitUnitModes 46 = false
+      ∧ inModes explicitUnitModes 40 = false := by decide
+
+/-- Dispatch totality: every mode lands in exactly the arm
+`checkTarget` tests in order — caster, dest, script-near,
+explicit, or the `failedUnknown` fallthrough. -/
+theorem mode_total (m : Nat) :
+    inModes casterModes m = true
+      ∨ inModes destModes m = true
+      ∨ isScriptNearMode m = true
+      ∨ inModes explicitUnitModes m = true
+      ∨ (inModes casterModes m = false
+        ∧ inModes destModes m = false
+        ∧ isScriptNearMode m = false
+        ∧ inModes explicitUnitModes m = false) := by
+  cases h1 : inModes casterModes m <;>
+    cases h2 : inModes destModes m <;>
+    cases h3 : isScriptNearMode m <;>
+    cases h4 : inModes explicitUnitModes m <;> simp_all
+
+/-! ## P-GAT-18 destination arm -/
+
+/-- P-GAT-18: non-destination targets skip. -/
+theorem gateDest_non_dest_pin :
+    gateDest fxCtx fxCaster fxSpell .selfCast = none := by decide
+
+/-- P-GAT-18: out-of-range destinations fail `OUT_OF_RANGE`. -/
+theorem gateDest_range_pin :
+    gateDest { fxCtx with destDistExceeds := true } fxCaster
+      fxSpell (.dest 0 0 0) = some failedOutOfRange := by decide
+
+/-- P-GAT-18: player destination LOS fails `LINE_OF_SIGHT`. -/
+theorem gateDest_los_pin :
+    gateDest { fxCtx with destLosClear := false } fxCaster
+      fxSpell (.dest 0 0 0) = some failedLineOfSight := by decide
+
+/-- EXC-GAT-24 (named at `gateDest`): the LOS arm is
+player-only — creature casters pass blocked destinations,
+and no dest-min test exists to fail. -/
+theorem gateDest_creature_los_pin :
+    gateDest { fxCtx with destLosClear := false }
+      { fxCaster with isPlayerGuid := false } fxSpell
+      (.dest 0 0 0) = none := by decide
+
+/-- P-GAT-18: LOS-ignoring spells pass blocked destinations. -/
+theorem gateDest_ignore_los_pin :
+    gateDest { fxCtx with destLosClear := false } fxCaster
+      { fxSpell with attributesEx2 := 0x0000_0004 }
+      (.dest 0 0 0) = none := by decide
+
+/-! ## P-GAT-14 explicit-unit arm (written order) -/
+
+/-- Baseline explicit-unit cast passes every arm. -/
+theorem checkExplicitUnit_pass_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      fxVictim fxOpts 6 = none := by decide
+
+/-- Arm 1: rowless script-near casts fail closed. -/
+theorem checkExplicitUnit_script38_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      fxVictim fxOpts 38 = some failedBadTargets := by decide
+
+/-- EXC-GAT-18 (named at `checkExplicitUnit`): a missing unit
+target fails `BAD_IMPLICIT_TARGETS`. -/
+theorem checkExplicitUnit_nonunit_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell .selfCast
+      fxVictim fxOpts 6
+      = some failedBadImplicitTargets := by decide
+
+/-- Arm: unpositioned victims fail `BAD_TARGETS`. -/
+theorem checkExplicitUnit_unpositioned_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with positioned := false } fxOpts 6
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-17 (named at `checkExplicitUnit`): dead victims
+always fail `TARGETS_DEAD` (no alive-state inversion). -/
+theorem checkExplicitUnit_dead_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with alive := false } fxOpts 6
+      = some failedTargetsDead := by decide
+
+/-- Arm: blocked LOS fails `LINE_OF_SIGHT`. -/
+theorem checkExplicitUnit_los_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with losClear := false } fxOpts 6
+      = some failedLineOfSight := by decide
+
+/-- Arm: self-targets skip the LOS test. -/
+theorem checkExplicitUnit_self_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 1)
+      { fxVictim with losClear := false } fxOpts 6
+      = none := by decide
+
+/-- Arm: creature-type mismatch fails `BAD_TARGETS`. -/
+theorem checkExplicitUnit_ctype_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with targetCreatureType := 1 } (.unit 2)
+      fxVictim fxOpts 6 = some failedBadTargets := by decide
+
+/-- Arm: the same mismatch on a player is `TARGET_IS_PLAYER`. -/
+theorem checkExplicitUnit_ctype_player_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with targetCreatureType := 1 } (.unit 2)
+      { fxVictim with isPlayer := true } fxOpts 25
+      = some failedTargetIsPlayer := by decide
+
+/-- EXC-GAT-19 (named at `checkExplicitUnit`): spell immunity
+on a positive spell fails `TARGET_AURASTATE` at check time. -/
+theorem checkExplicitUnit_immune_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with isPositive := true } (.unit 2)
+      { fxVictim with spellImmune := true } fxOpts 25
+      = some failedTargetAurastate := by decide
+
+/-- EXC-GAT-19: damage immunity alone fires the same arm
+(the check-time OR). -/
+theorem checkExplicitUnit_damage_immune_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with isPositive := true } (.unit 2)
+      { fxVictim with damageImmune := true } fxOpts 25
+      = some failedTargetAurastate := by decide
+
+/-- Arm: faces-caster shape out of arc fails `NOT_INFRONT`. -/
+theorem checkExplicitUnit_faces_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with attributes := 0x0015_0010 } (.unit 2)
+      { fxVictim with inArcCaster := false } fxOpts 25
+      = some failedNotInfront := by decide
+
+/-- EXC-GAT-20 (named at `checkExplicitUnit`): enemy mode on
+a same-side victim fails by the player-xor alone. -/
+theorem checkExplicitUnit_enemy_friendly_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with isPlayer := true } fxOpts 6
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-20: friend mode on a cross-side victim fails. -/
+theorem checkExplicitUnit_friend_hostile_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      fxVictim fxOpts 21 = some failedBadTargets := by decide
+
+/-- Apply-aura positive spell fixture (bounce arm). -/
+def fxBounceSpell : SpellInfo :=
+  { fxUnitSpell with
+    isPositive := true,
+    effects := [{ fxEnemyEffect with effect := 6 }] }
+
+/-- EXC-GAT-21 (named at `checkExplicitUnit`): a higher held
+rank bounces a positive apply-aura cast (`AURA_BOUNCED`). -/
+theorem checkExplicitUnit_bounced_pin :
+    checkExplicitUnit fxCtx fxCaster fxBounceSpell (.unit 2)
+      { fxVictim with chainHigherHeld := true } fxOpts 25
+      = some failedAuraBounced := by decide
+
+/-- EXC-GAT-21: triggered casts skip the bounce vote. -/
+theorem checkExplicitUnit_bounced_triggered_pin :
+    checkExplicitUnit fxCtx fxCaster fxBounceSpell (.unit 2)
+      { fxVictim with chainHigherHeld := true }
+      { fxOpts with triggered := true } 25 = none := by decide
+
+/-- Tail: combat-range facing fails first (`UNIT_NOT_INFRONT`
+before range, combat order). -/
+theorem checkExplicitUnit_combat_face_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with rangeIndex := 2 } (.unit 2)
+      { fxVictim with
+        casterFacingVictim := false, rangeExceeded := true }
+      fxOpts 6 = some failedUnitNotInfront := by decide
+
+/-- EXC-GAT-22 (named at `checkExplicitUnit`): the range
+verdict is the predicate input verbatim (`OUT_OF_RANGE`). -/
+theorem checkExplicitUnit_range_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with rangeExceeded := true } fxOpts 6
+      = some failedOutOfRange := by decide
+
+/-- EXC-GAT-23 (named at `checkExplicitUnit`): combat-range
+spells take the same generic range arm. -/
+theorem checkExplicitUnit_combat_range_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with rangeIndex := 2 } (.unit 2)
+      { fxVictim with rangeExceeded := true } fxOpts 6
+      = some failedOutOfRange := by decide
+
+/-- Tail: below minimum range fails `TOO_CLOSE`. -/
+theorem checkExplicitUnit_too_close_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with rangeMinPositive := true } (.unit 2)
+      { fxVictim with distBelowMin := true } fxOpts 6
+      = some failedTooClose := by decide
+
+/-- Tail: non-combat custom facing fails `UNIT_NOT_INFRONT`. -/
+theorem checkExplicitUnit_custom_face_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with custom := 0x080 } (.unit 2)
+      { fxVictim with casterFacingVictim := false } fxOpts 6
+      = some failedUnitNotInfront := by decide
+
+/-- Tail: next-swing spells skip facing, range, and min. -/
+theorem checkExplicitUnit_next_swing_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with
+        attributes := 0x0000_0400, rangeMinPositive := true }
+      (.unit 2)
+      { fxVictim with
+        casterFacingVictim := false, rangeExceeded := true,
+        distBelowMin := true } fxOpts 6 = none := by decide
+
+/-! ## Whole target validation (dispatch arms) -/
+
+/-- Loot-started short-circuits the target check to pass. -/
+theorem checkTarget_loot_started_pin :
+    checkTarget fxCtx fxCaster fxInsigniaSpell (.unit 2)
+      fxVictim fxOpts = none := by decide
+
+/-- Loot-failed short-circuits with its code. -/
+theorem checkTarget_loot_failed_pin :
+    checkTarget fxCtx fxCaster fxInsigniaSpell .selfCast
+      fxVictim fxOpts = some failedBadTargets := by decide
+
+/-- Caster-mode spells need no target check. -/
+theorem checkTarget_caster_mode_pin :
+    checkTarget fxCtx fxCaster fxSpell .selfCast fxVictim fxOpts
+      = none := by decide
+
+/-- Dest-mode spells run the destination arm. -/
+theorem checkTarget_dest_mode_pin :
+    checkTarget { fxCtx with destDistExceeds := true } fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 16 }] } (.dest 0 0 0) fxVictim
+      fxOpts = some failedOutOfRange := by decide
+
+/-- Script-near without rows fails closed. -/
+theorem checkTarget_script_near_pin :
+    checkTarget fxCtx fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 46 }] } .selfCast fxVictim fxOpts
+      = some failedBadTargets := by decide
+
+/-- Script-near with rows passes. -/
+theorem checkTarget_script_rows_pin :
+    checkTarget { fxCtx with scriptRowsEmpty := false } fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 46 }] } .selfCast fxVictim fxOpts
+      = none := by decide
+
+/-- Explicit modes run the explicit-unit arm. -/
+theorem checkTarget_explicit_pin :
+    checkTarget fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with alive := false } fxOpts
+      = some failedTargetsDead := by decide
+
+/-- Unlisted modes fail `failedUnknown` (dispatch fallthrough;
+mode totality's fifth arm). -/
+theorem checkTarget_unknown_mode_pin :
+    checkTarget fxCtx fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 99 }] } .selfCast fxVictim fxOpts
+      = some failedUnknown := by decide
+
+/-- Target dispatch: loot `started` always passes the whole
+check, whatever the later arms say. -/
+theorem checkTarget_of_loot_started (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions)
+    (h : checkSpellLootTarget ctx c s t v o.triggered
+        = .started) :
+    checkTarget ctx c s t v o = none := by
+  simp [checkTarget, h]
+
+/-- Target dispatch: loot failure is the whole-check failure. -/
+theorem checkTarget_of_loot_failed (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (code : Nat)
+    (h : checkSpellLootTarget ctx c s t v o.triggered
+        = .failed code) :
+    checkTarget ctx c s t v o = some code := by
+  simp [checkTarget, h]
+
+/-! ## Post-target gates (P-GAT-19..P-GAT-21) -/
+
+/-- P-GAT-19: pending downrank failure reads `LOWLEVEL`.
+EXC-GAT-11 deferral is proven at `gatesAfterSlot_first_target`. -/
+theorem gateLowlevel_pins :
+    gateLowlevel true = some failedLowlevel
+      ∧ gateLowlevel false = none := ⟨rfl, rfl⟩
+
+/-- P-GAT-20 dispatch census: fifteen script arms. -/
+theorem scriptCheckCastNames_length :
+    scriptCheckCastNames.length = 15 := rfl
+
+/-- P-GAT-20: the hook is the verdict input verbatim. -/
+theorem gateScriptHook_eq (ctx : GateContext) :
+    gateScriptHook ctx = ctx.scriptVerdict := rfl
+
+/-- P-GAT-21 team pick: A2 to 0, H2 to 1, else no AV gate. -/
+theorem avTeamIndex_pins :
+    avTeamIndex 21565 = some 0 ∧ avTeamIndex 21544 = some 1
+      ∧ avTeamIndex 100 = none := by decide
+
+/-- P-GAT-21: non-shredder spells always allow. -/
+theorem avAllowed_of_not_shredder (ctx : GateContext)
+    (c : CasterInfo) (id : Nat) (h : avTeamIndex id = none) :
+    avAllowed ctx c id = true := by
+  simp [avAllowed, h]
+
+/-- P-GAT-21: no recorded owner allows. -/
+theorem avAllowed_no_owner_pin :
+    avAllowed fxCtx fxCaster 21565 = true := by decide
+
+/-- P-GAT-21: a live shredder pet blocks the second summon. -/
+theorem avAllowed_blocked_pin :
+    avAllowed
+      { fxCtx with
+        avOwners := [9], avOwnerPetEntries := [some 13416] }
+      fxCaster 21565 = false := by decide
+
+/-- P-GAT-21: non-player casters always allow. -/
+theorem avAllowed_creature_pin :
+    avAllowed
+      { fxCtx with
+        avOwners := [9], avOwnerPetEntries := [some 13416] }
+      { fxCaster with isPlayerGuid := false } 21565
+      = true := by decide
+
+/-- P-GAT-21 stamp: allowed shredder checks record the caster. -/
+theorem avStampedOwner_pins :
+    avStampedOwner fxCaster 21565 = some 1
+      ∧ avStampedOwner fxCaster 100 = none := by decide
+
+/-- P-GAT-21: outside Alterac Valley the gate passes. -/
+theorem gateBattleground_of_not_bg (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo)
+    (h : ctx.inAlteracBG = false) :
+    gateBattleground ctx c s = none := by
+  simp [gateBattleground, h]
+
+/-- EXC-GAT-28 (named at `gateBattleground`): a blocked AV
+summon fails with the Rust literal 47. -/
+theorem gateBattleground_blocked_pin :
+    gateBattleground
+      { fxCtx with
+        inAlteracBG := true, avOwners := [9],
+        avOwnerPetEntries := [some 13416] } fxCaster
+      { fxSpell with id := 21565 }
+      = some failedAvRustLiteral := by decide
+
+/-- EXC-GAT-28 stays open: the AV gate never returns the
+recorded C++ `SPELL_UNAVAILABLE` code. -/
+theorem gateBattleground_ne_unavailable (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) :
+    gateBattleground ctx c s
+      ≠ some excGat28FailedSpellUnavailable := by
+  unfold gateBattleground
+  split_ifs <;> simp [failedAvRustLiteral,
+    excGat28FailedSpellUnavailable]
+
+/-! ## Composed pipeline: first-failure order
+
+`gatesAfterSlot` reads the resolved row. Each
+`first_*` lemma fixes one position in written order:
+earlier gates pass, this one decides. Together with
+`gatesAfterSlot_none_iff` they are the per-gate half of
+precedence totality past the slot check. -/
+
+/-- Position 1 (P-GAT-7): GCD/cooldown decides first. -/
+theorem gatesAfterSlot_first_gcd (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (h : gateGcdCooldown c s o now store = some code) :
+    gatesAfterSlot ctx c s t v o now store p = some code := by
+  simp [gatesAfterSlot, h]
+
+/-- Position 2 (P-GAT-8): shapeshift after readiness. -/
+theorem gatesAfterSlot_first_shapeshift (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = some code) :
+    gatesAfterSlot ctx c s t v o now store p = some code := by
+  simp [gatesAfterSlot, h1, h2]
+
+/-- Position 3 (P-GAT-9): power before targets (EXC-GAT-4). -/
+theorem gatesAfterSlot_first_power (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = some code) :
+    gatesAfterSlot ctx c s t v o now store p = some code := by
+  simp [gatesAfterSlot, h1, h2, h3]
+
+/-- Position 4 (P-GAT-10): reagents before targets (EXC-GAT-4). -/
+theorem gatesAfterSlot_first_reagents (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = none)
+    (h4 : gateReagents ctx.spellTable c s o = some code) :
+    gatesAfterSlot ctx c s t v o now store p = some code := by
+  simp [gatesAfterSlot, h1, h2, h3, h4]
+
+/-- Position 5 (P-GAT-11): combo before targets (EXC-GAT-4). -/
+theorem gatesAfterSlot_first_combo (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = none)
+    (h4 : gateReagents ctx.spellTable c s o = none)
+    (h5 : gateCombo c s t now = some code) :
+    gatesAfterSlot ctx c s t v o now store p = some code := by
+  simp [gatesAfterSlot, h1, h2, h3, h4, h5]
+
+/-- Position 6 (P-GAT-12): aura-state before targets. -/
+theorem gatesAfterSlot_first_aura20 (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = none)
+    (h4 : gateReagents ctx.spellTable c s o = none)
+    (h5 : gateCombo c s t now = none)
+    (h6 : gateAuraState20 s t v = some code) :
+    gatesAfterSlot ctx c s t v o now store p = some code := by
+  simp [gatesAfterSlot, h1, h2, h3, h4, h5, h6]
+
+/-- Position 7 (P-GAT-13): behind before targets (EXC-GAT-8). -/
+theorem gatesAfterSlot_first_behind (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = none)
+    (h4 : gateReagents ctx.spellTable c s o = none)
+    (h5 : gateCombo c s t now = none)
+    (h6 : gateAuraState20 s t v = none)
+    (h7 : gateBehind c s t v = some code) :
+    gatesAfterSlot ctx c s t v o now store p = some code := by
+  simp [gatesAfterSlot, h1, h2, h3, h4, h5, h6, h7]
+
+/-- Position 8 (target body): targets before the deferred
+LOWLEVEL (EXC-GAT-11), script, and battleground gates. -/
+theorem gatesAfterSlot_first_target (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = none)
+    (h4 : gateReagents ctx.spellTable c s o = none)
+    (h5 : gateCombo c s t now = none)
+    (h6 : gateAuraState20 s t v = none)
+    (h7 : gateBehind c s t v = none)
+    (h8 : checkTarget ctx c s t v o = some code) :
+    gatesAfterSlot ctx c s t v o now store p = some code := by
+  simp [gatesAfterSlot, h1, h2, h3, h4, h5, h6, h7, h8]
+
+/-- Position 9 (P-GAT-19): the deferred LOWLEVEL fires only
+after every target gate has passed (EXC-GAT-11). -/
+theorem gatesAfterSlot_first_lowlevel (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = none)
+    (h4 : gateReagents ctx.spellTable c s o = none)
+    (h5 : gateCombo c s t now = none)
+    (h6 : gateAuraState20 s t v = none)
+    (h7 : gateBehind c s t v = none)
+    (h8 : checkTarget ctx c s t v o = none) :
+    gatesAfterSlot ctx c s t v o now store true
+      = some failedLowlevel := by
+  simp [gatesAfterSlot, h1, h2, h3, h4, h5, h6, h7, h8,
+    gateLowlevel]
+
+/-- Position 10 (P-GAT-20): the script verdict decides after
+LOWLEVEL (its order against P-GAT-21 is EXC-GAT-28). -/
+theorem gatesAfterSlot_first_script (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (code : Nat)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = none)
+    (h4 : gateReagents ctx.spellTable c s o = none)
+    (h5 : gateCombo c s t now = none)
+    (h6 : gateAuraState20 s t v = none)
+    (h7 : gateBehind c s t v = none)
+    (h8 : checkTarget ctx c s t v o = none)
+    (h9 : gateScriptHook ctx = some code) :
+    gatesAfterSlot ctx c s t v o now store false
+      = some code := by
+  simp [gatesAfterSlot, h1, h2, h3, h4, h5, h6, h7, h8, h9,
+    gateLowlevel]
+
+/-- Position 11 (P-GAT-21): battleground decides last
+(EXC-GAT-28 end-of-chain position). -/
+theorem gatesAfterSlot_last_battleground (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool)
+    (h1 : gateGcdCooldown c s o now store = none)
+    (h2 : gateShapeshift c s o = none)
+    (h3 : gatePower c s o = none)
+    (h4 : gateReagents ctx.spellTable c s o = none)
+    (h5 : gateCombo c s t now = none)
+    (h6 : gateAuraState20 s t v = none)
+    (h7 : gateBehind c s t v = none)
+    (h8 : checkTarget ctx c s t v o = none)
+    (h9 : gateLowlevel p = none)
+    (h10 : gateScriptHook ctx = none) :
+    gatesAfterSlot ctx c s t v o now store p
+      = gateBattleground ctx c s := by
+  simp [gatesAfterSlot, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10]
+
+/-- Past-slot pass characterization: the tail passes exactly
+when all eleven of its gates pass. -/
+theorem gatesAfterSlot_none_iff (ctx : GateContext)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) :
+    gatesAfterSlot ctx c s t v o now store p = none
+      ↔ (gateGcdCooldown c s o now store = none
+        ∧ gateShapeshift c s o = none
+        ∧ gatePower c s o = none
+        ∧ gateReagents ctx.spellTable c s o = none
+        ∧ gateCombo c s t now = none
+        ∧ gateAuraState20 s t v = none
+        ∧ gateBehind c s t v = none
+        ∧ checkTarget ctx c s t v o = none
+        ∧ gateLowlevel p = none
+        ∧ gateScriptHook ctx = none
+        ∧ gateBattleground ctx c s = none) := by
+  unfold gatesAfterSlot
+  cases h1 : gateGcdCooldown c s o now store <;>
+    cases h2 : gateShapeshift c s o <;>
+    cases h3 : gatePower c s o <;>
+    cases h4 : gateReagents ctx.spellTable c s o <;>
+    cases h5 : gateCombo c s t now <;>
+    cases h6 : gateAuraState20 s t v <;>
+    cases h7 : gateBehind c s t v <;>
+    cases h8 : checkTarget ctx c s t v o <;>
+    cases h9 : gateLowlevel p <;>
+    cases h10 : gateScriptHook ctx <;>
+    cases h11 : gateBattleground ctx c s <;> simp_all
+
+/-! ## Composed pipeline: `checkCast` totality -/
+
+/-- Unknown spells are exactly the missing-row verdict. -/
+theorem checkCast_unknown_iff (ctx : GateContext)
+    (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) :
+    checkCast ctx c req t v o now store = .unknownSpell
+      ↔ req = none := by
+  cases req with
+  | none => simp [checkCast]
+  | some r =>
+      obtain ⟨s, p, hres⟩ : ∃ s p,
+          resolveDownrank ctx c o t v.level r = (s, p) :=
+        ⟨_, _, rfl⟩
+      simp [checkCast, hres]
+      cases gateDeadCaster c o <;>
+        cases gateLossOfControl c r <;>
+        cases gateKnownSpell c o <;>
+        cases gateCastSlot c o <;>
+        cases gatesAfterSlot ctx c s t v o now store p <;> simp
+
+/-- Head of chain: a dead-caster failure is the verdict
+(EXC-GAT-2: dead second, before cooldown and control). -/
+theorem checkCast_failed_of_dead (ctx : GateContext)
+    (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (code : Nat)
+    (h : gateDeadCaster c o = some code) :
+    checkCast ctx c (some r) t v o now store
+      = .failed code := by
+  simp [checkCast, h]
+
+/-- Head of chain: a control failure is next (EXC-GAT-3). -/
+theorem checkCast_failed_of_control (ctx : GateContext)
+    (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (code : Nat)
+    (h1 : gateDeadCaster c o = none)
+    (h2 : gateLossOfControl c r = some code) :
+    checkCast ctx c (some r) t v o now store
+      = .failed code := by
+  simp [checkCast, h1, h2]
+
+/-- Head of chain: the known-spell failure is next. -/
+theorem checkCast_failed_of_known (ctx : GateContext)
+    (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (code : Nat)
+    (h1 : gateDeadCaster c o = none)
+    (h2 : gateLossOfControl c r = none)
+    (h3 : gateKnownSpell c o = some code) :
+    checkCast ctx c (some r) t v o now store
+      = .failed code := by
+  simp [checkCast, h1, h2, h3]
+
+/-- Head of chain: the slot failure follows downranking. -/
+theorem checkCast_failed_of_slot (ctx : GateContext)
+    (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (code : Nat)
+    (h1 : gateDeadCaster c o = none)
+    (h2 : gateLossOfControl c r = none)
+    (h3 : gateKnownSpell c o = none)
+    (h4 : gateCastSlot c o = some code) :
+    checkCast ctx c (some r) t v o now store
+      = .failed code := by
+  obtain ⟨s, p, hres⟩ : ∃ s p,
+      resolveDownrank ctx c o t v.level r = (s, p) := ⟨_, _, rfl⟩
+  simp [checkCast, h1, h2, h3, h4]
+
+/-- Past the slot, the tail's first failure is the verdict. -/
+theorem checkCast_failed_of_tail (ctx : GateContext)
+    (c : CasterInfo) (r s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (hres : resolveDownrank ctx c o t v.level r = (s, p))
+    (h1 : gateDeadCaster c o = none)
+    (h2 : gateLossOfControl c r = none)
+    (h3 : gateKnownSpell c o = none)
+    (h4 : gateCastSlot c o = none)
+    (h5 : gatesAfterSlot ctx c s t v o now store p
+        = some code) :
+    checkCast ctx c (some r) t v o now store
+      = .failed code := by
+  simp [checkCast, hres, h1, h2, h3, h4, h5]
+
+/-- Started characterization: the cast starts exactly when
+the row resolves and the whole chain passes. EXC-GAT-30,
+EXC-GAT-31, EXC-GAT-32, EXC-GAT-33 (named at `checkCast`):
+no other arm exists in the pipeline — this iff is the whole
+check, with no hidden state/effect/aura gate and no landing
+re-check. -/
+theorem checkCast_started_iff (ctx : GateContext)
+    (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) :
+    checkCast ctx c req t v o now store = .started
+      ↔ ∃ r s p, req = some r
+          ∧ resolveDownrank ctx c o t v.level r = (s, p)
+          ∧ gateDeadCaster c o = none
+          ∧ gateLossOfControl c r = none
+          ∧ gateKnownSpell c o = none
+          ∧ gateCastSlot c o = none
+          ∧ gatesAfterSlot ctx c s t v o now store p = none := by
+  cases req with
+  | none => simp [checkCast]
+  | some r =>
+      obtain ⟨s, p, hres⟩ : ∃ s p,
+          resolveDownrank ctx c o t v.level r = (s, p) :=
+        ⟨_, _, rfl⟩
+      simp only [Option.some.injEq]
+      constructor
+      · intro h
+        have h1 : gateDeadCaster c o = none := by
+          cases hd : gateDeadCaster c o with
+          | none => rfl
+          | some code =>
+              have hf := checkCast_failed_of_dead ctx c r t v o
+                now store code hd
+              rw [h] at hf
+              simp at hf
+        have h2 : gateLossOfControl c r = none := by
+          cases hd : gateLossOfControl c r with
+          | none => rfl
+          | some code =>
+              have hf := checkCast_failed_of_control ctx c r t v
+                o now store code h1 hd
+              rw [h] at hf
+              simp at hf
+        have h3 : gateKnownSpell c o = none := by
+          cases hd : gateKnownSpell c o with
+          | none => rfl
+          | some code =>
+              have hf := checkCast_failed_of_known ctx c r t v o
+                now store code h1 h2 hd
+              rw [h] at hf
+              simp at hf
+        have h4 : gateCastSlot c o = none := by
+          cases hd : gateCastSlot c o with
+          | none => rfl
+          | some code =>
+              have hf := checkCast_failed_of_slot ctx c r t v o
+                now store code h1 h2 h3 hd
+              rw [h] at hf
+              simp at hf
+        have h5 : gatesAfterSlot ctx c s t v o now store p
+            = none := by
+          cases hd : gatesAfterSlot ctx c s t v o now store p with
+          | none => rfl
+          | some code =>
+              have hf := checkCast_failed_of_tail ctx c r s t v o
+                now store p code hres h1 h2 h3 h4 hd
+              rw [h] at hf
+              simp at hf
+        exact ⟨r, s, p, rfl, hres, h1, h2, h3, h4, h5⟩
+      · rintro ⟨r', s', p', hr, hres', h1, h2, h3, h4, h5⟩
+        have hr2 : r' = r := hr.symm
+        subst hr2
+        have hpair : (s', p') = (s, p) := by rw [← hres, hres']
+        injection hpair with hs hp
+        subst hs
+        subst hp
+        simp [checkCast, hres, h1, h2, h3, h4, h5]
+
+/-- Started, fully expanded: every modeled gate by name.
+This is precedence totality's pass side — the cast starts
+iff all sixteen recorded gates pass (EXC-GAT-30/31/32/33:
+nothing else can intervene). -/
+theorem checkCast_started_all_gates (ctx : GateContext)
+    (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) :
+    checkCast ctx c req t v o now store = .started
+      ↔ ∃ r s p, req = some r
+          ∧ resolveDownrank ctx c o t v.level r = (s, p)
+          ∧ gateDeadCaster c o = none
+          ∧ gateLossOfControl c r = none
+          ∧ gateKnownSpell c o = none
+          ∧ gateCastSlot c o = none
+          ∧ gateGcdCooldown c s o now store = none
+          ∧ gateShapeshift c s o = none
+          ∧ gatePower c s o = none
+          ∧ gateReagents ctx.spellTable c s o = none
+          ∧ gateCombo c s t now = none
+          ∧ gateAuraState20 s t v = none
+          ∧ gateBehind c s t v = none
+          ∧ checkTarget ctx c s t v o = none
+          ∧ gateLowlevel p = none
+          ∧ gateScriptHook ctx = none
+          ∧ gateBattleground ctx c s = none := by
+  rw [checkCast_started_iff]
+  constructor
+  · rintro ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7⟩
+    rw [gatesAfterSlot_none_iff] at h7
+    exact ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7.1, h7.2.1,
+      h7.2.2.1, h7.2.2.2.1, h7.2.2.2.2.1, h7.2.2.2.2.2.1,
+      h7.2.2.2.2.2.2.1, h7.2.2.2.2.2.2.2.1, h7.2.2.2.2.2.2.2.2.1,
+      h7.2.2.2.2.2.2.2.2.2.1, h7.2.2.2.2.2.2.2.2.2.2⟩
+  · rintro ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10,
+      h11, h12, h13, h14, h15, h16, h17⟩
+    exact ⟨r, s, p, h1, h2, h3, h4, h5, h6,
+      (gatesAfterSlot_none_iff ctx c s t v o now store p).mpr
+        ⟨h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17⟩⟩
+
+/-- Trichotomy: every input combination yields a verdict in
+exactly the recorded vocabulary — started, one failure
+code, or the silent unknown-spell drop. -/
+theorem checkCast_cases (ctx : GateContext) (c : CasterInfo)
+    (req : Option SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) :
+    checkCast ctx c req t v o now store = .started
+      ∨ (∃ code, checkCast ctx c req t v o now store
+          = .failed code)
+      ∨ checkCast ctx c req t v o now store = .unknownSpell := by
+  cases h : checkCast ctx c req t v o now store with
+  | started => exact Or.inl rfl
+  | failed code => exact Or.inr (Or.inl ⟨code, rfl⟩)
+  | unknownSpell => exact Or.inr (Or.inr rfl)
+
+/-- The three verdicts are pairwise disjoint. -/
+theorem checkCast_disjoint (ctx : GateContext) (c : CasterInfo)
+    (req : Option SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (code : Nat) :
+    (checkCast ctx c req t v o now store = .started
+      → checkCast ctx c req t v o now store ≠ .failed code)
+      ∧ (checkCast ctx c req t v o now store = .started
+        → checkCast ctx c req t v o now store ≠ .unknownSpell)
+      ∧ (checkCast ctx c req t v o now store = .failed code
+        → checkCast ctx c req t v o now store
+            ≠ .unknownSpell) := by
+  refine ⟨?_, ?_, ?_⟩ <;> intro h1 h2 <;> rw [h1] at h2 <;> simp at h2
+
+/-- Exactly one recorded verdict per input combination: one
+of the three shapes holds and the other two fail. This is
+the brief's precedence totality. -/
+theorem checkCast_exactly_one (ctx : GateContext)
+    (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) :
+    (checkCast ctx c req t v o now store = .started
+      ∧ (∀ code, checkCast ctx c req t v o now store
+          ≠ .failed code)
+      ∧ checkCast ctx c req t v o now store ≠ .unknownSpell)
+    ∨ (∃ code, checkCast ctx c req t v o now store
+        = .failed code
+        ∧ checkCast ctx c req t v o now store ≠ .started
+        ∧ checkCast ctx c req t v o now store ≠ .unknownSpell)
+    ∨ (checkCast ctx c req t v o now store = .unknownSpell
+      ∧ checkCast ctx c req t v o now store ≠ .started
+      ∧ (∀ code, checkCast ctx c req t v o now store
+          ≠ .failed code)) := by
+  rcases checkCast_cases ctx c req t v o now store with
+    h | ⟨code, h⟩ | h
+  · exact Or.inl ⟨h, fun c0 h0 => by rw [h] at h0; simp at h0,
+      by rw [h]; simp⟩
+  · exact Or.inr (Or.inl ⟨code, h, by rw [h]; simp,
+      by rw [h]; simp⟩)
+  · exact Or.inr (Or.inr ⟨h, by rw [h]; simp,
+      fun c0 h0 => by rw [h] at h0; simp at h0⟩)
+
+/-- Failure existence is the remaining shape: a failed
+verdict exists exactly when the cast neither started nor
+dropped as unknown. -/
+theorem checkCast_failed_iff (ctx : GateContext)
+    (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) :
+    (∃ code, checkCast ctx c req t v o now store
+        = .failed code)
+      ↔ (checkCast ctx c req t v o now store ≠ .started
+        ∧ checkCast ctx c req t v o now store
+            ≠ .unknownSpell) := by
+  constructor
+  · rintro ⟨code, h⟩
+    exact ⟨by rw [h]; simp, by rw [h]; simp⟩
+  · intro h
+    rcases checkCast_cases ctx c req t v o now store with
+      h1 | h1 | h1
+    · exact absurd h1 h.1
+    · exact h1
+    · exact absurd h1 h.2
+
+/-- Baseline cast starts: every gate passes on the fixtures. -/
+theorem checkCast_started_pin :
+    checkCast fxCtx fxCaster (some fxSpell) .selfCast fxVictim
+      fxOpts 0 emptyStore = .started := by
+  have hpow : gatePower fxCaster fxSpell fxOpts = none := by
+    norm_num [gatePower, powerCost, moddedDuration,
+      ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+      attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+      attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+      fxCaster, fxSpell, fxOpts]
+  have hdead : gateDeadCaster fxCaster fxOpts = none :=
+    gateDeadCaster_pins.2
+  have hres := resolveDownrank_self_pin
+  have htgt := checkTarget_caster_mode_pin
+  have hloc : gateLossOfControl fxCaster fxSpell = none := by
+    decide
+  have hknown : gateKnownSpell fxCaster fxOpts = none :=
+    gateKnownSpell_of_known _ _ rfl
+  have hslot : gateCastSlot fxCaster fxOpts = none :=
+    gateCastSlot_of_free _ _ rfl
+  have hgcd : gateGcdCooldown fxCaster fxSpell fxOpts 0
+      emptyStore = none := by decide
+  have hshape : gateShapeshift fxCaster fxSpell fxOpts
+      = none := by decide
+  have hreag : gateReagents fxCtx.spellTable fxCaster fxSpell
+      fxOpts = none := by decide
+  have hcombo : gateCombo fxCaster fxSpell .selfCast 0
+      = none := by decide
+  have haura : gateAuraState20 fxSpell .selfCast fxVictim
+      = none := gateAuraState20_of_other_state_pin
+  have hbehind : gateBehind fxCaster fxSpell .selfCast fxVictim
+      = none := gateBehind_of_not_behind _ _ _ _ (by decide)
+  have hbg : gateBattleground fxCtx fxCaster fxSpell
+      = none := gateBattleground_of_not_bg _ _ _ rfl
+  have hscript : gateScriptHook fxCtx = none := rfl
+  have hlow : gateLowlevel false = none := rfl
+  have hlevel : fxVictim.level = 10 := rfl
+  simp [checkCast, gatesAfterSlot, hlevel, hres, hdead, hloc,
+    hknown, hslot, hgcd, hshape, hpow, hreag, hcombo, haura,
+    hbehind, htgt, hbg, hscript, hlow]
+
+/-- Precedence pin (EXC-GAT-2): dead beats stunned — the
+dead verdict is recorded, not the control code. -/
+theorem checkCast_dead_first_pin :
+    checkCast fxCtx
+      { fxCaster with
+        unitAlive := false, unitFlags := 0x0004_0000 }
+      (some fxSpell) .selfCast fxVictim fxOpts 0 emptyStore
+      = .failed failedCasterDead := by decide
+
+/-- Precedence pin (EXC-GAT-3): stunned beats unknown — the
+control code is recorded, not `failedUnknown`. -/
+theorem checkCast_control_before_known_pin :
+    checkCast fxCtx
+      { fxCaster with
+        unitFlags := 0x0004_0000, knowsRequested := false }
+      (some fxSpell) .selfCast fxVictim fxOpts 0 emptyStore
+      = .failed failedStunned := by decide
+
+/-- Reagent-carrying unit spell fixture (precedence pin). -/
+def fxReagentSpell : SpellInfo :=
+  { fxUnitSpell with reagents := [(5, 2)] }
+
+/-- Precedence pin (EXC-GAT-4): a missing reagent beats a
+dead target — items are checked before targets. -/
+theorem checkCast_reagents_before_target_pin :
+    checkCast fxCtx fxCaster (some fxReagentSpell)
+      (.unit 2) { fxVictim with alive := false } fxOpts 0
+      emptyStore = .failed failedItemNotReady := by
+  have hpow : gatePower fxCaster fxReagentSpell fxOpts
+        = none := by
+    norm_num [gatePower, powerCost, moddedDuration,
+      ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+      attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+      attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+      fxCaster, fxSpell, fxOpts, fxReagentSpell, fxUnitSpell,
+      fxEnemyEffect]
+  have hdead : gateDeadCaster fxCaster fxOpts = none :=
+    gateDeadCaster_pins.2
+  have hloc : gateLossOfControl fxCaster fxReagentSpell
+        = none := by decide
+  have hknown : gateKnownSpell fxCaster fxOpts = none :=
+    gateKnownSpell_of_known _ _ rfl
+  have hslot : gateCastSlot fxCaster fxOpts = none :=
+    gateCastSlot_of_free _ _ rfl
+  have hgcd : gateGcdCooldown fxCaster fxReagentSpell fxOpts 0
+        emptyStore = none := by decide
+  have hshape : gateShapeshift fxCaster fxReagentSpell fxOpts
+        = none := by decide
+  have hreag : gateReagents fxCtx.spellTable fxCaster
+        fxReagentSpell fxOpts
+        = some failedItemNotReady := by decide
+  have hres : resolveDownrank fxCtx fxCaster fxOpts (.unit 2)
+        10 fxReagentSpell = (fxReagentSpell, true) := by decide
+  have hlevel : fxVictim.level = 10 := rfl
+  simp [checkCast, gatesAfterSlot, hlevel, hres, hdead, hloc,
+    hknown, hslot, hgcd, hshape, hpow, hreag]
+
+end AzerothSpec.Gate
