@@ -668,6 +668,100 @@ D1/D2/D3 stay named at their exact definitions; handler behavior
 stays OUT. Totality theorems (JEF-377), table DRT (JEF-378), and
 the gate leg (JEF-379) follow.
 
+## Threat tables (JEF-329)
+
+Inventory JEF-383 (t18b): 27 pins P-THR-1..27, 18 divergences
+EXC-THR-1..18 (parity issues JEF-388..398, Backlog). Verdict: ONE
+model `lean/AzerothSpec/Threat.lean` — one ordered-list state serves
+transitions, victim selection, and the hated-by fan-outs, so there
+are no submodels. Timer-core reuse is DENIED: no duration or timer
+fields exist in the Rust crate or the C++ `Threat/` files, so taunt
+is modeled as apply/fade EVENTS and the DRT will be UNTIMED op
+sequences (no `now_ms` in this seam). Damage and healing AMOUNTS are
+inputs; only their conversion into, division of, and accumulation
+as threat is modeled. LIB/MGR/HB = `mangos-threat/src/lib.rs`,
+`manager.rs`, `hated_by.rs`; AI = `mangos-map/src/ai.rs`,
+DMG = `spells/damage.rs` unless noted. Theorems JEF-385, trace DRT
+JEF-386, gate JEF-387.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-THR-1 | `calc_threat` LIB:166-186 | `CalcThreat` ThreatManager.cpp:35-52 | `AzerothSpec.Threat.calcThreat` (`lean/AzerothSpec/Threat.lean`) | — | — | — |
+| P-THR-2 | `entry_add_threat` MGR:164-193 (+ clamp :170-171, pet hook :187-192) | ThreatManager.cpp:92-114 | `entryAddThreat`, `entryAddCore`, `petRegisterGo`, `petOwnerToRegister`, `clampThreat` | — | — | — |
+| P-THR-3 | dirty-on-change MGR:179-185 | ThreatManager.cpp:495-498 | `threatensOrder` (applied in `entryAddCore`) | — | — | — |
+| P-THR-4 | `add_threat_directly` MGR:296-327 (+ `container_add_threat` :276-294) | ThreatManager.cpp:407-427 (+ :223-232) | `addThreatDirectly`, `containerAddThreat` | — | — | — |
+| P-THR-5 | `add_threat` MGR:329-358, `add_threat_simple` :360-364, host trait LIB:108-161; production host AI:921-995, wrappers AI:1685-1729, ensure AI:1083-1128 | ThreatManager.cpp:372-405, ThreatManager.h:205 | `addThreat`, `addThreatSimple`, `ThreatHost`, `AddDecision`; live: `liveThreatHost`, `LiveHostInputs`, `ensureManager`, `liveAddThreat`, `liveAddThreatFull` | — | — | — |
+| P-THR-6 | percent delta + either-container add MGR:366-391 | ThreatManager.h:60-64 | `percentDelta`, `addThreatPercentTo` | — | — | — |
+| P-THR-7 | `modify_threat_percent` MGR:393-409; script reset AI:1228-1251 | ThreatManager.cpp:236-248, :431 | `modifyThreatPercent`, `resetThreat` | — | — | — |
+| P-THR-8 | set/temp threat MGR:411-457 | ThreatManager.h:58, :76-95 | `setThreatOf`, `setTempThreatOf`, `setTempModifierOf`, `resetTempThreatOf` | — | — | — |
+| P-THR-9 | `taunt_apply`/`taunt_fade_out` MGR:459-480 | ThreatManager.cpp:458-477 | `tauntApply`, `tauntFadeOut` (apply/fade events; no timer) | — | — | — |
+| P-THR-10 | online/offline + accessible + refresh + destroyed MGR:197-255 | ThreatManager.cpp:119-167, :487-517 | `setOnlineOfflineStateOf`, `setAccessibleStateOf`, `updateOnlineStatusOf`, `onTargetDestroyed` | — | — | — |
+| P-THR-11 | `remove_reference` MGR:257-274 | ThreatManager.cpp:173-179, :518-528 | `removeReference` | — | — | — |
+| P-THR-12 | stable sort + dirty update MGR:27-36, `update` :482-485 | ThreatManager.cpp:252-266, :437 | `sortDescending`, `insertDescending`, `containerUpdate`, `managerUpdate` | — | — | — |
+| P-THR-13 | `select_next_victim` 110/130 two-pass MGR:487-543 | ThreatManager.cpp:272-353 | `selectNextVictim`, `scanEntries`, `ScanOutcome`, `meleeSwitchFactor`, `rangedSwitchFactor` | — | — | — |
+| P-THR-14 | `get_hostile_target` MGR:545-551; live caller AI:2160-2176 | ThreatManager.cpp:435-441 | `getHostileTarget`; live: `liveSelectVictim` | — | — | — |
+| P-THR-15 | lookups + victim writes + clear MGR:71-152 (live delete AI:2281-2285) | ThreatManager.cpp:189-218, :363-368, :445-481, :532-538; ThreatManager.h:178-214 | `referenceByTarget`, `findReference`, `getThreat`, `mostHated`, `isThreatListEmpty`, `isDirty`, `setDirty`, `setCurrentVictim`, `setCurrentVictimIfCan`, `clearReferences` | — | — | — |
+| P-THR-16 | `threat_assist` + `add_temp_threat_all` HB:72-142 (+ sync :58-70) | HostileRefManager.cpp:33-70 | `hatedByThreatAssist`, `addTempThreatAll`, `HatedBy`, `newHatedBy`, `noteHater`, `forgetHater`, `lookupManager`, `updateManager` | — | — | — |
+| P-THR-17 | percent/online/delete fan-outs HB:104-222 | HostileRefManager.cpp:74-183 | `addThreatPercentAll`, `setOnlineOfflineStateAll`, `setOnlineOfflineStateFor`, `updateThreatTables`, `deleteReferences`, `deleteReferenceFor`, `deleteReferencesForFaction` | — | — | — |
+| P-THR-18 | live `assist_threat` DMG:1440-1471 | HostileRefManager.cpp:56-70 | `liveAssistThreat`, `managersHolding` | — | — | — |
+| P-THR-19 | heal/periodic/damage amounts DMG:1393-1438, :1890-1901 | Spell.cpp:1510-1516; SpellAuras.cpp:5870, :5944, :6109, :6149; Unit.cpp:839-841 | `healThreatAmount`, `healClassModifier`, `periodicThreatAmount`, `spellDamageThreatAmount` | — | — | — |
+| P-THR-20 | `total_threat_aura_fanout` AI:1731-1780; captures aura.rs:720-757, :1950-1986 | SpellAuras.cpp:3810-3827; HostileRefManager.cpp:33-49 | `totalThreatAuraFanout`, `totalThreatEffectsStep`, `totalThreatCapture` | — | — | — |
+| P-THR-21 | `total_threat_modifier` DMG:2325-2356 | Unit.cpp:7515-7526; SpellAuras.cpp:3777-3807 | `totalThreatModifier`, `modThreatAmountAtLevel`, `firstSchool`, `firstSchoolFrom`, `schoolBitSet`, `HolderEffect` | — | — | — |
+| P-THR-22 | spell facts DMG:1363-1371, :1702-1708; `ThreatSpell` LIB:29-40 | ThreatManager.cpp:404; HostileRefManager.cpp:58, :66 | `ThreatSpell`, `threatSpellFor`, `spellThreatFacts`, `hasFlagBit` (+ vocabulary constants) | — | — | — |
+| P-THR-23 | `handle_threat_spells` DMG:1480-1523 (+ entry :1347-1356) | Spell.cpp:5347-5404 | `handleThreatSpellsStep`, `bonusThreatAmount`, `spellThreatEntry`, `spellThreatMultiplier`, `SpellThreatEntry` | — | — | — |
+| P-THR-24 | C'Thun taunt head cai_aq_temple.rs:6721-6731; casters target_select.rs:242-254; percent wrapper scripts.rs:3409-3423 | boss_cthun.cpp:398-438 | `cthunTauntHead`, `tauntAuraCasters`, `modifyThreatPercentOf` | — | — | — |
+| P-THR-25 | evade wipe AI:2247-2248; BG purge battlegrounds.rs:1708-1717 | Unit.cpp:7542; HostileRefManager.cpp:118-128 | `evadeThreatWipe`, `bgPurgePlayerThreat` (+ EXC-THR-2 identity `killUnitThreatStep`) | — | — | — |
+| P-THR-26 | flat threat effect effects.rs:1502-1514 | SpellEffects.cpp:3401-3412 | `effectThreatStep`, `effectThreat` | — | — | — |
+| P-THR-27 | refresh writes accessible=false MGR:241-250 | ThreatManager.cpp:119-138 | `updateOnlineStatusOf` (flag write-only-false past creation; `HostileRef`, `newHostileRef`) | — | — | — |
+
+Threat named exceptions (JEF-383; never silent drift; parity issues
+JEF-388..398, Backlog; modeled as Rust behaves, named at the exact
+definitions in `Threat.lean`): EXC-THR-1 out-of-area = not alive, so a
+dead front row aborts selection into evade (`liveThreatHost`,
+`selectNextVictim`); -2 kill path does no threat cleanup
+(`killUnitThreatStep` identity; DMG:1922); -3 no production taunt (no
+`MOD_TAUNT` handler, no effect-114 arm, no selection priority;
+`tauntApply`, `liveSelectVictim`); -4 low-priority constant false
+(`liveThreatHost`); -5 add-gate victim-liveness only, `zeroedAssist`
+unreachable live (`liveThreatHost`, `addThreat`); -6 direct-gate
+position-existence only (`liveThreatHost`, `addThreatDirectly`); -7
+no GM, refresh = position existence (`liveThreatHost`,
+`updateOnlineStatusOf`); -8 pet-owner registration always none
+(`liveThreatHost`, `petOwnerToRegister`); -9 crate spellmod identity
+(`liveThreatHost`, `effectThreatStep`); -10 `NO_HARMFUL_THREAT` bit
+absent (`excThr10SpellAttrEx4NoHarmfulThreat`, `ThreatSpell`,
+`threatSpellFor`); -11 any present creature row gets a table
+(`ensureManager`); -12 valid-target reduced to both-alive +
+player-mismatch (`liveThreatHost`); -13 hated-by list dead live, live
+assist adds positivity/liveness gates and drops zero-linking
+(`HatedBy`, `hatedByThreatAssist`, `liveAssistThreat`); -14
+whole-spell positive predicate vs C++ mixed-effect abort
+(`handleThreatSpellsStep`); -15 `setCurrentVictim` stores any GUID
+unchecked; -16 first school ≥7 returns 1 (`totalThreatModifier`);
+-17 GUID-keyed `Vec` rows vs C++ linked-reference graph (`HostileRef`,
+`HatedBy`); -18 C++ creature-owner assertion dropped (`newManager`,
+`addThreat`).
+
+Unresolved: U-THR-1 NaN threat ordering/clamp (no NaN source; `Rat`
+cannot form one — `sortDescending`, `clampThreat`); U-THR-2 crit-flag
+provenance on spell damage (`calcThreat`, `spellThreatFacts`);
+U-THR-3 bonus-threat missed-target skip equivalence
+(`handleThreatSpellsStep`); U-THR-4 C'Thun targetable same-map
+implication (`cthunTauntHead`); U-THR-5 live hater scan vs C++ link
+set during invalidation (`managersHolding`); U-THR-6 `1u32 << school`
+assumes schools < 32 (`threatSpellFor`).
+
+Slice JEF-384 (threat model) landed `lean/AzerothSpec/Threat.lean`
+(1974 lines): 115 defs + `ManagerTable` abbrev + 9 structures
+(`ThreatSpell`, `HostileRef`, `Container`, `Manager`, `ThreatHost`,
+`HatedBy`, `LiveHostInputs`, `HolderEffect`, `SpellThreatEntry`) + 2
+inductives (`AddDecision`, `ScanOutcome`), exact `Rat` threat, damage
+amounts as inputs, taunt as events. Ad-hoc axiom audit of every def
+(116 printed): 61 on no axioms, 49 on [propext, Classical.choice,
+Quot.sound], 6 on [propext, Quot.sound]; zero forbidden axioms.
+EXC-THR-1..18 stay named at their exact definitions; none is closed
+here. Theorems (JEF-385), untimed trace DRT (JEF-386), and the gate
+leg (JEF-387) follow.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
