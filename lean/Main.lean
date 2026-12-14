@@ -58,6 +58,14 @@ model's allow/deny/unknown verdict) for the Rust trace DRT
 (`vmangos-rs/crates/mangos-map/src/gate_trace_tests.rs`); the
 checked-in copy lives at `lean/goldens/gate.jsonl`.
 
+`lake exe oracle honor` prints the honor golden vectors (one JSON
+object per line) for the Rust vector DRTs
+(`vmangos-rs/crates/mangos-map/tests/honor_lean_oracle.rs` for the
+`side = map` lines and
+`vmangos-rs/crates/mangos-db/src/honor_oracle_tests.rs` for the
+`side = db` lines); the checked-in copy lives at
+`lean/goldens/honor.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
@@ -71,6 +79,7 @@ import AzerothSpec.SrpGen
 import AzerothSpec.OpcodeGen
 import AzerothSpec.ThreatGen
 import AzerothSpec.GateGen
+import AzerothSpec.HonorGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -85,7 +94,8 @@ def main (args : List String) : IO Unit := do
   | ["opcode"] => emitOpcode
   | ["threat"] => emitThreat
   | ["gate"] => emitGate
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat|gate]")
+  | ["honor"] => emitHonor
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat|gate|honor]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -116,4 +126,7 @@ where
       IO.println line
   emitGate : IO Unit := do
     for line in AzerothSpec.GateGen.gateGoldenLines do
+      IO.println line
+  emitHonor : IO Unit := do
+    for line in AzerothSpec.HonorGen.honorGoldenLines do
       IO.println line

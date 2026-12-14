@@ -719,3 +719,7 @@ mod tests {
         assert_eq!((last + 4) % 7, 2, "last maintenance is a Tuesday");
     }
 }
+
+#[cfg(test)]
+#[path = "honor_oracle_tests.rs"]
+mod honor_oracle_tests;
