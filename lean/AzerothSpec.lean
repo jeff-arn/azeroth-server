@@ -54,3 +54,5 @@ import AzerothSpec.HonorCore
 import AzerothSpec.RankBands
 import AzerothSpec.HonorGain
 import AzerothSpec.WeeklyScores
+import AzerothSpec.HonorTheorems
+import AzerothSpec.HonorAxiomAudit

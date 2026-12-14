@@ -870,28 +870,28 @@ MGMT = `mangos-map/src/honor.rs`, ENT =
 unless noted. Theorems JEF-420, DRT JEF-421, gate JEF-422.
 
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
-| P-HON-1 | `honor_gain_full` MGMT:41-83 | `GetHonorGain` Formulas.h:198-237 (diff via XP-3; penalty 10 iff patch ≥ 10 = WOW_PATCH_112, Progression.h.in:76, or !accurate; exp 157.4 iff patch < 6 = WOW_PATCH_108 + accurate) | `AzerothSpec.HonorGain.honorGainFull` + `levelCoeff`, `sameVictimFactor`, `expFactor`, `rankExpArg`/`victimRankU32` (exp as oracle factor input; XP-3 `baseGainLevelFactor` reused) (`lean/AzerothSpec/HonorGain.lean`) | JEF-420 | JEF-420 | JEF-421 (vector; gray cutoffs + diminishing boundaries) |
-| P-HON-2 | `honorable_kill_points` MGMT:293-316 | `HonorableKillPoints` HonorMgr.cpp:977-988 | `AzerothSpec.HonorGain.honorableKillPoints` over `HonorCore.totalKillsToday` extraction | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-3 | `honor_total_kills_today` ENT:203-211 | `CalculateTotalKills` HonorMgr.cpp:876-903 (count half; key extraction call-site) | `AzerothSpec.HonorCore.totalKillsToday` (`lean/AzerothSpec/HonorCore.lean`) | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-4 | `dishonorable_kill_points` ENT:152-168 | `DishonorableKillPoints` HonorMgr.cpp:960-975 | `AzerothSpec.HonorGain.dishonorableKillPoints` | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-5 | rank init/info/calculate ENT:54-147 | HonorMgr.cpp:867-874/905-924/926-958 + HonorMgr.h:133-135 (totalHK ignored) | `AzerothSpec.RankBands.rankInfoInit`, `calculateInfo`, `calculateRank` (+ `rankOfPoints`) (`lean/AzerothSpec/RankBands.lean`) | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-6 | `calculate_rank` + `visual_of_rank` DB:282-321 | same C++ as P-HON-5 (lockstep duplicate, DB:4-7) | `AzerothSpec.RankBands.calculateRankDb`, `visualOfRank` (independent defs; agreement is a JEF-420 obligation) | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-7 | `honor_add` ENT:216-244 + `honor_add_player` MGMT:184-225 | `Add` HonorMgr.cpp:719-766 (victim (4,counter)/(3,entry)/(0,self) = TYPEID_PLAYER/UNIT ObjectGuid.h:38-39) | `AzerothSpec.HonorCore.honorAdd`, `cpRowVictim` + `AzerothSpec.RankBands.honorAddPlayer` (composition) | JEF-420 | JEF-420 | JEF-421 (trace) |
-| P-HON-8 | `send_pvp_credit` MGMT:137-179 | `SendPVPCredit` HonorMgr.cpp:990-1029 (raw GUID; leader 19; rank-0 → 5 = (19−15)+1) | `AzerothSpec.HonorCore.pvpCredit` (field values; packet bytes out; EXC-HON-10 `rankWritten`) | JEF-420 | JEF-420 | JEF-421 (field values) |
-| P-HON-9 | `honor_totals` ENT:249-302 + `honor_update` ENT:314-411 | `Update` HonorMgr.cpp:768-865 | `AzerothSpec.HonorCore.honorTotals` + `AzerothSpec.RankBands.honorUpdate` (`HonorFields` values; EXC-HON-6 clamps) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-1 | `honor_gain_full` MGMT:41-83 | `GetHonorGain` Formulas.h:198-237 (diff via XP-3; penalty 10 iff patch ≥ 10 = WOW_PATCH_112, Progression.h.in:76, or !accurate; exp 157.4 iff patch < 6 = WOW_PATCH_108 + accurate) | `AzerothSpec.HonorGain.honorGainFull` + `levelCoeff`, `sameVictimFactor`, `expFactor`, `rankExpArg`/`victimRankU32` (exp as oracle factor input; XP-3 `baseGainLevelFactor` reused) (`lean/AzerothSpec/HonorGain.lean`) | `honorGainFull_*`, `levelCoeff_*`, `sameVictimFactor_*`/`sameVictimPenaltySteps_*`, `expFactor_*`, `victimRankU32_*`, `rankExpArg_*` in `lean/AzerothSpec/HonorTheorems.lean` (gain bounds, victim mono via XP-3, diminishing antitonicity + exact zeros, coeff bands/mono, wrap pins; rounding helpers `floorRat*`/`truncRat*`) | clean (`HonorAxiomAudit.lean`) | JEF-421 (vector; gray cutoffs + diminishing boundaries) |
+| P-HON-2 | `honorable_kill_points` MGMT:293-316 | `HonorableKillPoints` HonorMgr.cpp:977-988 | `AzerothSpec.HonorGain.honorableKillPoints` over `HonorCore.totalKillsToday` extraction | `honorableKillPoints_*`, `excHon3_group_zero_contrast` in `lean/AzerothSpec/HonorTheorems.lean` (wrapper zeroes, eq-to-gain, EXC-HON-3 contrast, nonneg, gray zero via XP-3) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-3 | `honor_total_kills_today` ENT:203-211 | `CalculateTotalKills` HonorMgr.cpp:876-903 (count half; key extraction call-site) | `AzerothSpec.HonorCore.totalKillsToday` (`lean/AzerothSpec/HonorCore.lean`) | `totalKillsToday_*` in `lean/AzerothSpec/HonorTheorems.lean` (cons equations, append additivity, self-row/kind/day pins) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-4 | `dishonorable_kill_points` ENT:152-168 | `DishonorableKillPoints` HonorMgr.cpp:960-975 | `AzerothSpec.HonorGain.dishonorableKillPoints` | `dishonorableKillPoints_*` in `lean/AzerothSpec/HonorTheorems.lean` (band equations, threshold pins, `[10, 100]` bounds, monotonicity through the level-60 cap) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-5 | rank init/info/calculate ENT:54-147 | HonorMgr.cpp:867-874/905-924/926-958 + HonorMgr.h:133-135 (totalHK ignored) | `AzerothSpec.RankBands.rankInfoInit`, `calculateInfo`, `calculateRank` (+ `rankOfPoints`) (`lean/AzerothSpec/RankBands.lean`) | `rankOfPoints_*`, `calculateInfo_*`, `calculateRank_*`, `visualOfRank_*`, `highestRankInfo_*` in `lean/AzerothSpec/HonorTheorems.lean` (exact threshold characterizations incl. `calculateRank_eq_init_iff`, band-width census + containment to 65000, −15000 reset witnesses, nonneg-side visual mono) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-6 | `calculate_rank` + `visual_of_rank` DB:282-321 | same C++ as P-HON-5 (lockstep duplicate, DB:4-7) | `AzerothSpec.RankBands.calculateRankDb`, `visualOfRank` (independent defs; agreement is a JEF-420 obligation) | `calculateRankDb_eq_calculateRank` (+ `_fst`/`_eq_pair`) in `lean/AzerothSpec/HonorTheorems.lean` — agreement on every input, obligation discharged | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-7 | `honor_add` ENT:216-244 + `honor_add_player` MGMT:184-225 | `Add` HonorMgr.cpp:719-766 (victim (4,counter)/(3,entry)/(0,self) = TYPEID_PLAYER/UNIT ObjectGuid.h:38-39) | `AzerothSpec.HonorCore.honorAdd`, `cpRowVictim` + `AzerothSpec.RankBands.honorAddPlayer` (composition) | `honorAdd_*`, `cpRowVictim_*`, `honorAddPlayer_*` in `lean/AzerothSpec/HonorTheorems.lean` (zero-CP reject, DK subtraction floor, row append, no-composition arms, DK credit sign) | clean (`HonorAxiomAudit.lean`) | JEF-421 (trace) |
+| P-HON-8 | `send_pvp_credit` MGMT:137-179 | `SendPVPCredit` HonorMgr.cpp:990-1029 (raw GUID; leader 19; rank-0 → 5 = (19−15)+1) | `AzerothSpec.HonorCore.pvpCredit` (field values; packet bytes out; EXC-HON-10 `rankWritten`) | `pvpCredit_*`, `creditLeaderRank_eq` in `lean/AzerothSpec/HonorTheorems.lean` (per-shape field equations; `rankWritten` always true = EXC-HON-10 shape) | clean (`HonorAxiomAudit.lean`) | JEF-421 (field values) |
+| P-HON-9 | `honor_totals` ENT:249-302 + `honor_update` ENT:314-411 | `Update` HonorMgr.cpp:768-865 | `AzerothSpec.HonorCore.honorTotals` + `AzerothSpec.RankBands.honorUpdate` (`HonorFields` values; EXC-HON-6 clamps) | `honorTotals_*`/`totalsStep_*`, `honorUpdate_*` in `lean/AzerothSpec/HonorTheorems.lean` (fold bounds, lifetime = stored + this-week, EXC-HON-6 clamps, `honorUpdate_bar_denominator`, highest visual mono; `round1_*`/`saturateU8_*` helpers) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
 | P-HON-10 | system+DK gates MGMT:100-102,241-253 | `RewardHonor` Player.cpp:21543-21579 | OUT (call-site shape; trace-DRT input) | — | — | JEF-421 |
 | P-HON-11 | civilian-DK (killer level) + 488 leader MGMT:240-272 | Player.cpp:21556-21577 + HonorMgr.h:140-144 (488 arm; 1.12.1 pinned) | OUT (call-site; `racialLeaderHonor` constant in `HonorCore`) | — | — | JEF-421 |
 | P-HON-12 | `is_honor_or_xp_target` MGMT:117-134 | Player.cpp:19699-19710 (gray via XP-1) | OUT (call-site predicate; EXC-HON-1/18) | — | — | JEF-421 |
 | P-HON-13 | death distribution MGMT:321-425 | `RewardHonorOnDeath` Player.cpp:21581-21652 | OUT (stateful history drain; trace DRT) | — | — | JEF-421 |
 | P-HON-14 | reward distance MGMT:278-290, xp.rs:264-284 | Player.cpp:19787-19803 + Object.cpp:1396-1417 | OUT (geometry input; EXC-HON-2) | — | — | JEF-421 |
 | P-HON-15 | kill call structure xp.rs:355/:431 | Player.cpp:19712-19718 + Group.cpp:2305-2352 | OUT (call-site shape) | — | — | JEF-421 |
-| P-HON-16 | weekly-score SQL DB:331-365 | `LoadWeeklyScores` HonorMgr.cpp:61-107 (4-union; DK arm 0 CP) | `AzerothSpec.WeeklyScores.weeklyScores` + `weeklyAggregate` (`lean/AzerothSpec/WeeklyScores.lean`) | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-17 | standings+minKills DB:368-393 | `LoadStandingLists` HonorMgr.cpp:109-139 (minHK 15/25 default World.cpp:622-631) | `effectiveMinHonorKills`, `loadStandingLists`, `sortStandingsDesc`, `raceIsAlliance` (EXC-HON-8/19) | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-18 | breakpoints+FX/FY DB:169-226 | `GenerateScores` HonorMgr.cpp:403-501 | `generateScores` + `brkFractions`, `fyTable`, `standingCpByPosition`, `fxStep` | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-19 | RP earning DB:229-239 | HonorMgr.cpp:503-516 | `rpEarning` + `earningIndex` (EXC-HON-4 guard) | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-20 | RP decay DB:242-252 (+ inactive :414-419) | HonorMgr.cpp:518-532 + :175-187 | `rpDecay`, `inactiveDecay` (`finiteRat` wrap) | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-21 | level RP cap DB:256-273 | HonorMgr.cpp:534-549 | `AzerothSpec.RankBands.maximumRpAtLevel` | JEF-420 | JEF-420 | JEF-421 |
-| P-HON-22 | distribute+flush+city DB:395-412,439-508 | HonorMgr.cpp:141-173/189-222/224-249 + `DoMaintenance` :251-284 (city before flush) | `distributeRankPoints`, `flushUpdateFor`, `cityProtectorGuids`, `retainedCpRows` (SQL writes out; EXC-HON-5 at `HonorCore.round1`) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-16 | weekly-score SQL DB:331-365 | `LoadWeeklyScores` HonorMgr.cpp:61-107 (4-union; DK arm 0 CP) | `AzerothSpec.WeeklyScores.weeklyScores` + `weeklyAggregate` (`lean/AzerothSpec/WeeklyScores.lean`) | `weeklyAggregate_*`/`aggStep_bounds`, `weeklyScores_*` in `lean/AzerothSpec/HonorTheorems.lean` (fold bounds, singleton arms incl. DK zero-CP, presence pins, fresh-field zeroes) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-17 | standings+minKills DB:368-393 | `LoadStandingLists` HonorMgr.cpp:109-139 (minHK 15/25 default World.cpp:622-631) | `effectiveMinHonorKills`, `loadStandingLists`, `sortStandingsDesc`, `raceIsAlliance` (EXC-HON-8/19) | `effectiveMinHonorKills_*`, `raceIsAlliance_*`, `insertStandingDesc_*`/`sortStandingsDesc_*`, `loadStandingLists_*` in `lean/AzerothSpec/HonorTheorems.lean` (CP-desc sortedness, EXC-HON-8 stability, EXC-HON-19 iff, boundary pins, length sum) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-18 | breakpoints+FX/FY DB:169-226 | `GenerateScores` HonorMgr.cpp:403-501 | `generateScores` + `brkFractions`, `fyTable`, `standingCpByPosition`, `fxStep` | `generateScores_*`, `brkFractions_*`, `fyTable_*`/`ratAt_*`, `standingCpByPosition_*`, `fxStep_*`/`fxFold_*` in `lean/AzerothSpec/HonorTheorems.lean` (exact tables + adjacent orderings, pool-100 censuses, FX length + FX[0] = 0, scaffold pins) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-19 | RP earning DB:229-239 | HonorMgr.cpp:503-516 | `rpEarning` + `earningIndex` (EXC-HON-4 guard) | `earningIndex_*`, `rpEarning_*` in `lean/AzerothSpec/HonorTheorems.lean` (index ≤ 14, EXC-HON-4 scan stops, interpolation sandwich, `[0, 13000]` on generated scaffolds, midpoint/top pins) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-20 | RP decay DB:242-252 (+ inactive :414-419) | HonorMgr.cpp:518-532 + :175-187 | `rpDecay`, `inactiveDecay` (`finiteRat` wrap) | `rpDecay_*`, `inactiveDecay_*` in `lean/AzerothSpec/HonorTheorems.lean` (−2500 floor, earning monotonicity, exact-boundary pins) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-21 | level RP cap DB:256-273 | HonorMgr.cpp:534-549 | `AzerothSpec.RankBands.maximumRpAtLevel` | `maximumRpAtLevel_*` in `lean/AzerothSpec/HonorTheorems.lean` (7 band equations, thresholds, `[6500, 65000]`, monotonicity; shared `monotoneRat_of_le_succ`) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
+| P-HON-22 | distribute+flush+city DB:395-412,439-508 | HonorMgr.cpp:141-173/189-222/224-249 + `DoMaintenance` :251-284 (city before flush) | `distributeRankPoints`, `flushUpdateFor`, `cityProtectorGuids`, `retainedCpRows` (SQL writes out; EXC-HON-5 at `HonorCore.round1`) | `updateScoreByGuid_*`/`hasScore_iff`, `distributeRankPoints_*`, `flushUpdateFor_*`, `cityProtector*`, `retainedCpRows_*` in `lean/AzerothSpec/HonorTheorems.lean` (length/guid traces, counter pins, `flushUpdateFor_highestRank_eq_calculateRank`, EXC-HON-5 rounding) | clean (`HonorAxiomAudit.lean`) | JEF-421 |
 | P-HON-23 | game-day/week/boot/marker MGMT:94-96, DB:55-68,605-640 | World.cpp/World.h + HonorMgr.cpp:585-600 | OUT except `HonorCore.gameDay`/`yesterdayOf` pure day arithmetic (EXC-HON-9/17 scheduling) | — | — | JEF-421 (day-math vectors) |
 | P-HON-24 | BG bonus battlegrounds.rs:1542-1568 | BattleGround.cpp:1261-1263 | OUT (call-site; EXC-HON-7) | — | — | JEF-421 |
 | P-HON-25 | CP persistence character_load.rs:122-128, character_save.rs:449-466 | `HonorCP` HonorMgr.h:108-116 + `Save` HonorMgr.cpp:633-681 | OUT (persistence; row shape at `HonorCore.CpRow`) | — | — | — |
@@ -944,6 +944,37 @@ FX/FY scaffold and interpolation midpoints). EXC-HON-3/4/5/6/8/10/
 EXCs sit on out-of-model surfaces and are named in the family
 headers. Theorems (JEF-420), DRT (JEF-421), and the gate leg
 (JEF-422) follow.
+
+Slice JEF-420 (honor theorems) landed 353 theorems + 6 helper
+definitions in `HonorTheorems.lean` (3810 lines) + one
+`#print axioms` per theorem in `HonorAxiomAudit.lean`.
+Theorems/Axioms cells for P-HON-1..9/16..22 are filled above;
+DRT cells are unchanged for JEF-421. The JEF-419 theorems-slice
+obligations are discharged: `calculateRankDb_eq_calculateRank`
+proves the DB lockstep duplicate agrees with the entity
+calculator on every input, and `calculateRank_band_width_ne_zero`
+(via the rank 0..18 census) proves the `honorUpdate` honor-bar
+denominator never zero. Rank thresholds are exact, including
+the modeled −15000 reset (`calculateRank_eq_init_iff`, visual
+witnesses at −15001/−15000/−14999: monotonicity is claimed
+only on non-negative points, `calculateRank_visual_mono_nonneg`),
+with positive band containment to the 65000 cap. EXP-facing
+pieces compose with the proven XP-3 factor verbatim (victim
+monotonicity, gray zeros); scaffold tables are exact with
+adjacent orderings, pool-100 censuses, `FX[0] = 0`, the
+interpolation sandwich, and `[0, 13000]` earnings on generated
+scaffolds. Zero stub proofs anywhere. Axiom audit (353
+printed, gate wiring rides with JEF-422): 24 on no axioms, 286
+on [propext, Classical.choice, Quot.sound], 30 on [propext,
+Quot.sound], 13 on [propext]. `lake build` green (6488 jobs);
+`lean/ci.sh` untouched — the honor audit unit, pins, and
+the two new files' warning pins ride with the gate slice
+(JEF-422); DRT follows at JEF-421. EXC-HON-1..20 all stay
+named at their theorems or in the file header, none closed
+(contrast pins at `excHon3_group_zero_contrast`,
+`earningIndex_eq_zero_of_cp_lt_fx0`, `round1_ties`,
+`honorUpdate_today_clamps`, `sortStandingsDesc_pair_eq`/
+`_stability_pin`, `pvpCredit_rankWritten`, `raceIsAlliance_iff`).
 
 ## Named exceptions
 
