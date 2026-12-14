@@ -69,3 +69,4 @@ import AzerothSpec.CreatureStats
 import AzerothSpec.Mitigation
 import AzerothSpec.DerivedTheorems
 import AzerothSpec.DerivedAxiomAudit
+import AzerothSpec.DerivedGen

@@ -74,6 +74,14 @@ the `side = spells` lines and
 `side = map` lines); the checked-in copy lives at
 `lean/goldens/coeff.jsonl`.
 
+`lake exe oracle derived` prints the derived-stats mitigation golden
+vectors (one JSON object per line) for the Rust vector DRTs
+(`vmangos-rs/crates/mangos-spells/tests/derived_lean_oracle.rs` for
+the `side = spells` lines and
+`vmangos-rs/crates/mangos-map/src/derived_oracle_tests.rs` for the
+`side = map` lines); the checked-in copy lives at
+`lean/goldens/derived.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
@@ -89,6 +97,7 @@ import AzerothSpec.ThreatGen
 import AzerothSpec.GateGen
 import AzerothSpec.HonorGen
 import AzerothSpec.CoeffGen
+import AzerothSpec.DerivedGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -105,7 +114,8 @@ def main (args : List String) : IO Unit := do
   | ["gate"] => emitGate
   | ["honor"] => emitHonor
   | ["coeff"] => emitCoeff
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat|gate|honor|coeff]")
+  | ["derived"] => emitDerived
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat|gate|honor|coeff|derived]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -142,4 +152,7 @@ where
       IO.println line
   emitCoeff : IO Unit := do
     for line in AzerothSpec.CoeffGen.coeffGoldenLines do
+      IO.println line
+  emitDerived : IO Unit := do
+    for line in AzerothSpec.DerivedGen.derivedGoldenLines do
       IO.println line

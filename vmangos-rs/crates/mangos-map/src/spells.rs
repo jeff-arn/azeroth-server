@@ -620,6 +620,12 @@ fn resist_multiplier_outcome(
     if negative { -resist_cnt } else { resist_cnt }
 }
 
+// Lean derived-stats mitigation DRT (JEF-446): a child module so the
+// private outcome fn diffs directly.
+#[cfg(test)]
+#[path = "derived_oracle_tests.rs"]
+mod derived_oracle_tests;
+
 #[cfg(test)]
 mod tests {
     use super::{next_delay_at_damage_ms, rage_reward_amount};
