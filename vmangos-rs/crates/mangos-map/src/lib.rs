@@ -250,6 +250,9 @@ mod timer_trace_tests;
 mod combat_oracle_tests;
 
 #[cfg(test)]
+mod coeff_oracle_tests;
+
+#[cfg(test)]
 mod aura_stack_tests;
 
 #[cfg(test)]
