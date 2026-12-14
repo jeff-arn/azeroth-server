@@ -1169,6 +1169,132 @@ theorems (`excCoe7_item_*`, `excCoe7_enchant_*`) stay
 theorems-only pins of the modeled C++ math until
 JEF-436 lands a Rust runtime. No new parity candidates.
 
+## Derived stats, armor, resistance mitigation (JEF-333)
+
+Inventory JEF-443 (t192): 27 pins P-DRV-1..27, 32 divergences
+EXC-DRV-1..32 incl 2 SEVERE (negatives reach vuln arm
+EXC-DRV-3; vuln victim-vs-caster level EXC-DRV-4), 7 unresolved
+U-DRV-1..7. Verdict: shared core `DerivedCore` + 3 families
+(`PlayerStats`/`CreatureStats`/`Mitigation`); E-operator new
+Lean math over CBT-9 table; talents arrive as auras/spellmods.
+Also flagged by the inventory: CBT-8 pin prose +
+`Combat.spellResistChance` doc claim victimSkillMax for C++
+too — code says caster (coordinator adjudication; DRV does not
+re-pin CBT-8). Average mitigation has NO C++ function: Tier-1
+truth is the CBT-9 table+roll+chance. DRT = golden vectors
+(pure fns, no time), all aura sums/levels/records explicit
+extraction inputs. Aura content + lifecycle stay with the AUR
+seam; CBT-8/9/10/11/15 formulas reused by reference, never
+re-pinned. Rust shorthands: `unit.rs`/`player.rs`/`creature.rs`
+= `mangos-entities/src/`, `aura.rs`/`damage.rs` =
+`mangos-map/src/spells/`, `entry.rs` = `mangos-spells/src/`,
+`ai.rs`/`spells.rs`/`procs.rs`/`inventory.rs` =
+`mangos-map/src/` unless noted. Theorems JEF-445, DRT JEF-446,
+gate JEF-447.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-DRV-1 | `apply_percent_mod_float_var` unit.rs:275-283 (-100->-99.99, mul/div) | `ApplyPercentModFloatVar` Util.h:167-172 (EXACT) | `AzerothSpec.DerivedCore.applyPercentModFloatVar` (`lean/AzerothSpec/DerivedCore.lean`) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-2 | `total_stat_value` unit.rs:836-846 (total_pct<=0->0; ((create+item_base+base_value)*base_pct+total_value)*total_pct) | `GetTotalStatValue` Unit.cpp:7990-8004 (EXACT modulo input mapping; EXC-DRV-31) | `totalStatValue` + `StatModGroup`, `handleStatModifier` (`DerivedCore.lean`) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-3 | stat aura routing aura.rs:394-442 (29 misc -2..4 TotalValue+display; 80 players-only misc -1..4 BasePct no display; 137 misc -1..4 TotalPct+percent display) | SpellAuras.cpp:4507-4566/4568-4585/4616-4644 (EXACT minus EXC-DRV-27) | `statAuraApplies`, `statAuraKind`, `applyStatAuraToGroup`, `statAuraDisplay` (`DerivedCore.lean`) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-4 | display halves aura.rs:353-364/:367-379; load seed player.rs:1883-1891 | Player.h:1538-1543; Player.cpp:6989-7006 (EXACT) | `applyStatBuffMod`, `applyStatPercentBuffMod` (`DerivedCore.lean`); seed halves in `EquippedBonuses.posStat/negStat` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-5 | `stat()` u32->float unit.rs:796-802 | `GetStat` Unit.h:390 (EXACT) | `statRead` (`DerivedCore.lean`) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-6 | item accumulation player.rs:636-731 (equip/broken/zero skips, types 0/1/3/4/5/6/7, armor, block, 6 resists, class-2 weapon routing) | Player.cpp:6916-6923/:6968-7135; ItemPrototype.h:29-35 (STRUCTURAL; EXC-DRV-16/17) | `AzerothSpec.PlayerStats.equippedBonusesOf` + `ItemRow`, `applyItemStat`, `weaponAttackSlot` (`lean/AzerothSpec/PlayerStats.lean`) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-7 | stat totals write player.rs:1877-1882 truncating i32 | StatSystem.cpp:89-96 (EXACT) | `playerStatField`, `composedStatField` (`PlayerStats.lean`) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-8 | player armor player.rs:1892-1894 (armor_base+agi*2.0) as i32 | StatSystem.cpp:127-146 (MATCH at identity; EXC-DRV-12) | `playerArmorField` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-9 | player resistances player.rs:1895-1904 holy->0 else trunc | StatSystem.cpp:116-125 (MATCH at identity; EXC-DRV-3/12) | `playerResistanceField` (EXC-DRV-28 at the def) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-10 | maxima player.rs:552-555/:559-561/:1839-1851/:1856-1869 | StatSystem.cpp:148-191 (EXACT; EXC-DRV-24) | `healthBonusFromStamina`, `manaBonusFromIntellect`, `playerMaxHealth`, `playerMaxPower` over `DerivedCore.healthModifierGroups`/`powerModifierGroups` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-11 | AP from stats unit.rs:995-1023 every class arm | StatSystem.cpp:193-306 (EXACT; EXC-DRV-19) | `attackPowerFromStats` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-12 | AP fields+total aura.rs:306-320; unit.rs:1029-1053 | Unit.cpp:7845-7892/:8137-8162; StatSystem.cpp:308-351 (EXACT; EXC-DRV-10/11) | `applyAttackPowerMod`, `apModFields`, `totalAttackPower` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-13 | min/max damage unit.rs:1060-1072 (AP/14*speed+weapon) | SpellCaster.cpp:1549-1556; StatSystem.cpp:353-437/:448-471 (MATCH at identity; EXC-DRV-18) | `calculateMinMaxDamage` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-14 | offhand gating player.rs:1945-1954 + ai.rs:4253 (spell 674) | StatSystem.cpp:345-347; SpellEffects.cpp:2549-2553 (STRUCTURAL; U-DRV-1, EXC-DRV-32) | `playerOffhandGate`, `botOffhandGate`, `dualWieldSpellId` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-15 | combat pct production player.rs:1639-1705 (bases, (lvl1,lvl60) lerp /59; parry 5.0 iff 3127; block 0) | Player.cpp:5187-5273; StatSystem.cpp:522-568/:598-631 (EXACT tables, FROZEN; EXC-DRV-5/6, U-DRV-1) | `combatPercentages` + `pctClassBase`, `dodgeRate`, `critRate`, `agiInterp` (EXC-DRV-13/14 at the def) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-16 | block value ai.rs:2679-2698 (player flat+str/20-1; creature lvl/2+str/20) | Player.cpp:5178-5185; Creature.h:229-232 (MATCH modulo PCT; EXC-DRV-15) | `PlayerStats.playerBlockValue`; `CreatureStats.creatureBlockValue` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-17 | level-up player.rs:2140-2200 (gains, creates, recompute, refill) | Player.cpp:3195-3246 (STRUCTURAL; EXC-DRV-30) | `levelUpHealthGain`, `levelUpManaGain`, `reportedManaGain`, `levelUpStatGain` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-18 | refresh topology player.rs:1809-1834, inventory.rs:1077-1087, aura.rs:645-653/:759-781/:1989/:2060 | Unit.cpp:7917-7971; Player.cpp:6916-6965 (STRUCTURAL; EXC-DRV-5/14) | `playerRefreshOrder` (topology as data) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-19 | creature create init creature.rs:769-880/:915-952 | Creature.cpp:1669-1735/:542-548 (EXACT non-pet; U-DRV-2/3) | `AzerothSpec.CreatureStats.spawnMaxHealth`/`createHealth`/`spawnMaxMana`/`spawnCurrent`/`weaponRange`/`offhandRange`/`createArmor`/`spawnPowerType` (`lean/AzerothSpec/CreatureStats.lean`) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-20 | creature refresh creature.rs:885-909 | StatSystem.cpp:684-718/:766-797 (EXACT; EXC-DRV-7/8/9) | `creatureStatField`, `creatureMaxHealth`, `creatureMaxMana`, `creatureArmorField`, `creatureApAfterRefresh`, `clsAttackPowerField` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-21 | creature 30pct rule ai.rs:4268-4292 (0.7+0.3*now/base) | StatSystem.cpp:872-947 (MATCH shape; EXC-DRV-20/21 both named at the factor, numbering per divergence list) | `creatureApNow`, `creatureApFactor`, `scaledRange` (EXC-DRV-29 at the factor) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-22 | armor formula entry.rs:730-737 | SpellCaster.cpp:850-874 (MATCH formula; EXC-DRV-1/2) | `AzerothSpec.Mitigation.armorReducedDamage` + `armorFraction` (`lean/AzerothSpec/Mitigation.lean`) | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-23 | melee armor site ai.rs:2832-2866 (roll->armor(attacker lvl)->dither) | Unit.cpp:1336-1347 (MATCH order; EXC-DRV-2/23) | `meleeArmorStep` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-24 | spell armor site damage.rs:1191-1198 (NORMAL + direct + >0, caster lvl) | SpellCaster.cpp:951-1010; SpellAuras.cpp:5675-5765 armor-free (MATCH; EXC-DRV-22) | `spellArmorApplies`, `spellArmorStep` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-25 | reconstitution procs.rs:2126-2132/:2407-2416 (Execute 26654 arm)/:2650-2658 | UnitAuraProcHandler.cpp:619/628/635/:948 (EXACT shape modulo EXC-DRV-1/2) | `armorReduced100`, `reconstitutedAmount`, `executeTakesTriggered` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-26 | chance-table chain spells.rs:547-621 + gate damage.rs:1211-1232 + signed rounding | Unit.cpp:1798-1828/:2536-2605/:1831-1870 (EXACT = CBT-9; EXC-DRV-3/4 + EXC-CBT-2/6 by ref) | `rustResistanceRead`, `rustResistChance` (CBT-8/10 by reference), `partialResistApplies`, `expectedResistFraction` (E-operator, new math), `averageMitigatedDamage` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+| P-DRV-27 | level caps (armor 75%+min1; chance [0,.75], vuln -.75; skill max(.,100); innate creature-only trunc; A=255L+1200, R=5L) | SpellCaster.cpp:603-646/:850-874 (CAP INVENTORY for JEF-445) | `armorCapFraction`, `vulnerabilityFloor`, `skillFloor`, `armorForCap`, `resistForCap` | — (JEF-445) | — (JEF-445) | — (JEF-446) |
+
+Derived-stats named exceptions (JEF-443; never silent drift;
+each is named at its exact definition): EXC-DRV-1 pen armor-term
+absent (`armorReducedDamage`, contrast
+`excDrv1CppArmorReducedDamage`); -2 armor float pipeline vs
+C++ u32 trunc (same def, contrast `excDrv2CppArmorReducedU32`);
+-3 SEVERE negatives reach vuln arm (`rustResistanceRead`,
+contrast `excDrv3CppClampedResistance`); -4 SEVERE vuln divisor
+victim-raw vs caster-effective (`rustVictimSkillMax`/
+`rustResistChance`); -5 pct fields frozen
+(`combatPercentages`, `playerRefreshOrder`); -6 blockpct always
+0 (`combatPercentages`); -7 creature/pet armor agi absent
+(`creatureArmorField`); -8 pet AP CLS vs 2*str-20
+(`clsAttackPowerField`); -9 creature AP stat-delta absent
+(`creatureApAfterRefresh`); -10 ranged-AP + AP-PCT auras absent
+(`applyAttackPowerMod`); -11 SPELLMOD_ATTACK_POWER absent (same
+def); -12 resist slots 83/142/101 + 182 term unmodeled
+(`playerArmorField`, `playerResistanceField`); -13 pct aura
+production unmodeled (`combatPercentages`,
+`creatureApAfterRefresh`); -14 spell-crit store absent
+(`combatPercentages`, `playerRefreshOrder`); -15 block PCT
+absent (`playerBlockValue`); -16 enchant/equip-spell/ammo/set
+absent (`equippedBonusesOf`); -17 weapon row-0-only (same def);
+-18 damage groups identity-only (`calculateMinMaxDamage`); -19
+druid forms absent (`attackPowerFromStats`); -20 disarm x0.4
+absent (`creatureApFactor`); -21 30pct omits AP mult
+(`creatureApNow`, contrast `excDrv21CppApNow`); -22
+IGNORE_ARMOR absent (`spellArmorApplies`); -23 elemental melee
+armored (`meleeArmorStep`); -24 max-power saturate vs wrap
+(`playerMaxPower`); -25 creature holy not forced 0
+(`creatureResistanceField`, contrast
+`excDrv25CppResistanceField`); -26 increase-HP/power specials
+(`preservePercentTrunc`); -27 Scorpid branch deferred
+(`statAuraApplies`); -28 resist display stores unwritten
+(`playerResistanceField`); -29 pet happiness melee absent
+(`creatureApFactor`); -30 level-up refill/sync absent
+(`levelUpStatGain`); -31 base_value register dead
+(`totalStatValue`); -32 dual-wield 674 sources disagree
+(`botOffhandGate` vs `playerOffhandGate`).
+
+Unresolved: U-DRV-1 spell IDs 3127/674 unverified (no DBC/DB in
+worktree; mechanisms verified — named at `dualWieldSpellId`/
+`parrySpellId`); U-DRV-2 pet create oracle unread (Rust pinned
+alone at `clsAttackPowerField`); U-DRV-3 power-type oracle
+unread (`spawnPowerType`); U-DRV-4 holy_res DB scan for
+EXC-DRV-25 absent; U-DRV-5 skill-value bodies CBT-owned
+(extraction inputs); U-DRV-6 mana regen out of scope; U-DRV-7
+melee-spell crit-bonus amounts left to damage-bonus seam.
+
+Slice JEF-444 (derived-stats model) landed the family model:
+`DerivedCore.lean` (390 lines: trunc/clamp atoms, percent
+register, 4-register group + total formula, stat-aura routing +
+display halves, modifier sums, percent preserve),
+`PlayerStats.lean` (798: item accumulation, field writes,
+maxima, AP/damage, offhand gates, percentages, block, level-up
+gains, refresh order), `CreatureStats.lean` (301: spawn create,
+refresh over spawn bases, 30% rule, creature block),
+`Mitigation.lean` (367: armor formula + sites + reconstitution,
+CBT-8/10 by-reference wrappers, partial-resist gate,
+E-operator, cap inventory) — 144 defs + 9 structures + 3
+inductives, no Mathlib imports (Mitigation imports
+`AzerothSpec.Combat` for CBT-8/9/10 by reference). `lake build`
+green (6510 jobs, zero warnings from the new files); ad-hoc
+axiom audit of every new declaration (156 printed): 66 on no
+axioms, 70 on [propext, Classical.choice, Quot.sound], 20 on
+[propext, Quot.sound]; zero forbidden axioms. 78 hand-computed
+evaluation probes agree (Rust unit-test composition values
+48/58/62.8/12, warrior AP 360, armor cap 16500->25, E-operator
+11/16 at chance 3/4 and 3/40 on the DoT arm by independent
+bucket counting, EXC-DRV-3 amplification -1/4 vs C++ clamp 0).
+EXC-DRV-1..32 all stay named at their exact definitions, none
+smoothed or closed. Theorems (JEF-445), vector DRT (JEF-446),
+and the gate leg with warning pins + audit unit (JEF-447)
+follow; `lean/ci.sh` untouched.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor

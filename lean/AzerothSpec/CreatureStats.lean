@@ -1,0 +1,301 @@
+import AzerothSpec.DerivedCore
+
+/-
+Creature derived stats — Lean 4 model (JEF-333, slice 2).
+
+Family (JEF-443 verdict): the creature production rules
+over the `AzerothSpec.DerivedCore` registers — spawn
+create initialization from the class-level row, the
+aura refresh over spawn bases, and the 30% weapon
+scaling rule, plus the pet arms that share those sites.
+Pins: P-DRV-19..21 and the creature half of P-DRV-16.
+Per-kind differences from `PlayerStats` are the reason
+for the split: armor has no agility term in Rust (C++
+adds 1x, EXC-DRV-7), attack power is the CLS row value
+rather than a stat formula, maxima grow from spawn
+bases with create deltas, and weapon damage scales by
+the 30% factor instead of `AP/14 * speed`.
+
+Pins: `docs/spec-mapping.md` (reqs P-DRV-1..27).
+VMaNGOS C++ is Tier 1 truth; definitions model the RUST
+behavior branch-for-branch, and divergences stay named
+exceptions (EXC-DRV-1..32) at the exact definitions they
+touch.
+
+Rust sources: `vmangos-rs/crates/mangos-entities/src/
+creature.rs` (create init, refresh, rates),
+`vmangos-rs/crates/mangos-map/src/ai.rs` (30% rule,
+block value).
+C++ oracle: `vmangos/src/game/Objects/Creature.cpp`,
+`vmangos/src/game/StatSystem.cpp`,
+`vmangos/src/game/Objects/Creature.h`
+(exact lines per definition).
+
+Idealizations: the `DerivedCore` header applies.
+Class-level rows, template multipliers, and rates are
+explicit extraction inputs. U-DRV-2 (pet create oracle
+in `Pet.cpp` unread) and U-DRV-3 (power-type oracle
+`SetInitCreaturePowerType` unread): the Rust pet and
+power-type rules are pinned alone where noted.
+U-DRV-6: mana regen is out of DRV scope and has no
+definition here.
+-/
+
+namespace AzerothSpec.CreatureStats
+
+open AzerothSpec.DerivedCore
+
+/-- `POWER_RAGE` index for the power-type rule (Rust
+`creature.rs:800-812` via `create_power`). -/
+def powerRage : Nat := 1
+
+/-- `POWER_ENERGY` index (Rust `creature.rs:789-799`). -/
+def powerEnergy : Nat := 3
+
+/-- Rank-to-rate index: 0 normal, 2 rare-elite,
+3 world boss, 4 rare, everything else elite slot 1
+(Rust `by_rank`, `creature.rs:93-103`). -/
+def rankIndex (rank : Nat) : Nat :=
+  match rank with
+  | 0 => 0
+  | 2 => 2
+  | 3 => 3
+  | 4 => 4
+  | _ => 1
+
+/-- One rank rate out of the five explicit rate inputs
+(normal, elite, rare-elite, world boss, rare). -/
+def rateByRank (r0 r1 r2 r3 r4 : Rat) (rank : Nat) : Rat :=
+  match rankIndex rank with
+  | 0 => r0
+  | 2 => r2
+  | 3 => r3
+  | 4 => r4
+  | _ => r1
+
+/-- `SetHealthPercent` shape: truncating
+`max * percent / 100` (Rust `set_percent`,
+`creature.rs:1122-1127`). -/
+def setPercent (max : Nat) (percent : Rat) : Nat :=
+  truncRatToNat ((max : Rat) * percent / 100)
+
+/-- Power type at spawn: mana rows keep mana (0),
+rogues (class 4) get energy, everything else rage
+(Rust `init_stats_for_level`, `creature.rs:779-812`).
+U-DRV-3: the C++ `SetInitCreaturePowerType` body was
+not read; this Rust rule is pinned alone. P-DRV-19. -/
+def spawnPowerType (clsMana : Nat) (classId : Nat) : Nat :=
+  if clsMana > 0 then 0
+  else if classId = 4 then powerEnergy
+  else powerRage
+
+/-- Spawn max health: rounded
+`hpRate * clsHealth * healthMultiplier`, at least `1`
+(Rust `creature.rs:815-823`; C++ `InitStatsForLevel`,
+`Creature.cpp:1669-1735` — EXACT non-pet path).
+P-DRV-19. -/
+def spawnMaxHealth (hpRate clsHealth healthMultiplier :
+    Rat) : Nat :=
+  max (roundRatToNat (hpRate * clsHealth * healthMultiplier)) 1
+
+/-- Create (base) health: rounded `hpRate * clsBase`,
+at least `1`, WITHOUT the template multiplier (Rust
+`creature.rs:825-827`). P-DRV-19. -/
+def createHealth (hpRate clsBaseHealth : Rat) : Nat :=
+  max (roundRatToNat (hpRate * clsBaseHealth)) 1
+
+/-- Spawn max mana: rounded `clsMana * manaMultiplier`,
+no floor (Rust `creature.rs:833-838`). P-DRV-19. -/
+def spawnMaxMana (clsMana manaMultiplier : Rat) : Nat :=
+  roundRatToNat (clsMana * manaMultiplier)
+
+/-- Current health/mana at spawn: full at percent `100`
+(the `f32` equality test), else the truncating percent
+(Rust `creature.rs:827-832,838-844`). P-DRV-19. -/
+def spawnCurrent (max : Nat) (percent : Rat) : Nat :=
+  if percent = 100 then max else setPercent max percent
+
+/-- Melee average damage: `cls * templateMult * rate`
+(Rust `creature.rs:847-850`). P-DRV-19. -/
+def damageAverage (clsDamage damageMultiplier
+    damageRate : Rat) : Rat :=
+  clsDamage * damageMultiplier * damageRate
+
+/-- Base weapon range around an average:
+`(avg - avg*var, avg + avg*var)` (Rust
+`creature.rs:850-862` main/ranged arms). P-DRV-19. -/
+def weaponRange (avg variance : Rat) : Rat × Rat :=
+  let v : Rat := avg * variance
+  (avg - v, avg + v)
+
+/-- Offhand base range: `((avg - var)/2, midpoint)` with
+`midpoint = (avg + var)/2` (Rust `creature.rs:856-859`,
+`f32::midpoint`). P-DRV-19. -/
+def offhandRange (avg variance : Rat) : Rat × Rat :=
+  let v : Rat := avg * variance
+  ((avg - v) / 2, (avg + v) / 2)
+
+/-- Create armor: `clsArmor * armorMultiplier`, kept as
+the exact product until the naked projection truncates
+it (Rust `creature.rs:877-880`). P-DRV-19. -/
+def createArmor (clsArmor armorMultiplier : Rat) : Rat :=
+  clsArmor * armorMultiplier
+
+/-- Naked spawn projection: create values truncate to
+the `i32` fields (Rust `apply_entry_tail`,
+`creature.rs:915-952` stat/resistance halves; C++
+resists `Creature.cpp:542-548`). P-DRV-19. -/
+def nakedField (create : Rat) : Int :=
+  truncRatToInt create
+
+/-- Creature resistance field at spawn: the template
+value truncates for EVERY school including holy (Rust
+`creature.rs:915-952`). EXC-DRV-25 (named here): C++
+forces creature holy to `0` on refresh
+(`StatSystem.cpp:744-751`); Rust writes the template
+holy value, so the divergence is data-dependent
+(U-DRV-4: sizing it needs the creature_template DB,
+absent from the worktree). -/
+def creatureResistanceField (templateRes : Rat) : Int :=
+  nakedField templateRes
+
+/-- C++ contrast for EXC-DRV-25: holy (school 1) forced
+to `0`, other schools as in Rust. NOT applied anywhere;
+it pins the divergence shape for the theorems slice. -/
+def excDrv25CppResistanceField (school : Nat)
+    (templateRes : Rat) : Int :=
+  if school = 1 then 0 else nakedField templateRes
+
+/-- Spawn/pet AP field: the CLS attack-power value
+verbatim (Rust spawn write `creature.rs:866-874`, pet
+write `:461-468`). EXC-DRV-8 (named here): C++ pets use
+`2*str - 20` / the entry-416 rule
+(`StatSystem.cpp:1019`) instead of the CLS value;
+U-DRV-2 covers the unread pet-create oracle. The
+modeled field is the Rust CLS passthrough for pets and
+non-pets alike. -/
+def clsAttackPowerField (clsAttackPower : Int) : Int :=
+  clsAttackPower
+
+/-- Refreshed creature stat field: composition with
+item base `0`, truncated (Rust `refresh_derived_stats`,
+`creature.rs:885-893`; C++ `UpdateStats`,
+`StatSystem.cpp:684-718` — EXACT). P-DRV-20. -/
+def creatureStatField (create : Rat) (g : StatModGroup) :
+    Int :=
+  truncRatToInt (totalStatValue create 0 g)
+
+/-- P-DRV-20 creature max health on refresh:
+`(spawnMax + totalValue + (stamField - createStam)*10)
+* totalPct`, floored at `1` (Rust `creature.rs:894-901`;
+C++ `Creature::UpdateMaxHealth`,
+`StatSystem.cpp:766-779` — EXACT; the C++ pet create
+term is inside the Rust spawn base). Stamina inputs are
+the refreshed field value and the create value. -/
+def creatureMaxHealth (spawnMax totalValue totalPct
+    staminaField createStamina : Rat) : Nat :=
+  let value : Rat :=
+    (spawnMax + totalValue
+      + (staminaField - createStamina) * 10) * totalPct
+  if value < 1 then 1 else truncRatToNat value
+
+/-- P-DRV-20 creature max mana on refresh: the
+intellect mirror at `15` per point, clamped at `0`
+instead of floored at `1` (Rust `creature.rs:902-909`;
+C++ `Creature::UpdateMaxPower`,
+`StatSystem.cpp:781-797` — EXACT). -/
+def creatureMaxMana (spawnMax totalValue totalPct
+    intellectField createIntellect : Rat) : Nat :=
+  let value : Rat :=
+    (spawnMax + totalValue
+      + (intellectField - createIntellect) * 15) * totalPct
+  if value < 0 then 0 else truncRatToNat value
+
+/-- Creature armor after refresh: the spawn create
+value, untouched (Rust `refresh_derived_stats` never
+writes armor, `creature.rs:885-909`). EXC-DRV-7 (named
+here): C++ adds a dynamic agility term on every refresh
+— 1x agility for creatures (`StatSystem.cpp:755-764`),
+1x/2x for pets (`:1003-1011`) — where Rust keeps the
+create armor verbatim; there is no agility input that
+could move this result. -/
+def creatureArmorField (createArmorValue : Rat) : Int :=
+  nakedField createArmorValue
+
+/-- Creature AP after a stat refresh: the spawn CLS
+value, untouched (Rust `refresh_derived_stats` writes
+no AP field). EXC-DRV-9 (named here): C++ folds the
+stat-delta AP bonus (current minus create
+`GetAttackPowerFromStrengthAndAgility`) into the mods
+halves (`StatSystem.cpp:831-845`); Rust has no such
+term, so a strength/agility aura never moves creature
+AP through this path. EXC-DRV-13 creature half (named
+here): the C++ live avoidance/crit aura sums
+(`Unit.cpp:2701-2775`) likewise have no refresh output
+in Rust (getter formulas stay EXC-CBT-10/11). -/
+def creatureApAfterRefresh (spawnAp : Int) : Int :=
+  spawnAp
+
+/-- Current AP for the 30% rule: spawn base plus both
+bucket halves, with NO multiplier (Rust `ap_now`,
+`ai.rs:4280`). EXC-DRV-21 (divergence-list numbering,
+named here): C++ feeds `GetTotalAttackPowerValue`,
+multiplier included (`Unit.cpp:8137-8162` via
+`StatSystem.cpp:917-921`); Rust omits the multiplier.
+The JEF-443 pin text swaps the EXC-DRV-20/21 numbers
+in a correction note; both divergences are named at
+`creatureApFactor` so neither reading is smoothed. -/
+def creatureApNow (baseAp modPos modNeg : Rat) : Rat :=
+  baseAp + modPos + modNeg
+
+/-- C++ contrast for EXC-DRV-21: the multiplier-scaled
+total (floored at `0` before scaling, as in
+`PlayerStats.totalAttackPower`). NOT applied anywhere. -/
+def excDrv21CppApNow (baseAp modPos modNeg mult : Rat) :
+    Rat :=
+  let s : Rat := baseAp + modPos + modNeg
+  if s < 0 then 0 else s * (1 + mult)
+
+/-- P-DRV-21 creature 30% factor: `0.7 + 0.3*now/base`,
+and `1` when the base is non-positive (Rust `factor`,
+`ai.rs:4281-4285`; C++ `UpdateDamagePhysical`,
+`StatSystem.cpp:872-947` — MATCH shape under `if dbAP`).
+EXC-DRV-20 (divergence-list numbering, named here): the
+C++ disarm arm scales `total_pct` by `0.4`
+(`StatSystem.cpp:906-911`); Rust applies this factor to
+the raw ranges with no disarm input and no modifier
+groups at all. EXC-DRV-29 (named here): the C++ pet
+melee happiness scaling (`StatSystem.cpp:1085-1099`,
+x1.25/x0.75) is absent — Rust happiness touches spell
+Done only (`damage.rs:211-224`), so no happiness input
+exists here. Decimals exact: `0.7 = 7/10`,
+`0.3 = 3/10`. -/
+def creatureApFactor (baseAp apNow : Rat) : Rat :=
+  if baseAp > 0 then 7 / 10 + 3 / 10 * (apNow / baseAp)
+  else 1
+
+/-- One weapon range under the 30% factor (Rust field
+writes, `ai.rs:4286-4292`, all three ranges alike).
+P-DRV-21. -/
+def scaledRange (range : Rat × Rat) (factor : Rat) :
+    Rat × Rat :=
+  (range.1 * factor, range.2 * factor)
+
+/-- Fallback ranges for a unit with no creature record
+(Rust `ai.rs:4276-4279`): main/ranged `(1, 2)`, offhand
+`(1/2, 1)`. -/
+def fallbackRanges : (Rat × Rat) × (Rat × Rat) × (Rat × Rat) :=
+  ((1, 2), (1 / 2, 1), (1, 2))
+
+/-- P-DRV-16 creature shield block value:
+`level/2 + trunc(strength/20)` with INTEGER level
+halving (Rust `unit_block_value` creature arm,
+`ai.rs:2694-2697`; C++ `Creature.h:229-232` — EXACT).
+The strength input is the extracted stat value; the
+Rust read path for it is CBT-owned. -/
+def creatureBlockValue (level : Nat) (strength : Rat) :
+    Nat :=
+  level / 2 + truncRatToNat (strength / 20)
+
+end AzerothSpec.CreatureStats
+

@@ -1,0 +1,798 @@
+import AzerothSpec.DerivedCore
+
+/-
+Player derived stats — Lean 4 model (JEF-333, slice 2).
+
+Family (JEF-443 verdict): the player production rules
+over the `AzerothSpec.DerivedCore` registers — equipped
+item accumulation, stat/armor/resistance field writes,
+health/power maxima, attack power from stats and its
+fields, min/max damage, offhand gating, the materialized
+combat percentages, block value, level-up gains, and the
+refresh order. Pins: P-DRV-6..18. Creature production
+differs per-kind (armor agility factor, CLS attack
+power, spawn bases, the 30% rule) and lives in
+`AzerothSpec.CreatureStats`; mitigation is a separate
+capped consumer stage in `AzerothSpec.Mitigation`.
+
+Pins: `docs/spec-mapping.md` (reqs P-DRV-1..27).
+VMaNGOS C++ is Tier 1 truth; definitions model the RUST
+behavior branch-for-branch, and divergences stay named
+exceptions (EXC-DRV-1..32) at the exact definitions they
+touch.
+
+Rust sources: `vmangos-rs/crates/mangos-entities/src/
+player.rs` (items, writes, maxima, percentages,
+level-up), `.../unit.rs` (AP, damage),
+`vmangos-rs/crates/mangos-map/src/spells/aura.rs`
+(AP buckets), `vmangos-rs/crates/mangos-map/src/ai.rs`
+(block value, bot offhand gate),
+`vmangos-rs/crates/mangos-map/src/inventory.rs`
+(equip hook).
+C++ oracle: `vmangos/src/game/StatSystem.cpp`,
+`vmangos/src/game/Objects/Player.cpp`,
+`vmangos/src/game/Objects/Unit.cpp`,
+`vmangos/src/game/Objects/SpellCaster.cpp`,
+`vmangos/src/game/Spells/SpellAuras.cpp`,
+`vmangos/src/game/Spells/SpellEffects.cpp`
+(exact lines per definition).
+
+Idealizations: the `DerivedCore` header applies. Item
+rows arrive post-prototype-lookup with the equip/broken
+gates as explicit flags; stat vectors use five explicit
+fields in stat order (strength, agility, stamina,
+intellect, spirit) instead of arrays. The Rust
+float-to-`i16` AP-field cast saturates (Rust `as`
+semantics) and is modeled by `toI16Saturating`.
+-/
+
+namespace AzerothSpec.PlayerStats
+
+open AzerothSpec.DerivedCore
+
+/-- `POWER_MANA` (Rust `unit.rs:148`). -/
+def powerMana : Nat := 0
+
+/-- `MAX_SPELL_SCHOOL` (Rust `unit.rs:159`): schools
+0 normal/armor, 1 holy, 2 fire, 3 nature, 4 frost,
+5 shadow, 6 arcane. -/
+def maxSpellSchool : Nat := 7
+
+/-- Holy school id (Rust literal `1` at
+`player.rs:1897`). -/
+def schoolHoly : Nat := 1
+
+/-- `EQUIPMENT_SLOT_END` (Rust `player.rs:66`). -/
+def equipmentSlotEnd : Nat := 19
+
+/-- Dual-wield passive spell id (Rust literal `674` at
+`player.rs:1945-1949` and `ai.rs:4253`; C++ mechanism
+`EffectDualWield`, `SpellEffects.cpp:2549-2553`).
+U-DRV-1: the id itself is unverified — no spell DBC or
+world DB is in the worktree; the C++ flag mechanism is
+verified. P-DRV-14. -/
+def dualWieldSpellId : Nat := 674
+
+/-- Parry passive spell id (Rust literal `3127` at
+`player.rs:1692-1699`). U-DRV-1 as at
+`dualWieldSpellId`. P-DRV-15. -/
+def parrySpellId : Nat := 3127
+
+/-- Five stat values in stat order (strength, agility,
+stamina, intellect, spirit), standing in for the Rust
+`[f32; MAX_STATS]` arrays. -/
+structure StatVec where
+  strength : Rat
+  agility : Rat
+  stamina : Rat
+  intellect : Rat
+  spirit : Rat
+deriving DecidableEq
+
+/-- All-zero stat vector (Rust array default). -/
+def statVecZero : StatVec :=
+  ⟨0, 0, 0, 0, 0⟩
+
+/-- Stat-vector component by stat index (out-of-range
+indexes read the spirit slot; callers supply `0..4`). -/
+def statVecAt (v : StatVec) (stat : Nat) : Rat :=
+  match stat with
+  | 0 => v.strength
+  | 1 => v.agility
+  | 2 => v.stamina
+  | 3 => v.intellect
+  | _ => v.spirit
+
+/-- Add `val` to one stat-vector component (indexes
+past 3 land in spirit, as in `statVecAt`). -/
+def statVecAdd (v : StatVec) (stat : Nat) (val : Rat) :
+    StatVec :=
+  match stat with
+  | 0 => { v with strength := v.strength + val }
+  | 1 => { v with agility := v.agility + val }
+  | 2 => { v with stamina := v.stamina + val }
+  | 3 => { v with intellect := v.intellect + val }
+  | _ => { v with spirit := v.spirit + val }
+
+/-- Seven resistance values in school order (0 armor,
+1 holy, 2 fire, 3 nature, 4 frost, 5 shadow, 6 arcane),
+standing in for `[f32; MAX_SPELL_SCHOOL]`. -/
+structure ResistVec where
+  normal : Rat
+  holy : Rat
+  fire : Rat
+  nature : Rat
+  frost : Rat
+  shadow : Rat
+  arcane : Rat
+deriving DecidableEq
+
+/-- All-zero resistance vector. -/
+def resistVecZero : ResistVec :=
+  ⟨0, 0, 0, 0, 0, 0, 0⟩
+
+/-- Resistance component by school (out-of-range reads
+arcane; callers supply `0..6`). -/
+def resistVecAt (v : ResistVec) (school : Nat) : Rat :=
+  match school with
+  | 0 => v.normal
+  | 1 => v.holy
+  | 2 => v.fire
+  | 3 => v.nature
+  | 4 => v.frost
+  | 5 => v.shadow
+  | _ => v.arcane
+
+/-- Add `val` to one resistance component. -/
+def resistVecAdd (v : ResistVec) (school : Nat)
+    (val : Rat) : ResistVec :=
+  match school with
+  | 0 => { v with normal := v.normal + val }
+  | 1 => { v with holy := v.holy + val }
+  | 2 => { v with fire := v.fire + val }
+  | 3 => { v with nature := v.nature + val }
+  | 4 => { v with frost := v.frost + val }
+  | 5 => { v with shadow := v.shadow + val }
+  | _ => { v with arcane := v.arcane + val }
+
+/-- One prototype stat entry (extraction input; Rust
+`proto.stats` at `player.rs:656`). -/
+structure ItemStat where
+  statType : Nat
+  value : Int
+deriving DecidableEq
+
+/-- One equipped-row prototype view (extraction input:
+the equip-range and broken gates plus every field
+`equipped_bonuses_from_rows` reads, `player.rs:636-731`).
+`damageMin0/damageMax0` are damage row 0 only. -/
+structure ItemRow where
+  inEquipRange : Bool
+  broken : Bool
+  stats : List ItemStat
+  armor : Int
+  block : Int
+  holyRes : Int
+  fireRes : Int
+  natureRes : Int
+  frostRes : Int
+  shadowRes : Int
+  arcaneRes : Int
+  itemClass : Nat
+  inventoryType : Nat
+  slot : Nat
+  damageMin0 : Rat
+  damageMax0 : Rat
+  delay : Nat
+deriving DecidableEq
+
+/-- The retained item aggregates (Rust `EquippedBonuses`,
+`player.rs:567-588`). Weapon ranges and attack times use
+three explicit slots: 0 main, 1 off, 2 ranged. -/
+structure EquippedBonuses where
+  statBase : StatVec
+  posStat : StatVec
+  negStat : StatVec
+  healthBase : Rat
+  manaBase : Rat
+  armorBase : Rat
+  resistBase : ResistVec
+  blockFlat : Rat
+  weaponMain : Rat × Rat
+  weaponOff : Rat × Rat
+  weaponRanged : Rat × Rat
+  attackTimeMain : Rat
+  attackTimeOff : Rat
+  attackTimeRanged : Rat
+  hasOffhandWeapon : Bool
+deriving DecidableEq
+
+/-- Empty aggregates (Rust `EquippedBonuses::default`,
+`player.rs:590-606`: fists `(1, 2)`, attack times
+`2000`). Also the no-prototype-table result. -/
+def equippedBonusesDefault : EquippedBonuses :=
+  ⟨statVecZero, statVecZero, statVecZero, 0, 0, 0,
+    resistVecZero, 0, (1, 2), (1, 2), (1, 2), 2000, 2000,
+    2000, false⟩
+
+/-- Add one stat to the base sum and the sign-picked
+display half (Rust `add_stat`, `player.rs:608-616`;
+the item-side half of P-DRV-4). -/
+def equippedAddStat (b : EquippedBonuses) (stat : Nat)
+    (val : Rat) : EquippedBonuses :=
+  let b := { b with statBase := statVecAdd b.statBase stat val }
+  if val > 0 then
+    { b with posStat := statVecAdd b.posStat stat val }
+  else
+    { b with negStat := statVecAdd b.negStat stat val }
+
+/-- One prototype stat entry's contribution: zero values
+skip; types 0/1 feed mana/health, 3/4/5/6/7 feed
+agility/strength/intellect/spirit/stamina, everything
+else drops (Rust `player.rs:656-672`; C++
+`ItemPrototype.h:29-35` ids match). P-DRV-6. -/
+def applyItemStat (b : EquippedBonuses) (s : ItemStat) :
+    EquippedBonuses :=
+  if s.value = 0 then b
+  else
+    let val : Rat := (s.value : Rat)
+    match s.statType with
+    | 0 => { b with manaBase := b.manaBase + val }
+    | 1 => { b with healthBase := b.healthBase + val }
+    | 3 => equippedAddStat b statAgility val
+    | 4 => equippedAddStat b statStrength val
+    | 5 => equippedAddStat b statIntellect val
+    | 6 => equippedAddStat b statSpirit val
+    | 7 => equippedAddStat b statStamina val
+    | _ => b
+
+/-- Weapon attack slot for a class-2 row: ranged slot
+17 counts as ranged only for inventory types 15/25/26,
+slot 16 is offhand, everything else main (Rust
+`player.rs:700-707`). P-DRV-6. -/
+def weaponAttackSlot (slot inventoryType : Nat) : Nat :=
+  let rangedWeapon : Bool :=
+    inventoryType = 15 || inventoryType = 25
+      || inventoryType = 26
+  if slot = 17 && rangedWeapon then 2
+  else if slot = 16 then 1 else 0
+
+/-- Store a weapon damage range in one attack slot. -/
+def setWeaponDamage (b : EquippedBonuses) (att : Nat)
+    (range : Rat × Rat) : EquippedBonuses :=
+  match att with
+  | 1 => { b with weaponOff := range }
+  | 2 => { b with weaponRanged := range }
+  | _ => { b with weaponMain := range }
+
+/-- Store a weapon delay by EQUIPMENT slot (15 main,
+16 off, 17 ranged), not by attack slot (Rust
+`player.rs:716-727`). P-DRV-6. -/
+def setAttackTime (b : EquippedBonuses) (slot : Nat)
+    (delay : Rat) : EquippedBonuses :=
+  match slot with
+  | 15 => { b with attackTimeMain := delay }
+  | 16 => { b with attackTimeOff := delay }
+  | 17 => { b with attackTimeRanged := delay }
+  | _ => b
+
+/-- One row's full contribution: stat entries, nonzero
+armor/block, the six magic resists, and the class-2
+weapon routing (Rust `player.rs:673-729`). A row-0 max
+of `0` leaves the slot's range untouched; slot 16 sets
+the offhand flag even then. P-DRV-6. -/
+def applyItemRow (b : EquippedBonuses) (r : ItemRow) :
+    EquippedBonuses :=
+  let b := r.stats.foldl applyItemStat b
+  let b :=
+    if r.armor ≠ 0 then
+      { b with armorBase := b.armorBase + (r.armor : Rat) }
+    else b
+  let b :=
+    if r.block ≠ 0 then
+      { b with blockFlat := b.blockFlat + (r.block : Rat) }
+    else b
+  let addRes (b : EquippedBonuses) (school : Nat)
+      (res : Int) : EquippedBonuses :=
+    if res ≠ 0 then
+      { b with resistBase :=
+        resistVecAdd b.resistBase school (res : Rat) }
+    else b
+  let b := addRes b 1 r.holyRes
+  let b := addRes b 2 r.fireRes
+  let b := addRes b 3 r.natureRes
+  let b := addRes b 4 r.frostRes
+  let b := addRes b 5 r.shadowRes
+  let b := addRes b 6 r.arcaneRes
+  if r.itemClass ≠ 2 then b
+  else
+    let att := weaponAttackSlot r.slot r.inventoryType
+    let b :=
+      if r.damageMax0 ≠ 0 then
+        setWeaponDamage b att (r.damageMin0, r.damageMax0)
+      else b
+    let b :=
+      if r.slot = 16 then { b with hasOffhandWeapon := true }
+      else b
+    if r.delay > 0 then setAttackTime b r.slot (r.delay : Rat)
+    else b
+
+/-- P-DRV-6 item accumulation over the equipped rows:
+out-of-range and broken rows contribute nothing, the
+rest fold in row order (Rust `equipped_bonuses_from_rows`,
+`player.rs:636-731`; C++ gates `Player.cpp:6916-6923`,
+`_ApplyItemBonuses` `:6968-7135` — STRUCTURAL).
+EXC-DRV-16 (named here): the C++ enchantment,
+equip-spell, ammo, and item-set channels
+(`Player.cpp:6931-6953,11723`) have no Rust input —
+`ItemRow` has no field that could carry them (Rust
+documents the same gap at `player.rs:1707-1712`).
+EXC-DRV-17 (named here): only damage row 0 is read and
+no per-row school is kept, where C++ walks every damage
+row (`Player.cpp:7048-7070`). With `hasTable = false`
+the result is the default, as in Rust. -/
+def equippedBonusesOf (rows : List ItemRow)
+    (hasTable : Bool) : EquippedBonuses :=
+  if !hasTable then equippedBonusesDefault
+  else
+    rows.foldl
+      (fun b r =>
+        if !r.inEquipRange || r.broken then b
+        else applyItemRow b r)
+      equippedBonusesDefault
+
+/-- P-DRV-7 stat totals write: the composed total
+truncates to the `i32` stat field (Rust
+`apply_stat_bonuses`, `player.rs:1877-1882`; C++
+`UpdateAllStats` loop, `StatSystem.cpp:89-96` —
+EXACT). -/
+def playerStatField (total : Rat) : Int :=
+  truncRatToInt total
+
+/-- Composed player stat field for one stat: P-DRV-2
+composition over the item base, then the P-DRV-7
+truncation. -/
+def composedStatField (create itemBase : Rat)
+    (g : StatModGroup) : Int :=
+  playerStatField (totalStatValue create itemBase g)
+
+/-- P-DRV-8 player armor field: truncating
+`armorBase + agility * 2` with the POST-WRITE agility
+field value (Rust `player.rs:1892-1894`; C++
+`Player::UpdateArmor`, `StatSystem.cpp:127-146` —
+MATCH at identity). EXC-DRV-12 (named here): C++ adds
+the aura-182 intellect-percent dynamic term and routes
+through the full resistance group; Rust has no 182
+input and no group, so both agree only at identity
+groups and no 182 aura. -/
+def playerArmorField (armorBase agility : Rat) : Int :=
+  truncRatToInt (armorBase + agility * 2)
+
+/-- P-DRV-9 player resistance field: holy writes `0`,
+every other school writes the truncating item base
+(Rust `player.rs:1895-1904`; C++
+`StatSystem.cpp:116-125` — MATCH at identity).
+EXC-DRV-12 (named here): the C++ resistance aura slots
+83 BASE_VALUE, 142 BASE_PCT, 101 TOTAL_PCT
+(`SpellAuras.cpp:4452-4489`) are unmodeled — Rust folds
+only aura 22 at read (see `Mitigation`), so this field
+never sees them. EXC-DRV-28 (named here): the C++
+resist buff-mod display stores (`Player.h:1546-1549`)
+are never written in Rust; this write is the whole
+Rust resistance-field surface. The negative-resistance
+half of this pin (EXC-DRV-3) lives at the read in
+`Mitigation.rustResistanceRead`. -/
+def playerResistanceField (school : Nat) (base : Rat) :
+    Int :=
+  if school = schoolHoly then 0 else truncRatToInt base
+
+/-- Health bonus from stamina: the first 20 count once,
+the rest tenfold (Rust `health_bonus_from_stamina`,
+`player.rs:552-555`; C++ `StatSystem.cpp:148-153` —
+EXACT). P-DRV-10. -/
+def healthBonusFromStamina (stamina : Rat) : Rat :=
+  let base : Rat := if stamina < 20 then stamina else 20
+  base + (stamina - base) * 10
+
+/-- Mana bonus from intellect: the first 20 count once,
+the rest fifteenfold (Rust `mana_bonus_from_intellect`,
+`player.rs:559-561`; C++ `StatSystem.cpp:155-161` —
+EXACT). P-DRV-10. -/
+def manaBonusFromIntellect (intellect : Rat) : Rat :=
+  let base : Rat := if intellect < 20 then intellect else 20
+  base + (intellect - base) * 15
+
+/-- P-DRV-10 player max health:
+`(healthBase + create + totalValue + staminaBonus)
+* totalPct`, floored at `1` by the `value < 1 -> 1`
+test (Rust `update_max_health`, `player.rs:1839-1851`;
+C++ `UpdateMaxHealth`, `StatSystem.cpp:164-174` —
+EXACT; the C++ BASE_PCT register is sourceless `1`, as
+is the Rust omission). `(totalValue, totalPct)` is
+`healthModifierGroups`. -/
+def playerMaxHealth (healthBase create : Rat)
+    (totalValue totalPct stamina : Rat) : Nat :=
+  let value : Rat :=
+    (healthBase + create + totalValue
+      + healthBonusFromStamina stamina) * totalPct
+  if value < 1 then 1 else truncRatToNat value
+
+/-- Create-time power (Rust `create_power`,
+`unit.rs:782-789`): mana takes the create mana, rage
+(1) is `1000`, energy (3) is `100`, else `0`. -/
+def createPower (power createMana : Nat) : Nat :=
+  if power = 0 then createMana
+  else if power = 1 then 1000
+  else if power = 3 then 100
+  else 0
+
+/-- P-DRV-10 player max power:
+`(base + create + totalValue + bonus) * totalPct` cast
+to `u32`, where the intellect bonus applies only to
+mana with positive create (Rust `update_max_power`,
+`player.rs:1856-1869`; C++ `UpdateMaxPower`,
+`StatSystem.cpp:176-191` — EXACT modulo EXC-DRV-24).
+EXC-DRV-24 (named here): a negative product saturates
+to `0` under the Rust `as u32` cast, where the C++
+`uint32(value)` cast wraps huge; this definition is the
+Rust saturation. `base` is the item mana base for mana
+and `0` otherwise (caller shape, `player.rs:1824-1831`). -/
+def playerMaxPower (power : Nat) (base : Rat)
+    (create : Nat) (totalValue totalPct intellect : Rat) :
+    Nat :=
+  let bonus : Rat :=
+    if power = powerMana && create > 0 then
+      manaBonusFromIntellect intellect
+    else 0
+  truncRatToNat
+    ((base + (create : Rat) + totalValue + bonus) * totalPct)
+
+/-- P-DRV-11 attack power from stats, every class arm
+(Rust `attack_power_from_stats`, `unit.rs:995-1023`;
+C++ `GetAttackPowerFromStrengthAndAgility`,
+`StatSystem.cpp:193-306` — EXACT incl. the `-20`/`-10`
+constants). Classes: 1 warrior, 2 paladin, 3 hunter,
+4 rogue, 5 priest, 7 shaman, 8 mage, 9 warlock,
+11 druid. EXC-DRV-19 (named here): the C++ druid form
+arms and Predatory Strikes (`StatSystem.cpp:207-297`)
+are absent — Rust takes the caster-form defaults
+(ranged druid joins the fallthrough, melee druid is
+`str*2 - 20`), and so does this definition; there is
+no form input that could select another arm. -/
+def attackPowerFromStats (classId level strength agility :
+    Rat) (ranged : Bool) : Rat :=
+  if ranged then
+    if classId = 3 then level * 2 + agility * 2 - 10
+    else if classId = 4 || classId = 1 then
+      level + agility - 10
+    else agility - 10
+  else
+    if classId = 1 || classId = 2 then
+      level * 3 + strength * 2 - 20
+    else if classId = 4 || classId = 3 then
+      level * 2 + strength + agility - 20
+    else if classId = 7 then level * 2 + strength * 2 - 20
+    else if classId = 11 then strength * 2 - 20
+    else if classId = 8 || classId = 5 || classId = 9 then
+      strength - 10
+    else 0
+
+/-- The Rust float-to-`i16` field cast: truncate toward
+zero, saturate to `[-32768, 32767]` (Rust `as`
+semantics at `aura.rs:313-317`). -/
+def toI16Saturating (q : Rat) : Int :=
+  let t : Int := truncRatToInt q
+  if t < -32768 then -32768
+  else if t > 32767 then 32767
+  else t
+
+/-- Signed AP bucket pair, positive first (Rust
+`attack_power_mods[2]`; bucket index is `!positive`,
+`aura.rs:306-312`). -/
+structure ApBuckets where
+  positive : Rat
+  negative : Rat
+deriving DecidableEq
+
+/-- All-zero AP buckets. -/
+def apBucketsZero : ApBuckets :=
+  ⟨0, 0⟩
+
+/-- P-DRV-12 melee AP bucket write: the holder-sign
+bucket gains/loses the amount, and BOTH buckets rewrite
+their `i16` field halves (Rust `apply_attack_power_mod`,
+`aura.rs:306-320`, melee flat subset; C++
+`HandleAttackPowerModifier`, `Unit.cpp:7845-7871`).
+EXC-DRV-10 (named here): the C++ ranged-AP and AP-PCT
+aura arms (`SpellAuras.cpp:5034-5080`) are absent — this
+write touches only the melee buckets and the melee mods
+field, so ranged AP never moves under an AP aura.
+EXC-DRV-11 (named here): the C++ `SPELLMOD_ATTACK_POWER`
+scaling on apply (`SpellAuras.cpp:5024-5028`) is absent;
+the amount lands unscaled, and no spellmod input exists
+here that could scale it. -/
+def applyAttackPowerMod (b : ApBuckets) (positive : Bool)
+    (amount : Int) (apply : Bool) : ApBuckets :=
+  let delta : Rat :=
+    if apply then (amount : Rat) else -(amount : Rat)
+  if positive then { b with positive := b.positive + delta }
+  else { b with negative := b.negative + delta }
+
+/-- The two `i16` AP-mods field halves for a bucket pair
+(Rust `aura.rs:313-319`; C++ field writes
+`StatSystem.cpp:308-351`). P-DRV-12. -/
+def apModFields (b : ApBuckets) : Int × Int :=
+  (toI16Saturating b.positive, toI16Saturating b.negative)
+
+/-- Base AP field write: truncating `i32` (Rust
+`apply_weapon_state`, `player.rs:1931-1938`; C++
+`StatSystem.cpp:308-351`). P-DRV-12. -/
+def attackPowerField (ap : Rat) : Int :=
+  truncRatToInt ap
+
+/-- P-DRV-12 total attack power: base field plus both
+`i16` halves, floored at `0`, scaled by `1 + mult`
+(Rust `total_attack_power`, `unit.rs:1029-1053`; C++
+`GetTotalAttackPowerValue`, `Unit.cpp:8137-8162` —
+EXACT on the active post-1.8.4 multiplier arm). `att`
+selects the field triple in Rust (2 ranged, else
+melee; offhand shares melee); the three field values
+arrive extracted here, so selection is the caller's.
+EXC-DRV-10 rides at `applyAttackPowerMod`: the ranged
+triple's mods halves have no aura writer. -/
+def totalAttackPower (baseField posHalf negHalf : Int)
+    (mult : Rat) : Rat :=
+  let ap : Int := baseField + posHalf + negHalf
+  if ap < 0 then 0 else (ap : Rat) * (1 + mult)
+
+/-- Weapon range and attack time for one attack slot
+from the retained aggregates (0 main, 1 off, else
+ranged; Rust indexing at `unit.rs:1063-1071`). -/
+def weaponRangeOf (b : EquippedBonuses) (att : Nat) :
+    Rat × Rat :=
+  match att with
+  | 1 => b.weaponOff
+  | 2 => b.weaponRanged
+  | _ => b.weaponMain
+
+/-- Attack-time field (raw delay times attack-speed
+pct, Rust `apply_weapon_state`, `player.rs:1913-1928`)
+for one attack slot. -/
+def attackTimeOf (b : EquippedBonuses) (att : Nat) : Rat :=
+  match att with
+  | 1 => b.attackTimeOff
+  | 2 => b.attackTimeRanged
+  | _ => b.attackTimeMain
+
+/-- P-DRV-13 player min/max damage at identity damage
+groups: `AP/14 * (ms/1000) + weapon` per end, the
+non-normalized AP multiplier (Rust
+`calculate_min_max_damage`, `unit.rs:1060-1072`; C++
+`GetAPMultiplier` non-normalized arm,
+`SpellCaster.cpp:1549-1556`, inside
+`CalculateMinMaxDamage`, `StatSystem.cpp:353-437` —
+MATCH at identity groups). EXC-DRV-18 (named here):
+the C++ damage aura groups, shapeshift weapon
+override, ammo-DPS term, and broken-weapon arms all
+contribute their identities in Rust — there are no
+group inputs that could move this result. -/
+def calculateMinMaxDamage (totalAp attackTimeMs
+    weaponMin weaponMax : Rat) : Rat × Rat :=
+  let baseValue : Rat := totalAp / 14 * (attackTimeMs / 1000)
+  (baseValue + weaponMin, baseValue + weaponMax)
+
+/-- P-DRV-14 player-side offhand gate: the dual-wield
+passive in the LEARNED spell list and an offhand weapon
+(Rust `apply_weapon_state`, `player.rs:1945-1954`; C++
+`CanDualWield() && HaveOffhandWeapon()`,
+`StatSystem.cpp:345-347` — STRUCTURAL, id U-DRV-1).
+EXC-DRV-32 rides at `botOffhandGate`. -/
+def playerOffhandGate (learned674 hasOffhand : Bool) :
+    Bool :=
+  learned674 && hasOffhand
+
+/-- P-DRV-14 bot-side offhand gate: the same passive in
+the BOT spellbook and the retained offhand flag (Rust
+`refresh_weapon_damage_fields`, `ai.rs:4253`).
+EXC-DRV-32 (named here): the two 674 checks read
+different spell-knowledge sources (learned list vs bot
+spellbook), so the player refresh and the bot refresh
+can disagree on the same unit; both gates are modeled
+separately and neither is smoothed into the other. -/
+def botOffhandGate (botKnows674 hasOffhandWeapon : Bool) :
+    Bool :=
+  hasOffhandWeapon && botKnows674
+
+/-- Dodge/crit class base additions (Rust `class_base`,
+`player.rs:1644-1653`; the C++ adds live in
+`StatSystem.cpp:522-568,598-631`). P-DRV-15. Decimals
+exact: `0.9 = 9/10`, `3.2 = 16/5`, `0.7 = 7/10`,
+`1.7 = 17/10`. -/
+def pctClassBase (classId : Nat) : Rat :=
+  match classId with
+  | 11 => 9 / 10
+  | 8 => 16 / 5
+  | 2 => 7 / 10
+  | 5 => 3
+  | 7 => 17 / 10
+  | 9 => 2
+  | _ => 0
+
+/-- Dodge agility divisors at levels 1 and 60 (Rust
+`dodge_rate`, `player.rs:1654-1666`; C++
+`GetDodgeFromAgility`, `Player.cpp:5231-5273` — EXACT
+tables). P-DRV-15. -/
+def dodgeRate (classId : Nat) : Rat × Rat :=
+  match classId with
+  | 2 => (23 / 5, 20)
+  | 7 => (23 / 5, 20)
+  | 11 => (23 / 5, 20)
+  | 8 => (129 / 10, 20)
+  | 4 => (11 / 10, 29 / 2)
+  | 3 => (9 / 5, 53 / 2)
+  | 5 => (11, 20)
+  | 9 => (42 / 5, 20)
+  | 1 => (39 / 10, 20)
+  | _ => (0, 0)
+
+/-- Melee-crit agility divisors: rogue and hunter split
+from dodge, every other class reuses the dodge row
+(Rust `crit_rate`, `player.rs:1667-1673`; C++
+`GetMeleeCritFromAgility`, `Player.cpp:5187-5229`).
+P-DRV-15. -/
+def critRate (classId : Nat) : Rat × Rat :=
+  match classId with
+  | 4 => (11 / 5, 29)
+  | 3 => (7 / 2, 53)
+  | _ => dodgeRate classId
+
+/-- Agility-over-lerped-rate quotient: `0` on the
+`(0, 0)` row, else `agi / (r1*(60-L)/59 + r60*(L-1)/59)`
+(Rust `interp`, `player.rs:1681-1687`). A zero lerped
+divisor off the zero row follows the `Rat` division
+convention; the table rows keep it positive on
+`1 ≤ L ≤ 60`. P-DRV-15. -/
+def agiInterp (agility level : Rat) (rates : Rat × Rat) :
+    Rat :=
+  if rates.1 = 0 && rates.2 = 0 then 0
+  else agility
+    / (rates.1 * (60 - level) / 59
+      + rates.2 * (level - 1) / 59)
+
+/-- The five materialized percentage fields (Rust field
+writes at `player.rs:1700-1704`). -/
+structure CombatPercentages where
+  dodge : Rat
+  parry : Rat
+  block : Rat
+  crit : Rat
+  rangedCrit : Rat
+deriving DecidableEq
+
+/-- P-DRV-15 combat percentage production at
+materialize: class base plus the agility quotient,
+floored at `0`; parry `5` iff the parry passive is
+known; block `0`; ranged crit copies melee crit (Rust
+`init_combat_percentages`, `player.rs:1639-1705`; C++
+tables above — EXACT tables).
+EXC-DRV-5 (named here): these fields are FROZEN after
+materialize — `player.rs:1700-1704` are their sole
+writers, where C++ refreshes them in the
+`StatSystem.cpp:505-631` cascades on every stat change.
+EXC-DRV-6 (named here): player block percent is always
+`0` (see also `ai.rs:2663`), where C++ produces it at
+`StatSystem.cpp:505-520` plus `EffectBlock`.
+EXC-DRV-13 (named here): the C++ avoidance/crit percent
+aura refreshes (aura ids 47/49/51/52,
+`SpellAuras.cpp:4839-4905`) have no production input —
+no aura sum reaches this definition (the getter-side
+formulas stay EXC-CBT-10/11).
+EXC-DRV-14 (named here): there is no spell-crit percent
+store at all — Rust sums it live per cast
+(`damage.rs:2522-2563`) where C++ maintains
+`m_modSpellCritChance` (`Unit.cpp:2866-2883`); hence no
+spell-crit field in `CombatPercentages` (the chance
+formula gap stays EXC-CBT-5). -/
+def combatPercentages (classId : Nat) (level agility : Rat)
+    (knowsParry : Bool) : CombatPercentages :=
+  let dodge : Rat :=
+    max (pctClassBase classId
+      + agiInterp agility level (dodgeRate classId)) 0
+  let crit : Rat :=
+    max (pctClassBase classId
+      + agiInterp agility level (critRate classId)) 0
+  ⟨dodge, if knowsParry then 5 else 0, 0, crit, crit⟩
+
+/-- P-DRV-16 player shield block value at pct identity:
+`flat + strength/20 - 1`, floored at `0` by the cast
+guard (Rust `unit_block_value` player arm,
+`ai.rs:2679-2698`; C++ `GetShieldBlockValue`,
+`Player.cpp:5178-5185` — MATCH modulo PCT).
+EXC-DRV-15 (named here): the C++ block-value PCT
+multiplier is absent in Rust, so no pct input exists
+here. The creature arm is in `CreatureStats`. -/
+def playerBlockValue (flat strength : Rat) : Nat :=
+  let value : Rat := flat + strength / 20 - 1
+  if value < 0 then 0 else truncRatToNat value
+
+/-- P-DRV-17 level-up health gain: create-health delta
+plus the truncating stamina-bonus delta, `0` when
+either info row is missing (Rust `give_level`,
+`player.rs:2140-2148`; C++ `GiveLevel` core,
+`Player.cpp:3195-3246` — STRUCTURAL). Stamina inputs
+are the create values before/after re-basing; the
+result is the signed packet gain before the caller's
+`as u32` wrap. EXC-DRV-30 rides at
+`levelUpStatGain`. -/
+def levelUpHealthGain (hasRows : Bool)
+    (newBaseHealth createHealth : Int)
+    (newStamina createStamina : Rat) : Int :=
+  if !hasRows then 0
+  else (newBaseHealth - createHealth)
+    + truncRatToInt (healthBonusFromStamina newStamina
+      - healthBonusFromStamina createStamina)
+
+/-- P-DRV-17 level-up mana gain: the intellect mirror
+(Rust `player.rs:2149-2157`). The caller zeroes it for
+non-mana power types; that gate is `reportedManaGain`. -/
+def levelUpManaGain (hasRows : Bool)
+    (newBaseMana createMana : Int)
+    (newIntellect createIntellect : Rat) : Int :=
+  if !hasRows then 0
+  else (newBaseMana - createMana)
+    + truncRatToInt (manaBonusFromIntellect newIntellect
+      - manaBonusFromIntellect createIntellect)
+
+/-- The reported mana gain: kept only for mana power
+types (Rust `player.rs:2190-2198`). P-DRV-17. -/
+def reportedManaGain (isManaPower : Bool) (gain : Int) :
+    Int :=
+  if isManaPower then gain else 0
+
+/-- P-DRV-17 per-stat level gain: new create minus old
+create, `0` without a level row (Rust
+`player.rs:2158-2166`). EXC-DRV-30 (named here): the
+C++ level-up HP refill alive-gate and pet level sync
+(`Player.cpp:3239-3244`) are absent in Rust — the
+modeled level-up surface is gains, create re-basing,
+and the equipped recompute (`equippedBonusesOf` then
+the refresh), with no refill or pet step that an input
+could trigger. -/
+def levelUpStatGain (hasRow : Bool) (newCreate : Int)
+    (create : Rat) : Int :=
+  if !hasRow then 0
+  else newCreate - truncRatToInt create
+
+/-- One refresh phase label (P-DRV-18 topology as data,
+`Aura.mapTickPhaseOrder` precedent). -/
+inductive RefreshPhase where
+  | statTotals
+  | maxHealth
+  | maxPowers
+  | weaponState
+  | weaponDamageFields
+deriving DecidableEq
+
+/-- P-DRV-18 player refresh order: stat totals (with
+armor/resistances inside `apply_stat_bonuses`), max
+health, max powers, weapon state (Rust
+`refresh_derived_stats`, `player.rs:1809-1834`); the
+equip hook recomputes aggregates first and refreshes
+weapon damage fields after (`inventory.rs:1077-1087`),
+and the aura triggers re-enter the same order
+(`aura.rs:645-653,759-781,1989,2060`). C++ cascades
+from `HandleStatModifier` (`Unit.cpp:7917-7971`) and
+equip/remove (`Player.cpp:6916-6965`) — STRUCTURAL.
+EXC-DRV-5/EXC-DRV-14 (named here): no percentage,
+spell-crit, or regen phase exists in this order, where
+C++ runs all three inside every cascade. -/
+def playerRefreshOrder : List RefreshPhase :=
+  [.statTotals, .maxHealth, .maxPowers, .weaponState,
+    .weaponDamageFields]
+
+end AzerothSpec.PlayerStats
+
+
+
+
+

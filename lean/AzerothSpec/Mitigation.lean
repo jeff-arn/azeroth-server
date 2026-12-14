@@ -1,0 +1,367 @@
+import AzerothSpec.DerivedCore
+import AzerothSpec.Combat
+
+/-
+Armor and resistance mitigation — Lean 4 model
+(JEF-333, slice 2).
+
+Family (JEF-443 verdict): the capped consumer stage
+over the produced armor/resistance fields — the armor
+reduction formula and its melee/spell/proc sites, the
+resistance read and partial-resist gate wired to the
+CBT-8/CBT-9 formulas BY REFERENCE, the expectation
+operator over the CBT-9 table (new Lean math: average
+mitigation has NO C++ function; Tier-1 truth is the
+table + roll + chance), and the level-cap inventory.
+Pins: P-DRV-22..27.
+
+Pins: `docs/spec-mapping.md` (reqs P-DRV-1..27;
+CBT-8/9/10 stay pinned in the combat seam and are
+reused here, never re-pinned). VMaNGOS C++ is Tier 1
+truth; definitions model the RUST behavior
+branch-for-branch, and divergences stay named
+exceptions (EXC-DRV-1..32) at the exact definitions
+they touch.
+
+Rust sources: `vmangos-rs/crates/mangos-spells/src/
+entry.rs` (armor formula), `vmangos-rs/crates/
+mangos-map/src/ai.rs` (melee site),
+`vmangos-rs/crates/mangos-map/src/spells/damage.rs`
+(spell site, gate, resistance read/chance call),
+`vmangos-rs/crates/mangos-map/src/spells.rs`
+(table+roll via `AzerothSpec.Combat`),
+`vmangos-rs/crates/mangos-map/src/procs.rs`
+(reconstitution).
+C++ oracle: `vmangos/src/game/Objects/SpellCaster.cpp`,
+`vmangos/src/game/Objects/Unit.cpp`,
+`vmangos/src/game/Spells/SpellAuras.cpp` (periodic
+armor-free check), `vmangos/src/game/Spells/
+UnitAuraProcHandler.cpp` (exact lines per definition).
+
+Idealizations: the `DerivedCore` header applies.
+Damage values are exact `Rat` BEFORE `ditheru`; the
+stochastic rounding and the range roll stay DRT-side
+(combat-seam precedent: outcomes are fractions, rolls
+are inputs). Skill values beyond the modeled divisors
+are extraction inputs (U-DRV-5, CBT-owned); melee-spell
+crit-bonus amounts stay with the damage-bonus seam
+(U-DRV-7).
+-/
+
+namespace AzerothSpec.Mitigation
+
+open AzerothSpec.DerivedCore
+
+/-- NORMAL (physical) school id 0 (Rust `school::NORMAL`
+at `damage.rs:1191`, `procs.rs:2129`). -/
+def schoolNormal : Nat := 0
+
+/-- Execute proc-spell id selecting the reconstitution
+arm (Rust `procs.rs:2408`). P-DRV-25. -/
+def executeSpellId : Nat := 20647
+
+/-- Execute triggered-spell id on the low-health arm
+(Rust `procs.rs:2411`). P-DRV-25. -/
+def executeTriggeredId : Nat := 26654
+
+/-- Armor reduction fraction before the cap:
+`tmp = 0.1*A/(8.5*L + 40)`, then `tmp/(1 + tmp)`, with
+negative armor floored to `0` first (Rust
+`armor_reduced_damage`, `entry.rs:730-737`; C++
+`CalcArmorReducedDamage`, `SpellCaster.cpp:850-874`).
+Decimals exact: `0.1 = 1/10`, `8.5 = 17/2`. P-DRV-22. -/
+def armorFractionRaw (victimArmor : Int)
+    (attackerLevel : Nat) : Rat :=
+  let armor : Rat := max (victimArmor : Rat) 0
+  let tmp : Rat :=
+    (1 / 10 : Rat) * armor
+      / ((17 / 2 : Rat) * (attackerLevel : Rat) + 40)
+  tmp / (1 + tmp)
+
+/-- Capped armor fraction in `[0, 3/4]` (both sides
+clamp; Rust `entry.rs:735`, C++
+`SpellCaster.cpp:866-869`). P-DRV-22/P-DRV-27. -/
+def armorFraction (victimArmor : Int)
+    (attackerLevel : Nat) : Rat :=
+  clampRat 0 (3 / 4) (armorFractionRaw victimArmor attackerLevel)
+
+/-- P-DRV-22 armor-reduced damage:
+`damage - damage*frac`, floored at `1` by the
+`> 1` test (Rust `entry.rs:736-737`; C++
+`SpellCaster.cpp:871-873` — MATCH formula).
+EXC-DRV-1 (named here): C++ first adds the attacker's
+`MOD_TARGET_RESISTANCE` NORMAL-mask penetration sum to
+armor (`SpellCaster.cpp:855-858`, shared root with
+EXC-CBT-6); the Rust entry point takes raw armor with
+no penetration input — see `excDrv1CppArmorReducedDamage`
+for the unapplied contrast.
+EXC-DRV-2 (named here): C++ takes `uint32` damage and
+truncates the reduced result back to `uint32` before
+the min-1 test, where Rust carries `f32` through to
+the caller's dither; this definition is the Rust float
+pipeline, and `excDrv2CppArmorReducedU32` pins the
+truncating contrast. -/
+def armorReducedDamage (damage : Rat) (victimArmor : Int)
+    (attackerLevel : Nat) : Rat :=
+  let reduced : Rat :=
+    damage - damage * armorFraction victimArmor attackerLevel
+  if reduced > 1 then reduced else 1
+
+/-- C++ contrast for EXC-DRV-1: armor plus the
+penetration sum (typically negative), floored at `0`
+inside `armorFractionRaw` as C++ floors after the add
+(`SpellCaster.cpp:855-861`). NOT applied anywhere. -/
+def excDrv1CppArmorReducedDamage (damage : Rat)
+    (victimArmor penetration : Int) (attackerLevel : Nat) :
+    Rat :=
+  armorReducedDamage damage (victimArmor + penetration)
+    attackerLevel
+
+/-- C++ contrast for EXC-DRV-2: the reduced value
+truncated to `u32` before the min-1 test
+(`SpellCaster.cpp:871-873`; the melee caller dithers
+the already-truncated value, `Unit.cpp:1344`). NOT
+applied anywhere. -/
+def excDrv2CppArmorReducedU32 (damage : Rat)
+    (victimArmor : Int) (attackerLevel : Nat) : Nat :=
+  let reduced : Nat :=
+    truncRatToNat
+      (damage - damage * armorFraction victimArmor attackerLevel)
+  if reduced > 1 then reduced else 1
+
+/-- P-DRV-23 melee armor step: the rolled field damage
+armors at the ATTACKER level, after bonuses, before
+the caller's dither (Rust `melee_base_damage`,
+`ai.rs:2832-2866`; C++ `Unit.cpp:1336-1347` — MATCH
+order). EXC-DRV-23 (named here): C++ armors only when
+the damage school mask is exactly NORMAL
+(`Unit.cpp:1343`); Rust armors every melee roll
+including elemental-school mob melee, so this step has
+no school gate (distinct from EXC-CBT-12
+blockability). EXC-DRV-2 rides at
+`armorReducedDamage`. -/
+def meleeArmorStep (rolled : Rat) (victimArmor : Int)
+    (attackerLevel : Nat) : Rat :=
+  armorReducedDamage rolled victimArmor attackerLevel
+
+/-- C++ contrast gate for EXC-DRV-23: armor applies iff
+the school mask is NORMAL. NOT applied in
+`meleeArmorStep`. -/
+def excDrv23CppMeleeArmors (schoolIsNormal : Bool) : Bool :=
+  schoolIsNormal
+
+/-- P-DRV-24 spell armor gate: positive damage, NORMAL
+school, direct (non-periodic) only (Rust
+`damage.rs:1191-1198`; C++ `CalculateSpellDamage`,
+`SpellCaster.cpp:951-1010`, NORMAL bit; the periodic
+path `SpellAuras.cpp:5675-5765` is verified armor-free
+— MATCH). EXC-DRV-22 (named here): the C++
+`SPELL_CUSTOM_IGNORE_ARMOR` opt-out
+(`SpellCaster.cpp:1004`) is absent in Rust, so no
+ignore flag reaches this gate. -/
+def spellArmorApplies (damage : Rat)
+    (schoolIsNormal isDot : Bool) : Bool :=
+  damage > 0 && schoolIsNormal && !isDot
+
+/-- P-DRV-24 spell armor step at the CASTER level when
+the gate passes, else the damage unchanged (Rust
+`damage.rs:1191-1198`). -/
+def spellArmorStep (damage : Rat)
+    (schoolIsNormal isDot : Bool) (victimArmor : Int)
+    (casterLevel : Nat) : Rat :=
+  if spellArmorApplies damage schoolIsNormal isDot then
+    armorReducedDamage damage victimArmor casterLevel
+  else damage
+
+/-- Reconstitution divisor: armor-reduced `100` at the
+OWNER level against the original victim (Rust
+`armor_reduced_100`, `procs.rs:2126-2132`; C++
+`UnitAuraProcHandler.cpp:619,628,635`). P-DRV-25;
+EXC-DRV-1/2 ride at `armorReducedDamage`. -/
+def armorReduced100 (victimArmor : Int)
+    (ownerLevel : Nat) : Rat :=
+  armorReducedDamage 100 victimArmor ownerLevel
+
+/-- P-DRV-25 reconstituted amount before the caller's
+dither: `amount * 100 / reduced` (Rust Sweeping Strikes
+`procs.rs:2407-2416`, Blade Flurry `:2650-2658`; C++
+`UnitAuraProcHandler.cpp:948` — EXACT shape). On
+reachable inputs `reduced ≥ 1` by the armor min-1 rule,
+so the divisor never vanishes; off that range the
+`Rat` division convention applies. -/
+def reconstitutedAmount (amount reduced : Rat) : Rat :=
+  amount * 100 / reduced
+
+/-- Execute arm selection: the Execute proc spell with
+the victim at or below 20% health and the second target
+above it takes the triggered spell instead of the
+reconstituted amount (Rust `procs.rs:2408-2416`).
+Percents are extraction inputs. P-DRV-25. -/
+def executeTakesTriggered (procSpellId : Nat)
+    (victimHealthPct secondHealthPct : Rat) : Bool :=
+  procSpellId = executeSpellId
+    && victimHealthPct ≤ 20 && secondHealthPct > 20
+
+/-- Rust resistance read, by reference to CBT-10:
+stored field plus the aura-22 school sum, UNCLAMPED
+(Rust `unit_resistance`, `damage.rs:2247-2254` =
+`AzerothSpec.Combat.unitResistance`).
+EXC-DRV-3 SEVERE (named here): C++ clamps the stored
+field so auras cannot push it below `0` unless the
+create value was already vulnerable (patch-1.9 floor,
+`Unit.cpp:8025-8032`) and then zeroes a penetration-only
+negative chance (`SpellCaster.cpp:613-616`, inside CBT-8);
+Rust folds curse-style negative aura sums straight into
+this read, so they reach the vulnerability arm of
+`rustResistChance` and AMPLIFY damage where C++ zeroes.
+See `excDrv3CppClampedResistance` for the unapplied
+field clamp. -/
+def rustResistanceRead (fieldValue aura22Sum : Int) : Int :=
+  AzerothSpec.Combat.unitResistance fieldValue aura22Sum
+
+/-- C++ contrast for EXC-DRV-3: the composed resistance
+field with the 1.9 floor — a negative composed value
+zeroes unless the create value was itself negative
+(`GetTotalResistanceValue`, `Unit.cpp:8006-8032`; the
+group composition is `DerivedCore`'s 4-register shape
+over the create resistance). NOT applied anywhere. -/
+def excDrv3CppClampedResistance (create : Rat)
+    (g : StatModGroup) : Rat :=
+  let value : Rat :=
+    if g.totalPct ≤ 0 then 0
+    else ((create + g.baseValue) * g.basePct
+      + g.totalValue) * g.totalPct
+  if value < 0 && create ≥ 0 then 0 else value
+
+/-- Rust victim skill-max divisor input: raw victim
+level times 5 (Rust `damage.rs:2230`,
+`(unit_level(victim) * 5).max(100)` with the max inside
+CBT-8). EXC-DRV-4 SEVERE (named here): C++ computes
+`this->GetSkillMaxForLevel(victim)` on the CASTER
+(`SpellCaster.cpp:622`; `GetSkillMaxForLevel(t) =
+GetLevelForTarget(t) * 5`, `SpellCaster.h:320`) — the
+caster's effective (boss-aware) level for the victim —
+where Rust uses the victim's raw level. The CBT-8 pin
+prose and the `Combat.spellResistChance` doc currently
+describe the C++ side as victim-based; JEF-443 flags
+that for coordinator adjudication and DRV does not
+re-pin CBT-8 — this wrapper pins only the RUST input
+choice, by reference to the CBT-8 formula. -/
+def rustVictimSkillMax (victimLevel : Nat) : Nat :=
+  victimLevel * 5
+
+/-- P-DRV-26 Rust resist chance, BY REFERENCE to CBT-8:
+`Combat.spellResistChance` fed with the Rust extraction
+choices — unclamped read (EXC-DRV-3), penetration `0`
+(EXC-CBT-6 by reference), raw victim skill-max
+(EXC-DRV-4), raw innate level difference (EXC-CBT-2 by
+reference). The formula itself stays pinned in the
+combat seam (Rust `spell_resist_chance`,
+`damage.rs:2216-2245`; C++ `GetSpellResistChance`,
+`SpellCaster.cpp:603-646`). DRV adds only the
+expectation operator and caps below. -/
+def rustResistChance (fieldValue aura22Sum : Int)
+    (victimLevel casterLevel : Nat)
+    (innateResists victimIsPlayer : Bool)
+    (innateLevelDiff : Int) : Rat :=
+  AzerothSpec.Combat.spellResistChance
+    (rustResistanceRead fieldValue aura22Sum) 0
+    (rustVictimSkillMax victimLevel) casterLevel
+    innateResists victimIsPlayer innateLevelDiff
+
+/-- P-DRV-26 partial-resist gate: positive integer
+damage, non-NORMAL school, and (resistible — not binary
+and not ignore-resistances — OR a negative chance,
+which amplifies through the unresistible arms too)
+(Rust `damage.rs:1211-1232`; C++ gate in
+`CalculateDamageAbsorbAndResist`, `Unit.cpp:1831-1870`
+— EXACT). The signed dithered subtraction after the
+roll stays caller-side; `resistedProduct` is its exact
+pre-dither value. -/
+def partialResistApplies (damagePositive schoolIsNormal
+    isBinary ignoreResistances : Bool)
+    (resistChance : Rat) : Bool :=
+  let canResist : Bool := !isBinary && !ignoreResistances
+  damagePositive && !schoolIsNormal
+    && (canResist || resistChance < 0)
+
+/-- Exact resisted product `damage * multiplier` before
+the caller's signed dither (Rust `damage.rs:1224-1232`).
+The multiplier is `Combat.partialResistOutcome` (CBT-9)
+by reference. P-DRV-26. -/
+def resistedProduct (damage multiplier : Rat) : Rat :=
+  damage * multiplier
+
+/-- Sum of CBT-9 outcomes over the full `irand(0, 99)`
+roll range for one chance (the numerator of the
+expectation; `Combat.partialResistOutcome` by
+reference). -/
+def resistOutcomeRollSum (resistanceChance : Rat)
+    (isDot : Bool) (spellId : Nat) : Rat :=
+  (List.range 100).foldl
+    (fun acc roll =>
+      acc + AzerothSpec.Combat.partialResistOutcome
+        resistanceChance isDot spellId roll)
+    0
+
+/-- P-DRV-26 expectation operator (NEW LEAN MATH):
+average resisted fraction over the uniform roll,
+`E = (sum of outcomes over rolls 0..99) / 100`. There
+is no C++ or Rust counterpart to pin: Tier-1 truth is
+the CBT-9 table, interpolation, and roll
+(`spells.rs:547-621` / `Unit.cpp:1798-1828,2536-2605`,
+modeled in `AzerothSpec.Combat`), and this operator
+averages that modeled outcome — including the table's
+non-100 row sums and the DoT one-tenth rule with its
+four named exceptions, inherited unchanged through
+`partialResistOutcome`. A negative chance yields a
+negative expectation (average amplification); the
+`100` bucket folds into `75` exactly as in the outcome.
+Bounds and cap characterizations are JEF-445's. -/
+def expectedResistFraction (resistanceChance : Rat)
+    (isDot : Bool) (spellId : Nat) : Rat :=
+  resistOutcomeRollSum resistanceChance isDot spellId / 100
+
+/-- Average damage throughput factor `1 - E` (values
+above `1` are average amplification under vulnerability). -/
+def expectedDamageFactor (resistanceChance : Rat)
+    (isDot : Bool) (spellId : Nat) : Rat :=
+  1 - expectedResistFraction resistanceChance isDot spellId
+
+/-- Average mitigated damage before dither:
+`damage * (1 - E)`. P-DRV-26. -/
+def averageMitigatedDamage (damage resistanceChance : Rat)
+    (isDot : Bool) (spellId : Nat) : Rat :=
+  damage * expectedDamageFactor resistanceChance isDot spellId
+
+/-- P-DRV-27 armor cap fraction (both sides clamp the
+fraction at `75%`). -/
+def armorCapFraction : Rat := 3 / 4
+
+/-- P-DRV-27 vulnerability floor (CBT-8 negative clamp,
+`-75%`). -/
+def vulnerabilityFloor : Rat := -3 / 4
+
+/-- P-DRV-27 skill floor inside the vulnerability
+divisor: `max(skill, 100)` (Rust `damage.rs:2230`;
+C++ `SpellCaster.cpp:622`). -/
+def skillFloor (skillMax : Nat) : Nat :=
+  max skillMax 100
+
+/-- P-DRV-27 derived armor-for-cap: the armor whose raw
+fraction equals the cap. Raw `= t/(1+t) = 3/4` gives
+`t = 3`, i.e. `A = 30*(8.5*L + 40) = 255*L + 1200`
+(`16500` at level 60). Cap-inventory definition for
+JEF-445; the equivalence proof is that slice's. -/
+def armorForCap (attackerLevel : Nat) : Nat :=
+  255 * attackerLevel + 1200
+
+/-- P-DRV-27 derived resist-for-cap (innate aside): the
+resistance whose CBT-8 chance equals the cap.
+`R * (3/20) / L = 3/4` gives `R = 5*L` (`300` at level
+60, the last CBT-9 table row). -/
+def resistForCap (casterLevel : Nat) : Nat :=
+  5 * casterLevel
+
+end AzerothSpec.Mitigation
+

@@ -63,3 +63,7 @@ import AzerothSpec.ProcChance
 import AzerothSpec.CoeffTheorems
 import AzerothSpec.CoeffGen
 import AzerothSpec.CoeffAxiomAudit
+import AzerothSpec.DerivedCore
+import AzerothSpec.PlayerStats
+import AzerothSpec.CreatureStats
+import AzerothSpec.Mitigation
