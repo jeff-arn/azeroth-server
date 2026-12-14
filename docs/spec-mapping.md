@@ -743,14 +743,12 @@ unchecked; -16 first school ≥7 returns 1 (`totalThreatModifier`);
 `HatedBy`); -18 C++ creature-owner assertion dropped (`newManager`,
 `addThreat`).
 
-Unresolved: U-THR-1 NaN threat ordering/clamp (no NaN source; `Rat`
-cannot form one — `sortDescending`, `clampThreat`); U-THR-2 crit-flag
-provenance on spell damage (`calcThreat`, `spellThreatFacts`);
-U-THR-3 bonus-threat missed-target skip equivalence
-(`handleThreatSpellsStep`); U-THR-4 C'Thun targetable same-map
-implication (`cthunTauntHead`); U-THR-5 live hater scan vs C++ link
-set during invalidation (`managersHolding`); U-THR-6 `1u32 << school`
-assumes schools < 32 (`threatSpellFor`).
+Unresolved: U-THR-1 NaN ordering/clamp [JEF-335 verdict JEF-470: named EXC-THR-19, unreachable + substrate, no issue]; U-THR-2 crit-flag
+provenance [verdict: confirmed PIN — C++ supplies crit via SpellCaster.cpp:1598-1600 to Unit.cpp:839-840, Rust damage.rs:1163-1183 roll to :1906 add_threat_full, both mult iff spell set + crit];
+U-THR-3 missed-target skip [verdict: parity-fix issue filed JEF-487 — Rust handle_threat_spells pre-miss, C++ skips missed]; U-THR-4 C'Thun same-map
+[verdict: confirmed PIN — same-map implied twice both sides]; U-THR-5 live hater scan
+[verdict: confirmed PIN, reconciled — equal on reachable domain, invalidation window unreachable]; U-THR-6 school shift
+[verdict: confirmed PIN — identical shift, domain 0..6 both].
 
 Slice JEF-384 (threat model) landed `lean/AzerothSpec/Threat.lean`
 (1974 lines): 115 defs + `ManagerTable` abbrev + 9 structures
@@ -831,11 +829,10 @@ suppression + packet shape (`emitsFailurePacket`; all other code
 values verified by enum count, SpellDefines.h:350-526); EXC-GAT-30, EXC-GAT-31, EXC-GAT-32 unmodeled C++ state/effect/aura arms, -33 landing re-check
 (`checkCast`); -34 single-mode collapse (`spellMode`).
 
-Unresolved: U-GAT-1 D5 caster-source exemption equivalence
-(`checkExplicitUnit`); U-GAT-2 GAT-34 DBC witness scan
-(`spellMode`); U-GAT-3 valid-target bodies unread
-(`checkExplicitUnit`); U-GAT-4 overpower oracle region unread
-(`overpowerLive`); U-GAT-5 no C++ execution (file header) [JEF-335 verdict: standing methodological caveat].
+Unresolved: U-GAT-1 caster-source exemption [JEF-335 verdict JEF-470: confirmed PIN — arm modes {6,21,25,45,57,61,38,53} disjoint from caster-source set, flag needs ALL nonzero A/B]; U-GAT-2 GAT-34 DBC witness
+[verdict: EXC-owned open-data, stays under filed EXC-GAT-34, needs data machine]; U-GAT-3 valid-target bodies
+[verdict: stays under existing filed EXC-GAT-20, bodies now read, no new issue]; U-GAT-4 overpower region
+[verdict: stays under existing filed EXC-GAT-6, region now read, no new issue]; U-GAT-5 no C++ execution (file header) [JEF-335 verdict: standing methodological caveat].
 
 Slice JEF-401 (gate model, t18u) landed `lean/AzerothSpec/Gate.lean`
 (2065 lines): 170 defs + 7 structures (`EffectInfo`, `SpellInfo`,
