@@ -63,8 +63,8 @@ Idealizations, uniform across the file:
   (`0.11 = 11/100`, `1.5 = 3/2`, `0.6 = 3/5`); binary
   rounding is not modeled. The float operation order
   matches on both sides at every pin, so the tolerance
-  is a JEF-461 measurement (U-REG-4), expected at XP
-  scale or below. Percent folds take the effect list in
+  was measured in JEF-461 at scaled 1.5e-6 (U-REG-4),
+  at XP scale or below. Percent folds take the effect list in
   holder order; under exact `Rat` the order cannot
   change the value, while `f32` fold order can differ
   in the last bits (the P-REG-23 idealization).

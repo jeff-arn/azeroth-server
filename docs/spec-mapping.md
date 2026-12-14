@@ -1449,8 +1449,9 @@ spell data outside repo); U-REG-2 food amplitude data
 0 vs 5000 (mechanism pinned at `foodAdd` regardless);
 U-REG-3 ritual-helper visual spell cost must be 0 for
 P-REG-21 exactness (named at `takePowerArmsFiveSec`);
-U-REG-4 f32-vs-Rat tolerance bound needs JEF-461
-measurement (float op order matches everywhere).
+U-REG-4 f32-vs-Rat tolerance bound measured in JEF-461
+(carry error scales with tick total, max scaled 1.5e-6;
+float op order matches everywhere).
 Tried and verified equivalent, no exception:
 live-vs-cached mana, i32-vs-float aura sums, f32 fold
 order, JustAlived/cheat arms, C++ Creature.cpp:1070

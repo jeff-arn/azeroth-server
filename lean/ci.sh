@@ -9,9 +9,10 @@
 # extension — slice t18q, JEF-404; honor seam
 # extension — slice t18w, JEF-422; coeff seam
 # extension — slice JEF-429 gate; derived seam
-# extension — slice JEF-447 gate).
+# extension — slice JEF-447 gate; regen seam
+# extension — slice JEF-462 gate).
 #
-# Fifteen legs:
+# Sixteen legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
 #         `sorry` present, so grep for whole-word `sorry`, `admit`, and
 #         `native_decide`, plus any `axiom` declaration. Word matching
@@ -50,7 +51,10 @@
 #         and the derived-seam files (DerivedCore.lean,
 #         PlayerStats.lean, CreatureStats.lean,
 #         Mitigation.lean, DerivedTheorems.lean,
-#         DerivedAxiomAudit.lean, DerivedGen.lean)
+#         DerivedAxiomAudit.lean, DerivedGen.lean),
+#         and the regen-seam files (Regen.lean,
+#         RegenTheorems.lean, RegenAxiomAudit.lean,
+#         RegenGen.lean)
 #         are covered with no per-file list to rot.
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
@@ -67,7 +71,8 @@
 #         `AzerothSpec/GateAxiomAudit.lean`, 351 theorems;
 #         `AzerothSpec/HonorAxiomAudit.lean`, 353 theorems;
 #         `AzerothSpec/CoeffAxiomAudit.lean`, 287 theorems;
-#         `AzerothSpec/DerivedAxiomAudit.lean`, 368 theorems) is
+#         `AzerothSpec/DerivedAxiomAudit.lean`, 368 theorems;
+#         `AzerothSpec/RegenAxiomAudit.lean`, 326 theorems) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long
 #         Cooldown names wrap `depends on axioms:` across lines), and
@@ -175,6 +180,13 @@
 #         per-vector verdict diff, byte-stability of a fresh
 #         `derived` re-emission over pipes, non-empty pin hit
 #         lists).
+#   leg16 Regen mixed DRT: `lake build oracle`, then `lake exe oracle
+#         regen` byte-compared against `goldens/regen.jsonl`, then
+#         the Rust regen mixed differential test in required-oracle
+#         mode. The test itself pins the goldens (EXPECTED_TOTAL /
+#         EXPECTED_PER_FN, sequential ids, per-step full
+#         machine-state diff, byte-stability of a fresh `regen`
+#         re-emission over pipes, non-empty pin hit lists).
 #
 # Residual-warning disposition (leg 2): `lake build` currently emits
 # pre-existing scaffold warnings — the Mathlib module-system note and the
@@ -199,7 +211,7 @@
 # job on every PR and main push, and .githooks/pre-commit runs it for
 # Lean-affecting staged paths.
 #
-# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|leg15|all]   (default: all)
+# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|leg15|leg16|all]   (default: all)
 set -euo pipefail
 
 LEAN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -372,6 +384,8 @@ leg2_axiom_audit() {
         AzerothSpec/CoeffTheorems.lean:AzerothSpec.Coeff
     audit_one Derived AzerothSpec/DerivedAxiomAudit.lean "$results" "$log" \
         AzerothSpec/DerivedTheorems.lean:AzerothSpec.Derived
+    audit_one Regen AzerothSpec/RegenAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/RegenTheorems.lean:AzerothSpec.Regen
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"
@@ -661,6 +675,28 @@ leg15_derived_vector_drt() {
     pass leg15 "derived vector DRT green (${summary:-see log})"
 }
 
+leg16_regen_mixed_drt() {
+    local log; log="$(log_of leg16)"
+    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+        || fail leg16 "'lake build oracle' failed" "$log"
+    # Oracle regen mode byte-stability vs the checked-in goldens (the
+    # Rust test re-checks this exe-over-pipes; this step pins the mode
+    # directly).
+    local fresh; fresh="$(log_of leg16-trace)"
+    (cd "$LEAN_DIR" && lake exe oracle regen >"$fresh" 2>>"$log") \
+        || fail leg16 "'lake exe oracle regen' failed" "$log"
+    if ! cmp -s "$fresh" "$LEAN_DIR/goldens/regen.jsonl"; then
+        echo "regen emission differs from goldens/regen.jsonl (first diff):" >>"$log"
+        diff "$fresh" "$LEAN_DIR/goldens/regen.jsonl" | head -20 >>"$log" || true
+        fail leg16 "oracle regen emission differs from goldens/regen.jsonl" "$log"
+    fi
+    (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangos-map --lib lean_regen >>"$log" 2>&1) \
+        || fail leg16 "regen mixed DRT failed" "$log"
+    local summary
+    summary="$(grep -E 'test result|running 1 test' "$log" | tr '\n' ' ')"
+    pass leg16 "regen mixed DRT green (${summary:-see log})"
+}
+
 case "${1:-all}" in
     leg1) leg1_sorry_grep ;;
     leg2) leg2_axiom_audit ;;
@@ -677,6 +713,7 @@ case "${1:-all}" in
     leg13) leg13_honor_vector_drt ;;
     leg14) leg14_coeff_vector_drt ;;
     leg15) leg15_derived_vector_drt ;;
-    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt; leg10_opcode_table_drt; leg11_threat_trace_drt; leg12_gate_trace_drt; leg13_honor_vector_drt; leg14_coeff_vector_drt; leg15_derived_vector_drt ;;
-    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|leg15|all]" >&2; exit 2 ;;
+    leg16) leg16_regen_mixed_drt ;;
+    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt; leg10_opcode_table_drt; leg11_threat_trace_drt; leg12_gate_trace_drt; leg13_honor_vector_drt; leg14_coeff_vector_drt; leg15_derived_vector_drt; leg16_regen_mixed_drt ;;
+    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|leg15|leg16|all]" >&2; exit 2 ;;
 esac
