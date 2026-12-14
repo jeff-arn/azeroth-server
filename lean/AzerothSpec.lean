@@ -57,3 +57,6 @@ import AzerothSpec.WeeklyScores
 import AzerothSpec.HonorTheorems
 import AzerothSpec.HonorAxiomAudit
 import AzerothSpec.HonorGen
+import AzerothSpec.CoeffCore
+import AzerothSpec.BonusCombine
+import AzerothSpec.ProcChance

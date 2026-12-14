@@ -1006,6 +1006,119 @@ build` green (6490 jobs, zero new warnings); `cargo clippy -D
 warnings` + `cargo fmt --check` clean; no-cheat grep clean. Gate leg
 + warning pins ride with JEF-422; `lean/ci.sh` untouched.
 
+## Spell coefficients and proc chances (JEF-332)
+
+Inventory JEF-425 (t18x): 35 pins P-COE-1..35, 10 divergences
+EXC-COE-1..10 filed as JEF-430..439 (EXC-COE-4 SEVERE: PPM
+speed reads the `f32` field bits as ms), unresolved
+U-COE-1..5. Verdict: shared atoms + 3 families —
+`CoeffCore` (entry-side pure math) + `BonusCombine`
+(Done/Taken x Damage/Heal, melee Taken, custom dispatch)
++ `ProcChance` (aura vs item vs enchant ladders); DRT is
+golden vectors with rolls explicit, not traces. Damage
+amounts, RNG draws, and proc gating stay out; aura sums,
+benefits, percent products, and spell-mod sums are
+extraction inputs. ENT = `mangos-spells/src/entry.rs`,
+DEF = `mangos-spells/src/defines.rs`, DMG =
+`mangos-map/src/spells/damage.rs`, PRC =
+`mangos-map/src/procs.rs`, STM =
+`mangos-world-data/src/spell_template.rs`, PEV =
+`mangos-world-data/src/proc_events.rs` unless noted.
+Theorems JEF-427, DRT JEF-428, gate JEF-429.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-COE-1 | `cast_time_ms` ENT:315 | `GetCastTime(nullptr)` SpellEntry.cpp:454-512 (rank term 0 :480-482) | `AzerothSpec.CoeffCore.castTimeMs` + `CastTimeRow` (EXC-TMR-10/12 ride along) (`lean/AzerothSpec/CoeffCore.lean`) | — | — | — |
+| P-COE-2 | clamp ENT:410 | SpellEntry.cpp:518-521 | `clampBonusCastTime` | — | — | — |
+| P-COE-3 | channeled uses duration ENT:405-409 | SpellEntry.cpp:516 (-1 carved to EXC-COE-1) | `castTimeForBonus` base + `durationMsOf` | — | — | — |
+| P-COE-4 | DOT non-channeled 3500 ENT:411-413 | SpellEntry.cpp:523-524 | `castTimeForBonus` | — | — | — |
+| P-COE-5 | area set ENT:357-362, halving :459-461 | SpellEntry.h:374-398; cpp:599-600 | `isAreaEffectTarget`, `areaEffect` + halving in `castTimeForBonus` | — | — | — |
+| P-COE-6 | direct 6-effect set ENT:423-428 | SpellEntry.cpp:539-546 | `isDirectDamageEffect`, `hasDirectDamageEffect` | — | — | — |
+| P-COE-7 | periodic overTime ENT:430-437 | SpellEntry.cpp:550-555 | `overTimeMs`, `isPeriodicAuraName` | — | — | — |
+| P-COE-8 | penalty counts ENT:438-442 | SpellEntry.cpp:557-568 | `penaltyOfEffect`, `penaltyEffectCount` | — | — | — |
+| P-COE-9 | PtOT split ENT:447-458 | SpellEntry.cpp:579-596 | `ptOt` + split in `castTimeForBonus` | — | — | — |
+| P-COE-10 | leech halving ENT:462-468 | SpellEntry.cpp:603-610 | `hasLeechEffect` + halving in `castTimeForBonus` | — | — | — |
+| P-COE-11 | 0.95 truncating loop ENT:469-471 | SpellEntry.cpp:613-614 | `applyEffectPenalty`, `effectPenaltyStep` | — | — | — |
+| P-COE-12 | default coeff ENT:478-489 | `CalculateDefaultCoefficient` SpellEntry.cpp:619-636 | `defaultCoefficient`, `dotFactor` | — | — | — |
+| P-COE-13 | aura max ticks ENT:366-396 | `GetAuraMaxTicks` SpellEntry.cpp:752-773 | `auraMaxTicks`, `firstPeriodicTicks` (`u16` wrap modeled) | — | — | — |
+| P-COE-14 | level penalty ENT:539-545 | `CalculateLevelPenalty` SpellCaster.cpp:1528-1534 | `levelPenalty` | — | — | — |
+| P-COE-15 | template>=0 wins DMG:61-69 | `SpellBonusWithCoeffs` SpellCaster.cpp:1470-1478 | `AzerothSpec.BonusCombine.spellBonusWithCoeffs` (`lean/AzerothSpec/BonusCombine.lean`) | — | — | — |
+| P-COE-16 | benefit==0 passthrough DMG:57-59 | SpellCaster.cpp:1465 | `spellBonusWithCoeffs` head | — | — | — |
+| P-COE-17 | x100 spellmod sandwich DMG:71-80 | SpellCaster.cpp:1484-1492 | sandwich in `spellBonusWithCoeffs` over `CoeffCore.moddedValue` (victim-subject Taken quirk kept) | — | — | — |
+| P-COE-18 | total + benefit*coeff*penalty DMG:81 | SpellCaster.cpp:1494 | `spellBonusWithCoeffs` tail | — | — | — |
+| P-COE-19 | Seal of Command ENT:517-523 | SpellEntry.cpp:665-668 | `customCoefficient` paladin arm (1/5 done, 29/100 taken) | — | — | — |
+| P-COE-20 | chain mask/multiplier/loop ENT:524-531 | SpellEntry.h:686; cpp:678,692-693 | `customCoefficient` shaman arm, `chainScale` (arm dead at the wired call site, EXC-COE-3) | — | — | — |
+| P-COE-21 | family/class ids ENT:514-515, DMG:157, DEF:532-535 | DBCEnums.h:197,204,205; SpellDefines.h:188-191; SpellClassMask.h:52 | `familyMage/Paladin/Shaman`, `dmgClass*`, `igniteFlagBit` (`CoeffCore`/`BonusCombine`) | — | — | — |
+| P-COE-22 | gates DMG:136,152,157-159,260,771-792 | SpellDefines.h:925,941,953; SpellCaster.cpp:1194-1197,1298-1299 | `customFixedDamage`, `attrEx3IgnoreCasterModifiers`, `attrEx4IgnoreTaken`, `attrPassive` + gate arms in the four combines | — | — | — |
+| P-COE-23 | combines+clamps DMG:236,245,274-288,826,835,904-919 | SpellCaster.cpp:1419,1427,1242,1251; Unit.cpp:5359-5366,5545-5552 | `spellDamageBonusDone`, `spellDamageBonusTaken`, `spellHealingBonusDone`, `spellHealingBonusTaken` (+ override folds, `hunterPetHappinessFactor`, `healingPctFactor`, `healingWayFactor`, `blessingOfLightAdds`) | — | — | — |
+| P-COE-24 | totem delegation DMG:751-756,140-151,776-786 | SpellCaster.cpp:1189-1191,1304-1307 | `bonusSubject` (bundles are post-delegation; gate-order note at the def) | — | — | — |
+| P-COE-25 | melee Taken DMG:302-376 | Unit.cpp:5837-5909 spell path | `meleeDamageBonusTaken` (weapon-based test, SoC/SoR exception, no dampen clamp) | — | — | — |
+| P-COE-26 | bonus_coefficient column STM:98 | SpellMgr.cpp:3711-3713 | `bonusCoefficientColumn` (loader shape; field consumed in `SpellEffectLite`) | — | — | — |
+| P-COE-27 | is_channeled ENT:884-886 | SpellEntry.h:956; SpellDefines.h:819,823 | `isChanneled`, `channeledMask` | — | — | — |
+| P-COE-28 | school mask DMG:161; ProcEventEntry ENT:1006-1017; loader PEV:24-44 | SpellDefines.h:754; SpellMgr.h:43-53; SpellMgr.cpp:308 | `schoolMask`; `AzerothSpec.ProcChance.ProcEventLite`, `ppmRateColumn`, `customChanceColumn` (`lean/AzerothSpec/ProcChance.lean`) | — | — | — |
+| P-COE-29 | aura chance ladder PRC:1089-1103 | UnitAuraProcHandler.cpp:463-474 | `auraProcChance` (PPM overwrites custom; victim-side never PPM) | — | — | — |
+| P-COE-30 | PPM formula PRC:1101 (speed source PRC:1252-1261) | `GetPPMProcChance` Unit.cpp:5949-5955; `GetAttackTime` Unit.h:421 | `ppmProcChance`; speed enters raw via `unitBaseAttackTimeRaw` (EXC-COE-4/5/6) | — | — | — |
+| P-COE-31 | roll direction PRC:2027-2029,1114-1116 | `roll_chance_f` Util.h:109 | `rollChanceF` (strict-below; roll = chance fails) | — | — | — |
+| P-COE-32 | Wrath of Cenarius PRC:824-840 | UnitAuraProcHandler.cpp:287-296 | `wrathOfCenariusPreSection`, `WrathGate` (flat DBC chance, no spellmod) | — | — | — |
+| P-COE-33 | Omen of Clarity PRC:843-854 | UnitAuraProcHandler.cpp:306-316 | `omenOfClarityPreSection` (flat 10, spells fail unrolled) | — | — | — |
+| P-COE-34 | CHANCE_OF_SUCCESS position PRC:1104-1113 | UnitAuraProcHandler.cpp:477-482 | `auraProcRolls` (pet-owner gap EXC-COE-8) | — | — | — |
+| P-COE-35 | routing EFF:1796-1814, AUR:2541-2573, DMG:947-979 | (dispatch shape; C++ call sites per arm) | `directDamageBonus`, `applySnapshotDamageDone`/`applySnapshotHealingDone`, `snapshotRoute`, `periodicTickBonus` | — | — | — |
+
+Coefficient named exceptions (JEF-425; never silent drift;
+each is named at its exact definition): EXC-COE-1 channeled
+infinite duration wraps to 7000 in C++ vs 1500 in Rust
+(`castTimeForBonus`, contrast `excCoe1CppChanneledBase`;
+JEF-430); -2 Seal of Righteousness custom coefficient
+absent in Rust (`customCoefficient`, contrast
+`excCoe2SealOfRighteousnessCoeff`/`sealOfRighteousnessGate`;
+JEF-431); -3 chain scaling dead at the sole wired caller
+(`spellBonusWithCoeffs` passes targets 1; JEF-432); -4
+SEVERE PPM speed is the `f32` bit pattern read as ms
+(`unitBaseAttackTimeRaw`; JEF-433); -5 PPM speed not
+de-hasted (same def, contrast `excCoe5CppAttackTimeMs`;
+JEF-434); -6 PPM ranged reads the main-hand field (same
+def; JEF-435); -7 `CastItemCombatSpell` has no Rust
+runtime — the item and enchant ladders model the C++
+math as the fix spec (`itemCombatSpellChance`,
+`enchantProcChance`; JEF-436); -8 pet casters/owners miss
+spell-mods (`CoeffCore.moddedValue`; JEF-437); -9 Taken
+school mask is proto-only in Rust (`CoeffCore.
+schoolMask`; JEF-438); -10 paladin-to-shaman switch
+fallthrough absent in Rust (`customCoefficient`;
+JEF-439).
+
+Unresolved: U-COE-1 data scans (channeled `-1` durations;
+paladin `flags & 0x142`) need spell_template + DBC on
+merged main; U-COE-2 live `m_spellSchoolMask` divergence
+trigger untraced; U-COE-3 ranged-PPM end-to-end trace not
+run; U-COE-4 ALWAYS_PROC cheat has no Rust counterpart
+(presumed out); U-COE-5 `CF_` mask literals vs
+`SpellClassMask.h` constants not cross-checked (named at
+`chainFamilyMask`, `blessingOfLightTerm`, and the Healing
+Way gate).
+
+Slice JEF-426 (coefficients model) landed the family
+model: `CoeffCore.lean` (600 lines: ids/masks, truncating
+casts, spell-mod atoms, cast-time/duration sources, bonus
+cast-time derivation, default coefficient, ticks, level
+penalty), `BonusCombine.lean` (707: custom dispatch,
+`spellBonusWithCoeffs`, override folds, the four combines
+plus melee Taken, P-COE-35 routing), `ProcChance.lean`
+(301: proc-event record, PPM atom with the raw speed
+source, roll boundary, aura ladder, Wrath/Omen
+pre-sections, EXC-COE-7 item/enchant ladders) — 116 defs
++ 11 structures + 2 inductives, no Mathlib imports.
+`lake build` green with zero new warnings; ad-hoc axiom
+audit of every new declaration (129 printed): 79 on no
+axioms, 39 on [propext, Classical.choice, Quot.sound], 7
+on [propext, Quot.sound], 4 on [propext]. 103
+hand-computed evaluation probes agree (independent
+arithmetic from the Rust/C++ bodies: combined-spell
+splits, per-tick DoT shares, dampen-clamp boundaries,
+PPM overwrite order, the EXC-COE-4 bit-pattern chance
+48218112/25). EXC-COE-1..10 all stay named at their exact
+definitions, none closed. Theorems (JEF-427), vector DRT
+(JEF-428), and the gate leg (JEF-429) follow.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
