@@ -52,6 +52,12 @@ the `side = crate` lines and
 `side = live` lines); the checked-in copy lives at
 `lean/goldens/threat.jsonl`.
 
+`lake exe oracle gate` prints the cast-gating golden-trace steps
+(one JSON object per line: one scripted cast attempt pinned to the
+model's allow/deny/unknown verdict) for the Rust trace DRT
+(`vmangos-rs/crates/mangos-map/src/gate_trace_tests.rs`); the
+checked-in copy lives at `lean/goldens/gate.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
@@ -64,6 +70,7 @@ import AzerothSpec.LootTraceGen
 import AzerothSpec.SrpGen
 import AzerothSpec.OpcodeGen
 import AzerothSpec.ThreatGen
+import AzerothSpec.GateGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -77,7 +84,8 @@ def main (args : List String) : IO Unit := do
   | ["srp"] => emitSrp
   | ["opcode"] => emitOpcode
   | ["threat"] => emitThreat
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat]")
+  | ["gate"] => emitGate
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat|gate]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -105,4 +113,7 @@ where
       IO.println line
   emitThreat : IO Unit := do
     for line in AzerothSpec.ThreatGen.threatGoldenLines do
+      IO.println line
+  emitGate : IO Unit := do
+    for line in AzerothSpec.GateGen.gateGoldenLines do
       IO.println line

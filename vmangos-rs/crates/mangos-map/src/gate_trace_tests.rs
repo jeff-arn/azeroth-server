@@ -1,0 +1,4403 @@
+//! Differential trace test: Lean gating goldens vs the real cast gate.
+//!
+//! Lean pilot gating seam, slice JEF-403. The Lean oracle
+//! (`lean/AzerothSpec/GateGen.lean`, driven as `lake exe oracle
+//! gate`) emits one JSON object per line pinning a scripted cast
+//! attempt to the model's verdict (`allow` = `started`,
+//! `deny:NN`, `unknown`); this test installs every step's full
+//! input state on a real `Map`, calls the real [`Map::cast_spell`],
+//! and diffs the exact [`CastOutcome`]. The checked-in copy lives
+//! at `lean/goldens/gate.jsonl`.
+//!
+//! No production code is touched: this file (plus its one
+//! `#[cfg(test)]` `mod` line) is the whole Rust side, and the oracle
+//! is driven exe-over-pipes/JSON only (no `@[extern]` FFI anywhere
+//! on this path). The test lives in-crate (not in `tests/`) because
+//! the gate inputs under test (cooldowns, GCD, known spells, combo,
+//! pets, corpses, BG state) are `pub(crate)` with no public getters
+//! by design.
+//!
+//! Replay rules, per step:
+//!
+//! * The golden `in` block is the setup script: `now_ms`, the
+//!   caster record (alive, flags, known spells, slot, GCD, form,
+//!   pools, class, combo, reactive, items), the victim record
+//!   (position, alive, level, health, flags, states, melee victim,
+//!   casting, auras, ownership, type), the cooldown store (cleared,
+//!   then the input rows), the pet/corpse/destination points, the
+//!   loot/tap/skill states, the AV BG state, and the holder installs.
+//!   Every step is installed fresh, so allow-steps' execution
+//!   effects (GCD arm, cooldown adds, power/reagent takes, applied
+//!   auras) never leak into the next step.
+//! * Guids are symbolic: the golden `Nat` ids map to fixture guids
+//!   (`sym_to_guid`) before installing and map back when
+//!   cross-checking, so only equality (never the value) drives a
+//!   verdict. Bodies: two players plus six creatures (humanoid,
+//!   beast, undead, critter, immune-mask, shredder-entry).
+//! * Extraction inputs are cross-checked live, never trusted:
+//!   installed spell rows field-for-field plus the computed
+//!   projections (`is_positive_spell`/`is_positive_effect`,
+//!   `range_min > 0`, `talent_spell_cost`), facing/arc via the real
+//!   `is_facing_target`/`has_in_arc`, range predicates recomputed
+//!   from live positions + `range_max`/`range_min` +
+//!   `bounding_radius_of`, LOS votes via the real
+//!   `is_in_line_of_sight` on the replicated ray, immunity votes
+//!   via `is_immune_to_spell`/`is_immune_to_damage`, the chain vote
+//!   via `chain_rank_compare`, the script verdict via a direct
+//!   `spell_script_on_check_cast` call, and script-row presence via
+//!   the store read. A mismatch fails the step as fixture drift.
+//! * Geometry comes from the golden stance (integer coords; the
+//!   caster stands at (0,0,10), the (20,0,10) wall spot is an
+//!   ordinary point behind the installed static wall, copied from
+//!   `cast_los_tests`). Orientations face +x or -x only, with wide
+//!   margins from the arc boundary.
+//! * The verdict diffs exactly (`Started` vs `Failed(code)` vs
+//!   `UnknownSpell`). Failure packets are decoded too: a
+//!   non-triggered deny must emit exactly one `SMSG_CAST_RESULT`
+//!   carrying the requested id and the golden code (the downrank
+//!   id pin), while a triggered deny must emit none (EXC-GAT-29).
+//!
+//! Named divergence pins (one exact predicate each, hit lists
+//! asserted non-empty at the end; the Lean model matches the Rust
+//! side of every EXC, so these pin behavior, not divergence):
+//! EXC-GAT-1 (triggered control-flag deny), -2 (dead before GCD),
+//! -3 (control before GCD), -4 (power before targets), -5
+//! (triggered combo deny), -6 (reactive deadline strict), -7
+//! (live 20% pass with no aura), -8 (behind before targets), -9
+//! (triggered dead pass), -10 (unknown code 145), -11 (LOWLEVEL
+//! deferral), -12 (slot occupancy), -13 (passive GCD deny),
+//! -14 (rank-0 per-level cost), -15 (health `<` boundary), -16
+//! (reagent arm), -17 (dead victim), -18 (missing unit 9), -19
+//! (damage-immunity OR), -20 (hostile xor), -21 (bounce + trigger
+//! skip), -22 (range predicate), -23 (combat-range generic max),
+//! -24 (no dest min), -25 (added range arms), -26 (insignia dead
+//! start), -27 (no-pet 76; the charm fallback has no Rust runtime
+//! to arrange), -28 (AV code 47, never 99), -29 (triggered packet
+//! silence), -30/31/32 (no hidden arms on all-clean start), -33
+//! (single check), -34 (single-mode collapse), EXC-GATE-7 (on-event
+//! and by-aura denies carry 60, never 23 — decision (a), consistent
+//! with the CD seam's pin), EXC-GATE-11 (creature gated).
+//!
+//! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
+//! `lean/goldens/gate.jsonl` beside the workspace root, located via
+//! `CARGO_MANIFEST_DIR`). When the oracle binary is present
+//! (`AZEROTH_ORACLE_BIN`, default
+//! `lean/.lake/build/bin/oracle`) the test additionally re-emits
+//! fresh traces over pipes and requires byte-identical output
+//! (emitter stability); otherwise that leg is skipped with a warning
+//! unless `AZEROTH_ORACLE_REQUIRED=1`, in which case absence fails.
+//! `AZEROTH_GATE_TRACE` restricts replay to one trace (iteration
+//! aid; the step-count assert is skipped while set).
+
+// Golden-JSON plumbing across a 3000-line install/replay/diff
+// harness: small-int/float casts mirror the JSON number model,
+// echo structs carry one bool per golden flag, and the long
+// install/dispatch functions read top to bottom per trace.
+#![allow(clippy::cast_possible_wrap)]
+#![allow(clippy::cast_precision_loss)]
+#![allow(clippy::excessive_precision)]
+#![allow(clippy::if_not_else)]
+#![allow(clippy::items_after_statements)]
+#![allow(clippy::manual_let_else)]
+#![allow(clippy::match_same_arms)]
+#![allow(clippy::redundant_closure_for_method_calls)]
+#![allow(clippy::single_match_else)]
+#![allow(clippy::struct_excessive_bools)]
+#![allow(clippy::too_many_lines)]
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+
+use mangos_db::character_load::{
+    CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow, SpellRow,
+};
+use mangos_entities::aura::{AuraEffectState, AuraHolder};
+use mangos_entities::corpse::{Corpse, CorpseAppearance, CorpseType};
+use mangos_entities::player::{MaterializeInputs, Player, RestRates};
+use mangos_entities::unit::{DeathState, UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL};
+use mangos_guid::ObjectGuid;
+use mangos_movement::movement_info::Position;
+use mangos_protocol::opcode_table::opcode_id as op;
+use mangos_protocol::update_field_table::offsets;
+use mangos_spells::defines::{aura as aura_type, effect, power, spellmod};
+use mangos_spells::entry::{RangeEntry, SpellChainNode, SpellEffectData, SpellEntry};
+use mangos_world_data::creature_template::{
+    CREATURE_TYPE_BEAST, CREATURE_TYPE_CRITTER, CREATURE_TYPE_HUMANOID, CREATURE_TYPE_UNDEAD,
+    CreatureInfo, CreatureTemplates,
+};
+use mangos_world_data::item_prototype::{ItemPrototype, ItemSpell, MAX_ITEM_PROTO_SPELLS};
+use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+
+use crate::WorldRng;
+use crate::loot::{LootState, LootTap};
+use crate::map::{Map, MapConfig};
+use crate::spells::{CastItemCtx, CastOptions, CastOutcome, CastTarget};
+use crate::stores::WorldStores;
+use crate::vmaps::INTERNAL_MID;
+
+/// Expected golden-step count. Bump together with the generator.
+const EXPECTED_STEPS: u32 = 272;
+
+/// Symbolic guids (mirrored from `GateGen.lean`).
+const SYM_P1: u32 = 11;
+const SYM_P2: u32 = 12;
+const SYM_POCKETS: u32 = 28;
+const SYM_HUM: u32 = 21;
+const SYM_BEAST: u32 = 22;
+const SYM_UND: u32 = 23;
+const SYM_CRIT: u32 = 24;
+const SYM_IMM: u32 = 25;
+const SYM_SHRED: u32 = 26;
+const SYM_CORPSE: u32 = 51;
+
+/// Fixture creature template entries.
+const T_HUM: u32 = 91701;
+const T_BEAST: u32 = 91702;
+const T_UND: u32 = 91703;
+const T_CRIT: u32 = 91704;
+const T_IMM: u32 = 91705;
+const T_BEAST_POCKETS: u32 = 91706;
+
+/// Fixture item entries (reagent, totem, item-CD row, rowless).
+const I_REAGENT: u32 = 91601;
+const I_TOTEM: u32 = 91602;
+const I_CDROW: u32 = 91603;
+const I_ROWLESS: u32 = 91604;
+
+/// Range table rows (mirrored from `GateGen.lean`).
+const RANGE_STD: u32 = 77;
+const RANGE_MIN5: u32 = 78;
+const RANGE_COMBAT: u32 = 2;
+
+/// Shapeshift form rows: form 2 acts shifted (flags1 0), form 3
+/// is a stance (flags1 `SHAPESHIFT_FLAG_STANCE`).
+const FORM_SHIFTED: u32 = 2;
+const FORM_STANCE: u32 = 3;
+
+/// `SKILL_SKINNING` (loot.rs).
+const SKILL_SKINNING: u32 = 393;
+
+// Minimal JSON parser (objects, arrays, strings, integers, booleans).
+// The schema has no floats or nulls; the parser rejects them so
+// emitter drift fails loudly.
+
+/// Parsed JSON value.
+#[derive(Debug, Clone)]
+enum Json {
+    Str(String),
+    Int(i128),
+    Bool(bool),
+    Obj(BTreeMap<String, Json>),
+    Arr(Vec<Json>),
+}
+
+struct Parser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.pos += 1;
+        }
+    }
+
+    fn parse_value(&mut self) -> Result<Json, String> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'{') => self.parse_obj().map(Json::Obj),
+            Some(b'[') => self.parse_arr().map(Json::Arr),
+            Some(b'"') => self.parse_str().map(Json::Str),
+            Some(b't' | b'f') => self.parse_bool().map(Json::Bool),
+            Some(b'-' | b'0'..=b'9') => self.parse_num().map(Json::Int),
+            found => Err(format!("unexpected byte {found:?} at {}", self.pos)),
+        }
+    }
+
+    fn parse_obj(&mut self) -> Result<BTreeMap<String, Json>, String> {
+        self.pos += 1; // `{`
+        let mut map = BTreeMap::new();
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(map);
+        }
+        loop {
+            self.skip_ws();
+            if self.peek() != Some(b'"') {
+                return Err(format!("expected string key at {}", self.pos));
+            }
+            let key = self.parse_str()?;
+            self.skip_ws();
+            if self.peek() != Some(b':') {
+                return Err(format!("expected ':' at {}", self.pos));
+            }
+            self.pos += 1;
+            let val = self.parse_value()?;
+            if map.insert(key, val).is_some() {
+                return Err("duplicate object key".to_owned());
+            }
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(map);
+                }
+                found => {
+                    return Err(format!(
+                        "expected ',' or '}}' at {}, found {found:?}",
+                        self.pos
+                    ));
+                }
+            }
+        }
+    }
+
+    fn parse_arr(&mut self) -> Result<Vec<Json>, String> {
+        self.pos += 1; // `[`
+        let mut out = Vec::new();
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(out);
+        }
+        loop {
+            out.push(self.parse_value()?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                found => {
+                    return Err(format!(
+                        "expected ',' or ']' at {}, found {found:?}",
+                        self.pos
+                    ));
+                }
+            }
+        }
+    }
+
+    fn parse_bool(&mut self) -> Result<bool, String> {
+        if self.bytes[self.pos..].starts_with(b"true") {
+            self.pos += 4;
+            return Ok(true);
+        }
+        if self.bytes[self.pos..].starts_with(b"false") {
+            self.pos += 5;
+            return Ok(false);
+        }
+        Err(format!("bad literal at {}", self.pos))
+    }
+
+    /// Strict JSON integers (the schema emits no floats). A `.`/`e`
+    /// suffix is rejected rather than truncated.
+    fn parse_num(&mut self) -> Result<i128, String> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        let digits = self.pos;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.pos += 1;
+        }
+        if self.pos == digits {
+            return Err(format!("expected digits at {start}"));
+        }
+        if matches!(self.peek(), Some(b'.' | b'e' | b'E')) {
+            return Err(format!("float syntax not in schema at {start}"));
+        }
+        let text = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|err| format!("bad number bytes: {err}"))?;
+        text.parse::<i128>()
+            .map_err(|err| format!("bad integer '{text}': {err}"))
+    }
+
+    fn parse_str(&mut self) -> Result<String, String> {
+        self.pos += 1; // `"`
+        let mut out = String::new();
+        loop {
+            match self.peek() {
+                None => return Err("unterminated string".to_owned()),
+                Some(b'"') => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                Some(c) if (0x20..0x7f).contains(&c) => {
+                    out.push(char::from(c));
+                    self.pos += 1;
+                }
+                Some(c) => return Err(format!("bad string byte {c:#x}")),
+            }
+        }
+    }
+}
+
+/// Parse one JSONL line; trailing bytes are rejected.
+fn parse_line(line: &str) -> Result<Json, String> {
+    let mut parser = Parser {
+        bytes: line.as_bytes(),
+        pos: 0,
+    };
+    let val = parser.parse_value()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err(format!("trailing bytes at {}", parser.pos));
+    }
+    Ok(val)
+}
+
+// Record extraction. Every lookup is total with a context message; a
+// missing key or mistyped value fails the step, never panics.
+
+fn as_obj<'a>(val: &'a Json, what: &str) -> Result<&'a BTreeMap<String, Json>, String> {
+    match val {
+        Json::Obj(map) => Ok(map),
+        other => Err(format!("{what} is not an object: {other:?}")),
+    }
+}
+
+fn as_arr<'a>(val: &'a Json, what: &str) -> Result<&'a Vec<Json>, String> {
+    match val {
+        Json::Arr(items) => Ok(items),
+        other => Err(format!("{what} is not an array: {other:?}")),
+    }
+}
+
+fn get<'a>(obj: &'a BTreeMap<String, Json>, key: &str) -> Result<&'a Json, String> {
+    obj.get(key).ok_or_else(|| format!("missing key '{key}'"))
+}
+
+fn as_int(val: &Json, what: &str) -> Result<i128, String> {
+    match val {
+        Json::Int(n) => Ok(*n),
+        other => Err(format!("{what} is not an int: {other:?}")),
+    }
+}
+
+fn as_u32(val: &Json, what: &str) -> Result<u32, String> {
+    let n = as_int(val, what)?;
+    u32::try_from(n).map_err(|_| format!("{what} out of u32 range: {n}"))
+}
+
+fn as_i32(val: &Json, what: &str) -> Result<i32, String> {
+    let n = as_int(val, what)?;
+    i32::try_from(n).map_err(|_| format!("{what} out of i32 range: {n}"))
+}
+
+fn as_str<'a>(val: &'a Json, what: &str) -> Result<&'a str, String> {
+    match val {
+        Json::Str(s) => Ok(s),
+        other => Err(format!("{what} is not a string: {other:?}")),
+    }
+}
+
+fn as_bool(val: &Json, what: &str) -> Result<bool, String> {
+    match val {
+        Json::Bool(b) => Ok(*b),
+        other => Err(format!("{what} is not a bool: {other:?}")),
+    }
+}
+
+// Step records (mirroring the golden schema field for field).
+
+#[derive(Debug, Clone)]
+struct EffectEcho {
+    effect: u32,
+    a: u32,
+    b: u32,
+    pos: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ReagentEcho {
+    id: i32,
+    count: u32,
+}
+
+#[derive(Debug, Clone)]
+struct RowEcho {
+    id: u32,
+    cat: u32,
+    attr: u32,
+    ex: u32,
+    ex2: u32,
+    ex3: u32,
+    custom: u32,
+    prev: u32,
+    stances: u32,
+    stances_not: u32,
+    aurastate: u32,
+    pow: u32,
+    cost: u32,
+    perlvl: u32,
+    base: u32,
+    pct: u32,
+    range: u32,
+    ctype: u32,
+    rec: u32,
+    catrec: u32,
+    startcat: u32,
+    startrec: u32,
+    lvl: u32,
+    talent: u32,
+    minpos: bool,
+    pos: bool,
+    effects: Vec<EffectEcho>,
+    reagents: Vec<ReagentEcho>,
+    totems: Vec<u32>,
+}
+
+#[derive(Debug, Clone)]
+struct CasterEcho {
+    guid: u32,
+    isplayer: bool,
+    hasplayer: bool,
+    present: bool,
+    alive: bool,
+    flags: u32,
+    knows: bool,
+    slot: bool,
+    gcd: u32,
+    form: u32,
+    formflags: i32,
+    power: u32,
+    maxpower: u32,
+    health: u32,
+    createmana: u32,
+    createhealth: u32,
+    modflat: i32,
+    modpct: i32,
+    class: u32,
+    combo: u32,
+    reactive: u32,
+    deadline: u32,
+    items: Vec<(u32, u32)>,
+}
+
+#[derive(Debug, Clone)]
+struct VictimEcho {
+    positioned: bool,
+    alive: bool,
+    isplayer: bool,
+    iscreature: bool,
+    level: u32,
+    health: u32,
+    maxhealth: u32,
+    flags: u32,
+    cannotreact: bool,
+    melee: u32,
+    casting: bool,
+    inarc: bool,
+    los: bool,
+    aura8179: bool,
+    playerowned: bool,
+    ctype: u32,
+    spellimmune: bool,
+    damageimmune: bool,
+    chainhigher: bool,
+    faced: bool,
+    rangeout: bool,
+    tooclose: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ItemRowEcho {
+    spell: u32,
+    cd: i32,
+    cat: u32,
+    catcd: i32,
+}
+
+#[derive(Debug, Clone)]
+struct OptsEcho {
+    triggered: bool,
+    byaura: bool,
+    skipknown: bool,
+    itementry: u32,
+    itemrows: Vec<ItemRowEcho>,
+    byauraspell: u32,
+    byspell: u32,
+}
+
+#[derive(Debug, Clone)]
+struct StoreEcho {
+    caster: u32,
+    key: u32,
+    expiry: u32,
+    item: u32,
+    perm: bool,
+    cat: u32,
+    spell: u32,
+}
+
+#[derive(Debug, Clone)]
+struct ChainEcho {
+    id: u32,
+    prev: u32,
+    first: u32,
+    rank: u32,
+    req: u32,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)] // Batch C (loot) and D (AV) read the rest;
+// `skinroll` stays unread by design (live RNG, theorems only).
+struct CtxEcho {
+    table: Vec<u32>,
+    lookrows: Vec<RowEcho>,
+    chains: Vec<ChainEcho>,
+    pet: u32,
+    petalive: bool,
+    petlos: bool,
+    corpse: bool,
+    corpselos: bool,
+    corpserange: bool,
+    corpsedist: bool,
+    destdist: bool,
+    destlos: bool,
+    scriptrows: bool,
+    skinvictim: bool,
+    skinnableby: bool,
+    skinskill: u32,
+    maxskill: u32,
+    skinned: bool,
+    looted: bool,
+    skinroll: i32,
+    skindist: bool,
+    pickexists: bool,
+    pickowned: bool,
+    pickloot: u32,
+    picktype: u32,
+    script: i32,
+    av: bool,
+    avowners: Vec<u32>,
+    avpets: Vec<i32>,
+}
+
+#[derive(Debug, Clone)]
+struct Point3 {
+    x: i32,
+    y: i32,
+    z: i32,
+}
+
+#[derive(Debug, Clone)]
+struct Point4 {
+    x: i32,
+    y: i32,
+    z: i32,
+    o_pi: bool,
+}
+
+#[derive(Debug, Clone)]
+struct StanceEcho {
+    co_pi: bool,
+    victim: Option<Point4>,
+    dest: Option<Point3>,
+    corpse: Option<Point3>,
+    pet: Option<Point3>,
+}
+
+#[derive(Debug, Clone)]
+struct HolderEcho {
+    spell: u32,
+    caster: u32,
+    aura: u32,
+    amount: i32,
+    misc: i32,
+}
+
+#[derive(Debug, Clone)]
+struct Step {
+    id: u32,
+    trace: String,
+    idx: u32,
+    now: u32,
+    req_id: u32,
+    eff_id: u32,
+    req_row: RowEcho,
+    caster_idx: u32,
+    caster: CasterEcho,
+    target_kind: String,
+    target_unit: u32,
+    target_xyz: (i32, i32, i32),
+    victim: VictimEcho,
+    opts: OptsEcho,
+    store: Vec<StoreEcho>,
+    ctx: CtxEcho,
+    stance: StanceEcho,
+    holdcaster: Vec<HolderEcho>,
+    holdvictim: Vec<HolderEcho>,
+    gate: String,
+}
+
+fn parse_effect(val: &Json) -> Result<EffectEcho, String> {
+    let obj = as_obj(val, "effect")?;
+    Ok(EffectEcho {
+        effect: as_u32(get(obj, "e")?, "effect.e")?,
+        a: as_u32(get(obj, "a")?, "effect.a")?,
+        b: as_u32(get(obj, "b")?, "effect.b")?,
+        pos: as_bool(get(obj, "pos")?, "effect.pos")?,
+    })
+}
+
+fn parse_reagent(val: &Json) -> Result<ReagentEcho, String> {
+    let obj = as_obj(val, "reagent")?;
+    Ok(ReagentEcho {
+        id: as_i32(get(obj, "id")?, "reagent.id")?,
+        count: as_u32(get(obj, "count")?, "reagent.count")?,
+    })
+}
+
+fn parse_row(val: &Json) -> Result<RowEcho, String> {
+    let obj = as_obj(val, "row")?;
+    let mut effects = Vec::new();
+    for e in as_arr(get(obj, "effects")?, "row.effects")? {
+        effects.push(parse_effect(e)?);
+    }
+    let mut reagents = Vec::new();
+    for r in as_arr(get(obj, "reagents")?, "row.reagents")? {
+        reagents.push(parse_reagent(r)?);
+    }
+    let mut totems = Vec::new();
+    for t in as_arr(get(obj, "totems")?, "row.totems")? {
+        totems.push(as_u32(t, "row.totem")?);
+    }
+    Ok(RowEcho {
+        id: as_u32(get(obj, "id")?, "row.id")?,
+        cat: as_u32(get(obj, "cat")?, "row.cat")?,
+        attr: as_u32(get(obj, "attr")?, "row.attr")?,
+        ex: as_u32(get(obj, "ex")?, "row.ex")?,
+        ex2: as_u32(get(obj, "ex2")?, "row.ex2")?,
+        ex3: as_u32(get(obj, "ex3")?, "row.ex3")?,
+        custom: as_u32(get(obj, "custom")?, "row.custom")?,
+        prev: as_u32(get(obj, "prev")?, "row.prev")?,
+        stances: as_u32(get(obj, "stances")?, "row.stances")?,
+        stances_not: as_u32(get(obj, "stancesNot")?, "row.stancesNot")?,
+        aurastate: as_u32(get(obj, "aurastate")?, "row.aurastate")?,
+        pow: as_u32(get(obj, "pow")?, "row.pow")?,
+        cost: as_u32(get(obj, "cost")?, "row.cost")?,
+        perlvl: as_u32(get(obj, "perlvl")?, "row.perlvl")?,
+        base: as_u32(get(obj, "base")?, "row.base")?,
+        pct: as_u32(get(obj, "pct")?, "row.pct")?,
+        range: as_u32(get(obj, "range")?, "row.range")?,
+        ctype: as_u32(get(obj, "ctype")?, "row.ctype")?,
+        rec: as_u32(get(obj, "rec")?, "row.rec")?,
+        catrec: as_u32(get(obj, "catrec")?, "row.catrec")?,
+        startcat: as_u32(get(obj, "startcat")?, "row.startcat")?,
+        startrec: as_u32(get(obj, "startrec")?, "row.startrec")?,
+        lvl: as_u32(get(obj, "lvl")?, "row.lvl")?,
+        talent: as_u32(get(obj, "talent")?, "row.talent")?,
+        minpos: as_bool(get(obj, "minpos")?, "row.minpos")?,
+        pos: as_bool(get(obj, "pos")?, "row.pos")?,
+        effects,
+        reagents,
+        totems,
+    })
+}
+
+fn parse_caster(val: &Json) -> Result<CasterEcho, String> {
+    let obj = as_obj(val, "caster")?;
+    let mut items = Vec::new();
+    for it in as_arr(get(obj, "items")?, "caster.items")? {
+        let o = as_obj(it, "caster.item")?;
+        items.push((
+            as_u32(get(o, "item")?, "caster.item.item")?,
+            as_u32(get(o, "count")?, "caster.item.count")?,
+        ));
+    }
+    Ok(CasterEcho {
+        guid: as_u32(get(obj, "guid")?, "caster.guid")?,
+        isplayer: as_bool(get(obj, "isplayer")?, "caster.isplayer")?,
+        hasplayer: as_bool(get(obj, "hasplayer")?, "caster.hasplayer")?,
+        present: as_bool(get(obj, "present")?, "caster.present")?,
+        alive: as_bool(get(obj, "alive")?, "caster.alive")?,
+        flags: as_u32(get(obj, "flags")?, "caster.flags")?,
+        knows: as_bool(get(obj, "knows")?, "caster.knows")?,
+        slot: as_bool(get(obj, "slot")?, "caster.slot")?,
+        gcd: as_u32(get(obj, "gcd")?, "caster.gcd")?,
+        form: as_u32(get(obj, "form")?, "caster.form")?,
+        formflags: as_i32(get(obj, "formflags")?, "caster.formflags")?,
+        power: as_u32(get(obj, "power")?, "caster.power")?,
+        maxpower: as_u32(get(obj, "maxpower")?, "caster.maxpower")?,
+        health: as_u32(get(obj, "health")?, "caster.health")?,
+        createmana: as_u32(get(obj, "createmana")?, "caster.createmana")?,
+        createhealth: as_u32(get(obj, "createhealth")?, "caster.createhealth")?,
+        modflat: as_i32(get(obj, "modflat")?, "caster.modflat")?,
+        modpct: as_i32(get(obj, "modpct")?, "caster.modpct")?,
+        class: as_u32(get(obj, "class")?, "caster.class")?,
+        combo: as_u32(get(obj, "combo")?, "caster.combo")?,
+        reactive: as_u32(get(obj, "reactive")?, "caster.reactive")?,
+        deadline: as_u32(get(obj, "deadline")?, "caster.deadline")?,
+        items,
+    })
+}
+
+fn parse_victim(val: &Json) -> Result<VictimEcho, String> {
+    let obj = as_obj(val, "victim")?;
+    Ok(VictimEcho {
+        positioned: as_bool(get(obj, "positioned")?, "victim.positioned")?,
+        alive: as_bool(get(obj, "alive")?, "victim.alive")?,
+        isplayer: as_bool(get(obj, "isplayer")?, "victim.isplayer")?,
+        iscreature: as_bool(get(obj, "iscreature")?, "victim.iscreature")?,
+        level: as_u32(get(obj, "level")?, "victim.level")?,
+        health: as_u32(get(obj, "health")?, "victim.health")?,
+        maxhealth: as_u32(get(obj, "maxhealth")?, "victim.maxhealth")?,
+        flags: as_u32(get(obj, "flags")?, "victim.flags")?,
+        cannotreact: as_bool(get(obj, "cannotreact")?, "victim.cannotreact")?,
+        melee: as_u32(get(obj, "melee")?, "victim.melee")?,
+        casting: as_bool(get(obj, "casting")?, "victim.casting")?,
+        inarc: as_bool(get(obj, "inarc")?, "victim.inarc")?,
+        los: as_bool(get(obj, "los")?, "victim.los")?,
+        aura8179: as_bool(get(obj, "aura8179")?, "victim.aura8179")?,
+        playerowned: as_bool(get(obj, "playerowned")?, "victim.playerowned")?,
+        ctype: as_u32(get(obj, "ctype")?, "victim.ctype")?,
+        spellimmune: as_bool(get(obj, "spellimmune")?, "victim.spellimmune")?,
+        damageimmune: as_bool(get(obj, "damageimmune")?, "victim.damageimmune")?,
+        chainhigher: as_bool(get(obj, "chainhigher")?, "victim.chainhigher")?,
+        faced: as_bool(get(obj, "faced")?, "victim.faced")?,
+        rangeout: as_bool(get(obj, "rangeout")?, "victim.rangeout")?,
+        tooclose: as_bool(get(obj, "tooclose")?, "victim.tooclose")?,
+    })
+}
+
+fn parse_item_row(val: &Json) -> Result<ItemRowEcho, String> {
+    let obj = as_obj(val, "itemrow")?;
+    Ok(ItemRowEcho {
+        spell: as_u32(get(obj, "spell")?, "itemrow.spell")?,
+        cd: as_i32(get(obj, "cd")?, "itemrow.cd")?,
+        cat: as_u32(get(obj, "cat")?, "itemrow.cat")?,
+        catcd: as_i32(get(obj, "catcd")?, "itemrow.catcd")?,
+    })
+}
+
+fn parse_opts(val: &Json) -> Result<OptsEcho, String> {
+    let obj = as_obj(val, "opts")?;
+    let mut itemrows = Vec::new();
+    for r in as_arr(get(obj, "itemrows")?, "opts.itemrows")? {
+        itemrows.push(parse_item_row(r)?);
+    }
+    Ok(OptsEcho {
+        triggered: as_bool(get(obj, "triggered")?, "opts.triggered")?,
+        byaura: as_bool(get(obj, "byaura")?, "opts.byaura")?,
+        skipknown: as_bool(get(obj, "skipknown")?, "opts.skipknown")?,
+        itementry: as_u32(get(obj, "itementry")?, "opts.itementry")?,
+        itemrows,
+        byauraspell: as_u32(get(obj, "byauraspell")?, "opts.byauraspell")?,
+        byspell: as_u32(get(obj, "byspell")?, "opts.byspell")?,
+    })
+}
+
+fn parse_store_row(val: &Json) -> Result<StoreEcho, String> {
+    let obj = as_obj(val, "store")?;
+    Ok(StoreEcho {
+        caster: as_u32(get(obj, "caster")?, "store.caster")?,
+        key: as_u32(get(obj, "key")?, "store.key")?,
+        expiry: as_u32(get(obj, "expiry")?, "store.expiry")?,
+        item: as_u32(get(obj, "item")?, "store.item")?,
+        perm: as_bool(get(obj, "perm")?, "store.perm")?,
+        cat: as_u32(get(obj, "cat")?, "store.cat")?,
+        spell: as_u32(get(obj, "spell")?, "store.spell")?,
+    })
+}
+
+fn parse_chain(val: &Json) -> Result<ChainEcho, String> {
+    let obj = as_obj(val, "chain")?;
+    Ok(ChainEcho {
+        id: as_u32(get(obj, "id")?, "chain.id")?,
+        prev: as_u32(get(obj, "prev")?, "chain.prev")?,
+        first: as_u32(get(obj, "first")?, "chain.first")?,
+        rank: as_u32(get(obj, "rank")?, "chain.rank")?,
+        req: as_u32(get(obj, "req")?, "chain.req")?,
+    })
+}
+
+fn parse_ctx(val: &Json) -> Result<CtxEcho, String> {
+    let obj = as_obj(val, "ctx")?;
+    let mut table = Vec::new();
+    for t in as_arr(get(obj, "table")?, "ctx.table")? {
+        table.push(as_u32(t, "ctx.table.id")?);
+    }
+    let mut lookrows = Vec::new();
+    for r in as_arr(get(obj, "lookrows")?, "ctx.lookrows")? {
+        lookrows.push(parse_row(r)?);
+    }
+    let mut chains = Vec::new();
+    for c in as_arr(get(obj, "chains")?, "ctx.chains")? {
+        chains.push(parse_chain(c)?);
+    }
+    let mut avowners = Vec::new();
+    for o in as_arr(get(obj, "avowners")?, "ctx.avowners")? {
+        avowners.push(as_u32(o, "ctx.avowner")?);
+    }
+    let mut avpets = Vec::new();
+    for p in as_arr(get(obj, "avpets")?, "ctx.avpets")? {
+        avpets.push(as_i32(p, "ctx.avpet")?);
+    }
+    Ok(CtxEcho {
+        table,
+        lookrows,
+        chains,
+        pet: as_u32(get(obj, "pet")?, "ctx.pet")?,
+        petalive: as_bool(get(obj, "petalive")?, "ctx.petalive")?,
+        petlos: as_bool(get(obj, "petlos")?, "ctx.petlos")?,
+        corpse: as_bool(get(obj, "corpse")?, "ctx.corpse")?,
+        corpselos: as_bool(get(obj, "corpselos")?, "ctx.corpselos")?,
+        corpserange: as_bool(get(obj, "corpserange")?, "ctx.corpserange")?,
+        corpsedist: as_bool(get(obj, "corpsedist")?, "ctx.corpsedist")?,
+        destdist: as_bool(get(obj, "destdist")?, "ctx.destdist")?,
+        destlos: as_bool(get(obj, "destlos")?, "ctx.destlos")?,
+        scriptrows: as_bool(get(obj, "scriptrows")?, "ctx.scriptrows")?,
+        skinvictim: as_bool(get(obj, "skinvictim")?, "ctx.skinvictim")?,
+        skinnableby: as_bool(get(obj, "skinnableby")?, "ctx.skinnableby")?,
+        skinskill: as_u32(get(obj, "skinskill")?, "ctx.skinskill")?,
+        maxskill: as_u32(get(obj, "maxskill")?, "ctx.maxskill")?,
+        skinned: as_bool(get(obj, "skinned")?, "ctx.skinned")?,
+        looted: as_bool(get(obj, "looted")?, "ctx.looted")?,
+        skinroll: as_i32(get(obj, "skinroll")?, "ctx.skinroll")?,
+        skindist: as_bool(get(obj, "skindist")?, "ctx.skindist")?,
+        pickexists: as_bool(get(obj, "pickexists")?, "ctx.pickexists")?,
+        pickowned: as_bool(get(obj, "pickowned")?, "ctx.pickowned")?,
+        pickloot: as_u32(get(obj, "pickloot")?, "ctx.pickloot")?,
+        picktype: as_u32(get(obj, "picktype")?, "ctx.picktype")?,
+        script: as_i32(get(obj, "script")?, "ctx.script")?,
+        av: as_bool(get(obj, "av")?, "ctx.av")?,
+        avowners,
+        avpets,
+    })
+}
+
+fn parse_point3(val: &Json) -> Result<Option<Point3>, String> {
+    match val {
+        Json::Int(0) => Ok(None),
+        Json::Obj(obj) => Ok(Some(Point3 {
+            x: as_i32(get(obj, "x")?, "pt.x")?,
+            y: as_i32(get(obj, "y")?, "pt.y")?,
+            z: as_i32(get(obj, "z")?, "pt.z")?,
+        })),
+        other => Err(format!("point3 is not 0 or object: {other:?}")),
+    }
+}
+
+fn parse_point4(val: &Json) -> Result<Option<Point4>, String> {
+    match val {
+        Json::Int(0) => Ok(None),
+        Json::Obj(obj) => Ok(Some(Point4 {
+            x: as_i32(get(obj, "x")?, "pt.x")?,
+            y: as_i32(get(obj, "y")?, "pt.y")?,
+            z: as_i32(get(obj, "z")?, "pt.z")?,
+            o_pi: as_str(get(obj, "o")?, "pt.o")? == "pi",
+        })),
+        other => Err(format!("point4 is not 0 or object: {other:?}")),
+    }
+}
+
+fn parse_stance(val: &Json) -> Result<StanceEcho, String> {
+    let obj = as_obj(val, "stance")?;
+    Ok(StanceEcho {
+        co_pi: as_str(get(obj, "co")?, "stance.co")? == "pi",
+        victim: parse_point4(get(obj, "v")?)?,
+        dest: parse_point3(get(obj, "dest")?)?,
+        corpse: parse_point3(get(obj, "corpse")?)?,
+        pet: parse_point3(get(obj, "pet")?)?,
+    })
+}
+
+fn parse_holder(val: &Json) -> Result<HolderEcho, String> {
+    let obj = as_obj(val, "holder")?;
+    Ok(HolderEcho {
+        spell: as_u32(get(obj, "spell")?, "holder.spell")?,
+        caster: as_u32(get(obj, "caster")?, "holder.caster")?,
+        aura: as_u32(get(obj, "aura")?, "holder.aura")?,
+        amount: as_i32(get(obj, "amount")?, "holder.amount")?,
+        misc: as_i32(get(obj, "misc")?, "holder.misc")?,
+    })
+}
+
+fn parse_holders(val: &Json, what: &str) -> Result<Vec<HolderEcho>, String> {
+    let mut out = Vec::new();
+    for h in as_arr(val, what)? {
+        out.push(parse_holder(h)?);
+    }
+    Ok(out)
+}
+
+fn parse_step(id: u32, val: &Json) -> Result<Step, String> {
+    let obj = as_obj(val, "step")?;
+    let fun = as_str(get(obj, "fn")?, "fn")?;
+    if fun != "gate_step" {
+        return Err(format!("id {id}: fn '{fun}' != gate_step"));
+    }
+    let ino = as_obj(get(obj, "in")?, "in")?;
+    let lean = as_obj(get(obj, "lean")?, "lean")?;
+    let req = as_obj(get(ino, "req")?, "req")?;
+    let caster = as_obj(get(ino, "caster")?, "caster")?;
+    let target = as_obj(get(ino, "target")?, "target")?;
+    let mut store = Vec::new();
+    for s in as_arr(get(ino, "store")?, "store")? {
+        store.push(parse_store_row(s)?);
+    }
+    Ok(Step {
+        id: as_u32(get(obj, "id")?, "id")?,
+        trace: as_str(get(ino, "trace")?, "trace")?.to_owned(),
+        idx: as_u32(get(ino, "step")?, "step")?,
+        now: as_u32(get(ino, "now")?, "now")?,
+        req_id: as_u32(get(req, "id")?, "req.id")?,
+        eff_id: as_u32(get(req, "eff")?, "req.eff")?,
+        req_row: parse_row(get(req, "row")?)?,
+        caster_idx: as_u32(get(caster, "idx")?, "caster.idx")?,
+        caster: parse_caster(get(caster, "row")?)?,
+        target_kind: as_str(get(target, "kind")?, "target.kind")?.to_owned(),
+        target_unit: as_u32(get(target, "unit")?, "target.unit")?,
+        target_xyz: (
+            as_i32(get(target, "x")?, "target.x")?,
+            as_i32(get(target, "y")?, "target.y")?,
+            as_i32(get(target, "z")?, "target.z")?,
+        ),
+        victim: parse_victim(get(ino, "victim")?)?,
+        opts: parse_opts(get(ino, "opts")?)?,
+        store,
+        ctx: parse_ctx(get(ino, "ctx")?)?,
+        stance: parse_stance(get(ino, "stance")?)?,
+        holdcaster: parse_holders(get(ino, "holdcaster")?, "holdcaster")?,
+        holdvictim: parse_holders(get(ino, "holdvictim")?, "holdvictim")?,
+        gate: as_str(get(lean, "gate")?, "gate")?.to_owned(),
+    })
+}
+
+// Fixture: the installed stores mirror `GateGen.lean`'s tables by id.
+// Every requested row is cross-checked field-for-field against its
+// golden echo on every step (`check_row`); the id list itself is
+// asserted as well, so fixture drift fails loudly.
+
+fn fx1(effect: u32, a: u32, b: u32) -> SpellEffectData {
+    SpellEffectData {
+        effect,
+        implicit_target_a: a,
+        implicit_target_b: b,
+        ..Default::default()
+    }
+}
+
+fn gate_spell(id: u32) -> SpellEntry {
+    SpellEntry {
+        id,
+        range_index: RANGE_STD,
+        ..Default::default()
+    }
+}
+
+fn trace_stores() -> WorldStores {
+    let mut stores = WorldStores::empty();
+    // Cap-60 player infos (the skinning ceiling reads the live cap).
+    stores.player_infos = test_infos();
+    // Creatures: humanoid / beast / undead / critter /
+    // immune-mask / pockets-beast / shredder entries (the AV gate
+    // matches 13378/13416 exactly).
+    let mut templates = Vec::new();
+    for (entry, ctype) in [
+        (T_HUM, CREATURE_TYPE_HUMANOID),
+        (T_BEAST, CREATURE_TYPE_BEAST),
+        (T_UND, CREATURE_TYPE_UNDEAD),
+        (T_CRIT, CREATURE_TYPE_CRITTER),
+        (T_IMM, CREATURE_TYPE_BEAST),
+        (T_BEAST_POCKETS, CREATURE_TYPE_BEAST),
+        (13378, CREATURE_TYPE_BEAST),
+        (13416, CREATURE_TYPE_BEAST),
+    ] {
+        let mut info = CreatureInfo {
+            entry,
+            creature_type: ctype,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            ..Default::default()
+        };
+        if entry == T_IMM {
+            info.school_immune_mask = 0b10;
+            info.mechanic_immune_mask = 0b01;
+        }
+        if entry == T_BEAST_POCKETS {
+            info.pickpocket_loot_id = 5;
+        }
+        templates.push(info);
+    }
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(templates);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
+    // Spell rows (same order as `GateGen.lean`).
+    let mut rows: Vec<SpellEntry> = Vec::new();
+    let mut push = |e: SpellEntry| rows.push(e);
+    push(gate_spell(91001));
+    push(SpellEntry {
+        prevention_type: 1,
+        ..gate_spell(91002)
+    });
+    push(SpellEntry {
+        prevention_type: 2,
+        ..gate_spell(91003)
+    });
+    for (id, a) in [
+        (91004, 6),
+        (91005, 21),
+        (91006, 25),
+        (91007, 45),
+        (91008, 57),
+        (91009, 61),
+        (91010, 38),
+        (91011, 53),
+        (91012, 46),
+        (91013, 40),
+        (91014, 16),
+        (91015, 8),
+        (91016, 99),
+        (91017, 0),
+    ] {
+        let mut e = gate_spell(id);
+        e.effects[0] = fx1(2, a, 0);
+        push(e);
+    }
+    let mut e = gate_spell(91018);
+    e.effects[0] = fx1(2, 1, 0);
+    e.effects[1] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91019);
+    e.effects[1] = fx1(2, 6, 0);
+    push(e);
+    push(SpellEntry {
+        mana_cost: 100,
+        spell_level: 50,
+        spell_family_name: 8,
+        spell_family_flags: 1,
+        ..gate_spell(91020)
+    });
+    push(SpellEntry {
+        attributes_ex: 0x2,
+        spell_family_name: 8,
+        spell_family_flags: 1,
+        ..gate_spell(91021)
+    });
+    push(SpellEntry {
+        attributes_ex: 0x2,
+        power_type: power::HEALTH,
+        ..gate_spell(91022)
+    });
+    push(SpellEntry {
+        mana_cost_percentage: 50,
+        ..gate_spell(91023)
+    });
+    push(SpellEntry {
+        mana_cost_percentage: 50,
+        power_type: power::HEALTH,
+        ..gate_spell(91024)
+    });
+    push(SpellEntry {
+        mana_cost_percentage: 50,
+        power_type: 1,
+        ..gate_spell(91025)
+    });
+    push(SpellEntry {
+        mana_cost: 50,
+        mana_cost_per_level: 10,
+        base_level: 3,
+        ..gate_spell(91026)
+    });
+    push(SpellEntry {
+        mana_cost: 10,
+        mana_cost_per_level: 10,
+        base_level: 3,
+        ..gate_spell(91027)
+    });
+    push(SpellEntry {
+        power_type: 99,
+        mana_cost: 10,
+        ..gate_spell(91028)
+    });
+    push(SpellEntry {
+        mana_cost: 30,
+        power_type: power::HEALTH,
+        ..gate_spell(91029)
+    });
+    let mut e = gate_spell(91030);
+    e.reagents[0] = I_REAGENT as i32;
+    e.reagent_counts[0] = 2;
+    push(e);
+    let mut e = gate_spell(91031);
+    e.totems[0] = I_TOTEM;
+    push(e);
+    let mut e = gate_spell(91032);
+    e.reagents[0] = I_REAGENT as i32;
+    e.reagent_counts[0] = 1;
+    push(e);
+    push(gate_spell(91033));
+    let mut e = gate_spell(91034);
+    e.attributes_ex = 0x0010_0000;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91035);
+    e.attributes_ex = 0x0010_0000;
+    e.effects[0] = fx1(2, 35, 0);
+    push(e);
+    push(SpellEntry {
+        target_aura_state: 2,
+        ..gate_spell(91036)
+    });
+    let mut e = gate_spell(91037);
+    e.attributes_ex = 0x200;
+    e.attributes_ex2 = 0x0010_0000;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    push(SpellEntry {
+        custom: 0x040,
+        ..gate_spell(91038)
+    });
+    push(SpellEntry {
+        attributes_ex2: 0x0010_0000,
+        ..gate_spell(91039)
+    });
+    let mut e = gate_spell(91040);
+    e.attributes = 0x0015_0010;
+    e.effects[0] = fx1(2, 38, 0);
+    push(e);
+    for id in [603, 2641, 23356] {
+        let mut e = gate_spell(id);
+        e.effects[0] = fx1(2, 6, 0);
+        push(e);
+    }
+    let mut e = gate_spell(91041);
+    e.target_creature_type = 1;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    // Positive + school/mechanic 1 (fixture contract: the Lean row
+    // has no school/mechanic; the votes pin them live).
+    let mut e = gate_spell(91042);
+    e.custom = 0x004;
+    e.school = 1;
+    e.mechanic = 1;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91043);
+    e.school = 1;
+    e.mechanic = 1;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91044);
+    e.custom = 0x004;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91045);
+    e.custom = 0x004;
+    e.attributes = 0x2000_0000;
+    e.school = 1;
+    e.mechanic = 1;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    for id in [91046, 91047] {
+        let mut e = gate_spell(id);
+        e.custom = 0x004;
+        if id == 91046 {
+            e.spell_level = 50;
+        }
+        e.effects[0] = fx1(effect::APPLY_AURA, 6, 0);
+        push(e);
+    }
+    for (id, lvl, cost) in [(91048, 10, 10), (91049, 20, 50), (91050, 30, 100)] {
+        let mut e = gate_spell(id);
+        e.custom = 0x004;
+        e.spell_level = lvl;
+        e.mana_cost = cost;
+        e.effects[0] = fx1(effect::APPLY_AURA, 21, 0);
+        push(e);
+    }
+    push(SpellEntry {
+        attributes: 0x40,
+        spell_level: 99,
+        mana_cost: 10,
+        ..gate_spell(91051)
+    });
+    push(SpellEntry {
+        attributes_ex2: 0x8,
+        spell_level: 99,
+        mana_cost: 10,
+        ..gate_spell(91052)
+    });
+    push(SpellEntry {
+        stances: 0x2,
+        ..gate_spell(91053)
+    });
+    push(SpellEntry {
+        stances_not: 0x2,
+        ..gate_spell(91054)
+    });
+    push(SpellEntry {
+        attributes: 0x10000,
+        ..gate_spell(91055)
+    });
+    push(SpellEntry {
+        stances: 0x2,
+        attributes_ex2: 0x80000,
+        ..gate_spell(91056)
+    });
+    let mut e = gate_spell(91057);
+    e.stances = 0x2;
+    e.effects[0] = fx1(effect::LEARN_SPELL, 1, 0);
+    push(e);
+    // Stance-mask spell: matrix miss arm (shape step 5).
+    push(SpellEntry {
+        stances: 0x4,
+        ..gate_spell(91081)
+    });
+    // Ranked passive with a reagent row: passive skip arm (reagent step 4).
+    let mut e = gate_spell(91082);
+    e.attributes = 0x40;
+    e.reagents[0] = I_REAGENT as i32;
+    e.reagent_counts[0] = 1;
+    push(e);
+    // Rowless script-near probes (no script-target rows fail closed).
+    for (id, a) in [(91084, 38), (91085, 40)] {
+        let mut e = gate_spell(id);
+        e.effects[0] = fx1(2, a, 0);
+        push(e);
+    }
+    push(SpellEntry {
+        start_recovery_time: 1500,
+        start_recovery_category: 1,
+        ..gate_spell(91058)
+    });
+    push(SpellEntry {
+        recovery_time: 8000,
+        ..gate_spell(91059)
+    });
+    push(SpellEntry {
+        category: 38,
+        category_recovery_time: 10000,
+        ..gate_spell(91060)
+    });
+    push(SpellEntry {
+        attributes: 0x0200_0000,
+        start_recovery_time: 1500,
+        start_recovery_category: 1,
+        ..gate_spell(91061)
+    });
+    push(SpellEntry {
+        category: 5,
+        recovery_time: 5000,
+        category_recovery_time: 9000,
+        ..gate_spell(91062)
+    });
+    for (id, eff) in [(91063, effect::SKINNING), (91064, 71), (91065, 116)] {
+        let mut e = gate_spell(id);
+        e.effects[0] = fx1(eff, 6, 0);
+        push(e);
+    }
+    let mut e = gate_spell(91066);
+    e.effects[0] = fx1(116, 6, 0);
+    e.effects[1] = fx1(71, 6, 0);
+    e.effects[2] = fx1(effect::SKINNING, 6, 0);
+    push(e);
+    let mut e = gate_spell(91067);
+    e.effects[0] = fx1(18, 25, 0);
+    push(e);
+    let mut e = gate_spell(91068);
+    e.effects[0] = fx1(113, 6, 0);
+    push(e);
+    let mut e = gate_spell(91069);
+    e.effects[0] = fx1(2, 6, 0);
+    e.effects[1] = fx1(2, 5, 0);
+    push(e);
+    let mut e = gate_spell(91070);
+    e.effects[0] = fx1(2, 5, 0);
+    push(e);
+    for (id, script) in [
+        (91071, "spell_paladin_holy_shock"),
+        (91072, "spell_warlock_conflagrate"),
+        (5699, "spell_warlock_create_healthstone"),
+    ] {
+        let mut e = gate_spell(id);
+        e.script_name = script.to_owned();
+        e.effects[0] = fx1(2, 6, 0);
+        push(e);
+    }
+    for id in [21565, 21544] {
+        let mut e = gate_spell(id);
+        e.effects[0] = fx1(2, 1, 0);
+        push(e);
+    }
+    let mut e = gate_spell(91074);
+    e.range_index = RANGE_COMBAT;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91075);
+    e.custom = 0x080;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91076);
+    e.attributes = 0x400;
+    e.range_index = RANGE_COMBAT;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91077);
+    e.range_index = RANGE_MIN5;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    let mut e = gate_spell(91078);
+    e.attributes_ex2 = 0x4;
+    e.effects[0] = fx1(2, 6, 0);
+    push(e);
+    for (id, lvl, cost) in [(91079, 40, 10), (91080, 50, 50)] {
+        let mut e = gate_spell(id);
+        e.custom = 0x004;
+        e.spell_level = lvl;
+        e.mana_cost = cost;
+        e.effects[0] = fx1(effect::APPLY_AURA, 21, 0);
+        push(e);
+    }
+    push(SpellEntry {
+        spell_family_name: 5,
+        spell_family_flags: 0x4,
+        ..gate_spell(94001)
+    });
+    let mut e = gate_spell(94002);
+    e.spell_family_name = 8;
+    e.effects[0].item_type = 1;
+    push(e);
+    for spell in rows {
+        stores.spells.spells.insert(spell.id, spell);
+    }
+    for (id, prev, first, rank) in [
+        (91046, 0, 91046, 1),
+        (91047, 91046, 91046, 2),
+        (91048, 0, 91048, 1),
+        (91049, 91048, 91048, 2),
+        (91050, 91049, 91048, 3),
+        (91079, 0, 91079, 1),
+        (91080, 91079, 91079, 2),
+        (91051, 0, 91051, 1),
+        (91052, 0, 91052, 1),
+    ] {
+        stores.spells.spell_chains.insert(
+            id,
+            SpellChainNode {
+                prev,
+                first,
+                rank,
+                req: 0,
+            },
+        );
+    }
+    stores.spells.tables.ranges.insert(
+        RANGE_STD,
+        RangeEntry {
+            min: 0.0,
+            max: 30.0,
+        },
+    );
+    stores.spells.tables.ranges.insert(
+        RANGE_MIN5,
+        RangeEntry {
+            min: 5.0,
+            max: 30.0,
+        },
+    );
+    stores
+        .spells
+        .tables
+        .ranges
+        .insert(RANGE_COMBAT, RangeEntry { min: 0.0, max: 5.0 });
+    stores.shapeshift_forms.insert(FORM_SHIFTED, 0);
+    stores.shapeshift_forms.insert(FORM_STANCE, 1);
+    stores.spells.talent_spell_pos.insert(
+        91057,
+        mangos_spells::entry::TalentSpellPos {
+            talent_id: 1,
+            rank: 0,
+        },
+    );
+    use mangos_world_data::spell_script_target::{SpellScriptTargetEntry, target_type};
+    let script_row = || SpellScriptTargetEntry {
+        target_type: target_type::CREATURE,
+        target_entry: 17690,
+        condition_id: 0,
+        inverse_effect_mask: 0,
+    };
+    stores.spell_script_targets =
+        mangos_world_data::spell_script_target::SpellScriptTargets::from_entries_for_tests(
+            [91010, 91012, 91013, 91040]
+                .into_iter()
+                .map(|id| (id, script_row()))
+                .collect(),
+        );
+    // Items: reagent / totem / item-CD row / rowless / stone.
+    let mut cdrows = [ItemSpell::default(); MAX_ITEM_PROTO_SPELLS];
+    cdrows[0] = ItemSpell {
+        spell_id: 91062,
+        cooldown: 3000,
+        category: 6,
+        category_cooldown: 12000,
+        ..Default::default()
+    };
+    for proto in [
+        ItemPrototype {
+            item_id: I_REAGENT,
+            ..Default::default()
+        },
+        ItemPrototype {
+            item_id: I_TOTEM,
+            ..Default::default()
+        },
+        ItemPrototype {
+            item_id: I_CDROW,
+            spells: cdrows,
+            ..Default::default()
+        },
+        ItemPrototype {
+            item_id: I_ROWLESS,
+            ..Default::default()
+        },
+        ItemPrototype {
+            item_id: 5509,
+            max_count: 1,
+            stackable: 1,
+            ..Default::default()
+        },
+    ] {
+        stores.item_prototypes.insert_for_tests(proto);
+    }
+    stores
+}
+
+fn test_infos() -> mangos_world_data::player_info::PlayerInfos {
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+    PlayerInfos::from_maps_for_tests(
+        60,
+        HashMap::from([(
+            (1, 1),
+            PlayerCreateInfo {
+                map_id: 0,
+                area_id: 14,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                orientation: 0.0,
+                display_id_m: 51,
+                display_id_f: 52,
+            },
+        )]),
+        HashMap::from([(
+            1,
+            vec![
+                PlayerClassLevelInfo {
+                    basehealth: 100,
+                    basemana: 100
+                };
+                60
+            ],
+        )]),
+        HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+        vec![400; 61],
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn test_load(guid: u32) -> CharacterLoad {
+    CharacterLoad {
+        row: CharacterRow {
+            guid,
+            account: 42,
+            name: format!("Gate{guid}"),
+            race: 1,
+            class: 1,
+            gender: 0,
+            level: 60,
+            xp: 0,
+            money: 0,
+            skin: 1,
+            face: 2,
+            hair_style: 3,
+            hair_color: 4,
+            facial_hair: 5,
+            bank_bag_slots: 0,
+            character_flags: 0,
+            position_x: -8948.0,
+            position_y: -130.0,
+            position_z: 83.5,
+            map: 0,
+            orientation: 0.0,
+            known_taxi_mask: String::new(),
+            played_time_total: 60,
+            played_time_level: 60,
+            rest_bonus: 0.0,
+            logout_time: 0,
+            reset_talents_multiplier: 0,
+            reset_talents_time: 0,
+            transport_guid: 0,
+            transport_x: 0.0,
+            transport_y: 0.0,
+            transport_z: 0.0,
+            transport_o: 0.0,
+            extra_flags: 0,
+            stable_slots: 0,
+            death_expire_time: 0,
+            current_taxi_path: String::new(),
+            honor_rank_points: 0.0,
+            honor_highest_rank: 0,
+            honor_standing: 0,
+            honor_last_week_hk: 0,
+            honor_last_week_cp: 0.0,
+            honor_stored_hk: 0,
+            honor_stored_dk: 0,
+            watched_faction: -1,
+            drunk: 0,
+            health: 100,
+            power1: 100,
+            power2: 0,
+            power3: 0,
+            power4: 0,
+            power5: 0,
+            explored_zones: String::new(),
+            ammo_id: 0,
+            action_bars: 0,
+            world_phase_mask: 0xFFFF_FFFF,
+            create_time: 0,
+            instance: 0,
+            zone: 0,
+        },
+        group_id: None,
+        bound_instances: vec![],
+        auras: vec![],
+        spells: vec![],
+        quest_status: vec![],
+        honor_cp: vec![],
+        reputation: vec![],
+        inventory: vec![],
+        item_loot: vec![],
+        actions: vec![],
+        social: vec![],
+        homebind: None,
+        spell_cooldowns: vec![],
+        guild: None,
+        bg_data: None,
+        account_data: vec![],
+        skills: vec![],
+        mails: vec![],
+        mailed_items: vec![],
+        forgotten_skills: vec![],
+        pets: Vec::new(),
+    }
+}
+
+fn materialize(guid: u32, infos: &mangos_world_data::player_info::PlayerInfos) -> Player {
+    use mangos_entities::player::MAX_MONEY_AMOUNT;
+    let inputs = MaterializeInputs {
+        infos,
+        race: None,
+        power_type: 1,
+        display_scale: 1.0,
+        model: None,
+        saved_map_known: true,
+        saved_map_is_instance: false,
+        max_money: MAX_MONEY_AMOUNT,
+        now_unix: 1_800_000_000,
+        rest_rates: RestRates::default(),
+        skills: None,
+        item_prototypes: None,
+        quest_templates: None,
+        taxi: None,
+    };
+    Player::materialize(test_load(guid), &inputs).expect("materialize")
+}
+
+// Static wall vmaps (copied from `cast_los_tests`): a two-triangle
+// plane at world x = 10 spanning y +/- 5 and z -15..=35. Rays from
+// the caster spot (0,0,10) to the (20,0,10) wall spot cross it.
+
+fn w_u8(v: &mut Vec<u8>, x: u8) {
+    v.push(x);
+}
+
+fn w_u16(v: &mut Vec<u8>, x: u16) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+fn w_u32(v: &mut Vec<u8>, x: u32) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+fn w_f32(v: &mut Vec<u8>, x: f32) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+fn w_vec3(v: &mut Vec<u8>, x: f32, y: f32, z: f32) {
+    w_f32(v, x);
+    w_f32(v, y);
+    w_f32(v, z);
+}
+
+fn w_aabox(v: &mut Vec<u8>, lo: (f32, f32, f32), hi: (f32, f32, f32)) {
+    w_vec3(v, lo.0, lo.1, lo.2);
+    w_vec3(v, hi.0, hi.1, hi.2);
+}
+
+/// BIH chunk body: bounds, node words, object table.
+fn w_bih(v: &mut Vec<u8>, lo: (f32, f32, f32), hi: (f32, f32, f32), tree: &[u32], objects: &[u32]) {
+    w_aabox(v, lo, hi);
+    w_u32(v, tree.len() as u32);
+    for w in tree {
+        w_u32(v, *w);
+    }
+    w_u32(v, objects.len() as u32);
+    for o in objects {
+        w_u32(v, *o);
+    }
+}
+
+/// Wall: a two-triangle plane at internal `x = MID - 10`
+/// (`world x = 10`), spanning `y = MID +/- 5` and
+/// `z = -15..=35`, written as `.vmtree` (tiled, one root
+/// primitive), one `.vmtile` (tile 32/32, the tile under
+/// both test endpoints), and one `.vmo`.
+fn write_wall_vmaps(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir).expect("wall dir");
+    let wall_x = INTERNAL_MID - 10.0;
+    let wall_y = INTERNAL_MID;
+    // `.vmtree`: tiled root with a single leaf primitive.
+    let mut tree = Vec::new();
+    tree.extend_from_slice(b"VMAP_7.0");
+    w_u8(&mut tree, 1);
+    tree.extend_from_slice(b"NODE");
+    w_bih(
+        &mut tree,
+        (0.0, 0.0, -1000.0),
+        (40000.0, 40000.0, 1000.0),
+        &[3 << 30, 1, 0],
+        &[0],
+    );
+    tree.extend_from_slice(b"GOBJ");
+    std::fs::write(dir.join("000.vmtree"), &tree).expect("vmtree");
+    // `.vmtile`: one spawn (slot 0) carrying the wall model.
+    let mut tile = Vec::new();
+    tile.extend_from_slice(b"VMAP_7.0");
+    w_u32(&mut tile, 1);
+    w_u32(&mut tile, 0); // flags: not M2, no bound
+    w_u16(&mut tile, 0); // adt_id
+    w_u32(&mut tile, 0); // id
+    w_vec3(&mut tile, wall_x, wall_y, 10.0); // pos
+    w_vec3(&mut tile, 0.0, 0.0, 0.0); // rot
+    w_f32(&mut tile, 1.0); // scale
+    let name = b"wall";
+    w_u32(&mut tile, name.len() as u32);
+    tile.extend_from_slice(name);
+    w_u32(&mut tile, 0); // referenced slot
+    std::fs::write(dir.join("000_32_32.vmtile"), &tile).expect("vmtile");
+    // `.vmo`: one group, one quad (two triangles) in
+    // spawn-local space (wall plane at local x = 0).
+    let mut vmo = Vec::new();
+    vmo.extend_from_slice(b"VMAP_7.0");
+    vmo.extend_from_slice(b"WMOD");
+    w_u32(&mut vmo, 4);
+    w_u32(&mut vmo, 7); // root_wmo_id
+    vmo.extend_from_slice(b"GMOD");
+    w_u32(&mut vmo, 1);
+    w_aabox(&mut vmo, (0.0, -5.0, -25.0), (0.0, 5.0, 25.0));
+    w_u32(&mut vmo, 0); // mogp_flags
+    w_u32(&mut vmo, 0); // group_wmo_id
+    vmo.extend_from_slice(b"VERT");
+    w_u32(&mut vmo, 16);
+    w_u32(&mut vmo, 4);
+    w_vec3(&mut vmo, 0.0, -5.0, -25.0);
+    w_vec3(&mut vmo, 0.0, 5.0, -25.0);
+    w_vec3(&mut vmo, 0.0, 5.0, 25.0);
+    w_vec3(&mut vmo, 0.0, -5.0, 25.0);
+    vmo.extend_from_slice(b"TRIM");
+    w_u32(&mut vmo, 24);
+    w_u32(&mut vmo, 2);
+    for idx in [0u32, 1, 2, 0, 2, 3] {
+        w_u32(&mut vmo, idx);
+    }
+    vmo.extend_from_slice(b"MBIH");
+    w_bih(
+        &mut vmo,
+        (0.0, -5.0, -25.0),
+        (0.0, 5.0, 25.0),
+        &[3 << 30, 2, 0],
+        &[0, 1],
+    );
+    vmo.extend_from_slice(b"LIQU");
+    w_u32(&mut vmo, 0);
+    vmo.extend_from_slice(b"GBIH");
+    w_bih(
+        &mut vmo,
+        (0.0, 0.0, 0.0),
+        (0.0, 0.0, 0.0),
+        &[3 << 30, 0, 0],
+        &[],
+    );
+    std::fs::write(dir.join("wall.vmo"), &vmo).expect("vmo");
+}
+
+fn wall_dir(tag: &str) -> PathBuf {
+    let mut dir = std::env::temp_dir();
+    dir.push(format!("gate_los_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_wall_vmaps(&dir);
+    dir
+}
+
+struct Fixture {
+    map: Map,
+    stores: Arc<WorldStores>,
+    p1: ObjectGuid,
+    p2: ObjectGuid,
+    hum: ObjectGuid,
+    beast: ObjectGuid,
+    und: ObjectGuid,
+    crit: ObjectGuid,
+    imm: ObjectGuid,
+    shred: ObjectGuid,
+    pockets: ObjectGuid,
+    shred_a2: ObjectGuid,
+    corpse: ObjectGuid,
+    bogus_caster: ObjectGuid,
+    bogus_victim: ObjectGuid,
+}
+
+impl Fixture {
+    fn sym_to_guid(&self, sym: u32) -> Result<ObjectGuid, String> {
+        match sym {
+            SYM_P1 => Ok(self.p1),
+            SYM_P2 => Ok(self.p2),
+            SYM_HUM => Ok(self.hum),
+            SYM_BEAST => Ok(self.beast),
+            SYM_UND => Ok(self.und),
+            SYM_CRIT => Ok(self.crit),
+            SYM_IMM => Ok(self.imm),
+            SYM_SHRED => Ok(self.shred),
+            SYM_POCKETS => Ok(self.pockets),
+            SYM_CORPSE => Ok(self.corpse),
+            91 => Ok(self.bogus_caster),
+            92 => Ok(self.bogus_victim),
+            0 => Ok(ObjectGuid::EMPTY),
+            other => Err(format!("unknown symbolic guid {other}")),
+        }
+    }
+
+    fn guid_to_sym(&self, guid: ObjectGuid) -> Result<u32, String> {
+        for (sym, g) in [
+            (SYM_P1, self.p1),
+            (SYM_P2, self.p2),
+            (SYM_HUM, self.hum),
+            (SYM_BEAST, self.beast),
+            (SYM_UND, self.und),
+            (SYM_CRIT, self.crit),
+            (SYM_IMM, self.imm),
+            (SYM_SHRED, self.shred),
+            (SYM_POCKETS, self.pockets),
+            (SYM_CORPSE, self.corpse),
+            (91, self.bogus_caster),
+            (92, self.bogus_victim),
+            (0, ObjectGuid::EMPTY),
+        ] {
+            if g == guid {
+                return Ok(sym);
+            }
+        }
+        Err(format!("guid {guid:?} not in fixture"))
+    }
+
+    fn caster_guid(&self, idx: u32) -> Result<ObjectGuid, String> {
+        match idx {
+            0 => Ok(self.p1),
+            1 => Ok(self.beast),
+            9 => Ok(self.bogus_caster),
+            other => Err(format!("bad caster idx {other}")),
+        }
+    }
+
+    fn victim_guid(&self, idx: u32, caster: ObjectGuid) -> Result<ObjectGuid, String> {
+        match idx {
+            0 => Ok(caster),
+            1 => Ok(self.p2),
+            2 => Ok(self.hum),
+            3 => Ok(self.beast),
+            4 => Ok(self.und),
+            5 => Ok(self.crit),
+            6 => Ok(self.imm),
+            7 => Ok(self.shred),
+            8 => Ok(self.pockets),
+            9 => Ok(self.bogus_victim),
+            other => Err(format!("bad victim idx {other}")),
+        }
+    }
+}
+
+fn setup(seed: u64) -> Fixture {
+    let infos = test_infos();
+    let stores = Arc::new(trace_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(seed),
+    );
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    let p1 = materialize(7, &infos).unit.guid();
+    map.add_player(materialize(7, &infos), &respawns, 0, 0);
+    let p2 = materialize(8, &infos).unit.guid();
+    map.add_player(materialize(8, &infos), &respawns, 0, 0);
+    assert!(p1.is_player() && p2.is_player() && p1 != p2);
+    let park = Position::new(-50.0, -50.0, 10.0, 0.0);
+    let mut summon = |entry: u32| {
+        map.summon_creature(entry, park, p1, 0, 0)
+            .expect("summon creature")
+    };
+    let hum = summon(T_HUM);
+    let beast = summon(T_BEAST);
+    let und = summon(T_UND);
+    let crit = summon(T_CRIT);
+    let imm = summon(T_IMM);
+    let shred = summon(13378);
+    let pockets = summon(T_BEAST_POCKETS);
+    let shred_a2 = summon(13416);
+    map.set_vmaps_dir(Some(wall_dir("gate")), true, false);
+    map.seed_corpse_counter(1000);
+    let corpse_body = Corpse::create(
+        1001,
+        0,
+        0,
+        p2,
+        CorpseType::ResurrectablePvE,
+        Position::new(5.0, 0.0, 10.0, 0.0),
+        &CorpseAppearance::default(),
+        1_800_000_000,
+    );
+    let corpse = corpse_body.guid();
+    map.add_corpse(corpse_body);
+    let bogus_caster = ObjectGuid::new(mangos_guid::HighGuid::PLAYER, 91_091);
+    let bogus_victim = ObjectGuid::new(mangos_guid::HighGuid::PLAYER, 91_092);
+    let _ = map.drain_events();
+    Fixture {
+        map,
+        stores,
+        p1,
+        p2,
+        hum,
+        beast,
+        und,
+        crit,
+        imm,
+        shred,
+        pockets,
+        shred_a2,
+        corpse,
+        bogus_caster,
+        bogus_victim,
+    }
+}
+
+// Replay context: failures accumulate so one run reports every
+// divergence instead of stopping at the first.
+
+#[derive(Default)]
+struct Ctx {
+    fails: Vec<String>,
+    per_trace: BTreeMap<String, u32>,
+    pins: BTreeMap<&'static str, Vec<String>>,
+}
+
+impl Ctx {
+    fn fail(&mut self, msg: String) {
+        self.fails.push(msg);
+    }
+
+    fn hit(&mut self, pin: &'static str, step: &Step) {
+        self.pins
+            .entry(pin)
+            .or_default()
+            .push(format!("{}:{}", step.trace, step.idx));
+    }
+}
+
+fn here(step: &Step) -> String {
+    format!("{}:{} (id {})", step.trace, step.idx, step.id)
+}
+
+const PARK: Position = Position::new(-50.0, -50.0, 10.0, 0.0);
+
+fn orient(pi: bool) -> f32 {
+    if pi { std::f32::consts::PI } else { 0.0 }
+}
+
+fn fabricated_cast(spell_id: u32, caster: ObjectGuid) -> crate::spells::ActiveCast {
+    crate::spells::ActiveCast {
+        spell_id,
+        target: CastTarget::Unit(caster),
+        remaining_ms: 5000,
+        total_ms: 5000,
+        triggered: false,
+        triggered_by_aura: false,
+        delay_count: 0,
+        channeled: false,
+        channeling: false,
+        channel_cost_ms: 0,
+        applied_mods: Vec::new(),
+        proc_attacker_flags: 0,
+        proc_victim_flags: 0,
+        can_trigger_procs: false,
+        from_proc: false,
+        cast_item: None,
+        custom_base_points: [None, None, None],
+        triggered_by_aura_spell: 0,
+        triggered_by_spell: 0,
+        script_effect_pick: None,
+        position: PARK,
+        original_caster: None,
+    }
+}
+
+fn make_holder(spec: &HolderEcho, caster: ObjectGuid) -> AuraHolder {
+    let mut holder = AuraHolder::new(spec.spell, caster, 60, -1, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: spec.aura,
+        amount: spec.amount,
+        base_points: 0,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: spec.misc,
+        // 0 = infinite: sums stay stable across steps.
+        mod_charges: 0,
+    });
+    holder
+}
+
+/// Set life, level, health, flags, and states on a live unit.
+#[allow(clippy::too_many_arguments)]
+fn set_unit_life(
+    map: &mut Map,
+    guid: ObjectGuid,
+    alive: bool,
+    level: u32,
+    health: u32,
+    maxhealth: u32,
+    flags: u32,
+    cannotreact: bool,
+) -> Result<(), String> {
+    let base = map
+        .unit_base_mut(guid)
+        .ok_or_else(|| format!("unit base missing for {guid:?}"))?;
+    base.death_state = if alive {
+        DeathState::Alive
+    } else {
+        DeathState::Dead
+    };
+    base.values().set_u32(offsets::UNIT_FIELD_LEVEL, level);
+    base.values()
+        .set_u32(offsets::UNIT_FIELD_MAXHEALTH, maxhealth);
+    base.values()
+        .set_u32(offsets::UNIT_FIELD_HEALTH, health.min(maxhealth));
+    base.values().set_u32(offsets::UNIT_FIELD_FLAGS, flags);
+    if cannotreact {
+        base.unit_state |= UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL;
+    } else {
+        base.unit_state &= !UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL;
+    }
+    Ok(())
+}
+
+fn set_pools(
+    map: &mut Map,
+    guid: ObjectGuid,
+    power_type: u32,
+    power: u32,
+    maxpower: u32,
+    createmana: u32,
+    createhealth: u32,
+) -> Result<(), String> {
+    let base = map
+        .unit_base_mut(guid)
+        .ok_or_else(|| format!("unit base missing for {guid:?}"))?;
+    base.create_mana = createmana;
+    base.create_health = createhealth;
+    if power_type == power::HEALTH {
+        base.values()
+            .set_u32(offsets::UNIT_FIELD_MAXHEALTH, maxpower.max(power));
+        base.values().set_u32(offsets::UNIT_FIELD_HEALTH, power);
+    } else if power_type <= power::ENERGY {
+        let idx = offsets::UNIT_FIELD_MAXPOWER1 + power_type as u16;
+        base.values().set_u32(idx, maxpower.max(power));
+        let idx = offsets::UNIT_FIELD_POWER1 + power_type as u16;
+        base.values().set_u32(idx, power);
+    }
+    // Unknown power types read pool 0; nothing to install.
+    Ok(())
+}
+
+/// Full per-step install: every gate input is written from the
+/// golden block, so steps never observe each other's execution.
+#[allow(clippy::too_many_lines)]
+fn install_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) -> Result<(), String> {
+    let tag = here(step);
+    let caster = fix.caster_guid(step.caster_idx)?;
+    let victim = fix.victim_guid(step.target_unit, caster)?;
+    // Symbol resolutions up front (later borrows are exclusive).
+    let combo_g = fix.sym_to_guid(step.caster.combo)?;
+    let reactive_g = if step.caster.reactive == 0 {
+        None
+    } else {
+        Some((fix.sym_to_guid(step.caster.reactive)?, step.caster.deadline))
+    };
+    let melee_g = if step.victim.melee == 0 {
+        None
+    } else {
+        Some(fix.sym_to_guid(step.victim.melee)?)
+    };
+    let mut holdcaster_g = Vec::new();
+    for spec in &step.holdcaster {
+        holdcaster_g.push((spec, fix.sym_to_guid(spec.caster)?));
+    }
+    let mut holdvictim_g = Vec::new();
+    for spec in &step.holdvictim {
+        holdvictim_g.push((spec, fix.sym_to_guid(spec.caster)?));
+    }
+    fix.map.now_ms = step.now;
+    // Cooldown store: cleared, then the input rows.
+    fix.map.cooldowns.clear();
+    for row in &step.store {
+        let cg = fix.sym_to_guid(row.caster)?;
+        fix.map.cooldowns.insert(
+            (cg, row.key),
+            crate::map::CooldownEntry {
+                expiry_ms: row.expiry,
+                item_id: row.item,
+                permanent: row.perm,
+                category: row.cat,
+                spell_id: row.spell,
+            },
+        );
+    }
+    // Pending casts cleared (slot/casting installed below).
+    fix.map.casts.clear();
+    // Loot/tap/skin states cleared (loot vectors install in batch C).
+    fix.map.loots.clear();
+    fix.map.loot_taps.clear();
+    fix.map.skinning_for_others.clear();
+    // Pets cleared (pet ctx installed below).
+    fix.map.pets.clear();
+    // BG cleared (AV vectors install below).
+    fix.map.bg = None;
+    // Alterac match (shredder gate): type-1 BG with the golden
+    // team owners; owner pets ride the shredder/beast bodies.
+    if step.ctx.av {
+        let safe = mangos_world_data::battlegrounds::WorldSafeLoc {
+            id: 0,
+            map_id: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            orientation: 0.0,
+        };
+        fix.map.bg = Some(Box::new(crate::battlegrounds::BgState::new(
+            crate::battlegrounds::BgInit {
+                bg_type_id: 1,
+                bracket_id: 0,
+                client_instance_id: 0,
+                name: String::new(),
+                min_players_per_team: 0,
+                max_players_per_team: 0,
+                alliance_win_spell: 0,
+                alliance_lose_spell: 0,
+                horde_win_spell: 0,
+                horde_lose_spell: 0,
+                alliance_start: safe,
+                horde_start: safe,
+                player_skin_ref_loot_id: 0,
+                level_min: 0,
+                level_max: 0,
+            },
+            0,
+        )));
+        for (i, owner_sym) in step.ctx.avowners.iter().enumerate().take(2) {
+            if *owner_sym == 0 {
+                continue;
+            }
+            let owner = fix.sym_to_guid(*owner_sym)?;
+            if let Some(bg) = fix.map.bg.as_mut() {
+                if let crate::battlegrounds::BgKind::Av(av) = &mut bg.kind {
+                    av.shredder_owners[i] = owner;
+                }
+            }
+            let entry = step.ctx.avpets.get(i).copied().unwrap_or(-1);
+            if entry >= 0 {
+                let body = match entry as u32 {
+                    13378 => fix.shred,
+                    13416 => fix.shred_a2,
+                    91702 => fix.beast,
+                    other => {
+                        return Err(format!("{tag}: AV pet entry {other} has no body"));
+                    }
+                };
+                if body == victim {
+                    return Err(format!("{tag}: AV pet doubles as victim"));
+                }
+                fix.map.pets.insert(body, new_pet(owner));
+            }
+        }
+    }
+    // Stance: caster fixed at (0,0,10) + orientation.
+    if step.caster_idx != 9 {
+        fix.map.teleport_unit_within_map(
+            caster,
+            Position::new(0.0, 0.0, 10.0, orient(step.stance.co_pi)),
+        );
+    }
+    // Target-body point (parked when the stance leaves it out).
+    if step.target_unit != 9 {
+        if let Some(p) = &step.stance.victim {
+            fix.map.teleport_unit_within_map(
+                victim,
+                Position::new(p.x as f32, p.y as f32, p.z as f32, orient(p.o_pi)),
+            );
+        } else if victim != caster {
+            fix.map.teleport_unit_within_map(victim, PARK);
+        }
+    }
+    // Caster record.
+    if step.caster_idx != 9 {
+        let c = &step.caster;
+        set_unit_life(
+            &mut fix.map,
+            caster,
+            c.alive,
+            60,
+            c.health,
+            c.health.max(1),
+            c.flags,
+            false,
+        )?;
+        // Known spells: exactly the golden membership (req 0 skips:
+        // the unknown arm fires before the known gate).
+        if caster.is_player() {
+            if let Some(player) = fix.map.player_mut(caster) {
+                player.deferred.spells.clear();
+                if c.knows && step.req_id != 0 {
+                    player.deferred.spells.push(SpellRow {
+                        spell: step.req_id,
+                        active: 1,
+                        disabled: 0,
+                    });
+                }
+                // Inventory: exactly the golden counts.
+                player.deferred.inventory.clear();
+                let mut guid_ctr = 5000u32;
+                let mut slot = 0u8;
+                for (item, count) in &c.items {
+                    if *count == 0 {
+                        continue;
+                    }
+                    guid_ctr += 1;
+                    player.deferred.inventory.push(InventoryRow {
+                        item: ItemInstanceRow {
+                            creator_guid: 0,
+                            gift_creator_guid: 0,
+                            count: *count,
+                            duration: 0,
+                            charges: String::new(),
+                            flags: 0,
+                            enchantments: String::new(),
+                            random_property_id: 0,
+                            durability: 0,
+                            text: 0,
+                            item_guid: guid_ctr,
+                            item_id: *item,
+                            generated_loot: 0,
+                        },
+                        bag: 0,
+                        slot,
+                    });
+                    slot += 1;
+                }
+                // Skinning skill row (read only by skinning vectors).
+                player.deferred.skills.clear();
+                player.deferred.skills.push(SkillRow {
+                    skill: SKILL_SKINNING,
+                    value: step.ctx.skinskill,
+                    max: step.ctx.maxskill,
+                });
+                player.combo_target = combo_g;
+            } else {
+                ctx.fail(format!("{tag}: caster player record missing"));
+            }
+        }
+        if c.slot {
+            fix.map
+                .casts
+                .insert(caster, fabricated_cast(step.req_id, caster));
+        }
+        if let Some(base) = fix.map.unit_base_mut(caster) {
+            base.gcd_until_ms = c.gcd;
+            base.values()
+                .set_byte(offsets::UNIT_FIELD_BYTES_1, 2, c.form as u8);
+            base.values()
+                .set_byte(offsets::UNIT_FIELD_BYTES_0, 1, c.class as u8);
+            base.reactive_overpower = reactive_g;
+        } else {
+            ctx.fail(format!("{tag}: caster unit base missing"));
+        }
+        // Pools (typed by the requested row; req 0 skips).
+        if step.req_id != 0 {
+            if let Some(entry) = fix.stores.spells.spells.get(&step.req_id) {
+                let power_type = entry.power_type;
+                // Health-pool spells share the health field: install
+                // max/current from the pool echo (life above used
+                // the caster health echo, which matches on those
+                // steps by construction).
+                set_pools(
+                    &mut fix.map,
+                    caster,
+                    power_type,
+                    c.power,
+                    c.maxpower,
+                    c.createmana,
+                    c.createhealth,
+                )?;
+            }
+        }
+        // Caster holders (cleared first).
+        if caster.is_player() {
+            if let Some(base) = fix.map.unit_base_mut(caster) {
+                base.auras.clear();
+                for (spec, hc) in &holdcaster_g {
+                    base.auras.push(make_holder(spec, *hc));
+                }
+            }
+        } else if let Some(creature) = fix.map.creature_mut(caster) {
+            creature.unit.auras.clear();
+            for (spec, hc) in &holdcaster_g {
+                creature.unit.auras.push(make_holder(spec, *hc));
+            }
+        }
+    }
+    // Victim record.
+    if step.target_unit != 9 {
+        let v = &step.victim;
+        set_unit_life(
+            &mut fix.map,
+            victim,
+            v.alive,
+            v.level,
+            v.health,
+            v.maxhealth,
+            v.flags,
+            v.cannotreact,
+        )?;
+        if let Some(base) = fix.map.unit_base_mut(victim) {
+            base.melee_victim = melee_g;
+        }
+        if v.casting {
+            fix.map
+                .casts
+                .insert(victim, fabricated_cast(step.req_id, victim));
+        }
+        // Victim holders (cleared first).
+        if victim.is_player() {
+            if let Some(base) = fix.map.unit_base_mut(victim) {
+                base.auras.clear();
+                for (spec, hc) in &holdvictim_g {
+                    base.auras.push(make_holder(spec, *hc));
+                }
+            }
+        } else if let Some(creature) = fix.map.creature_mut(victim) {
+            creature.unit.auras.clear();
+            for (spec, hc) in &holdvictim_g {
+                creature.unit.auras.push(make_holder(spec, *hc));
+            }
+        }
+        // Player-owned-pet marker (pickpocket arm reads the pets
+        // map; the 603 arm reads summoned-by/charmed-by fields).
+        // Both sources move with the one golden flag and are
+        // always rewritten (fields persist across steps).
+        if v.playerowned {
+            fix.map.pets.insert(victim, new_pet(fix.p1));
+        }
+        if let Some(base) = fix.map.unit_base_mut(victim) {
+            let owner = if v.playerowned {
+                fix.p1
+            } else {
+                ObjectGuid::EMPTY
+            };
+            base.values()
+                .set_guid(offsets::UNIT_FIELD_SUMMONEDBY, owner);
+            base.values().set_guid(offsets::UNIT_FIELD_CHARMEDBY, owner);
+        }
+    }
+    // Caster pet (pet arm + AV): registered under the caster with
+    // the golden aliveness at the golden point (parked when out).
+    if step.ctx.pet != 0 {
+        let pet = fix.sym_to_guid(step.ctx.pet)?;
+        if pet == victim && step.ctx.pet != 0 && step.target_unit != 9 {
+            return Err(format!("{tag}: pet body doubles as victim"));
+        }
+        fix.map.pets.insert(pet, new_pet(caster));
+        if let Some(base) = fix.map.unit_base_mut(pet) {
+            base.death_state = if step.ctx.petalive {
+                DeathState::Alive
+            } else {
+                DeathState::Dead
+            };
+        }
+        if let Some(p) = &step.stance.pet {
+            fix.map.teleport_unit_within_map(
+                pet,
+                Position::new(p.x as f32, p.y as f32, p.z as f32, 0.0),
+            );
+        } else {
+            fix.map.teleport_unit_within_map(pet, PARK);
+        }
+    }
+    // Corpse (resurrect arm): present at the golden point or absent.
+    if step.ctx.corpse {
+        if !fix.map.corpses.contains_key(&fix.corpse) {
+            let body = Corpse::create(
+                1001,
+                0,
+                0,
+                fix.p2,
+                CorpseType::ResurrectablePvE,
+                Position::new(5.0, 0.0, 10.0, 0.0),
+                &CorpseAppearance::default(),
+                1_800_000_000,
+            );
+            fix.map.add_corpse(body);
+        }
+        if let Some(p) = &step.stance.corpse {
+            if let Some(corpse) = fix.map.corpses.get_mut(&fix.corpse) {
+                corpse
+                    .world
+                    .relocate(Position::new(p.x as f32, p.y as f32, p.z as f32, 0.0));
+            }
+        }
+    } else {
+        fix.map.corpses.remove(&fix.corpse);
+    }
+    // Loot state (skinning arm): tap rights, skinned/looted body.
+    // Cleared above, so defaults are the pass shape (untapped,
+    // unlooted-absent reads looted, unskinned).
+    if step.target_unit != 9 {
+        if !step.ctx.skinnableby {
+            fix.map.skinning_for_others.insert(victim, 60_000);
+            fix.map.loot_taps.insert(
+                victim,
+                LootTap {
+                    recipient: fix.p2,
+                    group_id: None,
+                },
+            );
+        }
+        if step.ctx.skinned || !step.ctx.looted {
+            let gold = u32::from(!step.ctx.looted);
+            fix.map.loots.insert(
+                victim,
+                LootState {
+                    loot_for_skin: step.ctx.skinned,
+                    gold,
+                    ..LootState::default()
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+fn new_pet(owner: ObjectGuid) -> crate::pets::PetState {
+    crate::pets::PetState {
+        owner,
+        pet_number: 1,
+        pet_type: 0,
+        created_by_spell: 0,
+        react_state: 0,
+        command_state: 0,
+        commanded_victim: None,
+        action_bar: [(0, 0); 10],
+        spells: Vec::new(),
+        teach_spells: Vec::new(),
+        loyalty_points: 0,
+        training_points: 0,
+        reset_talents_cost: 0,
+        reset_talents_time: 0,
+        enabled: false,
+    }
+}
+
+// Cross-checks: every extraction input is re-read live. A mismatch
+// fails the step as fixture drift (never a verdict diff).
+
+fn eq_field(ctx: &mut Ctx, here: &str, name: &str, want: u32, got: u32) {
+    if want != got {
+        ctx.fail(format!("{here}: {name} golden {want} != installed {got}"));
+    }
+}
+
+fn check_row(ctx: &mut Ctx, fix: &Fixture, echo: &RowEcho, tag: &str) {
+    let here = format!("{tag}: row {}", echo.id);
+    let entry = match fix.stores.spells.spells.get(&echo.id) {
+        Some(e) => e,
+        None => {
+            ctx.fail(format!("{here}: not installed"));
+            return;
+        }
+    };
+    eq_field(ctx, &here, "cat", echo.cat, entry.category);
+    eq_field(ctx, &here, "attr", echo.attr, entry.attributes);
+    eq_field(ctx, &here, "ex", echo.ex, entry.attributes_ex);
+    eq_field(ctx, &here, "ex2", echo.ex2, entry.attributes_ex2);
+    eq_field(ctx, &here, "ex3", echo.ex3, entry.attributes_ex3);
+    eq_field(ctx, &here, "custom", echo.custom, entry.custom);
+    eq_field(ctx, &here, "prev", echo.prev, entry.prevention_type);
+    eq_field(ctx, &here, "stances", echo.stances, entry.stances);
+    eq_field(
+        ctx,
+        &here,
+        "stancesNot",
+        echo.stances_not,
+        entry.stances_not,
+    );
+    eq_field(
+        ctx,
+        &here,
+        "aurastate",
+        echo.aurastate,
+        entry.target_aura_state,
+    );
+    eq_field(ctx, &here, "pow", echo.pow, entry.power_type);
+    eq_field(ctx, &here, "cost", echo.cost, entry.mana_cost);
+    eq_field(ctx, &here, "perlvl", echo.perlvl, entry.mana_cost_per_level);
+    eq_field(ctx, &here, "base", echo.base, entry.base_level);
+    eq_field(ctx, &here, "pct", echo.pct, entry.mana_cost_percentage);
+    eq_field(ctx, &here, "range", echo.range, entry.range_index);
+    eq_field(ctx, &here, "ctype", echo.ctype, entry.target_creature_type);
+    eq_field(ctx, &here, "rec", echo.rec, entry.recovery_time);
+    eq_field(
+        ctx,
+        &here,
+        "catrec",
+        echo.catrec,
+        entry.category_recovery_time,
+    );
+    eq_field(
+        ctx,
+        &here,
+        "startcat",
+        echo.startcat,
+        entry.start_recovery_category,
+    );
+    eq_field(
+        ctx,
+        &here,
+        "startrec",
+        echo.startrec,
+        entry.start_recovery_time,
+    );
+    eq_field(ctx, &here, "lvl", echo.lvl, entry.spell_level);
+    if echo.effects.len() > 3 {
+        ctx.fail(format!("{here}: {} effects", echo.effects.len()));
+        return;
+    }
+    for (i, e) in echo.effects.iter().enumerate() {
+        let r = &entry.effects[i];
+        eq_field(ctx, &here, &format!("eff{i}.e"), e.effect, r.effect);
+        eq_field(ctx, &here, &format!("eff{i}.a"), e.a, r.implicit_target_a);
+        eq_field(ctx, &here, &format!("eff{i}.b"), e.b, r.implicit_target_b);
+        if e.pos != entry.is_positive_effect(i) {
+            ctx.fail(format!(
+                "{here}: eff{i}.pos golden {} != real {}",
+                e.pos,
+                entry.is_positive_effect(i)
+            ));
+        }
+    }
+    for (i, r) in entry.effects.iter().enumerate().skip(echo.effects.len()) {
+        if r.effect != 0 {
+            ctx.fail(format!("{here}: installed eff{i} nonzero beyond echo"));
+        }
+    }
+    if echo.pos != entry.is_positive_spell() {
+        ctx.fail(format!(
+            "{here}: pos golden {} != real {}",
+            echo.pos,
+            entry.is_positive_spell()
+        ));
+    }
+    for i in 0..8 {
+        let (id, count) = echo.reagents.get(i).map_or((0, 0), |r| (r.id, r.count));
+        if entry.reagents[i] != id || entry.reagent_counts[i] != count {
+            ctx.fail(format!(
+                "{here}: reagent{i} golden ({id},{count}) != installed ({},{})",
+                entry.reagents[i], entry.reagent_counts[i]
+            ));
+        }
+    }
+    for i in 0..2 {
+        let want = echo.totems.get(i).copied().unwrap_or(0);
+        if entry.totems[i] != want {
+            ctx.fail(format!(
+                "{here}: totem{i} golden {want} != installed {}",
+                entry.totems[i]
+            ));
+        }
+    }
+    let minpos = entry.range_min(&fix.stores.spells.tables) > 0.0;
+    if echo.minpos != minpos {
+        ctx.fail(format!(
+            "{here}: minpos golden {} != real {minpos}",
+            echo.minpos
+        ));
+    }
+    let talent = fix.stores.spells.talent_spell_cost(echo.id);
+    if echo.talent != talent {
+        ctx.fail(format!(
+            "{here}: talent golden {} != real {talent}",
+            echo.talent
+        ));
+    }
+}
+
+fn los_height(fix: &Fixture, guid: ObjectGuid) -> f32 {
+    // Mirrors `los_caster_height` (`cast.rs:1723`): the unit's
+    // model collision height, 1.0 when absent.
+    fix.map
+        .unit_base(guid)
+        .map_or(1.0, |u| u.model_collision_height)
+}
+
+fn los_unit(fix: &mut Fixture, a: ObjectGuid, b: ObjectGuid) -> bool {
+    // Mirrors `unit_los_clear` (`cast.rs:1730`).
+    let (Some(p), Some(q)) = (fix.map.unit_position(a), fix.map.unit_position(b)) else {
+        return false;
+    };
+    fix.map.is_in_line_of_sight(
+        p.x,
+        p.y,
+        p.z + los_height(fix, a),
+        q.x,
+        q.y,
+        q.z + 1.0,
+        true,
+    )
+}
+
+fn los_point(fix: &mut Fixture, caster: ObjectGuid, x: f32, y: f32, z: f32) -> bool {
+    // Mirrors `point_los_clear` (`cast.rs:1746`).
+    let Some(p) = fix.map.unit_position(caster) else {
+        return false;
+    };
+    fix.map
+        .is_in_line_of_sight(p.x, p.y, p.z + los_height(fix, caster), x, y, z, true)
+}
+
+fn los_corpse(fix: &mut Fixture, corpse: ObjectGuid, caster: ObjectGuid) -> bool {
+    // Mirrors `corpse_los_clear` (`cast.rs:1764`): both ends +1.0.
+    let (Some(p), Some(q)) = (
+        fix.map.corpses.get(&corpse).map(|c| c.world.position()),
+        fix.map.unit_position(caster),
+    ) else {
+        return false;
+    };
+    fix.map
+        .is_in_line_of_sight(p.x, p.y, p.z + 1.0, q.x, q.y, q.z + 1.0, true)
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_fixture(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
+    let tag = here(step);
+    let caster = match fix.caster_guid(step.caster_idx) {
+        Ok(g) => g,
+        Err(err) => {
+            ctx.fail(format!("{tag}: {err}"));
+            return;
+        }
+    };
+    let victim = match fix.victim_guid(step.target_unit, caster) {
+        Ok(g) => g,
+        Err(err) => {
+            ctx.fail(format!("{tag}: {err}"));
+            return;
+        }
+    };
+    for id in &step.ctx.table {
+        if !fix.stores.spells.spells.contains_key(id) {
+            ctx.fail(format!("{tag}: table id {id} not installed"));
+        }
+    }
+    if step.req_id != 0 {
+        check_row(ctx, fix, &step.req_row, &tag);
+    }
+    for row in &step.ctx.lookrows {
+        check_row(ctx, fix, row, &tag);
+    }
+    for c in &step.ctx.chains {
+        match fix.stores.spells.spell_chains.get(&c.id) {
+            Some(n)
+                if n.prev == c.prev && n.first == c.first && n.rank == c.rank && n.req == c.req => {
+            }
+            other => ctx.fail(format!(
+                "{tag}: chain {} golden {}/{}/{}/{} != installed {other:?}",
+                c.id, c.prev, c.first, c.rank, c.req
+            )),
+        }
+    }
+    // Rowless means absent here: the installed store holds rows
+    // only for the script ids.
+    let rows_empty =
+        step.req_id == 0 || fix.stores.spell_script_targets.get(step.req_id).is_empty();
+    if step.ctx.scriptrows != rows_empty {
+        ctx.fail(format!(
+            "{tag}: scriptrows golden {} != real {rows_empty}",
+            step.ctx.scriptrows
+        ));
+    }
+    if step.opts.itementry != 0 {
+        match fix.stores.item_prototypes.get(step.opts.itementry) {
+            Some(proto) => {
+                let real: Vec<(u32, i32, u32, i32)> = proto
+                    .spells
+                    .iter()
+                    .filter(|r| r.spell_id != 0)
+                    .map(|r| (r.spell_id, r.cooldown, r.category, r.category_cooldown))
+                    .collect();
+                let golden: Vec<(u32, i32, u32, i32)> = step
+                    .opts
+                    .itemrows
+                    .iter()
+                    .map(|r| (r.spell, r.cd, r.cat, r.catcd))
+                    .collect();
+                if real != golden {
+                    ctx.fail(format!(
+                        "{tag}: itemrows golden {golden:?} != real {real:?}"
+                    ));
+                }
+            }
+            None => ctx.fail(format!("{tag}: item {} not installed", step.opts.itementry)),
+        }
+    }
+    // Caster extraction.
+    if step.caster_idx != 9 {
+        let c = &step.caster;
+        match fix.sym_to_guid(c.guid) {
+            Ok(g) if g == caster => {}
+            _ => ctx.fail(format!("{tag}: caster guid echo {} != body", c.guid)),
+        }
+        if c.isplayer != caster.is_player() {
+            ctx.fail(format!("{tag}: caster isplayer"));
+        }
+        if c.hasplayer != fix.map.player(caster).is_some() {
+            ctx.fail(format!("{tag}: caster hasplayer"));
+        }
+        if c.present != fix.map.unit_base(caster).is_some() {
+            ctx.fail(format!("{tag}: caster present"));
+        }
+        let alive = fix.map.unit_base(caster).is_some_and(|u| u.is_alive());
+        if c.alive != alive {
+            ctx.fail(format!(
+                "{tag}: caster alive golden {} != real {alive}",
+                c.alive
+            ));
+        }
+        let flags = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_FLAGS);
+        if c.flags != flags {
+            ctx.fail(format!("{tag}: caster flags {} != {flags}", c.flags));
+        }
+        if step.req_id != 0 {
+            let knows = fix.map.player_knows_spell(caster, step.req_id);
+            if c.knows != knows {
+                ctx.fail(format!("{tag}: caster knows {} != {knows}", c.knows));
+            }
+        }
+        if c.slot != fix.map.casts.contains_key(&caster) {
+            ctx.fail(format!("{tag}: caster slot"));
+        }
+        let gcd = fix.map.unit_base(caster).map_or(0, |u| u.gcd_until_ms);
+        if c.gcd != gcd {
+            ctx.fail(format!("{tag}: caster gcd {} != {gcd}", c.gcd));
+        }
+        let form = (fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_1) >> 16) & 0xFF;
+        if c.form != form {
+            ctx.fail(format!("{tag}: caster form {} != {form}", c.form));
+        }
+        let formflags = fix
+            .stores
+            .shapeshift_forms
+            .get(&form)
+            .copied()
+            .map_or(-1, |f| f as i32);
+        if c.formflags != formflags {
+            ctx.fail(format!(
+                "{tag}: caster formflags {} != {formflags}",
+                c.formflags
+            ));
+        }
+        if step.req_id != 0 {
+            if let Some(entry) = fix.stores.spells.spells.get(&step.req_id) {
+                let power = fix.map.unit_power(caster, entry.power_type);
+                if c.power != power {
+                    ctx.fail(format!("{tag}: caster power {} != {power}", c.power));
+                }
+                let maxpower = fix.map.unit_max_power(caster, entry.power_type);
+                if c.maxpower != maxpower {
+                    ctx.fail(format!(
+                        "{tag}: caster maxpower {} != {maxpower}",
+                        c.maxpower
+                    ));
+                }
+            }
+        }
+        let health = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_HEALTH);
+        if c.health != health {
+            ctx.fail(format!("{tag}: caster health {} != {health}", c.health));
+        }
+        if let Some(base) = fix.map.unit_base(caster) {
+            if c.createmana != base.create_mana || c.createhealth != base.create_health {
+                ctx.fail(format!("{tag}: caster create pools"));
+            }
+        }
+        // COST-mod sums derived from the installed holder specs
+        // (self-consistency; the verdict pins the real scan).
+        let mut flat = 0i32;
+        let mut pct = 0i32;
+        for spec in &step.holdcaster {
+            if spec.misc != spellmod::COST as i32 {
+                ctx.fail(format!("{tag}: non-COST holder {}", spec.misc));
+                continue;
+            }
+            if spec.aura == aura_type::ADD_FLAT_MODIFIER {
+                flat += spec.amount;
+            } else if spec.aura == aura_type::ADD_PCT_MODIFIER {
+                pct += spec.amount;
+            } else {
+                ctx.fail(format!("{tag}: non-mod holder aura {}", spec.aura));
+            }
+        }
+        if c.modflat != flat || c.modpct != pct {
+            ctx.fail(format!(
+                "{tag}: caster mods golden ({},{}) != derived ({flat},{pct})",
+                c.modflat, c.modpct
+            ));
+        }
+        let class = (fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
+        if c.class != class {
+            ctx.fail(format!("{tag}: caster class {} != {class}", c.class));
+        }
+        if caster.is_player() {
+            match fix.guid_to_sym(fix.map.combo_target(caster)) {
+                Ok(sym) if sym == c.combo => {}
+                other => ctx.fail(format!("{tag}: caster combo {other:?} != {}", c.combo)),
+            }
+        }
+        let (reactive, deadline) = fix
+            .map
+            .unit_base(caster)
+            .and_then(|u| u.reactive_overpower)
+            .map_or((0, 0), |(g, d)| (fix.guid_to_sym(g).unwrap_or(u32::MAX), d));
+        if c.reactive != reactive || c.deadline != deadline {
+            ctx.fail(format!("{tag}: caster reactive"));
+        }
+        if caster.is_player() {
+            if let Some(player) = fix.map.player(caster) {
+                for (item, count) in &c.items {
+                    let real = player.quest_item_count(*item);
+                    if *count != real {
+                        ctx.fail(format!("{tag}: caster item {item} count {count} != {real}"));
+                    }
+                }
+            }
+        }
+        // Holder installs read back.
+        let mut spells: Vec<u32> = fix
+            .map
+            .aura_holders(caster)
+            .iter()
+            .map(|h| h.spell_id)
+            .collect();
+        spells.sort_unstable();
+        let mut want: Vec<u32> = step.holdcaster.iter().map(|h| h.spell).collect();
+        want.sort_unstable();
+        if spells != want {
+            ctx.fail(format!("{tag}: caster holders {spells:?} != {want:?}"));
+        }
+    }
+    // Victim extraction.
+    if step.target_unit != 9 {
+        let v = &step.victim;
+        if !v.positioned {
+            ctx.fail(format!("{tag}: live victim echoes unpositioned"));
+        }
+        if fix.map.unit_position(victim).is_none() {
+            ctx.fail(format!("{tag}: victim unpositioned"));
+        }
+        let alive = fix.map.unit_base(victim).is_some_and(|u| u.is_alive());
+        if v.alive != alive {
+            ctx.fail(format!("{tag}: victim alive"));
+        }
+        if v.isplayer != victim.is_player() {
+            ctx.fail(format!("{tag}: victim isplayer"));
+        }
+        if v.iscreature != fix.map.creatures.contains_key(&victim) {
+            ctx.fail(format!("{tag}: victim iscreature"));
+        }
+        if victim.is_player() {
+            if v.ctype != 7 {
+                ctx.fail(format!("{tag}: player victim ctype {}", v.ctype));
+            }
+        } else if let Some(creature) = fix.map.creatures.get(&victim) {
+            if v.ctype != creature.info.creature_type {
+                ctx.fail(format!(
+                    "{tag}: victim ctype {} != {}",
+                    v.ctype, creature.info.creature_type
+                ));
+            }
+        } else {
+            ctx.fail(format!("{tag}: victim creature record missing"));
+        }
+        let level = fix.map.unit_level(victim);
+        if v.level != level {
+            ctx.fail(format!("{tag}: victim level {} != {level}", v.level));
+        }
+        let health = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+        let maxhealth = fix
+            .map
+            .unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH);
+        if v.health != health || v.maxhealth != maxhealth {
+            ctx.fail(format!(
+                "{tag}: victim health {}/{} != {health}/{maxhealth}",
+                v.health, v.maxhealth
+            ));
+        }
+        let flags = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_FLAGS);
+        if v.flags != flags {
+            ctx.fail(format!("{tag}: victim flags"));
+        }
+        let cannotreact = fix
+            .map
+            .unit_base(victim)
+            .is_some_and(|u| u.unit_state & UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL != 0);
+        if v.cannotreact != cannotreact {
+            ctx.fail(format!("{tag}: victim cannotreact"));
+        }
+        let melee = fix
+            .map
+            .unit_base(victim)
+            .and_then(|u| u.melee_victim)
+            .map_or(0, |g| fix.guid_to_sym(g).unwrap_or(u32::MAX));
+        if v.melee != melee {
+            ctx.fail(format!("{tag}: victim melee"));
+        }
+        if v.casting != fix.map.casts.contains_key(&victim) {
+            ctx.fail(format!("{tag}: victim casting"));
+        }
+        let inarc = fix.map.has_in_arc(victim, caster, std::f32::consts::PI);
+        if v.inarc != inarc {
+            ctx.fail(format!(
+                "{tag}: victim inarc golden {} != real {inarc}",
+                v.inarc
+            ));
+        }
+        let faced = fix.map.is_facing_target(caster, victim);
+        if v.faced != faced {
+            ctx.fail(format!(
+                "{tag}: victim faced golden {} != real {faced}",
+                v.faced
+            ));
+        }
+        let los = los_unit(fix, caster, victim);
+        if v.los != los {
+            ctx.fail(format!("{tag}: victim los golden {} != real {los}", v.los));
+        }
+        let aura8179 = fix
+            .map
+            .aura_holders(victim)
+            .iter()
+            .any(|h| h.spell_id == 8179);
+        if v.aura8179 != aura8179 {
+            ctx.fail(format!("{tag}: victim aura8179"));
+        }
+        let playerowned = fix.map.pet_owner(victim).is_some_and(|o| o.is_player());
+        if v.playerowned != playerowned {
+            ctx.fail(format!("{tag}: victim playerowned"));
+        }
+        // Owned-by fields move with the same flag (603 arm source).
+        if let Some(base) = fix.map.unit_base(victim) {
+            let want_owner = if v.playerowned {
+                fix.p1
+            } else {
+                ObjectGuid::EMPTY
+            };
+            let summoned = base
+                .world
+                .object
+                .values()
+                .get_guid(offsets::UNIT_FIELD_SUMMONEDBY);
+            let charmed = base
+                .world
+                .object
+                .values()
+                .get_guid(offsets::UNIT_FIELD_CHARMEDBY);
+            if summoned != want_owner || charmed != want_owner {
+                ctx.fail(format!("{tag}: victim owned-by fields"));
+            }
+        }
+        if step.req_id != 0 {
+            if let Some(entry) = fix.stores.spells.spells.get(&step.req_id) {
+                let spellimmune = fix.map.is_immune_to_spell(victim, entry, false);
+                if v.spellimmune != spellimmune {
+                    ctx.fail(format!("{tag}: victim spellimmune"));
+                }
+                let damageimmune =
+                    fix.map
+                        .is_immune_to_damage(victim, 1i32 << entry.school, Some(entry));
+                if v.damageimmune != damageimmune {
+                    ctx.fail(format!("{tag}: victim damageimmune"));
+                }
+                let chainhigher = fix.map.chain_rank_compare(victim, entry).0;
+                if v.chainhigher != chainhigher {
+                    ctx.fail(format!("{tag}: victim chainhigher"));
+                }
+                // Range predicates recomputed from live components
+                // (`cast.rs:910` / `cast.rs:921`).
+                if let (Some(cp), Some(vp)) =
+                    (fix.map.unit_position(caster), fix.map.unit_position(victim))
+                {
+                    let dist =
+                        ((cp.x - vp.x).powi(2) + (cp.y - vp.y).powi(2) + (cp.z - vp.z).powi(2))
+                            .sqrt();
+                    let max = entry.range_max(&fix.stores.spells.tables);
+                    let min = entry.range_min(&fix.stores.spells.tables);
+                    let r1 = fix.map.bounding_radius_of(caster);
+                    let r2 = fix.map.bounding_radius_of(victim);
+                    let rangeout = dist > max + r1 + r2;
+                    let tooclose = min > 0.0 && dist < min + r1 + r2;
+                    if v.rangeout != rangeout {
+                        ctx.fail(format!(
+                            "{tag}: victim rangeout golden {} != real {rangeout} (dist {dist}, max {max})",
+                            v.rangeout
+                        ));
+                    }
+                    if v.tooclose != tooclose {
+                        ctx.fail(format!(
+                            "{tag}: victim tooclose golden {} != real {tooclose} (dist {dist}, min {min})",
+                            v.tooclose
+                        ));
+                    }
+                }
+            }
+        }
+        let mut spells: Vec<u32> = fix
+            .map
+            .aura_holders(victim)
+            .iter()
+            .map(|h| h.spell_id)
+            .collect();
+        spells.sort_unstable();
+        let mut want: Vec<u32> = step.holdvictim.iter().map(|h| h.spell).collect();
+        want.sort_unstable();
+        if spells != want {
+            ctx.fail(format!("{tag}: victim holders {spells:?} != {want:?}"));
+        }
+    }
+    // Loot extraction (skinning/pickpocket arms): components
+    // re-read live; the verdict pins the real error fns.
+    if step.target_unit != 9 {
+        if caster.is_player() {
+            if let Some(player) = fix.map.player(caster) {
+                let skill = Map::skill_value(player, SKILL_SKINNING);
+                if step.ctx.skinskill != skill {
+                    ctx.fail(format!(
+                        "{tag}: skinskill golden {} != real {skill}",
+                        step.ctx.skinskill
+                    ));
+                }
+            }
+        }
+        let cap = fix.stores.player_infos.max_player_level();
+        let max = if cap > 60 {
+            300 + ((cap - 60) * 75) / 10
+        } else {
+            cap * 5
+        };
+        if step.ctx.maxskill != max {
+            ctx.fail(format!(
+                "{tag}: maxskill golden {} != real {max}",
+                step.ctx.maxskill
+            ));
+        }
+        let state = fix.map.loots.get(&victim);
+        if step.ctx.skinned != state.is_some_and(|s| s.loot_for_skin) {
+            ctx.fail(format!(
+                "{tag}: skinned golden {} != real",
+                step.ctx.skinned
+            ));
+        }
+        if step.ctx.looted != state.is_none_or(crate::loot::LootState::is_looted) {
+            ctx.fail(format!("{tag}: looted golden {} != real", step.ctx.looted));
+        }
+        // `is_skinnable_by` from its components (deadline map +
+        // tap record; our installs never set group taps).
+        if let Some(tap) = fix.map.loot_taps.get(&victim) {
+            if tap.group_id.is_some() {
+                ctx.fail(format!("{tag}: unexpected group tap"));
+            }
+        }
+        let tap_ok = match fix.map.loot_taps.get(&victim) {
+            None => false,
+            Some(tap) => {
+                caster == tap.recipient
+                    || (!tap.recipient.is_empty()
+                        && fix.map.pet_owner(tap.recipient) == Some(caster))
+            }
+        };
+        let by = fix
+            .map
+            .skinning_for_others
+            .get(&victim)
+            .is_none_or(|until| u64::from(fix.map.now_ms) >= *until)
+            || tap_ok;
+        if step.ctx.skinnableby != by {
+            ctx.fail(format!(
+                "{tag}: skinnableby golden {} != real {by}",
+                step.ctx.skinnableby
+            ));
+        }
+        let is_creature = victim.is_creature() && fix.map.creatures.contains_key(&victim);
+        // Skin/pick model inputs only read on loot-fx rows (other
+        // steps carry base defaults the arms never see).
+        let skin_row = matches!(step.req_id, 91063 | 91066);
+        let pick_row = matches!(step.req_id, 91064 | 91066);
+        if skin_row && step.ctx.skinvictim != is_creature {
+            ctx.fail(format!("{tag}: skinvictim golden {}", step.ctx.skinvictim));
+        }
+        let pick_exists = fix.map.creatures.contains_key(&victim);
+        if pick_row && step.ctx.pickexists != pick_exists {
+            ctx.fail(format!("{tag}: pickexists golden {}", step.ctx.pickexists));
+        }
+        let pick_owned = fix.map.pet_owner(victim).is_some_and(|o| o.is_player());
+        if pick_row && step.ctx.pickowned != pick_owned {
+            ctx.fail(format!("{tag}: pickowned golden {}", step.ctx.pickowned));
+        }
+        // Template inputs only read on creature victims (the arm
+        // fails at `exists` first otherwise).
+        if pick_row && is_creature {
+            if let Some(creature) = fix.map.creatures.get(&victim) {
+                let loot = fix
+                    .stores
+                    .creature_templates
+                    .get(creature.info.entry)
+                    .map_or(0, |t| t.pickpocket_loot_id);
+                if step.ctx.pickloot != loot {
+                    ctx.fail(format!(
+                        "{tag}: pickloot golden {} != real {loot}",
+                        step.ctx.pickloot
+                    ));
+                }
+                if step.ctx.picktype != creature.info.creature_type {
+                    ctx.fail(format!(
+                        "{tag}: picktype golden {} != real {}",
+                        step.ctx.picktype, creature.info.creature_type
+                    ));
+                }
+            }
+        }
+    }
+    // Pet aliveness (dead-pet arm input).
+    if step.ctx.pet != 0 {
+        match fix.sym_to_guid(step.ctx.pet) {
+            Ok(pet) => {
+                let alive = fix.map.unit_base(pet).is_some_and(|u| u.is_alive());
+                if step.ctx.petalive != alive {
+                    ctx.fail(format!("{tag}: petalive golden {}", step.ctx.petalive));
+                }
+            }
+            Err(err) => ctx.fail(format!("{tag}: {err}")),
+        }
+    }
+    // AV extraction (shredder gate inputs): BG presence, team
+    // owners, owner-pet entries.
+    let in_av = fix.map.bg.as_ref().is_some_and(|b| b.bg_type_id == 1);
+    if step.ctx.av != in_av {
+        ctx.fail(format!("{tag}: av golden {} != real {in_av}", step.ctx.av));
+    }
+    if step.ctx.av {
+        for i in 0..2 {
+            let want_owner = step.ctx.avowners.get(i).copied().unwrap_or(0);
+            let live_owner = match fix.map.bg.as_ref().map(|b| &b.kind) {
+                Some(crate::battlegrounds::BgKind::Av(av)) => av.shredder_owners[i],
+                _ => ObjectGuid::EMPTY,
+            };
+            match fix.guid_to_sym(live_owner) {
+                Ok(sym) if sym == want_owner => {}
+                _ => ctx.fail(format!("{tag}: avowners[{i}] golden {want_owner}")),
+            }
+            let want_pet = step.ctx.avpets.get(i).copied().unwrap_or(-1);
+            let live_pet = fix
+                .sym_to_guid(want_owner)
+                .ok()
+                .and_then(|o| fix.map.pet_of(o))
+                .and_then(|p| fix.map.object_entry(p))
+                .map_or(-1, |e| e as i32);
+            if want_pet != live_pet {
+                ctx.fail(format!(
+                    "{tag}: avpets[{i}] golden {want_pet} != real {live_pet}"
+                ));
+            }
+        }
+    }
+}
+
+fn check_ranges(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
+    let tag = here(step);
+    let caster = match fix.caster_guid(step.caster_idx) {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if step.caster_idx == 9 || step.req_id == 0 {
+        return;
+    }
+    let entry = match fix.stores.spells.spells.get(&step.req_id) {
+        Some(e) => e.clone(),
+        None => return,
+    };
+    let max = entry.range_max(&fix.stores.spells.tables);
+    // Corpse arm (`cast.rs:619` / `cast.rs:622`).
+    if step.ctx.corpserange != (max > 0.0) {
+        ctx.fail(format!("{tag}: corpsedist range-positive"));
+    }
+    if step.ctx.corpse {
+        if let (Some(cp), Some(q)) = (
+            fix.map.unit_position(caster),
+            fix.map.corpses.get(&fix.corpse).map(|c| c.world.position()),
+        ) {
+            let dist = ((cp.x - q.x).powi(2) + (cp.y - q.y).powi(2) + (cp.z - q.z).powi(2)).sqrt();
+            let dist_exceeds = max > 0.0 && dist > max + fix.map.bounding_radius_of(caster);
+            if step.ctx.corpsedist != dist_exceeds {
+                ctx.fail(format!(
+                    "{tag}: corpsedist golden {} != real {dist_exceeds} (dist {dist}, max {max})",
+                    step.ctx.corpsedist
+                ));
+            }
+        }
+        let los = los_corpse(fix, fix.corpse, caster);
+        if step.ctx.corpselos != los {
+            ctx.fail(format!(
+                "{tag}: corpselos golden {} != real {los}",
+                step.ctx.corpselos
+            ));
+        }
+    }
+    // Destination arm (`cast.rs:788` / `cast.rs:797`).
+    if let Some(d) = &step.stance.dest {
+        if let Some(cp) = fix.map.unit_position(caster) {
+            let (dx, dy, dz) = (d.x as f32, d.y as f32, d.z as f32);
+            let dist = ((cp.x - dx).powi(2) + (cp.y - dy).powi(2) + (cp.z - dz).powi(2)).sqrt();
+            let dist_exceeds = dist > max + fix.map.bounding_radius_of(caster);
+            if step.ctx.destdist != dist_exceeds {
+                ctx.fail(format!(
+                    "{tag}: destdist golden {} != real {dist_exceeds} (dist {dist}, max {max})",
+                    step.ctx.destdist
+                ));
+            }
+        }
+        let los = los_point(fix, caster, d.x as f32, d.y as f32, d.z as f32 + 2.0);
+        if step.ctx.destlos != los {
+            ctx.fail(format!(
+                "{tag}: destlos golden {} != real {los}",
+                step.ctx.destlos
+            ));
+        }
+    }
+    // Skinning range (`cast.rs:460`, 2-D + both radii, no mods here).
+    if let Some(vp) = step
+        .target_unit
+        .ne(&9)
+        .then(|| fix.victim_guid(step.target_unit, caster))
+        .and_then(Result::ok)
+        .and_then(|v| fix.map.unit_position(v))
+    {
+        if let Some(cp) = fix.map.unit_position(caster) {
+            let dist = ((cp.x - vp.x).powi(2) + (cp.y - vp.y).powi(2)).sqrt();
+            let victim = fix.victim_guid(step.target_unit, caster).unwrap_or(caster);
+            let r1 = fix.map.bounding_radius_of(caster);
+            let r2 = fix.map.bounding_radius_of(victim);
+            let dist_exceeds = dist > max + r1 + r2;
+            if step.ctx.skindist != dist_exceeds {
+                ctx.fail(format!(
+                    "{tag}: skindist golden {} != real {dist_exceeds} (dist {dist}, max {max})",
+                    step.ctx.skindist
+                ));
+            }
+        }
+    }
+    // Pet LOS (`cast.rs:574`).
+    if step.ctx.pet != 0 {
+        let pet = match fix.sym_to_guid(step.ctx.pet) {
+            Ok(g) => g,
+            Err(err) => {
+                ctx.fail(format!("{tag}: {err}"));
+                return;
+            }
+        };
+        let los = los_unit(fix, pet, caster);
+        if step.ctx.petlos != los {
+            ctx.fail(format!(
+                "{tag}: petlos golden {} != real {los}",
+                step.ctx.petlos
+            ));
+        }
+    }
+}
+
+fn build_target(fix: &Fixture, step: &Step) -> Result<CastTarget, String> {
+    let caster = fix.caster_guid(step.caster_idx)?;
+    let victim = fix.victim_guid(step.target_unit, caster)?;
+    match step.target_kind.as_str() {
+        "self" => Ok(CastTarget::SelfCast),
+        "unit" => Ok(CastTarget::Unit(victim)),
+        "dest" => Ok(CastTarget::Dest(Position::new(
+            step.target_xyz.0 as f32,
+            step.target_xyz.1 as f32,
+            step.target_xyz.2 as f32,
+            0.0,
+        ))),
+        "corpse" => Ok(CastTarget::Corpse(fix.corpse)),
+        "item" => Ok(CastTarget::Item(ObjectGuid::new(
+            mangos_guid::HighGuid::ITEM,
+            7701,
+        ))),
+        other => Err(format!("bad target kind '{other}'")),
+    }
+}
+
+fn build_opts(step: &Step) -> CastOptions {
+    CastOptions {
+        triggered: step.opts.triggered,
+        triggered_by_aura: step.opts.byaura,
+        skip_known: step.opts.skipknown,
+        cast_item: if step.opts.itementry == 0 {
+            None
+        } else {
+            Some(CastItemCtx {
+                item_guid: 0,
+                item_entry: step.opts.itementry,
+            })
+        },
+        triggered_by_aura_spell: step.opts.byauraspell,
+        triggered_by_spell: step.opts.byspell,
+        custom_base_points: [None, None, None],
+    }
+}
+
+fn check_script(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, target: &CastTarget) {
+    let tag = here(step);
+    if step.req_id == 0 {
+        if step.ctx.script != -1 {
+            ctx.fail(format!(
+                "{tag}: unknown-req script echo {}",
+                step.ctx.script
+            ));
+        }
+        return;
+    }
+    let entry = match fix.stores.spells.spells.get(&step.req_id) {
+        Some(e) => e.clone(),
+        None => {
+            ctx.fail(format!("{tag}: requested {} not installed", step.req_id));
+            return;
+        }
+    };
+    let caster = match fix.caster_guid(step.caster_idx) {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    // The script verdict is re-read by calling the real dispatch
+    // with the same inputs (extraction, not reimplementation).
+    let verdict = fix
+        .map
+        .spell_script_on_check_cast(caster, &entry, *target)
+        .map_or(-1, |code| code as i32);
+    if step.ctx.script != verdict {
+        ctx.fail(format!(
+            "{tag}: script golden {} != real {verdict}",
+            step.ctx.script
+        ));
+    }
+}
+
+fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
+    let tag = here(step);
+    *ctx.per_trace.entry(step.trace.clone()).or_insert(0) += 1;
+    if let Err(err) = install_step(ctx, fix, step) {
+        ctx.fail(format!("{tag}: install: {err}"));
+        return;
+    }
+    check_fixture(ctx, fix, step);
+    check_ranges(ctx, fix, step);
+    let target = match build_target(fix, step) {
+        Ok(t) => t,
+        Err(err) => {
+            ctx.fail(format!("{tag}: {err}"));
+            return;
+        }
+    };
+    check_script(ctx, fix, step, &target);
+    let caster = match fix.caster_guid(step.caster_idx) {
+        Ok(g) => g,
+        Err(err) => {
+            ctx.fail(format!("{tag}: {err}"));
+            return;
+        }
+    };
+    let opts = build_opts(step);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(caster, step.req_id, target, opts);
+    let want = step.gate.as_str();
+    let ok = match (&outcome, want) {
+        (CastOutcome::Started, "allow") => true,
+        (CastOutcome::UnknownSpell, "unknown") => true,
+        (CastOutcome::Failed(code), w) if w.strip_prefix("deny:") == Some(&code.to_string()) => {
+            true
+        }
+        _ => false,
+    };
+    if !ok {
+        ctx.fail(format!("{tag}: golden {want} != real {outcome:?}"));
+    }
+    // Cast-result pins (`cast.rs:42`, `cast.rs:2177`): the packet
+    // fires exactly when the cast is non-triggered with a player
+    // caster. Denies carry the REQUESTED id; allows carry the
+    // EFFECTIVE (post-downrank) id plus code 0 (success close);
+    // triggered casts and unknown spells emit none (EXC-GAT-29).
+    let mut results = Vec::new();
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_CAST_RESULT {
+                results.push(packet.body().to_vec());
+            }
+        }
+    }
+    let expect_packet = !step.opts.triggered && caster.is_player() && want != "unknown";
+    if expect_packet {
+        if results.len() != 1 {
+            ctx.fail(format!("{tag}: {} cast-result packets", results.len()));
+        } else {
+            let body = &results[0];
+            if body.len() != 5 {
+                ctx.fail(format!("{tag}: cast-result len {}", body.len()));
+            } else {
+                let id = u32::from_le_bytes([body[0], body[1], body[2], body[3]]);
+                let code = body[4];
+                let want_id = if want == "allow" {
+                    step.eff_id
+                } else {
+                    step.req_id
+                };
+                if id != want_id {
+                    ctx.fail(format!(
+                        "{tag}: cast-result id {id} != {} {}",
+                        if want == "allow" {
+                            "effective"
+                        } else {
+                            "requested"
+                        },
+                        want_id
+                    ));
+                }
+                let want_code = if want == "allow" {
+                    "0".to_owned()
+                } else {
+                    want.strip_prefix("deny:").unwrap_or("?").to_owned()
+                };
+                if code.to_string() != want_code {
+                    ctx.fail(format!("{tag}: cast-result code {code} != {want_code}"));
+                }
+            }
+        }
+    } else if !results.is_empty() {
+        ctx.fail(format!(
+            "{tag}: unexpected {} cast-result packet(s) for {want} (triggered {})",
+            results.len(),
+            step.opts.triggered
+        ));
+    }
+    ctx.hit("smoke", step);
+    check_pins(ctx, step);
+}
+
+fn check_pins(ctx: &mut Ctx, step: &Step) {
+    let here = here(step);
+    // EXC-GAT-1: triggered casts still fail control flags.
+    if step.trace == "smoke" && step.idx == 6 {
+        if step.gate != "deny:100" {
+            ctx.fail(format!("{here}: EXC-GAT-1: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-1", step);
+    }
+    // EXC-GAT-2: dead wins over an active GCD.
+    if step.trace == "dead" && step.idx == 0 {
+        if step.gate != "deny:19" || step.caster.gcd <= step.now {
+            ctx.fail(format!("{here}: EXC-GAT-2: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-2", step);
+    }
+    // EXC-GAT-3: control wins over an active GCD.
+    if step.trace == "control" && step.idx == 7 {
+        if step.gate != "deny:100" || step.caster.gcd <= step.now {
+            ctx.fail(format!("{here}: EXC-GAT-3: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-3", step);
+    }
+    // EXC-GAT-9: dead + triggered passes the dead gate.
+    if step.trace == "smoke" && step.idx == 3 {
+        if step.gate != "allow" || step.caster.alive || !step.opts.triggered {
+            ctx.fail(format!("{here}: EXC-GAT-9: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-9", step);
+    }
+    // EXC-GAT-10: untaught reads 145 (plain and triggered).
+    if (step.trace == "smoke" && step.idx == 9) || (step.trace == "known" && step.idx == 2) {
+        if step.gate != "deny:145" || step.caster.knows {
+            ctx.fail(format!("{here}: EXC-GAT-10: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-10", step);
+    }
+    // EXC-GAT-12: occupied slot reads 97.
+    if step.trace == "smoke" && step.idx == 11 {
+        if step.gate != "deny:97" || !step.caster.slot {
+            ctx.fail(format!("{here}: EXC-GAT-12: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-12", step);
+    }
+    // Required: occupied slot + triggered passes.
+    if step.trace == "slot" && step.idx == 0 {
+        if step.gate != "allow" || !step.caster.slot || !step.opts.triggered {
+            ctx.fail(format!("{here}: slot-triggered-skip: gate {}", step.gate));
+        }
+        ctx.hit("slot-triggered-skip", step);
+    }
+    // EXC-GAT-13: passive spells take the GCD deny (no exemption).
+    if step.trace == "gcdcd" && step.idx == 8 {
+        if step.gate != "deny:60" || step.req_row.attr & 0x40 == 0 {
+            ctx.fail(format!("{here}: EXC-GAT-13: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-13", step);
+    }
+    // EXC-GATE-7: on-event and by-aura denies carry 60, never 23.
+    if step.trace == "gcdcd" && (step.idx == 4 || step.idx == 5) {
+        if step.gate != "deny:60" {
+            ctx.fail(format!("{here}: EXC-GATE-7: gate {}", step.gate));
+        }
+        ctx.hit("exc-gate-7", step);
+    }
+    // EXC-GATE-11: the gate keys any caster (creature gated).
+    if step.trace == "gcdcd" && step.idx == 7 {
+        if step.gate != "deny:60" || step.caster_idx != 1 {
+            ctx.fail(format!("{here}: EXC-GATE-11: gate {}", step.gate));
+        }
+        ctx.hit("exc-gate-11", step);
+    }
+    // EXC-GAT-4: combo deny runs pre-target (the friendly
+    // victim would fail the enemy mode with 10).
+    if step.trace == "combo" && step.idx == 11 {
+        if step.gate != "deny:70" || !step.victim.isplayer {
+            ctx.fail(format!("{here}: EXC-GAT-4: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-4", step);
+    }
+    // EXC-GAT-5: combo runs for triggered casts (no guard).
+    if step.trace == "combo" && step.idx == 10 {
+        if step.gate != "deny:70" || !step.opts.triggered {
+            ctx.fail(format!("{here}: EXC-GAT-5: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-5", step);
+    }
+    // EXC-GAT-6: warrior reactive strictness (Rust-stricter,
+    // BAD_TARGETS split).
+    if step.trace == "combo" && (step.idx == 5 || step.idx == 7 || step.idx == 8) {
+        if step.gate != "deny:10" || step.caster.class != 1 {
+            ctx.fail(format!("{here}: EXC-GAT-6: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-6", step);
+    }
+    // EXC-GAT-7: live below-20% predicate (at-threshold,
+    // zero-max, and triggered all deny).
+    if step.trace == "aura20" && (step.idx == 2 || step.idx == 3 || step.idx == 5) {
+        if step.gate != "deny:10" || step.req_row.aurastate != 2 {
+            ctx.fail(format!("{here}: EXC-GAT-7: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-7", step);
+    }
+    // EXC-GAT-8: behind runs pre-target (51 beats the
+    // hostile-pair 10 on the friendly victim).
+    if step.trace == "behind" && step.idx == 10 {
+        if step.gate != "deny:51" || !step.victim.isplayer {
+            ctx.fail(format!("{here}: EXC-GAT-8: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-8", step);
+    }
+    // EXC-GAT-11: lowlevel deferral (pending resolves after
+    // the target gates: 43 on pass, 10 on target fail).
+    if step.trace == "downrank" && (step.idx == 9 || step.idx == 10) {
+        let want = if step.idx == 9 { "deny:43" } else { "deny:10" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: EXC-GAT-11: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-11", step);
+    }
+    // EXC-GAT-14: per-level term at rank 0 (19 fails, 20 passes).
+    if step.trace == "power" && (step.idx == 10 || step.idx == 11) {
+        let want = if step.idx == 10 { "deny:77" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: EXC-GAT-14: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-14", step);
+    }
+    // EXC-GAT-15: health-pool costs fail NO_POWER on `<`
+    // like every pool; unknown power has no DONT_REPORT.
+    if step.trace == "power" && (step.idx == 3 || step.idx == 6 || step.idx == 13) {
+        let want = if step.idx == 3 { "allow" } else { "deny:77" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: EXC-GAT-15: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-15", step);
+    }
+    // EXC-GAT-16: the rest of CheckItems is absent (master
+    // slot-0 row allows with no further item gate).
+    if step.trace == "reagent" && step.idx == 9 {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: EXC-GAT-16: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-16", step);
+    }
+    // EXC-GAT-20: xor hostility (enemy mode passes on the
+    // hostile humanoid; friend mode fails 10 on it).
+    if (step.trace == "combo" && step.idx == 3) || (step.trace == "downrank" && step.idx == 10) {
+        let want = if step.trace == "combo" {
+            "allow"
+        } else {
+            "deny:10"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: EXC-GAT-20: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-20", step);
+    }
+    // EXC-GAT-29: packet shape reps (code-0 allow, coded deny).
+    if (step.trace == "downrank" && step.idx == 0) || (step.trace == "combo" && step.idx == 4) {
+        let want = if step.trace == "downrank" {
+            "allow"
+        } else {
+            "deny:70"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: EXC-GAT-29: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-29", step);
+    }
+    // EXC-GAT-30/31/32/33: absent C++ arms fire nothing and
+    // the single check suffices (full-pipeline allow).
+    if step.trace == "downrank" && step.idx == 0 {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: EXC-GAT-30-33: gate {}", step.gate));
+        }
+        for pin in ["exc-gat-30", "exc-gat-31", "exc-gat-32", "exc-gat-33"] {
+            ctx.hit(pin, step);
+        }
+    }
+    // Shape deny arms: stance-not 61, act-shifted 61/86,
+    // mask-miss 86, unshifted 86.
+    if step.trace == "shape" && [1, 3, 4, 5, 7].contains(&step.idx) {
+        let want = if step.idx == 1 || step.idx == 3 {
+            "deny:61"
+        } else {
+            "deny:86"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: shape-deny-arms: gate {}", step.gate));
+        }
+        ctx.hit("shape-deny-arms", step);
+    }
+    // Shape pass arms: mask hit, unknown form, ex2 bypass,
+    // stance-form, talent-learn, triggered skip.
+    if step.trace == "shape" && [0, 2, 6, 8, 9, 10].contains(&step.idx) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: shape-pass-arms: gate {}", step.gate));
+        }
+        ctx.hit("shape-pass-arms", step);
+    }
+    // Power boundaries: flat 99/100 plus the percent splits.
+    if step.trace == "power" && [0, 1, 4, 5, 6, 7, 8, 9].contains(&step.idx) {
+        let want = if step.idx % 2 == 0 {
+            "deny:77"
+        } else {
+            "allow"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: power-boundaries: gate {}", step.gate));
+        }
+        ctx.hit("power-boundaries", step);
+    }
+    // Power use-all-mana basis.
+    if step.trace == "power" && step.idx == 2 {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: power-useall: gate {}", step.gate));
+        }
+        ctx.hit("power-useall", step);
+    }
+    // Power item/triggered skips.
+    if step.trace == "power" && (step.idx == 18 || step.idx == 19) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: power-skips: gate {}", step.gate));
+        }
+        ctx.hit("power-skips", step);
+    }
+    // Power COST mods: flat/pct boundaries and use-all+flat.
+    if step.trace == "power" && [14, 15, 16, 17, 20].contains(&step.idx) {
+        let want = if step.idx == 15 || step.idx == 17 {
+            "allow"
+        } else {
+            "deny:77"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: power-mods: gate {}", step.gate));
+        }
+        ctx.hit("power-mods", step);
+    }
+    // Power negative-flat floor at zero (allows on empty pool).
+    if step.trace == "power" && step.idx == 12 {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: power-floor: gate {}", step.gate));
+        }
+        ctx.hit("power-floor", step);
+    }
+    // Reagent 40 / totem 38 arms (incl. the triggered master
+    // that pays its own reagents).
+    if step.trace == "reagent" && [0, 2, 7].contains(&step.idx) {
+        let want = if step.idx == 2 { "deny:38" } else { "deny:40" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: reagent-arms: gate {}", step.gate));
+        }
+        ctx.hit("reagent-arms", step);
+    }
+    // Reagent skips: counts met, totem met, passive,
+    // creature, triggered masters.
+    if step.trace == "reagent" && [1, 3, 4, 5, 6, 8, 9].contains(&step.idx) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: reagent-skips: gate {}", step.gate));
+        }
+        ctx.hit("reagent-skips", step);
+    }
+    // Combo arms: creature skip, no-bit skip, explicit-A35,
+    // rogue mismatch.
+    if step.trace == "combo" && [0, 1, 2, 4].contains(&step.idx) {
+        let want = if step.idx == 0 || step.idx == 1 {
+            "allow"
+        } else {
+            "deny:70"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: combo-arms: gate {}", step.gate));
+        }
+        ctx.hit("combo-arms", step);
+    }
+    // Combo warrior liveness allows.
+    if step.trace == "combo" && (step.idx == 6 || step.idx == 9) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: combo-wlive: gate {}", step.gate));
+        }
+        ctx.hit("combo-wlive", step);
+    }
+    // Aura-state passes: no-requirement skip, below-threshold.
+    if step.trace == "aura20" && (step.idx == 0 || step.idx == 1) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: aura20-pass: gate {}", step.gate));
+        }
+        ctx.hit("aura20-pass", step);
+    }
+    // Aura-state self-target 9.
+    if step.trace == "aura20" && step.idx == 4 {
+        if step.gate != "deny:9" {
+            ctx.fail(format!("{here}: aura20-self9: gate {}", step.gate));
+        }
+        ctx.hit("aura20-self9", step);
+    }
+    // Behind arc arms: quiet skip, arc deny, custom deny,
+    // ex2-off pass.
+    if step.trace == "behind" && [0, 1, 7, 8].contains(&step.idx) {
+        let want = if step.idx == 0 || step.idx == 8 {
+            "allow"
+        } else {
+            "deny:51"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: behind-arms: gate {}", step.gate));
+        }
+        ctx.hit("behind-arms", step);
+    }
+    // Behind creature-facing deny (melee victim, no incap).
+    if step.trace == "behind" && step.idx == 3 {
+        if step.gate != "deny:51" || step.victim.melee == 0 {
+            ctx.fail(format!("{here}: behind-melee: gate {}", step.gate));
+        }
+        ctx.hit("behind-melee", step);
+    }
+    // Behind incapacitation allows.
+    if step.trace == "behind" && [2, 4, 5, 6, 9].contains(&step.idx) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: behind-allows: gate {}", step.gate));
+        }
+        ctx.hit("behind-allows", step);
+    }
+    // Downrank swap proof (effective rank walks r3 -> r1).
+    if step.trace == "downrank" && step.idx == 0 {
+        if step.gate != "allow" || step.eff_id != 91048 {
+            ctx.fail(format!("{here}: downrank-swap: gate {}", step.gate));
+        }
+        ctx.hit("downrank-swap", step);
+    }
+    // Downrank keep proofs: fast, passive, allow-bit,
+    // unranked, triggered, item, non-unit, mid-walk.
+    if step.trace == "downrank" && [1, 2, 3, 4, 5, 6, 7, 8, 11].contains(&step.idx) {
+        let want = if [2, 3, 5, 6, 7].contains(&step.idx) {
+            "allow"
+        } else {
+            "deny:77"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: downrank-keeps: gate {}", step.gate));
+        }
+        ctx.hit("downrank-keeps", step);
+    }
+    // EXC-GAT-17: always-alive TARGETS_DEAD on a dead victim.
+    if step.trace == "explicit" && step.idx == 2 {
+        if step.gate != "deny:101" || step.victim.alive {
+            ctx.fail(format!("{here}: EXC-GAT-17: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-17", step);
+    }
+    // EXC-GAT-18: missing unit target fails BAD_IMPLICIT (self,
+    // dest, and corpse shapes against an explicit mode).
+    if step.trace == "explicit" && [26, 27, 28].contains(&step.idx) {
+        if step.gate != "deny:9" {
+            ctx.fail(format!("{here}: EXC-GAT-18: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-18", step);
+    }
+    // EXC-GAT-19: check-time immunity OR fires (103), and the
+    // self-unit skips the creature-type arm (10, never 109).
+    if step.trace == "explicit" && (step.idx == 12 || step.idx == 35) {
+        let want = if step.idx == 12 {
+            "deny:103"
+        } else {
+            "deny:10"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: EXC-GAT-19: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-19", step);
+    }
+    // EXC-GAT-21: higher-held aura bounces (7); triggered casts
+    // skip the vote (no C++ exemption).
+    if step.trace == "bounce" && (step.idx == 1 || step.idx == 2) {
+        let want = if step.idx == 1 { "deny:7" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: EXC-GAT-21: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-21", step);
+    }
+    // EXC-GAT-22: range predicates stay inputs (generic max arm
+    // on the far-clear stance).
+    if step.trace == "range" && step.idx == 4 {
+        if step.gate != "deny:89" || !step.victim.rangeout {
+            ctx.fail(format!("{here}: EXC-GAT-22: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-22", step);
+    }
+    // EXC-GAT-23: combat-range spells take the generic max arm.
+    if step.trace == "range" && step.idx == 2 {
+        if step.gate != "deny:89" {
+            ctx.fail(format!("{here}: EXC-GAT-23: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-23", step);
+    }
+    // EXC-GAT-24: no dest-min gate (point-blank dest starts)
+    // and non-dest targets skip the arm.
+    if step.trace == "dest" && (step.idx == 3 || step.idx == 4) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: EXC-GAT-24: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-24", step);
+    }
+    // EXC-GAT-25: Rust-added range arms (skin 2-D, corpse).
+    if (step.trace == "loot" && step.idx == 6) || (step.trace == "resurrect" && step.idx == 2) {
+        if step.gate != "deny:89" {
+            ctx.fail(format!("{here}: EXC-GAT-25: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-25", step);
+    }
+    // EXC-GAT-26: insignia skips every generic gate (dead
+    // victim starts) and wins the loot dispatch outright.
+    if step.trace == "loot" && (step.idx == 15 || step.idx == 17) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: EXC-GAT-26: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-26", step);
+    }
+    // EXC-GAT-34: single-mode collapse (caster-mode effect 0
+    // starts on a victim the later unit effect would reject).
+    if step.trace == "modes" && step.idx == 0 {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: EXC-GAT-34: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-34", step);
+    }
+    // Script dispatch: rowed 38/40/46 proceed, rowless 38/40
+    // fail closed.
+    if step.trace == "explicit" && [0, 1, 32, 33, 34].contains(&step.idx) {
+        let want = if step.idx == 1 || step.idx == 33 {
+            "deny:10"
+        } else {
+            "allow"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: explicit-script: gate {}", step.gate));
+        }
+        ctx.hit("explicit-script", step);
+    }
+    // Unit LOS: wall-blocked fails, triggered and ignore-LOS
+    // skip.
+    if step.trace == "explicit" && [3, 4, 5].contains(&step.idx) {
+        let want = if step.idx == 3 { "deny:42" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: explicit-los: gate {}", step.gate));
+        }
+        ctx.hit("explicit-los", step);
+    }
+    // Creature type: mismatch 10/109, match, 8179 bypass, the
+    // 603 player-owned exception and mask pass.
+    if step.trace == "explicit" && [6, 7, 8, 9, 10, 11].contains(&step.idx) {
+        let want = match step.idx {
+            7 => "deny:109",
+            6 | 10 => "deny:10",
+            _ => "allow",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: explicit-ctype: gate {}", step.gate));
+        }
+        ctx.hit("explicit-ctype", step);
+    }
+    // Positive immunity: template-mask fire, clean pass,
+    // NO_IMMUNITIES bypass, zero-mask pass.
+    if step.trace == "explicit" && [12, 13, 14, 15].contains(&step.idx) {
+        let want = if step.idx == 12 { "deny:103" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: explicit-immune: gate {}", step.gate));
+        }
+        ctx.hit("explicit-immune", step);
+    }
+    // Faces-caster: arc-miss 54, arc-hit pass.
+    if step.trace == "explicit" && (step.idx == 16 || step.idx == 17) {
+        let want = if step.idx == 16 { "deny:54" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: explicit-faces: gate {}", step.gate));
+        }
+        ctx.hit("explicit-faces", step);
+    }
+    // Hostility census: enemy/friend/chain/raid/raid-class
+    // fail on the wrong side, pass on the right one; modes
+    // 25/53/38 skip the xor entirely.
+    if step.trace == "explicit" && [18, 19, 20, 21, 22, 23, 24, 25, 29].contains(&step.idx) {
+        let want = if [20, 21, 24, 25].contains(&step.idx) {
+            "allow"
+        } else {
+            "deny:10"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: explicit-xor: gate {}", step.gate));
+        }
+        ctx.hit("explicit-xor", step);
+    }
+    // Dispatch census: mode 0 behaves caster-targeted, mode 99
+    // fails unknown.
+    if step.trace == "explicit" && (step.idx == 30 || step.idx == 31) {
+        let want = if step.idx == 31 { "deny:145" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: explicit-modes: gate {}", step.gate));
+        }
+        ctx.hit("explicit-modes", step);
+    }
+    // Self-unit: ctype skipped (xor 10, never 109), enemy xor
+    // fails on self.
+    if step.trace == "explicit" && (step.idx == 35 || step.idx == 36) {
+        if step.gate != "deny:10" {
+            ctx.fail(format!("{here}: explicit-self: gate {}", step.gate));
+        }
+        ctx.hit("explicit-self", step);
+    }
+    // Facing: combat and custom-face fire, face beats range.
+    if step.trace == "range" && [1, 3, 7].contains(&step.idx) {
+        if step.gate != "deny:124" {
+            ctx.fail(format!("{here}: range-face: gate {}", step.gate));
+        }
+        ctx.hit("range-face", step);
+    }
+    // Combat max: near pass, far fail.
+    if step.trace == "range" && (step.idx == 0 || step.idx == 2) {
+        let want = if step.idx == 2 { "deny:89" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: range-max: gate {}", step.gate));
+        }
+        ctx.hit("range-max", step);
+    }
+    // Min gate: inside fails, outside passes.
+    if step.trace == "range" && (step.idx == 5 || step.idx == 6) {
+        let want = if step.idx == 5 { "deny:118" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: range-min: gate {}", step.gate));
+        }
+        ctx.hit("range-min", step);
+    }
+    // Tail skips: triggered, creature caster (custom-face is
+    // player-only), next-swing bypass.
+    if step.trace == "range" && [8, 9, 10].contains(&step.idx) {
+        if step.gate != "allow" {
+            ctx.fail(format!("{here}: range-skips: gate {}", step.gate));
+        }
+        ctx.hit("range-skips", step);
+    }
+    // Bounce bookends: no-holder pass, xor beats the vote.
+    if step.trace == "bounce" && (step.idx == 0 || step.idx == 3) {
+        let want = if step.idx == 3 { "deny:10" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: bounce-arms: gate {}", step.gate));
+        }
+        ctx.hit("bounce-arms", step);
+    }
+    // Skinning matrix: full pass, flag, rights, skill, skinned,
+    // looted, range, triggered bypass, victim, caster.
+    if step.trace == "loot" && step.idx <= 9 {
+        let want = match step.idx {
+            0 | 7 => "allow",
+            1 => "deny:116",
+            3 => "deny:44",
+            6 => "deny:89",
+            2 | 4 | 5 => "deny:112",
+            _ => "deny:10",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: loot-skin: gate {}", step.gate));
+        }
+        ctx.hit("loot-skin", step);
+    }
+    // Pickpocket matrix: fallthrough pass, non-creature, no
+    // pockets, loot-id pockets, owned pet.
+    if step.trace == "loot" && [10, 11, 12, 13, 14].contains(&step.idx) {
+        let want = match step.idx {
+            10 | 13 => "allow",
+            12 => "deny:114",
+            _ => "deny:10",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: loot-pick: gate {}", step.gate));
+        }
+        ctx.hit("loot-pick", step);
+    }
+    // Insignia: skip-all pass, non-unit fail, dispatch order.
+    if step.trace == "loot" && [15, 16, 17, 18].contains(&step.idx) {
+        let want = if step.idx == 15 || step.idx == 17 {
+            "allow"
+        } else {
+            "deny:10"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: loot-insignia: gate {}", step.gate));
+        }
+        ctx.hit("loot-insignia", step);
+    }
+    // Resurrect matrix: pass, missing, range, LOS, unit
+    // fallthroughs, effect-113 shape, dead-unit generic.
+    if step.trace == "resurrect" {
+        let want = match step.idx {
+            1 => "deny:10",
+            2 => "deny:89",
+            3 => "deny:42",
+            7 => "deny:101",
+            _ => "allow",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: resurrect-arms: gate {}", step.gate));
+        }
+        ctx.hit("resurrect-arms", step);
+    }
+    // Pet matrix: missing/dead/LOS, by-aura 23s, any-effect
+    // shape, triggered no-exemption, mode-5 pass.
+    if step.trace == "pet" {
+        let want = match step.idx {
+            1 | 3 => "deny:23",
+            0 | 6 | 8 => "deny:76",
+            2 => "deny:101",
+            5 => "deny:42",
+            _ => "allow",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: pet-arms: gate {}", step.gate));
+        }
+        ctx.hit("pet-arms", step);
+    }
+    // Dest matrix: pass, range, LOS, no-min, non-dest shape,
+    // second mode, triggered, creature pass.
+    if step.trace == "dest" {
+        let want = match step.idx {
+            1 | 6 => "deny:89",
+            2 | 7 => "deny:42",
+            _ => "allow",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: dest-arms: gate {}", step.gate));
+        }
+        ctx.hit("dest-arms", step);
+    }
+    // Mode census: collapse pass/control, skip-NONE fail/pass,
+    // combo+mode-35, mode-53 friendly.
+    if step.trace == "modes" {
+        let want = if step.idx == 2 { "deny:10" } else { "allow" };
+        if step.gate != want {
+            ctx.fail(format!("{here}: modes-arms: gate {}", step.gate));
+        }
+        ctx.hit("modes-arms", step);
+    }
+    // EXC-GAT-28: the AV shredder gate runs the Rust literal
+    // (47, not the C++ 99) with no triggered/by-aura guard.
+    if step.trace == "av" && [2, 7, 8].contains(&step.idx) {
+        if step.gate != "deny:47" {
+            ctx.fail(format!("{here}: EXC-GAT-28: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-28", step);
+    }
+    // Script dispatch: holy-shock facing/friendly, conflagrate
+    // immolate, healthstone store/owner, targets-first order.
+    if step.trace == "script" {
+        let want = match step.idx {
+            1 | 4 | 5 | 6 => "allow",
+            0 => "deny:124",
+            2 => "deny:10",
+            3 => "deny:103",
+            8 => "deny:101",
+            _ => "deny:23",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: script-arms: gate {}", step.gate));
+        }
+        ctx.hit("script-arms", step);
+    }
+    // AV matrix: presence, owner/pet/entry gates, team index,
+    // no-exemptions, non-player/non-shredder passes.
+    if step.trace == "av" {
+        let want = if [2, 6, 7, 8, 11].contains(&step.idx) {
+            "deny:47"
+        } else {
+            "allow"
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: av-arms: gate {}", step.gate));
+        }
+        ctx.hit("av-arms", step);
+    }
+    // Precedence: dead/control/known/slot/gcd/shape/power/
+    // script pairs, earlier failure wins.
+    if step.trace == "precedence" {
+        let want = match step.idx {
+            0 => "deny:19",
+            1 => "deny:100",
+            2 => "deny:145",
+            3 | 5 => "deny:97",
+            4 | 6 | 7 => "deny:60",
+            _ => "allow",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: precedence-arms: gate {}", step.gate));
+        }
+        ctx.hit("precedence-arms", step);
+    }
+    // Item casts: known skipped; GCD/shape/slot/reagents run;
+    // item-target shapes.
+    if step.trace == "itemcast" {
+        let want = match step.idx {
+            1 | 5 => "allow",
+            0 => "deny:40",
+            2 => "deny:60",
+            3 => "deny:61",
+            4 => "deny:97",
+            6 | 8 => "deny:9",
+            _ => "deny:10",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: itemcast-arms: gate {}", step.gate));
+        }
+        ctx.hit("itemcast-arms", step);
+    }
+    // Triggered matrix: known/behind/script run, dead skips.
+    if step.trace == "triggered" {
+        let want = match step.idx {
+            0 => "deny:145",
+            1 => "deny:51",
+            2 => "allow",
+            _ => "deny:124",
+        };
+        if step.gate != want {
+            ctx.fail(format!("{here}: triggered-arms: gate {}", step.gate));
+        }
+        ctx.hit("triggered-arms", step);
+    }
+}
+
+const PINS: [&str; 80] = [
+    "smoke",
+    "exc-gat-1",
+    "exc-gat-2",
+    "exc-gat-3",
+    "exc-gat-9",
+    "exc-gat-10",
+    "exc-gat-12",
+    "slot-triggered-skip",
+    "exc-gat-13",
+    "exc-gate-7",
+    "exc-gate-11",
+    "exc-gat-4",
+    "exc-gat-5",
+    "exc-gat-6",
+    "exc-gat-7",
+    "exc-gat-8",
+    "exc-gat-11",
+    "exc-gat-14",
+    "exc-gat-15",
+    "exc-gat-16",
+    "exc-gat-20",
+    "exc-gat-29",
+    "exc-gat-30",
+    "exc-gat-31",
+    "exc-gat-32",
+    "exc-gat-33",
+    "shape-deny-arms",
+    "shape-pass-arms",
+    "power-boundaries",
+    "power-useall",
+    "power-skips",
+    "power-mods",
+    "power-floor",
+    "reagent-arms",
+    "reagent-skips",
+    "combo-arms",
+    "combo-wlive",
+    "aura20-pass",
+    "aura20-self9",
+    "behind-arms",
+    "behind-melee",
+    "behind-allows",
+    "downrank-swap",
+    "downrank-keeps",
+    "exc-gat-17",
+    "exc-gat-18",
+    "exc-gat-19",
+    "exc-gat-21",
+    "exc-gat-22",
+    "exc-gat-23",
+    "exc-gat-24",
+    "exc-gat-25",
+    "exc-gat-26",
+    "exc-gat-34",
+    "explicit-script",
+    "explicit-los",
+    "explicit-ctype",
+    "explicit-immune",
+    "explicit-faces",
+    "explicit-xor",
+    "explicit-modes",
+    "explicit-self",
+    "range-face",
+    "range-max",
+    "range-min",
+    "range-skips",
+    "bounce-arms",
+    "loot-skin",
+    "loot-pick",
+    "loot-insignia",
+    "resurrect-arms",
+    "pet-arms",
+    "dest-arms",
+    "modes-arms",
+    "exc-gat-28",
+    "script-arms",
+    "av-arms",
+    "precedence-arms",
+    "itemcast-arms",
+    "triggered-arms",
+];
+
+fn print_report(ctx: &Ctx, count: u32) {
+    println!("steps: {count}");
+    for (trace, n) in &ctx.per_trace {
+        println!("  {trace}: {n}");
+    }
+    for pin in PINS {
+        let hits = ctx.pins.get(pin).map_or(0, Vec::len);
+        println!("  pin {pin}: {hits}");
+    }
+}
+
+fn golden_path() -> PathBuf {
+    if let Ok(path) = std::env::var("AZEROTH_GOLDENS") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../lean/goldens/gate.jsonl")
+}
+
+fn oracle_path() -> PathBuf {
+    if let Ok(path) = std::env::var("AZEROTH_ORACLE_BIN") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../lean/.lake/build/bin/oracle")
+}
+
+fn check_stability(ctx: &mut Ctx, golden_bytes: &[u8]) {
+    let bin = oracle_path();
+    if !bin.exists() {
+        if std::env::var("AZEROTH_ORACLE_REQUIRED").as_deref() == Ok("1") {
+            ctx.fail(format!("oracle binary missing at {}", bin.display()));
+        } else {
+            println!(
+                "oracle binary absent ({}): stability leg skipped",
+                bin.display()
+            );
+        }
+        return;
+    }
+    match Command::new(&bin).arg("gate").output() {
+        Ok(out) if out.status.success() && out.stdout.as_slice() == golden_bytes => {
+            println!("stability: fresh oracle emission byte-identical");
+        }
+        Ok(out) => {
+            let fresh = String::from_utf8_lossy(&out.stdout);
+            let filed = String::from_utf8_lossy(golden_bytes);
+            let mut detail = format!(
+                "line count {} vs {}",
+                fresh.lines().count(),
+                filed.lines().count()
+            );
+            for (n, (a, b)) in fresh.lines().zip(filed.lines()).enumerate() {
+                if a != b {
+                    detail = format!("first diff at line {n}:\n  fresh: {a}\n  filed: {b}");
+                    break;
+                }
+            }
+            let stderr: String = String::from_utf8_lossy(&out.stderr)
+                .chars()
+                .take(500)
+                .collect();
+            ctx.fail(format!(
+                "oracle stability mismatch ({detail}); status {}; stderr: {stderr}",
+                out.status
+            ));
+        }
+        Err(err) => ctx.fail(format!("run oracle {}: {err}", bin.display())),
+    }
+}
+
+#[test]
+fn lean_gate_traces_match_rust() {
+    let path = golden_path();
+    let bytes = match std::fs::read(&path) {
+        Ok(found) => found,
+        Err(err) => panic!("read {}: {err}", path.display()),
+    };
+    let text = match String::from_utf8(bytes.clone()) {
+        Ok(found) => found,
+        Err(err) => panic!("goldens not UTF-8: {err}"),
+    };
+    let trace_filter = std::env::var("AZEROTH_GATE_TRACE").ok();
+    let mut steps = Vec::new();
+    let mut ctx = Ctx::default();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let id = u32::try_from(steps.len()).unwrap_or(u32::MAX);
+        match parse_line(line).and_then(|val| parse_step(id, &val)) {
+            Ok(step) => {
+                if step.id != id {
+                    ctx.fail(format!("line {id}: id field is {}", step.id));
+                }
+                steps.push(step);
+            }
+            Err(err) => ctx.fail(err),
+        }
+    }
+    // One fresh machine per trace; steps must run in script order.
+    let mut trace_order: Vec<String> = Vec::new();
+    for step in &steps {
+        if !trace_order.contains(&step.trace) {
+            trace_order.push(step.trace.clone());
+        }
+    }
+    for (n, trace) in trace_order.iter().enumerate() {
+        if let Some(want) = &trace_filter {
+            if want != trace {
+                continue;
+            }
+        }
+        let mut fix = setup(u64::try_from(n).unwrap_or(0) + 1);
+        for (k, step) in steps.iter().filter(|s| &s.trace == trace).enumerate() {
+            let want = u32::try_from(k).unwrap_or(u32::MAX);
+            if step.idx != want {
+                ctx.fail(format!(
+                    "{}: step index {} out of order (want {want})",
+                    step.trace, step.idx
+                ));
+            }
+            check_step(&mut ctx, &mut fix, step);
+        }
+    }
+    if trace_filter.is_none() && steps.len() as u32 != EXPECTED_STEPS {
+        ctx.fail(format!(
+            "expected {EXPECTED_STEPS} steps, got {}",
+            steps.len()
+        ));
+    }
+    for pin in PINS {
+        if ctx.pins.get(pin).is_none_or(Vec::is_empty) {
+            ctx.fail(format!("pin {pin} never hit"));
+        }
+    }
+    print_report(&ctx, steps.len() as u32);
+    if trace_filter.is_none() {
+        check_stability(&mut ctx, &bytes);
+    }
+    assert!(
+        ctx.fails.is_empty(),
+        "{} failure(s):\n{}",
+        ctx.fails.len(),
+        ctx.fails.join("\n")
+    );
+}

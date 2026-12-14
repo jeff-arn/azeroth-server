@@ -258,6 +258,9 @@ mod loot_trace_tests;
 #[cfg(test)]
 mod threat_trace_tests;
 
+#[cfg(test)]
+mod gate_trace_tests;
+
 pub use map::{Map, MapConfig, MapEvent, PlayerSlotId};
 pub use stores::WorldStores;
 

@@ -49,3 +49,4 @@ import AzerothSpec.ThreatGen
 import AzerothSpec.Gate
 import AzerothSpec.GateTheorems
 import AzerothSpec.GateAxiomAudit
+import AzerothSpec.GateGen
