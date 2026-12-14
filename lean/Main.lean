@@ -82,6 +82,11 @@ the `side = spells` lines and
 `side = map` lines); the checked-in copy lives at
 `lean/goldens/derived.jsonl`.
 
+`lake exe oracle regen` prints the regen golden-trace steps and
+vectors (one JSON object per line) for the Rust mixed DRT
+(`vmangos-rs/crates/mangos-map/src/regen_oracle_tests.rs`); the
+checked-in copy lives at `lean/goldens/regen.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
@@ -98,6 +103,7 @@ import AzerothSpec.GateGen
 import AzerothSpec.HonorGen
 import AzerothSpec.CoeffGen
 import AzerothSpec.DerivedGen
+import AzerothSpec.RegenGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -115,7 +121,8 @@ def main (args : List String) : IO Unit := do
   | ["honor"] => emitHonor
   | ["coeff"] => emitCoeff
   | ["derived"] => emitDerived
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat|gate|honor|coeff|derived]")
+  | ["regen"] => emitRegen
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat|gate|honor|coeff|derived|regen]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -155,4 +162,7 @@ where
       IO.println line
   emitDerived : IO Unit := do
     for line in AzerothSpec.DerivedGen.derivedGoldenLines do
+      IO.println line
+  emitRegen : IO Unit := do
+    for line in AzerothSpec.RegenGen.regenGoldenLines do
       IO.println line

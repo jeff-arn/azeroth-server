@@ -352,6 +352,12 @@ fn regenerate_health(player: &mut Player, polymorphed: bool, rates: RegenRates) 
     }
 }
 
+// Lean regen-seam DRT (JEF-461): a child module so the private tick
+// fns diff directly.
+#[cfg(test)]
+#[path = "regen_oracle_tests.rs"]
+mod regen_oracle_tests;
+
 #[cfg(test)]
 mod tests {
     use super::{total_aura_modifier, total_aura_multiplier_by_misc};
