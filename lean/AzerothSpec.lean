@@ -60,3 +60,5 @@ import AzerothSpec.HonorGen
 import AzerothSpec.CoeffCore
 import AzerothSpec.BonusCombine
 import AzerothSpec.ProcChance
+import AzerothSpec.CoeffTheorems
+import AzerothSpec.CoeffAxiomAudit

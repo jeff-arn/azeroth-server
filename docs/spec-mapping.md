@@ -1027,41 +1027,41 @@ DEF = `mangos-spells/src/defines.rs`, DMG =
 Theorems JEF-427, DRT JEF-428, gate JEF-429.
 
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
-| P-COE-1 | `cast_time_ms` ENT:315 | `GetCastTime(nullptr)` SpellEntry.cpp:454-512 (rank term 0 :480-482) | `AzerothSpec.CoeffCore.castTimeMs` + `CastTimeRow` (EXC-TMR-10/12 ride along) (`lean/AzerothSpec/CoeffCore.lean`) | — | — | — |
-| P-COE-2 | clamp ENT:410 | SpellEntry.cpp:518-521 | `clampBonusCastTime` | — | — | — |
-| P-COE-3 | channeled uses duration ENT:405-409 | SpellEntry.cpp:516 (-1 carved to EXC-COE-1) | `castTimeForBonus` base + `durationMsOf` | — | — | — |
-| P-COE-4 | DOT non-channeled 3500 ENT:411-413 | SpellEntry.cpp:523-524 | `castTimeForBonus` | — | — | — |
-| P-COE-5 | area set ENT:357-362, halving :459-461 | SpellEntry.h:374-398; cpp:599-600 | `isAreaEffectTarget`, `areaEffect` + halving in `castTimeForBonus` | — | — | — |
-| P-COE-6 | direct 6-effect set ENT:423-428 | SpellEntry.cpp:539-546 | `isDirectDamageEffect`, `hasDirectDamageEffect` | — | — | — |
-| P-COE-7 | periodic overTime ENT:430-437 | SpellEntry.cpp:550-555 | `overTimeMs`, `isPeriodicAuraName` | — | — | — |
-| P-COE-8 | penalty counts ENT:438-442 | SpellEntry.cpp:557-568 | `penaltyOfEffect`, `penaltyEffectCount` | — | — | — |
-| P-COE-9 | PtOT split ENT:447-458 | SpellEntry.cpp:579-596 | `ptOt` + split in `castTimeForBonus` | — | — | — |
-| P-COE-10 | leech halving ENT:462-468 | SpellEntry.cpp:603-610 | `hasLeechEffect` + halving in `castTimeForBonus` | — | — | — |
-| P-COE-11 | 0.95 truncating loop ENT:469-471 | SpellEntry.cpp:613-614 | `applyEffectPenalty`, `effectPenaltyStep` | — | — | — |
-| P-COE-12 | default coeff ENT:478-489 | `CalculateDefaultCoefficient` SpellEntry.cpp:619-636 | `defaultCoefficient`, `dotFactor` | — | — | — |
-| P-COE-13 | aura max ticks ENT:366-396 | `GetAuraMaxTicks` SpellEntry.cpp:752-773 | `auraMaxTicks`, `firstPeriodicTicks` (`u16` wrap modeled) | — | — | — |
-| P-COE-14 | level penalty ENT:539-545 | `CalculateLevelPenalty` SpellCaster.cpp:1528-1534 | `levelPenalty` | — | — | — |
-| P-COE-15 | template>=0 wins DMG:61-69 | `SpellBonusWithCoeffs` SpellCaster.cpp:1470-1478 | `AzerothSpec.BonusCombine.spellBonusWithCoeffs` (`lean/AzerothSpec/BonusCombine.lean`) | — | — | — |
-| P-COE-16 | benefit==0 passthrough DMG:57-59 | SpellCaster.cpp:1465 | `spellBonusWithCoeffs` head | — | — | — |
-| P-COE-17 | x100 spellmod sandwich DMG:71-80 | SpellCaster.cpp:1484-1492 | sandwich in `spellBonusWithCoeffs` over `CoeffCore.moddedValue` (victim-subject Taken quirk kept) | — | — | — |
-| P-COE-18 | total + benefit*coeff*penalty DMG:81 | SpellCaster.cpp:1494 | `spellBonusWithCoeffs` tail | — | — | — |
-| P-COE-19 | Seal of Command ENT:517-523 | SpellEntry.cpp:665-668 | `customCoefficient` paladin arm (1/5 done, 29/100 taken) | — | — | — |
-| P-COE-20 | chain mask/multiplier/loop ENT:524-531 | SpellEntry.h:686; cpp:678,692-693 | `customCoefficient` shaman arm, `chainScale` (arm dead at the wired call site, EXC-COE-3) | — | — | — |
-| P-COE-21 | family/class ids ENT:514-515, DMG:157, DEF:532-535 | DBCEnums.h:197,204,205; SpellDefines.h:188-191; SpellClassMask.h:52 | `familyMage/Paladin/Shaman`, `dmgClass*`, `igniteFlagBit` (`CoeffCore`/`BonusCombine`) | — | — | — |
-| P-COE-22 | gates DMG:136,152,157-159,260,771-792 | SpellDefines.h:925,941,953; SpellCaster.cpp:1194-1197,1298-1299 | `customFixedDamage`, `attrEx3IgnoreCasterModifiers`, `attrEx4IgnoreTaken`, `attrPassive` + gate arms in the four combines | — | — | — |
-| P-COE-23 | combines+clamps DMG:236,245,274-288,826,835,904-919 | SpellCaster.cpp:1419,1427,1242,1251; Unit.cpp:5359-5366,5545-5552 | `spellDamageBonusDone`, `spellDamageBonusTaken`, `spellHealingBonusDone`, `spellHealingBonusTaken` (+ override folds, `hunterPetHappinessFactor`, `healingPctFactor`, `healingWayFactor`, `blessingOfLightAdds`) | — | — | — |
-| P-COE-24 | totem delegation DMG:751-756,140-151,776-786 | SpellCaster.cpp:1189-1191,1304-1307 | `bonusSubject` (bundles are post-delegation; gate-order note at the def) | — | — | — |
-| P-COE-25 | melee Taken DMG:302-376 | Unit.cpp:5837-5909 spell path | `meleeDamageBonusTaken` (weapon-based test, SoC/SoR exception, no dampen clamp) | — | — | — |
-| P-COE-26 | bonus_coefficient column STM:98 | SpellMgr.cpp:3711-3713 | `bonusCoefficientColumn` (loader shape; field consumed in `SpellEffectLite`) | — | — | — |
-| P-COE-27 | is_channeled ENT:884-886 | SpellEntry.h:956; SpellDefines.h:819,823 | `isChanneled`, `channeledMask` | — | — | — |
-| P-COE-28 | school mask DMG:161; ProcEventEntry ENT:1006-1017; loader PEV:24-44 | SpellDefines.h:754; SpellMgr.h:43-53; SpellMgr.cpp:308 | `schoolMask`; `AzerothSpec.ProcChance.ProcEventLite`, `ppmRateColumn`, `customChanceColumn` (`lean/AzerothSpec/ProcChance.lean`) | — | — | — |
-| P-COE-29 | aura chance ladder PRC:1089-1103 | UnitAuraProcHandler.cpp:463-474 | `auraProcChance` (PPM overwrites custom; victim-side never PPM) | — | — | — |
-| P-COE-30 | PPM formula PRC:1101 (speed source PRC:1252-1261) | `GetPPMProcChance` Unit.cpp:5949-5955; `GetAttackTime` Unit.h:421 | `ppmProcChance`; speed enters raw via `unitBaseAttackTimeRaw` (EXC-COE-4/5/6) | — | — | — |
-| P-COE-31 | roll direction PRC:2027-2029,1114-1116 | `roll_chance_f` Util.h:109 | `rollChanceF` (strict-below; roll = chance fails) | — | — | — |
-| P-COE-32 | Wrath of Cenarius PRC:824-840 | UnitAuraProcHandler.cpp:287-296 | `wrathOfCenariusPreSection`, `WrathGate` (flat DBC chance, no spellmod) | — | — | — |
-| P-COE-33 | Omen of Clarity PRC:843-854 | UnitAuraProcHandler.cpp:306-316 | `omenOfClarityPreSection` (flat 10, spells fail unrolled) | — | — | — |
-| P-COE-34 | CHANCE_OF_SUCCESS position PRC:1104-1113 | UnitAuraProcHandler.cpp:477-482 | `auraProcRolls` (pet-owner gap EXC-COE-8) | — | — | — |
-| P-COE-35 | routing EFF:1796-1814, AUR:2541-2573, DMG:947-979 | (dispatch shape; C++ call sites per arm) | `directDamageBonus`, `applySnapshotDamageDone`/`applySnapshotHealingDone`, `snapshotRoute`, `periodicTickBonus` | — | — | — |
+| P-COE-1 | `cast_time_ms` ENT:315 | `GetCastTime(nullptr)` SpellEntry.cpp:454-512 (rank term 0 :480-482) | `AzerothSpec.CoeffCore.castTimeMs` + `CastTimeRow` (EXC-TMR-10/12 ride along) (`lean/AzerothSpec/CoeffCore.lean`) | `castTimeMs_*` (`castTimeMs_none`, `castTimeMs_some`, `castTimeMs_instant_row`, `castTimeMs_ge_min`, `castTimeMs_pins`) in `lean/AzerothSpec/CoeffTheorems.lean` (cast source exact: missing row 0, per-level term, row-minimum floor; EXC-TMR-10/12 ride at the def) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-2 | clamp ENT:410 | SpellEntry.cpp:518-521 | `clampBonusCastTime` | `clampBonusCastTime_*` (`clampBonusCastTime_bounds`, `clampBonusCastTime_idem`, `clampBonusCastTime_mono`, `clampBonusCastTime_of_mem`) (clamp lands in `[1500, 7000]`, identity inside the band) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-3 | channeled uses duration ENT:405-409 | SpellEntry.cpp:516 (-1 carved to EXC-COE-1) | `castTimeForBonus` base + `durationMsOf` | `durationMsOf_*` (`durationMsOf_neg_one`, `durationMsOf_abs`, `durationMsOf_ge_neg_one`, `durationMsOf_eq_zero_iff`), `castTimeForBonus_channeled_bounds`, `excCoe1_channeled_infinite_contrast` + `excCoe1CppChanneledBase_bounds` (EXC-COE-1 named: Rust `-1` bases 1500 vs C++ 7000) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-4 | DOT non-channeled 3500 ENT:411-413 | SpellEntry.cpp:523-524 | `castTimeForBonus` | `castTimeForBonus_dot_3500` (row-independent), `castTimeForBonus_channeled_dot_not_3500` (the arm is non-channeled only) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-5 | area set ENT:357-362, halving :459-461 | SpellEntry.h:374-398; cpp:599-600 | `isAreaEffectTarget`, `areaEffect` + halving in `castTimeForBonus` | `isAreaEffectTarget_iff`/`_pins`, `areaEffect_iff`, `castTimeForBonus_area_halves` (integer halving, 3001 prints 1500) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-6 | direct 6-effect set ENT:423-428 | SpellEntry.cpp:539-546 | `isDirectDamageEffect`, `hasDirectDamageEffect` | `isDirectDamageEffect_iff` (the six effects exactly), `hasDirectDamageEffect_iff`, `scan_spell_pins`, `scans_nil` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-7 | periodic overTime ENT:430-437 | SpellEntry.cpp:550-555 | `overTimeMs`, `isPeriodicAuraName` | `isPeriodicAuraName_iff`, `overTimeMs_of_zero`, `overTimeMs_of_no_periodic`, `overTimeMs_of_periodic`, `overTimeMs_mem`, `overTimeMs_pos_iff` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-8 | penalty counts ENT:438-442 | SpellEntry.cpp:557-568 | `penaltyOfEffect`, `penaltyEffectCount` | `penaltyOfEffect_le_two`, `penaltyOfEffect_weight_one`, `penaltyOfEffect_weight_two`, `penaltyOfEffect_of_not_apply`, `penaltyEffectCount_eq_sum`, `penaltyEffectCount_le`, `penaltyEffectCount_pin` (sum form; count ≤ twice the slots), `penaltyListSum_append` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-9 | PtOT split ENT:447-458 | SpellEntry.cpp:579-596 | `ptOt` + split in `castTimeForBonus` | `ptOt_eq`, `ptOt_pos`, `ptOt_le_one`, `ptOt_lt_one`, `ptOt_add_complement`, `ptOt_mono_over`, `one_sub_ptOt`, `splitShares_sum_bounds` (truncated shares sum into `[N-1, N]`), `castTimeForBonus_combined_split_pins` (450/2450), `castTimeForBonus_split_sum_exact` (1750+1750), `castTimeForBonus_split_sum_lossy` (2019+1480=3499) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-10 | leech halving ENT:462-468 | SpellEntry.cpp:603-610 | `hasLeechEffect` + halving in `castTimeForBonus` | `hasLeechEffect_iff`, `castTimeForBonus_leech_halves` (area plus leech quarters to 875) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-11 | 0.95 truncating loop ENT:469-471 | SpellEntry.cpp:613-614 | `applyEffectPenalty`, `effectPenaltyStep` | `effectPenaltyStep_*` (`effectPenaltyStep_le`, `effectPenaltyStep_lt`, `effectPenaltyStep_mono`), `applyEffectPenalty_*` (`applyEffectPenalty_le`, `applyEffectPenalty_anti_step`, `applyEffectPenalty_drains`, `applyEffectPenalty_eq_zero_of_ge`, `applyEffectPenalty_pin`) (10000 to 9025 in two truncating steps), `castTimeForBonus_penalty_pin` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-12 | default coeff ENT:478-489 | `CalculateDefaultCoefficient` SpellEntry.cpp:619-636 | `defaultCoefficient`, `dotFactor` | `defaultCoefficient_eq`, `defaultCoefficient_direct`, `defaultCoefficient_direct_bounds`, `defaultCoefficient_bounds_of_dotFactor`, `defaultCoefficient_boundary_pins` (instant 3/7, ceiling 2), `defaultCoefficient_dot_pins`, `defaultCoefficient_channeled_pins`, `dotFactor_channeled`, `dotFactor_nonchanneled`, `dotFactor_bounds_nonchanneled`, `ticks_mul_dotFactor_nonchanneled`, `ticks_mul_defaultCoefficient` (per-tick split sums restore the total) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-13 | aura max ticks ENT:366-396 | `GetAuraMaxTicks` SpellEntry.cpp:752-773 | `auraMaxTicks`, `firstPeriodicTicks` (`u16` wrap modeled) | `firstPeriodicTicks_*` (`firstPeriodicTicks_first_wins`, `firstPeriodicTicks_zero_amp_stops`, `firstPeriodicTicks_some_le` u16 bound), `auraMaxTicks_eq`, `auraMaxTicks_of_duration_zero`, `auraMaxTicks_le`, `auraMaxTicks_clamp_pin` (30000 clamp), `auraMaxTicks_neg_one_rust` (Rust signed 0 at `-1`; unnumbered C++ contrast stays at the def) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-14 | level penalty ENT:539-545 | `CalculateLevelPenalty` SpellCaster.cpp:1528-1534 | `levelPenalty` | `levelPenalty_*` (`levelPenalty_formula`, `levelPenalty_pins`, `levelPenalty_bounds` [23/80, 1], `levelPenalty_eq_one_iff` (1 exactly at 0 and from 20 up), `levelPenalty_mono_from_one`, `levelPenalty_step_pin`) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-15 | template>=0 wins DMG:61-69 | `SpellBonusWithCoeffs` SpellCaster.cpp:1470-1478 | `AzerothSpec.BonusCombine.spellBonusWithCoeffs` (`lean/AzerothSpec/BonusCombine.lean`) | `spellBonusWithCoeffs_template` in `lean/AzerothSpec/CoeffTheorems.lean` (template ≥ 0 wins, penalty skipped), `_template_boundary_pins` (template 0 wins over the default) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-16 | benefit==0 passthrough DMG:57-59 | SpellCaster.cpp:1465 | `spellBonusWithCoeffs` head | `spellBonusWithCoeffs_benefit_zero` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-17 | x100 spellmod sandwich DMG:71-80 | SpellCaster.cpp:1484-1492 | sandwich in `spellBonusWithCoeffs` over `CoeffCore.moddedValue` (victim-subject Taken quirk kept) | `spellBonusWithCoeffs_sandwich_pins`, `spellModApply_*` (`spellModApply_closed`, `spellModApply_flat`, `spellModApply_pct`, `spellModApply_mono_base`), `moddedValue_*` (`moddedValue_player`, `moddedValue_zero_mods`, `moddedValue_mono`), `excCoe8_moddedValue_nonplayer` + `excCoe8_spellBonusWithCoeffs_nonplayer` (EXC-COE-8 named: non-player subjects drop the mods) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-18 | total + benefit*coeff*penalty DMG:81 | SpellCaster.cpp:1494 | `spellBonusWithCoeffs` tail | `spellBonusWithCoeffs_template`/`_default` (both closed forms of `total + benefit*coeff*penalty`), sandwich and boundary pins | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-19 | Seal of Command ENT:517-523 | SpellEntry.cpp:665-668 | `customCoefficient` paladin arm (1/5 done, 29/100 taken) | `customCoefficient_soc` (1/5 Done, 29/100 Taken at any incoming coefficient), `spellBonusWithCoeffs_soc_pin` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-20 | chain mask/multiplier/loop ENT:524-531 | SpellEntry.h:686; cpp:678,692-693 | `customCoefficient` shaman arm, `chainScale` (arm dead at the wired call site, EXC-COE-3) | `chainScale_*` (`chainScale_first`, `chainScale_succ`, `chainScale_le`, `chainScale_zero_mult`), `customCoefficient_chain`, `customCoefficient_chain_slot0_pin` (effect-0 multiplier quirk), `excCoe3_chain_dead_at_caller_pin` (EXC-COE-3 named: the wired caller passes one target) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-21 | family/class ids ENT:514-515, DMG:157, DEF:532-535 | DBCEnums.h:197,204,205; SpellDefines.h:188-191; SpellClassMask.h:52 | `familyMage/Paladin/Shaman`, `dmgClass*`, `igniteFlagBit` (`CoeffCore`/`BonusCombine`) | `family_pins`, `dmgClass_pins`, `effect_aura_id_pins`, `spellmod_attr_pins` (all dispatch ids and the Ignite bit pinned and distinct) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-22 | gates DMG:136,152,157-159,260,771-792 | SpellDefines.h:925,941,953; SpellCaster.cpp:1194-1197,1298-1299 | `customFixedDamage`, `attrEx3IgnoreCasterModifiers`, `attrEx4IgnoreTaken`, `attrPassive` + gate arms in the four combines | `spellDamageBonusDone_of_fixed`, `spellDamageBonusDone_of_ignores`, `spellDamageBonusDone_ignite`, `spellDamageBonusTaken_of_ex4`, `meleeDamageBonusTaken_gates`, `spellHealingBonusDone_gate_shape`, `moddedValue_ignores`; bit values in `spellmod_attr_pins` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-23 | combines+clamps DMG:236,245,274-288,826,835,904-919 | SpellCaster.cpp:1419,1427,1242,1251; Unit.cpp:5359-5366,5545-5552 | `spellDamageBonusDone`, `spellDamageBonusTaken`, `spellHealingBonusDone`, `spellHealingBonusTaken` (+ override folds, `hunterPetHappinessFactor`, `healingPctFactor`, `healingWayFactor`, `blessingOfLightAdds`) | `nonneg_ite_pos`/`_neg` substrate, `spellDamageBonusDone_nonneg_of_ungated`, `spellDamageBonusDone_pins`, `spellDamageBonusTaken_nonneg_of_ungated`, `spellDamageBonusTaken_ge_half` (dampen clamp keeps ≥ damage/2), `spellDamageBonusTaken_pins`, `meleeDamageBonusTaken_pins`, `spellHealingBonusDone_nonneg`, `spellHealingBonusDone_pins`, `spellHealingBonusTaken_nonneg`, `spellHealingBonusTaken_none_eq`, `spellHealingBonusTaken_none_pin`, `spellHealingBonusTaken_pins`, `overrideDamageTerm_pins`, `overrideDamageAdds_nil_append`, `overrideHealTerm_pins`, `overrideHealAdds_append`, `hunterPetHappinessFactor_*` (`hunterPetHappinessFactor_thresholds`, `hunterPetHappinessFactor_bounds`, `hunterPetHappinessFactor_mono`), `healingPctFactor_pins`, `healingPctFactor_min_only`, `healingWayFactor_pins`, `healingWayFactor_append`, `blessingOfLightAdds_pins`, `blessingOfLightAdds_of_not_paladin` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-24 | totem delegation DMG:751-756,140-151,776-786 | SpellCaster.cpp:1189-1191,1304-1307 | `bonusSubject` (bundles are post-delegation; gate-order note at the def) | `bonusSubject_some`, `bonusSubject_none` (owner when supplied, else the caster) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-25 | melee Taken DMG:302-376 | Unit.cpp:5837-5909 spell path | `meleeDamageBonusTaken` (weapon-based test, SoC/SoR exception, no dampen clamp) | `meleeDamageBonusTaken_gates`, `meleeDamageBonusTaken_no_clamp_contrast` (flat −300 zeroes here vs 50 on the magic arm — no dampen clamp), `meleeDamageBonusTaken_pins` (weapon-based unscaled 115, scaled 215/2, ranged sums 125), `meleeDamageBonusTaken_nonneg_of_ungated`; EXC-COE-9 mask named at `schoolMask_pins` (P-COE-28) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-26 | bonus_coefficient column STM:98 | SpellMgr.cpp:3711-3713 | `bonusCoefficientColumn` (loader shape; field consumed in `SpellEffectLite`) | `bonusCoefficientColumn_eq` (80+i), `loader_column_pins` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-27 | is_channeled ENT:884-886 | SpellEntry.h:956; SpellDefines.h:819,823 | `isChanneled`, `channeledMask` | `isChanneled_pins` (either bit alone decides), `isChanneled_eq_bitTest` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-28 | school mask DMG:161; ProcEventEntry ENT:1006-1017; loader PEV:24-44 | SpellDefines.h:754; SpellMgr.h:43-53; SpellMgr.cpp:308 | `schoolMask`; `AzerothSpec.ProcChance.ProcEventLite`, `ppmRateColumn`, `customChanceColumn` (`lean/AzerothSpec/ProcChance.lean`) | `schoolMask_pins`, `schoolMask_pos`, `schoolMask_strictMono` (EXC-COE-9 named: the proto mask is the modeled read), `loader_column_pins` (ppmRate 8, customChance 9) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-29 | aura chance ladder PRC:1089-1103 | UnitAuraProcHandler.cpp:463-474 | `auraProcChance` (PPM overwrites custom; victim-side never PPM) | `auraProcChance_*` (`auraProcChance_none`, `auraProcChance_some_eq`, `auraProcChance_ppm_overwrites`, `auraProcChance_victim`, `auraProcChance_custom_zero_fallback`, `auraProcChance_ladder_pins`, `auraProcChance_negative_pins`, `auraProcChance_nonneg`) in `lean/AzerothSpec/CoeffTheorems.lean` | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-30 | PPM formula PRC:1101 (speed source PRC:1252-1261) | `GetPPMProcChance` Unit.cpp:5949-5955; `GetAttackTime` Unit.h:421 | `ppmProcChance`; speed enters raw via `unitBaseAttackTimeRaw` (EXC-COE-4/5/6) | `ppmProcChance_*` (`ppmProcChance_formula`, `ppmProcChance_of_nonpos`, `ppmProcChance_nonneg`, `ppmProcChance_pins`, `ppmProcChance_mono_speed` (every rate), `ppmProcChance_strictMono_speed`, `ppmProcChance_mono_ppm`, `ppmProcChance_double_speed`), `unitBaseAttackTimeRaw_*` (`unitBaseAttackTimeRaw_eq`, `unitBaseAttackTimeRaw_pos`, `unitBaseAttackTimeRaw_zero`), `ppmProcChance_mono_raw_base`, `excCoe4_bit_pattern_auto_pass` (EXC-COE-4: 48218112/25), `excCoe5_cpp_attack_time` (EXC-COE-5 contrast), `excCoe6_ranged_reads_mainhand` (EXC-COE-6) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-31 | roll direction PRC:2027-2029,1114-1116 | `roll_chance_f` Util.h:109 | `rollChanceF` (strict-below; roll = chance fails) | `rollChanceF_*` (`rollChanceF_iff`, `rollChanceF_boundary` (roll = chance fails), `rollChanceF_zero`, `rollChanceF_of_gt_100`, `rollChanceF_mono`, `rollChanceF_pins`) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-32 | Wrath of Cenarius PRC:824-840 | UnitAuraProcHandler.cpp:287-296 | `wrathOfCenariusPreSection`, `WrathGate` (flat DBC chance, no spellmod) | `wrathGateOk_iff`, `wrath_of_wrong_id`, `wrath_gate_fail_fallthrough`, `wrath_verdict_pins`, `wrath_never_failed` (no spell-mod on the arm; flat DBC chance) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-33 | Omen of Clarity PRC:843-854 | UnitAuraProcHandler.cpp:306-316 | `omenOfClarityPreSection` (flat 10, spells fail unrolled) | `omen_coverage`, `omen_spell_failed_unrolled` (spell events fail without consuming a roll), `omen_melee_pins` (flat-10 boundary) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-34 | CHANCE_OF_SUCCESS position PRC:1104-1113 | UnitAuraProcHandler.cpp:477-482 | `auraProcRolls` (pet-owner gap EXC-COE-8) | `auraProcRolls_eq`, `auraProcRolls_zero_mods`, `auraProcRolls_sandwich_pins`, `excCoe8_auraProcRolls_nonplayer` (EXC-COE-8 named at the roll) | clean (`CoeffAxiomAudit.lean`) | — |
+| P-COE-35 | routing EFF:1796-1814, AUR:2541-2573, DMG:947-979 | (dispatch shape; C++ call sites per arm) | `directDamageBonus`, `applySnapshotDamageDone`/`applySnapshotHealingDone`, `snapshotRoute`, `periodicTickBonus` | `directDamageBonus_eq`, `directDamageBonus_pin`, `applySnapshotDamageDone_eq`, `applySnapshotHealingDone_eq`, `applySnapshot_pins`, `snapshotRoute_*` (`snapshotRoute_melee`, `snapshotRoute_damage`, `snapshotRoute_heal`, `snapshotRoute_other`, `snapshotRoute_pins`), `periodicTickBonus_melee`, `periodicTickBonus_magic`, `periodicTickBonus_pins` (forced dot drops the weapon-based test: tick 100, not 115) | clean (`CoeffAxiomAudit.lean`) | — |
 
 Coefficient named exceptions (JEF-425; never silent drift;
 each is named at its exact definition): EXC-COE-1 channeled
@@ -1118,6 +1118,56 @@ PPM overwrite order, the EXC-COE-4 bit-pattern chance
 48218112/25). EXC-COE-1..10 all stay named at their exact
 definitions, none closed. Theorems (JEF-427), vector DRT
 (JEF-428), and the gate leg (JEF-429) follow.
+
+Slice JEF-427 (coefficient theorems) landed 287 theorems
++ 11 test-bundle definitions in `CoeffTheorems.lean`
+(3350 lines, namespace `AzerothSpec.Coeff`) + one
+`#print axioms` per theorem in `CoeffAxiomAudit.lean`
+(audit set equal to the theorem set both directions, in
+source order). Theorems/Axioms cells for P-COE-1..35 are
+filled above; DRT cells are unchanged for JEF-428.
+Centerpieces: the bonus cast time never exceeds 7000
+through every arm (`castTimeForBonus_le_7000`), so the
+direct default coefficient lies in `[0, 2]`
+(`defaultCoefficient_direct_bounds`, and
+`defaultCoefficient_bounds_of_dotFactor` for genuine DoT shares); split
+sums are exact at the `Rat` level
+(`ptOt_add_complement`) and lose at most one
+millisecond under the truncating casts
+(`splitShares_sum_bounds`, pinned at both ends by
+`castTimeForBonus_split_sum_exact` 1750+1750 and
+`castTimeForBonus_split_sum_lossy` 2019+1480), with the per-tick shares
+multiplying back to the unsplit product
+(`ticks_mul_defaultCoefficient`); instant (1500, hence
+3/7) and channeled (duration through the clamp, 3500
+arm excluded) boundaries are exact pins, including the
+EXC-COE-1 contrast at infinite duration; PPM chance is
+monotone in weapon speed at every rate and strict at a
+positive rate (`ppmProcChance_mono_speed`,
+`ppmProcChance_strictMono_speed`), composed through the raw speed
+source and the dealer ladder arm. Zero stub proofs
+anywhere, and no statement assumes anything about Rust
+or C++ code (model only). Axiom audit (287 printed,
+gate wiring rides with JEF-429): 10 on no axioms, 15 on
+[propext], 18 on [propext, Quot.sound], 244 on [propext,
+Classical.choice, Quot.sound]. `lake build` green (6500
+jobs); `lean/ci.sh` untouched — the coeff audit unit and
+the two new files' warning pins ride with the gate slice
+(JEF-429); vector DRT follows at JEF-428. EXC-COE-1..10
+all stay named at their theorems, none closed (contrast
+pins at `excCoe1_channeled_infinite_contrast`,
+`excCoe2_sor_spell_passthrough`,
+`excCoe3_chain_dead_at_caller_pin`,
+`excCoe4_bit_pattern_auto_pass`,
+`excCoe5_cpp_attack_time`,
+`excCoe6_ranged_reads_mainhand`,
+`excCoe8_moddedValue_nonplayer` and its combine/roll
+forms, `schoolMask_*` for EXC-COE-9,
+`excCoe10_paladin_no_chain`). The EXC-COE-7 item and
+enchant ladders carry no P-COE row of their own; their
+theorems (`excCoe7_item_*`, `excCoe7_enchant_*`) stay
+theorems-only pins of the modeled C++ math until
+JEF-436 lands a Rust runtime. No new parity candidates.
 
 ## Named exceptions
 
