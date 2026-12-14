@@ -151,7 +151,7 @@ EXC-GCD-1 closed by W2b, see below):
 - EXC-CD-10 (E10 ranged-slot): C++ adds RANGEDATTACKTIME for USES_RANGED_SLOT spells; absent in Rust spells/cooldown path.
 - EXC-GATE-11 (E11 scoping): C++ CD gate player-only + autorepeat-exempt; Rust gate keys any caster guid.
 
-Unresolved (JEF-308, U-series): U1 cooldown packet emission (SMSG 308/309 defined, zero send sites in vmangos-rs — presumably unimplemented session-side; needs CD2+ adjudication); U2 swing/cast/aura timers out of scope; U3 real-data check for E8; U4 cooldown.rs:624-935 unread (outside slice behaviors).
+Unresolved (JEF-308, U-series): U1 cooldown packet emission (SMSG 308/309 defined, zero send sites in vmangos-rs — presumably unimplemented session-side; needs CD2+ adjudication); U2 swing/cast/aura timers out of scope [JEF-335 verdict: retired-superseded, W3 seam landed SW/CS/AU rows]; U3 real-data check for E8; U4 cooldown.rs:624-935 unread (outside slice behaviors).
 
 ## Timers seam (W3)
 
@@ -485,7 +485,7 @@ representationally equivalent; -17 GO RR rotation skipped.
 Unresolved: U1 item-container window bodies unread; U2 disenchant unmapped;
 U3 extraction inputs unverified (take as model inputs); U4 loot-range
 reach (take in-range input); U5 RNG distributions (irrelevant, explicit
-inputs); U6 no C++ execution, static reads only.
+inputs) [JEF-335 verdict: closed, mechanistically irrelevant — rolls are explicit model inputs]; U6 no C++ execution, static reads only [JEF-335 verdict: standing methodological caveat].
 
 Slice JEF-347 (aura theorems) landed 259 theorems over that model in
 `StackGateTheorems.lean` (173) and `RemovalFunnelTheorems.lean` (86).
@@ -593,7 +593,7 @@ U-SRP-1, production evidence favors agreement.
 Unresolved: U-SRP-1 `BN_rand(top=0)` MSB semantics against deployed
 OpenSSL (no version pin in repo); U-SRP-2 `BN_hex2bn` garbage/empty +
 `BN_bn2hex` leading-zero padding (DRT on canonical rows only); U-SRP-3 no
-C++ execution, static reads only (srp_golden computes both sides in Rust).
+C++ execution, static reads only (srp_golden computes both sides in Rust) [JEF-335 verdict: standing methodological caveat].
 
 Slice JEF-364 (SRP model) landed `lean/AzerothSpec/Srp.lean`: total
 definitions for all 22 in-model pins over a `Nat`/byte-list substrate with
@@ -657,7 +657,7 @@ U-OPC-3 per-combo census counts (verified read-only by two
 methods in JEF-375 and by full 828-slot parse-back in JEF-376;
 repo census test EXECUTED in JEF-378: `census_matches_cpp` +
 `spot_checks_and_gap_slot` pass, and the DRT re-asserts the
-census slot-by-slot against `OPCODE_TABLE`).
+census slot-by-slot against `OPCODE_TABLE`) [JEF-335 verdict: closed, confirmed pin].
 
 Slice JEF-376 (opcode model) landed `lean/AzerothSpec/Opcode.lean`:
 the 828-slot table in dispatch projection plus total definitions
@@ -835,7 +835,7 @@ Unresolved: U-GAT-1 D5 caster-source exemption equivalence
 (`checkExplicitUnit`); U-GAT-2 GAT-34 DBC witness scan
 (`spellMode`); U-GAT-3 valid-target bodies unread
 (`checkExplicitUnit`); U-GAT-4 overpower oracle region unread
-(`overpowerLive`); U-GAT-5 no C++ execution (file header).
+(`overpowerLive`); U-GAT-5 no C++ execution (file header) [JEF-335 verdict: standing methodological caveat].
 
 Slice JEF-401 (gate model, t18u) landed `lean/AzerothSpec/Gate.lean`
 (2065 lines): 170 defs + 7 structures (`EffectInfo`, `SpellInfo`,
@@ -1266,8 +1266,8 @@ worktree; mechanisms verified — named at `dualWieldSpellId`/
 alone at `clsAttackPowerField`); U-DRV-3 power-type oracle
 unread (`spawnPowerType`); U-DRV-4 holy_res DB scan for
 EXC-DRV-25 absent; U-DRV-5 skill-value bodies CBT-owned
-(extraction inputs); U-DRV-6 mana regen out of scope; U-DRV-7
-melee-spell crit-bonus amounts left to damage-bonus seam.
+(extraction inputs) [JEF-335 verdict: owned elsewhere, CBT seam]; U-DRV-6 mana regen out of scope [JEF-335 verdict: retired-superseded, JEF-334 regen seam landed]; U-DRV-7
+melee-spell crit-bonus amounts left to damage-bonus seam [JEF-335 verdict: owned elsewhere, forward to damage-bonus seam].
 
 Slice JEF-444 (derived-stats model) landed the family model:
 `DerivedCore.lean` (390 lines: trunc/clamp atoms, percent
@@ -1449,7 +1449,7 @@ spell data outside repo); U-REG-2 food amplitude data
 0 vs 5000 (mechanism pinned at `foodAdd` regardless);
 U-REG-3 ritual-helper visual spell cost must be 0 for
 P-REG-21 exactness (named at `takePowerArmsFiveSec`);
-U-REG-4 f32-vs-Rat tolerance bound measured in JEF-461
+U-REG-4 f32-vs-Rat tolerance bound measured in JEF-461 [JEF-335 verdict: closed, confirmed pin]
 (carry error scales with tick total, max scaled 1.5e-6;
 float op order matches everywhere).
 Tried and verified equivalent, no exception:
