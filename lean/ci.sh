@@ -5,9 +5,10 @@
 # JEF-349; loot seam extension — slice t17x, JEF-354; SRP seam
 # extension — slice t18g, JEF-367; opcode seam
 # extension — slice t18l, JEF-379; threat seam
-# extension — slice t18s, JEF-387).
+# extension — slice t18s, JEF-387; gating seam
+# extension — slice t18q, JEF-404).
 #
-# Eleven legs:
+# Twelve legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
 #         `sorry` present, so grep for whole-word `sorry`, `admit`, and
 #         `native_decide`, plus any `axiom` declaration. Word matching
@@ -33,7 +34,9 @@
 #         and the opcode-seam files (Opcode.lean, OpcodeTheorems.lean,
 #         OpcodeAxiomAudit.lean, OpcodeGen.lean),
 #         and the threat-seam files (Threat.lean, ThreatTheorems.lean,
-#         ThreatAxiomAudit.lean, ThreatGen.lean)
+#         ThreatAxiomAudit.lean, ThreatGen.lean),
+#         and the gating-seam files (Gate.lean, GateTheorems.lean,
+#         GateAxiomAudit.lean, GateGen.lean)
 #         are covered with no per-file list to rot.
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
@@ -46,7 +49,8 @@
 #         `AzerothSpec/LootAxiomAudit.lean`, 254 theorems;
 #         `AzerothSpec/SrpAxiomAudit.lean`, 191 theorems;
 #         `AzerothSpec/OpcodeAxiomAudit.lean`, 230 theorems;
-#         `AzerothSpec/ThreatAxiomAudit.lean`, 221 theorems) is
+#         `AzerothSpec/ThreatAxiomAudit.lean`, 221 theorems;
+#         `AzerothSpec/GateAxiomAudit.lean`, 351 theorems) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long
 #         Cooldown names wrap `depends on axioms:` across lines), and
@@ -123,6 +127,12 @@
 #         EXPECTED_TOTAL_LINES, per-step verdict + full manager-list
 #         diff, byte-stability of a fresh `threat` re-emission over
 #         pipes, non-empty pin hit lists).
+#   leg12 Gate trace DRT: `lake build oracle`, then `lake exe oracle
+#         gate` byte-compared against `goldens/gate.jsonl`, then the
+#         Rust gate trace differential test in required-oracle mode.
+#         The test itself pins the goldens (EXPECTED_STEPS, per-step
+#         verdict + projection diff, byte-stability of a fresh `gate`
+#         re-emission over pipes, non-empty pin hit lists).
 #
 # Residual-warning disposition (leg 2): `lake build` currently emits
 # pre-existing scaffold warnings — the Mathlib module-system note and the
@@ -144,7 +154,7 @@
 # job on every PR and main push, and .githooks/pre-commit runs it for
 # Lean-affecting staged paths.
 #
-# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|all]   (default: all)
+# Usage: lean/ci.sh [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|all]   (default: all)
 set -euo pipefail
 
 LEAN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -309,6 +319,8 @@ leg2_axiom_audit() {
         AzerothSpec/OpcodeTheorems.lean:AzerothSpec.Opcode
     audit_one Threat AzerothSpec/ThreatAxiomAudit.lean "$results" "$log" \
         AzerothSpec/ThreatTheorems.lean:AzerothSpec.Threat
+    audit_one Gate AzerothSpec/GateAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/GateTheorems.lean:AzerothSpec.Gate
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"
@@ -504,6 +516,28 @@ leg11_threat_trace_drt() {
     pass leg11 "threat trace DRT green (${summary:-see log})"
 }
 
+leg12_gate_trace_drt() {
+    local log; log="$(log_of leg12)"
+    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+        || fail leg12 "'lake build oracle' failed" "$log"
+    # Oracle gate mode byte-stability vs the checked-in goldens (the
+    # Rust test re-checks this exe-over-pipes; this step pins the mode
+    # directly).
+    local fresh; fresh="$(log_of leg12-trace)"
+    (cd "$LEAN_DIR" && lake exe oracle gate >"$fresh" 2>>"$log") \
+        || fail leg12 "'lake exe oracle gate' failed" "$log"
+    if ! cmp -s "$fresh" "$LEAN_DIR/goldens/gate.jsonl"; then
+        echo "gate emission differs from goldens/gate.jsonl (first diff):" >>"$log"
+        diff "$fresh" "$LEAN_DIR/goldens/gate.jsonl" | head -20 >>"$log" || true
+        fail leg12 "oracle gate emission differs from goldens/gate.jsonl" "$log"
+    fi
+    (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangos-map --lib gate_trace >>"$log" 2>&1) \
+        || fail leg12 "gate trace DRT failed" "$log"
+    local summary
+    summary="$(grep -E 'test result|running 1 test' "$log" | tr '\n' ' ')"
+    pass leg12 "gate trace DRT green (${summary:-see log})"
+}
+
 case "${1:-all}" in
     leg1) leg1_sorry_grep ;;
     leg2) leg2_axiom_audit ;;
@@ -516,6 +550,7 @@ case "${1:-all}" in
     leg9) leg9_srp_vector_drt ;;
     leg10) leg10_opcode_table_drt ;;
     leg11) leg11_threat_trace_drt ;;
-    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt; leg10_opcode_table_drt; leg11_threat_trace_drt ;;
-    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|all]" >&2; exit 2 ;;
+    leg12) leg12_gate_trace_drt ;;
+    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt; leg10_opcode_table_drt; leg11_threat_trace_drt; leg12_gate_trace_drt ;;
+    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|all]" >&2; exit 2 ;;
 esac
