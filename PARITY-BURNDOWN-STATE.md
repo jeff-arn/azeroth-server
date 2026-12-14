@@ -55,9 +55,10 @@ Enumeration (3-way cross-check, all agree):
 - EXC scan of docs/spec-mapping.md: every filed issue maps to its EXC/U-item;
   many named EXCs stay intentionally unfiled (kept exceptions, not bugs).
 
-Queue total: 90 (72 project + 18 adopted no-project). Zero comments on all
-28 activity-checked issues (24 with updatedAt > createdAt + Batch 1); the
-other 62 have no activity since filing.
+Queue total: 99 (72 project + 18 adopted no-project + 9 G1 filings
+JEF-492..500). Zero comments on all 28 activity-checked issues (24 with
+updatedAt > createdAt + Batch 1); the others have no activity since
+filing.
 
 ### Per-seam groups
 
@@ -82,6 +83,9 @@ other 62 have no activity since filing.
   JEF-475 (TMR-U8 exploit-class), JEF-476 (U-R1), JEF-477 (U-R2).
 - Aura (4): JEF-480 (U-AUR-1), JEF-481 (U-AUR-3), JEF-482 (U-AUR-4),
   JEF-486 (U-AUR-2 backstop).
+- G1 timer/honor (9, filed 2026-12-14): swing JEF-492..496 (TMR-1,3,4,5,6),
+  aura-duration JEF-497 (TMR-19+22), aura-refresh JEF-498 (TMR-21),
+  death-aura JEF-499 (TMR-24), honor-AV JEF-500 (HON-14).
 
 Count check: 4+12+3+9+2+2+12+13+6+3+6+11+6+4 = 93? No: Batch-1 four are
 counted inside their seams above (433 in COE, 448/449 in DRV, 463 in REG).
@@ -158,10 +162,19 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
 
 ### Gaps (reported, not guessed)
 
-- G1: spec-mapping.md line 227 names timer parity candidates
-  TMR-1,3,4,5,6,19,21,22,24 "for own issues" but no JEF numbers exist and
-  none are in Backlog (321/322/323 closed the other two). Unfiled: report
-  to parent; coordinator files only when triage proves a new defect.
+- G1 RESOLVED 2026-12-14 (parent-ordered filing): timer candidates
+  TMR-1,3,4,5,6,19,21,22,24 + EXC-HON-14 deduped against the 90 by
+  g1-evidence (t19x) at bodies — ZERO covered by existing (474 distinct
+  from TMR-4 per its body; 476 excludes TMR-24 per its body; TMR-5
+  distinct locus from Done JEF-321; TMR-3 mechanism-disjoint from
+  341..344 per coordinator full-body reads; HON-14 absent from
+  423/424/488). Filed 9, all coordinator-verified Rust+C++ before
+  filing: swing JEF-492 (TMR-1, architectural), JEF-493 (TMR-3),
+  JEF-494 (TMR-4), JEF-495 (TMR-5), JEF-496 (TMR-6); aura
+  JEF-497 (TMR-19+22 shared root), JEF-498 (TMR-21); death
+  JEF-499 (TMR-24 two halves); honor JEF-500 (HON-14, GROUP arm
+  only). Queue 90 -> 99 (+9). R1 (TMR-3 vs 341..344 direct check)
+  closed by coordinator from full bodies already read.
 - G2: many named EXCs stay unfiled by design (GCD/CD, TMR, CBT, AUR, LOT
   remainder, HON remainder, GAT-30/31/32 future seam). Not a gap per se —
   queue = filed issues. Listed so the cross-check is explicit.
@@ -179,13 +192,27 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
 
 ## Loop checklist (update before every wait)
 
-- Outstanding children: none (t19r baseline-gate finished exit 0, removed).
-- Last-seen turns: t19r turn 0 terminal (16/16 PASS + exit 0 verified).
+- Outstanding children: none. READY-idle: t19s/triage-433, t19t/triage-448,
+  t19v/triage-449, t19w/triage-463 (verdicts verified, see rows),
+  t19x/g1-evidence (dedup + drafts delivered, READY declared; all
+  Rust/C++ cites coordinator-verified before filing). Queued: none.
+- Last-seen turns: all five READY. Batch-1 source triage COMPLETE (4/4
+  STILL-REPRODUCES, all coordinator-verified). G1 COMPLETE: 9 issues
+  filed (JEF-492..500), queue 90 -> 99. Next: verdicts + fix-order
+  report to parent; after approval run 4 serial pre-fix probes (runtime
+  legs), post verdicts to tracker, then spawn fixers serially. No fixer
+  before parent approval (parent order). Fix-order notes: 433 fix must not
+  absorb 434/435 (same def, masked pair); 433 needs zero/neg/NaN policy
+  decision (U3); golden id 352 + ladder small-int words flip meaning
+  post-fix (must-trip leg). 448 fix MUST be faithful port (raw<0 and
+  field>=0 -> 0), not naive max(0): protects innate-vuln (C++ :619-628,
+  JEF-490, rd-vuln goldens) and 449 scope. 448/449 confirmed distinct
+  arms by both slices; separate commits stand.
 - Rig queue order: none yet (runtime triage legs scheduled after source
   triage Batch 1).
-- Next: (1) commit this state file (docs) — DONE see below; (2) Phase-0
-  report to parent t168; (3) spawn Batch-1 source triage (cap 3) only
-  after parent ack of Phase 0.
+- Next: wait children; reconcile every return; spawn triage-463 on first
+  completion; report Batch-1 verdicts + fix order to parent before any
+  fixer (parent order).
 - Tracker fix-ups done: project P-JEF-11 set on all 18 adopted no-project
   issues (423,424,430-441,487,488,489,490) 2026-12-14.
 
@@ -197,10 +224,10 @@ Verdicts: `-` = not started.
 
 | issue | triage child / terminal | last turn | source verdict | runtime verdict | fix child | commit | tracker |
 |-------|-------------------------|-----------|----------------|-----------------|-----------|--------|---------|
-| JEF-433 | - | - | - | - | - | - | Backlog |
-| JEF-448 | - | - | - | - | - | - | Backlog |
-| JEF-449 | - | - | - | - | - | - | Backlog |
-| JEF-463 | - | - | - | - | - | - | Backlog |
+| JEF-433 | triage-433 / t19s | 1 READY | STILL-REPRODUCES proven claims 1-5 (coord-verified: procs.rs:1098/:1259 raw u32, Unit.h:421 float/pct, golden id 352 encodes bug, excCoe4 pin); claim 6 SPLIT (unit-test gap stands, suite-wide no-coverage CONTRADICTED by bug-encoding DRT) | - | - | - | Backlog |
+| JEF-448 | triage-448 / t19t | 0 READY | STILL-REPRODUCES proven all claims (coord-verified: unit_resistance:2247-2254 unclamped; C++ clamp Unit.cpp:8029-8030 w/ vuln exception :8016; pen-only zeroing SpellCaster.cpp:613-616; amplify entry :1215/:1231). Precision: innate negatives DO amplify in C++ too; issue is curse-driven only. Fix shape: faithful port only. | - | - | - | Backlog |
+| JEF-449 | triage-449 / t19v | 0 READY | STILL-REPRODUCES proven (coord-verified: damage.rs:2230 victim*5; SpellCaster.cpp:622 caster via :320; excDrv4 pins exist) | - | - | - | Backlog |
+| JEF-463 | triage-463 / t19w | 1 READY | STILL-REPRODUCES proven claims 1-5+7 (coord-verified: periodic list:2615-2629 lacks 84; else-arm :2647-2649 seeds 0; is_periodic:41-64 lacks 84; guard regen.rs:316; always-add Player.cpp:2429-2431; golden id 146 food=0). Claim 6 SPLIT: Unit.cpp:2431 citation CONTRADICTED (ranged dmg lines), mechanism proven at Player.cpp:2431. Stronger: ALL food regen dead incl reloaded. | - | - | - | Backlog |
 | JEF-423 | - | - | - | - | - | - | Backlog |
 | JEF-424 | - | - | - | - | - | - | Backlog |
 | JEF-430 | - | - | - | - | - | - | Backlog |
@@ -287,3 +314,12 @@ Verdicts: `-` = not started.
 | JEF-484 | - | - | - | - | - | - | Backlog |
 | JEF-485 | - | - | - | - | - | - | Backlog |
 | JEF-486 | - | - | - | - | - | - | Backlog |
+| JEF-492 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-1 swing; triage pending) | - | - | - | Backlog |
+| JEF-493 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-3 swing; triage pending) | - | - | - | Backlog |
+| JEF-494 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-4 swing; triage pending) | - | - | - | Backlog |
+| JEF-495 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-5 swing; triage pending) | - | - | - | Backlog |
+| JEF-496 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-6 swing; triage pending) | - | - | - | Backlog |
+| JEF-497 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-19+22 aura; triage pending) | - | - | - | Backlog |
+| JEF-498 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-21 aura; triage pending) | - | - | - | Backlog |
+| JEF-499 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-24 death; triage pending) | - | - | - | Backlog |
+| JEF-500 | g1-evidence / t19x | 0 READY | NEW (G1 filing, HON-14 honor; triage pending) | - | - | - | Backlog |
