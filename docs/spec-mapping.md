@@ -590,9 +590,7 @@ non-canonical DB hex only; EXC-SRP-6 randomness top-bit forcing
 (SRP6.cpp:37,92; AuthSocket.cpp:430,874) — observable impact gated on
 U-SRP-1, production evidence favors agreement.
 
-Unresolved: U-SRP-1 `BN_rand(top=0)` MSB semantics against deployed
-OpenSSL (no version pin in repo); U-SRP-2 `BN_hex2bn` garbage/empty +
-`BN_bn2hex` leading-zero padding (DRT on canonical rows only); U-SRP-3 no
+Unresolved: U-SRP-1 `BN_rand(top=0)` [JEF-335 verdict JEF-471: stays under filed EXC-SRP-6 — repo-wide SetRand census (all top=0/bottom=1) + version-pin sweep (no pin anywhere, deployed OpenSSL unpinned); host exec needed]; U-SRP-2 `BN_hex2bn`/`BN_bn2hex` edges [verdict: stays open as host check — gates + hex fns read both sides, risky partial/AsHexStr rows named, no EXC owns the logon-gate edges, nothing proven divergent, no issue]; U-SRP-3 no
 C++ execution, static reads only (srp_golden computes both sides in Rust) [JEF-335 verdict: standing methodological caveat].
 
 Slice JEF-364 (SRP model) landed `lean/AzerothSpec/Srp.lean`: total
@@ -648,11 +646,7 @@ C++ bare-return stall (JEF-380); D2 queue-class collapse to one
 FIFO (JEF-381); D3 flood log/sanction shape, counts identical
 (JEF-382). All Backlog; modeled as Rust behaves.
 
-Unresolved: U-OPC-1 C++ antiflood sanction default vs Rust
-`Antiflood.Sanction` default 8 (lib.rs:601) — anticheat sanction
-mapping not chased (low impact, D3 shape already diverged);
-U-OPC-2 C++ malformed-stall aftermath (no close/re-arm on the
-WorldSocket.cpp:105 path; socket lifetime not traced further);
+Unresolved: U-OPC-1 sanction default [JEF-335 verdict JEF-471: SPLIT — default 8=KICK PIN both sides; mute/ban/immunity/log remainder stays under D3/JEF-382 filed]; U-OPC-2 malformed-stall aftermath [verdict: TRACED-CLOSE under D1/JEF-380 — pre-auth self-heals via 10s timeout, post-auth half-dead vs Rust close];
 U-OPC-3 per-combo census counts (verified read-only by two
 methods in JEF-375 and by full 828-slot parse-back in JEF-376;
 repo census test EXECUTED in JEF-378: `census_matches_cpp` +
@@ -919,11 +913,9 @@ DBC (`raceIsAlliance`); -20 float-precision idealization
 (HonorCore/HonorGain headers — exact `Rat` + DRT tolerance, XP IDEAL
 precedent).
 
-Unresolved: U-HON-1 AV-rep BG-side coverage (EXC-HON-14 filing
-pending a bg_av read); U-HON-2 C++ `%.1f` tie behavior on the build
-host (no C++ execution); U-HON-3 ChrRaces DBC TeamID bytes
-(uncorrupt-data behavior read at Player.cpp:6300-6316 only);
-U-HON-4 bounding-radius magnitudes sizing the EXC-HON-2 boundary.
+Unresolved: U-HON-1 AV-rep BG-side coverage [JEF-335 verdict JEF-471: NOT ADJUDICATED — in no slice, needs routing]; U-HON-2 C++ `%.1f` tie behavior [verdict: NOT ADJUDICATED — in no slice, needs routing]; U-HON-3 ChrRaces TeamID bytes
+[verdict: conditional agreement PIN on races 1-8, corrupt arms diverge by design; stays under EXC-HON-19]; U-HON-4 bounding radii
+[verdict: EXC-HON-2 owns + quantitative bound [74,74+r1+r2); filed JEF-488 — EXC-HON-2 was unfiled until now].
 
 Slice JEF-419 (honor model) landed the family model:
 `HonorCore.lean` (378 lines: casts/rounding, `CpRow`, totals,
@@ -1011,7 +1003,10 @@ warnings` + `cargo fmt --check` clean; no-cheat grep clean. Gate leg
 Inventory JEF-425 (t18x): 35 pins P-COE-1..35, 10 divergences
 EXC-COE-1..10 filed as JEF-430..439 (EXC-COE-4 SEVERE: PPM
 speed reads the `f32` field bits as ms), unresolved
-U-COE-1..5. Verdict: shared atoms + 3 families —
+U-COE-1..5. JEF-335 JEF-471 adds EXC-COE-11 (ALWAYS_PROC
+GM-cheat substrate unmodeled: C++ 0x080 flag + GM command +
+3 bypasses, zero Rust counterpart incl. no cheat-option
+substrate — verdict only, no production path, no issue). Verdict: shared atoms + 3 families —
 `CoeffCore` (entry-side pure math) + `BonusCombine`
 (Done/Taken x Damage/Heal, melee Taken, custom dispatch)
 + `ProcChance` (aura vs item vs enchant ladders); DRT is
@@ -1086,13 +1081,7 @@ schoolMask`; JEF-438); -10 paladin-to-shaman switch
 fallthrough absent in Rust (`customCoefficient`;
 JEF-439).
 
-Unresolved: U-COE-1 data scans (channeled `-1` durations;
-paladin `flags & 0x142`) need spell_template + DBC on
-merged main; U-COE-2 live `m_spellSchoolMask` divergence
-trigger untraced; U-COE-3 ranged-PPM end-to-end trace not
-run; U-COE-4 ALWAYS_PROC cheat has no Rust counterpart
-(presumed out); U-COE-5 `CF_` mask literals vs
-`SpellClassMask.h` constants not cross-checked (named at
+Unresolved: U-COE-1 data scans [JEF-335 verdict JEF-471: predicates ready (channeled AND duration -1; family 10 AND flags&0x142), owned by filed EXC-COE-1/JEF-430 + EXC-COE-10/JEF-439]; U-COE-2 live-mask trigger [verdict: TRACED — sole writer Spell.cpp:282 wand override + 5 live consumers, zero Rust counterpart; stays under filed EXC-COE-9/JEF-438]; U-COE-3 ranged-PPM trace [verdict: confirmed PIN — end-to-end matches except filed EXC-COE-4/5/6 arms]; U-COE-4 ALWAYS_PROC [verdict: named EXC-COE-11, GM-cheat substrate unmodeled, no production path, no issue]; U-COE-5 mask literals [verdict: confirmed PIN — all six masks match SpellClassMask.h + usage both sides] (named at
 `chainFamilyMask`, `blessingOfLightTerm`, and the Healing
 Way gate).
 
@@ -1260,12 +1249,7 @@ armored (`meleeArmorStep`); -24 max-power saturate vs wrap
 (`totalStatValue`); -32 dual-wield 674 sources disagree
 (`botOffhandGate` vs `playerOffhandGate`).
 
-Unresolved: U-DRV-1 spell IDs 3127/674 unverified (no DBC/DB in
-worktree; mechanisms verified — named at `dualWieldSpellId`/
-`parrySpellId`); U-DRV-2 pet create oracle unread (Rust pinned
-alone at `clsAttackPowerField`); U-DRV-3 power-type oracle
-unread (`spawnPowerType`); U-DRV-4 holy_res DB scan for
-EXC-DRV-25 absent; U-DRV-5 skill-value bodies CBT-owned
+Unresolved: U-DRV-1 spell IDs 3127/674 [JEF-335 verdict JEF-471: stays open as data check (no DBC/DB in tree; stickiness census + materialize-once proven); mechanism sides owned by EXC-DRV-5/JEF-479 + EXC-DRV-32]; U-DRV-2 pet create oracle [verdict: refinement — create-time C++ AP unwritten/0, post-update 2*str-20/entry-416 vs Rust CLS; stays under EXC-DRV-8]; U-DRV-3 power-type [verdict: SPLIT — non-pet 3-arm PIN; non-mana-pet ENERGY/RAGE gap filed JEF-489]; U-DRV-4 holy_res scan [verdict: WITNESS + filed JEF-490 — entry 35013 holy_res=-100 bites EXC-DRV-25 live, no data machine needed]; U-DRV-5 skill-value bodies CBT-owned
 (extraction inputs) [JEF-335 verdict: owned elsewhere, CBT seam]; U-DRV-6 mana regen out of scope [JEF-335 verdict: retired-superseded, JEF-334 regen seam landed]; U-DRV-7
 melee-spell crit-bonus amounts left to damage-bonus seam [JEF-335 verdict: owned elsewhere, forward to damage-bonus seam].
 
@@ -1443,12 +1427,7 @@ inactive-skip (`playersGateStep`); -11 negative rate
 clamp absent (`RegenRates`, contrast
 `excReg11CppClampedRates`).
 
-Unresolved: U-REG-1 negative-mana-regen aura data scan
-(code pinned at `applyPowerRegen`/`manaRegenPair`,
-spell data outside repo); U-REG-2 food amplitude data
-0 vs 5000 (mechanism pinned at `foodAdd` regardless);
-U-REG-3 ritual-helper visual spell cost must be 0 for
-P-REG-21 exactness (named at `takePowerArmsFiveSec`);
+Unresolved: U-REG-1 negative-mana-regen scan [JEF-335 verdict JEF-471: predicate ready (negative MOD_POWER_REGEN / <=-100 pct / negative interrupt), pair+apply pinned both sides; stays under EXC-REG-4 family]; U-REG-2 food amplitude [verdict: CLOSE under EXC-REG-1/JEF-463 — bite proven structural, amplitude data cannot exonerate]; U-REG-3 ritual-helper cost [verdict: confirmed PIN — 5s exactness holds COST-INDEPENDENTLY (helpers both-skip, caster both-arm, TakePower-before-effects)];
 U-REG-4 f32-vs-Rat tolerance bound measured in JEF-461 [JEF-335 verdict: closed, confirmed pin]
 (carry error scales with tick total, max scaled 1.5e-6;
 float op order matches everywhere).
