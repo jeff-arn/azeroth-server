@@ -151,7 +151,7 @@ EXC-GCD-1 closed by W2b, see below):
 - EXC-CD-10 (E10 ranged-slot): C++ adds RANGEDATTACKTIME for USES_RANGED_SLOT spells; absent in Rust spells/cooldown path.
 - EXC-GATE-11 (E11 scoping): C++ CD gate player-only + autorepeat-exempt; Rust gate keys any caster guid.
 
-Unresolved (JEF-308, U-series): U1 cooldown packet emission (SMSG 308/309 defined, zero send sites in vmangos-rs — presumably unimplemented session-side; needs CD2+ adjudication); U2 swing/cast/aura timers out of scope [JEF-335 verdict: retired-superseded, W3 seam landed SW/CS/AU rows]; U3 real-data check for E8; U4 cooldown.rs:624-935 unread (outside slice behaviors).
+Unresolved (JEF-308, U-series): U1 cooldown packet emission [JEF-335 verdict JEF-467: SPLIT — per-cast silence + login INITIAL_SPELLS confirmed pins; edge sends (309 starts, 176 equip, 308 switch/charm) filed as JEF-472]; U2 swing/cast/aura timers out of scope [JEF-335 verdict: retired-superseded, W3 seam landed SW/CS/AU rows]; U3 real-data check for E8 [JEF-335 verdict JEF-467: still open — needs data-holding machine, mechanism verified both sides]; U4 cooldown.rs:624-935 [JEF-335 verdict JEF-467: reconciled-close — state file verified; :624-683 CBT-12 covered, :685-708 remove_exhausted routine pin, :714-729 AU-3 input, :731-836 bot Host API out-of-scope, :844-873 GAT input, :875-936 P-GAT-8 covered; no new EXC/issue].
 
 ## Timers seam (W3)
 
@@ -224,7 +224,7 @@ while proving. Traces are W3-s4, gate extension W3-s5.
 
 Timer named exceptions (JEF-316; never silent drift): EXC-TMR-1 no ranged timer/auto-shot; -2 no 200ms main/off separation; -3 no parry haste; -4 no extra-attack queue; -5 offhand arming inverted on combat entry; -6 no DelayAutoAttacks; -7 no facing gate; -8 creature offhand dead; -9 no UNIT_MOD_CAST_SPEED; -10 no ranged-slot +500ms; -11 triggered keeps DBC cast time; -12 no rank cast-time term; -13 flat mods consume charges on zero-base casts; -14 no ranged-haste scaling; -15 channel pushback single-target + no dynobj; -16 immediate channel-field reset; -17 channel duration at execute vs prepare; -18 channeled holders in general pass; -19 zero-duration gives permanent; -20 no sub-200ms→300ms clamp; -21 refresh keeps periodic timers; -22 no combo duration scaling; -23 no heartbeat break; -24 death over-strip + corpse freeze; -25 modded duration at ≤0 suppresses; -26 totem/trap passive timer-0 exception missing; -27 expire-mode combo removal missing.
 
-Unresolved: U4 movement-interrupt path; U5 next-melee-swing queue; U6 totem pulse ownership; U7 non-channeled manaPerSecond DBC scan; U8 equip-time reset; U-R1 C++ death-cancel GCD; U-R2 C++ GCD-mod charge timing. Parity-bug candidates for own issues: TMR-1,3,4,5,6,19,21,22,24.
+Unresolved: U4 movement-interrupt path [JEF-335 verdict JEF-467: NEW EXC over-cancel, filed JEF-473; triggered off-slot immune confirmed pin]; U5 next-melee-swing queue [verdict: NEW EXC no-queue, filed JEF-474; distinct from EXC-TMR-4]; U6 totem pulse ownership [verdict: confirmed PIN]; U7 non-channeled manaPerSecond DBC scan [verdict: still open — needs data machine]; U8 equip-time reset [verdict: swing-no-reset PIN + equip on-use lockout filed JEF-475]; U-R1 C++ death-cancel GCD [verdict: filed JEF-476]; U-R2 C++ GCD-mod charge timing [verdict: filed JEF-477]. Parity-bug candidates for own issues: TMR-1,3,4,5,6,19,21,22,24.
 
 Slice W3-s4 (timer traces) landed 151 golden steps
 (`lean/goldens/tmr.jsonl` via `oracle timer-trace`) over
