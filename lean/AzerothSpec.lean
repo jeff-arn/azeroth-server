@@ -45,3 +45,4 @@ import AzerothSpec.OpcodeGen
 import AzerothSpec.Threat
 import AzerothSpec.ThreatTheorems
 import AzerothSpec.ThreatAxiomAudit
+import AzerothSpec.ThreatGen

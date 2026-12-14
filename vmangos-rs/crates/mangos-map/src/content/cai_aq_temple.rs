@@ -6698,6 +6698,14 @@ impl Map {
         }
     }
 
+    /// Test anchor for the threat trace DRT (the opcode slice's
+    /// anchor precedent): drives the private C'Thun melee update
+    /// (taunt-aura head) directly.
+    #[cfg(test)]
+    pub(crate) fn cthun_update_melee_for_tests(&mut self, guid: ObjectGuid) -> bool {
+        self.cthun_update_melee(guid, false)
+    }
+
     /// Shared melee update: melee-range hostile retarget.
     /// Returns true when a target is held.
     fn cthun_update_melee(&mut self, guid: ObjectGuid, reset_orientation: bool) -> bool {

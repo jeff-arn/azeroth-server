@@ -44,6 +44,14 @@ chat, header, and flood families) for the Rust table DRT
 (`vmangos-rs/crates/mangosd/src/opcode_table_tests.rs`); the
 checked-in copy lives at `lean/goldens/opcode.jsonl`.
 
+`lake exe oracle threat` prints the threat golden-trace steps (one
+JSON object per line, untimed op sequences) for the Rust trace DRTs
+(`vmangos-rs/crates/mangos-threat/tests/threat_lean_oracle.rs` for
+the `side = crate` lines and
+`vmangos-rs/crates/mangos-map/src/threat_trace_tests.rs` for the
+`side = live` lines); the checked-in copy lives at
+`lean/goldens/threat.jsonl`.
+
 Exe-over-pipes/JSON only: no `@[extern]` FFI anywhere on this path.
 -/
 
@@ -55,6 +63,7 @@ import AzerothSpec.AuraStackGen
 import AzerothSpec.LootTraceGen
 import AzerothSpec.SrpGen
 import AzerothSpec.OpcodeGen
+import AzerothSpec.ThreatGen
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -67,7 +76,8 @@ def main (args : List String) : IO Unit := do
   | ["loot"] => emitLoot
   | ["srp"] => emitSrp
   | ["opcode"] => emitOpcode
-  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode]")
+  | ["threat"] => emitThreat
+  | _ => throw (IO.userError "usage: oracle [gen|trace|timer-trace|combat|aura-stack|loot|srp|opcode|threat]")
 where
   emitGen : IO Unit := do
     for line in AzerothSpec.Gen.goldenLines do
@@ -92,4 +102,7 @@ where
       IO.println line
   emitOpcode : IO Unit := do
     for line in AzerothSpec.OpcodeGen.opcodeGoldenLines do
+      IO.println line
+  emitThreat : IO Unit := do
+    for line in AzerothSpec.ThreatGen.threatGoldenLines do
       IO.println line

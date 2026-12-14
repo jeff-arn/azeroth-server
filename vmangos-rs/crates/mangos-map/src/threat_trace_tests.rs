@@ -1,0 +1,2716 @@
+//! Differential trace test: Lean threat golden traces vs the real
+//! live threat wiring (live side).
+//!
+//! Lean pilot threat seam, slice JEF-386. The Lean oracle
+//! (`lean/AzerothSpec/ThreatGen.lean`, driven as `lake exe oracle
+//! threat`) emits one JSON object per line pinning a scripted threat op
+//! to the model's verdict plus the FULL post-step machine state; this
+//! test replays every `side = live` step through the real `Map`
+//! machinery (`MapThreatHost`, `Map::add_threat`, `assist_threat`,
+//! `handle_threat_spells`, aura capture, `kill_unit`, evade, the
+//! C'Thun taunt head, ...) and diffs. The `side = crate` lines belong
+//! to the `mangos-threat` harness
+//! (`vmangos-rs/crates/mangos-threat/tests/threat_lean_oracle.rs`); the
+//! checked-in copy lives at `lean/goldens/threat.jsonl`.
+//!
+//! The test lives in-crate (not in `tests/`) because the live wiring
+//! is `pub(crate)`, with one exception: a single `#[cfg(test)]`
+//! anchor for the private C'Thun melee update (the opcode slice's
+//! anchor precedent). The oracle is driven exe-over-pipes/JSON only
+//! (no `@[extern]` FFI anywhere on this path). One golden file, two
+//! harnesses — the SRP slice's precedent.
+//!
+//! Replay rules, per step:
+//!
+//! * The golden `fix` (units, holders, melee pairs) is cross-checked
+//!   against the real `Map` BEFORE the op runs: presence, guid kind,
+//!   liveness, exact position, class, level, faction, basic-AI kind,
+//!   installed holders (field-for-field, in order), and the full
+//!   melee-reach matrix. Fixture drift fails loudly instead of
+//!   silently redefining the test.
+//! * Each op dispatches to the real `Map` call. Inputs the model does
+//!   not compute are cross-checked, never trusted: installed spell
+//!   rows vs `threat_spell_for` facts, `spell_threat` rows vs the
+//!   store, attack power vs `caster_attack_power`, positivity vs
+//!   `is_positive_spell`, spellmod identity vs `apply_spell_mod`, the
+//!   flat effect value vs `effect_value_bp`, the built aura holder vs
+//!   the golden effects, C'Thun per-caster predicates vs
+//!   `unit_targetable_by`/`can_reach_melee`, and the damage-threat
+//!   arm gates (creature victim, not self, living attacker, basic
+//!   kind) one by one.
+//! * The FULL post-step threat state diffs exactly: the set of live
+//!   tables (no more, no fewer) plus per-table victim, dirty flag,
+//!   and both containers in order with bit-exact `f32` threat/temp
+//!   (`rat_to_f32_exact` + `to_bits`; every golden value is
+//!   `f32`-exact by construction).
+//!
+//! Named behavior pins (hit lists asserted non-empty at the end):
+//! every `MapThreatHost` stub (spellmod identity, crit/total
+//! products, the add/direct/GM/refresh/pet/out/valid/low/melee/
+//! faction answers incl. the absent-guid and dead-unit arms);
+//! ensure create/no-op/keep; the dead-victim and self add gates;
+//! spell-fact bits incl. the ignored EXC-THR-10 bit; threat-row
+//! lookup and the 1.0 default; heal half/paladin-quarter/mult,
+//! periodic flat half with no class factor and its dead-caster inner
+//! drop; assist division incl. the dead hater counted-but-skipped
+//! (EXC-THR-13 live side) and the no-zero-link gate; damage spell/
+//! white/crit arms and the attacker/kind/self gates; bonus positive/
+//! negative/mixed arms (the mixed arm is the EXC-THR-14 predicate
+//! choice); total-modifier gates/first-school/products/Shroud/Eye
+//! bumps and the strict level-61 boundary; crit products and misc
+//! filtering; temp fan-out lifecycle and gates; real aura
+//! apply/remove capture; script reset/percent incl. the missing-AI
+//! no-op; battleground purge; kill identity (EXC-THR-2, victim and
+//! owner); evade wipe vs delete-list dirty preservation; live
+//! selection incl. the dead-front abort (EXC-THR-1), same-kind
+//! invalidity (EXC-THR-12), ignored taunt auras (EXC-THR-3), and the
+//! exact 130/131 far and 111 near crossings; taunt-caster order; the
+//! C'Thun newest-first head (outright win, far skip, dead skip);
+//! flat effect routing and creature-only gating.
+//!
+//! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
+//! `lean/goldens/threat.jsonl` beside the workspace root, located via
+//! `CARGO_MANIFEST_DIR`). When the oracle binary is present
+//! (`AZEROTH_ORACLE_BIN`, default
+//! `lean/.lake/build/bin/oracle`) the test additionally re-emits
+//! fresh traces over pipes and requires byte-identical output
+//! (emitter stability); otherwise that leg is skipped with a warning
+//! unless `AZEROTH_ORACLE_REQUIRED=1`, in which case absence fails.
+#![allow(clippy::float_cmp)]
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+
+use mangos_db::character_load::{CharacterLoad, CharacterRow};
+use mangos_entities::aura::{AuraEffectState, AuraHolder};
+use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+use mangos_entities::unit::DeathState;
+use mangos_guid::{HighGuid, ObjectGuid};
+use mangos_movement::movement_info::Position;
+use mangos_protocol::update_field_table::offsets;
+use mangos_spells::defines::{dmg_class, effect, spellmod};
+use mangos_spells::entry::{SpellEffectData, SpellEntry, SpellThreatEntry};
+use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+
+use crate::WorldRng;
+use crate::ai::MapThreatHost;
+use crate::map::{Map, MapConfig};
+use crate::stores::WorldStores;
+
+/// Expected `side = live` step count. Bump together with the generator.
+const EXPECTED_LIVE_STEPS: u32 = 194;
+
+/// Expected total golden lines (crate + live). Guards truncation.
+const EXPECTED_TOTAL_LINES: u32 = 655;
+
+/// Fixture template entries (basic + `NullAI` kinds).
+const BASIC_ENTRY: u32 = 6000;
+const NULL_ENTRY: u32 = 6001;
+
+// Minimal JSON parser (objects, arrays, strings, integers, booleans,
+// null). Floats are rejected so emitter drift fails loudly.
+
+/// Parsed JSON value.
+#[derive(Debug, Clone)]
+enum Json {
+    Str(String),
+    Int(i128),
+    Bool(bool),
+    Null,
+    Obj(BTreeMap<String, Json>),
+    Arr(Vec<Json>),
+}
+
+struct Parser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.pos += 1;
+        }
+    }
+
+    fn parse_value(&mut self) -> Result<Json, String> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'{') => self.parse_obj().map(Json::Obj),
+            Some(b'[') => self.parse_arr().map(Json::Arr),
+            Some(b'"') => self.parse_str().map(Json::Str),
+            Some(b't' | b'f') => self.parse_bool().map(Json::Bool),
+            Some(b'n') => self.parse_null().map(|()| Json::Null),
+            Some(b'-' | b'0'..=b'9') => self.parse_num().map(Json::Int),
+            found => Err(format!("unexpected byte {found:?} at {}", self.pos)),
+        }
+    }
+
+    fn parse_obj(&mut self) -> Result<BTreeMap<String, Json>, String> {
+        self.pos += 1; // `{`
+        let mut map = BTreeMap::new();
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(map);
+        }
+        loop {
+            self.skip_ws();
+            if self.peek() != Some(b'"') {
+                return Err(format!("expected string key at {}", self.pos));
+            }
+            let key = self.parse_str()?;
+            self.skip_ws();
+            if self.peek() != Some(b':') {
+                return Err(format!("expected ':' at {}", self.pos));
+            }
+            self.pos += 1;
+            let val = self.parse_value()?;
+            if map.insert(key, val).is_some() {
+                return Err("duplicate object key".to_owned());
+            }
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(map);
+                }
+                found => {
+                    return Err(format!(
+                        "expected ',' or '}}' at {}, found {found:?}",
+                        self.pos
+                    ));
+                }
+            }
+        }
+    }
+
+    fn parse_arr(&mut self) -> Result<Vec<Json>, String> {
+        self.pos += 1; // `[`
+        let mut out = Vec::new();
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(out);
+        }
+        loop {
+            out.push(self.parse_value()?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                found => {
+                    return Err(format!(
+                        "expected ',' or ']' at {}, found {found:?}",
+                        self.pos
+                    ));
+                }
+            }
+        }
+    }
+
+    fn parse_bool(&mut self) -> Result<bool, String> {
+        if self.bytes[self.pos..].starts_with(b"true") {
+            self.pos += 4;
+            return Ok(true);
+        }
+        if self.bytes[self.pos..].starts_with(b"false") {
+            self.pos += 5;
+            return Ok(false);
+        }
+        Err(format!("bad literal at {}", self.pos))
+    }
+
+    fn parse_null(&mut self) -> Result<(), String> {
+        if self.bytes[self.pos..].starts_with(b"null") {
+            self.pos += 4;
+            return Ok(());
+        }
+        Err(format!("bad literal at {}", self.pos))
+    }
+
+    /// Strict JSON integers (the schema emits no floats). A `.`/`e`
+    /// suffix is rejected rather than truncated.
+    fn parse_num(&mut self) -> Result<i128, String> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        let digits = self.pos;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.pos += 1;
+        }
+        if self.pos == digits {
+            return Err(format!("expected digits at {start}"));
+        }
+        if matches!(self.peek(), Some(b'.' | b'e' | b'E')) {
+            return Err(format!("float syntax not in schema at {start}"));
+        }
+        let text = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|err| format!("bad number bytes: {err}"))?;
+        text.parse::<i128>()
+            .map_err(|err| format!("bad integer '{text}': {err}"))
+    }
+
+    fn parse_str(&mut self) -> Result<String, String> {
+        self.pos += 1; // `"`
+        let mut out = String::new();
+        loop {
+            match self.peek() {
+                None => return Err("unterminated string".to_owned()),
+                Some(b'"') => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                Some(c) if (0x20..0x7f).contains(&c) => {
+                    out.push(char::from(c));
+                    self.pos += 1;
+                }
+                Some(c) => return Err(format!("bad string byte {c:#x}")),
+            }
+        }
+    }
+}
+
+/// Parse one JSONL line; trailing bytes are rejected.
+fn parse_line(line: &str) -> Result<Json, String> {
+    let mut parser = Parser {
+        bytes: line.as_bytes(),
+        pos: 0,
+    };
+    let val = parser.parse_value()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err(format!("trailing bytes at {}", parser.pos));
+    }
+    Ok(val)
+}
+
+// Record extraction. Every lookup is total with a context message; a
+// missing key or mistyped value fails the step, never panics.
+
+fn as_obj<'a>(val: &'a Json, what: &str) -> Result<&'a BTreeMap<String, Json>, String> {
+    match val {
+        Json::Obj(map) => Ok(map),
+        other => Err(format!("{what} is not an object: {other:?}")),
+    }
+}
+
+fn as_arr<'a>(val: &'a Json, what: &str) -> Result<&'a Vec<Json>, String> {
+    match val {
+        Json::Arr(items) => Ok(items),
+        other => Err(format!("{what} is not an array: {other:?}")),
+    }
+}
+
+fn get<'a>(obj: &'a BTreeMap<String, Json>, key: &str) -> Result<&'a Json, String> {
+    obj.get(key).ok_or_else(|| format!("missing key '{key}'"))
+}
+
+fn as_int(val: &Json, what: &str) -> Result<i128, String> {
+    match val {
+        Json::Int(n) => Ok(*n),
+        other => Err(format!("{what} is not an integer: {other:?}")),
+    }
+}
+
+fn as_u32(val: &Json, what: &str) -> Result<u32, String> {
+    let n = as_int(val, what)?;
+    u32::try_from(n).map_err(|_| format!("{what} out of u32 range: {n}"))
+}
+
+fn as_i32(val: &Json, what: &str) -> Result<i32, String> {
+    let n = as_int(val, what)?;
+    i32::try_from(n).map_err(|_| format!("{what} out of i32 range: {n}"))
+}
+
+fn as_str<'a>(val: &'a Json, what: &str) -> Result<&'a str, String> {
+    match val {
+        Json::Str(s) => Ok(s),
+        other => Err(format!("{what} is not a string: {other:?}")),
+    }
+}
+
+fn as_bool(val: &Json, what: &str) -> Result<bool, String> {
+    match val {
+        Json::Bool(b) => Ok(*b),
+        other => Err(format!("{what} is not a bool: {other:?}")),
+    }
+}
+
+fn as_opt_idx(val: &Json, what: &str) -> Result<Option<u32>, String> {
+    let n = as_int(val, what)?;
+    if n == -1 {
+        Ok(None)
+    } else {
+        u32::try_from(n)
+            .map(Some)
+            .map_err(|_| format!("{what} out of range: {n}"))
+    }
+}
+
+/// A `{"num": "I", "den": "D"}` rational with decimal strings.
+fn as_rat(val: &Json, what: &str) -> Result<(i128, i128), String> {
+    let obj = as_obj(val, what)?;
+    let num = as_str(get(obj, "num")?, &format!("{what}.num"))?;
+    let den = as_str(get(obj, "den")?, &format!("{what}.den"))?;
+    let num = num
+        .parse::<i128>()
+        .map_err(|err| format!("{what}.num bad integer: {err}"))?;
+    let den = den
+        .parse::<i128>()
+        .map_err(|err| format!("{what}.den bad integer: {err}"))?;
+    if den <= 0 {
+        return Err(format!("{what}.den not positive: {den}"));
+    }
+    Ok((num, den))
+}
+
+/// Exact rational to `f32`, asserting exact representability: every
+/// golden value is `f32`-exact by construction, so an inexact
+/// conversion is emitter drift and fails loudly.
+#[allow(clippy::cast_precision_loss)]
+fn rat_to_f32_exact((num, den): (i128, i128), what: &str) -> Result<f32, String> {
+    let approx = (num as f64) / (den as f64);
+    let f = approx as f32;
+    let back = (f as f64) * (den as f64);
+    if (back - num as f64).abs() > 0.0 {
+        return Err(format!(
+            "{what}={num}/{den} not f32-exact (got {f}); emitter drift"
+        ));
+    }
+    Ok(f)
+}
+
+fn parse_rat_f32(val: &Json, what: &str) -> Result<f32, String> {
+    let pair = as_rat(val, what)?;
+    rat_to_f32_exact(pair, what)
+}
+
+// Fixture model: golden units, holders, spells, rows, steps.
+
+/// One golden fixture unit.
+#[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
+struct LiveUnit {
+    idx: u32,
+    present: bool,
+    is_player: bool,
+    alive: bool,
+    x: f32,
+    y: f32,
+    z: f32,
+    class: u32,
+    level: u32,
+    faction: u32,
+    basic: bool,
+}
+
+fn parse_unit(val: &Json, what: &str) -> Result<LiveUnit, String> {
+    let obj = as_obj(val, what)?;
+    let pos = as_arr(get(obj, "pos")?, &format!("{what}.pos"))?;
+    if pos.len() != 3 {
+        return Err(format!("{what}.pos len {} != 3", pos.len()));
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let coord = |i: usize| as_int(&pos[i], &format!("{what}.pos[{i}]")).map(|n| n as f32);
+    Ok(LiveUnit {
+        idx: as_u32(get(obj, "idx")?, &format!("{what}.idx"))?,
+        present: as_bool(get(obj, "present")?, &format!("{what}.present"))?,
+        is_player: as_bool(get(obj, "player")?, &format!("{what}.player"))?,
+        alive: as_bool(get(obj, "alive")?, &format!("{what}.alive"))?,
+        x: coord(0)?,
+        y: coord(1)?,
+        z: coord(2)?,
+        class: as_u32(get(obj, "class")?, &format!("{what}.class"))?,
+        level: as_u32(get(obj, "level")?, &format!("{what}.level"))?,
+        faction: as_u32(get(obj, "faction")?, &format!("{what}.faction"))?,
+        basic: as_bool(get(obj, "basic")?, &format!("{what}.basic"))?,
+    })
+}
+
+/// One golden holder effect.
+#[derive(Debug, Clone)]
+struct LiveEff {
+    aura_type: u32,
+    misc: i32,
+    amount: i32,
+}
+
+fn parse_eff(val: &Json, what: &str) -> Result<LiveEff, String> {
+    let obj = as_obj(val, what)?;
+    Ok(LiveEff {
+        aura_type: as_u32(get(obj, "type")?, &format!("{what}.type"))?,
+        misc: as_i32(get(obj, "misc")?, &format!("{what}.misc"))?,
+        amount: as_i32(get(obj, "amount")?, &format!("{what}.amount"))?,
+    })
+}
+
+/// One golden holder.
+#[derive(Debug, Clone)]
+struct LiveHolder {
+    unit: u32,
+    caster: u32,
+    spell: u32,
+    effects: Vec<LiveEff>,
+}
+
+fn parse_holder(val: &Json, what: &str) -> Result<LiveHolder, String> {
+    let obj = as_obj(val, what)?;
+    let effects = as_arr(get(obj, "effects")?, &format!("{what}.effects"))?
+        .iter()
+        .enumerate()
+        .map(|(i, e)| parse_eff(e, &format!("{what}.effects[{i}]")))
+        .collect::<Result<_, _>>()?;
+    Ok(LiveHolder {
+        unit: as_u32(get(obj, "unit")?, &format!("{what}.unit"))?,
+        caster: as_u32(get(obj, "caster")?, &format!("{what}.caster"))?,
+        spell: as_u32(get(obj, "spell")?, &format!("{what}.spell"))?,
+        effects,
+    })
+}
+
+/// The per-step fixture snapshot.
+#[derive(Debug, Clone)]
+struct LiveFix {
+    units: Vec<LiveUnit>,
+    holders: Vec<LiveHolder>,
+    melee: Vec<(u32, u32)>,
+}
+
+fn parse_fix(val: &Json, what: &str) -> Result<LiveFix, String> {
+    let obj = as_obj(val, what)?;
+    let units = as_arr(get(obj, "units")?, &format!("{what}.units"))?
+        .iter()
+        .enumerate()
+        .map(|(i, u)| parse_unit(u, &format!("{what}.units[{i}]")))
+        .collect::<Result<_, _>>()?;
+    let holders = as_arr(get(obj, "holders")?, &format!("{what}.holders"))?
+        .iter()
+        .enumerate()
+        .map(|(i, h)| parse_holder(h, &format!("{what}.holders[{i}]")))
+        .collect::<Result<_, _>>()?;
+    let mut melee = Vec::new();
+    for pair in as_arr(get(obj, "melee")?, &format!("{what}.melee"))? {
+        let pair = as_arr(pair, &format!("{what}.melee[]"))?;
+        if pair.len() != 2 {
+            return Err(format!("{what}.melee[] len {} != 2", pair.len()));
+        }
+        melee.push((as_u32(&pair[0], what)?, as_u32(&pair[1], what)?));
+    }
+    Ok(LiveFix {
+        units,
+        holders,
+        melee,
+    })
+}
+
+impl LiveFix {
+    fn unit(&self, idx: u32) -> Option<&LiveUnit> {
+        self.units.iter().find(|u| u.idx == idx)
+    }
+}
+
+/// One golden spell row (effect triples are
+/// (`effect`, `implicit_a`, `implicit_b`)).
+#[derive(Debug, Clone)]
+struct LiveSpell {
+    id: u32,
+    school: u32,
+    attr_ex: u32,
+    attr_ex4: u32,
+    dmg_ranged: bool,
+    positive: bool,
+    attr: u32,
+    effects: Vec<(u32, u32, u32)>,
+}
+
+fn parse_spell(val: &Json, what: &str) -> Result<LiveSpell, String> {
+    let obj = as_obj(val, what)?;
+    let mut effects = Vec::new();
+    for triple in as_arr(get(obj, "effects")?, &format!("{what}.effects"))? {
+        let triple = as_arr(triple, &format!("{what}.effects[]"))?;
+        if triple.len() != 3 {
+            return Err(format!("{what}.effects[] len {} != 3", triple.len()));
+        }
+        effects.push((
+            as_u32(&triple[0], what)?,
+            as_u32(&triple[1], what)?,
+            as_u32(&triple[2], what)?,
+        ));
+    }
+    Ok(LiveSpell {
+        id: as_u32(get(obj, "id")?, &format!("{what}.id"))?,
+        school: as_u32(get(obj, "school")?, &format!("{what}.school"))?,
+        attr_ex: as_u32(get(obj, "ex")?, &format!("{what}.ex"))?,
+        attr_ex4: as_u32(get(obj, "ex4")?, &format!("{what}.ex4"))?,
+        dmg_ranged: as_bool(get(obj, "ranged")?, &format!("{what}.ranged"))?,
+        positive: as_bool(get(obj, "positive")?, &format!("{what}.positive"))?,
+        attr: as_u32(get(obj, "attr")?, &format!("{what}.attr"))?,
+        effects,
+    })
+}
+
+fn parse_spell_opt(val: &Json, what: &str) -> Result<Option<LiveSpell>, String> {
+    if matches!(val, Json::Null) {
+        return Ok(None);
+    }
+    parse_spell(val, what).map(Some)
+}
+
+/// One golden `spell_threat` row.
+#[derive(Debug, Clone)]
+struct ThreatRow {
+    threat: f32,
+    mult: f32,
+    ap: f32,
+}
+
+fn parse_threat_row(val: &Json, what: &str) -> Result<Option<ThreatRow>, String> {
+    if matches!(val, Json::Null) {
+        return Ok(None);
+    }
+    let obj = as_obj(val, what)?;
+    Ok(Some(ThreatRow {
+        threat: parse_rat_f32(get(obj, "threat")?, &format!("{what}.threat"))?,
+        mult: parse_rat_f32(get(obj, "mult")?, &format!("{what}.mult"))?,
+        ap: parse_rat_f32(get(obj, "ap")?, &format!("{what}.ap"))?,
+    }))
+}
+
+/// One golden flat-threat spell.
+#[derive(Debug, Clone)]
+struct FlatSpell {
+    id: u32,
+    school: u32,
+    attr_ex: u32,
+    attr_ex4: u32,
+    base_points: i32,
+}
+
+fn parse_flat_spell(val: &Json, what: &str) -> Result<FlatSpell, String> {
+    let obj = as_obj(val, what)?;
+    Ok(FlatSpell {
+        id: as_u32(get(obj, "id")?, &format!("{what}.id"))?,
+        school: as_u32(get(obj, "school")?, &format!("{what}.school"))?,
+        attr_ex: as_u32(get(obj, "ex")?, &format!("{what}.ex"))?,
+        attr_ex4: as_u32(get(obj, "ex4")?, &format!("{what}.ex4"))?,
+        base_points: as_i32(get(obj, "bp")?, &format!("{what}.bp"))?,
+    })
+}
+
+/// Expected row.
+struct ExpRef {
+    target: u32,
+    threat: f32,
+    temp: f32,
+    online: bool,
+    accessible: bool,
+}
+
+fn parse_ref(val: &Json, what: &str) -> Result<ExpRef, String> {
+    let obj = as_obj(val, what)?;
+    Ok(ExpRef {
+        target: as_u32(get(obj, "target")?, &format!("{what}.target"))?,
+        threat: parse_rat_f32(get(obj, "threat")?, &format!("{what}.threat"))?,
+        temp: parse_rat_f32(get(obj, "temp")?, &format!("{what}.temp"))?,
+        online: as_bool(get(obj, "online")?, &format!("{what}.online"))?,
+        accessible: as_bool(get(obj, "accessible")?, &format!("{what}.accessible"))?,
+    })
+}
+
+/// Expected manager post-state.
+struct ExpManager {
+    owner: u32,
+    victim: Option<u32>,
+    dirty: bool,
+    online: Vec<ExpRef>,
+    offline: Vec<ExpRef>,
+}
+
+fn parse_manager(val: &Json, what: &str) -> Result<ExpManager, String> {
+    let obj = as_obj(val, what)?;
+    let rows = |key: &str| -> Result<Vec<ExpRef>, String> {
+        as_arr(get(obj, key)?, &format!("{what}.{key}"))?
+            .iter()
+            .enumerate()
+            .map(|(i, r)| parse_ref(r, &format!("{what}.{key}[{i}]")))
+            .collect()
+    };
+    Ok(ExpManager {
+        owner: as_u32(get(obj, "owner")?, &format!("{what}.owner"))?,
+        victim: as_opt_idx(get(obj, "victim")?, &format!("{what}.victim"))?,
+        dirty: as_bool(get(obj, "dirty")?, &format!("{what}.dirty"))?,
+        online: rows("online")?,
+        offline: rows("offline")?,
+    })
+}
+
+/// One parsed live step: fixture, op inputs, expectations.
+struct Step {
+    trace: String,
+    idx: u32,
+    op: String,
+    fix: LiveFix,
+    inputs: BTreeMap<String, Json>,
+    verdict: BTreeMap<String, Json>,
+    managers: Vec<ExpManager>,
+}
+
+fn parse_step(val: &Json) -> Result<Step, String> {
+    let obj = as_obj(val, "line")?;
+    if as_str(get(obj, "fn")?, "fn")? != "thr_step" {
+        return Err("not a thr_step line".to_owned());
+    }
+    let inputs = as_obj(get(obj, "in")?, "in")?;
+    if as_str(get(inputs, "side")?, "side")? != "live" {
+        return Err("not a live line".to_owned());
+    }
+    let out = as_obj(get(obj, "lean")?, "lean")?;
+    let managers = as_arr(get(out, "mgrs")?, "mgrs")?
+        .iter()
+        .enumerate()
+        .map(|(i, m)| parse_manager(m, &format!("mgrs[{i}]")))
+        .collect::<Result<_, _>>()?;
+    Ok(Step {
+        trace: as_str(get(inputs, "trace")?, "trace")?.to_owned(),
+        idx: as_u32(get(inputs, "step")?, "step")?,
+        op: as_str(get(inputs, "op")?, "op")?.to_owned(),
+        fix: parse_fix(get(inputs, "fix")?, "fix")?,
+        inputs: inputs.clone(),
+        verdict: as_obj(get(out, "verdict")?, "verdict")?.clone(),
+        managers,
+    })
+}
+
+fn step_tag(trace: &str, idx: u32, op: &str) -> String {
+    format!("{trace}#{idx} ({op})")
+}
+
+impl Step {
+    fn here(&self) -> String {
+        step_tag(&self.trace, self.idx, &self.op)
+    }
+
+    fn input(&self, key: &str) -> Result<&Json, String> {
+        get(&self.inputs, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn nat(&self, key: &str) -> Result<u32, String> {
+        as_u32(self.input(key)?, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn opt_nat(&self, key: &str) -> Result<Option<u32>, String> {
+        as_opt_idx(self.input(key)?, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn boolean(&self, key: &str) -> Result<bool, String> {
+        as_bool(self.input(key)?, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn amount(&self, key: &str) -> Result<f32, String> {
+        parse_rat_f32(self.input(key)?, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn percent(&self, key: &str) -> Result<i32, String> {
+        as_i32(self.input(key)?, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn spell(&self, key: &str) -> Result<LiveSpell, String> {
+        parse_spell(self.input(key)?, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn spell_opt(&self, key: &str) -> Result<Option<LiveSpell>, String> {
+        parse_spell_opt(self.input(key)?, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn threat_row(&self, key: &str) -> Result<Option<ThreatRow>, String> {
+        parse_threat_row(self.input(key)?, key).map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn nat_list(&self, key: &str) -> Result<Vec<u32>, String> {
+        as_arr(self.input(key)?, key)
+            .map_err(|err| format!("{}: {err}", self.here()))?
+            .iter()
+            .map(|v| as_u32(v, key))
+            .collect::<Result<_, _>>()
+            .map_err(|err| format!("{}: {err}", self.here()))
+    }
+
+    fn effects(&self, key: &str) -> Result<Vec<LiveEff>, String> {
+        as_arr(self.input(key)?, key)
+            .map_err(|err| format!("{}: {err}", self.here()))?
+            .iter()
+            .enumerate()
+            .map(|(i, e)| parse_eff(e, &format!("{key}[{i}]")))
+            .collect::<Result<_, _>>()
+            .map_err(|err| format!("{}: {err}", self.here()))
+    }
+}
+
+// Step context: failures plus pin hits.
+
+struct Ctx {
+    failures: Vec<String>,
+    pins: BTreeMap<&'static str, Vec<String>>,
+}
+
+impl Ctx {
+    fn fail(&mut self, msg: String) {
+        self.failures.push(msg);
+    }
+
+    fn hit(&mut self, name: &'static str, here: String) {
+        self.pins.entry(name).or_default().push(here);
+    }
+}
+
+// Trace fixture: players, creatures, stores, holders, all driven by
+// the golden inputs (pre-scanned per trace, so no trace-name tables
+// except the documented C'Thun victim setup).
+
+fn test_infos() -> mangos_world_data::player_info::PlayerInfos {
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+    // Warrior + paladin rows to level 70 (the fixtures need class 2
+    // and levels 61/70).
+    let create = PlayerCreateInfo {
+        map_id: 0,
+        area_id: 14,
+        position_x: -8948.0,
+        position_y: -130.0,
+        position_z: 83.5,
+        orientation: 0.0,
+        display_id_m: 51,
+        display_id_f: 52,
+    };
+    PlayerInfos::from_maps_for_tests(
+        70,
+        HashMap::from([((1, 1), create), ((1, 2), create)]),
+        HashMap::from([
+            (
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    70
+                ],
+            ),
+            (
+                2,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    70
+                ],
+            ),
+        ]),
+        HashMap::from([
+            ((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 70]),
+            ((1, 2), vec![PlayerLevelInfo { stats: [20; 5] }; 70]),
+        ]),
+        vec![400; 71],
+    )
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn test_load(guid: u32, class: u32, level: u32) -> CharacterLoad {
+    CharacterLoad {
+        row: CharacterRow {
+            guid,
+            account: 42,
+            name: format!("Thr{guid}"),
+            race: 1,
+            class: class as u8,
+            gender: 0,
+            level: level as u8,
+            xp: 0,
+            money: 0,
+            skin: 1,
+            face: 2,
+            hair_style: 3,
+            hair_color: 4,
+            facial_hair: 5,
+            bank_bag_slots: 0,
+            character_flags: 0,
+            position_x: -8948.0,
+            position_y: -130.0,
+            position_z: 83.5,
+            map: 0,
+            orientation: 0.0,
+            known_taxi_mask: String::new(),
+            played_time_total: 60,
+            played_time_level: 60,
+            rest_bonus: 0.0,
+            logout_time: 0,
+            reset_talents_multiplier: 0,
+            reset_talents_time: 0,
+            transport_guid: 0,
+            transport_x: 0.0,
+            transport_y: 0.0,
+            transport_z: 0.0,
+            transport_o: 0.0,
+            extra_flags: 0,
+            stable_slots: 0,
+            death_expire_time: 0,
+            current_taxi_path: String::new(),
+            honor_rank_points: 0.0,
+            honor_highest_rank: 0,
+            honor_standing: 0,
+            honor_last_week_hk: 0,
+            honor_last_week_cp: 0.0,
+            honor_stored_hk: 0,
+            honor_stored_dk: 0,
+            watched_faction: -1,
+            drunk: 0,
+            health: 100,
+            power1: 100,
+            power2: 0,
+            power3: 0,
+            power4: 0,
+            power5: 0,
+            explored_zones: String::new(),
+            ammo_id: 0,
+            action_bars: 0,
+            world_phase_mask: 0xFFFF_FFFF,
+            create_time: 0,
+            instance: 0,
+            zone: 0,
+        },
+        group_id: None,
+        bound_instances: vec![],
+        auras: vec![],
+        spells: vec![],
+        quest_status: vec![],
+        honor_cp: vec![],
+        reputation: vec![],
+        inventory: vec![],
+        item_loot: vec![],
+        actions: vec![],
+        social: vec![],
+        homebind: None,
+        spell_cooldowns: vec![],
+        guild: None,
+        bg_data: None,
+        account_data: vec![],
+        skills: vec![],
+        mails: vec![],
+        mailed_items: vec![],
+        forgotten_skills: vec![],
+        pets: Vec::new(),
+    }
+}
+
+fn materialize(
+    guid: u32,
+    class: u32,
+    level: u32,
+    infos: &mangos_world_data::player_info::PlayerInfos,
+) -> Player {
+    let inputs = MaterializeInputs {
+        infos,
+        race: None,
+        power_type: 1,
+        display_scale: 1.0,
+        model: None,
+        saved_map_known: true,
+        saved_map_is_instance: false,
+        max_money: MAX_MONEY_AMOUNT,
+        now_unix: 1_800_000_000,
+        rest_rates: RestRates::default(),
+        skills: None,
+        item_prototypes: None,
+        quest_templates: None,
+        taxi: None,
+    };
+    Player::materialize(test_load(guid, class, level), &inputs).expect("materialize")
+}
+
+/// Build a fixture spell from a golden row: the threat paths read
+/// school, the attribute bits, `dmg_class`, and the effect
+/// (effect/targets) triples; everything else stays default.
+fn fixture_spell(sp: &LiveSpell) -> SpellEntry {
+    let mut entry = SpellEntry {
+        id: sp.id,
+        school: sp.school,
+        attributes: sp.attr,
+        attributes_ex: sp.attr_ex,
+        attributes_ex4: sp.attr_ex4,
+        dmg_class: if sp.dmg_ranged {
+            dmg_class::RANGED
+        } else {
+            dmg_class::MAGIC
+        },
+        ..Default::default()
+    };
+    for (i, (eff, ta, tb)) in sp.effects.iter().enumerate().take(3) {
+        entry.effects[i].effect = *eff;
+        entry.effects[i].implicit_target_a = *ta;
+        entry.effects[i].implicit_target_b = *tb;
+    }
+    entry
+}
+
+/// Build an aura fixture spell: golden holder effects become
+/// `APPLY_AURA` spell effects (dieless, so the built amount is
+/// exactly the golden amount).
+fn aura_fixture_spell(sp: &LiveSpell, effects: &[LiveEff]) -> SpellEntry {
+    let mut entry = fixture_spell(sp);
+    for (i, e) in effects.iter().enumerate().take(3) {
+        entry.effects[i] = SpellEffectData {
+            effect: effect::APPLY_AURA,
+            apply_aura_name: e.aura_type,
+            misc_value: e.misc,
+            base_points: e.amount,
+            ..Default::default()
+        };
+        if let Some((_, ta, tb)) = sp.effects.get(i) {
+            entry.effects[i].implicit_target_a = *ta;
+            entry.effects[i].implicit_target_b = *tb;
+        }
+    }
+    entry
+}
+
+/// Build a flat effect-63 fixture spell (dieless value = base points).
+fn flat_fixture_spell(sp: &FlatSpell) -> SpellEntry {
+    let mut entry = SpellEntry {
+        id: sp.id,
+        school: sp.school,
+        attributes_ex: sp.attr_ex,
+        attributes_ex4: sp.attr_ex4,
+        dmg_class: dmg_class::MAGIC,
+        ..Default::default()
+    };
+    entry.effects[0] = SpellEffectData {
+        effect: effect::THREAT,
+        base_points: sp.base_points,
+        ..Default::default()
+    };
+    entry
+}
+
+/// Pre-scan one trace's steps for installable rows: spells (by id),
+/// aura spells (id + built effects), flat spells, and threat rows
+/// (by spell id). Repeats must agree field-for-field.
+struct TraceStores {
+    spells: HashMap<u32, SpellEntry>,
+    threats: HashMap<u32, SpellThreatEntry>,
+}
+
+fn collect_stores(steps: &[Step]) -> Result<TraceStores, String> {
+    let mut spells: HashMap<u32, SpellEntry> = HashMap::new();
+    let mut threats: HashMap<u32, SpellThreatEntry> = HashMap::new();
+    let mut insert_spell = |entry: SpellEntry| -> Result<(), String> {
+        match spells.get(&entry.id) {
+            None => {
+                spells.insert(entry.id, entry);
+                Ok(())
+            }
+            Some(held) if *held == entry => Ok(()),
+            Some(_) => Err(format!("spell {} fixture differs across steps", entry.id)),
+        }
+    };
+    let mut insert_threat = |spell_id: u32, row: &ThreatRow, here: &str| -> Result<(), String> {
+        let entry = SpellThreatEntry {
+            threat: row.threat,
+            multiplier: row.mult,
+            ap_bonus: row.ap,
+        };
+        match threats.get(&spell_id) {
+            None => {
+                threats.insert(spell_id, entry);
+                Ok(())
+            }
+            Some(held) if *held == entry => Ok(()),
+            Some(_) => Err(format!(
+                "{here}: threat row for {spell_id} differs across steps"
+            )),
+        }
+    };
+    for step in steps {
+        let here = step.here();
+        match step.op.as_str() {
+            "live_add_full" | "spell_facts" | "assist" => {
+                insert_spell(fixture_spell(&step.spell("spell")?))?;
+            }
+            "spell_threat_row" => {
+                if let Some(row) = step.threat_row("row")? {
+                    insert_threat(step.nat("spell_id")?, &row, &here)?;
+                }
+            }
+            "heal" | "periodic" | "bonus" => {
+                let sp = step.spell("spell")?;
+                insert_spell(fixture_spell(&sp))?;
+                if let Some(row) = step.threat_row("row")? {
+                    insert_threat(sp.id, &row, &here)?;
+                }
+            }
+            "damage" => {
+                if let Some(sp) = step.spell_opt("spell")? {
+                    insert_spell(fixture_spell(&sp))?;
+                    if let Some(row) = step.threat_row("row")? {
+                        insert_threat(sp.id, &row, &here)?;
+                    }
+                }
+            }
+            "aura_apply" => {
+                let sp = step.spell("spell")?;
+                insert_spell(aura_fixture_spell(&sp, &step.effects("effects")?))?;
+            }
+            "flat_effect" => {
+                let raw = step.input("spell")?;
+                let sp = parse_flat_spell(raw, "spell").map_err(|err| format!("{here}: {err}"))?;
+                insert_spell(flat_fixture_spell(&sp))?;
+            }
+            _ => {}
+        }
+    }
+    Ok(TraceStores { spells, threats })
+}
+
+fn trace_stores(collected: &TraceStores) -> WorldStores {
+    let mut stores = WorldStores::empty();
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![
+        CreatureInfo {
+            entry: BASIC_ENTRY,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            ..Default::default()
+        },
+        CreatureInfo {
+            entry: NULL_ENTRY,
+            ai_name: "NullAI".to_owned(),
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            ..Default::default()
+        },
+    ]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
+    for spell in collected.spells.values() {
+        stores.spells.spells.insert(spell.id, spell.clone());
+    }
+    for (id, row) in &collected.threats {
+        stores.spells.threats.insert(*id, *row);
+    }
+    stores
+}
+
+/// Build a fabricated holder from golden effects (install-order
+/// effects, slot assigned by the push order).
+fn fabricated_holder(spell: u32, caster: ObjectGuid, effects: &[LiveEff]) -> AuraHolder {
+    let mut holder = AuraHolder::new(spell, caster, 60, -1, true, false);
+    for (i, e) in effects.iter().enumerate().take(3) {
+        holder.effects[i] = Some(AuraEffectState {
+            aura_type: e.aura_type,
+            amount: e.amount,
+            base_points: e.amount,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: e.misc,
+            mod_charges: 0,
+        });
+    }
+    holder
+}
+
+/// Live trace machine: the `Map` plus the idx -> guid wiring.
+struct TraceState {
+    map: Map,
+    guids: HashMap<u32, ObjectGuid>,
+    next_idx: u32,
+}
+
+/// Fabricated guid for absent units (kind bits set, never spawned).
+fn absent_guid(is_player: bool) -> ObjectGuid {
+    if is_player {
+        ObjectGuid::new(HighGuid::PLAYER, 9998)
+    } else {
+        ObjectGuid::new(HighGuid::UNIT, 9999)
+    }
+}
+
+impl TraceState {
+    fn guid(&self, idx: u32, is_player: bool, present: bool) -> Result<ObjectGuid, String> {
+        if !present {
+            return Ok(absent_guid(is_player));
+        }
+        self.guids
+            .get(&idx)
+            .copied()
+            .ok_or_else(|| format!("unit {idx} not spawned"))
+    }
+
+    /// Resolve a golden idx to its guid using the step fixture's
+    /// kind/presence (absent units fabricate kind-correct guids).
+    fn resolve(&self, fix: &LiveFix, idx: u32) -> Result<ObjectGuid, String> {
+        let unit = fix
+            .unit(idx)
+            .ok_or_else(|| format!("unit {idx} missing from fixture"))?;
+        self.guid(idx, unit.is_player, unit.present)
+    }
+}
+
+/// Pre-scan one trace's bonus ops for (caster, ap) needs: attack
+/// power is a unit field, so it is installed at setup.
+fn collect_ap(steps: &[Step]) -> Result<HashMap<u32, f32>, String> {
+    let mut out: HashMap<u32, f32> = HashMap::new();
+    for step in steps {
+        if step.op != "bonus" {
+            continue;
+        }
+        let caster = step.nat("caster")?;
+        let ap = step.amount("ap")?;
+        match out.get(&caster) {
+            None => {
+                out.insert(caster, ap);
+            }
+            Some(held) if *held == ap => {}
+            Some(_) => {
+                return Err(format!("{}: caster ap differs across steps", step.here()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_lines)]
+fn setup_trace(
+    ctx: &mut Ctx,
+    trace: &str,
+    steps: &[Step],
+    seed: u64,
+) -> Result<TraceState, String> {
+    let first = steps.first().ok_or_else(|| "empty trace".to_owned())?;
+    let collected = collect_stores(steps)?;
+    let ap_needs = collect_ap(steps)?;
+    let stores = Arc::new(trace_stores(&collected));
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(seed),
+    );
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    let infos = test_infos();
+    let mut guids: HashMap<u32, ObjectGuid> = HashMap::new();
+    // Players first (creature summons need a summoner).
+    for unit in &first.fix.units {
+        if !unit.present || !unit.is_player {
+            continue;
+        }
+        let guid_low = 100 + unit.idx;
+        let player = materialize(guid_low, unit.class, unit.level, &infos);
+        let guid = player.unit.guid();
+        map.add_player(player, &respawns, 0, 0);
+        guids.insert(unit.idx, guid);
+    }
+    let summoner = guids
+        .get(&0)
+        .copied()
+        .unwrap_or_else(|| ObjectGuid::from_raw(0));
+    for unit in &first.fix.units {
+        if !unit.present || unit.is_player {
+            continue;
+        }
+        let entry = if unit.basic { BASIC_ENTRY } else { NULL_ENTRY };
+        let pos = Position::new(unit.x, unit.y, unit.z, 0.0);
+        let guid = map
+            .summon_creature(entry, pos, summoner, 0, 0)
+            .ok_or_else(|| format!("summon unit {} failed", unit.idx))?;
+        guids.insert(unit.idx, guid);
+    }
+    // Exact positions plus unit fields.
+    for unit in &first.fix.units {
+        if !unit.present {
+            continue;
+        }
+        let guid = guids
+            .get(&unit.idx)
+            .copied()
+            .ok_or_else(|| format!("unit {} not spawned", unit.idx))?;
+        if let Some(base) = map.unit_base_mut(guid) {
+            base.world.position = Position::new(unit.x, unit.y, unit.z, 0.0);
+        }
+        if !map.object_set_field(guid, u32::from(offsets::UNIT_FIELD_LEVEL), unit.level) {
+            return Err(format!("unit {}: level write refused", unit.idx));
+        }
+        if !map.object_set_field(
+            guid,
+            u32::from(offsets::UNIT_FIELD_FACTIONTEMPLATE),
+            unit.faction,
+        ) {
+            return Err(format!("unit {}: faction write refused", unit.idx));
+        }
+        if !unit.is_player {
+            // Patch the class byte of BYTES_0 (players carry it from
+            // materialize).
+            let bytes0 = map.unit_value_u32(guid, offsets::UNIT_FIELD_BYTES_0);
+            let patched = (bytes0 & 0xFFFF_00FF) | ((unit.class & 0xFF) << 8);
+            if !map.object_set_field(guid, u32::from(offsets::UNIT_FIELD_BYTES_0), patched) {
+                return Err(format!("unit {}: class write refused", unit.idx));
+            }
+        }
+        if !unit.alive {
+            if let Some(base) = map.unit_base_mut(guid) {
+                base.death_state = DeathState::Dead;
+                base.set_health(0);
+            }
+        } else if let Some(base) = map.unit_base_mut(guid) {
+            // Headroom so every damage trace is non-lethal.
+            base.set_max_health(1000);
+            base.set_health(1000);
+        }
+    }
+    for (caster, ap) in &ap_needs {
+        let guid = guids
+            .get(caster)
+            .ok_or_else(|| format!("ap caster {caster} not spawned"))?;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let bits = *ap as u32;
+        if !map.object_set_field(*guid, u32::from(offsets::UNIT_FIELD_ATTACK_POWER), bits) {
+            return Err(format!("caster {caster}: ap write refused"));
+        }
+    }
+    // Fabricated holders, in golden order.
+    let mut state = TraceState {
+        map,
+        guids,
+        next_idx: 0,
+    };
+    for holder in &first.fix.holders {
+        let unit = state.resolve(&first.fix, holder.unit)?;
+        let caster = state.resolve(&first.fix, holder.caster)?;
+        let fabricated = fabricated_holder(holder.spell, caster, &holder.effects);
+        match state.map.unit_base_mut(unit) {
+            Some(base) => base.auras.push(fabricated),
+            None => return Err(format!("holder unit {} has no base", holder.unit)),
+        }
+    }
+    // C'Thun traces fight the far victim: set the melee victim
+    // directly (no `attack_start`, whose combat entry would add a
+    // zero threat row and perturb the golden tables).
+    if trace.starts_with("live-cthun") {
+        let boss = state.resolve(&first.fix, 10)?;
+        let victim = state.resolve(&first.fix, 3)?;
+        match state.map.creature_mut(boss) {
+            Some(creature) => creature.unit.melee_victim = Some(victim),
+            None => return Err("cthun boss has no creature row".to_owned()),
+        }
+        ctx.hit("cthun-victim-setup", trace.to_owned());
+    }
+    Ok(state)
+}
+
+// Fixture cross-checks: the golden fix must match the real `Map`
+// before every op runs.
+
+/// Exact `f32` equality on bits (no NaN appears in the goldens).
+fn check_bits(ctx: &mut Ctx, here: &str, what: &str, rust: f32, lean: f32) {
+    if rust.to_bits() != lean.to_bits() {
+        ctx.fail(format!(
+            "{here}: {what}: rust {rust} ({:#010x}) != lean {lean} ({:#010x})",
+            rust.to_bits(),
+            lean.to_bits()
+        ));
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_fix(ctx: &mut Ctx, step: &Step, state: &TraceState) {
+    let here = step.here();
+    let fix = &step.fix;
+    for unit in &fix.units {
+        let guid = match state.resolve(fix, unit.idx) {
+            Ok(guid) => guid,
+            Err(err) => {
+                ctx.fail(format!("{here}: {err}"));
+                continue;
+            }
+        };
+        if !unit.present {
+            if state.map.unit_position(guid).is_some() {
+                ctx.fail(format!("{here}: unit {} unexpectedly positioned", unit.idx));
+            }
+            continue;
+        }
+        if guid.is_player() != unit.is_player {
+            ctx.fail(format!(
+                "{here}: unit {}: is_player {} != {}",
+                unit.idx,
+                guid.is_player(),
+                unit.is_player
+            ));
+        }
+        if state.map.unit_is_alive(guid) != unit.alive {
+            ctx.fail(format!(
+                "{here}: unit {}: alive {} != {}",
+                unit.idx,
+                state.map.unit_is_alive(guid),
+                unit.alive
+            ));
+        }
+        match state.map.unit_position(guid) {
+            Some(pos) if pos.x == unit.x && pos.y == unit.y && pos.z == unit.z => {}
+            other => ctx.fail(format!(
+                "{here}: unit {}: position {other:?} != [{}, {}, {}]",
+                unit.idx, unit.x, unit.y, unit.z
+            )),
+        }
+        let bytes0 = state.map.unit_value_u32(guid, offsets::UNIT_FIELD_BYTES_0);
+        let class = (bytes0 >> 8) & 0xFF;
+        if class != unit.class {
+            ctx.fail(format!(
+                "{here}: unit {}: class {class} != {}",
+                unit.idx, unit.class
+            ));
+        }
+        if state.map.unit_level(guid) != unit.level {
+            ctx.fail(format!(
+                "{here}: unit {}: level {} != {}",
+                unit.idx,
+                state.map.unit_level(guid),
+                unit.level
+            ));
+        }
+        let faction = state
+            .map
+            .unit_value_u32(guid, offsets::UNIT_FIELD_FACTIONTEMPLATE);
+        if faction != unit.faction {
+            ctx.fail(format!(
+                "{here}: unit {}: faction {faction} != {}",
+                unit.idx, unit.faction
+            ));
+        }
+        if unit.is_player {
+            if unit.basic {
+                ctx.fail(format!("{here}: unit {}: player marked basic", unit.idx));
+            }
+        } else {
+            match state.map.creatures.get(&guid) {
+                Some(creature) if Map::ai_kind_is_basic(creature) == unit.basic => {}
+                Some(_) => {
+                    ctx.fail(format!("{here}: unit {}: basic kind mismatch", unit.idx));
+                }
+                None => {
+                    ctx.fail(format!("{here}: unit {}: creature row missing", unit.idx));
+                }
+            }
+        }
+    }
+    // Holders, per unit, field-for-field in order.
+    for unit in &fix.units {
+        if !unit.present {
+            continue;
+        }
+        let Ok(guid) = state.resolve(fix, unit.idx) else {
+            continue;
+        };
+        let want: Vec<&LiveHolder> = fix.holders.iter().filter(|h| h.unit == unit.idx).collect();
+        let have = state.map.aura_holders(guid);
+        if have.len() != want.len() {
+            ctx.fail(format!(
+                "{here}: unit {}: {} holders != {}",
+                unit.idx,
+                have.len(),
+                want.len()
+            ));
+            continue;
+        }
+        for (holder, golden) in have.iter().zip(want.iter()) {
+            if holder.spell_id != golden.spell {
+                ctx.fail(format!(
+                    "{here}: unit {}: holder spell {} != {}",
+                    unit.idx, holder.spell_id, golden.spell
+                ));
+            }
+            let caster = match state.resolve(fix, golden.caster) {
+                Ok(guid) => guid,
+                Err(err) => {
+                    ctx.fail(format!("{here}: {err}"));
+                    continue;
+                }
+            };
+            if holder.caster != caster {
+                ctx.fail(format!("{here}: unit {}: holder caster mismatch", unit.idx));
+            }
+            let effects: Vec<&AuraEffectState> = holder.effects.iter().flatten().collect();
+            if effects.len() != golden.effects.len() {
+                ctx.fail(format!(
+                    "{here}: unit {}: {} effects != {}",
+                    unit.idx,
+                    effects.len(),
+                    golden.effects.len()
+                ));
+                continue;
+            }
+            for (effect, golden_eff) in effects.iter().zip(golden.effects.iter()) {
+                if effect.aura_type != golden_eff.aura_type
+                    || effect.misc_value != golden_eff.misc
+                    || effect.amount != golden_eff.amount
+                {
+                    ctx.fail(format!(
+                        "{here}: unit {}: effect {:?}/{}/{} != {}/{}/{}",
+                        unit.idx,
+                        effect.aura_type,
+                        effect.misc_value,
+                        effect.amount,
+                        golden_eff.aura_type,
+                        golden_eff.misc,
+                        golden_eff.amount
+                    ));
+                }
+            }
+        }
+    }
+    // Melee matrix over every ordered present pair.
+    let present: Vec<u32> = fix
+        .units
+        .iter()
+        .filter(|u| u.present)
+        .map(|u| u.idx)
+        .collect();
+    for &a in &present {
+        for &b in &present {
+            if a == b {
+                continue;
+            }
+            let ga = state.resolve(fix, a).expect("checked");
+            let gb = state.resolve(fix, b).expect("checked");
+            let want = fix.melee.contains(&(a, b));
+            if state.map.can_reach_melee(ga, gb) != want {
+                ctx.fail(format!("{here}: melee {a}->{b} != {want}"));
+            }
+        }
+    }
+    for (a, b) in &fix.melee {
+        if !present.contains(a) || !present.contains(b) {
+            ctx.fail(format!(
+                "{here}: melee pair ({a}, {b}) names an absent unit"
+            ));
+        }
+    }
+}
+
+// Op dispatch: every input the model does not compute is
+// cross-checked against the real `Map` before the real call runs.
+
+fn unresolve(state: &TraceState, guid: ObjectGuid) -> Option<u32> {
+    state
+        .guids
+        .iter()
+        .find(|(_, g)| **g == guid)
+        .map(|(i, _)| *i)
+}
+
+fn verdict_rat(step: &Step, key: &str) -> Result<f32, String> {
+    let here = step.here();
+    let val = get(&step.verdict, key).map_err(|err| format!("{here}: {err}"))?;
+    parse_rat_f32(val, key).map_err(|err| format!("{here}: {err}"))
+}
+
+fn verdict_nat(step: &Step, key: &str) -> Result<Option<u32>, String> {
+    let here = step.here();
+    let val = get(&step.verdict, key).map_err(|err| format!("{here}: {err}"))?;
+    as_opt_idx(val, key).map_err(|err| format!("{here}: {err}"))
+}
+
+fn verdict_bool(step: &Step, key: &str) -> Result<bool, String> {
+    let here = step.here();
+    let val = get(&step.verdict, key).map_err(|err| format!("{here}: {err}"))?;
+    as_bool(val, key).map_err(|err| format!("{here}: {err}"))
+}
+
+fn verdict_str(step: &Step, key: &str) -> Result<String, String> {
+    let here = step.here();
+    let val = get(&step.verdict, key).map_err(|err| format!("{here}: {err}"))?;
+    as_str(val, key)
+        .map(str::to_owned)
+        .map_err(|err| format!("{here}: {err}"))
+}
+
+/// Clone an installed spell (the `Map` calls borrow `&mut Map`, so
+/// entries are cloned out of the store first).
+fn installed_spell(state: &TraceState, id: u32, here: &str) -> Result<SpellEntry, String> {
+    state
+        .map
+        .stores
+        .spells
+        .spells
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| format!("{here}: spell {id} not installed"))
+}
+
+/// Cross-check the installed spell row against the golden fields.
+fn check_spell_row(ctx: &mut Ctx, step: &Step, state: &TraceState, golden: &LiveSpell) {
+    let here = step.here();
+    let installed = match installed_spell(state, golden.id, &here) {
+        Ok(spell) => spell,
+        Err(err) => {
+            ctx.fail(err);
+            return;
+        }
+    };
+    if installed.school != golden.school
+        || installed.attributes != golden.attr
+        || installed.attributes_ex != golden.attr_ex
+        || installed.attributes_ex4 != golden.attr_ex4
+    {
+        ctx.fail(format!("{here}: spell {} row drift", golden.id));
+    }
+    for (i, (eff, ta, tb)) in golden.effects.iter().enumerate().take(3) {
+        let have = &installed.effects[i];
+        if have.effect != *eff || have.implicit_target_a != *ta || have.implicit_target_b != *tb {
+            ctx.fail(format!("{here}: spell {} effect[{i}] drift", golden.id));
+        }
+    }
+    if installed.is_positive_spell() != golden.positive {
+        ctx.fail(format!(
+            "{here}: spell {} positivity {} != {}",
+            golden.id,
+            installed.is_positive_spell(),
+            golden.positive
+        ));
+    }
+}
+
+/// Cross-check an installed threat row against the golden row (both
+/// absent is also checked).
+fn check_threat_row(
+    ctx: &mut Ctx,
+    step: &Step,
+    state: &TraceState,
+    spell_id: u32,
+    golden: Option<&ThreatRow>,
+) {
+    let here = step.here();
+    match (state.map.stores.spells.threats.get(&spell_id), golden) {
+        (None, None) => {}
+        (Some(_), None) => ctx.fail(format!(
+            "{here}: threat row {spell_id} unexpectedly present"
+        )),
+        (None, Some(_)) => ctx.fail(format!(
+            "{here}: threat row {spell_id} unexpectedly missing"
+        )),
+        (Some(have), Some(want)) => {
+            check_bits(ctx, &here, "row.threat", have.threat, want.threat);
+            check_bits(ctx, &here, "row.mult", have.multiplier, want.mult);
+            check_bits(ctx, &here, "row.ap", have.ap_bonus, want.ap);
+        }
+    }
+}
+
+fn check_facts(ctx: &mut Ctx, step: &Step, have: &mangos_threat::ThreatSpell, key: &str) {
+    let here = step.here();
+    let verdict = match get(&step.verdict, key) {
+        Ok(val) => val,
+        Err(err) => {
+            ctx.fail(format!("{here}: {err}"));
+            return;
+        }
+    };
+    let (id, mask, no_threat, no_helpful) = match verdict {
+        Json::Null => {
+            ctx.fail(format!("{here}: {key} unexpectedly null"));
+            return;
+        }
+        Json::Obj(obj) => {
+            let id = get(obj, "id").and_then(|v| as_u32(v, "id"));
+            let mask = get(obj, "mask").and_then(|v| as_u32(v, "mask"));
+            let no_threat = get(obj, "no_threat").and_then(|v| as_bool(v, "no_threat"));
+            let no_helpful = get(obj, "no_helpful").and_then(|v| as_bool(v, "no_helpful"));
+            let (Ok(id), Ok(mask), Ok(no_threat), Ok(no_helpful)) =
+                (id, mask, no_threat, no_helpful)
+            else {
+                ctx.fail(format!("{here}: {key} malformed"));
+                return;
+            };
+            (id, mask, no_threat, no_helpful)
+        }
+        _ => {
+            ctx.fail(format!("{here}: {key} malformed"));
+            return;
+        }
+    };
+    if have.id != id
+        || have.school_mask != mask
+        || have.no_threat != no_threat
+        || have.no_helpful_threat != no_helpful
+    {
+        ctx.fail(format!("{here}: {key} facts differ"));
+    }
+}
+
+/// Assert spellmod identity for a fixture (no mod holders installed):
+/// the real `apply_spell_mod` must return its base.
+fn check_spellmod_identity(
+    ctx: &mut Ctx,
+    step: &Step,
+    state: &mut TraceState,
+    caster: ObjectGuid,
+    spell: &SpellEntry,
+    op: u32,
+    base: f32,
+) {
+    let here = step.here();
+    let out = state
+        .map
+        .apply_spell_mod(caster, spell, op, base, true, None);
+    if out.to_bits() != base.to_bits() {
+        ctx.fail(format!(
+            "{here}: spellmod not identity: {out} != {base} (op {op})"
+        ));
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), String> {
+    let here = step.here();
+    match step.op.as_str() {
+        "host_probe" => {
+            let owner = state.resolve(&step.fix, step.nat("owner")?)?;
+            let attacker = state.resolve(&step.fix, step.nat("attacker")?)?;
+            let target = state.resolve(&step.fix, step.nat("target")?)?;
+            let sample = step.amount("sample")?;
+            let mask = step.nat("mask")?;
+            let host = MapThreatHost { map: &state.map };
+            check_bits(
+                ctx,
+                &here,
+                "spellmod",
+                mangos_threat::ThreatHost::spellmod_threat(&host, target, 7, sample),
+                verdict_rat(step, "spellmod")?,
+            );
+            check_bits(
+                ctx,
+                &here,
+                "crit",
+                mangos_threat::ThreatHost::crit_threat_multiplier(&host, target, mask),
+                verdict_rat(step, "crit")?,
+            );
+            check_bits(
+                ctx,
+                &here,
+                "total",
+                mangos_threat::ThreatHost::apply_total_threat_modifier(&host, target, sample, mask),
+                verdict_rat(step, "total")?,
+            );
+            let decision = |d: mangos_threat::AddDecision| match d {
+                mangos_threat::AddDecision::Allow => "allow",
+                mangos_threat::AddDecision::Reject => "reject",
+                mangos_threat::AddDecision::ZeroedAssist => "zeroed",
+            };
+            let add_f = decision(mangos_threat::ThreatHost::add_gate(
+                &host, owner, target, false,
+            ));
+            if add_f != verdict_str(step, "add_f")? {
+                ctx.fail(format!("{here}: add_f {add_f} mismatch"));
+            }
+            let add_t = decision(mangos_threat::ThreatHost::add_gate(
+                &host, owner, target, true,
+            ));
+            if add_t != verdict_str(step, "add_t")? {
+                ctx.fail(format!("{here}: add_t {add_t} mismatch"));
+            }
+            if mangos_threat::ThreatHost::direct_gate(&host, owner, target)
+                != verdict_bool(step, "direct")?
+            {
+                ctx.fail(format!("{here}: direct mismatch"));
+            }
+            if mangos_threat::ThreatHost::is_gamemaster_player(&host, target)
+                != verdict_bool(step, "gm")?
+            {
+                ctx.fail(format!("{here}: gm mismatch"));
+            }
+            if mangos_threat::ThreatHost::refresh_online(&host, owner, target)
+                != verdict_bool(step, "refresh")?
+            {
+                ctx.fail(format!("{here}: refresh mismatch"));
+            }
+            let pet = mangos_threat::ThreatHost::pet_owner_to_register(&host, owner, target)
+                .and_then(|p| unresolve(state, p));
+            if pet != verdict_nat(step, "pet")? {
+                ctx.fail(format!("{here}: pet {pet:?} mismatch"));
+            }
+            if mangos_threat::ThreatHost::out_of_threat_area(&host, attacker, target)
+                != verdict_bool(step, "out")?
+            {
+                ctx.fail(format!("{here}: out mismatch"));
+            }
+            if mangos_threat::ThreatHost::valid_attack_target(&host, attacker, target)
+                != verdict_bool(step, "valid")?
+            {
+                ctx.fail(format!("{here}: valid mismatch"));
+            }
+            if mangos_threat::ThreatHost::low_priority_target(&host, attacker, target)
+                != verdict_bool(step, "low")?
+            {
+                ctx.fail(format!("{here}: low mismatch"));
+            }
+            if mangos_threat::ThreatHost::can_reach_with_melee(&host, attacker, target)
+                != verdict_bool(step, "melee")?
+            {
+                ctx.fail(format!("{here}: melee mismatch"));
+            }
+            let faction = get(&step.verdict, "faction")
+                .ok()
+                .and_then(|v| as_u32(v, "faction").ok());
+            if Some(mangos_threat::ThreatHost::faction_id(&host, target)) != faction {
+                ctx.fail(format!("{here}: faction mismatch"));
+            }
+        }
+        "live_add" => {
+            let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            state
+                .map
+                .add_threat(creature, victim, step.amount("amount")?);
+        }
+        "live_add_full" => {
+            let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let amount = step.amount("amount")?;
+            let crit = step.boolean("crit")?;
+            let golden = step.spell("spell")?;
+            let assist = step.boolean("assist")?;
+            check_spell_row(ctx, step, state, &golden);
+            let spell = installed_spell(state, golden.id, &here)?;
+            let facts = Map::threat_spell_for(&spell);
+            check_facts(ctx, step, &facts, "facts");
+            state.map.add_threat_full(
+                creature,
+                victim,
+                amount,
+                crit,
+                facts.school_mask,
+                &facts,
+                assist,
+            );
+        }
+        "spell_facts" => {
+            let golden = step.spell("spell")?;
+            let crit = step.boolean("crit")?;
+            check_spell_row(ctx, step, state, &golden);
+            let spell = installed_spell(state, golden.id, &here)?;
+            let (facts, crit_out) = Map::spell_threat_facts(&spell, crit);
+            check_facts(ctx, step, &facts, "facts");
+            if crit_out != verdict_bool(step, "crit")? {
+                ctx.fail(format!("{here}: crit passthrough mismatch"));
+            }
+        }
+        "spell_threat_row" => {
+            let spell_id = step.nat("spell_id")?;
+            let golden = step.threat_row("row")?;
+            check_threat_row(ctx, step, state, spell_id, golden.as_ref());
+            let entry = state.map.spell_threat_entry(spell_id);
+            match (entry, &golden) {
+                (None, None) => {}
+                (Some(_), None) => {
+                    ctx.fail(format!("{here}: entry unexpectedly present"));
+                }
+                (None, Some(_)) => {
+                    ctx.fail(format!("{here}: entry unexpectedly missing"));
+                }
+                (Some(have), Some(want)) => {
+                    check_bits(ctx, &here, "entry.threat", have.threat, want.threat);
+                    check_bits(ctx, &here, "entry.mult", have.multiplier, want.mult);
+                    check_bits(ctx, &here, "entry.ap", have.ap_bonus, want.ap);
+                }
+            }
+            check_bits(
+                ctx,
+                &here,
+                "multiplier",
+                state.map.spell_threat_multiplier(spell_id),
+                verdict_rat(step, "multiplier")?,
+            );
+        }
+        "heal" => {
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let gain = step.amount("gain")?;
+            let golden = step.spell("spell")?;
+            let row = step.threat_row("row")?;
+            check_spell_row(ctx, step, state, &golden);
+            check_threat_row(ctx, step, state, golden.id, row.as_ref());
+            let spell = installed_spell(state, golden.id, &here)?;
+            check_spellmod_identity(ctx, step, state, caster, &spell, spellmod::THREAT, gain);
+            state.map.heal_threat_assist(caster, victim, gain, &spell);
+        }
+        "periodic" => {
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let gain = step.amount("gain")?;
+            let golden = step.spell("spell")?;
+            let row = step.threat_row("row")?;
+            check_spell_row(ctx, step, state, &golden);
+            check_threat_row(ctx, step, state, golden.id, row.as_ref());
+            let spell = installed_spell(state, golden.id, &here)?;
+            check_spellmod_identity(ctx, step, state, caster, &spell, spellmod::THREAT, gain);
+            state
+                .map
+                .periodic_tick_threat_assist(caster, victim, gain, &spell);
+        }
+        "assist" => {
+            let healer = state.resolve(&step.fix, step.nat("healer")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let threat = step.amount("threat")?;
+            let golden = step.spell("spell")?;
+            check_spell_row(ctx, step, state, &golden);
+            let spell = installed_spell(state, golden.id, &here)?;
+            state.map.assist_threat(healer, victim, threat, &spell);
+        }
+        "damage" => {
+            let attacker = state.resolve(&step.fix, step.nat("attacker")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let dmg = step.nat("dmg")?;
+            let golden_spell = step.spell_opt("spell")?;
+            let crit = step.boolean("crit")?;
+            let row = step.threat_row("row")?;
+            // Gate inputs, one by one (the table diff proves the
+            // composed outcome).
+            let victim_unit = step.fix.unit(step.nat("victim")?).expect("resolved");
+            if victim.is_creature() == victim_unit.is_player {
+                ctx.fail(format!("{here}: victim kind mismatch"));
+            }
+            if (attacker == victim) != (step.nat("attacker")? == step.nat("victim")?) {
+                ctx.fail(format!("{here}: self-attack flag mismatch"));
+            }
+            let threat_spell = match &golden_spell {
+                None => None,
+                Some(golden) => {
+                    check_spell_row(ctx, step, state, golden);
+                    check_threat_row(ctx, step, state, golden.id, row.as_ref());
+                    let spell = installed_spell(state, golden.id, &here)?;
+                    #[allow(clippy::cast_precision_loss)]
+                    let base = dmg as f32;
+                    check_spellmod_identity(
+                        ctx,
+                        step,
+                        state,
+                        attacker,
+                        &spell,
+                        spellmod::THREAT,
+                        base,
+                    );
+                    Some((Map::threat_spell_for(&spell), crit))
+                }
+            };
+            state
+                .map
+                .deal_damage_school(attacker, victim, dmg, false, 0, threat_spell);
+            // All damage traces are non-lethal by authorship.
+            if !state.map.unit_is_alive(victim) {
+                ctx.fail(format!("{here}: damage unexpectedly lethal"));
+            }
+        }
+        "bonus" => {
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            let golden = step.spell("spell")?;
+            let row = step.threat_row("row")?;
+            let ap = step.amount("ap")?;
+            let victims = step.nat_list("victims")?;
+            check_spell_row(ctx, step, state, &golden);
+            check_threat_row(ctx, step, state, golden.id, row.as_ref());
+            let spell = installed_spell(state, golden.id, &here)?;
+            // The slot read: `spell_meleedamage(dmg_class)` (spells.rs
+            // is private to its module, so the one-line predicate is
+            // replicated here and the composed amount is proven by
+            // the table diff).
+            let ranged =
+                spell.dmg_class == dmg_class::MELEE || spell.dmg_class == dmg_class::RANGED;
+            check_bits(
+                ctx,
+                &here,
+                "ap",
+                state.map.caster_attack_power(caster, ranged),
+                ap,
+            );
+            let amount = match &row {
+                None => 0.0,
+                Some(row) => row.threat + row.ap * ap,
+            };
+            if amount != 0.0 {
+                check_spellmod_identity(ctx, step, state, caster, &spell, spellmod::THREAT, amount);
+            }
+            let victims: Vec<ObjectGuid> = victims
+                .iter()
+                .map(|v| state.resolve(&step.fix, *v))
+                .collect::<Result<_, _>>()?;
+            state.map.handle_threat_spells(caster, &spell, &victims);
+        }
+        "total_mod" => {
+            let hated = state.resolve(&step.fix, step.nat("hated")?)?;
+            let mask = step.nat("mask")?;
+            check_bits(
+                ctx,
+                &here,
+                "total_mod",
+                state.map.total_threat_modifier(hated, mask),
+                verdict_rat(step, "rat")?,
+            );
+        }
+        "crit_mult" => {
+            let hated = state.resolve(&step.fix, step.nat("hated")?)?;
+            let mask = step.nat("mask")?;
+            let host = MapThreatHost { map: &state.map };
+            check_bits(
+                ctx,
+                &here,
+                "crit_mult",
+                mangos_threat::ThreatHost::crit_threat_multiplier(&host, hated, mask),
+                verdict_rat(step, "rat")?,
+            );
+        }
+        "fanout_total" => {
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            state.map.total_threat_aura_fanout(
+                victim,
+                caster,
+                step.amount("amount")?,
+                step.boolean("apply")?,
+            );
+        }
+        "aura_apply" => {
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let golden = step.spell("spell")?;
+            let effects = step.effects("effects")?;
+            let spell = installed_spell(state, golden.id, &here)?;
+            let pre = state.map.aura_holders(victim);
+            if pre
+                .iter()
+                .any(|h| h.spell_id == spell.id && h.caster == caster)
+            {
+                ctx.fail(format!(
+                    "{here}: aura already held (would refresh, not apply)"
+                ));
+            }
+            state
+                .map
+                .apply_spell_aura(caster, &spell, victim, None, [None, None, None]);
+            // The built holder must match the golden effects
+            // field-for-field, in slot order.
+            let post = state.map.aura_holders(victim);
+            if post.len() == pre.len() + 1 {
+                let built = post.last().expect("count checked");
+                if built.spell_id != spell.id || built.caster != caster {
+                    ctx.fail(format!("{here}: built holder identity mismatch"));
+                }
+                let built_effects: Vec<&AuraEffectState> = built.effects.iter().flatten().collect();
+                if built_effects.len() == effects.len() {
+                    for (have, want) in built_effects.iter().zip(effects.iter()) {
+                        if have.aura_type != want.aura_type
+                            || have.misc_value != want.misc
+                            || have.amount != want.amount
+                        {
+                            ctx.fail(format!("{here}: built effect mismatch"));
+                        }
+                    }
+                } else {
+                    ctx.fail(format!(
+                        "{here}: built {} effects != {}",
+                        built_effects.len(),
+                        effects.len()
+                    ));
+                }
+            } else {
+                ctx.fail(format!(
+                    "{here}: holder count {} != {} + 1",
+                    post.len(),
+                    pre.len()
+                ));
+            }
+        }
+        "aura_remove" => {
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            let spell_id = step.nat("spell")?;
+            let effects = step.effects("effects")?;
+            let fabricated = fabricated_holder(spell_id, caster, &effects);
+            let pre = state.map.aura_holders(victim).len();
+            match state.map.unit_base_mut(victim) {
+                Some(base) => base.auras.push(fabricated),
+                None => return Err(format!("{here}: victim has no unit base")),
+            }
+            state.map.remove_aura_at(victim, pre);
+            if state.map.aura_holders(victim).len() != pre {
+                ctx.fail(format!("{here}: holder not removed"));
+            }
+        }
+        "reset" => {
+            let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            state.map.do_reset_threat(creature);
+        }
+        "script_pct" => {
+            let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            state
+                .map
+                .modify_threat_percent_of(creature, victim, step.percent("percent")?);
+        }
+        "purge" => {
+            let player = state.resolve(&step.fix, step.nat("player")?)?;
+            state.map.bg_purge_player_threat(player);
+        }
+        "kill" => {
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let killer = match step.opt_nat("killer")? {
+                None => None,
+                Some(k) => Some(state.resolve(&step.fix, k)?),
+            };
+            state.map.kill_unit(victim, killer);
+            if state.map.unit_is_alive(victim) {
+                ctx.fail(format!("{here}: victim unexpectedly alive after kill"));
+            }
+        }
+        "evade" => {
+            let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            state.map.enter_evade_mode(creature);
+            if !state.map.ai.get(&creature).is_some_and(|ai| ai.evading) {
+                ctx.fail(format!("{here}: creature unexpectedly not evading"));
+            }
+        }
+        "delete_list" => {
+            let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            state.map.delete_threat_list(creature);
+        }
+        "select_live" => {
+            let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            let rust = state
+                .map
+                .get_hostile_target(creature)
+                .and_then(|v| unresolve(state, v));
+            // A missing table selects none without creating one (the
+            // state diff proves no table appears).
+            if rust != verdict_nat(step, "victim")? {
+                ctx.fail(format!("{here}: select_live {rust:?} mismatch"));
+            }
+        }
+        "taunt_casters" => {
+            let unit = state.resolve(&step.fix, step.nat("unit")?)?;
+            let rust: Vec<Option<u32>> = state
+                .map
+                .taunt_aura_casters(unit)
+                .iter()
+                .map(|c| unresolve(state, *c))
+                .collect();
+            // The verdict carries the casters, not the inputs.
+            let val = get(&step.verdict, "casters").map_err(|err| format!("{here}: {err}"))?;
+            let want = as_arr(val, "casters")
+                .map_err(|err| format!("{here}: {err}"))?
+                .iter()
+                .map(|v| as_u32(v, "casters"))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| format!("{here}: {err}"))?;
+            let want: Vec<Option<u32>> = want.into_iter().map(Some).collect();
+            if rust != want {
+                ctx.fail(format!("{here}: taunt casters {rust:?} != {want:?}"));
+            }
+        }
+        "cthun" => {
+            let boss = state.resolve(&step.fix, step.nat("boss")?)?;
+            let targetable = step.nat_list("targetable")?;
+            let melee = step.nat_list("melee")?;
+            // Head preconditions, each cross-checked.
+            let victim = state.resolve(&step.fix, 3)?;
+            if state.map.unit_victim(boss) != Some(victim) {
+                ctx.fail(format!("{here}: boss melee victim is not P3"));
+            }
+            if state.map.can_reach_melee(boss, victim) {
+                ctx.fail(format!("{here}: boss unexpectedly reaches P3"));
+            }
+            if state.map.bot_casting_spell(boss).is_some() {
+                ctx.fail(format!("{here}: boss unexpectedly casting"));
+            }
+            for caster in state.map.taunt_aura_casters(boss) {
+                let idx = unresolve(state, caster);
+                let want_t = idx.is_some_and(|i| targetable.contains(&i));
+                if state.map.unit_targetable_by(caster, boss) != want_t {
+                    ctx.fail(format!("{here}: targetable mismatch for {idx:?}"));
+                }
+                let want_m = idx.is_some_and(|i| melee.contains(&i));
+                if state.map.can_reach_melee(boss, caster) != want_m {
+                    ctx.fail(format!("{here}: melee mismatch for {idx:?}"));
+                }
+            }
+            let ret = state.map.cthun_update_melee_for_tests(boss);
+            if ret != verdict_bool(step, "ret")? {
+                ctx.fail(format!("{here}: cthun ret {ret} mismatch"));
+            }
+            let winner = state
+                .map
+                .unit_victim(boss)
+                .and_then(|v| unresolve(state, v));
+            if winner != verdict_nat(step, "winner")? {
+                ctx.fail(format!("{here}: cthun winner {winner:?} mismatch"));
+            }
+        }
+        "flat_effect" => {
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let raw = step.input("spell")?;
+            let golden = parse_flat_spell(raw, "spell").map_err(|err| format!("{here}: {err}"))?;
+            let spell = installed_spell(state, golden.id, &here)?;
+            // The dieless value is exactly the base points; the real
+            // computation must agree bit-for-bit.
+            let caster_level = state.map.unit_level(caster);
+            #[allow(clippy::cast_precision_loss)]
+            let want = golden.base_points as f32;
+            let value =
+                state
+                    .map
+                    .effect_value_bp(&spell, 0, caster_level, None, Some(caster), None);
+            check_bits(ctx, &here, "flat value", value, want);
+            state.map.apply_effects(
+                caster,
+                caster,
+                caster_level,
+                &spell,
+                victim,
+                None,
+                Some(victim),
+                None,
+                None,
+                [None, None, None],
+                None,
+                0,
+                0,
+                None,
+                1.0,
+            );
+        }
+        other => return Err(format!("{here}: unknown op '{other}'")),
+    }
+    Ok(())
+}
+
+// Post-state diff: the live table set must equal the golden manager
+// set exactly (no more, no fewer), and every table diffs fully.
+
+fn check_state(ctx: &mut Ctx, step: &Step, state: &TraceState) {
+    let here = step.here();
+    // Golden owners -> guids.
+    let mut want: HashMap<ObjectGuid, &ExpManager> = HashMap::new();
+    for lean in &step.managers {
+        match state.resolve(&step.fix, lean.owner) {
+            Ok(guid) => {
+                want.insert(guid, lean);
+            }
+            Err(err) => ctx.fail(format!("{here}: {err}")),
+        }
+    }
+    // Live tables: every AI entry carries one.
+    let mut have: HashMap<ObjectGuid, u32> = HashMap::new();
+    for guid in state.map.ai.keys() {
+        match unresolve(state, *guid) {
+            Some(idx) => {
+                have.insert(*guid, idx);
+            }
+            None => ctx.fail(format!("{here}: ai entry for unknown guid {guid:?}")),
+        }
+    }
+    for guid in want.keys() {
+        if !have.contains_key(guid) {
+            ctx.fail(format!("{here}: table {guid:?} missing"));
+        }
+    }
+    for (guid, idx) in &have {
+        if !want.contains_key(guid) {
+            ctx.fail(format!("{here}: unexpected table for unit {idx}"));
+        }
+    }
+    for (guid, lean) in &want {
+        let Some(ai) = state.map.ai.get(guid) else {
+            continue;
+        };
+        let rust = &ai.threat;
+        let victim = rust.current_victim().and_then(|v| unresolve(state, v));
+        if victim != lean.victim {
+            ctx.fail(format!(
+                "{here}: unit {}: victim {victim:?} != {:?}",
+                lean.owner, lean.victim
+            ));
+        }
+        if rust.is_dirty() != lean.dirty {
+            ctx.fail(format!(
+                "{here}: unit {}: dirty {} != {}",
+                lean.owner,
+                rust.is_dirty(),
+                lean.dirty
+            ));
+        }
+        if rust.threat_list().len() != lean.online.len() {
+            ctx.fail(format!(
+                "{here}: unit {}: online len {} != {}",
+                lean.owner,
+                rust.threat_list().len(),
+                lean.online.len()
+            ));
+        }
+        for (i, (row, exp)) in rust
+            .threat_list()
+            .iter()
+            .zip(lean.online.iter())
+            .enumerate()
+        {
+            check_row(
+                ctx,
+                &here,
+                state,
+                &format!("unit {} online[{i}]", lean.owner),
+                row,
+                exp,
+            );
+        }
+        if rust.offline_list().len() != lean.offline.len() {
+            ctx.fail(format!(
+                "{here}: unit {}: offline len {} != {}",
+                lean.owner,
+                rust.offline_list().len(),
+                lean.offline.len()
+            ));
+        }
+        for (i, (row, exp)) in rust
+            .offline_list()
+            .iter()
+            .zip(lean.offline.iter())
+            .enumerate()
+        {
+            check_row(
+                ctx,
+                &here,
+                state,
+                &format!("unit {} offline[{i}]", lean.owner),
+                row,
+                exp,
+            );
+        }
+    }
+}
+
+fn check_row(
+    ctx: &mut Ctx,
+    here: &str,
+    state: &TraceState,
+    what: &str,
+    rust: &mangos_threat::HostileRef,
+    lean: &ExpRef,
+) {
+    if unresolve(state, rust.target()) != Some(lean.target) {
+        ctx.fail(format!(
+            "{here}: {what}: target {:?} != {}",
+            unresolve(state, rust.target()),
+            lean.target
+        ));
+    }
+    check_bits(
+        ctx,
+        here,
+        &format!("{what}.threat"),
+        rust.threat(),
+        lean.threat,
+    );
+    check_bits(
+        ctx,
+        here,
+        &format!("{what}.temp"),
+        rust.temp_modifier(),
+        lean.temp,
+    );
+    if rust.online() != lean.online {
+        ctx.fail(format!(
+            "{here}: {what}: online {} != {}",
+            rust.online(),
+            lean.online
+        ));
+    }
+    if rust.accessible() != lean.accessible {
+        ctx.fail(format!(
+            "{here}: {what}: accessible {} != {}",
+            rust.accessible(),
+            lean.accessible
+        ));
+    }
+}
+
+// Behavior pins: every trace must run (static list, so a deleted
+// trace fails), plus value pins on the highest-value arms.
+
+/// All live traces (kept in sync with `ThreatGen.liveTraces`).
+const TRACE_PINS: &[&str] = &[
+    "live-host-gates",
+    "live-host-dead",
+    "live-host-melee",
+    "live-host-crit",
+    "live-add-basic",
+    "live-add-gates",
+    "live-add-dead",
+    "live-add-full",
+    "live-spell-facts",
+    "live-threat-rows",
+    "live-heal-half",
+    "live-heal-paladin",
+    "live-heal-mult",
+    "live-heal-gates",
+    "live-heal-dead-caster",
+    "live-heal-dead-victim",
+    "live-periodic",
+    "live-periodic-dead",
+    "live-assist-divide",
+    "live-assist-dead-hater",
+    "live-assist-gates",
+    "live-assist-dead-healer",
+    "live-assist-dead-victim",
+    "live-dmg-white",
+    "live-dmg-spell",
+    "live-dmg-crit",
+    "live-dmg-gates",
+    "live-dmg-dead",
+    "live-dmg-nonbasic",
+    "live-bonus-pos",
+    "live-bonus-neg",
+    "live-bonus-mixed",
+    "live-bonus-gates",
+    "live-bonus-dead",
+    "live-bonus-ap",
+    "live-totalmod-gates",
+    "live-totalmod-single",
+    "live-totalmod-first-school",
+    "live-totalmod-multi",
+    "live-totalmod-shroud",
+    "live-totalmod-eye",
+    "live-totalmod-shroud61",
+    "live-totalmod-nobump",
+    "live-totalmod-nobump-other",
+    "live-totalmod-nomatch",
+    "live-totalmod-wrongtype",
+    "live-crit-none",
+    "live-crit-single",
+    "live-crit-misc",
+    "live-crit-multi",
+    "live-crit-wrongtype",
+    "live-fanout-lifecycle",
+    "live-fanout-nonplayer",
+    "live-fanout-dead-victim",
+    "live-fanout-dead-caster",
+    "live-aura-apply",
+    "live-aura-apply-two",
+    "live-aura-remove",
+    "live-reset",
+    "live-script-pct",
+    "live-purge",
+    "live-kill-victim",
+    "live-evade",
+    "live-delete-list",
+    "live-select-basic",
+    "live-select-dead-front",
+    "live-select-same-kind",
+    "live-select-taunt-ignored",
+    "live-select-far-130",
+    "live-select-melee-111",
+    "live-select-missing",
+    "live-taunt-casters",
+    "live-cthun-winner",
+    "live-cthun-skip-far",
+    "live-cthun-skip-dead",
+    "live-flat-creature",
+    "live-flat-player",
+];
+
+/// Value pins: (trace, op) occurrence plus the named behavior they
+/// highlight (the full diffs prove the values).
+const VALUE_PINS: &[(&str, &str, &str)] = &[
+    ("host-absent-arms", "live-host-gates", "host_probe"),
+    ("host-dead-arms", "live-host-dead", "host_probe"),
+    ("host-same-kind-invalid", "live-host-melee", "host_probe"),
+    ("host-crit-misc", "live-host-crit", "host_probe"),
+    ("ensure-absent-noop", "live-add-gates", "live_add"),
+    ("add-dead-reject", "live-add-dead", "live_add"),
+    ("addfull-nothreat", "live-add-full", "live_add_full"),
+    ("facts-exc10", "live-spell-facts", "spell_facts"),
+    ("row-default", "live-threat-rows", "spell_threat_row"),
+    ("heal-half", "live-heal-half", "heal"),
+    ("heal-paladin-quarter", "live-heal-paladin", "heal"),
+    ("heal-mult", "live-heal-mult", "heal"),
+    ("heal-gates", "live-heal-gates", "heal"),
+    ("periodic-flat-half", "live-periodic", "periodic"),
+    ("periodic-dead-inner-drop", "live-periodic-dead", "periodic"),
+    ("assist-divide", "live-assist-divide", "assist"),
+    (
+        "assist-dead-hater-divisor",
+        "live-assist-dead-hater",
+        "assist",
+    ),
+    ("assist-no-zero-link", "live-assist-gates", "assist"),
+    ("dmg-white", "live-dmg-white", "damage"),
+    ("dmg-spell", "live-dmg-spell", "damage"),
+    ("dmg-crit", "live-dmg-crit", "damage"),
+    ("dmg-gates", "live-dmg-gates", "damage"),
+    ("dmg-nonbasic", "live-dmg-nonbasic", "damage"),
+    ("bonus-pos", "live-bonus-pos", "bonus"),
+    ("bonus-neg", "live-bonus-neg", "bonus"),
+    ("bonus-mixed-arm", "live-bonus-mixed", "bonus"),
+    ("bonus-gates", "live-bonus-gates", "bonus"),
+    ("bonus-ap", "live-bonus-ap", "bonus"),
+    ("totalmod-gates", "live-totalmod-gates", "total_mod"),
+    (
+        "totalmod-first-school",
+        "live-totalmod-first-school",
+        "total_mod",
+    ),
+    ("totalmod-shroud", "live-totalmod-shroud", "total_mod"),
+    ("totalmod-eye", "live-totalmod-eye", "total_mod"),
+    ("totalmod-shroud61", "live-totalmod-shroud61", "total_mod"),
+    ("crit-misc-filter", "live-crit-misc", "crit_mult"),
+    ("fanout-lifecycle", "live-fanout-lifecycle", "fanout_total"),
+    ("fanout-nonplayer", "live-fanout-nonplayer", "fanout_total"),
+    ("aura-apply-capture", "live-aura-apply", "aura_apply"),
+    ("aura-apply-two-order", "live-aura-apply-two", "aura_apply"),
+    ("aura-remove-restore", "live-aura-remove", "aura_remove"),
+    ("reset-mixed", "live-reset", "reset"),
+    ("script-pct-missing", "live-script-pct", "script_pct"),
+    ("purge-multi", "live-purge", "purge"),
+    ("kill-identity", "live-kill-victim", "kill"),
+    ("evade-wipe", "live-evade", "evade"),
+    ("delete-list-dirty", "live-delete-list", "delete_list"),
+    ("select-basic", "live-select-basic", "select_live"),
+    (
+        "select-dead-front-abort",
+        "live-select-dead-front",
+        "select_live",
+    ),
+    ("select-same-kind", "live-select-same-kind", "select_live"),
+    (
+        "select-taunt-ignored",
+        "live-select-taunt-ignored",
+        "select_live",
+    ),
+    ("select-far-130-keep", "live-select-far-130", "select_live"),
+    ("select-melee-111", "live-select-melee-111", "select_live"),
+    ("select-missing", "live-select-missing", "select_live"),
+    ("taunt-casters-order", "live-taunt-casters", "taunt_casters"),
+    ("cthun-winner", "live-cthun-winner", "cthun"),
+    ("cthun-skip-far", "live-cthun-skip-far", "cthun"),
+    ("cthun-skip-dead", "live-cthun-skip-dead", "cthun"),
+    ("flat-creature", "live-flat-creature", "flat_effect"),
+    ("flat-player-noop", "live-flat-player", "flat_effect"),
+];
+
+fn record_pins(ctx: &mut Ctx, step: &Step) {
+    for (pin, trace, op) in VALUE_PINS {
+        if *trace == step.trace && *op == step.op {
+            ctx.hit(pin, step.here());
+        }
+    }
+}
+
+fn check_pins(ctx: &mut Ctx) {
+    for trace in TRACE_PINS {
+        let hits = ctx.pins.get(*trace).map_or(0, Vec::len);
+        if hits == 0 {
+            ctx.fail(format!("pin missing: trace '{trace}' never ran"));
+        }
+    }
+    for (pin, _, _) in VALUE_PINS {
+        let hits = ctx.pins.get(*pin).map_or(0, Vec::len);
+        if hits == 0 {
+            ctx.fail(format!("pin missing: '{pin}' never hit"));
+        }
+    }
+}
+
+// Driver: grouped replay plus the oracle stability leg.
+
+/// Replay one trace: setup from the full step list (stores
+/// pre-scan), then cross-check + run + diff per step in order.
+fn check_trace(ctx: &mut Ctx, trace: &str, steps: &[Step], seed: u64) {
+    if !TRACE_PINS.contains(&trace) {
+        ctx.fail(format!("unknown trace '{trace}'"));
+        return;
+    }
+    let mut state = match setup_trace(ctx, trace, steps, seed) {
+        Ok(state) => state,
+        Err(err) => {
+            ctx.fail(format!("{trace}: setup: {err}"));
+            return;
+        }
+    };
+    for step in steps {
+        let here = step.here();
+        if step.idx != state.next_idx {
+            ctx.fail(format!(
+                "{here}: step {} out of order (want {})",
+                step.idx, state.next_idx
+            ));
+            return;
+        }
+        check_fix(ctx, step, &state);
+        if let Err(err) = run_op(ctx, step, &mut state) {
+            ctx.fail(err);
+            return;
+        }
+        check_state(ctx, step, &state);
+        record_pins(ctx, step);
+        let trace_pin: &'static str = TRACE_PINS
+            .iter()
+            .copied()
+            .find(|t| *t == step.trace)
+            .expect("trace checked");
+        ctx.hit(trace_pin, here);
+        state.next_idx += 1;
+    }
+}
+
+fn golden_path() -> PathBuf {
+    if let Ok(path) = std::env::var("AZEROTH_GOLDENS") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../lean/goldens/threat.jsonl")
+}
+
+fn oracle_path() -> PathBuf {
+    if let Ok(path) = std::env::var("AZEROTH_ORACLE_BIN") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../lean/.lake/build/bin/oracle")
+}
+
+fn check_stability(ctx: &mut Ctx, golden_bytes: &[u8]) {
+    let path = oracle_path();
+    if !path.exists() {
+        if std::env::var("AZEROTH_ORACLE_REQUIRED").as_deref() == Ok("1") {
+            ctx.fail("oracle binary absent with AZEROTH_ORACLE_REQUIRED=1".to_owned());
+        } else {
+            eprintln!("threat oracle: binary absent, stability leg skipped");
+        }
+        return;
+    }
+    let output = match Command::new(&path).arg("threat").output() {
+        Ok(output) => output,
+        Err(err) => {
+            return ctx.fail(format!("oracle threat failed: {err}"));
+        }
+    };
+    if !output.status.success() {
+        return ctx.fail(format!(
+            "oracle threat exit {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    if output.stdout.as_slice() != golden_bytes {
+        ctx.fail(format!(
+            "oracle threat output differs from goldens ({} vs {} bytes)",
+            output.stdout.len(),
+            golden_bytes.len()
+        ));
+    }
+}
+
+#[test]
+fn lean_threat_live_traces_match_rust() {
+    let path = golden_path();
+    let bytes = std::fs::read(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    let text =
+        String::from_utf8(bytes.clone()).unwrap_or_else(|err| panic!("goldens not UTF-8: {err}"));
+    let mut ctx = Ctx {
+        failures: Vec::new(),
+        pins: BTreeMap::new(),
+    };
+    // Group live lines by trace, preserving file order.
+    let mut groups: HashMap<String, Vec<Step>> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut total: u32 = 0;
+    let mut count: u32 = 0;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        total += 1;
+        let val = match parse_line(line) {
+            Ok(val) => val,
+            Err(err) => {
+                ctx.fail(format!("line {total}: {err}"));
+                continue;
+            }
+        };
+        let side = as_obj(&val, "line")
+            .ok()
+            .and_then(|o| o.get("in"))
+            .and_then(|i| as_obj(i, "in").ok())
+            .and_then(|i| i.get("side"));
+        let Some(Json::Str(side)) = side else {
+            ctx.fail(format!("line {total}: missing side"));
+            continue;
+        };
+        if side != "live" {
+            continue;
+        }
+        match parse_step(&val) {
+            Ok(step) => {
+                if !groups.contains_key(&step.trace) {
+                    order.push(step.trace.clone());
+                }
+                groups.entry(step.trace.clone()).or_default().push(step);
+            }
+            Err(err) => ctx.fail(format!("line {total}: {err}")),
+        }
+        count += 1;
+    }
+    if total != EXPECTED_TOTAL_LINES {
+        ctx.fail(format!(
+            "total lines {total} != EXPECTED_TOTAL_LINES {EXPECTED_TOTAL_LINES}"
+        ));
+    }
+    if count != EXPECTED_LIVE_STEPS {
+        ctx.fail(format!(
+            "live steps {count} != EXPECTED_LIVE_STEPS {EXPECTED_LIVE_STEPS}"
+        ));
+    }
+    for (i, trace) in order.iter().enumerate() {
+        let steps = groups.get(trace).expect("grouped");
+        #[allow(clippy::cast_possible_truncation)]
+        check_trace(&mut ctx, trace, steps, 0x5EED_0000 + i as u64);
+    }
+    check_stability(&mut ctx, &bytes);
+    check_pins(&mut ctx);
+    for failure in &ctx.failures {
+        eprintln!("FAIL {failure}");
+    }
+    eprintln!(
+        "threat live DRT: {count} steps, {} pins hit",
+        ctx.pins.len()
+    );
+    assert!(
+        ctx.failures.is_empty(),
+        "{} threat live oracle failures",
+        ctx.failures.len()
+    );
+}
