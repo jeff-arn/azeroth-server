@@ -913,7 +913,7 @@ DBC (`raceIsAlliance`); -20 float-precision idealization
 (HonorCore/HonorGain headers — exact `Rat` + DRT tolerance, XP IDEAL
 precedent).
 
-Unresolved: U-HON-1 AV-rep BG-side coverage [JEF-335 verdict JEF-471: NOT ADJUDICATED — in no slice, needs routing]; U-HON-2 C++ `%.1f` tie behavior [verdict: NOT ADJUDICATED — in no slice, needs routing]; U-HON-3 ChrRaces TeamID bytes
+Unresolved: U-HON-1 AV-rep BG-side [JEF-335 verdict JEF-491: CONFIRM EXC-HON-14 — av_on_kill_player only decrements score, no Rust path records AV +1 rep (stronger: absent from every Rust path); honor.rs header claim contradicted by BG-side bodies both sides]; U-HON-2 `%.1f` ties [verdict: SPLIT — (a) 309-396 PIN decidable-from-code (no %.1f there; default ostream vs Display, cosmetic, EXC-HON-12); (b) real %.1f SQL sites host/exec verdict under filed EXC-HON-5, no libc pin governs vsnprintf]; U-HON-3 ChrRaces TeamID bytes
 [verdict: conditional agreement PIN on races 1-8, corrupt arms diverge by design; stays under EXC-HON-19]; U-HON-4 bounding radii
 [verdict: EXC-HON-2 owns + quantitative bound [74,74+r1+r2); filed JEF-488 — EXC-HON-2 was unfiled until now].
 
