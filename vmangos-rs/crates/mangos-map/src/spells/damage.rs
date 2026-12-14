@@ -214,7 +214,7 @@ impl Map {
             .get(&caster)
             .is_some_and(crate::pets::PetState::is_hunter)
         {
-            let happiness = self.unit_power(caster, 4);
+            let happiness = self.unit_power(caster, power::HAPPINESS);
             if happiness >= 666_000 {
                 done_total_mod *= 1.25;
             } else if happiness < 333_000 {
@@ -1041,7 +1041,7 @@ impl Map {
                         .get(&caster)
                         .is_some_and(crate::pets::PetState::is_hunter)
                     {
-                        let happiness = self.unit_power(caster, 4);
+                        let happiness = self.unit_power(caster, power::HAPPINESS);
                         if happiness >= 666_000 {
                             done_pct *= 1.25;
                         } else if happiness < 333_000 {

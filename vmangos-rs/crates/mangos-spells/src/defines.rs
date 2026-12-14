@@ -506,6 +506,8 @@ pub mod power {
     pub const RAGE: u32 = 1;
     pub const FOCUS: u32 = 2;
     pub const ENERGY: u32 = 3;
+    /// `POWER_HAPPINESS` (hunter-pet happiness, `UNIT_FIELD_POWER5`).
+    pub const HAPPINESS: u32 = 4;
     pub const MAX: u32 = 4;
     pub const HEALTH: u32 = 0xFFFF_FFFE;
 }

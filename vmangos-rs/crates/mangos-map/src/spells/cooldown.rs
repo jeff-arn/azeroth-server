@@ -47,6 +47,7 @@ impl Map {
             power::RAGE => offsets::UNIT_FIELD_POWER2,
             power::FOCUS => offsets::UNIT_FIELD_POWER3,
             power::ENERGY => offsets::UNIT_FIELD_POWER4,
+            power::HAPPINESS => offsets::UNIT_FIELD_POWER5,
             _ => return None,
         })
     }
@@ -57,6 +58,7 @@ impl Map {
             power::RAGE => offsets::UNIT_FIELD_MAXPOWER2,
             power::FOCUS => offsets::UNIT_FIELD_MAXPOWER3,
             power::ENERGY => offsets::UNIT_FIELD_MAXPOWER4,
+            power::HAPPINESS => offsets::UNIT_FIELD_MAXPOWER5,
             _ => return None,
         })
     }
