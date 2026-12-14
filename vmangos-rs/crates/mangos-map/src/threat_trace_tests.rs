@@ -60,8 +60,9 @@
 //! bumps and the strict level-61 boundary; crit products and misc
 //! filtering; temp fan-out lifecycle and gates; real aura
 //! apply/remove capture; script reset/percent incl. the missing-AI
-//! no-op; battleground purge; kill identity (EXC-THR-2, victim and
-//! owner); evade wipe vs delete-list dirty preservation; live
+//! no-op; battleground purge; kill non-owner identity plus
+//! owner-table drop (EXC-THR-2); evade wipe vs delete-list dirty
+//! preservation; live
 //! selection incl. the dead-front abort (EXC-THR-1), same-kind
 //! invalidity (EXC-THR-12), ignored taunt auras (EXC-THR-3), and the
 //! exact 130/131 far and 111 near crossings; taunt-caster order; the
@@ -101,10 +102,10 @@ use crate::map::{Map, MapConfig};
 use crate::stores::WorldStores;
 
 /// Expected `side = live` step count. Bump together with the generator.
-const EXPECTED_LIVE_STEPS: u32 = 194;
+const EXPECTED_LIVE_STEPS: u32 = 198;
 
 /// Expected total golden lines (crate + live). Guards truncation.
-const EXPECTED_TOTAL_LINES: u32 = 655;
+const EXPECTED_TOTAL_LINES: u32 = 659;
 
 /// Fixture template entries (basic + `NullAI` kinds).
 const BASIC_ENTRY: u32 = 6000;
@@ -2427,6 +2428,7 @@ const TRACE_PINS: &[&str] = &[
     "live-script-pct",
     "live-purge",
     "live-kill-victim",
+    "live-kill-owner",
     "live-evade",
     "live-delete-list",
     "live-select-basic",
@@ -2498,6 +2500,7 @@ const VALUE_PINS: &[(&str, &str, &str)] = &[
     ("script-pct-missing", "live-script-pct", "script_pct"),
     ("purge-multi", "live-purge", "purge"),
     ("kill-identity", "live-kill-victim", "kill"),
+    ("kill-owner-drop", "live-kill-owner", "kill"),
     ("evade-wipe", "live-evade", "evade"),
     ("delete-list-dirty", "live-delete-list", "delete_list"),
     ("select-basic", "live-select-basic", "select_live"),

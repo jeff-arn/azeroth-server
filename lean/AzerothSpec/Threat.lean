@@ -38,7 +38,7 @@ Rust sources:
   delete list :2281-2285, reset :1228-1251),
   `spells/damage.rs` (spell facts :1345-1371, heal, assist,
   bonus-threat :1382-1523, damage threat :1702-1714 and
-  :1873-1915, kill path :1922, school modifier
+  :1873-1915, kill path :1922, :2025-2045, school modifier
   :2313-2356), `spells/aura.rs` (total-threat capture
   :720-758 and :1950-1986), `spells/effects.rs` (flat
   threat effect :1502-1514), `target_select.rs` (taunt
@@ -702,7 +702,8 @@ goes offline (Rust `on_target_destroyed`,
 manager.rs:252-255; C++ `sourceObjectDestroyLink`,
 ThreatManager.cpp:79). The row is kept, not deleted;
 compare EXC-THR-2 at `killUnitThreatStep`, where the
-production kill path never even does this. -/
+production kill path never does this in surviving
+tables (it drops only the victim's own table). -/
 def onTargetDestroyed (m : Manager) (target : Nat) : Manager :=
   setOnlineOfflineStateOf m target false
 
@@ -1902,19 +1903,59 @@ def bgPurgePlayerThreat (table : ManagerTable) (player : Nat) :
     ManagerTable :=
   table.map (fun row => (row.1, removeReference row.2 player))
 
-/-- EXC-THR-2: the production kill path's threat effect,
-which is none (Rust `kill_unit`, damage.rs:1922 and its
-body, never touches a threat table; C++ deletes the
-victim's references and clears its own list,
-Unit.cpp:1136, :1184, :8406-8415 per the inventory).
-Corpse rows therefore linger in every table until some
-other path removes them, where EXC-THR-1 lets a dead
-front row abort selection. The identity is the Rust
-shape, kept as a definition so traces can pin it. The
-victim argument is recorded and unused, as in Rust. -/
-def killUnitThreatStep (table : ManagerTable) (_victim : Nat) :
+/-- Drop one owner's whole table, keeping survivor order
+(Rust `self.ai.remove(&victim)`, damage.rs:2044, over the
+`HashMap` AI store, map.rs:840: the entry and its
+`ThreatManager` go together, unconditionally). Every row
+keyed by `victim` goes; reachable live tables hold at
+most one, as in the map. -/
+def dropManager (table : ManagerTable) (victim : Nat) :
     ManagerTable :=
-  table
+  table.filter (fun row => row.1 != victim)
+
+/-- P-THR-25, EXC-THR-2 (kill_unit tables): the
+production kill path's threat effect (Rust `kill_unit`,
+damage.rs:1922).
+The head marks the victim dead (`JustDied`, then
+`Corpse` for creatures, so `is_alive` is already false);
+the tail stops its swing (damage.rs:2043, no table
+effect), unconditionally drops its AI entry with its
+manager (:2044, `dropManager`), then removes every aura
+on it back-to-front (:2045 over `remove_all_auras`,
+aura.rs:2035). Each removal captures its
+`MOD_TOTAL_THREAT` effects (aura.rs:1950-1955) and runs
+one removal fan-out per effect (aura.rs:1984-1986), so
+the step composes the P-THR-20 removal fan-outs over
+the survivors, in that order. `victimEffects` is the
+victim's flattened holder effects in removal order
+(holders reversed; order is unobservable for removals,
+whose first reset clears the stored modifier), and
+`unitAlive` is the pre-kill predicate: the fan-outs see
+the victim dead, so their living-player gate (ai.rs:
+1731-1780) makes every one a no-op. The composition is
+spelled out so that gating is proven, not assumed. The
+death channel strip (damage.rs:2025-2035) removes
+victim-cast holders elsewhere through the same funnel
+with the dead victim as caster, so it meets the
+dead-caster gate and likewise leaves tables unchanged;
+only the `remove_all_auras` composition is written out
+here. What Rust never does is row cleanup in surviving
+tables: rows for the victim linger there (temp
+modifiers included) until some other path removes them,
+where EXC-THR-1 lets a dead front row abort selection.
+C++ deletes those rows and clears the victim's own list
+(Unit.cpp:1136, :1184 per the inventory): the own-list
+half now matches through the drop, the surviving-rows
+half stays the named divergence. Killing a victim that
+owns no table (every player victim) is therefore the
+identity, as traces pin. -/
+def killUnitThreatStep (host : ThreatHost) (table : ManagerTable)
+    (victim : Nat) (victimEffects : List HolderEffect)
+    (victimIsPlayer : Bool) (unitAlive : Nat -> Bool) :
+    ManagerTable :=
+  totalThreatEffectsStep host (dropManager table victim) victim
+    (totalThreatCapture victimEffects) false victimIsPlayer
+    (fun u => if u = victim then false else unitAlive u)
 
 /-- Live selection is exactly `getHostileTarget` through
 the production host; a `none` result makes the caller

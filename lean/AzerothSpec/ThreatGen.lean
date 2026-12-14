@@ -1678,6 +1678,15 @@ def captureOf (caster spell : Nat) (effs : List LiveEff) :
     { caster := caster, holderSpellId := spell, auraType := e.auraType,
       miscMask := e.misc.toNat, amount := e.amount }
 
+/-- Flattened holder effects on the kill victim in removal order
+(`remove_all_auras` removes back-to-front, aura.rs:2035): holders
+reversed, each holder's effects in order. The kill step captures
+`MOD_TOTAL_THREAT` from this list; order is unobservable for
+removals. -/
+def victimEffects (f : LiveFix) (victim : Nat) : List HolderEffect :=
+  ((f.holders.filter fun h => h.unit = victim).reverse.flatMap
+    fun h => captureOf h.caster h.spell h.effects)
+
 /-- The damage-threat arm gates (damage.rs:1879-1884), replicated in
 the emitter over fixture facts: creature victim, not self, living
 attacker, basic-AI kind. Every condition is cross-checked against the
@@ -1782,7 +1791,10 @@ def runLiveStep (table : ManagerTable) (step : LiveStep) :
   | .scriptPct c v p =>
       ("{}", modifyThreatPercentOf host table c v p)
   | .purge p => ("{}", bgPurgePlayerThreat table p)
-  | .kill v _ => ("{}", killUnitThreatStep table v)
+  | .kill v _ =>
+      ("{}",
+        killUnitThreatStep host table v (victimEffects f v)
+          (fixIsPlayer f v) aliveF)
   | .evade c =>
       ("{}", updateManager c (fun _ => evadeThreatWipe c) table)
   | .deleteList c =>
@@ -2272,18 +2284,18 @@ def lifecycleTraces : List LiveTrace :=
   , { name := "live-kill-victim", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
         , LS stdFix (LiveOp.liveAdd 11 0 (30, 1))
-        -- EXC-THR-2: the kill changes NO threat state (rows linger).
+        -- EXC-THR-2: a non-owner kill changes NO threat state
+        -- (drop vacuous, removal fan-outs dead-gated; rows linger).
         , LS stdFix (LiveOp.kill 0 none)
         , LS (withDead stdFix 0) (LiveOp.liveAdd 11 1 (5, 1)) ] }
-  -- QUARANTINED (t18q): `live-kill-owner` asserted kill identity
-  -- for a victim that OWNS a table, but `kill_unit`
-  -- (damage.rs:2044) unconditionally drops the victim's whole AI
-  -- entry (with its ThreatManager) and runs victim-held aura
-  -- removals (temp-threat fanouts). The model's `killUnitThreatStep`
-  -- identity contradicts the code here; reported to the coordinator
-  -- for a model-slice fix. Kill identity still diffs for victims
-  -- without AI entries (`live-kill-victim` and the mid-trace player
-  -- kills).
+  , { name := "live-kill-owner", steps :=
+        [ LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
+        , LS stdFix (LiveOp.liveAdd 11 10 (20, 1))
+        -- EXC-THR-2: the kill drops C0's whole table with its AI
+        -- entry (damage.rs:2044); C1's row for C0 lingers (no row
+        -- cleanup in survivors).
+        , LS stdFix (LiveOp.kill 10 none)
+        , LS (withDead stdFix 10) (LiveOp.liveAdd 11 0 (5, 1)) ] }
   , { name := "live-evade", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
         , LS stdFix (LiveOp.liveAdd 10 1 (20, 1))

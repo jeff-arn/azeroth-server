@@ -60,8 +60,10 @@ and the C++ oracle diverge (EXC-THR-1..EXC-THR-18), the
 theorems pin the modeled Rust side only and say so at
 the theorem: the dead-front-row selection abort
 (EXC-THR-1, `live_dead_front_aborts_exc1`), the kill
-path's empty threat step (EXC-THR-2,
-`killUnitThreatStep_id_exc2`), the absent production
+owner-drop with dead-gated removal fan-outs and
+lingering survivor rows (EXC-THR-2,
+`killUnitThreatStep_eq_drop_exc2`,
+`killUnitThreatStep_pins_exc2`), the absent production
 taunt (EXC-THR-3, `excThr3EffectTaunt_eq`,
 `liveSelectVictim_eq_exc3`), the constant-false
 low-priority pass (EXC-THR-4,
@@ -3173,12 +3175,104 @@ theorem evade_and_bg_purge_pins (owner : Nat) :
     findReference, findRef, setDirty, removeFirstRef, mgrOwn,
     refOf, newHostileRef, emptyContainer]
 
-/-- EXC-THR-2: the production kill path's threat step
-is the identity — corpse rows linger (and can then abort
-live selection via EXC-THR-1). Pinned, never smoothed. -/
-theorem killUnitThreatStep_id_exc2 (table : ManagerTable)
+/-- Dropping an owner removes its lookup entirely:
+no shadowed duplicate survives the `ai.remove` shape. -/
+theorem dropManager_lookup_none (table : ManagerTable)
     (victim : Nat) :
-    killUnitThreatStep table victim = table := rfl
+    lookupManager (dropManager table victim) victim = none := by
+  have hfind :
+      ∀ l : List (Nat × Manager),
+        List.find? (fun _ : Nat × Manager => false) l = none := by
+    intro l
+    induction l with
+    | nil => rfl
+    | cons _ _ ih2 => exact ih2
+  induction table with
+  | nil => rfl
+  | cons row rest _ih =>
+    by_cases h : row.1 = victim
+    · simp [dropManager, lookupManager, h, hfind rest]
+    · simp [dropManager, lookupManager, h, hfind rest]
+
+/-- Dropping an owner no row carries changes nothing
+(the non-owner kill shape: every player victim). -/
+theorem dropManager_of_missing {table : ManagerTable}
+    {victim : Nat}
+    (h : ∀ row ∈ table, row.1 ≠ victim) :
+    dropManager table victim = table := by
+  unfold dropManager
+  rw [List.filter_eq_self]
+  intro row hmem
+  simp [h row hmem]
+
+/-- EXC-THR-2 (kill_unit tables): the kill step is
+exactly the owner drop. The composed
+`MOD_TOTAL_THREAT` removal fan-outs contribute nothing
+because they see the victim dead (P-THR-20 living-player
+gate), whatever the victim carried and whoever cast it.
+Pinned, never smoothed. -/
+theorem killUnitThreatStep_eq_drop_exc2 (host : ThreatHost)
+    (table : ManagerTable) (victim : Nat)
+    (effects : List HolderEffect) (isPlayer : Bool)
+    (alive : Nat -> Bool) :
+    killUnitThreatStep host table victim effects isPlayer alive =
+      dropManager table victim := by
+  have hstep :
+      ∀ (t : ManagerTable) (cap : List (Nat × Rat)),
+        totalThreatEffectsStep host t victim cap false isPlayer
+          (fun u => if u = victim then false else alive u) = t := by
+    intro t cap
+    induction cap generalizing t with
+    | nil => rfl
+    | cons row rest ih =>
+      have hfan :
+          totalThreatAuraFanout host t victim row.1 row.2 false
+            isPlayer
+            (fun u => if u = victim then false else alive u) = t := by
+        simp [totalThreatAuraFanout]
+      have hcons :
+          totalThreatEffectsStep host t victim (row :: rest) false
+              isPlayer
+              (fun u => if u = victim then false else alive u) =
+            totalThreatEffectsStep host
+              (totalThreatAuraFanout host t victim row.1 row.2 false
+                isPlayer
+                (fun u => if u = victim then false else alive u))
+              victim rest false isPlayer
+              (fun u => if u = victim then false else alive u) := rfl
+      rw [hcons, hfan]
+      exact ih t
+  unfold killUnitThreatStep
+  exact hstep _ _
+
+/-- EXC-THR-2 pins: killing an owner drops its whole
+table while a survivor's row for the victim lingers at
+full threat; killing a non-owner is the identity even
+with a live total-threat capture and an active temp
+modifier (no reset runs — the fan-out is dead-gated, and
+the lingering row can then abort selection via
+EXC-THR-1). -/
+theorem killUnitThreatStep_pins_exc2 :
+    lookupManager (killUnitThreatStep idHost
+        [(10, mgrOwn 10 none [refOf 0 30]),
+         (11, mgrOwn 11 none [refOf 10 20])] 10 [] false
+        (fun _ => true)) 10 = none ∧
+    (lookupManager (killUnitThreatStep idHost
+        [(10, mgrOwn 10 none [refOf 0 30]),
+         (11, mgrOwn 11 none [refOf 10 20])] 10 [] false
+        (fun _ => true)) 11
+      ).map (fun m => getThreat m 10 true) = some 20 ∧
+    killUnitThreatStep idHost
+        [(10, mgrOwn 10 none [trefOf 0 10 (-20)])] 0
+        [{ caster := 1, holderSpellId := 9010,
+           auraType := auraModTotalThreat, miscMask := 0,
+           amount := -20 }] true (fun _ => true) =
+      [(10, mgrOwn 10 none [trefOf 0 10 (-20)])] := by
+  simp only [killUnitThreatStep_eq_drop_exc2]
+  refine ⟨by decide, ?_, by decide⟩
+  norm_num [dropManager, lookupManager, getThreat,
+    findReference, findRef, mgrOwn, refOf, newHostileRef,
+    emptyContainer]
 
 /-- EXC-THR-3: live selection is exactly the crate
 selection through the production host — there is no
