@@ -172,7 +172,9 @@
 # SrpTheorems.lean / SrpAxiomAudit.lean /
 # OpcodeTheorems.lean / OpcodeAxiomAudit.lean /
 # ThreatTheorems.lean / ThreatAxiomAudit.lean /
-# HonorTheorems.lean / HonorAxiomAudit.lean.
+# HonorTheorems.lean / HonorAxiomAudit.lean /
+# CoeffTheorems.lean / CoeffAxiomAudit.lean /
+# DerivedTheorems.lean / DerivedAxiomAudit.lean.
 # They are pinned below:
 # any warning outside the pin fails the gate, and a pinned warning that
 # stops appearing also fails (stale pin — fix the script in the same diff
