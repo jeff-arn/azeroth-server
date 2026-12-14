@@ -70,3 +70,4 @@ import AzerothSpec.Mitigation
 import AzerothSpec.DerivedTheorems
 import AzerothSpec.DerivedAxiomAudit
 import AzerothSpec.DerivedGen
+import AzerothSpec.Regen

@@ -1362,6 +1362,130 @@ no rustc/test run owed. Remaining for the seam: vector
 DRT (JEF-446) and the ci.sh hygiene leg with warning
 pins + audit count unit (JEF-447).
 
+## Regeneration and resource ticks (JEF-334)
+
+Inventory JEF-458 (t198): 25 player pins P-REG-1..25 +
+6 creature pins C-REG-1..6, 11 divergences EXC-REG-1..11
+(1 SEVERE food-dead; 6/7/8 creature cadence/combat-mana/
+controlled; 2 channeled five-second hold; 3 polymorph
+overlap; 4 negative-power truncation; 5 anger-management
+rage; 9 creature flags/totem/evade; 10 gate conf; 11
+negative-rate clamp), 4 unresolved U-REG-1..4. Verdict:
+ONE model `Regen.lean` (single tick loop; sections
+SpiritTables/ManaUpdate/HealthApply/PowerApply/Gates/
+TickSteps/CreatureStub), reuse `Timer.tickInt`/
+`firedInt`/`tickNat`/`readyNat`/`truncToNat`/`diffScope`
+plus new atoms `rearmRegen`/`fiveSecClear`/
+`creatureRearm`; intellect drops out (no in-scope Rust
+body reads it). DRT is MIXED: traces for P-REG-1/2/3,
+the P-REG-7 flip, P-REG-19/20, and C-REG-1; vectors for
+the rest (JEF-461 emits both). Rust shorthands:
+`regen.rs`/`ai.rs`/`map.rs` = `mangos-map/src/`,
+`unit.rs`/`player.rs`/`aura.rs` (entities) =
+`mangos-entities/src/`, `cast.rs`/`aura.rs` (spells) =
+`mangos-map/src/spells/`, `defines.rs` =
+`mangos-spells/src/` unless noted. Theorems JEF-460,
+DRT JEF-461, gate JEF-462.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-REG-1 | tick order regen.rs:161-179 (last-mana :167 first, alive :168-171, countdown :172-176, rearm :177-178) MATCH | Player.cpp:1116 `Unit::Update` first (Unit.cpp:229-248) then :1236-1245 | `AzerothSpec.Regen.playerRegenStep` (`lean/AzerothSpec/Regen.lean`) | — (JEF-460) | — (JEF-460) | — (JEF-461 traces) |
+| P-REG-2 | gate i32 saturating_sub/fire<=0/+=2000 regen.rs:172-178 MATCH | int32 -=diff/>0 return/+=2000 Player.cpp:1238,2312-2313,2326 | `regenFired`, `rearmRegen` over `Timer.tickInt`/`Timer.firedInt` (`Regen.lean`) | — (JEF-460) | — (JEF-460) | — (JEF-461 traces) |
+| P-REG-3 | dead arm timer=0 no regen regen.rs:168-171 MATCH | Player.cpp:1242-1245 | `playerRegenStep` dead arm | — (JEF-460) | — (JEF-460) | — (JEF-461 traces) |
+| P-REG-4 | RegenerateAll routing regen.rs:184-203 MATCH-exact | Player.cpp:2310-2327 | `regenerateAll`, `healthGate`, `rageGate` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-5 | rage -20*loss floor 0 regen.rs:239,268-272 MATCH | Player.cpp:2351-2356,2385-2391 | `powerBaseAdd`, `applyPowerRegen` via `regeneratePower` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-6 | energy +20*rate clamp max regen.rs:240,263-267 MATCH | Player.cpp:2357-2362,2379-2384 | `powerBaseAdd`, `applyPowerRegen` via `regeneratePower` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-7 | mana 5s branch interrupt-vs-full x rate x 2 regen.rs:232-236 MATCH | Player.cpp:2340-2348 | `manaTickAdd` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors + traces flip) |
+| P-REG-8 | mana update live regen.rs:215-230 MATCH (live-vs-cached verified equivalent) | StatSystem.cpp:633-652 (writers UpdateStats:74/UpdateAllStats:108, SpellAuras:4707,4720,4874) | `manaRegenPair`, `manaRegenInterruptPct` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-9 | non-mana pct fold regen.rs:246-255 MATCH | Player.cpp:2371-2377 | `nonManaPctFold` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-10 | power clamp regen.rs:261-273 MATCH-except-EXC-REG-4 | Player.cpp:2379-2392 | `applyPowerRegen` (EXC-REG-4 at the def) | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-11 | HP spirit table unit.rs:960-974 MATCH branch-for-branch | Unit.cpp:6403-6442 (class ids SharedDefines.h:82-92; unsigned read Unit.h:390/unit.rs:797-802) | `regenHpPerSpirit` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-12 | MP table incl /2 unit.rs:979-988 MATCH | Unit.cpp:6444-6479 | `regenMpPerSpirit` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-13 | poly max/10 else spiritXrate regen.rs:289-294 MATCH | Player.cpp:2407-2413 | `polyHealthAdd`, `healthAddValue` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-14 | pct OOC / during-combat scale regen.rs:295-307 MATCH | Player.cpp:2414-2421 | `healthPctFold`, `duringCombatScale` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-15 | sitting x1.5 regen.rs:309-311, is_standing_up 0\|7 unit.rs:912-914 MATCH | Player.cpp:2423-2424, Unit.cpp:9351-9355 (STAND=0 DEAD=7 UnitDefines.h:102-109) | `isStandingUp`, `sittingScale` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-16 | food guarded sum regen.rs:314-324 DIVERGENT EXC-REG-1 | Player.cpp:2427-2432 + SpellAuras.cpp:4682-4683 | `foodAdd` (EXC-REG-1 at the def) | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-17 | in-combat bonus rateX2X(sum/5) regen.rs:328-330 MATCH | Player.cpp:2435-2437 | `healthInCombatBonus` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-18 | carry+neg-clamp+apply regen.rs:332-352 MATCH incl carry-before-clamp | Player.cpp:2439-2446 + Unit.cpp:6341-6370 ModifyHealth | `applyHealthRegen`, `regenerateHealthStep` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-19 | 5s countdown unit.rs:944-954 MATCH-except-EXC-REG-2 | Unit.cpp:229-248 | `fiveSecClear` over `Timer.tickNat` (EXC-REG-2 at the def) | — (JEF-460) | — (JEF-460) | — (JEF-461 traces) |
+| P-REG-20 | arm pred+set 5000+spell unit.rs:929-938 MATCH | Unit.h:874-879 | `armFiveSec`, `underLastManaUse` over `Timer.readyNat` | — (JEF-460) | — (JEF-460) | — (JEF-461 traces) |
+| P-REG-21 | take-power gate mana&&cost>0&&!DONT_BLOCK cast.rs:2002-2008 MATCH (cost value extraction input) | Spell.cpp:5252-5254, flag SpellDefines.h:878 (CalculatePowerCost Spell.cpp:7028-7100 vs entry.rs:567-598 owned by cast/gating seam; visual/cheat moot U-REG-3) | `takePowerArmsFiveSec` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-22 | poly any-holder scan regen.rs:97-119 PARTIAL+EXC-REG-3 | Unit.cpp:9376 + SpellEntry.cpp:66-76 (DBCEnums.h:197, SpellDefines.h:196-198) | `isPolymorphed` (EXC-REG-3 at the def) | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-23 | aura sums raw regen.rs:38-77 MATCH (fold-order idealization) | Unit.cpp:3201-3221,3292-3318,4231 | `hasAuraType`, `totalAuraModifier`, `totalAuraModifierByMisc`, `totalAuraMultiplierByMisc` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| P-REG-24 | gate cadence map.rs:218,358,989,2846 + regen.rs:83-91 MATCH@default +EXC-REG-10 | World.cpp:950 + Map.cpp:888-919 | `playersGateStep` (EXC-REG-10 at the def) | — (JEF-460) | — (JEF-460) | — (JEF-461 harness-n/a) |
+| P-REG-25 | rates map.rs:302-325, mangosd lib.rs:300-308,733-737, world_actor.rs:8057-8063 MATCH keys/defaults +EXC-REG-11 (focus dead both) | World.cpp:471-477, World.h:388-399 | `RegenRates`, `defaultRates` (EXC-REG-11 at the def) | — (JEF-460) | — (JEF-460) | — (JEF-461 inputs-n/a) |
+| C-REG-1 | tick/cadence u32 saturating/reset=1000 ai.rs:62-63,140,898,2331-2348, call sites :2107-2122 DIVERGENT EXC-REG-6 | int32 countdown/5000 + skipCombatCheck Creature.cpp:997-1010, UnitDefines.h:66, init 200 :198 | `creatureRegenStep`, `creatureRearm`, `creatureRegenCalled` (EXC-REG-6 at the defs) | — (JEF-460) | — (JEF-460) | — (JEF-461 traces) |
+| C-REG-2 | OOC uncontrolled max/3 ai.rs:2349-2362 MATCH-on-formula | Creature.cpp:1032,1067 | `creatureThirdApply` | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| C-REG-3 | controlled OOC same max/3 DIVERGENT EXC-REG-8 | controlled spirit + poly max/10 Creature.cpp:1051-1063 | `creatureRegenStep` (EXC-REG-8 at the def, contrast `excReg8CppControlledHealthAdd`) | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors) |
+| C-REG-4 | combat mana early return ai.rs:2336-2338 DIVERGENT EXC-REG-7 | m_manaRegen gated !last-mana-use Creature.cpp:1026-1030, StatSystem.cpp:799-809 (0.6*sqrt(int)/5 :802, Util.h:142-149) | `creatureRegenStep` combat arm (EXC-REG-7 at the def, contrasts `excReg7CppManaRegen`/`excReg7CppCombatManaAdd`) | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors + trace-pin) |
+| C-REG-5 | flags/totem/evade none DIVERGENT EXC-REG-9 | IsRegenerating Creature.cpp:1014,1039 (Creature.h:474-475, :527-536), Totem.cpp:66-82, evade :967,1004 | `creatureRegenCalled`, `creatureRegenStep` (EXC-REG-9 at the defs) | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors-pin) |
+| C-REG-6 | health-in-combat skip ai.rs:2336-2338 MATCH | Creature.cpp:1004 (C++ :1070 dead check; Rust JustAlived never constructed) | `creatureRegenStep` combat arm | — (JEF-460) | — (JEF-460) | — (JEF-461 vectors-pin) |
+
+Regen named exceptions (JEF-458; never silent drift;
+each is named at its exact definition): EXC-REG-1 SEVERE
+food dead (`foodAdd`, contrast `excReg1CppFoodAdd`); -2
+channeled five-second hold missing (`fiveSecClear`,
+contrast `excReg2CppFiveSecClear`); -3 polymorph overlap
+(`isPolymorphed`, contrasts `excReg3CppPolyRow`/
+`excReg3CppTransformApply`/`excReg3CppTransformRemove`);
+-4 negative power truncation (`applyPowerRegen`,
+contrast `excReg4CppPowerValue`); -5 anger-management
+rage missing (`regeneratePower`, contrast
+`excReg5CppAngerTickAmount`); -6 creature cadence
+1000 vs 5000 + init (`creatureRegenTimeRustMs`,
+`creatureRegenStep`); -7 creature combat mana absent
+(`creatureRegenStep`, contrasts `excReg7CppManaRegen`/
+`excReg7CppCombatManaAdd`); -8 creature controlled
+formula (`creatureRegenStep`, contrast
+`excReg8CppControlledHealthAdd`); -9 creature
+flags/totem/evade (`creatureRegenCalled`,
+`creatureRegenStep`); -10 gate conf ignored + no
+inactive-skip (`playersGateStep`); -11 negative rate
+clamp absent (`RegenRates`, contrast
+`excReg11CppClampedRates`).
+
+Unresolved: U-REG-1 negative-mana-regen aura data scan
+(code pinned at `applyPowerRegen`/`manaRegenPair`,
+spell data outside repo); U-REG-2 food amplitude data
+0 vs 5000 (mechanism pinned at `foodAdd` regardless);
+U-REG-3 ritual-helper visual spell cost must be 0 for
+P-REG-21 exactness (named at `takePowerArmsFiveSec`);
+U-REG-4 f32-vs-Rat tolerance bound needs JEF-461
+measurement (float op order matches everywhere).
+Tried and verified equivalent, no exception:
+live-vs-cached mana, i32-vs-float aura sums, f32 fold
+order, JustAlived/cheat arms, C++ Creature.cpp:1070
+dead check.
+
+Slice JEF-459 (regen model) landed the one-file model:
+`Regen.lean` (1497 lines: shared atoms and rates,
+spirit tables, aura sums and the live mana pair, health
+amount with carry apply, generic power apply, gates
+with `rearmRegen`/`fiveSecClear`, the composed player
+step, and the creature stub with `creatureRearm`) —
+97 defs + 6 structures, no Mathlib imports (imports
+`AzerothSpec.Timer` only, for the shared countdown
+atoms). `lake build` green (6518 jobs, zero warnings
+from the new file, so no model-file warning pin is
+owed); ad-hoc audit of every new declaration (103
+printed): 71 on no axioms, 25 on [propext,
+Classical.choice, Quot.sound], 5 on [propext,
+Quot.sound], 2 on [propext]; zero forbidden axioms.
+151 hand-computed evaluation probes agree (Rust
+unit-test values: priest 16.4/18.75, warrior 103.4/0,
+shaman 18.5, aura sum 6, multiplier 3, five-second
+5000->1->clear at diffs 4999/1/6000; fresh priest tick
+health 16 with carry 2/5, mana 37, energy 20, rage 80,
+timer 1900; five-second flip mana 37 full vs 18
+interrupt; `rearmRegen` -2500->-500 against
+`Timer.periodicRearm` 0; food 0 in Rust vs 40 in the
+C++ contrast; creature thirds 30/20 with the combat
+timer frozen). EXC-REG-1..11 all stay named at their
+exact definitions, none smoothed or closed. Theorems
+(JEF-460), mixed trace/vector DRT (JEF-461), and the
+gate leg with its audit unit (JEF-462) follow;
+`lean/ci.sh` untouched (leg1/leg2 re-run green over
+the new file).
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
