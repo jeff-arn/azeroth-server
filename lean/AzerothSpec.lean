@@ -71,3 +71,5 @@ import AzerothSpec.DerivedTheorems
 import AzerothSpec.DerivedAxiomAudit
 import AzerothSpec.DerivedGen
 import AzerothSpec.Regen
+import AzerothSpec.RegenTheorems
+import AzerothSpec.RegenAxiomAudit
