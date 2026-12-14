@@ -192,16 +192,18 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
 
 ## Loop checklist (update before every wait)
 
-- Outstanding children: none. READY-idle: t19s/triage-433, t19t/triage-448,
-  t19v/triage-449, t19w/triage-463 (verdicts verified, see rows),
-  t19x/g1-evidence (dedup + drafts delivered, READY declared; all
-  Rust/C++ cites coordinator-verified before filing). Queued: none.
-- Last-seen turns: all five READY. Batch-1 source triage COMPLETE (4/4
-  STILL-REPRODUCES, all coordinator-verified). G1 COMPLETE: 9 issues
-  filed (JEF-492..500), queue 90 -> 99. Next: verdicts + fix-order
-  report to parent; after approval run 4 serial pre-fix probes (runtime
-  legs), post verdicts to tracker, then spawn fixers serially. No fixer
-  before parent approval (parent order). Fix-order notes: 433 fix must not
+- Outstanding children: t19z/fix-433 (design-impl, ONE writer). READY-idle:
+  t19s/triage-433, t19t/triage-448, t19v/triage-449, t19w/triage-463,
+  t19x/g1-evidence. Queued: fix-448, fix-449, fix-463 (serial, in
+  parent-approved order 433->448->449->463).
+- Last-seen turns: t19z turn 0 (spawned, task delivered); all triage +
+  G1 READY. Batch-1 runtime legs COMPLETE (4/4 red, exact predicted
+  values, t19y removed): 433 got 1157234688 vs 2000; 448 got -0.25 vs 0;
+  449 got -0.5 vs -1/6; 463 got 0 vs 5000. Verdicts posted to all 4
+  tracker issues. Tree: 3 probe files uncommitted (433 probe active;
+  448/449/463 probes #[ignore]d until their fixer spawns). Next: verify
+  fix-433 diff + gates myself, commit, update tracker, report commit to
+  parent, then spawn fix-448. Fix-order notes: 433 fix must not
   absorb 434/435 (same def, masked pair); 433 needs zero/neg/NaN policy
   decision (U3); golden id 352 + ladder small-int words flip meaning
   post-fix (must-trip leg). 448 fix MUST be faithful port (raw<0 and
@@ -224,10 +226,10 @@ Verdicts: `-` = not started.
 
 | issue | triage child / terminal | last turn | source verdict | runtime verdict | fix child | commit | tracker |
 |-------|-------------------------|-----------|----------------|-----------------|-----------|--------|---------|
-| JEF-433 | triage-433 / t19s | 1 READY | STILL-REPRODUCES proven claims 1-5 (coord-verified: procs.rs:1098/:1259 raw u32, Unit.h:421 float/pct, golden id 352 encodes bug, excCoe4 pin); claim 6 SPLIT (unit-test gap stands, suite-wide no-coverage CONTRADICTED by bug-encoding DRT) | - | - | - | Backlog |
-| JEF-448 | triage-448 / t19t | 0 READY | STILL-REPRODUCES proven all claims (coord-verified: unit_resistance:2247-2254 unclamped; C++ clamp Unit.cpp:8029-8030 w/ vuln exception :8016; pen-only zeroing SpellCaster.cpp:613-616; amplify entry :1215/:1231). Precision: innate negatives DO amplify in C++ too; issue is curse-driven only. Fix shape: faithful port only. | - | - | - | Backlog |
-| JEF-449 | triage-449 / t19v | 0 READY | STILL-REPRODUCES proven (coord-verified: damage.rs:2230 victim*5; SpellCaster.cpp:622 caster via :320; excDrv4 pins exist) | - | - | - | Backlog |
-| JEF-463 | triage-463 / t19w | 1 READY | STILL-REPRODUCES proven claims 1-5+7 (coord-verified: periodic list:2615-2629 lacks 84; else-arm :2647-2649 seeds 0; is_periodic:41-64 lacks 84; guard regen.rs:316; always-add Player.cpp:2429-2431; golden id 146 food=0). Claim 6 SPLIT: Unit.cpp:2431 citation CONTRADICTED (ranged dmg lines), mechanism proven at Player.cpp:2431. Stronger: ALL food regen dead incl reloaded. | - | - | - | Backlog |
+| JEF-433 | triage-433 / t19s | 1 READY | STILL-REPRODUCES proven claims 1-5 (procs.rs:1098/:1259 raw u32, Unit.h:421 float/pct, golden id 352 encodes bug, excCoe4 pin); claim 6 SPLIT (unit-test gap stands, suite no-coverage CONTRADICTED by bug-encoding DRT) | RED proven (probe 1157234688 vs 2000, t19y) | fix-433 / t19z | - | Backlog |
+| JEF-448 | triage-448 / t19t | 0 READY | STILL-REPRODUCES proven all claims (unit_resistance:2247-2254 unclamped; C++ clamp :8029-8030 w/ vuln exception :8016; pen-only zeroing :613-616; amplify entry :1215/:1231; innate negatives DO amplify in C++ too). Fix shape: faithful port only. | RED proven (probe -0.25 vs 0, t19y) | queued 2nd | - | Backlog |
+| JEF-449 | triage-449 / t19v | 0 READY | STILL-REPRODUCES proven (:2230 victim*5; C++ :622 caster via h:320; excDrv4 pins exist; :621 comment stale) | RED proven (probe -0.5 vs -1/6 + mirror, t19y) | queued 3rd | - | Backlog |
+| JEF-463 | triage-463 / t19w | 1 READY | STILL-REPRODUCES proven (periodic list lacks 84; else-arm seeds 0; is_periodic lacks 84; guard :316; always-add Player.cpp:2429-2431; id 146 food=0). Claim 6 SPLIT (Unit.cpp:2431 citation wrong file). Stronger: ALL food dead incl reloaded. | RED proven (probe 0 vs 5000, t19y) | queued 4th | - | Backlog |
 | JEF-423 | - | - | - | - | - | - | Backlog |
 | JEF-424 | - | - | - | - | - | - | Backlog |
 | JEF-430 | - | - | - | - | - | - | Backlog |
